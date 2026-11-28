@@ -808,7 +808,7 @@
                                             :names="teaPerspectiveNames()"
                                             @changed="reloadSbomConsumers" />
                                     </n-tab-pane>
-                                    <n-tab-pane name="regulatory" tab="Regulatory" v-if="regulatoryPackagesAvailable(myUser.installationType)">
+                                    <n-tab-pane name="regulatory" tab="Regulatory" v-if="regulatoryPackagesAvailable(myUser.installationType) && fdaSwitch.offered">
                                         <h6>Regulatory package settings</h6>
                                         <PackageSettingsEditor
                                             ref="packageEditor"
@@ -1484,7 +1484,7 @@
                             </div>
                             <n-data-table :data="branches" :columns="branchColumns" :row-props="rowProps" :row-class-name="branchRowClassName" :row-key="branchTableRowKey" v-model:checked-row-keys="checkedBranchKeys" />
                         </n-tab-pane>
-                        <n-tab-pane v-if="componentData?.type === 'PRODUCT' && submissionsAvailable(myUser.installationType)" name="submissions" tab="Submissions">
+                        <n-tab-pane v-if="componentData?.type === 'PRODUCT' && submissionsAvailable(myUser.installationType) && fdaSwitch.offered" name="submissions" tab="Submissions">
                             <ProductSubmissionsPanel
                                 :org-uuid="orguuid"
                                 :component-uuid="componentUuid"
@@ -1570,6 +1570,8 @@ import MedicalDeviceSetupStatus from './MedicalDeviceSetupStatus.vue'
 import ProductSubmissionsPanel from './ProductSubmissionsPanel.vue'
 import { regulatoryPackagesAvailable } from '@/utils/packageSettings'
 import { submissionsAvailable } from '@/utils/submissions'
+import submissionQueries from '@/utils/submissionQueries'
+import { FDA_PREMARKET_SWITCH_OFF, fdaPremarketSwitchOf, FdaPremarketSwitchState } from '@/utils/fdaPremarketSwitch'
 import { teaConfirmBeforeMembership, teaMembershipDelta, teaPublicBanner, teaProfilesAvailable } from '@/utils/teaProfile'
 import { loadTeaDocument } from '@/utils/teaDocuments'
 import { outputEventTypeLabel, outputEventTypeOptionsForEdition, teaConfirmBeforeAutoPublish, TeaEditorView, teaPublicBadgeTitle,
@@ -1612,6 +1614,8 @@ onMounted(async () => {
     deviceClassEdit.value = componentData.value?.deviceClass || 'NONE'
     deviceClassBaseline.value = deviceClassEdit.value
     await loadDeviceWindow()
+    // FDAW-164: the FDA premarket switch before the settings modal can open (never throws).
+    await loadFdaSwitch()
     // FDAW-18: the setup status, after the window (never throws).
     await loadSetupStatus()
     await loadTeaBanner()
@@ -1870,13 +1874,31 @@ const deviceProfileDirty: ComputedRef<boolean> = computed((): boolean =>
  * Save falls back to FDAW-3's updateComponent.
  */
 const setupStatus: Ref<any> = ref(null)
+/**
+ * FDAW-164 3.11: the FDA premarket (preview) switch as the component's caller may read it (the child field of
+ * the component's regulatory kinds read). All false until loaded and on an error: the FDA half, the product
+ * Submissions tab and the settings' Regulatory tab show only while it is offered.
+ */
+const fdaSwitch: Ref<FdaPremarketSwitchState> = ref({ ...FDA_PREMARKET_SWITCH_OFF })
+async function loadFdaSwitch (): Promise<void> {
+    fdaSwitch.value = { ...FDA_PREMARKET_SWITCH_OFF }
+    if (!componentUuid || !regulatoryPackagesAvailable(myUser.installationType)) return
+    try {
+        const resp: any = await graphqlClient.query({ query: submissionQueries.ComponentRegulatoryPackageKindsGql,
+            variables: { componentUuid }, fetchPolicy: 'no-cache' })
+        fdaSwitch.value = fdaPremarketSwitchOf(resp?.data?.component?.fdaPremarketSwitch)
+    } catch (e: any) {
+        console.warn('Failed to read the FDA premarket switch of the component', e)
+        fdaSwitch.value = { ...FDA_PREMARKET_SWITCH_OFF }
+    }
+}
 const setupSupported: Ref<boolean> = ref(false)
 const fdaPremarketEdit: Ref<'ENABLED' | 'DISABLED'> = ref('ENABLED')
 const fdaPremarketBaselineValue: Ref<'ENABLED' | 'DISABLED'> = ref('ENABLED')
 /** The steps the last save could not make, with the server's sentence each. */
 const setupStepNotes: Ref<SetupStepLine[]> = ref([])
 const fdaHalfShown: ComputedRef<boolean> = computed((): boolean =>
-    setupSupported.value && regulatoryPackagesAvailable(myUser.installationType))
+    setupSupported.value && regulatoryPackagesAvailable(myUser.installationType) && fdaSwitch.value.offered)
 const hasFdaChanges: ComputedRef<boolean> = computed((): boolean =>
     fdaHalfShown.value && fdaPremarketEdit.value !== fdaPremarketBaselineValue.value)
 /** F-1, F-10: the bar offers "Complete setup" for the caller's own pending steps, with no edit held. */
@@ -2291,7 +2313,7 @@ function visibleSettingsTabs (): string[] {
     return [SETTINGS_DEFAULT_TAB, 'licenseSupplier',
         ...(deviceWindowSupported.value ? ['device'] : []),
         ...(teaProfilesAvailable(myUser.installationType) ? ['tea', 'sbomProfiles'] : []),
-        ...(regulatoryPackagesAvailable(myUser.installationType) ? ['regulatory'] : []),
+        ...(regulatoryPackagesAvailable(myUser.installationType) && fdaSwitch.value.offered ? ['regulatory'] : []),
         ...(pro && !isDocument.value ? ['outputTriggers', 'Input Events'] : []),
         ...(pro ? ['locks', 'actionGuards'] : []),
         ...(isAdmin && pro ? ['Admin Settings'] : [])]

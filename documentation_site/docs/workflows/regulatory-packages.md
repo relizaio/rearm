@@ -6,6 +6,29 @@ A regulatory package is what ReARM assembles for one regulator from one release.
 
 Regulatory packages and submissions are ReARM Pro only. A ReARM Community Edition installation offers none: its UI shows no package settings and no submissions, and its server serves none. Today it has no such operation; once the shared code reaches it at a sync from Pro, a submission read answers an empty list and a submission act answers `EDITION_UNSUPPORTED`, while package settings stay ReARM Pro. See the [edition differences](../tea/#edition-differences) of the TEA page.
 
+## Switching FDA premarket on (preview)
+
+FDA premarket is a preview: its packages are not validated for a submission to the FDA. It is off by default, at two levels, and both must be on before anything of it is offered.
+
+1. **The installation.** The operator of the installation makes it available: the Helm value `fdaPremarketAvailable: true`, which sets the backend's `RELIZAPROP_FDA_PREMARKET_AVAILABLE`. Without it, no organization can switch FDA premarket on, and an attempt is refused with "FDA premarket (preview) is not available on this ReARM installation. The operator of the installation can make it available."
+2. **The organization.** An organization administrator switches it on under **Organization Settings > Regulatory**, with the switch **FDA premarket (preview)**. Anyone who can read the organization sees the switch; only an organization administrator changes it. Switching it off is always allowed.
+
+While FDA premarket is not offered (either level off):
+
+- The UI hides the FDA screens: the FDA half of a component's Medical device tab, a product's Submissions tab, the Regulatory tab of the component settings and of a release, and the package settings editors of the organization and of a perspective. The device class, UDI and support window fields of the Medical device tab stay.
+- The server refuses every act on an FDA premarket draft or submission (start, rebuild, confirm, finalize, discard, return, cancel, record as sent, add an FDA number, add a timeline entry, withdraw) with "FDA premarket (preview) is switched off for this organization. An organization administrator can switch it on under Organization Settings > Regulatory." The Prepare view answers `FDA_PREMARKET_OFF`. A package settings save that would leave `FDA_PREMARKET` enabled is refused, and so is a Medical device setup that asks for the FDA steps; a save that disables, follows a perspective or deletes is allowed.
+- The TEA device support statement is withdrawn from a release's collection on its next publish, with the same sentence as the skip reason.
+- Reads and downloads stay: the submissions, versions, drafts and package settings already stored are listed and read as before, and a version's zip downloads as before.
+
+Every package version built while FDA premarket is a preview carries the stamp **PREVIEW - not validated for submission**:
+
+- as the first footer line of every generated HTML document of the package (the cover summary, the vulnerability assessment summary, the missing information justification and the device support statement);
+- in `internal/README.txt`, from its fourth line, and in a draft's README;
+- in the record of review: the paragraph in `internal/record-of-review.html` and `"preview": true` in `internal/record-of-review.json`;
+- as `"preview": true` in the `build` object of `internal/manifest.json`.
+
+The build records whether it was a preview, and the stamp follows that record, never the switch: a version keeps its stamp when the switch is turned off later. A draft built before the stamp existed must be rebuilt before it can be confirmed or finalized.
+
 ## Package kinds and parts
 
 `FDA_PREMARKET` is the only package kind. Its parts, in the order the manifest lists them:
