@@ -120,6 +120,7 @@ export const UNKNOWN_REASON_TEXT: Record<string, string> = {
     SUPPLIER_PUBLISHES_NO_DATE: 'supplier publishes no end-of-support date',
     DISTRIBUTION_PUBLISHES_NO_HASH: 'distribution publishes no per-package hash',
     VENDORED_SOURCE_NO_HASH: 'vendored source, no distributed artifact to hash',
+    PUBLISHED_HASH_NOT_CAPTURED: 'the package registry publishes a hash for this component; the SBOM of the build did not record it',
     OTHER: 'see the manufacturer\'s recorded justification',
 }
 

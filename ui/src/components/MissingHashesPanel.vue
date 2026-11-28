@@ -44,10 +44,12 @@
                     <n-select v-model:value="input.code" :options="justifiedUnknownOptions(HASH_CODES)"
                         placeholder="Choose a reason" />
                 </n-form-item>
-                <n-form-item label="Explanation (required for Other)">
+                <div v-if="showsRegistryHint(input.code)" data-testid="missing-hashes-registry-hint"
+                    style="font-size: 12px; margin: -12px 0 12px;">{{ REGISTRY_HINT }}</div>
+                <n-form-item :label="HASH_EXPLANATION_LABEL">
                     <n-input v-model:value="input.text" type="textarea" :rows="2" />
                 </n-form-item>
-                <n-form-item label="Reason (audit only, never exported; required to clear)">
+                <n-form-item :label="HASH_REASON_LABEL">
                     <n-input v-model:value="input.reason" />
                 </n-form-item>
             </n-form>
@@ -87,7 +89,8 @@ import { NAlert, NButton, NCheckbox, NForm, NFormItem, NInput, NRadioButton, NRa
 import graphqlClient from '../utils/graphql'
 import { SELECTOR_FORM_OPTIONS, emptySelectorChoice } from '@/utils/bulkSelectorForm'
 import type { BulkSelectorChoice } from '@/utils/bulkSelectorForm'
-import { HASH_CODES, justifiedUnknownLabel, justifiedUnknownOptions } from '@/utils/justifiedUnknownLabels'
+import { HASH_CODES, HASH_EXPLANATION_LABEL, HASH_REASON_LABEL, REGISTRY_HINT, justifiedUnknownLabel,
+    justifiedUnknownOptions, showsRegistryHint } from '@/utils/justifiedUnknownLabels'
 import { NO_IDENTITY_SENTENCE, clearHashJustification, countHashlessBySelector, headLabel, loadHashlessComponents,
     loadReleaseSbomHeads, skippedKeysText, submitHashJustification, validateHashJustification }
     from '@/utils/releaseSbomHashJustification'

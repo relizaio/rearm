@@ -73,10 +73,13 @@ describe('the tables, each compared whole', () => {
             SUPPLIER_PUBLISHES_NO_DATE: 'supplier publishes no end-of-support date',
             DISTRIBUTION_PUBLISHES_NO_HASH: 'distribution publishes no per-package hash',
             VENDORED_SOURCE_NO_HASH: 'vendored source, no distributed artifact to hash',
+            // FDAW-159 test 8: FdaDocumentText.unknownReasonText(PUBLISHED_HASH_NOT_CAPTURED)
+            PUBLISHED_HASH_NOT_CAPTURED: 'the package registry publishes a hash for this component; the SBOM of the build did not record it',
             OTHER: 'see the manufacturer\'s recorded justification',
         })
         const members: JustifiedUnknownReason[] = ['NO_COMMITTED_END_OF_SUPPORT', 'COMMUNITY_PROJECT',
-            'SUPPLIER_PUBLISHES_NO_DATE', 'DISTRIBUTION_PUBLISHES_NO_HASH', 'VENDORED_SOURCE_NO_HASH', 'OTHER']
+            'SUPPLIER_PUBLISHES_NO_DATE', 'DISTRIBUTION_PUBLISHES_NO_HASH', 'VENDORED_SOURCE_NO_HASH',
+            'PUBLISHED_HASH_NOT_CAPTURED', 'OTHER']
         expect(Object.keys(UNKNOWN_REASON_TEXT).sort()).toEqual([...members].sort())
     })
 
@@ -91,7 +94,7 @@ describe('the tables, each compared whole', () => {
                 n++
             }
         }
-        expect(n).toBe(2 + 4 + 23 + 28 + 2 + 6)
+        expect(n).toBe(2 + 4 + 23 + 28 + 2 + 7)
         expectSweepControl()
         expect('NO_COMMITTED_END_OF_SUPPORT').toMatch(ENUM_RE)
     })
