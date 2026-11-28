@@ -8,7 +8,8 @@
 # builder's tools RUN fail the build on an older engine: the fda report on
 # test/fixtures/score/full.self.cdx.json must carry both "skippedTypes" (SCORE-20) and
 # "selfComponentsSkipped" (SCORE-59; pinned by SCORE-60 ADR-2) and must carry
-# "ruleSetVersion": "1" (FDAW-75, FDAW-125): a commit or release with another fda rule set needs
+# "ruleSetVersion": "2" (FDAW-75, FDAW-125; rule set 2 from FDAW-177/FDAW-159: the score counts present
+# elements only, and the report names the checks that rest on justifications only): a commit or release with another fda rule set needs
 # documentation_site/docs/workflows/fda-checker-rules.md replaced with its docs/fda-checker-rules.md,
 # and this number and the sum in documentation_site/Dockerfile changed, the fda report on
 # full.justified.cdx.json must carry a "justified" count of 1 or more (FDAW-13, FDAW-111), and
@@ -17,8 +18,8 @@
 FROM --platform=$BUILDPLATFORM golang:1.26.10-alpine3.24@sha256:27f2d3b83cfc5803c8078f8e730af0f7c431bf067afaec8f60a36fb763187cba AS rearm-cli
 ARG TARGETOS
 ARG TARGETARCH
-ARG REARM_CLI_COMMIT=c267f5a19a702b6db21e027f495df91fb2b86910
-ARG REARM_CLI_VERSION=26.10.17-11-gc267f5a1
+ARG REARM_CLI_COMMIT=115389f8f7b6d24db7ead124644267baf1f6b560
+ARG REARM_CLI_VERSION=26.10.17-13-g115389f8
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=readonly
 RUN apk add --no-cache git && \
     echo "$REARM_CLI_COMMIT" | grep -Eqx '[0-9a-f]{40}' && \
@@ -82,7 +83,7 @@ RUN if [ "$TARGETARCH" = "amd64" ]; then \
     rearm bomutils score --format json --profile fda --infile /tmp/engine-check.cdx.json > /tmp/engine-check.json && \
     grep -q '"skippedTypes"' /tmp/engine-check.json && \
     grep -q '"selfComponentsSkipped"' /tmp/engine-check.json && \
-    grep -q '"ruleSetVersion": "1"' /tmp/engine-check.json && \
+    grep -q '"ruleSetVersion": "2"' /tmp/engine-check.json && \
     rearm bomutils score --format json --profile fda --infile /tmp/engine-check-justified.cdx.json > /tmp/engine-check-justified.json && \
     grep -Eq '"justified": ?[1-9]' /tmp/engine-check-justified.json && \
     rearm bomutils merge-boms --name engine-check --version 1.0.0 --input-files /tmp/engine-check-a.cdx.json --input-files /tmp/engine-check-b.cdx.json --outfile /tmp/engine-check-merged.json 2> /tmp/engine-check-merge.err && \

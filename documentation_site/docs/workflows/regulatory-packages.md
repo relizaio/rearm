@@ -41,7 +41,7 @@ The build records whether it was a preview, and the stamp follows that record, n
 | `VULNERABILITY_ASSESSMENT` | `REQUIRED` | `INCLUDE` | `vulnerability-assessment.html` | `text/html; charset=utf-8` | The vulnerability assessment summary: each finding of the release with its assessment and, where one is recorded, its analyst and date |
 | `NARRATIVE` | `REQUIRED` | `INCLUDE` | `cover-summary.html` | `text/html; charset=utf-8` | The cover summary: the release's own, else the organization's template, as print-ready HTML. A version made before this release holds it as `narrative.txt`. |
 | `SUPPORT_ADDENDUM` | `REQUIRED` | `INCLUDE` | `support-addendum.csv` | `text/csv; charset=utf-8` | The software support addendum |
-| `MISSING_INFORMATION` | `REQUIRED` | `INCLUDE` | `missing-information.html` | `text/html; charset=utf-8` | The justification for missing SBOM information: each component of the package SBOM whose end-of-support date or hash is given as a justified unknown, and the reason, generated from that SBOM. |
+| `MISSING_INFORMATION` | `REQUIRED` | `INCLUDE` | `missing-information.html` | `text/html; charset=utf-8` | The justification for missing SBOM information: each component of the package SBOM whose end-of-support date or hash is given as a justified unknown, and the reason; for a missing hash, the manufacturer's explanation. Generated from that SBOM and the hash explanations recorded in ReARM. |
 | `DEVICE_SUPPORT_STATEMENT` | `OPTIONAL` | `EXCLUDE` | `device-support-statement.html` | `text/html; charset=utf-8` | The device software support statement; product releases only |
 | `RAW_ARTIFACTS` | `OPTIONAL` | `EXCLUDE` | no file | - | References to the release's own artifacts of the chosen artifact types |
 
@@ -81,7 +81,7 @@ The cover summary is the manufacturer's own text, under the device, version and 
 
 ### The missing-information justification
 
-The "Justification for missing SBOM information" lists each component of the package SBOM whose end-of-support date or hash is given as a justified unknown, grouped by reason, with counts read the way the readiness check counts them. It prints the reason code's text only: the free text of a justification is not printed.
+The "Justification for missing SBOM information" lists each component of the package SBOM whose end-of-support date or hash is given as a justified unknown, grouped by reason, with counts read the way the readiness check counts them, and the number of components that have a hash. It prints the reason code's text and, for a missing hash, the Explanation entered with the hash justification (never the audit Reason); the free text of an end-of-support justification is not printed. A hash justification with the reason Other and no Explanation, or one whose record changed during the build, refuses the build; so does an Explanation over 512 characters or holding a control character or a URL credential. The reason code `PUBLISHED_HASH_NOT_CAPTURED` ("the package registry publishes a hash for this component; the SBOM of the build did not record it") is the one for a component from npm, PyPI, Maven Central, NuGet, crates.io or another registry that publishes hashes, when the build SBOM did not record the hash.
 
 ### The vulnerability assessment summary
 
