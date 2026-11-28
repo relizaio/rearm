@@ -6,7 +6,8 @@
 import { humanizeEnum } from './fdaLabels'
 
 export type JustifiedUnknownReason = 'NO_COMMITTED_END_OF_SUPPORT' | 'COMMUNITY_PROJECT'
-    | 'SUPPLIER_PUBLISHES_NO_DATE' | 'DISTRIBUTION_PUBLISHES_NO_HASH' | 'VENDORED_SOURCE_NO_HASH' | 'OTHER'
+    | 'SUPPLIER_PUBLISHES_NO_DATE' | 'DISTRIBUTION_PUBLISHES_NO_HASH' | 'VENDORED_SOURCE_NO_HASH'
+    | 'PUBLISHED_HASH_NOT_CAPTURED' | 'OTHER'
 
 export const JUSTIFIED_UNKNOWN_LABELS: Record<JustifiedUnknownReason, string> = {
     NO_COMMITTED_END_OF_SUPPORT: 'No committed end of support',
@@ -14,6 +15,7 @@ export const JUSTIFIED_UNKNOWN_LABELS: Record<JustifiedUnknownReason, string> = 
     SUPPLIER_PUBLISHES_NO_DATE: 'Supplier publishes no end-of-support date',
     DISTRIBUTION_PUBLISHES_NO_HASH: 'Distribution publishes no per-package hash',
     VENDORED_SOURCE_NO_HASH: 'Vendored source, no distributed artifact to hash',
+    PUBLISHED_HASH_NOT_CAPTURED: 'Registry publishes a hash; the build SBOM did not record it',
     OTHER: 'Other (explain)'
 }
 
@@ -23,7 +25,22 @@ export const END_OF_SUPPORT_CODES: JustifiedUnknownReason[] =
 
 /** The codes the server accepts for a hash justification (JustifiedUnknownField.HASH). */
 export const HASH_CODES: JustifiedUnknownReason[] =
-    ['DISTRIBUTION_PUBLISHES_NO_HASH', 'VENDORED_SOURCE_NO_HASH', 'OTHER']
+    ['DISTRIBUTION_PUBLISHES_NO_HASH', 'VENDORED_SOURCE_NO_HASH', 'PUBLISHED_HASH_NOT_CAPTURED', 'OTHER']
+
+/** The hash panel's Explanation box: the text FDA reads in the missing-information document (FDAW-159 3.8). */
+export const HASH_EXPLANATION_LABEL = 'Explanation (printed in the FDA package\'s missing-information document; required for Other)'
+
+/** The hash panel's audit reason box: never printed (FDAW-159 3.8). */
+export const HASH_REASON_LABEL = 'Reason for this change (audit only, never printed; required to clear)'
+
+/** The hint under the hash reason select while a code a registry component rarely fits is chosen (FDAW-159 3.8). */
+export const REGISTRY_HINT = 'npm, PyPI, Maven Central and most package registries publish a hash: if the component'
+    + ' came from one, choose "Registry publishes a hash; the build SBOM did not record it".'
+
+/** Whether the panel shows {@link REGISTRY_HINT} for the chosen code: OTHER and DISTRIBUTION_PUBLISHES_NO_HASH. */
+export function showsRegistryHint (code: string | null | undefined): boolean {
+    return code === 'OTHER' || code === 'DISTRIBUTION_PUBLISHES_NO_HASH'
+}
 
 /** The server's bound on an unknown's text. */
 export const JUSTIFIED_UNKNOWN_TEXT_MAX = 512

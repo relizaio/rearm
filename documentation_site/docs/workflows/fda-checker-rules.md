@@ -1,4 +1,4 @@
-# `fda` checker rules, rule set 1
+# `fda` checker rules, rule set 2
 
 <!-- Generated: go test ./internal/bomscore -run TestFDARuleListDocument -update. Do not edit. -->
 
@@ -28,6 +28,8 @@ Source: FDA, "Cybersecurity in Medical Devices: Quality Management System Consid
 
 - A `DOCUMENT` check passes or fails on the document. A `COMPONENT` check passes when it judges at least one component and every component it judges has what the check asks for or, where the check takes one, a justification. With no component to judge it fails, at `0/0`: every `COMPONENT` check of a document without components, and the two support checks, with the note `no supportable component`, when they judge none of the components there are.
 - Level `REQUIRED`: a failing check makes the verdict `NOT_READY`, whatever the other checks say; with none failing, a check that could not be evaluated (`ERROR`) makes it `UNKNOWN`; with neither, the verdict is `READY`. Level `INFO`: reported, never changes the verdict.
+- The score is the mean, over the REQUIRED checks that passed or failed, of the share of judged components that have the element; a justified component does not count as having it.
+- `justifiedOnly` names each REQUIRED check that passes while no judged component has the element, because every one it counts is justified.
 - A component is every component of the document except the described one: CycloneDX every entry of `components[]`, nested ones included, but not `metadata.component` nor the components nested in it; SPDX every package the document does not describe. With `--skip-files`, file components (CycloneDX type `file`; SPDX 2.3 `primaryPackagePurpose` `FILE`) are left out of every `COMPONENT` check as well, and the report says so in `options.skipFiles`.
 - A name, version, author, producer, identifier, hash algorithm or hash value counts as missing when, blanks around it ignored, it is empty or is exactly `NOASSERTION` or `NONE`, in upper case.
 - The level-of-support values, the reason codes, the value `true` of `reliza:support:selfComponent`, the component types and the property names are matched exactly: no trimming, no case folding.
@@ -35,5 +37,5 @@ Source: FDA, "Cybersecurity in Medical Devices: Quality Management System Consid
 - End-of-support date forms. The value, blanks around it ignored, is read by Go's `time.Parse` with the layout `2006-01-02`, `2006-01-02T15:04:05Z07:00` or `2006-01-02T15:04:05`. Accepted, for example: `2030-01-02`, `2030-01-02T03:04:05Z`, `2030-01-02T03:04:05+02:00`, `2030-01-02T03:04:05`, `2030-01-02T03:04:05.5`, `2030-01-02T03:04:05,5Z`. Refused, for example: `20300102`, `2030-01`, `2030-02-30`, `2030-01-02T03:04`, `2030-01-02 03:04:05`, `2030-01-02t03:04:05`, `2030-01-02T03:04:05z`.
 - Level-of-support values: `abandoned`, `actively maintained`, `no longer maintained`.
 - A component the two support checks do not judge neither passes nor fails. In CycloneDX they do not judge a component whose `type` is one of `cryptographic-asset`, `data`, `device`, `file`, `machine-learning-model` (a component without a type is judged), nor a component with a property `reliza:support:selfComponent` of value `true`. In SPDX 2.3, `fda.component.end-of-support` does not judge a package whose `primaryPackagePurpose` is one of `DEVICE`, `FILE`.
-- Reason codes, each valid on either property: `COMMUNITY_PROJECT`, `DISTRIBUTION_PUBLISHES_NO_HASH`, `NO_COMMITTED_END_OF_SUPPORT`, `OTHER`, `SUPPLIER_PUBLISHES_NO_DATE`, `VENDORED_SOURCE_NO_HASH`.
+- Reason codes, each valid on either property: `COMMUNITY_PROJECT`, `DISTRIBUTION_PUBLISHES_NO_HASH`, `NO_COMMITTED_END_OF_SUPPORT`, `OTHER`, `PUBLISHED_HASH_NOT_CAPTURED`, `SUPPLIER_PUBLISHES_NO_DATE`, `VENDORED_SOURCE_NO_HASH`.
 - An SPDX 2.x document is always `NOT_READY` under this profile: `fda.component.support-level` fails.
