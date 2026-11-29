@@ -1,0 +1,82 @@
+// @vitest-environment happy-dom
+//
+// FDAW-164 U-2: the switch's state never offers by mistake: an error, a refusal and the OSS edition read as all
+// false, the query is skipped on OSS, and the label follows the preview text.
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
+import { ref } from 'vue'
+
+const query = vi.fn()
+vi.mock('@/utils/graphql', () => ({ default: { query: (...a: any[]) => query(...a), mutate: vi.fn() } }))
+vi.mock('@/utils/fetchClient', () => ({ fetchWithAuth: vi.fn(), fetchArrayBufferWithAuth: vi.fn() }))
+
+const { FDA_PREMARKET_SWITCH_QUERY, fdaPremarketLabel, fdaPremarketSwitchOf, useFdaPremarketSwitch } =
+    await import('./fdaPremarketSwitch')
+
+const OFF = { available: false, on: false, offered: false, previewText: null }
+const PREVIEW = 'PREVIEW - not validated for submission'
+
+describe('fdaPremarketSwitch (FDAW-164 U-2)', () => {
+    beforeEach(() => { query.mockReset() })
+
+    it('reads the organization with no-cache and takes exactly true', async () => {
+        query.mockResolvedValue({ data: { fdaPremarketSwitch: { available: true, on: true, offered: true, previewText: PREVIEW } } })
+        const h = useFdaPremarketSwitch(ref('o1'), ref('SAAS'))
+        await flushPromises()
+        expect(query.mock.calls).toEqual([[{ query: FDA_PREMARKET_SWITCH_QUERY, variables: { org: 'o1' }, fetchPolicy: 'no-cache' }]])
+        expect(h.fdaSwitch.value).toEqual({ available: true, on: true, offered: true, previewText: PREVIEW })
+        expect(h.loaded.value).toBe(true)
+    })
+
+    it('a query error gives all false', async () => {
+        query.mockRejectedValue(new Error('boom'))
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        const h = useFdaPremarketSwitch(ref('o1'), ref('SAAS'))
+        await flushPromises()
+        expect(h.fdaSwitch.value).toEqual(OFF)
+        expect(h.loadError.value).toBe(true)
+        warn.mockRestore()
+    })
+
+    it('a refused read (errors in the answer) gives all false', async () => {
+        query.mockResolvedValue({ errors: [{ message: 'denied' }], data: { fdaPremarketSwitch: { available: true, on: true, offered: true } } })
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        const h = useFdaPremarketSwitch(ref('o1'), ref('SAAS'))
+        await flushPromises()
+        expect(h.fdaSwitch.value).toEqual(OFF)
+        warn.mockRestore()
+    })
+
+    it('skips the query on OSS and without an organization, all false', async () => {
+        const h = useFdaPremarketSwitch(ref('o1'), ref('OSS'))
+        const g = useFdaPremarketSwitch(ref(''), ref('SAAS'))
+        await flushPromises()
+        expect(query).not.toHaveBeenCalled()
+        expect(h.fdaSwitch.value).toEqual(OFF)
+        expect(g.fdaSwitch.value).toEqual(OFF)
+    })
+
+    it('all false until loaded; apply() takes an answered state', async () => {
+        let resolve: (v: any) => void = () => {}
+        query.mockReturnValue(new Promise(r => { resolve = r }))
+        const h = useFdaPremarketSwitch(ref('o1'), ref('SAAS'))
+        expect(h.fdaSwitch.value).toEqual(OFF)
+        h.apply({ available: true, on: true, offered: true, previewText: PREVIEW })
+        resolve({ data: { fdaPremarketSwitch: { available: true, on: false, offered: false } } })
+        await flushPromises()
+        expect(h.fdaSwitch.value.offered).toBe(true) // the late read does not overwrite the applied answer
+    })
+
+    it('a served object is normalised: only exactly true counts, an empty preview text is none', () => {
+        expect(fdaPremarketSwitchOf(null)).toEqual(OFF)
+        expect(fdaPremarketSwitchOf({ available: 'true', on: 1, offered: null, previewText: '' })).toEqual(OFF)
+        expect(fdaPremarketSwitchOf({ available: true, on: false, offered: false, previewText: PREVIEW }))
+            .toEqual({ available: true, on: false, offered: false, previewText: PREVIEW })
+    })
+
+    it('the label follows the preview text', () => {
+        expect(fdaPremarketLabel(PREVIEW)).toBe('FDA premarket (preview)')
+        expect(fdaPremarketLabel(null)).toBe('FDA premarket')
+        expect(fdaPremarketLabel('')).toBe('FDA premarket')
+    })
+})
