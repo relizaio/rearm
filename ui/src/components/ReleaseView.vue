@@ -2853,6 +2853,7 @@ import { isSchemaDriftError } from '@/utils/graphqlDriftFallback'
 import { deviceWindowVariables } from '@/utils/deviceSupportWindowInput'
 import graphqlQueries from '@/utils/graphqlQueries'
 import submissionQueries from '@/utils/submissionQueries'
+import { FDA_PREMARKET_SWITCH_OFF, fdaPremarketSwitchOf, FdaPremarketSwitchState } from '@/utils/fdaPremarketSwitch'
 import { coverageDisplay } from '@/utils/supportCoverageDisplay'
 import type { CoverageDisplay } from '@/utils/supportCoverageDisplay'
 import { useBulkAttest, validateBulkInput, emptyBulkForm, groupNotWritten } from '@/utils/useBulkAttest'
@@ -4885,6 +4886,8 @@ async function loadTeaPublication () {
 // own read behind submissionsAvailable, never the shared release fragments; the same fire-and-forget
 // shape and sequence counter as loadTeaPublication. Empty hides the Regulatory submissions block.
 const regulatoryPackageKinds: Ref<string[]> = ref([])
+/** FDAW-164 3.11: the release's FDA premarket (preview) switch, from the same read; all false until loaded. */
+const fdaSwitch: Ref<FdaPremarketSwitchState> = ref({ ...FDA_PREMARKET_SWITCH_OFF })
 const regulatoryKindsRelease: Ref<string> = ref('')
 let regulatoryKindsLoadSeq = 0
 async function loadRegulatoryPackageKinds () {
@@ -4892,6 +4895,7 @@ async function loadRegulatoryPackageKinds () {
     const forRelease = releaseUuid.value
     if (regulatoryKindsRelease.value !== forRelease) {
         regulatoryPackageKinds.value = []
+        fdaSwitch.value = { ...FDA_PREMARKET_SWITCH_OFF }
         regulatoryKindsRelease.value = forRelease
     }
     if (!submissionsAvailable(myUser?.installationType)) return
@@ -4903,6 +4907,7 @@ async function loadRegulatoryPackageKinds () {
         })
         if (seq !== regulatoryKindsLoadSeq) return
         regulatoryPackageKinds.value = response.data?.release?.regulatoryPackageKinds ?? []
+        fdaSwitch.value = fdaPremarketSwitchOf(response.data?.release?.fdaPremarketSwitch)
     } catch (e) {
         console.warn('Failed to load the regulatory package kinds of release', e)
     }
@@ -4944,11 +4949,11 @@ watch(teaTabShown, (shown) => {
 })
 
 /**
- * The Regulatory tab: Pro, not a document round, and a kind the release offers (switched on for its
- * component, or one it already holds a submission of).
+ * The Regulatory tab: Pro, not a document round, a kind the release offers (switched on for its
+ * component, or one it already holds a submission of), and FDA premarket offered (FDAW-164).
  */
 const regulatoryTabShown: ComputedRef<boolean> = computed(() => submissionsAvailable(myUser?.installationType)
-    && !isDocumentRound.value && regulatoryPackageKinds.value.length > 0)
+    && !isDocumentRound.value && regulatoryPackageKinds.value.length > 0 && fdaSwitch.value.offered)
 
 // As the TEA tab: a Regulatory tab that goes away while open falls back to Components.
 watch(regulatoryTabShown, (shown) => {

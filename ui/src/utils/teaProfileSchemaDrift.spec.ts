@@ -271,6 +271,10 @@ const ceFieldOf = (type: string, field: string) => {
 const ceHasPackageEnabled = () => ceFieldOf('PackageSettings', 'enabled')
 const ceHasReleaseKinds = () => ceFieldOf('Release', 'regulatoryPackageKinds')
 const ceHasComponentKinds = () => ceFieldOf('Component', 'regulatoryPackageKinds')
+// FDAW-164 3.11: the kinds reads also carry the FDA premarket switch, which CE does not serve while the CE sync is
+// deferred; the reads stay behind the Pro gates.
+const ceHasReleaseSwitch = () => ceFieldOf('Release', 'fdaPremarketSwitch')
+const ceHasComponentSwitch = () => ceFieldOf('Component', 'fdaPremarketSwitch')
 // Whether the CE Mutation type has the field (FDAW-32 3.2): the canary of a draft verb's document.
 const ceMutation = (name: string) => Boolean(ceSchema.getMutationType()?.getFields()[name])
 // The CE canary of each submission document (FDAW-32 3.2): the CE catch-up turns them true with no UI edit.
@@ -343,12 +347,14 @@ describe('SBOM profile, package settings and submission documents (TEA-30) and t
             if (name === 'PackageKindsGql' || name === 'DeletePackageSettingsGql') continue
             expect(doc.loc!.source.body, name).toMatch(/\benabled\b/)
         }
-        expect(validate(ceSchema, RELEASE_KINDS).length === 0).toBe(ceHasReleaseKinds())
-        expect(validate(ceSchema, COMPONENT_KINDS).length === 0).toBe(ceHasComponentKinds())
+        expect(validate(ceSchema, RELEASE_KINDS).length === 0).toBe(ceHasReleaseKinds() && ceHasReleaseSwitch())
+        expect(validate(ceSchema, COMPONENT_KINDS).length === 0).toBe(ceHasComponentKinds() && ceHasComponentSwitch())
     })
 
     it('FDAW-4 (T9): the product kinds read and the actor names validate against the CE schema of this checkout', () => {
-        expect(validate(ceSchema, COMPONENT_KINDS).map(e => e.message)).toEqual([])
+        // FDAW-164: but for the FDA premarket switch, which CE does not serve until the deferred CE sync
+        expect(validate(ceSchema, COMPONENT_KINDS).map(e => e.message)).toEqual(ceHasComponentSwitch() ? []
+            : ["Cannot query field \"fdaPremarketSwitch\" on type \"Component\"."])
         expect(SUBMISSION_DOCS.SubmissionsOfReleaseGql.loc!.source.body).toMatch(/createdByName lastActByName withdrawnByName/)
         // Round 4 (D8): the head's acts carry the actor, so the cancelled block can say removed user.
         expect(SUBMISSION_DOCS.SubmissionsOfReleaseGql.loc!.source.body).toMatch(/acts \{[^}]*\bactor actorName\b/)

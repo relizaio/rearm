@@ -195,14 +195,15 @@ query SubmissionReleasesOfBranch($branch: ID!, $numRecords: Int) {
 // submission of): its own read, never the shared release fragments, for the reason above.
 const RELEASE_REGULATORY_PACKAGE_KINDS = gql`
 query ReleaseRegulatoryPackageKinds($releaseID: ID!, $orgID: ID) {
-    release(releaseUuid: $releaseID, orgUuid: $orgID) { uuid regulatoryPackageKinds }
+    release(releaseUuid: $releaseID, orgUuid: $orgID) { uuid regulatoryPackageKinds fdaPremarketSwitch { available on offered previewText } }
 }`
 
 // The kinds switched on for a product or component (task FDAW-4, B18): the product tab links a release
 // to its draft only for these. Its own read, never a shared component fragment: CE must keep reading components.
+// With the FDA premarket (preview) switch as the component's caller may read it (FDAW-164 3.11).
 const COMPONENT_REGULATORY_PACKAGE_KINDS = gql`
 query ComponentRegulatoryPackageKinds($componentUuid: ID!) {
-    component(componentUuid: $componentUuid) { uuid regulatoryPackageKinds }
+    component(componentUuid: $componentUuid) { uuid regulatoryPackageKinds fdaPremarketSwitch { available on offered previewText } }
 }`
 
 export default {

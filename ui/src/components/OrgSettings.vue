@@ -894,7 +894,7 @@
                                         :names="perspectiveNamesMap"
                                         @changed="reloadPerspectiveSbomConsumers" />
                                 </n-collapse-item>
-                                <n-collapse-item v-if="regulatoryPackagesAvailable(myUser.installationType)"
+                                <n-collapse-item v-if="regulatoryPackagesAvailable(myUser.installationType) && fdaSwitch.offered"
                                     title="Package settings of this perspective" name="package-settings">
                                     <PackageSettingsEditor
                                         ref="perspectivePackageEditor"
@@ -1418,14 +1418,21 @@
                             :components="teaNamedObjects" />
                     </n-tab-pane>
                     <n-tab-pane name="regulatory" tab="Regulatory" v-if="regulatoryPackagesAvailable(myUser.installationType)">
+                        <FdaPremarketSwitchSetting
+                            :org-uuid="orgResolved"
+                            :is-org-admin="isOrgAdmin"
+                            :installation-type="myUser.installationType"
+                            @changed="applyFdaSwitch" />
                         <div class="mt-4" data-testid="org-regulatory-block">
-                            <h5>Regulatory package settings</h5>
-                            <PackageSettingsEditor
-                                :org-uuid="orgResolved"
-                                scope="ORGANIZATION"
-                                :is-writable="isOrgAdmin"
-                                :installation-type="myUser.installationType"
-                                :names="perspectiveNamesMap" />
+                            <template v-if="fdaSwitch.offered">
+                                <h5>Regulatory package settings</h5>
+                                <PackageSettingsEditor
+                                    :org-uuid="orgResolved"
+                                    scope="ORGANIZATION"
+                                    :is-writable="isOrgAdmin"
+                                    :installation-type="myUser.installationType"
+                                    :names="perspectiveNamesMap" />
+                            </template>
                             <SubmissionSecondConfirmerSetting
                                 :org-uuid="orgResolved"
                                 :is-writable="isOrgAdmin" />
@@ -1565,6 +1572,8 @@ import SbomProfilesPanel from './SbomProfilesPanel.vue'
 import SbomProfileOverrides from './SbomProfileOverrides.vue'
 import PackageSettingsEditor from './PackageSettingsEditor.vue'
 import SubmissionSecondConfirmerSetting from './SubmissionSecondConfirmerSetting.vue'
+import FdaPremarketSwitchSetting from './FdaPremarketSwitchSetting.vue'
+import { useFdaPremarketSwitch } from '@/utils/fdaPremarketSwitch'
 import { regulatoryPackagesAvailable } from '@/utils/packageSettings'
 import { teaConfirmBeforeMembership, teaMembershipDelta, teaProfilesAvailable } from '@/utils/teaProfile'
 import { loadTeaDocument } from '@/utils/teaDocuments'
@@ -1938,6 +1947,9 @@ if (route.params.orguuid) {
 } else {
     orgResolved.value = myorg.value.uuid
 }
+// FDAW-164: the FDA premarket (preview) switch; the package settings editors show only while it is offered.
+const { fdaSwitch, apply: applyFdaSwitch } = useFdaPremarketSwitch(orgResolved,
+    computed(() => myUser.value?.installationType))
 const isOrgAdmin: ComputedRef<boolean> = computed((): any => {
     let isOrgAdmin = false
     if (myUser.value && myUser.value.permissions) {

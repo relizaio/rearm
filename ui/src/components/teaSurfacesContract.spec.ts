@@ -314,7 +314,8 @@ describe('TEA surfaces contract', () => {
         expect(dialog).toContain('@changed="reloadPerspectiveSbomConsumers"')
         expect(dialog.indexOf('<PackageSettingsEditor')).toBeGreaterThan(dialog.indexOf('<SbomProfileOverrides'))
         expect(dialog).toContain('ref="perspectivePackageEditor"')
-        expect(dialog).toContain('v-if="regulatoryPackagesAvailable(myUser.installationType)"')
+        // FDAW-164: and only while FDA premarket is offered
+        expect(dialog).toContain('v-if="regulatoryPackagesAvailable(myUser.installationType) && fdaSwitch.offered"')
         const fn = os.slice(os.indexOf('function reloadPerspectiveSbomConsumers'), os.indexOf('\n}\n', os.indexOf('function reloadPerspectiveSbomConsumers')))
         expect(fn).toContain('perspectiveTeaEditor.value?.reloadCatalog()')
         expect(fn).toContain('perspectivePackageEditor.value?.reloadCatalog()')
@@ -329,7 +330,8 @@ describe('TEA surfaces contract', () => {
         }
         const tea = paneOf('<n-tab-pane name="tea" tab="TEA" v-if="teaProfilesAvailable(myUser.installationType)">')
         const sbom = paneOf('<n-tab-pane name="sbomProfiles" tab="SBOM Profiles" v-if="teaProfilesAvailable(myUser.installationType)">')
-        const reg = paneOf('<n-tab-pane name="regulatory" tab="Regulatory" v-if="regulatoryPackagesAvailable(myUser.installationType)">')
+        // FDAW-164: the Regulatory tab is FDA-only today, so it shows only while FDA premarket is offered
+        const reg = paneOf('<n-tab-pane name="regulatory" tab="Regulatory" v-if="regulatoryPackagesAvailable(myUser.installationType) && fdaSwitch.offered">')
         expect(sbom.at).toBeGreaterThan(tea.at)
         expect(reg.at).toBeGreaterThan(sbom.at)
         expect(reg.at).toBeLessThan(cv.indexOf('tab="Actions"'))
@@ -379,7 +381,8 @@ describe('TEA surfaces contract', () => {
     it('ComponentView carries the Submissions tab after the branches tab, bound to the page branches and refresh token', () => {
         const cv = src('ComponentView.vue')
         const branches = cv.indexOf('<n-tab-pane name="branches"')
-        const line = `<n-tab-pane v-if="componentData?.type === 'PRODUCT' && submissionsAvailable(myUser.installationType)" name="submissions" tab="Submissions">`
+        // FDAW-164: shown only while FDA premarket is offered
+        const line = `<n-tab-pane v-if="componentData?.type === 'PRODUCT' && submissionsAvailable(myUser.installationType) && fdaSwitch.offered" name="submissions" tab="Submissions">`
         const subs = cv.indexOf(line)
         expect(branches).toBeGreaterThan(0)
         expect(subs).toBeGreaterThan(branches)
@@ -411,8 +414,9 @@ describe('TEA surfaces contract', () => {
         expect(pane).toContain(':narrative-override="releaseNarrativeBaseline"')
         expect(pane).toContain(':org-narrative="orgNarrativeDefault"')
         expect(pane).toContain('@narrative-saved="onSubmissionNarrativeSaved"')
-        // The gate: Pro, not a document round, and a kind the release offers or holds a submission of.
-        expect(rv).toMatch(/const regulatoryTabShown: ComputedRef<boolean> = computed\(\(\) => submissionsAvailable\(myUser\?\.installationType\)\s*&& !isDocumentRound\.value && regulatoryPackageKinds\.value\.length > 0\)/)
+        // The gate: Pro, not a document round, a kind the release offers or holds a submission of, and (FDAW-164,
+        // the last term) FDA premarket offered.
+        expect(rv).toMatch(/const regulatoryTabShown: ComputedRef<boolean> = computed\(\(\) => submissionsAvailable\(myUser\?\.installationType\)\s*&& !isDocumentRound\.value && regulatoryPackageKinds\.value\.length > 0 && fdaSwitch\.value\.offered\)/)
         // An open Regulatory tab that goes away falls back to Components, as the TEA tab does.
         expect(rv).toMatch(/watch\(regulatoryTabShown, \(shown\) => \{\s*if \(!shown && activeTab\.value === 'regulatory'\) activeTab\.value = 'components'\s*\}\)/)
         const components = rv.indexOf('<n-tab-pane name="components" tab="Components">')
@@ -439,7 +443,8 @@ describe('TEA surfaces contract', () => {
         expect(fetch.slice(0, fetch.indexOf('\n}\n'))).toContain('loadRegulatoryPackageKinds()')
         const q = src('../utils/graphqlQueries.ts')
         expect(q).not.toContain('regulatoryPackageKinds')
-        expect(src('../utils/submissionQueries.ts')).toContain('release(releaseUuid: $releaseID, orgUuid: $orgID) { uuid regulatoryPackageKinds }')
+        // FDAW-164: with the FDA premarket switch as the release's caller may read it
+        expect(src('../utils/submissionQueries.ts')).toContain('release(releaseUuid: $releaseID, orgUuid: $orgID) { uuid regulatoryPackageKinds fdaPremarketSwitch { available on offered previewText } }')
     })
 
     it('ReleaseView shows the SBOM profile of each TEA entry in a Profile column after Type; the Name column is gone (design 3.3.7)', () => {
