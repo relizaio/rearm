@@ -2239,7 +2239,7 @@
                             Overrides the organization default below, for this release only.
                             Leave it empty to inherit. Clearing a saved override returns this
                             release to the default &mdash; it does not remove the
-                            justification from the generated documents.
+                            cover summary from the generated documents.
                         </p>
                         <n-input v-model:value="releaseNarrative" type="textarea" :rows="5"
                             style="max-width: 760px;"
@@ -2250,7 +2250,7 @@
                         <div style="margin-top: 8px;">
                             <n-button v-if="isWritable" size="small" type="primary"
                                 :disabled="!releaseNarrativeDirty" :loading="savingReleaseNarrative"
-                                @click="saveReleaseNarrative">Save justification</n-button>
+                                @click="saveReleaseNarrative">Save cover summary</n-button>
                             <span v-if="!releaseNarrativeIsOverridden" class="text-muted"
                                 style="font-size: 12px; margin-left: 10px;">
                                 This release currently inherits the organization default.
@@ -2268,7 +2268,7 @@
                                 style="max-width: 760px;" readonly :value="orgNarrativeDefault" />
                             <span v-else class="text-muted" style="font-size: 12px;">
                                 No organization default has been authored yet. With no override
-                                here either, generated documents carry no justification section.
+                                here either, a package that requires a cover summary cannot be built.
                             </span>
                         </div>
                     </div>
@@ -3204,8 +3204,8 @@ async function saveReleaseNarrative () {
             // stating the opposite of what the operator had just done. OrgSettings gets this
             // right with the same else-branch.
             notify('success', 'Saved', releaseNarrativeBaseline.value
-                ? 'Release justification updated.'
-                : 'Release justification cleared; this release now inherits the organization default.')
+                ? 'Release cover summary updated.'
+                : 'Release cover summary cleared; this release now inherits the organization default.')
         } else {
             notify('warning', 'Save Warning', 'Save completed but no response received.')
         }

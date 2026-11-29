@@ -1158,13 +1158,16 @@
                                         <n-input v-model:value="orgSettings.fdaAssessmentNarrative"
                                             :disabled="savingOrgSettings" :maxlength="FDA_PROSE_MAX_LENGTH" show-count
                                             type="textarea" :rows="5" style="max-width: 760px;"
-                                            placeholder="How components were assessed, and why an upstream end-of-support date is unavailable for most of them." />
+                                            placeholder="A short summary of the device software in this release and of what its package contains." />
                                         <span class="text-muted" style="margin-top: 4px; max-width: 760px;">
-                                            What the guidance asks for literally: the justification
-                                            for why per-component support information cannot be
-                                            included. Most components in a real SBOM have no
-                                            published upstream date, so this is the centre of the
-                                            submission, not a footnote.
+                                            The starting text for each release's cover summary: the
+                                            manufacturer's own summary of the release and its package,
+                                            printed unchanged as the package's cover summary document.
+                                            It has no fixed eSTAR slot; use it in a cover letter or to
+                                            introduce the cybersecurity documents. It is not the
+                                            justification for missing information, which ReARM generates
+                                            from the package SBOM. Finalize needs each release's own
+                                            cover summary, different from this template.
                                         </span>
                                     </div>
                                 </n-form-item>
