@@ -3,8 +3,9 @@
 // The release Safety Context tab: a row names the broader level it overrides, and a level
 // carried from a previous package version is marked with that version. On a product release the
 // tab is the device view: a "Release" column, the summary card and completeness banners.
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import { NDataTable } from 'naive-ui'
 import { columnsScrollX, rulesSentences } from '@/utils/safetyContextView'
 
@@ -37,6 +38,14 @@ function releaseView (rows: any[], over: any = {}) {
     }
 }
 
+function setWidth (px: number) {
+    (window as any).happyDOM.setViewport({ width: px, height: 800 })
+}
+
+function restoreWidth () {
+    (window as any).happyDOM.setViewport({ width: 1024, height: 768 })
+}
+
 async function mounted (rows: any[], over: any = {}) {
     // Routed by query document: the tab asks the release summary first, then the view.
     query.mockImplementation(({ query: doc }: any) => Promise.resolve(docName(doc) === 'GetSafetyContextReleaseSummary'
@@ -51,7 +60,8 @@ async function mounted (rows: any[], over: any = {}) {
 }
 
 describe('SAFE-37 layout', () => {
-    beforeEach(() => { query.mockReset() })
+    beforeEach(() => { query.mockReset(); setWidth(1280) })
+    afterEach(() => { restoreWidth() })
 
     const HOSTILE = 'pkg:generic/acme/<img src=x onerror=alert(1)>@1'
 
@@ -178,6 +188,84 @@ describe('SAFE-37 layout', () => {
         expect(pCols[0].key).toBe('appliesToRelease')
         expect(pCols[0].width).toBe(120)
         expect(pTable.props('scrollX')).toBe(1370)
+    })
+})
+
+describe('SAFE-40 phone width', () => {
+    beforeEach(() => { query.mockReset() })
+    afterEach(() => { restoreWidth() })
+
+    const NARROW_WIDTHS = [
+        ['componentPurl', 180], ['assetRefId', 110], ['schemeKey', 100], ['scope', 130], ['levelRaw', 150],
+        ['recordStatus', 120], ['acceptedVia', 140], ['issuerClassEffective', 110], ['sourceArtifact', 130]
+    ]
+
+    function table (w: any) {
+        return w.findComponent(NDataTable)
+    }
+
+    function columns (w: any): any[] {
+        return table(w).props('columns')
+    }
+
+    function fixedRightSourceCells (w: any) {
+        return w.findAll('td[data-col-key="sourceArtifact"]').filter((c: any) => c.classes().includes('n-data-table-td--fixed-right'))
+    }
+
+    function expectNarrow (w: any, scrollX: number) {
+        expect(columns(w).some((c: any) => 'fixed' in c)).toBe(false)
+        expect(table(w).props('scrollX')).toBe(scrollX)
+        expect(table(w).props('scrollX')).toBe(columnsScrollX(columns(w)))
+        expect(w.findAll('td.n-data-table-td--fixed-right').length).toBe(0)
+    }
+
+    function expectWide (w: any) {
+        const cols = columns(w)
+        expect(table(w).props('scrollX')).toBe(1250)
+        expect(cols.find((c: any) => c.key === 'componentPurl').width).toBe(260)
+        expect(cols[cols.length - 1].key).toBe('sourceArtifact')
+        expect(cols[cols.length - 1].fixed).toBe('right')
+        const source = w.findAll('td[data-col-key="sourceArtifact"]')
+        expect(source.length).toBeGreaterThan(0)
+        expect(fixedRightSourceCells(w).length).toBe(source.length)
+    }
+
+    it('c1 below 768 px no column is pinned and Component is 180 wide; 768 px and up as SAFE-37', async () => {
+        setWidth(375)
+        const w = await mounted([row({})])
+        expect(columns(w).map((c: any) => [c.key, c.width])).toEqual(NARROW_WIDTHS)
+        expectNarrow(w, 1170)
+        const cell = w.findAll('[data-col-key="componentPurl"]')[1]
+        expect(cell.find('[data-testid="safety-component-name"]').text()).toBe('pump 1.1.0')
+        expect(cell.find('[data-testid="safety-component-purl"]').text()).toBe('pkg:generic/acme/pump@1.1.0')
+
+        const p = await mounted([row({})], { productView: true })
+        expect(columns(p)[0].key).toBe('appliesToRelease')
+        expect(columns(p)[0].width).toBe(120)
+        expect(columns(p)[1].key).toBe('componentPurl')
+        expect(columns(p)[1].width).toBe(180)
+        expectNarrow(p, 1290)
+
+        setWidth(767)
+        const at767 = await mounted([row({})])
+        expectNarrow(at767, 1170)
+
+        setWidth(768)
+        const at768 = await mounted([row({})])
+        expectWide(at768)
+    })
+
+    it('c1 the levels table follows a window resize across 768 px without a reload', async () => {
+        setWidth(1280)
+        const w = await mounted([row({})])
+        expectWide(w)
+        setWidth(375)
+        await nextTick()
+        expect(columns(w).map((c: any) => [c.key, c.width])).toEqual(NARROW_WIDTHS)
+        expectNarrow(w, 1170)
+        setWidth(1280)
+        await nextTick()
+        expectWide(w)
     })
 })
 

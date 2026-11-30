@@ -182,6 +182,7 @@ import {
 } from '@/graphql/safetyContext'
 import SafetyContextSourceModal from './SafetyContextSourceModal.vue'
 import { renderComponentCell } from './safetyComponentCell'
+import { layoutColumns, useTableLayout } from './safetyTableLayout'
 
 const props = defineProps<{
     orgUuid?: string
@@ -475,6 +476,7 @@ function iconButton (title: string, icon: any, type: any, onClick: () => void, d
         { default: () => h(NIcon, null, { default: () => h(icon) }) })
 }
 
+const layout = useTableLayout()
 const columns = computed(() => {
     const cols: any[] = [
         { title: 'Component', key: 'componentPurl', width: 260, render: (r: any) => renderComponentCell(r.componentPurl) },
@@ -567,7 +569,7 @@ const columns = computed(() => {
             return h('span', {}, buttons)
         }
     })
-    return cols
+    return layoutColumns(cols, layout.value)
 })
 const scrollX = computed(() => columnsScrollX(columns.value))
 </script>
