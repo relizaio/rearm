@@ -553,6 +553,10 @@ VDR exports can optionally be scoped to a historical point in time:
 
 When no snapshot option is set, the export reflects the current state of findings.
 
+### Ratings
+
+Each vulnerability's first rating is the finding's severity, with `method: other` and a justification that says whether an assessment set it or it is as reported by the scan or import that found the finding; it is not a CVSS rating. Then comes one CVSS rating per version ReARM holds for the vulnerability (v4.0, v3.1 or 3.0, v2.0), each with its score, band, vector and source (NVD, GitHub Advisory, OSV or VulnDB, with a link to the advisory where its id is a known form). A score ReARM computed from a published vector says so in its justification, and a CVSS v3 score whose minor version is not recorded is written with `method: other` and says so. When ReARM holds no CVSS score for the vulnerability, the finding's rating says that instead.
+
 ### Output Formats
 
 - **JSON** — CycloneDX 1.6 VDR JSON file
@@ -568,6 +572,10 @@ Exports a [Vulnerability Exploitability eXchange](https://www.cisa.gov/sites/def
 |---|---|
 | **CycloneDX 1.6 VEX (JSON)** | CycloneDX VEX-only BOM — vulnerabilities with `analysis` blocks, no component tree |
 | **OpenVEX 0.2.0 (JSON)** | [OpenVEX](https://openvex.dev/) statements, strict L15-compliant |
+
+### Ratings
+
+A CycloneDX VEX carries the same ratings as the VDR (see [VDR Export](#ratings)): first the finding's severity with `method: other` and a justification that says whether an assessment set it, then one CVSS rating per version ReARM holds, each with score, band, vector and source. OpenVEX has no ratings.
 
 ### Statement Selection
 
