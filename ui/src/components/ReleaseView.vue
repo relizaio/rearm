@@ -228,14 +228,16 @@
                         style="color: #999; font-size: 12px; margin-top: -8px; margin-bottom: 10px; max-width: 620px;">
                         {{ exportSupportHint }}
                     </div>
-                    <!-- The CE SYNC-LAG case, which is NOT the org-disabled one above: a backend
+                    <!-- The older-server case, which is NOT the org-disabled one above: a backend
                          that does not declare the setting at all has nothing the operator can go
                          and change, so the switch is absent and this says why. The two hints
                          never show together. -->
                     <div v-if="!orgSupportInjectionSupported"
                         style="color: #999; font-size: 12px; margin-bottom: 10px; max-width: 620px;">
                         This server does not offer the support-metadata disclosure yet, so that
-                        option is not shown. A ReARM CE installation gains it at its next sync.
+                        option is not shown. The server runs an older version of ReARM, from
+                        before this feature.
+                        Updating the server adds it.
                     </div>
                     <n-form-item>
                         <span style="display: inline-flex; align-items: center;">
@@ -1668,6 +1670,8 @@
                 <n-alert v-if="teaBanner" data-testid="tea-public-banner" type="error" :closable="false" style="margin: 4px 0;">
                     {{ teaBanner }}
                 </n-alert>
+                <upstream-ingested-marker v-if="upstreamMarkerAvailable && upstreamMarkerOrg" subject="RELEASE" :org-uuid="upstreamMarkerOrg"
+                                          :uuid="releaseUuid" :is-org-admin="isOrgAdmin" @snapshot-artifacts="onSnapshotArtifacts" />
             </div>
         </div>
 
@@ -2311,6 +2315,7 @@
                             <div><strong>State: </strong>{{ teaView.publication.state }} ({{ teaView.publication.exposure }})</div>
                             <div v-if="teaView.publication.state === 'HIDDEN'" data-testid="tea-hidden"><strong>Hidden from TEA:</strong> TEA readers no longer see this release.</div>
                             <div v-if="teaConcealedLine" data-testid="tea-concealed">{{ teaConcealedLine }}</div>
+                            <div v-if="teaNoAggregateLine" data-testid="tea-no-aggregate">{{ teaNoAggregateLine }}</div>
                             <div><strong>TEA release id: </strong>{{ teaView.publication.uuid }}
                                 <Icon class="clickable" style="margin-left: 5px;" size="14" title="Copy" @click="copyToClipboard(teaView.publication.uuid)"><Copy20Regular/></Icon>
                             </div>
@@ -2844,7 +2849,8 @@ import { formatNarrativeChange } from '@/utils/narrativeHistory'
 import { generatedArtifactRows, belongsToLabel, syntheticArtifactsAvailable, syntheticHistoryText, generatedArtifactDownloadRef, generatedArtifactOrigin } from '@/utils/generatedArtifacts'
 import { teaProfilesAvailable, teaSourceLabel } from '@/utils/teaProfile'
 import { teaActLabel, teaActProgress, type TeaAct, teaPublishConfirm, teaHideConfirm, teaPublicUrlText, teaPublishSummary, teaCollectionRows, teaEntryRows,
-    teaPublicationBanner, teaPublicationHistoryText, teaConcealedText, teaPublishedWithText, teaActErrorText } from '@/utils/teaPublication'
+    teaPublicationBanner, teaPublicationHistoryText, teaConcealedText, teaPublishedWithText, teaActErrorText,
+    teaNoSbomConfirmAvailable, teaPublishVariables, teaNoAggregateText, type TeaReleaseWithoutSbom } from '@/utils/teaPublication'
 import { loadTeaWithdrawn, teaMarkWithdrawn, teaWithdrawnNotice, TEA_WITHDRAWN_UNKNOWN, type TeaWithdrawnState } from '@/utils/teaWithdrawn'
 import { runTeaPublishFlow } from '@/utils/teaPublishFlow'
 import type { TeaShare } from '@/utils/teaPublication'
@@ -2926,6 +2932,8 @@ import { resolveApprovalRoles } from '@/utils/approvalRoles'
 import { isLockedByOwnVote, isVotingClosed, myVotes, othersVoteCounts, VOTING_CLOSED_TITLE } from '@/utils/approvalMatrix'
 import { exportFindingsToPdf } from '@/utils/pdfExport'
 import { lifecycleLabel } from '@/utils/lifecycle'
+import UpstreamIngestedMarker from '@/components/upstream/UpstreamIngestedMarker.vue'
+import { isSnapshotArtifact, upstreamSourcesAvailable } from '@/utils/upstream'
 import { PackageURL } from 'packageurl-js'
 
 const route = useRoute()    
@@ -3508,6 +3516,16 @@ const pullRequest: ComputedRef<any> = computed((): any => {
 
 const releaseUuid: Ref<string> = ref(props.uuidprop ?? route.params.uuid.toString())
 const release: Ref<any> = ref({})
+
+// Upstream sources (ReARM Pro): the marker of a release an upstream source ingested, shown only
+// behind the edition gate; it reads its own data and names the artifacts of the ingested snapshot,
+// which the artifact table keeps read-only.
+const upstreamMarkerAvailable = computed((): boolean => upstreamSourcesAvailable(store.getters.myuser?.installationType))
+const upstreamMarkerOrg = computed((): string => release.value?.orgDetails?.uuid || release.value?.org || '')
+const snapshotArtifacts: Ref<ReadonlySet<string>> = ref(new Set<string>())
+function onSnapshotArtifacts (artifacts: string[]) {
+    snapshotArtifacts.value = new Set(artifacts)
+}
 /** A document round's release (RD2-24): shown as the round, without the software panels. */
 const isDocumentRound = computed(() => !!release.value?.document)
 const roundTask = ref<any>(null)
@@ -4916,6 +4934,8 @@ async function loadRegulatoryPackageKinds () {
 const teaBanner: ComputedRef<string | null> = computed(() => teaPublicationBanner(teaView.value))
 const teaConcealedLine: ComputedRef<string | null> = computed(() => teaConcealedText(teaView.value?.publication,
     updatedRelease.value?.lifecycle))
+// A served publication whose latest collection lists no aggregated SBOM (TPF-257).
+const teaNoAggregateLine: ComputedRef<string | null> = computed(() => teaNoAggregateText(teaView.value))
 const teaCollections: ComputedRef<any[]> = computed(() => teaCollectionRows(teaView.value?.collections))
 
 function teaPerspectiveNames (): Record<string, string> {
@@ -4973,10 +4993,42 @@ async function onSubmissionNarrativeSaved () {
 }
 
 /**
+ * The releases a publish of this release would publish without an SBOM (TPF-257), read on the click
+ * and never on page load: the server walks the product's component releases for it. Null when the
+ * read failed; the error dialog has then been shown and nothing is to be sent.
+ */
+async function loadTeaReleasesWithoutSbom (release: string): Promise<TeaReleaseWithoutSbom[] | null> {
+    try {
+        const resp: any = await graphqlClient.query({
+            query: graphqlQueries.ReleaseTeaPublicationNoSbomGql,
+            variables: { release },
+            fetchPolicy: 'no-cache'
+        })
+        return resp.data?.releaseTeaPublicationView?.withoutSbom ?? []
+    } catch (err: any) {
+        await Swal.fire({ titleText: 'Error!', text: teaActErrorText(err), icon: 'error' })
+        return null
+    }
+}
+
+/**
  * Publish, Re-publish and Share with customers (FDAW-39 3.7): the dialogs, the partial-publish list and
  * "Turn on for both" live in runTeaPublishFlow; the act still runs through withTeaProgress.
+ * Where teaNoSbomConfirmAvailable holds (TPF-257), a publish or re-publish first reads the releases without
+ * an SBOM, the flow's confirmation names them, and the act carries the variables of teaPublishVariables for
+ * that list: the no-SBOM policy only when the confirmed dialog named a release. A share (no no-SBOM
+ * document) and CE keep the earlier flow.
  */
-async function runTeaPublish (mutation: any, field: string, share: TeaShare | null = null) {
+async function runTeaPublish (mutation: any, noSbomMutation: any, field: string, share: TeaShare | null = null) {
+    const view = teaView.value
+    if (!view) return
+    const askNoSbom = noSbomMutation != null && teaNoSbomConfirmAvailable(myUser?.installationType)
+    let withoutSbom: TeaReleaseWithoutSbom[] = []
+    if (askNoSbom) {
+        const listed = await loadTeaReleasesWithoutSbom(view.release)
+        if (listed === null) return
+        withoutSbom = listed
+    }
     await runTeaPublishFlow({
         client: graphqlClient,
         fire: (...a: any[]) => (Swal.fire as any)(...a),
@@ -4990,13 +5042,21 @@ async function runTeaPublish (mutation: any, field: string, share: TeaShare | nu
         org: updatedRelease.value?.org,
         installationType: myUser?.installationType,
         componentOf: (release: string) => updatedRelease.value?.parentReleases?.find((p: any) => p.release === release)?.releaseDetails?.componentDetails?.uuid ?? null,
-    }, { view: teaView.value, names: { component: updatedRelease.value?.componentDetails?.name ?? '', version: updatedRelease.value?.version ?? '', perspectives: teaPerspectiveNames() }, mutation, field, share })
+    }, {
+        view,
+        names: { component: updatedRelease.value?.componentDetails?.name ?? '', version: updatedRelease.value?.version ?? '', perspectives: teaPerspectiveNames() },
+        mutation: askNoSbom ? noSbomMutation : mutation,
+        variables: askNoSbom ? teaPublishVariables(view.release, withoutSbom) : { release: view.release },
+        withoutSbom,
+        field,
+        share,
+    })
 }
 
 /** Share with customers from a package head (FDAW-39 3.8): the TEA publish, or the re-publish of a published release. */
 function shareWithCustomers (share: TeaShare) {
-    if (teaView.value?.publication) return runTeaPublish(graphqlQueries.RepublishReleaseOnTeaGql, 'republishReleaseOnTea', share)
-    return runTeaPublish(graphqlQueries.PublishReleaseOnTeaGql, 'publishReleaseOnTea', share)
+    if (teaView.value?.publication) return runTeaPublish(graphqlQueries.RepublishReleaseOnTeaGql, null, 'republishReleaseOnTea', share)
+    return runTeaPublish(graphqlQueries.PublishReleaseOnTeaGql, null, 'publishReleaseOnTea', share)
 }
 
 /**
@@ -5030,8 +5090,10 @@ async function refreshAfterTeaAct () {
     }
 }
 
-const publishOnTea = () => runTeaPublish(graphqlQueries.PublishReleaseOnTeaGql, 'publishReleaseOnTea')
-const republishOnTea = () => runTeaPublish(graphqlQueries.RepublishReleaseOnTeaGql, 'republishReleaseOnTea')
+const publishOnTea = () => runTeaPublish(graphqlQueries.PublishReleaseOnTeaGql,
+    graphqlQueries.PublishReleaseOnTeaNoSbomGql, 'publishReleaseOnTea')
+const republishOnTea = () => runTeaPublish(graphqlQueries.RepublishReleaseOnTeaGql,
+    graphqlQueries.RepublishReleaseOnTeaNoSbomGql, 'republishReleaseOnTea')
 
 async function hideOnTea () {
     const view = teaView.value
@@ -9129,11 +9191,14 @@ const artifactsTableFields: DataTableColumns<any> = [
         title: 'Actions',
         render: (row: any) => {
             let els: any[] = renderArtifactActionIcons(row)
-            els.push(h(NIcon, { title: 'Upload New Artifact Version', class: 'icons clickable', size: 25, onClick: () => uploadNewBomVersion(row) }, () => h(Edit)))
-            if (isWritable.value) els.push(h(NIcon, { title: 'Edit Artifact Tags', class: 'icons clickable', size: 25, onClick: () => openEditArtifactTagsModal(row) }, () => h(Tag)))
+            // An artifact of the ingested snapshot is read-only: the three actions that would change it are left out.
+            const ingested = isSnapshotArtifact(row.uuid, snapshotArtifacts.value)
+            if (ingested) els.push(h(NTag, { size: 'small', type: 'info', title: 'Part of the ingested snapshot: read-only', 'data-testid': 'artifact-ingested' }, () => 'Ingested'))
+            if (!ingested) els.push(h(NIcon, { title: 'Upload New Artifact Version', class: 'icons clickable', size: 25, onClick: () => uploadNewBomVersion(row) }, () => h(Edit)))
+            if (!ingested && isWritable.value) els.push(h(NIcon, { title: 'Edit Artifact Tags', class: 'icons clickable', size: 25, onClick: () => openEditArtifactTagsModal(row) }, () => h(Tag)))
             renderArtifactDtrackActions(row, els)
             // Add delete icon for Draft releases
-            if (release.value.lifecycle === 'DRAFT' && row.belongsTo === 'Release') {
+            if (!ingested && release.value.lifecycle === 'DRAFT' && row.belongsTo === 'Release') {
                 els.push(h(NIcon, { title: 'Delete Artifact from Release', class: 'icons clickable', size: 25, onClick: () => deleteArtifactFromRelease(row.uuid) }, () => h(Trash)))
             }
             if (!els.length) els.push(h('span', 'N/A'))

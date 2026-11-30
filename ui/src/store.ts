@@ -7,6 +7,7 @@ import graphqlQueries from './utils/graphqlQueries'
 import { SOFTWARE_KINDS } from './utils/agentDocumentsView'
 import { loadWithSchemaDriftFallback, sendWithLatchedFallback, sendWithLatchedTiers, withoutAdditiveFields, artifactScanStateLatch, releaseBomScanLatch } from './utils/graphqlDriftFallback'
 import { ORGANIZATIONS_CORE, ORGANIZATIONS_FULL } from './utils/organizationsQuery'
+import { seatRefusalOf, withCombinedPermissionsOf } from './utils/licenseSeats'
 import { DashboardView, isDashboardView, dashboardViewFromWire } from '@/utils/dashboardView'
 import { classifyGraphqlError } from '@/utils/graphqlDriftFallback'
 import { withExpectedRevision } from '@/utils/componentRevision'
@@ -54,10 +55,12 @@ const AGENT_BOARD_SELECTION = `
     noProgressRepeatsToStop
     humanQueueAgeMinutes
     coordinatorStopLift
+    architectCheckpointWaiver
     deliveryPolicy { mode awaitDeclaration merge { by method atTestedHead requireDeclaration order } }
     effectiveDeliveryPolicy { merge { by method atTestedHead requireDeclaration order } }
     effectiveDeliveryPolicy { mode awaitDeclaration }
     effectiveCoordinatorStopLift
+    effectiveArchitectCheckpointWaiver
     eventRetentionDays
     staleness { roleUnstaffedMinutes hopNoProgressMinutes deliveryStuckMinutes seatSilentMinutes repeatMinutes investigationOverdueMinutes }
     ladder { levels { number name description } prompt }
@@ -109,10 +112,12 @@ const AGENT_TASK_SELECTION = `
     requireHumanReview
     assignment { session agent role assignedAt promptVersion }
     stale { rule since minutes message }
-    signOffs { role roleUuid agent session assignedAt signedOffAt outcome note promptVersion reviewedBy { kind uuid name } outputs reviewedInputs { release specification round promotedTo } refusedPromotions { release specification round reason } usage { inputTokens outputTokens cacheReadTokens cacheWriteTokens requests turns reports derivedCostMicros costComplete } }
+    signOffs { role roleUuid agent session assignedAt signedOffAt outcome note noSplit promptVersion reviewedBy { kind uuid name } outputs reviewedInputs { release specification round promotedTo } refusedPromotions { release specification round reason } usage { inputTokens outputTokens cacheReadTokens cacheWriteTokens requests turns reports derivedCostMicros costComplete } }
     returns { role agent session reason description returnedAt outputs usage { inputTokens outputTokens cacheReadTokens cacheWriteTokens requests turns reports derivedCostMicros costComplete } }
     designCheckpoint { reachedAt afterRole beforeRole design state settledBy { kind uuid name } settledAt note }
-    splitRequest { requestedAt role roleUuid session description proposedChildren { title description dependsOnSiblingIndexes workLevel } state settledBy { kind uuid name } settledAt note }
+    designCheckpointWaiver { bySession byAgent role roleUuid at designRound note standing }
+    splitRequest { requestedAt role roleUuid session description proposedChildren { title description dependsOnSiblingIndexes workLevel designFromParent } state settledBy { kind uuid name } settledAt note }
+    carriedDesign { parentTask parentKey rounds { specification release round path } roles { role roleUuid signedOffAt session reviewedBy { kind uuid name } decidedOver live } at by { kind uuid name } standing }
     usage { inputTokens outputTokens cacheReadTokens cacheWriteTokens requests turns reports derivedCostMicros costComplete }
     documents {
         uuid
@@ -196,6 +201,7 @@ const AGENT_TASK_SELECTION = `
     orderSetBy { kind uuid name }
     orderSetAt
     requiredRolesSkipped
+    rolesSkippedByCondition { role roleUuid reason at by { kind uuid name } waives live }
     reopenedAt
     reopenCount
     reopens { role at reason by { kind uuid name } }
@@ -703,7 +709,7 @@ const storeObject : any = {
                         }`,
                 variables: obj
             })
-            context.commit('SET_MY_USER', data.data.acceptUserPolicies)
+            context.commit('SET_MY_USER', withCombinedPermissionsOf(context.state.iam.user, data.data.acceptUserPolicies))
             return data.data.acceptUserPolicies
         },
         async archiveBranch (context: any, params: any) {
@@ -883,6 +889,12 @@ const storeObject : any = {
                 })
                 if (!data.data || !data.data.user) {
                     if (data.error && data.error.errors && data.error.errors.length) {
+                        // A typed license seat refusal (TPF-168): the server's text and reason,
+                        // before the generic branches, so it never reads as inactive or offline.
+                        const seatRefusal = seatRefusalOf((data.error as any).errors)
+                        if (seatRefusal) {
+                            return { _seatRefused: seatRefusal.reason, _errorMessage: seatRefusal.message }
+                        }
                         const msg = data.error.errors[0].message
                         if (msg === 'Not authorized') {
                             return { _unauthorized: true, _errorMessage: msg }
@@ -2678,7 +2690,7 @@ const storeObject : any = {
                     name
                 }
             })
-            context.commit('SET_MY_USER', response.data.updateUserName)
+            context.commit('SET_MY_USER', withCombinedPermissionsOf(context.state.iam.user, response.data.updateUserName))
             return response.data.updateUserName
         },
         async approveRelease (context: any, approveProps: any) {
@@ -3012,6 +3024,7 @@ const storeObject : any = {
                                     required
                                 }
                                 commissions { roles intake defaultBudgetMicros review }
+                                runWhen { taggedAny taggedNone }
                             }
                         }
                     }`,
@@ -3323,6 +3336,7 @@ const storeObject : any = {
                             humanGate
                             producesOutputs { specification scope required }
                             commissions { roles intake defaultBudgetMicros review }
+                            runWhen { taggedAny taggedNone }
                             requiredStrength
                             strengthHeadroom
                             strengthCategory
@@ -3417,6 +3431,7 @@ const storeObject : any = {
                                 requireDistinctAgent
                                 blindReview
                                 coordinatorCheckpoint
+                                runWhen { taggedAny taggedNone }
                                 active
                                 requiredCapabilities
                                 kind
@@ -3458,6 +3473,7 @@ const storeObject : any = {
                             necessity
                             humanGate
                             commissions { roles intake defaultBudgetMicros review }
+                            runWhen { taggedAny taggedNone }
                             requiredStrength
                             strengthHeadroom
                             strengthCategory

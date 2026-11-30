@@ -9,6 +9,7 @@ import { artifactDownloadRef, type ArtifactDownloadRef } from './artifactDownloa
 import { labelOrLower, lowerEnum } from './fdaLabels'
 import { labelOf, SUBMISSION_STATE_LABELS } from './submissions'
 import { PACKAGE_PART_LABELS } from './packageSettings'
+import { isProEdition } from './editionCapabilities'
 
 /** What the confirmation names: the release, and the perspective names a profile source may point at. */
 export interface TeaPublishNames {
@@ -98,12 +99,118 @@ function cascadePart (view: any, partial: TeaPartial | null | undefined): { text
 }
 
 /**
+ * One row of TeaPublishPreview.withoutSbom (task TPF-257): a release the publish would publish that
+ * has no SBOM for the SBOM profile names in profiles. The release itself comes first when it is listed,
+ * then the component releases a product publishes with it, in cascade order.
+ */
+export interface TeaReleaseWithoutSbom {
+    release: string
+    componentName?: string | null
+    version?: string | null
+    profiles: string[]
+}
+
+/** The TeaNoSbomPolicy value that publishes a release without an SBOM with no aggregate for it. */
+export type TeaNoSbomPolicy = 'PUBLISH_WITHOUT_AGGREGATE'
+
+/** The variables of a publish or re-publish: the release, and the no-SBOM policy only when asked for. */
+export interface TeaPublishVariables {
+    release: string
+    noSbom?: TeaNoSbomPolicy
+}
+
+/**
+ * Whether the release page asks before a publish of releases without an SBOM (TPF-257): the read of
+ * TeaPublishPreview.withoutSbom on the click and the publish documents that carry noSbom. The CE schema
+ * does not have those fields until its next sync, so the page sends them on the licensed editions
+ * only and keeps the earlier flow on CE, where a release without an SBOM stays refused with the
+ * server's message. teaProfileSchemaDrift.spec.ts holds a canary that fails once the CE schema
+ * gains the field: then this gate is removed.
+ */
+export function teaNoSbomConfirmAvailable (installationType: string | undefined | null): boolean {
+    return isProEdition(installationType)
+}
+
+/**
+ * The variables of the publish the user confirmed: noSbom PUBLISH_WITHOUT_AGGREGATE only when the
+ * confirmation named at least one release without an SBOM (withoutSbom is the list the dialog was
+ * built from), else the release alone, which the server refuses for a release without an SBOM.
+ */
+export function teaPublishVariables (release: string,
+    withoutSbom: readonly TeaReleaseWithoutSbom[] | null | undefined): TeaPublishVariables {
+    return withoutSbom && withoutSbom.length
+        ? { release, noSbom: 'PUBLISH_WITHOUT_AGGREGATE' }
+        : { release }
+}
+
+/** How many component releases without an SBOM the confirmation names before "and <m> more". */
+export const TEA_NO_SBOM_NAMED_CHILDREN = 20
+
+function releaseName (r: any): string {
+    return [r?.componentName, r?.version].filter(Boolean).join(' ') || r?.release || ''
+}
+
+function profileList (profiles: readonly string[] | null | undefined): string {
+    return (profiles || []).join(', ')
+}
+
+/**
+ * The sentences a confirmation adds for the releases without an SBOM: the release itself (and the
+ * aggregate a re-publish removes from the latest collection), then the component releases.
+ */
+function noSbomParts (view: any, withoutSbom: readonly TeaReleaseWithoutSbom[]): string[] {
+    const parts: string[] = []
+    const own = withoutSbom.find(r => r?.release === view?.release)
+    const children = withoutSbom.filter(r => r !== own)
+    if (own) {
+        const profiles = own.profiles || []
+        parts.push(profiles.length === 1
+            ? 'This release has no SBOM for the SBOM profile ' + profileList(profiles)
+                + ': it is published with no aggregated SBOM for it.'
+            : 'This release has no SBOM for the SBOM profiles ' + profileList(profiles)
+                + ': it is published with no aggregated SBOM for them.')
+        const published: any[] = view?.publication?.aggregateArtifacts || []
+        const removed = profiles.filter(p => published.some(a => a?.profileName === p))
+        if (removed.length) {
+            parts.push('The aggregated SBOM published earlier (' + profileList(removed) + ') is removed from the '
+                + 'latest collection; earlier collection versions keep it.')
+        }
+    }
+    if (children.length) {
+        const named = children.slice(0, TEA_NO_SBOM_NAMED_CHILDREN)
+            .map(r => releaseName(r) + ' (' + profileList(r.profiles) + ')')
+        const more = children.length - named.length
+        parts.push((children.length === 1
+            ? '1 component release has no SBOM and is published with no aggregated SBOM: '
+            : children.length + ' component releases have no SBOM and are published with no aggregated SBOM: ')
+            + named.join('; ') + (more > 0 ? '; and ' + more + ' more' : '') + '.')
+    }
+    return parts
+}
+
+/**
  * The confirmation before Publish (no publication yet) or Re-publish (a PUBLISHED or HIDDEN one).
  * PUBLIC asks with the warning icon and the red button and names the URL anyone can read; a
  * product whose profile publishes its component releases with it says how many, or, with the
  * preview's list read (`partial`, FDAW-39 3.7), which of them stay behind and why.
+ *
+ * withoutSbom (TPF-257) is TeaPublishPreview.withoutSbom read on the click: when it names a release,
+ * the text says which releases are published with no aggregated SBOM, the dialog asks with the
+ * warning icon and the red button whatever the visibility, and the button reads "<verb> without SBOM".
+ * Empty (the default) gives the confirmation of a release with every SBOM. Names stay in text, never html.
+ * The list may also come third, in place of `partial` (the TPF-257 form, with no preview list read).
  */
-export function teaPublishConfirm (view: any, names: TeaPublishNames, partial?: TeaPartial | null): TeaConfirm {
+export function teaPublishConfirm (view: any, names: TeaPublishNames,
+    withoutSbom?: readonly TeaReleaseWithoutSbom[]): TeaConfirm
+export function teaPublishConfirm (view: any, names: TeaPublishNames, partial: TeaPartial | null | undefined,
+    withoutSbom?: readonly TeaReleaseWithoutSbom[]): TeaConfirm
+export function teaPublishConfirm (view: any, names: TeaPublishNames,
+    partialOrWithoutSbom?: TeaPartial | readonly TeaReleaseWithoutSbom[] | null,
+    noSbomList: readonly TeaReleaseWithoutSbom[] = []): TeaConfirm {
+    const listForm = Array.isArray(partialOrWithoutSbom)
+    const partial = listForm ? null : partialOrWithoutSbom as TeaPartial | null | undefined
+    const withoutSbom: readonly TeaReleaseWithoutSbom[] = listForm
+        ? partialOrWithoutSbom as readonly TeaReleaseWithoutSbom[] : noSbomList
     const republish = !!view?.publication
     const verb = republish ? 'Re-publish' : 'Publish'
     const isPublic = view?.effectiveVisibility === 'PUBLIC'
@@ -116,14 +223,17 @@ export function teaPublishConfirm (view: any, names: TeaPublishNames, partial?: 
         : 'Visibility: PRIVATE: readable with an external key that covers this ' + kindWord(view) + '.')
     const cascade = cascadePart(view, partial)
     if (cascade) parts.push(cascade.text)
+    const listed = withoutSbom || []
+    const noSbom = listed.length > 0
+    if (noSbom) parts.push(...noSbomParts(view, listed))
     const confirm: TeaConfirm = {
         titleText: verb + ' ' + teaOneLine(names?.component) + ' ' + teaOneLine(names?.version) + ' on TEA?',
         text: parts.join(' '),
         showCancelButton: true,
-        confirmButtonText: verb,
+        confirmButtonText: noSbom ? verb + ' without SBOM' : verb,
         ...(cascade?.keys ?? {}),
     }
-    if (isPublic) {
+    if (isPublic || noSbom) {
         confirm.icon = 'warning'
         confirm.confirmButtonColor = RED
     }
@@ -238,24 +348,48 @@ function childName (c: any): string {
     return [c?.componentName, c?.version].filter(Boolean).join(' ') || c?.release || ''
 }
 
+/** The summary's part for the release's names without an aggregate (TPF-257), or null. */
+function withoutAggregatePart (result: any): string | null {
+    const names: string[] = Array.isArray(result?.withoutAggregate) ? result.withoutAggregate : []
+    return names.length ? 'no aggregated SBOM for: ' + names.join(', ') : null
+}
+
+/** One line per child published with no aggregated SBOM for some names (TPF-257). */
+function childWithoutAggregateLines (children: any[]): string[] {
+    return children
+        .filter(c => Array.isArray(c?.withoutAggregate) && c.withoutAggregate.length)
+        .map(c => childName(c) + ': published with no aggregated SBOM (' + c.withoutAggregate.join(', ') + ')')
+}
+
 /**
  * The text of the success dialog after a publish or re-publish: the collection version, the
  * aggregate SBOM revision, the ride-along counts with the skip reasons, and for a product the
  * component release counts with each skip and refusal named. `opts.worded` (the share's result,
  * FDAW-39 3.8): every child in words (teaChildReason with the act's wording), a child of an outcome
  * the summary does not count named as "other", a ride-along status without a label humanized, and an
- * unchanged release that still names its children.
+ * unchanged release that still names its children. A result that names SBOM profiles without an
+ * aggregate (withoutAggregate, TPF-257), on the release or on a child, says so, worded or not; a
+ * result without the field reads as before.
  */
 export function teaPublishSummary (result: any, opts: { worded?: boolean } = {}): string {
     const worded = opts?.worded === true
     const version = result?.collection?.version ?? result?.publication?.latestVersion
+    const noAggregate = withoutAggregatePart(result)
+    const childNoAggregate = childWithoutAggregateLines(result?.children || [])
     if (result?.outcome === 'UNCHANGED') {
         const listed = Array.isArray(result?.children) && result.children.some((c: any) => c != null)
-        if (!worded || !listed) return 'Nothing changed since collection version ' + version
-        return wordedChildrenText([TEA_SHARE_UNCHANGED_LEAD(version)], result.children)
+        if (worded && listed) {
+            return wordedChildrenText([TEA_SHARE_UNCHANGED_LEAD(version), ...(noAggregate ? [noAggregate] : [])],
+                result.children, childNoAggregate)
+        }
+        let unchanged = 'Nothing changed since collection version ' + version
+        if (noAggregate) unchanged += '; ' + noAggregate
+        if (childNoAggregate.length) unchanged += '. ' + childNoAggregate.join('; ')
+        return unchanged
     }
     const lead = result?.outcome === 'REPUBLISHED' ? 'Re-published' : 'Published'
     const parts: string[] = [lead + ': collection version ' + version]
+    if (noAggregate) parts.push(noAggregate)
     const aggregates = aggregateSummary(result)
     const revision = aggregates ? null : aggregateRevision(result)
     if (aggregates) parts.push(aggregates)
@@ -278,7 +412,7 @@ export function teaPublishSummary (result: any, opts: { worded?: boolean } = {})
     parts.push(artifactPart)
 
     const children: any[] = result?.children || []
-    if (worded && children.length) return wordedChildrenText(parts, children)
+    if (worded && children.length) return wordedChildrenText(parts, children, childNoAggregate)
     let text: string
     if (children.length) {
         const ok = children.filter(c => CHILD_PUBLISHED.includes(c?.outcome)).length
@@ -288,6 +422,7 @@ export function teaPublishSummary (result: any, opts: { worded?: boolean } = {})
             + refused.length + ' refused')
         text = parts.join('; ')
         const reasons = [
+            ...childNoAggregate,
             ...skippedChildren.map(c => childName(c) + ': ' + childSkipText(c)),
             ...refused.map(c => childName(c) + ': refused' + (c.refusal ? ' (' + c.refusal + ')' : '')
                 + (c.detail ? ': ' + c.detail : '')),
@@ -301,10 +436,11 @@ export function teaPublishSummary (result: any, opts: { worded?: boolean } = {})
 
 /**
  * The worded children part of the share's result: the counts, an "other" count only when a child has
- * an outcome none of the three groups knows, then each child left behind in words, in the result's
- * order within skipped, refused and other.
+ * an outcome none of the three groups knows, then the lines of the children published with no aggregated
+ * SBOM (TPF-257) and each child left behind in words, in the result's order within skipped, refused
+ * and other.
  */
-function wordedChildrenText (parts: string[], children: any[]): string {
+function wordedChildrenText (parts: string[], children: any[], noAggregateLines: string[] = []): string {
     const listed = children.filter(c => c != null)
     const ok = listed.filter(c => CHILD_PUBLISHED.includes(c.outcome)).length
     const skipped = listed.filter(c => CHILD_SKIPPED[c.outcome])
@@ -313,7 +449,8 @@ function wordedChildrenText (parts: string[], children: any[]): string {
     parts.push(ok + ' component releases published, ' + skipped.length + ' skipped, ' + refused.length + ' refused'
         + (other.length ? ', ' + other.length + ' other' : ''))
     let text = parts.join('; ')
-    const reasons = [...skipped, ...refused, ...other].map(c => teaChildName(c) + ': ' + teaChildReason(c, { act: true }))
+    const reasons = [...noAggregateLines,
+        ...[...skipped, ...refused, ...other].map(c => teaChildName(c) + ': ' + teaChildReason(c, { act: true }))]
     if (reasons.length) text += '. ' + reasons.join('; ')
     return text
 }
@@ -338,6 +475,26 @@ export function teaConcealedText (publication: any, lifecycle?: string | null): 
     case 'PRODUCT_CONCEALED': return 'Concealed: with its product' + (product ? ' ' + product : '')
     default: return 'Concealed'
     }
+}
+
+/**
+ * The section's state line when the latest collection of a served publication lists no aggregated
+ * SBOM (a release published without an SBOM, TPF-257), else null. It reads the view the page already
+ * loads, so it holds on every edition and for a release published through the API: the publication
+ * is PUBLISHED and the collection of its latest version (the highest the view carries when the
+ * publication names none) has no entry of origin SYNTHETIC. A hidden publication, none, or a latest
+ * version the view does not carry answers null.
+ */
+export function teaNoAggregateText (view: any): string | null {
+    const p = view?.publication
+    if (!p || p.state !== 'PUBLISHED') return null
+    const collections: any[] = Array.isArray(view?.collections) ? view.collections : []
+    const latest = p.latestVersion != null
+        ? collections.find(c => c?.version === p.latestVersion)
+        : [...collections].sort((a, b) => (b?.version ?? 0) - (a?.version ?? 0))[0]
+    if (!latest) return null
+    const entries: any[] = latest.entries || []
+    return entries.some(e => e?.origin === 'SYNTHETIC') ? null : 'The latest collection has no aggregated SBOM.'
 }
 
 /** Where the section says a publication's profile came from: its product for a cascade child, else the source. */

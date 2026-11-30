@@ -1,8 +1,11 @@
-# rebom runs rearm-cli (bomutils merge-boms, bomutils score) built from source at REARM_CLI_COMMIT,
-# not a release zip: a source pin by operator decision of 2026-11-16 (FDAW-111), until a release
-# pin with its sha256 lines returns at promotion. To move it: change both ARGs (REARM_CLI_VERSION
-# is `git describe --tags --abbrev=8` of the commit, injected as the CLI's version) and keep
-# test/fixtures/score/full.justified.cdx.json equal to the commit's
+# rebom runs rearm-cli (bomutils merge-boms, bomutils score, tea machine) built from source at
+# REARM_CLI_COMMIT, not a release zip: a source pin by operator decision of 2026-11-16 (FDAW-111),
+# until a release pin with its sha256 lines returns at promotion. The commit is the merge commit of
+# rearm-cli 2026-11-fda-workflow with rearm-cli main merged in (FDAW-190 PR-B0, rearm-cli#213), so
+# one CLI carries both the FDA engine and the TEA machine verbs; the stage is Go 1.26.11
+# (CVE-2026-97054), and GOTOOLCHAIN=local keeps the build on the stage's Go. To move it: change both
+# ARGs (REARM_CLI_VERSION is `git describe --tags --abbrev=8` of the commit, injected as the CLI's
+# version) and keep test/fixtures/score/full.justified.cdx.json equal to the commit's
 # internal/bomscore/testdata/full.justified.cdx.json. The commit must be 40 hex and is checked
 # after the fetch; modules are checked against the commit's go.sum. The engine checks in the
 # builder's tools RUN fail the build on an older engine: the fda report on
@@ -15,11 +18,18 @@
 # full.justified.cdx.json must carry a "justified" count of 1 or more (FDAW-13, FDAW-111), and
 # the merge of the two engine-check fixtures (test/fixtures/merge/engine-check-a.cdx.json and
 # engine-check-b.cdx.json) must print `folds into root` on stderr (SCORE-67; pinned by SCORE-68 ADR-2).
-FROM --platform=$BUILDPLATFORM golang:1.26.10-alpine3.24@sha256:27f2d3b83cfc5803c8078f8e730af0f7c431bf067afaec8f60a36fb763187cba AS rearm-cli
+# The TEA operations run the CLI's machine mode (TPF-180 design 3.9): `rearm tea machine` without a
+# verb must exit 2 with a TEA_ERROR object of format version 1 on stderr, or the build fails. The
+# list verbs `products` and `components` (TPF-240) must each, without a flag, exit 2 with reason
+# USAGE and `--api-root is required`. Since TPF-255 and TPF-263 the BEAR enrich commands require the
+# URI (no default); rebom always passes --bearUri, so enrichment is unchanged. merge-boms and score
+# behave as in rearm-cli 26.10.15, so the "rearm-cli 26.10.15" behaviour notes in src/ and test/
+# still hold.
+FROM --platform=$BUILDPLATFORM golang:1.26.11-alpine3.24@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS rearm-cli
 ARG TARGETOS
 ARG TARGETARCH
-ARG REARM_CLI_COMMIT=115389f8f7b6d24db7ead124644267baf1f6b560
-ARG REARM_CLI_VERSION=26.10.17-13-g115389f8
+ARG REARM_CLI_COMMIT=946e9096dc83d606e00e3d7e044193fbb6b2753d
+ARG REARM_CLI_VERSION=26.11.13-14-g946e9096
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=readonly
 RUN apk add --no-cache git && \
     echo "$REARM_CLI_COMMIT" | grep -Eqx '[0-9a-f]{40}' && \
@@ -43,8 +53,10 @@ ARG TARGETOS
 RUN apk upgrade --no-cache ca-certificates ca-certificates-bundle && apk info -e -v ca-certificates-bundle
 ENV NODE_OPTIONS=--use-openssl-ca SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 
-# Install PostgreSQL and unzip for running tests (same approach as the ReARM backend)
-RUN apk add postgresql postgresql-contrib unzip wget
+# Install PostgreSQL and unzip for running tests (same approach as the ReARM backend). The ICU and
+# C++ runtime packages of the shipped stage let cyclonedx-cli run here under its shipped settings
+# (TPF-256 design 3.9); openssh-keygen and gnupg let the signature verifier tests run the real tools.
+RUN apk add postgresql postgresql-contrib unzip wget libstdc++ libatomic icu-data-full icu-libs openssh-keygen gnupg
 
 # Initialize PostgreSQL database for tests
 RUN mkdir /run/postgresql && \
@@ -89,7 +101,13 @@ RUN if [ "$TARGETARCH" = "amd64" ]; then \
     rearm bomutils merge-boms --name engine-check --version 1.0.0 --input-files /tmp/engine-check-a.cdx.json --input-files /tmp/engine-check-b.cdx.json --outfile /tmp/engine-check-merged.json 2> /tmp/engine-check-merge.err && \
     test -s /tmp/engine-check-merged.json && \
     grep -q 'folds into root' /tmp/engine-check-merge.err && \
-    rm -f /tmp/engine-check.cdx.json /tmp/engine-check.json /tmp/engine-check-a.cdx.json /tmp/engine-check-b.cdx.json /tmp/engine-check-merged.json /tmp/engine-check-merge.err /tmp/engine-check-justified.cdx.json /tmp/engine-check-justified.json
+    (rearm tea machine > /dev/null 2> /tmp/tea-machine.err; test $? -eq 2) && \
+    grep -q '"formatVersion":1,"kind":"TEA_ERROR"' /tmp/tea-machine.err && \
+    (rearm tea machine products > /dev/null 2> /tmp/tea-products.err; test $? -eq 2) && \
+    grep -q '"reason":"USAGE"' /tmp/tea-products.err && grep -q -- '--api-root is required' /tmp/tea-products.err && \
+    (rearm tea machine components > /dev/null 2> /tmp/tea-components.err; test $? -eq 2) && \
+    grep -q '"reason":"USAGE"' /tmp/tea-components.err && grep -q -- '--api-root is required' /tmp/tea-components.err && \
+    rm -f /tmp/engine-check.cdx.json /tmp/engine-check.json /tmp/engine-check-a.cdx.json /tmp/engine-check-b.cdx.json /tmp/engine-check-merged.json /tmp/engine-check-merge.err /tmp/engine-check-justified.cdx.json /tmp/engine-check-justified.json /tmp/tea-machine.err /tmp/tea-products.err /tmp/tea-components.err
 
 # cyclonedx-cli has no musl build for arm64 (v0.32.0 publishes cyclonedx-linux-musl-x64 and
 # cyclonedx-linux-musl-arm only); the arm64 pin is the glibc build and needs gcompat on alpine
@@ -109,6 +127,9 @@ ENV POSTGRES_PORT=5438
 ENV POSTGRES_USER=postgres
 ENV POSTGRES_PASSWORD=password
 ENV POSTGRES_DATABASE=postgres
+# The settings the shipped stage gives the tools, so the tests run them with the short child
+# environment as an install does (TPF-256 design 3.9).
+ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=false LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8
 
 # Start PostgreSQL, create schema, run migrations, run tests, then stop PostgreSQL
 RUN su - postgres -c "pg_ctl -D /var/lib/postgresql/data start" && \
@@ -141,7 +162,18 @@ RUN mkdir /prod && cp package.json package-lock.json /prod/ && \
 # (node 26.12.1 links libatomic.so.1).
 # On arm64 only, gcompat lets the glibc-linked cyclonedx-cli start on musl (no musl
 # arm64 build exists; SCORE-7 design round 3, ADR-8).
-FROM alpine:3.24.3@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a AS deliverable
+# runtime-base is that alpine, upgraded; deliverable is runtime-base flattened onto scratch.
+FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS runtime-base
+# Upgrade every package: alpine:3.24.4 still ships zlib 1.3.2-r1 (CVE-2026-4738); the build fails if the
+# upgrade did not reach zlib 1.4-r0.
+RUN apk upgrade --no-cache && \
+    apk version -t "$(apk info -e -v zlib | sed 's/^zlib-//')" 1.4-r0 | grep -qv '<'
+
+# Flattened onto scratch: an image SBOM reads every layer, so the base layer's superseded packages
+# would otherwise still be reported after the upgrade above. Alpine's image config sets only PATH.
+FROM scratch AS deliverable
+COPY --from=runtime-base / /
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 ARG CI_ENV=noci
 ARG GIT_COMMIT=git_commit_undefined
@@ -161,6 +193,8 @@ ENV \
     LANG=en_US.UTF-8 \
     NODE_OPTIONS=--use-openssl-ca \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+# The ca-certificates upgrade is a no-op after runtime-base's full upgrade; it stays as the eMudhra
+# trust-store pattern shared with the other images.
 RUN apk upgrade --no-cache ca-certificates ca-certificates-bundle && apk info -e -v ca-certificates-bundle && \
     apk add --no-cache \
     libstdc++ \
@@ -188,6 +222,11 @@ LABEL git_branch=$GIT_BRANCH
 LABEL ci_environment=$CI_ENV
 LABEL version=$VERSION
 
+# Run time default. The Helm chart sets the same variable from
+# rebom.backend.nodeEnv. Not set in the builder: npm ci there needs the
+# dev dependencies for the tests and the build.
+ENV NODE_ENV=production
+
 EXPOSE 4000
 
 CMD ["node", "src/index.js"]
@@ -196,6 +235,13 @@ CMD ["node", "src/index.js"]
 # compromised chains. release copies the marker, so this stage always builds.
 FROM deliverable AS trust-gate
 USER root
+# The shipped stage must carry the production default.
+RUN test "$NODE_ENV" = "production"
+# The tools as the run user with the short environment rebom gives them (TPF-256 design 3.9):
+# cyclonedx-cli with its row, the rearm CLI with a HOME that does not exist.
+COPY test/fixtures/merge/engine-check-a.cdx.json /gate/child-env.cdx.json
+RUN su apprunner -s /bin/sh -c 'env -i PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=false HOME=/home/apprunner cyclonedx-cli validate --input-format json --input-file /gate/child-env.cdx.json' && \
+    su apprunner -s /bin/sh -c 'env -i PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 HOME=/nonexistent rearm bomutils score --format json --infile /gate/child-env.cdx.json > /dev/null'
 RUN apk add --no-cache curl openssl
 COPY ci/trust-gate/ /gate/
 RUN sh /gate/trust-gate.sh && node /gate/trust-gate.mjs && echo "trust-gate ok $(date -u +%FT%TZ)" > /gate/ok
