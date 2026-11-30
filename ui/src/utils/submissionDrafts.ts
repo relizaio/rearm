@@ -142,11 +142,15 @@ export const READINESS_VERB_LABELS: Record<string, string> = {
     JUSTIFY_HASHES: 'Justify missing hashes',
     EDIT_COVER_SUMMARY: 'Edit cover summary',
     ASSESS_FINDINGS: 'Assess findings',
+    CONFIRM_ORG_ASSESSMENTS: 'Confirm for this release',
 }
 /** The verbs that write organization-wide data: their button needs organization write (F-30). */
 export const ORG_WIDE_VERBS = ['ADD_SUPPLIERS', 'ASSESS_SUPPORT', 'DESCRIBE_VENDORED']
-/** FDAW-17 3.10: the verb that opens the findings needs the Finding Analysis Write permission, not organization write. */
-export const FINDING_ANALYSIS_VERBS = ['ASSESS_FINDINGS']
+/**
+ * FDAW-17 3.10: the verbs that write finding analyses need the Finding Analysis Write permission, not organization
+ * write; FDAW-165 3.9 adds the confirmation of organization-wide assessments for the release.
+ */
+export const FINDING_ANALYSIS_VERBS = ['ASSESS_FINDINGS', 'CONFIRM_ORG_ASSESSMENTS']
 export const FINDING_ANALYSIS_WRITE_SENTENCE = 'Assessing findings needs the Finding Analysis Write permission on the organization; '
     + 'an organization administrator grants it.'
 export const READINESS_TAGS: Record<string, string> = { MUST_FIX: 'Must fix', REVIEW: 'Review' }
