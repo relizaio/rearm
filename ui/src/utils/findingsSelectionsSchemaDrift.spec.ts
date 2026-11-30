@@ -159,8 +159,15 @@ describe('the release findings MATCHED document', () => {
         expect(lists).toBe(1)
     })
 
-    it('the miss reasons mirror FindingSbomMissReason on CE', () => {
-        expect(Object.values(FindingSbomMissReason).sort()).toEqual(enumValuesOf(ceSchema, 'FindingSbomMissReason').sort())
+    /**
+     * NOT_IN_ANALYSED_INVENTORY is added on Pro first; this repo's CE backend
+     * gains it with the operator's next sync and never sends it until then, so
+     * the UI may be ahead of CE by that value and by nothing else.
+     */
+    it('the miss reasons mirror FindingSbomMissReason on CE, ahead of it only by NOT_IN_ANALYSED_INVENTORY', () => {
+        const ce = enumValuesOf(ceSchema, 'FindingSbomMissReason')
+        const aheadOfCe = [FindingSbomMissReason.NOT_IN_ANALYSED_INVENTORY].filter(value => !ce.includes(value))
+        expect(Object.values(FindingSbomMissReason).sort()).toEqual([...ce, ...aheadOfCe].sort())
     })
 
     it.runIf(proSchema)('the miss reasons mirror FindingSbomMissReason on Pro (skipped if rearm-core absent)', () => {
