@@ -4,7 +4,7 @@ A regulatory package is what ReARM assembles for one regulator from one release.
 
 **Submissions are never public.** They are never served on the [Transparency Exchange API](../tea/), no external key can read them, and nothing of a submission appears on TEA, whatever the release's TEA publishing settings say.
 
-Regulatory packages and submissions are ReARM Pro only. A ReARM Community Edition installation offers none: its UI shows no package settings and no submissions, and its server serves none. Today it has no such operation; once the shared code reaches it at a sync from Pro, a submission read answers an empty list and a submission act answers `EDITION_UNSUPPORTED`, while package settings stay ReARM Pro. See the [edition differences](../tea/#edition-differences) of the TEA page.
+Regulatory packages and submissions are ReARM Pro only. A ReARM Community Edition installation offers none: its UI shows no package settings and no submissions, and its server serves none (a submission read answers an empty list and a submission act answers `EDITION_UNSUPPORTED`; package settings are ReARM Pro only). See the [edition differences](../tea/#edition-differences) of the TEA page.
 
 ## Switching FDA premarket on (preview)
 
@@ -425,7 +425,7 @@ An act or a preview that cannot go ahead answers one of these `SubmissionRefusal
 | `FDA_NUMBER_INVALID` | The FDA number is not 1 to 32 letters, digits, `/` or `-` (Add FDA number; Record as sent when one is given) |
 | `DATE_INVALID` | A date is not written as `yyyy-MM-dd`, or lies outside its window: a sent date from the day before the version was written to tomorrow (UTC), a timeline or withdrawal date from the Sent version's sent date to tomorrow (UTC) |
 | `DECISION_INVALID` | A decision entry without Cleared or Not cleared, or another entry with a decision |
-| `EDITION_UNSUPPORTED` | The server has no submission support (a Community Edition server once the shared code reaches it) |
+| `EDITION_UNSUPPORTED` | The server has no submission support (a ReARM Community Edition server) |
 
 The preview, `submissionPreview(release, kind)`, reports the plan and the first refusal before anything is generated.
 

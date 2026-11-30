@@ -204,5 +204,16 @@ use `.env`.
   them.
 - **Upgrades**: pull a compose file tagged to a newer ReARM release
   (image digests are pinned per release), then `docker compose up -d`.
+  A database first created on a Debian-based `rearm-postgres` (0.1.0 to
+  0.1.4) logs `collation version mismatch` after moving to 0.1.7; run
+  the one-time step in
+  [Moving to rearm-postgres 0.1.7](https://docs.rearmhq.com/installation/#rearm-postgres-0-1-7).
 - **Logs**: `docker compose logs -f rearm-core` (or `rearm-ui`,
   `keycloak`, `traefik`, ...).
+- **rebom's outbound connections are not restricted here.** Docker Compose
+  has no equivalent of the Helm chart's opt-in egress NetworkPolicy for the
+  rebom pod (`networkPolicy.rebomBackend.egress`), so the only guard on where
+  rebom may connect when it fetches from TEA servers is the one in the rearm
+  CLI it runs, which refuses loopback, link-local and unspecified addresses,
+  a fixed list of cloud metadata addresses, and the addresses of the
+  container it runs in.

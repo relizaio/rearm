@@ -14,7 +14,9 @@ function navbar() {
 function sidebar() {
     return [
         {text: 'Getting Started', link: '/get-started/'},
-        {text: 'Installation', link: '/installation/'},
+        {text: 'Installation', link: '/installation/', items: [
+          {text: 'Egress Policy of the rebom Pod', link: '/installation/rebom-egress'}
+        ]},
         {text: 'Concepts', link: '/concepts/'},        
         {text: 'Workflows', link: '/workflows/', items: [
           {text: 'Bootstrap an AI Agent', link: '/workflows/agentic'},
@@ -26,6 +28,7 @@ function sidebar() {
           {text: 'License Compliance', link: '/workflows/license-compliance'},
           {text: 'Auditing Findings', link: '/workflows/auditing-findings'},
           {text: 'Importing VEX', link: '/workflows/importing-vex'},
+          {text: 'Supplier Intake over TEA', link: '/workflows/supplier-intake'},
           {text: 'Supply Chain Forensics', link: '/workflows/supply-chain-forensics'},
           {text: 'Exporting Compliance Artifacts', link: '/workflows/exporting-compliance-artifacts'},
           {text: 'Regulatory Packages and Submissions', link: '/workflows/regulatory-packages'},
@@ -43,10 +46,12 @@ function sidebar() {
           {text: 'Programmatic Access', link: '/configure/programmatic-access'},
           {text: 'Component Ownership', link: '/configure/component-ownership'},
           {text: 'Notifications', link: '/configure/notifications'},
-          {text: 'Approval Queues', link: '/configure/approval-queues'},
-          {text: 'Branding Presets (ReARM Pro)', link: '/configure/branding'}
+          {text: 'Approval Queues', link: '/configure/approval-queues'}
         ]},
         {text: 'Transparency Exchange API', link: '/tea/' },
+        {text: 'Cyber Resilience Act', items: [
+          {text: 'EU CRA Compliance', link: '/cra/eu-cra-compliance'}
+        ]},
         {text: 'Integrations', link: '/integrations/',
           items: [
             {text: 'ReARM CLI', link: '/integrations/rearmcli'},

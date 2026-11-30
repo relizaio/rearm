@@ -19,6 +19,8 @@ import { getBearCredentials, getBearIntegration } from '../integrationService';
 import { SpdxService } from '../spdx';
 import { downgradeCycloneDxSpecIfNeeded } from '../cyclonedx/cdxSpecDowngrade';
 import { effectiveSkipPatterns } from './enrichmentSkipPatterns';
+import { buildEnrichmentChildEnv } from './enrichmentChildEnv';
+import { boundFailureText, ChildFailureKind, ChildProcessError } from '../../childFailure';
 import { RELEASE_NODE_PROPERTY, DEPENDENCIES_INFERRED_PROPERTY, isReleaseNodeStamp, isRebomMergeOutput, stripReleaseNodeStamps } from './releaseNodeStamp';
 export { RELEASE_NODE_PROPERTY, DEPENDENCIES_INFERRED_PROPERTY } from './releaseNodeStamp';
 import { SPDX as CDXSpdx } from '@cyclonedx/cyclonedx-library';
@@ -3719,7 +3721,7 @@ function computeSha256Hash(obj: string): string {
  * 
  * @param bom - CycloneDX BOM to enrich
  * @param bearUri - BEAR service URI
- * @param bearApiKey - BEAR API key
+ * @param bearApiKey - BEAR API key; handed to the CLI in its environment (REARM_BEARAPIKEY), never as an argument
  * @param skipPatterns - Optional skip patterns for enrichment
  * @param bomUuid - UUID of the BOM record (for logging)
  * @returns EnrichmentResult with success status and enriched BOM or error
@@ -3737,6 +3739,9 @@ export async function enrichCycloneDxBom(
   try {
     logger.info({ serialNumber: bom.serialNumber, bomUuid }, 'Starting CycloneDX BOM enrichment using rearm-cli');
 
+    // The key goes to the child in its environment only (REARM_BEARAPIKEY), never in its arguments.
+    const childEnv = buildEnrichmentChildEnv(bearApiKey);
+
     inputFile = await createTempFile(bom);
     outputFile = await createTempFile({});
     logger.debug({ inputFile, outputFile }, 'Created temporary files for enrichment');
@@ -3745,7 +3750,6 @@ export async function enrichCycloneDxBom(
       'bomutils',
       'enrich',
       '--bearUri', bearUri,
-      '--bearApiKey', bearApiKey,
       '-f', inputFile,
       '-o', outputFile
     ];
@@ -3759,8 +3763,8 @@ export async function enrichCycloneDxBom(
     logger.debug({ skipPatterns: patterns }, 'Added skip patterns to enrichment command');
 
     logger.info('Running enrichment: rearm-cli bomutils enrich');
-    const result = await shellExec('rearm', args, ENRICHMENT_TIMEOUT_MS);
-    logger.debug({ enrichmentOutput: result }, 'rearm-cli enrichment completed');
+    const result = await shellExec('rearm', args, ENRICHMENT_TIMEOUT_MS, 'error', childEnv);
+    logger.debug({ enrichmentOutputChars: result.length }, 'rearm-cli enrichment completed');
 
     const enrichedContent = await fs.promises.readFile(outputFile, 'utf8');
     const enrichedBom = JSON.parse(enrichedContent);
@@ -3781,8 +3785,8 @@ export async function enrichCycloneDxBom(
     if (inputFile) await deleteTempFile(inputFile);
     if (outputFile) await deleteTempFile(outputFile);
 
-    const errorMessage = error instanceof Error ? error.message : String(error);
-    const isTimeout = errorMessage.includes('timeout') || errorMessage.includes('TIMEOUT');
+    const errorMessage = boundFailureText(error instanceof Error ? error.message : String(error));
+    const isTimeout = error instanceof ChildProcessError && error.kind === ChildFailureKind.TIMEOUT;
     
     logger.error({ 
       error: errorMessage, 
@@ -4183,7 +4187,7 @@ async function updateEnrichmentStatus(
       bomUuid,
       JSON.stringify(status),
       JSON.stringify(new Date().toISOString()),
-      JSON.stringify(errorMessage || null)
+      JSON.stringify(errorMessage ? (boundFailureText(errorMessage) || null) : null)
     ]);
   } catch (error) {
     logger.error({ bomUuid, status, error }, 'Failed to update enrichment status');

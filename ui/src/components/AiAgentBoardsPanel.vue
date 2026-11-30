@@ -354,20 +354,24 @@
                     <template #prefix><span class="flabel">name</span></template>
                 </n-input>
                 <n-input v-model:value="editingBoard.description" placeholder="Description"/>
-                <!-- The node the board builds (task RD2-4): required on New, editable on Edit; a refusal about
-                     it (not a member of a perspective, archived, ...) is shown beside it. -->
+                <!-- The node the board builds (task RD2-4), a component or a product (task TPF-274): required on
+                     New, editable on Edit; found by name or by a typed or pasted uuid; a refusal about it (not
+                     found, not a member of a perspective, archived, ...) is shown beside it. -->
                 <div>
                     <n-select v-model:value="editingBoard.target" filterable :options="targetOptions"
+                              :filter="targetFilter"
+                              @search="(p: string) => { targetPattern = p }"
+                              @update:show="(v: boolean) => { if (!v) targetPattern = '' }"
                               :render-label="renderTargetOption" data-testid="board-target"
                               :status="boardFieldErrors.target ? 'error' : undefined"
-                              placeholder="Target component"/>
+                              placeholder="Target component or product: a name or a uuid"/>
                     <n-text v-if="boardFieldErrors.target" type="error" data-testid="board-target-error"
                             style="display: block; font-size: 12px;">
                         {{ boardFieldErrors.target }}
                     </n-text>
                     <n-text v-else-if="targetMissing(editingBoardIsNew, editingBoard.target)" depth="3"
                             data-testid="board-target-hint" style="display: block; font-size: 12px;">
-                        Target component: {{ TARGET_HINT }}
+                        Target component or product: {{ TARGET_HINT }}
                     </n-text>
                 </div>
                 <n-select v-model:value="editingBoard.sources" filterable multiple tag
@@ -447,11 +451,19 @@
                             @update:checked="(v: boolean) => { editingBoard.coordinatorStopLift = v }">
                     the coordinator may lift a no-progress or cycle-cap stop once per task
                 </n-checkbox>
+                <!-- task TPF-152: null is the default, on; false keeps every design at the coordinator and the architect's
+                     flag is recorded but ignored. Operator-only, like the role's coordinator checkpoint: the server refuses
+                     a change from anything but a person. -->
+                <n-checkbox :checked="editingBoard.architectCheckpointWaiver !== false" data-testid="board-architect-waiver"
+                            @update:checked="(v: boolean) => { editingBoard.architectCheckpointWaiver = v }">
+                    the architect may waive the design checkpoint (--no-split)
+                </n-checkbox>
                 <n-text depth="3" style="font-size: 11.5px; margin-top: -6px;">
                     Blank budget: no board limit. Blank priorities: strict, every open item counts. The
                     placeholders are the defaults a blank field takes. Events older than the days kept
                     are deleted daily; 0 keeps everything, and the log then grows without bound. Unchecked, every stop is the
-                    operator's; budget stops always are.
+                    operator's; budget stops always are. The architect's waiver is the operator's switch: a seat cannot
+                    change it, and it does nothing on a board without a coordinator checkpoint role.
                 </n-text>
                 <!-- task 18c5c293: how a task on this board proves it was delivered. -->
                 <div class="flabel">delivery</div>
@@ -717,6 +729,31 @@
                                 </span>
                             </n-radio-button>
                         </n-radio-group>
+                    </div>
+                    <!-- Runs when (task TPF-156, backend TPF-155): routing queues an OPTIONAL role only on a task whose tags meet the
+                         condition; a REQUIRED role never carries one, so the two lists are cleared and disabled while necessity is
+                         REQUIRED or the coordinator-checkpoint box is on (C13). The server lower-cases and checks the keys and refuses a
+                         REQUIRED role, or the flagged role, with a condition. -->
+                    <div data-testid="role-run-when">
+                        <div class="flabel" style="margin-bottom: 4px">runs when</div>
+                        <n-space :size="18" wrap>
+                            <div>
+                                <div class="flabel" style="margin-bottom: 2px">tagged any of</div>
+                                <n-dynamic-tags v-model:value="editingRole.runWhenAny" :disabled="runWhenLocked(editingRole)"
+                                                data-testid="role-run-when-any"/>
+                            </div>
+                            <div>
+                                <div class="flabel" style="margin-bottom: 2px">tagged none of</div>
+                                <n-dynamic-tags v-model:value="editingRole.runWhenNone" :disabled="runWhenLocked(editingRole)"
+                                                data-testid="role-run-when-none"/>
+                            </div>
+                        </n-space>
+                        <n-text depth="3" style="font-size: 11.5px; display: block; margin-top: 4px;">
+                            Tag keys. Empty: the role runs on every task. Routing reads the task's tags when it reaches the role and
+                            passes it over otherwise. To run it on a task anyway the coordinator names the role: task hold then task lifthold
+                            --role while the task is queued, task authorize --role while it awaits the coordinator, task reopen --role --reason
+                            once it is completed. OPTIONAL roles only, never the role carrying the coordinator checkpoint.
+                        </n-text>
                     </div>
                     <div>
                         <div class="flabel" style="margin-bottom: 4px">human gate</div>
@@ -997,7 +1034,7 @@ import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, pro
 import type { ComputedRef } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useStore } from 'vuex'
-import { NAlert, NButton, NCard, NCheckbox, NCollapse, NCollapseItem, NDataTable, NIcon, NInput, NInputNumber, NModal, NRadioButton, NRadioGroup, NSelect, NSpace, NSpin, NTabPane, NTabs, NTag, NTooltip, DataTableColumns, useNotification, NText } from 'naive-ui'
+import { NAlert, NButton, NCard, NCheckbox, NCollapse, NCollapseItem, NDataTable, NDynamicTags, NIcon, NInput, NInputNumber, NModal, NRadioButton, NRadioGroup, NSelect, NSpace, NSpin, NTabPane, NTabs, NTag, NTooltip, DataTableColumns, useNotification, NText } from 'naive-ui'
 import { QuestionCircle20Regular } from '@vicons/fluent'
 import AiAgentTaskPertView from '@/components/AiAgentTaskPertView.vue'
 import AiAgentTaskTimelineView from '@/components/AiAgentTaskTimelineView.vue'
@@ -1022,7 +1059,7 @@ import { isOrgAdmin } from '@/utils/agentReopen'
 import { AGENT_DIR, AgentName, COORDINATOR_SEAT, agentDirectory, agentLabel, agentNamesOf } from '@/utils/agentSessionLabel'
 import { hiddenBoardText, noBoardsText } from '@/utils/agentAccessMessages'
 import { boardPickerOptions, renderBoardOption, reviewBannerLabel } from '@/utils/agentTaskKeys'
-import { boardTargetOptions, targetChip, targetMissing, targetOf, targetOptionType, targetPatch, TARGET_HINT } from '@/utils/agentBoardTarget'
+import { boardTargetOptions, targetChip, targetFilter, targetMissing, targetOf, targetOptionType, targetPatch, TARGET_HINT } from '@/utils/agentBoardTarget'
 import { boardCan, canConfigure, canConfigureRead, canOperate, specRefusal, subscribeOffer } from '@/utils/agentBoardAccess'
 import { boardWarningShown, coverageLines } from '@/utils/agentBoardCoverage'
 import { defaultWorkLevelPatch, groupByFromQuery, groupByOptions, groupingFor, groupTasks, hasLadder, ladderHint, levelFromQuery,
@@ -1058,6 +1095,7 @@ import RoleStrengthEditor from '@/components/RoleStrengthEditor.vue'
 import { mergeOutputs, strengthDraft, strengthInput, strengthSummary } from '@/utils/roleStrength'
 import { OUTPUT_TYPE_OPTIONS } from '@/utils/agentTaskOptions'
 import { commissionsDraftOf, commissionsPatch } from '@/utils/agentInvestigation'
+import { runWhenDraftOf, runWhenLabel, runWhenLocked, runWhenPatch } from '@/utils/agentRunWhen'
 import RoleCommissionsEditor from './RoleCommissionsEditor.vue'
 import { holdChip } from '@/utils/agentOperatorQuestion'
 
@@ -1252,6 +1290,14 @@ const mergeByHelp = computed(() => MERGE_BY_OPTIONS.find(o => o.value === editin
 const editingBoardIsNew = ref(false)
 const editingRole = ref<any>(null)
 const editingRoleIsNew = ref(false)
+// The runWhen lists are cleared the moment the group locks (task TPF-156): necessity leaves OPTIONAL or the
+// coordinator-checkpoint box is ticked, so the form never sends a REQUIRED or a flagged role with a condition.
+watch(() => editingRole.value && runWhenLocked(editingRole.value), (locked) => {
+    if (locked && editingRole.value) {
+        editingRole.value.runWhenAny = []
+        editingRole.value.runWhenNone = []
+    }
+})
 const saving = ref(false)
 const selectedTask = ref<any>(null)
 const agentNames = ref<Record<string, string>>({})
@@ -1737,9 +1783,17 @@ const kindCell = (r: any) => h(NTag,
     { size: 'tiny', bordered: false, type: r.kind === 'HUMAN' ? 'info' : 'default' },
     { default: () => (r.kind === 'HUMAN' ? '\u270b human' : 'agent') })
 
-const necessityCell = (r: any) => (r.necessity === 'REQUIRED'
-    ? h(NTag, { size: 'tiny', bordered: false, type: 'error' }, { default: () => 'required' })
-    : h('span', { class: 'cellmuted' }, 'optional'))
+// The necessity, then the runWhen condition when the role carries one (task TPF-156): `optional runs when tagged mutation`.
+const necessityCell = (r: any) => {
+    const label = runWhenLabel(r.runWhen)
+    return [
+        r.necessity === 'REQUIRED'
+            ? h(NTag, { size: 'tiny', bordered: false, type: 'error' }, { default: () => 'required' })
+            : h('span', { class: 'cellmuted' }, 'optional'),
+        label ? h(NTag, { size: 'tiny', bordered: false, type: 'info', style: 'margin-left:4px', 'data-testid': 'role-run-when-chip' },
+            { default: () => 'runs when ' + runWhenLabel(r.runWhen) }) : null,
+    ]
+}
 
 const gateCell = (r: any) => (!r.humanGate || r.humanGate === 'NONE'
     ? h('span', { class: 'cellmuted' }, 'none')
@@ -1754,7 +1808,8 @@ const governanceColumns = (): DataTableColumns<any> => [
     },
     {
         title: hintHeader('Pass', 'OPTIONAL: the coordinator may skip this role — routing is its judgment.'
-            + ' REQUIRED: unskippable — no task completes without a passing sign-off in this role.'),
+            + ' REQUIRED: unskippable — no task completes without a passing sign-off in this role.'
+            + ' An OPTIONAL role may carry a runWhen condition: routing queues it only on tasks whose tags meet it.'),
         key: 'necessity', width: 95, render: necessityCell,
     },
     {
@@ -1785,12 +1840,12 @@ const roleColumns: DataTableColumns<any> = [
         // Editing a role's prompt is configuring the board (task d8e7bd7e): hidden without CONFIGURATION_WRITE.
         render: (r: any) => !canConfigure(currentBoard.value) ? null : h(NButton, { size: 'tiny', quaternary: true, onClick: () => { editingRoleIsNew.value = false; editingRole.value = { ...r, hopDollars: microsToDollars(r.hopBudgetMicros),
             producesOutputTypes: (r.producesOutputs ?? []).map((p: any) => p?.specification).filter(Boolean),
-            strength: strengthDraft(r), commissions: commissionsDraftOf(r) } } }, { default: () => 'Edit' }),
+            strength: strengthDraft(r), commissions: commissionsDraftOf(r), ...runWhenDraftOf(r) } } }, { default: () => 'Edit' }),
     },
 ]
 
 onMounted(refreshBoards)
-onMounted(() => loadTargetComponents(true))
+onMounted(() => loadTargetItems(true))
 watch(selectedBoard, async () => {
     // Picking a board the person can read clears the notice about the one they could not.
     if (selectedBoard.value) hiddenBoard.value = null
@@ -1947,28 +2002,41 @@ async function loadTestedHeads (board: string, seq: number) {
 // A save refusal about one of the naming fields, shown beside it (task fceb1e57).
 const boardFieldErrors = ref<{ taskPrefix?: string, documents?: string, defaultWorkLevel?: string, target?: string, ladder?: string }>({})
 
-// The target picker's list (task RD2-4): the org's software components, read (cache-first) when the
-// form opens. Read into the form, not off the store getter, which also holds components fetched one
-// by one, a board's BOARD_DOCUMENT components among them. Also read quietly with the panel, so the header
-// chip can name the target on a server that does not resolve targetDetails (T-1).
-const targetComponents = ref<any[]>([])
-async function loadTargetComponents (quiet = false) {
-    try {
-        targetComponents.value = await store.dispatch('fetchComponents', props.orgUuid) ?? []
-    } catch (e: any) {
-        targetComponents.value = []
-        if (!quiet) notification.error({ content: `Could not load the components to pick a target from: ${e?.message ?? e}`, duration: 8000 })
+// The target picker's list (task RD2-4): the org's software components and its products (task
+// TPF-274), read (cache-first) when the form opens. Read into the form from the dispatches' return
+// values, not off the store getters, which also hold components and products fetched one by one, a
+// board's BOARD_DOCUMENT components among them. Also read quietly with the panel, so the header chip
+// can name the target on a server that does not resolve targetDetails (T-1). A list that fails is
+// left out; the other one is still offered.
+const targetItems = ref<any[]>([])
+async function loadTargetItems (quiet = false) {
+    const [components, products] = await Promise.allSettled([
+        store.dispatch('fetchComponents', props.orgUuid),
+        store.dispatch('fetchProducts', props.orgUuid)
+    ])
+    targetItems.value = [components, products].flatMap(r => r.status === 'fulfilled' ? (r.value ?? []) : [])
+    const failure = [components, products].find(r => r.status === 'rejected') as PromiseRejectedResult | undefined
+    if (failure && !quiet) {
+        notification.error({ content: `Could not load the components and products to pick a target from: ${failure.reason?.message ?? failure.reason}`, duration: 8000 })
     }
 }
-const targetOptions = computed(() => boardTargetOptions(targetComponents.value, editingBoardIsNew.value ? null
-    : targetOf(boards.value.find(x => x.uuid === editingBoard.value?.uuid), targetComponents.value)))
+// What is typed in the target field: a uuid there that no listed item holds is offered as an
+// unlisted option (the server judges it on save). The select clears its own pattern when the menu
+// closes without telling @search, so the panel clears this one on @update:show.
+const targetPattern = ref('')
+const targetOptions = computed(() => {
+    const current = editingBoardIsNew.value ? null
+        : targetOf(boards.value.find(x => x.uuid === editingBoard.value?.uuid), targetItems.value)
+    return boardTargetOptions(targetItems.value, current, [targetPattern.value, editingBoard.value?.target])
+})
 const renderTargetOption = (o: any) => h('span', null, [o.label, h('span', { style: 'color: #888; font-size: 12px;' }, ` · ${targetOptionType(o)}`)])
-const boardTargetChip = computed(() => targetChip(currentBoard.value, props.orgUuid, targetComponents.value))
+const boardTargetChip = computed(() => targetChip(currentBoard.value, props.orgUuid, targetItems.value))
 
 function startEditBoard (b: any | null) {
     editingBoardIsNew.value = b === null
     boardFieldErrors.value = {}
-    void loadTargetComponents()
+    targetPattern.value = ''
+    void loadTargetItems()
     // documentsRepo comes back as the repository ROW; the editor works in uris, and the mutation
     // takes one and resolves it. Flattened here so the input binds to a string.
     editingBoard.value = b ? { ...b, sources: [...(b.sources ?? [])], budgetDollars: microsToDollars(b.budgetMicros),
@@ -2043,7 +2111,7 @@ async function saveBoard () {
         return
     }
     if (targetMissing(editingBoardIsNew.value, editingBoard.value.target)) {
-        boardFieldErrors.value = { target: `Board requires a target component: ${TARGET_HINT}` }
+        boardFieldErrors.value = { target: `Board requires a target component or product: ${TARGET_HINT}` }
         return
     }
     const staleProblem = stalenessProblem(editingBoard.value.stalenessDraft ?? {})
@@ -2135,7 +2203,7 @@ async function saveBoard () {
 function startAddRole () {
     editingRoleIsNew.value = true
     const maxOrder = Math.max(0, ...roles.value.map(r => r.orderIndex ?? 0))
-    editingRole.value = { name: '', prompt: '', orderIndex: maxOrder + 10, wipLimit: 0, requireDistinctAgent: false, blindReview: false, coordinatorCheckpoint: false, active: true, kind: 'AGENTIC', necessity: 'OPTIONAL', humanGate: 'NONE', producesOutputTypes: [], strength: strengthDraft(null), commissions: commissionsDraftOf(null) }
+    editingRole.value = { name: '', prompt: '', orderIndex: maxOrder + 10, wipLimit: 0, requireDistinctAgent: false, blindReview: false, coordinatorCheckpoint: false, active: true, kind: 'AGENTIC', necessity: 'OPTIONAL', humanGate: 'NONE', producesOutputTypes: [], strength: strengthDraft(null), commissions: commissionsDraftOf(null), runWhenAny: [], runWhenNone: [] }
 }
 
 async function saveRole () {
@@ -2170,6 +2238,9 @@ async function saveRole () {
                 // Who it may commission for a report (task RD4-12): the whole block, or null for nobody. A HUMAN
                 // role holds no session to commission from, so it sends nothing.
                 ...(editingRole.value.kind === 'HUMAN' ? {} : { commissions: commissionsPatch(editingRole.value.commissions) }),
+                // The runWhen condition (task TPF-156): always sent, for every kind, the lists or null, so a cleared form
+                // clears the stored condition; leaving it out would leave it unchanged.
+                runWhen: runWhenPatch(editingRole.value),
             },
         })
         notification.success({ content: `Role ${editingRole.value.name} saved`, duration: 3000 })

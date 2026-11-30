@@ -3,13 +3,16 @@
 // reads the preview's children under a progress dialog, so the confirmation can name every component
 // release left behind; "Turn on for both" runs the settings sequence of teaTurnOn.ts before the act.
 // Every dialog is one object argument with its names in `text` only; a share catches its own errors.
+// The releases without an SBOM (TPF-257) are read by the page before the flow, on the click; the flow
+// names them in the publish confirmation and sends the page's variables only after the confirmation.
 
 import { loadTeaPublishChildren } from './teaDocuments'
 import { teaTurnOnChildren } from './teaTurnOn'
 import {
     TEA_ERROR_TITLE, TEA_NOT_PUBLISHED_TITLE, TEA_SHARE_COMMENT, type TeaAct, teaChildrenReadErrorText,
     teaChildrenReadProgress, teaNotStartedText, teaPartialChildren, type TeaPartial, teaPublishConfirm, type TeaPublishNames,
-    teaPublishSummary, type TeaShare, teaShareConfirm, teaShareErrorText, teaTurnOnProgress, teaTurnOnStopText,
+    teaPublishSummary, type TeaReleaseWithoutSbom, type TeaShare, teaShareConfirm, teaShareErrorText, teaTurnOnProgress,
+    teaTurnOnStopText,
 } from './teaPublication'
 
 export interface TeaPublishFlowDeps {
@@ -32,10 +35,15 @@ export interface TeaPublishFlowArgs {
     mutation: any
     field: string
     share?: TeaShare | null
+    /** The releases without an SBOM the publish confirmation names (TPF-257); empty or absent names none. */
+    withoutSbom?: readonly TeaReleaseWithoutSbom[]
+    /** The publish's variables (TPF-257: teaPublishVariables of withoutSbom); absent is the release alone. A share sends its own. */
+    variables?: Record<string, any> | null
 }
 
 /** Publish, Re-publish or Share: the list, the confirmation, the sequence when asked, then the act. */
-export async function runTeaPublishFlow (deps: TeaPublishFlowDeps, { view, names, mutation, field, share = null }: TeaPublishFlowArgs): Promise<void> {
+export async function runTeaPublishFlow (deps: TeaPublishFlowDeps,
+    { view, names, mutation, field, share = null, withoutSbom = [], variables = null }: TeaPublishFlowArgs): Promise<void> {
     if (!view) return
     const { client, fire, progress } = deps
 
@@ -51,7 +59,7 @@ export async function runTeaPublishFlow (deps: TeaPublishFlowDeps, { view, names
         }
     }
 
-    const answer: any = await fire(share ? teaShareConfirm(view, names, share, partial) : teaPublishConfirm(view, names, partial))
+    const answer: any = await fire(share ? teaShareConfirm(view, names, share, partial) : teaPublishConfirm(view, names, partial, withoutSbom))
     let saved: string[] = []
     if (answer?.isDenied === true && partial?.offer.length) {
         progress(teaTurnOnProgress())
@@ -85,7 +93,7 @@ export async function runTeaPublishFlow (deps: TeaPublishFlowDeps, { view, names
         try {
             resp = await client.mutate({
                 mutation,
-                variables: share ? { release: view.release, comment: TEA_SHARE_COMMENT } : { release: view.release },
+                variables: share ? { release: view.release, comment: TEA_SHARE_COMMENT } : (variables ?? { release: view.release }),
                 fetchPolicy: 'no-cache',
             })
         } catch (err: any) {
