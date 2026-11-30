@@ -23,6 +23,7 @@ import graphql.ExecutionResult;
 import io.reliza.common.CommonVariables;
 import io.reliza.common.CommonVariables.StatusEnum;
 import io.reliza.common.CommonVariables.VersionResponse;
+import io.reliza.common.oss.LicensingConstants;
 import io.reliza.model.ApiKey;
 import io.reliza.model.ArtifactData.ArtifactType;
 import io.reliza.model.ArtifactData.BomFormat;
@@ -71,14 +72,18 @@ class RefusedReleaseCreateRollbackIntegrationTest extends RefusedReleaseWriteRol
 		assertEquals(artifactBefore, row("artifacts", a));
 		assertEquals(releaseBefore, releaseRow(pending));
 
-		ExecutionResult r = addManual(writer, org.getUuid(), c, "99.1.1", "artifacts", List.of(),
-				"eos", "2031-01-02", "eol", "2031-01-01");
-		assertEquals(EOS_AFTER_EOL, errorMessage(r));
-		assertEquals(artifactBefore, row("artifacts", a));
-		assertEquals(statusBefore, status(a));
-		assertEquals(List.of(a), artifactsOf(pending));
-		assertEquals(releaseBefore, releaseRow(pending));
-		assertEquals(1, releaseRows(c, "99.1.1"));
+		// edition seam: CE's oss/OssReleaseService.updateRelease has no support-window block, so a PENDING completion
+		// on CE does not apply eos/eol and has no such refusal; the licence refusal above and the completion below run on both
+		if (!LicensingConstants.isOssEdition()) {
+			ExecutionResult r = addManual(writer, org.getUuid(), c, "99.1.1", "artifacts", List.of(),
+					"eos", "2031-01-02", "eol", "2031-01-01");
+			assertEquals(EOS_AFTER_EOL, errorMessage(r));
+			assertEquals(artifactBefore, row("artifacts", a));
+			assertEquals(statusBefore, status(a));
+			assertEquals(List.of(a), artifactsOf(pending));
+			assertEquals(releaseBefore, releaseRow(pending));
+			assertEquals(1, releaseRows(c, "99.1.1"));
+		}
 
 		ExecutionResult ok = addManual(writer, org.getUuid(), c, "99.1.1", "artifacts", List.of());
 		assertEquals(List.of(), ok.getErrors());

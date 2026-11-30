@@ -19,6 +19,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import io.reliza.common.Utils.ArtifactBelongsTo;
@@ -35,6 +36,7 @@ import io.reliza.repositories.ReleaseRepository;
 import io.reliza.repositories.SourceCodeEntryRepository;
 import io.reliza.service.SbomUpdateGuard.UploadKind;
 import io.reliza.service.SbomWriteAuthority;
+import io.reliza.service.UpstreamSnapshotGuard;
 
 /**
  * SCORE-52 T-20 (ADR-7): rule B's reads, at the guard with repository spies (own context). An
@@ -52,6 +54,7 @@ class SbomUpdateGuardHotPathTest extends SbomUpdateGuardTestBase {
 	@MockitoSpyBean private DeliverableRepository deliverableRepository;
 	@MockitoSpyBean private SourceCodeEntryRepository sourceCodeEntryRepository;
 	@MockitoSpyBean private ReleaseRebomRepository releaseRebomRepository;
+	@Autowired(required = false) private UpstreamSnapshotGuard upstreamSnapshotGuard;
 
 	/** Writes {@code writable} only, and counts every canWrite question. */
 	private static final class Counting implements SbomWriteAuthority {
@@ -110,7 +113,8 @@ class SbomUpdateGuardHotPathTest extends SbomUpdateGuardTestBase {
 		World w = world();
 		clearSpies();
 		assertEquals(UploadKind.AUTHOR, check(w, w.serial(), 2, new Counting(true)));
-		verify(artifactRepository, times(1)).findBomArtifactsByOrgAndInternalBom(anyString(), anyString());
+		verify(artifactRepository, times(null == upstreamSnapshotGuard ? 0 : 1)).findBomArtifactsByOrgAndInternalBom(anyString(),
+				anyString());
 		verify(artifactRepository, never()).findContainingArtifacts(anyString());
 		verify(releaseRepository, never()).findReleasesHoldingArtifact(anyString());
 		verify(releaseRepository, never()).findReleasesSharingDeliverableArtifact(anyString());

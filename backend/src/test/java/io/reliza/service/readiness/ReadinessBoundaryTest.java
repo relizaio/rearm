@@ -59,7 +59,7 @@ class ReadinessBoundaryTest {
 
 	@Test
 	void controlThePatternsFindTheService() throws IOException {
-		List<String> hits = hits(ROOT.resolve("service/saas/SubmissionService.java"));
+		List<String> hits = hits(ROOT.resolve("service/SbomProfileService.java"));
 		for (Pattern p : FORBIDDEN.subList(0, 3)) {
 			assertTrue(hits.stream().anyMatch(h -> p.matcher(h.substring(h.indexOf(": ") + 2)).find()), p.pattern());
 		}

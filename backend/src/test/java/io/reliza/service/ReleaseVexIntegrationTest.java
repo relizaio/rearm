@@ -46,6 +46,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import io.reliza.common.Utils;
+import io.reliza.common.oss.LicensingConstants;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.model.AnalysisJustification;
 import io.reliza.model.AnalysisResponse;
@@ -367,7 +368,8 @@ class ReleaseVexIntegrationTest extends TeaPublicationIntegrationTestBase {
 
 	/**
 	 * FDAW-38 row 19, the VEX half (REQ-8): with two SBOM profile names that both resolve, the user mutation's
-	 * {@code documents} answers one VEX line per name, each PUBLISHED with no detail.
+	 * {@code documents} answers one VEX line per name, each PUBLISHED with no detail. ReARM CE publishes the
+	 * {@code default} SBOM profile only (TeaProfileService.editionProfileNames), so on CE the one line is default.
 	 */
 	@Test
 	@SuppressWarnings("unchecked")
@@ -383,7 +385,8 @@ class ReleaseVexIntegrationTest extends TeaPublicationIntegrationTestBase {
 		assertEquals("PUBLISHED", r.get("outcome"));
 		List<Map<String, Object>> documents = (List<Map<String, Object>>) r.get("documents");
 		List<Map<String, Object>> vex = documents.stream().filter(d -> "VEX".equals(d.get("kind"))).toList();
-		assertEquals(List.of("default", "second"), vex.stream().map(d -> d.get("profileName")).toList(),
+		List<String> expectedNames = LicensingConstants.isOssEdition() ? List.of("default") : List.of("default", "second");
+		assertEquals(expectedNames, vex.stream().map(d -> d.get("profileName")).toList(),
 				documents.toString());
 		for (Map<String, Object> d : vex) {
 			assertEquals("PUBLISHED", d.get("status"), d.toString());

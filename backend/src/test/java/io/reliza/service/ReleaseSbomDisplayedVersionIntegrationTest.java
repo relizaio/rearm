@@ -15,6 +15,7 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 
+import io.reliza.common.oss.LicensingConstants;
 import io.reliza.model.ReleaseSbomRef;
 import io.reliza.model.SbomProfileData.SbomDependencyDepth;
 import io.reliza.model.SbomProfileData.SbomInternalMetadata;
@@ -159,8 +160,13 @@ class ReleaseSbomDisplayedVersionIntegrationTest extends ReleaseSbomIntegrationT
 		saveOrgProfileNaming(TeaVisibility.PRIVATE, TeaRawArtifacts.NONE, "default", "second");
 		publish(release, TeaPublishMode.REPUBLISH);
 		List<Map<String, Object>> heads = headRows(release);
-		assertEquals(2, heads.size(), heads.toString());
-		assertNotEquals(heads.get(0).get("uuid"), heads.get(1).get("uuid"));
+		// edition seam: ReARM CE publishes the default SBOM profile only (TeaProfileService.editionProfileNames)
+		if (LicensingConstants.isOssEdition()) {
+			assertEquals(1, heads.size(), heads.toString());
+		} else {
+			assertEquals(2, heads.size(), heads.toString());
+			assertNotEquals(heads.get(0).get("uuid"), heads.get(1).get("uuid"));
+		}
 	}
 
 	private static int revisionOf(TeaPublishedCollection c, UUID aggregate) {

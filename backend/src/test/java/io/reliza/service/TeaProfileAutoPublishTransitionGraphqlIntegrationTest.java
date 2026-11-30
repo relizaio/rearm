@@ -4,14 +4,17 @@
 package io.reliza.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import io.reliza.common.CommonVariables.OauthType;
+import io.reliza.common.oss.LicensingConstants;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.model.Component;
 import io.reliza.model.Organization;
@@ -38,6 +41,12 @@ public class TeaProfileAutoPublishTransitionGraphqlIntegrationTest extends TeaPr
 			+ " autoPublishStartsFor { name } } }";
 	private static final String SET = "mutation($c: ID!, $p: [ID!]!) {"
 			+ " setPerspectivesOnComponent(componentUuid: $c, perspectiveUuids: $p) { uuid } }";
+
+	/** Every case needs a perspective, and perspectives are ReARM Pro: on CE the class is skipped. */
+	@BeforeEach
+	void perspectivesArePro() {
+		assumeFalse(LicensingConstants.isOssEdition(), "perspectives are ReARM Pro");
+	}
 
 	/** A component ADMIN, with PUBLISH_EXTERNALLY on it when {@code holder}, and no organization ADMIN. */
 	private UserData componentAdmin(Organization org, Component c, boolean holder) throws RelizaException {
