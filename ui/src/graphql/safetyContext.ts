@@ -49,7 +49,7 @@ export const GET_SAFETY_RELEASE_VIEW = gql`
             rows { ${ENTRY_FIELDS} }
             summary { schemeKey level levelRank releaseCount recordCount fromCarriedOnly unrankedLevels }
             constituentReleaseCount evaluatedReleaseCount hiddenReleaseCount hiddenLevelCount
-            pendingInventoryReleaseCount complete incompleteReasons
+            pendingInventoryReleaseCount notAnalysableInventoryReleaseCount complete incompleteReasons
         }
     }
 `
@@ -142,6 +142,9 @@ export const GATE_RULE_LABELS: Record<string, string> = {
  */
 export function stagedReason (row: any): string {
     if ((row.notes || []).includes('USER_MODE_STAGE')) return 'Staged by the upload\'s import mode'
+    if (row.gateRule === 'UNMATCHED' && (row.notes || []).includes('INVENTORY_NOT_ANALYSABLE')) {
+        return 'Component not found in the analysed SBOM; a BOM document on this release could not be analysed'
+    }
     return GATE_RULE_LABELS[row.gateRule] || row.gateRule || '-'
 }
 

@@ -18,7 +18,7 @@
             <div v-if="!summary.length" data-testid="safety-summary-empty">{{ emptySummaryText(complete) }}</div>
             <div v-for="s in summary" :key="s.schemeKey" data-testid="safety-summary-line">{{ summaryLine(s) }}</div>
         </n-card>
-        <n-space v-if="productView && viewBanners.length" key="banners" vertical data-testid="safety-context-banners">
+        <n-space v-if="viewBanners.length" key="banners" vertical data-testid="safety-context-banners">
             <n-alert v-for="b in viewBanners" :key="b.reason" type="warning" :data-testid="`safety-banner-${b.reason}`">
                 {{ b.text }}
             </n-alert>
@@ -57,7 +57,7 @@ import graphqlClient from '@/utils/graphql'
 import { graphqlRefusalText } from '@/utils/graphqlErrorText'
 import { GET_SAFETY_RELEASE_SUMMARY, GET_SAFETY_RELEASE_VIEW, scopeLabel } from '@/graphql/safetyContext'
 import {
-    REDACTED_SOURCE_TEXT, SUMMARY_TITLE, acceptedDetail, acceptedWho, banners, distinctActiveLevels, emptySummaryText,
+    REDACTED_SOURCE_TEXT, SUMMARY_TITLE, acceptedDetail, acceptedWho, distinctActiveLevels, emptySummaryText, shownBanners,
     headerText, issuerOverrideTooltip, releaseCellText, rowKey, showingText, summaryLine
 } from '@/utils/safetyContextView'
 import SafetyContextProposals from './SafetyContextProposals.vue'
@@ -71,7 +71,7 @@ const records = computed<any[]>(() => view.value?.rows ?? [])
 const productView = computed(() => view.value?.productView === true)
 const summary = computed<any[]>(() => view.value?.summary ?? [])
 const complete = computed(() => view.value?.complete !== false)
-const viewBanners = computed(() => banners(view.value))
+const viewBanners = computed(() => shownBanners(view.value))
 const showing = computed(() => showingText(records.value.length, view.value?.totalRows))
 const loading = ref(false)
 const includeSuperseded = ref(false)

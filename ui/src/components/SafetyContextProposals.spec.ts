@@ -577,3 +577,32 @@ describe('SafetyContextProposals Release column, status and hostile values', () 
         expect(u.find('[data-testid="safety-bulk-reject-body"]').text()).toContain('<img src=y>')
     })
 })
+
+describe('SafetyContextProposals not-analysable BOM note (w4)', () => {
+    beforeEach(() => {
+        query.mockReset(); mutate.mockReset(); mutate.mockResolvedValue({ data: {} }); vi.mocked(Swal.fire).mockClear()
+    })
+    const NOTE = 'INVENTORY_NOT_ANALYSABLE'
+    const whyCell = (w: any) => w.findAll('[data-col-key="gateRule"]')[1]
+
+    it('words an unmatched row with the note as not found in the analysed SBOM', async () => {
+        const w = await mounted([row({ matchStatus: 'UNMATCHED', gateRule: 'UNMATCHED', notes: [NOTE] })])
+        expect(whyCell(w).text()).toBe('Component not found in the analysed SBOM; a BOM document on this release could not be analysed')
+    })
+
+    it('words an unmatched row without the note as not in the release SBOM', async () => {
+        const w = await mounted([row({ matchStatus: 'UNMATCHED', gateRule: 'UNMATCHED' })])
+        expect(whyCell(w).text()).toBe('Component not in the release SBOM')
+    })
+
+    it('flags a conflicting-levels row with the note in its tooltip', async () => {
+        const w = await mounted([row({ gateRule: 'INTRA_ASSET_CONFLICT', levelRaw: 'C | A', levelNormalized: null, notes: [NOTE] })])
+        expect(whyCell(w).text()).toContain('Asset declares conflicting levels *')
+        expect(whyCell(w).text()).toContain('a BOM document on this release could not be analysed')
+    })
+
+    it('keeps the import-mode text on a staged row carrying the note', async () => {
+        const w = await mounted([row({ gateRule: 'SELF_AUTO', notes: ['USER_MODE_STAGE', NOTE], issuerClassEffective: 'SELF' })])
+        expect(whyCell(w).text()).toContain("Staged by the upload's import mode")
+    })
+})

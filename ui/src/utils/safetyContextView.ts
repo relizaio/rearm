@@ -5,7 +5,7 @@
 import { DECLARED_NOT_VERIFIED, GATE_RULE_LABELS } from '@/graphql/safetyContext'
 
 /** The server's completeness reasons, in the order the banners are shown. */
-export const INCOMPLETE_REASONS = ['HIDDEN_RELEASES', 'CONSTITUENT_CAP', 'INVENTORY_PENDING', 'READ_CAP'] as const
+export const INCOMPLETE_REASONS = ['HIDDEN_RELEASES', 'CONSTITUENT_CAP', 'INVENTORY_PENDING', 'INVENTORY_NOT_ANALYSABLE', 'READ_CAP'] as const
 export type IncompleteReason = typeof INCOMPLETE_REASONS[number]
 
 const SOURCES_SENTENCE = 'Levels come from SAFETY_CONTEXT (CycloneDX 2.0) artifacts uploaded to this release, or to'
@@ -58,6 +58,12 @@ function bannerText (reason: IncompleteReason, v: any): string {
     case 'INVENTORY_PENDING':
         return `The SBOM of ${v.pendingInventoryReleaseCount} release(s) is still being processed; levels for packages`
             + ' not yet indexed are missing.'
+    case 'INVENTORY_NOT_ANALYSABLE':
+        return v.productView
+            ? `The SBOM of ${v.notAnalysableInventoryReleaseCount} release(s) includes a BOM document that could not be`
+                + ` analysed; levels for packages listed only in such a document are not shown. ${MAY_BE_HIGHER}`
+            : 'The SBOM of this release includes a BOM document that could not be analysed; levels for packages'
+                + ' listed only in it are not shown. The most stringent level of this release may be higher than shown.'
     case 'READ_CAP':
         return 'Some releases have more levels than can be listed; the rows and the summary may be incomplete.'
     }
@@ -67,6 +73,16 @@ function bannerText (reason: IncompleteReason, v: any): string {
 export function banners (v: any): { reason: IncompleteReason, text: string }[] {
     const listed: string[] = v?.incompleteReasons || []
     return INCOMPLETE_REASONS.filter(r => listed.includes(r)).map(reason => ({ reason, text: bannerText(reason, v) }))
+}
+
+/**
+ * The banners the tab shows: all of them in a product view; otherwise only the one about a
+ * BOM document that could not be analysed.
+ */
+export function shownBanners (v: any): { reason: IncompleteReason, text: string }[] {
+    if (!v) return []
+    const all = banners(v)
+    return v.productView === true ? all : all.filter(b => b.reason === 'INVENTORY_NOT_ANALYSABLE')
 }
 
 /** The line under the table when the server holds more rows than it sent; null otherwise. */

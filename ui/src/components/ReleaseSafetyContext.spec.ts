@@ -300,3 +300,36 @@ describe('ReleaseSafetyContext access and load errors', () => {
         expect(query.mock.calls.filter((c: any) => docName(c[0].query) === 'GetSafetyContextReleaseView')).toHaveLength(2)
     })
 })
+
+describe('ReleaseSafetyContext not-analysable BOM banner (w3)', () => {
+    beforeEach(() => { query.mockReset() })
+
+    it('shows the non-product text and no summary card in a non-product view', async () => {
+        const w = await mounted([row({})], { incompleteReasons: ['INVENTORY_NOT_ANALYSABLE'], complete: false })
+        expect(w.find('[data-testid="safety-banner-INVENTORY_NOT_ANALYSABLE"]').text()).toBe('The SBOM of this release'
+            + ' includes a BOM document that could not be analysed; levels for packages listed only in it are not shown.'
+            + ' The most stringent level of this release may be higher than shown.')
+        expect(w.find('[data-testid="safety-context-summary"]').exists()).toBe(false)
+    })
+
+    it('still shows no banner for READ_CAP in a non-product view', async () => {
+        const w = await mounted([row({})], { incompleteReasons: ['READ_CAP'], complete: false })
+        expect(w.find('[data-testid^="safety-banner-"]').exists()).toBe(false)
+    })
+
+    it('shows the product text in a product view', async () => {
+        const w = await mounted([row({})], {
+            productView: true, notAnalysableInventoryReleaseCount: 1, incompleteReasons: ['INVENTORY_NOT_ANALYSABLE'],
+            complete: false
+        })
+        expect(w.find('[data-testid="safety-banner-INVENTORY_NOT_ANALYSABLE"]').text()).toBe('The SBOM of 1 release(s)'
+            + ' includes a BOM document that could not be analysed; levels for packages listed only in such a document'
+            + ' are not shown. The most stringent level of this product may be higher than shown.')
+    })
+
+    it('asks the view query for notAnalysableInventoryReleaseCount', async () => {
+        await mounted([row({})])
+        const call = query.mock.calls.find((c: any) => docName(c[0].query) === 'GetSafetyContextReleaseView')!
+        expect(call[0].query.loc.source.body).toContain('notAnalysableInventoryReleaseCount')
+    })
+})
