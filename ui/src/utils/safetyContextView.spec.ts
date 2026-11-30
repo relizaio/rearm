@@ -3,9 +3,10 @@
 import { describe, expect, it } from 'vitest'
 import {
     INCOMPLETE_REASONS, REDACTED_REVIEWER_TEXT, REDACTED_SOURCE_TEXT, acceptedDetail, acceptedWho, banners,
-    distinctActiveLevels, emptySummaryText, headerText, issuerOverrideTooltip, releaseCellText, rowKey, showingText,
-    shownBanners, summaryLine
+    columnsScrollX, distinctActiveLevels, emptySummaryText, issuerOverrideTooltip, purlNameVersion, releaseCellText, rowKey,
+    rulesSentences, showingText, shownBanners, summaryLine
 } from './safetyContextView'
+import * as view from './safetyContextView'
 
 describe('summaryLine (v1)', () => {
     it('names the level and one release in the singular', () => {
@@ -117,22 +118,7 @@ describe('INVENTORY_NOT_ANALYSABLE banner and shownBanners (w1, w2)', () => {
     })
 })
 
-describe('headerText, showingText, releaseCellText (v1)', () => {
-    it('keeps the sources sentence on a non-product view and replaces it on a product view', () => {
-        const plain = headerText(false)
-        const product = headerText(true)
-        expect(plain).toContain('Levels come from SAFETY_CONTEXT (CycloneDX 2.0) artifacts uploaded to this release, or to'
-            + ' other releases of the same component, branch or organization, for packages this release contains.')
-        expect(product).not.toContain('Levels come from')
-        expect(product).toContain('This is a product release. The table lists the levels that apply to this release and to'
-            + ' each component release it contains, resolved the way each component release\'s own Safety Context tab'
-            + ' resolves them; each row names the release it applies to.')
-        for (const t of [plain, product]) {
-            expect(t.startsWith('Declared by the issuer; not verified by ReARM. ')).toBe(true)
-            expect(t).toContain('Where assets declare different levels for one component and scheme, the most stringent is marked.')
-        }
-    })
-
+describe('showingText, releaseCellText (v1)', () => {
     it('says how many rows were received when the server holds more', () => {
         expect(showingText(2, 5)).toBe('Showing the first 2 of 5 rows.')
         expect(showingText(5, 5)).toBeNull()
@@ -213,5 +199,51 @@ describe('distinctActiveLevels and rowKey (v6)', () => {
     it('row key names the constituent, the record and the purl it is shown for', () => {
         expect(rowKey({ appliesToRelease: 'c1', uuid: 'r1', shownForPurl: purl })).toBe(`c1|r1|${purl}`)
         expect(rowKey({ appliesToRelease: 'c1', uuid: 'r1' })).not.toBe(rowKey({ appliesToRelease: 'a2', uuid: 'r1' }))
+    })
+})
+
+describe('SAFE-37 rulesSentences, purlNameVersion, columnsScrollX', () => {
+    const SOURCES = 'Levels come from SAFETY_CONTEXT (CycloneDX 2.0) artifacts uploaded to this release, or to other'
+        + ' releases of the same component, branch or organization, for packages this release contains.'
+    const PRODUCT = 'This is a product release. The table lists the levels that apply to this release and to each'
+        + ' component release it contains, resolved the way each component release\'s own Safety Context tab resolves'
+        + ' them; each row names the release it applies to.'
+    const OVERRIDE = 'A level set for this release overrides one set more broadly; the row names the level it overrides.'
+    const CARRIED = 'A package version without a level shows the level of its previous version, marked carried, until'
+        + ' one is declared.'
+    const STRINGENT = 'Where assets declare different levels for one component and scheme, the most stringent is marked.'
+    const OTHER = 'A level set for this release overrides one set more broadly; the row names the level it overrides.'
+        + ' A package version without a level shows the level of its previous version, marked carried, until one is'
+        + ' declared. Where assets declare different levels for one component and scheme, the most stringent is marked.'
+
+    it('t2 rulesSentences keeps the old header sentences, one each, product sentence first on a product view', () => {
+        expect(rulesSentences(false)).toEqual([SOURCES, OVERRIDE, CARRIED, STRINGENT])
+        expect(rulesSentences(true)).toEqual([PRODUCT, OVERRIDE, CARRIED, STRINGENT])
+        expect(rulesSentences(false).join(' ')).toBe(SOURCES + ' ' + OTHER)
+        expect(rulesSentences(true).join(' ')).toBe(PRODUCT + ' ' + OTHER)
+        expect('headerText' in view).toBe(false)
+    })
+
+    it('t1 purlNameVersion parses name and version', () => {
+        const cases: Array<[string | null | undefined, { name: string, version: string | null }]> = [
+            ['pkg:generic/acme/acme-pump-firmware@1.1.0', { name: 'acme-pump-firmware', version: '1.1.0' }],
+            ['pkg:generic/acme/pump@1.0.0?os=linux#sub', { name: 'pump', version: '1.0.0' }],
+            ['pkg:npm/%40scope/pkg@2.0.0', { name: 'pkg', version: '2.0.0' }],
+            ['pkg:generic/acme/a%20b@1%2B2', { name: 'a b', version: '1+2' }],
+            ['pkg:generic/acme/x%E0%A4%A@1', { name: 'x%E0%A4%A', version: '1' }],
+            ['pkg:generic/acme/pump', { name: 'pump', version: null }],
+            ['pkg:generic/acme/pump@', { name: 'pump', version: null }],
+            ['@1.0.0', { name: '', version: '1.0.0' }],
+            [null, { name: '', version: null }],
+            ['', { name: '', version: null }]
+        ]
+        for (const [purl, expected] of cases) expect(purlNameVersion(purl)).toEqual(expected)
+    })
+
+    it('t8 columnsScrollX sums the widths, a selection column counts 40 unless it has a width', () => {
+        expect(columnsScrollX([{ type: 'selection' }, { width: 100 }, { width: 50 }])).toBe(190)
+        expect(columnsScrollX([{ type: 'selection', width: 60 }, { width: 10 }])).toBe(70)
+        expect(columnsScrollX([{ width: 100 }, {}, { width: 0 }, { width: NaN }])).toBe(100)
+        expect(columnsScrollX([])).toBe(0)
     })
 })

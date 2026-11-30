@@ -7,6 +7,8 @@
 // can be rejected at once.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { NDataTable } from 'naive-ui'
+import { columnsScrollX } from '@/utils/safetyContextView'
 
 const query = vi.fn()
 const mutate = vi.fn()
@@ -100,6 +102,70 @@ async function openAccept (w: any) {
 function gqlError (message: string) {
     return Object.assign(new Error(message), { errors: [{ message }] })
 }
+
+describe('SAFE-37 layout', () => {
+    beforeEach(() => { query.mockReset(); mutate.mockReset(); vi.mocked(Swal.fire).mockClear() })
+
+    const PURL = 'pkg:generic/acme/acme-pump-firmware@1.1.0'
+    const WIDTHS: Record<string, number> = {
+        componentPurl: 260, releaseUuid: 120, assetRefId: 110, levelRaw: 120, levelChange: 140, gateRule: 140,
+        issuerClassEffective: 110, proposalStatus: 190, actedAt: 120, actions: 170
+    }
+
+    function checkLayout (w: any, keys: string[], scrollX: number) {
+        const cell = w.findAll('[data-col-key="componentPurl"]')[1]
+        expect(cell.find('[data-testid="safety-component-name"]').text()).toBe('acme-pump-firmware 1.1.0')
+        expect(cell.find('[data-testid="safety-component-purl"]').text()).toBe(PURL)
+        expect(cell.find('.n-ellipsis').exists()).toBe(false)
+        const table = w.findComponent(NDataTable)
+        const cols: any[] = table.props('columns')
+        const shown = cols.filter((c: any) => c.type !== 'selection')
+        expect(shown.map((c: any) => c.key)).toEqual(keys)
+        for (const c of shown) {
+            expect(typeof c.width).toBe('number')
+            expect(c.width).toBeGreaterThan(0)
+            expect(c.width).toBe(WIDTHS[c.key])
+        }
+        const component = cols.find((c: any) => c.key === 'componentPurl')
+        expect(component.minWidth).toBeUndefined()
+        expect(component.ellipsis).toBeUndefined()
+        const last = cols[cols.length - 1]
+        expect(last.key).toBe('actions')
+        expect(last.width).toBe(170)
+        expect(last.fixed).toBe('right')
+        expect(cols.filter((c: any) => c.fixed).length).toBe(1)
+        expect(table.props('scrollX')).toBe(columnsScrollX(cols))
+        expect(table.props('scrollX')).toBe(scrollX)
+        const actionCells = w.findAll('td[data-col-key="actions"]')
+        expect(actionCells.length).toBeGreaterThan(0)
+        for (const c of actionCells) expect(c.classes()).toContain('n-data-table-td--fixed-right')
+    }
+
+    it('t6 release mode: Component cell, widths, pinned Actions, scroll-x 1400', async () => {
+        const w = await mounted([row({ componentPurl: PURL })], { props: { orgUuid: 'org-1', releaseUuid: 'rel-1' } })
+        expect(w.findComponent(NDataTable).props('columns')[0].type).toBe('selection')
+        checkLayout(w, ['componentPurl', 'assetRefId', 'levelRaw', 'levelChange', 'gateRule', 'issuerClassEffective',
+            'proposalStatus', 'actedAt', 'actions'], 1400)
+    })
+
+    it('t6 inbox PENDING: Component cell, widths, pinned Actions, scroll-x 1210', async () => {
+        const w = await mounted([row({ componentPurl: PURL })])
+        expect(w.findComponent(NDataTable).props('columns')[0].type).toBe('selection')
+        checkLayout(w, ['componentPurl', 'releaseUuid', 'assetRefId', 'levelRaw', 'levelChange', 'gateRule',
+            'issuerClassEffective', 'actions'], 1210)
+    })
+
+    it('t6 inbox ACCEPTED: Component cell, widths, pinned Actions, scroll-x 1480', async () => {
+        const w = await mounted([row({ componentPurl: PURL })])
+        query.mockResolvedValueOnce({ data: { getSafetyContextProposals: [row({ componentPurl: PURL, proposalStatus: 'ACCEPTED' })] } })
+        const accepted = w.findAll('input[type="radio"]').find((i: any) => i.attributes('value') === 'ACCEPTED')!
+        await accepted.setValue(true)
+        await flushPromises()
+        expect(w.findComponent(NDataTable).props('columns').some((c: any) => c.type === 'selection')).toBe(false)
+        checkLayout(w, ['componentPurl', 'releaseUuid', 'assetRefId', 'levelRaw', 'levelChange', 'gateRule',
+            'issuerClassEffective', 'proposalStatus', 'actedAt', 'actions'], 1480)
+    })
+})
 
 describe('SafetyContextProposals', () => {
     beforeEach(() => {

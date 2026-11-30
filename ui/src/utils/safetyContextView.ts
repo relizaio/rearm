@@ -2,7 +2,7 @@
 // its per-scheme summary and completeness banners, and the cells of rows whose source details the
 // server withheld (sourceRedacted). Every string is plain text; the component renders it as text.
 
-import { DECLARED_NOT_VERIFIED, GATE_RULE_LABELS } from '@/graphql/safetyContext'
+import { GATE_RULE_LABELS } from '@/graphql/safetyContext'
 
 /** The server's completeness reasons, in the order the banners are shown. */
 export const INCOMPLETE_REASONS = ['HIDDEN_RELEASES', 'CONSTITUENT_CAP', 'INVENTORY_PENDING', 'INVENTORY_NOT_ANALYSABLE', 'READ_CAP'] as const
@@ -13,14 +13,47 @@ const SOURCES_SENTENCE = 'Levels come from SAFETY_CONTEXT (CycloneDX 2.0) artifa
 const PRODUCT_SENTENCE = 'This is a product release. The table lists the levels that apply to this release and to'
     + ' each component release it contains, resolved the way each component release\'s own Safety Context tab'
     + ' resolves them; each row names the release it applies to.'
-const OTHER_SENTENCES = 'A level set for this release overrides one set more broadly; the row names the level it'
-    + ' overrides. A package version without a level shows the level of its previous version, marked carried,'
-    + ' until one is declared. Where assets declare different levels for one component and scheme, the most'
-    + ' stringent is marked.'
+const OVERRIDE_SENTENCE = 'A level set for this release overrides one set more broadly; the row names the level it'
+    + ' overrides.'
+const CARRIED_SENTENCE = 'A package version without a level shows the level of its previous version, marked carried,'
+    + ' until one is declared.'
+const STRINGENT_SENTENCE = 'Where assets declare different levels for one component and scheme, the most stringent is'
+    + ' marked.'
 
-/** The header alert of the tab; a product view replaces the sentence on where levels come from. */
-export function headerText (productView: boolean): string {
-    return [DECLARED_NOT_VERIFIED, productView ? PRODUCT_SENTENCE : SOURCES_SENTENCE, OTHER_SENTENCES].join(' ')
+/** The rules of the tab, one sentence each, shown on demand under the info box line; a product view replaces the
+ *  sentence on where levels come from. */
+export function rulesSentences (productView: boolean): string[] {
+    return [productView ? PRODUCT_SENTENCE : SOURCES_SENTENCE, OVERRIDE_SENTENCE, CARRIED_SENTENCE, STRINGENT_SENTENCE]
+}
+
+/** Name and version of a purl for the Component cell: qualifiers and subpath dropped, then the text after the last
+ *  slash split at its first '@'. Each part is percent-decoded; a part that does not decode stays raw. */
+export function purlNameVersion (purl: string | null | undefined): { name: string, version: string | null } {
+    const s = (purl || '').split(/[?#]/)[0]
+    const tail = s.slice(s.lastIndexOf('/') + 1)
+    const at = tail.indexOf('@')
+    const rawName = at < 0 ? tail : tail.slice(0, at)
+    const rawVersion = at < 0 ? '' : tail.slice(at + 1)
+    return { name: decodePart(rawName), version: rawVersion ? decodePart(rawVersion) : null }
+}
+
+function decodePart (part: string): string {
+    try {
+        return decodeURIComponent(part)
+    } catch {
+        return part
+    }
+}
+
+/** The minimum width of a data table: the sum of its columns' widths (a selection column without a width counts
+ *  naive-ui's default 40 px; a column without a positive width counts 0). */
+export function columnsScrollX (cols: Array<{ type?: string, width?: number }>): number {
+    let sum = 0
+    for (const c of cols) {
+        if (c.type === 'selection' && c.width == null) sum += 40
+        else if (typeof c.width === 'number' && Number.isFinite(c.width) && c.width > 0) sum += c.width
+    }
+    return sum
 }
 
 export const SUMMARY_TITLE = 'Most stringent level per scheme'

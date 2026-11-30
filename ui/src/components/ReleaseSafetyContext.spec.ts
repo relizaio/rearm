@@ -5,6 +5,8 @@
 // tab is the device view: a "Release" column, the summary card and completeness banners.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { NDataTable } from 'naive-ui'
+import { columnsScrollX, rulesSentences } from '@/utils/safetyContextView'
 
 const query = vi.fn()
 vi.mock('@/utils/graphql', () => ({ default: { query } }))
@@ -47,6 +49,137 @@ async function mounted (rows: any[], over: any = {}) {
     await flushPromises()
     return w
 }
+
+describe('SAFE-37 layout', () => {
+    beforeEach(() => { query.mockReset() })
+
+    const HOSTILE = 'pkg:generic/acme/<img src=x onerror=alert(1)>@1'
+
+    function componentCells (w: any) {
+        return w.findAll('[data-col-key="componentPurl"]')
+    }
+
+    it('t3 the Component cell shows name and version over the full purl, with no ellipsis', async () => {
+        const w = await mounted([
+            row({ uuid: 'o1', componentPurl: 'pkg:generic/acme/acme-pump-firmware@1.1.0' }),
+            row({ uuid: 'o2', componentPurl: 'pkg:generic/acme/pump@1.0.0?os=linux#sub' }),
+            row({ uuid: 'o8', componentPurl: '@1.0.0' }),
+            row({ uuid: 'o9', componentPurl: null }),
+            row({ uuid: 'o10', componentPurl: HOSTILE })
+        ])
+        const cells = componentCells(w)
+        expect(cells[0].text()).toBe('Component')
+        const expected: Array<[string, string | null]> = [
+            ['acme-pump-firmware 1.1.0', 'pkg:generic/acme/acme-pump-firmware@1.1.0'],
+            ['pump 1.0.0', 'pkg:generic/acme/pump@1.0.0?os=linux#sub'],
+            ['@1.0.0', null],
+            ['-', null],
+            ['<img src=x onerror=alert(1)> 1', HOSTILE]
+        ]
+        expected.forEach(([name, purl], i) => {
+            const cell = cells[i + 1]
+            expect(cell.find('[data-testid="safety-component-name"]').text()).toBe(name)
+            const line2 = cell.find('[data-testid="safety-component-purl"]')
+            expect(line2.exists() ? line2.text() : null).toBe(purl)
+            expect(cell.find('.n-ellipsis').exists()).toBe(false)
+        })
+        expect(cells[5].find('img').exists()).toBe(false)
+        expect(cells[5].text()).toContain('<img src=x onerror=alert(1)>')
+    })
+
+    async function attached (productView: boolean) {
+        query.mockImplementation(({ query: doc }: any) => Promise.resolve(docName(doc) === 'GetSafetyContextReleaseSummary'
+            ? { data: { getSafetyContextReleaseSummary: { canRead: true, pending: 0 } } }
+            : { data: { getSafetyContextReleaseView: releaseView([row({})], { productView }) } }))
+        const w = mount(ReleaseSafetyContext, {
+            props: { orgUuid: 'org-1', releaseUuid: 'rel-1' },
+            attachTo: document.body,
+            global: { stubs: { NTooltip: tooltip, Tooltip: tooltip, SafetyContextProposals: true, SafetyContextSourceModal: true } }
+        })
+        await flushPromises()
+        return w
+    }
+
+    function ruleTexts (w: any): string[] {
+        return w.find('[data-testid="safety-context-rules"]').findAll('p').map((p: any) => p.text())
+    }
+
+    it('t4 the info box is one line with a disclosure button that shows the rules in place', async () => {
+        const w = await attached(false)
+        try {
+            const text = w.find('[data-testid="safety-context-not-verified-text"]')
+            expect(text.text()).toBe('Declared by the issuer; not verified by ReARM.')
+            const button = w.find('[data-testid="safety-context-rules-button"]')
+            expect(button.element.tagName).toBe('BUTTON')
+            expect(button.text()).toBe('How levels apply')
+            expect(button.attributes('tabindex')).not.toBe('-1')
+            expect(button.attributes('aria-expanded')).toBe('false')
+            const region = w.find('[data-testid="safety-context-rules"]')
+            const controls = button.attributes('aria-controls')
+            expect(controls).toBeTruthy()
+            expect(controls).toBe(region.attributes('id'))
+            expect(w.find('[data-testid="safety-context-not-verified"]').element.contains(region.element)).toBe(true)
+            expect(button.element.compareDocumentPosition(region.element) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+            expect(region.isVisible()).toBe(false)
+            expect(w.findComponent({ name: 'Popover' }).exists()).toBe(false)
+            for (const s of rulesSentences(false)) {
+                expect(text.text()).not.toContain(s)
+                expect(button.text()).not.toContain(s)
+            }
+
+            await button.trigger('click')
+            expect(button.attributes('aria-expanded')).toBe('true')
+            expect(w.find('[data-testid="safety-context-rules"]').isVisible()).toBe(true)
+            expect(ruleTexts(w)).toEqual(rulesSentences(false))
+
+            await button.trigger('click')
+            expect(button.attributes('aria-expanded')).toBe('false')
+            expect(w.find('[data-testid="safety-context-rules"]').isVisible()).toBe(false)
+        } finally {
+            w.unmount()
+        }
+        const p = await attached(true)
+        try {
+            await p.find('[data-testid="safety-context-rules-button"]').trigger('click')
+            expect(ruleTexts(p)).toEqual(rulesSentences(true))
+        } finally {
+            p.unmount()
+        }
+    })
+
+    it('t5 every levels column has its width, Source is pinned right and scroll-x is the sum', async () => {
+        const w = await mounted([row({})])
+        const table = w.findComponent(NDataTable)
+        expect(table.attributes('data-testid')).toBe('safety-context-records')
+        const cols: any[] = table.props('columns')
+        expect(cols.map((c: any) => [c.key, c.width])).toEqual([
+            ['componentPurl', 260], ['assetRefId', 110], ['schemeKey', 100], ['scope', 130], ['levelRaw', 150],
+            ['recordStatus', 120], ['acceptedVia', 140], ['issuerClassEffective', 110], ['sourceArtifact', 130]
+        ])
+        for (const c of cols) {
+            expect(typeof c.width).toBe('number')
+            expect(c.width).toBeGreaterThan(0)
+        }
+        const component = cols.find((c: any) => c.key === 'componentPurl')
+        expect(component.minWidth).toBeUndefined()
+        expect(component.ellipsis).toBeUndefined()
+        expect(cols[cols.length - 1].key).toBe('sourceArtifact')
+        expect(cols[cols.length - 1].fixed).toBe('right')
+        expect(cols.filter((c: any) => c.fixed).length).toBe(1)
+        expect(table.props('scrollX')).toBe(1250)
+        expect(table.props('scrollX')).toBe(columnsScrollX(cols))
+        const sourceCells = w.findAll('td[data-col-key="sourceArtifact"]')
+        expect(sourceCells.length).toBeGreaterThan(0)
+        for (const c of sourceCells) expect(c.classes()).toContain('n-data-table-td--fixed-right')
+
+        const p = await mounted([row({})], { productView: true })
+        const pTable = p.findComponent(NDataTable)
+        const pCols: any[] = pTable.props('columns')
+        expect(pCols[0].key).toBe('appliesToRelease')
+        expect(pCols[0].width).toBe(120)
+        expect(pTable.props('scrollX')).toBe(1370)
+    })
+})
 
 describe('ReleaseSafetyContext', () => {
     beforeEach(() => { query.mockReset() })
