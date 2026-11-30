@@ -242,23 +242,26 @@ class ReleaseDisplayedVersionTest {
 		}
 	}
 
-	/** Round 5: a refused value in a dto that also carries the narrative saves neither. */
+	/**
+	 * Round 5: a refused value in a dto that also carries the declared licence saves neither. CE's updateRelease has
+	 * no FDA narrative block, so CE's copy mixes in the declared licence, which it writes before the displayed version.
+	 */
 	@Test
 	void aMixedUpdateWithARefusedValueSavesNothing() throws RelizaException {
 		Organization org = testInitializer.obtainOrganization();
 		UUID release = create(org.getUuid(), branch(org.getUuid()), "2.0.0", null);
 		RelizaException e = assertThrows(RelizaException.class, () -> ossReleaseService.updateRelease(
-				ReleaseDto.builder().uuid(release).fdaAssessmentNarrative("n1").displayedVersion(CRED).build(), WU));
+				ReleaseDto.builder().uuid(release).licenseExpression("MIT").displayedVersion(CRED).build(), WU));
 		assertEquals(CREDENTIAL, e.getMessage());
 		ReleaseData after = current(release);
-		assertNull(after.getFdaAssessmentNarrative());
+		assertNull(after.getLicenseExpression());
 		assertNull(after.getDisplayedVersion());
-		assertTrue(after.getUpdateEvents().stream().noneMatch(ue -> ue.rus() == ReleaseUpdateScope.FDA_NARRATIVE
+		assertTrue(after.getUpdateEvents().stream().noneMatch(ue -> ue.rus() == ReleaseUpdateScope.DECLARED_LICENSE
 				|| ue.rus() == ReleaseUpdateScope.DISPLAYED_VERSION));
 
 		ossReleaseService.updateRelease(
-				ReleaseDto.builder().uuid(release).fdaAssessmentNarrative("n1").displayedVersion(V2).build(), WU);
-		assertEquals("n1", current(release).getFdaAssessmentNarrative());
+				ReleaseDto.builder().uuid(release).licenseExpression("MIT").displayedVersion(V2).build(), WU);
+		assertEquals("MIT", current(release).getLicenseExpression());
 		assertEquals(V2, current(release).getDisplayedVersion());
 	}
 }
