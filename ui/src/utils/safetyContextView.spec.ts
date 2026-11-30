@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import {
     INCOMPLETE_REASONS, REDACTED_REVIEWER_TEXT, REDACTED_SOURCE_TEXT, acceptedDetail, acceptedWho, banners,
     columnsScrollX, distinctActiveLevels, emptySummaryText, issuerOverrideTooltip, purlNameVersion, releaseCellText, rowKey,
-    rulesSentences, showingText, summaryLine
+    rulesSentences, showingText, shownBanners, summaryLine
 } from './safetyContextView'
 import * as view from './safetyContextView'
 
@@ -55,7 +55,7 @@ describe('emptySummaryText (v1)', () => {
 describe('banners (v1)', () => {
     const view = {
         hiddenReleaseCount: 2, hiddenLevelCount: 3, evaluatedReleaseCount: 200, constituentReleaseCount: 240,
-        pendingInventoryReleaseCount: 1
+        pendingInventoryReleaseCount: 1, notAnalysableInventoryReleaseCount: 2, productView: true
     }
 
     it('gives each reason its exact text', () => {
@@ -65,6 +65,8 @@ describe('banners (v1)', () => {
                 + ' this product may be higher than shown.',
             'Only 200 of 240 releases were evaluated. The most stringent level of this product may be higher than shown.',
             'The SBOM of 1 release(s) is still being processed; levels for packages not yet indexed are missing.',
+            'The SBOM of 2 release(s) includes a BOM document that could not be analysed; levels for packages listed only in'
+                + ' such a document are not shown. The most stringent level of this product may be higher than shown.',
             'Some releases have more levels than can be listed; the rows and the summary may be incomplete.'
         ])
     })
@@ -77,6 +79,42 @@ describe('banners (v1)', () => {
     it('shows none for a complete view or no view', () => {
         expect(banners({ ...view, incompleteReasons: [] })).toEqual([])
         expect(banners(null)).toEqual([])
+    })
+})
+
+describe('INVENTORY_NOT_ANALYSABLE banner and shownBanners (w1, w2)', () => {
+    const view = { notAnalysableInventoryReleaseCount: 2, pendingInventoryReleaseCount: 1, productView: true }
+    const NOT_ANALYSABLE = 'INVENTORY_NOT_ANALYSABLE'
+
+    it('gives a non-product view the non-product text', () => {
+        const b = banners({ ...view, productView: false, incompleteReasons: [NOT_ANALYSABLE] })
+        expect(b).toEqual([{ reason: NOT_ANALYSABLE, text: 'The SBOM of this release includes a BOM document that could'
+            + ' not be analysed; levels for packages listed only in it are not shown. The most stringent level of this'
+            + ' release may be higher than shown.' }])
+    })
+
+    it('lists the reason between INVENTORY_PENDING and READ_CAP', () => {
+        expect(INCOMPLETE_REASONS).toEqual(['HIDDEN_RELEASES', 'CONSTITUENT_CAP', 'INVENTORY_PENDING', NOT_ANALYSABLE, 'READ_CAP'])
+        const listed = ['READ_CAP', NOT_ANALYSABLE, 'INVENTORY_PENDING']
+        expect(banners({ ...view, incompleteReasons: listed }).map(b => b.reason))
+            .toEqual(['INVENTORY_PENDING', NOT_ANALYSABLE, 'READ_CAP'])
+    })
+
+    it('shownBanners returns every listed banner in a product view', () => {
+        const listed = ['READ_CAP', NOT_ANALYSABLE, 'INVENTORY_PENDING']
+        expect(shownBanners({ ...view, incompleteReasons: listed }).map(b => b.reason))
+            .toEqual(['INVENTORY_PENDING', NOT_ANALYSABLE, 'READ_CAP'])
+    })
+
+    it('shownBanners returns only the not-analysable banner in a non-product view', () => {
+        const b = shownBanners({ ...view, productView: false, incompleteReasons: ['READ_CAP', 'INVENTORY_PENDING', NOT_ANALYSABLE] })
+        expect(b.map(x => x.reason)).toEqual([NOT_ANALYSABLE])
+    })
+
+    it('shownBanners returns none when a non-product view lists none of it, and for no view', () => {
+        expect(shownBanners({ ...view, productView: false, incompleteReasons: ['READ_CAP', 'INVENTORY_PENDING'] })).toEqual([])
+        expect(shownBanners(null)).toEqual([])
+        expect(shownBanners(undefined)).toEqual([])
     })
 })
 

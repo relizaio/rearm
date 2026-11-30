@@ -509,6 +509,9 @@ const columns = computed(() => {
                 if (r.conflictFlag) flags.push('conflicts with another declaration')
                 if (r.elevatedByOverride) flags.push(`issuer raised by override (${r.overrideActorName || 'unknown user'})`)
                 if ((r.notes || []).includes('OVERRIDE_IGNORED')) flags.push('issuer override ignored')
+                if ((r.notes || []).includes('INVENTORY_NOT_ANALYSABLE') && r.gateRule !== 'UNMATCHED') {
+                    flags.push('a BOM document on this release could not be analysed')
+                }
                 const text = stagedReason(r)
                 return flags.length
                     ? h(NTooltip, { trigger: 'hover' }, { trigger: () => h('span', {}, `${text} *`), default: () => flags.join('; ') })
