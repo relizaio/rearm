@@ -1,18 +1,26 @@
-# rebom runs rearm-cli (bomutils merge-boms, bomutils score, tea machine) built from source at
-# REARM_CLI_COMMIT, not a release zip: a source pin by operator decision of 2026-11-16 (FDAW-111),
-# until a release pin with its sha256 lines returns at promotion. The commit is the merge commit of
-# rearm-cli 2026-11-fda-workflow with rearm-cli main merged in (FDAW-190 PR-B0, rearm-cli#213), so
-# one CLI carries both the FDA engine and the TEA machine verbs; the stage is Go 1.26.11
-# (CVE-2026-97054), and GOTOOLCHAIN=local keeps the build on the stage's Go. To move it: change both
-# ARGs (REARM_CLI_VERSION is `git describe --tags --abbrev=8` of the commit, injected as the CLI's
-# version) and keep test/fixtures/score/full.justified.cdx.json equal to the commit's
-# internal/bomscore/testdata/full.justified.cdx.json. The commit must be 40 hex and is checked
-# after the fetch; modules are checked against the commit's go.sum. The engine checks in the
-# builder's tools RUN fail the build on an older engine: the fda report on
+# Node 26.12.1, the release the UI, landing and documentation images build on. Its binary needs
+# libatomic.so.1, so the plain alpine deliverable below installs libatomic (the TPF-80 risk 1
+# follow-up: node stayed on 26.7.0 until then).
+FROM node:26.12.1-alpine3.24@sha256:40cd011b55415bc894e45b02fdd5a5dfde056921b7d23a64c74f80497af48797 AS builder
+
+ARG TARGETARCH
+ARG TARGETOS
+# The rearm CLI release rebom runs (bomutils merge-boms, bomutils score, tea machine), checked with
+# sha256sum -c against its zip line in tools.amd64.sha256 and tools.arm64.sha256 before it is
+# unpacked. To move it: change this value and both zip lines, with hashes from
+# <cdn>/rearm-download/<version>/sha256sums.txt (SCORE-7 design 3.5). The move needs an RO-1
+# correction, or once a release carries RO-1, a new entry for rebom-engine and rebom-tools
+# (FDAW-127). 26.11.14 is rearm-cli main 92133e51 (tree equal to the FDA branch's 946e9096;
+# FDAW-198). It replaced the FDAW-111 source pin at promotion (decision 190c, FDAW-196). It is built
+# on Go 1.26.11 (CVE-2026-97054) by rearm-cli's digest-pinned Dockerfile.exec. Keep
+# test/fixtures/score/full.justified.cdx.json equal to the release commit's
+# internal/bomscore/testdata/full.justified.cdx.json.
+# The engine checks in the builder's tools RUN fail the build on another version or an older engine:
+# `rearm version` must print exactly this release. The fda report on
 # test/fixtures/score/full.self.cdx.json must carry both "skippedTypes" (SCORE-20) and
 # "selfComponentsSkipped" (SCORE-59; pinned by SCORE-60 ADR-2) and must carry
 # "ruleSetVersion": "2" (FDAW-75, FDAW-125; rule set 2 from FDAW-177/FDAW-159: the score counts present
-# elements only, and the report names the checks that rest on justifications only): a commit or release with another fda rule set needs
+# elements only, and the report names the checks that rest on justifications only): a release with another fda rule set needs
 # documentation_site/docs/workflows/fda-checker-rules.md replaced with its docs/fda-checker-rules.md,
 # and this number and the sum in documentation_site/Dockerfile changed, the fda report on
 # full.justified.cdx.json must carry a "justified" count of 1 or more (FDAW-13, FDAW-111), and
@@ -25,28 +33,7 @@
 # URI (no default); rebom always passes --bearUri, so enrichment is unchanged. merge-boms and score
 # behave as in rearm-cli 26.10.15, so the "rearm-cli 26.10.15" behaviour notes in src/ and test/
 # still hold.
-FROM --platform=$BUILDPLATFORM golang:1.26.11-alpine3.24@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS rearm-cli
-ARG TARGETOS
-ARG TARGETARCH
-ARG REARM_CLI_COMMIT=946e9096dc83d606e00e3d7e044193fbb6b2753d
-ARG REARM_CLI_VERSION=26.11.13-14-g946e9096
-ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=readonly
-RUN apk add --no-cache git && \
-    echo "$REARM_CLI_COMMIT" | grep -Eqx '[0-9a-f]{40}' && \
-    git init -q /src && cd /src && \
-    git fetch -q --depth 1 https://github.com/relizaio/rearm-cli.git "$REARM_CLI_COMMIT" && \
-    git checkout -q --detach FETCH_HEAD && \
-    test "$(git rev-parse HEAD)" = "$REARM_CLI_COMMIT" && \
-    GOOS=$TARGETOS GOARCH=$TARGETARCH go build \
-      -ldflags "-X github.com/relizaio/rearm/cmd.Version=$REARM_CLI_VERSION" -o /out/rearm .
-
-# Node 26.12.1, the release the UI, landing and documentation images build on. Its binary needs
-# libatomic.so.1, so the plain alpine deliverable below installs libatomic (the TPF-80 risk 1
-# follow-up: node stayed on 26.7.0 until then).
-FROM node:26.12.1-alpine3.24@sha256:40cd011b55415bc894e45b02fdd5a5dfde056921b7d23a64c74f80497af48797 AS builder
-
-ARG TARGETARCH
-ARG TARGETOS
+ARG REARM_CLI_VERSION=26.11.14
 
 # October 2026 eMudhra CA compromise: the fixed Alpine bundle, and Node on it (--use-openssl-ca)
 # until FIXED_NODE is set in ci/trust-gate/trust-gate.mjs.
@@ -73,14 +60,14 @@ RUN mkdir /run/postgresql && \
 RUN mkdir /app
 WORKDIR /app
 
-# rearm-cli from the source stage; download cyclonedx-cli before tests (needed for merge/diff operations)
-COPY --from=rearm-cli /out/rearm /usr/local/bin/rearm
+# Download rearm-cli and cyclonedx-cli before tests (needed for merge/diff operations)
 COPY tools.${TARGETARCH}.sha256 /tmp/tools.sha256
 COPY test/fixtures/score/full.self.cdx.json /tmp/engine-check.cdx.json
 COPY test/fixtures/merge/engine-check-a.cdx.json /tmp/engine-check-a.cdx.json
 COPY test/fixtures/merge/engine-check-b.cdx.json /tmp/engine-check-b.cdx.json
 COPY test/fixtures/score/full.justified.cdx.json /tmp/engine-check-justified.cdx.json
-RUN if [ "$TARGETARCH" = "amd64" ]; then \
+RUN wget https://d7ge14utcyki8.cloudfront.net/rearm-download/${REARM_CLI_VERSION}/rearm-${REARM_CLI_VERSION}-linux-${TARGETARCH}.zip && \
+    if [ "$TARGETARCH" = "amd64" ]; then \
         wget https://github.com/CycloneDX/cyclonedx-cli/releases/download/v0.32.0/cyclonedx-linux-musl-x64 ;\
         mv cyclonedx-linux-musl-x64 /usr/local/bin/cyclonedx-cli ;\
     elif [ "$TARGETARCH" = "arm64" ]; then \
@@ -88,9 +75,12 @@ RUN if [ "$TARGETARCH" = "amd64" ]; then \
         mv cyclonedx-${TARGETOS}-${TARGETARCH} /usr/local/bin/cyclonedx-cli ;\
     fi && \
     sha256sum -c /tmp/tools.sha256 && \
+    unzip rearm-${REARM_CLI_VERSION}-linux-${TARGETARCH}.zip && \
+    mv rearm /usr/local/bin/rearm && \
+    rm -f rearm-${REARM_CLI_VERSION}-linux-${TARGETARCH}.zip && \
     chmod +x /usr/local/bin/rearm && \
     chmod +x /usr/local/bin/cyclonedx-cli && \
-    rearm version && \
+    rearm version | grep -qx "ReARM CLI version: ${REARM_CLI_VERSION}" && \
     rearm bomutils score --help | grep -q -- '--profile' && \
     rearm bomutils score --format json --profile fda --infile /tmp/engine-check.cdx.json > /tmp/engine-check.json && \
     grep -q '"skippedTypes"' /tmp/engine-check.json && \
