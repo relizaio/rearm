@@ -48,6 +48,7 @@ import io.reliza.model.BranchData.AutoIntegrateState;
 import io.reliza.model.BranchData.BranchType;
 import io.reliza.model.BranchData.ChildComponent;
 import io.reliza.model.ComponentData;
+import io.reliza.model.DisplayedVersion;
 import io.reliza.model.ComponentData.ConditionGroup;
 import io.reliza.model.GenericReleaseData;
 import io.reliza.model.OrganizationData;
@@ -932,6 +933,18 @@ public class OssReleaseService {
 						ReleaseData.narrativeAction(oldLicense, newLicense), oldLicense, newLicense,
 						null, ZonedDateTime.now(), wu));
 				declaredLicenseChanged = true;
+			}
+		}
+		// The displayed version (FDAW-74 3.2). PATCH as the two blocks above; a refusal throws before any setter of
+		// this block and before the save, so nothing of the update is stored.
+		if (null != releaseDto.getDisplayedVersion()) {
+			String oldDisplayed = rData.getDisplayedVersion();
+			String newDisplayed = DisplayedVersion.normalize(releaseDto.getDisplayedVersion());
+			if (!Objects.equals(oldDisplayed, newDisplayed)) {
+				rData.setDisplayedVersion(newDisplayed);
+				rData.addUpdateEvent(new ReleaseUpdateEvent(ReleaseUpdateScope.DISPLAYED_VERSION,
+						ReleaseData.narrativeAction(oldDisplayed, newDisplayed), oldDisplayed, newDisplayed,
+						null, ZonedDateTime.now(), wu));
 			}
 		}
 		if(null != releaseDto.getParentReleases()){
@@ -2041,6 +2054,11 @@ public class OssReleaseService {
 		if (null != releaseDto.getLicenseExpression() && !releaseDto.getLicenseExpression().isBlank()) {
 			releaseDto.setLicenseExpression(
 					DeclaredLicenses.canonicalExpression(releaseDto.getLicenseExpression(), "licenseExpression"));
+		}
+		// The displayed version with the same rule (FDAW-74 3.2): a non-blank value is refused here, before anything
+		// is written; a blank one is left for the factory (null) or, on an existing release, for updateRelease (a clear).
+		if (null != releaseDto.getDisplayedVersion() && !releaseDto.getDisplayedVersion().isBlank()) {
+			releaseDto.setDisplayedVersion(DisplayedVersion.normalize(releaseDto.getDisplayedVersion()));
 		}
 		ReleaseData rData = ReleaseData.releaseDataFactory(releaseDto);
 		ReleaseUpdateEvent rue = new ReleaseUpdateEvent(ReleaseUpdateScope.RELEASE_CREATED, ReleaseUpdateAction.ADDED, null, null, null,
