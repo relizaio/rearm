@@ -3,6 +3,7 @@ import { logger } from './logger';
 import { initEncryption } from './services/encryptionService';
 import { startEnrichmentScheduler, stopEnrichmentScheduler } from './services/enrichmentScheduler';
 import { logRawRepositoryCensus } from './services/oci';
+import { productVersionWarning } from './services/bom/bomProcessingService';
 import { configureTea, shutdownTea } from './services/tea/teaService';
 import { configureChildEnv } from './childEnv';
 
@@ -43,6 +44,9 @@ process.on('SIGINT', () => {
 async function startApolloServer() {
   // Initialize encryption service (uses defaults if env vars not set)
   initEncryption();
+
+  // One line per process start when the deployment names no ReARM version
+  const w = productVersionWarning(); if (w) logger.warn(w);
 
   // TEA operations: settings, the scratch root and its sweep (read once)
   configureTea(process.env);

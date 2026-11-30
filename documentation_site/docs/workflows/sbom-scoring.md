@@ -60,24 +60,34 @@ releases; in any release, the root of an SBOM attached to the release itself, wh
 folds into the release's node.
 The export with support metadata marks each of them `reliza:support:selfComponent` = `true`, and
 the report says how many it left out under `selfComponentsSkipped` on each of the two checks; the
-**Score** dialog shows the same number under the check. The coverage gauge and bulk attestation
+report **Check this export** opens shows the same number under the check. The coverage gauge and bulk attestation
 leave the same entries out, so you attest third-party components only. An export or score without
 support metadata carries no marker, and the two checks fail every component as before.
+
+The `fda` checks are listed in [FDA checker rules](./fda-checker-rules), a list with a rule set number. A
+JSON report names the number in the `ruleSetVersion` of its `fda` profile. A Final version of a regulatory
+package keeps the engine's report in its **Check report** part, under `engineReport`: the rule set that
+judged the version is the `ruleSetVersion` of the entry of `engineReport.profiles` whose `key` is `fda`. A
+part without that key was made by an engine older than rule set 1; the version's checker version names
+that engine. The `ruleSetVersion` of the version's check summary is another number: it numbers ReARM's
+readiness rules. **Re-run check** shows the stored and the fresh report, each headed with the checker
+version that made it and, when its `fda` profile names one, its FDA checker rule set. For the `fda` profile that page is the authority: where this page and the
+list differ, the list is right.
 
 ## Where to score
 
 ### The release BOM export
 
 Open a release, click the export icon, choose **SBOM** and the **CycloneDX 1.6 (JSON)** format, set
-the options as you would for the export, and click **Score** (beside **Export**). The report opens
+the options as you would for the export, and click **Check this export** (beside **Export**). The report opens
 in the same dialog.
 
 The score is of exactly the document **Export** would give you with the same options: SBOM
 configuration, structure, top-level dependencies only, ignore optional dependencies, the coverage
 type filter, the support and internal metadata options and **Leave out file components** all change
-the scored document. Scoring applies to JSON SBOM exports only; for CSV and Excel the button is
-disabled. If you change an option after scoring, the dialog says "Options changed; score again"
-until you score again.
+the scored document. The check applies to JSON SBOM exports only; for CSV and Excel the button is
+disabled. If you change an option after a check, the dialog says "Options changed; check again"
+until you check again.
 
 With **Leave out file components** on, the score is of the document the dialog would export,
 without the file components; the report's `componentsSkipped` is the CLI flag's count (see

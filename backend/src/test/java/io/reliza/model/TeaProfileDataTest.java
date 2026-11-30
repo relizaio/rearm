@@ -15,7 +15,10 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 
+import io.reliza.model.ComponentData.TeaGrantBasis;
 import io.reliza.model.ReleaseData.ReleaseLifecycle;
+import io.reliza.model.TeaProfileData.TeaAutoPublish;
+import io.reliza.model.TeaProfileData.TeaAutoPublishStamp;
 import io.reliza.model.TeaProfileData.TeaComponentProfileMode;
 import io.reliza.model.TeaProfileData.TeaProductComponents;
 import io.reliza.model.TeaProfileData.TeaProfileScope;
@@ -48,6 +51,56 @@ class TeaProfileDataTest {
 		assertEquals(TeaTei.DISABLED, d.getTei());
 		assertNull(d.getTeiDomain());
 		assertEquals(List.of(SbomProfileData.DEFAULT_NAME), d.getProfiles(), "TEA-27: the built-in names default");
+		assertEquals(TeaAutoPublish.AT_SHIPPED, d.getAutoPublish(), "FDAW-36: publish at shipped by default");
+		assertNull(d.getAutoPublishStamp(), "FDAW-36: the defaults carry no confirmation, so they never fire");
+	}
+
+	@Test
+	void anAbsentAutoPublishKeyReadsDisabled() {
+		// FDAW-36: every row stored before the field existed reads DISABLED, and equals one saved DISABLED
+		Map<String, Object> record = everyFieldSet().toRecordData();
+		record.remove("autoPublish");
+		TeaProfile e = new TeaProfile();
+		e.setRecordData(record);
+		TeaProfileData back = TeaProfileData.dataFromRecord(e);
+		assertEquals(TeaAutoPublish.DISABLED, back.getAutoPublish());
+		TeaProfileData explicit = back.copy();
+		explicit.setAutoPublish(TeaAutoPublish.DISABLED);
+		assertEquals(explicit, back.copy());
+		assertEquals(TeaAutoPublish.DISABLED, new TeaProfileData().getAutoPublish());
+	}
+
+	@Test
+	void theStampSurvivesCopyAndTheRecordButIsNotCompared() {
+		// FDAW-36: the stamp lives in record_data; equality excludes it, so it is asserted by field
+		TeaProfileData d = everyFieldSet();
+		d.setAutoPublish(TeaAutoPublish.AT_SHIPPED);
+		TeaAutoPublishStamp stamp = new TeaAutoPublishStamp("abc", UUID.randomUUID(), TeaGrantBasis.PUBLISH_EXTERNALLY,
+				"2026-11-10T00:00:00Z", UUID.randomUUID());
+		d.setAutoPublishStamp(stamp);
+		assertEquals(stamp, d.copy().getAutoPublishStamp());
+		TeaProfile e = new TeaProfile();
+		e.setRecordData(d.toRecordData());
+		TeaProfileData back = TeaProfileData.dataFromRecord(e);
+		assertEquals(stamp, back.getAutoPublishStamp());
+		assertEquals(TeaAutoPublish.AT_SHIPPED, back.getAutoPublish());
+		TeaProfileData unstamped = back.copy();
+		unstamped.setAutoPublishStamp(null);
+		assertEquals(back.copy(), unstamped, "the stamp is not part of equality");
+		assertFalse(unstamped.toRecordData().containsKey("autoPublishStamp"), "an absent stamp writes no key");
+	}
+
+	@Test
+	void toStringNamesNoStamp() {
+		// mutation (FDAW-55): the stamp is @ToString.Exclude (FDAW-36 3.3), so a logged row shows none of it
+		TeaProfileData d = everyFieldSet();
+		UUID by = UUID.randomUUID();
+		d.setAutoPublishStamp(new TeaAutoPublishStamp("stamp-hash-value", by, TeaGrantBasis.ORG_ADMIN,
+				"2026-11-10T00:00:00Z", null));
+		String s = d.toString();
+		assertFalse(s.contains("autoPublishStamp"), s);
+		assertFalse(s.contains("stamp-hash-value"), s);
+		assertFalse(s.contains(by.toString()), s);
 	}
 
 	private static TeaProfileData everyFieldSet() {

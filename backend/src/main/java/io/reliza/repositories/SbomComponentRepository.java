@@ -52,6 +52,16 @@ public interface SbomComponentRepository extends CrudRepository<SbomComponent, U
 			@Param("orgUuidAsString") String orgUuidAsString,
 			@Param("canonicalPurls") Collection<String> canonicalPurls);
 
+	/**
+	 * Which of the keys are non-root components of the org (FDAW-20 3.5 item 2), with each component's uuid,
+	 * which the support rule pass writes through (3.9 item 3).
+	 */
+	@Query(value = "SELECT sc.uuid AS uuid, sc.canonical_purl AS canonicalPurl FROM rearm.sbom_components sc"
+			+ " WHERE sc.org = CAST(:orgUuidAsString AS uuid) AND sc.canonical_purl IN (:canonicalPurls)\n"
+			+ NON_ROOT_PREDICATE, nativeQuery = true)
+	List<ComponentUuidByPurl> findNonRootComponentsIn(@Param("orgUuidAsString") String orgUuidAsString,
+			@Param("canonicalPurls") Collection<String> canonicalPurls);
+
 	/** A component's uuid and canonical purl (TPF-137): the fan-out bookkeeping reads nothing else. */
 	interface ComponentUuidByPurl {
 		UUID getUuid();
@@ -286,6 +296,58 @@ public interface SbomComponentRepository extends CrudRepository<SbomComponent, U
 	 * numbers sit next to each other in the UI.
 	 */
 	String NON_ROOT_PREDICATE = SbomComponentSupportRepository.NON_ROOT_CLAUSE;
+
+	/**
+	 * The purl without qualifiers, subpath or version: a canonical purl percent-encodes {@code @} inside
+	 * a namespace or a name, so the first {@code @} is the version separator (FDAW-14 3.4).
+	 */
+	String SELECTOR_VERSIONLESS =
+			"split_part(split_part(split_part(sc.canonical_purl, '#', 1), '?', 1), '@', 1)";
+
+	/**
+	 * The non-root components of an org whose canonical purl has exactly the selector's type and, when
+	 * one is given, exactly its namespace (the stored percent-encoded spelling), within the release's
+	 * component set when one is given (FDAW-1 F-22 item 3, FDAW-14 3.4). The query text is CONSTANT: the
+	 * only inputs are bound parameters compared by equality, the release set is a comma-joined list of
+	 * uuids the server resolved itself (the {@link #RELEASE_PAGE_WHERE} binding), and the only patterns
+	 * are the literal {@code 'pkg:%'} and the constant POSIX expression that extracts the namespace, so a
+	 * {@code %} or {@code _} in a selector matches only itself. {@code :lim} is the caller's cap plus one:
+	 * the count runs before any component row is loaded and refuses over the cap.
+	 */
+	@Query(value = "SELECT CAST(sc.uuid AS text) FROM rearm.sbom_components sc"
+			+ " WHERE sc.org = CAST(:orgUuidAsString AS uuid)"
+			+ " AND sc.canonical_purl LIKE 'pkg:%'"
+			+ " AND split_part(split_part(" + SELECTOR_VERSIONLESS + ", '/', 1), ':', 2) = CAST(:type AS text)"
+			+ " AND (CAST(:namespace AS text) IS NULL OR substring(" + SELECTOR_VERSIONLESS
+			+ " from '^pkg:[^/]+/(.+)/[^/]+$') = CAST(:namespace AS text))"
+			+ " AND (CAST(:componentUuids AS text) IS NULL"
+			+ " OR sc.uuid = ANY(CAST(string_to_array(CAST(:componentUuids AS text), ',') AS uuid[])))\n"
+			+ NON_ROOT_PREDICATE
+			+ " ORDER BY sc.uuid LIMIT :lim", nativeQuery = true)
+	List<String> findUuidsBySupportSelector(@Param("orgUuidAsString") String orgUuidAsString,
+			@Param("type") String type, @Param("namespace") String namespace,
+			@Param("componentUuids") String componentUuids, @Param("lim") int lim);
+
+	/**
+	 * One keyset page of the non-root components of an org an overlay rule's matcher matches (FDAW-20 3.5 drain
+	 * (a)): the predicates of {@link #findUuidsBySupportSelector}, plus, for the NAME form, the whole
+	 * versionless spelling equal to {@code :versionless}; ordered by uuid after {@code :after}. The query text
+	 * is constant and every input a bound parameter compared by equality, so a {@code %} or {@code _} matches
+	 * only itself. {@code OverlayRuleMatcher.matchesKey} is its Java twin.
+	 */
+	@Query(value = "SELECT " + CANONICAL_PURL_ROW_COLUMNS + "FROM rearm.sbom_components sc"
+			+ " WHERE sc.org = CAST(:orgUuidAsString AS uuid)"
+			+ " AND sc.canonical_purl LIKE 'pkg:%'"
+			+ " AND split_part(split_part(" + SELECTOR_VERSIONLESS + ", '/', 1), ':', 2) = CAST(:type AS text)"
+			+ " AND (CAST(:namespace AS text) IS NULL OR substring(" + SELECTOR_VERSIONLESS
+			+ " from '^pkg:[^/]+/(.+)/[^/]+$') = CAST(:namespace AS text))"
+			+ " AND (CAST(:versionless AS text) IS NULL OR " + SELECTOR_VERSIONLESS + " = CAST(:versionless AS text))"
+			+ " AND sc.uuid > CAST(:after AS uuid)\n"
+			+ NON_ROOT_PREDICATE
+			+ " ORDER BY sc.uuid LIMIT :lim", nativeQuery = true)
+	List<CanonicalPurlRow> findRuleMatchPage(@Param("orgUuidAsString") String orgUuidAsString,
+			@Param("type") String type, @Param("namespace") String namespace,
+			@Param("versionless") String versionless, @Param("after") String after, @Param("lim") int lim);
 
 	/**
 	 * Shared WHERE body for the release component page and its count.

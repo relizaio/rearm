@@ -15,6 +15,9 @@
 
 import type { AddendumComponent, AddendumData } from './addendumData'
 import { isLiveAttestation } from './addendumData'
+import { DEVICE_EOS_LABEL, DEVICE_EOL_LABEL } from './deviceDateLabels'
+import { DISPLAYED_VERSION_DOCUMENT_LABEL } from './displayedVersion'
+import { ATTESTATION_STATE_TEXT, documentInstantText, labelOrLower, lowerEnum, UNKNOWN_REASON_TEXT } from './fdaLabels'
 
 /**
  * The document's own title, owned here because every renderer needs it and one of them also
@@ -41,8 +44,59 @@ export const PROSE_SLOT_LABELS = {
 
 export const ADDENDUM_COLUMNS = [
     'Component', 'Version', 'PURL', 'Level of support', 'End of support',
-    'Justification', 'Attestation state', 'Last assessed'
+    'Justification', 'Attestation state', 'Last assessed', 'Source', 'Asserted by'
 ]
+
+/**
+ * The words of the Source, Asserted by and End of support cells (FDAW-14 3.7). The server's
+ * FdaDocumentStrings holds the same strings; the parity fixtures pin them by text.
+ */
+export const SOURCE_BULK_SUFFIX = ' (bulk)'
+export const SOURCE_JUSTIFICATION = '; justification'
+export const SOURCE_BULK_JUSTIFICATION = '; bulk justification'
+export const ASSERTED_BY_JUSTIFICATION = '; justification: '
+export const NOT_AVAILABLE_PREFIX = 'not available: '
+/** The state cell of a live row entered in bulk (FDAW-161 3.7 item 1), FdaDocumentStrings.ATTESTED_BULK by text. */
+export const ATTESTED_BULK = 'attested (bulk entry)'
+/** The header row on the SBOM's support properties (FDAW-161 3.7 item 2), the server's strings by text. */
+export const SBOM_SUPPORT_PROPERTIES_LABEL = 'Support properties in the SBOM'
+export const SBOM_SUPPORT_PROPERTIES_NOTE = 'In the SBOM, reliza:support:status is worked out from the recorded support'
+    + ' dates alone (UNKNOWN when neither an end-of-support nor an end-of-guaranteed-support date is recorded); it is not'
+    + ' the level of support. reliza:support:disclosure derived-non-attested-current-state says that ReARM added the'
+    + ' SBOM\'s support properties from its records; they are not the attestation itself. The attested statements are the'
+    + ' rows below, with who made each and how (Source, Attestation state).'
+/**
+ * The PURL cell's label for a vendored component described in ReARM (FDAW-15 3.5, 3.10), the
+ * Pro addendum's FdaDocumentStrings.VENDORED_SUFFIX by text.
+ */
+export const VENDORED_SUFFIX = ' (vendored, described in ReARM)'
+
+/**
+ * The date, else `not available: <reason>` for a justified unknown (the reason's lower-case text, the
+ * server's FdaDocumentText.unknownReasonText; FDAW-78 3.8), else empty. The unknown's free text is never printed.
+ */
+function endOfSupportCell (c: AddendumComponent): string | null {
+    if (c.endOfSupportDate) return c.endOfSupportDate
+    return c.endOfSupportUnknownCode ? NOT_AVAILABLE_PREFIX + labelOrLower(UNKNOWN_REASON_TEXT, c.endOfSupportUnknownCode) : null
+}
+
+/** `manual`, `manual (bulk)`, then `; justification` or `; bulk justification` for an unknown. */
+function sourceCell (c: AddendumComponent): string | null {
+    let s = ''
+    if (c.source) {
+        s += lowerEnum(c.source)
+        if (c.bulk) s += SOURCE_BULK_SUFFIX
+    }
+    if (c.endOfSupportUnknownCode) s += c.endOfSupportUnknownBulk ? SOURCE_BULK_JUSTIFICATION : SOURCE_JUSTIFICATION
+    return s || null
+}
+
+/** The level's asserter; `<A>; justification: <B>` when another user justified the unknown. */
+function assertedByCell (c: AddendumComponent): string | null {
+    const a = c.assertedByName || ''
+    if (c.justifiedByName == null) return a || null
+    return a + ASSERTED_BY_JUSTIFICATION + c.justifiedByName
+}
 
 /**
  * The value stated when a component carries no live attestation.
@@ -97,12 +151,14 @@ export function addendumRow (c: AddendumComponent): unknown[] {
     return [
         displayName(c),
         c.version,
-        c.purl,
+        c.vendored && c.purl ? c.purl + VENDORED_SUFFIX : c.purl,
         live ? (c.levelOfSupport || LEVEL_NOT_STATED) : NOT_ASSESSED,
-        live ? c.endOfSupportDate : null,
+        live ? endOfSupportCell(c) : null,
         live && !c.levelOfSupport ? c.justification : null,
-        live ? 'ATTESTED' : (c.attestationState || NOT_ASSESSED),
-        live ? c.assessedAt : null
+        live ? (c.bulk || c.endOfSupportUnknownBulk ? ATTESTED_BULK : 'attested') : (c.attestationState ? labelOrLower(ATTESTATION_STATE_TEXT, c.attestationState) : NOT_ASSESSED),
+        live ? documentInstantText(c.assessedAt, true) : null,
+        live ? sourceCell(c) : null,
+        live ? assertedByCell(c) : null
     ]
 }
 
@@ -123,22 +179,20 @@ export function addendumHeaderRows (d: AddendumData): unknown[][] {
         ['Organization', d.orgName],
         ['Device', d.componentName],
         ['Release', d.releaseVersion],
-        ['Release UUID', d.releaseUuid],
-        ['Generated', d.generatedAt],
+        // FDAW-74 3.5a: the displayed version, only when set, so an addendum without one is unchanged
+        ...(d.displayedVersion ? [[DISPLAYED_VERSION_DOCUMENT_LABEL, d.displayedVersion]] : []),
+        ['Generated', documentInstantText(d.generatedAt)],
         [],
-        ['Device end of support (EOS)', d.deviceEos || 'not declared'],
-        ['Device end of sale / end of life (EOL)', d.deviceEol || 'not declared'],
+        [DEVICE_EOS_LABEL, d.deviceEos || 'not declared'],
+        [DEVICE_EOL_LABEL, d.deviceEol || 'not declared'],
         [],
         ['Components in this release', d.totalComponents],
         ['Components with a support attestation', d.attestedComponents],
         ['Components with no support attestation', d.unassessedComponents],
+        [SBOM_SUPPORT_PROPERTIES_LABEL, SBOM_SUPPORT_PROPERTIES_NOTE],
         []
     ]
-    if (d.narrative) {
-        rows.push(['Assessment justification', d.narrative])
-        rows.push(['Justification scope', d.narrativeIsPerRelease ? 'this release' : 'organization default'])
-        rows.push([])
-    }
+    // FDAW-154 3.4: the cover summary is its own document, not an addendum row
     if (d.patchesMayCeaseStatement) rows.push([PROSE_SLOT_LABELS.patchesMayCease, d.patchesMayCeaseStatement])
     if (d.riskTransferProcessRef) rows.push([PROSE_SLOT_LABELS.riskTransferRef, d.riskTransferProcessRef])
     if (d.riskIncreasesNotice) rows.push([PROSE_SLOT_LABELS.riskIncreases, d.riskIncreasesNotice])

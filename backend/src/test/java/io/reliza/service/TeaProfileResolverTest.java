@@ -21,8 +21,10 @@ import static org.mockito.Mockito.verify;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -427,6 +429,54 @@ class TeaProfileResolverTest {
 		TeaResolvedProfile onlyQ = resolver.resolveForComponentWithoutPerspectiveRow(cd, beta.uuid());
 		assertEquals(TeaProfileSource.ORGANIZATION, onlyQ.source());
 		assertEquals(o.getUuid(), onlyQ.profile().getUuid());
+	}
+
+	/**
+	 * Task FDAW-96, architecture row 19: the three what-if readings take a publication's recorded row as the
+	 * fallback of a CONFLICT, as the serving side does; a row that is not among the conflicting ones is none.
+	 */
+	@Test
+	void theWhatIfReadingsTakeTheRecordedRowAsTheConflictFallback() {
+		TeaPerspectiveRef gamma = new TeaPerspectiveRef(UUID.randomUUID(), "Gamma", PerspectiveType.PERSPECTIVE);
+		candidates(alpha, beta, gamma);
+		refsAnswer(alpha, beta, gamma);
+		TeaProfileData a = perspectiveRow(alpha);
+		TeaProfileData b = perspectiveRow(beta);
+		TeaProfileData g = perspectiveRow(gamma);
+		TeaProfileData own = TeaProfileData.builtInDefault(org);
+		own.setUuid(UUID.randomUUID());
+		own.setScope(TeaProfileScope.COMPONENT);
+		own.setObject(cd.getUuid());
+		own.setMode(TeaComponentProfileMode.OVERRIDE);
+		Map<String, TeaResolvedProfile> rs = new LinkedHashMap<>();
+		rs.put("row", resolver.resolveForComponentWithRow(cd, null));
+		rs.put("row, null", resolver.resolveForComponentWithRow(cd, null, null));
+		rs.put("row, Beta's", resolver.resolveForComponentWithRow(cd, null, b.getUuid()));
+		rs.put("row, unknown", resolver.resolveForComponentWithRow(cd, null, UUID.randomUUID()));
+		rs.put("own row, Beta's", resolver.resolveForComponentWithRow(cd, own, b.getUuid()));
+		rs.put("perspectives", resolver.resolveForComponentWithPerspectives(cd, List.of(alpha.uuid(), beta.uuid())));
+		rs.put("perspectives, Beta's", resolver.resolveForComponentWithPerspectives(cd,
+				List.of(alpha.uuid(), beta.uuid()), b.getUuid()));
+		rs.put("perspectives, Gamma's", resolver.resolveForComponentWithPerspectives(cd,
+				List.of(alpha.uuid(), beta.uuid()), g.getUuid()));
+		rs.put("one perspective, Beta's", resolver.resolveForComponentWithPerspectives(cd, List.of(alpha.uuid()),
+				b.getUuid()));
+		rs.put("without Alpha's row", resolver.resolveForComponentWithoutPerspectiveRow(cd, alpha.uuid()));
+		rs.put("without Alpha's row, Beta's", resolver.resolveForComponentWithoutPerspectiveRow(cd, alpha.uuid(),
+				b.getUuid()));
+		rs.put("without Alpha's row, Alpha's", resolver.resolveForComponentWithoutPerspectiveRow(cd, alpha.uuid(),
+				a.getUuid()));
+		List<String> lines = rs.entrySet().stream().map(en -> en.getKey() + ": " + en.getValue().status() + " "
+				+ en.getValue().source() + " " + en.getValue().sourceObject()).toList();
+		assertEquals(List.of("row: CONFLICT PERSPECTIVE null", "row, null: CONFLICT PERSPECTIVE null",
+				"row, Beta's: RESOLVED PERSPECTIVE " + beta.uuid(), "row, unknown: CONFLICT PERSPECTIVE null",
+				"own row, Beta's: RESOLVED COMPONENT " + cd.getUuid(), "perspectives: CONFLICT PERSPECTIVE null",
+				"perspectives, Beta's: RESOLVED PERSPECTIVE " + beta.uuid(),
+				"perspectives, Gamma's: CONFLICT PERSPECTIVE null",
+				"one perspective, Beta's: RESOLVED PERSPECTIVE " + alpha.uuid(),
+				"without Alpha's row: CONFLICT PERSPECTIVE null",
+				"without Alpha's row, Beta's: RESOLVED PERSPECTIVE " + beta.uuid(),
+				"without Alpha's row, Alpha's: CONFLICT PERSPECTIVE null"), lines);
 	}
 
 	@Test

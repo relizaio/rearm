@@ -61,6 +61,11 @@ public class TeaPublicationMissingSbomIntegrationTest extends TeaPublicationInte
 		return releaseRebomService.getReleaseBoms(stored(release));
 	}
 
+	private List<ReleaseBom> omitRowsOf(UUID release) {
+		return rowsOf(release).stream()
+				.filter(rb -> rb.rebomMergeOptions().effectiveMissingSbomMode() == MissingSbomMode.OMIT).toList();
+	}
+
 	private ReleaseBom rowIn(UUID release, MissingSbomMode mode) {
 		List<ReleaseBom> of = rowsOf(release).stream()
 				.filter(rb -> rb.rebomMergeOptions().effectiveMissingSbomMode() == mode).toList();
@@ -96,17 +101,17 @@ public class TeaPublicationMissingSbomIntegrationTest extends TeaPublicationInte
 		TeaPublishResult r = publish(product, TeaPublishMode.PUBLISH);
 
 		assertEquals(TeaPublishOutcome.PUBLISHED, r.outcome());
-		assertEquals(3, mergeCalls.size(), "a as the product's child, the product, a again by the cascade: " + mergeCalls);
-		assertEquals(a, mergeOfRelease.get(mergeCalls.get(0).id()));
-		assertEquals(product, mergeOfRelease.get(mergeCalls.get(1).id()));
-		assertEquals(a, mergeOfRelease.get(mergeCalls.get(2).id()));
-		assertEquals(2, mergesOf(a).size());
-		assertEquals(1, mergesOf(product).size());
-		assertEquals(List.of(), mergesOf(bare), "a component merge with no inputs never calls rebom");
-		MergeCall productMerge = mergesOf(product).get(0);
+		assertEquals(3, omitMerges().size(), "a as the product's child, the product, a again by the cascade: " + omitMerges());
+		assertEquals(a, mergeOfRelease.get(omitMerges().get(0).id()));
+		assertEquals(product, mergeOfRelease.get(omitMerges().get(1).id()));
+		assertEquals(a, mergeOfRelease.get(omitMerges().get(2).id()));
+		assertEquals(2, omitMergesOf(a).size());
+		assertEquals(1, omitMergesOf(product).size());
+		assertEquals(List.of(), omitMergesOf(bare), "a component merge with no inputs never calls rebom");
+		MergeCall productMerge = omitMergesOf(product).get(0);
 		assertEquals(RootComponentMergeMode.PRESERVE_UNDER_NEW_ROOT, productMerge.options().rootComponentMergeMode());
 		assertNull(productMerge.options().missingSbomComponents(), "no placeholder is sent for the bare child");
-		assertEquals(List.of(mergesOf(a).get(0).id()), productMerge.ids(), "the product consumed a's first merge");
+		assertEquals(List.of(omitMergesOf(a).get(0).id()), productMerge.ids(), "the product consumed a's first merge");
 
 		assertEquals(TeaChildOutcome.PUBLISHED, childOf(r, a).outcome());
 		TeaChildPublishResult refused = childOf(r, bare);
@@ -125,13 +130,13 @@ public class TeaPublicationMissingSbomIntegrationTest extends TeaPublicationInte
 		assertFalse(aggregate.contains(bare.toString()), aggregate);
 		assertFalse(aggregate.contains(bareName), aggregate);
 
-		List<ReleaseBom> productRows = rowsOf(product);
+		List<ReleaseBom> productRows = omitRowsOf(product);
 		assertEquals(1, productRows.size(), productRows.toString());
 		assertEquals(MissingSbomMode.OMIT, productRows.get(0).rebomMergeOptions().missingSbomMode());
-		List<ReleaseBom> aRows = rowsOf(a);
+		List<ReleaseBom> aRows = omitRowsOf(a);
 		assertEquals(1, aRows.size(), aRows.toString());
 		assertEquals(MissingSbomMode.OMIT, aRows.get(0).rebomMergeOptions().missingSbomMode());
-		assertEquals(mergesOf(a).get(1).id(), aRows.get(0).rebomId(),
+		assertEquals(omitMergesOf(a).get(1).id(), aRows.get(0).rebomId(),
 				"the cascade's merge replaced the first through sameRequest");
 	}
 
@@ -143,14 +148,14 @@ public class TeaPublicationMissingSbomIntegrationTest extends TeaPublicationInte
 		UUID bare = rig.bare().release();
 		UUID product = rig.product();
 		publish(product, TeaPublishMode.PUBLISH);
-		assertEquals(3, mergeCalls.size(), mergeCalls.toString());
+		assertEquals(3, omitMerges().size(), omitMerges().toString());
 
 		releaseService.exportReleaseSbom(product, false, false, false, null, BomStructureType.FLAT, BomMediaType.JSON,
 				org.getUuid(), WU, null, ExportMetadataOptions.callerSilent());
 
 		assertEquals(5, mergeCalls.size(), "a and then the product, each under PLACEHOLDER: " + mergeCalls);
-		MergeCall aPlaceholder = mergeCalls.get(3);
-		MergeCall productPlaceholder = mergeCalls.get(4);
+		MergeCall aPlaceholder = nonOmitMerges().get(0);
+		MergeCall productPlaceholder = nonOmitMerges().get(1);
 		assertEquals(a, mergeOfRelease.get(aPlaceholder.id()));
 		assertNull(aPlaceholder.options().missingSbomMode());
 		assertEquals(product, mergeOfRelease.get(productPlaceholder.id()));
@@ -220,7 +225,7 @@ public class TeaPublicationMissingSbomIntegrationTest extends TeaPublicationInte
 
 		assertEquals(TeaPublishOutcome.PUBLISHED, r.outcome());
 		assertTrue(r.children().isEmpty(), r.children().toString());
-		assertEquals(2, mergeCalls.size(), "a as the product's child, then the product; no cascade: " + mergeCalls);
+		assertEquals(2, omitMerges().size(), "a as the product's child, then the product; no cascade: " + omitMerges());
 		List<String> lines;
 		synchronized (logged) {
 			lines = logged.stream().filter(e -> e.getLevel() == Level.INFO)

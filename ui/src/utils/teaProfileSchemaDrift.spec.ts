@@ -3,21 +3,29 @@ import { describe, it, expect, vi } from 'vitest'
 // commonFunctions and fetchClient as an import side effect; this spec reads only their data.
 vi.mock('@/utils/commonFunctions', () => ({ default: {} }))
 vi.mock('./fetchClient', () => ({ fetchWithAuth: vi.fn(), fetchArrayBufferWithAuth: vi.fn() }))
-import { validate } from 'graphql'
+import { coerceInputValue, GraphQLError, GraphQLInputObjectType, Kind, parse, validate } from 'graphql'
 import graphqlQueries from './graphqlQueries'
 import { editionPermissionFunctions, TEA_PERMISSION_FUNCTIONS, teaProfilesAvailable } from './teaProfile'
 import { TEA_RIDE_ALONG_SKIP_LABELS, TEA_RIDE_ALONG_STATUSES, teaNoSbomConfirmAvailable } from './teaPublication'
+import { TEA_WITHDRAWN_LABELS, TEA_WITHDRAWN_REASONS } from './teaWithdrawn'
 import constants from './constants'
 import { ceSchema, enumValuesOf, proSchema } from './schemaDriftSupport'
 import { outputEventTypeOptionsForEdition, TEA_OUTPUT_EVENT_TYPE_OPTIONS } from './teaOutputEvents'
 import profilesQueries from './profilesQueries'
+import { MEDICAL_DEVICE_SETUP_STATUS_QUERY, SET_UP_MEDICAL_DEVICE } from './medicalDeviceSetup'
+import { withoutAdditiveFields } from './graphqlDriftFallback'
+import { teaCoreDocument } from './teaDocuments'
+import { TEA_AUTO_PUBLISH_OPTIONS } from './teaProfile'
+import { TEA_CHILD_REFUSAL_REASONS, TEA_CHILD_SKIP_REASONS, TEA_SHARE_REFUSAL_TEXTS, TEA_SHARE_STATES } from './teaPublication'
+import { COMPONENT_DEVICE_WINDOW_QUERY } from './componentDeviceWindow'
 import submissionQueries from './submissionQueries'
 import { PACKAGE_SELECTION_OPTIONS, PACKAGE_VEX_FORMAT_OPTIONS, regulatoryPackagesAvailable } from './packageSettings'
 import {
-    PART_SKIP_REASON_LABELS, SUBMISSION_ACT_LABELS, SUBMISSION_PART_OUTCOME_LABELS, SUBMISSION_STATE_LABELS,
-    submissionsAvailable,
+    PART_SKIP_REASON_LABELS, SUBMISSION_PART_OUTCOME_LABELS, SUBMISSION_STATE_LABELS,
+    submissionsAvailable, SUBMISSION_ACT_KIND_LABELS, NEW_VERSION_REASON_LABELS, DRAFT_STATE_LABELS, DRAFT_JOB_STATE_LABELS,
 } from './submissions'
 import { eventTypeOptions } from './notificationsCommon'
+import { SBOM_PROFILE_FIELDS, sbomBuiltInDefaults, sbomProfileInput } from './sbomProfile'
 
 /**
  * The TEA profile documents (task TEA-2) against both schemas, and the edition gate that keeps a
@@ -70,7 +78,7 @@ describe('TEA profile documents and the edition gate', () => {
     })
 
     it('the CE schema answers either every TEA document or none, so the one gate covers them all', () => {
-        const valid = Object.values(DOCS).map(d => validate(ceSchema, d).length === 0)
+        const valid = Object.values(DOCS).map(d => validate(ceSchema, teaCoreDocument(d)).length === 0)
         expect(valid.every(v => v === ceServesTea())).toBe(true)
     })
 
@@ -80,7 +88,7 @@ describe('TEA profile documents and the edition gate', () => {
     })
 
     it('the membership dry-run is one of the documents the CE schema does not serve', () => {
-        expect(validate(ceSchema, DOCS.TeaMembershipExposureChangeGql).length > 0).toBe(!ceServesTea())
+        expect(validate(ceSchema, teaCoreDocument(DOCS.TeaMembershipExposureChangeGql)).length > 0).toBe(!ceServesTea())
     })
 
     it.runIf(proSchema)('every TEA document validates against the Pro schema', () => {
@@ -168,14 +176,31 @@ describe('TEA publication documents (TEA-5) and the edition gate', () => {
         expect([...TEA_RIDE_ALONG_STATUSES].sort()).toEqual([...pro].sort())
         expect(Object.keys(TEA_RIDE_ALONG_SKIP_LABELS).sort()).toEqual(pro.filter(v => v !== 'PUBLISHED').sort())
     })
+
+    // FDAW-80: the withdrawn revisions ride a document of their own, so a backend without the field
+    // (CE before its catch-up) rejects that document alone and the view keeps working.
+    it('ReleaseTeaWithdrawnGql validates on CE exactly when CE serves TeaPublishPreview.withdrawn; the view never selects it', () => {
+        const t: any = ceSchema.getType('TeaPublishPreview')
+        expect(validate(ceSchema, graphqlQueries.ReleaseTeaWithdrawnGql).length === 0)
+            .toBe(Boolean(t?.getFields?.().withdrawn))
+        expect(graphqlQueries.ReleaseTeaPublicationViewGql.loc!.source.body).not.toMatch(/\bwithdrawn\b/)
+        expect(Object.keys(PUBLICATION_DOCS)).not.toContain('ReleaseTeaWithdrawnGql')
+    })
+
+    it.runIf(proSchema)('ReleaseTeaWithdrawnGql validates against the Pro schema, and the reasons equal the Pro TeaWithdrawnReason', () => {
+        expect(validate(proSchema!, graphqlQueries.ReleaseTeaWithdrawnGql).map(e => e.message)).toEqual([])
+        const pro = enumValuesOf(proSchema!, 'TeaWithdrawnReason')
+        expect([...TEA_WITHDRAWN_REASONS].sort()).toEqual([...pro].sort())
+        expect(Object.keys(TEA_WITHDRAWN_LABELS).sort()).toEqual([...pro].sort())
+    })
 })
 
 /**
  * A publish of releases without an SBOM (task TPF-257, row T-893): the list read on the click and the
- * two publish documents with the noSbom policy exist in the Pro schema only until the next CE sync, so
- * they are documents of their own that ReleaseView sends behind teaNoSbomConfirmAvailable, and the
- * four publication documents above stay unchanged and valid on CE. The canary fails once the CE schema
- * gains TeaPublishPreview.withoutSbom: then the gate is removed and the new documents sent everywhere.
+ * two publish documents with the noSbom policy are documents of their own that ReleaseView sends behind
+ * teaNoSbomConfirmAvailable, and the four publication documents above stay unchanged and valid on CE.
+ * The CE schema has their fields since the CE catch-up (FDAW-194); the UI keeps the earlier flow on CE
+ * until the gate is removed by its own UI task.
  */
 const NO_SBOM_DOCS = {
     ReleaseTeaPublicationNoSbomGql: graphqlQueries.ReleaseTeaPublicationNoSbomGql,
@@ -209,13 +234,12 @@ describe('TEA publish without an SBOM (TPF-257, T-893) and the edition gate', ()
         }
     })
 
-    it('canary: the CE schema has no TeaPublishPreview.withoutSbom, so the gate keeps the new documents from CE', () => {
+    it('the CE schema serves TeaPublishPreview.withoutSbom since the CE catch-up, and the three new documents validate on CE', () => {
         const preview: any = ceSchema.getType('TeaPublishPreview')
-        expect(Boolean(preview?.getFields?.().withoutSbom),
-            'the CE schema now serves TeaPublishPreview.withoutSbom: remove the teaNoSbomConfirmAvailable gate (TPF-257) '
-            + 'and send the no-SBOM documents on every edition').toBe(false)
+        expect(Boolean(preview?.getFields?.().withoutSbom)).toBe(true)
+        // the gate is kept until its own UI task removes it (FDAW-194 3.3)
         expect(teaNoSbomConfirmAvailable('OSS')).toBe(false)
-        for (const [name, doc] of Object.entries(NO_SBOM_DOCS)) expect(validate(ceSchema, doc).length, name).toBeGreaterThan(0)
+        for (const [name, doc] of Object.entries(NO_SBOM_DOCS)) expect(validate(ceSchema, doc).map(e => e.message), name).toEqual([])
     })
 })
 
@@ -264,14 +288,24 @@ const PACKAGE_DOCS = {
 const SUBMISSION_DOCS = {
     SubmissionsOfComponentGql: submissionQueries.SubmissionsOfComponentGql,
     SubmissionsOfReleaseGql: submissionQueries.SubmissionsOfReleaseGql,
-    SubmissionPreviewGql: submissionQueries.SubmissionPreviewGql,
-    CreateSubmissionGql: submissionQueries.CreateSubmissionGql,
-    ResubmitSubmissionGql: submissionQueries.ResubmitSubmissionGql,
-    WithdrawSubmissionGql: submissionQueries.WithdrawSubmissionGql,
+    ReleaseDraftsGql: submissionQueries.ReleaseDraftsGql,
+    DraftGql: submissionQueries.DraftGql,
+    DraftJobGql: submissionQueries.DraftJobGql,
+    StartDraftGql: submissionQueries.StartDraftGql,
+    RebuildDraftGql: submissionQueries.RebuildDraftGql,
+    DiscardDraftGql: submissionQueries.DiscardDraftGql,
+    ConfirmDraftGql: submissionQueries.ConfirmDraftGql,
+    ReturnDraftToEditingGql: submissionQueries.ReturnDraftToEditingGql,
+    FinalizeDraftGql: submissionQueries.FinalizeDraftGql,
+    CancelSubmissionGql: submissionQueries.CancelSubmissionGql,
+    OrgSecondConfirmerGql: submissionQueries.OrgSecondConfirmerGql,
+    UpdateSecondConfirmerGql: submissionQueries.UpdateSecondConfirmerGql,
 }
 const RELEASES_OF_BRANCH = submissionQueries.SubmissionReleasesOfBranchGql
 // The release page's offered kinds (Release.regulatoryPackageKinds): Pro-only, sent behind submissionsAvailable.
 const RELEASE_KINDS = submissionQueries.ReleaseRegulatoryPackageKindsGql
+// The product tab's switched-on kinds (Component.regulatoryPackageKinds, FDAW-4): Pro-only, sent behind submissionsAvailable.
+const COMPONENT_KINDS = submissionQueries.ComponentRegulatoryPackageKindsGql
 
 const ceServesSbomProfiles = () => Boolean(ceSchema.getQueryType()?.getFields().sbomProfileCatalog)
 const ceServesPackageSettings = () => Boolean(ceSchema.getQueryType()?.getFields().packageKinds)
@@ -284,6 +318,34 @@ const ceFieldOf = (type: string, field: string) => {
 }
 const ceHasPackageEnabled = () => ceFieldOf('PackageSettings', 'enabled')
 const ceHasReleaseKinds = () => ceFieldOf('Release', 'regulatoryPackageKinds')
+const ceHasComponentKinds = () => ceFieldOf('Component', 'regulatoryPackageKinds')
+// FDAW-164 3.11: the kinds reads also carry the FDA premarket switch, which CE does not serve while the CE sync is
+// deferred; the reads stay behind the Pro gates.
+const ceHasReleaseSwitch = () => ceFieldOf('Release', 'fdaPremarketSwitch')
+const ceHasComponentSwitch = () => ceFieldOf('Component', 'fdaPremarketSwitch')
+// Whether the CE Mutation type has the field (FDAW-32 3.2): the canary of a draft verb's document.
+const ceMutation = (name: string) => Boolean(ceSchema.getMutationType()?.getFields()[name])
+// The CE canary of each submission document (FDAW-32 3.2): the CE catch-up turns them true with no UI edit.
+const ceHeadsCanary = () => ceServesSubmissions() && ceFieldOf('Submission', 'lastAct') && ceFieldOf('SubmissionVersion', 'confirmations')
+    && ceFieldOf('SubmissionVersion', 'checkSummary')
+const ceDraftCanary = () => ceFieldOf('DraftBuild', 'diff') && ceFieldOf('SubmissionDraft', 'changesSinceBuild')
+const SUBMISSION_CANARIES: Record<string, () => boolean> = {
+    SubmissionsOfComponentGql: ceHeadsCanary,
+    SubmissionsOfReleaseGql: ceHeadsCanary,
+    SubmissionVersionCheckRerunGql: () => ceFieldOf('Query', 'submissionVersionCheckRerun'),
+    ReleaseDraftsGql: ceDraftCanary,
+    DraftGql: ceDraftCanary,
+    DraftJobGql: () => ceFieldOf('SubmissionDraft', 'job'),
+    StartDraftGql: () => ceMutation('startDraft'),
+    RebuildDraftGql: () => ceMutation('rebuildDraft'),
+    DiscardDraftGql: () => ceMutation('discardDraft'),
+    ConfirmDraftGql: () => ceMutation('confirmDraft'),
+    ReturnDraftToEditingGql: () => ceMutation('returnDraftToEditing'),
+    FinalizeDraftGql: () => ceMutation('finalizeDraft'),
+    CancelSubmissionGql: () => ceMutation('cancelSubmission'),
+    OrgSecondConfirmerGql: () => ceFieldOf('Settings', 'submissionSecondConfirmer'),
+    UpdateSecondConfirmerGql: () => ceFieldOf('SettingsInput', 'submissionSecondConfirmer'),
+}
 
 describe('SBOM profile, package settings and submission documents (TEA-30) and their gates', () => {
     it('row 23: the TEA editor documents select the channel fields and profiles only (no recipe field on TeaProfile)', () => {
@@ -297,7 +359,6 @@ describe('SBOM profile, package settings and submission documents (TEA-30) and t
         ['profiles', PROFILE_DOCS, ceServesSbomProfiles],
         // Every package settings document selects PackageSettings.enabled except PackageKinds and the delete.
         ['package settings', PACKAGE_DOCS, () => ceServesPackageSettings() && ceHasPackageEnabled()],
-        ['submissions', SUBMISSION_DOCS, ceServesSubmissions],
     ]
 
     it('row 24: six documents per group', () => {
@@ -311,13 +372,21 @@ describe('SBOM profile, package settings and submission documents (TEA-30) and t
         expect(validate(proSchema!, RELEASES_OF_BRANCH).map(e => e.message)).toEqual([])
     })
 
-    it('row 24: on CE each document validates exactly when its canary says the CE schema serves the surface', () => {
-        for (const [group, docs, canary] of GROUPS) {
+    const ceValidatesPerCanary = (groups: typeof GROUPS) => {
+        for (const [group, docs, canary] of groups) {
             for (const [name, doc] of Object.entries(docs)) {
                 const served = name === 'PackageKindsGql' || name === 'DeletePackageSettingsGql' ? ceServesPackageSettings() : canary()
                 expect(validate(ceSchema, doc).length === 0, group + ' ' + name).toBe(served)
             }
         }
+    }
+
+    it('row 24: on CE each package settings and submission document validates exactly when its canary says so', () => {
+        ceValidatesPerCanary(GROUPS.filter(([group]) => group !== 'profiles'))
+    })
+
+    it('row 24: on CE each profiles document validates exactly when its canary says the CE schema serves the surface', () => {
+        ceValidatesPerCanary(GROUPS.filter(([group]) => group === 'profiles'))
     })
 
     it('the package settings documents select enabled; the offered-kinds read validates on CE exactly when CE has the field', () => {
@@ -325,11 +394,23 @@ describe('SBOM profile, package settings and submission documents (TEA-30) and t
             if (name === 'PackageKindsGql' || name === 'DeletePackageSettingsGql') continue
             expect(doc.loc!.source.body, name).toMatch(/\benabled\b/)
         }
-        expect(validate(ceSchema, RELEASE_KINDS).length === 0).toBe(ceHasReleaseKinds())
+        expect(validate(ceSchema, RELEASE_KINDS).length === 0).toBe(ceHasReleaseKinds() && ceHasReleaseSwitch())
+        expect(validate(ceSchema, COMPONENT_KINDS).length === 0).toBe(ceHasComponentKinds() && ceHasComponentSwitch())
+    })
+
+    it('FDAW-4 (T9): the product kinds read and the actor names validate against the CE schema of this checkout', () => {
+        // FDAW-164: but for the FDA premarket switch, which CE does not serve until the deferred CE sync
+        expect(validate(ceSchema, COMPONENT_KINDS).map(e => e.message)).toEqual(ceHasComponentSwitch() ? []
+            : ["Cannot query field \"fdaPremarketSwitch\" on type \"Component\"."])
+        expect(SUBMISSION_DOCS.SubmissionsOfReleaseGql.loc!.source.body).toMatch(/createdByName lastActByName withdrawnByName/)
+        // Round 4 (D8): the head's acts carry the actor, so the cancelled block can say removed user.
+        expect(SUBMISSION_DOCS.SubmissionsOfReleaseGql.loc!.source.body).toMatch(/acts \{[^}]*\bactor actorName\b/)
+        expect(validate(ceSchema, SUBMISSION_DOCS.SubmissionsOfReleaseGql).length === 0).toBe(SUBMISSION_CANARIES.SubmissionsOfReleaseGql())
     })
 
     it.runIf(proSchema)('the offered-kinds read validates against the Pro schema, and SubmissionRefusal has KIND_DISABLED', () => {
         expect(validate(proSchema!, RELEASE_KINDS).map(e => e.message)).toEqual([])
+        expect(validate(proSchema!, COMPONENT_KINDS).map(e => e.message)).toEqual([])
         expect(enumValuesOf(proSchema!, 'SubmissionRefusal')).toContain('KIND_DISABLED')
     })
 
@@ -354,7 +435,11 @@ describe('SBOM profile, package settings and submission documents (TEA-30) and t
     it.runIf(proSchema)('row 25: the label tables and option lists equal the Pro enums', () => {
         const keys = (o: Record<string, string>) => Object.keys(o).sort()
         expect(keys(SUBMISSION_STATE_LABELS)).toEqual(enumValuesOf(proSchema!, 'SubmissionState').sort())
-        expect(keys(SUBMISSION_ACT_LABELS)).toEqual(enumValuesOf(proSchema!, 'SubmissionActOutcome').sort())
+        // FDAW-32 row 1 (a): the draft flow's four tables in the Pro enums' order, neither side sorted
+        expect(Object.keys(SUBMISSION_ACT_KIND_LABELS)).toEqual(enumValuesOf(proSchema!, 'SubmissionActKind'))
+        expect(Object.keys(NEW_VERSION_REASON_LABELS)).toEqual(enumValuesOf(proSchema!, 'NewVersionReason'))
+        expect(Object.keys(DRAFT_STATE_LABELS)).toEqual(enumValuesOf(proSchema!, 'SubmissionDraftState'))
+        expect(Object.keys(DRAFT_JOB_STATE_LABELS)).toEqual(enumValuesOf(proSchema!, 'DraftBuildState'))
         expect(keys(SUBMISSION_PART_OUTCOME_LABELS)).toEqual(enumValuesOf(proSchema!, 'SubmissionPartOutcome').sort())
         expect(keys(PART_SKIP_REASON_LABELS)).toEqual(enumValuesOf(proSchema!, 'PartSkipReason').sort())
         expect(PACKAGE_SELECTION_OPTIONS.map(o => o.value).sort()).toEqual(enumValuesOf(proSchema!, 'PackagePartSelection').sort())
@@ -375,5 +460,247 @@ describe('SBOM profile, package settings and submission documents (TEA-30) and t
         const ce = enumValuesOf(ceSchema, 'NotificationEventTypeEnum')
         for (const v of SUBMISSION_EVENTS) expect(ce.includes(v), v).toBe(ceServesSubmissions())
         expect(enumValuesOf(ceSchema, 'ReleaseUpdateScopeEnum').includes('SUBMISSION')).toBe(ceServesSubmissions())
+    })
+})
+
+/**
+ * FDAW-18 (B5), architecture 4 row 21: the Medical device setup documents and the package settings
+ * documents with `state`, against the CE schema of this checkout (the mirror PR-B carries) and Pro.
+ */
+// FDAW-46 (FDAW-19 C1c) row 24: the SBOM profile documents and the save's variables speak the
+// recipe fields of FDAW-19 3.6 against the Pro schema; the CE half is the CE catch-up's.
+const RECIPE_DOCS = {
+    SbomProfilesGql: profilesQueries.SbomProfilesGql,
+    SbomProfileCatalogGql: profilesQueries.SbomProfileCatalogGql,
+    SbomProfileEditorViewGql: profilesQueries.SbomProfileEditorViewGql,
+    SaveSbomProfileGql: profilesQueries.SaveSbomProfileGql,
+}
+
+// FDAW-32 row 1 (b) to (e): the submission documents of the draft flow. The one-click surface is gone from
+// them, each act mutation selects the draft, the head and the version and never `outcome`, each document
+// validates on Pro, and on CE exactly when its canary says the CE schema serves what it selects.
+const SUBMISSION_KEYS = ['SubmissionsOfComponentGql', 'SubmissionsOfReleaseGql', 'ReleaseDraftsGql', 'DraftGql', 'DraftJobGql',
+    'StartDraftGql', 'RebuildDraftGql', 'DiscardDraftGql', 'ConfirmDraftGql', 'ReturnDraftToEditingGql', 'FinalizeDraftGql',
+    'CancelSubmissionGql', 'OrgSecondConfirmerGql', 'UpdateSecondConfirmerGql', 'SubmissionReleasesOfBranchGql',
+    'ReleaseRegulatoryPackageKindsGql', 'ComponentRegulatoryPackageKindsGql', 'SubmissionVersionCheckRerunGql',
+    // FDAW-10 3.7: the four acts on a Final or Sent head, appended so the first eighteen keep their places
+    'RecordSubmissionSentGql', 'AddFdaNumberGql', 'AddTimelineEntryGql', 'WithdrawSubmissionGql']
+const ACT_MUTATIONS = ['StartDraftGql', 'RebuildDraftGql', 'DiscardDraftGql', 'ConfirmDraftGql', 'ReturnDraftToEditingGql',
+    'FinalizeDraftGql', 'CancelSubmissionGql', 'RecordSubmissionSentGql', 'AddFdaNumberGql', 'AddTimelineEntryGql',
+    'WithdrawSubmissionGql']
+// The four words of the one-click surface, spelled in parts so that row 11 (c)'s grep over ui/src finds none of
+// them, this spec included. withdrawSubmission is served again since FDAW-10 (a Sent version, with its date).
+const GONE_WORDS = ['lastAct' + 'Kind', 'create' + 'Submission', 'resubmit' + 'Submission', 'submission' + 'Preview']
+const GONE = new RegExp('\\b(' + GONE_WORDS.join('|') + ')\\b')
+/** The names of the fields selected directly under the root field of each mutation operation, read from the parsed document. */
+const resultFields = (doc: any): string[] => doc.definitions
+    .filter((d: any) => d.kind === Kind.OPERATION_DEFINITION && d.operation === 'mutation')
+    .flatMap((d: any) => d.selectionSet.selections)
+    .flatMap((f: any) => (f.selectionSet?.selections ?? []).map((x: any) => x.name.value))
+
+describe('the draft flow submission documents (FDAW-32 row 1)', () => {
+    const docs = submissionQueries as Record<string, any>
+
+    it('(b) the default export holds the twenty-two documents in order', () => {
+        expect(Object.keys(submissionQueries)).toEqual(SUBMISSION_KEYS)
+    })
+
+    it.runIf(proSchema)('(c) each of the twenty-two validates against the Pro schema', () => {
+        for (const k of SUBMISSION_KEYS) expect([k, validate(proSchema!, docs[k]).map(e => e.message)]).toEqual([k, []])
+    })
+
+    it('(d) on CE each of the first fourteen validates exactly when its canary says so', () => {
+        for (const k of SUBMISSION_KEYS.slice(0, 14)) {
+            expect([k, validate(ceSchema, docs[k]).length === 0]).toEqual([k, SUBMISSION_CANARIES[k]()])
+        }
+    })
+
+    it('(d2) on CE the check re-run of a version (FDAW-16 3.9a) validates exactly when its canary says so', () => {
+        const k = 'SubmissionVersionCheckRerunGql'
+        expect([k, validate(ceSchema, docs[k]).length === 0]).toEqual([k, SUBMISSION_CANARIES[k]()])
+    })
+
+    it.runIf(proSchema)('(e) the act results select no outcome, the one-click words are gone, the parts keep theirs, the switch patches one field', () => {
+        const OLD = parse('mutation CreateSubmission($release: ID!, $kind: PackageKind!) { ' + GONE_WORDS[1] + '(release: $release, kind: $kind) '
+            + '{ outcome submission { uuid } version { version } } }')
+        expect(resultFields(OLD)).toContain('outcome')
+        for (const k of ACT_MUTATIONS) expect([k, resultFields(docs[k])]).toEqual([k, ['draft', 'submission', 'version']])
+        for (const w of GONE_WORDS) {
+            expect(GONE.test(w), w).toBe(true)
+        }
+        for (const k of SUBMISSION_KEYS.slice(0, 14)) expect([k, GONE.test(docs[k].loc.source.body)]).toEqual([k, false])
+        expect(docs.SubmissionsOfReleaseGql.loc.source.body).toMatch(/parts \{ part requirement outcome /)
+        const settings = docs.UpdateSecondConfirmerGql.definitions[0].selectionSet.selections[0].arguments
+            .find((a: any) => a.name.value === 'settings')
+        expect(settings.value.kind).toBe(Kind.OBJECT)
+        expect(settings.value.fields.map((f: any) => f.name.value)).toEqual(['submissionSecondConfirmer'])
+    })
+})
+
+// FDAW-10 row 18a (F-14): both head reads select the new head fields through the one shared fragment, so a
+// fragment that drops a field fails here although the panel specs mock the read.
+describe('the head fields of Record as sent in both head reads (FDAW-10 row 18a)', () => {
+    const flat = (doc: any) => doc.loc.source.body.replace(/\s+/g, ' ')
+    it('SubmissionsOfComponentGql and SubmissionsOfReleaseGql select fdaNumber, fdaSubmissionType and the versionStates fields', () => {
+        for (const k of ['SubmissionsOfComponentGql', 'SubmissionsOfReleaseGql']) {
+            const body = flat((submissionQueries as Record<string, any>)[k])
+            expect(body, k).toMatch(/\bfdaNumber\b/)
+            expect(body, k).toMatch(/\bfdaSubmissionType\b/)
+            expect(body, k).toContain('versionStates { version state byVersion sentDate withdrawnDate replacedBy { releaseVersion version } }')
+            expect(body, k).toContain('acts { uuid kind cause version actedAt actor actorName reasonText causedBy declaredDate submissionType '
+                + 'fdaNumber previousFdaNumber entryKind decision byVersion replacedBy { releaseVersion version } }')
+        }
+    })
+})
+
+describe('SBOM profile recipe fields against the Pro schema (FDAW-46 row 24)', () => {
+    it('every recipe document selects the four new fields and never optionalDependencies', () => {
+        for (const [name, doc] of Object.entries(RECIPE_DOCS)) {
+            const body = doc.loc!.source.body
+            for (const f of ['componentScope', 'excludedScope', 'personalData', 'localPaths']) expect(body, name + ' ' + f).toContain(f)
+            expect(body, name).not.toMatch(/\boptionalDependencies\b/)
+        }
+    })
+
+    const coerceProfile = (value: unknown): string[] => {
+        const arg = proSchema!.getMutationType()!.getFields().saveSbomProfile.args.find(a => a.name === 'profile')!
+        const errors: string[] = []
+        coerceInputValue(value, arg.type, (_p, _v, err: GraphQLError) => errors.push(err.message))
+        return errors
+    }
+
+    it.runIf(proSchema)('the save input coerces against SbomProfileInput: organization, component override and follow', () => {
+        expect(coerceProfile(sbomProfileInput(sbomBuiltInDefaults(), 'ORGANIZATION'))).toEqual([])
+        expect(coerceProfile(sbomProfileInput({ ...sbomBuiltInDefaults(), mode: 'OVERRIDE', componentScope: 'RUNTIME_ONLY',
+            personalData: 'INCLUDE' }, 'COMPONENT'))).toEqual([])
+        expect(coerceProfile(sbomProfileInput({ ...sbomBuiltInDefaults(), mode: 'FOLLOW_PERSPECTIVE',
+            followedPerspective: '11111111-1111-4111-8111-111111111111' }, 'COMPONENT'))).toEqual([])
+    })
+
+    it.runIf(proSchema)('the recipe fields equal the SbomProfileInput fields', () => {
+        const input = proSchema!.getType('SbomProfileInput') as GraphQLInputObjectType
+        // optionalDependencies is the deprecated alias of componentScope, accepted for one release
+        // (FDAW-19 decision on the alias removal); the schema marks it in its description only, so
+        // it is left out by name.
+        const recipe = Object.keys(input.getFields())
+            .filter(f => !['mode', 'followedPerspective', 'description', 'optionalDependencies'].includes(f))
+        expect(recipe.sort()).toEqual([...SBOM_PROFILE_FIELDS].sort())
+    })
+})
+
+describe('Medical device setup documents (FDAW-18)', () => {
+    const SETUP_DOCS = { MEDICAL_DEVICE_SETUP_STATUS_QUERY, SET_UP_MEDICAL_DEVICE }
+
+    it('the status and the save validate against the CE schema of this checkout', () => {
+        for (const [name, doc] of Object.entries(SETUP_DOCS)) {
+            expect(validate(ceSchema, doc).map(e => e.message), name).toEqual([])
+        }
+    })
+
+    it.runIf(proSchema)('the status and the save validate against the Pro schema', () => {
+        for (const [name, doc] of Object.entries(SETUP_DOCS)) {
+            expect(validate(proSchema!, doc).map(e => e.message), name).toEqual([])
+        }
+    })
+
+    it('the status is an additive field: the core document asks for the component alone, so the FDA half hides on it', () => {
+        const core = withoutAdditiveFields(MEDICAL_DEVICE_SETUP_STATUS_QUERY)
+        expect(core.loc!.source.body).not.toContain('medicalDeviceSetupStatus(component')
+        expect(core.loc!.source.body).toContain('component(componentUuid: $componentUuid) { uuid }')
+        expect(validate(ceSchema, core).map(e => e.message)).toEqual([])
+    })
+
+    it('the package settings documents select state beside the deprecated enabled, and validate on CE', () => {
+        for (const name of ['PackageSettingsOfScopeGql', 'PackageSettingsOfOrgGql', 'PackageSettingsEditorViewGql']) {
+            const doc = (profilesQueries as any)[name]
+            expect(doc.loc!.source.body, name).toMatch(/\bstate\b/)
+            expect(validate(ceSchema, doc).map(e => e.message), name).toEqual([])
+        }
+        expect(enumValuesOf(ceSchema, 'PackageKindState')).toEqual(['ENABLED', 'DISABLED'])
+    })
+
+    it.runIf(proSchema)('the editor view with state validates against the Pro schema', () => {
+        expect(validate(proSchema!, profilesQueries.PackageSettingsEditorViewGql).map(e => e.message)).toEqual([])
+        expect(enumValuesOf(proSchema!, 'PackageKindState')).toEqual(['ENABLED', 'DISABLED'])
+    })
+
+    it('the device window read with the UDI fields validates on CE, full and core', () => {
+        expect(validate(ceSchema, COMPONENT_DEVICE_WINDOW_QUERY).map(e => e.message)).toEqual([])
+        expect(validate(ceSchema, withoutAdditiveFields(COMPONENT_DEVICE_WINDOW_QUERY)).map(e => e.message)).toEqual([])
+    })
+})
+
+/**
+ * FDAW-39 (design 3.2, row 52 (g) to (k), (m)): the four TEA documents with #additive-field lines and
+ * the children read. Their core forms validate on CE; each full form validates on CE exactly when the
+ * CE schema has every field it adds (a canary per document, so the CE catch-up turns them by itself).
+ */
+const ADDITIVE_DOCS: Record<string, [any, [string, string][]]> = {
+    TeaProfileEditorViewGql: [graphqlQueries.TeaProfileEditorViewGql,
+        [['TeaProfile', 'autoPublish'], ['TeaProfile', 'autoPublishState'], ['TeaProfileEditorView', 'publishedVersions']]],
+    SaveTeaProfileGql: [graphqlQueries.SaveTeaProfileGql, [['TeaProfile', 'autoPublish'], ['TeaProfile', 'autoPublishState']]],
+    TeaProfileExposureChangeGql: [graphqlQueries.TeaProfileExposureChangeGql,
+        [['TeaExposureChange', 'publishedVersions'], ['TeaExposureChange', 'autoPublishStarts'], ['TeaExposureChange', 'autoPublishStartsFor']]],
+    TeaMembershipExposureChangeGql: [graphqlQueries.TeaMembershipExposureChangeGql,
+        [['TeaExposureChange', 'publishedVersions'], ['TeaExposureChange', 'autoPublishStarts'], ['TeaExposureChange', 'autoPublishStartsFor']]],
+}
+const CHILDREN_DOC = graphqlQueries.ReleaseTeaPublishChildrenGql
+const fieldOf = (schema: any, type: string, field: string) => Boolean(schema.getType(type)?.getFields?.()[field])
+
+describe('FDAW-39 additive TEA documents (row 52 (g), (h))', () => {
+    it('(g) the core form of each of the four additive documents validates against the CE schema', () => {
+        for (const [name, [doc]] of Object.entries(ADDITIVE_DOCS)) {
+            expect(validate(ceSchema, teaCoreDocument(doc)).map(e => e.message), name).toEqual([])
+        }
+    })
+
+    it('(g) the publication view selects profiles, not children, and validates on CE', () => {
+        const body = graphqlQueries.ReleaseTeaPublicationViewGql.loc!.source.body
+        expect(body).toMatch(/\bprofiles\b/)
+        expect(body).not.toMatch(/\bchildren\b/)
+        expect(validate(ceSchema, graphqlQueries.ReleaseTeaPublicationViewGql).map(e => e.message)).toEqual([])
+    })
+
+    it('(h) each full document validates on CE exactly when the CE schema has every field it adds', () => {
+        for (const [name, [doc, fields]] of Object.entries(ADDITIVE_DOCS)) {
+            const served = fields.every(([t, f]) => fieldOf(ceSchema, t, f))
+            expect(validate(ceSchema, doc).length === 0, name).toBe(served)
+        }
+        expect(validate(ceSchema, CHILDREN_DOC).length === 0, 'ReleaseTeaPublishChildrenGql')
+            .toBe(fieldOf(ceSchema, 'TeaPublishPreview', 'children'))
+    })
+})
+
+describe('FDAW-39 TEA documents and tables against the Pro schema (row 52 (i) to (k), (m))', () => {
+    it.runIf(proSchema)('(i) the four additive documents in full and the children read validate', () => {
+        for (const [name, [doc]] of Object.entries(ADDITIVE_DOCS)) {
+            expect(validate(proSchema!, doc).map(e => e.message), name).toEqual([])
+        }
+        expect(validate(proSchema!, CHILDREN_DOC).map(e => e.message)).toEqual([])
+    })
+
+    it.runIf(proSchema)('(j) the option values, refusal keys, outcomes and states are Pro enum values', () => {
+        expect(TEA_AUTO_PUBLISH_OPTIONS.map(o => o.value).sort()).toEqual(enumValuesOf(proSchema!, 'TeaAutoPublish').sort())
+        const refusals = enumValuesOf(proSchema!, 'TeaPublishRefusal')
+        for (const r of [...Object.keys(TEA_CHILD_REFUSAL_REASONS), ...Object.keys(TEA_SHARE_REFUSAL_TEXTS)]) expect(refusals, r).toContain(r)
+        expect([...Object.keys(TEA_CHILD_SKIP_REASONS), 'WILL_PUBLISH', 'REFUSED'].sort())
+            .toEqual(enumValuesOf(proSchema!, 'TeaPreviewChildOutcome').sort())
+        for (const st of TEA_SHARE_STATES) expect(enumValuesOf(proSchema!, 'SubmissionState'), st).toContain(st)
+        expect(['OFF', 'ARMED', 'NEEDS_CONFIRMATION'].sort()).toEqual(enumValuesOf(proSchema!, 'TeaAutoPublishState').sort())
+    })
+
+    it.runIf(proSchema)('(k) INPUT(AT_SHIPPED) coerces against TeaProfileInput', () => {
+        const arg = proSchema!.getMutationType()!.getFields().saveTeaProfile.args.find(a => a.name === 'profile')!
+        const errors: string[] = []
+        const input = { mode: 'OVERRIDE', publishing: 'ENABLED', visibility: 'PRIVATE', rawArtifacts: 'NONE',
+            productComponents: 'PUBLISH_WITH_PRODUCT', minimumLifecycle: 'ASSEMBLED', tei: 'DISABLED', teiDomain: null,
+            profiles: ['default'], autoPublish: 'AT_SHIPPED' }
+        coerceInputValue(input, arg.type, (_p, _v, err: GraphQLError) => errors.push(err.message))
+        expect(errors).toEqual([])
+    })
+
+    it('(m) with REARM_PRO_SCHEMA set, the Pro schema loaded', () => {
+        if (process.env.REARM_PRO_SCHEMA) expect(proSchema).not.toBeNull()
+        else expect(process.env.REARM_PRO_SCHEMA ?? '').toBe('')
     })
 })

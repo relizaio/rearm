@@ -596,6 +596,8 @@ const TEA_PROFILE_FIELDS_GQL = `
     teiDomain
     profiles
     revision
+    autoPublish #additive-field
+    autoPublishState #additive-field
 `
 
 const TEA_RESOLVED_PROFILE_GQL = `
@@ -625,6 +627,7 @@ query TeaProfileEditorView($org: ID!, $scope: TeaProfileScope!, $object: ID) {
             ${TEA_RESOLVED_PROFILE_GQL}
         }
         publishedReleases
+        publishedVersions #additive-field
         supportInjection
     }
 }`
@@ -728,6 +731,9 @@ const TEA_EXPOSURE_CHANGE_FIELDS_GQL = `
         afterSource
         afterSourceObject
     }
+    publishedVersions #additive-field
+    autoPublishStarts #additive-field
+    autoPublishStartsFor { component name afterSource afterSourceObject } #additive-field
 `
 
 const TEA_PROFILE_EXPOSURE_CHANGE = gql`
@@ -887,6 +893,39 @@ query ReleaseTeaPublicationView($release: ID!) {
             ${TEA_PUBLISHED_COLLECTION_FIELDS_GQL}
         }
         publishing
+        profiles
+    }
+}`
+
+// The direct component releases a product publish would leave behind (FDAW-39, FDAW-38's field
+// resolver): read only when the publish or share dialog of a product that cascades needs the list.
+const RELEASE_TEA_PUBLISH_CHILDREN = gql`
+query ReleaseTeaPublishChildren($release: ID!) {
+    releaseTeaPublicationView(release: $release) {
+        release
+        children {
+            release
+            componentName
+            version
+            outcome
+            refusal
+            detail
+            ownRow
+        }
+    }
+}`
+
+// FDAW-80: the published revisions TEA answers 410 for. A document of its own, never a selection in the
+// view document: a backend without TeaPublishPreview.withdrawn (CE before its catch-up) rejects it alone.
+const RELEASE_TEA_WITHDRAWN = gql`
+query ReleaseTeaWithdrawn($release: ID!) {
+    releaseTeaPublicationView(release: $release) {
+        release
+        withdrawn {
+            teaUuid
+            revision
+            reason
+        }
     }
 }`
 
@@ -906,10 +945,10 @@ mutation RepublishReleaseOnTea($release: ID!, $comment: String) {
 
 // A publish of releases without an SBOM (task TPF-257): the list of releases the act would publish
 // without an SBOM, read on the click, and the publish documents that carry the noSbom policy and
-// select withoutAggregate on the result and on each child row. The CE schema has none of these
-// fields until its next sync, so they live in documents of their own that ReleaseView sends only
-// where teaNoSbomConfirmAvailable holds; the four documents above stay as they are for CE.
-// teaProfileSchemaDrift.spec.ts pins both schemas.
+// select withoutAggregate on the result and on each child row. They live in documents of their own
+// that ReleaseView sends only where teaNoSbomConfirmAvailable holds; the four documents above stay as
+// they are for CE. The CE schema has these fields since the CE catch-up (FDAW-194); the UI keeps the
+// earlier flow on CE until the gate is removed. teaProfileSchemaDrift.spec.ts pins both schemas.
 const TEA_PUBLISH_NO_SBOM_RESULT_FIELDS_GQL = `
     ${TEA_PUBLISH_RESULT_FIELDS_GQL}
     withoutAggregate
@@ -2486,6 +2525,8 @@ export default {
     UnassignTeaHostGql: UNASSIGN_TEA_HOST,
     AllOrganizationsGql: ALL_ORGANIZATIONS,
     ReleaseTeaPublicationViewGql: RELEASE_TEA_PUBLICATION_VIEW,
+    ReleaseTeaWithdrawnGql: RELEASE_TEA_WITHDRAWN,
+    ReleaseTeaPublishChildrenGql: RELEASE_TEA_PUBLISH_CHILDREN,
     PublishReleaseOnTeaGql: PUBLISH_RELEASE_ON_TEA,
     RepublishReleaseOnTeaGql: REPUBLISH_RELEASE_ON_TEA,
     ReleaseTeaPublicationNoSbomGql: RELEASE_TEA_PUBLICATION_NO_SBOM,

@@ -14,4 +14,12 @@ public interface GenericReleaseData {
 	public ZonedDateTime getCreatedDate();
 	
 	public String getVersion();
+
+	/**
+	 * The line order of an ingested release (TPF-182, design 3.5.1), read first by
+	 * {@code ReleaseData.ReleaseVersionComparator}; null for every other release.
+	 */
+	public default String getLineOrder() {
+		return null;
+	}
 }

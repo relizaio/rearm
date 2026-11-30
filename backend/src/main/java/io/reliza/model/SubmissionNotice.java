@@ -9,7 +9,7 @@ import java.util.UUID;
 /**
  * What a submission act tells the release change hook after its commit (task TEA-35): identifiers
  * and enums only, no free text (decision E14), so no notification channel can render text a
- * component writer typed.
+ * component writer typed. {@code act} is FINALIZE, CANCEL or WITHDRAW (FDAW-10).
  */
 public record SubmissionNotice(UUID submission, PackageKind kind, SubmissionState state, int version,
-		SubmissionActOutcome act) {}
+		SubmissionActKind act) {}

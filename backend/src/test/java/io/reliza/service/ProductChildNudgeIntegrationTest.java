@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -20,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
@@ -151,6 +153,7 @@ public class ProductChildNudgeIntegrationTest extends ReleaseScanSelfHealTestBas
 		FlowControl hourLater = reload(p).getFlowControl();
 		assertEquals(12, hourLater.metricsComputeFailureCount(), "the second compute reads count 12");
 		assertTrue(ReleaseMetricsComputeService.isAtMetricsComputeBackoffCap(hourLater), "still at the cap");
+		anHourSinceTheNudgeOf(c);
 		long second = childNudges();
 		compute(p);
 		assertEquals(13, reload(p).getFlowControl().metricsComputeFailureCount());
@@ -285,6 +288,7 @@ public class ProductChildNudgeIntegrationTest extends ReleaseScanSelfHealTestBas
 				"the child's compute did not push the product: its fence and count are unchanged");
 
 		// An hour later the product, still at the cap, nudges once more: the bounded hourly cost.
+		anHourSinceTheNudgeOf(c);
 		long second = childNudges();
 		compute(p);
 		assertEquals(13, reload(p).getFlowControl().metricsComputeFailureCount());
@@ -460,6 +464,16 @@ public class ProductChildNudgeIntegrationTest extends ReleaseScanSelfHealTestBas
 
 	private long childNudges() {
 		return ((AtomicLong) ReflectionTestUtils.getField(releaseMetricsComputeService, "childNudges")).get();
+	}
+
+	/**
+	 * TPF-272: the nudge is limited to once per child per hour on this instance, so a case that computes
+	 * the product again "an hour later" moves this child's last nudge two hours back first.
+	 */
+	@SuppressWarnings("unchecked")
+	private void anHourSinceTheNudgeOf(UUID c) {
+		((Map<UUID, Instant>) ReflectionTestUtils.getField(releaseMetricsComputeService, "recentChildNudges"))
+				.put(c, Instant.now().minus(Duration.ofHours(2)));
 	}
 
 	private void assertNudged(UUID c) {

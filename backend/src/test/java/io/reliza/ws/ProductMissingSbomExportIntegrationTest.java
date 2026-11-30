@@ -5,43 +5,63 @@ package io.reliza.ws;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.annotation.Autowired;
+
+import graphql.ExecutionResult;
 
 import io.reliza.common.Utils;
 import io.reliza.common.Utils.RootComponentMergeMode;
+import io.reliza.common.VendoredIdentifier;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.model.Component;
 import io.reliza.model.ComponentData.ComponentType;
 import io.reliza.model.Organization;
 import io.reliza.model.OrganizationData;
 import io.reliza.model.ParentRelease;
+import io.reliza.model.ReleaseData;
 import io.reliza.model.ReleaseData.ReleaseLifecycle;
 import io.reliza.model.ReleaseData.ReleaseStatus;
+import io.reliza.model.SbomComponentOverlayPatch;
+import io.reliza.model.dto.ExportMetadataOptions;
 import io.reliza.model.dto.ReleaseDto;
 import io.reliza.model.Rebom.MissingSbomComponent;
 import io.reliza.model.Rebom.MissingSbomReason;
 import io.reliza.model.Rebom.RebomOptions;
+import io.reliza.service.RebomService.BomStructureType;
+import io.reliza.service.ReleaseService;
+import io.reliza.service.ReleaseService.PublicationMergeRequest;
+import io.reliza.service.SbomComponentOverlayService;
+import io.reliza.service.SharedReleaseService;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * SCORE-15 (T-6; SCORE-9 T-5): a product of two component releases, one of them without an SBOM,
  * against the test database with rebom mocked. The product merge request names the bare release;
  * the merged document rebom answers keeps its placeholder marker, its count and its unknown
- * composition through the default JSON export and through the dialog's internal-metadata strip.
+ * composition through the default JSON export and through the dialog's internal-metadata strip. FDAW-98 row 11:
+ * a description of the bare release reaches the export and not the publication's merge.
  */
 class ProductMissingSbomExportIntegrationTest extends SbomScoreGraphqlTestBase {
 
@@ -72,6 +92,10 @@ class ProductMissingSbomExportIntegrationTest extends SbomScoreGraphqlTestBase {
 	}
 
 	private record Product(Fixture f, UUID release, UUID bare) {}
+
+	@Autowired private ReleaseService releaseService;
+	@Autowired private SharedReleaseService sharedReleaseService;
+	@Autowired private SbomComponentOverlayService overlayService;
 
 	private UUID productMerge;
 	private UUID bareRelease;
@@ -155,6 +179,84 @@ class ProductMissingSbomExportIntegrationTest extends SbomScoreGraphqlTestBase {
 				exported.get("components").get(1).get("properties"));
 		assertEquals(Utils.OM.readTree("[{\"aggregate\":\"unknown\",\"dependencies\":[\"urn:rearm:release:" + p.bare() + "\"]}]"),
 				exported.get("compositions"));
+	}
+
+	/**
+	 * FDAW-98 row 11 (REQ-138, REQ-142, REQ-144): a described component release without an SBOM is listed and
+	 * keyed in the default export, and is not in the publication's (and the FDA package's) OMIT merge.
+	 */
+	@Test
+	void aDescribedReleaseWithoutAnSbomIsKeyedInTheExportAndIsNotInThePublicationMerge() throws Exception {
+		Product p = product();
+		UUID org = p.f().org().getUuid();
+		UUID omitMerge = UUID.randomUUID();
+		// doAnswer: re-stubbing with when() would call the class's answer with null arguments
+		doAnswer(inv -> {
+			RebomOptions options = inv.getArgument(1);
+			if (RootComponentMergeMode.PRESERVE_UNDER_NEW_ROOT != options.rootComponentMergeMode()) return UUID.randomUUID();
+			return null == options.missingSbomComponents() || options.missingSbomComponents().isEmpty() ? omitMerge
+					: productMerge;
+		}).when(rebomService).mergeAndStoreBoms(anyList(), any(), any());
+		String withPlaceholder = productDoc(bareRelease);
+		JsonNode withoutPlaceholder = Utils.OM.readTree(withPlaceholder);
+		((ArrayNode) withoutPlaceholder.get("components")).remove(1);
+		((ObjectNode) withoutPlaceholder.get("dependencies").get(0)).putArray("dependsOn").add("lib");
+		((ArrayNode) withoutPlaceholder.get("dependencies")).remove(1);
+		((ObjectNode) withoutPlaceholder).remove("compositions");
+		((ObjectNode) withoutPlaceholder.get("metadata")).putArray("properties").addObject().put("name", INTERNAL_MARKER)
+				.put("value", "1.2.3");
+		doAnswer(inv -> {
+			Object id = inv.getArgument(0);
+			if (productMerge.equals(id)) return Utils.OM.readTree(withPlaceholder);
+			if (omitMerge.equals(id)) return withoutPlaceholder.deepCopy();
+			return Utils.OM.readTree(DOC);
+		}).when(rebomService).findBomByIdJson(any(), any());
+		String lib = VendoredIdentifier.mint(org, "lib", "1.0");
+		String bare = VendoredIdentifier.mint(org, "bare", "1.0");
+
+		// (a)
+		assertEquals(List.of(Arrays.asList("lib", "1.0", lib, false, true), Arrays.asList("bare", "1.0", bare, false, true)),
+				unidentified(p));
+
+		// (b)
+		ReleaseData product = sharedReleaseService.getReleaseData(p.release()).orElseThrow();
+		overlayService.describeVendored(product, "bare", "1.0", new SbomComponentOverlayPatch("Acme", null, null, null),
+				null, UUID.randomUUID());
+		assertEquals(List.of(Arrays.asList("lib", "1.0", lib, false, true), Arrays.asList("bare", "1.0", bare, true, true)),
+				unidentified(p));
+
+		// (c)
+		JsonNode exported = Utils.OM.readTree(export(p));
+		assertEquals(VendoredIdentifier.exportPurl(bare), exported.get("components").get(1).get("purl").asString());
+		assertEquals("Acme", exported.get("components").get(1).get("supplier").get("name").asString());
+		assertNull(exported.get("components").get(0).get("purl"));
+
+		// (d)
+		JsonNode published = releaseService.generateMergedBomForPublication(product, new PublicationMergeRequest(Set.of(),
+				false, false, BomStructureType.FLAT, null, ExportMetadataOptions.callerSilent(), null), WU);
+		List<String> names = new ArrayList<>();
+		for (JsonNode c : published.get("components")) {
+			names.add(c.get("name").asString());
+			assertNull(c.get("purl"), c.toString());
+		}
+		assertEquals(List.of("lib"), names);
+		assertEquals(List.of(lib), overlayService.vendoredKeysOf(org, published));
+
+		// (e)
+		assertEquals(1, jdbcTemplate.queryForObject("SELECT count(*) FROM rearm.sbom_component_overlays WHERE org = ?",
+				Long.class, org));
+	}
+
+	private static final String UNIDENTIFIED = "query($r: ID!) { releaseUnidentifiedComponents(releaseUuid: $r)"
+			+ " { name version key described describable } }";
+
+	private List<List<Object>> unidentified(Product p) {
+		ExecutionResult r = as(p.f().reader(), UNIDENTIFIED, Map.of("r", p.release().toString()));
+		assertTrue(r.getErrors().isEmpty(), r.getErrors().toString());
+		return ((List<?>) fieldOf(r, "releaseUnidentifiedComponents")).stream().map(o -> (Map<?, ?>) o)
+				.map(row -> Arrays.asList((Object) row.get("name"), row.get("version"), row.get("key"),
+						row.get("described"), row.get("describable")))
+				.toList();
 	}
 
 	// run 1 T-1 of SCORE-11: the Export Release BOM dialog sends includeInternalMetadata=false by default

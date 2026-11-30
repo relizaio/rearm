@@ -62,7 +62,7 @@ public class VulnAnalysisServiceCisaValidationTest {
 	private AuditService auditService;
 
 	@Mock
-	private VulnAnalysisUpdateService vulnAnalysisUpdateService;
+	private VulnAnalysisRecomputeDispatcher vulnAnalysisRecomputeDispatcher;
 
 	@Mock
 	private GetOrganizationService getOrganizationService;

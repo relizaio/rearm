@@ -18,6 +18,7 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 
 import io.reliza.common.LogSafe;
 import io.reliza.model.tea.TeaErrorResponse;
+import io.reliza.service.tea.TeaContentUnavailableException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
@@ -52,6 +53,13 @@ public class TeaErrorAdvice {
 	@ExceptionHandler(TeaRefusal.class)
 	public ResponseEntity<TeaErrorResponse> refusal(TeaRefusal r) {
 		return r.response();
+	}
+
+	/** FDAW-79: stored bytes that cannot be served, by kind only: 410 for Gone, 503 for Unreadable. */
+	@ExceptionHandler(TeaContentUnavailableException.class)
+	public ResponseEntity<TeaErrorResponse> contentUnavailable(TeaContentUnavailableException e) {
+		return (TeaContentUnavailableException.Kind.GONE == e.kind() ? TeaRefusal.contentGone()
+				: TeaRefusal.contentUnreadable()).response();
 	}
 
 	@ExceptionHandler(MethodArgumentTypeMismatchException.class)

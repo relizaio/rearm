@@ -114,6 +114,9 @@ public class SchedulingService {
     SbomComponentService sbomComponentService;
 
     @Autowired
+    SbomOverlayRuleService sbomOverlayRuleService;
+
+    @Autowired
     AgentSessionService agentSessionService;
 
     @Autowired
@@ -431,6 +434,24 @@ public class SchedulingService {
                     modelCatalogueSweepService.dedupAllOrgs();
                 } finally {
                     releaseLock(AdvisoryLockKey.MODEL_CATALOGUE_DEDUP);
+                }
+            }
+        });
+    }
+
+    /**
+     * Applies pending overlay rules (task FDAW-20 3.5): every minute, one replica at a time under its own
+     * advisory lock; when another replica holds it, this tick returns and the next one tries again.
+     */
+    @Scheduled(fixedDelayString = "PT1M")
+    public void drainOverlayRules () {
+        SchedulerGuard.runIsolated("drainOverlayRules", () -> {
+            Boolean lock = getLock(AdvisoryLockKey.OVERLAY_RULE_DRAIN);
+            if (lock) {
+                try {
+                    sbomOverlayRuleService.drain();
+                } finally {
+                    releaseLock(AdvisoryLockKey.OVERLAY_RULE_DRAIN);
                 }
             }
         });

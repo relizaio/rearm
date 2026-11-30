@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { useAttestationForm } from './useAttestationForm'
+import { SET_VENDORED_COMPONENT_SUPPORT, setVendoredComponentSupportVars } from './setSbomComponentSupport'
 import { attestationVariables } from './supportAttestationInput'
 
 const existing = (over: Record<string, unknown> = {}) => ({
@@ -490,5 +491,83 @@ describe('submission gating', () => {
         expect(f.canSubmit()).toBe(false)
         f.form.justification = 'upstream archived the repository'
         expect(f.canSubmit()).toBe(true)
+    })
+})
+
+/** FDAW-14 3.9: the end-of-support justified unknown in the per-component editor. */
+describe('the justified unknown', () => {
+    it('opens on a stored unknown, showing its code and text, and is clean until changed', () => {
+        const f = useAttestationForm()
+        f.open(existing({ endOfSupportDate: null, supportMilestones: [],
+            endOfSupportUnknown: { code: 'OTHER', text: 'upstream silent', bulkAct: 'act-1' } }))
+        expect(f.form.endOfSupportMode).toBe('UNKNOWN')
+        expect(f.form.endOfSupportUnknownCode).toBe('OTHER')
+        expect(f.form.endOfSupportUnknownText).toBe('upstream silent')
+        expect(f.dirty()).toBe(false)
+        f.form.endOfSupportUnknownCode = 'COMMUNITY_PROJECT'
+        expect(f.dirty()).toBe(true)
+        expect(f.canSubmit()).toBe(true)
+    })
+
+    it('replacing a stored date needs a reason, then sends the clear and the unknown in one call', () => {
+        const f = useAttestationForm()
+        f.open(existing())
+        f.form.endOfSupportMode = 'UNKNOWN'
+        f.form.endOfSupportUnknownCode = 'SUPPLIER_PUBLISHES_NO_DATE'
+        expect(f.replacesDate()).toBe(true)
+        expect(f.errors().join(' ')).toContain('Replacing the date 2030-01-01 with a justified unknown needs a reason')
+        f.form.reason = 'the date was a guess'
+        expect(f.errors()).toEqual([])
+        const sets = f.variableSets('c-1')
+        expect(sets).toHaveLength(1)
+        expect(sets[0].clearMilestones).toEqual(['END_OF_SUPPORT'])
+        expect(sets[0].endOfSupportUnknown).toEqual({ code: 'SUPPLIER_PUBLISHES_NO_DATE', text: null })
+        expect(sets[0]).not.toHaveProperty('endOfSupportDate')
+        f.markSaved(sets)
+        expect(f.replacesDate()).toBe(false)
+    })
+})
+
+/** FDAW-15 row 15 (REQ-14): the vendored target sends the component target's field set. */
+describe('the vendored target', () => {
+    const VENDORED = { kind: 'vendored' as const, releaseUuid: 'rel-1', name: 'libdosecalc', version: '2.3' }
+
+    it('builds the same facts for both targets, with releaseUuid, name and version in place of the uuid', () => {
+        const f = useAttestationForm()
+        f.open(existing())
+        f.form.levelOfSupport = 'NO_LONGER_MAINTAINED'
+        f.form.endOfSupportDate = '2031-01-01'
+        f.form.milestoneNotes.END_OF_SUPPORT = 'new advisory'
+        f.form.reason = 'vendor notice'
+        const component = f.variableSets({ kind: 'component', uuid: 'sc-1' })
+        const vendored = f.variableSets(VENDORED)
+        expect(vendored).toHaveLength(component.length)
+        vendored.forEach((set, i) => {
+            const { sbomComponentUuid, ...facts } = component[i]
+            expect(sbomComponentUuid).toBe('sc-1')
+            expect(set).toEqual({ releaseUuid: 'rel-1', name: 'libdosecalc', version: '2.3', ...facts })
+        })
+    })
+
+    it('a bare string is still the component uuid', () => {
+        const f = useAttestationForm()
+        f.open(null)
+        f.form.levelOfSupport = 'ACTIVELY_MAINTAINED'
+        expect(f.variableSets('sc-1')).toEqual(f.variableSets({ kind: 'component', uuid: 'sc-1' }))
+        expect(f.variableSets('sc-1')[0]).toMatchObject({ sbomComponentUuid: 'sc-1', levelOfSupport: 'ACTIVELY_MAINTAINED' })
+    })
+
+    it('a reason alone writes nothing for the vendored target either', () => {
+        const f = useAttestationForm()
+        f.open(existing())
+        f.form.reason = 'nothing changed'
+        expect(f.variableSets(VENDORED)).toEqual([])
+    })
+
+    it('submits through setVendoredComponentSupport', async () => {
+        const mutate = vi.fn(async (_o: any) => ({ data: { setVendoredComponentSupport: { uuid: 'sc-v' } } }))
+        const vars = { releaseUuid: 'rel-1', name: 'libdosecalc', version: '2.3', levelOfSupport: 'ACTIVELY_MAINTAINED' }
+        expect(await setVendoredComponentSupportVars({ query: vi.fn(), mutate } as any, vars)).toEqual({ uuid: 'sc-v' })
+        expect((mutate.mock.calls[0] as any)[0]).toEqual({ mutation: SET_VENDORED_COMPONENT_SUPPORT, variables: vars })
     })
 })

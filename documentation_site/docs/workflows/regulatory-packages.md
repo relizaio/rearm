@@ -1,10 +1,33 @@
 # Regulatory Packages and Submissions (ReARM Pro)
 
-A regulatory package is what ReARM assembles for one regulator from one release. A package kind names the regime (`FDA_PREMARKET` today), lists the parts the package holds and says which of them are required. Package settings at a scope say which SBOM profile feeds the SBOM part and how each part is produced. A submission is the immutable record of one assembly of a package for one release: version 1 when it is first created, and one more version on every resubmission, each with its manifest and its generated documents, kept for as long as the release is.
+A regulatory package is what ReARM assembles for one regulator from one release. A package kind names the regime (`FDA_PREMARKET` today), lists the parts the package holds and says which of them are required. Package settings at a scope say which SBOM profile feeds the SBOM part and how each part is produced. A submission is the immutable record of one assembly of a package for one release: version 1 when its first draft is finalized, and one more version each time a later draft is finalized, each with its manifest and its generated documents, kept for as long as the release is.
 
 **Submissions are never public.** They are never served on the [Transparency Exchange API](../tea/), no external key can read them, and nothing of a submission appears on TEA, whatever the release's TEA publishing settings say.
 
 Regulatory packages and submissions are ReARM Pro only. A ReARM Community Edition installation offers none: its UI shows no package settings and no submissions, and its server serves none (a submission read answers an empty list and a submission act answers `EDITION_UNSUPPORTED`; package settings are ReARM Pro only). See the [edition differences](../tea/#edition-differences) of the TEA page.
+
+## Switching FDA premarket on (preview)
+
+FDA premarket is a preview: its packages are not validated for a submission to the FDA. It is off by default, at two levels, and both must be on before anything of it is offered.
+
+1. **The installation.** The operator of the installation makes it available: the Helm value `fdaPremarketAvailable: true`, which sets the backend's `RELIZAPROP_FDA_PREMARKET_AVAILABLE`. Without it, no organization can switch FDA premarket on, and an attempt is refused with "FDA premarket (preview) is not available on this ReARM installation. The operator of the installation can make it available."
+2. **The organization.** An organization administrator switches it on under **Organization Settings > Regulatory**, with the switch **FDA premarket (preview)**. Anyone who can read the organization sees the switch; only an organization administrator changes it. Switching it off is always allowed.
+
+While FDA premarket is not offered (either level off):
+
+- The UI hides the FDA screens: the FDA half of a component's Medical device tab, a product's Submissions tab, the Regulatory tab of the component settings and of a release, and the package settings editors of the organization and of a perspective. The device class, UDI and support window fields of the Medical device tab stay.
+- The server refuses every act on an FDA premarket draft or submission (start, rebuild, confirm, finalize, discard, return, cancel, record as sent, add an FDA number, add a timeline entry, withdraw) with "FDA premarket (preview) is switched off for this organization. An organization administrator can switch it on under Organization Settings > Regulatory." The Prepare view answers `FDA_PREMARKET_OFF`. A package settings save that would leave `FDA_PREMARKET` enabled is refused, and so is a Medical device setup that asks for the FDA steps; a save that disables, follows a perspective or deletes is allowed.
+- The TEA device support statement is withdrawn from a release's collection on its next publish, with the same sentence as the skip reason.
+- Reads and downloads stay: the submissions, versions, drafts and package settings already stored are listed and read as before, and a version's zip downloads as before.
+
+Every package version built while FDA premarket is a preview carries the stamp **PREVIEW - not validated for submission**:
+
+- as the first footer line of every generated HTML document of the package (the cover summary, the vulnerability assessment summary, the missing information justification and the device support statement);
+- in `internal/README.txt`, from its fourth line, and in a draft's README;
+- in the record of review: the paragraph in `internal/record-of-review.html` and `"preview": true` in `internal/record-of-review.json`;
+- as `"preview": true` in the `build` object of `internal/manifest.json`.
+
+The build records whether it was a preview, and the stamp follows that record, never the switch: a version keeps its stamp when the switch is turned off later. A draft built before the stamp existed must be rebuilt before it can be confirmed or finalized.
 
 ## Package kinds and parts
 
@@ -15,8 +38,10 @@ Regulatory packages and submissions are ReARM Pro only. A ReARM Community Editio
 | `AGGREGATE_SBOM` | `REQUIRED` | `INCLUDE` | `aggregate.cdx.json` | `application/vnd.cyclonedx+json` | The release's aggregated SBOM, generated with the SBOM profile the package settings name |
 | `VDR` | `REQUIRED` | `INCLUDE` | `vdr.cdx.json` | `application/vnd.cyclonedx+json` | The vulnerability disclosure report of the release |
 | `VEX` | `OPTIONAL` | `INCLUDE` | `vex.cdx.json` or `openvex.json` | `application/vnd.cyclonedx+json` or `application/json` | The VEX of the release, in the format `vexFormat` chooses |
-| `NARRATIVE` | `REQUIRED` | `INCLUDE` | `narrative.txt` | `text/plain; charset=utf-8` | The FDA assessment narrative: the release's own or the organization default (the file's header says which) |
+| `VULNERABILITY_ASSESSMENT` | `REQUIRED` | `INCLUDE` | `vulnerability-assessment.html` | `text/html; charset=utf-8` | The vulnerability assessment summary: each finding of the release with its assessment and, where one is recorded, its analyst and date |
+| `NARRATIVE` | `REQUIRED` | `INCLUDE` | `cover-summary.html` | `text/html; charset=utf-8` | The cover summary: the release's own, else the organization's template, as print-ready HTML. A version made before this release holds it as `narrative.txt`. |
 | `SUPPORT_ADDENDUM` | `REQUIRED` | `INCLUDE` | `support-addendum.csv` | `text/csv; charset=utf-8` | The software support addendum |
+| `MISSING_INFORMATION` | `REQUIRED` | `INCLUDE` | `missing-information.html` | `text/html; charset=utf-8` | The justification for missing SBOM information: each component of the package SBOM whose end-of-support date or hash is given as a justified unknown, and the reason; for a missing hash, the manufacturer's explanation; and, where ReARM linked components that the SBOM gave no dependency relationship, the node whose dependency structure was not determined. Generated from that SBOM and the hash explanations recorded in ReARM. |
 | `DEVICE_SUPPORT_STATEMENT` | `OPTIONAL` | `EXCLUDE` | `device-support-statement.html` | `text/html; charset=utf-8` | The device software support statement; product releases only |
 | `RAW_ARTIFACTS` | `OPTIONAL` | `EXCLUDE` | no file | - | References to the release's own artifacts of the chosen artifact types |
 
@@ -28,11 +53,11 @@ Every generated file is named `<stem>-<suffix>`, with the stem `<component name>
 
 ## The documents
 
-No part is a PDF: the addendum is CSV and the statement is HTML, by operator decision, and a PDF rendering is not planned.
+No part is a PDF: the addendum is CSV, and the statement and the vulnerability assessment summary are HTML, by operator decision, and ReARM renders no PDF. The package page can hand a version's statement or summary to the browser's print dialog (see [Printing the statement and the summary](#printing-the-statement-and-the-summary)); a PDF saved there is made by the browser and is not a part.
 
 ### The support addendum
 
-The file is titled "FDA software support addendum". A header block (the device, the release, the support window and the counts) comes first, then the eight columns Component, Version, PURL, Level of support, End of support, Justification, Attestation state and Last assessed, with one row per component of the release in a fixed order (display name lower-cased, version, purl, then uuid), so the same data renders the same bytes. An empty release renders its header and the column row. No attester name, note or party is in the file.
+The file is titled "FDA software support addendum". A header block (the device, the release, the support window, the counts and a note that the SBOM's support properties are worked out from ReARM's records and are not the attestation) comes first, then the ten columns Component, Version, PURL, Level of support, End of support, Justification, Attestation state, Last assessed, Source and Asserted by, with one row per listed component (see below) in a fixed order (display name lower-cased, version, purl, then uuid), so the same data renders the same bytes. An empty release renders its header and the column row. Source says how the level of support was recorded (for example `manual`, with ` (bulk)` when a bulk act wrote it), followed by `; justification` or `; bulk justification` when the end of support is a justified unknown. Attestation state says `attested`, or `attested (bulk entry)` when a bulk act wrote the level or the justified unknown. Asserted by names the user who asserted the level of support, followed by `; justification: ` and a second name when another user justified the unknown. No attestation note or party is in the file.
 
 The file is RFC 4180 CSV with a UTF-8 byte order mark first (a parser strips U+FEFF) and CRLF line ends; the quoting rule is the one the UI's addendum download uses. A cell whose first character is `=`, `+`, `-`, `@`, TAB or CR gets one apostrophe before it, so a spreadsheet never evaluates it. The server-rendered file also puts one apostrophe before such a character when it follows a `;` or a line break inside a cell, so a bulleted or indented line of a multi-line justification shows `'-` in every reader.
 
@@ -40,19 +65,31 @@ Whenever your spreadsheet's list separator is not a comma (a `;` locale, or a se
 
 The addendum downloaded from the release page's export modal (the "Support addendum (CSV)" of the [Exporting Compliance Artifacts](./exporting-compliance-artifacts) page) neutralizes only a leading `=`, `+`, `-`, `@`, TAB or CR. A double-click in a `;` locale can therefore evaluate a formula that follows a `;` or a line break inside a cell of that file, and the text import is the only protection for it. The server-rendered part of a submission also neutralizes those positions; the browser download does not have that rule, which is a UI change.
 
-The server file and the UI download agree except for the Generated row, the tie order of equal versions and purls, and the apostrophe after a `;` or a line break.
+The server file lists what the package's aggregated SBOM lists: the components of the release that the aggregated SBOM holds, one row for each vendored component described in ReARM (its PURL followed by ` (vendored, described in ReARM)`), and one row for each component of the aggregated SBOM without an identifier. Its count block has four more lines after `Components with no support attestation`: `Components without an identifier`, `Components of this release left out of the aggregate SBOM`, `Components of the aggregate SBOM without a row of this release` and `Vendored components described in ReARM`. The UI download lists every component of the release and has none of these four lines. When the server file's `Components without an identifier`, `Components of this release left out of the aggregate SBOM` and `Vendored components described in ReARM` read 0, the two files agree except for those four lines, the Generated row, the order of rows that share a lower-cased display name, the apostrophe after a `;` or a line break, and values that begin or end with a space or another blank character, which the two trim differently; otherwise their component rows and `Components in this release` differ as well. The submission's file is the regulatory record.
+
+### The footer of the HTML documents
+
+Every print-ready HTML document of a package ends with the package version (`Package version v2`), the sentence `State when written: Final. Later acts (sent, amended, superseded, withdrawn) are in the ReARM record, not in this file.`, the release SBOM it was built from, the short build fingerprint, and the ReARM version. The file is the record and is never changed after Finalize, so the state of a package version (sent, superseded, withdrawn) is read in ReARM, not from a printed copy. The manifest sha256 is not in the footer: a file cannot carry the sha256 of the manifest that names it. `internal/manifest.json` and the README's verify line link the file to the record.
 
 ### The device support statement
 
 The "Device software support statement" is generated for a product release only; on a component release the part is skipped with `NOT_APPLICABLE`. It needs the three prose slots of Organization Settings (the submission and labeling text) and is refused, naming the missing one, when one is not authored. It renders the device's support window and the coverage sentences, every URL as text and never as a link, under a Content Security Policy that forbids scripts, styles from outside the document, and images. On unchanged data it is byte-identical.
 
-### The narrative
+### The cover summary
 
-The narrative is plain text with a header block: the organization, the device, the release and the justification scope, "this release" or "organization default".
+The cover summary is the manufacturer's own text, under the device, version and organization, in print-ready HTML with the pinned footer. It is not a justification for missing information.
+
+### The missing-information justification
+
+The "Justification for missing SBOM information" lists each component of the package SBOM whose end-of-support date or hash is given as a justified unknown, grouped by reason, with counts read the way the readiness check counts them, and the number of components that have a hash. It prints the reason code's text and, for a missing hash, the Explanation entered with the hash justification (never the audit Reason); the free text of an end-of-support justification is not printed. A hash justification with the reason Other and no Explanation, or one whose record changed during the build, refuses the build; so does an Explanation over 512 characters or holding a control character or a URL credential. The reason code `PUBLISHED_HASH_NOT_CAPTURED` ("the package registry publishes a hash for this component; the SBOM of the build did not record it") is the one for a component from npm, PyPI, Maven Central, NuGet, crates.io or another registry that publishes hashes, when the build SBOM did not record the hash. When ReARM linked components that the SBOM gave no dependency relationship under the node that holds them, the document ends with a section "Dependency relationships not determined" that names that node (or, when the SBOM records no node, says the components were linked under the node that holds them) and says its dependency structure was not determined; the package SBOM states the same with a compositions entry, aggregate unknown, and readiness shows the dependency relationships row as a review item.
+
+### The vulnerability assessment summary
+
+The "Vulnerability assessment summary" has one block per finding of the release (a finding that its sources report with two states has one block per state), closed ones (not affected, false positive or resolved) included, with KEV, state, justification, response, discovery method, risk level, controls, the residual risk conclusion and risk file reference of an exploitable finding with its rationale, analyst, date and scope, and what is missing from its assessment. No cell is left empty: a field that the finding's state does not ask for reads "not applicable" with the state, for example "Risk level: not applicable: not affected" (a risk level, controls, a response and a residual risk conclusion are asked only of an exploitable finding), and a field that is asked for but missing reads "not recorded" and is listed under Missing. The header names the KEV catalog the readiness check reads (CISA KEV while it is enabled, else VulnCheck KEV), its date and its last synchronization, while a finding is marked KEV when any KEV source of the organization lists or has listed it. Each analyst is named by the user's name in ReARM; the summary never reads a user's e-mail address. It is refused while the release's vulnerability scan is pending, as the VDR is. A draft copy is marked. A finding on a component that the package's release SBOM does not list, for example one the SBOM generator marked as a development, test or build tool, which the recipe leaves out, is listed like any other, with "In the release SBOM" answered no and a count and a note in the header. It is still a finding of the release: the readiness rows count it, and a known exploited one needs its assessment and explanation before Confirm and Finalize.
 
 ### The SBOM and vulnerability parts
 
-The aggregated SBOM uses the named SBOM profile's recipe exactly as a TEA publication would, as a fresh document with its own serial number and version 1, never the TEA aggregate of the release. `VDR` and `VEX` take `suppressedFindings` and `inTriageFindings` (`INCLUDE` or `EXCLUDE`; default `EXCLUDE`), and `VEX` takes `vexFormat` (`CYCLONEDX_VEX` or `OPENVEX`; default `CYCLONEDX_VEX`).
+The aggregated SBOM uses the named SBOM profile's recipe exactly as a TEA publication would, as a fresh document with its own serial number and version 1, never the TEA aggregate of the release. `VDR` and `VEX` take `suppressedFindings` (`INCLUDE` or `EXCLUDE`; default `INCLUDE`: each suppressed finding is listed and marked as suppressed), `VEX` also takes `inTriageFindings` (default `EXCLUDE`) and `vexFormat` (`CYCLONEDX_VEX` or `OPENVEX`; default `CYCLONEDX_VEX`). A package settings row saved in the editor with its own part settings (the organization's, or a perspective's or a component's set to Override) before the ReARM release that added the vulnerability assessment summary holds `EXCLUDE` for suppressed findings whether or not anyone chose it, and keeps leaving them out until it is set to `INCLUDE`; the editor says so under such a part. In a package, each finding of the VDR and of a CycloneDX VEX names its component by purl and by a BOM-Link to the component's node in the package's release SBOM, and names the device by a BOM-Link to that SBOM's root. A finding whose component the release SBOM does not list has no component BOM-Link and carries the property `reliza:assessment:outsideReleaseSbom`. No release uuid is used. An OpenVEX VEX names the device by the same BOM-Link as its product.
 
 ### The raw artifacts
 
@@ -71,35 +108,66 @@ The fields:
 
 The built-in default per kind names `default` with the kind's default selections, so a first submission needs no setup. A save is refused when a required part is excluded, when an included `RAW_ARTIFACTS` has no artifact type, when an option does not apply to its part, or when the named SBOM profile does not resolve at the scope. Package settings carry no visibility: nothing they shape is ever public. What the API enforces: reading package settings needs read access on the scope's object, and `savePackageSettings` and `deletePackageSettings` need ADMIN on it (an ADMIN grant on the component or product, on the perspective, or organization-wide; an organization admin holds it at every scope). In the UI, the package settings editor is editable by organization admins, and a perspective, component or product admin can also save through the user GraphQL API.
 
-The package settings editor is per scope and kind, generic over the kinds the server lists, with the profile picker for the SBOM part and the per-part options. The organization's package settings are on the Profiles tab of Organization Settings (the tab beside Transparency Exchange that also holds the organization's SBOM profiles; not on the Transparency Exchange tab), a component's or product's on its TEA tab, and a perspective's in its TEA dialog on the Perspectives tab of Organization Settings (ReARM Pro). Screenshots and the exact labels follow once the UI task that builds them lands.
+The package settings editor is per scope and kind, generic over the kinds the server lists, with the profile picker for the SBOM part and the per-part options. The organization's package settings are under Organization Settings > Admin Settings > Regulatory, a component's or product's on the Regulatory tab of its settings, and a perspective's in its TEA profile dialog on the Perspectives tab of Organization Settings (ReARM Pro). Screenshots and the exact labels follow once the UI task that builds them lands.
 
 The user GraphQL API serves `packageKinds`, `packageSettings(org, scope, object, kind)`, `packageSettingsOfScope(org, scope, object)`, `packageSettingsOfOrg(org)`, `packageSettingsEffective(org, scope, object, kind)`, `packageSettingsEditorView(org, scope, object, kind)`, `savePackageSettings(org, scope, object, kind, settings)` and `deletePackageSettings(org, scope, object, kind)`; there is no programmatic operation for package settings. Deleting an SBOM profile that package settings name is refused while they would stop resolving it.
+
+
+### Known exploited vulnerabilities catalog
+
+The readiness check needs the organization's known exploited vulnerabilities (KEV) catalog to have synchronized at least once. It reads the CISA KEV catalog while CISA KEV is enabled for the organization (every organization has it enabled from its creation), else the VulnCheck KEV catalog when that is enabled. So enabling VulnCheck KEV alone does not meet the requirement while CISA KEV is enabled. With neither enabled the row **Known exploited (KEV) findings are assessed** fails with "No KEV catalog is enabled for this organization, so the release cannot be checked against one; an organization administrator enables the CISA KEV integration under Organization Settings > Integrations"; with the catalog in use never synchronized it fails with:
+
+- CISA KEV: "The CISA KEV catalog is enabled for this organization but has not been synchronized yet, so the release cannot be checked against it; it synchronizes on a schedule, and at once when an organization administrator turns CISA KEV off and on again under Organization Settings > Integrations. If it does not synchronize then, see Known exploited vulnerabilities catalog on the Regulatory Packages and Submissions page of the ReARM documentation"
+- VulnCheck KEV: "The VulnCheck KEV catalog is enabled for this organization but has not been synchronized yet, so the release cannot be checked against it; it synchronizes on a schedule, and at once when an organization administrator saves the VulnCheck token under Organization Settings > Integrations. If it does not synchronize then, check the token and see Known exploited vulnerabilities catalog on the Regulatory Packages and Submissions page of the ReARM documentation"
+
+Whether a finding is known exploited is read from the listings of every KEV source of the organization, not only the catalog the check reads. A finding stays known exploited when the source that listed it is turned off and when the catalog withdraws the entry: it keeps needing the KEV explanation, counts for the review row **Known exploited (KEV) findings that affect the device**, and stays marked in the VDR, the VEX and the vulnerability assessment summary.
+
+When a catalog synchronizes:
+
+- at once, for one organization, when an organization administrator switches CISA KEV on or saves a VulnCheck token (turning a source off synchronizes nothing);
+- on a schedule, every 24 hours by default from two minutes after the backend starts (`relizaprops.kevSyncInterval`, `relizaprops.kevSyncInitialDelay`), unless the installation turns scheduling off.
+
+Where CISA's catalog comes from: `relizaprops.kevFeedUrl` (default `https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json`) and, when that fetch fails, `relizaprops.kevFeedBackupUrl` (default `https://raw.githubusercontent.com/cisagov/kev-data/refs/heads/develop/known_exploited_vulnerabilities.json`). An installation whose backend cannot reach either can point them at a copy it can reach; that copy must be of CISA's catalog, and it is trusted as CISA's feed is. A fetch that fails stamps nothing, so the catalog stays unsynchronized until a fetch succeeds. A catalog that has synchronized once stays usable however old; there is no staleness limit. ReARM has no upload of a catalog.
+
+KEV notifications are described in [KEV (Known Exploited Vulnerabilities) notifications](../configure/notifications#kev-known-exploited-vulnerabilities-notifications).
 
 ## Submissions
 
 ### What a submission is
 
-There is one submission per release and kind, with versions numbered from 1. A version is immutable: it is never updated or deleted, by the application or by SQL (a database trigger refuses it). A resubmission is a new version, and the earlier versions stay readable. A withdrawal is a tombstone that keeps every version and document. A submission is `ACTIVE` or `WITHDRAWN`.
+There is one submission per release and kind, with versions numbered from 1. A version is immutable: it is never updated or deleted, by the application or by SQL (a database trigger refuses it). A later version is written when a later draft of the release is finalized; it turns the Final version before it `SUPERSEDED`, and the earlier versions stay readable. A cancellation turns a Final version `CANCELLED` and keeps every version and document. A Final version recorded as sent to FDA is `SENT`; a later version of the same submission recorded as sent turns it `AMENDED`; a version of another release that replaces it, once recorded as sent, turns it `SUPERSEDED`; and a Sent version can be withdrawn at FDA (`WITHDRAWN`). Every version stays readable in each of these states.
 
-### Creating, resubmitting, withdrawing
+### Drafting, finalizing, sending, cancelling
 
-- **Create** (a reason is optional) writes version 1 after every part is generated and uploaded. It is refused with `ALREADY_SUBMITTED` when a submission of that kind exists for the release, withdrawn or not: use resubmit.
-- **Resubmit** (a reason is required) writes the next version and re-activates a withdrawn submission. The UI passes the latest version it showed, so that a stale page is refused with `STALE_HEAD` instead of writing a version nobody meant: reload and decide again.
-- **Withdraw** (a reason is required) sets the state to `WITHDRAWN` with the date, the actor and the reason, writes no version and deletes nothing. Withdrawing twice changes nothing (`UNCHANGED`).
+A version is written only by finalizing a draft: Start draft, Rebuild, Confirm and Finalize, with Return to draft and Discard on the way (see [Drafting a package in the UI](#drafting-a-package-in-the-ui)). Finalize writes the version from the build it verified and generates nothing again. **Cancel** (a reason is required) turns a Final version `CANCELLED`, writes no version and deletes nothing; a version that is not Final cannot be cancelled.
 
-An act answers `CREATED`, `RESUBMITTED`, `WITHDRAWN` or `UNCHANGED`, or a refusal. Create and resubmit need the release at ASSEMBLED or beyond, and neither the release nor its component archived. An act waits up to 30 seconds for any other publish, hide or submission act on the same release, then is refused with `SUBMISSION_IN_PROGRESS` and can be repeated. A failed act leaves no version (what it uploaded is archived).
+Four acts record what happens at FDA once a version is Final. **Record as sent** records the latest version, which must be Final, as sent: it names the version shown on the page, a sent date, the submission type (510(k) Traditional, Special or Abbreviated, De Novo, PMA, PMA supplement, PDP, HDE or Pre-Submission) and an optional FDA number. The sent date must lie between the day before the version was written and tomorrow (UTC). An earlier Sent version of the same submission becomes `AMENDED` by the version sent; when the version sent names a version of another release that it replaces and that version is the Sent one, it becomes `SUPERSEDED`. **Add FDA number** records or replaces the FDA number of the Sent version (1 to 32 letters, digits, `/` or `-`, for example K263456, DEN230012 or P200003/S004). **Add timeline entry** records an AI request received, a response sent, or FDA's decision (Cleared or Not cleared, for a decision entry only) with its date and an optional note; it changes no state, and there is no clock or reminder. **Withdraw** withdraws the Sent version at FDA, with a date and a required reason; a later Final version of the submission stays Final, and a later cancelled one stays Cancelled. The date of a timeline entry or a withdrawal must lie between the Sent version's sent date and tomorrow (UTC). `AMENDED` and `SUPERSEDED` are written by the system and name no person. These acts, like Cancel, also run on an archived release or component.
+
+An act answers the act it recorded, the submission, the version and the draft as it left them, or a refusal. Start draft and Finalize need the release at ASSEMBLED or beyond, and neither the release nor its component archived. An act waits up to 30 seconds for any other publish, hide or submission act on the same release, then is refused with `SUBMISSION_IN_PROGRESS` and can be repeated. A failed act leaves no version (what it uploaded is archived).
 
 ### The reason
 
-The reason is optional on create and required on resubmit and withdraw. It is stripped, at most 2048 characters, and holds no control character other than TAB, LF and CR (`REASON_INVALID`). It is stored on the version, in the manifest, on the withdrawn submission and in the release History, and the UI shows it on the version and on the History row. It is **never part of a notification** (see [Notifications and audit](#notifications-and-audit)).
+Start draft takes a reason category and a reason text, the text required for every category but "First version"; Discard, Return to draft, Cancel and Withdraw require a reason. A reason is stripped, at most 2048 characters, and holds no control character other than TAB, LF and CR (`REASON_INVALID`). A draft's reason is stored on the version it becomes, in the manifest and in the release History; a cancellation's reason is stored on its CANCEL act and in the History row, and the UI shows it on the version and on the History row. It is **never part of a notification** (see [Notifications and audit](#notifications-and-audit)).
 
 ### Where they appear
 
-The product page is the main entry point: its Submissions tab lists the releases of one feature set at a time with their submissions by kind, the latest version, the state, and the create, resubmit and withdraw actions per release, and names the submissions on releases of the product's other feature sets.
+The product page's Submissions tab lists the releases of one feature set at a time with their submissions by kind, the latest version, the state and the last act, and names the submissions on releases of the product's other feature sets. It has no actions: a release without a version of a kind shows the link "Draft on the release page", or the lifecycle it still needs (Assembled or later).
 
-The release page carries, in its Components tab after the Transparency Exchange (TEA) section, a section headed "Regulatory submissions" for that release (ReARM Pro; not shown on a document round's release page), with the version history, each version's manifest and parts to download, a resubmit action with a reason field, and withdraw with a confirmation.
+The release page's Regulatory tab (ReARM Pro; not shown on a document round's release page) is the package page of that release: per kind the submission's state and last act, Start draft while the kind has no draft, Cancel on a Final submission, the draft card, and the version history with each version's zip and record of review to download, its manifest, parts to download, the confirmations recorded for it and its state (a State column).
 
-The release History tab records each act as a row of scope SUBMISSION: ADDED for the first version, CHANGED for a later version or a re-activation, REMOVED for a withdrawal, with the reason shown with the row when one was given.
+Once a version is sent, the state reads with its dates and number: "Sent to FDA 2026-11-15 (K263456)", "Withdrawn at FDA 2026-11-20", "Amended by v2", or "Superseded by 2.4.1 v1" (the release version and version of the replacement). A submission whose Sent version is an earlier one shows one more line, for example "v1 sent to FDA 2026-11-15 (K263456)". A Final submission offers **Record as sent** before Cancel; while a version is Sent the submission offers **Add FDA number**, **Add timeline entry** and **More** > **Withdraw**. Under the submission, the **timeline** lists its sent, FDA number, timeline, amended, superseded, withdrawn and cancelled acts, one line each, by the day each one names (the day entered for a sent date, a timeline entry or a withdrawal), oldest first, with who recorded it.
+
+#### Drafting a package in the UI
+
+- **Start draft** asks for a reason: "First version" for a kind without a submission; otherwise a response to an FDA request, a correction or other, with a reason text. An earlier Final or Sent version of another release of the component can be named as the one this version replaces (optional). A kind whose package carries the cover summary asks for the release's own cover summary first: the organization default is shown read-only as a starting point, and the prompt does not continue while the text is the organization default unchanged. The first rebuild is requested at once.
+- **The draft card** shows the draft's state, who started it and why, the rebuild job (requested, running, built or failed, with the failure text), and, once built, the contents (each part with its size, SHA-256 and a download named by the server), the release SBOM version it pins, and what changed against the previous version (components added, removed or with a changed version, support changes, findings). Once the job stands at built, **Download draft zip** gives the draft's files as one zip with a draft mark (see [Downloading a draft as a zip](#downloading-a-draft-as-a-zip)); a file downloaded from the contents table is the stored file, without a draft mark. The page reads a rebuild in progress every 5 seconds for up to 15 minutes, then every 30 seconds.
+- **Readiness** is checked at each rebuild: the release SBOM the draft pins is checked against the FDA expectations once, and the result is kept with the build as the **Check report** part. The draft card lists one row per check: the ten SBOM checks (SBOM author, SBOM timestamp, supplier name, component name, component version, component hash, unique identifier, dependency relationships, level of support, end-of-support date), vendored code described, the cover summary, every finding assessed and the known exploited (KEV) findings assessed, which must be fixed, and the device support dates, the optional parts left out, known exploited findings that affect the device and support claims that disagree (actively maintained with the end-of-support reason "community project, no support commitment"), which are for review. An SBOM check that the engine passes while no component meets it (it rests on justifications alone, or there is nothing to check) is shown as a review row, not a pass, and a Final version's check summary counts it under review. Confirm and Finalize are refused while a must-fix row is open ("must-fix items open", with each row's text) or while readiness could not be checked for the build (rebuild the draft; a build made before readiness was checked needs one rebuild). Fix the rows, then rebuild the draft: Confirm and Finalize are refused when, after the draft was built, a finding of the release was added or removed or its reported state changed, an assessment of one was saved, a finding became known exploited, or the KEV catalog in use changed or synchronized for the first time. A row with a button opens the screen that fixes it; a must-fix row without a button is corrected in the SBOM uploaded to the release or, for a product, to the component release that carries the entry, unless its text names another place. The rows and when each passes are listed in [Readiness rules](./readiness-rules); a Final version's check summary names the rule set that judged it. For the rows that page is the authority: where this paragraph and the list differ, the list is right.
+- **The banner** says "Not built yet", "Inputs unchanged", or how many changes there are since the build, with what moved in words (for example "cover summary changed" or "files of a release changed"), never the identifiers behind them.
+- **Greyed buttons** say why on hover: Confirm and Finalize while a rebuild is in progress or the inputs changed since the build ("Rebuild first"), Discard while a rebuild is requested, Finalize for the person who confirmed when a second confirmer is required, below Assembled, or when the package already has the version the draft planned.
+- **Confirm** and **Finalize** each ask to tick the statement "I reviewed the contents and the accepted items and confirm this package is ready for submission." Finalize writes the Final version from the build the card shows; nothing is generated again. **Discard**, **Return to draft** and **Cancel** ask for a reason, and **Add FDA number** for the number; **Record as sent**, **Add timeline entry** and **Withdraw** are forms. A refused act shows the server's sentence and the page reads again.
+- **The second confirmer** is a switch on the Regulatory tab of Organization Settings, "Require a second confirmer for regulatory packages", off by default; an organization administrator changes it. When it is on, one person confirms a built draft and a different person finalizes it. A change applies to drafts already open at their next act: a draft confirmed while it was on and finalized after it was switched off records the finalizer alone, and a draft being edited when it is switched on needs a Confirm by one person and a Finalize by another. An open release page reads the setting again within 30 seconds.
+
+The release History tab records each act as a row of scope SUBMISSION: ADDED when a draft is started and for the first version, CHANGED for a later version (also one finalized over a cancelled version), CHANGED also when a version is recorded as sent (`FINAL v<n>` to `SENT v<n>`) and when a replacement supersedes it (`SENT v<m>` to `SUPERSEDED v<m>`, on the release of the replaced submission); REMOVED when a draft is discarded, a version is cancelled or a Sent version is withdrawn at FDA, with the reason shown with the row when one was given.
 
 There is no organization-level list of submissions (see [Not implemented](#not-implemented)). Screenshots and the exact labels follow once the UI task that builds these screens lands.
 
@@ -182,8 +250,8 @@ The manifest of version 1 of an `FDA_PREMARKET` submission of a component releas
       "outcome": "PRODUCED",
       "artifact": "55555555-5555-4555-8555-555555555555",
       "artifactVersion": "1",
-      "fileName": "Widget-Pro-1.2.0-rc1-fda-premarket-v1-narrative.txt",
-      "mediaType": "text/plain; charset=utf-8",
+      "fileName": "Widget-Pro-1.2.0-rc1-fda-premarket-v1-cover-summary.html",
+      "mediaType": "text/html; charset=utf-8",
       "size": 1480,
       "digests": [{"alg": "SHA-256", "value": "<64 hex characters>"}]
     },
@@ -243,18 +311,89 @@ GET <your ReARM URL>/api/manual/v1/artifact/<artifact uuid>/rawdownload?version=
 GET <your ReARM URL>/api/programmatic/v1/artifact/<artifact uuid>/rawdownload?version=1
 ```
 
-The first is for a user, the second for a FREEFORM or USER key. The answer carries the part's media type as `Content-Type` and a `Content-Disposition` attachment with the file name. Downloading needs the Artifact Download function on the release's component, so a member who may create a submission may still be unable to download its parts. A generated document is not an artifact of the release's inventory and never becomes one.
+The first is for a user, the second for a FREEFORM or USER key. The answer carries the part's media type as `Content-Type` and a `Content-Disposition` attachment with the file name. Downloading needs the Artifact Download function on the release's component, so a member who may finalize a draft may still be unable to download its parts. A generated document is not an artifact of the release's inventory and never becomes one.
+
+### Downloading a version as one zip
+
+On the release page's Regulatory tab every version of a package has **Download zip**. The zip holds the files of that version as they are pinned, each under a name that starts with the component name, the release version, the kind and the version number: the files for the submission under `fda/`, and under `internal/` the manifest (`manifest.json`), its check file (`manifest.sha256`), the files that are for your own records, the record of review as HTML and as JSON, an index of the zip (`zip-index.json`) and `README.txt`, which names every file and says how to check it. The zip of a version is made each time it is asked for; the pinned files in it are byte for byte the stored ones.
+
+```
+GET <your ReARM URL>/api/manual/v1/submission/<submission uuid>/version/<version number>/zip
+```
+
+The route is for a signed-in user; there is no route for an API key. It needs the Artifact Download function covering the release's component, as a part's download does. Each zip that is served is recorded in the [Download Log](./exporting-compliance-artifacts#download-log) before its first byte is sent.
+
+What the page says, under the buttons of that version, when the answer is not the zip. The sentence stays until the next click on a button of that version:
+
+| Answer | The page says | What to do |
+|---|---|---|
+| `401` | Your session is not valid any more. Sign in again, then try again. | Reload the page and sign in |
+| `403` | ReARM refused this download. It needs the Artifact Download permission on the component of this release. | Ask an organization admin for the function. An unknown submission and a submission of another organization get the same answer |
+| `404` | This version of the package was not found. Reload the page. | Reload |
+| `409` | This version cannot be delivered as recorded. Nothing was downloaded. Give this message to the administrator of this ReARM instance: (then the server's sentence, which names at most one file of the zip) | A stored file could not be read, no longer matches the sha256 recorded for it, or has none. Nothing is delivered; give the message to the administrator of the ReARM instance |
+| `429` | ReARM got too many requests from your account in a short time and refused this one. Try again in about 30 seconds. (the number is the server's) | Wait, then press the button again |
+| `503` with `Retry-After` | ReARM is making other package zips right now, or another zip of this organization. Nothing was downloaded. Try again in about 30 seconds. | Press the button again later. ReARM makes two package zips at a time and one per organization: a second zip of your organization is refused at once while one is being made or sent, and a request waits up to 10 seconds for one of the two places. The page does not try again by itself |
+| `503` without `Retry-After` | ReARM is not serving downloads at the moment. Try again later; if this stays, tell the administrator of this ReARM instance. | The instance is sealed or its license is not valid |
+| any other status | The download failed on the server (HTTP status 500). Try again; if this stays, tell the administrator of this ReARM instance the time of the attempt. (with the status that came) | Try again; the server log of that time holds the reason |
+
+When no answer comes at all the page says "The download did not complete. Check the connection and try again; if this stays, reload the page."
+
+### The record of review
+
+**Record of review (HTML)** and **Record of review (JSON)** download, for one version, the acts ReARM recorded on it (draft started, confirmed, returned to draft, finalized, and what came after, such as superseded or cancelled): who did each, in which capacity, when, and the reason or note as typed, with the manifest sha256 of the version. It names people, with their e-mail: it is an internal record of your organization, not one of the files for the submission. The zip carries the same record under `internal/`, as it stood when that zip was made. The HTML form is a document for a reader: open the saved file in a browser and print it from there. Each export is recorded in the Download Log. A refused export gets the sentences of the table above, except two: an export has no `409`, and it never waits for a turn, so every `503` of an export reads "ReARM is not serving downloads at the moment. Try again later; if this stays, tell the administrator of this ReARM instance."
+
+```
+GET <your ReARM URL>/api/manual/v1/submission/<submission uuid>/version/<version number>/record-of-review.html
+GET <your ReARM URL>/api/manual/v1/submission/<submission uuid>/version/<version number>/record-of-review.json
+```
+
+### Downloading a draft as a zip
+
+Once a draft's rebuild job stands at built, its card has **Download draft zip**. It is a copy for review, not a record: no package version exists yet, so the zip has no manifest, no check file and no record of review, and its `README_DRAFT.txt` says so. Every file name in it carries `_DRAFT`, the zip's own name ends with `_DRAFT.zip`, and each HTML document ReARM generated is delivered as a copy whose title starts with "DRAFT - " and whose page starts with a draft header. Look at every page of a print or PDF of such a copy before you pass it on: a browser may not repeat the mark on each printed page.
+
+A file downloaded from the contents table of the draft card is the stored file, without a draft mark; use the draft zip when a draft document is to be passed on.
+
+```
+GET <your ReARM URL>/api/manual/v1/submission-draft/<draft uuid>/zip
+```
+
+The same function is needed and the same Download Log applies. The server answers `409` with a sentence when the draft has no finished build, changed while the zip was being made, or holds a file that cannot be delivered; the page shows that sentence on the card, as the server wrote it, and reads the draft again. Where that sentence says to rebuild the draft, a member without write access also reads "A rebuild needs write access; ask a member who has it." For a draft that was finalized or discarded (`403`) the card says "ReARM refused this download. It needs the Artifact Download permission on the component of this release. A draft that was finalized or discarded can no longer be downloaded." The other answers read as for the zip of a version, except `404`, which a draft does not have.
+
+### Checking a downloaded zip
+
+`internal/README.txt` of every zip of a version holds one command line made for that zip. Unpack the zip, open a shell in the folder that holds `internal/`, and run it. It needs a POSIX shell with `find`, `grep` and `sha256sum`, as on Linux. Its general form, for a zip that has files under `fda/`, is:
+
+```
+( cd internal && LC_ALL=C sha256sum -c manifest.sha256 ) && find fda internal -type f ! -path internal/manifest.json ! -path internal/README.txt ! -path internal/manifest.sha256 ! -path internal/record-of-review.html ! -path internal/record-of-review.json ! -path internal/zip-index.json -exec sha256sum {} + | while read -r h f; do if grep -qiF "\"value\":\"$h\"" internal/manifest.json; then echo "OK      $f"; else echo "FAILED  $f"; fi; done
+```
+
+Prefer the line of the README of the zip you hold: it is written for the files of that zip. In a zip without a folder `fda/` the general form above also prints `find: 'fda': No such file or directory`, and the README's own line does not name `fda`.
+
+The check passes when all three are true:
+
+1. The first line printed is `manifest.json: OK`. If it is anything else, the check has failed, whatever is printed after it.
+2. The sha256 in `internal/manifest.sha256` equals the manifest sha256 ReARM shows for this package version: on the release page's Regulatory tab, beside **Download manifest** ("manifest sha256") and in the version table. Without this comparison the line shows only that the files in the folder agree with the manifest in the folder, not that they come from ReARM.
+3. Each file of `fda/`, and each file of `internal/` other than the six the line leaves out, has a line that starts with `OK`, and no line starts with `FAILED`.
+
+A pass shows that the content of each of those files is the content of a part of the record. It does not show that a file is under its own name: the line compares content, not names. The README, the check file, the index and the two record-of-review files are made when the zip is made and are not checked by this line. A draft zip has no manifest and no such line.
+
+### Printing the statement and the summary
+
+On a version, the device support statement and the vulnerability assessment summary each have **Print or save as PDF** beside their download. The page fetches the stored document as a download does (the fetch is recorded in the Download Log as a raw artifact download), and hands it to the browser's print dialog, where "Save as PDF" is the browser's own. The document is shown to the browser in a frame that runs no script. A PDF made this way is made by your browser, not by ReARM: it is not a part of the package, it has no sha256 in the manifest, and two browsers can lay it out differently. The stored HTML document stays the record.
+
+The page prints only a document that starts as ReARM writes its generated HTML; for any other file it says "This file is not a document in the form ReARM generates, so this page does not print it. Download the file and open it instead." When the document cannot be fetched, the page says why under the buttons of that version, in the sentences of a download: without the Artifact Download function, "ReARM refused this download. It needs the Artifact Download permission on the component of this release." The draft card has no print button: a draft document is passed on from the draft zip, where it is marked.
 
 ### Permissions
 
 | Act | Needs |
 |---|---|
-| Create, resubmit, withdraw | Read & Write (or higher) covering the release's component: a grant on the component itself, on a perspective that contains it (ReARM Pro; a perspective grant covers every component of the perspective for every act), or the organization-wide type. A release-scoped grant does not suffice, and a Read & Write grant on a product covers the acts on the product's own releases only, not on its components' releases (reach those through a perspective grant). Organization admins have it |
+| Start draft, Rebuild, Confirm, Return to draft, Discard, Finalize, Cancel, Record as sent, Add FDA number, Add timeline entry, Withdraw | Read & Write (or higher) covering the release's component: a grant on the component itself, on a perspective that contains it (ReARM Pro; a perspective grant covers every component of the perspective for every act), or the organization-wide type. A release-scoped grant does not suffice, and a Read & Write grant on a product covers the acts on the product's own releases only, not on its components' releases (reach those through a perspective grant). Organization admins have it |
 | List a release's submissions, read a submission or a version | Read access covering the release: a grant on the release, on its component, on a perspective that contains the component, on a product that pulls the component in, or the organization-wide type |
 | List a product's or component's submissions, preview | Read access covering the component the same way; a release-scoped grant does not suffice |
 | Download a part or the manifest | The Artifact Download function in a grant that covers the release's component: on the component, on a perspective that contains it, on a product that pulls it in, or organization-wide |
+| Download the zip of a version, a draft zip or the record of review; print the statement or the summary | The Artifact Download function in a grant that covers the release's component. The buttons are shown to every member who sees the tab; the server decides |
 
-FREEFORM and USER API keys read through the four programmatic operations below with the same read access, and cannot create, resubmit or withdraw. EXTERNAL keys (TEA consumer keys) are refused everywhere outside TEA (`401`) and never see a submission. A release, submission, component or artifact of another organization is "not found".
+FREEFORM and USER API keys read through the four programmatic operations below with the same read access, and cannot act on a draft or a submission. EXTERNAL keys (TEA consumer keys) are refused everywhere outside TEA (`401`) and never see a submission. A release, submission, component or artifact of another organization is "not found".
 
 ### Refusals
 
@@ -263,13 +402,15 @@ An act or a preview that cannot go ahead answers one of these `SubmissionRefusal
 | Value | Meaning |
 |---|---|
 | `RELEASE_NOT_FOUND` | The release, or its component, does not exist |
-| `RELEASE_ARCHIVED` | The release is archived (create and resubmit) |
-| `COMPONENT_ARCHIVED` | The release's component is archived (create and resubmit) |
-| `LIFECYCLE_TOO_LOW` | The release is below ASSEMBLED (create and resubmit) |
-| `ALREADY_SUBMITTED` | A submission of that kind exists for the release, withdrawn or not; use resubmit |
-| `NOT_SUBMITTED` | A resubmit or withdraw names no existing submission |
-| `STALE_HEAD` | The latest version the caller showed is no longer the latest |
-| `REASON_REQUIRED` | Resubmit or withdraw without a reason |
+| `RELEASE_ARCHIVED` | The release is archived (Start draft and Finalize) |
+| `COMPONENT_ARCHIVED` | The release's component is archived (Start draft and Finalize) |
+| `ORGANIZATION_ARCHIVED` | The organization is archived (Start draft and Finalize) |
+| `LIFECYCLE_TOO_LOW` | The release is below ASSEMBLED (Start draft and Finalize) |
+| `ALREADY_SUBMITTED` | No act answers it any more; the value stays in the enum |
+| `NOT_SUBMITTED` | An act on a submission (Cancel and the four acts on a Final or Sent version) names no existing submission |
+| `NOT_FINAL` | The act needs a Final latest version (Cancel, Record as sent) |
+| `STALE_HEAD` | The draft changed since it was opened (Confirm and Finalize), or the draft was planned for a version the package already has (Finalize), or Record as sent named a version that is not the latest |
+| `REASON_REQUIRED` | Discard, Return to draft, Cancel or Withdraw without a reason; Start draft without a reason category, without a reason text for any category but "First version", or with "First version" for a kind that has a submission |
 | `SUBMISSION_IN_PROGRESS` | Another publish, hide or submission act on the same release held it for 30 seconds; repeat the act |
 | `SETTINGS_CONFLICT` | The package settings resolve to a conflict between perspectives |
 | `SETTINGS_INVALID` | A stored settings row fails a rule, for example `RAW_ARTIFACTS` included with no artifact type |
@@ -280,13 +421,46 @@ An act or a preview that cannot go ahead answers one of these `SubmissionRefusal
 | `PART_FAILED` | A part's producer failed, for example a missing prose slot of the statement |
 | `GENERATION_FAILED` | The act lost its lease, or a stored document did not read back as uploaded |
 | `REASON_INVALID` | The reason is longer than 2048 characters or holds a control character other than TAB, LF and CR |
+| `NOT_SENT` | The act needs a Sent version and the submission has none (Add FDA number, Add timeline entry, Withdraw) |
+| `FDA_NUMBER_INVALID` | The FDA number is not 1 to 32 letters, digits, `/` or `-` (Add FDA number; Record as sent when one is given) |
+| `DATE_INVALID` | A date is not written as `yyyy-MM-dd`, or lies outside its window: a sent date from the day before the version was written to tomorrow (UTC), a timeline or withdrawal date from the Sent version's sent date to tomorrow (UTC) |
+| `DECISION_INVALID` | A decision entry without Cleared or Not cleared, or another entry with a decision |
 | `EDITION_UNSUPPORTED` | The server has no submission support (a ReARM Community Edition server) |
 
 The preview, `submissionPreview(release, kind)`, reports the plan and the first refusal before anything is generated.
 
+### Archiving a product or organization that holds package versions
+
+A product, a component or an organization that holds package versions is archived only after the zip of each of its versions has been downloaded, with all the acts recorded on that version. Until then the archive is refused, nothing is archived, and the refusal says which versions to download, for example:
+
+> Product GlucoView cannot be archived: 2 package versions have no recorded zip download that lists all their acts. Download the zip of each version on its release page (Regulatory tab), then archive again. Versions to download: GlucoView 2.1.0, FDA premarket v1; GlucoView 2.2.0, FDA premarket v1 (acts recorded since its last zip download).
+
+The refusal names at most 20 versions and then says how many more there are. A program reads the error's `extensions.code`, `PACKAGE_EXPORT_REQUIRED`, and `extensions.count`, the number of versions; not the sentence.
+
+What counts is a download of **Download zip** of the version on its release page, by any member who may download it, whose record of review lists every act recorded on that version. A draft zip, a record of review export or a download of one part does not count. Any act recorded on the version after its last zip download (Record as sent, an FDA number, a timeline entry, a withdrawal, a cancellation, or the next version of the same package, which supersedes or amends it) makes that zip count no longer: the version is named again with the note "(acts recorded since its last zip download)", and one more download clears it. The zip of a cancelled, superseded or withdrawn version can still be downloaded. Zip downloads made before this rule came in do not count.
+
+ReARM records that a zip was served, not that anyone kept it: keep the zips you downloaded. Archiving deletes nothing, and ReARM has no delete of a product, a component or an organization. There is no override: no role, flag or setting skips this rule.
+
+The same rule holds for an authoritative catalog apply that archives what the file leaves out: the component is reported as an `ERROR` whose message gives the number of versions only, the other entries are applied, and a dry run reports the same. The duplicate-component repair leaves a duplicate that holds such versions as it is and logs it.
+
+In an archived organization, Start draft, the preview, a draft build and Finalize are refused with `ORGANIZATION_ARCHIVED`, `organization <name> is archived`; a draft build fails with the same sentence. Acts on versions that are already stored (Record as sent, Add FDA number, Add timeline entry, Withdraw, Cancel), zip downloads and record of review exports stay possible for a remaining administrator, also on an archived component. Such an act after the archive is not in a zip downloaded before it.
+
 ### Notifications and audit
 
-Notification subscriptions can listen for `RELEASE_SUBMISSION_CREATED` (a first version or a resubmission; the payload's `act` says `CREATED` or `RESUBMITTED`) and `RELEASE_SUBMISSION_WITHDRAWN`. The payload carries the release, the submission id, the kind, the state, the version and the act, and no free text: the reason is never rendered in Slack, Teams, e-mail, the inbox or Sentinel, and the e-mail subject is the headline alone, so a webhook consumer that needs the reason reads the version through the API. Every act is a History row and an audit record. See [Notifications](../configure/notifications).
+Notification subscriptions can listen for `RELEASE_SUBMISSION_CREATED` (a first version or a later one; the payload's `act` says `FINALIZE`; the version tells a first version from a later one) and `RELEASE_SUBMISSION_WITHDRAWN` (a cancellation, act `CANCEL` and state `CANCELLED`, or a withdrawal at FDA, act `WITHDRAW` and state `WITHDRAWN`). Record as sent, Add FDA number and Add timeline entry send no notification. The payload carries the release, the submission id, the kind, the state, the version and the act, and no free text: the reason is never rendered in Slack, Teams, e-mail, the inbox or Sentinel, and the e-mail subject is the headline alone, so a webhook consumer that needs the reason reads the version through the API. Every act is a History row and an audit record. See [Notifications](../configure/notifications).
+
+Package notifications now name the act as `FINALIZE` or `CANCEL`. The values `CREATED`, `RESUBMITTED`, `WITHDRAWN` and `CANCELLED` are no longer sent: not in `event.submissionAct` of a subscription filter, not in `act` of a webhook body's payload, not in the Sentinel column `SubmissionAct`. A filter that waits for one of the old values no longer fires. A filter that excludes one of the old values (`!=`, or `!(... in [...])`) now matches every package notification, cancellations included, so a channel that was set up to leave them out starts to receive them: rewrite every filter that names `submissionAct`, and every rule of your own in a webhook receiver or a Sentinel workspace that reads the act; the upgrade's database migration log lists the subscriptions by id. The same two directions apply to `event.submissionState`, whose values became `FINAL` and `CANCELLED` (were `ACTIVE` and `WITHDRAWN`).
+
+The act `WITHDRAW` and the state `WITHDRAWN` are sent again, now for a withdrawal of a Sent version at FDA. A filter kept from before the migration that tests `event.submissionState == "WITHDRAWN"` (then a cancellation) now fires for withdrawals at FDA only, not for cancellations.
+
+| A filter that meant | Write |
+|---|---|
+| a first version only (was `event.submissionAct == "CREATED"`) | `event.submissionAct == "FINALIZE" && event.submissionVersion == 1` |
+| a later version only (was `event.submissionAct == "RESUBMITTED"`) | `event.submissionAct == "FINALIZE" && event.submissionVersion != 1` |
+| a cancellation (was `== "WITHDRAWN"` or `== "CANCELLED"`) | `event.submissionAct == "CANCEL"` |
+| everything but cancellations (was `!= "WITHDRAWN"`, `!= "CANCELLED"` or `!(event.submissionAct in ["CANCELLED", "WITHDRAWN"])`) | `event.submissionAct == "FINALIZE"` |
+| a withdrawal at FDA | `event.submissionAct == "WITHDRAW"` |
+| a cancellation or a withdrawal at FDA | `event.submissionAct in ["CANCEL", "WITHDRAW"]` |
 
 ### Never public
 
@@ -294,11 +468,13 @@ Submissions are never public. A submission's documents carry no TEA id and no TE
 
 ### Submissions in the API
 
-The user GraphQL API serves `submissionsOfRelease(release)`, `submissionsOfComponent(component, kind, state)`, `submission(uuid)`, `submissionVersion(submission, version)`, `submissionPreview(release, kind)` and `Release.submissions`, and the acts `createSubmission(release, kind, reason)`, `resubmitSubmission(submission, reason, expectedLatestVersion)` and `withdrawSubmission(submission, reason)`.
+The user GraphQL API serves `submissionsOfRelease(release)`, `submissionsOfComponent(component, kind, state)`, `submission(uuid)`, `submissionVersion(submission, version)`, `submissionPreview(release, kind)` and `Release.submissions`, and the acts `startDraft(release, kind, reasonCategory, reasonText, replacesSubmission, replacesVersion)`, `discardDraft(draft, reason)`, `confirmDraft(draft, expectedRevision)`, `finalizeDraft(draft, expectedRevision)`, `rebuildDraft(draft)`, `returnDraftToEditing(draft, reason)`, `cancelSubmission(submission, reason)`, `recordSubmissionSent(submission, version, sentDate, submissionType, fdaNumber)`, `addFdaNumber(submission, fdaNumber, reason)`, `addTimelineEntry(submission, entryKind, entryDate, decision, note)` and `withdrawSubmission(submission, withdrawnDate, reason)`.
+
+`createSubmission` and `resubmitSubmission` are no longer served (Start draft, Rebuild, Finalize and Cancel replace them). `withdrawSubmission` is served again, for a Sent version and with a required `withdrawnDate`, so a call in the retired shape `withdrawSubmission(submission, reason)` is refused with a GraphQL validation error and writes nothing. `Submission.lastActKind` and `SubmissionActResult.outcome` are gone (`Submission.lastAct` and the kind of the answer's `act` replace them). A request that names one of them, an API key's read that selects `lastActKind` included, is refused with a GraphQL validation error and writes nothing.
 
 ## Programmatic access
 
-FREEFORM and USER API keys with read access read submissions with `submissionsOfReleaseProgrammatic`, `submissionsOfComponentProgrammatic`, `submissionProgrammatic` and `submissionVersionProgrammatic`, the SBOM profiles behind them with `sbomProfilesProgrammatic` and `sbomProfileEffectiveProgrammatic`, and download the documents at `<your ReARM URL>/api/programmatic/v1/artifact/<artifact uuid>/rawdownload?version=1`. Package settings have no programmatic API, and no key type can create, resubmit or withdraw a submission. See [Programmatic Access](../configure/programmatic-access).
+FREEFORM and USER API keys with read access read submissions with `submissionsOfReleaseProgrammatic`, `submissionsOfComponentProgrammatic`, `submissionProgrammatic` and `submissionVersionProgrammatic`, the SBOM profiles behind them with `sbomProfilesProgrammatic` and `sbomProfileEffectiveProgrammatic`, and download the documents at `<your ReARM URL>/api/programmatic/v1/artifact/<artifact uuid>/rawdownload?version=1`. Package settings have no programmatic API, and no key type can act on a draft or a submission. See [Programmatic Access](../configure/programmatic-access).
 
 ## Edition differences
 
@@ -309,6 +485,6 @@ Regulatory packages and submissions are ReARM Pro only; the [edition differences
 - **Data-driven package definitions.** The kinds and their part lists are code; adding a kind is a server change, and `FDA_PREMARKET` is the only kind.
 - **Signing.** Every version has a reserved signature slot that is empty today; the digests in the manifest are the only integrity evidence. Signing waits on a server change.
 - **An organization-level submission view.** The product page and the release page are the entries, and the API lists by release and by component only; a view across the organization is a server change.
-- **PDF rendering of the addendum and the statement.** Not planned, by operator decision.
-- **Programmatic create, resubmit and withdraw.** A server change.
+- **PDF rendering of the addendum, the statement and the summary by ReARM.** Not planned, by operator decision. The package page offers the browser's print dialog for the statement and the summary of a version; see [Printing the statement and the summary](#printing-the-statement-and-the-summary).
+- **Programmatic acts.** The programmatic API has no act on a draft or a submission; a server change.
 - **CLE in a package.** It waits on the CLE 1.0.0 alignment listed under [Not implemented yet](../tea/#not-implemented-yet) on the TEA page.

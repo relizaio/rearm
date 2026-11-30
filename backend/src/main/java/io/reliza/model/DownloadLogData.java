@@ -28,7 +28,13 @@ public class DownloadLogData extends RelizaDataParent implements RelizaObject {
 		SBOM_EXPORT,
 		CLE_EXPORT,
 		/** A read through the TEA surface (task TEA-5 adds the type; part 5 writes the rows). */
-		TEA_DOWNLOAD
+		TEA_DOWNLOAD,
+		/** A Final zip of one package version (FDAW-117); A6 reads it as the version's export. */
+		PACKAGE_ZIP_DOWNLOAD,
+		/** A record of review of one package version, exported alone (FDAW-119); A6 does not read it. */
+		RECORD_OF_REVIEW_EXPORT,
+		/** A draft zip of a draft's build (FDAW-120): no package version; A6 does not read it. */
+		DRAFT_ZIP_DOWNLOAD
 	}
 
 	public enum DownloadSubjectType {
@@ -48,10 +54,12 @@ public class DownloadLogData extends RelizaDataParent implements RelizaObject {
 		private UUID artifactUuid;
 		private Integer artifactVersion;
 
-		// SBOM_EXPORT / VDR_EXPORT / OBOM_EXPORT / VEX_EXPORT / CLE_EXPORT (release-scoped)
+		// SBOM_EXPORT / VDR_EXPORT / OBOM_EXPORT / VEX_EXPORT / CLE_EXPORT (release-scoped) /
+		// PACKAGE_ZIP_DOWNLOAD / RECORD_OF_REVIEW_EXPORT / DRAFT_ZIP_DOWNLOAD (the draft's release)
 		private UUID releaseUuid;
 
-		// CLE_EXPORT (component-scoped)
+		// CLE_EXPORT (component-scoped) / PACKAGE_ZIP_DOWNLOAD / RECORD_OF_REVIEW_EXPORT (the head's component) /
+		// DRAFT_ZIP_DOWNLOAD (the draft's component)
 		private UUID componentUuid;
 
 		// SBOM-specific
@@ -62,6 +70,9 @@ public class DownloadLogData extends RelizaDataParent implements RelizaObject {
 		private Boolean excludeFileComponents;
 		private String structure;
 		private String belongsTo;
+		// SBOM_EXPORT: a BomMediaType name. The GraphQL type serves this field as that enum, so any other text
+		// fails the read of the whole log (FDAW-119 3.7). PACKAGE_ZIP_DOWNLOAD, RECORD_OF_REVIEW_EXPORT and
+		// DRAFT_ZIP_DOWNLOAD leave it null.
 		private String mediaType;
 		private List<String> excludeCoverageTypes;
 
@@ -90,6 +101,13 @@ public class DownloadLogData extends RelizaDataParent implements RelizaObject {
 		private UUID teaArtifactUuid;
 		private Integer teaArtifactVersion;
 		private TeaDownloadObject teaObject;
+
+		// PACKAGE_ZIP_DOWNLOAD / RECORD_OF_REVIEW_EXPORT: the head and the version number. A DRAFT_ZIP_DOWNLOAD
+		// row leaves both null: a draft is no version, and its planned number may never become one
+		private UUID submissionUuid;
+		private Integer submissionVersion;
+		// PACKAGE_ZIP_DOWNLOAD only (FDAW-12): the mark of the acts the zip's record of review listed
+		private String submissionActsSha256;
 
 	}
 

@@ -4,12 +4,18 @@
 
 package io.reliza.service;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
@@ -20,8 +26,15 @@ import java.util.UUID;
 import org.cyclonedx.model.Bom;
 import org.cyclonedx.model.vulnerability.Vulnerability;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
+import io.reliza.common.Utils;
+import io.reliza.exceptions.RelizaException;
+import io.reliza.model.ReleaseData;
+import io.reliza.model.ReleaseSbomRef;
 import io.reliza.model.VdrSnapshotType;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Pure-mapping tests for {@link OpenVexService}. Does not require a Spring context — verifies the
@@ -287,6 +300,96 @@ public class OpenVexServiceTest {
 			assertNotNull(OpenVexService.responseProse(r),
 					"responseProse returned null for " + r + " — extend the switch");
 		}
+	}
+
+	// ---- FDAW-152 T-4: in a package, the product is the device's BOM-Link ----
+
+	private static final UUID SERIAL = UUID.fromString("3e671687-395b-41f5-a30f-a58921a69b79");
+	private static final UUID ORG = UUID.fromString("00000000-0000-0000-0000-000000152001");
+	private static final ReleaseSbomRef PIN = new ReleaseSbomRef(SERIAL, 2, "ab".repeat(32), UUID.randomUUID());
+	private static final String ROOT_REF = "pkg:generic/IT%20Run%20org/GlucoView@2.4.0";
+
+	/**
+	 * A mocked ReleaseService whose VEX has two entries (FDAW-152 T-4). It stubs no pin read: since FDAW-187 the
+	 * OpenVEX takes the package's SBOM as an argument and reads nothing for the device link.
+	 */
+	private static ReleaseService vexReleaseService() throws Exception {
+		ReleaseService releaseService = mock(ReleaseService.class);
+		Bom bom = new Bom();
+		bom.setVulnerabilities(new ArrayList<>(List.of(
+				vulnWith("CVE-2025-31125", Vulnerability.Analysis.State.NOT_AFFECTED,
+						Vulnerability.Analysis.Justification.CODE_NOT_PRESENT, "not in the device"),
+				vulnWith("CVE-2024-0001", Vulnerability.Analysis.State.IN_TRIAGE, null, null))));
+		when(releaseService.buildCdxVexBom(any(), any(), any(), any(), any(), any())).thenReturn(bom);
+		return releaseService;
+	}
+
+	private static JsonNode pinnedWithRoot(String bomRef) {
+		ObjectNode d = Utils.OM.createObjectNode();
+		ObjectNode root = d.putObject("metadata").putObject("component");
+		root.put("type", "application").put("name", "GlucoView");
+		if (null != bomRef) root.put("bom-ref", bomRef);
+		return d;
+	}
+
+	private static ReleaseData packageRelease() {
+		ReleaseData rd = new ReleaseData();
+		ReflectionTestUtils.setField(rd, "uuid", FIXED_RELEASE);
+		ReflectionTestUtils.setField(rd, "org", ORG);
+		return rd;
+	}
+
+	private static List<String> productIds(String openVex) {
+		List<String> out = new ArrayList<>();
+		for (JsonNode st : Utils.OM.readTree(openVex).get("statements")) {
+			for (JsonNode p : st.get("products")) out.add(p.get("@id").asString());
+		}
+		return out;
+	}
+
+	/** U-1(a)'s literal device link: the BOM-Link to the unqualified root of the package's SBOM (FDAW-187). */
+	private static final String DEVICE_LINK = "urn:cdx:" + SERIAL + "/2#pkg:generic/IT%2520Run%2520org/GlucoView@2.4.0";
+
+	@Test
+	void withAPinAndARootBomRefEveryProductIsTheDeviceLink() throws Exception {
+		ReleaseService releaseService = vexReleaseService();
+		String doc = new OpenVexService(releaseService, Utils.OM).generateOpenVex(packageRelease(), true, true, null,
+				null, "urn:uuid:" + UUID.randomUUID(), PIN, pinnedWithRoot(ROOT_REF));
+		assertEquals(DEVICE_LINK, BomLinkIndex.elementLink(SERIAL, 2, ROOT_REF));
+		assertEquals(List.of(DEVICE_LINK, DEVICE_LINK), productIds(doc));
+		verify(releaseService, never()).pinnedDocument(any(), any());
+	}
+
+	@Test
+	void withAPinWithoutRootBomRefOrWithoutAPinTheProductIsTodaysId() throws Exception {
+		OpenVexService svc = new OpenVexService(vexReleaseService(), Utils.OM);
+		String noRoot = svc.generateOpenVex(packageRelease(), true, true, null, null, "urn:uuid:" + UUID.randomUUID(),
+				PIN, pinnedWithRoot(null));
+		assertEquals(List.of("urn:uuid:" + FIXED_RELEASE, "urn:uuid:" + FIXED_RELEASE), productIds(noRoot));
+		String none = svc.generateOpenVex(packageRelease(), true, true, null, null, "urn:uuid:" + UUID.randomUUID(),
+				null, pinnedWithRoot(ROOT_REF));
+		assertEquals(List.of("urn:uuid:" + FIXED_RELEASE, "urn:uuid:" + FIXED_RELEASE), productIds(none));
+		String sixArgs = svc.generateOpenVex(packageRelease(), true, true, null, null, "urn:uuid:" + UUID.randomUUID());
+		assertEquals(List.of("urn:uuid:" + FIXED_RELEASE, "urn:uuid:" + FIXED_RELEASE), productIds(sixArgs));
+	}
+
+	@Test
+	void aPinWithoutThePackageSbomReadsNothingAndWritesNoDeviceLink() throws Exception {
+		ReleaseService releaseService = vexReleaseService();
+		when(releaseService.pinnedDocument(any(), any())).thenThrow(new RelizaException("the pinned release SBOM x"));
+		String doc = assertDoesNotThrow(() -> new OpenVexService(releaseService, Utils.OM).generateOpenVex(
+				packageRelease(), true, true, null, null, "urn:uuid:" + UUID.randomUUID(), PIN, null));
+		assertEquals(List.of("urn:uuid:" + FIXED_RELEASE, "urn:uuid:" + FIXED_RELEASE), productIds(doc));
+		verify(releaseService, never()).pinnedDocument(any(), any());
+	}
+
+	@Test
+	void theSnapshotPinOverloadNamesTheDeviceInThePackageSbom() throws Exception {
+		ReleaseService releaseService = vexReleaseService();
+		String doc = new OpenVexService(releaseService, Utils.OM).generateOpenVexWithSnapshot(packageRelease(), true,
+				true, null, null, null, "urn:uuid:" + UUID.randomUUID(), PIN, pinnedWithRoot(ROOT_REF));
+		assertEquals(List.of(DEVICE_LINK, DEVICE_LINK), productIds(doc));
+		verify(releaseService, never()).pinnedDocument(any(), any());
 	}
 
 	// ---- CISA / OpenVEX invariants across a mixed document ----

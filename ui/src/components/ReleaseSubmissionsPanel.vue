@@ -4,66 +4,104 @@
             <span data-testid="submissions-load-error">{{ loadError }}</span>
             <n-button size="tiny" style="margin-left: 8px;" data-testid="submissions-retry" @click="read">Retry</n-button>
         </div>
-        <p v-else-if="loaded && !heads.length" data-testid="submissions-empty" class="text-muted">No submission of this release yet</p>
+        <p v-else-if="loaded && !heads.length && !drafts.length" data-testid="submissions-empty" class="text-muted">No submission of this release yet</p>
 
         <div v-for="k in kindList" :key="k" class="submission-kind" :data-testid="'submission-kind-' + k">
             <div :data-testid="'submission-head-' + k" class="submission-head">
                 <strong>{{ packageKindLabel(k) }}</strong>
                 <template v-if="headOf(k)">
-                    <n-tag size="small" :type="headOf(k).state === 'ACTIVE' ? 'success' : 'warning'" data-testid="submission-state"
-                        style="margin-left: 8px;">{{ labelOf(SUBMISSION_STATE_LABELS, headOf(k).state) }}</n-tag>
+                    <n-tag size="small" :type="submissionStateTagType(headOf(k).state)" data-testid="submission-state"
+                        style="margin-left: 8px;">{{ submissionStateText(headOf(k)) }}</n-tag>
                     <span style="margin-left: 8px;">v{{ headOf(k).latestVersion }}</span>
                     <span class="text-muted" style="margin-left: 8px;">
-                        {{ labelOf(SUBMISSION_ACT_LABELS, headOf(k).lastActKind) }} on {{ dateText(headOf(k).lastActDate) }}
-                        by {{ userLabel(headOf(k).lastActBy) }}
+                        {{ submissionLastActWord(headOf(k)) }} on {{ dateText(headOf(k).lastActDate) }}
+                        by <span data-testid="submission-actor" :title="headOf(k).lastActBy ?? ''">{{
+                            submissionActorText(headOf(k).lastActByName, headOf(k).lastActBy) }}</span>
                     </span>
-                    <div v-if="headOf(k).state === 'WITHDRAWN'" class="submission-withdrawn">
-                        Withdrawn on {{ dateText(headOf(k).withdrawnDate) }}:
-                        <span data-testid="submission-withdraw-reason" style="white-space: pre-wrap;">{{ headOf(k).withdrawReason }}</span>
+                    <div v-if="submissionSentLine(headOf(k))" data-testid="submission-sent-line" class="submission-sent-line">
+                        {{ submissionSentLine(headOf(k)) }}
+                    </div>
+                    <div v-if="submissionStateNote(headOf(k))" class="submission-withdrawn">
+                        {{ submissionStateNote(headOf(k))?.lead }}
+                        <span data-testid="submission-withdraw-reason" style="white-space: pre-wrap;">{{ submissionStateNote(headOf(k))?.reason }}</span>
                     </div>
                 </template>
                 <span v-else class="text-muted" style="margin-left: 8px;">No submission</span>
                 <n-space v-if="isWritable" class="submission-actions">
-                    <n-button v-if="!headOf(k)" size="tiny" data-testid="submission-create" :loading="acts.busy.value"
+                    <n-button v-if="!draftOf(k)" size="tiny" data-testid="draft-start" :loading="acts.busy.value"
                         :disabled="acts.busy.value || !canCreate" :title="canCreate ? '' : CREATE_LIFECYCLE_REASON"
-                        @click="startCreate(k)">Create</n-button>
-                    <n-button v-if="headOf(k)" size="tiny" data-testid="submission-resubmit" :loading="acts.busy.value"
-                        :disabled="acts.busy.value" @click="startResubmit(headOf(k))">Resubmit</n-button>
-                    <n-button v-if="headOf(k)?.state === 'ACTIVE'" size="tiny" type="error" data-testid="submission-withdraw"
-                        :disabled="acts.busy.value" @click="acts.withdraw(headOf(k), actNames)">Withdraw</n-button>
+                        @click="startDraft(k)">Start draft</n-button>
+                    <n-button v-if="submissionSentActs(headOf(k)).recordSent" size="tiny" type="primary" data-testid="submission-record-sent"
+                        :disabled="acts.busy.value" @click="openRecordSentForm(k)">Record as sent</n-button>
+                    <n-button v-if="headOf(k)?.state === 'FINAL'" size="tiny" type="error" data-testid="submission-cancel"
+                        :disabled="acts.busy.value" @click="acts.cancel(headOf(k), actNames)">Cancel</n-button>
+                    <template v-if="submissionSentActs(headOf(k)).sentActs">
+                        <n-button size="tiny" data-testid="submission-add-fda-number" :disabled="acts.busy.value"
+                            @click="acts.addFdaNumber(headOf(k))">Add FDA number</n-button>
+                        <n-button size="tiny" data-testid="submission-add-timeline" :disabled="acts.busy.value"
+                            @click="openTimelineForm(k)">Add timeline entry</n-button>
+                        <n-dropdown trigger="click" :options="MORE_OPTIONS" :disabled="acts.busy.value" @select="(key: string) => moreSelected(k, key)">
+                            <n-button size="tiny" data-testid="submission-more" :disabled="acts.busy.value">More</n-button>
+                        </n-dropdown>
+                    </template>
+                    <n-button v-if="shareState(k).shown" size="tiny" data-testid="submission-share"
+                        :disabled="shareState(k).disabled" :title="shareState(k).title" @click="share(k)">{{ TEA_SHARE_BUTTON }}</n-button>
                 </n-space>
+            </div>
+            <!-- The draft of this kind's next version (FDAW-32 3.6): one card per kind, under its head. -->
+            <SubmissionDraftCard v-if="draftOf(k)" :draft="draftOf(k)" :second-confirmer="secondConfirmer" :is-writable="isWritable"
+                :can-write-org="canWriteOrg" :can-write-finding-analysis="canWriteFindingAnalysis" :busy="acts.busy.value" :still-running="stillRunning(draftOf(k))" :names="actNames" :current-user="currentUser"
+                :lifecycle="lifecycle" :head="headOf(k)" @rebuild="acts.rebuild(draftOf(k))" @discard="acts.discard(draftOf(k), actNames)"
+                @confirm="acts.confirm(draftOf(k), actNames)" @return="acts.returnToEditing(draftOf(k), actNames)"
+                @finalize="acts.finalize(draftOf(k), actNames, secondConfirmer)" @refresh="read" @fix="(verb: string) => fix(k, verb)" />
+            <!-- The regulatory story of the head (FDAW-10 3.7): its sent, number, timeline, amend, supersede,
+                 withdraw and cancel acts by their day, from the acts' snapshots only. -->
+            <div v-if="timelineOf(k).length" class="submission-timeline" :data-testid="'submission-timeline-' + k">
+                <div class="submission-latest-heading">Timeline</div>
+                <div v-for="line in timelineOf(k)" :key="line.key" data-testid="submission-timeline-line" class="submission-timeline-line">
+                    {{ line.when }} &middot; {{ line.label }}<template v-if="line.details">: <span style="white-space: pre-wrap;">{{
+                        line.details }}</span></template><template v-if="line.by"> by <span data-testid="submission-actor"
+                        :title="line.actor ?? ''">{{ line.by }}</span></template>
+                </div>
+            </div>
+            <!-- The newest version's parts, downloads and manifest in the open, without the chevron
+                 (task FDAW-4, B13): after Finalize the re-read moves it to the new version. -->
+            <div v-if="latestOf(k)" class="submission-latest" :data-testid="'submission-latest-' + k">
+                <div class="submission-latest-heading">Latest: v{{ latestOf(k).version }}</div>
+                <VersionDetail :kind="k" :version="latestOf(k)" />
             </div>
             <n-data-table v-if="headOf(k)" :data-testid="'submission-versions-' + k" :columns="versionColumns(k)"
                 :data="versionRows(k)" :row-key="versionKey" :expanded-row-keys="expanded[k] ?? []"
                 :pagination="false" :bordered="false" size="small" @update:expanded-row-keys="(keys: any) => expanded[k] = keys" />
         </div>
 
-        <!-- The assessment narrative a submission of a NARRATIVE kind carries, chosen before Create or
-             Resubmit; the act's own preview and reason dialog follow the write. -->
-        <n-modal :show="pending !== null" preset="card" title="Assessment narrative" style="max-width: 720px"
+        <!-- The re-run of a version's check (FDAW-16 3.9a): the stored and the fresh engine report side by side. -->
+        <SubmissionCheckRerunDialog v-if="rerunOf" :show="rerunOf !== null" :submission="rerunOf.submission"
+            :version="rerunOf.version" @update:show="(v: boolean) => { if (!v) rerunOf = null }" />
+
+        <!-- The assessment narrative a package of a NARRATIVE kind carries, written before the Start form opens
+             (FDAW-32 3.6); the form follows the write. The organization default is a starting point only, never
+             a choice a package is finalized on (FDAW-16 3.8, F-2). -->
+        <n-modal :show="pending !== null" preset="card" title="Cover summary" style="max-width: 720px"
             data-testid="narrative-prompt" :mask-closable="!narrativeSaving" @update:show="(v: boolean) => { if (!v) closePrompt() }">
             <div v-if="pending" data-testid="narrative-form">
                 <p class="text-muted">
-                    The {{ packageKindLabel(pending.kind) }} package carries the release's assessment narrative.
-                    Choose the one this {{ pending.act === 'resubmit' ? 'resubmission' : 'submission' }} uses.
+                    The {{ packageKindLabel(pending.kind) }} package carries the release's cover summary.
                 </p>
-                <n-radio-group data-testid="narrative-choice" v-model:value="narrativeChoice" :disabled="narrativeSaving">
-                    <n-space vertical>
-                        <n-radio :value="NARRATIVE_CHOICE_ORGANIZATION" :disabled="!hasOrgNarrative"
-                            data-testid="narrative-choice-organization" label="Use the organization default" />
-                        <div class="narrative-block">
-                            <n-input v-if="hasOrgNarrative" data-testid="narrative-org-default" type="textarea" :rows="3"
-                                readonly :value="orgNarrative ?? ''" />
-                            <span v-else data-testid="narrative-no-org-default" class="text-muted">{{ NO_ORG_NARRATIVE }}</span>
-                        </div>
-                        <n-radio :value="NARRATIVE_CHOICE_RELEASE" data-testid="narrative-choice-release" label="Write one for this release" />
-                        <div v-if="narrativeChoice === NARRATIVE_CHOICE_RELEASE" class="narrative-block">
-                            <n-input data-testid="narrative-text" v-model:value="narrativeText" type="textarea" :rows="5"
-                                :maxlength="FDA_PROSE_MAX_LENGTH" show-count :disabled="narrativeSaving"
-                                @update:value="narrativeSaveError = null" />
-                        </div>
-                    </n-space>
-                </n-radio-group>
+                <n-space vertical>
+                    <div>
+                        <div class="narrative-heading">Organization default (a starting point)</div>
+                        <n-input v-if="hasOrgNarrative" data-testid="narrative-org-default" type="textarea" :rows="3"
+                            readonly :value="orgNarrative ?? ''" />
+                        <span v-else data-testid="narrative-no-org-default" class="text-muted">{{ NO_ORG_NARRATIVE }}</span>
+                    </div>
+                    <div>
+                        <div class="narrative-heading">Cover summary for this release</div>
+                        <n-input data-testid="narrative-text" v-model:value="narrativeText" type="textarea" :rows="5"
+                            :maxlength="FDA_PROSE_MAX_LENGTH" show-count :disabled="narrativeSaving"
+                            @update:value="narrativeSaveError = null" />
+                    </div>
+                </n-space>
                 <div v-if="narrativeProblem" data-testid="narrative-problem" class="text-muted narrative-line">{{ narrativeProblem }}</div>
                 <n-alert v-if="narrativeSaveError" data-testid="narrative-save-error" type="error" :show-icon="true" class="narrative-line">
                     {{ narrativeSaveError }}
@@ -77,37 +115,150 @@
                 </n-space>
             </template>
         </n-modal>
+
+        <!-- The Start form (FDAW-32 3.6): the reason and an optional replaced version; opening it sends nothing. -->
+        <n-modal :show="startForm !== null" preset="card" title="Start draft" style="max-width: 640px" data-testid="draft-start-modal"
+            :mask-closable="!acts.busy.value" @update:show="(v: boolean) => { if (!v) closeStartForm() }">
+            <div v-if="startForm" data-testid="draft-start-form">
+                <n-space vertical>
+                    <n-select data-testid="draft-reason-category" v-model:value="startForm.reasonCategory" :options="startForm.reasonOptions"
+                        :disabled="!startForm.hasHead" placeholder="Reason" />
+                    <n-input data-testid="draft-reason-text" v-model:value="startForm.reasonText" type="textarea" :rows="3"
+                        :maxlength="SUBMISSION_REASON_MAX" show-count placeholder="Reason text" />
+                    <n-select v-if="startForm.replacesOptions !== null" data-testid="draft-replaces" v-model:value="startForm.replaces"
+                        :options="startForm.replacesOptions" clearable placeholder="Replaces (optional)" />
+                    <span v-else-if="startForm.replacesError" data-testid="draft-replaces-error" class="text-muted">{{ REPLACES_UNREAD }}</span>
+                    <div v-if="startProblem" data-testid="draft-start-problem" class="text-muted">{{ startProblem }}</div>
+                </n-space>
+            </div>
+            <template #footer>
+                <n-space justify="end">
+                    <n-button data-testid="draft-start-cancel" :disabled="acts.busy.value" @click="closeStartForm">Cancel</n-button>
+                    <n-button data-testid="draft-start-confirm" type="primary" :loading="acts.busy.value"
+                        :disabled="Boolean(startProblem) || acts.busy.value" @click="confirmStartForm">Start draft</n-button>
+                </n-space>
+            </template>
+        </n-modal>
+
+        <!-- Record as sent (FDAW-10 3.7): the version shown, the sent date, the submission type and an optional FDA number. -->
+        <n-modal :show="recordSentForm !== null" preset="card" title="Record as sent" style="max-width: 560px" data-testid="submission-record-sent-modal"
+            :mask-closable="!acts.busy.value" @update:show="(v: boolean) => { if (!v) closeSentForms() }">
+            <div v-if="recordSentForm" data-testid="submission-record-sent-form">
+                <p class="text-muted">Records v{{ recordSentForm.head?.latestVersion }} as sent to FDA.</p>
+                <n-space vertical>
+                    <n-date-picker data-testid="record-sent-date" v-model:formatted-value="recordSentForm.form.sentDate" type="date"
+                        value-format="yyyy-MM-dd" placeholder="Sent date" />
+                    <n-select data-testid="record-sent-type" v-model:value="recordSentForm.form.submissionType" :options="FDA_TYPE_OPTIONS"
+                        placeholder="Submission type" />
+                    <n-input data-testid="record-sent-number" v-model:value="recordSentForm.form.fdaNumber" :maxlength="SUBMISSION_FDA_NUMBER_MAX"
+                        placeholder="FDA number (optional)" />
+                    <div v-if="recordSentError" data-testid="record-sent-problem" class="text-muted">{{ recordSentError }}</div>
+                </n-space>
+            </div>
+            <template #footer>
+                <n-space justify="end">
+                    <n-button data-testid="record-sent-cancel" :disabled="acts.busy.value" @click="closeSentForms">Cancel</n-button>
+                    <n-button data-testid="record-sent-confirm" type="primary" :loading="acts.busy.value"
+                        :disabled="Boolean(recordSentError) || acts.busy.value" @click="confirmRecordSent">Record as sent</n-button>
+                </n-space>
+            </template>
+        </n-modal>
+
+        <!-- Add timeline entry (FDAW-10 3.7): the kind, the date, FDA's decision for a decision entry only, an optional note. -->
+        <n-modal :show="timelineForm !== null" preset="card" title="Add timeline entry" style="max-width: 560px" data-testid="submission-timeline-modal"
+            :mask-closable="!acts.busy.value" @update:show="(v: boolean) => { if (!v) closeSentForms() }">
+            <div v-if="timelineForm" data-testid="submission-timeline-form">
+                <n-space vertical>
+                    <n-select data-testid="timeline-kind" v-model:value="timelineForm.form.entryKind" :options="TIMELINE_KIND_OPTIONS"
+                        placeholder="Entry" />
+                    <n-date-picker data-testid="timeline-date" v-model:formatted-value="timelineForm.form.entryDate" type="date"
+                        value-format="yyyy-MM-dd" placeholder="Entry date" />
+                    <n-select v-if="timelineForm.form.entryKind === 'DECISION'" data-testid="timeline-decision"
+                        v-model:value="timelineForm.form.decision" :options="DECISION_OPTIONS" placeholder="Decision" />
+                    <n-input data-testid="timeline-note" v-model:value="timelineForm.form.note" type="textarea" :rows="3"
+                        :maxlength="SUBMISSION_REASON_MAX" show-count placeholder="Note (optional)" />
+                    <div v-if="timelineError" data-testid="timeline-problem" class="text-muted">{{ timelineError }}</div>
+                </n-space>
+            </div>
+            <template #footer>
+                <n-space justify="end">
+                    <n-button data-testid="timeline-cancel" :disabled="acts.busy.value" @click="closeSentForms">Cancel</n-button>
+                    <n-button data-testid="timeline-confirm" type="primary" :loading="acts.busy.value"
+                        :disabled="Boolean(timelineError) || acts.busy.value" @click="confirmTimeline">Add entry</n-button>
+                </n-space>
+            </template>
+        </n-modal>
+
+        <!-- Withdraw (FDAW-10 3.7): the Sent version, the withdrawal date and a required reason. -->
+        <n-modal :show="withdrawForm !== null" preset="card" title="Withdraw at FDA" style="max-width: 560px" data-testid="submission-withdraw-modal"
+            :mask-closable="!acts.busy.value" @update:show="(v: boolean) => { if (!v) closeSentForms() }">
+            <div v-if="withdrawForm" data-testid="submission-withdraw-form">
+                <p class="text-muted">Withdraws the Sent version v{{ withdrawForm.head?.currentSentVersion }} at FDA.</p>
+                <n-space vertical>
+                    <n-date-picker data-testid="withdraw-date" v-model:formatted-value="withdrawForm.form.withdrawnDate" type="date"
+                        value-format="yyyy-MM-dd" placeholder="Withdrawal date" />
+                    <n-input data-testid="withdraw-reason" v-model:value="withdrawForm.form.reason" type="textarea" :rows="3"
+                        :maxlength="SUBMISSION_REASON_MAX" show-count placeholder="Reason (required)" />
+                    <div v-if="withdrawError" data-testid="withdraw-problem" class="text-muted">{{ withdrawError }}</div>
+                </n-space>
+            </div>
+            <template #footer>
+                <n-space justify="end">
+                    <n-button data-testid="withdraw-cancel" :disabled="acts.busy.value" @click="closeSentForms">Cancel</n-button>
+                    <n-button data-testid="withdraw-confirm" type="error" :loading="acts.busy.value"
+                        :disabled="Boolean(withdrawError) || acts.busy.value" @click="confirmWithdraw">Withdraw</n-button>
+                </n-space>
+            </template>
+        </n-modal>
     </div>
 </template>
 
 <script setup lang="ts">
-// The release page's Regulatory submissions section (task TEA-30, design 3.5.4), Pro only: per
-// kind the head, the acts, and the version history with each version's parts and manifest. The
+// The release page's Regulatory submissions section (task TEA-30, design 3.5.4), Pro only, and the package
+// page of the draft flow (task FDAW-32 3.6, 3.7): per kind the head, Start draft and Cancel, the draft card
+// with its five acts, and the version history with each version's parts, record lines and manifest. The
 // kinds are the host's (Release.regulatoryPackageKinds: switched on for the component, plus any the
 // release holds a submission of), in that order; without them, the whole packageKinds catalog, which
 // is read either way for its parts: a kind with a REQUIRED NARRATIVE part asks for the release's
-// assessment narrative (the organization default or one for this release) before Create and
-// Resubmit, and writes it first. Reasons,
+// assessment narrative (the organization default or one for this release) before the Start form, and
+// writes it first. While a draft is shown the panel polls it (3.7). Reasons,
 // file names and the manifest are text bindings; downloads go through the one URL builder with the
 // record's uuid and integer version (design 3.5.2).
-import { computed, h, onMounted, reactive, ref, watch } from 'vue'
-import { NAlert, NButton, NDataTable, NInput, NModal, NRadio, NRadioGroup, NSpace, NTag, useNotification } from 'naive-ui'
+import { computed, h, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { NAlert, NButton, NDataTable, NDatePicker, NDropdown, NInput, NModal, NSelect, NSpace, NTag, useNotification } from 'naive-ui'
 import graphqlClient from '@/utils/graphql'
 import profilesQueries from '@/utils/profilesQueries'
 import submissionQueries from '@/utils/submissionQueries'
-import { graphqlRefusalText } from '@/utils/graphqlErrorText'
+import { graphqlErrorEntries, graphqlRefusalText } from '@/utils/graphqlErrorText'
 import { packageKindLabel } from '@/utils/packageSettings'
+import { labelOrHumanized, REQUIREMENT_LABELS } from '@/utils/fdaLabels'
 import {
-    CREATE_LIFECYCLE_REASON, SUBMISSION_ACT_LABELS, SUBMISSION_STATE_LABELS, canCreateSubmission, labelOf,
-    manifestDownloadRef, submissionPartRows, submissionVersionRows,
+    CREATE_LIFECYCLE_REASON, FDA_DECISION_LABELS, FDA_SUBMISSION_TYPE_LABELS, FIRST_VERSION_REASON, SUBMISSION_FDA_NUMBER_MAX,
+    SUBMISSION_REASON_MAX, TIMELINE_ENTRY_KIND_LABELS, canCreateSubmission, localDayOf, manifestDownloadRef, recordSentProblem,
+    recordSentVariables, submissionActorText, submissionLastActWord, submissionPartRows, submissionSentActs, submissionSentLine,
+    submissionStateNote, submissionStateTagType, submissionStateText, submissionTimelineLines, submissionVersionRows,
+    submissionVersionStateText, timelineEntryProblem, timelineEntryVariables, withdrawSentProblem, withdrawSentVariables,
+    componentTypeWord, type RecordSentForm, type TimelineEntryForm, type WithdrawSentForm,
 } from '@/utils/submissions'
+import {
+    DRAFT_NOT_FOUND, DRAFT_POLL_FAST_MAX, DRAFT_POLL_SLOW_MS, REPLACES_UNREAD, confirmationRecordLine, draftJobInFlight,
+    draftPollDelay, draftReasonOptions, draftReplacesOptions, draftStartProblem, draftStillRunning, secondConfirmerOf,
+} from '@/utils/submissionDrafts'
 import { ArtifactDownloadRef, artifactDownloadUrl, downloadArtifactBytes, saveBlob } from '@/utils/artifactDownload'
+import {
+    DOWNLOAD_NOT_ASKED, fetchPackageFile, fetchPartBytes, packageFallbackName, packageZipUrl, recordOfReviewUrl, saveFile, type PackageDownloadKind,
+} from '@/utils/packageDownloads'
+import { NOT_PRINTABLE, PRINTABLE_PARTS, PRINT_BUTTON, PRINT_FAILED, printHtml, printableHtml, removePrintFrame } from '@/utils/documentPrint'
 import { useSubmissionActs } from '@/utils/submissionActs'
 import { FDA_PROSE_MAX_LENGTH } from '@/utils/fdaProseInput'
+import { TEA_SHARE_BUTTON, teaShareButtonState, type TeaShare } from '@/utils/teaPublication'
 import {
-    NARRATIVE_CHOICE_ORGANIZATION, NARRATIVE_CHOICE_RELEASE, NO_ORG_NARRATIVE, NarrativeChoice, UPDATE_RELEASE_NARRATIVE_GQL,
-    kindNeedsNarrative, narrativeChoiceError, narrativeChoiceVariables, narrativeInitialChoice, narrativeInitialText,
+    NO_ORG_NARRATIVE, UPDATE_RELEASE_NARRATIVE_GQL, kindNeedsNarrative, narrativeChoiceError, narrativeChoiceVariables,
+    narrativeInitialText,
 } from '@/utils/submissionNarrative'
+import { RERUN_CHECK_BUTTON, RERUN_CHECK_TITLE, canRerunCheck } from '@/utils/submissionCheckRerun'
+import SubmissionDraftCard from './SubmissionDraftCard.vue'
+import SubmissionCheckRerunDialog from './SubmissionCheckRerunDialog.vue'
 
 const props = withDefaults(defineProps<{
     orgUuid?: string | null
@@ -118,11 +269,16 @@ const props = withDefaults(defineProps<{
     componentName?: string | null
     kinds?: string[] | null
     isWritable?: boolean
+    canWriteOrg?: boolean
+    canWriteFindingAnalysis?: boolean
     installationType?: string
+    componentType?: string | null
     names?: Record<string, string>
-    userLabel?: (id: string) => string
     narrativeOverride?: string | null
     orgNarrative?: string | null
+    teaView?: any
+    teaActing?: boolean
+    currentUser?: string | null
 }>(), {
     orgUuid: null,
     releaseUuid: null,
@@ -132,14 +288,21 @@ const props = withDefaults(defineProps<{
     componentName: null,
     kinds: null,
     isWritable: false,
+    canWriteOrg: false,
+    canWriteFindingAnalysis: false,
     installationType: 'OSS',
+    componentType: null,
     names: () => ({}),
-    userLabel: (id: string) => id ?? '',
     narrativeOverride: null,
     orgNarrative: null,
+    teaView: null,
+    teaActing: false,
+    currentUser: null,
 })
 
-const emit = defineEmits<{ (e: 'narrative-saved', narrative: string): void }>()
+const emit = defineEmits<{
+    (e: 'narrative-saved', narrative: string): void, (e: 'share', share: TeaShare): void, (e: 'fix', verb: string): void
+}>()
 
 const NOT_DOWNLOADABLE = 'not downloadable: no artifact version recorded'
 
@@ -150,23 +313,33 @@ const loaded = ref(false)
 const loadError = ref<string | null>(null)
 const expanded = reactive<Record<string, any[]>>({})
 const shownManifests = reactive<Record<string, boolean>>({})
+// The package downloads of one version (FDAW-122), by `kind:version`: the request in flight and the last message.
+const packageBusy = reactive<Record<string, string>>({})
+const packageMessage = reactive<Record<string, string>>({})
 
-const acts = useSubmissionActs({ client: graphqlClient, reload: () => read(), names: () => props.names })
+const acts = useSubmissionActs({ client: graphqlClient, reload: () => read() })
+
+// The drafts of this release and the organization's second-confirmer setting as the page read it: true or
+// false when the answer holds this organization, null when the read failed or it is not in the answer (3.6).
+const drafts = ref<any[]>([])
+const secondConfirmer = ref<boolean | null>(null)
 
 const kindList = computed((): string[] => {
     const list = props.kinds ? [...props.kinds] : catalogKinds.value.map((k: any) => k.kind)
     for (const hd of heads.value) if (hd?.kind && !list.includes(hd.kind)) list.push(hd.kind)
+    for (const d of drafts.value) if (d?.kind && !list.includes(d.kind)) list.push(d.kind)
     return list
 })
 const canCreate = computed(() => canCreateSubmission(props.lifecycle))
-const actNames = computed(() => ({ componentName: props.componentName, releaseVersion: props.releaseVersion }))
+const actNames = computed(() => ({ componentName: props.componentName, releaseVersion: props.releaseVersion,
+    componentType: props.componentType }))
 const versionKey = (r: any) => r.version
 
 // The assessment-narrative prompt (any release): open for a kind whose catalog entry has a REQUIRED
-// NARRATIVE part; the release's stored override is held here too, so a second act right after a
-// write starts from it before the host's refresh lands.
-const pending = ref<{ act: 'create' | 'resubmit', kind: string, head: any } | null>(null)
-const narrativeChoice = ref<NarrativeChoice | null>(null)
+// NARRATIVE part (act `start`), or from the draft card's Edit cover summary (act `edit`, FDAW-16 3.8 item 3);
+// the release's stored override is held here too, so a second act right after a write starts from it
+// before the host's refresh lands.
+const pending = ref<{ act: 'start' | 'edit', kind: string, head: any } | null>(null)
 const narrativeText = ref('')
 const narrativeSaving = ref(false)
 const narrativeSaveError = ref<string | null>(null)
@@ -174,14 +347,13 @@ const storedOverride = ref<string | null>(props.narrativeOverride)
 watch(() => props.narrativeOverride, (v) => { storedOverride.value = v })
 const hasOrgNarrative = computed(() => Boolean((props.orgNarrative || '').trim()))
 const narrativeProblem = computed(() => pending.value
-    ? narrativeChoiceError(narrativeChoice.value, narrativeText.value, props.orgNarrative) : null)
+    ? narrativeChoiceError(narrativeText.value, props.orgNarrative) : null)
 
 function needsNarrative (kind: string): boolean {
     return kindNeedsNarrative(catalogKinds.value.find((k: any) => k?.kind === kind))
 }
 
-function openPrompt (act: 'create' | 'resubmit', kind: string, head: any) {
-    narrativeChoice.value = narrativeInitialChoice(storedOverride.value, props.orgNarrative)
+function openPrompt (act: 'start' | 'edit', kind: string, head: any) {
     narrativeText.value = narrativeInitialText(storedOverride.value, props.orgNarrative)
     narrativeSaveError.value = null
     pending.value = { act, kind, head }
@@ -192,20 +364,126 @@ function closePrompt () {
     pending.value = null
 }
 
-function startCreate (kind: string) {
-    if (needsNarrative(kind)) openPrompt('create', kind, null)
-    else acts.create(props.releaseUuid as string, kind, actNames.value)
+/**
+ * A readiness row's verb on the draft card (FDAW-16 3.8): Edit cover summary opens this panel's prompt for the
+ * act `edit`; every other verb goes to the release page, which opens the dialog that fixes it.
+ */
+function fix (kind: string, verb: string) {
+    if (verb === 'EDIT_COVER_SUMMARY') openPrompt('edit', kind, headOf(kind))
+    else emit('fix', verb)
 }
 
-function startResubmit (head: any) {
-    if (needsNarrative(head.kind)) openPrompt('resubmit', head.kind, head)
-    else acts.resubmit(head, actNames.value)
+/** Start draft: the narrative prompt first for a kind that needs it, then the Start form. */
+function startDraft (kind: string) {
+    if (needsNarrative(kind)) openPrompt('start', kind, headOf(kind))
+    else openStartForm(kind)
 }
 
-/** Writes the chosen narrative when it changes the release; false (the error shown) when the write fails. */
+// The Start form: the reason category (FIRST_VERSION alone without a head), the reason text, and the
+// replaceable versions of the component's other releases, read when the form opens (3.6).
+const startForm = ref<{
+    kind: string, hasHead: boolean, reasonOptions: { label: string, value: string }[], reasonCategory: string | null,
+    reasonText: string, replaces: string | null, replacesOptions: { label: string, value: string }[] | null, replacesError: boolean,
+} | null>(null)
+const startProblem = computed(() => startForm.value
+    ? draftStartProblem(startForm.value.reasonCategory, startForm.value.reasonText) : null)
+
+function openStartForm (kind: string) {
+    const hasHead = Boolean(headOf(kind))
+    const form = reactive({ kind, hasHead, reasonOptions: draftReasonOptions(hasHead),
+        reasonCategory: hasHead ? null : FIRST_VERSION_REASON as string | null, reasonText: '', replaces: null as string | null,
+        replacesOptions: null as { label: string, value: string }[] | null, replacesError: false })
+    startForm.value = form
+    readReplaceable(form)
+}
+
+async function readReplaceable (form: any) {
+    try {
+        const resp: any = await graphqlClient.query({ query: submissionQueries.SubmissionsOfComponentGql,
+            variables: { component: props.componentUuid, kind: form.kind, state: null }, fetchPolicy: 'no-cache' })
+        form.replacesOptions = draftReplacesOptions(resp?.data?.submissionsOfComponent ?? [], props.releaseUuid as string)
+    } catch (err: any) {
+        console.error(err)
+        form.replacesError = true
+    }
+}
+
+function closeStartForm () {
+    if (acts.busy.value) return
+    startForm.value = null
+}
+
+async function confirmStartForm () {
+    const form = startForm.value
+    if (!form || startProblem.value || acts.busy.value) return
+    const started = await acts.start(props.releaseUuid as string, form.kind, { reasonCategory: form.reasonCategory as string,
+        reasonText: form.reasonText, replaces: form.replaces })
+    if (started && startForm.value === form) startForm.value = null
+}
+
+// The forms of the acts on a Final or Sent head (FDAW-10 3.7): each holds the head as read when it opened, and
+// sends through useSubmissionActs; a refused act keeps the form open with the server's sentence in its dialog.
+const optionsOf = (table: Record<string, string>) => Object.entries(table).map(([value, label]) => ({ label, value }))
+const FDA_TYPE_OPTIONS = optionsOf(FDA_SUBMISSION_TYPE_LABELS)
+const TIMELINE_KIND_OPTIONS = optionsOf(TIMELINE_ENTRY_KIND_LABELS)
+const DECISION_OPTIONS = optionsOf(FDA_DECISION_LABELS)
+const MORE_OPTIONS = [{ label: 'Withdraw', key: 'withdraw' }]
+const recordSentForm = ref<{ head: any, form: RecordSentForm } | null>(null)
+const timelineForm = ref<{ head: any, form: TimelineEntryForm } | null>(null)
+const withdrawForm = ref<{ head: any, form: WithdrawSentForm } | null>(null)
+const recordSentError = computed(() => recordSentForm.value ? recordSentProblem(recordSentForm.value.form) : null)
+const timelineError = computed(() => timelineForm.value ? timelineEntryProblem(timelineForm.value.form) : null)
+const withdrawError = computed(() => withdrawForm.value ? withdrawSentProblem(withdrawForm.value.form) : null)
+
+function openRecordSentForm (kind: string) {
+    recordSentForm.value = reactive({ head: headOf(kind), form: { sentDate: localDayOf(Date.now()), submissionType: null, fdaNumber: '' } })
+}
+
+function openTimelineForm (kind: string) {
+    timelineForm.value = reactive({ head: headOf(kind), form: { entryKind: null, entryDate: localDayOf(Date.now()), decision: null, note: '' } })
+}
+
+function openWithdrawForm (kind: string) {
+    withdrawForm.value = reactive({ head: headOf(kind), form: { withdrawnDate: localDayOf(Date.now()), reason: '' } })
+}
+
+function moreSelected (kind: string, key: string) {
+    if (key === 'withdraw') openWithdrawForm(kind)
+}
+
+function closeSentForms () {
+    if (acts.busy.value) return
+    recordSentForm.value = null
+    timelineForm.value = null
+    withdrawForm.value = null
+}
+
+async function confirmRecordSent () {
+    const f = recordSentForm.value
+    if (!f || recordSentError.value || acts.busy.value) return
+    if (await acts.recordSent(recordSentVariables(f.head, f.form)) && recordSentForm.value === f) recordSentForm.value = null
+}
+
+async function confirmTimeline () {
+    const f = timelineForm.value
+    if (!f || timelineError.value || acts.busy.value) return
+    if (await acts.addTimelineEntry(timelineEntryVariables(f.head, f.form)) && timelineForm.value === f) timelineForm.value = null
+}
+
+async function confirmWithdraw () {
+    const f = withdrawForm.value
+    if (!f || withdrawError.value || acts.busy.value) return
+    if (await acts.withdrawSent(withdrawSentVariables(f.head, f.form)) && withdrawForm.value === f) withdrawForm.value = null
+}
+
+function timelineOf (kind: string) {
+    return submissionTimelineLines(headOf(kind))
+}
+
+/** Writes the release's narrative when the text changes it; false (the error shown) when the write fails. */
 async function saveNarrativeChoice (): Promise<boolean> {
     const vars = narrativeChoiceVariables(props.releaseUuid as string, props.orgUuid as string,
-        narrativeChoice.value as NarrativeChoice, narrativeText.value, storedOverride.value)
+        narrativeText.value, storedOverride.value)
     if (!vars) return true
     narrativeSaving.value = true
     try {
@@ -228,16 +506,44 @@ async function confirmPrompt () {
     if (!p || narrativeProblem.value || narrativeSaving.value) return
     if (!await saveNarrativeChoice()) return
     pending.value = null
-    if (p.act === 'create') await acts.create(props.releaseUuid as string, p.kind, actNames.value)
-    else await acts.resubmit(p.head, actNames.value)
+    // `edit` saves and closes; the draft read again shows the moved narrative line and the row
+    if (p.act === 'start') openStartForm(p.kind)
+    else read()
 }
 
 function headOf (kind: string): any {
     return heads.value.find((hd: any) => hd?.kind === kind) ?? null
 }
 
+function draftOf (kind: string): any {
+    return drafts.value.find((d: any) => d?.kind === kind) ?? null
+}
+
+/** The head's newest version: the one at latestVersion, else the highest the head lists. */
+function latestOf (kind: string): any {
+    const versions: any[] = headOf(kind)?.versions ?? []
+    if (!versions.length) return null
+    const latest = headOf(kind)?.latestVersion
+    return versions.find((v: any) => v?.version === latest)
+        ?? versions.reduce((a: any, b: any) => ((b?.version ?? 0) > (a?.version ?? 0) ? b : a))
+}
+
+/** Share with customers on the head of a kind (FDAW-39 3.8): shown from Final onward while the release's TEA settings publish. */
+function shareState (kind: string): { shown: boolean, disabled: boolean, title: string } {
+    return teaShareButtonState(props.teaView, headOf(kind), { writable: props.isWritable,
+        busy: props.teaActing || acts.busy.value })
+}
+
+/** The share click: the release page runs the TEA publish or re-publish with this head's facts. */
+function share (kind: string) {
+    if (shareState(kind).disabled) return
+    const head = headOf(kind)
+    emit('share', { kind, latestVersion: head?.latestVersion, state: head?.state,
+        profileName: latestOf(kind)?.sbomProfile?.name ?? null })
+}
+
 function versionRows (kind: string): any[] {
-    return submissionVersionRows(headOf(kind), props.names)
+    return submissionVersionRows(headOf(kind), props.names, componentTypeWord(props.componentType))
 }
 
 function dateText (d: string | null | undefined): string {
@@ -264,16 +570,63 @@ async function download (ref: ArtifactDownloadRef, mediaType?: string | null) {
     }
 }
 
+/** The Final zip or the record of review of one version: one request, the file saved, or the message under the buttons. */
+async function packageDownload (what: PackageDownloadKind, kind: string, v: any) {
+    const key = kind + ':' + v?.version
+    if (packageBusy[key]) return
+    packageBusy[key] = what
+    delete packageMessage[key]
+    try {
+        const head = headOf(kind)
+        const url = what === 'zip' ? packageZipUrl(head?.uuid, v?.version)
+            : recordOfReviewUrl(head?.uuid, v?.version, what === 'record-json' ? 'json' : 'html')
+        const result = await fetchPackageFile(what, url, packageFallbackName(what, v?.version))
+        if (result.ok) saveFile(result.blob, result.fileName)
+        else packageMessage[key] = result.message
+    } catch (err: any) {
+        // no request was made, or the browser refused the save: a constant sentence, never the thrown text
+        console.error(err)
+        packageMessage[key] = DOWNLOAD_NOT_ASKED
+    } finally {
+        delete packageBusy[key]
+    }
+}
+
+/**
+ * Print or save as PDF of a generated HTML part (FDAW-122): its stored bytes, in the sandboxed print frame only.
+ * A refused or failed fetch is the page's sentence for that answer, under the buttons, as for a package download.
+ */
+async function printPart (key: string, ref: ArtifactDownloadRef) {
+    if (packageBusy[key]) return
+    packageBusy[key] = 'print'
+    delete packageMessage[key]
+    try {
+        const fetched = await fetchPartBytes(artifactDownloadUrl(ref.uuid, true, ref.version))
+        if (!fetched.ok) {
+            packageMessage[key] = fetched.message
+            return
+        }
+        const html = printableHtml(fetched.bytes)
+        if (html === null) packageMessage[key] = NOT_PRINTABLE
+        else printHtml(html, () => { packageMessage[key] = PRINT_FAILED })
+    } catch (err: any) {
+        console.error(err)
+        packageMessage[key] = DOWNLOAD_NOT_ASKED
+    } finally {
+        delete packageBusy[key]
+    }
+}
+
 function shaCell (full: string, short: string) {
     return full
-        ? h('span', { title: full }, [short, ' ', h(NButton, { size: 'tiny', quaternary: true, 'aria-label': 'Copy sha256',
+        ? h('span', { title: full, 'data-testid': 'submission-sha256' }, [short, ' ', h(NButton, { size: 'tiny', quaternary: true, 'aria-label': 'Copy sha256',
             onClick: () => copy(full) }, () => 'copy')])
         : ''
 }
 
-const partColumns = [
+const partColumnsOf = (key: string) => [
     { key: 'label', title: 'Part' },
-    { key: 'requirement', title: 'Requirement' },
+    { key: 'requirement', title: 'Requirement', render: (r: any) => labelOrHumanized(REQUIREMENT_LABELS, r.requirement) },
     { key: 'outcome', title: 'Outcome', render: (r: any) => r.outcome === 'SKIPPED'
         ? r.outcomeLabel + (r.skipText ? ': ' + r.skipText : '') : r.outcomeLabel },
     { key: 'fileName', title: 'File name' },
@@ -284,20 +637,38 @@ const partColumns = [
         key: 'download',
         title: 'Download',
         render: (r: any) => r.download
-            ? h(NButton, { size: 'tiny', 'data-testid': 'submission-download', title: 'Download ' + r.download.fileName,
-                'aria-label': 'Download ' + r.download.fileName, onClick: () => download(r.download, r.mediaType) }, () => 'Download')
+            ? [h(NButton, { size: 'tiny', 'data-testid': 'submission-download', title: 'Download ' + r.download.fileName,
+                'aria-label': 'Download ' + r.download.fileName, onClick: () => download(r.download, r.mediaType) }, () => 'Download'),
+            PRINTABLE_PARTS.includes(r.part)
+                ? h(NButton, { size: 'tiny', style: 'margin-left: 6px;', 'data-testid': 'submission-print',
+                    'aria-label': PRINT_BUTTON + ': ' + r.download.fileName, loading: packageBusy[key] === 'print',
+                    disabled: Boolean(packageBusy[key]), onClick: () => printPart(key, r.download) }, () => PRINT_BUTTON)
+                : null]
             : (r.outcome === 'SKIPPED' ? '' : h('span', { class: 'text-muted', title: NOT_DOWNLOADABLE,
                 'data-testid': 'submission-not-downloadable' }, NOT_DOWNLOADABLE)),
     },
 ]
 
-function expandOf (kind: string, row: any) {
-    const v = row.versionObject
-    const key = kind + ':' + row.version
+/** One version's parts, downloads and manifest: the inline newest block and each history row's expansion. */
+function versionDetail (kind: string, v: any) {
+    const key = kind + ':' + v?.version
     const manifest = manifestDownloadRef(v)
+    const busy = packageBusy[key]
+    const packageButton = (what: PackageDownloadKind, testid: string, label: string, first = false) => h(NButton, { size: 'tiny',
+        style: first ? '' : 'margin-left: 6px;', 'data-testid': testid, loading: busy === what, disabled: Boolean(busy),
+        onClick: () => packageDownload(what, kind, v) }, () => label)
     return h('div', { class: 'submission-version-detail' }, [
-        h(NDataTable, { 'data-testid': 'submission-parts-' + kind + '-' + row.version, columns: partColumns,
+        h('div', { class: 'submission-package-block', 'data-testid': 'submission-package-' + kind + '-' + v?.version }, [
+            packageButton('zip', 'submission-zip-download', 'Download zip', true),
+            packageButton('record-html', 'submission-record-html', 'Record of review (HTML)'),
+            packageButton('record-json', 'submission-record-json', 'Record of review (JSON)'),
+            packageMessage[key] ? h(NAlert, { type: 'warning', showIcon: false, class: 'submission-package-message',
+                'data-testid': 'submission-package-message' }, () => packageMessage[key]) : null,
+        ]),
+        h(NDataTable, { 'data-testid': 'submission-parts-' + kind + '-' + v?.version, columns: partColumnsOf(key),
             data: submissionPartRows(v), rowKey: (r: any) => r.key, size: 'small', pagination: false, bordered: false }),
+        ...(v?.confirmations ?? []).map((c: any) => h('div', { 'data-testid': 'submission-confirmation', class: 'submission-confirmation' },
+            confirmationRecordLine(c))),
         h('div', { class: 'submission-manifest-block' }, [
             manifest
                 ? h(NButton, { size: 'tiny', 'data-testid': 'submission-manifest-download', title: 'Download ' + manifest.fileName,
@@ -315,48 +686,203 @@ function expandOf (kind: string, row: any) {
     ])
 }
 
+// The version whose check is re-run (FDAW-16 3.9a), or null: the dialog asks the server when it opens.
+const rerunOf = ref<{ submission: string, version: number } | null>(null)
+
+/**
+ * Re-run check on a version row that keeps a check: offered where the version's Check report part can be
+ * downloaded, as the part's own Download is; the server refuses a caller without the download right.
+ */
+function rerunCell (kind: string, r: any) {
+    if (!canRerunCheck(r.versionObject)) return ''
+    return h(NButton, { size: 'tiny', 'data-testid': 'submission-check-rerun', title: RERUN_CHECK_TITLE,
+        onClick: () => { rerunOf.value = { submission: headOf(kind)?.uuid, version: r.version } } }, () => RERUN_CHECK_BUTTON)
+}
+
+// The template's handle on versionDetail; defined once, so the inline block is not remounted per render.
+const VersionDetail = (p: { kind: string, version: any }) => versionDetail(p.kind, p.version)
+
 function versionColumns (kind: string) {
     return [
-        { type: 'expand' as const, renderExpand: (row: any) => expandOf(kind, row) },
+        { type: 'expand' as const, renderExpand: (row: any) => versionDetail(kind, row.versionObject) },
         { key: 'version', title: 'Version', render: (r: any) => 'v' + r.version },
+        { key: 'state', title: 'State', render: (r: any) => h('span', { 'data-testid': 'submission-version-state' },
+            submissionVersionStateText(headOf(kind), r.versionObject)) },
         { key: 'createdDate', title: 'Created', render: (r: any) => dateText(r.createdDate) },
-        { key: 'createdBy', title: 'By', render: (r: any) => r.createdBy ? props.userLabel(r.createdBy) : '' },
+        { key: 'createdBy', title: 'By', render: (r: any) => r.createdBy
+            ? h('span', { 'data-testid': 'submission-actor', title: r.createdBy }, submissionActorText(r.createdByName, r.createdBy))
+            : '' },
         { key: 'reason', title: 'Reason', render: (r: any) => h('span', { 'data-testid': 'submission-reason', style: 'white-space: pre-wrap;' }, r.reason) },
         { key: 'settingsLabel', title: 'Settings' },
         { key: 'profileLabel', title: 'SBOM profile' },
         { key: 'parts', title: 'Parts', render: (r: any) => r.producedCount + ' generated, ' + r.skippedCount + ' skipped of ' + r.partCount },
         { key: 'manifestSha256', title: 'Manifest sha256', render: (r: any) => shaCell(r.manifestSha256, r.manifestSha256Short) },
+        { key: 'check', title: 'Check', render: (r: any) => rerunCell(kind, r) },
     ]
+}
+
+/** The setting held for this organization: true or false when the answer holds it, else null (3.6). */
+function settingOf (resp: any): boolean | null {
+    return secondConfirmerOf(resp, props.orgUuid)
+}
+
+function readSetting () {
+    return graphqlClient.query({ query: submissionQueries.OrgSecondConfirmerGql, fetchPolicy: 'no-cache' })
 }
 
 async function read () {
     if (!props.releaseUuid) return
+    clearPoll()
     loadError.value = null
     try {
         // The catalog always: its parts tell which kinds carry the assessment narrative. With the
         // host's kinds the rows are those, and a failed catalog read only loses the narrative prompt.
+        // The drafts are required like the heads; a failed setting read is the setting not read.
         const kindsRead = graphqlClient.query({ query: profilesQueries.PackageKindsGql, fetchPolicy: 'no-cache' })
-        const [k, s]: any[] = await Promise.all([
+        const [k, s, d, o]: any[] = await Promise.all([
             props.kinds ? kindsRead.catch((err: any) => { console.error(err); return null }) : kindsRead,
             graphqlClient.query({ query: submissionQueries.SubmissionsOfReleaseGql, variables: { release: props.releaseUuid },
                 fetchPolicy: 'no-cache' }),
+            graphqlClient.query({ query: submissionQueries.ReleaseDraftsGql, variables: { releaseID: props.releaseUuid,
+                orgID: props.orgUuid }, fetchPolicy: 'no-cache' }),
+            readSetting().catch((err: any) => { console.error(err); return null }),
         ])
+        if (unmounted) return
         if (k) catalogKinds.value = k.data.packageKinds ?? []
         heads.value = s.data.submissionsOfRelease ?? []
-        for (const hd of heads.value) {
-            const newest = Math.max(0, ...(hd.versions ?? []).map((v: any) => v.version ?? 0))
-            if (newest && !expanded[hd.kind]) expanded[hd.kind] = [newest]
-        }
+        drafts.value = d?.data?.release?.drafts ?? []
+        secondConfirmer.value = settingOf(o)
         loaded.value = true
+        const now = Date.now()
+        for (const key of Object.keys(fastPolls)) delete fastPolls[key]
+        for (const dr of drafts.value) {
+            fastPolls[dr.uuid] = 0
+            lastFullRead[dr.uuid] = now
+            requestedAtOf[dr.uuid] = dr.job?.requestedAt ?? null
+        }
+        settingReadAt = now
+        schedulePoll()
     } catch (err: any) {
         console.error(err)
+        if (unmounted) return
         heads.value = []
+        drafts.value = []
         loadError.value = graphqlRefusalText(err)
     }
 }
 
+// Polling (3.7): one timer, a chain of setTimeout. A job in flight is read alone every 5 seconds for at
+// most DRAFT_POLL_FAST_MAX polls; every other draft, and the setting, every 30 seconds. Nothing is read
+// while the browser tab is hidden, an act runs or a form is open, nor after the panel is unmounted, and a
+// panel without a draft has no timer. A poll never opens a dialog or shows the load error.
+const fastPolls = reactive<Record<string, number>>({})
+const lastFullRead: Record<string, number> = {}
+const requestedAtOf: Record<string, string | null> = {}
+let settingReadAt = 0
+let pollTimer: ReturnType<typeof setTimeout> | null = null
+let unmounted = false
+
+function inFlight (draft: any): boolean {
+    return draftJobInFlight(draft)
+}
+
+function stillRunning (draft: any): boolean {
+    return draftStillRunning(draft, fastPolls[draft?.uuid] ?? 0)
+}
+
+function clearPoll () {
+    if (pollTimer !== null) clearTimeout(pollTimer)
+    pollTimer = null
+}
+
+function schedulePoll () {
+    clearPoll()
+    if (unmounted || !drafts.value.length) return
+    const delay = Math.min(...drafts.value.map((d: any) => draftPollDelay(d, fastPolls[d.uuid] ?? 0)))
+    pollTimer = setTimeout(tick, delay)
+}
+
+/** A poll that failed: true (a full read owed) for the server's `Draft not found`; anything else is logged. */
+function pollFailed (err: any): boolean {
+    if (graphqlErrorEntries(err)[0]?.message === DRAFT_NOT_FOUND) return true
+    console.error(err)
+    return false
+}
+
+/** Replaces the held draft of that uuid; its fast polls start again when its job was requested again. */
+function replaceDraft (uuid: string, next: any) {
+    const i = drafts.value.findIndex((d: any) => d?.uuid === uuid)
+    if (i < 0) return
+    const requestedAt = next?.job?.requestedAt ?? null
+    if (requestedAt !== requestedAtOf[uuid]) {
+        fastPolls[uuid] = 0
+        requestedAtOf[uuid] = requestedAt
+    }
+    drafts.value.splice(i, 1, next)
+}
+
+function pollJob (uuid: string): Promise<boolean> {
+    fastPolls[uuid] = (fastPolls[uuid] ?? 0) + 1
+    return graphqlClient.query({ query: submissionQueries.DraftJobGql, variables: { uuid }, fetchPolicy: 'no-cache' })
+        .then((resp: any) => {
+            const answered = resp?.data?.draft
+            if (!answered) return true
+            const held = drafts.value.find((d: any) => d?.uuid === uuid)
+            if (held) replaceDraft(uuid, { ...held, state: answered.state, revision: answered.revision, job: answered.job })
+            return !inFlight(answered)
+        }, pollFailed)
+}
+
+function pollDraft (uuid: string): Promise<boolean> {
+    return graphqlClient.query({ query: submissionQueries.DraftGql, variables: { uuid }, fetchPolicy: 'no-cache' })
+        .then((resp: any) => {
+            lastFullRead[uuid] = Date.now()
+            const answered = resp?.data?.draft
+            if (!answered) return true
+            replaceDraft(uuid, answered)
+            return false
+        }, (err: any) => {
+            lastFullRead[uuid] = Date.now()
+            return pollFailed(err)
+        })
+}
+
+async function tick () {
+    pollTimer = null
+    if (unmounted) return
+    if (document.hidden || acts.busy.value || startForm.value !== null || pending.value !== null || recordSentForm.value !== null
+        || timelineForm.value !== null || withdrawForm.value !== null) {
+        schedulePoll()
+        return
+    }
+    const now = Date.now()
+    const reads: Promise<boolean>[] = []
+    for (const draft of [...drafts.value]) {
+        if (inFlight(draft) && (fastPolls[draft.uuid] ?? 0) < DRAFT_POLL_FAST_MAX) reads.push(pollJob(draft.uuid))
+        else if (now - (lastFullRead[draft.uuid] ?? 0) >= DRAFT_POLL_SLOW_MS) reads.push(pollDraft(draft.uuid))
+    }
+    const fullReadOwed = (await Promise.all(reads)).some(Boolean)
+    if (unmounted) return
+    if (!fullReadOwed && Date.now() - settingReadAt >= DRAFT_POLL_SLOW_MS) {
+        try {
+            secondConfirmer.value = settingOf(await readSetting())
+        } catch (err: any) {
+            console.error(err)
+        }
+        settingReadAt = Date.now()
+        if (unmounted) return
+    }
+    if (fullReadOwed) await read()
+    else schedulePoll()
+}
+
 onMounted(read)
-watch(() => props.releaseUuid, read)
+watch(() => props.releaseUuid, () => { clearPoll(); read() })
+onBeforeUnmount(() => {
+    unmounted = true
+    clearPoll()
+    removePrintFrame()
+})
 
 defineExpose({ read })
 </script>
@@ -371,11 +897,31 @@ defineExpose({ read })
 .submission-actions {
     margin-top: 4px;
 }
+.submission-latest {
+    margin-bottom: 0.5rem;
+}
+.submission-latest-heading {
+    font-weight: 600;
+    margin-bottom: 4px;
+}
 .submission-manifest-block {
     margin-top: 6px;
 }
-.narrative-block {
-    margin-left: 24px;
+.submission-package-block {
+    margin-bottom: 6px;
+}
+.submission-package-message {
+    margin-top: 6px;
+}
+.submission-sent-line {
+    margin-top: 2px;
+}
+.submission-timeline {
+    margin-bottom: 0.5rem;
+}
+.narrative-heading {
+    font-weight: 600;
+    margin-bottom: 4px;
 }
 .narrative-line {
     margin-top: 8px;

@@ -3,6 +3,7 @@
 */
 package io.reliza.service;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -14,10 +15,12 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 
+import io.reliza.common.CommonVariables.ApiKeyGroupKind;
 import io.reliza.common.CommonVariables.CallType;
 import io.reliza.model.ApiKeyData;
 import io.reliza.model.ApiKeyData.ApiKeyStatus;
 import io.reliza.model.ComponentData;
+import io.reliza.model.TeaProfileData;
 import io.reliza.model.TeaProfileData.TeaPublishing;
 import io.reliza.model.TeaProfileData.TeaVisibility;
 import io.reliza.model.UserPermission;
@@ -49,6 +52,7 @@ public class TeaAuthorizationService {
 
 	@Autowired private TeaProfileResolver teaProfileResolver;
 	@Autowired private ApiKeyService apiKeyService;
+	@Autowired private ApiKeyGroupService apiKeyGroupService;
 	@Autowired private ApiKeyAccessService apiKeyAccessService;
 	@Autowired private AuthorizationService authorizationService;
 
@@ -90,6 +94,21 @@ public class TeaAuthorizationService {
 	}
 
 	/**
+	 * Whether a resolution serves anyone, with no token (task FDAW-96, REQ-131): not a CONFLICT, and its
+	 * profile has publishing ENABLED and visibility PUBLIC. The serving decision below and the TEA profile
+	 * dry-runs and gates ({@link TeaProfileService}) read this one predicate.
+	 */
+	public static boolean servesAnyone(TeaResolvedProfile resolved) {
+		return resolved != null && resolved.status() != TeaResolutionStatus.CONFLICT && servesAnyone(resolved.profile());
+	}
+
+	/** As {@link #servesAnyone(TeaResolvedProfile)}, for a profile: publishing ENABLED and visibility PUBLIC. */
+	public static boolean servesAnyone(TeaProfileData profile) {
+		return profile != null && profile.getPublishing() == TeaPublishing.ENABLED
+				&& profile.getVisibility() == TeaVisibility.PUBLIC;
+	}
+
+	/**
 	 * The decision for one component under a resolution the caller already has (a publication's recorded
 	 * profile). First match wins: unknown or another org's component, a CONFLICT and publishing DISABLED conceal
 	 * from everyone; PUBLIC serves everyone; PRIVATE asks for a valid token whose grants cover the component.
@@ -99,7 +118,7 @@ public class TeaAuthorizationService {
 		if (resolved == null || resolved.status() == TeaResolutionStatus.CONFLICT || resolved.profile() == null) return TeaAccess.CONCEAL;
 		if (resolved.profile().getPublishing() != TeaPublishing.ENABLED) return TeaAccess.CONCEAL;
 		TeaCaller c = callerOn(caller, org);
-		if (resolved.profile().getVisibility() == TeaVisibility.PUBLIC) {
+		if (servesAnyone(resolved)) {
 			recordServed(c, org);
 			return TeaAccess.SERVE;
 		}
@@ -126,7 +145,10 @@ public class TeaAuthorizationService {
 		}
 	}
 
-	/** Whether the key's grants cover the component for TEA_READ; the key is re-read so a disable applies at once. */
+	/**
+	 * Whether the key's grants, its customer groups' included, cover the component for TEA_READ; the key and
+	 * the groups are re-read so a disable, a deactivation or a removal applies at once.
+	 */
 	public boolean covers(TeaPrincipal principal, UUID org, UUID componentUuid) {
 		Optional<Set<UserPermission>> grants = liveGrants(principal, org);
 		if (grants.isEmpty() || componentUuid == null) return false;
@@ -141,11 +163,15 @@ public class TeaAuthorizationService {
 		return authorizationService.coveredComponentUuids(grants.get(), org, PermissionFunction.TEA_READ);
 	}
 
+	/** The key's own grants union the ACTIVE CUSTOMER groups of org holding it; a foreign or disabled key reads nothing. */
 	private Optional<Set<UserPermission>> liveGrants(TeaPrincipal principal, UUID org) {
 		if (principal == null || org == null || !org.equals(principal.org())) return Optional.empty();
 		Optional<ApiKeyData> oakd = apiKeyService.getApiKeyData(principal.keyUuid());
 		if (oakd.isEmpty() || oakd.get().getStatus() != ApiKeyStatus.ACTIVE || !org.equals(oakd.get().getOrg())) return Optional.empty();
-		return Optional.of(oakd.get().getPermissions(org).getOrgPermissionsAsSet(org));
+		Set<UserPermission> own = oakd.get().getPermissions(org).getOrgPermissionsAsSet(org);
+		List<Set<UserPermission>> groups = apiKeyGroupService.permissionSetsForKey(principal.keyUuid(), org, ApiKeyGroupKind.CUSTOMER);
+		if (groups.isEmpty()) return Optional.of(own);
+		return Optional.of(OrganizationService.combinePermissions(own, org, groups).getOrgPermissionsAsSet(org));
 	}
 
 	/** The response for a refusal; null for SERVE. Every refusal is no-store. */

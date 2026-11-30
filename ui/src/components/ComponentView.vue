@@ -591,8 +591,8 @@
                                         <div v-if="updatedComponent && componentData && !declaredLicenseSupported"
                                             class="text-muted" style="margin-top: 22px;" data-testid="component-license-unsupported">{{ UNSUPPORTED_NOTE }}</div>
                                     </n-tab-pane>
-                                    <n-tab-pane name="device" tab="Device" v-if="deviceWindowSupported">
-                                        <!-- The Device tab: its own tab, apart from Core Settings. The window panel
+                                    <n-tab-pane name="device" tab="Medical device" v-if="deviceWindowSupported">
+                                        <!-- The Medical device tab (FDAW-18; the Device tab of FDAW-3, relabelled, the name kept): its own tab, apart from Core Settings. The window panel
                                              was once nested INSIDE coreSettingsActions, whose v-if is
                                              "hasCoreSettingsChanges && isWritable" -- the unsaved-changes action
                                              bar. So the panel appeared only after you had already edited some OTHER
@@ -612,32 +612,69 @@
                                                  the field -- a CE mirror before the deferred sync.
                                                  Offering an editor whose save the server would
                                                  reject is worse than not offering it. -->
-                                        <!-- The device class itself, editable. Until this
-                                             existed, deviceClass could ONLY be set at
-                                             creation (CreateComponent.vue), so the window
-                                             panel below -- which correctly renders only for
-                                             a device -- was unreachable for every component
-                                             that already existed. D7 puts the section 524B
-                                             commitment on the product component, so the
-                                             component has to be able to become a device. -->
+                                        <!-- Question 1, the device class (FDAW-18): Yes / No plus the 21 CFR 821
+                                             checkbox, mapped to deviceClass by deviceClassFromAnswers. Until the
+                                             class was editable here it could ONLY be set at creation
+                                             (CreateComponent.vue), so the window panel below -- which correctly
+                                             renders only for a device -- was unreachable for every component
+                                             that already existed. D7 puts the section 524B commitment on the
+                                             product component, so the component has to be able to become a device. -->
                                         <div v-if="deviceWindowSupported" style="margin-top: 22px;">
-                                            <h4>Device class</h4>
-                                            <n-space align="end" style="margin-bottom: 8px;">
-                                                <n-select v-model:value="deviceClassEdit"
-                                                    :options="DEVICE_CLASS_OPTIONS" style="width: 240px;"
-                                                    :disabled="!isWritable || savingDeviceClass" />
-                                                <n-button v-if="isWritable" size="small" type="primary"
-                                                    :disabled="deviceClassEdit === deviceClassBaseline"
-                                                    :loading="savingDeviceClass"
-                                                    @click="saveDeviceClass">Save device class</n-button>
-                                            </n-space>
-                                            <div class="text-muted" style="font-size: 12px; max-width: 720px;">
-                                                Setting this to anything but <strong>NONE</strong> makes the
-                                                component a device and reveals its support window below.
-                                                Setting it back to NONE <strong>retracts any declared
-                                                window</strong>: the window lives in the medical profile
-                                                that NONE removes.
+                                            <h4>{{ questionIsMedical(componentData?.name) }}</h4>
+                                            <n-radio-group data-testid="device-is-medical" :value="isDeviceComponent"
+                                                @update:value="setIsDevice" :disabled="!isWritable || savingDevice">
+                                                <n-radio :value="true" label="Yes" />
+                                                <n-radio :value="false" label="No" />
+                                            </n-radio-group>
+                                            <div v-if="isDeviceComponent" style="margin-top: 8px;">
+                                                <n-checkbox data-testid="device-tracked-821" :checked="deviceClassEdit === 'MEDICAL_TRACKED'"
+                                                    @update:checked="setTracked" :disabled="!isWritable || savingDevice">
+                                                    {{ QUESTION_TRACKED_821 }}
+                                                </n-checkbox>
                                             </div>
+                                            <div class="text-muted" style="font-size: 12px; max-width: 720px; margin-top: 6px;">
+                                                Answering No <strong>removes the device support dates</strong> entered
+                                                below: only a medical device has them.
+                                            </div>
+                                            <div v-if="fdaHalfShown && !isDeviceComponent && setupStatus?.productState === 'ENABLED'"
+                                                data-testid="device-fda-still-on" class="text-muted" style="font-size: 12px; margin-top: 6px;">
+                                                {{ fdaStillOnLine(componentData?.name) }}
+                                            </div>
+                                        </div>
+
+                                        <!-- FDAW-18, F-6: the UDI fields, read with the window and sent whole only
+                                             when one of them changed (updateComponent replaces the profile whole).
+                                             Where the setup is not served (CE) the tab saves through FDAW-3's
+                                             updateComponent, which sends no profile, so the fields are not offered. -->
+                                        <div v-if="deviceWindowSupported && isDeviceComponent && setupSupported" style="margin-top: 22px;"
+                                            data-testid="device-udi-fields">
+                                            <n-space vertical style="max-width: 720px;">
+                                                <n-space align="center">
+                                                    <span class="text-muted" style="font-size: 12px; width: 140px;">Issuing agency</span>
+                                                    <n-select v-model:value="deviceProfile.issuingAgency" clearable style="width: 200px;"
+                                                        :options="ISSUING_AGENCY_OPTIONS" :disabled="!isWritable || savingDevice" />
+                                                </n-space>
+                                                <div class="text-muted" data-testid="device-issuing-agency-help" style="font-size: 12px; margin-top: -4px;">{{ ISSUING_AGENCY_HELP }}</div>
+                                                <n-space align="center">
+                                                    <span class="text-muted" style="font-size: 12px; width: 140px;">UDI-bearing component</span>
+                                                    <n-switch v-model:value="deviceProfile.udiBearing" :disabled="!isWritable || savingDevice" />
+                                                </n-space>
+                                                <n-space align="center">
+                                                    <span class="text-muted" style="font-size: 12px; width: 140px;">Brand name</span>
+                                                    <n-input v-model:value="deviceProfile.brandName" :maxlength="512" style="width: 360px;"
+                                                        :disabled="!isWritable || savingDevice" />
+                                                </n-space>
+                                                <n-space align="center">
+                                                    <span class="text-muted" style="font-size: 12px; width: 140px;">Company name</span>
+                                                    <n-input v-model:value="deviceProfile.companyName" :maxlength="512" style="width: 360px;"
+                                                        :disabled="!isWritable || savingDevice" />
+                                                </n-space>
+                                                <n-space align="center">
+                                                    <span class="text-muted" style="font-size: 12px; width: 140px;">GMDN code</span>
+                                                    <n-input v-model:value="deviceProfile.gmdnCode" :maxlength="512" style="width: 360px;"
+                                                        :disabled="!isWritable || savingDevice" />
+                                                </n-space>
+                                            </n-space>
                                         </div>
 
                                         <div v-if="deviceWindowSupported && isDeviceComponent"
@@ -645,11 +682,12 @@
                                             <h4>Device support window</h4>
                                             <n-alert type="default" :show-icon="false"
                                                 style="font-size: 12px; margin: 8px 0 10px; max-width: 720px;">
-                                                Shown separately and never merged: end of support and
-                                                end of sale are different facts, and a reader of the
-                                                Device Support Statement is entitled to both. Blank
-                                                means <strong>not declared</strong>, which is a fact in
-                                                its own right &mdash; not an unknown to fill in.
+                                                End of life is the last sale date; end of support is the
+                                                date of the last security update. Under IMDRF N70 end of
+                                                life normally comes first. Blank means <strong>not
+                                                declared</strong>, which is a fact in its own right. For a
+                                                subscription SaMD, end of life is the date you stop
+                                                offering it to new customers.
                                                 <span style="display:block; margin-top:6px;">
                                                     This is the DEVICE's window, inherited by every
                                                     release of this product. A release's own end-of-support
@@ -658,28 +696,87 @@
                                             </n-alert>
                                             <n-space align="end" style="margin-bottom: 8px;">
                                                 <div>
-                                                    <div class="text-muted" style="font-size: 12px;">End of support (EOS)</div>
+                                                    <div class="text-muted" style="font-size: 12px;">{{ EOS_FIELD_LABEL }}</div>
                                                     <n-date-picker v-model:formatted-value="deviceWindow.eos"
                                                         value-format="yyyy-MM-dd" type="date" clearable
                                                         @update:formatted-value="deviceWindowError = null"
-                                                        :disabled="!isWritable || savingDeviceWindow" style="width: 200px;" />
+                                                        :disabled="!isWritable || savingDevice" style="width: 200px;" />
                                                 </div>
                                                 <div>
-                                                    <div class="text-muted" style="font-size: 12px;">End of life / end of sale (EOL)</div>
+                                                    <div class="text-muted" style="font-size: 12px;">{{ EOL_FIELD_LABEL }}</div>
                                                     <n-date-picker v-model:formatted-value="deviceWindow.eol"
                                                         value-format="yyyy-MM-dd" type="date" clearable
                                                         @update:formatted-value="deviceWindowError = null"
-                                                        :disabled="!isWritable || savingDeviceWindow" style="width: 200px;" />
+                                                        :disabled="!isWritable || savingDevice" style="width: 200px;" />
                                                 </div>
-                                                <n-button v-if="isWritable" size="small" type="primary"
-                                                    :disabled="!deviceWindowDirty" :loading="savingDeviceWindow"
-                                                    @click="saveDeviceWindow">Save window</n-button>
                                             </n-space>
-                                            <n-alert v-if="deviceWindowError" type="error" :show-icon="true"
-                                                style="font-size: 12px; max-width: 720px;">
-                                                {{ deviceWindowError }}
+                                            <!-- FDAW-3, B3: the order of the two dates is a warning returned
+                                                 with the save, never a refusal. Read back from the stored
+                                                 window, so it shows for as long as the dates are in that order. -->
+                                            <n-alert v-if="deviceWindowWarnings.length" type="warning" :show-icon="true"
+                                                data-testid="component-device-window-warning"
+                                                style="font-size: 12px; margin-bottom: 8px; max-width: 720px;">
+                                                <div v-for="w in deviceWindowWarnings" :key="w.code">{{ w.message }}</div>
                                             </n-alert>
+                                        </div>
+                                        <n-alert v-if="deviceWindowError" type="error" :show-icon="true"
+                                            style="font-size: 12px; margin-top: 8px; max-width: 720px;">
+                                            {{ deviceWindowError }}
+                                        </n-alert>
+                                        <!-- FDAW-18, question 2: the product's FDA premarket package settings, for a
+                                             device, on a Pro backend that answers the setup status. -->
+                                        <div v-if="fdaHalfShown && isDeviceComponent" style="margin-top: 22px;">
+                                            <h4>{{ QUESTION_FDA_PREMARKET }}</h4>
+                                            <n-radio-group data-testid="device-fda-premarket" v-model:value="fdaPremarketEdit"
+                                                :disabled="!isWritable || savingDevice">
+                                                <n-radio value="ENABLED" label="Yes" />
+                                                <n-radio value="DISABLED" label="No" />
+                                            </n-radio-group>
+                                            <div v-if="fdaPremarketEdit === 'ENABLED'" data-testid="device-fda-defaults"
+                                                class="text-muted" style="font-size: 12px; margin-top: 6px;">
+                                                <template v-if="fdaCustomized">
+                                                    {{ fdaCustomizedLine(setupStatus?.productPackage?.sbomProfile) }}
+                                                    <n-button text type="primary" size="small" @click="componentSettingsTab = 'regulatory'">Edit</n-button>
+                                                </template>
+                                                <template v-else>
+                                                    {{ fdaDefaultsLine(setupStatus?.orgPackageProfile) }}
+                                                    <n-button text type="primary" size="small" @click="componentSettingsTab = 'regulatory'">Customize</n-button>
+                                                </template>
                                             </div>
+                                            <!-- FDAW-81: what Yes does with the device support statement on this product -->
+                                            <DeviceStatementSetupLine :status="setupStatus" :answer="fdaPremarketEdit" :component-type="componentData?.type"
+                                                @edit="componentSettingsTab = 'regulatory'" />
+                                            <!-- FDAW-78 3.6: the FDA texts block, the intro, the organization steps, the
+                                                 must-fix alert and the step notes, in their own component. -->
+                                            <MedicalDeviceSetupStatus :status="setupStatus" :step-notes="setupStepNotes"
+                                                :org-uuid="componentData?.org" :fda-premarket="fdaPremarketEdit" />
+                                        </div>
+                                        <!-- FDAW-3, B8 / FDAW-18: one Save for the whole tab, like Core Settings: one
+                                             setUpMedicalDevice (on CE, where the setup is not served, one
+                                             updateComponent). "Complete setup" when only the caller's pending
+                                             setup steps show the bar. -->
+                                        <div class="deviceSettingsActions" v-if="(hasDeviceChanges || hasFdaChanges || canCompleteSetup) && isWritable" style="margin-top: 20px;">
+                                            <n-space>
+                                                <n-button v-if="hasDeviceChanges || hasFdaChanges" type="success" data-testid="component-device-save" @click="saveDevice" :loading="savingDevice">
+                                                    <template #icon>
+                                                        <n-icon><Check /></n-icon>
+                                                    </template>
+                                                    Save
+                                                </n-button>
+                                                <n-button v-else type="success" data-testid="device-complete-setup" @click="saveDevice" :loading="savingDevice">
+                                                    <template #icon>
+                                                        <n-icon><Check /></n-icon>
+                                                    </template>
+                                                    Complete setup
+                                                </n-button>
+                                                <n-button v-if="hasDeviceChanges || hasFdaChanges" type="warning" @click="resetDevice" :disabled="savingDevice">
+                                                    <template #icon>
+                                                        <n-icon><X /></n-icon>
+                                                    </template>
+                                                    Reset Changes
+                                                </n-button>
+                                            </n-space>
+                                        </div>
                                     </n-tab-pane>
                                     <n-tab-pane name="tea" tab="TEA" v-if="teaProfilesAvailable(myUser.installationType)">
                                         <!-- Every edition (CE: the one `default` SBOM profile). Shown to everyone,
@@ -713,7 +810,7 @@
                                             :names="teaPerspectiveNames()"
                                             @changed="reloadSbomConsumers" />
                                     </n-tab-pane>
-                                    <n-tab-pane name="regulatory" tab="Regulatory" v-if="regulatoryPackagesAvailable(myUser.installationType)">
+                                    <n-tab-pane name="regulatory" tab="Regulatory" v-if="regulatoryPackagesAvailable(myUser.installationType) && fdaSwitch.offered">
                                         <h6>Regulatory package settings</h6>
                                         <PackageSettingsEditor
                                             ref="packageEditor"
@@ -725,7 +822,9 @@
                                             :is-writable="isAdmin"
                                             :perspective-options="teaPerspectiveOptions"
                                             :installation-type="myUser.installationType"
-                                            :names="teaPerspectiveNames()" />
+                                            :names="teaPerspectiveNames()"
+                                            @saved="loadSetupStatus"
+                                            @removed="loadSetupStatus" />
                                     </n-tab-pane>
                                     <n-tab-pane name="outputTriggers" tab="Actions" v-if="myUser.installationType !== 'OSS' && !isDocument">
                                         <h4 style="margin-bottom: 8px;">{{ words.componentFirstUpper }} Local Actions</h4>
@@ -1054,7 +1153,8 @@
                                                 Archiving the {{ words.component }} hides it from the active component
                                                 list. Existing releases keep their data and historical lookups stay
                                                 resolvable, but no new releases can be minted against an archived
-                                                {{ words.component }}.
+                                                {{ words.component }}. A {{ words.component }} that holds package versions
+                                                can be archived only after the zip of each version has been downloaded.
                                             </p>
                                             <n-button v-if="isWritable" type="error" @click="archiveComponent">
                                                 <template #icon>
@@ -1386,7 +1486,7 @@
                             </div>
                             <n-data-table :data="branches" :columns="branchColumns" :row-props="rowProps" :row-class-name="branchRowClassName" :row-key="branchTableRowKey" v-model:checked-row-keys="checkedBranchKeys" />
                         </n-tab-pane>
-                        <n-tab-pane v-if="componentData?.type === 'PRODUCT' && submissionsAvailable(myUser.installationType)" name="submissions" tab="Submissions">
+                        <n-tab-pane v-if="componentData?.type === 'PRODUCT' && submissionsAvailable(myUser.installationType) && fdaSwitch.offered" name="submissions" tab="Submissions">
                             <ProductSubmissionsPanel
                                 :org-uuid="orguuid"
                                 :component-uuid="componentUuid"
@@ -1394,6 +1494,7 @@
                                 :branches="branches"
                                 :is-writable="isWritable"
                                 :installation-type="myUser.installationType"
+                                :can-configure="isAdmin"
                                 :refresh-token="latestRefreshToken" />
                         </n-tab-pane>
                         <n-tab-pane v-if="componentData.type === 'COMPONENT'" name="tags" tab="Tags">
@@ -1433,6 +1534,8 @@ import { useStore } from 'vuex'
 import { useRoute, useRouter } from 'vue-router'
 import { NAlert, NDatePicker, NIcon, NModal, NTabs, NTabPane, NForm, NFormItem, NInput, NInputNumber, NButton, NSelect, NSpace, NRadio, NRadioGroup, NDataTable, NotificationType, useNotification, NCheckbox, NCheckboxGroup, NSwitch, NTag, NText, NTooltip, DataTableColumns, NDynamicInput, NGrid, NGi, FormInst, FormRules } from 'naive-ui'
 import commonFunctions from '../utils/commonFunctions'
+import { componentPageWritable } from '../utils/componentWrite'
+import { retentionRefusal } from '../utils/packageRetention'
 import ChangelogView from './ChangelogView.vue'
 import BranchView from './BranchView.vue'
 import MrktReleasesOfComponent from './MrktReleasesOfComponent.vue'
@@ -1466,17 +1569,30 @@ import ActionGuards from './ActionGuards.vue'
 import TeaProfileEditor from './TeaProfileEditor.vue'
 import SbomProfileOverrides from './SbomProfileOverrides.vue'
 import PackageSettingsEditor from './PackageSettingsEditor.vue'
+import DeviceStatementSetupLine from './DeviceStatementSetupLine.vue'
+import MedicalDeviceSetupStatus from './MedicalDeviceSetupStatus.vue'
 import ProductSubmissionsPanel from './ProductSubmissionsPanel.vue'
 import { regulatoryPackagesAvailable } from '@/utils/packageSettings'
 import { submissionsAvailable } from '@/utils/submissions'
+import submissionQueries from '@/utils/submissionQueries'
+import { FDA_PREMARKET_SWITCH_OFF, fdaPremarketSwitchOf, FdaPremarketSwitchState } from '@/utils/fdaPremarketSwitch'
 import { teaConfirmBeforeMembership, teaMembershipDelta, teaPublicBanner, teaProfilesAvailable } from '@/utils/teaProfile'
+import { loadTeaDocument } from '@/utils/teaDocuments'
 import { outputEventTypeLabel, outputEventTypeOptionsForEdition, teaConfirmBeforeAutoPublish, TeaEditorView, teaPublicBadgeTitle,
     teaActionNames, teaPublishWiring, teaPublishWiringAdded } from '@/utils/teaOutputEvents'
 import ComponentLocks from './ComponentLocks.vue'
 import ComponentRevisionConflict from './ComponentRevisionConflict.vue'
 import { loadComponentForForm, useComponentRevision, withExpectedRevision } from '@/utils/componentRevision'
 import graphqlQueries from '../utils/graphqlQueries'
-import { loadComponentDeviceWindow, deviceWindowMutationInput } from '@/utils/componentDeviceWindow'
+import { loadComponentDeviceWindow, deviceSaveInput, type DeviceWindowWarning } from '@/utils/componentDeviceWindow'
+import {
+    ISSUING_AGENCY_HELP, ISSUING_AGENCY_OPTIONS, MEDICAL_DEVICE_SAVED, QUESTION_FDA_PREMARKET, QUESTION_TRACKED_821, SET_UP_MEDICAL_DEVICE, completeSetupOffered,
+    deviceClassFromAnswers, deviceProfileDiffers, deviceProfileFormOf, deviceStepWritten, fdaCustomizedLine,
+    fdaDefaultsLine, fdaPremarketBaseline, fdaStillOnLine, isCustomized, loadMedicalDeviceSetupStatus,
+    medicalDeviceSetupInput, questionIsMedical, setupStepLines, EMPTY_DEVICE_PROFILE,
+    type DeviceProfileForm, type SetupStepLine
+} from '@/utils/medicalDeviceSetup'
+import { EOS_FIELD_LABEL, EOL_FIELD_LABEL } from '@/utils/deviceDateLabels'
 import {
     COMPONENT_SAVED, COMPONENT_TOOLTIP, EXPRESSION_HINT, EXPRESSION_PLACEHOLDER, SUPPLIER_HINT, SUPPLIER_PLACEHOLDER,
     UNSUPPORTED_NOTE, UPDATE_COMPONENT_DECLARED_LICENSE, URL_HINT, URL_PLACEHOLDER,
@@ -1502,6 +1618,10 @@ onMounted(async () => {
     deviceClassEdit.value = componentData.value?.deviceClass || 'NONE'
     deviceClassBaseline.value = deviceClassEdit.value
     await loadDeviceWindow()
+    // FDAW-164: the FDA premarket switch before the settings modal can open (never throws).
+    await loadFdaSwitch()
+    // FDAW-18: the setup status, after the window (never throws).
+    await loadSetupStatus()
     await loadTeaBanner()
     // Never throws (it catches every read error), so the settings modal below always opens.
     await loadComponentLicense()
@@ -1555,6 +1675,7 @@ async function genApiKeyRoutine (type : string, compUuid : string) {
         Swal.fire({
             title: 'Generated!',
             customClass: {popup: 'swal-wide'},
+            // eslint-disable-next-line no-restricted-syntax -- getGeneratedApiKeyHTML: a key id, a secret and a header the server minted, no user text
             html: newKeyMessage,
             icon: 'success'
         })
@@ -1672,7 +1793,7 @@ async function loadTeaBanner () {
         return
     }
     try {
-        const resp: any = await graphqlClient.query({
+        const resp: any = await loadTeaDocument(graphqlClient, {
             query: graphqlQueries.TeaProfileEditorViewGql,
             variables: { org: orguuid.value, scope: 'COMPONENT', object: componentUuid },
             fetchPolicy: 'no-cache',
@@ -1722,71 +1843,99 @@ const isComponent : Ref<boolean> = ref(true)
 const deviceWindow = reactive<DeviceWindowState>({ eos: null, eol: null })
 const deviceWindowBaseline = reactive<DeviceWindowState>({ eos: null, eol: null })
 const deviceWindowSupported: Ref<boolean> = ref(false)
-const savingDeviceWindow: Ref<boolean> = ref(false)
 const deviceWindowError: Ref<string | null> = ref(null)
+/** FDAW-3, B3: what is unusual about the STORED dates, as the server derives it on read. */
+const deviceWindowWarnings: Ref<DeviceWindowWarning[]> = ref([])
+/** FDAW-3, B8: the Device tab's one Save, class and window together. */
+const savingDevice: Ref<boolean> = ref(false)
 
-const DEVICE_CLASS_OPTIONS = [
-    { label: 'NONE -- not a device', value: 'NONE' },
-    { label: 'MEDICAL_UNTRACKED', value: 'MEDICAL_UNTRACKED' },
-    { label: 'MEDICAL_TRACKED', value: 'MEDICAL_TRACKED' }
-]
 const deviceClassEdit: Ref<string> = ref('NONE')
 const deviceClassBaseline: Ref<string> = ref('NONE')
-const savingDeviceClass: Ref<boolean> = ref(false)
 
 /**
  * Only a device declares one; the server rejects the write otherwise.
  *
- * Reads deviceClassBaseline -- the class the SERVER last confirmed -- rather than
- * componentData. initLoad() rehydrates from the store cache and only refetches when the entry
- * is missing or lacks versionType, so componentData still held the old class right after a
- * successful save, and the window panel did not appear until a full page reload. baseline is
- * seeded from componentData on mount and advanced only after the write returns, so it is
- * never ahead of the server.
+ * Reads the DRAFT class (FDAW-3, B8): picking a class reveals the pickers, so the class and its
+ * dates go in one Save. The server applies deviceClass before the window patch inside one
+ * updateComponent, so the combined input is valid; a draft of NONE hides the pickers and the
+ * save sends the class alone, which retracts the window server-side.
  */
 const isDeviceComponent: ComputedRef<boolean> = computed((): boolean =>
-    !!deviceClassBaseline.value && deviceClassBaseline.value !== 'NONE')
+    !!deviceClassEdit.value && deviceClassEdit.value !== 'NONE')
 
+/** FDAW-18, question 1: Yes keeps the 821 answer, No is NONE. */
+function setIsDevice (isDevice: boolean): void {
+    deviceClassEdit.value = deviceClassFromAnswers(isDevice, isDevice && deviceClassEdit.value === 'MEDICAL_TRACKED')
+}
+
+function setTracked (tracked: boolean): void {
+    deviceClassEdit.value = deviceClassFromAnswers(true, tracked)
+}
+
+/** FDAW-18, F-6: the UDI fields as edited, and as last read with the window. */
+const deviceProfile = reactive<DeviceProfileForm>({ ...EMPTY_DEVICE_PROFILE })
+const deviceProfileBaseline = reactive<DeviceProfileForm>({ ...EMPTY_DEVICE_PROFILE })
+const deviceProfileDirty: ComputedRef<boolean> = computed((): boolean =>
+    deviceProfileDiffers(deviceProfile, deviceProfileBaseline))
 
 /**
- * Writes the device class, then RE-READS the window rather than assuming it survived.
- *
- * Going back to NONE retracts the window server-side, because the window lives inside the
- * medical profile that NONE removes. Keeping a stale window in the form after that would show
- * the user dates the server no longer holds -- on a section 524B commitment, the worst
- * possible thing to be wrong about.
+ * FDAW-18: the setup status (the organization steps, the product's row, the caller's pending steps).
+ * Answered only by a Pro backend that serves the setup; anything else hides the FDA half, and the tab's
+ * Save falls back to FDAW-3's updateComponent.
  */
-async function saveDeviceClass (): Promise<void> {
-    await submitDeviceClass(formRevision.value)
-}
-
-async function submitDeviceClass (expected: number | null): Promise<void> {
-    if (!componentUuid || deviceClassEdit.value === deviceClassBaseline.value) return
-    savingDeviceClass.value = true
-    deviceWindowError.value = null
+const setupStatus: Ref<any> = ref(null)
+/**
+ * FDAW-164 3.11: the FDA premarket (preview) switch as the component's caller may read it (the child field of
+ * the component's regulatory kinds read). All false until loaded and on an error: the FDA half, the product
+ * Submissions tab and the settings' Regulatory tab show only while it is offered.
+ */
+const fdaSwitch: Ref<FdaPremarketSwitchState> = ref({ ...FDA_PREMARKET_SWITCH_OFF })
+async function loadFdaSwitch (): Promise<void> {
+    fdaSwitch.value = { ...FDA_PREMARKET_SWITCH_OFF }
+    if (!componentUuid || !regulatoryPackagesAvailable(myUser.installationType)) return
     try {
-        await graphqlClient.mutate({
-            mutation: graphqlQueries.ComponentMutate,
-            variables: { component: withExpectedRevision({ uuid: componentUuid,
-                name: componentData.value?.name || updatedComponent.value?.name,
-                deviceClass: deviceClassEdit.value }, expected) },
-            fetchPolicy: 'no-cache'
-        })
-        revisionSaved(expected)
-        await initLoad()
-        deviceClassBaseline.value = deviceClassEdit.value
-        await loadDeviceWindow()
-        await loadComponentLicense()
+        const resp: any = await graphqlClient.query({ query: submissionQueries.ComponentRegulatoryPackageKindsGql,
+            variables: { componentUuid }, fetchPolicy: 'no-cache' })
+        fdaSwitch.value = fdaPremarketSwitchOf(resp?.data?.component?.fdaPremarketSwitch)
     } catch (e: any) {
-        // A stale-revision refusal shows the panel and keeps the class as the user set it, so
-        // Force resends it.
-        if (revisionRefused(e, (rev) => submitDeviceClass(rev))) return
-        deviceWindowError.value = commonFunctions.extractGraphQLErrorMessage(e)
-        deviceClassEdit.value = deviceClassBaseline.value
-    } finally {
-        savingDeviceClass.value = false
+        console.warn('Failed to read the FDA premarket switch of the component', e)
+        fdaSwitch.value = { ...FDA_PREMARKET_SWITCH_OFF }
     }
 }
+const setupSupported: Ref<boolean> = ref(false)
+const fdaPremarketEdit: Ref<'ENABLED' | 'DISABLED'> = ref('ENABLED')
+const fdaPremarketBaselineValue: Ref<'ENABLED' | 'DISABLED'> = ref('ENABLED')
+/** The steps the last save could not make, with the server's sentence each. */
+const setupStepNotes: Ref<SetupStepLine[]> = ref([])
+const fdaHalfShown: ComputedRef<boolean> = computed((): boolean =>
+    setupSupported.value && regulatoryPackagesAvailable(myUser.installationType) && fdaSwitch.value.offered)
+const hasFdaChanges: ComputedRef<boolean> = computed((): boolean =>
+    fdaHalfShown.value && fdaPremarketEdit.value !== fdaPremarketBaselineValue.value)
+/** F-1, F-10: the bar offers "Complete setup" for the caller's own pending steps, with no edit held. */
+const canCompleteSetup: ComputedRef<boolean> = computed((): boolean => fdaHalfShown.value
+    && completeSetupOffered(setupStatus.value, { isDevice: isDeviceComponent.value, fdaPremarket: fdaPremarketEdit.value }))
+const fdaCustomized: ComputedRef<boolean> = computed((): boolean =>
+    isCustomized(setupStatus.value?.productPackage, setupStatus.value?.orgPackageProfile))
+
+function takeSetupStatus (status: any): void {
+    setupStatus.value = status
+    fdaPremarketBaselineValue.value = fdaPremarketBaseline(status)
+    fdaPremarketEdit.value = fdaPremarketBaselineValue.value
+}
+
+async function loadSetupStatus (): Promise<void> {
+    if (!componentUuid) return
+    try {
+        const r = await loadMedicalDeviceSetupStatus(graphqlClient as any, componentUuid)
+        setupSupported.value = r.supported
+        takeSetupStatus(r.status)
+    } catch (e: any) {
+        // A failed read hides the FDA half; the device half still saves (the window panel's rule).
+        setupSupported.value = false
+        takeSetupStatus(null)
+    }
+}
+
 
 const deviceWindowDirty: ComputedRef<boolean> = computed((): boolean =>
     deviceWindow.eos !== deviceWindowBaseline.eos || deviceWindow.eol !== deviceWindowBaseline.eol)
@@ -1800,11 +1949,34 @@ async function loadDeviceWindow (): Promise<void> {
         deviceWindow.eol = r.window.eol
         deviceWindowBaseline.eos = r.window.eos
         deviceWindowBaseline.eol = r.window.eol
+        deviceWindowWarnings.value = r.warnings
+        Object.assign(deviceProfile, deviceProfileFormOf(r.profile))
+        Object.assign(deviceProfileBaseline, deviceProfileFormOf(r.profile))
     } catch (e: any) {
         // A real failure hides the panel rather than showing an empty editable one: an operator
         // must never be able to "declare" a window against a backend we could not read.
         deviceWindowSupported.value = false
+        deviceWindowWarnings.value = []
     }
+}
+
+/**
+ * Everything a Device save touched, re-read, and the close guard's snapshot taken again
+ * (FDAW-3, B8). The save rewrote the component row, so the form (initLoad), the class, the
+ * window and its warning, and the licence block that reads that row are read fresh; then
+ * originalComponent is refreshed exactly as the core save does, so hasComponentChanges() is
+ * false and closing the modal asks nothing. Without that last line the close guard compared
+ * the pre-save snapshot with the re-read form and prompted "Unsaved Changes" over nothing.
+ * loadComponentLicense never throws. Also the revision-refusal reload (reloadComponentForm).
+ */
+async function refreshAfterDeviceSave (): Promise<void> {
+    await initLoad()
+    deviceClassBaseline.value = componentData.value?.deviceClass || 'NONE'
+    deviceClassEdit.value = deviceClassBaseline.value
+    await loadDeviceWindow()
+    await loadSetupStatus()
+    await loadComponentLicense()
+    originalComponent.value = commonFunctions.deepCopy(updatedComponent.value)
 }
 
 /**
@@ -1878,42 +2050,107 @@ async function saveComponentLicense (): Promise<void> {
     }
 }
 
-async function saveDeviceWindow (): Promise<void> {
-    await submitDeviceWindow(formRevision.value)
+/** Whether the Medical device tab holds an unsaved device draft: the class, the dates or the UDI fields. */
+const hasDeviceChanges: ComputedRef<boolean> = computed((): boolean =>
+    deviceClassEdit.value !== deviceClassBaseline.value || deviceWindowDirty.value || deviceProfileDirty.value)
+
+/** Discard the Device tab's draft: back to what the server last confirmed. */
+function resetDevice (): void {
+    deviceClassEdit.value = deviceClassBaseline.value
+    deviceWindow.eos = deviceWindowBaseline.eos
+    deviceWindow.eol = deviceWindowBaseline.eol
+    Object.assign(deviceProfile, deviceProfileBaseline)
+    fdaPremarketEdit.value = fdaPremarketBaselineValue.value
+    deviceWindowError.value = null
 }
 
-async function submitDeviceWindow (expected: number | null): Promise<void> {
-    // name is REQUIRED: UpdateComponentInput.name is String!, so a {uuid, window} partial is
-    // rejected at variable coercion before the resolver runs.
-    const input = deviceWindowMutationInput(componentUuid,
-        componentData.value?.name || updatedComponent.value?.name, deviceWindow, deviceWindowBaseline)
-    if (!input) return
-    savingDeviceWindow.value = true
+/**
+ * The Device tab's one Save (FDAW-3, B8): class and window in ONE updateComponent, then a
+ * re-read of everything the save touched. Going back to NONE retracts the window server-side,
+ * so the window is RE-READ rather than assumed to have survived.
+ */
+async function saveDevice (): Promise<void> {
+    await submitDevice(formRevision.value)
+}
+
+async function submitDevice (expected: number | null): Promise<void> {
+    if (!setupSupported.value) {
+        await submitDeviceComponentOnly(expected)
+        return
+    }
+    // FDAW-18: one setUpMedicalDevice; the server writes each step the caller clears and names the rest.
+    const setup = withExpectedRevision(medicalDeviceSetupInput({
+        deviceClass: deviceClassEdit.value, deviceClassBaseline: deviceClassBaseline.value,
+        window: deviceWindow, windowBaseline: deviceWindowBaseline,
+        profile: deviceProfile, profileBaseline: deviceProfileBaseline,
+        fdaShown: fdaHalfShown.value, fdaPremarket: fdaPremarketEdit.value,
+        productPackage: setupStatus.value?.productPackage, orgPackageProfile: setupStatus.value?.orgPackageProfile ?? null
+    }), expected)
+    savingDevice.value = true
     deviceWindowError.value = null
     try {
+        const resp: any = await graphqlClient.mutate({
+            mutation: SET_UP_MEDICAL_DEVICE,
+            variables: { component: componentUuid, setup },
+            fetchPolicy: 'no-cache'
+        })
+        const result = resp?.data?.setUpMedicalDevice
+        // F-4: count the write of the component row only when this save made one; an UNCHANGED device
+        // step left the row as it was, and counting it would refuse the next save as stale.
+        if (deviceStepWritten(result)) {
+            revisionSaved(expected)
+        }
+        await refreshAfterDeviceSave()
+        setupStepNotes.value = setupStepLines(result)
+        const warnings: DeviceWindowWarning[] = Array.isArray(result?.warnings) ? result.warnings : []
+        if (warnings.length) {
+            notify('warning', 'Saved with a warning', warnings.map((w: DeviceWindowWarning) => w.message).join(' '))
+        } else {
+            notify('success', 'Saved', MEDICAL_DEVICE_SAVED)
+        }
+    } catch (e: any) {
+        // extractGraphQLErrorMessage, not parseGraphQLError: the latter never unwraps
+        // graphQLErrors[], so under Apollo's CombinedGraphQLErrors the SERVER's text -- the
+        // device-class refusal the walkthrough quotes -- would never reach the panel.
+        // A stale-revision refusal shows the panel instead, and keeps the draft as the user set
+        // it, so Force resends it.
+        if (revisionRefused(e, (rev) => submitDevice(rev))) return
+        deviceWindowError.value = commonFunctions.extractGraphQLErrorMessage(e)
+    } finally {
+        savingDevice.value = false
+    }
+}
+
+/** FDAW-3's save, where the setup is not served (CE): class and window in ONE updateComponent. */
+async function submitDeviceComponentOnly (expected: number | null): Promise<void> {
+    // name is REQUIRED: UpdateComponentInput.name is String!, so a {uuid, window} partial is
+    // rejected at variable coercion before the resolver runs.
+    const input = deviceSaveInput(componentUuid, componentData.value?.name || updatedComponent.value?.name,
+        deviceClassEdit.value, deviceClassBaseline.value, deviceWindow, deviceWindowBaseline)
+    if (!input) return
+    savingDevice.value = true
+    deviceWindowError.value = null
+    try {
+        // The mutation document does not select the window back (COMPONENT_FULL_DATA, for the CE
+        // reason above): the warning is read back by refreshAfterDeviceSave instead.
         await graphqlClient.mutate({
             mutation: graphqlQueries.ComponentMutate,
             variables: { component: withExpectedRevision(input, expected) },
             fetchPolicy: 'no-cache'
         })
         revisionSaved(expected)
-        // Advance the baseline from what was SENT and accepted -- the mutation deliberately does
-        // not select the window back, for the CE reason above.
-        deviceWindowBaseline.eos = deviceWindow.eos
-        deviceWindowBaseline.eol = deviceWindow.eol
-        notify('success', 'Saved', 'Device support window updated.')
+        await refreshAfterDeviceSave()
+        if (deviceWindowWarnings.value.length) {
+            notify('warning', 'Saved with a warning',
+                deviceWindowWarnings.value.map((w: DeviceWindowWarning) => w.message).join(' '))
+        } else {
+            notify('success', 'Saved', 'Device settings saved')
+        }
     } catch (e: any) {
-        // extractGraphQLErrorMessage, not parseGraphQLError: the latter only strips three
-        // known BOM prefixes off e.message and never unwraps graphQLErrors[], so under
-        // Apollo's CombinedGraphQLErrors the SERVER's text -- "End of support cannot be after
-        // end of life", the device-class refusal the walkthrough quotes -- never reaches the
-        // panel. saveDeviceClass 40 lines up already uses the right one.
-        // A stale-revision refusal shows the panel instead, and keeps the pickers as the user
-        // set them, so Force resends them.
-        if (revisionRefused(e, (rev) => submitDeviceWindow(rev))) return
+        if (revisionRefused(e, (rev) => submitDeviceComponentOnly(rev))) return
         deviceWindowError.value = commonFunctions.extractGraphQLErrorMessage(e)
     } finally {
-        savingDeviceWindow.value = false
+        savingDevice.value = false
     }
 }
 
@@ -1926,29 +2163,7 @@ const myPerspective: ComputedRef<string> = computed((): string => store.getters.
 const supportsComponentKind : boolean = myUser?.installationType !== 'OSS'
 
 const isAdmin : boolean = commonFunctions.isAdmin(orguuid.value, myUser)
-const isWritable : ComputedRef<boolean> = computed((): boolean => {
-    if (commonFunctions.isWritable(orguuid.value, myUser, 'COMPONENT')) return true
-
-    const userPermissions = myUser?.permissions?.permissions || []
-
-    // Fallback 1: perspective-scoped write for current perspective
-    if (myPerspective.value && myPerspective.value !== 'default') {
-        const perspectivePermission = userPermissions.find((p: any) =>
-            p.scope === 'PERSPECTIVE' &&
-            p.org === orguuid.value &&
-            p.object === myPerspective.value
-        )
-        if (perspectivePermission?.type === 'READ_WRITE') return true
-    }
-
-    // Fallback 2: component-scoped write for current component
-    const componentPermission = userPermissions.find((p: any) =>
-        p.scope === 'COMPONENT' &&
-        p.org === orguuid.value &&
-        p.object === componentUuid
-    )
-    return componentPermission?.type === 'READ_WRITE'
-})
+const isWritable : ComputedRef<boolean> = computed((): boolean => componentPageWritable(myUser?.permissions?.permissions, orguuid.value, myPerspective.value, componentUuid))
 
 // Org-wide READ_ONLY or above gates the "Effective policy:" deep-link
 // to Org Settings. Users without org-scoped read access wouldn't be
@@ -2108,7 +2323,7 @@ function visibleSettingsTabs (): string[] {
     return [SETTINGS_DEFAULT_TAB, 'licenseSupplier',
         ...(deviceWindowSupported.value ? ['device'] : []),
         ...(teaProfilesAvailable(myUser.installationType) ? ['tea', 'sbomProfiles'] : []),
-        ...(regulatoryPackagesAvailable(myUser.installationType) ? ['regulatory'] : []),
+        ...(regulatoryPackagesAvailable(myUser.installationType) && fdaSwitch.value.offered ? ['regulatory'] : []),
         ...(pro && !isDocument.value ? ['outputTriggers', 'Input Events'] : []),
         ...(pro ? ['locks', 'actionGuards'] : []),
         ...(isAdmin && pro ? ['Admin Settings'] : [])]
@@ -2236,7 +2451,8 @@ const hasComponentChanges = function() {
 }
 
 const handleComponentSettingsClose = async function(show: boolean) {
-    if (!show && (hasComponentChanges() || hasTriggerChanges.value)) {
+    // FDAW-18: real edits only; a pending "Complete setup" is not an unsaved change.
+    if (!show && (hasComponentChanges() || hasTriggerChanges.value || hasDeviceChanges.value || hasFdaChanges.value)) {
         const confirmed = await commonFunctions.confirmUnsavedChanges()
         if (!confirmed) {
             // Prevent closing by setting it back to true
@@ -2250,6 +2466,7 @@ const handleComponentSettingsClose = async function(show: boolean) {
         if (hasTriggerChanges.value) {
             resetTriggers()
         }
+        resetDevice()
     }
     
     if (!show) {
@@ -2340,7 +2557,7 @@ async function savePerspectives() {
         // TEA-9: a membership change that makes the component PUBLIC is confirmed first, on the
         // server's dry-run of exactly this list. A refusal (validation, archived) shows and stops.
         if (teaProfilesAvailable(myUser.installationType)) {
-            const exposureResp: any = await graphqlClient.query({
+            const exposureResp: any = await loadTeaDocument(graphqlClient, {
                 query: graphqlQueries.TeaMembershipExposureChangeGql,
                 variables: { componentUuid: componentUuid, perspectiveUuids: selectedPerspectives.value },
                 fetchPolicy: 'no-cache'
@@ -3063,7 +3280,7 @@ async function confirmTeaPublishWiring (): Promise<boolean> {
     if (added.length === 0) return true
     let view: TeaEditorView | null = null
     try {
-        const resp: any = await graphqlClient.query({
+        const resp: any = await loadTeaDocument(graphqlClient, {
             query: graphqlQueries.TeaProfileEditorViewGql,
             variables: { org: orguuid.value, scope: 'COMPONENT', object: componentUuid },
             fetchPolicy: 'no-cache',
@@ -3438,7 +3655,12 @@ const archiveComponent = async function () {
                 }
             }
         } catch (err: any) {
-            Swal.fire({ titleText: 'Error!', text: commonFunctions.parseGraphQLError(err.message), icon: 'error' })
+            const retained = retentionRefusal(err)
+            if (retained !== null) {
+                Swal.fire({ titleText: 'Not archived', text: retained, icon: 'warning' })
+            } else {
+                Swal.fire({ titleText: 'Error!', text: commonFunctions.parseGraphQLError(err.message), icon: 'error' })
+            }
         }
     } else if (swalResult.dismiss === Swal.DismissReason.cancel) {
         notify('info', 'Cancelled', `${words.value.componentFirstUpper} archiving cancelled. Your ${words.value.component} is still active.`)
@@ -4574,10 +4796,7 @@ async function initLoad() {
  * The modal stays open on the current values.
  */
 async function reloadComponentForm () {
-    await initLoad()
-    deviceClassEdit.value = componentData.value?.deviceClass || 'NONE'
-    deviceClassBaseline.value = deviceClassEdit.value
-    await loadDeviceWindow()
+    await refreshAfterDeviceSave()
     await loadOwnership()
     originalComponent.value = commonFunctions.deepCopy(updatedComponent.value)
     if (updatedComponent.value?.perspectiveDetails) {

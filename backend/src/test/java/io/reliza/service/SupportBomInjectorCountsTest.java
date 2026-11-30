@@ -173,6 +173,19 @@ class SupportBomInjectorCountsTest {
 		assertEquals(List.of("0"), metaValues(bom, UNASSESSED));
 	}
 
+	// FDAW-126: a CPE alone is an identifier (row 11 of the readiness rule list); control, a node with none is counted
+	@Test
+	void aNodeKeyedOnlyByItsCpeIsIdentified() {
+		JsonNode bom = Utils.OM.readTree("""
+			{"bomFormat":"CycloneDX","specVersion":"1.6","components":[
+			  {"type":"library","name":"zlib","bom-ref":"comp-7","cpe":"cpe:2.3:a:zlib:zlib:1.3.1:*:*:*:*:*:*:*"},
+			  {"type":"file","name":"blob","bom-ref":"comp-8"}]}""");
+		SupportBomInjector.inject(bom, Map.of(), ASOF);
+
+		assertEquals(List.of("1"), metaValues(bom, UNIDENTIFIED), "only the node with neither a purl nor a cpe: " + bom);
+		assertEquals(List.of("1"), metaValues(bom, UNASSESSED), "the cpe node is identified and not assessed: " + bom);
+	}
+
 	// T-10
 	@Test
 	void writesZeroCountsOnceWhenEveryNodeIsAssessed() {

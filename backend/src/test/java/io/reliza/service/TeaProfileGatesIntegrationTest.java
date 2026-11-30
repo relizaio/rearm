@@ -20,6 +20,7 @@ import graphql.ExecutionResult;
 import io.reliza.common.oss.LicensingConstants;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.model.Component;
+import io.reliza.model.ComponentData;
 import io.reliza.model.ComponentData.ComponentType;
 import io.reliza.model.Organization;
 import io.reliza.model.UserData;
@@ -34,7 +35,7 @@ import io.reliza.model.UserPermission.PermissionScope;
 public class TeaProfileGatesIntegrationTest extends TeaProfileGraphqlIntegrationTestBase {
 
 	private static final String STORED = "query($o: ID!, $s: TeaProfileScope!, $ob: ID) {"
-			+ " teaProfileEditorView(org: $o, scope: $s, object: $ob) { stored { uuid mode followedPerspective visibility }"
+			+ " teaProfileEditorView(org: $o, scope: $s, object: $ob) { stored { uuid mode followedPerspective visibility publishing }"
 			+ " effective { status source sourceObject profile { visibility } } } }";
 	private static final String EXPOSURE = "query($o: ID!, $s: TeaProfileScope!, $ob: ID, $p: TeaProfileInput) {"
 			+ " teaProfileExposureChange(org: $o, scope: $s, object: $ob, profile: $p) { before after path afterSource"
@@ -139,6 +140,55 @@ public class TeaProfileGatesIntegrationTest extends TeaProfileGraphqlIntegration
 		assertEquals("FOLLOWED_PERSPECTIVE", at(stored(u, "COMPONENT", c.getUuid()), "effective.source"));
 	}
 
+	/**
+	 * Task FDAW-96, architecture row 11: a removal or a follow from a PUBLIC row whose publishing is off onto a
+	 * PUBLIC parent that publishes makes the component readable by anyone, and is an organization admin's act.
+	 */
+	@Test
+	public void aRemovalOrFollowOntoAPublishingPublicParentIsAnAdminsAct() throws RelizaException {
+		UUID p = perspective(admin, org, "fdaw96-pub");
+		UUID o = perspective(admin, org, "fdaw96-off");
+		ok(save(admin, org, "PERSPECTIVE", p, profile("visibility", "PUBLIC", "publishing", "ENABLED")), "saveTeaProfile");
+		ok(save(admin, org, "PERSPECTIVE", o, profile("visibility", "PUBLIC")), "saveTeaProfile");
+		Component c = component(org);
+		Component k = component(org);
+		perspectivesOf(admin, c, p);
+		perspectivesOf(admin, k, o);
+		Map<String, Object> publicOff = profile("mode", "OVERRIDE", "visibility", "PUBLIC");
+		Map<String, Object> saved = ok(save(admin, org, "COMPONENT", c.getUuid(), publicOff), "saveTeaProfile");
+		ok(save(admin, org, "COMPONENT", k.getUuid(), publicOff), "saveTeaProfile");
+		UserData u = user(org, PermissionScope.COMPONENT, c.getUuid());
+		UserData v = user(org, PermissionScope.COMPONENT, k.getUuid());
+		String cName = ComponentData.dataFromRecord(c).getName();
+
+		failsWith(delete(u, org, "COMPONENT", c.getUuid()), "Only an organization admin can remove the TEA profile of "
+				+ "component " + cName + ": without it, it resolves to the PUBLIC TEA profile of perspective " + nameOf(p));
+		failsWith(save(u, org, "COMPONENT", c.getUuid(), follow(p)), "Only an organization admin can make component "
+				+ cName + " follow perspective " + nameOf(p) + ": it resolves to the PUBLIC TEA profile of perspective "
+				+ nameOf(p));
+		Map<String, Object> view = stored(u, "COMPONENT", c.getUuid());
+		assertEquals(List.of(saved.get("uuid"), "OVERRIDE", "PUBLIC", "DISABLED"), List.of(at(view, "stored.uuid"),
+				at(view, "stored.mode"), at(view, "stored.visibility"), at(view, "stored.publishing")));
+		Map<String, Object> removal = exposure(u, "COMPONENT", c.getUuid(), null);
+		assertEquals(List.of("PRIVATE", "PUBLIC", "REMOVAL_RESOLVES_PUBLIC", "PERSPECTIVE", p.toString()),
+				List.of(removal.get("before"), removal.get("after"), removal.get("path"), removal.get("afterSource"),
+						removal.get("afterSourceObject")));
+		Map<String, Object> f = exposure(u, "COMPONENT", c.getUuid(), follow(p));
+		assertEquals(List.of("PRIVATE", "PUBLIC", "FOLLOW_RESOLVES_PUBLIC"),
+				List.of(f.get("before"), f.get("after"), f.get("path")));
+
+		Map<String, Object> kRemoval = exposure(v, "COMPONENT", k.getUuid(), null);
+		assertEquals(List.of("PRIVATE", "PRIVATE", "NONE"),
+				List.of(kRemoval.get("before"), kRemoval.get("after"), kRemoval.get("path")));
+		ok(save(v, org, "COMPONENT", k.getUuid(), follow(o)), "saveTeaProfile");
+		assertEquals(Boolean.TRUE, ok(delete(v, org, "COMPONENT", k.getUuid()), "deleteTeaProfile"));
+
+		assertEquals(Boolean.TRUE, ok(delete(admin, org, "COMPONENT", c.getUuid()), "deleteTeaProfile"));
+		Map<String, Object> again = exposure(admin, "COMPONENT", c.getUuid(), follow(p));
+		assertEquals(List.of("PUBLIC", "PUBLIC", "NONE"), List.of(again.get("before"), again.get("after"),
+				again.get("path")));
+	}
+
 	@Test
 	public void theExposureQueryAnswersEveryPath() throws RelizaException {
 		UUID p = perspective(admin, org, "tea9-pub");
@@ -150,7 +200,7 @@ public class TeaProfileGatesIntegrationTest extends TeaProfileGraphqlIntegration
 
 		Map<String, Object> f = exposure(u, "COMPONENT", c.getUuid(), follow(p));
 		assertEquals("PRIVATE", f.get("before"));
-		assertEquals("PUBLIC", f.get("after"));
+		assertEquals("PRIVATE", f.get("after"));
 		assertEquals("FOLLOW_RESOLVES_PUBLIC", f.get("path"));
 		assertEquals("FOLLOWED_PERSPECTIVE", f.get("afterSource"));
 		assertEquals(p.toString(), f.get("afterSourceObject"));
@@ -165,7 +215,7 @@ public class TeaProfileGatesIntegrationTest extends TeaProfileGraphqlIntegration
 
 		ok(save(admin, org, "COMPONENT", c.getUuid(), follow(p)), "saveTeaProfile");
 		Map<String, Object> again = exposure(u, "COMPONENT", c.getUuid(), follow(p));
-		assertEquals("PUBLIC", again.get("before"));
+		assertEquals("PRIVATE", again.get("before"));
 		assertEquals("NONE", again.get("path"));
 
 		failsWith(exposureOf(u, "COMPONENT", c.getUuid(), profile("mode", "OVERRIDE", "minimumLifecycle", "DRAFT")),
