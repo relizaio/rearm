@@ -7,8 +7,8 @@ import { proSchema } from './schemaDriftSupport'
  * FDAW-17c (FDAW-73 row 16): the assessment keys the triage dialogs merge into their mutation
  * input coerce against the Pro schema's CreateVulnAnalysisInput and UpdateVulnAnalysisInput.
  * Document validation cannot see an enum value passed as a variable; coercion can (the pattern
- * of attestationVariablesCoercion.spec.ts). CE has none of the keys (CE catch-up deferred), and
- * the dialogs send none there, so only Pro is checked; absent, the cells report SKIPPED.
+ * of attestationVariablesCoercion.spec.ts). The dialogs send none of the keys on CE (its schema has
+ * them since the CE catch-up, FDAW-194), so only Pro is checked; absent, the cells report SKIPPED.
  */
 function inputType (schema: GraphQLSchema, mutation: string): GraphQLInputType {
     const field = schema.getMutationType()!.getFields()[mutation]

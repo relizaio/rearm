@@ -945,10 +945,10 @@ mutation RepublishReleaseOnTea($release: ID!, $comment: String) {
 
 // A publish of releases without an SBOM (task TPF-257): the list of releases the act would publish
 // without an SBOM, read on the click, and the publish documents that carry the noSbom policy and
-// select withoutAggregate on the result and on each child row. The CE schema has none of these
-// fields until its next sync, so they live in documents of their own that ReleaseView sends only
-// where teaNoSbomConfirmAvailable holds; the four documents above stay as they are for CE.
-// teaProfileSchemaDrift.spec.ts pins both schemas.
+// select withoutAggregate on the result and on each child row. They live in documents of their own
+// that ReleaseView sends only where teaNoSbomConfirmAvailable holds; the four documents above stay as
+// they are for CE. The CE schema has these fields since the CE catch-up (FDAW-194); the UI keeps the
+// earlier flow on CE until the gate is removed. teaProfileSchemaDrift.spec.ts pins both schemas.
 const TEA_PUBLISH_NO_SBOM_RESULT_FIELDS_GQL = `
     ${TEA_PUBLISH_RESULT_FIELDS_GQL}
     withoutAggregate

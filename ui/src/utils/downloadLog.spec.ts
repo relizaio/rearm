@@ -43,10 +43,11 @@ describe('downloadLog (FDAW-122)', () => {
         expect(docs).toHaveLength(1)
         expect(docs[0]).toContain('listDownloadLogs(org: $org')
         expect(validate(ceSchema, parse(docs[0])).map(e => e.message)).toEqual([])
-        // the control: the same query with a field only the Pro schema has is refused by the CE schema
-        const withProField = docs[0].replace('artifactVersion', 'artifactVersion submissionVersion')
-        expect(withProField).not.toBe(docs[0])
-        expect(validate(ceSchema, parse(withProField)).map(e => e.message)).toEqual(['Cannot query field "submissionVersion" on type "DownloadConfig".'])
+        // the control: the same query with a field neither schema has is refused by the CE schema (the CE schema
+        // serves submissionVersion since the CE catch-up, FDAW-194, so that field no longer makes a control)
+        const withUnknownField = docs[0].replace('artifactVersion', 'artifactVersion noSuchFieldForTheControl')
+        expect(withUnknownField).not.toBe(docs[0])
+        expect(validate(ceSchema, parse(withUnknownField)).map(e => e.message)).toEqual(['Cannot query field "noSuchFieldForTheControl" on type "DownloadConfig".'])
     })
 
     it.runIf(proSchema)('(f) the Pro schema answers the view query too', () => {
