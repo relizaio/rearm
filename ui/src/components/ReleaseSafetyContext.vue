@@ -68,6 +68,7 @@ import {
     emptySummaryText, issuerOverrideTooltip, releaseCellText, rowKey, rulesSentences, showingText, summaryLine
 } from '@/utils/safetyContextView'
 import { renderComponentCell } from './safetyComponentCell'
+import { layoutColumns, useTableLayout } from './safetyTableLayout'
 import SafetyContextProposals from './SafetyContextProposals.vue'
 import SafetyContextSourceModal from './SafetyContextSourceModal.vue'
 
@@ -265,6 +266,7 @@ const baseColumns = [
     }
 ]
 
-const recordColumns = computed(() => productView.value ? [releaseColumn, ...baseColumns] : baseColumns)
+const layout = useTableLayout()
+const recordColumns = computed(() => layoutColumns(productView.value ? [releaseColumn, ...baseColumns] : baseColumns, layout.value))
 const recordsScrollX = computed(() => columnsScrollX(recordColumns.value))
 </script>

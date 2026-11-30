@@ -5,8 +5,9 @@
 // unmatched level needs a release component before it can be accepted. The accept dialog shows the
 // current level the accept compares with; several levels, or every pending level of one upload,
 // can be rejected at once.
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import { NDataTable } from 'naive-ui'
 import { columnsScrollX } from '@/utils/safetyContextView'
 
@@ -99,12 +100,21 @@ async function openAccept (w: any) {
     return openModal(w, 'Accept safety level')
 }
 
+function setWidth (px: number) {
+    (window as any).happyDOM.setViewport({ width: px, height: 800 })
+}
+
+function restoreWidth () {
+    (window as any).happyDOM.setViewport({ width: 1024, height: 768 })
+}
+
 function gqlError (message: string) {
     return Object.assign(new Error(message), { errors: [{ message }] })
 }
 
 describe('SAFE-37 layout', () => {
-    beforeEach(() => { query.mockReset(); mutate.mockReset(); vi.mocked(Swal.fire).mockClear() })
+    beforeEach(() => { query.mockReset(); mutate.mockReset(); vi.mocked(Swal.fire).mockClear(); setWidth(1280) })
+    afterEach(() => { restoreWidth() })
 
     const PURL = 'pkg:generic/acme/acme-pump-firmware@1.1.0'
     const WIDTHS: Record<string, number> = {
@@ -164,6 +174,116 @@ describe('SAFE-37 layout', () => {
         expect(w.findComponent(NDataTable).props('columns').some((c: any) => c.type === 'selection')).toBe(false)
         checkLayout(w, ['componentPurl', 'releaseUuid', 'assetRefId', 'levelRaw', 'levelChange', 'gateRule',
             'issuerClassEffective', 'proposalStatus', 'actedAt', 'actions'], 1480)
+    })
+})
+
+describe('SAFE-40 phone width', () => {
+    beforeEach(() => { query.mockReset(); mutate.mockReset(); vi.mocked(Swal.fire).mockClear() })
+    afterEach(() => { restoreWidth() })
+
+    const PURL = 'pkg:generic/acme/acme-pump-firmware@1.1.0'
+    const WIDTHS: Record<string, number> = {
+        componentPurl: 180, releaseUuid: 120, assetRefId: 110, levelRaw: 120, levelChange: 140, gateRule: 140,
+        issuerClassEffective: 110, proposalStatus: 190, actedAt: 120, actions: 170
+    }
+
+    function table (w: any) {
+        return w.findComponent(NDataTable)
+    }
+
+    function columns (w: any): any[] {
+        return table(w).props('columns')
+    }
+
+    function fixedRightActionCells (w: any) {
+        return w.findAll('td[data-col-key="actions"]').filter((c: any) => c.classes().includes('n-data-table-td--fixed-right'))
+    }
+
+    function checkNarrow (w: any, keys: string[], scrollX: number) {
+        const cell = w.findAll('[data-col-key="componentPurl"]')[1]
+        expect(cell.find('[data-testid="safety-component-name"]').text()).toBe('acme-pump-firmware 1.1.0')
+        expect(cell.find('[data-testid="safety-component-purl"]').text()).toBe(PURL)
+        const cols = columns(w)
+        const shown = cols.filter((c: any) => c.type !== 'selection')
+        expect(shown.map((c: any) => c.key)).toEqual(keys)
+        for (const c of shown) expect([c.key, c.width]).toEqual([c.key, WIDTHS[c.key]])
+        const last = cols[cols.length - 1]
+        expect(last.key).toBe('actions')
+        expect(last.width).toBe(170)
+        expect('fixed' in last).toBe(false)
+        expect(cols.some((c: any) => 'fixed' in c)).toBe(false)
+        expect(table(w).props('scrollX')).toBe(columnsScrollX(cols))
+        expect(table(w).props('scrollX')).toBe(scrollX)
+        expect(w.findAll('td[data-col-key="actions"]').length).toBeGreaterThan(0)
+        expect(fixedRightActionCells(w).length).toBe(0)
+    }
+
+    function expectWidePending (w: any) {
+        const cols = columns(w)
+        expect(table(w).props('scrollX')).toBe(1210)
+        expect(cols.find((c: any) => c.key === 'componentPurl').width).toBe(260)
+        expect(cols[cols.length - 1].key).toBe('actions')
+        expect(cols[cols.length - 1].fixed).toBe('right')
+        const actions = w.findAll('td[data-col-key="actions"]')
+        expect(actions.length).toBeGreaterThan(0)
+        expect(fixedRightActionCells(w).length).toBe(actions.length)
+    }
+
+    function expectNarrowPending (w: any) {
+        expect(table(w).props('scrollX')).toBe(1130)
+        expect(columns(w).some((c: any) => 'fixed' in c)).toBe(false)
+        expect(fixedRightActionCells(w).length).toBe(0)
+    }
+
+    const INBOX_PENDING_KEYS = ['componentPurl', 'releaseUuid', 'assetRefId', 'levelRaw', 'levelChange', 'gateRule',
+        'issuerClassEffective', 'actions']
+
+    it('c2 release mode at 375 px: no pin, Component 180, scroll-x 1320', async () => {
+        setWidth(375)
+        const w = await mounted([row({ componentPurl: PURL })], { props: { orgUuid: 'org-1', releaseUuid: 'rel-1' } })
+        expect(columns(w)[0].type).toBe('selection')
+        checkNarrow(w, ['componentPurl', 'assetRefId', 'levelRaw', 'levelChange', 'gateRule', 'issuerClassEffective',
+            'proposalStatus', 'actedAt', 'actions'], 1320)
+    })
+
+    it('c2 inbox PENDING at 375 px: no pin, Component 180, scroll-x 1130', async () => {
+        setWidth(375)
+        const w = await mounted([row({ componentPurl: PURL })])
+        expect(columns(w)[0].type).toBe('selection')
+        checkNarrow(w, INBOX_PENDING_KEYS, 1130)
+    })
+
+    it('c2 inbox ACCEPTED at 375 px: no pin, Component 180, scroll-x 1400', async () => {
+        setWidth(375)
+        const w = await mounted([row({ componentPurl: PURL })])
+        query.mockResolvedValueOnce({ data: { getSafetyContextProposals: [row({ componentPurl: PURL, proposalStatus: 'ACCEPTED' })] } })
+        const accepted = w.findAll('input[type="radio"]').find((i: any) => i.attributes('value') === 'ACCEPTED')!
+        await accepted.setValue(true)
+        await flushPromises()
+        expect(columns(w).some((c: any) => c.type === 'selection')).toBe(false)
+        checkNarrow(w, ['componentPurl', 'releaseUuid', 'assetRefId', 'levelRaw', 'levelChange', 'gateRule',
+            'issuerClassEffective', 'proposalStatus', 'actedAt', 'actions'], 1400)
+    })
+
+    it('c2 inbox PENDING boundary: 767 px narrow, 768 px pinned as SAFE-37', async () => {
+        setWidth(767)
+        const at767 = await mounted([row({ componentPurl: PURL })])
+        expectNarrowPending(at767)
+        setWidth(768)
+        const at768 = await mounted([row({ componentPurl: PURL })])
+        expectWidePending(at768)
+    })
+
+    it('c2 inbox PENDING follows a window resize across 768 px without a reload', async () => {
+        setWidth(1280)
+        const w = await mounted([row({ componentPurl: PURL })])
+        expectWidePending(w)
+        setWidth(375)
+        await nextTick()
+        expectNarrowPending(w)
+        setWidth(1280)
+        await nextTick()
+        expectWidePending(w)
     })
 })
 
