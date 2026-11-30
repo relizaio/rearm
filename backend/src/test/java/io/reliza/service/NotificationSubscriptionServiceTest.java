@@ -14,7 +14,9 @@ import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Field;
@@ -160,6 +162,75 @@ class NotificationSubscriptionServiceTest {
         assertTrue(e.getMessage().contains("APPROVAL_REQUESTED"),
                 "refusal should name the offending event type, got: " + e.getMessage());
         verify(subRepo, never()).save(any());
+    }
+
+    // ---------- TPF-223 T-448: the save-time dry run runs in PRESET mode too ----------
+
+    @Test
+    void aBlankPresetExpressionIsNotDryRun() throws Exception {
+        UUID orgUuid = UUID.randomUUID();
+        UUID channelUuid = UUID.randomUUID();
+        stubChannelInOrg(channelUuid, orgUuid);
+        service.upsertSubscription(null, presetSeed(orgUuid, channelUuid, "  "),
+                WhoUpdated.getApiWhoUpdated(UUID.randomUUID(), "test"));
+        verify(celEvaluator, never()).evaluate(any(), any(), any());
+        verify(subRepo).save(any());
+    }
+
+    @Test
+    void aPresetExpressionIsDryRunOncePerSelectedTypeInPresetMode() throws Exception {
+        UUID orgUuid = UUID.randomUUID();
+        UUID channelUuid = UUID.randomUUID();
+        stubChannelInOrg(channelUuid, orgUuid);
+        service.upsertSubscription(null, presetSeed(orgUuid, channelUuid, "event.cvssScore >= 7"),
+                WhoUpdated.getApiWhoUpdated(UUID.randomUUID(), "test"));
+        for (NotificationEventType et : PRESET_TYPES) {
+            verify(celEvaluator, times(1)).evaluate(eq("event.cvssScore >= 7"), eq(EvaluationMode.PRESET),
+                    argThat(ev -> ev != null && ev.getEventType() == et));
+        }
+        verify(celEvaluator, times(PRESET_TYPES.size())).evaluate(any(), any(), any());
+        verify(subRepo).save(any());
+    }
+
+    @Test
+    void aPresetExpressionFailingOnTheSecondTypeIsRefusedNamingIt() throws Exception {
+        UUID orgUuid = UUID.randomUUID();
+        UUID channelUuid = UUID.randomUUID();
+        stubChannelInOrg(channelUuid, orgUuid);
+        NotificationEventType second = PRESET_TYPES.get(1);
+        doThrow(new RelizaException("no such key: cvssScore"))
+                .when(celEvaluator).evaluate(any(), any(), argThat(ev -> ev != null && ev.getEventType() == second));
+
+        RelizaException e = assertThrows(RelizaException.class, () -> service.upsertSubscription(null,
+                presetSeed(orgUuid, channelUuid, "event.cvssScore >= 7"),
+                WhoUpdated.getApiWhoUpdated(UUID.randomUUID(), "test")));
+        assertTrue(e.getMessage().startsWith("The filter cannot be evaluated against " + second.name() + " events: "),
+                e.getMessage());
+        verify(subRepo, never()).save(any());
+    }
+
+    @Test
+    void withoutAnEvaluatorAPresetExpressionSavesUnevaluated() throws Exception {
+        UUID orgUuid = UUID.randomUUID();
+        UUID channelUuid = UUID.randomUUID();
+        stubChannelInOrg(channelUuid, orgUuid);
+        inject("celEvaluator", null);
+        assertNotNull(service.upsertSubscription(null, presetSeed(orgUuid, channelUuid, "event.cvssScore >= 7"),
+                WhoUpdated.getApiWhoUpdated(UUID.randomUUID(), "test")));
+        verify(subRepo).save(any());
+        verifyNoInteractions(celEvaluator);
+    }
+
+    /** The two event types of the T-448 rows, in the order the dry run walks them. */
+    private static final List<NotificationEventType> PRESET_TYPES = List.of(
+            NotificationEventType.NEW_VULN_AFFECTS_RELEASES, NotificationEventType.RELEASE_BOM_DIFF);
+
+    private static NotificationSubscriptionData presetSeed(UUID org, UUID channelUuid, String celExpression) {
+        return new NotificationSubscriptionData(
+                org, null, "test-sub", NotificationSubscriptionStatus.ACTIVE, PRESET_TYPES,
+                new FilterConfig(EvaluationMode.PRESET, null, celExpression),
+                List.of(new RouteConfig(null, null, null, List.of(channelUuid))),
+                null, null);
     }
 
     @Test

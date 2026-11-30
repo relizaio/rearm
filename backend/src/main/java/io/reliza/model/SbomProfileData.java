@@ -15,6 +15,7 @@ import java.util.regex.Pattern;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonSetter;
 
 import io.reliza.common.CommonVariables.ArtifactCoverageType;
 import io.reliza.common.Utils;
@@ -40,6 +41,9 @@ public class SbomProfileData extends RelizaDataParent implements RelizaObject {
 	/** The name a TEA row names by default and every organization resolves before its first save. */
 	public static final String DEFAULT_NAME = "default";
 
+	/** The FDA premarket recipe's name: ReARM Pro resolves it as a built-in where no row defines it (FDAW-19). */
+	public static final String FDA_NAME = "fda";
+
 	/** ASCII, no whitespace, at most 64 characters, compared exactly (case-sensitive). */
 	public static final Pattern NAME_PATTERN = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$");
 
@@ -48,7 +52,20 @@ public class SbomProfileData extends RelizaDataParent implements RelizaObject {
 
 	public enum SbomDependencyDepth { FULL, TOP_LEVEL_ONLY }
 
+	/** Replaced by {@link SbomComponentScope} (FDAW-19); served and accepted for one release. */
 	public enum SbomOptionalDependencies { INCLUDE, EXCLUDE }
+
+	/** RUNTIME_ONLY leaves components with CycloneDX scope optional out of the merge (FDAW-19). */
+	public enum SbomComponentScope { ALL, RUNTIME_ONLY }
+
+	/** INCLUDE keeps components with CycloneDX scope excluded in the merge (FDAW-19). */
+	public enum SbomExcludedScope { INCLUDE, EXCLUDE }
+
+	/** INCLUDE keeps maintainer e-mails and handles in the merge (FDAW-19). */
+	public enum SbomPersonalData { INCLUDE, EXCLUDE }
+
+	/** INCLUDE keeps local build paths in the merge (FDAW-19). */
+	public enum SbomLocalPaths { INCLUDE, EXCLUDE }
 
 	public enum SbomSourceKind { DELIVERABLE, RELEASE, SOURCE_CODE }
 
@@ -82,7 +99,7 @@ public class SbomProfileData extends RelizaDataParent implements RelizaObject {
 	@JsonProperty
 	private SbomDependencyDepth dependencyDepth;
 	@JsonProperty
-	private SbomOptionalDependencies optionalDependencies;
+	private SbomComponentScope componentScope;
 	@JsonProperty
 	private BomStructureType structure;
 	@JsonProperty
@@ -95,10 +112,40 @@ public class SbomProfileData extends RelizaDataParent implements RelizaObject {
 	private SbomInternalMetadata internalMetadata;
 	@JsonProperty
 	private SbomVulnerabilityDocuments vulnerabilityDocuments;
+	@JsonProperty
+	private SbomExcludedScope excludedScope;
+	@JsonProperty
+	private SbomPersonalData personalData;
+	@JsonProperty
+	private SbomLocalPaths localPaths;
 
 	/** The row's revision, from the entity; not part of the record. */
 	@JsonIgnore
 	private int revision;
+
+	/**
+	 * The pre-FDAW-19 key, read for one release: fills {@code componentScope} only while it is still
+	 * null (EXCLUDE is RUNTIME_ONLY, anything else ALL), so a record carrying both keys reads
+	 * {@code componentScope} whatever their order, and a record stored before the rename reads with
+	 * its meaning.
+	 */
+	@JsonSetter("optionalDependencies")
+	public void setLegacyOptionalDependencies(SbomOptionalDependencies v) {
+		if (null != componentScope || null == v) return;
+		componentScope = SbomOptionalDependencies.EXCLUDE == v ? SbomComponentScope.RUNTIME_ONLY : SbomComponentScope.ALL;
+	}
+
+	/**
+	 * The deprecated {@code optionalDependencies}, derived from {@code componentScope} (RUNTIME_ONLY is
+	 * EXCLUDE, ALL is INCLUDE, null is null). Serialised on purpose: the record carries it beside
+	 * {@code componentScope} for the alias release, so the previous release reads the row as saved.
+	 */
+	@JsonProperty("optionalDependencies")
+	public SbomOptionalDependencies getOptionalDependencies() {
+		if (null == componentScope) return null;
+		return SbomComponentScope.RUNTIME_ONLY == componentScope ? SbomOptionalDependencies.EXCLUDE
+				: SbomOptionalDependencies.INCLUDE;
+	}
 
 	/** Kept in enum order so every reader, the API included, sees one stable order. */
 	public void setSources(Set<SbomSourceKind> sources) {
@@ -115,7 +162,7 @@ public class SbomProfileData extends RelizaDataParent implements RelizaObject {
 	/**
 	 * The built-in {@code default} profile: scope ORGANIZATION, no uuid, no object, the decided
 	 * defaults (the recipe half of the TEA-2 built-in TEA profile). It answers the name
-	 * {@code default} at every scope where no row defines it; no other name has a built-in.
+	 * {@code default} at every scope where no row defines it, in both editions.
 	 */
 	public static SbomProfileData builtInDefault(UUID org) {
 		SbomProfileData d = new SbomProfileData();
@@ -124,13 +171,43 @@ public class SbomProfileData extends RelizaDataParent implements RelizaObject {
 		d.setName(DEFAULT_NAME);
 		d.setDescription("Built-in defaults");
 		d.setDependencyDepth(SbomDependencyDepth.FULL);
-		d.setOptionalDependencies(SbomOptionalDependencies.INCLUDE);
+		d.setComponentScope(SbomComponentScope.ALL);
 		d.setStructure(BomStructureType.FLAT);
 		d.setSources(EnumSet.allOf(SbomSourceKind.class));
 		d.setExcludedCoverage(EnumSet.of(ArtifactCoverageType.DEV, ArtifactCoverageType.TEST));
 		d.setSupportMetadata(SbomSupportMetadata.EXCLUDE);
 		d.setInternalMetadata(SbomInternalMetadata.EXCLUDE);
 		d.setVulnerabilityDocuments(SbomVulnerabilityDocuments.NONE);
+		d.setExcludedScope(SbomExcludedScope.EXCLUDE);
+		d.setPersonalData(SbomPersonalData.EXCLUDE);
+		d.setLocalPaths(SbomLocalPaths.EXCLUDE);
+		return d;
+	}
+
+	/**
+	 * The built-in {@code fda} profile (FDAW-19): the FDA premarket recipe, scope ORGANIZATION, no
+	 * uuid, no object. Runtime only; dev, test and build-time coverage out; support metadata in.
+	 * ReARM Pro resolves it where no row defines the name; ReARM CE has no such built-in
+	 * ({@code SbomProfileService.builtIn}).
+	 */
+	public static SbomProfileData builtInFda(UUID org) {
+		SbomProfileData d = new SbomProfileData();
+		d.setOrg(org);
+		d.setScope(SettingsScope.ORGANIZATION);
+		d.setName(FDA_NAME);
+		d.setDescription("Built-in FDA premarket recipe");
+		d.setDependencyDepth(SbomDependencyDepth.FULL);
+		d.setComponentScope(SbomComponentScope.RUNTIME_ONLY);
+		d.setStructure(BomStructureType.FLAT);
+		d.setSources(EnumSet.allOf(SbomSourceKind.class));
+		d.setExcludedCoverage(EnumSet.of(ArtifactCoverageType.DEV, ArtifactCoverageType.TEST,
+				ArtifactCoverageType.BUILD_TIME));
+		d.setSupportMetadata(SbomSupportMetadata.INCLUDE);
+		d.setInternalMetadata(SbomInternalMetadata.EXCLUDE);
+		d.setVulnerabilityDocuments(SbomVulnerabilityDocuments.NONE);
+		d.setExcludedScope(SbomExcludedScope.EXCLUDE);
+		d.setPersonalData(SbomPersonalData.EXCLUDE);
+		d.setLocalPaths(SbomLocalPaths.EXCLUDE);
 		return d;
 	}
 
@@ -163,9 +240,24 @@ public class SbomProfileData extends RelizaDataParent implements RelizaObject {
 		return SbomDependencyDepth.TOP_LEVEL_ONLY == dependencyDepth;
 	}
 
-	/** {@code ignoreDev} of the merge path. */
+	/** {@code ignoreDev} of the merge path: componentScope RUNTIME_ONLY; null reads ALL. */
 	public boolean ignoreDev() {
-		return SbomOptionalDependencies.EXCLUDE == optionalDependencies;
+		return SbomComponentScope.RUNTIME_ONLY == componentScope;
+	}
+
+	/** {@code keepExcludedScope} of the merge path (FDAW-19); null reads EXCLUDE. */
+	public boolean keepExcludedScope() {
+		return SbomExcludedScope.INCLUDE == excludedScope;
+	}
+
+	/** {@code keepPersonalData} of the merge path (FDAW-19); null reads EXCLUDE. */
+	public boolean keepPersonalData() {
+		return SbomPersonalData.INCLUDE == personalData;
+	}
+
+	/** {@code keepLocalPaths} of the merge path (FDAW-19); null reads EXCLUDE. */
+	public boolean keepLocalPaths() {
+		return SbomLocalPaths.INCLUDE == localPaths;
 	}
 
 	/** {@code excludeCoverageTypes} of the merge path, in enum order. */

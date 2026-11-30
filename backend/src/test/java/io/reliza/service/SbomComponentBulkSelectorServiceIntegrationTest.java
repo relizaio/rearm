@@ -185,7 +185,8 @@ class SbomComponentBulkSelectorServiceIntegrationTest extends ReleaseSbomJustifi
 		UUID echoed = UUID.randomUUID();
 		SupportAttestationRequest withUnknown = new SupportAttestationRequest(LevelOfSupport.ACTIVELY_MAINTAINED, null,
 				null, null, null, null, null, null, null, Set.of(), null,
-				new JustifiedUnknownInput(JustifiedUnknownReason.COMMUNITY_PROJECT, null), false);
+				// FDAW-161: not COMMUNITY_PROJECT, which a bulk request may not put beside actively maintained
+				new JustifiedUnknownInput(JustifiedUnknownReason.NO_COMMITTED_END_OF_SUPPORT, null), false);
 		SupportBulkRun first = sbomComponentService.bulkSetSbomComponentSupportRun(org.getUuid(),
 				List.of(rows.get(0).getUuid()), withUnknown, admin().getUuid(), echoed);
 		SupportBulkRun second = sbomComponentService.bulkSetSbomComponentSupportRun(org.getUuid(),

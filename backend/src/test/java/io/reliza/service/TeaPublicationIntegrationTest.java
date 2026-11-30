@@ -31,6 +31,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
+import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.AfterEach;
@@ -448,10 +450,15 @@ public class TeaPublicationIntegrationTest extends TeaPublicationIntegrationTest
 	void theCountSeamCountsPublishedReleasesResolvingToTheOrganization() throws Exception {
 		saveOrgProfile(TeaRawArtifacts.NONE, TeaProductComponents.PUBLISH_WITH_PRODUCT);
 		UserData admin = admin();
-		String q = "query($o: ID!) { teaProfileEditorView(org: $o, scope: ORGANIZATION) { publishedReleases } }";
-		java.util.function.Supplier<Integer> count = () -> (Integer) ((Map<?, ?>) data(asUser(admin, q,
+		String q = "query($o: ID!) { teaProfileEditorView(org: $o, scope: ORGANIZATION) { publishedReleases "
+				+ "publishedVersions } }";
+		Supplier<Integer> count = () -> (Integer) ((Map<?, ?>) data(asUser(admin, q,
 				vars("o", org.getUuid().toString())), "teaProfileEditorView")).get("publishedReleases");
+		// FDAW-38 row 14: the sum of the collection versions over the same heads
+		Supplier<Integer> versions = () -> (Integer) ((Map<?, ?>) data(asUser(admin, q,
+				vars("o", org.getUuid().toString())), "teaProfileEditorView")).get("publishedVersions");
 		assertEquals(0, count.get());
+		assertEquals(0, versions.get());
 
 		World a = componentRelease("pkg:generic/a@1.0.0");
 		World b = componentRelease("pkg:generic/b@1.0.0");
@@ -465,6 +472,28 @@ public class TeaPublicationIntegrationTest extends TeaPublicationIntegrationTest
 		publish(product, TeaPublishMode.PUBLISH);
 
 		assertEquals(4, count.get(), "a and b, the product and its cascaded d; never the hidden c");
+		ToIntFunction<UUID> latest = r -> publicationRepository.findByRelease(r)
+				.orElseThrow().getLatestVersion();
+		int sum = latest.applyAsInt(a.release()) + latest.applyAsInt(b.release()) + latest.applyAsInt(product)
+				+ latest.applyAsInt(d.release());
+		assertEquals(sum, versions.get(), "the four counted heads' latest versions, read from the head rows");
+
+		// a changed document re-published: one more collection version, the same releases
+		mergedPurls.get(a.release()).add("pkg:generic/valve@2.0.0");
+		assertEquals(TeaPublishOutcome.REPUBLISHED, publish(a.release(), TeaPublishMode.REPUBLISH).outcome());
+		assertEquals(4, count.get());
+		assertEquals(sum + 1, versions.get());
+
+		// the exposure assessment of the same organization answers the same two numbers
+		String exposure = "query($o: ID!, $p: TeaProfileInput) { teaProfileExposureChange(org: $o, scope: ORGANIZATION, "
+				+ "profile: $p) { publishedReleases publishedVersions } }";
+		Map<String, Object> input = new LinkedHashMap<>(Map.of("publishing", "ENABLED", "visibility", "PUBLIC",
+				"rawArtifacts", "NONE", "productComponents", "PUBLISH_WITH_PRODUCT", "minimumLifecycle", "ASSEMBLED",
+				"tei", "DISABLED", "profiles", List.of("default")));
+		Map<?, ?> x = data(asUser(admin, exposure, vars("o", org.getUuid().toString(), "p", input)),
+				"teaProfileExposureChange");
+		assertEquals(4, x.get("publishedReleases"));
+		assertEquals(sum + 1, x.get("publishedVersions"));
 	}
 
 	// ---------------------------------------------------------------- 46

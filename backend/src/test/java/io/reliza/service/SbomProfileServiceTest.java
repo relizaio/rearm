@@ -35,7 +35,9 @@ import io.reliza.common.oss.LicensingConstants;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.model.SbomProfile;
 import io.reliza.model.SbomProfileData;
+import io.reliza.model.SbomProfileData.SbomComponentScope;
 import io.reliza.model.SbomProfileData.SbomDependencyDepth;
+import io.reliza.model.SbomProfileData.SbomOptionalDependencies;
 import io.reliza.model.SbomProfileData.SbomSupportMetadata;
 import io.reliza.model.ScopedSettingsMode;
 import io.reliza.model.SettingsScope;
@@ -172,6 +174,66 @@ class SbomProfileServiceTest extends SbomProfileServiceTestBase {
 	}
 
 	@Test
+	void theRequiredFieldsAreTheRecipeWithTheFourKnobs() {
+		// FDAW-19: componentScope replaces optionalDependencies, and the three pass switches are required too
+		assertEquals(List.of("dependencyDepth", "componentScope", "structure", "sources", "excludedCoverage",
+				"supportMetadata", "internalMetadata", "vulnerabilityDocuments", "excludedScope", "personalData",
+				"localPaths"), List.copyOf(SbomProfileService.REQUIRED_FIELDS.keySet()));
+	}
+
+	@Test
+	void aFollowRowCarriesNoAliasEither() {
+		SbomProfileInputDto in = SbomProfileInputDto.builder().mode(ScopedSettingsMode.FOLLOW_PERSPECTIVE)
+				.followedPerspective(alpha.uuid()).optionalDependencies(SbomOptionalDependencies.INCLUDE).build();
+		assertEquals("optionalDependencies must be empty when mode is FOLLOW_PERSPECTIVE",
+				refused(SettingsScope.COMPONENT, cd.getUuid(), "default", in).getMessage());
+	}
+
+	@Test
+	void theOptionalDependenciesAliasMapsAndBothIsRefused() throws RelizaException {
+		// FDAW-19 3.1 Input: the alias alone is mapped before the required-field check, so componentScope is not
+		// reported missing; both sent is refused and nothing is stored
+		SbomProfileData exclude = save(SettingsScope.ORGANIZATION, null, "default", recipe().toBuilder()
+				.componentScope(null).optionalDependencies(SbomOptionalDependencies.EXCLUDE).build());
+		assertEquals(SbomComponentScope.RUNTIME_ONLY, exclude.getComponentScope());
+		assertEquals(SbomOptionalDependencies.EXCLUDE, exclude.getOptionalDependencies());
+		assertEquals("RUNTIME_ONLY", stored.get(0).getRecordData().get("componentScope"));
+		assertEquals("EXCLUDE", stored.get(0).getRecordData().get("optionalDependencies"), "the derived key is stored");
+		SbomProfileData include = save(SettingsScope.ORGANIZATION, null, "default", recipe().toBuilder()
+				.componentScope(null).optionalDependencies(SbomOptionalDependencies.INCLUDE).build());
+		assertEquals(SbomComponentScope.ALL, include.getComponentScope());
+		assertEquals(1, stored.size());
+
+		int before = stored.size();
+		for (SbomComponentScope scope : SbomComponentScope.values()) {
+			for (SbomOptionalDependencies alias : SbomOptionalDependencies.values()) {
+				assertEquals("send componentScope, not optionalDependencies", refused(SettingsScope.ORGANIZATION, null,
+						"premarket", recipe().toBuilder().componentScope(scope).optionalDependencies(alias).build())
+						.getMessage());
+			}
+		}
+		assertEquals(before, stored.size(), "nothing stored");
+		assertEquals("componentScope is required", refused(SettingsScope.ORGANIZATION, null, "default",
+				recipe().toBuilder().componentScope(null).build()).getMessage());
+	}
+
+	@Test
+	void builtInByNameAndEdition() {
+		// FDAW-19 3.4: default in both editions, fda on ReARM Pro only, nothing for any other name
+		assertEquals(Optional.of(SbomProfileData.builtInDefault(org)), SbomProfileService.builtIn("default", org, false));
+		assertEquals(Optional.of(SbomProfileData.builtInDefault(org)), SbomProfileService.builtIn("default", org, true));
+		assertEquals(Optional.of(SbomProfileData.builtInFda(org)), SbomProfileService.builtIn("fda", org, false));
+		assertEquals(Optional.empty(), SbomProfileService.builtIn("fda", org, true));
+		assertEquals(Optional.empty(), SbomProfileService.builtIn("x", org, false));
+		assertEquals(Optional.empty(), SbomProfileService.builtIn("FDA", org, false), "names compare exactly");
+		assertEquals(List.of("default", "fda"), SbomProfileService.builtInNames(false));
+		assertEquals(List.of("default"), SbomProfileService.builtInNames(true));
+		assertEquals(SbomProfileService.builtInNames(LicensingConstants.isOssEdition()), SbomProfileService.builtInNames());
+		assertEquals(SbomProfileService.builtIn("fda", org, LicensingConstants.isOssEdition()),
+				service.storeFor("fda").builtInDefault(org), "the name store answers this edition's built-in");
+	}
+
+	@Test
 	void theRecipeRules() throws RelizaException {
 		assertTrue(refused(SettingsScope.ORGANIZATION, null, "default", recipe().toBuilder().sources(Set.of()).build())
 				.getMessage().contains("sources must name at least one"));
@@ -277,6 +339,16 @@ class SbomProfileServiceTest extends SbomProfileServiceTestBase {
 		namedBy("default", SettingsScope.ORGANIZATION, null, "the TEA publishing settings of the organization");
 		assertTrue(service.deleteProfile(org, SettingsScope.ORGANIZATION, null, "default", WU),
 				"default falls back to the built-in");
+	}
+
+	@Test
+	void theDeleteGuardAllowsAnFdaRowOnPro() throws RelizaException {
+		// FDAW-19 3.4: the name keeps resolving through the built-in fda, as default does
+		assumeFalse(LicensingConstants.isOssEdition(), CE_NAMES);
+		orgRow("fda", SbomDependencyDepth.TOP_LEVEL_ONLY);
+		namedBy("fda", SettingsScope.ORGANIZATION, null, "the TEA publishing settings of the organization");
+		assertTrue(service.deleteProfile(org, SettingsScope.ORGANIZATION, null, "fda", WU),
+				"fda falls back to the built-in");
 	}
 
 	@Test

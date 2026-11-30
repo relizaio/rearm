@@ -1,0 +1,192 @@
+{
+  "about": "TPF-181 design row T-75: complete teaProduct answers in the shape rebom at relizaio/rearm dcf748ed (rebom-backend/src/services/tea/teaOutcome.ts, mapTeaRun and cliError; MESSAGES for the message) builds from rearm-cli 26.11.6 (cmd/teaMachineOutput.go, teaMachineReason and newTeaErrorDoc). The uuid in detail and url is the probe's invented one. Only (i) is recorded; the detail texts of the others follow the CLI's wording where cmd/tea.go has it and are otherwise illustrative: the mapping reads outcome, reason and httpStatus only. cliExitCode is part of rebom's TeaError; the backend's query does not select it and the client ignores it.",
+  "answers": [
+    {
+      "id": "i",
+      "source": "recorded live in tests/TPF-181/run-3.md (tester item T-9): https://example.com, a plain web site answering 404 with HTML; the CLI's APIError matches no sentinel, reason FAILED, exit 1",
+      "expected": "NOT_A_TEA_SERVER",
+      "okLine": false,
+      "teaProduct": {
+        "teaApiVersion": 1,
+        "outcome": "FAILED",
+        "error": {
+          "reason": "FAILED",
+          "cliExitCode": 1,
+          "message": "The TEA operation failed.",
+          "detail": "getting product 7f1c2a90-3b44-4c5e-9d61-0a2b3c4d5e6f: HTTP 404",
+          "url": "https://example.com/v1.0.0/product/7f1c2a90-3b44-4c5e-9d61-0a2b3c4d5e6f",
+          "httpStatus": 404,
+          "address": null,
+          "addressClass": null,
+          "phase": null,
+          "hint": null
+        }
+      }
+    },
+    {
+      "id": "ii",
+      "source": "read from the source: a TEA error body with OBJECT_UNKNOWN matches tea.ErrObjectUnknown, reason NOT_FOUND, exit 3 (rebom OUTCOME_BY_EXIT_CODE 3); live in run 3 at demo.rearmhq.com/tea",
+      "expected": "REACHABLE",
+      "okLine": false,
+      "teaProduct": {
+        "teaApiVersion": 1,
+        "outcome": "NOT_FOUND",
+        "error": {
+          "reason": "NOT_FOUND",
+          "cliExitCode": 3,
+          "message": "The TEA server does not know the requested object.",
+          "detail": "getting product 7f1c2a90-3b44-4c5e-9d61-0a2b3c4d5e6f: object unknown",
+          "url": "https://demo.rearmhq.com/tea/v1.0.0/product/7f1c2a90-3b44-4c5e-9d61-0a2b3c4d5e6f",
+          "httpStatus": 404,
+          "address": null,
+          "addressClass": null,
+          "phase": null,
+          "hint": null
+        }
+      }
+    },
+    {
+      "id": "iii",
+      "source": "read from the source: a 200 with the body {} decodes as a product with a zero uuid; exit 0, rebom outcome OK with error null",
+      "expected": "NOT_A_TEA_SERVER",
+      "okLine": true,
+      "teaProduct": {
+        "teaApiVersion": 1,
+        "outcome": "OK",
+        "error": null
+      }
+    },
+    {
+      "id": "iv",
+      "source": "read from the source: a 429 is an APIError that matches no sentinel, reason FAILED, exit 1",
+      "expected": "FAILED",
+      "okLine": false,
+      "teaProduct": {
+        "teaApiVersion": 1,
+        "outcome": "FAILED",
+        "error": {
+          "reason": "FAILED",
+          "cliExitCode": 1,
+          "message": "The TEA operation failed.",
+          "detail": "getting product 7f1c2a90-3b44-4c5e-9d61-0a2b3c4d5e6f: HTTP 429",
+          "url": "https://tea.example.org/v1.0.0/product/7f1c2a90-3b44-4c5e-9d61-0a2b3c4d5e6f",
+          "httpStatus": 429,
+          "address": null,
+          "addressClass": null,
+          "phase": null,
+          "hint": null
+        }
+      }
+    },
+    {
+      "id": "v",
+      "source": "read from the source: a 503 matches tea.ErrServer, reason SERVER_ERROR, exit 1",
+      "expected": "SERVER_ERROR",
+      "okLine": false,
+      "teaProduct": {
+        "teaApiVersion": 1,
+        "outcome": "FAILED",
+        "error": {
+          "reason": "SERVER_ERROR",
+          "cliExitCode": 1,
+          "message": "The TEA operation failed.",
+          "detail": "getting product 7f1c2a90-3b44-4c5e-9d61-0a2b3c4d5e6f: HTTP 503",
+          "url": "https://tea.example.org/v1.0.0/product/7f1c2a90-3b44-4c5e-9d61-0a2b3c4d5e6f",
+          "httpStatus": 503,
+          "address": null,
+          "addressClass": null,
+          "phase": null,
+          "hint": null
+        }
+      }
+    },
+    {
+      "id": "vi",
+      "source": "read from the source: an API key at a root without a token endpoint; exchange wraps the 404 of <root>/v1.0.0/token in teaAuthError, reason AUTH, exit 6",
+      "expected": "AUTHENTICATION_FAILED",
+      "okLine": false,
+      "teaProduct": {
+        "teaApiVersion": 1,
+        "outcome": "AUTH",
+        "error": {
+          "reason": "AUTH",
+          "cliExitCode": 6,
+          "message": "The TEA server refused the request for lack of a valid credential.",
+          "detail": "the TEA server at https://example.com has no token endpoint (HTTP 404): unset REARM_TEA_APIKEYID and REARM_TEA_APIKEY to call it without a credential",
+          "url": "https://example.com/v1.0.0/token",
+          "httpStatus": 404,
+          "address": null,
+          "addressClass": null,
+          "phase": null,
+          "hint": null
+        }
+      }
+    },
+    {
+      "id": "vii",
+      "source": "read from the source; live in run 3 with a wrong API key at demo.rearmhq.com/tea: the token endpoint refuses the key with a token error, reason AUTH, no status, exit 6",
+      "expected": "AUTHENTICATION_FAILED",
+      "okLine": false,
+      "teaProduct": {
+        "teaApiVersion": 1,
+        "outcome": "AUTH",
+        "error": {
+          "reason": "AUTH",
+          "cliExitCode": 6,
+          "message": "The TEA server refused the request for lack of a valid credential.",
+          "detail": "the TEA token endpoint refused the API key: invalid_client",
+          "url": "https://demo.rearmhq.com/tea/v1.0.0/token",
+          "httpStatus": null,
+          "address": null,
+          "addressClass": null,
+          "phase": null,
+          "hint": null
+        }
+      }
+    },
+    {
+      "id": "viii",
+      "source": "read from the source: a 2xx body above maxDocumentBytes (65536), reason DOCUMENT_BYTES, exit 9 (rebom OUTCOME_BY_EXIT_CODE 9)",
+      "expected": "NOT_A_TEA_SERVER",
+      "okLine": false,
+      "teaProduct": {
+        "teaApiVersion": 1,
+        "outcome": "LIMIT",
+        "error": {
+          "reason": "DOCUMENT_BYTES",
+          "cliExitCode": 9,
+          "message": "A limit of the TEA client was reached.",
+          "detail": "getting product 7f1c2a90-3b44-4c5e-9d61-0a2b3c4d5e6f: the document is larger than 65536 bytes",
+          "url": "https://tea.example.org/v1.0.0/product/7f1c2a90-3b44-4c5e-9d61-0a2b3c4d5e6f",
+          "httpStatus": null,
+          "address": null,
+          "addressClass": null,
+          "phase": null,
+          "hint": null
+        }
+      }
+    },
+    {
+      "id": "ix",
+      "source": "read from the source: another failure without an HTTP answer (a port without TLS), reason FAILED, no status, exit 1",
+      "expected": "FAILED",
+      "okLine": false,
+      "teaProduct": {
+        "teaApiVersion": 1,
+        "outcome": "FAILED",
+        "error": {
+          "reason": "FAILED",
+          "cliExitCode": 1,
+          "message": "The TEA operation failed.",
+          "detail": "getting product 7f1c2a90-3b44-4c5e-9d61-0a2b3c4d5e6f: tls: first record does not look like a TLS handshake",
+          "url": "https://tea.example.org/v1.0.0/product/7f1c2a90-3b44-4c5e-9d61-0a2b3c4d5e6f",
+          "httpStatus": null,
+          "address": null,
+          "addressClass": null,
+          "phase": null,
+          "hint": null
+        }
+      }
+    }
+  ]
+}

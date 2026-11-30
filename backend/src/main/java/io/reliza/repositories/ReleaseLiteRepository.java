@@ -37,4 +37,14 @@ public interface ReleaseLiteRepository extends CrudRepository<ReleaseLite, UUID>
 			+ "ORDER BY r.created_date desc LIMIT cast(:limit as bigint) OFFSET cast(:offset as bigint)",
 			nativeQuery = true)
 	List<ReleaseLite> findReleasesOfBranchLite(@Param("branch") String branch, @Param("limit") String limit, @Param("offset") String offset);
+
+	/**
+	 * Light counterpart to ReleaseRepository.findLineOrderedReleasesOfBranch (TPF-182, design 3.5.1): the branch's
+	 * releases that carry a line order, highest first, with the columns ReleaseLite maps.
+	 */
+	@Query(value = "SELECT r.uuid, r.schema_version, r.created_date, r.record_data, r.metrics_totals, r.flow_control "
+			+ "FROM rearm.releases r WHERE r.record_data->>'branch' = :branch AND r.record_data->>'lineOrder' IS NOT NULL "
+			+ "ORDER BY (r.record_data->>'lineOrder') COLLATE \"C\" DESC LIMIT cast(:limit as bigint)",
+			nativeQuery = true)
+	List<ReleaseLite> findLineOrderedReleasesOfBranchLite(@Param("branch") String branch, @Param("limit") String limit);
 }

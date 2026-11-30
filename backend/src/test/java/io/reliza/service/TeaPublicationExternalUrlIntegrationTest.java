@@ -81,7 +81,8 @@ public class TeaPublicationExternalUrlIntegrationTest extends TeaPublicationInte
 		Map<String, Object> type = data(asUser(admin, "{ __type(name: \"TeaRideAlongStatus\") { enumValues { name } } }",
 				Map.of()), "__type");
 		List<Object> names = ((List<Map<String, Object>>) type.get("enumValues")).stream().map(e -> e.get("name")).toList();
-		assertEquals(7, names.size(), names.toString());
+		// FDAW-80 added SKIPPED_VDR_SNAPSHOT, the eighth value
+		assertEquals(8, names.size(), names.toString());
 		assertTrue(names.contains("SKIPPED_LINK_NOT_HTTP_URL"), names.toString());
 	}
 

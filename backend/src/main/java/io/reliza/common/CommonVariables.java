@@ -75,6 +75,8 @@ public class CommonVariables {
 	public static final String STATUS_FIELD = "status";
 	public static final String TYPE_FIELD = "type";
 	public static final String BRANCH_FIELD = "branch";
+	/** The line order of an ingested release (TPF-182, design 3.5.1); written by the ingestion engine only. */
+	public static final String LINE_ORDER_FIELD = "lineOrder";
 	public static final String PARENT_BRANCH_FIELD = "parentBranch";
 	public static final String BRANCHES_FIELD = "branches";
 	public static final String TARGET_BRANCH_FIELD = "targetBranch";
@@ -373,6 +375,10 @@ public class CommonVariables {
 	 * name; task TEA-28): with {@link #TEA_AGGREGATE_TAG_KEY} it identifies the release's row of that name.
 	 */
 	public static final String TEA_PROFILE_NAME_TAG_KEY = "teaProfileName";
+	/** System tag on the living VEX a TEA publication serves (value {@code true}; FDAW-25 3.2). */
+	public static final String TEA_VEX_TAG_KEY = "teaVex";
+	/** System tag on the device support statement a TEA publication serves (value {@code true}; FDAW-35 3.2). */
+	public static final String TEA_DEVICE_STATEMENT_TAG_KEY = "teaDeviceStatement";
 
 	/*** K8s Labels
 	 * refer to https://helm.sh/docs/chart_best_practices/labels/
@@ -517,6 +523,14 @@ public class CommonVariables {
 
 		private ApiKeyGroupStatus () {}
 	}
+
+	/** INTERNAL groups hold FREEFORM keys and feed RBAC; CUSTOMER groups hold EXTERNAL keys and feed TEA reads only (FDAW-25). */
+	public enum ApiKeyGroupKind {
+		INTERNAL,
+		CUSTOMER;
+
+		private ApiKeyGroupKind () {}
+	}
 	
 	public enum TableName {
 		AGENTS("agents"),
@@ -587,9 +601,13 @@ public class CommonVariables {
 		PACKAGE_SETTINGS("package_settings"),
 		PERSPECTIVE("perspectives"),
 		SBOM_PROFILE("sbom_profiles"),
+		SBOM_OVERLAY_RULE("sbom_overlay_rules"),
 		SUBMISSION("submissions"),
 		TEA_PROFILE("tea_profiles"),
 		TEA_PUBLICATION("tea_publications"),
+		UPSTREAM_FOLLOWS("upstream_follows"),
+		UPSTREAM_ITEMS("upstream_items"),
+		UPSTREAM_SOURCES("upstream_sources"),
 		WEBHOOKS("webhooks"),
 		WEBHOOK_DELIVERIES("webhook_deliveries")
 		;

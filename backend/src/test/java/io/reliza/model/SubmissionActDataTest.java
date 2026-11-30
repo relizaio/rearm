@@ -103,7 +103,7 @@ class SubmissionActDataTest {
 		}
 	}
 
-	/** A record written by V107's SQL (string values, unknown keys) reads through the class. */
+	/** A record written by V108's SQL (string values, unknown keys) reads through the class. */
 	@Test
 	void aMigrationWrittenRecordReads() {
 		Map<String, Object> rec = Map.of("fromState", "ACTIVE", "toState", "FINAL", "latestVersion", 2, "beforeHash", "aa",

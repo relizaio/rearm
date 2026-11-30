@@ -143,6 +143,13 @@ public class ArtifactService {
 	@Lazy
 	@Autowired
 	private ArtifactRetentionLock artifactRetentionLock;
+
+	/**
+	 * The read-only guarantee of the ingested snapshot (TPF-182 design 3.9, TPF-195). Absent in CE, where nothing is
+	 * ingested and every check is skipped.
+	 */
+	@Autowired(required = false)
+	private UpstreamSnapshotGuard upstreamSnapshotGuard;
 	
 	@PersistenceContext
 	private EntityManager entityManager;
@@ -301,6 +308,14 @@ public class ArtifactService {
 	//Creates or Updates existing artifact
 	@Transactional
 	public Artifact createArtifact(ArtifactDto artifactDto, WhoUpdated wu) throws RelizaException{
+		// A new version of an ingested artifact is refused before anything else answers (TPF-195, path 7), decided on
+		// the organization of the stored row, not the dto's.
+		if (null != upstreamSnapshotGuard && null != artifactDto.getUuid()) {
+			Optional<ArtifactData> named = getArtifactData(artifactDto.getUuid());
+			if (named.isPresent()) {
+				upstreamSnapshotGuard.refuseIngestedArtifacts(named.get().getOrg(), List.of(named.get().getUuid()));
+			}
+		}
 		// The digest records here are the CALLER'S. addArtifactManual reaches this method
 		// directly when the mutation carries no file, and that branch would otherwise persist
 		// whatever digest records the caller sent -- including an AS_UPLOADED that nothing on
@@ -311,6 +326,7 @@ public class ArtifactService {
 		// from retainRawUpload) and persists through persistArtifact. Routing it through this
 		// guard refused the server's own records and with them every CycloneDX and SPDX upload.
 		Utils.rejectServerDerivedDigestScopes(artifactDto.getDigestRecords());
+		Utils.rejectDeclaredStorageDigestScope(artifactDto.getDigestRecords());
 		rejectReArmStorageWithoutFile(artifactDto);
 		return persistArtifact(artifactDto, wu);
 	}
@@ -347,11 +363,31 @@ public class ArtifactService {
 		}
 		if (newVersion) {
 			Optional<ArtifactData> existing = getArtifactData(artifactDto.getUuid());
-			if (existing.isPresent() && (StoredIn.REARM == existing.get().getStoredIn()
-					|| null != existing.get().getInternalBom())) {
+			if (existing.isPresent() && holdsStoredBytes(existing.get())) {
 				throw new RelizaException("A new version of this artifact must include a file.");
 			}
 		}
+	}
+
+	/** FDAW-97: the text of {@link #rejectStorageChangeOfStoredBytes}. */
+	static final String STORAGE_CHANGE_REFUSAL = "A new version of an artifact stored in ReARM must also be stored in ReARM; "
+			+ "add the external link as a new artifact.";
+
+	/** Whether ReARM holds bytes for this row: stored in ReARM, or carrying an internalBom (legacy rows have it with storedIn unset). */
+	static boolean holdsStoredBytes(ArtifactData ad) {
+		return StoredIn.REARM == ad.getStoredIn() || null != ad.getInternalBom();
+	}
+
+	/**
+	 * FDAW-97: {@link #uploadArtifact} stores nothing for a dto that is not stored in ReARM, and
+	 * persistArtifact then rebuilds the row from the dto. Over a row whose bytes ReARM holds that
+	 * rebuild drops the system tags, the digest records, the internalBom and both repository names,
+	 * and at an unchanged version the version history too. Refused whatever version the dto names.
+	 */
+	private static void rejectStorageChangeOfStoredBytes(ArtifactDto artifactDto, ArtifactData existingAd)
+			throws RelizaException {
+		if (null == existingAd || StoredIn.REARM == artifactDto.getStoredIn()) return;
+		if (holdsStoredBytes(existingAd)) throw new RelizaException(STORAGE_CHANGE_REFUSAL);
 	}
 
 	/**
@@ -491,6 +527,10 @@ public class ArtifactService {
 		}
 		Artifact a = oa.get();
 		ArtifactData ad = ArtifactData.dataFromRecord(a);
+		// The tags of an ingested artifact are part of the snapshot (TPF-195, path 8).
+		if (null != upstreamSnapshotGuard) {
+			upstreamSnapshotGuard.refuseIngestedArtifacts(ad.getOrg(), List.of(a.getUuid()));
+		}
 		
 		// Preserve non-removable (system) tags and collect their keys
 		List<TagRecord> preservedTags = new ArrayList<>();
@@ -603,6 +643,10 @@ public class ArtifactService {
 			ArtifactData artifactData = ArtifactData.dataFromRecord(artifact.get());
 			// FDAW-5: the floor of the retention lock; a file any package version pins is never archived.
 			artifactRetentionLock.assertNotArchivable(artifactData.getOrg(), artifactId);
+			// An ingested artifact is never archived, whoever asks (TPF-195, path 9).
+			if (null != upstreamSnapshotGuard) {
+				upstreamSnapshotGuard.refuseIngestedArtifacts(artifactData.getOrg(), List.of(artifactId));
+			}
 			artifactData.setStatus(StatusEnum.ARCHIVED);
 			sharedArtifactService.saveArtifact(artifact.get(), artifactData, wu);
 			archived = true;
@@ -714,6 +758,7 @@ public class ArtifactService {
 		}
 		ArtifactDto artDto = uploadDtoOf(artMap);
 		Utils.rejectServerDerivedDigestScopes(artDto.getDigestRecords());
+		Utils.rejectDeclaredStorageDigestScope(artDto.getDigestRecords());
 		validateArtifactFields(artDto);
 	}
 
@@ -745,11 +790,18 @@ public class ArtifactService {
 		// the check exists to refuse from a caller. The write at the end goes through
 		// persistArtifact, not createArtifact, for exactly that reason.
 		Utils.rejectServerDerivedDigestScopes(artifactDto.getDigestRecords());
+		Utils.rejectDeclaredStorageDigestScope(artifactDto.getDigestRecords());
 		OASResponseDto artifactUploadResponse = null;
 		ArtifactData existingAd = null;
 		if(null != artifactDto.getUuid()){
 			existingAd = getArtifactData(artifactDto.getUuid()).get();
+			// A new version of an ingested artifact is refused before anything is stored (TPF-195, path 7), decided on
+			// the organization of the stored row, not the dto's.
+			if (null != upstreamSnapshotGuard) {
+				upstreamSnapshotGuard.refuseIngestedArtifacts(existingAd.getOrg(), List.of(existingAd.getUuid()));
+			}
 		}
+		rejectStorageChangeOfStoredBytes(artifactDto, existingAd);
 		if (null == artifactDto.getUuid()) artifactDto.setUuid(UUID.randomUUID());
 
 		ArtifactFormatResolution formatResolution = resolveArtifactFormat(file, artifactDto.getType());
@@ -818,6 +870,88 @@ public class ArtifactService {
         return art.getUuid();
     }
 	
+	/**
+	 * Bytes of an ingested document as the artifact store holds them (ReARM Pro, TPF-182 design 3.10): their SHA-256
+	 * and size, the store's digest record and the repository they went to.
+	 */
+	public record IngestedBytes(String sha256, long size, DigestRecord storedDigest, String repositoryName) {}
+
+	/**
+	 * An artifact row for an ingested document (ReARM Pro, TPF-182 design 3.10). {@code internalBom} is set exactly
+	 * for an SBOM rebom stored; {@code mediaTypeTag} and {@code fileName} are constants and names the backend built,
+	 * never a server's text; {@code rebomDigest} is the digest rebom answered for a stored SBOM, null otherwise.
+	 */
+	public record IngestedArtifact(UUID org, ArtifactType type, BomFormat bomFormat, String version,
+			String mediaTypeTag, String displayIdentifier, String fileName, IngestedBytes bytes,
+			InternalBom internalBom, boolean bomCopy, String rebomDigest) {}
+
+	/**
+	 * The upload funnel's direct leg for an ingested document, first half (ReARM Pro, TPF-182 design 3.10): the bytes
+	 * pushed to the configured artifact store, addressed by their SHA-256, so a retry reuses what an earlier attempt
+	 * stored. Nothing else: no detection, no route to rebom, no interpretation, no row. Not transactional, so that the
+	 * engine pushes before its commit and never inside it.
+	 */
+	public IngestedBytes storeIngestedBytes(Resource file, String sha256, long size) throws RelizaException {
+		OASResponseDto push;
+		try {
+			push = uploadFileToConfiguredOci(file, "upstream-" + sha256, sha256);
+		} catch (RuntimeException e) {
+			log.error("The artifact store did not take an ingested file of {} bytes", size, e);
+			throw new RelizaException("The artifact store did not take the file.");
+		}
+		if (null == push || null == push.getOciResponse() || StringUtils.isEmpty(push.getOciResponse().getDigest())) {
+			throw new RelizaException("The artifact store did not return a digest for the file.");
+		}
+		DigestRecord stored = Utils.convertDigestStringToRecord(push.getOciResponse().getDigest(), DigestScope.OCI_STORAGE)
+				.orElseThrow(() -> new RelizaException("The artifact store returned a digest that does not parse."));
+		return new IngestedBytes(sha256, size, stored, push.getOciRepositoryName());
+	}
+
+	/**
+	 * The upload funnel's direct leg for an ingested document, second half (ReARM Pro, TPF-182 design 3.10): the
+	 * artifact row over bytes {@link #storeIngestedBytes} stored, inside the caller's transaction. A new row always
+	 * (it takes no artifact uuid), stored in ReARM, with the size, media type, file name and downloadable system tags
+	 * of an upload. An SBOM rebom stored has the shape of an uploaded one: its raw bytes under the digest scopes
+	 * {@code AS_UPLOADED} and {@code RAW_OCI_STORAGE} and its {@code internalBom}; every other document is a stored
+	 * file under {@code OCI_STORAGE} and {@code ORIGINAL_FILE}. Never calls rebom, the upload's lineage rule or a
+	 * parser of SARIF or CycloneDX content: an ingested document is stored and not interpreted.
+	 */
+	@Transactional
+	public Artifact storeIngestedArtifact(IngestedArtifact ia, WhoUpdated wu) throws RelizaException {
+		if (null == ia.org() || null == ia.type() || null == ia.bytes()) {
+			throw new IllegalStateException("an ingested artifact without its organization, type or bytes");
+		}
+		UUID uuid = UUID.randomUUID();
+		IngestedBytes b = ia.bytes();
+		Set<DigestRecord> digests = new HashSet<>();
+		String rawRepository = null;
+		String repository = null;
+		if (null != ia.internalBom()) {
+			digests.add(new DigestRecord(DigestAlgorithm.SHA_256, b.sha256(), DigestScope.AS_UPLOADED));
+			digests.add(new DigestRecord(b.storedDigest().algo(), b.storedDigest().digest(), DigestScope.RAW_OCI_STORAGE));
+			if (StringUtils.isNotEmpty(ia.rebomDigest())) {
+				digests.add(new DigestRecord(DigestAlgorithm.SHA_256, ia.rebomDigest(), DigestScope.REARM));
+			}
+			rawRepository = StringUtils.isNotEmpty(b.repositoryName()) ? b.repositoryName() : null;
+		} else {
+			digests.add(b.storedDigest());
+			digests.add(new DigestRecord(DigestAlgorithm.SHA_256, b.sha256(), DigestScope.ORIGINAL_FILE));
+			repository = StringUtils.isNotEmpty(b.repositoryName()) ? b.repositoryName() : null;
+		}
+		List<TagRecord> tags = new ArrayList<>();
+		tags.add(new TagRecord(CommonVariables.SIZE_FEILD, Long.toString(b.size()), Removable.NO));
+		tags.add(new TagRecord(CommonVariables.MEDIA_TYPE_FIELD, ia.mediaTypeTag(), Removable.NO));
+		tags.add(new TagRecord(CommonVariables.DOWNLOADABLE_ARTIFACT, "true", Removable.NO));
+		tags.add(new TagRecord(CommonVariables.TAG_FIELD, uuid.toString(), Removable.NO));
+		tags.add(new TagRecord(CommonVariables.FILE_NAME_FIELD, ia.fileName(), Removable.NO));
+		ArtifactDto dto = ArtifactDto.builder().uuid(uuid).org(ia.org()).type(ia.type()).bomFormat(ia.bomFormat())
+				.displayIdentifier(ia.displayIdentifier()).storedIn(StoredIn.REARM)
+				.version(StringUtils.isNotEmpty(ia.version()) ? ia.version() : "1").internalBom(ia.internalBom())
+				.digestRecords(digests).tags(tags).ociRepositoryName(repository).rawOciRepositoryName(rawRepository)
+				.bomCopy(null != ia.internalBom() ? ia.bomCopy() : null).build();
+		return persistArtifact(dto, wu);
+	}
+
 	@Transactional
 	private OASResponseDto storeArtifactOnRearmDirect (ArtifactDto artifactDto, Resource file, ArtifactData existingAd) throws RelizaException {
 		String inputVersion = artifactDto.getVersion();
@@ -832,12 +966,26 @@ public class ArtifactService {
 			}
 		}
 		artifactDto.setVersion(version);
-		DigestRecord sha256Dr = null;
-		if (null != artifactDto.getDigestRecords() && !artifactDto.getDigestRecords().isEmpty()) {
-			sha256Dr = artifactDto.getDigestRecords().stream().filter((DigestRecord dr) -> dr.algo().equals(DigestAlgorithm.SHA_256)).findFirst().orElse(null);
+		// FDAW-79: the tag is a function of the row and of the content, computed here, so no later
+		// upload (in place, racing, or failed after its push) can re-point the tag an earlier
+		// version's manifest sits under; zot drops a re-pointed tag's earlier manifest from its
+		// index at once. Every declared SHA-256 record, whatever its scope, must match the bytes,
+		// and the computed value (never the declared one) goes to the storage service as
+		// inputDigest, which checks it against the bytes it received.
+		String sha256Digest = Utils.resourceToHexSha256(file);
+		if (null != artifactDto.getDigestRecords()) {
+			for (DigestRecord dr : artifactDto.getDigestRecords()) {
+				if (null == dr) continue;
+				if (null == dr.algo()) {
+					throw new RelizaException("A declared digest record needs an algorithm.");
+				}
+				if (DigestAlgorithm.SHA_256 == dr.algo() && !sha256Digest.equalsIgnoreCase(dr.digest())) {
+					throw new RelizaException("The declared SHA-256 digest does not match the uploaded file.");
+				}
+			}
 		}
-		String sha256Digest = (null != sha256Dr) ? sha256Dr.digest() : null;
-		OASResponseDto artifactUploadResponse = uploadFileToConfiguredOci(file, artifactDto.getUuid().toString(), sha256Digest);
+		OASResponseDto artifactUploadResponse = uploadFileToConfiguredOci(file,
+				directStorageTag(artifactDto.getUuid(), sha256Digest), sha256Digest);
 		if (SpecVersion.SARIF_2_1.equals(artifactDto.getSpecVersion()) || SpecVersion.SARIF_2_0.equals(artifactDto.getSpecVersion())) {
 			try {
 				var sarifJson = Utils.readJsonFromResource(file);
@@ -1357,6 +1505,15 @@ public class ArtifactService {
 		}
 		
 		return response;
+	}
+
+	/**
+	 * The registry tag of a document stored directly in ReARM (FDAW-79): {@code <artifact uuid>-<sha256>},
+	 * which {@link #uploadFileToConfiguredOci} prefixes with {@code rearm-} (107 characters, inside
+	 * the 128 of an OCI tag). Only the same bytes on the same row reach it.
+	 */
+	static String directStorageTag(UUID artifact, String sha256) {
+		return artifact.toString() + "-" + sha256;
 	}
 
 	// Package-private rather than private so tests can stub the OCI push and exercise the

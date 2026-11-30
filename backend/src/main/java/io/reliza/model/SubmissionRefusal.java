@@ -38,7 +38,7 @@ public enum SubmissionRefusal {
 	CONFIRMATION_REQUIRED,
 	/** The second confirmer is the person who confirmed. */
 	SAME_CONFIRMER,
-	/** Only a FINAL version can be cancelled. */
+	/** The act needs a FINAL latest version. */
 	NOT_FINAL,
 	/** The replaces target is missing, foreign, not permitted or of another component: one answer for all four. */
 	REPLACES_NOT_FOUND,
@@ -53,5 +53,24 @@ public enum SubmissionRefusal {
 	/** The pinned release SBOM does not match its record. */
 	PIN_MISMATCH,
 	/** The organization's rebuild cap is reached. */
-	REBUILD_LIMIT
+	REBUILD_LIMIT,
+	/** A must-fix readiness row of the build is open (FDAW-16 3.2). */
+	MUST_FIX_OPEN,
+	/** Readiness could not be checked: a required rule has no row, or a rule could not be evaluated (FDAW-16 3.2). */
+	READINESS_CHECK_FAILED,
+	/** The act needs a Sent version and the head has none (FDAW-10). */
+	NOT_SENT,
+	/** An FDA number is not 1 to 32 letters, digits, '/' or '-' (FDAW-10). */
+	FDA_NUMBER_INVALID,
+	/** A declared date is not written as yyyy-MM-dd, or lies outside the act's window (FDAW-10). */
+	DATE_INVALID,
+	/** A decision entry without a decision, or another entry with one (FDAW-10). */
+	DECISION_INVALID,
+	/** The organization is archived: Start draft, the draft build, the preview and Finalize (FDAW-12). */
+	ORGANIZATION_ARCHIVED,
+	/**
+	 * FDA premarket is not offered to the organization: not available on the installation, or switched off by it
+	 * (FDAW-164).
+	 */
+	FDA_PREMARKET_OFF
 }

@@ -24,7 +24,7 @@ import jakarta.persistence.Table;
  * once" of a bulk claim. {@code uuid} is minted by the server before the loop and is the {@code bulkAct}
  * of every row the call wrote; a selector sweep's per-row audit rows carry it as {@code batch_id}. Inserted
  * after the loop with the final counts, so it is the receipt of a COMPLETED sweep: rows naming no receipt
- * are the trace of a sweep that did not finish. Insert-only in three layers (service, repository, V109
+ * are the trace of a sweep that did not finish. Insert-only in three layers (service, repository, V110
  * trigger). {@code selector} holds the canonical, percent-encoded namespace the query compared against.
  */
 @Entity

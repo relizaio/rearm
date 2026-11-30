@@ -41,7 +41,7 @@ public final class TeaCollectionAssembler {
 	private TeaCollectionAssembler() {}
 
 	/** Writes JSON with every object's properties sorted, so property order never moves a digest. */
-	private static final ObjectWriter SORTED_WRITER = Utils.OM.writer().with(JsonNodeFeature.WRITE_PROPERTIES_SORTED);
+	static final ObjectWriter SORTED_WRITER = Utils.OM.writer().with(JsonNodeFeature.WRITE_PROPERTIES_SORTED);
 
 	/**
 	 * The digest of an aggregate's content: a deep copy without {@code serialNumber},
@@ -149,20 +149,26 @@ public final class TeaCollectionAssembler {
 
 	/**
 	 * The ASCII comment listing every change, then the caller's comment when given: "aggregate
-	 * SBOM default regenerated: revision 1 -> 2; added: name (tea uuid); removed: ...; revised: ...".
+	 * SBOM default regenerated: revision 1 -> 2; VEX default revised: revision 1 -> 2; added: name (tea
+	 * uuid); removed: ...; revised: ...".
 	 */
 	public static String updateComment(Changes c, String callerComment) {
+		return updateComment(c, List.of(), callerComment);
+	}
+
+	/**
+	 * The comment of a version written by an act that left SBOM profile names out for lack of an SBOM (task TPF-257,
+	 * design 3.7): after the change list and before the caller's comment, the part
+	 * {@code no aggregate SBOM for <names>: the release has no SBOM}, names joined by ", ". An empty list gives the
+	 * two-argument comment exactly.
+	 */
+	public static String updateComment(Changes c, List<String> withoutAggregate, String callerComment) {
 		List<String> parts = new ArrayList<>();
 		if (c.first()) {
 			parts.add("initial publication: " + c.added().size() + (c.added().size() == 1 ? " artifact" : " artifacts"));
 		} else {
 			for (Revised r : c.revised()) {
-				if (TeaArtifactOrigin.SYNTHETIC == r.after().origin()) {
-					// task TEA-28: the revised aggregate's name, the profile name for every revision created since
-					String name = null == r.after().name() ? "" : r.after().name() + " ";
-					parts.add("aggregate SBOM " + name + "regenerated: revision " + r.before().revision() + " -> "
-							+ r.after().revision());
-				}
+				if (TeaArtifactOrigin.SYNTHETIC == r.after().origin()) parts.add(syntheticRevision(r));
 			}
 			List<Revised> realRevised = c.revised().stream().filter(r -> TeaArtifactOrigin.SYNTHETIC != r.after().origin())
 					.toList();
@@ -174,8 +180,22 @@ public final class TeaCollectionAssembler {
 					.map(r -> label(r.after()) + " revision " + r.before().revision() + " -> " + r.after().revision())
 					.collect(Collectors.joining(", ")));
 		}
+		if (null != withoutAggregate && !withoutAggregate.isEmpty()) {
+			parts.add("no aggregate SBOM for " + String.join(", ", withoutAggregate) + ": the release has no SBOM");
+		}
 		if (StringUtils.isNotBlank(callerComment)) parts.add(callerComment.strip());
 		return asciiOnly(String.join("; ", parts));
+	}
+
+	/** A revised generated entry, worded by its TEA type (FDAW-25 3.2): an SBOM, the living VEX, or any other document. */
+	private static String syntheticRevision(Revised r) {
+		TeaPublishedEntry e = r.after();
+		String revision = "revision " + r.before().revision() + " -> " + e.revision();
+		if (TeaArtifactType.VULNERABILITIES == e.teaType()) return "VEX " + e.sbomProfileName() + " revised: " + revision;
+		if (null != e.teaType() && TeaArtifactType.BOM != e.teaType()) return e.name() + " revised: " + revision;
+		// task TEA-28: the revised aggregate's name, the profile name for every revision created since
+		String name = null == e.name() ? "" : e.name() + " ";
+		return "aggregate SBOM " + name + "regenerated: " + revision;
 	}
 
 	private static String label(TeaPublishedEntry e) {

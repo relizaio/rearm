@@ -48,6 +48,7 @@ import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -92,9 +93,12 @@ import io.reliza.model.TeaProfileData.TeaRawArtifacts;
 import io.reliza.model.TeaProfileData.TeaTei;
 import io.reliza.model.TeaProfileData.TeaVisibility;
 import io.reliza.model.SbomProfileData;
+import io.reliza.model.SbomProfileData.SbomComponentScope;
 import io.reliza.model.SbomProfileData.SbomDependencyDepth;
+import io.reliza.model.SbomProfileData.SbomExcludedScope;
 import io.reliza.model.SbomProfileData.SbomInternalMetadata;
-import io.reliza.model.SbomProfileData.SbomOptionalDependencies;
+import io.reliza.model.SbomProfileData.SbomLocalPaths;
+import io.reliza.model.SbomProfileData.SbomPersonalData;
 import io.reliza.model.SbomProfileData.SbomSourceKind;
 import io.reliza.model.SbomProfileData.SbomSupportMetadata;
 import io.reliza.model.SbomProfileData.SbomVulnerabilityDocuments;
@@ -153,12 +157,17 @@ import tools.jackson.databind.node.ObjectNode;
  * CycloneDX document rooted at the release, the upload echoes the uploaded serial number) and the
  * OCI push stubbed on a spied ArtifactService. Each test uses a fresh organization whose TEA
  * profile it saves itself. The subclasses share one Spring context. {@link #asRequest} plays the
- * persistence context of a GraphQL request around an act (round 4, T-8).
+ * persistence context of a GraphQL request around an act (round 4, T-8). FDAW-164: the installation makes FDA
+ * premarket (preview) available and every test's organization switches it on, so the FDA acts, settings and the TEA
+ * device support statement behave as before the switch existed; a test of the switch turns it off in its own body.
  */
 @SpringBootTest(classes = {App.class})
+@TestPropertySource(properties = TeaPublicationIntegrationTestBase.FDA_PREMARKET_AVAILABLE)
 abstract class TeaPublicationIntegrationTestBase {
 
 	static final WhoUpdated WU = WhoUpdated.getTestWhoUpdated();
+	/** FDAW-164 3.1: the instance level of the FDA premarket switch, on for these classes. */
+	static final String FDA_PREMARKET_AVAILABLE = "relizaprops.fdaPremarketAvailable=true";
 
 	@MockitoBean RebomService rebomService;
 	@MockitoSpyBean ArtifactService artifactService;
@@ -210,9 +219,30 @@ abstract class TeaPublicationIntegrationTestBase {
 	 * internalMetadata EXCLUDE strips, so the stored aggregate shows which way its recipe said.
 	 */
 	final Set<UUID> internalMarked = ConcurrentHashMap.newKeySet();
+	/** FDAW-160: per release, a change the mocked merge applies to the document it answers, after keying its root. */
+	final Map<UUID, java.util.function.Consumer<ObjectNode>> mergedDecorators = new ConcurrentHashMap<>();
 	static final String INTERNAL_MARKER = "reliza:tea28:internal";
-	/** One rebom merge as the mock received it: the inputs, the options and the id it answered (TEA-15). */
-	record MergeCall(List<UUID> ids, RebomOptions options, UUID id) {}
+	/**
+	 * FDAW-187 R-0: when on, the mocked {@code uploadSbom} stores rebom's ingest shape ({@link #ingestShape}) in
+	 * {@link #uploadedVersions}, what {@code findBomByVersion} answers, as rebom's {@code augmentBomWithComponentContext}
+	 * stores a SYNTHETIC upload; {@link #uploaded} and the raw bytes stay as uploaded. Off by default, reset per test.
+	 */
+	volatile boolean rebomIngestShape;
+	/**
+	 * FDAW-187 I-2: when on, the draft suites' {@code generateVdr} spy writes the device link in the
+	 * {@code .73}-{@code .81} form ({@code SubmissionDraftBuildTestBase.qualifiedDeviceLink}). Off by default, reset
+	 * per test with {@link #rebomIngestShape}.
+	 */
+	volatile boolean qualifyDeviceLink;
+	/**
+	 * One rebom merge as the mock received it: the inputs, the options and the id it answered (TEA-15), and
+	 * whether the publication asked for it. Only the publication merges OMIT, and the request never carries
+	 * the mode, so {@code omit} is read from the caller's stack (FDAW-34 3.15). The known gap: an OMIT row
+	 * rebuilt by {@code reconcileMergedSbomRoutine} is merged outside
+	 * {@code generateMergedBomForPublication}, so {@code omit} calls it not OMIT. A test that narrows a read
+	 * across a reconcile reads rows, not this flag.
+	 */
+	record MergeCall(List<UUID> ids, RebomOptions options, UUID id, boolean omit) {}
 	/** Every merge, in order (TEA-15). */
 	final List<MergeCall> mergeCalls = Collections.synchronizedList(new ArrayList<>());
 	/** When set, the next merge counts {@code mergeEntered} down and blocks until {@code mergeGate} opens. */
@@ -225,13 +255,25 @@ abstract class TeaPublicationIntegrationTestBase {
 
 	Organization org;
 
+	/**
+	 * FDAW-164: a new organization with FDA premarket switched on (the class makes it available), so the submission
+	 * acts, the FDA package settings and the TEA device statement answer as they did before the switch existed.
+	 */
+	Organization fdaOrganization() throws Exception {
+		Organization o = testInitializer.obtainOrganization();
+		organizationService.setFdaPremarketOn(o.getUuid(), true, WU);
+		return o;
+	}
+
 	@BeforeEach
 	void fixtures() throws Exception {
+		rebomIngestShape = false;
+		qualifyDeviceLink = false;
 		wasSealed = licenseStatus.isSystemSealed();
 		wasLicensed = licenseStatus.isLicenseValid();
 		licenseStatus.setSystemSealed(false);
 		licenseStatus.setLicenseValid(true);
-		org = testInitializer.obtainOrganization();
+		org = fdaOrganization();
 		wireRebom();
 		OASResponseDto push = new OASResponseDto();
 		ArtifactUploadResponseDto oci = new ArtifactUploadResponseDto();
@@ -270,10 +312,17 @@ abstract class TeaPublicationIntegrationTestBase {
 		mergeInputs.add(new ArrayList<>(inv.<List<UUID>>getArgument(0)));
 		// the merge is named after the release it was asked for: the version is enough here
 		mergeOfRelease.put(id, releaseByVersion(o.version()));
-		mergeCalls.add(new MergeCall(List.copyOf(inv.<List<UUID>>getArgument(0)), o, id));
+		mergeCalls.add(new MergeCall(List.copyOf(inv.<List<UUID>>getArgument(0)), o, id, underPublicationMerge()));
 		if (Boolean.TRUE.equals(o.tldOnly())) tldOnlyMergeIds.add(id);
 		return id;
 	};
+
+	/** Whether a frame of {@code ReleaseService.generateMergedBomForPublication} is on this thread's stack. */
+	private static boolean underPublicationMerge() {
+		return StackWalker.getInstance().walk(frames -> frames.anyMatch(f ->
+				ReleaseService.class.getName().equals(f.getClassName())
+						&& "generateMergedBomForPublication".equals(f.getMethodName())));
+	}
 
 	void wireRebom() throws Exception {
 		when(rebomService.mergeAndStoreBoms(anyList(), any(), any())).thenAnswer(mergeAnswer);
@@ -287,6 +336,8 @@ abstract class TeaPublicationIntegrationTestBase {
 			} else {
 				doc = mergedDocument(release, null == release ? List.of() : mergedPurls.getOrDefault(release, List.of()));
 			}
+			keyRoot(doc, release);
+			if (null != release && mergedDecorators.containsKey(release)) mergedDecorators.get(release).accept((ObjectNode) doc);
 			if (null != release && internalMarked.contains(release)) {
 				for (JsonNode c : doc.get("components")) {
 					((ObjectNode) c).putArray("properties").addObject().put("name", INTERNAL_MARKER).put("value", "1");
@@ -302,7 +353,8 @@ abstract class TeaPublicationIntegrationTestBase {
 			JsonNode bom = inv.getArgument(0);
 			String serial = bom.get("serialNumber").asText();
 			uploaded.put(UUID.fromString(serial.replace("urn:uuid:", "")), bom.deepCopy());
-			uploadedVersions.put(serial.replace("urn:uuid:", "") + ":" + bom.path("version").asInt(), bom.deepCopy());
+			uploadedVersions.put(serial.replace("urn:uuid:", "") + ":" + bom.path("version").asInt(),
+					rebomIngestShape ? ingestShape(bom) : bom.deepCopy());
 			String digest = Utils.bytesToHexSha256(Utils.OM.writeValueAsBytes(bom));
 			RebomOptions meta = new RebomOptions(null, null, null, ArtifactBelongsTo.SYNTHETIC, null, false, false,
 					null, null, null, null, null, null, null,
@@ -320,11 +372,37 @@ abstract class TeaPublicationIntegrationTestBase {
 
 	final Map<String, UUID> releasesByVersion = new ConcurrentHashMap<>();
 
+	/**
+	 * FDAW-16 4.3: whether the mocked merge gives its root a purl, as rebom's merge does. Off by default, so the TEA
+	 * suites read the documents they always read; the draft suites turn it on, because the readiness gate counts a
+	 * root without a key as a component without an identifier (row 11).
+	 */
+	volatile boolean keyedMergeRoot;
+
 	/** The merges of {@code release}, in order (TEA-15). */
 	List<MergeCall> mergesOf(UUID release) {
 		synchronized (mergeCalls) {
 			return mergeCalls.stream().filter(m -> release.equals(mergeOfRelease.get(m.id()))).toList();
 		}
+	}
+
+	/** The publication's own merges of every release, in order: they are OMIT (TEA-15), a VEX's are PLACEHOLDER (FDAW-34 3.14). */
+	List<MergeCall> omitMerges() {
+		synchronized (mergeCalls) {
+			return mergeCalls.stream().filter(MergeCall::omit).toList();
+		}
+	}
+
+	/** The merges that are not {@link #omitMerges}, in order: a VEX's or an export's PLACEHOLDER merges (FDAW-34 3.15). */
+	List<MergeCall> nonOmitMerges() {
+		synchronized (mergeCalls) {
+			return mergeCalls.stream().filter(m -> !m.omit()).toList();
+		}
+	}
+
+	/** {@link #omitMerges} of {@code release}. */
+	List<MergeCall> omitMergesOf(UUID release) {
+		return mergesOf(release).stream().filter(MergeCall::omit).toList();
 	}
 
 	/** Task TEA-28: whether the aggregate row's stored document kept {@link #INTERNAL_MARKER} (internal metadata INCLUDE). */
@@ -333,6 +411,58 @@ abstract class TeaPublicationIntegrationTestBase {
 		JsonNode doc = uploaded.get(serial);
 		assertNotNull(doc, "no upload of " + aggregateRow);
 		return doc.toString().contains(INTERNAL_MARKER);
+	}
+
+	/**
+	 * FDAW-16 4.3: under {@link #keyedMergeRoot}, the mocked merge's root named with a purl, as rebom's merge names it
+	 * (establishPurl); the suites that answer {@code findBomByIdJson} themselves call it too. Returns {@code doc}.
+	 */
+	JsonNode keyRoot(JsonNode doc, UUID release) {
+		if (keyedMergeRoot) {
+			((ObjectNode) doc.get("metadata").get("component")).put("purl", "pkg:generic/release-" + release + "@1.0.0");
+		}
+		return doc;
+	}
+
+	/** rebom's ingest qualifier, as {@code establishPurl} adds {@code qualifiers.belongsTo} (FDAW-187 R-0). */
+	static final String INGEST_QUALIFIER = "belongsto=SYNTHETIC";
+
+	/** {@code ref} with {@link #INGEST_QUALIFIER} appended: after {@code ?}, or {@code &} when it has qualifiers. */
+	static String ingestQualified(String ref) {
+		return ref + (ref.contains("?") ? "&" : "?") + INGEST_QUALIFIER;
+	}
+
+	/**
+	 * FDAW-187 R-0: a copy of {@code doc} in rebom's ingest shape. The root's {@code bom-ref} and {@code purl}, each
+	 * where present, get {@link #ingestQualified}; the {@code dependencies} entry whose {@code ref} was the old root
+	 * bom-ref, and every {@code dependsOn} naming it, are repointed to the new one. A root without a {@code bom-ref}
+	 * is left alone (the rig does not imitate rebom inventing a root).
+	 */
+	static JsonNode ingestShape(JsonNode doc) {
+		JsonNode copy = doc.deepCopy();
+		JsonNode root = copy.path("metadata").path("component");
+		if (!(root instanceof ObjectNode r) || !r.path("bom-ref").isString() || r.path("bom-ref").asString().isBlank()) {
+			return copy;
+		}
+		String old = r.path("bom-ref").asString();
+		String qualified = ingestQualified(old);
+		r.put("bom-ref", qualified);
+		if (r.path("purl").isString() && !r.path("purl").asString().isBlank()) {
+			r.put("purl", ingestQualified(r.path("purl").asString()));
+		}
+		JsonNode deps = copy.path("dependencies");
+		if (deps.isArray()) {
+			for (JsonNode dep : deps) {
+				if (!(dep instanceof ObjectNode d)) continue;
+				if (old.equals(d.path("ref").asString(null))) d.put("ref", qualified);
+				if (d.path("dependsOn") instanceof ArrayNode on) {
+					for (int i = 0; i < on.size(); i++) {
+						if (old.equals(on.get(i).asString(null))) on.set(i, on.stringNode(qualified));
+					}
+				}
+			}
+		}
+		return copy;
 	}
 
 	UUID releaseByVersion(String version) {
@@ -408,10 +538,12 @@ abstract class TeaPublicationIntegrationTestBase {
 
 	static SbomProfileInputDto.SbomProfileInputDtoBuilder recipeInput() {
 		return SbomProfileInputDto.builder().dependencyDepth(SbomDependencyDepth.FULL)
-				.optionalDependencies(SbomOptionalDependencies.INCLUDE).structure(BomStructureType.FLAT)
+				.componentScope(SbomComponentScope.ALL).structure(BomStructureType.FLAT)
 				.sources(Set.of(SbomSourceKind.DELIVERABLE, SbomSourceKind.RELEASE, SbomSourceKind.SOURCE_CODE))
 				.excludedCoverage(Set.of()).supportMetadata(SbomSupportMetadata.EXCLUDE)
-				.internalMetadata(SbomInternalMetadata.EXCLUDE).vulnerabilityDocuments(SbomVulnerabilityDocuments.NONE);
+				.internalMetadata(SbomInternalMetadata.EXCLUDE).vulnerabilityDocuments(SbomVulnerabilityDocuments.NONE)
+				.excludedScope(SbomExcludedScope.EXCLUDE).personalData(SbomPersonalData.EXCLUDE)
+				.localPaths(SbomLocalPaths.EXCLUDE);
 	}
 
 	/** A COMPONENT OVERRIDE row with the given exposure knobs and the org fixture's shape knobs. */
@@ -618,6 +750,9 @@ abstract class TeaPublicationIntegrationTestBase {
 	static final String COLLECTIONS_WITH_SIGNATURES = "query($p: ID!) { teaPublicationCollections(publication: $p) "
 			+ "{ version document entries { artifact signatureArtifact signatureRevision } } }";
 	static final String PUBLISH_PROG = "mutation($r: ID!) { publishReleaseOnTeaProgrammatic(release: $r) { "
+			+ "outcome publication { uuid } } }";
+	/** FDAW-85 row 4: the programmatic republish. */
+	static final String REPUBLISH_PROG = "mutation($r: ID!) { republishReleaseOnTeaProgrammatic(release: $r) { "
 			+ "outcome publication { uuid } } }";
 
 	UUID product(List<UUID> children) throws Exception {

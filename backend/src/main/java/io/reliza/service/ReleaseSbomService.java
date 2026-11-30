@@ -19,6 +19,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import io.reliza.common.CommonVariables;
 import io.reliza.common.CommonVariables.Removable;
@@ -74,6 +75,9 @@ public class ReleaseSbomService {
 	@Autowired private GetComponentService getComponentService;
 	@Autowired private RebomService rebomService;
 
+	/** FDAW-85: the refusal of a call made inside a transaction; a fixed sentence, served by the TEA route. */
+	static final String IN_TRANSACTION_TEXT = "the release SBOM cannot be stored inside an open transaction";
+
 	/** Through the proxy, so {@link #recordVersion} runs in its own transaction. */
 	@Autowired @Lazy private ReleaseSbomService self;
 
@@ -87,13 +91,26 @@ public class ReleaseSbomService {
 	 * The identity's version for {@code document} (3.3): reuse of the latest version when its content
 	 * digest is equal, else a new revision uploaded, read back and recorded. {@code document} is the
 	 * merged document with rebom's producer link stripped; the caller holds {@code lease}, the lease of
-	 * {@code rd}. Uploads only: the caller binds the artifact when {@code needsBind}.
+	 * {@code rd}. Uploads only: the caller binds the artifact when {@code needsBind}. FDAW-70: before it
+	 * decides anything it records a version the head's row stores above the head; it reuses a version only
+	 * while the identity is in step with its row; and it numbers a new revision above the head, the row and
+	 * rebom, so a bump stored and not recorded never wedges the identity.
 	 *
+	 * @throws IllegalStateException when a transaction is active on the calling thread (FDAW-85), before any
+	 *         read or write: the upload would join it while the version row commits on its own
 	 * @throws IllegalArgumentException when {@code lease} is another release's
 	 * @throws RelizaException when the upload, the read-back or the rows fail; nothing is pinned then
 	 */
 	public EnsureOutcome ensureVersion(ReleaseData rd, String profileName, JsonNode document,
 			TeaPublishLock.Lease lease, ReleaseSbomWriter writer, WhoUpdated wu) throws RelizaException {
+		if (TransactionSynchronizationManager.isActualTransactionActive()) {
+			IllegalStateException refused = new IllegalStateException(IN_TRANSACTION_TEXT);
+			log.error("release SBOM of release {}: ensureVersion was called inside a transaction"
+					+ " (name {}, read-only {}); refused before any read or write", null == rd ? null : rd.getUuid(),
+					TransactionSynchronizationManager.getCurrentTransactionName(),
+					TransactionSynchronizationManager.isCurrentTransactionReadOnly(), refused);
+			throw refused;
+		}
 		if (null == lease || !rd.getUuid().equals(lease.release())) {
 			throw new IllegalArgumentException("ensureVersion of release " + rd.getUuid()
 					+ " was called with the lease of release " + (null == lease ? null : lease.release()));
@@ -103,13 +120,26 @@ public class ReleaseSbomService {
 		// 1. the head, else an adopted pre-identity TEA row, else a fresh identity
 		Optional<ReleaseSbom> head = releaseSbomRepository.findByReleaseAndProfileName(rd.getUuid(), profileName);
 		if (head.isEmpty()) head = adopt(rd, profileName, label, wu);
+
+		// 2. FDAW-70: the head's row, and the head brought in step with it before anything is decided
+		ArtifactData existing = null;
+		if (head.isPresent()) {
+			ReleaseSbom h = head.get();
+			existing = artifactService.getArtifactData(h.getArtifact()).orElseThrow(
+					() -> new RelizaException("release SBOM " + h.getUuid() + " of release " + label + ": its artifact "
+							+ h.getArtifact() + " is missing"));
+			if (recordStored(rd, h, existing, profileName, label)) {
+				head = releaseSbomRepository.findByReleaseAndProfileName(rd.getUuid(), profileName);
+			}
+		}
 		String digest = TeaCollectionAssembler.contentDigest(document);
 		Optional<ReleaseSbomVersionData> latest = head
 				.flatMap(h -> releaseSbomVersionRepository.latest(h.getUuid()))
 				.map(ReleaseSbomVersion::toData);
+		boolean inStep = head.isEmpty() || inStep(head.get(), existing, latest, profileName, label);
 
-		// 2. equal content: reuse the latest version, upload nothing
-		if (latest.isPresent() && digest.equals(latest.get().getContentDigest())) {
+		// 3. equal content on an identity in step with its row: reuse the latest version, upload nothing
+		if (inStep && latest.isPresent() && digest.equals(latest.get().getContentDigest())) {
 			ReleaseSbomRef pin = latest.get().toRef();
 			if (Kind.TEA == writer.kind()) {
 				ArtifactData stored = artifactService.getArtifactData(pin.artifact()).orElseThrow(
@@ -120,14 +150,9 @@ public class ReleaseSbomService {
 			return new EnsureOutcome(pin, false, needsBind(rd, pin.artifact()));
 		}
 
-		// 3. a new revision: version 1 under a fresh serial, or the head's latest plus one
+		// 4. a new revision: version 1 under a fresh serial, or one above the head, the row and rebom
 		UUID serial = head.map(ReleaseSbom::getUuid).orElseGet(UUID::randomUUID);
-		int version = head.map(h -> h.getLatestVersion() + 1).orElse(1);
-		ArtifactData existing = head.flatMap(h -> artifactService.getArtifactData(h.getArtifact())).orElse(null);
-		if (head.isPresent() && null == existing) {
-			throw new RelizaException("release SBOM " + serial + " of release " + label + ": its artifact "
-					+ head.get().getArtifact() + " is missing");
-		}
+		int version = head.isEmpty() ? 1 : nextVersion(rd, head.get(), existing, profileName, label);
 		ObjectNode doc = (ObjectNode) document.deepCopy();
 		doc.put("serialNumber", "urn:uuid:" + serial);
 		doc.put("version", version);
@@ -151,7 +176,7 @@ public class ReleaseSbomService {
 		// retried under a fresh serial (security F-5): that would re-mint an identity already pinned.
 		UUID written = syntheticArtifactService.upload(rd.getUuid(), dto, new NamedBytes(bytes, fileName), options, wu);
 
-		// 4. read-back: what rebom stored must carry the serial, the version and a retained digest
+		// 5. read-back: what rebom stored must carry the serial, the version and a retained digest
 		ArtifactData stored = artifactService.getArtifactData(written).orElse(null);
 		Optional<String> sha = null == stored ? Optional.empty()
 				: TeaPublicationService.digestOf(stored, DigestScope.AS_UPLOADED);
@@ -162,7 +187,7 @@ public class ReleaseSbomService {
 					+ ": rebom stored it under another serial or version (sent " + serial + " version " + version + ")");
 		}
 
-		// 5. the rows, in their own transaction, before the caller's act commits
+		// 6. the rows, in their own transaction, before the caller's act commits
 		if (latest.isPresent() && null != latest.get().getWriter()
 				&& !Objects.equals(latest.get().getRecipe(), writer.recipe())) {
 			ReleaseSbomVersionData l = latest.get();
@@ -192,7 +217,7 @@ public class ReleaseSbomService {
 			throw e;
 		}
 
-		// 6. the pin
+		// 7. the pin
 		ReleaseSbomRef pin = v.toRef();
 		return new EnsureOutcome(pin, true, needsBind(rd, pin.artifact()));
 	}
@@ -250,6 +275,92 @@ public class ReleaseSbomService {
 						+ ": the head of profile " + v.getProfileName() + " is not this serial"));
 		h.advance(v.getVersion(), v.getArtifact());
 		releaseSbomRepository.save(h);
+	}
+
+	// ------------------------------------------------------------------ reconcile (FDAW-70)
+
+	/**
+	 * FDAW-70 3.4 step 3: when the head's row stores a version above the head, by any amount, and the row
+	 * proves it (the head's serial, an AS_UPLOADED sha256, the system content digest tag), that version is
+	 * recorded with no writer and the head advances to it; a number in between gets no row. Answers whether
+	 * it recorded. A failure of the record leaves this call as it is thrown: nothing is uploaded after it.
+	 */
+	private boolean recordStored(ReleaseData rd, ReleaseSbom h, ArtifactData row, String profileName, String label)
+			throws RelizaException {
+		int recorded = h.getLatestVersion();
+		Optional<Integer> stored = TeaPublicationService.parseRevision(row.getVersion());
+		Optional<String> sha = TeaPublicationService.digestOf(row, DigestScope.AS_UPLOADED);
+		String content = TeaPublicationService.systemTagValue(row, CommonVariables.TEA_CONTENT_DIGEST_TAG_KEY)
+				.orElse(null);
+		if (null == row.getInternalBom() || !h.getUuid().equals(row.getInternalBom().id()) || sha.isEmpty()
+				|| StringUtils.isBlank(content) || stored.isEmpty() || stored.get() <= recorded) {
+			return false;
+		}
+		ReleaseSbomVersionData v = new ReleaseSbomVersionData();
+		v.setUuid(h.getUuid());
+		v.setVersion(stored.get());
+		v.setOrg(rd.getOrg());
+		v.setRelease(rd.getUuid());
+		v.setProfileName(profileName);
+		v.setArtifact(row.getUuid());
+		v.setSha256(sha.get().toLowerCase());
+		v.setContentDigest(content);
+		record(new VersionWrite(v, false), rd);
+		log.warn("release SBOM {} of release {} profile {}: version {} was stored on artifact {} and never recorded "
+				+ "(the head was at {}); recorded now", h.getUuid(), label, profileName, stored.get(), row.getUuid(),
+				recorded);
+		return true;
+	}
+
+	/**
+	 * FDAW-70 3.4 step 3, "in step": the row carries the head's serial at the head's latest version, a latest
+	 * version row exists, and the row's AS_UPLOADED sha256 is that version row's (letter case aside). Out of
+	 * step is logged once at ERROR and never thrown: the caller then uploads a new revision instead of reusing.
+	 */
+	private boolean inStep(ReleaseSbom h, ArtifactData row, Optional<ReleaseSbomVersionData> latest,
+			String profileName, String label) {
+		String reason = null;
+		Optional<String> sha = TeaPublicationService.digestOf(row, DigestScope.AS_UPLOADED);
+		if (null == row.getInternalBom() || !h.getUuid().equals(row.getInternalBom().id())) {
+			reason = "the row carries serial " + (null == row.getInternalBom() ? null : row.getInternalBom().id());
+		} else if (TeaPublicationService.parseRevision(row.getVersion()).orElse(-1) != h.getLatestVersion()) {
+			reason = "the versions differ";
+		} else if (latest.isEmpty()) {
+			reason = "no version row records the head's version";
+		} else if (sha.isEmpty()) {
+			reason = "the row has no upload digest";
+		} else if (!sha.get().equalsIgnoreCase(latest.get().getSha256())) {
+			reason = "the row's upload digest is not the version row's";
+		}
+		if (null == reason) return true;
+		log.error("release SBOM {} of release {} profile {}: the head at version {} is out of step with artifact {} "
+				+ "at version {}: {}; a new revision is uploaded", h.getUuid(), label, profileName, h.getLatestVersion(),
+				row.getUuid(), row.getVersion(), reason);
+		return false;
+	}
+
+	/**
+	 * FDAW-70 3.4 step 6: one above the greatest of the head's latest version, the row's stored version and
+	 * rebom's newest version of the serial; an unreadable or absent number counts as 0.
+	 */
+	private int nextVersion(ReleaseData rd, ReleaseSbom h, ArtifactData row, String profileName, String label) {
+		int recorded = h.getLatestVersion();
+		int stored = TeaPublicationService.parseRevision(row.getVersion()).orElse(0);
+		int engine = 0;
+		try {
+			engine = TeaPublicationService
+					.parseRevision(artifactService.getArtifactBomLatestVersion(h.getUuid(), rd.getOrg())).orElse(0);
+		} catch (RelizaException e) {
+			log.warn("release SBOM {} of release {} profile {}: rebom's newest version of {} could not be read: {}",
+					h.getUuid(), label, profileName, h.getUuid(), e.getMessage());
+		}
+		int version = Math.max(recorded, Math.max(stored, engine)) + 1;
+		if (version != recorded + 1) {
+			log.warn("release SBOM {} of release {} profile {}: continuing at version {}: the head records {}, the "
+					+ "artifact row {}, rebom {}", h.getUuid(), label, profileName, version, recorded, row.getVersion(),
+					engine);
+		}
+		return version;
 	}
 
 	// ------------------------------------------------------------------ adoption (3.3)

@@ -34,6 +34,8 @@ import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.CollectionUtils;
 
 import jakarta.persistence.EntityManager;
@@ -66,6 +68,7 @@ import io.reliza.model.ReleaseData;
 import io.reliza.model.RearmIdentifier;
 import io.reliza.model.RearmIdentifierType;
 import io.reliza.model.ReleaseSbomComponent;
+import io.reliza.model.OverlayRuleRef;
 import io.reliza.model.SbomComponent;
 import io.reliza.model.SbomComponentData;
 import io.reliza.model.SbomComponentFlowControl;
@@ -82,6 +85,7 @@ import io.reliza.model.SupportBulkActKind;
 import io.reliza.model.SupportBulkOutcome;
 import io.reliza.model.SupportBulkResult;
 import io.reliza.model.SupportBulkSelector;
+import io.reliza.model.SupportClaimConflict;
 import io.reliza.model.SupportData;
 import io.reliza.model.SupportMilestoneFact;
 import io.reliza.model.SupportMilestoneType;
@@ -162,6 +166,8 @@ public class SbomComponentService {
 	@Autowired private ComponentKindPolicy componentKindPolicy;
 	@Autowired private SupportBulkActService supportBulkActService;
 	@Autowired private SbomComponentOverlayRepository sbomComponentOverlayRepository;
+	// @Lazy: the rule pass writes overlay rows through SbomComponentOverlayService, which reads this service.
+	@Autowired @Lazy private SbomOverlayRuleService sbomOverlayRuleService;
 
 	/**
 	 * Self-injection so {@link #processPendingReconciles(int)} can call the
@@ -1074,6 +1080,37 @@ private static int currentReconcileFailureCount(Release r) {
 	}
 
 	/**
+	 * Gives the reconciled components their RULE overlay rows (FDAW-20 3.5) once the reconcile commits, when
+	 * the organization holds an ACTIVE rule. The pass runs in its own page transactions; a failure is logged
+	 * and never fails the reconcile: the component then has no RULE row until a matching rule is next saved.
+	 * Package-private for the vendored verbs (FDAW-151 3.2a), which run it for their one key.
+	 */
+	void applyOverlayRulesAfterCommit(UUID orgUuid, Collection<String> reconciledKeys) {
+		// Null only in a rig that builds this service by hand without the rule service.
+		if (null == sbomOverlayRuleService || reconciledKeys.isEmpty() || !sbomOverlayRuleService.hasActiveRules(orgUuid)) {
+			return;
+		}
+		List<String> keys = List.copyOf(reconciledKeys);
+		Runnable pass = () -> {
+			try {
+				sbomOverlayRuleService.applyToKeys(orgUuid, keys);
+			} catch (RuntimeException e) {
+				log.error("Overlay rule pass after reconcile failed for org {} over {} keys", orgUuid, keys.size(), e);
+			}
+		};
+		if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+			pass.run();
+			return;
+		}
+		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+			@Override
+			public void afterCommit() {
+				pass.run();
+			}
+		});
+	}
+
+	/**
 	 * Parse one canonical artifact's BOM via rebom and write the
 	 * per-component {@code artifact_sbom_components} rows. Called only
 	 * when the canonical's rows don't already exist on disk.
@@ -1141,6 +1178,7 @@ private static int currentReconcileFailureCount(Release r) {
 
 		// Upsert canonical sbom_components and get back canonical→uuid map.
 		Map<String, UUID> canonicalToUuid = upsertSbomComponents(componentAggs.values(), orgUuid);
+		applyOverlayRulesAfterCommit(orgUuid, canonicalToUuid.keySet());
 
 		// Write one artifact_sbom_components row per component in this BOM.
 		List<ArtifactSbomComponent> rows = new ArrayList<>(componentAggs.size());
@@ -2851,7 +2889,20 @@ private static int currentReconcileFailureCount(Release r) {
 	@Transactional
 	public SbomComponentSupport setSbomComponentSupport(UUID sbomComponentUuid,
 			SupportAttestationRequest request, UUID assertedBy) {
-		return applySupport(sbomComponentUuid, request, SupportSource.MANUAL, assertedBy, null, null);
+		return applySupport(sbomComponentUuid, request, SupportSource.MANUAL, assertedBy, null, null, null);
+	}
+
+	/**
+	 * The overlay rule pass's support write (FDAW-20 3.9 item 3): {@link #applySupport} with
+	 * {@link SupportSource#RULE}, no asserter, no batch and no bulk act, so the support audit row is written as
+	 * for every write and the {@code support:} fingerprint line and its count term move with it. Called inside
+	 * the pass's page transaction, for a rule-owned row only ({@code SupportData.ruleOwned}); the stored
+	 * {@code SupportData.rule} is {@code rule}.
+	 */
+	@Transactional
+	public SbomComponentSupport setSbomComponentSupportByRule(UUID sbomComponentUuid,
+			SupportAttestationRequest request, OverlayRuleRef rule) {
+		return applySupport(sbomComponentUuid, request, SupportSource.RULE, null, null, null, rule);
 	}
 
 	/** How many times a single attestation write is retried against a concurrent writer. */
@@ -2931,10 +2982,13 @@ private static int currentReconcileFailureCount(Release r) {
 	 *        into the payload: {@code SupportData.bulkAct} when the call carried a level,
 	 *        {@code JustifiedUnknown.bulkAct} when it carried the unknown. Never emitted; a
 	 *        client-supplied id never reaches it.
+	 * @param rule the SUPPORT rule and version a RULE write comes from (FDAW-20 3.9 item 3), null for every
+	 *        other source. Stored as {@code SupportData.rule} when {@code source} is RULE; a write that keeps
+	 *        the level claim keeps the stored one; any other write drops it.
 	 */
 	private SbomComponentSupport applySupport(UUID sbomComponentUuid,
 			SupportAttestationRequest unboundedRequest, SupportSource source, UUID assertedBy,
-			UUID batchId, UUID bulkAct) {
+			UUID batchId, UUID bulkAct, OverlayRuleRef rule) {
 		// Bounds first, before any read: the stored-result invariant of FDAW-14 3.2 item 1, so a caller
 		// that is not the resolver is bounded too. The bound keeps presence: "" stays the clear signal.
 		SupportAttestationRequest request = SupportTextBounds.bounded(unboundedRequest);
@@ -3101,8 +3155,15 @@ private static int currentReconcileFailureCount(Release r) {
 		// (thisAssessment) and nothing else, and the caller is named on the unknown and on the audit row
 		// only. Otherwise an end-of-support sweep by one user over up to 1000 rows another user attested
 		// would name the sweeper as attester of every level in the addendum and the SBOM declarations.
-		boolean keepsLevelClaim = request.isUnknownOnly() && null != existing
-				&& null != existing.levelOfSupport();
+		//
+		// A PERSON'S WRITE THAT LEAVES THE LEVEL CLAIM ON A ROW A RULE WROTE KEEPS IT THE RULE'S (FDAW-20 3.9
+		// item 7): a date-only or note-only write carries no level, justification, party or state, so the level
+		// claim stays as the rule wrote it (source RULE, no asserter, its assessedAt and rule ref), and the
+		// person is named on their own part only: the staged milestone, the unknown and the audit row. Such a
+		// row is then not rule-owned (SupportData.ruleOwned), so the pass leaves it.
+		boolean keepsLevelClaim = null != existing && null != existing.levelOfSupport()
+				&& (request.isUnknownOnly()
+						|| (SupportSource.RULE == existing.assessmentSource() && request.leavesLevelClaim()));
 		String assessedAt;
 		if (keepsLevelClaim && null != existing.assessedAt()) {
 			assessedAt = existing.assessedAt();
@@ -3140,13 +3201,16 @@ private static int currentReconcileFailureCount(Release r) {
 				request.state() != null ? request.state()
 						: (existing == null ? SupportState.ATTESTED : existing.state()),
 				request.party() != null || existing == null ? request.party() : existing.party(),
-				// NOTE for whoever adds the first non-MANUAL writer: this overwrites the
+				// NOTE for whoever adds the next non-MANUAL writer: this overwrites the
 				// record-level assessment source unconditionally. An ENRICHED touch on a
 				// human-attested "nothing published" row would erase the only evidence a
 				// human attested it, and drop it out of countAttestedNonRootByOrg. Decide
-				// the precedence rule there; today MANUAL is the only writer. The first
-				// exception is the unknown-only clause (keepsLevelClaim, above): an unknown-only
-				// write keeps the stored source and asserter of a level.
+				// the precedence rule there. RULE (FDAW-20 3.9) is the first non-MANUAL
+				// writer; its precedence is that the pass writes only rule-owned rows
+				// (SupportData.ruleOwned, 3.9 item 4), so it never overwrites a person's row, and
+				// a person's write that leaves the level claim keeps it the rule's (item 7). The
+				// exception to the overwrite is keepsLevelClaim, above: such a write keeps the
+				// stored source and asserter of a level.
 				keepsLevelClaim ? existing.assessmentSource() : source,
 				assessedAt,
 				keepsLevelClaim ? existing.assertedBy() : assertedBy,
@@ -3160,7 +3224,10 @@ private static int currentReconcileFailureCount(Release r) {
 				mergedUnknowns(existing, request, bulkAct, assertedBy, thisAssessment),
 				// The bulk label of the LEVEL: set by the call that carried a level, kept otherwise; a
 				// single re-assessment of the level is no longer a bulk claim.
-				null != request.levelOfSupport() ? bulkAct : (null == existing ? null : existing.bulkAct()));
+				null != request.levelOfSupport() ? bulkAct : (null == existing ? null : existing.bulkAct()),
+				// The rule that wrote the level claim (FDAW-20 3.9 item 3): this write's when a rule made it,
+				// the stored one while the claim is kept, none once a person takes the level over.
+				SupportSource.RULE == source ? rule : (keepsLevelClaim ? existing.rule() : null));
 
 		// INVARIANT ON THE STORED RESULT, not on the request. A negative claim about a named
 		// third party's project must carry its basis: that is the substantiation record, the
@@ -3176,6 +3243,13 @@ private static int currentReconcileFailureCount(Release r) {
 				&& (null == data.justification() || data.justification().isBlank())) {
 			throw new IllegalArgumentException(
 					"justification is required for levelOfSupport " + data.levelOfSupport());
+		}
+		// FDAW-161 3.4 item 2, also on the stored result: a bulk write that would leave the component saying actively
+		// maintained with the end-of-support reason community project (one half from this act, the other already
+		// stored) fails this component only. A person's single write saves it (readiness flags it); a rule's write
+		// is planned around it before any write (SupportRulePlan), so it is never refused here.
+		if (null != bulkAct && SupportClaimConflict.contradicts(data)) {
+			throw new IllegalArgumentException(SupportClaimConflict.BULK_ROW_REFUSED);
 		}
 
 		row.setCanonicalPurl(sc.getCanonicalPurl());
@@ -3243,9 +3317,10 @@ private static int currentReconcileFailureCount(Release r) {
 	/**
 	 * The end-of-support justified unknown's request rules that need no read (FDAW-14 3.2 items 1, 2,
 	 * 4): an accepted code, OTHER with a text, never beside a date, and a clear with a reason. The text
-	 * is already bounded.
+	 * is already bounded. The setSbomComponentSupport resolver calls it too, before any read, so a bad
+	 * request is a BAD_REQUEST and reads nothing (FDAW-183).
 	 */
-	private static void validateEndOfSupportUnknown(SupportAttestationRequest request) {
+	public static void validateEndOfSupportUnknown(SupportAttestationRequest request) {
 		JustifiedUnknownInput unknown = request.endOfSupportUnknown();
 		if (null != unknown) {
 			JustifiedUnknownField.END_OF_SUPPORT.validate(unknown.code(), unknown.text());
@@ -3587,6 +3662,18 @@ private static int currentReconcileFailureCount(Release r) {
 	}
 
 	/**
+	 * Refuses a bulk request that itself carries both halves of a contradicting pair (FDAW-161 3.4 item 1): the level
+	 * actively maintained with the end-of-support reason community project. Reads only the request, with no
+	 * database access, so the resolvers run it before authorization; nothing is written and no act is recorded.
+	 */
+	public static void requireNoBulkClaimConflict(SupportAttestationRequest request) {
+		if (null != request && SupportClaimConflict.contradicts(request.levelOfSupport(),
+				null == request.endOfSupportUnknown() ? null : request.endOfSupportUnknown().code())) {
+			throw new IllegalArgumentException(SupportClaimConflict.BULK_REQUEST_REFUSED);
+		}
+	}
+
+	/**
 	 * The non-root components of the org matching the selector, within {@code releaseComponents} when
 	 * given (the release scope), at most {@code BULK_SUPPORT_MAX_IDS + 1}: the bounded count every
 	 * selector path runs FIRST, after the caller's gate and before any component row is loaded
@@ -3617,6 +3704,7 @@ private static int currentReconcileFailureCount(Release r) {
 			UUID releaseUuid, Collection<UUID> releaseComponents, SupportAttestationRequest unboundedRequest,
 			UUID assertedBy) {
 		SupportAttestationRequest request = SupportTextBounds.bounded(unboundedRequest);
+		requireNoBulkClaimConflict(request);
 		requireSelectorFact(request);
 		List<UUID> ids = resolveSupportSelector(orgUuid, selector, releaseComponents);
 		if (ids.size() > BULK_SUPPORT_MAX_IDS) {
@@ -3696,6 +3784,7 @@ private static int currentReconcileFailureCount(Release r) {
 	public SupportBulkRun bulkSetSbomComponentSupportRun(UUID orgUuid,
 			Collection<UUID> sbomComponentUuids, SupportAttestationRequest unboundedRequest, UUID assertedBy,
 			UUID batchId) {
+		requireNoBulkClaimConflict(unboundedRequest);
 		if (null == sbomComponentUuids || sbomComponentUuids.isEmpty()) {
 			return new SupportBulkRun(UUID.randomUUID(), 0, List.of());
 		}
@@ -3736,7 +3825,9 @@ private static int currentReconcileFailureCount(Release r) {
 		// the gauge, and skipping it here would leave the operator unable to fill it in.
 		// An earlier revision reused the export read for this and claimed it avoided a second
 		// definition of "attested" -- it did the opposite, because that read has no definition
-		// at all. Parse and apply the same predicate the SQL applies.
+		// at all. Parse and apply the same predicate the SQL applies. A rule-written level counts
+		// (SupportData.countsAsAttested, FDAW-20 3.9 item 9), so a level sweep reports SKIPPED_ATTESTED
+		// for it as for a person's and never overwrites either.
 		Set<UUID> alreadyAttested = new HashSet<>();
 		// Rows this pass would UN-RETRACT. Tracked separately because they need a reason and
 		// an ordinary fresh attestation does not -- see the guard in the loop.
@@ -3749,7 +3840,7 @@ private static int currentReconcileFailureCount(Release r) {
 				.findRawByComponentUuids(orgUuid.toString(), joinUuids(components.keySet()))) {
 			try {
 				SupportData sd = SupportData.parse(existing.getPayload());
-				if (sd.hasManualAttestation() && SupportState.WITHDRAWN != sd.state()) {
+				if (sd.countsAsAttested() && SupportState.WITHDRAWN != sd.state()) {
 					alreadyAttested.add(existing.getComponentUuid());
 				} else if (SupportState.WITHDRAWN == sd.state()) {
 					withdrawn.add(existing.getComponentUuid());
@@ -3894,14 +3985,14 @@ private static int currentReconcileFailureCount(Release r) {
 	@Transactional(propagation = Propagation.REQUIRES_NEW)
 	public SbomComponentSupport setSbomComponentSupportIsolated(UUID sbomComponentUuid,
 			SupportAttestationRequest request, UUID assertedBy, UUID batchId) {
-		return applySupport(sbomComponentUuid, request, SupportSource.MANUAL, assertedBy, batchId, null);
+		return applySupport(sbomComponentUuid, request, SupportSource.MANUAL, assertedBy, batchId, null, null);
 	}
 
 	/** As above, for a bulk loop: {@code bulkAct} is the call's server-minted act (FDAW-14 3.2 item 5). */
 	@Transactional(propagation = Propagation.REQUIRES_NEW)
 	public SbomComponentSupport setSbomComponentSupportIsolated(UUID sbomComponentUuid,
 			SupportAttestationRequest request, UUID assertedBy, UUID batchId, UUID bulkAct) {
-		return applySupport(sbomComponentUuid, request, SupportSource.MANUAL, assertedBy, batchId, bulkAct);
+		return applySupport(sbomComponentUuid, request, SupportSource.MANUAL, assertedBy, batchId, bulkAct, null);
 	}
 
 	/** Coverage counts for the support-disclosure completeness metric. */

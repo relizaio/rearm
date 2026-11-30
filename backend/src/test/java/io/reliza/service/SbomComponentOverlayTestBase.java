@@ -14,6 +14,7 @@ import java.util.concurrent.TimeUnit;
 
 import org.springframework.beans.factory.annotation.Autowired;
 
+import io.reliza.model.OverlayProvenance;
 import io.reliza.model.ReleaseData;
 import io.reliza.model.SbomComponentOverlay;
 import io.reliza.model.SbomComponentOverlayAudit;
@@ -45,12 +46,21 @@ abstract class SbomComponentOverlayTestBase extends ReleaseSbomJustificationTest
 		return sharedReleaseService.getReleaseData(componentReleaseIn(org, null).release()).orElseThrow();
 	}
 
+	/** The key's MANUAL row (FDAW-20 3.5: every B6 writer writes only that one). */
 	SbomComponentOverlay overlayOf(String key) {
-		return overlayRepository.findByOrgAndCanonicalPurl(org.getUuid(), key).orElseThrow();
+		return overlayRepository.findByOrgAndCanonicalPurlAndProvenance(org.getUuid(), key, OverlayProvenance.MANUAL)
+				.orElseThrow();
 	}
 
 	boolean hasOverlay(String key) {
-		return overlayRepository.findByOrgAndCanonicalPurl(org.getUuid(), key).isPresent();
+		return overlayRepository.findByOrgAndCanonicalPurlAndProvenance(org.getUuid(), key, OverlayProvenance.MANUAL)
+				.isPresent();
+	}
+
+	/** The key's RULE row, or null. */
+	SbomComponentOverlay ruleRowOf(String key) {
+		return overlayRepository.findByOrgAndCanonicalPurlAndProvenance(org.getUuid(), key, OverlayProvenance.RULE)
+				.orElse(null);
 	}
 
 	List<SbomComponentOverlayAudit> auditOf(String key) {

@@ -4,6 +4,7 @@
 package io.reliza.ws;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -18,10 +19,12 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.when;
 
+import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -168,7 +171,7 @@ class TeaPublicationDataFetcherTest {
 		TeaPublishResult r = result();
 		when(teaPublicationService.publish(any())).thenReturn(r);
 
-		assertSame(r, fetcher.publishReleaseOnTea(rd.getUuid(), "first"));
+		assertSame(r, fetcher.publishReleaseOnTea(rd.getUuid(), "first", null));
 
 		InOrder order = inOrder(authorizationService, teaPublicationService);
 		order.verify(authorizationService).isUserAuthorizedForObjectGraphQL(ud, PermissionFunction.PUBLISH_EXTERNALLY,
@@ -185,7 +188,7 @@ class TeaPublicationDataFetcherTest {
 	void republishChecksTheSameAndAsksForARepublish() throws Exception {
 		when(teaPublicationService.publish(any())).thenReturn(result());
 
-		fetcher.republishReleaseOnTea(rd.getUuid(), null);
+		fetcher.republishReleaseOnTea(rd.getUuid(), null, null);
 
 		verifyUserPublishCheck();
 		ArgumentCaptor<TeaPublishRequest> req = ArgumentCaptor.forClass(TeaPublishRequest.class);
@@ -212,13 +215,21 @@ class TeaPublicationDataFetcherTest {
 		when(authorizationService.isUserAuthorizedForObjectGraphQL(any(), eq(PermissionFunction.PUBLISH_EXTERNALLY), any(),
 				any(), anyCollection(), any())).thenThrow(new AccessDeniedException("not authorized"));
 
+		// FDAW-38 row 27 (REQ-15): the share is the publish with its constant comment, under the same gate
 		for (Executable act : List.<Executable>of(
-				() -> fetcher.publishReleaseOnTea(rd.getUuid(), null),
-				() -> fetcher.republishReleaseOnTea(rd.getUuid(), null),
+				() -> fetcher.publishReleaseOnTea(rd.getUuid(), "Shared with customers", null),
+				() -> fetcher.republishReleaseOnTea(rd.getUuid(), "Shared with customers", null),
 				() -> fetcher.hideReleaseOnTea(rd.getUuid(), null))) {
 			assertThrows(AccessDeniedException.class, act);
 		}
 		verifyNoInteractions(teaPublicationService);
+		// the gate is the only authorization consulted, once per verb: no head-write gate, no submission read
+		verify(authorizationService, times(3)).isUserAuthorizedForObjectGraphQL(ud, PermissionFunction.PUBLISH_EXTERNALLY,
+				PermissionScope.RELEASE, rd.getUuid(), List.of(rd), CallType.WRITE);
+		verifyNoMoreInteractions(authorizationService);
+		for (Field f : TeaPublicationDataFetcher.class.getDeclaredFields()) {
+			assertFalse(f.getType().getName().contains("Submission"), "the fetcher holds a submission field: " + f);
+		}
 	}
 
 	@Test
@@ -231,15 +242,15 @@ class TeaPublicationDataFetcherTest {
 				new TeaPublishRefusedException(TeaPublishRefusal.NOT_PUBLISHED, rd.getUuid(), "not published"));
 
 		TeaPublishRefusedException e = assertThrows(TeaPublishRefusedException.class,
-				() -> fetcher.publishReleaseOnTea(rd.getUuid(), null));
+				() -> fetcher.publishReleaseOnTea(rd.getUuid(), null, null));
 		assertEquals(message, e.getMessage());
 		assertEquals(TeaPublishRefusal.ALREADY_PUBLISHED, e.reason());
-		assertThrows(TeaPublishRefusedException.class, () -> fetcher.republishReleaseOnTea(rd.getUuid(), null));
+		assertThrows(TeaPublishRefusedException.class, () -> fetcher.republishReleaseOnTea(rd.getUuid(), null, null));
 		assertEquals("not published",
 				assertThrows(TeaPublishRefusedException.class, () -> fetcher.hideReleaseOnTea(rd.getUuid(), null)).getMessage());
 
 		// the exception is a RelizaException, so the GraphQL handler surfaces it verbatim as BAD_REQUEST
-		GraphQLError err = new GraphQLExceptionHandlers().handleReliza(e);
+		GraphQLError err = new GraphQLExceptionHandlers().handleReliza(e, null);
 		assertEquals(message, err.getMessage());
 		assertEquals("BAD_REQUEST", String.valueOf(err.getErrorType()));
 	}
@@ -248,7 +259,7 @@ class TeaPublicationDataFetcherTest {
 	void anUnknownReleaseIsRefusedBeforeAnyCheck() {
 		UUID unknown = UUID.randomUUID();
 		when(sharedReleaseService.getReleaseData(unknown)).thenReturn(Optional.empty());
-		assertThrows(RelizaException.class, () -> fetcher.publishReleaseOnTea(unknown, null));
+		assertThrows(RelizaException.class, () -> fetcher.publishReleaseOnTea(unknown, null, null));
 		verifyNoInteractions(authorizationService, teaPublicationService);
 	}
 
@@ -313,15 +324,15 @@ class TeaPublicationDataFetcherTest {
 	private List<Executable> programmaticFields(DgsDataFetchingEnvironment dfe) {
 		return List.of(
 				() -> fetcher.releaseTeaPublicationViewProgrammatic(rd.getUuid(), dfe),
-				() -> fetcher.publishReleaseOnTeaProgrammatic(rd.getUuid(), null, dfe),
-				() -> fetcher.republishReleaseOnTeaProgrammatic(rd.getUuid(), null, dfe),
+				() -> fetcher.publishReleaseOnTeaProgrammatic(rd.getUuid(), null, null, dfe),
+				() -> fetcher.republishReleaseOnTeaProgrammatic(rd.getUuid(), null, null, dfe),
 				() -> fetcher.hideReleaseOnTeaProgrammatic(rd.getUuid(), null, dfe));
 	}
 
 	private List<Executable> programmaticActs(DgsDataFetchingEnvironment dfe) {
 		return List.of(
-				() -> fetcher.publishReleaseOnTeaProgrammatic(rd.getUuid(), null, dfe),
-				() -> fetcher.republishReleaseOnTeaProgrammatic(rd.getUuid(), null, dfe),
+				() -> fetcher.publishReleaseOnTeaProgrammatic(rd.getUuid(), null, null, dfe),
+				() -> fetcher.republishReleaseOnTeaProgrammatic(rd.getUuid(), null, null, dfe),
 				() -> fetcher.hideReleaseOnTeaProgrammatic(rd.getUuid(), null, dfe));
 	}
 
@@ -338,8 +349,8 @@ class TeaPublicationDataFetcherTest {
 		when(teaPublicationService.publish(any())).thenReturn(result());
 		DgsDataFetchingEnvironment dfe = programmatic();
 
-		fetcher.publishReleaseOnTeaProgrammatic(rd.getUuid(), "ci", dfe);
-		fetcher.republishReleaseOnTeaProgrammatic(rd.getUuid(), "ci", dfe);
+		fetcher.publishReleaseOnTeaProgrammatic(rd.getUuid(), "ci", null, dfe);
+		fetcher.republishReleaseOnTeaProgrammatic(rd.getUuid(), "ci", null, dfe);
 		fetcher.hideReleaseOnTeaProgrammatic(rd.getUuid(), "ci", dfe);
 
 		ArgumentCaptor<TeaPublishRequest> req = ArgumentCaptor.forClass(TeaPublishRequest.class);

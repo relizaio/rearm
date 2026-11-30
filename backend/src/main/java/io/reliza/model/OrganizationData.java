@@ -144,6 +144,15 @@ public class OrganizationData extends RelizaDataParent implements RelizaObject {
 		private Boolean submissionSecondConfirmer;
 
 		/**
+		 * The organization level of the FDA premarket (preview) switch (FDAW-164 3.1): absent or null is off,
+		 * read through {@link #isFdaPremarketSwitchedOn()}. Written only by
+		 * {@code OrganizationService.setFdaPremarketOn} (org ADMIN, {@code setFdaPremarketSwitch}); a settings
+		 * patch never copies it.
+		 */
+		@JsonProperty
+		private Boolean fdaPremarketOn;
+
+		/**
 		 * SSO users whose groups claim matches no SSO-connected user group and who hold no pending
 		 * invitation (TPF-167, TPF-165 D6). Read from the DEFAULT organization only; null is REFUSE.
 		 * Read through {@link #getSsoUsersWithoutRoleOrDefault()}.
@@ -401,6 +410,12 @@ public class OrganizationData extends RelizaDataParent implements RelizaObject {
 		@JsonIgnore
 		public boolean isSubmissionSecondConfirmerOn() {
 			return Boolean.TRUE.equals(submissionSecondConfirmer);
+		}
+
+		/** @return whether the organization switched FDA premarket on (FDAW-164); unset and off are the same answer. */
+		@JsonIgnore
+		public boolean isFdaPremarketSwitchedOn() {
+			return Boolean.TRUE.equals(fdaPremarketOn);
 		}
 
 		/** @return the configured value, or {@link SsoUsersWithoutRole#REFUSE} if unset (existing orgs too). */

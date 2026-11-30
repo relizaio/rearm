@@ -102,7 +102,13 @@ public enum NotificationEventType {
 	 * (NO_ROLE, SEAT_FULL, OVER_LIMIT) or an SSO group lift skipped for want of a seat. Targeted at the
 	 * admins snapshotted in the payload; sent immediately.
 	 */
-	LICENSE_SEAT_EVENT;
+	LICENSE_SEAT_EVENT,
+	/**
+	 * An alert of the upstream follows for the organization's admins (TPF-183 design 3.2): releases held for drift, a
+	 * follow adapted to drift, a new component, a failing source, a later SBOM version not stored. One type with the
+	 * kind in the payload; targeted at the admins snapshotted in the payload; sent immediately.
+	 */
+	UPSTREAM_ALERT;
 
 	/**
 	 * Actionable events ask a specific person to do something now, so they
@@ -114,7 +120,8 @@ public enum NotificationEventType {
 				|| this == INSTANCE_DEPLOYMENT_FAILED
 				|| this == AGENT_TASK_NEEDS_PERSON || this == AGENT_TASK_QUEUE_AGE
 				|| this == AGENT_SESSION_IDLE_WARNING
-				|| this == LICENSE_SEAT_EVENT;
+				|| this == LICENSE_SEAT_EVENT
+				|| this == UPSTREAM_ALERT;
 	}
 
 	/**
@@ -141,6 +148,7 @@ public enum NotificationEventType {
 				&& this != INSTANCE_DEPLOYMENT_CHANGED
 				&& this != INSTANCE_DEPLOYMENT_FAILED
 				&& this != LICENSE_SEAT_EVENT
+				&& this != UPSTREAM_ALERT
 				&& !isAgentBoardEvent();
 	}
 

@@ -38,6 +38,10 @@ final class ReleaseSbomStoreFixture {
 	final Map<UUID, ReleaseSbom> headRows = new LinkedHashMap<>();
 	/** The version rows by "serial:version", in insert order. */
 	final Map<String, ReleaseSbomVersion> versionRows = new LinkedHashMap<>();
+	/** FDAW-70: when not null, the next version save clears it and throws it (a record that fails). */
+	RuntimeException failNextVersionSave;
+	/** FDAW-70: when not null, the next version save clears it and runs it before anything else (a second writer). */
+	Runnable beforeNextVersionSave;
 
 	ReleaseSbomStoreFixture() {
 		when(heads.findByReleaseAndProfileName(any(UUID.class), anyString())).thenAnswer(inv -> headRows.values()
@@ -63,6 +67,16 @@ final class ReleaseSbomStoreFixture {
 			return h;
 		});
 		when(versions.save(any(ReleaseSbomVersion.class))).thenAnswer(inv -> {
+			Runnable before = beforeNextVersionSave;
+			if (null != before) {
+				beforeNextVersionSave = null;
+				before.run();
+			}
+			RuntimeException fail = failNextVersionSave;
+			if (null != fail) {
+				failNextVersionSave = null;
+				throw fail;
+			}
 			ReleaseSbomVersion v = inv.getArgument(0);
 			String key = v.getUuid() + ":" + v.getVersion();
 			if (versionRows.containsKey(key)) {

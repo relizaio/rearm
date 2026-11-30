@@ -89,6 +89,27 @@ class BomLinkIndexTest {
 		assertEquals(List.of(), BomLinkIndex.of(Utils.OM.createArrayNode()).bomRefsOf(P1));
 	}
 
+	/**
+	 * FDAW-152 T-1: the root's bom-ref, also when the root has no purl; null for a blank bom-ref, without
+	 * {@code metadata.component}, for a null document and for the empty index.
+	 */
+	@Test
+	void theRootBomRefIsTheMetadataComponentsBomRefWithOrWithoutAPurl() {
+		assertEquals("root", BomLinkIndex.of(fixture()).rootBomRef());
+		ObjectNode noPurl = Utils.OM.createObjectNode();
+		noPurl.putObject("metadata").set("component", component("pkg:generic/IT%20Run%20org/GlucoView@2.4.0", null));
+		assertEquals("pkg:generic/IT%20Run%20org/GlucoView@2.4.0", BomLinkIndex.of(noPurl).rootBomRef());
+		ObjectNode blank = Utils.OM.createObjectNode();
+		blank.putObject("metadata").set("component", component(" ", R));
+		assertEquals(null, BomLinkIndex.of(blank).rootBomRef());
+		ObjectNode noRoot = Utils.OM.createObjectNode();
+		noRoot.putObject("metadata").put("timestamp", "2026-11-27T00:00:00Z");
+		noRoot.putArray("components").add(component(P1, P1));
+		assertEquals(null, BomLinkIndex.of(noRoot).rootBomRef());
+		assertEquals(null, BomLinkIndex.of(null).rootBomRef());
+		assertEquals(null, BomLinkIndex.of(Utils.OM.createArrayNode()).rootBomRef(), "the empty index");
+	}
+
 	@Test
 	void aDeeplyNestedDocumentIsWalkedWithoutRecursion() {
 		ObjectNode d = Utils.OM.createObjectNode();

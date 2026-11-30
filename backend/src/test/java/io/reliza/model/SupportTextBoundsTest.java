@@ -5,6 +5,7 @@ package io.reliza.model;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -82,6 +83,70 @@ class SupportTextBoundsTest {
 		assertNull(SupportTextBounds.boundedNodeVersion(null));
 		assertEquals("supplier is required", assertThrows(IllegalArgumentException.class,
 				() -> SupportTextBounds.boundedRequiredSupplier(" ")).getMessage());
+	}
+
+	// FDAW-163 architecture 4, tests 1-6: the GUDID defaults of a component
+	@Test
+	void boundedGudidDefaultsOfNullAndOfThreeNulls() {
+		assertNull(SupportTextBounds.boundedGudidDefaults(null));
+		ComponentData.GudidDefaults b = SupportTextBounds.boundedGudidDefaults(new ComponentData.GudidDefaults());
+		assertNull(b.getBrandName());
+		assertNull(b.getCompanyName());
+		assertNull(b.getGmdnCode());
+	}
+
+	@Test
+	void boundedGudidDefaultsStripsAndMapsBlankToNull() {
+		ComponentData.GudidDefaults b = SupportTextBounds.boundedGudidDefaults(gudid("  Acme  ", "  Acme  ", "  Acme  "));
+		assertEquals(gudid("Acme", "Acme", "Acme"), b);
+		b = SupportTextBounds.boundedGudidDefaults(gudid("   ", "   ", "   "));
+		assertEquals(gudid(null, null, null), b);
+	}
+
+	@Test
+	void boundedGudidDefaultsRefusesOver512AfterTheStrip() {
+		String max = "x".repeat(SupportTextBounds.MAX_GUDID_TEXT_LENGTH);
+		assertEquals(512, SupportTextBounds.MAX_GUDID_TEXT_LENGTH);
+		assertEquals(gudid(max, max, max), SupportTextBounds.boundedGudidDefaults(gudid(max, "  " + max + "  ", max)));
+		assertEquals("brandName is longer than 512 characters", gudidRefusal(gudid(max + "x", null, null)));
+		assertEquals("companyName is longer than 512 characters", gudidRefusal(gudid(null, max + "x", null)));
+		assertEquals("gmdnCode is longer than 512 characters", gudidRefusal(gudid(null, null, max + "x")));
+	}
+
+	@Test
+	void boundedGudidDefaultsRefusesControlAndFormatCodePoints() {
+		// inside the value: a leading or trailing TAB or LF is whitespace and the strip removes it
+		assertEquals("brandName holds a control character", gudidRefusal(gudid("a\u0007b", null, null)));
+		assertEquals("companyName holds a control character", gudidRefusal(gudid(null, "a\tb", null)));
+		assertEquals("gmdnCode holds a control character", gudidRefusal(gudid(null, null, "a\nb")));
+		assertEquals("brandName holds a control character", gudidRefusal(gudid("a\u007Fb", null, null)));
+		assertEquals("companyName holds a control character", gudidRefusal(gudid(null, "a\u0085b", null)));
+		assertEquals("gmdnCode holds a control character", gudidRefusal(gudid(null, null, "a\u200Bb")));
+		assertEquals("brandName holds a control character", gudidRefusal(gudid("a\u202Eb", null, null)));
+	}
+
+	@Test
+	void boundedGudidDefaultsPassesNonAsciiLettersAndLeavesTheArgumentAlone() {
+		String letters = "Soci\u00E9t\u00E9 M\u00E9dicale \u00DCn\u00EFcode";
+		assertEquals(gudid(letters, letters, letters),
+				SupportTextBounds.boundedGudidDefaults(gudid(letters, letters, letters)));
+		ComponentData.GudidDefaults in = gudid(" Acme ", "  ", null);
+		ComponentData.GudidDefaults out = SupportTextBounds.boundedGudidDefaults(in);
+		assertNotSame(in, out);
+		assertEquals(gudid(" Acme ", "  ", null), in);
+		assertEquals(gudid("Acme", null, null), out);
+	}
+
+	private static ComponentData.GudidDefaults gudid(String brandName, String companyName, String gmdnCode) {
+		ComponentData.GudidDefaults g = new ComponentData.GudidDefaults();
+		g.setBrandName(brandName);
+		g.setCompanyName(companyName);
+		g.setGmdnCode(gmdnCode);
+		return g;
+	}
+
+	private static String gudidRefusal(ComponentData.GudidDefaults g) {
+		return assertThrows(IllegalArgumentException.class, () -> SupportTextBounds.boundedGudidDefaults(g)).getMessage();
 	}
 
 	@Test

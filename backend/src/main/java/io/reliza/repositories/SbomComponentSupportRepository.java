@@ -18,10 +18,15 @@ public interface SbomComponentSupportRepository extends CrudRepository<SbomCompo
 
 	Optional<SbomComponentSupport> findBySbomComponentUuid(UUID sbomComponentUuid);
 
-	/** One row's raw payload, for the isolated bulk read below. */
+	/**
+	 * One row's raw payload, for the isolated bulk read below, with the support row's own uuid and
+	 * revision (FDAW-30 3.5 step 6: the {@code support:} fingerprint line names both).
+	 */
 	interface SupportPayloadRow {
 		UUID getComponentUuid();
 		String getPayload();
+		UUID getSupportUuid();
+		Integer getRevision();
 	}
 
 	/**
@@ -51,13 +56,48 @@ public interface SbomComponentSupportRepository extends CrudRepository<SbomCompo
 	 * table denormalizes org precisely so this costs nothing.
 	 */
 	@Query(value = """
-			SELECT s.sbom_component_uuid AS componentUuid, s.support_data::text AS payload
+			SELECT s.sbom_component_uuid AS componentUuid, s.support_data::text AS payload,
+			       s.uuid AS supportUuid, s.revision AS revision
 			FROM rearm.sbom_component_support s
 			WHERE s.org = CAST(:orgUuidAsString AS uuid)
 			  AND s.sbom_component_uuid = ANY(CAST(string_to_array(:ids, ',') AS uuid[]))
 			""", nativeQuery = true)
 	List<SupportPayloadRow> findRawByComponentUuids(@Param("orgUuidAsString") String orgUuidAsString,
 			@Param("ids") String ids);
+
+	/**
+	 * The keys (component canonical purls) of the organization's support rows whose level claim a SUPPORT
+	 * rule wrote (FDAW-20 3.9 item 8, the drain's key set (b) for a SUPPORT rule): {@code support_data}'s
+	 * {@code rule.rule} equals the bound rule uuid. Constant text.
+	 */
+	@Query(value = """
+			SELECT sc.canonical_purl FROM rearm.sbom_component_support s
+			JOIN rearm.sbom_components sc ON sc.uuid = s.sbom_component_uuid
+			WHERE s.org = :org AND sc.org = :org
+			  AND s.support_data->'rule'->>'rule' = :ruleUuid
+			""", nativeQuery = true)
+	List<String> findKeysWrittenByRule(@Param("org") UUID org, @Param("ruleUuid") String ruleUuid);
+
+	/** A support row of a component key, for the rule pass: the component, its key and the raw payload. */
+	interface SupportRowByKey {
+		UUID getComponentUuid();
+		String getCanonicalPurl();
+		String getPayload();
+	}
+
+	/**
+	 * The support rows of the organization's components with the given canonical purls (FDAW-20 3.9: the
+	 * rule pass reads one page's rows at once), raw, so the caller parses each row on its own. The caller
+	 * skips the call on an empty collection.
+	 */
+	@Query(value = """
+			SELECT sc.uuid AS componentUuid, sc.canonical_purl AS canonicalPurl, s.support_data::text AS payload
+			FROM rearm.sbom_components sc
+			JOIN rearm.sbom_component_support s ON s.sbom_component_uuid = sc.uuid
+			WHERE sc.org = :org AND s.org = :org AND sc.canonical_purl IN (:keys)
+			""", nativeQuery = true)
+	List<SupportRowByKey> findRowsByOrgAndCanonicalPurlIn(@Param("org") UUID org,
+			@Param("keys") Collection<String> keys);
 
 	/**
 	 * Cheap existence probe for the export-injection hot path: does the org have ANY
@@ -75,11 +115,18 @@ public interface SbomComponentSupportRepository extends CrudRepository<SbomCompo
 	boolean existsSupportByOrg(@Param("orgUuidAsString") String orgUuidAsString);
 
 	/**
-	 * Coverage numerator: non-root components carrying a MANUFACTURER (MANUAL)
-	 * attestation. Deliberately NOT "any attestation": later slices auto-stamp
-	 * SUPPLIER (at reconcile) and ENRICHED (the BEAR puller), which are
-	 * machine/vendor-sourced rather than a manufacturer disclosure, and counting them
-	 * would silently inflate a pre-submission readiness signal toward 100%.
+	 * Coverage numerator: non-root components carrying a MANUFACTURER attestation: a
+	 * person's (MANUAL) or an organisation's support rule's (RULE, FDAW-20 3.9 item 9).
+	 * Deliberately NOT "any attestation": later slices auto-stamp SUPPLIER (at
+	 * reconcile) and ENRICHED (the BEAR puller), which are machine/vendor-sourced rather
+	 * than a manufacturer disclosure, and counting them would silently inflate a
+	 * pre-submission readiness signal toward 100%. RULE counts because a rule is a
+	 * declaration made by a person holding ORGANIZATION WRITE, audited with its version,
+	 * named on the row and, beside the level, in every export
+	 * ({@code reliza:support:source:levelOfSupport}); leaving it out would also make the
+	 * FDA and UI addenda refuse, since their live-row check compares with this count. The
+	 * milestone clause stays MANUAL: the rule pass writes no milestone. The Java twin is
+	 * {@code SupportData.countsAsAttested}: keep the two in step.
 	 *
 	 * <p>Unlike its V901 predecessor this DOES count "assessed, nothing published" --
 	 * a row with an empty {@code milestones} object. That is the whole point of the
@@ -157,7 +204,7 @@ public interface SbomComponentSupportRepository extends CrudRepository<SbomCompo
 			WHERE (v->>'source') IS NOT NULL
 			AND (v->>'source') NOT IN (:validSources))
 			AND (
-			s.support_data->>'assessmentSource' = 'MANUAL'
+			s.support_data->>'assessmentSource' IN ('MANUAL', 'RULE')
 			OR EXISTS (
 			SELECT 1 FROM jsonb_each(
 			CASE WHEN jsonb_typeof(s.support_data->'milestones') = 'object'

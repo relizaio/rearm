@@ -6,6 +6,7 @@ package io.reliza.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -32,6 +33,8 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import io.reliza.common.CommonVariables;
@@ -404,6 +407,44 @@ class ReleaseServicePublicationMergeTest {
 		assertEquals(List.of(new ReleaseBom(cached, stored(rd, FLAT_ANY)),
 				new ReleaseBom(merged, stored(rd, FLAT_ANY).withMissingSbomMode(OMIT))), calls.get(0).reboms(),
 				"the publication's row is written beside the placeholder row of the same knobs, never over it");
+	}
+
+	/** FDAW-19 row 10: the publication request with only the knob at {@code i} (0..2) keeping its pass. */
+	private static PublicationMergeRequest keeping(int i) {
+		return new PublicationMergeRequest(Set.of(), false, false, 0 == i, 1 == i, 2 == i, BomStructureType.FLAT, null,
+				EXCLUDE_BOTH, null);
+	}
+
+	/** FDAW-19 row 10: the options with only the knob at {@code i} TRUE and the other two null. */
+	private static RebomOptions keeping(RebomOptions o, int i) {
+		return o.withKeepPasses(0 == i ? Boolean.TRUE : null, 1 == i ? Boolean.TRUE : null, 2 == i ? Boolean.TRUE : null);
+	}
+
+	@ParameterizedTest
+	@ValueSource(ints = {0, 1, 2})
+	void eachKeepSwitchReachesTheMergeAndTheStoredRow(int knob) throws Exception {
+		ReleaseData rd = release(component("firmware", ComponentType.COMPONENT), "1.0.0");
+		releaseSbom(rd);
+		publish(rd, keeping(knob));
+		assertEquals(1, merges.size());
+		RebomOptions sent = merges.get(0).options();
+		assertEquals(0 == knob ? Boolean.TRUE : null, sent.keepExcludedScope());
+		assertEquals(1 == knob ? Boolean.TRUE : null, sent.keepPersonalData());
+		assertEquals(2 == knob ? Boolean.TRUE : null, sent.keepLocalPaths());
+		assertEquals(List.of(new ReleaseBom(merges.get(0).mergedId(),
+				stored(rd, keeping(FLAT_ANY, knob)).withMissingSbomMode(OMIT))), setRebomsFor(rd).get(0).reboms(),
+				"the stored row carries the same switch");
+	}
+
+	@Test
+	void aRequestKeepingNothingSendsNoSwitch() throws Exception {
+		ReleaseData rd = release(component("firmware", ComponentType.COMPONENT), "1.0.0");
+		releaseSbom(rd);
+		publish(rd, request(Set.of()));
+		RebomOptions sent = merges.get(0).options();
+		assertNull(sent.keepExcludedScope());
+		assertNull(sent.keepPersonalData());
+		assertNull(sent.keepLocalPaths());
 	}
 
 	/** FDAW-14 3.5 row 4: the publication's profile reaches the seam, so the head's hash justifications can. */
@@ -817,6 +858,86 @@ class ReleaseServicePublicationMergeTest {
 		assertFalse(carriesInternalMarkers(served), "the internal choice was lost on the failure path: " + served);
 	}
 
+	// ---- FDAW-74 row 3: the displayed version on the publication builder ----
+
+	private static final String DV = "GV-2.4.1 (Build 118)";
+	private static final String DV_ENTRY = "reliza:displayedVersion=GV-2.4.1 (Build 118)";
+
+	private static List<String> rootPropertyList(JsonNode doc) {
+		List<String> out = new ArrayList<>();
+		JsonNode props = doc.path("metadata").path("component").get("properties");
+		if (null != props) props.forEach(p -> out.add(p.get("name").asText() + "=" + p.get("value").asText()));
+		return out;
+	}
+
+	private static int occurrences(String text, String needle) {
+		int n = 0;
+		for (int i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + 1)) n++;
+		return n;
+	}
+
+	/** The set document with its last root property removed (and an emptied array), under the not-set serial. */
+	private static JsonNode withoutDisplayedVersion(JsonNode set, JsonNode notSet) {
+		tools.jackson.databind.node.ObjectNode copy = (tools.jackson.databind.node.ObjectNode) set.deepCopy();
+		tools.jackson.databind.node.ObjectNode root = (tools.jackson.databind.node.ObjectNode) copy.get("metadata").get("component");
+		tools.jackson.databind.node.ArrayNode props = (tools.jackson.databind.node.ArrayNode) root.get("properties");
+		props.remove(props.size() - 1);
+		if (props.isEmpty()) root.remove("properties");
+		copy.set("serialNumber", notSet.get("serialNumber"));
+		return copy;
+	}
+
+	@Test
+	void theDisplayedVersionIsStampedLastOnTheRootForEveryMetadataChoice() throws Exception {
+		enableInjection();
+		ReleaseData set = release(component("firmware", ComponentType.COMPONENT), "1.0.0");
+		releaseSbom(set);
+		set.setDisplayedVersion(DV);
+		ReleaseData notSet = release(component("firmware2", ComponentType.COMPONENT), "1.0.0");
+		releaseSbom(notSet);
+		Map<String, String> notSetTexts = new HashMap<>();
+		for (ExportMetadataChoice support : ExportMetadataChoice.values()) {
+			for (ExportMetadataChoice internal : ExportMetadataChoice.values()) {
+				ExportMetadataOptions options = new ExportMetadataOptions(support, internal);
+				String label = "support " + support + ", internal " + internal;
+				JsonNode withValue = publish(set, request(Set.of(), options));
+				JsonNode without = publish(notSet, request(Set.of(), options));
+				List<String> root = rootPropertyList(withValue);
+				assertEquals(DV_ENTRY, root.get(root.size() - 1), label);
+				assertEquals(1, occurrences(withValue.toString(), "reliza:displayedVersion"), label);
+				assertFalse(without.toString().contains("reliza:displayedVersion"), label);
+				assertEquals(without, withoutDisplayedVersion(withValue, without), label);
+				notSetTexts.put(support + "/" + internal, without.toString().replace(serialOf(without), "S"));
+			}
+		}
+		// the control of the comparison: the internal choice does change the not-set document
+		assertTrue(carriesInternalMarkers(notSetTexts.get("INCLUDE/INCLUDE")));
+		assertFalse(carriesInternalMarkers(notSetTexts.get("INCLUDE/EXCLUDE")));
+		assertNotEquals(notSetTexts.get("INCLUDE/INCLUDE"), notSetTexts.get("INCLUDE/EXCLUDE"));
+	}
+
+	@Test
+	void theDisplayedVersionIsStampedOnTheSeamsFailurePathToo() throws Exception {
+		List<Boolean> called = new ArrayList<>();
+		ReflectionTestUtils.setField(svc, "supportInjectionService", new SupportInjectionService(null, null, null, null) {
+			@Override
+			public JsonNode injectIfEnabledElseStrip(JsonNode bom, UUID orgUuid, DeviceLifecycle device,
+					ExportMetadataOptions options, UUID releaseUuid, String profileName) {
+				called.add(true);
+				throw new IllegalStateException("injector outage");
+			}
+		});
+		ReleaseData rd = release(component("firmware", ComponentType.COMPONENT), "1.0.0");
+		releaseSbom(rd);
+		rd.setDisplayedVersion(DV);
+
+		JsonNode served = publish(rd, request(Set.of(), EXCLUDE_BOTH));
+
+		assertEquals(List.of(true), called, "the failing injector ran");
+		List<String> root = rootPropertyList(served);
+		assertEquals(DV_ENTRY, root.get(root.size() - 1));
+	}
+
 	@Test
 	void theJsonExportReachesTheSameSeam() throws Exception {
 		List<ExportMetadataOptions> seen = new ArrayList<>();
@@ -827,6 +948,11 @@ class ReleaseServicePublicationMergeTest {
 			UUID getReleaseBomId(UUID releaseUuid, Boolean tldOnly, Boolean ignoreDev, boolean excludeFileComponents, ArtifactBelongsTo belongsTo,
 					BomStructureType structure, WhoUpdated wu, List<CommonVariables.ArtifactCoverageType> exclude) {
 				return bomId;
+			}
+
+			@Override
+			String displayedVersionOf(UUID r, UUID o) {
+				return null;
 			}
 
 			@Override

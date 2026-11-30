@@ -4,10 +4,13 @@
 package io.reliza.service;
 
 import io.reliza.model.dto.notifications.LicenseSeatEventPayload;
+import io.reliza.model.dto.notifications.UpstreamAlertPayload;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
 
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Value;
@@ -17,6 +20,7 @@ import io.reliza.common.Utils;
 import io.reliza.model.ComponentData.ComponentType;
 import io.reliza.model.NotificationEventType;
 import io.reliza.model.dto.notifications.AffectedRelease;
+import io.reliza.model.dto.notifications.AgentBoardEventPayload;
 import io.reliza.model.dto.notifications.ApprovalRequestEntryRef;
 import io.reliza.model.dto.notifications.ApprovalRequestedPayload;
 import io.reliza.model.dto.notifications.ApprovalResolvedPayload;
@@ -55,15 +59,24 @@ import lombok.extern.slf4j.Slf4j;
  *
  * <p>Card shape uses TextBlock + FactSet for the body (rendered with
  * native Teams styling) and Action.OpenUrl for link-backs. Per Teams
- * mobile + web client constraints, the card is built without Markdown
- * formatting in TextBlocks (Teams renders `**bold**` literally in some
- * mobile clients) — emphasis comes from `weight` and `color` attributes.
+ * mobile + web client constraints, ReARM writes no bold or italic
+ * markdown in TextBlocks (Teams renders `**bold**` literally in some
+ * mobile clients) -- emphasis comes from `weight` and `color` attributes.
+ * The one markdown ReARM writes is a link on the instance card.
  *
  * <p><b>Link-back to ReARM:</b> when {@code relizaprops.baseuri} is
  * configured, per-release facts render as Action.OpenUrl entries and a
  * "View in ReARM" action is appended at the bottom. When the property
  * is empty (unit-test contexts without Spring DI), actions are skipped
- * silently — the card still renders with the full fact set.
+ * silently -- the card still renders with the full fact set.
+ *
+ * <p><b>Encoding (TPF-214):</b> TextBlock text, fact titles and fact
+ * values read markdown, so every one of them takes a {@link TeamsText},
+ * never a joined string. A payload value enters it as a value: one line,
+ * cut, and passed through {@link #escapeMarkdown}, so no link typed into
+ * a name survives; link targets pass {@link CardText#linkTarget}. The
+ * upstream alert's lines stay TextRuns ({@link #richLine}), which read
+ * no markdown.
  */
 @Component
 @Slf4j
@@ -111,6 +124,7 @@ public class TeamsAdaptiveCardFormatter {
             case INSTANCE_DEPLOYMENT_CHANGED, INSTANCE_DEPLOYMENT_FAILED -> renderInstanceDeployment(event);
             case AGENT_BOARD_ALERT, AGENT_TASK_NEEDS_PERSON, AGENT_TASK_RETURNED, AGENT_TASK_QUEUE_AGE, AGENT_SESSION_IDLE_WARNING -> renderAgentBoard(event);
             case LICENSE_SEAT_EVENT -> renderLicenseSeat(event);
+            case UPSTREAM_ALERT -> renderUpstreamAlert(event);
         };
     }
 
@@ -122,21 +136,20 @@ public class TeamsAdaptiveCardFormatter {
         String severityLabel = severity != null ? severity.name() : "UNKNOWN";
         int releaseCount = p.affectedReleases() != null ? p.affectedReleases().size() : 0;
         String releaseWord = releaseCount == 1 ? "release" : "releases";
-        String cve = StringUtils.defaultString(p.vulnPrimaryId(), "(unknown CVE)");
 
         List<Map<String, Object>> body = new ArrayList<>();
-        body.add(textBlock(severityLabel + " vulnerability " + cve, "Large", "Bolder", severityColor(severity)));
-        body.add(textBlock("Affects " + releaseCount + " " + releaseWord, "Medium", "Default", "Default"));
+        body.add(textBlock(words(severityLabel + " vulnerability ").append(vulnId(p.vulnPrimaryId())),
+                "Large", "Bolder", severityColor(severity)));
+        body.add(textBlock(words("Affects " + releaseCount + " " + releaseWord), "Medium", "Default", "Default"));
 
         List<Map<String, String>> facts = new ArrayList<>();
-        if (p.cvssScore() != null) facts.add(fact("CVSS", String.valueOf(p.cvssScore())));
-        if (p.epssScore() != null) facts.add(fact("EPSS", String.valueOf(p.epssScore())));
-        if (Boolean.TRUE.equals(p.kevListed())) facts.add(fact("CISA KEV", "Listed"));
-        if (StringUtils.isNotBlank(p.fixVersion())) facts.add(fact("Fix", p.fixVersion()));
+        if (p.cvssScore() != null) facts.add(fact(words("CVSS"), words(String.valueOf(p.cvssScore()))));
+        if (p.epssScore() != null) facts.add(fact(words("EPSS"), words(String.valueOf(p.epssScore()))));
+        if (Boolean.TRUE.equals(p.kevListed())) facts.add(fact(words("CISA KEV"), words("Listed")));
+        if (StringUtils.isNotBlank(p.fixVersion())) facts.add(fact(words("Fix"), new TeamsText().value(p.fixVersion())));
         if (p.affectedComponent() != null && StringUtils.isNotBlank(p.affectedComponent().name())) {
-            facts.add(fact("Component",
-                    p.affectedComponent().name() + " "
-                            + StringUtils.defaultString(p.affectedComponent().version())));
+            facts.add(fact(words("Component"), new TeamsText().value(p.affectedComponent().name())
+                    .fixed(" ").value(p.affectedComponent().version())));
         }
         if (!facts.isEmpty()) body.add(factSet(facts));
 
@@ -147,16 +160,15 @@ public class TeamsAdaptiveCardFormatter {
             for (int i = 0; i < cap; i++) {
                 AffectedRelease r = p.affectedReleases().get(i);
                 if (r == null) continue;
-                String envs = (r.deployedEnvs() != null && !r.deployedEnvs().isEmpty())
-                        ? " — deployed: " + String.join(", ", r.deployedEnvs())
-                        : "";
                 String lifecycle = r.lifecycle() != null ? r.lifecycle().name() : "";
-                releaseFacts.add(fact(
-                        StringUtils.defaultString(r.component()),
-                        StringUtils.defaultString(r.version()) + " (" + lifecycle + ")" + envs));
+                TeamsText value = new TeamsText().value(r.version()).fixed(" (" + lifecycle + ")");
+                if (r.deployedEnvs() != null && !r.deployedEnvs().isEmpty()) {
+                    value.fixed(" \u2014 deployed: ").append(valueList(r.deployedEnvs()));
+                }
+                releaseFacts.add(fact(new TeamsText().value(r.component()), value));
             }
             if (releaseCount > cap) {
-                releaseFacts.add(fact("…and", (releaseCount - cap) + " more"));
+                releaseFacts.add(fact(words("\u2026and"), words((releaseCount - cap) + " more")));
             }
             body.add(factSet(releaseFacts));
         }
@@ -169,22 +181,21 @@ public class TeamsAdaptiveCardFormatter {
         if (p == null) return fallbackCard(event);
 
         NotificationSeverity severity = p.newSeverity();
-        String cve = StringUtils.defaultString(p.vulnPrimaryId(), "(unknown CVE)");
         String change = labels.humanizeChangeType(p.changeType());
 
         List<Map<String, Object>> body = new ArrayList<>();
-        body.add(textBlock(cve + " " + change, "Large", "Bolder", severityColor(severity)));
+        body.add(textBlock(vulnId(p.vulnPrimaryId()).fixed(" " + change), "Large", "Bolder", severityColor(severity)));
 
         List<Map<String, String>> facts = new ArrayList<>();
         if (p.oldSeverity() != null && p.newSeverity() != null
                 && p.oldSeverity() != p.newSeverity()) {
-            facts.add(fact("Severity", p.oldSeverity().name() + " → " + p.newSeverity().name()));
+            facts.add(fact(words("Severity"), words(p.oldSeverity().name() + " \u2192 " + p.newSeverity().name())));
         }
         if (p.oldEpssScore() != null && p.newEpssScore() != null
                 && !p.oldEpssScore().equals(p.newEpssScore())) {
-            facts.add(fact("EPSS", p.oldEpssScore() + " → " + p.newEpssScore()));
+            facts.add(fact(words("EPSS"), words(p.oldEpssScore() + " \u2192 " + p.newEpssScore())));
         }
-        if (Boolean.TRUE.equals(p.kevListedNow())) facts.add(fact("Now CISA KEV", "Listed"));
+        if (Boolean.TRUE.equals(p.kevListedNow())) facts.add(fact(words("Now CISA KEV"), words("Listed")));
         if (!facts.isEmpty()) body.add(factSet(facts));
 
         return adaptiveCard(body, buildViewInReARMAction(event, p.affectedReleases()));
@@ -194,16 +205,17 @@ public class TeamsAdaptiveCardFormatter {
         VexStateChangedPayload p = deserialize(event, VexStateChangedPayload.class);
         if (p == null) return fallbackCard(event);
 
-        String cve = StringUtils.defaultString(p.vulnPrimaryId(), "(unknown CVE)");
         List<Map<String, Object>> body = new ArrayList<>();
-        body.add(textBlock("VEX state changed for " + cve, "Large", "Bolder", "Default"));
+        body.add(textBlock(words("VEX state changed for ").append(vulnId(p.vulnPrimaryId())),
+                "Large", "Bolder", "Default"));
 
         List<Map<String, String>> facts = new ArrayList<>();
-        facts.add(fact("State",
-                StringUtils.defaultString(p.oldState()) + " → "
-                        + StringUtils.defaultString(p.newState())));
-        if (StringUtils.isNotBlank(p.componentPurl())) facts.add(fact("Component", p.componentPurl()));
-        if (p.releaseUuid() != null) facts.add(fact("Release", p.releaseUuid().toString()));
+        facts.add(fact(words("State"),
+                new TeamsText().value(p.oldState()).fixed(" \u2192 ").value(p.newState())));
+        if (StringUtils.isNotBlank(p.componentPurl())) {
+            facts.add(fact(words("Component"), new TeamsText().value(p.componentPurl())));
+        }
+        if (p.releaseUuid() != null) facts.add(fact(words("Release"), words(p.releaseUuid().toString())));
         body.add(factSet(facts));
 
         List<Map<String, Object>> actions = new ArrayList<>();
@@ -226,10 +238,10 @@ public class TeamsAdaptiveCardFormatter {
         String verb = p.scheduled() ? "scheduled" : "created";
 
         List<Map<String, Object>> body = new ArrayList<>();
-        body.add(textBlock("New " + noun + " release " + verb, "Large", "Bolder", "Good"));
+        body.add(textBlock(words("New " + noun + " release " + verb), "Large", "Bolder", "Good"));
         body.add(textBlock(releaseTitle(r), "Medium", "Default", "Default"));
         List<Map<String, String>> facts = releaseFacts(r);
-        if (r.lifecycle() != null) facts.add(0, fact("Lifecycle", r.lifecycle().name()));
+        if (r.lifecycle() != null) facts.add(0, fact(words("Lifecycle"), words(r.lifecycle().name())));
         if (!facts.isEmpty()) body.add(factSet(facts));
 
         return adaptiveCard(body, releaseAction(r));
@@ -244,11 +256,12 @@ public class TeamsAdaptiveCardFormatter {
         String verb = labels.humanizeLifecycleVerb(p.newLifecycle());
 
         List<Map<String, Object>> body = new ArrayList<>();
-        body.add(textBlock(StringUtils.capitalize(noun) + " release " + verb, "Large", "Bolder", "Accent"));
+        body.add(textBlock(words(StringUtils.capitalize(noun) + " release " + verb), "Large", "Bolder", "Accent"));
         body.add(textBlock(releaseTitle(r), "Medium", "Default", "Default"));
         List<Map<String, String>> facts = new ArrayList<>();
         if (p.oldLifecycle() != null && p.newLifecycle() != null) {
-            facts.add(fact("Lifecycle", p.oldLifecycle().name() + " → " + p.newLifecycle().name()));
+            facts.add(fact(words("Lifecycle"),
+                    words(p.oldLifecycle().name() + " \u2192 " + p.newLifecycle().name())));
         }
         facts.addAll(releaseFacts(r));
         if (!facts.isEmpty()) body.add(factSet(facts));
@@ -256,13 +269,17 @@ public class TeamsAdaptiveCardFormatter {
         return adaptiveCard(body, releaseAction(r));
     }
 
-    /** Task TEA-35: the headline, the release facts and the release action; the payload has no free text (E14). */
+    /**
+     * Task TEA-35: the headline, the release facts and the release action; the payload carries no free
+     * text (decision E14). The headline is a sentence around the component's name and the release facts
+     * carry member-typed names, so both go in as values (TPF-214 D1): one line, cut, and markdown-escaped.
+     */
     private Map<String, Object> renderReleaseSubmission(NotificationOutboxEvent event) {
         ReleaseSubmissionPayload p = deserialize(event, ReleaseSubmissionPayload.class);
         if (p == null || p.release() == null) return fallbackCard(event);
         ReleaseRef r = p.release();
         List<Map<String, Object>> body = new ArrayList<>();
-        body.add(textBlock(p.headline(), "Large", "Bolder", "Accent"));
+        body.add(textBlock(new TeamsText().value(p.headline(), CardText.MAX_HEADLINE), "Large", "Bolder", "Accent"));
         List<Map<String, String>> facts = new ArrayList<>(releaseFacts(r));
         if (!facts.isEmpty()) body.add(factSet(facts));
         return adaptiveCard(body, releaseAction(r));
@@ -273,9 +290,11 @@ public class TeamsAdaptiveCardFormatter {
         if (p == null || p.release() == null) return fallbackCard(event);
         ReleaseRef r = p.release();
         List<Map<String, Object>> body = new ArrayList<>();
-        body.add(textBlock(p.headline(), "Large", "Bolder", "Accent"));
+        body.add(textBlock(new TeamsText().value(p.headline(), CardText.MAX_HEADLINE), "Large", "Bolder", "Accent"));
         List<Map<String, String>> facts = new ArrayList<>();
-        if (StringUtils.isNotBlank(p.publicUrl())) facts.add(fact("TEA URL", p.publicUrl()));
+        if (StringUtils.isNotBlank(p.publicUrl())) {
+            facts.add(fact(words("TEA URL"), new TeamsText().value(p.publicUrl())));
+        }
         facts.addAll(releaseFacts(r));
         if (!facts.isEmpty()) body.add(factSet(facts));
         return adaptiveCard(body, releaseAction(r));
@@ -288,7 +307,7 @@ public class TeamsAdaptiveCardFormatter {
 
         String noun = labels.componentNoun(r.componentType());
         List<Map<String, Object>> body = new ArrayList<>();
-        body.add(textBlock("BOM diff on " + noun, "Large", "Bolder", "Default"));
+        body.add(textBlock(words("BOM diff on " + noun), "Large", "Bolder", "Default"));
         body.add(textBlock(releaseTitle(r), "Medium", "Default", "Default"));
         List<Map<String, String>> facts = releaseFacts(r);
         if (!facts.isEmpty()) body.add(factSet(facts));
@@ -305,12 +324,14 @@ public class TeamsAdaptiveCardFormatter {
 
         String noun = labels.componentNoun(r.componentType());
         List<Map<String, Object>> body = new ArrayList<>();
-        body.add(textBlock("Approval requested on " + noun + " release", "Large", "Bolder", "Accent"));
+        body.add(textBlock(words("Approval requested on " + noun + " release"), "Large", "Bolder", "Accent"));
         body.add(textBlock(releaseTitle(r), "Medium", "Default", "Default"));
         List<Map<String, String>> facts = new ArrayList<>();
-        String entryNames = entryNames(p.entries());
-        if (entryNames != null) facts.add(fact("Approvals", entryNames));
-        if (StringUtils.isNotBlank(p.requestedByName())) facts.add(fact("Requested by", p.requestedByName()));
+        TeamsText entryNames = entryNames(p.entries());
+        if (entryNames != null) facts.add(fact(words("Approvals"), entryNames));
+        if (StringUtils.isNotBlank(p.requestedByName())) {
+            facts.add(fact(words("Requested by"), new TeamsText().value(p.requestedByName())));
+        }
         facts.addAll(releaseFacts(r));
         if (!facts.isEmpty()) body.add(factSet(facts));
 
@@ -327,11 +348,15 @@ public class TeamsAdaptiveCardFormatter {
         String color = p.resolution() == ApprovalResolvedPayload.Resolution.DISAPPROVED
                 ? "Attention" : "Good";
         List<Map<String, Object>> body = new ArrayList<>();
-        body.add(textBlock("Approval " + verb + " on " + noun + " release", "Large", "Bolder", color));
+        body.add(textBlock(words("Approval " + verb + " on " + noun + " release"), "Large", "Bolder", color));
         body.add(textBlock(releaseTitle(r), "Medium", "Default", "Default"));
         List<Map<String, String>> facts = new ArrayList<>();
-        if (StringUtils.isNotBlank(p.approvalEntryName())) facts.add(fact("Approval", p.approvalEntryName()));
-        if (StringUtils.isNotBlank(p.resolvedByName())) facts.add(fact("Resolved by", p.resolvedByName()));
+        if (StringUtils.isNotBlank(p.approvalEntryName())) {
+            facts.add(fact(words("Approval"), new TeamsText().value(p.approvalEntryName())));
+        }
+        if (StringUtils.isNotBlank(p.resolvedByName())) {
+            facts.add(fact(words("Resolved by"), new TeamsText().value(p.resolvedByName())));
+        }
         facts.addAll(releaseFacts(r));
         if (!facts.isEmpty()) body.add(factSet(facts));
 
@@ -348,15 +373,10 @@ public class TeamsAdaptiveCardFormatter {
         // Instance appears ONCE, linked, on the title line -- no separate
         // "Instance:" fact and no "View Instance" action repeating it. Adaptive
         // Card TextBlocks render markdown links reliably even where **bold** is
-        // flaky, so the link rides the title text.
-        String instanceLabel = instanceLabel(instance);
-        String instanceUrl = instanceUrl(event, instance);
-        String linkedInstance = instanceUrl != null
-                ? "[" + instanceLabel + "](" + instanceUrl + ")"
-                : instanceLabel;
-        String title = failed
-                ? "Deployment error on instance " + linkedInstance
-                : "Event for the instance " + linkedInstance;
+        // flaky, so the link rides the title text. The label is a value (TPF-214
+        // D8): escaped like any value, so the link's only destination is ReARM's.
+        TeamsText title = words(failed ? "Deployment error on instance " : "Event for the instance ")
+                .link(instanceUrl(event, instance), instanceLabel(instance));
 
         // Inner blocks live inside a tone-styled Container so the whole card
         // carries a good/warning/attention accent (Adaptive Cards keep colour
@@ -365,16 +385,18 @@ public class TeamsAdaptiveCardFormatter {
         inner.add(textBlock(title, "Large", "Bolder", severityColor(p.severity())));
 
         // One compact, subtle meta line: summary | Env | settled-at, shared with Slack.
-        List<String> meta = new ArrayList<>();
+        List<TeamsText> meta = new ArrayList<>();
         String summary = InstanceDeploymentRenderSupport.summarize(p.items());
-        if (StringUtils.isNotBlank(summary)) meta.add(summary);
-        if (StringUtils.isNotBlank(instance.environment())) meta.add("Env: " + instance.environment());
+        if (StringUtils.isNotBlank(summary)) meta.add(words(summary));
+        if (StringUtils.isNotBlank(instance.environment())) {
+            meta.add(words("Env: ").value(instance.environment()));
+        }
         // Teams renders unicode/text, so a readable RFC-3339 instant is fine here
         // (no Slack-style viewer-local date token). Post time can differ from
         // settle time because of the coalesce window.
-        if (event.getOccurredAt() != null) meta.add("Settled " + event.getOccurredAt().toInstant());
+        if (event.getOccurredAt() != null) meta.add(words("Settled " + event.getOccurredAt().toInstant()));
         if (!meta.isEmpty()) {
-            Map<String, Object> metaBlock = textBlock(String.join("  |  ", meta), "Small", "Lighter", "Default");
+            Map<String, Object> metaBlock = textBlock(TeamsText.join("  |  ", meta), "Small", "Lighter", "Default");
             metaBlock.put("isSubtle", true);
             inner.add(metaBlock);
         }
@@ -385,28 +407,28 @@ public class TeamsAdaptiveCardFormatter {
             for (int i = 0; i < cap; i++) {
                 InstanceDeploymentItem item = items.get(i);
                 if (item == null) continue;
-                StringBuilder line = new StringBuilder();
+                TeamsText line = new TeamsText();
                 String glyph = statusGlyph(item.status());
-                if (!glyph.isEmpty()) line.append(glyph).append(' ');
+                if (!glyph.isEmpty()) line.fixed(glyph + " ");
                 // The leading glyph is the status; no redundant "Status: X" text.
                 // Link the component name and the settled version when ids exist.
-                line.append(componentTypeLabel(item.componentType()))
-                        .append(": ").append(componentNameLink(event, item))
-                        .append(". Namespace: ").append(StringUtils.defaultString(item.namespace()));
+                line.fixed(componentTypeLabel(item.componentType()) + ": ")
+                        .append(componentNameLink(event, item))
+                        .fixed(". Namespace: ").value(item.namespace());
                 if (StringUtils.isNotBlank(item.version())) {
-                    line.append(". Version: ");
+                    line.fixed(". Version: ");
                     if (StringUtils.isNotBlank(item.fromVersion())) {
-                        line.append(item.fromVersion()).append(" -> ");
+                        line.value(item.fromVersion()).fixed(" -> ");
                     }
                     line.append(versionLink(item));
                 }
                 if (StringUtils.isNotBlank(item.failureReason())) {
-                    line.append(". Reason: ").append(item.failureReason());
+                    line.fixed(". Reason: ").value(item.failureReason());
                 }
-                inner.add(textBlock(line.toString(), "Medium", "Default", "Default"));
+                inner.add(textBlock(line, "Medium", "Default", "Default"));
             }
             if (items.size() > cap) {
-                inner.add(textBlock("…and " + (items.size() - cap) + " more", "Medium", "Default", "Default"));
+                inner.add(textBlock(words("\u2026and " + (items.size() - cap) + " more"), "Medium", "Default", "Default"));
             }
         }
 
@@ -450,23 +472,20 @@ public class TeamsAdaptiveCardFormatter {
         };
     }
 
-    /** Component/project name as a markdown link to its ReARM page, or plain when links are off. */
-    private String componentNameLink(NotificationOutboxEvent event, InstanceDeploymentItem item) {
-        String name = StringUtils.defaultString(item.name());
-        if (hasBaseUri() && item.componentUuid() != null && event.getOrg() != null) {
-            return "[" + name + "](" + webBaseUri + "/componentsOfOrg/" + event.getOrg() + "/"
-                    + item.componentUuid() + ")";
-        }
-        return name;
+    /** Component/project name as a markdown link to its ReARM page, or the name as a value when links are off. */
+    private TeamsText componentNameLink(NotificationOutboxEvent event, InstanceDeploymentItem item) {
+        String url = hasBaseUri() && item.componentUuid() != null && event.getOrg() != null
+                ? webBaseUri + "/componentsOfOrg/" + event.getOrg() + "/" + item.componentUuid()
+                : null;
+        return new TeamsText().link(url, item.name());
     }
 
-    /** Settled version as a markdown link to its release page, or plain when links are off. */
-    private String versionLink(InstanceDeploymentItem item) {
-        String v = StringUtils.defaultString(item.version());
-        if (hasBaseUri() && item.releaseUuid() != null) {
-            return "[" + v + "](" + webBaseUri + "/release/show/" + item.releaseUuid() + ")";
-        }
-        return v;
+    /** Settled version as a markdown link to its release page, or the version as a value when links are off. */
+    private TeamsText versionLink(InstanceDeploymentItem item) {
+        String url = hasBaseUri() && item.releaseUuid() != null
+                ? webBaseUri + "/release/show/" + item.releaseUuid()
+                : null;
+        return new TeamsText().link(url, item.version());
     }
 
     /**
@@ -502,53 +521,70 @@ public class TeamsAdaptiveCardFormatter {
         };
     }
 
-    /** Comma-joined approval entry names (capped at 10); null when none are usable. */
-    private static String entryNames(List<ApprovalRequestEntryRef> entries) {
+    /** Approval entry names (capped at 10), each a value, joined by fixed commas; null when none are usable. */
+    private static TeamsText entryNames(List<ApprovalRequestEntryRef> entries) {
         if (entries == null || entries.isEmpty()) return null;
-        List<String> names = new ArrayList<>();
+        List<TeamsText> names = new ArrayList<>();
         int cap = Math.min(entries.size(), 10);
         for (int i = 0; i < cap; i++) {
             ApprovalRequestEntryRef e = entries.get(i);
             if (e == null || StringUtils.isBlank(e.approvalEntryName())) continue;
-            names.add(e.approvalEntryName());
+            names.add(new TeamsText().value(e.approvalEntryName()));
         }
         if (names.isEmpty()) return null;
-        String joined = String.join(", ", names);
-        if (entries.size() > cap) joined += " …and " + (entries.size() - cap) + " more";
+        TeamsText joined = TeamsText.join(", ", names);
+        if (entries.size() > cap) joined.fixed(" \u2026and " + (entries.size() - cap) + " more");
         return joined;
     }
 
-    private static String releaseTitle(ReleaseRef r) {
-        return StringUtils.defaultString(r.componentName()) + " " + StringUtils.defaultString(r.version());
+    /** Values joined by fixed commas. */
+    private static TeamsText valueList(List<String> values) {
+        List<TeamsText> parts = new ArrayList<>();
+        for (String v : values) parts.add(new TeamsText().value(v));
+        return TeamsText.join(", ", parts);
+    }
+
+    /** A vulnerability id as a value, or the fixed {@code (unknown CVE)} when there is none. */
+    private static TeamsText vulnId(String vulnPrimaryId) {
+        return null == vulnPrimaryId ? words("(unknown CVE)") : new TeamsText().value(vulnPrimaryId);
+    }
+
+    /** The release title: the component name and the version, two values and a fixed space. */
+    private static TeamsText releaseTitle(ReleaseRef r) {
+        return new TeamsText().value(r.componentName()).fixed(" ").value(r.version());
     }
 
     /** Branch / commit / author facts shared by all three release cards (lifecycle handled per-card). */
     private List<Map<String, String>> releaseFacts(ReleaseRef r) {
         List<Map<String, String>> facts = new ArrayList<>();
         if (StringUtils.isNotBlank(r.branchName())) {
-            facts.add(fact(StringUtils.capitalize(labels.branchNoun(r.componentType())), r.branchName()));
+            facts.add(fact(words(StringUtils.capitalize(labels.branchNoun(r.componentType()))),
+                    new TeamsText().value(r.branchName())));
         }
         if (StringUtils.isNotBlank(r.commitHash())) {
-            String commit = StringUtils.isNotBlank(r.commitMessage())
-                    ? r.commitHash() + " — " + StringUtils.truncate(r.commitMessage(), 200)
-                    : r.commitHash();
-            facts.add(fact("Commit", commit));
+            TeamsText commit = new TeamsText().value(r.commitHash());
+            if (StringUtils.isNotBlank(r.commitMessage())) {
+                commit.fixed(" \u2014 ").value(r.commitMessage(), CardText.MAX_COMMIT_MESSAGE);
+            }
+            facts.add(fact(words("Commit"), commit));
         }
-        if (StringUtils.isNotBlank(r.updatedByName())) facts.add(fact("By", r.updatedByName()));
+        if (StringUtils.isNotBlank(r.updatedByName())) {
+            facts.add(fact(words("By"), new TeamsText().value(r.updatedByName())));
+        }
         return facts;
     }
 
     private void appendBomFacts(List<Map<String, Object>> body, String heading, List<BomComponentChange> changes) {
         if (changes == null || changes.isEmpty()) return;
-        body.add(textBlock(heading, "Medium", "Bolder", "Default"));
+        body.add(textBlock(words(heading), "Medium", "Bolder", "Default"));
         List<Map<String, String>> facts = new ArrayList<>();
         int cap = Math.min(changes.size(), 10);
         for (int i = 0; i < cap; i++) {
             BomComponentChange c = changes.get(i);
             if (c == null) continue;
-            facts.add(fact(StringUtils.defaultString(c.purl()), StringUtils.defaultString(c.version())));
+            facts.add(fact(new TeamsText().value(c.purl()), new TeamsText().value(c.version())));
         }
-        if (changes.size() > cap) facts.add(fact("…and", (changes.size() - cap) + " more"));
+        if (changes.size() > cap) facts.add(fact(words("\u2026and"), words((changes.size() - cap) + " more")));
         body.add(factSet(facts));
     }
 
@@ -560,39 +596,87 @@ public class TeamsAdaptiveCardFormatter {
         return List.of();
     }
 
-    /** A board notification: the headline, the board's own words, and a link to the task page. */
+    /** A license seat notification: the fixed headline and the seat message as a body. */
     private Map<String, Object> renderLicenseSeat(NotificationOutboxEvent event) {
         LicenseSeatEventPayload p = LicenseSeatRenderSupport.payload(event);
         if (p == null) return fallbackCard(event);
         List<Map<String, Object>> body = new ArrayList<>();
-        body.add(textBlock(LicenseSeatRenderSupport.HEADLINE, "Medium", "Bolder", "Default"));
+        body.add(textBlock(words(LicenseSeatRenderSupport.HEADLINE), "Medium", "Bolder", "Default"));
         String text = LicenseSeatRenderSupport.body(p);
-        if (StringUtils.isNotBlank(text)) body.add(textBlock(text, "Default", "Default", "Default"));
+        if (StringUtils.isNotBlank(text)) {
+            body.add(textBlock(new TeamsText().body(text, CardText.MAX_BODY), "Default", "Default", "Default"));
+        }
         return adaptiveCard(body, List.of());
     }
 
-    private Map<String, Object> renderAgentBoard(NotificationOutboxEvent event) {
-        io.reliza.model.dto.notifications.AgentBoardEventPayload p = AgentBoardRenderSupport.payload(event);
+    /**
+     * An upstream alert (TPF-183 design 3.2, F-6): the fixed headline in a {@code TextBlock}; every line, which carries
+     * supplier and administrator text, a {@code RichTextBlock} of {@code TextRun}s, never a {@code TextBlock}.
+     */
+    private Map<String, Object> renderUpstreamAlert(NotificationOutboxEvent event) {
+        UpstreamAlertPayload p = UpstreamAlertRenderSupport.payload(event);
         if (p == null) return fallbackCard(event);
         List<Map<String, Object>> body = new ArrayList<>();
-        body.add(textBlock(AgentBoardRenderSupport.headline(event.getEventType(), p), "Medium", "Bolder", "Default"));
+        body.add(textBlock(words(UpstreamAlertRenderSupport.headline(p)), "Medium", "Bolder", "Default"));
+        for (UpstreamAlertRenderSupport.Line line : UpstreamAlertRenderSupport.lines(p)) {
+            body.add(richLine(line.texts()));
+        }
+        return adaptiveCard(body, List.of());
+    }
+
+    /** A board notification: the headline, the board's own words, and a link to the task page. */
+    private Map<String, Object> renderAgentBoard(NotificationOutboxEvent event) {
+        AgentBoardEventPayload p = AgentBoardRenderSupport.payload(event);
+        if (p == null) return fallbackCard(event);
+        List<Map<String, Object>> body = new ArrayList<>();
+        body.add(textBlock(new TeamsText().value(AgentBoardRenderSupport.headline(event.getEventType(), p),
+                CardText.MAX_HEADLINE), "Medium", "Bolder", "Default"));
         String text = AgentBoardRenderSupport.body(p);
-        if (StringUtils.isNotBlank(text)) body.add(textBlock(text, "Default", "Default", "Default"));
+        if (StringUtils.isNotBlank(text)) {
+            body.add(textBlock(new TeamsText().body(text, CardText.MAX_BODY), "Default", "Default", "Default"));
+        }
         String url = AgentBoardRenderSupport.url(webBaseUri, p);
         return adaptiveCard(body, url == null ? List.of() : List.of(openUrlAction("Open in ReARM", url)));
     }
 
     private Map<String, Object> fallbackCard(NotificationOutboxEvent event) {
-        String text = "ReARM notification: "
+        TeamsText text = words("ReARM notification: "
                 + (event.getEventType() != null ? event.getEventType().name() : "(unknown event type)")
-                + " — " + StringUtils.defaultString(event.getDedupKey(),
-                        event.getUuid() != null ? event.getUuid().toString() : "");
+                + " \u2014 ")
+                .value(StringUtils.defaultString(event.getDedupKey(),
+                        event.getUuid() != null ? event.getUuid().toString() : ""));
         List<Map<String, Object>> body = new ArrayList<>();
         body.add(textBlock(text, "Medium", "Default", "Default"));
         return adaptiveCard(body, List.of());
     }
 
     // ---------- card primitives ----------
+
+    /**
+     * {@code text} made safe for card markdown (TPF-214 D6): a backslash is inserted after every {@code ]} whose
+     * next character is {@code (} or {@code :}, which breaks the inline link {@code [text](url)} and the reference
+     * definition {@code [ref]: url}, whether or not a client honours backslash escapes. Nothing else changes, so an
+     * ordinary name with underscores, asterisks, brackets or parentheses is shown as typed. Null is the empty string.
+     * Its one caller in main code is {@link TeamsText}, the builder every value of a card goes through once (D2).
+     */
+    public static String escapeMarkdown(String text) {
+        if (text == null) return "";
+        StringBuilder out = new StringBuilder(text.length());
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            out.append(c);
+            if (']' == c && i + 1 < text.length()) {
+                char next = text.charAt(i + 1);
+                if ('(' == next || ':' == next) out.append('\\');
+            }
+        }
+        return out.toString();
+    }
+
+    /** ReARM's own words as a text (see {@link TeamsText#fixed}). */
+    private static TeamsText words(String fixed) {
+        return new TeamsText().fixed(fixed);
+    }
 
     private Map<String, Object> adaptiveCard(List<Map<String, Object>> body,
             List<Map<String, Object>> actions) {
@@ -605,10 +689,10 @@ public class TeamsAdaptiveCardFormatter {
         return card;
     }
 
-    private Map<String, Object> textBlock(String text, String size, String weight, String color) {
+    private Map<String, Object> textBlock(TeamsText text, String size, String weight, String color) {
         Map<String, Object> block = new HashMap<>();
         block.put("type", "TextBlock");
-        block.put("text", text);
+        block.put("text", text.markdown());
         block.put("size", size);
         block.put("weight", weight);
         block.put("color", color);
@@ -616,10 +700,30 @@ public class TeamsAdaptiveCardFormatter {
         return block;
     }
 
-    private Map<String, String> fact(String title, String value) {
+    /**
+     * One line as a {@code RichTextBlock} with one {@code TextRun} per segment (card version 1.5). A {@code TextRun}
+     * renders its text literally, with no markdown; the upstream alert writes its supplied segments here unescaped.
+     * Every other card keeps its {@code TextBlock}s and facts and writes values into them through {@link TeamsText}.
+     */
+    public static Map<String, Object> richLine(List<String> segments) {
+        List<Map<String, Object>> inlines = new ArrayList<>();
+        for (String text : segments) {
+            if (text == null) continue;
+            Map<String, Object> run = new HashMap<>();
+            run.put("type", "TextRun");
+            run.put("text", text);
+            inlines.add(run);
+        }
+        Map<String, Object> block = new HashMap<>();
+        block.put("type", "RichTextBlock");
+        block.put("inlines", inlines);
+        return block;
+    }
+
+    private Map<String, String> fact(TeamsText title, TeamsText value) {
         Map<String, String> m = new HashMap<>();
-        m.put("title", title);
-        m.put("value", value);
+        m.put("title", title.markdown());
+        m.put("value", value.markdown());
         return m;
     }
 
@@ -641,7 +745,7 @@ public class TeamsAdaptiveCardFormatter {
     private List<Map<String, Object>> buildViewInReARMAction(NotificationOutboxEvent event,
             List<AffectedRelease> releases) {
         if (!hasBaseUri()) return List.of();
-        java.util.Optional<java.util.UUID> single = singleReleaseUuid(releases);
+        Optional<UUID> single = singleReleaseUuid(releases);
         if (single.isPresent()) {
             return List.of(openUrlAction("View Release in ReARM",
                     webBaseUri + "/release/show/" + single.get()));
@@ -652,12 +756,12 @@ public class TeamsAdaptiveCardFormatter {
                 : List.of();
     }
 
-    private static java.util.Optional<java.util.UUID> singleReleaseUuid(List<AffectedRelease> releases) {
-        if (releases == null || releases.size() != 1) return java.util.Optional.empty();
+    private static Optional<UUID> singleReleaseUuid(List<AffectedRelease> releases) {
+        if (releases == null || releases.size() != 1) return Optional.empty();
         AffectedRelease only = releases.get(0);
         return only != null && only.uuid() != null
-                ? java.util.Optional.of(only.uuid())
-                : java.util.Optional.empty();
+                ? Optional.of(only.uuid())
+                : Optional.empty();
     }
 
     private String orgVulnAnalysisUrl(NotificationOutboxEvent event) {
@@ -673,12 +777,12 @@ public class TeamsAdaptiveCardFormatter {
      * Maps a severity to an Adaptive Card "color" attribute value.
      * Teams renders these as semantic colors keyed to the host theme
      * (e.g. "Attention" = red on light theme, lighter red on dark).
-     * Doesn't hex-code colors — that would defeat the theme machinery.
+     * Doesn't hex-code colors -- that would defeat the theme machinery.
      *
      * <p>Switches on the {@link NotificationSeverity} enum directly so a
      * future rename of an enum value compiles-errors instead of silently
-     * flipping to the {@code "Default"} fallback — convention from
-     * coding_principles.md §1.
+     * flipping to the {@code "Default"} fallback -- convention from
+     * coding_principles.md section 1.
      */
     private static String severityColor(NotificationSeverity severity) {
         if (severity == null) return "Default";

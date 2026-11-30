@@ -22,6 +22,8 @@ public interface TeaPublicationRepository extends CrudRepository<TeaPublication,
 		UUID getUuid();
 		UUID getComponent();
 		UUID getCascadeOf();
+		/** The head's collection version, earlier versions included (FDAW-38, FDAW-25 3.6). */
+		int getLatestVersion();
 	}
 
 	@Query("select p from TeaPublication p where p.release = :release")
@@ -33,7 +35,8 @@ public interface TeaPublicationRepository extends CrudRepository<TeaPublication,
 	@Query("select p from TeaPublication p where p.org = :org and p.state = :state order by p.createdDate")
 	List<TeaPublication> listByOrgAndState(@Param("org") UUID org, @Param("state") TeaPublicationState state);
 
-	@Query("select p.uuid as uuid, p.component as component, p.cascadeOf as cascadeOf from TeaPublication p "
+	@Query("select p.uuid as uuid, p.component as component, p.cascadeOf as cascadeOf, "
+			+ "p.latestVersion as latestVersion from TeaPublication p "
 			+ "where p.org = :org and p.state = :state")
 	List<TeaPublicationHeadView> listHeadsOfOrg(@Param("org") UUID org, @Param("state") TeaPublicationState state);
 }

@@ -1015,6 +1015,8 @@ public class ReleaseDatafetcher {
 
 	@PreAuthorize("isAuthenticated()")
 	@DgsData(parentType = "Mutation", field = "addReleaseManual")
+	// FDAW-99: a refusal (RelizaException) rolls the whole call back
+	@Transactional(rollbackFor = RelizaException.class)
 	public ReleaseData addRelease(DgsDataFetchingEnvironment dfe)  throws RelizaException {
 		JwtAuthenticationToken auth = (JwtAuthenticationToken) SecurityContextHolder.getContext().getAuthentication();
 		var oud = userService.getUserDataByAuth(auth);
@@ -1094,7 +1096,8 @@ public class ReleaseDatafetcher {
 		return new BulkLifecycleUpdateResult(bumped.size(), bumped);
 	}
 	
-	@Transactional
+	// FDAW-87: a refusal (RelizaException) rolls the whole request back
+	@Transactional(rollbackFor = RelizaException.class)
 	@PreAuthorize("isAuthenticated()")
 	@DgsData(parentType = "Mutation", field = "updateRelease")
 	public ReleaseData updateRelease(DgsDataFetchingEnvironment dfe) throws RelizaException {
@@ -1405,7 +1408,8 @@ public class ReleaseDatafetcher {
 	}
 
 	@DgsData(parentType = "Mutation", field = "addReleaseProgrammatic")
-	@Transactional
+	// FDAW-87: a refusal (RelizaException) rolls the whole request back
+	@Transactional(rollbackFor = RelizaException.class)
 	public ReleaseData addReleaseProgrammatic(DgsDataFetchingEnvironment dfe) throws IOException, RelizaException, Exception {
 		DgsWebMvcRequestData requestData = (DgsWebMvcRequestData) DgsContext.getRequestData(dfe);
 		var servletWebRequest = (ServletWebRequest) requestData.getWebRequest();
@@ -1436,6 +1440,7 @@ public class ReleaseDatafetcher {
 	 * files already uploaded to external storage (PFA-1).
 	 */
 	@DgsData(parentType = "Mutation", field = "addReleasesProgrammatic")
+	// PFA-1: any exception rolls the whole batch back (covers FDAW-87's refusal, RelizaException)
 	@Transactional(rollbackFor = Exception.class)
 	public List<ReleaseData> addReleasesProgrammatic(DgsDataFetchingEnvironment dfe) throws IOException, RelizaException, Exception {
 		DgsWebMvcRequestData requestData = (DgsWebMvcRequestData) DgsContext.getRequestData(dfe);
@@ -1496,9 +1501,9 @@ public class ReleaseDatafetcher {
 				Boolean createComponentIfMissing = (Boolean) progReleaseInput.get("createComponentIfMissing");
 				if (Boolean.TRUE.equals(createComponentIfMissing)) {
 					// Will create component after authorization is established
-					log.info("Component not found ({}), will create due to createComponentIfMissing flag",
-							componentResolution.detail());
+					ComponentService.logWillCreate(componentResolution);
 				} else {
+					ComponentService.logResolutionFailed(componentResolution);
 					throw new RelizaException("Component cannot be resolved: " + componentResolution.detail());
 				}
 			}
@@ -1589,13 +1594,20 @@ public class ReleaseDatafetcher {
 					vcsType = VcsType.resolveStringToType(vcsTypeStr);
 				}
 			}
-			ComponentData newComponent = componentService.createComponentFromVcsUri(authOrgUuid, vcsUri, repoPath, vcsDisplayName, vcsType, versionSchema, featureBranchVersionSchema, componentNameOverride, ar.getWhoUpdated());
-			componentId = newComponent.getUuid();
-			if (perspectiveUuid != null) {
-				componentService.setPerspectives(componentId, List.of(perspectiveUuid), ar.getWhoUpdated());
-				ocd = getComponentService.getComponentData(componentId);
-			} else {
-				ocd = Optional.of(newComponent);
+			// A refused creation is a client error nothing else logs (TPF-250):
+			// log it once with the call's facts and rethrow the same exception.
+			try {
+				ComponentData newComponent = componentService.createComponentFromVcsUri(authOrgUuid, vcsUri, repoPath, vcsDisplayName, vcsType, versionSchema, featureBranchVersionSchema, componentNameOverride, ar.getWhoUpdated());
+				componentId = newComponent.getUuid();
+				if (perspectiveUuid != null) {
+					componentService.setPerspectives(componentId, List.of(perspectiveUuid), ar.getWhoUpdated());
+					ocd = getComponentService.getComponentData(componentId);
+				} else {
+					ocd = Optional.of(newComponent);
+				}
+			} catch (RelizaException e) {
+				ComponentService.logAutoCreateFailed(componentResolution, authOrgUuid, e);
+				throw e;
 			}
 		}
 		
@@ -1737,6 +1749,8 @@ public class ReleaseDatafetcher {
 		}
 		// Declared licence override (SCORE-39 ADR-1), validated by createRelease.
 		releaseDtoBuilder.licenseExpression((String) progReleaseInput.get("licenseExpression"));
+		// The displayed version (FDAW-74 3.2), normalized by createRelease; omitted stays null (unchanged on a rebuild).
+		releaseDtoBuilder.displayedVersion((String) progReleaseInput.get("displayedVersion"));
 		try {
 			releaseDtoBuilder.version(version)
 							.inboundDeliverables(inboundDeliverables)

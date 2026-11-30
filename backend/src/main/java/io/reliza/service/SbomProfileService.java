@@ -97,8 +97,8 @@ public class SbomProfileService {
 	}
 
 	/**
-	 * The store of one name, for the engine: the rows of {@code name} at each scope, the built-in for
-	 * {@code default} only, and TEA-2's supportMetadata rule as the normalization: INCLUDE reads EXCLUDE
+	 * The store of one name, for the engine: the rows of {@code name} at each scope, the built-in of
+	 * the name in this edition ({@link #builtIn}), and TEA-2's supportMetadata rule as the normalization: INCLUDE reads EXCLUDE
 	 * while the organization's support injection is off, on a detached copy, never on the stored row.
 	 */
 	public ScopedSettingsStore<SbomProfileData> storeFor(String name) {
@@ -126,8 +126,7 @@ public class SbomProfileService {
 			return getProfile(org, SettingsScope.COMPONENT, component, name);
 		}
 		@Override public Optional<SbomProfileData> builtInDefault(UUID org) {
-			return SbomProfileData.DEFAULT_NAME.equals(name) ? Optional.of(SbomProfileData.builtInDefault(org))
-					: Optional.empty();
+			return builtIn(name, org, LicensingConstants.isOssEdition());
 		}
 		@Override public UUID uuidOf(SbomProfileData row) { return row.getUuid(); }
 		@Override public UUID objectOf(SbomProfileData row) { return row.getObject(); }
@@ -140,6 +139,28 @@ public class SbomProfileService {
 			effective.setSupportMetadata(SbomSupportMetadata.EXCLUDE);
 			return effective;
 		}
+	}
+
+	/**
+	 * The built-in profile of {@code name} (FDAW-19): {@code default} in both editions, {@code fda} on
+	 * ReARM Pro only ({@code ossEdition} false), none for any other name. Public because the medical
+	 * device setup (a {@code saas} service) reads it.
+	 */
+	public static Optional<SbomProfileData> builtIn(String name, UUID org, boolean ossEdition) {
+		if (SbomProfileData.DEFAULT_NAME.equals(name)) return Optional.of(SbomProfileData.builtInDefault(org));
+		if (!ossEdition && SbomProfileData.FDA_NAME.equals(name)) return Optional.of(SbomProfileData.builtInFda(org));
+		return Optional.empty();
+	}
+
+	/** The names that have a built-in profile in this edition: {@code default}, and {@code fda} on ReARM Pro. */
+	static List<String> builtInNames(boolean ossEdition) {
+		return ossEdition ? List.of(SbomProfileData.DEFAULT_NAME)
+				: List.of(SbomProfileData.DEFAULT_NAME, SbomProfileData.FDA_NAME);
+	}
+
+	/** {@link #builtInNames(boolean)} of the running edition. */
+	static List<String> builtInNames() {
+		return builtInNames(LicensingConstants.isOssEdition());
 	}
 
 	/**
@@ -165,13 +186,16 @@ public class SbomProfileService {
 	private static Map<String, Function<SbomProfileData, Object>> requiredFields() {
 		Map<String, Function<SbomProfileData, Object>> m = new LinkedHashMap<>();
 		m.put("dependencyDepth", SbomProfileData::getDependencyDepth);
-		m.put("optionalDependencies", SbomProfileData::getOptionalDependencies);
+		m.put("componentScope", SbomProfileData::getComponentScope);
 		m.put("structure", SbomProfileData::getStructure);
 		m.put("sources", SbomProfileData::getSources);
 		m.put("excludedCoverage", SbomProfileData::getExcludedCoverage);
 		m.put("supportMetadata", SbomProfileData::getSupportMetadata);
 		m.put("internalMetadata", SbomProfileData::getInternalMetadata);
 		m.put("vulnerabilityDocuments", SbomProfileData::getVulnerabilityDocuments);
+		m.put("excludedScope", SbomProfileData::getExcludedScope);
+		m.put("personalData", SbomProfileData::getPersonalData);
+		m.put("localPaths", SbomProfileData::getLocalPaths);
 		return m;
 	}
 
@@ -189,6 +213,10 @@ public class SbomProfileService {
 		m.put("supportMetadata", SbomProfileInputDto::getSupportMetadata);
 		m.put("internalMetadata", SbomProfileInputDto::getInternalMetadata);
 		m.put("vulnerabilityDocuments", SbomProfileInputDto::getVulnerabilityDocuments);
+		m.put("componentScope", SbomProfileInputDto::getComponentScope);
+		m.put("excludedScope", SbomProfileInputDto::getExcludedScope);
+		m.put("personalData", SbomProfileInputDto::getPersonalData);
+		m.put("localPaths", SbomProfileInputDto::getLocalPaths);
 		return m;
 	}
 
@@ -250,16 +278,28 @@ public class SbomProfileService {
 		return SbomProfileData.dataFromRecord(repository.save(e));
 	}
 
-	private static void copyRecipe(SbomProfileInputDto in, SbomProfileData d) {
+	/**
+	 * Copies the recipe of {@code in} onto {@code d}. The deprecated {@code optionalDependencies}
+	 * (FDAW-19, one release) is mapped onto {@code componentScope} when that is absent, before the
+	 * required-field check runs; both sent is refused.
+	 */
+	private static void copyRecipe(SbomProfileInputDto in, SbomProfileData d) throws RelizaException {
+		if (null != in.getComponentScope() && null != in.getOptionalDependencies()) {
+			throw new RelizaException("send componentScope, not optionalDependencies");
+		}
 		d.setDescription(in.getDescription());
 		d.setDependencyDepth(in.getDependencyDepth());
-		d.setOptionalDependencies(in.getOptionalDependencies());
+		d.setComponentScope(in.getComponentScope());
+		d.setLegacyOptionalDependencies(in.getOptionalDependencies());
 		d.setStructure(in.getStructure());
 		d.setSources(in.getSources());
 		d.setExcludedCoverage(in.getExcludedCoverage());
 		d.setSupportMetadata(in.getSupportMetadata());
 		d.setInternalMetadata(in.getInternalMetadata());
 		d.setVulnerabilityDocuments(in.getVulnerabilityDocuments());
+		d.setExcludedScope(in.getExcludedScope());
+		d.setPersonalData(in.getPersonalData());
+		d.setLocalPaths(in.getLocalPaths());
 	}
 
 	static void validateRecipe(SbomProfileData d, boolean injectionEnabled) throws RelizaException {

@@ -327,7 +327,7 @@ public class SbomComponentSupportServiceIntegrationTest {
 				"a positive maintenance claim is attestable with no dates on record at all");
 		assertNotNull(data.assessedAt(), "a level is never stored bare -- it carries its date");
 		assertEquals(SupportSource.MANUAL, data.assessmentSource());
-		assertTrue(data.hasManualAttestation());
+		assertTrue(data.countsAsAttested());
 
 		SupportCoverage cov = sbomComponentService.getSupportCoverage(orgUuid);
 		assertEquals(1, cov.attested(), "an honest 'nothing published' is still an attestation");
@@ -2326,13 +2326,14 @@ public class SbomComponentSupportServiceIntegrationTest {
 		sbomComponentService.setSbomComponentSupport(sc.getUuid(), new SupportAttestationRequest(null,
 				SupportState.WITHDRAWN, null, null, null, null, null, null, null, Set.of(), "wrong component"), attester);
 		int before = auditOf(sc.getUuid()).size();
-		SupportAttestationRequest bulk = unknownOnly(unknown(JustifiedUnknownReason.COMMUNITY_PROJECT, null), null);
+		// FDAW-161: not COMMUNITY_PROJECT, which a bulk act may not put beside the stored actively maintained
+		SupportAttestationRequest bulk = unknownOnly(unknown(JustifiedUnknownReason.NO_COMMITTED_END_OF_SUPPORT, null), null);
 		List<SupportBulkResult> r = sbomComponentService.bulkSetSbomComponentSupport(orgUuid,
 				List.of(sc.getUuid()), bulk, attester, null);
 		assertEquals(SupportBulkOutcome.FAILED, r.get(0).outcome());
 		assertEquals(before, auditOf(sc.getUuid()).size(), "no write");
 		SupportAttestationRequest withReason = new SupportAttestationRequest(null, null, null, null, null, null,
-				null, null, null, Set.of(), "re-assessed", unknown(JustifiedUnknownReason.COMMUNITY_PROJECT, null), false);
+				null, null, null, Set.of(), "re-assessed", unknown(JustifiedUnknownReason.NO_COMMITTED_END_OF_SUPPORT, null), false);
 		r = sbomComponentService.bulkSetSbomComponentSupport(orgUuid, List.of(sc.getUuid()), withReason, attester, null);
 		assertEquals(SupportBulkOutcome.APPLIED, r.get(0).outcome());
 		SupportData after = supportOf(sc.getUuid());

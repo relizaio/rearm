@@ -12,6 +12,10 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import io.reliza.model.AnalysisJustification;
 import io.reliza.model.AnalysisResponse;
 import io.reliza.model.AnalysisState;
+import io.reliza.model.DiscoveryMethod;
+import io.reliza.model.RiskControl;
+import io.reliza.model.ResidualRiskAcceptability;
+import io.reliza.model.RiskLevel;
 import io.reliza.model.dto.ReleaseMetricsDto.VulnerabilitySeverity;
 import lombok.Data;
 
@@ -44,4 +48,26 @@ public class UpdateVulnAnalysisDto {
 	
 	@JsonProperty("workaround")
 	private String workaround;
+	
+	@JsonProperty("discoveryMethod")
+	private DiscoveryMethod discoveryMethod;
+	
+	@JsonProperty("riskLevel")
+	private RiskLevel riskLevel;
+	
+	/** Null when not sent (keep what is stored); an empty list clears the controls. */
+	@JsonProperty("controls")
+	private List<RiskControl> controls;
+	
+	/** FDAW-162: null when not sent (keep what is stored); cannot be cleared. */
+	@JsonProperty("residualRiskAcceptability")
+	private ResidualRiskAcceptability residualRiskAcceptability;
+	
+	/** FDAW-162: null when not sent (keep what is stored); an empty text clears it. */
+	@JsonProperty("residualRiskRationale")
+	private String residualRiskRationale;
+	
+	/** FDAW-162: null when not sent (keep what is stored); an empty text clears it. */
+	@JsonProperty("riskFileReference")
+	private String riskFileReference;
 }

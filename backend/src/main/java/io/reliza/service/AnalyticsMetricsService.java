@@ -9,6 +9,7 @@ import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
@@ -248,6 +249,8 @@ public class AnalyticsMetricsService {
 				rd.getVersion(), rd.getUuid(), rd.getCreatedDate()));
 		
 		ReleaseMetricsDto rmd = new ReleaseMetricsDto();
+		// TPF-209: the releases stamped and merged here are the voters of the merged rows.
+		Set<UUID> merged = new HashSet<>();
 		latestReleasesOfBranches.forEach(rd -> {
 			ReleaseMetricsDto rmd2 = rd.getMetrics();
 			if (rmd2 != null) {
@@ -255,9 +258,10 @@ public class AnalyticsMetricsService {
 					rd.getVersion(), rmd2.getVulnerabilityDetails() != null ? rmd2.getVulnerabilityDetails().size() : "null");
 				rmd2.enrichSourcesWithRelease(rd.getUuid());
 				rmd.mergeWithByContent(rmd2);
+				merged.add(rd.getUuid());
 			}
 		});
-		vulnAnalysisService.processReleaseMetricsDto(org, componentUuid, AnalysisScope.COMPONENT, rmd);
+		vulnAnalysisService.processReleaseMetricsDto(org, componentUuid, AnalysisScope.COMPONENT, rmd, merged);
 		
 		log.info("FINDINGS_COMPARISON: Final merged metrics for dateKey {}: vulnDetails size={}", 
 			dateKey, rmd.getVulnerabilityDetails() != null ? rmd.getVulnerabilityDetails().size() : "null");
@@ -293,7 +297,8 @@ public class AnalyticsMetricsService {
 		ReleaseMetricsDto rmd = rd.getMetrics();
 		if (rmd != null) {
 			rmd.enrichSourcesWithRelease(rd.getUuid());
-			vulnAnalysisService.processReleaseMetricsDto(org, branchUuid, AnalysisScope.BRANCH, rmd);
+			// TPF-209: the release's own stamped sources vote, so the row reads as stored.
+			vulnAnalysisService.processReleaseMetricsDto(org, branchUuid, AnalysisScope.BRANCH, rmd, Set.of(rd.getUuid()));
 		}
 		return Optional.ofNullable(rmd);
 	}

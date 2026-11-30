@@ -89,6 +89,14 @@ public class ComponentDuplicateRepairService {
 	@Autowired private ReleaseService releaseService;
 	@Autowired private OssReleaseService ossReleaseService;
 	@Autowired private OrganizationService organizationService;
+	@Autowired private PackageRetentionGuard packageRetentionGuard;
+
+	/**
+	 * The ingested snapshot of followed upstream items (ReARM Pro; TPF-195 design 3.4 row 13): the repair leaves every
+	 * followed item out of its groups. Absent in CE, where the grouping is the code of before.
+	 */
+	@Autowired(required = false)
+	private UpstreamSnapshotGuard upstreamSnapshotGuard;
 
 	// Self-proxy so per-group @Transactional applies on internal calls.
 	@Lazy @Autowired private ComponentDuplicateRepairService self;
@@ -233,6 +241,13 @@ public class ComponentDuplicateRepairService {
 	 * auto-merged (resolution for them stays ambiguous; surfacing that is left
 	 * to the resolution error itself, per operator direction).
 	 *
+	 * <p>A followed upstream item (ReARM Pro) is never a member: its releases are
+	 * its source's, so the repair neither folds another component's releases
+	 * onto it nor moves its own off it and archives it (TPF-195 design 3.4 row
+	 * 13). The seam is asked once, with the members of the groups of two or
+	 * more, and the items are taken out BEFORE the cut below two, so the other
+	 * members of such a group are still grouped among themselves.
+	 *
 	 * <p>Returns only groups with 2+ members. Shared by the startup census, the
 	 * startup sweep and the mutation, so counting and repairing can never
 	 * disagree about what a duplicate is.
@@ -244,6 +259,12 @@ public class ComponentDuplicateRepairService {
 			if (cd.getVcs() == null) continue;
 			String vcsPathKey = cd.getVcs() + "|" + normalizeRepoPath(cd.getRepoPath());
 			groups.computeIfAbsent(vcsPathKey + "|" + cd.getName(), k -> new ArrayList<>()).add(c);
+		}
+		if (null != upstreamSnapshotGuard) {
+			List<UUID> members = groups.values().stream().filter(g -> g.size() > 1).flatMap(List::stream)
+					.map(Component::getUuid).toList();
+			Set<UUID> items = upstreamSnapshotGuard.itemsAmong(orgUuid, members);
+			groups.values().forEach(g -> g.removeIf(c -> items.contains(c.getUuid())));
 		}
 		groups.values().removeIf(g -> g.size() < 2);
 		return groups;
@@ -261,6 +282,7 @@ public class ComponentDuplicateRepairService {
 	 */
 	@Transactional
 	public RepairSummary repairGroup(UUID orgUuid, List<Component> components, WhoUpdated wu) throws RelizaException {
+		packageRetentionGuard.lock(orgUuid);
 		List<Component> ordered = new ArrayList<>(components);
 		ordered.sort((a, b) -> a.getCreatedDate().compareTo(b.getCreatedDate()));
 		Component leader = ordered.get(0);

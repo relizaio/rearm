@@ -15,7 +15,7 @@ import io.reliza.model.SupportBulkAct;
 
 /**
  * The bulk act receipts (FDAW-14 3.1 item 3). A plain {@link Repository}: one insert and reads, no update
- * and no delete, and the V109 trigger refuses both from any other SQL path.
+ * and no delete, and the V110 trigger refuses both from any other SQL path.
  */
 public interface SupportBulkActRepository extends Repository<SupportBulkAct, UUID> {
 

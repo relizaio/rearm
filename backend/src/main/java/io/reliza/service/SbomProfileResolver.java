@@ -84,11 +84,10 @@ public class SbomProfileResolver {
 	 * Every name that resolves or conflicts at the scope, in name order, each with its resolution
 	 * there (no fallback): the names stored at the organization, at the scope's candidate perspectives
 	 * (the component's, or the one perspective at PERSPECTIVE scope) and at the scope's own object,
-	 * plus {@code default}.
+	 * plus the edition's built-in names ({@code default}, and {@code fda} on ReARM Pro; FDAW-19).
 	 */
 	public List<SbomProfileCatalogEntry> catalogOfScope(UUID org, SettingsScope scope, UUID object) {
-		Set<String> names = new LinkedHashSet<>();
-		names.add(SbomProfileData.DEFAULT_NAME);
+		Set<String> names = new LinkedHashSet<>(SbomProfileService.builtInNames());
 		sbomProfileService.listProfilesOfScope(org, SettingsScope.ORGANIZATION, null).forEach(p -> names.add(p.getName()));
 		if (SettingsScope.PERSPECTIVE == scope && null != object) {
 			sbomProfileService.listProfilesOfScope(org, SettingsScope.PERSPECTIVE, object)

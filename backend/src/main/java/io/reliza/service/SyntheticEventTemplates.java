@@ -6,6 +6,7 @@ package io.reliza.service;
 import java.time.Instant;
 import io.reliza.model.LicenseSeatEventKind;
 import io.reliza.model.dto.notifications.LicenseSeatEventPayload;
+import io.reliza.model.dto.notifications.UpstreamAlertPayload;
 import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Map;
@@ -19,8 +20,10 @@ import io.reliza.model.NotificationEventType;
 import io.reliza.model.NotificationOutboxEvent;
 import io.reliza.model.NotificationSeverity;
 import io.reliza.model.PackageKind;
-import io.reliza.model.SubmissionActOutcome;
+import io.reliza.model.SubmissionActKind;
 import io.reliza.model.SubmissionState;
+import io.reliza.model.UpstreamAlertKind;
+import io.reliza.model.UpstreamDriftKind;
 import io.reliza.model.dto.notifications.AffectedComponent;
 import io.reliza.model.dto.notifications.AffectedRelease;
 import io.reliza.model.dto.notifications.ApprovalRequestEntryRef;
@@ -274,9 +277,9 @@ public final class SyntheticEventTemplates {
             case RELEASE_TEA_HIDDEN -> new ReleaseTeaPublicationPayload(sampleRelease(), UUID.randomUUID(),
                     io.reliza.service.TeaPublicationService.TeaPublicationState.HIDDEN, null, null, null, 0);
             case RELEASE_SUBMISSION_CREATED -> new ReleaseSubmissionPayload(sampleRelease(), UUID.randomUUID(),
-                    PackageKind.FDA_PREMARKET, SubmissionState.FINAL, 1, SubmissionActOutcome.CREATED);
+                    PackageKind.FDA_PREMARKET, SubmissionState.FINAL, 1, SubmissionActKind.FINALIZE);
             case RELEASE_SUBMISSION_WITHDRAWN -> new ReleaseSubmissionPayload(sampleRelease(), UUID.randomUUID(),
-                    PackageKind.FDA_PREMARKET, SubmissionState.CANCELLED, 1, SubmissionActOutcome.CANCELLED);
+                    PackageKind.FDA_PREMARKET, SubmissionState.CANCELLED, 1, SubmissionActKind.CANCEL);
             case RELEASE_BOM_DIFF -> new ReleaseBomDiffPayload(
                     sampleRelease(),
                     List.of(new BomComponentChange("pkg:npm/left-pad@1.3.0", "1.3.0")),
@@ -313,6 +316,11 @@ public final class SyntheticEventTemplates {
             case LICENSE_SEAT_EVENT -> new LicenseSeatEventPayload(LicenseSeatEventKind.SYNC_SKIPPED, "user@example.com",
                     "Sample write group", "SSO group sync did not add user@example.com to Sample write group: no free write"
                             + " seat (3 of 3). The user keeps read access.", Instant.parse("2026-11-07T00:00:00Z"),
+                    List.of(UUID.randomUUID()));
+            case UPSTREAM_ALERT -> new UpstreamAlertPayload(UpstreamAlertKind.DRIFT_HELD, UUID.randomUUID(),
+                    UUID.randomUUID(), "Sample supplier", UUID.randomUUID(), UUID.randomUUID(), null,
+                    List.of(new UpstreamAlertPayload.Entry("sample-supplied-service", "2.0.0", UpstreamDriftKind.NUMBERING_RESTART,
+                            null, null, null)), 1, null, null, Instant.parse("2026-11-19T00:00:00Z"),
                     List.of(UUID.randomUUID()));
         };
     }

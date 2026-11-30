@@ -164,6 +164,42 @@ public class TeaMembershipGatesIntegrationTest extends TeaProfileGraphqlIntegrat
 		assertEquals("PUBLIC", effective(c));
 	}
 
+	/**
+	 * Task FDAW-96, architecture row 12: a membership change from a PUBLIC perspective whose publishing is off onto
+	 * a PUBLIC one that publishes makes the component readable by anyone, and is an organization admin's act.
+	 */
+	@Test
+	public void aMembershipChangeOntoAPublishingPublicPerspectiveIsAnAdminsAct() throws RelizaException {
+		UUID p = perspective(admin, org, "fdaw96-mem-pub");
+		UUID o = perspective(admin, org, "fdaw96-mem-off");
+		UUID o2 = perspective(admin, org, "fdaw96-mem-off2");
+		ok(save(admin, org, "PERSPECTIVE", p, profile("visibility", "PUBLIC", "publishing", "ENABLED")), "saveTeaProfile");
+		ok(save(admin, org, "PERSPECTIVE", o, profile("visibility", "PUBLIC")), "saveTeaProfile");
+		ok(save(admin, org, "PERSPECTIVE", o2, profile("visibility", "PUBLIC")), "saveTeaProfile");
+		Component c = component(org);
+		ok(set(admin, c, o), "setPerspectivesOnComponent");
+		UserData u = user(org, PermissionScope.COMPONENT, c.getUuid());
+		String cName = getComponentService.getComponentData(c.getUuid()).orElseThrow().getName();
+
+		failsWith(set(u, c, p), "Only an organization admin can change the perspectives of component " + cName
+				+ ": with them, it resolves to the PUBLIC TEA profile of perspective " + nameOf(p));
+		assertEquals(Set.of(o), perspectivesOf(c));
+		Map<String, Object> x = membership(u, c, p);
+		assertEquals(List.of("PRIVATE", "PUBLIC", "MEMBERSHIP_RESOLVES_PUBLIC", "PERSPECTIVE", p.toString()),
+				List.of(x.get("before"), x.get("after"), x.get("path"), x.get("afterSource"), x.get("afterSourceObject")));
+
+		Map<String, Object> control = membership(u, c, o2);
+		assertEquals(List.of("PRIVATE", "PRIVATE", "NONE"),
+				List.of(control.get("before"), control.get("after"), control.get("path")));
+		ok(set(u, c, o2), "setPerspectivesOnComponent");
+		assertEquals(Set.of(o2), perspectivesOf(c));
+
+		ok(set(admin, c, p), "setPerspectivesOnComponent");
+		Map<String, Object> again = membership(u, c, p);
+		assertEquals(List.of("PUBLIC", "PUBLIC", "NONE"), List.of(again.get("before"), again.get("after"),
+				again.get("path")));
+	}
+
 	@Test
 	public void theMembershipExposureQueryAnswers() throws RelizaException {
 		// Case 44: READ on the component suffices.
@@ -174,7 +210,7 @@ public class TeaMembershipGatesIntegrationTest extends TeaProfileGraphqlIntegrat
 
 		Map<String, Object> x = membership(r, c, p);
 		assertEquals("PRIVATE", x.get("before"));
-		assertEquals("PUBLIC", x.get("after"));
+		assertEquals("PRIVATE", x.get("after"));
 		assertEquals("MEMBERSHIP_RESOLVES_PUBLIC", x.get("path"));
 		assertEquals("PERSPECTIVE", x.get("afterSource"));
 		assertEquals(p.toString(), x.get("afterSourceObject"));

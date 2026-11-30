@@ -6,6 +6,7 @@ package io.reliza.common;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.security.DigestInputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -474,6 +475,49 @@ public class Utils {
 			throw new RelizaException("Digest scope " + declared.get()
 				+ " is computed by ReARM and may not be supplied on upload.");
 		}
+	}
+
+	/**
+	 * Refuses a caller-declared {@link DigestScope#OCI_STORAGE} record on an artifact write
+	 * (FDAW-79, 3.2a). On an artifact stored in ReARM that scope is the manifest digest the
+	 * download pulls by, out of a registry repository every organization of the instance shares,
+	 * so it is the server's to write: {@code uploadArtifact} adds it from the storage service's
+	 * answer. Any algorithm and any digest, null included, is refused; other scopes pass.
+	 *
+	 * <p>Artifacts only. A deliverable's OCI_STORAGE record is a container image digest that
+	 * callers do declare, which is why the scope is not in {@code DigestScope.SERVER_DERIVED}.
+	 */
+	public static void rejectDeclaredStorageDigestScope (Collection<DigestRecord> digestRecords) throws RelizaException {
+		if (null == digestRecords || digestRecords.isEmpty()) return;
+		boolean declared = digestRecords.stream()
+			.filter(Objects::nonNull)
+			.anyMatch(dr -> DigestScope.OCI_STORAGE == dr.scope());
+		if (declared) {
+			throw new RelizaException("Digest scope OCI_STORAGE is computed by ReARM and may not be supplied on an artifact.");
+		}
+	}
+
+	/**
+	 * Lowercase hex sha256 of a resource's bytes, read by streaming (nothing held in memory), in
+	 * the form {@link #bytesToHexSha256} answers (FDAW-79). A resource that cannot be read is a
+	 * {@link RelizaException} with the text the rebom upload path uses.
+	 */
+	public static String resourceToHexSha256 (Resource resource) throws RelizaException {
+		MessageDigest md;
+		try {
+			md = MessageDigest.getInstance("SHA-256");
+		} catch (NoSuchAlgorithmException e) {
+			throw new IllegalStateException("SHA-256 unavailable", e);
+		}
+		try (InputStream in = new DigestInputStream(resource.getInputStream(), md)) {
+			byte[] buf = new byte[8192];
+			while (in.read(buf) != -1) {
+				// the DigestInputStream updates md
+			}
+		} catch (IOException e) {
+			throw new RelizaException("Cannot read uploaded artifact.");
+		}
+		return HexFormat.of().formatHex(md.digest());
 	}
 
 	/**

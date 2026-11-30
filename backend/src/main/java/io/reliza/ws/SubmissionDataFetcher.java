@@ -4,6 +4,7 @@
 
 package io.reliza.ws;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -29,7 +30,12 @@ import io.reliza.common.CommonVariables.AuthHeaderParse;
 import io.reliza.common.CommonVariables.CallType;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.exceptions.SubmissionRefusedException;
+import io.reliza.model.ChangesSinceBuild;
+import io.reliza.model.CheckRerun;
 import io.reliza.model.ComponentData;
+import io.reliza.model.FdaDecision;
+import io.reliza.model.FdaPremarketSwitch;
+import io.reliza.model.FdaSubmissionType;
 import io.reliza.model.NewVersionReason;
 import io.reliza.model.PackageKind;
 import io.reliza.model.ReleaseData;
@@ -44,6 +50,7 @@ import io.reliza.model.SubmissionPreview;
 import io.reliza.model.SubmissionRefusal;
 import io.reliza.model.SubmissionState;
 import io.reliza.model.SubmissionVersionData;
+import io.reliza.model.TimelineEntryKind;
 import io.reliza.model.UserData;
 import io.reliza.model.UserPermission.PermissionFunction;
 import io.reliza.model.UserPermission.PermissionScope;
@@ -51,10 +58,12 @@ import io.reliza.model.WhoUpdated;
 import io.reliza.model.dto.ProgrammaticAuthContext;
 import io.reliza.service.AuthorizationService;
 import io.reliza.service.AuthorizationService.VerifiedProgrammaticKey;
+import io.reliza.service.FdaPremarketGate;
 import io.reliza.service.GetComponentService;
 import io.reliza.service.SharedReleaseService;
 import io.reliza.service.SubmissionHook;
 import io.reliza.service.UserService;
+import io.reliza.service.readiness.ReadinessReport;
 
 /**
  * GraphQL entry points of regulatory submissions (task TEA-35, decisions E1 and E2), shared by both
@@ -75,7 +84,6 @@ public class SubmissionDataFetcher {
 
 	static final String PRO_ONLY = "regulatory submissions are a ReARM Pro feature";
 	static final String DRAFT_NOT_FOUND = "Draft not found";
-	static final String REPLACES_NOT_FOUND = "replaces: submission not found";
 
 	@Autowired private UserService userService;
 	@Autowired private AuthorizationService authorizationService;
@@ -84,6 +92,14 @@ public class SubmissionDataFetcher {
 
 	@Autowired(required = false)
 	private SubmissionHook hook;
+
+	/**
+	 * The FDA premarket switch (FDAW-164 3.8): every act and the Prepare view refuse with its text while FDA
+	 * premarket is not offered to the object's organization, after authorization and before the hook. Null (CE)
+	 * means no gate; CE answers EDITION_UNSUPPORTED anyway.
+	 */
+	@Autowired(required = false)
+	private FdaPremarketGate fdaPremarketGate;
 
 	// ------------------------------------------------------------------ user reads
 
@@ -122,6 +138,27 @@ public class SubmissionDataFetcher {
 
 	List<PackageKind> regulatoryKindsOf(ComponentData cd) {
 		return null == hook || null == cd ? List.of() : hook.regulatoryKindsOfComponent(cd);
+	}
+
+	/**
+	 * Whether FDA premarket is offered to the release's organization (FDAW-164 3.2, F-5); the field that answered the
+	 * release authorized it, as for {@code regulatoryPackageKinds}. CE: all false.
+	 */
+	@DgsData(parentType = "Release", field = "fdaPremarketSwitch")
+	public FdaPremarketSwitch releaseFdaPremarketSwitch(DgsDataFetchingEnvironment dfe) {
+		ReleaseData rd = dfe.getSource();
+		return switchOf(null == rd ? null : rd.getOrg());
+	}
+
+	/** The component twin of {@link #releaseFdaPremarketSwitch}. CE: all false. */
+	@DgsData(parentType = "Component", field = "fdaPremarketSwitch")
+	public FdaPremarketSwitch componentFdaPremarketSwitch(DgsDataFetchingEnvironment dfe) {
+		ComponentData cd = dfe.getSource();
+		return switchOf(null == cd ? null : cd.getOrg());
+	}
+
+	FdaPremarketSwitch switchOf(UUID org) {
+		return null == fdaPremarketGate || null == org ? FdaPremarketSwitch.NONE : fdaPremarketGate.state(org);
 	}
 
 	@PreAuthorize("isAuthenticated()")
@@ -164,6 +201,22 @@ public class SubmissionDataFetcher {
 		return null == version ? null : hook.getVersion(head.getOrg(), head.getUuid(), version).orElse(null);
 	}
 
+	/**
+	 * The version's check run again (FDAW-16 3.9a): both engine reports name failing components, so the read sits
+	 * behind ARTIFACT_DOWNLOAD on the version's release, as {@code releaseSbomScore} does, not RELEASE READ. CE: null.
+	 */
+	@PreAuthorize("isAuthenticated()")
+	@DgsData(parentType = "Query", field = "submissionVersionCheckRerun")
+	public CheckRerun submissionVersionCheckRerun(@InputArgument("submission") UUID submission,
+			@InputArgument("version") Integer version) throws RelizaException {
+		return submissionVersionCheckRerun(currentUser(), submission, version);
+	}
+
+	CheckRerun submissionVersionCheckRerun(UserData ud, UUID submission, Integer version) throws RelizaException {
+		if (null == hook) return null;
+		return hook.checkRerun(downloadableVersion(ud, submission, version));
+	}
+
 	@PreAuthorize("isAuthenticated()")
 	@DgsData(parentType = "Query", field = "submissionPreview")
 	public SubmissionPreview submissionPreview(@InputArgument("release") UUID release,
@@ -178,6 +231,11 @@ public class SubmissionDataFetcher {
 				PermissionScope.COMPONENT, cd.getUuid(), List.of(cd), CallType.READ);
 		if (null == hook) {
 			return new SubmissionPreview(false, SubmissionRefusal.EDITION_UNSUPPORTED, PRO_ONLY, 0, null, null, null,
+					List.of());
+		}
+		Optional<String> off = offText(rd.getOrg());
+		if (off.isPresent()) {
+			return new SubmissionPreview(false, SubmissionRefusal.FDA_PREMARKET_OFF, off.get(), 0, null, null, null,
 					List.of());
 		}
 		return hook.preview(rd.getUuid(), kind);
@@ -195,54 +253,6 @@ public class SubmissionDataFetcher {
 	}
 
 	// ------------------------------------------------------------------ user acts
-
-	@PreAuthorize("isAuthenticated()")
-	@DgsData(parentType = "Mutation", field = "createSubmission")
-	public SubmissionActResult createSubmission(@InputArgument("release") UUID release,
-			@InputArgument("kind") PackageKind kind, @InputArgument("reason") String reason) throws RelizaException {
-		return createSubmission(currentUser(), release, kind, reason);
-	}
-
-	SubmissionActResult createSubmission(UserData ud, UUID release, PackageKind kind, String reason)
-			throws RelizaException {
-		ReleaseData rd = releaseOf(ud, release);
-		ComponentData cd = componentOfRelease(rd);
-		authorizationService.isUserAuthorizedForObjectGraphQL(ud, PermissionFunction.RESOURCE,
-				PermissionScope.COMPONENT, cd.getUuid(), List.of(cd), CallType.WRITE);
-		if (null == hook) {
-			throw new SubmissionRefusedException(SubmissionRefusal.EDITION_UNSUPPORTED, rd.getUuid(), "Release "
-					+ cd.getName() + " " + rd.getVersion() + " (" + rd.getUuid() + "): " + PRO_ONLY);
-		}
-		return hook.create(rd.getUuid(), kind, reason, WhoUpdated.getWhoUpdated(ud));
-	}
-
-	@PreAuthorize("isAuthenticated()")
-	@DgsData(parentType = "Mutation", field = "resubmitSubmission")
-	public SubmissionActResult resubmitSubmission(@InputArgument("submission") UUID submission,
-			@InputArgument("reason") String reason, @InputArgument("expectedLatestVersion") Integer expectedLatestVersion)
-			throws RelizaException {
-		return resubmitSubmission(currentUser(), submission, reason, expectedLatestVersion);
-	}
-
-	SubmissionActResult resubmitSubmission(UserData ud, UUID submission, String reason, Integer expectedLatestVersion)
-			throws RelizaException {
-		if (null == hook) throw new SubmissionRefusedException(SubmissionRefusal.EDITION_UNSUPPORTED, null, PRO_ONLY);
-		SubmissionData head = writableHead(ud, submission);
-		return hook.resubmit(head.getOrg(), head.getUuid(), reason, expectedLatestVersion, WhoUpdated.getWhoUpdated(ud));
-	}
-
-	@PreAuthorize("isAuthenticated()")
-	@DgsData(parentType = "Mutation", field = "withdrawSubmission")
-	public SubmissionActResult withdrawSubmission(@InputArgument("submission") UUID submission,
-			@InputArgument("reason") String reason) throws RelizaException {
-		return withdrawSubmission(currentUser(), submission, reason);
-	}
-
-	SubmissionActResult withdrawSubmission(UserData ud, UUID submission, String reason) throws RelizaException {
-		if (null == hook) throw new SubmissionRefusedException(SubmissionRefusal.EDITION_UNSUPPORTED, null, PRO_ONLY);
-		SubmissionData head = writableHead(ud, submission);
-		return hook.withdraw(head.getOrg(), head.getUuid(), reason, WhoUpdated.getWhoUpdated(ud));
-	}
 
 	@PreAuthorize("isAuthenticated()")
 	@DgsData(parentType = "Mutation", field = "startDraft")
@@ -263,6 +273,7 @@ public class SubmissionDataFetcher {
 			throw new SubmissionRefusedException(SubmissionRefusal.EDITION_UNSUPPORTED, rd.getUuid(), "Release "
 					+ cd.getName() + " " + rd.getVersion() + " (" + rd.getUuid() + "): " + PRO_ONLY);
 		}
+		refuseWhileOff(rd.getOrg(), rd.getUuid());
 		if (null != replacesSubmission || null != replacesVersion) {
 			replaceableHead(ud, rd, replacesSubmission, replacesVersion);
 		}
@@ -285,7 +296,8 @@ public class SubmissionDataFetcher {
 			head = null;
 		}
 		if (null == head || !rd.getOrg().equals(head.getOrg()) || !rd.getComponent().equals(head.getComponent())) {
-			throw new SubmissionRefusedException(SubmissionRefusal.REPLACES_NOT_FOUND, rd.getUuid(), REPLACES_NOT_FOUND);
+			throw new SubmissionRefusedException(SubmissionRefusal.REPLACES_NOT_FOUND, rd.getUuid(),
+					SubmissionHook.REPLACES_NOT_FOUND_TEXT);
 		}
 	}
 
@@ -299,6 +311,7 @@ public class SubmissionDataFetcher {
 	SubmissionActResult discardDraft(UserData ud, UUID draft, String reason) throws RelizaException {
 		if (null == hook) throw new SubmissionRefusedException(SubmissionRefusal.EDITION_UNSUPPORTED, null, PRO_ONLY);
 		SubmissionDraftData d = writableDraft(ud, draft);
+		refuseWhileOff(d.getOrg(), d.getRelease());
 		return hook.discardDraft(d.getUuid(), reason, WhoUpdated.getWhoUpdated(ud));
 	}
 
@@ -312,7 +325,36 @@ public class SubmissionDataFetcher {
 	SubmissionActResult confirmDraft(UserData ud, UUID draft, int expectedRevision) throws RelizaException {
 		if (null == hook) throw new SubmissionRefusedException(SubmissionRefusal.EDITION_UNSUPPORTED, null, PRO_ONLY);
 		SubmissionDraftData d = writableDraft(ud, draft);
+		refuseWhileOff(d.getOrg(), d.getRelease());
 		return hook.confirmDraft(d.getUuid(), expectedRevision, WhoUpdated.getWhoUpdated(ud));
+	}
+
+	@PreAuthorize("isAuthenticated()")
+	@DgsData(parentType = "Mutation", field = "finalizeDraft")
+	public SubmissionActResult finalizeDraft(@InputArgument("draft") UUID draft,
+			@InputArgument("expectedRevision") Integer expectedRevision) throws RelizaException {
+		return finalizeDraft(currentUser(), draft, expectedRevision);
+	}
+
+	/** FDAW-31 3.2: as {@link #confirmDraft}: a signed-in user with WRITE on the draft's component, then the hook. */
+	SubmissionActResult finalizeDraft(UserData ud, UUID draft, int expectedRevision) throws RelizaException {
+		if (null == hook) throw new SubmissionRefusedException(SubmissionRefusal.EDITION_UNSUPPORTED, null, PRO_ONLY);
+		SubmissionDraftData d = writableDraft(ud, draft);
+		refuseWhileOff(d.getOrg(), d.getRelease());
+		return hook.finalizeDraft(d.getUuid(), expectedRevision, WhoUpdated.getWhoUpdated(ud));
+	}
+
+	@PreAuthorize("isAuthenticated()")
+	@DgsData(parentType = "Mutation", field = "rebuildDraft")
+	public SubmissionActResult rebuildDraft(@InputArgument("draft") UUID draft) throws RelizaException {
+		return rebuildDraft(currentUser(), draft);
+	}
+
+	SubmissionActResult rebuildDraft(UserData ud, UUID draft) throws RelizaException {
+		if (null == hook) throw new SubmissionRefusedException(SubmissionRefusal.EDITION_UNSUPPORTED, null, PRO_ONLY);
+		SubmissionDraftData d = writableDraft(ud, draft);
+		refuseWhileOff(d.getOrg(), d.getRelease());
+		return hook.rebuildDraft(d.getUuid(), WhoUpdated.getWhoUpdated(ud));
 	}
 
 	@PreAuthorize("isAuthenticated()")
@@ -325,6 +367,7 @@ public class SubmissionDataFetcher {
 	SubmissionActResult returnDraftToEditing(UserData ud, UUID draft, String reason) throws RelizaException {
 		if (null == hook) throw new SubmissionRefusedException(SubmissionRefusal.EDITION_UNSUPPORTED, null, PRO_ONLY);
 		SubmissionDraftData d = writableDraft(ud, draft);
+		refuseWhileOff(d.getOrg(), d.getRelease());
 		return hook.returnDraftToEditing(d.getUuid(), reason, WhoUpdated.getWhoUpdated(ud));
 	}
 
@@ -338,7 +381,76 @@ public class SubmissionDataFetcher {
 	SubmissionActResult cancelSubmission(UserData ud, UUID submission, String reason) throws RelizaException {
 		if (null == hook) throw new SubmissionRefusedException(SubmissionRefusal.EDITION_UNSUPPORTED, null, PRO_ONLY);
 		SubmissionData head = writableHead(ud, submission);
+		refuseWhileOff(head.getOrg(), head.getRelease());
 		return hook.cancelSubmission(head.getOrg(), head.getUuid(), reason, WhoUpdated.getWhoUpdated(ud));
+	}
+
+	@PreAuthorize("isAuthenticated()")
+	@DgsData(parentType = "Mutation", field = "recordSubmissionSent")
+	public SubmissionActResult recordSubmissionSent(@InputArgument("submission") UUID submission,
+			@InputArgument("version") Integer version, @InputArgument("sentDate") String sentDate,
+			@InputArgument("submissionType") FdaSubmissionType submissionType,
+			@InputArgument("fdaNumber") String fdaNumber) throws RelizaException {
+		return recordSubmissionSent(currentUser(), submission, version, sentDate, submissionType, fdaNumber);
+	}
+
+	/** FDAW-10 3.2: people only, the head loaded by uuid and gated by WRITE on its component. */
+	SubmissionActResult recordSubmissionSent(UserData ud, UUID submission, int version, String sentDate,
+			FdaSubmissionType submissionType, String fdaNumber) throws RelizaException {
+		if (null == hook) throw new SubmissionRefusedException(SubmissionRefusal.EDITION_UNSUPPORTED, null, PRO_ONLY);
+		SubmissionData head = writableHead(ud, submission);
+		refuseWhileOff(head.getOrg(), head.getRelease());
+		return hook.recordSubmissionSent(head.getOrg(), head.getUuid(), version, sentDate, submissionType, fdaNumber,
+				WhoUpdated.getWhoUpdated(ud));
+	}
+
+	@PreAuthorize("isAuthenticated()")
+	@DgsData(parentType = "Mutation", field = "addFdaNumber")
+	public SubmissionActResult addFdaNumber(@InputArgument("submission") UUID submission,
+			@InputArgument("fdaNumber") String fdaNumber, @InputArgument("reason") String reason) throws RelizaException {
+		return addFdaNumber(currentUser(), submission, fdaNumber, reason);
+	}
+
+	SubmissionActResult addFdaNumber(UserData ud, UUID submission, String fdaNumber, String reason)
+			throws RelizaException {
+		if (null == hook) throw new SubmissionRefusedException(SubmissionRefusal.EDITION_UNSUPPORTED, null, PRO_ONLY);
+		SubmissionData head = writableHead(ud, submission);
+		refuseWhileOff(head.getOrg(), head.getRelease());
+		return hook.addFdaNumber(head.getOrg(), head.getUuid(), fdaNumber, reason, WhoUpdated.getWhoUpdated(ud));
+	}
+
+	@PreAuthorize("isAuthenticated()")
+	@DgsData(parentType = "Mutation", field = "addTimelineEntry")
+	public SubmissionActResult addTimelineEntry(@InputArgument("submission") UUID submission,
+			@InputArgument("entryKind") TimelineEntryKind entryKind, @InputArgument("entryDate") String entryDate,
+			@InputArgument("decision") FdaDecision decision, @InputArgument("note") String note) throws RelizaException {
+		return addTimelineEntry(currentUser(), submission, entryKind, entryDate, decision, note);
+	}
+
+	SubmissionActResult addTimelineEntry(UserData ud, UUID submission, TimelineEntryKind entryKind, String entryDate,
+			FdaDecision decision, String note) throws RelizaException {
+		if (null == hook) throw new SubmissionRefusedException(SubmissionRefusal.EDITION_UNSUPPORTED, null, PRO_ONLY);
+		SubmissionData head = writableHead(ud, submission);
+		refuseWhileOff(head.getOrg(), head.getRelease());
+		return hook.addTimelineEntry(head.getOrg(), head.getUuid(), entryKind, entryDate, decision, note,
+				WhoUpdated.getWhoUpdated(ud));
+	}
+
+	@PreAuthorize("isAuthenticated()")
+	@DgsData(parentType = "Mutation", field = "withdrawSubmission")
+	public SubmissionActResult withdrawSubmission(@InputArgument("submission") UUID submission,
+			@InputArgument("withdrawnDate") String withdrawnDate, @InputArgument("reason") String reason)
+			throws RelizaException {
+		return withdrawSubmission(currentUser(), submission, withdrawnDate, reason);
+	}
+
+	SubmissionActResult withdrawSubmission(UserData ud, UUID submission, String withdrawnDate, String reason)
+			throws RelizaException {
+		if (null == hook) throw new SubmissionRefusedException(SubmissionRefusal.EDITION_UNSUPPORTED, null, PRO_ONLY);
+		SubmissionData head = writableHead(ud, submission);
+		refuseWhileOff(head.getOrg(), head.getRelease());
+		return hook.withdrawSubmission(head.getOrg(), head.getUuid(), withdrawnDate, reason,
+				WhoUpdated.getWhoUpdated(ud));
 	}
 
 	// ------------------------------------------------------------------ programmatic reads
@@ -444,6 +556,44 @@ public class SubmissionDataFetcher {
 		return hook.listActsOfDraft(d.getOrg(), d.getUuid());
 	}
 
+	/**
+	 * What moved since the draft's build, recomputed on read (FDAW-30 3.2); a child of a draft the caller
+	 * already read, which only a signed-in user reaches.
+	 */
+	@DgsData(parentType = "SubmissionDraft", field = "changesSinceBuild")
+	public ChangesSinceBuild changesSinceBuildField(DgsDataFetchingEnvironment dfe) {
+		return changesOf(dfe, dfe.<SubmissionDraftData>getSource());
+	}
+
+	/** Whether the draft's inputs are as its build read them: {@code changesSinceBuild.fingerprintEqual}. */
+	@DgsData(parentType = "SubmissionDraft", field = "inputsUnchanged")
+	public boolean inputsUnchangedField(DgsDataFetchingEnvironment dfe) {
+		return changesOf(dfe, dfe.<SubmissionDraftData>getSource()).fingerprintEqual();
+	}
+
+	/**
+	 * The hook's answer for the draft, kept in the request's context so a query selecting both fields
+	 * recomputes once per draft (FDAW-30 3.2, FDAW-9 risk 8).
+	 */
+	ChangesSinceBuild changesOf(DgsDataFetchingEnvironment dfe, SubmissionDraftData d) {
+		if (null == hook || null == d) return ChangesSinceBuild.NOT_BUILT;
+		return dfe.getGraphQlContext().computeIfAbsent(CHANGES_SINCE_BUILD_KEY + d.getUuid(),
+				k -> hook.changesSince(d));
+	}
+
+	static final String CHANGES_SINCE_BUILD_KEY = "changesSinceBuild:";
+
+	/**
+	 * The draft's readiness rows (FDAW-16 3.8): a child of a draft the caller already read behind
+	 * {@code readableDraft}, so it authorizes nothing itself; null in CE.
+	 */
+	@DgsData(parentType = "SubmissionDraft", field = "readiness")
+	public ReadinessReport readinessField(DgsDataFetchingEnvironment dfe) {
+		SubmissionDraftData d = dfe.getSource();
+		if (null == hook || null == d) return null;
+		return hook.readinessOf(d);
+	}
+
 	@DgsData(parentType = "Submission", field = "versions")
 	public List<SubmissionVersionData> versions(DgsDataFetchingEnvironment dfe) {
 		return versionsOf(dfe.<SubmissionData>getSource());
@@ -547,6 +697,17 @@ public class SubmissionDataFetcher {
 
 	// ------------------------------------------------------------------ helpers
 
+	/** The switch's text when FDA premarket is not offered to {@code org} (FDAW-164 3.8); empty with no gate. */
+	private Optional<String> offText(UUID org) {
+		return null == fdaPremarketGate ? Optional.empty() : fdaPremarketGate.refusalText(org);
+	}
+
+	/** FDAW-164 3.8: an act on an object of {@code org} refuses FDA_PREMARKET_OFF while FDA premarket is not offered. */
+	private void refuseWhileOff(UUID org, UUID release) throws SubmissionRefusedException {
+		Optional<String> off = offText(org);
+		if (off.isPresent()) throw new SubmissionRefusedException(SubmissionRefusal.FDA_PREMARKET_OFF, release, off.get());
+	}
+
 	UserData currentUser() throws RelizaException {
 		JwtAuthenticationToken auth = (JwtAuthenticationToken) SecurityContextHolder.getContext().getAuthentication();
 		return userService.getUserDataByAuth(auth).orElseThrow(() -> new RelizaException("User not found"));
@@ -603,6 +764,25 @@ public class SubmissionDataFetcher {
 		authorizationService.isUserAuthorizedForObjectGraphQL(ud, PermissionFunction.RESOURCE, PermissionScope.RELEASE,
 				rd.getUuid(), List.of(rd), CallType.READ);
 		return head;
+	}
+
+	/**
+	 * The version with ARTIFACT_DOWNLOAD on its release, judged by the call the release SBOM export and its check
+	 * make. An unknown head or version, or a head of another organization, reaches the judgment with no object and
+	 * is refused as one the caller may not read; a global administrator, whom the judgment passes, is refused the
+	 * same way.
+	 */
+	private SubmissionVersionData downloadableVersion(UserData ud, UUID submission, Integer version)
+			throws RelizaException {
+		SubmissionData head = null == submission ? null : hook.getSubmission(submission)
+				.filter(h -> ud.isInOrganization(h.getOrg())).orElse(null);
+		SubmissionVersionData v = null == head || null == version ? null
+				: hook.getVersion(head.getOrg(), head.getUuid(), version).orElse(null);
+		ReleaseData rd = null == v ? null : sharedReleaseService.getReleaseData(v.getRelease()).orElse(null);
+		authorizationService.isUserAuthorizedForObjectGraphQL(ud, PermissionFunction.ARTIFACT_DOWNLOAD,
+				PermissionScope.RELEASE, null == rd ? null : rd.getUuid(), Collections.singletonList(rd), CallType.READ);
+		if (null == rd) throw new AccessDeniedException("Not authorized");
+		return v;
 	}
 
 	/** COMPONENT WRITE on the head's component. */

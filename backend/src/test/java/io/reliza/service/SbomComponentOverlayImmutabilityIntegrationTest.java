@@ -27,7 +27,7 @@ import io.reliza.repositories.SbomComponentOverlayAuditRepository;
 /** FDAW-15 row 1 (REQ-1): the overlay audit is insert-only from every SQL path, and the overlay key is unique. */
 class SbomComponentOverlayImmutabilityIntegrationTest extends SbomComponentOverlayTestBase {
 
-	private static final String MIGRATION = "db/migration/V116__sbom_component_overlays.sql";
+	private static final String MIGRATION = "db/migration/V117__sbom_component_overlays.sql";
 	private static final String ROW = "SELECT *, record_data::text AS d FROM rearm.sbom_component_overlay_audit WHERE uuid = ?";
 
 	private void refused(String sql, UUID row, String operation) {

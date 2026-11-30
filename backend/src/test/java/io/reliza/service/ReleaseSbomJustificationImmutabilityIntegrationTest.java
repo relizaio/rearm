@@ -113,7 +113,7 @@ class ReleaseSbomJustificationImmutabilityIntegrationTest extends ReleaseSbomJus
 			}
 		}
 
-		String sql = new String(new ClassPathResource("db/migration/V109__release_sbom_justifications_bulk_acts.sql")
+		String sql = new String(new ClassPathResource("db/migration/V110__release_sbom_justifications_bulk_acts.sql")
 				.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
 		jdbc.execute(sql);
 		refused("DELETE FROM rearm.release_sbom_justification_audit WHERE uuid = ?", audit,

@@ -54,13 +54,14 @@ public final class OverlayBomInjector {
 
 	/**
 	 * Every node the overlay considers, in document order: under {@code components[]} at any depth, without
-	 * {@code metadata.component} (the release's own node) and {@code reliza:sbom:missing} nodes.
+	 * {@code metadata.component} (the release's own node). A {@code reliza:sbom:missing} node is walked only
+	 * when it is a vendored candidate (FDAW-98 REQ-138): a marked node with a key stays out, as before.
 	 */
 	public static List<ObjectNode> overlayNodes(JsonNode bom) {
 		if (null == bom || !bom.isObject()) return List.of();
 		List<ObjectNode> all = new ArrayList<>();
 		SupportBomInjector.collectComponentNodes(bom.get("components"), all);
-		return all.stream().filter(n -> !carriesSbomMissing(n)).toList();
+		return all.stream().filter(n -> !carriesSbomMissing(n) || VendoredIdentifier.candidate(n)).toList();
 	}
 
 	/** Edits {@code bom} in place. {@code lookup} is called once, with the mapped keys, and answers rows by key. */

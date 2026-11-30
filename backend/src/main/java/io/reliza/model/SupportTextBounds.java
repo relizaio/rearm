@@ -55,9 +55,14 @@ public final class SupportTextBounds {
 	public static final int MAX_NODE_NAME_LENGTH = 512;
 	/** The version of a keyless component node. */
 	public static final int MAX_NODE_VERSION_LENGTH = 512;
+	/** A component's GUDID default text (brandName, companyName, gmdnCode; FDAW-18 3.6, FDAW-163). */
+	public static final int MAX_GUDID_TEXT_LENGTH = 512;
 
 	static final String UNKNOWN_TEXT_REFUSED = "justified unknown: the text is longer than "
 			+ MAX_UNKNOWN_TEXT_LENGTH + " characters or holds a control character";
+	/** {@link #boundedHashText}'s one refusal text, whatever failed (FDAW-159 3.6). */
+	static final String HASH_TEXT_REFUSED_AT_WRITE = "justified unknown: the text is longer than "
+			+ MAX_UNKNOWN_TEXT_LENGTH + " characters, holds a control character or holds a URL credential";
 	static final String KEY_REFUSED = "component key is longer than " + MAX_COMPONENT_KEY_LENGTH
 			+ " characters or holds a control character";
 	static final String KEYS_REQUIRED = "keys: at least one component key is required";
@@ -160,6 +165,28 @@ public final class SupportTextBounds {
 		return s;
 	}
 
+	/**
+	 * The component's GUDID defaults bounded (FDAW-163, which folds FDAW-18's {@code MedicalDeviceSetupBounds}
+	 * in here): each of the three strings by the one-line rule ({@link #boundedLine}: stripped, at most
+	 * {@link #MAX_GUDID_TEXT_LENGTH}, no ISO control (TAB, LF and CR included), no FORMAT code point), and a
+	 * blank becomes null (a GUDID default has no clear meaning when blank; the profile is replaced whole).
+	 * Null in, null out; otherwise a new {@code GudidDefaults}, the argument untouched. The message names
+	 * the field, never the value.
+	 */
+	public static ComponentData.GudidDefaults boundedGudidDefaults(ComponentData.GudidDefaults g) {
+		if (null == g) return null;
+		ComponentData.GudidDefaults b = new ComponentData.GudidDefaults();
+		b.setBrandName(boundedGudidText(g.getBrandName(), "brandName"));
+		b.setCompanyName(boundedGudidText(g.getCompanyName(), "companyName"));
+		b.setGmdnCode(boundedGudidText(g.getGmdnCode(), "gmdnCode"));
+		return b;
+	}
+
+	private static String boundedGudidText(String value, String field) {
+		String s = boundedLine(value, field, MAX_GUDID_TEXT_LENGTH);
+		return null == s || s.isEmpty() ? null : s;
+	}
+
 	/** True when {@code s} holds what rebom's {@code ADDRESS_PATTERN} calls an e-mail address token. */
 	public static boolean holdsAddressToken(String s) {
 		return ADDRESS_PATTERN.matcher(s).find();
@@ -183,6 +210,27 @@ public final class SupportTextBounds {
 			throw new IllegalArgumentException(UNKNOWN_TEXT_REFUSED);
 		}
 		return s.isEmpty() ? null : s;
+	}
+
+	/**
+	 * A hash justification's explanation (FDAW-159 3.6), which the FDA package prints: {@link #boundedUnknownText}
+	 * (strip, {@link #MAX_UNKNOWN_TEXT_LENGTH}, no control or FORMAT code point, blank to null), and then no URL
+	 * credential ({@link #holdsUrlCredential}). Every failure is refused with the one text
+	 * {@link #HASH_TEXT_REFUSED_AT_WRITE}. Called by every hash justification write and by the build re-check;
+	 * an end-of-support text keeps {@link #boundedUnknownText}, so a stored SUPPORT rule is not refused on its
+	 * next pass.
+	 */
+	public static String boundedHashText(String value) {
+		String s;
+		try {
+			s = boundedUnknownText(value);
+		} catch (IllegalArgumentException e) {
+			throw new IllegalArgumentException(HASH_TEXT_REFUSED_AT_WRITE);
+		}
+		if (null != s && holdsUrlCredential(s)) {
+			throw new IllegalArgumentException(HASH_TEXT_REFUSED_AT_WRITE);
+		}
+		return s;
 	}
 
 	/**

@@ -38,7 +38,7 @@ import io.reliza.service.SbomWriteAuthority;
 
 /**
  * SCORE-52 T-20 (ADR-7): rule B's reads, at the guard with repository spies (own context). An
- * organization-wide principal reads nothing. A refused update stops at the first unwritable holder.
+ * organization-wide principal reads only the lineage's rows, once (TPF-195 row 10). A refused update stops at the first unwritable holder.
  * An update of S held directly by A probes containers once per row and never resolves a commit; a
  * component's write is asked once per request. A new serialNumber makes one V95 read and one rebom
  * read; a re-upload makes one V95 read and holder reads for the authorizing rows only, stopping at
@@ -100,21 +100,17 @@ class SbomUpdateGuardHotPathTest extends SbomUpdateGuardTestBase {
 		return artifactService.createArtifact(dto, WU).getUuid();
 	}
 
+	/**
+	 * TPF-195 (design row 10): in ReARM Pro the lineage's rows are read once before the shortcut, for the read-only
+	 * check of an ingested SBOM; nothing else of rule B is read. Without the snapshot seam (CE) nothing at all is read
+	 * (SbomUpdateGuardSnapshotSeamTest).
+	 */
 	@Test
-	void anOrganizationWideUploadReadsNothing() throws Exception {
+	void anOrganizationWideUploadReadsOnlyTheLineageRows() throws Exception {
 		World w = world();
 		clearSpies();
 		assertEquals(UploadKind.AUTHOR, check(w, w.serial(), 2, new Counting(true)));
-		verifyNoRuleReads();
-		verify(guard, never()).holdersOfArtifact(any(), any());
-	}
-
-	/**
-	 * None of rule B's reads. Per method, not verifyNoInteractions: a scheduled job of the shared
-	 * context may touch a repository spy while a test runs.
-	 */
-	private void verifyNoRuleReads() throws RelizaException {
-		verify(artifactRepository, never()).findBomArtifactsByOrgAndInternalBom(anyString(), anyString());
+		verify(artifactRepository, times(1)).findBomArtifactsByOrgAndInternalBom(anyString(), anyString());
 		verify(artifactRepository, never()).findContainingArtifacts(anyString());
 		verify(releaseRepository, never()).findReleasesHoldingArtifact(anyString());
 		verify(releaseRepository, never()).findReleasesSharingDeliverableArtifact(anyString());
@@ -123,6 +119,7 @@ class SbomUpdateGuardHotPathTest extends SbomUpdateGuardTestBase {
 		verify(sourceCodeEntryRepository, never()).findSceArtifactHolders(anyString());
 		verify(releaseRebomRepository, never()).existsListingRebomId(anyString());
 		verify(rebomService, never()).latestStoredBomVersion(any(), any());
+		verify(guard, never()).holdersOfArtifact(any(), any());
 	}
 
 	@Test

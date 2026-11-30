@@ -22,8 +22,19 @@ class JustifiedUnknownFieldTest {
 				JustifiedUnknownReason.SUPPLIER_PUBLISHES_NO_DATE, JustifiedUnknownReason.OTHER),
 				JustifiedUnknownField.END_OF_SUPPORT.accepted());
 		assertEquals(EnumSet.of(JustifiedUnknownReason.DISTRIBUTION_PUBLISHES_NO_HASH,
-				JustifiedUnknownReason.VENDORED_SOURCE_NO_HASH, JustifiedUnknownReason.OTHER),
+				JustifiedUnknownReason.VENDORED_SOURCE_NO_HASH, JustifiedUnknownReason.PUBLISHED_HASH_NOT_CAPTURED,
+				JustifiedUnknownReason.OTHER),
 				JustifiedUnknownField.HASH.accepted());
+	}
+
+	/** FDAW-159 test 12: the new code justifies a hash only, and is listed before OTHER. */
+	@Test
+	void publishedHashNotCapturedIsAHashCodeOnly() {
+		assertDoesNotThrow(() -> JustifiedUnknownField.HASH.validate(JustifiedUnknownReason.PUBLISHED_HASH_NOT_CAPTURED, null));
+		IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+				() -> JustifiedUnknownField.END_OF_SUPPORT.validate(JustifiedUnknownReason.PUBLISHED_HASH_NOT_CAPTURED, "x"));
+		assertEquals("justified unknown: the code PUBLISHED_HASH_NOT_CAPTURED is not accepted for END_OF_SUPPORT (accepted: "
+				+ "NO_COMMITTED_END_OF_SUPPORT, COMMUNITY_PROJECT, SUPPLIER_PUBLISHES_NO_DATE, OTHER)", e.getMessage());
 	}
 
 	@Test
@@ -31,7 +42,7 @@ class JustifiedUnknownFieldTest {
 		IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
 				() -> JustifiedUnknownField.HASH.validate(JustifiedUnknownReason.COMMUNITY_PROJECT, null));
 		assertEquals("justified unknown: the code COMMUNITY_PROJECT is not accepted for HASH (accepted: "
-				+ "DISTRIBUTION_PUBLISHES_NO_HASH, VENDORED_SOURCE_NO_HASH, OTHER)", e.getMessage());
+				+ "DISTRIBUTION_PUBLISHES_NO_HASH, VENDORED_SOURCE_NO_HASH, PUBLISHED_HASH_NOT_CAPTURED, OTHER)", e.getMessage());
 		e = assertThrows(IllegalArgumentException.class,
 				() -> JustifiedUnknownField.END_OF_SUPPORT.validate(JustifiedUnknownReason.OTHER, " "));
 		assertEquals("justified unknown: the code OTHER needs a text", e.getMessage());

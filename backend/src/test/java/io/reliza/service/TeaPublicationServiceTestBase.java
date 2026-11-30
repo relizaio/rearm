@@ -385,7 +385,8 @@ abstract class TeaPublicationServiceTestBase {
 		});
 		when(publications.listHeadsOfOrg(any(UUID.class), any(TeaPublicationState.class))).thenAnswer(inv -> heads.values().stream()
 				.filter(h -> inv.getArgument(0).equals(h.getOrg()) && inv.getArgument(1).equals(h.getState()))
-				.map(h -> (TeaPublicationHeadView) new HeadView(h.getUuid(), h.getComponent(), h.getCascadeOf()))
+				.map(h -> (TeaPublicationHeadView) new HeadView(h.getUuid(), h.getComponent(), h.getCascadeOf(),
+						h.getLatestVersion()))
 				.collect(Collectors.toList()));
 		when(collections.save(any(TeaPublishedCollection.class))).thenAnswer(inv -> {
 			TeaPublishedCollection c = inv.getArgument(0);
@@ -434,10 +435,11 @@ abstract class TeaPublicationServiceTestBase {
 				.findFirst();
 	}
 
-	record HeadView(UUID uuid, UUID component, UUID cascadeOf) implements TeaPublicationHeadView {
+	record HeadView(UUID uuid, UUID component, UUID cascadeOf, int latestVersion) implements TeaPublicationHeadView {
 		@Override public UUID getUuid() { return uuid; }
 		@Override public UUID getComponent() { return component; }
 		@Override public UUID getCascadeOf() { return cascadeOf; }
+		@Override public int getLatestVersion() { return latestVersion; }
 	}
 
 	TeaPublication copyOf(TeaPublication p) {

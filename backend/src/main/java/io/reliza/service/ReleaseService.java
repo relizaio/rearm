@@ -84,6 +84,10 @@ import io.reliza.common.CommonVariables.StatusEnum;
 import io.reliza.model.AnalysisJustification;
 import io.reliza.model.AnalysisResponse;
 import io.reliza.model.AnalysisState;
+import io.reliza.model.AssessmentDisclosure;
+import io.reliza.model.AssessmentLabels;
+import io.reliza.model.ResolvedFinding;
+import io.reliza.model.RiskControl;
 import io.reliza.model.ArtifactData;
 import io.reliza.model.ArtifactData.ArtifactType;
 import io.reliza.model.VulnAnalysisData;
@@ -192,6 +196,13 @@ public class ReleaseService {
 	@Autowired
 	private PlatformTransactionManager transactionManager;
 
+	/**
+	 * The read-only guarantee of the ingested snapshot (TPF-182 design 3.9, TPF-195). Absent in CE, where nothing is
+	 * ingested and every check is skipped.
+	 */
+	@Autowired(required = false)
+	private UpstreamSnapshotGuard upstreamSnapshotGuard;
+
 	@Autowired
 	private DeliverableService deliverableService;
 	
@@ -258,6 +269,9 @@ public class ReleaseService {
 	
 	@Autowired
 	private VulnAnalysisService vulnAnalysisService;
+
+	@Autowired
+	private FindingAssessmentResolver findingAssessmentResolver;
 
 	@Autowired
 	private FindingComparisonService findingComparisonService;
@@ -341,10 +355,17 @@ public class ReleaseService {
 	 * 19 = the default merge drops scope: excluded and generator-marked dev components, strips
 	 * personal data, local paths and credentials in URL userinfo, keeps keyless nodes and links
 	 * orphan components under the root, and records the six counts (FDAW-6); rows stored under 18
-	 * carry dev tools, excluded scope, e-mails, build paths and URL credentials and are rebuilt once.
+	 * carry dev tools, excluded scope, e-mails, build paths and URL credentials and are rebuilt once;
+	 * 20 = the merge takes the profile's knobs (FDAW-19): scope: optional components leave under
+	 * componentScope RUNTIME_ONLY and are counted as reliza:export:optionalScopeDropped, and a profile
+	 * may keep excluded-scope components, personal data or local paths, whose records are then absent;
+	 * rows stored under 19 that left optional components out carry no count of them and are rebuilt once;
+	 * 21 = the default merge records on each node the components it linked under it
+	 * (reliza:export:dependenciesInferred) and states that node's dependencies unknown in a compositions
+	 * entry (FDAW-160); rows stored under 20 carry neither and are rebuilt once.
 	 * Bump it when a rebom merge change must reach merges already stored.
 	 */
-	public static final int MERGE_VERSION = 19;
+	public static final int MERGE_VERSION = 21;
 			
 	private final ReleaseRepository repository;
 	
@@ -516,7 +537,8 @@ public class ReleaseService {
 		return releases;
 	}
 	
-	@Transactional
+	// FDAW-99: a refusal (RelizaException) rolls the whole call back
+	@Transactional(rollbackFor = RelizaException.class)
 	public void createReleaseFromVersion(SceDto sourceCodeEntry, List<SceDto> commitList,
 			String nextVersion, ReleaseLifecycle lifecycleResolved, BranchData bd, SbomWriteAuthority authority,
 			WhoUpdated wu) throws Exception{
@@ -994,8 +1016,18 @@ public class ReleaseService {
 	 *     justifications are injected (FDAW-14 3.5); null writes none
 	 */
 	public record PublicationMergeRequest(Set<ArtifactBelongsTo> sources, boolean tldOnly, boolean ignoreDev,
+			boolean keepExcludedScope, boolean keepPersonalData, boolean keepLocalPaths,
 			BomStructureType structure, List<CommonVariables.ArtifactCoverageType> excludeCoverageTypes,
-			ExportMetadataOptions exportMetadata, String profileName) {}
+			ExportMetadataOptions exportMetadata, String profileName) {
+
+		/** The shape before the keep switches (FDAW-19): every pass runs. */
+		public PublicationMergeRequest(Set<ArtifactBelongsTo> sources, boolean tldOnly, boolean ignoreDev,
+				BomStructureType structure, List<CommonVariables.ArtifactCoverageType> excludeCoverageTypes,
+				ExportMetadataOptions exportMetadata, String profileName) {
+			this(sources, tldOnly, ignoreDev, false, false, false, structure, excludeCoverageTypes, exportMetadata,
+					profileName);
+		}
+	}
 
 	/**
 	 * The aggregated SBOM a TEA publication freezes (task TEA-5): the release's merge under the
@@ -1010,7 +1042,8 @@ public class ReleaseService {
 	 * published document is byte for byte what the export with the same knobs would serve (every
 	 * component release, and a product whose children all merged). The children left out are logged
 	 * once here; under PUBLISH_WITH_PRODUCT the cascade also records each as a NO_SBOM_ARTIFACTS
-	 * refusal. A two-element source set is neither matched against nor written to the
+	 * refusal, or, when the publish accepts a missing SBOM (TeaNoSbomPolicy PUBLISH_WITHOUT_AGGREGATE, task
+	 * TPF-257), publishes it without an aggregate. A two-element source set is neither matched against nor written to the
 	 * release_reboms cache, whose key cannot name it. A TEA profile has no file-component knob, so
 	 * {@code excludeFileComponents} is off (null).
 	 *
@@ -1019,10 +1052,12 @@ public class ReleaseService {
 	public JsonNode generateMergedBomForPublication(ReleaseData rd, PublicationMergeRequest request, WhoUpdated wu)
 			throws RelizaException {
 		supportInjectionService.assertExportMetadataRequestable(rd.getOrg(), request.exportMetadata());
-		Set<ArtifactBelongsTo> sources = null == request.sources() ? Set.of() : request.sources();
-		ArtifactBelongsTo single = sources.size() == 1 ? sources.iterator().next() : null;
-		Set<ArtifactBelongsTo> sourceFilter = sources.size() > 1 ? sources : null;
+		PublicationSources ps = PublicationSources.of(request);
+		ArtifactBelongsTo single = ps.single();
+		Set<ArtifactBelongsTo> sourceFilter = ps.sourceFilter();
 		RebomOptions options = new RebomOptions(single, request.tldOnly(), request.ignoreDev(), null, request.structure())
+				.withKeepPasses(request.keepExcludedScope() ? Boolean.TRUE : null,
+						request.keepPersonalData() ? Boolean.TRUE : null, request.keepLocalPaths() ? Boolean.TRUE : null)
 				.withMissingSbomMode(MissingSbomMode.OMIT);
 		MergeContext ctx = new MergeContext();
 		// The release's own uuid as componentFilter, as the reconcile passes it: every nested product of
@@ -1050,7 +1085,55 @@ public class ReleaseService {
 			throw new RelizaException("Reading the merged SBOM " + id + " failed: " + e.getMessage());
 		}
 		if (null == document) throw new RelizaException("Merged SBOM " + id + " of release " + rd.getUuid() + " not found");
-		return applyExportMetadata(document, rd.getOrg(), rd.getUuid(), request.exportMetadata(), request.profileName());
+		// The displayed version after the whole seam (FDAW-74 3.3), from the object the caller holds
+		return SupportBomInjector.stampDisplayedVersion(
+				applyExportMetadata(document, rd.getOrg(), rd.getUuid(), request.exportMetadata(), request.profileName()),
+				rd.getDisplayedVersion());
+	}
+
+	/**
+	 * How a publication merge reads a request's sources (tasks TEA-5, TPF-257): a singleton is the single-value
+	 * {@code belongsTo}, two or more the set filter, none no filter. The one derivation
+	 * {@link #generateMergedBomForPublication} and {@link #hasSbomForPublication} share.
+	 */
+	private record PublicationSources(ArtifactBelongsTo single, Set<ArtifactBelongsTo> sourceFilter) {
+		static PublicationSources of(PublicationMergeRequest request) {
+			Set<ArtifactBelongsTo> sources = null == request.sources() ? Set.of() : request.sources();
+			return new PublicationSources(sources.size() == 1 ? sources.iterator().next() : null,
+					sources.size() > 1 ? sources : null);
+		}
+
+		/** The sources each release's own SBOMs are gathered from, as {@link #effectiveSources} answers them. */
+		Set<ArtifactBelongsTo> effective() {
+			return effectiveSources(single, sourceFilter);
+		}
+	}
+
+	/**
+	 * Whether {@link #generateMergedBomForPublication} with {@code request} would find at least one SBOM to merge
+	 * (task TPF-257, design 3.6): a component release's own SBOM ids under the request's sources and coverage
+	 * exclusions; for a product, its own ids or those of any release of its closure, each by its own component's
+	 * type. Read only: no merge, no rebom call, no cache row read or written. A closure release whose component is
+	 * missing adds nothing (the merge fails such a child).
+	 */
+	public boolean hasSbomForPublication(ReleaseData rd, PublicationMergeRequest request) {
+		Set<ArtifactBelongsTo> sources = PublicationSources.of(request).effective();
+		List<CommonVariables.ArtifactCoverageType> exclusions = request.excludeCoverageTypes();
+		Optional<ComponentType> type = componentTypeOf(rd);
+		if (type.isEmpty()) return false;
+		if (!gatherOwnBomIds(rd, type.get(), sources, exclusions).all().isEmpty()) return true;
+		if (ComponentType.PRODUCT != type.get()) return false;
+		for (ReleaseData child : sharedReleaseService.unwindReleaseDependencies(rd)) {
+			Optional<ComponentType> childType = componentTypeOf(child);
+			if (childType.isPresent() && !gatherOwnBomIds(child, childType.get(), sources, exclusions).all().isEmpty()) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private Optional<ComponentType> componentTypeOf(ReleaseData rd) {
+		return getComponentService.getComponentData(rd.getComponent()).map(ComponentData::getType);
 	}
 
 	/**
@@ -1095,7 +1178,15 @@ public class ReleaseService {
 			List<CommonVariables.ArtifactCoverageType> excludeCoverageTypes,
 			ExportMetadataOptions exportMetadata) throws RelizaException, JacksonException {
 		JsonNode mergedBom = fetchMergedReleaseBom(releaseUuid, tldOnly, ignoreDev, excludeFileComponents, belongsTo, structure, org, wu, excludeCoverageTypes);
-		return applyExportMetadata(mergedBom, org, releaseUuid, exportMetadata, null);
+		// The displayed version after the whole seam and before the signature (FDAW-74 3.3)
+		return SupportBomInjector.stampDisplayedVersion(
+				applyExportMetadata(mergedBom, org, releaseUuid, exportMetadata, null),
+				displayedVersionOf(releaseUuid, org));
+	}
+
+	/** The stored displayed version of the release, read with the organization check; null when none (FDAW-74 3.3). */
+	String displayedVersionOf(UUID releaseUuid, UUID org) {
+		return sharedReleaseService.getReleaseData(releaseUuid, org).map(ReleaseData::getDisplayedVersion).orElse(null);
 	}
 
 	/**
@@ -1175,17 +1266,19 @@ public class ReleaseService {
 	}
 
 	/**
-	 * The keyless component nodes of the release's merged document as rebom assembled it, no overlay
-	 * applied, with the JSON export's default knobs (FDAW-15 3.7); a release without an SBOM has none.
-	 * Public for the {@code releaseUnidentifiedComponents} fetcher (FDAW-50 F-3), which gates RELEASE READ
-	 * on {@code rd} first.
+	 * The vendored candidates ({@link VendoredIdentifier#candidate}, FDAW-98) of the release's merged document
+	 * as rebom assembled it, no overlay applied, with the JSON export's default knobs (FDAW-15 3.7); a release
+	 * without an SBOM has none. The document is the default export's merge, which lists a component release
+	 * without an SBOM as a placeholder; it is not a publication's or an FDA package's merge, which leave such a
+	 * release out. Public for the {@code releaseUnidentifiedComponents} fetcher (FDAW-50 F-3), which gates
+	 * RELEASE READ on {@code rd} first.
 	 */
 	public List<JsonNode> keylessNodesOf(ReleaseData rd, WhoUpdated wu) throws RelizaException {
 		Optional<UUID> releaseBomId = findReleaseBomId(rd.getUuid(), wu);
 		if (releaseBomId.isEmpty()) return List.of();
 		JsonNode document = rebomService.findBomByIdJson(releaseBomId.get(), rd.getOrg());
 		return OverlayBomInjector.overlayNodes(document).stream().map(n -> (JsonNode) n)
-				.filter(VendoredIdentifier::keyless).toList();
+				.filter(VendoredIdentifier::candidate).toList();
 	}
 
 	/**
@@ -1229,6 +1322,8 @@ public class ReleaseService {
 		if (releaseBomId.isEmpty()) return Optional.empty();
 		JsonNode mergedBom = rebomService.findBomByIdJson(releaseBomId.get(), org);
 		supportInjectionService.stripForgedProvenanceAndMark(mergedBom);
+		// swept, never stamped: a copy on a component would pass into the VDR's and the VEX's clones (FDAW-74 3.3)
+		SupportBomInjector.stampDisplayedVersion(mergedBom, null);
 		return Optional.of(mergedBom);
 	}
 	
@@ -1334,20 +1429,37 @@ public class ReleaseService {
 	/** {@link #collectOwnBomIds}, keeping the RELEASE block apart as well (SCORE-62 ADR-2, ADR-4). */
 	OwnBomIds gatherOwnBomIds(ReleaseData rd, ComponentType type, Set<ArtifactBelongsTo> sources,
 			List<CommonVariables.ArtifactCoverageType> excludeCoverageTypes) {
-		LinkedHashSet<UUID> bomIds = new LinkedHashSet<>();
+		OwnBomArtifacts own = gatherOwnBomArtifacts(rd, type, sources, excludeCoverageTypes);
+		return new OwnBomIds(idsOf(own.all()), idsOf(own.releaseAttached()), idsOf(own.attached()));
+	}
+
+	private static List<UUID> idsOf(List<ArtifactData> artifacts) {
+		return artifacts.stream().map(a -> a.getInternalBom().id()).toList();
+	}
+
+	/**
+	 * {@link OwnBomIds} as the artifact rows the ids were read from (FDAW-30 3.5 step 6, F-11): each list
+	 * distinct by internal BOM id, in gather order, exactly as the id lists.
+	 */
+	record OwnBomArtifacts(List<ArtifactData> all, List<ArtifactData> releaseAttached, List<ArtifactData> attached) {}
+
+	/** The one gather of a release's own SBOM artifacts, which {@link #gatherOwnBomIds} maps to ids. */
+	OwnBomArtifacts gatherOwnBomArtifacts(ReleaseData rd, ComponentType type, Set<ArtifactBelongsTo> sources,
+			List<CommonVariables.ArtifactCoverageType> excludeCoverageTypes) {
+		LinkedHashMap<UUID, ArtifactData> boms = new LinkedHashMap<>();
 		// SCORE-63 ADR-5: the uploads attached to the release's own source code entry and to the
 		// outbound deliverables of its base variant; never an inbound deliverable's
-		LinkedHashSet<UUID> attached = new LinkedHashSet<>();
-		List<UUID> releaseAttached = List.of();
+		LinkedHashMap<UUID, ArtifactData> attached = new LinkedHashMap<>();
+		List<ArtifactData> releaseAttached = List.of();
 
 		if (type == ComponentType.COMPONENT && sources.contains(ArtifactBelongsTo.DELIVERABLE)) {
 			List<DeliverableData> deliverables = getAllDeliverableDataFromRelease(rd);
-			bomIds.addAll(bomIdsOf(rd, deliverables.stream()
+			putAllByBomId(boms, bomArtifactsOf(rd, deliverables.stream()
 					.map(d -> d.getArtifacts())
 					.flatMap(x -> x.stream()), excludeCoverageTypes));
 			Set<UUID> outbound = Optional.ofNullable(variantService.getBaseVariantForRelease(rd))
 					.map(VariantData::getOutboundDeliverables).orElse(Set.of());
-			attached.addAll(bomIdsOf(rd, deliverables.stream()
+			putAllByBomId(attached, bomArtifactsOf(rd, deliverables.stream()
 					.filter(d -> outbound.contains(d.getUuid()))
 					.map(d -> d.getArtifacts())
 					.flatMap(x -> x.stream()), excludeCoverageTypes));
@@ -1358,36 +1470,57 @@ public class ReleaseService {
 			var sceData = null == rd.getSourceCodeEntry() ? Optional.<SourceCodeEntryData>empty()
 					: getSourceCodeEntryService.getSourceCodeEntryData(rd.getSourceCodeEntry());
 			if (sceData.isPresent()) {
-				List<UUID> sceIds = bomIdsOf(rd, sceData.get().getArtifacts().stream()
+				List<ArtifactData> sceArtifacts = bomArtifactsOf(rd, sceData.get().getArtifacts().stream()
 						.filter(scea -> rd.getComponent().equals(scea.componentUuid()))
 						.map(scea -> scea.artifactUuid()), excludeCoverageTypes);
-				bomIds.addAll(sceIds);
-				attached.addAll(sceIds);
+				putAllByBomId(boms, sceArtifacts);
+				putAllByBomId(attached, sceArtifacts);
 			}
 		}
 
 		if (sources.contains(ArtifactBelongsTo.RELEASE)) {
-			releaseAttached = bomIdsOf(rd, rd.getArtifacts().stream(), excludeCoverageTypes);
-			bomIds.addAll(releaseAttached);
+			releaseAttached = bomArtifactsOf(rd, rd.getArtifacts().stream(), excludeCoverageTypes);
+			putAllByBomId(boms, releaseAttached);
 		}
-		return new OwnBomIds(new ArrayList<>(bomIds), releaseAttached, new ArrayList<>(attached));
+		return new OwnBomArtifacts(new ArrayList<>(boms.values()), releaseAttached, new ArrayList<>(attached.values()));
+	}
+
+	/** Adds each row under its internal BOM id unless the id is already there: first in gather order wins. */
+	private static void putAllByBomId(Map<UUID, ArtifactData> into, List<ArtifactData> artifacts) {
+		artifacts.forEach(a -> into.putIfAbsent(a.getInternalBom().id(), a));
 	}
 
 	/**
-	 * The internal BOM ids of the given inventory artifacts. A SYNTHETIC internal BOM (a document
-	 * ReARM generated, which belongs in {@code ReleaseData.syntheticArtifacts} only) is never a
-	 * merge source: should one sit in an inventory list, it is dropped with a WARN rather than
-	 * merged into its own successor.
+	 * The release's own SBOM artifacts the publication merge reads (FDAW-30 3.5 step 6, F-11): the
+	 * release's component type picks the gather as the merge does, and null or empty {@code requestedSources}
+	 * means all three sources, as {@link #generateMergedBomForPublication} reads them.
 	 */
-	private List<UUID> bomIdsOf(ReleaseData rd, java.util.stream.Stream<UUID> artifactUuids,
+	public List<ArtifactData> ownBomArtifactsOf(ReleaseData rd, Set<ArtifactBelongsTo> requestedSources,
 			List<CommonVariables.ArtifactCoverageType> excludeCoverageTypes) {
+		ComponentType type = getComponentService.getComponentData(rd.getComponent())
+				.map(cd -> cd.getType() == ComponentType.COMPONENT ? ComponentType.COMPONENT : ComponentType.PRODUCT)
+				.orElse(ComponentType.PRODUCT);
+		Set<ArtifactBelongsTo> sources = null == requestedSources || requestedSources.isEmpty() ? sourcesOf(null)
+				: requestedSources;
+		return gatherOwnBomArtifacts(rd, type, sources, excludeCoverageTypes).all();
+	}
+
+	/**
+	 * The inventory artifacts with an internal BOM, distinct by that BOM's id. A SYNTHETIC internal BOM
+	 * (a document ReARM generated, which belongs in {@code ReleaseData.syntheticArtifacts} only) is never
+	 * a merge source: should one sit in an inventory list, it is dropped with a WARN rather than merged
+	 * into its own successor.
+	 */
+	private List<ArtifactData> bomArtifactsOf(ReleaseData rd, Stream<UUID> artifactUuids,
+			List<CommonVariables.ArtifactCoverageType> excludeCoverageTypes) {
+		Set<UUID> ids = new HashSet<>();
 		return artifactUuids
 				.map(a -> artifactService.getArtifactData(a))
 				.filter(art -> art.isPresent() && null != art.get().getInternalBom())
 				.filter(art -> !isSyntheticInInventory(rd, art.get()))
 				.filter(art -> !isArtifactExcludedByCoverageType(art.get(), excludeCoverageTypes))
-				.map(a -> a.get().getInternalBom().id())
-				.distinct()
+				.map(Optional::get)
+				.filter(a -> ids.add(a.getInternalBom().id()))
 				.toList();
 	}
 
@@ -1430,6 +1563,8 @@ public class ReleaseService {
 				.map(RearmIdentifier::getIdValue).orElse(null);
 		var rebomOptions = new RebomOptions(pd.getName(), od.getName(), rd.getVersion(), rebomMergeOptions.belongsTo(), rebomMergeOptions.hash(), rebomMergeOptions.tldOnly(), rebomMergeOptions.ignoreDev(), rebomMergeOptions.excludeFileComponents(), rebomMergeOptions.structure(), rebomMergeOptions.notes(), StripBom.TRUE,"", "", purl, RootComponentMergeMode.FLATTEN_UNDER_NEW_ROOT)
 				.withMergeVersion(MERGE_VERSION)
+				.withKeepPasses(rebomMergeOptions.keepExcludedScope(), rebomMergeOptions.keepPersonalData(),
+						rebomMergeOptions.keepLocalPaths())
 				.withReleaseNode(facts)
 				// SCORE-57 ADR-11: the release's own RELEASE-attached uploads, whose roots rebom
 				// folds into the merged root; none when the effective sources leave RELEASE out.
@@ -1452,8 +1587,11 @@ public class ReleaseService {
 	 * single-value {@code belongsTo} of the options as today.
 	 */
 	private static Set<ArtifactBelongsTo> effectiveSources(RebomOptions rebomMergeOptions, Set<ArtifactBelongsTo> sourceFilter) {
-		return null == sourceFilter || sourceFilter.isEmpty() ? sourcesOf(rebomMergeOptions.belongsTo())
-				: sourceFilter;
+		return effectiveSources(rebomMergeOptions.belongsTo(), sourceFilter);
+	}
+
+	private static Set<ArtifactBelongsTo> effectiveSources(ArtifactBelongsTo belongsTo, Set<ArtifactBelongsTo> sourceFilter) {
+		return null == sourceFilter || sourceFilter.isEmpty() ? sourcesOf(belongsTo) : sourceFilter;
 	}
 
 	/**
@@ -1539,6 +1677,8 @@ public class ReleaseService {
 					.map(RearmIdentifier::getIdValue).orElse(null);
 			var rebomOptions = new RebomOptions(pd.getName(), od.getName(), rd.getVersion(),  rebomMergeOptions.belongsTo(), rebomMergeOptions.hash(), rebomMergeOptions.tldOnly(), rebomMergeOptions.ignoreDev(), rebomMergeOptions.excludeFileComponents(), rebomMergeOptions.structure(), rebomMergeOptions.notes(), StripBom.TRUE, "", "", purl, RootComponentMergeMode.PRESERVE_UNDER_NEW_ROOT)
 					.withMergeVersion(MERGE_VERSION)
+					.withKeepPasses(rebomMergeOptions.keepExcludedScope(), rebomMergeOptions.keepPersonalData(),
+							rebomMergeOptions.keepLocalPaths())
 					.withMissingSbomComponents(missing)
 					.withReleaseNode(facts)
 					// SCORE-57 ADR-11, SCORE-62 ADR-3: the product's own RELEASE-attached uploads (TEA-1
@@ -1713,6 +1853,14 @@ public class ReleaseService {
 			    // the unticked request; a ticked one only ever matches a row stored ticked.
 			    && Boolean.TRUE.equals(rb.rebomMergeOptions().excludeFileComponents())
 			    		== Boolean.TRUE.equals(rebomMergeOptions.excludeFileComponents())
+			    // The keep switches, normalised the same way (FDAW-19): a request that keeps a pass
+			    // only matches a row stored keeping it, and rows stored before them serve one that keeps none.
+			    && Boolean.TRUE.equals(rb.rebomMergeOptions().keepExcludedScope())
+			    		== Boolean.TRUE.equals(rebomMergeOptions.keepExcludedScope())
+			    && Boolean.TRUE.equals(rb.rebomMergeOptions().keepPersonalData())
+			    		== Boolean.TRUE.equals(rebomMergeOptions.keepPersonalData())
+			    && Boolean.TRUE.equals(rb.rebomMergeOptions().keepLocalPaths())
+			    		== Boolean.TRUE.equals(rebomMergeOptions.keepLocalPaths())
 			    // A placeholder row never serves the TEA publication, nor an OMIT row an export
 			    // (TEA-15); a row stored before the mode existed reads as PLACEHOLDER.
 			    && rb.rebomMergeOptions().effectiveMissingSbomMode() == rebomMergeOptions.effectiveMissingSbomMode()
@@ -2240,6 +2388,10 @@ public class ReleaseService {
 		if (null != artifactUuid && rOpt.isPresent()) {
 			ReleaseData rd = ReleaseData.dataFromRecord(rOpt.get());
 			assertNotSynthetic(rd, artifactUuid);
+			// An ingested artifact belongs to the release it was ingested for (TPF-195, path 2a).
+			if (null != upstreamSnapshotGuard) {
+				upstreamSnapshotGuard.refuseIngestedArtifacts(rd.getOrg(), List.of(artifactUuid));
+			}
 			componentLockService.assertUnlocked(rd.getComponent(), rd.getBranch(),
 					LockedOperation.RELEASE_CONTENT);
 				List<UUID> artifacts = rd.getArtifacts();
@@ -2739,7 +2891,13 @@ public class ReleaseService {
 			assertNotSynthetic(rd, replaceArtifactUuid);
 			// FDAW-5 (C4): the backstop of the check before the upload, under the same row lock an act's
 			// commit takes; a refusal rolls the upload's row back with it.
-			artifactRetentionLock.assertNotReplaceable(rd.getOrg(), releaseUuid, List.of(replaceArtifactUuid));
+			artifactRetentionLock.assertNotReplaceable(rd.getOrg(), releaseUuid,
+					Stream.of(replaceArtifactUuid).filter(Objects::nonNull).toList());
+			// An ingested artifact is neither replaced nor listed as a replacement (TPF-195, path 1a).
+			if (null != upstreamSnapshotGuard) {
+				upstreamSnapshotGuard.refuseIngestedArtifacts(rd.getOrg(),
+						Stream.of(replaceArtifactUuid, artifactUuid).filter(Objects::nonNull).toList());
+			}
 				List<UUID> artifacts = rd.getArtifacts();
 				artifacts.remove(replaceArtifactUuid);
 				artifacts.add(artifactUuid);
@@ -3362,8 +3520,8 @@ public class ReleaseService {
 	 * the batch across the configured number of workers and blocks
 	 * until all shards finish, so the tick still ends when the whole batch is done. Safe because each release's compute is
 	 * an independent transaction with its own row lock, the dedup set is
-	 * concurrent, and markContainingProductsStale acquires product-row locks in
-	 * UUID order (cross-worker deadlock ordering). Tiny batches skip the
+	 * concurrent, and the containing-product pushes run after each compute commits, one
+	 * product row per transaction (ReleaseMetricsComputeService, TPF-272). Tiny batches skip the
 	 * dispatch overhead and run inline.
 	 */
 	private void computeMetricsForReleaseListParallel(List<MetricsComputeCandidate> releaseList,
@@ -3659,6 +3817,20 @@ public class ReleaseService {
 	 */
 	public String generateVdr(ReleaseData releaseData, Boolean includeSuppressed, ZonedDateTime upToDate,
 			ReleaseLifecycle targetLifecycle, String serialNumber, ReleaseSbomRef pin) throws Exception {
+		return generateVdr(releaseData, includeSuppressed, upToDate, targetLifecycle, serialNumber, pin, null);
+	}
+
+	/**
+	 * {@link #generateVdr(ReleaseData, Boolean, ZonedDateTime, ReleaseLifecycle, String, ReleaseSbomRef)} with
+	 * the package's release SBOM (FDAW-152 3.0, FDAW-187 3.2): only {@code VdrPartGenerator} passes it, the
+	 * document the zip carries ({@code PartContext.aggregateSbom()}). A build is a package build exactly when
+	 * {@code pin} and {@code packageSbom} are both non-null: it names the device instead of releases, by a
+	 * BOM-Link to {@code packageSbom}'s root, and marks findings outside it. A null {@code packageSbom} keeps
+	 * FDAW-7 3.6's pinned shape (read from rebom's copy); a {@code packageSbom} without a pin changes nothing.
+	 */
+	public String generateVdr(ReleaseData releaseData, Boolean includeSuppressed, ZonedDateTime upToDate,
+			ReleaseLifecycle targetLifecycle, String serialNumber, ReleaseSbomRef pin, JsonNode packageSbom)
+			throws Exception {
 		// Compute the actual cutoff date from lifecycle events
 		ZonedDateTime cutOffDate = computeLifecycleCutoffDate(releaseData, upToDate, targetLifecycle);
 		
@@ -3673,7 +3845,7 @@ public class ReleaseService {
 		}
 		
 		return generateVdrWithSnapshot(releaseData, includeSuppressed, cutOffDate, snapshotType, snapshotValue, serialNumber,
-				pin);
+				pin, AssessmentDisclosure.FULL, packageSbom);
 	}
 	
 	/**
@@ -3703,8 +3875,30 @@ public class ReleaseService {
 	public String generateVdrWithSnapshot(ReleaseData releaseData, Boolean includeSuppressed,
 			ZonedDateTime cutOffDate, VdrSnapshotType snapshotType, String snapshotValue, String serialNumber,
 			ReleaseSbomRef pin) throws Exception {
+		return generateVdrWithSnapshot(releaseData, includeSuppressed, cutOffDate, snapshotType, snapshotValue,
+				serialNumber, pin, AssessmentDisclosure.FULL);
+	}
+
+	/**
+	 * {@link #generateVdrWithSnapshot} with how much of each assessment the document states (FDAW-17 /
+	 * FDAW-73 3.5): MARKERS_ONLY for a document stored where TEA can publish it, FULL everywhere else.
+	 */
+	public String generateVdrWithSnapshot(ReleaseData releaseData, Boolean includeSuppressed,
+			ZonedDateTime cutOffDate, VdrSnapshotType snapshotType, String snapshotValue, String serialNumber,
+			ReleaseSbomRef pin, AssessmentDisclosure disclosure) throws Exception {
+		return generateVdrWithSnapshot(releaseData, includeSuppressed, cutOffDate, snapshotType, snapshotValue,
+				serialNumber, pin, disclosure, null);
+	}
+
+	/**
+	 * {@link #generateVdrWithSnapshot} with the package's release SBOM (FDAW-152 3.0, FDAW-187 3.2): a package
+	 * build exactly when {@code pin} and {@code packageSbom} are both non-null.
+	 */
+	public String generateVdrWithSnapshot(ReleaseData releaseData, Boolean includeSuppressed,
+			ZonedDateTime cutOffDate, VdrSnapshotType snapshotType, String snapshotValue, String serialNumber,
+			ReleaseSbomRef pin, AssessmentDisclosure disclosure, JsonNode packageSbom) throws Exception {
 		return generateVdrInternal(releaseData, includeSuppressed, cutOffDate, snapshotType, snapshotValue, serialNumber,
-				pin);
+				pin, disclosure, packageSbom);
 	}
 
 	/**
@@ -3759,6 +3953,19 @@ public class ReleaseService {
 	public String generateCdxVex(ReleaseData releaseData, Boolean includeSuppressed, Boolean includeInTriage,
 			ZonedDateTime upToDate, ReleaseLifecycle targetLifecycle, String serialNumber, ReleaseSbomRef pin)
 			throws Exception {
+		return generateCdxVex(releaseData, includeSuppressed, includeInTriage, upToDate, targetLifecycle, serialNumber,
+				pin, null);
+	}
+
+	/**
+	 * {@link #generateCdxVex} with the package's release SBOM (FDAW-152 3.0, FDAW-187 3.2): only
+	 * {@code VexPartGenerator} passes it ({@code PartContext.aggregateSbom()}); TEA's living VEX
+	 * ({@code ReleaseVexService}) is pinned but passes null, so it is not a package build. A package build
+	 * exactly when {@code pin} and {@code packageSbom} are both non-null.
+	 */
+	public String generateCdxVex(ReleaseData releaseData, Boolean includeSuppressed, Boolean includeInTriage,
+			ZonedDateTime upToDate, ReleaseLifecycle targetLifecycle, String serialNumber, ReleaseSbomRef pin,
+			JsonNode packageSbom) throws Exception {
 		ZonedDateTime cutOffDate = computeLifecycleCutoffDate(releaseData, upToDate, targetLifecycle);
 		VdrSnapshotType snapshotType = null;
 		String snapshotValue = null;
@@ -3769,7 +3976,7 @@ public class ReleaseService {
 			snapshotType = VdrSnapshotType.DATE;
 		}
 		return generateCdxVexWithSnapshot(releaseData, includeSuppressed, includeInTriage, cutOffDate, snapshotType,
-				snapshotValue, serialNumber, pin);
+				snapshotValue, serialNumber, pin, packageSbom);
 	}
 
 	/**
@@ -3793,8 +4000,19 @@ public class ReleaseService {
 	public String generateCdxVexWithSnapshot(ReleaseData releaseData, Boolean includeSuppressed, Boolean includeInTriage,
 			ZonedDateTime cutOffDate, VdrSnapshotType snapshotType, String snapshotValue, String serialNumber,
 			ReleaseSbomRef pin) throws Exception {
+		return generateCdxVexWithSnapshot(releaseData, includeSuppressed, includeInTriage, cutOffDate, snapshotType,
+				snapshotValue, serialNumber, pin, null);
+	}
+
+	/**
+	 * {@link #generateCdxVexWithSnapshot} with the package's release SBOM (FDAW-152 3.0, FDAW-187 3.2): a package
+	 * build exactly when {@code pin} and {@code packageSbom} are both non-null.
+	 */
+	public String generateCdxVexWithSnapshot(ReleaseData releaseData, Boolean includeSuppressed, Boolean includeInTriage,
+			ZonedDateTime cutOffDate, VdrSnapshotType snapshotType, String snapshotValue, String serialNumber,
+			ReleaseSbomRef pin, JsonNode packageSbom) throws Exception {
 		Bom bom = buildCdxVexBom(releaseData, includeSuppressed, includeInTriage, cutOffDate, snapshotType, snapshotValue,
-				serialNumber, pin);
+				serialNumber, pin, packageSbom);
 		BomJsonGenerator generator = BomGeneratorFactory.createJson(org.cyclonedx.Version.VERSION_16, bom);
 		return generator.toJsonString();
 	}
@@ -3823,10 +4041,27 @@ public class ReleaseService {
 	Bom buildCdxVexBom(ReleaseData releaseData, Boolean includeSuppressed, Boolean includeInTriage,
 			ZonedDateTime cutOffDate, VdrSnapshotType snapshotType, String snapshotValue, String serialNumber,
 			ReleaseSbomRef pin) throws Exception {
-		Bom bom = buildVdrBom(releaseData, includeSuppressed, cutOffDate, snapshotType, snapshotValue, null, pin);
+		return buildCdxVexBom(releaseData, includeSuppressed, includeInTriage, cutOffDate, snapshotType, snapshotValue,
+				serialNumber, pin, null);
+	}
+
+	/**
+	 * {@link #buildCdxVexBom} with the package's release SBOM (FDAW-152 3.0, FDAW-187 3.2): with a pin and
+	 * {@code packageSbom}, a package build's entries name the device (a BOM-Link to {@code packageSbom}'s root, the
+	 * document the zip carries) instead of releases, findings outside that SBOM are marked, and the historically
+	 * resolved entries name the device and carry no {@code rearm:vex:resolvedInRelease} (3.8). A package build
+	 * indexes {@code packageSbom} and does not read rebom; a pinned build without it reads rebom's copy as before.
+	 */
+	Bom buildCdxVexBom(ReleaseData releaseData, Boolean includeSuppressed, Boolean includeInTriage,
+			ZonedDateTime cutOffDate, VdrSnapshotType snapshotType, String snapshotValue, String serialNumber,
+			ReleaseSbomRef pin, JsonNode packageSbom) throws Exception {
+		boolean pkg = null != pin && null != packageSbom;
+		BomLinkIndex bomLinks = pkg ? BomLinkIndex.of(packageSbom) : pinnedIndex(pin, releaseData.getOrg());
+		Bom bom = buildVdrBom(releaseData, includeSuppressed, cutOffDate, snapshotType, snapshotValue, null, pin,
+				bomLinks, AssessmentDisclosure.FULL, pkg);
 		transformVdrBomToCdxVex(bom, releaseData.getUuid(), includeInTriage, cutOffDate, snapshotType, snapshotValue,
 				includeSuppressed, serialNumber);
-		appendHistoricallyResolvedFindings(bom, releaseData, cutOffDate);
+		appendHistoricallyResolvedFindings(bom, releaseData, cutOffDate, pkg ? deviceRef(pin, bomLinks) : null, pkg);
 		return bom;
 	}
 
@@ -4118,7 +4353,7 @@ public class ReleaseService {
 	 *                                  pre-resolved {@link VulnAnalysisData.AnalysisHistory}
 	 *                                  entry to enrich {@code analysis.detail} and timestamps.
 	 *                                  Callers (typically the orchestrator) build this from
-	 *                                  {@link #buildAnalysisByKey} + state filter +
+	 *                                  {@link FindingAssessmentResolver#analysisByKey} + state filter +
 	 *                                  {@link #latestAnalysisHistoryAtOrBefore} so cutoff
 	 *                                  semantics are applied consistently with the current-state
 	 *                                  VEX path. Empty map = no enrichment; entry timestamps
@@ -4136,6 +4371,24 @@ public class ReleaseService {
 			Map<String, VulnAnalysisData.AnalysisHistory> resolvedHistoryByKey,
 			Map<String, VulnerabilityRecordData> enrichmentByPrimaryId,
 			String fallbackProductRef) {
+		appendHistoricallyResolvedToBom(bom, findings, resolvedHistoryByKey, enrichmentByPrimaryId, fallbackProductRef,
+				null, false);
+	}
+
+	/**
+	 * {@link #appendHistoricallyResolvedToBom} with the device link of a package build (FDAW-152 3.1): a
+	 * non-null {@code deviceRef} is every entry's {@code affects[].ref}, before the root's bom-ref and the
+	 * fallback; null keeps that chain. In a package build ({@code packageBuild}, 3.8) no entry carries
+	 * {@code rearm:vex:resolvedInRelease}, a raw release uuid; {@code rearm:vex:resolvedInVersion} stays.
+	 */
+	static void appendHistoricallyResolvedToBom(
+			Bom bom,
+			List<HistoricallyResolvedFinding> findings,
+			Map<String, VulnAnalysisData.AnalysisHistory> resolvedHistoryByKey,
+			Map<String, VulnerabilityRecordData> enrichmentByPrimaryId,
+			String fallbackProductRef,
+			String deviceRef,
+			boolean packageBuild) {
 
 		if (bom == null || findings == null || findings.isEmpty()) return;
 
@@ -4154,6 +4407,7 @@ public class ReleaseService {
 		if (productBomRef == null || productBomRef.isBlank()) {
 			productBomRef = fallbackProductRef;
 		}
+		if (null != deviceRef) productBomRef = deviceRef;
 
 		List<Vulnerability> additions = new ArrayList<>();
 		for (HistoricallyResolvedFinding f : findings) {
@@ -4198,7 +4452,7 @@ public class ReleaseService {
 
 			// Provenance properties.
 			List<Property> props = new ArrayList<>();
-			if (f.resolvingReleaseUuid() != null) {
+			if (!packageBuild && f.resolvingReleaseUuid() != null) {
 				Property pRel = new Property();
 				pRel.setName("rearm:vex:resolvedInRelease");
 				pRel.setValue(f.resolvingReleaseUuid().toString());
@@ -4226,37 +4480,18 @@ public class ReleaseService {
 	}
 
 	/**
-	 * Build a map keyed by {@link #computeAnalysisKey} from every {@link VulnAnalysisData}
-	 * affecting a release. Exception-safe — failures are logged at debug and an empty map is
-	 * returned. Shared between {@link #buildVdrBom} (current-state path) and
-	 * {@link #appendHistoricallyResolvedFindings} (historical-resolved path) so the lookup
-	 * shape stays consistent.
-	 */
-	private Map<String, VulnAnalysisData> buildAnalysisByKey(UUID releaseUuid) {
-		Map<String, VulnAnalysisData> map = new HashMap<>();
-		try {
-			List<VulnAnalysisData> all = vulnAnalysisService.findAllVulnAnalysisAffectingRelease(releaseUuid);
-			for (VulnAnalysisData vad : all) {
-				map.put(computeAnalysisKey(vad.getLocation(), vad.getFindingId()), vad);
-			}
-		} catch (Exception e) {
-			log.debug("Could not fetch analysis records for release {}: {}", releaseUuid, e.getMessage());
-		}
-		return map;
-	}
-
-	/**
 	 * Orchestrator for the historical-resolved enrichment step. Fetches the historical-resolved
 	 * set from {@link FindingComparisonService}, pre-resolves matching {@link VulnAnalysisData}
 	 * records into AnalysisHistory entries (state=RESOLVED, latest at-or-before cutOffDate),
 	 * and delegates to the pure static {@link #appendHistoricallyResolvedToBom}.
 	 *
-	 * <p>Exception-safe — lookup failures are swallowed by {@link #buildAnalysisByKey}; this
-	 * method's own try/catch covers the lineage walk. VEX export must not fail because of an
-	 * enrichment hiccup.
+	 * <p>This method's own try/catch covers the lineage walk only: VEX export must not fail because
+	 * of an enrichment hiccup there. The analysis records are read through
+	 * {@link FindingAssessmentResolver#analysisByKey}, whose failure fails the export (FDAW-17 /
+	 * FDAW-73 3.3 rule 8: a swallowed read would let another record answer).
 	 */
 	private void appendHistoricallyResolvedFindings(Bom bom, ReleaseData releaseData,
-			ZonedDateTime cutOffDate) {
+			ZonedDateTime cutOffDate, String deviceRef, boolean packageBuild) throws RelizaException {
 		List<HistoricallyResolvedFinding> findings;
 		try {
 			findings = findingComparisonService.findHistoricallyResolvedForRelease(
@@ -4271,7 +4506,7 @@ public class ReleaseService {
 		// Pre-resolve VulnAnalysisData → AnalysisHistory entries: filter by state=RESOLVED and
 		// pick the latest history entry at-or-before cutOffDate (mirrors the current-state VEX
 		// path at transformVulnerabilityToVdr, so snapshot semantics are uniform).
-		Map<String, VulnAnalysisData> rawByKey = buildAnalysisByKey(releaseData.getUuid());
+		Map<String, VulnAnalysisData> rawByKey = findingAssessmentResolver.analysisByKey(releaseData);
 		Map<String, VulnAnalysisData.AnalysisHistory> resolvedHistoryByKey = new HashMap<>();
 		for (Map.Entry<String, VulnAnalysisData> e : rawByKey.entrySet()) {
 			VulnAnalysisData vad = e.getValue();
@@ -4296,7 +4531,8 @@ public class ReleaseService {
 		// release UUID string (always non-null). Same chain used by the dependency
 		// release-component path further down, and by ReleaseData.getPreferredBomIdentifier.
 		String fallbackProductRef = releaseData.getPreferredBomIdentifier();
-		appendHistoricallyResolvedToBom(bom, findings, resolvedHistoryByKey, enrichmentByPrimaryId, fallbackProductRef);
+		appendHistoricallyResolvedToBom(bom, findings, resolvedHistoryByKey, enrichmentByPrimaryId, fallbackProductRef,
+				deviceRef, packageBuild);
 	}
 
 	/**
@@ -4310,8 +4546,13 @@ public class ReleaseService {
 	 * @return VDR JSON string
 	 */
 	private String generateVdrInternal(ReleaseData releaseData, Boolean includeSuppressed, ZonedDateTime cutOffDate,
-			VdrSnapshotType snapshotType, String snapshotValue, String serialNumber, ReleaseSbomRef pin) throws Exception {
-		Bom bom = buildVdrBom(releaseData, includeSuppressed, cutOffDate, snapshotType, snapshotValue, serialNumber, pin);
+			VdrSnapshotType snapshotType, String snapshotValue, String serialNumber, ReleaseSbomRef pin,
+			AssessmentDisclosure disclosure, JsonNode packageSbom) throws Exception {
+		// FDAW-187 3.1: a package build indexes the document the zip carries, never rebom's processed copy
+		boolean pkg = null != pin && null != packageSbom;
+		BomLinkIndex bomLinks = pkg ? BomLinkIndex.of(packageSbom) : pinnedIndex(pin, releaseData.getOrg());
+		Bom bom = buildVdrBom(releaseData, includeSuppressed, cutOffDate, snapshotType, snapshotValue, serialNumber, pin,
+				bomLinks, disclosure, pkg);
 		BomJsonGenerator generator = BomGeneratorFactory.createJson(org.cyclonedx.Version.VERSION_16, bom);
 		return generator.toJsonString();
 	}
@@ -4324,9 +4565,15 @@ public class ReleaseService {
 	 * ~250 lines of enrichment logic.
 	 */
 	private Bom buildVdrBom(ReleaseData releaseData, Boolean includeSuppressed, ZonedDateTime cutOffDate,
-			VdrSnapshotType snapshotType, String snapshotValue, String serialNumber, ReleaseSbomRef pin) throws Exception {
-		// FDAW-7 3.6: the pinned release SBOM's purl index, read once; an unreadable pin fails the document
-		BomLinkIndex bomLinks = null == pin ? null : BomLinkIndex.of(pinnedDocument(pin, releaseData.getOrg()));
+			VdrSnapshotType snapshotType, String snapshotValue, String serialNumber, ReleaseSbomRef pin,
+			BomLinkIndex bomLinks, AssessmentDisclosure disclosure, boolean packageBuild) throws Exception {
+		// FDAW-152 3.0/3.1: in a package build every entry names the device (the pinned SBOM's root) and no release;
+		// a pinned build that is not a package build (TEA's living VEX) keeps FDAW-7 3.6's shape
+		String deviceRef = packageBuild ? deviceRef(pin, bomLinks) : null;
+		if (packageBuild && null == deviceRef) {
+			log.warn("VDR of release {}: the pinned release SBOM {} version {} has no root bom-ref; findings name no "
+					+ "device", releaseData.getUuid(), pin.serial(), pin.version());
+		}
 		Bom bom = new Bom();
 		// CISA/CDX VDRs SHOULD have a serial number (urn:uuid). Derive deterministically so that
 		// re-exporting the same logical snapshot yields the same serial (idempotent; referenceable
@@ -4368,11 +4615,14 @@ public class ReleaseService {
 		// Transform vulnerabilities to CycloneDX format
 		ReleaseMetricsDto metrics = releaseData.getMetrics();
 		if (metrics != null && metrics.getVulnerabilityDetails() != null) {
+			// FDAW-17 / FDAW-73 3.3 rule 0: the findings with KEV membership read live from the
+			// organisation's catalog, never the stored stamp; every loop below reads this list.
+			List<VulnerabilityDto> findings = findingAssessmentResolver.liveFindings(releaseData);
 			// Collect all unique PURLs and release UUIDs from FindingSourceDto
 			Set<String> allPurls = new LinkedHashSet<>();
 			Set<UUID> allReleaseUuids = new LinkedHashSet<>();
 			
-			for (VulnerabilityDto vulnDto : metrics.getVulnerabilityDetails()) {
+			for (VulnerabilityDto vulnDto : findings) {
 				if (vulnDto.purl() != null) {
 					allPurls.add(vulnDto.purl());
 				}
@@ -4440,7 +4690,8 @@ public class ReleaseService {
 			// Also build a map of releaseUuid -> bomRef for affects references
 			Map<UUID, String> releaseBomRefMap = new HashMap<>();
 			
-			for (UUID releaseUuid : allReleaseUuids) {
+			// FDAW-152 3.1: a package build lists no release node; allReleaseUuids still feeds sourceCandidates
+			for (UUID releaseUuid : packageBuild ? Set.<UUID>of() : allReleaseUuids) {
 				Optional<ReleaseData> relOpt = sharedReleaseService.getReleaseData(releaseUuid);
 				if (relOpt.isPresent()) {
 					ReleaseData rd = relOpt.get();
@@ -4476,14 +4727,12 @@ public class ReleaseService {
 			
 			bom.setComponents(components);
 			
-			// Fetch analysis records for this release (without dependencies)
-			Map<String, VulnAnalysisData> analysisMap = buildAnalysisByKey(releaseData.getUuid());
-			
-			// Also fetch analysis records for each dependency release
-			Map<UUID, Map<String, VulnAnalysisData>> releaseAnalysisMaps = new HashMap<>();
-			for (UUID releaseUuid : allReleaseUuids) {
-				releaseAnalysisMaps.put(releaseUuid, buildAnalysisByKey(releaseUuid));
-			}
+			// The analysis records that may answer for this release's findings and for each source
+			// release of its organisation (FDAW-17 / FDAW-73 3.3 rules 3 and 4); a failed read throws.
+			Map<String, FindingAssessmentResolver.Candidates> selfCandidates =
+					findingAssessmentResolver.candidatesByKey(releaseData);
+			Map<UUID, Map<String, FindingAssessmentResolver.Candidates>> sourceCandidates =
+					findingAssessmentResolver.sourceCandidates(releaseData, allReleaseUuids);
 			
 			// Pre-resolve vulnerability_records enrichment in one batch keyed
 			// by primary vuln id. Misses (CVE-X not yet present in the new
@@ -4491,16 +4740,16 @@ public class ReleaseService {
 			// V33 cutover contract — no fallback to the legacy per-finding
 			// fields.
 			Map<String, VulnerabilityRecordData> enrichmentByPrimaryId = resolveVulnerabilityEnrichment(
-					releaseData.getOrg(), metrics.getVulnerabilityDetails());
+					releaseData.getOrg(), findings);
 
 			// Build VDR context for transformation
-			VdrContext vdrContext = new VdrContext(analysisMap, releaseAnalysisMaps, releaseBomRefMap,
-					releaseData.getUuid(), enrichmentByPrimaryId, pin, bomLinks);
+			VdrContext vdrContext = new VdrContext(selfCandidates, sourceCandidates, releaseBomRefMap,
+					releaseData.getUuid(), enrichmentByPrimaryId, pin, bomLinks, packageBuild, deviceRef, disclosure);
 			
 			// Transform vulnerabilities - split by analysis state if sources have different states
 			List<Vulnerability> vulnerabilities = new ArrayList<>();
 			
-			for (VulnerabilityDto vulnDto : metrics.getVulnerabilityDetails()) {
+			for (VulnerabilityDto vulnDto : findings) {
 				// Skip if cutOffDate is specified and vulnerability was discovered/attributed after this date
 				// Note: Vulnerabilities discovered before cutOffDate are included, and their analysis state 
 				// is computed historically in transformVulnerabilityToVdr. If all analysis happened after 
@@ -4577,8 +4826,10 @@ public class ReleaseService {
 	 * Context object for VDR transformation containing analysis maps and release mappings
 	 */
 	private record VdrContext(
-		Map<String, VulnAnalysisData> selfAnalysisMap,
-		Map<UUID, Map<String, VulnAnalysisData>> releaseAnalysisMaps,
+		/** The documented release's candidate records by analysis key (FDAW-17 / FDAW-73 3.3 rule 3). */
+		Map<String, FindingAssessmentResolver.Candidates> selfCandidates,
+		/** The candidate records of each kept source release (rule 4); a foreign release has no entry. */
+		Map<UUID, Map<String, FindingAssessmentResolver.Candidates>> sourceCandidates,
 		Map<UUID, String> releaseBomRefMap,
 		UUID selfReleaseUuid,
 		/**
@@ -4592,7 +4843,13 @@ public class ReleaseService {
 		Map<String, VulnerabilityRecordData> enrichmentByPrimaryId,
 		/** The pinned release SBOM of a package version (FDAW-7 3.6) and its purl index; both null otherwise. */
 		ReleaseSbomRef pin,
-		BomLinkIndex bomLinks
+		BomLinkIndex bomLinks,
+		/** A package build with a pin (FDAW-152 3.0): device link, no release refs, outside-SBOM marks. */
+		boolean packageBuild,
+		/** The device's element link (FDAW-152 3.1); null outside a package build or without a pinned root bom-ref. */
+		String deviceRef,
+		/** How much of each assessment the document states (FDAW-17 / FDAW-73 3.5). */
+		AssessmentDisclosure disclosure
 	) {}
 
 	/** The {@code bom} external reference that names the pinned release SBOM (FDAW-7 3.6), on the metadata component. */
@@ -4607,7 +4864,25 @@ public class ReleaseService {
 		bomComponent.setExternalReferences(refs);
 	}
 
-	/** The pinned release SBOM's bytes as rebom holds them; a failure is the build's (FDAW-7 3.10). */
+	/** The pinned release SBOM's purl index, read once per build (FDAW-7 3.6); null without a pin. */
+	private BomLinkIndex pinnedIndex(ReleaseSbomRef pin, UUID org) throws RelizaException {
+		return null == pin ? null : BomLinkIndex.of(pinnedDocument(pin, org));
+	}
+
+	/**
+	 * The device's BOM-Link (FDAW-152 3.1): the element link of the pinned document's root bom-ref, encoded
+	 * as {@link BomLinkIndex#elementLink} encodes every fragment; null without a pin or without a root bom-ref.
+	 */
+	static String deviceRef(ReleaseSbomRef pin, BomLinkIndex bomLinks) {
+		if (null == pin || null == bomLinks || null == bomLinks.rootBomRef()) return null;
+		return BomLinkIndex.elementLink(pin.serial(), pin.version(), bomLinks.rootBomRef());
+	}
+
+	/**
+	 * The pinned release SBOM's bytes as rebom holds them; a failure is the build's (FDAW-7 3.10). This is
+	 * rebom's processed copy: its root {@code purl}/{@code bom-ref} carry rebom's ingest qualifiers
+	 * ({@code belongsto=SYNTHETIC}), so a package build must not use it for links into the zip's SBOM (FDAW-187).
+	 */
 	JsonNode pinnedDocument(ReleaseSbomRef pin, UUID org) throws RelizaException {
 		JsonNode doc;
 		try {
@@ -4658,54 +4933,34 @@ public class ReleaseService {
 	 */
 	private List<Vulnerability> transformVulnerabilityToVdr(VulnerabilityDto vulnDto, VdrContext vdrContext, Boolean includeSuppressed, ZonedDateTime cutOffDate) {
 		List<Vulnerability> result = new ArrayList<>();
-		
-		// Group sources by analysis state
-		Map<AnalysisState, List<FindingSourceDto>> sourcesByState = new java.util.HashMap<>();
-		
-		if (vulnDto.sources() != null && !vulnDto.sources().isEmpty()) {
-			for (FindingSourceDto source : vulnDto.sources()) {
-				// We don't have historical sources states directly, we'll determine the state historically inside buildVdrVulnerabilityEntry
-				AnalysisState state = source.analysisState();
-				sourcesByState.computeIfAbsent(state, k -> new ArrayList<>()).add(source);
-			}
-		} else {
-			// No sources - use the vulnerability's own analysis state
-			sourcesByState.put(vulnDto.analysisState(), new ArrayList<>());
-		}
-		
-		// Create a vulnerability entry for each distinct analysis state
-		for (Map.Entry<AnalysisState, List<FindingSourceDto>> entry : sourcesByState.entrySet()) {
-			AnalysisState analysisState = entry.getKey();
-			List<FindingSourceDto> sourcesForState = entry.getValue();
-			
-			Vulnerability vuln = buildVdrVulnerabilityEntry(vulnDto, analysisState, sourcesForState, vdrContext, cutOffDate);
-			
-			// Determine final state from the returned Vulnerability to apply suppression filter correctly based on historical state
-			AnalysisState finalState = analysisState;
-			if (vuln.getAnalysis() != null && vuln.getAnalysis().getState() != null) {
-				String vdrStateStr = vuln.getAnalysis().getState().name();
-				try {
-					finalState = AnalysisState.valueOf(vdrStateStr);
-				} catch (IllegalArgumentException e) {
-					// Fallback to original analysisState if enum mapping fails (though names should match)
-					log.warn("Could not map VDR analysis state {} to internal AnalysisState", vdrStateStr);
-				}
-			}
-			
+		// One line per distinct source analysis state, each with the record that answers for it,
+		// decided by the resolver (FDAW-17 / FDAW-73 3.3), in a fixed group order.
+		List<ResolvedFinding> lines = FindingAssessmentResolver.resolveOne(vulnDto, vdrContext.selfReleaseUuid(),
+				vdrContext.selfCandidates(), vdrContext.sourceCandidates(), cutOffDate);
+		for (ResolvedFinding line : lines) {
 			// Skip suppressed vulnerabilities (non-affecting states) unless includeSuppressed is true
-			if (!Boolean.TRUE.equals(includeSuppressed) 
-					&& (finalState == AnalysisState.FALSE_POSITIVE 
-					|| finalState == AnalysisState.NOT_AFFECTED
-					|| finalState == AnalysisState.RESOLVED)) {
+			if (!Boolean.TRUE.equals(includeSuppressed) && line.suppressed()) {
 				continue;
 			}
-			
-			result.add(vuln);
+			result.add(buildVdrVulnerabilityEntry(line, vdrContext, cutOffDate));
 		}
-		
 		return result;
 	}
 	
+	/**
+	 * The {@code reliza:assessment} property names a generated VDR or VEX writes on
+	 * {@code vulnerabilities[].properties} (FDAW-17 / FDAW-73 3.5; listed in backend/cyclonedx-taxonomy.md).
+	 */
+	public static final String ASSESSMENT_KNOWN_EXPLOITED = "reliza:assessment:knownExploited";
+	public static final String ASSESSMENT_SUPPRESSED = "reliza:assessment:suppressed";
+	public static final String ASSESSMENT_DISCOVERY_METHOD = "reliza:assessment:discoveryMethod";
+	public static final String ASSESSMENT_RISK_LEVEL = "reliza:assessment:riskLevel";
+	public static final String ASSESSMENT_CONTROL = "reliza:assessment:control";
+	/** On a package VDR or VEX entry whose purl the pinned release SBOM does not list (FDAW-152 3.2). */
+	public static final String ASSESSMENT_OUTSIDE_RELEASE_SBOM = "reliza:assessment:outsideReleaseSbom";
+	/** Divides the details and each typed item in {@code analysis.detail}: a bar between two spaces (REQ-354). */
+	static final String ASSESSMENT_ITEM_SEPARATOR = " | ";
+
 	/** CycloneDX 1.6 {@code versionRange} maxLength: a longer range makes the whole document schema-invalid. */
 	static final int CDX_VERSION_RANGE_MAX_LENGTH = 4096;
 
@@ -4748,10 +5003,13 @@ public class ReleaseService {
 	}
 
 	/**
-	 * Build a single CycloneDX Vulnerability entry for a specific analysis state
+	 * Build a single CycloneDX Vulnerability entry for one resolved line: one state group of a finding,
+	 * with the record and entry the resolver chose for it (FDAW-17 / FDAW-73 3.3, 3.5).
 	 */
-	private Vulnerability buildVdrVulnerabilityEntry(VulnerabilityDto vulnDto, AnalysisState defaultAnalysisState, 
-			List<FindingSourceDto> sourcesForState, VdrContext vdrContext, ZonedDateTime cutOffDate) {
+	private Vulnerability buildVdrVulnerabilityEntry(ResolvedFinding line, VdrContext vdrContext,
+			ZonedDateTime cutOffDate) {
+		VulnerabilityDto vulnDto = line.finding();
+		AnalysisState defaultAnalysisState = line.groupState();
 		Vulnerability vuln = new Vulnerability();
 
 		// Set vulnerability ID
@@ -4786,7 +5044,8 @@ public class ReleaseService {
 			addedRefs.add(vulnDto.purl()); // Don't duplicate PURL
 		}
 		
-		for (FindingSourceDto srcDto : sourcesForState) {
+		// FDAW-152 3.1: a package build names no release; the device link follows instead
+		for (FindingSourceDto srcDto : vdrContext.packageBuild() ? List.<FindingSourceDto>of() : line.sources()) {
 			if (srcDto.release() != null && !srcDto.release().equals(vdrContext.selfReleaseUuid())) {
 				String bomRef = vdrContext.releaseBomRefMap().get(srcDto.release());
 				if (bomRef != null && !addedRefs.contains(bomRef)) {
@@ -4798,36 +5057,22 @@ public class ReleaseService {
 			}
 		}
 		
+		String deviceRef = vdrContext.deviceRef();
+		if (null != deviceRef && affects.stream().noneMatch(a -> deviceRef.equals(a.getRef()))) {
+			Vulnerability.Affect deviceAffect = new Vulnerability.Affect();
+			deviceAffect.setRef(deviceRef);
+			affects.add(deviceAffect);
+		}
+		
 		if (!affects.isEmpty()) {
 			vuln.setAffects(affects);
 		}
 		
-		// Look up analysis details - first try self release, then dependency releases.
-		// This lookup must run independent of defaultAnalysisState, because DTrack's
-		// per-source analysisState can be null while a VulnAnalysisData record (with
-		// full CISA VEX triage) exists in ReARM.
-		VulnAnalysisData analysisData = null;
-		if (vulnDto.purl() != null && vulnDto.vulnId() != null) {
-			String key = computeAnalysisKey(vulnDto.purl(), vulnDto.vulnId());
-			
-			// Try self release first
-			analysisData = vdrContext.selfAnalysisMap().get(key);
-			
-			// If not found, try dependency releases
-			if (analysisData == null) {
-				for (FindingSourceDto srcDto : sourcesForState) {
-					if (srcDto.release() != null) {
-						Map<String, VulnAnalysisData> relMap = vdrContext.releaseAnalysisMaps().get(srcDto.release());
-						if (relMap != null) {
-							analysisData = relMap.get(key);
-							if (analysisData != null) {
-								break;
-							}
-						}
-					}
-				}
-			}
-		}
+		// The record that answers for this line, and its entry at the cut-off, were chosen by the resolver.
+		// It runs independent of defaultAnalysisState, because DTrack's per-source analysisState can be
+		// null while a VulnAnalysisData record (with full CISA VEX triage) exists in ReARM.
+		VulnAnalysisData analysisData = line.record();
+		boolean full = AssessmentDisclosure.FULL == vdrContext.disclosure();
 		
 		// Emit analysis block when we have either a DTrack-provided default state or
 		// any ReARM-side VulnAnalysisData to surface.
@@ -4840,8 +5085,7 @@ public class ReleaseService {
 			}
 			
 			if (analysisData != null) {
-				VulnAnalysisData.AnalysisHistory targetHistory = latestAnalysisHistoryAtOrBefore(
-						analysisData.getAnalysisHistory(), cutOffDate);
+				VulnAnalysisData.AnalysisHistory targetHistory = line.entry();
 				if (targetHistory != null) {
 					if (targetHistory.getState() != null) {
 						analysis.setState(mapVdrAnalysisState(targetHistory.getState()));
@@ -4849,8 +5093,10 @@ public class ReleaseService {
 					if (targetHistory.getJustification() != null) {
 						analysis.setJustification(mapVdrAnalysisJustification(targetHistory.getJustification()));
 					}
-					if (StringUtils.isNotEmpty(targetHistory.getDetails())) {
-						analysis.setDetail(targetHistory.getDetails());
+					String detail = full ? assessmentDetail(targetHistory.getDetails(), targetHistory)
+							: targetHistory.getDetails();
+					if (StringUtils.isNotEmpty(detail)) {
+						analysis.setDetail(detail);
 					}
 					// CISA VEX action-statement fields (CDX 1.4+)
 					List<AnalysisResponse> historyResponses = targetHistory.getResponses();
@@ -4885,7 +5131,73 @@ public class ReleaseService {
 			vuln.setAnalysis(analysis);
 		}
 		
+		List<Property> assessmentProperties = new ArrayList<>(assessmentProperties(line, full));
+		if (vdrContext.packageBuild() && outsideReleaseSbom(vdrContext.pin(), vdrContext.bomLinks(), vulnDto.purl())) {
+			assessmentProperties.add(property(ASSESSMENT_OUTSIDE_RELEASE_SBOM, "true"));
+		}
+		if (!assessmentProperties.isEmpty()) {
+			vuln.setProperties(assessmentProperties);
+		}
+		
 		return vuln;
+	}
+
+	/**
+	 * The {@code reliza:assessment:*} properties of one line, in this order and each only under its
+	 * condition (FDAW-17 / FDAW-73 3.5): the KEV marker (listed now, 3.3 rule 0), the suppressed marker,
+	 * then, in FULL disclosure only, the entry's discovery method, risk level and one property per control.
+	 */
+	static List<Property> assessmentProperties(ResolvedFinding line, boolean full) {
+		List<Property> props = new ArrayList<>();
+		if (line.knownExploited()) props.add(property(ASSESSMENT_KNOWN_EXPLOITED, "true"));
+		if (line.suppressed()) props.add(property(ASSESSMENT_SUPPRESSED, "true"));
+		VulnAnalysisData.AnalysisHistory entry = line.entry();
+		if (!full || null == entry) return props;
+		if (null != entry.getDiscoveryMethod()) {
+			props.add(property(ASSESSMENT_DISCOVERY_METHOD, entry.getDiscoveryMethod().name()));
+		}
+		if (null != entry.getRiskLevel()) props.add(property(ASSESSMENT_RISK_LEVEL, entry.getRiskLevel().name()));
+		for (RiskControl c : entry.getControls()) {
+			props.add(property(ASSESSMENT_CONTROL, c.type().name() + ": " + c.description()));
+		}
+		return props;
+	}
+
+	/**
+	 * Whether an entry of a package build is outside its release SBOM (FDAW-152 3.2): a pin, a non-blank purl, and
+	 * no node of the pinned document under that purl's identity. Without a pin or a purl, never.
+	 */
+	static boolean outsideReleaseSbom(ReleaseSbomRef pin, BomLinkIndex bomLinks, String purl) {
+		return null != pin && null != bomLinks && StringUtils.isNotBlank(purl) && bomLinks.bomRefsOf(purl).isEmpty();
+	}
+
+	private static Property property(String name, String value) {
+		Property p = new Property();
+		p.setName(name);
+		p.setValue(value);
+		return p;
+	}
+
+	/**
+	 * The {@code analysis.detail} of an entry (FDAW-138 / FDAW-73 3.5, REQ-354): the analyst's details, then one
+	 * item per typed field that is set (discovery method, risk level, one per control in stored order), each
+	 * divided from what comes before it by {@link #ASSESSMENT_ITEM_SEPARATOR}, on one line. The CycloneDX
+	 * serialiser collapses line breaks in this field, so none is added. With no typed field set it is
+	 * {@code details} unchanged (null stays null); otherwise blank details start at the first item, and other
+	 * details are stripped before the first separator.
+	 */
+	static String assessmentDetail(String details, VulnAnalysisData.AnalysisHistory entry) {
+		List<String> items = new ArrayList<>();
+		if (null != entry.getDiscoveryMethod()) {
+			items.add("Discovery method: " + AssessmentLabels.of(entry.getDiscoveryMethod()));
+		}
+		if (null != entry.getRiskLevel()) items.add("Risk level: " + AssessmentLabels.of(entry.getRiskLevel()));
+		for (RiskControl c : entry.getControls()) {
+			items.add("Control (" + AssessmentLabels.of(c.type()) + "): " + c.description());
+		}
+		if (items.isEmpty()) return details;
+		String typed = String.join(ASSESSMENT_ITEM_SEPARATOR, items);
+		return StringUtils.isBlank(details) ? typed : details.strip() + ASSESSMENT_ITEM_SEPARATOR + typed;
 	}
 
 	static String computeAnalysisKey(String purl, String vulnId) {

@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -25,11 +26,14 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.lang.reflect.Method;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
@@ -62,6 +66,8 @@ import io.reliza.common.CommonVariables.CallType;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.exceptions.SubmissionRefusedException;
 import io.reliza.model.ComponentData;
+import io.reliza.model.FdaDecision;
+import io.reliza.model.FdaSubmissionType;
 import io.reliza.model.NewVersionReason;
 import io.reliza.model.PackageKind;
 import io.reliza.model.ReleaseData;
@@ -70,14 +76,15 @@ import io.reliza.model.ReleaseData.ReleaseUpdateEvent;
 import io.reliza.model.ReleaseData.ReleaseUpdateScope;
 import io.reliza.model.SubmissionActData;
 import io.reliza.model.SubmissionActKind;
-import io.reliza.model.SubmissionActOutcome;
 import io.reliza.model.SubmissionActResult;
 import io.reliza.model.SubmissionData;
 import io.reliza.model.SubmissionData.VersionState;
+import io.reliza.model.SubmissionDraftData;
 import io.reliza.model.SubmissionPreview;
 import io.reliza.model.SubmissionRefusal;
 import io.reliza.model.SubmissionState;
 import io.reliza.model.SubmissionVersionData;
+import io.reliza.model.TimelineEntryKind;
 import io.reliza.model.UserData;
 import io.reliza.model.UserPermission.PermissionFunction;
 import io.reliza.model.UserPermission.PermissionScope;
@@ -171,6 +178,18 @@ class SubmissionDataFetcherTest {
 		return f;
 	}
 
+	/** FDAW-93 3.3 item 8: a draft of the rig's release in the organization, as the mocked hook answers it. */
+	private SubmissionDraftData draft() {
+		SubmissionDraftData d = new SubmissionDraftData();
+		d.setUuid(UUID.randomUUID());
+		d.setOrg(ORG);
+		d.setRelease(rd.getUuid());
+		d.setComponent(cd.getUuid());
+		d.setKind(PackageKind.FDA_PREMARKET);
+		when(hook.getDraft(d.getUuid())).thenReturn(Optional.of(d));
+		return d;
+	}
+
 	private static void notFound(String what, org.junit.jupiter.api.function.Executable e) {
 		RelizaException ex = assertThrows(RelizaException.class, e);
 		assertTrue(ex.getMessage().startsWith(what + " not found: "), ex.getMessage());
@@ -191,7 +210,8 @@ class SubmissionDataFetcherTest {
 	void aMissingOrForeignObjectIsNotFoundBeforeAnyCheckOrHookAct() throws Exception {
 		notFound("Release", () -> fetcher.submissionsOfRelease(ud, UUID.randomUUID()));
 		notFound("Release", () -> fetcher.submissionsOfRelease(ud, foreignRelease().getUuid()));
-		notFound("Release", () -> fetcher.createSubmission(ud, foreignRelease().getUuid(), PackageKind.FDA_PREMARKET, null));
+		notFound("Release", () -> fetcher.startDraft(ud, foreignRelease().getUuid(), PackageKind.FDA_PREMARKET,
+				NewVersionReason.FIRST_VERSION, null, null, null));
 		notFound("Release", () -> fetcher.submissionPreview(ud, UUID.randomUUID(), PackageKind.FDA_PREMARKET));
 		notFound("Component", () -> fetcher.submissionsOfComponent(ud, UUID.randomUUID(), null, null));
 		ComponentData fc = new ComponentData();
@@ -206,12 +226,11 @@ class SubmissionDataFetcherTest {
 		when(hook.getSubmission(foreign.getUuid())).thenReturn(Optional.of(foreign));
 		notFound("Submission", () -> fetcher.submission(ud, foreign.getUuid()));
 		notFound("Submission", () -> fetcher.submissionVersion(ud, foreign.getUuid(), 1));
-		notFound("Submission", () -> fetcher.resubmitSubmission(ud, foreign.getUuid(), "r", null));
-		notFound("Submission", () -> fetcher.withdrawSubmission(ud, foreign.getUuid(), "r"));
+		notFound("Submission", () -> fetcher.cancelSubmission(ud, foreign.getUuid(), "r"));
 		verifyNoInteractions(auth);
-		verify(hook, never()).create(any(), any(), any(), any());
-		verify(hook, never()).resubmit(any(), any(), any(), any(), any());
-		verify(hook, never()).withdraw(any(), any(), any(), any());
+		verify(hook, never()).startDraft(any(), any(), any(), any(), any(), any(), any());
+		verify(hook, never()).finalizeDraft(any(), anyInt(), any());
+		verify(hook, never()).cancelSubmission(any(), any(), any(), any());
 		verify(hook, never()).listOfRelease(any(), any());
 		verify(hook, never()).listOfComponent(any(), any(), any(), any());
 	}
@@ -225,38 +244,111 @@ class SubmissionDataFetcherTest {
 		assertThrows(AccessDeniedException.class, () -> fetcher.submissionVersion(ud, head.getUuid(), 1));
 		assertThrows(AccessDeniedException.class,
 				() -> fetcher.submissionPreview(ud, rd.getUuid(), PackageKind.FDA_PREMARKET));
-		assertThrows(AccessDeniedException.class,
-				() -> fetcher.createSubmission(ud, rd.getUuid(), PackageKind.FDA_PREMARKET, null));
-		assertThrows(AccessDeniedException.class, () -> fetcher.resubmitSubmission(ud, head.getUuid(), "r", 2));
-		assertThrows(AccessDeniedException.class, () -> fetcher.withdrawSubmission(ud, head.getUuid(), "r"));
-		verify(hook, never()).create(any(), any(), any(), any());
-		verify(hook, never()).resubmit(any(), any(), any(), any(), any());
-		verify(hook, never()).withdraw(any(), any(), any(), any());
+		assertThrows(AccessDeniedException.class, () -> fetcher.startDraft(ud, rd.getUuid(), PackageKind.FDA_PREMARKET,
+				NewVersionReason.FIRST_VERSION, null, null, null));
+		UUID d = draft().getUuid();
+		assertThrows(AccessDeniedException.class, () -> fetcher.finalizeDraft(ud, d, 2));
+		assertThrows(AccessDeniedException.class, () -> fetcher.cancelSubmission(ud, head.getUuid(), "r"));
+		verify(hook, never()).startDraft(any(), any(), any(), any(), any(), any(), any());
+		verify(hook, never()).finalizeDraft(any(), anyInt(), any());
+		verify(hook, never()).cancelSubmission(any(), any(), any(), any());
 		verify(hook, never()).preview(any(), any());
-		verify(hook, never()).getVersion(any(), any(), org.mockito.ArgumentMatchers.anyInt());
+		verify(hook, never()).getVersion(any(), any(), anyInt());
 		verify(hook, never()).listOfRelease(any(), any());
 	}
 
 	@Test
 	void theActsNeedWriteOnTheComponentAndGetTheObjectsOrganization() throws Exception {
-		SubmissionActResult res = new SubmissionActResult(SubmissionActOutcome.CREATED, head, null);
-		when(hook.create(eq(rd.getUuid()), eq(PackageKind.FDA_PREMARKET), eq("r"), any())).thenReturn(res);
-		assertSame(res, fetcher.createSubmission(ud, rd.getUuid(), PackageKind.FDA_PREMARKET, "r"));
-		fetcher.resubmitSubmission(ud, head.getUuid(), "again", 2);
-		fetcher.withdrawSubmission(ud, head.getUuid(), "done");
-		verify(auth, org.mockito.Mockito.times(3)).isUserAuthorizedForObjectGraphQL(ud, PermissionFunction.RESOURCE,
+		SubmissionActResult res = new SubmissionActResult(head, null, null, null);
+		when(hook.startDraft(eq(rd.getUuid()), eq(PackageKind.FDA_PREMARKET), eq(NewVersionReason.CORRECTION), eq("r"),
+				isNull(), isNull(), any())).thenReturn(res);
+		assertSame(res, fetcher.startDraft(ud, rd.getUuid(), PackageKind.FDA_PREMARKET, NewVersionReason.CORRECTION, "r",
+				null, null));
+		SubmissionDraftData d = draft();
+		fetcher.finalizeDraft(ud, d.getUuid(), 2);
+		fetcher.cancelSubmission(ud, head.getUuid(), "done");
+		verify(auth, times(3)).isUserAuthorizedForObjectGraphQL(ud, PermissionFunction.RESOURCE,
 				PermissionScope.COMPONENT, cd.getUuid(), List.of(cd), CallType.WRITE);
-		verify(hook).resubmit(eq(ORG), eq(head.getUuid()), eq("again"), eq(2), any());
-		verify(hook).withdraw(eq(ORG), eq(head.getUuid()), eq("done"), any());
+		verify(hook).finalizeDraft(eq(d.getUuid()), eq(2), any());
+		verify(hook).cancelSubmission(eq(ORG), eq(head.getUuid()), eq("done"), any());
 	}
 
 	@Test
 	void aRefusalPropagates() throws Exception {
 		SubmissionRefusedException refused = new SubmissionRefusedException(SubmissionRefusal.ALREADY_SUBMITTED,
 				rd.getUuid(), "Release x: use resubmit");
-		when(hook.create(any(), any(), any(), any())).thenThrow(refused);
-		assertSame(refused, assertThrows(SubmissionRefusedException.class,
-				() -> fetcher.createSubmission(ud, rd.getUuid(), PackageKind.FDA_PREMARKET, null)));
+		when(hook.startDraft(any(), any(), any(), any(), any(), any(), any())).thenThrow(refused);
+		assertSame(refused, assertThrows(SubmissionRefusedException.class, () -> fetcher.startDraft(ud, rd.getUuid(),
+				PackageKind.FDA_PREMARKET, NewVersionReason.FIRST_VERSION, null, null, null)));
+	}
+
+	// ------------------------------------------------------------------ FDAW-10 row 11: the four acts on a Sent version
+
+	/** The four verbs of FDAW-10 3.2 on {@code submission} by {@code user}, each with its own arguments. */
+	private List<Executable> sentVerbs(UserData user, UUID submission) {
+		return List.of(
+				() -> fetcher.recordSubmissionSent(user, submission, 2, "2026-11-15", FdaSubmissionType.PMA, "K263456"),
+				() -> fetcher.addFdaNumber(user, submission, "K263456", "why"),
+				() -> fetcher.addTimelineEntry(user, submission, TimelineEntryKind.DECISION, "2026-11-15",
+						FdaDecision.CLEARED, "note"),
+				() -> fetcher.withdrawSubmission(user, submission, "2026-11-15", "pulled"));
+	}
+
+	private void verifyNoSentVerbReachedTheHook() throws Exception {
+		verify(hook, never()).recordSubmissionSent(any(), any(), anyInt(), any(), any(), any(), any());
+		verify(hook, never()).addFdaNumber(any(), any(), any(), any(), any());
+		verify(hook, never()).addTimelineEntry(any(), any(), any(), any(), any(), any(), any());
+		verify(hook, never()).withdrawSubmission(any(), any(), any(), any(), any());
+	}
+
+	@Test
+	void withoutAHookTheFourSentVerbsAnswerUnsupported() throws Exception {
+		ReflectionTestUtils.setField(fetcher, "hook", null);
+		for (Executable verb : sentVerbs(ud, head.getUuid())) {
+			SubmissionRefusedException e = assertThrows(SubmissionRefusedException.class, verb);
+			assertEquals(SubmissionRefusal.EDITION_UNSUPPORTED, e.reason());
+			assertEquals("regulatory submissions are a ReARM Pro feature", e.getMessage());
+		}
+		verifyNoInteractions(auth, shared, components);
+	}
+
+	@Test
+	void theFourSentVerbsAnswerNotFoundForAForeignHeadAndAreDeniedToAReader() throws Exception {
+		SubmissionData foreign = new SubmissionData();
+		foreign.setUuid(UUID.randomUUID());
+		foreign.setOrg(FOREIGN_ORG);
+		foreign.setComponent(UUID.randomUUID());
+		when(hook.getSubmission(foreign.getUuid())).thenReturn(Optional.of(foreign));
+		for (Executable verb : sentVerbs(ud, foreign.getUuid())) notFound("Submission", verb);
+		for (Executable verb : sentVerbs(ud, UUID.randomUUID())) notFound("Submission", verb);
+		verifyNoInteractions(auth);
+		denyEverything();
+		for (Executable verb : sentVerbs(ud, head.getUuid())) assertThrows(AccessDeniedException.class, verb);
+		verify(auth, times(4)).isUserAuthorizedForObjectGraphQL(ud, PermissionFunction.RESOURCE,
+				PermissionScope.COMPONENT, cd.getUuid(), List.of(cd), CallType.WRITE);
+		verifyNoSentVerbReachedTheHook();
+	}
+
+	@Test
+	void aWriterReachesTheHookWithTheHeadsOrganizationAndUuidOnly() throws Throwable {
+		for (Executable verb : sentVerbs(ud, head.getUuid())) verb.execute();
+		verify(auth, times(4)).isUserAuthorizedForObjectGraphQL(ud, PermissionFunction.RESOURCE,
+				PermissionScope.COMPONENT, cd.getUuid(), List.of(cd), CallType.WRITE);
+		verify(hook).recordSubmissionSent(eq(ORG), eq(head.getUuid()), eq(2), eq("2026-11-15"),
+				eq(FdaSubmissionType.PMA), eq("K263456"), any());
+		verify(hook).addFdaNumber(eq(ORG), eq(head.getUuid()), eq("K263456"), eq("why"), any());
+		verify(hook).addTimelineEntry(eq(ORG), eq(head.getUuid()), eq(TimelineEntryKind.DECISION), eq("2026-11-15"),
+				eq(FdaDecision.CLEARED), eq("note"), any());
+		verify(hook).withdrawSubmission(eq(ORG), eq(head.getUuid()), eq("2026-11-15"), eq("pulled"), any());
+		// no argument names an organization, a release or a component: the head's org and uuid come from the row
+		for (Method m : SubmissionHook.class.getMethods()) {
+			if (!Set.of("recordSubmissionSent", "addFdaNumber", "addTimelineEntry", "withdrawSubmission")
+					.contains(m.getName())) continue;
+			assertEquals(UUID.class, m.getParameterTypes()[0], m.getName() + ": the org first");
+			assertEquals(UUID.class, m.getParameterTypes()[1], m.getName() + ": the head second");
+			assertEquals(2, Arrays.stream(m.getParameterTypes()).filter(UUID.class::equals).count(),
+					m.getName() + ": no other uuid");
+		}
 	}
 
 	@Test
@@ -271,7 +363,7 @@ class SubmissionDataFetcherTest {
 		when(hook.getVersion(ORG, head.getUuid(), 1)).thenReturn(Optional.of(v));
 		assertSame(head, fetcher.submission(ud, head.getUuid()));
 		assertSame(v, fetcher.submissionVersion(ud, head.getUuid(), 1));
-		verify(auth, org.mockito.Mockito.times(2)).isUserAuthorizedForObjectGraphQL(ud, PermissionFunction.RESOURCE,
+		verify(auth, times(2)).isUserAuthorizedForObjectGraphQL(ud, PermissionFunction.RESOURCE,
 				PermissionScope.RELEASE, rd.getUuid(), List.of(rd), CallType.READ);
 	}
 
@@ -307,8 +399,8 @@ class SubmissionDataFetcherTest {
 		SubmissionActData act = new SubmissionActData();
 		act.setKind(SubmissionActKind.FINALIZE);
 		when(hook.listActs(ORG, head.getUuid())).thenReturn(List.of(act));
-		assertEquals(List.of(new VersionState(1, SubmissionState.SUPERSEDED, 2),
-				new VersionState(2, SubmissionState.FINAL, null)), fetcher.versionStatesOf(head));
+		assertEquals(List.of(new VersionState(1, SubmissionState.SUPERSEDED, 2, null, null, null),
+				new VersionState(2, SubmissionState.FINAL, null, null, null, null)), fetcher.versionStatesOf(head));
 		assertEquals(List.of(act), fetcher.actsOf(head));
 		verify(hook).listActs(ORG, head.getUuid());
 		verifyNoInteractions(auth);
@@ -351,7 +443,7 @@ class SubmissionDataFetcherTest {
 		notFound("Component", () -> fetcher.submissionsOfComponentForKey(foreignKey, cd.getUuid(), null, null));
 		notFound("Submission", () -> fetcher.submissionForKey(foreignKey, head.getUuid()));
 		notFound("Submission", () -> fetcher.submissionVersionForKey(foreignKey, head.getUuid(), 1));
-		verify(hook, never()).getVersion(any(), any(), org.mockito.ArgumentMatchers.anyInt());
+		verify(hook, never()).getVersion(any(), any(), anyInt());
 	}
 
 	/** Design 3.7 for the two programmatic singles: the key's READ on the head's release, then the hook. */
@@ -370,7 +462,7 @@ class SubmissionDataFetcherTest {
 		denyEverything();
 		assertThrows(AccessDeniedException.class, () -> fetcher.submissionForKey(key, head.getUuid()));
 		assertThrows(AccessDeniedException.class, () -> fetcher.submissionVersionForKey(key, head.getUuid(), 1));
-		verify(hook, never()).getVersion(any(), any(), org.mockito.ArgumentMatchers.anyInt());
+		verify(hook, never()).getVersion(any(), any(), anyInt());
 	}
 
 	/** The request context the programmatic filter leaves behind, as the TEA fetcher tests build it. */
@@ -441,8 +533,8 @@ class SubmissionDataFetcherTest {
 		assertEquals(SubmissionRefusal.EDITION_UNSUPPORTED, p.refusal());
 		assertEquals(0, p.nextVersion());
 		assertTrue(p.plan().isEmpty());
-		SubmissionRefusedException e = assertThrows(SubmissionRefusedException.class,
-				() -> fetcher.createSubmission(ud, rd.getUuid(), PackageKind.FDA_PREMARKET, null));
+		SubmissionRefusedException e = assertThrows(SubmissionRefusedException.class, () -> fetcher.startDraft(ud,
+				rd.getUuid(), PackageKind.FDA_PREMARKET, NewVersionReason.FIRST_VERSION, null, null, null));
 		assertEquals(SubmissionRefusal.EDITION_UNSUPPORTED, e.reason());
 		assertEquals(rd.getUuid(), e.release());
 		assertTrue(e.getMessage().contains("regulatory submissions are a ReARM Pro feature"), e.getMessage());
@@ -457,8 +549,8 @@ class SubmissionDataFetcherTest {
 		assertThrows(AccessDeniedException.class, () -> fetcher.submissionsOfComponent(ud, cd.getUuid(), null, null));
 		assertThrows(AccessDeniedException.class,
 				() -> fetcher.submissionPreview(ud, rd.getUuid(), PackageKind.FDA_PREMARKET));
-		assertThrows(AccessDeniedException.class,
-				() -> fetcher.createSubmission(ud, rd.getUuid(), PackageKind.FDA_PREMARKET, null));
+		assertThrows(AccessDeniedException.class, () -> fetcher.startDraft(ud, rd.getUuid(), PackageKind.FDA_PREMARKET,
+				NewVersionReason.FIRST_VERSION, null, null, null));
 		assertThrows(AccessDeniedException.class,
 				() -> fetcher.submissionsOfReleaseForKey(new VerifiedProgrammaticKey(ahp, ORG), rd.getUuid()));
 	}
@@ -474,8 +566,7 @@ class SubmissionDataFetcherTest {
 		assertNull(fetcher.submission(head.getUuid()));
 		assertNull(fetcher.submissionVersion(head.getUuid(), 1));
 		for (SubmissionRefusedException e : List.of(
-				assertThrows(SubmissionRefusedException.class, () -> fetcher.resubmitSubmission(head.getUuid(), "r", null)),
-				assertThrows(SubmissionRefusedException.class, () -> fetcher.withdrawSubmission(head.getUuid(), "r")))) {
+				assertThrows(SubmissionRefusedException.class, () -> fetcher.cancelSubmission(head.getUuid(), "r")))) {
 			assertEquals(SubmissionRefusal.EDITION_UNSUPPORTED, e.reason());
 			assertNull(e.release());
 			assertEquals("regulatory submissions are a ReARM Pro feature", e.getMessage());
@@ -483,7 +574,7 @@ class SubmissionDataFetcherTest {
 		VerifiedProgrammaticKey key = new VerifiedProgrammaticKey(mock(AuthHeaderParse.class), ORG);
 		assertNull(fetcher.submissionForKey(key, head.getUuid()));
 		assertNull(fetcher.submissionVersionForKey(key, head.getUuid(), 1));
-		verify(userService, org.mockito.Mockito.times(4)).getUserDataByAuth(any());
+		verify(userService, times(3)).getUserDataByAuth(any());
 		verifyNoInteractions(auth, shared, components);
 	}
 
@@ -513,6 +604,7 @@ class SubmissionDataFetcherTest {
 				cd.getUuid(), List.of(cd), CallType.WRITE);
 		for (Executable verb : List.<Executable>of(
 				() -> fetcher.discardDraft(ud, draft, "r"), () -> fetcher.confirmDraft(ud, draft, 0),
+				() -> fetcher.finalizeDraft(ud, draft, 0),
 				() -> fetcher.returnDraftToEditing(ud, draft, "r"), () -> fetcher.cancelSubmission(ud, head.getUuid(), "r"))) {
 			assertEquals(SubmissionRefusal.EDITION_UNSUPPORTED,
 					assertThrows(SubmissionRefusedException.class, verb).reason());
@@ -520,6 +612,16 @@ class SubmissionDataFetcherTest {
 		assertNull(fetcher.draft(ud, draft));
 		assertEquals(List.of(), fetcher.draftsOf(rd));
 		assertEquals(List.of(), fetcher.submissionsOf(rd));
+	}
+
+	/** FDAW-30 row 20 (FDAW-53): without a hook the Rebuild request answers unsupported before any draft read. */
+	@Test
+	void withoutAHookTheRebuildRequestAnswersUnsupportedBeforeAnyDraftLookup() {
+		ReflectionTestUtils.setField(fetcher, "hook", null);
+		SubmissionRefusedException e = assertThrows(SubmissionRefusedException.class,
+				() -> fetcher.rebuildDraft(ud, UUID.randomUUID()));
+		assertEquals(SubmissionRefusal.EDITION_UNSUPPORTED, e.reason());
+		verifyNoInteractions(auth, shared, components);
 	}
 
 	@Test

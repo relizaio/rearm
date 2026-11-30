@@ -66,29 +66,45 @@ public class DownloadLogService {
 	public void createDownloadLog(UUID org, DownloadType downloadType, DownloadSubjectType subjectType,
 			UUID subjectUuid, WhoUpdated wu, DownloadConfig config) {
 		try {
-			DownloadLogData dld = new DownloadLogData();
-			dld.setOrg(org);
-			dld.setDownloadType(downloadType);
-			dld.setSubjectType(subjectType);
-			dld.setSubjectUuid(subjectUuid);
-			if (wu != null) {
-				dld.setCreatedType(wu.getCreatedType());
-				dld.setDownloadedBy(wu.getLastUpdatedBy());
-				dld.setIpAddress(wu.getLastUpdatedIp());
-				dld.setLastUpdatedBy(wu.getLastUpdatedBy());
-				dld.setLastUpdatedIp(wu.getLastUpdatedIp());
-			}
-			dld.setDownloadConfig(config);
-
-			DownloadLog dl = new DownloadLog();
-			Map<String, Object> recordData = Utils.dataToRecord(dld);
-			dl.setRecordData(recordData);
-			dl = (DownloadLog) WhoUpdated.injectWhoUpdatedData(dl, wu);
-			downloadLogRepository.save(dl);
+			saveDownloadLog(org, downloadType, subjectType, subjectUuid, wu, config);
 		} catch (Exception e) {
 			log.error("Failed to create download log for org={} type={} subject={}: {}",
 					org, downloadType, subjectUuid, e.getMessage(), e);
 		}
+	}
+
+	/**
+	 * The same row as {@link #createDownloadLog}, written on the caller's thread: a failed write reaches the
+	 * caller (FDAW-117 3.7, the row a Final zip may not leave without; FDAW-119 3.7, the row of a record-of-review
+	 * export).
+	 */
+	@Transactional
+	public DownloadLogData recordDownloadLog(UUID org, DownloadType downloadType, DownloadSubjectType subjectType,
+			UUID subjectUuid, WhoUpdated wu, DownloadConfig config) {
+		return DownloadLogData.dataFromRecord(saveDownloadLog(org, downloadType, subjectType, subjectUuid, wu, config));
+	}
+
+	private DownloadLog saveDownloadLog(UUID org, DownloadType downloadType, DownloadSubjectType subjectType,
+			UUID subjectUuid, WhoUpdated wu, DownloadConfig config) {
+		DownloadLogData dld = new DownloadLogData();
+		dld.setOrg(org);
+		dld.setDownloadType(downloadType);
+		dld.setSubjectType(subjectType);
+		dld.setSubjectUuid(subjectUuid);
+		if (wu != null) {
+			dld.setCreatedType(wu.getCreatedType());
+			dld.setDownloadedBy(wu.getLastUpdatedBy());
+			dld.setIpAddress(wu.getLastUpdatedIp());
+			dld.setLastUpdatedBy(wu.getLastUpdatedBy());
+			dld.setLastUpdatedIp(wu.getLastUpdatedIp());
+		}
+		dld.setDownloadConfig(config);
+
+		DownloadLog dl = new DownloadLog();
+		Map<String, Object> recordData = Utils.dataToRecord(dld);
+		dl.setRecordData(recordData);
+		dl = (DownloadLog) WhoUpdated.injectWhoUpdatedData(dl, wu);
+		return downloadLogRepository.save(dl);
 	}
 
 	public List<DownloadLogData> listDownloadLogs(UUID orgUuid, ZonedDateTime fromDate, ZonedDateTime toDate,

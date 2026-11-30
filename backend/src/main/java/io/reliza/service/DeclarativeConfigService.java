@@ -86,6 +86,7 @@ public class DeclarativeConfigService {
 	@Autowired private SharedReleaseService sharedReleaseService;
 	@Autowired private GetOrganizationService getOrganizationService;
 	@Autowired private PlatformTransactionManager transactionManager;
+	@Autowired private PackageRetentionGuard packageRetentionGuard;
 
 	// ------------------------------------------------------------------ spec DTOs
 
@@ -189,6 +190,9 @@ public class DeclarativeConfigService {
 		if (spec.getKind() != null && spec.getKind() != DeclarativeKind.CATALOG) {
 			throw new RelizaException("spec kind " + spec.getKind() + " cannot be applied as CATALOG");
 		}
+		// FDAW-12 3.6: one read of the prune mode; the organisation's retention lock before any row lock of the apply
+		DeclarativePruneMode prune = Boolean.TRUE.equals(spec.getAuthoritative()) ? pruneMode(orgUuid) : null;
+		if (!dryRun && DeclarativePruneMode.ARCHIVE == prune) packageRetentionGuard.lock(orgUuid);
 		ApplyResult result = new ApplyResult();
 		result.setKind(DeclarativeKind.CATALOG);
 		result.setDryRun(dryRun);
@@ -210,10 +214,14 @@ public class DeclarativeConfigService {
 			}
 		}
 		if (Boolean.TRUE.equals(spec.getAuthoritative())) {
-			DeclarativePruneMode prune = pruneMode(orgUuid);
 			for (ComponentData cd : existing) {
 				if (declared.contains(cd.getName())) continue;
 				if (prune == DeclarativePruneMode.ARCHIVE) {
+					Optional<PackageRetentionGuard.Refusal> refused = packageRetentionGuard.ofComponent(cd);
+					if (refused.isPresent()) {
+						result.add(Change.of(DeclarativeKind.CATALOG, cd.getName(), Action.ERROR, null, refused.get().countOnly()));
+						continue;
+					}
 					if (!dryRun) componentService.archiveComponent(cd.getUuid(), wu);
 					result.add(Change.of(DeclarativeKind.CATALOG, cd.getName(), Action.ARCHIVE, null, "absent from authoritative spec"));
 				} else {

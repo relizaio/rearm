@@ -6,5 +6,6 @@ package io.reliza.model;
 
 /** A document kind a regulatory package part generator produces from a release (tasks TEA-29, TEA-33), in document order. */
 public enum PackagePart {
-	AGGREGATE_SBOM, VDR, VEX, SUPPORT_ADDENDUM, DEVICE_SUPPORT_STATEMENT, NARRATIVE, CLE, RAW_ARTIFACTS
+	AGGREGATE_SBOM, VDR, VEX, SUPPORT_ADDENDUM, DEVICE_SUPPORT_STATEMENT, NARRATIVE, CLE, RAW_ARTIFACTS, CHECK_REPORT,
+	VULNERABILITY_ASSESSMENT, MISSING_INFORMATION
 }

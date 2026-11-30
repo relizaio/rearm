@@ -92,7 +92,17 @@ public class ScopedSettingsResolver {
 	 * the same candidates; the stored row is not read; no fallback.
 	 */
 	public <T> ScopedResolution<T> resolveForComponentWithRow(ScopedSettingsStore<T> store, ComponentData cd, T ownRow) {
-		return resolve(store, cd, ownRow, ossPerspectiveService.teaPerspectivesOfComponent(cd), null, null, Set.of());
+		return resolveForComponentWithRow(store, cd, ownRow, null);
+	}
+
+	/**
+	 * As the three-argument form, with the row whose uuid is {@code recordedRow} as the fallback of a
+	 * CONFLICT (task FDAW-96): the reading the serving side gives a publication that recorded it.
+	 */
+	public <T> ScopedResolution<T> resolveForComponentWithRow(ScopedSettingsStore<T> store, ComponentData cd, T ownRow,
+			UUID recordedRow) {
+		return resolve(store, cd, ownRow, ossPerspectiveService.teaPerspectivesOfComponent(cd), recordedRow, null,
+				Set.of());
 	}
 
 	/**
@@ -102,8 +112,14 @@ public class ScopedSettingsResolver {
 	 */
 	public <T> ScopedResolution<T> resolveForComponentWithPerspectives(ScopedSettingsStore<T> store, ComponentData cd,
 			Collection<UUID> perspectives) {
+		return resolveForComponentWithPerspectives(store, cd, perspectives, null);
+	}
+
+	/** As the three-argument form, with {@code recordedRow} as the fallback of a CONFLICT (task FDAW-96). */
+	public <T> ScopedResolution<T> resolveForComponentWithPerspectives(ScopedSettingsStore<T> store, ComponentData cd,
+			Collection<UUID> perspectives, UUID recordedRow) {
 		return resolve(store, cd, storedRow(store, cd, Set.of()),
-				ossPerspectiveService.teaPerspectiveRefs(cd.getOrg(), perspectives), null, null, Set.of());
+				ossPerspectiveService.teaPerspectiveRefs(cd.getOrg(), perspectives), recordedRow, null, Set.of());
 	}
 
 	/**
@@ -113,9 +129,18 @@ public class ScopedSettingsResolver {
 	 */
 	public <T> ScopedResolution<T> resolveForComponentWithoutRows(ScopedSettingsStore<T> store, ComponentData cd,
 			Set<UUID> absentRowUuids) {
+		return resolveForComponentWithoutRows(store, cd, absentRowUuids, null);
+	}
+
+	/**
+	 * As the three-argument form, with {@code recordedRow} as the fallback of a CONFLICT (task FDAW-96); a
+	 * recorded row read as missing is no fallback.
+	 */
+	public <T> ScopedResolution<T> resolveForComponentWithoutRows(ScopedSettingsStore<T> store, ComponentData cd,
+			Set<UUID> absentRowUuids, UUID recordedRow) {
 		Set<UUID> absent = null == absentRowUuids ? Set.of() : absentRowUuids;
 		return resolve(store, cd, storedRow(store, cd, absent), ossPerspectiveService.teaPerspectivesOfComponent(cd),
-				null, null, absent);
+				recordedRow, null, absent);
 	}
 
 	/** The settings in force at a scope: what an editor shows as effective; no fallback. */

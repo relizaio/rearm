@@ -28,9 +28,12 @@ import io.reliza.model.OrganizationData;
 import io.reliza.model.RelizaObject;
 import io.reliza.model.SbomProfile;
 import io.reliza.model.SbomProfileData;
+import io.reliza.model.SbomProfileData.SbomComponentScope;
 import io.reliza.model.SbomProfileData.SbomDependencyDepth;
+import io.reliza.model.SbomProfileData.SbomExcludedScope;
 import io.reliza.model.SbomProfileData.SbomInternalMetadata;
-import io.reliza.model.SbomProfileData.SbomOptionalDependencies;
+import io.reliza.model.SbomProfileData.SbomLocalPaths;
+import io.reliza.model.SbomProfileData.SbomPersonalData;
 import io.reliza.model.SbomProfileData.SbomSourceKind;
 import io.reliza.model.SbomProfileData.SbomSupportMetadata;
 import io.reliza.model.SbomProfileData.SbomVulnerabilityDocuments;
@@ -162,13 +165,16 @@ abstract class SbomProfileServiceTestBase {
 	protected static SbomProfileInputDto recipe() {
 		return SbomProfileInputDto.builder()
 				.dependencyDepth(SbomDependencyDepth.FULL)
-				.optionalDependencies(SbomOptionalDependencies.INCLUDE)
+				.componentScope(SbomComponentScope.ALL)
 				.structure(BomStructureType.FLAT)
 				.sources(Set.of(SbomSourceKind.DELIVERABLE, SbomSourceKind.RELEASE, SbomSourceKind.SOURCE_CODE))
 				.excludedCoverage(Set.of(ArtifactCoverageType.DEV, ArtifactCoverageType.TEST))
 				.supportMetadata(SbomSupportMetadata.EXCLUDE)
 				.internalMetadata(SbomInternalMetadata.EXCLUDE)
 				.vulnerabilityDocuments(SbomVulnerabilityDocuments.NONE)
+				.excludedScope(SbomExcludedScope.EXCLUDE)
+				.personalData(SbomPersonalData.EXCLUDE)
+				.localPaths(SbomLocalPaths.EXCLUDE)
 				.build();
 	}
 
