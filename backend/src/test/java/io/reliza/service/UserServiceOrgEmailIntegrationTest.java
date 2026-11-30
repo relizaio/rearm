@@ -26,16 +26,15 @@ import io.reliza.model.UserData;
 import io.reliza.model.UserPermission.PermissionScope;
 import io.reliza.model.UserPermission.PermissionType;
 import io.reliza.model.WhoUpdated;
-import io.reliza.service.OrganizationService.GlobalUserCounts;
 import io.reliza.ws.App;
 import io.reliza.ws.oss.TestInitializer;
 
 /**
  * FDAW-8 T-13 (FDAW-1 F-28 item 2): once a member holds an address tagged for an organization, the
  * callers of {@code getEmail(org)} answer it there: the action-email recipients, the org user list, and
- * the org user records, whose global merge counts a user once by uuid however many addresses they hold.
- * No public path tags an address, so it is written into the user record directly. Shared: the CE
- * mirror runs it too.
+ * the org user records, which count a user once per organization however many addresses they hold.
+ * No public path tags an address, so it is written into the user record directly. CE's own copy: CE
+ * keeps no instance-wide seat counts (Pro's copy also checks the global merge in saas/LicenseSeatService).
  */
 @ExtendWith(SpringExtension.class)
 @SpringBootTest(classes = {App.class})
@@ -92,16 +91,11 @@ class UserServiceOrgEmailIntegrationTest {
 		UUID a = testInitializer.obtainOrganization().getUuid();
 		UUID b = testInitializer.obtainOrganization().getUuid();
 		UserData ud = member(List.of(a, b));
-		GlobalUserCounts before = organizationService.getGlobalUserCounts();
 		long inA = usersIn(a);
 		long inB = usersIn(b);
 		tagAddress(ud.getUuid(), "a-" + UUID.randomUUID().toString().substring(0, 8) + "@device.example", a);
 		tagAddress(ud.getUuid(), "b-" + UUID.randomUUID().toString().substring(0, 8) + "@device.example", b);
 
-		GlobalUserCounts after = organizationService.getGlobalUserCounts();
-		assertEquals(before.totalUsers(), after.totalUsers(), "the user counts once, not once per address");
-		assertEquals(before.writeUsers(), after.writeUsers());
-		assertEquals(before.readUsers(), after.readUsers());
 		assertEquals(inA, usersIn(a), "each organization counts the user once");
 		assertEquals(inB, usersIn(b));
 	}
