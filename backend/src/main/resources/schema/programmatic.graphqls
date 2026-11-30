@@ -14,6 +14,32 @@
 # ---------------------------------------------------------------------------
 
 extend type Query {
+	"""The upstream sources of the key's organization; ACTIVE ones unless statuses says otherwise (ReARM Pro)."""
+	upstreamSourcesProgrammatic(statuses: [UpstreamSourceStatus!]): [ConfiguredUpstreamSource!]!
+	"""One upstream source of the key's organization (ReARM Pro)."""
+	upstreamSourceProgrammatic(uuid: ID!): ConfiguredUpstreamSource!
+	"""The syncs of an upstream source of the key's organization, newest first; limit is at most 50 (ReARM Pro)"""
+	upstreamSyncsProgrammatic(source: ID!, limit: Int): [UpstreamSync!]!
+	"""A preparation of the key's organization; organization ADMIN only (ReARM Pro)"""
+	upstreamFollowPreparationProgrammatic(uuid: ID!): UpstreamFollowPreparation!
+	"""The release list of a ready preparation, in pages; first is at most 200, 50 when absent (ReARM Pro)"""
+	upstreamFollowPreparationReleasesProgrammatic(preparation: ID!, first: Int, after: String): UpstreamPreparedReleasePage!
+	"""What a depth and a backfill point would ingest, computed on the stored list (ReARM Pro)"""
+	upstreamFollowPreparationScopeProgrammatic(preparation: ID!, depth: Int!, backfill: UpstreamBackfillInput!): UpstreamBackfillScope!
+	"""The follows of the key's organization, of one source when given; ACTIVE ones unless statuses says otherwise (ReARM Pro)"""
+	upstreamFollowsProgrammatic(source: ID, statuses: [UpstreamFollowStatus!]): [UpstreamFollow!]!
+	"""One follow of the key's organization (ReARM Pro)"""
+	upstreamFollowProgrammatic(uuid: ID!): UpstreamFollow!
+	"""The runs of a follow of the key's organization, newest first; first is at most 200, 50 when absent (ReARM Pro)"""
+	upstreamIngestRunsProgrammatic(follow: ID!, first: Int): [UpstreamIngestRun!]!
+	"""The upstream release rows of an item of the key's organization; first is at most 200, 50 when absent (ReARM Pro)"""
+	upstreamReleasesProgrammatic(item: ID!, states: [UpstreamReleaseState!], first: Int, after: String): [UpstreamRelease!]!
+	"""One release the key's organization asked for by TEI (ReARM Pro, TPF-183)"""
+	upstreamOneOffProgrammatic(uuid: ID!): UpstreamOneOff!
+	"""The releases the key's organization asked for by TEI, newest first; limit is at most 200, 50 when absent (ReARM Pro)"""
+	upstreamOneOffsProgrammatic(limit: Int): [UpstreamOneOff!]!
+	"""One page of the products or the components a saved ACTIVE source of the key's organization offers; organization ADMIN only (ReARM Pro)"""
+	upstreamOfferedItemsProgrammatic(source: ID!, kind: UpstreamItemKind!, identifier: UpstreamIdentifierInput, pageSize: Int, pageToken: String): UpstreamOfferPage!
 	"""Export the Catalog slice of the key's org as a spec (CONFIGURATION_READ); optionally only the named components."""
 	exportCatalogProgrammatic(components: [String!]): CatalogSpec
 	"""Export the Branches slice of one component / product as a spec (CONFIGURATION_READ)."""
@@ -247,10 +273,36 @@ extend type Query {
 }
 
 extend type Mutation {
-	"""Publish the release on TEA: PUBLISH_EXTERNALLY on the release's component, on a FREEFORM or USER key. Refused when already published."""
-	publishReleaseOnTeaProgrammatic(release: ID!, comment: String): TeaPublishResult!
-	"""Re-publish the release on TEA (PUBLISH_EXTERNALLY on a FREEFORM or USER key): a new collection version only when anything changed; a hidden publication becomes published again."""
-	republishReleaseOnTeaProgrammatic(release: ID!, comment: String): TeaPublishResult!
+	"""Creates an upstream source in the key's organization (ReARM Pro)."""
+	createUpstreamSourceProgrammatic(source: UpstreamSourceInput!): ConfiguredUpstreamSource!
+	"""Updates an upstream source of the key's organization (ReARM Pro)."""
+	updateUpstreamSourceProgrammatic(uuid: ID!, source: UpstreamSourceUpdateInput!): ConfiguredUpstreamSource!
+	"""Archives an upstream source and removes its stored credential (ReARM Pro)."""
+	archiveUpstreamSourceProgrammatic(uuid: ID!): ConfiguredUpstreamSource!
+	"""Starts a probe of an upstream source and answers at once (ReARM Pro)."""
+	probeUpstreamSourceProgrammatic(uuid: ID!): ConfiguredUpstreamSource!
+	"""Starts a sync of an upstream source of the key's organization now, or answers the one running (ReARM Pro)"""
+	syncUpstreamSourceNowProgrammatic(source: ID!): ConfiguredUpstreamSource!
+	"""Starts reading what following an upstream item would mean in the key's organization; nothing is created (ReARM Pro)"""
+	prepareUpstreamFollowProgrammatic(source: ID!, kind: UpstreamItemKind!, upstreamUuid: ID!): UpstreamFollowPreparation!
+	"""Follows a prepared upstream item in the key's organization: the follow, the root item and a queued run (ReARM Pro)"""
+	confirmUpstreamFollowProgrammatic(preparation: ID!, follow: UpstreamFollowConfirmInput!): UpstreamFollow!
+	"""Queues a further run of an active follow of the key's organization (ReARM Pro)"""
+	startUpstreamFollowRunProgrammatic(follow: ID!): UpstreamFollow!
+	"""Stops following; nothing that was ingested is changed or deleted (ReARM Pro)"""
+	unfollowUpstreamItemProgrammatic(follow: ID!): UpstreamFollow!
+	"""Sets depths of a follow's items of the key's organization, accepting the releases they hold, and onDrift (ReARM Pro)"""
+	reconfigureUpstreamFollowProgrammatic(follow: ID!, input: UpstreamFollowReconfigureInput!): UpstreamFollow!
+	"""Resolves a TEI for the key's organization and ingests its release when it is on a configured source (ReARM Pro, TPF-183)"""
+	resolveUpstreamTeiProgrammatic(tei: String!, source: ID): UpstreamOneOff!
+	"""Chooses one of the candidates of an ambiguous one-off of the key's organization, named by its release and its source (ReARM Pro)"""
+	chooseUpstreamOneOffProgrammatic(oneOff: ID!, upstreamRelease: ID!, source: ID!): UpstreamOneOff!
+	"""Queues another run of a one-off's release of the key's organization (ReARM Pro)"""
+	refreshUpstreamOneOffProgrammatic(oneOff: ID!): UpstreamOneOff!
+	"""Publish the release on TEA: PUBLISH_EXTERNALLY on the release's component, on a FREEFORM or USER key. Refused when already published. noSbom PUBLISH_WITHOUT_AGGREGATE publishes a release that has no SBOM with no aggregate; absent, it is refused NO_SBOM_ARTIFACTS."""
+	publishReleaseOnTeaProgrammatic(release: ID!, comment: String, noSbom: TeaNoSbomPolicy): TeaPublishResult!
+	"""Re-publish the release on TEA (PUBLISH_EXTERNALLY on a FREEFORM or USER key): a new collection version only when anything changed; a hidden publication becomes published again. noSbom as for publishReleaseOnTeaProgrammatic."""
+	republishReleaseOnTeaProgrammatic(release: ID!, comment: String, noSbom: TeaNoSbomPolicy): TeaPublishResult!
 	"""Hide the release from TEA (PUBLISH_EXTERNALLY on a FREEFORM or USER key); its collections stay."""
 	hideReleaseOnTeaProgrammatic(release: ID!, comment: String): TeaPublication!
 	"""
@@ -341,11 +393,21 @@ extend type Mutation {
 	attestation this writes is the durable record of who released the lock.
 	"""
 	releaseLockProgrammatic(lockUuid: ID!, reason: String!, session: ID!): Lock
+	"""
+	Creates one release from a build. Actions that rules fire when the release is saved
+	(integration triggers, external validations, emails, pull request comments, VDR snapshots)
+	and the pull request check run are sent at that point and are not recalled when the call is
+	refused afterwards.
+	"""
 	addReleaseProgrammatic(release: ReleaseInputProg!): Release
 	"""
 	Batch counterpart to addReleaseProgrammatic. Creates every supplied
 	release in a single all-or-nothing transaction -- if any entry fails,
-	none are persisted. Auto-integration of products is deferred until all
+	none are persisted. Actions that rules fire when a release is saved
+	(integration triggers, external validations, emails, pull request
+	comments, VDR snapshots) and the pull request check run are sent as each
+	release is saved and are not recalled when a later release of the batch
+	is refused. Auto-integration of products is deferred until all
 	releases are created, then fired once per affected feature set (deduped
 	across the whole batch) instead of once per release. Use this when a CI
 	run builds several component releases at once and you want a single
@@ -1092,7 +1154,9 @@ input CatalogSpecInput {
 	"""
 	When true the file claims every active component / product of the org: with
 	Settings.declarativePrune = ARCHIVE, components not listed are archived. Partial
-	files (per team) leave this false.
+	files (per team) leave this false. A component not listed that holds a package version
+	without a recorded zip download that lists all its acts is not archived: it is reported
+	as ERROR with the number of such versions (also on a dry run), and the other entries apply.
 	"""
 	authoritative: Boolean
 	components: [CatalogComponentInput!]!
@@ -1516,6 +1580,11 @@ input ReleaseInputProg {
 	organization default.
 	"""
 	licenseExpression: String
+	"""
+	The version the device shows its user, at most 128 characters on one line. Omitted: none on a new release,
+	unchanged on a rebuild; an empty string clears it on a rebuild.
+	"""
+	displayedVersion: String
 }
 
 type SbomProbingResult {

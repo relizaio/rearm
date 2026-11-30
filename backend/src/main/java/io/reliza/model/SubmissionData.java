@@ -4,6 +4,7 @@
 
 package io.reliza.model;
 
+import java.time.LocalDate;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -12,6 +13,7 @@ import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import io.reliza.common.Utils;
@@ -47,18 +49,27 @@ public class SubmissionData extends RelizaDataParent implements RelizaObject {
 	/** The latest version's state (the column). */
 	@JsonProperty
 	private SubmissionState state;
-	/** The state the head held before V107 migrated it; null on a head created since (FDAW-1 D6). */
+	/** The state the head held before V108 migrated it; null on a head created since (FDAW-1 D6). */
 	@JsonProperty
 	private SubmissionLegacyState legacyState;
 	/**
-	 * Each version's state, in version order, as the acts left it; null on a head V107 migrated and
+	 * Each version's state, in version order, as the acts left it; null on a head V108 migrated and
 	 * no act has saved since ({@link #versionStatesOrDerived()} answers it then).
 	 */
 	@JsonProperty
 	private List<VersionState> versionStates;
-	/** The version recorded as sent to the agency; null while none is (no act writes SENT yet). */
+	/**
+	 * The version recorded as sent to the agency (Record as sent, FDAW-10); null before the first send and after the
+	 * Sent version was withdrawn or superseded by a replacement.
+	 */
 	@JsonProperty
 	private Integer currentSentVersion;
+	/** The FDA number of the submission the current Sent version belongs to (FDAW-10 3.3, 3.4). */
+	@JsonProperty
+	private String fdaNumber;
+	/** The FDA submission type the current Sent version was recorded under (FDAW-10 3.3, 3.4). */
+	@JsonProperty
+	private FdaSubmissionType fdaSubmissionType;
 	/** 0 before the first version. */
 	@JsonProperty
 	private int latestVersion;
@@ -68,15 +79,19 @@ public class SubmissionData extends RelizaDataParent implements RelizaObject {
 	private ZonedDateTime lastActDate;
 	@JsonProperty
 	private UUID lastActBy;
+	/** FDAW-31 3.5a: the last act's kind, instant and actor name; null on a head stored before. */
 	@JsonProperty
-	private SubmissionActOutcome lastActKind;
-	/** Read-only since FDAW-8; written by no act (the withdrawal of a head from before V107). */
+	private SubmissionActRef lastAct;
+	/**
+	 * Read-only since FDAW-8; written by no act (the withdrawal of a head from before V108) (legacy; a withdrawal at
+	 * FDA is on the WITHDRAW act and the version's state).
+	 */
 	@JsonProperty
 	private ZonedDateTime withdrawnDate;
-	/** Read-only since FDAW-8; written by no act. */
+	/** Read-only since FDAW-8; written by no act (legacy; a withdrawal at FDA is on the WITHDRAW act and the version's state). */
 	@JsonProperty
 	private UUID withdrawnBy;
-	/** Read-only since FDAW-8; written by no act. */
+	/** Read-only since FDAW-8; written by no act (legacy; a withdrawal at FDA is on the WITHDRAW act and the version's state). */
 	@JsonProperty
 	private String withdrawReason;
 	/** The settings applied at the latest version. */
@@ -88,10 +103,16 @@ public class SubmissionData extends RelizaDataParent implements RelizaObject {
 	private int revision;
 
 	/**
-	 * One version's state. {@code byVersion} is the version that superseded or amended this one, null
-	 * otherwise.
+	 * One version's state. {@code byVersion} is the later version of the same head that amended or superseded it;
+	 * {@code replacedBy} is the version of another head whose send superseded it, and {@code byVersion} is then null;
+	 * {@code sentDate} and {@code withdrawnDate} are the days declared when the version was recorded as sent and
+	 * withdrawn at FDA. Each is null otherwise. The three FDAW-10 components are left out of the record while null,
+	 * so a head stored before them and one that never held them store the same keys.
 	 */
-	public record VersionState(int version, SubmissionState state, Integer byVersion) {}
+	public record VersionState(int version, SubmissionState state, Integer byVersion,
+			@JsonInclude(JsonInclude.Include.NON_NULL) LocalDate sentDate,
+			@JsonInclude(JsonInclude.Include.NON_NULL) LocalDate withdrawnDate,
+			@JsonInclude(JsonInclude.Include.NON_NULL) ReplacedBy replacedBy) {}
 
 	public Map<String, Object> toRecordData() {
 		return Utils.dataToRecord(this);
@@ -106,9 +127,9 @@ public class SubmissionData extends RelizaDataParent implements RelizaObject {
 		if (null != versionStates) return new ArrayList<>(versionStates);
 		List<VersionState> derived = new ArrayList<>();
 		for (int v = 1; v < latestVersion; v++) {
-			derived.add(new VersionState(v, SubmissionState.SUPERSEDED, latestVersion));
+			derived.add(new VersionState(v, SubmissionState.SUPERSEDED, latestVersion, null, null, null));
 		}
-		if (latestVersion > 0) derived.add(new VersionState(latestVersion, state, null));
+		if (latestVersion > 0) derived.add(new VersionState(latestVersion, state, null, null, null, null));
 		return derived;
 	}
 

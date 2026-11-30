@@ -28,7 +28,7 @@ import io.reliza.model.ReleaseSbomWriter;
 import io.reliza.repositories.ReleaseSbomVersionRepository;
 
 /**
- * FDAW-7 row 1: the V108 row trigger refuses every UPDATE and DELETE on release_sbom_versions from any
+ * FDAW-7 row 1: the V109 row trigger refuses every UPDATE and DELETE on release_sbom_versions from any
  * SQL path, the entity and repository are insert-only, the migration reruns, and the head row accepts
  * its update.
  */
@@ -91,7 +91,7 @@ class ReleaseSbomVersionsImmutabilityIntegrationTest extends ReleaseSbomIntegrat
 		}
 
 		// the migration reruns on a migrated database and the trigger is still in force
-		String sql = new String(new ClassPathResource("db/migration/V108__release_sboms.sql").getInputStream()
+		String sql = new String(new ClassPathResource("db/migration/V109__release_sboms.sql").getInputStream()
 				.readAllBytes(), StandardCharsets.UTF_8);
 		jdbc.execute(sql);
 		refused("UPDATE rearm.release_sbom_versions SET sha256 = repeat('0', 64) WHERE uuid = ?", pin.serial(), "update");

@@ -13,6 +13,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -35,8 +36,10 @@ import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
 
 import io.reliza.model.ArtifactData;
+import io.reliza.exceptions.RelizaException;
 import io.reliza.model.ArtifactData.DigestRecord;
 import io.reliza.model.ArtifactData.DigestScope;
 import io.reliza.model.ArtifactData.StoredIn;
@@ -60,6 +63,7 @@ import io.reliza.service.TeaPublicationService.TeaExposureState;
 import io.reliza.service.TeaPublicationService.TeaPublicationExposure;
 import io.reliza.service.tea.TeaArtifactSurfaceService.ArtifactRevision;
 import io.reliza.service.tea.TeaArtifactSurfaceService.RawBytes;
+import io.reliza.service.tea.TeaContentUnavailableException.Kind;
 import io.reliza.service.tea.TeaSurfaceService.Access;
 import io.reliza.service.tea.TeaSurfaceService.Decision;
 import io.reliza.service.tea.TeaSurfaceService.TeaOrg;
@@ -284,13 +288,13 @@ class TeaArtifactSurfaceServiceTest {
 
 		when(artifacts.getArtifactDataByVersion(row, 2)).thenReturn(Optional.empty());
 		try (TeaLogCapture logs = TeaLogCapture.of(TeaArtifactSurfaceService.class)) {
-			assertThrows(IllegalStateException.class, () -> service.content(r, CDX));
+			assertEquals(Kind.GONE, assertThrows(TeaContentUnavailableException.class, () -> service.content(r, CDX)).kind());
 			assertEquals(1, logs.errors().size(), logs.errors().toString());
 		}
 		when(artifacts.getArtifactDataByVersion(row, 2)).thenReturn(Optional.of(ad));
 		when(shared.downloadRawArtifact(ad)).thenReturn(Mono.error(new IllegalStateException("registry down")));
 		try (TeaLogCapture logs = TeaLogCapture.of(TeaArtifactSurfaceService.class)) {
-			assertThrows(IllegalStateException.class, () -> service.content(r, CDX));
+			assertEquals(Kind.UNREADABLE, assertThrows(TeaContentUnavailableException.class, () -> service.content(r, CDX)).kind());
 			assertEquals(1, logs.errors().size(), logs.errors().toString());
 		}
 
@@ -304,6 +308,82 @@ class TeaArtifactSurfaceServiceTest {
 		TeaPublishedEntry e = new TeaPublishedEntry(row, tea, 1, TeaArtifactOrigin.REAL, TeaArtifactType.LICENSE, "s512",
 				"text/plain", sha512, null, null, null, frozen(1, "s512", "text/plain", null, sha512));
 		assertEquals(Optional.empty(), service.storedContentSha256(servedRevision(1, e), "text/plain"));
+	}
+
+	// ---------------------------------------------------------------- FDAW-79 row 7: Gone or Unreadable, one ERROR line
+
+	private static WebClientResponseException notFound() {
+		return WebClientResponseException.create(404, "Not Found", null, null, null);
+	}
+
+	/** A failing read: what downloadRawArtifact does, and how many of its one ERROR line carry the exception. */
+	private interface Stub { void run() throws Exception; }
+
+	private record Failure(String name, Stub stub, Kind kind, int withThrowable) {}
+
+	private List<Failure> contentFailures(ArtifactData ad) {
+		return List.of(
+				new Failure("empty read", () -> when(artifacts.getArtifactDataByVersion(row, 2)).thenReturn(Optional.empty()), Kind.GONE, 0),
+				new Failure("404", () -> when(shared.downloadRawArtifact(ad)).thenReturn(Mono.error(notFound())), Kind.GONE, 0),
+				new Failure("404 wrapped", () -> when(shared.downloadRawArtifact(ad))
+						.thenReturn(Mono.error(new RuntimeException("wrapped", notFound()))), Kind.GONE, 0),
+				new Failure("registry down", () -> when(shared.downloadRawArtifact(ad))
+						.thenReturn(Mono.error(new IllegalStateException("registry down"))), Kind.UNREADABLE, 1),
+				new Failure("no body", () -> when(shared.downloadRawArtifact(ad))
+						.thenReturn(Mono.just(ResponseEntity.ok().build())), Kind.UNREADABLE, 1),
+				new Failure("RelizaException", () -> when(shared.downloadRawArtifact(ad))
+						.thenThrow(new RelizaException("no storage tags")), Kind.UNREADABLE, 1),
+				new Failure("500", () -> when(shared.downloadRawArtifact(ad))
+						.thenReturn(Mono.error(WebClientResponseException.create(500, "Server Error", null, null, null))), Kind.UNREADABLE, 1));
+	}
+
+	@Test
+	void aFailedContentReadIsGoneOrUnreadableByTypeWithOneErrorLine() throws Exception {
+		ArtifactRevision r = servedRevision(2, entry(2, "lic.txt", null, null));
+		ArtifactData ad = new ArtifactData();
+		ReflectionTestUtils.setField(ad, "uuid", row);
+		ad.setVersion("2");
+		for (Failure f : contentFailures(ad)) {
+			reset(artifacts, shared);
+			when(artifacts.getArtifactDataByVersion(row, 2)).thenReturn(Optional.of(ad));
+			f.stub().run();
+			try (TeaLogCapture logs = TeaLogCapture.of(TeaArtifactSurfaceService.class, Level.DEBUG)) {
+				TeaContentUnavailableException e = assertThrows(TeaContentUnavailableException.class, () -> service.content(r, CDX), f.name());
+				assertEquals(f.kind(), e.kind(), f.name());
+				assertEquals(1, logs.errors().size(), f.name() + " " + logs.errors());
+				assertEquals(1, logs.aboveDebug().size(), f.name() + " " + logs.aboveDebug());
+				assertTrue(logs.errors().get(0).contains(tea.toString()), logs.errors().get(0));
+				assertTrue(logs.errors().get(0).contains("content"), logs.errors().get(0));
+				assertEquals(f.withThrowable(), logs.withThrowable(), f.name());
+			}
+		}
+	}
+
+	@Test
+	void aFailedSignatureReadIsGoneOrUnreadableByTypeWithOneErrorLine() throws Exception {
+		ArtifactRevision r = servedRevision(1, entry(1, "lic", null, null));
+		ArtifactData sd = tagged("application/octet-stream");
+		List<Failure> failures = List.of(
+				new Failure("404", () -> when(shared.downloadRawArtifact(sd)).thenReturn(Mono.error(notFound())), Kind.GONE, 0),
+				new Failure("404 wrapped", () -> when(shared.downloadRawArtifact(sd))
+						.thenReturn(Mono.error(new RuntimeException("wrapped", notFound()))), Kind.GONE, 0),
+				new Failure("registry down", () -> when(shared.downloadRawArtifact(sd))
+						.thenReturn(Mono.error(new IllegalStateException("registry down"))), Kind.UNREADABLE, 1),
+				new Failure("RelizaException", () -> when(shared.downloadRawArtifact(sd))
+						.thenThrow(new RelizaException("no storage tags")), Kind.UNREADABLE, 1));
+		for (Failure f : failures) {
+			reset(shared);
+			f.stub().run();
+			try (TeaLogCapture logs = TeaLogCapture.of(TeaArtifactSurfaceService.class, Level.DEBUG)) {
+				TeaContentUnavailableException e = assertThrows(TeaContentUnavailableException.class, () -> service.signature(r, sd), f.name());
+				assertEquals(f.kind(), e.kind(), f.name());
+				assertEquals(1, logs.errors().size(), f.name() + " " + logs.errors());
+				assertEquals(1, logs.aboveDebug().size(), f.name() + " " + logs.aboveDebug());
+				assertTrue(logs.errors().get(0).contains(tea.toString()), logs.errors().get(0));
+				assertTrue(logs.errors().get(0).contains("signature"), logs.errors().get(0));
+				assertEquals(f.withThrowable(), logs.withThrowable(), f.name());
+			}
+		}
 	}
 
 	// ---------------------------------------------------------------- 5
@@ -628,12 +708,37 @@ class TeaArtifactSurfaceServiceTest {
 		sd.setVersion("1\n2");
 		when(shared.downloadRawArtifact(sd)).thenReturn(Mono.error(new IllegalStateException("registry down")));
 		try (TeaLogCapture logs = TeaLogCapture.of(TeaArtifactSurfaceService.class, Level.DEBUG)) {
-			assertThrows(IllegalStateException.class, () -> service.signature(r, sd));
+			assertEquals(Kind.UNREADABLE, assertThrows(TeaContentUnavailableException.class, () -> service.signature(r, sd)).kind());
 			assertEquals(1, logs.aboveDebug().size(), logs.aboveDebug().toString());
 			String line = logs.aboveDebug().get(0);
 			assertTrue(line.startsWith("ERROR: ") && line.contains("version 1?2"), line);
 			assertFalse(line.contains("\n") || line.contains("\r"), line);
 			assertEquals(1, logs.withThrowable(), "the cause of a failed read keeps its trace");
+		}
+	}
+
+	/** FDAW-79 row 7: the Gone line formats the stored version through LogSafe too, for content and signature. */
+	@Test
+	void theGoneLineLogsTheFetchedRowsVersionThroughLogSafe() throws Exception {
+		ArtifactRevision sr = servedRevision(1, entry(1, "lic", null, null));
+		ArtifactData sd = tagged("application/octet-stream");
+		sd.setVersion("1\n2");
+		when(shared.downloadRawArtifact(sd)).thenReturn(Mono.error(notFound()));
+		ArtifactRevision cr = servedRevision(2, entry(2, "lic.txt", null, null));
+		ArtifactData ad = new ArtifactData();
+		ReflectionTestUtils.setField(ad, "uuid", row);
+		ad.setVersion("1\n2");
+		when(artifacts.getArtifactDataByVersion(row, 2)).thenReturn(Optional.of(ad));
+		when(shared.downloadRawArtifact(ad)).thenReturn(Mono.error(notFound()));
+		for (Runnable read : List.<Runnable>of(() -> service.signature(sr, sd), () -> service.content(cr, CDX))) {
+			try (TeaLogCapture logs = TeaLogCapture.of(TeaArtifactSurfaceService.class, Level.DEBUG)) {
+				assertEquals(Kind.GONE, assertThrows(TeaContentUnavailableException.class, read::run).kind());
+				assertEquals(1, logs.aboveDebug().size(), logs.aboveDebug().toString());
+				String line = logs.aboveDebug().get(0);
+				assertTrue(line.startsWith("ERROR: ") && line.contains("version 1?2"), line);
+				assertFalse(line.contains("\n") || line.contains("\r"), line);
+				assertEquals(0, logs.withThrowable(), "a not-found is logged without its trace");
+			}
 		}
 	}
 

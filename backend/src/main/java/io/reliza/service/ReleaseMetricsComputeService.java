@@ -10,12 +10,19 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -26,12 +33,14 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import io.reliza.common.TxUtils;
 import io.reliza.common.Utils;
 import io.reliza.model.AnalysisScope;
 import io.reliza.model.ArtifactData;
 import io.reliza.model.ArtifactData.ArtifactType;
 import io.reliza.model.FlowControl;
 import io.reliza.model.NoMatchableComponentsReason;
+import io.reliza.model.ParentRelease;
 import io.reliza.model.Release;
 import io.reliza.model.ReleaseData;
 import io.reliza.model.ReleaseData.ReleaseLifecycle;
@@ -56,6 +65,10 @@ public class ReleaseMetricsComputeService {
 
 	@Autowired
 	private SharedReleaseService sharedReleaseService;
+
+	/** TPF-272: the containing-product push and the TPF-68 nudge, each after its compute commits. */
+	@Autowired
+	private ReleaseMetricsTouchService releaseMetricsTouchService;
 
 	@Autowired
 	private ArtifactGatherService artifactGatherService;
@@ -172,6 +185,18 @@ public class ReleaseMetricsComputeService {
 		}
 		var originalMetrics = null != rd.getMetrics() ? rd.getMetrics().clone() : null;
 		if (null == originalMetrics || null == originalMetrics.getLastScanned() || lastScanned.isAfter(originalMetrics.getLastScanned())) {
+			// TPF-271: a scannable product waits for its children. While a scanned child of it has no
+			// firstScanned, the product writes nothing: no findings, no revision or audit row, no tally,
+			// no lastScanned, no settle, no push to its own products. It fences for retry and, at the
+			// backoff cap, nudges its settled unscanned children (TPF-68), exactly as an incomplete compute.
+			List<ReleaseData> scannedChildren = scannableChildrenOf(rd);
+			if (isScannableLifecycle(rd.getLifecycle()) && hasChildWithoutFirstScanned(scannedChildren)) {
+				fenceIncompleteCompute(r);
+				if (isAtMetricsComputeBackoffCap(r.getFlowControl())) {
+					nudgeSettledUnscannedChildren(rd, scannedChildren);
+				}
+				return false;
+			}
 			ReleaseMetricsDto rmd = new ReleaseMetricsDto();
 			var allReleaseArts = artifactGatherService.gatherReleaseArtifacts(rd);
 			final ZonedDateTime[] releaseFirstScanned = { null };
@@ -259,7 +284,7 @@ public class ReleaseMetricsComputeService {
 			// LEAF only -- a PRODUCT derives from its children (the rollup below), not its own artifacts.
 			// Children that are not scanned (a board's document rounds, task RD4-11) are no input:
 			// a product composed of them alone is a leaf here, like one with no children.
-			List<ReleaseData> scannedChildren = scannableChildrenOf(rd);
+			// The list is the one the readiness gate (TPF-271) read above.
 			boolean hasChildRels = !scannedChildren.isEmpty();
 			if (!hasChildRels
 					&& isScannableLifecycle(rd.getLifecycle())
@@ -277,7 +302,7 @@ public class ReleaseMetricsComputeService {
 			// loss line and send the reader to the wrong subsystem entirely.
 			int rollupFindings = countFindings(rolledUp);
 			rmd.mergeWithByContent(rolledUp);
-			vulnAnalysisService.processReleaseMetricsDto(rd.getOrg(), r.getUuid(), AnalysisScope.RELEASE, rmd);
+			vulnAnalysisService.processReleaseMetricsDto(rd.getOrg(), r.getUuid(), AnalysisScope.RELEASE, rmd, directChildUuids(rd));
 			// Stamp KEV membership onto each finding, then re-derive kevCount.
 			// Done after all merges + vuln-analysis so the probe sees the final
 			// alias-organized vulnerabilityDetails. This is the authoritative
@@ -324,16 +349,22 @@ public class ReleaseMetricsComputeService {
 			if (childrenIncomplete) {
 				rmd.setFirstScanned(null);
 			}
-			// Only stamp lastScanned for a *complete* scan. A scan is incomplete while a
+			// Only stamp a new lastScanned for a *complete* scan. A scan is incomplete while a
 			// BOM on this release, or a child release, still lacks firstScanned. Recording
-			// a lastScanned in that state advances it past last_updated_date, which evicts
+			// a new lastScanned in that state advances it past last_updated_date, which evicts
 			// the release from the BY_UPDATE self-heal finder
 			// (ReleaseService.computeMetricsForAllUnprocessedReleases) -- and nothing would
 			// ever re-derive it: the lagging input's own scan-completion recomputes that
-			// input, not this parent. Leaving lastScanned null keeps the release "dirty" so
-			// the every-minute sweep re-picks it until firstScanned can actually be set.
-			// This is the single guard that makes stuck product/aggregate releases
-			// self-heal; see the matching skip of touchReleaseLastScanned below.
+			// input, not this parent. TPF-271: rmd already carries a lastScanned at this
+			// point (mergeWithByContent above takes the latest one of the merged artifacts
+			// and children, and computeMetricsFromFacts in stampKnownExploited defaults a
+			// missing one to now), so the incomplete branch must OVERWRITE it with the
+			// stored one (or null when none is stored), not leave it alone. Then an
+			// incomplete write leaves the release in or out of the pool exactly as it found
+			// it, and its fence keeps meaning something. This must stay the last statement
+			// to touch rmd.lastScanned before the save below: a merge or a
+			// computeMetricsFromFacts added after it would leak again. See the matching
+			// skip of touchReleaseLastScanned below.
 			//
 			// Lifecycle gate: only *scannable* (ASSEMBLED+) releases wait. A CANCELLED /
 			// REJECTED / PENDING / DRAFT release with unscanned inputs has nothing to
@@ -345,9 +376,7 @@ public class ReleaseMetricsComputeService {
 			// re-enters the queue naturally.
 			boolean scanIncomplete = (anyBomUnscanned[0] || childrenIncomplete)
 					&& isScannableLifecycle(rd.getLifecycle());
-			if (!scanIncomplete) {
-				rmd.setLastScanned(lastScanned);
-			}
+			rmd.setLastScanned(scanIncomplete ? storedLastScanned(originalMetrics) : lastScanned);
 			// No-BOM anchor: a release that has reached a scannable lifecycle
 			// (ASSEMBLED or beyond) but has no BOM artifacts attached anywhere
 			// (release-direct, SCE, or outbound deliverables) is trivially
@@ -582,6 +611,32 @@ public class ReleaseMetricsComputeService {
 	private final AtomicReference<Instant> lastStallReport = new AtomicReference<>();
 	// Children re-queued by a product at the backoff cap (TPF-68), reported and reset on the stall line.
 	private final AtomicLong childNudges = new AtomicLong();
+
+	// TPF-272: the pushes whose product row was locked at the hand-off. Two daemon threads, as the
+	// metrics workers are (ReleaseService.computeMetricsForReleaseListParallel); at most
+	// MAX_PENDING_PRODUCT_PUSHES queued. Built here and not in @PostConstruct so a service made with
+	// new in a unit test has one; its threads start on first use. Not final, so a unit test can put
+	// its own Executor in.
+	private static final int PRODUCT_PUSH_WORKERS = 2;
+	private static final int MAX_PENDING_PRODUCT_PUSHES = 1000;
+	private final Set<UUID> pendingProductPushes = ConcurrentHashMap.newKeySet();
+	private Executor productPushExecutor = new ThreadPoolExecutor(PRODUCT_PUSH_WORKERS, PRODUCT_PUSH_WORKERS,
+			0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(MAX_PENDING_PRODUCT_PUSHES), runnable -> {
+				Thread t = new Thread(runnable);
+				t.setName("metrics-push-" + t.threadId());
+				t.setDaemon(true);
+				return t;
+			});
+
+	// TPF-272: when this instance last nudged each child (TPF-68), so a child is nudged at most once per
+	// CHILD_NUDGE_INTERVAL however often its product is computed (the eager product pass computes a
+	// product at the cap whenever a child of it was processed, fence or not). In memory: a restart or
+	// another instance can nudge once more, never more often than once per interval each.
+	// Qualified: the backoff constants are declared further down, and a simple name here is a forward reference.
+	private static final Duration CHILD_NUDGE_INTERVAL =
+			Duration.ofSeconds(ReleaseMetricsComputeService.METRICS_BACKOFF_MAX_SECONDS);
+	private static final int MAX_RECENT_CHILD_NUDGES = 10_000;
+	private final Map<UUID, Instant> recentChildNudges = new ConcurrentHashMap<>();
 
 	/**
 	 * Count one stalled compute and emit the aggregate when the window elapses.
@@ -972,11 +1027,19 @@ public class ReleaseMetricsComputeService {
 		if (null != rd.getMetrics()) {
 			ReleaseMetricsDto originalMetrics = rd.getMetrics();
 			ReleaseMetricsDto clonedMetrics = originalMetrics.clone();
-			vulnAnalysisService.processReleaseMetricsDto(rd.getOrg(), r.getUuid(), AnalysisScope.RELEASE, clonedMetrics);
+			vulnAnalysisService.processReleaseMetricsDto(rd.getOrg(), r.getUuid(), AnalysisScope.RELEASE, clonedMetrics, directChildUuids(rd));
 			stampKnownExploited(rd.getOrg(), clonedMetrics);
+			// TPF-271: a triage write applies analyses only and never moves lastScanned: computeMetricsFromFacts
+			// (in stampKnownExploited) defaulted a missing one to now, which would take a dirty row out of the pool.
+			clonedMetrics.setLastScanned(storedLastScanned(originalMetrics));
 			if (!clonedMetrics.equals(originalMetrics)) {
 				rd.setMetrics(clonedMetrics);
 				sharedReleaseService.saveReleaseMetrics(r, clonedMetrics);
+				// TPF-208: a triage change of this release's stored metrics re-queues the
+				// products that contain it, once this transaction commits, exactly as the rescan path
+				// does after a changed result. Every analysis write (any scope, the KEV
+				// re-gate) reaches this compute, so this is the one seam.
+				markContainingProductsStale(rd);
 				return true;
 			} else if (originalMetrics.getFirstScanned() != null) {
 				// Settle only releases whose initial scan has completed. Touching a
@@ -985,7 +1048,11 @@ public class ReleaseMetricsComputeService {
 				// children finish -- and the rescan path (which owns firstScanned)
 				// would never see it again. This non-rescan path runs on analysis
 				// (triage) updates, which can land while the initial scan is pending.
-				sharedReleaseService.touchReleaseLastScanned(r.getUuid());
+				// TPF-208: and settle only a row that is already settled. This compute
+				// applies analyses only and has not consumed what made a row dirty (a
+				// product a changed child just pushed, a release waiting for its rescan),
+				// so a dirty row is left queued for the tick that rescans it.
+				repository.touchLastScannedIfSettled(r.getUuid());
 			}
 		}
 		return false;
@@ -1165,29 +1232,58 @@ public class ReleaseMetricsComputeService {
 	 * pushing this product, so the cost is one guarded touch per such child per hour. One query keeps
 	 * the candidates that are settled and unfenced, and each is touched back into the BY_UPDATE pool
 	 * with the statement a manual re-queue uses. The {@link #markContainingProductsStale} idiom in the
-	 * other direction: uuid order, inside the compute transaction, best-effort. Unlike the other
+	 * other direction: uuid order, after the product's commit, one child per transaction, at most once
+	 * per child per hour on this instance (TPF-272). Unlike the other
 	 * metrics pushes, the candidates are deliberately NOT filtered by lifecycle or archived state
 	 * (VariableQueries.METRICS_PUSH_ELIGIBLE): those pushes skip such a child, so this nudge is the
 	 * only way a scanned BOM on, say, a CANCELLED child of an active product ever reaches that
 	 * product, and the cost stays one guarded touch per stuck child per hour.
 	 */
 	private void nudgeSettledUnscannedChildren(ReleaseData product, List<ReleaseData> scannedChildren) {
+		Instant now = Instant.now();
+		List<UUID> candidates = scannedChildren.stream()
+				.filter(c -> c.getMetrics() == null || c.getMetrics().getFirstScanned() == null)
+				.map(ReleaseData::getUuid)
+				.filter(c -> !nudgedWithinInterval(c, now))
+				.sorted().toList();
+		if (candidates.isEmpty()) return;
+		UUID productUuid = product.getUuid();
+		TxUtils.afterCommitOrNow(() -> nudgeAfterCommit(productUuid, candidates));
+	}
+
+	/** TPF-272: the nudge's body, after the product's commit (or at once without a transaction). */
+	private void nudgeAfterCommit(UUID product, List<UUID> candidates) {
+		if (recentChildNudges.size() > MAX_RECENT_CHILD_NUDGES) {
+			// An entry older than the interval no longer decides anything, so dropping it changes no outcome.
+			Instant now = Instant.now();
+			recentChildNudges.values().removeIf(t -> t.plus(CHILD_NUDGE_INTERVAL).isBefore(now));
+		}
+		List<UUID> eligible;
 		try {
-			List<UUID> candidates = scannedChildren.stream()
-					.filter(c -> c.getMetrics() == null || c.getMetrics().getFirstScanned() == null)
-					.map(ReleaseData::getUuid).sorted().toList();
-			if (candidates.isEmpty()) return;
-			List<UUID> eligible = new ArrayList<>(repository.findSettledUnscannedAmong(candidates));
-			Collections.sort(eligible);
-			for (UUID child : eligible) {
-				repository.touchForMetricsRecompute(child);
+			eligible = releaseMetricsTouchService.findSettledUnscannedAmong(candidates);
+		} catch (RuntimeException e) {
+			log.error("Failed to nudge the children of product {}", product, e);
+			return;
+		}
+		for (UUID child : eligible) {
+			try {
+				// False when the child's row is locked, i.e. mostly a compute of it in flight, which is
+				// what the nudge asks for; nothing is counted then and the next pass may nudge it.
+				if (!releaseMetricsTouchService.tryNudgeChild(child)) continue;
+				recentChildNudges.put(child, Instant.now());
 				childNudges.incrementAndGet();
 				log.info("[METRICS-NUDGE] product {} at the backoff cap nudged settled unscanned child {} back into the metrics queue",
-						product.getUuid(), child);
+						product, child);
+			} catch (RuntimeException e) {
+				log.error("Failed to nudge child {} of product {}", child, product, e);
 			}
-		} catch (Exception e) {
-			log.error("Failed to nudge the children of product {}", product.getUuid(), e);
 		}
+	}
+
+	/** TPF-272: true when this instance nudged the child less than CHILD_NUDGE_INTERVAL ago. */
+	private boolean nudgedWithinInterval(UUID child, Instant now) {
+		Instant last = recentChildNudges.get(child);
+		return last != null && last.plus(CHILD_NUDGE_INTERVAL).isAfter(now);
 	}
 
 	/**
@@ -1197,32 +1293,66 @@ public class ReleaseMetricsComputeService {
 	 * state on the next scheduler tick. Replaces the old fence-only clear,
 	 * which (a) fired only on the firstScanned transition and (b) did not
 	 * touch {@code last_updated_date}, so a settled product stayed outside
-	 * every finder and its aggregate went permanently stale. Best-effort: a
-	 * failure here only delays the parent, never strands it -- the next child
-	 * change retries.
+	 * every finder and its aggregate went permanently stale.
+	 *
+	 * <p>TPF-272: the push runs after the commit of the transaction that wrote the release's metrics
+	 * (TxUtils.afterCommitOrNow), never on a rollback. Inside the transaction the new child row was
+	 * not yet visible: a product compute in flight read the old row, the touch skipped the product
+	 * (its guard, on a dirty unfenced row) and the product settled on the old child. After the commit
+	 * each product, in uuid order, is locked and then touched in a transaction of its own; the lock is
+	 * tried without waiting on the committing thread, and a product whose row is locked (a compute of
+	 * it in flight) is handed to the push executor, which waits for that compute to commit before the
+	 * guarded touch decides on what it committed. Failures are logged and never reach the commit.
 	 */
 	private void markContainingProductsStale(ReleaseData rd) {
+		UUID org = rd.getOrg();
+		UUID release = rd.getUuid();
+		TxUtils.afterCommitOrNow(() -> pushToContainingProducts(org, release));
+	}
+
+	/** TPF-272: runs after the commit that wrote the release's metrics (or at once without a transaction). */
+	private void pushToContainingProducts(UUID org, UUID release) {
+		List<UUID> products;
 		try {
-			// Uuids only: the touch needs nothing else, and loading the product rows (the
-			// biggest metrics there are) into the compute transaction kept them alive until it
-			// committed. Products that never need a refresh (PENDING, CANCELLED or REJECTED,
-			// or on an archived branch or of an archived component) are not selected: one
-			// product with a release per CI build otherwise re-queues its whole history.
-			// The skip test's cost estimate would otherwise pull the read over the JIT threshold.
-			repository.disableJitForTransaction();
-			List<UUID> products = new ArrayList<>(repository.findProductUuidsToRequeueByRelease(
-					rd.getOrg().toString(), rd.getUuid().toString()));
-			// UUID order: these touches run inside the caller's open compute
-			// transaction, and the parallel metrics workers can touch
-			// overlapping product sets concurrently -- a consistent lock
-			// acquisition order across workers makes deadlock impossible.
-			Collections.sort(products);
-			for (UUID p : products) {
-				repository.touchForMetricsRecompute(p);
+			// Uuids only: the touch needs nothing else. Products that never need a refresh (PENDING,
+			// CANCELLED or REJECTED, or on an archived branch or of an archived component) are not
+			// selected: one product with a release per CI build otherwise re-queues its whole history.
+			products = releaseMetricsTouchService.findProductsToRequeue(org, release);
+		} catch (RuntimeException e) {
+			log.error("Failed to read the containing products of release {}; none re-queued", release, e);
+			return;
+		}
+		for (UUID product : products) {
+			boolean done;
+			try {
+				// Never waits. False when the row is locked (a compute of it in flight) or gone.
+				done = releaseMetricsTouchService.tryRequeueProductAfterChildCommit(product);
+			} catch (RuntimeException e) {
+				log.error("Failed to re-queue product {} after a metrics change of release {}; handing it to the push executor",
+						product, release, e);
+				done = false;
 			}
-		} catch (Exception e) {
-			log.error("Failed to mark containing products stale for release {}",
-					rd.getUuid(), e);
+			if (!done) requeueWhenUnlocked(product, release);
+		}
+	}
+
+	/** TPF-272: the blocking push of a product whose row was locked, on the push executor, never on this thread. */
+	private void requeueWhenUnlocked(UUID product, UUID release) {
+		// One pending entry per product: a pending push of it whose task has not started yet takes its
+		// lock after this commit, so it serves this child too.
+		if (!pendingProductPushes.add(product)) return;
+		try {
+			productPushExecutor.execute(() -> {
+				pendingProductPushes.remove(product);
+				try {
+					releaseMetricsTouchService.requeueProductAfterChildCommit(product);
+				} catch (RuntimeException e) {
+					log.error("Failed to re-queue product {} on the push executor", product, e);
+				}
+			});
+		} catch (RejectedExecutionException e) {
+			pendingProductPushes.remove(product);
+			log.error("Push executor full: product {} not re-queued after a metrics change of release {}", product, release, e);
 		}
 	}
 
@@ -1260,6 +1390,19 @@ public class ReleaseMetricsComputeService {
 					rd.getUuid(), rd.getOrg(), skipped.size(), parents.size(), skipped);
 		}
 		return out;
+	}
+
+	/** TPF-271: whether a product must wait: a child on the list has no metrics or no firstScanned (the rollup's own test). */
+	static boolean hasChildWithoutFirstScanned(List<ReleaseData> scannedChildren) {
+		for (ReleaseData child : scannedChildren) {
+			if (null == child.getMetrics() || null == child.getMetrics().getFirstScanned()) return true;
+		}
+		return false;
+	}
+
+	/** TPF-271: the lastScanned a metrics write that does not complete a scan persists: the stored one, null when there is none. */
+	static ZonedDateTime storedLastScanned(ReleaseMetricsDto stored) {
+		return null == stored ? null : stored.getLastScanned();
 	}
 
 	/**
@@ -1319,5 +1462,21 @@ public class ReleaseMetricsComputeService {
 		rmd.setFirstScanned((allChildrenScanned[0] && productScannable) ? maxChildFirstScanned[0] : null);
 		vulnAnalysisService.processReleaseMetricsDto(rd.getOrg(), rd.getUuid(), AnalysisScope.RELEASE, rmd);
 		return rmd;
+	}
+
+	/**
+	 * TPF-209: the voter releases of a product's rows, the uuids its parent list names (nulls skipped),
+	 * read from the list and not from the rollup's resolved children, with no database read. A child of
+	 * another organization or one that is not scanned is never merged into the rollup, so no source bears
+	 * its uuid and its presence here changes nothing. Empty for a leaf.
+	 */
+	private static Set<UUID> directChildUuids(ReleaseData rd) {
+		List<ParentRelease> parents = rd.getParentReleases();
+		if (null == parents || parents.isEmpty()) return Set.of();
+		Set<UUID> out = new HashSet<>();
+		for (ParentRelease p : parents) {
+			if (null != p && null != p.getRelease()) out.add(p.getRelease());
+		}
+		return out;
 	}
 }

@@ -165,6 +165,33 @@ public class CdxImportServiceIntegrationTest {
 	}
 
 	/**
+	 * FDAW-99 row 4 (REQ-169): {@code createRelease} carries no rollback rule, so importing a document
+	 * again answers a failed result for its component, with the refusal's text, and the import commits.
+	 */
+	@Test
+	public void aReimportedVersionIsReportedForItsComponentAndTheImportCommits() throws Exception {
+		Organization org = testInitializer.obtainOrganization();
+		WhoUpdated wu = WhoUpdated.getTestWhoUpdated();
+		String name = COMPONENT_NAME + "-fdaw99-" + UUID.randomUUID();
+		String json = CDX_JSON.replace(COMPONENT_NAME, name);
+		List<ImportComponentResult> first = cdxImportService.importFromCycloneDx(org.getUuid(), json, wu);
+		assertEquals(1, first.size());
+		assertTrue(first.get(0).success(), "first import failed: " + first.get(0).error());
+		ComponentData cd = componentService.findComponentDataByOrgNameType(org.getUuid(), name, ComponentType.COMPONENT)
+				.orElseThrow();
+		UUID release = sharedReleaseService.findReleaseByComponentAndVersion(cd.getUuid(), VERSION).orElseThrow().getUuid();
+
+		List<ImportComponentResult> second = cdxImportService.importFromCycloneDx(org.getUuid(), json, wu);
+		assertEquals(1, second.size());
+		assertEquals(name, second.get(0).componentName());
+		assertEquals(false, second.get(0).success());
+		assertEquals("Cannot create release because this version already belongs to another non-pending release, version = "
+				+ VERSION, second.get(0).error());
+		assertEquals(release,
+				sharedReleaseService.findReleaseByComponentAndVersion(cd.getUuid(), VERSION).orElseThrow().getUuid());
+	}
+
+	/**
 	 * Task TPF-47 decision 7: a component write that fails inside the import's joined transaction (here the
 	 * decoded U+0000 of a version, which Postgres cannot store) has already marked the transaction rollback-only,
 	 * so the per-component catch rethrows it: the caller gets the failure's own type, not the

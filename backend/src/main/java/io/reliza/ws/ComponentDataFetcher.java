@@ -326,9 +326,9 @@ public class ComponentDataFetcher {
 				Boolean createComponentIfMissing = (Boolean) getNewVersionInput.get("createComponentIfMissing");
 				if (Boolean.TRUE.equals(createComponentIfMissing)) {
 					// Will create component after authorization is established
-					log.info("Component not found ({}), will create due to createComponentIfMissing flag",
-							componentResolution.detail());
+					ComponentService.logWillCreate(componentResolution);
 				} else {
+					ComponentService.logResolutionFailed(componentResolution);
 					throw new RelizaException("Component cannot be resolved: " + componentResolution.detail());
 				}
 			}
@@ -420,13 +420,20 @@ public class ComponentDataFetcher {
 					vcsType = VcsType.resolveStringToType(vcsTypeStr);
 				}
 			}
-			ComponentData newComponent = componentService.createComponentFromVcsUri(authOrgUuid, vcsUri, repoPath, vcsDisplayName, vcsType, versionSchema, featureBranchVersionSchema, componentNameOverride, ar.getWhoUpdated());
-			componentId = newComponent.getUuid();
-			if (perspectiveUuid != null) {
-				componentService.setPerspectives(componentId, List.of(perspectiveUuid), ar.getWhoUpdated());
-				ocd = getComponentService.getComponentData(componentId);
-			} else {
-				ocd = Optional.of(newComponent);
+			// A refused creation is a client error nothing else logs (TPF-250):
+			// log it once with the call's facts and rethrow the same exception.
+			try {
+				ComponentData newComponent = componentService.createComponentFromVcsUri(authOrgUuid, vcsUri, repoPath, vcsDisplayName, vcsType, versionSchema, featureBranchVersionSchema, componentNameOverride, ar.getWhoUpdated());
+				componentId = newComponent.getUuid();
+				if (perspectiveUuid != null) {
+					componentService.setPerspectives(componentId, List.of(perspectiveUuid), ar.getWhoUpdated());
+					ocd = getComponentService.getComponentData(componentId);
+				} else {
+					ocd = Optional.of(newComponent);
+				}
+			} catch (RelizaException e) {
+				ComponentService.logAutoCreateFailed(componentResolution, authOrgUuid, e);
+				throw e;
 			}
 		}
 		

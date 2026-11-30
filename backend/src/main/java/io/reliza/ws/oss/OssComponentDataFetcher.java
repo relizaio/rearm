@@ -14,7 +14,6 @@ import org.apache.commons.lang3.StringUtils;
 import org.jsoup.Jsoup;
 import org.jsoup.safety.Safelist;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
@@ -125,37 +124,33 @@ public class OssComponentDataFetcher {
 		}
 		authorizationService.isUserAuthorizedForObjectGraphQL(oud.get(), PermissionFunction.RESOURCE, PermissionScope.COMPONENT, componentUuid, orgCheckList, CallType.WRITE);
 
-		try {
-			// Null outputTriggers = leave the stored actions unchanged; an explicit empty list clears
-			// them. Passing [] for an omitted argument would wipe every action on a one-field update.
-			List<ReleaseOutputEvent> processedOutputTriggers = null;
-			if (null != ucdto.getOutputTriggers()) {
-				processedOutputTriggers = new LinkedList<>();
-				for (var trigger : ucdto.getOutputTriggers()) {
-					IntegrationType it = null;
-					if (trigger.getType() == EventType.INTEGRATION_TRIGGER) {
-						Set<IntegrationType> supportedTypes = Set.of(IntegrationType.ADO, IntegrationType.GITHUB,
-								IntegrationType.GITLAB, IntegrationType.JENKINS);
-						IntegrationData id = integrationService.getIntegrationData(trigger.getIntegration()).get();
-						if (!supportedTypes.contains(id.getType())) {
-							throw new RuntimeException("Unsupported trigger type");
-						}
-						it = id.getType();
+		// Null outputTriggers = leave the stored actions unchanged; an explicit empty list clears
+		// them. Passing [] for an omitted argument would wipe every action on a one-field update.
+		List<ReleaseOutputEvent> processedOutputTriggers = null;
+		if (null != ucdto.getOutputTriggers()) {
+			processedOutputTriggers = new LinkedList<>();
+			for (var trigger : ucdto.getOutputTriggers()) {
+				IntegrationType it = null;
+				if (trigger.getType() == EventType.INTEGRATION_TRIGGER) {
+					Set<IntegrationType> supportedTypes = Set.of(IntegrationType.ADO, IntegrationType.GITHUB,
+							IntegrationType.GITLAB, IntegrationType.JENKINS);
+					IntegrationData id = integrationService.getIntegrationData(trigger.getIntegration()).get();
+					if (!supportedTypes.contains(id.getType())) {
+						throw new RuntimeException("Unsupported trigger type");
 					}
-					try {
-						var processedTrigger = UpdateComponentDto
-								.convertReleaseOutputEventFromInput(trigger, it);
-						processedOutputTriggers.add(processedTrigger);
-					} catch (Exception e) {
-						log.error("Error on processing output trigger on component update", e);
-						throw new RuntimeException("Error on processing output trigger");
-					}
+					it = id.getType();
+				}
+				try {
+					var processedTrigger = UpdateComponentDto
+							.convertReleaseOutputEventFromInput(trigger, it);
+					processedOutputTriggers.add(processedTrigger);
+				} catch (Exception e) {
+					log.error("Error on processing output trigger on component update", e);
+					throw new RuntimeException("Error on processing output trigger");
 				}
 			}
-			ComponentDto cdto = UpdateComponentDto.convertToComponentDto(ucdto, processedOutputTriggers);
-			return ComponentData.dataFromRecord(componentService.updateComponent(cdto, wu));
-		} catch (RelizaException re) {
-			throw new AccessDeniedException(re.getMessage());
 		}
+		ComponentDto cdto = UpdateComponentDto.convertToComponentDto(ucdto, processedOutputTriggers);
+		return ComponentData.dataFromRecord(componentService.updateComponent(cdto, wu));
 	}
 }

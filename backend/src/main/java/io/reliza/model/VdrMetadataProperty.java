@@ -54,6 +54,7 @@ public enum VdrMetadataProperty {
 	/**
 	 * When the analysis completed: the latest real first scan among the analysed release units, an
 	 * RFC-3339 UTC instant; only when COMPLETED or PARTIAL, never a release's creation date.
+	 * {@code ReleaseVexService.vexContentDigest} leaves it out, as it does {@link #VDR_KEV_CATALOG_SYNCED_AT}.
 	 */
 	VDR_ANALYSIS_COMPLETED_AT,
 

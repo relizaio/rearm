@@ -197,10 +197,10 @@ describe('TEA publication documents (TEA-5) and the edition gate', () => {
 
 /**
  * A publish of releases without an SBOM (task TPF-257, row T-893): the list read on the click and the
- * two publish documents with the noSbom policy exist in the Pro schema only until the next CE sync, so
- * they are documents of their own that ReleaseView sends behind teaNoSbomConfirmAvailable, and the
- * four publication documents above stay unchanged and valid on CE. The canary fails once the CE schema
- * gains TeaPublishPreview.withoutSbom: then the gate is removed and the new documents sent everywhere.
+ * two publish documents with the noSbom policy are documents of their own that ReleaseView sends behind
+ * teaNoSbomConfirmAvailable, and the four publication documents above stay unchanged and valid on CE.
+ * The CE schema has their fields since the CE catch-up (FDAW-194); the UI keeps the earlier flow on CE
+ * until the gate is removed by its own UI task.
  */
 const NO_SBOM_DOCS = {
     ReleaseTeaPublicationNoSbomGql: graphqlQueries.ReleaseTeaPublicationNoSbomGql,
@@ -234,13 +234,12 @@ describe('TEA publish without an SBOM (TPF-257, T-893) and the edition gate', ()
         }
     })
 
-    it('canary: the CE schema has no TeaPublishPreview.withoutSbom, so the gate keeps the new documents from CE', () => {
+    it('the CE schema serves TeaPublishPreview.withoutSbom since the CE catch-up, and the three new documents validate on CE', () => {
         const preview: any = ceSchema.getType('TeaPublishPreview')
-        expect(Boolean(preview?.getFields?.().withoutSbom),
-            'the CE schema now serves TeaPublishPreview.withoutSbom: remove the teaNoSbomConfirmAvailable gate (TPF-257) '
-            + 'and send the no-SBOM documents on every edition').toBe(false)
+        expect(Boolean(preview?.getFields?.().withoutSbom)).toBe(true)
+        // the gate is kept until its own UI task removes it (FDAW-194 3.3)
         expect(teaNoSbomConfirmAvailable('OSS')).toBe(false)
-        for (const [name, doc] of Object.entries(NO_SBOM_DOCS)) expect(validate(ceSchema, doc).length, name).toBeGreaterThan(0)
+        for (const [name, doc] of Object.entries(NO_SBOM_DOCS)) expect(validate(ceSchema, doc).map(e => e.message), name).toEqual([])
     })
 })
 
@@ -386,8 +385,7 @@ describe('SBOM profile, package settings and submission documents (TEA-30) and t
         ceValidatesPerCanary(GROUPS.filter(([group]) => group !== 'profiles'))
     })
 
-    // CE-deferred: re-enable at CE catch-up item 14 (notes/coordinator.md, re-enable the teaProfileSchemaDrift CE profiles check, FDAW-46)
-    it.skip('row 24: on CE each profiles document validates exactly when its canary says the CE schema serves the surface', () => {
+    it('row 24: on CE each profiles document validates exactly when its canary says the CE schema serves the surface', () => {
         ceValidatesPerCanary(GROUPS.filter(([group]) => group === 'profiles'))
     })
 

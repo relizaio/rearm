@@ -69,7 +69,8 @@ import io.reliza.ws.oss.TestInitializer;
  */
 // TPF-142: the TEA custom domain allow-list of the host assignment and serving classes (the Tea-C.test. spelling is
 // normalised at startup); the other subclasses send no host and are unaffected
-@SpringBootTest(classes = {App.class}, properties = "relizaprops.teaCustomDomains=tea-a.test,tea-b.test,Tea-C.test.")
+@SpringBootTest(classes = {App.class}, properties = { "relizaprops.teaCustomDomains=tea-a.test,tea-b.test,Tea-C.test.",
+		"relizaprops.fdaPremarketAvailable=true" })
 public abstract class TeaProfileGraphqlIntegrationTestBase {
 
 	protected static final WhoUpdated WU = WhoUpdated.getTestWhoUpdated();
@@ -107,6 +108,16 @@ public abstract class TeaProfileGraphqlIntegrationTestBase {
 
 	protected boolean wasSealed;
 	protected boolean wasLicensed;
+
+	/**
+	 * FDAW-164: a fresh organization with FDA premarket (preview) switched on; the installation makes it available
+	 * for these classes ({@code relizaprops.fdaPremarketAvailable=true} above).
+	 */
+	protected Organization fdaOrganization() throws RelizaException {
+		Organization org = testInitializer.obtainOrganization();
+		organizationService.setFdaPremarketOn(org.getUuid(), true, WU);
+		return org;
+	}
 
 	@BeforeEach
 	void operational() {

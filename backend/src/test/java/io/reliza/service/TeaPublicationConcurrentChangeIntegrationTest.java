@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -213,8 +214,9 @@ public class TeaPublicationConcurrentChangeIntegrationTest extends TeaPublicatio
 	 * refusal, never handed to archiveArtifact; the next act reuses it.
 	 */
 	private UUID keptAggregate(UUID release) {
-		verify(artifactService, never()).archiveArtifact(any(), any());
-		return releaseSbomService.latestPin(release, "default").orElseThrow().artifact();
+		UUID pin = releaseSbomService.latestPin(release, "default").orElseThrow().artifact();
+		verify(artifactService, never()).archiveArtifact(eq(pin), any());
+		return pin;
 	}
 
 	/** No product path archives a release; the status is written through the release funnel, as an import would. */

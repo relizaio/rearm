@@ -75,7 +75,6 @@ import io.reliza.model.OrganizationData.TeaWellKnownHosting;
 import io.reliza.model.User;
 import io.reliza.model.UserData;
 import io.reliza.model.UserPermission;
-import io.reliza.model.UserPermission.PermissionFunction;
 import io.reliza.model.UserPermission.PermissionScope;
 import io.reliza.model.UserPermission.PermissionType;
 import io.reliza.model.UserGroupData;
@@ -438,38 +437,6 @@ public class OrganizationService {
 			});
 	}
 	
-	private List<OrgUserRecord> getOrgUserRecords(UUID orgUuid) {
-		List<UserData> orgUsers = userService.listUserDataByOrg(orgUuid);
-		List<UserGroupData> orgUserGroups = userGroupService.getUserGroupsByOrganization(orgUuid);
-		
-		Map<UUID, List<UserGroupData>> userGroupsByUserUuid = new HashMap<>();
-		for (UserGroupData ugd : orgUserGroups) {
-			for (UUID userUuid : ugd.getAllUsers()) {
-				userGroupsByUserUuid.computeIfAbsent(userUuid, k -> new ArrayList<>()).add(ugd);
-			}
-		}
-
-		// per organization, one record per address; the record names the user, so the global counts
-		// merge by user (an address tagged for this organization differs from the user's primary one)
-		Map<String, OrgUserRecord> emailToRecordMap = new LinkedHashMap<>();
-		for (UserData ud : orgUsers) {
-			String email = ud.getEmail(orgUuid);
-			if (email != null && !email.isEmpty()) {
-				boolean isWrite = isWriteUser(ud, orgUuid, userGroupsByUserUuid.getOrDefault(ud.getUuid(), List.of()));
-				UserType type = isWrite ? UserType.WRITE : UserType.READ;
-				// If email already exists, keep WRITE if either is WRITE
-				OrgUserRecord existing = emailToRecordMap.get(email);
-				if (null == existing) {
-					emailToRecordMap.put(email, new OrgUserRecord(ud.getUuid(), email, type));
-				} else if (type == UserType.WRITE) {
-					emailToRecordMap.put(email, new OrgUserRecord(existing.uuid(), email, UserType.WRITE));
-				}
-			}
-		}
-
-		return new ArrayList<>(emailToRecordMap.values());
-	}
-
 	/**
 	 * TPF-70: run one totals read in its own read-only transaction with the planner told to take
 	 * the index paths of the org totals indexes migration (SET LOCAL enable_seqscan = off: the cost
@@ -531,62 +498,6 @@ public class OrganizationService {
 			levelByPerson.merge(UserRoleRules.personKey(m.data()), UserRoleRules.levelOf(m.effective()), RoleLevel::max);
 		}
 		return levelByPerson;
-	}
-
-	public enum UserType {
-		READ,
-		WRITE
-	}
-
-	public record OrgUserRecord(UUID uuid, String email, UserType type) {}
-
-	public record GlobalUserCounts(long writeUsers, long readUsers, long totalUsers) {}
-
-	public GlobalUserCounts getGlobalUserCounts() {
-		List<OrganizationData> allOrgs = listAllOrganizationData();
-		Map<UUID, UserType> globalUserToTypeMap = new HashMap<>();
-		
-		for (OrganizationData od : allOrgs) {
-			List<OrgUserRecord> orgUserRecords = getOrgUserRecords(od.getUuid());
-			for (OrgUserRecord record : orgUserRecords) {
-				UUID user = record.uuid();
-				UserType type = record.type();
-				
-				// Merge by user (FDAW-1 F-28: a user's address can differ per organization): WRITE > READ
-				if (globalUserToTypeMap.containsKey(user)) {
-					if (type == UserType.WRITE) {
-						globalUserToTypeMap.put(user, UserType.WRITE);
-					}
-					// If existing is already WRITE, keep it
-				} else {
-					globalUserToTypeMap.put(user, type);
-				}
-			}
-		}
-		
-		long writeUsers = globalUserToTypeMap.values().stream().filter(t -> t == UserType.WRITE).count();
-		long readUsers = globalUserToTypeMap.values().stream().filter(t -> t == UserType.READ).count();
-		long totalUsers = globalUserToTypeMap.size();
-		
-		return new GlobalUserCounts(writeUsers, readUsers, totalUsers);
-	}
-
-	private boolean isWriteUser(UserData ud, UUID orgUuid, List<UserGroupData> preloadedUserGroups) {
-		Set<UserPermission> effectivePermissions = obtainCombinedUserOrgPermissions(ud, orgUuid, preloadedUserGroups)
-				.getOrgPermissionsAsSet(orgUuid);
-		for (UserPermission permission : effectivePermissions) {
-			if (permission.getType() == PermissionType.ADMIN || permission.getType() == PermissionType.READ_WRITE) {
-				return true;
-			}
-			if (null != permission.getFunctions()
-					&& permission.getFunctions().contains(PermissionFunction.FINDING_ANALYSIS_WRITE)) {
-				return true;
-			}
-			if (null != permission.getApprovals() && !permission.getApprovals().isEmpty()) {
-				return true;
-			}
-		}
-		return false;
 	}
 
 	/** An ACTIVE member of an organization: the caller's record, its data and its effective org permissions. */
@@ -932,6 +843,34 @@ public class OrganizationService {
 			log.error("Exception when updating organization ignore violation settings", e);
 			throw new RuntimeException("Could not update organization ignore violation settings");
 		}
+	}
+
+	/**
+	 * Writes the organization level of the FDA premarket (preview) switch (FDAW-164 3.2): the plain
+	 * read-modify-save of {@link #updateSettings}, and the transition logged after the commit with the actor's
+	 * uuid only, as the second confirmer's is. The instance level is checked by the caller
+	 * ({@code FdaPremarketSwitchService.setOn}).
+	 *
+	 * @return the updated organization
+	 */
+	@Transactional
+	public OrganizationData setFdaPremarketOn(@NonNull UUID orgUuid, boolean on, @NonNull WhoUpdated wu)
+			throws RelizaException {
+		OrganizationData od = getOrganizationService.getOrganizationData(orgUuid)
+				.orElseThrow(() -> new RelizaException("Organization not found: " + orgUuid));
+		OrganizationData.Settings settings = null == od.getSettings() ? new OrganizationData.Settings()
+				: od.getSettings();
+		boolean wasOn = settings.isFdaPremarketSwitchedOn();
+		settings.setFdaPremarketOn(on);
+		od.setSettings(settings);
+		Organization org = getOrganizationService.getOrganization(orgUuid)
+				.orElseThrow(() -> new RelizaException("Organization not found: " + orgUuid));
+		Organization savedOrg = saveOrganization(org, Utils.dataToRecord(od), wu);
+		if (wasOn != on) {
+			TxUtils.afterCommitOrNow(() -> log.info("FDA_PREMARKET_ON changed for org {}: {} -> {} by user {}",
+					orgUuid, wasOn, on, wu.getLastUpdatedBy()));
+		}
+		return OrganizationData.orgDataFromDbRecord(savedOrg);
 	}
 
 	/**

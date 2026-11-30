@@ -73,6 +73,7 @@ public class SbomComponentOverlay implements Serializable {
 	public void setKind(OverlayKind kind) { this.kind = kind; }
 
 	public OverlayProvenance getProvenance() { return provenance; }
+	public void setProvenance(OverlayProvenance provenance) { this.provenance = provenance; }
 
 	public int getRevision() { return revision; }
 	public void setRevision(int revision) { this.revision = revision; }

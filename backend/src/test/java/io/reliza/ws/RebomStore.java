@@ -5,6 +5,7 @@ package io.reliza.ws;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
@@ -34,9 +35,9 @@ import tools.jackson.databind.JsonNode;
  * does. {@code bomMetaBySerialNumber} ({@code latestStoredBomVersion}) answers from the same state.
  * A null argument, which only Mockito's own stubbing calls pass, answers nothing.
  */
-final class RebomStore {
+public final class RebomStore {
 
-	static final String VERSION_CONFLICT = "BOM version conflict (rebom stub)";
+	public static final String VERSION_CONFLICT = "BOM version conflict (rebom stub)";
 
 	private record Stored(int version, String content) {}
 
@@ -45,6 +46,18 @@ final class RebomStore {
 	private final Map<UUID, Integer> addBomCalls = new HashMap<>();
 	private final Map<UUID, Integer> versionsStored = new HashMap<>();
 	private final List<String> latestVersionReads = new ArrayList<>();
+
+	/**
+	 * {@link #install} for a spied {@link RebomService} (TPF-195): stubbed with {@code doAnswer}, so that stubbing does not
+	 * call the real methods.
+	 */
+	public void installOnSpy(RebomService rebom) throws RelizaException {
+		doAnswer(inv -> upload(inv.getArgument(0), inv.getArgument(1), inv.getArgument(2), inv.getArgument(4)))
+				.when(rebom).uploadSbom(any(), any(), any(), any(), any());
+		doAnswer(inv -> latest(inv.getArgument(1))).when(rebom).latestStoredBomVersion(any(), any());
+		doAnswer(inv -> newestDocument(inv.getArgument(0))).when(rebom).findBomByIdJson(any(), any());
+		doAnswer(inv -> newestDocument(inv.getArgument(0))).when(rebom).findBomByVersion(any(), any(), anyInt());
+	}
 
 	/** Answers the upload, the version read and the BOM read of {@code rebom} from this store. */
 	void install(RebomService rebom) throws RelizaException {
@@ -56,29 +69,29 @@ final class RebomStore {
 	}
 
 	/** rebom already holds {@code serial} at {@code version}, with no artifact recording it (a merge, a rollback). */
-	void storeWithoutArtifact(UUID serial, int version, String content) {
+	public void storeWithoutArtifact(UUID serial, int version, String content) {
 		bySerial.computeIfAbsent(serial, s -> new ArrayList<>())
 				.add(new Stored(version, Utils.OM.readTree(content).toString()));
 	}
 
 	/** rebom already holds the SPDX document {@code content} of {@code namespace} as {@code serial} at version 1. */
-	void storeSpdx(String namespace, UUID serial, String content) {
+	public void storeSpdx(String namespace, UUID serial, String content) {
 		spdxNamespaces.put(namespace, serial);
 		storeWithoutArtifact(serial, 1, content);
 	}
 
 	/** How many uploads of {@code serial} reached rebom's addBom. */
-	int addBomCalls(UUID serial) {
+	public int addBomCalls(UUID serial) {
 		return addBomCalls.getOrDefault(serial, 0);
 	}
 
 	/** How many new versions of {@code serial} rebom stored through addBom. */
-	int versionsStored(UUID serial) {
+	public int versionsStored(UUID serial) {
 		return versionsStored.getOrDefault(serial, 0);
 	}
 
 	/** The text of every {@code latestStoredBomVersion} read, in order. */
-	List<String> latestVersionReads() {
+	public List<String> latestVersionReads() {
 		return latestVersionReads;
 	}
 

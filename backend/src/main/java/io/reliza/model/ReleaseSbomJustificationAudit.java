@@ -18,7 +18,7 @@ import jakarta.persistence.Table;
 /**
  * One hash justification write of a release SBOM head: the after-image (FDAW-14 3.1 item 2). Insert-only
  * in three layers, the TEA-35 E3 rule: the service only inserts, the repository offers no update or
- * delete, and the V109 trigger refuses both from every other SQL path. {@code assertedDate} is the
+ * delete, and the V110 trigger refuses both from every other SQL path. {@code assertedDate} is the
  * system's record time of the write, the time every reader of "when was this justified" reads.
  */
 @Entity

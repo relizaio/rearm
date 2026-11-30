@@ -177,19 +177,42 @@ class ReleaseBomMergeVersionCacheTest {
 				null);
 	}
 
-	/** FDAW-6 T16 (design 3.6): the default-export rules moved them to 19, and the history says so. */
+	/**
+	 * FDAW-19 row 8: the profile's knobs moved them to 20, and the history says so; the 19 line of
+	 * FDAW-6 T16 stays.
+	 */
 	@Test
-	void theRulesAreAtNineteenAndTheHistoryListsTheDefaultExport() throws Exception {
+	void theRulesAreAtTwentyAndTheHistoryListsTheProfileKnobs() throws Exception {
 		String source = Files.readString(Path.of("src/main/java/io/reliza/service/ReleaseService.java"),
 				StandardCharsets.UTF_8);
+		assertTrue(source.contains("\t * 20 = the merge takes the profile's knobs (FDAW-19)"), "the javadoc line of 20");
 		assertTrue(source.contains("\t * 19 = the default merge drops scope"), "the javadoc line of 19");
 		assertTrue(source.contains("(FDAW-6)"), "the javadoc names the task");
 	}
 
+	/** FDAW-160 3.6: the inferred-links record moved them to 21, and the history says so; the 20 line stays. */
 	@Test
-	void theMergeVersionIsNineteen() {
-		assertEquals(19, ReleaseService.MERGE_VERSION,
-				"19 = the default merge drops scope: excluded and generator-marked dev components, strips personal data,"
+	void theRulesAreAtTwentyOneAndTheHistoryListsTheInferredLinks() throws Exception {
+		String source = Files.readString(Path.of("src/main/java/io/reliza/service/ReleaseService.java"),
+				StandardCharsets.UTF_8);
+		assertTrue(source.contains("\t * 21 = the default merge records on each node the components it linked under it"),
+				"the javadoc line of 21");
+		assertTrue(source.contains("(reliza:export:dependenciesInferred)"), "the javadoc names the record");
+		assertTrue(source.contains("entry (FDAW-160); rows stored under 20 carry neither and are rebuilt once."),
+				"the javadoc names the task");
+	}
+
+	@Test
+	void theMergeVersionIsTwentyOne() {
+		assertEquals(21, ReleaseService.MERGE_VERSION,
+				"21 = the default merge records on each node the components it linked under it"
+				+ " (reliza:export:dependenciesInferred) and states that node's dependencies unknown in a compositions"
+				+ " entry (FDAW-160); rows stored under 20 carry neither and are rebuilt once,"
+				+ " after 20 = the merge takes the profile's knobs (FDAW-19): scope: optional components leave under componentScope"
+				+ " RUNTIME_ONLY and are counted as reliza:export:optionalScopeDropped, and a profile may keep excluded-scope"
+				+ " components, personal data or local paths, whose records are then absent; rows stored under 19 that left"
+				+ " optional components out carry no count of them and are rebuilt once,"
+				+ " after 19 = the default merge drops scope: excluded and generator-marked dev components, strips personal data,"
 				+ " local paths and credentials in URL userinfo, keeps keyless nodes and links orphan components under the"
 				+ " root, and records the six counts (FDAW-6); rows stored under 18 carry dev tools, excluded scope, e-mails,"
 				+ " build paths and URL credentials and are rebuilt once,"

@@ -138,6 +138,11 @@ class ReleaseServiceForgedSupportStripTest {
 			Optional<UUID> findReleaseBomId(UUID releaseUuid, WhoUpdated wu) {
 				return Optional.of(BOM_ID);
 			}
+
+			@Override
+			String displayedVersionOf(UUID r, UUID o) {
+				return null;
+			}
 		};
 		RebomService rebom = new RebomService("http://rebom.invalid") {
 			@Override
@@ -491,6 +496,19 @@ class ReleaseServiceForgedSupportStripTest {
 		assertFalse(enabled.contains("actively maintained"),
 				"the forged property survived into the VDR: " + enabled);
 		assertTrue(enabled.contains("provenance-stripped-no-disclosure"), enabled);
+	}
+
+	/** FDAW-74 row 4: a displayed version an upload carries on a component is swept from the VDR's merged bom. */
+	@Test
+	void theVdrsMergedBomCarriesNoDisplayedVersionCopy() throws Exception {
+		String forged = FORGED_MERGED_BOM.replace("{\"name\": \"some:other:property\"",
+				"{\"name\": \"reliza:displayedVersion\", \"value\": \"forged\"}, {\"name\": \"some:other:property\"");
+		assertTrue(forged.contains("reliza:displayedVersion"), "the control: the served document holds a copy");
+		String vdr = serviceServing(forged)
+				.mergedBomForVdr(UUID.randomUUID(), UUID.randomUUID(), WhoUpdated.getAutoWhoUpdated())
+				.orElseThrow().toString();
+		assertFalse(vdr.contains("reliza:displayedVersion"), vdr);
+		assertTrue(vdr.contains("some:other:property"), vdr);
 	}
 
 	/**

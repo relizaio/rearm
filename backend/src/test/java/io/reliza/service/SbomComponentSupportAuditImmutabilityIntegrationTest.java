@@ -34,7 +34,7 @@ import io.reliza.ws.App;
 import io.reliza.ws.oss.TestInitializer;
 
 /**
- * FDAW-8 T-2 (FDAW-1 F-8 item 1): the V106 row trigger makes rearm.sbom_component_support_audit
+ * FDAW-8 T-2 (FDAW-1 F-8 item 1): the V107 row trigger makes rearm.sbom_component_support_audit
  * insert-only from every SQL path, and its repository offers the insert and the two reads only.
  * Shared: the CE mirror runs it too.
  */
@@ -78,11 +78,11 @@ class SbomComponentSupportAuditImmutabilityIntegrationTest {
 	}
 
 	@Test
-	void theRepositoryOffersTheInsertAndTheTwoReadsOnly() {
+	void theRepositoryOffersTheInsertAndTheThreeReadsOnly() {
 		assertTrue(Repository.class.isAssignableFrom(SbomComponentSupportAuditRepository.class));
 		assertFalse(CrudRepository.class.isAssignableFrom(SbomComponentSupportAuditRepository.class));
-		assertEquals(List.of("findByBatchIdAndOrgOrderByAssertedDateAsc", "findBySbomComponentUuidOrderByAssertedDateDesc",
-				"save"), Arrays.stream(SbomComponentSupportAuditRepository.class.getMethods()).map(Method::getName)
+		assertEquals(List.of("countSince", "findByBatchIdAndOrgOrderByAssertedDateAsc",
+				"findBySbomComponentUuidOrderByAssertedDateDesc", "save"), Arrays.stream(SbomComponentSupportAuditRepository.class.getMethods()).map(Method::getName)
 						.sorted().toList());
 	}
 }

@@ -33,7 +33,6 @@ import io.reliza.model.JustifiedUnknownReason;
 import io.reliza.model.SupportExportState;
 import io.reliza.model.SupportInjectionSetting;
 import io.reliza.model.SbomComponent;
-import io.reliza.model.SbomComponentOverlay;
 import io.reliza.model.SupportData;
 import io.reliza.model.SupportMilestoneFact;
 import io.reliza.model.UserPermission;
@@ -102,13 +101,15 @@ public class SupportInjectionService {
 	 * Fills the document's empty standard fields from the overlays and keys its described keyless nodes
 	 * (FDAW-15 3.4), in place. Runs before the sweep and the injection; the seam catches what this throws,
 	 * so on a read failure the document is served without overlays and the sweep and injection run as today.
+	 * Each key's MANUAL and RULE rows are resolved by provenance, manual outranking rule field by field
+	 * (FDAW-20 3.6), never by the order the read returns them in.
 	 */
 	public void applyOverlays(JsonNode bom, UUID org) {
 		if (null == sbomComponentOverlayRepository) return;
 		Map<String, ComponentSupportFacts> facts = resolveSupportFactsForKeys(SupportBomInjector.collectKeys(bom), org);
 		OverlayBomInjector.Overlaid overlaid = OverlayBomInjector.apply(bom, org, OverlayBomInjector.rowKeyOf(facts),
-				keys -> sbomComponentOverlayRepository.findByOrgAndCanonicalPurlIn(org, keys).stream()
-						.collect(Collectors.toMap(SbomComponentOverlay::getCanonicalPurl, o -> o, (a, b) -> a)));
+				keys -> OverlayResolution.effectiveByKey(sbomComponentOverlayRepository.findByOrgAndCanonicalPurlIn(org,
+						keys)));
 		if (overlaid.fieldsFilled() > 0) {
 			log.info("Overlays filled {} fields and keyed {} vendored nodes of {} visited", overlaid.fieldsFilled(),
 					overlaid.vendoredKeyed(), overlaid.nodesVisited());
@@ -580,12 +581,16 @@ public class SupportInjectionService {
 		// that may not be in this BOM at all, so an entity-materializing bulk read would
 		// let an unrelated component's poison row take this release's export down.
 		Map<UUID, SupportData> supportByComponent = new HashMap<>();
+		// The parsed row's own uuid and revision beside it (FDAW-30 3.5 step 6): a row that does not
+		// parse stays out of both maps.
+		Map<UUID, SupportPayloadRow> supportRowByComponent = new HashMap<>();
 		if (!candidateUuids.isEmpty()) {
 			for (SupportPayloadRow row : sbomComponentSupportRepository
 					.findRawByComponentUuids(orgUuid.toString(),
 							SbomComponentService.joinUuids(candidateUuids))) {
 				try {
 					supportByComponent.put(row.getComponentUuid(), SupportData.parse(row.getPayload()));
+					supportRowByComponent.put(row.getComponentUuid(), row);
 				} catch (RuntimeException e) {
 					// This is the EXPORT path, so a silent skip is the worst option: a
 					// component would vanish from a served BOM with nothing to explain it.
@@ -620,8 +625,12 @@ public class SupportInjectionService {
 		}
 
 		Map<String, ComponentSupportFacts> result = new HashMap<>();
-		byKey.forEach((key, sc) -> result.put(key,
-				new ComponentSupportFacts(sc, supportByComponent.get(sc.getUuid()))));
+		byKey.forEach((key, sc) -> {
+			SupportPayloadRow row = supportRowByComponent.get(sc.getUuid());
+			result.put(key, new ComponentSupportFacts(sc, supportByComponent.get(sc.getUuid()),
+					null == row ? null : row.getSupportUuid(),
+					null == row || null == row.getRevision() ? 0 : row.getRevision()));
+		});
 		return result;
 	}
 

@@ -19,7 +19,8 @@ public enum JustifiedUnknownField {
 			JustifiedUnknownReason.COMMUNITY_PROJECT, JustifiedUnknownReason.SUPPLIER_PUBLISHES_NO_DATE,
 			JustifiedUnknownReason.OTHER)),
 	HASH(EnumSet.of(JustifiedUnknownReason.DISTRIBUTION_PUBLISHES_NO_HASH,
-			JustifiedUnknownReason.VENDORED_SOURCE_NO_HASH, JustifiedUnknownReason.OTHER));
+			JustifiedUnknownReason.VENDORED_SOURCE_NO_HASH, JustifiedUnknownReason.PUBLISHED_HASH_NOT_CAPTURED,
+			JustifiedUnknownReason.OTHER));
 
 	private final Set<JustifiedUnknownReason> accepted;
 

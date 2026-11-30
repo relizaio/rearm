@@ -6,9 +6,11 @@ package io.reliza.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.ArgumentMatchers.any;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -16,6 +18,7 @@ import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
 
+import io.reliza.common.oss.LicensingConstants;
 import io.reliza.model.SbomProfile;
 import io.reliza.model.SbomProfileData;
 import io.reliza.model.SbomProfileData.SbomDependencyDepth;
@@ -150,14 +153,60 @@ class SbomProfileResolverTest extends SbomProfileServiceTestBase {
 		assertEquals(ScopedResolutionStatus.RESOLVED, d.status());
 		assertEquals(ScopedSettingsSource.DEFAULT, d.source());
 		assertEquals(SbomProfileData.builtInDefault(org), d.profile());
-		SbomProfileResolution none = resolver.resolveForComponent(cd, "fda");
+		SbomProfileResolution none = resolver.resolveForComponent(cd, "premarket");
 		assertEquals(ScopedResolutionStatus.NOT_FOUND, none.status());
 		assertNull(none.profile());
 		assertTrue(none.conflictingPerspectives().isEmpty());
 		assertEquals(ScopedSettingsSource.DEFAULT,
 				resolver.parentOfScope(org, SettingsScope.ORGANIZATION, null, "default").source());
 		assertEquals(ScopedResolutionStatus.NOT_FOUND,
-				resolver.parentOfScope(org, SettingsScope.ORGANIZATION, null, "fda").status());
+				resolver.parentOfScope(org, SettingsScope.ORGANIZATION, null, "premarket").status());
+	}
+
+	@Test
+	void fdaWithNoRowIsTheBuiltInOnProAndNotFoundOnCe() {
+		// FDAW-19 3.4: the second built-in, ReARM Pro only
+		SbomProfileResolution fda = resolver.resolveForComponent(cd, "fda");
+		if (LicensingConstants.isOssEdition()) {
+			assertEquals(ScopedResolutionStatus.NOT_FOUND, fda.status());
+			assertNull(fda.profile());
+			assertEquals(ScopedResolutionStatus.NOT_FOUND,
+					resolver.parentOfScope(org, SettingsScope.ORGANIZATION, null, "fda").status());
+			return;
+		}
+		injection(SupportInjectionSetting.ENABLED);
+		fda = resolver.resolveForComponent(cd, "fda");
+		assertEquals(ScopedResolutionStatus.RESOLVED, fda.status());
+		assertEquals(ScopedSettingsSource.DEFAULT, fda.source());
+		assertEquals(SbomProfileData.builtInFda(org), fda.profile());
+		assertEquals(ScopedSettingsSource.DEFAULT,
+				resolver.parentOfScope(org, SettingsScope.ORGANIZATION, null, "fda").source());
+		assertEquals(SbomProfileData.builtInFda(org),
+				resolver.effectiveOfScope(org, SettingsScope.ORGANIZATION, null, "fda").profile());
+	}
+
+	@Test
+	void anFdaRowShadowsTheBuiltInAtItsScope() {
+		assumeFalse(LicensingConstants.isOssEdition(), "the built-in fda is ReARM Pro only");
+		SbomProfile o = orgRow("fda", TOP);
+		SbomProfileResolution atOrg = resolver.resolveForComponent(cd, "fda");
+		assertEquals(ScopedSettingsSource.ORGANIZATION, atOrg.source());
+		assertEquals(o.getUuid(), atOrg.profile().getUuid());
+		SbomProfile c = componentRow("fda", FULL);
+		SbomProfileResolution atComponent = resolver.resolveForComponent(cd, "fda");
+		assertEquals(ScopedSettingsSource.COMPONENT, atComponent.source());
+		assertEquals(c.getUuid(), atComponent.profile().getUuid());
+	}
+
+	@Test
+	void theBuiltInFdaReadsExcludeWhileTheInjectionIsOff() {
+		assumeFalse(LicensingConstants.isOssEdition(), "the built-in fda is ReARM Pro only");
+		injection(SupportInjectionSetting.DISABLED);
+		assertEquals(SbomSupportMetadata.EXCLUDE, resolver.resolveForComponent(cd, "fda").profile().getSupportMetadata());
+		assertEquals(SbomSupportMetadata.INCLUDE, SbomProfileData.builtInFda(org).getSupportMetadata(),
+				"the built-in itself is untouched");
+		injection(SupportInjectionSetting.ENABLED);
+		assertEquals(SbomSupportMetadata.INCLUDE, resolver.resolveForComponent(cd, "fda").profile().getSupportMetadata());
 	}
 
 	@Test
@@ -187,7 +236,8 @@ class SbomProfileResolverTest extends SbomProfileServiceTestBase {
 		perspectiveRow(beta, "Beta-only", FULL);
 		componentRow("mine", FULL);
 		List<SbomProfileCatalogEntry> catalog = resolver.catalogOfScope(org, SettingsScope.COMPONENT, cd.getUuid());
-		assertEquals(List.of("Beta-only", "default", "mine", "zeta"),
+		List<String> fda = LicensingConstants.isOssEdition() ? List.of() : List.of("fda");
+		assertEquals(names("Beta-only", "default", fda, "mine", "zeta"),
 				catalog.stream().map(SbomProfileCatalogEntry::name).toList());
 		Map<String, SbomProfileResolution> byName = catalog.stream()
 				.collect(Collectors.toMap(SbomProfileCatalogEntry::name, SbomProfileCatalogEntry::resolution));
@@ -198,11 +248,22 @@ class SbomProfileResolverTest extends SbomProfileServiceTestBase {
 		assertEquals(ScopedSettingsSource.ORGANIZATION, byName.get("zeta").source());
 
 		List<SbomProfileCatalogEntry> atOrg = resolver.catalogOfScope(org, SettingsScope.ORGANIZATION, null);
-		assertEquals(List.of("default", "zeta"), atOrg.stream().map(SbomProfileCatalogEntry::name).toList());
+		assertEquals(names("default", fda, "zeta"), atOrg.stream().map(SbomProfileCatalogEntry::name).toList());
 		assertEquals(ScopedSettingsSource.DEFAULT, atOrg.get(0).resolution().source());
 
 		List<SbomProfileCatalogEntry> atBeta = resolver.catalogOfScope(org, SettingsScope.PERSPECTIVE, beta.uuid());
-		assertEquals(List.of("Beta-only", "default", "zeta"), atBeta.stream().map(SbomProfileCatalogEntry::name).toList());
+		assertEquals(names("Beta-only", "default", fda, "zeta"),
+				atBeta.stream().map(SbomProfileCatalogEntry::name).toList());
 		assertEquals(ScopedSettingsSource.PERSPECTIVE, atBeta.get(1).resolution().source());
+	}
+
+	/** The expected catalog names, with the edition's built-in fda (FDAW-19) spliced in. */
+	private static List<String> names(Object... parts) {
+		List<String> out = new ArrayList<>();
+		for (Object p : parts) {
+			if (p instanceof List<?> l) l.forEach(x -> out.add((String) x));
+			else out.add((String) p);
+		}
+		return out;
 	}
 }

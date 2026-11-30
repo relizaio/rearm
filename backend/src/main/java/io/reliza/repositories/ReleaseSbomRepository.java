@@ -25,4 +25,11 @@ public interface ReleaseSbomRepository extends CrudRepository<ReleaseSbom, UUID>
 
 	@Query("select h from ReleaseSbom h where h.release = :release order by h.profileName")
 	List<ReleaseSbom> listByRelease(@Param("release") UUID release);
+
+	/**
+	 * Whether a head of {@code release} names {@code artifact} as its row (FDAW-53 3.8): the record that
+	 * the row is that release's SBOM identity, which rule B's holder walk reads for the engine's upload.
+	 */
+	@Query("select count(h) > 0 from ReleaseSbom h where h.release = :release and h.artifact = :artifact")
+	boolean existsByReleaseAndArtifact(@Param("release") UUID release, @Param("artifact") UUID artifact);
 }

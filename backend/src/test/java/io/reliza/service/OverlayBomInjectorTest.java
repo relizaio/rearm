@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -29,7 +30,10 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
-/** FDAW-15 row 4 (REQ-4): the overlay injector's key and fill rules, over two maps. No Spring, no database. */
+/**
+ * FDAW-15 row 4 (REQ-4) and FDAW-98 rows 2 to 4: the overlay injector's key and fill rules and the walk's
+ * vendored candidates, over two maps. No Spring, no database.
+ */
 class OverlayBomInjectorTest {
 
 	private static final UUID ORG = UUID.fromString("00000000-0000-4000-8000-000000000002");
@@ -81,6 +85,8 @@ class OverlayBomInjectorTest {
 		assertEquals(new Overlaid(1, 1, 3), apply(bom));
 
 		assertEquals(VendoredIdentifier.exportPurl(KEY), n.get("purl").asText());
+		// FDAW-151 T-2: the readable namespace, no organization uuid
+		assertEquals("pkg:generic/vendored/libdosecalc@2.3?vendored=true", n.get("purl").asText());
 		assertEquals(KEY, SupportBomInjector.componentKey(n));
 		assertEquals("Acme", n.get("supplier").get("name").asText());
 		assertEquals("MIT", n.get("licenses").get(0).get("license").get("id").asText());
@@ -189,8 +195,9 @@ class OverlayBomInjectorTest {
 		assertEquals(urlOnlyBefore, urlOnly.toString());
 	}
 
+	/** FDAW-98 row 3 (c): a keyless marked node is a candidate, so it is visited and keyed (REQ-138). */
 	@Test
-	void theReleasesOwnNodeAndAMissingSbomNodeAreNeverVisitedAndNestedNodesAre() {
+	void theReleasesOwnNodeIsNeverVisitedAndAKeylessMissingSbomNodeAndNestedNodesAre() {
 		rows.put(KEY, overlay(OverlayKind.VENDORED, "Acme", null, null));
 		ObjectNode bom = bom();
 		ObjectNode missing = add(bom, "libdosecalc", "2.3");
@@ -198,11 +205,135 @@ class OverlayBomInjectorTest {
 		ObjectNode parent = add(bom, "parent", "1");
 		ObjectNode nested = parent.putArray("components").addObject().put("name", "libdosecalc").put("version", "2.3");
 
-		assertEquals(new Overlaid(2, 1, 1), apply(bom));
+		assertEquals(new Overlaid(3, 2, 2), apply(bom));
 
 		assertNull(bom.get("metadata").get("component").get("purl"));
-		assertNull(missing.get("purl"));
+		assertEquals(VendoredIdentifier.exportPurl(KEY), missing.get("purl").asText());
 		assertEquals(VendoredIdentifier.exportPurl(KEY), nested.get("purl").asText());
+	}
+
+	private static final String MISSING = ",\"properties\":[{\"name\":\"reliza:sbom:missing\",\"value\":\"NO_SBOM_ARTIFACT\"}]}";
+
+	private static ObjectNode n(String json) {
+		return (ObjectNode) Utils.OM.readTree(json);
+	}
+
+	private static ObjectNode bom(ObjectNode... nodes) {
+		ObjectNode bom = bom();
+		ArrayNode components = (ArrayNode) bom.get("components");
+		for (ObjectNode node : nodes) components.add(node);
+		return bom;
+	}
+
+	/** The fetcher's fold over the service's filter: candidates folded by stripped name and version, first wins. */
+	private static List<String> offered(JsonNode bom) {
+		Map<String, String> out = new LinkedHashMap<>();
+		for (ObjectNode node : OverlayBomInjector.overlayNodes(bom)) {
+			if (!VendoredIdentifier.candidate(node)) continue;
+			VendoredIdentifier.Vendored v = VendoredIdentifier.ofNode(ORG, node).orElse(null);
+			if (null == v) continue;
+			out.putIfAbsent(v.name() + "\u0000" + (null == v.version() ? "" : v.version()),
+					v.name() + "|" + v.version() + "|" + v.key());
+		}
+		return new ArrayList<>(out.values());
+	}
+
+	private static String row(String name, String version) {
+		return name + "|" + version + "|" + VendoredIdentifier.mint(ORG, name, version);
+	}
+
+	private static void namesAndPurls(JsonNode components, List<String> out) {
+		if (null == components) return;
+		for (JsonNode c : components) {
+			out.add(c.get("name").asText() + "=" + (null == c.get("purl") ? null : c.get("purl").asText()));
+			namesAndPurls(c.get("components"), out);
+		}
+	}
+
+	/** FDAW-98 row 2 (REQ-137, REQ-139): every identifier combination on a library. */
+	@Test
+	void identifiersDecideWhichLibrariesAreOffered() {
+		ObjectNode bom = bom(
+				n("{\"type\":\"library\",\"name\":\"bare\",\"version\":\"1\"}"),
+				n("{\"type\":\"library\",\"name\":\"hashed\",\"version\":\"1\",\"hashes\":[{\"alg\":\"SHA-256\",\"content\":\"52cdd559dc8ae38a17b56615e3c7137d9b01470271112525b40373de470bb005\"}]}"),
+				n("{\"type\":\"library\",\"name\":\"swid\",\"version\":\"1\",\"swid\":{\"tagId\":\"acme-swid-1\",\"name\":\"swid\"}}"),
+				n("{\"type\":\"library\",\"name\":\"releaseref\",\"version\":\"1\",\"bom-ref\":\"urn:rearm:release:00000000-0000-4000-8000-0000000000f9\"}"),
+				n("{\"type\":\"library\",\"name\":\"stdlib\",\"version\":\"v1.26.10\",\"bom-ref\":\"pkg:golang/stdlib@v1.26.10\"}"),
+				n("{\"type\":\"library\",\"name\":\"cpe\",\"version\":\"1\",\"cpe\":\"cpe:2.3:a:acme:cpe:1:*:*:*:*:*:*:*\"}"),
+				n("{\"type\":\"library\",\"name\":\"purl\",\"version\":\"1\",\"purl\":\"pkg:npm/purl@1\"}"),
+				n("{\"type\":\"library\",\"name\":\"blankpurl\",\"version\":\"1\",\"purl\":\"  \"}"),
+				n("{\"type\":\"library\",\"name\":\"badpurl\",\"version\":\"1\",\"purl\":\"badpurl\"}"),
+				n("{\"type\":\"library\",\"name\":\"badref\",\"version\":\"1\",\"bom-ref\":\"pkg:not a purl\"}"));
+		assertEquals(List.of(row("bare", "1"), row("hashed", "1"), row("swid", "1"), row("releaseref", "1"),
+				row("blankpurl", "1"), row("badref", "1")), offered(bom));
+		assertEquals("pkg:golang/stdlib@v1.26.10", SupportBomInjector.componentKey(bom.get("components").get(4)));
+	}
+
+	/**
+	 * FDAW-98 row 3 (REQ-138, REQ-139, REQ-140): placeholders, nesting, pedigree, folds, and stored rows of
+	 * excluded nodes, in one document of 18 nodes.
+	 */
+	@Test
+	void placeholdersNestingPedigreeFoldsAndStoredRowsOfExcludedNodes() {
+		ObjectNode bom = bom(
+				n("{\"type\":\"library\",\"name\":\"zot\",\"version\":\"2.1.18\",\"bom-ref\":\"urn:rearm:release:00000000-0000-4000-8000-0000000000f2\"" + MISSING),
+				n("{\"type\":\"library\",\"name\":\"keyed-missing\",\"version\":\"1\",\"purl\":\"pkg:generic/acme/keyed-missing@1\",\"bom-ref\":\"urn:rearm:release:00000000-0000-4000-8000-0000000000f4\"" + MISSING),
+				n("{\"type\":\"file\",\"name\":\"file-missing\",\"version\":\"1\",\"bom-ref\":\"urn:rearm:release:00000000-0000-4000-8000-0000000000f5\"" + MISSING),
+				n("{\"type\":\"library\",\"name\":\"marked-upload\",\"version\":\"4\",\"bom-ref\":\"comp-17\"" + MISSING),
+				n("{\"type\":\"application\",\"name\":\"missing-with-child\",\"version\":\"1\",\"purl\":\"pkg:generic/acme/mwc@1\",\"components\":["
+						+ "{\"type\":\"library\",\"name\":\"child-of-keyed-missing\",\"version\":\"3\"}]"
+						+ ",\"properties\":[{\"name\":\"reliza:sbom:missing\",\"value\":\"COVERAGE_EXCLUDED\"}]}"),
+				n("{\"type\":\"file\",\"name\":\"archive.tar\",\"purl\":\"pkg:generic/archive.tar\",\"components\":["
+						+ "{\"type\":\"library\",\"name\":\"inside-file\",\"version\":\"1\"},"
+						+ "{\"type\":\"data\",\"name\":\"inside-data\",\"version\":\"1\"}]}"),
+				n("{\"type\":\"cryptographic-asset\",\"name\":\"store\",\"components\":["
+						+ "{\"type\":\"library\",\"name\":\"inside-crypto\",\"version\":\"2\"}]}"),
+				n("{\"type\":\"library\",\"name\":\"forked\",\"version\":\"1\",\"purl\":\"pkg:npm/forked@1\",\"pedigree\":{\"ancestors\":["
+						+ "{\"type\":\"library\",\"name\":\"ancestor\",\"version\":\"0.9\"}]}}"),
+				n("{\"type\":\"cryptographic-asset\",\"name\":\"RSA\"}"),
+				n("{\"type\":\"library\",\"name\":\"RSA\"}"),
+				n("{\"type\":\"library\",\"group\":\"other\",\"name\":\" zot \",\"version\":\"2.1.18\"}"),
+				n("{\"type\":\"library\",\"name\":\"dup\",\"version\":\"1\"}"),
+				n("{\"type\":\"data\",\"name\":\"dup\",\"version\":\"1\"}"),
+				n("{\"type\":\"library\",\"name\":\"dup\",\"version\":\"1\"}"));
+		// (a) the list
+		assertEquals(List.of(row("zot", "2.1.18"), row("marked-upload", "4"), row("child-of-keyed-missing", "3"),
+				row("inside-file", "1"), row("inside-crypto", "2"), row("RSA", null), row("dup", "1")), offered(bom));
+
+		// (b) the export over the same document: every listed key and every excluded one holds a VENDORED row
+		for (String[] nv : new String[][] {{"zot", "2.1.18"}, {"RSA", null}, {"dup", "1"}, {"file-missing", "1"},
+				{"inside-data", "1"}, {"store", null}, {"ancestor", "0.9"}, {"keyed-missing", "1"}}) {
+			rows.put(VendoredIdentifier.mint(ORG, nv[0], nv[1]), overlay(OverlayKind.VENDORED, "Acme", null, null));
+		}
+		rows.put("pkg:generic/acme/keyed-missing@1", overlay(OverlayKind.COMPONENT, "Acme", null, null));
+		String keyedMissingBefore = bom.get("components").get(1).toString();
+
+		assertEquals(new Overlaid(15, 5, 5), apply(bom));
+
+		List<String> purls = new ArrayList<>();
+		namesAndPurls(bom.get("components"), purls);
+		String zot = VendoredIdentifier.exportPurl(VendoredIdentifier.mint(ORG, "zot", "2.1.18"));
+		String rsa = VendoredIdentifier.exportPurl(VendoredIdentifier.mint(ORG, "RSA", null));
+		String dup = VendoredIdentifier.exportPurl(VendoredIdentifier.mint(ORG, "dup", "1"));
+		assertEquals(List.of("zot=" + zot, "keyed-missing=pkg:generic/acme/keyed-missing@1", "file-missing=null",
+				"marked-upload=null", "missing-with-child=pkg:generic/acme/mwc@1", "child-of-keyed-missing=null",
+				"archive.tar=pkg:generic/archive.tar", "inside-file=null", "inside-data=null", "store=null",
+				"inside-crypto=null", "forked=pkg:npm/forked@1", "RSA=null", "RSA=" + rsa, " zot =" + zot, "dup=" + dup,
+				"dup=null", "dup=" + dup), purls);
+		assertEquals(keyedMissingBefore, bom.get("components").get(1).toString());
+		assertNull(bom.get("components").get(7).get("pedigree").get("ancestors").get(0).get("purl"));
+	}
+
+	/** FDAW-98 row 4 (REQ-137 to REQ-139): the reduced ReARM Pro reference SBOM offers the three binaries only. */
+	@Test
+	void theReducedReferenceOffersTheThreeKeylessBinariesInOrder() throws Exception {
+		JsonNode bom;
+		try (InputStream in = getClass().getResourceAsStream("/fdaw98/pro-reduced.cdx.json")) {
+			bom = Utils.OM.readTree(in);
+		}
+		assertEquals(13, bom.get("components").size());
+		assertEquals(List.of(row("Redgate Flyway", "11.20.3"), row("zot", "2.1.18"), row("httpd", "2.4.68")),
+				offered(bom));
 	}
 
 	@Test

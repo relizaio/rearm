@@ -5,11 +5,14 @@ package io.reliza.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.ZonedDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -34,7 +37,7 @@ import io.reliza.model.NotificationEventType;
 import io.reliza.model.NotificationOutboxEvent;
 import io.reliza.model.NotificationSeverity;
 import io.reliza.model.PackageKind;
-import io.reliza.model.SubmissionActOutcome;
+import io.reliza.model.SubmissionActKind;
 import io.reliza.model.SubmissionState;
 import io.reliza.model.dto.notifications.VexStateChangedPayload;
 import io.reliza.model.dto.notifications.VulnerabilityRecordUpdatedPayload;
@@ -243,6 +246,96 @@ class EventActivationMapBuilderTest {
         assertNull(Utils.OM.convertValue(map, ReleaseRef.class).componentKind());
     }
 
+    // ---------- TPF-210 T-328: the map holds only types the engine compares ----------
+
+    /**
+     * Guard: every container in the map of every event type is a map with String keys or a list,
+     * and every leaf is null, a String, a Boolean, a Long or a Double. A key that brings an
+     * Integer (or any other number type) past {@code celValue} fails here with its path.
+     */
+    @Test
+    void everyEventMapHoldsOnlyTypesTheEngineCompares() {
+        List<NotificationOutboxEvent> events = new ArrayList<>();
+        for (NotificationEventType type : NotificationEventType.values()) {
+            events.add(SyntheticEventTemplates.sampleEventForType(UUID.randomUUID(), type));
+        }
+        events.addAll(NumericEventPayloads.all());
+        for (NotificationOutboxEvent ev : events) {
+            assertTypesTheEngineCompares(builder.buildForEvent(ev).get("event"),
+                    ev.getEventType() + ": event");
+        }
+    }
+
+    @Test
+    void celValueTurnsWholeNumbersIntoLongsAndCopies() {
+        Map<String, Object> nested = new HashMap<>();
+        nested.put("n", 1);
+        nested.put("none", null);
+        List<Object> listWithNull = new ArrayList<>(List.of((short) 3, Map.of("n", 1)));
+        listWithNull.add(null);
+        Map<String, Object> raw = new HashMap<>();
+        raw.put("int", 7);
+        raw.put("short", (short) 8);
+        raw.put("byte", (byte) 9);
+        raw.put("ints", List.of(1, 2));
+        raw.put("maps", List.of(Map.of("n", 1)));
+        raw.put("nested", Collections.unmodifiableMap(nested));
+        raw.put("mixed", Collections.unmodifiableList(listWithNull));
+        raw.put("null", null);
+        raw.put("string", "s");
+        raw.put("bool", Boolean.TRUE);
+        raw.put("long", 10L);
+        raw.put("double", 2.5);
+        Map<String, Object> input = Collections.unmodifiableMap(raw);
+        Map<String, Object> before = new HashMap<>(input);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> out = (Map<String, Object>) EventActivationMapBuilder.celValue(input);
+
+        assertEquals(7L, out.get("int"));
+        assertEquals(8L, out.get("short"));
+        assertEquals(9L, out.get("byte"));
+        assertEquals(List.of(1L, 2L), out.get("ints"));
+        assertEquals(List.of(Map.of("n", 1L)), out.get("maps"));
+        Map<String, Object> expectedNested = new HashMap<>();
+        expectedNested.put("n", 1L);
+        expectedNested.put("none", null);
+        assertEquals(expectedNested, out.get("nested"));
+        List<Object> expectedMixed = new ArrayList<>(List.of(3L, Map.of("n", 1L)));
+        expectedMixed.add(null);
+        assertEquals(expectedMixed, out.get("mixed"));
+        assertTrue(out.containsKey("null"));
+        assertNull(out.get("null"));
+        assertEquals("s", out.get("string"));
+        assertEquals(Boolean.TRUE, out.get("bool"));
+        assertEquals(10L, out.get("long"));
+        assertEquals(2.5, out.get("double"));
+        assertEquals(before, input, "the input is not written into");
+        assertEquals(Integer.valueOf(1), nested.get("n"), "nested input maps are not written into");
+        assertEquals(Short.valueOf((short) 3), listWithNull.get(0), "nested input lists are not written into");
+        assertNull(EventActivationMapBuilder.celValue(null));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void assertTypesTheEngineCompares(Object v, String path) {
+        if (v instanceof Map<?, ?> map) {
+            for (Map.Entry<?, ?> e : map.entrySet()) {
+                assertInstanceOf(String.class, e.getKey(), path + " has a key that is not a String");
+                assertTypesTheEngineCompares(e.getValue(), path + "." + e.getKey());
+            }
+            return;
+        }
+        if (v instanceof List<?> list) {
+            for (int i = 0; i < list.size(); i++) {
+                assertTypesTheEngineCompares(list.get(i), path + "[" + i + "]");
+            }
+            return;
+        }
+        assertTrue(null == v || v instanceof String || v instanceof Boolean || v instanceof Long
+                || v instanceof Double, () -> path + " is a " + v.getClass().getName()
+                        + "; the engine compares only String, Boolean, Long and Double leaves");
+    }
+
     // ---------- helpers ----------
 
     @SuppressWarnings("unchecked")
@@ -291,16 +384,16 @@ class EventActivationMapBuilderTest {
         UUID releaseUuid = UUID.randomUUID();
         UUID submission = UUID.randomUUID();
         ReleaseSubmissionPayload payload = new ReleaseSubmissionPayload(submissionRelease(releaseUuid), submission,
-                PackageKind.FDA_PREMARKET, SubmissionState.FINAL, 1, SubmissionActOutcome.CREATED);
+                PackageKind.FDA_PREMARKET, SubmissionState.FINAL, 1, SubmissionActKind.FINALIZE);
 
         Map<String, Object> event = castEvent(builder.buildForEvent(
                 eventOf(NotificationEventType.RELEASE_SUBMISSION_CREATED, payload)));
 
         assertEquals("RELEASE_SUBMISSION_CREATED", event.get("type"));
         assertEquals("FINAL", event.get("submissionState"));
-        assertEquals("CREATED", event.get("submissionAct"));
+        assertEquals("FINALIZE", event.get("submissionAct"));
         assertEquals("FDA_PREMARKET", event.get("submissionKind"));
-        assertEquals(1, event.get("submissionVersion"));
+        assertEquals(1L, event.get("submissionVersion"));
         assertEquals(submission.toString(), event.get("submission"));
         assertEquals(releaseUuid.toString(), event.get("releaseUuid"));
     }
@@ -310,15 +403,15 @@ class EventActivationMapBuilderTest {
         UUID releaseUuid = UUID.randomUUID();
         ReleaseSubmissionPayload payload = new ReleaseSubmissionPayload(submissionRelease(releaseUuid),
                 UUID.randomUUID(), PackageKind.FDA_PREMARKET, SubmissionState.CANCELLED, 2,
-                SubmissionActOutcome.CANCELLED);
+                SubmissionActKind.CANCEL);
 
         Map<String, Object> event = castEvent(builder.buildForEvent(
                 eventOf(NotificationEventType.RELEASE_SUBMISSION_WITHDRAWN, payload)));
 
         assertEquals("RELEASE_SUBMISSION_WITHDRAWN", event.get("type"));
         assertEquals("CANCELLED", event.get("submissionState"));
-        assertEquals("CANCELLED", event.get("submissionAct"));
-        assertEquals(2, event.get("submissionVersion"));
+        assertEquals("CANCEL", event.get("submissionAct"));
+        assertEquals(2L, event.get("submissionVersion"));
         assertEquals(releaseUuid.toString(), event.get("releaseUuid"));
     }
 

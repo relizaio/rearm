@@ -25,7 +25,8 @@ import io.reliza.model.JustifiedUnknownReason;
  * FDAW-13 T-12: the reason codes of the two justified-unknown rows in cyclonedx-taxonomy.md are
  * exactly {@link JustifiedUnknownReason}'s names, in the enum's order, so the published list and
  * the enum ReARM writes from cannot drift. The CLI's fda profile matches these names exactly, so
- * the order of the six is fixed here too (FDAW-1 D5).
+ * the order of the seven is fixed here too (FDAW-1 D5; FDAW-159 adds
+ * PUBLISHED_HASH_NOT_CAPTURED before OTHER).
  */
 class JustifiedUnknownReasonTaxonomyTest {
 
@@ -37,10 +38,11 @@ class JustifiedUnknownReasonTaxonomyTest {
 			.orElse(Path.of("cyclonedx-taxonomy.md"));
 
 	private static final List<String> D5_NAMES = List.of("NO_COMMITTED_END_OF_SUPPORT", "COMMUNITY_PROJECT",
-			"SUPPLIER_PUBLISHES_NO_DATE", "DISTRIBUTION_PUBLISHES_NO_HASH", "VENDORED_SOURCE_NO_HASH", "OTHER");
+			"SUPPLIER_PUBLISHES_NO_DATE", "DISTRIBUTION_PUBLISHES_NO_HASH", "VENDORED_SOURCE_NO_HASH",
+			"PUBLISHED_HASH_NOT_CAPTURED", "OTHER");
 
 	@Test
-	void theEnumHoldsTheSixNamesOfD5InOrder() {
+	void theEnumHoldsTheSevenNamesInOrder() {
 		assertEquals(D5_NAMES, Arrays.stream(JustifiedUnknownReason.values()).map(Enum::name).toList());
 	}
 

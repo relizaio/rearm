@@ -66,6 +66,7 @@ import io.reliza.service.TeaProfileService.TeaCaller;
 import io.reliza.service.oss.OssPerspectiveService;
 import io.reliza.service.oss.OssPerspectiveService.TeaPerspectiveRef;
 import io.reliza.ws.RelizaConfigProps;
+import jakarta.persistence.EntityManager;
 
 /**
  * The shared fixture of the TEA profile service unit tests (tasks TEA-2 and TEA-9): the
@@ -90,6 +91,9 @@ abstract class TeaProfileServiceTestBase {
 	protected RelizaConfigProps props;
 	protected TeaProfileResolver resolver;
 	protected SbomProfileResolver sbomResolver;
+	/** The component's row lock (task FDAW-96, 3.2a): answers the component the fixture holds unless a case says otherwise. */
+	protected ComponentService componentService;
+	protected EntityManager entityManager;
 	/** The SBOM profile resolutions per name a case states; a name not here resolves to the built-in recipe. */
 	protected final Map<String, SbomProfileResolution> names = new java.util.HashMap<>();
 
@@ -102,7 +106,7 @@ abstract class TeaProfileServiceTestBase {
 	protected final TeaPerspectiveRef beta = new TeaPerspectiveRef(UUID.randomUUID(), "Beta", PerspectiveType.PERSPECTIVE);
 
 	@BeforeEach
-	void setUp() {
+	void setUp() throws RelizaException {
 		service = new TeaProfileService();
 		repository = mock(TeaProfileRepository.class);
 		perspectives = mock(OssPerspectiveService.class);
@@ -141,6 +145,10 @@ abstract class TeaProfileServiceTestBase {
 		lenient().when(resolver.resolveForComponentWithPerspectives(any(), any())).thenAnswer(inv -> defaults());
 		lenient().when(resolver.resolveForComponentWithoutPerspectiveRow(any(), any())).thenAnswer(inv -> defaults());
 		ReflectionTestUtils.setField(service, "teaProfileResolver", resolver);
+		componentService = mock(ComponentService.class);
+		entityManager = mock(EntityManager.class);
+		ReflectionTestUtils.setField(service, "componentService", componentService);
+		ReflectionTestUtils.setField(service, "entityManager", entityManager);
 
 		od = new OrganizationData();
 		od.setUuid(org);
@@ -152,6 +160,8 @@ abstract class TeaProfileServiceTestBase {
 		cd.setOrg(org);
 		cd.setName("widget");
 		lenient().when(components.getComponentData(cd.getUuid())).thenReturn(Optional.of(cd));
+		lenient().when(componentService.getComponentDataWriteLocked(any())).thenAnswer(inv -> components
+				.getComponentData(inv.getArgument(0)).orElseThrow(() -> new RelizaException("Component not found")));
 		lenient().when(perspectives.teaPerspectivesSupported()).thenReturn(true);
 		lenient().when(perspectives.teaPerspectivesOfComponent(any())).thenReturn(List.of(alpha, beta));
 		lenient().when(perspectives.teaPerspectiveRef(alpha.uuid())).thenReturn(Optional.of(alpha));

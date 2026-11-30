@@ -62,6 +62,7 @@ import io.reliza.model.WhoUpdated;
 import io.reliza.model.dto.ArtifactDto;
 import io.reliza.model.Rebom.RebomOptions;
 import io.reliza.repositories.ReleaseRepository;
+import io.reliza.repositories.ReleaseSbomRepository;
 import io.reliza.service.oss.OssReleaseService;
 import io.reliza.service.oss.OssReleaseService.AcollectionMode;
 import jakarta.persistence.EntityManager;
@@ -85,6 +86,8 @@ class SyntheticArtifactServiceTest {
 	private ArtifactService artifactService;
 	private EntityManager entityManager;
 	private ReleaseRepository releaseRepository;
+	/** FDAW-53 3.8: the release SBOM heads; names no row unless a case scripts it. */
+	private ReleaseSbomRepository releaseSbomRepository;
 	/** FDAW-5: the hook of the real retention lock; answers no pins unless a case scripts it. */
 	private ArtifactRetentionHook retentionHook;
 
@@ -105,6 +108,8 @@ class SyntheticArtifactServiceTest {
 		ReflectionTestUtils.setField(service, "artifactService", artifactService);
 		releaseRepository = mock(ReleaseRepository.class);
 		ReflectionTestUtils.setField(service, "releaseRepository", releaseRepository);
+		releaseSbomRepository = mock(ReleaseSbomRepository.class);
+		ReflectionTestUtils.setField(service, "releaseSbomRepository", releaseSbomRepository);
 		retentionHook = mock(ArtifactRetentionHook.class);
 		ArtifactRetentionLock lock = new ArtifactRetentionLock();
 		ReflectionTestUtils.setField(lock, "hook", retentionHook);
@@ -515,6 +520,59 @@ class SyntheticArtifactServiceTest {
 		order.verify(oss).saveRelease(eq(row), any(ReleaseData.class), any(), eq(false), eq(AcollectionMode.SKIP));
 		verify(shared, never()).getRelease(rd.getUuid());
 		assertEquals(ReleaseLifecycle.CANCELLED, saved(rd.getUuid()).getLifecycle());
+	}
+
+	// ---- FDAW-53 3.8 (cell S1, REQ-38): the identity holder of the engine's authority ----
+
+	/** Uploads a dto naming {@code row} (null for a new row) and answers the authority the upload ran with. */
+	private SbomWriteAuthority uploadAuthority(ReleaseData rd, UUID row) throws Exception {
+		ArtifactData uploaded = artifact(ORG);
+		when(artifactService.uploadArtifact(any(), any(), any(), any(), any())).thenReturn(uploaded.getUuid());
+		ArtifactDto dto = ArtifactDto.builder().type(ArtifactType.BOM).uuid(row).build();
+		service.upload(rd.getUuid(), dto, file(), null, WU);
+		ArgumentCaptor<SbomWriteAuthority> authority = ArgumentCaptor.forClass(SbomWriteAuthority.class);
+		verify(artifactService).uploadArtifact(any(), any(), any(), authority.capture(), eq(WU));
+		return authority.getValue();
+	}
+
+	@Test
+	void anUploadOfANewRowAsksNoHeadAndItsAuthorityAnswersNoIdentityHolder() throws Exception {
+		ReleaseData rd = release(List.of());
+
+		SbomWriteAuthority authority = uploadAuthority(rd, null);
+
+		verify(releaseSbomRepository, never()).existsByReleaseAndArtifact(any(), any());
+		assertEquals(null, authority.identityHolderOf(UUID.randomUUID()));
+		assertEquals(null, authority.identityHolderOf(null));
+	}
+
+	@Test
+	void anUploadOntoTheRowAHeadOfItsReleaseNamesAnswersTheReleasesComponentForThatRowOnly() throws Exception {
+		ReleaseData rd = release(List.of());
+		UUID row = UUID.randomUUID();
+		when(releaseSbomRepository.existsByReleaseAndArtifact(rd.getUuid(), row)).thenReturn(true);
+
+		SbomWriteAuthority authority = uploadAuthority(rd, row);
+
+		verify(releaseSbomRepository).existsByReleaseAndArtifact(rd.getUuid(), row);
+		assertEquals(COMPONENT, authority.identityHolderOf(row));
+		assertEquals(null, authority.identityHolderOf(UUID.randomUUID()));
+		assertFalse(authority.orgWideWrite());
+		assertTrue(authority.canWrite(COMPONENT));
+		assertFalse(authority.canWrite(UUID.randomUUID()));
+	}
+
+	@Test
+	void anUploadOntoARowNoHeadOfItsReleaseNamesAnswersNoIdentityHolder() throws Exception {
+		ReleaseData rd = release(List.of());
+		UUID row = UUID.randomUUID();
+		when(releaseSbomRepository.existsByReleaseAndArtifact(any(), any())).thenReturn(false);
+
+		SbomWriteAuthority authority = uploadAuthority(rd, row);
+
+		verify(releaseSbomRepository).existsByReleaseAndArtifact(rd.getUuid(), row);
+		assertEquals(null, authority.identityHolderOf(row));
+		assertFalse(authority.orgWideWrite());
 	}
 
 	// ---- reads ----

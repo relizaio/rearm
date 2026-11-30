@@ -4,6 +4,7 @@
 package io.reliza.service;
 
 import io.reliza.model.dto.notifications.LicenseSeatEventPayload;
+import io.reliza.model.dto.notifications.UpstreamAlertPayload;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -508,6 +509,14 @@ public class NotificationFanOutService {
             if (null != seatTargets) {
                 int written = writeTargetedRows(event, seatTargets);
                 log.info("Wrote {} targeted license seat deliveries for outbox event {}", written, event.getUuid());
+            }
+        }
+        // Upstream alerts (TPF-183 design 3.2) reach the org admins snapshotted in the payload, the seat events' shape.
+        if (event.getEventType() == NotificationEventType.UPSTREAM_ALERT) {
+            List<UUID> upstreamTargets = upstreamAlertTargets(event);
+            if (null != upstreamTargets) {
+                int written = writeTargetedRows(event, upstreamTargets);
+                log.info("Wrote {} targeted upstream alert deliveries for outbox event {}", written, event.getUuid());
             }
         }
         if (event.getEventType().isAgentBoardEvent()) {
@@ -1224,6 +1233,18 @@ public class NotificationFanOutService {
         }
     }
 
+    /** The administrators an upstream alert snapshotted; null when the payload cannot be read (routed as before). */
+    private List<UUID> upstreamAlertTargets(NotificationOutboxEvent event) {
+        try {
+            UpstreamAlertPayload p = UpstreamAlertRenderSupport.payload(event);
+            return null == p ? null : p.targetUsers();
+        } catch (Exception e) {
+            log.error("Unparseable upstream alert payload on event {}; routing it through the subscriptions",
+                    event.getUuid(), e);
+            return null;
+        }
+    }
+
     private List<UUID> boardTargets(NotificationOutboxEvent event) {
         try {
             io.reliza.model.dto.notifications.AgentBoardEventPayload p = Utils.OM.convertValue(event.getRecordData(),
@@ -1593,6 +1614,10 @@ public class NotificationFanOutService {
                 // License seat events (TPF-167) carry a fixed HIGH.
                 case LICENSE_SEAT_EVENT -> {
                     return LicenseSeatRenderSupport.severity();
+                }
+                // Upstream alerts (TPF-183) carry a fixed severity per kind: HIGH or MEDIUM.
+                case UPSTREAM_ALERT -> {
+                    return UpstreamAlertRenderSupport.severity(UpstreamAlertRenderSupport.payload(event));
                 }
             }
         } catch (Exception e) {

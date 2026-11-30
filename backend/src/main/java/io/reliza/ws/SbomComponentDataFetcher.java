@@ -5,6 +5,7 @@ package io.reliza.ws;
 
 import io.reliza.service.DeviceLifecycleHook;
 
+import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -63,6 +64,8 @@ import io.reliza.model.JustifiedUnknownField;
 import io.reliza.model.JustifiedUnknownInput;
 import io.reliza.model.JustifiedUnknownReason;
 import io.reliza.model.LevelOfSupport;
+import io.reliza.model.OverlayProvenance;
+import io.reliza.model.OverlayRuleRef;
 import io.reliza.model.ReleaseBranchScope;
 import io.reliza.model.ReleaseData;
 import io.reliza.model.ReleaseSbomComponent;
@@ -189,8 +192,13 @@ public class SbomComponentDataFetcher {
 			ReleaseComponentFindings findings,
 			// Display names of the support and overlay asserters, resolved once per distinct user (FDAW-14 3.7).
 			Map<UUID, String> asserterNames,
-			// The overlays of the loaded components by key, one read per response (FDAW-15 3.7).
-			Map<String, SbomComponentOverlay> overlayByKey) {}
+			// The MANUAL overlays of the loaded components by key, one read per response (FDAW-15 3.7).
+			Map<String, SbomComponentOverlay> overlayByKey,
+			// The RULE overlays of the same read (FDAW-20 3.5).
+			Map<String, SbomComponentOverlay> ruleOverlayByKey) {}
+
+	/** The overlay rows of components by key, split by provenance (FDAW-20 3.5). */
+	record OverlayRows(Map<String, SbomComponentOverlay> manual, Map<String, SbomComponentOverlay> rule) {}
 
 	/**
 	 * The release's vulnerability findings by the component of the loaded rows each one's
@@ -360,11 +368,12 @@ public class SbomComponentDataFetcher {
 			edges.sort(EDGE_SORTER);
 		}
 
-		Map<String, SbomComponentOverlay> overlayByKey = overlaysOf(orgUuid, componentByUuid.values());
+		OverlayRows overlays = overlaysOf(orgUuid, componentByUuid.values());
 		ReleaseGraphContext ctx = new ReleaseGraphContext(
 				rowByComponentUuid, componentByUuid, supportByComponentUuid, forwardEdgesBySource, deviceLifecycle,
 				orgUuid, releaseUuid, new ReleaseComponentFindings(rowByComponentUuid, componentByUuid, releaseFindings),
-				asserterNames(supportByComponentUuid.values(), overlayByKey.values()), overlayByKey);
+				asserterNames(supportByComponentUuid.values(), overlays.manual().values()), overlays.manual(),
+				overlays.rule());
 		List<Map<String, Object>> dtos = rows.stream()
 				.map(SbomComponentDataFetcher::toDto)
 				.toList();
@@ -668,6 +677,8 @@ public class SbomComponentDataFetcher {
 				parseIsoDate(endOfSupportDate, "endOfSupportDate"),
 				parseIsoDate(endOfLifeDate, "endOfLifeDate"),
 				supportNotes, null, reason, unknownInput(endOfSupportUnknown), false));
+		// FDAW-161 3.4 item 1: the request's own pair, refused before authorization and before any read
+		refused(() -> SbomComponentService.requireNoBulkClaimConflict(request));
 		// Minted here, once, BEFORE the empty-input return, so every response carries the same
 		// id the write used and there is exactly one place this value comes from.
 		//
@@ -763,6 +774,8 @@ public class SbomComponentDataFetcher {
 				parseIsoDate(endOfSupportDate, "endOfSupportDate"),
 				parseIsoDate(endOfLifeDate, "endOfLifeDate"),
 				supportNotes, null, reason, unknownInput(endOfSupportUnknown), false));
+		// FDAW-161 3.4 item 1: the request's own pair, refused before authorization and before any read
+		refused(() -> SbomComponentService.requireNoBulkClaimConflict(request));
 		refused(() -> SbomComponentService.requireSelectorFact(request));
 		// 2 to 4
 		SelectorScope scope = selectorScope(orgUuid, releaseUuid);
@@ -945,6 +958,9 @@ public class SbomComponentDataFetcher {
 			@InputArgument("reason") String reason,
 			@InputArgument("endOfSupportUnknown") Map<String, Object> endOfSupportUnknown,
 			@InputArgument("clearEndOfSupportUnknown") Boolean clearEndOfSupportUnknown) throws RelizaException {
+		// An empty ID! reaches here as a null UUID (DGS converts it without a conversion error);
+		// refuse it with the conversion handler's own text, before anything reads (FDAW-183 T-2).
+		if (null == sbomComponentUuid) throw new RelizaException("sbomComponentUuid: not a uuid");
 		// FIRST: the request parsed and its texts bounded with no database access (FDAW-14 3.8 step 1).
 		//
 		// CALLER-SUPPLIED assessment instant: when the human actually assessed, which is not
@@ -961,6 +977,10 @@ public class SbomComponentDataFetcher {
 				// constructor's job; doing it here too would be a second place to keep right.
 				null == clearMilestones ? null : Set.copyOf(clearMilestones),
 				reason, unknownInput(endOfSupportUnknown), Boolean.TRUE.equals(clearEndOfSupportUnknown)));
+		// The end-of-support unknown's pure request rules, before any read: a refused code (a HASH-only
+		// code on END_OF_SUPPORT, for one) is a BAD_REQUEST naming the field and the code, never an
+		// internal error (FDAW-183 3.1). applySupport keeps its own call for the other write paths.
+		refused(() -> SbomComponentService.validateEndOfSupportUnknown(request));
 		JwtAuthenticationToken auth = (JwtAuthenticationToken) SecurityContextHolder.getContext().getAuthentication();
 		var oud = userService.getUserDataByAuth(auth);
 		SbomComponent sc = sbomComponentService.getSbomComponent(sbomComponentUuid)
@@ -982,7 +1002,16 @@ public class SbomComponentDataFetcher {
 		// The date-ordering check runs inside the service against the EFFECTIVE dates --
 		// staged this call plus whatever is already stored for an untouched milestone -- so it
 		// is re-validated on each attempt against the latest row.
-		sbomComponentService.setSbomComponentSupportWithRetry(sbomComponentUuid, request, assertedBy);
+		//
+		// Every IllegalArgumentException the write core throws is a fixed refusal text (FDAW-183 3.2), so
+		// it is a BAD_REQUEST here, as saveVendoredSupport and the bulk loop already report it; the
+		// global handler keeps treating a stray IAE as a fault. Nothing is written: the REQUIRES_NEW
+		// attempt rolls back and the retry catches only OptimisticLockingFailureException.
+		try {
+			sbomComponentService.setSbomComponentSupportWithRetry(sbomComponentUuid, request, assertedBy);
+		} catch (IllegalArgumentException e) {
+			throw new RelizaException(e.getMessage());
+		}
 		SbomComponent updated = sbomComponentService.getSbomComponent(sbomComponentUuid)
 				.orElseThrow(() -> new RelizaException("sbom component not found"));
 		// Mutation response is org-scoped (no enclosing release) -> no device-EOL anchor;
@@ -1065,7 +1094,8 @@ public class SbomComponentDataFetcher {
 			SbomComponent sc = ctx.componentByUuid().get(componentUuid);
 			if (sc == null) return null;
 			return toComponentDto(sc, ctx.supportByComponentUuid().get(componentUuid),
-					ctx.deviceLifecycle(), ctx.asserterNames(), ctx.overlayByKey().get(sc.getCanonicalPurl()));
+					ctx.deviceLifecycle(), ctx.asserterNames(), ctx.overlayByKey().get(sc.getCanonicalPurl()),
+					ctx.ruleOverlayByKey().get(sc.getCanonicalPurl()));
 		}
 		// Defensive fallback if this resolver is reached outside the top-level
 		// query path (no localContext); behaves like the original single-row
@@ -1082,10 +1112,10 @@ public class SbomComponentDataFetcher {
 	 * UNKNOWN. Public for {@link SbomComponentOverlayDataFetcher}, through this bean's proxy.
 	 */
 	public Map<String, Object> componentDtoOf(SbomComponent sc, SupportData support) {
-		Map<String, SbomComponentOverlay> overlays = overlaysOf(sc.getOrg(), List.of(sc));
+		OverlayRows overlays = overlaysOf(sc.getOrg(), List.of(sc));
 		return toComponentDto(sc, support, null,
-				asserterNames(null == support ? List.of() : List.of(support), overlays.values()),
-				overlays.get(sc.getCanonicalPurl()));
+				asserterNames(null == support ? List.of() : List.of(support), overlays.manual().values()),
+				overlays.manual().get(sc.getCanonicalPurl()), overlays.rule().get(sc.getCanonicalPurl()));
 	}
 
 	/** Display names of the overlays' asserters. Public for {@link SbomComponentOverlayDataFetcher}. */
@@ -1093,15 +1123,20 @@ public class SbomComponentDataFetcher {
 		return asserterNames(List.of(), overlays);
 	}
 
-	/** The overlays of the components by key, one read (FDAW-15 3.7). */
-	private Map<String, SbomComponentOverlay> overlaysOf(UUID orgUuid, Collection<SbomComponent> components) {
-		if (null == orgUuid || components.isEmpty()) return Map.of();
+	/**
+	 * The overlays of the components by key, one read (FDAW-15 3.7), each row in the map of its provenance
+	 * (FDAW-20 3.5): V117's unique key allows one row per key and provenance, so whatever order the rows were
+	 * written or read in, {@code overlay} is the MANUAL row and {@code ruleOverlay} the RULE row.
+	 */
+	private OverlayRows overlaysOf(UUID orgUuid, Collection<SbomComponent> components) {
+		if (null == orgUuid || components.isEmpty()) return new OverlayRows(Map.of(), Map.of());
 		List<String> keys = components.stream().map(SbomComponent::getCanonicalPurl).toList();
-		Map<String, SbomComponentOverlay> byKey = new HashMap<>();
+		Map<String, SbomComponentOverlay> manual = new HashMap<>();
+		Map<String, SbomComponentOverlay> rule = new HashMap<>();
 		for (SbomComponentOverlay o : sbomComponentOverlayRepository.findByOrgAndCanonicalPurlIn(orgUuid, keys)) {
-			byKey.putIfAbsent(o.getCanonicalPurl(), o);
+			(OverlayProvenance.RULE == o.getProvenance() ? rule : manual).put(o.getCanonicalPurl(), o);
 		}
-		return byKey;
+		return new OverlayRows(manual, rule);
 	}
 
 	/**
@@ -1359,18 +1394,20 @@ public class SbomComponentDataFetcher {
 	/** As below, without an overlay. */
 	static Map<String, Object> toComponentDto(SbomComponent sc,
 			SupportData support, DeviceLifecycle device, Map<UUID, String> asserterNames) {
-		return toComponentDto(sc, support, device, asserterNames, null);
+		return toComponentDto(sc, support, device, asserterNames, null, null);
 	}
 
 	/**
 	 * As above, with the asserters' display names: {@code assertedByName} of the level and of the
 	 * end-of-support justified unknown (FDAW-14 3.7, 3.8), from a map resolved once per distinct user, and
-	 * the component's overlay (FDAW-15 3.7), null when no row exists.
+	 * the component's MANUAL overlay (FDAW-15 3.7) and its RULE overlay (FDAW-20 3.5), each null when no
+	 * such row exists.
 	 */
 	static Map<String, Object> toComponentDto(SbomComponent sc, SupportData support, DeviceLifecycle device,
-			Map<UUID, String> asserterNames, SbomComponentOverlay overlay) {
+			Map<UUID, String> asserterNames, SbomComponentOverlay overlay, SbomComponentOverlay ruleOverlay) {
 		Map<String, Object> dto = new LinkedHashMap<>();
 		dto.put("overlay", toOverlayDto(overlay, asserterNames));
+		dto.put("ruleOverlay", toOverlayDto(ruleOverlay, asserterNames));
 		dto.put("uuid", sc.getUuid());
 		dto.put("canonicalPurl", sc.getCanonicalPurl());
 		dto.put("latestVersion", sc.getLatestVersion());
@@ -1495,6 +1532,18 @@ public class SbomComponentDataFetcher {
 		dto.put("assertedByName", null == d.assertedBy() ? null : asserterNames.get(d.assertedBy()));
 		dto.put("assertedAt", d.assertedAt());
 		dto.put("supplierBulkAct", d.supplierBulkAct());
+		dto.put("rules", null == d.rules() ? null : d.rules().stream().map(SbomComponentDataFetcher::toRuleRefDto)
+				.toList());
+		return dto;
+	}
+
+	/** The wire {@code OverlayRuleRef}. */
+	static Map<String, Object> toRuleRefDto(OverlayRuleRef r) {
+		Map<String, Object> dto = new LinkedHashMap<>();
+		dto.put("field", r.field().name());
+		dto.put("rule", r.rule());
+		dto.put("version", r.version());
+		dto.put("name", r.name());
 		return dto;
 	}
 
@@ -1556,12 +1605,14 @@ public class SbomComponentDataFetcher {
 	 * normalises to UTC. Null/blank means "not supplied" (the service uses now); anything
 	 * else that will not parse is an error, never a silent fallback to now -- quietly
 	 * substituting the wrong date is how an attestation stops being evidence.
+	 * A value that parses but has no UTC instant (the OffsetDateTime range ends) is refused
+	 * the same way (FDAW-183 T-1).
 	 */
 	static ZonedDateTime parseAssessedAt(String value) throws RelizaException {
 		if (value == null || value.isBlank()) return null;
 		try {
 			return OffsetDateTime.parse(value).atZoneSameInstant(ZoneOffset.UTC);
-		} catch (DateTimeParseException dtpe) {
+		} catch (DateTimeException dte) {
 			throw new RelizaException("assessedAt must be an RFC-3339 instant, got: " + value);
 		}
 	}

@@ -13,7 +13,7 @@ import io.reliza.model.ReleaseSbomJustificationAudit;
 
 /**
  * The insert-only history of hash justification writes (FDAW-14 3.1 item 2). A plain {@link Repository}:
- * the insert and reads only, no update and no delete; the V109 trigger refuses both from any other SQL
+ * the insert and reads only, no update and no delete; the V110 trigger refuses both from any other SQL
  * path.
  */
 public interface ReleaseSbomJustificationAuditRepository extends Repository<ReleaseSbomJustificationAudit, UUID> {

@@ -31,7 +31,7 @@ import lombok.extern.slf4j.Slf4j;
  * raises them as the migration's failure. The callback never throws, opens no connection and reads
  * no table: an exception in a callback would fail the migration.
  *
- * <p>Convention for data migrations (V113 and after):
+ * <p>Convention for data migrations (V114 and after):
  * <ol>
  * <li>Counts and identifiers a migration reports are {@code RAISE NOTICE} lines (SQL state
  * {@code 00000}). The deploy log carries each twice at INFO: as {@code migration V<n> notice: <text>}
@@ -56,10 +56,10 @@ import lombok.extern.slf4j.Slf4j;
  * in {@code backend/application.yaml} ({@code SET client_min_messages TO NOTICE}) is run by Flyway on
  * every connection it opens, so the migration statements run in a session that admits notices.
  *
- * <p>V107 ({@code V107__submissions_state_final_cancelled.sql}, FDAW-8) says in its header that its
+ * <p>V108 ({@code V108__submissions_state_final_cancelled.sql}, FDAW-8) says in its header that its
  * counts are "printed as NOTICEs in the Flyway log". That sentence means Flyway's INFO line
- * {@code DB: <text>} and, on a database that applies V107 after FDAW-47, also
- * {@code migration V107 notice: <text>}. V107 is not edited to say so: Flyway checksums the whole
+ * {@code DB: <text>} and, on a database that applies V108 after FDAW-47, also
+ * {@code migration V108 notice: <text>}. V108 is not edited to say so: Flyway checksums the whole
  * file, comments included, and every database that has applied it would refuse to start.
  */
 @Slf4j

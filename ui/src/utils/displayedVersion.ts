@@ -8,8 +8,8 @@ import { isSchemaDriftError, type DriftFallbackClient } from './graphqlDriftFall
  * the support addendum and the device support statement; it never replaces the release version.
  *
  * Read and written by its own two documents, never the shared single-release ones: the CE schema
- * lacks the field until the CE catch-up, and a field it lacks in a shared document would invalidate
- * that whole document there (releaseFragmentsSchemaDrift.spec.ts). Reads and writes run with
+ * lacked the field until the CE catch-up (FDAW-194), and a field a backend lacks in a shared document
+ * would invalidate that whole document there (releaseFragmentsSchemaDrift.spec.ts). Reads and writes run with
  * fetchPolicy 'no-cache', as the declared licence's do.
  */
 

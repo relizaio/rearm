@@ -12,6 +12,7 @@ import java.util.OptionalInt;
 import java.util.Set;
 import java.util.UUID;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -46,6 +47,11 @@ import lombok.extern.slf4j.Slf4j;
  * that could not at that moment have stored one: it attaches and makes its component a holder, but
  * a holder reached only through copies never authorizes an update.
  *
+ * <p>A release SBOM identity's own row is held by the identity's release's component for the
+ * engine's upload, whether or not anything lists the row ({@link SbomWriteAuthority#identityHolderOf},
+ * FDAW-53 3.8); an unlisted serial still needs organization-wide write for every other principal
+ * (SCORE-52 T-15).
+ *
  * <p>Also records a refusal on the target release ({@link #recordRefusal}).
  */
 @Slf4j
@@ -67,6 +73,13 @@ public class SbomUpdateGuard {
 	private final ReleaseRepository releaseRepository;
 	private final EntityManager entityManager;
 	private final RebomService rebomService;
+
+	/**
+	 * The read-only guarantee of the ingested snapshot (TPF-182 design 3.9, TPF-195 path 10). Absent in CE, where nothing
+	 * is ingested and the lineage of an upload is not read before the organization-wide shortcut.
+	 */
+	@Autowired(required = false)
+	private UpstreamSnapshotGuard upstreamSnapshotGuard;
 
 	public SbomUpdateGuard(ArtifactRepository artifactRepository, ArtifactAttachmentGuard artifactAttachmentGuard,
 			ReleaseRebomRepository releaseRebomRepository, @Lazy SharedReleaseService sharedReleaseService,
@@ -169,7 +182,10 @@ public class SbomUpdateGuard {
 
 	/**
 	 * Rule B for an upload of {@code serialNumber} at {@code uploadedVersion}: refuses it, or answers
-	 * what the accepted upload is. Each step is a cheap exit before the next:
+	 * what the accepted upload is. In ReARM Pro the lineage's rows are read first, and an upload above the highest
+	 * version they record is refused for every principal when an ingested row holds the lineage (TPF-195, path 10:
+	 * {@link UpstreamSnapshotGuard#refuseLineageOfIngested}); the steps below then reuse that read. Each step is a
+	 * cheap exit before the next:
 	 * <ol>
 	 * <li>organization-wide write: {@code AUTHOR}, no read;</li>
 	 * <li>no artifact of the organization records the serialNumber: one rebom read. rebom holds no
@@ -181,7 +197,9 @@ public class SbomUpdateGuard {
 	 * {@code AUTHOR} when the principal stands behind the serialNumber ({@link #authorizesReupload}),
 	 * {@code COPY} otherwise;</li>
 	 * <li>every holder of every row (containers included) must be writable, and a row whose holders
-	 * do not resolve refuses;</li>
+	 * do not resolve refuses; for the engine's upload onto a release SBOM identity's own row, the
+	 * release's component counts among that row's holders, listed or not
+	 * ({@link SbomWriteAuthority#identityHolderOf}, FDAW-53 3.8);</li>
 	 * <li>at least one holder must be reached through a row that is not a copy: {@code AUTHOR};
 	 * otherwise refused.</li>
 	 * </ol>
@@ -194,16 +212,27 @@ public class SbomUpdateGuard {
 	 */
 	public UploadKind refuseUnauthorizedUpdate(UUID org, UUID serialNumber, String serialKeyText,
 			int uploadedVersion, SbomWriteAuthority authority, String serialAsSent) throws RelizaException {
+		// The ingested snapshot (TPF-195, path 10), before the organization-wide shortcut because it refuses every
+		// caller: a new version of a lineage an ingested row holds can only come from its upstream source. Keyed on the
+		// artifact rows of the lineage, which both the CycloneDX and the SPDX update arm of ArtifactService reach.
+		List<Artifact> rows = null;
+		if (null != upstreamSnapshotGuard) {
+			rows = artifactRepository.findBomArtifactsByOrgAndInternalBom(org.toString(), serialNumber.toString());
+			if (!rows.isEmpty() && uploadedVersion > recordedMax(rows)) {
+				upstreamSnapshotGuard.refuseLineageOfIngested(org, rows.stream().map(Artifact::getUuid).toList());
+			}
+		}
 		if (authority.orgWideWrite()) {
 			return UploadKind.AUTHOR;
 		}
-		List<Artifact> rows = artifactRepository.findBomArtifactsByOrgAndInternalBom(org.toString(),
-				serialNumber.toString());
+		if (null == rows) {
+			rows = artifactRepository.findBomArtifactsByOrgAndInternalBom(org.toString(), serialNumber.toString());
+		}
 		if (rows.isEmpty()) {
 			return classifyRebomOnlySerialNumber(org, serialNumber, serialKeyText, uploadedVersion, authority,
 					serialAsSent);
 		}
-		int recordedMax = rows.stream().mapToInt(row -> versionOf(ArtifactData.dataFromRecord(row))).max().orElse(0);
+		int recordedMax = recordedMax(rows);
 		if (uploadedVersion <= recordedMax) {
 			return authorizesReupload(org, rows, authority) ? UploadKind.AUTHOR : UploadKind.COPY;
 		}
@@ -212,6 +241,27 @@ public class SbomUpdateGuard {
 			throw refusal(org, serialNumber, uploadedVersion, walk.seen(), authority, serialAsSent);
 		}
 		return UploadKind.AUTHOR;
+	}
+
+	/**
+	 * The components holding the BOM rows of {@code serialAsSent} in {@code org}: the union of
+	 * {@link ArtifactAttachmentGuard#holdersOfArtifact} over the rows {@link #refuseUnauthorizedUpdate} walks,
+	 * a row whose holders do not resolve adding what was found. The text is parsed as the guard's caller parses
+	 * it ({@link #canonicalSerialNumber}); one that is not a serialNumber answers the empty set. For the
+	 * Rebuild failure text only (FDAW-31 3.8, text 25), which decides itself which of them a person may see;
+	 * the refusal itself still names no holder.
+	 */
+	public Set<UUID> holderComponentsOf(UUID org, String serialAsSent) {
+		Optional<UUID> serialNumber = canonicalSerialNumber(serialAsSent);
+		if (null == org || serialNumber.isEmpty()) {
+			return Set.of();
+		}
+		Set<UUID> holders = new LinkedHashSet<>();
+		for (Artifact row : artifactRepository.findBomArtifactsByOrgAndInternalBom(org.toString(),
+				serialNumber.get().toString())) {
+			holders.addAll(artifactAttachmentGuard.holdersOfArtifact(org, row.getUuid()).components());
+		}
+		return holders;
 	}
 
 	/** Step 2 (b): no artifact row records the serialNumber, so rebom's own record decides. */
@@ -294,17 +344,28 @@ public class SbomUpdateGuard {
 			if (h.unresolved()) {
 				return new HolderWalk(WalkVerdict.DENIED, seen.size());
 			}
-			for (UUID component : h.components()) {
+			Set<UUID> components = h.components();
+			UUID identityHolder = authority.identityHolderOf(row.getUuid());
+			if (null != identityHolder) {
+				components = new LinkedHashSet<>(components);
+				components.add(identityHolder);
+			}
+			for (UUID component : components) {
 				if (seen.add(component) && !authority.canWrite(component)) {
 					return new HolderWalk(WalkVerdict.DENIED, seen.size());
 				}
 			}
 			if (!copy) {
-				authorizing.addAll(h.components());
+				authorizing.addAll(components);
 			}
 		}
 		return new HolderWalk(authorizing.isEmpty() ? WalkVerdict.NO_AUTHORIZING_HOLDER : WalkVerdict.AUTHORIZED,
 				seen.size());
+	}
+
+	/** The highest version the artifact rows of a lineage record. */
+	private static int recordedMax(List<Artifact> rows) {
+		return rows.stream().mapToInt(row -> versionOf(ArtifactData.dataFromRecord(row))).max().orElse(0);
 	}
 
 	private static int versionOf(ArtifactData ad) {

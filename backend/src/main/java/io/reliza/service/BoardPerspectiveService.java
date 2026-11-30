@@ -261,6 +261,15 @@ public class BoardPerspectiveService {
 						+ " that change: have one add the component to " + labels(board.getOrg(), missing)
 						+ " first, then publish again");
 			}
+			if (x.autoPublishStarts()) {
+				// task FDAW-36 (3.3a): a start of publish at shipped needs an organization admin too
+				List<UUID> missing = minus(real, new ArrayList<>(nextMembership(cd, List.of(), List.of())));
+				throw new RelizaException("adopting component " + cd.getName() + " (" + cd.getUuid() + ") for the "
+						+ spec + " documents of board " + board.getName() + " would turn on publish at shipped through"
+						+ " the TEA profile of " + teaProfileService.sourceLabelOf(x) + "; only an organization admin"
+						+ " can make that change: have one add the component to " + labels(board.getOrg(), missing)
+						+ " first, then publish again");
+			}
 		}
 		joinAdoptedDocumentComponent(board, component, wu);
 	}
@@ -298,6 +307,13 @@ public class BoardPerspectiveService {
 				throw new RelizaException("changing the board's perspectives (" + changeLabel(board.getOrg(), added, removed)
 						+ ") makes document component " + ocd.get().getName() + " resolve to the PUBLIC TEA profile of "
 						+ teaProfileService.sourceLabelOf(x) + "; only an organization admin can do that");
+			}
+			if (x.autoPublishStarts() && TeaProfileService.TeaCaller.ORG_ADMIN != caller) {
+				// task FDAW-36 (3.3a): the board's standing has no right on an object, so a start needs an admin
+				throw new RelizaException("changing the board's perspectives (" + changeLabel(board.getOrg(), added, removed)
+						+ ") turns on publish at shipped for document component " + ocd.get().getName()
+						+ " through the TEA profile of " + teaProfileService.sourceLabelOf(x)
+						+ "; only an organization admin can do that");
 			}
 		}
 		for (UUID component : components) {

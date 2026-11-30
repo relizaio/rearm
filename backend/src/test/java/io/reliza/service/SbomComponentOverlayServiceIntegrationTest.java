@@ -5,12 +5,15 @@ package io.reliza.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -21,7 +24,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import io.reliza.common.AdvisoryLockKey;
+import io.reliza.common.Utils;
 import io.reliza.common.VendoredIdentifier;
+import io.reliza.model.LevelOfSupport;
+import io.reliza.model.Organization;
 import io.reliza.model.OverlayKind;
 import io.reliza.model.OverlayProvenance;
 import io.reliza.model.ReleaseData;
@@ -29,6 +35,9 @@ import io.reliza.model.SbomComponent;
 import io.reliza.model.SbomComponentOverlay;
 import io.reliza.model.SbomComponentOverlayAudit;
 import io.reliza.model.SbomComponentOverlayPatch;
+import io.reliza.model.SupportAttestationRequest;
+import io.reliza.model.dto.ExportMetadataOptions;
+import tools.jackson.databind.JsonNode;
 
 /** FDAW-15 row 3 (REQ-3, REQ-9): the overlay writes. */
 class SbomComponentOverlayServiceIntegrationTest extends SbomComponentOverlayTestBase {
@@ -244,5 +253,71 @@ class SbomComponentOverlayServiceIntegrationTest extends SbomComponentOverlayTes
 		assertEquals(3, overlayOf(key).getRevision());
 		assertEquals(3, auditOf(key).get(2).getRevision());
 		assertFalse(auditOf(key).get(2).isRemoved());
+	}
+
+	private static final String DOSE = "libdosecalc";
+
+	private JsonNode exportedWithKeylessDose(Organization o) {
+		JsonNode bom = Utils.OM.readTree("""
+			{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"type":"library","name":"libdosecalc","version":"3.1"}]}""");
+		return releaseService.applyExportMetadata(bom, o.getUuid(), UUID.randomUUID(), ExportMetadataOptions.callerSilent(),
+				null);
+	}
+
+	private Map<String, Object> supportRowOf(UUID component) {
+		return jdbc.queryForMap("SELECT uuid::text AS u, canonical_purl, support_data::text AS d, revision, "
+				+ "last_updated_date::text AS lu FROM rearm.sbom_component_support WHERE sbom_component_uuid = ?", component);
+	}
+
+	/**
+	 * FDAW-151 T-3 (threat 1): two organizations describe the same keyless {@code libdosecalc 3.1}, so their keys
+	 * are equal; every row stays its organization's on describe, attest, remove and export.
+	 */
+	@Test
+	void twoOrganizationsWithEqualVendoredKeysKeepTheirRowsApart() throws Exception {
+		Organization a = org;
+		Organization b = testInitializer.obtainOrganization();
+		ReleaseData rdA = releaseOfOrg();
+		ReleaseData rdB = sharedReleaseService.getReleaseData(componentReleaseIn(b, null).release()).orElseThrow();
+		String key = VendoredIdentifier.mint(a.getUuid(), DOSE, "3.1");
+		assertEquals(key, VendoredIdentifier.mint(b.getUuid(), DOSE, "3.1"));
+		assertEquals("pkg:generic/vendored/libdosecalc@3.1", key);
+
+		overlayService.describeVendored(rdA, DOSE, "3.1", supplier("Acme"), null, random());
+		overlayService.describeVendored(rdB, DOSE, "3.1", supplier("Beta"), null, random());
+		assertEquals(2, count("sbom_component_overlays", "canonical_purl = ? AND org IN (?, ?)", key, a.getUuid(),
+				b.getUuid()));
+		assertEquals("Beta", overlayService.vendoredOverlay(b.getUuid(), key).orElseThrow().getRecordData().supplier());
+		assertEquals("Acme", overlayService.vendoredOverlay(a.getUuid(), key).orElseThrow().getRecordData().supplier());
+
+		UUID bornA = overlayService.saveVendoredSupport(rdA, DOSE, "3.1", new SupportAttestationRequest(
+				LevelOfSupport.ACTIVELY_MAINTAINED, null, null, null, null, null, null, null, null, Set.of(), null), random());
+		Map<String, Object> rowA = supportRowOf(bornA);
+		long auditA = count("sbom_component_support_audit", "sbom_component_uuid = ?", bornA);
+		UUID bornB = overlayService.saveVendoredSupport(rdB, DOSE, "3.1", new SupportAttestationRequest(
+				LevelOfSupport.ACTIVELY_MAINTAINED, null, null, null, null, null, null, null, null, Set.of(), null), random());
+		assertNotEquals(bornA, bornB);
+		assertEquals(1, count("sbom_components", "org = ? AND canonical_purl = ?", a.getUuid(), key));
+		assertEquals(1, count("sbom_components", "org = ? AND canonical_purl = ?", b.getUuid(), key));
+		assertEquals(rowA, supportRowOf(bornA), "B's attestation leaves A's support row");
+		assertEquals(auditA, count("sbom_component_support_audit", "sbom_component_uuid = ?", bornA));
+
+		JsonNode exportA = exportedWithKeylessDose(a).get("components").get(0);
+		JsonNode exportB = exportedWithKeylessDose(b).get("components").get(0);
+		assertEquals(VendoredIdentifier.exportPurl(key), exportA.get("purl").asText());
+		assertEquals(VendoredIdentifier.exportPurl(key), exportB.get("purl").asText());
+		assertEquals("Acme", exportA.get("supplier").get("name").asText());
+		assertEquals("Beta", exportB.get("supplier").get("name").asText());
+
+		Map<String, Object> overlayB = jdbc.queryForMap("SELECT uuid::text AS u, revision, record_data::text AS d FROM "
+				+ "rearm.sbom_component_overlays WHERE org = ? AND canonical_purl = ?", b.getUuid(), key);
+		Map<String, Object> rowB = supportRowOf(bornB);
+		overlayService.removeVendoredDescription(rdA, DOSE, "3.1", "wrong code", random());
+		assertTrue(overlayService.vendoredOverlay(a.getUuid(), key).isEmpty());
+		assertEquals(overlayB, jdbc.queryForMap("SELECT uuid::text AS u, revision, record_data::text AS d FROM "
+				+ "rearm.sbom_component_overlays WHERE org = ? AND canonical_purl = ?", b.getUuid(), key));
+		assertEquals(1, count("sbom_components", "uuid = ? AND org = ? AND canonical_purl = ?", bornB, b.getUuid(), key));
+		assertEquals(rowB, supportRowOf(bornB));
+		assertEquals("Beta", exportedWithKeylessDose(b).get("components").get(0).get("supplier").get("name").asText());
 	}
 }

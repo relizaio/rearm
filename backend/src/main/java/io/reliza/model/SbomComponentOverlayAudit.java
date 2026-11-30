@@ -19,7 +19,7 @@ import jakarta.persistence.Table;
 
 /**
  * One overlay write: the after-image, who, why and under which bulk act (FDAW-15 3.1). Insert-only in three
- * layers: the service only inserts, the repository offers no update or delete, and the V116 trigger refuses
+ * layers: the service only inserts, the repository offers no update or delete, and the V117 trigger refuses
  * both from every other SQL path. {@code removed} marks the row of a removed description, which holds the
  * row's last after-image.
  */
@@ -43,6 +43,11 @@ public class SbomComponentOverlayAudit implements Serializable {
 	@Enumerated(EnumType.STRING)
 	@Column(nullable = false)
 	private OverlayKind kind;
+
+	/** The provenance of the row this write was of (FDAW-20 3.3); V119 defaults older rows to MANUAL. */
+	@Enumerated(EnumType.STRING)
+	@Column(nullable = false)
+	private OverlayProvenance provenance = OverlayProvenance.MANUAL;
 
 	@Column(nullable = false)
 	private int revision;
@@ -79,6 +84,9 @@ public class SbomComponentOverlayAudit implements Serializable {
 
 	public OverlayKind getKind() { return kind; }
 	public void setKind(OverlayKind kind) { this.kind = kind; }
+
+	public OverlayProvenance getProvenance() { return provenance; }
+	public void setProvenance(OverlayProvenance provenance) { this.provenance = provenance; }
 
 	public int getRevision() { return revision; }
 	public void setRevision(int revision) { this.revision = revision; }

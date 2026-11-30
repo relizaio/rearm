@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -21,6 +22,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.core.io.ByteArrayResource;
@@ -32,6 +34,7 @@ import io.reliza.common.CommonVariables.Removable;
 import io.reliza.common.CommonVariables.StatusEnum;
 import io.reliza.common.CommonVariables.TableName;
 import io.reliza.common.CommonVariables.TagRecord;
+import io.reliza.common.LogSafe;
 import io.reliza.common.Utils;
 import io.reliza.exceptions.MergedSbomUnavailableException;
 import io.reliza.exceptions.RelizaException;
@@ -57,6 +60,8 @@ import io.reliza.model.ReleaseData.ReleaseUpdateEvent;
 import io.reliza.model.ReleaseData.ReleaseUpdateScope;
 import io.reliza.model.ReleaseSbomRef;
 import io.reliza.model.ReleaseSbomWriter;
+import io.reliza.model.ReleaseVexRef;
+import io.reliza.model.ReleaseVexVersionData;
 import io.reliza.model.SbomProfileData;
 import io.reliza.model.SbomProfileData.SbomInternalMetadata;
 import io.reliza.model.SbomProfileData.SbomSupportMetadata;
@@ -71,11 +76,13 @@ import io.reliza.model.TeaProfileData.TeaVisibility;
 import io.reliza.model.TeaPublication;
 import io.reliza.model.TeaPublicationData;
 import io.reliza.model.TeaPublicationData.TeaAggregateArtifact;
+import io.reliza.model.TeaPublicationData.TeaVexArtifact;
 import io.reliza.model.TeaPublishedCollection;
 import io.reliza.model.TeaPublishedCollectionData;
 import io.reliza.model.TeaPublishedCollectionData.TeaArtifactOrigin;
 import io.reliza.model.TeaPublishedCollectionData.TeaPublishedEntry;
 import io.reliza.model.WhoUpdated;
+import io.reliza.model.dto.ArtifactDto;
 import io.reliza.model.dto.ExportMetadataOptions;
 import io.reliza.model.tea.TeaArtifactType;
 import io.reliza.model.tea.TeaChecksumType;
@@ -86,11 +93,15 @@ import io.reliza.model.tea.publication.TeaArtifactDocument;
 import io.reliza.model.tea.publication.TeaArtifactFormatDocument;
 import io.reliza.model.tea.publication.TeaChecksumDocument;
 import io.reliza.repositories.ComponentRepository;
+import io.reliza.repositories.ReleaseRepository;
 import io.reliza.repositories.TeaPublicationRepository;
 import io.reliza.repositories.TeaPublicationRepository.TeaPublicationHeadView;
 import io.reliza.repositories.TeaPublishedCollectionRepository;
 import io.reliza.service.ReleaseService.PublicationMergeRequest;
 import io.reliza.service.SbomProfileResolver.SbomProfileResolution;
+import io.reliza.service.TeaExtraDocumentHook.TeaExtraDocument;
+import io.reliza.service.TeaExtraDocumentHook.TeaPackageProfile;
+import io.reliza.service.TeaExtraDocumentHook.TeaSkipKind;
 import io.reliza.service.TeaProfileResolver.TeaProfileSource;
 import io.reliza.service.TeaProfileResolver.TeaResolutionStatus;
 import io.reliza.service.TeaProfileResolver.TeaResolvedProfile;
@@ -101,6 +112,7 @@ import io.reliza.service.oss.OssReleaseService;
 import io.reliza.service.oss.OssReleaseService.AcollectionMode;
 import io.reliza.service.tea.TeaExternalUrl;
 import io.reliza.service.tea.TeaTransformerService;
+import io.reliza.service.tea.VdrSnapshotIdentity;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import lombok.extern.slf4j.Slf4j;
@@ -124,6 +136,14 @@ public class TeaPublicationService {
 	/** PUBLISH refuses a PUBLISHED head, REPUBLISH a missing one; PUBLISH_OR_REPUBLISH (part 6) takes both. */
 	public enum TeaPublishMode { PUBLISH, REPUBLISH, PUBLISH_OR_REPUBLISH }
 
+	/**
+	 * What a publish does with a release that has no SBOM for an SBOM profile name of its TEA profile (task
+	 * TPF-257): REFUSE (the default, also for an absent or null policy) refuses the act with NO_SBOM_ARTIFACTS as
+	 * before; PUBLISH_WITHOUT_AGGREGATE leaves that name out of the act and publishes everything else. It covers the
+	 * whole act, the release and every child the product cascade publishes; no other refusal is tolerated.
+	 */
+	public enum TeaNoSbomPolicy { REFUSE, PUBLISH_WITHOUT_AGGREGATE }
+
 	public enum TeaPublicationState { PUBLISHED, HIDDEN }
 
 	public enum TeaPublishOutcome { PUBLISHED, REPUBLISHED, UNCHANGED }
@@ -144,7 +164,11 @@ public class TeaPublicationService {
 	}
 
 	public enum TeaRideAlongStatus { PUBLISHED, SKIPPED_NO_RAW_BYTES, SKIPPED_NO_CHECKSUM,
-			SKIPPED_VERSION_NOT_INTEGER, SKIPPED_SIGNATURE_TYPE, SKIPPED_NO_DOWNLOAD_LINK, SKIPPED_LINK_NOT_HTTP_URL }
+			SKIPPED_VERSION_NOT_INTEGER, SKIPPED_SIGNATURE_TYPE, SKIPPED_NO_DOWNLOAD_LINK, SKIPPED_LINK_NOT_HTTP_URL,
+			SKIPPED_VDR_SNAPSHOT }
+
+	/** The detail of a SKIPPED_VDR_SNAPSHOT outcome (FDAW-80): a fixed text with no name, uuid or exception text. */
+	static final String VDR_SNAPSHOT_SKIP_DETAIL = "a VDR snapshot stored by a release action is not published on TEA";
 
 	public enum TeaExposureState { PUBLIC, PRIVATE, CONCEALED }
 
@@ -161,16 +185,27 @@ public class TeaPublicationService {
 	/**
 	 * A publish request; the four-argument form is the interactive lane, which part 6 must not use.
 	 * {@code gate} is null for every caller but part 6's automatic publish (task TEA-7, round 3,
-	 * T-7): the five- and four-argument forms carry none.
+	 * T-7): the five- and four-argument forms carry none. {@code noSbom} (task TPF-257) is REFUSE for
+	 * the four-, five- and six-argument forms and for null: only a caller that names
+	 * PUBLISH_WITHOUT_AGGREGATE publishes a release without an SBOM.
 	 */
 	public record TeaPublishRequest(UUID release, TeaPublishMode mode, String comment, WhoUpdated wu,
-			TeaActLane lane, TeaPublishGate gate) {
+			TeaActLane lane, TeaPublishGate gate, TeaNoSbomPolicy noSbom) {
+		public TeaPublishRequest {
+			if (null == noSbom) noSbom = TeaNoSbomPolicy.REFUSE;
+		}
+
+		public TeaPublishRequest(UUID release, TeaPublishMode mode, String comment, WhoUpdated wu, TeaActLane lane,
+				TeaPublishGate gate) {
+			this(release, mode, comment, wu, lane, gate, TeaNoSbomPolicy.REFUSE);
+		}
+
 		public TeaPublishRequest(UUID release, TeaPublishMode mode, String comment, WhoUpdated wu, TeaActLane lane) {
-			this(release, mode, comment, wu, lane, null);
+			this(release, mode, comment, wu, lane, null, TeaNoSbomPolicy.REFUSE);
 		}
 
 		public TeaPublishRequest(UUID release, TeaPublishMode mode, String comment, WhoUpdated wu) {
-			this(release, mode, comment, wu, TeaActLane.INTERACTIVE, null);
+			this(release, mode, comment, wu, TeaActLane.INTERACTIVE, null, TeaNoSbomPolicy.REFUSE);
 		}
 	}
 
@@ -189,11 +224,64 @@ public class TeaPublicationService {
 
 	public record TeaRideAlongOutcome(UUID artifact, TeaRideAlongStatus status, String detail) {}
 
+	/**
+	 * One child of a product's cascade. {@code withoutAggregate} (task TPF-257) holds the SBOM profile names the
+	 * child was published without an aggregate for, in profile order; empty for a child with every aggregate and
+	 * for one that was skipped or refused (the seven-argument form).
+	 */
 	public record TeaChildPublishResult(UUID release, String componentName, String version,
-			TeaChildOutcome outcome, TeaPublishRefusal refusal, String detail, UUID publication) {}
+			TeaChildOutcome outcome, TeaPublishRefusal refusal, String detail, UUID publication,
+			List<String> withoutAggregate) {
+		public TeaChildPublishResult {
+			withoutAggregate = null == withoutAggregate ? List.of() : List.copyOf(withoutAggregate);
+		}
 
+		public TeaChildPublishResult(UUID release, String componentName, String version, TeaChildOutcome outcome,
+				TeaPublishRefusal refusal, String detail, UUID publication) {
+			this(release, componentName, version, outcome, refusal, detail, publication, List.of());
+		}
+	}
+
+	/** What a publish generates beside the aggregates (FDAW-25 3.7). */
+	public enum TeaGeneratedDocumentKind { VEX, DEVICE_SUPPORT_STATEMENT, PACKAGE_PROFILE_SBOM }
+
+	/** {@code KEPT} is a skip that kept the last published entry, {@code SKIPPED} one that published nothing for the kind. */
+	public enum TeaGeneratedDocumentStatus { PUBLISHED, UNCHANGED, SKIPPED, KEPT }
+
+	/** One generated document of a publish; {@code detail} is why it was skipped, null otherwise. */
+	public record TeaGeneratedDocumentOutcome(TeaGeneratedDocumentKind kind, String profileName,
+			TeaGeneratedDocumentStatus status, String detail) {}
+	/**
+	 * What a publish did. {@code documents} (FDAW-25 3.7) are the documents generated beside the aggregates;
+	 * {@code withoutAggregate} (task TPF-257) holds the SBOM profile names the release of the act was published
+	 * without an aggregate for, in profile order; always empty under REFUSE (the five-argument form).
+	 */
 	public record TeaPublishResult(TeaPublicationData publication, TeaPublishedCollectionData collection,
-			TeaPublishOutcome outcome, List<TeaRideAlongOutcome> artifacts, List<TeaChildPublishResult> children) {}
+			TeaPublishOutcome outcome, List<TeaRideAlongOutcome> artifacts, List<TeaChildPublishResult> children,
+			List<TeaGeneratedDocumentOutcome> documents, List<String> withoutAggregate) {
+		public TeaPublishResult {
+			withoutAggregate = null == withoutAggregate ? List.of() : List.copyOf(withoutAggregate);
+		}
+
+		/** A result with no generated document, naming what the act left out (task TPF-257). */
+		public TeaPublishResult(TeaPublicationData publication, TeaPublishedCollectionData collection,
+				TeaPublishOutcome outcome, List<TeaRideAlongOutcome> artifacts, List<TeaChildPublishResult> children,
+				List<String> withoutAggregate) {
+			this(publication, collection, outcome, artifacts, children, List.of(), withoutAggregate);
+		}
+
+		/** A result with no generated document and no name left out. */
+		public TeaPublishResult(TeaPublicationData publication, TeaPublishedCollectionData collection,
+				TeaPublishOutcome outcome, List<TeaRideAlongOutcome> artifacts, List<TeaChildPublishResult> children) {
+			this(publication, collection, outcome, artifacts, children, List.of(), List.of());
+		}
+	}
+
+	/**
+	 * A release a publish would publish that has no SBOM for some SBOM profile names (task TPF-257): the preview's
+	 * {@code withoutSbom} row, {@code profiles} in profile order.
+	 */
+	public record TeaReleaseWithoutSbom(UUID release, String componentName, String version, List<String> profiles) {}
 
 	/**
 	 * What a publication is right now. {@code concealedBecause} is null unless the state is
@@ -217,6 +305,25 @@ public class TeaPublicationService {
 			boolean cascades, int cascadeChildren, Integer profileRevision,
 			TeaPublicationData publication, List<TeaPublishedCollectionData> collections, List<String> profiles,
 			TeaPublishing publishing) {}
+
+	/**
+	 * What the cascade would do with one direct component release of a product, read before the click
+	 * (task FDAW-38, FDAW-25 3.7). WILL_PUBLISH stands for the act's PUBLISHED, REPUBLISHED and UNCHANGED.
+	 */
+	public enum TeaPreviewChildOutcome { WILL_PUBLISH, SKIPPED_DIRECT, SKIPPED_HIDDEN, SKIPPED_OTHER_PRODUCT, REFUSED }
+
+	/**
+	 * One line of {@code TeaPublishPreview.children} (task FDAW-38): the act's classification of a direct
+	 * child without writing. {@code ownRow} is the child's own COMPONENT row when that row's DISABLED
+	 * publishing refuses it, else null.
+	 */
+	public record TeaPreviewChild(UUID release, String componentName, String version,
+			TeaPreviewChildOutcome outcome, TeaPublishRefusal refusal, String detail, UUID ownRow) {}
+
+	/** The releases and the sum of their collection versions that resolve to a scope (task FDAW-38, 3.6). */
+	public record PublishedCounts(int releases, int versions) {
+		public static final PublishedCounts NONE = new PublishedCounts(0, 0);
+	}
 
 	/** One SBOM profile name of a publish and the recipe it resolved to (task TEA-28). */
 	record TeaNamedRecipe(String name, SbomProfileData recipe) {}
@@ -243,7 +350,14 @@ public class TeaPublicationService {
 	@Autowired private AuditService auditService;
 	@Autowired private TeaPublishLock teaPublishLock;
 	@Autowired private ComponentRepository componentRepository;
+	/**
+	 * For the hide's cancel of publish at shipped's pending request (FDAW-36, 3.2 item 3). Null in
+	 * hand-built rigs: {@code commitHide} then cancels nothing.
+	 */
+	@Autowired private ReleaseRepository releaseRepository;
 	@Autowired private ReleaseSbomService releaseSbomService;
+	/** Null in hand-built rigs: {@code publishCore} then has no VEX step (FDAW-34 3.7). */
+	@Autowired private ReleaseVexService releaseVexService;
 
 	/**
 	 * The most an interactive act waits, in total, for other acts on its releases (round 4, T-9):
@@ -293,6 +407,26 @@ public class TeaPublicationService {
 
 	@Autowired(required = false)
 	private ReleaseChangeHook releaseChangeHook;
+
+	/**
+	 * The Pro statement and package-profile hook (FDAW-35 3.1): read per call through the provider, never held,
+	 * so no bean depends on the hook at construction and its dependencies cannot close a cycle through this
+	 * service. Null in hand-built rigs.
+	 */
+	@Autowired
+	private ObjectProvider<TeaExtraDocumentHook> teaExtraDocumentHooks;
+
+	/** The Pro hook, or null on CE and in a rig that leaves the provider unset. Read per call, never cached. */
+	private TeaExtraDocumentHook extraDocumentHook() {
+		return null == teaExtraDocumentHooks ? null : teaExtraDocumentHooks.getIfAvailable();
+	}
+
+	/**
+	 * The seam to the ingested snapshot (ReARM Pro): which ingested documents a publication leaves out (TPF-184, design
+	 * 3.5 c). Absent in CE, where nothing is ingested and nothing is left out.
+	 */
+	@Autowired(required = false)
+	private UpstreamSnapshotGuard upstreamSnapshotGuard;
 
 	/** Proxy of this service, so the commit steps run in their own transaction. */
 	@Autowired
@@ -431,20 +565,26 @@ public class TeaPublicationService {
 			TeaResolvedProfile resolved = teaProfileResolver.resolveForComponent(ctx.cd());
 			checkProfile(resolved, ctx);
 			checkLifecycle(ctx, resolved.profile());
-			// every name's recipe, before the TEA ids are minted (tasks TEA-27, TEA-28)
-			List<TeaNamedRecipe> recipes = recipesFor(ctx, resolved);
+			// every name's recipe, before the TEA ids are minted (tasks TEA-27, TEA-28), and the device package's
+			// name after them (FDAW-35 3.3): a package name that does not resolve is a line, never a refusal
+			List<TeaGeneratedDocumentOutcome> packageProfileOutcomes = new ArrayList<>();
+			List<TeaNamedRecipe> recipes = recipesWithPackageProfile(ctx, resolved, packageProfileOutcomes);
 			mintIds(ctx, wu);
 
-			Act act = publishCore(lease, ctx, head, resolved, recipes, null, request.comment(), wu);
+			Act act = publishCore(lease, ctx, head, resolved, recipes, null, request.comment(), request.noSbom(), wu);
 			List<TeaChildPublishResult> children = new ArrayList<>();
 			if (ComponentType.PRODUCT == ctx.cd().getType()) {
-				cascade(ctx, act.publication(), resolved, recipes, request.comment(), wu, 1, children, b);
+				cascade(ctx, act.publication(), resolved, recipes, request.comment(), request.noSbom(), wu, 1, children,
+						b);
 			}
 			int childrenPublished = (int) children.stream().filter(c -> TeaChildOutcome.PUBLISHED == c.outcome()
 					|| TeaChildOutcome.REPUBLISHED == c.outcome()).count();
 			if (act.changed()) notifyPublished(ctx.rd().getUuid(), act, childrenPublished);
 			logAct(ctx, act, children);
-			return new TeaPublishResult(act.publication(), act.collection(), act.outcome(), act.rideAlongs(), children);
+			List<TeaGeneratedDocumentOutcome> documents = new ArrayList<>(packageProfileOutcomes);
+			documents.addAll(act.documents());
+			return new TeaPublishResult(act.publication(), act.collection(), act.outcome(), act.rideAlongs(), children,
+					documents, act.withoutAggregate());
 		}
 	}
 
@@ -540,6 +680,11 @@ public class TeaPublicationService {
 		String label() {
 			return cd.getName() + " " + rd.getVersion() + " (" + rd.getUuid() + ")";
 		}
+	}
+
+	/** The component name and version of a release, safe for one log line (FDAW-72 3.2 item 6). */
+	private static String names(ReleaseContext ctx) {
+		return LogSafe.text(ctx.cd().getName() + " " + ctx.rd().getVersion());
 	}
 
 	/** The preview's step 1, a read outside any act: the release and its component as the reads answer them. */
@@ -658,6 +803,73 @@ public class TeaPublicationService {
 	}
 
 	/**
+	 * {@link #recipesFor}, then the device package's SBOM profile name when the hook answers one the TEA settings
+	 * do not list (FDAW-35 3.3, REQ-13), resolved as the package composer resolves it. A package name that does
+	 * not resolve is dropped with one WARN and its {@code PACKAGE_PROFILE_SBOM} line added to {@code skipped};
+	 * the publish goes on. With no hook (CE, hand-built rigs) the answer is {@code recipesFor}'s.
+	 */
+	List<TeaNamedRecipe> recipesWithPackageProfile(ReleaseContext ctx, TeaResolvedProfile resolved,
+			List<TeaGeneratedDocumentOutcome> skipped) throws TeaPublishRefusedException {
+		List<TeaNamedRecipe> out = recipesFor(ctx, resolved);
+		TeaExtraDocumentHook extra = extraDocumentHook();
+		if (null == extra) return out;
+		List<TeaGeneratedDocumentOutcome> dropped = new ArrayList<>();
+		Optional<TeaNamedRecipe> appended = packageProfileRecipe(ctx, resolved, extra, dropped);
+		for (TeaGeneratedDocumentOutcome d : dropped) {
+			log.warn("TEA publication of release {}: package profile {} not published: {}", ctx.label(), d.profileName(),
+					d.detail());
+		}
+		skipped.addAll(dropped);
+		if (appended.isEmpty()) return out;
+		List<TeaNamedRecipe> withPackage = new ArrayList<>(out);
+		withPackage.add(appended.get());
+		return withPackage;
+	}
+
+	/**
+	 * The device package's name and recipe when {@code extra} answers a name the TEA settings do not list and it
+	 * resolves; empty otherwise, with the dropped name's line added to {@code dropped}. Logs nothing: the publish
+	 * logs the drop, the preview reads only the name.
+	 */
+	private Optional<TeaNamedRecipe> packageProfileRecipe(ReleaseContext ctx, TeaResolvedProfile resolved,
+			TeaExtraDocumentHook extra, List<TeaGeneratedDocumentOutcome> dropped) {
+		Optional<TeaPackageProfile> p = extra.regulatoryPackageProfile(ctx.rd(), ctx.cd());
+		if (p.isEmpty() || StringUtils.isBlank(p.get().name())
+				|| profileNamesOf(null == resolved ? null : resolved.profile()).contains(p.get().name())) {
+			return Optional.empty();
+		}
+		SbomProfileData recipe = resolvePackageRecipe(ctx, p.get(), dropped);
+		return null == recipe ? Optional.empty() : Optional.of(new TeaNamedRecipe(p.get().name(), recipe));
+	}
+
+	/**
+	 * The appended package name's recipe (FDAW-35 3.3, round 2): resolved at the component with the package
+	 * settings' preferred perspective and no recorded row, the call the package composer makes for the same name;
+	 * null when dropped, with its fixed-text outcome added to {@code skipped}.
+	 */
+	private SbomProfileData resolvePackageRecipe(ReleaseContext ctx, TeaPackageProfile p,
+			List<TeaGeneratedDocumentOutcome> skipped) {
+		String name = p.name();
+		SbomProfileResolution r = sbomProfileResolver.resolveForComponent(ctx.cd(), name, null, p.perspective());
+		String text = null;
+		if (null != r && ScopedResolutionStatus.CONFLICT == r.status()) {
+			String perspectives = r.conflictingPerspectives().stream().map(TeaPerspectiveRef::name)
+					.collect(Collectors.joining(", "));
+			text = "SBOM profile " + name + ", named by the FDA_PREMARKET package settings, resolves to a conflict "
+					+ "between perspectives " + perspectives + " for component " + ctx.cd().getName();
+		} else if (null == r || ScopedResolutionStatus.RESOLVED != r.status() || null == r.profile()) {
+			text = "SBOM profile " + name + ", named by the FDA_PREMARKET package settings, does not resolve for "
+					+ "component " + ctx.cd().getName();
+		}
+		if (null != text) {
+			skipped.add(new TeaGeneratedDocumentOutcome(TeaGeneratedDocumentKind.PACKAGE_PROFILE_SBOM, name,
+					TeaGeneratedDocumentStatus.SKIPPED, text));
+			return null;
+		}
+		return r.profile();
+	}
+
+	/**
 	 * The recipe of one name (task TEA-27's per-name body): the SBOM profile {@code name}, resolved at
 	 * the publishing component with the perspective the settings resolved from preferred among
 	 * conflicting rows (F-1) and no recorded row. NOT_FOUND refuses PROFILE_NOT_FOUND and CONFLICT
@@ -716,9 +928,32 @@ public class TeaPublicationService {
 		}
 	}
 
-	/** What one publish of one release did. {@code changed} is false for UNCHANGED with no state change. */
+	/**
+	 * What one publish of one release did. {@code changed} is false for UNCHANGED with no state change;
+	 * {@code withoutAggregate} names the SBOM profile names the act left out under PUBLISH_WITHOUT_AGGREGATE (task
+	 * TPF-257), on every path, UNCHANGED included.
+	 */
 	record Act(TeaPublicationData publication, TeaPublishedCollectionData collection, TeaPublishOutcome outcome,
-			List<TeaRideAlongOutcome> rideAlongs, boolean changed) {}
+			List<TeaRideAlongOutcome> rideAlongs, boolean changed, List<TeaGeneratedDocumentOutcome> documents,
+			List<String> withoutAggregate) {
+
+		/** An act with no generated document yet and no name left out. */
+		Act(TeaPublicationData publication, TeaPublishedCollectionData collection, TeaPublishOutcome outcome,
+				List<TeaRideAlongOutcome> rideAlongs, boolean changed) {
+			this(publication, collection, outcome, rideAlongs, changed, List.of(), List.of());
+		}
+
+		/** An act with no generated document yet: the commit builds it, {@code publishCore} adds them. */
+		Act(TeaPublicationData publication, TeaPublishedCollectionData collection, TeaPublishOutcome outcome,
+				List<TeaRideAlongOutcome> rideAlongs, boolean changed, List<String> withoutAggregate) {
+			this(publication, collection, outcome, rideAlongs, changed, List.of(), withoutAggregate);
+		}
+
+		/** The act with the documents {@code publishCore} generated; the names left out stay (task TPF-257). */
+		Act withDocuments(List<TeaGeneratedDocumentOutcome> generated) {
+			return new Act(publication, collection, outcome, rideAlongs, changed, generated, withoutAggregate);
+		}
+	}
 
 	/** One name's generated document (3.3 step 1); the release SBOM identity digests it. */
 	private record NamedDocument(TeaNamedRecipe recipe, JsonNode document) {}
@@ -728,34 +963,72 @@ public class TeaPublicationService {
 	 * release's lease {@code held}, on the head and release {@code readFresh} returned. Each name of
 	 * {@code recipes}, which the caller resolved (task TEA-28: the publishing component's, or the top
 	 * product's capped per child for a cascade child), is one named aggregate; ride-alongs, TEI and the
-	 * recorded row stay on {@code resolved}. Every document is generated before any upload (D11).
+	 * recorded row stay on {@code resolved}. Every document is generated before any upload (D11). Under
+	 * {@code noSbom} PUBLISH_WITHOUT_AGGREGATE a name whose merge finds no SBOM is left out of the act (task
+	 * TPF-257, {@link #publishesWithoutAggregate}); every other refusal still refuses the whole act.
 	 */
 	private Act publishCore(Lease held, ReleaseContext ctx, Optional<TeaPublicationData> head,
-			TeaResolvedProfile resolved, List<TeaNamedRecipe> recipes, UUID cascadeOf, String comment, WhoUpdated wu)
-			throws TeaPublishRefusedException, RelizaException {
+			TeaResolvedProfile resolved, List<TeaNamedRecipe> recipes, UUID cascadeOf, String comment,
+			TeaNoSbomPolicy noSbom, WhoUpdated wu) throws TeaPublishRefusedException, RelizaException {
 		TeaProfileData profile = resolved.profile();
 		ReleaseData rd = ctx.rd();
 		// 6. 1: every name's content, before any upload; a merge that fails refuses with nothing uploaded
 		List<NamedDocument> documents = new ArrayList<>();
+		List<String> withoutAggregate = new ArrayList<>();
 		for (TeaNamedRecipe nr : recipes) {
-			JsonNode document = TeaCollectionAssembler.stripRebomProducerLink(generate(ctx, mergeRequestOf(nr.recipe()), wu));
+			JsonNode merged;
+			try {
+				merged = generate(ctx, mergeRequestOf(nr.recipe()), wu);
+			} catch (TeaPublishRefusedException e) {
+				if (!publishesWithoutAggregate(noSbom, e.reason())) throw e;
+				// TPF-257: no SBOM for this name and the caller accepted that; the other names still generate first
+				withoutAggregate.add(nr.name());
+				continue;
+			}
+			JsonNode document = TeaCollectionAssembler.stripRebomProducerLink(merged);
 			documents.add(new NamedDocument(nr, document));
 		}
 
 		// 2. the publication uuid, chosen before any upload: every uploaded row and the TEI carry it
 		UUID publicationUuid = head.map(TeaPublicationData::getUuid).orElseGet(() -> recoveredPublicationUuid(ctx));
+		// a statement row this act uploaded first: unbound until the commit, so archived when the act fails
+		UUID firstStatementUpload = null;
 		try {
 			// 7. 3: per name, the release SBOM identity's version of that name's aggregate (FDAW-7 3.4): its
 			// rows commit on their own, so a failure later in the act never archives a pinned artifact
 			List<TeaPublishedEntry> entries = new ArrayList<>();
 			List<TeaAggregateArtifact> aggregates = new ArrayList<>();
+			List<ReleaseSbomRef> pins = new ArrayList<>();
 			for (NamedDocument nd : documents) {
 				ReleaseSbomRef pin = ensureAggregate(held, ctx, nd, publicationUuid, wu);
 				entries.add(aggregateEntry(ctx, nd.recipe(), pin, wu));
 				aggregates.add(new TeaAggregateArtifact(nd.recipe().name(), pin.artifact(), pin.serial(), pin.version()));
+				pins.add(pin);
 			}
 
-			// 8. 4: ride-alongs, after the aggregates
+			// the living VEX of each name, after the aggregates: a failed generation never refuses the act (FDAW-25 3.2)
+			List<TeaVexArtifact> vexArtifacts = new ArrayList<>();
+			List<TeaGeneratedDocumentOutcome> vexOutcomes = new ArrayList<>();
+			if (null != releaseVexService) {
+				for (int i = 0; i < documents.size(); i++) {
+					vexStep(held, ctx, head, documents.get(i).recipe(), pins.get(i), publicationUuid, entries, vexArtifacts,
+							vexOutcomes, wu);
+				}
+			}
+
+			// the device support statement, after the VEX entries (FDAW-35 3.2): never a refusal, except a kept
+			// entry whose collection cannot be read
+			UUID statementArtifact = head.map(TeaPublicationData::getDeviceSupportStatementArtifact).orElse(null);
+			List<TeaGeneratedDocumentOutcome> generated = new ArrayList<>(vexOutcomes);
+			TeaExtraDocumentHook extra = extraDocumentHook();
+			if (null != extra) {
+				StatementStep step = statementStep(ctx, head, extra, publicationUuid, entries, wu);
+				statementArtifact = step.artifact();
+				firstStatementUpload = step.firstUpload();
+				if (null != step.outcome()) generated.add(step.outcome());
+			}
+
+			// 8. 4: ride-alongs, after the aggregates and the VEX entries
 			List<TeaRideAlongOutcome> outcomes = new ArrayList<>();
 			entries.addAll(rideAlongs(ctx, profile, outcomes, wu));
 
@@ -763,14 +1036,23 @@ public class TeaPublicationService {
 			String tei = TeaTei.UUID == profile.getTei() && StringUtils.isNotEmpty(profile.getTeiDomain())
 					? "tei://" + profile.getTeiDomain() + "/uuid/" + publicationUuid : null;
 			Commit commit = new Commit(rd.getUuid(), rd.getOrg(), ctx.cd().getUuid(), ctx.cd().getType(),
-					publicationUuid, resolved, cascadeOf, aggregates, tei, entries, comment, wu);
-			return proxy().commitPublication(held, commit, outcomes);
+					publicationUuid, resolved, cascadeOf, aggregates, vexArtifacts, tei, entries, comment, withoutAggregate,
+					wu, statementArtifact);
+			Act act = proxy().commitPublication(held, commit, outcomes).withDocuments(generated);
+			if (!withoutAggregate.isEmpty()) {
+				log.info("TEA publication of release {}: published with no aggregate SBOM for {}: the release has no SBOM "
+						+ "and the publish accepted that ({})", ctx.label(), withoutAggregate, act.outcome());
+			}
+			return act;
 		} catch (TeaPublishRefusedException e) {
+			archiveUnboundStatement(firstStatementUpload, ctx, wu);
 			throw e;
 		} catch (RelizaException | RuntimeException e) {
+			archiveUnboundStatement(firstStatementUpload, ctx, wu);
 			log.error("TEA publication of release {}: the act failed after the aggregate was stored", ctx.label(), e);
-			throw new TeaPublishRefusedException(TeaPublishRefusal.GENERATION_FAILED, rd.getUuid(),
-					"Release " + ctx.label() + ": publishing on TEA failed: " + e.getMessage());
+			throw new TeaPublishRefusedException(TeaPublishRefusal.GENERATION_FAILED, rd.getUuid(), "Release "
+					+ ctx.label() + ": " + (e instanceof RelizaException
+							? "publishing on TEA failed: " + e.getMessage() : PUBLISH_FAULT_DETAIL));
 		}
 	}
 
@@ -810,11 +1092,23 @@ public class TeaPublicationService {
 	}
 
 	/**
-	 * The merge request of a recipe: the four adapters, the structure, the two metadata switches and the
-	 * profile name, which selects the release SBOM head whose hash justifications are injected (FDAW-14 3.5).
+	 * The two-part gate of task TPF-257: a name's refusal is tolerated, and the name left out of the act, only when
+	 * the caller's policy is PUBLISH_WITHOUT_AGGREGATE and the merge found no SBOM (NO_SBOM_ARTIFACTS). Any other
+	 * pair, CHILD_MERGE_FAILED and GENERATION_FAILED under either policy included, refuses the act as before.
+	 * Compared on the two enum values, never on a message.
+	 */
+	static boolean publishesWithoutAggregate(TeaNoSbomPolicy policy, TeaPublishRefusal reason) {
+		return TeaNoSbomPolicy.PUBLISH_WITHOUT_AGGREGATE == policy && TeaPublishRefusal.NO_SBOM_ARTIFACTS == reason;
+	}
+
+	/**
+	 * The merge request of a recipe: the four adapters, the three keep switches (FDAW-19), the structure,
+	 * the two metadata switches and the profile name, which selects the release SBOM head whose hash
+	 * justifications are injected (FDAW-14 3.5).
 	 */
 	public static PublicationMergeRequest mergeRequestOf(SbomProfileData recipe) {
 		return new PublicationMergeRequest(recipe.belongsToFilter(), recipe.tldOnly(), recipe.ignoreDev(),
+				recipe.keepExcludedScope(), recipe.keepPersonalData(), recipe.keepLocalPaths(),
 				recipe.getStructure(), recipe.excludeCoverageTypes(),
 				ExportMetadataOptions.fromCallerInput(SbomSupportMetadata.INCLUDE == recipe.getSupportMetadata(),
 						SbomInternalMetadata.INCLUDE == recipe.getInternalMetadata()),
@@ -890,7 +1184,249 @@ public class TeaPublicationService {
 				profileName, null == recipe ? null : recipe.getUuid(), null == recipe ? null : recipe.getRevision());
 	}
 
-	/** Step 8: the release-level inventory per {@code rawArtifacts}, in list order; a skip never fails the publish. */
+	/**
+	 * One name's living VEX (FDAW-25 3.2): the identity's version for the release SBOM pin, its entry, its
+	 * pin for the head and its outcome. Uploaded only: the commit binds it. A generation or upload that
+	 * fails is a skip, never a refusal: with a VEX pinned on the head the entry is rebuilt from that pin, so
+	 * the collection keeps it (KEPT); with none no entry is added and nothing is removed (SKIPPED).
+	 *
+	 * @throws TeaPublishRefusedException GENERATION_FAILED when the pin of a KEPT entry cannot be read back:
+	 *     dropping the entry is the accident REQ-14 forbids, and serving it would name bytes the surface may
+	 *     not return (FDAW-34 3.16). The message is fixed text: an automatic act writes it into a release event.
+	 */
+	private void vexStep(Lease held, ReleaseContext ctx, Optional<TeaPublicationData> head, TeaNamedRecipe named,
+			ReleaseSbomRef pin, UUID publicationUuid, List<TeaPublishedEntry> entries, List<TeaVexArtifact> vexArtifacts,
+			List<TeaGeneratedDocumentOutcome> outcomes, WhoUpdated wu) throws TeaPublishRefusedException {
+		String name = named.name();
+		String detail;
+		try {
+			ReleaseVexService.EnsureOutcome o = releaseVexService.ensureVersion(ctx.rd(), name, pin, publicationUuid, held, wu);
+			if (!o.skipped()) {
+				ReleaseVexRef v = o.pin();
+				entries.add(vexEntry(ctx, named, v.serial(), v.version(), wu));
+				vexArtifacts.add(new TeaVexArtifact(name, v.artifact(), v.serial(), v.version(), v.sbomSerial(), v.sbomVersion()));
+				outcomes.add(new TeaGeneratedDocumentOutcome(TeaGeneratedDocumentKind.VEX, name,
+						o.created() ? TeaGeneratedDocumentStatus.PUBLISHED : TeaGeneratedDocumentStatus.UNCHANGED, null));
+				return;
+			}
+			detail = o.skipDetail();
+		} catch (RelizaException | RuntimeException e) {
+			if (ReleaseVexService.isFault(e)) {
+				log.error("TEA publication of release {} ({}): the VEX step of profile {} failed", names(ctx),
+						ctx.rd().getUuid(), LogSafe.text(name), e);
+			}
+			detail = ReleaseVexService.detailOf(e);
+		}
+		log.warn("TEA publication of release {}: VEX for profile {} not generated: {}", ctx.label(), name, detail);
+		Optional<TeaVexArtifact> pinned = head.stream().flatMap(h -> h.getVexArtifacts().stream())
+				.filter(a -> name.equals(a.profileName())).findFirst();
+		if (pinned.isEmpty()) {
+			outcomes.add(new TeaGeneratedDocumentOutcome(TeaGeneratedDocumentKind.VEX, name,
+					TeaGeneratedDocumentStatus.SKIPPED, detail));
+			return;
+		}
+		TeaVexArtifact kept = pinned.get();
+		try {
+			entries.add(vexEntry(ctx, named, kept.serial(), kept.version(), wu));
+		} catch (RelizaException | RuntimeException e) {
+			log.error("TEA publication of release {}: the kept VEX {} of profile {} cannot be read back", ctx.label(),
+					kept.artifact(), name, e);
+			throw new TeaPublishRefusedException(TeaPublishRefusal.GENERATION_FAILED, ctx.rd().getUuid(), "Release "
+					+ ctx.label() + ": the TEA VEX kept for profile " + name + " (artifact " + kept.artifact() + ", version "
+					+ kept.version() + ") cannot be read back");
+		}
+		vexArtifacts.add(kept);
+		outcomes.add(new TeaGeneratedDocumentOutcome(TeaGeneratedDocumentKind.VEX, name,
+				TeaGeneratedDocumentStatus.KEPT, detail));
+		log.info("TEA publication of release {}: VEX for profile {} kept at version {} after a skip", ctx.label(), name,
+				kept.version());
+	}
+
+	/**
+	 * One name's VEX entry from the version row, as {@link #aggregateEntry} builds the SBOM's from its pin: the
+	 * revision is the VEX version, and the checksum and date are that version's. The artifact row can be ahead
+	 * of a pin after a failed attempt, so it gives only the TEA uuid. The entry records the profile it describes.
+	 */
+	private TeaPublishedEntry vexEntry(ReleaseContext ctx, TeaNamedRecipe named, UUID serial, int revision, WhoUpdated wu)
+			throws RelizaException {
+		ReleaseVexVersionData version = releaseVexService.versionOf(serial, revision).orElseThrow(() -> new RelizaException(
+				"Release " + ctx.label() + ": the TEA VEX " + serial + " has no version " + revision));
+		ArtifactData stored = artifactService.getArtifactData(version.getArtifact()).orElseThrow(() -> new RelizaException(
+				"Release " + ctx.label() + ": the TEA VEX " + version.getArtifact() + " cannot be read back"));
+		UUID teaUuid = null != stored.getTeaUuid() ? stored.getTeaUuid() : artifactService.ensureTeaUuid(stored.getUuid(), wu);
+		List<TeaChecksumDocument> checksums = List.of(new TeaChecksumDocument(TeaChecksumType.SHA_256,
+				version.getSha256().toLowerCase()));
+		String entryName = named.name() + " VEX";
+		TeaArtifactDocument frozen = new TeaArtifactDocument(teaUuid, revision, entryName, TeaArtifactType.VULNERABILITIES,
+				instantOf(version.getCreatedDate()), List.of(new TeaArtifactFormatDocument(CYCLONEDX_JSON_MEDIA_TYPE, null,
+						null, null, checksums)));
+		SbomProfileData recipe = named.recipe();
+		return new TeaPublishedEntry(stored.getUuid(), teaUuid, revision, TeaArtifactOrigin.SYNTHETIC,
+				TeaArtifactType.VULNERABILITIES, entryName, CYCLONEDX_JSON_MEDIA_TYPE, checksums, null, null, null, frozen,
+				named.name(), null == recipe ? null : recipe.getUuid(), null == recipe ? null : recipe.getRevision());
+	}
+
+	/** The fixed detail of an empty answer that removes a served statement (FDAW-35 3.1 item 1). */
+	static final String NOT_A_DEVICE = "NOT_A_DEVICE";
+
+	/**
+	 * What the statement step decided: the row the head records ({@code artifact}), the act's line or null, and a
+	 * row this act uploaded first, unbound until the commit ({@code firstUpload}, else null).
+	 */
+	private record StatementStep(UUID artifact, TeaGeneratedDocumentOutcome outcome, UUID firstUpload) {}
+
+	/**
+	 * The device support statement of one act (FDAW-35 3.2, REQ-3, REQ-14): the hook's answer, uploaded as a new
+	 * revision of the release's {@code teaDeviceStatement} row only when its content digest differs from what the
+	 * latest collection serves, and its entry added after the VEX entries. A skip never refuses the act: TRANSIENT
+	 * keeps the served entry (KEPT), WITHDRAWN removes it, an empty answer (not a device) removes it with a line
+	 * only when one was served.
+	 *
+	 * @throws TeaPublishRefusedException GENERATION_FAILED, with fixed text, when a TRANSIENT skip must keep the
+	 *     served entry and the collection that holds it cannot be read
+	 */
+	private StatementStep statementStep(ReleaseContext ctx, Optional<TeaPublicationData> head, TeaExtraDocumentHook extra,
+			UUID publicationUuid, List<TeaPublishedEntry> entries, WhoUpdated wu) throws TeaPublishRefusedException {
+		ReleaseData rd = ctx.rd();
+		Optional<TeaExtraDocument> answer;
+		try {
+			answer = extra.deviceSupportStatement(rd, ctx.cd(), ctx.label(), Instant.now());
+		} catch (RuntimeException e) {
+			log.error("TEA publication of release {} ({}): the device support statement hook failed", names(ctx),
+					rd.getUuid(), e);
+			answer = Optional.of(TeaExtraDocument.skip(TeaSkipKind.TRANSIENT, ReleaseVexService.detailOf(e)));
+		}
+		UUID headRow = head.map(TeaPublicationData::getDeviceSupportStatementArtifact).orElse(null);
+		// what the latest collection serves for the head's row, read once on the fresh head
+		Optional<TeaPublishedEntry> served = Optional.empty();
+		boolean servedUnreadable = false;
+		if (null != headRow) {
+			try {
+				served = getCollection(head.get().getUuid(), head.get().getLatestVersion()).stream()
+						.flatMap(c -> c.getEntries().stream()).filter(e -> headRow.equals(e.artifact())).findFirst();
+			} catch (RuntimeException e) {
+				log.error("TEA publication of release {}: the collection serving the device support statement {} "
+						+ "cannot be read", ctx.label(), headRow, e);
+				servedUnreadable = true;
+			}
+		}
+
+		if (answer.isEmpty()) {
+			if (served.isEmpty()) return new StatementStep(headRow, null, null);
+			log.info("TEA publication of release {}: device support statement skipped: {}", ctx.label(), NOT_A_DEVICE);
+			return new StatementStep(headRow, statementLine(TeaGeneratedDocumentStatus.SKIPPED, NOT_A_DEVICE), null);
+		}
+		TeaExtraDocument doc = answer.get();
+		TeaSkipKind kind = doc.skipKind();
+		String detail = doc.skipDetail();
+		if (!doc.skipped()) {
+			ArtifactData existing = syntheticArtifactService.findByTags(rd,
+					Map.of(CommonVariables.TEA_DEVICE_STATEMENT_TAG_KEY, "true")).orElse(null);
+			// reuse: the stored row holds this digest at the revision the latest collection serves
+			if (null != existing && served.isPresent() && existing.getUuid().equals(served.get().artifact())
+					&& Objects.equals(doc.contentDigest(),
+							systemTagValue(existing, CommonVariables.TEA_CONTENT_DIGEST_TAG_KEY).orElse(null))
+					&& parseRevision(existing.getVersion()).orElse(-1) == served.get().revision()) {
+				entries.add(served.get());
+				return new StatementStep(existing.getUuid(), statementLine(TeaGeneratedDocumentStatus.UNCHANGED, null),
+						null);
+			}
+			Uploaded up = uploadStatement(ctx, doc, existing, publicationUuid, wu);
+			if (null != up.entry()) {
+				entries.add(up.entry());
+				return new StatementStep(up.entry().artifact(), statementLine(TeaGeneratedDocumentStatus.PUBLISHED, null),
+						null == existing ? up.entry().artifact() : null);
+			}
+			kind = TeaSkipKind.TRANSIENT;
+			detail = up.failure();
+		}
+
+		log.info("TEA publication of release {}: device support statement skipped: {}", ctx.label(), detail);
+		if (TeaSkipKind.TRANSIENT == kind && null != headRow) {
+			if (servedUnreadable) {
+				throw new TeaPublishRefusedException(TeaPublishRefusal.GENERATION_FAILED, rd.getUuid(), "Release "
+						+ ctx.label() + ": the TEA device support statement kept (artifact " + headRow
+						+ ") cannot be read back");
+			}
+			if (served.isPresent()) {
+				entries.add(served.get());
+				return new StatementStep(headRow, statementLine(TeaGeneratedDocumentStatus.KEPT, detail), null);
+			}
+		}
+		return new StatementStep(headRow, statementLine(TeaGeneratedDocumentStatus.SKIPPED, detail), null);
+	}
+
+	private static TeaGeneratedDocumentOutcome statementLine(TeaGeneratedDocumentStatus status, String detail) {
+		return new TeaGeneratedDocumentOutcome(TeaGeneratedDocumentKind.DEVICE_SUPPORT_STATEMENT, null, status, detail);
+	}
+
+	/** An upload's entry, or the TRANSIENT detail of a failed one. */
+	private record Uploaded(TeaPublishedEntry entry, String failure) {}
+
+	/**
+	 * The statement's bytes as the next revision of {@code existing} (or a first row), read back as the VEX's
+	 * are (its parsed version and ORIGINAL_FILE sha256 must be what was sent), and its entry. A failed first upload
+	 * is archived; a failed in-place bump is not (the row is bound and may be served at an earlier revision).
+	 */
+	private Uploaded uploadStatement(ReleaseContext ctx, TeaExtraDocument doc, ArtifactData existing,
+			UUID publicationUuid, WhoUpdated wu) {
+		ReleaseData rd = ctx.rd();
+		int version = null == existing ? 1 : parseRevision(existing.getVersion()).orElse(0) + 1;
+		String fileName = null != existing && StringUtils.isNotBlank(existing.getDisplayIdentifier())
+				? existing.getDisplayIdentifier()
+				: ctx.cd().getName() + "-" + rd.getVersion() + "-tea-device-support-statement.html";
+		List<TagRecord> tags = List.of(new TagRecord(CommonVariables.TEA_DEVICE_STATEMENT_TAG_KEY, "true", Removable.NO),
+				new TagRecord(CommonVariables.TEA_PUBLICATION_TAG_KEY, publicationUuid.toString(), Removable.NO),
+				new TagRecord(CommonVariables.TEA_CONTENT_DIGEST_TAG_KEY, doc.contentDigest(), Removable.NO));
+		ArtifactDto dto = ArtifactDto.builder().uuid(null == existing ? null : existing.getUuid()).type(ArtifactType.OTHER)
+				.displayIdentifier(fileName).version(String.valueOf(version)).storedIn(StoredIn.REARM).tags(tags).build();
+		String sha256 = Utils.bytesToHexSha256(doc.bytes());
+		UUID written = null;
+		try {
+			written = syntheticArtifactService.upload(rd.getUuid(), dto, new NamedBytes(doc.bytes(), fileName), null, wu);
+			ArtifactData stored = artifactService.getArtifactData(written).orElse(null);
+			Optional<String> sha = null == stored ? Optional.empty() : digestOf(stored, DigestScope.ORIGINAL_FILE);
+			if (null == stored || parseRevision(stored.getVersion()).orElse(-1) != version || sha.isEmpty()
+					|| !sha256.equalsIgnoreCase(sha.get())) {
+				if (null == existing) archiveUnboundStatement(written, ctx, wu);
+				return new Uploaded(null, "the stored row does not hold version " + version + " of the bytes sent");
+			}
+			UUID teaUuid = null != stored.getTeaUuid() ? stored.getTeaUuid() : artifactService.ensureTeaUuid(written, wu);
+			List<TeaChecksumDocument> checksums = List.of(new TeaChecksumDocument(TeaChecksumType.SHA_256,
+					sha.get().toLowerCase()));
+			TeaArtifactDocument frozen = new TeaArtifactDocument(teaUuid, version, doc.name(), doc.type(),
+					instantOf(stored.getUpdatedDate()), List.of(new TeaArtifactFormatDocument(doc.mediaType(), null, null,
+							null, checksums)));
+			return new Uploaded(new TeaPublishedEntry(written, teaUuid, version, TeaArtifactOrigin.SYNTHETIC, doc.type(),
+					doc.name(), doc.mediaType(), checksums, null, null, null, frozen, null, null, null), null);
+		} catch (RelizaException | RuntimeException e) {
+			if (null == existing && null != written) archiveUnboundStatement(written, ctx, wu);
+			if (ReleaseVexService.isFault(e)) {
+				log.error("TEA publication of release {} ({}): uploading the device support statement failed",
+						names(ctx), ctx.rd().getUuid(), e);
+			}
+			return new Uploaded(null, ReleaseVexService.detailOf(e));
+		}
+	}
+
+	/** Archives a statement row no commit bound (FDAW-35 3.2): invisible to {@code findByTags}, so never reused. */
+	private void archiveUnboundStatement(UUID artifact, ReleaseContext ctx, WhoUpdated wu) {
+		if (null == artifact) return;
+		log.warn("TEA publication of release {}: archiving the unbound device support statement upload {}", ctx.label(),
+				artifact);
+		try {
+			artifactService.archiveArtifact(artifact, wu);
+		} catch (RuntimeException e) {
+			log.error("TEA publication of release {}: archiving the unbound device support statement upload {} failed",
+					ctx.label(), artifact, e);
+		}
+	}
+
+	/**
+	 * Step 8: the release-level inventory per {@code rawArtifacts}, in list order; a skip never fails the publish. An
+	 * ingested document the upstream source withholds (TPF-184, design 3.5 c) is left out after the {@code rawArtifacts}
+	 * filter and as silently: no outcome row, no TEA id, one INFO line with the count.
+	 */
 	private List<TeaPublishedEntry> rideAlongs(ReleaseContext ctx, TeaProfileData profile,
 			List<TeaRideAlongOutcome> outcomes, WhoUpdated wu) throws RelizaException {
 		List<TeaPublishedEntry> out = new ArrayList<>();
@@ -902,6 +1438,9 @@ public class TeaPublicationService {
 		if (null == inventory || inventory.isEmpty()) return out;
 		Map<UUID, ArtifactData> byId = new HashMap<>();
 		artifactService.getArtifactDataList(inventory).forEach(ad -> byId.put(ad.getUuid(), ad));
+		Set<UUID> withheld = null == upstreamSnapshotGuard ? Set.of()
+				: upstreamSnapshotGuard.withheldFromPublication(ctx.rd().getOrg(), inventory);
+		int leftOut = 0;
 		for (UUID id : new LinkedHashSet<>(inventory)) {
 			ArtifactData ad = byId.get(id);
 			if (null == ad) {
@@ -909,6 +1448,10 @@ public class TeaPublicationService {
 				continue;
 			}
 			if (nonBom && ArtifactType.BOM == ad.getType()) continue;
+			if (withheldFromPublication(ad, withheld)) {
+				leftOut++;
+				continue;
+			}
 			RideAlong r = rideAlong(ad);
 			if (null != r.skip()) {
 				log.warn("TEA publication of release {}: artifact {} ({}) not published: {}", ctx.label(), ad.getUuid(),
@@ -929,7 +1472,21 @@ public class TeaPublicationService {
 					frozen));
 			outcomes.add(new TeaRideAlongOutcome(ad.getUuid(), TeaRideAlongStatus.PUBLISHED, null));
 		}
+		if (leftOut > 0) {
+			log.info("TEA publication of release {}: {} ingested documents left out, as their upstream source's"
+					+ " re-serve setting says", ctx.label(), leftOut);
+		}
 		return out;
+	}
+
+	/**
+	 * TPF-184, design 3.5 c: an inventory artifact is left out of the ride-alongs when the upstream source withholds it
+	 * ({@code withheld}, from {@link UpstreamSnapshotGuard#withheldFromPublication}) and it is not an analysed SBOM (type
+	 * BOM with an {@code internalBom}), which takes part in every publication (binding record, item 15).
+	 */
+	static boolean withheldFromPublication(ArtifactData ad, Set<UUID> withheld) {
+		boolean analysedSbom = ArtifactType.BOM == ad.getType() && null != ad.getInternalBom();
+		return withheld.contains(ad.getUuid()) && !analysedSbom;
 	}
 
 	/**
@@ -979,6 +1536,10 @@ public class TeaPublicationService {
 	}
 
 	static RideAlong rideAlong(ArtifactData ad) {
+		// FDAW-80: a VDR snapshot carries the analyst's free text and never rides along, whatever the profile says
+		if (VdrSnapshotIdentity.isSnapshot(ad)) {
+			return RideAlong.skipped(TeaRideAlongStatus.SKIPPED_VDR_SNAPSHOT, VDR_SNAPSHOT_SKIP_DETAIL);
+		}
 		if (ad.isSignatureType()) {
 			return RideAlong.skipped(TeaRideAlongStatus.SKIPPED_SIGNATURE_TYPE,
 					"published as the signature of the artifact it signs");
@@ -1100,10 +1661,43 @@ public class TeaPublicationService {
 		}
 	}
 
-	/** Everything the commit step needs, computed before it. */
+	/**
+	 * Everything the commit step needs, computed before it. {@code withoutAggregate}: the SBOM profile names the act
+	 * left out for lack of an SBOM (task TPF-257), empty under REFUSE.
+	 */
 	record Commit(UUID release, UUID org, UUID component, ComponentType componentType, UUID publicationUuid,
-			TeaResolvedProfile resolved, UUID cascadeOf, List<TeaAggregateArtifact> aggregateArtifacts, String tei,
-			List<TeaPublishedEntry> entries, String comment, WhoUpdated wu) {}
+			TeaResolvedProfile resolved, UUID cascadeOf, List<TeaAggregateArtifact> aggregateArtifacts,
+			List<TeaVexArtifact> vexArtifacts, String tei, List<TeaPublishedEntry> entries, String comment,
+			List<String> withoutAggregate, WhoUpdated wu, UUID deviceSupportStatementArtifact) {
+		Commit {
+			withoutAggregate = null == withoutAggregate ? List.of() : List.copyOf(withoutAggregate);
+		}
+
+		/** For rigs only: a commit with no VEX, no name left out and no statement. {@code publishCore} names every list. */
+		Commit(UUID release, UUID org, UUID component, ComponentType componentType, UUID publicationUuid,
+				TeaResolvedProfile resolved, UUID cascadeOf, List<TeaAggregateArtifact> aggregateArtifacts, String tei,
+				List<TeaPublishedEntry> entries, String comment, WhoUpdated wu) {
+			this(release, org, component, componentType, publicationUuid, resolved, cascadeOf, aggregateArtifacts, List.of(),
+					tei, entries, comment, List.of(), wu, null);
+		}
+
+		/** For rigs only: a commit with no name left out and no device support statement (FDAW-35 3.2). */
+		Commit(UUID release, UUID org, UUID component, ComponentType componentType, UUID publicationUuid,
+				TeaResolvedProfile resolved, UUID cascadeOf, List<TeaAggregateArtifact> aggregateArtifacts,
+				List<TeaVexArtifact> vexArtifacts, String tei, List<TeaPublishedEntry> entries, String comment,
+				WhoUpdated wu) {
+			this(release, org, component, componentType, publicationUuid, resolved, cascadeOf, aggregateArtifacts,
+					vexArtifacts, tei, entries, comment, List.of(), wu, null);
+		}
+
+		/** For rigs only: a commit with no VEX and no statement that left names out (task TPF-257). */
+		Commit(UUID release, UUID org, UUID component, ComponentType componentType, UUID publicationUuid,
+				TeaResolvedProfile resolved, UUID cascadeOf, List<TeaAggregateArtifact> aggregateArtifacts, String tei,
+				List<TeaPublishedEntry> entries, String comment, List<String> withoutAggregate, WhoUpdated wu) {
+			this(release, org, component, componentType, publicationUuid, resolved, cascadeOf, aggregateArtifacts, List.of(),
+					tei, entries, comment, withoutAggregate, wu, null);
+		}
+	}
 
 	/** The head row, the release row and the release's component row, read fresh in a transaction. */
 	public record HeadAndRelease(Optional<TeaPublication> head, Release release, Component component) {}
@@ -1184,7 +1778,7 @@ public class TeaPublicationService {
 		if (!changes.isEmpty()) {
 			version = latestVersion + 1;
 			TeaCollectionUpdateReasonType reason = TeaCollectionAssembler.updateReason(changes).orElseThrow();
-			String comment = TeaCollectionAssembler.updateComment(changes, c.comment());
+			String comment = TeaCollectionAssembler.updateComment(changes, c.withoutAggregate(), c.comment());
 			TeaCollectionBelongsToType belongsTo = ComponentType.PRODUCT == c.componentType()
 					? TeaCollectionBelongsToType.PRODUCT_RELEASE : TeaCollectionBelongsToType.COMPONENT_RELEASE;
 			String document = TeaCollectionAssembler.document(pubUuid, version, now.toInstant().toString(), belongsTo,
@@ -1233,7 +1827,7 @@ public class TeaPublicationService {
 				}
 			}
 			writeRelease(fresh.release(), c, handOver, previousTei);
-			return new Act(current, latest, TeaPublishOutcome.UNCHANGED, rideAlongs, false);
+			return new Act(current, latest, TeaPublishOutcome.UNCHANGED, rideAlongs, false, c.withoutAggregate());
 		}
 
 		TeaPublicationData head = null == before ? new TeaPublicationData() : before;
@@ -1265,7 +1859,7 @@ public class TeaPublicationService {
 		TeaPublishOutcome outcome = null == before ? TeaPublishOutcome.PUBLISHED
 				: (null == written ? TeaPublishOutcome.UNCHANGED : TeaPublishOutcome.REPUBLISHED);
 		TeaPublishedCollectionData collection = null != written ? written : latest;
-		return new Act(saved, collection, outcome, rideAlongs, true);
+		return new Act(saved, collection, outcome, rideAlongs, true, c.withoutAggregate());
 	}
 
 	/**
@@ -1290,6 +1884,8 @@ public class TeaPublicationService {
 		head.setProfileSourceObject(c.resolved().sourceObject());
 		head.setCascadeOf(c.cascadeOf());
 		head.setAggregateArtifacts(c.aggregateArtifacts());
+		head.setVexArtifacts(c.vexArtifacts());
+		head.setDeviceSupportStatementArtifact(c.deviceSupportStatementArtifact());
 		head.setTei(c.tei());
 	}
 
@@ -1301,6 +1897,8 @@ public class TeaPublicationService {
 				|| !java.util.Objects.equals(head.getProfileSourceObject(), c.resolved().sourceObject())
 				|| !java.util.Objects.equals(head.getCascadeOf(), c.cascadeOf())
 				|| !java.util.Objects.equals(head.getAggregateArtifacts(), c.aggregateArtifacts())
+				|| !Objects.equals(head.getVexArtifacts(), c.vexArtifacts())
+				|| !Objects.equals(head.getDeviceSupportStatementArtifact(), c.deviceSupportStatementArtifact())
 				|| !java.util.Objects.equals(head.getTei(), c.tei());
 	}
 
@@ -1331,7 +1929,7 @@ public class TeaPublicationService {
 
 	/**
 	 * The act's one write to the release row (3.5 step 10), on the row the commit refreshed in its
-	 * transaction: each aggregate's bind staged on it, the publication's TEI as a release identifier
+	 * transaction: each aggregate's and each VEX's bind staged on it, the publication's TEI as a release identifier
 	 * ({@link #stageTeiIdentifier}), then the release event when the act records one, saved once with
 	 * no trigger (part 6's output event must not re-enter processRelease from its own publish) and no
 	 * collection resolve (nothing in the inventory changed). Nothing staged and no event: no save.
@@ -1342,6 +1940,13 @@ public class TeaPublicationService {
 		boolean staged = false;
 		for (TeaAggregateArtifact a : c.aggregateArtifacts()) {
 			staged |= syntheticArtifactService.stageBind(rd, a.artifact(), c.wu());
+		}
+		// a reused version or a kept pin is already bound: stageBind answers false and nothing is staged
+		for (TeaVexArtifact v : c.vexArtifacts()) {
+			staged |= syntheticArtifactService.stageBind(rd, v.artifact(), c.wu());
+		}
+		if (null != c.deviceSupportStatementArtifact()) {
+			staged |= syntheticArtifactService.stageBind(rd, c.deviceSupportStatementArtifact(), c.wu());
 		}
 		staged |= stageTeiIdentifier(rd, previousTei, c.tei());
 		if (null != event) rd.addUpdateEvent(event);
@@ -1401,11 +2006,12 @@ public class TeaPublicationService {
 	 * (rawArtifacts and minimumLifecycle are the narrower of the two, steps g and h; internalMetadata
 	 * per name, {@link #cascadeRecipes}; visibility is capped at request time, 3.9). A child has one
 	 * owner, {@code cascadeOf}: another product's publish leaves it alone while that owner is published
-	 * and still lists it (step f).
+	 * and still lists it (step f). Steps e to h are {@link #planChild}, which the preview's walk shares. The
+	 * act's {@code noSbom} policy reaches a child in step i only (task TPF-257, 3.3).
 	 */
 	private void cascade(ReleaseContext product, TeaPublicationData productPublication, TeaResolvedProfile resolved,
-			List<TeaNamedRecipe> productRecipes, String comment, WhoUpdated wu, int depth, List<TeaChildPublishResult> out,
-			WaitBudget b) {
+			List<TeaNamedRecipe> productRecipes, String comment, TeaNoSbomPolicy noSbom, WhoUpdated wu, int depth,
+			List<TeaChildPublishResult> out, WaitBudget b) {
 		boolean withProduct = TeaProductComponents.PUBLISH_WITH_PRODUCT == resolved.profile().getProductComponents();
 		if (depth > MAX_CASCADE_DEPTH) {
 			log.warn("TEA publication of product release {}: cascade deeper than {}; not descending further",
@@ -1457,54 +2063,26 @@ public class TeaPublicationService {
 				ReleaseContext child = contextOf(childUuid, fresh);
 				logWait(childLease, child);
 				head = fresh.head().map(TeaPublicationData::dataFromRecord);
-				// e. the gate: the child's own resolution, never with a recorded fallback
-				TeaResolvedProfile own = teaProfileResolver.resolveForComponent(child.cd());
-				checkProfile(null == own ? CONFLICT_UNKNOWN : own, child);
-				// f. the head: hidden, direct, or owned by another product that still holds it
-				if (head.isPresent() && TeaPublicationState.HIDDEN == head.get().getState()) {
-					out.add(new TeaChildPublishResult(childUuid, name, version, TeaChildOutcome.SKIPPED_HIDDEN, null,
-							"hidden from TEA; re-publish it to lift the hide", head.get().getUuid()));
+				// e. to h., shared with the preview's walk
+				ChildPlan plan = planChild(product, child, head, productPublication.getUuid(), resolved, productRecipes,
+						GateLogging.INFO);
+				if (null != plan.skip()) {
+					out.add(new TeaChildPublishResult(childUuid, name, version, plan.skip(), null, plan.skipDetail(),
+							head.get().getUuid()));
 					continue;
 				}
-				if (head.isPresent() && null == head.get().getCascadeOf()) {
-					out.add(new TeaChildPublishResult(childUuid, name, version, TeaChildOutcome.SKIPPED_DIRECT, null,
-							"published directly under its own TEA profile", head.get().getUuid()));
-					continue;
-				}
-				if (head.isPresent() && !productPublication.getUuid().equals(head.get().getCascadeOf())) {
-					Optional<String> holder = holdingOwner(head.get(), org);
-					if (holder.isPresent()) {
-						out.add(new TeaChildPublishResult(childUuid, name, version,
-								TeaChildOutcome.SKIPPED_OTHER_PRODUCT, null, "published with product " + holder.get(),
-								head.get().getUuid()));
-						continue;
-					}
-					log.info("TEA publication of product release {}: component release {} {} ({}) taken over from "
-							+ "publication {}, which no longer holds it", product.label(), name, version, childUuid,
-							head.get().getCascadeOf());
-				}
-				// g. the stricter of the two minimum lifecycles
-				checkLifecycle(child, stricterMinimum(resolved.profile().getMinimumLifecycle(),
-						own.profile().getMinimumLifecycle()));
-				// the child's own names resolve at the child, before anything of it is generated; the product's
-				// names and recipes shape it, each capped by the child (task TEA-28, 3.4)
-				List<TeaNamedRecipe> childRecipes = cascadeRecipes(productRecipes, child, own);
-				// h. the product's shape knobs, the narrower exposure knobs
-				TeaResolvedProfile knobs = new TeaResolvedProfile(resolved.status(), resolved.source(),
-						resolved.sourceObject(), cascadeSettings(resolved.profile(), own.profile()),
-						resolved.conflictingPerspectives());
 				// i. steps 5 to 11 with this product as the owner, under the child's lease
-				Act act = publishCore(childLease, child, head, knobs, childRecipes, productPublication.getUuid(),
-						comment, wu);
+				Act act = publishCore(childLease, child, head, plan.knobs(), plan.recipes(), productPublication.getUuid(),
+						comment, noSbom, wu);
 				TeaChildOutcome outcome = switch (act.outcome()) {
 					case PUBLISHED -> TeaChildOutcome.PUBLISHED;
 					case REPUBLISHED -> TeaChildOutcome.REPUBLISHED;
 					case UNCHANGED -> TeaChildOutcome.UNCHANGED;
 				};
 				out.add(new TeaChildPublishResult(childUuid, name, version, outcome, null, null,
-						act.publication().getUuid()));
+						act.publication().getUuid(), act.withoutAggregate()));
 				if (ComponentType.PRODUCT == child.cd().getType()) {
-					cascade(child, act.publication(), resolved, productRecipes, comment, wu, depth + 1, out, b);
+					cascade(child, act.publication(), resolved, productRecipes, comment, noSbom, wu, depth + 1, out, b);
 				}
 			} catch (TeaPublishRefusedException e) {
 				// j. a refusal or failure refuses the child; the product publish stands
@@ -1516,7 +2094,8 @@ public class TeaPublicationService {
 				log.error("TEA publication of product release {}: component release {} failed", product.label(),
 						childUuid, e);
 				out.add(new TeaChildPublishResult(childUuid, name, version, TeaChildOutcome.REFUSED,
-						TeaPublishRefusal.GENERATION_FAILED, e.getMessage(), head.map(TeaPublicationData::getUuid).orElse(null)));
+						TeaPublishRefusal.GENERATION_FAILED, e instanceof RelizaException ? e.getMessage() : PUBLISH_FAULT_DETAIL,
+						head.map(TeaPublicationData::getUuid).orElse(null)));
 			} finally {
 				// the lease is closed by the try, before the in-process lock is let go
 				childLock.unlock();
@@ -1524,9 +2103,210 @@ public class TeaPublicationService {
 		}
 	}
 
+	/** Who runs the shared child gates: the cascade logs as it always did, the preview's walk below INFO. */
+	enum GateLogging { INFO, DEBUG }
+
+	private static void logGate(GateLogging logging, String format, Object... args) {
+		if (GateLogging.INFO == logging) {
+			log.info(format, args);
+		} else {
+			log.debug(format, args);
+		}
+	}
+
+	/**
+	 * What steps e to h answer for one child (task TPF-257, 3.6): either {@code skip} with its detail (step f), or
+	 * the child's named recipes and the knobs it is published under. A refusal is thrown, as the steps always did.
+	 */
+	record ChildPlan(TeaChildOutcome skip, String skipDetail, List<TeaNamedRecipe> recipes, TeaResolvedProfile knobs) {
+		static ChildPlan skipped(TeaChildOutcome skip, String detail) {
+			return new ChildPlan(skip, detail, List.of(), null);
+		}
+	}
+
+	/**
+	 * Steps e to h of the cascade for one child of {@code product}, on the child's context and head as the caller
+	 * read them; {@code owner} is the product's publication uuid, null in the preview's walk of a product that has
+	 * none yet. The one implementation the cascade and {@link #releasesWithoutSbom} share (task TPF-257, 3.6), so
+	 * the two never drift in which children they consider: e the child's own resolution, never with a recorded
+	 * fallback; f hidden, direct, or held by another product (a skip); g the stricter of the two minimum
+	 * lifecycles; then the child's recipes ({@link #cascadeRecipes}) and h the knobs. Reads only. (Steps e to g
+	 * are {@link #classifyChild}, which {@link #previewChildren} uses too.)
+	 */
+	private ChildPlan planChild(ReleaseContext product, ReleaseContext child, Optional<TeaPublicationData> head,
+			UUID owner, TeaResolvedProfile resolved, List<TeaNamedRecipe> productRecipes, GateLogging logging)
+			throws TeaPublishRefusedException {
+		// e. to g., decided by the one classification the preview runs too (tasks FDAW-38, FDAW-200): the child's
+		// own resolution, never with a recorded fallback; hidden, direct, or held by another product that still
+		// holds it (a skip); the stricter of the two minimum lifecycles. A refusal is thrown as the gate raised it.
+		ChildVerdict v = classifyChild(child.rd(), child.cd(), head, resolved, owner, product.rd().getOrg());
+		if (null != v.refusedBy()) throw v.refusedBy();
+		if (TeaPreviewChildOutcome.WILL_PUBLISH != v.outcome()) {
+			return ChildPlan.skipped(childOutcomeOf(v.outcome()), v.detail());
+		}
+		// a child whose owner let go: logged only for a child that will publish (FDAW-200 F-2)
+		if (v.takeover()) {
+			logGate(logging, "TEA publication of product release {}: component release {} {} ({}) taken over from "
+					+ "publication {}, which no longer holds it", product.label(), child.cd().getName(),
+					child.rd().getVersion(), child.rd().getUuid(), head.get().getCascadeOf());
+		}
+		TeaResolvedProfile own = v.own();
+		// the child's own names resolve at the child, before anything of it is generated; the product's
+		// names and recipes shape it, each capped by the child (task TEA-28, 3.4)
+		List<TeaNamedRecipe> childRecipes = cascadeRecipes(productRecipes, child, own, logging);
+		// h. the product's shape knobs, the narrower exposure knobs
+		TeaResolvedProfile knobs = new TeaResolvedProfile(resolved.status(), resolved.source(),
+				resolved.sourceObject(), cascadeSettings(resolved.profile(), own.profile()),
+				resolved.conflictingPerspectives());
+		return new ChildPlan(null, null, childRecipes, knobs);
+	}
+
 	/** A resolution standing in for a missing one: refused as a conflict naming no perspective. */
 	private static final TeaResolvedProfile CONFLICT_UNKNOWN = new TeaResolvedProfile(TeaResolutionStatus.CONFLICT,
 			null, null, null, List.of());
+
+	/**
+	 * What {@link #classifyChild} decided. {@code outcome} is WILL_PUBLISH, one of the three skips (with the
+	 * act's detail) or REFUSED, then {@code refusedBy} is the refusal exactly as the gate raised it.
+	 * {@code own} is the child's own resolution, null when the archive gates refused before it was read;
+	 * {@code takeover} is a WILL_PUBLISH whose head another product owned and let go.
+	 */
+	record ChildVerdict(TeaPreviewChildOutcome outcome, String detail, TeaResolvedProfile own, boolean takeover,
+			TeaPublishRefusedException refusedBy) {}
+
+	/**
+	 * The part of the cascade that decides one child without writing (task FDAW-38, FDAW-25 3.7), in the
+	 * act's order: the archive gates (step 1), the child's own resolution (step e), its head (step f:
+	 * hidden, direct, or held by another product that still lists it; an owner that let go is a takeover)
+	 * and the stricter of the two minimum lifecycles (step g). Its three callers: the act through
+	 * {@link #planChild} on rows read fresh under the child's lease, {@link #previewChildren} on rows read
+	 * plainly, and {@link #releasesWithoutSbom} through {@link #planChild}, so none of them can drift. Resolves the child's TEA
+	 * profile once and no SBOM profile; writes nothing, takes no lock or lease, logs nothing. The child's own
+	 * profile names ({@link #recipesFor}) are the caller's next step on a WILL_PUBLISH.
+	 */
+	ChildVerdict classifyChild(ReleaseData rd, ComponentData cd, Optional<TeaPublicationData> head,
+			TeaResolvedProfile productResolved, UUID productPublication, UUID org) {
+		TeaResolvedProfile own = null;
+		try {
+			ReleaseContext child = contextOf(null == rd ? null : rd.getUuid(), rd, cd);
+			own = teaProfileResolver.resolveForComponent(child.cd());
+			checkProfile(null == own ? CONFLICT_UNKNOWN : own, child);
+			if (head.isPresent() && TeaPublicationState.HIDDEN == head.get().getState()) {
+				return new ChildVerdict(TeaPreviewChildOutcome.SKIPPED_HIDDEN,
+						"hidden from TEA; re-publish it to lift the hide", own, false, null);
+			}
+			if (head.isPresent() && null == head.get().getCascadeOf()) {
+				return new ChildVerdict(TeaPreviewChildOutcome.SKIPPED_DIRECT,
+						"published directly under its own TEA profile", own, false, null);
+			}
+			boolean takeover = false;
+			if (head.isPresent() && !head.get().getCascadeOf().equals(productPublication)) {
+				Optional<String> holder = holdingOwner(head.get(), org);
+				if (holder.isPresent()) {
+					return new ChildVerdict(TeaPreviewChildOutcome.SKIPPED_OTHER_PRODUCT,
+							"published with product " + holder.get(), own, false, null);
+				}
+				takeover = true;
+			}
+			checkLifecycle(child, stricterMinimum(productResolved.profile().getMinimumLifecycle(),
+					own.profile().getMinimumLifecycle()));
+			return new ChildVerdict(TeaPreviewChildOutcome.WILL_PUBLISH, null, own, takeover, null);
+		} catch (TeaPublishRefusedException e) {
+			return new ChildVerdict(TeaPreviewChildOutcome.REFUSED, e.getMessage(), own, false, e);
+		}
+	}
+
+	private static TeaChildOutcome childOutcomeOf(TeaPreviewChildOutcome skip) {
+		return switch (skip) {
+			case SKIPPED_DIRECT -> TeaChildOutcome.SKIPPED_DIRECT;
+			case SKIPPED_HIDDEN -> TeaChildOutcome.SKIPPED_HIDDEN;
+			case SKIPPED_OTHER_PRODUCT -> TeaChildOutcome.SKIPPED_OTHER_PRODUCT;
+			case WILL_PUBLISH, REFUSED -> throw new IllegalArgumentException("not a skip: " + skip);
+		};
+	}
+
+	/** The detail of a preview line whose child could not be classified for a fault (FDAW-38 3.3). */
+	static final String PREVIEW_FAULT_DETAIL = "could not be checked";
+
+	/** The served text of a publish that failed for a fault; the exception stays in the log (FDAW-72). */
+	static final String PUBLISH_FAULT_DETAIL = "publishing on TEA failed; the server log has the cause";
+
+	/** The served detail of a generated document skipped for a fault; the exception stays in the log (FDAW-72). */
+	static final String DOCUMENT_FAULT_DETAIL = "skipped for a server fault; the server log has the cause";
+
+	/**
+	 * {@code TeaPublishPreview.children} (task FDAW-38, FDAW-25 3.7): one line per direct component release of
+	 * a product whose resolution publishes components with it, in list order, classified as the cascade would
+	 * by {@link #classifyChild} and the same {@link #recipesFor} call; empty when the release does not cascade.
+	 * A null entry has no line; a missing or foreign child is "not found" (step b). Nested products are not
+	 * descended into. Reads only: no lock, no lease, no TEA id, no write. A fault on one child is that child's
+	 * REFUSED / GENERATION_FAILED line, logged once at ERROR; the other children are still classified.
+	 * {@code WILL_PUBLISH} is a forecast: the act's result is the record.
+	 */
+	public List<TeaPreviewChild> previewChildren(UUID release) {
+		ReleaseData rd = null == release ? null : sharedReleaseService.getReleaseData(release).orElse(null);
+		ComponentData cd = null == rd ? null : getComponentService.getComponentData(rd.getComponent()).orElse(null);
+		if (null == cd || ComponentType.PRODUCT != cd.getType()) return List.of();
+		TeaResolvedProfile resolved = teaProfileResolver.resolveForComponent(cd);
+		if (null == resolved || null == resolved.profile()
+				|| TeaProductComponents.PUBLISH_WITH_PRODUCT != resolved.profile().getProductComponents()) {
+			return List.of();
+		}
+		String productLabel = new ReleaseContext(rd, cd).label();
+		UUID org = rd.getOrg();
+		UUID productPublication = getPublicationOfRelease(release).map(TeaPublicationData::getUuid).orElse(null);
+		List<TeaPreviewChild> out = new ArrayList<>();
+		for (ParentRelease pr : rd.getParentReleases()) {
+			UUID childUuid = pr.getRelease();
+			if (null == childUuid) continue;
+			String name = null;
+			String version = null;
+			try {
+				ReleaseData crd = sharedReleaseService.getReleaseData(childUuid).orElse(null);
+				ComponentData ccd = null == crd ? null
+						: getComponentService.getComponentData(crd.getComponent()).orElse(null);
+				if (null == crd || null == ccd || !org.equals(crd.getOrg()) || !org.equals(ccd.getOrg())) {
+					out.add(new TeaPreviewChild(childUuid, null, null, TeaPreviewChildOutcome.REFUSED,
+							TeaPublishRefusal.RELEASE_NOT_FOUND, "not found", null));
+					continue;
+				}
+				name = ccd.getName();
+				version = crd.getVersion();
+				ChildVerdict v = classifyChild(crd, ccd, getPublicationOfRelease(childUuid), resolved,
+						productPublication, org);
+				if (null != v.refusedBy()) {
+					out.add(new TeaPreviewChild(childUuid, name, version, TeaPreviewChildOutcome.REFUSED,
+							v.refusedBy().reason(), v.refusedBy().getMessage(), ownRowOf(v)));
+					continue;
+				}
+				if (TeaPreviewChildOutcome.WILL_PUBLISH == v.outcome()) {
+					// the child's own names resolve at the child: the act's first statement of cascadeRecipes
+					recipesFor(new ReleaseContext(crd, ccd), v.own());
+				}
+				out.add(new TeaPreviewChild(childUuid, name, version, v.outcome(), null, v.detail(), null));
+			} catch (TeaPublishRefusedException e) {
+				out.add(new TeaPreviewChild(childUuid, name, version, TeaPreviewChildOutcome.REFUSED, e.reason(),
+						e.getMessage(), null));
+			} catch (RelizaException | RuntimeException e) {
+				log.error("TEA publish preview of product release {}: component release {} could not be classified",
+						productLabel, childUuid, e);
+				// a business message is served as it is; the text of a fault never is (FDAW-38 3.3)
+				out.add(new TeaPreviewChild(childUuid, name, version, TeaPreviewChildOutcome.REFUSED,
+						TeaPublishRefusal.GENERATION_FAILED,
+						e instanceof RelizaException ? e.getMessage() : PREVIEW_FAULT_DETAIL, null));
+			}
+		}
+		return List.copyOf(out);
+	}
+
+	/** The child's own COMPONENT row when its DISABLED publishing is the refusal (FDAW-25 3.7), else null. */
+	private static UUID ownRowOf(ChildVerdict v) {
+		if (TeaPublishRefusal.PUBLISHING_DISABLED != v.refusedBy().reason() || null == v.own()
+				|| TeaProfileSource.COMPONENT != v.own().source() || null == v.own().profile()) {
+			return null;
+		}
+		return v.own().profile().getUuid();
+	}
 
 	/**
 	 * "<component name> <version>" of the product that still holds a cascade child (3.7 step f):
@@ -1579,6 +2359,15 @@ public class TeaPublicationService {
 	 */
 	List<TeaNamedRecipe> cascadeRecipes(List<TeaNamedRecipe> productRecipes, ReleaseContext child,
 			TeaResolvedProfile own) throws TeaPublishRefusedException {
+		return cascadeRecipes(productRecipes, child, own, GateLogging.INFO);
+	}
+
+	/**
+	 * {@link #cascadeRecipes} with the fall-back line at INFO for the cascade, at DEBUG for the preview's walk.
+	 * Package-private so a rig can see the cascade reach it through {@link #planChild} (FDAW-200).
+	 */
+	List<TeaNamedRecipe> cascadeRecipes(List<TeaNamedRecipe> productRecipes, ReleaseContext child,
+			TeaResolvedProfile own, GateLogging logging) throws TeaPublishRefusedException {
 		List<TeaNamedRecipe> ownRecipes = recipesFor(child, own);
 		SbomInternalMetadata ownCap = ownRecipes.stream()
 				.anyMatch(r -> SbomInternalMetadata.EXCLUDE == r.recipe().getInternalMetadata())
@@ -1598,7 +2387,7 @@ public class TeaPublicationService {
 			out.add(new TeaNamedRecipe(pr.name(), cascadeRecipe(pr.recipe(), cap)));
 		}
 		if (!fellBack.isEmpty()) {
-			log.info("TEA publication of component release {}: product profile names {} do not resolve at the "
+			logGate(logging, "TEA publication of component release {}: product profile names {} do not resolve at the "
 					+ "component; capped by its own TEA settings' names (internal metadata {})", child.label(), fellBack,
 					ownCap);
 		}
@@ -1718,6 +2507,8 @@ public class TeaPublicationService {
 		rd.addUpdateEvent(new ReleaseUpdateEvent(ReleaseUpdateScope.TEA_PUBLICATION, ReleaseUpdateAction.REMOVED,
 				"PUBLISHED v" + d.getLatestVersion(), "HIDDEN", saved.getUuid(), comment, now, wu));
 		ossReleaseService.saveRelease(fresh.release(), rd, wu, false, AcollectionMode.SKIP);
+		// a person's hide: publish at shipped's pending request goes with it (FDAW-36, F-16)
+		if (null != releaseRepository) releaseRepository.cancelAutoPublishRequest(release);
 		if (null != releaseChangeHook) releaseChangeHook.onReleaseTeaHidden(rd, saved);
 		return saved;
 	}
@@ -1834,18 +2625,19 @@ public class TeaPublicationService {
 	}
 
 	/**
-	 * How many PUBLISHED releases resolve, now, to the profile of this scope: the count the PUBLIC
-	 * confirmation states. A head counts when its own component resolves to the scope; a cascade
+	 * How many PUBLISHED releases resolve, now, to the profile of this scope, and the sum of their
+	 * collection versions (task FDAW-38): the counts the PUBLIC confirmation states. A head counts when its own component resolves to the scope; a cascade
 	 * child counts also when its owner's component (recursively) does, at most once per head. Each
 	 * component is resolved once, without the recorded fallback.
 	 */
-	public int countPublishedResolvingTo(UUID org, TeaProfileScope scope, UUID object) {
-		if (null == org || null == scope) return 0;
+	public PublishedCounts countPublishedResolvingTo(UUID org, TeaProfileScope scope, UUID object) {
+		if (null == org || null == scope) return PublishedCounts.NONE;
 		List<TeaPublicationHeadView> heads = publicationRepository.listHeadsOfOrg(org, TeaPublicationState.PUBLISHED);
-		if (heads.isEmpty()) return 0;
+		if (heads.isEmpty()) return PublishedCounts.NONE;
 		Map<UUID, Optional<TeaResolvedProfile>> resolvedByComponent = new HashMap<>();
 		Map<UUID, List<UUID>> ownersOfPublication = new HashMap<>();
 		int count = 0;
+		int versions = 0;
 		for (TeaPublicationHeadView h : heads) {
 			List<UUID> governing = new ArrayList<>();
 			if (null != h.getComponent()) governing.add(h.getComponent());
@@ -1855,9 +2647,12 @@ public class TeaPublicationService {
 							.filter(cd -> org.equals(cd.getOrg())).map(cd -> teaProfileResolver.resolveForComponent(cd)))
 					.filter(r -> TeaResolutionStatus.CONFLICT != r.status()).filter(r -> countsFor(scope, object, r))
 					.isPresent());
-			if (counts) count++;
+			if (counts) {
+				count++;
+				versions += h.getLatestVersion();
+			}
 		}
-		return count;
+		return new PublishedCounts(count, versions);
 	}
 
 	/** The components of a head's owner chain, nearest owner first; empty for a direct publication. */
@@ -1912,19 +2707,113 @@ public class TeaPublicationService {
 			checkMode(TeaPublishMode.PUBLISH, head, ctx);
 			checkProfile(resolved, ctx);
 			checkLifecycle(ctx, resolved.profile());
-			// the publish's recipe check, every name in order (tasks TEA-27 F-5, TEA-28)
+			// the publish's recipe check, every name in order (tasks TEA-27 F-5, TEA-28); the device package's
+			// name is never a refusal (FDAW-35 3.3), so recipesFor is the whole check
 			recipesFor(ctx, resolved);
 		} catch (TeaPublishRefusedException e) {
 			refusal = e.reason();
 			message = e.getMessage();
 		}
+		List<String> profiles = new ArrayList<>(null == resolved ? List.of() : profileNamesOf(resolved.profile()));
+		// the device package's name, last, whether or not a check refused, when it resolves as the publish resolves it
+		TeaExtraDocumentHook extra = extraDocumentHook();
+		if (null != extra && null != rd && null != cd && null != resolved) {
+			packageProfileRecipe(new ReleaseContext(rd, cd), resolved, extra, new ArrayList<>())
+					.ifPresent(r -> profiles.add(r.name()));
+		}
 		return new TeaPublishPreview(release, kind, null == refusal, refusal, message, visibility,
 				null == resolved ? null : resolved.source(), null == resolved ? null : resolved.sourceObject(), apiBase,
-				publicUrl, cascades, cascadeChildren, revision, head.orElse(null), collections,
-				null == resolved ? List.of() : profileNamesOf(resolved.profile()),
+				publicUrl, cascades, cascadeChildren, revision, head.orElse(null), collections, List.copyOf(profiles),
 				// the effective switch on its own: the refusal names one reason, and an earlier one (archived,
 				// already published) hides PUBLISHING_DISABLED, so the page cannot read it from there
 				null == resolved || null == resolved.profile() ? null : resolved.profile().getPublishing());
+	}
+
+	/**
+	 * The releases a publish of {@code release} would publish that have no SBOM for some SBOM profile names (task
+	 * TPF-257, design 3.6): the preview's {@code withoutSbom}, so a person is warned and confirms before the act is
+	 * sent with PUBLISH_WITHOUT_AGGREGATE. Read only: no lock, no lease, no merge, no TEA id minted, nothing
+	 * written. The release itself first, when a name of its recipes finds no SBOM; then, for a product whose
+	 * profile publishes its component releases with it, each child the cascade would publish, in cascade order,
+	 * through the cascade's own gates ({@link #planChild}; steps e to g are {@link #classifyChild}, which
+	 * {@link #previewChildren} uses too) on the stored heads, nested products to
+	 * {@link #MAX_CASCADE_DEPTH}. A release the act would refuse for another reason answers an empty list; a child
+	 * a gate refuses or skips is not listed. A prediction: the act decides by its own merge under the lease.
+	 */
+	public List<TeaReleaseWithoutSbom> releasesWithoutSbom(UUID release) {
+		ReleaseContext ctx;
+		TeaResolvedProfile resolved;
+		List<TeaNamedRecipe> recipes;
+		try {
+			// the act's steps 1, 3 and 4 and the recipe check, without the mode: the walk serves publish and re-publish
+			ctx = loadRelease(release);
+			TeaResolvedProfile r = teaProfileResolver.resolveForComponent(ctx.cd());
+			resolved = null == r ? CONFLICT_UNKNOWN : r;
+			checkProfile(resolved, ctx);
+			checkLifecycle(ctx, resolved.profile());
+			recipes = recipesFor(ctx, resolved);
+		} catch (TeaPublishRefusedException e) {
+			log.debug("TEA preview of release {}: no walk, the act would be refused {}", release, e.reason());
+			return List.of();
+		}
+		List<TeaReleaseWithoutSbom> out = new ArrayList<>();
+		addWithoutSbom(ctx, recipes, out);
+		if (ComponentType.PRODUCT == ctx.cd().getType()
+				&& TeaProductComponents.PUBLISH_WITH_PRODUCT == resolved.profile().getProductComponents()) {
+			UUID owner = getPublicationOfRelease(ctx.rd().getUuid()).map(TeaPublicationData::getUuid).orElse(null);
+			walkChildren(ctx, owner, resolved, recipes, 1, out);
+		}
+		log.debug("TEA preview of release {}: {} releases without an SBOM", ctx.label(), out.size());
+		return out;
+	}
+
+	/**
+	 * The cascade's steps a, b, d and e to g for each child of {@code product}, in list order, without step c (a
+	 * write) and on the stored head instead of a fresh read under a lease; a child that passes is tested per name
+	 * of its cascade recipes, and a nested product is walked with its own publication uuid as the owner.
+	 */
+	private void walkChildren(ReleaseContext product, UUID owner, TeaResolvedProfile resolved,
+			List<TeaNamedRecipe> productRecipes, int depth, List<TeaReleaseWithoutSbom> out) {
+		if (depth > MAX_CASCADE_DEPTH) return;
+		UUID org = product.rd().getOrg();
+		for (ParentRelease pr : product.rd().getParentReleases()) {
+			UUID childUuid = pr.getRelease();
+			// a. no release named
+			if (null == childUuid) continue;
+			// b. the organization boundary: a foreign or missing child is never listed
+			ReleaseData crd = sharedReleaseService.getReleaseData(childUuid).orElse(null);
+			ComponentData ccd = null == crd ? null : getComponentService.getComponentData(crd.getComponent()).orElse(null);
+			if (null == crd || null == ccd || !org.equals(crd.getOrg()) || !org.equals(ccd.getOrg())) continue;
+			Optional<TeaPublicationData> head = getPublicationOfRelease(childUuid);
+			ReleaseContext child;
+			ChildPlan plan;
+			try {
+				child = contextOf(childUuid, crd, ccd);
+				plan = planChild(product, child, head, owner, resolved, productRecipes, GateLogging.DEBUG);
+			} catch (TeaPublishRefusedException e) {
+				log.debug("TEA preview of product release {}: component release {} not listed, the cascade would refuse "
+						+ "it {}", product.label(), childUuid, e.reason());
+				continue;
+			}
+			if (null != plan.skip()) continue;
+			addWithoutSbom(child, plan.recipes(), out);
+			if (ComponentType.PRODUCT == child.cd().getType()) {
+				walkChildren(child, head.map(TeaPublicationData::getUuid).orElse(null), resolved, productRecipes,
+						depth + 1, out);
+			}
+		}
+	}
+
+	/** One row for {@code ctx} naming the recipes whose merge would find no SBOM, when there is one. */
+	private void addWithoutSbom(ReleaseContext ctx, List<TeaNamedRecipe> recipes, List<TeaReleaseWithoutSbom> out) {
+		List<String> names = new ArrayList<>();
+		for (TeaNamedRecipe nr : recipes) {
+			if (!releaseService.hasSbomForPublication(ctx.rd(), mergeRequestOf(nr.recipe()))) names.add(nr.name());
+		}
+		if (!names.isEmpty()) {
+			out.add(new TeaReleaseWithoutSbom(ctx.rd().getUuid(), ctx.cd().getName(), ctx.rd().getVersion(),
+					List.copyOf(names)));
+		}
 	}
 
 	/** The organization's TEA API base, null while it is not served (TPF-142: NONE, no TEA id, or a DOMAIN host not assigned). */

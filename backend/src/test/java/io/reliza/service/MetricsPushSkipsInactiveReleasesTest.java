@@ -23,12 +23,18 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 
 import io.reliza.common.CommonVariables.StatusEnum;
+import io.reliza.exceptions.RelizaException;
+import io.reliza.model.AnalysisScope;
+import io.reliza.model.AnalysisState;
 import io.reliza.model.Artifact;
 import io.reliza.model.ComponentData.ComponentType;
 import io.reliza.model.Deliverable;
+import io.reliza.model.FindingType;
+import io.reliza.model.LocationType;
 import io.reliza.model.ReleaseData.ReleaseLifecycle;
 import io.reliza.model.SourceCodeEntry;
 import io.reliza.model.Variant;
+import io.reliza.model.dto.CreateVulnAnalysisDto;
 import io.reliza.repositories.ArtifactRepository;
 import io.reliza.repositories.DeliverableRepository;
 import io.reliza.repositories.MetricsVulnerabilityTestBase;
@@ -63,6 +69,7 @@ class MetricsPushSkipsInactiveReleasesTest extends MetricsVulnerabilityTestBase 
 	@Autowired private SourceCodeEntryRepository sourceCodeEntryRepository;
 	@Autowired private DeliverableRepository deliverableRepository;
 	@Autowired private VariantRepository variantRepository;
+	@Autowired private VulnAnalysisService vulnAnalysisService;
 
 	/**
 	 * Seven releases of {@code type} components in one org, keyed by state: an active ASSEMBLED
@@ -137,6 +144,41 @@ class MetricsPushSkipsInactiveReleasesTest extends MetricsVulnerabilityTestBase 
 		assertOnlyActiveIsTouched(products, () -> assertTrue(
 				releaseMetricsComputeService.computeReleaseMetricsOnRescan(child),
 				"sanity: the child's metrics changed"));
+	}
+
+	/**
+	 * TPF-208: the push after a triage change (the non-rescan compute) skips the same products, and
+	 * stays inside the organization: a product of another organization whose parentReleases names
+	 * the child is not touched.
+	 */
+	@Test
+	void aChildTriageChangeRequeuesOnlyTheActiveProductOfItsOrganization() throws Exception {
+		UUID org = testInitializer.obtainOrganization().getUuid();
+		String findingId = "CVE-2026-90208";
+		String purl = "pkg:npm/push-skip-triage@1.0.0";
+		UUID child = release(org, component(org, ComponentType.COMPONENT), List.of(vuln(purl, findingId)), List.of());
+		Map<String, UUID> products = releasesInEveryState(org, ComponentType.PRODUCT);
+		UUID otherOrg = testInitializer.obtainOrganization().getUuid();
+		products.put("other organization", release(otherOrg, component(otherOrg, ComponentType.PRODUCT), List.of(), List.of()));
+		wireAll(products, p -> mergeReleaseRecord(p, "{\"parentReleases\": [{\"release\": \"" + child + "\"}]}"));
+		CreateVulnAnalysisDto analysis = new CreateVulnAnalysisDto();
+		analysis.setOrg(org);
+		analysis.setLocation(purl);
+		analysis.setLocationType(LocationType.PURL);
+		analysis.setFindingId(findingId);
+		analysis.setFindingType(FindingType.VULNERABILITY);
+		analysis.setScope(AnalysisScope.RELEASE);
+		analysis.setScopeUuid(child);
+		analysis.setState(AnalysisState.FALSE_POSITIVE);
+		analysis.setDetails("TPF-208 push test");
+
+		assertOnlyActiveIsTouched(products, () -> {
+			try {
+				vulnAnalysisService.createVulnAnalysis(analysis, WU);
+			} catch (RelizaException e) {
+				throw new IllegalStateException(e);
+			}
+		});
 	}
 
 	@Test

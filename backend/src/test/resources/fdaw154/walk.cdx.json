@@ -1,0 +1,230 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:00000000-0000-4000-8000-000000000154",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-11-27T00:00:00Z",
+    "component": {
+      "type": "device",
+      "bom-ref": "device",
+      "name": "GlucoView",
+      "version": "2.0",
+      "properties": [
+        {
+          "name": "reliza:support:justifiedUnknown:endOfSupport",
+          "value": "COMMUNITY_PROJECT"
+        },
+        {
+          "name": "reliza:support:justifiedUnknown:hash",
+          "value": "DISTRIBUTION_PUBLISHES_NO_HASH"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "type": "application",
+      "bom-ref": "w1",
+      "name": "glucoview-app",
+      "version": "2.0",
+      "purl": "pkg:generic/glucoview-app@2.0",
+      "properties": [
+        {
+          "name": "reliza:support:selfComponent",
+          "value": "true"
+        },
+        {
+          "name": "reliza:support:justifiedUnknown:endOfSupport",
+          "value": "OTHER"
+        },
+        {
+          "name": "reliza:support:justifiedUnknown:hash",
+          "value": "OTHER"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "w2",
+      "name": "config.bin",
+      "version": "1",
+      "properties": [
+        {
+          "name": "reliza:support:justifiedUnknown:endOfSupport",
+          "value": "COMMUNITY_PROJECT"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "w3",
+      "name": "selfish",
+      "version": "1",
+      "purl": "pkg:generic/selfish@1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1111111111111111111111111111111111111111111111111111111111111111"
+        }
+      ],
+      "properties": [
+        {
+          "name": "reliza:support:selfComponent",
+          "value": "TRUE"
+        },
+        {
+          "name": "reliza:support:justifiedUnknown:endOfSupport",
+          "value": "SUPPLIER_PUBLISHES_NO_DATE"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "w4",
+      "name": "dup",
+      "version": "1.0",
+      "purl": "pkg:generic/dup@1.0",
+      "properties": [
+        {
+          "name": "reliza:support:justifiedUnknown:hash",
+          "value": "DISTRIBUTION_PUBLISHES_NO_HASH"
+        },
+        {
+          "name": "cdx:lifecycle:milestone:endOfSupport",
+          "value": "2031-01-01"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "w5",
+      "name": "dup",
+      "version": "1.0",
+      "purl": "pkg:generic/dup@1.0",
+      "properties": [
+        {
+          "name": "reliza:support:justifiedUnknown:hash",
+          "value": "DISTRIBUTION_PUBLISHES_NO_HASH"
+        },
+        {
+          "name": "cdx:lifecycle:milestone:endOfSupport",
+          "value": "2031-01-01"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "w6",
+      "name": "badgood",
+      "version": "1",
+      "purl": "pkg:generic/badgood@1",
+      "properties": [
+        {
+          "name": "reliza:support:justifiedUnknown:hash",
+          "value": "BECAUSE"
+        },
+        {
+          "name": "reliza:support:justifiedUnknown:hash",
+          "value": "OTHER"
+        },
+        {
+          "name": "cdx:lifecycle:milestone:endOfSupport",
+          "value": "2031-01-01"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "w7",
+      "name": "goodbad",
+      "version": "1",
+      "purl": "pkg:generic/goodbad@1",
+      "properties": [
+        {
+          "name": "reliza:support:justifiedUnknown:hash",
+          "value": "OTHER"
+        },
+        {
+          "name": "reliza:support:justifiedUnknown:hash",
+          "value": "BECAUSE"
+        },
+        {
+          "name": "cdx:lifecycle:milestone:endOfSupport",
+          "value": "2031-01-01"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "w8",
+      "name": "soon",
+      "version": "1",
+      "purl": "pkg:generic/soon@1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2222222222222222222222222222222222222222222222222222222222222222"
+        }
+      ],
+      "properties": [
+        {
+          "name": "reliza:support:justifiedUnknown:endOfSupport",
+          "value": "NO_COMMITTED_END_OF_SUPPORT"
+        },
+        {
+          "name": "cdx:lifecycle:milestone:endOfSupport",
+          "value": "soon"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "w9",
+      "name": "dated",
+      "version": "1",
+      "purl": "pkg:generic/dated@1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3333333333333333333333333333333333333333333333333333333333333333"
+        }
+      ],
+      "properties": [
+        {
+          "name": "reliza:support:justifiedUnknown:endOfSupport",
+          "value": "NO_COMMITTED_END_OF_SUPPORT"
+        },
+        {
+          "name": "cdx:lifecycle:milestone:endOfSupport",
+          "value": "2030-01-31"
+        }
+      ],
+      "components": [
+        {
+          "type": "library",
+          "bom-ref": "w10",
+          "name": "noassert",
+          "version": "1",
+          "purl": "pkg:generic/noassert@1",
+          "hashes": [
+            {
+              "alg": "SHA-256",
+              "content": "NOASSERTION"
+            }
+          ],
+          "properties": [
+            {
+              "name": "reliza:support:justifiedUnknown:hash",
+              "value": "VENDORED_SOURCE_NO_HASH"
+            },
+            {
+              "name": "cdx:lifecycle:milestone:endOfSupport",
+              "value": "2031-01-01"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

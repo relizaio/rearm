@@ -6,9 +6,9 @@ import graphqlQueries from './graphqlQueries'
 import { ceSchema, proSchema } from './schemaDriftSupport'
 
 // FDAW-74 row 21 (3.7, 3.9): the two displayed-version documents against both schemas, the
-// declaredLicenseSchemaDrift.spec.ts shape. Pro declares Release.displayedVersion; the CE mirror
-// lacks it until the CE catch-up, so the two CE cells are the canary: when the catch-up brings the
-// field they are replaced by "valid". The shared release documents never select the field.
+// declaredLicenseSchemaDrift.spec.ts shape. Pro declares Release.displayedVersion; the CE schema serves
+// it since the CE catch-up (FDAW-194), so the two CE cells, the former canary, assert "valid". The shared
+// release documents never select the field.
 const DOCUMENTS: Array<[string, any]> = [
     ['RELEASE_DISPLAYED_VERSION_QUERY', RELEASE_DISPLAYED_VERSION_QUERY],
     ['UPDATE_RELEASE_DISPLAYED_VERSION', UPDATE_RELEASE_DISPLAYED_VERSION],
@@ -26,10 +26,8 @@ describe('displayed version documents vs the schemas', () => {
         expect(validate(proSchema as GraphQLSchema, doc).map(e => e.message)).toEqual([])
     })
 
-    it.each(DOCUMENTS)('%s is not yet valid against the CE schema (the canary of the CE catch-up)', (_name, doc) => {
-        const messages = validate(ceSchema, doc).map(e => e.message)
-        expect(messages.length).toBeGreaterThan(0)
-        for (const m of messages) expect(m).toContain('displayedVersion')
+    it.each(DOCUMENTS)('%s is valid against the CE schema (the CE schema serves displayedVersion since the CE catch-up)', (_name, doc) => {
+        expect(validate(ceSchema, doc).map(e => e.message)).toEqual([])
     })
 
     it.each(SHARED)('the shared document %s does not select displayedVersion', (_name, text) => {

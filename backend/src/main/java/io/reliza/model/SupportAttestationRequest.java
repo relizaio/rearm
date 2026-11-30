@@ -44,7 +44,8 @@ import java.util.Set;
  *
  * <p>{@code assessedAt} is when the HUMAN did the assessment and is caller-supplied;
  * null falls back to now. It is not the same fact as the audit row's
- * {@code assertedDate}, which is when the system recorded the write.
+ * {@code assertedDate}, which is when the system recorded the write. The overlay rule pass sends the
+ * rule's value-change instant (FDAW-20 3.9 item 10): when a person last stated the rule's value.
  *
  * <p>{@link #endOfSupportUnknown()} is the justified unknown that stands in for an end-of-support
  * date (FDAW-14 3.2); it and {@code endOfSupportDate} are alternatives, never both in one request.
@@ -94,5 +95,16 @@ public record SupportAttestationRequest(
 				&& null == levelOfSupport && null == endOfGuaranteedSupportDate && null == endOfSupportDate
 				&& null == endOfLifeDate && null == justification && null == party && null == supportNotes
 				&& null == state && clearMilestones.isEmpty();
+	}
+
+	/**
+	 * Whether this request leaves the level claim alone (FDAW-20 3.9 item 7): {@code levelOfSupport},
+	 * {@code justification}, {@code party} and {@code state} all null. Dates, notes, milestone clears, the
+	 * unknown, {@code assessedAt} and {@code reason} may be given. Read on the BOUNDED request: a supplied
+	 * {@code ""} justification is the clear of the level's basis, a claim about the level. On a row a rule
+	 * wrote, such a write keeps the level claim as the rule wrote it.
+	 */
+	public boolean leavesLevelClaim() {
+		return null == levelOfSupport && null == justification && null == party && null == state;
 	}
 }

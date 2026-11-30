@@ -51,6 +51,7 @@ import io.reliza.model.Component;
 import io.reliza.model.ComponentData;
 import io.reliza.model.ComponentLock;
 import io.reliza.model.RearmIdentifier;
+import io.reliza.model.SupportTextBounds;
 import io.reliza.model.DeclarativeProvenance;
 import io.reliza.model.ComponentData.DefaultBranchName;
 import io.reliza.model.DeliverableData.BelongsToOrganization;
@@ -79,6 +80,13 @@ public class ComponentService {
 
 	@PersistenceContext
 	private EntityManager entityManager;
+
+	/**
+	 * The read-only guarantee of the ingested snapshot (TPF-182 design 3.9, TPF-195). Absent in CE, where nothing is
+	 * ingested and every check is skipped.
+	 */
+	@Autowired(required = false)
+	private UpstreamSnapshotGuard upstreamSnapshotGuard;
 	
 	@Autowired
     private AuditService auditService;
@@ -109,6 +117,9 @@ public class ComponentService {
 
 	@Autowired
 	private io.reliza.repositories.ReleaseRepository releaseRepository;
+
+	@Autowired
+	private PackageRetentionGuard packageRetentionGuard;
 
 	// @Lazy breaks a construction cycle: ComponentService -> ComponentOwnershipService
 	// -> UserService -> ComponentService. Only used at runtime in updateComponent.
@@ -447,6 +458,7 @@ public class ComponentService {
 	}
 
 	private Component createComponentOfKind (CreateComponentDto cpd, WhoUpdated wu) throws RelizaException {
+		boundMedicalProfile(cpd.getMedicalProfile()); // FDAW-163: before any side effect
 		Component p = new Component();
 		
 		// Validate component name
@@ -610,8 +622,23 @@ public class ComponentService {
 	 */
 	@Transactional
 	public Component updateComponent (ComponentDto cdto, WhoUpdated wu) throws RelizaException {
+		boundMedicalProfile(cdto.getMedicalProfile()); // FDAW-163: before the lock and any write
 		Optional<Component> op = lockAndRefresh(cdto.getUuid());
 		return op.isPresent() ? applyUpdateToLockedRow(op.get(), cdto, wu) : null;
+	}
+
+	/**
+	 * The GUDID strings of an incoming profile bounded in place (FDAW-163, architecture 3.2) by
+	 * {@link SupportTextBounds#boundedGudidDefaults}; a refusal is a {@code RelizaException}, whose message the
+	 * caller is served (an {@code IllegalArgumentException} would be answered as an internal error).
+	 */
+	private static void boundMedicalProfile (ComponentData.MedicalProfile mp) throws RelizaException {
+		if (null == mp || null == mp.getGudidDefaults()) return;
+		try {
+			mp.setGudidDefaults(SupportTextBounds.boundedGudidDefaults(mp.getGudidDefaults()));
+		} catch (IllegalArgumentException e) {
+			throw new RelizaException(e.getMessage());
+		}
 	}
 
 	/** What {@link #updateDeviceAnswersIfChanged} did: the component row, and whether it was written. */
@@ -627,6 +654,7 @@ public class ComponentService {
 	 */
 	@Transactional
 	public DeviceAnswersWrite updateDeviceAnswersIfChanged (ComponentDto cdto, WhoUpdated wu) throws RelizaException {
+		boundMedicalProfile(cdto.getMedicalProfile()); // FDAW-163: before the lock and the diff
 		Component locked = lockAndRefresh(cdto.getUuid())
 				.orElseThrow(() -> new RelizaException("Component not found"));
 		if (!deviceAnswersDiffer(ComponentData.dataFromRecord(locked), cdto)) return new DeviceAnswersWrite(locked, false);
@@ -666,6 +694,14 @@ public class ComponentService {
 		// lockAndRefresh just locked and refreshed: only there is the stored revision the committed one.
 		assertExpectedRevision(comp, cdto.getExpectedRevision());
 		ComponentData cd = ComponentData.dataFromRecord(comp);
+		// The classification, type and TEA identifiers of a followed item are its upstream source's (TPF-195, path
+		// 11), refused before the first field is set. The engine's one call (an adoption's identifiers) runs before
+		// the item row exists, so it is not refused here (UpstreamMappingService.adopt).
+		if (null != upstreamSnapshotGuard) {
+			upstreamSnapshotGuard.refuseOwnedItemChange(cd.getOrg(), comp.getUuid(),
+					new UpstreamSnapshotGuard.ItemChange(cd.getType(), cdto.getType(), cdto.getIsInternal(),
+							cd.getIdentifiers(), cdto.getIdentifiers()));
+		}
 		if (StringUtils.isNotEmpty(cdto.getName())) {
 			String previousName = cd.getName();
 			if (!cdto.getName().equals(previousName)) {
@@ -763,6 +799,11 @@ public class ComponentService {
 			cd.setGlobalInputEventRefs(cdto.getGlobalInputEventRefs());
 		}
 		if (null != cdto.getStatus()) {
+			// FDAW-12 D4: an archive through an update asks the package retention guard. No input sets the status
+			// today; a caller that ever does must take packageRetentionGuard.lock(org) before this row lock.
+			if (StatusEnum.ARCHIVED == cdto.getStatus() && StatusEnum.ARCHIVED != cd.getStatus()) {
+				packageRetentionGuard.assertComponentArchivable(cd);
+			}
 			cd.setStatus(cdto.getStatus());
 		}
 		if (null != cdto.getIdentifiers()) {
@@ -1305,9 +1346,13 @@ public class ComponentService {
 	@Transactional
 	public Boolean archiveComponent(UUID ComponentUuid, WhoUpdated wu) throws RelizaException {
 		Boolean archived = false;
+		// FDAW-12 3.6: the organisation's retention lock before the row lock (a component never changes
+		// organisation, so the unlocked read names the right one); the guard asks under both
+		getComponentService.getComponentData(ComponentUuid).ifPresent(c -> packageRetentionGuard.lock(c.getOrg()));
 		Optional<Component> op = lockedComponentRow(ComponentUuid);
 		if (op.isPresent()) {
 			ComponentData pd = ComponentData.dataFromRecord(op.get());
+			if (StatusEnum.ARCHIVED != pd.getStatus()) packageRetentionGuard.assertComponentArchivable(pd);
 			pd.setStatus(StatusEnum.ARCHIVED);
 			Map<String,Object> recordData = Utils.dataToRecord(pd);
 			saveComponent(op.get(), recordData, wu);
@@ -1387,7 +1432,9 @@ public class ComponentService {
 	 * caller's standing, so a concurrent add and remove, or a profile change between a check and the
 	 * write, cannot write a set the gate never saw (task TEA-14, decision 3). A missing component, or
 	 * a delta that changes nothing, writes nothing and asks no gate. A SYSTEM join that widens the
-	 * component to PUBLIC is written with a WARN line, its only trace. Plain {@code @Transactional}:
+	 * component to PUBLIC is written with a WARN line, its only trace; a SYSTEM change that starts
+	 * publish at shipped on an eligible component is refused by the gate before the write, with the
+	 * membership text (task FDAW-36, 3.3a (ii)). Plain {@code @Transactional}:
 	 * the transaction owner above is {@code rollbackFor = RelizaException.class}.
 	 */
 	@Transactional
@@ -1446,16 +1493,65 @@ public class ComponentService {
 	 */
 	public static enum ComponentResolutionStatus { FOUND, NOT_FOUND, AMBIGUOUS }
 
-	public static record ComponentResolution(ComponentResolutionStatus status, UUID componentId, String detail) {
+	/**
+	 * {@code lookup} carries the facts of the VCS lookup behind a result that is
+	 * not FOUND, so the caller that decides whether a not-found is a failure can
+	 * log it (TPF-250); null when no VCS lookup was made.
+	 */
+	public static record ComponentResolution(ComponentResolutionStatus status, UUID componentId, String detail,
+			VcsLookup lookup) {
+		/**
+		 * The organization, the vcsUri as the lookup was given it (already
+		 * normalized, no user part of an http(s) URI), the repoPath, and the VCS
+		 * repository uuid (null when the repository is not registered).
+		 */
+		public static record VcsLookup(UUID orgUuid, String vcsUri, String repoPath, UUID vcsUuid) {}
+
 		public static ComponentResolution found(UUID componentId) {
-			return new ComponentResolution(ComponentResolutionStatus.FOUND, componentId, null);
+			return new ComponentResolution(ComponentResolutionStatus.FOUND, componentId, null, null);
 		}
 		public static ComponentResolution notFound(String detail) {
-			return new ComponentResolution(ComponentResolutionStatus.NOT_FOUND, null, detail);
+			return new ComponentResolution(ComponentResolutionStatus.NOT_FOUND, null, detail, null);
 		}
 		public static ComponentResolution ambiguous(String detail) {
-			return new ComponentResolution(ComponentResolutionStatus.AMBIGUOUS, null, detail);
+			return new ComponentResolution(ComponentResolutionStatus.AMBIGUOUS, null, detail, null);
 		}
+		public ComponentResolution withLookup(VcsLookup vcsLookup) {
+			return new ComponentResolution(status, componentId, detail, vcsLookup);
+		}
+	}
+
+	/**
+	 * The one ERROR of a VCS not-found that fails the call, written by the caller
+	 * right before its throw (TPF-250). Writes nothing for AMBIGUOUS (the inner
+	 * lookup logs it once) or for a not-found without a VCS lookup.
+	 */
+	public static void logResolutionFailed(ComponentResolution r) {
+		if (r.status() != ComponentResolutionStatus.NOT_FOUND || null == r.lookup()) return;
+		ComponentResolution.VcsLookup l = r.lookup();
+		log.error("Component resolution failed : vcsUri={}, repoPath={}, vcsUuid={}, orgUuid={}, error={}",
+				LogSafe.text(l.vcsUri()), LogSafe.text(l.repoPath()), l.vcsUuid(), l.orgUuid(), LogSafe.text(r.detail()));
+	}
+
+	/** The one DEBUG line of a not-found the caller creates for (createComponentIfMissing, TPF-250). */
+	public static void logWillCreate(ComponentResolution r) {
+		if (!log.isDebugEnabled()) return;
+		ComponentResolution.VcsLookup l = r.lookup();
+		log.debug("Component not found, will create due to createComponentIfMissing flag : vcsUri={}, repoPath={}, vcsUuid={}, orgUuid={}, detail={}",
+				LogSafe.text(null == l ? null : l.vcsUri()), LogSafe.text(null == l ? null : l.repoPath()),
+				null == l ? null : l.vcsUuid(), null == l ? null : l.orgUuid(), LogSafe.text(r.detail()));
+	}
+
+	/**
+	 * The one ERROR of an auto-create (createComponentIfMissing) the creation
+	 * refused with a client error, which nothing else logs (TPF-250); the caller
+	 * rethrows the same exception.
+	 */
+	public static void logAutoCreateFailed(ComponentResolution r, UUID orgUuid, RelizaException e) {
+		ComponentResolution.VcsLookup l = r.lookup();
+		log.error("Component auto-create failed : vcsUri={}, repoPath={}, vcsUuid={}, orgUuid={}",
+				LogSafe.text(null == l ? null : l.vcsUri()), LogSafe.text(null == l ? null : l.repoPath()),
+				null == l ? null : l.vcsUuid(), orgUuid, e);
 	}
 
 	/**
@@ -1522,6 +1618,7 @@ public class ComponentService {
 	public UUID resolveComponentIdFromInput(Map<String, Object> inputMap, ProgrammaticAuthContext authCtx) throws RelizaException {
 		ComponentResolution resolution = resolveComponentResolutionFromInput(inputMap, authCtx);
 		if (resolution.status() == ComponentResolutionStatus.FOUND) return resolution.componentId();
+		logResolutionFailed(resolution);
 		throw new RelizaException(resolution.detail());
 	}
 
@@ -1664,10 +1761,12 @@ public class ComponentService {
 		log.debug("VCS-based component resolution : vcsUri={}, repoPath={}, orgUuid={}", cleanVcsUri, repoPath, orgUuid);
 
 		// Find VCS repository within organization
+		// A not-found is logged by the caller, which alone knows whether it fails
+		// the call or the component is created (TPF-250): the result carries the facts.
 		Optional<VcsRepositoryData> vcsRepoData = vcsRepositoryService.getVcsRepositoryDataByUri(orgUuid, cleanVcsUri);
 		if (!vcsRepoData.isPresent()) {
-			log.warn("VCS repository not found : vcsUri={}, orgUuid={}", vcsUri, orgUuid);
-			return ComponentResolution.notFound("VCS repository " + cleanVcsUri + " not found in this organization");
+			return ComponentResolution.notFound("VCS repository " + cleanVcsUri + " not found in this organization")
+					.withLookup(new ComponentResolution.VcsLookup(orgUuid, vcsUri, repoPath, null));
 		}
 
 		log.debug("VCS repository found : uuid={}, name={}", 
@@ -1675,8 +1774,7 @@ public class ComponentService {
 
 		ComponentResolution resolution = componentResolutionByVcsAndPath(vcsRepoData.get().getUuid(), orgUuid, repoPath);
 		if (resolution.status() != ComponentResolutionStatus.FOUND) {
-			log.error("Component resolution failed : vcsUri={}, repoPath={}, vcsUuid={}, orgUuid={}, error={}",
-			 vcsUri, repoPath, vcsRepoData.get().getUuid(), orgUuid, resolution.detail());
+			resolution = resolution.withLookup(new ComponentResolution.VcsLookup(orgUuid, vcsUri, repoPath, vcsRepoData.get().getUuid()));
 		}
 		return resolution;
 	}

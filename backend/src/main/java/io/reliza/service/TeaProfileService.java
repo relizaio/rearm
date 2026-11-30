@@ -5,6 +5,7 @@
 package io.reliza.service;
 
 import java.net.URI;
+import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -33,6 +34,7 @@ import io.reliza.common.Utils;
 import io.reliza.common.oss.LicensingConstants;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.model.ComponentData;
+import io.reliza.model.ComponentData.TeaGrantBasis;
 import io.reliza.model.OrganizationData;
 import io.reliza.model.OrganizationData.TeaServing;
 import io.reliza.model.OrganizationData.TeaWellKnownHosting;
@@ -43,11 +45,14 @@ import io.reliza.model.ScopedSettingsMode;
 import io.reliza.model.SettingsScope;
 import io.reliza.model.TeaProfile;
 import io.reliza.model.TeaProfileData;
+import io.reliza.model.TeaProfileData.TeaAutoPublishStamp;
+import io.reliza.model.TeaProfileData.TeaAutoPublishState;
 import io.reliza.model.TeaProfileData.TeaComponentProfileMode;
 import io.reliza.model.TeaProfileData.TeaProfileScope;
 import io.reliza.model.TeaProfileData.TeaPublishing;
 import io.reliza.model.TeaProfileData.TeaTei;
 import io.reliza.model.TeaProfileData.TeaVisibility;
+import io.reliza.model.TeaPublicationData;
 import io.reliza.model.WhoUpdated;
 import io.reliza.model.dto.TeaProfileInputDto;
 import io.reliza.repositories.TeaProfileRepository;
@@ -55,9 +60,13 @@ import io.reliza.service.SbomProfileResolver.SbomProfileResolution;
 import io.reliza.service.TeaProfileResolver.TeaProfileSource;
 import io.reliza.service.TeaProfileResolver.TeaResolutionStatus;
 import io.reliza.service.TeaProfileResolver.TeaResolvedProfile;
+import io.reliza.service.TeaPublicationService.PublishedCounts;
+import io.reliza.service.TeaPublicationService.TeaPublicationState;
 import io.reliza.service.oss.OssPerspectiveService;
 import io.reliza.service.oss.OssPerspectiveService.TeaPerspectiveRef;
 import io.reliza.ws.RelizaConfigProps;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -102,6 +111,9 @@ public class TeaProfileService implements SbomProfileConsumer {
 	@Autowired @Lazy private TeaPublicationService teaPublicationService;
 	// The resolver reads rows through this service; lazy to break the cycle (no circular references allowed).
 	@Autowired @Lazy private TeaProfileResolver teaProfileResolver;
+	/** The component's row lock a component row write decides under (task FDAW-96, 3.2a); lazy: it depends on this service. */
+	@Autowired @Lazy private ComponentService componentService;
+	@PersistenceContext private EntityManager entityManager;
 
 	private RelizaConfigProps relizaConfigProps;
 
@@ -130,8 +142,10 @@ public class TeaProfileService implements SbomProfileConsumer {
 	 * SYSTEM: a membership write with no principal to ask, a board's document publish joining the board's own
 	 * perspectives ({@code BoardPerspectiveService.joinDocumentComponent}, task TEA-14); the admin rule does not
 	 * apply to it, the archived rule does; never derived from a principal.
+	 * SCOPE_PUBLISHER (task FDAW-36): a scope admin who also holds PUBLISH_EXTERNALLY at WRITE on the
+	 * scope's object; it may confirm publish at shipped and is a non-admin to every PUBLIC gate.
 	 */
-	public enum TeaCaller { ORG_ADMIN, SCOPE_ADMIN, SYSTEM }
+	public enum TeaCaller { ORG_ADMIN, SCOPE_ADMIN, SCOPE_PUBLISHER, SYSTEM }
 
 	/** The visibility a resolution exposes; a CONFLICT (concealed, nothing readable) is UNRESOLVED. */
 	public enum TeaEffectiveVisibility { PUBLIC, PRIVATE, UNRESOLVED }
@@ -149,10 +163,38 @@ public class TeaProfileService implements SbomProfileConsumer {
 	 * The after source names the profile the object resolves to afterwards (null on a CONFLICT);
 	 * {@code widened} lists the other components the write makes PUBLIC, in name order: the direct
 	 * members of a perspective whose row is removed or which is deleted, empty for every other write.
+	 * {@code autoPublishStarts} (task FDAW-36, FDAW-25 3.3a): the assessed object does not resolve to a
+	 * row that fires before the write and does afterwards (a board document never: it is ineligible);
+	 * {@code autoPublishStartsFor} lists the direct members for which the same holds, in name order.
+	 * {@code publishedVersions} (task FDAW-38, FDAW-25 3.6) is the sum of the collection versions of the
+	 * {@code publishedReleases}, earlier versions included.
 	 */
 	public record TeaExposureChange(TeaEffectiveVisibility before, TeaEffectiveVisibility after, TeaPublicPath path,
 			TeaProfileSource afterSource, UUID afterSourceObject, int publishedReleases,
-			List<TeaWidenedComponent> widened) {}
+			List<TeaWidenedComponent> widened, boolean autoPublishStarts,
+			List<TeaWidenedComponent> autoPublishStartsFor, int publishedVersions) {
+
+		/** A change that starts no automatic publishing: the shape before task FDAW-36, no version count. */
+		public TeaExposureChange(TeaEffectiveVisibility before, TeaEffectiveVisibility after, TeaPublicPath path,
+				TeaProfileSource afterSource, UUID afterSourceObject, int publishedReleases,
+				List<TeaWidenedComponent> widened) {
+			this(before, after, path, afterSource, afterSourceObject, publishedReleases, widened, false, List.of(), 0);
+		}
+
+		/** The shape before task FDAW-38: no version count. Main code builds the ten-component record. */
+		public TeaExposureChange(TeaEffectiveVisibility before, TeaEffectiveVisibility after, TeaPublicPath path,
+				TeaProfileSource afterSource, UUID afterSourceObject, int publishedReleases,
+				List<TeaWidenedComponent> widened, boolean autoPublishStarts,
+				List<TeaWidenedComponent> autoPublishStartsFor) {
+			this(before, after, path, afterSource, afterSourceObject, publishedReleases, widened, autoPublishStarts,
+					autoPublishStartsFor, 0);
+		}
+
+		/** Whether the write starts publish at shipped for the object or for any of its direct members. */
+		public boolean startsAutoPublish() {
+			return autoPublishStarts || (null != autoPublishStartsFor && !autoPublishStartsFor.isEmpty());
+		}
+	}
 
 	/** A validated save: the organization, the prospective row and, at COMPONENT scope, the component. */
 	private record PreparedSave(OrganizationData od, TeaProfileData row, ComponentData cd) {}
@@ -265,13 +307,24 @@ public class TeaProfileService implements SbomProfileConsumer {
 	public TeaProfileData saveProfile(UUID org, TeaProfileScope scope, UUID object, TeaProfileInputDto incoming,
 			TeaCaller caller, WhoUpdated wu) throws RelizaException {
 		PreparedSave ps = prepareSave(org, scope, object, incoming);
+		if (TeaProfileScope.COMPONENT == scope) {
+			// decide under the component's row lock, from the component and its own row as committed (3.2a)
+			ComponentData locked = componentService.getComponentDataWriteLocked(ps.cd().getUuid());
+			refreshedOwnRow(locked);
+			ps = new PreparedSave(ps.od(), ps.row(), locked);
+		}
 		TeaProfileData d = ps.row();
 		TeaExposureChange x = assess(org, scope, object, ps);
 		if (TeaPublicPath.NONE != x.path() && TeaCaller.ORG_ADMIN != caller) {
 			throw new RelizaException(refusalOf(x, scope, object, ps.cd(), d));
 		}
+		if (x.autoPublishStarts() && refusesStart(caller)) {
+			throw new RelizaException(membershipStartRefusal(ps.cd(), x));
+		}
 
 		Optional<TeaProfile> existing = findEntity(org, scope, object);
+		d.setAutoPublishStamp(autoPublishStampOf(d, existing.map(TeaProfileData::dataFromRecord).orElse(null),
+				caller, wu));
 		TeaProfile e;
 		if (existing.isPresent()) {
 			e = existing.get();
@@ -300,6 +353,72 @@ public class TeaProfileService implements SbomProfileConsumer {
 	}
 
 	/**
+	 * The save rule of publish at shipped (task FDAW-36, FDAW-25 3.3): the stamp the prepared row
+	 * {@code d} is stored with. A result that is not ENABLED and AT_SHIPPED stores none. Otherwise the
+	 * first of: (a) the stored row fires and {@code d} hashes as its stamp: that stamp, verbatim;
+	 * (b) the caller holds a grant: a fresh stamp naming the saver; (c) the parent resolution is a
+	 * stored row that fires and {@code d} narrows it: that row's stamp carried, naming the row;
+	 * (d) refused, nothing written.
+	 */
+	private TeaAutoPublishStamp autoPublishStampOf(TeaProfileData d, TeaProfileData storedRow, TeaCaller caller,
+			WhoUpdated wu) throws RelizaException {
+		if (!TeaAutoPublishAuthorization.firingShaped(d)) return null;
+		String hash = TeaAutoPublishAuthorization.hashOf(d);
+		if (null != storedRow && TeaAutoPublishAuthorization.fires(storedRow, this::parentOf)
+				&& hash.equals(storedRow.getAutoPublishStamp().hash())) {
+			return storedRow.getAutoPublishStamp();
+		}
+		TeaGrantBasis basis = basisOf(caller);
+		if (null != basis) {
+			return new TeaAutoPublishStamp(hash, null == wu ? null : wu.getLastUpdatedBy(), basis,
+					Instant.now().toString(), null);
+		}
+		TeaResolvedProfile parent = parentOf(d);
+		TeaProfileData p = null == parent || TeaResolutionStatus.CONFLICT == parent.status() ? null : parent.profile();
+		if (null != p && null != p.getUuid() && TeaAutoPublishAuthorization.fires(p, this::parentOf)
+				&& TeaAutoPublishAuthorization.narrows(d, p)) {
+			TeaAutoPublishStamp ps = p.getAutoPublishStamp();
+			return new TeaAutoPublishStamp(hash, ps.by(), ps.basis(), ps.at(), p.getUuid());
+		}
+		throw new RelizaException("Turning on \"publish at shipped\", or changing what it publishes, needs the "
+				+ "Publish Externally (TEA) permission on this " + scopeWord(d.getScope())
+				+ "; set autoPublish to DISABLED to save the other fields");
+	}
+
+	/** The grant a caller confirms publish at shipped on: an org admin's, a holder's, or none. */
+	static TeaGrantBasis basisOf(TeaCaller caller) {
+		if (null == caller) return null;
+		return switch (caller) {
+			case ORG_ADMIN -> TeaGrantBasis.ORG_ADMIN;
+			case SCOPE_PUBLISHER -> TeaGrantBasis.PUBLISH_EXTERNALLY;
+			case SCOPE_ADMIN, SYSTEM -> null;
+		};
+	}
+
+	private static String scopeWord(TeaProfileScope scope) {
+		return scope.name().toLowerCase(Locale.ROOT);
+	}
+
+	/** The row's parent resolution now: the row a carried stamp must still come from. */
+	private TeaResolvedProfile parentOf(TeaProfileData row) {
+		return teaProfileResolver.parentOfScope(row.getOrg(), row.getScope(), row.getObject());
+	}
+
+	/**
+	 * Whether the resolved profile publishes at shipped (task FDAW-36): the profile half of
+	 * {@link TeaAutoPublishAuthorization#blockOf}, so a CONFLICT, the built-in defaults and a null
+	 * profile never fire and a followed perspective's row fires as that row does.
+	 */
+	public boolean fires(TeaResolvedProfile resolved) {
+		return TeaAutoPublishAuthorization.profileBlockOf(resolved, this::parentOf).isEmpty();
+	}
+
+	/** What the editor shows of publish at shipped for {@code row} (task FDAW-36). */
+	public TeaAutoPublishState autoPublishState(TeaProfileData row) {
+		return TeaAutoPublishAuthorization.stateOf(row, this::parentOf);
+	}
+
+	/**
 	 * What saving {@code incoming} would do to the effective visibility of the scope's object,
 	 * after exactly the validation of {@link #saveProfile}, the archived rules included; writes nothing.
 	 */
@@ -322,37 +441,160 @@ public class TeaProfileService implements SbomProfileConsumer {
 	}
 
 	private TeaExposureChange assessRemoval(UUID org, TeaProfileScope scope, UUID object, ComponentData cd) {
-		TeaResolvedProfile before;
-		TeaResolvedProfile after;
-		List<TeaWidenedComponent> widened = List.of();
 		if (TeaProfileScope.COMPONENT == scope) {
-			before = teaProfileResolver.resolveForComponent(cd);
-			after = teaProfileResolver.resolveForComponentWithRow(cd, null);
-		} else {
-			before = teaProfileResolver.effectiveOfScope(org, scope, object);
-			after = teaProfileResolver.parentOfScope(org, scope, object);
-			if (TeaProfileScope.PERSPECTIVE == scope) widened = membersWidenedByRowRemoval(org, object);
+			TeaResolvedProfile before = teaProfileResolver.resolveForComponent(cd);
+			TeaResolvedProfile after = teaProfileResolver.resolveForComponentWithRow(cd, null);
+			ComponentStep step = componentStep(cd, before, after,
+					u -> teaProfileResolver.resolveForComponentWithRow(cd, null, u));
+			TeaPublicPath path = step.gated() ? TeaPublicPath.REMOVAL_RESOLVES_PUBLIC : TeaPublicPath.NONE;
+			return change(org, scope, object, step.before(), step.after(), path, step.afterResolution(), List.of(),
+					startsFor(cd, before, after), List.of());
 		}
-		TeaEffectiveVisibility b = visibilityOf(before);
-		TeaEffectiveVisibility a = visibilityOf(after);
-		TeaPublicPath path = widens(b, a) || !widened.isEmpty() ? TeaPublicPath.REMOVAL_RESOLVES_PUBLIC
+		TeaResolvedProfile before = teaProfileResolver.effectiveOfScope(org, scope, object);
+		TeaResolvedProfile after = teaProfileResolver.parentOfScope(org, scope, object);
+		MemberChanges members = TeaProfileScope.PERSPECTIVE == scope ? membersChangedByRowRemoval(org, object)
+				: MemberChanges.NONE;
+		List<TeaWidenedComponent> widened = members.widened();
+		TeaPublicPath path = widens(before, after) || !widened.isEmpty() ? TeaPublicPath.REMOVAL_RESOLVES_PUBLIC
 				: TeaPublicPath.NONE;
-		return change(org, scope, object, b, a, path, after, widened);
+		return change(org, scope, object, visibilityOf(before), visibilityOf(after), path, after, widened,
+				starts(before, after), members.starting());
 	}
 
-	private static boolean widens(TeaEffectiveVisibility before, TeaEffectiveVisibility after) {
-		return TeaEffectiveVisibility.PUBLIC == after && TeaEffectiveVisibility.PUBLIC != before;
+	/**
+	 * What a write does to the direct members of a perspective (task FDAW-36): those it makes PUBLIC
+	 * ({@code widened}, T-2) and those it starts publishing at shipped ({@code starting}), each in name order.
+	 */
+	private record MemberChanges(List<TeaWidenedComponent> widened, List<TeaWidenedComponent> starting) {
+		static final MemberChanges NONE = new MemberChanges(List.of(), List.of());
 	}
 
-	/** The direct members of the perspective that resolve PUBLIC without its row and did not before (T-2). */
-	private List<TeaWidenedComponent> membersWidenedByRowRemoval(UUID org, UUID perspective) {
-		List<TeaWidenedComponent> out = new ArrayList<>();
+	/**
+	 * Whether publish at shipped starts for a resolution going from {@code before} to {@code after}:
+	 * the row resolved before does not fire and the one resolved after does (task FDAW-36, 3.3a).
+	 */
+	private boolean starts(TeaResolvedProfile before, TeaResolvedProfile after) {
+		return !fires(before) && fires(after);
+	}
+
+	/** As {@link #starts}, for a component: a board document is ineligible and never starts (3.3a (i)). */
+	private boolean startsFor(ComponentData cd, TeaResolvedProfile before, TeaResolvedProfile after) {
+		return TeaAutoPublishAuthorization.eligible(cd) && starts(before, after);
+	}
+
+	/**
+	 * Whether a start is refused to the caller (task FDAW-36, 3.3a): every standing without a right,
+	 * that is SCOPE_ADMIN, SYSTEM and none; ORG_ADMIN and SCOPE_PUBLISHER pass.
+	 */
+	static boolean refusesStart(TeaCaller caller) {
+		return null == basisOf(caller);
+	}
+
+	/**
+	 * Whether a change of resolution needs an organization admin (task FDAW-96, 3.3 point 4): it comes to a
+	 * profile with visibility PUBLIC it did not resolve to, whatever that profile's publishing (the base's
+	 * rule), or it becomes readable by anyone ({@link TeaAuthorizationService#servesAnyone}).
+	 */
+	private static boolean widens(TeaResolvedProfile before, TeaResolvedProfile after) {
+		return (resolvesPublic(after) && !resolvesPublic(before))
+				|| (TeaAuthorizationService.servesAnyone(after) && !TeaAuthorizationService.servesAnyone(before));
+	}
+
+	/** Not a CONFLICT, and a profile with visibility PUBLIC, whatever its publishing. */
+	static boolean resolvesPublic(TeaResolvedProfile r) {
+		return null != r && TeaResolutionStatus.CONFLICT != r.status() && null != r.profile()
+				&& TeaVisibility.PUBLIC == r.profile().getVisibility();
+	}
+
+	/**
+	 * A component's step of an assessment (task FDAW-96, 3.3 point 5): what is reported before and after,
+	 * the resolution the source is taken from, and whether the step needs an organization admin.
+	 */
+	private record ComponentStep(TeaEffectiveVisibility before, TeaEffectiveVisibility after,
+			TeaResolvedProfile afterResolution, boolean gated) {}
+
+	/**
+	 * A component's step from {@code before} (its stored state, {@code resolveForComponent}) to {@code after},
+	 * with a CONFLICT read as the serving side reads it: through the rows its direct publications recorded
+	 * ({@code afterWith} is the after reading taken with one recorded row). The gate is {@link #widens} on the
+	 * plain resolutions, or a recorded row through which something becomes readable (the reading that gates).
+	 * An act that makes something readable reports the plain {@code before}, so it never reads PUBLIC to PUBLIC.
+	 */
+	private ComponentStep componentStep(ComponentData cd, TeaResolvedProfile before, TeaResolvedProfile after,
+			Function<UUID, TeaResolvedProfile> afterWith) {
+		List<UUID> recorded = isConflict(before) || isConflict(after) ? recordedRowsOf(cd) : List.of();
+		Function<UUID, TeaResolvedProfile> beforeWith = u -> teaProfileResolver.resolveForComponent(cd, u);
+		TeaResolvedProfile gating = null;
+		if (isConflict(after)) {
+			for (UUID u : recorded) {
+				TeaResolvedProfile w = afterWith.apply(u);
+				if (TeaAuthorizationService.servesAnyone(w) && !TeaAuthorizationService.servesAnyone(beforeWith.apply(u))) {
+					gating = w;
+					break;
+				}
+			}
+		}
+		boolean makesReadable = null != gating
+				|| (TeaAuthorizationService.servesAnyone(after) && !TeaAuthorizationService.servesAnyone(before));
+		TeaResolvedProfile reportedAfter = null != gating ? gating : served(after, recorded, afterWith);
+		TeaResolvedProfile reportedBefore = makesReadable ? before : served(before, recorded, beforeWith);
+		return new ComponentStep(visibilityOf(reportedBefore), visibilityOf(reportedAfter), reportedAfter,
+				widens(before, after) || null != gating);
+	}
+
+	/** The served reading of {@code r}: a CONFLICT that serves anyone through a recorded row is read with the first such row. */
+	private static TeaResolvedProfile served(TeaResolvedProfile r, List<UUID> recorded,
+			Function<UUID, TeaResolvedProfile> with) {
+		if (!isConflict(r)) return r;
+		for (UUID u : recorded) {
+			TeaResolvedProfile w = with.apply(u);
+			if (TeaAuthorizationService.servesAnyone(w)) return w;
+		}
+		return r;
+	}
+
+	private static boolean isConflict(TeaResolvedProfile r) {
+		return null != r && TeaResolutionStatus.CONFLICT == r.status();
+	}
+
+	/**
+	 * The rows the component's direct publications recorded (task FDAW-96, 3.3 point 5), each once, in the
+	 * order listed: not HIDDEN, no {@code cascadeOf}, a profile; the serving side's CONFLICT fallback.
+	 */
+	private List<UUID> recordedRowsOf(ComponentData cd) {
+		if (null == teaPublicationService) return List.of();
+		return teaPublicationService.listPublicationsOfComponent(cd.getOrg(), cd.getUuid()).stream()
+				.filter(p -> TeaPublicationState.HIDDEN != p.getState() && null == p.getCascadeOf()
+						&& null != p.getProfile())
+				.map(TeaPublicationData::getProfile).distinct().toList();
+	}
+
+	/**
+	 * The component's own stored row read as committed (task FDAW-96, 3.2a point 3): looked up again and
+	 * refreshed, so a copy this persistence context loaded before the row lock is not decided from.
+	 */
+	private Optional<TeaProfile> refreshedOwnRow(ComponentData cd) {
+		Optional<TeaProfile> row = findEntity(cd.getOrg(), TeaProfileScope.COMPONENT, cd.getUuid());
+		row.ifPresent(entityManager::refresh);
+		return row;
+	}
+
+	/**
+	 * The direct members of the perspective that resolve PUBLIC without its row and did not before (T-2),
+	 * and those that start publishing at shipped without it (task FDAW-36).
+	 */
+	private MemberChanges membersChangedByRowRemoval(UUID org, UUID perspective) {
+		List<TeaWidenedComponent> widened = new ArrayList<>();
+		List<TeaWidenedComponent> starting = new ArrayList<>();
 		for (ComponentData m : directMembers(org, perspective)) {
 			TeaResolvedProfile mb = teaProfileResolver.resolveForComponent(m);
 			TeaResolvedProfile ma = teaProfileResolver.resolveForComponentWithoutPerspectiveRow(m, perspective);
-			if (widens(visibilityOf(mb), visibilityOf(ma))) out.add(widenedOf(m, ma));
+			ComponentStep step = componentStep(m, mb, ma,
+					u -> teaProfileResolver.resolveForComponentWithoutPerspectiveRow(m, perspective, u));
+			if (step.gated()) widened.add(widenedOf(m, step.afterResolution()));
+			if (startsFor(m, mb, ma)) starting.add(widenedOf(m, ma));
 		}
-		return sortedByName(out);
+		return new MemberChanges(sortedByName(widened), sortedByName(starting));
 	}
 
 	private List<ComponentData> directMembers(UUID org, UUID perspective) {
@@ -381,10 +623,11 @@ public class TeaProfileService implements SbomProfileConsumer {
 		TeaResolvedProfile before = teaProfileResolver.resolveForComponent(cd);
 		TeaResolvedProfile after = teaProfileResolver.resolveForComponentWithPerspectives(cd, wanted);
 		refuseArchivedMembership(cd, wanted, before, after);
-		TeaEffectiveVisibility b = visibilityOf(before);
-		TeaEffectiveVisibility a = visibilityOf(after);
-		TeaPublicPath path = widens(b, a) ? TeaPublicPath.MEMBERSHIP_RESOLVES_PUBLIC : TeaPublicPath.NONE;
-		return change(cd.getOrg(), TeaProfileScope.COMPONENT, cd.getUuid(), b, a, path, after, List.of());
+		ComponentStep step = componentStep(cd, before, after,
+				u -> teaProfileResolver.resolveForComponentWithPerspectives(cd, wanted, u));
+		TeaPublicPath path = step.gated() ? TeaPublicPath.MEMBERSHIP_RESOLVES_PUBLIC : TeaPublicPath.NONE;
+		return change(cd.getOrg(), TeaProfileScope.COMPONENT, cd.getUuid(), step.before(), step.after(), path,
+				step.afterResolution(), List.of(), startsFor(cd, before, after), List.of());
 	}
 
 	/**
@@ -398,33 +641,50 @@ public class TeaProfileService implements SbomProfileConsumer {
 		TeaResolvedProfile before = teaProfileResolver.effectiveOfScope(org, TeaProfileScope.PERSPECTIVE, perspective);
 		TeaResolvedProfile after = teaProfileResolver.parentOfScope(org, TeaProfileScope.PERSPECTIVE, perspective);
 		List<TeaWidenedComponent> widened = new ArrayList<>();
+		List<TeaWidenedComponent> starting = new ArrayList<>();
 		for (ComponentData m : directMembers(org, perspective)) {
 			List<UUID> next = new ArrayList<>(null == m.getPerspectives() ? List.of() : m.getPerspectives());
 			next.remove(perspective);
 			TeaResolvedProfile mb = teaProfileResolver.resolveForComponent(m);
 			TeaResolvedProfile ma = teaProfileResolver.resolveForComponentWithPerspectives(m, next);
 			refuseArchivedMembership(m, next, mb, ma);
-			if (widens(visibilityOf(mb), visibilityOf(ma))) widened.add(widenedOf(m, ma));
+			ComponentStep step = componentStep(m, mb, ma,
+					u -> teaProfileResolver.resolveForComponentWithPerspectives(m, next, u));
+			if (step.gated()) widened.add(widenedOf(m, step.afterResolution()));
+			if (startsFor(m, mb, ma)) starting.add(widenedOf(m, ma));
 		}
-		TeaEffectiveVisibility b = visibilityOf(before);
-		TeaEffectiveVisibility a = visibilityOf(after);
-		TeaPublicPath path = widens(b, a) || !widened.isEmpty() ? TeaPublicPath.REMOVAL_RESOLVES_PUBLIC
+		TeaPublicPath path = widens(before, after) || !widened.isEmpty() ? TeaPublicPath.REMOVAL_RESOLVES_PUBLIC
 				: TeaPublicPath.NONE;
-		return change(org, TeaProfileScope.PERSPECTIVE, perspective, b, a, path, after, sortedByName(widened));
+		return change(org, TeaProfileScope.PERSPECTIVE, perspective, visibilityOf(before), visibilityOf(after), path,
+				after, sortedByName(widened),
+				starts(before, after), sortedByName(starting));
 	}
 
 	/**
 	 * The gate of {@code setPerspectivesOnComponent}: the assessment, then a widening by a caller who
-	 * is not an organization admin is refused. Answers the assessment.
+	 * is not an organization admin is refused; then a start of publish at shipped by a caller without
+	 * the right, SYSTEM included (task FDAW-36, 3.3a). Answers the assessment.
 	 */
 	public TeaExposureChange requireMembershipAllowed(ComponentData cd, Collection<UUID> next, TeaCaller caller)
 			throws RelizaException {
+		// the callers hold the component's row lock; read its own row as committed under it (task FDAW-96, 3.2a)
+		if (null != cd) refreshedOwnRow(cd);
 		TeaExposureChange x = assessMembership(cd, next);
 		if (TeaPublicPath.NONE != x.path() && TeaCaller.ORG_ADMIN != caller && TeaCaller.SYSTEM != caller) {
 			throw new RelizaException("Only an organization admin can change the perspectives of component "
 					+ cd.getName() + ": with them, it resolves to the PUBLIC TEA profile of " + sourceLabelOf(x));
 		}
+		if (x.startsAutoPublish() && refusesStart(caller)) {
+			throw new RelizaException(membershipStartRefusal(cd, x));
+		}
 		return x;
+	}
+
+	/** The membership refusal of a start (task FDAW-36, 3.3a); also the FOLLOW_PERSPECTIVE save's. */
+	private String membershipStartRefusal(ComponentData cd, TeaExposureChange x) {
+		return "Only a holder of Publish Externally (TEA) on component " + cd.getName() + " or an organization admin "
+				+ "can change its perspectives: with them, it publishes at shipped through the TEA profile of "
+				+ sourceLabelOf(x);
 	}
 
 	/** The gate of {@code deletePerspective}, before anything is dropped. Answers the assessment. */
@@ -441,6 +701,18 @@ public class TeaProfileService implements SbomProfileConsumer {
 			}
 			throw new RelizaException("Only an organization admin can delete perspective " + name + ": it deletes its "
 					+ "TEA profile, without which it resolves to the PUBLIC TEA profile of " + sourceLabelOf(x));
+		}
+		if (x.startsAutoPublish() && refusesStart(caller)) {
+			String name = perspectiveName(perspective);
+			if (!x.autoPublishStartsFor().isEmpty()) {
+				TeaWidenedComponent first = x.autoPublishStartsFor().get(0);
+				throw new RelizaException("Only a holder of Publish Externally (TEA) or an organization admin can delete "
+						+ "perspective " + name + ": without it, component " + first.name() + " publishes at shipped "
+						+ "through the TEA profile of " + sourceLabel(first.afterSource(), first.afterSourceObject()));
+			}
+			throw new RelizaException("Only a holder of Publish Externally (TEA) or an organization admin can delete "
+					+ "perspective " + name + ": without it, its releases publish at shipped through the TEA profile of "
+					+ sourceLabelOf(x));
 		}
 		return x;
 	}
@@ -488,42 +760,51 @@ public class TeaProfileService implements SbomProfileConsumer {
 	private TeaExposureChange assess(UUID org, TeaProfileScope scope, UUID object, PreparedSave ps) {
 		TeaProfileData d = ps.row();
 		if (TeaProfileScope.COMPONENT == scope) {
-			TeaEffectiveVisibility b = visibilityOf(teaProfileResolver.resolveForComponent(ps.cd()));
-			TeaResolvedProfile after = teaProfileResolver.resolveForComponentWithRow(ps.cd(), d);
-			TeaEffectiveVisibility a = visibilityOf(after);
+			ComponentData cd = ps.cd();
+			TeaResolvedProfile before = teaProfileResolver.resolveForComponent(cd);
+			TeaResolvedProfile after = teaProfileResolver.resolveForComponentWithRow(cd, d);
+			ComponentStep step = componentStep(cd, before, after,
+					u -> teaProfileResolver.resolveForComponentWithRow(cd, d, u));
 			TeaPublicPath path = TeaPublicPath.NONE;
+			boolean starts = false;
 			if (TeaComponentProfileMode.OVERRIDE == d.getMode()) {
 				if (TeaVisibility.PUBLIC == d.getVisibility()) path = TeaPublicPath.ROW_PUBLIC;
-			} else if (TeaEffectiveVisibility.PUBLIC == a && TeaEffectiveVisibility.PUBLIC != b) {
-				path = TeaPublicPath.FOLLOW_RESOLVES_PUBLIC;
+			} else {
+				if (step.gated()) path = TeaPublicPath.FOLLOW_RESOLVES_PUBLIC;
+				// the FOLLOW case of 3.3 (task FDAW-36): an OVERRIDE save is the save rule's
+				starts = startsFor(cd, before, after);
 			}
-			return change(org, scope, object, b, a, path, after, List.of());
+			return change(org, scope, object, step.before(), step.after(), path, step.afterResolution(), List.of(),
+					starts, List.of());
 		}
 		TeaEffectiveVisibility b = visibilityOf(teaProfileResolver.effectiveOfScope(org, scope, object));
-		TeaEffectiveVisibility a = TeaVisibility.PUBLIC == d.getVisibility() ? TeaEffectiveVisibility.PUBLIC
+		TeaEffectiveVisibility a = TeaAuthorizationService.servesAnyone(d) ? TeaEffectiveVisibility.PUBLIC
 				: TeaEffectiveVisibility.PRIVATE;
 		TeaProfileSource source = TeaProfileScope.PERSPECTIVE == scope ? TeaProfileSource.PERSPECTIVE
 				: TeaProfileSource.ORGANIZATION;
-		TeaPublicPath path = TeaEffectiveVisibility.PUBLIC == a ? TeaPublicPath.ROW_PUBLIC : TeaPublicPath.NONE;
+		// the row rule: a saved row whose visibility is PUBLIC needs an organization admin, whatever its publishing
+		TeaPublicPath path = TeaVisibility.PUBLIC == d.getVisibility() ? TeaPublicPath.ROW_PUBLIC : TeaPublicPath.NONE;
+		PublishedCounts counts = countPublishedReleasesResolvingTo(org, scope, object);
 		return new TeaExposureChange(b, a, path, source, TeaProfileScope.PERSPECTIVE == scope ? object : null,
-				countPublishedReleasesResolvingTo(org, scope, object), List.of());
+				counts.releases(), List.of(), false, List.of(), counts.versions());
 	}
 
 	private TeaExposureChange change(UUID org, TeaProfileScope scope, UUID object, TeaEffectiveVisibility before,
 			TeaEffectiveVisibility after, TeaPublicPath path, TeaResolvedProfile afterResolution,
-			List<TeaWidenedComponent> widened) {
+			List<TeaWidenedComponent> widened, boolean autoPublishStarts,
+			List<TeaWidenedComponent> autoPublishStartsFor) {
 		boolean conflict = TeaResolutionStatus.CONFLICT == afterResolution.status();
+		PublishedCounts counts = countPublishedReleasesResolvingTo(org, scope, object);
 		return new TeaExposureChange(before, after, path, conflict ? null : afterResolution.source(),
-				conflict ? null : afterResolution.sourceObject(), countPublishedReleasesResolvingTo(org, scope, object),
-				widened);
+				conflict ? null : afterResolution.sourceObject(), counts.releases(),
+				widened, autoPublishStarts, autoPublishStartsFor, counts.versions());
 	}
 
 	static TeaEffectiveVisibility visibilityOf(TeaResolvedProfile r) {
 		if (null == r || TeaResolutionStatus.CONFLICT == r.status() || null == r.profile()) {
 			return TeaEffectiveVisibility.UNRESOLVED;
 		}
-		return TeaVisibility.PUBLIC == r.profile().getVisibility() ? TeaEffectiveVisibility.PUBLIC
-				: TeaEffectiveVisibility.PRIVATE;
+		return TeaAuthorizationService.servesAnyone(r) ? TeaEffectiveVisibility.PUBLIC : TeaEffectiveVisibility.PRIVATE;
 	}
 
 	/** The validation of a save, the archived rules included, and the prospective row. */
@@ -684,6 +965,23 @@ public class TeaProfileService implements SbomProfileConsumer {
 		};
 	}
 
+	/** The removal refusal of a start (task FDAW-36, 3.3a): the first member that starts, else the object's releases. */
+	private String removalStartRefusal(TeaExposureChange x, TeaProfileScope scope, UUID object) {
+		String who;
+		String source;
+		if (x.autoPublishStartsFor().isEmpty()) {
+			who = "its releases";
+			source = sourceLabelOf(x);
+		} else {
+			TeaWidenedComponent first = x.autoPublishStartsFor().get(0);
+			who = first.name();
+			source = sourceLabel(first.afterSource(), first.afterSourceObject());
+		}
+		return "Removing the TEA profile of " + scopeLabel(scope, object) + " needs the Publish Externally (TEA) "
+				+ "permission or an organization admin: without it, " + who + " publish at shipped through the TEA "
+				+ "profile of " + source;
+	}
+
 	private String sourceLabel(TeaResolvedProfile r) {
 		return sourceLabel(r.source(), r.sourceObject());
 	}
@@ -718,6 +1016,8 @@ public class TeaProfileService implements SbomProfileConsumer {
 		d.setTei(in.getTei());
 		d.setTeiDomain(in.getTeiDomain());
 		d.setProfiles(in.getProfiles());
+		// optional: an input without it stores DISABLED; the stamp is the server's and never copied
+		d.setAutoPublish(in.getAutoPublish());
 	}
 
 	/** The profile fields every OVERRIDE, PERSPECTIVE or ORGANIZATION save must carry; teiDomain is checked with tei. */
@@ -822,10 +1122,20 @@ public class TeaProfileService implements SbomProfileConsumer {
 		Optional<TeaProfile> existing = findEntity(org, scope, object);
 		if (existing.isEmpty()) return false;
 		ComponentData cd = TeaProfileScope.COMPONENT == scope ? componentOf(org, object) : null;
-		if (null != cd) refuseArchivedRemoval(cd);
+		if (null != cd) {
+			// decide under the component's row lock, from the component and its own row as committed (3.2a);
+			// a row another writer removed while this one waited is not removed again
+			cd = componentService.getComponentDataWriteLocked(cd.getUuid());
+			existing = refreshedOwnRow(cd);
+			if (existing.isEmpty()) return false;
+			refuseArchivedRemoval(cd);
+		}
 		TeaExposureChange x = assessRemoval(org, scope, object, cd);
 		if (TeaPublicPath.NONE != x.path() && TeaCaller.ORG_ADMIN != caller) {
 			throw new RelizaException(refusalOf(x, scope, object, cd, null));
+		}
+		if (x.startsAutoPublish() && refusesStart(caller)) {
+			throw new RelizaException(removalStartRefusal(x, scope, object));
 		}
 		auditService.createAndSaveAuditRecord(TableName.TEA_PROFILE, existing.get());
 		repository.delete(existing.get());
@@ -846,11 +1156,13 @@ public class TeaProfileService implements SbomProfileConsumer {
 	}
 
 	/**
-	 * How many published releases resolve to the profile of this scope; the confirmation before a
-	 * profile goes PUBLIC states it. The publication engine (task TEA-5) answers it.
+	 * How many published releases resolve to the profile of this scope, and the sum of their collection
+	 * versions (task FDAW-38); the confirmation before a profile goes PUBLIC states both. The publication
+	 * engine (task TEA-5) answers it.
 	 */
-	public int countPublishedReleasesResolvingTo(UUID org, TeaProfileScope scope, UUID object) {
-		return null == teaPublicationService ? 0 : teaPublicationService.countPublishedResolvingTo(org, scope, object);
+	public PublishedCounts countPublishedReleasesResolvingTo(UUID org, TeaProfileScope scope, UUID object) {
+		return null == teaPublicationService ? PublishedCounts.NONE
+				: teaPublicationService.countPublishedResolvingTo(org, scope, object);
 	}
 
 	/**

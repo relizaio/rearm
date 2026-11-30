@@ -10,8 +10,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -31,8 +33,12 @@ import io.reliza.model.UserPermission.PermissionFunction;
 import io.reliza.model.UserPermission.PermissionScope;
 import io.reliza.model.UserPermission.PermissionType;
 import io.reliza.repositories.SbomComponentRepository;
+import tools.jackson.databind.JsonNode;
 
-/** FDAW-15 row 8 (REQ-8): who passes the five overlay verbs and the three reads, over the real schema. */
+/**
+ * FDAW-15 row 8 (REQ-8): who passes the five overlay verbs and the three reads, over the real schema; FDAW-98 row 6:
+ * what the list offers on the reduced ReARM Pro reference.
+ */
 class SbomComponentOverlayGraphqlIntegrationTest extends SbomScoreGraphqlTestBase {
 
 	private static final String SET = "mutation($c: ID!, $o: SbomComponentOverlayInput!) {"
@@ -195,6 +201,70 @@ class SbomComponentOverlayGraphqlIntegrationTest extends SbomScoreGraphqlTestBas
 		assertEquals(0, written(org));
 		refused(as(m.outsider(), UNIDENTIFIED, vars("r", release.toString())), GATE_OR_NOT_FOUND);
 		refused(as(m.outsider(), IDENTIFIER, node(release, "libdosecalc")), GATE_OR_NOT_FOUND);
+	}
+
+	private static final String UNIDENTIFIED_WITH_GROUP = "query($r: ID!) { releaseUnidentifiedComponents(releaseUuid: $r)"
+			+ " { name version group key described describable refusal } }";
+
+	private List<List<Object>> unidentifiedRows(UserData u, UUID release) {
+		ExecutionResult r = as(u, UNIDENTIFIED_WITH_GROUP, vars("r", release.toString()));
+		passed(r);
+		return ((List<?>) fieldOf(r, "releaseUnidentifiedComponents")).stream().map(o -> (Map<?, ?>) o)
+				.map(row -> Arrays.asList((Object) row.get("name"), row.get("version"), row.get("group"),
+						row.get("key"), row.get("described"), row.get("describable"), row.get("refusal")))
+				.toList();
+	}
+
+	/**
+	 * FDAW-98 row 6 (REQ-137 to REQ-140): the query on the reduced ReARM Pro reference offers the three keyless
+	 * binaries in order; a description of one marks it, and a stored description of an excluded node lists nothing.
+	 */
+	@Test
+	void theListOffersKeylessSoftwareOfTheReducedReferenceInOrder() throws Exception {
+		Matrix m = matrix();
+		UUID release = m.f().release();
+		UUID org = m.f().org().getUuid();
+		JsonNode reference;
+		try (InputStream in = getClass().getResourceAsStream("/fdaw98/pro-reduced.cdx.json")) {
+			reference = Utils.OM.readTree(in);
+		}
+		when(rebomService.findBomByIdJson(any(), any())).thenAnswer(inv -> reference.deepCopy());
+		String flyway = VendoredIdentifier.mint(org, "Redgate Flyway", "11.20.3");
+		String zot = VendoredIdentifier.mint(org, "zot", "2.1.18");
+		String httpd = VendoredIdentifier.mint(org, "httpd", "2.4.68");
+
+		// (a)
+		assertEquals(List.of(
+				Arrays.asList("Redgate Flyway", "11.20.3", "Reliza", flyway, false, true, null),
+				Arrays.asList("zot", "2.1.18", "Reliza", zot, false, true, null),
+				Arrays.asList("httpd", "2.4.68", "Reliza", httpd, false, true, null)),
+				unidentifiedRows(m.componentRead(), release));
+
+		// (b)
+		Map<String, Object> describeZot = vars("r", release.toString(), "n", "zot", "v", "2.1.18", "o", supplier("Acme"));
+		passed(as(m.writer(), DESCRIBE, describeZot));
+		List<List<Object>> afterZot = List.of(
+				Arrays.asList("Redgate Flyway", "11.20.3", "Reliza", flyway, false, true, null),
+				Arrays.asList("zot", "2.1.18", "Reliza", zot, true, true, null),
+				Arrays.asList("httpd", "2.4.68", "Reliza", httpd, false, true, null));
+		assertEquals(afterZot, unidentifiedRows(m.componentRead(), release));
+
+		// (c) the stored description of an excluded node: the verb is unchanged, the list is not
+		String ecdsa = VendoredIdentifier.mint(org, "ECDSA-SHA256", null);
+		ExecutionResult described = as(m.writer(), DESCRIBE,
+				vars("r", release.toString(), "n", "ECDSA-SHA256", "v", null, "o", supplier("Acme")));
+		passed(described);
+		Map<?, ?> dto = (Map<?, ?>) fieldOf(described, "describeVendoredComponent");
+		assertEquals(Boolean.TRUE, dto.get("described"));
+		assertEquals(ecdsa, dto.get("key"));
+		assertEquals(afterZot, unidentifiedRows(m.componentRead(), release));
+		ExecutionResult byName = as(m.writer(), BY_NAME, vars("r", release.toString(), "n", "ECDSA-SHA256"));
+		passed(byName);
+		List<?> rows = (List<?>) fieldOf(byName, "vendoredDescriptionsByName");
+		assertEquals(List.of(Arrays.asList("VENDORED", "ECDSA-SHA256", null)), rows.stream().map(o -> (Map<?, ?>) o)
+				.map(row -> Arrays.asList(row.get("kind"), row.get("name"), row.get("version"))).toList());
+		assertEquals(List.of("Acme"), jdbcTemplate.queryForList("SELECT record_data->>'supplier' FROM"
+				+ " rearm.sbom_component_overlays WHERE org = ? AND canonical_purl = ?", String.class, org, ecdsa));
 	}
 
 	/** F-3: a release with no SBOM in its closure answers an empty list, not a thrown NO_SBOM_ARTIFACTS. */

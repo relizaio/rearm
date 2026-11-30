@@ -8,6 +8,7 @@ import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -30,6 +31,7 @@ import io.reliza.common.AdvisoryLockKey;
 import io.reliza.common.SpdxLicenseExpressions;
 import io.reliza.common.VendoredIdentifier;
 import io.reliza.model.OverlayKind;
+import io.reliza.model.OverlayProvenance;
 import io.reliza.model.ReleaseData;
 import io.reliza.model.SbomComponent;
 import io.reliza.model.SbomComponentData;
@@ -59,7 +61,9 @@ import tools.jackson.databind.JsonNode;
  * save, and the fingerprint readers. Every write runs after the fetcher's gate, re-bounds its inputs as its
  * first statement (the invariant of what is stored), and takes the per-key advisory lock before it reads or
  * creates, so a second writer of a key waits for the first commit and finds the row: no unique-violation path
- * exists and none is caught. A current-state change commits only with its audit row.
+ * exists and none is caught. A current-state change commits only with its audit row. Every verb here reads and
+ * writes the key's MANUAL row only; the rule pass writes the RULE row through {@link #writeRuleRow} (FDAW-20
+ * 3.5), and the readers that resolve both are {@link #effectiveOverlaysFor} and {@link #fingerprintLines}.
  */
 @Slf4j
 @Service
@@ -75,6 +79,8 @@ public class SbomComponentOverlayService {
 	static final String DESCRIBE_FIRST = "describe the component before attesting its support";
 	static final String REASON_REQUIRED = "removing a description needs a reason";
 	static final String COMPONENT_NOT_IN_ORG = "component not found in this organization";
+	/** The audit reason of a RULE row the rule pass removes (FDAW-20 3.12). */
+	public static final String RULE_REMOVAL_REASON = "rule pass: no active rule applies";
 	private static final String FAILED_ROW = "could not be written; see server logs for this component";
 
 	@Autowired private SbomComponentOverlayRepository overlayRepository;
@@ -104,7 +110,7 @@ public class SbomComponentOverlayService {
 		UUID org = sc.getOrg();
 		String key = sc.getCanonicalPurl();
 		lock(org, key);
-		SbomComponentOverlay row = overlayRepository.findByOrgAndCanonicalPurl(org, key).orElse(null);
+		SbomComponentOverlay row = manualRow(org, key).orElse(null);
 		if ((null != patch.description() || null != patch.origin())
 				&& (null == row || OverlayKind.VENDORED != row.getKind())) {
 			throw new IllegalArgumentException(VENDORED_ONLY);
@@ -175,7 +181,7 @@ public class SbomComponentOverlayService {
 	public SupportBulkOutcome applySupplierIsolated(String key, UUID org, String supplier, UUID act, UUID assertedBy,
 			String reason) {
 		lock(org, key);
-		SbomComponentOverlay row = overlayRepository.findByOrgAndCanonicalPurl(org, key).orElse(null);
+		SbomComponentOverlay row = manualRow(org, key).orElse(null);
 		if (null != row && null != row.getRecordData().supplier() && !row.getRecordData().supplier().isBlank()) {
 			return SupportBulkOutcome.SKIPPED_HAS_SUPPLIER;
 		}
@@ -201,10 +207,14 @@ public class SbomComponentOverlayService {
 		UUID org = rd.getOrg();
 		String key = VendoredIdentifier.mint(org, name, version);
 		lock(org, key);
-		SbomComponentOverlay row = overlayRepository.findByOrgAndCanonicalPurl(org, key).orElse(null);
+		SbomComponentOverlay row = manualRow(org, key).orElse(null);
 		if (!saysSomethingAfter(row, patch)) throw new IllegalArgumentException(SAY_SOMETHING);
 		if (null != row && OverlayKind.COMPONENT == row.getKind()) row = promoted(row, name, version, reason, assertedBy);
-		return write(row, org, key, OverlayKind.VENDORED, name, version, canonicalLicence(patch), reason, assertedBy);
+		SbomComponentOverlay written = write(row, org, key, OverlayKind.VENDORED, name, version, canonicalLicence(patch),
+				reason, assertedBy);
+		// the key is now minted (3.2a (a)): a RULE row written on it before leaves at the verb, not at the next upload
+		sbomComponentService.applyOverlayRulesAfterCommit(org, List.of(key));
+		return written;
 	}
 
 	/** Whether the row, with the patch applied, still holds one non-blank field: an empty description asserts nothing. */
@@ -240,11 +250,13 @@ public class SbomComponentOverlayService {
 		UUID org = rd.getOrg();
 		String key = VendoredIdentifier.mint(org, name, version);
 		lock(org, key);
-		SbomComponentOverlay row = overlayRepository.findByOrgAndCanonicalPurl(org, key)
+		SbomComponentOverlay row = manualRow(org, key)
 				.filter(o -> OverlayKind.VENDORED == o.getKind())
 				.orElseThrow(() -> new IllegalArgumentException(DESCRIPTION_NOT_FOUND));
 		audit(row, row.getRevision() + 1, row.getRecordData(), reason, assertedBy, null, true);
 		overlayRepository.delete(row);
+		// an uploaded node no longer described returns to the rules at the verb (3.2a, round 3)
+		sbomComponentService.applyOverlayRulesAfterCommit(org, List.of(key));
 	}
 
 	/** The reason of a removal: bounded, and required. */
@@ -268,22 +280,31 @@ public class SbomComponentOverlayService {
 		UUID org = rd.getOrg();
 		String key = VendoredIdentifier.mint(org, name, version);
 		lock(org, key);
-		overlayRepository.findByOrgAndCanonicalPurl(org, key).filter(o -> OverlayKind.VENDORED == o.getKind())
+		manualRow(org, key).filter(o -> OverlayKind.VENDORED == o.getKind())
 				.orElseThrow(() -> new IllegalArgumentException(DESCRIBE_FIRST));
 		UUID uuid = sbomComponentService.ensureVendoredComponent(org, key, name, version);
 		sbomComponentService.setSbomComponentSupport(uuid, request, assertedBy);
 		return uuid;
 	}
 
-	/** The overlays of {@code keys}, by key. */
+	/**
+	 * The MANUAL overlays of {@code keys}, by key: the vendored descriptions and the person's values, which
+	 * its readers ({@code FdaSupportDataCollector}, {@code releaseUnidentifiedComponents}) mean (FDAW-20 3.6).
+	 */
 	public Map<String, SbomComponentOverlay> overlaysFor(UUID org, Collection<String> keys) {
 		if (keys.isEmpty()) return Map.of();
-		return overlayRepository.findByOrgAndCanonicalPurlIn(org, keys).stream()
-				.collect(Collectors.toMap(SbomComponentOverlay::getCanonicalPurl, o -> o, (a, b) -> a));
+		return overlayRepository.findByOrgAndCanonicalPurlInAndProvenance(org, keys, OverlayProvenance.MANUAL).stream()
+				.collect(Collectors.toMap(SbomComponentOverlay::getCanonicalPurl, o -> o));
+	}
+
+	/** The effective overlays of {@code keys}, manual outranking rule field by field (FDAW-20 3.6), by key. */
+	public Map<String, SbomComponentOverlay> effectiveOverlaysFor(UUID org, Collection<String> keys) {
+		if (keys.isEmpty()) return Map.of();
+		return OverlayResolution.effectiveByKey(overlayRepository.findByOrgAndCanonicalPurlIn(org, keys));
 	}
 
 	public Optional<SbomComponentOverlay> vendoredOverlay(UUID org, String key) {
-		return overlayRepository.findByOrgAndCanonicalPurl(org, key).filter(o -> OverlayKind.VENDORED == o.getKind());
+		return manualRow(org, key).filter(o -> OverlayKind.VENDORED == o.getKind());
 	}
 
 	/** The organization's vendored descriptions of a stored name; the caller gates ORGANIZATION WRITE. */
@@ -292,15 +313,26 @@ public class SbomComponentOverlayService {
 	}
 
 	/**
-	 * {@code overlay:<key>=<revision>} per recorded key, named by the key, with the revision of the overlay of
-	 * the chosen row (3.8, F-1), 0 when no row exists. {@code facts} is the map the caller already computed.
+	 * {@code overlay:<key>=<m>} per recorded key, named by the key, with the revision {@code m} of the chosen
+	 * row's MANUAL overlay (FDAW-15 3.8, F-1), 0 when none, and {@code ;rule=<r>} appended when the row key
+	 * holds a RULE overlay at revision {@code r} (FDAW-20 3.7). Both rows are taken by their provenance from one
+	 * read, so a write to either moves the line, and a manual-only key reads as before rules existed.
+	 * {@code facts} is the map the caller already computed.
 	 */
 	public List<String> fingerprintLines(UUID org, Collection<String> keys, Map<String, ComponentSupportFacts> facts) {
 		Function<String, String> rowKeyOf = OverlayBomInjector.rowKeyOf(facts);
-		Map<String, SbomComponentOverlay> rows = overlaysFor(org, keys.stream().map(rowKeyOf).collect(Collectors.toSet()));
+		Set<String> rowKeys = keys.stream().map(rowKeyOf).collect(Collectors.toSet());
+		Map<String, Integer> manual = new HashMap<>();
+		Map<String, Integer> rule = new HashMap<>();
+		if (!rowKeys.isEmpty()) {
+			for (SbomComponentOverlay o : overlayRepository.findByOrgAndCanonicalPurlIn(org, rowKeys)) {
+				(OverlayProvenance.RULE == o.getProvenance() ? rule : manual).put(o.getCanonicalPurl(), o.getRevision());
+			}
+		}
 		return keys.stream().map(key -> {
-			SbomComponentOverlay row = rows.get(rowKeyOf.apply(key));
-			return "overlay:" + key + "=" + (null == row ? 0 : row.getRevision());
+			String rowKey = rowKeyOf.apply(key);
+			Integer r = rule.get(rowKey);
+			return "overlay:" + key + "=" + manual.getOrDefault(rowKey, 0) + (null == r ? "" : ";rule=" + r);
 		}).toList();
 	}
 
@@ -318,6 +350,57 @@ public class SbomComponentOverlayService {
 		if (keys.isEmpty()) return 0;
 		Set<String> rowKeys = keys.stream().map(OverlayBomInjector.rowKeyOf(facts)).collect(Collectors.toSet());
 		return auditRepository.countByOrgAndCanonicalPurlInAndAssertedDateAfter(org, rowKeys, builtAt);
+	}
+
+	/**
+	 * The key's RULE row made equal to {@code desired} (FDAW-20 3.5 item 4), inside the caller's transaction,
+	 * which holds the key's lock ({@link #lockKeys}). {@code desired} null is "no winner": a stored row gets its
+	 * removal audit row and is deleted. Otherwise a missing row is created at the audit's largest revision of
+	 * the key (both provenances) and stored, a row equal on every member but {@code assertedAt} is left alone,
+	 * and a different one is stored. The MANUAL row of the key is never read or written. Answers whether a
+	 * row was written or removed.
+	 */
+	public boolean writeRuleRow(UUID org, String key, SbomComponentOverlayData desired, String writeReason) {
+		SbomComponentOverlay row = overlayRepository.findByOrgAndCanonicalPurlAndProvenance(org, key,
+				OverlayProvenance.RULE).orElse(null);
+		if (null == desired) {
+			if (null == row) return false;
+			audit(row, row.getRevision() + 1, row.getRecordData(), RULE_REMOVAL_REASON, null, null, true);
+			overlayRepository.delete(row);
+			return true;
+		}
+		if (null != row && withoutAssertedAt(row.getRecordData()).equals(withoutAssertedAt(desired))) return false;
+		if (null == row) {
+			row = newRow(org, key, OverlayKind.COMPONENT, null, null);
+			row.setProvenance(OverlayProvenance.RULE);
+		}
+		store(row, desired, writeReason, null, null);
+		return true;
+	}
+
+	private static SbomComponentOverlayData withoutAssertedAt(SbomComponentOverlayData d) {
+		return new SbomComponentOverlayData(d.supplier(), d.licence(), d.description(), d.origin(), d.name(), d.version(),
+				d.assertedBy(), null, d.supplierBulkAct(), d.rules(), d.ruleUuids());
+	}
+
+	/**
+	 * The keys of {@code keys} that are this organization's own vendored keys (FDAW-151 3.2a): the minted form,
+	 * and a live {@code VENDORED} overlay row of the org (a) or a component row of the org no artifact references
+	 * (b, a born row). Keys without the form are dropped first; an empty remainder answers without a query.
+	 */
+	public Set<String> mintedKeysOf(UUID org, Collection<String> keys) {
+		List<String> formed = keys.stream().filter(VendoredIdentifier::hasMintedForm).distinct().toList();
+		if (formed.isEmpty()) return Set.of();
+		return Set.copyOf(overlayRepository.findMintedKeys(org, formed));
+	}
+
+	/** Takes the per-key lock of every key, in the order given (the caller sorts), in the caller's transaction. */
+	public void lockKeys(UUID org, List<String> sortedKeys) {
+		for (String key : sortedKeys) lock(org, key);
+	}
+
+	private Optional<SbomComponentOverlay> manualRow(UUID org, String key) {
+		return overlayRepository.findByOrgAndCanonicalPurlAndProvenance(org, key, OverlayProvenance.MANUAL);
 	}
 
 	private void lock(UUID org, String key) {
@@ -392,6 +475,7 @@ public class SbomComponentOverlayService {
 		audit.setOrg(row.getOrg());
 		audit.setCanonicalPurl(row.getCanonicalPurl());
 		audit.setKind(row.getKind());
+		audit.setProvenance(row.getProvenance());
 		audit.setRevision(revision);
 		audit.setRecordData(data);
 		audit.setAssertedBy(assertedBy);

@@ -121,6 +121,38 @@ public class ProductForeignParentMetricsTest {
 				"the WARN does not name the child that resolved: " + warns.get(0));
 	}
 
+	/**
+	 * T-1329 (TPF-271): a foreign child without firstScanned does not hold the product at the readiness
+	 * gate (it is not on the list the gate reads), is never written, and the children are still read
+	 * once per compute (one WARN).
+	 */
+	@Test
+	public void productWithAForeignUnscannedParent_isNotHeldByIt_andDoesNotWriteIt() {
+		Organization orgA = testInitializer.obtainOrganization();
+		Organization orgB = testInitializer.obtainOrganization();
+		Release childA = saveScannedReleaseWithFinding(orgA.getUuid(), "TPF6A");
+		Release foreign = saveScanPendingRelease(orgB.getUuid(), new ArrayList<>());
+		Release product = saveScanPendingRelease(orgA.getUuid(),
+				parentReleasesOf(childA.getUuid(), foreign.getUuid()));
+		seedPoisonPillFence(product.getUuid());
+		Release foreignBefore = releaseRepository.findById(foreign.getUuid()).orElseThrow();
+
+		assertDoesNotThrow(() -> releaseMetricsComputeService.computeReleaseMetricsOnRescan(
+				releaseRepository.findById(product.getUuid()).orElseThrow().getUuid()));
+
+		Release after = releaseRepository.findById(product.getUuid()).orElseThrow();
+		assertRolledUpFromAOnlyAndSettled(after, product.getUuid());
+		List<String> warns = warnsNaming(product.getUuid());
+		assertEquals(1, warns.size(), "exactly one WARN names the product: " + warns);
+		assertTrue(warns.get(0).contains(foreign.getUuid().toString()),
+				"the WARN names the foreign child: " + warns.get(0));
+		Release foreignAfter = releaseRepository.findById(foreign.getUuid()).orElseThrow();
+		assertEquals(foreignBefore.getMetrics(), foreignAfter.getMetrics(), "the foreign child's metrics are not written");
+		assertEquals(foreignBefore.getFlowControl(), foreignAfter.getFlowControl(), "nor its flow_control");
+		assertEquals(foreignBefore.getLastUpdatedDate().toInstant(), foreignAfter.getLastUpdatedDate().toInstant(),
+				"nor its last_updated_date");
+	}
+
 	@Test
 	public void productWhoseOnlyParentIsForeign_settlesAsALeaf() {
 		Organization orgA = testInitializer.obtainOrganization();

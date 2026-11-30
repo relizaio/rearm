@@ -1,0 +1,248 @@
+{
+ "bomFormat": "CycloneDX",
+ "specVersion": "1.6",
+ "version": 1,
+ "metadata": {
+  "component": {
+   "bom-ref": "pkg:generic/Example/Reduced@1",
+   "type": "application",
+   "name": "Reduced",
+   "version": "1",
+   "purl": "pkg:generic/Example/Reduced@1"
+  }
+ },
+ "components": [
+  {
+   "bom-ref": "crypto/algorithm/ECDSA-SHA256@1.2.840.10045.4.3.2",
+   "type": "cryptographic-asset",
+   "name": "ECDSA-SHA256",
+   "cryptoProperties": {
+    "assetType": "algorithm",
+    "algorithmProperties": {
+     "nistQuantumSecurityLevel": 0
+    },
+    "oid": "1.2.840.10045.4.3.2"
+   }
+  },
+  {
+   "bom-ref": "pkg:maven/org.flywaydb/flyway-core@12.4.0?type=jar",
+   "type": "library",
+   "group": "org.flywaydb",
+   "name": "flyway-core",
+   "version": "12.4.0",
+   "purl": "pkg:maven/org.flywaydb/flyway-core@12.4.0?type=jar",
+   "hashes": [
+    {
+     "alg": "MD5",
+     "content": "6d78880e8442f7eccad34e652add7630"
+    },
+    {
+     "alg": "SHA-1",
+     "content": "8dfd90404bb9b6fd4727c67ccbe9a7dfa20c0e53"
+    },
+    {
+     "alg": "SHA-256",
+     "content": "c3f93df1f3e0c9d14652adb5ade97401f2ede503859ac693c2af5c06e2797799"
+    },
+    {
+     "alg": "SHA-512",
+     "content": "94c1ce5947fd8fb590492855108de14eb72d416689fad64dad716c97c80a131c72cb84b14111135990aeb9ee1b2770a3dad873cd1bfc70d02ee79b19ae2dc1a2"
+    },
+    {
+     "alg": "SHA-384",
+     "content": "be0272909d413dc51ca56b8e5e55b12d726881394d4603f29d0343fa248e3a14b4713d36f620649e0a53320cd9fead09"
+    },
+    {
+     "alg": "SHA3-256",
+     "content": "23c3e995059b113b90c28bb95e40bc31b5dedb1950a17c3c988c9d1d43a51d33"
+    },
+    {
+     "alg": "SHA3-384",
+     "content": "2832618b5b926ed958bd1ebceddc57a0351f3e4fdda8b6986c74ceb1d038b9c9be08022c25f2eaaddcc9a711b2c004a8"
+    },
+    {
+     "alg": "SHA3-512",
+     "content": "95531ef99afc498ce8f04f8e3fba4e8167b5e16c64117fae40a4b999c57f9555f7cd67504f6ad0712bb925559a7f81eec17171a0729e84baf024dd24aaafebf3"
+    }
+   ],
+   "supplier": {
+    "name": "Redgate Software Ltd",
+    "url": [
+     "https://www.red-gate.com/products/flyway/",
+     "https://flywaydb.org/"
+    ]
+   }
+  },
+  {
+   "bom-ref": "crypto/certificate/AC%20RAIZ%20FNMT-RCM%20SERVIDORES%20SEGUROS@sha256:554153b13d2cf9ddb753bfbe1a4e0ae08d0aa4187058fe60a2b862b2e4b87bcb",
+   "type": "cryptographic-asset",
+   "name": "AC RAIZ FNMT-RCM SERVIDORES SEGUROS",
+   "version": "554153b13d2cf9ddb753bfbe1a4e0ae08d0aa4187058fe60a2b862b2e4b87bcb",
+   "hashes": [
+    {
+     "alg": "SHA-1",
+     "content": "993d16520219bb7a38fbec959bef6e6c31407420"
+    },
+    {
+     "alg": "SHA-256",
+     "content": "5961c0a3c65459931c023e0075c09733f09aea4ca439cb85bc4a08bb4f3f568b"
+    }
+   ],
+   "cryptoProperties": {
+    "assetType": "certificate",
+    "algorithmProperties": {
+     "executionEnvironment": "unknown",
+     "implementationPlatform": "unknown"
+    },
+    "certificateProperties": {
+     "subjectName": "CN=AC RAIZ FNMT-RCM SERVIDORES SEGUROS,OU=Ceres,O=FNMT-RCM,C=ES,2.5.4.97=VATES-Q2826004J",
+     "issuerName": "CN=AC RAIZ FNMT-RCM SERVIDORES SEGUROS,OU=Ceres,O=FNMT-RCM,C=ES,2.5.4.97=VATES-Q2826004J",
+     "notValidBefore": "2018-12-20T09:37:33Z",
+     "notValidAfter": "2043-12-20T09:37:33Z",
+     "signatureAlgorithmRef": "crypto/algorithm/ECDSA-SHA384@1.2.840.10045.4.3.3",
+     "subjectPublicKeyRef": "crypto/public-key/ECDSA-P384@spki-sha256:453b74809b69019627f2f843001db5950cdd1d45371053e7f3dfdbc3714113c6",
+     "certificateFormat": "X.509",
+     "certificateExtension": "crt"
+    }
+   }
+  },
+  {
+   "bom-ref": "pkg:generic/alpine-devel%40lists.alpinelinux.org-4a6a0840.rsa.pub#etc/apk/keys/alpine-devel%40lists.alpinelinux.org-4a6a0840.rsa.pub",
+   "type": "file",
+   "name": "alpine-devel@lists.alpinelinux.org-4a6a0840.rsa.pub",
+   "purl": "pkg:generic/alpine-devel%40lists.alpinelinux.org-4a6a0840.rsa.pub#etc/apk/keys/alpine-devel%40lists.alpinelinux.org-4a6a0840.rsa.pub",
+   "hashes": [
+    {
+     "alg": "MD5",
+     "content": "75ee19ea2b03c12bc171647edc677f6f"
+    },
+    {
+     "alg": "SHA-1",
+     "content": "3af08548ef78cfdedcf349880c2c6a1a48763a0e"
+    }
+   ]
+  },
+  {
+   "bom-ref": "crypto/public-key/ECDSA-P256@spki-sha256:08b3a6335fce5ef48f8f0e543986c07fd18a3b1226129f61864bbd5bdd1f1cc9",
+   "type": "cryptographic-asset",
+   "name": "ECDSA-P256",
+   "version": "08b3a6335fce5ef48f8f0e543986c07fd18a3b1226129f61864bbd5bdd1f1cc9",
+   "cryptoProperties": {
+    "assetType": "related-crypto-material",
+    "relatedCryptoMaterialProperties": {
+     "type": "public-key",
+     "id": "54b07bad45b8e2407ffb0a6efbbe33c93ca384d5",
+     "algorithmRef": "crypto/algorithm/ECDSA@1.2.840.10045.2.1",
+     "size": 256,
+     "format": "SPKI"
+    }
+   }
+  },
+  {
+   "bom-ref": "pkg:generic/os-repository/ubi-9-appstream-debug-rpms@disabled",
+   "type": "data",
+   "name": "ubi-9-appstream-debug-rpms",
+   "version": "disabled",
+   "purl": "pkg:generic/os-repository/ubi-9-appstream-debug-rpms@disabled"
+  },
+  {
+   "bom-ref": "pkg:golang/stdlib@v1.26.8",
+   "type": "library",
+   "name": "stdlib",
+   "version": "v1.26.8",
+   "purl": "pkg:golang/stdlib@v1.26.8",
+   "supplier": {
+    "name": "The Go Authors",
+    "url": [
+     "https://go.dev/",
+     "https://github.com/golang/go"
+    ]
+   }
+  },
+  {
+   "bom-ref": "pkg:golang/stdlib@v1.26.10",
+   "type": "library",
+   "name": "stdlib",
+   "version": "v1.26.10"
+  },
+  {
+   "bom-ref": "crypto/related-crypto-material/keystore/%2Fopt%2Fjava%2Fopenjdk%2Flib%2Fsecurity%2Fcacerts",
+   "type": "cryptographic-asset",
+   "name": "cacerts",
+   "cryptoProperties": {
+    "assetType": "related-crypto-material",
+    "relatedCryptoMaterialProperties": {
+     "type": "other",
+     "format": "PKCS12"
+    }
+   }
+  },
+  {
+   "bom-ref": "pkg:oci/example-image@sha256%3A7d1b6522a8a36c06e67f6b29b8730dbcbfea7c1751d811e5a1e944c780413953",
+   "type": "container",
+   "name": "example-image",
+   "version": "1.0",
+   "purl": "pkg:oci/example-image@sha256%3A7d1b6522a8a36c06e67f6b29b8730dbcbfea7c1751d811e5a1e944c780413953"
+  },
+  {
+   "bom-ref": "urn:rearm:release:00000000-0000-4000-8000-0000000000f1",
+   "type": "library",
+   "group": "Reliza",
+   "name": "Redgate Flyway",
+   "version": "11.20.3",
+   "hashes": [
+    {
+     "alg": "SHA-256",
+     "content": "52cdd559dc8ae38a17b56615e3c7137d9b01470271112525b40373de470bb005"
+    }
+   ],
+   "supplier": {
+    "name": "Reliza"
+   },
+   "properties": [
+    {
+     "name": "reliza:sbom:missing",
+     "value": "NO_SBOM_ARTIFACT"
+    }
+   ]
+  },
+  {
+   "bom-ref": "urn:rearm:release:00000000-0000-4000-8000-0000000000f2",
+   "type": "library",
+   "group": "Reliza",
+   "name": "zot",
+   "version": "2.1.18",
+   "hashes": [
+    {
+     "alg": "SHA-256",
+     "content": "892f2a5a63dd99bdf85320fee5448506119328a6d5e1a2d14d4db876be595236"
+    }
+   ],
+   "properties": [
+    {
+     "name": "reliza:sbom:missing",
+     "value": "NO_SBOM_ARTIFACT"
+    }
+   ]
+  },
+  {
+   "bom-ref": "urn:rearm:release:00000000-0000-4000-8000-0000000000f3",
+   "type": "library",
+   "group": "Reliza",
+   "name": "httpd",
+   "version": "2.4.68",
+   "hashes": [
+    {
+     "alg": "SHA-256",
+     "content": "1b766f17b84026429b7cb243317b142921b24432336e798bc881c43f45ed9567"
+    }
+   ],
+   "properties": [
+    {
+     "name": "reliza:sbom:missing",
+     "value": "NO_SBOM_ARTIFACT"
+    }
+   ]
+  }
+ ]
+}

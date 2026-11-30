@@ -5,6 +5,7 @@ package io.reliza.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -17,22 +18,23 @@ import io.reliza.common.Utils;
 import tools.jackson.databind.JsonNode;
 
 /**
- * FDAW-6 T17 (design 3.3): rebom's six records of what the default merge left out, removed or linked
+ * FDAW-6 T17 (design 3.3), FDAW-19 row 26: rebom's seven records of what the default merge left out, removed or linked
  * survive the internal-metadata strip on {@code metadata.properties} by their exact names, while
  * {@code reliza:export:bomRefsDeduplicated} still goes; a copy of one of them anywhere else in the
- * document arrived in an upload and is removed by the egress sweep.
+ * document arrived in an upload and is removed by the egress sweep. The seventh,
+ * {@code reliza:export:optionalScopeDropped}, is FDAW-19's.
  */
 class SupportBomInjectorMergeCountsRecordTest {
 
-	private static final List<String> SIX = List.of("reliza:export:devComponentsExcluded",
+	private static final List<String> SEVEN = List.of("reliza:export:devComponentsExcluded",
 			"reliza:export:excludedScopeDropped", "reliza:export:personalDataStripped",
 			"reliza:export:localPathsStripped", "reliza:export:credentialsStripped",
-			"reliza:export:orphanComponentsLinked");
+			"reliza:export:orphanComponentsLinked", "reliza:export:optionalScopeDropped");
 
 	private static String records() {
 		StringBuilder b = new StringBuilder();
-		for (int i = 0; i < SIX.size(); i++) {
-			b.append("{\"name\":\"").append(SIX.get(i)).append("\",\"value\":\"").append(i).append("\"},");
+		for (int i = 0; i < SEVEN.size(); i++) {
+			b.append("{\"name\":\"").append(SEVEN.get(i)).append("\",\"value\":\"").append(i).append("\"},");
 		}
 		return b.toString();
 	}
@@ -48,6 +50,7 @@ class SupportBomInjectorMergeCountsRecordTest {
 				+ "\"components\":[{\"type\":\"library\",\"name\":\"lib\",\"properties\":["
 				+ "{\"name\":\"reliza:export:personalDataStripped\",\"value\":\"0\"},"
 				+ "{\"name\":\"reliza:export:credentialsStripped\",\"value\":\"0\"},"
+				+ "{\"name\":\"reliza:export:optionalScopeDropped\",\"value\":\"0\"},"
 				+ "{\"name\":\"cdx:other\",\"value\":\"kept\"}]}],"
 				+ "\"services\":[{\"name\":\"svc\",\"properties\":["
 				+ "{\"name\":\"reliza:export:localPathsStripped\",\"value\":\"0\"}]}]}";
@@ -60,11 +63,11 @@ class SupportBomInjectorMergeCountsRecordTest {
 	}
 
 	@Test
-	void theSixRecordsSurviveTheInternalStripAndTheDedupRecordStillGoes() throws Exception {
+	void theSevenRecordsSurviveTheInternalStripAndTheDedupRecordStillGoes() throws Exception {
 		JsonNode stripped = SupportBomInjector.stripInternalMarkers(Utils.OM.readTree(doc()));
 
-		assertEquals(SIX, names(stripped.get("metadata").get("properties")));
-		for (int i = 0; i < SIX.size(); i++) {
+		assertEquals(SEVEN, names(stripped.get("metadata").get("properties")));
+		for (int i = 0; i < SEVEN.size(); i++) {
 			assertEquals(String.valueOf(i), stripped.get("metadata").get("properties").get(i).get("value").asString());
 		}
 	}
@@ -73,8 +76,7 @@ class SupportBomInjectorMergeCountsRecordTest {
 	void aCopyAnywhereButTheDocumentRecordsIsSweptOnEgressAndTheRecordsStay() throws Exception {
 		JsonNode swept = SupportBomInjector.stripSilently(Utils.OM.readTree(doc()));
 
-		assertEquals(List.of(SIX.get(0), SIX.get(1), SIX.get(2), SIX.get(3), SIX.get(4), SIX.get(5),
-				"reliza:export:bomRefsDeduplicated"), names(swept.get("metadata").get("properties")));
+		assertEquals(concat(SEVEN, "reliza:export:bomRefsDeduplicated"), names(swept.get("metadata").get("properties")));
 		assertEquals(List.of("cdx:other"), names(swept.get("components").get(0).get("properties")));
 		assertNull(swept.get("services").get(0).get("properties"), "the service's forged copy went, its array with it");
 		assertNull(swept.get("metadata").get("component").get("properties"));
@@ -85,11 +87,10 @@ class SupportBomInjectorMergeCountsRecordTest {
 	void aCopyAnywhereButTheDocumentRecordsIsSweptOnTheInjectPathToo() throws Exception {
 		JsonNode injected = SupportBomInjector.inject(Utils.OM.readTree(doc()), Map.of(), LocalDate.of(2026, 1, 1));
 
-		// inject() still writes its own disclosure/count markers after the sweep: the six records plus
+		// inject() still writes its own disclosure/count markers after the sweep: the seven records plus
 		// the dedup record that survived the strip lead metadata.properties, in order, before anything inject adds.
 		List<String> metaNames = names(injected.get("metadata").get("properties"));
-		assertEquals(List.of(SIX.get(0), SIX.get(1), SIX.get(2), SIX.get(3), SIX.get(4), SIX.get(5),
-				"reliza:export:bomRefsDeduplicated"), metaNames.subList(0, 7));
+		assertEquals(concat(SEVEN, "reliza:export:bomRefsDeduplicated"), metaNames.subList(0, 8));
 		assertEquals(List.of("cdx:other"), names(injected.get("components").get(0).get("properties")));
 		assertNull(injected.get("services").get(0).get("properties"), "the service's forged copy went");
 		assertNull(injected.get("metadata").get("component").get("properties"));
@@ -98,10 +99,18 @@ class SupportBomInjectorMergeCountsRecordTest {
 
 	@Test
 	void theRecordsAreNamedWhereRebomWritesThem() {
-		assertEquals(SIX, SupportBomInjector.MERGE_COUNT_PROPERTIES);
-		assertEquals(SIX, List.of(SupportBomInjector.DEV_COMPONENTS_EXCLUDED_PROPERTY,
+		assertEquals(SEVEN, SupportBomInjector.MERGE_COUNT_PROPERTIES);
+		assertEquals(SEVEN, List.of(SupportBomInjector.DEV_COMPONENTS_EXCLUDED_PROPERTY,
 				SupportBomInjector.EXCLUDED_SCOPE_DROPPED_PROPERTY, SupportBomInjector.PERSONAL_DATA_STRIPPED_PROPERTY,
 				SupportBomInjector.LOCAL_PATHS_STRIPPED_PROPERTY, SupportBomInjector.CREDENTIALS_STRIPPED_PROPERTY,
-				SupportBomInjector.ORPHAN_COMPONENTS_LINKED_PROPERTY));
+				SupportBomInjector.ORPHAN_COMPONENTS_LINKED_PROPERTY, SupportBomInjector.OPTIONAL_SCOPE_DROPPED_PROPERTY));
+		assertTrue(SupportBomInjector.DOCUMENT_RECORD_PROPERTIES.containsAll(SupportBomInjector.MERGE_COUNT_PROPERTIES),
+				"every count name is a document record, so a forged copy elsewhere is swept");
+	}
+
+	private static List<String> concat(List<String> head, String last) {
+		List<String> out = new ArrayList<>(head);
+		out.add(last);
+		return out;
 	}
 }

@@ -15,7 +15,7 @@ import io.reliza.model.NotificationOutboxEvent;
 import io.reliza.model.NotificationOutboxStatus;
 import io.reliza.model.PackageKind;
 import io.reliza.model.ReleaseData.ReleaseLifecycle;
-import io.reliza.model.SubmissionActOutcome;
+import io.reliza.model.SubmissionActKind;
 import io.reliza.model.SubmissionState;
 import io.reliza.model.dto.notifications.ApprovalRequestEntryRef;
 import io.reliza.model.dto.notifications.ApprovalRequestedPayload;
@@ -82,9 +82,9 @@ public final class ReleaseShapedEvents {
             case RELEASE_TEA_HIDDEN -> new ReleaseTeaPublicationPayload(ref, UUID.randomUUID(),
                     TeaPublicationState.HIDDEN, null, null, null, 0);
             case RELEASE_SUBMISSION_CREATED -> new ReleaseSubmissionPayload(ref, UUID.randomUUID(),
-                    PackageKind.FDA_PREMARKET, SubmissionState.FINAL, 1, SubmissionActOutcome.CREATED);
+                    PackageKind.FDA_PREMARKET, SubmissionState.FINAL, 1, SubmissionActKind.FINALIZE);
             case RELEASE_SUBMISSION_WITHDRAWN -> new ReleaseSubmissionPayload(ref, UUID.randomUUID(),
-                    PackageKind.FDA_PREMARKET, SubmissionState.CANCELLED, 1, SubmissionActOutcome.CANCELLED);
+                    PackageKind.FDA_PREMARKET, SubmissionState.CANCELLED, 1, SubmissionActKind.CANCEL);
             case APPROVAL_REQUESTED -> new ApprovalRequestedPayload(ref, UUID.randomUUID(), UUID.randomUUID(),
                     "Alice", "alice@example.com",
                     List.of(new ApprovalRequestEntryRef(UUID.randomUUID(), "QA sign-off")), List.of());

@@ -117,6 +117,13 @@ public class ReleaseDto {
 	@JsonProperty
 	private String licenseExpression;
 
+	/**
+	 * The version the device shows its user (FDAW-74 3.2). PATCH as the two fields above: null leaves the stored
+	 * value alone, a blank value clears it.
+	 */
+	@JsonProperty
+	private String displayedVersion;
+
 	/** System-controlled — set by the orchestrator on release create, immutable thereafter. */
 	@JsonProperty
 	private String sidComponentName;

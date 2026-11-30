@@ -4,6 +4,7 @@
 
 package io.reliza.model;
 
+import java.time.LocalDate;
 import java.time.ZonedDateTime;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -57,7 +58,10 @@ public class SubmissionActData {
 	private UUID actor;
 	@JsonIgnore
 	private ActCause cause;
-	/** The act a SYSTEM act follows. */
+	/**
+	 * The act a SYSTEM act follows; null on a SUPERSEDED by replacement (FDAW-10), whose cause is the replacing
+	 * version named in {@code replacedBy}, and on every USER and MIGRATION act.
+	 */
 	@JsonIgnore
 	private UUID causedBy;
 	@JsonIgnore
@@ -79,21 +83,62 @@ public class SubmissionActData {
 	private String manifestSha256;
 	@JsonProperty
 	private ConfirmationRecord confirmationRecord;
-	/** SUPERSEDED and AMENDED: the version that superseded or amended this one. */
+	/** FINALIZE (FDAW-31 3.2): the inputs fingerprint of the build the version locked. */
+	@JsonProperty
+	private String buildFingerprint;
+	/** FINALIZE: who requested that build. */
+	@JsonProperty
+	private UUID buildRequestedBy;
+	@JsonProperty
+	private String buildRequestedByName;
+	/** FINALIZE: when that build finished. */
+	@JsonProperty
+	private ZonedDateTime builtAt;
+	/** FINALIZE: the five counts of that build's diff, when it had one. */
+	@JsonProperty
+	private DiffSummary diffSummary;
+	/**
+	 * AMENDED and a same-head SUPERSEDED: the later version of this head; null on a SUPERSEDED by replacement,
+	 * which names the replacing version in replacedBy.
+	 */
 	@JsonProperty
 	private Integer byVersion;
-	/** MIGRATED: the state before V107. */
+	/**
+	 * The day the person declared (FDAW-10): RECORD_SENT the sent date, TIMELINE_ENTRY the entry date, WITHDRAW the
+	 * withdrawal date.
+	 */
+	@JsonProperty
+	private LocalDate declaredDate;
+	/** RECORD_SENT: the FDA submission type. */
+	@JsonProperty
+	private FdaSubmissionType submissionType;
+	/** RECORD_SENT when given, FDA_NUMBER_ADDED: the FDA number. */
+	@JsonProperty
+	private String fdaNumber;
+	/** FDA_NUMBER_ADDED when the head held one: the number it replaced. */
+	@JsonProperty
+	private String previousFdaNumber;
+	/** TIMELINE_ENTRY: what the entry records. */
+	@JsonProperty
+	private TimelineEntryKind entryKind;
+	/** TIMELINE_ENTRY of kind DECISION: FDA's decision. */
+	@JsonProperty
+	private FdaDecision decision;
+	/** SUPERSEDED by replacement: the head whose send superseded this version (FDAW-10 3.4). */
+	@JsonProperty
+	private ReplacedBy replacedBy;
+	/** MIGRATED: the state before V108. */
 	@JsonProperty
 	private SubmissionLegacyState fromState;
-	/** MIGRATED: the state V107 wrote. */
+	/** MIGRATED: the state V108 wrote. */
 	@JsonProperty
 	private SubmissionState toState;
 	@JsonProperty
 	private Integer latestVersion;
-	/** MIGRATED: sha256 of the head row before V107 (the formula is in V107's header). */
+	/** MIGRATED: sha256 of the head row before V108 (the formula is in V108's header). */
 	@JsonProperty
 	private String beforeHash;
-	/** MIGRATED: sha256 of the head row as V107 left it. */
+	/** MIGRATED: sha256 of the head row as V108 left it. */
 	@JsonProperty
 	private String afterHash;
 	/** MIGRATED from WITHDRAWN: the withdrawal triple copied from the head record. */

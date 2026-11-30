@@ -201,10 +201,10 @@ public class ReleaseSbomJustificationDataFetcher {
 		return userService.getUserDataByAuth(auth).orElseThrow();
 	}
 
-	/** The text bounded and the code checked against the HASH field, with no database access. */
+	/** The text bounded as a hash explanation (FDAW-159 3.6) and the code checked against the HASH field, with no database access. */
 	private static String boundedTextAndCode(JustifiedUnknownReason code, String text) throws RelizaException {
 		return refused(() -> {
-			String t = SupportTextBounds.boundedUnknownText(text);
+			String t = SupportTextBounds.boundedHashText(text);
 			JustifiedUnknownField.HASH.validate(code, t);
 			return t;
 		});

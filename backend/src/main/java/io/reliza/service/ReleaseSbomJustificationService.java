@@ -191,7 +191,7 @@ public class ReleaseSbomJustificationService {
 			UUID caller, UUID bulkAct, Overwrite overwrite) {
 		List<String> boundedKeys = SupportTextBounds.boundedKeys(keys, SbomComponentService.BULK_SUPPORT_MAX_IDS,
 				explicitOverCap(null == keys ? 0 : keys.size()));
-		String boundedText = SupportTextBounds.boundedUnknownText(text);
+		String boundedText = SupportTextBounds.boundedHashText(text);
 		String boundedReason = SupportTextBounds.bounded(reason, "reason", SupportTextBounds.MAX_REASON_LENGTH);
 		JustifiedUnknownField.HASH.validate(code, boundedText);
 		HashlessKeys doc = hashlessKeys(head.head());
@@ -238,7 +238,7 @@ public class ReleaseSbomJustificationService {
 	 */
 	public WriteResult setBySelector(Head head, SupportBulkSelector selector, JustifiedUnknownReason code,
 			String text, String reason, UUID caller) {
-		String boundedText = SupportTextBounds.boundedUnknownText(text);
+		String boundedText = SupportTextBounds.boundedHashText(text);
 		String boundedReason = SupportTextBounds.bounded(reason, "reason", SupportTextBounds.MAX_REASON_LENGTH);
 		JustifiedUnknownField.HASH.validate(code, boundedText);
 		List<String> matched = matching(hashlessKeys(head.head()), selector);
@@ -335,6 +335,19 @@ public class ReleaseSbomJustificationService {
 			if (null != v && null != v.code()) codes.put(k, v.code());
 		});
 		return codes;
+	}
+
+	/**
+	 * The head's stored hash justifications by component key (FDAW-159 3.4), for the missing-information
+	 * document; empty without a row. Read by the head uuid of a draft's pin only, so the head is the draft's
+	 * release's, in its organisation; no gate here, the caller already holds the draft.
+	 */
+	@Transactional(readOnly = true)
+	public Map<String, JustifiedUnknown> hashJustificationsOf(UUID releaseSbom) {
+		if (null == releaseSbom) return Map.of();
+		return releaseSbomJustificationRepository.findById(releaseSbom)
+				.map(r -> r.getRecordData().hashes())
+				.orElse(Map.of());
 	}
 
 	/** {@code justifications:<release_sboms.uuid>=<revision>}, 0 without a row: A3's fingerprint line (3.6). */

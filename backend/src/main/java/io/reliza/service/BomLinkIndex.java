@@ -35,12 +35,15 @@ public final class BomLinkIndex {
 	/** At most this many BOM-Link affects per finding (security F-7); the purl affect always stays. */
 	public static final int MAX_LINKS_PER_FINDING = 100;
 
-	private static final BomLinkIndex EMPTY = new BomLinkIndex(Map.of());
+	private static final BomLinkIndex EMPTY = new BomLinkIndex(Map.of(), null);
 
 	private final Map<String, List<String>> refsByIdentity;
 
-	private BomLinkIndex(Map<String, List<String>> refsByIdentity) {
+	private final String rootBomRef;
+
+	private BomLinkIndex(Map<String, List<String>> refsByIdentity, String rootBomRef) {
 		this.refsByIdentity = refsByIdentity;
+		this.rootBomRef = rootBomRef;
 	}
 
 	/** The index of {@code document}; a null document or one without components answers {@code []} for every purl. */
@@ -49,10 +52,15 @@ public final class BomLinkIndex {
 		Map<String, List<String>> refs = new HashMap<>();
 		// roots in document order: metadata.component, then components[]
 		List<JsonNode> roots = new ArrayList<>();
+		String rootBomRef = null;
 		JsonNode metadata = document.get("metadata");
 		if (null != metadata && metadata.isObject()) {
 			JsonNode root = metadata.get("component");
-			if (null != root && root.isObject()) roots.add(root);
+			if (null != root && root.isObject()) {
+				roots.add(root);
+				String ref = textOf(root.get("bom-ref"));
+				if (StringUtils.isNotBlank(ref)) rootBomRef = ref;
+			}
 		}
 		JsonNode top = document.get("components");
 		if (null != top && top.isArray()) top.forEach(roots::add);
@@ -75,7 +83,7 @@ public final class BomLinkIndex {
 				stack.push(list.iterator());
 			}
 		}
-		return new BomLinkIndex(refs);
+		return new BomLinkIndex(refs, rootBomRef);
 	}
 
 	private static void index(JsonNode node, Map<String, List<String>> refs) {
@@ -95,6 +103,14 @@ public final class BomLinkIndex {
 		if (StringUtils.isBlank(purl)) return List.of();
 		List<String> l = refsByIdentity.get(Utils.purlIdentity(purl));
 		return null == l ? List.of() : List.copyOf(l);
+	}
+
+	/**
+	 * The non-blank {@code bom-ref} of the document's {@code metadata.component}, whether or not the root
+	 * has a purl (FDAW-152 3.1); null when it has none, and for a null document or {@link #EMPTY}.
+	 */
+	public String rootBomRef() {
+		return rootBomRef;
 	}
 
 	/** The whole-BOM BOM-Link {@code urn:cdx:<serial>/<version>}, the serial as the bare uuid. */

@@ -1080,7 +1080,7 @@ public class RebomService {
     static final int SCORE_REQUEST_LIMIT = 52428800;
 
     /** {@link #SCORE_REQUEST_LIMIT} in whole MB, for the message that names it. */
-    static final int SCORE_REQUEST_LIMIT_MB = SCORE_REQUEST_LIMIT / (1024 * 1024);
+    public static final int SCORE_REQUEST_LIMIT_MB = SCORE_REQUEST_LIMIT / (1024 * 1024);
 
     static final String SCORE_TOO_LARGE_MESSAGE =
             "SBOM is too large to score: the request to the scoring service is limited to " + SCORE_REQUEST_LIMIT_MB

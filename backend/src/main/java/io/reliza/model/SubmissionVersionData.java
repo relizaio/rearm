@@ -12,6 +12,7 @@ import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import io.reliza.common.Utils;
@@ -64,11 +65,42 @@ public class SubmissionVersionData {
 	private String manifest;
 	@JsonIgnore
 	private String signature;
+	/**
+	 * FDAW-31 3.4: the confirmations a Finalize recorded, in order (the held AUTHOR, then the SECOND_CONFIRMER;
+	 * or the finalizer alone as AUTHOR); empty on a version written before Finalize. Absent from the record when empty.
+	 */
+	@JsonProperty
+	@JsonInclude(JsonInclude.Include.NON_EMPTY)
+	private List<VersionConfirmation> confirmations = new ArrayList<>();
+	/** FDAW-31 3.4: the build Finalize locked; null on a version written before. */
+	@JsonProperty
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	private VersionBuild build;
+	/** FDAW-31 3.4: the draft's reason category; null on a version written before. */
+	@JsonProperty
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	private NewVersionReason newVersionReason;
+	/** FDAW-31 3.4: the version this one replaces, as the draft named it; null otherwise. */
+	@JsonProperty
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	private ReplacesRef replaces;
+	/** FDAW-31 3.4: the five counts of the build's diff; null without a diff. */
+	@JsonProperty
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	private DiffSummary diffSummary;
+	/** FDAW-16 3.7: the readiness check the Finalize gate judged; null on a version written before. */
+	@JsonProperty
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	private CheckSummary checkSummary;
 
 	/** The submission (head) this version belongs to: the wire name of {@code uuid}. */
 	@JsonIgnore
 	public UUID getSubmission() {
 		return uuid;
+	}
+
+	public void setConfirmations(List<VersionConfirmation> confirmations) {
+		this.confirmations = null == confirmations ? new ArrayList<>() : new ArrayList<>(confirmations);
 	}
 
 	public void setParts(List<SubmissionPartRecord> parts) {
