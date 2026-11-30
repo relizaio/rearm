@@ -12,7 +12,13 @@
     <n-space v-else key="tab" vertical>
         <h3>Safety integrity levels</h3>
         <n-alert type="info" :show-icon="false" data-testid="safety-context-not-verified">
-            {{ headerText(productView) }}
+            <span data-testid="safety-context-not-verified-text">{{ DECLARED_NOT_VERIFIED }}</span>
+            <n-button text type="primary" size="small" style="margin-left: 8px;" data-testid="safety-context-rules-button"
+                :aria-expanded="rulesOpen ? 'true' : 'false'" :aria-controls="rulesId"
+                @click="rulesOpen = !rulesOpen">How levels apply</n-button>
+            <div v-show="rulesOpen" :id="rulesId" data-testid="safety-context-rules" style="margin-top: 6px;">
+                <p v-for="(s, i) in rulesSentences(productView)" :key="i" style="margin: 0 0 6px 0;">{{ s }}</p>
+            </div>
         </n-alert>
         <n-card v-if="productView" key="summary" size="small" :title="SUMMARY_TITLE" data-testid="safety-context-summary">
             <div v-if="!summary.length" data-testid="safety-summary-empty">{{ emptySummaryText(complete) }}</div>
@@ -34,6 +40,7 @@
             :loading="loading"
             :row-key="rowKey"
             :pagination="{ pageSize: 25 }"
+            :scroll-x="recordsScrollX"
             data-testid="safety-context-records"
         />
         <div v-if="showing" key="showing" data-testid="safety-context-showing">{{ showing }}</div>
@@ -49,17 +56,18 @@ export default {
 }
 </script>
 <script lang="ts" setup>
-import { computed, h, onMounted, ref, watch } from 'vue'
+import { computed, h, onMounted, ref, useId, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { NAlert, NButton, NCard, NCheckbox, NDataTable, NIcon, NSpace, NSpin, NTag, NTooltip } from 'naive-ui'
 import { Code } from '@vicons/tabler'
 import graphqlClient from '@/utils/graphql'
 import { graphqlRefusalText } from '@/utils/graphqlErrorText'
-import { GET_SAFETY_RELEASE_SUMMARY, GET_SAFETY_RELEASE_VIEW, scopeLabel } from '@/graphql/safetyContext'
+import { DECLARED_NOT_VERIFIED, GET_SAFETY_RELEASE_SUMMARY, GET_SAFETY_RELEASE_VIEW, scopeLabel } from '@/graphql/safetyContext'
 import {
-    REDACTED_SOURCE_TEXT, SUMMARY_TITLE, acceptedDetail, acceptedWho, banners, distinctActiveLevels, emptySummaryText,
-    headerText, issuerOverrideTooltip, releaseCellText, rowKey, showingText, summaryLine
+    REDACTED_SOURCE_TEXT, SUMMARY_TITLE, acceptedDetail, acceptedWho, banners, columnsScrollX, distinctActiveLevels,
+    emptySummaryText, issuerOverrideTooltip, releaseCellText, rowKey, rulesSentences, showingText, summaryLine
 } from '@/utils/safetyContextView'
+import { renderComponentCell } from './safetyComponentCell'
 import SafetyContextProposals from './SafetyContextProposals.vue'
 import SafetyContextSourceModal from './SafetyContextSourceModal.vue'
 
@@ -77,6 +85,9 @@ const loading = ref(false)
 const includeSuperseded = ref(false)
 const sourceOpen = ref(false)
 const sourceUuid = ref<string | null>(null)
+// The info box rules, shown on demand under its one line; closed on every mount.
+const rulesOpen = ref(false)
+const rulesId = useId()
 
 const recordsError = ref<string | null>(null)
 
@@ -152,6 +163,7 @@ function purlVersion (purl: string): string {
 const releaseColumn = {
     title: 'Release',
     key: 'appliesToRelease',
+    width: 120,
     ellipsis: { tooltip: true },
     render: (r: any) => {
         const text = releaseCellText(r, props.releaseUuid)
@@ -165,12 +177,13 @@ const releaseColumn = {
 }
 
 const baseColumns = [
-    { title: 'Component', key: 'componentPurl', ellipsis: { tooltip: true } },
-    { title: 'Asset', key: 'assetRefId', ellipsis: { tooltip: true } },
-    { title: 'Scheme', key: 'schemeKey', ellipsis: { tooltip: true } },
+    { title: 'Component', key: 'componentPurl', width: 260, render: (r: any) => renderComponentCell(r.componentPurl) },
+    { title: 'Asset', key: 'assetRefId', width: 110, ellipsis: { tooltip: true } },
+    { title: 'Scheme', key: 'schemeKey', width: 100, ellipsis: { tooltip: true } },
     {
         title: 'Applies via',
         key: 'scope',
+        width: 130,
         render: (r: any) => {
             const where = scopeLabel(r.scope)
             const fromOther = r.releaseUuid && r.releaseUuid !== props.releaseUuid
@@ -191,6 +204,7 @@ const baseColumns = [
     {
         title: 'Level',
         key: 'levelRaw',
+        width: 150,
         render: (r: any) => {
             const label = h('strong', {}, r.levelNormalized || r.levelRaw)
             // Marked only where several active levels exist for the component and scheme.
@@ -211,12 +225,14 @@ const baseColumns = [
     {
         title: 'Status',
         key: 'recordStatus',
+        width: 120,
         render: (r: any) => h(NTag, { size: 'small', round: true, type: r.recordStatus === 'ACTIVE' ? 'success' : 'default' },
             () => r.recordStatus)
     },
     {
         title: 'Accepted',
         key: 'acceptedVia',
+        width: 140,
         render: (r: any) => {
             const text = `${acceptedWho(r)}${r.acceptedAt ? ', ' + new Date(r.acceptedAt).toLocaleString() : ''}`
             const detail = acceptedDetail(r)
@@ -226,6 +242,7 @@ const baseColumns = [
     {
         title: 'Issuer',
         key: 'issuerClassEffective',
+        width: 110,
         render: (r: any) => r.elevatedByOverride
             ? h(NTooltip, { trigger: 'hover' }, {
                 trigger: () => h('span', {}, `${r.issuerClassEffective} *`),
@@ -236,6 +253,8 @@ const baseColumns = [
     {
         title: 'Source',
         key: 'sourceArtifact',
+        width: 130,
+        fixed: 'right',
         render: (r: any) => h('span', {}, [
             r.sourceDeleted && !r.sourceRedacted ? h(NTag, { size: 'small', round: true, style: 'margin-right: 4px;' }, () => 'source archived') : null,
             h(NButton, {
@@ -247,4 +266,5 @@ const baseColumns = [
 ]
 
 const recordColumns = computed(() => productView.value ? [releaseColumn, ...baseColumns] : baseColumns)
+const recordsScrollX = computed(() => columnsScrollX(recordColumns.value))
 </script>
