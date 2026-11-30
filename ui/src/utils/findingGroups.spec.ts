@@ -285,5 +285,13 @@ describe('grouping on the server\'s SBOM match', () => {
                 expect(flags.get(purl), purl).toEqual([false, false])
             }
         })
+
+        it('flags neither on a violation-only group: an empty vulnerabilities list is not every vulnerability missing (x4)', () => {
+            const [group] = groupFindingsByComponent([
+                row({ type: 'Violation', id: 'LICENSE', purl: 'pkg:npm/violation-only@1', severity: '-' })
+            ])
+            expect(group.rows.filter(r => r.type === 'Vulnerability')).toHaveLength(0)
+            expect(flagsOf([group]).get(group.key)).toEqual([false, false])
+        })
     })
 })
