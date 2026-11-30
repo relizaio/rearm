@@ -29,6 +29,7 @@
             :loading="loading"
             :row-key="(row: any) => row.uuid"
             :pagination="{ pageSize: 25 }"
+            :scroll-x="scrollX"
             data-testid="safety-context-proposals"
         />
         <n-text depth="3" style="font-size: 12px; display: block; margin-top: 4px;">
@@ -171,6 +172,7 @@ import Swal from 'sweetalert2'
 import graphqlClient from '@/utils/graphql'
 import commonFunctions from '@/utils/commonFunctions'
 import { graphqlRefusalText } from '@/utils/graphqlErrorText'
+import { columnsScrollX } from '@/utils/safetyContextView'
 import {
     ACCEPT_SAFETY_PROPOSAL, BASELINE_CHANGED_TEXT, COMPARED_WITH_LABELS, DECLARED_NOT_VERIFIED,
     GET_RELEASE_SBOM_COMPONENT_CHOICES, GET_SAFETY_DECISION_CONTEXT, GET_SAFETY_PROPOSALS, GET_SAFETY_PROPOSALS_BY_RELEASE,
@@ -179,6 +181,7 @@ import {
     scopeLabel, sourceReleaseHref, sourceReleaseLabel, stagedReason
 } from '@/graphql/safetyContext'
 import SafetyContextSourceModal from './SafetyContextSourceModal.vue'
+import { renderComponentCell } from './safetyComponentCell'
 
 const props = defineProps<{
     orgUuid?: string
@@ -474,11 +477,12 @@ function iconButton (title: string, icon: any, type: any, onClick: () => void, d
 
 const columns = computed(() => {
     const cols: any[] = [
-        { title: 'Component', key: 'componentPurl', ellipsis: { tooltip: true } },
-        { title: 'Asset', key: 'assetRefId', ellipsis: { tooltip: true } },
+        { title: 'Component', key: 'componentPurl', width: 260, render: (r: any) => renderComponentCell(r.componentPurl) },
+        { title: 'Asset', key: 'assetRefId', width: 110, ellipsis: { tooltip: true } },
         {
             title: 'Level',
             key: 'levelRaw',
+            width: 120,
             render: (r: any) => h('span', {}, [
                 h('strong', {}, r.levelNormalized || r.levelRaw),
                 h('span', { class: 'text-muted' }, ` (${r.schemeKey})`)
@@ -487,6 +491,7 @@ const columns = computed(() => {
         {
             title: 'Change',
             key: 'levelChange',
+            width: 140,
             render: (r: any) => r.levelChange
                 ? h(NTag, { size: 'small', round: true,
                     type: r.levelChange === 'DOWNGRADE' ? 'error' : r.levelChange === 'UNCOMPARABLE' ? 'warning' : 'default' },
@@ -496,6 +501,7 @@ const columns = computed(() => {
         {
             title: 'Why',
             key: 'gateRule',
+            width: 140,
             render: (r: any) => {
                 const flags: string[] = []
                 if (r.conflictFlag) flags.push('conflicts with another declaration')
@@ -507,12 +513,13 @@ const columns = computed(() => {
                     : text
             }
         },
-        { title: 'Issuer', key: 'issuerClassEffective' }
+        { title: 'Issuer', key: 'issuerClassEffective', width: 110 }
     ]
     if (!props.releaseUuid) {
         cols.splice(1, 0, {
             title: 'Release',
             key: 'releaseUuid',
+            width: 120,
             ellipsis: { tooltip: true },
             render: (r: any) => {
                 const text = sourceReleaseLabel(r)
@@ -528,6 +535,7 @@ const columns = computed(() => {
         cols.push({
             title: 'Status',
             key: 'proposalStatus',
+            width: 190,
             render: (r: any) => h(NTag, { size: 'small', round: true,
                 type: r.proposalStatus === 'ACCEPTED' ? 'success' : r.proposalStatus === 'PENDING' ? 'warning'
                     : r.proposalStatus === 'REJECTED' ? 'error' : 'default' }, () => proposalStatusText(r))
@@ -535,6 +543,7 @@ const columns = computed(() => {
         cols.push({
             title: 'Acted',
             key: 'actedAt',
+            width: 120,
             render: (r: any) => r.actedAt ? new Date(r.actedAt).toLocaleString() : '-'
         })
     }
@@ -542,6 +551,7 @@ const columns = computed(() => {
         title: 'Actions',
         key: 'actions',
         width: 170,
+        fixed: 'right',
         render: (r: any) => {
             const buttons = [iconButton('View the imported asset', Code, 'default', () => openSource(r))]
             if (r.proposalStatus === 'PENDING') {
@@ -559,6 +569,7 @@ const columns = computed(() => {
     })
     return cols
 })
+const scrollX = computed(() => columnsScrollX(columns.value))
 </script>
 
 <style scoped>
