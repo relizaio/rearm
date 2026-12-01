@@ -91,6 +91,7 @@
             <n-button v-if="buttons.finalize.shown" size="tiny" type="primary" data-testid="draft-finalize" :disabled="buttons.finalize.disabled"
                 :title="buttons.finalize.title" @click="emit('finalize')">Finalize</n-button>
         </n-space>
+        <div v-if="blockedLine" data-testid="draft-blocked-reason" class="draft-line text-muted">{{ blockedLine }}</div>
     </div>
 </template>
 
@@ -104,7 +105,7 @@ import { NAlert, NButton, NSpace, NTag, useNotification } from 'naive-ui'
 import { DRAFT_JOB_STATE_LABELS, DRAFT_STATE_LABELS, NEW_VERSION_REASON_LABELS, labelOf, submissionActorText, submissionDateText } from '@/utils/submissions'
 import {
     DRAFT_FILES_HINT, READINESS_FIX_TEXT, READINESS_ITEMS_TRUNCATED, READINESS_TAGS, READINESS_UNCHECKED, READINESS_UNCHECKED_AWAITING, SETTING_UNREAD, STALE_NOT_BUILT,
-    STILL_RUNNING, contentDispositionFileName, draftButtons, draftConfirmationLine, draftDiffSections, draftDiffSummary, draftPartRows,
+    STILL_RUNNING, contentDispositionFileName, draftBlockedLine, draftButtons, draftConfirmationLine, draftDiffSections, draftDiffSummary, draftPartRows,
     draftStaleBanner, draftZipOffered, mustFixOpen, readinessRows, type DraftPartDownload,
 } from '@/utils/submissionDrafts'
 import { DOWNLOAD_NOT_ASKED, draftZipUrl, fetchPackageFile, packageFallbackName, saveFile } from '@/utils/packageDownloads'
@@ -167,6 +168,8 @@ const confirmationLine = computed(() => draftConfirmationLine(props.draft, props
 const buttons = computed(() => draftButtons(props.draft, { secondConfirmer: props.secondConfirmer, writable: props.isWritable,
     busy: props.busy, currentUser: props.currentUser, lifecycle: props.lifecycle, head: props.head }))
 const anyButton = computed(() => Object.values(buttons.value).some(b => b.shown))
+// FDAW-172 3.1: why a shown Finalize or Confirm is off, as text under the buttons (the tooltip stays)
+const blockedLine = computed(() => draftBlockedLine(buttons.value))
 const readiness = computed(() => readinessRows(props.draft, { writable: props.isWritable, canWriteOrg: props.canWriteOrg,
     canWriteFindingAnalysis: props.canWriteFindingAnalysis }))
 const uncheckedText = computed(() => props.draft?.state === 'AWAITING_CONFIRMATION' ? READINESS_UNCHECKED_AWAITING : READINESS_UNCHECKED)

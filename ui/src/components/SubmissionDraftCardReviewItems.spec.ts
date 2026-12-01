@@ -45,4 +45,21 @@ describe('SubmissionDraftCard lists REVIEW row items (FDAW-161)', () => {
         expect(rows[1].find('[data-testid="draft-readiness-items"]').exists()).toBe(false)
         w.unmount()
     })
+    it('FDAW-172 U-3: an open OPTIONAL_PARTS_OFF row names the part and why', async () => {
+        const OPTIONAL = { rule: 'OPTIONAL_PARTS_OFF', severity: 'REVIEW', outcome: 'FAIL', count: 1, justified: null,
+            text: '1 optional part is not in this package', verb: null, itemsTruncated: false,
+            items: [{ key: 'RAW_ARTIFACTS', label: 'Raw artifacts', detail: 'excluded by the package settings' }] }
+        const w = mount(defineComponent({
+            render: () => h(NNotificationProvider, () => h(Card, { draft: { ...D, readiness: { ruleSetVersion: '7', rows: [OPTIONAL] } },
+                secondConfirmer: false, isWritable: true, busy: false, stillRunning: false,
+                names: { componentName: 'Pump', releaseVersion: '1.2.0' }, currentUser: null, lifecycle: 'ASSEMBLED', head: null,
+                canWriteOrg: true })),
+        }), { attachTo: document.body })
+        await flushPromises()
+        const rows = w.findAll('[data-testid="draft-readiness-row"]')
+        expect(rows.length).toBe(1)
+        expect(rows[0].findAll('[data-testid="draft-readiness-item"]').map(i => i.text()))
+            .toEqual(['Raw artifacts (excluded by the package settings)'])
+        w.unmount()
+    })
 })

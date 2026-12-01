@@ -532,3 +532,29 @@ describe('the Regulatory card texts (FDAW-10 row 17)', () => {
         })
     })
 })
+
+// FDAW-172 U-4 (3.3): Record as sent's submission-type help, a link to FDA's own page and a hint naming the page only.
+const { enumValuesOf: enumValuesOf172, proSchema: proSchema172 } = await import('./schemaDriftSupport')
+describe('FDAW-172 U-4: FDA_SUBMISSION_TYPE_HELP', () => {
+    const { FDA_SUBMISSION_TYPE_HELP, FDA_SUBMISSION_TYPE_LABELS, RECORD_SENT_TYPE_HELP, DRAFT_REASON_LABEL, DRAFT_REASON_TEXT_LABEL } = submissionsModule as any
+    it('is keyed like the labels, in the same order', () => {
+        expect(Object.keys(FDA_SUBMISSION_TYPE_HELP)).toEqual(Object.keys(FDA_SUBMISSION_TYPE_LABELS))
+    })
+    it.runIf(proSchema172)('covers the Pro enum FdaSubmissionType exactly, in order', () => {
+        expect(Object.keys(FDA_SUBMISSION_TYPE_HELP)).toEqual(enumValuesOf172(proSchema172!, 'FdaSubmissionType'))
+    })
+    it('every url is on www.fda.gov over https, every text one non-empty line', () => {
+        for (const [k, v] of Object.entries(FDA_SUBMISSION_TYPE_HELP) as Array<[string, { text: string, url: string }]>) {
+            expect(v.url.startsWith('https://www.fda.gov/'), k).toBe(true)
+            expect(v.text.trim().length, k).toBeGreaterThan(0)
+            expect(/[\r\n]/.test(v.text), k).toBe(false)
+        }
+        expect(FDA_SUBMISSION_TYPE_HELP.K510_SPECIAL.url)
+            .toBe('https://www.fda.gov/medical-devices/premarket-submissions-selecting-and-preparing-correct-submission/premarket-notification-510k')
+    })
+    it('the help line and the two reason labels', () => {
+        expect(RECORD_SENT_TYPE_HELP).toBe('The FDA submission type this version was sent under, as your regulatory team filed it.'
+            + ' ReARM records it and does not check it.')
+        expect([DRAFT_REASON_LABEL, DRAFT_REASON_TEXT_LABEL]).toEqual(['Reason', 'Reason text'])
+    })
+})

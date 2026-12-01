@@ -415,3 +415,32 @@ describe('SubmissionDraftCard: readiness (FDAW-16 row 14)', () => {
         w.unmount()
     })
 })
+
+describe('FDAW-172 U-2: the reason a disabled Finalize is off, as a line under the buttons', () => {
+    const SUPPLIER = { rule: 'SBOM_SUPPLIER', severity: 'MUST_FIX', outcome: 'FAIL', count: 5, justified: null,
+        text: 'Supplier name: 5 of 10 not met', verb: 'ADD_SUPPLIERS' }
+    const T8 = 'Fix the must-fix items, then rebuild the draft'
+
+    it('renders after draft-actions when Finalize is off for a reason; the button keeps its title', async () => {
+        const { w } = await mountCard({ draft: with_({ readiness: { ruleSetVersion: '1', rows: [SUPPLIER] } }) })
+        const line = testid(w, 'draft-blocked-reason')
+        expect(line.exists()).toBe(true)
+        expect(line.text()).toBe('Finalize is not available: ' + T8)
+        expect(line.find('*').exists()).toBe(false)
+        expect(btn(w, 'draft-finalize').disabled).toBe(true)
+        expect(btn(w, 'draft-finalize').getAttribute('title')).toBe(T8)
+        const actions = w.find('.draft-actions').element
+        expect(actions.nextElementSibling).toBe(line.element)
+        w.unmount()
+    })
+    it('is absent when Finalize is enabled, and when it is off only because the card is busy', async () => {
+        let { w } = await mountCard()
+        expect(btn(w, 'draft-finalize').disabled).toBe(false)
+        expect(testid(w, 'draft-blocked-reason').exists()).toBe(false)
+        w.unmount();
+        ({ w } = await mountCard({ busy: true }))
+        expect(btn(w, 'draft-finalize').disabled).toBe(true)
+        expect(testid(w, 'draft-blocked-reason').exists()).toBe(false)
+        w.unmount()
+    })
+})
