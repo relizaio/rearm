@@ -5,7 +5,7 @@
             <n-tag size="small" data-testid="draft-state" style="margin-left: 8px;">{{ labelOf(DRAFT_STATE_LABELS, draft.state) }}</n-tag>
         </div>
         <div data-testid="draft-started" class="draft-line">
-            {{ startedText }}<span v-if="draft.reasonText" data-testid="draft-reason" class="draft-reason"> {{ draft.reasonText }}</span>
+            {{ startedText }}{{ draft.reasonText ? ' - ' : '' }}<span v-if="draft.reasonText" data-testid="draft-reason" class="draft-reason">{{ draft.reasonText }}</span>
         </div>
         <div v-if="draft.replaces" data-testid="draft-replaces-line" class="draft-line">
             Replaces version {{ draft.replaces.version }} of an earlier submission
