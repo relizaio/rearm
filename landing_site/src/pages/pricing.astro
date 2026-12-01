@@ -174,15 +174,15 @@ const tooltipFor = (b: string) =>
   // so returning visitors keep their selection).
   const KEY = 'rearm_pricing_region';
   type Region = 'US' | 'EU' | 'CA' | 'GB' | 'AU' | 'SG';
-  // Standard is priced by its endpoints (15 and 39 users); the per-user step is
-  // the linear interpolation between them, rounded to whole currency units.
-  const PRICES: Record<Region, { sym: string; startupBase: number; startupPerUser: number; standardBase: number; standardMax: number; enterprise: string }> = {
-    US: { sym: '$', startupBase: 295, startupPerUser: 45, standardBase: 1450, standardMax: 2910, enterprise: '$75' },
-    EU: { sym: '€', startupBase: 250, startupPerUser: 40, standardBase: 1255, standardMax: 2490, enterprise: '€65' },
-    CA: { sym: 'C$', startupBase: 390, startupPerUser: 60, standardBase: 1990, standardMax: 3890, enterprise: 'C$100' },
-    GB: { sym: '£', startupBase: 220, startupPerUser: 35, standardBase: 1095, standardMax: 2316, enterprise: '£60' },
-    AU: { sym: 'A$', startupBase: 415, startupPerUser: 65, standardBase: 2090, standardMax: 3990, enterprise: 'A$105' },
-    SG: { sym: 'S$', startupBase: 370, startupPerUser: 55, standardBase: 1855, standardMax: 3698, enterprise: 'S$95' },
+  // Standard: the 15-user base plus a whole per-user amount for each user above 15,
+  // chosen so that 39 users stay just below 39 x the Enterprise per-user price.
+  const PRICES: Record<Region, { sym: string; startupBase: number; startupPerUser: number; standardBase: number; standardPerUser: number; enterprise: string }> = {
+    US: { sym: '$', startupBase: 295, startupPerUser: 45, standardBase: 1450, standardPerUser: 61, enterprise: '$75' },
+    EU: { sym: '€', startupBase: 250, startupPerUser: 40, standardBase: 1255, standardPerUser: 52, enterprise: '€65' },
+    CA: { sym: 'C$', startupBase: 390, startupPerUser: 60, standardBase: 1990, standardPerUser: 79, enterprise: 'C$100' },
+    GB: { sym: '£', startupBase: 220, startupPerUser: 35, standardBase: 1095, standardPerUser: 51, enterprise: '£60' },
+    AU: { sym: 'A$', startupBase: 415, startupPerUser: 65, standardBase: 2090, standardPerUser: 79, enterprise: 'A$105' },
+    SG: { sym: 'S$', startupBase: 370, startupPerUser: 55, standardBase: 1855, standardPerUser: 77, enterprise: 'S$95' },
   };
 
   function detectRegion(): Region {
@@ -222,7 +222,7 @@ const tooltipFor = (b: string) =>
     document.getElementById('starter-price')!.textContent = p.sym + fmt(p.startupBase + (su - 1) * p.startupPerUser);
     const stMin = +standardNum.min, stMax = +standardNum.max;
     const stClamped = Math.min(stMax, Math.max(stMin, st));
-    const stPrice = Math.round(p.standardBase + (stClamped - stMin) * (p.standardMax - p.standardBase) / (stMax - stMin));
+    const stPrice = p.standardBase + (stClamped - stMin) * p.standardPerUser;
     document.getElementById('standard-price')!.textContent = p.sym + fmt(stPrice);
     document.getElementById('enterprise-price')!.textContent = p.enterprise;
     document.querySelectorAll('.region-btn').forEach((b) => {

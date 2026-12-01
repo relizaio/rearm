@@ -295,6 +295,7 @@ public class TeaTransformerService {
 			case BOV:
 				tat = TeaArtifactType.VULNERABILITIES;
 				break;
+			case SAFETY_CONTEXT:
 			case USER_DOCUMENT:
 			case DEVELOPMENT_DOCUMENT:
 			case PROJECT_DOCUMENT:
@@ -333,6 +334,9 @@ public class TeaTransformerService {
 			case THREAT_MODEL:
 				tat = TeaArtifactType.THREAT_MODEL;
 				break;
+			case UNKNOWN:
+				// SAFE-11: a stored type this build does not know is never published; rideAlong skips it first
+				throw new IllegalArgumentException("Artifact type UNKNOWN has no TEA type: it is never published");
 		}
 		
 		return tat;

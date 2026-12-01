@@ -59,13 +59,20 @@ import io.reliza.model.ModelFacts;
 import io.reliza.model.ModelOntologyData;
 import io.reliza.model.RearmIdentifierType;
 import io.reliza.model.RearmSpecificationType;
+import io.reliza.model.SafetyContextData;
+import io.reliza.model.SafetyContextProposalData;
+import io.reliza.model.SafetyContextRecordData;
 import io.reliza.model.VersionAssignment;
+import io.reliza.model.dto.SafetyContextBulkRejectResultWebDto;
+import io.reliza.model.dto.SafetyContextDecisionContextWebDto;
+import io.reliza.model.dto.SafetyContextEntryWebDto;
 import io.reliza.model.dto.notifications.EvaluationMode;
 import io.reliza.model.DigestAlgorithm;
 import io.reliza.model.tea.TeaCollectionUpdateReasonType;
 import io.reliza.service.AgentDeliveryService;
 import io.reliza.service.BoardAgentsService;
 import io.reliza.service.DeclarativeConfigService;
+import io.reliza.service.SafetyContextReleaseViewService;
 import io.reliza.service.SyntheticEventTemplates;
 
 /**
@@ -202,6 +209,24 @@ class GraphQlSchemaEnumSyncTest {
 			entry("Status", CommonVariables.StatusEnum.class),
 			entry("SyntheticEventTemplateEnum", SyntheticEventTemplates.Template.class),
 			entry("TeaArtifactChecksumType", DigestAlgorithm.class),
+			// SAFETY_CONTEXT import: schema names are prefixed, the Java enums are nested.
+			entry("SafetyAcceptedVia", SafetyContextRecordData.AcceptedVia.class),
+			entry("SafetyBaselineDetail", SafetyContextDecisionContextWebDto.BaselineDetail.class),
+			entry("SafetyBulkRejectOutcome", SafetyContextBulkRejectResultWebDto.Outcome.class),
+			entry("SafetyComparedWith", SafetyContextData.ComparedWith.class),
+			entry("SafetyContextKind", SafetyContextEntryWebDto.Kind.class),
+			entry("SafetyGateRule", SafetyContextData.GateRule.class),
+			entry("SafetyLevelChange", SafetyContextData.LevelChange.class),
+			entry("SafetyLevelNote", SafetyContextData.LevelNote.class),
+			entry("SafetyMatchStatus", SafetyContextData.MatchStatus.class),
+			entry("SafetyNote", SafetyContextData.Note.class),
+			entry("SafetyRecordStatus", SafetyContextRecordData.RecordStatus.class),
+			entry("SafetyRejectKind", SafetyContextProposalData.RejectKind.class),
+			entry("SafetyReleaseInventory", SafetyContextRecordData.ReleaseInventory.class),
+			entry("SafetySourceFormat", SafetyContextData.DocumentFormat.class),
+			entry("SafetySourceReleaseState", SafetyContextEntryWebDto.SourceReleaseState.class),
+			entry("SafetyVerificationStatus", SafetyContextData.VerificationStatus.class),
+			entry("SafetyViewIncompleteReason", SafetyContextReleaseViewService.SafetyViewIncompleteReason.class),
 			// Name collides with io.reliza.versioning.VersionType (version schemes, unrelated).
 			entry("VersionType", VersionAssignment.VersionTypeEnum.class));
 

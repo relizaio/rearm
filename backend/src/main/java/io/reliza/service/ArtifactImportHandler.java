@@ -5,7 +5,6 @@ package io.reliza.service;
 
 import java.util.UUID;
 
-import io.reliza.common.Utils.ArtifactBelongsTo;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.model.ArtifactData.ArtifactType;
 import io.reliza.model.ReleaseData;
@@ -36,7 +35,23 @@ public interface ArtifactImportHandler {
 	 * import cannot roll back the upload that called it. {@code artDto} carries the resolved
 	 * generic import controls ({@code importScope}, {@code importMode},
 	 * {@code userIssuerClassOverride}).
+	 *
+	 * <p>{@code authority} is the calling credential's, built at the upload entry point after its
+	 * own authorization passed (SAFE-1 REQ-100). The handler decides effect with it: a proposal takes
+	 * effect on import only when the authority holds Finding Analysis write at its target, otherwise
+	 * it stages (REQ-102). {@code origin} carries the binding and the issuer class it implies
+	 * (REQ-104); {@code wu} is attribution only.
 	 */
-	ImportSummary dispatch(UUID artifactUuid, ArtifactDto artDto, ReleaseData rd,
-			ArtifactBelongsTo belongsTo, byte[] content, WhoUpdated wu) throws RelizaException;
+	ImportSummary dispatch(UUID artifactUuid, ArtifactDto artDto, ReleaseData rd, ImportOrigin origin,
+			byte[] content, ImportAuthority authority, WhoUpdated wu) throws RelizaException;
+
+	/**
+	 * True when, in a programmatic upload call that also attaches a BOM, this type's dispatch must
+	 * wait until every part of the call has committed, so that the import reads the release's
+	 * committed reconcile marker and does not match its previous inventory (SAFE-3 REQ-301). False:
+	 * the dispatch runs inside its part, as before.
+	 */
+	default boolean dispatchAfterInventoryCommit() {
+		return false;
+	}
 }

@@ -62,6 +62,10 @@ export interface FindingComponentGroup {
     // Every vulnerability of the group is on a package the release's SBOM
     // does not hold, e.g. carried forward from a BOM the release replaced.
     notInSbom: boolean
+    // Every vulnerability of the group is on a package the analysed SBOM of
+    // the release does not hold, while a BOM document of the release could not
+    // be analysed and may list it: unknown rather than missing.
+    notInAnalysedSbom: boolean
 }
 
 const NO_COMPONENT_KEY = '(none)'
@@ -178,7 +182,8 @@ export function groupFindingsByComponent (rows: DetailedMetric[],
                 worstScore: null,
                 maxEpss: null,
                 sbomComponentUuid: identity.sbomComponentUuid,
-                notInSbom: false
+                notInSbom: false,
+                notInAnalysedSbom: false
             }
             groups.set(identity.key, group)
         }
@@ -193,6 +198,8 @@ export function groupFindingsByComponent (rows: DetailedMetric[],
         const vulnerabilities = group.rows.filter(row => findingTypeOf(row.type) === FindingType.VULNERABILITY)
         group.notInSbom = vulnerabilities.length > 0
             && vulnerabilities.every(row => row.sbomMatch?.missReason === FindingSbomMissReason.NOT_IN_INVENTORY)
+        group.notInAnalysedSbom = vulnerabilities.length > 0
+            && vulnerabilities.every(row => row.sbomMatch?.missReason === FindingSbomMissReason.NOT_IN_ANALYSED_INVENTORY)
     }
     return [...groups.values()].sort((a, b) =>
         worstSeverityIndex(a) - worstSeverityIndex(b)

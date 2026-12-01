@@ -1,0 +1,556 @@
+// @vitest-environment happy-dom
+//
+// The release Safety Context tab: a row names the broader level it overrides, and a level
+// carried from a previous package version is marked with that version. On a product release the
+// tab is the device view: a "Release" column, the summary card and completeness banners.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
+import { NDataTable } from 'naive-ui'
+import { columnsScrollX, rulesSentences } from '@/utils/safetyContextView'
+
+const query = vi.fn()
+vi.mock('@/utils/graphql', () => ({ default: { query } }))
+vi.mock('vue-router', () => ({ useRoute: () => ({ params: {} }), RouterLink: { props: ['to'], template: '<a :href="to"><slot/></a>' } }))
+vi.mock('sweetalert2', () => ({ default: { fire: vi.fn() } }))
+const { default: Swal } = await import('sweetalert2')
+const { default: ReleaseSafetyContext } = await import('./ReleaseSafetyContext.vue')
+
+function docName (doc: any): string {
+    return doc?.definitions?.[0]?.name?.value ?? ''
+}
+
+const tooltip = { template: '<span><slot name="trigger"/><slot/></span>' }
+
+function row (over: any) {
+    return {
+        uuid: 'r1', kind: 'RECORD', org: 'org-1', recordStatus: 'ACTIVE', releaseUuid: 'rel-1', scope: 'RELEASE',
+        componentPurl: 'pkg:generic/acme/pump@1.1.0', schemeKey: 'IEC-62304', levelRaw: 'Class B',
+        levelNormalized: 'Class B', sourceRedacted: false, appliesToRelease: 'rel-1', ...over
+    }
+}
+
+function releaseView (rows: any[], over: any = {}) {
+    return {
+        release: 'rel-1', productView: false, rows, totalRows: rows.length, summary: [], constituentReleaseCount: 1,
+        evaluatedReleaseCount: 1, hiddenReleaseCount: 0, hiddenLevelCount: 0, pendingInventoryReleaseCount: 0,
+        complete: true, incompleteReasons: [], ...over
+    }
+}
+
+function setWidth (px: number) {
+    (window as any).happyDOM.setViewport({ width: px, height: 800 })
+}
+
+function restoreWidth () {
+    (window as any).happyDOM.setViewport({ width: 1024, height: 768 })
+}
+
+async function mounted (rows: any[], over: any = {}) {
+    // Routed by query document: the tab asks the release summary first, then the view.
+    query.mockImplementation(({ query: doc }: any) => Promise.resolve(docName(doc) === 'GetSafetyContextReleaseSummary'
+        ? { data: { getSafetyContextReleaseSummary: { canRead: true, pending: 0 } } }
+        : { data: { getSafetyContextReleaseView: releaseView(rows, over) } }))
+    const w = mount(ReleaseSafetyContext, {
+        props: { orgUuid: 'org-1', releaseUuid: 'rel-1' },
+        global: { stubs: { NTooltip: tooltip, Tooltip: tooltip, SafetyContextProposals: true, SafetyContextSourceModal: true } }
+    })
+    await flushPromises()
+    return w
+}
+
+describe('SAFE-37 layout', () => {
+    beforeEach(() => { query.mockReset(); setWidth(1280) })
+    afterEach(() => { restoreWidth() })
+
+    const HOSTILE = 'pkg:generic/acme/<img src=x onerror=alert(1)>@1'
+
+    function componentCells (w: any) {
+        return w.findAll('[data-col-key="componentPurl"]')
+    }
+
+    it('t3 the Component cell shows name and version over the full purl, with no ellipsis', async () => {
+        const w = await mounted([
+            row({ uuid: 'o1', componentPurl: 'pkg:generic/acme/acme-pump-firmware@1.1.0' }),
+            row({ uuid: 'o2', componentPurl: 'pkg:generic/acme/pump@1.0.0?os=linux#sub' }),
+            row({ uuid: 'o8', componentPurl: '@1.0.0' }),
+            row({ uuid: 'o9', componentPurl: null }),
+            row({ uuid: 'o10', componentPurl: HOSTILE })
+        ])
+        const cells = componentCells(w)
+        expect(cells[0].text()).toBe('Component')
+        const expected: Array<[string, string | null]> = [
+            ['acme-pump-firmware 1.1.0', 'pkg:generic/acme/acme-pump-firmware@1.1.0'],
+            ['pump 1.0.0', 'pkg:generic/acme/pump@1.0.0?os=linux#sub'],
+            ['@1.0.0', null],
+            ['-', null],
+            ['<img src=x onerror=alert(1)> 1', HOSTILE]
+        ]
+        expected.forEach(([name, purl], i) => {
+            const cell = cells[i + 1]
+            expect(cell.find('[data-testid="safety-component-name"]').text()).toBe(name)
+            const line2 = cell.find('[data-testid="safety-component-purl"]')
+            expect(line2.exists() ? line2.text() : null).toBe(purl)
+            expect(cell.find('.n-ellipsis').exists()).toBe(false)
+        })
+        expect(cells[5].find('img').exists()).toBe(false)
+        expect(cells[5].text()).toContain('<img src=x onerror=alert(1)>')
+    })
+
+    async function attached (productView: boolean) {
+        query.mockImplementation(({ query: doc }: any) => Promise.resolve(docName(doc) === 'GetSafetyContextReleaseSummary'
+            ? { data: { getSafetyContextReleaseSummary: { canRead: true, pending: 0 } } }
+            : { data: { getSafetyContextReleaseView: releaseView([row({})], { productView }) } }))
+        const w = mount(ReleaseSafetyContext, {
+            props: { orgUuid: 'org-1', releaseUuid: 'rel-1' },
+            attachTo: document.body,
+            global: { stubs: { NTooltip: tooltip, Tooltip: tooltip, SafetyContextProposals: true, SafetyContextSourceModal: true } }
+        })
+        await flushPromises()
+        return w
+    }
+
+    function ruleTexts (w: any): string[] {
+        return w.find('[data-testid="safety-context-rules"]').findAll('p').map((p: any) => p.text())
+    }
+
+    it('t4 the info box is one line with a disclosure button that shows the rules in place', async () => {
+        const w = await attached(false)
+        try {
+            const text = w.find('[data-testid="safety-context-not-verified-text"]')
+            expect(text.text()).toBe('Declared by the issuer; not verified by ReARM.')
+            const button = w.find('[data-testid="safety-context-rules-button"]')
+            expect(button.element.tagName).toBe('BUTTON')
+            expect(button.text()).toBe('How levels apply')
+            expect(button.attributes('tabindex')).not.toBe('-1')
+            expect(button.attributes('aria-expanded')).toBe('false')
+            const region = w.find('[data-testid="safety-context-rules"]')
+            const controls = button.attributes('aria-controls')
+            expect(controls).toBeTruthy()
+            expect(controls).toBe(region.attributes('id'))
+            expect(w.find('[data-testid="safety-context-not-verified"]').element.contains(region.element)).toBe(true)
+            expect(button.element.compareDocumentPosition(region.element) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+            expect(region.isVisible()).toBe(false)
+            expect(w.findComponent({ name: 'Popover' }).exists()).toBe(false)
+            for (const s of rulesSentences(false)) {
+                expect(text.text()).not.toContain(s)
+                expect(button.text()).not.toContain(s)
+            }
+
+            await button.trigger('click')
+            expect(button.attributes('aria-expanded')).toBe('true')
+            expect(w.find('[data-testid="safety-context-rules"]').isVisible()).toBe(true)
+            expect(ruleTexts(w)).toEqual(rulesSentences(false))
+
+            await button.trigger('click')
+            expect(button.attributes('aria-expanded')).toBe('false')
+            expect(w.find('[data-testid="safety-context-rules"]').isVisible()).toBe(false)
+        } finally {
+            w.unmount()
+        }
+        const p = await attached(true)
+        try {
+            await p.find('[data-testid="safety-context-rules-button"]').trigger('click')
+            expect(ruleTexts(p)).toEqual(rulesSentences(true))
+        } finally {
+            p.unmount()
+        }
+    })
+
+    it('t5 every levels column has its width, Source is pinned right and scroll-x is the sum', async () => {
+        const w = await mounted([row({})])
+        const table = w.findComponent(NDataTable)
+        expect(table.attributes('data-testid')).toBe('safety-context-records')
+        const cols: any[] = table.props('columns')
+        expect(cols.map((c: any) => [c.key, c.width])).toEqual([
+            ['componentPurl', 260], ['assetRefId', 110], ['schemeKey', 100], ['scope', 130], ['levelRaw', 150],
+            ['recordStatus', 120], ['acceptedVia', 140], ['issuerClassEffective', 110], ['sourceArtifact', 130]
+        ])
+        for (const c of cols) {
+            expect(typeof c.width).toBe('number')
+            expect(c.width).toBeGreaterThan(0)
+        }
+        const component = cols.find((c: any) => c.key === 'componentPurl')
+        expect(component.minWidth).toBeUndefined()
+        expect(component.ellipsis).toBeUndefined()
+        expect(cols[cols.length - 1].key).toBe('sourceArtifact')
+        expect(cols[cols.length - 1].fixed).toBe('right')
+        expect(cols.filter((c: any) => c.fixed).length).toBe(1)
+        expect(table.props('scrollX')).toBe(1250)
+        expect(table.props('scrollX')).toBe(columnsScrollX(cols))
+        const sourceCells = w.findAll('td[data-col-key="sourceArtifact"]')
+        expect(sourceCells.length).toBeGreaterThan(0)
+        for (const c of sourceCells) expect(c.classes()).toContain('n-data-table-td--fixed-right')
+
+        const p = await mounted([row({})], { productView: true })
+        const pTable = p.findComponent(NDataTable)
+        const pCols: any[] = pTable.props('columns')
+        expect(pCols[0].key).toBe('appliesToRelease')
+        expect(pCols[0].width).toBe(120)
+        expect(pTable.props('scrollX')).toBe(1370)
+    })
+})
+
+describe('SAFE-40 phone width', () => {
+    beforeEach(() => { query.mockReset() })
+    afterEach(() => { restoreWidth() })
+
+    const NARROW_WIDTHS = [
+        ['componentPurl', 180], ['assetRefId', 110], ['schemeKey', 100], ['scope', 130], ['levelRaw', 150],
+        ['recordStatus', 120], ['acceptedVia', 140], ['issuerClassEffective', 110], ['sourceArtifact', 130]
+    ]
+
+    function table (w: any) {
+        return w.findComponent(NDataTable)
+    }
+
+    function columns (w: any): any[] {
+        return table(w).props('columns')
+    }
+
+    function fixedRightSourceCells (w: any) {
+        return w.findAll('td[data-col-key="sourceArtifact"]').filter((c: any) => c.classes().includes('n-data-table-td--fixed-right'))
+    }
+
+    function expectNarrow (w: any, scrollX: number) {
+        expect(columns(w).some((c: any) => 'fixed' in c)).toBe(false)
+        expect(table(w).props('scrollX')).toBe(scrollX)
+        expect(table(w).props('scrollX')).toBe(columnsScrollX(columns(w)))
+        expect(w.findAll('td.n-data-table-td--fixed-right').length).toBe(0)
+    }
+
+    function expectWide (w: any) {
+        const cols = columns(w)
+        expect(table(w).props('scrollX')).toBe(1250)
+        expect(cols.find((c: any) => c.key === 'componentPurl').width).toBe(260)
+        expect(cols[cols.length - 1].key).toBe('sourceArtifact')
+        expect(cols[cols.length - 1].fixed).toBe('right')
+        const source = w.findAll('td[data-col-key="sourceArtifact"]')
+        expect(source.length).toBeGreaterThan(0)
+        expect(fixedRightSourceCells(w).length).toBe(source.length)
+    }
+
+    it('c1 below 768 px no column is pinned and Component is 180 wide; 768 px and up as SAFE-37', async () => {
+        setWidth(375)
+        const w = await mounted([row({})])
+        expect(columns(w).map((c: any) => [c.key, c.width])).toEqual(NARROW_WIDTHS)
+        expectNarrow(w, 1170)
+        const cell = w.findAll('[data-col-key="componentPurl"]')[1]
+        expect(cell.find('[data-testid="safety-component-name"]').text()).toBe('pump 1.1.0')
+        expect(cell.find('[data-testid="safety-component-purl"]').text()).toBe('pkg:generic/acme/pump@1.1.0')
+
+        const p = await mounted([row({})], { productView: true })
+        expect(columns(p)[0].key).toBe('appliesToRelease')
+        expect(columns(p)[0].width).toBe(120)
+        expect(columns(p)[1].key).toBe('componentPurl')
+        expect(columns(p)[1].width).toBe(180)
+        expectNarrow(p, 1290)
+
+        setWidth(767)
+        const at767 = await mounted([row({})])
+        expectNarrow(at767, 1170)
+
+        setWidth(768)
+        const at768 = await mounted([row({})])
+        expectWide(at768)
+    })
+
+    it('c1 the levels table follows a window resize across 768 px without a reload', async () => {
+        setWidth(1280)
+        const w = await mounted([row({})])
+        expectWide(w)
+        setWidth(375)
+        await nextTick()
+        expect(columns(w).map((c: any) => [c.key, c.width])).toEqual(NARROW_WIDTHS)
+        expectNarrow(w, 1170)
+        setWidth(1280)
+        await nextTick()
+        expectWide(w)
+    })
+})
+
+describe('ReleaseSafetyContext', () => {
+    beforeEach(() => { query.mockReset() })
+
+    it('names the level a row overrides', async () => {
+        const w = await mounted([row({ overridesScope: 'COMPONENT', overridesLevel: 'Class C' })])
+        expect(w.text()).toContain('overrides Component: Class C')
+    })
+
+    it('marks a level carried from a previous package version', async () => {
+        const w = await mounted([row({
+            carried: true, componentPurl: 'pkg:generic/acme/pump@1.0.0', shownForPurl: 'pkg:generic/acme/pump@1.1.0'
+        })])
+        expect(w.text()).toContain('carried from 1.0.0')
+        expect(w.text()).toContain('declared for pkg:generic/acme/pump@1.0.0; no level declared yet for pkg:generic/acme/pump@1.1.0')
+    })
+
+    it('shows neither for a plain row', async () => {
+        const w = await mounted([row({})])
+        expect(w.text()).not.toContain('overrides Component')
+        expect(w.text()).not.toContain('carried from ')
+    })
+
+    it('does not wrap a plain scope cell with no override or cross-release link', async () => {
+        const w = await mounted([row({})])
+        const cell = w.findAll('[data-col-key="scope"]')[1]
+        expect(cell.html()).not.toContain('<span')
+    })
+
+    it('marks most stringent only when several non-carried active levels share the component and scheme', async () => {
+        const w = await mounted([
+            row({ uuid: 'r1', componentMostConservative: true }),
+            row({ uuid: 'r2', carried: true, shownForPurl: 'pkg:generic/acme/pump@1.1.0' })
+        ])
+        const cell = w.findAll('[data-col-key="levelRaw"]')[1]
+        expect(cell.text()).not.toContain('most stringent')
+    })
+
+    it('does not mark most stringent for a lone active level even when componentMostConservative is set', async () => {
+        const w = await mounted([row({ componentMostConservative: true })])
+        const cell = w.findAll('[data-col-key="levelRaw"]')[1]
+        expect(cell.text()).not.toContain('most stringent')
+    })
+
+    it('falls back to the raw scope value for a scope with no label', async () => {
+        const w = await mounted([row({ scope: 'UNKNOWN_SCOPE' })])
+        expect(w.text()).toContain('UNKNOWN_SCOPE')
+    })
+
+    it('strips only the version from the carried purl, not a leading empty host', async () => {
+        const w = await mounted([row({ carried: true, componentPurl: '@1.0.0', shownForPurl: 'pkg:generic/acme/pump@1.1.0' })])
+        expect(w.text()).toContain('carried from 1.0.0')
+    })
+
+    it('strips qualifiers and the subpath from the carried purl version', async () => {
+        const w = await mounted([row({
+            carried: true, componentPurl: 'pkg:generic/acme/pump@1.0.0?os=linux#sub', shownForPurl: 'pkg:generic/acme/pump@1.1.0'
+        })])
+        expect(w.text()).toContain('carried from 1.0.0')
+        expect(w.text()).not.toContain('carried from 1.0.0?os=linux')
+    })
+
+    it('names the version of a level uploaded on another release', async () => {
+        const w = await mounted([row({ releaseUuid: 'rel-2', sourceReleaseVersion: '2.0.0' })])
+        expect(w.text()).toContain('uploaded on 2.0.0')
+    })
+
+    it('does not mark most stringent for several active levels unless componentMostConservative is set', async () => {
+        const w = await mounted([row({ uuid: 'r1' }), row({ uuid: 'r2' })])
+        const cells = w.findAll('[data-col-key="levelRaw"]')
+        expect(cells[1].text()).not.toContain('most stringent')
+        expect(cells[2].text()).not.toContain('most stringent')
+    })
+
+    it('asks for the release view with up to 500 rows', async () => {
+        await mounted([row({})])
+        const call = query.mock.calls.map((c: any) => c[0]).find((c: any) => docName(c.query) === 'GetSafetyContextReleaseView')
+        expect(call.query.loc.source.body).toContain('getSafetyContextReleaseView')
+        expect(call.variables).toMatchObject({ org: 'org-1', release: 'rel-1', includeSuperseded: false, limit: 500 })
+    })
+
+    it('says a level was uploaded on a release not visible to you, with no link, when the source is withheld', async () => {
+        const w = await mounted([row({ releaseUuid: null, sourceRedacted: true, scope: 'ORG' })])
+        const cell = w.findAll('[data-col-key="scope"]')[1]
+        expect(cell.text()).toContain('Organization')
+        expect(cell.text()).toContain('uploaded on a release not visible to you')
+        expect(cell.find('a').exists()).toBe(false)
+    })
+
+    it('names no reviewer and shows no archived tag on a withheld row', async () => {
+        const w = await mounted([row({
+            releaseUuid: null, sourceRedacted: true, acceptedVia: 'MANUAL', sourceDeleted: null, gateRule: 'DOWNGRADE'
+        })])
+        expect(w.find('[data-col-key="acceptedVia"]:not(th)').text()).toBe('reviewer (not visible to you)Lower than the current level')
+        expect(w.text()).not.toContain('source archived')
+    })
+})
+
+describe('ReleaseSafetyContext device view (product release)', () => {
+    beforeEach(() => { query.mockReset() })
+
+    const product = (rows: any[], over: any = {}) => mounted(rows, { productView: true, ...over })
+
+    it('non-product view: no "Release" column, no summary card, no banner', async () => {
+        const w = await mounted([row({})], { incompleteReasons: ['READ_CAP'], complete: false })
+        expect(w.find('[data-col-key="appliesToRelease"]').exists()).toBe(false)
+        expect(w.find('[data-testid="safety-context-summary"]').exists()).toBe(false)
+        expect(w.find('[data-testid^="safety-banner-"]').exists()).toBe(false)
+        expect(w.text()).toContain('Levels come from SAFETY_CONTEXT')
+    })
+
+    it('product view: the "Release" column, the summary card and a HIDDEN_RELEASES banner', async () => {
+        const w = await product([
+            row({ uuid: 'p', appliesToRelease: 'rel-1' }),
+            row({ uuid: 'c', appliesToRelease: 'c1', appliesToComponentName: 'pump-fw', appliesToReleaseVersion: '1.2.0',
+                appliesToReleaseArchived: true, levelNormalized: 'Class C' })
+        ], {
+            summary: [{ schemeKey: 'IEC-62304', level: 'Class C', levelRank: 3, releaseCount: 1, recordCount: 1, unrankedLevels: [] }],
+            hiddenReleaseCount: 1, hiddenLevelCount: 2, complete: false, incompleteReasons: ['HIDDEN_RELEASES']
+        })
+        const cells = w.findAll('[data-col-key="appliesToRelease"]')
+        // The ellipsis tooltip stub renders the text twice (trigger and tooltip).
+        expect(cells[0].text()).toContain('Release')
+        expect(cells[1].text()).toContain('This release')
+        expect(cells[1].find('a').exists()).toBe(false)
+        expect(cells[2].text()).toContain('pump-fw 1.2.0')
+        expect(cells[2].find('a').attributes('href')).toBe('/release/show/c1')
+        expect(cells[2].find('[data-testid="safety-release-archived"]').text()).toBe('archived')
+        expect(w.find('[data-testid="safety-context-summary"]').text()).toContain('Most stringent level per scheme')
+        expect(w.find('[data-testid="safety-summary-line"]').text()).toBe('IEC-62304: Class C (1 release)')
+        expect(w.find('[data-testid="safety-banner-HIDDEN_RELEASES"]').text()).toBe('1 component release(s) are not visible to you;'
+            + ' 2 level(s) on them are not shown. The most stringent level of this product may be higher than shown.')
+        expect(w.text()).toContain('This is a product release.')
+        expect(w.text()).not.toContain('Levels come from SAFETY_CONTEXT')
+    })
+
+    it('product view with an empty summary: complete and not complete', async () => {
+        let w = await product([])
+        expect(w.find('[data-testid="safety-summary-empty"]').text())
+            .toBe('No safety integrity levels apply to this product release or its component releases.')
+        w = await product([], { complete: false, incompleteReasons: ['HIDDEN_RELEASES'], hiddenReleaseCount: 1, hiddenLevelCount: 1 })
+        expect(w.find('[data-testid="safety-summary-empty"]').text()).toBe('No safety integrity levels are visible to you.')
+        expect(w.find('[data-testid="safety-banner-HIDDEN_RELEASES"]').exists()).toBe(true)
+    })
+
+    it('says how many rows it received when the server holds more', async () => {
+        const w = await mounted([row({ uuid: 'a' }), row({ uuid: 'b' })], { totalRows: 5 })
+        expect(w.find('[data-testid="safety-context-showing"]').text()).toBe('Showing the first 2 of 5 rows.')
+        const all = await mounted([row({ uuid: 'a' }), row({ uuid: 'b' })])
+        expect(all.find('[data-testid="safety-context-showing"]').exists()).toBe(false)
+    })
+
+    // v6: the "most stringent" tag counts distinct records per constituent, component and scheme.
+    it('one ORG-scope record listed under two constituents gets no "most stringent" tag', async () => {
+        const w = await product([
+            row({ uuid: 'org-b', scope: 'ORG', appliesToRelease: 'c1', componentMostConservative: true }),
+            row({ uuid: 'org-b', scope: 'ORG', appliesToRelease: 'a2', componentMostConservative: true })
+        ])
+        const cells = w.findAll('[data-col-key="levelRaw"]')
+        expect(cells).toHaveLength(3)
+        expect(cells[1].text()).not.toContain('most stringent')
+        expect(cells[2].text()).not.toContain('most stringent')
+    })
+
+    it('two records of one constituent: the tag on the most stringent only, once per constituent', async () => {
+        const c = { assetRefId: 'a-1', levelNormalized: 'Class C', componentMostConservative: true }
+        const a = { assetRefId: 'a-2', levelNormalized: 'Class A' }
+        const w = await product([
+            row({ uuid: 'rc', appliesToRelease: 'c1', ...c }), row({ uuid: 'ra', appliesToRelease: 'c1', ...a }),
+            row({ uuid: 'rc', appliesToRelease: 'c2', ...c }), row({ uuid: 'ra', appliesToRelease: 'c2', ...a })
+        ])
+        const tagged = w.findAll('[data-col-key="levelRaw"]').slice(1).map(x => x.text().includes('most stringent'))
+        expect(tagged).toEqual([true, false, true, false])
+    })
+
+    // v4: server text is rendered as text, never as markup.
+    it('renders hostile names and levels as literal text', async () => {
+        const w = await product([row({
+            appliesToRelease: 'c1', appliesToComponentName: '<b>x</b>\nline2', appliesToReleaseVersion: '1.0',
+            levelNormalized: '<img src=x>'
+        })], { summary: [{ schemeKey: '<b>s</b>', level: '<img src=x>', releaseCount: 1, unrankedLevels: [] }] })
+        const table = w.find('[data-testid="safety-context-records"]')
+        expect(table.find('b').exists()).toBe(false)
+        expect(table.find('img').exists()).toBe(false)
+        expect(w.find('[data-testid="safety-context-summary"] b').exists()).toBe(false)
+        expect(w.find('[data-testid="safety-context-summary"] img').exists()).toBe(false)
+        expect(w.text()).toContain('<b>x</b>')
+        expect(w.text()).toContain('<img src=x>')
+        expect(w.find('[data-testid="safety-summary-line"]').text()).toBe('<b>s</b>: <img src=x> (1 release)')
+    })
+})
+
+// Readers without Finding Analysis read on the release: the summary answers canRead false and the
+// tab shows one note and runs no other query. Load errors of the tab are inline, never a popup.
+describe('ReleaseSafetyContext access and load errors', () => {
+    const stubs = { NTooltip: tooltip, Tooltip: tooltip, SafetyContextProposals: true, SafetyContextSourceModal: true }
+
+    beforeEach(() => { query.mockReset(); vi.mocked(Swal.fire).mockClear() })
+
+    async function mountWith (route: (name: string) => Promise<any>) {
+        query.mockImplementation(({ query: doc }: any) => route(docName(doc)))
+        const w = mount(ReleaseSafetyContext, { props: { orgUuid: 'org-1', releaseUuid: 'rel-1' }, global: { stubs } })
+        await flushPromises()
+        return w
+    }
+
+    it('canRead false: only the note, and no query but the summary (u12)', async () => {
+        const w = await mountWith(() => Promise.resolve({ data: { getSafetyContextReleaseSummary: {
+            canRead: false, pending: null, pendingDowngrade: null, pendingUncomparable: null, pendingAwaitingSbom: null } } }))
+        expect(w.find('[data-testid="safety-tab-no-read"]').text()).toBe('You need Finding Analysis read on this release to see '
+            + 'its safety levels and proposals. Ask an organization administrator to grant it.')
+        expect(w.find('[data-testid="safety-context-records"]').exists()).toBe(false)
+        expect(w.findComponent({ name: 'SafetyContextProposals' }).exists()).toBe(false)
+        expect(query.mock.calls.map((c: any) => docName(c[0].query))).toEqual(['GetSafetyContextReleaseSummary'])
+    })
+
+    it('canRead true: the summary first, then the view; the proposals are listed (u12)', async () => {
+        const w = await mountWith((name) => Promise.resolve(name === 'GetSafetyContextReleaseSummary'
+            ? { data: { getSafetyContextReleaseSummary: { canRead: true, pending: 1 } } }
+            : { data: { getSafetyContextReleaseView: releaseView([row({})]) } }))
+        expect(query.mock.calls.map((c: any) => docName(c[0].query)))
+            .toEqual(['GetSafetyContextReleaseSummary', 'GetSafetyContextReleaseView'])
+        expect(w.find('[data-testid="safety-tab-no-read"]').exists()).toBe(false)
+        expect(w.findComponent({ name: 'SafetyContextProposals' }).exists()).toBe(true)
+    })
+
+    it('a summary error is an inline alert, no popup, no other query (u12)', async () => {
+        const w = await mountWith(() => Promise.reject(new Error('Internal server error (ref ab12cd34)')))
+        expect(w.find('[data-testid="safety-tab-error"]').text())
+            .toBe('Could not load the safety levels of this release: Internal server error (ref ab12cd34)')
+        expect(Swal.fire).not.toHaveBeenCalled()
+        expect(query).toHaveBeenCalledTimes(1)
+    })
+
+    it('a records error is an inline alert, no popup (u12)', async () => {
+        const w = await mountWith((name) => name === 'GetSafetyContextReleaseSummary'
+            ? Promise.resolve({ data: { getSafetyContextReleaseSummary: { canRead: true, pending: 0 } } })
+            : Promise.reject(new Error('Database error (ref 0f0f0f0f)')))
+        expect(w.find('[data-testid="safety-records-error"]').text())
+            .toBe('Could not load the safety levels of this release: Database error (ref 0f0f0f0f)')
+        expect(Swal.fire).not.toHaveBeenCalled()
+    })
+
+    it('passes a proposal change on as changed, for the tab badge', async () => {
+        const w = await mountWith((name) => Promise.resolve(name === 'GetSafetyContextReleaseSummary'
+            ? { data: { getSafetyContextReleaseSummary: { canRead: true, pending: 1 } } }
+            : { data: { getSafetyContextReleaseView: releaseView([row({})]) } }))
+        w.findComponent({ name: 'SafetyContextProposals' }).vm.$emit('changed')
+        await flushPromises()
+        expect(w.emitted('changed')).toHaveLength(1)
+        expect(query.mock.calls.filter((c: any) => docName(c[0].query) === 'GetSafetyContextReleaseView')).toHaveLength(2)
+    })
+})
+
+describe('ReleaseSafetyContext not-analysable BOM banner (w3)', () => {
+    beforeEach(() => { query.mockReset() })
+
+    it('shows the non-product text and no summary card in a non-product view', async () => {
+        const w = await mounted([row({})], { incompleteReasons: ['INVENTORY_NOT_ANALYSABLE'], complete: false })
+        expect(w.find('[data-testid="safety-banner-INVENTORY_NOT_ANALYSABLE"]').text()).toBe('The SBOM of this release'
+            + ' includes a BOM document that could not be analysed; levels for packages listed only in it are not shown.'
+            + ' The most stringent level of this release may be higher than shown.')
+        expect(w.find('[data-testid="safety-context-summary"]').exists()).toBe(false)
+    })
+
+    it('still shows no banner for READ_CAP in a non-product view', async () => {
+        const w = await mounted([row({})], { incompleteReasons: ['READ_CAP'], complete: false })
+        expect(w.find('[data-testid^="safety-banner-"]').exists()).toBe(false)
+    })
+
+    it('shows the product text in a product view', async () => {
+        const w = await mounted([row({})], {
+            productView: true, notAnalysableInventoryReleaseCount: 1, incompleteReasons: ['INVENTORY_NOT_ANALYSABLE'],
+            complete: false
+        })
+        expect(w.find('[data-testid="safety-banner-INVENTORY_NOT_ANALYSABLE"]').text()).toBe('The SBOM of 1 release(s)'
+            + ' includes a BOM document that could not be analysed; levels for packages listed only in such a document'
+            + ' are not shown. The most stringent level of this product may be higher than shown.')
+    })
+
+    it('asks the view query for notAnalysableInventoryReleaseCount', async () => {
+        await mounted([row({})])
+        const call = query.mock.calls.find((c: any) => docName(c[0].query) === 'GetSafetyContextReleaseView')!
+        expect(call[0].query.loc.source.body).toContain('notAnalysableInventoryReleaseCount')
+    })
+})

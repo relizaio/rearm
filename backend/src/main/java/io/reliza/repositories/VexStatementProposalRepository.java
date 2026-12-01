@@ -85,6 +85,54 @@ public interface VexStatementProposalRepository extends JpaRepository<VexStateme
 	@Query(value = VariableQueries.FIND_VEX_PROPOSAL_BY_ARTIFACT, nativeQuery = true)
 	List<VexStatementProposal> findBySourceArtifact(@Param("sourceArtifactAsString") String sourceArtifactAsString);
 
+	/**
+	 * One accepted proposal as the import authority report reads it (SAFE-1 REQ-111): its uuid and the
+	 * record keys the report classifies on, as text; {@code actedAtJson} is the stored {@code actedAt}
+	 * as JSON text, parsed with the mapper that wrote it. Nothing else of the row is loaded.
+	 */
+	interface VexAuthorityReportRow {
+		UUID getUuid();
+		String getSourceArtifact();
+		String getScope();
+		String getScopeUuid();
+		String getLocation();
+		String getFindingId();
+		String getAnalysisState();
+		String getTargetVulnAnalysis();
+		String getMitigationAttestation();
+		String getActedBy();
+		String getAcceptedVia();
+		String getAcceptedByKind();
+		String getAcceptedByCredential();
+		String getCreatedType();
+		String getLastUpdatedBy();
+		String getActedAtJson();
+	}
+
+	/** See {@link VariableQueries#FIND_VEX_PROPOSALS_FOR_AUTHORITY_REPORT}. */
+	@Query(value = VariableQueries.FIND_VEX_PROPOSALS_FOR_AUTHORITY_REPORT, nativeQuery = true)
+	List<VexAuthorityReportRow> findAuthorityReportRows(@Param("orgUuidAsString") String orgUuidAsString,
+		@Param("limit") int limit);
+
+	/** A finding analysis's uuid and current state, for the import authority report. */
+	interface AnalysisStateRow {
+		UUID getUuid();
+		String getAnalysisState();
+	}
+
+	/**
+	 * The current state of each of {@code analysisUuids} that exists in {@code orgUuidAsString}: uuid
+	 * and state only, never the analysis rows (SAFE-1 REQ-111).
+	 */
+	@Query(value = """
+			SELECT uuid AS uuid, record_data->>'analysisState' AS analysisState
+			FROM rearm.vuln_analysis
+				WHERE record_data->>'org' = :orgUuidAsString
+				AND uuid IN (:analysisUuids)
+			""", nativeQuery = true)
+	List<AnalysisStateRow> findAnalysisStates(@Param("orgUuidAsString") String orgUuidAsString,
+		@Param("analysisUuids") Collection<UUID> analysisUuids);
+
 	@Query(value = VariableQueries.FIND_VEX_PROPOSAL_BY_SOURCE_ARTIFACT_IN, nativeQuery = true)
 	List<VexStatementProposal> findByOrgAndSourceArtifactIn(
 		@Param("orgUuidAsString") String orgUuidAsString,

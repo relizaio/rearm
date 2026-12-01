@@ -23,19 +23,24 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import io.reliza.common.Utils;
-import io.reliza.common.Utils.ArtifactBelongsTo;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.model.AnalysisScope;
+import io.reliza.model.AnalysisState;
 import io.reliza.model.ArtifactData.ArtifactType;
 import io.reliza.model.ArtifactData.BomFormat;
 import io.reliza.model.FindingType;
+import io.reliza.model.ImportCredential;
+import io.reliza.model.ImportDemotionReason;
 import io.reliza.model.ImportMode;
+import io.reliza.model.ImportOverrideOutcome;
 import io.reliza.model.IssuerClass;
 import io.reliza.model.LocationType;
 import io.reliza.model.ReleaseData;
 import io.reliza.model.SourceFormat;
 import io.reliza.model.TrustAction;
+import io.reliza.model.VexProposalAcceptedVia;
 import io.reliza.model.VexStatementProposalData;
+import io.reliza.model.VexTrustGate;
 import io.reliza.model.VulnAnalysisData;
 import io.reliza.model.VulnerabilityRecordData;
 import io.reliza.model.WhoUpdated;
@@ -60,10 +65,12 @@ import lombok.extern.slf4j.Slf4j;
  *   <ul>
  *     <li>{@link #dispatch} - the {@link ArtifactImportHandler} entry, called through
  *         {@link ArtifactImportRegistry} by both upload paths after a VEX artifact has been
- *         persisted; performs the B1 precondition guard, derives IssuerClass from binding
- *         context, then runs the pipeline.</li>
- *     <li>{@link #importPipeline} -- pipeline entry, callable from tests or future direct
- *         programmatic paths with a fully-populated VexImportInput.</li>
+ *         persisted; performs the B1 precondition guard, takes the issuer class from the
+ *         upload's origin, decides the override and applies the uploading credential's
+ *         authority (SAFE-1 REQ-102, REQ-103), then runs the pipeline.</li>
+ *     <li>{@link #importPipeline} - pipeline entry for system importers that carry no
+ *         credential (the supplier importer); it applies no credential check. Upload paths
+ *         must go through {@link #dispatch}.</li>
  *   </ul>
  *
  * Pipeline shape:
@@ -140,9 +147,12 @@ public class VexImportService implements ArtifactImportHandler {
 
     /**
      * Entry point from the artifact-upload path. The VEX artifact has just been persisted;
-     * this method derives IssuerClass from the binding context and dispatches the pipeline.
-     * Re-runs the precondition guard defensively ({@link ArtifactImportRegistry} already
-     * calls {@link #verifyPreconditions} pre-upload). Returns the summary the registry stores.
+     * this method takes the issuer class from the upload's origin (SAFE-1 REQ-104), decides the
+     * issuer override (REQ-103) and runs the pipeline with the uploading credential's authority
+     * (REQ-102): a statement takes effect only where that authority holds Finding Analysis write
+     * at the import's target, otherwise it stages with NO_FINDING_ANALYSIS_WRITE. Re-runs the
+     * precondition guard defensively ({@link ArtifactImportRegistry} already calls
+     * {@link #verifyPreconditions} pre-upload). Returns the summary the registry stores.
      *
      * <p>REQUIRES_NEW: the programmatic upload path runs this dispatch from inside
      * {@code ReleaseService.processReleaseArtifacts(@Transactional)} and catches/logs
@@ -156,31 +166,46 @@ public class VexImportService implements ArtifactImportHandler {
     @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public ImportSummary dispatch(
-            UUID artifactUuid, ArtifactDto artDto, ReleaseData rd,
-            ArtifactBelongsTo belongsTo, byte[] content, WhoUpdated wu) throws RelizaException {
+            UUID artifactUuid, ArtifactDto artDto, ReleaseData rd, ImportOrigin origin,
+            byte[] content, ImportAuthority authority, WhoUpdated wu) throws RelizaException {
 
         verifyPreconditions(rd);
 
         SourceFormat format = (artDto.getBomFormat() == BomFormat.CYCLONEDX)
             ? SourceFormat.CDX_VEX
             : SourceFormat.OPENVEX;
-        IssuerClass issuerClass = deriveIssuerClass(belongsTo);
+        ImportAuthority credentialAuthority = authority != null ? authority : ImportAuthority.NONE;
+        IssuerClass bindingIssuer = origin != null ? origin.bindingIssuer() : IssuerClass.THIRD_PARTY;
+        AnalysisScope scope = artDto.getImportScope() != null ? artDto.getImportScope() : AnalysisScope.COMPONENT;
 
         VexImportInput input = new VexImportInput();
         input.setOrg(rd.getOrg());
         input.setSourceArtifact(artifactUuid);
         input.setContent(new String(content, StandardCharsets.UTF_8));
         input.setFormat(format);
-        input.setIssuerClass(issuerClass);
+        input.setIssuerClass(bindingIssuer);
         input.setRestrictToRelease(rd.getUuid());
-        input.setVexScope(artDto.getImportScope() != null ? artDto.getImportScope() : AnalysisScope.COMPONENT);
+        input.setVexScope(scope);
         input.setVexImportMode(artDto.getImportMode() != null ? artDto.getImportMode() : ImportMode.AUTO_ACCEPT);
         input.setUserIssuerClassOverride(artDto.getUserIssuerClassOverride());
         input.setNote(artDto.getDisplayIdentifier());
 
-        VexImportResult result = importPipeline(input, wu);
-        log.info("VEX import outcome -- artifact={} release={} format={} issuerClass={} scope={} total={} created={} autoAccepted={} autoRejected={} unmatched={} errored={}{}",
-            artifactUuid, rd.getUuid(), format, issuerClass, input.getVexScope(),
+        boolean fawAtTarget = credentialAuthority.holdsFindingAnalysisWrite(ImportTarget.of(scope, rd));
+        ImportIssuerPolicy.IssuerDecision decision = ImportIssuerPolicy.decide(
+            bindingIssuer, input.getUserIssuerClassOverride(), fawAtTarget);
+        PipelineAuthority pa = new PipelineAuthority(decision.effective(), true, fawAtTarget,
+            decision.outcome(), credentialAuthority.credential());
+
+        VexImportResult result = runPipeline(input, pa, wu);
+        if (decision.outcome() == ImportOverrideOutcome.IGNORED) {
+            // First, so the error-message cap never drops it.
+            result.getErrorMessages().add(0, "Issuer override " + input.getUserIssuerClassOverride()
+                + " ignored: raising trust needs Finding Analysis write at the " + scope
+                + " scope; the upload's own class " + bindingIssuer + " was used");
+        }
+        log.info("VEX import outcome - artifact={} release={} format={} authority={} fawAtTarget={} issuerClass={} override={} scope={} total={} created={} autoAccepted={} autoRejected={} unmatched={} errored={}{}",
+            artifactUuid, rd.getUuid(), format, credentialAuthority.describe(), fawAtTarget,
+            decision.effective(), decision.outcome(), scope,
             result.getStatementsTotal(), result.getProposalsCreated(),
             result.getProposalsAutoAccepted(), result.getProposalsAutoRejected(),
             result.getStatementsUnmatched(), result.getStatementsErrored(),
@@ -189,26 +214,32 @@ public class VexImportService implements ArtifactImportHandler {
     }
 
     /**
-     * Initial IssuerClass from binding context -- RELEASE / SCE / DELIVERABLE default to SELF
-     * (own org), everything else to THIRD_PARTY. The user-facing VEX upload picker exposes
-     * userIssuerClassOverride which the pipeline applies on top of this default.
-     */
-    private IssuerClass deriveIssuerClass(ArtifactBelongsTo belongsTo) {
-        if (belongsTo == null) return IssuerClass.THIRD_PARTY;
-        if (ArtifactBelongsTo.RELEASE.equals(belongsTo)) return IssuerClass.SELF;
-        if (ArtifactBelongsTo.SCE.equals(belongsTo)) return IssuerClass.SELF;
-        if (ArtifactBelongsTo.DELIVERABLE.equals(belongsTo)) return IssuerClass.SELF;
-        return IssuerClass.THIRD_PARTY;
-    }
-
-    /**
-     * Joins the caller's transaction (typically the {@link #dispatch}'s REQUIRES_NEW
-     * boundary). The dispatch entry point owns the new-tx semantics; this method stays REQUIRED
-     * because the same-class call from {@code dispatch} bypasses Spring's AOP proxy
-     * and would ignore any annotation here anyway.
+     * For system importers that carry no credential (the supplier importer, whose mode was chosen
+     * when its source was configured): applies no credential check, and an issuer override in
+     * {@code input} replaces the issuer class unconditionally. The data rules (REQ-105 unmatched ORG,
+     * REQ-106 same-scope conflict, REQ-107 severity change) apply here too. Upload paths must go
+     * through {@link #dispatch}, which applies REQ-102.
+     *
+     * <p>Joins the caller's transaction.
      */
     @Transactional
     public VexImportResult importPipeline(VexImportInput input, WhoUpdated wu) throws RelizaException {
+        IssuerClass effective = input.getUserIssuerClassOverride() != null
+            ? input.getUserIssuerClassOverride()
+            : input.getIssuerClass();
+        return runPipeline(input, new PipelineAuthority(effective, false, true, ImportOverrideOutcome.NONE,
+            ImportCredential.NONE), wu);
+    }
+
+    /**
+     * What the pipeline runs with: the decided issuer class; whether a credential was checked (false
+     * on {@link #importPipeline}); whether it holds Finding Analysis write at the import's target;
+     * what became of the override; and the credential recorded on auto-accepted proposals.
+     */
+    private record PipelineAuthority(IssuerClass effectiveIssuer, boolean credentialChecked, boolean fawAtTarget,
+            ImportOverrideOutcome overrideOutcome, ImportCredential credential) {}
+
+    private VexImportResult runPipeline(VexImportInput input, PipelineAuthority pa, WhoUpdated wu) throws RelizaException {
         if (input.getOrg() == null) throw new RelizaException("VEX import: org is required");
         if (input.getSourceArtifact() == null) throw new RelizaException("VEX import: sourceArtifact is required");
         if (input.getContent() == null || input.getContent().isBlank())
@@ -220,6 +251,7 @@ public class VexImportService implements ArtifactImportHandler {
         result.setSourceArtifact(input.getSourceArtifact());
         result.setCreatedProposalUuids(new LinkedList<>());
         result.setErrorMessages(new LinkedList<>());
+        result.setOverrideOutcome(pa.overrideOutcome());
 
         VexFormatParser parser = parserFor(input.getFormat());
         VexParseResult parsed = parser.parse(input.getContent());
@@ -228,11 +260,7 @@ public class VexImportService implements ArtifactImportHandler {
             return result;
         }
 
-        IssuerClass effectiveIssuerClass = input.getUserIssuerClassOverride() != null
-            ? input.getUserIssuerClassOverride()
-            : input.getIssuerClass();
-
-        Optional<List<PlannedEntry>> planned = plan(parsed.entries(), input, effectiveIssuerClass);
+        Optional<List<PlannedEntry>> planned = plan(parsed.entries(), input, pa.effectiveIssuer());
         if (planned.isEmpty()) {
             result.setBoundExceeded(true);
             result.getErrorMessages().add(BOUND_EXCEEDED_MESSAGE);
@@ -246,7 +274,7 @@ public class VexImportService implements ArtifactImportHandler {
         for (PlannedEntry pe : planned.get()) {
             VexParseEntry entry = pe.entry();
             try {
-                processStatement(entry, pe.matchesByReference(), input, effectiveIssuerClass, wu, result);
+                processStatement(entry, pe.matchesByReference(), input, pa, wu, result);
             } catch (RelizaException e) {
                 String findingId = entry.statement() != null ? entry.statement().vulnerabilityId() : "?";
                 log.warn("VEX import: statement {} on {} failed and was skipped: {}",
@@ -452,9 +480,16 @@ public class VexImportService implements ArtifactImportHandler {
         return stored;
     }
 
+    /**
+     * Per match candidate the verdict is decided in this order, each step only while the action is
+     * still AUTO_ACCEPT (SAFE-1 3.5): gate x mode and the broader-scope guard, then the same-scope
+     * guard (REQ-106), both in {@link ImportVerdictResolver}; then SEVERITY_MISSING and the severity
+     * change (REQ-107); last the uploading credential's authority (REQ-102).
+     */
     private void processStatement(VexParseEntry entry, List<List<MatchCandidate>> matchesByReference,
-                                  VexImportInput input, IssuerClass effectiveIssuerClass, WhoUpdated wu,
+                                  VexImportInput input, PipelineAuthority pa, WhoUpdated wu,
                                   VexImportResult result) throws RelizaException {
+        IssuerClass effectiveIssuerClass = pa.effectiveIssuer();
         CdxVexStatement stmt = entry.statement();
         boolean anyPurlMatched = false;
         for (int i = 0; i < stmt.productPurls().size(); i++) {
@@ -472,6 +507,7 @@ public class VexImportService implements ArtifactImportHandler {
                     input.getOrg(), location, stmt.vulnerabilityId(), FindingType.VULNERABILITY);
             VulnerabilitySeverity resolvedSeverity = resolveSeverity(
                 input.getOrg(), stmt.severity(), stmt.vulnerabilityId(), existingRows);
+            boolean changesSeverity = changesSeverity(input.getOrg(), stmt, existingRows);
             for (MatchCandidate mc : matches) {
                 VexStatementProposalData candidate = VexStatementProposalData.createVexStatementProposalData(
                     input.getOrg(), input.getSourceArtifact(), input.getFormat(), hash, stmt.rawJson(),
@@ -485,24 +521,49 @@ public class VexImportService implements ArtifactImportHandler {
 
                 ImportVerdictResolver.Verdict verdict = verdictResolver.resolveWithConflictCheck(
                     effectiveIssuerClass, stmt.state(), input.getVexImportMode(),
-                    mc.scope(), existingRows);
+                    mc.scope(), mc.scopeUuid(), existingRows);
 
                 TrustAction finalAction = verdict.action();
                 String finalReason = verdict.demotionReason();
                 if (finalAction == TrustAction.AUTO_ACCEPT && resolvedSeverity == null) {
                     finalAction = TrustAction.STAGE;
-                    finalReason = finalReason == null
-                        ? ImportVerdictResolver.DEMOTION_REASON_SEVERITY_MISSING
-                        : finalReason + ";" + ImportVerdictResolver.DEMOTION_REASON_SEVERITY_MISSING;
+                    finalReason = appendReason(finalReason, ImportDemotionReason.SEVERITY_MISSING);
+                }
+                // REQ-107: a statement-supplied severity takes effect only where a suppressing state
+                // would, that is for SELF.
+                if (finalAction == TrustAction.AUTO_ACCEPT && changesSeverity
+                        && VexTrustGate.defaultAction(effectiveIssuerClass, AnalysisState.NOT_AFFECTED) != TrustAction.AUTO_ACCEPT) {
+                    finalAction = TrustAction.STAGE;
+                    finalReason = appendReason(finalReason, ImportDemotionReason.SEVERITY_CHANGE);
+                }
+                // REQ-102: on an upload, effect needs Finding Analysis write at the import's target.
+                if (finalAction == TrustAction.AUTO_ACCEPT && pa.credentialChecked() && !pa.fawAtTarget()) {
+                    finalAction = TrustAction.STAGE;
+                    finalReason = appendReason(finalReason, ImportDemotionReason.NO_FINDING_ANALYSIS_WRITE);
                 }
                 candidate.setDemotionReason(finalReason);
 
-                applyVerdict(candidate, finalAction, wu, result);
+                applyVerdict(candidate, finalAction, pa.credential(), wu, result);
             }
         }
         if (!anyPurlMatched) {
             result.setStatementsUnmatched(result.getStatementsUnmatched() + 1);
         }
+    }
+
+    private static String appendReason(String reasons, ImportDemotionReason reason) {
+        return reasons == null ? reason.name() : reasons + ImportDemotionReason.SEPARATOR + reason.name();
+    }
+
+    /**
+     * REQ-107: the statement carries a severity that differs from the one the finding would get
+     * without it. A null baseline is not a change (nothing is re-rated). Package-private for
+     * {@code VexImportServiceTest}.
+     */
+    boolean changesSeverity(UUID org, CdxVexStatement stmt, List<VulnAnalysisData> existingRows) {
+        if (stmt.severity() == null) return false;
+        VulnerabilitySeverity baseline = resolveSeverity(org, null, stmt.vulnerabilityId(), existingRows);
+        return baseline != null && baseline != stmt.severity();
     }
 
     /**
@@ -545,7 +606,8 @@ public class VexImportService implements ArtifactImportHandler {
     }
 
     private void applyVerdict(VexStatementProposalData candidate, TrustAction action,
-                              WhoUpdated wu, VexImportResult result) throws RelizaException {
+                              ImportCredential credential, WhoUpdated wu,
+                              VexImportResult result) throws RelizaException {
         switch (action) {
             case REJECT -> {
                 result.setProposalsAutoRejected(result.getProposalsAutoRejected() + 1);
@@ -564,7 +626,9 @@ public class VexImportService implements ArtifactImportHandler {
             case AUTO_ACCEPT -> {
                 VexStatementProposalData created = proposalService.createProposal(candidate, wu);
                 result.getCreatedProposalUuids().add(created.getUuid());
-                VexStatementProposalData accepted = proposalService.accept(created.getUuid(), wu);
+                // REQ-115: the accepted proposal records the credential that accepted it.
+                VexStatementProposalData accepted = proposalService.accept(created.getUuid(), null,
+                    VexProposalAcceptedVia.IMPORT, credential, wu);
                 result.setProposalsAutoAccepted(result.getProposalsAutoAccepted() + 1);
                 if (accepted.getMitigationAttestation() != null) {
                     // Conditional claim -- the VulnAnalysis write is deferred until the

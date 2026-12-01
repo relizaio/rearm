@@ -457,7 +457,9 @@ public class Utils {
 	 * uploaded bytes, and RAW_OCI_STORAGE selects which blob the raw download fetches out of a
 	 * repository shared across organizations. Either accepted from input would let a caller
 	 * choose the checksum published in their name, or aim a download at bytes that are not
-	 * theirs.
+	 * theirs. REARM is rebom's normalized {@code bomDigest}, the content identity the SBOM
+	 * pipeline joins on (SAFE-12): a caller who chose it would choose which canonical component
+	 * set an artifact joins or keeps.
 	 *
 	 * <p>Refused rather than silently stripped: a client sending one of these is either
 	 * mistaken about what the field means or probing, and dropping it quietly teaches neither

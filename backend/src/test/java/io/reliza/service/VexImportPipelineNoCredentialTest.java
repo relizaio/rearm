@@ -1,0 +1,115 @@
+/**
+* Copyright Reliza Incorporated. 2019 - 2026. Licensed under the terms of AGPL-3.0-only.
+*/
+package io.reliza.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+
+import io.reliza.model.AnalysisScope;
+import io.reliza.model.AnalysisState;
+import io.reliza.model.ImportCredential;
+import io.reliza.model.ImportMode;
+import io.reliza.model.ImportOverrideOutcome;
+import io.reliza.model.IssuerClass;
+import io.reliza.model.ReleaseData;
+import io.reliza.model.SourceFormat;
+import io.reliza.model.VexProposalAcceptedVia;
+import io.reliza.model.VexStatementProposalData;
+import io.reliza.model.WhoUpdated;
+import io.reliza.model.dto.CdxVexStatement;
+import io.reliza.model.dto.ReleaseMetricsDto.VulnerabilitySeverity;
+import io.reliza.model.dto.VexImportInput;
+import io.reliza.model.dto.VexImportResult;
+import io.reliza.model.dto.VexParseEntry;
+import io.reliza.model.dto.VexParseResult;
+import io.reliza.repositories.VexStatementProposalRepository;
+
+/**
+ * SAFE-1 design architecture-2 section 4.2 item 15 (REQ-110): {@code importPipeline(input, wu)}, the
+ * supplier importer's entry, keeps its contract and applies no credential check. A VENDOR EXPLOITABLE
+ * statement with no conflict and no severity change auto-accepts with no authority, recorded as an import
+ * accepted with credential NONE. The existing {@code VexImportServiceTest} cases stay unchanged.
+ */
+class VexImportPipelineNoCredentialTest {
+
+	@Test
+	void aVendorExploitableAutoAcceptsWithNoAuthority() throws Exception {
+		UUID org = UUID.randomUUID();
+		UUID release = UUID.randomUUID();
+		UUID component = UUID.randomUUID();
+		String purl = "pkg:npm/safe5-pipeline@1.0.0";
+		WhoUpdated wu = WhoUpdated.getAutoWhoUpdated();
+
+		VexImportService svc = new VexImportService();
+		CdxVexParser parser = mock(CdxVexParser.class);
+		CdxVexStatement stmt = new CdxVexStatement("CVE-2099-0000115", List.of(), List.of(purl),
+				AnalysisState.EXPLOITABLE, null, null, null, null, List.of(), VulnerabilitySeverity.HIGH, "{}");
+		when(parser.parse(any())).thenReturn(new VexParseResult(
+				List.of(new VexParseEntry(stmt, List.of())), null, 0, List.of()));
+		svc.cdxVexParser = parser;
+
+		PurlReleaseResolver purlResolver = mock(PurlReleaseResolver.class);
+		when(purlResolver.resolve(org, purl)).thenReturn(Set.of(release));
+		SharedReleaseService srs = mock(SharedReleaseService.class);
+		ReleaseData rd = mock(ReleaseData.class);
+		when(rd.getComponent()).thenReturn(component);
+		when(srs.getReleaseDataLight(release, org)).thenReturn(Optional.of(rd));
+		PurlScopeMatcher matcher = new PurlScopeMatcher();
+		matcher.purlReleaseResolver = purlResolver;
+		matcher.scopeTargetResolver = new ScopeTargetResolver();
+		matcher.scopeTargetResolver.sharedReleaseService = srs;
+		svc.matcher = matcher;
+
+		// no existing analysis and no canonical record: no conflict, no baseline, so no severity change
+		svc.vulnAnalysisService = mock(VulnAnalysisService.class);
+		svc.proposalRepository = mock(VexStatementProposalRepository.class);
+		VulnerabilityRecordService records = mock(VulnerabilityRecordService.class);
+		when(records.getByAlias(any(), any())).thenReturn(Optional.empty());
+		svc.vulnerabilityRecordService = records;
+		svc.verdictResolver = new ImportVerdictResolver();
+		VexStatementProposalService proposals = mock(VexStatementProposalService.class);
+		ArgumentCaptor<VexStatementProposalData> created = ArgumentCaptor.forClass(VexStatementProposalData.class);
+		when(proposals.createProposal(created.capture(), any())).thenAnswer(inv -> inv.getArgument(0));
+		when(proposals.accept(any(), isNull(), any(), any(), any())).thenAnswer(inv -> new VexStatementProposalData());
+		svc.proposalService = proposals;
+
+		VexImportInput input = new VexImportInput();
+		input.setOrg(org);
+		input.setSourceArtifact(UUID.randomUUID());
+		input.setContent("{}");
+		input.setFormat(SourceFormat.CDX_VEX);
+		input.setIssuerClass(IssuerClass.VENDOR);
+		input.setRestrictToRelease(release);
+		input.setVexScope(AnalysisScope.COMPONENT);
+		input.setVexImportMode(ImportMode.AUTO_ACCEPT);
+
+		VexImportResult result = svc.importPipeline(input, wu);
+
+		assertEquals(1, result.getProposalsAutoAccepted());
+		assertEquals(0, result.getProposalsCreated(), "nothing staged");
+		assertEquals(0, result.getProposalsDemoted());
+		assertEquals(ImportOverrideOutcome.NONE, result.getOverrideOutcome());
+		VexStatementProposalData candidate = created.getValue();
+		assertEquals(IssuerClass.VENDOR, candidate.getIssuerClass());
+		assertEquals(AnalysisScope.COMPONENT, candidate.getScope());
+		assertEquals(component, candidate.getScopeUuid());
+		assertNull(candidate.getDemotionReason(), "no NO_FINDING_ANALYSIS_WRITE without a credential check");
+		verify(proposals).accept(eq(candidate.getUuid()), isNull(), eq(VexProposalAcceptedVia.IMPORT),
+				eq(ImportCredential.NONE), eq(wu));
+	}
+}

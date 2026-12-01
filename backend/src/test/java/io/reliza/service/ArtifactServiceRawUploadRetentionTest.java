@@ -25,6 +25,7 @@ import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.Resource;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import io.reliza.common.CdxType;
 import io.reliza.common.Utils;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.model.Artifact;
@@ -32,7 +33,10 @@ import io.reliza.model.ArtifactData;
 import io.reliza.model.ArtifactData.BomFormat;
 import io.reliza.model.ArtifactData.DigestRecord;
 import io.reliza.model.ArtifactData.DigestScope;
+import io.reliza.model.DeliverableData.SoftwareDeliverableMetadata;
 import io.reliza.model.dto.ArtifactDto;
+import io.reliza.model.dto.DeliverableDto;
+import io.reliza.repositories.DeliverableRepository;
 import io.reliza.model.dto.ArtifactUploadResponseDto;
 import io.reliza.model.dto.OASResponseDto;
 import io.reliza.model.Rebom.RebomOptions;
@@ -404,6 +408,94 @@ public class ArtifactServiceRawUploadRetentionTest {
             new DigestRecord(DigestAlgorithm.SHA_256, "an-oci-manifest", DigestScope.OCI_STORAGE)));
 
         Utils.rejectServerDerivedDigestScopes(declared);
+    }
+
+    /**
+     * SAFE-12 u1 (REQ-1221): REARM is the content identity the SBOM pipeline joins canonicals on,
+     * so a caller who chooses it chooses which stored content a release reads. Only rebom's
+     * bomDigest may write it.
+     */
+    @Test
+    void callerSuppliedRearmIsRefused() {
+        Set<DigestRecord> declared = new LinkedHashSet<>(List.of(
+            new DigestRecord(DigestAlgorithm.SHA_256, "someone-elses-content", DigestScope.REARM)));
+
+        RelizaException e = assertThrows(RelizaException.class,
+            () -> Utils.rejectServerDerivedDigestScopes(declared));
+        assertTrue(e.getMessage().contains("REARM"), e.getMessage());
+    }
+
+    /** SAFE-12 u2: the no-file path refuses a declared REARM record as well. */
+    @Test
+    void theNoFileArtifactPathCannotDeclareRearm() {
+        ArtifactDto dto = bomDto(UUID.randomUUID(), BomFormat.CYCLONEDX);
+        dto.setDigestRecords(new LinkedHashSet<>(List.of(
+            new DigestRecord(DigestAlgorithm.SHA_256, "someone-elses-content", DigestScope.REARM))));
+
+        RelizaException e = assertThrows(RelizaException.class,
+            () -> artifactService.createArtifact(dto, null));
+        assertTrue(e.getMessage().contains("REARM"), e.getMessage());
+    }
+
+    /** SAFE-12 u3: the upload path refuses a declared REARM before any storage or rebom call. */
+    @Test
+    void theUploadPathRefusesACallerSuppliedRearmBeforeAnyStorage() throws Exception {
+        BomLifecycleService bomLifecycleService = mock(BomLifecycleService.class);
+        ReflectionTestUtils.setField(artifactService, "bomLifecycleService", bomLifecycleService);
+        ArtifactDto dto = uploadDto();
+        dto.setDigestRecords(new LinkedHashSet<>(List.of(
+            new DigestRecord(DigestAlgorithm.SHA_256, "someone-elses-content", DigestScope.REARM))));
+
+        RelizaException e = assertThrows(RelizaException.class,
+            () -> artifactService.uploadArtifact(dto, upload(PRETTY_CDX), new RebomOptions(), SbomWriteAuthority.NO_PRINCIPAL, null));
+
+        assertTrue(e.getMessage().contains("REARM"), e.getMessage());
+        verifyNoInteractions(bomLifecycleService);
+        verify(artifactService, never()).uploadFileToConfiguredOci(any(Resource.class), anyString(), anyString());
+        verify(artifactService, never()).persistArtifact(any(), any());
+    }
+
+    /** SAFE-12 u3, the other half: an upload without a declared REARM stores rebom's, once. */
+    @Test
+    void theUploadPathStoresExactlyRebomsRearmRecord() throws Exception {
+        stubPush("abcd1234", "downloadable-artifacts-2026-09");
+        stubRebomAccepting();
+        Artifact saved = new Artifact();
+        saved.setUuid(UUID.randomUUID());
+        doReturn(saved).when(artifactService).persistArtifact(any(), any());
+
+        artifactService.uploadArtifact(uploadDto(), upload(PRETTY_CDX), new RebomOptions(), SbomWriteAuthority.NO_PRINCIPAL, null);
+
+        ArgumentCaptor<ArtifactDto> persisted = ArgumentCaptor.forClass(ArtifactDto.class);
+        verify(artifactService).persistArtifact(persisted.capture(), any());
+        List<String> rearm = persisted.getValue().getDigestRecords().stream()
+            .filter(dr -> dr.scope() == DigestScope.REARM).map(DigestRecord::digest).toList();
+        assertEquals(List.of("rebom-semantic-digest"), rearm);
+    }
+
+    /** SAFE-12 u4: REARM is not client-declarable; ORIGINAL_FILE and OCI_STORAGE still are. */
+    @Test
+    void rearmIsNotClientDeclarable() {
+        assertFalse(DigestScope.REARM.isClientDeclarable());
+        assertTrue(DigestScope.ORIGINAL_FILE.isClientDeclarable());
+        assertTrue(DigestScope.OCI_STORAGE.isClientDeclarable());
+    }
+
+    /** SAFE-12 (REQ-1221): the deliverable path refuses software metadata carrying REARM. */
+    @Test
+    void theDeliverablePathCannotDeclareRearm() {
+        DeliverableService deliverableService = new DeliverableService(mock(DeliverableRepository.class));
+        DeliverableDto dto = DeliverableDto.builder()
+            .type(CdxType.FILE)
+            .softwareMetadata(SoftwareDeliverableMetadata.builder()
+                .digestRecords(new LinkedHashSet<>(List.of(
+                    new DigestRecord(DigestAlgorithm.SHA_256, "someone-elses-content", DigestScope.REARM))))
+                .build())
+            .build();
+
+        RelizaException e = assertThrows(RelizaException.class,
+            () -> deliverableService.createDeliverable(dto, null));
+        assertTrue(e.getMessage().contains("REARM"), e.getMessage());
     }
 
     /**

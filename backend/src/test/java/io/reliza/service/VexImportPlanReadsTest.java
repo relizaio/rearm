@@ -69,6 +69,7 @@ class VexImportPlanReadsTest {
             .thenReturn(List.of(new MatchCandidate(AnalysisScope.RELEASE, TARGET)));
         svc.verdictResolver = new ImportVerdictResolver();
         svc.vulnAnalysisService = mock(VulnAnalysisService.class);
+        svc.vulnerabilityRecordService = mock(VulnerabilityRecordService.class);
         VexStatementProposalService proposals = mock(VexStatementProposalService.class);
         try {
             when(proposals.createProposal(any(), any()))

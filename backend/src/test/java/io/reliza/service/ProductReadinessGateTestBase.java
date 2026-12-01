@@ -185,8 +185,8 @@ abstract class ProductReadinessGateTestBase extends ReleaseScanSelfHealTestBase 
 	protected void seedLapsedFence(UUID release, int failures) {
 		Release r = reload(release);
 		String lapsed = OffsetDateTime.now(ZoneOffset.UTC).minusMinutes(1).format(PG_TIMESTAMPTZ);
-		r.setFlowControl(new FlowControl(null, null, null, null, null, null, null, null, lapsed, failures,
-				null, null, null, null, null, null, null, null));
+		r.setFlowControl(new FlowControl(null, null, null, null, null, null, null, null, null, null, lapsed, failures,
+				null, null, null, null, null, null, null, null, null));
 		releaseRepository.save(r);
 	}
 

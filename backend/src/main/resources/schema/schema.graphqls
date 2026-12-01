@@ -1510,6 +1510,8 @@ type Artifact {
 # proposalsAutoAccepted = statements applied immediately; statementsUnmatched =
 # statements whose product did not match any component in the release's SBOM
 # inventory (these produce no proposal). attestationsDeferred is VEX only.
+# A statement staged by the uploader's permission counts in proposalsCreated and
+# in demotions (NO_FINDING_ANALYSIS_WRITE).
 type ImportSummary {
 	statementsTotal: Int
 	proposalsCreated: Int
@@ -1520,9 +1522,23 @@ type ImportSummary {
 	# justifications like requires_environment, or exploitable-with-workaround).
 	attestationsDeferred: Int
 	statementsUnmatched: Int
+	# Levels staged until the release's SBOM finishes processing; re-checked automatically then. Not
+	# counted in statementsUnmatched.
+	statementsAwaitingReconcile: Int
 	statementsErrored: Int
+	# Re-imported statements identical to what is already stored.
+	statementsUnchanged: Int
 	errorMessages: [String]
+	# Statements staged instead of auto-accepted, per reason. NO_FINDING_ANALYSIS_WRITE: the uploading
+	# credential lacks Finding Analysis write at the import's target scope.
+	demotions: [ImportDemotionCount!]
+	# What the upload's issuer override did: raising trust needs Finding Analysis write at the target.
+	overrideOutcome: ImportOverrideOutcome
 }
+
+enum ImportDemotionReason { NO_FINDING_ANALYSIS_WRITE SAME_SCOPE_CONFLICT BROADER_SCOPE_CONFLICT SEVERITY_MISSING SEVERITY_CHANGE }
+enum ImportOverrideOutcome { NONE UNCHANGED LOWERED RAISED IGNORED }
+type ImportDemotionCount { reason: ImportDemotionReason! count: Int! }
 
 # Deprecated: same fields as ImportSummary, served by Artifact.vexImportSummary.
 type VexImportSummary {
@@ -1536,6 +1552,8 @@ type VexImportSummary {
 	attestationsDeferred: Int
 	statementsUnmatched: Int
 	statementsErrored: Int
+	# Re-imported statements identical to what is already stored.
+	statementsUnchanged: Int
 	errorMessages: [String]
 }
 
@@ -3105,6 +3123,10 @@ enum TeaRideAlongStatus {
 	SKIPPED_NO_DOWNLOAD_LINK
 	"""the first download link is not an absolute http or https URI of at most 4096 octets, or carries user information."""
 	SKIPPED_LINK_NOT_HTTP_URL
+	"""the artifact's stored type is not known to this server version."""
+	SKIPPED_UNKNOWN_TYPE
+	"""a SAFETY_CONTEXT document is published only when every level it declares is the level ReARM applies to the release (accepted, in effect, not overridden)."""
+	SKIPPED_SAFETY_NOT_ACCEPTED
 	"""a VDR snapshot stored by a release action: never published on TEA (FDAW-80)."""
 	SKIPPED_VDR_SNAPSHOT
 }
@@ -3729,7 +3751,8 @@ enum FindingSbomMissReason {
 	# The finding's package URL does not parse.
 	UNPARSEABLE_PURL
 	# The release resolves to no SBOM components: no BOM artifact, a BOM
-	# stored elsewhere, or one not indexed yet.
+	# stored elsewhere, one not indexed yet, or only BOM documents ReARM
+	# could not analyse.
 	NO_INVENTORY
 	# No component matched while an SBOM reconcile of the release (or of a
 	# product's dependency) is still queued, so its components may be stale.
@@ -3738,6 +3761,10 @@ enum FindingSbomMissReason {
 	# version, for instance a finding carried forward from a BOM the release
 	# no longer has.
 	NOT_IN_INVENTORY
+	# No analysed component matched, but at least one BOM document of the
+	# release (or of a product's dependency) was stored and could not be
+	# analysed, so it may list the package.
+	NOT_IN_ANALYSED_INVENTORY
 }
 
 # Which version fixes a finding, according to the affected ranges its
@@ -5325,6 +5352,7 @@ enum ArtifactType {
 	VDR
 	BOV
 	VEX
+	SAFETY_CONTEXT
 	USER_DOCUMENT
 	DEVELOPMENT_DOCUMENT
 	PROJECT_DOCUMENT
@@ -5350,6 +5378,8 @@ enum ArtifactType {
 	"""A document generated for a regulatory submission (an FDA premarket package): the assessment narrative, the device support statement, the support addendum, the CLE and the package manifest. Its submissionKind and submissionPart tags name the submission and the part."""
 	REGULATORY_DOCUMENT
 	OTHER
+	"""a stored type this server version does not know; upgrade to read it; never accepted as input"""
+	UNKNOWN
 }
 
 # ========== Instance Types ==========

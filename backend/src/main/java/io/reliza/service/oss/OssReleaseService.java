@@ -57,6 +57,7 @@ import io.reliza.model.RearmIdentifierType;
 import io.reliza.model.ParentRelease;
 import io.reliza.model.Release;
 import io.reliza.model.ReleaseData;
+import io.reliza.model.ReleaseInventoryInputs;
 import io.reliza.model.ReleaseData.ReleaseLifecycle;
 import io.reliza.model.ReleaseData.ReleaseStatus;
 import io.reliza.model.ReleaseData.ReleaseUpdateAction;
@@ -261,6 +262,10 @@ public class OssReleaseService {
 			throw new IllegalStateException(vr.getSingleStringError());
 		}
 		Optional<Release> or = sharedReleaseService.getRelease(r.getUuid());
+		// SAFE-3 REQ-319 (a), d13: the stored inventory inputs, copied before any setter on r below;
+		// or can be the managed instance r itself, which holds the new record after setRecordData.
+		ReleaseInventoryInputs inventoryBefore = or.map(x -> ReleaseInventoryInputs.of(ReleaseData.dataFromRecord(x))).orElse(null);
+		ReleaseInventoryInputs inventoryAfter = ReleaseInventoryInputs.of(rdValidated);
 		if (or.isPresent()) {
 			r.setRevision(r.getRevision() + 1);
 			r.setLastUpdatedDate(ZonedDateTime.now());
@@ -277,6 +282,10 @@ public class OssReleaseService {
 		log.debug("setting release recordData:{}", recordData);
 		r = (Release) WhoUpdated.injectWhoUpdatedData(r, wu);
 		r = repository.save(r);
+		if (inventoryAfter.changedFrom(inventoryBefore)) {
+			// the release's inventory reads these fields: request its reconcile in this transaction
+			sbomComponentService.requestReconcile(r.getUuid());
+		}
 		if (acollectionMode == AcollectionMode.RESOLVE) acollectionService.resolveReleaseCollection(r.getUuid(), wu);
 		// Re-aggregate any open PR whose commits[] includes this release's
 		// SCE. Covers the case where a release is created/updated without

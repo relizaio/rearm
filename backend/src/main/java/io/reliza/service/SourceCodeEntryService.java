@@ -106,6 +106,11 @@ public class SourceCodeEntryService {
 	@Lazy
 	private SourceCodeEntryService self;
 
+	/** SAFE-3 REQ-319 (d): lazy, as the other service fields above that reach back into this one. */
+	@Autowired
+	@Lazy
+	private SbomComponentService sbomComponentService;
+
 	private final SourceCodeEntryRepository repository;
 	
 	private static final String NO_BRANCH_VCS_MESSAGE = "Branch does not have linked VCS repository and no VCS data provided";
@@ -733,14 +738,15 @@ public class SourceCodeEntryService {
 				.findFirst().orElse(null);
 	}
 
-	private String sceArtSemanticKey(SCEArtifact sceArt) {
+	/** Package-private for tests. Keyed on the stored type name, so two types this build does not know stay distinct (SAFE-11). */
+	String sceArtSemanticKey(SCEArtifact sceArt) {
 		if (sceArt == null || sceArt.artifactUuid() == null) return null;
 		Optional<io.reliza.model.ArtifactData> oad = artifactService.getArtifactData(sceArt.artifactUuid());
 		if (oad.isEmpty()) return null;
 		io.reliza.model.ArtifactData ad = oad.get();
 		String sig = canonicalContentSignature(ad);
 		if (sig == null) return null;
-		return ad.getType() + ":" + sig;
+		return ad.getStoredTypeName() + ":" + sig;
 	}
 	@Transactional
 	public boolean replaceArtifact(UUID sceUuid, SCEArtifact replaceArt, SCEArtifact art, WhoUpdated wu) throws RelizaException{
@@ -763,6 +769,10 @@ public class SourceCodeEntryService {
 		// let's add some validation here
 		// TODO: add validation
 		Optional<SourceCodeEntry> osce = getSourceCodeEntryService.getSourceCodeEntry(sce.getUuid());
+		// SAFE-3 REQ-319 (d), d13: the stored (artifactUuid, componentUuid) set, copied before any
+		// setter below runs; osce can be the managed instance sce itself, which holds the new
+		// record after setRecordData.
+		Set<SCEArtifact> beforeArtifacts = osce.map(x -> sceArtifactSetOf(SourceCodeEntryData.dataFromRecord(x))).orElse(null);
 		if (osce.isPresent()) {
 			auditService.createAndSaveAuditRecord(TableName.SOURCE_CODE_ENTRIES, sce);
 			sce.setRevision(sce.getRevision() + 1);
@@ -774,6 +784,10 @@ public class SourceCodeEntryService {
 		SourceCodeEntryData sced = SourceCodeEntryData.dataFromRecord(sce);
 		// a legacy entry stored without an org resolves its releases in its branch's org
 		UUID owner = getSourceCodeEntryService.ownerOrg(sced);
+		// A new entry has no holder yet: the release save that references it requests.
+		if (beforeArtifacts != null && null != owner && !beforeArtifacts.equals(sceArtifactSetOf(sced))) {
+			sbomComponentService.requestReconcileForSce(sce.getUuid(), owner);
+		}
 		Set<UUID> affectedReleases = new HashSet<>();
 		if (null != owner) {
 			var sceReleases = sharedReleaseService.findReleasesBySce(sce.getUuid(), owner);
@@ -785,6 +799,12 @@ public class SourceCodeEntryService {
 		}
 		affectedReleases.forEach(r -> acollectionService.resolveReleaseCollection(r, wu));
 		return sce;
+	}
+
+	/** An immutable copy of the entry's (artifactUuid, componentUuid) pairs; a null list reads as empty. */
+	private static Set<SCEArtifact> sceArtifactSetOf(SourceCodeEntryData sced) {
+		if (sced.getArtifacts() == null) return Set.of();
+		return sced.getArtifacts().stream().filter(Objects::nonNull).collect(Collectors.toUnmodifiableSet());
 	}
 	
 //	public boolean moveScesOfComponentToNewOrg (UUID projectUuid, UUID newOrg, WhoUpdated wu) {

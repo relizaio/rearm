@@ -3,13 +3,17 @@
 */
 package io.reliza.repositories;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.CrudRepository;
+import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 import io.reliza.model.ArtifactSbomComponent;
 
@@ -54,4 +58,24 @@ public interface ArtifactSbomComponentRepository extends CrudRepository<Artifact
 			+ "WHERE a.org = :org AND a.sbomComponentUuid IN :sbomComponentUuids")
 	List<UUID> findDistinctCanonicalArtifactUuidsByOrgAndSbomComponentUuidIn(
 			UUID org, Collection<UUID> sbomComponentUuids);
+
+	/**
+	 * Delete a canonical's component rows in the org (SAFE-12 REQ-1207: the last map row left it).
+	 * artifact_sbom_components_canonical_idx.
+	 */
+	@Modifying
+	@Transactional
+	@Query(value = """
+			DELETE FROM rearm.artifact_sbom_components
+			WHERE org = :org AND canonical_artifact_uuid = :canonicalArtifactUuid
+			""", nativeQuery = true)
+	int deleteByOrgAndCanonicalArtifactUuid(@Param("org") UUID org,
+			@Param("canonicalArtifactUuid") UUID canonicalArtifactUuid);
+
+	/** The earliest parse time of a canonical's component rows, null when it has none (REQ-1211). */
+	@Query(value = """
+			SELECT min(parsed_at) FROM rearm.artifact_sbom_components
+			WHERE org = :org AND canonical_artifact_uuid = :canonicalArtifactUuid
+			""", nativeQuery = true)
+	Instant findFirstParsedAt(@Param("org") UUID org, @Param("canonicalArtifactUuid") UUID canonicalArtifactUuid);
 }
