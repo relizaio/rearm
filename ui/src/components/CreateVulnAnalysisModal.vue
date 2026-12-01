@@ -78,7 +78,19 @@
                 {{ stateGuidance }}
             </n-alert>
 
-            <n-form-item v-if="showJustification" path="justification">
+            <div
+                v-if="assessmentShown && requiredLegend"
+                data-testid="assessment-required-legend"
+                style="margin: -8px 0 16px 180px; font-size: 12px; opacity: 0.85;"
+            >
+                {{ requiredLegend }}
+            </div>
+
+            <n-form-item
+                v-if="showJustification"
+                path="justification"
+                :show-require-mark="(assessmentShown && required.justification) || undefined"
+            >
                 <template #label>
                     <field-label label="Justification" :tip="FIELD_HELP.justification" />
                 </template>
@@ -105,6 +117,7 @@
             <n-form-item
                 v-if="showResponses"
                 path="responses"
+                :show-require-mark="(assessmentShown && required.response) || undefined"
             >
                 <template #label>
                     <field-label label="Responses" :tip="FIELD_HELP.responses" />
@@ -121,6 +134,7 @@
             <n-form-item
                 v-if="showRecommendation"
                 path="recommendation"
+                :show-require-mark="(assessmentShown && required.response) || undefined"
             >
                 <template #label>
                     <field-label label="Recommendation" :tip="FIELD_HELP.recommendation" />
@@ -133,31 +147,39 @@
                 />
             </n-form-item>
 
-            <n-form-item v-if="showWorkaround" path="workaround">
+            <n-form-item
+                v-if="showWorkaround"
+                path="workaround"
+                :show-require-mark="(assessmentShown && required.response) || undefined"
+            >
                 <template #label>
                     <field-label label="Workaround" :tip="FIELD_HELP.workaround" />
                 </template>
                 <n-input
                     v-model:value="formData.workaround"
                     type="textarea"
-                    placeholder="Workaround description (optional)"
+                    :placeholder="assessmentShown && required.response ? 'Workaround description' : 'Workaround description (optional)'"
                     :rows="2"
                 />
             </n-form-item>
 
-            <n-form-item path="details">
+            <n-form-item path="details" :show-require-mark="(assessmentShown && required.details) || undefined">
                 <template #label>
                     <field-label label="Details (Impact Statement)" :tip="FIELD_HELP.details" />
                 </template>
                 <n-input
                     v-model:value="formData.details"
                     type="textarea"
-                    :placeholder="(formData.state === AnalysisState.NOT_AFFECTED || formData.state === AnalysisState.FALSE_POSITIVE) ? 'Impact statement (required unless justification provided)' : 'Additional details (optional)'"
+                    :placeholder="(formData.state === AnalysisState.NOT_AFFECTED || formData.state === AnalysisState.FALSE_POSITIVE) ? 'Impact statement (required unless justification provided)' : (assessmentShown && required.details ? 'Additional details' : 'Additional details (optional)')"
                     :rows="3"
                 />
             </n-form-item>
             <template v-if="assessmentShown">
-                <n-form-item v-if="visibleAssessment.discoveryMethod" path="discoveryMethod">
+                <n-form-item
+                    v-if="visibleAssessment.discoveryMethod"
+                    path="discoveryMethod"
+                    :show-require-mark="required.discoveryMethod"
+                >
                     <template #label>
                         <field-label label="Discovery method" :tip="FIELD_HELP.discoveryMethod" />
                     </template>
@@ -169,7 +191,7 @@
                     />
                 </n-form-item>
 
-                <n-form-item v-if="visibleAssessment.riskLevel" path="riskLevel">
+                <n-form-item v-if="visibleAssessment.riskLevel" path="riskLevel" :show-require-mark="required.riskLevel">
                     <template #label>
                         <field-label label="Risk level" :tip="FIELD_HELP.riskLevel" />
                     </template>
@@ -184,6 +206,7 @@
                 <n-form-item
                     v-if="visibleAssessment.controls"
                     path="controls"
+                    :show-require-mark="required.controls"
                     :validation-status="controlsError ? 'error' : undefined"
                     :feedback="controlsError || undefined"
                 >
@@ -218,8 +241,7 @@
                 <template v-if="visibleAssessment.residualRisk">
                     <n-form-item
                         path="residualRiskAcceptability"
-                        :validation-status="residualRiskWarning ? 'warning' : undefined"
-                        :feedback="residualRiskWarning || undefined"
+                        :show-require-mark="required.residualRiskAcceptability"
                     >
                         <template #label>
                             <field-label label="Residual risk" :tip="FIELD_HELP.residualRisk" />
@@ -231,7 +253,7 @@
                         />
                     </n-form-item>
 
-                    <n-form-item path="residualRiskRationale">
+                    <n-form-item path="residualRiskRationale" :show-require-mark="required.residualRiskRationale">
                         <template #label>
                             <field-label label="Residual risk rationale" :tip="FIELD_HELP.residualRiskRationale" />
                         </template>
@@ -257,6 +279,15 @@
                 </template>
             </template>
         </n-form>
+
+        <n-alert
+            v-if="assessmentShown && missingText"
+            type="warning"
+            data-testid="assessment-missing"
+            :show-icon="false"
+        >
+            {{ missingText }}
+        </n-alert>
 
         <template #action>
             <n-space>
@@ -299,7 +330,12 @@ import {
     assessmentFieldsAvailable,
     assessmentInputOf,
     emptyAssessmentForm,
-    residualRiskMissing,
+    answersOf,
+    assessmentGapsOf,
+    assessmentMissingText,
+    assessmentRequiredLegend,
+    assessmentSaveNotice,
+    requiredAssessmentFields,
     shownAssessmentForm,
     validateControls,
     visibleAssessmentFields,
@@ -471,11 +507,18 @@ const showWorkaround = computed(() => formData.value.state === AnalysisState.EXP
 
 // Typed assessment fields (Pro): shown per state; only what the user changed is sent.
 const assessmentShown = computed(() => assessmentFieldsAvailable(store.getters.myuser?.installationType))
+// A known exploited (KEV) finding needs Details in every state; unknown reads as false (the KEV row stays the authority)
+const knownExploited = computed(() => props.findingRow?.knownExploited === true)
 const visibleAssessment = computed(() => visibleAssessmentFields(formData.value.state))
 const initialAssessment = ref<AssessmentForm>(emptyAssessmentForm())
 const assessmentForm = ref<AssessmentForm>(emptyAssessmentForm())
-// FDAW-162: what the gate would call missing from the residual risk conclusion; a warning, never a block on Save
-const residualRiskWarning = computed(() => residualRiskMissing(formData.value.state, assessmentForm.value))
+// FDAW-169: the fields the regulatory package gate asks for in this state (marks and a legend), and what is still
+// missing (an alert, and a warning after Save); a warning, never a block on Save
+const required = computed(() => requiredAssessmentFields(formData.value.state, knownExploited.value))
+const requiredLegend = computed(() => assessmentRequiredLegend(formData.value.state, knownExploited.value))
+const gaps = computed(() => assessmentGapsOf(formData.value.state, answersOf(formData.value),
+    shownAssessmentForm(initialAssessment.value, assessmentForm.value, formData.value.state), knownExploited.value))
+const missingText = computed(() => assessmentMissingText(gaps.value))
 const controlsError = ref<string | null>(null)
 watch(() => assessmentForm.value.controls, () => { controlsError.value = null }, { deep: true })
 
@@ -709,10 +752,16 @@ const handleSubmit = async () => {
             variables: { analysis: input }
         })
         
-        notification.success({
-            content: 'Vulnerability analysis created successfully',
-            duration: 3000
-        })
+        // FDAW-169: no save is silent about what a regulatory package would still miss
+        const notice = assessmentShown.value ? assessmentSaveNotice(gaps.value) : null
+        if (notice) {
+            notification.warning({ title: 'Analysis saved', content: notice, duration: 8000 })
+        } else {
+            notification.success({
+                content: 'Vulnerability analysis created successfully',
+                duration: 3000
+            })
+        }
         
         emit('created', response.data.createVulnAnalysis)
         isVisible.value = false

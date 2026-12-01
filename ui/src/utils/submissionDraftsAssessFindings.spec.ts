@@ -74,3 +74,46 @@ describe('FDAW-165 row 19: the Confirm for this release verb', () => {
         expect(one({ ...ROW, outcome: 'PASS', count: 0 }, { writable: true, canWriteFindingAnalysis: true }).verb).toBeNull()
     })
 })
+
+/**
+ * FDAW-169 T-9 (3.5 item 1): an open row whose verb writes finding analyses carries the keys of its items, so the verb
+ * opens only those findings, and whether the row lists only its first 100; every other row carries none. The printed
+ * items (REVIEW rows only) are unchanged.
+ */
+describe('FDAW-169: the item keys of a finding row', () => {
+    const item = (n: number) => ({ key: `CVE-2099-000${n}|pkg:npm/a@1|none`, label: `CVE-2099-000${n} on pkg:npm/a@1`,
+        detail: 'missing: discovery method' })
+    const ROW = { rule: 'VULN_FINDING_UNASSESSED', severity: 'MUST_FIX', outcome: 'FAIL', count: 3, justified: null,
+        text: '3 of 3 findings have no complete assessment: 3 lack a discovery method', verb: 'ASSESS_FINDINGS',
+        items: [item(1), item(2), item(3)], itemsTruncated: false }
+    const one = (r: any) => D.readinessRows({ readiness: { ruleSetVersion: '6', rows: [r] } },
+        { writable: true, canWriteFindingAnalysis: true })[0]
+
+    it('an open Assess findings row: the three keys, in order, and the truncation of the row', () => {
+        const v = one(ROW)
+        expect(v.itemKeys).toEqual(['CVE-2099-0001|pkg:npm/a@1|none', 'CVE-2099-0002|pkg:npm/a@1|none',
+            'CVE-2099-0003|pkg:npm/a@1|none'])
+        expect(v.itemKeysTruncated).toBe(false)
+        expect(one({ ...ROW, itemsTruncated: true }).itemKeysTruncated).toBe(true)
+        // a must-fix row prints no items, as before
+        expect(v.items).toEqual([])
+        expect(v.itemsTruncated).toBe(false)
+    })
+
+    it('a REVIEW row with another verb and a PASS row carry no keys; the printed items are unchanged', () => {
+        const review = one({ ...ROW, rule: 'SUPPORT_CLAIM_CONFLICT', severity: 'REVIEW', verb: 'ASSESS_SUPPORT', itemsTruncated: true })
+        expect(review.itemKeys).toEqual([])
+        expect(review.itemKeysTruncated).toBe(false)
+        expect(review.items).toEqual(['CVE-2099-0001 on pkg:npm/a@1 (missing: discovery method)',
+            'CVE-2099-0002 on pkg:npm/a@1 (missing: discovery method)', 'CVE-2099-0003 on pkg:npm/a@1 (missing: discovery method)'])
+        const pass = one({ ...ROW, outcome: 'PASS', count: 0 })
+        expect(pass.itemKeys).toEqual([])
+        expect(pass.itemKeysTruncated).toBe(false)
+        expect(pass.items).toEqual([])
+    })
+
+    it('a row without items, or with an item without a key, gives what it has', () => {
+        expect(one({ ...ROW, items: null }).itemKeys).toEqual([])
+        expect(one({ ...ROW, items: [item(1), { label: 'x' }] }).itemKeys).toEqual(['CVE-2099-0001|pkg:npm/a@1|none'])
+    })
+})

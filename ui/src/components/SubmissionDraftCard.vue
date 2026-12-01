@@ -37,7 +37,7 @@
                     <n-tag v-if="r.tag" size="small" :type="r.tag === READINESS_TAGS.MUST_FIX ? 'error' : 'warning'"
                         data-testid="draft-readiness-tag" style="margin-left: 8px;">{{ r.tag }}</n-tag>
                     <n-button v-if="r.verb" size="tiny" style="margin-left: 8px;" data-testid="draft-readiness-verb"
-                        :disabled="r.verbDisabled" @click="emit('fix', r.verb)">{{ r.verbLabel }}</n-button>
+                        :disabled="r.verbDisabled" @click="emit('fix', r.verb, r.itemKeys, r.itemKeysTruncated)">{{ r.verbLabel }}</n-button>
                     <div v-if="r.sentence" data-testid="draft-readiness-org-write" class="text-muted draft-readiness-sentence">{{ r.sentence }}</div>
                     <ul v-if="r.items.length" data-testid="draft-readiness-items" class="draft-readiness-items">
                         <li v-for="(i, n) in r.items" :key="n" data-testid="draft-readiness-item">{{ i }}</li>
@@ -137,7 +137,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
     (e: 'rebuild'): void, (e: 'discard'): void, (e: 'confirm'): void, (e: 'return'): void, (e: 'finalize'): void, (e: 'refresh'): void,
-    (e: 'fix', verb: string): void
+    (e: 'fix', verb: string, keys?: string[], truncated?: boolean): void
 }>()
 
 const notification = useNotification()

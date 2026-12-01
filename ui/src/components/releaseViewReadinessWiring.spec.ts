@@ -46,7 +46,9 @@ describe('the readiness verbs are wired into ReleaseView (FDAW-16 3.8)', () => {
 
     it('Assess findings opens every finding of the release, suppressed shown and KEV-only off (FDAW-17 3.3)', () => {
         const body = functionBody('onReadinessFix')
-        expect(body).toMatch(/verb === 'ASSESS_FINDINGS' && updatedRelease\.value\?\.uuid\) \{\s*await viewDetailedVulnerabilitiesForRelease\(updatedRelease\.value\.uuid, '', '', \{ kevOnly: false, showSuppressed: true \}\)/)
+        expect(body).toMatch(/verb === 'ASSESS_FINDINGS' && updatedRelease\.value\?\.uuid\) \{\s*await viewDetailedVulnerabilitiesForRelease\(updatedRelease\.value\.uuid, '', '', \{ kevOnly: false, showSuppressed: true,\s*findingKeys: keys, findingKeysTruncated: truncated \}\)/)
+        // FDAW-169 3.5: the row's item keys and their truncation come with the verb
+        expect(body).toMatch(/^async function onReadinessFix \(verb: string, keys: string\[\] = \[\], truncated = false\)/)
         const opener = code.slice(code.indexOf('async function viewDetailedVulnerabilitiesForRelease('),
             code.indexOf('async function viewDetailedVulnerabilities('))
         expect(opener).toContain('currentShowSuppressed.value = !!opening.showSuppressed')
@@ -54,6 +56,23 @@ describe('the readiness verbs are wired into ReleaseView (FDAW-16 3.8)', () => {
         const artifactOpener = code.slice(code.indexOf('async function viewDetailedVulnerabilities('))
         expect(artifactOpener.slice(0, artifactOpener.indexOf('\n}'))).toContain('currentShowSuppressed.value = false')
         expect(code).toMatch(/<vulnerability-modal[\s\S]*?:initial-show-suppressed="currentShowSuppressed"[\s\S]*?\/>/)
+    })
+
+    it('FDAW-169 T-11: both openers set the finding keys on every call, and the modal gets them', () => {
+        const opener = code.slice(code.indexOf('async function viewDetailedVulnerabilitiesForRelease('),
+            code.indexOf('async function viewDetailedVulnerabilities('))
+        expect(opener).toContain('currentFindingKeys.value = opening.findingKeys || []')
+        expect(opener).toContain('currentFindingKeysTruncated.value = !!opening.findingKeysTruncated')
+        expect(opener).toMatch(/findingKeys\?: string\[\],\s*findingKeysTruncated\?: boolean/)
+        const artifactOpener = code.slice(code.indexOf('async function viewDetailedVulnerabilities('))
+        const artifactBody = artifactOpener.slice(0, artifactOpener.indexOf('\n}'))
+        expect(artifactBody).toContain('currentFindingKeys.value = []')
+        expect(artifactBody).toContain('currentFindingKeysTruncated.value = false')
+        expect(code).toMatch(/const currentFindingKeys: Ref<string\[\]> = ref\(\[\]\)/)
+        expect(code).toMatch(/const currentFindingKeysTruncated: Ref<boolean> = ref\(false\)/)
+        const modal = code.slice(code.indexOf('<vulnerability-modal'), code.indexOf('/>', code.indexOf('<vulnerability-modal')))
+        expect(modal).toContain(':initial-finding-keys="currentFindingKeys"')
+        expect(modal).toContain(':initial-finding-keys-truncated="currentFindingKeysTruncated"')
     })
 
     it('Confirm for this release opens the dialog for the release; a confirmation reads the draft again (FDAW-165 3.9)', () => {

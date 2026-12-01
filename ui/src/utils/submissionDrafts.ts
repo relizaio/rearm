@@ -161,6 +161,11 @@ export interface ReadinessRowView {
     verb: string | null, verbLabel: string | null, verbDisabled: boolean, sentence: string | null,
     /** FDAW-161 3.8: the items an open REVIEW row lists, `label (detail)`; none otherwise. */
     items: string[], itemsTruncated: boolean,
+    /**
+     * FDAW-169 3.5: the keys of the items of an open row whose verb writes finding analyses, so the verb opens only
+     * those findings; [] otherwise. itemKeysTruncated: the row lists only the first 100.
+     */
+    itemKeys: string[], itemKeysTruncated: boolean,
 }
 
 function readinessRowList (draft: any): any[] {
@@ -201,8 +206,16 @@ export function readinessRows (draft: any, facts: ReadinessFacts): ReadinessRowV
             sentence: !disabled ? null : findings ? FINDING_ANALYSIS_WRITE_SENTENCE : orgWriteSentence(label as string),
             items: review ? reviewItems(r) : [],
             itemsTruncated: review && r?.itemsTruncated === true,
+            itemKeys: open && FINDING_ANALYSIS_VERBS.includes(r?.verb) ? itemKeysOf(r) : [],
+            itemKeysTruncated: open && FINDING_ANALYSIS_VERBS.includes(r?.verb) && r?.itemsTruncated === true,
         }
     })
+}
+
+/** The keys of a row's items, in the row's order (FDAW-169 3.5). */
+function itemKeysOf (r: any): string[] {
+    if (!Array.isArray(r?.items)) return []
+    return r.items.filter((i: any) => i && typeof i.key === 'string' && i.key).map((i: any) => i.key as string)
 }
 
 /** The items of a row as the card lists them: the label, with the detail in parentheses when there is one. */

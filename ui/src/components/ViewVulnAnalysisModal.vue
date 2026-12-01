@@ -24,6 +24,7 @@
     <update-vuln-analysis-modal
         v-model:show="showUpdateAnalysisModal"
         :analysis-record="selectedAnalysisRecord"
+        :known-exploited="knownExploited"
         @updated="onAnalysisUpdated"
     />
     
@@ -82,6 +83,8 @@ interface Props {
     branchName?: string
     releaseVersion?: string
     artifactViewOnly?: boolean
+    // FDAW-169: the finding is known exploited (KEV); passed to both analysis dialogs, unknown reads as false
+    knownExploited?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -94,7 +97,8 @@ const props = withDefaults(defineProps<Props>(), {
     componentType: '',
     branchName: '',
     releaseVersion: '',
-    artifactViewOnly: false
+    artifactViewOnly: false,
+    knownExploited: false
 })
 
 const emit = defineEmits<{
@@ -178,7 +182,8 @@ const findingRowData = computed(() => {
         purl: props.location,
         location: props.location,
         aliases: props.findingAliases,
-        severity: props.severity
+        severity: props.severity,
+        knownExploited: props.knownExploited
     }
 })
 

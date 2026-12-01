@@ -362,7 +362,19 @@ describe('SubmissionDraftCard: readiness (FDAW-16 row 14)', () => {
         expect((verbs(w)[0].element as HTMLButtonElement).disabled).toBe(false)
         expect(block(w).find('[data-testid="draft-readiness-org-write"]').exists()).toBe(false)
         await verbs(w)[0].trigger('click')
-        expect(card().emitted('fix')).toEqual([['ADD_SUPPLIERS']])
+        expect(card().emitted('fix')).toEqual([['ADD_SUPPLIERS', [], false]])
+        w.unmount()
+    })
+    it('FDAW-169 T-10: the Assess findings verb emits fix with the keys of its row and the truncation', async () => {
+        const FINDINGS = { rule: 'VULN_FINDING_UNASSESSED', severity: 'MUST_FIX', outcome: 'FAIL', count: 2, justified: null,
+            text: '2 of 2 findings have no complete assessment: 2 lack a discovery method', verb: 'ASSESS_FINDINGS',
+            items: [{ key: 'CVE-1|pkg:npm/a@1|none', label: 'CVE-1 on pkg:npm/a@1', detail: 'missing: discovery method' },
+                { key: 'CVE-2||none', label: 'CVE-2', detail: 'missing: discovery method' }], itemsTruncated: true }
+        const { w, card } = await mountCard({ draft: with_({ readiness: { ruleSetVersion: '6', rows: [FINDINGS] } }),
+            isWritable: true, canWriteFindingAnalysis: true })
+        expect(verbs(w).length).toBe(1)
+        await verbs(w)[0].trigger('click')
+        expect(card().emitted('fix')).toEqual([['ASSESS_FINDINGS', ['CVE-1|pkg:npm/a@1|none', 'CVE-2||none'], true]])
         w.unmount()
     })
     it('a reader: three rows and no button', async () => {

@@ -53,7 +53,7 @@
                 :can-write-org="canWriteOrg" :can-write-finding-analysis="canWriteFindingAnalysis" :busy="acts.busy.value" :still-running="stillRunning(draftOf(k))" :names="actNames" :current-user="currentUser"
                 :lifecycle="lifecycle" :head="headOf(k)" @rebuild="acts.rebuild(draftOf(k))" @discard="acts.discard(draftOf(k), actNames)"
                 @confirm="acts.confirm(draftOf(k), actNames)" @return="acts.returnToEditing(draftOf(k), actNames)"
-                @finalize="acts.finalize(draftOf(k), actNames, secondConfirmer)" @refresh="read" @fix="(verb: string) => fix(k, verb)" />
+                @finalize="acts.finalize(draftOf(k), actNames, secondConfirmer)" @refresh="read" @fix="(verb: string, keys?: string[], truncated?: boolean) => fix(k, verb, keys, truncated)" />
             <!-- The regulatory story of the head (FDAW-10 3.7): its sent, number, timeline, amend, supersede,
                  withdraw and cancel acts by their day, from the acts' snapshots only. -->
             <div v-if="timelineOf(k).length" class="submission-timeline" :data-testid="'submission-timeline-' + k">
@@ -301,7 +301,7 @@ const props = withDefaults(defineProps<{
 })
 
 const emit = defineEmits<{
-    (e: 'narrative-saved', narrative: string): void, (e: 'share', share: TeaShare): void, (e: 'fix', verb: string): void
+    (e: 'narrative-saved', narrative: string): void, (e: 'share', share: TeaShare): void, (e: 'fix', verb: string, keys?: string[], truncated?: boolean): void
 }>()
 
 const NOT_DOWNLOADABLE = 'not downloadable: no artifact version recorded'
@@ -368,9 +368,9 @@ function closePrompt () {
  * A readiness row's verb on the draft card (FDAW-16 3.8): Edit cover summary opens this panel's prompt for the
  * act `edit`; every other verb goes to the release page, which opens the dialog that fixes it.
  */
-function fix (kind: string, verb: string) {
+function fix (kind: string, verb: string, keys: string[] = [], truncated = false) {
     if (verb === 'EDIT_COVER_SUMMARY') openPrompt('edit', kind, headOf(kind))
-    else emit('fix', verb)
+    else emit('fix', verb, keys, truncated)
 }
 
 /** Start draft: the narrative prompt first for a kind that needs it, then the Start form. */
