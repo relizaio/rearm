@@ -952,6 +952,14 @@ public class ReleaseData extends RelizaDataParent implements RelizaObject, Gener
 	@JsonIgnore
 	private Boolean sbomReconcilePending = Boolean.FALSE;
 
+	/**
+	 * SAFE-36: BOM documents ReARM stored but could not analyse that the last SBOM reconcile
+	 * pass of this release read; from {@code flow_control.sbomNotAnalysableBomCount}, 0 when
+	 * absent. Never part of {@code record_data}.
+	 */
+	@JsonIgnore
+	private Integer sbomNotAnalysableBomCount = 0;
+
 	@JsonIgnore
 	public Set<UUID> getCoreParentReleases () {
 		return getParentReleases().stream().map(x -> x.getRelease()).collect(Collectors.toSet());
@@ -1128,6 +1136,7 @@ public class ReleaseData extends RelizaDataParent implements RelizaObject, Gener
 		}
 		FlowControl fc = r.getFlowControl();
 		rd.setSbomReconcilePending(fc != null && fc.sbomReconcileRequestedAt() != null);
+		rd.setSbomNotAnalysableBomCount(notAnalysableBomCountOf(fc));
 		return rd;
 	}
 
@@ -1151,7 +1160,12 @@ public class ReleaseData extends RelizaDataParent implements RelizaObject, Gener
 		}
 		FlowControl fc = r.getFlowControl();
 		rd.setSbomReconcilePending(fc != null && fc.sbomReconcileRequestedAt() != null);
+		rd.setSbomNotAnalysableBomCount(notAnalysableBomCountOf(fc));
 		return rd;
+	}
+
+	private static int notAnalysableBomCountOf(FlowControl fc) {
+		return fc == null || fc.sbomNotAnalysableBomCount() == null ? 0 : fc.sbomNotAnalysableBomCount();
 	}
 
 	public static class ReleaseDateComparator implements Comparator<ReleaseData> {

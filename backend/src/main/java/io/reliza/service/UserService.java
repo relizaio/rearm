@@ -46,10 +46,12 @@ import io.reliza.common.CommonVariables.InstallationType;
 import io.reliza.common.CommonVariables.OauthType;
 import io.reliza.common.CommonVariables.TableName;
 import io.reliza.common.CommonVariables.UserStatus;
+import io.reliza.common.LogSafe;
 import io.reliza.common.Utils;
 import io.reliza.exceptions.AccountRefusedException;
 import io.reliza.exceptions.ActionRefusedException;
 import io.reliza.exceptions.RelizaException;
+import io.reliza.model.BrandingPreset;
 import io.reliza.model.OrganizationData;
 import io.reliza.model.OrganizationData.InvitedObject;
 import io.reliza.model.OrganizationData.SsoUsersWithoutRole;
@@ -67,6 +69,8 @@ import io.reliza.model.dto.UserWebDto;
 import io.reliza.service.BrandedEmailText.EmailText;
 import io.reliza.repositories.UserRepository;
 import io.reliza.ws.RelizaConfigProps;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import jakarta.servlet.http.HttpServletResponse;
 
 @Service
@@ -110,6 +114,9 @@ public class UserService {
 
 	@Autowired
 	private PlatformTransactionManager transactionManager;
+
+	@PersistenceContext
+	private EntityManager entityManager;
 
 	/** A last-login stamp older than this is renewed at the next sign-in (D11). */
 	static final Duration LAST_LOGIN_STAMP_EVERY = Duration.ofHours(1);
@@ -233,8 +240,8 @@ public class UserService {
 	/**
 	 * Returns every user holding any permission whose {@code object} equals the
 	 * given UUID (a native JSONB scan over each user's permission array). The
-	 * caller is responsible for narrowing by scope / type / approvals — this only
-	 * does the inverse object→users lookup that the {@code Permissions} model has
+	 * caller is responsible for narrowing by scope / type / approvals - this only
+	 * does the inverse object->users lookup that the {@code Permissions} model has
 	 * no forward index for. Used by {@link ComponentTeamService} to derive a
 	 * component's team and approvers.
 	 */
@@ -600,66 +607,155 @@ public class UserService {
 		}
 	}
 	
+	/** Refusals of {@link #parsePostSignupData}; tests compare against these (SAFE-38). */
+	public static final String SIGNUP_POLICIES_REQUIRED =
+			"Accept the Terms of Service and Privacy Policy to finish creating your account.";
+	public static final String SIGNUP_ACCOUNT_NOT_FOUND = "Your account could not be found. Sign in again.";
+	public static final String SIGNUP_EMAIL_REQUIRED = "An email address is required to finish creating your account.";
+	public static final String SIGNUP_EMAIL_MISMATCH =
+			"The email address sent does not match the email address of your account.";
+	public static final String SIGNUP_EMAIL_INVALID = "The email address entered is not a valid email address.";
+	public static final String SIGNUP_VERIFICATION_SEND_FAILED = "Your account was saved, but the verification email "
+			+ "could not be sent. Wait a few minutes, then use Resend on the next screen.";
+	public static final String SIGNUP_ACCOUNT_EMAIL_INVALID_PREFIX = "The email address of your account (";
+	public static final String SIGNUP_ACCOUNT_EMAIL_NOT_CHANGEABLE = ") is not a valid email address, so no "
+			+ "verification email can be sent to it, and it cannot be changed in the application. ";
+	public static final String SIGNUP_REMEDY_SELF_HOSTED = "Ask the administrator of this installation to correct it.";
+	static final String VERIFICATION_RATE_LIMITED = "Verification rate limit exceeded. Please try again later.";
+	static final String USER_EMAIL_NOT_LOCATED = "Could not locate user email";
+
+	/**
+	 * The refusal for a stored address that would get a verification mail but fails the validator: names the
+	 * address (bounded by LogSafe), says it cannot be changed in the application, and names the remedy that exists
+	 * on this installation type (on SAAS the branding support contact, elsewhere the installation's administrator).
+	 */
+	static String accountEmailInvalidMessage (String stored, InstallationType it, BrandingPreset b) {
+		String remedy = (InstallationType.SAAS == it)
+				? "Contact " + b.supportName() + " at " + b.supportEmail() + " to have it corrected."
+				: SIGNUP_REMEDY_SELF_HOSTED;
+		return SIGNUP_ACCOUNT_EMAIL_INVALID_PREFIX + LogSafe.text(stored) + SIGNUP_ACCOUNT_EMAIL_NOT_CHANGEABLE + remedy;
+	}
+
+	private static RelizaException accountEmailInvalid (String stored, InstallationType it, BrandingPreset b) {
+		return new RelizaException(accountEmailInvalidMessage(stored, it, b));
+	}
+
+	/** Carries a refusal out of a TransactionTemplate callback, which cannot throw checked exceptions. */
+	private static final class SignupRefusal extends RuntimeException {
+		private static final long serialVersionUID = 1L;
+		private final RelizaException refusal;
+		SignupRefusal (RelizaException refusal) {
+			super(refusal.getMessage(), null, false, false);
+			this.refusal = refusal;
+		}
+		RelizaException refusal () { return refusal; }
+	}
+
+	private record VerificationChallenge (String urlSafeKey, String secret) {}
+
+	/** What the locked write of parsePostSignupData hands to the send after commit. */
+	private record PostSignupWrite (User user, String mailTarget, String urlSafeKey) {}
+
+	/**
+	 * The user row under its write lock, re-read from the database: the locked query alone returns the instance
+	 * this persistence context already manages (resolveUser loaded it); only the refresh loads the committed row.
+	 */
+	private Optional<User> getFreshUserWriteLocked (UUID userUuid) {
+		Optional<User> ou = repository.findByIdWriteLocked(userUuid);
+		ou.ifPresent(entityManager::refresh);
+		return ou;
+	}
+
+	/**
+	 * Accepts the policies for the caller's own account (SAFE-38): either saves policiesAccepted = true and
+	 * returns the saved user, or throws a RelizaException naming why nothing was saved. The checks and the write
+	 * run in one REQUIRES_NEW transaction on the locked, refreshed user row; a verification mail, when one is
+	 * due, is sent after that commit, never under the lock. Must not be called from a transaction that has
+	 * written this user row: the lock would wait for itself.
+	 */
 	public User parsePostSignupData(UUID userUuid, boolean acceptPolicies, boolean acceptMarketing,
 		String email) throws UnsupportedEncodingException, RelizaException {
-		// only proceed if policies accepted
-		boolean proceed = acceptPolicies;
-		User u = null;
-		UserData ud = null;
-		if (proceed) {
-			// locate user
-			Optional<User> ou = getUser(userUuid);
-			if (ou.isPresent()) {
-				u = ou.get();
-				ud = UserData.dataFromRecord(u);
-			} else {
-				proceed = false;
+		if (!acceptPolicies) throw new RelizaException(SIGNUP_POLICIES_REQUIRED);
+		TransactionTemplate tx = new TransactionTemplate(transactionManager);
+		tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+		PostSignupWrite w;
+		try {
+			w = tx.execute(status -> lockedPostSignupWrite(userUuid, acceptMarketing, email));
+		} catch (SignupRefusal r) {
+			throw r.refusal();
+		}
+		if (null != w.mailTarget()) {
+			boolean sent;
+			try {
+				sent = sendVerificationMail(w.mailTarget(), w.urlSafeKey());
+			} catch (RuntimeException e) {
+				log.error("Verification email after accepting policies failed for user = {}", userUuid, e);
+				sent = false;
 			}
+			if (!sent) throw new RelizaException(SIGNUP_VERIFICATION_SEND_FAILED);
 		}
-		if (proceed) {
-			// check if ud has email or email supplied
-			if (StringUtils.isEmpty(ud.getEmail()) &&
-					StringUtils.isEmpty(email)) {
-				proceed = false;
-			}
-		}
-		// if email is supplied and email is present, make sure they match
-		if (proceed && !StringUtils.isEmpty(ud.getEmail()) && StringUtils.isNotEmpty(email) && !ud.getEmail().equals(email)) {
-			log.error("Signed up user uuid = " + ud.getUuid() + " had email mismatch on signup");
-			proceed = false;
-		}
-		if (proceed && StringUtils.isNotEmpty(email)) {
-			// check to make sure it's not registered already
-			checkIfEmailAlreadyRegistered(email, ud);
-			
-			// validate email if supplied
-			// get and validate email
-			EmailValidator ev = EmailValidator.getInstance();
-			if (!ev.isValid(email)) {
-				proceed = false;
-			}
-		}
-		// all checks passed, do update
-		if (proceed) {
-			boolean isEmailVerified = false;
-			ud.setPoliciesAccepted(acceptPolicies);
-			if (StringUtils.isNotEmpty(email)) {
-				if (StringUtils.isNotEmpty(ud.getEmail())) { // Note, we already checked for email equality
-					// we may have pass-through from Reliza own keycloak here
-					isEmailVerified = ud.isPrimaryEmailVerified();
-				}
-				ud = UserData.updateUserData(ud, null, null, email, isEmailVerified, acceptMarketing, null, null, null);
-			} else {
-				ud.setAcceptMarketingOnEmail(ud.getEmail(), acceptMarketing);
-			}
-			
-
-			u = saveUser(u, Utils.dataToRecord(ud), WhoUpdated.getWhoUpdated(ud));
-			if (!isEmailVerified) u = requestEmailVerification(u, email, null, null);
-		}
-		return u;
+		return w.user();
 	}
-	
+
+	/** Part A of parsePostSignupData: every check on the locked row, then the write; nothing is written on a refusal. */
+	private PostSignupWrite lockedPostSignupWrite (UUID userUuid, boolean acceptMarketing, String email) {
+		Optional<User> ou = getFreshUserWriteLocked(userUuid);
+		if (ou.isEmpty()) throw new SignupRefusal(new RelizaException(SIGNUP_ACCOUNT_NOT_FOUND));
+		User lockedUser = ou.get();
+		UserData ud = UserData.dataFromRecord(lockedUser);
+		String stored = ud.getEmail();
+		boolean hasStored = StringUtils.isNotEmpty(stored);
+		boolean supplied = StringUtils.isNotEmpty(email);
+		if (!hasStored && !supplied) throw new SignupRefusal(new RelizaException(SIGNUP_EMAIL_REQUIRED));
+		if (hasStored && supplied && !stored.equals(email)) {
+			throw new SignupRefusal(new RelizaException(SIGNUP_EMAIL_MISMATCH));
+		}
+		// only an address that will get a verification mail is judged by the validator; a verified stored
+		// address gets no mail from this flow
+		boolean mailDue = !(hasStored && ud.isPrimaryEmailVerified());
+		String target = hasStored ? stored : email;
+		if (mailDue && !EmailValidator.getInstance().isValid(target)) {
+			throw new SignupRefusal(hasStored
+					? accountEmailInvalid(stored, getInstallationType(), brandingService.current().values())
+					: new RelizaException(SIGNUP_EMAIL_INVALID));
+		}
+		if (supplied) {
+			try {
+				checkIfEmailAlreadyRegistered(email, ud);
+			} catch (RelizaException re) {
+				throw new SignupRefusal(re);
+			}
+		}
+		VerificationChallenge challenge = null;
+		if (mailDue) {
+			// with no stored address there is no entry for the target yet, so no earlier challenge to rate limit
+			if (hasStored && !ud.isVerificationRateLimitAllowed(stored)) {
+				throw new SignupRefusal(new RelizaException(VERIFICATION_RATE_LIMITED));
+			}
+			challenge = newVerificationChallenge(target);
+		}
+		UserData toSave;
+		if (hasStored) {
+			// set only what accepting the policies changes; every other stored field (status among them) keeps its value
+			ud.setPoliciesAccepted(true);
+			ud.setAcceptMarketingOnEmail(stored, acceptMarketing);
+			if (mailDue && !ud.updateEmail(stored, challenge.secret(), null, null)) {
+				throw new SignupRefusal(new RelizaException(USER_EMAIL_NOT_LOCATED));
+			}
+			toSave = ud;
+		} else {
+			toSave = UserData.updateUserData(ud, null, null, email, false, acceptMarketing, null, null, null);
+			// the factory does not carry status
+			toSave.setStatus(ud.getStatus());
+			toSave.setPoliciesAccepted(true);
+			if (!toSave.updateEmail(email, challenge.secret(), null, null)) {
+				throw new SignupRefusal(new RelizaException(USER_EMAIL_NOT_LOCATED));
+			}
+		}
+		User u = saveUser(lockedUser, Utils.dataToRecord(toSave), WhoUpdated.getWhoUpdated(toSave));
+		return mailDue ? new PostSignupWrite(u, target, challenge.urlSafeKey()) : new PostSignupWrite(u, null, null);
+	}
+
 	/**
 	 * This method should be used when a new user joins organization following invite link
 	 * @param ud
@@ -826,35 +922,45 @@ public class UserService {
 		
 		// check rate limit
 		if (!ud.isVerificationRateLimitAllowed(email)) {
-			throw new RelizaException("Verification rate limit exceeded. Please try again later.");
+			throw new RelizaException(VERIFICATION_RATE_LIMITED);
 		}
 		
-		// generate key
-		StringBuilder keyBuilder = new StringBuilder();
-		for (int i=0; i<2; i++) {
-			keyBuilder.append(KeyGenerators.string().generateKey());
-		}
-		String key = keyBuilder.toString();
-		key = encryptionService.encrypt(email) + CommonVariables.JOIN_SECRET_SEPARATOR + key;
-		String urlSafeKey = URLEncoder.encode(key, StandardCharsets.UTF_8.toString());
-		Argon2PasswordEncoder encoder = Argon2PasswordEncoder.defaultsForSpringSecurity_v5_8();
-		String secret = encoder.encode(urlSafeKey);
+		VerificationChallenge challenge = newVerificationChallenge(email);
 		// set verification requirement into user data
-		var setChallenge = ud.updateEmail(email, secret, makePrimary, acceptMarketing);
+		var setChallenge = ud.updateEmail(email, challenge.secret(), makePrimary, acceptMarketing);
 		if (!setChallenge) {
-		    throw new RelizaException("Could not locate user email");
+		    throw new RelizaException(USER_EMAIL_NOT_LOCATED);
 		}
 		if (StringUtils.isEmpty(email)) email = ud.getEmail();
 		// send email to user
-		EmailText verify = BrandedEmailText.verifyEmail(brandingService.current().values(),
-				relizaConfigProps.getBaseuri(), urlSafeKey);
-		boolean sentEmail = emailService.sendEmail(List.of(email), verify.subject(), "text/html", verify.body());
+		boolean sentEmail = sendVerificationMail(email, challenge.urlSafeKey());
 		if (!sentEmail) {
 			throw new RelizaException("Internal error sending email"); 
 		} else {
 			var recordData = Utils.dataToRecord(ud);
 			return saveUser(u, recordData, WhoUpdated.getWhoUpdated(ud));
 		}
+	}
+
+	/** A verification key for the address and the Argon2 hash of it that is stored as the challenge. */
+	private VerificationChallenge newVerificationChallenge (String email) {
+		StringBuilder keyBuilder = new StringBuilder();
+		for (int i=0; i<2; i++) {
+			keyBuilder.append(KeyGenerators.string().generateKey());
+		}
+		String key = keyBuilder.toString();
+		key = encryptionService.encrypt(email) + CommonVariables.JOIN_SECRET_SEPARATOR + key;
+		String urlSafeKey = URLEncoder.encode(key, StandardCharsets.UTF_8);
+		Argon2PasswordEncoder encoder = Argon2PasswordEncoder.defaultsForSpringSecurity_v5_8();
+		String secret = encoder.encode(urlSafeKey);
+		return new VerificationChallenge(urlSafeKey, secret);
+	}
+
+	/** Sends the verification link for the key; the answer of EmailService.sendEmail. */
+	private boolean sendVerificationMail (String email, String urlSafeKey) {
+		EmailText verify = BrandedEmailText.verifyEmail(brandingService.current().values(),
+				relizaConfigProps.getBaseuri(), urlSafeKey);
+		return emailService.sendEmail(List.of(email), verify.subject(), "text/html", verify.body());
 	}
 
 	public Optional<UserData> verifyEmail(String secret, UserData ud) {

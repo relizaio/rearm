@@ -15,7 +15,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-import io.reliza.common.Utils.ArtifactBelongsTo;
 import io.reliza.model.ArtifactData.ArtifactType;
 import io.reliza.model.ReleaseData;
 import io.reliza.model.WhoUpdated;
@@ -40,7 +39,7 @@ class ArtifactImportRegistryIntegrationTest {
 		assertTrue(AopUtils.isAopProxy(vex));
 
 		Transactional tx = AopUtils.getTargetClass(vex).getMethod("dispatch", UUID.class, ArtifactDto.class,
-				ReleaseData.class, ArtifactBelongsTo.class, byte[].class, WhoUpdated.class)
+				ReleaseData.class, ImportOrigin.class, byte[].class, ImportAuthority.class, WhoUpdated.class)
 			.getAnnotation(Transactional.class);
 		assertEquals(Propagation.REQUIRES_NEW, tx.propagation());
 	}

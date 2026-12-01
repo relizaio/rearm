@@ -6,11 +6,13 @@ package io.reliza.service;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 
 import org.springframework.stereotype.Service;
 
 import io.reliza.model.AnalysisScope;
 import io.reliza.model.AnalysisState;
+import io.reliza.model.ImportDemotionReason;
 import io.reliza.model.ImportMode;
 import io.reliza.model.IssuerClass;
 import io.reliza.model.TrustAction;
@@ -30,7 +32,14 @@ import io.reliza.model.VulnAnalysisData;
  *      different suppression class for (org, location, findingId, findingType):
  *           combined = STAGE
  *           demotionReason = BROADER_SCOPE_CONFLICT
+ *   5. if combined == AUTO_ACCEPT and a VulnAnalysis exists at the same scope and the same
+ *      scopeUuid with different suppression class (either direction):
+ *           combined = STAGE
+ *           demotionReason = SAME_SCOPE_CONFLICT      (SAFE-1 REQ-106)
  * </pre>
+ *
+ * Steps 4 and 5 are data rules: they hold on every pipeline path, credential-less system importers
+ * included, so an import never silently moves a person's same-scope triage to the other class.
  *
  * Shared by inbound artifact imports. VEX is the first user, with {@link VexTrustGate}
  * as its gate; other import types supply their own gate result. Formerly VexVerdictResolver.
@@ -41,8 +50,10 @@ import io.reliza.model.VulnAnalysisData;
 @Service
 public class ImportVerdictResolver {
 
-    public static final String DEMOTION_REASON_BROADER_SCOPE = "BROADER_SCOPE_CONFLICT";
-    public static final String DEMOTION_REASON_SEVERITY_MISSING = "SEVERITY_MISSING";
+    /** {@link ImportDemotionReason#BROADER_SCOPE_CONFLICT}'s name; kept for callers on other branches. */
+    public static final String DEMOTION_REASON_BROADER_SCOPE = ImportDemotionReason.BROADER_SCOPE_CONFLICT.name();
+    /** {@link ImportDemotionReason#SEVERITY_MISSING}'s name; kept for callers on other branches. */
+    public static final String DEMOTION_REASON_SEVERITY_MISSING = ImportDemotionReason.SEVERITY_MISSING.name();
 
     /**
      * Steps 2-3 for any import type: the type's own trust-gate default combined with the user's
@@ -59,17 +70,38 @@ public class ImportVerdictResolver {
         return resolve(VexTrustGate.defaultAction(issuerClass, state), userMode);
     }
 
-    /** Full v1.2 precedence chain including step 4 (broader-scope conflict guard). */
+    /**
+     * Full precedence chain: steps 1-3, then the broader-scope guard (step 4), then the same-scope
+     * guard (step 5, SAFE-1 REQ-106) on the candidate's own scope and object.
+     */
     public Verdict resolveWithConflictCheck(
             IssuerClass issuerClass, AnalysisState state, ImportMode userMode,
-            AnalysisScope candidateScope, List<VulnAnalysisData> existingRows) {
+            AnalysisScope candidateScope, UUID candidateScopeUuid, List<VulnAnalysisData> existingRows) {
         Verdict initial = resolve(issuerClass, state, userMode);
         if (initial.action() != TrustAction.AUTO_ACCEPT) return initial;
         Optional<VulnAnalysisData> conflict = findBroaderConflict(existingRows, candidateScope, state);
         if (conflict.isPresent()) {
-            return new Verdict(TrustAction.STAGE, DEMOTION_REASON_BROADER_SCOPE);
+            return new Verdict(TrustAction.STAGE, ImportDemotionReason.BROADER_SCOPE_CONFLICT.name());
+        }
+        if (hasSameScopeConflict(existingRows, candidateScope, candidateScopeUuid, state)) {
+            return new Verdict(TrustAction.STAGE, ImportDemotionReason.SAME_SCOPE_CONFLICT.name());
         }
         return initial;
+    }
+
+    /**
+     * A row of {@code existingRows} at the candidate's own scope and object whose state is in the
+     * other suppression class. Same class with another state, or the same scope of another object,
+     * is no conflict.
+     */
+    private boolean hasSameScopeConflict(List<VulnAnalysisData> existingRows, AnalysisScope candidateScope,
+            UUID candidateScopeUuid, AnalysisState candidateState) {
+        if (existingRows == null || existingRows.isEmpty() || candidateScope == null || candidateScopeUuid == null) {
+            return false;
+        }
+        return existingRows.stream()
+            .filter(r -> r.getScope() == candidateScope && candidateScopeUuid.equals(r.getScopeUuid()))
+            .anyMatch(r -> isSuppressing(r.getAnalysisState()) != isSuppressing(candidateState));
     }
 
     /**
@@ -113,7 +145,8 @@ public class ImportVerdictResolver {
         };
     }
 
-    private static boolean isSuppressing(AnalysisState state) {
+    /** NOT_AFFECTED, FALSE_POSITIVE and RESOLVED suppress a finding; every other state does not. */
+    static boolean isSuppressing(AnalysisState state) {
         return state == AnalysisState.NOT_AFFECTED
             || state == AnalysisState.FALSE_POSITIVE
             || state == AnalysisState.RESOLVED;

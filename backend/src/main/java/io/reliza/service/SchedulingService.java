@@ -114,6 +114,9 @@ public class SchedulingService {
     SbomComponentService sbomComponentService;
 
     @Autowired
+    SafetyContextRecheckService safetyContextRecheckService;
+
+    @Autowired
     SbomOverlayRuleService sbomOverlayRuleService;
 
     @Autowired
@@ -303,6 +306,14 @@ public class SchedulingService {
 						log.error("sweepUnmappedBomArtifacts failed", e);
 					}
 
+					// SAFE-3 REQ-312: recheck safety levels still waiting on a reconcile the
+					// completion hook missed (up to 20 releases per tick, round robin).
+					try {
+						safetyContextRecheckService.sweep(20);
+					} catch (Exception e) {
+						log.error("safetyContextRecheckService.sweep failed", e);
+					}
+
 					// GC orphaned canonical components (unreferenced + unbucketed):
 					// post-sweep stripped-era leftovers that otherwise occupy the
 					// enrichment window and stall counts forever with no pull path
@@ -328,6 +339,17 @@ public class SchedulingService {
 						sbomComponentService.sweepStaleCanonicalQualifiers(200);
 					} catch (Exception e) {
 						log.error("sweepStaleCanonicalQualifiers failed", e);
+					}
+
+					// SAFE-12 repair job: resolve the artifact_canonical_map rows written before
+					// V125 (no content digest) through the reconcile's own resolution, 500 per tick:
+					// a fresh row is stamped, a row whose artifact was re-uploaded in place moves to
+					// a canonical of its current content and its holders are requested. Steady state:
+					// only rows of digest-less artifacts are read, with no write.
+					try {
+						sbomComponentService.sweepLegacyCanonicalDigests(500);
+					} catch (Exception e) {
+						log.error("sweepLegacyCanonicalDigests failed", e);
 					}
 
 					// Retry releases whose after-commit product auto-integration didn't fully

@@ -51,7 +51,6 @@ import io.reliza.service.AuthorizationService;
 import io.reliza.service.AuthorizationService.VerifiedProgrammaticKey;
 import io.reliza.service.ProgrammaticReleaseTargetService;
 import io.reliza.service.ProgrammaticReleaseTargetService.ProgrammaticReleaseTarget;
-import io.reliza.service.ProgrammaticReleaseTargetService.RbacKeyPolicy;
 import io.reliza.service.BranchService;
 import io.reliza.service.GetComponentService;
 import io.reliza.service.GetDeliverableService;
@@ -212,10 +211,12 @@ public class DeliverableDataFetcher {
 
 		// Resolve and authorize the target release and variant (by release UUID, component+version
 		// or the variant's release): only the authorized component's, in the key's org; anything
-		// else reads "not found". RBAC keys are not accepted on this mutation.
+		// else reads "not found". RBAC keys (FREEFORM, USER, FEDERATED) are authorized like
+		// addArtifactProgrammatic: RESOURCE WRITE on the release's component, capped by the owner for
+		// a USER key; a key that may not write it reads not found.
 		ProgrammaticReleaseTarget target = programmaticReleaseTargetService.resolveProgrammaticReleaseTarget(ahp,
 				(String) addDeliverablesInputMap.get(CommonVariables.COMPONENT_FIELD), releaseUuidStr, version,
-				variantUuidStr, RbacKeyPolicy.REFUSED);
+				variantUuidStr);
 		Optional<ReleaseData> ord = Optional.of(target.release());
 		Optional<VariantData> ovd = target.variant();
 		WhoUpdated wu = target.whoUpdated();

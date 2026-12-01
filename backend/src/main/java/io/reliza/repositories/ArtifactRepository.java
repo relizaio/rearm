@@ -329,4 +329,38 @@ public interface ArtifactRepository extends CrudRepository<Artifact, UUID> {
 	 */
 	@Query(value = VariableQueries.FIND_ARTIFACTS_CONTAINING_ARTIFACT, nativeQuery = true)
 	List<Artifact> findContainingArtifacts(@Param("artUuidAsString") String artUuidAsString);
+
+	/**
+	 * Every REARM value of one artifact's committed record (SAFE-12 REQ-1222), one row per REARM
+	 * record, folded by CanonicalContentPolicy.rearmDigestOfValues. A plain read: no artifacts row
+	 * lock. Primary key.
+	 */
+	@Query(value = """
+			SELECT d->>'digest'
+			FROM rearm.artifacts a,
+			     jsonb_array_elements(CASE WHEN jsonb_typeof(a.record_data->'digestRecords') = 'array'
+			                               THEN a.record_data->'digestRecords' ELSE '[]'::jsonb END) d
+			WHERE a.uuid = :uuid AND d->>'scope' = 'REARM'
+			""", nativeQuery = true)
+	List<String> findRearmDigest(@Param("uuid") UUID uuid);
+
+	/** One REARM record of one artifact, as {@link #findRearmDigests} returns it. */
+	interface ArtifactRearmDigest {
+		UUID getArtifactUuid();
+		String getDigest();
+	}
+
+	/**
+	 * The REARM records of the given artifacts (SAFE-12 REQ-1210, the rebuild's drift check), one row
+	 * per record, folded per artifact by the caller. The uuids travel as one comma-joined parameter
+	 * (SbomComponentService.joinUuids). Primary key.
+	 */
+	@Query(value = """
+			SELECT a.uuid AS artifactUuid, d->>'digest' AS digest
+			FROM rearm.artifacts a,
+			     jsonb_array_elements(CASE WHEN jsonb_typeof(a.record_data->'digestRecords') = 'array'
+			                               THEN a.record_data->'digestRecords' ELSE '[]'::jsonb END) d
+			WHERE a.uuid = ANY(CAST(string_to_array(:uuids, ',') AS uuid[])) AND d->>'scope' = 'REARM'
+			""", nativeQuery = true)
+	List<ArtifactRearmDigest> findRearmDigests(@Param("uuids") String uuids);
 }

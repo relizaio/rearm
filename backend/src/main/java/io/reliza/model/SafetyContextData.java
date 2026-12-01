@@ -20,9 +20,12 @@ import lombok.EqualsAndHashCode;
  * safety integrity level that an imported CycloneDX 2.0 asset declares for a component, the
  * scope target it applies to, how the trust gate classified it, and where it came from.
  *
- * <p>Identity (the ACTIVE-record upsert key, see V106): org, scope, scopeUuid, componentPurl,
+ * <p>Identity (the ACTIVE-record upsert key, see V123): org, scope, scopeUuid, componentPurl,
  * schemeKey, blueprintRefId, assetRefId. The level is a declaration by the issuer;
  * {@link #verificationStatus} says ReARM has not verified it.
+ *
+ * <p>Package line (SAFE-2, index in V124): the identity without scope target and with the purl
+ * cut to its {@link #packageBase}, so every version of one package's asset level compares.
  */
 @Data
 @EqualsAndHashCode(callSuper = false)
@@ -33,21 +36,50 @@ public abstract class SafetyContextData extends RelizaDataParent implements Reli
 	/** How a level text mapped onto its scheme's scale. */
 	public enum LevelNote { OK, UNMAPPED, DECOMPOSITION, CUSTOM_SCHEME }
 
-	/** The level compared with the ACTIVE record at the same identity. */
+	/**
+	 * The level compared with its baseline: the strictest comparison over the sources of
+	 * {@link ComparedWith} (SAFE-2), NEW when none exists.
+	 */
 	public enum LevelChange { NEW, UNCHANGED, UPGRADE, DOWNGRADE, UNCOMPARABLE }
+
+	/**
+	 * The comparison source that gave {@link #levelChange}. Declaration order is the tie order
+	 * when several sources give the same outcome.
+	 */
+	public enum ComparedWith {
+		/** The most specific ACTIVE level the release shows for this exact purl, at this scope or broader. */
+		SHOWN_ON_RELEASE,
+		/** The latest ACTIVE level of the package line in the component's family (the whole org at ORG scope). */
+		LATEST_FOR_PACKAGE,
+		/** The latest ACTIVE level of the package line on the release's own scope chain, at this scope or broader. */
+		LATEST_ON_CHAIN,
+		/** The level the release shows carried from another version of the package. */
+		CARRIED_ON_RELEASE
+	}
 
 	/** ReARM does not verify imported declarations in v1; every row says so. */
 	public enum VerificationStatus { UNVERIFIED }
 
-	/** The trust-gate row that decided the outcome; one value per decision row. */
+	/**
+	 * The trust-gate row that decided the outcome; one value per decision row.
+	 * NO_FINDING_ANALYSIS_WRITE: the uploading credential lacks Finding Analysis write at the
+	 * import's target, so the level staged (SAFE-1 REQ-102). WIDE_SCOPE is historical: rows stored by
+	 * earlier builds carry it; it is no longer written.
+	 */
 	public enum GateRule {
 		DOWNGRADE, THIRD_PARTY_STAGE, SELF_AUTO, VENDOR_CUSTOM, VENDOR_UNMAPPED,
 		VENDOR_DECOMPOSITION, VENDOR_BOTTOM, VENDOR_AUTO, INTRA_ASSET_CONFLICT,
-		UNMATCHED, AMBIGUOUS, SBOM_PENDING, UNCOMPARABLE, WIDE_SCOPE
+		UNMATCHED, AMBIGUOUS, SBOM_PENDING, UNCOMPARABLE, WIDE_SCOPE, NO_FINDING_ANALYSIS_WRITE
 	}
 
-	/** Facts recorded alongside the gate outcome; not decision rows. */
-	public enum Note { CROSS_DOC_CONFLICT, USER_MODE_STAGE, OVERRIDE_IGNORED }
+	/**
+	 * Facts recorded alongside the gate outcome; not decision rows. INVENTORY_NOT_ANALYSABLE (SAFE-36): the
+	 * purl is not in the release's analysed SBOM and a BOM document on the release could not be analysed.
+	 */
+	public enum Note {
+		CROSS_DOC_CONFLICT, USER_MODE_STAGE, OVERRIDE_IGNORED, RECHECKED_AFTER_RECONCILE, NOT_IN_RELEASE_INVENTORY,
+		INVENTORY_NOT_ANALYSABLE
+	}
 
 	/** How the asset's component purl matched the release inventory. */
 	public enum MatchStatus { MATCHED, UNMATCHED, AMBIGUOUS, SBOM_PENDING }
@@ -102,6 +134,55 @@ public abstract class SafetyContextData extends RelizaDataParent implements Reli
 	@JsonProperty("sourceAssertionJson") private String sourceAssertionJson;
 	@JsonProperty("sourceAssertionHash") private String sourceAssertionHash;
 	@JsonProperty("uploadedBy") private UUID uploadedBy;
+	/** The component of the release the level was uploaded on: family membership of the package line. */
+	@JsonProperty("releaseComponent") private UUID releaseComponent;
+
+	// Baseline (SAFE-2)
+	/** The record of the comparison source that gave {@link #levelChange}; null with NEW. */
+	@JsonProperty("comparedRecordUuid") private UUID comparedRecordUuid;
+	@JsonProperty("comparedWith") private ComparedWith comparedWith;
+
+	/** A level's identity without its scope target. */
+	public record LevelKey(String componentPurl, String schemeKey, String blueprintRefId, String assetRefId) {}
+
+	/** A package line: the level key with the purl cut to its package base. */
+	public record LineKey(String packageBase, String schemeKey, String blueprintRefId, String assetRefId) {}
+
+	/**
+	 * The package base of a stored canonical purl: cut at the first {@code ?} or {@code #}, then at
+	 * the first {@code @}. A canonical purl percent-encodes {@code @} in namespace and name, so the
+	 * first raw {@code @} is the version separator. Qualifiers and subpath are dropped. The SQL twin
+	 * is {@code VariableQueries.SAFETY_CONTEXT_PACKAGE_BASE} (V124's index expression).
+	 */
+	public static String packageBase(String canonicalPurl) {
+		if (canonicalPurl == null) return null;
+		String s = canonicalPurl;
+		int hash = s.indexOf('#');
+		if (hash >= 0) s = s.substring(0, hash);
+		int query = s.indexOf('?');
+		if (query >= 0) s = s.substring(0, query);
+		int at = s.indexOf('@');
+		return at >= 0 ? s.substring(0, at) : s;
+	}
+
+	/** The advisory lock key of the package line: org, package base, scheme. */
+	public static String lineLockKey(SafetyContextData d) {
+		return String.join("|", d.getOrg().toString(), packageBase(d.getComponentPurl()), d.getSchemeKey());
+	}
+
+	/** This level's identity without its scope target; null refs read as "". */
+	public LevelKey levelKey() {
+		return new LevelKey(componentPurl, schemeKey, orEmpty(blueprintRefId), orEmpty(assetRefId));
+	}
+
+	/** This level's package line; null refs read as "". */
+	public LineKey lineKey() {
+		return new LineKey(packageBase(componentPurl), schemeKey, orEmpty(blueprintRefId), orEmpty(assetRefId));
+	}
+
+	private static String orEmpty(String s) {
+		return s == null ? "" : s;
+	}
 
 	@Override
 	public UUID getResourceGroup() {
@@ -154,5 +235,8 @@ public abstract class SafetyContextData extends RelizaDataParent implements Reli
 		this.sourceAssertionJson = other.sourceAssertionJson;
 		this.sourceAssertionHash = other.sourceAssertionHash;
 		this.uploadedBy = other.uploadedBy;
+		this.releaseComponent = other.releaseComponent;
+		this.comparedRecordUuid = other.comparedRecordUuid;
+		this.comparedWith = other.comparedWith;
 	}
 }
