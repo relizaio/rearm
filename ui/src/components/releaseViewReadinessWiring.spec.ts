@@ -56,6 +56,19 @@ describe('the readiness verbs are wired into ReleaseView (FDAW-16 3.8)', () => {
         expect(code).toMatch(/<vulnerability-modal[\s\S]*?:initial-show-suppressed="currentShowSuppressed"[\s\S]*?\/>/)
     })
 
+    it('Confirm for this release opens the dialog for the release; a confirmation reads the draft again (FDAW-165 3.9)', () => {
+        const body = functionBody('onReadinessFix')
+        expect(body).toMatch(/verb === 'CONFIRM_ORG_ASSESSMENTS' && updatedRelease\.value\?\.uuid\) \{\s*showConfirmOrgAssessments\.value = true/)
+        const tag = code.slice(code.indexOf('<ConfirmOrgAssessmentsModal'), code.indexOf('/>', code.indexOf('<ConfirmOrgAssessmentsModal')))
+        expect(tag).toMatch(/v-model:show="showConfirmOrgAssessments"/)
+        expect(tag).toMatch(/:release-uuid="updatedRelease\.uuid"/)
+        expect(tag).toMatch(/:component-name="updatedRelease\?\.componentDetails\?\.name"/)
+        expect(tag).toMatch(/:release-version="updatedRelease\?\.version"/)
+        expect(tag).toMatch(/@confirmed="onOrgAssessmentsConfirmed"/)
+        expect(panelTag()).toMatch(/ref="submissionsPanel"/)
+        expect(functionBody('onOrgAssessmentsConfirmed')).toContain('await submissionsPanel.value?.read?.()')
+    })
+
     it('the panel gets the Finding Analysis Write fact, not organization write (FDAW-17 3.10)', () => {
         expect(panelTag()).toMatch(/:can-write-finding-analysis="canWriteFindingAnalysisHere"/)
         expect(code).toMatch(/const canWriteFindingAnalysisHere[^=]*= computed\(\(\): boolean =>\s*canWriteFindingAnalysis\(/)

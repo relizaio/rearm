@@ -2368,7 +2368,15 @@
                             :tea-acting="teaActing !== null"
                             @narrative-saved="onSubmissionNarrativeSaved"
                             @share="shareWithCustomers"
-                            @fix="onReadinessFix" />
+                            @fix="onReadinessFix"
+                            ref="submissionsPanel" />
+                        <ConfirmOrgAssessmentsModal
+                            v-if="updatedRelease?.uuid"
+                            v-model:show="showConfirmOrgAssessments"
+                            :release-uuid="updatedRelease.uuid"
+                            :component-name="updatedRelease?.componentDetails?.name"
+                            :release-version="updatedRelease?.version"
+                            @confirmed="onOrgAssessmentsConfirmed" />
                     </div>
                 </n-tab-pane>
                 <n-tab-pane name="meta" tab="Meta">
@@ -2822,6 +2830,7 @@ import CreateSourceCodeEntry from '@/components/CreateSourceCodeEntry.vue'
 import SbomScorePanel from '@/components/SbomScorePanel.vue'
 import ArtifactScanStatusPanel from '@/components/ArtifactScanStatusPanel.vue'
 import ReleaseSubmissionsPanel from '@/components/ReleaseSubmissionsPanel.vue'
+import ConfirmOrgAssessmentsModal from '@/components/ConfirmOrgAssessmentsModal.vue'
 import { submissionHistoryText, submissionsAvailable } from '@/utils/submissions'
 import { historyActionColumn, historyScopeColumn } from '@/utils/releaseHistoryRender'
 import VulnerabilityModal from '@/components/VulnerabilityModal.vue'
@@ -5729,6 +5738,17 @@ async function onReadinessFix (verb: string) {
     else if (verb === 'ASSESS_FINDINGS' && updatedRelease.value?.uuid) {
         await viewDetailedVulnerabilitiesForRelease(updatedRelease.value.uuid, '', '', { kevOnly: false, showSuppressed: true })
     }
+    // FDAW-165 3.9: the organization-wide assessments of this release, each confirmable for it
+    else if (verb === 'CONFIRM_ORG_ASSESSMENTS' && updatedRelease.value?.uuid) {
+        showConfirmOrgAssessments.value = true
+    }
+}
+
+/** FDAW-165 3.9: the dialog for row 19, and the panel's draft read again after a confirmation (it now says rebuild). */
+const showConfirmOrgAssessments = ref(false)
+const submissionsPanel = ref<any>(null)
+async function onOrgAssessmentsConfirmed () {
+    await submissionsPanel.value?.read?.()
 }
 
 /**
