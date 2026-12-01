@@ -231,7 +231,7 @@ async function fetchProposals () {
         if (props.releaseUuid) {
             if (seq === requestSeq) loadError.value = graphqlRefusalText(err)
         } else {
-            Swal.fire('Error!', commonFunctions.parseGraphQLError(err.message), 'error')
+            Swal.fire({ titleText: 'Error!', text: commonFunctions.parseGraphQLError(err.message), icon: 'error' })
         }
     } finally {
         if (seq === requestSeq) loading.value = false
@@ -393,7 +393,7 @@ async function doReject () {
         emit('changed')
         await fetchProposals()
     } catch (err: any) {
-        Swal.fire('Error!', commonFunctions.parseGraphQLError(err.message), 'error')
+        Swal.fire({ titleText: 'Error!', text: commonFunctions.parseGraphQLError(err.message), icon: 'error' })
     } finally {
         acting.value = false
     }

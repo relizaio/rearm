@@ -230,7 +230,57 @@ class GraphQlSchemaEnumSyncTest {
 			entry("DeviceWindowSource", "io.reliza.service.saas.DeviceLifecycleResolver$WindowSource"),
 			// Ambiguous: CommonVariables.IntegrateType (FOLLOW/TARGET/NONE) backs MarketingRelease,
 			// which shares this schema enum; the full set lives on the instance plan DTO.
-			entry("IntegrateType", "io.reliza.model.dto.saas.InstanceProductMapPlanDto$IntegrateType"));
+			entry("IntegrateType", "io.reliza.model.dto.saas.InstanceProductMapPlanDto$IntegrateType"),
+			// TPF-181: the enums of upstream sources (ReARM Pro)
+			entry("UpstreamSourceKind", "io.reliza.model.saas.upstream.UpstreamSourceData$UpstreamSourceKind"),
+			entry("UpstreamSourceStatus", "io.reliza.model.saas.upstream.UpstreamSourceData$UpstreamSourceStatus"),
+			entry("UpstreamDocumentClass", "io.reliza.model.saas.upstream.UpstreamSourceData$UpstreamDocumentClass"),
+			entry("UpstreamCredentialKind", "io.reliza.model.saas.upstream.UpstreamSourceData$UpstreamCredentialKind"),
+			entry("UpstreamProbeState", "io.reliza.model.saas.upstream.UpstreamProbeState"),
+			entry("UpstreamProbeResult", "io.reliza.model.saas.upstream.UpstreamProbeResult"),
+			// TPF-182 (child 1, TPF-191): the enums of following upstream items (ReARM Pro)
+			entry("UpstreamItemKind", "io.reliza.model.saas.upstream.UpstreamItemKind"),
+			entry("UpstreamBackfillKind", "io.reliza.model.saas.upstream.UpstreamBackfillKind"),
+			entry("UpstreamPreRelease", "io.reliza.model.saas.upstream.UpstreamPreRelease"),
+			entry("UpstreamPreReleaseRecognition", "io.reliza.model.saas.upstream.UpstreamPreReleaseRecognition"),
+			entry("UpstreamDepthBasis", "io.reliza.model.saas.upstream.UpstreamDepthBasis"),
+			entry("UpstreamDepthFit", "io.reliza.model.saas.upstream.UpstreamDepthFit"),
+			entry("UpstreamDepthOrigin", "io.reliza.model.saas.upstream.UpstreamDepthOrigin"),
+			entry("UpstreamItemMapping", "io.reliza.model.saas.upstream.UpstreamItemMapping"),
+			entry("UpstreamItemUpdateState", "io.reliza.model.saas.upstream.UpstreamItemUpdateState"),
+			entry("UpstreamPreparationState", "io.reliza.model.saas.upstream.UpstreamPreparationState"),
+			entry("UpstreamPreparationFailure", "io.reliza.model.saas.upstream.UpstreamPreparationFailure"),
+			// TPF-182 (child 2, TPF-192): the enums of the follow and its runs (ReARM Pro)
+			entry("UpstreamFollowStatus", "io.reliza.model.saas.upstream.UpstreamFollowStatus"),
+			entry("UpstreamDriftBehaviour", "io.reliza.model.saas.upstream.UpstreamDriftBehaviour"),
+			entry("UpstreamRunKind", "io.reliza.model.saas.upstream.UpstreamRunKind"),
+			entry("UpstreamRunOrigin", "io.reliza.model.saas.upstream.UpstreamRunOrigin"),
+			entry("UpstreamRunState", "io.reliza.model.saas.upstream.UpstreamRunState"),
+			entry("UpstreamRunStop", "io.reliza.model.saas.upstream.UpstreamRunStop"),
+			// TPF-182 child 3 (TPF-193): the engine's release rows and references.
+			entry("UpstreamReleaseState", "io.reliza.model.saas.upstream.UpstreamReleaseState"),
+			entry("UpstreamReleaseFailure", "io.reliza.model.saas.upstream.UpstreamReleaseFailure"),
+			entry("UpstreamReleaseIntegrity", "io.reliza.model.saas.upstream.UpstreamReleaseIntegrity"),
+			entry("UpstreamComponentRefState", "io.reliza.model.saas.upstream.UpstreamComponentRefState"),
+			// TPF-182 child 4 (TPF-194): the ingested snapshot
+			entry("UpstreamFileOutcome", "io.reliza.model.saas.upstream.UpstreamFileOutcome"),
+			entry("UpstreamFileReason", "io.reliza.model.saas.upstream.UpstreamFileReason"),
+			// TPF-183 child 2 (TPF-198): the presence of an ingested release or document
+			entry("UpstreamPresence", "io.reliza.model.saas.upstream.UpstreamPresence"),
+			entry("UpstreamDriftKind", "io.reliza.model.UpstreamDriftKind"),
+			// TPF-183 child 5 (TPF-201): one release by TEI
+			entry("UpstreamOneOffState", "io.reliza.model.saas.upstream.UpstreamOneOffState"),
+			entry("UpstreamOneOffFailure", "io.reliza.model.saas.upstream.UpstreamOneOffFailure"),
+			// TPF-184 child 2 (TPF-203): the import of a stored supplier VEX document
+			entry("UpstreamVexImportState", "io.reliza.model.saas.upstream.UpstreamVexImportState"),
+			entry("UpstreamVexImportReason", "io.reliza.model.saas.upstream.UpstreamVexImportReason"),
+			// TPF-184 child 4 (TPF-205): the per-source re-serve setting
+			entry("UpstreamDocumentReServing", "io.reliza.model.saas.upstream.UpstreamDocumentReServing"),
+			// TPF-242: what a saved upstream source offers
+			entry("UpstreamIdentifierType", "io.reliza.model.saas.upstream.UpstreamIdentifierType"),
+			entry("UpstreamOfferFailure", "io.reliza.model.saas.upstream.UpstreamOfferFailure"),
+			entry("UpstreamOfferNext", "io.reliza.model.saas.upstream.UpstreamOfferNext"),
+			entry("UpstreamOfferCut", "io.reliza.model.saas.upstream.UpstreamOfferCut"));
 	/* ---- end PRO_ONLY ------------------------------------------------------------------------ */
 
 	/** Schema enums that intentionally have no Java enum to compare against. */
@@ -296,6 +346,11 @@ class GraphQlSchemaEnumSyncTest {
 
 	@Test
 	void everySchemaEnumMatchesItsJavaEnum() {
+		// FDAW-93 row 46 (FDAW-31 row 46): the retired outcome enum is on neither side; the act's kind is the control
+		assertTrue(schemaEnums.containsKey("SubmissionActKind") && javaEnumsBySimpleName.containsKey("SubmissionActKind"),
+				"control: the act kind is read on both sides");
+		assertTrue(!schemaEnums.containsKey("SubmissionActOutcome"), "no schema enum SubmissionActOutcome");
+		assertTrue(!javaEnumsBySimpleName.containsKey("SubmissionActOutcome"), "no Java enum SubmissionActOutcome");
 		List<String> problems = new ArrayList<>();
 		int compared = 0;
 		for (Map.Entry<String, Set<String>> e : schemaEnums.entrySet()) {

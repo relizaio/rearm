@@ -4,6 +4,9 @@ import {
     validateAttestation,
     isEmptyAttestation,
     attestationVariables,
+    replacesStoredDate,
+    attestationClaimConflict,
+    unknownChanged,
     MILESTONE_FIELD_TO_TYPE,
     MILESTONE_TYPE_TO_FIELD,
     type AttestationForm,
@@ -22,7 +25,28 @@ export interface ExistingAttestation {
     endOfLifeDate?: string | null
     supportNotes?: string | null
     supportMilestones?: Array<{ milestoneType: string, date?: string | null, notes?: string | null }>
+    /** The stored end-of-support justified unknown (FDAW-14), when no date can be given. */
+    endOfSupportUnknown?: { code: string, text?: string | null, bulkAct?: string | null } | null
 }
+
+/**
+ * What a save writes to (FDAW-15 3.6): a component row by its uuid, or a described vendored
+ * node of a release by its name and version, which the server keys itself. A bare string is
+ * the component uuid, the form every caller used before the vendored target existed.
+ */
+export type AttestTarget =
+    | { kind: 'component', uuid: string }
+    | { kind: 'vendored', releaseUuid: string, name: string, version: string | null }
+
+/** The identity variables of a target: the uuid, or releaseUuid, name and version and no uuid. */
+export function attestTargetKeys (target: string | AttestTarget): Record<string, unknown> {
+    if (typeof target === 'string') return { sbomComponentUuid: target }
+    if (target.kind === 'component') return { sbomComponentUuid: target.uuid }
+    return { releaseUuid: target.releaseUuid, name: target.name, version: target.version }
+}
+
+/** The identity keys a set may carry; a set holding only these and a reason writes nothing. */
+const TARGET_KEYS = ['sbomComponentUuid', 'releaseUuid', 'name', 'version']
 
 const MILESTONE_FIELDS = [
     'endOfGuaranteedSupportDate', 'endOfSupportDate', 'endOfLifeDate'
@@ -73,6 +97,23 @@ export function useAttestationForm () {
         // happen by itself: state is preserved when omitted, so saving without this leaves
         // the row withdrawn and still uncounted while every other field updates.
         form.state = existing.attestationState === 'WITHDRAWN' ? 'ATTESTED' : null
+        // A row that holds an unknown opens on it, showing the current code and text; a new
+        // choice replaces them (3.2a rule 2).
+        if (existing.endOfSupportUnknown?.code) {
+            form.endOfSupportMode = 'UNKNOWN'
+            form.endOfSupportUnknownCode = existing.endOfSupportUnknown.code
+            form.endOfSupportUnknownText = existing.endOfSupportUnknown.text ?? ''
+        }
+    }
+
+    /** Choosing Justified unknown on a row that holds a date: the editor offers the replace, with a reason. */
+    function replacesDate (): boolean {
+        return replacesStoredDate(form, seededRef.value as any)
+    }
+
+    /** FDAW-161 3.8: the values this save would leave contradict; a warning only, Save stays enabled. */
+    function claimConflict (): boolean {
+        return attestationClaimConflict(form, seededRef.value as any)
     }
 
     /** Re-asserting a withdrawn claim is a reversal; the audit row is its only trace. */
@@ -186,6 +227,11 @@ export function useAttestationForm () {
                 }
             }
             if (set.state !== undefined) seeded.attestationState = set.state
+            if (set.endOfSupportUnknown !== undefined) seeded.endOfSupportUnknown = set.endOfSupportUnknown
+            if (set.clearEndOfSupportUnknown) seeded.endOfSupportUnknown = null
+            if (Array.isArray(set.clearMilestones) && set.clearMilestones.includes('END_OF_SUPPORT')) {
+                seeded.endOfSupportDate = null
+            }
         }
         seededRef.value = { ...seeded }
         // Re-seed ONLY the milestones that landed. Re-seeding all of them would overwrite a
@@ -226,6 +272,10 @@ export function useAttestationForm () {
                     + ' the note is stored against the date, so set the date first.')
             }
         }
+        if (replacesDate() && !form.reason.trim()) {
+            out.push(`Replacing the date ${seededRef.value?.endOfSupportDate} with a justified unknown needs a`
+                + ' reason: the audit row is the only record that the date was removed.')
+        }
         if (needsJustificationDecision()) {
             out.push('A date changed. Confirm the recorded basis still holds, or revise it --'
                 + ' it was written for the previous dates.')
@@ -246,6 +296,7 @@ export function useAttestationForm () {
             || (form.party ?? null) !== (seeded.supportParty ?? null)
             || editedMilestoneNotes().length > 0
             || form.clearJustification || form.clearMilestones.length > 0
+            || form.clearEndOfSupportUnknown || unknownChanged(form, seeded as any)
     }
 
     /**
@@ -275,12 +326,16 @@ export function useAttestationForm () {
     /** Milestone types whose notes the operator has edited. */
     function editedMilestoneNotes (): string[] {
         return Object.keys(form.milestoneNotes)
+            // No date is sent in UNKNOWN mode, so the END_OF_SUPPORT notes have nothing to ride on.
+            .filter(t => !(t === 'END_OF_SUPPORT' && form.endOfSupportMode === 'UNKNOWN'))
             .filter(t => (form.milestoneNotes as any)[t].trim() !== storedNote(t))
     }
 
     /** Variables for this save, diffed against what the form was seeded with. */
-    function variables (sbomComponentUuid: string): Record<string, unknown> {
-        return attestationVariables(sbomComponentUuid, form, seededRef.value as any)
+    function variables (target: string | AttestTarget): Record<string, unknown> {
+        const facts = attestationVariables('', form, seededRef.value as any)
+        delete facts.sbomComponentUuid
+        return { ...attestTargetKeys(target), ...facts }
     }
 
     /**
@@ -297,13 +352,13 @@ export function useAttestationForm () {
      * milestone. The diff rule is "never send a date the operator did not touch" -- editing
      * its notes counts as touching it.
      */
-    function variableSets (sbomComponentUuid: string): Array<Record<string, unknown>> {
+    function variableSets (target: string | AttestTarget): Array<Record<string, unknown>> {
         const sets: Array<Record<string, unknown>> = []
-        const base = variables(sbomComponentUuid)
+        const base = variables(target)
         // A reason on its own is not a change. It annotates one, so a base set carrying
         // nothing but the id and a reason would write an audit revision explaining an edit
         // that never happened.
-        const substantive = Object.keys(base).filter(k => k !== 'sbomComponentUuid' && k !== 'reason')
+        const substantive = Object.keys(base).filter(k => !TARGET_KEYS.includes(k) && k !== 'reason')
         if (substantive.length > 0) sets.push(base)
         const reason = form.reason.trim()
         for (const type of editedMilestoneNotes()) {
@@ -311,7 +366,7 @@ export function useAttestationForm () {
             const date = (form as any)[field]
             if (!date) continue
             const set: Record<string, unknown> = {
-                sbomComponentUuid,
+                ...attestTargetKeys(target),
                 [field]: date,
                 supportNotes: (form.milestoneNotes as any)[type].trim()
             }
@@ -333,6 +388,8 @@ export function useAttestationForm () {
         canUseNothingPublished,
         open,
         isUnRetract,
+        replacesDate,
+        claimConflict,
         milestoneChanged,
         needsJustificationDecision,
         confirmJustification,

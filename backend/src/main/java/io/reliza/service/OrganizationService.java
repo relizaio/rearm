@@ -59,6 +59,7 @@ import io.reliza.common.CommonVariables.UserStatus;
 import io.reliza.common.EditedListValidation;
 import io.reliza.common.SafeRegex;
 import io.reliza.common.SidPurlUtils;
+import io.reliza.common.TxUtils;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.common.Utils;
 import io.reliza.model.BrandingPreset;
@@ -845,6 +846,34 @@ public class OrganizationService {
 	}
 
 	/**
+	 * Writes the organization level of the FDA premarket (preview) switch (FDAW-164 3.2): the plain
+	 * read-modify-save of {@link #updateSettings}, and the transition logged after the commit with the actor's
+	 * uuid only, as the second confirmer's is. The instance level is checked by the caller
+	 * ({@code FdaPremarketSwitchService.setOn}).
+	 *
+	 * @return the updated organization
+	 */
+	@Transactional
+	public OrganizationData setFdaPremarketOn(@NonNull UUID orgUuid, boolean on, @NonNull WhoUpdated wu)
+			throws RelizaException {
+		OrganizationData od = getOrganizationService.getOrganizationData(orgUuid)
+				.orElseThrow(() -> new RelizaException("Organization not found: " + orgUuid));
+		OrganizationData.Settings settings = null == od.getSettings() ? new OrganizationData.Settings()
+				: od.getSettings();
+		boolean wasOn = settings.isFdaPremarketSwitchedOn();
+		settings.setFdaPremarketOn(on);
+		od.setSettings(settings);
+		Organization org = getOrganizationService.getOrganization(orgUuid)
+				.orElseThrow(() -> new RelizaException("Organization not found: " + orgUuid));
+		Organization savedOrg = saveOrganization(org, Utils.dataToRecord(od), wu);
+		if (wasOn != on) {
+			TxUtils.afterCommitOrNow(() -> log.info("FDA_PREMARKET_ON changed for org {}: {} -> {} by user {}",
+					orgUuid, wasOn, on, wu.getLastUpdatedBy()));
+		}
+		return OrganizationData.orgDataFromDbRecord(savedOrg);
+	}
+
+	/**
 	 * Updates organization settings from the given patch. Null fields on the patch are ignored
 	 * (leave the existing value unchanged). INHERIT on branchSuffixMode is invalid here.
 	 *
@@ -958,10 +987,23 @@ public class OrganizationService {
 				settings.setSupportInjection(now);
 				// Logged only on a real transition, and only the ACTOR'S UUID: WhoUpdated is a
 				// Lombok @Data, so logging it whole renders lastUpdatedIp into the log. The
-				// one actor-logging precedent in this tree logs the uuid alone.
+				// one actor-logging precedent in this tree logs the uuid alone. Written after the
+				// commit, so a rolled-back change leaves no line (FDAW-18, F-19).
 				if (was != now) {
-					log.info("SUPPORT_INJECTION changed for org {}: {} -> {} by user {}",
-							orgUuid, was, now, wu.getLastUpdatedBy());
+					TxUtils.afterCommitOrNow(() -> log.info("SUPPORT_INJECTION changed for org {}: {} -> {} by user {}",
+							orgUuid, was, now, wu.getLastUpdatedBy()));
+				}
+			}
+
+			// The second confirmer of a package (FDAW-1 O4): a patch that omits it leaves it alone, and
+			// the transition is logged as the support injection's is, after the commit, actor's uuid only.
+			if (null != settingsPatch.getSubmissionSecondConfirmer()) {
+				boolean wasOn = settings.isSubmissionSecondConfirmerOn();
+				boolean nowOn = settingsPatch.getSubmissionSecondConfirmer();
+				settings.setSubmissionSecondConfirmer(nowOn);
+				if (wasOn != nowOn) {
+					TxUtils.afterCommitOrNow(() -> log.info("SUBMISSION_SECOND_CONFIRMER changed for org {}: {} -> {} by user {}",
+							orgUuid, wasOn, nowOn, wu.getLastUpdatedBy()));
 				}
 			}
 

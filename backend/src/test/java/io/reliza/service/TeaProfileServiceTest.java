@@ -58,6 +58,7 @@ import io.reliza.model.WhoUpdated;
 import io.reliza.model.dto.TeaProfileInputDto;
 import io.reliza.repositories.TeaProfileRepository;
 import io.reliza.service.TeaProfileService.TeaCaller;
+import io.reliza.service.TeaPublicationService.PublishedCounts;
 import io.reliza.service.oss.OssPerspectiveService;
 import io.reliza.service.oss.OssPerspectiveService.TeaPerspectiveRef;
 import io.reliza.ws.RelizaConfigProps;
@@ -259,10 +260,10 @@ class TeaProfileServiceTest extends TeaProfileServiceTestBase {
 	void thePublishedCountDelegatesToThePublicationEngine() {
 		TeaPublicationService publications = mock(TeaPublicationService.class);
 		ReflectionTestUtils.setField(service, "teaPublicationService", publications);
-		when(publications.countPublishedResolvingTo(org, TeaProfileScope.ORGANIZATION, null)).thenReturn(7);
-		when(publications.countPublishedResolvingTo(org, TeaProfileScope.COMPONENT, cd.getUuid())).thenReturn(2);
-		assertEquals(7, service.countPublishedReleasesResolvingTo(org, TeaProfileScope.ORGANIZATION, null));
-		assertEquals(2, service.countPublishedReleasesResolvingTo(org, TeaProfileScope.COMPONENT, cd.getUuid()));
+		when(publications.countPublishedResolvingTo(org, TeaProfileScope.ORGANIZATION, null)).thenReturn(new PublishedCounts(7, 9));
+		when(publications.countPublishedResolvingTo(org, TeaProfileScope.COMPONENT, cd.getUuid())).thenReturn(new PublishedCounts(2, 2));
+		assertEquals(new PublishedCounts(7, 9), service.countPublishedReleasesResolvingTo(org, TeaProfileScope.ORGANIZATION, null));
+		assertEquals(new PublishedCounts(2, 2), service.countPublishedReleasesResolvingTo(org, TeaProfileScope.COMPONENT, cd.getUuid()));
 		verify(publications).countPublishedResolvingTo(org, TeaProfileScope.ORGANIZATION, null);
 		verify(publications).countPublishedResolvingTo(org, TeaProfileScope.COMPONENT, cd.getUuid());
 	}

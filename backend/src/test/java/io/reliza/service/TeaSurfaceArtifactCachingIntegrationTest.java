@@ -205,14 +205,17 @@ public class TeaSurfaceArtifactCachingIntegrationTest extends TeaSurfaceArtifact
 
 	// 19
 	@Test
-	void aMissingBlobIsA500AndABrokenDocumentIsUnknown() throws Exception {
+	void aMissingBlobIsA503AndABrokenDocumentIsUnknown() throws Exception {
 		ArtWorld w = artifactWorld();
 		Art nosig = w.pub().nosig();
 		retained.remove(nosig.sha256());
 		ZonedDateTime since = ZonedDateTime.now();
 		try (TeaLogCapture logs = TeaLogCapture.of(TeaArtifactSurfaceService.class)) {
 			HttpResponse<String> r = get(url(w, nosig, String.valueOf(nosig.revision()), "/download"), null);
-			assertNotTeaError(r, 500, "Internal Server Error", "a blob that is gone");
+			// FDAW-79 3.3: the rig's read fails with a RelizaException, which is Unreadable: 503 without a body
+			assertEquals(503, r.statusCode(), "a blob that cannot be read: " + r.body());
+			assertEquals("", r.body());
+			assertEquals("no-store", header(r, "Cache-Control"));
 			assertEquals(1, logs.errors().size(), logs.errors().toString());
 		}
 		assertEquals(200, get(url(w, nosig, "latest", ""), null).statusCode(), "the metadata still serves");

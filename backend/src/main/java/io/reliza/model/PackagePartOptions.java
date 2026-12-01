@@ -89,12 +89,13 @@ public record PackagePartOptions(PackagePartSelection selection, SuppressedFindi
 	}
 
 	/**
-	 * Every null replaced by its default: the selection by {@code defaultSelection}, suppressed and
-	 * in-triage findings EXCLUDE, the VEX format CYCLONEDX_VEX, the artifact types an empty list.
+	 * Every null replaced by its default: the selection by {@code defaultSelection}, suppressed findings
+	 * INCLUDE (each listed and marked as suppressed, FDAW-17 3.2a), in-triage findings EXCLUDE, the VEX
+	 * format CYCLONEDX_VEX, the artifact types an empty list. A stored value is never replaced.
 	 */
 	public PackagePartOptions filled(PackagePartSelection defaultSelection) {
 		return new PackagePartOptions(null != selection ? selection : defaultSelection,
-				null != suppressedFindings ? suppressedFindings : SuppressedFindings.EXCLUDE,
+				null != suppressedFindings ? suppressedFindings : SuppressedFindings.INCLUDE,
 				null != inTriageFindings ? inTriageFindings : InTriageFindings.EXCLUDE,
 				null != vexFormat ? vexFormat : VexDocumentFormat.CYCLONEDX_VEX,
 				null != artifactTypes ? artifactTypes : List.of());

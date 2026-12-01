@@ -635,6 +635,21 @@ class VariableQueries {
 			+ "ORDER BY r.created_date desc LIMIT cast (:limitAsStr as bigint) "
 			+ "OFFSET cast (:offsetAsStr as bigint)";
 
+	/**
+	 * The releases of a branch that carry a line order, highest first (TPF-182, design 3.5.1): the first step of
+	 * a branch's window, served by the partial index releases_branch_line_order (V106). Answers nothing for a
+	 * branch that never held an ingested release.
+	 */
+	protected static final String FIND_LINE_ORDERED_RELEASES_OF_BRANCH = "select * from rearm.releases r where r.record_data->>'"
+			+ CommonVariables.BRANCH_FIELD + "' = :branchUuidAsString and r.record_data->>'"
+			+ CommonVariables.LINE_ORDER_FIELD + "' is not null order by (r.record_data->>'"
+			+ CommonVariables.LINE_ORDER_FIELD + "') collate \"C\" desc LIMIT cast (:limitAsStr as bigint)";
+
+	protected static final String FIND_LINE_ORDERED_RELEASES_OF_BRANCH_UP_TO_DATE = "select * from rearm.releases r where r.record_data->>'"
+			+ CommonVariables.BRANCH_FIELD + "' = :branchUuidAsString and r.record_data->>'"
+			+ CommonVariables.LINE_ORDER_FIELD + "' is not null and r.created_date < :upToDate order by (r.record_data->>'"
+			+ CommonVariables.LINE_ORDER_FIELD + "') collate \"C\" desc LIMIT cast (:limitAsStr as bigint)";
+
 	protected static final String FIND_ALL_RELEASES_OF_BRANCH_WHERE_IN_SCE = "select * from rearm.releases r where r.record_data->>'"
 			+ CommonVariables.BRANCH_FIELD + "' = :branchUuidAsString "
 			+ "and r.record_data->>'" + CommonVariables.SOURCE_CODE_ENTRY_FIELD + "' in (:sces) "
@@ -2075,12 +2090,15 @@ class VariableQueries {
 				ORDER BY created_date DESC
 			""";
 
-	// Dedupe key is the full per-target identity: (org, artifact, statementHash, scope, scopeUuid).
-	// One inbound VEX statement can resolve to several scope-targets (e.g. COMPONENT-scope on a
-	// purl that hits N components) and each target gets its own proposal; keying dedupe only on
-	// (org, artifact, hash) collapses across targets and trips IncorrectResultSizeDataAccess once
-	// a re-upload sees more than one prior row. See ai-plans/vex_imports/05_staging_entity_proposal.md
-	// section "Per-target dedupe".
+	// A proposal is one statement's word about one location at one target: its identity for
+	// supersession is (org, artifact, statementHash, scope, scopeUuid, location). One inbound VEX
+	// statement can resolve to several scope-targets, and several of its references can resolve to
+	// the same target at different locations (e.g. three components of one release), so several
+	// rows per (org, artifact, statementHash, scope, scopeUuid) are normal; both finders return
+	// every row, in uuid order so that two transactions lock the same rows in the same order.
+	// See ai-plans/vex_imports/05_staging_entity_proposal.md section "Per-target dedupe".
+	//
+	// The five-part key: every proposal of a statement at a target, whatever its location.
 	protected static final String FIND_VEX_PROPOSAL_DEDUPE = """
 			SELECT * FROM rearm.vex_statement_proposals
 				WHERE record_data->>'org' = :orgUuidAsString
@@ -2088,6 +2106,35 @@ class VariableQueries {
 				AND record_data->>'sourceStatementHash' = :sourceStatementHash
 				AND record_data->>'scope' = :scope
 				AND record_data->>'scopeUuid' = :scopeUuidAsString
+				ORDER BY uuid
+			""";
+
+	// The six-part key: the proposals of a statement at a target and one location. The location
+	// is the minimized purl of the reference, which can be null, hence the null-safe comparison.
+	protected static final String FIND_VEX_PROPOSAL_DEDUPE_AT_LOCATION = """
+			SELECT * FROM rearm.vex_statement_proposals
+				WHERE record_data->>'org' = :orgUuidAsString
+				AND record_data->>'sourceArtifact' = :sourceArtifactAsString
+				AND record_data->>'sourceStatementHash' = :sourceStatementHash
+				AND record_data->>'scope' = :scope
+				AND record_data->>'scopeUuid' = :scopeUuidAsString
+				AND record_data->>'location' IS NOT DISTINCT FROM CAST(:location AS text)
+				ORDER BY uuid
+			""";
+
+	// The rows an artifact already holds per (statementHash, scope, scopeUuid), whatever their
+	// status and location, for the given statement hashes: what the import's plan reads before its
+	// first write. Uses vex_statement_proposals_dedupe_idx like the two finders above.
+	protected static final String COUNT_VEX_PROPOSALS_BY_STATEMENT_AND_TARGET = """
+			SELECT record_data->>'sourceStatementHash' AS sourceStatementHash,
+					record_data->>'scope' AS scope,
+					record_data->>'scopeUuid' AS scopeUuid,
+					count(*) AS n
+				FROM rearm.vex_statement_proposals
+				WHERE record_data->>'org' = :orgUuidAsString
+				AND record_data->>'sourceArtifact' = :sourceArtifactAsString
+				AND record_data->>'sourceStatementHash' = ANY(CAST(:hashes AS text[]))
+				GROUP BY 1, 2, 3
 			""";
 
 	protected static final String FIND_VEX_PROPOSAL_BY_ARTIFACT = """

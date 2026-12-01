@@ -52,6 +52,7 @@ import io.reliza.model.AgentTaskInput.InputScope;
 import io.reliza.model.AgentTaskInput.InputResolution;
 import io.reliza.model.AgentTaskInput.InputKind;
 import io.reliza.model.ComponentData;
+import io.reliza.model.ComponentData.ComponentKind;
 import io.reliza.model.AgentBoardData;
 import io.reliza.model.AgentTaskInput.RequiredInput;
 import io.reliza.model.AgentBoardData.BoardPause;
@@ -178,17 +179,19 @@ public class AgentBoardService {
 			throws RelizaException {
 		List<UUID> wantedPerspectives = null == perspectives ? List.of()
 				: new ArrayList<>(new java.util.LinkedHashSet<>(perspectives));
+		// The target is judged first, so perspective rule 2 only ever names a row of this org; the
+		// perspective block (and its consent rule) still runs before the board name is looked up.
+		if (orgUuid == null) throw new RelizaException("Board requires an org");
+		if (target == null) throw new RelizaException("Board requires a target component -- the node it builds");
+		validateTarget(target, orgUuid);
 		if (!wantedPerspectives.isEmpty()) {
 			List<String> problems = boardPerspectiveService.problems(orgUuid, target, wantedPerspectives, List.of(), consent);
 			if (!problems.isEmpty()) throw new RelizaException(String.join("; ", problems));
 		}
-		if (orgUuid == null) throw new RelizaException("Board requires an org");
 		if (StringUtils.isBlank(name)) throw new RelizaException("Board requires a name");
 		if (repository.findByOrgAndName(orgUuid.toString(), name).isPresent()) {
 			throw new RelizaException("Board named " + name + " already exists in this org");
 		}
-		if (target == null) throw new RelizaException("Board requires a target component -- the node it builds");
-		validateTarget(target, orgUuid);
 		AgentBoardData bd = new AgentBoardData();
 		bd.setOrg(orgUuid);
 		bd.setName(name);
@@ -470,15 +473,25 @@ public class AgentBoardService {
 	}
 
 	/**
-	 * The board's node must be an active component of the board's own org. Deliberately not
-	 * restricted to PRODUCT: a board may build a leaf component, and in the top-down flow the
-	 * node is often a shell created alongside the board, before anything hangs off it.
+	 * The board's node must be an active component or product of the board's own org that is not a
+	 * board document component. Deliberately not restricted to PRODUCT: a board may build a leaf
+	 * component, and in the top-down flow the node is often a shell created alongside the board,
+	 * before anything hangs off it.
+	 *
+	 * <p>Existence and own org are decided before anything else is read from the row, and a uuid
+	 * of another organization is refused as not found, on purpose: the archived and kind texts can
+	 * then only answer for a row of the caller's own org, and no answer confirms that a uuid exists
+	 * elsewhere.
 	 */
 	private void validateTarget(UUID target, UUID orgUuid) throws RelizaException {
+		String notFound = "Target component not found: " + target;
 		ComponentData cd = getComponentService.getComponentData(target)
-				.orElseThrow(() -> new RelizaException("Target component not found: " + target));
-		if (!orgUuid.equals(cd.getOrg())) throw new RelizaException("Target component belongs to another organization");
+				.orElseThrow(() -> new RelizaException(notFound));
+		if (!orgUuid.equals(cd.getOrg())) throw new RelizaException(notFound);
 		if (StatusEnum.ARCHIVED == cd.getStatus()) throw new RelizaException("Target component is archived");
+		if (ComponentKind.BOARD_DOCUMENT == cd.getKind()) {
+			throw new RelizaException("Target component is a board document component; a board builds a component or product");
+		}
 	}
 
 	/**

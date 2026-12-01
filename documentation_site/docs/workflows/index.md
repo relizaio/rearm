@@ -13,6 +13,7 @@ sidebarDepth: 2
 - [Auditing Findings](./auditing-findings)
 - [Importing VEX](./importing-vex)
 - [Safety Context](./safety-context)
+- [Supplier Intake over TEA (ReARM Pro)](./supplier-intake)
 - [Supply Chain Forensics](./supply-chain-forensics)
 - [Exporting Compliance Artifacts](./exporting-compliance-artifacts)
 - [Regulatory Packages and Submissions (ReARM Pro)](./regulatory-packages)

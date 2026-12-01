@@ -264,7 +264,7 @@ The **History** tab of each release shows who added or updated each artifact and
 
 ### Scoring the export
 
-Beside **Export**, **Score** checks the document the export would give you, with the same content options,
+Beside **Export**, **Check this export** checks the document the export would give you, with the same content options,
 against the CISA 2026 minimum elements and the FDA premarket SBOM expectations, and shows the
 report in the same dialog. It applies to the CycloneDX 1.6 (JSON) format. See
 [Scoring an SBOM for CISA 2026 and FDA Readiness](./sbom-scoring).
@@ -318,8 +318,7 @@ differ from the organization selected in the header. When that setting is off th
 organization admin turns it on in **Organization Settings -> Support disclosure export**. While
 ReARM checks the setting, or when it cannot, the switch is greyed out and the export follows the
 organization setting. A greyed-out switch sends nothing, so the organization setting decides. A
-server that does not offer the option at all (a ReARM CE installation before its next sync) shows
-no switch, and says so.
+server that does not offer the option at all (an older version) shows no switch, and says so.
 
 | Setting | Effect |
 |---|---|
@@ -360,8 +359,8 @@ removed: if an SBOM must not disclose them, remove them before you upload it (fo
 options for excluding evidence and formulation).
 
 **Always kept: `metadata.tools`.** ReARM's own entry (`io.reliza` / `rearm`) names the ReARM
-version that produced the export (the deployment's ReARM version; `26.08.95` when the deployment
-does not set one), and stays with both settings: ReARM generated the merged
+version that produced the export (the deployment's ReARM version (`REARM_PRODUCT_VERSION`, which
+the Pro chart sets from its appVersion); no version when the deployment does not set one), and stays with both settings: ReARM generated the merged
 document and wrote any support disclosure in it, so a reader needs to see it among the tools.
 The tools that produced the SBOMs you uploaded -- your SBOM generator, your build plugin, your
 scanner -- are carried into merged and aggregated exports beside it.
@@ -409,8 +408,9 @@ served document either way. Only the marker is withheld.
 
 ### When a server does not support them
 
-These arguments reach a ReARM CE installation only at its next sync from Pro. Against a backend
-that does not declare them, the export modal falls back to a request without them, tells you once
+ReARM Community Edition and ReARM Pro both have these arguments, the two switches and the
+organization setting. Against a backend that does not declare them (an older version), the export
+modal falls back to a request without them, tells you once
 that the options were ignored, and then says so permanently beside the metadata options rather
 than leaving them looking live. **Omitting the arguments on the API has the same effect and is not an
 error** -- it is the pre-existing contract.
@@ -546,7 +546,7 @@ VDR exports can optionally be scoped to a historical point in time:
 
 | Option | Description |
 |---|---|
-| **Include Suppressed** | Include findings in `FALSE_POSITIVE` or `NOT_AFFECTED` state |
+| **Include Suppressed** | Include findings in `FALSE_POSITIVE`, `NOT_AFFECTED` or `RESOLVED` state |
 | **Up To Date** | Snapshot findings as of a specific date |
 | **Target Lifecycle** | Snapshot findings as of when the release reached a specific lifecycle stage |
 | **Target Approval** | *(ReARM Pro)* Snapshot findings as of a specific approval entry |
@@ -631,16 +631,16 @@ When **CycloneDX 1.6 (JSON) BOV** is selected, additional options become availab
 
 | Option | Description |
 |---|---|
-| **Include Suppressed** | Include `FALSE_POSITIVE` / `NOT_AFFECTED` findings |
+| **Include closed findings** | Include findings in `FALSE_POSITIVE`, `NOT_AFFECTED` or `RESOLVED` state (closed findings) |
 | **Include Analysis** | Embed the current triage state for each vulnerability |
 
 Violations and Weaknesses are not included in the BOV — the spec covers only vulnerabilities.
 
 ## Download Log
 
-The **Download Log** (accessible under **Organization Settings → Download Log**, visible to org admins only) records SBOM, VDR, and VEX download events in your organization. Each entry shows:
+The **Download Log** (accessible under **Organization Settings → Download Log**, visible to org admins only) records downloads and exports in your organization: artifact downloads, SBOM, VDR, VEX and CLE exports, reads through TEA, and, of a regulatory package, zip downloads of a version, draft zip downloads and record-of-review exports. Each entry shows:
 
-- **Download type** (`SBOM_EXPORT`, `VDR_EXPORT`, `VEX_EXPORT`)
+- **Download type**, shown by its label: Artifact Download, Raw Artifact Download, SBOM Export, VDR Export, VEX Export, CLE Export, TEA Download, and in ReARM Pro Package Zip Download, Draft Zip Download and Record of Review Export
 - **Metadata options** -- the two per-export flags exactly as the caller sent them. An omitted
   argument is recorded as absent rather than as `false`, so an auditor reconstructing what a
   submitted document contained can tell "the default applied" from "the caller asked for less"
@@ -649,6 +649,6 @@ The **Download Log** (accessible under **Organization Settings → Download Log*
 - **Downloaded by** — the user who triggered the export
 - **IP address** and **timestamp**
 
-> **Scope:** The Download Log only records server-side exports from the Release view (SBOM, VDR, VEX). Client-side exports such as BOV and PDF are not logged, nor are OBOM exports.
+> **Scope:** The Download Log records server-side downloads and exports. A package zip, a draft zip and a record-of-review export are each recorded before the first byte is sent. Printing a package's statement from the package page is recorded as the raw artifact download it starts with; what the browser then prints or saves is not. Client-side exports such as BOV and PDF are not logged, nor are OBOM exports.
 
 The log is useful for compliance audits to demonstrate when and how vulnerability or SBOM data was accessed.

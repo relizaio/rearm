@@ -12,7 +12,10 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -33,6 +36,7 @@ import io.reliza.model.TeaPublicationData;
 import io.reliza.service.TeaProfileResolver.TeaProfileSource;
 import io.reliza.service.TeaProfileResolver.TeaResolutionStatus;
 import io.reliza.service.TeaProfileResolver.TeaResolvedProfile;
+import io.reliza.service.TeaPublicationService.PublishedCounts;
 import io.reliza.service.TeaPublicationService.TeaConcealReason;
 import io.reliza.service.TeaPublicationService.TeaExposureState;
 import io.reliza.service.TeaPublicationService.TeaPublicationExposure;
@@ -140,6 +144,32 @@ class TeaPublicationExposureTest extends TeaPublicationServiceTestBase {
 		assertConcealed(direct, TeaConcealReason.PUBLISHING_DISABLED);
 	}
 
+	/**
+	 * Task FDAW-96, architecture row 10a: the surface serves a published head to anyone exactly when the shared
+	 * predicate {@link TeaAuthorizationService#servesAnyone} holds for its component's resolution.
+	 */
+	@Test
+	void aPublicationIsPublicExactlyWhenThePredicateHolds() {
+		UUID direct = seedHead(component, null, TeaPublicationState.PUBLISHED);
+		Map<String, TeaResolvedProfile> rs = new LinkedHashMap<>();
+		TeaProfileData n1 = profile(TeaVisibility.PRIVATE);
+		n1.setPublishing(TeaPublishing.DISABLED);
+		rs.put("N1", resolvedFromOrg(n1));
+		rs.put("N2", resolvedFromOrg(profile(TeaVisibility.PRIVATE)));
+		rs.put("D", resolvedFromOrg(disabled()));
+		rs.put("E", resolvedFromOrg(profile(TeaVisibility.PUBLIC)));
+		rs.put("X", new TeaResolvedProfile(TeaResolutionStatus.CONFLICT, TeaProfileSource.PERSPECTIVE, null, null,
+				List.of()));
+		List<String> lines = new ArrayList<>();
+		for (Map.Entry<String, TeaResolvedProfile> en : rs.entrySet()) {
+			resolutions.put(component.getUuid(), en.getValue());
+			lines.add(en.getKey() + ": " + exposure(direct).state() + " "
+					+ TeaAuthorizationService.servesAnyone(en.getValue()));
+		}
+		assertEquals(List.of("N1: CONCEALED false", "N2: PRIVATE false", "D: CONCEALED false", "E: PUBLIC true",
+				"X: CONCEALED false"), lines);
+	}
+
 	@Test
 	void aCascadeChildWhoseOwnerIsMissingForeignHiddenOrCancelledIsConcealed() {
 		ComponentData product = component("p", ComponentType.PRODUCT);
@@ -232,17 +262,25 @@ class TeaPublicationExposureTest extends TeaPublicationServiceTestBase {
 		resolutions.put(c.getUuid(), resolvedFromOrg(profile));
 		resolutions.put(d.getUuid(), new TeaResolvedProfile(TeaResolutionStatus.RESOLVED, TeaProfileSource.COMPONENT,
 				d.getUuid(), profile, List.of()));
-		UUID productPub = seedHead(product, null, TeaPublicationState.PUBLISHED);
-		seedHead(a, null, TeaPublicationState.PUBLISHED);
-		seedHead(b, null, TeaPublicationState.PUBLISHED);
-		seedHead(c, productPub, TeaPublicationState.PUBLISHED);
-		seedHead(d, null, TeaPublicationState.HIDDEN);
+		UUID productPub = atVersion(seedHead(product, null, TeaPublicationState.PUBLISHED), 3);
+		atVersion(seedHead(a, null, TeaPublicationState.PUBLISHED), 1);
+		atVersion(seedHead(b, null, TeaPublicationState.PUBLISHED), 2);
+		atVersion(seedHead(c, productPub, TeaPublicationState.PUBLISHED), 4);
+		atVersion(seedHead(d, null, TeaPublicationState.HIDDEN), 5);
 
-		assertEquals(1, service.countPublishedResolvingTo(ORG, TeaProfileScope.COMPONENT, a.getUuid()));
-		assertEquals(1, service.countPublishedResolvingTo(ORG, TeaProfileScope.PERSPECTIVE, perspective));
-		assertEquals(2, service.countPublishedResolvingTo(ORG, TeaProfileScope.ORGANIZATION, null),
+		assertEquals(1, service.countPublishedResolvingTo(ORG, TeaProfileScope.COMPONENT, a.getUuid()).releases());
+		assertEquals(1, service.countPublishedResolvingTo(ORG, TeaProfileScope.PERSPECTIVE, perspective).releases());
+		assertEquals(2, service.countPublishedResolvingTo(ORG, TeaProfileScope.ORGANIZATION, null).releases(),
 				"the product and C, which resolves to the organization itself and through its owner: once");
-		assertEquals(0, service.countPublishedResolvingTo(ORG, TeaProfileScope.COMPONENT, d.getUuid()));
+		assertEquals(0, service.countPublishedResolvingTo(ORG, TeaProfileScope.COMPONENT, d.getUuid()).releases());
+		// FDAW-38 row 14: the versions over exactly the heads that count
+		assertEquals(new PublishedCounts(1, 1), service.countPublishedResolvingTo(ORG, TeaProfileScope.COMPONENT, a.getUuid()));
+		assertEquals(new PublishedCounts(1, 2), service.countPublishedResolvingTo(ORG, TeaProfileScope.PERSPECTIVE, perspective));
+		assertEquals(new PublishedCounts(2, 7), service.countPublishedResolvingTo(ORG, TeaProfileScope.ORGANIZATION, null),
+				"3 of the product and 4 of C, added once; the hidden head's 5 never");
+		assertEquals(PublishedCounts.NONE, service.countPublishedResolvingTo(ORG, TeaProfileScope.COMPONENT, d.getUuid()));
+		assertEquals(new PublishedCounts(0, 0), service.countPublishedResolvingTo(null, TeaProfileScope.ORGANIZATION, null));
+		assertEquals(new PublishedCounts(0, 0), service.countPublishedResolvingTo(ORG, null, null));
 		verify(resolver, never()).resolveForComponent(any(ComponentData.class), any());
 	}
 
@@ -257,9 +295,15 @@ class TeaPublicationExposureTest extends TeaPublicationServiceTestBase {
 		UUID owner = seedHead(x, null, TeaPublicationState.PUBLISHED);
 		seedHead(component, owner, TeaPublicationState.PUBLISHED);
 
-		assertEquals(1, service.countPublishedResolvingTo(ORG, TeaProfileScope.PERSPECTIVE, perspective));
-		assertEquals(2, service.countPublishedResolvingTo(ORG, TeaProfileScope.COMPONENT, x.getUuid()),
+		assertEquals(1, service.countPublishedResolvingTo(ORG, TeaProfileScope.PERSPECTIVE, perspective).releases());
+		assertEquals(2, service.countPublishedResolvingTo(ORG, TeaProfileScope.COMPONENT, x.getUuid()).releases(),
 				"the product itself and the child through it");
 		verify(resolver, org.mockito.Mockito.times(2)).resolveForComponent(component);
+	}
+
+	/** Sets a seeded head's collection version (FDAW-38 row 14). */
+	private UUID atVersion(UUID publication, int version) {
+		heads.get(publication).setLatestVersion(version);
+		return publication;
 	}
 }

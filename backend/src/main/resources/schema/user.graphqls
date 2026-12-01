@@ -218,6 +218,35 @@ type Query {
 	# the GitHub App is configured to POST to.
 	webhook(uuid: ID!): Webhook
 	webhooks(orgUuid: ID!): [Webhook]
+
+	# Upstream sources (ReARM Pro, TPF-181)
+	"""The upstream sources of an organization; ACTIVE ones unless statuses says otherwise (ReARM Pro)."""
+	upstreamSources(org: ID!, statuses: [UpstreamSourceStatus!]): [ConfiguredUpstreamSource!]!
+	upstreamSource(uuid: ID!): ConfiguredUpstreamSource!
+	"""The syncs of an upstream source, newest first; limit is at most 50, 50 when absent (ReARM Pro)"""
+	upstreamSyncs(source: ID!, limit: Int): [UpstreamSync!]!
+
+	# Following upstream items (ReARM Pro, TPF-182)
+	"""A preparation of the caller's organization; organization ADMIN only (ReARM Pro)"""
+	upstreamFollowPreparation(uuid: ID!): UpstreamFollowPreparation!
+	"""The release list of a ready preparation, in pages; first is at most 200, 50 when absent (ReARM Pro)"""
+	upstreamFollowPreparationReleases(preparation: ID!, first: Int, after: String): UpstreamPreparedReleasePage!
+	"""What a depth and a backfill point would ingest, computed on the stored list (ReARM Pro)"""
+	upstreamFollowPreparationScope(preparation: ID!, depth: Int!, backfill: UpstreamBackfillInput!): UpstreamBackfillScope!
+	"""The follows of an organization, of one source when given; ACTIVE ones unless statuses says otherwise (ReARM Pro)"""
+	upstreamFollows(org: ID!, source: ID, statuses: [UpstreamFollowStatus!]): [UpstreamFollow!]!
+	"""One follow (ReARM Pro)"""
+	upstreamFollow(uuid: ID!): UpstreamFollow!
+	"""The runs of a follow, newest first; first is at most 200, 50 when absent (ReARM Pro)"""
+	upstreamIngestRuns(follow: ID!, first: Int): [UpstreamIngestRun!]!
+	"""The upstream release rows of an item, in the order they were made; first is at most 200, 50 when absent; after is the previous page's end (ReARM Pro)"""
+	upstreamReleases(item: ID!, states: [UpstreamReleaseState!], first: Int, after: String): [UpstreamRelease!]!
+	"""One release asked for by TEI (ReARM Pro, TPF-183)"""
+	upstreamOneOff(uuid: ID!): UpstreamOneOff!
+	"""The releases an organization asked for by TEI, newest first; limit is at most 200, 50 when absent (ReARM Pro)"""
+	upstreamOneOffs(org: ID!, limit: Int): [UpstreamOneOff!]!
+	"""One page of the products or the components a saved ACTIVE source offers, sorted by name, or the item of one identifier; one request to the source's server per call, nothing stored; organization ADMIN only (ReARM Pro)"""
+	upstreamOfferedItems(source: ID!, kind: UpstreamItemKind!, identifier: UpstreamIdentifierInput, pageSize: Int, pageToken: String): UpstreamOfferPage!
 	
 	# Analytics
 	mostActiveComponentsOverTime(activeComponentsInput: ActiveComponentsInput!): [ReleasesPerComponent]
@@ -289,9 +318,9 @@ type Query {
 	
 	# User Groups
 	getUserGroups(org: ID!): [UserGroupWebDto]
-	"Active and inactive API key groups of the organization; organization administrators only"
-	apiKeyGroupsOfOrg(org: ID!): [ApiKeyGroupWebDto]
-	"A key's effective permissions in the organization, the rows every check enforces (its own grants union every ACTIVE API key group holding it for a FREEFORM key; the own grants for a USER key), each with its sources; organization administrators only. FREEFORM and USER keys only: a key of any other type (an object key such as INSTANCE or COMPONENT, or a FEDERATED identity, whose set comes from the trust rules) is refused with 'Only FREEFORM and USER keys carry a permission set'. The stored set: never the owner-intersected set of a USER key"
+	"Active and inactive API key groups of the organization, of one kind when kind is given, of both when it is not; organization administrators only"
+	apiKeyGroupsOfOrg(org: ID!, kind: ApiKeyGroupKind): [ApiKeyGroupWebDto]
+	"A key's effective permissions in the organization, the rows every check enforces (its own grants union every ACTIVE INTERNAL API key group holding it for a FREEFORM key; the own grants for a USER key), each with its sources; organization administrators only. FREEFORM and USER keys only: a key of any other type (an object key such as INSTANCE or COMPONENT, or a FEDERATED identity, whose set comes from the trust rules) is refused with 'Only FREEFORM and USER keys carry a permission set'. The stored set: never the owner-intersected set of a USER key"
 	combinedApiKeyOrgPermissions(orgUuid: ID!, apiKeyUuid: ID!): CombinedApiKeyOrgPermissions
 	getTeams(org: ID!): [TeamWebDto]
 
@@ -365,6 +394,10 @@ type Query {
 	packageSettingsEffective(org: ID!, scope: SettingsScope!, object: ID, kind: PackageKind!): PackageSettingsResolution!
 	"The package settings editor's view of a kind at a scope: the stored row, the effective and parent resolutions, the kind."
 	packageSettingsEditorView(org: ID!, scope: SettingsScope!, object: ID, kind: PackageKind!): PackageSettingsEditorView!
+	"The Medical device setup status of a product (FDAW-18): the organization's three facts, the product's own FDA_PREMARKET row and state, the must-fix lines and the pending steps (READ on the component)."
+	medicalDeviceSetupStatus(component: ID!): MedicalDeviceSetupStatus!
+	"Whether FDA premarket is offered to the organization (FDAW-164): available on the installation and switched on by the organization (READ on the organization)."
+	fdaPremarketSwitch(org: ID!): FdaPremarketSwitch!
 
 	# Regulatory packages and submissions (task TEA-29, submissions by TEA-35)
 	"The regulatory submissions of a release, every kind (READ on the release)."
@@ -377,6 +410,16 @@ type Query {
 	submissionVersion(submission: ID!, version: Int!): SubmissionVersion
 	"What a submission act on the release would do, without generating anything (READ on the release's component)."
 	submissionPreview(release: ID!, kind: PackageKind!): SubmissionPreview!
+	"A draft of a next version (READ on its release)."
+	draft(uuid: ID!): SubmissionDraft
+	"""
+	The check of a Final version run again (FDAW-16 3.9a): the engine report its CHECK_REPORT part stored and the
+	report the engine gives now on the same pinned release SBOM, side by side. Needs ARTIFACT_DOWNLOAD on the
+	version's release, as releaseSbomScore does; an unknown submission or version is refused as one the caller may
+	not read. A version finalized before readiness was checked is an error. A score that cannot be made is an error
+	with extensions.code SBOM_SCORE_ERROR and extensions.reason, as for releaseSbomScore. Writes nothing.
+	"""
+	submissionVersionCheckRerun(submission: ID!, version: Int!): CheckRerun
 
 	# TEA publications (task TEA-5)
 	"What the release page needs to publish the release on TEA: whether it can, why not, and its publication and collections (READ)."
@@ -736,6 +779,34 @@ type Query {
 	# disagree. An empty release returns 0/0 rather than falling back to the org number.
 	sbomComponentSupportCoverage(orgUuid: ID!, releaseUuid: ID): SbomComponentSupportCoverage
 
+	# Count preview of bulkSetSbomComponentSupportBySelector: the mutation's own steps 1 to 5 (bounds,
+	# organization, ORGANIZATION WRITE, release scope, the count with the cap), nothing written. Gated
+	# exactly as the write, so the preview answers only those who may write.
+	supportBulkSelectorCount(orgUuid: ID!, selector: SupportBulkSelectorInput!, releaseUuid: ID): SupportBulkSelectorCount!
+	# The keyless software nodes of the release's merged document with their description state; RELEASE READ.
+	# Left out: types file, cryptographic-asset, data, machine-learning-model, device. A keyless node of a
+	# component release without an SBOM is listed; an FDA package leaves such a release out of its SBOM.
+	releaseUnidentifiedComponents(releaseUuid: ID!): [VendoredComponent!]!
+	# The key ReARM would mint for a node of this name and version; RELEASE READ; nothing written.
+	vendoredIdentifier(releaseUuid: ID!, name: String!, version: String): String!
+	# The organization's vendored descriptions of a name, any version, newest first, at most 20;
+	# RELEASE READ, then ORGANIZATION WRITE: the rows span every product of the organization.
+	vendoredDescriptionsByName(releaseUuid: ID!, name: String!): [SbomComponentOverlay!]!
+	# Every overlay rule of the organization, ACTIVE and DISABLED, by name; ORGANIZATION READ.
+	sbomOverlayRules(orgUuid: ID!): [SbomOverlayRule!]!
+	# The newest bulk support act receipts of an organization, newest first; ORGANIZATION READ.
+	# limit is clamped silently to 1..200.
+	supportBulkActs(orgUuid: ID!, limit: Int = 50): [SupportBulkAct!]!
+	# The release SBOM identity heads of a release (one per publication profile); RELEASE READ.
+	releaseSboms(releaseUuid: ID!): [ReleaseSbomHead!]!
+	# The components of a head's latest version that carry no hash, in document order, each with
+	# its hash justification when one is recorded; RELEASE READ on the head's release.
+	releaseSbomHashlessComponents(releaseSbom: ID!): [ReleaseSbomHashlessComponent!]!
+	# The hash justifications recorded on a head; RELEASE READ on the head's release.
+	releaseSbomJustifications(releaseSbom: ID!): ReleaseSbomJustifications
+	# How many hashless keys of a head's latest version a selector matches; nothing written.
+	releaseSbomHashlessSelectorCount(releaseSbom: ID!, selector: SupportBulkSelectorInput!): Int!
+
 	"""
 	THE FLEET QUESTION (D7): which units in the field outlive their software.
 
@@ -849,6 +920,34 @@ type Mutation {
 	updateWebhook(webhook: WebhookUpdateInput!): Webhook
 	deleteWebhook(uuid: ID!): Boolean
 
+	# Upstream sources (ReARM Pro, TPF-181)
+	createUpstreamSource(org: ID!, source: UpstreamSourceInput!): ConfiguredUpstreamSource!
+	updateUpstreamSource(uuid: ID!, source: UpstreamSourceUpdateInput!): ConfiguredUpstreamSource!
+	"""Archives the source and removes its stored credential. What was ingested through it is kept."""
+	archiveUpstreamSource(uuid: ID!): ConfiguredUpstreamSource!
+	"""Starts a probe and answers at once; read the source again for the result."""
+	probeUpstreamSource(uuid: ID!): ConfiguredUpstreamSource!
+	"""Starts a sync of the source's follows now, or answers the one running; organization ADMIN (ReARM Pro)"""
+	syncUpstreamSourceNow(source: ID!): ConfiguredUpstreamSource!
+
+	# Following upstream items (ReARM Pro, TPF-182)
+	"""Starts reading what following an upstream item would mean and answers at once; nothing is created (ReARM Pro)"""
+	prepareUpstreamFollow(source: ID!, kind: UpstreamItemKind!, upstreamUuid: ID!): UpstreamFollowPreparation!
+	"""Follows a prepared upstream item: creates the follow, the root item with its EXTERNAL product or component (or adopts one) and a queued run (ReARM Pro)"""
+	confirmUpstreamFollow(preparation: ID!, follow: UpstreamFollowConfirmInput!): UpstreamFollow!
+	"""Queues a further run of an active follow (ReARM Pro)"""
+	startUpstreamFollowRun(follow: ID!): UpstreamFollow!
+	"""Stops following; nothing that was ingested is changed or deleted (ReARM Pro)"""
+	unfollowUpstreamItem(follow: ID!): UpstreamFollow!
+	"""Sets depths of a follow's items, accepting the releases they hold, and onDrift; queues a run when items are named (ReARM Pro)"""
+	reconfigureUpstreamFollow(follow: ID!, input: UpstreamFollowReconfigureInput!): UpstreamFollow!
+	"""Resolves a TEI and ingests its release when it is on a configured source; answers at once; organization-wide WRITE (ReARM Pro, TPF-183)"""
+	resolveUpstreamTei(org: ID!, tei: String!, source: ID): UpstreamOneOff!
+	"""Chooses one of the candidates of an ambiguous one-off, named by its release and its source, and queues its run (ReARM Pro)"""
+	chooseUpstreamOneOff(oneOff: ID!, upstreamRelease: ID!, source: ID!): UpstreamOneOff!
+	"""Queues another run of a one-off's release: a later collection version, a repair (ReARM Pro)"""
+	refreshUpstreamOneOff(oneOff: ID!): UpstreamOneOff!
+
 	# cdx import
 	importCyclonedxComponents(orgUuid: ID!, cdxJson: String!): [ImportComponentResult]
 	
@@ -891,6 +990,12 @@ type Mutation {
 	# At most 200 uuids per call (BranchBulkArchiveService.BULK_ARCHIVE_MAX_IDS): a larger call is
 	# refused outright, not truncated. Duplicates are counted toward the bound, then de-duplicated.
 	archiveBranches(branchUuids: [ID!]!): BranchArchiveBulkResponse!
+	"""
+	Archive a component or product. Archiving deletes nothing. Refused while the component holds a package
+	version without a recorded zip download that lists all its acts: the error's extensions.code is
+	PACKAGE_EXPORT_REQUIRED and extensions.count the number of such versions; the message names them. Download
+	the zip of each version named, then archive again. No override exists.
+	"""
 	archiveComponent(componentUuid: ID!): Boolean
 	setNextVersion(branchUuid: ID!, versionString: String!, versionType: VersionType): Boolean
 	"""
@@ -1168,7 +1273,9 @@ type Mutation {
 	Folds non-conflicting releases under the oldest component and archives the
 	duplicates; on version conflicts archives without folding. Same-vcs groups
 	with differing names are reported but never auto-merged. Same routine the
-	enforceUniqueComponents startup sweep runs.
+	enforceUniqueComponents startup sweep runs. A group whose duplicate holds a package version
+	without a recorded zip download that lists all its acts is not repaired (nothing of it is folded
+	or archived) and is logged; the other groups are.
 	"""
 	repairDuplicateComponents(orgUuid: ID!): DuplicateComponentRepairSummary
 
@@ -1214,6 +1321,12 @@ type Mutation {
 	removeUser(org: ID!, user: ID!): Boolean
 
 
+	"""
+	Archive an organization. Archiving deletes nothing. Refused while the organization holds a package
+	version without a recorded zip download that lists all its acts: the error's extensions.code is
+	PACKAGE_EXPORT_REQUIRED and extensions.count the number of such versions; the message names them.
+	Download the zip of each version named, then archive again. No override exists.
+	"""
 	archiveOrganization(orgUuid: ID!): Boolean
 	
 	createResourceGroup(orgUuid: ID!, name: String!): ResourceGroup
@@ -1227,11 +1340,11 @@ type Mutation {
 	createUserGroup(userGroup: CreateUserGroupInput!): UserGroupWebDto
 	updateUserGroup(userGroup: UpdateUserGroupInput!): UserGroupWebDto
 	createApiKeyGroup(apiKeyGroup: CreateApiKeyGroupInput!): ApiKeyGroupWebDto
-	"Null fields keep their stored value; apiKeys replaces the member list (FREEFORM keys of this organization only)"
+	"Null fields keep their stored value; apiKeys replaces the member list (keys of this organization only: FREEFORM keys in an INTERNAL group, EXTERNAL keys in a CUSTOMER group); a CUSTOMER group carries TEA grants only"
 	updateApiKeyGroup(apiKeyGroup: UpdateApiKeyGroupInput!): ApiKeyGroupWebDto
 	"Deactivates the group (status INACTIVE): its members lose its permissions on their next call; restore with updateApiKeyGroup status ACTIVE"
 	deleteApiKeyGroup(groupUuid: ID!): ApiKeyGroupWebDto
-	"Sets the API key groups of one FREEFORM key of the organization to exactly this list, in one transaction: the key is added to each listed group it is not in and removed from each unlisted group it is in; other members and the groups' permissions are untouched; a changed group gets one audit row. A key cannot be added to an INACTIVE group (restore the group first); it can be removed from one. Organization administrators only"
+	"Sets the API key groups of one key of the organization to exactly this list, in one transaction: a FREEFORM key among the INTERNAL groups, an EXTERNAL key among the CUSTOMER groups, and a listed group of the other kind is refused. The key is added to each listed group it is not in and removed from each unlisted group of its kind it is in; other members and the groups' permissions are untouched; a changed group gets one audit row. A key cannot be added to an INACTIVE group (restore the group first); it can be removed from one. Organization administrators only"
 	setApiKeyGroupsOfKey(orgUuid: ID!, apiKeyUuid: ID!, groupUuids: [ID!]!): [ApiKeyGroupWebDto]
 	createTeam(team: CreateTeamInput!): TeamWebDto
 	updateTeam(team: UpdateTeamInput!): TeamWebDto
@@ -1272,7 +1385,7 @@ type Mutation {
 	saveTeaProfile(org: ID!, scope: TeaProfileScope!, object: ID, profile: TeaProfileInput!): TeaProfile
 	"Remove the TEA profile of a PERSPECTIVE or COMPONENT scope; answers whether one existed. A removal that makes the object resolve PUBLIC needs organization admin."
 	deleteTeaProfile(org: ID!, scope: TeaProfileScope!, object: ID): Boolean
-	"""Set how the organization is served and whether the instance hosts its .well-known/tea (TPF-142). Organization administrators. DOMAIN needs an assigned host; LEGACY_UUID needs a TEA id; hosting DOMAIN needs serving DOMAIN."""
+	"""Set how the organization is served and whether the instance hosts its .well-known/tea (TPF-142). Organization administrators. DOMAIN needs an assigned host; hosting DOMAIN needs serving DOMAIN. A mode other than NONE mints the organization TEA id in the same save when it has none (TPF-149), so the answer carries it; NONE never mints or clears the id."""
 	setTeaOrgServing(org: ID!, teaServing: TeaServing!, teaWellKnownHosting: TeaWellKnownHosting!): TeaOrgDiscovery!
 	"Save the SBOM profile of a name at a scope, wholesale (ADMIN on the scope's object)."
 	saveSbomProfile(org: ID!, scope: SettingsScope!, object: ID, name: String!, profile: SbomProfileInput!): SbomProfile!
@@ -1280,18 +1393,38 @@ type Mutation {
 	deleteSbomProfile(org: ID!, scope: SettingsScope!, object: ID, name: String!): Boolean!
 	"Save the package settings of a kind at a scope, wholesale (ADMIN on the scope's object)."
 	savePackageSettings(org: ID!, scope: SettingsScope!, object: ID, kind: PackageKind!, settings: PackageSettingsInput!): PackageSettings!
+	"The Medical device setup save (FDAW-18): the device answers (WRITE on the component), the product's FDA package settings (ADMIN on the component) and the organization steps (organization ADMIN), in one transaction; each step the caller does not clear answers NOT_AUTHORIZED with the sentence naming who completes it."
+	setUpMedicalDevice(component: ID!, setup: MedicalDeviceSetupInput!): MedicalDeviceSetupResult!
+	"Switch FDA premarket on or off for the organization (ADMIN on the organization). On is refused while the installation does not make it available."
+	setFdaPremarketSwitch(org: ID!, on: Boolean!): FdaPremarketSwitch!
 	"Remove the package settings of a kind at a scope; answers whether one existed (ADMIN on the scope's object)."
 	deletePackageSettings(org: ID!, scope: SettingsScope!, object: ID, kind: PackageKind!): Boolean!
-	"Create the release's regulatory submission of a kind, version 1 (READ_WRITE on the release's component); refused when one exists: use resubmitSubmission."
-	createSubmission(release: ID!, kind: PackageKind!, reason: String): SubmissionActResult!
-	"Write the next version of a submission with a reason; expectedLatestVersion refuses STALE_HEAD when the head moved (READ_WRITE on the component)."
-	resubmitSubmission(submission: ID!, reason: String!, expectedLatestVersion: Int): SubmissionActResult!
-	"Withdraw a submission with a reason; every version and document is kept (READ_WRITE on the component)."
-	withdrawSubmission(submission: ID!, reason: String!): SubmissionActResult!
-	"Publish the release on TEA (PUBLISH_EXTERNALLY); refused when it is already published: use republishReleaseOnTea"
-	publishReleaseOnTea(release: ID!, comment: String): TeaPublishResult!
-	"Regenerate and, when anything changed, append a collection version; a hidden publication becomes published again"
-	republishReleaseOnTea(release: ID!, comment: String): TeaPublishResult!
+	"Start the draft of a release's next version of a kind, with a reason; replaces names the FINAL or SENT version it replaces, of a release of the same component (READ_WRITE on the release's component)."
+	startDraft(release: ID!, kind: PackageKind!, reasonCategory: NewVersionReason!, reasonText: String, replacesSubmission: ID, replacesVersion: Int): SubmissionActResult!
+	"Discard a draft with a reason: its parts are archived, the row is deleted, the act and the release event stay (READ_WRITE on the component)."
+	discardDraft(draft: ID!, reason: String!): SubmissionActResult!
+	"Confirm a built draft where the organization uses a second confirmer; expectedRevision refuses STALE_HEAD when the draft moved (READ_WRITE on the component)."
+	confirmDraft(draft: ID!, expectedRevision: Int!): SubmissionActResult!
+	"Finalize a built draft into a Final version: the build is verified as stored and locked, nothing is generated again; expectedRevision refuses when the draft moved (READ_WRITE on the component)."
+	finalizeDraft(draft: ID!, expectedRevision: Int!): SubmissionActResult!
+	"Request a build of a draft: the job runs in the background and the draft's job field shows how it stands; refused while the draft awaits confirmation (READ_WRITE on the component)."
+	rebuildDraft(draft: ID!): SubmissionActResult!
+	"Return a draft awaiting confirmation to editing, with a reason; the held confirmation is dropped (READ_WRITE on the component)."
+	returnDraftToEditing(draft: ID!, reason: String!): SubmissionActResult!
+	"Cancel a FINAL version with a reason: a CANCEL act, the version becomes CANCELLED; every version and document is kept; refused NOT_FINAL on any other state (READ_WRITE on the component)."
+	cancelSubmission(submission: ID!, reason: String!): SubmissionActResult!
+	"Record the latest version, which must be FINAL, as sent to FDA on the declared date (READ_WRITE on the component)."
+	recordSubmissionSent(submission: ID!, version: Int!, sentDate: String!, submissionType: FdaSubmissionType!, fdaNumber: String): SubmissionActResult!
+	"Record the FDA number of the Sent version (READ_WRITE on the component)."
+	addFdaNumber(submission: ID!, fdaNumber: String!, reason: String): SubmissionActResult!
+	"Add a timeline entry to the Sent version: an AI request, a response, or FDA's decision (READ_WRITE on the component)."
+	addTimelineEntry(submission: ID!, entryKind: TimelineEntryKind!, entryDate: String!, decision: FdaDecision, note: String): SubmissionActResult!
+	"Withdraw the Sent version at FDA, with the date and a reason (READ_WRITE on the component)."
+	withdrawSubmission(submission: ID!, withdrawnDate: String!, reason: String!): SubmissionActResult!
+	"Publish the release on TEA (PUBLISH_EXTERNALLY); refused when it is already published: use republishReleaseOnTea. noSbom PUBLISH_WITHOUT_AGGREGATE publishes a release that has no SBOM with no aggregate; absent, it is refused NO_SBOM_ARTIFACTS"
+	publishReleaseOnTea(release: ID!, comment: String, noSbom: TeaNoSbomPolicy): TeaPublishResult!
+	"Regenerate and, when anything changed, append a collection version; a hidden publication becomes published again. noSbom as for publishReleaseOnTea"
+	republishReleaseOnTea(release: ID!, comment: String, noSbom: TeaNoSbomPolicy): TeaPublishResult!
 	"Stop serving the release on TEA; its collections stay and re-publish continues their numbering"
 	hideReleaseOnTea(release: ID!, comment: String): TeaPublication!
 	"""
@@ -1600,8 +1733,32 @@ type Mutation {
 	#
 	# assessedAt dates the level-of-support claim and is PRESERVED across writes that do not
 	# supply it or re-assert a level, so editing a date cannot silently re-date an older
-	# attestation.
-	setSbomComponentSupport(sbomComponentUuid: ID!, levelOfSupport: LevelOfSupport, justification: String, assessedAt: String, state: SupportState, endOfGuaranteedSupportDate: String, endOfSupportDate: String, endOfLifeDate: String, supportNotes: String, supportParty: SupportParty, clearMilestones: [SupportMilestoneType!], reason: String): SbomComponent
+	# attestation. On an unknown-only request (endOfSupportUnknown or clearEndOfSupportUnknown and
+	# nothing else) assessedAt dates the justified unknown and a stored level's assessedAt is
+	# preserved, as are its assessmentSource and assertedBy.
+	#
+	# endOfSupportUnknown records why no end-of-support date can be given (a JustifiedUnknownReason
+	# accepted for END_OF_SUPPORT; OTHER needs a text). A date and an unknown are exclusive: give one,
+	# or clear the stored date with clearMilestones in the same call. A new date removes a stored
+	# unknown. clearEndOfSupportUnknown removes it and needs a reason.
+	setSbomComponentSupport(sbomComponentUuid: ID!, levelOfSupport: LevelOfSupport, justification: String, assessedAt: String, state: SupportState, endOfGuaranteedSupportDate: String, endOfSupportDate: String, endOfLifeDate: String, supportNotes: String, supportParty: SupportParty, clearMilestones: [SupportMilestoneType!], reason: String, endOfSupportUnknown: JustifiedUnknownInput, clearEndOfSupportUnknown: Boolean): SbomComponent
+	# The manual supplier and licence of a component; ORGANIZATION WRITE on the component's organization.
+	setSbomComponentOverlay(sbomComponentUuid: ID!, overlay: SbomComponentOverlayInput!, reason: String): SbomComponent!
+	# A supplier written on the selector's components that hold none, recorded as one bulk act.
+	bulkSetSbomComponentSupplierBySelector(orgUuid: ID!, selector: SupportBulkSelectorInput!, releaseUuid: ID, supplier: String!, reason: String): SbomComponentSupportBulkResponse!
+	# Describes a keyless node of the release's merged document; RELEASE READ, then ORGANIZATION WRITE.
+	# ReARM mints the key from the name and version.
+	describeVendoredComponent(releaseUuid: ID!, name: String!, version: String, overlay: SbomComponentOverlayInput!, reason: String): VendoredComponent!
+	# A new ACTIVE overlay rule; ORGANIZATION WRITE. Applied to matching components within about a minute.
+	createSbomOverlayRule(orgUuid: ID!, rule: SbomOverlayRuleInput!): SbomOverlayRule!
+	# Edits a rule at the version read; ORGANIZATION WRITE on the rule's organization. The field cannot change.
+	updateSbomOverlayRule(ruleUuid: ID!, version: Int!, rule: SbomOverlayRuleInput!): SbomOverlayRule!
+	# Enables or disables a rule at the version read; ORGANIZATION WRITE on the rule's organization.
+	setSbomOverlayRuleStatus(ruleUuid: ID!, version: Int!, status: OverlayRuleStatus!): SbomOverlayRule!
+	# Removes a vendored description; the node is unidentified again at the next export.
+	removeVendoredDescription(releaseUuid: ID!, name: String!, version: String, reason: String!): Boolean!
+	# Attests a described vendored component; its sbom_components row is born with the first save.
+	setVendoredComponentSupport(releaseUuid: ID!, name: String!, version: String, levelOfSupport: LevelOfSupport, justification: String, assessedAt: String, state: SupportState, endOfGuaranteedSupportDate: String, endOfSupportDate: String, endOfLifeDate: String, supportNotes: String, supportParty: SupportParty, clearMilestones: [SupportMilestoneType!], reason: String, endOfSupportUnknown: JustifiedUnknownInput, clearEndOfSupportUnknown: Boolean): SbomComponent!
 
 	# Attest MANY components in one pass, reporting PER COMPONENT rather than as a count.
 	#
@@ -1649,7 +1806,30 @@ type Mutation {
 	# At most 1000 uuids per call (SbomComponentService.BULK_SUPPORT_MAX_IDS). A larger call
 	# is refused outright rather than truncated, because a silently truncated sweep reports
 	# success over components it never wrote. Split and reuse the batchId.
-	bulkSetSbomComponentSupport(sbomComponentUuids: [ID!]!, levelOfSupport: LevelOfSupport, justification: String, assessedAt: String, endOfGuaranteedSupportDate: String, endOfSupportDate: String, endOfLifeDate: String, supportNotes: String, supportParty: SupportParty, reason: String, batchId: ID): SbomComponentSupportBulkResponse!
+	#
+	# endOfSupportUnknown alone makes this an END-OF-SUPPORT sweep (SupportBulkActKind
+	# END_OF_SUPPORT_UNKNOWN): an attested component is not skipped; one already holding an
+	# end-of-support date or justified unknown is (SKIPPED_HAS_END_OF_SUPPORT), and a stored level
+	# keeps its assessedAt, source and asserter. Every call is recorded once as a SupportBulkAct whose
+	# server-minted uuid the response returns as bulkAct.
+	bulkSetSbomComponentSupport(sbomComponentUuids: [ID!]!, levelOfSupport: LevelOfSupport, justification: String, assessedAt: String, endOfGuaranteedSupportDate: String, endOfSupportDate: String, endOfLifeDate: String, supportNotes: String, supportParty: SupportParty, reason: String, batchId: ID, endOfSupportUnknown: JustifiedUnknownInput): SbomComponentSupportBulkResponse!
+
+	# The same sweep as bulkSetSbomComponentSupport over the components a selector names: a purl
+	# type, or a type and namespace, matched on the server by exact equality. releaseUuid scopes it to
+	# one release's components; without it the scope is the organization. Gated ORGANIZATION WRITE
+	# before anything is counted; at most 1000 components per call, refused (never truncated) over that.
+	# A level, a milestone date or a justified unknown is required.
+	bulkSetSbomComponentSupportBySelector(orgUuid: ID!, selector: SupportBulkSelectorInput!, releaseUuid: ID, levelOfSupport: LevelOfSupport, justification: String, assessedAt: String, endOfGuaranteedSupportDate: String, endOfSupportDate: String, endOfLifeDate: String, supportNotes: String, supportParty: SupportParty, endOfSupportUnknown: JustifiedUnknownInput, reason: String): SbomComponentSupportBulkResponse!
+
+	# Hash justifications on one release SBOM identity head (release_sboms.uuid): why a component of
+	# its latest version carries no hash. Every key must be hashless in that version. COMPONENT WRITE
+	# on the head's release's component; an absent, foreign or unauthorized head reads
+	# release SBOM not found. At most 1000 keys. The set replaces a justified key's code and text.
+	setReleaseSbomHashJustification(releaseSbom: ID!, keys: [String!]!, code: JustifiedUnknownReason!, text: String, reason: String): ReleaseSbomJustifications!
+	clearReleaseSbomHashJustification(releaseSbom: ID!, keys: [String!]!, reason: String!): ReleaseSbomJustifications!
+	# A selector sweep over the head's hashless keys; justified keys are left as they were
+	# (skippedKeys) and the sweep is recorded once as a HASH_JUSTIFICATION SupportBulkAct.
+	bulkSetReleaseSbomHashJustificationBySelector(releaseSbom: ID!, selector: SupportBulkSelectorInput!, code: JustifiedUnknownReason!, text: String, reason: String): ReleaseSbomJustifications!
 
 	# --- Agent task boards (hub-and-spoke; see ai-plans/agentic/task-boards.md) ---
 	# Operator (JWT org-admin) board lifecycle. Boards are governance:
@@ -1869,6 +2049,23 @@ type AnalysisHistoryWebDto {
 	responses: [AnalysisResponse!]
 	recommendation: String
 	workaround: String
+	discoveryMethod: DiscoveryMethod
+	riskLevel: RiskLevel
+	controls: [RiskControl!]!
+	residualRiskAcceptability: ResidualRiskAcceptability
+	residualRiskRationale: String
+	riskFileReference: String
+}
+
+"One risk control of an assessment: its kind and a one-line description."
+type RiskControl {
+	type: RiskControlType!
+	description: String!
+}
+
+input RiskControlInput {
+	type: RiskControlType!
+	description: String!
 }
 
 enum AnalysisJustification {
@@ -2051,6 +2248,18 @@ input ChildComponentInput {
 	branch: ID
 	release: ID
 	isFollowVersion: Boolean
+}
+
+"""
+The check of a Final version run again (FDAW-16 3.9a): stored is the engine report the version's CHECK_REPORT part
+holds, fresh the report the engine gives now on the same pinned release SBOM, each a report string as
+releaseSbomScore returns it; the checkers are <engine name> <engine version> of each report.
+"""
+type CheckRerun {
+	storedChecker: String!
+	stored: String!
+	freshChecker: String!
+	fresh: String!
 }
 
 """One resolved choice slot of a produced lot (XOR: one ref; OPTIONAL: zero/one; AND: implicit)."""
@@ -2334,6 +2543,8 @@ input CreateApiKeyGroupInput {
 	name: String!
 	description: String
 	org: ID!
+	"Set at create and never changed; INTERNAL when absent"
+	kind: ApiKeyGroupKind
 }
 
 input CreateVulnAnalysisInput {
@@ -2352,6 +2563,14 @@ input CreateVulnAnalysisInput {
 	responses: [AnalysisResponse!]
 	recommendation: String
 	workaround: String
+	discoveryMethod: DiscoveryMethod
+	riskLevel: RiskLevel
+	"Null keeps the stored controls; an empty list clears them. At most 10."
+	controls: [RiskControlInput!]
+	"Null keeps the stored residual risk conclusion; an empty rationale or reference clears it."
+	residualRiskAcceptability: ResidualRiskAcceptability
+	residualRiskRationale: String
+	riskFileReference: String
 }
 
 """Bounded CVE search response -- components built from the shownReleases newest matches."""
@@ -2539,8 +2758,10 @@ type DeviceSupportRiskRow {
 }
 
 """
-A declared window, for writes. Rejected when the component has no device class, or when
-`eos` is after `eol`.
+A declared window, for writes. `eol` is end of life, the last sale date; `eos` is end of
+support, the last security update; under IMDRF N70 `eol` normally precedes `eos`. Rejected
+only when the component has no device class: any pair of dates is stored as declared, and
+`eos` before `eol` comes back as a warning on `DeviceSupportWindow.warnings`, never a refusal.
 
 **An empty object is NOT a clear.** A form bound to two date pickers posts `{}` the moment
 both are blank; retracting a regulatory commitment has to be asked for explicitly, with
@@ -2584,6 +2805,7 @@ type DownloadConfig {
 	ignoreDev: Boolean
 	structure: BomStructureType
 	belongsTo: ArtifactBelongsToEnum
+	"SBOM_EXPORT: the format of the export. A PACKAGE_ZIP_DOWNLOAD, RECORD_OF_REVIEW_EXPORT or DRAFT_ZIP_DOWNLOAD row has none"
 	mediaType: BomMediaType
 	excludeCoverageTypes: [ArtifactCoverageType]
 	includeSuppressed: Boolean
@@ -2600,6 +2822,10 @@ type DownloadConfig {
 	teaArtifactVersion: Int
 	"TEA_DOWNLOAD: what was read"
 	teaObject: String
+	"PACKAGE_ZIP_DOWNLOAD, RECORD_OF_REVIEW_EXPORT: the package head. A DRAFT_ZIP_DOWNLOAD row has none"
+	submissionUuid: ID
+	"PACKAGE_ZIP_DOWNLOAD, RECORD_OF_REVIEW_EXPORT: the version number of the head. A DRAFT_ZIP_DOWNLOAD row has none"
+	submissionVersion: Int
 }
 
 type DownloadLog {
@@ -2632,6 +2858,12 @@ enum DownloadType {
 	CLE_EXPORT
 	"A read through the TEA surface"
 	TEA_DOWNLOAD
+	"A Final zip of one package version"
+	PACKAGE_ZIP_DOWNLOAD
+	"A record of review of one package version, exported alone"
+	RECORD_OF_REVIEW_EXPORT
+	"A draft zip: the files of a draft's build, marked DRAFT. Not an export of a package version"
+	DRAFT_ZIP_DOWNLOAD
 }
 
 type DuplicateComponentRepairSummary {
@@ -3344,6 +3576,80 @@ enum MarketingReleaseLifecycleEnum {
 	END_OF_LIFE
 }
 
+# Medical device setup (FDAW-18, B5): one save over the device answers, the product's FDA package settings
+# and the organization steps; the Java twins of the enums are nested in io.reliza.model.saas.MedicalDeviceSetup.
+
+"""A Medical device setup save. The device answers go through the component update path; fdaPremarket null leaves every package settings row alone."""
+input MedicalDeviceSetupInput {
+	"Question 1 with the 821 checkbox: NONE (not a device), MEDICAL_UNTRACKED (a device), MEDICAL_TRACKED (a device under a 21 CFR 821 tracking order)"
+	deviceClass: DeviceClass!
+	"The UDI fields; replaced whole as updateComponent does, the stored window carried across; null leaves them alone"
+	medicalProfile: MedicalProfileInput
+	deviceSupportWindow: DeviceSupportWindowInput
+	clearDeviceSupportWindow: Boolean
+	"Question 2: whether this product prepares FDA premarket submissions; ENABLED on a product also includes the device support statement unless the product's row already stores a choice for that part; null leaves the product's package settings alone"
+	fdaPremarket: PackageKindState
+	"Customize: the SBOM profile the product's FDA package names; null means the organization's"
+	fdaSbomProfile: String
+	expectedRevision: Int
+}
+
+"""The steps of a Medical device setup save, in the order the save takes them."""
+enum MedicalDeviceSetupStep {
+	ORG_SUPPORT_EXPORT
+	ORG_FDA_PROFILE
+	ORG_PACKAGE_SETTINGS
+	PRODUCT_PACKAGE_SETTINGS
+	DEVICE_ANSWERS
+}
+
+"""What a step did: UNCHANGED when no write was needed, whatever the caller's grants; NOT_AUTHORIZED when a needed write is not the caller's to make."""
+enum MedicalDeviceSetupOutcome {
+	WRITTEN
+	UNCHANGED
+	NOT_AUTHORIZED
+	NOT_REQUESTED
+}
+
+"""Whether a profile named fda resolves at the organization, and whether it includes support metadata."""
+enum MedicalDeviceProfileStatus {
+	ABSENT
+	INCLUDES_SUPPORT
+	EXCLUDES_SUPPORT
+}
+
+type MedicalDeviceSetupStepResult {
+	step: MedicalDeviceSetupStep!
+	outcome: MedicalDeviceSetupOutcome!
+	"The sentence for NOT_AUTHORIZED and WRITTEN steps; null otherwise"
+	text: String
+}
+
+type MedicalDeviceSetupStatus {
+	supportExport: SupportInjectionSetting!
+	"ABSENT: no profile named fda resolves at the organization; else whether it includes support metadata"
+	fdaProfile: MedicalDeviceProfileStatus!
+	"The SBOM profile the organization's FDA_PREMARKET package settings resolve (the built-in default when no row)"
+	orgPackageProfile: String!
+	"The product's own FDA_PREMARKET row, null when it inherits"
+	productPackage: PackageSettings
+	"The product's effective FDA_PREMARKET state"
+	productState: PackageKindState!
+	"The must-fix line when the profile the product's FDA package settings resolve excludes support metadata; empty otherwise"
+	mustFix: [String!]!
+	"The steps a save answering both questions yes would report WRITTEN today for a caller who clears every gate; empty when the product is not a device or its row is DISABLED"
+	pending: [MedicalDeviceSetupStep!]!
+	"The steps the same save would report WRITTEN for this caller: the caller's own simulated save with their gates, never a filter over pending"
+	pendingForCaller: [MedicalDeviceSetupStep!]!
+}
+
+type MedicalDeviceSetupResult {
+	component: Component!
+	steps: [MedicalDeviceSetupStepResult!]!
+	status: MedicalDeviceSetupStatus!
+	warnings: [DeviceWindowWarning!]!
+}
+
 """
 A single re-scan-driven finding change for one release, bucketed at the date the change took
 effect (the metrics_audit revision date, NOT the release creation date). Exactly one of
@@ -3754,6 +4060,8 @@ enum NotificationEventTypeEnum {
 	RELEASE_SUBMISSION_WITHDRAWN
 	# A license seat event for the admins: a refused sign-in or a skipped SSO group lift (TPF-167).
 	LICENSE_SEAT_EVENT
+	# An alert of the upstream follows for the admins: drift, a new component, a failing source (TPF-183).
+	UPSTREAM_ALERT
 }
 
 input NotificationFilterInput {
@@ -4244,6 +4552,11 @@ input ReleaseInput {
 	No URL at release level: the effective URL is null while the release overrides.
 	"""
 	licenseExpression: String
+	"""
+	The version the device shows its user. PATCH: omit to leave unchanged, send an empty string to clear. At most
+	128 characters, one line.
+	"""
+	displayedVersion: String
 	vcsUri: String
 	repoPath: String
 }
@@ -4498,6 +4811,15 @@ type SbomComponent {
 	assessedAt: String
 	# The user who made the attestation.
 	assertedBy: ID
+	# Their display name, resolved once per distinct user; null when unresolvable.
+	assertedByName: String
+	# Who wrote the level assessment (MANUAL, SUPPLIER, ENRICHED). supportSource below is the
+	# END_OF_SUPPORT milestone's own provenance, a different fact.
+	assessmentSource: SupportSource
+	# The bulk act (SupportBulkAct.uuid) that wrote the level, when a sweep did.
+	supportBulkAct: ID
+	# Why no end-of-support date can be given, when that is recorded instead of a date.
+	endOfSupportUnknown: JustifiedUnknown
 	# The manufacturer's stated basis for the claim -- what they checked and what they found.
 	# The part a reviewer actually reads when the dates are absent or contested.
 	justification: String
@@ -4525,6 +4847,11 @@ type SbomComponent {
 	# NOT the release's own eos, which is a CLE lifecycle projection. UNKNOWN for
 	# non-PRODUCT releases, org-scoped reads, or when a horizon is missing.
 	deviceSupportRisk: DeviceSupportRisk
+	# The MANUAL overlay of this component: a person's supplier and licence; null when no such row exists.
+	overlay: SbomComponentOverlay
+	# The RULE overlay of this component: the values the organization's rules give it; null when none applies.
+	# A manual value outranks a rule value, field by field.
+	ruleOverlay: SbomComponentOverlay
 }
 
 input SbomComponentSearchInput {
@@ -4546,6 +4873,10 @@ type SbomComponentSupportBulkResponse {
 	# sweep from 800 separate judgements -- assessmentSource is MANUAL either way.
 	# Always present, including on an empty call.
 	batchId: ID!
+	# The server-minted SupportBulkAct uuid of this call, which every row it wrote names.
+	bulkAct: ID!
+	# How many components the call matched, before the skip rules.
+	matchedCount: Int!
 }
 
 # One component's outcome from a bulk attestation.
@@ -4741,6 +5072,11 @@ input SettingsInput {
 	"""
 	supportInjection: SupportInjectionSetting
 	"""
+	Whether a package needs a second confirmer. PATCH: omitting the field leaves the
+	stored value alone; true turns it on, false off.
+	"""
+	submissionSecondConfirmer: Boolean
+	"""
 	Labeling VI.A.2: that patches and software updates may cease at end of support.
 	PATCH: OMIT to leave unchanged, send an EMPTY STRING to clear. Blank normalises to null
 	in storage, so a generator's "required slot missing" test stays a null test.
@@ -4801,7 +5137,8 @@ input ShipProductInput {
 	deliverable: ID
 	"""
 	Override the product component's device support window for this batch (D7). Omit to
-	inherit, which is the ordinary case.
+	inherit, which is the ordinary case. Any pair of dates is stored as declared; eos before
+	eol is reported on the returned deviceSupportWindow.warnings, never refused.
 	"""
 	deviceSupportWindow: DeviceSupportWindowInput
 	"""
@@ -4980,6 +5317,260 @@ enum SupportAttestationFilter {
 	UNATTESTED
 }
 
+# Why a component's end-of-support date or hash cannot be given (FDA premarket guidance V.A.4(b)).
+# The names are published taxonomy: ReARM writes them into exported SBOMs as
+# reliza:support:justifiedUnknown:endOfSupport and reliza:support:justifiedUnknown:hash.
+enum JustifiedUnknownReason {
+	NO_COMMITTED_END_OF_SUPPORT
+	COMMUNITY_PROJECT
+	SUPPLIER_PUBLISHES_NO_DATE
+	DISTRIBUTION_PUBLISHES_NO_HASH
+	VENDORED_SOURCE_NO_HASH
+	"The package registry publishes a hash for this component; the SBOM of the build did not record it (hash only)."
+	PUBLISHED_HASH_NOT_CAPTURED
+	OTHER
+}
+
+# Which missing fact a justified unknown stands for: END_OF_SUPPORT accepts NO_COMMITTED_END_OF_SUPPORT,
+# COMMUNITY_PROJECT, SUPPLIER_PUBLISHES_NO_DATE, OTHER; HASH accepts DISTRIBUTION_PUBLISHES_NO_HASH,
+# VENDORED_SOURCE_NO_HASH, PUBLISHED_HASH_NOT_CAPTURED, OTHER.
+enum JustifiedUnknownField {
+	END_OF_SUPPORT
+	HASH
+}
+
+# What a bulk support act wrote, and so which skip rule its sweep ran under.
+enum SupportBulkActKind {
+	# A level or a milestone date; an attested component is skipped whole.
+	LEVEL_OF_SUPPORT
+	# The end-of-support justified unknown alone; a component holding an end of support is skipped.
+	END_OF_SUPPORT_UNKNOWN
+	# Hash justifications on one release SBOM head; a justified key is skipped by a selector sweep.
+	HASH_JUSTIFICATION
+	# A supplier sweep over overlay rows; rows holding a supplier are skipped.
+	SUPPLIER
+}
+
+# What an overlay row describes: a component the uploaded document identifies, or a keyless node.
+enum OverlayKind {
+	COMPONENT
+	VENDORED
+}
+
+# Where an overlay row came from.
+enum OverlayProvenance {
+	MANUAL
+	RULE
+}
+
+# What an overlay rule sets. SUPPORT writes the component's level of support (its support row), never
+# the overlay row.
+enum OverlayRuleField {
+	SUPPLIER
+	SUPPORT
+}
+
+enum OverlayRuleStatus {
+	ACTIVE
+	DISABLED
+}
+
+# How an overlay rule selects components, by exact equality on the stored purl; every version matches.
+enum OverlayRuleMatcherForm {
+	# the purl type
+	TYPE
+	# the purl type and namespace
+	NAMESPACE
+	# the purl type, optional namespace and name
+	NAME
+}
+
+# The rule and version a value of a RULE overlay row came from; on an overlay its field is SUPPLIER, never
+# SUPPORT.
+type OverlayRuleRef {
+	field: OverlayRuleField!
+	rule: ID!
+	version: Int!
+	name: String!
+}
+
+type SbomOverlayRuleMatcher {
+	form: OverlayRuleMatcherForm!
+	type: String!
+	# the namespace as typed (decoded); sent back unchanged in an update it keeps the same match
+	namespace: String
+	name: String
+}
+
+# An organization's overlay rule; never deleted. appliedVersion < version while the rule is being applied.
+type SbomOverlayRule {
+	uuid: ID!
+	name: String!
+	field: OverlayRuleField!
+	status: OverlayRuleStatus!
+	version: Int!
+	appliedVersion: Int!
+	priority: Int!
+	matcher: SbomOverlayRuleMatcher!
+	supplier: String
+	# SUPPORT rules: the level, its basis and the optional end-of-support unknown every matching component gets
+	levelOfSupport: LevelOfSupport
+	justification: String
+	endOfSupportUnknown: JustifiedUnknown
+	lastUpdatedBy: ID
+	lastUpdatedByName: String
+	lastUpdatedDate: String
+}
+
+input SbomOverlayRuleMatcherInput {
+	form: OverlayRuleMatcherForm!
+	type: String!
+	namespace: String
+	name: String
+}
+
+input SbomOverlayRuleInput {
+	name: String!
+	field: OverlayRuleField!
+	priority: Int
+	matcher: SbomOverlayRuleMatcherInput!
+	supplier: String
+	# SUPPORT only: levelOfSupport required; justification required for NO_LONGER_MAINTAINED and ABANDONED
+	levelOfSupport: LevelOfSupport
+	justification: String
+	endOfSupportUnknown: JustifiedUnknownInput
+}
+
+# The manual fills of one component key, written into the export only where the uploaded value is
+# empty. origin stays in ReARM and is never exported.
+type SbomComponentOverlay {
+	uuid: ID!
+	kind: OverlayKind!
+	provenance: OverlayProvenance!
+	supplier: String
+	licence: String
+	description: String
+	origin: String
+	name: String
+	version: String
+	revision: Int!
+	assertedBy: ID
+	assertedByName: String
+	assertedAt: String
+	supplierBulkAct: ID
+	# The rules a RULE row's values came from; null on a MANUAL row.
+	rules: [OverlayRuleRef!]
+}
+
+# null leaves a field alone, an empty string clears it
+input SbomComponentOverlayInput {
+	supplier: String
+	licence: String
+	description: String
+	origin: String
+}
+
+# A keyless node of a release's merged document, one per normalised name and version.
+type VendoredComponent {
+	# the canonical purl ReARM mints from the node's name and version, pkg:generic/vendored/<name>@<version>; the exported node's purl is this key plus ?vendored=true
+	key: String
+	name: String!
+	version: String
+	group: String
+	described: Boolean!
+	describable: Boolean!
+	# Why the node cannot be described: the bound its name or version fails.
+	refusal: String
+	overlay: SbomComponentOverlay
+	component: SbomComponent
+}
+
+enum SupportBulkSelectorForm {
+	TYPE
+	NAMESPACE
+}
+
+input JustifiedUnknownInput {
+	code: JustifiedUnknownReason!
+	# Required for OTHER; at most 512 characters. Kept in ReARM, never written into the SBOM.
+	text: String
+}
+
+# A bulk selector: a purl type ([a-z0-9.+-]{1,64}), and for NAMESPACE a purl namespace (at most 256
+# characters), each matched by exact equality.
+input SupportBulkSelectorInput {
+	form: SupportBulkSelectorForm!
+	type: String!
+	namespace: String
+}
+
+type JustifiedUnknown {
+	field: JustifiedUnknownField!
+	code: JustifiedUnknownReason!
+	text: String
+	# The bulk act that wrote it, when a sweep did.
+	bulkAct: ID
+	assertedBy: ID
+	assertedByName: String
+	assertedAt: String
+}
+
+# A release SBOM identity head: one per (release, publication profile), its serial stable across versions.
+type ReleaseSbomHead {
+	uuid: ID!
+	profileName: String!
+	latestVersion: Int!
+	# Components of the latest version without a hash.
+	hashlessCount: Int!
+}
+
+type ReleaseSbomHashlessComponent {
+	key: String!
+	name: String
+	version: String
+	justification: JustifiedUnknown
+}
+
+type ReleaseSbomJustifications {
+	releaseSbom: ID!
+	# Moves on every write; 0 before the first.
+	revision: Int!
+	hashes: [ReleaseSbomHashJustification!]!
+	# The keys a selector sweep left as they were because they were already justified; empty otherwise.
+	skippedKeys: [String!]!
+}
+
+type ReleaseSbomHashJustification {
+	key: String!
+	code: JustifiedUnknownReason!
+	text: String
+	bulkAct: ID
+	assertedBy: ID
+	assertedByName: String
+	assertedAt: String
+}
+
+# The insert-only receipt of one bulk support call.
+type SupportBulkAct {
+	uuid: ID!
+	kind: SupportBulkActKind!
+	# The selector as JSON: form (EXPLICIT, TYPE or NAMESPACE), type, canonical namespace, releaseUuid.
+	selector: String!
+	matchedCount: Int!
+	appliedCount: Int!
+	# Lower-case hex sha256 of the matched identifiers sorted and joined by LF.
+	listHash: String!
+	assertedBy: ID
+	assertedDate: String
+	release: ID
+}
+
+type SupportBulkSelectorCount {
+	matched: Int!
+	# More than 1000 matched: the write would be refused.
+	overCap: Boolean!
+}
+
 # What a bulk attestation did to one component.
 enum SupportBulkOutcome {
 	# The attestation was written.
@@ -4989,6 +5580,11 @@ enum SupportBulkOutcome {
 	# Skipped: an attestation already exists. A bulk pass never overwrites one -- that is what
 	# makes a re-run idempotent and what protects an earlier per-component judgement.
 	SKIPPED_ATTESTED
+	# Skipped by an end-of-support sweep: the component already holds an end-of-support date or
+	# justified unknown
+	SKIPPED_HAS_END_OF_SUPPORT
+	# Skipped by a supplier sweep: the component already holds a supplier overlay
+	SKIPPED_HAS_SUPPLIER
 	# This component's write was rejected; `message` says why. The batch continued.
 	FAILED
 }
@@ -5069,6 +5665,8 @@ enum SupportSource {
 	MANUAL
 	SUPPLIER
 	ENRICHED
+	# written by an organisation's support rule (the overlay rule pass)
+	RULE
 }
 
 # Lifecycle of the attestation RECORD itself, as opposed to the support lifecycle of
@@ -5194,8 +5792,9 @@ type UnrecognizedCommit {
 input UpdateComponentInput {
 	"""
 	The section 524B device support window for this device model (D7). PATCH: omitted
-	leaves the stored value alone. Rejected when the component has no device class, or
-	when eos is after eol.
+	leaves the stored value alone. Rejected only when the component has no device class;
+	eos before eol is stored as declared and reported on
+	medicalProfile.deviceSupportWindow.warnings, never refused.
 	"""
 	deviceSupportWindow: DeviceSupportWindowInput
 	"""
@@ -5378,6 +5977,14 @@ input UpdateVulnAnalysisInput {
 	responses: [AnalysisResponse!]
 	recommendation: String
 	workaround: String
+	discoveryMethod: DiscoveryMethod
+	riskLevel: RiskLevel
+	"Null keeps the stored controls; an empty list clears them. At most 10."
+	controls: [RiskControlInput!]
+	"Null keeps the stored residual risk conclusion; an empty rationale or reference clears it."
+	residualRiskAcceptability: ResidualRiskAcceptability
+	residualRiskRationale: String
+	riskFileReference: String
 }
 
 type User {
@@ -5419,6 +6026,11 @@ enum ApiKeyGroupStatus {
 	INACTIVE
 }
 
+enum ApiKeyGroupKind {
+	INTERNAL
+	CUSTOMER
+}
+
 type UserGroupWebDto {
 	uuid: ID
 	name: String
@@ -5454,6 +6066,7 @@ type ApiKeyGroupWebDto {
 	apiKeyDetails: [ApiKeyRef]
 	permissions: Permissions
 	status: ApiKeyGroupStatus
+	kind: ApiKeyGroupKind
 	createdDate: DateTime
 	lastUpdatedBy: ID
 }
@@ -5634,6 +6247,8 @@ type VexStatementProposalWebDto {
 	scopeReleaseUuid: ID
 	"""Version string of scopeReleaseUuid; null whenever that is null."""
 	scopeReleaseVersion: String
+	"""Where the source artifact came from when an ingested collection version created it; null for an uploaded document (ReARM Pro)"""
+	ingested: UpstreamArtifactOrigin
 }
 
 # One safety integrity level imported from a CycloneDX 2.0 SAFETY_CONTEXT document, either a
@@ -5766,6 +6381,12 @@ type VulnAnalysisWebDto {
 	releaseDetails: Release
 	branchDetails: Branch
 	componentDetails: Component
+	discoveryMethod: DiscoveryMethod
+	riskLevel: RiskLevel
+	controls: [RiskControl!]!
+	residualRiskAcceptability: ResidualRiskAcceptability
+	residualRiskRationale: String
+	riskFileReference: String
 }
 
 type VulnerabilityAlias {

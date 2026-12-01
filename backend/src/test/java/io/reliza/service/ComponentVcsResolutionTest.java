@@ -6,11 +6,15 @@ package io.reliza.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.Arrays;
+import java.util.List;
 import java.util.UUID;
 
+import org.apache.logging.log4j.Level;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -25,6 +29,7 @@ import io.reliza.model.VcsRepository;
 import io.reliza.model.dto.CreateComponentDto;
 import io.reliza.service.ComponentService.ComponentResolution;
 import io.reliza.service.ComponentService.ComponentResolutionStatus;
+import io.reliza.service.tea.TeaLogCapture;
 import io.reliza.ws.App;
 import io.reliza.ws.oss.TestInitializer;
 
@@ -123,5 +128,84 @@ public class ComponentVcsResolutionTest {
 		RelizaException ex = assertThrows(RelizaException.class,
 				() -> componentService.findComponentDataByVcsAndPath(fx.vcsUuid(), fx.orgUuid(), REPO_PATH));
 		assertTrue(ex.getMessage().contains("Multiple components found"));
+	}
+
+	// ---------- TPF-250: the lookup logs nothing above DEBUG for a not-found ----------
+
+	/** The captured lines that name any of {@code keys} (this test's own repository, VCS uuid or repoPath). */
+	private static List<String> naming(List<String> lines, String... keys) {
+		return lines.stream().filter(l -> Arrays.stream(keys).anyMatch(l::contains)).toList();
+	}
+
+	/**
+	 * T-940: an unregistered repository (a) and a registered one with no component at the repoPath (b) are
+	 * NOT_FOUND with today's detail, write no ERROR and no WARN, and carry the lookup's facts.
+	 */
+	@Test
+	public void notFoundWritesNothingAboveDebugAndCarriesTheLookup() throws Exception {
+		Organization org = testInitializer.obtainOrganization();
+		String slug = "it-tpf250-" + UUID.randomUUID().toString().substring(0, 8);
+		String unregistered = "github.com/it-dup/" + slug;
+		String repoPathA = "svc/" + slug + "-a";
+		try (TeaLogCapture log = TeaLogCapture.of(ComponentService.class, Level.DEBUG)) {
+			ComponentResolution a = componentService.resolveComponentResolutionByVcsUriAndPath(org.getUuid(), unregistered, repoPathA);
+			assertEquals(ComponentResolutionStatus.NOT_FOUND, a.status());
+			assertEquals("VCS repository " + unregistered + " not found in this organization", a.detail());
+			assertNotNull(a.lookup(), "a not-found carries the lookup");
+			assertEquals(org.getUuid(), a.lookup().orgUuid());
+			assertEquals(unregistered, a.lookup().vcsUri());
+			assertEquals(repoPathA, a.lookup().repoPath());
+			assertNull(a.lookup().vcsUuid(), "an unregistered repository has no VCS uuid");
+			assertEquals(List.of(), naming(log.errors(), slug), "no ERROR for a not-found");
+			assertEquals(List.of(), naming(log.warnings(), slug), "no WARN for a not-found");
+		}
+
+		Fixture fx = fixture();
+		String repoPathB = "svc/" + slug + "-b";
+		try (TeaLogCapture log = TeaLogCapture.of(ComponentService.class, Level.DEBUG)) {
+			ComponentResolution b = componentService.resolveComponentResolutionByVcsUriAndPath(fx.orgUuid(), fx.bareUri(), repoPathB);
+			assertEquals(ComponentResolutionStatus.NOT_FOUND, b.status());
+			assertEquals("Component not found for VCS UUID '" + fx.vcsUuid() + "' and repo path '" + repoPathB + "'", b.detail());
+			assertNotNull(b.lookup(), "a not-found carries the lookup");
+			assertEquals(fx.orgUuid(), b.lookup().orgUuid());
+			assertEquals(fx.bareUri(), b.lookup().vcsUri());
+			assertEquals(repoPathB, b.lookup().repoPath());
+			assertEquals(fx.vcsUuid(), b.lookup().vcsUuid());
+			assertEquals(List.of(), naming(log.errors(), repoPathB, fx.vcsUuid().toString()), "no ERROR for a not-found");
+			assertEquals(List.of(), naming(log.warnings(), repoPathB, fx.vcsUuid().toString()), "no WARN for a not-found");
+		}
+	}
+
+	/**
+	 * T-941: an ambiguous resolution writes exactly one ERROR, the inner lookup's, both through the lookup and
+	 * through findComponentDataByVcsAndPath; no second line, no WARN.
+	 */
+	@Test
+	public void ambiguousWritesExactlyOneError() throws Exception {
+		Fixture fx = fixture();
+		createComponentOn(fx, "tpf250-dup-a");
+		createComponentOn(fx, "tpf250-dup-b");
+		String vcsUuid = fx.vcsUuid().toString();
+
+		try (TeaLogCapture log = TeaLogCapture.of(ComponentService.class, Level.DEBUG)) {
+			ComponentResolution r = componentService.resolveComponentResolutionByVcsUriAndPath(fx.orgUuid(), fx.rawGitUri(), REPO_PATH);
+			assertEquals(ComponentResolutionStatus.AMBIGUOUS, r.status());
+			assertAmbiguousLoggedOnce(log, vcsUuid);
+		}
+		try (TeaLogCapture log = TeaLogCapture.of(ComponentService.class, Level.DEBUG)) {
+			RelizaException ex = assertThrows(RelizaException.class,
+					() -> componentService.findComponentDataByVcsAndPath(fx.vcsUuid(), fx.orgUuid(), REPO_PATH));
+			assertTrue(ex.getMessage().contains("Multiple components found"), ex.getMessage());
+			assertAmbiguousLoggedOnce(log, vcsUuid);
+		}
+	}
+
+	private static void assertAmbiguousLoggedOnce(TeaLogCapture log, String vcsUuid) {
+		List<String> errors = naming(log.errors(), vcsUuid);
+		assertEquals(1, errors.size(), "exactly one ERROR: " + errors);
+		assertTrue(errors.get(0).startsWith("Multiple components found (ambiguous)"), errors.get(0));
+		assertEquals(List.of(), log.errors().stream().filter(l -> l.contains("Component resolution failed")).toList(),
+				"no second error line");
+		assertEquals(List.of(), naming(log.warnings(), vcsUuid), "no WARN");
 	}
 }

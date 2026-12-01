@@ -7,9 +7,10 @@ import { resolve } from 'node:path'
 const src = (f: string) => readFileSync(resolve(__dirname, f), 'utf8')
 
 describe('TEA surfaces contract', () => {
-    it('ComponentView carries the TEA tab after the Device tab and before Actions and Guards, and the page banner under the title', () => {
+    it('ComponentView carries the TEA tab after the Medical device tab and before Actions and Guards, and the page banner under the title', () => {
         const cv = src('ComponentView.vue')
-        const device = cv.indexOf('<n-tab-pane name="device" tab="Device"')
+        // FDAW-18: the Device tab is relabelled Medical device; its name stays device
+        const device = cv.indexOf('<n-tab-pane name="device" tab="Medical device"')
         const tea = cv.indexOf('<n-tab-pane name="tea" tab="TEA" v-if="teaProfilesAvailable(myUser.installationType)">')
         expect(device).toBeGreaterThan(0)
         expect(tea).toBeGreaterThan(device)
@@ -250,6 +251,18 @@ describe('TEA surfaces contract', () => {
         expect(src('../utils/orgSettingsTabs.ts')).toMatch(/export const PROGRAMMATIC_SUBTABS = \[[^\]]*'externalKeys'[^\]]*\] as const/)
     })
 
+    // Customers (FDAW-40 row 22h, FDAW-25 3.12): groups of external keys, beside them and under the same TEA condition
+    it('OrgSettings hosts the Customers pane right after External Keys, admin-only where TEA is served', () => {
+        const os = src('OrgSettings.vue')
+        const ext = os.indexOf('<n-tab-pane name="externalKeys" tab="External Keys" v-if="teaProfilesAvailable(myUser?.installationType)">')
+        const cust = os.indexOf('<n-tab-pane v-if="isOrgAdmin && teaProfilesAvailable(myUser?.installationType)" name="customers" tab="Customers">')
+        expect(ext).toBeGreaterThan(0)
+        expect(cust).toBeGreaterThan(ext)
+        expect(os.slice(ext + 1, cust)).not.toContain('<n-tab-pane')
+        expect(os.slice(cust, os.indexOf('</n-tab-pane>', cust))).toContain('<TeaCustomersPanel :org-uuid="orgResolved" :notify="notify" :is-org-admin="isOrgAdmin" :products="orgProducts" :components="orgComponents" :perspectives="perspectives" />')
+        expect(src('../utils/orgSettingsTabs.ts')).toMatch(/export const PROGRAMMATIC_SUBTABS = \[[^\]]*'externalKeys', 'customers'\] as const/)
+    })
+
     it('the Scoped Keys table never lists an EXTERNAL key', () => {
         const os = src('OrgSettings.vue')
         const start = os.indexOf('const computedProgrammaticAccessKeys')
@@ -301,7 +314,8 @@ describe('TEA surfaces contract', () => {
         expect(dialog).toContain('@changed="reloadPerspectiveSbomConsumers"')
         expect(dialog.indexOf('<PackageSettingsEditor')).toBeGreaterThan(dialog.indexOf('<SbomProfileOverrides'))
         expect(dialog).toContain('ref="perspectivePackageEditor"')
-        expect(dialog).toContain('v-if="regulatoryPackagesAvailable(myUser.installationType)"')
+        // FDAW-164: and only while FDA premarket is offered
+        expect(dialog).toContain('v-if="regulatoryPackagesAvailable(myUser.installationType) && fdaSwitch.offered"')
         const fn = os.slice(os.indexOf('function reloadPerspectiveSbomConsumers'), os.indexOf('\n}\n', os.indexOf('function reloadPerspectiveSbomConsumers')))
         expect(fn).toContain('perspectiveTeaEditor.value?.reloadCatalog()')
         expect(fn).toContain('perspectivePackageEditor.value?.reloadCatalog()')
@@ -316,7 +330,8 @@ describe('TEA surfaces contract', () => {
         }
         const tea = paneOf('<n-tab-pane name="tea" tab="TEA" v-if="teaProfilesAvailable(myUser.installationType)">')
         const sbom = paneOf('<n-tab-pane name="sbomProfiles" tab="SBOM Profiles" v-if="teaProfilesAvailable(myUser.installationType)">')
-        const reg = paneOf('<n-tab-pane name="regulatory" tab="Regulatory" v-if="regulatoryPackagesAvailable(myUser.installationType)">')
+        // FDAW-164: the Regulatory tab is FDA-only today, so it shows only while FDA premarket is offered
+        const reg = paneOf('<n-tab-pane name="regulatory" tab="Regulatory" v-if="regulatoryPackagesAvailable(myUser.installationType) && fdaSwitch.offered">')
         expect(sbom.at).toBeGreaterThan(tea.at)
         expect(reg.at).toBeGreaterThan(sbom.at)
         expect(reg.at).toBeLessThan(cv.indexOf('tab="Actions"'))
@@ -340,12 +355,12 @@ describe('TEA surfaces contract', () => {
         expect(fn).toContain('packageEditor.value?.reloadCatalog()')
     })
 
-    it('ComponentView settings: one tab per Save, in order: Core Settings, License & Supplier, Device, TEA, SBOM Profiles, Regulatory, then Actions', () => {
+    it('ComponentView settings: one tab per Save, in order: Core Settings, License & Supplier, Medical device, TEA, SBOM Profiles, Regulatory, then Actions', () => {
         const cv = src('ComponentView.vue')
         const lines = [
             '<n-tab-pane name="Core Settings">',
             '<n-tab-pane name="licenseSupplier" tab="License & Supplier">',
-            '<n-tab-pane name="device" tab="Device" v-if="deviceWindowSupported">',
+            '<n-tab-pane name="device" tab="Medical device" v-if="deviceWindowSupported">',
             '<n-tab-pane name="tea" tab="TEA"',
             '<n-tab-pane name="sbomProfiles" tab="SBOM Profiles"',
             '<n-tab-pane name="regulatory" tab="Regulatory"',
@@ -366,7 +381,8 @@ describe('TEA surfaces contract', () => {
     it('ComponentView carries the Submissions tab after the branches tab, bound to the page branches and refresh token', () => {
         const cv = src('ComponentView.vue')
         const branches = cv.indexOf('<n-tab-pane name="branches"')
-        const line = `<n-tab-pane v-if="componentData?.type === 'PRODUCT' && submissionsAvailable(myUser.installationType)" name="submissions" tab="Submissions">`
+        // FDAW-164: shown only while FDA premarket is offered
+        const line = `<n-tab-pane v-if="componentData?.type === 'PRODUCT' && submissionsAvailable(myUser.installationType) && fdaSwitch.offered" name="submissions" tab="Submissions">`
         const subs = cv.indexOf(line)
         expect(branches).toBeGreaterThan(0)
         expect(subs).toBeGreaterThan(branches)
@@ -398,8 +414,9 @@ describe('TEA surfaces contract', () => {
         expect(pane).toContain(':narrative-override="releaseNarrativeBaseline"')
         expect(pane).toContain(':org-narrative="orgNarrativeDefault"')
         expect(pane).toContain('@narrative-saved="onSubmissionNarrativeSaved"')
-        // The gate: Pro, not a document round, and a kind the release offers or holds a submission of.
-        expect(rv).toMatch(/const regulatoryTabShown: ComputedRef<boolean> = computed\(\(\) => submissionsAvailable\(myUser\?\.installationType\)\s*&& !isDocumentRound\.value && regulatoryPackageKinds\.value\.length > 0\)/)
+        // The gate: Pro, not a document round, a kind the release offers or holds a submission of, and (FDAW-164,
+        // the last term) FDA premarket offered.
+        expect(rv).toMatch(/const regulatoryTabShown: ComputedRef<boolean> = computed\(\(\) => submissionsAvailable\(myUser\?\.installationType\)\s*&& !isDocumentRound\.value && regulatoryPackageKinds\.value\.length > 0 && fdaSwitch\.value\.offered\)/)
         // An open Regulatory tab that goes away falls back to Components, as the TEA tab does.
         expect(rv).toMatch(/watch\(regulatoryTabShown, \(shown\) => \{\s*if \(!shown && activeTab\.value === 'regulatory'\) activeTab\.value = 'components'\s*\}\)/)
         const components = rv.indexOf('<n-tab-pane name="components" tab="Components">')
@@ -426,7 +443,8 @@ describe('TEA surfaces contract', () => {
         expect(fetch.slice(0, fetch.indexOf('\n}\n'))).toContain('loadRegulatoryPackageKinds()')
         const q = src('../utils/graphqlQueries.ts')
         expect(q).not.toContain('regulatoryPackageKinds')
-        expect(src('../utils/submissionQueries.ts')).toContain('release(releaseUuid: $releaseID, orgUuid: $orgID) { uuid regulatoryPackageKinds }')
+        // FDAW-164: with the FDA premarket switch as the release's caller may read it
+        expect(src('../utils/submissionQueries.ts')).toContain('release(releaseUuid: $releaseID, orgUuid: $orgID) { uuid regulatoryPackageKinds fdaPremarketSwitch { available on offered previewText } }')
     })
 
     it('ReleaseView shows the SBOM profile of each TEA entry in a Profile column after Type; the Name column is gone (design 3.3.7)', () => {
@@ -473,7 +491,7 @@ describe('TEA surfaces contract', () => {
         '../utils/packageSettings.ts', '../utils/submissions.ts', '../utils/submissionActs.ts', '../utils/artifactDownload.ts',
         '../utils/sbomProfileDelete.ts', 'SbomProfileEditor.vue', 'SbomProfilesPanel.vue', 'SbomProfileOverrides.vue',
         'SbomProfilePicker.vue', 'PackageSettingsEditor.vue', 'ProductSubmissionsPanel.vue', 'ReleaseSubmissionsPanel.vue',
-        'TeaProfileEditor.vue']
+        'TeaProfileEditor.vue', 'SubmissionDraftCard.vue', '../utils/packageDownloads.ts', '../utils/documentPrint.ts']
     it.each(DIALOG_FILES)('%s: every Swal.fire is the object form, and no html sink', (file) => {
         const f = src(file)
         const calls = (f.match(/Swal\.fire\(/g) ?? []).length
@@ -510,3 +528,18 @@ describe('TEA surfaces contract', () => {
     })
 })
 
+
+// FDAW-39 row 52 (l): every read of the editor view and the two dry-runs goes through the drift fallback.
+describe('TEA reads with additive fields go through loadTeaDocument (FDAW-39 row 52 (l))', () => {
+    const DIRECT = /graphqlClient\.query\(\{\s*query: graphqlQueries\.(TeaProfileEditorViewGql|TeaProfileExposureChangeGql|TeaMembershipExposureChangeGql)\b/
+
+    it('the expression matches a direct read (the control)', () => {
+        expect('graphqlClient.query({\n            query: graphqlQueries.TeaProfileEditorViewGql,').toMatch(DIRECT)
+    })
+
+    it.each(['TeaProfileEditor.vue', 'ComponentView.vue', 'OrgSettings.vue'])('%s has no direct read and reads through loadTeaDocument', (f) => {
+        const s = src(f)
+        expect(s).not.toMatch(DIRECT)
+        expect(s).toContain('loadTeaDocument(graphqlClient, {')
+    })
+})

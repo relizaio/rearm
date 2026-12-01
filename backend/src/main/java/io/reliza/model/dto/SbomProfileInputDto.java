@@ -10,9 +10,13 @@ import java.util.UUID;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
 import io.reliza.common.CommonVariables.ArtifactCoverageType;
+import io.reliza.model.SbomProfileData.SbomComponentScope;
 import io.reliza.model.SbomProfileData.SbomDependencyDepth;
+import io.reliza.model.SbomProfileData.SbomExcludedScope;
 import io.reliza.model.SbomProfileData.SbomInternalMetadata;
+import io.reliza.model.SbomProfileData.SbomLocalPaths;
 import io.reliza.model.SbomProfileData.SbomOptionalDependencies;
+import io.reliza.model.SbomProfileData.SbomPersonalData;
 import io.reliza.model.SbomProfileData.SbomSourceKind;
 import io.reliza.model.SbomProfileData.SbomSupportMetadata;
 import io.reliza.model.SbomProfileData.SbomVulnerabilityDocuments;
@@ -39,6 +43,11 @@ public class SbomProfileInputDto {
 	private UUID followedPerspective;
 	private String description;
 	private SbomDependencyDepth dependencyDepth;
+	private SbomComponentScope componentScope;
+	/**
+	 * Replaced by {@code componentScope} (FDAW-19), accepted for one release: mapped onto it when it is
+	 * absent, refused when both are sent.
+	 */
 	private SbomOptionalDependencies optionalDependencies;
 	private BomStructureType structure;
 	private Set<SbomSourceKind> sources;
@@ -46,4 +55,7 @@ public class SbomProfileInputDto {
 	private SbomSupportMetadata supportMetadata;
 	private SbomInternalMetadata internalMetadata;
 	private SbomVulnerabilityDocuments vulnerabilityDocuments;
+	private SbomExcludedScope excludedScope;
+	private SbomPersonalData personalData;
+	private SbomLocalPaths localPaths;
 }

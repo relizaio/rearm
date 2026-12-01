@@ -338,6 +338,29 @@ public class TeaTransformerService {
 		
 		return tat;
 	}
+
+	/**
+	 * The ReARM artifact type of a TEA artifact type as a TEA server names it, for an ingested document (TPF-182,
+	 * design 3.10): the inverse of {@link #transformArtifactTypeToTea}. {@code BOM} is BOM, {@code VULNERABILITIES} is
+	 * VEX, the eight types ReARM knows by the same name are themselves, and {@code OTHER}, a type nobody knows and
+	 * none are OTHER. The comparison is exact, as the TEA type is a closed upper-case set.
+	 */
+	public static ArtifactType artifactTypeOfTea(String teaType) {
+		if (null == teaType) return ArtifactType.OTHER;
+		return switch (teaType) {
+			case "BOM" -> ArtifactType.BOM;
+			case "VULNERABILITIES" -> ArtifactType.VEX;
+			case "ATTESTATION" -> ArtifactType.ATTESTATION;
+			case "BUILD_META" -> ArtifactType.BUILD_META;
+			case "CERTIFICATION" -> ArtifactType.CERTIFICATION;
+			case "FORMULATION" -> ArtifactType.FORMULATION;
+			case "LICENSE" -> ArtifactType.LICENSE;
+			case "RELEASE_NOTES" -> ArtifactType.RELEASE_NOTES;
+			case "SECURITY_TXT" -> ArtifactType.SECURITY_TXT;
+			case "THREAT_MODEL" -> ArtifactType.THREAT_MODEL;
+			default -> ArtifactType.OTHER;
+		};
+	}
 	
 	/** The media type TEA announces for an artifact's stored media type tag; public for the publication engine (task TEA-5). */
 	public static String resolveMediaType(BomFormat bomFormat, String initialType) {

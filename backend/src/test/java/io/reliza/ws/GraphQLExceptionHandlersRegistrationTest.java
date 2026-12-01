@@ -17,6 +17,11 @@ import org.springframework.graphql.data.method.annotation.support.AnnotatedContr
 import org.springframework.graphql.execution.DataFetcherExceptionResolver;
 
 import graphql.GraphQLContext;
+import graphql.Scalars;
+import graphql.execution.ExecutionStepInfo;
+import graphql.execution.MergedField;
+import graphql.execution.ResultPath;
+import graphql.language.Field;
 import graphql.GraphQLError;
 import graphql.schema.DataFetchingEnvironment;
 import graphql.schema.DataFetchingEnvironmentImpl;
@@ -52,8 +57,13 @@ class GraphQLExceptionHandlersRegistrationTest {
 	}
 
 	private GraphQLError resolve(Throwable ex) {
+		// FDAW-104: the handlers build each error from the field's environment, so the rig gives one
+		// a field and its step information, as the engine does for every fetcher call
 		DataFetchingEnvironment env = DataFetchingEnvironmentImpl.newDataFetchingEnvironment()
 				.graphQLContext(GraphQLContext.newContext().build())
+				.mergedField(MergedField.newMergedField(Field.newField("act").build()).build())
+				.executionStepInfo(ExecutionStepInfo.newExecutionStepInfo().type(Scalars.GraphQLString)
+						.path(ResultPath.rootPath().segment("act")).build())
 				.build();
 		List<GraphQLError> errors = resolver.resolveException(ex, env).block();
 		assertEquals(1, errors.size(), String.valueOf(errors));

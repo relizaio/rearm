@@ -25,13 +25,18 @@ import graphql.schema.DataFetchingEnvironment;
 import com.netflix.graphql.dgs.exceptions.DgsEntityNotFoundException;
 
 import io.reliza.exceptions.ActionRefusedException;
+import io.reliza.exceptions.ArtifactRetainedException;
 import io.reliza.exceptions.ComponentRevisionConflictException;
+import io.reliza.exceptions.IngestedSnapshotException;
 import io.reliza.exceptions.InvalidInputException;
+import io.reliza.exceptions.PackageRetainedException;
 import io.reliza.exceptions.AccountRefusedException;
 import io.reliza.exceptions.RebomResponseTooLargeException;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.exceptions.SbomScoreException;
 import io.reliza.exceptions.SbomUpdateNotPermittedException;
+import io.reliza.exceptions.UpstreamFollowRefusedException;
+import io.reliza.exceptions.UpstreamSourceRefusedException;
 import io.reliza.service.RebomService;
 import jakarta.persistence.LockTimeoutException;
 import jakarta.persistence.PersistenceException;
@@ -46,8 +51,19 @@ public class GraphQLExceptionHandlers {
             "Release SBOM export is too large to serve (limit " + RebomService.REBOM_RESPONSE_LIMIT_MB
             + " MB); export with fewer components (top-level only)";
 
-    private GraphQLError safeError(String message) {
-        return GraphqlErrorBuilder.newError().message(message).build();
+    /**
+     * FDAW-104: the only place this class starts an error. Built from the field's environment, the
+     * error carries the field's {@code path} and {@code locations}; graphql-java then adds no
+     * second, {@code NullValueInNonNullableField} error for the null a refusal leaves on a non-null
+     * field, since that path already has one. {@code env} is null only in a direct call from a
+     * unit test; Spring always passes it.
+     */
+    private static GraphqlErrorBuilder<?> at(DataFetchingEnvironment env) {
+        return null == env ? GraphqlErrorBuilder.newError() : GraphqlErrorBuilder.newError(env);
+    }
+
+    private GraphQLError safeError(DataFetchingEnvironment env, String message) {
+        return at(env).message(message).build();
     }
 
     /**
@@ -57,10 +73,10 @@ public class GraphQLExceptionHandlers {
      * line is one search away. Before, "Internal server error" could only be matched to its
      * stack by timestamp.
      */
-    private GraphQLError serverError(String message, String logMessage, Throwable ex) {
+    private GraphQLError serverError(DataFetchingEnvironment env, String message, String logMessage, Throwable ex) {
         String ref = newErrorRef();
         log.error("{} [ref {}]", logMessage, ref, ex);
-        return GraphqlErrorBuilder.newError()
+        return at(env)
                 .message(message + " (ref " + ref + ")")
                 .extensions(java.util.Map.of("ref", ref))
                 .build();
@@ -72,9 +88,9 @@ public class GraphQLExceptionHandlers {
     }
 
     @GraphQlExceptionHandler
-    public GraphQLError handleReliza(RelizaException ex) {
+    public GraphQLError handleReliza(RelizaException ex, DataFetchingEnvironment env) {
         // Business error messages are considered safe to expose
-        return GraphqlErrorBuilder.newError()
+        return at(env)
                 .message(ex.getMessage())
                 .errorType(ErrorClassification.errorClassification("BAD_REQUEST"))
                 .build();
@@ -86,20 +102,45 @@ public class GraphQLExceptionHandlers {
      * sent. A client error, not a fault: no log line and no ref.
      */
     @GraphQlExceptionHandler
-    public GraphQLError handleInvalidInput(InvalidInputException ex) {
-        return GraphqlErrorBuilder.newError()
+    public GraphQLError handleInvalidInput(InvalidInputException ex, DataFetchingEnvironment env) {
+        return at(env)
                 .message(ex.getMessage())
                 .errorType(ErrorClassification.errorClassification("BAD_REQUEST"))
                 .build();
     }
 
     @GraphQlExceptionHandler
-    public GraphQLError handleActionRefused(ActionRefusedException ex) {
+    public GraphQLError handleActionRefused(ActionRefusedException ex, DataFetchingEnvironment env) {
         // A policy the org configured said no. Same treatment as RelizaException: the message
         // names the guard that refused and is the whole point of the refusal.
-        return GraphqlErrorBuilder.newError()
+        return at(env)
                 .message(ex.getMessage())
                 .errorType(ErrorClassification.errorClassification("BAD_REQUEST"))
+                .build();
+    }
+
+    /**
+     * FDAW-5: an archive, unbind or replace of a file a package version pins. A refusal, not a fault:
+     * the message names the package version and is the whole point; nothing is logged.
+     */
+    @GraphQlExceptionHandler
+    public GraphQLError handleArtifactRetained(ArtifactRetainedException ex, DataFetchingEnvironment env) {
+        return at(env)
+                .message(ex.getMessage())
+                .errorType(ErrorClassification.errorClassification("BAD_REQUEST"))
+                .build();
+    }
+
+    /** FDAW-12: a refused archive; the message as it is, the code and the count; nothing logged. */
+    @GraphQlExceptionHandler
+    public GraphQLError handlePackageRetained(PackageRetainedException ex, DataFetchingEnvironment env) {
+        Map<String, Object> extensions = new LinkedHashMap<>();
+        extensions.put("code", PackageRetainedException.ERROR_CODE);
+        extensions.put("count", ex.count());
+        return at(env)
+                .message(ex.getMessage())
+                .errorType(ErrorClassification.errorClassification("BAD_REQUEST"))
+                .extensions(extensions)
                 .build();
     }
 
@@ -109,8 +150,8 @@ public class GraphQLExceptionHandlers {
      * line, no ref.
      */
     @GraphQlExceptionHandler
-    public GraphQLError handleAccountRefused(AccountRefusedException ex) {
-        return GraphqlErrorBuilder.newError()
+    public GraphQLError handleAccountRefused(AccountRefusedException ex, DataFetchingEnvironment env) {
+        return at(env)
                 .message(ex.getMessage())
                 .errorType(ErrorClassification.errorClassification("BAD_REQUEST"))
                 .extensions(Map.of("code", ex.getErrorCode(), "reason", ex.getReason().name()))
@@ -123,8 +164,8 @@ public class GraphQLExceptionHandlers {
      * {@code INPUT_TOO_LARGE} itself.
      */
     @GraphQlExceptionHandler
-    public GraphQLError handleRebomResponseTooLarge(RebomResponseTooLargeException ex) {
-        return GraphqlErrorBuilder.newError()
+    public GraphQLError handleRebomResponseTooLarge(RebomResponseTooLargeException ex, DataFetchingEnvironment env) {
+        return at(env)
                 .message(EXPORT_TOO_LARGE_MESSAGE)
                 .errorType(ErrorClassification.errorClassification("BAD_REQUEST"))
                 .build();
@@ -136,11 +177,53 @@ public class GraphQLExceptionHandlers {
      * the caller decides on {@code extensions.reason}, and the message is shown to a person as it is.
      */
     @GraphQlExceptionHandler
-    public GraphQLError handleSbomScore(SbomScoreException ex) {
-        return GraphqlErrorBuilder.newError()
+    public GraphQLError handleSbomScore(SbomScoreException ex, DataFetchingEnvironment env) {
+        return at(env)
                 .message(ex.getMessage())
                 .errorType(ErrorClassification.errorClassification("BAD_REQUEST"))
                 .extensions(Map.of("code", SbomScoreException.ERROR_CODE, "reason", ex.getReason().name()))
+                .build();
+    }
+
+    /**
+     * A request about an upstream source was refused (TPF-181): nothing was written. The caller
+     * decides on {@code extensions.reason}; the message is a fixed sentence that repeats nothing the
+     * caller sent. BAD_REQUEST like every other domain refusal; nothing is logged.
+     */
+    @GraphQlExceptionHandler
+    public GraphQLError handleUpstreamSourceRefused(UpstreamSourceRefusedException ex, DataFetchingEnvironment env) {
+        return at(env)
+                .message(ex.getMessage())
+                .errorType(ErrorClassification.errorClassification("BAD_REQUEST"))
+                .extensions(Map.of("code", UpstreamSourceRefusedException.ERROR_CODE, "reason", ex.getReason().name()))
+                .build();
+    }
+
+    /**
+     * A request to follow an upstream item, or about a follow, was refused (TPF-182): nothing was written.
+     * The caller decides on {@code extensions.reason}; the message is a fixed sentence that repeats nothing
+     * the caller or a server sent. BAD_REQUEST like every other domain refusal; nothing is logged.
+     */
+    @GraphQlExceptionHandler
+    public GraphQLError handleUpstreamFollowRefused(UpstreamFollowRefusedException ex, DataFetchingEnvironment env) {
+        return at(env)
+                .message(ex.getMessage())
+                .errorType(ErrorClassification.errorClassification("BAD_REQUEST"))
+                .extensions(Map.of("code", UpstreamFollowRefusedException.ERROR_CODE, "reason", ex.getReason().name()))
+                .build();
+    }
+
+    /**
+     * A change to the ingested snapshot of a followed upstream item was refused (TPF-182, TPF-195): nothing was
+     * written. The caller decides on {@code extensions.reason}; the message is the reason's fixed sentence and repeats
+     * nothing the caller or a server sent. BAD_REQUEST like every other domain refusal; the guard logged the refusal.
+     */
+    @GraphQlExceptionHandler
+    public GraphQLError handleIngestedSnapshotRefused(IngestedSnapshotException ex, DataFetchingEnvironment env) {
+        return at(env)
+                .message(ex.getMessage())
+                .errorType(ErrorClassification.errorClassification("BAD_REQUEST"))
+                .extensions(Map.of("code", IngestedSnapshotException.ERROR_CODE, "reason", ex.getReason().name()))
                 .build();
     }
 
@@ -153,8 +236,8 @@ public class GraphQLExceptionHandlers {
      * Nothing is logged: a refusal is an ordinary outcome.
      */
     @GraphQlExceptionHandler
-    public GraphQLError handleComponentRevisionConflict(ComponentRevisionConflictException ex) {
-        return GraphqlErrorBuilder.newError()
+    public GraphQLError handleComponentRevisionConflict(ComponentRevisionConflictException ex, DataFetchingEnvironment env) {
+        return at(env)
                 .message(ex.getMessage())
                 .errorType(ErrorClassification.errorClassification("BAD_REQUEST"))
                 .extensions(revisionConflictExtensions(ex))
@@ -184,8 +267,8 @@ public class GraphQLExceptionHandlers {
      * only; {@code extensions} carry the code and nothing naming a holder.
      */
     @GraphQlExceptionHandler
-    public GraphQLError handleSbomUpdateNotPermitted(SbomUpdateNotPermittedException ex) {
-        return GraphqlErrorBuilder.newError()
+    public GraphQLError handleSbomUpdateNotPermitted(SbomUpdateNotPermittedException ex, DataFetchingEnvironment env) {
+        return at(env)
                 .message(ex.getMessage())
                 .errorType(ErrorClassification.errorClassification("BAD_REQUEST"))
                 .extensions(Map.of("code", SbomUpdateNotPermittedException.ERROR_CODE))
@@ -193,51 +276,51 @@ public class GraphQLExceptionHandlers {
     }
 
     @GraphQlExceptionHandler
-    public GraphQLError handleAccessDenied(AccessDeniedException ex) {
+    public GraphQLError handleAccessDenied(AccessDeniedException ex, DataFetchingEnvironment env) {
         // The client only ever sees "Not authorized"; keep the real reason
         // (org mismatch, key missing permissions, secret not distributed,
         // sealed cert missing, ...) in the server log so it can be diagnosed.
         log.error("Access denied: {}", ex.getMessage(), ex);
-        return safeError("Not authorized");
+        return safeError(env, "Not authorized");
     }
 
     @GraphQlExceptionHandler
-    public GraphQLError handleNotFound(DgsEntityNotFoundException ex) {
+    public GraphQLError handleNotFound(DgsEntityNotFoundException ex, DataFetchingEnvironment env) {
         // Lookup misses ("Instance not found", "Wrong deliverable") are
         // business outcomes, not server faults: surface the message with a
         // NOT_FOUND classification instead of a logged 500.
-        return GraphqlErrorBuilder.newError()
+        return at(env)
                 .message(ex.getMessage())
                 .errorType(ErrorClassification.errorClassification("NOT_FOUND"))
                 .build();
     }
 
     @GraphQlExceptionHandler
-    public GraphQLError handleDataIntegrity(DataIntegrityViolationException ex) {
+    public GraphQLError handleDataIntegrity(DataIntegrityViolationException ex, DataFetchingEnvironment env) {
         log.warn("Data integrity violation", ex);
-        return safeError("Request violates data constraints");
+        return safeError(env, "Request violates data constraints");
     }
 
     @GraphQlExceptionHandler
-    public GraphQLError handleDataAccess(DataAccessException ex) {
-        return serverError("Database error", "Data access error", ex);
+    public GraphQLError handleDataAccess(DataAccessException ex, DataFetchingEnvironment env) {
+        return serverError(env, "Database error", "Data access error", ex);
     }
 
     @GraphQlExceptionHandler
-    public GraphQLError handlePersistence(PersistenceException ex) {
-        return serverError("Database error", "Persistence error", ex);
+    public GraphQLError handlePersistence(PersistenceException ex, DataFetchingEnvironment env) {
+        return serverError(env, "Database error", "Persistence error", ex);
     }
 
     @GraphQlExceptionHandler
-    public GraphQLError handleLockTimeout(LockTimeoutException ex) {
+    public GraphQLError handleLockTimeout(LockTimeoutException ex, DataFetchingEnvironment env) {
         log.warn("Lock timeout while accessing resource", ex);
-        return safeError("Resource is busy, please retry");
+        return safeError(env, "Resource is busy, please retry");
     }
 
     @GraphQlExceptionHandler
-    public GraphQLError handlePessimistic(PessimisticLockException ex) {
+    public GraphQLError handlePessimistic(PessimisticLockException ex, DataFetchingEnvironment env) {
         log.warn("Pessimistic lock acquisition failed", ex);
-        return safeError("Resource is busy, please retry");
+        return safeError(env, "Resource is busy, please retry");
     }
 
     /**
@@ -251,7 +334,7 @@ public class GraphQLExceptionHandlers {
         if (null != ex.getTargetType() && java.util.UUID.class.equals(ex.getTargetType().getType())) {
             return notAUuid(env, ex.getValue());
         }
-        return serverError("Internal server error", "Unhandled server error", ex);
+        return serverError(env, "Internal server error", "Unhandled server error", ex);
     }
 
     /**
@@ -264,7 +347,7 @@ public class GraphQLExceptionHandlers {
         if (null != m && (m.startsWith(INVALID_UUID) || m.startsWith("UUID string too large"))) {
             return notAUuid(env, m.startsWith(INVALID_UUID) ? m.substring(INVALID_UUID.length()) : null);
         }
-        return serverError("Internal server error", "Unhandled server error", ex);
+        return serverError(env, "Internal server error", "Unhandled server error", ex);
     }
 
     private static final String INVALID_UUID = "Invalid UUID string: ";
@@ -272,7 +355,7 @@ public class GraphQLExceptionHandlers {
     /** "boardUuid: not a uuid", the argument found by its value; "input.board: …" inside an input object. */
     private GraphQLError notAUuid(DataFetchingEnvironment env, Object value) {
         String where = null == env || null == value ? null : argumentHolding(env.getArguments(), value, "");
-        return GraphqlErrorBuilder.newError()
+        return at(env)
                 .message((null == where ? "an argument" : where) + ": not a uuid")
                 .errorType(ErrorClassification.errorClassification("BAD_REQUEST"))
                 .build();
@@ -294,7 +377,7 @@ public class GraphQLExceptionHandlers {
     }
 
     @GraphQlExceptionHandler
-    public GraphQLError handleGeneric(Exception ex) {
-        return serverError("Internal server error", "Unhandled server error", ex);
+    public GraphQLError handleGeneric(Exception ex, DataFetchingEnvironment env) {
+        return serverError(env, "Internal server error", "Unhandled server error", ex);
     }
 }

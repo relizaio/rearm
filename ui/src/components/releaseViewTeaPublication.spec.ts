@@ -83,6 +83,36 @@ describe('ReleaseView TEA publication', () => {
             '<div v-if="teaView.publication.state === \'HIDDEN\'" data-testid="tea-hidden"><strong>Hidden from TEA:</strong>')
     })
 
+    it('marks the withdrawn revisions (FDAW-80): notice, unknown line, entry mark, and a read only for a publication', () => {
+        const imp = source.match(/import\s+\{([^}]*)\}\s+from\s+'@\/utils\/teaWithdrawn'/)
+        expect(imp).not.toBeNull()
+        for (const h of ['loadTeaWithdrawn', 'teaMarkWithdrawn', 'teaWithdrawnNotice', 'TEA_WITHDRAWN_UNKNOWN']) {
+            expect(imp![1], h).toMatch(new RegExp('\\b' + h + '\\b'))
+        }
+        const notice = '<n-alert v-if="teaWithdrawnLine" type="warning" :show-icon="false" style="margin-bottom: 8px;" data-testid="tea-withdrawn-notice">{{ teaWithdrawnLine }}</n-alert>'
+        const unknown = '<div v-else-if="teaWithdrawn.failed" class="text-muted" style="margin-bottom: 8px;" data-testid="tea-withdrawn-unknown">{{ TEA_WITHDRAWN_UNKNOWN }}</div>'
+        const table = '<n-data-table :data="teaCollections" :columns="teaCollectionsTableFields" :row-key="teaRowKey" />'
+        const section = template.slice(template.indexOf('data-testid="tea-section"'))
+        const at = [notice, unknown, table].map(t => section.indexOf(t))
+        expect(at[0]).toBeGreaterThan(0)
+        expect(at[1]).toBeGreaterThan(at[0])
+        expect(at[2]).toBeGreaterThan(at[1])
+        expect(code).toContain('teaWithdrawnNotice(teaView.value?.collections, teaWithdrawn.value.withdrawn)')
+        expect(code).toContain('data: teaMarkWithdrawn(teaEntryRows(row.collection, teaView.value?.apiBase), teaWithdrawn.value.withdrawn),')
+        expect(code).toContain("h('strong', { 'data-testid': 'tea-entry-withdrawn' }, row.withdrawn)")
+        const load = code.slice(code.indexOf('async function loadTeaPublication'))
+        const body = load.slice(0, load.indexOf('\n}\n'))
+        const set = body.indexOf('teaView.value = resp.data?.releaseTeaPublicationView ?? null')
+        const gate = body.indexOf('if (teaView.value?.publication) {')
+        const read = body.indexOf('const state = await loadTeaWithdrawn(graphqlClient, forRelease)')
+        const keep = body.indexOf('if (seq === teaViewLoadSeq) teaWithdrawn.value = state')
+        expect(set).toBeGreaterThan(0)
+        expect(gate).toBeGreaterThan(set)
+        expect(read).toBeGreaterThan(gate)
+        expect(keep).toBeGreaterThan(read)
+        expect(code.split('teaWithdrawn.value = { withdrawn: null, failed: false }').length - 1).toBe(2)
+    })
+
     it('the badge opens the TEA tab, and an open TEA tab that goes away falls back to Components', () => {
         const badge = template.slice(template.indexOf('data-testid="tea-badge"'))
         expect(badge.slice(0, badge.indexOf('</span>'))).toContain('@click="openTeaTab"')
@@ -133,7 +163,7 @@ describe('ReleaseView TEA publication', () => {
         }
         const start = code.indexOf('async function withTeaProgress')
         const body = code.slice(start, code.indexOf('\n}\n', start))
-        expect(body).toMatch(/catch \(err: any\) \{\s*await Swal\.fire\('Error!', teaActErrorText\(err\), 'error'\)\s*\} finally \{\s*teaActing\.value = null\s*\}\s*await refreshAfterTeaAct\(\)/)
+        expect(body).toMatch(/catch \(err: any\) \{\s*await Swal\.fire\(\{ titleText: 'Error!', text: teaActErrorText\(err\), icon: 'error' \}\)\s*\} finally \{\s*teaActing\.value = null\s*\}\s*await refreshAfterTeaAct\(\)/)
     })
 
     it('after a TEA act the whole release is refetched (generated artifacts and identifiers too), the publication as the fallback', () => {
@@ -203,6 +233,87 @@ describe('the TEA view rides its own gated query, never the shared release fragm
     })
 })
 
+// TPF-257 (design 3.9, row T-891): the publish of releases without an SBOM. The guard against the
+// defect "the UI sends the argument without asking": the policy comes only from teaPublishVariables,
+// with the list the confirmed dialog was built from, and only after the isConfirmed return.
+describe('ReleaseView asks before a TEA publish of releases without an SBOM (T-891)', () => {
+    const fnBody = (name: string) => {
+        const start = code.indexOf(name)
+        expect(start, name).toBeGreaterThan(0)
+        return code.slice(start, code.indexOf('\n}\n', start))
+    }
+
+    it('imports the gate, the variables, the state line and the row type', () => {
+        const imp = source.match(/import\s+\{([^}]*)\}\s+from\s+'@\/utils\/teaPublication'/)
+        for (const h of ['teaNoSbomConfirmAvailable', 'teaPublishVariables', 'teaNoAggregateText', 'TeaReleaseWithoutSbom']) {
+            expect(imp![1], h).toMatch(new RegExp('\\b' + h + '\\b'))
+        }
+    })
+
+    it('the literal PUBLISH_WITHOUT_AGGREGATE does not occur in the component', () => {
+        expect(source).not.toContain('PUBLISH_WITHOUT_AGGREGATE')
+        expect(source).not.toMatch(/noSbom\s*:/)
+    })
+
+    // FDAW-193 (merge of main): the dialog and the act moved into runTeaPublishFlow (FDAW-39), so the
+    // order of dialog, isConfirmed return and mutate is checked there; the gate, the read and the one
+    // list the dialog and the variables are built from stay in runTeaPublish.
+    it('reads the list on the click behind the gate, builds the dialog from it, and sends after the isConfirmed return', () => {
+        const body = fnBody('async function runTeaPublish (mutation: any, noSbomMutation: any, field: string, share: TeaShare | null = null)')
+        const gate = body.indexOf('const askNoSbom = noSbomMutation != null && teaNoSbomConfirmAvailable(myUser?.installationType)')
+        const listRead = body.indexOf('await loadTeaReleasesWithoutSbom(view.release)')
+        const failed = body.indexOf('if (listed === null) return')
+        const flow = body.indexOf('await runTeaPublishFlow(')
+        for (const [what, at] of Object.entries({ gate, listRead, failed, flow })) expect(at, what).toBeGreaterThan(0)
+        expect(listRead).toBeGreaterThan(gate)
+        expect(body.slice(gate, listRead)).toContain('if (askNoSbom) {')
+        expect(failed).toBeGreaterThan(listRead)
+        expect(flow).toBeGreaterThan(failed)
+        // The dialog and the variables use the same list, which is assigned only before the flow starts.
+        expect(body.slice(flow)).toContain('mutation: askNoSbom ? noSbomMutation : mutation,')
+        expect(body.slice(flow)).toContain('variables: askNoSbom ? teaPublishVariables(view.release, withoutSbom) : { release: view.release },')
+        expect(body.slice(flow)).toMatch(/\bwithoutSbom,/)
+        const assignments = [...body.matchAll(/\bwithoutSbom\s*=[^=]/g)].map(m => m.index!)
+        expect(assignments.length).toBeGreaterThan(0)
+        for (const at of assignments) expect(at).toBeLessThan(flow)
+        expect(body).not.toMatch(/withoutSbom\.(push|splice|unshift)/)
+        // In the flow: the publish dialog is built from that list, and the variables go out only after the
+        // isConfirmed return (the share keeps its own variables).
+        const flowCode = strip(read('../utils/teaPublishFlow.ts'))
+        const start = flowCode.indexOf('export async function runTeaPublishFlow')
+        const fbody = flowCode.slice(flowCode.indexOf('if (!view) return', start), flowCode.indexOf('\n}\n', start))
+        const dialog = fbody.indexOf('teaPublishConfirm(view, names, partial, withoutSbom)')
+        const confirmed = fbody.indexOf('} else if (answer?.isConfirmed !== true) {')
+        const mutate = fbody.indexOf('client.mutate(')
+        for (const [what, at] of Object.entries({ dialog, confirmed, mutate })) expect(at, what).toBeGreaterThan(0)
+        expect(confirmed).toBeGreaterThan(dialog)
+        expect(mutate).toBeGreaterThan(confirmed)
+        expect(fbody.slice(mutate)).toContain(': (variables ?? { release: view.release }),')
+        expect(fbody).not.toMatch(/\b(withoutSbom|variables)\s*=[^=>]/)
+    })
+
+    it('the read is no-cache, shows a failure as the act error and sends nothing, and never runs on page load', () => {
+        const body = fnBody('async function loadTeaReleasesWithoutSbom')
+        expect(body).toContain('query: graphqlQueries.ReleaseTeaPublicationNoSbomGql')
+        expect(body).toContain("fetchPolicy: 'no-cache'")
+        expect(body).toMatch(/catch \(err: any\) \{\s*await Swal\.fire\(\{ titleText: 'Error!', text: teaActErrorText\(err\), icon: 'error' \}\)\s*return null\s*\}/)
+        expect(fnBody('async function loadTeaPublication')).not.toContain('NoSbom')
+        expect(code.split('ReleaseTeaPublicationNoSbomGql').length - 1).toBe(1)
+    })
+
+    it('publish and re-publish hand their no-SBOM documents to runTeaPublish', () => {
+        expect(code).toMatch(/const publishOnTea = \(\) => runTeaPublish\(graphqlQueries\.PublishReleaseOnTeaGql,\s*graphqlQueries\.PublishReleaseOnTeaNoSbomGql, 'publishReleaseOnTea'\)/)
+        expect(code).toMatch(/const republishOnTea = \(\) => runTeaPublish\(graphqlQueries\.RepublishReleaseOnTeaGql,\s*graphqlQueries\.RepublishReleaseOnTeaNoSbomGql, 'republishReleaseOnTea'\)/)
+    })
+
+    it('the TEA section shows the no-aggregate state line beside the concealed line (T-894)', () => {
+        const section = template.slice(template.indexOf('data-testid="tea-section"'))
+        const body = section.slice(0, section.indexOf('<n-data-table'))
+        expect(body).toMatch(/<div v-if="teaConcealedLine" data-testid="tea-concealed">\{\{ teaConcealedLine \}\}<\/div>\s*<div v-if="teaNoAggregateLine" data-testid="tea-no-aggregate">\{\{ teaNoAggregateLine \}\}<\/div>/)
+        expect(code).toMatch(/const teaNoAggregateLine[^=]*= computed\(\(\) => teaNoAggregateText\(teaView\.value\)\)/)
+    })
+})
+
 describe('ReleaseView waits for a TEA act with a spinner', () => {
     const rv = read('./ReleaseView.vue')
     it('runs publish, re-publish and hide through withTeaProgress, one at a time', () => {
@@ -224,5 +335,61 @@ describe('ReleaseView reads the narrative default of the release\'s own organiza
         expect(rv).toContain("return releaseOrgNarrative.value.org === org ? releaseOrgNarrative.value.text : ''")
         expect(rv).toContain('organizations { uuid settings { fdaAssessmentNarrative } }')
         expect(rv).toContain('    loadReleaseOrgNarrative()')
+    })
+})
+
+// FDAW-39 row 51 (e): the share wiring, runTeaPublish through runTeaPublishFlow, withTeaProgress as at the
+// base, the labeling-text note and the partial list's CSS rule.
+describe('ReleaseView, OrgSettings and App: Share with customers and the partial list (FDAW-39 row 51 (e))', () => {
+    const rv = read('./ReleaseView.vue')
+    const rvCode = strip(rv)
+    const bodyOf = (fn: string) => {
+        const start = rvCode.indexOf(fn)
+        expect(start, fn).toBeGreaterThan(0)
+        return rvCode.slice(start, rvCode.indexOf('\n}\n', start))
+    }
+
+    it('passes the view, the acting flag and the share event to ReleaseSubmissionsPanel', () => {
+        const start = rv.indexOf('<ReleaseSubmissionsPanel')
+        const tag = rv.slice(start, rv.indexOf('/>', start))
+        expect(tag).toContain(':tea-view="teaView"')
+        expect(tag).toContain(':tea-acting="teaActing !== null"')
+        expect(tag).toContain('@share="shareWithCustomers"')
+    })
+
+    it('shareWithCustomers names both mutation documents and chooses on the publication', () => {
+        const body = bodyOf('function shareWithCustomers')
+        expect(body).toContain('graphqlQueries.PublishReleaseOnTeaGql')
+        expect(body).toContain('graphqlQueries.RepublishReleaseOnTeaGql')
+        expect(body).toContain('teaView.value?.publication')
+    })
+
+    it('runTeaPublish runs the flow with the admin flag, withTeaProgress and the loading mark; withTeaProgress keeps three parameters', () => {
+        const body = bodyOf('async function runTeaPublish')
+        expect(body).toContain('runTeaPublishFlow(')
+        expect(body).toContain('isOrgAdmin.value')
+        expect(body).toContain('await withTeaProgress(act, view, async () => {')
+        expect(body).toContain('Swal.showLoading()')
+        expect(rv).toContain('async function withTeaProgress (act: TeaAct, view: any, run: () => Promise<void>)')
+    })
+
+    it('OrgSettings has the TEA note after the third labeling text, bound to FDA_PROSE_TEA_NOTE, which equals its literal', async () => {
+        const os = read('./OrgSettings.vue')
+        const input = os.indexOf('v-model:value="orgSettings.fdaRiskIncreasesNotice"')
+        const note = os.indexOf('data-testid="fda-prose-tea-note"')
+        const nextComment = os.indexOf('<!-- ITS OWN SECTION', input)
+        expect(input).toBeGreaterThan(0)
+        expect(note).toBeGreaterThan(input)
+        expect(note).toBeLessThan(nextComment)
+        expect(os.slice(note, os.indexOf('\n', note))).toContain('{{ FDA_PROSE_TEA_NOTE }}')
+        const { FDA_PROSE_TEA_NOTE } = await import('@/utils/fdaProseInput')
+        expect(FDA_PROSE_TEA_NOTE).toBe('These three labeling texts are published in the device support statement on TEA, to '
+            + 'public readers when the TEA settings are public. Write a reference as a document number, or as a link that needs '
+            + "the reader's own sign-in.")
+    })
+
+    it('App.vue keeps the partial list one line per child', () => {
+        const app = read('../App.vue')
+        expect(app).toMatch(/\.tea-partial-children \{[^}]*white-space: pre-line;/)
     })
 })

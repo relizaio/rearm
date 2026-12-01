@@ -203,6 +203,12 @@ type Component {
 	every other kind and for a document no board owns. The board page checks the board's permissions.
 	"""
 	agentBoard: AgentBoardRef
+	"The regulatory package kinds switched on for this component (its effective package settings); empty on ReARM CE"
+	regulatoryPackageKinds: [PackageKind!]!
+	"Whether FDA premarket is offered to this component's organization (FDAW-164); all false on ReARM CE"
+	fdaPremarketSwitch: FdaPremarketSwitch!
+	"""Set when this product or component is ingested from an upstream source (ReARM Pro)"""
+	ingestedFrom: UpstreamItem
 }
 
 """A freeform stakeholder contact for someone who is not a registered ReARM user."""
@@ -480,6 +486,8 @@ type Settings {
 	security control and a content choice are not the same switch.
 	"""
 	supportInjection: SupportInjectionSetting
+	"Whether a package needs a second confirmer: Confirm is open and Finalize needs a second person. Unset reads as off."
+	submissionSecondConfirmer: Boolean
 	"""
 	Labeling VI.A.2: that patches and software updates may cease at end of support.
 	"""
@@ -1190,6 +1198,8 @@ type Release {
 	teaPublication: TeaPublication
 	"The release's regulatory submissions, every kind (task TEA-35); empty on an edition without submissions"
 	submissions: [Submission!]
+	"The release's drafts, at most one per kind; empty for an API key and on an edition without submissions"
+	drafts: [SubmissionDraft!]!
 	inboundDeliverables: [ID]
 	inboundDeliverableDetails: [Deliverable]
 	tickets: [ID]
@@ -1243,6 +1253,12 @@ type Release {
 	MEANS INHERIT: read effectiveLicense for what ReARM writes on the release's SBOM node.
 	"""
 	licenseExpression: String
+	"""
+	The version the device shows its user (FDAW-74), as the manufacturer entered it; null when not set. Written
+	into the merged release SBOM as the property reliza:displayedVersion on metadata.component; never replaces
+	version.
+	"""
+	displayedVersion: String
 	"""
 	The licence ReARM declares for this release's node in a merged SBOM (SCORE-39): the
 	release override, else the component's licence, else the organization default; null when
@@ -1301,6 +1317,10 @@ type Release {
 	sessions: [Session]
 	"The regulatory package kinds this release offers: those switched on for its component, plus any it holds a submission of; empty on ReARM CE"
 	regulatoryPackageKinds: [PackageKind!]!
+	"Whether FDA premarket is offered to this release's organization (FDAW-164); all false on ReARM CE"
+	fdaPremarketSwitch: FdaPremarketSwitch!
+	"""Set when this release is ingested or adopted by a follow (ReARM Pro)"""
+	ingestedFrom: UpstreamRelease
 }
 
 type IntermediateFailedRelease {
@@ -1479,6 +1499,10 @@ type Artifact {
 	vexImportSummary: VexImportSummary @deprecated(reason: "Use importSummary")
 	"The artifact's TEA id, minted when a TEA publication first names it; read-only"
 	teaUuid: ID
+	"""Set when an ingested collection version created this row (ReARM Pro)"""
+	ingested: UpstreamArtifactOrigin
+	"""The import of this stored supplier VEX document; null for every other artifact (ReARM Pro)"""
+	vexImport: UpstreamVexImport
 }
 
 # Counts from a single inbound import, persisted on the artifact that produced
@@ -1863,6 +1887,26 @@ enum TeaTei {
 	UUID
 }
 
+"""
+Publish at shipped: AT_SHIPPED publishes a release once it reaches GENERAL_AVAILABILITY (Shipped) and
+re-publishes a published one when it changes, on ReARM Pro, while the row is confirmed.
+"""
+enum TeaAutoPublish {
+	DISABLED
+	AT_SHIPPED
+}
+
+"""
+What publish at shipped does under a TEA profile row: OFF (not ENABLED and AT_SHIPPED), ARMED (it fires),
+NEEDS_CONFIRMATION (ENABLED and AT_SHIPPED, but the settings changed since a holder of Publish Externally
+(TEA) or an organization admin confirmed them, so nothing is published until one saves them again).
+"""
+enum TeaAutoPublishState {
+	OFF
+	ARMED
+	NEEDS_CONFIRMATION
+}
+
 enum TeaResolutionStatus {
 	RESOLVED
 	CONFLICT
@@ -1898,6 +1942,10 @@ type TeaProfile {
 	teiDomain: String
 	"The names of the SBOM profiles this row publishes, in order, one aggregated SBOM each; null on a FOLLOW_PERSPECTIVE row."
 	profiles: [String!]
+	"Publish at shipped; DISABLED on a stored row saved without it. The built-in defaults carry AT_SHIPPED with publishing DISABLED, which never fires."
+	autoPublish: TeaAutoPublish!
+	"Whether publish at shipped fires under this row, derived on read."
+	autoPublishState: TeaAutoPublishState!
 	revision: Int
 	createdDate: DateTime
 	lastUpdatedBy: ID
@@ -1921,6 +1969,13 @@ input TeaProfileInput {
 	tei: TeaTei
 	teiDomain: String
 	profiles: [String!]
+	"""
+	Publish at shipped; optional, absent saves DISABLED. A save that leaves the row ENABLED and AT_SHIPPED
+	needs organization ADMIN or the Publish Externally (TEA) permission at WRITE (on the component for a
+	COMPONENT row, organization-wide for a PERSPECTIVE or ORGANIZATION row), unless it keeps confirmed
+	settings unchanged or narrows a confirmed parent row.
+	"""
+	autoPublish: TeaAutoPublish
 }
 
 type TeaPerspectiveRef {
@@ -1968,6 +2023,30 @@ enum SbomOptionalDependencies {
 	EXCLUDE
 }
 
+"""RUNTIME_ONLY leaves components with CycloneDX scope optional out of the merge; replaces SbomOptionalDependencies."""
+enum SbomComponentScope {
+	ALL
+	RUNTIME_ONLY
+}
+
+"""INCLUDE keeps components with CycloneDX scope excluded in the merge."""
+enum SbomExcludedScope {
+	INCLUDE
+	EXCLUDE
+}
+
+"""INCLUDE keeps maintainer e-mails and handles in the merge."""
+enum SbomPersonalData {
+	INCLUDE
+	EXCLUDE
+}
+
+"""INCLUDE keeps local build paths in the merge."""
+enum SbomLocalPaths {
+	INCLUDE
+	EXCLUDE
+}
+
 enum SbomSourceKind {
 	DELIVERABLE
 	RELEASE
@@ -2000,13 +2079,17 @@ type SbomProfile {
 	followedPerspective: ID
 	description: String
 	dependencyDepth: SbomDependencyDepth
-	optionalDependencies: SbomOptionalDependencies
+	componentScope: SbomComponentScope
+	optionalDependencies: SbomOptionalDependencies @deprecated(reason: "Replaced by componentScope (FDAW-19); served for one release")
 	structure: BomStructureType
 	sources: [SbomSourceKind!]
 	excludedCoverage: [ArtifactCoverageType!]
 	supportMetadata: SbomSupportMetadata
 	internalMetadata: SbomInternalMetadata
 	vulnerabilityDocuments: SbomVulnerabilityDocuments
+	excludedScope: SbomExcludedScope
+	personalData: SbomPersonalData
+	localPaths: SbomLocalPaths
 	revision: Int
 	createdDate: DateTime
 	lastUpdatedBy: ID
@@ -2022,6 +2105,8 @@ input SbomProfileInput {
 	followedPerspective: ID
 	description: String
 	dependencyDepth: SbomDependencyDepth
+	componentScope: SbomComponentScope
+	"""Deprecated: replaced by componentScope (FDAW-19), accepted for one release when componentScope is absent; both sent is refused."""
 	optionalDependencies: SbomOptionalDependencies
 	structure: BomStructureType
 	sources: [SbomSourceKind!]
@@ -2029,6 +2114,9 @@ input SbomProfileInput {
 	supportMetadata: SbomSupportMetadata
 	internalMetadata: SbomInternalMetadata
 	vulnerabilityDocuments: SbomVulnerabilityDocuments
+	excludedScope: SbomExcludedScope
+	personalData: SbomPersonalData
+	localPaths: SbomLocalPaths
 }
 
 """Which SBOM profile row a name resolves to at a scope, with no channel fallback; profile is null on CONFLICT and NOT_FOUND."""
@@ -2077,16 +2165,24 @@ type TeaProfileEditorView {
 	parent: TeaResolvedProfile!
 	"Published releases resolving to this scope's profile; 0 until publication lands."
 	publishedReleases: Int!
+	"The sum of the collection versions of those releases, earlier versions included."
+	publishedVersions: Int!
 	supportInjection: SupportInjectionSetting!
 }
 
 # Regulatory packages and submissions (task TEA-29; TEA-33 enums, options, settings and kinds; TEA-35 submissions,
-# with the enums PartSkipReason, SubmissionState, SubmissionPartOutcome, SubmissionActOutcome and SubmissionRefusal,
+# with the enums PartSkipReason, SubmissionState, SubmissionPartOutcome and SubmissionRefusal,
 # whose Java twins TEA-33 added: SchemaParsesTest refuses a type nothing references)
 
 """A regulatory package kind; each declares its ordered part list in code."""
 enum PackageKind {
 	FDA_PREMARKET
+}
+
+"""Whether a package kind is switched on at a scope (FDAW-18); a kind is never on until someone says so."""
+enum PackageKindState {
+	ENABLED
+	DISABLED
 }
 
 """A document kind a package part generator produces from a release, in document order."""
@@ -2099,6 +2195,9 @@ enum PackagePart {
 	NARRATIVE
 	CLE
 	RAW_ARTIFACTS
+	CHECK_REPORT
+	VULNERABILITY_ASSESSMENT
+	MISSING_INFORMATION
 }
 
 """Whether a package kind requires a part; a REQUIRED part is always included."""
@@ -2138,8 +2237,48 @@ enum PartSkipReason {
 	EXCLUDED_BY_SETTINGS
 }
 
-"""The state of a regulatory submission head."""
+"""The state of one regulatory submission version, derived from its acts; a head's state is its latest version's. FINAL and CANCELLED replace ACTIVE and WITHDRAWN."""
 enum SubmissionState {
+	FINAL
+	SENT
+	AMENDED
+	SUPERSEDED
+	WITHDRAWN
+	CANCELLED
+}
+
+"""The kind of one row of a submission's append-only act record."""
+enum SubmissionActKind {
+	START_DRAFT
+	DISCARD_DRAFT
+	RETURN_TO_DRAFT
+	CONFIRM
+	FINALIZE
+	RECORD_SENT
+	FDA_NUMBER_ADDED
+	TIMELINE_ENTRY
+	AMENDED
+	SUPERSEDED
+	WITHDRAW
+	CANCEL
+	MIGRATED
+}
+
+"""Why a submission act row exists: a person did it (USER, the only cause that names an actor), it followed another act (SYSTEM), or a data migration wrote it (MIGRATION)."""
+enum ActCause {
+	USER
+	SYSTEM
+	MIGRATION
+}
+
+"""In which capacity a person acted on a submission."""
+enum ConfirmationCapacity {
+	AUTHOR
+	SECOND_CONFIRMER
+}
+
+"""The state a submission head held before the FINAL/CANCELLED migration; null on every head created since."""
+enum SubmissionLegacyState {
 	ACTIVE
 	WITHDRAWN
 }
@@ -2149,14 +2288,6 @@ enum SubmissionPartOutcome {
 	PRODUCED
 	REFERENCED
 	SKIPPED
-}
-
-"""What a submission act did."""
-enum SubmissionActOutcome {
-	CREATED
-	RESUBMITTED
-	WITHDRAWN
-	UNCHANGED
 }
 
 """Why a submission act was refused; EDITION_UNSUPPORTED is the answer of an edition without submissions."""
@@ -2179,9 +2310,73 @@ enum SubmissionRefusal {
 	PART_FAILED
 	GENERATION_FAILED
 	REASON_INVALID
+	"The acting user is not a current member of the release's organization"
+	ACTOR_NOT_MEMBER
 	EDITION_UNSUPPORTED
 	"The kind is not switched on in the component's effective package settings"
 	KIND_DISABLED
+	"A REFERENCED artifact left the release's inventory or was archived while the package was being composed; repeat the act"
+	INVENTORY_CHANGED
+	DRAFT_EXISTS
+	DRAFT_NOT_FOUND
+	DRAFT_AWAITING_CONFIRMATION
+	BUILD_IN_PROGRESS
+	NO_BUILD
+	REBUILD_FIRST
+	CONFIRMATION_REQUIRED
+	SAME_CONFIRMER
+	NOT_FINAL
+	REPLACES_NOT_FOUND
+	REPLACES_NOT_REPLACEABLE
+	SUPPORT_DISCLOSURE_OFF
+	SUPPORT_INJECTION_FAILED
+	PART_MISMATCH
+	PIN_MISMATCH
+	REBUILD_LIMIT
+	MUST_FIX_OPEN
+	READINESS_CHECK_FAILED
+	NOT_SENT
+	FDA_NUMBER_INVALID
+	DATE_INVALID
+	DECISION_INVALID
+	ORGANIZATION_ARCHIVED
+	"FDA premarket is not offered to the organization: not available on the installation, or switched off by it (FDAW-164)"
+	FDA_PREMARKET_OFF
+}
+
+"Whether FDA premarket is offered to an organization: available on this installation (a deployment setting) and switched on by the organization. The query needs READ on the organization; the Release and Component fields are authorized by their parent."
+type FdaPremarketSwitch {
+	available: Boolean!
+	on: Boolean!
+	offered: Boolean!
+	"The stamp every package of the kind carries while FDA premarket is a preview; null when it is not one."
+	previewText: String
+}
+
+"""The FDA submission type a version was recorded as sent under."""
+enum FdaSubmissionType {
+	K510_TRADITIONAL
+	K510_SPECIAL
+	K510_ABBREVIATED
+	DE_NOVO
+	PMA
+	PMA_SUPPLEMENT
+	PDP
+	HDE
+	PRE_SUBMISSION
+}
+
+"""What a timeline entry on a Sent version records."""
+enum TimelineEntryKind {
+	AI_REQUEST_RECEIVED
+	RESPONSE_SENT
+	DECISION
+}
+
+"""FDA's decision, as a DECISION timeline entry records it."""
+enum FdaDecision {
+	CLEARED
+	NOT_CLEARED
 }
 
 """The options of one package part; a null field takes the part's default."""
@@ -2218,8 +2413,10 @@ type PackageSettings {
 	kind: PackageKind!
 	mode: ScopedSettingsMode
 	followedPerspective: ID
-	"Whether the kind is switched on at this scope (off in the built-in default); null on a FOLLOW_PERSPECTIVE row"
-	enabled: Boolean
+	"Whether the kind is switched on at this scope: DISABLED in the built-in default; null on a FOLLOW_PERSPECTIVE row"
+	state: PackageKindState
+	"state == ENABLED; null on a FOLLOW_PERSPECTIVE row"
+	enabled: Boolean @deprecated(reason: "FDAW-18: read state")
 	sbomProfile: String
 	parts: [PackagePartSettings!]
 	description: String
@@ -2228,12 +2425,14 @@ type PackageSettings {
 	lastUpdatedBy: ID
 }
 
-"""A package settings save; the kind and the key come as arguments. A FOLLOW_PERSPECTIVE row sends none of enabled, sbomProfile, parts and description."""
+"""A package settings save; the kind and the key come as arguments. A FOLLOW_PERSPECTIVE row sends none of state, enabled, sbomProfile, parts and description."""
 input PackageSettingsInput {
 	mode: ScopedSettingsMode
 	followedPerspective: ID
-	"Switch the kind on at this scope; absent means off. Must be absent on a FOLLOW_PERSPECTIVE row"
-	enabled: Boolean
+	"Whether the kind is switched on at this scope; absent means DISABLED. Must be absent on a FOLLOW_PERSPECTIVE row"
+	state: PackageKindState
+	"true is state ENABLED, false DISABLED; a save carrying both state and enabled is refused"
+	enabled: Boolean @deprecated(reason: "FDAW-18: send state")
 	sbomProfile: String
 	parts: [PackagePartOptionsInput!]
 	description: String
@@ -2289,6 +2488,14 @@ type SubmissionProfileRef {
 	sourceObject: ID
 }
 
+"""The release SBOM a package version pins: the CycloneDX serialNumber (a uuid), the document version, the sha256 of the stored bytes and the artifact that holds them; download it with the artifact and version."""
+type ReleaseSbomRef {
+	serial: ID!
+	version: Int!
+	sha256: String!
+	artifact: ID!
+}
+
 """One part of a submission version, in manifest order; download a PRODUCED or REFERENCED artifact through the artifact rawdownload endpoints with artifactVersion."""
 type SubmissionPart {
 	part: PackagePart!
@@ -2300,6 +2507,9 @@ type SubmissionPart {
 	mediaType: String
 	size: Long
 	sha256: String
+	"The document identity of a VDR, a VEX or the referenced release SBOM: urn:uuid of its serialNumber (or the OpenVEX @id)."
+	documentSerial: String
+	documentVersion: Int
 	skipReason: PartSkipReason
 	detail: String
 }
@@ -2313,9 +2523,13 @@ type SubmissionVersion {
 	kind: PackageKind!
 	createdDate: DateTime
 	createdBy: ID
+	"The creator, as a reader knows them: their name, else their email in this organization while a current member; null otherwise"
+	createdByName: String
 	reason: String
 	settings: SubmissionSettingsRef
 	sbomProfile: SubmissionProfileRef
+	"The release SBOM this version pins; null when the aggregate is excluded or skipped."
+	releaseSbom: ReleaseSbomRef
 	parts: [SubmissionPart!]!
 	manifestArtifact: ID
 	manifestArtifactVersion: String
@@ -2323,6 +2537,81 @@ type SubmissionVersion {
 	manifest: String!
 	"Reserved for a manifest signature; null today."
 	signature: String
+	"The confirmations Finalize recorded, in order; empty on a version written before Finalize."
+	confirmations: [VersionConfirmation!]!
+	"The build Finalize locked; null on a version written before Finalize."
+	build: VersionBuild
+	"Why this version was drafted; null on a version written before Finalize."
+	newVersionReason: NewVersionReason
+	"The version this one replaces, as its draft named it."
+	replaces: ReplacesRef
+	"The counts of the build's diff against its baseline; null without one."
+	diffSummary: DiffSummary
+	"The readiness check Finalize judged; null on a version written before readiness was checked."
+	checkSummary: CheckSummary
+}
+
+"""The readiness check a Final version keeps: the engine and rule-set versions, the engine's verdict and score, four counts over the ten engine rows, every row in order, and the release SBOM it checked."""
+type CheckSummary {
+	checkerVersion: String
+	ruleSetVersion: String
+	profile: String
+	ranAt: DateTime
+	verdict: String
+	score: Int
+	passed: Int!
+	passedWithJustified: Int!
+	failed: Int!
+	"engine rows that pass but are a review item: no component meets the check, or the dependency graph holds links ReARM inferred; null on a version finalized before"
+	review: Int
+	rows: [CheckRow!]!
+	releaseSbom: ReleaseSbomRef
+}
+
+"""One readiness row a Final version keeps, as the gate judged it."""
+type CheckRow {
+	rule: String!
+	severity: String!
+	outcome: String!
+	count: Int!
+	justified: Int
+	text: String!
+}
+
+"""One confirmation a Final version records: who, in which capacity, the statement and its version, and when."""
+type VersionConfirmation {
+	actor: ID!
+	actorName: String
+	actorEmail: String
+	capacity: ConfirmationCapacity!
+	statementId: String!
+	statementVersion: Int!
+	confirmedAt: DateTime!
+}
+
+"""The build a Final version locked: its inputs fingerprint, when it was built, its closure of releases and who requested it."""
+type VersionBuild {
+	inputsFingerprint: String!
+	builtAt: DateTime
+	closure: [ID!]!
+	requestedBy: ID
+	requestedByName: String
+}
+
+"""The counts of a build's diff a Final version keeps; findingsChanged is findings added plus removed."""
+type DiffSummary {
+	added: Int!
+	removed: Int!
+	changed: Int!
+	supportChanged: Int!
+	findingsChanged: Int!
+}
+
+"""The last act on a submission head: its kind, when, and the actor's name as recorded."""
+type SubmissionActRef {
+	kind: SubmissionActKind!
+	actedAt: DateTime
+	actorName: String
 }
 
 """The head of a regulatory submission: one per release and package kind, with its immutable versions."""
@@ -2340,20 +2629,325 @@ type Submission {
 	createdBy: ID
 	lastActDate: DateTime
 	lastActBy: ID
-	lastActKind: SubmissionActOutcome
+	"The last act a person took on this head: FINALIZE, CANCEL, RECORD_SENT, FDA_NUMBER_ADDED, TIMELINE_ENTRY or WITHDRAW, with the actor's name; a SYSTEM act (AMENDED, SUPERSEDED) does not move it; null on a head stored before Finalize existed."
+	lastAct: SubmissionActRef
+	"Legacy, read-only: the withdrawal of a head from before the FINAL/CANCELLED migration; written by no act. A withdrawal at FDA is on the version's SubmissionVersionState.withdrawnDate."
 	withdrawnDate: DateTime
+	"Legacy, read-only."
 	withdrawnBy: ID
+	"Legacy, read-only."
 	withdrawReason: String
+	"The state the head held before the FINAL/CANCELLED migration; null on a head created since."
+	legacyState: SubmissionLegacyState
+	"The version recorded as sent; null while none is."
+	currentSentVersion: Int
+	"The FDA number of the submission the current Sent version belongs to, as recorded."
+	fdaNumber: String
+	"The FDA submission type the current Sent version was recorded under."
+	fdaSubmissionType: FdaSubmissionType
+	"Each version's state, in version order."
+	versionStates: [SubmissionVersionState!]!
+	"The head's act record, oldest first."
+	acts: [SubmissionAct!]!
+	"The creator, as a reader knows them: their name, else their email in this organization while a current member; null otherwise"
+	createdByName: String
+	"The last actor, resolved as createdByName is"
+	lastActByName: String
+	"Legacy, read-only: the user in withdrawnBy, resolved as createdByName is; null for a withdrawal at FDA, whose person is the actor of the WITHDRAW act."
+	withdrawnByName: String
 	settings: SubmissionSettingsRef
 	versions: [SubmissionVersion!]!
 	latest: SubmissionVersion
 }
 
-"""What a submission act did: the head as the act left it and the version it wrote (null for a withdrawal and for UNCHANGED)."""
+"""One version's state. byVersion is the later version of the same head that amended or superseded it; replacedBy is the version of another head whose send superseded it, and byVersion is then null; sentDate and withdrawnDate are the days declared when the version was recorded as sent and withdrawn at FDA. Each is null otherwise."""
+type SubmissionVersionState {
+	version: Int!
+	state: SubmissionState!
+	byVersion: Int
+	sentDate: String
+	withdrawnDate: String
+	replacedBy: SubmissionReplacedBy
+}
+
+"""The release version label and the version of another head of the same component whose send superseded this version, as snapshotted at the act."""
+type SubmissionReplacedBy {
+	releaseVersion: String
+	version: Int!
+}
+
+"""One row of a submission's append-only act record. Only a USER act names a person: actor, actorName and actorEmail (the name and organization e-mail when the act was written) are null on SYSTEM and MIGRATION acts."""
+type SubmissionAct {
+	uuid: ID!
+	submission: ID
+	draft: ID
+	release: ID!
+	version: Int
+	kind: SubmissionActKind!
+	cause: ActCause!
+	causedBy: ID
+	actor: ID
+	actorName: String
+	actorEmail: String
+	capacity: ConfirmationCapacity
+	actedAt: DateTime!
+	reasonText: String
+	declaredDate: String
+	submissionType: FdaSubmissionType
+	fdaNumber: String
+	previousFdaNumber: String
+	entryKind: TimelineEntryKind
+	decision: FdaDecision
+	byVersion: Int
+	replacedBy: SubmissionReplacedBy
+}
+
+"""What a submission act did: the head as the act left it (null while a draft has no version yet), the version it wrote (Finalize only; null for every other act), the act row and the draft as committed. A refusal is an error, never data."""
 type SubmissionActResult {
-	outcome: SubmissionActOutcome!
-	submission: Submission!
+	act: SubmissionAct
+	submission: Submission
 	version: SubmissionVersion
+	draft: SubmissionDraft
+}
+
+"""Why a next version is being drafted."""
+enum NewVersionReason {
+	FIRST_VERSION
+	FDA_REQUEST_RESPONSE
+	CORRECTION
+	OTHER
+}
+
+"""Where a draft stands: EDITING, or held by a confirmation until it is finalized or returned."""
+enum SubmissionDraftState {
+	EDITING
+	AWAITING_CONFIRMATION
+}
+
+"""Where a draft's build job stands; NONE on a draft never rebuilt."""
+enum DraftBuildState {
+	NONE
+	REQUESTED
+	RUNNING
+	BUILT
+	FAILED
+}
+
+"""A person as recorded when they acted: their uuid, name and e-mail in the organization."""
+type DraftActor {
+	actor: ID!
+	actorName: String
+	actorEmail: String
+}
+
+"""The version a new version replaces."""
+type ReplacesRef {
+	submission: ID!
+	version: Int!
+}
+
+"""The SBOM profile row and revision a build used."""
+type SbomProfileRef {
+	uuid: ID
+	revision: Int
+}
+
+"""The package settings row and revision a build used."""
+type PackageSettingsRef {
+	uuid: ID
+	revision: Int
+}
+
+"""One component of a build: its key and the support row and revision it read."""
+type DraftComponentRef {
+	key: String!
+	supportRow: ID
+	supportRevision: Int
+}
+
+"""One part a build generated: an unbound artifact until the draft is finalized."""
+type DraftPart {
+	part: PackagePart!
+	artifact: ID!
+	sha256: String
+	sizeBytes: Long
+	documentSerial: String
+	documentVersion: Int
+}
+
+"""A draft's build job: the last request and how it stands. failureText names a refusal or a class, nothing else."""
+type DraftJob {
+	state: DraftBuildState!
+	requestedAt: DateTime
+	requestedBy: DraftActor
+	startedAt: DateTime
+	finishedAt: DateTime
+	attempt: Int!
+	failureRefusal: SubmissionRefusal
+	failureText: String
+}
+
+"""A draft's last successful build."""
+type DraftBuild {
+	builtAt: DateTime!
+	requestedBy: DraftActor
+	inputsFingerprint: String!
+	closure: [ID!]!
+	componentKeys: [String!]!
+	componentRefs: [DraftComponentRef!]!
+	releaseSbom: ReleaseSbomRef
+	releaseSbomNeedsBind: Boolean!
+	parts: [DraftPart!]!
+	sbomProfile: SbomProfileRef
+	settings: PackageSettingsRef
+	"What the build changes against its baseline (the previous version, else the replaced one); null without one."
+	diff: DraftDiff
+}
+
+"""What a draft build changes against its baseline. Each list keeps at most 500 rows; its count is the full number."""
+type DraftDiff {
+	baseline: DraftDiffBaseline!
+	added: [DraftDiffComponent!]!
+	addedCount: Int!
+	removed: [DraftDiffComponent!]!
+	removedCount: Int!
+	changed: [DraftDiffVersionChange!]!
+	changedCount: Int!
+	supportChanged: [DraftDiffSupportChange!]!
+	supportChangedCount: Int!
+	"False when either side has no VDR part; the finding lists are then empty."
+	findingsCompared: Boolean!
+	findingsAdded: [DraftDiffFinding!]!
+	findingsAddedCount: Int!
+	findingsRemoved: [DraftDiffFinding!]!
+	findingsRemovedCount: Int!
+}
+
+"""The submission version a draft build was compared with."""
+type DraftDiffBaseline {
+	submission: ID!
+	version: Int!
+}
+
+"""A component added or removed, by its version-less identity."""
+type DraftDiffComponent {
+	identity: String!
+	name: String
+	version: String!
+}
+
+"""A component whose one version changed."""
+type DraftDiffVersionChange {
+	identity: String!
+	name: String
+	fromVersion: String!
+	toVersion: String!
+}
+
+"""A support property of a component key that differs; values cut at 512 characters, a justification change carries none."""
+type DraftDiffSupportChange {
+	key: String!
+	property: String!
+	before: String
+	after: String
+}
+
+"""A finding of the VDR: a vulnerability id and the component it affects."""
+type DraftDiffFinding {
+	vulnerabilityId: String!
+	"""The component as the documents name it: its purl, else its name with group and version, else the reference itself (of a BOM-Link, the part after its serial and version); null when the vulnerability names no component."""
+	affectedRef: String
+}
+
+"""The confirmation a draft holds until it is finalized or returned, of the build buildFingerprint names."""
+type HeldConfirmation {
+	actor: ID!
+	actorName: String
+	actorEmail: String
+	capacity: ConfirmationCapacity!
+	statementId: String!
+	statementVersion: Int!
+	confirmedAt: DateTime!
+	buildFingerprint: String!
+}
+
+"""The working copy of a submission's next version: one per release and kind. Signed-in users only."""
+type SubmissionDraft {
+	uuid: ID!
+	org: ID!
+	release: ID!
+	component: ID!
+	kind: PackageKind!
+	"The head; null until the first version exists."
+	submission: ID
+	state: SubmissionDraftState!
+	"Moves on every write of the draft; the token Confirm takes."
+	revision: Int!
+	plannedSubmission: ID!
+	plannedVersion: Int!
+	startedAt: DateTime!
+	startedBy: DraftActor!
+	reasonCategory: NewVersionReason!
+	reasonText: String
+	replaces: ReplacesRef
+	job: DraftJob!
+	build: DraftBuild
+	confirmation: HeldConfirmation
+	"The draft's act record, oldest first."
+	acts: [SubmissionAct!]!
+	"What moved since the build, recomputed on every read; never stored."
+	changesSinceBuild: ChangesSinceBuild!
+	"Whether the inputs are as the build read them: changesSinceBuild.fingerprintEqual."
+	inputsUnchanged: Boolean!
+	"The readiness rows over the build's stored check, evaluated on every read; null without a build or for a build made before the check."
+	readiness: ReadinessReport
+}
+
+"""A draft's readiness rows in the rules' order, and the rule set's version."""
+type ReadinessReport {
+	ruleSetVersion: String!
+	rows: [ReadinessRow!]!
+}
+
+"""One readiness rule as evaluated: the verb is the key of the act that fixes it, set only when the outcome is not PASS."""
+type ReadinessRow {
+	rule: String!
+	severity: ReadinessSeverity!
+	outcome: ReadinessOutcome!
+	count: Int!
+	justified: Int
+	text: String!
+	verb: String
+	items: [ReadinessItem!]!
+	itemsTruncated: Boolean!
+}
+
+"""One item a readiness row lists."""
+type ReadinessItem {
+	key: String!
+	label: String!
+	detail: String
+}
+
+"""Whether an open readiness row refuses Finalize (MUST_FIX) or only informs (REVIEW)."""
+enum ReadinessSeverity {
+	MUST_FIX
+	REVIEW
+}
+
+"""A readiness row's outcome; ERROR is a rule that could not be evaluated."""
+enum ReadinessOutcome {
+	PASS
+	FAIL
+	ERROR
+}
+
+"""What moved since a draft's build: the fingerprint lines that differ, and the writes behind them, each counted once."""
+type ChangesSinceBuild {
+	count: Int!
+	fingerprintEqual: Boolean!
+	"The names of the fingerprint lines that differ, added or vanished."
+	movedLines: [String!]!
 }
 
 """One part of a submission preview's plan."""
@@ -2376,14 +2970,14 @@ type SubmissionPreview {
 	plan: [SubmissionPlanEntry!]!
 }
 
-"""The visibility a TEA resolution exposes; a CONFLICT (concealed) is UNRESOLVED."""
+"""What a TEA resolution lets anyone read: PUBLIC only when the resolved profile has visibility PUBLIC and publishing ENABLED, which is when the TEA API serves it without a token; PRIVATE otherwise; a CONFLICT (concealed) is UNRESOLVED, unless a release the component published is served through the settings that publication recorded, which then decide."""
 enum TeaEffectiveVisibility {
 	PUBLIC
 	PRIVATE
 	UNRESOLVED
 }
 
-"""How a TEA profile save or removal, or a change of a component's perspectives, reaches PUBLIC; anything but NONE needs an organization admin."""
+"""How a TEA profile save or removal, or a change of a component's perspectives, reaches a PUBLIC profile; anything but NONE needs an organization admin. ROW_PUBLIC is a saved row whose visibility is PUBLIC, whatever its publishing; the other three are a resolution that comes to a PUBLIC profile it did not have, whatever that profile's publishing, or that becomes readable by anyone."""
 enum TeaPublicPath {
 	NONE
 	ROW_PUBLIC
@@ -2393,24 +2987,31 @@ enum TeaPublicPath {
 }
 
 """
-What a save (profile given) or a removal (profile null) does to the effective visibility of
-the scope's object. A path other than NONE needs an organization admin; after PUBLIC with
-before not PUBLIC is what the editor asks to confirm.
+What a save (profile given) or a removal (profile null) does to what anyone can read of the
+scope's object. A path other than NONE needs an organization admin; after PUBLIC with
+before not PUBLIC is what the editor asks to confirm. When the write makes something of the
+object readable by anyone that was not, before is not PUBLIC.
 """
 type TeaExposureChange {
 	before: TeaEffectiveVisibility!
 	after: TeaEffectiveVisibility!
 	path: TeaPublicPath!
-	"The source of the profile the object resolves to afterwards; null on a CONFLICT."
+	"The source of the profile the object resolves to afterwards; on a CONFLICT null, or the source of the recorded settings a published release of the component is served through."
 	afterSource: TeaProfileSource
 	afterSourceObject: ID
 	"Published releases resolving to this scope's profile; 0 until publication lands."
 	publishedReleases: Int!
-	"The other components the write makes PUBLIC: the direct members of a perspective whose row is removed or which is deleted; empty otherwise."
+	"The sum of the collection versions of those releases, earlier versions included."
+	publishedVersions: Int!
+	"The other components the write brings to a PUBLIC profile or makes readable by anyone: the direct members of a perspective whose row is removed or which is deleted; empty otherwise."
 	widened: [TeaWidenedComponent!]!
+	"Whether the write makes the assessed object resolve to a TEA profile row that publishes at shipped when it did not before; never for a board document."
+	autoPublishStarts: Boolean!
+	"The direct members the write starts publishing at shipped, in name order: a perspective whose row is removed or which is deleted; empty otherwise."
+	autoPublishStartsFor: [TeaWidenedComponent!]!
 }
 
-"A component, other than the assessed object, that the write makes PUBLIC."
+"A component, other than the assessed object, that the write brings to a PUBLIC profile or makes readable by anyone."
 type TeaWidenedComponent {
 	component: ID!
 	name: String!
@@ -2492,6 +3093,12 @@ enum TeaChildOutcome {
 	REFUSED
 }
 
+"""What a publish does with a release that has no SBOM for an SBOM profile name of its TEA profile (task TPF-257): REFUSE, the default, refuses it with NO_SBOM_ARTIFACTS; PUBLISH_WITHOUT_AGGREGATE publishes it without an aggregate for that name."""
+enum TeaNoSbomPolicy {
+	REFUSE
+	PUBLISH_WITHOUT_AGGREGATE
+}
+
 """Why a release artifact did or did not ride along with a publication."""
 enum TeaRideAlongStatus {
 	PUBLISHED
@@ -2502,6 +3109,8 @@ enum TeaRideAlongStatus {
 	SKIPPED_NO_DOWNLOAD_LINK
 	"""the first download link is not an absolute http or https URI of at most 4096 octets, or carries user information."""
 	SKIPPED_LINK_NOT_HTTP_URL
+	"""a VDR snapshot stored by a release action: never published on TEA (FDAW-80)."""
+	SKIPPED_VDR_SNAPSHOT
 }
 
 """Live: what a publication is right now. CONCEALED is hidden, disabled, conflicting or missing."""
@@ -2577,6 +3186,16 @@ type TeaAggregateArtifact {
 	artifact: ID!
 }
 
+"""One SBOM profile name's living VEX on TEA, and the release SBOM version it describes (FDAW-25)."""
+type TeaVexArtifact {
+	profileName: String!
+	artifact: ID!
+	serial: ID
+	version: Int
+	sbomSerial: ID
+	sbomVersion: Int
+}
+
 """
 A release's publication on TEA (task TEA-5): the mutable head. Its uuid is the TEA release id and
 the TEA collection id.
@@ -2597,6 +3216,9 @@ type TeaPublication {
 	cascadeOf: ID
 	"The generated aggregated SBOMs, one per SBOM profile, in the order published"
 	aggregateArtifacts: [TeaAggregateArtifact!]!
+	vexArtifacts: [TeaVexArtifact!]!
+	"The device support statement row the TEA publish serves for a device release; null when none was stored"
+	deviceSupportStatementArtifact: ID
 	aggregateArtifact: ID @deprecated(reason: "Task TEA-28: one aggregate per SBOM profile; read aggregateArtifacts. Answers the default profile's artifact, else the first, else null.")
 	tei: String
 	firstPublishedDate: DateTime
@@ -2660,6 +3282,19 @@ type TeaRideAlongOutcome {
 	detail: String
 }
 
+"""Why a published artifact revision is not served on TEA."""
+enum TeaWithdrawnReason {
+	"""a VDR snapshot stored by a release action (FDAW-80)."""
+	VDR_SNAPSHOT
+}
+
+"""One published artifact revision that is withdrawn from TEA: its artifact endpoints answer 410."""
+type TeaWithdrawnRevision {
+	teaUuid: ID!
+	revision: Int!
+	reason: TeaWithdrawnReason!
+}
+
 type TeaChildPublishResult {
 	release: ID!
 	componentName: String
@@ -2668,6 +3303,50 @@ type TeaChildPublishResult {
 	refusal: TeaPublishRefusal
 	detail: String
 	publication: ID
+	"The SBOM profile names this child was published without an aggregate for, in profile order; empty when it has every aggregate or was not published (task TPF-257)"
+	withoutAggregate: [String!]!
+}
+
+"""What a product publish would do with one of its direct component releases, read before the click: WILL_PUBLISH stands for PUBLISHED, REPUBLISHED and UNCHANGED, and is a forecast."""
+enum TeaPreviewChildOutcome {
+	WILL_PUBLISH
+	SKIPPED_DIRECT
+	SKIPPED_HIDDEN
+	SKIPPED_OTHER_PRODUCT
+	REFUSED
+}
+
+type TeaPreviewChild {
+	release: ID!
+	componentName: String
+	version: String
+	outcome: TeaPreviewChildOutcome!
+	refusal: TeaPublishRefusal
+	detail: String
+	"The child's own COMPONENT TEA profile row when its DISABLED publishing is the refusal; null otherwise."
+	ownRow: ID
+}
+
+enum TeaGeneratedDocumentKind {
+	VEX
+	DEVICE_SUPPORT_STATEMENT
+	PACKAGE_PROFILE_SBOM
+}
+
+enum TeaGeneratedDocumentStatus {
+	PUBLISHED
+	UNCHANGED
+	SKIPPED
+	"A skip that kept the last published entry"
+	KEPT
+}
+
+"""One document a publish generates beside the aggregates; detail says why it was skipped."""
+type TeaGeneratedDocumentOutcome {
+	kind: TeaGeneratedDocumentKind!
+	profileName: String
+	status: TeaGeneratedDocumentStatus!
+	detail: String
 }
 
 type TeaPublishResult {
@@ -2677,6 +3356,9 @@ type TeaPublishResult {
 	outcome: TeaPublishOutcome!
 	artifacts: [TeaRideAlongOutcome!]!
 	children: [TeaChildPublishResult!]!
+	documents: [TeaGeneratedDocumentOutcome!]!
+	"The SBOM profile names the release was published without an aggregate for, in profile order; always empty under REFUSE (task TPF-257)"
+	withoutAggregate: [String!]!
 }
 
 """What the release page needs to offer Publish, Re-publish and Hide, and to list the collections."""
@@ -2696,6 +3378,10 @@ type TeaPublishPreview {
 	cascades: Boolean!
 	"The number of component releases a cascade would publish"
 	cascadeChildren: Int!
+	"One line per direct component release of a product, in list order, classified as the cascade would; empty when the release does not cascade"
+	children: [TeaPreviewChild!]!
+	"The published artifact revisions the TEA artifact endpoints answer 410 for, each once, in the order the collection versions first name them (FDAW-80); empty when there is none"
+	withdrawn: [TeaWithdrawnRevision!]!
 	profileRevision: Int
 	publication: TeaPublication
 	collections: [TeaPublishedCollection!]!
@@ -2703,6 +3389,17 @@ type TeaPublishPreview {
 	profiles: [String!]!
 	"The effective publishing switch of the profile the release resolves to; null when the release is unknown"
 	publishing: TeaPublishing
+	"The releases a publish would publish that have no SBOM for some SBOM profile names: the release first, then the cascade's children in cascade order; computed only when selected (task TPF-257)"
+	withoutSbom: [TeaReleaseWithoutSbom!]!
+}
+
+"""A release a publish of this release would publish that has no SBOM for some SBOM profile names (task TPF-257)."""
+type TeaReleaseWithoutSbom {
+	release: ID!
+	componentName: String
+	version: String
+	"The SBOM profile names it has no SBOM for, in profile order"
+	profiles: [String!]!
 }
 
 type ApprovalRequirement {
@@ -2880,6 +3577,37 @@ enum AnalysisState {
 	FALSE_POSITIVE
 	NOT_AFFECTED
 	RESOLVED
+}
+
+"How the manufacturer learned of a finding (FDA premarket guidance V.A.4(b))."
+enum DiscoveryMethod {
+	SBOM_ANALYSIS
+	SECURITY_TESTING
+	SUPPLIER_NOTIFICATION
+	EXTERNAL_REPORT
+	INTERNAL_REVIEW
+}
+
+"The manufacturer's assessed risk of a finding for the device, with the controls in place."
+enum RiskLevel {
+	HIGH
+	MEDIUM
+	LOW
+	NEGLIGIBLE
+}
+
+"The kind of one risk control of an assessment."
+enum RiskControlType {
+	DESIGN
+	COMPENSATING
+	LABELING
+	PLANNED_UPDATE
+}
+
+"The manufacturer's conclusion on whether a finding's residual risk is acceptable for the device, with its risk controls in place."
+enum ResidualRiskAcceptability {
+	ACCEPTABLE
+	NOT_ACCEPTABLE
 }
 
 
@@ -3662,6 +4390,679 @@ enum AutoIntegrateState {
 	DISABLED
 }
 
+# ---- Upstream sources (ReARM Pro, TPF-181) ----
+
+enum UpstreamSourceKind { TEA }
+enum UpstreamSourceStatus { ACTIVE ARCHIVED }
+enum UpstreamDocumentClass { SBOM VEX OTHER }
+enum UpstreamCredentialKind { NONE BEARER_TOKEN API_KEY }
+enum UpstreamProbeState { PENDING DONE }
+"""Whether a source's documents other than analysed SBOMs ride along in the organization's own TEA publications (ReARM Pro)"""
+enum UpstreamDocumentReServing { WITHHELD RE_SERVED }
+enum UpstreamProbeResult {
+	REACHABLE AUTHENTICATION_FAILED ADDRESS_REFUSED COULD_NOT_CONNECT URL_REFUSED TIMED_OUT
+	CERTIFICATE_NOT_TRUSTED SERVER_ERROR NOT_A_TEA_SERVER FETCHER_NOT_CONFIGURED
+	FETCHER_NOT_AVAILABLE FETCHER_BUSY CREDENTIAL_UNREADABLE NOT_RUN NOT_COMPLETED FAILED
+}
+
+"""
+A configured upstream server of one organization (ReARM Pro). Named ConfiguredUpstreamSource because the
+enum UpstreamSource (the advisory feed of a vulnerability snapshot) already holds that name.
+"""
+type ConfiguredUpstreamSource {
+	uuid: ID!
+	org: ID!
+	kind: UpstreamSourceKind!
+	name: String!
+	status: UpstreamSourceStatus!
+	documentClasses: [UpstreamDocumentClass!]!
+	vexImportMode: ImportMode!
+	autoIntegrate: AutoIntegrateState!
+	"""Settings of kind TEA; null for any other kind."""
+	tea: UpstreamTeaSettings
+	"""What is known about the stored credential. The credential itself is never returned."""
+	credential: UpstreamCredentialInfo!
+	"""The last probe; null only for a source that was never probed."""
+	probe: UpstreamProbe
+	createdDate: DateTime!
+	lastUpdatedDate: DateTime!
+	archivedDate: DateTime
+	"""Minutes between two scheduled syncs, 60 to 43200 (ReARM Pro)"""
+	syncIntervalMinutes: Int!
+	"""When the next scheduled sync starts; null until the schedule first finds the source (ReARM Pro)"""
+	nextSync: DateTime
+	"""The source's failed syncs in a row; 0 after a sync that completed (ReARM Pro)"""
+	syncFailures: Int!
+	"""The newest sync of the source; null before the first (ReARM Pro)"""
+	lastSync: UpstreamSync
+	"""Whether this supplier's documents other than analysed SBOMs ride along in this organization's own TEA publications. The organization's choice; WITHHELD when unset (ReARM Pro)"""
+	documentReServing: UpstreamDocumentReServing!
+}
+
+# ---- The schedule of upstream sources (ReARM Pro, TPF-183) ----
+
+enum UpstreamSyncOrigin { SCHEDULED MANUAL }
+enum UpstreamSyncState { RUNNING COMPLETED COMPLETED_WITH_FAILURES FAILED }
+
+"""What a sync did, from its runs; all 0 while it runs (ReARM Pro)"""
+type UpstreamSyncCounters {
+	"""Runs the sync queued, one per follow"""
+	follows: Int!
+	runsCompleted: Int!
+	runsWithFailures: Int!
+	"""Runs that ended STOPPED or FAILED"""
+	runsStopped: Int!
+	"""Releases created or adopted by its runs"""
+	ingested: Int!
+	newCollectionVersions: Int!
+	"""Releases held for drift"""
+	held: Int!
+	"""Releases that failed in its runs"""
+	failed: Int!
+}
+
+"""One sync of an upstream source: the runs the schedule or sync now queued for its follows in one pass (ReARM Pro)"""
+type UpstreamSync {
+	uuid: ID!
+	origin: UpstreamSyncOrigin!
+	state: UpstreamSyncState!
+	"""FAILED only: the stop of the run that ended the sync"""
+	stopReason: UpstreamRunStop
+	"""FAILED only: the source's or the fetcher's result, when that run had one"""
+	sourceFailure: UpstreamProbeResult
+	createdDate: DateTime!
+	finished: DateTime
+	counters: UpstreamSyncCounters!
+}
+
+type UpstreamTeaSettings {
+	"""The normalised server root."""
+	root: String!
+}
+
+type UpstreamCredentialInfo {
+	kind: UpstreamCredentialKind!
+	"""The id of a stored API key; null for other kinds, and null for a caller without ADMIN on the organization."""
+	keyId: String
+	setDate: DateTime
+}
+
+type UpstreamProbe {
+	state: UpstreamProbeState!
+	"""Null while the probe is pending."""
+	result: UpstreamProbeResult
+	"""A fixed sentence for the result, in English; null while pending."""
+	message: String
+	requestedDate: DateTime!
+	finishedDate: DateTime
+}
+
+input UpstreamTeaSettingsInput {
+	root: String!
+}
+
+"""Write-only. NONE takes no other field; BEARER_TOKEN takes token; API_KEY takes keyId and keySecret."""
+input UpstreamCredentialInput {
+	kind: UpstreamCredentialKind!
+	token: String
+	keyId: String
+	keySecret: String
+}
+
+input UpstreamSourceInput {
+	kind: UpstreamSourceKind!
+	name: String!
+	"""Required for kind TEA."""
+	tea: UpstreamTeaSettingsInput
+	"""Absent means NONE."""
+	credential: UpstreamCredentialInput
+	documentClasses: [UpstreamDocumentClass!]!
+	vexImportMode: ImportMode!
+	"""Absent means DISABLED."""
+	autoIntegrate: AutoIntegrateState
+	"""Minutes between two scheduled syncs, 60 to 43200; absent means 1440 (ReARM Pro)"""
+	syncIntervalMinutes: Int
+	"""Whether this supplier's documents other than analysed SBOMs ride along in this organization's own TEA publications. The organization's choice; WITHHELD when unset (ReARM Pro)"""
+	documentReServing: UpstreamDocumentReServing
+}
+
+"""Every field is optional; an absent or null field keeps the stored value. The kind cannot change."""
+input UpstreamSourceUpdateInput {
+	name: String
+	tea: UpstreamTeaSettingsInput
+	"""Absent keeps the stored credential; {kind: NONE} removes it; a complete credential replaces it."""
+	credential: UpstreamCredentialInput
+	documentClasses: [UpstreamDocumentClass!]
+	vexImportMode: ImportMode
+	autoIntegrate: AutoIntegrateState
+	"""Minutes between two scheduled syncs, 60 to 43200 (ReARM Pro)"""
+	syncIntervalMinutes: Int
+	"""Whether this supplier's documents other than analysed SBOMs ride along in this organization's own TEA publications. The organization's choice; WITHHELD when unset (ReARM Pro)"""
+	documentReServing: UpstreamDocumentReServing
+}
+
+# ---- Following upstream items (ReARM Pro, TPF-182; child 1, TPF-191: PREPARE) ----
+
+enum UpstreamItemKind { PRODUCT COMPONENT }
+enum UpstreamBackfillKind { LATEST_PER_LINE FROM_DATE FROM_RELEASE }
+enum UpstreamPreRelease { YES NO UNSTATED }
+enum UpstreamPreReleaseRecognition { STATED NOT_STATED MIXED }
+enum UpstreamDepthBasis { HISTORY DEFAULT_TOO_LITTLE_HISTORY DEFAULT_NOTHING_FITS NO_LINE_STRUCTURE }
+enum UpstreamDepthFit { FITS NO_LINE_STRUCTURE DOES_NOT_FIT }
+enum UpstreamDepthOrigin { CHOSEN PROPOSED ADAPTED }
+enum UpstreamItemMapping { CREATED ADOPTED }
+enum UpstreamItemUpdateState { UPDATED NO_LONGER_UPDATED }
+enum UpstreamPreparationState { PENDING READY FAILED CONSUMED }
+enum UpstreamPreparationFailure {
+	ITEM_NOT_FOUND TOO_MANY_RELEASES ANSWER_INVALID ROOT_CHANGED SOURCE_ARCHIVED CREDENTIAL_UNREADABLE
+	SOURCE_FAILURE TIMED_OUT NOT_COMPLETED
+}
+
+"""A backfill point: exactly one form, with its one value (ReARM Pro)"""
+input UpstreamBackfillInput {
+	kind: UpstreamBackfillKind!
+	"""LATEST_PER_LINE: 1 to 50 (ReARM Pro)"""
+	count: Int
+	"""FROM_DATE: a UTC instant (ReARM Pro)"""
+	date: DateTime
+	"""FROM_RELEASE: an upstream release of the prepared item that is final and usable (ReARM Pro)"""
+	release: ID
+}
+
+"""One line a depth yields on the real history (ReARM Pro)"""
+type UpstreamLineProposal {
+	lineKey: String!
+	branchName: String!
+	releases: Int!
+	lowestVersion: String!
+	highestVersion: String!
+	newestDate: DateTime
+}
+
+"""Whether a depth fits the history, and the lines it yields; at most 200 lines (ReARM Pro)"""
+type UpstreamDepthAssessment {
+	depth: Int!
+	fit: UpstreamDepthFit!
+	lineCount: Int!
+	unplaceable: Int!
+	lines: [UpstreamLineProposal!]!
+	linesTruncated: Boolean!
+}
+
+"""An EXTERNAL product or component of the organization that could be adopted instead of creating one (ReARM Pro)"""
+type UpstreamAdoptionCandidate {
+	component: ID!
+	name: String!
+	releases: Int!
+	releasesWithUpstreamVersion: Int!
+}
+
+"""One upstream item as PREPARE read it (ReARM Pro)"""
+type UpstreamItemProposal {
+	kind: UpstreamItemKind!
+	upstreamUuid: ID!
+	upstreamName: String!
+	rearmName: String!
+	nameCollides: Boolean!
+	"""Set when this upstream item is already mapped; its depth then stands and is not a choice (ReARM Pro)"""
+	existingItem: UpstreamItem
+	adoptionCandidates: [UpstreamAdoptionCandidate!]!
+	releases: Int!
+	finalReleases: Int!
+	preReleases: Int!
+	releasesNotStatingPreRelease: Int!
+	releasesWithDate: Int!
+	releasesWithUnusableVersion: Int!
+	preReleaseRecognition: UpstreamPreReleaseRecognition!
+	proposedDepth: Int!
+	depthBasis: UpstreamDepthBasis!
+	depths: [UpstreamDepthAssessment!]!
+	"""Why this component could not be read; null for the root and for a component that was read (ReARM Pro)"""
+	failure: UpstreamPreparationFailure
+}
+
+"""What following one upstream item would mean, read asynchronously; nothing is created by it (ReARM Pro)"""
+type UpstreamFollowPreparation {
+	uuid: ID!
+	org: ID!
+	source: ID!
+	state: UpstreamPreparationState!
+	failure: UpstreamPreparationFailure
+	"""When the failure is the source's or the fetcher's: the same values and sentences as a probe (ReARM Pro)"""
+	sourceFailure: UpstreamProbeResult
+	"""A fixed sentence for the failure, in English (ReARM Pro)"""
+	message: String
+	createdDate: DateTime!
+	finishedDate: DateTime
+	expires: DateTime!
+	item: UpstreamItemProposal
+	"""For a product: the components of its newest releases (ReARM Pro)"""
+	components: [UpstreamItemProposal!]!
+	componentsTruncated: Boolean!
+	maxBackfillReleases: Int!
+}
+
+"""version is null, and usable false, when the supplier's version is not one ReARM keeps; such a release cannot be chosen or ingested (ReARM Pro)"""
+type UpstreamPreparedRelease {
+	upstreamUuid: ID!
+	version: String
+	date: DateTime
+	preRelease: UpstreamPreRelease!
+	usable: Boolean!
+}
+
+"""A page of the release list of a preparation (ReARM Pro)"""
+type UpstreamPreparedReleasePage {
+	releases: [UpstreamPreparedRelease!]!
+	endCursor: String
+	total: Int!
+}
+
+"""What a backfill choice would ingest, computed on the stored release list (ReARM Pro)"""
+type UpstreamBackfillScope {
+	releases: Int!
+	withinLimit: Boolean!
+	lines: [UpstreamLineProposal!]!
+	linesTruncated: Boolean!
+	onBaseBranch: Int!
+	skippedPreReleases: Int!
+}
+
+"""The link between an upstream item and a ReARM product or component (ReARM Pro)"""
+type UpstreamItem {
+	uuid: ID!
+	org: ID!
+	source: ID!
+	"""The name of the upstream source that `source` names, as it is now; an archived source keeps its name. Served to whoever may read this object, while the source itself needs read access to the whole organization. Null when the organization has no such source (ReARM Pro)"""
+	sourceName: String
+	kind: UpstreamItemKind!
+	upstreamUuid: ID!
+	upstreamName: String!
+	component: ID!
+	depth: Int!
+	depthOrigin: UpstreamDepthOrigin!
+	mapping: UpstreamItemMapping!
+	updateState: UpstreamItemUpdateState!
+	lines: [UpstreamLine!]!
+	"""The uuid of the ACTIVE follow whose root is this item; null when the item is not followed itself or was unfollowed. Served to whoever may read this object, while reading the follow needs read access to the whole organization (ReARM Pro)"""
+	activeFollow: ID
+	"""The uuids of the ACTIVE follows of products whose ingested releases reference this item, oldest first; the reverse of UpstreamFollow.components. Reading a follow needs read access to the whole organization (ReARM Pro)"""
+	coveringFollows: [ID!]!
+}
+
+"""A version line of an item and its branch (ReARM Pro)"""
+type UpstreamLine {
+	lineKey: String!
+	branch: ID!
+	"""The upstream release row (UpstreamRelease.uuid) of the latest ingested release of the line; not a ReARM release (ReARM Pro)"""
+	latestRelease: ID
+	latestVersion: String
+	"""The ReARM release (Release.uuid) of the latest ingested release of the line: UpstreamRelease.release of the row latestRelease names; null when the line has no latest or that row has no ReARM release (ReARM Pro)"""
+	latestRearmRelease: ID
+}
+
+# ---- Following upstream items (ReARM Pro, TPF-182; child 2, TPF-192: the follow) ----
+
+enum UpstreamFollowStatus { ACTIVE UNFOLLOWED }
+enum UpstreamDriftBehaviour { STOP ADAPT }
+enum UpstreamRunKind { BACKFILL SYNC ONE_OFF }
+enum UpstreamRunOrigin { CONFIRM MANUAL SYNC }
+enum UpstreamRunState { QUEUED RUNNING COMPLETED COMPLETED_WITH_FAILURES STOPPED FAILED }
+enum UpstreamRunStop {
+	UNFOLLOWED ORGANIZATION_ARCHIVED SOURCE_ARCHIVED CREDENTIAL_UNREADABLE ROOT_CHANGED ITEM_GONE TOO_MANY_RELEASES
+	ANSWER_INVALID SOURCE_FAILURE FETCHER_UNAVAILABLE FETCHER_BUSY RELEASE_LIMIT BYTE_LIMIT TIME_LIMIT INTERNAL_ERROR
+}
+
+"""The backfill point of a follow; for FROM_RELEASE also the named release's version as PREPARE read it (ReARM Pro)"""
+type UpstreamBackfill {
+	kind: UpstreamBackfillKind!
+	count: Int
+	date: DateTime
+	release: ID
+	releaseVersion: String
+}
+
+"""What a run did; all 0 before the run starts (ReARM Pro)"""
+type UpstreamRunCounters {
+	releasesInScope: Int!
+	created: Int!
+	adopted: Int!
+	alreadyIngested: Int!
+	skippedPreReleases: Int!
+	failed: Int!
+	failedComponentRefs: Int!
+	documentsPending: Int!
+	filesStored: Int!
+	filesNotKept: Int!
+	bytes: Float!
+	"""Ingested releases a SYNC run re-read (ReARM Pro)"""
+	checked: Int!
+	"""Later collection versions committed beside earlier ones (ReARM Pro)"""
+	newCollectionVersions: Int!
+	"""Releases marked gone upstream (ReARM Pro)"""
+	gone: Int!
+	"""Artifacts and parent links a SYNC run put back on ingested releases (ReARM Pro)"""
+	repaired: Int!
+	"""Releases the run held because they do not fit their item's version lines (ReARM Pro)"""
+	held: Int!
+}
+
+"""One run of the ingestion engine for one follow, or for one one-off release by TEI (ReARM Pro)"""
+type UpstreamIngestRun {
+	uuid: ID!
+	"""The follow of the run; null for a run of kind ONE_OFF (ReARM Pro)"""
+	follow: ID
+	"""The one-off of a run of kind ONE_OFF; null for a run of a follow (ReARM Pro)"""
+	oneOff: ID
+	kind: UpstreamRunKind!
+	"""CONFIRM for the first run of a follow, MANUAL for a run started by hand, SYNC for a run a sync queued (ReARM Pro)"""
+	origin: UpstreamRunOrigin!
+	state: UpstreamRunState!
+	stopReason: UpstreamRunStop
+	sourceFailure: UpstreamProbeResult
+	message: String
+	createdDate: DateTime!
+	startedDate: DateTime
+	finishedDate: DateTime
+	counters: UpstreamRunCounters!
+	"""The sync that queued the run; null for a run of another origin (ReARM Pro)"""
+	sync: ID
+}
+
+"""An administrator's decision to follow one upstream item of one source (ReARM Pro)"""
+type UpstreamFollow {
+	uuid: ID!
+	org: ID!
+	source: ID!
+	status: UpstreamFollowStatus!
+	item: UpstreamItem!
+	backfill: UpstreamBackfill!
+	onDrift: UpstreamDriftBehaviour!
+	createdDate: DateTime!
+	unfollowedDate: DateTime
+	"""The newest run; null only before the first is inserted (ReARM Pro)"""
+	lastRun: UpstreamIngestRun
+	"""For a product: the items of the components its ingested releases reference (ReARM Pro)"""
+	components: [UpstreamItem!]!
+	"""The releases held for drift, of the follow's item and its components, oldest first; limit is at most 200, 50 when absent (ReARM Pro)"""
+	pending(limit: Int): [UpstreamRelease!]!
+	pendingCount: Int!
+}
+
+# ---- Following upstream items (ReARM Pro, TPF-182; child 3, TPF-193: the engine's releases and references) ----
+
+enum UpstreamReleaseState { INGESTED DOCUMENTS_PENDING SKIPPED_PRE_RELEASE FAILED HELD }
+"""Why a release did not fit its item's version lines when a sync met it (ReARM Pro)"""
+enum UpstreamDriftKind { UNPLACEABLE NUMBERING_RESTART SHAPE_CHANGE }
+enum UpstreamReleaseFailure {
+	RELEASE_NOT_FOUND ANSWER_INVALID VERSION_UNUSABLE VERSION_HELD TOO_MANY_COMPONENT_REFS COMPONENT_LOCKED GUARD_REFUSED
+	ITEM_ARCHIVED DOCUMENTS_FAILED SOURCE_FAILURE ADOPTION_REFUSED INTERNAL_ERROR
+}
+enum UpstreamReleaseIntegrity { CONSISTENT UPSTREAM_REWROTE_COLLECTION }
+enum UpstreamPresence { PRESENT GONE }
+enum UpstreamComponentRefState { LINKED UNPINNED SKIPPED_PRE_RELEASE FAILED HELD }
+
+"""One reference of a product release to a component, and what the engine made of it (ReARM Pro)"""
+type UpstreamComponentRef {
+	upstreamComponent: ID!
+	"""The component release the supplier pinned; null when unpinned (ReARM Pro)"""
+	upstreamRelease: ID
+	state: UpstreamComponentRefState!
+	failure: UpstreamReleaseFailure
+	"""The ReARM release of the component release, when the reference is LINKED (ReARM Pro)"""
+	release: ID
+}
+
+"""The ingested-from link of a release, and the engine's result for an upstream release (ReARM Pro)"""
+type UpstreamRelease {
+	uuid: ID!
+	item: ID!
+	source: ID!
+	"""The name of the upstream source that `source` names, as it is now; an archived source keeps its name. Served to whoever may read this object, while the source itself needs read access to the whole organization. Null when the organization has no such source (ReARM Pro)"""
+	sourceName: String
+	upstreamUuid: ID!
+	"""Null exactly when the release failed with VERSION_UNUSABLE (ReARM Pro)"""
+	upstreamVersion: String
+	upstreamDate: DateTime
+	state: UpstreamReleaseState!
+	failure: UpstreamReleaseFailure
+	message: String
+	integrity: UpstreamReleaseIntegrity!
+	updateState: UpstreamItemUpdateState!
+	release: ID
+	lineKey: String
+	componentRefs: [UpstreamComponentRef!]!
+	"""The ingested collection versions of the release, newest first (ReARM Pro)"""
+	collections: [UpstreamCollectionVersion!]!
+	"""GONE once the upstream no longer lists the release; nothing is deleted (ReARM Pro)"""
+	presence: UpstreamPresence!
+	goneSince: DateTime
+	"""Why a sync held the release, or ingested it although it did not fit (ReARM Pro)"""
+	drift: UpstreamDriftKind
+	"""Set while the release is frozen: the one-off whose run created the row, which may be another one-off than the one it is read through; no sync touches it until a follow adopts it, which clears this (ReARM Pro)"""
+	oneOff: ID
+}
+
+# ---- Following upstream items (ReARM Pro, TPF-183; child 5, TPF-201: one release by TEI) ----
+
+"""Where a one-off release by TEI stands; INGESTED, FAILED and ADOPTED are read from its newest run and its release rows; ADOPTED means no row of the release is frozen, so a follow owns it (ReARM Pro)"""
+enum UpstreamOneOffState { RESOLVING AMBIGUOUS REFUSED QUEUED INGESTED FAILED ADOPTED }
+"""Why a one-off release by TEI was refused (ReARM Pro)"""
+enum UpstreamOneOffFailure { INVALID_TEI NOT_FOUND NO_MATCHING_SOURCE CREDENTIAL_NEEDED SOURCE_FAILURE TIMED_OUT BUSY }
+
+"""A release the TEI resolved to on a root equal to a source's root (ReARM Pro)"""
+type UpstreamOneOffCandidate {
+	upstreamRelease: ID!
+	source: ID!
+	root: String!
+}
+
+"""One release asked for by TEI, without a follow (ReARM Pro)"""
+type UpstreamOneOff {
+	uuid: ID!
+	tei: String!
+	state: UpstreamOneOffState!
+	failure: UpstreamOneOffFailure
+	"""The fine reason of a failed resolve, for administrators of the organization only; null for everyone else (ReARM Pro)"""
+	sourceFailure: UpstreamProbeResult
+	"""The matched source; null until matched (ReARM Pro)"""
+	source: ID
+	"""The normalised roots of an answer that matched no source, at most 10 (ReARM Pro)"""
+	unmatchedRoots: [String!]!
+	"""True for an administrator reading a one-off whose answer matched no source: the root can be added as a source (ReARM Pro)"""
+	sourceCanBeAdded: Boolean!
+	"""The candidates to choose from when the TEI resolved to more than one on configured sources; a candidate is chosen by its release and its source (ReARM Pro)"""
+	candidates: [UpstreamOneOffCandidate!]!
+	"""The release row, once the run found or created the release's item (ReARM Pro)"""
+	release: UpstreamRelease
+	lastRun: UpstreamIngestRun
+	createdDate: DateTime!
+}
+
+# ---- Following upstream items (ReARM Pro, TPF-242: what a source offers) ----
+
+"""The type of an identifier of a TEA product or component (ReARM Pro)"""
+enum UpstreamIdentifierType { CPE TEI PURL COMPLIANCE_DOCUMENT }
+"""Why no page of what a source offers was read; SOURCE_FAILURE comes with sourceFailure (ReARM Pro)"""
+enum UpstreamOfferFailure {
+	TOKEN_NOT_ACCEPTED FILTER_REFUSED LIST_NOT_SUPPORTED ANSWER_INVALID ANSWER_TOO_LARGE CREDENTIAL_UNREADABLE SOURCE_FAILURE
+}
+"""NONE: the server said this is the last page. TOKEN: nextPageToken asks for the next page. TOKEN_UNUSABLE: the server has more rows that cannot be paged to (ReARM Pro)"""
+enum UpstreamOfferNext { NONE TOKEN TOKEN_UNUSABLE }
+"""Whether rows of the server's answer are missing from the page: NONE, MAX_ROWS (more rows than are read), OTHER (ReARM Pro)"""
+enum UpstreamOfferCut { NONE MAX_ROWS OTHER }
+
+"""An exact identifier to look one item up by; idValue is 1 to 2048 printable ASCII characters, sent as typed (ReARM Pro)"""
+input UpstreamIdentifierInput {
+	idType: UpstreamIdentifierType!
+	idValue: String!
+}
+
+"""One identifier of an offered item, the supplier's text (ReARM Pro)"""
+type UpstreamOfferedIdentifier {
+	idType: UpstreamIdentifierType!
+	idValue: String!
+}
+
+"""One product or component a source offers; every string is the supplier's text, to be shown as text, never as markup (ReARM Pro)"""
+type UpstreamOfferedItem {
+	"""The upstream uuid, canonical and lower case; it can be passed to prepareUpstreamFollow as it is (ReARM Pro)"""
+	upstreamUuid: ID!
+	"""At most 512 code points, no control or format characters; null when nothing printable is left (ReARM Pro)"""
+	name: String
+	"""At most 50, of the four TEA types (ReARM Pro)"""
+	identifiers: [UpstreamOfferedIdentifier!]!
+	"""How many identifiers of the row were not kept: another type, an unusable value, beyond 50 (ReARM Pro)"""
+	identifiersDropped: Int!
+	"""The ACTIVE follow of the organization on this item of this source and kind; null when it is not followed itself (ReARM Pro)"""
+	activeFollow: ID
+}
+
+"""One page of what a source offers, or why none was read; with failure set there are no items, next is NONE and the counts are 0 (ReARM Pro)"""
+type UpstreamOfferPage {
+	source: ID!
+	kind: UpstreamItemKind!
+	failure: UpstreamOfferFailure
+	"""When the failure is the source's or the fetcher's: the same values and sentences as a probe (ReARM Pro)"""
+	sourceFailure: UpstreamProbeResult
+	"""A fixed sentence for the failure, in English (ReARM Pro)"""
+	message: String
+	"""Every row the server gave with a usable uuid, in its order; up to 1000, whatever pageSize was (ReARM Pro)"""
+	items: [UpstreamOfferedItem!]!
+	next: UpstreamOfferNext!
+	"""Set exactly when next is TOKEN: pass it back for the same source, kind and identifier only (ReARM Pro)"""
+	nextPageToken: String
+	"""How many rows the server's answer held (ReARM Pro)"""
+	rowsReceived: Int!
+	"""Rows not served: an unusable or repeated uuid (ReARM Pro)"""
+	rowsDropped: Int!
+	cut: UpstreamOfferCut!
+}
+
+# ---- Following upstream items (ReARM Pro, TPF-182; child 4, TPF-194: ingested documents and the snapshot) ----
+
+enum UpstreamFileOutcome { STORED_SBOM STORED_FILE NOT_KEPT NOT_SELECTED }
+enum UpstreamFileReason {
+	NO_USABLE_CHECKSUM CHECKSUM_MISMATCH TOO_LARGE TOTAL_BYTES NOT_ATTEMPTED ADDRESS_REFUSED URL_REFUSED COULD_NOT_CONNECT
+	TIMED_OUT SERVER_FAILED INVALID_RESPONSE SPDX_NAMESPACE_REUSED LINEAGE_HELD_ELSEWHERE VERSION_CONFLICT STORE_FAILED
+	STORAGE_FAILED TRANSFER_CORRUPTED CONTENT_CHANGED_UPSTREAM NOT_ANALYSABLE STORE_ANSWER_INVALID OTHER
+}
+
+"""A checksum the supplier listed for a file (ReARM Pro)"""
+type UpstreamChecksum {
+	algorithm: String!
+	value: String!
+}
+
+"""One manifest row of an ingested collection version, kept or not (ReARM Pro)"""
+type UpstreamCollectionFile {
+	number: Int!
+	outcome: UpstreamFileOutcome!
+	reason: UpstreamFileReason
+	"""A fixed sentence for the reason (ReARM Pro)"""
+	message: String
+	"""The artifact row this file became; null when it was not kept (ReARM Pro)"""
+	artifact: ID
+	"""The stored artifact that holds an SPDX namespace this file reused, when it is in the organization (ReARM Pro)"""
+	conflictArtifact: ID
+	upstreamArtifact: ID!
+	upstreamArtifactVersion: Int!
+	upstreamArtifactName: String
+	upstreamArtifactType: String!
+	documentClass: UpstreamDocumentClass!
+	"""The media type the supplier declared, as a record (ReARM Pro)"""
+	mediaType: String!
+	sizeBytes: Float
+	"""The SHA-256 of the bytes held and stored (ReARM Pro)"""
+	sha256: String
+	checksums: [UpstreamChecksum!]!
+}
+
+"""One immutable ingested collection version (ReARM Pro)"""
+type UpstreamCollectionVersion {
+	version: Int!
+	upstreamCreatedDate: DateTime
+	updateReasonType: String
+	updateReasonComment: String
+	ingestedDate: DateTime!
+	files: [UpstreamCollectionFile!]!
+}
+
+"""Where an ingested artifact row came from: the source, the supplier's release, the collection version and row (ReARM Pro)"""
+type UpstreamArtifactOrigin {
+	source: ID!
+	upstreamRelease: ID!
+	collectionVersion: Int!
+	number: Int!
+	upstreamArtifact: ID!
+	upstreamArtifactVersion: Int!
+	"""GONE when the newest stored collection version of the release no longer names the document, or the release is gone (ReARM Pro)"""
+	presence: UpstreamPresence!
+}
+
+# ---- Supplier VEX import (ReARM Pro, TPF-184 child 2: the import of a stored supplier VEX document, read) ----
+
+enum UpstreamVexImportState { PENDING IMPORTED NOT_IMPORTED FAILED }
+enum UpstreamVexImportReason {
+	SOURCE_REJECTS SOURCE_ARCHIVED WAITING_FOR_INVENTORY RETRYING
+	NO_INVENTORY TOO_LARGE UNSUPPORTED_FORMAT DOCUMENT_UNREADABLE TOO_MANY_STATEMENTS TOO_MANY_PRODUCTS NEWER_VERSION_STORED
+	IMPORT_FAILED HELD_FOR_REVIEW
+}
+
+"""The import of one stored supplier VEX document (ReARM Pro)"""
+type UpstreamVexImport {
+	state: UpstreamVexImportState!
+	"""On PENDING, SOURCE_REJECTS and SOURCE_ARCHIVED are read from the source as it is now; HELD_FOR_REVIEW on IMPORTED when a statement would lower what ReARM holds (ReARM Pro)"""
+	reason: UpstreamVexImportReason
+	"""The mode the document was imported under; set only on IMPORTED (ReARM Pro)"""
+	modeUsed: ImportMode
+	storedDate: DateTime!
+	finishedDate: DateTime
+	"""The counts of the import; set only on IMPORTED (ReARM Pro)"""
+	statementsTotal: Int
+	proposalsStaged: Int
+	proposalsAccepted: Int
+	statementsUnmatched: Int
+	statementsErrored: Int
+}
+
+"""A choice for one component of a followed product that the preparation sampled (ReARM Pro)"""
+input UpstreamComponentChoiceInput {
+	upstreamUuid: ID!
+	"""0 to 4; the engine's proposal when absent (ReARM Pro)"""
+	depth: Int
+	"""An existing EXTERNAL component of the organization to adopt instead of creating one (ReARM Pro)"""
+	adopt: ID
+}
+
+"""The choices of a confirmation; everything else comes from the stored preparation (ReARM Pro)"""
+input UpstreamFollowConfirmInput {
+	"""0 to 4 (ReARM Pro)"""
+	depth: Int!
+	backfill: UpstreamBackfillInput!
+	"""STOP when absent (ReARM Pro)"""
+	onDrift: UpstreamDriftBehaviour
+	"""Another name for the created root item; ignored with adopt (ReARM Pro)"""
+	name: String
+	"""An existing EXTERNAL product or component of the organization to adopt instead of creating one (ReARM Pro)"""
+	adopt: ID
+	components: [UpstreamComponentChoiceInput!]
+}
+
+"""One item of a follow and the depth an administrator gives it (ReARM Pro)"""
+input UpstreamItemDepthInput {
+	item: ID!
+	"""0 to 4 (ReARM Pro)"""
+	depth: Int!
+}
+
+"""A reconfiguration of a follow: the depths of its items, accepting what they hold, and onDrift (ReARM Pro)"""
+input UpstreamFollowReconfigureInput {
+	"""The follow's item or component items it references; the same depth accepts the held releases as they are (ReARM Pro)"""
+	items: [UpstreamItemDepthInput!]
+	onDrift: UpstreamDriftBehaviour
+}
+
 enum ArtifactBelonging {
 	INTERNAL
 	EXTERNAL
@@ -3817,6 +5218,8 @@ enum ReleaseUpdateScopeEnum {
 	# The per-release declared licence override (SCORE-39). Added with the Java value: a value
 	# missing here fails the serialisation of every release that carries it.
 	DECLARED_LICENSE
+	# The displayed version (FDAW-74). Added with the Java value, for the same reason.
+	DISPLAYED_VERSION
 }
 
 enum ReleaseUpdateActionEnum {
@@ -6984,7 +8387,9 @@ type MedicalProfile {
 
 	Null means NOT DECLARED, which is a fact in its own right rather than an unknown to
 	fill in. This is the DEVICE window; it is not Release.eos/eol, which are release
-	lifecycle for TEA/CLE and are unrelated to a support commitment.
+	lifecycle for TEA/CLE and are unrelated to a support commitment. Its eol (end of life)
+	is the last sale date and its eos (end of support) the last security update; eol
+	normally precedes eos.
 	"""
 	deviceSupportWindow: DeviceSupportWindow
 }
@@ -7000,13 +8405,14 @@ A manufacturer's declared section 524B support window for a device (decision D7)
 
 Declared on the PRODUCT COMPONENT (the device model), optionally overridden per
 ShippedProduct (a batch), and evaluated per Device (a unit). `eos` and `eol` are SEPARATE
-FACTS and are never merged: under D5, `eol` means END OF SALE, which is not a support
-horizon -- only `eos` is.
+FACTS and are never merged: `eol` is end of life, the last sale date (IMDRF N70, CycloneDX,
+D5), which is not a support horizon; `eos` is end of support, the last security update, and
+only it is. `eol` normally precedes `eos`.
 """
 type DeviceSupportWindow {
-	"""Section 524B end of support: the device horizon. Null = not declared."""
+	"""End of support (last security update), section 524B: the device horizon. Null = not declared."""
 	eos: String
-	"""End of SALE per CycloneDX and D5, NOT a support horizon. Null = not declared."""
+	"""End of life (last sale date) per IMDRF N70, CycloneDX and D5, NOT a support horizon. Null = not declared."""
 	eol: String
 	"""The user who asserted this window."""
 	assertedBy: ID
@@ -7014,6 +8420,25 @@ type DeviceSupportWindow {
 	assessedAt: String
 	"""How it arrived: a human in the UI, an API caller, an automation."""
 	source: ProgrammaticType
+	"""
+	Derived on read, never stored: what is unusual about the declared dates. Empty when
+	nothing is. EOS_BEFORE_EOL: end of support precedes end of life (last sale), so units
+	would be sold after the last security update. A warning returned with the save, never a
+	refusal (FDAW-3, B3).
+	"""
+	warnings: [DeviceWindowWarning!]
+}
+
+"""One derived observation about a declared device window."""
+type DeviceWindowWarning {
+	code: DeviceWindowWarningCode
+	message: String
+}
+
+"""What can be unusual about a declared device window."""
+enum DeviceWindowWarningCode {
+	"""End of support precedes end of life (last sale date): units sold after the last security update."""
+	EOS_BEFORE_EOL
 }
 
 

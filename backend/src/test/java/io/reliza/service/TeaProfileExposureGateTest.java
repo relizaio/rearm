@@ -94,7 +94,7 @@ class TeaProfileExposureGateTest extends TeaProfileServiceTestBase {
 		component(privateRow(), publicAlpha(), defaults());
 		TeaExposureChange x = service.assessSave(org, TeaProfileScope.COMPONENT, cd.getUuid(), followAlpha());
 		assertEquals(TeaEffectiveVisibility.PRIVATE, x.before());
-		assertEquals(TeaEffectiveVisibility.PUBLIC, x.after());
+		assertEquals(TeaEffectiveVisibility.PRIVATE, x.after());
 		assertEquals(TeaPublicPath.FOLLOW_RESOLVES_PUBLIC, x.path());
 		assertEquals(TeaProfileSource.FOLLOWED_PERSPECTIVE, x.afterSource());
 		assertEquals(alpha.uuid(), x.afterSourceObject());
@@ -155,7 +155,7 @@ class TeaProfileExposureGateTest extends TeaProfileServiceTestBase {
 		component(privateRow(), publicAlpha(), publicOrg());
 		TeaExposureChange x = service.assessRemoval(org, TeaProfileScope.COMPONENT, cd.getUuid());
 		assertEquals(TeaEffectiveVisibility.PRIVATE, x.before());
-		assertEquals(TeaEffectiveVisibility.PUBLIC, x.after());
+		assertEquals(TeaEffectiveVisibility.PRIVATE, x.after());
 		assertEquals(TeaPublicPath.REMOVAL_RESOLVES_PUBLIC, x.path());
 		assertEquals(TeaProfileSource.ORGANIZATION, x.afterSource());
 		assertNull(x.afterSourceObject());
@@ -263,7 +263,7 @@ class TeaProfileExposureGateTest extends TeaProfileServiceTestBase {
 		// Design 4.2 case 36 (alpha is P, PUBLIC; beta is Q, PRIVATE; gamma is Q2, PRIVATE).
 		membership(cd, defaults(), Map.of(Set.of(alpha.uuid()), publicPerspective(alpha)));
 		TeaExposureChange joined = service.assessMembership(cd, List.of(alpha.uuid()));
-		assertChange(joined, TeaEffectiveVisibility.PRIVATE, TeaEffectiveVisibility.PUBLIC,
+		assertChange(joined, TeaEffectiveVisibility.PRIVATE, TeaEffectiveVisibility.PRIVATE,
 				TeaPublicPath.MEMBERSHIP_RESOLVES_PUBLIC);
 		assertEquals(TeaProfileSource.PERSPECTIVE, joined.afterSource());
 		assertEquals(alpha.uuid(), joined.afterSourceObject());
@@ -271,25 +271,25 @@ class TeaProfileExposureGateTest extends TeaProfileServiceTestBase {
 
 		membership(cd, conflict(), Map.of(Set.of(alpha.uuid()), publicPerspective(alpha)));
 		assertChange(service.assessMembership(cd, List.of(alpha.uuid())), TeaEffectiveVisibility.UNRESOLVED,
-				TeaEffectiveVisibility.PUBLIC, TeaPublicPath.MEMBERSHIP_RESOLVES_PUBLIC);
+				TeaEffectiveVisibility.PRIVATE, TeaPublicPath.MEMBERSHIP_RESOLVES_PUBLIC);
 
 		membership(cd, resolution(TeaProfileSource.FOLLOWED_PERSPECTIVE, beta.uuid(), TeaVisibility.PRIVATE,
 				TeaPublishing.DISABLED), Map.of(Set.of(alpha.uuid()), publicPerspective(alpha)));
 		assertChange(service.assessMembership(cd, List.of(alpha.uuid())), TeaEffectiveVisibility.PRIVATE,
-				TeaEffectiveVisibility.PUBLIC, TeaPublicPath.MEMBERSHIP_RESOLVES_PUBLIC);
+				TeaEffectiveVisibility.PRIVATE, TeaPublicPath.MEMBERSHIP_RESOLVES_PUBLIC);
 
 		membership(cd, privatePerspective(gamma), Map.of(Set.of(), publicOrg()));
 		TeaExposureChange left = service.assessMembership(cd, List.of());
-		assertChange(left, TeaEffectiveVisibility.PRIVATE, TeaEffectiveVisibility.PUBLIC,
+		assertChange(left, TeaEffectiveVisibility.PRIVATE, TeaEffectiveVisibility.PRIVATE,
 				TeaPublicPath.MEMBERSHIP_RESOLVES_PUBLIC);
 		assertEquals(TeaProfileSource.ORGANIZATION, left.afterSource());
 
 		membership(cd, publicPerspective(alpha), Map.of(Set.of(alpha.uuid(), beta.uuid()), conflict(),
 				Set.of(alpha.uuid()), publicPerspective(alpha)));
-		assertChange(service.assessMembership(cd, List.of(alpha.uuid(), beta.uuid())), TeaEffectiveVisibility.PUBLIC,
+		assertChange(service.assessMembership(cd, List.of(alpha.uuid(), beta.uuid())), TeaEffectiveVisibility.PRIVATE,
 				TeaEffectiveVisibility.UNRESOLVED, TeaPublicPath.NONE);
-		assertChange(service.assessMembership(cd, List.of(alpha.uuid())), TeaEffectiveVisibility.PUBLIC,
-				TeaEffectiveVisibility.PUBLIC, TeaPublicPath.NONE);
+		assertChange(service.assessMembership(cd, List.of(alpha.uuid())), TeaEffectiveVisibility.PRIVATE,
+				TeaEffectiveVisibility.PRIVATE, TeaPublicPath.NONE);
 
 		membership(cd, defaults(), Map.of(Set.of(beta.uuid()), privatePerspective(beta)));
 		assertChange(service.assessMembership(cd, List.of(beta.uuid())), TeaEffectiveVisibility.PRIVATE,

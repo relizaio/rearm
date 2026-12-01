@@ -4,12 +4,17 @@
 package io.reliza.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.atMost;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -18,7 +23,10 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.test.util.ReflectionTestUtils;
 
+import io.reliza.common.Utils;
+import io.reliza.exceptions.RelizaException;
 import io.reliza.model.AnalysisScope;
 import io.reliza.model.AnalysisState;
 import io.reliza.model.ImportMode;
@@ -29,15 +37,18 @@ import io.reliza.model.VexStatementProposalData;
 import io.reliza.model.VulnAnalysisData;
 import io.reliza.model.VulnerabilityRecordData;
 import io.reliza.model.dto.CdxVexStatement;
+import io.reliza.model.dto.MatchCandidate;
 import io.reliza.model.dto.ReleaseMetricsDto.VulnerabilitySeverity;
 import io.reliza.model.dto.VexImportInput;
 import io.reliza.model.dto.VexImportResult;
 import io.reliza.model.dto.VexParseEntry;
 import io.reliza.model.dto.VexParseResult;
+import io.reliza.repositories.VexStatementProposalRepository;
+import io.reliza.repositories.VexStatementProposalRepository.StatementTargetCount;
 
 /**
- * Pins the severity-resolution chain contract: parser → existing FindingAnalysis rows →
- * canonical vulnerability_records → null. See ai-plans/vex_imports/10_severity_resolution.md.
+ * Pins the severity-resolution chain contract: parser -> existing FindingAnalysis rows ->
+ * canonical vulnerability_records -> null. See ai-plans/vex_imports/10_severity_resolution.md.
  */
 class VexImportServiceTest {
 
@@ -49,6 +60,7 @@ class VexImportServiceTest {
         svc = new VexImportService();
         recordService = mock(VulnerabilityRecordService.class);
         svc.vulnerabilityRecordService = recordService;
+        svc.proposalRepository = mock(VexStatementProposalRepository.class);
     }
 
     @Test
@@ -118,6 +130,122 @@ class VexImportServiceTest {
         UUID org = UUID.randomUUID();
         when(recordService.getByAlias(org, "CVE-1")).thenReturn(Optional.empty());
         assertNull(svc.resolveSeverity(org, null, "CVE-1", List.of()));
+    }
+
+    // T-343: the plan in front of the statement loop, with the matcher, the proposal service and
+    // the repository as doubles.
+
+    private static final UUID TARGET = UUID.randomUUID();
+
+    /** A NOT_AFFECTED statement with a rating that names {@code references} purls. */
+    private static CdxVexStatement statementOf(String id, int references) {
+        List<String> purls = new ArrayList<>(references);
+        for (int i = 0; i < references; i++) purls.add("pkg:npm/t343-" + id + "-" + i + "@1.0.0");
+        return new CdxVexStatement(id, List.of(), purls, AnalysisState.NOT_AFFECTED, null, null, null, null,
+            List.of(), VulnerabilitySeverity.HIGH, "{\"id\":\"" + id + "\"}");
+    }
+
+    /** Wires {@code svc} for a STAGE import of {@code statements}, every reference matched to TARGET. */
+    private PlanDoubles planDoubles(CdxVexStatement... statements) throws RelizaException {
+        CdxVexParser parser = mock(CdxVexParser.class);
+        List<VexParseEntry> entries = new ArrayList<>();
+        for (CdxVexStatement st : statements) entries.add(new VexParseEntry(st, List.of()));
+        when(parser.parse(any())).thenReturn(new VexParseResult(entries, null, 0, List.of()));
+        svc.cdxVexParser = parser;
+        PurlScopeMatcher matcher = mock(PurlScopeMatcher.class);
+        when(matcher.match(any(), any(), any(), any()))
+            .thenReturn(List.of(new MatchCandidate(AnalysisScope.RELEASE, TARGET)));
+        svc.matcher = matcher;
+        svc.verdictResolver = new ImportVerdictResolver();
+        svc.vulnAnalysisService = mock(VulnAnalysisService.class);
+        VexStatementProposalService proposals = mock(VexStatementProposalService.class);
+        when(proposals.createProposal(any(), any())).thenAnswer(inv -> inv.getArgument(0));
+        svc.proposalService = proposals;
+        return new PlanDoubles(matcher, proposals, svc.proposalRepository);
+    }
+
+    private record PlanDoubles(PurlScopeMatcher matcher, VexStatementProposalService proposals,
+                               VexStatementProposalRepository repository) {}
+
+    private static VexImportInput stageInput() {
+        VexImportInput input = new VexImportInput();
+        input.setOrg(UUID.randomUUID());
+        input.setSourceArtifact(UUID.randomUUID());
+        input.setContent("{}");
+        input.setFormat(SourceFormat.CDX_VEX);
+        input.setIssuerClass(IssuerClass.SELF);
+        input.setVexScope(AnalysisScope.RELEASE);
+        input.setVexImportMode(ImportMode.STAGE);
+        return input;
+    }
+
+    private static void assertRefused(VexImportResult result) {
+        assertTrue(result.isBoundExceeded());
+        assertEquals(0, result.getStatementsTotal());
+        assertEquals(0, result.getProposalsCreated());
+        assertEquals(0, result.getProposalsAutoAccepted());
+        assertEquals(0, result.getProposalsAutoRejected());
+        assertEquals(0, result.getAttestationsDeferred());
+        assertEquals(0, result.getProposalsDemoted());
+        assertEquals(0, result.getStatementsErrored());
+        assertEquals(0, result.getStatementsUnmatched());
+        assertTrue(result.getCreatedProposalUuids().isEmpty());
+        assertEquals(List.of(VexImportService.BOUND_EXCEEDED_MESSAGE), result.getErrorMessages());
+    }
+
+    /** T-343 arm 1: the plan stops at the first candidate over a limit and reads nothing more. */
+    @Test
+    void thePlanStopsAtTheFirstCandidateOverALimit() throws Exception {
+        PlanDoubles d = planDoubles(statementOf("CVE-T343-1", 1000));
+        ReflectionTestUtils.setField(svc, "maxProposals", 10L);
+
+        VexImportResult result = svc.importPipeline(stageInput(), null);
+
+        assertRefused(result);
+        verify(d.matcher(), atMost(11)).match(any(), any(), any(), any());
+        verify(d.proposals(), never()).createProposal(any(), any());
+        verify(d.repository(), never()).countByStatementAndTarget(any(), any(), any());
+    }
+
+    /** T-343 arm 2: a read sum that overflows refuses, even with the read limit at Long.MAX_VALUE. */
+    @Test
+    void aSumThatOverflowsRefuses() throws Exception {
+        CdxVexStatement st = statementOf("CVE-T343-2", 3);
+        PlanDoubles d = planDoubles(st);
+        StatementTargetCount stored = mock(StatementTargetCount.class);
+        when(stored.getSourceStatementHash()).thenReturn(Utils.sha256Hex(st.rawJson()));
+        when(stored.getScope()).thenReturn(AnalysisScope.RELEASE.name());
+        when(stored.getScopeUuid()).thenReturn(TARGET.toString());
+        when(stored.getN()).thenReturn(4_000_000_000_000_000_000L);
+        when(d.repository().countByStatementAndTarget(any(), any(), any())).thenReturn(List.of(stored));
+        ReflectionTestUtils.setField(svc, "maxDedupeReadChars", Long.MAX_VALUE);
+
+        VexImportResult result = svc.importPipeline(stageInput(), null);
+
+        assertRefused(result);
+        verify(d.proposals(), never()).createProposal(any(), any());
+    }
+
+    /** T-343 arm 3: a document the plan lets through is matched once; the loop does not match again. */
+    @Test
+    void theWriteLoopDoesNotMatchASecondTime() throws Exception {
+        PlanDoubles d = planDoubles(statementOf("CVE-T343-3a", 2), statementOf("CVE-T343-3b", 2));
+
+        VexImportResult result = svc.importPipeline(stageInput(), null);
+
+        assertFalse(result.isBoundExceeded());
+        assertEquals(4, result.getProposalsCreated());
+        verify(d.matcher(), times(4)).match(any(), any(), any(), any());
+        verify(d.proposals(), times(4)).createProposal(any(), any());
+    }
+
+    /** T-343 arm 4: a service built without the container has the default limits. */
+    @Test
+    void theLimitsDefaultWithoutTheContainer() {
+        VexImportService plain = new VexImportService();
+        assertEquals(5_000L, ReflectionTestUtils.getField(plain, "maxProposals"));
+        assertEquals(16_000_000L, ReflectionTestUtils.getField(plain, "maxProposalChars"));
+        assertEquals(16_000_000_000L, ReflectionTestUtils.getField(plain, "maxDedupeReadChars"));
     }
 
     /**

@@ -4,6 +4,7 @@
 package io.reliza.service;
 
 import io.reliza.model.dto.notifications.LicenseSeatEventPayload;
+import io.reliza.model.dto.notifications.UpstreamAlertPayload;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -47,7 +48,7 @@ import lombok.extern.slf4j.Slf4j;
  *
  * <p>The output is the structured-blocks form (not the plain-text
  * {@code {"text":"..."}} form the existing {@code IntegrationService}
- * uses) — Block Kit supports headers, fact lists, and link buttons.
+ * uses) -- Block Kit supports headers, fact lists, and link buttons.
  *
  * <p>Always emits a {@code text} fallback alongside {@code blocks} so
  * Slack mobile + screen readers + push notifications render something
@@ -57,9 +58,16 @@ import lombok.extern.slf4j.Slf4j;
  * configured, per-release lines render as Slack mrkdwn links to the
  * release detail page and an {@code actions} block adds a "View in
  * ReARM" button at the bottom. When the property is empty (e.g. unit
- * tests without a Spring context), links are skipped silently — the
+ * tests without a Spring context), links are skipped silently -- the
  * card still renders with the same fact set, just without the deep
  * links.
+ *
+ * <p><b>Encoding (TPF-214):</b> every block that reads markup takes a
+ * {@link SlackText}, never a joined string. A payload value enters it
+ * as a value: one line, cut, and entity-encoded in mrkdwn, so no
+ * mention or link token typed into a name survives; the header shows
+ * the same text unencoded in {@code plain_text}. Every mrkdwn object is
+ * {@code verbatim}, and link targets pass {@link CardText#linkTarget}.
  */
 @Component
 @Slf4j
@@ -69,7 +77,7 @@ public class SlackBlockKitFormatter {
     private final NotificationLabelProvider labels;
 
     // Single-constructor form: Spring 4.3+ auto-injects without @Autowired.
-    // Do NOT add a no-arg constructor here — Spring would pick that one
+    // Do NOT add a no-arg constructor here -- Spring would pick that one
     // silently and webBaseUri would always be empty, breaking link enrichment.
     // Tests should call `new SlackBlockKitFormatter("", new NotificationLabelProvider())`
     // to construct without a base URI.
@@ -105,6 +113,7 @@ public class SlackBlockKitFormatter {
             case INSTANCE_DEPLOYMENT_CHANGED, INSTANCE_DEPLOYMENT_FAILED -> renderInstanceDeployment(event, payload);
             case AGENT_BOARD_ALERT, AGENT_TASK_NEEDS_PERSON, AGENT_TASK_RETURNED, AGENT_TASK_QUEUE_AGE, AGENT_SESSION_IDLE_WARNING -> renderAgentBoard(event, payload);
             case LICENSE_SEAT_EVENT -> renderLicenseSeat(event, payload);
+            case UPSTREAM_ALERT -> renderUpstreamAlert(event, payload);
         }
         return payload;
     }
@@ -119,53 +128,52 @@ public class SlackBlockKitFormatter {
         int releaseCount = p.affectedReleases() != null ? p.affectedReleases().size() : 0;
         String releaseWord = releaseCount == 1 ? "release" : "releases";
 
-        String headerText = emoji + " " + severityLabel + " vulnerability "
-                + StringUtils.defaultString(p.vulnPrimaryId(), "(unknown CVE)")
-                + " affects " + releaseCount + " " + releaseWord;
-        String fallbackText = headerText;
+        SlackText headerText = new SlackText().fixed(emoji + " " + severityLabel + " vulnerability ")
+                .append(vulnId(p.vulnPrimaryId()))
+                .fixed(" affects " + releaseCount + " " + releaseWord);
 
         List<Map<String, Object>> blocks = new ArrayList<>();
         blocks.add(headerBlock(headerText));
 
         // Facts section: severity / CVSS / EPSS / KEV / fix version
-        List<String> facts = new ArrayList<>();
-        if (p.cvssScore() != null) facts.add("*CVSS:* " + p.cvssScore());
-        if (p.epssScore() != null) facts.add("*EPSS:* " + p.epssScore());
-        if (Boolean.TRUE.equals(p.kevListed())) facts.add(":rotating_light: *CISA KEV listed*");
-        if (StringUtils.isNotBlank(p.fixVersion())) facts.add("*Fix:* " + p.fixVersion());
+        List<SlackText> facts = new ArrayList<>();
+        if (p.cvssScore() != null) facts.add(new SlackText().fixed("*CVSS:* " + p.cvssScore()));
+        if (p.epssScore() != null) facts.add(new SlackText().fixed("*EPSS:* " + p.epssScore()));
+        if (Boolean.TRUE.equals(p.kevListed())) facts.add(new SlackText().fixed(":rotating_light: *CISA KEV listed*"));
+        if (StringUtils.isNotBlank(p.fixVersion())) facts.add(new SlackText().fixed("*Fix:* ").value(p.fixVersion()));
         if (p.affectedComponent() != null && StringUtils.isNotBlank(p.affectedComponent().name())) {
-            facts.add("*Component:* " + p.affectedComponent().name()
-                    + " " + StringUtils.defaultString(p.affectedComponent().version()));
+            facts.add(new SlackText().fixed("*Component:* ").value(p.affectedComponent().name())
+                    .fixed(" ").value(p.affectedComponent().version()));
         }
         if (!facts.isEmpty()) {
-            blocks.add(sectionBlock(String.join("\n", facts)));
+            blocks.add(sectionBlock(SlackText.join("\n", facts)));
         }
 
         // Per-release lines, truncated to 10 (Block Kit caps at ~50 blocks anyway)
         if (releaseCount > 0) {
-            List<String> releaseLines = new ArrayList<>();
+            List<SlackText> releaseLines = new ArrayList<>();
             int cap = Math.min(releaseCount, 10);
             for (int i = 0; i < cap; i++) {
                 var r = p.affectedReleases().get(i);
                 if (r == null) continue;
-                String envs = (r.deployedEnvs() != null && !r.deployedEnvs().isEmpty())
-                        ? " — deployed: " + String.join(", ", r.deployedEnvs())
-                        : "";
                 String lifecycle = r.lifecycle() != null ? r.lifecycle().name() : "";
-                releaseLines.add("• *" + componentLabel(r)
-                        + "* " + StringUtils.defaultString(r.version())
-                        + " (" + lifecycle + ")"
-                        + envs);
+                SlackText line = new SlackText().fixed("\u2022 *").append(componentLabel(r))
+                        .fixed("* ").value(r.version())
+                        .fixed(" (" + lifecycle + ")");
+                if (r.deployedEnvs() != null && !r.deployedEnvs().isEmpty()) {
+                    line.fixed(" \u2014 deployed: ").append(valueList(r.deployedEnvs()));
+                }
+                releaseLines.add(line);
             }
             if (releaseCount > cap) {
-                releaseLines.add("_…and " + (releaseCount - cap) + " more_");
+                releaseLines.add(new SlackText().fixed("_\u2026and " + (releaseCount - cap) + " more_"));
             }
-            blocks.add(sectionBlock(String.join("\n", releaseLines)));
+            blocks.add(sectionBlock(SlackText.join("\n", releaseLines)));
         }
 
         addViewInReARMAction(blocks, event, p.affectedReleases());
 
-        out.put("text", capText(fallbackText));
+        out.put("text", capText(headerText));
         out.put("blocks", blocks);
     }
 
@@ -176,27 +184,27 @@ public class SlackBlockKitFormatter {
         NotificationSeverity severity = p.newSeverity();
         String emoji = severityEmoji(severity);
 
-        String headerText = emoji + " Vulnerability "
-                + StringUtils.defaultString(p.vulnPrimaryId(), "(unknown CVE)")
-                + " " + labels.humanizeChangeType(p.changeType());
+        SlackText headerText = new SlackText().fixed(emoji + " Vulnerability ")
+                .append(vulnId(p.vulnPrimaryId()))
+                .fixed(" " + labels.humanizeChangeType(p.changeType()));
 
         List<Map<String, Object>> blocks = new ArrayList<>();
         blocks.add(headerBlock(headerText));
 
-        List<String> facts = new ArrayList<>();
+        List<SlackText> facts = new ArrayList<>();
         if (p.changeType() != null && p.oldSeverity() != null && p.newSeverity() != null
                 && !Objects.equals(p.oldSeverity(), p.newSeverity())) {
-            facts.add("*Severity:* " + p.oldSeverity() + " → " + p.newSeverity());
+            facts.add(new SlackText().fixed("*Severity:* " + p.oldSeverity() + " \u2192 " + p.newSeverity()));
         }
         if (p.oldEpssScore() != null && p.newEpssScore() != null
                 && !Objects.equals(p.oldEpssScore(), p.newEpssScore())) {
-            facts.add("*EPSS:* " + p.oldEpssScore() + " → " + p.newEpssScore());
+            facts.add(new SlackText().fixed("*EPSS:* " + p.oldEpssScore() + " \u2192 " + p.newEpssScore()));
         }
         if (Boolean.TRUE.equals(p.kevListedNow())) {
-            facts.add(":rotating_light: *Now CISA KEV listed*");
+            facts.add(new SlackText().fixed(":rotating_light: *Now CISA KEV listed*"));
         }
         if (!facts.isEmpty()) {
-            blocks.add(sectionBlock(String.join("\n", facts)));
+            blocks.add(sectionBlock(SlackText.join("\n", facts)));
         }
 
         addViewInReARMAction(blocks, event, p.affectedReleases());
@@ -209,24 +217,24 @@ public class SlackBlockKitFormatter {
         VexStateChangedPayload p = deserialize(event, VexStateChangedPayload.class);
         if (p == null) { renderFallback(event, out); return; }
 
-        String headerText = ":memo: VEX state changed for "
-                + StringUtils.defaultString(p.vulnPrimaryId(), "(unknown CVE)");
+        SlackText headerText = new SlackText().fixed(":memo: VEX state changed for ")
+                .append(vulnId(p.vulnPrimaryId()));
 
         List<Map<String, Object>> blocks = new ArrayList<>();
         blocks.add(headerBlock(headerText));
 
-        List<String> facts = new ArrayList<>();
-        facts.add("*State:* `" + StringUtils.defaultString(p.oldState())
-                + "` → `" + StringUtils.defaultString(p.newState()) + "`");
+        List<SlackText> facts = new ArrayList<>();
+        facts.add(new SlackText().fixed("*State:* `").value(p.oldState())
+                .fixed("` \u2192 `").value(p.newState()).fixed("`"));
         if (StringUtils.isNotBlank(p.componentPurl())) {
-            facts.add("*Component:* " + p.componentPurl());
+            facts.add(new SlackText().fixed("*Component:* ").value(p.componentPurl()));
         }
         if (p.releaseUuid() != null) {
-            facts.add("*Release:* " + p.releaseUuid());
+            facts.add(new SlackText().fixed("*Release:* " + p.releaseUuid()));
         }
-        blocks.add(sectionBlock(String.join("\n", facts)));
+        blocks.add(sectionBlock(SlackText.join("\n", facts)));
 
-        // VEX events are scoped to a (vuln × release) pair; if we have the
+        // VEX events are scoped to a (vuln x release) pair; if we have the
         // release UUID, link straight to it. Otherwise fall back to the
         // org-wide vuln analysis page.
         if (p.releaseUuid() != null && hasBaseUri()) {
@@ -247,13 +255,14 @@ public class SlackBlockKitFormatter {
 
         String noun = labels.componentNoun(r.componentType());
         String verb = p.scheduled() ? "scheduled" : "created";
-        String headerText = ":rocket: New " + noun + " release " + verb + ": " + releaseTitle(r);
+        SlackText headerText = new SlackText().fixed(":rocket: New " + noun + " release " + verb + ": ")
+                .append(releaseTitle(r));
 
         List<Map<String, Object>> blocks = new ArrayList<>();
         blocks.add(headerBlock(headerText));
-        List<String> facts = releaseFacts(r);
-        if (r.lifecycle() != null) facts.add(0, "*Lifecycle:* " + r.lifecycle().name());
-        if (!facts.isEmpty()) blocks.add(sectionBlock(String.join("\n", facts)));
+        List<SlackText> facts = releaseFacts(r);
+        if (r.lifecycle() != null) facts.add(0, new SlackText().fixed("*Lifecycle:* " + r.lifecycle().name()));
+        if (!facts.isEmpty()) blocks.add(sectionBlock(SlackText.join("\n", facts)));
         addReleaseAction(blocks, r);
 
         out.put("text", capText(headerText));
@@ -267,17 +276,17 @@ public class SlackBlockKitFormatter {
 
         String noun = labels.componentNoun(r.componentType());
         String verb = labels.humanizeLifecycleVerb(p.newLifecycle());
-        String headerText = ":arrows_counterclockwise: " + StringUtils.capitalize(noun)
-                + " release " + verb + ": " + releaseTitle(r);
+        SlackText headerText = new SlackText().fixed(":arrows_counterclockwise: " + StringUtils.capitalize(noun)
+                + " release " + verb + ": ").append(releaseTitle(r));
 
         List<Map<String, Object>> blocks = new ArrayList<>();
         blocks.add(headerBlock(headerText));
-        List<String> facts = new ArrayList<>();
+        List<SlackText> facts = new ArrayList<>();
         if (p.oldLifecycle() != null && p.newLifecycle() != null) {
-            facts.add("*Lifecycle:* " + p.oldLifecycle().name() + " → " + p.newLifecycle().name());
+            facts.add(new SlackText().fixed("*Lifecycle:* " + p.oldLifecycle().name() + " \u2192 " + p.newLifecycle().name()));
         }
         facts.addAll(releaseFacts(r));
-        if (!facts.isEmpty()) blocks.add(sectionBlock(String.join("\n", facts)));
+        if (!facts.isEmpty()) blocks.add(sectionBlock(SlackText.join("\n", facts)));
         addReleaseAction(blocks, r);
 
         out.put("text", capText(headerText));
@@ -286,18 +295,19 @@ public class SlackBlockKitFormatter {
 
     /**
      * Task TEA-35: the TEA case's shape (header, the release facts, the release action) and nothing
-     * else. The payload carries no free text (decision E14), so nothing a component writer typed
-     * reaches a mrkdwn block.
+     * else. The payload carries no free text (decision E14). The headline is a sentence around the
+     * component's name and the release facts carry member-typed names, so both go in as values
+     * (TPF-214 D1): one line, cut, and entity-encoded in every mrkdwn object.
      */
     private void renderReleaseSubmission(NotificationOutboxEvent event, Map<String, Object> out) {
         ReleaseSubmissionPayload p = deserialize(event, ReleaseSubmissionPayload.class);
         if (p == null || p.release() == null) { renderFallback(event, out); return; }
         ReleaseRef r = p.release();
-        String headerText = ":clipboard: " + p.headline();
+        SlackText headerText = new SlackText().fixed(":clipboard: ").value(p.headline(), CardText.MAX_HEADLINE);
         List<Map<String, Object>> blocks = new ArrayList<>();
         blocks.add(headerBlock(headerText));
-        List<String> facts = new ArrayList<>(releaseFacts(r));
-        if (!facts.isEmpty()) blocks.add(sectionBlock(String.join("\n", facts)));
+        List<SlackText> facts = new ArrayList<>(releaseFacts(r));
+        if (!facts.isEmpty()) blocks.add(sectionBlock(SlackText.join("\n", facts)));
         addReleaseAction(blocks, r);
         out.put("text", capText(headerText));
         out.put("blocks", blocks);
@@ -307,13 +317,14 @@ public class SlackBlockKitFormatter {
         ReleaseTeaPublicationPayload p = deserialize(event, ReleaseTeaPublicationPayload.class);
         if (p == null || p.release() == null) { renderFallback(event, out); return; }
         ReleaseRef r = p.release();
-        String headerText = ":globe_with_meridians: " + p.headline();
+        SlackText headerText = new SlackText().fixed(":globe_with_meridians: ")
+                .value(p.headline(), CardText.MAX_HEADLINE);
         List<Map<String, Object>> blocks = new ArrayList<>();
         blocks.add(headerBlock(headerText));
-        List<String> facts = new ArrayList<>();
-        if (StringUtils.isNotBlank(p.publicUrl())) facts.add("*TEA URL:* " + p.publicUrl());
+        List<SlackText> facts = new ArrayList<>();
+        if (StringUtils.isNotBlank(p.publicUrl())) facts.add(new SlackText().fixed("*TEA URL:* ").url(p.publicUrl()));
         facts.addAll(releaseFacts(r));
-        if (!facts.isEmpty()) blocks.add(sectionBlock(String.join("\n", facts)));
+        if (!facts.isEmpty()) blocks.add(sectionBlock(SlackText.join("\n", facts)));
         addReleaseAction(blocks, r);
         out.put("text", capText(headerText));
         out.put("blocks", blocks);
@@ -325,16 +336,16 @@ public class SlackBlockKitFormatter {
         ReleaseRef r = p.release();
 
         String noun = labels.componentNoun(r.componentType());
-        String headerText = ":mag: BOM diff on " + noun + ": " + releaseTitle(r);
+        SlackText headerText = new SlackText().fixed(":mag: BOM diff on " + noun + ": ").append(releaseTitle(r));
 
         List<Map<String, Object>> blocks = new ArrayList<>();
         blocks.add(headerBlock(headerText));
-        List<String> facts = releaseFacts(r);
-        if (!facts.isEmpty()) blocks.add(sectionBlock(String.join("\n", facts)));
-        String added = bomList(p.added());
-        if (added != null) blocks.add(sectionBlock("*Added components:*\n" + added));
-        String removed = bomList(p.removed());
-        if (removed != null) blocks.add(sectionBlock("*Removed components:*\n" + removed));
+        List<SlackText> facts = releaseFacts(r);
+        if (!facts.isEmpty()) blocks.add(sectionBlock(SlackText.join("\n", facts)));
+        SlackText added = bomList(p.added());
+        if (added != null) blocks.add(sectionBlock(new SlackText().fixed("*Added components:*\n").append(added)));
+        SlackText removed = bomList(p.removed());
+        if (removed != null) blocks.add(sectionBlock(new SlackText().fixed("*Removed components:*\n").append(removed)));
         addReleaseAction(blocks, r);
 
         out.put("text", capText(headerText));
@@ -347,16 +358,19 @@ public class SlackBlockKitFormatter {
         ReleaseRef r = p.release();
 
         String noun = labels.componentNoun(r.componentType());
-        String headerText = ":bell: Approval requested on " + noun + " release: " + releaseTitle(r);
+        SlackText headerText = new SlackText().fixed(":bell: Approval requested on " + noun + " release: ")
+                .append(releaseTitle(r));
 
         List<Map<String, Object>> blocks = new ArrayList<>();
         blocks.add(headerBlock(headerText));
-        List<String> facts = new ArrayList<>();
-        String entryNames = entryNames(p.entries());
-        if (entryNames != null) facts.add("*Approvals:* " + entryNames);
-        if (StringUtils.isNotBlank(p.requestedByName())) facts.add("*Requested by:* " + p.requestedByName());
+        List<SlackText> facts = new ArrayList<>();
+        SlackText entryNames = entryNames(p.entries());
+        if (entryNames != null) facts.add(new SlackText().fixed("*Approvals:* ").append(entryNames));
+        if (StringUtils.isNotBlank(p.requestedByName())) {
+            facts.add(new SlackText().fixed("*Requested by:* ").value(p.requestedByName()));
+        }
         facts.addAll(releaseFacts(r));
-        if (!facts.isEmpty()) blocks.add(sectionBlock(String.join("\n", facts)));
+        if (!facts.isEmpty()) blocks.add(sectionBlock(SlackText.join("\n", facts)));
         addReleaseAction(blocks, r);
 
         out.put("text", capText(headerText));
@@ -372,15 +386,20 @@ public class SlackBlockKitFormatter {
         String verb = labels.humanizeResolution(p.resolution());
         String emoji = p.resolution() == ApprovalResolvedPayload.Resolution.DISAPPROVED
                 ? ":x:" : ":white_check_mark:";
-        String headerText = emoji + " Approval " + verb + " on " + noun + " release: " + releaseTitle(r);
+        SlackText headerText = new SlackText().fixed(emoji + " Approval " + verb + " on " + noun + " release: ")
+                .append(releaseTitle(r));
 
         List<Map<String, Object>> blocks = new ArrayList<>();
         blocks.add(headerBlock(headerText));
-        List<String> facts = new ArrayList<>();
-        if (StringUtils.isNotBlank(p.approvalEntryName())) facts.add("*Approval:* " + p.approvalEntryName());
-        if (StringUtils.isNotBlank(p.resolvedByName())) facts.add("*Resolved by:* " + p.resolvedByName());
+        List<SlackText> facts = new ArrayList<>();
+        if (StringUtils.isNotBlank(p.approvalEntryName())) {
+            facts.add(new SlackText().fixed("*Approval:* ").value(p.approvalEntryName()));
+        }
+        if (StringUtils.isNotBlank(p.resolvedByName())) {
+            facts.add(new SlackText().fixed("*Resolved by:* ").value(p.resolvedByName()));
+        }
         facts.addAll(releaseFacts(r));
-        if (!facts.isEmpty()) blocks.add(sectionBlock(String.join("\n", facts)));
+        if (!facts.isEmpty()) blocks.add(sectionBlock(SlackText.join("\n", facts)));
         addReleaseAction(blocks, r);
 
         out.put("text", capText(headerText));
@@ -392,11 +411,53 @@ public class SlackBlockKitFormatter {
         LicenseSeatEventPayload p = LicenseSeatRenderSupport.payload(event);
         if (p == null) { renderFallback(event, out); return; }
         List<Map<String, Object>> blocks = new ArrayList<>();
-        blocks.add(sectionBlock("*" + LicenseSeatRenderSupport.HEADLINE + "*"));
+        blocks.add(sectionBlock(new SlackText().fixed("*" + LicenseSeatRenderSupport.HEADLINE + "*")));
         String body = LicenseSeatRenderSupport.body(p);
-        if (StringUtils.isNotBlank(body)) blocks.add(contextBlock(StringUtils.truncate(body, 2900)));
-        out.put("text", capText(LicenseSeatRenderSupport.HEADLINE + ": " + body));
+        if (StringUtils.isNotBlank(body)) blocks.add(contextBlock(new SlackText().body(body, CardText.MAX_BODY)));
+        out.put("text", capText(new SlackText().fixed(LicenseSeatRenderSupport.HEADLINE + ": ")
+                .body(body, CardText.MAX_BODY)));
         out.put("blocks", blocks);
+    }
+
+    /**
+     * An upstream alert (TPF-183 design 3.2, F-6): the fixed headline in a mrkdwn section; the lines, which carry
+     * supplier and administrator text, only in {@code plain_text} section blocks, cut per block at a line boundary
+     * under 3000 characters; the top-level {@code text}, which Slack reads as mrkdwn, is the headline and the
+     * source's name as a value (TPF-214 D9), so its entities are escaped there.
+     */
+    private void renderUpstreamAlert(NotificationOutboxEvent event, Map<String, Object> out) {
+        UpstreamAlertPayload p = UpstreamAlertRenderSupport.payload(event);
+        if (p == null) { renderFallback(event, out); return; }
+        String headline = UpstreamAlertRenderSupport.headline(p);
+        List<Map<String, Object>> blocks = new ArrayList<>();
+        blocks.add(sectionBlock(new SlackText().fixed("*" + headline + "*")));
+        StringBuilder chunk = new StringBuilder();
+        for (String line : UpstreamAlertRenderSupport.plainLines(p)) {
+            if (chunk.length() > 0 && chunk.length() + 1 + line.length() >= PLAIN_SECTION_MAX) {
+                blocks.add(plainTextSectionBlock(chunk.toString()));
+                chunk.setLength(0);
+            }
+            if (chunk.length() > 0) chunk.append('\n');
+            chunk.append(line);
+        }
+        if (chunk.length() > 0) blocks.add(plainTextSectionBlock(chunk.toString()));
+        out.put("text", capText(new SlackText().fixed(headline + ": ")
+                .value(UpstreamAlertRenderSupport.sourceName(p), UpstreamAlertRenderSupport.MAX_VALUE_CODE_POINTS)));
+        out.put("blocks", blocks);
+    }
+
+    /** A section block's text object holds at most 3000 characters; a plain-text block stays below it. */
+    static final int PLAIN_SECTION_MAX = 3000;
+
+    /**
+     * {@code text} made safe for a Slack mrkdwn context: {@code &}, {@code <} and {@code >} replaced by
+     * {@code &amp;}, {@code &lt;} and {@code &gt;}, in that order, so no mention, link or entity of the input
+     * survives. Null is the empty string. Its one caller in main code is {@link SlackText}, the builder every
+     * value of a card goes through once (TPF-214 D2).
+     */
+    public static String escapeMrkdwn(String text) {
+        if (text == null) return "";
+        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
     private void renderAgentBoard(NotificationOutboxEvent event, Map<String, Object> out) {
@@ -405,10 +466,12 @@ public class SlackBlockKitFormatter {
         String headline = AgentBoardRenderSupport.headline(event.getEventType(), p);
         String url = AgentBoardRenderSupport.url(webBaseUri, p);
         List<Map<String, Object>> blocks = new ArrayList<>();
-        blocks.add(sectionBlock(url != null ? "<" + url + "|" + headline + ">" : "*" + headline + "*"));
+        blocks.add(sectionBlock(CardText.linkTarget(url) != null
+                ? new SlackText().link(url, headline, CardText.MAX_HEADLINE)
+                : new SlackText().fixed("*").value(headline, CardText.MAX_HEADLINE).fixed("*")));
         String body = AgentBoardRenderSupport.body(p);
-        if (StringUtils.isNotBlank(body)) blocks.add(contextBlock(StringUtils.truncate(body, 2900)));
-        out.put("text", capText(headline));
+        if (StringUtils.isNotBlank(body)) blocks.add(contextBlock(new SlackText().body(body, CardText.MAX_BODY)));
+        out.put("text", capText(new SlackText().value(headline, CardText.MAX_HEADLINE)));
         out.put("blocks", blocks);
     }
 
@@ -423,62 +486,61 @@ public class SlackBlockKitFormatter {
         // Instance appears ONCE, linked, on the title line (a section, not a plain
         // header block, so it can carry the link) -- no separate "Instance:" line
         // and no "View instance" button repeating it.
-        String linkedInstance = instanceUrl != null
-                ? "<" + instanceUrl + "|" + instanceLabel + ">"
-                : "*" + instanceLabel + "*";
+        SlackText linkedInstance = CardText.linkTarget(instanceUrl) != null
+                ? new SlackText().link(instanceUrl, instanceLabel)
+                : new SlackText().fixed("*").value(instanceLabel).fixed("*");
 
         // Title is a TOP-LEVEL block (not inside the attachment). With top-level
         // blocks present Slack uses the message `text` only as a notification
         // fallback and does not print it in the body -- so the instance title no
         // longer appears twice (once as `text`, once in the card). Only the
         // details carry the colour bar, so they go in the attachment below.
-        Map<String, Object> titleBlock = sectionBlock(failed
-                ? ":x: *Deployment error* on instance " + linkedInstance
-                : ":floppy_disk: *Event for the instance* " + linkedInstance);
+        Map<String, Object> titleBlock = sectionBlock(new SlackText()
+                .fixed(failed ? ":x: *Deployment error* on instance " : ":floppy_disk: *Event for the instance* ")
+                .append(linkedInstance));
 
         List<Map<String, Object>> detail = new ArrayList<>();
         // One compact meta line: summary | environment | settled-at.
-        List<String> meta = new ArrayList<>();
+        List<SlackText> meta = new ArrayList<>();
         String summary = InstanceDeploymentRenderSupport.summarize(p.items());
-        if (StringUtils.isNotBlank(summary)) meta.add(summary);
+        if (StringUtils.isNotBlank(summary)) meta.add(new SlackText().fixed(summary));
         if (instance != null && StringUtils.isNotBlank(instance.environment())) {
-            meta.add("Env: " + instance.environment());
+            meta.add(new SlackText().fixed("Env: ").value(instance.environment()));
         }
-        if (event.getOccurredAt() != null) meta.add("Settled " + slackDate(event.getOccurredAt()));
-        if (!meta.isEmpty()) detail.add(contextBlock(String.join("  |  ", meta)));
+        if (event.getOccurredAt() != null) meta.add(new SlackText().fixed("Settled " + slackDate(event.getOccurredAt())));
+        if (!meta.isEmpty()) detail.add(contextBlock(SlackText.join("  |  ", meta)));
 
         List<InstanceDeploymentItem> items = p.items();
         int itemCount = items != null ? items.size() : 0;
         if (itemCount > 0) {
-            List<String> itemLines = new ArrayList<>();
+            List<SlackText> itemLines = new ArrayList<>();
             int cap = Math.min(itemCount, 10);
             for (int i = 0; i < cap; i++) {
                 InstanceDeploymentItem item = items.get(i);
                 if (item == null) continue;
-                StringBuilder line = new StringBuilder("- ");
+                SlackText line = new SlackText().fixed("- ");
                 String emoji = statusShortcode(item.status());
-                if (!emoji.isEmpty()) line.append(emoji).append(' ');
+                if (!emoji.isEmpty()) line.fixed(emoji + " ");
                 // The leading emoji is the status; no redundant "Status: X" text.
                 // Link the component name (like the legacy format) and the version.
-                line.append(componentTypeLabel(item.componentType()))
-                        .append(": ").append(componentNameLink(event, item))
-                        .append(". Namespace: ").append(StringUtils.defaultString(item.namespace()));
+                line.fixed(componentTypeLabel(item.componentType()) + ": ").append(componentNameLink(event, item))
+                        .fixed(". Namespace: ").value(item.namespace());
                 if (StringUtils.isNotBlank(item.version())) {
-                    line.append(". Version: ");
+                    line.fixed(". Version: ");
                     if (StringUtils.isNotBlank(item.fromVersion())) {
-                        line.append(item.fromVersion()).append(" -> ");
+                        line.value(item.fromVersion()).fixed(" -> ");
                     }
                     line.append(versionLink(item));
                 }
                 if (StringUtils.isNotBlank(item.failureReason())) {
-                    line.append(". Reason: ").append(item.failureReason());
+                    line.fixed(". Reason: ").value(item.failureReason());
                 }
-                itemLines.add(line.toString());
+                itemLines.add(line);
             }
             if (itemCount > cap) {
-                itemLines.add("_…and " + (itemCount - cap) + " more_");
+                itemLines.add(new SlackText().fixed("_\u2026and " + (itemCount - cap) + " more_"));
             }
-            detail.add(sectionBlock(String.join("\n", itemLines)));
+            detail.add(sectionBlock(SlackText.join("\n", itemLines)));
         }
 
         // Colour bar via an attachment: green all-converged / red on error / amber churn.
@@ -489,9 +551,9 @@ public class SlackBlockKitFormatter {
         attachment.put("blocks", detail);
         // `text` is the notification/accessibility fallback only (hidden from the
         // body because top-level `blocks` are present).
-        out.put("text", capText(failed
-                ? "Deployment error on instance " + instanceLabel
-                : "Event for the instance " + instanceLabel));
+        out.put("text", capText(new SlackText()
+                .fixed(failed ? "Deployment error on instance " : "Event for the instance ")
+                .value(instanceLabel)));
         out.put("blocks", List.of(titleBlock));
         out.put("attachments", List.of(attachment));
     }
@@ -506,22 +568,19 @@ public class SlackBlockKitFormatter {
     }
 
     /** Component/project name linked to its ReARM page, or plain when links are off. */
-    private String componentNameLink(NotificationOutboxEvent event, InstanceDeploymentItem item) {
-        String name = StringUtils.defaultString(item.name());
-        if (hasBaseUri() && item.componentUuid() != null && event.getOrg() != null) {
-            return "<" + webBaseUri + "/componentsOfOrg/" + event.getOrg() + "/" + item.componentUuid()
-                    + "|" + name + ">";
-        }
-        return name;
+    private SlackText componentNameLink(NotificationOutboxEvent event, InstanceDeploymentItem item) {
+        String url = hasBaseUri() && item.componentUuid() != null && event.getOrg() != null
+                ? webBaseUri + "/componentsOfOrg/" + event.getOrg() + "/" + item.componentUuid()
+                : null;
+        return new SlackText().link(url, item.name());
     }
 
     /** Settled version linked to its release page, or plain when links are off. */
-    private String versionLink(InstanceDeploymentItem item) {
-        String v = StringUtils.defaultString(item.version());
-        if (hasBaseUri() && item.releaseUuid() != null) {
-            return "<" + webBaseUri + "/release/show/" + item.releaseUuid() + "|" + v + ">";
-        }
-        return v;
+    private SlackText versionLink(InstanceDeploymentItem item) {
+        String url = hasBaseUri() && item.releaseUuid() != null
+                ? webBaseUri + "/release/show/" + item.releaseUuid()
+                : null;
+        return new SlackText().link(url, item.version());
     }
 
     /** Slack-shortcode status indicator; empty for internal (REQUESTED/NONE). */
@@ -538,13 +597,11 @@ public class SlackBlockKitFormatter {
         };
     }
 
-    private Map<String, Object> contextBlock(String text) {
+    /** A context block of one mrkdwn element: cut by {@link #capMrkdwn} and {@code verbatim} (TPF-214 D4, D7). */
+    private Map<String, Object> contextBlock(SlackText text) {
         Map<String, Object> block = new HashMap<>();
         block.put("type", "context");
-        Map<String, Object> el = new HashMap<>();
-        el.put("type", "mrkdwn");
-        el.put("text", text);
-        block.put("elements", List.of(el));
+        block.put("elements", List.of(mrkdwnObject(text)));
         return block;
     }
 
@@ -578,8 +635,8 @@ public class SlackBlockKitFormatter {
         };
     }
 
-    /** Comma-joined approval entry names (capped at 10); null when none are usable. */
-    private static String entryNames(List<ApprovalRequestEntryRef> entries) {
+    /** Comma-joined approval entry names (capped at 10), one value each; null when none are usable. */
+    private static SlackText entryNames(List<ApprovalRequestEntryRef> entries) {
         if (entries == null || entries.isEmpty()) return null;
         List<String> names = new ArrayList<>();
         int cap = Math.min(entries.size(), 10);
@@ -589,48 +646,62 @@ public class SlackBlockKitFormatter {
             names.add(e.approvalEntryName());
         }
         if (names.isEmpty()) return null;
-        String joined = String.join(", ", names);
-        if (entries.size() > cap) joined += " …and " + (entries.size() - cap) + " more";
+        SlackText joined = valueList(names);
+        if (entries.size() > cap) joined.fixed(" \u2026and " + (entries.size() - cap) + " more");
         return joined;
     }
 
-    private static String releaseTitle(ReleaseRef r) {
-        return StringUtils.defaultString(r.componentName()) + " " + StringUtils.defaultString(r.version());
+    /** Names, one value each, joined by fixed commas. */
+    private static SlackText valueList(List<String> names) {
+        return SlackText.join(", ", names.stream().map(n -> new SlackText().value(n)).toList());
+    }
+
+    /** A vulnerability id as a value; the fixed placeholder when the payload has none. */
+    private static SlackText vulnId(String vulnPrimaryId) {
+        return vulnPrimaryId == null
+                ? new SlackText().fixed("(unknown CVE)")
+                : new SlackText().value(vulnPrimaryId);
+    }
+
+    /** The release title: the component's name and the version, each a value, a fixed space between. */
+    private static SlackText releaseTitle(ReleaseRef r) {
+        return new SlackText().value(r.componentName()).fixed(" ").value(r.version());
     }
 
     /** Branch / commit / author facts shared by all three release cards (lifecycle handled per-card). */
-    private List<String> releaseFacts(ReleaseRef r) {
-        List<String> facts = new ArrayList<>();
+    private List<SlackText> releaseFacts(ReleaseRef r) {
+        List<SlackText> facts = new ArrayList<>();
         if (StringUtils.isNotBlank(r.branchName())) {
-            facts.add("*" + StringUtils.capitalize(labels.branchNoun(r.componentType())) + ":* " + r.branchName());
+            facts.add(new SlackText().fixed("*" + StringUtils.capitalize(labels.branchNoun(r.componentType())) + ":* ")
+                    .value(r.branchName()));
         }
         if (StringUtils.isNotBlank(r.commitHash())) {
-            String commit = StringUtils.isNotBlank(r.commitUri())
-                    ? "<" + r.commitUri() + "|" + r.commitHash() + ">"
-                    : r.commitHash();
+            // The commit link's URL holds the repository URI a member typed: CardText.linkTarget decides whether it
+            // may be linked at all (TPF-214 D8); a refused or missing one leaves the bare hash.
+            SlackText commit = new SlackText().fixed("*Commit:* ").link(r.commitUri(), r.commitHash());
             if (StringUtils.isNotBlank(r.commitMessage())) {
-                commit += " " + StringUtils.truncate(r.commitMessage(), 200);
+                commit.fixed(" ").value(r.commitMessage(), CardText.MAX_COMMIT_MESSAGE);
             }
-            facts.add("*Commit:* " + commit);
+            facts.add(commit);
         }
-        if (StringUtils.isNotBlank(r.updatedByName())) facts.add("*By:* " + r.updatedByName());
+        if (StringUtils.isNotBlank(r.updatedByName())) facts.add(new SlackText().fixed("*By:* ").value(r.updatedByName()));
         return facts;
     }
 
     /** Renders up to 10 BOM-change lines; null when the list is empty. */
-    private static String bomList(List<BomComponentChange> changes) {
+    private static SlackText bomList(List<BomComponentChange> changes) {
         if (changes == null || changes.isEmpty()) return null;
-        StringBuilder sb = new StringBuilder();
+        List<SlackText> lines = new ArrayList<>();
         int cap = Math.min(changes.size(), 10);
         for (int i = 0; i < cap; i++) {
             BomComponentChange c = changes.get(i);
             if (c == null) continue;
-            sb.append("• ").append(StringUtils.defaultString(c.purl()));
-            if (StringUtils.isNotBlank(c.version())) sb.append(" : ").append(c.version());
-            sb.append("\n");
+            SlackText line = new SlackText().fixed("\u2022 ").value(c.purl());
+            if (StringUtils.isNotBlank(c.version())) line.fixed(" : ").value(c.version());
+            lines.add(line);
         }
-        if (changes.size() > cap) sb.append("…and ").append(changes.size() - cap).append(" more");
-        return sb.toString().trim();
+        if (changes.size() > cap) lines.add(new SlackText().fixed("\u2026and " + (changes.size() - cap) + " more"));
+        return SlackText.join("\n", lines);
     }
 
     private void addReleaseAction(List<Map<String, Object>> blocks, ReleaseRef r) {
@@ -641,33 +712,62 @@ public class SlackBlockKitFormatter {
 
     /**
      * Generic fallback. Used when the typed payload can't be deserialized
-     * or the event type isn't yet special-cased — channel worker still
+     * or the event type isn't yet special-cased -- channel worker still
      * delivers something so we have a paper trail.
      */
     private void renderFallback(NotificationOutboxEvent event, Map<String, Object> out) {
-        String text = "ReARM notification: "
+        SlackText text = new SlackText().fixed("ReARM notification: "
                 + (event.getEventType() != null ? event.getEventType().name() : "(unknown event type)")
-                + " — " + StringUtils.defaultString(event.getDedupKey(), event.getUuid().toString());
+                + " \u2014 ").value(StringUtils.defaultString(event.getDedupKey(), event.getUuid().toString()));
         out.put("text", capText(text));
     }
 
+    /** The most characters a Slack text object holds, and the cap on the top-level {@code text}. */
+    static final int MRKDWN_MAX = 3000;
+    /** The most characters of a header block's text. */
+    static final int HEADER_MAX = 150;
+
     /**
-     * Cap the top-level {@code text} fallback. Slack rejects payloads
-     * over 40,000 chars; we cap well below that as a defensive bound
-     * against pathological event input.
+     * Cap the top-level {@code text} fallback, which Slack reads as mrkdwn. Slack rejects payloads
+     * over 40,000 chars; we cap well below that as a defensive bound against pathological event
+     * input, and never through an entity or a link token ({@link #capMrkdwn}).
      */
-    private static String capText(String text) {
-        return StringUtils.truncate(text, 3000);
+    private static String capText(SlackText text) {
+        return capMrkdwn(text.mrkdwn(), MRKDWN_MAX);
     }
 
-    private Map<String, Object> headerBlock(String text) {
+    /**
+     * {@code s} when it is not longer than {@code max} UTF-16 characters; otherwise a prefix of at most {@code max}
+     * characters that ends in no half unit (TPF-214 design 3.5). The cut at {@code max} moves back, in this order: off
+     * a high surrogate left alone at the end; to before the last {@code <} when no {@code >} follows it in the kept
+     * part (after the encoding a literal {@code <} only opens a token ReARM wrote); to before the last {@code &} when
+     * it lies in the last four characters and neither {@code ;} nor {@code >} follows it there (a literal {@code &} is
+     * inside the URL of a whole link token, or opens an entity).
+     */
+    static String capMrkdwn(String s, int max) {
+        if (s == null || s.length() <= max) return s;
+        String kept = CardText.cutChars(s, max);
+        int lt = kept.lastIndexOf('<');
+        if (lt >= 0 && kept.indexOf('>', lt) < 0) kept = kept.substring(0, lt);
+        int amp = kept.lastIndexOf('&');
+        if (amp >= 0 && amp >= kept.length() - 4) {
+            String tail = kept.substring(amp);
+            if (tail.indexOf(';') < 0 && tail.indexOf('>') < 0) kept = kept.substring(0, amp);
+        }
+        return kept;
+    }
+
+    /**
+     * A header block: the plain rendering of the text, cut at 150 UTF-16 characters with no half
+     * pair at the end (TPF-214 D7), so a long id or a title of emoji does not get the message
+     * rejected. Not a code-point cut: 150 code points can be 300 characters.
+     */
+    private Map<String, Object> headerBlock(SlackText text) {
         Map<String, Object> block = new HashMap<>();
         block.put("type", "header");
         Map<String, Object> textObj = new HashMap<>();
         textObj.put("type", "plain_text");
-        // Slack header blocks accept max 150 chars; truncate aggressively
-        // so a long-CVE-id event doesn't get rejected outright.
-        textObj.put("text", StringUtils.truncate(text, 150));
+        textObj.put("text", CardText.cutChars(text.plain(), HEADER_MAX));
         textObj.put("emoji", true);
         block.put("text", textObj);
         return block;
@@ -676,15 +776,12 @@ public class SlackBlockKitFormatter {
     /**
      * Wraps a release's component name as a Slack mrkdwn link to its
      * release detail page when a base URI is configured. Returns the
-     * plain component name otherwise — link-skipping is silent so
+     * plain component name otherwise -- link-skipping is silent so
      * unit-test contexts (no Spring DI) still render valid cards.
      */
-    private String componentLabel(AffectedRelease r) {
-        String name = StringUtils.defaultString(r.component());
-        if (hasBaseUri() && r.uuid() != null) {
-            return "<" + webBaseUri + "/release/show/" + r.uuid() + "|" + name + ">";
-        }
-        return name;
+    private SlackText componentLabel(AffectedRelease r) {
+        String url = hasBaseUri() && r.uuid() != null ? webBaseUri + "/release/show/" + r.uuid() : null;
+        return new SlackText().link(url, r.component());
     }
 
     /**
@@ -734,22 +831,43 @@ public class SlackBlockKitFormatter {
         return block;
     }
 
-    private Map<String, Object> sectionBlock(String mrkdwn) {
+    /** A section whose text Slack shows as it is: no mrkdwn, no mention, no link. */
+    private Map<String, Object> plainTextSectionBlock(String text) {
         Map<String, Object> block = new HashMap<>();
         block.put("type", "section");
         Map<String, Object> textObj = new HashMap<>();
-        textObj.put("type", "mrkdwn");
-        // Slack section blocks accept max 3000 chars
-        textObj.put("text", StringUtils.truncate(mrkdwn, 3000));
+        textObj.put("type", "plain_text");
+        textObj.put("text", text);
+        textObj.put("emoji", false);
         block.put("text", textObj);
         return block;
+    }
+
+    private Map<String, Object> sectionBlock(SlackText text) {
+        Map<String, Object> block = new HashMap<>();
+        block.put("type", "section");
+        block.put("text", mrkdwnObject(text));
+        return block;
+    }
+
+    /**
+     * A mrkdwn text object: the mrkdwn rendering cut by {@link #capMrkdwn} (Slack section and context texts accept
+     * max 3000 chars), with {@code verbatim} true so Slack does not turn plain words of a value into links, channel
+     * names or mentions (TPF-214 D4); the markup ReARM writes (bold, links, date tokens) still renders.
+     */
+    private static Map<String, Object> mrkdwnObject(SlackText text) {
+        Map<String, Object> textObj = new HashMap<>();
+        textObj.put("type", "mrkdwn");
+        textObj.put("text", capMrkdwn(text.mrkdwn(), MRKDWN_MAX));
+        textObj.put("verbatim", true);
+        return textObj;
     }
 
     /**
      * Switches on the {@link NotificationSeverity} enum directly so a
      * future rename of an enum value compiles-errors instead of
      * silently falling through to the info-emoji default. Convention
-     * from coding_principles.md §1.
+     * from coding_principles.md section 1.
      */
     private String severityEmoji(NotificationSeverity severity) {
         if (severity == null) return ":information_source:";

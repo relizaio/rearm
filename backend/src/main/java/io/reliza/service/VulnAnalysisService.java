@@ -27,6 +27,7 @@ import io.reliza.model.AnalysisJustification;
 import io.reliza.model.AnalysisResponse;
 import io.reliza.model.AnalysisScope;
 import io.reliza.model.AnalysisState;
+import io.reliza.model.AssessmentFields;
 import io.reliza.model.BranchData;
 import io.reliza.model.OrganizationData;
 import io.reliza.model.VexComplianceFramework;
@@ -67,7 +68,7 @@ public class VulnAnalysisService {
 	private GetOrganizationService getOrganizationService;
 	
 	@Autowired
-	private VulnAnalysisUpdateService vulnAnalysisUpdateService;
+	private VulnAnalysisRecomputeDispatcher vulnAnalysisRecomputeDispatcher;
 	
 	/**
 	 * Get VulnAnalysis entity by UUID
@@ -263,9 +264,13 @@ public class VulnAnalysisService {
 	}
 	
 	/**
-	 * Internal save method with audit logging and revision increment
+	 * Internal save method with audit logging and revision increment.
+	 *
+	 * <p>Not transactional of its own (an annotation on a private method reached by a self-call does
+	 * nothing): the write belongs to the caller's transaction when there is one, otherwise the
+	 * repository's own save commits it. The recompute that follows is handed to the dispatcher, which
+	 * hands it off after that commit (TPF-217).
 	 */
-	@Transactional
 	private VulnAnalysis saveVulnAnalysis(VulnAnalysis va, Map<String, Object> recordData, WhoUpdated wu) {
 		if (null == recordData || recordData.isEmpty()) {
 			throw new IllegalStateException("VulnAnalysis must have record data");
@@ -282,9 +287,8 @@ public class VulnAnalysisService {
 		va = (VulnAnalysis) WhoUpdated.injectWhoUpdatedData(va, wu);
 		VulnAnalysis savedVa = vulnAnalysisRepository.save(va);
 		
-		// Trigger async processing for org-wide analysis updates
-		VulnAnalysisData savedVad = VulnAnalysisData.dataFromRecord(savedVa);
-		vulnAnalysisUpdateService.processVulnAnalysisUpdate(savedVad);
+		// Recompute the affected artifacts and releases once the write is committed
+		vulnAnalysisRecomputeDispatcher.analysisWritten(VulnAnalysisData.dataFromRecord(savedVa));
 		
 		return savedVa;
 	}
@@ -422,6 +426,15 @@ public class VulnAnalysisService {
 				.orElse(VexComplianceFramework.NONE);
 	}
 	
+	/** The typed assessment fields of a write, validated; a refused form answers with the field's text. */
+	private static AssessmentFields validatedAssessment(AssessmentFields assessment) throws RelizaException {
+		try {
+			return assessment.validated();
+		} catch (IllegalArgumentException e) {
+			throw new RelizaException(e.getMessage());
+		}
+	}
+	
 	/**
 	 * Create a new vulnerability analysis
 	 */
@@ -432,6 +445,9 @@ public class VulnAnalysisService {
 		if (createDto.getState() == null) {
 			throw new RelizaException("Analysis state is required when creating a vulnerability analysis");
 		}
+		AssessmentFields assessment = validatedAssessment(new AssessmentFields(createDto.getDiscoveryMethod(),
+				createDto.getRiskLevel(), createDto.getControls(), createDto.getResidualRiskAcceptability(),
+				createDto.getResidualRiskRationale(), createDto.getRiskFileReference()));
 		// VEX constraint validation dispatched by org-configured framework (see resolveVexFramework).
 		VexComplianceFramework framework = resolveVexFramework(createDto.getOrg());
 		validateVexConstraints(framework, new VexValidationInput(createDto.getState(),
@@ -464,7 +480,7 @@ public class VulnAnalysisService {
 				createDto.getScope(), createDto.getScopeUuid(),
 				hierarchy.release(), hierarchy.branch(), hierarchy.component(),
 				createDto.getState(), createDto.getJustification(), createDto.getDetails(),
-				createDto.getResponses(), createDto.getRecommendation(), createDto.getWorkaround(), wu);
+				createDto.getResponses(), createDto.getRecommendation(), createDto.getWorkaround(), assessment, wu);
 		
 		// Set severity if provided
 		if (createDto.getSeverity() != null) {
@@ -507,6 +523,28 @@ public class VulnAnalysisService {
 			String recommendation,
 			String workaround,
 			WhoUpdated wu) throws RelizaException {
+		return updateAnalysisState(analysisUuid, newState, newJustification, details, findingAliases, severity,
+				responses, recommendation, workaround, AssessmentFields.NONE, wu);
+	}
+	
+	/**
+	 * Update an existing vulnerability analysis with a new state, CISA-VEX fields and the typed assessment
+	 * fields (FDAW-17 / FDAW-73 3.2): a null component keeps what is stored, an empty controls list clears
+	 * them. The typed fields are validated before anything is written.
+	 */
+	public VulnAnalysisData updateAnalysisState(
+			UUID analysisUuid,
+			AnalysisState newState,
+			AnalysisJustification newJustification,
+			String details,
+			List<String> findingAliases,
+			VulnerabilitySeverity severity,
+			List<AnalysisResponse> responses,
+			String recommendation,
+			String workaround,
+			AssessmentFields assessment,
+			WhoUpdated wu) throws RelizaException {
+		AssessmentFields validatedAssessment = validatedAssessment(assessment);
 		
 		Optional<VulnAnalysis> existingAnalysis = vulnAnalysisRepository.findById(analysisUuid);
 		if (existingAnalysis.isEmpty()) {
@@ -547,7 +585,7 @@ public class VulnAnalysisService {
 		// workaround) when the corresponding argument is null and mirrors them when non-null —
 		// this covers partial updates uniformly, so no separate setSeverity() call is needed here.
 		vad.addAnalysisHistoryEntry(effectiveState, newJustification, details, severity,
-				responses, recommendation, workaround, wu);
+				responses, recommendation, workaround, validatedAssessment, wu);
 		
 		Map<String, Object> recordData = Utils.OM.convertValue(vad, new TypeReference<Map<String, Object>>() {});
 		VulnAnalysis savedVA = saveVulnAnalysis(va, recordData, wu);
@@ -559,6 +597,18 @@ public class VulnAnalysisService {
 	 * Search priority: Release -> Branch -> Component -> Org (stops at first match)
 	 */
 	public void processReleaseMetricsDto(UUID orgId, UUID scopeId, AnalysisScope scopeType, ReleaseMetricsDto metricsDto) {
+		processReleaseMetricsDto(orgId, scopeId, scopeType, metricsDto, Set.of());
+	}
+
+	/**
+	 * As {@link #processReleaseMetricsDto(UUID, UUID, AnalysisScope, ReleaseMetricsDto)}, with the
+	 * releases whose stamped sources vote on a row's state when no analysis applies to the scope
+	 * (TPF-209, {@link RollupAnalysisState}): the direct children of a product release, or the releases a
+	 * day list stamped and merged. A row none of whose sources names one of them takes the path of the
+	 * four-argument form, unchanged. Applied to vulnerability, violation and weakness rows.
+	 */
+	public void processReleaseMetricsDto(UUID orgId, UUID scopeId, AnalysisScope scopeType, ReleaseMetricsDto metricsDto,
+			Set<UUID> voterReleases) {
 		if (metricsDto == null) {
 			return;
 		}
@@ -568,7 +618,7 @@ public class VulnAnalysisService {
 		// Process violations
 		if (metricsDto.getViolationDetails() != null && !metricsDto.getViolationDetails().isEmpty()) {
 			List<ReleaseMetricsDto.ViolationDto> enrichedViolations = metricsDto.getViolationDetails().stream()
-					.map(violation -> enrichViolation(orgId, scopeId, scopeType, violation))
+					.map(violation -> enrichViolation(orgId, scopeId, scopeType, violation, voterReleases))
 					.collect(Collectors.toList());
 			metricsDto.setViolationDetails(enrichedViolations);
 		}
@@ -576,7 +626,7 @@ public class VulnAnalysisService {
 		// Process vulnerabilities
 		if (metricsDto.getVulnerabilityDetails() != null && !metricsDto.getVulnerabilityDetails().isEmpty()) {
 			List<ReleaseMetricsDto.VulnerabilityDto> enrichedVulnerabilities = metricsDto.getVulnerabilityDetails().stream()
-					.map(vulnerability -> enrichVulnerability(orgId, scopeId, scopeType, vulnerability))
+					.map(vulnerability -> enrichVulnerability(orgId, scopeId, scopeType, vulnerability, voterReleases))
 					.collect(Collectors.toList());
 			metricsDto.setVulnerabilityDetails(enrichedVulnerabilities);
 		}
@@ -584,7 +634,7 @@ public class VulnAnalysisService {
 		// Process weaknesses
 		if (metricsDto.getWeaknessDetails() != null && !metricsDto.getWeaknessDetails().isEmpty()) {
 			List<ReleaseMetricsDto.WeaknessDto> enrichedWeaknesses = metricsDto.getWeaknessDetails().stream()
-					.map(weakness -> enrichWeakness(orgId, scopeId, scopeType, weakness))
+					.map(weakness -> enrichWeakness(orgId, scopeId, scopeType, weakness, voterReleases))
 					.collect(Collectors.toList());
 			metricsDto.setWeaknessDetails(enrichedWeaknesses);
 		}
@@ -603,8 +653,13 @@ public class VulnAnalysisService {
 		return analysis.getCreatedDate();
 	}
 	
-	private ReleaseMetricsDto.ViolationDto enrichViolation(UUID orgId, UUID scopeId, AnalysisScope scopeType, ReleaseMetricsDto.ViolationDto violation) {
-		if (violation.analysisState() != null) {
+	private ReleaseMetricsDto.ViolationDto enrichViolation(UUID orgId, UUID scopeId, AnalysisScope scopeType,
+			ReleaseMetricsDto.ViolationDto violation, Set<UUID> voterReleases) {
+		// TPF-209: the rollup rule over the voters, when at least one source names a voter release.
+		Optional<RollupAnalysisState.Outcome> rolled = RollupAnalysisState.ofVoters(violation.sources(), voterReleases);
+		// A row without voters keeps today's short-circuit; a row with voters always runs the lookup,
+		// whatever state the merge left on it (the state of the first-merged child).
+		if (rolled.isEmpty() && violation.analysisState() != null) {
 			return violation; // Already enriched
 		}
 		
@@ -626,6 +681,12 @@ public class VulnAnalysisService {
 					getLatestAnalysisDate(analysis),
 					violation.attributedAt());
 		}
+
+		// No analysis applies to the scope and the row has voters: the rule decides, written explicitly
+		// also when it is untriaged.
+		if (rolled.isPresent()) {
+			return withAnalysis(violation, rolled.get().state(), rolled.get().date());
+		}
 		
 		// No DB analysis found - compute primary state from sources if available
 		AnalysisState primaryState = computePrimaryAnalysisStateFromSources(violation.sources());
@@ -646,7 +707,10 @@ public class VulnAnalysisService {
 		return violation; // No analysis found anywhere
 	}
 	
-	private ReleaseMetricsDto.VulnerabilityDto enrichVulnerability(UUID orgId, UUID scopeId, AnalysisScope scopeType, ReleaseMetricsDto.VulnerabilityDto vulnerability) {
+	private ReleaseMetricsDto.VulnerabilityDto enrichVulnerability(UUID orgId, UUID scopeId, AnalysisScope scopeType,
+			ReleaseMetricsDto.VulnerabilityDto vulnerability, Set<UUID> voterReleases) {
+		// TPF-209: the rollup rule over the voters, when at least one source names a voter release.
+		Optional<RollupAnalysisState.Outcome> rolled = RollupAnalysisState.ofVoters(vulnerability.sources(), voterReleases);
 		// Minimize PURL before lookup
 		String normalizedPurl = Utils.minimizePurl(vulnerability.purl());
 		
@@ -702,6 +766,12 @@ public class VulnAnalysisService {
 					vulnerability.knownExploited());
 		}
 
+		// No analysis applies to the scope and the row has voters: the rule decides, written explicitly
+		// also when it is untriaged (the merge may have left the state of a suppressing child on the row).
+		if (rolled.isPresent()) {
+			return withAnalysis(vulnerability, rolled.get().state(), rolled.get().date());
+		}
+
 		// No DB analysis found - compute primary state from sources if available
 		AnalysisState primaryState = computePrimaryAnalysisStateFromSources(vulnerability.sources());
 		ZonedDateTime primaryDate = computePrimaryAnalysisDateFromSources(vulnerability.sources(), primaryState);
@@ -727,11 +797,35 @@ public class VulnAnalysisService {
 
 		return vulnerability; // No analysis found anywhere
 	}
+
+	/** The row with {@code state} and {@code date} written, null included; every other field as it is. */
+	private static ReleaseMetricsDto.VulnerabilityDto withAnalysis(ReleaseMetricsDto.VulnerabilityDto v,
+			AnalysisState state, ZonedDateTime date) {
+		return new ReleaseMetricsDto.VulnerabilityDto(v.purl(), v.vulnId(), v.severity(), v.aliases(), v.sources(),
+				v.severities(), state, date, v.attributedAt(), v.description(), v.cwes(), v.references(),
+				v.published(), v.updated(), v.knownExploited());
+	}
+
+	/** The row with {@code state} and {@code date} written, null included; every other field as it is. */
+	private static ReleaseMetricsDto.ViolationDto withAnalysis(ReleaseMetricsDto.ViolationDto v,
+			AnalysisState state, ZonedDateTime date) {
+		return new ReleaseMetricsDto.ViolationDto(v.purl(), v.type(), v.license(), v.violationDetails(), v.sources(),
+				state, date, v.attributedAt());
+	}
+
+	/** The row with {@code state} and {@code date} written, null included; every other field as it is. */
+	private static ReleaseMetricsDto.WeaknessDto withAnalysis(ReleaseMetricsDto.WeaknessDto w,
+			AnalysisState state, ZonedDateTime date) {
+		return new ReleaseMetricsDto.WeaknessDto(w.cweId(), w.ruleId(), w.location(), w.fingerprint(), w.severity(),
+				w.sources(), state, date, w.attributedAt());
+	}
 	
 	/**
-	 * Computes the primary analysis state from sources based on priority:
-	 * EXPLOITABLE > IN_TRIAGE > NULL (not set) > NOT_AFFECTED > FALSE_POSITIVE
-	 * Higher priority states "win" - i.e., if any source says EXPLOITABLE, that's the primary state
+	 * Computes the primary analysis state from the states the sources carry. A source without a state
+	 * is skipped (it has no vote here), so among the remaining states the highest by
+	 * EXPLOITABLE > IN_TRIAGE > RESOLVED > NOT_AFFECTED > FALSE_POSITIVE wins, and the result is null
+	 * only when no source carries a state. Used where no voter set applies (a leaf, an artifact, a caller
+	 * of the four-argument processReleaseMetricsDto); a row with voters takes {@link RollupAnalysisState}.
 	 */
 	private AnalysisState computePrimaryAnalysisStateFromSources(Set<ReleaseMetricsDto.FindingSourceDto> sources) {
 		if (sources == null || sources.isEmpty()) {
@@ -767,29 +861,21 @@ public class VulnAnalysisService {
 	}
 	
 	/**
-	 * Returns priority value for analysis state. Higher value = higher priority (wins in
-	 * conflict resolution). Ordering among non-null values:
-	 *   EXPLOITABLE(5) > IN_TRIAGE(4) > RESOLVED(2) > NOT_AFFECTED(1) > FALSE_POSITIVE(0).
+	 * Returns priority value for analysis state, the one ranking of {@link RollupAnalysisState#rank}.
+	 * Higher value = higher priority (wins in conflict resolution):
+	 *   EXPLOITABLE > IN_TRIAGE > untriaged (null) > RESOLVED > NOT_AFFECTED > FALSE_POSITIVE.
 	 * Rationale for RESOLVED > NOT_AFFECTED: both are terminal non-affecting states, but RESOLVED is a
 	 * strictly stronger signal (the issue was actually remediated) than NOT_AFFECTED (the component
 	 * isn't exercised in a vulnerable way). A deterministic tie-break also avoids flaky display
 	 * values when sources arrive from a non-deterministic iteration order (e.g. HashSet).
 	 *
-	 * Note: the null case below returns a sentinel value for defensive callers, but
-	 * {@link #selectHigherPriorityAnalysisState} short-circuits on null before calling this method,
-	 * so that value never participates in the real tie-break.
+	 * The null rank is used by the product rollup rule (TPF-209, {@link RollupAnalysisState}), where an
+	 * untriaged child outranks a suppressing one. {@link #selectHigherPriorityAnalysisState} still
+	 * short-circuits on null before calling this method, so on that path null keeps its old meaning
+	 * (no vote).
 	 */
 	private int getAnalysisStatePriority(AnalysisState state) {
-		if (state == null) {
-			return 3; // unreachable via selectHigherPriorityAnalysisState (short-circuits on null).
-		}
-		return switch (state) {
-			case EXPLOITABLE -> 5;
-			case IN_TRIAGE -> 4;
-			case RESOLVED -> 2;
-			case NOT_AFFECTED -> 1;
-			case FALSE_POSITIVE -> 0;
-		};
+		return RollupAnalysisState.rank(state);
 	}
 	
 	/**
@@ -808,8 +894,13 @@ public class VulnAnalysisService {
 		return null;
 	}
 	
-	private ReleaseMetricsDto.WeaknessDto enrichWeakness(UUID orgId, UUID scopeId, AnalysisScope scopeType, ReleaseMetricsDto.WeaknessDto weakness) {
-		if (weakness.analysisState() != null) {
+	private ReleaseMetricsDto.WeaknessDto enrichWeakness(UUID orgId, UUID scopeId, AnalysisScope scopeType,
+			ReleaseMetricsDto.WeaknessDto weakness, Set<UUID> voterReleases) {
+		// TPF-209: the rollup rule over the voters, when at least one source names a voter release.
+		Optional<RollupAnalysisState.Outcome> rolled = RollupAnalysisState.ofVoters(weakness.sources(), voterReleases);
+		// A row without voters keeps today's short-circuit; a row with voters always runs the lookup,
+		// whatever state the merge left on it (the state of the first-merged child).
+		if (rolled.isEmpty() && weakness.analysisState() != null) {
 			return weakness; // Already enriched
 		}
 		
@@ -836,6 +927,12 @@ public class VulnAnalysisService {
 					analysis.getAnalysisState(),
 					getLatestAnalysisDate(analysis),
 					weakness.attributedAt());
+		}
+
+		// No analysis applies to the scope and the row has voters: the rule decides, written explicitly
+		// also when it is untriaged.
+		if (rolled.isPresent()) {
+			return withAnalysis(weakness, rolled.get().state(), rolled.get().date());
 		}
 		
 		// No DB analysis found - compute primary state from sources if available

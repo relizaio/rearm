@@ -30,6 +30,7 @@ vi.mock('naive-ui', async (importOriginal) => {
 
 const { default: Editor } = await import('./PackageSettingsEditor.vue')
 const { packageFormFromView, packageSettingsInput } = await import('@/utils/packageSettings')
+const { expectSwept } = await import('@/utils/__fixtures__/fdaSweep')
 
 const FDA = { kind: 'FDA_PREMARKET', parts: [
     { part: 'AGGREGATE_SBOM', requirement: 'REQUIRED', defaultSelection: 'INCLUDE', generatorPresent: true },
@@ -118,7 +119,7 @@ describe('PackageSettingsEditor', () => {
         for (const part of ['AGGREGATE_SBOM', 'VDR', 'NARRATIVE', 'SUPPORT_ADDENDUM']) {
             expect(select(w, 'package-selection-' + part).props('disabled'), part).toBe(true)
             expect(select(w, 'package-selection-' + part).props('value'), part).toBe('INCLUDE')
-            expect(w.find('[data-testid="package-selection-reason-' + part + '"]').text()).toBe('REQUIRED by the kind')
+            expect(w.find('[data-testid="package-selection-reason-' + part + '"]').text()).toBe('Always included: FDA premarket requires this part')
         }
         expect(select(w, 'package-selection-VEX').props('disabled')).toBe(false)
         for (const id of ['package-suppressed-VEX', 'package-in-triage-VEX', 'package-vex-format-VEX', 'package-suppressed-VDR']) {
@@ -137,6 +138,24 @@ describe('PackageSettingsEditor', () => {
         expect(w.find('[data-testid="package-part-DEVICE_SUPPORT_STATEMENT"]').find('[data-testid="package-no-generator"]').exists())
             .toBe(true)
         expect(noGen[0].attributes('title')).toContain('No generator is registered for this part')
+    })
+
+    it('FDAW-17 row 17 (e): the excluded note shows under a VDR or VEX part whose value is EXCLUDE, not under INCLUDE', async () => {
+        const { SUPPRESSED_EXCLUDED_NOTE } = await import('@/utils/packageSettings')
+        views.FDA_PREMARKET = viewOf(FDA, { stored: { mode: 'OVERRIDE', state: 'ENABLED', sbomProfile: 'default', parts: [
+            { part: 'VDR', options: { selection: 'INCLUDE', suppressedFindings: 'EXCLUDE' } },
+            { part: 'VEX', options: { selection: 'INCLUDE' } }] } })
+        const w = await mountWith()
+        const note = (part: string) => w.find('[data-testid="package-suppressed-excluded-note-' + part + '"]')
+        expect(select(w, 'package-suppressed-VDR').props('value')).toBe('EXCLUDE')
+        expect(note('VDR').text()).toBe(SUPPRESSED_EXCLUDED_NOTE)
+        expect(select(w, 'package-suppressed-VEX').props('value')).toBe('INCLUDE')
+        expect(note('VEX').exists()).toBe(false)
+        await select(w, 'package-suppressed-VEX').vm.$emit('update:value', 'EXCLUDE')
+        expect(note('VEX').text()).toBe(SUPPRESSED_EXCLUDED_NOTE)
+        await select(w, 'package-suppressed-VDR').vm.$emit('update:value', 'INCLUDE')
+        expect(note('VDR').exists()).toBe(false)
+        expect(w.findAll('[data-testid^="package-suppressed-excluded-note-"]')).toHaveLength(1)
     })
 
     it('puts the picker in single mode on the host testid root, and saves the form', async () => {
@@ -163,7 +182,7 @@ describe('PackageSettingsEditor', () => {
         const w = await mountWith()
         await pickMode(w, 'OVERRIDE')
         await select(w, 'package-selection-RAW_ARTIFACTS').vm.$emit('update:value', 'INCLUDE')
-        expect(w.find('[data-testid="package-form-error"]').text()).toBe('RAW_ARTIFACTS needs at least one artifact type while included')
+        expect(w.find('[data-testid="package-form-error"]').text()).toBe('Raw artifacts needs at least one artifact type while included')
         expect(w.find('[data-testid="package-save"]').attributes('disabled')).toBeDefined()
         await select(w, 'package-artifact-types-RAW_ARTIFACTS').vm.$emit('update:value', ['USER_DOCUMENT'])
         expect(w.find('[data-testid="package-form-error"]').exists()).toBe(false)
@@ -171,7 +190,7 @@ describe('PackageSettingsEditor', () => {
     })
 
     it('INHERIT over a stored row asks "Inherit again?", then deletes without a second confirmation and reloads', async () => {
-        views.FDA_PREMARKET = viewOf(FDA, { stored: { uuid: 's1', mode: 'OVERRIDE', enabled: false, sbomProfile: 'mine', parts: [] },
+        views.FDA_PREMARKET = viewOf(FDA, { stored: { uuid: 's1', mode: 'OVERRIDE', state: 'DISABLED', sbomProfile: 'mine', parts: [] },
             parent: { ...resolution, settings: { ...resolution.settings, enabled: true } } })
         const w = await mountWith()
         expect(checkedMode(w)).toBe('OVERRIDE')
@@ -180,7 +199,7 @@ describe('PackageSettingsEditor', () => {
         expect(enabledSwitch(w).props('value')).toBe(true)
         expect(enabledSwitch(w).props('disabled')).toBe(true)
         expect(select(w, 'sbom-profile-picker').props('value')).toBe('default')
-        expect(w.find('[data-testid="package-source"]').text()).toBe('Inherited from organization, revision 2: Save removes the stored settings')
+        expect(w.find('[data-testid="package-source"]').text()).toBe('Inherited from organization settings, revision 2: Save removes the settings saved here')
         await w.find('[data-testid="package-save"]').trigger('click')
         await flushPromises()
         expect(dialogWarning).toHaveBeenCalledTimes(1)
@@ -223,6 +242,10 @@ describe('PackageSettingsEditor', () => {
     it('the organization keeps no mode radio and its Remove, which confirms, then deletes', async () => {
         views.FDA_PREMARKET = viewOf(FDA, { stored: { uuid: 's1', sbomProfile: 'default', parts: [] } })
         const w = await mountWith({ scope: 'ORGANIZATION', objectUuid: null })
+        // FDAW-18: only a component's switch names the Medical device tab question. The organization's Off text
+        // names Settings > Medical device itself (FDAW-78 C3), so the cell excludes the hint by its own sentence.
+        expect(w.find('.package-enabled-help').text()).not.toContain('On the Medical device tab this is question 2')
+        expect(w.find('.package-enabled-help').text()).toContain('Settings > Medical device')
         expect(w.find('[data-testid="package-mode"]').exists()).toBe(false)
         expect(w.find('[data-testid="package-save"]').exists()).toBe(true)
         fire.mockResolvedValueOnce({ isConfirmed: false })
@@ -245,7 +268,7 @@ describe('PackageSettingsEditor', () => {
         expect(modeValues(w)).toEqual(['INHERIT', 'OVERRIDE', 'FOLLOW_PERSPECTIVE'])
         expect(w.find('[data-testid="package-mode"]').text()).toContain('Inherit: use the perspective or organization settings')
         expect(checkedMode(w)).toBe('INHERIT')
-        expect(w.find('[data-testid="package-source"]').text()).toBe('Inherited from organization, revision 2')
+        expect(w.find('[data-testid="package-source"]').text()).toBe('Inherited from organization settings, revision 2')
         expect(w.find('[data-testid="package-fields"]').attributes('data-inherited')).toBe('true')
         expect(enabledSwitch(w).props('value')).toBe(true)
         expect(enabledSwitch(w).props('disabled')).toBe(true)
@@ -269,13 +292,14 @@ describe('PackageSettingsEditor', () => {
         expect(enabledSwitch(w).props('value')).toBe(true)
         expect(enabledSwitch(w).props('disabled')).toBe(false)
         expect(select(w, 'package-selection-VEX').props('disabled')).toBe(false)
-        expect(w.find('[data-testid="package-source"]').text()).toBe('No override: pre-filled from organization, revision 2')
+        expect(w.find('[data-testid="package-source"]').text()).toBe('Nothing saved for this component: pre-filled from organization settings, revision 2')
         await w.find('[data-testid="package-save"]').trigger('click')
         await flushPromises()
         expect(dialogWarning).not.toHaveBeenCalled()
         expect(operation(mutate.mock.calls[0][0])).toBe('SavePackageSettings')
         expect(mutate.mock.calls[0][0].variables.settings.mode).toBe('OVERRIDE')
-        expect(mutate.mock.calls[0][0].variables.settings.enabled).toBe(true)
+        expect(mutate.mock.calls[0][0].variables.settings.state).toBe('ENABLED')
+        expect(mutate.mock.calls[0][0].variables.settings).not.toHaveProperty('enabled')
         expect(JSON.stringify(mutate.mock.calls[0][0].variables)).not.toContain('INHERIT')
     })
 
@@ -336,16 +360,17 @@ describe('PackageSettingsEditor', () => {
         const sw = w.findAllComponents(NSwitch).find((c: any) => c.attributes('data-testid') === 'package-enabled')!
         expect(sw.props('value')).toBe(false)
         await pickMode(w, 'OVERRIDE')
-        expect(fields.text()).toContain('Off: releases of this scope do not offer FDA premarket and no new submission can be made; '
-            + 'existing submissions stay readable and can be withdrawn.')
+        expect(fields.text()).toContain('Off: releases of this component do not offer FDA premarket and no new submission can be made; '
+            + 'existing submissions stay readable and can be cancelled. On the Medical device tab this is question 2.')
         await sw.vm.$emit('update:value', true)
         await w.find('[data-testid="package-save"]').trigger('click')
         await flushPromises()
-        expect(mutate.mock.calls[0][0].variables.settings.enabled).toBe(true)
+        expect(mutate.mock.calls[0][0].variables.settings.state).toBe('ENABLED')
+        expect(mutate.mock.calls[0][0].variables.settings).not.toHaveProperty('enabled')
     })
 
     it('pre-fills Enabled from the stored row, and a FOLLOW row sends no enabled and shows the followed state', async () => {
-        views.FDA_PREMARKET = viewOf(FDA, { stored: { uuid: 'r', mode: 'OVERRIDE', enabled: true, sbomProfile: 'default', parts: [] } })
+        views.FDA_PREMARKET = viewOf(FDA, { stored: { uuid: 'r', mode: 'OVERRIDE', state: 'ENABLED', sbomProfile: 'default', parts: [] } })
         const on = await mountWith()
         expect(on.findAllComponents(NSwitch).find((c: any) => c.attributes('data-testid') === 'package-enabled')!.props('value'))
             .toBe(true)
@@ -358,14 +383,14 @@ describe('PackageSettingsEditor', () => {
         })
         const follow = await mountWith({ perspectiveOptions: [{ label: 'Payments', value: 'p1' }] })
         expect(follow.find('[data-testid="package-enabled"]').exists()).toBe(false)
-        expect(follow.find('[data-testid="package-effective-enabled"]').text()).toBe('Enabled here: on')
+        expect(follow.find('[data-testid="package-effective-enabled"]').text()).toBe('In use here: switched on')
         await follow.find('[data-testid="package-save"]').trigger('click')
         await flushPromises()
         expect(mutate.mock.calls[0][0].variables.settings).toEqual({ mode: 'FOLLOW_PERSPECTIVE', followedPerspective: 'p1' })
     })
 
     it('a read-only editor shows the switch disabled at the stored value', async () => {
-        views.FDA_PREMARKET = viewOf(FDA, { stored: { uuid: 'r', mode: 'OVERRIDE', enabled: true, sbomProfile: 'default', parts: [] } })
+        views.FDA_PREMARKET = viewOf(FDA, { stored: { uuid: 'r', mode: 'OVERRIDE', state: 'ENABLED', sbomProfile: 'default', parts: [] } })
         const w = await mountWith({ isWritable: false })
         const sw = w.findAllComponents(NSwitch).find((c: any) => c.attributes('data-testid') === 'package-enabled')!
         expect(sw.props('value')).toBe(true)
@@ -373,31 +398,31 @@ describe('PackageSettingsEditor', () => {
     })
 
     it('the Enabled help follows the switch: Off text when off, On text once switched on', async () => {
-        views.FDA_PREMARKET = viewOf(FDA, { stored: { uuid: 'r', mode: 'OVERRIDE', enabled: false, sbomProfile: 'default', parts: [] } })
+        views.FDA_PREMARKET = viewOf(FDA, { stored: { uuid: 'r', mode: 'OVERRIDE', state: 'DISABLED', sbomProfile: 'default', parts: [] } })
         const w = await mountWith()
         const help = () => w.find('.package-enabled-help').text()
-        expect(help()).toBe('Off: releases of this scope do not offer FDA premarket and no new submission can be made; '
-            + 'existing submissions stay readable and can be withdrawn.')
+        expect(help()).toBe('Off: releases of this component do not offer FDA premarket and no new submission can be made; '
+            + 'existing submissions stay readable and can be cancelled. On the Medical device tab this is question 2.')
         await enabledSwitch(w).vm.$emit('update:value', true)
         await flushPromises()
-        expect(help()).toBe('On: releases of this scope offer FDA premarket and can be submitted.')
+        expect(help()).toBe('On: releases of this component offer FDA premarket and can be submitted. On the Medical device tab this is question 2.')
     })
 
     it('the Enabled help describes the shown value when read-only: an inherited on, a reader on a stored on', async () => {
         views.FDA_PREMARKET = viewOf(FDA, { parent: { ...resolution, settings: { ...resolution.settings, enabled: true } } })
         const inherit = await mountWith()
         expect(checkedMode(inherit)).toBe('INHERIT')
-        expect(inherit.find('.package-enabled-help').text()).toBe('On: releases of this scope offer FDA premarket and can be submitted.')
+        expect(inherit.find('.package-enabled-help').text()).toBe('On: releases of this component offer FDA premarket and can be submitted. On the Medical device tab this is question 2.')
         // Override pre-filled from the parent: switched off there, the text follows.
         await pickMode(inherit, 'OVERRIDE')
         await enabledSwitch(inherit).vm.$emit('update:value', false)
         await flushPromises()
-        expect(inherit.find('.package-enabled-help').text()).toContain('Off: releases of this scope do not offer FDA premarket')
+        expect(inherit.find('.package-enabled-help').text()).toContain('Off: releases of this component do not offer FDA premarket')
         inherit.unmount()
 
-        views.FDA_PREMARKET = viewOf(FDA, { stored: { uuid: 'r', mode: 'OVERRIDE', enabled: true, sbomProfile: 'default', parts: [] } })
+        views.FDA_PREMARKET = viewOf(FDA, { stored: { uuid: 'r', mode: 'OVERRIDE', state: 'ENABLED', sbomProfile: 'default', parts: [] } })
         const reader = await mountWith({ isWritable: false })
-        expect(reader.find('.package-enabled-help').text()).toBe('On: releases of this scope offer FDA premarket and can be submitted.')
+        expect(reader.find('.package-enabled-help').text()).toBe('On: releases of this component offer FDA premarket and can be submitted. On the Medical device tab this is question 2.')
     })
 
     it('INHERIT at COMPONENT scope with perspectives shows the conflict hint under the source line, naming the kind', async () => {
@@ -430,5 +455,97 @@ describe('PackageSettingsEditor', () => {
         const conflicted = await mountWith({ perspectiveOptions: [{ label: 'Payments', value: 'p1' }, { label: 'Retail', value: 'p2' }] })
         expect(conflicted.find('[data-testid="package-inherit-hint"]').exists()).toBe(false)
         expect(conflicted.find('[data-testid="package-conflict"]').exists()).toBe(true)
+    })
+})
+
+/**
+ * FDAW-78 row 15 (REQ-67): the Regulatory pane mounted, read in words. The organization's switch is a
+ * default, the Requirement and the always-included reason are words, the source and in-use lines name no
+ * scope, and a profile name the catalog lacks reads `Not found here`.
+ */
+describe('PackageSettingsEditor in words (FDAW-78 row 15)', () => {
+    const KIND = { kind: 'FDA_PREMARKET', parts: [
+        { part: 'NARRATIVE', requirement: 'REQUIRED', defaultSelection: 'INCLUDE', generatorPresent: true },
+        { part: 'VEX', requirement: 'OPTIONAL', defaultSelection: 'INCLUDE', generatorPresent: true },
+        { part: 'CLE', requirement: 'CONDITIONAL', defaultSelection: 'EXCLUDE', generatorPresent: true },
+    ] }
+    const ORG_RES = { status: 'RESOLVED', source: 'ORGANIZATION', sourceObject: null, conflictingPerspectives: [],
+        settings: { sbomProfile: 'fda', state: 'DISABLED', revision: 0, parts: [] } }
+    const FDA_CATALOG = [{ name: 'fda', resolution: { status: 'RESOLVED', source: 'ORGANIZATION', sourceObject: null,
+        profile: { name: 'fda', revision: 1 }, conflictingPerspectives: [] } }]
+    const C3_ORG_OFF = 'Off: FDA premarket is not offered by default. A product offers it once it is switched on for that product'
+        + ' (the product\'s Settings > Medical device, question 2); products already switched on there keep working.'
+        + ' Existing submissions stay readable and can be cancelled.'
+    const C3_PRODUCT_ON = 'On: releases of this product offer FDA premarket and can be submitted. On the Medical device tab this is question 2.'
+    let view: any = null
+
+    beforeEach(() => {
+        query.mockReset()
+        mutate.mockReset()
+        query.mockImplementation(async (opts: any) => {
+            switch (operation(opts)) {
+            case 'PackageKinds': return { data: { packageKinds: [KIND] } }
+            case 'PackageSettingsEditorView': return { data: { packageSettingsEditorView: view } }
+            case 'SbomProfileCatalog': return { data: { sbomProfileCatalog: FDA_CATALOG } }
+            default: throw new Error('unexpected query ' + operation(opts))
+            }
+        })
+    })
+
+    const enabledLabel = (w: any) => w.findAll('.n-form-item').find((f: any) => f.find('[data-testid="package-enabled"]').exists())!
+        .find('.n-form-item-label').text()
+    const text = (w: any) => (w.element as HTMLElement).textContent ?? ''
+    const OLD = ['Stored at this scope',
+        'Off: releases of this scope do not offer FDA premarket and no new submission can be made; existing submissions stay readable and can be withdrawn.',
+        'gone-profile: Not found at this scope: drop it or define it']
+
+    function noScope (t: string) {
+        expect(t).not.toMatch(/scope/i)
+        for (const old of OLD) expect(old).toMatch(/scope/i)
+    }
+
+    it('ORGANIZATION, stored DISABLED with the fda profile: On by default, the C3 Off text, the lines and the Requirement in words', async () => {
+        view = { kind: KIND, stored: { uuid: 's1', state: 'DISABLED', sbomProfile: 'fda', revision: 0, parts: [] },
+            parent: null, effective: ORG_RES }
+        const w = await mountWith({ scope: 'ORGANIZATION', objectUuid: null })
+        expect(enabledLabel(w)).toContain('On by default')
+        expect(w.find('.package-enabled-help').text()).toBe(C3_ORG_OFF)
+        expect(w.find('[data-testid="package-source"]').text()).toBe('Saved for this organization')
+        expect(w.find('[data-testid="package-effective"]').text()).toBe('In use here: organization settings, revision 0')
+        expect(['NARRATIVE', 'VEX', 'CLE'].map(p => w.find('[data-testid="package-requirement-' + p + '"]').text()))
+            .toEqual(['Required', 'Optional', 'Conditional'])
+        expect(w.find('[data-testid="package-selection-reason-NARRATIVE"]').text()).toBe('Always included: FDA premarket requires this part')
+        expect(w.find('[data-testid="package-selection-reason-VEX"]').exists()).toBe(false)
+        // the hint is the component's only
+        expect(w.find('.package-enabled-help').text()).not.toContain('On the Medical device tab this is question 2')
+        expectSwept(text(w), 'organization pane')
+        noScope(text(w))
+    })
+
+    it('COMPONENT of a product, ENABLED: Enabled, the product On text with the hint', async () => {
+        view = { kind: KIND, stored: { uuid: 's2', mode: 'OVERRIDE', state: 'ENABLED', sbomProfile: 'fda', revision: 0, parts: [] },
+            parent: ORG_RES, effective: { ...ORG_RES, source: 'COMPONENT', settings: { ...ORG_RES.settings, revision: 0 } } }
+        const w = await mountWith({ scope: 'COMPONENT', objectIsProduct: true })
+        expect(enabledLabel(w)).toContain('Enabled')
+        expect(enabledLabel(w)).not.toContain('On by default')
+        expect(w.find('.package-enabled-help').text()).toBe(C3_PRODUCT_ON)
+        expect(w.find('.package-enabled-help').text().endsWith('On the Medical device tab this is question 2.')).toBe(true)
+        expect(w.find('[data-testid="package-source"]').text()).toBe('Saved for this product')
+        expect(w.find('[data-testid="package-effective"]').text()).toBe('In use here: this product\'s own settings, revision 0')
+        expectSwept(text(w), 'product pane')
+        noScope(text(w))
+    })
+
+    it('COMPONENT of a product naming a profile the catalog lacks: one red line, Not found here (F-8)', async () => {
+        view = { kind: KIND, stored: { uuid: 's3', mode: 'OVERRIDE', state: 'ENABLED', sbomProfile: 'gone-profile', revision: 0, parts: [] },
+            parent: ORG_RES, effective: ORG_RES }
+        const w = await mountWith({ scope: 'COMPONENT', objectIsProduct: true })
+        const lines = w.findAll('[data-testid="sbom-picker-line"]')
+        expect(lines).toHaveLength(1)
+        expect(lines[0].classes()).toContain('text-danger')
+        expect(lines[0].text()).toBe('gone-profile: Not found here: drop it or define it')
+        expect(text(w)).toContain('gone-profile: Not found here: drop it or define it')
+        expectSwept(text(w), 'stale profile pane')
+        noScope(text(w))
     })
 })

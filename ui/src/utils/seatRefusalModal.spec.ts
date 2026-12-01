@@ -34,7 +34,7 @@ describe('seat refusal routing from any operation', () => {
         const error = new CombinedGraphQLErrors({ errors: [seatEntry(OVER_LIMIT_TEXT, 'OVER_LIMIT')] } as any)
         onSeatRefusalError({ error })
         expect(fire).toHaveBeenCalledTimes(1)
-        expect(fire.mock.calls[0][0].title).toBe('Sign-in refused')
+        expect(fire.mock.calls[0][0].titleText).toBe('Sign-in refused')
         expect(fire.mock.calls[0][0].text).toBe(OVER_LIMIT_TEXT)
         expect(seatRefusalShowing()).toBe(true)
         close({ isConfirmed: true })

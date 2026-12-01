@@ -14,6 +14,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.CrudRepository;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import io.reliza.model.Release;
@@ -49,6 +50,18 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 			value = VariableQueries.FIND_ALL_RELEASES_OF_BRANCH_UP_TO_DATE,
 			nativeQuery = true)
 	List<Release> findReleasesOfBranchUpToDate(String branchUuidAsString, ZonedDateTime upToDate, String limitAsStr, String offsetAsStr);
+
+	/** The branch's releases that carry a line order, highest first (TPF-182, design 3.5.1). */
+	@Query(
+			value = VariableQueries.FIND_LINE_ORDERED_RELEASES_OF_BRANCH,
+			nativeQuery = true)
+	List<Release> findLineOrderedReleasesOfBranch(String branchUuidAsString, String limitAsStr);
+
+	/** {@link #findLineOrderedReleasesOfBranch} among the releases created before {@code upToDate}. */
+	@Query(
+			value = VariableQueries.FIND_LINE_ORDERED_RELEASES_OF_BRANCH_UP_TO_DATE,
+			nativeQuery = true)
+	List<Release> findLineOrderedReleasesOfBranchUpToDate(String branchUuidAsString, ZonedDateTime upToDate, String limitAsStr);
 
 	@Query(
 			value = VariableQueries.FIND_ALL_RELEASES_OF_BRANCH_WHERE_IN_SCE,
@@ -532,6 +545,22 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 	void touchLastScanned(@Param("uuid") UUID uuid);
 
 	/**
+	 * TPF-208: {@link #touchLastScanned} for a release that is already settled, a no-op on a dirty
+	 * one. The guard is the negation of the dirty term of the BY_UPDATE eligibility
+	 * ({@code VariableQueries.METRICS_COMPUTE_BY_UPDATE_ELIGIBLE}) and deliberately ignores the
+	 * fence: a dirty row behind a backoff fence still waits for its rescan. The non-rescan
+	 * (triage) compute settles through this statement because it applies analyses only and has
+	 * not consumed whatever made the row dirty -- a pushed product, or a release waiting for a
+	 * rescan, must stay queued. The rescan settles keep {@link #touchLastScanned}.
+	 */
+	@Transactional
+	@Modifying
+	@Query(value = "UPDATE rearm.releases SET metrics = jsonb_set(coalesce(metrics, '{}'), '{lastScanned}', to_jsonb(extract(epoch from now()))), last_updated_date = now() "
+			+ "WHERE uuid = :uuid "
+			+ "AND last_updated_date <= to_timestamp(coalesce(cast (metrics->>'lastScanned' as float), 0))", nativeQuery = true)
+	void touchLastScannedIfSettled(@Param("uuid") UUID uuid);
+
+	/**
 	 * TPF-129: write the BOM tally (ReleaseMetricsDto.BomScanTally, as Utils.OM writes it) at
 	 * metrics.bomScan in place: no metrics_revision bump, no audit row, last_updated_date untouched.
 	 * The compute calls it when only the tally changed; the whole save carries the same key.
@@ -727,11 +756,15 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 	 * children looked like when it last computed (observed in prod: a product
 	 * release aggregated once at creation and ignored three days of new child
 	 * findings, including a new critical).
+	 *
+	 * <p>TPF-272: the bump is clock_timestamp(), the time the row is written, after the row lock is
+	 * held, so it is later than the lastScanned of every compute that committed before it, whatever
+	 * the order in which PostgreSQL grants a waited-for lock.
 	 */
 	@Transactional
 	@Modifying
 	@Query(value = "UPDATE rearm.releases "
-			+ "SET last_updated_date = now(), "
+			+ "SET last_updated_date = clock_timestamp(), "
 			+ "    flow_control = NULLIF("
 			+ "    coalesce(flow_control, '{}'::jsonb) - 'metricsComputeSkipUntil' - 'metricsComputeFailureCount', "
 			+ "    '{}'::jsonb) "
@@ -742,6 +775,29 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 			+ "AND (last_updated_date <= to_timestamp(coalesce(cast (metrics->>'lastScanned' as float), 0)) "
 			+ "     OR flow_control->>'metricsComputeSkipUntil' IS NOT NULL)", nativeQuery = true)
 	void touchForMetricsRecompute(@Param("uuid") UUID uuid);
+
+	/**
+	 * TPF-272: lock a release row before a guarded touch that follows another release's commit. Waits
+	 * for a metrics compute of this release that is in flight (it holds the row from its first
+	 * statement, findByIdWriteLocked), so the touch that follows, a new statement, decides on what
+	 * that compute committed. FOR NO KEY UPDATE is the lock the touch's own UPDATE takes, and it
+	 * conflicts with the compute's PESSIMISTIC_WRITE whether Hibernate renders that as FOR UPDATE or
+	 * FOR NO KEY UPDATE. Uuid only: no entity is loaded. Empty for a release that no longer exists.
+	 */
+	@Transactional(propagation = Propagation.MANDATORY)
+	@Query(value = "SELECT uuid FROM rearm.releases WHERE uuid = :uuid FOR NO KEY UPDATE", nativeQuery = true)
+	List<UUID> lockForMetricsPush(@Param("uuid") UUID uuid);
+
+	/**
+	 * TPF-272: lockForMetricsPush without the wait. Empty when the row is locked by another
+	 * transaction (a metrics compute of this release in flight, another push, a record write) or no
+	 * longer exists; the caller then hands the push to the push executor, whose lockForMetricsPush
+	 * waits. A FOR KEY SHARE (a foreign-key check) does not conflict with FOR NO KEY UPDATE, so it
+	 * does not make a row look locked.
+	 */
+	@Transactional(propagation = Propagation.MANDATORY)
+	@Query(value = "SELECT uuid FROM rearm.releases WHERE uuid = :uuid FOR NO KEY UPDATE SKIP LOCKED", nativeQuery = true)
+	List<UUID> tryLockForMetricsPush(@Param("uuid") UUID uuid);
 
 	/**
 	 * Drain-mode product deferral: push an ALREADY-ELIGIBLE release to the back
@@ -1029,7 +1085,10 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 	 * later state of the release -- except that a PUBLISH never overwrites a pending HIDE (it
 	 * updates nothing and answers 0), and a HIDE that supersedes a pending request also drops the
 	 * fence and the failure count a fenced publish left, so the hide runs at the next claim
-	 * (task TEA-7, round 2, T-2: on the row, the resolution that does not expose wins). Never
+	 * (task TEA-7, round 2, T-2: on the row, the resolution that does not expose wins). Publish at
+	 * shipped's PUBLISH (a null trigger) never overwrites a pending wired PUBLISH (trigger set),
+	 * claimed or not, and answers 0; a wired PUBLISH still overwrites a pending one of publish at
+	 * shipped (FDAW-36, round 2, F-1: the wired request wins both ways). Never
 	 * touches the claim. Runs inside the trigger pass's transaction, so a pass that rolls back
 	 * takes its request with it; a second pass waits on the row lock and re-evaluates the
 	 * predicate on the committed row. The stamp is clock_timestamp(), not now(): now() is the
@@ -1049,7 +1108,11 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 			+ "WHERE uuid = :uuid "
 			+ "AND NOT (CAST(:kind AS text) = 'PUBLISH' "
 			+ "         AND (flow_control->>'teaActRequestedAt') IS NOT NULL "
-			+ "         AND coalesce(flow_control->>'teaActKind', '') = 'HIDE')", nativeQuery = true)
+			+ "         AND coalesce(flow_control->>'teaActKind', '') = 'HIDE') "
+			+ "AND NOT (CAST(:kind AS text) = 'PUBLISH' AND CAST(:trigger AS text) IS NULL "
+			+ "         AND (flow_control->>'teaActRequestedAt') IS NOT NULL "
+			+ "         AND coalesce(flow_control->>'teaActKind', '') = 'PUBLISH' "
+			+ "         AND (flow_control->>'teaActTrigger') IS NOT NULL)", nativeQuery = true)
 	int requestTeaAct(@Param("uuid") UUID uuid, @Param("kind") String kind, @Param("trigger") String trigger,
 			@Param("name") String name, @Param("comment") String comment);
 
@@ -1105,6 +1168,22 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 			+ "    '{}'::jsonb) "
 			+ "WHERE uuid = :uuid", nativeQuery = true)
 	void clearTeaActRequested(@Param("uuid") UUID uuid);
+
+	/**
+	 * A hide cancels publish at shipped's pending request (FDAW-36, 3.2 item 3): drops the eight
+	 * teaAct keys, claimed or not, when the request is a PUBLISH with a null trigger; a HIDE or a
+	 * wired PUBLISH request is left as it is. Runs in the hide's transaction, under its lease.
+	 * Answers the rows changed (0 when no such request is pending).
+	 */
+	@Transactional
+	@Modifying
+	@Query(value = "UPDATE rearm.releases "
+			+ "SET flow_control = NULLIF(flow_control - 'teaActRequestedAt' - 'teaActKind' - 'teaActTrigger' "
+			+ "    - 'teaActTriggerName' - 'teaActComment' - 'teaActSkipUntil' - 'teaActFailureCount' "
+			+ "    - 'teaActClaimedAt', '{}'::jsonb) "
+			+ "WHERE uuid = :uuid AND flow_control->>'teaActKind' = 'PUBLISH' "
+			+ "AND flow_control->>'teaActTrigger' IS NULL", nativeQuery = true)
+	int cancelAutoPublishRequest(@Param("uuid") UUID uuid);
 
 	/**
 	 * A TEA act to be retried: the failure count plus one, the fence {@code skipSeconds} out, the

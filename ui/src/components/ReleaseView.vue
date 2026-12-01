@@ -228,14 +228,16 @@
                         style="color: #999; font-size: 12px; margin-top: -8px; margin-bottom: 10px; max-width: 620px;">
                         {{ exportSupportHint }}
                     </div>
-                    <!-- The CE SYNC-LAG case, which is NOT the org-disabled one above: a backend
+                    <!-- The older-server case, which is NOT the org-disabled one above: a backend
                          that does not declare the setting at all has nothing the operator can go
                          and change, so the switch is absent and this says why. The two hints
                          never show together. -->
                     <div v-if="!orgSupportInjectionSupported"
                         style="color: #999; font-size: 12px; margin-bottom: 10px; max-width: 620px;">
                         This server does not offer the support-metadata disclosure yet, so that
-                        option is not shown. A ReARM CE installation gains it at its next sync.
+                        option is not shown. The server runs an older version of ReARM, from
+                        before this feature.
+                        Updating the server adds it.
                     </div>
                     <n-form-item>
                         <span style="display: inline-flex; align-items: center;">
@@ -355,12 +357,12 @@
                                             data-testid="release-sbom-score"
                                             :disabled="releaseSbomScoreButtonDisabled"
                                             @click="scoreReleaseSbom">
-                                            <span v-if="sbomScorePending" class="ml-2">Scoring...</span>
-                                            <span v-else>Score</span>
+                                            <span v-if="sbomScorePending" class="ml-2">Checking...</span>
+                                            <span v-else>Check this export</span>
                                         </n-button>
                                     </span>
                                 </template>
-                                Scoring applies to SBOM exports in JSON
+                                The check applies to SBOM exports in JSON
                             </n-tooltip>
                         </n-spin>
                         <n-spin :show="bomExportPending" small>
@@ -658,7 +660,7 @@
                         :show-icon="false" style="font-size: 12px; max-width: 620px; margin-bottom: 10px;">
                         Every component in this release with its level of support, the end-of-support
                         date where one is attested and the justification where none is, plus the
-                        device support window and the assessment justification. The counts come from
+                        device support window. The counts come from
                         the coverage gauge, so this document and the page always agree.
                     </n-alert>
                     <n-spin :show="bomExportPending" small style="margin-top: 5px;">
@@ -697,7 +699,11 @@
                 <div v-if="sbomScoreRequested" v-show="releaseSbomScoreShown" style="margin-top: 12px;">
                     <div v-if="releaseSbomScoreOptionsChanged" data-testid="release-sbom-score-stale"
                         style="color: #999; font-size: 12px; margin-bottom: 6px;">
-                        Options changed; score again
+                        Options changed; check again
+                    </div>
+                    <div data-testid="release-sbom-score-note"
+                        style="color: #999; font-size: 12px; margin-bottom: 6px;">
+                        This checks the document this dialog would export. It is not the SBOM of a regulatory package; a package is checked when its draft is rebuilt.
                     </div>
                     <sbom-score-panel
                         :key="sbomScoreRun"
@@ -714,9 +720,24 @@
                 :mask-closable="!bulk.submitting.value"
                 :closable="!bulk.submitting.value"
                 :close-on-esc="!bulk.submitting.value"
-                title="Attest every component matching this filter">
-                <!-- COMPOSE -->
-                <div v-if="bulkStage === 'compose'">
+                title="Bulk support assessment">
+                <!-- COMPOSE: the support half (ORGANIZATION WRITE) and the Missing hashes half
+                     (COMPONENT WRITE, FDAW-14 3.9) -->
+                <!-- A radio row rather than n-tabs: the page's own tab set is the first n-tabs. -->
+                <n-radio-group v-if="bulkStage === 'compose'" v-model:value="bulkTab" size="small"
+                    style="margin-bottom: 12px;" data-testid="bulk-half">
+                    <n-radio-button value="support" label="Support" />
+                    <n-radio-button value="hashes" label="Missing hashes" data-testid="bulk-missing-hashes-tab" />
+                    <n-radio-button value="supplier" label="Supplier" data-testid="bulk-supplier-tab" />
+                </n-radio-group>
+                <div v-if="bulkStage === 'compose' && bulkTab === 'hashes'">
+                    <missing-hashes-panel v-if="updatedRelease?.uuid" :release-uuid="updatedRelease.uuid" />
+                </div>
+                <div v-if="bulkStage === 'compose' && bulkTab === 'support'">
+                    <n-alert v-if="!canWriteOrg" type="info" :show-icon="true" style="margin-bottom: 12px;"
+                        data-testid="bulk-support-org-write">
+                        {{ BULK_ASSESSMENT_ORG_WRITE_SENTENCE }}
+                    </n-alert>
                     <n-alert type="warning" :show-icon="true" style="margin-bottom: 12px;">
                         This writes the same attestation to every component matching the
                         current filter. There is no bulk undo: correcting it means
@@ -727,10 +748,30 @@
                          trips while this stage stays mounted, so an edit made after the
                          click would be written by a confirmation the operator already
                          approved against different values. -->
-                    <n-form label-placement="top" :disabled="bulk.collecting.value">
+                    <n-form label-placement="top" :disabled="bulk.collecting.value || !canWriteOrg">
+                        <n-form-item label="Components">
+                            <n-radio-group v-model:value="bulkSelector.form" size="small"
+                                data-testid="bulk-selector-form">
+                                <n-radio-button v-for="o in SELECTOR_FORM_OPTIONS" :key="o.value"
+                                    :value="o.value" :label="o.label" />
+                            </n-radio-group>
+                        </n-form-item>
+                        <n-space v-if="bulkSelector.form !== 'EXPLICIT'" style="margin-bottom: 12px;">
+                            <n-input v-model:value="bulkSelector.type" size="small" style="width: 220px;"
+                                placeholder="Ecosystem (purl type), e.g. deb" />
+                            <n-input v-if="bulkSelector.form === 'NAMESPACE'" v-model:value="bulkSelector.namespace"
+                                size="small" style="width: 220px;" placeholder="Namespace, e.g. debian" />
+                        </n-space>
+                        <n-form-item v-if="bulkSelector.form !== 'EXPLICIT'" label="Scope">
+                            <n-radio-group v-model:value="bulkSelector.scope" size="small"
+                                data-testid="bulk-selector-scope">
+                                <n-radio v-for="o in SELECTOR_SCOPE_OPTIONS" :key="o.value" :value="o.value"
+                                    :label="o.label" />
+                            </n-radio-group>
+                        </n-form-item>
                         <n-form-item label="Level of support">
                             <n-select v-model:value="bulkForm.levelOfSupport"
-                                :options="LEVEL_OPTIONS" placeholder="Not stated" />
+                                :options="LEVEL_OF_SUPPORT_OPTIONS" placeholder="Not stated" />
                         </n-form-item>
                         <n-form-item label="Who the claim is about">
                             <n-select v-model:value="bulkForm.party"
@@ -742,11 +783,27 @@
                                 placeholder="Must be true of EVERY component in the selection." />
                         </n-form-item>
                         <n-form-item label="End of support (optional)">
+                            <n-radio-group v-model:value="bulkForm.endOfSupportMode" size="small"
+                                data-testid="bulk-eos-mode">
+                                <n-radio value="DATE" label="Date" />
+                                <n-radio value="UNKNOWN" label="Justified unknown" />
+                            </n-radio-group>
+                        </n-form-item>
+                        <n-form-item v-if="bulkForm.endOfSupportMode !== 'UNKNOWN'" :show-label="false">
                             <n-date-picker v-model:formatted-value="bulkForm.endOfSupportDate"
                                 value-format="yyyy-MM-dd" type="date" clearable
                                 style="width: 100%;" />
                         </n-form-item>
-                        <n-alert v-if="bulkForm.endOfSupportDate" type="warning"
+                        <template v-else>
+                            <n-form-item label="Why the end-of-support date cannot be given">
+                                <n-select v-model:value="bulkForm.endOfSupportUnknownCode"
+                                    :options="END_OF_SUPPORT_UNKNOWN_OPTIONS" placeholder="Choose a reason" />
+                            </n-form-item>
+                            <n-form-item label="Explanation (required for Other; stays in ReARM)">
+                                <n-input v-model:value="bulkForm.endOfSupportUnknownText" type="textarea" :rows="2" />
+                            </n-form-item>
+                        </template>
+                        <n-alert v-if="bulkForm.endOfSupportMode !== 'UNKNOWN' && bulkForm.endOfSupportDate" type="warning"
                             :show-icon="false" style="font-size: 12px; margin-bottom: 12px;">
                             This one date will be published as a manufacturer-stated
                             end-of-support fact for every component in the selection, and it
@@ -764,7 +821,61 @@
                         style="margin-top: 8px;">{{ bulk.error.value }}</n-alert>
                 </div>
 
+                <!-- CONFIRM of the Supplier half: the server's count, then one sweep -->
+                <div v-else-if="bulkStage === 'confirm' && bulkTab === 'supplier'">
+                    <n-alert :type="bulkSelectorCount?.overCap ? 'error' : 'warning'" :show-icon="true"
+                        style="margin-bottom: 12px;">
+                        <div style="font-size: 14px; font-weight: 600;" data-testid="bulk-selector-count">
+                            {{ bulkSupplierCountLine }}
+                        </div>
+                        <div style="font-size: 12px; margin-top: 6px;">
+                            Selector <strong>{{ bulkSupplierSelector.form === 'TYPE' ? 'ecosystem' : 'namespace' }}
+                                {{ selectorLabel(bulkSupplierSelector) }}</strong>,
+                            {{ bulkSupplierSelector.scope === 'RELEASE' ? 'in this release'
+                                : 'across the organization, every product' }}.
+                            There is no bulk undo.
+                        </div>
+                    </n-alert>
+                    <n-alert type="default" :show-icon="false" style="font-size: 12px;">
+                        Writing: supplier <strong>"{{ bulkSupplierForm.supplier }}"</strong>
+                        on the matching components that hold none.
+                        <div style="margin-top: 4px;">
+                            Audit reason (not exported):
+                            <strong>"{{ bulkSupplierForm.reason || '(none)' }}"</strong>
+                        </div>
+                    </n-alert>
+                </div>
                 <!-- CONFIRM: the count alone cannot catch a filter that silently reset -->
+                <div v-else-if="bulkStage === 'confirm' && bulkSelector.form !== 'EXPLICIT'">
+                    <n-alert :type="bulkSelectorCount?.overCap ? 'error' : 'warning'" :show-icon="true"
+                        style="margin-bottom: 12px;">
+                        <div style="font-size: 14px; font-weight: 600;" data-testid="bulk-selector-count">
+                            {{ bulkSelectorCountLine }}
+                        </div>
+                        <div style="font-size: 12px; margin-top: 6px;">
+                            Selector <strong>{{ bulkSelector.form === 'TYPE' ? 'ecosystem' : 'namespace' }}
+                                {{ selectorLabel(bulkSelector) }}</strong>,
+                            {{ bulkSelector.scope === 'RELEASE' ? 'in this release'
+                                : 'across the organization, every product' }}.
+                            There is no bulk undo.
+                        </div>
+                    </n-alert>
+                    <n-alert type="default" :show-icon="false" style="font-size: 12px;">
+                        Writing: level
+                        <strong>{{ levelOfSupportLabel(bulkForm.levelOfSupport) }}</strong>;
+                        justification <strong>"{{ bulkForm.justification || '(none)' }}"</strong>;
+                        claim is about
+                        <strong>{{ partyLabel(bulkForm.party) }}</strong>
+                        <span v-if="bulkForm.endOfSupportMode === 'UNKNOWN'">; end of support not available
+                            (<strong>{{ justifiedUnknownLabel(bulkForm.endOfSupportUnknownCode) }}</strong>)</span>
+                        <span v-else-if="bulkForm.endOfSupportDate">; end of support
+                            <strong>{{ bulkForm.endOfSupportDate }}</strong></span>.
+                        <div style="margin-top: 4px;">
+                            Audit reason (not exported):
+                            <strong>"{{ bulkForm.reason }}"</strong>
+                        </div>
+                    </n-alert>
+                </div>
                 <div v-else-if="bulkStage === 'confirm'">
                     <n-alert type="warning" :show-icon="true" style="margin-bottom: 12px;">
                         <div style="font-size: 14px; font-weight: 600;">
@@ -789,11 +900,13 @@
                     </ul>
                     <n-alert type="default" :show-icon="false" style="font-size: 12px;">
                         Writing: level
-                        <strong>{{ bulkForm.levelOfSupport || 'not stated' }}</strong>;
+                        <strong>{{ levelOfSupportLabel(bulkForm.levelOfSupport) }}</strong>;
                         justification <strong>"{{ bulkForm.justification || '(none)' }}"</strong>;
                         claim is about
                         <strong>{{ partyLabel(bulkForm.party) }}</strong>
-                        <span v-if="bulkForm.endOfSupportDate">; end of support
+                        <span v-if="bulkForm.endOfSupportMode === 'UNKNOWN'">; end of support not available
+                            (<strong>{{ justifiedUnknownLabel(bulkForm.endOfSupportUnknownCode) }}</strong>)</span>
+                        <span v-else-if="bulkForm.endOfSupportDate">; end of support
                             <strong>{{ bulkForm.endOfSupportDate }}</strong></span>.
                         <div style="margin-top: 4px;">
                             Audit reason (not exported):
@@ -814,11 +927,19 @@
                     <n-alert
                         :type="bulkResult.failed || bulkResult.aborted ? 'warning' : 'success'"
                         :show-icon="true">
-                        {{ bulkResult.applied }} attested.
+                        <span data-testid="bulk-result-counts">{{ bulkResult.matched }} matched,
+                            {{ bulkResult.applied }} {{ bulkResultHalf === 'supplier' ? 'assigned a supplier' : 'attested' }}.</span>
                         <span v-if="bulkResult.skippedRoot">
                             {{ bulkResult.skippedRoot }} skipped as the release's own
                             {{ bulkResult.skippedRoot === 1 ? 'component' : 'components' }}.</span>
+                        <span v-if="bulkResult.skippedHasEndOfSupport">
+                            {{ bulkResult.skippedHasEndOfSupport }} skipped: already hold an end of support.</span>
+                        <span v-if="bulkResult.skippedHasSupplier"> {{ bulkResult.skippedHasSupplier }} skipped: already hold a supplier.</span>
                         <span v-if="bulkResult.failed"> {{ bulkResult.failed }} failed.</span>
+                        <div v-if="bulkResult.bulkActs.length" style="font-size: 12px; margin-top: 4px;"
+                            data-testid="bulk-result-act" :data-bulk-acts="bulkResult.bulkActs.join(',')">
+                            {{ bulkResult.bulkActs.length > 1 ? `Recorded as ${bulkResult.bulkActs.length} bulk changes.` : 'Recorded as one bulk change.' }}
+                        </div>
                     </n-alert>
                     <!-- Not hidden: on a fresh UNATTESTED walk this should be zero, so a
                          non-zero count means a colleague attested one of these between the
@@ -879,26 +1000,89 @@
                     </div>
                 </div>
 
+                <!-- The Supplier half (FDAW-15 3.6): the two selector forms only, one supplier sweep
+                     recorded as one SUPPLIER act; organization write, like the support half. -->
+                <div v-if="bulkStage === 'compose' && bulkTab === 'supplier'">
+                    <n-alert v-if="!canWriteOrg" type="info" :show-icon="true" style="margin-bottom: 12px;"
+                        data-testid="bulk-supplier-org-write">
+                        {{ BULK_SUPPLIER_ORG_WRITE_SENTENCE }}
+                    </n-alert>
+                    <n-alert type="warning" :show-icon="true" style="margin-bottom: 12px;">
+                        This writes the same supplier to every matching component that holds none.
+                        A component that already holds a supplier is skipped, never replaced.
+                    </n-alert>
+                    <n-form label-placement="top" :disabled="bulkSupplierCounting || !canWriteOrg">
+                        <n-form-item label="Components">
+                            <n-radio-group v-model:value="bulkSupplierSelector.form" size="small"
+                                data-testid="bulk-supplier-selector-form">
+                                <n-radio-button v-for="o in SUPPLIER_SELECTOR_FORM_OPTIONS" :key="o.value"
+                                    :value="o.value" :label="o.label" />
+                            </n-radio-group>
+                        </n-form-item>
+                        <n-space style="margin-bottom: 12px;">
+                            <n-input v-model:value="bulkSupplierSelector.type" size="small" style="width: 220px;"
+                                placeholder="Ecosystem (purl type), e.g. deb" />
+                            <n-input v-if="bulkSupplierSelector.form === 'NAMESPACE'"
+                                v-model:value="bulkSupplierSelector.namespace"
+                                size="small" style="width: 220px;" placeholder="Namespace, e.g. debian" />
+                        </n-space>
+                        <n-form-item label="Scope">
+                            <n-radio-group v-model:value="bulkSupplierSelector.scope" size="small">
+                                <n-radio v-for="o in SELECTOR_SCOPE_OPTIONS" :key="o.value" :value="o.value"
+                                    :label="o.label" />
+                            </n-radio-group>
+                        </n-form-item>
+                        <n-form-item label="Supplier">
+                            <n-input v-model:value="bulkSupplierForm.supplier" :maxlength="SUPPLIER_MAX_LENGTH"
+                                data-testid="bulk-supplier-value" placeholder="The third-party supplier's name" />
+                        </n-form-item>
+                        <n-form-item label="Reason for this sweep (audit only, never exported)">
+                            <n-input v-model:value="bulkSupplierForm.reason" :maxlength="SUPPLIER_REASON_MAX_LENGTH"
+                                placeholder="Why this batch is being written." />
+                        </n-form-item>
+                    </n-form>
+                    <n-alert v-for="e in bulkSupplierErrors" :key="e" type="error" :show-icon="false"
+                        style="margin-top: 8px; font-size: 12px;">{{ e }}</n-alert>
+                    <n-alert v-if="bulk.error.value" type="error" :show-icon="true"
+                        style="margin-top: 8px;">{{ bulk.error.value }}</n-alert>
+                </div>
                 <template #footer>
                     <n-space justify="end">
                         <n-button size="small" :disabled="bulk.submitting.value"
                             @click="bulkModalOpen = false">
                             {{ bulkStage === 'done' ? 'Close' : 'Cancel' }}
                         </n-button>
-                        <n-button v-if="bulkStage === 'compose'" size="small" type="primary"
-                            :disabled="bulkErrors.length > 0 || bulk.collecting.value"
+                        <n-button v-if="bulkStage === 'compose' && bulkTab === 'support'" size="small" type="primary"
+                            :disabled="bulkErrors.length > 0 || bulk.collecting.value || !canWriteOrg"
                             :loading="bulk.collecting.value"
                             @click="collectBulkTargets">Review selection</n-button>
+                        <n-button v-if="bulkStage === 'compose' && bulkTab === 'supplier'" size="small" type="primary"
+                            :disabled="bulkSupplierErrors.length > 0 || bulkSupplierCounting || !canWriteOrg"
+                            :loading="bulkSupplierCounting"
+                            data-testid="bulk-supplier-review"
+                            @click="collectSupplierCount">Review selection</n-button>
                         <n-button v-if="bulkStage === 'confirm' && !bulk.submitting.value"
                             size="small" @click="bulkBackToCompose">Back</n-button>
-                        <n-button v-if="bulkStage === 'confirm'" size="small" type="error"
-                            :disabled="bulk.submitting.value || !bulkCollected.ids.length
-                                || bulkErrors.length > 0"
+                        <n-button v-if="bulkStage === 'confirm' && bulkTab === 'supplier'" size="small" type="error"
+                            :disabled="bulk.submitting.value || bulkSupplierErrors.length > 0 || !canWriteOrg
+                                || !bulkSelectorCount || bulkSelectorCount.overCap || !bulkSelectorCount.matched"
                             :loading="bulk.submitting.value"
+                            data-testid="bulk-supplier-confirm"
+                            @click="runBulkSupplier">
+                            Assign to {{ bulkSelectorCount?.matched ?? 0 }} components</n-button>
+                        <n-button v-if="bulkStage === 'confirm' && bulkTab !== 'supplier'" size="small" type="error"
+                            :disabled="bulk.submitting.value || bulkErrors.length > 0
+                                || (bulkSelector.form === 'EXPLICIT' ? !bulkCollected.ids.length
+                                    : (!bulkSelectorCount || bulkSelectorCount.overCap || !bulkSelectorCount.matched))"
+                            :loading="bulk.submitting.value"
+                            data-testid="bulk-confirm"
                             @click="runBulkAttest">
-                            Attest {{ bulkCollected.ids.length }} components
+                            <template v-if="bulkSelector.form === 'EXPLICIT'">
+                                Attest {{ bulkCollected.ids.length }} components</template>
+                            <template v-else>Apply to {{ bulkSelectorCount?.matched ?? 0 }} components</template>
                         </n-button>
-                        <n-button v-if="bulkStage === 'confirm' && bulk.submitting.value"
+                        <n-button v-if="bulkStage === 'confirm' && bulk.submitting.value
+                                && bulkSelector.form === 'EXPLICIT'"
                             size="small" @click="bulk.requestCancel()">Stop after this batch</n-button>
                     </n-space>
                 </template>
@@ -907,7 +1091,8 @@
                 v-model:show="attestModalOpen"
                 preset="card"
                 style="width: 640px;"
-                title="Record support attestation">
+                :title="attestTarget?.kind === 'vendored' ? 'Record support attestation (vendored component)'
+                    : 'Record support attestation'">
                 <div v-if="attestLoading"><n-spin size="small" /> Loading current attestation...</div>
                 <div v-else>
                     <n-alert v-if="attestForm.isUnRetract()" type="warning" :show-icon="true"
@@ -923,7 +1108,7 @@
                              perform -- it emptied the box, sent nothing, and reported
                              success. -->
                         <n-select v-model:value="attestForm.form.levelOfSupport"
-                            :options="LEVEL_OPTIONS" placeholder="Not stated" />
+                            :options="LEVEL_OF_SUPPORT_OPTIONS" placeholder="Not stated" />
                     </n-form-item>
                     <n-form-item label="Who the claim is about">
                         <n-select v-model:value="attestForm.form.party"
@@ -941,7 +1126,29 @@
                          component-level box was a lie about the storage model -- a
                          notes-only edit went nowhere, and notes saved with one date landed
                          on that milestone alone. -->
-                    <n-form-item v-for="m in MILESTONE_FIELDS" :key="m.type" :label="m.label">
+                    <!-- End of support is a date OR a justified unknown (FDAW-14 3.9). -->
+                    <n-form-item label="End of support is">
+                        <n-radio-group v-model:value="attestForm.form.endOfSupportMode" size="small"
+                            data-testid="attest-eos-mode">
+                            <n-radio value="DATE" label="Date" />
+                            <n-radio value="UNKNOWN" label="Justified unknown" />
+                        </n-radio-group>
+                    </n-form-item>
+                    <template v-if="attestForm.form.endOfSupportMode === 'UNKNOWN'">
+                        <n-alert v-if="attestForm.replacesDate()" type="warning" :show-icon="true"
+                            style="margin-bottom: 12px;" data-testid="attest-replace-date">
+                            Replace the date {{ attestForm.form.endOfSupportDate }} with a justified unknown
+                        </n-alert>
+                        <n-form-item label="Why the end-of-support date cannot be given">
+                            <n-select v-model:value="attestForm.form.endOfSupportUnknownCode"
+                                :options="END_OF_SUPPORT_UNKNOWN_OPTIONS" placeholder="Choose a reason" />
+                        </n-form-item>
+                        <n-form-item label="Explanation (required for Other; stays in ReARM)">
+                            <n-input v-model:value="attestForm.form.endOfSupportUnknownText" type="textarea" :rows="2" />
+                        </n-form-item>
+                    </template>
+                    <n-form-item v-for="m in MILESTONE_FIELDS.filter(x => x.type !== 'END_OF_SUPPORT'
+                            || attestForm.form.endOfSupportMode !== 'UNKNOWN')" :key="m.type" :label="m.label">
                         <n-space vertical style="width: 100%;">
                             <n-date-picker
                                 v-model:formatted-value="attestForm.form[m.field]"
@@ -970,6 +1177,8 @@
 
                     <n-form-item v-if="attestForm.isUnRetract()
                         || attestForm.form.clearJustification
+                        || attestForm.form.clearEndOfSupportUnknown
+                        || attestForm.replacesDate()
                         || attestForm.form.clearMilestones.length"
                         label="Reason for this edit (audit only, never exported)">
                         <n-input v-model:value="attestForm.form.reason"
@@ -1015,6 +1224,10 @@
                         <n-checkbox v-model:checked="attestForm.form.clearJustification">
                             Clear the justification
                         </n-checkbox>
+                        <n-checkbox v-model:checked="attestForm.form.clearEndOfSupportUnknown"
+                            data-testid="attest-clear-unknown" style="margin-left: 12px;">
+                            Clear the justified unknown
+                        </n-checkbox>
                         <n-form-item label="Clear dates" style="margin-top: 8px;">
                             <n-select v-model:value="attestForm.form.clearMilestones"
                                 multiple clearable :options="MILESTONE_CLEAR_OPTIONS"
@@ -1036,6 +1249,11 @@
                          A requirement stated only where the operator is not looking is not
                          stated -- but stating it TWICE is its own confusion, so there is one
                          renderer and it is this one. -->
+                    <!-- FDAW-161 3.8: a warning, not an error; the single write is saved as entered -->
+                    <n-alert v-if="attestForm.claimConflict()" type="warning" :show-icon="true"
+                        data-testid="attest-claim-conflict" style="margin-bottom: 12px;">
+                        {{ SUPPORT_CLAIM_CONFLICT_WARNING }}
+                    </n-alert>
                     <div v-if="!attestLoading && !attestSaving && attestForm.errors().length"
                         style="margin-bottom: 8px; font-size: 12px; color: #d03050;
                                text-align: left; max-width: 560px;">
@@ -1049,6 +1267,146 @@
                                 || !attestForm.canSubmit()"
                             :loading="attestSaving"
                             @click="saveAttestation">Save</n-button>
+                    </n-space>
+                </template>
+            </n-modal>
+            <!-- Component overlay editor (FDAW-15 3.6): read-only with the sentence, no Save, for a
+                 caller without organization write. Text bindings only: every value is the server's. -->
+            <n-modal
+                v-model:show="overlayModalOpen"
+                preset="card"
+                style="width: 560px;"
+                title="Supplier and licence"
+                data-testid="overlay-editor">
+                <div v-if="overlayLoading"><n-spin size="small" /> Loading the stored supplier and licence...</div>
+                <div v-else>
+                    <n-alert v-if="overlayAccess.readOnly" type="info" :show-icon="true" style="margin-bottom: 12px;"
+                        data-testid="overlay-org-write">
+                        {{ overlayAccess.sentence }}
+                    </n-alert>
+                    <n-form label-placement="top" :disabled="overlayAccess.readOnly">
+                        <n-form-item label="Third-party supplier">
+                            <n-input v-model:value="overlayForm.supplier" :maxlength="OVERLAY_SUPPLIER_MAX_LENGTH" />
+                            <n-tag v-if="overlayStored?.supplierBulkAct" size="small" style="margin-left: 6px;"
+                                data-testid="overlay-supplier-bulk">bulk</n-tag>
+                        </n-form-item>
+                        <n-form-item label="Third-party licence (SPDX expression)">
+                            <n-input v-model:value="overlayForm.licence" :maxlength="OVERLAY_LICENCE_MAX_LENGTH"
+                                placeholder="e.g. MIT OR Apache-2.0" />
+                        </n-form-item>
+                        <n-form-item label="Reason (audit only, never exported)">
+                            <n-input v-model:value="overlayForm.reason" type="textarea" :rows="2"
+                                :maxlength="OVERLAY_REASON_MAX_LENGTH" />
+                        </n-form-item>
+                    </n-form>
+                    <div v-if="overlayStored?.assertedAt" style="font-size: 12px; color: #999;">
+                        Revision {{ overlayStored.revision }}, by {{ overlayStored.assertedByName || 'an unknown user' }}
+                        at {{ overlayStored.assertedAt }}
+                    </div>
+                    <n-alert v-for="e in overlayErrors" :key="e" type="error" :show-icon="false"
+                        style="margin-top: 8px; font-size: 12px;">{{ e }}</n-alert>
+                </div>
+                <template #footer>
+                    <n-space justify="end">
+                        <n-button size="small" @click="cancelOverlayEditor">
+                            {{ overlayAccess.readOnly ? 'Close' : 'Cancel' }}</n-button>
+                        <n-button v-if="!overlayAccess.readOnly" size="small" type="primary"
+                            :disabled="overlayLoading || overlaySaving || overlayErrors.length > 0
+                                || !overlaySendsAnything(overlayForm, overlayStored)"
+                            :loading="overlaySaving"
+                            data-testid="overlay-save"
+                            @click="saveOverlay">Save</n-button>
+                    </n-space>
+                </template>
+            </n-modal>
+            <!-- Describe a vendored component (FDAW-15 3.6): the identifier the server will mint, the
+                 copy source for an enabled editor only (F-17), the node's own name and version on Save. -->
+            <n-modal
+                v-model:show="vendoredEditorOpen"
+                preset="card"
+                style="width: 600px;"
+                :title="vendoredEditorRow ? 'Describe ' + vendoredLabel(vendoredEditorRow) : 'Describe'"
+                data-testid="vendored-editor">
+                <div v-if="vendoredEditorLoading"><n-spin size="small" /> Loading the identifier...</div>
+                <div v-else-if="vendoredEditorSeed">
+                    <n-alert v-if="vendoredEditorSeed.readOnly" type="info" :show-icon="true" style="margin-bottom: 12px;"
+                        data-testid="vendored-org-write">
+                        {{ VENDORED_ORG_WRITE_SENTENCE }}
+                    </n-alert>
+                    <div style="font-size: 13px; margin-bottom: 10px; word-break: break-all;"
+                        data-testid="vendored-identifier">
+                        Identifier: {{ vendoredEditorSeed.identifier }}
+                        <div style="font-size: 12px; color: #999;">{{ VENDORED_IDENTIFIER_NOTE }}</div>
+                    </div>
+                    <n-form label-placement="top" :disabled="vendoredEditorSeed.readOnly">
+                        <n-form-item v-if="!vendoredEditorSeed.readOnly && vendoredCopyOptions.length"
+                            :label="VENDORED_COPY_FROM_LABEL">
+                            <n-select :value="vendoredCopyChoice" :options="vendoredCopyOptions" clearable
+                                data-testid="vendored-copy-from" @update:value="onVendoredCopyFrom" />
+                            <div style="font-size: 12px; color: #999; margin-left: 8px;">{{ VENDORED_COPY_FROM_HINT }}</div>
+                        </n-form-item>
+                        <n-form-item label="Origin">
+                            <n-input v-model:value="vendoredForm.origin" :maxlength="VENDORED_LINE_MAX_LENGTH" />
+                        </n-form-item>
+                        <n-form-item label="Supplier">
+                            <n-input v-model:value="vendoredForm.supplier" :maxlength="VENDORED_LINE_MAX_LENGTH" />
+                        </n-form-item>
+                        <n-form-item label="Licence (SPDX)">
+                            <n-input v-model:value="vendoredForm.licence" :maxlength="VENDORED_LINE_MAX_LENGTH" />
+                        </n-form-item>
+                        <n-form-item label="Description">
+                            <n-input v-model:value="vendoredForm.description" type="textarea" :rows="3"
+                                :maxlength="VENDORED_TEXT_MAX_LENGTH" />
+                        </n-form-item>
+                        <n-form-item label="Reason (audit only, never exported)">
+                            <n-input v-model:value="vendoredForm.reason" :maxlength="VENDORED_TEXT_MAX_LENGTH" />
+                        </n-form-item>
+                    </n-form>
+                    <template v-if="!vendoredEditorSeed.readOnly">
+                        <n-alert v-for="e in vendoredFormErrors" :key="e" type="error" :show-icon="false"
+                            style="margin-top: 8px; font-size: 12px;">{{ e }}</n-alert>
+                    </template>
+                </div>
+                <template #footer>
+                    <n-space justify="end">
+                        <n-button size="small" @click="cancelVendoredDescribe">
+                            {{ vendoredEditorSeed?.readOnly ? 'Close' : 'Cancel' }}</n-button>
+                        <n-button v-if="vendoredEditorSeed && !vendoredEditorSeed.readOnly" size="small" type="primary"
+                            :disabled="vendoredEditorLoading || vendoredEditorSaving || vendoredFormErrors.length > 0
+                                || !vendoredFormSends"
+                            :loading="vendoredEditorSaving"
+                            data-testid="vendored-save"
+                            @click="saveVendoredDescription">Save</n-button>
+                    </n-space>
+                </template>
+            </n-modal>
+            <!-- Remove a vendored description: a reason and the consequence sentence first (3.10). -->
+            <n-modal
+                v-model:show="vendoredRemoveOpen"
+                preset="card"
+                style="width: 560px;"
+                title="Remove description"
+                data-testid="vendored-remove-dialog">
+                <div v-if="vendoredRemoveRow">
+                    <n-alert type="warning" :show-icon="true" style="margin-bottom: 12px;"
+                        data-testid="vendored-remove-sentence">
+                        {{ vendoredRemoveSentence(vendoredRemoveRow) }}
+                    </n-alert>
+                    <n-form label-placement="top">
+                        <n-form-item label="Reason (required; audit only, never exported)">
+                            <n-input v-model:value="vendoredRemoveReason" :maxlength="VENDORED_TEXT_MAX_LENGTH"
+                                data-testid="vendored-remove-reason" />
+                        </n-form-item>
+                    </n-form>
+                </div>
+                <template #footer>
+                    <n-space justify="end">
+                        <n-button size="small" @click="vendoredRemoveOpen = false">Cancel</n-button>
+                        <n-button size="small" type="error"
+                            :disabled="vendoredRemoving || !canWriteOrg || !vendoredRemoveReason.trim()"
+                            :loading="vendoredRemoving"
+                            data-testid="vendored-remove-confirm"
+                            @click="confirmVendoredRemove">Remove description</n-button>
                     </n-space>
                 </template>
             </n-modal>
@@ -1312,6 +1670,8 @@
                 <n-alert v-if="teaBanner" data-testid="tea-public-banner" type="error" :closable="false" style="margin: 4px 0;">
                     {{ teaBanner }}
                 </n-alert>
+                <upstream-ingested-marker v-if="upstreamMarkerAvailable && upstreamMarkerOrg" subject="RELEASE" :org-uuid="upstreamMarkerOrg"
+                                          :uuid="releaseUuid" :is-org-admin="isOrgAdmin" @snapshot-artifacts="onSnapshotArtifacts" />
             </div>
         </div>
 
@@ -1625,9 +1985,24 @@
                                 v-if="sbomViewMode === 'list' && isWritable
                                     && sbomAppliedFilter === 'UNATTESTED'"
                                 size="small" type="primary" ghost
-                                @click="openBulkAttest">
+                                :disabled="!canWriteOrg"
+                                :title="canWriteOrg ? '' : ATTEST_ALL_ORG_WRITE_SENTENCE"
+                                @click="openBulkAttest()">
                                 Attest all shown
                             </n-button>
+                            <!-- Under isWritable, not canWriteOrg: its Missing hashes half is
+                                 COMPONENT WRITE (F-32). The support half gates itself. -->
+                            <n-button
+                                v-if="sbomViewMode === 'list' && isWritable"
+                                size="small" ghost data-testid="bulk-assessment"
+                                @click="openBulkAttest()">
+                                Bulk assessment
+                            </n-button>
+                            <div v-if="sbomViewMode === 'list' && isWritable && sbomAppliedFilter === 'UNATTESTED'
+                                    && !canWriteOrg"
+                                data-testid="attest-all-org-write" style="flex-basis: 100%; font-size: 12px;">
+                                {{ ATTEST_ALL_ORG_WRITE_SENTENCE }}
+                            </div>
                             <n-radio-group v-model:value="sbomViewMode" size="small" @update:value="handleSbomViewModeChange">
                                 <n-radio-button value="list" label="List" />
                                 <n-radio-button value="tree" label="Tree" />
@@ -1717,6 +2092,55 @@
                         <div v-else>
                             <p>Open this tab to load SBOM components.</p>
                         </div>
+                        <!-- Software components without an identifier (FDAW-15 3.6, FDAW-98): the keyless nodes of the
+                             release's merged SBOM. For a reader it lists and offers no action; the
+                             actions are disabled with the sentence without organization write.
+                             Text bindings only: every value comes from the SBOM and the server. -->
+                        <n-collapse v-if="vendoredLoaded || vendoredError" style="margin-top: 12px;"
+                            v-model:expanded-names="vendoredExpanded" data-testid="unidentified-components">
+                            <n-collapse-item :title="vendoredPanelTitle(vendoredRows)" name="unidentified">
+                                <n-alert v-if="vendoredError" type="error" :show-icon="false" style="font-size: 12px;">
+                                    {{ vendoredError }}</n-alert>
+                                <n-alert v-if="isWritable && !canWriteOrg && vendoredRows.length" type="info"
+                                    :show-icon="true" style="margin-bottom: 8px; font-size: 12px;"
+                                    data-testid="unidentified-org-write">
+                                    {{ VENDORED_ORG_WRITE_SENTENCE }}
+                                </n-alert>
+                                <p v-if="!vendoredError && !vendoredRows.length" style="font-size: 12px;"
+                                    data-testid="unidentified-empty">{{ VENDORED_EMPTY_TEXT }}</p>
+                                <table v-else-if="vendoredRows.length" style="width: 100%; font-size: 12px;">
+                                    <tr v-for="{ v, actions } in vendoredRowsView" :key="(v.group || '') + '/' + v.name + '@' + (v.version ?? '')"
+                                        data-testid="unidentified-row">
+                                        <td>{{ v.group ? v.group + ':' : '' }}{{ v.name }}</td>
+                                        <td>{{ v.version }}</td>
+                                        <td><n-tag size="small" data-testid="vendored-state">{{ vendoredStateTag(v) }}</n-tag></td>
+                                        <td style="word-break: break-all;">{{ v.described ? v.key : '' }}</td>
+                                        <td>
+                                            <n-space size="small" align="center">
+                                                <n-button v-if="actions.describe.shown"
+                                                    size="small" data-testid="vendored-describe"
+                                                    :disabled="actions.describe.disabled"
+                                                    @click="openVendoredDescribe(v)">Describe</n-button>
+                                                <span v-if="actions.refusal"
+                                                    data-testid="vendored-refusal" style="color: #999;">
+                                                    {{ actions.refusal }}</span>
+                                                <n-button v-if="actions.attest.shown"
+                                                    size="small" type="primary" ghost data-testid="vendored-attest"
+                                                    :disabled="actions.attest.disabled"
+                                                    @click="openVendoredAttestForm(v)">Attest</n-button>
+                                                <n-button v-if="actions.remove.shown"
+                                                    size="small" type="error" ghost data-testid="vendored-remove"
+                                                    :disabled="actions.remove.disabled"
+                                                    @click="openVendoredRemove(v)">Remove description</n-button>
+                                            </n-space>
+                                        </td>
+                                    </tr>
+                                </table>
+                                <p v-if="vendoredNoSbomNote(vendoredRows, updatedRelease.componentDetails?.type)"
+                                    style="font-size: 12px; color: #999;" data-testid="unidentified-no-sbom-note">
+                                    {{ VENDORED_NO_SBOM_NOTE }}</p>
+                            </n-collapse-item>
+                        </n-collapse>
                     </div>
                         </n-tab-pane>
                         <n-tab-pane name="hbomSub" :tab="`HBOM Components${hbomComponents.length ? ' · ' + hbomComponents.length : ''}`">
@@ -1823,12 +2247,12 @@
                          the assessment block -- three copies of one fact, which is how they
                          come to disagree. -->
                     <div class="container">
-                        <h3>Assessment justification for this release</h3>
+                        <h3>Cover summary for this release</h3>
                         <p class="text-muted" style="max-width: 760px;">
                             Overrides the organization default below, for this release only.
                             Leave it empty to inherit. Clearing a saved override returns this
                             release to the default &mdash; it does not remove the
-                            justification from the generated documents.
+                            cover summary from the generated documents.
                         </p>
                         <n-input v-model:value="releaseNarrative" type="textarea" :rows="5"
                             style="max-width: 760px;"
@@ -1839,7 +2263,7 @@
                         <div style="margin-top: 8px;">
                             <n-button v-if="isWritable" size="small" type="primary"
                                 :disabled="!releaseNarrativeDirty" :loading="savingReleaseNarrative"
-                                @click="saveReleaseNarrative">Save justification</n-button>
+                                @click="saveReleaseNarrative">Save cover summary</n-button>
                             <span v-if="!releaseNarrativeIsOverridden" class="text-muted"
                                 style="font-size: 12px; margin-left: 10px;">
                                 This release currently inherits the organization default.
@@ -1857,7 +2281,7 @@
                                 style="max-width: 760px;" readonly :value="orgNarrativeDefault" />
                             <span v-else class="text-muted" style="font-size: 12px;">
                                 No organization default has been authored yet. With no override
-                                here either, generated documents carry no justification section.
+                                here either, a package that requires a cover summary cannot be built.
                             </span>
                         </div>
                     </div>
@@ -1900,6 +2324,7 @@
                             <div><strong>State: </strong>{{ teaView.publication.state }} ({{ teaView.publication.exposure }})</div>
                             <div v-if="teaView.publication.state === 'HIDDEN'" data-testid="tea-hidden"><strong>Hidden from TEA:</strong> TEA readers no longer see this release.</div>
                             <div v-if="teaConcealedLine" data-testid="tea-concealed">{{ teaConcealedLine }}</div>
+                            <div v-if="teaNoAggregateLine" data-testid="tea-no-aggregate">{{ teaNoAggregateLine }}</div>
                             <div><strong>TEA release id: </strong>{{ teaView.publication.uuid }}
                                 <Icon class="clickable" style="margin-left: 5px;" size="14" title="Copy" @click="copyToClipboard(teaView.publication.uuid)"><Copy20Regular/></Icon>
                             </div>
@@ -1912,6 +2337,8 @@
                             <div v-if="teaView.publication.lastPublishedDate"><strong>Last published: </strong>{{ new Date(teaView.publication.lastPublishedDate).toLocaleString('en-CA') }}<span v-if="teaView.publication.lastPublishedBy"> by {{ resolveUserById(teaView.publication.lastPublishedBy) }}</span></div>
                             <div v-if="teaView.publication.state === 'HIDDEN' && teaView.publication.lastHiddenDate"><strong>Hidden: </strong>{{ new Date(teaView.publication.lastHiddenDate).toLocaleString('en-CA') }}</div>
                         </div>
+                        <n-alert v-if="teaWithdrawnLine" type="warning" :show-icon="false" style="margin-bottom: 8px;" data-testid="tea-withdrawn-notice">{{ teaWithdrawnLine }}</n-alert>
+                        <div v-else-if="teaWithdrawn.failed" class="text-muted" style="margin-bottom: 8px;" data-testid="tea-withdrawn-unknown">{{ TEA_WITHDRAWN_UNKNOWN }}</div>
                         <n-data-table :data="teaCollections" :columns="teaCollectionsTableFields" :row-key="teaRowKey" />
                     </div>
                     <div class="container" v-else data-testid="tea-not-published">
@@ -1938,12 +2365,19 @@
                             :component-name="updatedRelease?.componentDetails?.name"
                             :kinds="regulatoryPackageKinds"
                             :is-writable="isWritable"
+                            :can-write-org="canWriteOrg"
+                            :can-write-finding-analysis="canWriteFindingAnalysisHere"
                             :installation-type="myUser?.installationType"
+                            :current-user="myUser?.uuid"
                             :names="teaPerspectiveNames()"
-                            :user-label="resolveUserById"
+                            :component-type="updatedRelease?.componentDetails?.type"
                             :narrative-override="releaseNarrativeBaseline"
                             :org-narrative="orgNarrativeDefault"
-                            @narrative-saved="onSubmissionNarrativeSaved" />
+                            :tea-view="teaView"
+                            :tea-acting="teaActing !== null"
+                            @narrative-saved="onSubmissionNarrativeSaved"
+                            @share="shareWithCustomers"
+                            @fix="onReadinessFix" />
                     </div>
                 </n-tab-pane>
                 <n-tab-pane name="meta" tab="Meta">
@@ -2037,6 +2471,40 @@
                             <n-alert v-if="deviceWindowError" type="error" :show-icon="true"
                                 style="font-size: 12px; max-width: 720px; margin-bottom: 10px;">
                                 {{ deviceWindowError }}
+                            </n-alert>
+                        </div>
+                        <!-- FDAW-74: the version the device shows its user, written into the release SBOM,
+                             the support addendum and the device support statement. Read and written by its
+                             own documents (useReleaseDisplayedVersion, reset and fenced on navigation); hidden
+                             while not loaded for THIS release and on a server without the field. -->
+                        <div v-if="releaseDisplayedVersionLoaded" data-testid="release-displayed-version-block">
+                            <h3 class="mt-3">Displayed version</h3>
+                            <n-alert type="default" :show-icon="false" style="font-size: 12px; margin-bottom: 10px; max-width: 720px;">
+                                {{ DISPLAYED_VERSION_INTRO }}
+                            </n-alert>
+                            <n-alert v-if="isShippedOrLater(updatedRelease.lifecycle)" type="warning" :show-icon="true"
+                                data-testid="release-displayed-version-shipped-note"
+                                style="font-size: 12px; margin-bottom: 10px; max-width: 720px;">
+                                {{ DISPLAYED_VERSION_SHIPPED_NOTE }}
+                            </n-alert>
+                            <n-space align="end" style="margin-bottom: 8px;">
+                                <n-input v-model:value="releaseDisplayedVersion" :placeholder="DISPLAYED_VERSION_PLACEHOLDER"
+                                    :maxlength="DISPLAYED_VERSION_MAX_LENGTH" show-count
+                                    :disabled="!isWritable || savingReleaseDisplayedVersion" style="width: 360px;"
+                                    data-testid="release-displayed-version-input"
+                                    @update:value="releaseDisplayedVersionError = null" />
+                                <n-button v-if="isWritable" size="small" type="primary" data-testid="release-displayed-version-save"
+                                    :disabled="!releaseDisplayedVersionDirty || savingReleaseDisplayedVersion"
+                                    :loading="savingReleaseDisplayedVersion"
+                                    @click="saveReleaseDisplayedVersion(false)">{{ DISPLAYED_VERSION_SAVE }}</n-button>
+                                <n-button v-if="isWritable && releaseDisplayedVersionIsSet" size="small" data-testid="release-displayed-version-clear"
+                                    :disabled="savingReleaseDisplayedVersion"
+                                    @click="saveReleaseDisplayedVersion(true)">{{ DISPLAYED_VERSION_CLEAR }}</n-button>
+                            </n-space>
+                            <div class="text-muted" style="font-size: 12px; max-width: 720px; margin-bottom: 8px;">{{ DISPLAYED_VERSION_HINT }}</div>
+                            <n-alert v-if="releaseDisplayedVersionError" type="error" :show-icon="true" data-testid="release-displayed-version-error"
+                                style="font-size: 12px; max-width: 720px; margin-bottom: 10px;">
+                                {{ releaseDisplayedVersionError }}
                             </n-alert>
                         </div>
                         <!-- SCORE-42: the licence ReARM declares on this release's SBOM node. On the
@@ -2208,6 +2676,7 @@
             :initial-severity-filter="currentSeverityFilter"
             :initial-type-filter="currentTypeFilter"
             :initial-kev-only="currentKevOnly"
+            :initial-show-suppressed="currentShowSuppressed"
             :initial-sort-key="currentSortKey"
             @refresh-data="handleRefreshVulnerabilityData"
         />
@@ -2365,6 +2834,7 @@ import SbomScorePanel from '@/components/SbomScorePanel.vue'
 import ArtifactScanStatusPanel from '@/components/ArtifactScanStatusPanel.vue'
 import ReleaseSubmissionsPanel from '@/components/ReleaseSubmissionsPanel.vue'
 import { submissionHistoryText, submissionsAvailable } from '@/utils/submissions'
+import { historyActionColumn, historyScopeColumn } from '@/utils/releaseHistoryRender'
 import VulnerabilityModal from '@/components/VulnerabilityModal.vue'
 import { fetchWithAuth } from '../utils/fetchClient'
 import { artifactDownloadUrl, downloadArtifactBytes, saveBlob } from '@/utils/artifactDownload'
@@ -2390,23 +2860,56 @@ import { formatNarrativeChange } from '@/utils/narrativeHistory'
 import { generatedArtifactRows, belongsToLabel, syntheticArtifactsAvailable, syntheticHistoryText, generatedArtifactDownloadRef, generatedArtifactOrigin } from '@/utils/generatedArtifacts'
 import { teaProfilesAvailable, teaSourceLabel } from '@/utils/teaProfile'
 import { teaActLabel, teaActProgress, type TeaAct, teaPublishConfirm, teaHideConfirm, teaPublicUrlText, teaPublishSummary, teaCollectionRows, teaEntryRows,
-    teaPublicationBanner, teaPublicationHistoryText, teaConcealedText, teaPublishedWithText, teaActErrorText } from '@/utils/teaPublication'
+    teaPublicationBanner, teaPublicationHistoryText, teaConcealedText, teaPublishedWithText, teaActErrorText,
+    teaNoSbomConfirmAvailable, teaPublishVariables, teaNoAggregateText, type TeaReleaseWithoutSbom } from '@/utils/teaPublication'
+import { loadTeaWithdrawn, teaMarkWithdrawn, teaWithdrawnNotice, TEA_WITHDRAWN_UNKNOWN, type TeaWithdrawnState } from '@/utils/teaWithdrawn'
+import { runTeaPublishFlow } from '@/utils/teaPublishFlow'
+import type { TeaShare } from '@/utils/teaPublication'
 import { formatSupportWindow } from '@/utils/supportWindowDisplay'
 import { isSchemaDriftError } from '@/utils/graphqlDriftFallback'
 import { deviceWindowVariables } from '@/utils/deviceSupportWindowInput'
 import graphqlQueries from '@/utils/graphqlQueries'
 import submissionQueries from '@/utils/submissionQueries'
+import { FDA_PREMARKET_SWITCH_OFF, fdaPremarketSwitchOf, FdaPremarketSwitchState } from '@/utils/fdaPremarketSwitch'
 import { coverageDisplay } from '@/utils/supportCoverageDisplay'
 import type { CoverageDisplay } from '@/utils/supportCoverageDisplay'
 import { useBulkAttest, validateBulkInput, emptyBulkForm, groupNotWritten } from '@/utils/useBulkAttest'
+import { hasOrgWrite, orgWriteSentence } from '@/utils/orgWrite'
+import { canWriteFindingAnalysis } from '@/utils/assessmentFields'
+import { componentPageWritable } from '@/utils/componentWrite'
+import { SELECTOR_FORM_OPTIONS, SELECTOR_SCOPE_OPTIONS, SELECTOR_OVER_CAP_TEXT, emptySelectorChoice, fetchSelectorCount,
+    isSelectorForm, selectorCountText, selectorLabel, submitBySelector, validateSelector,
+    SUPPLIER_SELECTOR_FORM_OPTIONS, SUPPLIER_SELECTOR_OVER_CAP_TEXT, SUPPLIER_MAX_LENGTH, SUPPLIER_REASON_MAX_LENGTH, emptySupplierSelectorChoice,
+    emptySupplierForm, submitSupplierBySelector, validateSupplierSweep } from '@/utils/bulkSelectorForm'
+import type { BulkSelectorChoice, BulkSupplierInput, SelectorCount } from '@/utils/bulkSelectorForm'
+import { OVERLAY_LICENCE_MAX_LENGTH, OVERLAY_REASON_MAX_LENGTH, OVERLAY_SUPPLIER_MAX_LENGTH, loadComponentOverlay,
+    overlayEditorAccess, overlayFormOf, overlaySendsAnything, overlayVariables, saveComponentOverlay,
+    validateOverlay } from '@/utils/overlayInput'
+import type { OverlayForm, StoredOverlay } from '@/utils/overlayInput'
+import { VENDORED_COPY_FROM_HINT, VENDORED_COPY_FROM_LABEL, VENDORED_EMPTY_TEXT, VENDORED_IDENTIFIER_NOTE,
+    VENDORED_NO_SBOM_NOTE, VENDORED_ORG_WRITE_SENTENCE,
+    copyVendoredDescription, describeVendored, describeVendoredVariables, loadUnidentifiedComponents,
+    loadVendoredSupportDetail, openVendoredEditor as loadVendoredEditorSeed, removeVendored, validateVendoredDescribe,
+    vendoredDescribeFormOf, vendoredLabel, vendoredNoSbomNote, vendoredPanelTitle, vendoredRemoveSentence,
+    vendoredRowActions,
+    vendoredSendsAnything, vendoredStateTag, VENDORED_LINE_MAX_LENGTH, VENDORED_TEXT_MAX_LENGTH } from '@/utils/vendoredComponents'
+import type { VendoredDescribeForm, VendoredEditorSeed, VendoredRow } from '@/utils/vendoredComponents'
+import { END_OF_SUPPORT_CODES, justifiedUnknownLabel, justifiedUnknownOptions } from '@/utils/justifiedUnknownLabels'
+import MissingHashesPanel from '@/components/MissingHashesPanel.vue'
 import type { BulkAttestInput, BulkCollectResult, BulkOutcome, NotWrittenGroup } from '@/utils/useBulkAttest'
 import { useAttestationForm } from '@/utils/useAttestationForm'
+import type { AttestTarget } from '@/utils/useAttestationForm'
 import type { LevelOfSupport, SupportMilestoneType, SupportParty } from '@/utils/supportAttestationInput'
+import { LEVEL_OF_SUPPORT_OPTIONS, levelOfSupportLabel, SUPPORT_CLAIM_CONFLICT_WARNING } from '@/utils/supportAttestationInput'
 import { loadSbomComponentSupportDetail } from '@/utils/sbomComponentSupportDetail'
-import { setSbomComponentSupportVars } from '@/utils/setSbomComponentSupport'
+import { setSbomComponentSupportVars, setVendoredComponentSupportVars } from '@/utils/setSbomComponentSupport'
 import { useReleaseSupportCoverage } from '@/utils/useReleaseSupportCoverage'
 import { useReleaseDeclaredLicense } from '@/utils/useReleaseDeclaredLicense'
 import { loadReleaseTagKeyOptions } from '@/utils/releaseTagKeyOptions'
+import { useReleaseDisplayedVersion } from '@/utils/useReleaseDisplayedVersion'
+import { DISPLAYED_VERSION_CLEAR, DISPLAYED_VERSION_CLEARED, DISPLAYED_VERSION_HINT, DISPLAYED_VERSION_INTRO,
+    DISPLAYED_VERSION_MAX_LENGTH, DISPLAYED_VERSION_PLACEHOLDER, DISPLAYED_VERSION_SAVE, DISPLAYED_VERSION_SAVED,
+    DISPLAYED_VERSION_SHIPPED_NOTE, displayedVersionHistoryText, isShippedOrLater } from '@/utils/displayedVersion'
 import { EXPRESSION_HINT, RELEASE_CLEARED, RELEASE_INTRO, RELEASE_PLACEHOLDER, RELEASE_SAVED, UNSUPPORTED_NOTE,
     effectiveLicenseLine, licenseUrlHref } from '@/utils/declaredLicense'
 import { useExportSupportSwitch } from '@/utils/useExportSupportSwitch'
@@ -2421,8 +2924,8 @@ import { Icon } from '@vicons/utils'
 import { BoxArrowUp20Regular, Info20Regular, Copy20Regular, QuestionCircle20Regular, ChevronLeft20Regular, ChevronRight20Regular } from '@vicons/fluent'
 import { UpCircleOutlined } from '@vicons/antd'
 import type { SelectOption } from 'naive-ui'
-import { DEVICE_RISK_DETAIL, DEVICE_RISK_LABEL, isDeviceRiskFlagged, isWithdrawnAttestation, supportTag,
-    WITHDRAWN_TAG } from '@/utils/supportStatusTag'
+import { DEVICE_RISK_DETAIL, DEVICE_RISK_LABEL, isDeviceRiskFlagged } from '@/utils/supportStatusTag'
+import { renderSupportCell } from '@/utils/supportCellRender'
 import { NAlert, NBadge, NProgress, NCheckbox, NButton, NCard, NCheckboxGroup, NDataTable, NDropdown, NForm, NFormItem, NRadio, NRadioGroup, NRadioButton, NSelect, NSpin, NSpace, NTabPane, NTabs, NTag, NText, NTooltip, NUpload, NIcon, NGrid, NGridItem as NGi, NInputGroup, NInput, NSwitch, NDatePicker, useNotification, useLoadingBar, NotificationType, DataTableColumns, NModal, NDynamicInput, NDescriptions, NDescriptionsItem, NCollapse, NCollapseItem } from 'naive-ui'
 import Swal from 'sweetalert2'
 import { ComputedRef, Ref, computed, h, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
@@ -2441,6 +2944,8 @@ import { resolveApprovalRoles } from '@/utils/approvalRoles'
 import { isLockedByOwnVote, isVotingClosed, myVotes, othersVoteCounts, VOTING_CLOSED_TITLE } from '@/utils/approvalMatrix'
 import { exportFindingsToPdf } from '@/utils/pdfExport'
 import { lifecycleLabel } from '@/utils/lifecycle'
+import UpstreamIngestedMarker from '@/components/upstream/UpstreamIngestedMarker.vue'
+import { isSnapshotArtifact, upstreamSourcesAvailable } from '@/utils/upstream'
 import { PackageURL } from 'packageurl-js'
 
 const route = useRoute()    
@@ -2653,6 +3158,24 @@ const releaseLicenseIsOverridden = releaseLicenseState.isOverridden
 const declaredLicenseSupported: ComputedRef<boolean> = computed((): boolean =>
     store.state.declaredLicenseSupported !== false)
 
+/**
+ * The displayed version of this release (FDAW-74 3.7): the composable's state, reset and fenced
+ * across releases as the licence block's is.
+ */
+const releaseDisplayedVersionState = useReleaseDisplayedVersion(graphqlClient as any)
+const releaseDisplayedVersion = releaseDisplayedVersionState.value
+const releaseDisplayedVersionLoaded = releaseDisplayedVersionState.loaded
+const savingReleaseDisplayedVersion = releaseDisplayedVersionState.saving
+const releaseDisplayedVersionError = releaseDisplayedVersionState.error
+const releaseDisplayedVersionDirty = releaseDisplayedVersionState.dirty
+const releaseDisplayedVersionIsSet = releaseDisplayedVersionState.isSet
+
+async function saveReleaseDisplayedVersion (clear: boolean) {
+    const outcome = await releaseDisplayedVersionState.save(clear)
+    if (outcome === 'saved') notify('success', 'Saved', DISPLAYED_VERSION_SAVED)
+    else if (outcome === 'cleared') notify('success', 'Saved', DISPLAYED_VERSION_CLEARED)
+}
+
 async function saveReleaseLicense (clear: boolean) {
     const outcome = await releaseLicenseState.save(clear)
     // Worded from the refreshed baseline, which the composable maps to saved or cleared.
@@ -2701,8 +3224,8 @@ async function saveReleaseNarrative () {
             // stating the opposite of what the operator had just done. OrgSettings gets this
             // right with the same else-branch.
             notify('success', 'Saved', releaseNarrativeBaseline.value
-                ? 'Release justification updated.'
-                : 'Release justification cleared; this release now inherits the organization default.')
+                ? 'Release cover summary updated.'
+                : 'Release cover summary cleared; this release now inherits the organization default.')
         } else {
             notify('warning', 'Save Warning', 'Save completed but no response received.')
         }
@@ -2966,6 +3489,7 @@ onMounted(async () => {
     // Not awaited, and it never rejects: keys, the Dependency-Track flag and polling never wait
     // on the licence block.
     void releaseLicenseState.load(updatedRelease.value.uuid, updatedRelease.value.org || updatedRelease.value.orgDetails?.uuid)
+    void releaseDisplayedVersionState.load(updatedRelease.value.uuid, updatedRelease.value.org || updatedRelease.value.orgDetails?.uuid)
     await fetchReleaseKeys()
     await loadDtrackConfigured()
     if (hasPendingStatuses()) ensureStatusPolling()
@@ -3004,6 +3528,16 @@ const pullRequest: ComputedRef<any> = computed((): any => {
 
 const releaseUuid: Ref<string> = ref(props.uuidprop ?? route.params.uuid.toString())
 const release: Ref<any> = ref({})
+
+// Upstream sources (ReARM Pro): the marker of a release an upstream source ingested, shown only
+// behind the edition gate; it reads its own data and names the artifacts of the ingested snapshot,
+// which the artifact table keeps read-only.
+const upstreamMarkerAvailable = computed((): boolean => upstreamSourcesAvailable(store.getters.myuser?.installationType))
+const upstreamMarkerOrg = computed((): string => release.value?.orgDetails?.uuid || release.value?.org || '')
+const snapshotArtifacts: Ref<ReadonlySet<string>> = ref(new Set<string>())
+function onSnapshotArtifacts (artifacts: string[]) {
+    snapshotArtifacts.value = new Set(artifacts)
+}
 /** A document round's release (RD2-24): shown as the round, without the software panels. */
 const isDocumentRound = computed(() => !!release.value?.document)
 const roundTask = ref<any>(null)
@@ -3395,7 +3929,10 @@ async function fetchHbomComponents (releaseUuid: string, forceRefresh: boolean =
 }
 // Lazy-load whichever BOM sub-tab (SBOM / HBOM) the user opens.
 function handleBomSubTabSwitch (subTab: string) {
-    if (subTab === 'sbomSub') loadSbomComponents()
+    if (subTab === 'sbomSub') {
+        loadSbomComponents()
+        loadVendoredPanel()
+    }
     else if (subTab === 'hbomSub') fetchHbomComponents(updatedRelease.value.uuid)
 }
 
@@ -3572,6 +4109,7 @@ async function goToRelease (uuid: string) {
     // piecemeal is how the tab label kept showing the old release's count over an empty
     // pane, and how a trailing debounce could re-mark the list loaded with A's rows.
     sbomPaging.reset()
+    resetVendoredPanel()
     // The gauge belongs to the release that was showing, and has its own fence for the same
     // reason: a coverage response for the previous release would caption this one with the
     // old disclosure count. Clearing the ref alone only handles the synchronous case.
@@ -3579,6 +4117,7 @@ async function goToRelease (uuid: string) {
     // The licence block's too: its effective line, override and baseline are the previous
     // release's, and its fence drops a response for that release still in flight.
     releaseLicenseState.reset()
+    releaseDisplayedVersionState.reset()
     sbomGraphLoaded.value = false
     sbomGraphByUuid.value = {}
     sbomGraphDirty.value = true
@@ -3597,6 +4136,7 @@ async function goToRelease (uuid: string) {
         seedDeviceWindow()
         seedReleaseNarrative()
         void releaseLicenseState.load(updatedRelease.value.uuid, updatedRelease.value.org || updatedRelease.value.orgDetails?.uuid)
+        void releaseDisplayedVersionState.load(updatedRelease.value.uuid, updatedRelease.value.org || updatedRelease.value.orgDetails?.uuid)
         await fetchReleaseKeys()
     } finally {
         isLoading.value = false
@@ -3855,7 +4395,7 @@ watch(exportBomType, (bomType: string): void => {
 })
 
 const selectedRebomType: Ref<string> = ref('')
-const tldOnly: Ref<boolean> = ref(true)
+const tldOnly: Ref<boolean> = ref(false)
 const ignoreDev: Ref<boolean> = ref(false)
 const vdrIncludeSuppressed: Ref<boolean> = ref(false)
 const vdrSnapshotType: Ref<string> = ref('NONE')
@@ -4216,11 +4756,7 @@ async function approve(approvals: ApprovalInput[]) {
             notify('success', 'Saved', 'Approvals Saved.')
         }
     }).catch(error => {
-        Swal.fire(
-            'Error!',
-            commonFunctions.parseGraphQLError(error.message),
-            'error'
-        )
+        Swal.fire({ titleText: 'Error!', text: commonFunctions.parseGraphQLError(error.message), icon: 'error' })
         emit('closeRelease')
     }).finally(() => {
         approvalPending.value = false
@@ -4343,6 +4879,9 @@ async function loadSyntheticArtifacts () {
 // counter, and reloaded after every publish, re-publish and hide. Release.teaPublication is never
 // selected by the shared release fragments.
 const teaView: Ref<any | null> = ref(null)
+// FDAW-80: the published revisions TEA withdrew, read by a document of its own after the view.
+const teaWithdrawn: Ref<TeaWithdrawnState> = ref({ withdrawn: null, failed: false })
+const teaWithdrawnLine: ComputedRef<string | null> = computed(() => teaWithdrawnNotice(teaView.value?.collections, teaWithdrawn.value.withdrawn))
 const teaViewRelease: Ref<string> = ref('')
 let teaViewLoadSeq = 0
 async function loadTeaPublication () {
@@ -4350,6 +4889,7 @@ async function loadTeaPublication () {
     const forRelease = releaseUuid.value
     if (teaViewRelease.value !== forRelease) {
         teaView.value = null
+        teaWithdrawn.value = { withdrawn: null, failed: false }
         teaViewRelease.value = forRelease
     }
     if (!teaProfilesAvailable(myUser?.installationType)) return
@@ -4362,6 +4902,11 @@ async function loadTeaPublication () {
         // Drop out-of-order responses (prev/next navigation mid-flight).
         if (seq !== teaViewLoadSeq) return
         teaView.value = resp.data?.releaseTeaPublicationView ?? null
+        teaWithdrawn.value = { withdrawn: null, failed: false }
+        if (teaView.value?.publication) {
+            const state = await loadTeaWithdrawn(graphqlClient, forRelease)
+            if (seq === teaViewLoadSeq) teaWithdrawn.value = state
+        }
     } catch (e) {
         console.warn('Failed to load the TEA publication of release', e)
     }
@@ -4371,6 +4916,8 @@ async function loadTeaPublication () {
 // own read behind submissionsAvailable, never the shared release fragments; the same fire-and-forget
 // shape and sequence counter as loadTeaPublication. Empty hides the Regulatory submissions block.
 const regulatoryPackageKinds: Ref<string[]> = ref([])
+/** FDAW-164 3.11: the release's FDA premarket (preview) switch, from the same read; all false until loaded. */
+const fdaSwitch: Ref<FdaPremarketSwitchState> = ref({ ...FDA_PREMARKET_SWITCH_OFF })
 const regulatoryKindsRelease: Ref<string> = ref('')
 let regulatoryKindsLoadSeq = 0
 async function loadRegulatoryPackageKinds () {
@@ -4378,6 +4925,7 @@ async function loadRegulatoryPackageKinds () {
     const forRelease = releaseUuid.value
     if (regulatoryKindsRelease.value !== forRelease) {
         regulatoryPackageKinds.value = []
+        fdaSwitch.value = { ...FDA_PREMARKET_SWITCH_OFF }
         regulatoryKindsRelease.value = forRelease
     }
     if (!submissionsAvailable(myUser?.installationType)) return
@@ -4389,6 +4937,7 @@ async function loadRegulatoryPackageKinds () {
         })
         if (seq !== regulatoryKindsLoadSeq) return
         regulatoryPackageKinds.value = response.data?.release?.regulatoryPackageKinds ?? []
+        fdaSwitch.value = fdaPremarketSwitchOf(response.data?.release?.fdaPremarketSwitch)
     } catch (e) {
         console.warn('Failed to load the regulatory package kinds of release', e)
     }
@@ -4397,6 +4946,8 @@ async function loadRegulatoryPackageKinds () {
 const teaBanner: ComputedRef<string | null> = computed(() => teaPublicationBanner(teaView.value))
 const teaConcealedLine: ComputedRef<string | null> = computed(() => teaConcealedText(teaView.value?.publication,
     updatedRelease.value?.lifecycle))
+// A served publication whose latest collection lists no aggregated SBOM (TPF-257).
+const teaNoAggregateLine: ComputedRef<string | null> = computed(() => teaNoAggregateText(teaView.value))
 const teaCollections: ComputedRef<any[]> = computed(() => teaCollectionRows(teaView.value?.collections))
 
 function teaPerspectiveNames (): Record<string, string> {
@@ -4430,11 +4981,11 @@ watch(teaTabShown, (shown) => {
 })
 
 /**
- * The Regulatory tab: Pro, not a document round, and a kind the release offers (switched on for its
- * component, or one it already holds a submission of).
+ * The Regulatory tab: Pro, not a document round, a kind the release offers (switched on for its
+ * component, or one it already holds a submission of), and FDA premarket offered (FDAW-164).
  */
 const regulatoryTabShown: ComputedRef<boolean> = computed(() => submissionsAvailable(myUser?.installationType)
-    && !isDocumentRound.value && regulatoryPackageKinds.value.length > 0)
+    && !isDocumentRound.value && regulatoryPackageKinds.value.length > 0 && fdaSwitch.value.offered)
 
 // As the TEA tab: a Regulatory tab that goes away while open falls back to Components.
 watch(regulatoryTabShown, (shown) => {
@@ -4453,25 +5004,71 @@ async function onSubmissionNarrativeSaved () {
     }
 }
 
-async function runTeaPublish (mutation: any, field: string) {
-    const view = teaView.value
-    if (!view) return
-    const confirm = teaPublishConfirm(view, {
-        component: updatedRelease.value?.componentDetails?.name ?? '',
-        version: updatedRelease.value?.version ?? '',
-        perspectives: teaPerspectiveNames()
-    })
-    const answer = await Swal.fire(confirm)
-    if (!answer.isConfirmed) return
-    const act: TeaAct = field === 'republishReleaseOnTea' ? 'republish' : 'publish'
-    await withTeaProgress(act, view, async () => {
-        const resp: any = await graphqlClient.mutate({
-            mutation,
-            variables: { release: view.release },
+/**
+ * The releases a publish of this release would publish without an SBOM (TPF-257), read on the click
+ * and never on page load: the server walks the product's component releases for it. Null when the
+ * read failed; the error dialog has then been shown and nothing is to be sent.
+ */
+async function loadTeaReleasesWithoutSbom (release: string): Promise<TeaReleaseWithoutSbom[] | null> {
+    try {
+        const resp: any = await graphqlClient.query({
+            query: graphqlQueries.ReleaseTeaPublicationNoSbomGql,
+            variables: { release },
             fetchPolicy: 'no-cache'
         })
-        await Swal.fire({ title: 'TEA', text: teaPublishSummary(resp.data[field]), icon: 'success' })
+        return resp.data?.releaseTeaPublicationView?.withoutSbom ?? []
+    } catch (err: any) {
+        await Swal.fire({ titleText: 'Error!', text: teaActErrorText(err), icon: 'error' })
+        return null
+    }
+}
+
+/**
+ * Publish, Re-publish and Share with customers (FDAW-39 3.7): the dialogs, the partial-publish list and
+ * "Turn on for both" live in runTeaPublishFlow; the act still runs through withTeaProgress.
+ * Where teaNoSbomConfirmAvailable holds (TPF-257), a publish or re-publish first reads the releases without
+ * an SBOM, the flow's confirmation names them, and the act carries the variables of teaPublishVariables for
+ * that list: the no-SBOM policy only when the confirmed dialog named a release. A share (no no-SBOM
+ * document) and CE keep the earlier flow.
+ */
+async function runTeaPublish (mutation: any, noSbomMutation: any, field: string, share: TeaShare | null = null) {
+    const view = teaView.value
+    if (!view) return
+    const askNoSbom = noSbomMutation != null && teaNoSbomConfirmAvailable(myUser?.installationType)
+    let withoutSbom: TeaReleaseWithoutSbom[] = []
+    if (askNoSbom) {
+        const listed = await loadTeaReleasesWithoutSbom(view.release)
+        if (listed === null) return
+        withoutSbom = listed
+    }
+    await runTeaPublishFlow({
+        client: graphqlClient,
+        fire: (...a: any[]) => (Swal.fire as any)(...a),
+        progress: (o: any) => { Swal.fire({ ...o, didOpen: () => Swal.showLoading() }) },
+        withProgress: async (act: TeaAct, view: any, run: () => Promise<void>) => {
+            await withTeaProgress(act, view, async () => {
+                await run()
+            })
+        },
+        isOrgAdmin: isOrgAdmin.value,
+        org: updatedRelease.value?.org,
+        installationType: myUser?.installationType,
+        componentOf: (release: string) => updatedRelease.value?.parentReleases?.find((p: any) => p.release === release)?.releaseDetails?.componentDetails?.uuid ?? null,
+    }, {
+        view,
+        names: { component: updatedRelease.value?.componentDetails?.name ?? '', version: updatedRelease.value?.version ?? '', perspectives: teaPerspectiveNames() },
+        mutation: askNoSbom ? noSbomMutation : mutation,
+        variables: askNoSbom ? teaPublishVariables(view.release, withoutSbom) : { release: view.release },
+        withoutSbom,
+        field,
+        share,
     })
+}
+
+/** Share with customers from a package head (FDAW-39 3.8): the TEA publish, or the re-publish of a published release. */
+function shareWithCustomers (share: TeaShare) {
+    if (teaView.value?.publication) return runTeaPublish(graphqlQueries.RepublishReleaseOnTeaGql, null, 'republishReleaseOnTea', share)
+    return runTeaPublish(graphqlQueries.PublishReleaseOnTeaGql, null, 'publishReleaseOnTea', share)
 }
 
 /**
@@ -4489,7 +5086,7 @@ async function withTeaProgress (act: TeaAct, view: any, run: () => Promise<void>
     try {
         await run()
     } catch (err: any) {
-        await Swal.fire('Error!', teaActErrorText(err), 'error')
+        await Swal.fire({ titleText: 'Error!', text: teaActErrorText(err), icon: 'error' })
     } finally {
         teaActing.value = null
     }
@@ -4505,13 +5102,15 @@ async function refreshAfterTeaAct () {
     }
 }
 
-const publishOnTea = () => runTeaPublish(graphqlQueries.PublishReleaseOnTeaGql, 'publishReleaseOnTea')
-const republishOnTea = () => runTeaPublish(graphqlQueries.RepublishReleaseOnTeaGql, 'republishReleaseOnTea')
+const publishOnTea = () => runTeaPublish(graphqlQueries.PublishReleaseOnTeaGql,
+    graphqlQueries.PublishReleaseOnTeaNoSbomGql, 'publishReleaseOnTea')
+const republishOnTea = () => runTeaPublish(graphqlQueries.RepublishReleaseOnTeaGql,
+    graphqlQueries.RepublishReleaseOnTeaNoSbomGql, 'republishReleaseOnTea')
 
 async function hideOnTea () {
     const view = teaView.value
     if (!view) return
-    const answer = await Swal.fire(teaHideConfirm(view))
+    const answer = await Swal.fire({ ...teaHideConfirm(view) })
     if (!answer.isConfirmed) return
     await withTeaProgress('hide', view, async () => {
         await graphqlClient.mutate({
@@ -4579,8 +5178,11 @@ const teaEntriesTableFields: DataTableColumns<any> = [
     {
         key: 'teaUrl',
         title: 'TEA URL',
-        render: (row: any) => h('span', { style: 'word-break: break-all;' },
-            row.externalUrl ? [row.teaUrl, h('br'), 'Stored at: ' + row.externalUrl] : row.teaUrl)
+        render: (row: any) => h('span', { style: 'word-break: break-all;' }, [
+            row.teaUrl,
+            ...(row.externalUrl ? [h('br'), 'Stored at: ' + row.externalUrl] : []),
+            ...(row.withdrawn ? [h('br'), h('strong', { 'data-testid': 'tea-entry-withdrawn' }, row.withdrawn)] : []),
+        ])
     },
     {
         key: 'download',
@@ -4598,7 +5200,7 @@ const teaCollectionsTableFields: DataTableColumns<any> = [
     {
         type: 'expand',
         renderExpand: (row: any) => h(NDataTable, {
-            data: teaEntryRows(row.collection, teaView.value?.apiBase),
+            data: teaMarkWithdrawn(teaEntryRows(row.collection, teaView.value?.apiBase), teaWithdrawn.value.withdrawn),
             columns: teaEntriesTableFields,
             rowKey: teaRowKey,
             size: 'small'
@@ -4646,11 +5248,7 @@ async function requestApprovals () {
         await loadApprovalRequests()
         notify('success', 'Requested', 'Approval request sent to eligible approvers.')
     } catch (error: any) {
-        Swal.fire(
-            'Error!',
-            commonFunctions.parseGraphQLError(error.message),
-            'error'
-        )
+        Swal.fire({ titleText: 'Error!', text: commonFunctions.parseGraphQLError(error.message), icon: 'error' })
     } finally {
         requestApprovalsPending.value = false
     }
@@ -4772,37 +5370,26 @@ const userPermission: ComputedRef<any> = computed((): any => {
 
 const myPerspective: ComputedRef<string> = computed((): string => store.getters.myperspective)
 
-const isWritable : ComputedRef<boolean> = computed((): boolean => {
-    const orguuid = updatedRelease.value.orgDetails.uuid
-    if (commonFunctions.isWritable(orguuid, myUser, 'COMPONENT')) return true
+const isWritable : ComputedRef<boolean> = computed((): boolean => componentPageWritable(myUser?.permissions?.permissions, updatedRelease.value?.orgDetails?.uuid, myPerspective.value, updatedRelease.value?.componentDetails?.uuid))
 
-    const userPermissions = myUser?.permissions?.permissions || []
-
-    // Fallback 1: perspective-scoped write for current perspective
-    if (myPerspective.value && myPerspective.value !== 'default') {
-        const perspectivePermission = userPermissions.find((p: any) =>
-            p.scope === 'PERSPECTIVE' &&
-            p.org === orguuid &&
-            p.object === myPerspective.value
-        )
-        if (perspectivePermission?.type === 'READ_WRITE') return true
-    }
-
-    // Fallback 2: component-scoped write for current component
-    const componentPermission = userPermissions.find((p: any) =>
-        p.scope === 'COMPONENT' &&
-        p.org === orguuid &&
-        p.object === updatedRelease.value.componentDetails.uuid
-    )
-    return componentPermission?.type === 'READ_WRITE'
-})
+// Organization write (FDAW-14 3.9): the right a bulk support sweep needs. A product-scoped
+// writer is isWritable but not this; the controls are rendered disabled with the sentence and
+// the server's refusal stays the authority.
+const canWriteOrg: ComputedRef<boolean> = computed((): boolean =>
+    hasOrgWrite(Object.values(myUser?.permissions?.permissions || {}), release.value?.orgDetails?.uuid))
+// FDAW-17 3.10: the Assess findings verb's fact, the server's FINDING_ANALYSIS_WRITE gate (an ADMIN row passes too).
+const canWriteFindingAnalysisHere: ComputedRef<boolean> = computed((): boolean =>
+    canWriteFindingAnalysis(Object.values(myUser?.permissions?.permissions || {}), release.value?.orgDetails?.uuid))
+const ATTEST_ALL_ORG_WRITE_SENTENCE = orgWriteSentence('Attest all shown')
+const BULK_ASSESSMENT_ORG_WRITE_SENTENCE = orgWriteSentence('A bulk support assessment')
+const BULK_SUPPLIER_ORG_WRITE_SENTENCE = orgWriteSentence('A bulk supplier assignment')
 
 const canUpdateLifecycle: ComputedRef<boolean> = computed((): boolean => {
     const orguuid = updatedRelease.value.orgDetails?.uuid
     if (!orguuid) return false
     const userPermissions: any[] = store.getters.myuser?.permissions?.permissions || []
     if (userPermissions.some((p: any) => p.scope === 'ORGANIZATION' && p.org === orguuid && p.type === 'ADMIN')) return true
-    return userPermissions.some((p: any) => p.org === orguuid && p.type === 'READ_WRITE' && (p.functions || []).includes('LIFECYCLE_UPDATE'))
+    return userPermissions.some((p: any) => p.org === orguuid && (p.type === 'READ_WRITE' || p.type === 'ADMIN') && (p.functions || []).includes('LIFECYCLE_UPDATE'))
 })
 
 const isUpdatable: ComputedRef<boolean> = computed(
@@ -5052,6 +5639,28 @@ const bulkResult: Ref<BulkOutcome | null> = ref(null)
 const bulkAppliedLabel: ComputedRef<string> = computed(
     (): string => filterLabel(bulkCollected.value.filter))
 const bulkAssessedAt: Ref<string> = ref('')
+/** Shown components (the walk), By ecosystem or By namespace, and the release scope (FDAW-14 3.9). */
+const bulkSelector: BulkSelectorChoice = reactive(emptySelectorChoice())
+const bulkSelectorCount: Ref<SelectorCount | null> = ref(null)
+const bulkTab: Ref<'support' | 'hashes' | 'supplier'> = ref('support')
+/** The Supplier half (FDAW-15 3.6): the two selector forms only, a supplier and a reason. */
+const bulkSupplierSelector: BulkSelectorChoice = reactive(emptySupplierSelectorChoice())
+const bulkSupplierForm: BulkSupplierInput = reactive(emptySupplierForm())
+const bulkSupplierErrors: ComputedRef<string[]> = computed(
+    (): string[] => validateSupplierSweep(bulkSupplierSelector, bulkSupplierForm))
+/** True while the confirm stage's count is in flight: the form is frozen so the count matches what is sent. */
+const bulkSupplierCounting: Ref<boolean> = ref(false)
+/** The half the shown result was composed on, so the counts line says what was written. */
+const bulkResultHalf: Ref<'support' | 'supplier'> = ref('support')
+const bulkSupplierCountLine: ComputedRef<string> = computed((): string => bulkSelectorCount.value
+    ? (bulkSelectorCount.value.overCap ? SUPPLIER_SELECTOR_OVER_CAP_TEXT
+        : selectorCountText(bulkSelectorCount.value.matched, bulkSupplierSelector.scope))
+    : '')
+const bulkSelectorCountLine: ComputedRef<string> = computed((): string => bulkSelectorCount.value
+    ? (bulkSelectorCount.value.overCap ? SELECTOR_OVER_CAP_TEXT
+        : selectorCountText(bulkSelectorCount.value.matched, bulkSelector.scope))
+    : '')
+const END_OF_SUPPORT_UNKNOWN_OPTIONS = justifiedUnknownOptions(END_OF_SUPPORT_CODES)
 
 /** Failures grouped by message: 800 identical validation errors are one line, not 800. */
 const bulkFailureGroups: ComputedRef<Record<string, number>> = computed(() => {
@@ -5084,11 +5693,12 @@ function partyLabel (value: SupportParty | null): string {
 }
 
 const bulkErrors: ComputedRef<string[]> = computed(
-    (): string[] => validateBulkInput(bulkForm))
+    (): string[] => [...validateSelector(bulkSelector), ...validateBulkInput(bulkForm)])
 
 function bulkBackToCompose () { bulkStage.value = 'compose' }
 
-function openBulkAttest () {
+/** The bulk dialog, on the half a caller names (FDAW-16 3.8: a readiness verb opens it on its own half). */
+function openBulkAttest (half: 'support' | 'hashes' | 'supplier' = 'support') {
     // Invalidates any walk still running from a previous open.
     bulkGen += 1
     // A refusal from the previous open ("7412 components, more than the 5000 a browser
@@ -5106,7 +5716,31 @@ function openBulkAttest () {
     bulkResult.value = null
     bulkCollected.value = emptyBulkSelection()
     if (!resuming) Object.assign(bulkForm, emptyBulkForm())
+    if (!resuming) Object.assign(bulkSelector, emptySelectorChoice())
+    Object.assign(bulkSupplierSelector, emptySupplierSelectorChoice())
+    Object.assign(bulkSupplierForm, emptySupplierForm())
+    bulkSupplierCounting.value = false
+    bulkSelectorCount.value = null
+    bulkTab.value = half
     bulkModalOpen.value = true
+}
+
+/**
+ * A readiness row's verb from the draft card on the Regulatory tab (FDAW-16 3.8). Each opens the place that
+ * fixes it; the write is that place's own, under its own right. The cover summary is the panel's prompt.
+ */
+async function onReadinessFix (verb: string) {
+    if (verb === 'ADD_SUPPLIERS') openBulkAttest('supplier')
+    else if (verb === 'ASSESS_SUPPORT') openBulkAttest('support')
+    else if (verb === 'JUSTIFY_HASHES') openBulkAttest('hashes')
+    else if (verb === 'DESCRIBE_VENDORED') {
+        vendoredExpanded.value = ['unidentified']
+        await goToSbomComponents()
+    }
+    // FDAW-17 3.3: every finding of the release, the suppressed ones shown, KEV-only off
+    else if (verb === 'ASSESS_FINDINGS' && updatedRelease.value?.uuid) {
+        await viewDetailedVulnerabilitiesForRelease(updatedRelease.value.uuid, '', '', { kevOnly: false, showSuppressed: true })
+    }
 }
 
 /**
@@ -5127,6 +5761,23 @@ async function collectBulkTargets () {
     // screen renders the CURRENT filter beside them. A confirmation describing a different
     // set than it will write is the one failure this stage exists to prevent.
     const gen = ++bulkGen
+    // The selector forms do not walk: the confirm stage shows the server's count for the same
+    // selector and scope the write will send, and over the cap the confirm is disabled.
+    if (isSelectorForm(bulkSelector)) {
+        bulk.error.value = null
+        bulkSelectorCount.value = null
+        try {
+            const count = await fetchSelectorCount(graphqlClient as any, updatedRelease.value.orgDetails.uuid,
+                bulkSelector, updatedRelease.value.uuid)
+            if (gen !== bulkGen) return
+            bulkSelectorCount.value = count
+            bulkCollected.value = emptyBulkSelection()
+            bulkStage.value = 'confirm'
+        } catch (err: any) {
+            if (gen === bulkGen) bulk.error.value = commonFunctions.parseGraphQLError(err?.message || String(err))
+        }
+        return
+    }
     const res = await bulk.collect(graphqlClient as any, updatedRelease.value.uuid,
         sbomAppliedFilter.value, sbomAppliedSearch.value)
     if (gen !== bulkGen) return
@@ -5142,6 +5793,7 @@ async function collectBulkTargets () {
 }
 
 async function runBulkAttest () {
+    bulkResultHalf.value = 'support'
     // Re-checked at the moment of the write, not only at the moment of the click that led
     // here. The compose stage stays mounted through the walk, so the values validated
     // before "Review selection" are not necessarily the values about to be sent -- and
@@ -5150,8 +5802,21 @@ async function runBulkAttest () {
     // One instant for the whole sweep, captured HERE -- at the moment the operator confirms,
     // not per write. The sweep is one act of assessment.
     bulkAssessedAt.value = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')
-    bulkResult.value = await bulk.submit(graphqlClient as any, bulkCollected.value.ids,
-        { ...bulkForm, assessedAt: bulkAssessedAt.value }, bulkCollected.value.filter)
+    // The same assessedAt with every form, the selector forms included (r3, F-7).
+    if (isSelectorForm(bulkSelector)) {
+        if (bulkSelectorCount.value?.overCap || bulk.submitting.value) return
+        // The composable's flag, so the modal locks and a second click cannot send a second sweep.
+        bulk.submitting.value = true
+        try {
+            bulkResult.value = await submitBySelector(graphqlClient as any, updatedRelease.value.orgDetails.uuid,
+                bulkSelector, updatedRelease.value.uuid, { ...bulkForm, assessedAt: bulkAssessedAt.value })
+        } finally {
+            bulk.submitting.value = false
+        }
+    } else {
+        bulkResult.value = await bulk.submit(graphqlClient as any, bulkCollected.value.ids,
+            { ...bulkForm, assessedAt: bulkAssessedAt.value }, bulkCollected.value.filter)
+    }
     bulkStage.value = 'done'
     // The gauge and the list both moved. Reported separately from the write, same as the
     // per-component path below: a stale list after 800 successful attestations is not a
@@ -5166,6 +5831,45 @@ async function runBulkAttest () {
     }
 }
 
+/**
+ * The Supplier half's confirm stage: the server's count for the same selector and scope the
+ * sweep will send (supportBulkSelectorCount, the support half's query and gate). No walk.
+ */
+async function collectSupplierCount () {
+    if (!updatedRelease.value?.uuid || bulkSupplierErrors.value.length || !canWriteOrg.value) return
+    const gen = ++bulkGen
+    bulk.error.value = null
+    bulkSelectorCount.value = null
+    bulkSupplierCounting.value = true
+    try {
+        const count = await fetchSelectorCount(graphqlClient as any, updatedRelease.value.orgDetails.uuid,
+            bulkSupplierSelector, updatedRelease.value.uuid)
+        if (gen !== bulkGen) return
+        bulkSelectorCount.value = count
+        bulkCollected.value = emptyBulkSelection()
+        bulkStage.value = 'confirm'
+    } catch (err: any) {
+        if (gen === bulkGen) bulk.error.value = commonFunctions.parseGraphQLError(err?.message || String(err))
+    } finally {
+        if (gen === bulkGen) bulkSupplierCounting.value = false
+    }
+}
+
+/** One bulkSetSbomComponentSupplierBySelector: one call, no walk, no batching. */
+async function runBulkSupplier () {
+    if (bulkSupplierErrors.value.length) { bulkStage.value = 'compose'; return }
+    if (!canWriteOrg.value || bulkSelectorCount.value?.overCap || bulk.submitting.value) return
+    bulk.submitting.value = true
+    try {
+        bulkResult.value = await submitSupplierBySelector(graphqlClient as any, updatedRelease.value.orgDetails.uuid,
+            bulkSupplierSelector, updatedRelease.value.uuid, { ...bulkSupplierForm })
+        bulkResultHalf.value = 'supplier'
+    } finally {
+        bulk.submitting.value = false
+    }
+    bulkStage.value = 'done'
+}
+
 // Per-component attestation form (FDA-Readiness-1 PR5.3).
 //
 // The rules about when a save is allowed live in useAttestationForm, outside this file, so
@@ -5173,15 +5877,12 @@ async function runBulkAttest () {
 const attestForm = useAttestationForm()
 const attestModalOpen: Ref<boolean> = ref(false)
 const attestRow: Ref<any> = ref(null)
+/** What the open form writes to: a component row, or a described vendored node (FDAW-15 3.6). */
+const attestTarget: Ref<AttestTarget | null> = ref(null)
 const attestLoading: Ref<boolean> = ref(false)
 const attestSaving: Ref<boolean> = ref(false)
 const attestNothingPublishedText: Ref<string> = ref('')
 
-const LEVEL_OPTIONS: Array<{ label: string, value: LevelOfSupport }> = [
-    { label: 'Actively maintained', value: 'ACTIVELY_MAINTAINED' },
-    { label: 'No longer maintained', value: 'NO_LONGER_MAINTAINED' },
-    { label: 'Abandoned', value: 'ABANDONED' }
-]
 // The party is an attribute OF the attestation -- who the claim is about, first party or
 // third -- so it belongs inside the form rather than beside it as its own control.
 // Typed against the union so a value the backend does not declare is a COMPILE error. The
@@ -5214,6 +5915,7 @@ async function openAttestForm (row: any) {
     // An attestation recorded against the wrong component is silent and near-undetectable.
     const gen = ++attestGen
     attestRow.value = row
+    attestTarget.value = { kind: 'component', uuid: row.component?.uuid || row.sbomComponentUuid }
     attestNothingPublishedText.value = ''
     attestModalOpen.value = true
     attestLoading.value = true
@@ -5232,7 +5934,35 @@ async function openAttestForm (row: any) {
     }
 }
 
-/** Closing invalidates any in-flight seed, so a late response cannot reopen or reseed. */
+/**
+ * The vendored target (FDAW-51 3.3.1): the same modal, seeded from the node's component as
+ * releaseUnidentifiedComponents serves it, never from getReleaseSbomComponentGraph, which
+ * answers null for a row with no artifact mapping. The same attestGen counter as
+ * openAttestForm, so a late seed of one target cannot land in a form opened for the other.
+ */
+async function openVendoredAttestForm (vrow: VendoredRow) {
+    const gen = ++attestGen
+    attestRow.value = null
+    attestTarget.value = { kind: 'vendored', releaseUuid: updatedRelease.value.uuid, name: vrow.name,
+        version: vrow.version }
+    attestNothingPublishedText.value = ''
+    attestModalOpen.value = true
+    attestLoading.value = true
+    try {
+        const res = await loadVendoredSupportDetail(
+            graphqlClient as any, updatedRelease.value.uuid, vrow.name, vrow.version)
+        if (gen !== attestGen) return
+        attestForm.open(res.attestation)
+    } catch (err: any) {
+        if (gen !== attestGen) return
+        notify('error', 'Error', commonFunctions.parseGraphQLError(err.message))
+        attestModalOpen.value = false
+    } finally {
+        if (gen === attestGen) attestLoading.value = false
+    }
+}
+
+/** Closing invalidates any in-flight seed of either target, so a late response cannot reopen or reseed. */
 function cancelAttest () {
     attestGen += 1
     attestLoading.value = false
@@ -5257,12 +5987,14 @@ async function saveAttestation () {
         // milestones in one call would land on both. One call per edited milestone, each
         // its own audit revision -- honest rather than clever. Sequential, not parallel:
         // they touch the same optimistic-locked row.
-        const componentUuid = attestRow.value.component?.uuid || attestRow.value.sbomComponentUuid
-        const sets = attestForm.variableSets(componentUuid)
+        const target: AttestTarget = attestTarget.value ?? { kind: 'component',
+            uuid: attestRow.value.component?.uuid || attestRow.value.sbomComponentUuid }
+        const sets = attestForm.variableSets(target)
         attestFailedTotal = sets.length
         try {
             for (const vars of sets) {
-                await setSbomComponentSupportVars(graphqlClient as any, vars)
+                if (target.kind === 'vendored') await setVendoredComponentSupportVars(graphqlClient as any, vars)
+                else await setSbomComponentSupportVars(graphqlClient as any, vars)
                 done.push(vars)
             }
             attestModalOpen.value = false
@@ -5302,6 +6034,7 @@ async function saveAttestation () {
     // unable to tell whether to redo it -- which is the exact ambiguity this screen exists to
     // remove. Say which half failed.
     try {
+        if (attestTarget.value?.kind === 'vendored') await loadVendoredPanel()
         await loadSbomComponents(true)
         notify('success', 'Saved', 'Support attestation recorded.')
     } catch (err: any) {
@@ -5309,6 +6042,213 @@ async function saveAttestation () {
             'The attestation was recorded. The component list could not be reloaded, so the'
             + ' coverage figure above may be out of date until you refresh.')
     }
+}
+
+// Component overlay editor (FDAW-15 3.6): a third-party supplier and licence on a component
+// row. Loaded when it opens, read-only with the sentence for a caller without organization
+// write; the server's ORGANIZATION WRITE gate stays the authority.
+const overlayModalOpen: Ref<boolean> = ref(false)
+const overlayRow: Ref<any> = ref(null)
+const overlayLoading: Ref<boolean> = ref(false)
+const overlaySaving: Ref<boolean> = ref(false)
+const overlayStored: Ref<StoredOverlay | null> = ref(null)
+const overlayForm: OverlayForm = reactive(overlayFormOf(null))
+const overlayAccess = computed(() => overlayEditorAccess(canWriteOrg.value))
+const overlayErrors: ComputedRef<string[]> = computed((): string[] => validateOverlay(overlayForm))
+let overlayGen = 0
+
+async function openOverlayEditor (row: any) {
+    const gen = ++overlayGen
+    overlayRow.value = row
+    overlayStored.value = null
+    Object.assign(overlayForm, overlayFormOf(null))
+    overlayModalOpen.value = true
+    overlayLoading.value = true
+    try {
+        const stored = await loadComponentOverlay(graphqlClient as any, updatedRelease.value.uuid,
+            row.component?.uuid || row.sbomComponentUuid)
+        if (gen !== overlayGen) return
+        overlayStored.value = stored
+        Object.assign(overlayForm, overlayFormOf(stored))
+    } catch (err: any) {
+        if (gen !== overlayGen) return
+        notify('error', 'Error', commonFunctions.parseGraphQLError(err.message))
+        overlayModalOpen.value = false
+    } finally {
+        if (gen === overlayGen) overlayLoading.value = false
+    }
+}
+
+function cancelOverlayEditor () {
+    overlayGen += 1
+    overlayLoading.value = false
+    overlayModalOpen.value = false
+}
+
+async function saveOverlay () {
+    if (overlaySaving.value || overlayAccess.value.readOnly || overlayErrors.value.length
+        || !overlaySendsAnything(overlayForm, overlayStored.value)) return
+    overlaySaving.value = true
+    const gen = overlayGen
+    let saved = false
+    try {
+        const uuid = overlayRow.value.component?.uuid || overlayRow.value.sbomComponentUuid
+        await saveComponentOverlay(graphqlClient as any, overlayVariables(uuid, overlayForm, overlayStored.value))
+        // Only the editor this save came from: another row's editor opened meanwhile stays open.
+        if (gen === overlayGen) overlayModalOpen.value = false
+        saved = true
+    } catch (err: any) {
+        // The server's text as is: `licence invalid: ...`, the bounds, the supplier content rule.
+        notify('error', 'Not saved', commonFunctions.parseGraphQLError(err.message))
+    } finally {
+        overlaySaving.value = false
+    }
+    if (!saved) return
+    try {
+        await loadSbomComponents(true)
+        notify('success', 'Saved', 'Supplier and licence recorded.')
+    } catch (err: any) {
+        notify('warning', 'Saved, but not refreshed',
+            'The supplier and licence were recorded. The component list could not be reloaded.')
+    }
+}
+
+// "Software components without an identifier" (FDAW-15 3.6, FDAW-51 3.3): the keyless nodes of the
+// release's merged SBOM. One releaseUnidentifiedComponents per SBOM tab open, refetched after
+// every save; the rules (state tag, actions, identifier, copy source) are vendoredComponents.ts.
+const vendoredRows: Ref<VendoredRow[]> = ref([])
+const vendoredLoaded: Ref<boolean> = ref(false)
+const vendoredLoading: Ref<boolean> = ref(false)
+const vendoredError: Ref<string | null> = ref(null)
+// The vendored table's collapse: opened by the draft card's Describe vendored code (FDAW-16 3.8).
+const vendoredExpanded: Ref<string[]> = ref([])
+let vendoredGen = 0
+/** Each listed node with its actions, computed once per render rather than per button. */
+const vendoredRowsView = computed(() => vendoredRows.value
+    .map(v => ({ v, actions: vendoredRowActions(v, isWritable.value, canWriteOrg.value) })))
+
+async function loadVendoredPanel () {
+    if (!updatedRelease.value?.uuid) return
+    const gen = ++vendoredGen
+    vendoredLoading.value = true
+    try {
+        const rows = await loadUnidentifiedComponents(graphqlClient as any, updatedRelease.value.uuid)
+        if (gen !== vendoredGen) return
+        vendoredRows.value = rows
+        vendoredError.value = null
+        vendoredLoaded.value = true
+    } catch (err: any) {
+        if (gen === vendoredGen) vendoredError.value = commonFunctions.parseGraphQLError(err?.message || String(err))
+    } finally {
+        if (gen === vendoredGen) vendoredLoading.value = false
+    }
+}
+
+function resetVendoredPanel () {
+    vendoredGen += 1
+    vendoredRows.value = []
+    vendoredLoaded.value = false
+    vendoredLoading.value = false
+    vendoredError.value = null
+}
+
+const vendoredEditorOpen: Ref<boolean> = ref(false)
+const vendoredEditorRow: Ref<VendoredRow | null> = ref(null)
+const vendoredEditorLoading: Ref<boolean> = ref(false)
+const vendoredEditorSaving: Ref<boolean> = ref(false)
+const vendoredEditorSeed: Ref<VendoredEditorSeed | null> = ref(null)
+const vendoredForm: VendoredDescribeForm = reactive(vendoredDescribeFormOf(null))
+const vendoredCopyChoice: Ref<string | null> = ref(null)
+const vendoredFormErrors: ComputedRef<string[]> = computed((): string[] => validateVendoredDescribe(vendoredForm))
+const vendoredFormSends: ComputedRef<boolean> = computed(
+    (): boolean => vendoredSendsAnything(vendoredForm, vendoredEditorSeed.value?.stored))
+const vendoredCopyOptions = computed(() => (vendoredEditorSeed.value?.copySources ?? [])
+    .map(c => ({ label: vendoredLabel(c), value: c.uuid })))
+let vendoredEditorGen = 0
+
+/** Describe: the identifier first; the copy sources only for an enabled editor (F-17). */
+async function openVendoredDescribe (vrow: VendoredRow) {
+    const gen = ++vendoredEditorGen
+    vendoredEditorRow.value = vrow
+    vendoredEditorSeed.value = null
+    vendoredCopyChoice.value = null
+    Object.assign(vendoredForm, vendoredDescribeFormOf(null))
+    vendoredEditorOpen.value = true
+    vendoredEditorLoading.value = true
+    try {
+        const seed = await loadVendoredEditorSeed(graphqlClient as any, updatedRelease.value.uuid, vrow, canWriteOrg.value)
+        if (gen !== vendoredEditorGen) return
+        // Seeded from the re-read description, never the panel's list copy.
+        vendoredEditorSeed.value = seed
+        Object.assign(vendoredForm, vendoredDescribeFormOf(seed.stored))
+    } catch (err: any) {
+        if (gen !== vendoredEditorGen) return
+        notify('error', 'Error', commonFunctions.parseGraphQLError(err.message))
+        vendoredEditorOpen.value = false
+    } finally {
+        if (gen === vendoredEditorGen) vendoredEditorLoading.value = false
+    }
+}
+
+function cancelVendoredDescribe () {
+    vendoredEditorGen += 1
+    vendoredEditorLoading.value = false
+    vendoredEditorOpen.value = false
+}
+
+function onVendoredCopyFrom (uuid: string | null) {
+    vendoredCopyChoice.value = uuid
+    const source = (vendoredEditorSeed.value?.copySources ?? []).find(c => c.uuid === uuid)
+    if (source) copyVendoredDescription(vendoredForm, source)
+}
+
+async function saveVendoredDescription () {
+    const vrow = vendoredEditorRow.value
+    if (!vrow || vendoredEditorSaving.value || !canWriteOrg.value || vendoredFormErrors.value.length
+        || !vendoredFormSends.value) return
+    vendoredEditorSaving.value = true
+    const gen = vendoredEditorGen
+    let saved = false
+    try {
+        // The node's own name and version; the server mints the key, a copy is never an alias.
+        await describeVendored(graphqlClient as any, describeVendoredVariables(updatedRelease.value.uuid, vrow,
+            vendoredForm, vendoredEditorSeed.value?.stored))
+        if (gen === vendoredEditorGen) vendoredEditorOpen.value = false
+        saved = true
+    } catch (err: any) {
+        notify('error', 'Not saved', commonFunctions.parseGraphQLError(err.message))
+    } finally {
+        vendoredEditorSaving.value = false
+    }
+    if (saved) await loadVendoredPanel()
+}
+
+const vendoredRemoveOpen: Ref<boolean> = ref(false)
+const vendoredRemoveRow: Ref<VendoredRow | null> = ref(null)
+const vendoredRemoveReason: Ref<string> = ref('')
+const vendoredRemoving: Ref<boolean> = ref(false)
+
+function openVendoredRemove (vrow: VendoredRow) {
+    vendoredRemoveRow.value = vrow
+    vendoredRemoveReason.value = ''
+    vendoredRemoveOpen.value = true
+}
+
+async function confirmVendoredRemove () {
+    const vrow = vendoredRemoveRow.value
+    if (!vrow || vendoredRemoving.value || !canWriteOrg.value || !vendoredRemoveReason.value.trim()) return
+    vendoredRemoving.value = true
+    let removed = false
+    try {
+        await removeVendored(graphqlClient as any, updatedRelease.value.uuid, vrow, vendoredRemoveReason.value)
+        vendoredRemoveOpen.value = false
+        removed = true
+    } catch (err: any) {
+        notify('error', 'Not removed', commonFunctions.parseGraphQLError(err.message))
+    } finally {
+        vendoredRemoving.value = false
+    }
+    if (removed) await loadVendoredPanel()
 }
 
 // Release-scoped support-disclosure gauge (FDA-Readiness-1).
@@ -5474,39 +6414,12 @@ const sbomComponentsTableFields: DataTableColumns<any> = [
         key: 'support',
         title: 'Support',
         sorter: (a: any, b: any) => (a.component?.supportStatus || '').localeCompare(b.component?.supportStatus || ''),
+        // The cell's rules are supportCellOf's (utils/supportCell.ts) and its rendering is
+        // renderSupportCell's (utils/supportCellRender.ts), so both are tested; the device-risk
+        // badge stays here with its tooltip and is passed in.
         render: (row: any) => {
             const c = row.component || {}
-            // Un-attested components have no supportSource -> a neutral dash, not UNKNOWN.
-            // The distinction is the point of this column: "nobody has recorded anything" and
-            // "somebody recorded that it is unknown" are different disclosures.
-            if (!c.supportSource) {
-                // A component can carry dates (hence a device verdict) without a source once a
-                // non-MANUAL writer exists, so the marker rides along here too -- see
-                // deviceRiskBadge. Today this is unreachable and costs one null check.
-                const unattestedRisk = deviceRiskBadge(c)
-                // Escaped, not a literal em-dash: the source stays plain ASCII per
-                // coding_principles, and the rendered output is identical.
-                return h('div', [h('span', { style: 'color: #999;' }, '\u2014'),
-                    unattestedRisk ? h('div', { style: 'margin-top: 3px;' }, [unattestedRisk]) : null])
-            }
-            // A withdrawn attestation is neither a live status nor an unassessed component.
-            // Its dates stay on the row -- withdrawal supersedes, it does not erase -- so the
-            // EOS suffix is suppressed with the status: printing "EOS 2025-12-31" beside
-            // "Withdrawn" would put the retracted date back on screen as if it still stood.
-            const withdrawn = isWithdrawnAttestation(c.attestationState)
-            const tag = withdrawn ? WITHDRAWN_TAG : supportTag(c.supportStatus)
-            const els: any[] = [h(NTag, { size: 'small', type: tag.type, round: true }, () => tag.label)]
-            if (c.endOfSupportDate && !withdrawn) {
-                els.push(h('span', { style: 'margin-left: 6px; font-size: 11px; color: #999;' }, `EOS ${c.endOfSupportDate}`))
-            }
-            // The device check is a second, independent verdict -- see DEVICE_RISK_LABEL. The
-            // backend only ever returns a flagged value on a PRODUCT (device) release, so this
-            // needs no release-type gate of its own.
-            const risk = deviceRiskBadge(c)
-            if (risk) {
-                els.push(h('div', { style: 'margin-top: 3px;' }, [risk]))
-            }
-            return h('div', els)
+            return renderSupportCell(c, deviceRiskBadge(c))
         }
     },
     {
@@ -5541,6 +6454,13 @@ const sbomComponentsTableFields: DataTableColumns<any> = [
             if (isWritable.value && !row.component?.isRoot) {
                 els.push(h(NButton, { size: 'small', type: 'primary', ghost: true,
                     onClick: () => openAttestForm(row) }, () => 'Attest'))
+            }
+            // Supplier and licence under the Attest condition (FDAW-51 3.3.2): a root's are declared
+            // on the component and a reader is offered neither; a product-scoped writer opens it
+            // read-only with the sentence.
+            if (isWritable.value && !row.component?.isRoot) {
+                els.push(h(NButton, { size: 'small', ghost: true, 'data-testid': 'overlay-edit',
+                    onClick: () => openOverlayEditor(row) }, () => 'Supplier and licence'))
             }
             return h('div', { style: 'display: flex; gap: 6px;' }, els)
         }
@@ -5763,11 +6683,7 @@ async function save() {
             notify('success', 'Saved', 'Release saved.')
         } catch (err: any) {
             updatedRelease.value = deepCopyRelease(release.value)
-            Swal.fire(
-                'Error!',
-                commonFunctions.parseGraphQLError(err.message),
-                'error'
-            )
+            Swal.fire({ titleText: 'Error!', text: commonFunctions.parseGraphQLError(err.message), icon: 'error' })
             console.error(err)
         }
     } else if (release.value.notes !== updatedRelease.value.notes ||
@@ -5778,11 +6694,7 @@ async function save() {
             notify('success', 'Saved', 'Release saved.')
         } catch (err: any) {
             updatedRelease.value = deepCopyRelease(release.value)
-            Swal.fire(
-                'Error!',
-                commonFunctions.parseGraphQLError(err.message),
-                'error'
-            )
+            Swal.fire({ titleText: 'Error!', text: commonFunctions.parseGraphQLError(err.message), icon: 'error' })
             console.error(err)
         }
     } else {
@@ -5963,6 +6875,7 @@ const currentArtifactDisplayId: Ref<string> = ref('')
 const currentSeverityFilter: Ref<string> = ref('')
 const currentTypeFilter: Ref<string | string[]> = ref('')
 const currentKevOnly: Ref<boolean> = ref(false)
+const currentShowSuppressed: Ref<boolean> = ref(false)
 const currentSortKey: Ref<FindingSortKey> = ref('severity')
 
 // Release header pills from the read-time risk summary; absent (no pill) when
@@ -5977,13 +6890,14 @@ const cvssPillColor = computed(() => {
 })
 
 async function viewDetailedVulnerabilitiesForRelease(releaseUuid: string, severityFilter: string = '', typeFilter: string | string[] = '',
-    opening: { sortKey?: FindingSortKey, kevOnly?: boolean } = {}) {
+    opening: { sortKey?: FindingSortKey, kevOnly?: boolean, showSuppressed?: boolean } = {}) {
     loadingVulnerabilities.value = true
     showDetailedVulnerabilitiesModal.value = true
     currentArtifactDisplayId.value = '' // Clear artifact display ID for release view
     currentSeverityFilter.value = severityFilter
     currentTypeFilter.value = typeFilter
     currentKevOnly.value = !!opening.kevOnly
+    currentShowSuppressed.value = !!opening.showSuppressed
     currentSortKey.value = opening.sortKey || 'severity'
     
     try {
@@ -6014,6 +6928,7 @@ async function viewDetailedVulnerabilities(artifactUuid: string, dependencyTrack
     currentSeverityFilter.value = severityFilter
     currentTypeFilter.value = typeFilter
     currentKevOnly.value = false
+    currentShowSuppressed.value = false
     currentSortKey.value = 'severity'
     loadingVulnerabilities.value = true
 
@@ -6458,11 +7373,7 @@ async function uploadNewBomVersion (art: any) {
             ?? (hasLostStoredBom(art, isBomArtifact) ? artifactBelongsToForRow(art.belongsTo) : undefined)
         deliverableAddArtifactSceId.value = art.belongsToUUID
     }else{
-        Swal.fire(
-            'Cancelled',
-            'Cancelled Artifact Update',
-            'error'
-        )
+        Swal.fire({ titleText: 'Cancelled', text: 'Cancelled Artifact Update', icon: 'error' })
     }
     
 }
@@ -6483,9 +7394,8 @@ async function exportDeviceSupportStatement () {
         bomExportPending.value = true
         const orgUuid = updatedRelease.value.org || updatedRelease.value.orgDetails?.uuid
         if (!orgUuid) {
-            Swal.fire('Statement not generated',
-                'This release did not carry an organization, so the required text cannot be'
-                + ' resolved. Reload the page and try again.', 'error')
+            Swal.fire({ titleText: 'Statement not generated', text: 'This release did not carry an organization, so the required text cannot be'
+                + ' resolved. Reload the page and try again.', icon: 'error' })
             return
         }
         // Collect, refuse, render, download -- all four in the shared helper, which the
@@ -6496,12 +7406,12 @@ async function exportDeviceSupportStatement () {
             releaseUuid: updatedRelease.value.uuid, orgUuid
         })
         if (!outcome.ok) {
-            Swal.fire('Statement not generated', outcome.message, outcome.kind === 'BLOCKED' ? 'warning' : 'error')
+            Swal.fire({ titleText: 'Statement not generated', text: outcome.message, icon: outcome.kind === 'BLOCKED' ? 'warning' : 'error' })
             return
         }
         notify('success', 'Statement exported', 'Device support statement downloaded.')
     } catch (err: any) {
-        Swal.fire('Error!', commonFunctions.extractGraphQLErrorMessage(err), 'error')
+        Swal.fire({ titleText: 'Error!', text: commonFunctions.extractGraphQLErrorMessage(err), icon: 'error' })
     } finally {
         bomExportPending.value = false
     }
@@ -6528,15 +7438,14 @@ async function exportFdaAddendum (mediaType: string) {
             // Refused in the same voice as every other refusal. Without this the operator
             // gets a raw GraphQL variable-coercion message about $orgUuid, which reads as a
             // server fault rather than as "this release did not carry its org".
-            Swal.fire('Addendum not generated',
-                'This release did not carry an organization, so the labeling statements'
-                + ' cannot be resolved. Reload the page and try again.', 'error')
+            Swal.fire({ titleText: 'Addendum not generated', text: 'This release did not carry an organization, so the labeling statements'
+                + ' cannot be resolved. Reload the page and try again.', icon: 'error' })
             return
         }
         const result = await collectAddendumData(
             graphqlClient as any, updatedRelease.value.uuid, orgUuid)
         if (!result.ok) {
-            Swal.fire('Addendum not generated', result.error, 'error')
+            Swal.fire({ titleText: 'Addendum not generated', text: result.error, icon: 'error' })
             return
         }
         // The collection is identical for both encodings -- only the rendering differs -- so
@@ -6549,7 +7458,7 @@ async function exportFdaAddendum (mediaType: string) {
         // complete -- while the CSV for the same release shows the text.
         const unrenderable = asPdf ? findUnrenderableText(result.data) : null
         if (unrenderable) {
-            Swal.fire('Addendum not generated', unrenderable, 'error')
+            Swal.fire({ titleText: 'Addendum not generated', text: unrenderable, icon: 'error' })
             return
         }
         const blob = asPdf
@@ -6575,7 +7484,7 @@ async function exportFdaAddendum (mediaType: string) {
         // refusal, so err may be anything -- and parseGraphQLError calls startsWith on its
         // argument, throwing a TypeError out of the catch itself when there is no string
         // message. That exact defect was found on the previous PR in this feature.
-        Swal.fire('Error!', commonFunctions.extractGraphQLErrorMessage(err), 'error')
+        Swal.fire({ titleText: 'Error!', text: commonFunctions.extractGraphQLErrorMessage(err), icon: 'error' })
     } finally {
         bomExportPending.value = false
     }
@@ -6783,14 +7692,10 @@ async function exportReleaseSbom (tldOnly: boolean, ignoreDev: boolean, selected
     } catch (err: any) {
         if (fileComponentsSwitch.latchRefusal(err)) {
             // This server cannot leave the files out; nothing was exported. Say why.
-            Swal.fire('Error!', err.message, 'error')
+            Swal.fire({ titleText: 'Error!', text: err.message, icon: 'error' })
             return
         }
-        Swal.fire(
-            'Error!',
-            commonFunctions.parseGraphQLError(err.message),
-            'error'
-        )
+        Swal.fire({ titleText: 'Error!', text: commonFunctions.parseGraphQLError(err.message), icon: 'error' })
     } finally {
         bomExportPending.value = false
     }
@@ -6817,11 +7722,7 @@ async function triggerReleaseCompletionFinalizer() {
             await fetchRelease()
         }
     } catch (err: any) {
-        Swal.fire(
-            'Error!',
-            commonFunctions.parseGraphQLError(err.message),
-            'error'
-        )
+        Swal.fire({ titleText: 'Error!', text: commonFunctions.parseGraphQLError(err.message), icon: 'error' })
     } finally {
         refreshPending.value = false
     }
@@ -6849,11 +7750,7 @@ async function exportReleaseObom () {
         link.click()
         notify('info', 'Processing Download', 'Your artifact is being downloaded...')
     } catch (err: any) {
-        Swal.fire(
-            'Error!',
-            commonFunctions.parseGraphQLError(err.message),
-            'error'
-        )
+        Swal.fire({ titleText: 'Error!', text: commonFunctions.parseGraphQLError(err.message), icon: 'error' })
     } finally {
         bomExportPending.value = false
     }
@@ -6887,11 +7784,7 @@ async function exportReleaseCle () {
         link.click()
         notify('info', 'Processing Download', 'Your CLE document is being downloaded...')
     } catch (err: any) {
-        Swal.fire(
-            'Error!',
-            commonFunctions.parseGraphQLError(err.message),
-            'error'
-        )
+        Swal.fire({ titleText: 'Error!', text: commonFunctions.parseGraphQLError(err.message), icon: 'error' })
     } finally {
         bomExportPending.value = false
     }
@@ -7003,11 +7896,7 @@ async function exportReleaseVex () {
         window.URL.revokeObjectURL(link.href)
         notify('info', 'Processing Download', 'Your VEX is being downloaded...')
     } catch (err: any) {
-        Swal.fire(
-            'Error!',
-            commonFunctions.parseGraphQLError(err.message),
-            'error'
-        )
+        Swal.fire({ titleText: 'Error!', text: commonFunctions.parseGraphQLError(err.message), icon: 'error' })
     } finally {
         bomExportPending.value = false
     }
@@ -7097,11 +7986,7 @@ async function exportReleaseVdr () {
         window.URL.revokeObjectURL(link.href)
         notify('info', 'Processing Download', 'Your VDR is being downloaded...')
     } catch (err: any) {
-        Swal.fire(
-            'Error!',
-            commonFunctions.parseGraphQLError(err.message),
-            'error'
-        )
+        Swal.fire({ titleText: 'Error!', text: commonFunctions.parseGraphQLError(err.message), icon: 'error' })
     } finally {
         bomExportPending.value = false
     }
@@ -7272,11 +8157,7 @@ async function exportReleaseVdrPdf() {
         
         notify('info', 'Processing Download', 'Your VDR PDF is being downloaded...')
     } catch (err: any) {
-        Swal.fire(
-            'Error!',
-            commonFunctions.parseGraphQLError(err.message),
-            'error'
-        )
+        Swal.fire({ titleText: 'Error!', text: commonFunctions.parseGraphQLError(err.message), icon: 'error' })
     } finally {
         vdrPdfExportPending.value = false
     }
@@ -7527,14 +8408,8 @@ const releaseHistoryFields = computed(() => [
             }
         }
     },
-    {
-        key: 'rua',
-        title: 'Action'
-    },
-    {
-        key: 'rus',
-        title: 'Scope'
-    },
+    historyActionColumn,
+    historyScopeColumn,
     {
         key: 'objectId',
         title: 'Event or Object Details',
@@ -7581,7 +8456,11 @@ const releaseHistoryFields = computed(() => [
                 const txt = formatNarrativeChange(row.oldValue, row.newValue)
                 return reasonIcon ? h('span', { style: 'display: inline-flex; align-items: center;' }, [txt, reasonIcon]) : txt
             }
-            // A generated artifact bound or removed (TEA-4): named while bound, its uuid once removed.
+            // The displayed version (FDAW-74): old and new value in words, as text.
+            if (row.rus === 'DISPLAYED_VERSION') {
+                return displayedVersionHistoryText(row)
+            }
+            // A generated artifact bound or removed (TEA-4): named while bound, 'no longer attached' once removed (FDAW-78).
             if (row.rus === 'SYNTHETIC_ARTIFACT') {
                 return syntheticHistoryText(row.objectId, syntheticArtifactDetails.value)
             }
@@ -8331,11 +9210,14 @@ const artifactsTableFields: DataTableColumns<any> = [
         title: 'Actions',
         render: (row: any) => {
             let els: any[] = renderArtifactActionIcons(row)
-            els.push(h(NIcon, { title: 'Upload New Artifact Version', class: 'icons clickable', size: 25, onClick: () => uploadNewBomVersion(row) }, () => h(Edit)))
-            if (isWritable.value) els.push(h(NIcon, { title: 'Edit Artifact Tags', class: 'icons clickable', size: 25, onClick: () => openEditArtifactTagsModal(row) }, () => h(Tag)))
+            // An artifact of the ingested snapshot is read-only: the three actions that would change it are left out.
+            const ingested = isSnapshotArtifact(row.uuid, snapshotArtifacts.value)
+            if (ingested) els.push(h(NTag, { size: 'small', type: 'info', title: 'Part of the ingested snapshot: read-only', 'data-testid': 'artifact-ingested' }, () => 'Ingested'))
+            if (!ingested) els.push(h(NIcon, { title: 'Upload New Artifact Version', class: 'icons clickable', size: 25, onClick: () => uploadNewBomVersion(row) }, () => h(Edit)))
+            if (!ingested && isWritable.value) els.push(h(NIcon, { title: 'Edit Artifact Tags', class: 'icons clickable', size: 25, onClick: () => openEditArtifactTagsModal(row) }, () => h(Tag)))
             renderArtifactDtrackActions(row, els)
             // Add delete icon for Draft releases
-            if (release.value.lifecycle === 'DRAFT' && row.belongsTo === 'Release') {
+            if (!ingested && release.value.lifecycle === 'DRAFT' && row.belongsTo === 'Release') {
                 els.push(h(NIcon, { title: 'Delete Artifact from Release', class: 'icons clickable', size: 25, onClick: () => deleteArtifactFromRelease(row.uuid) }, () => h(Trash)))
             }
             if (!els.length) els.push(h('span', 'N/A'))

@@ -14,7 +14,9 @@ function navbar() {
 function sidebar() {
     return [
         {text: 'Getting Started', link: '/get-started/'},
-        {text: 'Installation', link: '/installation/'},
+        {text: 'Installation', link: '/installation/', items: [
+          {text: 'Egress Policy of the rebom Pod', link: '/installation/rebom-egress'}
+        ]},
         {text: 'Concepts', link: '/concepts/'},        
         {text: 'Workflows', link: '/workflows/', items: [
           {text: 'Bootstrap an AI Agent', link: '/workflows/agentic'},
@@ -27,9 +29,13 @@ function sidebar() {
           {text: 'Auditing Findings', link: '/workflows/auditing-findings'},
           {text: 'Importing VEX', link: '/workflows/importing-vex'},
           {text: 'Safety Context', link: '/workflows/safety-context'},
+          {text: 'Supplier Intake over TEA', link: '/workflows/supplier-intake'},
           {text: 'Supply Chain Forensics', link: '/workflows/supply-chain-forensics'},
           {text: 'Exporting Compliance Artifacts', link: '/workflows/exporting-compliance-artifacts'},
           {text: 'Regulatory Packages and Submissions', link: '/workflows/regulatory-packages'},
+          {text: 'FDA checker rules', link: '/workflows/fda-checker-rules'},
+          {text: 'Readiness rules', link: '/workflows/readiness-rules'},
+          {text: 'Regulated output changes', link: '/workflows/regulated-output-changes'},
           {text: 'Scoring an SBOM', link: '/workflows/sbom-scoring'},
           {text: 'Signing exported SBOMs', link: '/workflows/signing-exported-sboms'},
           {text: 'Pull Requests', link: '/workflows/pull-requests'},

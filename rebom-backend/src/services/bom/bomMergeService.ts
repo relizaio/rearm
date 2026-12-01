@@ -3,10 +3,11 @@ import { BomDto, BomRecord, RebomOptions, BomInput, BomStructure } from '../../t
 import type { BomOrigin } from './bomAddService';
 import { BomStorageError } from '../../types/errors';
 import { findBomObjectWithMetaById } from './bomCrudService';
-import { extractTldFromBom, extractDevFilteredBom, extractFileFilteredBom, fileComponentsExcludedOf, dedupeBomRefs, foldReleaseRoots, listedReleaseInputs, carryServices, dropDanglingRefs, placeholderBomObjects, declareUnknownCompositions, fillReleaseNode, fillAttachedRoots, markReleaseNode, linkUnfoldedRoots, establishPurl, rekeyUnlistedInputs, mergeRootKeyRecords, MergeRowMeta, recordRekeyedNodes, attachRebomToolToBom, normalizeLicensesInBom, settleLicenseFolds, logListedLicenseDrops, recordListedLicenseDrops } from './bomProcessingService';
+import { extractTldFromBom, dropExcludedAndDevComponents, assignMissingBomRefs, stripPurlCredentials, stripPersonalDataAndLocalPaths, linkOrphanComponents, recordMergeCounts, inheritedCountOf, MergeCounts, DEV_COMPONENTS_EXCLUDED_PROPERTY, EXCLUDED_SCOPE_DROPPED_PROPERTY, OPTIONAL_SCOPE_DROPPED_PROPERTY, PERSONAL_DATA_STRIPPED_PROPERTY, LOCAL_PATHS_STRIPPED_PROPERTY, CREDENTIALS_STRIPPED_PROPERTY, ORPHAN_COMPONENTS_LINKED_PROPERTY, FILE_COMPONENTS_EXCLUDED_PROPERTY, extractFileFilteredBom, dedupeBomRefs, foldReleaseRoots, listedReleaseInputs, carryServices, dropDanglingRefs, placeholderBomObjects, declareUnknownCompositions, declareInferredCompositions, fillReleaseNode, fillAttachedRoots, markReleaseNode, linkUnfoldedRoots, establishPurl, rekeyUnlistedInputs, mergeRootKeyRecords, MergeRowMeta, recordRekeyedNodes, attachRebomToolToBom, normalizeLicensesInBom, settleLicenseFolds, logListedLicenseDrops, recordListedLicenseDrops } from './bomProcessingService';
 import { mergeToolsFromInputs, mergeLifecyclesFromInputs } from './bomToolsMerge';
 import validateBom from '../../validateBom';
 import { createTmpFiles, deleteTmpFiles, shellExec } from '../../utils';
+import { buildChildEnv, ChildTool } from '../../childEnv';
 
 export async function mergeBoms(ids: string[], rebomOptions: RebomOptions, org: string): Promise<any> {
   return (await mergeBomsWithInputRecord(ids, rebomOptions, org)).bom
@@ -20,7 +21,12 @@ export async function mergeBoms(ids: string[], rebomOptions: RebomOptions, org: 
 export async function mergeBomsWithInputRecord(ids: string[], rebomOptions: RebomOptions, org: string): Promise<{ bom: any, nestedProductSerials: string[], listedRootKeys: string[] }> {
   try {
     let mergedBom = null
-    const { bomObjs: found, rowMeta } = await findBomsForMerge(ids, rebomOptions.tldOnly, rebomOptions.ignoreDev || false, org)
+    // FDAW-19 3.2: only exactly true skips a pass; null, undefined and false all run it.
+    const ignoreDev = rebomOptions.ignoreDev || false
+    const keepExcludedScope = rebomOptions.keepExcludedScope === true
+    const keepPersonalData = rebomOptions.keepPersonalData === true
+    const keepLocalPaths = rebomOptions.keepLocalPaths === true
+    const { bomObjs: found, rowMeta, inputCounts } = await findBomsForMerge(ids, rebomOptions.tldOnly, ignoreDev, keepExcludedScope, org)
     // Component releases without an SBOM join as synthetic inputs, after the per-input
     // tldOnly/ignoreDev filters (they have no components to filter), so merge-boms places
     // them and lists them in the root's dependencies like every other input.
@@ -49,6 +55,14 @@ export async function mergeBomsWithInputRecord(ids: string[], rebomOptions: Rebo
     // Before the file filter: the filter keys what it drops by bom-ref and assumes one
     // component per ref, and a hoisted subtree can hold file components it has to see.
     if (mergedBom) mergedBom = dedupeBomRefs(mergedBom).bom
+    // FDAW-6 3.2 (B9): after the de-dup and before the fold, so what an uploaded root folds into the
+    // release node is already clean and the declared facts written afterwards are never touched.
+    let stripped = { personalData: 0, localPaths: 0, credentials: 0 }
+    if (mergedBom) {
+      const strip = stripPersonalDataAndLocalPaths(mergedBom, { personalData: !keepPersonalData, localPaths: !keepLocalPaths })
+      mergedBom = strip.bom
+      stripped = strip
+    }
     // After the de-dup (bom-refs are unique, an equal-purl copy of the root is settled) and before
     // the fill: the uploaded roots of the release's own RELEASE-attached artifacts, as rearm-saas
     // listed them, fold into the merged root, so the declared facts fill only what the upload left
@@ -71,8 +85,9 @@ export async function mergeBomsWithInputRecord(ids: string[], rebomOptions: Rebo
       // On the merged graph, not per input: merge-boms re-roots the inputs, and the
       // splice has to run on the graph the root actually has. The inputs of a product
       // merge are themselves filtered merges, so what they already left out is added to
-      // the count this merge writes.
-      const inherited = bomObjs.reduce((sum: number, b: any) => sum + fileComponentsExcludedOf(b), 0)
+      // the count this merge writes; an upload's own entry is not ReARM's count and adds nothing
+      // (FDAW-19 F-10).
+      const inherited = inheritedCountOf(FILE_COMPONENTS_EXCLUDED_PROPERTY, bomObjs, rowMeta)
       mergedBom = extractFileFilteredBom(mergedBom, inherited).bom
     }
     // Every input root that survived the merge as a top-level node (an SCE- or deliverable-attached
@@ -81,10 +96,36 @@ export async function mergeBomsWithInputRecord(ids: string[], rebomOptions: Rebo
     // FLATTEN_UNDER_NEW_ROOT and names no root, so structure.no-orphans named each of them
     // (SCORE-64 ADR-2). After every pass that removes or renames a node, before the dangling check.
     if (mergedBom) mergedBom = linkUnfoldedRoots(mergedBom, bomObjs).bom
+    // FDAW-6 3.4b (B4): every other top-level component no entry names becomes a direct dependency
+    // of the merged root (the flat-inventory reading), counted; before the dangling check.
+    let orphansLinked = 0
+    if (mergedBom) {
+      const link = linkOrphanComponents(mergedBom)
+      mergedBom = link.bom
+      orphansLinked = link.count
+    }
     // A check on the final graph, after every pass that may repair a reference.
     if (mergedBom) mergedBom = dropDanglingRefs(mergedBom).bom
     // After it: adds no dependency ref, and describes the placeholders that survived.
     if (mergedBom) mergedBom = declareUnknownCompositions(mergedBom, rebomOptions.missingSbomComponents).bom
+    // FDAW-160 3.1: the nodes whose dependency list a merge inferred (this one's root, or a component
+    // release's node in a product) are stated unknown, after the placeholder entry.
+    if (mergedBom) mergedBom = declareInferredCompositions(mergedBom).bom
+    // FDAW-6 3.3, FDAW-19 3.2: the seven records, each only when its pass ran (the dev, credential and
+    // orphan ones always, the seventh under ignoreDev), this merge's counts plus what the merge rows
+    // among the inputs recorded.
+    if (mergedBom) {
+      const counts: MergeCounts = {
+        [DEV_COMPONENTS_EXCLUDED_PROPERTY]: inputCounts.devExcluded,
+        ...(keepExcludedScope ? {} : { [EXCLUDED_SCOPE_DROPPED_PROPERTY]: inputCounts.excludedScopeDropped }),
+        ...(keepPersonalData ? {} : { [PERSONAL_DATA_STRIPPED_PROPERTY]: stripped.personalData }),
+        ...(keepLocalPaths ? {} : { [LOCAL_PATHS_STRIPPED_PROPERTY]: stripped.localPaths }),
+        [CREDENTIALS_STRIPPED_PROPERTY]: stripped.credentials + inputCounts.credentials,
+        [ORPHAN_COMPONENTS_LINKED_PROPERTY]: orphansLinked,
+        ...(ignoreDev ? { [OPTIONAL_SCOPE_DROPPED_PROPERTY]: inputCounts.optionalExcluded } : {})
+      }
+      mergedBom = recordMergeCounts(mergedBom, counts, bomObjs, rowMeta)
+    }
     return { bom: mergedBom, ...records }
   } catch (e) {
     logger.error({ err: e }, "Error During merge")
@@ -122,27 +163,42 @@ export async function mergeAndStoreBoms(ids: string[], rebomOptions: RebomOption
 }
 
 
+/** What the per-input passes of findBomsForMerge removed or edited, summed over the inputs (FDAW-6). */
+export type InputPassCounts = { devExcluded: number, excludedScopeDropped: number, optionalExcluded: number, credentials: number }
+
+/**
+ * The per-input passes, in order: the top-level-only extract, the dev and excluded-scope filter
+ * (always; optional scope only under ignoreDev, FDAW-6 3.1; excluded scope not under
+ * keepExcludedScope, FDAW-19 3.2), the purl credential strip (FDAW-6
+ * review F-13: before the rekey and the root lookups), the bom-refs of keyless nodes (3.4a).
+ */
+export function prepareMergeInput(bom: any, tldOnly: boolean, ignoreDev: boolean, keepExcludedScope: boolean, counts: InputPassCounts): any {
+  let processedBom = bom
+  if (tldOnly) {
+    processedBom = extractTldFromBom(processedBom)
+  }
+  const dev = dropExcludedAndDevComponents(processedBom, { dropOptional: ignoreDev, dropExcluded: !keepExcludedScope })
+  counts.devExcluded += dev.devExcluded
+  counts.excludedScopeDropped += dev.excludedScopeDropped
+  counts.optionalExcluded += dev.optionalExcluded
+  const purls = stripPurlCredentials(dev.bom)
+  counts.credentials += purls.credentials
+  return assignMissingBomRefs(purls.bom)
+}
+
 // Each row's document and, aligned by index, its meta (SCORE-69 ADR-2): rowMeta[i] is the meta of ids[i].
-async function findBomsForMerge(ids: string[], tldOnly: boolean, ignoreDev: boolean, org: string): Promise<{ bomObjs: any[], rowMeta: (MergeRowMeta | undefined)[] }> {
+async function findBomsForMerge(ids: string[], tldOnly: boolean, ignoreDev: boolean, keepExcludedScope: boolean, org: string): Promise<{ bomObjs: any[], rowMeta: (MergeRowMeta | undefined)[], inputCounts: InputPassCounts }> {
   logger.info(`findBomsForMerge: ${ids}`)
   const rows = await Promise.all(ids.map(async (id) => findBomObjectWithMetaById(id, org)))
   const rowMeta: (MergeRowMeta | undefined)[] = rows.map(row => row?.meta)
   let bomRecords = rows.map(row => row?.bom)
   let bomObjs: any[] = []
+  const inputCounts: InputPassCounts = { devExcluded: 0, excludedScopeDropped: 0, optionalExcluded: 0, credentials: 0 }
   logger.info(`bomrecords found # ${bomRecords.length}`)
   if (bomRecords && bomRecords.length) {
-    bomObjs = bomRecords.map(bomRecord => {
-      let processedBom = bomRecord;
-      if (tldOnly) {
-        processedBom = extractTldFromBom(processedBom);
-      }
-      if (ignoreDev) {
-        processedBom = extractDevFilteredBom(processedBom);
-      }
-      return processedBom;
-    });
+    bomObjs = bomRecords.map(bomRecord => prepareMergeInput(bomRecord, tldOnly, ignoreDev, keepExcludedScope, inputCounts));
   }
-  return { bomObjs, rowMeta }
+  return { bomObjs, rowMeta, inputCounts }
 }
 
 export async function mergeBomObjects(bomObjects: any[], rebomOptions: RebomOptions): Promise<any> {
@@ -178,7 +234,7 @@ export async function mergeBomObjects(bomObjects: any[], rebomOptions: RebomOpti
       command.push('--input-files', path)
     })
     command.push('--purl', purl)
-    const mergeResponse: string = await shellExec('rearm', command, undefined, 'info')
+    const mergeResponse: string = await shellExec('rearm', command, undefined, 'info', buildChildEnv(ChildTool.REARM_BOM))
     
     await deleteTmpFiles(bomPaths)
 

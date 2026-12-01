@@ -106,23 +106,6 @@ public class InputConversionWsGraphQlTest {
 		if (null != state) assertEquals(before, state.get());
 	}
 
-	/**
-	 * A field of non-null type ({@code upsertNotificationChannel: NotificationChannelResult!}) also carries
-	 * the engine's own NullValueInNonNullableField error for the null any refusal leaves, as
-	 * {@link ProgrammaticSessionOrderTest} sets aside: exactly one such error, on that field, is removed
-	 * and the rest is returned for {@link #refused}.
-	 */
-	@SuppressWarnings("unchecked")
-	private static ExecutionResult withoutTheEnginesNullError(ExecutionResult r, String field) {
-		List<GraphQLError> engine = r.getErrors().stream().filter(e -> "NullValueInNonNullableField".equals(
-				((Map<String, Object>) e.toSpecification().getOrDefault("extensions", Map.of())).get("classification")))
-				.toList();
-		assertEquals(1, engine.size(), "one engine null error: " + r.getErrors());
-		assertEquals(List.of(field), engine.get(0).getPath());
-		return ExecutionResult.newExecutionResult().data(r.getData())
-				.errors(r.getErrors().stream().filter(e -> !engine.contains(e)).toList()).build();
-	}
-
 	// row 5 case 1: AgentTaskDataFetcher (row 5 of table 3.2)
 	@Test
 	void aRequiredInputComponentThatIsNotAUuid() throws RelizaException {
@@ -203,8 +186,7 @@ public class InputConversionWsGraphQlTest {
 		ExecutionResult r = dgsQueryExecutor.execute(
 				"mutation($i: NotificationChannelInput!) { upsertNotificationChannel(input: $i) { uuid } }",
 				map("i", map("org", "not-a-uuid", "name", "tpf64", "type", "SLACK")));
-		refused(withoutTheEnginesNullError(r, "upsertNotificationChannel"), "input.org: not a uuid", "BAD_REQUEST",
-				null, null);
+		refused(r, "input.org: not a uuid", "BAD_REQUEST", null, null);
 	}
 
 	// row 5 case 9: OrgTeamAssignmentRuleDataFetcher (row 32)

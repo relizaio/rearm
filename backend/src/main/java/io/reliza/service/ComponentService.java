@@ -3,6 +3,7 @@
 */
 package io.reliza.service;
 
+import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
@@ -50,6 +51,7 @@ import io.reliza.model.Component;
 import io.reliza.model.ComponentData;
 import io.reliza.model.ComponentLock;
 import io.reliza.model.RearmIdentifier;
+import io.reliza.model.SupportTextBounds;
 import io.reliza.model.DeclarativeProvenance;
 import io.reliza.model.ComponentData.DefaultBranchName;
 import io.reliza.model.DeliverableData.BelongsToOrganization;
@@ -78,6 +80,13 @@ public class ComponentService {
 
 	@PersistenceContext
 	private EntityManager entityManager;
+
+	/**
+	 * The read-only guarantee of the ingested snapshot (TPF-182 design 3.9, TPF-195). Absent in CE, where nothing is
+	 * ingested and every check is skipped.
+	 */
+	@Autowired(required = false)
+	private UpstreamSnapshotGuard upstreamSnapshotGuard;
 	
 	@Autowired
     private AuditService auditService;
@@ -108,6 +117,9 @@ public class ComponentService {
 
 	@Autowired
 	private io.reliza.repositories.ReleaseRepository releaseRepository;
+
+	@Autowired
+	private PackageRetentionGuard packageRetentionGuard;
 
 	// @Lazy breaks a construction cycle: ComponentService -> ComponentOwnershipService
 	// -> UserService -> ComponentService. Only used at runtime in updateComponent.
@@ -446,6 +458,7 @@ public class ComponentService {
 	}
 
 	private Component createComponentOfKind (CreateComponentDto cpd, WhoUpdated wu) throws RelizaException {
+		boundMedicalProfile(cpd.getMedicalProfile()); // FDAW-163: before any side effect
 		Component p = new Component();
 		
 		// Validate component name
@@ -609,208 +622,284 @@ public class ComponentService {
 	 */
 	@Transactional
 	public Component updateComponent (ComponentDto cdto, WhoUpdated wu) throws RelizaException {
-		Component comp = null;
+		boundMedicalProfile(cdto.getMedicalProfile()); // FDAW-163: before the lock and any write
 		Optional<Component> op = lockAndRefresh(cdto.getUuid());
-		if (op.isPresent()) {
-			comp = op.get();
-			// TPF-61: a save prepared from an older read is refused and nothing is written. Compared with the row
-			// lockAndRefresh just locked and refreshed: only there is the stored revision the committed one.
-			assertExpectedRevision(comp, cdto.getExpectedRevision());
-			ComponentData cd = ComponentData.dataFromRecord(comp);
-			if (StringUtils.isNotEmpty(cdto.getName())) {
-				String previousName = cd.getName();
-				if (!cdto.getName().equals(previousName)) {
-					// Auto-record the rename so the component's CLE history
-					// surfaces a componentRenamed event at the TEA layer. Done
-					// here (not in saveComponent) so non-rename updates don't
-					// pollute the audit list. Idempotent — equal-string updates
-					// are skipped above.
-					cd.addUpdateEvent(new ComponentData.ComponentUpdateEvent(
-							ComponentData.ComponentUpdateScope.NAME,
-							ComponentData.ComponentUpdateAction.CHANGED,
-							previousName,
-							cdto.getName(),
-							java.time.ZonedDateTime.now(),
-							wu));
-				}
-				cd.setName(cdto.getName());
+		return op.isPresent() ? applyUpdateToLockedRow(op.get(), cdto, wu) : null;
+	}
+
+	/**
+	 * The GUDID strings of an incoming profile bounded in place (FDAW-163, architecture 3.2) by
+	 * {@link SupportTextBounds#boundedGudidDefaults}; a refusal is a {@code RelizaException}, whose message the
+	 * caller is served (an {@code IllegalArgumentException} would be answered as an internal error).
+	 */
+	private static void boundMedicalProfile (ComponentData.MedicalProfile mp) throws RelizaException {
+		if (null == mp || null == mp.getGudidDefaults()) return;
+		try {
+			mp.setGudidDefaults(SupportTextBounds.boundedGudidDefaults(mp.getGudidDefaults()));
+		} catch (IllegalArgumentException e) {
+			throw new RelizaException(e.getMessage());
+		}
+	}
+
+	/** What {@link #updateDeviceAnswersIfChanged} did: the component row, and whether it was written. */
+	public record DeviceAnswersWrite(Component component, boolean written) {}
+
+	/**
+	 * The device answers of the Medical device setup save (FDAW-18, 3.4): {@code cdto} carries the uuid and
+	 * only {@code deviceClass}, {@code medicalProfile}, {@code deviceSupportWindow} /
+	 * {@code clearDeviceSupportWindow} and {@code expectedRevision}. Compared with the row after taking its
+	 * lock (F-11): when every device field already equals the request nothing is written, no revision is
+	 * checked or bumped and the row is answered as stored; otherwise the rest of {@link #updateComponent}'s
+	 * body runs, the same method, so merge, clear, retraction and warning semantics are identical.
+	 */
+	@Transactional
+	public DeviceAnswersWrite updateDeviceAnswersIfChanged (ComponentDto cdto, WhoUpdated wu) throws RelizaException {
+		boundMedicalProfile(cdto.getMedicalProfile()); // FDAW-163: before the lock and the diff
+		Component locked = lockAndRefresh(cdto.getUuid())
+				.orElseThrow(() -> new RelizaException("Component not found"));
+		if (!deviceAnswersDiffer(ComponentData.dataFromRecord(locked), cdto)) return new DeviceAnswersWrite(locked, false);
+		return new DeviceAnswersWrite(applyUpdateToLockedRow(locked, cdto, wu), true);
+	}
+
+	/**
+	 * Whether the device answers of {@code cdto} would change the stored component: the device class, the
+	 * medical profile without its window (only when the request carries one; null leaves it alone), and the
+	 * window as {@link #applyDeviceSupportWindowPatch} and {@link #retractWindowOnDeviceClassNone} would leave it.
+	 */
+	static boolean deviceAnswersDiffer (ComponentData stored, ComponentDto cdto) {
+		if (null != cdto.getDeviceClass() && cdto.getDeviceClass() != stored.getDeviceClass()) return true;
+		ComponentData.MedicalProfile sp = stored.getMedicalProfile();
+		ComponentData.MedicalProfile rp = cdto.getMedicalProfile();
+		if (null != rp) {
+			if (null == sp) return true;
+			if (rp.getIssuingAgency() != sp.getIssuingAgency() || rp.isUdiBearing() != sp.isUdiBearing()
+					|| !Objects.equals(rp.getGudidDefaults(), sp.getGudidDefaults())) {
+				return true;
 			}
-			if (null != cdto.getVersionSchema()) {
-				cd.setVersionSchema(cdto.getVersionSchema());
+		}
+		ComponentData.DeviceSupportWindow storedWindow = null == sp ? null : sp.getDeviceSupportWindow();
+		if (ComponentData.DeviceClass.NONE == cdto.getDeviceClass() && null != storedWindow) return true;
+		if (Boolean.TRUE.equals(cdto.getClearDeviceSupportWindow())) return null != storedWindow;
+		ComponentData.DeviceSupportWindow patch = cdto.getDeviceSupportWindow();
+		if (null == patch) return false;
+		if (null == storedWindow) return true;
+		LocalDate eos = null == patch.getEos() ? storedWindow.getEos() : patch.getEos();
+		LocalDate eol = null == patch.getEol() ? storedWindow.getEol() : patch.getEol();
+		return !Objects.equals(eos, storedWindow.getEos()) || !Objects.equals(eol, storedWindow.getEol());
+	}
+
+	/** The body of {@link #updateComponent} after the row lock, shared with {@link #updateDeviceAnswersIfChanged}. */
+	private Component applyUpdateToLockedRow (Component comp, ComponentDto cdto, WhoUpdated wu) throws RelizaException {
+		// TPF-61: a save prepared from an older read is refused and nothing is written. Compared with the row
+		// lockAndRefresh just locked and refreshed: only there is the stored revision the committed one.
+		assertExpectedRevision(comp, cdto.getExpectedRevision());
+		ComponentData cd = ComponentData.dataFromRecord(comp);
+		// The classification, type and TEA identifiers of a followed item are its upstream source's (TPF-195, path
+		// 11), refused before the first field is set. The engine's one call (an adoption's identifiers) runs before
+		// the item row exists, so it is not refused here (UpstreamMappingService.adopt).
+		if (null != upstreamSnapshotGuard) {
+			upstreamSnapshotGuard.refuseOwnedItemChange(cd.getOrg(), comp.getUuid(),
+					new UpstreamSnapshotGuard.ItemChange(cd.getType(), cdto.getType(), cdto.getIsInternal(),
+							cd.getIdentifiers(), cdto.getIdentifiers()));
+		}
+		if (StringUtils.isNotEmpty(cdto.getName())) {
+			String previousName = cd.getName();
+			if (!cdto.getName().equals(previousName)) {
+				// Auto-record the rename so the component's CLE history
+				// surfaces a componentRenamed event at the TEA layer. Done
+				// here (not in saveComponent) so non-rename updates don't
+				// pollute the audit list. Idempotent — equal-string updates
+				// are skipped above.
+				cd.addUpdateEvent(new ComponentData.ComponentUpdateEvent(
+						ComponentData.ComponentUpdateScope.NAME,
+						ComponentData.ComponentUpdateAction.CHANGED,
+						previousName,
+						cdto.getName(),
+						java.time.ZonedDateTime.now(),
+						wu));
 			}
-			if (null != cdto.getFeatureBranchVersioning()) {
-				cd.setFeatureBranchVersioning(cdto.getFeatureBranchVersioning());
+			cd.setName(cdto.getName());
+		}
+		if (null != cdto.getVersionSchema()) {
+			cd.setVersionSchema(cdto.getVersionSchema());
+		}
+		if (null != cdto.getFeatureBranchVersioning()) {
+			cd.setFeatureBranchVersioning(cdto.getFeatureBranchVersioning());
+		}
+		if (null != cdto.getVcs()) {
+			cd.setVcs(cdto.getVcs());
+		}
+		if (null != cdto.getRepoPath()) {
+			cd.setRepoPath(cdto.getRepoPath());
+		}
+		if (null != cdto.getKind()) {
+			// BOARD_DOCUMENT marks a board's document series (board-documents.md D1): only the board that
+			// creates the component sets it, and nothing turns one kind into the other afterwards.
+			if (cdto.getKind() != cd.getKind()
+					&& (ComponentKind.BOARD_DOCUMENT == cdto.getKind() || ComponentKind.BOARD_DOCUMENT == cd.getKind())) {
+				throw new RelizaException("Boards set the BOARD_DOCUMENT kind: a component's kind cannot be changed to or from it");
 			}
-			if (null != cdto.getVcs()) {
-				cd.setVcs(cdto.getVcs());
-			}
-			if (null != cdto.getRepoPath()) {
-				cd.setRepoPath(cdto.getRepoPath());
-			}
-			if (null != cdto.getKind()) {
-				// BOARD_DOCUMENT marks a board's document series (board-documents.md D1): only the board that
-				// creates the component sets it, and nothing turns one kind into the other afterwards.
-				if (cdto.getKind() != cd.getKind()
-						&& (ComponentKind.BOARD_DOCUMENT == cdto.getKind() || ComponentKind.BOARD_DOCUMENT == cd.getKind())) {
-					throw new RelizaException("Boards set the BOARD_DOCUMENT kind: a component's kind cannot be changed to or from it");
-				}
-				cd.setKind(cdto.getKind());
-			}
-			if (null != cdto.getAuthentication()) {
-				cd.setAuthentication(cdto.getAuthentication());
-			}
-			if (null != cdto.getDefaultConfig()) {
-				cd.setDefaultConfig(cdto.getDefaultConfig());
-			}
-			if(null != cdto.getVersionType()){
-				cd.setVersionType(cdto.getVersionType());
-			}
-			if(null != cdto.getMarketingVersionSchema()){
-				cd.setMarketingVersionSchema(cdto.getMarketingVersionSchema());
-			}
-			if (null != cdto.getApprovalPolicy()) {
-				// Setting a per-component policy that differs from what's
-				// stored: stale per-rule refs (disables / output-overrides)
-				// target the previous policy's rule UUIDs and have no meaning
-				// under the new one. Drop them rather than orphan them. This
-				// covers manual→manual switches and the org-rule→manual
-				// transition (cd.approvalPolicy null prior). The refs block
-				// further down will reapply explicitly if cdto carries them.
-				if (!cdto.getApprovalPolicy().equals(cd.getApprovalPolicy())) {
-					cd.setGlobalInputEventRefs(null);
-				}
-				cd.setApprovalPolicy(cdto.getApprovalPolicy());
-			} else if (Boolean.TRUE.equals(cdto.getClearApprovalPolicy()) && null != cd.getApprovalPolicy()) {
-				// Explicit clear path — UI sends this flag when the operator
-				// hits the clearable X on the policy dropdown. Drop the refs
-				// alongside, since they're tied to the cleared policy's rules.
+			cd.setKind(cdto.getKind());
+		}
+		if (null != cdto.getAuthentication()) {
+			cd.setAuthentication(cdto.getAuthentication());
+		}
+		if (null != cdto.getDefaultConfig()) {
+			cd.setDefaultConfig(cdto.getDefaultConfig());
+		}
+		if(null != cdto.getVersionType()){
+			cd.setVersionType(cdto.getVersionType());
+		}
+		if(null != cdto.getMarketingVersionSchema()){
+			cd.setMarketingVersionSchema(cdto.getMarketingVersionSchema());
+		}
+		if (null != cdto.getApprovalPolicy()) {
+			// Setting a per-component policy that differs from what's
+			// stored: stale per-rule refs (disables / output-overrides)
+			// target the previous policy's rule UUIDs and have no meaning
+			// under the new one. Drop them rather than orphan them. This
+			// covers manual→manual switches and the org-rule→manual
+			// transition (cd.approvalPolicy null prior). The refs block
+			// further down will reapply explicitly if cdto carries them.
+			if (!cdto.getApprovalPolicy().equals(cd.getApprovalPolicy())) {
 				cd.setGlobalInputEventRefs(null);
-				cd.setApprovalPolicy(null);
 			}
-			// Every uuid a rule names resolves to exactly one action, and every rule uuid to one
-			// rule: a list carrying a uuid twice is refused for every caller (task TEA-7, round 3,
-			// T-5). This is the one writer of both lists.
-			if (null != cdto.getReleaseInputTriggers()) {
-				cdto.getReleaseInputTriggers().forEach(t -> {
-					if (null == t.getUuid()) t.setUuid(UUID.randomUUID());
-				});
-				Utils.requireDistinctUuids(cdto.getReleaseInputTriggers().stream().map(ComponentData.ReleaseInputEvent::getUuid)
-						.toList(), "Rule", "component");
-				cd.setReleaseInputTriggers(cdto.getReleaseInputTriggers());
+			cd.setApprovalPolicy(cdto.getApprovalPolicy());
+		} else if (Boolean.TRUE.equals(cdto.getClearApprovalPolicy()) && null != cd.getApprovalPolicy()) {
+			// Explicit clear path — UI sends this flag when the operator
+			// hits the clearable X on the policy dropdown. Drop the refs
+			// alongside, since they're tied to the cleared policy's rules.
+			cd.setGlobalInputEventRefs(null);
+			cd.setApprovalPolicy(null);
+		}
+		// Every uuid a rule names resolves to exactly one action, and every rule uuid to one
+		// rule: a list carrying a uuid twice is refused for every caller (task TEA-7, round 3,
+		// T-5). This is the one writer of both lists.
+		if (null != cdto.getReleaseInputTriggers()) {
+			cdto.getReleaseInputTriggers().forEach(t -> {
+				if (null == t.getUuid()) t.setUuid(UUID.randomUUID());
+			});
+			Utils.requireDistinctUuids(cdto.getReleaseInputTriggers().stream().map(ComponentData.ReleaseInputEvent::getUuid)
+					.toList(), "Rule", "component");
+			cd.setReleaseInputTriggers(cdto.getReleaseInputTriggers());
+		}
+		if (null != cdto.getOutputTriggers()) {
+			cdto.getOutputTriggers().forEach(t -> {
+				if (null == t.getUuid()) t.setUuid(UUID.randomUUID());
+			});
+			Utils.requireDistinctUuids(cdto.getOutputTriggers().stream().map(ComponentData.ReleaseOutputEvent::getUuid)
+					.toList(), "Output event", "component");
+			cd.setOutputTriggers(cdto.getOutputTriggers());
+		}
+		if (null != cdto.getGlobalInputEventRefs()) {
+			// one ref per global rule (task TEA-7, round 5, rule A extended): the engine and the
+			// stamps read refs by the rule's uuid
+			Utils.requireDistinctUuids(cdto.getGlobalInputEventRefs().stream().filter(java.util.Objects::nonNull)
+					.map(ComponentData.GlobalInputEventRef::getUuid).toList(), "Global rule ref", "component");
+			cd.setGlobalInputEventRefs(cdto.getGlobalInputEventRefs());
+		}
+		if (null != cdto.getStatus()) {
+			// FDAW-12 D4: an archive through an update asks the package retention guard. No input sets the status
+			// today; a caller that ever does must take packageRetentionGuard.lock(org) before this row lock.
+			if (StatusEnum.ARCHIVED == cdto.getStatus() && StatusEnum.ARCHIVED != cd.getStatus()) {
+				packageRetentionGuard.assertComponentArchivable(cd);
 			}
-			if (null != cdto.getOutputTriggers()) {
-				cdto.getOutputTriggers().forEach(t -> {
-					if (null == t.getUuid()) t.setUuid(UUID.randomUUID());
-				});
-				Utils.requireDistinctUuids(cdto.getOutputTriggers().stream().map(ComponentData.ReleaseOutputEvent::getUuid)
-						.toList(), "Output event", "component");
-				cd.setOutputTriggers(cdto.getOutputTriggers());
+			cd.setStatus(cdto.getStatus());
+		}
+		if (null != cdto.getIdentifiers()) {
+			RearmIdentifier.validateVocabulary(cdto.getIdentifiers());
+			cd.setIdentifiers(cdto.getIdentifiers());
+		}
+		if (null != cdto.getNature()) cd.setNature(cdto.getNature());
+		if (null != cdto.getActionGuards()) cd.setActionGuards(cdto.getActionGuards());
+		if (null != cdto.getDeviceClass()) {
+			// Setting deviceClass to NONE retracts the device window with it. Left behind,
+			// the window stays RESOLVABLE -- the resolver reads the profile, not the class
+			// -- so a component that is no longer a device would keep stamping a device
+			// commitment onto its releases' exports. Recorded as a REMOVED event rather
+			// than deleted quietly: withdrawing a regulatory claim is itself a fact.
+			retractWindowOnDeviceClassNone(cd, cdto.getDeviceClass(), wu);
+			cd.setDeviceClass(cdto.getDeviceClass());
+		}
+		if (null != cdto.getMedicalProfile()) {
+			// CARRY THE WINDOW ACROSS THE PROFILE REPLACEMENT. MedicalProfileInput has no
+			// deviceSupportWindow field, so this assignment replaces the whole profile with
+			// one that cannot carry it: without this, toggling udiBearing would silently
+			// retract a declared regulatory commitment. Exactly the failure
+			// ShippedProductService.update guards against on the batch side.
+			ComponentData.DeviceSupportWindow carried = (null == cd.getMedicalProfile())
+					? null : cd.getMedicalProfile().getDeviceSupportWindow();
+			cd.setMedicalProfile(cdto.getMedicalProfile());
+			if (null != carried && null == cd.getMedicalProfile().getDeviceSupportWindow()) {
+				cd.getMedicalProfile().setDeviceSupportWindow(carried);
 			}
-			if (null != cdto.getGlobalInputEventRefs()) {
-				// one ref per global rule (task TEA-7, round 5, rule A extended): the engine and the
-				// stamps read refs by the rule's uuid
-				Utils.requireDistinctUuids(cdto.getGlobalInputEventRefs().stream().filter(java.util.Objects::nonNull)
-						.map(ComponentData.GlobalInputEventRef::getUuid).toList(), "Global rule ref", "component");
-				cd.setGlobalInputEventRefs(cdto.getGlobalInputEventRefs());
+		}
+		applyDeviceSupportWindowPatch(cd, cdto, wu);
+		if (null != cdto.getBranchSuffixMode()) {
+			// INHERIT clears the override (defers to org setting) — store as null for a cleaner record
+			cd.setBranchSuffixMode(cdto.getBranchSuffixMode() == io.reliza.common.CommonVariables.BranchSuffixMode.INHERIT
+					? null : cdto.getBranchSuffixMode());
+		}
+		if (null != cdto.getSidPurlOverride()) {
+			SidPurlOverride incoming = cdto.getSidPurlOverride();
+			// Normalize INHERIT → null so we can compare against the stored value, which
+			// the factory and update path both keep null-canonicalized.
+			SidPurlOverride normalized = incoming == SidPurlOverride.INHERIT ? null : incoming;
+			// Only enforce org-mode policy when the override is actually changing.
+			// Otherwise a saved-when-FLEXIBLE component can never be edited again
+			// after the org flips to STRICT/DISABLED — the dto sends the stored override
+			// on every save, and validateSidOverrideAgainstOrg would reject it.
+			if (!java.util.Objects.equals(normalized, cd.getSidPurlOverride())) {
+				validateSidOverrideAgainstOrg(cd.getOrg(), incoming);
 			}
-			if (null != cdto.getStatus()) {
-				cd.setStatus(cdto.getStatus());
-			}
-			if (null != cdto.getIdentifiers()) {
-				RearmIdentifier.validateVocabulary(cdto.getIdentifiers());
-				cd.setIdentifiers(cdto.getIdentifiers());
-			}
-			if (null != cdto.getNature()) cd.setNature(cdto.getNature());
-			if (null != cdto.getActionGuards()) cd.setActionGuards(cdto.getActionGuards());
-			if (null != cdto.getDeviceClass()) {
-				// Setting deviceClass to NONE retracts the device window with it. Left behind,
-				// the window stays RESOLVABLE -- the resolver reads the profile, not the class
-				// -- so a component that is no longer a device would keep stamping a device
-				// commitment onto its releases' exports. Recorded as a REMOVED event rather
-				// than deleted quietly: withdrawing a regulatory claim is itself a fact.
-				retractWindowOnDeviceClassNone(cd, cdto.getDeviceClass(), wu);
-				cd.setDeviceClass(cdto.getDeviceClass());
-			}
-			if (null != cdto.getMedicalProfile()) {
-				// CARRY THE WINDOW ACROSS THE PROFILE REPLACEMENT. MedicalProfileInput has no
-				// deviceSupportWindow field, so this assignment replaces the whole profile with
-				// one that cannot carry it: without this, toggling udiBearing would silently
-				// retract a declared regulatory commitment. Exactly the failure
-				// ShippedProductService.update guards against on the batch side.
-				ComponentData.DeviceSupportWindow carried = (null == cd.getMedicalProfile())
-						? null : cd.getMedicalProfile().getDeviceSupportWindow();
-				cd.setMedicalProfile(cdto.getMedicalProfile());
-				if (null != carried && null == cd.getMedicalProfile().getDeviceSupportWindow()) {
-					cd.getMedicalProfile().setDeviceSupportWindow(carried);
+			cd.setSidPurlOverride(normalized);
+		}
+		if (null != cdto.getSidAuthoritySegments()) {
+			List<String> segments = cdto.getSidAuthoritySegments();
+			// Validate non-empty segments (symmetry with applySidPurlPatch and
+			// PerspectiveService.updateSidPurl); empty list clears.
+			if (!segments.isEmpty()
+					&& !segments.equals(cd.getSidAuthoritySegments())) {
+				var vr = io.reliza.common.SidPurlUtils.validateAuthoritySegments(segments);
+				if (!vr.valid()) {
+					throw new RelizaException("sidAuthoritySegments invalid: " + vr.error());
 				}
 			}
-			applyDeviceSupportWindowPatch(cd, cdto, wu);
-			if (null != cdto.getBranchSuffixMode()) {
-				// INHERIT clears the override (defers to org setting) — store as null for a cleaner record
-				cd.setBranchSuffixMode(cdto.getBranchSuffixMode() == io.reliza.common.CommonVariables.BranchSuffixMode.INHERIT
-						? null : cdto.getBranchSuffixMode());
-			}
-			if (null != cdto.getSidPurlOverride()) {
-				SidPurlOverride incoming = cdto.getSidPurlOverride();
-				// Normalize INHERIT → null so we can compare against the stored value, which
-				// the factory and update path both keep null-canonicalized.
-				SidPurlOverride normalized = incoming == SidPurlOverride.INHERIT ? null : incoming;
-				// Only enforce org-mode policy when the override is actually changing.
-				// Otherwise a saved-when-FLEXIBLE component can never be edited again
-				// after the org flips to STRICT/DISABLED — the dto sends the stored override
-				// on every save, and validateSidOverrideAgainstOrg would reject it.
-				if (!java.util.Objects.equals(normalized, cd.getSidPurlOverride())) {
-					validateSidOverrideAgainstOrg(cd.getOrg(), incoming);
-				}
-				cd.setSidPurlOverride(normalized);
-			}
-			if (null != cdto.getSidAuthoritySegments()) {
-				List<String> segments = cdto.getSidAuthoritySegments();
-				// Validate non-empty segments (symmetry with applySidPurlPatch and
-				// PerspectiveService.updateSidPurl); empty list clears.
-				if (!segments.isEmpty()
-						&& !segments.equals(cd.getSidAuthoritySegments())) {
-					var vr = io.reliza.common.SidPurlUtils.validateAuthoritySegments(segments);
-					if (!vr.valid()) {
-						throw new RelizaException("sidAuthoritySegments invalid: " + vr.error());
-					}
-				}
-				cd.setSidAuthoritySegments(segments.isEmpty() ? null : segments);
-			}
-			if (null != cdto.getIsInternal()) cd.setIsInternal(cdto.getIsInternal());
-			// Read before the patch: a PRODUCT component's supplier change invalidates (SCORE-71 ADR-9).
-			String supplierBefore = cd.getSupplierName();
-			DeclaredComponentFields.patch(cd, cdto.getLicenseExpression(), cdto.getLicenseUrl(), cdto.getSupplierName())
-					.applyTo(cd);
-			if (null != cdto.getLeads()) cd.setLeads(cdto.getLeads());
-			// Durable owner (RFC Phase 4b): validate the ref synchronously (no DB
-			// FK backs it) against the component's org before storing. Null = no
-			// change; an invalid ref throws before any save.
-			// clearOwner wins over owner: an explicit "remove it" should not be
-			// silently ignored because a stale owner object rode along in the
-			// same payload.
-			if (Boolean.TRUE.equals(cdto.getClearOwner())) {
-				cd.setOwner(null);
-			} else if (null != cdto.getOwner()) {
-				componentOwnershipService.validateOwner(cdto.getOwner(), cd.getOrg());
-				cd.setOwner(cdto.getOwner());
-			}
-			// Contacts are operator free text rendered back into the team UI, so
-			// HTML-sanitize at this chokepoint (covers every updateComponent caller,
-			// not just the GraphQL boundary) before they hit the JSONB record.
-			if (null != cdto.getContacts()) cd.setContacts(ComponentData.sanitizeContacts(cdto.getContacts()));
-			// sidPurl collision check after all field mutations have been applied so the
-			// candidate {cd} reflects exactly what would be saved (name, sidPurlOverride,
-			// sidAuthoritySegments, isInternal). Pass cd.getUuid() as excludeUuid so the
-			// candidate's own pre-update DB row isn't compared against itself.
-			checkSidCollision(cd, cd.getUuid());
-			Map<String,Object> componentData = Utils.dataToRecord(cd);
-			comp = saveComponent(comp, componentData, wu, WiringWrite.WRITE);
-			// The supplier is in every release's node facts; a nested product row rebuilt alone
-			// after it would be written apart in the products above (SCORE-71 ADR-9).
-			if (ComponentType.PRODUCT == cd.getType() && !Objects.equals(supplierBefore, cd.getSupplierName())) {
-				releaseService.invalidateMergedSbomRowsOfComponent(cd);
-			}
+			cd.setSidAuthoritySegments(segments.isEmpty() ? null : segments);
+		}
+		if (null != cdto.getIsInternal()) cd.setIsInternal(cdto.getIsInternal());
+		// Read before the patch: a PRODUCT component's supplier change invalidates (SCORE-71 ADR-9).
+		String supplierBefore = cd.getSupplierName();
+		DeclaredComponentFields.patch(cd, cdto.getLicenseExpression(), cdto.getLicenseUrl(), cdto.getSupplierName())
+				.applyTo(cd);
+		if (null != cdto.getLeads()) cd.setLeads(cdto.getLeads());
+		// Durable owner (RFC Phase 4b): validate the ref synchronously (no DB
+		// FK backs it) against the component's org before storing. Null = no
+		// change; an invalid ref throws before any save.
+		// clearOwner wins over owner: an explicit "remove it" should not be
+		// silently ignored because a stale owner object rode along in the
+		// same payload.
+		if (Boolean.TRUE.equals(cdto.getClearOwner())) {
+			cd.setOwner(null);
+		} else if (null != cdto.getOwner()) {
+			componentOwnershipService.validateOwner(cdto.getOwner(), cd.getOrg());
+			cd.setOwner(cdto.getOwner());
+		}
+		// Contacts are operator free text rendered back into the team UI, so
+		// HTML-sanitize at this chokepoint (covers every updateComponent caller,
+		// not just the GraphQL boundary) before they hit the JSONB record.
+		if (null != cdto.getContacts()) cd.setContacts(ComponentData.sanitizeContacts(cdto.getContacts()));
+		// sidPurl collision check after all field mutations have been applied so the
+		// candidate {cd} reflects exactly what would be saved (name, sidPurlOverride,
+		// sidAuthoritySegments, isInternal). Pass cd.getUuid() as excludeUuid so the
+		// candidate's own pre-update DB row isn't compared against itself.
+		checkSidCollision(cd, cd.getUuid());
+		Map<String,Object> componentData = Utils.dataToRecord(cd);
+		comp = saveComponent(comp, componentData, wu, WiringWrite.WRITE);
+		// The supplier is in every release's node facts; a nested product row rebuilt alone
+		// after it would be written apart in the products above (SCORE-71 ADR-9).
+		if (ComponentType.PRODUCT == cd.getType() && !Objects.equals(supplierBefore, cd.getSupplierName())) {
+			releaseService.invalidateMergedSbomRowsOfComponent(cd);
 		}
 		return comp;
 	}
@@ -857,7 +946,7 @@ public class ComponentService {
 	 * saving anything else would silently retract a regulatory commitment. Clearing has to be
 	 * asked for.
 	 *
-	 * @throws RelizaException when the window is not valid for this component
+	 * @throws RelizaException when a window is declared on a component without a device class
 	 */
 	static void applyDeviceSupportWindowPatch (ComponentData cd, ComponentDto cdto, WhoUpdated wu)
 			throws RelizaException {
@@ -891,13 +980,10 @@ public class ComponentService {
 			if (null == patch.getEos()) patch.setEos(stored.getEos());
 			if (null == patch.getEol()) patch.setEol(stored.getEol());
 		}
-		// Checked AFTER the merge, so a patch that moves one date past the stored other is
-		// rejected instead of being stored as an inconsistent pair.
-		if (null != patch.getEos() && null != patch.getEol()
-				&& patch.getEos().isAfter(patch.getEol())) {
-			throw new RelizaException("End of support (" + patch.getEos() + ") cannot be after"
-					+ " end of life / end of sale (" + patch.getEol() + ").");
-		}
+		// No order rule here (FDAW-3, B3). Under IMDRF N70 end of life is the last sale date and
+		// normally precedes end of support, so any pair of dates is stored as declared; the odd
+		// order (eos before eol) is a derived warning on read, DeviceWindowWarning.of, never a
+		// refusal.
 		// PROVENANCE IS SERVER-SET, always. The input type deliberately omits assertedBy and
 		// source, because a caller that could attribute a regulatory claim to someone else is a
 		// caller that can forge one. assessedAt stays caller-supplied so earlier work can be
@@ -1260,9 +1346,13 @@ public class ComponentService {
 	@Transactional
 	public Boolean archiveComponent(UUID ComponentUuid, WhoUpdated wu) throws RelizaException {
 		Boolean archived = false;
+		// FDAW-12 3.6: the organisation's retention lock before the row lock (a component never changes
+		// organisation, so the unlocked read names the right one); the guard asks under both
+		getComponentService.getComponentData(ComponentUuid).ifPresent(c -> packageRetentionGuard.lock(c.getOrg()));
 		Optional<Component> op = lockedComponentRow(ComponentUuid);
 		if (op.isPresent()) {
 			ComponentData pd = ComponentData.dataFromRecord(op.get());
+			if (StatusEnum.ARCHIVED != pd.getStatus()) packageRetentionGuard.assertComponentArchivable(pd);
 			pd.setStatus(StatusEnum.ARCHIVED);
 			Map<String,Object> recordData = Utils.dataToRecord(pd);
 			saveComponent(op.get(), recordData, wu);
@@ -1342,7 +1432,9 @@ public class ComponentService {
 	 * caller's standing, so a concurrent add and remove, or a profile change between a check and the
 	 * write, cannot write a set the gate never saw (task TEA-14, decision 3). A missing component, or
 	 * a delta that changes nothing, writes nothing and asks no gate. A SYSTEM join that widens the
-	 * component to PUBLIC is written with a WARN line, its only trace. Plain {@code @Transactional}:
+	 * component to PUBLIC is written with a WARN line, its only trace; a SYSTEM change that starts
+	 * publish at shipped on an eligible component is refused by the gate before the write, with the
+	 * membership text (task FDAW-36, 3.3a (ii)). Plain {@code @Transactional}:
 	 * the transaction owner above is {@code rollbackFor = RelizaException.class}.
 	 */
 	@Transactional
@@ -1401,16 +1493,65 @@ public class ComponentService {
 	 */
 	public static enum ComponentResolutionStatus { FOUND, NOT_FOUND, AMBIGUOUS }
 
-	public static record ComponentResolution(ComponentResolutionStatus status, UUID componentId, String detail) {
+	/**
+	 * {@code lookup} carries the facts of the VCS lookup behind a result that is
+	 * not FOUND, so the caller that decides whether a not-found is a failure can
+	 * log it (TPF-250); null when no VCS lookup was made.
+	 */
+	public static record ComponentResolution(ComponentResolutionStatus status, UUID componentId, String detail,
+			VcsLookup lookup) {
+		/**
+		 * The organization, the vcsUri as the lookup was given it (already
+		 * normalized, no user part of an http(s) URI), the repoPath, and the VCS
+		 * repository uuid (null when the repository is not registered).
+		 */
+		public static record VcsLookup(UUID orgUuid, String vcsUri, String repoPath, UUID vcsUuid) {}
+
 		public static ComponentResolution found(UUID componentId) {
-			return new ComponentResolution(ComponentResolutionStatus.FOUND, componentId, null);
+			return new ComponentResolution(ComponentResolutionStatus.FOUND, componentId, null, null);
 		}
 		public static ComponentResolution notFound(String detail) {
-			return new ComponentResolution(ComponentResolutionStatus.NOT_FOUND, null, detail);
+			return new ComponentResolution(ComponentResolutionStatus.NOT_FOUND, null, detail, null);
 		}
 		public static ComponentResolution ambiguous(String detail) {
-			return new ComponentResolution(ComponentResolutionStatus.AMBIGUOUS, null, detail);
+			return new ComponentResolution(ComponentResolutionStatus.AMBIGUOUS, null, detail, null);
 		}
+		public ComponentResolution withLookup(VcsLookup vcsLookup) {
+			return new ComponentResolution(status, componentId, detail, vcsLookup);
+		}
+	}
+
+	/**
+	 * The one ERROR of a VCS not-found that fails the call, written by the caller
+	 * right before its throw (TPF-250). Writes nothing for AMBIGUOUS (the inner
+	 * lookup logs it once) or for a not-found without a VCS lookup.
+	 */
+	public static void logResolutionFailed(ComponentResolution r) {
+		if (r.status() != ComponentResolutionStatus.NOT_FOUND || null == r.lookup()) return;
+		ComponentResolution.VcsLookup l = r.lookup();
+		log.error("Component resolution failed : vcsUri={}, repoPath={}, vcsUuid={}, orgUuid={}, error={}",
+				LogSafe.text(l.vcsUri()), LogSafe.text(l.repoPath()), l.vcsUuid(), l.orgUuid(), LogSafe.text(r.detail()));
+	}
+
+	/** The one DEBUG line of a not-found the caller creates for (createComponentIfMissing, TPF-250). */
+	public static void logWillCreate(ComponentResolution r) {
+		if (!log.isDebugEnabled()) return;
+		ComponentResolution.VcsLookup l = r.lookup();
+		log.debug("Component not found, will create due to createComponentIfMissing flag : vcsUri={}, repoPath={}, vcsUuid={}, orgUuid={}, detail={}",
+				LogSafe.text(null == l ? null : l.vcsUri()), LogSafe.text(null == l ? null : l.repoPath()),
+				null == l ? null : l.vcsUuid(), null == l ? null : l.orgUuid(), LogSafe.text(r.detail()));
+	}
+
+	/**
+	 * The one ERROR of an auto-create (createComponentIfMissing) the creation
+	 * refused with a client error, which nothing else logs (TPF-250); the caller
+	 * rethrows the same exception.
+	 */
+	public static void logAutoCreateFailed(ComponentResolution r, UUID orgUuid, RelizaException e) {
+		ComponentResolution.VcsLookup l = r.lookup();
+		log.error("Component auto-create failed : vcsUri={}, repoPath={}, vcsUuid={}, orgUuid={}",
+				LogSafe.text(null == l ? null : l.vcsUri()), LogSafe.text(null == l ? null : l.repoPath()),
+				null == l ? null : l.vcsUuid(), orgUuid, e);
 	}
 
 	/**
@@ -1477,6 +1618,7 @@ public class ComponentService {
 	public UUID resolveComponentIdFromInput(Map<String, Object> inputMap, ProgrammaticAuthContext authCtx) throws RelizaException {
 		ComponentResolution resolution = resolveComponentResolutionFromInput(inputMap, authCtx);
 		if (resolution.status() == ComponentResolutionStatus.FOUND) return resolution.componentId();
+		logResolutionFailed(resolution);
 		throw new RelizaException(resolution.detail());
 	}
 
@@ -1619,10 +1761,12 @@ public class ComponentService {
 		log.debug("VCS-based component resolution : vcsUri={}, repoPath={}, orgUuid={}", cleanVcsUri, repoPath, orgUuid);
 
 		// Find VCS repository within organization
+		// A not-found is logged by the caller, which alone knows whether it fails
+		// the call or the component is created (TPF-250): the result carries the facts.
 		Optional<VcsRepositoryData> vcsRepoData = vcsRepositoryService.getVcsRepositoryDataByUri(orgUuid, cleanVcsUri);
 		if (!vcsRepoData.isPresent()) {
-			log.warn("VCS repository not found : vcsUri={}, orgUuid={}", vcsUri, orgUuid);
-			return ComponentResolution.notFound("VCS repository " + cleanVcsUri + " not found in this organization");
+			return ComponentResolution.notFound("VCS repository " + cleanVcsUri + " not found in this organization")
+					.withLookup(new ComponentResolution.VcsLookup(orgUuid, vcsUri, repoPath, null));
 		}
 
 		log.debug("VCS repository found : uuid={}, name={}", 
@@ -1630,8 +1774,7 @@ public class ComponentService {
 
 		ComponentResolution resolution = componentResolutionByVcsAndPath(vcsRepoData.get().getUuid(), orgUuid, repoPath);
 		if (resolution.status() != ComponentResolutionStatus.FOUND) {
-			log.error("Component resolution failed : vcsUri={}, repoPath={}, vcsUuid={}, orgUuid={}, error={}",
-			 vcsUri, repoPath, vcsRepoData.get().getUuid(), orgUuid, resolution.detail());
+			resolution = resolution.withLookup(new ComponentResolution.VcsLookup(orgUuid, vcsUri, repoPath, vcsRepoData.get().getUuid()));
 		}
 		return resolution;
 	}
