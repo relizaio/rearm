@@ -4,6 +4,10 @@ ReARM imports the safety integrity levels that a manufacturer, a supplier or an 
 
 For the same import rules applied to vulnerability statements, see [Importing VEX](./importing-vex).
 
+::: tip Available in both ReARM Community Edition and ReARM Pro
+Safety Context works the same in both editions: the upload, the import rules, the review, the release and product views and the TEA rule. Perspectives are ReARM Pro only, so on CE a Finding Analysis write grant through a perspective does not apply.
+:::
+
 ## What it is and what it is not {#what-it-is}
 
 Levels are **declared, not verified**. ReARM records who declared a level, on which document, and who accepted it. It does not check that a classification is right: an accepted level is a record of a declaration and a review, not evidence that the classification was performed correctly. The UI says so wherever accepted levels are shown: "Declared by the issuer; not verified by ReARM."
@@ -195,17 +199,19 @@ From the release page, click **Add Artifact** and choose the type `SAFETY_CONTEX
 
 **The release must already have an indexed SBOM.** Otherwise the upload is refused and nothing is stored: `Cannot import SAFETY_CONTEXT: release has no SBOM components yet. Upload an SBOM/BOM artifact for this release first.`
 
+**Not on a product release.** A product release takes no SAFETY_CONTEXT document. The upload is refused and nothing is stored: `Cannot import SAFETY_CONTEXT on a product release. Upload the document to the component releases it describes; the product release's Safety Context tab shows their levels.` See [The product (device) view](#product-view).
+
 **Where the document is attached.** The document may be attached to the release, to one of its deliverables or to its source code entry. Where it is attached sets the upload's own issuer class: attached to the release itself, to its source code entry or to an outbound deliverable (one the release ships), it is Self; attached to any other deliverable, such as an inbound deliverable (something the release received), it is Vendor. Third party is never derived from where a document is attached: choose it with the issuer override below.
 
-With the CLI, attach the document to the release (`--releasearts` or `--artifacts`). The server reports no import result for a source code entry upload, so the CLI refuses a SAFETY_CONTEXT document in `--scearts` before sending anything (exit 1) unless `--allow-import-failure` is on the command line; with the flag it is uploaded unchecked and its summary block reads `NOT REPORTED`.
+With the CLI, attach the document to the release (`--releasearts` or `--artifacts`). The server reports no import result for a source code entry upload, so the CLI (a release newer than 26.11.13, see [CI ordering](#ci-ordering)) refuses a SAFETY_CONTEXT document in `--scearts` before sending anything (exit 1) unless `--allow-import-failure` is on the command line; with the flag it is uploaded unchecked and its summary block reads `NOT REPORTED`.
 
 **Import mode.**
 
 | Mode | What happens |
 |---|---|
 | Auto-accept (default) | the trust rules below decide each level |
-| Stage for review | every level is staged |
-| Reject | nothing is imported and no proposal is stored; the levels are counted as auto-rejected |
+| Stage all for review | every level is staged |
+| Reject all | nothing is imported and no proposal is stored; the levels are counted as auto-rejected |
 
 **Scope.** Component (default), Release, Branch or Organization. A level applies at that scope target for the upload's release: the release, its branch, its component or the whole organization. Resource group is not supported (`Import scope <scope> is not supported for SAFETY_CONTEXT`).
 
@@ -249,7 +255,7 @@ For each level of an upload, the first step that applies decides:
 3. The level is identical to the accepted level at the same scope target, or to a pending or rejected proposal from the same upload source ([Uploading the same document again](#re-uploading)): it is counted unchanged and nothing is written.
 4. The level is staged before the trust rules run when its component is unmatched, ambiguous or the SBOM is still being processed, when the asset declares conflicting levels, or else when the credential lacks Finding Analysis write at the target (`NO_FINDING_ANALYSIS_WRITE`). Its comparison with the current level is still computed and shown.
 5. The trust rules in the table below decide.
-6. The import mode applies, least permissive wins: Reject turns any outcome into auto-rejected (nothing stored); Stage for review turns an automatic acceptance into a staged level ("Staged by the upload's import mode").
+6. The import mode applies, least permissive wins: Reject all turns any outcome into auto-rejected (nothing stored); Stage all for review turns an automatic acceptance into a staged level ("Staged by the upload's import mode").
 7. An accepted level takes effect, and an earlier accepted level at the same scope target becomes superseded; a staged level becomes a pending proposal.
 
 The trust rules, by issuer class (after the override rule) and by how the level compares with the current one ([Lower levels and downgrades](#downgrades)). "staged: ..." shows the reason the inbox gives under "Why it was staged"; "-" marks a combination that cannot occur.
@@ -275,6 +281,24 @@ The upload's own issuer class is only ever Self or Vendor (see [Uploading](#uplo
 - A package version with no level of its own shows the level of the latest accepted other version of the same package at those same scope targets, marked "carried from &lt;version&gt;", until a level is declared for it. A level set on another release or another branch is never carried.
 - Where several assets declare levels for one component and scheme, the highest ranked is marked.
 - **Show superseded levels** lists the levels that an accepted later level replaced at the same scope target.
+- A level whose source release the reader cannot read shows the level and why it applies, but not where it came from: the source reads "uploaded on a release not visible to you" and the acceptor "reviewer (not visible to you)". The uploader, override and decision details are withheld too.
+
+### The product (device) view {#product-view}
+
+The **Safety Context** tab of a product release lists the levels that apply to the product release and to each component release it contains. Each component release is resolved the way its own Safety Context tab resolves it, and a **Release** column names the release each row applies to. A card, **Most stringent level per scheme**, gives the highest ranked level of each scheme and the number of releases at that level; levels that cannot be ranked are listed beside it.
+
+- A component release the reader cannot read is counted, not shown: a warning says how many releases and levels are hidden, and that "The most stringent level of this product may be higher than shown."
+- At most 200 releases are evaluated per view; a warning says so when more exist.
+- A warning names the releases whose SBOM is still being processed, or that hold a BOM document that could not be analysed.
+- The levels themselves are uploaded to the component releases. A product release takes no SAFETY_CONTEXT document ([Uploading](#uploading)).
+
+### A partly analysed SBOM {#partly-analysed-sbom}
+
+When a BOM document of the release could not be analysed, the release's analysed SBOM may miss packages that the document lists. ReARM says so instead of treating them as absent:
+
+- the Safety Context tab shows the banner "The SBOM of this release includes a BOM document that could not be analysed; levels for packages listed only in it are not shown. The most stringent level of this release may be higher than shown.";
+- a level whose package is not in the analysed SBOM is staged with the reason "Component not found in the analysed SBOM; a BOM document on this release could not be analysed", and is checked again when the SBOM is next processed ([Unmatched levels](#unmatched-levels));
+- in the release's findings, with **Group by Component** on, a package that the analysed SBOM does not list carries the tag "not in analysed SBOM".
 
 ## Lower levels and downgrades {#downgrades}
 
@@ -312,7 +336,8 @@ The accept dialog shows:
 
 - the component;
 - the level, as normalized and as declared;
-- "Compared with the current level";
+- the current level it is compared with, its scope, how it was found ("Compared as"), the release it was uploaded on ("Source release") and who accepted it and when ("Accepted"); a reader who cannot read that release sees "not visible to you" instead of the source and the acceptor;
+- "Compared with the current level". If the comparison changed since the upload, the dialog says so;
 - "Why it was staged": the first rule that staged the level. When a level is staged for more than one reason, for example unmatched and lower, the reason shown is the first, and the comparison is shown separately;
 - the issuer, and whether an override raised it;
 - the component match;
@@ -320,22 +345,36 @@ The accept dialog shows:
 
 A comment is required to accept a Lower or Not comparable level. For an unmatched or ambiguous level the reviewer must pick the release component it applies to ([Unmatched levels](#unmatched-levels)).
 
-Reject needs a reason. Accept and reject comments are at most 2000 characters. A decided proposal cannot be decided again.
+Reject needs a reason. Accept and reject comments are at most 2000 characters. A decided proposal cannot be decided again. If the current level changes while the dialog is open, the accept is refused: `The current level changed since you opened this proposal; review it again`.
+
+The release page shows the number of pending proposals uploaded to the release beside the **Safety Context** tab label ("&lt;n&gt; pending"), with a second tag for those lower than the current level ("&lt;n&gt; downgrades"). Hover it for the full counts. It needs Finding Analysis read on the release.
+
+### Rejecting several levels, and undoing an upload {#bulk-reject}
+
+- **Reject selected.** Tick pending proposals in the release's **Proposals for this release** list, or in the inbox with the Pending filter, and click **Reject selected (&lt;n&gt;)**. One reason is required and is recorded on every level. At most 500 proposals at a time (`Select at most 500 proposals at a time`). The rejection is recorded as a reviewer's rejection: the same level uploaded again by the same uploader is not staged again.
+- **Undo this upload.** The action **Undo this upload: reject all its pending levels** on a pending proposal rejects every pending level of that uploaded document, also levels not listed on the page. Pending levels from an earlier upload that this one replaced come back to review. The status reads "REJECTED (upload undone)". A level rejected this way does not block the same level when it is uploaded again, so uploading the document again, or a corrected one, imports its levels again. Levels that the upload accepted automatically stay in force until a corrected level is reviewed.
+- Each level is rejected only where you hold Finding Analysis write at its scope target. The result lists how many were rejected, how many someone else had already decided, how many you may not reject (left pending), and how many came back to review.
+- Accept is still one level at a time.
 
 ## Unmatched levels {#unmatched-levels}
 
-- **SAFETY_CONTEXT.** A level whose component purl is not in the release's indexed SBOM is still stored as a pending proposal, with component match `UNMATCHED` ("Component not in the release SBOM"). It is `AMBIGUOUS` when the purl matches several SBOM components, and `SBOM_PENDING` ("SBOM still being processed") when the release's inventory is being rebuilt at upload time. All three are counted both in `staged` and in `unmatched` in the import summary. A reviewer accepts such a level by choosing the release component it applies to, or rejects it.
+- **SAFETY_CONTEXT.** A level whose component purl is not in the release's indexed SBOM is still stored as a pending proposal, with component match `UNMATCHED` ("Component not in the release SBOM"). It is `AMBIGUOUS` when the purl matches several SBOM components, and `SBOM_PENDING` ("SBOM still being processed") when the release's inventory is being rebuilt at upload time. `UNMATCHED` and `AMBIGUOUS` levels are counted in `staged` and in `unmatched` in the import summary; `SBOM_PENDING` levels are counted in `staged` and in `awaiting-sbom`, with the message `<n> levels are waiting for the release's SBOM to finish processing; they are re-checked automatically when it completes`. A reviewer accepts an unmatched or ambiguous level by choosing the release component it applies to, or rejects it.
+- **Re-check.** When the release's SBOM finishes processing, ReARM matches each `SBOM_PENDING` level again and decides it as the import would have, with the same trust rules. It is accepted automatically only when the uploading credential held Finding Analysis write at the target both at upload and now. It can also stay staged for another reason, or become `UNMATCHED`. A level staged because a BOM document could not be analysed ([A partly analysed SBOM](#partly-analysed-sbom)) is re-checked the same way. A plain `UNMATCHED` level is not matched again: a reviewer accepts it by choosing its component, or rejects it.
+- **The SBOM changes.** When a later SBOM no longer lists a matched pending level's package, the level becomes unmatched; if the package comes back, it is matched again.
 - **VEX.** A statement whose product matches no release in scope creates no proposal and counts only as unmatched.
-- **The CLI counts neither as imported.** A SAFETY_CONTEXT upload whose levels are all unmatched ends with `NOTHING IMPORTED: no statement matched a component in the release's SBOM` and exit 3, although its levels wait in the inbox.
-- Nothing re-checks an unmatched or `SBOM_PENDING` level later on this release (see [Known limits](#known-limits)).
+- **The CLI counts unmatched levels as not imported.** A SAFETY_CONTEXT upload whose levels are all unmatched ends with `NOTHING IMPORTED: no statement matched a component in the release's SBOM` and exit 3, although its levels wait in the inbox. `SBOM_PENDING` levels count as imported.
 
 ## Uploading the same document again {#re-uploading}
 
 - A level identical to the accepted level at the same scope target is counted unchanged.
-- A level identical to a pending or rejected proposal uploaded to the same release, through the same kind of attachment, with the same issuer class and by the same uploader, is also counted unchanged: it is not staged again, and a rejected level stays rejected. To have it reviewed again, change the document, or decide the pending proposal in the inbox.
+- A level identical to a pending or rejected proposal uploaded to the same release, through the same kind of attachment, with the same issuer class and by the same uploader, is also counted unchanged: it is not staged again, and a rejected level stays rejected. To have it reviewed again, change the document, or decide the pending proposal in the inbox. A level rejected by [Undo this upload](#bulk-reject) is the exception: it is imported again.
 - A changed level from the same upload source replaces that source's pending proposal, which becomes Superseded. A pending proposal from another document or uploader for the same component and scheme is flagged as a conflicting declaration on both ("Another declaration for this component and scheme disagrees with this one.").
 
 ## CI ordering {#ci-ordering}
+
+::: warning Needs a ReARM CLI release newer than 26.11.13
+`--wait-for-sbom`, the import summary, exit code 3, `--allow-import-failure` and the refusals described in this section are in the ReARM CLI's main branch, not in release 26.11.13. ReARM CLI 26.11.13 also drops the `importScope` and `importMode` fields without a message; with it, use the older names `vexScope` and `vexImportMode`, which the server reads for SAFETY_CONTEXT too.
+:::
 
 Upload the SBOM first, in its own `rearm addartifact` call:
 
@@ -365,7 +404,12 @@ import SAFETY_CONTEXT --artifacts[0] "iec62304-classes" artifact 0f1e2d3c-4b5a-6
 import check passed: 1 of 1 VEX/SAFETY_CONTEXT artifacts imported
 ```
 
-**When a step fails.** After exit 1 nothing was stored: re-run the step, with a longer `--wait-for-sbom` if the SBOM is still being indexed. After exit 3 the document is stored: read the summary block first. If it says `NOTHING IMPORTED: no statement matched a component in the release's SBOM`, the levels are pending as unmatched ([Unmatched levels](#unmatched-levels)), and re-running the same step with the same key reports them unchanged and exits 0 without matching them ([Uploading the same document again](#re-uploading)). Fix the purls in the document or the SBOM and upload the corrected document, or accept the pending levels by choosing their components.
+**When a step fails.** After exit 1, read the CLI's last lines before you re-run the step:
+
+- The CLI refused the input before any request (an unknown field, a document on `--scearts` or nested under another artifact), the error line ends in `nothing was uploaded`, or the server refused because the SBOM is not indexed (`hint: upload the SBOM first; pass --wait-for-sbom 10m to retry until it is indexed`): nothing was stored. Fix the input and re-run the step, with a longer `--wait-for-sbom` if the SBOM is still being indexed.
+- `no import result is reported: the server refused the call; parts it processed before the refusal may be stored`, or `the upload may or may not have been stored; no import result is known`: parts of the upload may be stored. Check the release's artifacts before you re-run the step: a re-run uploads the document again.
+
+After exit 3 the document is stored: read the summary block first. If it says `NOTHING IMPORTED: no statement matched a component in the release's SBOM`, the levels are pending as unmatched ([Unmatched levels](#unmatched-levels)), and re-running the same step with the same key reports them unchanged and exits 0 without matching them ([Uploading the same document again](#re-uploading)). Fix the purls in the document or the SBOM and upload the corrected document, or accept the pending levels by choosing their components.
 
 **The import check.** By default `addartifact` exits 3 when a VEX or SAFETY_CONTEXT artifact of the call imported nothing or has no known result; the artifacts are stored.
 
@@ -389,34 +433,36 @@ import check passed: 1 of 1 VEX/SAFETY_CONTEXT artifacts imported
 | `Import scope <scope> is not supported for SAFETY_CONTEXT` | in the import summary; the upload is refused (Resource group) |
 | `Issuer override <class> ignored: raising trust needs Finding Analysis write at the <scope> scope; the upload's own class <class> was used` | in the import summary (the same text for VEX) |
 | `The document declares no safety integrity levels; nothing was imported` | in the import summary |
-| `This release already has too many pending safety context proposals; review them first` | in the import summary; the upload is refused (more than 10000 pending proposals on the release) |
+| `Cannot import SAFETY_CONTEXT on a product release. Upload the document to the component releases it describes; the product release's Safety Context tab shows their levels.` | the upload is refused and nothing is stored ([The product (device) view](#product-view)) |
+| `This upload would leave <n> pending safety context proposals on this release (limit 10000); review or reject pending levels first. Nothing was imported.` | in the import summary; the upload is refused |
+| `<n> levels are waiting for the release's SBOM to finish processing; they are re-checked automatically when it completes` | in the import summary; levels staged `SBOM_PENDING` |
 | `SAFETY_CONTEXT import aborted; nothing was stored. Retry the upload.` | in the import summary; the upload is refused |
 | `Accepting a level lower than, or not comparable with, the current one needs a comment` | accept refused |
 | `Choose the release component this level applies to` | accept of an unmatched or ambiguous level without a component |
 | `The chosen component is not part of this release` | accept with a component outside the release's SBOM |
 | `Safety context proposal is not pending (was <status>)` | accept or reject of a proposal already decided |
 | `The asset declares conflicting levels for this scheme; reject it and correct the document` | accept of a proposal whose asset declares conflicting levels |
+| `The current level changed since you opened this proposal; review it again` | accept refused; the level it is compared with changed while the dialog was open |
+| `Select at most 500 proposals at a time` | [Reject selected](#bulk-reject) with more than 500 proposals |
 
 Messages about a single level (too long, unknown scheme, no usable purl, and so on) are listed with the import result and count the level as errored.
 
 ## Rollback {#rollback}
 
-An installation that holds SAFETY_CONTEXT artifacts has a minimum rollback version, named in the upgrade note of the release that ships this feature (see [Upgrading](../installation/#upgrading)).
+Once an installation holds SAFETY_CONTEXT artifacts, do not roll it back to a ReARM release older than the one that runs it now without checking what the older release lacks.
 
 - A build older than the first release that knows the SAFETY_CONTEXT type cannot load releases that hold such an artifact.
-- A build from that release on, but older than the release that adds a rule, loads those releases and acts on them without applying that rule: the import review, who may make an import take effect, and the downgrade check. The same holds for who may make a VEX import take effect.
-- If a rollback below the minimum cannot be avoided, export and archive the affected releases' SAFETY_CONTEXT (and VEX) artifacts first. Never delete them to make a rollback work.
+- A build from that release on, but older than the release that adds a rule, loads those releases and acts on them without applying that rule: the import review, who may make an import take effect, the downgrade check, the TEA rule ([Known limits](#known-limits)) and the withholding of source details. The same holds for who may make a VEX import take effect. For example, below the TEA rule the next TEA publish of a release again publishes a SAFETY_CONTEXT document with pending or rejected levels.
+- If such a rollback cannot be avoided, export and archive the affected releases' SAFETY_CONTEXT (and VEX) artifacts first. Never delete them to make a rollback work.
 
 ## Known limits {#known-limits}
 
-- **Levels uploaded before the SBOM is indexed.** With no indexed component at all, the upload is refused and `--wait-for-sbom` retries it. When the release has an inventory that is being rebuilt, a level whose purl is not found yet is staged `SBOM_PENDING`, and one not found otherwise `UNMATCHED`; both count as unmatched, and nothing re-checks them when the SBOM finishes processing: a reviewer accepts each by choosing its component, or rejects it. A later release re-checks `SBOM_PENDING` levels once the SBOM is processed and counts them apart from unmatched ones.
-- **Re-uploads.** Uploading an unchanged document again does not re-stage or re-match a pending or rejected level ([Uploading the same document again](#re-uploading)), so a fixed SBOM does not by itself match levels left unmatched. This holds in this release and may change in a later one.
-- **SBOM updated in place.** When a new version of an existing SBOM artifact is uploaded in place, the release keeps matching against the components of the content already indexed for that artifact. A later release parses changed content again.
-- **No device (product) view.** A product release does not show its components' levels, and uploading a SAFETY_CONTEXT document to a product release is not supported. A later release adds a view per constituent of a product release.
-- **Source details on levels.** The release view shows, for every level it lists, the version of the release the level was uploaded on and the names of the uploader and acceptor, also for a level set at a broader scope on a release the reader cannot open. A later release withholds those details on the safety views from readers who cannot read the source release.
-- **Transparency Exchange API.** TEA publishes a SAFETY_CONTEXT artifact like any other document artifact, whatever the review state of its levels. A later release publishes such a document only when every level it declares is accepted and applies to that release.
-- **Reviewing.** Reviewing is one level at a time; the accept dialog shows the outcome of the comparison but not the current level's value, source or acceptor; there is no pending badge on the release; a release holds at most 10000 pending proposals. This holds in this release and may change in a later one.
-- **No withdrawal.** An accepted level cannot be withdrawn; it can only be replaced by a later accepted level.
+- **Levels uploaded before the SBOM is indexed.** With no indexed component at all, the upload is refused, and `--wait-for-sbom` retries it. A level staged `SBOM_PENDING` is re-checked when the SBOM finishes processing, but a level staged `UNMATCHED` is not matched again: a reviewer accepts it by choosing its component, or rejects it ([Unmatched levels](#unmatched-levels)).
+- **Re-uploads.** Uploading an unchanged document again does not re-stage or re-match a pending or rejected level ([Uploading the same document again](#re-uploading)), so a fixed SBOM does not by itself match levels left unmatched. Undo the upload ([Rejecting several levels, and undoing an upload](#bulk-reject)) and upload it again, or accept each level by choosing its component.
+- **Not on a product release.** A SAFETY_CONTEXT document cannot be uploaded to a product release. Upload it to the component releases; the product release shows their levels ([The product (device) view](#product-view)).
+- **Transparency Exchange API.** TEA publishes a SAFETY_CONTEXT document of a release only when every level it declares is the level ReARM applies to that release: accepted, in effect and not overridden. Otherwise the document is left out of the publication (`SKIPPED_SAFETY_NOT_ACCEPTED`).
+- **Reviewing.** Accept is one level at a time; reject can take a selection or a whole upload ([Rejecting several levels, and undoing an upload](#bulk-reject)). A release holds at most 10000 pending proposals.
+- **No withdrawal.** An accepted level cannot be withdrawn; it can only be replaced by a later accepted level. Undoing an upload leaves the levels it accepted automatically in force.
 - **Custom schemes have no order.** A different level of a custom scheme is always "not comparable" and is staged.
 - **No export or API review.** Levels cannot be exported, and no API key can read or decide them; accept and reject are UI actions of a signed-in user.
 - **Resource group scope.** A Resource group scope is not supported.

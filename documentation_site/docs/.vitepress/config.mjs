@@ -32,6 +32,7 @@ function sidebar() {
           {text: 'Supplier Intake over TEA', link: '/workflows/supplier-intake'},
           {text: 'Supply Chain Forensics', link: '/workflows/supply-chain-forensics'},
           {text: 'Exporting Compliance Artifacts', link: '/workflows/exporting-compliance-artifacts'},
+          {text: 'SBOM Support Attestation', link: '/workflows/sbom-support-attestation'},
           {text: 'Regulatory Packages and Submissions', link: '/workflows/regulatory-packages'},
           {text: 'FDA checker rules', link: '/workflows/fda-checker-rules'},
           {text: 'Readiness rules', link: '/workflows/readiness-rules'},
