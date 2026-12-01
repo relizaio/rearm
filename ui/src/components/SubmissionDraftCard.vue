@@ -7,6 +7,17 @@
         <div data-testid="draft-started" class="draft-line">
             {{ startedText }}{{ draft.reasonText ? ' - ' : '' }}<span v-if="draft.reasonText" data-testid="draft-reason" class="draft-reason">{{ draft.reasonText }}</span>
         </div>
+        <!-- FDAW-173 3.3: the reason and the release's cover summary are edited at their source while Editing -->
+        <div v-if="editable" data-testid="draft-edit-actions" class="draft-line draft-edit-actions">
+            <n-button size="tiny" data-testid="draft-edit-reason" :disabled="busy" @click="emit('edit-reason')">Edit reason</n-button>
+            <n-button v-if="coverSummaryEditable" size="tiny" data-testid="draft-edit-cover-summary" :disabled="busy"
+                @click="emit('fix', 'EDIT_COVER_SUMMARY', [], false)">Edit cover summary</n-button>
+        </div>
+        <details v-if="reasonChanges.length" data-testid="draft-reason-history" class="draft-line">
+            <summary>Reason changed ({{ reasonChanges.length }})</summary>
+            <div v-for="c in reasonChanges" :key="c.key" data-testid="draft-reason-change" class="draft-reason-change">{{
+                c.when }} by {{ c.by }}; was: {{ c.was }}</div>
+        </details>
         <div v-if="draft.replaces" data-testid="draft-replaces-line" class="draft-line">
             Replaces version {{ draft.replaces.version }} of an earlier submission
         </div>
@@ -38,6 +49,12 @@
                         data-testid="draft-readiness-tag" style="margin-left: 8px;">{{ r.tag }}</n-tag>
                     <n-button v-if="r.verb" size="tiny" style="margin-left: 8px;" data-testid="draft-readiness-verb"
                         :disabled="r.verbDisabled" @click="emit('fix', r.verb, r.itemKeys, r.itemKeysTruncated)">{{ r.verbLabel }}</n-button>
+                    <!-- FDAW-173 3.4: a quiet link to where the row's data is kept; F-1: a value ReARM sets itself says so -->
+                    <n-button v-if="r.review" size="tiny" text type="primary" style="margin-left: 8px;" data-testid="draft-readiness-review"
+                        :disabled="r.review.disabled" :title="r.review.title" :aria-label="READINESS_REVIEW_LABEL + ': ' + r.text"
+                        @click="emit('fix', r.review.source, [], false)">{{ READINESS_REVIEW_LABEL }}</n-button>
+                    <span v-else-if="r.noSource" class="text-muted draft-readiness-no-source" data-testid="draft-readiness-no-source">{{
+                        r.noSource }}</span>
                     <div v-if="r.sentence" data-testid="draft-readiness-org-write" class="text-muted draft-readiness-sentence">{{ r.sentence }}</div>
                     <ul v-if="r.items.length" data-testid="draft-readiness-items" class="draft-readiness-items">
                         <li v-for="(i, n) in r.items" :key="n" data-testid="draft-readiness-item">{{ i }}</li>
@@ -108,6 +125,8 @@ import {
     STILL_RUNNING, contentDispositionFileName, draftBlockedLine, draftButtons, draftConfirmationLine, draftDiffSections, draftDiffSummary, draftPartRows,
     draftStaleBanner, draftZipOffered, mustFixOpen, readinessRows, type DraftPartDownload,
 } from '@/utils/submissionDrafts'
+// FDAW-173: the card's edit actions, the reason's history and the readiness rows' Review link
+import { READINESS_REVIEW_LABEL, draftEditable, draftReasonChanges } from '@/utils/submissionDrafts'
 import { DOWNLOAD_NOT_ASKED, draftZipUrl, fetchPackageFile, packageFallbackName, saveFile } from '@/utils/packageDownloads'
 import { artifactDownloadUrl, downloadArtifactFile, saveBlob } from '@/utils/artifactDownload'
 
@@ -123,6 +142,8 @@ const props = withDefaults(defineProps<{
     currentUser?: string | null
     lifecycle?: string | null
     head?: any
+    /** FDAW-173 3.3: the kind carries a cover summary, so the card offers Edit cover summary while Editing. */
+    coverSummaryEditable?: boolean
 }>(), {
     secondConfirmer: null,
     isWritable: false,
@@ -134,11 +155,12 @@ const props = withDefaults(defineProps<{
     currentUser: null,
     lifecycle: null,
     head: null,
+    coverSummaryEditable: false,
 })
 
 const emit = defineEmits<{
     (e: 'rebuild'): void, (e: 'discard'): void, (e: 'confirm'): void, (e: 'return'): void, (e: 'finalize'): void, (e: 'refresh'): void,
-    (e: 'fix', verb: string, keys?: string[], truncated?: boolean): void
+    (e: 'fix', verb: string, keys?: string[], truncated?: boolean): void, (e: 'edit-reason'): void
 }>()
 
 const notification = useNotification()
@@ -172,6 +194,9 @@ const anyButton = computed(() => Object.values(buttons.value).some(b => b.shown)
 const blockedLine = computed(() => draftBlockedLine(buttons.value))
 const readiness = computed(() => readinessRows(props.draft, { writable: props.isWritable, canWriteOrg: props.canWriteOrg,
     canWriteFindingAnalysis: props.canWriteFindingAnalysis }))
+// FDAW-173 3.3: Edit reason and Edit cover summary for a writer while Editing; the reason's changes in every state
+const editable = computed(() => draftEditable(props.draft, props.isWritable))
+const reasonChanges = computed(() => draftReasonChanges(props.draft))
 const uncheckedText = computed(() => props.draft?.state === 'AWAITING_CONFIRMATION' ? READINESS_UNCHECKED_AWAITING : READINESS_UNCHECKED)
 
 // The draft zip (FDAW-122): offered at job BUILT, to everyone who sees the card; the server decides who gets it.
@@ -240,6 +265,18 @@ async function download (part: DraftPartDownload) {
 }
 .draft-readiness-row {
     margin-top: 2px;
+}
+.draft-edit-actions {
+    display: flex;
+    gap: 8px;
+}
+.draft-reason-change {
+    margin-left: 1rem;
+    white-space: pre-wrap;
+}
+.draft-readiness-no-source {
+    margin-left: 8px;
+    font-size: 12px;
 }
 .draft-readiness-sentence {
     margin-left: 1rem;

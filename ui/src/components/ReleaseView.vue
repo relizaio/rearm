@@ -2980,6 +2980,7 @@ import { lifecycleLabel } from '@/utils/lifecycle'
 import UpstreamIngestedMarker from '@/components/upstream/UpstreamIngestedMarker.vue'
 import { isSnapshotArtifact, upstreamSourcesAvailable } from '@/utils/upstream'
 import { PackageURL } from 'packageurl-js'
+import { componentSettingsRoute } from '@/utils/componentPageTab'
 
 const route = useRoute()    
 const router = useRouter()
@@ -5852,6 +5853,16 @@ async function onReadinessFix (verb: string, keys: string[] = [], truncated = fa
     // FDAW-165 3.9: the organization-wide assessments of this release, each confirmable for it
     else if (verb === 'CONFIRM_ORG_ASSESSMENTS' && updatedRelease.value?.uuid) {
         showConfirmOrgAssessments.value = true
+    }
+    // FDAW-173 3.4: the Review links of rows whose source has no verb of its own
+    else if (verb === 'SOURCE_SBOM_COMPONENTS') await goToSbomComponents()
+    else if (verb === 'SOURCE_DEVICE_DATES' || verb === 'SOURCE_PACKAGE_SETTINGS') {
+        const org = updatedRelease.value?.org || updatedRelease.value?.orgDetails?.uuid
+        const component = updatedRelease.value?.componentDetails?.uuid
+        if (org && component) {
+            router.push(componentSettingsRoute(org, component, updatedRelease.value?.componentDetails?.type,
+                verb === 'SOURCE_DEVICE_DATES' ? 'device' : 'regulatory'))
+        }
     }
 }
 
