@@ -124,14 +124,22 @@
         <n-modal :show="reasonForm !== null" preset="card" title="Change reason" style="max-width: 640px" data-testid="draft-reason-modal"
             :mask-closable="!acts.busy.value" @update:show="(v: boolean) => { if (!v) closeReasonForm() }">
             <div v-if="reasonForm" data-testid="draft-reason-form">
-                <n-space vertical>
-                    <n-select data-testid="draft-reason-edit-category" v-model:value="reasonFields.reasonCategory" :options="reasonFields.reasonOptions"
-                        :disabled="!reasonFields.hasHead" placeholder="Reason" />
-                    <n-input data-testid="draft-reason-edit-text" v-model:value="reasonFields.reasonText" type="textarea" :rows="3"
-                        :maxlength="SUBMISSION_REASON_MAX" show-count placeholder="Reason text" @update:value="reasonError = null" />
-                    <div v-if="reasonProblem" data-testid="draft-reason-edit-problem" class="text-muted">{{ reasonProblem }}</div>
-                    <n-alert v-if="reasonError" data-testid="draft-reason-edit-error" type="error" :show-icon="true">{{ reasonError }}</n-alert>
-                </n-space>
+                <!-- FDAW-172 3.3 (FDAW-173 merged first): the same labels as the Start draft form. A plain flex column, not
+                     n-space, for the reason of T-1: the problem line and the error alert can change in one update. -->
+                <n-form label-placement="top" :show-feedback="false">
+                    <div class="draft-reason-edit-fields" data-testid="draft-reason-edit-fields">
+                        <n-form-item :label="DRAFT_REASON_LABEL">
+                            <n-select data-testid="draft-reason-edit-category" v-model:value="reasonFields.reasonCategory" :options="reasonFields.reasonOptions"
+                                :disabled="!reasonFields.hasHead" :placeholder="DRAFT_REASON_LABEL" />
+                        </n-form-item>
+                        <n-form-item :label="DRAFT_REASON_TEXT_LABEL">
+                            <n-input data-testid="draft-reason-edit-text" v-model:value="reasonFields.reasonText" type="textarea" :rows="3"
+                                :maxlength="SUBMISSION_REASON_MAX" show-count :placeholder="DRAFT_REASON_TEXT_LABEL" @update:value="reasonError = null" />
+                        </n-form-item>
+                        <div v-if="reasonProblem" data-testid="draft-reason-edit-problem" class="text-muted">{{ reasonProblem }}</div>
+                        <n-alert v-if="reasonError" data-testid="draft-reason-edit-error" type="error" :show-icon="true">{{ reasonError }}</n-alert>
+                    </div>
+                </n-form>
             </div>
             <template #footer>
                 <n-space justify="end">
@@ -146,16 +154,25 @@
         <n-modal :show="startForm !== null" preset="card" title="Start draft" style="max-width: 640px" data-testid="draft-start-modal"
             :mask-closable="!acts.busy.value" @update:show="(v: boolean) => { if (!v) closeStartForm() }">
             <div v-if="startForm" data-testid="draft-start-form">
-                <n-space vertical>
-                    <n-select data-testid="draft-reason-category" v-model:value="startForm.reasonCategory" :options="startForm.reasonOptions"
-                        :disabled="!startForm.hasHead" placeholder="Reason" />
-                    <n-input data-testid="draft-reason-text" v-model:value="startForm.reasonText" type="textarea" :rows="3"
-                        :maxlength="SUBMISSION_REASON_MAX" show-count placeholder="Reason text" />
-                    <n-select v-if="startForm.replacesOptions !== null" data-testid="draft-replaces" v-model:value="startForm.replaces"
-                        :options="startForm.replacesOptions" clearable placeholder="Replaces (optional)" />
-                    <span v-else-if="startForm.replacesError" data-testid="draft-replaces-error" class="text-muted">{{ REPLACES_UNREAD }}</span>
-                    <div v-if="startProblem" data-testid="draft-start-problem" class="text-muted">{{ startProblem }}</div>
-                </n-space>
+                <!-- FDAW-172 3.3 (ux.md T3): the fields carry labels, not only placeholders -->
+                <n-form label-placement="top" :show-feedback="false">
+                    <n-space vertical>
+                        <n-form-item :label="DRAFT_REASON_LABEL">
+                            <n-select data-testid="draft-reason-category" v-model:value="startFields.reasonCategory" :options="startFields.reasonOptions"
+                                :disabled="!startFields.hasHead" :placeholder="DRAFT_REASON_LABEL" />
+                        </n-form-item>
+                        <n-form-item :label="DRAFT_REASON_TEXT_LABEL">
+                            <n-input data-testid="draft-reason-text" v-model:value="startFields.reasonText" type="textarea" :rows="3"
+                                :maxlength="SUBMISSION_REASON_MAX" show-count :placeholder="DRAFT_REASON_TEXT_LABEL" />
+                        </n-form-item>
+                        <n-form-item v-if="startFields.replacesOptions !== null" label="Replaces (optional)">
+                            <n-select data-testid="draft-replaces" v-model:value="startFields.replaces"
+                                :options="startFields.replacesOptions" clearable placeholder="Replaces (optional)" />
+                        </n-form-item>
+                        <span v-else-if="startFields.replacesError" data-testid="draft-replaces-error" class="text-muted">{{ REPLACES_UNREAD }}</span>
+                        <div v-if="startProblem" data-testid="draft-start-problem" class="text-muted">{{ startProblem }}</div>
+                    </n-space>
+                </n-form>
             </div>
             <template #footer>
                 <n-space justify="end">
@@ -171,15 +188,29 @@
             :mask-closable="!acts.busy.value" @update:show="(v: boolean) => { if (!v) closeSentForms() }">
             <div v-if="recordSentForm" data-testid="submission-record-sent-form">
                 <p class="text-muted">Records v{{ recordSentForm.head?.latestVersion }} as sent to FDA.</p>
-                <n-space vertical>
-                    <n-date-picker data-testid="record-sent-date" v-model:formatted-value="recordSentForm.form.sentDate" type="date"
-                        value-format="yyyy-MM-dd" placeholder="Sent date" />
-                    <n-select data-testid="record-sent-type" v-model:value="recordSentForm.form.submissionType" :options="FDA_TYPE_OPTIONS"
-                        placeholder="Submission type" />
-                    <n-input data-testid="record-sent-number" v-model:value="recordSentForm.form.fdaNumber" :maxlength="SUBMISSION_FDA_NUMBER_MAX"
-                        placeholder="FDA number (optional)" />
-                    <div v-if="recordSentError" data-testid="record-sent-problem" class="text-muted">{{ recordSentError }}</div>
-                </n-space>
+                <!-- FDAW-172 3.3: labelled fields; the type's help line, and a link to FDA's page once a type is chosen.
+                     T-1 (tester run 1): a plain flex column, not n-space: NSpace keys every item wrapper 1, so the link
+                     appearing while the problem line went duplicated the FDA number field. -->
+                <n-form label-placement="top" :show-feedback="false">
+                    <div class="record-sent-fields" data-testid="record-sent-fields">
+                        <n-form-item label="Sent date">
+                            <n-date-picker data-testid="record-sent-date" v-model:formatted-value="sentFields.sentDate" type="date"
+                                value-format="yyyy-MM-dd" placeholder="Sent date" />
+                        </n-form-item>
+                        <n-form-item label="Submission type">
+                            <n-select data-testid="record-sent-type" v-model:value="sentFields.submissionType" :options="FDA_TYPE_OPTIONS"
+                                placeholder="Submission type" />
+                        </n-form-item>
+                        <div data-testid="record-sent-type-help" class="text-muted">{{ RECORD_SENT_TYPE_HELP }}</div>
+                        <a v-if="recordSentTypeHelp" data-testid="record-sent-type-link" :href="recordSentTypeHelp.url" target="_blank"
+                            rel="noopener noreferrer">{{ recordSentTypeHelp.text }}</a>
+                        <n-form-item label="FDA number (optional)">
+                            <n-input data-testid="record-sent-number" v-model:value="sentFields.fdaNumber" :maxlength="SUBMISSION_FDA_NUMBER_MAX"
+                                placeholder="FDA number (optional)" />
+                        </n-form-item>
+                        <div v-if="recordSentError" data-testid="record-sent-problem" class="text-muted">{{ recordSentError }}</div>
+                    </div>
+                </n-form>
             </div>
             <template #footer>
                 <n-space justify="end">
@@ -251,7 +282,7 @@
 // file names and the manifest are text bindings; downloads go through the one URL builder with the
 // record's uuid and integer version (design 3.5.2).
 import { computed, h, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { NAlert, NButton, NDataTable, NDatePicker, NDropdown, NInput, NModal, NSelect, NSpace, NTag, useNotification } from 'naive-ui'
+import { NAlert, NButton, NDataTable, NDatePicker, NDropdown, NForm, NFormItem, NInput, NModal, NSelect, NSpace, NTag, useNotification } from 'naive-ui'
 import graphqlClient from '@/utils/graphql'
 import profilesQueries from '@/utils/profilesQueries'
 import submissionQueries from '@/utils/submissionQueries'
@@ -259,7 +290,8 @@ import { graphqlErrorEntries, graphqlRefusalText } from '@/utils/graphqlErrorTex
 import { packageKindLabel } from '@/utils/packageSettings'
 import { labelOrHumanized, REQUIREMENT_LABELS } from '@/utils/fdaLabels'
 import {
-    CREATE_LIFECYCLE_REASON, FDA_DECISION_LABELS, FDA_SUBMISSION_TYPE_LABELS, FIRST_VERSION_REASON, SUBMISSION_FDA_NUMBER_MAX,
+    CREATE_LIFECYCLE_REASON, DRAFT_REASON_LABEL, DRAFT_REASON_TEXT_LABEL, FDA_DECISION_LABELS, FDA_SUBMISSION_TYPE_HELP,
+    FDA_SUBMISSION_TYPE_LABELS, FIRST_VERSION_REASON, RECORD_SENT_TYPE_HELP, SUBMISSION_FDA_NUMBER_MAX,
     SUBMISSION_REASON_MAX, TIMELINE_ENTRY_KIND_LABELS, canCreateSubmission, localDayOf, manifestDownloadRef, recordSentProblem,
     recordSentVariables, submissionActorText, submissionLastActWord, submissionPartRows, submissionSentActs, submissionSentLine,
     submissionStateNote, submissionStateTagType, submissionStateText, submissionTimelineLines, submissionVersionRows,
@@ -447,6 +479,11 @@ const startForm = ref<{
     kind: string, hasHead: boolean, reasonOptions: { label: string, value: string }[], reasonCategory: string | null,
     reasonText: string, replaces: string | null, replacesOptions: { label: string, value: string }[] | null, replacesError: boolean,
 } | null>(null)
+// FDAW-172 3.3: the Start fields' stand-in once the form closed (see sentFields)
+const DETACHED_START = reactive({ kind: '', hasHead: false, reasonOptions: [] as { label: string, value: string }[],
+    reasonCategory: null as string | null, reasonText: '', replaces: null as string | null,
+    replacesOptions: null as { label: string, value: string }[] | null, replacesError: false })
+const startFields = computed(() => startForm.value ?? DETACHED_START)
 const startProblem = computed(() => startForm.value
     ? draftStartProblem(startForm.value.reasonCategory, startForm.value.reasonText) : null)
 
@@ -494,6 +531,15 @@ const recordSentForm = ref<{ head: any, form: RecordSentForm } | null>(null)
 const timelineForm = ref<{ head: any, form: TimelineEntryForm } | null>(null)
 const withdrawForm = ref<{ head: any, form: WithdrawSentForm } | null>(null)
 const recordSentError = computed(() => recordSentForm.value ? recordSentProblem(recordSentForm.value.form) : null)
+// FDAW-172 3.3: the fields sit in n-form-item slots, which may render once more after the form closed; they bind
+// to a detached stand-in then, never to a null form
+const DETACHED_SENT = reactive<RecordSentForm>({ sentDate: null, submissionType: null, fdaNumber: '' })
+const sentFields = computed(() => recordSentForm.value?.form ?? DETACHED_SENT)
+// FDAW-172 3.3: FDA's page for the chosen submission type; none before a type is chosen
+const recordSentTypeHelp = computed(() => {
+    const t = recordSentForm.value?.form.submissionType
+    return t ? (FDA_SUBMISSION_TYPE_HELP[t] ?? null) : null
+})
 const timelineError = computed(() => timelineForm.value ? timelineEntryProblem(timelineForm.value.form) : null)
 const withdrawError = computed(() => withdrawForm.value ? withdrawSentProblem(withdrawForm.value.form) : null)
 
@@ -987,5 +1033,15 @@ defineExpose({ read })
 }
 .narrative-line {
     margin-top: 8px;
+}
+/* FDAW-172 T-1: the Record as sent and Change reason fields, spaced as n-space vertical (medium, 8px) without its item keys */
+.record-sent-fields, .draft-reason-edit-fields {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+}
+.record-sent-fields > .n-form-item, .draft-reason-edit-fields > .n-form-item, .draft-reason-edit-fields > .n-alert {
+    align-self: stretch;
 }
 </style>

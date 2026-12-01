@@ -169,3 +169,46 @@ describe('FDAW-173 T-15: Change reason and the Review links in the panel', () =>
         start.unmount()
     })
 })
+
+// FDAW-172 U-5 (ARCHITECTURE r3 3.3, FDAW-173 merged first): the Change reason modal carries the Start draft form's two
+// labels, and (FDAW-172 T-1) keeps one of each field when the error alert goes and the problem line comes in one update.
+describe('FDAW-172 U-5: Change reason labels', () => {
+    const labels = (w: any) => w.find('[data-testid="draft-reason-form"]').findAll('.n-form-item-label').map((l: any) => l.text().trim())
+    const order = (w: any) => w.find('[data-testid="draft-reason-form"]').findAll('[data-testid^="draft-reason-edit-"]')
+        .map((e: any) => e.attributes('data-testid'))
+        .filter((id: string, i: number, all: string[]) => id !== 'draft-reason-edit-fields' && all.indexOf(id) === i)
+
+    beforeEach(() => {
+        query.mockReset()
+        mutate.mockReset()
+        fire.mockReset()
+        drafts = [D]
+        install(false)
+    })
+
+    it('labels Reason and Reason text, placeholders the same words; one of each field through a refusal and an edit back', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        mutate.mockImplementation(async () => { throw { graphQLErrors: [{ message: 'The draft changed since you opened it' }] } })
+        const w = await mountPanel()
+        await button(w, 'draft-edit-reason').trigger('click')
+        await flushPromises()
+        expect(labels(w)).toEqual(['Reason', 'Reason text'])
+        expect(selectOf(w, 'draft-reason-edit-category')!.props('placeholder')).toBe('Reason')
+        expect(w.find('[data-testid="draft-reason-edit-text"] textarea').attributes('placeholder')).toBe('Reason text')
+        expect(order(w)).toEqual(['draft-reason-edit-category', 'draft-reason-edit-text', 'draft-reason-edit-problem'])
+        await w.find('[data-testid="draft-reason-edit-text"] textarea').setValue('other words')
+        await flushPromises()
+        await button(w, 'draft-reason-edit-save').trigger('click')
+        await flushPromises()
+        expect(order(w)).toEqual(['draft-reason-edit-category', 'draft-reason-edit-text', 'draft-reason-edit-error'])
+        // back to the draft's own text: the error goes and the unchanged problem comes in the same update
+        await w.find('[data-testid="draft-reason-edit-text"] textarea').setValue('fix')
+        await flushPromises()
+        expect(labels(w)).toEqual(['Reason', 'Reason text'])
+        expect(w.find('[data-testid="draft-reason-form"]').findAll('[data-testid="draft-reason-edit-text"]').length).toBe(1)
+        expect(order(w)).toEqual(['draft-reason-edit-category', 'draft-reason-edit-text', 'draft-reason-edit-problem'])
+        expect(warn.mock.calls.map(c => c.map(String).join(' ')).filter(m => m.includes('Duplicate keys') && m.includes('<Form'))).toEqual([])
+        warn.mockRestore()
+        w.unmount()
+    })
+})

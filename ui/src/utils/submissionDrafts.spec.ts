@@ -292,3 +292,30 @@ describe('FDAW-16 row 13: readinessRows and the readiness terms of draftButtons'
         expect(b(draft({ readiness: null, job: { state: 'NONE' }, build: null }), { secondConfirmer: false })).toBe('on on - - off(' + T16 + ')')
     })
 })
+
+describe('FDAW-172 U-1: draftBlockedLine, the reason a disabled Finalize or Confirm is off, as text', () => {
+    const SUPPLIER = { rule: 'SBOM_SUPPLIER', severity: 'MUST_FIX', outcome: 'FAIL', count: 5, justified: null,
+        text: 'Supplier name: 5 of 10 not met', verb: 'ADD_SUPPLIERS' }
+    const line = (d: any, o: any) => D.draftBlockedLine(D.draftButtons(d, { writable: true, busy: false, lifecycle: 'ASSEMBLED', ...o }))
+
+    it('Finalize off for an open must-fix row', () => {
+        expect(line(draft({ readiness: { ruleSetVersion: '1', rows: [SUPPLIER] } }), { secondConfirmer: false }))
+            .toBe('Finalize is not available: Fix the must-fix items, then rebuild the draft')
+        expect(D.BLOCKED_LINE_SUFFIX).toBe(' is not available: ')
+    })
+    it('Confirm off in EDITING with the second confirmer on and the job not built', () => {
+        expect(line(draft({ job: { state: 'NONE' }, build: null }), { secondConfirmer: true })).toBe('Confirm is not available: ' + T16)
+    })
+    it('Finalize off awaiting confirmation for the same confirmer', () => {
+        expect(line(draft(AWAIT), { secondConfirmer: true, currentUser: 'u1' })).toBe('Finalize is not available: ' + T29)
+        expect(T29).toBe(D.SAME_CONFIRMER_TITLE)
+    })
+    it('no line when busy only, when everything is enabled, or when nothing is shown', () => {
+        expect(line(draft(), { secondConfirmer: false, busy: true })).toBeNull()
+        expect(D.draftButtons(draft(), { writable: true, busy: true, lifecycle: 'ASSEMBLED', secondConfirmer: false }).finalize.disabled).toBe(true)
+        expect(line(draft(), { secondConfirmer: false })).toBeNull()
+        expect(line(draft(), { secondConfirmer: true })).toBeNull()
+        expect(D.draftBlockedLine(D.draftButtons(draft({ readiness: { ruleSetVersion: '1', rows: [SUPPLIER] } }),
+            { writable: false, secondConfirmer: false }))).toBeNull()
+    })
+})

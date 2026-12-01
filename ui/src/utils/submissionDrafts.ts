@@ -319,6 +319,21 @@ export function draftButtons (draft: any, o: DraftButtonFacts): DraftButtons {
     return all
 }
 
+export const BLOCKED_LINE_SUFFIX = ' is not available: '
+
+/**
+ * FDAW-172 3.1: the reason a shown, disabled Finalize (else Confirm) is off, as one text line for the card; a
+ * browser often shows no tooltip on a disabled button. Null when neither is off for a reason: a button disabled
+ * only because the card is busy has an empty title and gives no line.
+ */
+export function draftBlockedLine (b: DraftButtons): string | null {
+    const named: Array<[string, DraftButton | undefined]> = [['Finalize', b?.finalize], ['Confirm', b?.confirm]]
+    for (const [name, button] of named) {
+        if (button?.shown && button.disabled && button.title !== '') return name + BLOCKED_LINE_SUFFIX + button.title
+    }
+    return null
+}
+
 export function draftPollDelay (draft: any, fastPollsDone: number): number {
     return draftJobInFlight(draft) && fastPollsDone < DRAFT_POLL_FAST_MAX ? DRAFT_POLL_FAST_MS : DRAFT_POLL_SLOW_MS
 }
