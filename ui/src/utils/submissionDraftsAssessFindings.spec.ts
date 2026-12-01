@@ -42,3 +42,35 @@ describe('FDAW-17 row 18: the Assess findings verb', () => {
             + ' entry, unless its text names another place.')
     })
 })
+
+/**
+ * FDAW-165 T-10: row 19's verb, Confirm for this release, writes release-scoped finding analyses: it needs the Finding
+ * Analysis Write permission like Assess findings, and a writer without it sees the button disabled with the same sentence.
+ */
+describe('FDAW-165 row 19: the Confirm for this release verb', () => {
+    const ROW = { rule: 'VULN_ORG_SCOPED_UNCONFIRMED', severity: 'MUST_FIX', outcome: 'FAIL', count: 2, justified: null,
+        text: '2 of 3 findings rest on an assessment recorded once for the whole organization; confirm each for this'
+            + ' release or assess it for this release', verb: 'CONFIRM_ORG_ASSESSMENTS' }
+    const one = (r: any, facts: D.ReadinessFacts) =>
+        D.readinessRows({ readiness: { ruleSetVersion: '7', rows: [r] } }, facts)[0]
+
+    it('the label, and the verb is a finding analysis verb, not an organization-wide one', () => {
+        expect(D.READINESS_VERB_LABELS.CONFIRM_ORG_ASSESSMENTS).toBe('Confirm for this release')
+        expect(D.FINDING_ANALYSIS_VERBS).toEqual(['ASSESS_FINDINGS', 'CONFIRM_ORG_ASSESSMENTS'])
+        expect(D.ORG_WIDE_VERBS).not.toContain('CONFIRM_ORG_ASSESSMENTS')
+    })
+    it('a writer with the permission gets the button enabled, whatever organization write says', () => {
+        const v = one(ROW, { writable: true, canWriteOrg: false, canWriteFindingAnalysis: true })
+        expect([v.verb, v.verbLabel, v.verbDisabled, v.sentence, v.tag])
+            .toEqual(['CONFIRM_ORG_ASSESSMENTS', 'Confirm for this release', false, null, 'Must fix'])
+        expect(v.text).toBe(ROW.text)
+    })
+    it('a writer without it gets the button disabled with the sentence, even with organization write', () => {
+        const v = one(ROW, { writable: true, canWriteOrg: true, canWriteFindingAnalysis: false })
+        expect([v.verb, v.verbDisabled, v.sentence]).toEqual(['CONFIRM_ORG_ASSESSMENTS', true, D.FINDING_ANALYSIS_WRITE_SENTENCE])
+    })
+    it('a reader and a PASS row get no button', () => {
+        expect(one(ROW, { writable: false, canWriteFindingAnalysis: true }).verb).toBeNull()
+        expect(one({ ...ROW, outcome: 'PASS', count: 0 }, { writable: true, canWriteFindingAnalysis: true }).verb).toBeNull()
+    })
+})

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { parse, validate, type GraphQLSchema } from 'graphql'
-import { vulnAnalysisFieldsFragment } from './vulnAnalysisQueries'
+import { vulnAnalysisFieldsFragment, ORG_ASSESSMENTS_TO_CONFIRM_QUERY, CONFIRM_ORG_ASSESSMENTS_MUTATION } from './vulnAnalysisQueries'
 import { ceSchema, proSchema } from './schemaDriftSupport'
 
 /**
@@ -70,5 +70,19 @@ describe.runIf(proSchema)('Pro fragment', () => {
                 expect(count(part, field), field).toBe(1)
             }
         }
+    })
+})
+
+describe.runIf(proSchema)('FDAW-165 3.9: the Confirm for this release documents', () => {
+    it.each([['query', ORG_ASSESSMENTS_TO_CONFIRM_QUERY], ['mutation', CONFIRM_ORG_ASSESSMENTS_MUTATION]])(
+        'the %s validates against the Pro schema', (_k, doc) => {
+            expect(validate(proSchema as GraphQLSchema, parse(doc as string))).toEqual([])
+        })
+})
+
+describe('FDAW-165 3.9: the Confirm for this release documents (CE)', () => {
+    it('neither field is in the CE schema, so only Pro sends them', () => {
+        expect(validate(ceSchema, parse(ORG_ASSESSMENTS_TO_CONFIRM_QUERY))).not.toEqual([])
+        expect(validate(ceSchema, parse(CONFIRM_ORG_ASSESSMENTS_MUTATION))).not.toEqual([])
     })
 })

@@ -61,3 +61,28 @@ export function vulnAnalysisFieldsFragment (pro: boolean): string {
     }
 `
 }
+
+/**
+ * FDAW-165 3.9: the organization-wide assessments the Confirm for this release dialog lists, and the confirmation it
+ * sends with the orgAnalysis and entryAt values as loaded. Pro only: the CE schema has neither field.
+ */
+export const ORG_ASSESSMENTS_TO_CONFIRM_QUERY = `query orgAssessmentsToConfirm($release: ID!) {
+    orgAssessmentsToConfirm(release: $release) {
+        orgAnalysis
+        entryAt
+        vulnId
+        purl
+        state
+        justification
+        details
+        analyst
+        assessedAt
+        complete
+    }
+}`
+
+export const CONFIRM_ORG_ASSESSMENTS_MUTATION = `mutation confirmOrgAssessmentsForRelease($release: ID!, $confirmations: [OrgAssessmentConfirmationInput!]!) {
+    confirmOrgAssessmentsForRelease(release: $release, confirmations: $confirmations) {
+        uuid
+    }
+}`
