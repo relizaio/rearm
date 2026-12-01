@@ -244,6 +244,29 @@ describe('SubmissionDraftCard (FDAW-32 row 7)', () => {
         w.unmount()
     })
 
+    // FDAW-170 (architecture round 2, 3.1, T-1/T-2): the template compiler drops a whitespace-only first child, so the
+    // separator lives in an interpolation. Read the raw textContent: text() trims and would hide a lost space.
+    it('(f2) the reason category and the reason text are separated by " - " (FDAW-170 T-1)', async () => {
+        const { w } = await mountCard({ draft: with_({ reasonCategory: 'FIRST_VERSION', reasonText: 'some reason' }) })
+        const started = testid(w, 'draft-started').element.textContent as string
+        expect(started).toContain('First version - some reason')
+        expect(started).not.toContain('First versionsome reason')
+        expect(testid(w, 'draft-reason').element.textContent).toBe('some reason')
+        w.unmount()
+    })
+
+    it('(f3) no reason text: no separator and no reason element; a multi-line reason is kept as typed (FDAW-170 T-2)', async () => {
+        let { w } = await mountCard({ draft: with_({ reasonText: null }) })
+        expect(testid(w, 'draft-reason').exists()).toBe(false)
+        const started = testid(w, 'draft-started').element.textContent as string
+        expect(started.endsWith('Correction')).toBe(true)
+        expect(started).not.toContain(' - ')
+        w.unmount();
+        ({ w } = await mountCard({ draft: with_({ reasonText: 'line one\nline two' }) }))
+        expect(testid(w, 'draft-reason').element.textContent).toBe('line one\nline two')
+        w.unmount()
+    })
+
     it('(g) sweep: the card of a changed draft names what moved in words', async () => {
         const { w } = await mountCard({ draft: with_({ reasonCategory: 'FDA_REQUEST_RESPONSE', changesSinceBuild: { count: 3,
             fingerprintEqual: false, movedLines: ['artifact:' + U1 + ':' + U1, 'disclosure:' + U1, 'support:pkg:npm/x@1'] } }) })

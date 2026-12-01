@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'fs'
 import { fileURLToPath } from 'url'
 import { escapeRegExp } from '@/utils/specText'
+import { attributeOf, bulkFooter, findElements, textOf } from '@/utils/__fixtures__/bulkFooter'
 
 /**
  * Import and wiring assertions for the bulk sweep, comment-aware.
@@ -280,6 +281,34 @@ describe('the done stage names every entry not written', () => {
 
     it('agrees the headline\'s noun with its count', () => {
         expect(done).toContain("bulkResult.skippedRoot === 1 ? 'component' : 'components'")
+    })
+})
+
+// FDAW-170 (architecture round 2, 3.2, T-3): the footer is a plain flex div, not n-space. naive-ui 2.45.x NSpace wraps
+// every child in a div with the same key, and Vue's keyed diff leaves dead Review selection buttons behind on Back.
+describe('the bulk modal footer holds one primary action at a time (FDAW-170)', () => {
+    const { roots, scopedStyle } = bulkFooter()
+
+    it('has a single root, a div with class bulk-modal-footer', () => {
+        expect(roots).toHaveLength(1)
+        expect(roots[0].tag).toBe('div')
+        expect((attributeOf(roots[0], 'class') || '').split(/\s+/)).toContain('bulk-modal-footer')
+    })
+
+    it('holds no n-space', () => {
+        expect(findElements(roots[0], n => n.tag === 'n-space' || n.tag === 'NSpace')).toHaveLength(0)
+    })
+
+    it('has exactly two Review selection buttons, one per tab, each with its testid', () => {
+        const review = findElements(roots[0], n => n.tag === 'n-button' && textOf(n) === 'Review selection')
+        expect(review.map(n => attributeOf(n, 'data-testid')).sort()).toEqual(['bulk-supplier-review', 'bulk-support-review'])
+    })
+
+    it('keeps n-space medium spacing: .bulk-modal-footer has gap 8px 12px in the scoped style', () => {
+        const css = scopedStyle.replace(/\s+/g, ' ')
+        const rule = css.match(/\.bulk-modal-footer\s*\{([^}]*)\}/)
+        expect(rule, 'no .bulk-modal-footer rule in the scoped style').not.toBeNull()
+        expect(rule![1]).toMatch(/(^|[;\s])gap\s*:\s*8px\s+12px\s*(;|$)/)
     })
 })
 
