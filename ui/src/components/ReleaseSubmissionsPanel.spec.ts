@@ -1182,7 +1182,11 @@ describe('ReleaseSubmissionsPanel: the readiness verbs (FDAW-16 row 21, 3.8)', (
         expect((supplier!.element as HTMLButtonElement).disabled).toBe(false)
         await supplier!.trigger('click')
         await flushPromises()
-        expect(w.findComponent(Panel).emitted('fix')).toEqual([['ADD_SUPPLIERS']])
+        expect(w.findComponent(Panel).emitted('fix')).toEqual([['ADD_SUPPLIERS', [], false]])
+        // FDAW-169 T-10: the keys and the truncation the card sends come up with the verb
+        w.findComponent({ name: 'SubmissionDraftCard' }).vm.$emit('fix', 'ASSESS_FINDINGS', ['CVE-1|pkg:npm/a@1|none'], true)
+        await flushPromises()
+        expect(w.findComponent(Panel).emitted('fix')?.[1]).toEqual(['ASSESS_FINDINGS', ['CVE-1|pkg:npm/a@1|none'], true])
         expect(w.find('[data-testid="narrative-form"]').exists()).toBe(false)
         w.unmount()
         const product = await mountPanel({ kinds: ['FDA_PREMARKET'], orgNarrative: 'Org text' })

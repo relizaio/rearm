@@ -2702,6 +2702,8 @@
             :initial-type-filter="currentTypeFilter"
             :initial-kev-only="currentKevOnly"
             :initial-show-suppressed="currentShowSuppressed"
+            :initial-finding-keys="currentFindingKeys"
+            :initial-finding-keys-truncated="currentFindingKeysTruncated"
             :initial-sort-key="currentSortKey"
             @refresh-data="handleRefreshVulnerabilityData"
         />
@@ -5833,7 +5835,7 @@ function openBulkAttest (half: 'support' | 'hashes' | 'supplier' = 'support') {
  * A readiness row's verb from the draft card on the Regulatory tab (FDAW-16 3.8). Each opens the place that
  * fixes it; the write is that place's own, under its own right. The cover summary is the panel's prompt.
  */
-async function onReadinessFix (verb: string) {
+async function onReadinessFix (verb: string, keys: string[] = [], truncated = false) {
     if (verb === 'ADD_SUPPLIERS') openBulkAttest('supplier')
     else if (verb === 'ASSESS_SUPPORT') openBulkAttest('support')
     else if (verb === 'JUSTIFY_HASHES') openBulkAttest('hashes')
@@ -5841,9 +5843,11 @@ async function onReadinessFix (verb: string) {
         vendoredExpanded.value = ['unidentified']
         await goToSbomComponents()
     }
-    // FDAW-17 3.3: every finding of the release, the suppressed ones shown, KEV-only off
+    // FDAW-17 3.3: the findings of the release, the suppressed ones shown, KEV-only off; FDAW-169 3.5: only the
+    // findings the row names (its item keys)
     else if (verb === 'ASSESS_FINDINGS' && updatedRelease.value?.uuid) {
-        await viewDetailedVulnerabilitiesForRelease(updatedRelease.value.uuid, '', '', { kevOnly: false, showSuppressed: true })
+        await viewDetailedVulnerabilitiesForRelease(updatedRelease.value.uuid, '', '', { kevOnly: false, showSuppressed: true,
+            findingKeys: keys, findingKeysTruncated: truncated })
     }
     // FDAW-165 3.9: the organization-wide assessments of this release, each confirmable for it
     else if (verb === 'CONFIRM_ORG_ASSESSMENTS' && updatedRelease.value?.uuid) {
@@ -6997,6 +7001,9 @@ const currentSeverityFilter: Ref<string> = ref('')
 const currentTypeFilter: Ref<string | string[]> = ref('')
 const currentKevOnly: Ref<boolean> = ref(false)
 const currentShowSuppressed: Ref<boolean> = ref(false)
+// FDAW-169 3.5: the findings a readiness row names; set by both openers on every call, so they never leak
+const currentFindingKeys: Ref<string[]> = ref([])
+const currentFindingKeysTruncated: Ref<boolean> = ref(false)
 const currentSortKey: Ref<FindingSortKey> = ref('severity')
 
 // Release header pills from the read-time risk summary; absent (no pill) when
@@ -7011,7 +7018,8 @@ const cvssPillColor = computed(() => {
 })
 
 async function viewDetailedVulnerabilitiesForRelease(releaseUuid: string, severityFilter: string = '', typeFilter: string | string[] = '',
-    opening: { sortKey?: FindingSortKey, kevOnly?: boolean, showSuppressed?: boolean } = {}) {
+    opening: { sortKey?: FindingSortKey, kevOnly?: boolean, showSuppressed?: boolean, findingKeys?: string[],
+        findingKeysTruncated?: boolean } = {}) {
     loadingVulnerabilities.value = true
     showDetailedVulnerabilitiesModal.value = true
     currentArtifactDisplayId.value = '' // Clear artifact display ID for release view
@@ -7019,6 +7027,8 @@ async function viewDetailedVulnerabilitiesForRelease(releaseUuid: string, severi
     currentTypeFilter.value = typeFilter
     currentKevOnly.value = !!opening.kevOnly
     currentShowSuppressed.value = !!opening.showSuppressed
+    currentFindingKeys.value = opening.findingKeys || []
+    currentFindingKeysTruncated.value = !!opening.findingKeysTruncated
     currentSortKey.value = opening.sortKey || 'severity'
     
     try {
@@ -7050,6 +7060,8 @@ async function viewDetailedVulnerabilities(artifactUuid: string, dependencyTrack
     currentTypeFilter.value = typeFilter
     currentKevOnly.value = false
     currentShowSuppressed.value = false
+    currentFindingKeys.value = []
+    currentFindingKeysTruncated.value = false
     currentSortKey.value = 'severity'
     loadingVulnerabilities.value = true
 
