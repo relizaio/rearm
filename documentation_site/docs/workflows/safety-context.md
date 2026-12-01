@@ -464,7 +464,7 @@ Once an installation holds SAFETY_CONTEXT artifacts, do not roll it back to a Re
 
 ## Known limits {#known-limits}
 
-- **Levels uploaded before the SBOM is indexed.** With no indexed component at all, the upload is refused, and `--wait-for-sbom` retries it. A level staged `SBOM_PENDING` is re-checked when the SBOM finishes processing, but a level staged `UNMATCHED` is not matched again: a reviewer accepts it by choosing its component, or rejects it ([Unmatched levels](#unmatched-levels)).
+- **Levels uploaded before the SBOM is indexed.** With no indexed component at all, the upload is refused, and `--wait-for-sbom` retries it (a ReARM CLI newer than 26.11.13, [CI ordering](#ci-ordering)). A level staged `SBOM_PENDING` is re-checked when the SBOM finishes processing, but a level staged `UNMATCHED` is not matched again: a reviewer accepts it by choosing its component, or rejects it ([Unmatched levels](#unmatched-levels)).
 - **Re-uploads.** Uploading an unchanged document again does not re-stage or re-match a pending or rejected level ([Uploading the same document again](#re-uploading)), so a fixed SBOM does not by itself match levels left unmatched. Undo the upload ([Rejecting several levels, and undoing an upload](#bulk-reject)) and upload it again, or accept each level by choosing its component.
 - **Not on a product release.** A SAFETY_CONTEXT document cannot be uploaded to a product release. Upload it to the component releases; the product release shows their levels ([The product (device) view](#product-view)).
 - **Transparency Exchange API.** TEA publishes a SAFETY_CONTEXT document of a release only when every level it declares is the level ReARM applies to that release: accepted, in effect and not overridden. Otherwise the document is left out of the publication (`SKIPPED_SAFETY_NOT_ACCEPTED`).
@@ -478,7 +478,7 @@ Once an installation holds SAFETY_CONTEXT artifacts, do not roll it back to a Re
 
 The organization Acme Medical has a component `infusion-pump` with branch `main`. Its release 3.2.0 has an SBOM listing `pkg:generic/acme/acme-pump-firmware@3.2.0` and `pkg:maven/com.globex/globex-tls@1.4.2`, each once. CI uses a FREEFORM key granted Finding Analysis write on the `infusion-pump` component (the "CI key"); every step below where a level is accepted automatically needs that grant. The reviewer is a user with Finding Analysis write on the component. Uploads are attached to the release (so the issuer is Self) with Component scope unless said otherwise.
 
-**Step 1. First upload.** CI uploads the SBOM, then the [sample](#the-document) with `--wait-for-sbom 10m` ([CI ordering](#ci-ordering)). The firmware's Class C is matched, the CI key holds write on the component, there is no earlier level (New), and the issuer is Self: accepted automatically. The TLS library's `tier-2` (custom scheme) is Self too: accepted automatically. The CLI prints:
+**Step 1. First upload.** CI uploads the SBOM, then the [sample](#the-document) with `--wait-for-sbom 10m` ([CI ordering](#ci-ordering); the flag and the import summary below need a ReARM CLI newer than 26.11.13). The firmware's Class C is matched, the CI key holds write on the component, there is no earlier level (New), and the issuer is Self: accepted automatically. The TLS library's `tier-2` (custom scheme) is Self too: accepted automatically. The CLI prints:
 
 ```
 import SAFETY_CONTEXT --artifacts[0] "iec62304-classes" artifact 7c9e6679-7425-40de-944b-e07fc1f90ae7: IMPORTED
