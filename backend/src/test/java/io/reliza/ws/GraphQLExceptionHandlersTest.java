@@ -41,7 +41,7 @@ public class GraphQLExceptionHandlersTest {
 	public void relizaException_surfacesMessageAsBadRequest() {
 		String msg = "GitHub integration with PR_VALIDATE capability requires a "
 				+ "non-empty GitHub App private key (secret); none was provided";
-		GraphQLError err = handlers.handleReliza(new RelizaException(msg));
+		GraphQLError err = handlers.handleReliza(new RelizaException(msg), null);
 		assertEquals(msg, err.getMessage(),
 				"RelizaException message must reach the client verbatim");
 		assertEquals("BAD_REQUEST", String.valueOf(err.getErrorType()),
@@ -52,7 +52,7 @@ public class GraphQLExceptionHandlersTest {
 	public void genericException_isOpaqueServerError() {
 		// The trap this follow-up avoids: wrapping a validation RelizaException in a
 		// RuntimeException routes it here and hides the reason from the user.
-		GraphQLError err = handlers.handleGeneric(new RuntimeException("boom: secret was blank"));
+		GraphQLError err = handlers.handleGeneric(new RuntimeException("boom: secret was blank"), null);
 		assertTrue(err.getMessage().matches("Internal server error \\(ref [0-9a-f]{8}\\)"), err.getMessage());
 		assertFalse(err.getMessage().contains("blank"),
 				"the generic handler must not leak the underlying exception message");
@@ -65,7 +65,7 @@ public class GraphQLExceptionHandlersTest {
 	@Test
 	public void rebomResponseTooLarge_isNamedExportError() {
 		GraphQLError err = handlers.handleRebomResponseTooLarge(
-				new RebomResponseTooLargeException(new IllegalStateException("cause text")));
+				new RebomResponseTooLargeException(new IllegalStateException("cause text")), null);
 		assertEquals("Release SBOM export is too large to serve (limit 64 MB); "
 				+ "export with fewer components (top-level only)", err.getMessage());
 		assertEquals("BAD_REQUEST", String.valueOf(err.getErrorType()));
@@ -78,7 +78,7 @@ public class GraphQLExceptionHandlersTest {
 		UUID u = UUID.randomUUID();
 		ZonedDateTime d = ZonedDateTime.parse("2026-10-13T10:00:00Z");
 		GraphQLError err = handlers.handleComponentRevisionConflict(
-				new ComponentRevisionConflictException(4, 5, u, ProgrammaticType.MANUAL, null, d));
+				new ComponentRevisionConflictException(4, 5, u, ProgrammaticType.MANUAL, null, d), null);
 		assertEquals("Component was changed since it was read: expected revision 4, current revision 5", err.getMessage());
 		assertEquals("BAD_REQUEST", String.valueOf(err.getErrorType()));
 		assertEquals(Map.of("code", "COMPONENT_REVISION_CONFLICT", "revision", 5, "lastUpdatedDate", "2026-10-13T10:00:00Z",
@@ -90,7 +90,7 @@ public class GraphQLExceptionHandlersTest {
 	public void componentRevisionConflict_leavesUnknownValuesOut() {
 		ZonedDateTime d = ZonedDateTime.parse("2026-10-13T10:00:00Z");
 		GraphQLError err = handlers.handleComponentRevisionConflict(
-				new ComponentRevisionConflictException(4, 5, null, null, null, d));
+				new ComponentRevisionConflictException(4, 5, null, null, null, d), null);
 		assertEquals(Map.of("code", "COMPONENT_REVISION_CONFLICT", "revision", 5, "lastUpdatedDate", "2026-10-13T10:00:00Z"),
 				err.getExtensions());
 	}
@@ -102,13 +102,13 @@ public class GraphQLExceptionHandlersTest {
 	 */
 	@Test
 	public void serverErrorsCarryAReferenceTheLogCanBeSearchedFor() {
-		GraphQLError a = handlers.handleGeneric(new NullPointerException("branch is null"));
-		GraphQLError b = handlers.handleGeneric(new NullPointerException("branch is null"));
+		GraphQLError a = handlers.handleGeneric(new NullPointerException("branch is null"), null);
+		GraphQLError b = handlers.handleGeneric(new NullPointerException("branch is null"), null);
 		String ref = String.valueOf(a.getExtensions().get("ref"));
 		assertTrue(ref.matches("[0-9a-f]{8}"), ref);
 		assertTrue(a.getMessage().endsWith("(ref " + ref + ")"), a.getMessage());
 		assertNotEquals(ref, String.valueOf(b.getExtensions().get("ref")));
-		GraphQLError db = handlers.handleDataAccess(new org.springframework.dao.DataAccessResourceFailureException("pool exhausted"));
+		GraphQLError db = handlers.handleDataAccess(new org.springframework.dao.DataAccessResourceFailureException("pool exhausted"), null);
 		assertTrue(db.getMessage().matches("Database error \\(ref [0-9a-f]{8}\\)"), db.getMessage());
 		assertFalse(db.getMessage().contains("pool"));
 	}
@@ -117,16 +117,16 @@ public class GraphQLExceptionHandlersTest {
 	@Test
 	public void clientErrorsCarryNoReference() {
 		GraphQLError denied = handlers.handleAccessDenied(
-				new org.springframework.security.access.AccessDeniedException("key lacks READ"));
+				new org.springframework.security.access.AccessDeniedException("key lacks READ"), null);
 		assertEquals("Not authorized", denied.getMessage());
-		GraphQLError bad = handlers.handleReliza(new RelizaException("branch is required"));
+		GraphQLError bad = handlers.handleReliza(new RelizaException("branch is required"), null);
 		assertEquals("branch is required", bad.getMessage());
 		assertTrue(null == bad.getExtensions() || !bad.getExtensions().containsKey("ref"));
 	}
 
 	@Test
 	public void accountRefused_surfacesCodeAndReasonAsBadRequest() {
-		GraphQLError err = handlers.handleAccountRefused(AccountRefusedException.noRole());
+		GraphQLError err = handlers.handleAccountRefused(AccountRefusedException.noRole(), null);
 		assertEquals(AccountRefusedException.NO_ROLE_TEXT, err.getMessage());
 		assertEquals("BAD_REQUEST", String.valueOf(err.getErrorType()));
 		assertEquals(Map.of("code", "LICENSE_SEAT_REFUSED", "reason", "NO_ROLE"), err.getExtensions());

@@ -27,6 +27,13 @@ public class VexImportResult {
     private int statementsUnmatched;
     private List<UUID> createdProposalUuids = new LinkedList<>();
     private List<String> errorMessages = new LinkedList<>();
-    /** Counter map: demotion reason → number of proposals demoted with that reason. */
+    /** Counter map: demotion reason -> number of proposals demoted with that reason. */
     private Map<String, Integer> demotionReasons = new LinkedHashMap<>();
+    /**
+     * True only when the import refused the whole document before writing anything, because the
+     * statements it would open to the per-location dedupe exceed one of the import's limits
+     * (VexImportService.BOUND_EXCEEDED_MESSAGE). Every count is then 0 and errorMessages holds
+     * exactly that message.
+     */
+    private boolean boundExceeded;
 }

@@ -82,7 +82,16 @@ public class TeaProfileResolver {
 	 * the stored row is not read. The what-if a save or a removal is assessed on (task TEA-9).
 	 */
 	public TeaResolvedProfile resolveForComponentWithRow(ComponentData cd, TeaProfileData ownRow) {
-		return of(scopedSettingsResolver.resolveForComponentWithRow(store(), cd, ownRow));
+		return resolveForComponentWithRow(cd, ownRow, null);
+	}
+
+	/**
+	 * As {@link #resolveForComponentWithRow(ComponentData, TeaProfileData)}, with the row whose uuid is
+	 * {@code recordedProfile} as the fallback of a CONFLICT, as a publication that recorded it is served
+	 * (task FDAW-96): the reading the TEA profile gates give a conflict.
+	 */
+	public TeaResolvedProfile resolveForComponentWithRow(ComponentData cd, TeaProfileData ownRow, UUID recordedProfile) {
+		return of(scopedSettingsResolver.resolveForComponentWithRow(store(), cd, ownRow, recordedProfile));
 	}
 
 	/**
@@ -91,7 +100,13 @@ public class TeaProfileResolver {
 	 * organization. The what-if a membership change is assessed on (task TEA-9, round 2).
 	 */
 	public TeaResolvedProfile resolveForComponentWithPerspectives(ComponentData cd, Collection<UUID> perspectives) {
-		return of(scopedSettingsResolver.resolveForComponentWithPerspectives(store(), cd, perspectives));
+		return resolveForComponentWithPerspectives(cd, perspectives, null);
+	}
+
+	/** As the two-argument form, with {@code recordedProfile} as the fallback of a CONFLICT (task FDAW-96). */
+	public TeaResolvedProfile resolveForComponentWithPerspectives(ComponentData cd, Collection<UUID> perspectives,
+			UUID recordedProfile) {
+		return of(scopedSettingsResolver.resolveForComponentWithPerspectives(store(), cd, perspectives, recordedProfile));
 	}
 
 	/**
@@ -100,10 +115,16 @@ public class TeaProfileResolver {
 	 * rows without it. The what-if a perspective-row removal is assessed on per member (task TEA-9).
 	 */
 	public TeaResolvedProfile resolveForComponentWithoutPerspectiveRow(ComponentData cd, UUID perspective) {
+		return resolveForComponentWithoutPerspectiveRow(cd, perspective, null);
+	}
+
+	/** As the two-argument form, with {@code recordedProfile} as the fallback of a CONFLICT (task FDAW-96). */
+	public TeaResolvedProfile resolveForComponentWithoutPerspectiveRow(ComponentData cd, UUID perspective,
+			UUID recordedProfile) {
 		Set<UUID> absent = null == perspective ? Set.of()
 				: teaProfileService.getProfile(cd.getOrg(), TeaProfileScope.PERSPECTIVE, perspective)
 						.map(r -> Set.of(r.getUuid())).orElse(Set.of());
-		return of(scopedSettingsResolver.resolveForComponentWithoutRows(store(), cd, absent));
+		return of(scopedSettingsResolver.resolveForComponentWithoutRows(store(), cd, absent, recordedProfile));
 	}
 
 	/** The profile in force at a scope: what the editor shows as effective. */

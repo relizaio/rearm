@@ -254,6 +254,11 @@ class ExportMetadataFlagsTest {
 	// ------------------------------------------------------------------ merged release export
 
 	private static ReleaseService releaseServiceServing(String bomJson) {
+		return releaseServiceServing(bomJson, null);
+	}
+
+	/** As above, with the release's stored displayed version answering {@code displayedVersion} (FDAW-74 row 4). */
+	private static ReleaseService releaseServiceServing(String bomJson, String displayedVersion) {
 		ReleaseService svc = new ReleaseService(null) {
 			@Override
 			UUID getReleaseBomId(UUID releaseUuid, Boolean tldOnly, Boolean ignoreDev, boolean excludeFileComponents,
@@ -261,11 +266,26 @@ class ExportMetadataFlagsTest {
 					List<CommonVariables.ArtifactCoverageType> excludeCoverageTypes) {
 				return BOM_ID;
 			}
+
+			@Override
+			String displayedVersionOf(UUID r, UUID o) {
+				return displayedVersion;
+			}
 		};
 		RebomService rebom = new RebomService("http://rebom.invalid") {
 			@Override
 			public JsonNode findBomByIdJson(UUID bomSerialNumber, UUID org) {
 				return Utils.OM.readTree(bomJson);
+			}
+
+			@Override
+			public String findBomByIdCsv(UUID bomSerialNumber, UUID org) {
+				return "csv-bytes";
+			}
+
+			@Override
+			public String findBomByIdExcel(UUID bomSerialNumber, UUID org) {
+				return "xlsx-bytes";
 			}
 		};
 		ReflectionTestUtils.setField(svc, "rebomService", rebom);
@@ -310,6 +330,60 @@ class ExportMetadataFlagsTest {
 		ReflectionTestUtils.setField(svc, "supportInjectionService", injectorFor(setting));
 		return svc.exportReleaseSbom(UUID.randomUUID(), false, false, false, null, BomStructureType.FLAT,
 				BomMediaType.JSON, UUID.randomUUID(), WhoUpdated.getAutoWhoUpdated(), null, options);
+	}
+
+	// ---- FDAW-74 row 4: the displayed version on the JSON export, never on CSV or EXCEL ----
+
+	private static final String DV = "GV-2.4.1 (Build 118)";
+
+	private static String exportWithDisplayedVersion(String displayedVersion, ExportMetadataOptions options,
+			BomMediaType mediaType) throws Exception {
+		ReleaseService svc = releaseServiceServing(BOM_WITH_INTERNAL_MARKERS, displayedVersion);
+		ReflectionTestUtils.setField(svc, "supportInjectionService", injectorFor(SupportInjectionSetting.ENABLED));
+		return svc.exportReleaseSbom(UUID.randomUUID(), false, false, false, null, BomStructureType.FLAT,
+				mediaType, UUID.randomUUID(), WhoUpdated.getAutoWhoUpdated(), null, options);
+	}
+
+	private static String lastRootProperty(JsonNode doc) {
+		JsonNode props = doc.path("metadata").path("component").get("properties");
+		JsonNode last = props.get(props.size() - 1);
+		return last.get("name").asText() + "=" + last.get("value").asText();
+	}
+
+	private static String metadataProperty(JsonNode doc, String name) {
+		for (JsonNode p : doc.path("metadata").path("properties")) {
+			if (name.equals(p.get("name").asText())) return p.get("value").asText();
+		}
+		return null;
+	}
+
+	@Test
+	void theJsonExportCarriesTheDisplayedVersionUnderEitherMetadataChoice() throws Exception {
+		for (ExportMetadataOptions options : List.of(silent(),
+				options(ExportMetadataChoice.EXCLUDE, ExportMetadataChoice.EXCLUDE))) {
+			JsonNode doc = Utils.OM.readTree(exportWithDisplayedVersion(DV, options, BomMediaType.JSON));
+			assertEquals("reliza:displayedVersion=GV-2.4.1 (Build 118)", lastRootProperty(doc), options.toString());
+			assertEquals("false", metadataProperty(doc, "reliza:export:signed"), options.toString());
+		}
+	}
+
+	@Test
+	void theJsonExportWithoutADisplayedVersionCarriesNone() throws Exception {
+		for (ExportMetadataOptions options : List.of(silent(),
+				options(ExportMetadataChoice.EXCLUDE, ExportMetadataChoice.EXCLUDE))) {
+			String served = exportWithDisplayedVersion(null, options, BomMediaType.JSON);
+			assertFalse(served.contains("reliza:displayedVersion"), options.toString());
+		}
+	}
+
+	@Test
+	void theCsvAndExcelExportsNeverCarryTheDisplayedVersion() throws Exception {
+		String csv = exportWithDisplayedVersion(DV, silent(), BomMediaType.CSV);
+		String excel = exportWithDisplayedVersion(DV, silent(), BomMediaType.EXCEL);
+		assertEquals("csv-bytes", csv);
+		assertEquals("xlsx-bytes", excel);
+		assertFalse(csv.contains("GV-2.4.1"));
+		assertFalse(excel.contains("GV-2.4.1"));
 	}
 
 	/**

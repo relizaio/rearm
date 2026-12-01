@@ -105,7 +105,10 @@ public class ArtifactApiController implements ArtifactApi {
 		Decision<ArtifactRevision> d = null == version
 				? teaArtifactSurfaceService.latest(ctx.caller(), ctx.org(), uuid)
 				: teaArtifactSurfaceService.revision(ctx.caller(), ctx.org(), uuid, version);
-		return TeaRendering.served(d);
+		ArtifactRevision r = TeaRendering.served(d);
+		// FDAW-80: after the access decision, before any format choice, redirect, 304 or byte read
+		if (teaArtifactSurfaceService.isWithdrawn(r)) throw TeaRefusal.revisionWithdrawn();
+		return r;
 	}
 
 	/** The frozen artifact object of the collection document, written as stored; the TEA-6 JSON headers, no ETag. */

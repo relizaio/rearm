@@ -66,6 +66,7 @@ import io.reliza.model.dto.CreateComponentDto;
 import io.reliza.model.dto.SceDto;
 import io.reliza.model.dto.AuthorizationResponse.InitType;
 import io.reliza.model.ComponentOwnershipStatus;
+import io.reliza.model.DeviceWindowWarning;
 import io.reliza.model.dto.ComponentDto;
 import io.reliza.model.dto.ComponentOwnership;
 import io.reliza.model.dto.ComponentOwnershipReportRow;
@@ -325,9 +326,9 @@ public class ComponentDataFetcher {
 				Boolean createComponentIfMissing = (Boolean) getNewVersionInput.get("createComponentIfMissing");
 				if (Boolean.TRUE.equals(createComponentIfMissing)) {
 					// Will create component after authorization is established
-					log.info("Component not found ({}), will create due to createComponentIfMissing flag",
-							componentResolution.detail());
+					ComponentService.logWillCreate(componentResolution);
 				} else {
+					ComponentService.logResolutionFailed(componentResolution);
 					throw new RelizaException("Component cannot be resolved: " + componentResolution.detail());
 				}
 			}
@@ -419,13 +420,20 @@ public class ComponentDataFetcher {
 					vcsType = VcsType.resolveStringToType(vcsTypeStr);
 				}
 			}
-			ComponentData newComponent = componentService.createComponentFromVcsUri(authOrgUuid, vcsUri, repoPath, vcsDisplayName, vcsType, versionSchema, featureBranchVersionSchema, componentNameOverride, ar.getWhoUpdated());
-			componentId = newComponent.getUuid();
-			if (perspectiveUuid != null) {
-				componentService.setPerspectives(componentId, List.of(perspectiveUuid), ar.getWhoUpdated());
-				ocd = getComponentService.getComponentData(componentId);
-			} else {
-				ocd = Optional.of(newComponent);
+			// A refused creation is a client error nothing else logs (TPF-250):
+			// log it once with the call's facts and rethrow the same exception.
+			try {
+				ComponentData newComponent = componentService.createComponentFromVcsUri(authOrgUuid, vcsUri, repoPath, vcsDisplayName, vcsType, versionSchema, featureBranchVersionSchema, componentNameOverride, ar.getWhoUpdated());
+				componentId = newComponent.getUuid();
+				if (perspectiveUuid != null) {
+					componentService.setPerspectives(componentId, List.of(perspectiveUuid), ar.getWhoUpdated());
+					ocd = getComponentService.getComponentData(componentId);
+				} else {
+					ocd = Optional.of(newComponent);
+				}
+			} catch (RelizaException e) {
+				ComponentService.logAutoCreateFailed(componentResolution, authOrgUuid, e);
+				throw e;
 			}
 		}
 		
@@ -903,6 +911,17 @@ public class ComponentDataFetcher {
 					"No component context");
 		}
 		return componentOwnershipService.resolveOwnership(cd);
+	}
+
+	// Derived on read, never stored (FDAW-3, B3): one rule for the component's window and the
+	// batch override, which is the same Java class (ShippedProductData.deviceSupportWindow), so
+	// this one resolver serves both parents and rides the object either save already returns.
+	// Pure: fires only on a window the caller was already authorized to load. A parent of any
+	// other shape answers no warning rather than failing the field.
+	@DgsData(parentType = "DeviceSupportWindow", field = "warnings")
+	public List<DeviceWindowWarning> deviceWindowWarnings (DgsDataFetchingEnvironment dfe) {
+		Object source = dfe.getSource();
+		return source instanceof ComponentData.DeviceSupportWindow w ? DeviceWindowWarning.of(w) : List.of();
 	}
 
 	private static List<OrgUserData> toOrgUserData (List<UserData> uds, UUID org) {

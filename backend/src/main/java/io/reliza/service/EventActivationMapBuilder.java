@@ -49,6 +49,9 @@ import lombok.extern.slf4j.Slf4j;
  *   {@code event.kevListed == true}
  *   {@code event.epssScore > 0.7}
  *
+ * <p>Numbers on this surface are {@code long} or {@code double}: whole numbers are handed
+ * to the engine as {@code Long} (see {@link #celValue}), so they order against integer literals.
+ *
  * <p>The full CEL surface — every field name a customer can reference —
  * is the public API of this builder. Field additions are
  * forward-compatible; renames/removals require the dual-emit period
@@ -92,12 +95,45 @@ public class EventActivationMapBuilder {
                         AgentBoardRenderSupport.populate(eventMap, AgentBoardRenderSupport.payload(event));
                 // event.kind, event.email, event.group, event.message (TPF-167)
                 case LICENSE_SEAT_EVENT -> LicenseSeatRenderSupport.populate(eventMap, LicenseSeatRenderSupport.payload(event));
+                // event.kind, event.source, event.sourceName, event.entries, event.total ... (TPF-183)
+                case UPSTREAM_ALERT -> UpstreamAlertRenderSupport.populate(eventMap, UpstreamAlertRenderSupport.payload(event));
             }
         }
 
         Map<String, Object> activation = new HashMap<>();
-        activation.put("event", eventMap);
+        activation.put("event", celValue(eventMap));
         return activation;
+    }
+
+    /**
+     * The filter's view of a value: every {@code Integer}, {@code Short} and {@code Byte}, at any
+     * depth, becomes the equal {@code Long}, because the engine compares (and orders) only its
+     * 64-bit int, a Java {@code Long}: an {@code Integer} matches no overload of {@code <},
+     * {@code <=}, {@code >}, {@code >=} (TPF-210). Maps and lists are copied with their values
+     * converted, never written into (payload lists may be immutable); every other value, null
+     * included, is returned as it is. Converting here, once, by type rather than at each put keeps
+     * a key added later from bringing the defect back; the populate methods and the log records
+     * they also fill keep their own types.
+     */
+    static Object celValue(Object v) {
+        if (v instanceof Integer || v instanceof Short || v instanceof Byte) {
+            return Long.valueOf(((Number) v).longValue());
+        }
+        if (v instanceof Map<?, ?> map) {
+            Map<Object, Object> copy = new HashMap<>();
+            for (Map.Entry<?, ?> e : map.entrySet()) {
+                copy.put(e.getKey(), celValue(e.getValue()));
+            }
+            return copy;
+        }
+        if (v instanceof List<?> list) {
+            List<Object> copy = new ArrayList<>(list.size());
+            for (Object element : list) {
+                copy.add(celValue(element));
+            }
+            return copy;
+        }
+        return v;
     }
 
     private void populateNewVulnAffectsReleases(Map<String, Object> eventMap, NotificationOutboxEvent event) {

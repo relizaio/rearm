@@ -305,11 +305,11 @@ class AddReleasesBatchTransactionEdgesTest {
 	}
 
 	/**
-	 * The rollback rule is the batch's alone (PFA-1 design 3.2): the single-release resolver keeps the
-	 * default rule, under which a checked RelizaException does not undo the component the call created.
+	 * On the FDA branch the single-release resolver rolls back a refusal too (FDAW-87, merged in FDAW-144);
+	 * PFA-1 design 3.2 gave the rule to the batch alone, on main without FDAW-87.
 	 */
 	@Test
-	void theSingleReleaseResolverKeepsTheDefaultRollbackRule() {
+	void theSingleReleaseResolverRollsBackARefusal() {
 		Caller c = caller();
 		String uri = uri();
 		String version = version();
@@ -324,7 +324,7 @@ class AddReleasesBatchTransactionEdgesTest {
 
 		assertSame(failure, thrown);
 		UUID vcs = repository(c.org(), uri);
-		assertEquals(1, componentsOn(vcs), "the component the call created is committed: no rollback for a checked exception");
+		assertEquals(0, componentsOn(vcs), "FDAW-87: a refusal rolls back the component the call created");
 		assertEquals(0, releasesOf(c.org(), version));
 	}
 

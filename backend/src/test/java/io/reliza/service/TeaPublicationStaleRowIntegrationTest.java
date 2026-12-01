@@ -51,6 +51,11 @@ public class TeaPublicationStaleRowIntegrationTest extends TeaPublicationIntegra
 		return releaseRebomService.getReleaseBoms(stored(release));
 	}
 
+	private List<ReleaseBom> omitRowsOf(UUID release) {
+		return rowsOf(release).stream()
+				.filter(rb -> rb.rebomMergeOptions().effectiveMissingSbomMode() == MissingSbomMode.OMIT).toList();
+	}
+
 	private ReleaseBom rowIn(UUID release, MissingSbomMode mode) {
 		List<ReleaseBom> of = rowsOf(release).stream()
 				.filter(rb -> rb.rebomMergeOptions().effectiveMissingSbomMode() == mode).toList();
@@ -74,6 +79,12 @@ public class TeaPublicationStaleRowIntegrationTest extends TeaPublicationIntegra
 		return of.get(of.size() - 1);
 	}
 
+	private MergeCall newestOmitMergeOf(UUID release) {
+		List<MergeCall> of = omitMergesOf(release);
+		assertFalse(of.isEmpty(), "no OMIT merge of " + release);
+		return of.get(of.size() - 1);
+	}
+
 	private UUID export(UUID release) throws Exception {
 		return releaseService.getReleaseBomId(release, false, false, false, null, BomStructureType.FLAT, WU, null);
 	}
@@ -94,27 +105,27 @@ public class TeaPublicationStaleRowIntegrationTest extends TeaPublicationIntegra
 		UUID aRow = rowIn(a, MissingSbomMode.OMIT).rebomId();
 		UUID bRow = rowIn(b, MissingSbomMode.OMIT).rebomId();
 		UUID before = rowIn(product, MissingSbomMode.OMIT).rebomId();
-		int aMergesBefore = mergesOf(a).size();
-		int productMergesBefore = mergesOf(product).size();
+		int aMergesBefore = omitMergesOf(a).size();
+		int productMergesBefore = omitMergesOf(product).size();
 
 		renameA(rig);
 
 		assertEquals(List.of(), rowsOf(a), "the renamed release's rows are emptied at once");
 		assertEquals(List.of(), rowsOf(product), "the product above it loses its rows at once");
-		assertEquals(List.of(bRow), rowsOf(b).stream().map(ReleaseBom::rebomId).toList(),
+		assertEquals(List.of(bRow), omitRowsOf(b).stream().map(ReleaseBom::rebomId).toList(),
 				"a sibling is not above the renamed release");
 
 		publish(product, TeaPublishMode.REPUBLISH);
 
-		List<MergeCall> aNewMerges = mergesOf(a).subList(aMergesBefore, mergesOf(a).size());
+		List<MergeCall> aNewMerges = omitMergesOf(a).subList(aMergesBefore, omitMergesOf(a).size());
 		assertFalse(aNewMerges.isEmpty(), "a was rebuilt by the re-publish");
 		aNewMerges.forEach(m -> assertEquals(RENAMED, m.options().purl(), m.toString()));
 		UUID aNew = aNewMerges.get(0).id();
-		MergeCall productMerge = newestMergeOf(product);
+		MergeCall productMerge = newestOmitMergeOf(product);
 		assertEquals(Set.of(aNew, bRow), Set.copyOf(productMerge.ids()), "the product merges a's fresh row and b's stored one");
 		assertNotEquals(before, rowIn(product, MissingSbomMode.OMIT).rebomId());
-		assertEquals(newestMergeOf(a).id(), rowIn(a, MissingSbomMode.OMIT).rebomId());
-		mergesOf(product).subList(productMergesBefore, mergesOf(product).size())
+		assertEquals(newestOmitMergeOf(a).id(), rowIn(a, MissingSbomMode.OMIT).rebomId());
+		omitMergesOf(product).subList(productMergesBefore, omitMergesOf(product).size())
 				.forEach(m -> assertFalse(m.ids().contains(aRow), "a product merge after the update names a's stale row"));
 	}
 
@@ -127,21 +138,21 @@ public class TeaPublicationStaleRowIntegrationTest extends TeaPublicationIntegra
 		assertEquals(TeaPublishOutcome.PUBLISHED, publish(product, TeaPublishMode.PUBLISH).outcome());
 		UUID aRow = rowIn(a, MissingSbomMode.OMIT).rebomId();
 		UUID bRow = rowIn(b, MissingSbomMode.OMIT).rebomId();
-		int bMergesBefore = mergesOf(b).size();
+		int bMergesBefore = omitMergesOf(b).size();
 
 		// the artifact list emptied, as the UI's artifact list does
 		ossReleaseService.updateRelease(ReleaseDto.builder().uuid(b).org(org.getUuid()).artifacts(List.of()).build(), WU);
 
 		assertEquals(List.of(), rowsOf(b), "the release that dropped its SBOM loses its rows at once");
 		assertEquals(List.of(), rowsOf(product), "the product above it loses its rows at once");
-		assertEquals(List.of(aRow), rowsOf(a).stream().map(ReleaseBom::rebomId).toList());
+		assertEquals(List.of(aRow), omitRowsOf(a).stream().map(ReleaseBom::rebomId).toList());
 
 		TeaPublishResult r = publish(product, TeaPublishMode.REPUBLISH);
 
-		MergeCall productMerge = newestMergeOf(product);
+		MergeCall productMerge = newestOmitMergeOf(product);
 		assertFalse(productMerge.ids().contains(bRow), "the stale OMIT row of b is served: " + productMerge);
 		assertEquals(List.of(aRow), productMerge.ids());
-		assertEquals(bMergesBefore, mergesOf(b).size(), "a component merge with no inputs never calls rebom");
+		assertEquals(bMergesBefore, omitMergesOf(b).size(), "a component merge with no inputs never calls rebom");
 		assertEquals(List.of(), rowsOf(b), "nothing is stored for a release with nothing to merge");
 		TeaChildPublishResult refused = childOf(r, b);
 		assertEquals(TeaChildOutcome.REFUSED, refused.outcome());

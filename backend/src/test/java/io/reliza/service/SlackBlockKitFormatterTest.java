@@ -729,12 +729,15 @@ class SlackBlockKitFormatterTest {
         return ev;
     }
 
-    /** The both-sides output captured at rearm-saas e1177d2e, before TPF-147. */
+    /**
+     * The both-sides output captured at rearm-saas e1177d2e, before TPF-147; TPF-214 D4 added
+     * {@code "verbatim":true} to each mrkdwn text object (the one edit its T-378 allows).
+     */
     private static final String SLACK_BOM_DIFF_BOTH_GOLDEN = "{\"blocks\":[{\"text\":{\"emoji\":true,\"text\":\":mag: BOM diff on component: myapp v2.0\",\"ty"
             + "pe\":\"plain_text\"},\"type\":\"header\"},{\"text\":{\"text\":\"*Branch:* main\\n*By:* alice\",\""
-            + "type\":\"mrkdwn\"},\"type\":\"section\"},{\"text\":{\"text\":\"*Added components:*\\n\u2022 pkg:"
-            + "npm/added@1.0 : 1.0\",\"type\":\"mrkdwn\"},\"type\":\"section\"},{\"text\":{\"text\":\"*Removed "
-            + "components:*\\n\u2022 pkg:npm/removed@0.9 : 0.9\",\"type\":\"mrkdwn\"},\"type\":\"section\"}],\""
+            + "type\":\"mrkdwn\",\"verbatim\":true},\"type\":\"section\"},{\"text\":{\"text\":\"*Added components:*\\n\u2022 pkg:"
+            + "npm/added@1.0 : 1.0\",\"type\":\"mrkdwn\",\"verbatim\":true},\"type\":\"section\"},{\"text\":{\"text\":\"*Removed "
+            + "components:*\\n\u2022 pkg:npm/removed@0.9 : 0.9\",\"type\":\"mrkdwn\",\"verbatim\":true},\"type\":\"section\"}],\""
             + "text\":\":mag: BOM diff on component: myapp v2.0\"}";
 
     @Test

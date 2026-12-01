@@ -82,6 +82,26 @@ public enum AdvisoryLockKey {
 	 */
 	TEA_ACT_DRAIN(49),
 	/**
+	 * The per-minute drain of the draft Rebuild queue (SaasSchedulingService.drainDraftBuilds; task
+	 * FDAW-30 3.5). Its own scheduler lock, as the TEA act drain's: a requested build must not wait
+	 * behind another tick's work.
+	 */
+	DRAFT_BUILD_DRAIN(50),
+	/**
+	 * Namespace of the per-organization transaction lock around a Rebuild request's cap check and write
+	 * (SubmissionService.rebuildDraft; task FDAW-30 3.3), taken with the two-key form whose second key is
+	 * the organization, so two requests of one organization count and write one after the other; not a
+	 * scheduler lock.
+	 */
+	DRAFT_BUILD_ORG_CAP(51),
+	/**
+	 * Namespace of the per-key transaction lock of every overlay write and vendored component create
+	 * (SbomComponentOverlayService, SbomComponentService.ensureVendoredComponent; task FDAW-15 3.3),
+	 * taken with the two-key form whose second key is the hash of the org and the canonical purl; not a
+	 * scheduler lock.
+	 */
+	SBOM_COMPONENT_KEY_WRITE(52),
+	/**
 	 * The one instance-wide transaction lock over license seats (TPF-167, TPF-165 D4), taken with the
 	 * two-key form whose second key is hashtext('license-seats') through UserRepository.lockLicenseSeats.
 	 * Always the FIRST lock of a granting transaction, before any row lock; not a scheduler lock.
@@ -89,6 +109,32 @@ public enum AdvisoryLockKey {
 	 * own branches.
 	 */
 	LICENSE_SEATS(53),
+	/**
+	 * The per-minute drain of pending overlay rules (SchedulingService.drainOverlayRules; task FDAW-20 3.5).
+	 * Its own scheduler lock: one replica drains at a time. 53 is LICENSE_SEATS on main;
+	 * 50 and 51 are FDAW-30's.
+	 */
+	OVERLAY_RULE_DRAIN(54),
+	/**
+	 * Namespace of the per-organization transaction lock of the upstream follow limits (TPF-182 design 3.13:
+	 * pending and hourly preparations, follows, manual runs, and the claim of a run), taken with the two-key
+	 * form whose second key is hashtext of the organization; not a scheduler lock. The first statement of its
+	 * transaction. 55, the next number free on main and on every branch: 50 to 52 and 54 are claimed on the
+	 * FDA board's branch.
+	 */
+	UPSTREAM_ORG_LIMITS(55),
+	/**
+	 * The minute tick of the upstream ingestion engine (TPF-182 design 3.7): hands over what may start and deletes
+	 * expired preparations; a scheduler lock. 56, the next number free on main and on every branch.
+	 */
+	UPSTREAM_RUN_DRAIN(56),
+	/** FDAW-12: per organisation; shared by the six commits that write an act naming a version, exclusive in the doors. */
+	PACKAGE_RETENTION(57),
+	/**
+	 * The minute tick of the supplier VEX importer (TPF-184 design 3.2 d); a scheduler lock. 58, not the 57 the design
+	 * named: 57 is claimed by PACKAGE_RETENTION on the FDA board's branch, and 58 is free on main and on every branch.
+	 */
+	UPSTREAM_VEX_IMPORT(58),
 	/**
 	 * Serialises SAFETY_CONTEXT imports and manual accepts that touch the same coarse key (org,
 	 * scope target, component purl, scheme), so the ACTIVE-record upsert and the downgrade check

@@ -4,6 +4,7 @@
 package io.reliza.ws;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.Optional;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -37,6 +38,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
+import org.springframework.core.task.TaskExecutor;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -484,19 +486,51 @@ public class App {
 	 * and {@code @Async} falls back to the bean NAMED {@code taskExecutor}
 	 * -- the test-sync executor -- so test semantics stay intact while prod
 	 * resolves this bean as the single primary.
+	 *
+	 * <p>Shutdown (TPF-217 section 3.11, TPF-227). The executor is a
+	 * {@link DrainingTaskExecutor}. It is not shut down at the context-close
+	 * event: it accepts tasks until this bean is destroyed, so the hand-offs of
+	 * requests that finish in the web server's graceful phase are run instead
+	 * of silently discarded. Its running and queued tasks, and the tasks handed
+	 * over meanwhile, are waited for in the executor's own lifecycle phase,
+	 * after the web server, the scheduler and the other executors have stopped
+	 * and before the Reactor Netty resources stop (phase 0) and the persistence
+	 * beans are destroyed (this bean is created after them, so it is destroyed
+	 * before them): everything the tasks use is still up during the wait.
+	 * Nothing running is interrupted and nothing queued is cancelled.
+	 * {@code awaitTermination}
+	 * ({@code spring.task.execution.shutdown.await-termination-period}, env
+	 * {@code ASYNC_POOL_SHUTDOWN_AWAIT}, 20 s) bounds that wait and the wait at
+	 * destruction together, and is not cut by
+	 * {@code spring.lifecycle.timeout-per-shutdown-phase}. At the bound one WARN
+	 * line with the counts and the shutdown goes on; what is still running or
+	 * queued then ends with the process. The bound shares the pod's grace
+	 * period with the request drain: a kill at the end of the grace period ends
+	 * the drain as well. A task submitted once the pool is shut down is
+	 * discarded, as {@code CallerRunsPolicy} does, and logged at WARN.
 	 */
 	@Bean
 	@Primary
 	public ThreadPoolTaskExecutor defaultAsyncExecutor(
 			@Value("${spring.task.execution.pool.core-size:4}") int coreSize,
 			@Value("${spring.task.execution.pool.max-size:8}") int maxSize,
-			@Value("${spring.task.execution.pool.queue-capacity:1000}") int queueCapacity) {
-		ThreadPoolTaskExecutor ex = new ThreadPoolTaskExecutor();
+			@Value("${spring.task.execution.pool.queue-capacity:1000}") int queueCapacity,
+			@Value("${spring.task.execution.shutdown.await-termination-period:20s}") Duration awaitTermination) {
+		ThreadPoolTaskExecutor ex = new DrainingTaskExecutor(awaitTermination);
 		ex.setCorePoolSize(coreSize);
 		ex.setMaxPoolSize(maxSize);
 		ex.setQueueCapacity(queueCapacity);
 		ex.setThreadNamePrefix("async-");
-		ex.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
+		// CallerRunsPolicy plus a trace: overflow runs on the caller while the
+		// pool is up; once it is shut down the task is discarded, as before,
+		// but no longer without a word.
+		ex.setRejectedExecutionHandler((Runnable task, ThreadPoolExecutor pool) -> {
+			if (!pool.isShutdown()) {
+				task.run();
+			} else {
+				log.warn("defaultAsyncExecutor is shut down: an @Async task was discarded");
+			}
+		});
 		return ex;
 	}
 
@@ -529,7 +563,7 @@ public class App {
 		ex.setMaxPoolSize(3);
 		ex.setQueueCapacity(2000);
 		ex.setThreadNamePrefix("auto-integrate-");
-		ex.setRejectedExecutionHandler(new java.util.concurrent.ThreadPoolExecutor.DiscardPolicy());
+		ex.setRejectedExecutionHandler(new ThreadPoolExecutor.DiscardPolicy());
 		ex.initialize();
 		return ex;
 	}
@@ -550,7 +584,24 @@ public class App {
 		ex.setMaxPoolSize(4);
 		ex.setQueueCapacity(200);
 		ex.setThreadNamePrefix("tea-act-");
-		ex.setRejectedExecutionHandler(new java.util.concurrent.ThreadPoolExecutor.DiscardPolicy());
+		ex.setRejectedExecutionHandler(new ThreadPoolExecutor.DiscardPolicy());
+		ex.initialize();
+		return ex;
+	}
+
+	/**
+	 * The draft Rebuild pool (task FDAW-30 3.5): one build at a time, a second only once fifty dispatches
+	 * wait, since a build merges and runs three generators. Discarding on overflow is safe: the request is
+	 * durable on the draft row and the per-minute drain dispatches it again.
+	 */
+	@Bean(name = "draftBuildExecutor")
+	public TaskExecutor draftBuildExecutor() {
+		ThreadPoolTaskExecutor ex = new ThreadPoolTaskExecutor();
+		ex.setCorePoolSize(1);
+		ex.setMaxPoolSize(2);
+		ex.setQueueCapacity(50);
+		ex.setThreadNamePrefix("draft-build-");
+		ex.setRejectedExecutionHandler(new ThreadPoolExecutor.DiscardPolicy());
 		ex.initialize();
 		return ex;
 	}

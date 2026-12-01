@@ -39,16 +39,16 @@ import graphql.language.TypeName;
 import graphql.parser.Parser;
 import graphql.parser.ParserEnvironment;
 import graphql.parser.ParserOptions;
+import io.reliza.common.Utils;
 import io.reliza.common.Utils.ArtifactBelongsTo;
 import io.reliza.common.Utils.StripBom;
-import io.reliza.common.Utils;
 import io.reliza.model.Artifact;
-import io.reliza.model.ArtifactData.ArtifactVersionSnapshot;
 import io.reliza.model.ArtifactData;
-import io.reliza.model.Rebom.RebomOptions;
+import io.reliza.model.ArtifactData.ArtifactVersionSnapshot;
 import io.reliza.model.SystemInfo;
 import io.reliza.model.SystemInfoData;
 import io.reliza.model.dto.ArtifactWebDto;
+import io.reliza.model.Rebom.RebomOptions;
 import io.reliza.service.RebomService.BomMeta;
 
 /**
@@ -69,9 +69,9 @@ class SbomUpdateGuardMetaNotExposedTest {
 		List<Document> docs = new ArrayList<>();
 		try (Stream<Path> files = Files.list(Paths.get("src/main/resources/schema"))) {
 			for (Path p : files.filter(f -> f.toString().endsWith(".graphqls")).sorted().toList()) {
-				// SDL parser options, as production uses: the default ones cancel past 15,000 tokens.
-				docs.add(new Parser().parseDocument(ParserEnvironment.newParserEnvironment()
-					.document(Files.readString(p)).parserOptions(ParserOptions.getDefaultSdlParserOptions()).build()));
+				// SDL options, as the runtime schema loader uses: user.graphqls is past the 15,000-token query default
+				docs.add(new Parser().parseDocument(ParserEnvironment.newParserEnvironment().document(Files.readString(p))
+						.parserOptions(ParserOptions.getDefaultSdlParserOptions()).build()));
 			}
 		}
 		assertTrue(docs.size() >= 3, "schema, user and programmatic files");

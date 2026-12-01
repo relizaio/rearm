@@ -806,6 +806,10 @@
                     <n-tab-pane name="externalKeys" tab="External Keys" v-if="teaProfilesAvailable(myUser?.installationType)">
                         <ExternalKeysPanel :org-uuid="orgResolved" :notify="notify" :is-org-admin="isOrgAdmin" />
                     </n-tab-pane>
+                    <!-- Customers hold external keys, so they sit beside them (FDAW-25 3.12). -->
+                    <n-tab-pane v-if="isOrgAdmin && teaProfilesAvailable(myUser?.installationType)" name="customers" tab="Customers">
+                        <TeaCustomersPanel :org-uuid="orgResolved" :notify="notify" :is-org-admin="isOrgAdmin" :products="orgProducts" :components="orgComponents" :perspectives="perspectives" />
+                    </n-tab-pane>
                 </n-tabs>
                 <ApiKeyPermissionsModal v-model:show="showKeyEditModal" :api-key="selectedEditKey" :sibling-keys="programmaticAccessKeys" :org-uuid="orgResolved" :notify="notify" :api-key-groups="apiKeyGroupsOfKey(apiKeyGroups, selectedEditKey?.uuid)" @saved="loadProgrammaticAccessKeys(false)" />
                 <ApiKeyGroupMembershipModal v-model:show="showKeyGroupsModal" :api-key="keyGroupsKey" :groups="apiKeyGroups" :sibling-keys="programmaticAccessKeys" :org-uuid="orgResolved" :notify="notify" @saved="onKeyGroupsSaved" />
@@ -896,7 +900,7 @@
                                         :names="perspectiveNamesMap"
                                         @changed="reloadPerspectiveSbomConsumers" />
                                 </n-collapse-item>
-                                <n-collapse-item v-if="regulatoryPackagesAvailable(myUser.installationType)"
+                                <n-collapse-item v-if="regulatoryPackagesAvailable(myUser.installationType) && fdaSwitch.offered"
                                     title="Package settings of this perspective" name="package-settings">
                                     <PackageSettingsEditor
                                         ref="perspectivePackageEditor"
@@ -1126,7 +1130,7 @@
                                      wrote going out over their name is the failure the whole
                                      feature exists to avoid. -->
                                 <n-divider />
-                                <h6 style="display: inline-flex; align-items: center;">
+                                <h6 id="submission-labeling-text" style="display: inline-flex; align-items: center;">
                                     Submission and labeling text
                                     <!-- The heading no longer says FDA; the tooltip does. "FDA" on
                                          the heading made a general-purpose settings section look
@@ -1155,18 +1159,21 @@
                                     is left exactly as it was.
                                 </p>
 
-                                <n-form-item label="Assessment justification (submission)">
+                                <n-form-item label="Cover summary template (submission)">
                                     <div style="display: flex; flex-direction: column; width: 100%;">
                                         <n-input v-model:value="orgSettings.fdaAssessmentNarrative"
                                             :disabled="savingOrgSettings" :maxlength="FDA_PROSE_MAX_LENGTH" show-count
                                             type="textarea" :rows="5" style="max-width: 760px;"
-                                            placeholder="How components were assessed, and why an upstream end-of-support date is unavailable for most of them." />
+                                            placeholder="A short summary of the device software in this release and of what its package contains." />
                                         <span class="text-muted" style="margin-top: 4px; max-width: 760px;">
-                                            What the guidance asks for literally: the justification
-                                            for why per-component support information cannot be
-                                            included. Most components in a real SBOM have no
-                                            published upstream date, so this is the centre of the
-                                            submission, not a footnote.
+                                            The starting text for each release's cover summary: the
+                                            manufacturer's own summary of the release and its package,
+                                            printed unchanged as the package's cover summary document.
+                                            It has no fixed eSTAR slot; use it in a cover letter or to
+                                            introduce the cybersecurity documents. It is not the
+                                            justification for missing information, which ReARM generates
+                                            from the package SBOM. Finalize needs each release's own
+                                            cover summary, different from this template.
                                         </span>
                                     </div>
                                 </n-form-item>
@@ -1198,6 +1205,7 @@
                                         type="textarea" :rows="3" style="max-width: 760px;"
                                         placeholder="Cybersecurity risk to users can be expected to increase after end of support." />
                                 </n-form-item>
+                                <p data-testid="fda-prose-tea-note" class="text-muted" style="max-width: 760px;">{{ FDA_PROSE_TEA_NOTE }}</p>
 
                                 <!-- ITS OWN SECTION, AFTER all three labeling slots.
                                      It previously sat between slot 2 and slot 3, which read as a
@@ -1383,13 +1391,11 @@
                         <!-- SCORE-35: the organization's SBOM signing key, beside the support disclosure
                              because both decide what an export carries. Its own block, not a field of the
                              form above: four mutations of its own and no Save. Hidden for the session once
-                             the panel's list query is refused as schema drift (a CE mirror before its sync). -->
+                             the panel's list query is refused as schema drift (a server older than the feature). -->
                         <div v-if="sbomSigningSupported" class="adminSettingsBlock mt-4" data-testid="sbom-signing-block">
                             <SbomSigningKeysPanel :org-uuid="orgResolved" :can-manage="isOrgAdmin" :notify="notify" @unsupported="markSbomSigningUnsupported" />
                         </div>
-                        <div v-else class="adminSettingsBlock mt-4 text-muted" data-testid="sbom-signing-unsupported">
-                            This server does not offer SBOM export signing yet. A ReARM CE installation gains it at its next sync.
-                        </div>
+                        <div v-else class="adminSettingsBlock mt-4 text-muted" data-testid="sbom-signing-unsupported">{{ UNSUPPORTED_TEXT }}</div>
                         <div class="adminSettingsBlock mt-4" data-testid="org-default-view-block">
                             <h5>Default View</h5>
                             <p class="text-muted">The view (Security or DevOps) users of this organization land on. A user's own choice in the header, remembered in their browser, overrides this.</p>
@@ -1438,14 +1444,24 @@
                             :components="teaNamedObjects" />
                     </n-tab-pane>
                     <n-tab-pane name="regulatory" tab="Regulatory" v-if="regulatoryPackagesAvailable(myUser.installationType)">
+                        <FdaPremarketSwitchSetting
+                            :org-uuid="orgResolved"
+                            :is-org-admin="isOrgAdmin"
+                            :installation-type="myUser.installationType"
+                            @changed="applyFdaSwitch" />
                         <div class="mt-4" data-testid="org-regulatory-block">
-                            <h5>Regulatory package settings</h5>
-                            <PackageSettingsEditor
+                            <template v-if="fdaSwitch.offered">
+                                <h5>Regulatory package settings</h5>
+                                <PackageSettingsEditor
+                                    :org-uuid="orgResolved"
+                                    scope="ORGANIZATION"
+                                    :is-writable="isOrgAdmin"
+                                    :installation-type="myUser.installationType"
+                                    :names="perspectiveNamesMap" />
+                            </template>
+                            <SubmissionSecondConfirmerSetting
                                 :org-uuid="orgResolved"
-                                scope="ORGANIZATION"
-                                :is-writable="isOrgAdmin"
-                                :installation-type="myUser.installationType"
-                                :names="perspectiveNamesMap" />
+                                :is-writable="isOrgAdmin" />
                         </div>
                     </n-tab-pane>
                     <n-tab-pane name="tea" tab="Transparency Exchange API" v-if="teaProfilesAvailable(myUser.installationType)">
@@ -1477,6 +1493,9 @@
                         />
                     </n-tab-pane>
                 </n-tabs>
+            </n-tab-pane>
+            <n-tab-pane v-if="upstreamAvailable" name="upstreamSources" tab="Upstream Sources">
+                <upstream-sources-panel :org-uuid="orgResolved" :is-org-admin="isOrgAdmin" :notify="notify" />
             </n-tab-pane>
         </n-tabs>
         <n-modal 
@@ -1530,7 +1549,7 @@
   
 <script lang="ts" setup>
 import { NSpace, NIcon, NCheckbox, NCheckboxGroup, NDropdown, NInput, NModal, NCard, NDataTable, NForm, NInputGroup, NButton, NFormItem, NSelect, NRadioGroup, NRadioButton, NTabs, NTabPane, NTooltip, NotificationType, useNotification, NFlex, NH5, NText, NGrid, NGi, DataTableColumns, NDynamicInput, NSwitch, NInputNumber, NAlert, NRadio, NDivider, NPopconfirm, NTag, NCollapse, NCollapseItem, NEmpty } from 'naive-ui'
-import { ComputedRef, h, ref, Ref, computed, onMounted, reactive, watch } from 'vue'
+import { ComputedRef, h, ref, Ref, computed, nextTick, onMounted, reactive, watch } from 'vue'
 import type { SelectOption } from 'naive-ui'
 import { useStore } from 'vuex'
 import { useRoute, useRouter, RouterLink } from 'vue-router'
@@ -1538,7 +1557,7 @@ import { Edit as EditIcon, Trash, CirclePlus, Eye, QuestionMark, Search, FolderP
 import { Info20Regular, Power20Regular } from '@vicons/fluent'
 import { Icon } from '@vicons/utils'
 import commonFunctions from '@/utils/commonFunctions'
-import { FDA_PROSE_FIELDS, FDA_PROSE_MAX_LENGTH, proseDiff, proseBaselineFrom } from '@/utils/fdaProseInput'
+import { FDA_PROSE_FIELDS, FDA_PROSE_MAX_LENGTH, FDA_PROSE_TEA_NOTE, proseDiff, proseBaselineFrom } from '@/utils/fdaProseInput'
 import { organizationToCommit, supportInjectionFromSettings } from '@/utils/orgSettingsCommit'
 import { SSO_USERS_WITHOUT_ROLE_OPTIONS, SsoUsersWithoutRole, ssoUsersWithoutRoleInput, ssoUsersWithoutRoleOf } from '@/utils/licenseSeats'
 import { addPerspectiveToComponent } from '@/utils/perspectiveMembership'
@@ -1566,23 +1585,31 @@ import ApiKeyDeclareModal from './ApiKeyDeclareModal.vue'
 import { canDeclareKey, canReleaseKeyName, declaredSourceDetail, declaredSourceLabel, releasePayload, secretExpiresLabel } from '@/utils/apiKeyDeclaration'
 import FederatedTrustRulesPanel from './FederatedTrustRulesPanel.vue'
 import ExternalKeysPanel from './ExternalKeysPanel.vue'
+import TeaCustomersPanel from './TeaCustomersPanel.vue'
 import SbomSigningKeysPanel from './SbomSigningKeysPanel.vue'
 import OrgDeclaredLicensePanel from './OrgDeclaredLicensePanel.vue'
 import { UNSUPPORTED_NOTE } from '@/utils/declaredLicense'
+import { UNSUPPORTED_TEXT } from '@/utils/sbomSigningKeys'
 import { createApiKeyControls, apiKeyIdOf, apiKeyIdsColumn, apiKeyTypeColumn, apiKeyActivityColumns, apiKeyLeadColumns, apiKeyNotesColumn, apiKeySorters, escapeHtml, filterApiKeysBySearch } from '../utils/apiKeyControls'
 import { uuidCopyColumn } from '../utils/uuidCopyColumn'
 import { apiKeyPagination, byNewestKey, fmtKeyDate } from '@/utils/apiKeyTable'
 import { normalizeSearchTerm } from '@/utils/tableSearch'
 import { filterUsersBySearch } from '@/utils/orgUsersSearch'
 import OrgIntegrations from './OrgIntegrations.vue'
+import UpstreamSourcesPanel from './upstream/UpstreamSourcesPanel.vue'
+import { upstreamSourcesAvailable } from '@/utils/upstream'
 import OrgGlobalApprovalPolicyRules from './OrgGlobalApprovalPolicyRules.vue'
 import ActionGuards from './ActionGuards.vue'
 import TeaOrgPanel from './TeaOrgPanel.vue'
 import SbomProfilesPanel from './SbomProfilesPanel.vue'
 import SbomProfileOverrides from './SbomProfileOverrides.vue'
 import PackageSettingsEditor from './PackageSettingsEditor.vue'
+import SubmissionSecondConfirmerSetting from './SubmissionSecondConfirmerSetting.vue'
+import FdaPremarketSwitchSetting from './FdaPremarketSwitchSetting.vue'
+import { useFdaPremarketSwitch } from '@/utils/fdaPremarketSwitch'
 import { regulatoryPackagesAvailable } from '@/utils/packageSettings'
 import { teaConfirmBeforeMembership, teaMembershipDelta, teaProfilesAvailable } from '@/utils/teaProfile'
+import { loadTeaDocument } from '@/utils/teaDocuments'
 import { outputEventTypeLabel, outputEventTypeOptionsForEdition, teaConfirmBeforeGlobalAutoPublish, TeaEditorView,
     teaOrgPublicBadgeTitle, teaOrgPublicSources, TeaOrgPublicSources, TeaProfileRow } from '@/utils/teaOutputEvents'
 import TeaProfileEditor from './TeaProfileEditor.vue'
@@ -1672,6 +1699,13 @@ async function loadTabSpecificData (tabName: string) {
         ])
         loadProgrammaticAccessKeys(true)
         loadApiKeyGroupsOfOrg()
+    } else if (tabName === "customers") {
+        // the customer editor's grant pickers only; the panel loads its own groups and keys
+        await Promise.all([
+            loadPerspectives(),
+            store.dispatch('fetchComponents', orgResolved.value),
+            store.dispatch('fetchProducts', orgResolved.value)
+        ])
     } else if (tabName === "freeFormKeys") {
         // Same as programmaticAccess — formatValuesForApiKeys() resolves
         // the Updated By column against users.value, so the user list
@@ -1946,6 +1980,9 @@ if (route.params.orguuid) {
 } else {
     orgResolved.value = myorg.value.uuid
 }
+// FDAW-164: the FDA premarket (preview) switch; the package settings editors show only while it is offered.
+const { fdaSwitch, apply: applyFdaSwitch } = useFdaPremarketSwitch(orgResolved,
+    computed(() => myUser.value?.installationType))
 const isOrgAdmin: ComputedRef<boolean> = computed((): any => {
     let isOrgAdmin = false
     if (myUser.value && myUser.value.permissions) {
@@ -1956,6 +1993,7 @@ const isOrgAdmin: ComputedRef<boolean> = computed((): any => {
     }
     return isOrgAdmin
 })
+const upstreamAvailable: ComputedRef<boolean> = computed((): boolean => upstreamSourcesAvailable(myUser.value?.installationType))
 
 // Tab management with router integration
 const defaultTab = isOrgAdmin.value ? 'integrations' : 'policies'
@@ -1967,7 +2005,7 @@ const defaultTab = isOrgAdmin.value ? 'integrations' : 'policies'
 // Terminology, SBOM Profiles, Regulatory and Transparency Exchange API are sub-tabs of Admin Settings
 // (?adminTab=), gated per sub-tab by isAdminSubTabAccessible below.
 const adminOnlyTabs = ['integrations', 'audit', 'users', 'programmaticAccess', 'apiKeyGroups', 'freeFormKeys', 'adminSettings']
-const proOnlyTabs = ['policies', 'committers', 'perspectives']
+const proOnlyTabs = ['policies', 'committers', 'perspectives', 'upstreamSources']
 function isTabAccessible (t: string): boolean {
     if (adminOnlyTabs.includes(t) && !isOrgAdmin.value) return false
     if (proOnlyTabs.includes(t) && myUser.value?.installationType === 'OSS') return false
@@ -1982,6 +2020,7 @@ if (landing.programmaticSubTab) programmaticSubTab.value = landing.programmaticS
 // API Key Groups loads its pickers and the groups when its sub-tab opens, as it did as a top-level tab. Set up after
 // the landing above: a link to it already loads them through the Programmatic Access tab.
 watch(programmaticSubTab, (sub) => { if (sub === 'apiKeyGroups') loadTabSpecificData('apiKeyGroups') })
+watch(programmaticSubTab, (sub) => { if (sub === 'customers') loadTabSpecificData('customers') })
 // Default Policies sub-tab is approvalPoliciesInner (Approval Policies) — the
 // most common entry point. Approval Roles / Entries are configuration of
 // vocabulary used inside the policies.
@@ -2482,7 +2521,7 @@ const apiKeyGroupsSupported = ref(true)
 async function loadApiKeyGroupsOfOrg () {
     keyCombinedPermissions.value = {}
     try {
-        const r = await loadApiKeyGroups(graphqlClient, orgResolved.value)
+        const r = await loadApiKeyGroups(graphqlClient, orgResolved.value, 'INTERNAL')
         apiKeyGroups.value = r.groups
         apiKeyGroupsSupported.value = r.supported
     } catch (error: any) {
@@ -3141,7 +3180,7 @@ async function confirmTeaMembershipAdd (componentUuid: string, scopeWord: 'compo
     })
     const current: any[] = storedResp.data.component?.perspectiveDetails ?? []
     const afterAdd: string[] = [...current.map((p: any) => p.uuid).filter((u: string) => u !== selectedPerspectiveUuid.value), selectedPerspectiveUuid.value]
-    const exposureResp: any = await graphqlClient.query({
+    const exposureResp: any = await loadTeaDocument(graphqlClient, {
         query: graphqlQueries.TeaMembershipExposureChangeGql,
         variables: { componentUuid, perspectiveUuids: afterAdd },
         fetchPolicy: 'no-cache'
@@ -3352,11 +3391,7 @@ async function deletePerspective(perspective: any) {
                 notify('success', 'Archived!', `Perspective "${perspective.name}" has been archived successfully.`)
             }
         } catch (error: any) {
-            Swal.fire(
-                'Error!',
-                commonFunctions.parseGraphQLError(error.message),
-                'error'
-            )
+            Swal.fire({ titleText: 'Error!', text: commonFunctions.parseGraphQLError(error.message), icon: 'error' })
         }
     } else if (swalResult.dismiss === Swal.DismissReason.cancel) {
         notify('info', 'Cancelled', 'Archiving perspective cancelled.')
@@ -4279,6 +4314,17 @@ async function loadOrgSettings() {
         orgSettings[f] = seeded[f]
         proseBaseline[f] = seeded[f]
     }
+    scrollToLabelingTextOnce()
+}
+
+// FDAW-78 3.6 (C5): the Medical device tab links here with this hash; once the settings have loaded,
+// the Submission and labeling text heading is scrolled into view, once per page visit.
+let labelingTextScrolled = false
+function scrollToLabelingTextOnce () {
+    if (!labelingTextScrolled && route.hash === '#submission-labeling-text') {
+        labelingTextScrolled = true
+        nextTick(() => document.getElementById('submission-labeling-text')?.scrollIntoView())
+    }
 }
 
 async function saveOrgSettings() {
@@ -4608,13 +4654,9 @@ async function genApiKey() {
         confirmButtonText: 'Generate it!',
         cancelButtonText: 'Cancel'
     }
-    const swalResult = await Swal.fire(swalObject)
+    const swalResult = await Swal.fire({ ...swalObject })
     if (swalResult.dismiss === Swal.DismissReason.cancel) {
-        Swal.fire(
-            'Cancelled',
-            'Aborted API Key Generation',
-            'error'
-        )
+        Swal.fire({ titleText: 'Cancelled', text: 'Aborted API Key Generation', icon: 'error' })
     } else {
         const setKeyPayload = {
             orgUuid: orgResolved.value,
@@ -4685,6 +4727,7 @@ async function genUserRegistryToken(type: string, notes: string) {
     Swal.fire({
         title: 'Organization Registry Token',
         customClass: {popup: 'swal-wide'},
+        // eslint-disable-next-line no-restricted-syntax -- getGeneratedRegistryTokenHTML: a registry user name and a token the server minted, no user text
         html: newKeyMessage,
         icon: 'success'
     })
@@ -6061,7 +6104,7 @@ async function loadTeaOrgExposure (): Promise<TeaOrgExposureRead | null> {
     }
     try {
         const [viewResp, rowsResp]: any[] = await Promise.all([
-            graphqlClient.query({ query: graphqlQueries.TeaProfileEditorViewGql, variables: { org: orgResolved.value, scope: 'ORGANIZATION', object: null }, fetchPolicy: 'no-cache' }),
+            loadTeaDocument(graphqlClient, { query: graphqlQueries.TeaProfileEditorViewGql, variables: { org: orgResolved.value, scope: 'ORGANIZATION', object: null }, fetchPolicy: 'no-cache' }),
             graphqlClient.query({ query: graphqlQueries.TeaProfilesOfOrgGql, variables: { org: orgResolved.value }, fetchPolicy: 'no-cache' }),
         ])
         const read: TeaOrgExposureRead = { view: viewResp.data.teaProfileEditorView ?? null, rows: rowsResp.data.teaProfilesOfOrg ?? [] }

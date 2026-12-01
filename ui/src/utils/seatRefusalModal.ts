@@ -20,7 +20,7 @@ export function showSeatRefusal (refusal: SeatRefusal): Promise<void> {
     if (showing) return showing
     showing = (async () => {
         const result = await Swal.fire({
-            title: SEAT_REFUSED_TITLE,
+            titleText: SEAT_REFUSED_TITLE,
             text: refusal.message,
             icon: 'error',
             confirmButtonText: SEAT_REFUSED_SIGN_OUT,

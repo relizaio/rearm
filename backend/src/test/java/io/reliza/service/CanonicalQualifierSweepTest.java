@@ -10,6 +10,9 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mockStatic;
 
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
@@ -24,10 +27,13 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.MockedStatic;
+import org.slf4j.Logger;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 
+import io.reliza.common.HeapPressureGuard;
 import io.reliza.model.ArtifactCanonicalMap;
 import io.reliza.model.ArtifactSbomComponent;
 import io.reliza.model.Organization;
@@ -51,6 +57,13 @@ import io.reliza.ws.oss.TestInitializer;
  * has left below the current form version, so anything phrased as "the sweep
  * returned exactly these" would be coupled to neighbouring suites. The stamping
  * test runs the batch body ({@code verifyCanonicalForms}) on its own canonical only.
+ *
+ * <p>The batch body starts each canonical with {@link HeapPressureGuard}, which returns
+ * without repairing or stamping anything when the heap of the whole JVM is nearly full.
+ * In the full suite that heap is the test fork's, filled by every cached Spring context,
+ * so the methods that go through the body call it with the guard pinned to "no pressure"
+ * ({@link #verifyWithoutHeapPressure}); the abort itself is pinned by
+ * {@link #sweepUnderHeapPressureLeavesTheCanonicalForTheNextPass} (TPF-212).
  */
 @ExtendWith(SpringExtension.class)
 @SpringBootTest(classes = {App.class})
@@ -80,7 +93,7 @@ public class CanonicalQualifierSweepTest {
 		ArtifactCanonicalMap map = saveCanonicalMap(org, canonicalArtifact);
 		assertEquals(1, stampFanOut(org, canonicalArtifact, T1));
 
-		sbomComponentService.verifyCanonicalForms(List.of(pending(org, canonicalArtifact)));
+		verifyWithoutHeapPressure(List.of(pending(org, canonicalArtifact)));
 
 		ArtifactCanonicalMap after = artifactCanonicalMapRepository.findById(map.getUuid()).orElseThrow();
 		assertNull(after.getFlowControl().fanOutAt(), "a repaired canonical is requeued for fan-out");
@@ -138,7 +151,7 @@ public class CanonicalQualifierSweepTest {
 		// TPF-114 4.12: through the sweep body, repaired == 0 requeues nothing.
 		ArtifactCanonicalMap map = saveCanonicalMap(org, canonicalArtifact);
 		assertEquals(1, stampFanOut(org, canonicalArtifact, T1));
-		sbomComponentService.verifyCanonicalForms(List.of(pending(org, canonicalArtifact)));
+		verifyWithoutHeapPressure(List.of(pending(org, canonicalArtifact)));
 		ArtifactCanonicalMap after = artifactCanonicalMapRepository.findById(map.getUuid()).orElseThrow();
 		assertEquals(DateTimeFormatter.ISO_INSTANT.format(T1.toInstant()), after.getFlowControl().fanOutAt(),
 				"an already-correct canonical keeps its fan-out stamp");
@@ -215,6 +228,11 @@ public class CanonicalQualifierSweepTest {
 	 * test database a page could leave this fixture out, and canonicals other runs left
 	 * failing stay pending forever. It asserts the pickup selects this canonical, then
 	 * verifies exactly that one through the sweep's own body.
+	 *
+	 * <p>It went on failing in full-suite runs with the same message after the ticks were
+	 * gone (TPF-212): the body returns before the canonical when the heap guard reports
+	 * pressure, and the heap is the whole fork's, not this test's. The body is now called
+	 * with the guard pinned to "no pressure"; the abort has its own test below.
 	 */
 	@Test
 	public void sweepStampsFlowControlSoCanonicalIsNotRevisited() {
@@ -232,7 +250,7 @@ public class CanonicalQualifierSweepTest {
 				.stream().filter(p -> canonicalArtifact.equals(p.getCanonicalArtifactUuid())).toList();
 		assertEquals(1, mine.size(), "the pickup query must select an unverified canonical, once");
 
-		sbomComponentService.verifyCanonicalForms(mine);
+		verifyWithoutHeapPressure(mine);
 
 		ArtifactCanonicalMap after = artifactCanonicalMapRepository.findById(map.getUuid()).orElseThrow();
 		assertNotNull(after.getFlowControl(), "sweep must write flow_control");
@@ -240,9 +258,59 @@ public class CanonicalQualifierSweepTest {
 				after.getFlowControl().canonicalFormVersion(),
 				"the canonical must be stamped at the current canonical form version");
 		assertFalse(artifactCanonicalMapRepository
-				.findPendingCanonicalForm(SbomComponentService.CANONICAL_FORM_VERSION, 5000)
+				.findPendingCanonicalForm(SbomComponentService.CANONICAL_FORM_VERSION, Integer.MAX_VALUE)
 				.stream().anyMatch(p -> canonicalArtifact.equals(p.getCanonicalArtifactUuid())),
 				"a stamped canonical must no longer appear in the pickup query");
+	}
+
+	/**
+	 * TPF-212: under heap pressure the sweep body stops before the canonical and leaves it
+	 * exactly as it was, still pending, so the next tick takes it; a later pass without
+	 * pressure repairs, requeues and stamps it. This is also the proof that the static mock
+	 * in {@link #verifyWithoutHeapPressure} is what the sweep consults: if it did not reach
+	 * the sweep, the first pass would repair and this test would fail.
+	 */
+	@Test
+	public void sweepUnderHeapPressureLeavesTheCanonicalForTheNextPass() {
+		UUID org = testInitializer.obtainOrganization().getUuid();
+		SbomComponent stripped = saveComponent(org, STRIPPED, null, null);
+		UUID canonicalArtifact = UUID.randomUUID();
+		ArtifactSbomComponent mapping = saveMapping(org, canonicalArtifact, stripped.getUuid(), EXACT, null);
+		ArtifactCanonicalMap map = saveCanonicalMap(org, canonicalArtifact);
+		assertEquals(1, stampFanOut(org, canonicalArtifact, T1));
+		ArtifactCanonicalMap before = artifactCanonicalMapRepository.findById(map.getUuid()).orElseThrow();
+
+		try (MockedStatic<HeapPressureGuard> guard = mockStatic(HeapPressureGuard.class)) {
+			guard.when(() -> HeapPressureGuard.checkAndMaybeGc(any(Logger.class), anyString(), anyString()))
+					.thenReturn(true);
+			sbomComponentService.verifyCanonicalForms(List.of(pending(org, canonicalArtifact)));
+		}
+
+		assertEquals(stripped.getUuid(), artifactSbomComponentRepository.findById(mapping.getUuid())
+				.orElseThrow().getSbomComponentUuid(), "under heap pressure the mapping must not be repaired");
+		ArtifactCanonicalMap held = artifactCanonicalMapRepository.findById(map.getUuid()).orElseThrow();
+		assertEquals(DateTimeFormatter.ISO_INSTANT.format(T1.toInstant()), held.getFlowControl().fanOutAt(),
+				"under heap pressure the fan-out stamp must not be cleared");
+		assertEquals(before.getFlowControl().fanOutRequeuedAt(), held.getFlowControl().fanOutRequeuedAt(),
+				"under heap pressure the canonical must not be requeued");
+		assertNull(held.getFlowControl().canonicalFormVersion(),
+				"under heap pressure the canonical must not be stamped verified");
+		assertEquals(1, artifactCanonicalMapRepository
+				.findPendingCanonicalForm(SbomComponentService.CANONICAL_FORM_VERSION, Integer.MAX_VALUE)
+				.stream().filter(p -> canonicalArtifact.equals(p.getCanonicalArtifactUuid())).count(),
+				"the canonical must stay pending for the next tick, once");
+
+		verifyWithoutHeapPressure(List.of(pending(org, canonicalArtifact)));
+
+		UUID nowPointsAt = artifactSbomComponentRepository.findById(mapping.getUuid())
+				.orElseThrow().getSbomComponentUuid();
+		assertEquals(CORRECTED, sbomComponentRepository.findById(nowPointsAt).orElseThrow().getCanonicalPurl(),
+				"the next pass without pressure must repair the mapping");
+		ArtifactCanonicalMap after = artifactCanonicalMapRepository.findById(map.getUuid()).orElseThrow();
+		assertNull(after.getFlowControl().fanOutAt(), "the next pass must requeue the canonical for fan-out");
+		assertNotNull(after.getFlowControl().fanOutRequeuedAt());
+		assertEquals(SbomComponentService.CANONICAL_FORM_VERSION, after.getFlowControl().canonicalFormVersion(),
+				"the next pass must stamp the canonical verified");
 	}
 
 	/**
@@ -382,6 +450,19 @@ public class CanonicalQualifierSweepTest {
 	/** A fan-out stamp instant (TPF-114 4.12), at the database's microsecond precision. */
 	private static final ZonedDateTime T1 =
 			ZonedDateTime.now(ZoneOffset.UTC).minusMinutes(5).truncatedTo(ChronoUnit.MICROS);
+
+	/**
+	 * Runs the sweep body with {@link HeapPressureGuard} pinned to "no pressure" (an unstubbed
+	 * static mock answers false). The guard reads the heap of the whole JVM, which in the full
+	 * suite is the test fork's; without the pin the body can return before this test's canonical
+	 * (TPF-212). The mock is bound to this thread and closed when the call returns; everything
+	 * after the guard runs for real against the database.
+	 */
+	private void verifyWithoutHeapPressure(List<PendingCanonicalForm> pending) {
+		try (MockedStatic<HeapPressureGuard> guard = mockStatic(HeapPressureGuard.class)) {
+			sbomComponentService.verifyCanonicalForms(pending);
+		}
+	}
 
 	private int stampFanOut(UUID org, UUID canonicalArtifact, ZonedDateTime at) {
 		return artifactCanonicalMapRepository.stampFanOutPass(org, canonicalArtifact,

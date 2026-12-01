@@ -16,7 +16,7 @@
 
 #### ReARM CE governs  releases at agentic speed. It tells you what each product is made of, its security posture and stores and manages per-release SBOMs, HBOMs, xBOMs, SAST / DAST scan results, Digital Signatures, Attestations, and other Security Artifacts and Metadata.
 
-## Next ReARM Community Engagement: Pavel Shukhman presenting TEA at [OpenSSF](https://openssf.org/calendar), December 7, 2026, 11:00am ET
+## Next ReARM Community Engagement: Pavel Shukhman presenting TEA at [OpenSSF](https://openssf.org/calendar), December 21, 2026, 11:00am ET
 
 https://github.com/user-attachments/assets/a315c5b2-7116-4b4a-bb4b-28e77d3ae9b3
 
@@ -77,12 +77,17 @@ While highlighting regulatory pressure, we strive to make sure that ReARM bears 
 10. Component release-level alerts and changelog for changes in SBOM dependencies
 11. Finding audit (includes audit for vulnerabilities, weaknesses, policy violations)
 12. RBAC
-13. VEX import and export workflow (CycloneDX, OpenVEX). Import workflow supports staging area.
+13. VEX import and export workflow (CycloneDX, OpenVEX). Import workflow supports staging area
 14. Agentic Dashboard
+15. Exchanging BOMs, other security artifacts and release metadata with public or specific people or organizations only via [Transparency Exchange API](#transparency-exchange-api)
+16. HBOM support
 
 ## Future Capabilities (Medium-Term Roadmap)
-1. Better handling and prescribed workflows for Attestations
-2. Options to exchange BOM data with public or specific people or organizations only (via both [Transparency Exchange API](#transparency-exchange-api) and ReARM own capabilities)
+1. Safety, SRAC capabilities
+2. CBOM, AIBOM support
+3. CycloneDX 2.0 support (once released)
+4. SPDX 3.0.1 support, SPDX 3.1.x support (once released)
+5. Better handling and prescribed workflows for Attestations (CDXA, in-toto, SLSA)
 
 ## Releases
 ReARM follows [Trunk Based Development (TBD)](https://trunkbaseddevelopment.com/) methodology. This means that maintainers commit directly to the main branch where possible. Consumers should use releases marked as SHIPPED (or GENERAL_AVAILABILITY).
@@ -96,7 +101,7 @@ Creators of ReARM are part of [active contributors](https://github.com/CycloneDX
 
 A lot of core ReARM ideas are shared as a part of the TEA workgroup with permissive Open Source licensing.
 
-ReARM currently supports most of TEA v 0.4.0 functionality and we are working to expand and improve support. Refer to usage and status documentation on ReARM Documentation Website [here](https://docs.rearmhq.com/tea/index.html).
+ReARM serves TEA 1.0.0, on ReARM Pro and ReARM Community Edition. Refer to usage and status documentation on ReARM Documentation Website [here](https://docs.rearmhq.com/tea/index.html).
 
 ## Related Projects
 - ReARM CLI: https://github.com/relizaio/rearm-cli - CLI tool to interact with ReARM for humans and automation bots

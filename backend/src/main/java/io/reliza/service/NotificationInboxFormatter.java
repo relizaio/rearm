@@ -4,6 +4,7 @@
 package io.reliza.service;
 
 import io.reliza.model.dto.notifications.LicenseSeatEventPayload;
+import io.reliza.model.dto.notifications.UpstreamAlertPayload;
 import org.springframework.stereotype.Component;
 
 import io.reliza.common.Utils;
@@ -86,6 +87,7 @@ public class NotificationInboxFormatter {
                 case INSTANCE_DEPLOYMENT_CHANGED, INSTANCE_DEPLOYMENT_FAILED -> renderInstanceDeployment(event);
                 case AGENT_BOARD_ALERT, AGENT_TASK_NEEDS_PERSON, AGENT_TASK_RETURNED, AGENT_TASK_QUEUE_AGE, AGENT_SESSION_IDLE_WARNING -> renderAgentBoard(event);
                 case LICENSE_SEAT_EVENT -> renderLicenseSeat(event);
+                case UPSTREAM_ALERT -> renderUpstreamAlert(event);
             };
         } catch (Exception e) {
             // Defence in depth: never let a single malformed event break
@@ -299,6 +301,14 @@ public class NotificationInboxFormatter {
         LicenseSeatEventPayload p = LicenseSeatRenderSupport.payload(event);
         if (p == null) return new InboxRendering(event.getEventType().name(), null);
         return new InboxRendering(LicenseSeatRenderSupport.HEADLINE, LicenseSeatRenderSupport.body(p));
+    }
+
+    /** An upstream alert (TPF-183 design 3.2): the headline and the lines as plain strings; the UI shows them as text. */
+    private InboxRendering renderUpstreamAlert(NotificationOutboxEvent event) {
+        UpstreamAlertPayload p = UpstreamAlertRenderSupport.payload(event);
+        if (p == null) return new InboxRendering(event.getEventType().name(), null);
+        return new InboxRendering(UpstreamAlertRenderSupport.headline(p),
+                String.join("; ", UpstreamAlertRenderSupport.plainLines(p)));
     }
 
     private InboxRendering renderAgentBoard(NotificationOutboxEvent event) {

@@ -37,6 +37,14 @@ public class Rebom {
         // the merged-BOM cache key. Null when off and then never serialised, so a request
         // without it reaches rebom, and is stored on the release, exactly as before it existed.
         @JsonInclude(JsonInclude.Include.NON_NULL) Boolean excludeFileComponents,
+        // Merge only: keep what the default merge leaves out (FDAW-19): components with CycloneDX
+        // scope excluded, personal data (maintainer e-mails and handles), local build paths. True
+        // skips the pass, whose reliza:export:* record is then absent; null runs it. Part of the
+        // merged-BOM cache key. Null when off and then never serialised, so a request without them
+        // reaches rebom, and is stored on the release, exactly as before they existed.
+        @JsonInclude(JsonInclude.Include.NON_NULL) Boolean keepExcludedScope,
+        @JsonInclude(JsonInclude.Include.NON_NULL) Boolean keepPersonalData,
+        @JsonInclude(JsonInclude.Include.NON_NULL) Boolean keepLocalPaths,
         // Merge only: the merge rule version a stored merge was built with (SCORE-13,
         // ReleaseService.MERGE_VERSION). Part of the merged-BOM cache key, so merges stored
         // under older rules (null) are rebuilt on their next request. Null is never serialised.
@@ -100,6 +108,24 @@ public class Rebom {
         // rebom needs nothing beyond the absent missingSbomComponents list to leave a child out.
         @JsonInclude(JsonInclude.Include.NON_NULL) MissingSbomMode missingSbomMode
     ) {
+        /**
+         * The shape before the keep switches (FDAW-19): every pass runs. Kept so that a caller
+         * written against it means what it meant.
+         */
+        public RebomOptions(String name, String group, String version, ArtifactBelongsTo belongsTo, String hash,
+                Boolean tldOnly, Boolean ignoreDev, Boolean excludeFileComponents, Integer mergeVersion,
+                List<MissingSbomComponent> missingSbomComponents, ReleaseNodeFacts releaseNode,
+                List<UUID> releaseRootIds, List<UUID> attachedRootIds, String supplierName, BomStructureType structure,
+                String notes, StripBom stripBom, String serialNumber, String bomDigest, String originalFileDigest,
+                Long originalFileSize, String originalMediaType, String purl,
+                RootComponentMergeMode rootComponentMergeMode, String bomVersion, String releaseNodeFactsKey,
+                MissingSbomMode missingSbomMode) {
+            this(name, group, version, belongsTo, hash, tldOnly, ignoreDev, excludeFileComponents, null, null, null,
+                    mergeVersion, missingSbomComponents, releaseNode, releaseRootIds, attachedRootIds, supplierName,
+                    structure, notes, stripBom, serialNumber, bomDigest, originalFileDigest, originalFileSize,
+                    originalMediaType, purl, rootComponentMergeMode, bomVersion, releaseNodeFactsKey, missingSbomMode);
+        }
+
         // create opts
         public RebomOptions(String name, String group,  String version, ArtifactBelongsTo belongsTo, String hash, Boolean tldOnly, BomStructureType structure, String notes, StripBom stripBom, String serialNumber, String bomDigest, String purl) {
             this(name, group, version, belongsTo, hash, tldOnly, false, null, null, null, null, null, null, null, structure, notes, stripBom, serialNumber, bomDigest, null, null, null, purl, RootComponentMergeMode.PRESERVE_UNDER_NEW_ROOT, null, null, null);
@@ -144,6 +170,18 @@ public class Rebom {
         /** A copy of these options with {@code belongsTo} replaced; every other component kept. */
         public RebomOptions withBelongsTo(ArtifactBelongsTo newBelongsTo) {
             return new RebomOptions(name, group, version, newBelongsTo, hash, tldOnly, ignoreDev, excludeFileComponents,
+                    keepExcludedScope, keepPersonalData, keepLocalPaths,
+                    mergeVersion, missingSbomComponents, releaseNode, releaseRootIds, attachedRootIds, supplierName, structure, notes, stripBom, serialNumber,
+                    bomDigest, originalFileDigest, originalFileSize, originalMediaType, purl, rootComponentMergeMode, bomVersion, releaseNodeFactsKey, missingSbomMode);
+        }
+
+        /**
+         * A copy of these options with the three keep switches replaced (FDAW-19); every other
+         * component kept. Pass null for a pass that runs.
+         */
+        public RebomOptions withKeepPasses(Boolean keepExcludedScope, Boolean keepPersonalData, Boolean keepLocalPaths) {
+            return new RebomOptions(name, group, version, belongsTo, hash, tldOnly, ignoreDev, excludeFileComponents,
+                    keepExcludedScope, keepPersonalData, keepLocalPaths,
                     mergeVersion, missingSbomComponents, releaseNode, releaseRootIds, attachedRootIds, supplierName, structure, notes, stripBom, serialNumber,
                     bomDigest, originalFileDigest, originalFileSize, originalMediaType, purl, rootComponentMergeMode, bomVersion, releaseNodeFactsKey, missingSbomMode);
         }
@@ -151,6 +189,7 @@ public class Rebom {
         /** The same options, for a merge built under merge rule version {@code mergeVersion}. */
         public RebomOptions withMergeVersion(Integer mergeVersion) {
             return new RebomOptions(name, group, version, belongsTo, hash, tldOnly, ignoreDev, excludeFileComponents,
+                    keepExcludedScope, keepPersonalData, keepLocalPaths,
                     mergeVersion, missingSbomComponents, releaseNode, releaseRootIds, attachedRootIds, supplierName, structure, notes, stripBom, serialNumber,
                     bomDigest, originalFileDigest, originalFileSize, originalMediaType, purl, rootComponentMergeMode, bomVersion, releaseNodeFactsKey, missingSbomMode);
         }
@@ -161,6 +200,7 @@ public class Rebom {
          */
         public RebomOptions withMissingSbomComponents(List<MissingSbomComponent> missing) {
             return new RebomOptions(name, group, version, belongsTo, hash, tldOnly, ignoreDev, excludeFileComponents,
+                    keepExcludedScope, keepPersonalData, keepLocalPaths,
                     mergeVersion, null == missing || missing.isEmpty() ? null : List.copyOf(missing), releaseNode,
                     releaseRootIds, attachedRootIds, supplierName, structure, notes, stripBom, serialNumber, bomDigest, originalFileDigest, originalFileSize,
                     originalMediaType, purl, rootComponentMergeMode, bomVersion, releaseNodeFactsKey, missingSbomMode);
@@ -174,6 +214,7 @@ public class Rebom {
          */
         public RebomOptions withReleaseNode(ReleaseNodeFacts facts) {
             return new RebomOptions(name, group, version, belongsTo, hash, tldOnly, ignoreDev, excludeFileComponents,
+                    keepExcludedScope, keepPersonalData, keepLocalPaths,
                     mergeVersion, missingSbomComponents, ReleaseNodeFacts.orNull(facts), releaseRootIds, attachedRootIds, supplierName, structure, notes,
                     stripBom, serialNumber, bomDigest, originalFileDigest, originalFileSize, originalMediaType, purl,
                     rootComponentMergeMode, bomVersion, releaseNodeFactsKey, missingSbomMode);
@@ -187,6 +228,7 @@ public class Rebom {
          */
         public RebomOptions withReleaseRootIds(List<UUID> ids) {
             return new RebomOptions(name, group, version, belongsTo, hash, tldOnly, ignoreDev, excludeFileComponents,
+                    keepExcludedScope, keepPersonalData, keepLocalPaths,
                     mergeVersion, missingSbomComponents, releaseNode, null == ids || ids.isEmpty() ? null : List.copyOf(ids),
                     attachedRootIds, supplierName, structure, notes, stripBom, serialNumber, bomDigest, originalFileDigest, originalFileSize,
                     originalMediaType, purl, rootComponentMergeMode, bomVersion, releaseNodeFactsKey, missingSbomMode);
@@ -201,6 +243,7 @@ public class Rebom {
          */
         public RebomOptions withAttachedRootIds(List<UUID> ids) {
             return new RebomOptions(name, group, version, belongsTo, hash, tldOnly, ignoreDev, excludeFileComponents,
+                    keepExcludedScope, keepPersonalData, keepLocalPaths,
                     mergeVersion, missingSbomComponents, releaseNode, releaseRootIds,
                     null == ids || ids.isEmpty() ? null : List.copyOf(ids), supplierName, structure, notes, stripBom,
                     serialNumber, bomDigest, originalFileDigest, originalFileSize, originalMediaType, purl,
@@ -214,6 +257,7 @@ public class Rebom {
          */
         public RebomOptions withSupplierName(String name) {
             return new RebomOptions(this.name, group, version, belongsTo, hash, tldOnly, ignoreDev, excludeFileComponents,
+                    keepExcludedScope, keepPersonalData, keepLocalPaths,
                     mergeVersion, missingSbomComponents, releaseNode, releaseRootIds, attachedRootIds, null == name || name.isBlank() ? null : name, structure, notes,
                     stripBom, serialNumber, bomDigest, originalFileDigest, originalFileSize, originalMediaType, purl,
                     rootComponentMergeMode, bomVersion, releaseNodeFactsKey, missingSbomMode);
@@ -225,6 +269,7 @@ public class Rebom {
          */
         public RebomOptions withReleaseNodeFactsKey(String key) {
             return new RebomOptions(name, group, version, belongsTo, hash, tldOnly, ignoreDev, excludeFileComponents,
+                    keepExcludedScope, keepPersonalData, keepLocalPaths,
                     mergeVersion, missingSbomComponents, releaseNode, releaseRootIds, attachedRootIds, supplierName, structure, notes, stripBom,
                     serialNumber, bomDigest, originalFileDigest, originalFileSize, originalMediaType, purl,
                     rootComponentMergeMode, bomVersion, key, missingSbomMode);
@@ -237,6 +282,7 @@ public class Rebom {
          */
         public RebomOptions withMissingSbomMode(MissingSbomMode mode) {
             return new RebomOptions(name, group, version, belongsTo, hash, tldOnly, ignoreDev, excludeFileComponents,
+                    keepExcludedScope, keepPersonalData, keepLocalPaths,
                     mergeVersion, missingSbomComponents, releaseNode, releaseRootIds, attachedRootIds, supplierName, structure, notes, stripBom,
                     serialNumber, bomDigest, originalFileDigest, originalFileSize, originalMediaType, purl,
                     rootComponentMergeMode, bomVersion, releaseNodeFactsKey,

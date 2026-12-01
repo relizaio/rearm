@@ -66,6 +66,19 @@ public class TeaPublicationData extends RelizaDataParent implements RelizaObject
 	 */
 	@JsonProperty
 	private List<TeaAggregateArtifact> aggregateArtifacts = new ArrayList<>();
+	/**
+	 * The living VEX of each SBOM profile name the last publish holds one for, in the order of the names
+	 * (FDAW-25 3.2). A name whose VEX was skipped keeps its pin here. A record without the key reads an
+	 * empty list.
+	 */
+	@JsonProperty
+	private List<TeaVexArtifact> vexArtifacts = new ArrayList<>();
+	/**
+	 * The device support statement row the TEA writer stores for this release (FDAW-35 3.2), once one exists; kept
+	 * after a skip. A record without the key reads null.
+	 */
+	@JsonProperty
+	private UUID deviceSupportStatementArtifact;
 	/** The stamped TEI, or null. */
 	@JsonProperty
 	private String tei;
@@ -79,8 +92,24 @@ public class TeaPublicationData extends RelizaDataParent implements RelizaObject
 	@JsonProperty
 	private UUID lastPublishedBy;
 
-	/** One named aggregate of a publication: the SBOM profile name and the generated artifact row (task TEA-28). */
-	public record TeaAggregateArtifact(String profileName, UUID artifact) implements Serializable {}
+	/**
+	 * One named aggregate of a publication: the SBOM profile name and the generated artifact row (task
+	 * TEA-28), and the release SBOM serial and version it published (FDAW-7; null on a head stored before).
+	 */
+	public record TeaAggregateArtifact(String profileName, UUID artifact, UUID serial, Integer version) implements Serializable {
+
+		/** An entry without the release SBOM identity, as a head stored before FDAW-7 reads. */
+		public TeaAggregateArtifact(String profileName, UUID artifact) {
+			this(profileName, artifact, null, null);
+		}
+	}
+
+	/**
+	 * One name's living VEX: the SBOM profile name, the artifact row, the VEX serial and version, and the
+	 * release SBOM serial and version that version describes (FDAW-25 3.2).
+	 */
+	public record TeaVexArtifact(String profileName, UUID artifact, UUID serial, Integer version, UUID sbomSerial,
+			Integer sbomVersion) implements Serializable {}
 
 	/** The head row's revision, from the entity; not part of the record. */
 	@JsonIgnore
@@ -89,6 +118,11 @@ public class TeaPublicationData extends RelizaDataParent implements RelizaObject
 	/** Null reads as no aggregate, so a reader never meets a null list. */
 	public void setAggregateArtifacts(List<TeaAggregateArtifact> aggregateArtifacts) {
 		this.aggregateArtifacts = null == aggregateArtifacts ? new ArrayList<>() : new ArrayList<>(aggregateArtifacts);
+	}
+
+	/** Null reads as no VEX, so a reader never meets a null list. */
+	public void setVexArtifacts(List<TeaVexArtifact> vexArtifacts) {
+		this.vexArtifacts = null == vexArtifacts ? new ArrayList<>() : new ArrayList<>(vexArtifacts);
 	}
 
 	public Map<String, Object> toRecordData() {

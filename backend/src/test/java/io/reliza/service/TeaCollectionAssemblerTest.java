@@ -276,6 +276,54 @@ class TeaCollectionAssemblerTest {
 				TeaCollectionAssembler.updateComment(c, null));
 	}
 
+	// ------------------------------------------------------------------ FDAW-34 row 4: the wording by TEA type
+
+	private static TeaPublishedEntry document(TeaArtifactType type, String name, String profile, int revision) {
+		TeaPublishedEntry e = entry(UUID.randomUUID(), revision, type, TeaArtifactOrigin.SYNTHETIC, name);
+		return withRevision(e, revision, profile);
+	}
+
+	private static TeaPublishedEntry withRevision(TeaPublishedEntry e, int revision, String profile) {
+		return new TeaPublishedEntry(e.artifact(), e.teaUuid(), revision, e.origin(), e.teaType(), e.name(), e.mediaType(),
+				e.checksums(), null, null, null, e.frozen(), profile, null, null);
+	}
+
+	@Test
+	void aRevisedVexAloneIsVexUpdatedWordedByItsProfile() {
+		TeaPublishedEntry vex = document(TeaArtifactType.VULNERABILITIES, "default VEX", "default", 1);
+		Changes c = TeaCollectionAssembler.classify(List.of(vex), List.of(withRevision(vex, 2, "default")));
+		assertEquals(TeaCollectionUpdateReasonType.VEX_UPDATED, TeaCollectionAssembler.updateReason(c).orElseThrow());
+		assertEquals("VEX default revised: revision 1 -> 2", TeaCollectionAssembler.updateComment(c, null));
+	}
+
+	@Test
+	void anAddedStatementIsArtifactAddedAndWithAVexItIsVexUpdated() {
+		TeaPublishedEntry vex = document(TeaArtifactType.VULNERABILITIES, "default VEX", "default", 1);
+		TeaPublishedEntry statement = document(TeaArtifactType.OTHER, "Device software support statement", null, 1);
+		Changes added = TeaCollectionAssembler.classify(List.of(vex), List.of(vex, statement));
+		assertEquals(TeaCollectionUpdateReasonType.ARTIFACT_ADDED, TeaCollectionAssembler.updateReason(added).orElseThrow());
+		Changes both = TeaCollectionAssembler.classify(List.of(vex), List.of(withRevision(vex, 2, "default"), statement));
+		assertEquals(TeaCollectionUpdateReasonType.VEX_UPDATED, TeaCollectionAssembler.updateReason(both).orElseThrow());
+	}
+
+	@Test
+	void aRevisedSyntheticEntryIsWordedByItsTeaType() {
+		TeaPublishedEntry statement = document(TeaArtifactType.OTHER, "Device software support statement", null, 1);
+		TeaPublishedEntry bom = document(TeaArtifactType.BOM, "default", "default", 1);
+		assertEquals("Device software support statement revised: revision 1 -> 2", TeaCollectionAssembler.updateComment(
+				TeaCollectionAssembler.classify(List.of(statement), List.of(withRevision(statement, 2, null))), null));
+		assertEquals("aggregate SBOM default regenerated: revision 1 -> 2", TeaCollectionAssembler.updateComment(
+				TeaCollectionAssembler.classify(List.of(bom), List.of(withRevision(bom, 2, "default"))), null));
+	}
+
+	@Test
+	void aFirstVexReadsAsAnAddedEntry() {
+		TeaPublishedEntry bom = document(TeaArtifactType.BOM, "default", "default", 1);
+		TeaPublishedEntry vex = document(TeaArtifactType.VULNERABILITIES, "default VEX", "default", 1);
+		Changes c = TeaCollectionAssembler.classify(List.of(bom), List.of(bom, vex));
+		assertEquals("added: default VEX (" + vex.teaUuid() + ")", TeaCollectionAssembler.updateComment(c, null));
+	}
+
 	@Test
 	void twoSyntheticEntriesClassifyByThePrecedenceRule() {
 		TeaPublishedEntry def = aggregate("default", 1);

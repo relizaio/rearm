@@ -7,9 +7,12 @@ package io.reliza.ws;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
+import java.time.Duration;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -24,7 +27,7 @@ import org.springframework.test.context.junit.jupiter.SpringExtension;
 /**
  * Regression test for the silent single-threading of every {@code @Scheduled}
  * job, and for the {@code @Async} default-executor resolution (see
- * {@link App#taskScheduler(int)} / {@link App#defaultAsyncExecutor(int, int, int)}).
+ * {@link App#taskScheduler(int)} / {@link App#defaultAsyncExecutor(int, int, int, Duration)}).
  *
  * <p>The app declares a {@code ScheduledExecutorService} bean (for
  * {@code ReleaseFinalizerService}), which makes Spring Boot's
@@ -93,10 +96,16 @@ public class SchedulerPoolWiringTest {
 		assertEquals(4, defaultAsyncExecutor.getCorePoolSize());
 		assertEquals(8, defaultAsyncExecutor.getMaxPoolSize());
 		assertEquals("async-", defaultAsyncExecutor.getThreadNamePrefix());
-		// CallerRunsPolicy: overflow degrades to caller backpressure -- never the
-		// silent drops of a DiscardPolicy, never thread-per-task fan-out.
-		assertInstanceOf(ThreadPoolExecutor.CallerRunsPolicy.class,
-				defaultAsyncExecutor.getThreadPoolExecutor().getRejectedExecutionHandler());
+		// CallerRunsPolicy behaviour: overflow degrades to caller backpressure --
+		// never the silent drops of a DiscardPolicy, never thread-per-task
+		// fan-out. Since TPF-227 the handler is a lambda (CallerRunsPolicy plus
+		// a WARN on a discard after shutdown), so the behaviour is pinned rather
+		// than the type: a rejected task runs on the submitting thread while the
+		// pool is up. The shutdown side is DefaultAsyncExecutorShutdownTest (T-434).
+		ThreadPoolExecutor pool = defaultAsyncExecutor.getThreadPoolExecutor();
+		AtomicReference<Thread> ranOn = new AtomicReference<>();
+		pool.getRejectedExecutionHandler().rejectedExecution(() -> ranOn.set(Thread.currentThread()), pool);
+		assertSame(Thread.currentThread(), ranOn.get());
 	}
 
 	@Test

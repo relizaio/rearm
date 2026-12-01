@@ -31,7 +31,7 @@ describe('handleFetchUserResult: license seat refusal', () => {
         await commonFunctions.handleFetchUserResult({ _seatRefused: reason, _errorMessage: text })
         expect(fire).toHaveBeenCalledTimes(1)
         const opts = fire.mock.calls[0][0]
-        expect(opts.title).toBe('Sign-in refused')
+        expect(opts.titleText).toBe('Sign-in refused')
         expect(opts.text).toBe(text)
         expect(opts.html).toBeUndefined()
         expect(opts.confirmButtonText).toBe('Sign out')

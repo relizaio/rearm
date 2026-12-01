@@ -54,6 +54,25 @@ public class VulnAnalysisData extends RelizaDataParent implements RelizaObject {
 		@JsonProperty("workaround")
 		private String workaround;
 		
+		@JsonProperty("discoveryMethod")
+		private DiscoveryMethod discoveryMethod;
+		
+		@JsonProperty("riskLevel")
+		private RiskLevel riskLevel;
+		
+		@JsonProperty("controls")
+		@JsonSetter(nulls = Nulls.AS_EMPTY)
+		private List<RiskControl> controls = new LinkedList<>();
+		
+		@JsonProperty("residualRiskAcceptability")
+		private ResidualRiskAcceptability residualRiskAcceptability;
+		
+		@JsonProperty("residualRiskRationale")
+		private String residualRiskRationale;
+		
+		@JsonProperty("riskFileReference")
+		private String riskFileReference;
+		
 		public AnalysisHistory() {}
 		
 		public AnalysisHistory(AnalysisState state, AnalysisJustification justification, String details, VulnerabilitySeverity severity, WhoUpdated wu) {
@@ -145,6 +164,54 @@ public class VulnAnalysisData extends RelizaDataParent implements RelizaObject {
 		public void setWorkaround(String workaround) {
 			this.workaround = workaround;
 		}
+		
+		public DiscoveryMethod getDiscoveryMethod() {
+			return discoveryMethod;
+		}
+		
+		public void setDiscoveryMethod(DiscoveryMethod discoveryMethod) {
+			this.discoveryMethod = discoveryMethod;
+		}
+		
+		public RiskLevel getRiskLevel() {
+			return riskLevel;
+		}
+		
+		public void setRiskLevel(RiskLevel riskLevel) {
+			this.riskLevel = riskLevel;
+		}
+		
+		public List<RiskControl> getControls() {
+			return controls != null ? new LinkedList<>(controls) : new LinkedList<>();
+		}
+		
+		public void setControls(List<RiskControl> controls) {
+			this.controls = controls != null ? new LinkedList<>(controls) : new LinkedList<>();
+		}
+		
+		public ResidualRiskAcceptability getResidualRiskAcceptability() {
+			return residualRiskAcceptability;
+		}
+		
+		public void setResidualRiskAcceptability(ResidualRiskAcceptability residualRiskAcceptability) {
+			this.residualRiskAcceptability = residualRiskAcceptability;
+		}
+		
+		public String getResidualRiskRationale() {
+			return residualRiskRationale;
+		}
+		
+		public void setResidualRiskRationale(String residualRiskRationale) {
+			this.residualRiskRationale = residualRiskRationale;
+		}
+		
+		public String getRiskFileReference() {
+			return riskFileReference;
+		}
+		
+		public void setRiskFileReference(String riskFileReference) {
+			this.riskFileReference = riskFileReference;
+		}
 	}
 	
 	private UUID uuid;
@@ -206,6 +273,25 @@ public class VulnAnalysisData extends RelizaDataParent implements RelizaObject {
 	
 	@JsonProperty("workaround")
 	private String workaround;
+	
+	@JsonProperty("discoveryMethod")
+	private DiscoveryMethod discoveryMethod;
+	
+	@JsonProperty("riskLevel")
+	private RiskLevel riskLevel;
+	
+	@JsonProperty("controls")
+	@JsonSetter(nulls = Nulls.AS_EMPTY)
+	private List<RiskControl> controls = new LinkedList<>();
+	
+	@JsonProperty("residualRiskAcceptability")
+	private ResidualRiskAcceptability residualRiskAcceptability;
+	
+	@JsonProperty("residualRiskRationale")
+	private String residualRiskRationale;
+	
+	@JsonProperty("riskFileReference")
+	private String riskFileReference;
 	
 	private VulnAnalysisData() {}
 	
@@ -375,6 +461,54 @@ public class VulnAnalysisData extends RelizaDataParent implements RelizaObject {
 		this.workaround = workaround;
 	}
 	
+	public DiscoveryMethod getDiscoveryMethod() {
+		return discoveryMethod;
+	}
+	
+	public void setDiscoveryMethod(DiscoveryMethod discoveryMethod) {
+		this.discoveryMethod = discoveryMethod;
+	}
+	
+	public RiskLevel getRiskLevel() {
+		return riskLevel;
+	}
+	
+	public void setRiskLevel(RiskLevel riskLevel) {
+		this.riskLevel = riskLevel;
+	}
+	
+	public List<RiskControl> getControls() {
+		return controls != null ? new LinkedList<>(controls) : new LinkedList<>();
+	}
+	
+	public void setControls(List<RiskControl> controls) {
+		this.controls = controls != null ? new LinkedList<>(controls) : new LinkedList<>();
+	}
+	
+	public ResidualRiskAcceptability getResidualRiskAcceptability() {
+		return residualRiskAcceptability;
+	}
+	
+	public void setResidualRiskAcceptability(ResidualRiskAcceptability residualRiskAcceptability) {
+		this.residualRiskAcceptability = residualRiskAcceptability;
+	}
+	
+	public String getResidualRiskRationale() {
+		return residualRiskRationale;
+	}
+	
+	public void setResidualRiskRationale(String residualRiskRationale) {
+		this.residualRiskRationale = residualRiskRationale;
+	}
+	
+	public String getRiskFileReference() {
+		return riskFileReference;
+	}
+	
+	public void setRiskFileReference(String riskFileReference) {
+		this.riskFileReference = riskFileReference;
+	}
+	
 	/**
 	 * Adds a new entry to the analysis history and updates current state.
 	 * Kept for backwards compatibility; delegates to the full-parameter overload.
@@ -390,7 +524,48 @@ public class VulnAnalysisData extends RelizaDataParent implements RelizaObject {
 	public void addAnalysisHistoryEntry(AnalysisState state, AnalysisJustification justification, String details,
 			VulnerabilitySeverity severity, List<AnalysisResponse> responses, String recommendation,
 			String workaround, WhoUpdated wu) {
+		addAnalysisHistoryEntry(state, justification, details, severity, responses, recommendation, workaround,
+				AssessmentFields.NONE, wu);
+	}
+	
+	/**
+	 * Adds a new entry to the analysis history and updates current state, including the typed assessment
+	 * fields (FDAW-17 / FDAW-73 3.2, FDAW-162 3.1). For each typed field a non-null component replaces the
+	 * top-level value (a blank residual risk rationale or risk file reference clears it); the entry then stores
+	 * the effective (post-merge) value of all six, so a state-only update from an
+	 * older client does not make the assessment vanish from the next document. The six other fields keep
+	 * their semantics: the entry stores what was sent.
+	 */
+	public void addAnalysisHistoryEntry(AnalysisState state, AnalysisJustification justification, String details,
+			VulnerabilitySeverity severity, List<AnalysisResponse> responses, String recommendation,
+			String workaround, AssessmentFields assessment, WhoUpdated wu) {
+		if (null != assessment.discoveryMethod()) {
+			this.discoveryMethod = assessment.discoveryMethod();
+		}
+		if (null != assessment.riskLevel()) {
+			this.riskLevel = assessment.riskLevel();
+		}
+		if (null != assessment.controls()) {
+			this.controls = new LinkedList<>(assessment.controls());
+		}
+		if (null != assessment.residualRiskAcceptability()) {
+			this.residualRiskAcceptability = assessment.residualRiskAcceptability();
+		}
+		if (null != assessment.residualRiskRationale()) {
+			this.residualRiskRationale = assessment.residualRiskRationale().isBlank() ? null
+					: assessment.residualRiskRationale();
+		}
+		if (null != assessment.riskFileReference()) {
+			this.riskFileReference = assessment.riskFileReference().isBlank() ? null
+					: assessment.riskFileReference();
+		}
 		AnalysisHistory entry = new AnalysisHistory(state, justification, details, severity, responses, recommendation, workaround, wu);
+		entry.setDiscoveryMethod(this.discoveryMethod);
+		entry.setRiskLevel(this.riskLevel);
+		entry.setControls(this.controls);
+		entry.setResidualRiskAcceptability(this.residualRiskAcceptability);
+		entry.setResidualRiskRationale(this.residualRiskRationale);
+		entry.setRiskFileReference(this.riskFileReference);
 		this.analysisHistory.add(entry);
 		// Top-level mirror reflects the "current" analysis. We only overwrite a field when the caller
 		// explicitly provided a value, so partial updates (including the 5-arg legacy overload that
@@ -463,6 +638,36 @@ public class VulnAnalysisData extends RelizaDataParent implements RelizaObject {
 			String initialRecommendation,
 			String initialWorkaround,
 			WhoUpdated wu) {
+		return createVulnAnalysisData(org, location, rawLocation, locationType, findingId, findingAliases,
+				findingType, scope, scopeUuid, release, branch, component, initialState, initialJustification,
+				initialDetails, initialResponses, initialRecommendation, initialWorkaround, AssessmentFields.NONE, wu);
+	}
+	
+	/**
+	 * Factory method to create a new VulnAnalysisData instance with CISA-VEX fields and the typed assessment
+	 * fields (FDAW-17 / FDAW-73 3.2).
+	 */
+	public static VulnAnalysisData createVulnAnalysisData(
+			UUID org,
+			String location,
+			String rawLocation,
+			LocationType locationType,
+			String findingId,
+			List<String> findingAliases,
+			FindingType findingType,
+			AnalysisScope scope,
+			UUID scopeUuid,
+			UUID release,
+			UUID branch,
+			UUID component,
+			AnalysisState initialState,
+			AnalysisJustification initialJustification,
+			String initialDetails,
+			List<AnalysisResponse> initialResponses,
+			String initialRecommendation,
+			String initialWorkaround,
+			AssessmentFields initialAssessment,
+			WhoUpdated wu) {
 		
 		VulnAnalysisData vad = new VulnAnalysisData();
 		vad.setUuid(UUID.randomUUID());
@@ -479,7 +684,7 @@ public class VulnAnalysisData extends RelizaDataParent implements RelizaObject {
 		vad.setBranch(branch);
 		vad.setComponent(component);
 		vad.addAnalysisHistoryEntry(initialState, initialJustification, initialDetails, null,
-				initialResponses, initialRecommendation, initialWorkaround, wu);
+				initialResponses, initialRecommendation, initialWorkaround, initialAssessment, wu);
 		
 		return vad;
 	}
@@ -530,7 +735,13 @@ public class VulnAnalysisData extends RelizaDataParent implements RelizaObject {
 				java.util.Objects.equals(severity, that.severity) &&
 				java.util.Objects.equals(responses, that.responses) &&
 				java.util.Objects.equals(recommendation, that.recommendation) &&
-				java.util.Objects.equals(workaround, that.workaround);
+				java.util.Objects.equals(workaround, that.workaround) &&
+				discoveryMethod == that.discoveryMethod &&
+				riskLevel == that.riskLevel &&
+				java.util.Objects.equals(controls, that.controls) &&
+				residualRiskAcceptability == that.residualRiskAcceptability &&
+				java.util.Objects.equals(residualRiskRationale, that.residualRiskRationale) &&
+				java.util.Objects.equals(riskFileReference, that.riskFileReference);
 	}
 	
 	@Override
@@ -538,6 +749,7 @@ public class VulnAnalysisData extends RelizaDataParent implements RelizaObject {
 		return java.util.Objects.hash(super.hashCode(), uuid, org, location, rawLocation, 
 				locationType, findingId, findingAliases, findingType, scope, scopeUuid,
 				release, branch, component, analysisState, analysisJustification, severity,
-				responses, recommendation, workaround);
+				responses, recommendation, workaround, discoveryMethod, riskLevel, controls,
+				residualRiskAcceptability, residualRiskRationale, riskFileReference);
 	}
 }

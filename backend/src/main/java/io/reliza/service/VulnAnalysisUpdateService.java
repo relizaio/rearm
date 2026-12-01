@@ -41,32 +41,60 @@ public class VulnAnalysisUpdateService {
 	private ReleaseService releaseService;
 	
 	/**
-	 * Asynchronously process vulnerability analysis updates and trigger metrics recomputation
+	 * Recomputes the metrics an analysis write affects, for every analysis one transaction wrote
+	 * (TPF-217 design 3.6): {@code VulnAnalysisRecomputeDispatcher} hands the copies over after the
+	 * writer's commit, one task per transaction. The targets of each analysis are found by its scope
+	 * (ORG: the affected artifacts and releases of the organization; RELEASE: the scope release;
+	 * BRANCH and COMPONENT: the affected releases in it) into one set of artifacts and one of
+	 * releases, so a target named by several analyses, or twice by one, is computed once. Then every
+	 * artifact is computed, and after all artifacts every release: a release is computed after the
+	 * artifacts that feed it. A finder that fails costs its analysis only, and a compute that fails
+	 * costs its target only; each is logged at ERROR and the batch goes on.
+	 *
+	 * <p>Runs {@code @Async}: called through the Spring proxy by the dispatcher.
 	 */
 	@Async
-	public void processVulnAnalysisUpdate(VulnAnalysisData analysisData) {
-		log.info("Processing vulnerability analysis update for finding: {} (type: {}, scope: {})", 
-				analysisData.getFindingId(), analysisData.getFindingType(), analysisData.getScope());
-		
-		switch (analysisData.getScope()) {
-			case ORG:
-				// For org-wide scope, process both artifacts and releases
-				processOrgWideUpdate(analysisData);
-				break;
-			case RELEASE:
-				// For release scope, only recompute metrics for that specific release
-				processReleaseUpdate(analysisData);
-				break;
-			case BRANCH:
-				// For branch scope, find and update releases in that branch
-				processBranchUpdate(analysisData);
-				break;
-			case COMPONENT:
-				// For component scope, find and update releases in that component
-				processComponentUpdate(analysisData);
-				break;
-			default:
-				log.warn("Unsupported scope type: {}", analysisData.getScope());
+	public void processVulnAnalysisUpdates(List<VulnAnalysisData> analyses) {
+		Set<UUID> artifactUuids = new LinkedHashSet<>();
+		Set<UUID> releaseUuids = new LinkedHashSet<>();
+		for (VulnAnalysisData analysis : analyses) {
+			try {
+				addTargets(analysis, artifactUuids, releaseUuids);
+			} catch (Exception e) {
+				log.error("Error finding the artifacts and releases affected by analysis {} (scope {} {})",
+						analysis.getUuid(), analysis.getScope(), analysis.getScopeUuid(), e);
+			}
+		}
+		log.info("Recomputing metrics after {} analysis write(s): {} artifact(s), {} release(s)",
+				analyses.size(), artifactUuids.size(), releaseUuids.size());
+
+		for (UUID artifactUuid : artifactUuids) {
+			try {
+				artifactService.computeArtifactMetrics(artifactUuid);
+			} catch (Exception e) {
+				log.error("Error recomputing metrics for artifact: {}", artifactUuid, e);
+			}
+		}
+		for (UUID releaseUuid : releaseUuids) {
+			try {
+				releaseService.computeReleaseMetrics(releaseUuid, false);
+			} catch (Exception e) {
+				log.error("Error recomputing metrics for release: {}", releaseUuid, e);
+			}
+		}
+	}
+
+	/** Adds the artifacts and releases {@code analysis} affects, found by its scope. */
+	private void addTargets(VulnAnalysisData analysis, Set<UUID> artifactUuids, Set<UUID> releaseUuids) {
+		switch (analysis.getScope()) {
+			case ORG -> {
+				artifactUuids.addAll(findAffectedArtifactUuids(analysis));
+				releaseUuids.addAll(findAffectedReleaseUuids(analysis));
+			}
+			case RELEASE -> releaseUuids.add(analysis.getScopeUuid());
+			case BRANCH -> releaseUuids.addAll(findAffectedReleaseUuidsInBranch(analysis));
+			case COMPONENT -> releaseUuids.addAll(findAffectedReleaseUuidsInComponent(analysis));
+			default -> log.warn("Unsupported scope type: {}", analysis.getScope());
 		}
 	}
 	
@@ -136,84 +164,6 @@ public class VulnAnalysisUpdateService {
 		return out;
 	}
 
-	/**
-	 * Process org-wide updates - affects both artifacts and releases
-	 */
-	private void processOrgWideUpdate(VulnAnalysisData analysisData) {
-		// Use SQL-level queries to find affected artifacts (UUIDs only —
-		// the downstream computeArtifactMetrics / computeReleaseMetrics
-		// methods take UUIDs, so materializing full entities would force
-		// pointless JSONB-snapshot deep copies on a potentially large
-		// affected list).
-		List<UUID> affectedArtifactUuids = findAffectedArtifactUuids(analysisData);
-		log.info("Found {} affected artifacts for finding: {}", affectedArtifactUuids.size(), analysisData.getFindingId());
-
-		for (UUID artifactUuid : affectedArtifactUuids) {
-			try {
-				artifactService.computeArtifactMetrics(artifactUuid);
-			} catch (Exception e) {
-				log.error("Error recomputing metrics for artifact: {}", artifactUuid, e);
-			}
-		}
-
-		List<UUID> affectedReleaseUuids = findAffectedReleaseUuids(analysisData);
-		log.info("Found {} affected releases for finding: {}", affectedReleaseUuids.size(), analysisData.getFindingId());
-
-		for (UUID releaseUuid : affectedReleaseUuids) {
-			try {
-				releaseService.computeReleaseMetrics(releaseUuid, false);
-			} catch (Exception e) {
-				log.error("Error recomputing metrics for release: {}", releaseUuid, e);
-			}
-		}
-	}
-	
-	/**
-	 * Process release-specific update - only recompute metrics for the specific release
-	 */
-	private void processReleaseUpdate(VulnAnalysisData analysisData) {
-		try {
-			log.info("Recomputing metrics for release: {}", analysisData.getScopeUuid());
-			releaseService.computeReleaseMetrics(analysisData.getScopeUuid(), false);
-		} catch (Exception e) {
-			log.error("Error recomputing metrics for release: {}", analysisData.getScopeUuid(), e);
-		}
-	}
-	
-	/**
-	 * Process branch-specific update - find releases in the branch that match the finding
-	 */
-	private void processBranchUpdate(VulnAnalysisData analysisData) {
-		List<UUID> affectedReleaseUuids = findAffectedReleaseUuidsInBranch(analysisData);
-		log.info("Found {} affected releases in branch {} for finding: {}",
-				affectedReleaseUuids.size(), analysisData.getScopeUuid(), analysisData.getFindingId());
-
-		for (UUID releaseUuid : affectedReleaseUuids) {
-			try {
-				releaseService.computeReleaseMetrics(releaseUuid, false);
-			} catch (Exception e) {
-				log.error("Error recomputing metrics for release: {}", releaseUuid, e);
-			}
-		}
-	}
-
-	/**
-	 * Process component-specific update - find releases in the component that match the finding
-	 */
-	private void processComponentUpdate(VulnAnalysisData analysisData) {
-		List<UUID> affectedReleaseUuids = findAffectedReleaseUuidsInComponent(analysisData);
-		log.info("Found {} affected releases in component {} for finding: {}",
-				affectedReleaseUuids.size(), analysisData.getScopeUuid(), analysisData.getFindingId());
-
-		for (UUID releaseUuid : affectedReleaseUuids) {
-			try {
-				releaseService.computeReleaseMetrics(releaseUuid, false);
-			} catch (Exception e) {
-				log.error("Error recomputing metrics for release: {}", releaseUuid, e);
-			}
-		}
-	}
-	
 	/**
 	 * UUIDs of artifacts affected by the vulnerability analysis.
 	 */

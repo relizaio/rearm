@@ -40,4 +40,12 @@ public class RelizaConfigProps {
 	 * validated once at startup by TeaHostAssignmentService.
 	 */
 	private String teaCustomDomains;
+
+	/**
+	 * FDAW-164 3.1: the instance level of the FDA premarket (preview) switch (env
+	 * RELIZAPROP_FDA_PREMARKET_AVAILABLE, helm fdaPremarketAvailable), default false. FDA premarket is offered
+	 * to an organization only when this is true and the organization has switched it on
+	 * (FdaPremarketSwitchService). Set by whoever deploys the installation; no API writes it.
+	 */
+	private boolean fdaPremarketAvailable;
 }

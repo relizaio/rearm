@@ -247,7 +247,9 @@ describe('the export modal states the support gate once, and sends it through th
     // own hint (the org-disabled hint is in releaseViewExportWiring.spec.ts).
     it('explains an absent switch only in the case the operator cannot go and change', () => {
         expect(source).toContain('<div v-if="!orgSupportInjectionSupported"')
-        expect(source).toContain('gains it at its next sync')
+        // TPF-219: the hint says the server is older and updating it adds the option.
+        expect(source).toContain('Updating the server adds it.')
+        expect(source).not.toContain('gains it at its next sync')
     })
 
     // Wording that counts the switches goes wrong the moment one of them is conditional.
@@ -260,10 +262,10 @@ describe('the export modal states the support gate once, and sends it through th
 describe('the addendum column set', () => {
     // Named here so a column added to the renderer without a matching header, or reordered
     // against the row builder, fails rather than shipping a shifted document.
-    it('is the eight documented columns, in order', () => {
+    it('is the ten documented columns, in order (FDAW-14 appends Source and Asserted by)', () => {
         expect(ADDENDUM_COLUMNS).toEqual([
             'Component', 'Version', 'PURL', 'Level of support', 'End of support',
-            'Justification', 'Attestation state', 'Last assessed'
+            'Justification', 'Attestation state', 'Last assessed', 'Source', 'Asserted by'
         ])
     })
 })

@@ -24,6 +24,17 @@ public interface SbomWriteAuthority {
 	String describe();
 
 	/**
+	 * The component that holds {@code artifactRow} through a release SBOM identity head (FDAW-53 3.8),
+	 * as the engine read it for this upload: rule B's holder walk counts it among that row's holders
+	 * whether or not anything lists the row. Null for every other principal; only the engine's own
+	 * authority ({@code SyntheticArtifactService.SyntheticWriteAuthority}) answers it, and only for the
+	 * row a head of the upload's release names.
+	 */
+	default UUID identityHolderOf(UUID artifactRow) {
+		return null;
+	}
+
+	/**
 	 * No principal: false for both questions. The VDR snapshot only (SCORE-52 ADR-5), whose upload
 	 * never reaches rule B; if it ever did with an existing serialNumber, it would be refused.
 	 */

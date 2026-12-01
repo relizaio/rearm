@@ -14,8 +14,12 @@ import io.reliza.model.AnalysisJustification;
 import io.reliza.model.AnalysisResponse;
 import io.reliza.model.AnalysisScope;
 import io.reliza.model.AnalysisState;
+import io.reliza.model.DiscoveryMethod;
 import io.reliza.model.FindingType;
 import io.reliza.model.LocationType;
+import io.reliza.model.RiskControl;
+import io.reliza.model.ResidualRiskAcceptability;
+import io.reliza.model.RiskLevel;
 import io.reliza.model.VulnAnalysisData;
 import io.reliza.model.dto.ReleaseMetricsDto.VulnerabilitySeverity;
 import lombok.Data;
@@ -49,6 +53,24 @@ public class VulnAnalysisWebDto {
 		@JsonProperty("workaround")
 		private String workaround;
 		
+		@JsonProperty("discoveryMethod")
+		private DiscoveryMethod discoveryMethod;
+		
+		@JsonProperty("riskLevel")
+		private RiskLevel riskLevel;
+		
+		@JsonProperty("controls")
+		private List<RiskControl> controls;
+		
+		@JsonProperty("residualRiskAcceptability")
+		private ResidualRiskAcceptability residualRiskAcceptability;
+		
+		@JsonProperty("residualRiskRationale")
+		private String residualRiskRationale;
+		
+		@JsonProperty("riskFileReference")
+		private String riskFileReference;
+		
 		public static AnalysisHistoryWebDto fromAnalysisHistory(VulnAnalysisData.AnalysisHistory history) {
 			AnalysisHistoryWebDto dto = new AnalysisHistoryWebDto();
 			dto.setState(history.getState());
@@ -59,6 +81,12 @@ public class VulnAnalysisWebDto {
 			dto.setResponses(history.getResponses());
 			dto.setRecommendation(history.getRecommendation());
 			dto.setWorkaround(history.getWorkaround());
+			dto.setDiscoveryMethod(history.getDiscoveryMethod());
+			dto.setRiskLevel(history.getRiskLevel());
+			dto.setControls(history.getControls());
+			dto.setResidualRiskAcceptability(history.getResidualRiskAcceptability());
+			dto.setResidualRiskRationale(history.getResidualRiskRationale());
+			dto.setRiskFileReference(history.getRiskFileReference());
 			return dto;
 		}
 	}
@@ -120,6 +148,24 @@ public class VulnAnalysisWebDto {
 	@JsonProperty("workaround")
 	private String workaround;
 	
+	@JsonProperty("discoveryMethod")
+	private DiscoveryMethod discoveryMethod;
+	
+	@JsonProperty("riskLevel")
+	private RiskLevel riskLevel;
+	
+	@JsonProperty("controls")
+	private List<RiskControl> controls;
+	
+	@JsonProperty("residualRiskAcceptability")
+	private ResidualRiskAcceptability residualRiskAcceptability;
+	
+	@JsonProperty("residualRiskRationale")
+	private String residualRiskRationale;
+	
+	@JsonProperty("riskFileReference")
+	private String riskFileReference;
+	
 	public static VulnAnalysisWebDto fromVulnAnalysisData(VulnAnalysisData vad) {
 		VulnAnalysisWebDto dto = new VulnAnalysisWebDto();
 		dto.setUuid(vad.getUuid());
@@ -140,6 +186,12 @@ public class VulnAnalysisWebDto {
 		dto.setResponses(vad.getResponses());
 		dto.setRecommendation(vad.getRecommendation());
 		dto.setWorkaround(vad.getWorkaround());
+		dto.setDiscoveryMethod(vad.getDiscoveryMethod());
+		dto.setRiskLevel(vad.getRiskLevel());
+		dto.setControls(vad.getControls());
+		dto.setResidualRiskAcceptability(vad.getResidualRiskAcceptability());
+		dto.setResidualRiskRationale(vad.getResidualRiskRationale());
+		dto.setRiskFileReference(vad.getRiskFileReference());
 		dto.setAnalysisHistory(vad.getAnalysisHistory().stream()
 				.map(AnalysisHistoryWebDto::fromAnalysisHistory)
 				.toList());

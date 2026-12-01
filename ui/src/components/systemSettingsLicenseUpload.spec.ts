@@ -92,7 +92,8 @@ describe('System Settings, Update License reloads the seat counts header', () =>
         expect(byId(w, 'seat-counts-total').text()).toBe('Total: 5 / 8')
         expect(byId(w, 'seat-counts-outside').text()).toBe('Outside the limit: 0')
         expect(w.text()).toContain(new Date(NEW_BLOCK.validTo).toLocaleDateString())
-        expect(fire).toHaveBeenCalledWith('Success!', 'License uploaded successfully.', 'success')
+        // FDAW-95 (FDA branch): SweetAlert2 dialogs take one object, the text as text.
+        expect(fire).toHaveBeenCalledWith({ titleText: 'Success!', text: 'License uploaded successfully.', icon: 'success' })
     })
 
     it('U3: a failed upload issues no reload and leaves the header as it was', async () => {
