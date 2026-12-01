@@ -16,8 +16,20 @@ import {
     canWriteFindingAnalysis,
     cleanControls,
     emptyAssessmentForm,
-    RESIDUAL_RISK_MISSING_PREFIX,
-    residualRiskMissing,
+    ASSESSMENT_GAP_LABELS,
+    ASSESSMENT_IN_TRIAGE_NOTE,
+    ASSESSMENT_KEV_NOTE,
+    ASSESSMENT_MISSING_PREFIX,
+    ASSESSMENT_PAIR_NOTE,
+    ASSESSMENT_REQUIRED_LEGEND,
+    ASSESSMENT_RESPONSE_NOTE,
+    assessmentGapsOf,
+    assessmentMissingText,
+    assessmentRequiredLegend,
+    assessmentSaveNotice,
+    requiredAssessmentFields,
+    type AnalysisAnswers,
+    type AssessmentGapCode,
     shownAssessmentForm,
     validateControls,
     visibleAssessmentFields,
@@ -173,6 +185,120 @@ describe('shownAssessmentForm', () => {
     })
 })
 
+describe('the gate mirror (FDAW-169 T-2)', () => {
+    const A = (over: Partial<AnalysisAnswers> = {}): AnalysisAnswers =>
+        ({ justification: null, details: '', responses: [], recommendation: '', workaround: '', ...over })
+    const M = 'SBOM_ANALYSIS'
+    const CTL = [row('COMPENSATING', 'Network segmentation')]
+    const RATIONALE = 'Reachable only on the service port, which the device closes.'
+    const complete = (over: Partial<AssessmentForm> = {}) => form({
+        discoveryMethod: M, riskLevel: 'MEDIUM', controls: CTL, residualRiskAcceptability: 'ACCEPTABLE',
+        residualRiskRationale: RATIONALE, ...over
+    })
+
+    // The parity case table: the same cases, numbered the same, as AssessmentCompletenessTest (rearm-saas)
+    // theParityCaseTableMatchesTheUiMirror. Change both.
+    const cases: Array<[number, string | null, AnalysisAnswers, AssessmentForm, boolean, AssessmentGapCode[]]> = [
+        [1, null, A(), form(), false, ['NO_ASSESSMENT']],
+        [2, 'IN_TRIAGE', A(), form(), false, ['IN_TRIAGE']],
+        [3, 'NOT_AFFECTED', A(), form(), false, ['DISCOVERY_METHOD', 'JUSTIFICATION_OR_EXPLANATION']],
+        [4, 'NOT_AFFECTED', A({ justification: 'CODE_NOT_PRESENT' }), form({ discoveryMethod: M }), false, []],
+        [5, 'FALSE_POSITIVE', A({ details: '  ' }), form({ discoveryMethod: M }), false, ['JUSTIFICATION_OR_EXPLANATION']],
+        [6, 'RESOLVED', A(), form({ discoveryMethod: M }), false, ['EXPLANATION']],
+        [7, 'RESOLVED', A({ details: 'Fixed in 5.4.9' }), form({ discoveryMethod: M }), false, []],
+        [8, 'EXPLOITABLE', A(), form(), false, ['DISCOVERY_METHOD', 'RISK_LEVEL', 'CONTROLS', 'RESPONSE',
+            'RESIDUAL_RISK_ACCEPTABILITY', 'RESIDUAL_RISK_RATIONALE']],
+        [9, 'EXPLOITABLE', A({ workaround: 'Disable the port' }), complete(), false, []],
+        [10, 'EXPLOITABLE', A({ responses: ['UPDATE'] }), complete({ residualRiskRationale: '  ' }), false,
+            ['RESIDUAL_RISK_RATIONALE']],
+        [11, 'NOT_AFFECTED', A({ justification: 'CODE_NOT_PRESENT' }), form({ discoveryMethod: M }), true, ['EXPLANATION']],
+        [12, 'RESOLVED', A(), form({ discoveryMethod: M }), true, ['EXPLANATION']],
+        [13, 'IN_TRIAGE', A(), form(), true, ['IN_TRIAGE']],
+        [14, 'EXPLOITABLE', A({ responses: ['UPDATE'], details: 'Reachable via port' }), complete(), true, []]
+    ]
+
+    it.each(cases)('case %i', (_n, state, answers, f, kev, gaps) => {
+        expect(assessmentGapsOf(state, answers, f, kev)).toEqual(gaps)
+    })
+
+    it('the labels are the backend AssessmentLabels, word for word', () => {
+        expect(ASSESSMENT_GAP_LABELS).toEqual({
+            NO_ASSESSMENT: 'no assessment',
+            IN_TRIAGE: 'in triage',
+            DISCOVERY_METHOD: 'discovery method',
+            JUSTIFICATION_OR_EXPLANATION: 'justification or explanation',
+            EXPLANATION: 'explanation',
+            RISK_LEVEL: 'risk level',
+            CONTROLS: 'controls',
+            RESPONSE: 'response',
+            RESIDUAL_RISK_ACCEPTABILITY: 'residual risk acceptability',
+            RESIDUAL_RISK_RATIONALE: 'residual risk rationale'
+        })
+    })
+
+    it('a form value under a hidden state does not count once the shown form is taken', () => {
+        const typed = complete()
+        const shown = shownAssessmentForm(emptyAssessmentForm(), typed, 'NOT_AFFECTED')
+        expect(assessmentGapsOf('NOT_AFFECTED', A({ justification: 'CODE_NOT_PRESENT' }), shown, false)).toEqual([])
+        expect(assessmentGapsOf('EXPLOITABLE', A({ responses: ['UPDATE'] }),
+            shownAssessmentForm(emptyAssessmentForm(), form({ discoveryMethod: M, riskLevel: 'LOW' }), 'NOT_AFFECTED'), false))
+            .toEqual(['RISK_LEVEL', 'CONTROLS', 'RESIDUAL_RISK_ACCEPTABILITY', 'RESIDUAL_RISK_RATIONALE'])
+        // EXPLOITABLE values, then NOT_AFFECTED: no RISK_LEVEL
+        expect(assessmentGapsOf('NOT_AFFECTED', A(), shownAssessmentForm(emptyAssessmentForm(),
+            form({ riskLevel: 'HIGH' }), 'NOT_AFFECTED'), false)).not.toContain('RISK_LEVEL')
+    })
+
+    it('controls with only an empty row count as none', () => {
+        expect(assessmentGapsOf('EXPLOITABLE', A({ responses: ['UPDATE'] }), complete({ controls: [row(null, '  ')] }), false))
+            .toEqual(['CONTROLS'])
+    })
+
+    const none = { discoveryMethod: false, riskLevel: false, controls: false, response: false, justification: false,
+        details: false, residualRiskAcceptability: false, residualRiskRationale: false }
+    const exploitable = { ...none, discoveryMethod: true, riskLevel: true, controls: true, response: true,
+        residualRiskAcceptability: true, residualRiskRationale: true }
+    const BASE = ASSESSMENT_REQUIRED_LEGEND
+    const marks: Array<[string | null, boolean, object, string | null]> = [
+        [null, false, none, null],
+        [null, true, none, null],
+        ['IN_TRIAGE', false, none, ASSESSMENT_IN_TRIAGE_NOTE],
+        ['IN_TRIAGE', true, none, ASSESSMENT_IN_TRIAGE_NOTE],
+        ['NOT_AFFECTED', false, { ...none, discoveryMethod: true, justification: true, details: true }, BASE + ASSESSMENT_PAIR_NOTE],
+        ['NOT_AFFECTED', true, { ...none, discoveryMethod: true, details: true }, BASE + ASSESSMENT_KEV_NOTE],
+        ['FALSE_POSITIVE', false, { ...none, discoveryMethod: true, justification: true, details: true }, BASE + ASSESSMENT_PAIR_NOTE],
+        ['FALSE_POSITIVE', true, { ...none, discoveryMethod: true, details: true }, BASE + ASSESSMENT_KEV_NOTE],
+        ['RESOLVED', false, { ...none, discoveryMethod: true, details: true }, BASE],
+        ['RESOLVED', true, { ...none, discoveryMethod: true, details: true }, BASE + ASSESSMENT_KEV_NOTE],
+        ['EXPLOITABLE', false, exploitable, BASE + ASSESSMENT_RESPONSE_NOTE],
+        ['EXPLOITABLE', true, { ...exploitable, details: true }, BASE + ASSESSMENT_RESPONSE_NOTE + ASSESSMENT_KEV_NOTE]
+    ]
+
+    it.each(marks)('marks and legend for %s (kev %s)', (state, kev, expected, legend) => {
+        expect(requiredAssessmentFields(state, kev)).toEqual(expected)
+        expect(assessmentRequiredLegend(state, kev)).toBe(legend)
+    })
+
+    it('the legend texts', () => {
+        expect(ASSESSMENT_REQUIRED_LEGEND).toBe('Fields marked * are needed before a regulatory package can be confirmed or finalized.'
+            + ' Save is not blocked.')
+        expect(ASSESSMENT_PAIR_NOTE).toBe(' For Justification and Details, one of the two is enough.')
+        expect(ASSESSMENT_RESPONSE_NOTE).toBe(' For Responses, Recommendation and Workaround, one of the three is enough.')
+        expect(ASSESSMENT_KEV_NOTE).toBe(' A known exploited finding needs Details in every state but In triage.')
+        expect(ASSESSMENT_IN_TRIAGE_NOTE).toBe('A finding in triage is not assessed for a regulatory package.')
+    })
+
+    it('the missing text and the save notice', () => {
+        const prefix = 'Needed before a regulatory package can be confirmed or finalized: '
+        expect(assessmentMissingText([])).toBeNull()
+        expect(assessmentMissingText(['IN_TRIAGE'])).toBeNull()
+        expect(assessmentMissingText(['DISCOVERY_METHOD', 'RISK_LEVEL'])).toBe(prefix + 'discovery method, risk level')
+        expect(assessmentMissingText(['NO_ASSESSMENT'])).toBe(prefix + 'no assessment')
+        expect(assessmentSaveNotice([])).toBeNull()
+        expect(assessmentSaveNotice(['IN_TRIAGE'])).toBe(ASSESSMENT_IN_TRIAGE_NOTE)
+        expect(assessmentSaveNotice(['DISCOVERY_METHOD'])).toBe(prefix + 'discovery method')
+    })
+})
+
 describe('the residual risk conclusion (FDAW-162 T-12)', () => {
     const stored = form({
         residualRiskAcceptability: 'ACCEPTABLE',
@@ -226,17 +352,19 @@ describe('the residual risk conclusion (FDAW-162 T-12)', () => {
             .toEqual({ residualRiskAcceptability: 'NOT_ACCEPTABLE', residualRiskRationale: '', riskFileReference: 'x' })
     })
 
-    it('residualRiskMissing names what the gate would call missing, for an exploitable finding only', () => {
-        expect(residualRiskMissing('NOT_AFFECTED', emptyAssessmentForm())).toBeNull()
-        expect(residualRiskMissing(null, emptyAssessmentForm())).toBeNull()
-        expect(residualRiskMissing('EXPLOITABLE', stored)).toBeNull()
-        expect(residualRiskMissing('EXPLOITABLE', emptyAssessmentForm())).toBe(
+    it('the missing text names the residual risk pair the gate would call missing (moved to assessmentGapsOf by FDAW-169)', () => {
+        // an exploitable form with everything but the residual risk pair
+        const answers = { justification: null, details: '', responses: ['UPDATE'], recommendation: '', workaround: '' }
+        const rest = { discoveryMethod: 'SBOM_ANALYSIS', riskLevel: 'LOW', controls: [row('DESIGN', 'Segmentation')] }
+        const missing = (f: AssessmentForm) => assessmentMissingText(assessmentGapsOf('EXPLOITABLE', answers, f, false))
+        expect(assessmentMissingText(assessmentGapsOf('NOT_AFFECTED', { ...answers, justification: 'CODE_NOT_PRESENT' },
+            form({ discoveryMethod: 'SBOM_ANALYSIS' }), false))).toBeNull()
+        expect(missing({ ...stored, ...rest })).toBeNull()
+        expect(missing(form(rest))).toBe(
             'Needed before a regulatory package can be confirmed or finalized: residual risk acceptability, residual risk rationale')
-        expect(residualRiskMissing('EXPLOITABLE', { ...stored, residualRiskAcceptability: null }))
-            .toBe(MISSING + 'residual risk acceptability')
-        expect(residualRiskMissing('EXPLOITABLE', { ...stored, residualRiskRationale: '  ' }))
-            .toBe(MISSING + 'residual risk rationale')
-        expect(RESIDUAL_RISK_MISSING_PREFIX).toBe(MISSING)
+        expect(missing({ ...stored, ...rest, residualRiskAcceptability: null })).toBe(MISSING + 'residual risk acceptability')
+        expect(missing({ ...stored, ...rest, residualRiskRationale: '  ' })).toBe(MISSING + 'residual risk rationale')
+        expect(ASSESSMENT_MISSING_PREFIX).toBe(MISSING)
     })
 
     it('a record fills the three; a history entry names them by their labels', () => {

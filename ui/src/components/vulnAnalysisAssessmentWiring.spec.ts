@@ -71,7 +71,8 @@ describe.each(['./CreateVulnAnalysisModal.vue', './UpdateVulnAnalysisModal.vue']
     const assessmentBlock = code.match(/<template v-if="assessmentShown">([\s\S]*?)\n {12}<\/template>/)?.[1] || ''
     const residualBlock = assessmentBlock.match(/<template v-if="visibleAssessment\.residualRisk">([\s\S]*?)\n {16}<\/template>/)?.[1] || ''
 
-    it.each(['residualRiskMissing', 'RESIDUAL_RISK_OPTIONS', 'MAX_RESIDUAL_RISK_RATIONALE_LENGTH',
+    it.each(['assessmentGapsOf', 'assessmentMissingText', 'assessmentSaveNotice', 'requiredAssessmentFields',
+        'assessmentRequiredLegend', 'RESIDUAL_RISK_OPTIONS', 'MAX_RESIDUAL_RISK_RATIONALE_LENGTH',
         'MAX_RISK_FILE_REFERENCE_LENGTH'])('imports %s, which it uses', (name) => {
         expectImportedAndUsed(code, name)
     })
@@ -95,16 +96,25 @@ describe.each(['./CreateVulnAnalysisModal.vue', './UpdateVulnAnalysisModal.vue']
         expect(residualBlock).toContain('label="Risk file reference (optional)"')
     })
 
-    it('the Residual risk item shows the warning as its feedback with status warning', () => {
-        expect(code).toMatch(/const residualRiskWarning = computed\(\(\) => residualRiskMissing\(formData\.value\.state, assessmentForm\.value\)\)/)
-        expect(residualBlock).toMatch(/path="residualRiskAcceptability"\s+:validation-status="residualRiskWarning \? 'warning' : undefined"\s+:feedback="residualRiskWarning \|\| undefined"/)
+    it('FDAW-169 T-13: the marks, the legend and the missing list come from the gate mirror; no per-item warning', () => {
+        expect(code).toMatch(/const required = computed\(\(\) => requiredAssessmentFields\(formData\.value\.state, knownExploited\.value\)\)/)
+        expect(code).toMatch(/const gaps = computed\(\(\) => assessmentGapsOf\(formData\.value\.state, answersOf\(formData\.value\),\s+shownAssessmentForm\(initialAssessment\.value, assessmentForm\.value, formData\.value\.state\), knownExploited\.value\)\)/)
+        expect(residualBlock).toMatch(/path="residualRiskAcceptability"\s+:show-require-mark="required\.residualRiskAcceptability"\s*>/)
+        expect(residualBlock).not.toContain(':validation-status')
+        expect(residualBlock).not.toContain(':feedback')
+        expect(code).toContain('data-testid="assessment-missing"')
+        expect(code).toContain('data-testid="assessment-required-legend"')
     })
 
-    it('the Save handler does not read the warning: it never blocks', () => {
+    it('FDAW-169 T-13: the Save handler never returns on the gaps, and says them only after the mutation', () => {
         const submit = code.match(/const handleSubmit = async \(\) => \{[\s\S]*?\n\}/)?.[0] || ''
         expect(submit.length).toBeGreaterThan(0)
-        expect(submit).not.toContain('residualRiskWarning')
-        expect(submit).not.toContain('residualRiskMissing')
+        expect(submit).not.toMatch(/if\s*\([^)]*gaps[^)]*\)\s*\{?\s*return/)
+        const mutate = submit.indexOf('graphqlClient.mutate(') >= 0 ? submit.indexOf('graphqlClient.mutate(') : submit.indexOf('graphqlClient.mutate<')
+        expect(mutate).toBeGreaterThan(0)
+        expect(submit.indexOf('assessmentSaveNotice(')).toBeGreaterThan(mutate)
+        expect(code).not.toContain('residualRiskWarning')
+        expect(code).not.toContain('residualRiskMissing')
     })
 })
 
