@@ -101,8 +101,20 @@ describe('TEA surfaces contract', () => {
         expect(fn).toContain('if (!ADMIN_SUBTABS.includes(t)) return false')
         expect(fn).toContain("if (t === 'regulatory') return regulatoryPackagesAvailable(myUser.value?.installationType)")
         expect(fn).toContain("if (t === 'sbomProfiles' || t === 'tea') return teaProfilesAvailable(myUser.value?.installationType)")
-        expect(os).toContain('return t && isAdminSubTabAccessible(t) ? t : DEFAULT_ADMIN_SUBTAB')
-        expect(os).toContain('const adminSubTab = ref(resolveAdminSubTab(route.query.adminTab as string))')
+        expect(os).toContain('return wanted && isAdminSubTabAccessible(wanted) ? wanted : DEFAULT_ADMIN_SUBTAB')
+        expect(os).toContain('const adminSubTab = ref(resolveAdminSubTab(route.query.adminTab as string, route.hash))')
+    })
+
+    it('an old General link to the submission texts opens Regulatory: both resolveAdminSubTab call sites pass route.hash (FDAW-174 T-8)', () => {
+        const os = src('OrgSettings.vue')
+        expect(os).toContain('const wanted = adminSubTabRequested(t, hash)')
+        expect(os).toContain('const adt = resolveAdminSubTab(route.query.adminTab as string, route.hash)')
+        // the two call sites (the declaration is written with a space before its parenthesis)
+        const calls = os.match(/resolveAdminSubTab\([^)]*\)/g) ?? []
+        expect(calls).toHaveLength(2)
+        for (const c of calls) expect(c).toContain('route.hash')
+        expect(os).toContain('function resolveAdminSubTab (t: string | undefined | null, hash?: string | null): string {')
+        expect(os).toMatch(/import \{[^}]*\badminSubTabRequested\b[^}]*\} from '@\/utils\/orgSettingsTabs'/)
     })
 
     it('neither host reads a TEA profile where the backend serves none (no CE backend sync, 2026-10-03)', () => {

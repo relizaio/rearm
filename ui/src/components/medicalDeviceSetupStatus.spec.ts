@@ -79,12 +79,12 @@ describe('MedicalDeviceSetupStatus (FDAW-78 row 16)', () => {
             + ' support, risk-transfer process reference, risk increases over time)')
         expect(block.text().replace(/\s+/g, ' ')).toBe('FDA texts: the cover summary template and the three labeling statements'
             + ' (patches may cease at end of support, risk-transfer process reference, risk increases over time) are written once'
-            + ' for the organization, under Organization Settings > Admin Settings > General > Submission and labeling text.'
+            + ' for the organization, under Organization Settings > Admin Settings > Regulatory > Submission and labeling text.'
             + ' An organization administrator edits them.')
         const link = w.findAllComponents(RouterLinkStub).find((l: any) => l.attributes('data-testid') === 'device-fda-texts-link')!
-        expect(link.text()).toBe('Organization Settings > Admin Settings > General > Submission and labeling text')
+        expect(link.text()).toBe('Organization Settings > Admin Settings > Regulatory > Submission and labeling text')
         expect(link.props('to')).toEqual({ name: 'OrgSettings', params: { orguuid: 'org-1' },
-            query: { tab: 'adminSettings', adminTab: 'general' }, hash: '#submission-labeling-text' })
+            query: { tab: 'adminSettings', adminTab: 'regulatory' }, hash: '#submission-labeling-text' })
         expect(mountWith({ status: ALL_DONE, fdaPremarket: 'DISABLED' }).find('[data-testid="device-fda-texts"]').exists()).toBe(false)
     })
 

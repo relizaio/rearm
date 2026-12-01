@@ -626,6 +626,8 @@
                                                 <n-radio :value="true" label="Yes" />
                                                 <n-radio :value="false" label="No" />
                                             </n-radio-group>
+                                            <div v-if="componentData?.type === 'COMPONENT'" class="text-muted" data-testid="device-component-hint"
+                                                style="font-size: 12px; max-width: 720px; margin-top: 6px;">{{ COMPONENT_DEVICE_HINT }}</div>
                                             <div v-if="isDeviceComponent" style="margin-top: 8px;">
                                                 <n-checkbox data-testid="device-tracked-821" :checked="deviceClassEdit === 'MEDICAL_TRACKED'"
                                                     @update:checked="setTracked" :disabled="!isWritable || savingDevice">
@@ -659,21 +661,25 @@
                                                     <span class="text-muted" style="font-size: 12px; width: 140px;">UDI-bearing component</span>
                                                     <n-switch v-model:value="deviceProfile.udiBearing" :disabled="!isWritable || savingDevice" />
                                                 </n-space>
+                                                <div class="text-muted" data-testid="device-udi-bearing-help" style="font-size: 12px; margin-top: -4px;">{{ DEVICE_FIELD_HELP.udiBearing.text }} <a data-testid="device-udi-bearing-help-link" :href="DEVICE_FIELD_HELP.udiBearing.link.url" target="_blank" rel="noopener noreferrer">{{ DEVICE_FIELD_HELP.udiBearing.link.text }}</a></div>
                                                 <n-space align="center">
                                                     <span class="text-muted" style="font-size: 12px; width: 140px;">Brand name</span>
                                                     <n-input v-model:value="deviceProfile.brandName" :maxlength="512" style="width: 360px;"
                                                         :disabled="!isWritable || savingDevice" />
                                                 </n-space>
+                                                <div class="text-muted" data-testid="device-brand-name-help" style="font-size: 12px; margin-top: -4px;">{{ DEVICE_FIELD_HELP.brandName.text }} <a data-testid="device-brand-name-help-link" :href="DEVICE_FIELD_HELP.brandName.link.url" target="_blank" rel="noopener noreferrer">{{ DEVICE_FIELD_HELP.brandName.link.text }}</a></div>
                                                 <n-space align="center">
                                                     <span class="text-muted" style="font-size: 12px; width: 140px;">Company name</span>
                                                     <n-input v-model:value="deviceProfile.companyName" :maxlength="512" style="width: 360px;"
                                                         :disabled="!isWritable || savingDevice" />
                                                 </n-space>
+                                                <div class="text-muted" data-testid="device-company-name-help" style="font-size: 12px; margin-top: -4px;">{{ DEVICE_FIELD_HELP.companyName.text }} <a data-testid="device-company-name-help-link" :href="DEVICE_FIELD_HELP.companyName.link.url" target="_blank" rel="noopener noreferrer">{{ DEVICE_FIELD_HELP.companyName.link.text }}</a></div>
                                                 <n-space align="center">
                                                     <span class="text-muted" style="font-size: 12px; width: 140px;">GMDN code</span>
                                                     <n-input v-model:value="deviceProfile.gmdnCode" :maxlength="512" style="width: 360px;"
                                                         :disabled="!isWritable || savingDevice" />
                                                 </n-space>
+                                                <div class="text-muted" data-testid="device-gmdn-code-help" style="font-size: 12px; margin-top: -4px;">{{ DEVICE_FIELD_HELP.gmdnCode.text }} <a data-testid="device-gmdn-code-help-link" :href="DEVICE_FIELD_HELP.gmdnCode.link.url" target="_blank" rel="noopener noreferrer">{{ DEVICE_FIELD_HELP.gmdnCode.link.text }}</a></div>
                                             </n-space>
                                         </div>
 
@@ -732,6 +738,8 @@
                                                 <n-radio value="ENABLED" label="Yes" />
                                                 <n-radio value="DISABLED" label="No" />
                                             </n-radio-group>
+                                            <div v-if="componentData?.type === 'COMPONENT'" class="text-muted" data-testid="device-component-fda-hint"
+                                                style="font-size: 12px; max-width: 720px; margin-top: 6px;">{{ COMPONENT_FDA_PREMARKET_HINT }}</div>
                                             <div v-if="fdaPremarketEdit === 'ENABLED'" data-testid="device-fda-defaults"
                                                 class="text-muted" style="font-size: 12px; margin-top: 6px;">
                                                 <template v-if="fdaCustomized">
@@ -1586,7 +1594,7 @@ import { loadComponentForForm, useComponentRevision, withExpectedRevision } from
 import graphqlQueries from '../utils/graphqlQueries'
 import { loadComponentDeviceWindow, deviceSaveInput, type DeviceWindowWarning } from '@/utils/componentDeviceWindow'
 import {
-    ISSUING_AGENCY_HELP, ISSUING_AGENCY_OPTIONS, MEDICAL_DEVICE_SAVED, QUESTION_FDA_PREMARKET, QUESTION_TRACKED_821, SET_UP_MEDICAL_DEVICE, completeSetupOffered,
+    COMPONENT_DEVICE_HINT, COMPONENT_FDA_PREMARKET_HINT, DEVICE_FIELD_HELP, ISSUING_AGENCY_HELP, ISSUING_AGENCY_OPTIONS, MEDICAL_DEVICE_SAVED, QUESTION_FDA_PREMARKET, QUESTION_TRACKED_821, SET_UP_MEDICAL_DEVICE, completeSetupOffered,
     deviceClassFromAnswers, deviceProfileDiffers, deviceProfileFormOf, deviceStepWritten, fdaCustomizedLine,
     fdaDefaultsLine, fdaPremarketBaseline, fdaStillOnLine, isCustomized, loadMedicalDeviceSetupStatus,
     medicalDeviceSetupInput, questionIsMedical, setupStepLines, EMPTY_DEVICE_PROFILE,
