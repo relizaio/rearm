@@ -134,7 +134,13 @@ public enum AdvisoryLockKey {
 	 * The minute tick of the supplier VEX importer (TPF-184 design 3.2 d); a scheduler lock. 58, not the 57 the design
 	 * named: 57 is claimed by PACKAGE_RETENTION on the FDA board's branch, and 58 is free on main and on every branch.
 	 */
-	UPSTREAM_VEX_IMPORT(58);
+	UPSTREAM_VEX_IMPORT(58),
+	/**
+	 * Serialises SAFETY_CONTEXT imports and manual accepts that touch the same coarse key (org,
+	 * scope target, component purl, scheme), so the ACTIVE-record upsert and the downgrade check
+	 * see a stable baseline. Two-key form. 60: 54 to 57 are claimed on other branches.
+	 */
+	SAFETY_CONTEXT(60);
 	
 	private int queryVal;
 	
