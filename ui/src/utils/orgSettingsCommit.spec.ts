@@ -131,3 +131,18 @@ describe('the support-injection toggle survives a save and a re-render', () => {
         expect(committed.settings.fdaPatchesMayCeaseStatement).toBe('patches statement seed')
     })
 })
+
+// FDAW-174 T-6b (F-1): Save texts on the Regulatory sub-tab commits with supported=false, because it did not
+// send supportInjection; the stored value must survive whatever the General tab's unsaved switch says.
+describe('a save that did not send the field keeps the stored value (FDAW-174 T-6b)', () => {
+    it.each(['DISABLED', 'ENABLED'])('stored %s is kept', (stored) => {
+        for (const enabled of [true, false]) {
+            const state = freshStore(stored)
+            updateOrganization(state, organizationToCommit(mutationResponse, false, enabled, orgFromStore(state)))
+            const org = orgFromStore(state)
+            expect(org.settings.supportInjection).toBe(stored)
+            expect(supportInjectionFromSettings(org.settings)).toBe(stored === 'ENABLED')
+            expect(org.settings.fdaRiskTransferProcessRef).toBe('DHF-SEED-2 rev B')
+        }
+    })
+})

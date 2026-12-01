@@ -92,6 +92,9 @@
             <n-form-item v-if="myUser.installationType !== 'OSS'" label="Device class">
                 <n-select v-model:value="component.deviceClass"
                     :options="[{label: 'Not a medical device', value: 'NONE'}, {label: 'Medical (untracked)', value: 'MEDICAL_UNTRACKED'}, {label: 'Medical (tracked / 821)', value: 'MEDICAL_TRACKED'}]" />
+                <template v-if="!isProduct" #feedback>
+                    <span data-testid="create-component-device-hint">{{ COMPONENT_DEVICE_HINT }}</span>
+                </template>
             </n-form-item>
             <template v-if="myUser.installationType !== 'OSS' && component.deviceClass !== 'NONE'">
                 <n-form-item label="Issuing agency">
@@ -102,7 +105,10 @@
                 </n-form-item>
                 <n-form-item label="UDI-bearing component">
                     <n-switch v-model:value="component.medicalProfile.udiBearing" />
-                    <span class="hintText">The component whose release carries the UDI-DI (hardware, or SaMD software).</span>
+                    <template #feedback>
+                        <span data-testid="create-udi-bearing-help">{{ DEVICE_FIELD_HELP.udiBearing.text }} <a data-testid="create-udi-bearing-help-link"
+                            :href="DEVICE_FIELD_HELP.udiBearing.link.url" target="_blank" rel="noopener noreferrer">{{ DEVICE_FIELD_HELP.udiBearing.link.text }}</a></span>
+                    </template>
                 </n-form-item>
             </template>
             <n-form-item v-if="myUser.installationType !== 'OSS' && component.deviceClass !== 'NONE'" label="Device identifiers (UDI)">
@@ -244,7 +250,7 @@ import graphqlClient from '@/utils/graphql'
 import CreateVcsRepository from '@/components/CreateVcsRepository.vue'
 import constants from '@/utils/constants'
 import commonFunctions from '@/utils/commonFunctions'
-import { ISSUING_AGENCY_HELP, ISSUING_AGENCY_OPTIONS } from '@/utils/medicalDeviceSetup'
+import { COMPONENT_DEVICE_HINT, DEVICE_FIELD_HELP, ISSUING_AGENCY_HELP, ISSUING_AGENCY_OPTIONS } from '@/utils/medicalDeviceSetup'
 
 const props = defineProps<{
     orgProp: string,

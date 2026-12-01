@@ -71,10 +71,11 @@ describe('statementBlockReason', () => {
     })
 
     // FDAW-78 X4: the path named is the one that exists, as the server's DeviceSupportStatementPartGenerator names it.
+    // FDAW-174 T-7: the texts moved to the Regulatory sub-tab; the server constant reads the same literal.
     it('says where the text is written, by the full Organization Settings path (FDAW-78 X4)', () => {
-        expect(PROSE_SETTINGS_LOCATION).toBe('Organization Settings > Admin Settings > General > Submission and labeling text')
+        expect(PROSE_SETTINGS_LOCATION).toBe('Organization Settings > Admin Settings > Regulatory > Submission and labeling text')
         const msg = statementBlockReason(data({ patchesMayCeaseStatement: null })) as string
-        expect(msg.endsWith('Add the text under Organization Settings > Admin Settings > General > Submission and labeling text.'))
+        expect(msg.endsWith('Add the text under Organization Settings > Admin Settings > Regulatory > Submission and labeling text.'))
             .toBe(true)
         expect(msg).not.toContain('->')
     })
