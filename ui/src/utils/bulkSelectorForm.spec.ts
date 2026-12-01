@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { BULK_SET_SUPPORT_BY_SELECTOR, SELECTOR_OVER_CAP_TEXT, SUPPORT_BULK_SELECTOR_COUNT, emptySelectorChoice,
     fetchSelectorCount, selectorCountText, selectorInput, selectorRelease, submitBySelector, validateSelector,
     BULK_SET_SUPPLIER_BY_SELECTOR, SUPPLIER_SELECTOR_FORM_OPTIONS, SUPPLIER_SELECTOR_OVER_CAP_TEXT, emptySupplierForm, emptySupplierSelectorChoice,
-    submitSupplierBySelector, validateSupplierSweep }
+    submitSupplierBySelector, validateSupplierSweep, selectorNoMatchText, selectorSkipNote }
     from './bulkSelectorForm'
 import type { BulkSelectorChoice } from './bulkSelectorForm'
 import { emptyBulkForm } from './useBulkAttest'
@@ -239,5 +239,34 @@ describe('the supplier sweep', () => {
         expect(validateSupplierSweep(SUP, { supplier: 'x'.repeat(513), reason: '' }))
             .toContain('supplier is longer than 512 characters')
         expect(validateSupplierSweep(SUP, form)).toEqual([])
+    })
+})
+
+// FDAW-171 T-7: the confirm stage at zero names the selector; above zero a skip note says what the count includes.
+describe('the confirm stage count lines (FDAW-171)', () => {
+    const type: BulkSelectorChoice = { form: 'TYPE', type: 'deb', namespace: '', scope: 'RELEASE' }
+    const ns: BulkSelectorChoice = { form: 'NAMESPACE', type: 'deb', namespace: ' debian ', scope: 'RELEASE' }
+
+    it('selectorNoMatchText for TYPE and NAMESPACE in both scopes', () => {
+        expect(selectorNoMatchText(type, 'RELEASE')).toBe('No component matches ecosystem deb in this release')
+        expect(selectorNoMatchText(type, 'ORGANIZATION')).toBe('No component matches ecosystem deb across the organization')
+        expect(selectorNoMatchText(ns, 'RELEASE')).toBe('No component matches namespace deb/debian in this release')
+        expect(selectorNoMatchText(ns, 'ORGANIZATION'))
+            .toBe('No component matches namespace deb/debian across the organization')
+    })
+
+    it('selectorCountText is unchanged above zero', () => {
+        expect(selectorCountText(1, 'RELEASE')).toBe('Matches 1 component in this release')
+        expect(selectorCountText(3, 'ORGANIZATION')).toBe('Matches 3 components across the organization')
+    })
+
+    it('selectorSkipNote: the three exact sentences', () => {
+        expect(selectorSkipNote('support', 'LEVEL')).toBe('This count includes components that already hold a support'
+            + ' attestation; the sweep skips them and the result lists them as skipped.')
+        expect(selectorSkipNote('support', 'END_OF_SUPPORT')).toBe('This count includes components that already hold'
+            + ' an end-of-support date or reason; the sweep skips them and the result lists them as skipped.')
+        expect(selectorSkipNote('supplier')).toBe('This count includes components that already have a supplier'
+            + ' entered in ReARM; the sweep skips them. A component whose supplier comes from an overlay rule is'
+            + ' written: this supplier replaces the rule\'s.')
     })
 })
