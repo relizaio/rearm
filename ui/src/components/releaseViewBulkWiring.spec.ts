@@ -389,6 +389,11 @@ describe('the bulk dialog says what to fill and for which components (FDAW-171)'
         expect(functionBody('runBulkSupplier')).toMatch(/bulkStage\.value = 'done'\s*refreshBulkNeeds\(\)/)
     })
 
+    it('the confirm summaries say whose component, never claim is about (round 3, T-12)', () => {
+        expect(template.match(/whose component/g) ?? []).toHaveLength(2)
+        expect(template).not.toContain('claim is about')
+    })
+
     it('the confirm stage holds bulk-selector-skip-note fed by selectorSkipNote', () => {
         const notes = code.match(/data-testid="bulk-selector-skip-note">\s*\{\{ selectorSkipNote\(/g) ?? []
         expect(notes).toHaveLength(2)

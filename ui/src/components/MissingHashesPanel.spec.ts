@@ -80,6 +80,22 @@ describe('MissingHashesPanel (FDAW-171 T-8)', () => {
         expect(tid(w, 'bulk-ecosystem-unknown').exists()).toBe(true)
     })
 
+    it('right after choosing By ecosystem, before a type: no match clause, the pending line, every row (round 3, T-1)',
+        async () => {
+            const w = await open()
+            await chooseForm(w, 'TYPE')
+            const heading = tid(w, 'bulk-needs-heading').text()
+            expect(heading).toBe('3 components in this release SBOM have no hash and no justification')
+            expect(heading).not.toContain('match')
+            expect(tid(w, 'bulk-needs-pending').text()).toBe('Choose an ecosystem above to see which of them match.')
+            expect(w.findAll('[data-testid="bulk-needs-row"]')).toHaveLength(3)
+            await chooseType(w, 'npm')
+            expect(tid(w, 'bulk-needs-heading').text())
+                .toBe('3 components in this release SBOM have no hash and no justification; 2 of them match npm')
+            expect(tid(w, 'bulk-needs-pending').exists()).toBe(false)
+            expect(w.findAll('[data-testid="bulk-needs-row"]')).toHaveLength(2)
+        })
+
     it('no error alert before Justify; after a click with no code the error shows', async () => {
         const w = await open()
         expect(errorAlerts(w)).toHaveLength(0)

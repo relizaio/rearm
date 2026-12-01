@@ -52,6 +52,18 @@ describe('BulkNeedsList (FDAW-171 T-10)', () => {
         expect(w2.find('[data-testid="bulk-needs-other"]').exists()).toBe(false)
     })
 
+    it('pending shows as bulk-needs-pending when set and is absent when null (round 3, tester T-1)', () => {
+        const typeEmpty = { form: 'TYPE' as const, type: '', namespace: '', scope: 'RELEASE' as const }
+        const w = mount(BulkNeedsList, { props: { summary: needsSummary(rows(3), [], 'supplier', typeEmpty) } })
+        expect(w.find('[data-testid="bulk-needs-heading"]').text())
+            .toBe('3 components in this release have no supplier recorded in ReARM')
+        expect(w.find('[data-testid="bulk-needs-pending"]').text())
+            .toBe('Choose an ecosystem above to see which of them match.')
+        expect(w.findAll('[data-testid="bulk-needs-row"]')).toHaveLength(3)
+        const w2 = mount(BulkNeedsList, { props: { summary: needsSummary(rows(3), [], 'supplier', explicit) } })
+        expect(w2.find('[data-testid="bulk-needs-pending"]').exists()).toBe(false)
+    })
+
     it('an error in an alert, and a spin while loading', () => {
         const w = mount(BulkNeedsList, { props: { summary: null, error: 'boom' } })
         expect(w.text()).toContain('boom')

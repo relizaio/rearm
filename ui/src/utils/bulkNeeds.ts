@@ -4,7 +4,7 @@
 
 import gql from 'graphql-tag'
 import type { BulkSelectorChoice } from './bulkSelectorForm'
-import { isSelectorForm, selectorLabel, SELECTOR_TYPE_PATTERN } from './bulkSelectorForm'
+import { isSelectorForm, selectorLabel, SELECTOR_TYPE_PATTERN, validateSelector } from './bulkSelectorForm'
 import { BULK_MAX_IDS, BULK_WALK_LIMIT } from './useBulkAttest'
 
 /**
@@ -126,14 +126,33 @@ function needsHeading (half: NeedsHalf, n: number): string {
     }
 }
 
+/** The grey line under the heading while a selector form is incomplete (round 3, tester T-1). */
+export const NEEDS_SELECTOR_PENDING_TEXT = 'Choose an ecosystem above to see which of them match.'
+export const NEEDS_NAMESPACE_PENDING_TEXT = 'Choose an ecosystem and a namespace above to see which of them match.'
+
+export interface NeedsSummary {
+    heading: string
+    shown: NeedsRow[]
+    more: number
+    pending: string | null
+}
+
 /** The list's heading and the rows it shows (at most NEEDS_LIST_MAX), with how many more there are. */
 export function needsSummary (all: NeedsRow[], matched: NeedsRow[], half: NeedsHalf,
-    choice: BulkSelectorChoice): { heading: string, shown: NeedsRow[], more: number } {
+    choice: BulkSelectorChoice): NeedsSummary {
+    // Round 3 (tester T-1): a selector form counts as a selector only once it is complete, the same test the
+    // server's refusals mirror. Until then (the Supplier half opens with an empty ecosystem) the heading has no
+    // match clause and the list shows every row that still needs the fact, with a grey line saying why.
     const selector = isSelectorForm(choice)
+    const complete = selector && validateSelector(choice).length === 0
     let heading = needsHeading(half, all.length)
-    if (selector && all.length) heading += `; ${matched.length} of them match ${selectorLabel(choice)}`
-    const source = selector ? matched : all
-    return { heading, shown: source.slice(0, NEEDS_LIST_MAX), more: Math.max(0, source.length - NEEDS_LIST_MAX) }
+    if (complete && all.length) heading += `; ${matched.length} of them match ${selectorLabel(choice)}`
+    const pending = selector && !complete && all.length
+        ? (choice.form === 'NAMESPACE' ? NEEDS_NAMESPACE_PENDING_TEXT : NEEDS_SELECTOR_PENDING_TEXT)
+        : null
+    const source = complete ? matched : all
+    return { heading, shown: source.slice(0, NEEDS_LIST_MAX), more: Math.max(0, source.length - NEEDS_LIST_MAX),
+        pending }
 }
 
 /** The other support kind's count, one grey line under the list; null when it is 0. */

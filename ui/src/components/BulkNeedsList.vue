@@ -7,6 +7,8 @@
         <div v-else-if="tooMany" data-testid="bulk-needs-too-many">{{ NEEDS_TOO_MANY_TEXT }}</div>
         <template v-else-if="summary">
             <div data-testid="bulk-needs-heading" style="font-weight: 600;">{{ summary.heading }}</div>
+            <div v-if="summary.pending" data-testid="bulk-needs-pending" style="color: #8a8a8a;">
+                {{ summary.pending }}</div>
             <div v-if="summary.shown.length" style="max-height: 160px; overflow-y: auto; margin: 4px 0;">
                 <div v-for="r in summary.shown" :key="r.key + '|' + r.name + '|' + r.version"
                     data-testid="bulk-needs-row">{{ r.name }} {{ r.version }}</div>
@@ -22,10 +24,10 @@
 <script lang="ts" setup>
 import { NAlert, NSpin } from 'naive-ui'
 import { NEEDS_TOO_MANY_TEXT } from '@/utils/bulkNeeds'
-import type { NeedsRow } from '@/utils/bulkNeeds'
+import type { NeedsSummary } from '@/utils/bulkNeeds'
 
 defineProps<{
-    summary: { heading: string, shown: NeedsRow[], more: number } | null
+    summary: NeedsSummary | null
     loading?: boolean
     error?: string | null
     tooMany?: boolean

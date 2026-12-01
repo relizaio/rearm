@@ -1,12 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
 import { print } from 'graphql'
 import {
-    BULK_NEEDS_PAGE_QUERY, HASH_PUBLISHING_ECOSYSTEMS, NEEDS_LIST_MAX, ecosystemHashHint, ecosystemOptions,
+    BULK_NEEDS_PAGE_QUERY, HASH_PUBLISHING_ECOSYSTEMS, NEEDS_LIST_MAX, NEEDS_NAMESPACE_PENDING_TEXT,
+    NEEDS_SELECTOR_PENDING_TEXT, ecosystemHashHint, ecosystemOptions,
     endOfSupportNeedRows, hashPublishingCounts, levelNeedRows, loadReleaseNeeds, matchingRows, namespaceOptions,
     needsSummary, normalizeEcosystem, otherSupportNeedLine, purlParts, supportSweepKind, unknownEcosystemText,
 } from './bulkNeeds'
 import type { NeedsRow, ReleaseNeedsRow } from './bulkNeeds'
 import type { BulkSelectorChoice } from './bulkSelectorForm'
+import { emptySupplierSelectorChoice } from './bulkSelectorForm'
 import { bulkSupportVariables, emptyBulkForm } from './useBulkAttest'
 import type { BulkAttestInput } from './useBulkAttest'
 
@@ -122,6 +124,7 @@ describe('needsSummary and otherSupportNeedLine (T-4)', () => {
         const s = needsSummary(three, matchingRows(three, byType('npm')), 'support', byType('npm'))
         expect(s.heading).toBe('3 components in this release have no support attestation yet; 2 of them match npm')
         expect(s.shown).toHaveLength(2)
+        expect(s.pending).toBeNull()
     })
 
     it('shown is capped with more; EXPLICIT lists all', () => {
@@ -130,6 +133,7 @@ describe('needsSummary and otherSupportNeedLine (T-4)', () => {
         expect(s.shown).toHaveLength(NEEDS_LIST_MAX)
         expect(s.more).toBe(7)
         expect(s.shown[0].key).toBe('pkg:npm/p0@1')
+        expect(s.pending).toBeNull()
     })
 
     it('otherSupportNeedLine: both sentences, null when the other count is 0', () => {
@@ -141,6 +145,75 @@ describe('needsSummary and otherSupportNeedLine (T-4)', () => {
             + ' attestation yet. A sweep with only an end-of-support reason does not give them one.')
         expect(otherSupportNeedLine('LEVEL', 4, 0)).toBeNull()
         expect(otherSupportNeedLine('END_OF_SUPPORT', 0, 3)).toBeNull()
+    })
+})
+
+describe('needsSummary with an incomplete selector (T-4, round 3, tester T-1)', () => {
+    const three = [row('pkg:npm/a@1'), row('pkg:npm/b@1'), row('pkg:deb/debian/c@1')]
+    const bare = '3 components in this release have no supplier recorded in ReARM'
+    const selectorPending = 'Choose an ecosystem above to see which of them match.'
+    const namespacePending = 'Choose an ecosystem and a namespace above to see which of them match.'
+
+    it('the pending texts are the design\'s', () => {
+        expect(NEEDS_SELECTOR_PENDING_TEXT).toBe(selectorPending)
+        expect(NEEDS_NAMESPACE_PENDING_TEXT).toBe(namespacePending)
+    })
+
+    it('the Supplier half on open (empty ecosystem): no clause, every row, the pending line', () => {
+        const choice = emptySupplierSelectorChoice()
+        const s = needsSummary(three, matchingRows(three, choice), 'supplier', choice)
+        expect(s.heading).toBe(bare)
+        expect(s.heading).not.toContain(';')
+        expect(s.heading).not.toMatch(/match ?$/)
+        expect(s.shown).toHaveLength(3)
+        expect(s.more).toBe(0)
+        expect(s.pending).toBe(selectorPending)
+    })
+
+    it('an invalid typed ecosystem is the same', () => {
+        const s = needsSummary(three, matchingRows(three, byType('acme corp')), 'supplier', byType('acme corp'))
+        expect(s.heading).toBe(bare)
+        expect(s.shown).toHaveLength(3)
+        expect(s.pending).toBe(selectorPending)
+    })
+
+    it.each([['npm', ''], ['', '']])('By namespace with type %j and namespace %j: no clause, the namespace line',
+        (type, ns) => {
+            const s = needsSummary(three, matchingRows(three, byNs(type, ns)), 'supplier', byNs(type, ns))
+            expect(s.heading).toBe(bare)
+            expect(s.heading).not.toContain('match /')
+            expect(s.heading).not.toContain('match npm/')
+            expect(s.shown).toHaveLength(3)
+            expect(s.pending).toBe(namespacePending)
+        })
+
+    it('a complete selector: the clause, the matched rows, no pending line', () => {
+        const s = needsSummary(three, matchingRows(three, byType('npm')), 'supplier', byType('npm'))
+        expect(s.heading).toBe(`${bare}; 2 of them match npm`)
+        expect(s.shown.map(r => r.key)).toEqual(['pkg:npm/a@1', 'pkg:npm/b@1'])
+        expect(s.pending).toBeNull()
+    })
+
+    it('a complete selector that matches nothing keeps 0 of them match', () => {
+        const s = needsSummary(three, matchingRows(three, byType('acme')), 'supplier', byType('acme'))
+        expect(s.heading).toBe(`${bare}; 0 of them match acme`)
+        expect(s.shown).toHaveLength(0)
+        expect(s.pending).toBeNull()
+    })
+
+    it('an incomplete selector with 0 rows: the zero heading, no pending line', () => {
+        const choice = emptySupplierSelectorChoice()
+        const s = needsSummary([], [], 'supplier', choice)
+        expect(s.heading).toBe('No component in this release needs a supplier')
+        expect(s.pending).toBeNull()
+    })
+
+    it('the pending line caps the full list at NEEDS_LIST_MAX', () => {
+        const many = Array.from({ length: NEEDS_LIST_MAX + 3 }, (_, i) => row(`pkg:npm/p${i}@1`))
+        const s = needsSummary(many, [], 'hashes', byType(''))
+        expect(s.shown).toHaveLength(NEEDS_LIST_MAX)
+        expect(s.more).toBe(3)
+        expect(s.pending).toBe(selectorPending)
     })
 })
 

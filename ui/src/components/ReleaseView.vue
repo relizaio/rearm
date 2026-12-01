@@ -882,7 +882,7 @@
                         Writing: level
                         <strong>{{ levelOfSupportLabel(bulkForm.levelOfSupport) }}</strong>;
                         justification <strong>"{{ bulkForm.justification || '(none)' }}"</strong>;
-                        claim is about
+                        whose component
                         <strong>{{ partyLabel(bulkForm.party) }}</strong>
                         <span v-if="bulkForm.endOfSupportMode === 'UNKNOWN'">; end of support not available
                             (<strong>{{ justifiedUnknownLabel(bulkForm.endOfSupportUnknownCode) }}</strong>)</span>
@@ -920,7 +920,7 @@
                         Writing: level
                         <strong>{{ levelOfSupportLabel(bulkForm.levelOfSupport) }}</strong>;
                         justification <strong>"{{ bulkForm.justification || '(none)' }}"</strong>;
-                        claim is about
+                        whose component
                         <strong>{{ partyLabel(bulkForm.party) }}</strong>
                         <span v-if="bulkForm.endOfSupportMode === 'UNKNOWN'">; end of support not available
                             (<strong>{{ justifiedUnknownLabel(bulkForm.endOfSupportUnknownCode) }}</strong>)</span>
