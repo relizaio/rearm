@@ -10,7 +10,7 @@ installation; the feature itself is described on that page.
 ## What is called
 
 The TEA server root of each upstream source an organization administrator adds, and the hosts its
-answers point at: redirects, and documents the server names by an address of its own. Ingesting one
+answers point at: redirects, and documents the server links to on another host. Ingesting one
 release by its TEI also reads `https://<TEI domain>/.well-known/tea` of the domain the TEI names. The requests
 are made by the rebom pod, which runs the ReARM CLI's [TEA machine mode](./rearmcli#tea-machine-mode-and-oolong).
 The ReARM backend never connects to a TEA server.

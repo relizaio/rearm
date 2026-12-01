@@ -2,7 +2,8 @@
 
 ::: warning ReARM Pro only
 Email delivery is configured in the global administrator's **System Settings**. ReARM Community
-Edition has no way to set it, so a ReARM CE installation sends no email.
+Edition has no way to set it: the System Settings form is shown in CE, but saving it fails, and a
+ReARM CE installation sends no email.
 :::
 
 ReARM sends email through one instance-wide provider: an SMTP server or SendGrid.

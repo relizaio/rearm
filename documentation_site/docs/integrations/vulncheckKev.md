@@ -12,7 +12,8 @@ until an organization administrator sets a VulnCheck API token.
 
 The ReARM backend reads `https://api.vulncheck.com/v3/index/vulncheck-kev`, page by page (1000
 entries per page), with the organization's token as an `Authorization: Bearer` header. If a page
-fetch fails, nothing from that sync is applied, and the KEV data already stored is kept.
+fetch fails, nothing from that sync is applied, and the KEV data already stored is kept. Reading
+stops at an empty page or after 50 pages.
 
 ## When
 
