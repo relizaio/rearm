@@ -124,14 +124,22 @@
         <n-modal :show="reasonForm !== null" preset="card" title="Change reason" style="max-width: 640px" data-testid="draft-reason-modal"
             :mask-closable="!acts.busy.value" @update:show="(v: boolean) => { if (!v) closeReasonForm() }">
             <div v-if="reasonForm" data-testid="draft-reason-form">
-                <n-space vertical>
-                    <n-select data-testid="draft-reason-edit-category" v-model:value="reasonFields.reasonCategory" :options="reasonFields.reasonOptions"
-                        :disabled="!reasonFields.hasHead" placeholder="Reason" />
-                    <n-input data-testid="draft-reason-edit-text" v-model:value="reasonFields.reasonText" type="textarea" :rows="3"
-                        :maxlength="SUBMISSION_REASON_MAX" show-count placeholder="Reason text" @update:value="reasonError = null" />
-                    <div v-if="reasonProblem" data-testid="draft-reason-edit-problem" class="text-muted">{{ reasonProblem }}</div>
-                    <n-alert v-if="reasonError" data-testid="draft-reason-edit-error" type="error" :show-icon="true">{{ reasonError }}</n-alert>
-                </n-space>
+                <!-- FDAW-172 3.3 (FDAW-173 merged first): the same labels as the Start draft form. A plain flex column, not
+                     n-space, for the reason of T-1: the problem line and the error alert can change in one update. -->
+                <n-form label-placement="top" :show-feedback="false">
+                    <div class="draft-reason-edit-fields" data-testid="draft-reason-edit-fields">
+                        <n-form-item :label="DRAFT_REASON_LABEL">
+                            <n-select data-testid="draft-reason-edit-category" v-model:value="reasonFields.reasonCategory" :options="reasonFields.reasonOptions"
+                                :disabled="!reasonFields.hasHead" :placeholder="DRAFT_REASON_LABEL" />
+                        </n-form-item>
+                        <n-form-item :label="DRAFT_REASON_TEXT_LABEL">
+                            <n-input data-testid="draft-reason-edit-text" v-model:value="reasonFields.reasonText" type="textarea" :rows="3"
+                                :maxlength="SUBMISSION_REASON_MAX" show-count :placeholder="DRAFT_REASON_TEXT_LABEL" @update:value="reasonError = null" />
+                        </n-form-item>
+                        <div v-if="reasonProblem" data-testid="draft-reason-edit-problem" class="text-muted">{{ reasonProblem }}</div>
+                        <n-alert v-if="reasonError" data-testid="draft-reason-edit-error" type="error" :show-icon="true">{{ reasonError }}</n-alert>
+                    </div>
+                </n-form>
             </div>
             <template #footer>
                 <n-space justify="end">
@@ -1026,14 +1034,14 @@ defineExpose({ read })
 .narrative-line {
     margin-top: 8px;
 }
-/* FDAW-172 T-1: the Record as sent fields, spaced as n-space vertical (medium, 8px) without its item keys */
-.record-sent-fields {
+/* FDAW-172 T-1: the Record as sent and Change reason fields, spaced as n-space vertical (medium, 8px) without its item keys */
+.record-sent-fields, .draft-reason-edit-fields {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
     gap: 8px;
 }
-.record-sent-fields > .n-form-item {
+.record-sent-fields > .n-form-item, .draft-reason-edit-fields > .n-form-item, .draft-reason-edit-fields > .n-alert {
     align-self: stretch;
 }
 </style>
