@@ -756,12 +756,8 @@
                                     :value="o.value" :label="o.label" />
                             </n-radio-group>
                         </n-form-item>
-                        <n-space v-if="bulkSelector.form !== 'EXPLICIT'" style="margin-bottom: 12px;">
-                            <n-input v-model:value="bulkSelector.type" size="small" style="width: 220px;"
-                                placeholder="Ecosystem (purl type), e.g. deb" />
-                            <n-input v-if="bulkSelector.form === 'NAMESPACE'" v-model:value="bulkSelector.namespace"
-                                size="small" style="width: 220px;" placeholder="Namespace, e.g. debian" />
-                        </n-space>
+                        <bulk-ecosystem-fields :choice="bulkSelector" :rows="bulkNeedsRows" where="release"
+                            :disabled="bulk.collecting.value || !canWriteOrg" />
                         <n-form-item v-if="bulkSelector.form !== 'EXPLICIT'" label="Scope">
                             <n-radio-group v-model:value="bulkSelector.scope" size="small"
                                 data-testid="bulk-selector-scope">
@@ -769,15 +765,22 @@
                                     :label="o.label" />
                             </n-radio-group>
                         </n-form-item>
+                        <!-- What still needs a support fact in this release, by the kind the form makes (FDAW-171 3.4). -->
+                        <bulk-needs-list :summary="bulkSupportNeeds" :loading="bulkNeedsLoading"
+                            :error="bulkNeedsError" :too-many="bulkNeeds?.tooMany === true"
+                            :other="bulkSupportOtherLine" :note="bulkSupportNeedsNote" />
                         <n-form-item label="Level of support">
-                            <n-select v-model:value="bulkForm.levelOfSupport"
-                                :options="LEVEL_OF_SUPPORT_OPTIONS" placeholder="Not stated" />
+                            <n-select v-model:value="bulkForm.levelOfSupport" clearable
+                                :options="LEVEL_OF_SUPPORT_OPTIONS" placeholder="Choose a level (optional)" />
                         </n-form-item>
-                        <n-form-item label="Who the claim is about">
-                            <n-select v-model:value="bulkForm.party"
-                                :options="PARTY_OPTIONS" placeholder="Unknown" />
+                        <n-form-item :label="SUPPORT_PARTY_LABEL" :feedback="SUPPORT_PARTY_HELP">
+                            <n-select v-model:value="bulkForm.party" clearable
+                                :options="PARTY_OPTIONS" placeholder="Choose (optional)" />
                         </n-form-item>
-                        <n-form-item label="Justification (exported, customer-visible)">
+                        <div data-testid="bulk-text-legend" style="font-size: 12px; color: #8a8a8a; margin-bottom: 8px;">
+                            {{ BULK_TEXT_LEGEND }}</div>
+                        <n-form-item :feedback="SUPPORT_JUSTIFICATION_HELP">
+                            <template #label><bulk-text-label name="Justification" kind="EXPORTED" /></template>
                             <n-input v-model:value="bulkForm.justification" type="textarea"
                                 :rows="3"
                                 placeholder="Must be true of EVERY component in the selection." />
@@ -799,7 +802,10 @@
                                 <n-select v-model:value="bulkForm.endOfSupportUnknownCode"
                                     :options="END_OF_SUPPORT_UNKNOWN_OPTIONS" placeholder="Choose a reason" />
                             </n-form-item>
-                            <n-form-item label="Explanation (required for Other; stays in ReARM)">
+                            <n-form-item :show-require-mark="bulkForm.endOfSupportUnknownCode === 'OTHER'"
+                                :feedback="EOS_UNKNOWN_TEXT_HELP">
+                                <template #label>
+                                    <bulk-text-label name="Explanation (required for Other)" kind="KEPT" /></template>
                                 <n-input v-model:value="bulkForm.endOfSupportUnknownText" type="textarea" :rows="2" />
                             </n-form-item>
                         </template>
@@ -810,13 +816,17 @@
                             drives each component's derived support status and device-risk
                             verdict. Only set it if it is true of all of them.
                         </n-alert>
-                        <n-form-item label="Reason for this sweep (audit only, never exported)">
+                        <n-form-item show-require-mark :feedback="SUPPORT_REASON_HELP">
+                            <template #label><bulk-text-label name="Audit note (required)" kind="AUDIT" /></template>
                             <n-input v-model:value="bulkForm.reason"
                                 placeholder="Why this batch is being written." />
                         </n-form-item>
                     </n-form>
-                    <n-alert v-for="e in bulkErrors" :key="e" type="error" :show-icon="false"
-                        style="margin-top: 8px; font-size: 12px;">{{ e }}</n-alert>
+                    <!-- Errors only after Review (FDAW-171 3.4, item 12); once shown they follow the form live. -->
+                    <template v-if="bulkAttempted">
+                        <n-alert v-for="e in bulkErrors" :key="e" type="error" :show-icon="false"
+                            style="margin-top: 8px; font-size: 12px;">{{ e }}</n-alert>
+                    </template>
                     <n-alert v-if="bulk.error.value" type="error" :show-icon="true"
                         style="margin-top: 8px;">{{ bulk.error.value }}</n-alert>
                 </div>
@@ -827,6 +837,10 @@
                         style="margin-bottom: 12px;">
                         <div style="font-size: 14px; font-weight: 600;" data-testid="bulk-selector-count">
                             {{ bulkSupplierCountLine }}
+                        </div>
+                        <div v-if="bulkSelectorCount && !bulkSelectorCount.overCap && bulkSelectorCount.matched > 0"
+                            style="font-size: 12px; color: #8a8a8a;" data-testid="bulk-selector-skip-note">
+                            {{ selectorSkipNote('supplier') }}
                         </div>
                         <div style="font-size: 12px; margin-top: 6px;">
                             Selector <strong>{{ bulkSupplierSelector.form === 'TYPE' ? 'ecosystem' : 'namespace' }}
@@ -851,6 +865,10 @@
                         style="margin-bottom: 12px;">
                         <div style="font-size: 14px; font-weight: 600;" data-testid="bulk-selector-count">
                             {{ bulkSelectorCountLine }}
+                        </div>
+                        <div v-if="bulkSelectorCount && !bulkSelectorCount.overCap && bulkSelectorCount.matched > 0"
+                            style="font-size: 12px; color: #8a8a8a;" data-testid="bulk-selector-skip-note">
+                            {{ selectorSkipNote('support', bulkSupportKind) }}
                         </div>
                         <div style="font-size: 12px; margin-top: 6px;">
                             Selector <strong>{{ bulkSelector.form === 'TYPE' ? 'ecosystem' : 'namespace' }}
@@ -1019,30 +1037,34 @@
                                     :value="o.value" :label="o.label" />
                             </n-radio-group>
                         </n-form-item>
-                        <n-space style="margin-bottom: 12px;">
-                            <n-input v-model:value="bulkSupplierSelector.type" size="small" style="width: 220px;"
-                                placeholder="Ecosystem (purl type), e.g. deb" />
-                            <n-input v-if="bulkSupplierSelector.form === 'NAMESPACE'"
-                                v-model:value="bulkSupplierSelector.namespace"
-                                size="small" style="width: 220px;" placeholder="Namespace, e.g. debian" />
-                        </n-space>
+                        <bulk-ecosystem-fields :choice="bulkSupplierSelector" :rows="bulkNeedsRows" where="release"
+                            :disabled="bulkSupplierCounting || !canWriteOrg" />
                         <n-form-item label="Scope">
                             <n-radio-group v-model:value="bulkSupplierSelector.scope" size="small">
                                 <n-radio v-for="o in SELECTOR_SCOPE_OPTIONS" :key="o.value" :value="o.value"
                                     :label="o.label" />
                             </n-radio-group>
                         </n-form-item>
-                        <n-form-item label="Supplier">
+                        <bulk-needs-list :summary="bulkSupplierNeeds" :loading="bulkNeedsLoading"
+                            :error="bulkNeedsError" :too-many="bulkNeeds?.tooMany === true"
+                            :note="bulkSupplierNeedsNote" />
+                        <div data-testid="bulk-text-legend" style="font-size: 12px; color: #8a8a8a; margin-bottom: 8px;">
+                            {{ BULK_TEXT_LEGEND }}</div>
+                        <n-form-item show-require-mark :feedback="SUPPLIER_VALUE_HELP">
+                            <template #label><bulk-text-label name="Supplier" kind="EXPORTED" /></template>
                             <n-input v-model:value="bulkSupplierForm.supplier" :maxlength="SUPPLIER_MAX_LENGTH"
                                 data-testid="bulk-supplier-value" placeholder="The third-party supplier's name" />
                         </n-form-item>
-                        <n-form-item label="Reason for this sweep (audit only, never exported)">
+                        <n-form-item :feedback="SUPPLIER_REASON_HELP">
+                            <template #label><bulk-text-label name="Audit note (optional)" kind="AUDIT" /></template>
                             <n-input v-model:value="bulkSupplierForm.reason" :maxlength="SUPPLIER_REASON_MAX_LENGTH"
                                 placeholder="Why this batch is being written." />
                         </n-form-item>
                     </n-form>
-                    <n-alert v-for="e in bulkSupplierErrors" :key="e" type="error" :show-icon="false"
-                        style="margin-top: 8px; font-size: 12px;">{{ e }}</n-alert>
+                    <template v-if="bulkSupplierAttempted">
+                        <n-alert v-for="e in bulkSupplierErrors" :key="e" type="error" :show-icon="false"
+                            style="margin-top: 8px; font-size: 12px;">{{ e }}</n-alert>
+                    </template>
                     <n-alert v-if="bulk.error.value" type="error" :show-icon="true"
                         style="margin-top: 8px;">{{ bulk.error.value }}</n-alert>
                 </div>
@@ -1053,11 +1075,11 @@
                             {{ bulkStage === 'done' ? 'Close' : 'Cancel' }}
                         </n-button>
                         <n-button v-if="bulkStage === 'compose' && bulkTab === 'support'" size="small" type="primary"
-                            :disabled="bulkErrors.length > 0 || bulk.collecting.value || !canWriteOrg"
+                            :disabled="bulk.collecting.value || !canWriteOrg"
                             :loading="bulk.collecting.value"
                             @click="collectBulkTargets">Review selection</n-button>
                         <n-button v-if="bulkStage === 'compose' && bulkTab === 'supplier'" size="small" type="primary"
-                            :disabled="bulkSupplierErrors.length > 0 || bulkSupplierCounting || !canWriteOrg"
+                            :disabled="bulkSupplierCounting || !canWriteOrg"
                             :loading="bulkSupplierCounting"
                             data-testid="bulk-supplier-review"
                             @click="collectSupplierCount">Review selection</n-button>
@@ -1108,11 +1130,11 @@
                              perform -- it emptied the box, sent nothing, and reported
                              success. -->
                         <n-select v-model:value="attestForm.form.levelOfSupport"
-                            :options="LEVEL_OF_SUPPORT_OPTIONS" placeholder="Not stated" />
+                            :options="LEVEL_OF_SUPPORT_OPTIONS" placeholder="Choose a level" />
                     </n-form-item>
-                    <n-form-item label="Who the claim is about">
+                    <n-form-item :label="SUPPORT_PARTY_LABEL" :feedback="SUPPORT_PARTY_HELP">
                         <n-select v-model:value="attestForm.form.party"
-                            :options="PARTY_OPTIONS" placeholder="Unknown" />
+                            :options="PARTY_OPTIONS" placeholder="Choose (optional)" />
                     </n-form-item>
                     <n-form-item label="Justification (basis for the claim -- exported)">
                         <n-input v-model:value="attestForm.form.justification" type="textarea"
@@ -2871,12 +2893,12 @@ import submissionQueries from '@/utils/submissionQueries'
 import { FDA_PREMARKET_SWITCH_OFF, fdaPremarketSwitchOf, FdaPremarketSwitchState } from '@/utils/fdaPremarketSwitch'
 import { coverageDisplay } from '@/utils/supportCoverageDisplay'
 import type { CoverageDisplay } from '@/utils/supportCoverageDisplay'
-import { useBulkAttest, validateBulkInput, emptyBulkForm, groupNotWritten } from '@/utils/useBulkAttest'
+import { useBulkAttest, validateBulkInput, emptyBulkForm, groupNotWritten, bulkSupportVariables } from '@/utils/useBulkAttest'
 import { hasOrgWrite, orgWriteSentence } from '@/utils/orgWrite'
 import { canWriteFindingAnalysis } from '@/utils/assessmentFields'
 import { componentPageWritable } from '@/utils/componentWrite'
 import { SELECTOR_FORM_OPTIONS, SELECTOR_SCOPE_OPTIONS, SELECTOR_OVER_CAP_TEXT, emptySelectorChoice, fetchSelectorCount,
-    isSelectorForm, selectorCountText, selectorLabel, submitBySelector, validateSelector,
+    isSelectorForm, selectorCountText, selectorLabel, selectorNoMatchText, selectorSkipNote, submitBySelector, validateSelector,
     SUPPLIER_SELECTOR_FORM_OPTIONS, SUPPLIER_SELECTOR_OVER_CAP_TEXT, SUPPLIER_MAX_LENGTH, SUPPLIER_REASON_MAX_LENGTH, emptySupplierSelectorChoice,
     emptySupplierForm, submitSupplierBySelector, validateSupplierSweep } from '@/utils/bulkSelectorForm'
 import type { BulkSelectorChoice, BulkSupplierInput, SelectorCount } from '@/utils/bulkSelectorForm'
@@ -2894,6 +2916,14 @@ import { VENDORED_COPY_FROM_HINT, VENDORED_COPY_FROM_LABEL, VENDORED_EMPTY_TEXT,
 import type { VendoredDescribeForm, VendoredEditorSeed, VendoredRow } from '@/utils/vendoredComponents'
 import { END_OF_SUPPORT_CODES, justifiedUnknownLabel, justifiedUnknownOptions } from '@/utils/justifiedUnknownLabels'
 import MissingHashesPanel from '@/components/MissingHashesPanel.vue'
+import BulkEcosystemFields from '@/components/BulkEcosystemFields.vue'
+import BulkNeedsList from '@/components/BulkNeedsList.vue'
+import BulkTextLabel from '@/components/BulkTextLabel.vue'
+import { NEEDS_ORG_SCOPE_NOTE, NEEDS_SUPPLIER_NOTE, endOfSupportNeedRows, levelNeedRows, loadReleaseNeeds, matchingRows,
+    needsShownNote, needsSummary, otherSupportNeedLine, supplierNeedRows, supportSweepKind } from '@/utils/bulkNeeds'
+import type { ReleaseNeeds, ReleaseNeedsRow, SupportSweepKind } from '@/utils/bulkNeeds'
+import { BULK_TEXT_LEGEND, EOS_UNKNOWN_TEXT_HELP, SUPPLIER_REASON_HELP, SUPPLIER_VALUE_HELP, SUPPORT_JUSTIFICATION_HELP,
+    SUPPORT_PARTY_HELP, SUPPORT_PARTY_LABEL, SUPPORT_REASON_HELP } from '@/utils/bulkTextKinds'
 import type { BulkAttestInput, BulkCollectResult, BulkOutcome, NotWrittenGroup } from '@/utils/useBulkAttest'
 import { useAttestationForm } from '@/utils/useAttestationForm'
 import type { AttestTarget } from '@/utils/useAttestationForm'
@@ -5651,12 +5681,82 @@ const bulkSupplierCounting: Ref<boolean> = ref(false)
 const bulkResultHalf: Ref<'support' | 'supplier'> = ref('support')
 const bulkSupplierCountLine: ComputedRef<string> = computed((): string => bulkSelectorCount.value
     ? (bulkSelectorCount.value.overCap ? SUPPLIER_SELECTOR_OVER_CAP_TEXT
-        : selectorCountText(bulkSelectorCount.value.matched, bulkSupplierSelector.scope))
+        : bulkSelectorCount.value.matched === 0
+            ? selectorNoMatchText(bulkSupplierSelector, bulkSupplierSelector.scope)
+            : selectorCountText(bulkSelectorCount.value.matched, bulkSupplierSelector.scope))
     : '')
 const bulkSelectorCountLine: ComputedRef<string> = computed((): string => bulkSelectorCount.value
     ? (bulkSelectorCount.value.overCap ? SELECTOR_OVER_CAP_TEXT
-        : selectorCountText(bulkSelectorCount.value.matched, bulkSelector.scope))
+        : bulkSelectorCount.value.matched === 0
+            ? selectorNoMatchText(bulkSelector, bulkSelector.scope)
+            : selectorCountText(bulkSelectorCount.value.matched, bulkSelector.scope))
     : '')
+
+// What still needs each fact in this release (FDAW-171 3.4). The rules are in bulkNeeds.ts; this loads and shows.
+const bulkNeeds: Ref<ReleaseNeeds | null> = ref(null)
+const bulkNeedsLoading: Ref<boolean> = ref(false)
+const bulkNeedsError: Ref<string | null> = ref(null)
+/** Errors render only once Review was clicked (item 12); reset at open and on a change of half. */
+const bulkAttempted: Ref<boolean> = ref(false)
+const bulkSupplierAttempted: Ref<boolean> = ref(false)
+/** The rows the ecosystem fields offer from; null while loading, on error or above the cap. */
+const bulkNeedsRows: ComputedRef<ReleaseNeedsRow[] | null> = computed(() =>
+    (bulkNeeds.value && !bulkNeeds.value.tooMany ? bulkNeeds.value.rows : null))
+/** The kind the server will give the support sweep, over the variables the write sends (F-1). */
+const bulkSupportKind: ComputedRef<SupportSweepKind> = computed(() => supportSweepKind(bulkSupportVariables(bulkForm)))
+const bulkLevelNeedRows: ComputedRef<ReleaseNeedsRow[]> = computed(() => (bulkNeedsRows.value && bulkNeeds.value
+    ? levelNeedRows(bulkNeedsRows.value, bulkNeeds.value.unattested) : []))
+const bulkEosNeedRows: ComputedRef<ReleaseNeedsRow[]> = computed(() =>
+    (bulkNeedsRows.value ? endOfSupportNeedRows(bulkNeedsRows.value) : []))
+const bulkSupportNeeds = computed(() => {
+    if (!bulkNeedsRows.value) return null
+    const eos = bulkSupportKind.value === 'END_OF_SUPPORT'
+    const all = eos ? bulkEosNeedRows.value : bulkLevelNeedRows.value
+    return needsSummary(all, matchingRows(all, bulkSelector), eos ? 'endOfSupport' : 'support', bulkSelector)
+})
+const bulkSupportOtherLine: ComputedRef<string | null> = computed(() => (bulkNeedsRows.value
+    ? otherSupportNeedLine(bulkSupportKind.value, bulkLevelNeedRows.value.length, bulkEosNeedRows.value.length)
+    : null))
+const bulkSupportNeedsNote: ComputedRef<string | null> = computed(() => {
+    if (!isSelectorForm(bulkSelector)) return needsShownNote(filterLabel(sbomAppliedFilter.value))
+    return bulkSelector.scope === 'ORGANIZATION' ? NEEDS_ORG_SCOPE_NOTE : null
+})
+const bulkSupplierNeeds = computed(() => {
+    if (!bulkNeedsRows.value) return null
+    const all = supplierNeedRows(bulkNeedsRows.value)
+    return needsSummary(all, matchingRows(all, bulkSupplierSelector), 'supplier', bulkSupplierSelector)
+})
+const bulkSupplierNeedsNote: ComputedRef<string> = computed(() =>
+    (bulkSupplierSelector.scope === 'ORGANIZATION' ? NEEDS_ORG_SCOPE_NOTE + ' ' : '') + NEEDS_SUPPLIER_NOTE)
+
+/**
+ * Loads the needs lists. Its own generation counter (F-3): collectBulkTargets and collectSupplierCount bump
+ * bulkGen on every Review, so sharing it would drop a load a Review overtakes. Only a newer refreshBulkNeeds
+ * supersedes a load, and that one owns bulkNeedsLoading from then on.
+ */
+let bulkNeedsGen = 0
+async function refreshBulkNeeds () {
+    const gen = ++bulkNeedsGen
+    bulkNeedsLoading.value = true
+    bulkNeedsError.value = null
+    try {
+        const needs = await loadReleaseNeeds(graphqlClient as any, updatedRelease.value.uuid)
+        if (gen === bulkNeedsGen) bulkNeeds.value = needs
+    } catch (err: any) {
+        if (gen === bulkNeedsGen) {
+            bulkNeeds.value = null
+            bulkNeedsError.value = commonFunctions.parseGraphQLError(err?.message || String(err))
+        }
+    } finally {
+        if (gen === bulkNeedsGen) bulkNeedsLoading.value = false
+    }
+}
+
+// A change of half starts its errors hidden again (item 12).
+watch(bulkTab, () => {
+    bulkAttempted.value = false
+    bulkSupplierAttempted.value = false
+})
 const END_OF_SUPPORT_UNKNOWN_OPTIONS = justifiedUnknownOptions(END_OF_SUPPORT_CODES)
 
 /** Failures grouped by message: 800 identical validation errors are one line, not 800. */
@@ -5719,7 +5819,10 @@ function openBulkAttest (half: 'support' | 'hashes' | 'supplier' = 'support') {
     bulkSupplierCounting.value = false
     bulkSelectorCount.value = null
     bulkTab.value = half
+    bulkAttempted.value = false
+    bulkSupplierAttempted.value = false
     bulkModalOpen.value = true
+    if (updatedRelease.value?.uuid) refreshBulkNeeds()
 }
 
 /**
@@ -5762,6 +5865,9 @@ let bulkGen = 0
 
 async function collectBulkTargets () {
     if (!updatedRelease.value?.uuid) return
+    // Review is enabled on an invalid form so the errors can show (FDAW-171 D-6): show them and stop.
+    bulkAttempted.value = true
+    if (bulkErrors.value.length) return
     // Generation guard, same as attestGen below and for the same reason -- which I had
     // already fixed once in this file and did not carry across. The walk is awaited and the
     // modal stays closable while it runs, so closing and reopening lets a late collect land
@@ -5826,6 +5932,7 @@ async function runBulkAttest () {
             { ...bulkForm, assessedAt: bulkAssessedAt.value }, bulkCollected.value.filter)
     }
     bulkStage.value = 'done'
+    refreshBulkNeeds()
     // The gauge and the list both moved. Reported separately from the write, same as the
     // per-component path below: a stale list after 800 successful attestations is not a
     // failed sweep, and a bare red "Error" over "800 attested." leaves the operator unable
@@ -5844,6 +5951,7 @@ async function runBulkAttest () {
  * sweep will send (supportBulkSelectorCount, the support half's query and gate). No walk.
  */
 async function collectSupplierCount () {
+    bulkSupplierAttempted.value = true
     if (!updatedRelease.value?.uuid || bulkSupplierErrors.value.length || !canWriteOrg.value) return
     const gen = ++bulkGen
     bulk.error.value = null
@@ -5876,6 +5984,7 @@ async function runBulkSupplier () {
         bulk.submitting.value = false
     }
     bulkStage.value = 'done'
+    refreshBulkNeeds()
 }
 
 // Per-component attestation form (FDA-Readiness-1 PR5.3).

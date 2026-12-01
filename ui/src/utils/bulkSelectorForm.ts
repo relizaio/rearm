@@ -95,6 +95,30 @@ export function selectorCountText (matched: number, scope: BulkSelectorScope): s
     return `Matches ${matched} ${matched === 1 ? 'component' : 'components'} ${where}`
 }
 
+/** The count line at zero (FDAW-171 3.4): names the selector, never "Matches 0". */
+export function selectorNoMatchText (choice: BulkSelectorChoice, scope: BulkSelectorScope): string {
+    const what = choice.form === 'NAMESPACE' ? 'namespace' : 'ecosystem'
+    const where = scope === 'RELEASE' ? 'in this release' : 'across the organization'
+    return `No component matches ${what} ${selectorLabel(choice)} ${where}`
+}
+
+/**
+ * The grey line under a non-zero confirm count (FDAW-171 3.4, F-2): the server counts every non-root match,
+ * so the line says what that number includes and what the sweep does with it.
+ */
+export function selectorSkipNote (half: 'support' | 'supplier', kind: 'LEVEL' | 'END_OF_SUPPORT' = 'LEVEL'): string {
+    if (half === 'supplier') {
+        return 'This count includes components that already have a supplier entered in ReARM; the sweep skips them. A'
+            + ' component whose supplier comes from an overlay rule is written: this supplier replaces the rule\'s.'
+    }
+    if (kind === 'END_OF_SUPPORT') {
+        return 'This count includes components that already hold an end-of-support date or reason; the sweep skips'
+            + ' them and the result lists them as skipped.'
+    }
+    return 'This count includes components that already hold a support attestation; the sweep skips them and the'
+        + ' result lists them as skipped.'
+}
+
 export const SUPPORT_BULK_SELECTOR_COUNT = gql`
     query supportBulkSelectorCount($orgUuid: ID!, $selector: SupportBulkSelectorInput!, $releaseUuid: ID) {
         supportBulkSelectorCount(orgUuid: $orgUuid, selector: $selector, releaseUuid: $releaseUuid) {

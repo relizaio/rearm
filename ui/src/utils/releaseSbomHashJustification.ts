@@ -79,9 +79,27 @@ export const BULK_HASH_JUSTIFICATION_BY_SELECTOR = gql`
 
 type QueryClient = { query (opts: any): Promise<{ data?: any }> }
 
-/** The select label of a head: profile name, version n, how many nodes lack a hash. */
+/**
+ * The select label of a head, shown only when there are two or more (FDAW-171 3.5, D-4): the profile name is
+ * there only to tell two heads apart.
+ */
 export function headLabel (h: ReleaseSbomHead): string {
-    return `${h.profileName}, version ${h.latestVersion}, ${h.hashlessCount} without a hash`
+    return `SBOM profile ${h.profileName}: version ${h.latestVersion}, ${h.hashlessCount} without a hash`
+}
+
+/** The one line that replaces the select when the release has one head; no profile name. */
+export function singleHeadLine (h: ReleaseSbomHead): string {
+    return `Release SBOM version ${h.latestVersion}: ${h.hashlessCount} ${h.hashlessCount === 1 ? 'component' : 'components'}`
+        + ' without a hash'
+}
+
+/** The grey line under a non-zero Count matches (FDAW-171 3.5, F-2). */
+export const HASH_SELECTOR_SKIP_NOTE = 'This count includes components that already have a justification; Justify'
+    + ' keeps theirs and writes the others.'
+
+/** Count matches at zero (FDAW-171 3.5). */
+export function hashNoMatchText (label: string): string {
+    return `No component without a hash matches ${label} in this release SBOM.`
 }
 
 /** `left as justified` entries of a result: the keys a sweep did not replace. */
