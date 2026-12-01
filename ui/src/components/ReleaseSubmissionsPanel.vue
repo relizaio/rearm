@@ -154,9 +154,11 @@
             :mask-closable="!acts.busy.value" @update:show="(v: boolean) => { if (!v) closeSentForms() }">
             <div v-if="recordSentForm" data-testid="submission-record-sent-form">
                 <p class="text-muted">Records v{{ recordSentForm.head?.latestVersion }} as sent to FDA.</p>
-                <!-- FDAW-172 3.3: labelled fields; the type's help line, and a link to FDA's page once a type is chosen -->
+                <!-- FDAW-172 3.3: labelled fields; the type's help line, and a link to FDA's page once a type is chosen.
+                     T-1 (tester run 1): a plain flex column, not n-space: NSpace keys every item wrapper 1, so the link
+                     appearing while the problem line went duplicated the FDA number field. -->
                 <n-form label-placement="top" :show-feedback="false">
-                    <n-space vertical>
+                    <div class="record-sent-fields" data-testid="record-sent-fields">
                         <n-form-item label="Sent date">
                             <n-date-picker data-testid="record-sent-date" v-model:formatted-value="sentFields.sentDate" type="date"
                                 value-format="yyyy-MM-dd" placeholder="Sent date" />
@@ -173,7 +175,7 @@
                                 placeholder="FDA number (optional)" />
                         </n-form-item>
                         <div v-if="recordSentError" data-testid="record-sent-problem" class="text-muted">{{ recordSentError }}</div>
-                    </n-space>
+                    </div>
                 </n-form>
             </div>
             <template #footer>
@@ -961,5 +963,15 @@ defineExpose({ read })
 }
 .narrative-line {
     margin-top: 8px;
+}
+/* FDAW-172 T-1: the Record as sent fields, spaced as n-space vertical (medium, 8px) without its item keys */
+.record-sent-fields {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+}
+.record-sent-fields > .n-form-item {
+    align-self: stretch;
 }
 </style>

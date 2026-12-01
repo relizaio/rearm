@@ -1659,6 +1659,44 @@ describe('ReleaseSubmissionsPanel: form labels and the submission-type help (FDA
         w.unmount()
     })
 
+    // FDAW-172 T-1 (tester run 1): choosing a type adds the link while the problem line goes; under NSpace (every item
+    // wrapper keyed 1) that update duplicated the FDA number field. The fields keep one of each through every change.
+    it('Record as sent: one of each field, in order, after a type is chosen, changed, a number typed and the date cleared', async () => {
+        install({ SubmissionsOfRelease: { data: { submissionsOfRelease: [FINAL_S1] } } })
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
+        await button(w, 'submission-record-sent').trigger('click')
+        await flushPromises()
+        const form = () => w.find('[data-testid="submission-record-sent-form"]')
+        const order = () => form().findAll('[data-testid^="record-sent-"]').map((e: any) => e.attributes('data-testid'))
+            .filter((id: string, i: number, all: string[]) => id !== 'record-sent-fields' && (all.indexOf(id) === i || id === 'record-sent-number'))
+        const fieldIds = ['record-sent-date', 'record-sent-type', 'record-sent-type-help']
+        const numberInputs = () => form().findAll('[data-testid="record-sent-number"]').length
+        const datePickerOf = (id: string) => w.findAllComponents({ name: 'DatePicker' }).find((c: any) => c.attributes('data-testid') === id)
+        expect(order()).toEqual([...fieldIds, 'record-sent-number', 'record-sent-problem'])
+        const steps: [string, () => unknown, string[]][] = [
+            ['type chosen', () => selectOf(w, 'record-sent-type')!.vm.$emit('update:value', 'K510_SPECIAL'),
+                [...fieldIds, 'record-sent-type-link', 'record-sent-number']],
+            ['type changed', () => selectOf(w, 'record-sent-type')!.vm.$emit('update:value', 'PMA'),
+                [...fieldIds, 'record-sent-type-link', 'record-sent-number']],
+            ['number typed', () => form().find('[data-testid="record-sent-number"] input').setValue('K261234'),
+                [...fieldIds, 'record-sent-type-link', 'record-sent-number']],
+            ['date cleared', () => datePickerOf('record-sent-date')!.vm.$emit('update:formatted-value', null),
+                [...fieldIds, 'record-sent-type-link', 'record-sent-number', 'record-sent-problem']],
+        ]
+        for (const [step, act, want] of steps) {
+            await act()
+            await flushPromises()
+            expect(labels(w, 'submission-record-sent-form'), step).toEqual(['Sent date', 'Submission type', 'FDA number (optional)'])
+            expect(numberInputs(), step).toBe(1)
+            expect(order(), step).toEqual(want)
+        }
+        // Inside the form only: the head's own action n-space (submission-actions, not part of this change) warns at base too.
+        expect(warn.mock.calls.map(c => c.map(String).join(' ')).filter(m => m.includes('Duplicate keys') && m.includes('<Form'))).toEqual([])
+        warn.mockRestore()
+        w.unmount()
+    })
+
     it('Start draft: the labels Reason, Reason text and Replaces (optional), every field still found', async () => {
         install({ SubmissionsOfRelease: { data: { submissionsOfRelease: [FINAL_S1] } } })
         const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
