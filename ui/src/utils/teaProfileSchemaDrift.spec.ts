@@ -328,7 +328,9 @@ const ceMutation = (name: string) => Boolean(ceSchema.getMutationType()?.getFiel
 // The CE canary of each submission document (FDAW-32 3.2): the CE catch-up turns them true with no UI edit.
 const ceHeadsCanary = () => ceServesSubmissions() && ceFieldOf('Submission', 'lastAct') && ceFieldOf('SubmissionVersion', 'confirmations')
     && ceFieldOf('SubmissionVersion', 'checkSummary')
+// FDAW-173: the draft reads select its acts' reason fields, which the CE schema gains with the end-of-board CE sync
 const ceDraftCanary = () => ceFieldOf('DraftBuild', 'diff') && ceFieldOf('SubmissionDraft', 'changesSinceBuild')
+    && ceFieldOf('SubmissionAct', 'previousReasonText')
 const SUBMISSION_CANARIES: Record<string, () => boolean> = {
     SubmissionsOfComponentGql: ceHeadsCanary,
     SubmissionsOfReleaseGql: ceHeadsCanary,
@@ -484,10 +486,12 @@ const SUBMISSION_KEYS = ['SubmissionsOfComponentGql', 'SubmissionsOfReleaseGql',
     'CancelSubmissionGql', 'OrgSecondConfirmerGql', 'UpdateSecondConfirmerGql', 'SubmissionReleasesOfBranchGql',
     'ReleaseRegulatoryPackageKindsGql', 'ComponentRegulatoryPackageKindsGql', 'SubmissionVersionCheckRerunGql',
     // FDAW-10 3.7: the four acts on a Final or Sent head, appended so the first eighteen keep their places
-    'RecordSubmissionSentGql', 'AddFdaNumberGql', 'AddTimelineEntryGql', 'WithdrawSubmissionGql']
+    'RecordSubmissionSentGql', 'AddFdaNumberGql', 'AddTimelineEntryGql', 'WithdrawSubmissionGql',
+    // FDAW-173 3.3: Change reason, appended so the others keep their places
+    'ChangeDraftReasonGql']
 const ACT_MUTATIONS = ['StartDraftGql', 'RebuildDraftGql', 'DiscardDraftGql', 'ConfirmDraftGql', 'ReturnDraftToEditingGql',
     'FinalizeDraftGql', 'CancelSubmissionGql', 'RecordSubmissionSentGql', 'AddFdaNumberGql', 'AddTimelineEntryGql',
-    'WithdrawSubmissionGql']
+    'WithdrawSubmissionGql', 'ChangeDraftReasonGql']
 // The four words of the one-click surface, spelled in parts so that row 11 (c)'s grep over ui/src finds none of
 // them, this spec included. withdrawSubmission is served again since FDAW-10 (a Sent version, with its date).
 const GONE_WORDS = ['lastAct' + 'Kind', 'create' + 'Submission', 'resubmit' + 'Submission', 'submission' + 'Preview']
@@ -501,11 +505,11 @@ const resultFields = (doc: any): string[] => doc.definitions
 describe('the draft flow submission documents (FDAW-32 row 1)', () => {
     const docs = submissionQueries as Record<string, any>
 
-    it('(b) the default export holds the twenty-two documents in order', () => {
+    it('(b) the default export holds the twenty-three documents in order', () => {
         expect(Object.keys(submissionQueries)).toEqual(SUBMISSION_KEYS)
     })
 
-    it.runIf(proSchema)('(c) each of the twenty-two validates against the Pro schema', () => {
+    it.runIf(proSchema)('(c) each of the twenty-three validates against the Pro schema', () => {
         for (const k of SUBMISSION_KEYS) expect([k, validate(proSchema!, docs[k]).map(e => e.message)]).toEqual([k, []])
     })
 
