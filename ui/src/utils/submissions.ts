@@ -108,6 +108,38 @@ export const FDA_SUBMISSION_TYPE_LABELS: Record<string, string> = {
     PRE_SUBMISSION: 'Pre-Submission',
 }
 
+const FDA_510K_HELP = { text: "FDA's page on the Premarket Notification 510(k), with its Special and Abbreviated programs",
+    url: 'https://www.fda.gov/medical-devices/premarket-submissions-selecting-and-preparing-correct-submission/premarket-notification-510k' }
+const FDA_PMA_HELP = { text: "FDA's page on Premarket Approval (PMA)",
+    url: 'https://www.fda.gov/medical-devices/premarket-submissions-selecting-and-preparing-correct-submission/premarket-approval-pma' }
+const FDA_OVERVIEW_HELP = { text: "FDA's overview of premarket submissions",
+    url: 'https://www.fda.gov/medical-devices/how-study-and-market-your-device/premarket-submissions-selecting-and-preparing-correct-submission' }
+
+/**
+ * FDAW-172 3.3: per submission type, a link to FDA's own page and a one-line hint that names the page only; ReARM
+ * makes no statement of its own about a pathway. Keyed like FDA_SUBMISSION_TYPE_LABELS, in the same order.
+ */
+export const FDA_SUBMISSION_TYPE_HELP: Record<string, { text: string, url: string }> = {
+    K510_TRADITIONAL: FDA_510K_HELP,
+    K510_SPECIAL: FDA_510K_HELP,
+    K510_ABBREVIATED: FDA_510K_HELP,
+    DE_NOVO: { text: "FDA's page on the De Novo classification request",
+        url: 'https://www.fda.gov/medical-devices/premarket-submissions-selecting-and-preparing-correct-submission/de-novo-classification-request' },
+    PMA: FDA_PMA_HELP,
+    PMA_SUPPLEMENT: FDA_PMA_HELP,
+    PDP: FDA_OVERVIEW_HELP,
+    HDE: { text: "FDA's page on the Humanitarian Device Exemption",
+        url: 'https://www.fda.gov/medical-devices/premarket-submissions-selecting-and-preparing-correct-submission/humanitarian-device-exemption' },
+    PRE_SUBMISSION: FDA_OVERVIEW_HELP,
+}
+
+/** FDAW-172 3.3: the help line under Record as sent's submission type. */
+export const RECORD_SENT_TYPE_HELP = 'The FDA submission type this version was sent under, as your regulatory team filed it. ReARM records it and does not check it.'
+
+/** FDAW-172 3.3: the labels (and placeholders) of a draft's reason fields, the same in every form that shows them. */
+export const DRAFT_REASON_LABEL = 'Reason'
+export const DRAFT_REASON_TEXT_LABEL = 'Reason text'
+
 /** What a timeline entry on a Sent version records (TimelineEntryKind). */
 export const TIMELINE_ENTRY_KIND_LABELS: Record<string, string> = {
     AI_REQUEST_RECEIVED: 'AI request received',
