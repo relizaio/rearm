@@ -32,8 +32,18 @@ describe('the support claim conflict is wired into ReleaseView', () => {
         expect(save![0]).not.toContain('claimConflict')
     })
 
-    it('Review selection is disabled by bulkErrors, which carries validateBulkInput', () => {
-        expect(code).toMatch(/:disabled="bulkErrors\.length > 0 \|\| bulk\.collecting\.value/)
+    // FDAW-171 T-13: Review is enabled on an invalid form so the errors can show (D-6); it sets the flag and stops
+    // on bulkErrors, the confirm button stays disabled by them, and the refusal still reaches the alert.
+    it('Review selection stops on bulkErrors, which carries validateBulkInput; confirm stays disabled by them', () => {
+        const start = code.search(/\nasync function collectBulkTargets \(/)
+        expect(start).toBeGreaterThan(0)
+        const body = code.slice(start, start + code.slice(start + 1).search(/\n(async )?function /) + 1)
+        const flag = body.indexOf('bulkAttempted.value = true')
+        const stop = body.indexOf('if (bulkErrors.value.length) return')
+        expect(flag).toBeGreaterThan(0)
+        expect(stop).toBeGreaterThan(flag)
+        expect(code).toMatch(/:disabled="bulk\.submitting\.value \|\| bulkErrors\.length > 0/)
         expect(code).toMatch(/const bulkErrors[^=]*= computed\(\s*\(\): string\[\] => \[[^\]]*validateBulkInput\(bulkForm\)\]\)/)
+        expect(code).toMatch(/<template v-if="bulkAttempted">\s*<n-alert v-for="e in bulkErrors"/)
     })
 })
