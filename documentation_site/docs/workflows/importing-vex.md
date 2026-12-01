@@ -98,7 +98,7 @@ The Finding Analysis write grant each scope needs:
 | Component | the release's component | on that component, directly or through a perspective that contains it; or on the organization |
 | Branch | the organization (the branch must be the release's own) | on the organization |
 | Organization | the organization | on the organization |
-| Resource group | none | none: a VEX upload records no import result; a SAFETY_CONTEXT upload is refused |
+| Resource group | none | none: a VEX upload records no import result; a SAFETY_CONTEXT document is stored and none of its levels is imported |
 
 An organization Administrator permission covers every target, and so does a global administrator user.
 
@@ -158,7 +158,7 @@ Imported VEX statements are preserved verbatim on the proposal as `sourceStateme
 
 ## Programmatic import
 
-Direct API import isn't exposed as a separate mutation - every VEX import goes through the artifact-upload path. Both the **multipart manual** (`addArtifactManual`, used by the UI) and the **programmatic** (`addArtifactProgrammatic`, used by [rearm-cli](https://github.com/relizaio/rearm-cli) and CI integrations) paths trigger the import pipeline when the artifact's `type` is `VEX` - whether the artifact is attached to the release, a deliverable (`--deliverablearts`), or a source-code entry (`--scearts`).
+Direct API import isn't exposed as a separate mutation - every VEX import goes through the artifact-upload path. Both the **multipart manual** (`addArtifactManual`, used by the UI) and the **programmatic** (`addArtifactProgrammatic`, used by [rearm-cli](https://github.com/relizaio/rearm-cli) and CI integrations) paths trigger the import pipeline when the artifact's `type` is `VEX` - whether the artifact is attached to the release, a deliverable (`--deliverablearts`), or a source-code entry (`--scearts`). The ReARM CLI's main branch refuses a VEX on `--scearts` without `--allow-import-failure`, before anything is sent (see below).
 
 ::: warning Needs a ReARM CLI release newer than 26.11.13
 The import summary, exit code 3, `--wait-for-sbom`, `--allow-import-failure`, the refusals and the `importScope` and `importMode` fields described below are in the ReARM CLI's main branch, not in release 26.11.13. ReARM CLI 26.11.13 drops `importScope` and `importMode` without a message; with it, use the older names `vexScope` and `vexImportMode`.

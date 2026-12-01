@@ -164,8 +164,8 @@ It declares the pump firmware `pkg:generic/acme/acme-pump-firmware@3.2.0` at IEC
 
 | Limit | What happens when it is exceeded |
 |---|---|
-| document at most 5 MB; JSON nesting at most 64 levels deep | the upload is refused; nothing is imported |
-| at most 50 blueprints, 5000 assets, 8 levels per asset, 5000 levels to import in all, 64 KB of JSON per asset | the upload is refused; nothing is imported |
+| document at most 5 MB; JSON nesting at most 64 levels deep | the document is stored; none of its levels is imported |
+| at most 50 blueprints, 5000 assets, 8 levels per asset, 5000 levels to import in all, 64 KB of JSON per asset | the document is stored; none of its levels is imported |
 | level text at most 64 characters, ref ids at most 256 characters, purl at most 1024 characters | that level is ignored and counted as errored |
 
 ### One proposal per asset and scheme
@@ -227,7 +227,7 @@ Anyone who may add artifacts to the release can upload the document. Levels take
 | Component | the release's component | on that component, directly or through a perspective that contains it; or on the organization |
 | Branch | the organization (the branch must be the release's own) | on the organization |
 | Organization | the organization | on the organization |
-| Resource group | none | none: a SAFETY_CONTEXT upload is refused; a VEX upload records no import result |
+| Resource group | none | none: a SAFETY_CONTEXT document is stored and none of its levels is imported; a VEX upload records no import result |
 
 An organization Administrator permission covers every target, and so does a global administrator user. Accepting or rejecting a staged level uses the same mapping on the level's own scope target.
 
@@ -250,7 +250,7 @@ The same rule applies to VEX imports: see [Importing VEX: Who can make an import
 
 For each level of an upload, the first step that applies decides:
 
-1. The upload is refused (too large, unreadable, not CycloneDX 2.x, unsupported scope, a limit exceeded, too many pending proposals, the import aborted): nothing is stored, and the summary carries one errored entry with the message.
+1. The whole document is refused (too large, unreadable, not CycloneDX 2.x, unsupported scope, a limit exceeded, too many pending proposals, the import aborted): the document is stored, but none of its levels is imported, and the summary counts one errored statement with the message. The CLI reports `NOTHING IMPORTED: statements errored` and exits 3.
 2. The level is invalid (no scheme or level, too long, unknown scheme, an asset without exactly one component, no usable purl): it is ignored and counted as errored.
 3. The level is identical to the accepted level at the same scope target, or to a pending or rejected proposal from the same upload source ([Uploading the same document again](#re-uploading)): it is counted unchanged and nothing is written.
 4. The level is staged before the trust rules run when its component is unmatched, ambiguous or the SBOM is still being processed, when the asset declares conflicting levels, or else when the credential lacks Finding Analysis write at the target (`NO_FINDING_ANALYSIS_WRITE`). Its comparison with the current level is still computed and shown.
@@ -287,9 +287,13 @@ The upload's own issuer class is only ever Self or Vendor (see [Uploading](#uplo
 
 The **Safety Context** tab of a product release lists the levels that apply to the product release and to each component release it contains. Each component release is resolved the way its own Safety Context tab resolves it, and a **Release** column names the release each row applies to. A card, **Most stringent level per scheme**, gives the highest ranked level of each scheme and the number of releases at that level; levels that cannot be ranked are listed beside it.
 
-- A component release the reader cannot read is counted, not shown: a warning says how many releases and levels are hidden, and that "The most stringent level of this product may be higher than shown."
-- At most 200 releases are evaluated per view; a warning says so when more exist.
-- A warning names the releases whose SBOM is still being processed, or that hold a BOM document that could not be analysed.
+The warnings give counts of releases, not their names:
+
+- A component release the reader cannot read is counted, not shown: "&lt;n&gt; component release(s) are not visible to you; &lt;m&gt; level(s) on them are not shown. The most stringent level of this product may be higher than shown."
+- At most 200 releases are evaluated per view; when more exist: "Only &lt;n&gt; of &lt;m&gt; releases were evaluated. The most stringent level of this product may be higher than shown."
+- "The SBOM of &lt;n&gt; release(s) is still being processed; levels for packages not yet indexed are missing."
+- "The SBOM of &lt;n&gt; release(s) includes a BOM document that could not be analysed; levels for packages listed only in such a document are not shown. The most stringent level of this product may be higher than shown."
+- "Some releases have more levels than can be listed; the rows and the summary may be incomplete."
 - The levels themselves are uploaded to the component releases. A product release takes no SAFETY_CONTEXT document ([Uploading](#uploading)).
 
 ### A partly analysed SBOM {#partly-analysed-sbom}
@@ -352,8 +356,8 @@ The release page shows the number of pending proposals uploaded to the release b
 ### Rejecting several levels, and undoing an upload {#bulk-reject}
 
 - **Reject selected.** Tick pending proposals in the release's **Proposals for this release** list, or in the inbox with the Pending filter, and click **Reject selected (&lt;n&gt;)**. One reason is required and is recorded on every level. At most 500 proposals at a time (`Select at most 500 proposals at a time`). The rejection is recorded as a reviewer's rejection: the same level uploaded again by the same uploader is not staged again.
-- **Undo this upload.** The action **Undo this upload: reject all its pending levels** on a pending proposal rejects every pending level of that uploaded document, also levels not listed on the page. Pending levels from an earlier upload that this one replaced come back to review. The status reads "REJECTED (upload undone)". A level rejected this way does not block the same level when it is uploaded again, so uploading the document again, or a corrected one, imports its levels again. Levels that the upload accepted automatically stay in force until a corrected level is reviewed.
-- Each level is rejected only where you hold Finding Analysis write at its scope target. The result lists how many were rejected, how many someone else had already decided, how many you may not reject (left pending), and how many came back to review.
+- **Undo this upload.** The action **Undo this upload: reject all its pending levels** on a pending proposal rejects every pending level of that uploaded document, also levels not listed on the page. Pending levels from an earlier upload that this one replaced come back to review. The status reads "REJECTED (upload undone)". A level rejected this way does not block the same level when it is uploaded again, so uploading the document again, or a corrected one, imports its levels again. Levels that the upload accepted automatically stay in force until a corrected level is reviewed. A document with more than 10000 pending levels is refused (`This document has more than 10000 pending levels; select them in parts`): reject its levels with Reject selected instead.
+- Each level is rejected only where you hold Finding Analysis write at its scope target. The result lists how many were rejected, how many someone else had already decided, how many you may not reject (left pending), how many were not found (a selected proposal that does not exist or that you cannot see; `Not found: <n>.`), and how many came back to review.
 - Accept is still one level at a time.
 
 ## Unmatched levels {#unmatched-levels}
@@ -406,10 +410,12 @@ import check passed: 1 of 1 VEX/SAFETY_CONTEXT artifacts imported
 
 **When a step fails.** After exit 1, read the CLI's last lines before you re-run the step:
 
-- The CLI refused the input before any request (an unknown field, a document on `--scearts` or nested under another artifact), the error line ends in `nothing was uploaded`, or the server refused because the SBOM is not indexed (`hint: upload the SBOM first; pass --wait-for-sbom 10m to retry until it is indexed`): nothing was stored. Fix the input and re-run the step, with a longer `--wait-for-sbom` if the SBOM is still being indexed.
+- The CLI refused the input before any request, with a line `Error: <ref>: ...` naming the artifact (for example an unknown field, or a document on `--scearts` or nested under another artifact): nothing was sent. Fix the input and re-run the step.
+- The CLI could not ask the server which import result fields it reports (`Error: could not read which import result fields this server reports: <error>; nothing was uploaded`), or `--wait-for-sbom` ran out (`Error: the release's SBOM was not indexed within <duration>; nothing was uploaded. Server: <message>`): nothing was stored. Re-run the step, with a longer `--wait-for-sbom` if the SBOM is still being indexed.
+- The server refused because the SBOM is not indexed, on a step without `--wait-for-sbom` (`hint: upload the SBOM first; pass --wait-for-sbom 10m to retry until it is indexed`): nothing was stored. Upload the SBOM first, or add `--wait-for-sbom`.
 - `no import result is reported: the server refused the call; parts it processed before the refusal may be stored`, or `the upload may or may not have been stored; no import result is known`: parts of the upload may be stored. Check the release's artifacts before you re-run the step: a re-run uploads the document again.
 
-After exit 3 the document is stored: read the summary block first. If it says `NOTHING IMPORTED: no statement matched a component in the release's SBOM`, the levels are pending as unmatched ([Unmatched levels](#unmatched-levels)), and re-running the same step with the same key reports them unchanged and exits 0 without matching them ([Uploading the same document again](#re-uploading)). Fix the purls in the document or the SBOM and upload the corrected document, or accept the pending levels by choosing their components.
+After exit 3 the document is stored: read the summary block first. If it says `NOTHING IMPORTED: statements errored`, the messages in the summary say why no level was imported ([Messages](#messages)); fix the document or the cause and upload again. If it says `NOTHING IMPORTED: no statement matched a component in the release's SBOM`, the levels are pending as unmatched ([Unmatched levels](#unmatched-levels)), and re-running the same step with the same key reports them unchanged and exits 0 without matching them ([Uploading the same document again](#re-uploading)). Fix the purls in the document or the SBOM and upload the corrected document, or accept the pending levels by choosing their components.
 
 **The import check.** By default `addartifact` exits 3 when a VEX or SAFETY_CONTEXT artifact of the call imported nothing or has no known result; the artifacts are stored.
 
@@ -426,23 +432,24 @@ After exit 3 the document is stored: read the summary block first. If it says `N
 |---|---|
 | `Cannot import SAFETY_CONTEXT: release has no SBOM components yet. Upload an SBOM/BOM artifact for this release first.` | the release has no indexed SBOM; the upload is refused and nothing is stored |
 | `A SAFETY_CONTEXT artifact must be attached to a release, a deliverable or a source code entry of a release` | the upload is refused |
-| `SAFETY_CONTEXT document is empty or larger than 5 MB; nothing was imported` | in the import summary; the upload is refused |
-| `SAFETY_CONTEXT document is not readable JSON or exceeds the import limits` | in the import summary; the upload is refused |
-| `SAFETY_CONTEXT document is not a CycloneDX 2.x JSON document` | in the import summary; the upload is refused |
+| `SAFETY_CONTEXT document is empty or larger than 5 MB; nothing was imported` | in the import summary; the document is stored, none of its levels is imported, and the summary counts one errored statement |
+| `SAFETY_CONTEXT document is not readable JSON or exceeds the import limits` | in the import summary; the document is stored, none of its levels is imported, and the summary counts one errored statement |
+| `SAFETY_CONTEXT document is not a CycloneDX 2.x JSON document` | in the import summary; the document is stored, none of its levels is imported, and the summary counts one errored statement |
 | `Finding Analysis write at the <scope> scope is needed for levels to take effect; all levels were staged for review` | in the import summary; the credential lacks Finding Analysis write at the target |
-| `Import scope <scope> is not supported for SAFETY_CONTEXT` | in the import summary; the upload is refused (Resource group) |
+| `Import scope <scope> is not supported for SAFETY_CONTEXT` | in the import summary; the document is stored, none of its levels is imported, and the summary counts one errored statement (Resource group) |
 | `Issuer override <class> ignored: raising trust needs Finding Analysis write at the <scope> scope; the upload's own class <class> was used` | in the import summary (the same text for VEX) |
 | `The document declares no safety integrity levels; nothing was imported` | in the import summary |
 | `Cannot import SAFETY_CONTEXT on a product release. Upload the document to the component releases it describes; the product release's Safety Context tab shows their levels.` | the upload is refused and nothing is stored ([The product (device) view](#product-view)) |
-| `This upload would leave <n> pending safety context proposals on this release (limit 10000); review or reject pending levels first. Nothing was imported.` | in the import summary; the upload is refused |
+| `This upload would leave <n> pending safety context proposals on this release (limit 10000); review or reject pending levels first. Nothing was imported.` | in the import summary; the document is stored, none of its levels is imported, and the summary counts one errored statement; the CLI prints `NOTHING IMPORTED: statements errored` and exits 3 |
 | `<n> levels are waiting for the release's SBOM to finish processing; they are re-checked automatically when it completes` | in the import summary; levels staged `SBOM_PENDING` |
-| `SAFETY_CONTEXT import aborted; nothing was stored. Retry the upload.` | in the import summary; the upload is refused |
+| `SAFETY_CONTEXT import aborted; nothing was stored. Retry the upload.` | in the import summary; the document is stored, none of its levels is imported, and the summary counts one errored statement ("nothing was stored" refers to the levels) |
 | `Accepting a level lower than, or not comparable with, the current one needs a comment` | accept refused |
 | `Choose the release component this level applies to` | accept of an unmatched or ambiguous level without a component |
 | `The chosen component is not part of this release` | accept with a component outside the release's SBOM |
 | `Safety context proposal is not pending (was <status>)` | accept or reject of a proposal already decided |
 | `The asset declares conflicting levels for this scheme; reject it and correct the document` | accept of a proposal whose asset declares conflicting levels |
 | `The current level changed since you opened this proposal; review it again` | accept refused; the level it is compared with changed while the dialog was open |
+| `This document has more than 10000 pending levels; select them in parts` | [Undo this upload](#bulk-reject) on a document with more than 10000 pending levels |
 | `Select at most 500 proposals at a time` | [Reject selected](#bulk-reject) with more than 500 proposals |
 
 Messages about a single level (too long, unknown scheme, no usable purl, and so on) are listed with the import result and count the level as errored.

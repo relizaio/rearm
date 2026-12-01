@@ -285,13 +285,13 @@ What the tab shows while and after it works:
 
 What it creates: the product or component of the release, if it is not in ReARM already, that one release, the component releases it references, and their documents. "Ingested once by TEI. It is frozen: only a refresh, or a follow of its product, updates it." **Refresh** fetches a later collection version of the release.
 
-A later follow of the product takes the release over: "A follow has taken this release over. Its syncs keep it up to date." **Follow this item** on the product or component starts such a follow.
+A later follow of the product takes the release over: "A follow has taken this release over. Its syncs keep it up to date." **Follow this item** on the product or component starts such a follow (an organization administrator, while the source is active and the item is not yet followed).
 
 By default one TEI is resolved at a time, and 20 an hour per organization.
 
 ## What is read-only on an ingested release
 
-The release view of an ingested release shows a folded marker: one line with the source and the upstream version, for example "Ingested from Acme Corp: upstream release 2.0.0", and a **Show details** toggle (**Hide details** folds it again). The details add the upstream date and uuid, "The version and the upstream identifiers are owned by the sync.", the update state, the follow, and what was fetched under **Ingested documents (read-only)**, per collection version, with the outcome of each file. A warning shows without unfolding: "No longer updated", a release the source no longer lists, or a collection the source rewrote. An ingested document carries the tag "Ingested" ("Part of the ingested snapshot: read-only"). The view of the product or component has the same folded marker, "Ingested from Acme Corp:" with the kind and name upstream; its details are headed "Ingested from an upstream source" and show "Kept up to date" or "No longer updated", and **Follow this item**.
+The release view of an ingested release shows a folded marker: one line with the source and the upstream version, for example "Ingested from Acme Corp: upstream release 2.0.0", and a **Show details** toggle (**Hide details** folds it again). The details add the upstream date and uuid, "The version and the upstream identifiers are owned by the sync.", the update state, the follow, and what was fetched under **Ingested documents (read-only)**, per collection version, with the outcome of each file. A warning shows without unfolding: "No longer updated", a release the source no longer lists, or a collection the source rewrote. An ingested document carries the tag "Ingested" ("Part of the ingested snapshot: read-only"). The view of the product or component has the same folded marker, "Ingested from Acme Corp:" with the kind and name upstream; its details are headed "Ingested from an upstream source" and show "Kept up to date" or "No longer updated", and **Follow this item**. **Follow this item** shows only to an organization administrator, while the source is active and no follow covers the item yet.
 
 ![Release View of an Ingested Release](./images/supplier-intake-release-readonly.png)
 
