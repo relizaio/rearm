@@ -1047,7 +1047,10 @@
                         style="margin-top: 8px;">{{ bulk.error.value }}</n-alert>
                 </div>
                 <template #footer>
-                    <n-space justify="end">
+                    <!-- A plain flex div, not n-space (FDAW-170): naive-ui 2.45.x NSpace gives every child wrapper the
+                         same key, and Vue's keyed diff then leaves dead buttons behind when two v-if buttons leave
+                         together (Review selection -> Back left a second, dead Review selection). -->
+                    <div class="bulk-modal-footer" data-testid="bulk-footer">
                         <n-button size="small" :disabled="bulk.submitting.value"
                             @click="bulkModalOpen = false">
                             {{ bulkStage === 'done' ? 'Close' : 'Cancel' }}
@@ -1055,6 +1058,7 @@
                         <n-button v-if="bulkStage === 'compose' && bulkTab === 'support'" size="small" type="primary"
                             :disabled="bulkErrors.length > 0 || bulk.collecting.value || !canWriteOrg"
                             :loading="bulk.collecting.value"
+                            data-testid="bulk-support-review"
                             @click="collectBulkTargets">Review selection</n-button>
                         <n-button v-if="bulkStage === 'compose' && bulkTab === 'supplier'" size="small" type="primary"
                             :disabled="bulkSupplierErrors.length > 0 || bulkSupplierCounting || !canWriteOrg"
@@ -1084,7 +1088,7 @@
                         <n-button v-if="bulkStage === 'confirm' && bulk.submitting.value
                                 && bulkSelector.form === 'EXPLICIT'"
                             size="small" @click="bulk.requestCancel()">Stop after this batch</n-button>
-                    </n-space>
+                    </div>
                 </template>
             </n-modal>
             <n-modal
@@ -10209,6 +10213,13 @@ async function handleTabSwitch(tabName: string) {
 </script>
     
 <style scoped lang="scss">
+// FDAW-170: the bulk modal footer; gap 8px 12px is n-space's medium gap (naive-ui 2.45.3), so the spacing is unchanged.
+.bulk-modal-footer {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+}
 // The round page's task, board and verdict keep apart (RD2-24 run 1, T-1): ml-2 was defined nowhere.
 .round-gap { margin-left: 8px; }
 .riskPill {
