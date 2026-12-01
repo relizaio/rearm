@@ -37,7 +37,7 @@ The build records whether it was a preview, and the stamp follows that record, n
 |---|---|---|---|---|---|
 | `AGGREGATE_SBOM` | `REQUIRED` | `INCLUDE` | `aggregate.cdx.json` | `application/vnd.cyclonedx+json` | The release's aggregated SBOM, generated with the SBOM profile the package settings name |
 | `VDR` | `REQUIRED` | `INCLUDE` | `vdr.cdx.json` | `application/vnd.cyclonedx+json` | The vulnerability disclosure report of the release |
-| `VEX` | `OPTIONAL` | `INCLUDE` | `vex.cdx.json` or `openvex.json` | `application/vnd.cyclonedx+json` or `application/json` | The VEX of the release, in the format `vexFormat` chooses |
+| `VEX` | `OPTIONAL` | `INCLUDE` | `vex-statements.cdx.json` or `openvex.json` | `application/vnd.cyclonedx+json` or `application/json` | The exploitability statements of the release, in the format `vexFormat` chooses; a CycloneDX VEX holds the statements only (see [VDR and VEX](#vdr-and-vex)) |
 | `VULNERABILITY_ASSESSMENT` | `REQUIRED` | `INCLUDE` | `vulnerability-assessment.html` | `text/html; charset=utf-8` | The vulnerability assessment summary: each finding of the release with its assessment and, where one is recorded, its analyst and date |
 | `NARRATIVE` | `REQUIRED` | `INCLUDE` | `cover-summary.html` | `text/html; charset=utf-8` | The cover summary: the release's own, else the organization's template, as print-ready HTML. A version made before this release holds it as `narrative.txt`. |
 | `SUPPORT_ADDENDUM` | `REQUIRED` | `INCLUDE` | `support-addendum.csv` | `text/csv; charset=utf-8` | The software support addendum |
@@ -98,6 +98,10 @@ An assessment recorded once for the whole organization (scope Organization) is n
 ### The SBOM and vulnerability parts
 
 The aggregated SBOM uses the named SBOM profile's recipe exactly as a TEA publication would, as a fresh document with its own serial number and version 1, never the TEA aggregate of the release. `VDR` and `VEX` take `suppressedFindings` (`INCLUDE` or `EXCLUDE`; default `INCLUDE`: each suppressed finding is listed and marked as suppressed), `VEX` also takes `inTriageFindings` (default `EXCLUDE`) and `vexFormat` (`CYCLONEDX_VEX` or `OPENVEX`; default `CYCLONEDX_VEX`). A package settings row saved in the editor with its own part settings (the organization's, or a perspective's or a component's set to Override) before the ReARM release that added the vulnerability assessment summary holds `EXCLUDE` for suppressed findings whether or not anyone chose it, and keeps leaving them out until it is set to `INCLUDE`; the editor says so under such a part. In a package, each finding of the VDR and of a CycloneDX VEX names its component by purl and by a BOM-Link to the component's node in the package's release SBOM, and names the device by a BOM-Link to that SBOM's root. A finding whose component the release SBOM does not list has no component BOM-Link and carries the property `reliza:assessment:outsideReleaseSbom`. No release uuid is used. An OpenVEX VEX names the device by the same BOM-Link as its product.
+
+### VDR and VEX
+
+The VDR carries every finding of the release with the advisory data ReARM holds for it (description, severity ratings, weaknesses, references, affected versions) and ReARM's assessment of it. The VEX carries the statements only: for each vulnerability, its id and source, its other ids (the vulnerability's aliases), whether the device is affected (analysis state, justification, response, detail), the recommended action and workaround, and the assessment properties, naming the same components and the device by the same links as the VDR. A CycloneDX VEX lists only the components its statements name by purl, with their identity (type, group, name, version, purl). Severity ratings, the assessed severity included, are in the VDR only. The VEX also states as resolved each vulnerability that an earlier version of the device had and this version no longer has, which the VDR does not list; with in-triage findings included, a vulnerability not yet assessed is stated as in triage. The package README says what each file answers. A package version made before this change holds a full-form `vex.cdx.json`, which repeats the VDR's advisory data, severity ratings and components, and its README says so. The release VEX export and TEA's VEX keep the full form. Importing the package's CycloneDX VEX keeps every statement and its other ids. It carries no severity, so the import takes the severity from the importing organization's own analyses or vulnerability records; when it has none, a statement that would be accepted automatically is staged for review instead.
 
 ### The raw artifacts
 
@@ -247,7 +251,7 @@ The manifest of version 1 of an `FDA_PREMARKET` submission of a component releas
       "outcome": "PRODUCED",
       "artifact": "55555555-5555-4555-8555-555555555555",
       "artifactVersion": "1",
-      "fileName": "Widget-Pro-1.2.0-rc1-fda-premarket-v1-vex.cdx.json",
+      "fileName": "Widget-Pro-1.2.0-rc1-fda-premarket-v1-vex-statements.cdx.json",
       "mediaType": "application/vnd.cyclonedx+json",
       "size": 2210,
       "digests": [{"alg": "SHA-256", "value": "<64 hex characters>"}]
