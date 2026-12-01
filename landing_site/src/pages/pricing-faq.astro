@@ -6,7 +6,10 @@ import Base from '../layouts/Base.astro';
 import CtaBand from '../components/CtaBand.astro';
 import { links } from '../data/site';
 
-const faqs: { question: string; answer: string[]; link?: { text: string; href: string } }[] = [
+// An answer paragraph is plain text, or text with one inline link: before + link + after.
+type Paragraph = string | { before: string; link: { text: string; href: string }; after: string };
+
+const faqs: { question: string; answer: Paragraph[]; link?: { text: string; href: string } }[] = [
   {
     question: 'How is the number of users calculated?',
     answer: [
@@ -56,6 +59,19 @@ const faqs: { question: string; answer: string[]; link?: { text: string; href: s
       'When you upgrade from ReARM CE to ReARM Pro, you gain access to all ReARM Pro features right away.',
     ],
   },
+  {
+    question: 'How do I manage my subscription, payment method, or invoices?',
+    answer: [
+      'If you subscribed to ReARM Pro Starter or Standard on rearmhq.com, your subscription is billed through Stripe, our payment provider. In the Stripe customer portal you can update your payment method, view and download invoices, and cancel your subscription. Sign in with the e-mail address you used at checkout and Stripe will send you a one-time sign-in link.',
+      {
+        before: 'To change the number of users or move between Starter and Standard,',
+        link: { text: 'contact us', href: 'mailto:info@reliza.io' },
+        after: 'and we will adjust your subscription for you.',
+      },
+      'This applies only to subscriptions purchased on rearmhq.com. If you purchased ReARM through a cloud marketplace, such as Microsoft Azure Marketplace, manage your subscription there. If ReARM is provided under a separate agreement with Reliza, contact your Reliza representative.',
+    ],
+    link: { text: 'Open the Stripe customer portal', href: links.manageSubscription },
+  },
 ];
 ---
 
@@ -78,7 +94,11 @@ const faqs: { question: string; answer: string[]; link?: { text: string; href: s
         <div class="faq-item">
           <div class="faq-num">{String(i + 1).padStart(2, '0')}</div>
           <h2>{f.question}</h2>
-          {f.answer.map((p) => <p>{p}</p>)}
+          {f.answer.map((p) =>
+            typeof p === 'string'
+              ? <p>{p}</p>
+              : <p>{p.before}{' '}<a href={p.link.href}>{p.link.text}</a>{' '}{p.after}</p>
+          )}
           {f.link && <p><a href={f.link.href}>{f.link.text}</a></p>}
         </div>
       ))}

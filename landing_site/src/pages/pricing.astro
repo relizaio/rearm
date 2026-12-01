@@ -93,6 +93,7 @@ const tooltipFor = (b: string) =>
           {ceBullets.map((b) => <li><span class="check">✓</span>{b}</li>)}
         </ul>
         <a class="btn btn--navy" href={links.docs} target="_blank" rel="noopener noreferrer">Documentation</a>
+        <span class="tier-demo tier-demo--spacer" aria-hidden="true">&nbsp;</span>
       </div>
 
       <!-- Starter -->
@@ -114,7 +115,8 @@ const tooltipFor = (b: string) =>
             </li>
           ))}
         </ul>
-        <a class="btn btn--navy" href="https://calendly.com/pavel-reliza/30min" target="_blank" rel="noopener">Book Demo</a>
+        <a class="btn btn--navy" href={links.buyStarter}>Start Free Trial</a>
+        <a class="tier-demo" href={links.privateDemo} target="_blank" rel="noopener">or book a demo</a>
       </div>
 
       <!-- Standard -->
@@ -137,7 +139,8 @@ const tooltipFor = (b: string) =>
             </li>
           ))}
         </ul>
-        <a class="btn btn--orange" href="https://calendly.com/pavel-reliza/30min" target="_blank" rel="noopener">Book Demo</a>
+        <a class="btn btn--orange" href={links.buyStandard}>Start Free Trial</a>
+        <a class="tier-demo" href={links.privateDemo} target="_blank" rel="noopener">or book a demo</a>
       </div>
 
       <!-- Enterprise -->
@@ -154,6 +157,7 @@ const tooltipFor = (b: string) =>
           ))}
         </ul>
         <a class="btn btn--navy" href="https://calendly.com/pavel-reliza/30min" target="_blank" rel="noopener">Book Demo</a>
+        <span class="tier-demo tier-demo--spacer" aria-hidden="true">&nbsp;</span>
       </div>
     </div>
 
@@ -161,6 +165,9 @@ const tooltipFor = (b: string) =>
       <p class="tiers-note">
         Each paid seat is one user. On Standard and Enterprise, one additional read-only user is included
         at no extra cost for every 2 users. Details in the <a href="/pricing-faq/">Pricing FAQ</a>.
+      </p>
+      <p class="tiers-note">
+        Subscribed to Starter or Standard on this website?{' '}<a href={links.manageSubscription} target="_blank" rel="noopener">Manage your subscription</a>{' '}to update your payment method, download invoices or cancel.
       </p>
     </div>
   </section>
@@ -295,6 +302,10 @@ const tooltipFor = (b: string) =>
   .tier li { display: flex; gap: 9px; font-size: 13.5px; line-height: 1.5; color: var(--body-2); padding: 5px 0; }
   .check { color: var(--green); font-weight: 700; }
   .tier .btn { text-align: center; }
+  .tier-demo { display: block; margin-top: 10px; text-align: center; font-size: 13.5px; color: var(--muted-2); }
+  .tier-demo:hover { color: var(--navy); }
+  /* keeps the CE and Enterprise buttons level with the Start Free Trial buttons, which have a line below them */
+  .tier-demo--spacer { visibility: hidden; }
   .tiers-note { margin-top: 22px; font-size: 13px; color: var(--muted-2); max-width: 760px; }
 
   /* tooltip for asterisked features */
