@@ -31,6 +31,7 @@ export const SUBMISSION_ACT_KIND_LABELS: Record<string, string> = {
     WITHDRAW: 'Withdrawn',
     CANCEL: 'Cancelled',
     MIGRATED: 'Migrated',
+    CHANGE_DRAFT_REASON: 'Draft reason changed',
 }
 
 /** The reason of a package's first version: offered alone without a head, never over one. */
@@ -608,8 +609,11 @@ export function submissionReasonError (reason: string | null | undefined, requir
     const r = (reason ?? '').trim()
     if (required && !r) return 'A reason is required'
     if (r.length > SUBMISSION_REASON_MAX) return 'At most 2048 characters'
+    // FDAW-173 F-3: the server's rule (SupportTextBounds' multi-line one): C0 but TAB/LF/CR, DEL, C1 and every format
+    // character (\p{Cf}: bidirectional controls, zero-width characters, the byte order mark), on the untrimmed value
+    // because trim() removes U+FEFF and Java's strip() does not. The server stays the authority.
     // eslint-disable-next-line no-control-regex
-    if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(r)) return 'Control characters are not allowed'
+    if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\p{Cf}]/u.test(reason ?? '')) return 'Control characters are not allowed'
     return null
 }
 

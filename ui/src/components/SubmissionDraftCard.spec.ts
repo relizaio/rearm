@@ -336,7 +336,8 @@ describe('SubmissionDraftCard: readiness (FDAW-16 row 14)', () => {
     const THREE = with_({ readiness: { ruleSetVersion: '1', rows: [SUPPLIER, DEVICE, PASSED] } })
     const block = (w: any) => testid(w, 'draft-readiness')
     const rowTexts = (w: any) => block(w).findAll('[data-testid="draft-readiness-text"]').map((e: any) => e.text())
-    const verbs = (w: any) => block(w).findAll('button')
+    // the verb buttons only: FDAW-173 adds a quiet Review link (also a button) to rows that show no verb
+    const verbs = (w: any) => block(w).findAll('button[data-testid="draft-readiness-verb"]')
 
     it('a product-scoped writer: three rows, one button, disabled, with the sentence, and text 13', async () => {
         const { w } = await mountCard({ draft: THREE, isWritable: true, canWriteOrg: false })

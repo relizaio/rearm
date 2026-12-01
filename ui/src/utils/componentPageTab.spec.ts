@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import { BRANCHES_TAB, LATEST_TAB, SETTINGS_DEFAULT_TAB, TAGS_TAB, resolveComponentPageTab, resolveComponentSettingsTab } from './componentPageTab'
+import { BRANCHES_TAB, LATEST_TAB, SETTINGS_DEFAULT_TAB, TAGS_TAB, componentSettingsRoute, resolveComponentPageTab, resolveComponentSettingsTab } from './componentPageTab'
 
 // Branch and feature-set links opened the component / product page on the
 // Latest tab, which has no branch pane, since Latest became the default tab.
@@ -187,5 +187,25 @@ describe('ComponentView opens its settings modal on ?componentSettingsTab=', () 
     it('drops the parameter with componentSettingsView on close and on a branch switch', () => {
         expect(close).toContain("newQuery.delete('componentSettingsTab')")
         expect(viewSrc).toContain('delete cleanQuery.componentSettingsTab')
+    })
+})
+
+describe('FDAW-173 T-16: componentSettingsRoute', () => {
+    it('a product page or a component page, the settings modal on the named pane', () => {
+        expect(componentSettingsRoute('o1', 'c1', 'PRODUCT', 'device')).toEqual({ path: '/productsOfOrg/o1/c1',
+            query: { componentSettingsView: 'true', componentSettingsTab: 'device' } })
+        expect(componentSettingsRoute('o1', 'c1', 'COMPONENT', 'regulatory')).toEqual({ path: '/componentsOfOrg/o1/c1',
+            query: { componentSettingsView: 'true', componentSettingsTab: 'regulatory' } })
+        expect(componentSettingsRoute('o1', 'c1', null, 'regulatory').path).toBe('/componentsOfOrg/o1/c1')
+    })
+
+    it('the route resolves on the app\'s router to the page with the modal', () => {
+        const router = createRouter({ history: createMemoryHistory(), routes: [
+            { path: '/componentsOfOrg/:orguuid/:compuuid?/:branchuuid?', name: 'ComponentsOfOrg', component: {} },
+            { path: '/productsOfOrg/:orguuid/:compuuid?/:branchuuid?', name: 'ProductsOfOrg', component: {} }] })
+        const r = router.resolve(componentSettingsRoute('o1', 'c1', 'PRODUCT', 'device'))
+        expect(r.name).toBe('ProductsOfOrg')
+        expect(r.params).toMatchObject({ orguuid: 'o1', compuuid: 'c1' })
+        expect(r.query).toEqual({ componentSettingsView: 'true', componentSettingsTab: 'device' })
     })
 })

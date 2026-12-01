@@ -151,6 +151,14 @@ describe('the reason check (row 30)', () => {
         expect(submissionReasonError('a\u0001b', false)).toBe('Control characters are not allowed')
         expect(submissionReasonError('a\tb\nc\rd', true)).toBeNull()
     })
+
+    // FDAW-173 T-13a (F-3): the server's shared rule: DEL, C1 and format characters too, on the untrimmed value
+    it('refuses DEL, C1 and format characters, and keeps accented text and a no-break space', () => {
+        for (const t of ['a\u007fb', 'a\u0085b', 'a\u202eb', 'a\u200bb', '\ufeffabc']) {
+            expect(submissionReasonError(t, true), JSON.stringify(t)).toBe('Control characters are not allowed')
+        }
+        expect(submissionReasonError('caf\u00e9 a\u00a0b', true)).toBeNull()
+    })
 })
 
 describe('the confirmations and the act error text (row 31)', () => {
@@ -275,7 +283,7 @@ describe('the head state texts (FDAW-8)', () => {
         expect(SUBMISSION_ACT_KIND_LABELS).toEqual({ START_DRAFT: 'Draft started', DISCARD_DRAFT: 'Draft discarded',
             RETURN_TO_DRAFT: 'Returned to draft', CONFIRM: 'Confirmed', FINALIZE: 'Finalized', RECORD_SENT: 'Recorded as sent',
             FDA_NUMBER_ADDED: 'FDA number added', TIMELINE_ENTRY: 'Timeline entry', AMENDED: 'Amended', SUPERSEDED: 'Superseded',
-            WITHDRAW: 'Withdrawn', CANCEL: 'Cancelled', MIGRATED: 'Migrated' })
+            WITHDRAW: 'Withdrawn', CANCEL: 'Cancelled', MIGRATED: 'Migrated', CHANGE_DRAFT_REASON: 'Draft reason changed' })
         expect(NEW_VERSION_REASON_LABELS).toEqual({ FIRST_VERSION: 'First version', FDA_REQUEST_RESPONSE: 'Response to an FDA request',
             CORRECTION: 'Correction', OTHER: 'Other' })
         expect(DRAFT_STATE_LABELS).toEqual({ EDITING: 'Editing', AWAITING_CONFIRMATION: 'Awaiting second confirmation' })

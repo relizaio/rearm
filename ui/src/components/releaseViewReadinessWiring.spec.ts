@@ -44,6 +44,16 @@ describe('the readiness verbs are wired into ReleaseView (FDAW-16 3.8)', () => {
         expect(body).not.toContain('EDIT_COVER_SUMMARY')
     })
 
+    it('FDAW-173 T-16: the Review links without a verb of their own open the SBOM components or the settings pane', () => {
+        const body = functionBody('onReadinessFix')
+        expect(body).toMatch(/verb === 'SOURCE_SBOM_COMPONENTS'\) await goToSbomComponents\(\)/)
+        expect(body).toMatch(/verb === 'SOURCE_DEVICE_DATES' \|\| verb === 'SOURCE_PACKAGE_SETTINGS'\) \{/)
+        expect(body).toMatch(/router\.push\(componentSettingsRoute\(org, component, updatedRelease\.value\?\.componentDetails\?\.type,\s*verb === 'SOURCE_DEVICE_DATES' \? 'device' : 'regulatory'\)\)/)
+        expect(body).toMatch(/const component = updatedRelease\.value\?\.componentDetails\?\.uuid/)
+        expect(body).not.toContain('SOURCE_RELEASE_ARTIFACTS')
+        expect(code).toMatch(/import \{ componentSettingsRoute \} from '@\/utils\/componentPageTab'/)
+    })
+
     it('Assess findings opens every finding of the release, suppressed shown and KEV-only off (FDAW-17 3.3)', () => {
         const body = functionBody('onReadinessFix')
         expect(body).toMatch(/verb === 'ASSESS_FINDINGS' && updatedRelease\.value\?\.uuid\) \{\s*await viewDetailedVulnerabilitiesForRelease\(updatedRelease\.value\.uuid, '', '', \{ kevOnly: false, showSuppressed: true,\s*findingKeys: keys, findingKeysTruncated: truncated \}\)/)

@@ -53,7 +53,8 @@
                 :can-write-org="canWriteOrg" :can-write-finding-analysis="canWriteFindingAnalysis" :busy="acts.busy.value" :still-running="stillRunning(draftOf(k))" :names="actNames" :current-user="currentUser"
                 :lifecycle="lifecycle" :head="headOf(k)" @rebuild="acts.rebuild(draftOf(k))" @discard="acts.discard(draftOf(k), actNames)"
                 @confirm="acts.confirm(draftOf(k), actNames)" @return="acts.returnToEditing(draftOf(k), actNames)"
-                @finalize="acts.finalize(draftOf(k), actNames, secondConfirmer)" @refresh="read" @fix="(verb: string, keys?: string[], truncated?: boolean) => fix(k, verb, keys, truncated)" />
+                @finalize="acts.finalize(draftOf(k), actNames, secondConfirmer)" @refresh="read" @fix="(verb: string, keys?: string[], truncated?: boolean) => fix(k, verb, keys, truncated)"
+                :cover-summary-editable="needsNarrative(k)" @edit-reason="openReasonForm(k)" />
             <!-- The regulatory story of the head (FDAW-10 3.7): its sent, number, timeline, amend, supersede,
                  withdraw and cancel acts by their day, from the acts' snapshots only. -->
             <div v-if="timelineOf(k).length" class="submission-timeline" :data-testid="'submission-timeline-' + k">
@@ -106,12 +107,37 @@
                 <n-alert v-if="narrativeSaveError" data-testid="narrative-save-error" type="error" :show-icon="true" class="narrative-line">
                     {{ narrativeSaveError }}
                 </n-alert>
+                <!-- FDAW-173 3.3: from the draft card, the release's own text is edited and the draft then needs a Rebuild -->
+                <div v-if="pending.act === 'edit'" data-testid="narrative-edit-rebuild" class="text-muted narrative-line">{{ NARRATIVE_EDIT_REBUILD }}</div>
             </div>
             <template #footer>
                 <n-space justify="end">
                     <n-button data-testid="narrative-cancel" :disabled="narrativeSaving" @click="closePrompt">Cancel</n-button>
                     <n-button data-testid="narrative-confirm" type="primary" :loading="narrativeSaving"
-                        :disabled="Boolean(narrativeProblem) || narrativeSaving" @click="confirmPrompt">Continue</n-button>
+                        :disabled="Boolean(narrativeProblem) || narrativeSaving" @click="confirmPrompt">{{ pending?.act === 'edit' ? 'Save' : 'Continue' }}</n-button>
+                </n-space>
+            </template>
+        </n-modal>
+
+        <!-- Change reason (FDAW-173 3.3): the draft's reason category and text while it is Editing, at the revision read
+             when the modal opened; a refusal stays here with the server's sentence. -->
+        <n-modal :show="reasonForm !== null" preset="card" title="Change reason" style="max-width: 640px" data-testid="draft-reason-modal"
+            :mask-closable="!acts.busy.value" @update:show="(v: boolean) => { if (!v) closeReasonForm() }">
+            <div v-if="reasonForm" data-testid="draft-reason-form">
+                <n-space vertical>
+                    <n-select data-testid="draft-reason-edit-category" v-model:value="reasonFields.reasonCategory" :options="reasonFields.reasonOptions"
+                        :disabled="!reasonFields.hasHead" placeholder="Reason" />
+                    <n-input data-testid="draft-reason-edit-text" v-model:value="reasonFields.reasonText" type="textarea" :rows="3"
+                        :maxlength="SUBMISSION_REASON_MAX" show-count placeholder="Reason text" @update:value="reasonError = null" />
+                    <div v-if="reasonProblem" data-testid="draft-reason-edit-problem" class="text-muted">{{ reasonProblem }}</div>
+                    <n-alert v-if="reasonError" data-testid="draft-reason-edit-error" type="error" :show-icon="true">{{ reasonError }}</n-alert>
+                </n-space>
+            </div>
+            <template #footer>
+                <n-space justify="end">
+                    <n-button data-testid="draft-reason-edit-cancel" :disabled="acts.busy.value" @click="closeReasonForm">Cancel</n-button>
+                    <n-button data-testid="draft-reason-edit-save" type="primary" :loading="acts.busy.value"
+                        :disabled="Boolean(reasonProblem) || acts.busy.value" @click="confirmReasonForm">Save</n-button>
                 </n-space>
             </template>
         </n-modal>
@@ -257,6 +283,8 @@ import {
     narrativeInitialText,
 } from '@/utils/submissionNarrative'
 import { RERUN_CHECK_BUTTON, RERUN_CHECK_TITLE, canRerunCheck } from '@/utils/submissionCheckRerun'
+// FDAW-173: Change reason and the cover summary edited from the draft card
+import { NARRATIVE_EDIT_REBUILD, draftReasonEditProblem, type DraftReasonEditForm } from '@/utils/submissionDrafts'
 import SubmissionDraftCard from './SubmissionDraftCard.vue'
 import SubmissionCheckRerunDialog from './SubmissionCheckRerunDialog.vue'
 
@@ -371,6 +399,40 @@ function closePrompt () {
 function fix (kind: string, verb: string, keys: string[] = [], truncated = false) {
     if (verb === 'EDIT_COVER_SUMMARY') openPrompt('edit', kind, headOf(kind))
     else emit('fix', verb, keys, truncated)
+}
+
+// Change reason (FDAW-173 3.3): seeded with the draft's category and text, holding the revision read when it opened.
+const reasonForm = ref<{ kind: string, draft: any, revision: number, hasHead: boolean,
+    reasonOptions: { label: string, value: string }[], reasonCategory: string | null, reasonText: string } | null>(null)
+// The fields bind through this: a slot may render once more after the form went null (FDAW-172's lesson).
+const DETACHED_REASON = reactive({ kind: '', draft: null as any, revision: 0, hasHead: false,
+    reasonOptions: [] as { label: string, value: string }[], reasonCategory: null as string | null, reasonText: '' })
+const reasonFields = computed(() => reasonForm.value ?? DETACHED_REASON)
+const reasonError = ref<string | null>(null)
+const reasonProblem = computed(() => reasonForm.value
+    ? draftReasonEditProblem(reasonForm.value as DraftReasonEditForm, reasonForm.value.draft) : null)
+
+function openReasonForm (kind: string) {
+    const draft = draftOf(kind)
+    if (!draft) return
+    const hasHead = Boolean(draft.submission ?? headOf(kind))
+    reasonError.value = null
+    reasonForm.value = reactive({ kind, draft, revision: draft.revision, hasHead, reasonOptions: draftReasonOptions(hasHead),
+        reasonCategory: draft.reasonCategory ?? null, reasonText: draft.reasonText ?? '' })
+}
+
+function closeReasonForm () {
+    if (acts.busy.value) return
+    reasonForm.value = null
+}
+
+async function confirmReasonForm () {
+    const f = reasonForm.value
+    if (!f || reasonProblem.value || acts.busy.value) return
+    const r = await acts.changeReason(f.draft, f.revision, f)
+    if (r.ok) {
+        if (reasonForm.value === f) reasonForm.value = null
+    } else if (r.error !== null) reasonError.value = r.error
 }
 
 /** Start draft: the narrative prompt first for a kind that needs it, then the Start form. */

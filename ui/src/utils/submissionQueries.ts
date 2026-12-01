@@ -92,7 +92,8 @@ const DRAFT_GQL = `uuid org release component kind submission state revision pla
     build { builtAt requestedBy { actor actorName } releaseSbom { version } parts { part artifact sha256 sizeBytes documentVersion }
         diff { ${DRAFT_DIFF_GQL} } }
     confirmation { actor actorName capacity confirmedAt } changesSinceBuild { count fingerprintEqual movedLines }
-    readiness { rows { rule severity outcome count justified text verb items { key label detail } itemsTruncated } }`
+    readiness { rows { rule severity outcome count justified text verb items { key label detail } itemsTruncated } }
+    acts { uuid kind actedAt actor actorName reasonText reasonCategory previousReasonCategory previousReasonText }`
 
 const RELEASE_DRAFTS = gql`
 query ReleaseDrafts($releaseID: ID!, $orgID: ID) {
@@ -137,6 +138,13 @@ mutation ConfirmDraft($draft: ID!, $expectedRevision: Int!) {
 const RETURN_DRAFT_TO_EDITING = gql`
 mutation ReturnDraftToEditing($draft: ID!, $reason: String!) {
     returnDraftToEditing(draft: $draft, reason: $reason) { ${DRAFT_ACT_RESULT_GQL} }
+}`
+
+// FDAW-173 3.3: the reason category and text of a draft while it is EDITING, at the revision the form read.
+const CHANGE_DRAFT_REASON = gql`
+mutation ChangeDraftReason($draft: ID!, $expectedRevision: Int!, $reasonCategory: NewVersionReason!, $reasonText: String) {
+    changeDraftReason(draft: $draft, expectedRevision: $expectedRevision, reasonCategory: $reasonCategory,
+        reasonText: $reasonText) { ${DRAFT_ACT_RESULT_GQL} }
 }`
 
 const FINALIZE_DRAFT = gql`
@@ -229,4 +237,5 @@ export default {
     AddFdaNumberGql: ADD_FDA_NUMBER,
     AddTimelineEntryGql: ADD_TIMELINE_ENTRY,
     WithdrawSubmissionGql: WITHDRAW_SUBMISSION,
+    ChangeDraftReasonGql: CHANGE_DRAFT_REASON,
 }
