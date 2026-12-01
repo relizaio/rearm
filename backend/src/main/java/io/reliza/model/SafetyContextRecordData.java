@@ -32,6 +32,14 @@ public class SafetyContextRecordData extends SafetyContextData {
 
 	public enum AcceptedVia { AUTO_SELF, AUTO_VENDOR, MANUAL }
 
+	/**
+	 * SAFE-3 REQ-310: whether the release the level was uploaded on still lists its purl after
+	 * that release's last completed SBOM reconcile. Stamped in place by the recheck.
+	 * NOT_IN_ANALYSED_INVENTORY (SAFE-36): it does not list it and carries a BOM document that could
+	 * not be analysed, so the package may still be in it.
+	 */
+	public enum ReleaseInventory { IN_INVENTORY, NOT_IN_INVENTORY, NOT_IN_ANALYSED_INVENTORY }
+
 	@JsonProperty("status") private RecordStatus status = RecordStatus.ACTIVE;
 	@JsonProperty("proposalUuid") private UUID proposalUuid;
 	@JsonProperty("acceptedVia") private AcceptedVia acceptedVia;
@@ -41,6 +49,8 @@ public class SafetyContextRecordData extends SafetyContextData {
 	@JsonProperty("acceptedByUploader") private boolean acceptedByUploader;
 	@JsonProperty("acceptComment") private String acceptComment;
 	@JsonProperty("supersededBy") private UUID supersededBy;
+	/** Null until a recheck finds the purl missing from the upload release's inventory (REQ-310, REQ-318). */
+	@JsonProperty("uploadReleaseInventory") private ReleaseInventory uploadReleaseInventory;
 
 	public static SafetyContextRecordData dataFromRecord(SafetyContextRecord entity) {
 		if (entity.getSchemaVersion() != 0) {

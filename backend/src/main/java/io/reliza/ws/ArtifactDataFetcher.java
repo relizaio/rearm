@@ -266,7 +266,8 @@ public class ArtifactDataFetcher {
 	@DgsData(parentType = "Query", field = "artifactTypes")
 	public Set<String> getArtifactTypes() {
 		var valList = Arrays.asList(ArtifactType.values());
-		return valList.stream().map(v -> v.toString()).collect(Collectors.toSet());
+		// UNKNOWN is never accepted as input, so it is not offered (SAFE-11)
+		return valList.stream().filter(v -> ArtifactType.UNKNOWN != v).map(v -> v.toString()).collect(Collectors.toSet());
 	}
 
 	@PreAuthorize("isAuthenticated()")

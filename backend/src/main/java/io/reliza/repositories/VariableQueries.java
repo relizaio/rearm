@@ -825,6 +825,58 @@ class VariableQueries {
 	protected static final String FIND_RELEASE_UUIDS_BY_SYNTHETIC_ARTIFACT_AND_ORG = "select uuid from rearm.releases "
 			+ RELEASES_BY_SYNTHETIC_ARTIFACT_AND_ORG_WHERE;
 
+	// ===================================================================
+	// SAFE-3 inventory holders (REQ-320). The releases whose SBOM inventory reads a deliverable,
+	// a source code entry or a deliverable's artifact, so a write to it can request their
+	// reconcile in its own transaction. Uuid only, and every statement binds the writer's org on
+	// the releases it returns (threat model 8: a write in one org never marks another org's release).
+	// ===================================================================
+
+	// FIND_RELEASES_BY_DELIVERABLE_AND_ORG projected to the uuid: releases whose variant lists the
+	// deliverable in outboundDeliverables.
+	protected static final String FIND_RELEASE_UUIDS_BY_DELIVERABLE_OUTBOUND = """
+			select uuid from rearm.releases where uuid in (select cast (record_data->>'release' as UUID) from rearm.variants
+			WHERE record_data @> jsonb_build_object('outboundDeliverables', jsonb_build_array(:deliverableUuidAsString))
+			AND record_data->>'org' = :orgUuidAsString)
+			AND record_data->>'org' = :orgUuidAsString
+			""";
+
+	// Releases listing the deliverable in inboundDeliverables; top-level containment rides
+	// idx_releases_record_data_gin (jsonb_path_ops).
+	protected static final String FIND_RELEASE_UUIDS_BY_INBOUND_DELIVERABLE = """
+			select uuid from rearm.releases
+			WHERE record_data @> jsonb_build_object('inboundDeliverables', jsonb_build_array(:deliverableUuidAsString))
+			AND record_data->>'org' = :orgUuidAsString
+			""";
+
+	// Releases listing in inboundDeliverables a deliverable of the org that lists the artifact. The
+	// EXISTS / IN-list form of FIND_RELEASES_BY_SYNTHETIC_ARTIFACTS_AND_ORG: the org btree bounds the
+	// scan and the deliverable probe is one GIN read. Its only caller is an in-place BOM version
+	// (a manual upload), so the per-org walk is rare.
+	protected static final String FIND_RELEASE_UUIDS_BY_INBOUND_DELIVERABLE_ARTIFACT = """
+			SELECT r.uuid FROM rearm.releases r
+			WHERE r.record_data->>'org' = :orgUuidAsString
+			AND EXISTS (
+				SELECT 1 FROM jsonb_array_elements_text(r.record_data->'inboundDeliverables') AS inb
+				WHERE inb IN (
+					SELECT cast(del.uuid as text) FROM rearm.deliverables del
+					WHERE del.record_data @> jsonb_build_object('artifacts', jsonb_build_array(:artifactUuidAsString))
+					AND del.record_data->>'org' = :orgUuidAsString)
+			)
+			""";
+
+	// Releases of the org whose sourceCodeEntry is the entry, all components (a superset of those
+	// whose component filter reads a changed artifact); on the record_data->>'sourceCodeEntry' index.
+	protected static final String FIND_RELEASE_UUIDS_BY_SCE = """
+			select uuid from rearm.releases
+			WHERE record_data->>'sourceCodeEntry' = :sceUuidAsString
+			AND record_data->>'org' = :orgUuidAsString
+			""";
+
+	// ===================================================================
+	// End of SAFE-3 inventory holders
+	// ===================================================================
+
 	// TPF-131: the batched twin of FIND_RELEASES_BY_SYNTHETIC_ARTIFACT_AND_ORG (the list form of
 	// FIND_RELEASES_BY_ARTIFACTS_AND_ORG over syntheticArtifacts, with the singular statement's org
 	// predicate), so the plural gather reaches a release through its generated artifacts (a
@@ -2084,6 +2136,36 @@ class VariableQueries {
 				ORDER BY created_date DESC
 			""";
 
+	// SAFE-1 REQ-111: the import authority report, a projection of the keys it reads (never the
+	// statement JSON, details, responses, translation notes or aliases). Accepted rows at ORG or BRANCH
+	// scope or with a suppressing state, newest write first; the caller passes one more than it returns
+	// to learn whether the list was truncated.
+	protected static final String FIND_VEX_PROPOSALS_FOR_AUTHORITY_REPORT = """
+			SELECT uuid AS uuid,
+				record_data->>'sourceArtifact' AS sourceArtifact,
+				record_data->>'scope' AS scope,
+				record_data->>'scopeUuid' AS scopeUuid,
+				record_data->>'location' AS location,
+				record_data->>'findingId' AS findingId,
+				record_data->>'analysisState' AS analysisState,
+				record_data->>'targetVulnAnalysis' AS targetVulnAnalysis,
+				record_data->>'mitigationAttestation' AS mitigationAttestation,
+				record_data->>'actedBy' AS actedBy,
+				record_data->>'acceptedVia' AS acceptedVia,
+				record_data->>'acceptedByKind' AS acceptedByKind,
+				record_data->>'acceptedByCredential' AS acceptedByCredential,
+				record_data->>'createdType' AS createdType,
+				record_data->>'lastUpdatedBy' AS lastUpdatedBy,
+				CAST(record_data->'actedAt' AS text) AS actedAtJson
+			FROM rearm.vex_statement_proposals
+				WHERE record_data->>'org' = :orgUuidAsString
+				AND record_data->>'status' = 'ACCEPTED'
+				AND (record_data->>'scope' IN ('ORG', 'BRANCH')
+					OR record_data->>'analysisState' IN ('NOT_AFFECTED', 'FALSE_POSITIVE', 'RESOLVED'))
+				ORDER BY last_updated_date DESC, uuid
+				LIMIT :limit
+			""";
+
 	protected static final String FIND_VEX_PROPOSAL_BY_ORG = """
 			SELECT * FROM rearm.vex_statement_proposals
 				WHERE record_data->>'org' = :orgUuidAsString
@@ -2424,7 +2506,7 @@ class VariableQueries {
 			""";
 
 	/*
-	 * SAFETY_CONTEXT proposals and records (V106). Every query filters by org first; identity
+	 * SAFETY_CONTEXT proposals and records (V123). Every query filters by org first; identity
 	 * predicates repeat the partial unique index expressions verbatim (null scopeUuid and refs are
 	 * bound as '').
 	 */
@@ -2457,13 +2539,46 @@ class VariableQueries {
 			"SELECT count(*) > 0 FROM rearm.safety_context_proposals WHERE " + SAFETY_CONTEXT_IDENTITY + """
 			AND record_data->>'lineageKey' = :lineageKey
 			AND record_data->>'sourceAssertionHash' = :sourceAssertionHash
-			AND record_data->>'status' IN ('PENDING', 'REJECTED')
+			AND (record_data->>'status' = 'PENDING'
+				OR (record_data->>'status' = 'REJECTED' AND COALESCE(record_data->>'rejectKind', '') <> :undoneKind))
 			""";
 
 	protected static final String COUNT_SAFETY_CONTEXT_PROPOSALS_PENDING_BY_ORG_AND_RELEASE = """
 			SELECT count(*) FROM rearm.safety_context_proposals
 				WHERE record_data->>'org' = :org AND record_data->>'releaseUuid' = :release
 				AND record_data->>'status' = 'PENDING'
+			""";
+
+	/** Pending counts of one release for its summary (SAFE-8 REQ-810), on the org/release index. */
+	protected static final String COUNT_SAFETY_CONTEXT_PROPOSALS_PENDING_SUMMARY_BY_ORG_AND_RELEASE = """
+			SELECT count(*) AS pending,
+				count(*) FILTER (WHERE record_data->>'levelChange' = :downgrade) AS "pendingDowngrade",
+				count(*) FILTER (WHERE record_data->>'levelChange' = :uncomparable) AS "pendingUncomparable",
+				count(*) FILTER (WHERE record_data->>'matchStatus' = :sbomPending) AS "pendingAwaitingSbom"
+			FROM rearm.safety_context_proposals
+				WHERE record_data->>'org' = :org AND record_data->>'releaseUuid' = :release
+				AND record_data->>'status' = 'PENDING'
+			""";
+
+	/** The PENDING proposals of one uploaded document version, org first (SAFE-8 REQ-804, REQ-822). */
+	protected static final String FIND_SAFETY_CONTEXT_PROPOSALS_PENDING_BY_DOCUMENT = """
+			SELECT * FROM rearm.safety_context_proposals
+				WHERE record_data->>'org' = :org AND record_data->>'sourceArtifact' = :artifact
+				AND record_data->>'sourceDocumentHash' = :hash
+				AND record_data->>'status' = 'PENDING'
+				ORDER BY uuid LIMIT :limit
+			""";
+
+	/**
+	 * SUPERSEDED proposals of one release whose supersededByProposal is one of :uuids (a jsonb array
+	 * of uuid strings), for the undo's restore (SAFE-8 REQ-821).
+	 */
+	protected static final String FIND_SAFETY_CONTEXT_PROPOSALS_SUPERSEDED_BY = """
+			SELECT * FROM rearm.safety_context_proposals
+				WHERE record_data->>'org' = :org AND record_data->>'releaseUuid' = :release
+				AND record_data->>'status' = 'SUPERSEDED'
+				AND record_data->>'supersededByProposal' IN (SELECT jsonb_array_elements_text(CAST(:uuids AS jsonb)))
+				ORDER BY uuid
 			""";
 
 	protected static final String FIND_SAFETY_CONTEXT_PROPOSALS_BY_ORG_AND_STATUS = """
@@ -2515,6 +2630,161 @@ class VariableQueries {
 				ORDER BY created_date DESC, uuid LIMIT :cap
 			""";
 
+	/*
+	 * SAFE-2 package-line reads (V124). The gate's four head reads (EXACT, FAMILY_HEAD,
+	 * CHAIN_HEADS, CARRY_HEADS) keep one row per group with DISTINCT ON in the "Latest" order and
+	 * have no LIMIT by design: a read returns at most 13 rows per candidate whatever the org holds,
+	 * so no comparison is made from a truncated set (F-5). Line and level keys are bound as one
+	 * jsonb array, never concatenated into SQL. The package-base expression is V124's index
+	 * expression verbatim and equals SafetyContextData.packageBase.
+	 */
+	static final String SAFETY_CONTEXT_PACKAGE_BASE =
+			"regexp_replace(split_part(split_part(r.record_data->>'componentPurl', '#', 1), '?', 1), '@.*$', '')";
+
+	/** The release's chain targets for row alias r ('' never matches a scopeUuid). */
+	private static final String SAFETY_CONTEXT_R_AT_CHAIN = """
+			((r.record_data->>'scope' = 'RELEASE' AND r.record_data->>'scopeUuid' = :release)
+				OR (r.record_data->>'scope' = 'BRANCH' AND r.record_data->>'scopeUuid' = :branch)
+				OR (r.record_data->>'scope' = 'COMPONENT' AND r.record_data->>'scopeUuid' = :component)
+				OR (r.record_data->>'scope' = 'ORG' AND r.record_data->>'scopeUuid' = :org))
+			""";
+
+	/**
+	 * "Latest" first: acceptedAt (stored as an ISO-8601 UTC string with 0, 3, 6 or 9 fraction
+	 * digits) compared as seconds then the fraction right-padded to nanoseconds, so the order is
+	 * Instant's exactly; missing last; then ranked before unranked, higher rank, smaller uuid.
+	 */
+	private static final String SAFETY_CONTEXT_LATEST_ORDER = """
+			(left(r.record_data->>'acceptedAt', 19)
+				|| rpad(COALESCE(substring(r.record_data->>'acceptedAt' from '[.]([0-9]+)Z$'), ''), 9, '0'))
+				COLLATE "C" DESC NULLS LAST,
+			(r.record_data->>'levelRank') IS NULL, (r.record_data->>'levelRank')::int DESC, r.uuid::text COLLATE "C"
+			""";
+
+	/** Joins rows to the bound line keys (package base, scheme, blueprint, asset). */
+	private static final String SAFETY_CONTEXT_JOIN_LINE_KEYS = """
+			FROM rearm.safety_context_records r
+			JOIN jsonb_to_recordset(CAST(:lineKeys AS jsonb)) AS k(base text, scheme text, bp text, asset text)
+				ON\s""" + SAFETY_CONTEXT_PACKAGE_BASE + """
+			 = k.base
+				AND r.record_data->>'schemeKey' = k.scheme
+				AND COALESCE(r.record_data->>'blueprintRefId', '') = k.bp
+				AND COALESCE(r.record_data->>'assetRefId', '') = k.asset
+			WHERE r.record_data->>'org' = :org AND r.record_data->>'status' = 'ACTIVE'
+			""";
+
+	private static final String SAFETY_CONTEXT_SPECIFICITY_R =
+			"CASE r.record_data->>'scope' WHEN 'RELEASE' THEN 4 WHEN 'BRANCH' THEN 3 WHEN 'COMPONENT' THEN 2 ELSE 1 END";
+
+	/*
+	 * "Shown for its own version" (CARRY_HEADS): no more specific ACTIVE chain row has the row's
+	 * level key (purl, scheme, blueprint, asset). Computed as a window over the rows the read
+	 * already selected (a row with the same purl has the same package base, so every row that could
+	 * hide it is in the set), not as a correlated NOT EXISTS: with no or stale statistics the
+	 * planner turned that into a nested-loop anti join over the line index, 36-140 s at 5001-10000
+	 * rows of one scheme (SAFE-2 round 3). A NULL schemeKey or purl never matched the NOT EXISTS,
+	 * so such a row is never hidden here either.
+	 */
+	private static final String SAFETY_CONTEXT_TOP_SPECIFICITY_R = "max(" + SAFETY_CONTEXT_SPECIFICITY_R + """
+			) OVER (PARTITION BY r.record_data->>'componentPurl', r.record_data->>'schemeKey',
+				COALESCE(r.record_data->>'blueprintRefId', ''), COALESCE(r.record_data->>'assetRefId', ''))
+			""";
+
+	private static final String SAFETY_CONTEXT_S_SHOWN_FOR_VERSION =
+			"(s.spec = s.top_spec OR s.lk_purl IS NULL OR s.lk_scheme_raw IS NULL)\n";
+
+	/** EXACT: rows at the chain targets with a bound level key; one per (level key, scope). */
+	protected static final String FIND_SAFETY_CONTEXT_EXACT_AT_RELEASE_TARGETS_BY_LEVEL_KEYS = """
+			SELECT DISTINCT ON (k.purl, k.scheme, k.bp, k.asset, r.record_data->>'scope') r.*
+			FROM rearm.safety_context_records r
+			JOIN jsonb_to_recordset(CAST(:levelKeys AS jsonb)) AS k(purl text, scheme text, bp text, asset text)
+				ON r.record_data->>'componentPurl' = k.purl
+				AND r.record_data->>'schemeKey' = k.scheme
+				AND COALESCE(r.record_data->>'blueprintRefId', '') = k.bp
+				AND COALESCE(r.record_data->>'assetRefId', '') = k.asset
+			WHERE r.record_data->>'org' = :org AND r.record_data->>'status' = 'ACTIVE'
+			AND\s""" + SAFETY_CONTEXT_R_AT_CHAIN + """
+			ORDER BY k.purl, k.scheme, k.bp, k.asset, r.record_data->>'scope',
+			""" + SAFETY_CONTEXT_LATEST_ORDER;
+
+	/**
+	 * FAMILY_HEAD: the latest row of each bound line in the component's family (ORG-scope rows,
+	 * rows uploaded on a release of the component, legacy COMPONENT rows of it) or at the chain
+	 * targets; the whole org with :orgWide. One per line key.
+	 */
+	protected static final String FIND_SAFETY_CONTEXT_FAMILY_HEADS_BY_LINE_KEYS =
+			"SELECT DISTINCT ON (k.base, k.scheme, k.bp, k.asset) r.*\n" + SAFETY_CONTEXT_JOIN_LINE_KEYS + """
+			AND (:orgWide
+				OR r.record_data->>'scope' = 'ORG'
+				OR r.record_data->>'releaseComponent' = :component
+				OR (r.record_data->>'releaseComponent' IS NULL AND r.record_data->>'scope' = 'COMPONENT'
+					AND r.record_data->>'scopeUuid' = :component)
+				OR\s""" + SAFETY_CONTEXT_R_AT_CHAIN + """
+			)
+			ORDER BY k.base, k.scheme, k.bp, k.asset,
+			""" + SAFETY_CONTEXT_LATEST_ORDER;
+
+	/** CHAIN_HEADS: the latest row of each bound line at each chain target; one per (line key, scope). */
+	protected static final String FIND_SAFETY_CONTEXT_CHAIN_HEADS_BY_LINE_KEYS =
+			"SELECT DISTINCT ON (k.base, k.scheme, k.bp, k.asset, r.record_data->>'scope') r.*\n"
+			+ SAFETY_CONTEXT_JOIN_LINE_KEYS + "AND " + SAFETY_CONTEXT_R_AT_CHAIN + """
+			ORDER BY k.base, k.scheme, k.bp, k.asset, r.record_data->>'scope',
+			""" + SAFETY_CONTEXT_LATEST_ORDER;
+
+	/** CARRY_HEADS: as CHAIN_HEADS over the rows shown for their own version. */
+	protected static final String FIND_SAFETY_CONTEXT_CARRY_HEADS_BY_LINE_KEYS = """
+			SELECT DISTINCT ON (s.k_base, s.k_scheme, s.k_bp, s.k_asset, r.record_data->>'scope') r.*
+			FROM (
+				SELECT r.uuid, k.base AS k_base, k.scheme AS k_scheme, k.bp AS k_bp, k.asset AS k_asset,
+					r.record_data->>'componentPurl' AS lk_purl, r.record_data->>'schemeKey' AS lk_scheme_raw,
+					""" + SAFETY_CONTEXT_SPECIFICITY_R + " AS spec,\n" + SAFETY_CONTEXT_TOP_SPECIFICITY_R + " AS top_spec\n"
+			+ SAFETY_CONTEXT_JOIN_LINE_KEYS + "AND " + SAFETY_CONTEXT_R_AT_CHAIN + """
+			) s
+			JOIN rearm.safety_context_records r ON r.uuid = s.uuid
+			WHERE\s""" + SAFETY_CONTEXT_S_SHOWN_FOR_VERSION + """
+			ORDER BY s.k_base, s.k_scheme, s.k_bp, s.k_asset, r.record_data->>'scope',
+			""" + SAFETY_CONTEXT_LATEST_ORDER;
+
+	/**
+	 * The release view's carry heads (REQ-215): CARRY_HEADS keyed by the inventory's package bases
+	 * ({@code :bases}, newline-joined), keeping whole line keys only: the first {@code :lineCap}
+	 * line keys in line-key order, at most 4 rows each.
+	 */
+	protected static final String FIND_SAFETY_CONTEXT_CARRY_HEADS_BY_PACKAGE_BASES = """
+			SELECT r.* FROM rearm.safety_context_records r WHERE r.uuid IN (
+				SELECT h.uuid FROM (
+					SELECT heads.uuid, dense_rank() OVER (ORDER BY heads.lk_base COLLATE "C", heads.lk_scheme COLLATE "C",
+						heads.lk_bp COLLATE "C", heads.lk_asset COLLATE "C") AS line_rank
+					FROM (
+						SELECT DISTINCT ON (lk_base, lk_scheme, lk_bp, lk_asset, lk_scope) uuid, lk_base, lk_scheme, lk_bp, lk_asset
+						FROM (
+							SELECT r.uuid, """ + SAFETY_CONTEXT_PACKAGE_BASE + """
+			 AS lk_base,
+								r.record_data->>'schemeKey' AS lk_scheme,
+								COALESCE(r.record_data->>'blueprintRefId', '') AS lk_bp,
+								COALESCE(r.record_data->>'assetRefId', '') AS lk_asset,
+								r.record_data->>'scope' AS lk_scope,
+								r.record_data->>'componentPurl' AS lk_purl,
+								r.record_data->>'schemeKey' AS lk_scheme_raw,
+								r.record_data AS rd,
+								""" + SAFETY_CONTEXT_SPECIFICITY_R + " AS spec,\n" + SAFETY_CONTEXT_TOP_SPECIFICITY_R + """
+			 AS top_spec
+							FROM rearm.safety_context_records r
+							WHERE r.record_data->>'org' = :org AND r.record_data->>'status' = 'ACTIVE'
+							AND\s""" + SAFETY_CONTEXT_PACKAGE_BASE + """
+			 = ANY(string_to_array(:bases, chr(10)))
+							AND\s""" + SAFETY_CONTEXT_R_AT_CHAIN + """
+						) s
+						WHERE\s""" + SAFETY_CONTEXT_S_SHOWN_FOR_VERSION + """
+						ORDER BY lk_base, lk_scheme, lk_bp, lk_asset, lk_scope,
+						(left(s.rd->>'acceptedAt', 19)
+							|| rpad(COALESCE(substring(s.rd->>'acceptedAt' from '[.]([0-9]+)Z$'), ''), 9, '0'))
+							COLLATE "C" DESC NULLS LAST,
+						(s.rd->>'levelRank') IS NULL, (s.rd->>'levelRank')::int DESC, s.uuid::text COLLATE "C"
+					) heads
+				) h WHERE h.line_rank <= :lineCap)
+			""";
+
 	protected static final String FIND_SAFETY_CONTEXT_RECORDS_BY_ORG_AND_SCOPE_TARGET = """
 			SELECT * FROM rearm.safety_context_records
 				WHERE record_data->>'org' = :org AND record_data->>'scope' = :scope
@@ -2522,4 +2792,115 @@ class VariableQueries {
 				AND (:includeSuperseded OR record_data->>'status' = 'ACTIVE')
 				ORDER BY created_date DESC LIMIT :limit OFFSET :offset
 			""";
+
+	/*
+	 * SAFE-3 safety recheck after an SBOM reconcile (architecture 3.7). Every read binds the org
+	 * first, except the sweep's, which returns (org, release) pairs for org-bound reads. The
+	 * per-release reads use V123's org-release indexes; the sweep uses V126. No decision read has
+	 * a LIMIT: flag pages are keyset pages looped to exhaustion; the sweep's LIMIT only batches.
+	 */
+
+	/**
+	 * The rematch units of a release: SBOM_PENDING rows, and UNMATCHED rows carrying INVENTORY_NOT_ANALYSABLE
+	 * without NOT_IN_RELEASE_INVENTORY (SAFE-36); one per (source artifact, document hash), earliest row first.
+	 */
+	protected static final String FIND_SAFETY_CONTEXT_SBOM_PENDING_UNITS = """
+			SELECT COALESCE(record_data->>'sourceArtifact', '') AS artifact,
+				COALESCE(record_data->>'sourceDocumentHash', '') AS documentHash
+			FROM rearm.safety_context_proposals
+				WHERE record_data->>'org' = :org AND record_data->>'releaseUuid' = :release
+				AND record_data->>'status' = 'PENDING'
+				AND (record_data->>'matchStatus' = 'SBOM_PENDING'
+					OR (record_data->>'matchStatus' = 'UNMATCHED'
+						AND record_data->'notes' @> CAST('["INVENTORY_NOT_ANALYSABLE"]' AS jsonb)
+						AND NOT record_data->'notes' @> CAST('["NOT_IN_RELEASE_INVENTORY"]' AS jsonb)))
+				GROUP BY 1, 2
+				ORDER BY min(created_date), 1, 2
+			""";
+
+	/**
+	 * One unit's rows as lock refs (uuid, purl, scheme); '' stands for a missing artifact or hash. The rows are
+	 * those of {@link #FIND_SAFETY_CONTEXT_SBOM_PENDING_UNITS} (SAFE-36).
+	 */
+	protected static final String FIND_SAFETY_CONTEXT_PROPOSAL_REFS_BY_ARTIFACT_SBOM_PENDING = """
+			SELECT uuid AS uuid, record_data->>'componentPurl' AS componentPurl,
+				record_data->>'schemeKey' AS schemeKey
+			FROM rearm.safety_context_proposals
+				WHERE record_data->>'org' = :org AND record_data->>'releaseUuid' = :release
+				AND record_data->>'status' = 'PENDING'
+				AND (record_data->>'matchStatus' = 'SBOM_PENDING'
+					OR (record_data->>'matchStatus' = 'UNMATCHED'
+						AND record_data->'notes' @> CAST('["INVENTORY_NOT_ANALYSABLE"]' AS jsonb)
+						AND NOT record_data->'notes' @> CAST('["NOT_IN_RELEASE_INVENTORY"]' AS jsonb)))
+				AND COALESCE(record_data->>'sourceArtifact', '') = :artifact
+				AND COALESCE(record_data->>'sourceDocumentHash', '') = :documentHash
+				ORDER BY created_date, uuid
+			""";
+
+	/**
+	 * A flag page of pending proposals: MATCHED or UNMATCHED, or carrying NOT_IN_RELEASE_INVENTORY or
+	 * INVENTORY_NOT_ANALYSABLE; keyset by uuid.
+	 */
+	protected static final String FIND_SAFETY_CONTEXT_PROPOSAL_REFS_FOR_FLAGS = """
+			SELECT uuid AS uuid, record_data->>'componentPurl' AS componentPurl,
+				record_data->>'schemeKey' AS schemeKey
+			FROM rearm.safety_context_proposals
+				WHERE record_data->>'org' = :org AND record_data->>'releaseUuid' = :release
+				AND record_data->>'status' = 'PENDING'
+				AND (record_data->>'matchStatus' IN ('MATCHED', 'UNMATCHED')
+					OR record_data->'notes' @> CAST('["NOT_IN_RELEASE_INVENTORY"]' AS jsonb)
+					OR record_data->'notes' @> CAST('["INVENTORY_NOT_ANALYSABLE"]' AS jsonb))
+				AND uuid > CAST(:after AS uuid)
+				ORDER BY uuid LIMIT :limit
+			""";
+
+	/** A flag page of ACTIVE records uploaded on the release; keyset by uuid. */
+	protected static final String FIND_SAFETY_CONTEXT_RECORD_REFS_BY_RELEASE = """
+			SELECT uuid AS uuid, record_data->>'componentPurl' AS componentPurl,
+				record_data->>'schemeKey' AS schemeKey
+			FROM rearm.safety_context_records
+				WHERE record_data->>'org' = :org AND record_data->>'releaseUuid' = :release
+				AND record_data->>'status' = 'ACTIVE'
+				AND uuid > CAST(:after AS uuid)
+				ORDER BY uuid LIMIT :limit
+			""";
+
+	/**
+	 * The sweep (REQ-312): (org, release) pairs with a PENDING SBOM_PENDING proposal older than two
+	 * minutes, after the cursor, by release uuid (V126).
+	 */
+	protected static final String FIND_RELEASES_WITH_SBOM_PENDING = """
+			SELECT record_data->>'org' AS org, record_data->>'releaseUuid' AS releaseUuid
+			FROM rearm.safety_context_proposals
+				WHERE record_data->>'status' = 'PENDING' AND record_data->>'matchStatus' = 'SBOM_PENDING'
+				AND record_data->>'releaseUuid' > :cursor
+				AND record_data->>'org' IS NOT NULL
+				AND created_date < now() - interval '2 minutes'
+				GROUP BY record_data->>'releaseUuid', record_data->>'org'
+				ORDER BY record_data->>'releaseUuid', record_data->>'org'
+				LIMIT :limit
+			""";
+
+	protected static final String EXISTS_SAFETY_CONTEXT_ROWS_FOR_ORG = """
+			SELECT EXISTS (SELECT 1 FROM rearm.safety_context_proposals WHERE record_data->>'org' = :org)
+				OR EXISTS (SELECT 1 FROM rearm.safety_context_records WHERE record_data->>'org' = :org)
+			""";
+
+	/** Whether the release has a PENDING proposal (any match status) or an ACTIVE record uploaded on it. */
+	protected static final String EXISTS_SAFETY_CONTEXT_ROWS_FOR_RELEASE = """
+			SELECT EXISTS (SELECT 1 FROM rearm.safety_context_proposals
+					WHERE record_data->>'org' = :org AND record_data->>'releaseUuid' = :release
+					AND record_data->>'status' = 'PENDING')
+				OR EXISTS (SELECT 1 FROM rearm.safety_context_records
+					WHERE record_data->>'org' = :org AND record_data->>'releaseUuid' = :release
+					AND record_data->>'status' = 'ACTIVE')
+			""";
+
+	/** REQ-318: the in-place inventory stamp of an ACTIVE record. */
+	protected static final String STAMP_SAFETY_CONTEXT_RECORD_UPLOAD_RELEASE_INVENTORY = """
+			UPDATE rearm.safety_context_records
+				SET record_data = jsonb_set(record_data, '{uploadReleaseInventory}', to_jsonb(CAST(:value AS text)))
+				WHERE uuid = :uuid AND record_data->>'status' = 'ACTIVE'
+			""";
+	// End of SAFE-3 safety recheck
 }

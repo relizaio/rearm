@@ -8,10 +8,12 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import io.reliza.model.SafetyContextRecord;
+import io.reliza.repositories.SafetyContextProposalRepository.SafetyContextRowRef;
 
 /** Accepted safety-context records; queries in {@link VariableQueries} (org first, index expressions verbatim). */
 public interface SafetyContextRecordRepository extends JpaRepository<SafetyContextRecord, UUID> {
@@ -37,4 +39,47 @@ public interface SafetyContextRecordRepository extends JpaRepository<SafetyConte
 	List<SafetyContextRecord> findByOrgAndScopeTarget(@Param("org") String org, @Param("scope") String scope,
 		@Param("scopeUuid") String scopeUuid, @Param("includeSuperseded") boolean includeSuperseded,
 		@Param("limit") int limit, @Param("offset") int offset);
+
+	/** EXACT head read (SAFE-2, REQ-214); {@code levelKeys} is a jsonb array of {purl, scheme, bp, asset}. */
+	@Query(value = VariableQueries.FIND_SAFETY_CONTEXT_EXACT_AT_RELEASE_TARGETS_BY_LEVEL_KEYS, nativeQuery = true)
+	List<SafetyContextRecord> findExactHeads(@Param("org") String org, @Param("release") String release,
+		@Param("branch") String branch, @Param("component") String component, @Param("levelKeys") String levelKeys);
+
+	/** FAMILY_HEAD head read; {@code lineKeys} is a jsonb array of {base, scheme, bp, asset}. */
+	@Query(value = VariableQueries.FIND_SAFETY_CONTEXT_FAMILY_HEADS_BY_LINE_KEYS, nativeQuery = true)
+	List<SafetyContextRecord> findFamilyHeads(@Param("org") String org, @Param("release") String release,
+		@Param("branch") String branch, @Param("component") String component, @Param("orgWide") boolean orgWide,
+		@Param("lineKeys") String lineKeys);
+
+	/** CHAIN_HEADS head read. */
+	@Query(value = VariableQueries.FIND_SAFETY_CONTEXT_CHAIN_HEADS_BY_LINE_KEYS, nativeQuery = true)
+	List<SafetyContextRecord> findChainHeads(@Param("org") String org, @Param("release") String release,
+		@Param("branch") String branch, @Param("component") String component, @Param("lineKeys") String lineKeys);
+
+	/** CARRY_HEADS head read. */
+	@Query(value = VariableQueries.FIND_SAFETY_CONTEXT_CARRY_HEADS_BY_LINE_KEYS, nativeQuery = true)
+	List<SafetyContextRecord> findCarryHeads(@Param("org") String org, @Param("release") String release,
+		@Param("branch") String branch, @Param("component") String component, @Param("lineKeys") String lineKeys);
+
+	/** The release view's carry heads by package base, whole line keys only, at most {@code lineCap} of them. */
+	@Query(value = VariableQueries.FIND_SAFETY_CONTEXT_CARRY_HEADS_BY_PACKAGE_BASES, nativeQuery = true)
+	List<SafetyContextRecord> findCarryHeadsByPackageBases(@Param("org") String org, @Param("release") String release,
+		@Param("branch") String branch, @Param("component") String component, @Param("bases") String bases,
+		@Param("lineCap") int lineCap);
+
+	// SAFE-3 safety recheck (architecture 3.7)
+
+	/** See {@link VariableQueries#FIND_SAFETY_CONTEXT_RECORD_REFS_BY_RELEASE}. */
+	@Query(value = VariableQueries.FIND_SAFETY_CONTEXT_RECORD_REFS_BY_RELEASE, nativeQuery = true)
+	List<SafetyContextRowRef> findRefsByRelease(@Param("org") String org, @Param("release") String release,
+		@Param("after") String after, @Param("limit") int limit);
+
+	/**
+	 * SAFE-3 REQ-318: stamps {@code uploadReleaseInventory} on an ACTIVE record in place; writes no
+	 * revision and no audit row. Joins the caller's transaction (none: it fails), which holds the
+	 * row's line lock and has re-read the row; called only when the value changes.
+	 */
+	@Modifying
+	@Query(value = VariableQueries.STAMP_SAFETY_CONTEXT_RECORD_UPLOAD_RELEASE_INVENTORY, nativeQuery = true)
+	int stampUploadReleaseInventory(@Param("uuid") UUID uuid, @Param("value") String value);
 }

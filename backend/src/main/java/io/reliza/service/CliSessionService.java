@@ -461,6 +461,16 @@ public class CliSessionService {
 		return activeUser(candidate).filter(u -> backs(u, ak, akd) && !outsideLicense(u));
 	}
 
+	/**
+	 * The user, when they could sign in to {@code org} now (SAFE-3 REQ-322): ACTIVE, a member of the org or a
+	 * global admin, and not outside the licensed number of users -- the three conditions {@link #backerOf}
+	 * applies to a key's backer, without the key. Empty for a null uuid, a missing user, and whenever one condition
+	 * fails; a global admin is held to the status and licence tests too.
+	 */
+	public Optional<UserData> admittedMember(UUID user, UUID org) {
+		return activeUser(user).filter(u -> isMember(u, org) && !outsideLicense(u));
+	}
+
 	private Optional<UserData> activeUser(UUID uuid) {
 		return null == uuid ? Optional.empty() : userService.getUserData(uuid).filter(u -> u.getStatus() == UserStatus.ACTIVE);
 	}

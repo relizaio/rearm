@@ -302,4 +302,204 @@ public interface ArtifactCanonicalMapRepository extends CrudRepository<ArtifactC
 			@Param("org") UUID org, @Param("cutoff") ZonedDateTime cutoff);
 
 	List<ArtifactCanonicalMap> findByOrgAndCanonicalArtifactUuid(UUID org, UUID canonicalArtifactUuid);
+
+	// ===================================================================
+	// SAFE-12: content-digest identity (V125). Every statement below binds the org of the artifact
+	// being resolved, except the repair scan findLegacyRowsAfter, which returns each row's org. No
+	// statement locks more than one map row. The UPDATEs write one row in place: no revision, no
+	// audit row (the table has neither; coding principle "Bookkeeping writes are in-place updates").
+	// ===================================================================
+
+	/** One map row's canonical and recorded content digest (null for a row written before V125). */
+	interface CanonicalRow {
+		UUID getCanonicalArtifactUuid();
+		String getContentDigest();
+	}
+
+	/**
+	 * The artifact's row, a plain read with no lock (the resolution's unlocked step). Served by the
+	 * unique index on artifact_uuid.
+	 */
+	@Query(value = """
+			SELECT acm.canonical_artifact_uuid AS canonicalArtifactUuid, acm.content_digest AS contentDigest
+			FROM rearm.artifact_canonical_map acm
+			WHERE acm.org = :org AND acm.artifact_uuid = :artifactUuid
+			""", nativeQuery = true)
+	Optional<CanonicalRow> findRowByArtifact(@Param("org") UUID org, @Param("artifactUuid") UUID artifactUuid);
+
+	/**
+	 * The artifact's row under FOR UPDATE: the one map row lock a SAFE-12 move transaction takes,
+	 * after its content keys and before any other row lock. Unique index on artifact_uuid.
+	 */
+	@Query(value = """
+			SELECT acm.canonical_artifact_uuid AS canonicalArtifactUuid, acm.content_digest AS contentDigest
+			FROM rearm.artifact_canonical_map acm
+			WHERE acm.org = :org AND acm.artifact_uuid = :artifactUuid
+			FOR UPDATE
+			""", nativeQuery = true)
+	Optional<CanonicalRow> findRowByArtifactForUpdate(@Param("org") UUID org, @Param("artifactUuid") UUID artifactUuid);
+
+	/**
+	 * The canonical of the oldest map row of the org, other than the given artifact's, that records
+	 * {@code digest} (a pick, not a cap). Served by artifact_canonical_map_content_digest_idx (V125).
+	 */
+	@Query(value = """
+			SELECT acm.canonical_artifact_uuid
+			FROM rearm.artifact_canonical_map acm
+			WHERE acm.org = :org AND acm.content_digest = :digest
+			  AND acm.artifact_uuid <> :excludingArtifact
+			ORDER BY acm.created_date, acm.uuid
+			LIMIT 1
+			""", nativeQuery = true)
+	Optional<UUID> findCanonicalByContentDigest(@Param("org") UUID org, @Param("digest") String digest,
+			@Param("excludingArtifact") UUID excludingArtifact);
+
+	/** Whether any map row of the org names the canonical. artifact_canonical_map_canonical_idx. */
+	@Query(value = """
+			SELECT EXISTS (SELECT 1 FROM rearm.artifact_canonical_map acm
+			               WHERE acm.org = :org AND acm.canonical_artifact_uuid = :canonicalArtifactUuid)
+			""", nativeQuery = true)
+	boolean existsByOrgAndCanonicalArtifactUuid(@Param("org") UUID org,
+			@Param("canonicalArtifactUuid") UUID canonicalArtifactUuid);
+
+	/**
+	 * Move one artifact's row to another canonical with the content digest it now holds (REQ-1208):
+	 * fanOutAt and canonicalFormVersion are dropped and fanOutRequeuedAt is set to the database
+	 * clock (the TPF-114 requeue shape), so a fan-out pass over the target cannot stamp the row it
+	 * has not applied to, and the qualifier sweep verifies the new canonical once. One row by
+	 * artifact_uuid; no revision, no audit row.
+	 */
+	@Modifying
+	@Transactional
+	@Query(value = """
+			UPDATE rearm.artifact_canonical_map
+			SET canonical_artifact_uuid = :target,
+			    content_digest = :digest,
+			    flow_control = (coalesce(flow_control, '{}'::jsonb) - 'fanOutAt' - 'canonicalFormVersion')
+			                   || jsonb_build_object('fanOutRequeuedAt',
+			                        to_char(clock_timestamp() AT TIME ZONE 'UTC',
+			                                'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
+			WHERE org = :org AND artifact_uuid = :artifactUuid
+			""", nativeQuery = true)
+	int moveToCanonical(@Param("org") UUID org, @Param("artifactUuid") UUID artifactUuid,
+			@Param("target") UUID target, @Param("digest") String digest);
+
+	/**
+	 * Insert the row of an artifact seen for the first time with a content digest (REQ-1203);
+	 * flow_control stays null as for every first map. A concurrent insert of the same artifact fails
+	 * on artifact_canonical_map_artifact_unique (23505) and the move is retried.
+	 */
+	@Modifying
+	@Transactional
+	@Query(value = """
+			INSERT INTO rearm.artifact_canonical_map
+			    (uuid, org, artifact_uuid, canonical_artifact_uuid, created_date, content_digest)
+			VALUES (:uuid, :org, :artifactUuid, :canonical, now(), :digest)
+			""", nativeQuery = true)
+	int insertRow(@Param("uuid") UUID uuid, @Param("org") UUID org, @Param("artifactUuid") UUID artifactUuid,
+			@Param("canonical") UUID canonical, @Param("digest") String digest);
+
+	/**
+	 * Stamp the one legacy row being resolved with the digest derived for its canonical (REQ-1212,
+	 * O6). The canonical's other null rows are stamped by their own resolutions. One row; no
+	 * revision, no audit row.
+	 */
+	@Modifying
+	@Transactional
+	@Query(value = """
+			UPDATE rearm.artifact_canonical_map
+			SET content_digest = :digest
+			WHERE org = :org AND artifact_uuid = :artifactUuid
+			  AND canonical_artifact_uuid = :canonicalArtifactUuid AND content_digest IS NULL
+			""", nativeQuery = true)
+	int stampOwnLegacyDigest(@Param("org") UUID org, @Param("artifactUuid") UUID artifactUuid,
+			@Param("canonicalArtifactUuid") UUID canonicalArtifactUuid, @Param("digest") String digest);
+
+	/** A legacy row (content_digest null) as the repair job reads it, with its own org. */
+	interface LegacyRow {
+		UUID getOrg();
+		UUID getCanonicalArtifactUuid();
+		UUID getArtifactUuid();
+	}
+
+	/**
+	 * The repair job's scan (REQ-1213): rows of every org without a content digest, after the
+	 * (canonical, artifact) cursor, in that order. Served by
+	 * artifact_canonical_map_content_digest_pending_idx (V125), whose predicate this repeats.
+	 */
+	@Query(value = """
+			SELECT acm.org AS org, acm.canonical_artifact_uuid AS canonicalArtifactUuid,
+			       acm.artifact_uuid AS artifactUuid
+			FROM rearm.artifact_canonical_map acm
+			WHERE acm.content_digest IS NULL
+			  AND (acm.canonical_artifact_uuid, acm.artifact_uuid) > (:cursorCanonical, :cursorArtifact)
+			ORDER BY acm.canonical_artifact_uuid, acm.artifact_uuid
+			LIMIT :lim
+			""", nativeQuery = true)
+	List<LegacyRow> findLegacyRowsAfter(@Param("cursorCanonical") UUID cursorCanonical,
+			@Param("cursorArtifact") UUID cursorArtifact, @Param("lim") int lim);
+
+	/** One map row of a canonical, for the enrichment BOM pick (REQ-1215). */
+	interface CanonicalMember {
+		UUID getUuid();
+		UUID getArtifactUuid();
+		String getContentDigest();
+		Instant getCreatedDate();
+	}
+
+	/**
+	 * A page of the canonical's map rows in the org, ordered by (created_date, uuid), after the
+	 * given keyset position. artifact_canonical_map_canonical_idx.
+	 */
+	@Query(value = """
+			SELECT acm.uuid AS uuid, acm.artifact_uuid AS artifactUuid, acm.content_digest AS contentDigest,
+			       acm.created_date AS createdDate
+			FROM rearm.artifact_canonical_map acm
+			WHERE acm.org = :org AND acm.canonical_artifact_uuid = :canonicalArtifactUuid
+			  AND (acm.created_date, acm.uuid) > (:afterCreated, :afterUuid)
+			ORDER BY acm.created_date, acm.uuid
+			LIMIT :lim
+			""", nativeQuery = true)
+	List<CanonicalMember> findArtifactsOfCanonical(@Param("org") UUID org,
+			@Param("canonicalArtifactUuid") UUID canonicalArtifactUuid,
+			@Param("afterCreated") ZonedDateTime afterCreated, @Param("afterUuid") UUID afterUuid,
+			@Param("lim") int lim);
+
+	/** An artifact's row as the index rebuild re-reads it. */
+	interface ArtifactRow {
+		UUID getArtifactUuid();
+		UUID getCanonicalArtifactUuid();
+		String getContentDigest();
+	}
+
+	/**
+	 * The rows of the given artifacts in the org, a plain read (the rebuild's drift check, REQ-1210).
+	 * The uuids travel as one comma-joined parameter (SbomComponentService.joinUuids).
+	 */
+	@Query(value = """
+			SELECT acm.artifact_uuid AS artifactUuid, acm.canonical_artifact_uuid AS canonicalArtifactUuid,
+			       acm.content_digest AS contentDigest
+			FROM rearm.artifact_canonical_map acm
+			WHERE acm.org = :org
+			  AND acm.artifact_uuid = ANY(CAST(string_to_array(:artifactUuids, ',') AS uuid[]))
+			""", nativeQuery = true)
+	List<ArtifactRow> findRowsForArtifacts(@Param("org") UUID org, @Param("artifactUuids") String artifactUuids);
+
+	/**
+	 * The distinct advisory lock values of the given content keys, ascending (REQ-1216, REQ-1223):
+	 * the org's band (its hashtext with the low four bits cleared) plus one of 16 slots (the low four
+	 * bits of the key's hashtext). The literal 15 / -16 is CanonicalContentLocks.SLOTS_PER_ORG.
+	 */
+	@Query(value = """
+			SELECT DISTINCT ((hashtext(CAST(:org AS text)) & -16) | (hashtext(k) & 15)) AS h
+			FROM unnest(CAST(:keys AS text[])) AS k
+			ORDER BY h
+			""", nativeQuery = true)
+	List<Integer> contentLockValues(@Param("org") String org, @Param("keys") String[] keys);
+
+	/** Transaction-scoped advisory lock on one content value, two-key form (the lockTeaIdMint shape). */
+	@Query(value = """
+			SELECT 1 FROM (SELECT pg_advisory_xact_lock(:ns, :value)) AS locked
+			""", nativeQuery = true)
+	Integer lockContentValue(@Param("ns") int ns, @Param("value") int value);
 }

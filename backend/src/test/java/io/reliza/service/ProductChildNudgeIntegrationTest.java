@@ -445,8 +445,8 @@ public class ProductChildNudgeIntegrationTest extends ReleaseScanSelfHealTestBas
 	private UUID productOver(Organization org, UUID child, int failures) {
 		Release p = saveScanPendingRelease(org.getUuid(), parentReleasesOf(child));
 		String lapsed = OffsetDateTime.now(ZoneOffset.UTC).minusMinutes(1).format(PG_TIMESTAMPTZ);
-		p.setFlowControl(new FlowControl(null, null, null, null, null, null, null, null, lapsed, failures,
-				null, null, null, null, null, null, null, null));
+		p.setFlowControl(new FlowControl(null, null, null, null, null, null, null, null, null, null, lapsed, failures,
+				null, null, null, null, null, null, null, null, null));
 		return releaseRepository.save(p).getUuid();
 	}
 

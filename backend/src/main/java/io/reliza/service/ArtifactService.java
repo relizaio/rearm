@@ -56,6 +56,7 @@ import io.reliza.common.CommonVariables.Removable;
 import io.reliza.common.CommonVariables.StatusEnum;
 import io.reliza.common.CommonVariables.TagRecord;
 import io.reliza.common.Utils;
+import io.reliza.common.Utils.ArtifactBelongsTo;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.model.AnalysisScope;
 import io.reliza.model.Artifact;
@@ -85,6 +86,7 @@ import io.reliza.model.SourceCodeEntryData;
 import io.reliza.model.VariantData;
 import io.reliza.repositories.ArtifactLiteRepository;
 import io.reliza.repositories.ArtifactRepository;
+import io.reliza.service.CanonicalContentPolicy.RearmDigest;
 import io.reliza.service.IntegrationService.DependencyTrackUploadResult;
 import io.reliza.service.IntegrationService.UploadableBom;
 import io.reliza.service.RebomService.MalformedRebomAnswerException;
@@ -139,6 +141,11 @@ public class ArtifactService {
 	@Lazy
 	@Autowired
 	private SbomUpdateGuard sbomUpdateGuard;
+
+	/** SAFE-3 REQ-321. Lazy: {@link SbomComponentService} injects this service. */
+	@Lazy
+	@Autowired
+	private SbomComponentService sbomComponentService;
 
 	@Lazy
 	@Autowired
@@ -411,18 +418,25 @@ public class ArtifactService {
 			if (null != artifactDto.getUuid()) a.setUuid(artifactDto.getUuid());
 		}else {
 			a = oa.get();
+			refuseUnknownStoredType(ArtifactData.dataFromRecord(a));
 		}
 		validateArtifactFields(artifactDto);
 		ArtifactData ad = ArtifactData.artifactDataFactory(artifactDto, a.getUuid());
+		// SAFE-3 REQ-321, d13: the stored REARM digest, captured here as an immutable value before the
+		// metrics write and saveArtifact below: `a` is oa.get(), and saveArtifact sets the new record on
+		// it. Read through SAFE-12's CanonicalContentPolicy (its F-10 follow-up), the reading the
+		// reconcile itself uses: every REARM value, so an AMBIGUOUS record compares by its values.
+		RearmDigest storedRearmDigest = RearmDigest.NONE;
 		if (oa.isPresent()) {
-			ArtifactData stored = ArtifactData.dataFromRecord(oa.get());
+			ArtifactData storedAd = ArtifactData.dataFromRecord(oa.get());
 			// The dto never carries a TEA id (task TEA-5): a re-upload of this row in place is the same
 			// TEA artifact at a later revision, so the stored id is carried forward.
-			ad.setTeaUuid(stored.getTeaUuid());
+			ad.setTeaUuid(storedAd.getTeaUuid());
+			storedRearmDigest = CanonicalContentPolicy.rearmDigest(storedAd.getDigestRecords());
 			// FDAW-5 (3.9): an in-place write never takes the row's status from the caller, so
 			// archiveArtifact, behind the retention lock, stays the only writer of ARCHIVED on an
 			// existing row. A new row is still born with the status the dto names.
-			ad.setStatus(stored.getStatus());
+			ad.setStatus(storedAd.getStatus());
 		}
 		// IN-PLACE re-upload: this row already existed, so a fresh artifactDataFactory product would
 		// take its empty metrics straight over the column and wipe the findings. That is the SAME
@@ -473,6 +487,13 @@ public class ArtifactService {
 			ad.setMetrics(carried);
 		}
 		a = sharedArtifactService.saveArtifact(a, ad, wu);
+		if (oa.isPresent() && isInventoryBom(ad)
+				&& !CanonicalContentPolicy.sameRecord(CanonicalContentPolicy.rearmDigest(ad.getDigestRecords()),
+						storedRearmDigest)) {
+			// SAFE-3 REQ-321: a new version of an inventory BOM in place (same uuid) changes the
+			// inventory of every release holding it, in this upload's transaction.
+			sbomComponentService.requestReconcileForArtifact(a.getUuid(), ad.getOrg());
+		}
 		if (null != carried) {
 			// The write went through saveArtifactMetrics above, NOT via saveArtifact alone: that is the
 			// single chokepoint every artifact-metrics write passes through, so it is what writes the
@@ -489,6 +510,12 @@ public class ArtifactService {
 					+ "pending re-scan", a.getUuid(), SharedArtifactService.countInheritedFindings(carried));
 		}
 		return a;
+	}
+
+	/** A BOM with an internalBom that ReARM did not generate: what the SBOM reconcile reads as inventory. */
+	private static boolean isInventoryBom(ArtifactData ad) {
+		return ad.getType() == ArtifactType.BOM && ad.getInternalBom() != null
+				&& ad.getInternalBom().belongsTo() != ArtifactBelongsTo.SYNTHETIC;
 	}
 
 	/**
@@ -658,19 +685,22 @@ public class ArtifactService {
 		repository.saveAll(artifacts);
 	}
 
+	/**
+	 * Whether an artifact of this type and BOM format is sent to rebom (SAFE-36 REQ-3602): a BOM with a format. The
+	 * one definition behind the upload's route ({@link #uploadArtifact}) and the SBOM reconcile's reading of a BOM
+	 * without {@code internalBom} ({@code SbomComponentService.reconcileRole}): a format-less BOM is never sent to
+	 * rebom, so its missing {@code internalBom} is final.
+	 */
+	public static boolean rebomStoreable (ArtifactType type, BomFormat bomFormat) {
+		return ArtifactType.BOM == type && null != bomFormat;
+	}
+
 	private boolean isRebomStoreable (ArtifactDto artifactDto) {
-		return null!= artifactDto.getBomFormat() 
-				&& null != artifactDto.getType() 
-				&& (
-					artifactDto.getType().equals(ArtifactType.BOM)
-				);
+		return rebomStoreable(artifactDto.getType(), artifactDto.getBomFormat());
 	}
 	
 	public boolean isRebomStoreable (ArtifactData artifactData) {
-		return  null != artifactData.getBomFormat()
-				&& null != artifactData.getType() && (
-					artifactData.getType().equals(ArtifactType.BOM)
-			);
+		return rebomStoreable(artifactData.getType(), artifactData.getBomFormat());
 	}
 	
 	// TODO try to enforce strict type here
@@ -707,10 +737,12 @@ public class ArtifactService {
 		return uploadArtifact(artDto, file.getResource(), updRebomOptions, authority, wu);
 	}
 
-	/** The field rules every stored artifact meets: a type, known coverage tags, a link when stored externally. */
+	/** The field rules every stored artifact meets: a known type, known coverage tags, a link when stored externally. */
 	private void validateArtifactFields(ArtifactDto artifactDto) throws RelizaException {
 		if(null == artifactDto.getType())
 			throw new RelizaException("Artifact must have type!");
+		if (ArtifactType.UNKNOWN == artifactDto.getType())
+			throw new RelizaException("Artifact type UNKNOWN cannot be set: it marks a stored type this server version does not know");
 		validateCoverageTypeTags(artifactDto.getTags());
 		// EXTERNALLY-stored artifacts must carry at least one
 		// downloadLink -- without bytes in our blob store AND no link to
@@ -721,6 +753,18 @@ public class ArtifactService {
 				&& (artifactDto.getDownloadLinks() == null || artifactDto.getDownloadLinks().isEmpty())) {
 			throw new RelizaException(
 					"Artifact with storedIn=EXTERNALLY must carry at least one downloadLink");
+		}
+	}
+
+	/**
+	 * Refuses a new version or an in-place re-upload of an artifact whose stored type this build does
+	 * not know (SAFE-11): the write rebuilds the whole record from the caller's dto, which would replace
+	 * a type a newer build stored with one the caller picked. Whatever type the dto carries.
+	 */
+	private void refuseUnknownStoredType(ArtifactData existing) throws RelizaException {
+		if (ArtifactType.UNKNOWN == existing.getType()) {
+			throw new RelizaException("Artifact " + existing.getUuid() + " has type " + existing.getStoredTypeName()
+					+ ", which this server version does not know; upgrade ReARM to add a version of it");
 		}
 	}
 
@@ -800,6 +844,7 @@ public class ArtifactService {
 			if (null != upstreamSnapshotGuard) {
 				upstreamSnapshotGuard.refuseIngestedArtifacts(existingAd.getOrg(), List.of(existingAd.getUuid()));
 			}
+			refuseUnknownStoredType(existingAd);
 		}
 		rejectStorageChangeOfStoredBytes(artifactDto, existingAd);
 		if (null == artifactDto.getUuid()) artifactDto.setUuid(UUID.randomUUID());
@@ -880,6 +925,9 @@ public class ArtifactService {
 	 * An artifact row for an ingested document (ReARM Pro, TPF-182 design 3.10). {@code internalBom} is set exactly
 	 * for an SBOM rebom stored; {@code mediaTypeTag} and {@code fileName} are constants and names the backend built,
 	 * never a server's text; {@code rebomDigest} is the digest rebom answered for a stored SBOM, null otherwise.
+	 * A row without {@code internalBom} keeps a null {@code bomFormat} and gets the store's {@code OCI_STORAGE}
+	 * digest record: those two are what make the SBOM reconcile read a type BOM document as not inventory
+	 * ({@code SbomComponentService.reconcileRole}, SAFE-36).
 	 */
 	public record IngestedArtifact(UUID org, ArtifactType type, BomFormat bomFormat, String version,
 			String mediaTypeTag, String displayIdentifier, String fileName, IngestedBytes bytes,

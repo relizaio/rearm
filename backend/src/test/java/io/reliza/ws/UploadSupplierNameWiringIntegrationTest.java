@@ -51,6 +51,7 @@ import io.reliza.model.Component;
 import io.reliza.model.ComponentData;
 import io.reliza.model.ComponentData.ComponentType;
 import io.reliza.model.DeliverableData.BelongsToOrganization;
+import io.reliza.model.ImportDispatchTiming;
 import io.reliza.model.Organization;
 import io.reliza.model.OrganizationData;
 import io.reliza.model.ReleaseData;
@@ -73,6 +74,7 @@ import io.reliza.service.GetSourceCodeEntryService;
 import io.reliza.service.ReleaseService.DeliverableArtifacts;
 import io.reliza.service.ReleaseService.SceArtifacts;
 import io.reliza.service.SbomWriteAuthority;
+import io.reliza.service.ImportAuthority;
 import io.reliza.service.SharedReleaseService;
 import io.reliza.service.SourceCodeEntryService;
 import io.reliza.service.VariantService;
@@ -288,7 +290,8 @@ class UploadSupplierNameWiringIntegrationTest extends SbomScoreGraphqlTestBase {
 	void releaseArtifactsOfAnInternalComponentNameTheOrg() throws Exception {
 		Component c = internalComponent();
 		ReleaseData rd = releaseOf(c);
-		releaseService.processReleaseArtifacts(boms(), rd, cd(c), od(), rd.getVersion(), SbomWriteAuthority.NO_PRINCIPAL, WU);
+		releaseService.processReleaseArtifacts(boms(), rd, cd(c), od(), rd.getVersion(), SbomWriteAuthority.NO_PRINCIPAL, ImportAuthority.NONE,
+				ImportDispatchTiming.IN_PART, WU);
 		assertEquals(orgName(), sentFor(ArtifactBelongsTo.RELEASE).supplierName());
 	}
 
@@ -296,7 +299,8 @@ class UploadSupplierNameWiringIntegrationTest extends SbomScoreGraphqlTestBase {
 	void releaseArtifactsOfAnExternalComponentNameNone() throws Exception {
 		Component c = externalComponent();
 		ReleaseData rd = releaseOf(c);
-		releaseService.processReleaseArtifacts(boms(), rd, cd(c), od(), rd.getVersion(), SbomWriteAuthority.NO_PRINCIPAL, WU);
+		releaseService.processReleaseArtifacts(boms(), rd, cd(c), od(), rd.getVersion(), SbomWriteAuthority.NO_PRINCIPAL, ImportAuthority.NONE,
+				ImportDispatchTiming.IN_PART, WU);
 		assertNull(sentFor(ArtifactBelongsTo.RELEASE).supplierName());
 	}
 
@@ -307,7 +311,8 @@ class UploadSupplierNameWiringIntegrationTest extends SbomScoreGraphqlTestBase {
 		ReleaseData rd = releaseOf(c);
 		Map<String, Object> outer = bom();
 		outer.put("artifacts", boms());
-		releaseService.processReleaseArtifacts(new ArrayList<>(List.of(outer)), rd, cd(c), od(), rd.getVersion(), SbomWriteAuthority.NO_PRINCIPAL, WU);
+		releaseService.processReleaseArtifacts(new ArrayList<>(List.of(outer)), rd, cd(c), od(), rd.getVersion(), SbomWriteAuthority.NO_PRINCIPAL, ImportAuthority.NONE,
+				ImportDispatchTiming.IN_PART, WU);
 		List<RebomOptions> sent = sent();
 		assertEquals(2, sent.size());
 		sent.forEach(o -> assertEquals(orgName(), o.supplierName(), "nested and outer upload"));
@@ -318,7 +323,8 @@ class UploadSupplierNameWiringIntegrationTest extends SbomScoreGraphqlTestBase {
 		ReleaseData rd = sharedReleaseService.getReleaseData(s.release()).orElseThrow();
 		releaseService.processDeliverableArtifacts(List.of(new DeliverableArtifacts(
 				getDeliverableService.getDeliverableData(s.deliverable()).orElseThrow(), boms())),
-				rd, cd(c), od(), rd.getVersion(), SbomWriteAuthority.NO_PRINCIPAL, WU);
+				rd, cd(c), od(), rd.getVersion(), SbomWriteAuthority.NO_PRINCIPAL, ImportAuthority.NONE,
+				ImportDispatchTiming.IN_PART, WU);
 		return sentFor(ArtifactBelongsTo.DELIVERABLE);
 	}
 
@@ -341,7 +347,8 @@ class UploadSupplierNameWiringIntegrationTest extends SbomScoreGraphqlTestBase {
 		Shipped s = shipped(c, null);
 		ReleaseData rd = sharedReleaseService.getReleaseData(s.release()).orElseThrow();
 		SourceCodeEntryData sced = getSourceCodeEntryService.getSourceCodeEntryData(s.sce()).orElseThrow();
-		releaseService.processSceArtifacts(List.of(new SceArtifacts(sced, boms())), rd, cd(c), od(), rd.getVersion(), SbomWriteAuthority.NO_PRINCIPAL, WU);
+		releaseService.processSceArtifacts(List.of(new SceArtifacts(sced, boms())), rd, cd(c), od(), rd.getVersion(), SbomWriteAuthority.NO_PRINCIPAL, ImportAuthority.NONE,
+				ImportDispatchTiming.IN_PART, WU);
 		return sentFor(ArtifactBelongsTo.SCE);
 	}
 
@@ -451,7 +458,8 @@ class UploadSupplierNameWiringIntegrationTest extends SbomScoreGraphqlTestBase {
 	void releaseArtifactsOfAnExternalComponentNameItsSupplier() throws Exception {
 		Component c = suppliedComponent(BelongsToOrganization.EXTERNAL);
 		ReleaseData rd = releaseOf(c);
-		releaseService.processReleaseArtifacts(boms(), rd, cd(c), od(), rd.getVersion(), SbomWriteAuthority.NO_PRINCIPAL, WU);
+		releaseService.processReleaseArtifacts(boms(), rd, cd(c), od(), rd.getVersion(), SbomWriteAuthority.NO_PRINCIPAL, ImportAuthority.NONE,
+				ImportDispatchTiming.IN_PART, WU);
 		assertEquals(COMPONENT_SUPPLIER, sentFor(ArtifactBelongsTo.RELEASE).supplierName());
 	}
 

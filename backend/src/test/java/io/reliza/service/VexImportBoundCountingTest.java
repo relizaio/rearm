@@ -40,7 +40,7 @@ public class VexImportBoundCountingTest extends VexProposalImportTestBase {
 	/** T-340 arm 1: three statements, each with two candidates at the organization: none is opened. */
 	@Test
 	public void twoCandidatesAtATargetAreNotCounted() throws Exception {
-		Fixture f = fixture(purl("inventory"));
+		Fixture f = fixture(AB.toArray(String[]::new));
 		limitsAtZero();
 		UUID artifact = UUID.randomUUID();
 
@@ -90,12 +90,13 @@ public class VexImportBoundCountingTest extends VexProposalImportTestBase {
 	/** T-340 arm 4: what the mode rejects is not counted: five references under REJECT are not refused. */
 	@Test
 	public void whatTheModeRejectsIsNotCounted() throws Exception {
-		Fixture f = fixture(purl("inventory"));
+		List<String> rejected = purls("t340-reject-", 5);
+		Fixture f = fixture(rejected.toArray(String[]::new));
 		limitsAtZero();
 		UUID artifact = UUID.randomUUID();
 
 		ImportSummary s = upload(f, artifact, BomFormat.CYCLONEDX, AnalysisScope.ORG,
-				ImportMode.REJECT, cdx(notAffected("CVE-2026-34006", purls("t340-reject-", 5))));
+				ImportMode.REJECT, cdx(notAffected("CVE-2026-34006", rejected)));
 
 		assertNotRefused(s);
 		assertEquals(5, s.getProposalsAutoRejected());
@@ -172,7 +173,7 @@ public class VexImportBoundCountingTest extends VexProposalImportTestBase {
 	/** T-342: an OpenVEX document with one statement three times, text for text, is one group of three. */
 	@Test
 	public void candidatesAreGroupedByTheStatementsHash() throws Exception {
-		Fixture f = fixture(purl("inventory"));
+		Fixture f = fixture(purl("a"));
 		String one = "{\"vulnerability\":{\"name\":\"CVE-2026-34201\"},\"products\":[{\"@id\":\"" + purl("a")
 				+ "\"}],\"status\":\"fixed\"}";
 		String doc = "{\"@context\":\"https://openvex.dev/ns/v0.2.0\",\"@id\":\"https://example.com/vex/t342\","

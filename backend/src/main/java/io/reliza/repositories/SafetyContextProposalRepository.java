@@ -38,16 +38,41 @@ public interface SafetyContextProposalRepository extends JpaRepository<SafetyCon
 		@Param("componentPurl") String componentPurl, @Param("schemeKey") String schemeKey,
 		@Param("blueprintRefId") String blueprintRefId, @Param("assetRefId") String assetRefId);
 
-	/** A PENDING or REJECTED proposal of the same lineage with the same assertion hash. */
+	/**
+	 * A PENDING proposal, or a REJECTED one whose rejectKind is not {@code undoneKind} (absent counts
+	 * as a reviewer's rejection), of the same lineage with the same assertion hash.
+	 */
 	@Query(value = VariableQueries.EXISTS_SAFETY_CONTEXT_PROPOSAL_UNDECIDED_OR_REJECTED_WITH_HASH, nativeQuery = true)
 	boolean existsUndecidedOrRejectedWithHash(@Param("org") String org,
 		@Param("scope") String scope, @Param("scopeUuid") String scopeUuid,
 		@Param("componentPurl") String componentPurl, @Param("schemeKey") String schemeKey,
 		@Param("blueprintRefId") String blueprintRefId, @Param("assetRefId") String assetRefId,
-		@Param("lineageKey") String lineageKey, @Param("sourceAssertionHash") String sourceAssertionHash);
+		@Param("lineageKey") String lineageKey, @Param("sourceAssertionHash") String sourceAssertionHash,
+		@Param("undoneKind") String undoneKind);
 
 	@Query(value = VariableQueries.COUNT_SAFETY_CONTEXT_PROPOSALS_PENDING_BY_ORG_AND_RELEASE, nativeQuery = true)
 	long countPendingByOrgAndRelease(@Param("org") String org, @Param("release") String release);
+
+	/** The four pending counts of a release's summary. */
+	interface PendingSummary {
+		long getPending();
+		long getPendingDowngrade();
+		long getPendingUncomparable();
+		long getPendingAwaitingSbom();
+	}
+
+	@Query(value = VariableQueries.COUNT_SAFETY_CONTEXT_PROPOSALS_PENDING_SUMMARY_BY_ORG_AND_RELEASE, nativeQuery = true)
+	PendingSummary countPendingSummary(@Param("org") String org, @Param("release") String release,
+		@Param("downgrade") String downgrade, @Param("uncomparable") String uncomparable,
+		@Param("sbomPending") String sbomPending);
+
+	@Query(value = VariableQueries.FIND_SAFETY_CONTEXT_PROPOSALS_PENDING_BY_DOCUMENT, nativeQuery = true)
+	List<SafetyContextProposal> findPendingByDocument(@Param("org") String org, @Param("artifact") String artifact,
+		@Param("hash") String hash, @Param("limit") int limit);
+
+	@Query(value = VariableQueries.FIND_SAFETY_CONTEXT_PROPOSALS_SUPERSEDED_BY, nativeQuery = true)
+	List<SafetyContextProposal> findSupersededBy(@Param("org") String org, @Param("release") String release,
+		@Param("uuids") String uuids);
 
 	@Query(value = VariableQueries.FIND_SAFETY_CONTEXT_PROPOSALS_BY_ORG_AND_STATUS, nativeQuery = true)
 	List<SafetyContextProposal> findByOrgAndStatus(@Param("org") String org, @Param("status") String status,
@@ -60,4 +85,60 @@ public interface SafetyContextProposalRepository extends JpaRepository<SafetyCon
 	@Query(value = VariableQueries.FIND_SAFETY_CONTEXT_PROPOSALS_BY_ORG_AND_ARTIFACT, nativeQuery = true)
 	List<SafetyContextProposal> findByOrgAndSourceArtifact(@Param("org") String org, @Param("artifact") String artifact,
 		@Param("limit") int limit, @Param("offset") int offset);
+
+	// SAFE-3 safety recheck (architecture 3.7)
+
+	/**
+	 * A row's lock ref: its uuid and the fields of its line lock key, all fixed at import. A
+	 * projection, so no entity is in the persistence context before the lock and the re-read.
+	 */
+	interface SafetyContextRowRef {
+		UUID getUuid();
+		String getComponentPurl();
+		String getSchemeKey();
+	}
+
+	/** A rematch unit: the source artifact and the document hash, '' for a missing one. */
+	interface SbomPendingUnitRow {
+		String getArtifact();
+		String getDocumentHash();
+	}
+
+	/** An (org, release) pair the sweep found, as text. */
+	interface OrgReleaseRow {
+		String getOrg();
+		String getReleaseUuid();
+	}
+
+	/**
+	 * See {@link VariableQueries#FIND_SAFETY_CONTEXT_SBOM_PENDING_UNITS}: SBOM_PENDING rows, and UNMATCHED rows
+	 * carrying INVENTORY_NOT_ANALYSABLE without NOT_IN_RELEASE_INVENTORY (SAFE-36).
+	 */
+	@Query(value = VariableQueries.FIND_SAFETY_CONTEXT_SBOM_PENDING_UNITS, nativeQuery = true)
+	List<SbomPendingUnitRow> findSbomPendingUnits(@Param("org") String org, @Param("release") String release);
+
+	/**
+	 * See {@link VariableQueries#FIND_SAFETY_CONTEXT_PROPOSAL_REFS_BY_ARTIFACT_SBOM_PENDING}: the rows of one
+	 * unit of {@link #findSbomPendingUnits} (SAFE-36).
+	 */
+	@Query(value = VariableQueries.FIND_SAFETY_CONTEXT_PROPOSAL_REFS_BY_ARTIFACT_SBOM_PENDING, nativeQuery = true)
+	List<SafetyContextRowRef> findSbomPendingRefsOfUnit(@Param("org") String org, @Param("release") String release,
+		@Param("artifact") String artifact, @Param("documentHash") String documentHash);
+
+	/** See {@link VariableQueries#FIND_SAFETY_CONTEXT_PROPOSAL_REFS_FOR_FLAGS}. */
+	@Query(value = VariableQueries.FIND_SAFETY_CONTEXT_PROPOSAL_REFS_FOR_FLAGS, nativeQuery = true)
+	List<SafetyContextRowRef> findRefsForFlags(@Param("org") String org, @Param("release") String release,
+		@Param("after") String after, @Param("limit") int limit);
+
+	/** See {@link VariableQueries#FIND_RELEASES_WITH_SBOM_PENDING}. */
+	@Query(value = VariableQueries.FIND_RELEASES_WITH_SBOM_PENDING, nativeQuery = true)
+	List<OrgReleaseRow> findReleasesWithSbomPending(@Param("cursor") String cursor, @Param("limit") int limit);
+
+	/** Whether the org has any safety proposal or record. */
+	@Query(value = VariableQueries.EXISTS_SAFETY_CONTEXT_ROWS_FOR_ORG, nativeQuery = true)
+	boolean existsSafetyContextRowsForOrg(@Param("org") String org);
+
+	/** Whether the release has a PENDING proposal or an ACTIVE record uploaded on it. */
+	@Query(value = VariableQueries.EXISTS_SAFETY_CONTEXT_ROWS_FOR_RELEASE, nativeQuery = true)
+	boolean existsSafetyContextRowsForRelease(@Param("org") String org, @Param("release") String release);
 }

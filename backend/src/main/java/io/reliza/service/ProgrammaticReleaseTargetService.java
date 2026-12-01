@@ -31,6 +31,12 @@ import io.reliza.service.AuthorizationService.VerifiedProgrammaticKey;
  * The release (and variant) a programmatic write targets, resolved and authorized in one place for
  * addArtifactProgrammatic and addOutboundDeliverablesProgrammatic.
  *
+ * <p>Keys: component keys (their own component), organization read-write keys and RBAC keys
+ * (FREEFORM, USER, FEDERATED) may write through both mutations. An RBAC key needs RESOURCE WRITE
+ * on the release's component at COMPONENT, PERSPECTIVE or ORGANIZATION scope (a RELEASE or BRANCH
+ * grant is not enough: a deliverable row is the component's); a USER key is also capped by its
+ * owner's current permissions. Any other key type is refused before any lookup.
+ *
  * <p>Rules: the key is verified first; every lookup is scoped to the key's organization and only
  * a release of that organization is a target; the release must belong to the component the call
  * is authorized for.
@@ -61,9 +67,6 @@ public class ProgrammaticReleaseTargetService {
 	@Autowired
 	private ReleaseService releaseService;
 
-	/** Whether a mutation takes RBAC keys (FREEFORM / USER / FEDERATED) besides component and org keys. */
-	public enum RbacKeyPolicy { ACCEPTED, REFUSED }
-
 	/** The resolved target: variant is empty unless the caller named one. */
 	public record ProgrammaticReleaseTarget(ReleaseData release, Optional<VariantData> variant,
 			ComponentData component, WhoUpdated whoUpdated) {}
@@ -75,13 +78,14 @@ public class ProgrammaticReleaseTargetService {
 	 * @param version release version, located on the named component, may be null
 	 * @param variantStr variant uuid, may be null; when a release is also requested the variant
 	 *        must be one of its variants (another release's reads as not found)
-	 * @param rbacKeys whether FREEFORM / USER / FEDERATED keys may write through the caller
 	 */
 	public ProgrammaticReleaseTarget resolveProgrammaticReleaseTarget(AuthHeaderParse ahp, String componentStr,
-			String releaseStr, String version, String variantStr, RbacKeyPolicy rbacKeys) throws RelizaException {
+			String releaseStr, String version, String variantStr) throws RelizaException {
 		if (null == ahp) throw new AccessDeniedException("Invalid authorization type");
-		boolean typeAccepted = ahp.isRbacKey() ? RbacKeyPolicy.ACCEPTED == rbacKeys
-				: null != ahp.getType() && SUPPORTED_API_TYPES.contains(ahp.getType());
+		// RBAC keys (FREEFORM / USER / FEDERATED) are authorized by permission below
+		// (authorizeComponentWrite); any other type outside SUPPORTED_API_TYPES is refused here.
+		boolean typeAccepted = ahp.isRbacKey()
+				|| (null != ahp.getType() && SUPPORTED_API_TYPES.contains(ahp.getType()));
 		if (!typeAccepted) throw new AccessDeniedException("Unsupported object type");
 
 		// Key-level checks, before any lookup.

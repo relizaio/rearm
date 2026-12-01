@@ -335,15 +335,32 @@ type Query {
 	getVexStatementProposal(uuid: ID!): VexStatementProposalWebDto
 	getVexStatementProposalsBySourceArtifact(artifact: ID!): [VexStatementProposalWebDto]
 	getVexStatementProposalsByRelease(org: ID!, release: ID!): [VexStatementProposalWebDto]
+	# Org admins: accepted VEX statements whose accepting credential cannot be shown to hold Finding
+	# Analysis write at the statement's scope now. Read-only. includeHeld (default false) adds the rows
+	# whose credential holds it. At most 5000 rows, newest first; truncated says more exist.
+	vexImportAuthorityReport(org: ID!, includeHeld: Boolean): VexImportAuthorityReport!
 	# SAFETY_CONTEXT import (CycloneDX 2.0 safety integrity levels). Levels are declared by the
 	# issuer and not verified by ReARM. Lists are paged (limit default 100, max 500).
 	getSafetyContextProposals(org: ID!, status: ProposalStatus, limit: Int, offset: Int): [SafetyContextEntry]
 	getSafetyContextProposalsByRelease(org: ID!, release: ID!, limit: Int, offset: Int): [SafetyContextEntry]
 	getSafetyContextProposalsBySourceArtifact(org: ID!, artifact: ID!, limit: Int, offset: Int): [SafetyContextEntry]
+	# The levels a release shows: the most specific per package version (naming the broader level it
+	# overrides), plus rows carried from another version of a package that has no level of its own yet.
+	# For a product release, the rows of getSafetyContextReleaseView (each component release's levels,
+	# appliesToRelease naming it).
 	getSafetyContextRecordsByRelease(org: ID!, release: ID!, includeSuperseded: Boolean, limit: Int, offset: Int): [SafetyContextEntry]
+	# The release's levels and, for a product release, each component release's levels resolved as
+	# that release's own tab resolves them, with the most stringent level per scheme. Rows of releases
+	# the caller may not read are left out and counted.
+	getSafetyContextReleaseView(org: ID!, release: ID!, includeSuperseded: Boolean, limit: Int, offset: Int): SafetyContextReleaseView
 	getSafetyContextRecordsByComponent(org: ID!, component: ID!, includeSuperseded: Boolean, limit: Int, offset: Int): [SafetyContextEntry]
 	# The imported asset JSON a proposal or record came from.
 	getSafetyContextSourceAssertion(uuid: ID!): String
+	# The level accept() would compare this PENDING proposal with now (SAFE-2's baseline), for the accept dialog.
+	# Refused for a proposal the caller lists only through its upload release, not at its own scope.
+	getSafetyContextDecisionContext(uuid: ID!): SafetyContextDecisionContext
+	# Pending review counts of a release and whether the caller may read its safety data; never refused.
+	getSafetyContextReleaseSummary(org: ID!, release: ID!): SafetyContextReleaseSummary!
 	getMitigationAttestations(org: ID!, status: AttestationStatus): [MitigationAttestationWebDto]
 	getMitigationAttestation(uuid: ID!): MitigationAttestationWebDto
 	getMitigationAttestationsByAssignee(assignee: ID!, status: AttestationStatus): [MitigationAttestationWebDto]
@@ -1355,8 +1372,13 @@ type Mutation {
 	acceptVexStatementProposal(uuid: ID!, comment: String): VexStatementProposalWebDto
 	rejectVexStatementProposal(uuid: ID!, reason: String): VexStatementProposalWebDto
 	# Accepting an unmatched or ambiguous proposal needs component; a downgrade needs comment.
-	acceptSafetyContextProposal(uuid: ID!, component: ID, comment: String): SafetyContextEntry
+	# expectedBaseline: the baselineToken of getSafetyContextDecisionContext; when set, the accept is
+	# refused if the level it would compare with changed since (null skips the check).
+	acceptSafetyContextProposal(uuid: ID!, component: ID, comment: String, expectedBaseline: String): SafetyContextEntry
 	rejectSafetyContextProposal(uuid: ID!, reason: String): SafetyContextEntry
+	# Rejects many PENDING proposals with one reason. Document mode undoes that upload: rejections of kind UPLOAD_UNDONE
+	# (an identical re-upload stages its levels again) and the pending proposals it replaced restored. Multi-select: kind REVIEWED.
+	rejectSafetyContextProposals(org: ID!, selection: SafetyContextRejectSelection!, reason: String!): SafetyContextBulkRejectResult
 	updateVexStatementProposal(uuid: ID!, updates: VexProposalUpdateInput!): VexStatementProposalWebDto
 	attestMitigation(uuid: ID!, evidence: String!): MitigationAttestationWebDto
 	waiveMitigation(uuid: ID!, reason: String!): MitigationAttestationWebDto
@@ -6251,9 +6273,48 @@ type VexStatementProposalWebDto {
 	ingested: UpstreamArtifactOrigin
 }
 
+enum ImportPrincipal { USER USER_KEY FREEFORM_KEY FEDERATED_KEY COMPONENT_KEY ORGANIZATION_RW_KEY OTHER_KEY NONE }
+enum ImportAuthorityCheck { YES NO UNKNOWN }
+enum VexProposalAcceptedVia { IMPORT MANUAL }
+# Accepted VEX statements at ORG or BRANCH scope, or with a suppressing state. holdsFindingAnalysisWriteNow is
+# judged on the accepting credential's permissions now, not at acceptance time: a credential granted Finding
+# Analysis write after it accepted reads YES and shows only with includeHeld. Rows accepted before this report
+# existed carry no recorded credential: a USER key's import then shows its owner in actedBy, acceptedByKind
+# USER_KEY, acceptedBy null, and YES is never answered for it; a row whose deferred attestation completed after
+# the accept reads UNKNOWN.
+type VexImportAuthorityReport { rows: [VexImportAuthorityRow!]! truncated: Boolean! }
+type VexImportAuthorityRow {
+	proposal: ID!
+	sourceArtifact: ID!
+	scope: AnalysisScope!
+	scopeUuid: ID!
+	location: String!
+	findingId: String!
+	analysisState: AnalysisState!
+	targetVulnAnalysis: ID
+	mitigationAttestation: ID
+	acceptedAt: DateTime
+	# IMPORT or MANUAL; null when the row does not show it (accepted earlier by a signed-in user).
+	acceptedVia: VexProposalAcceptedVia
+	# The credential that accepted: a user, or the key itself. Null when it is not known.
+	acceptedBy: ID
+	acceptedByKind: ImportPrincipal!
+	# The proposal's attribution as stored: a USER key's owner, a FREEFORM key, a user.
+	actedBy: ID
+	holdsFindingAnalysisWriteNow: ImportAuthorityCheck!
+	# The analysis still has the state this statement set; null when no analysis was written (deferred attestation).
+	analysisStillAsAccepted: Boolean
+}
+
 # One safety integrity level imported from a CycloneDX 2.0 SAFETY_CONTEXT document, either a
 # proposal (kind PROPOSAL) or an accepted record (kind RECORD). verificationStatus is always
 # UNVERIFIED: the level is the issuer's declaration, not a ReARM verification.
+# When the caller may not read the release the level was uploaded on, sourceRedacted is true and
+# the source fields (that release, its component, its artifact, uploader, override actor, acceptor
+# and decider with their text and the kind and batch of a rejection, and the document and upload
+# identifiers) are null whatever is stored.
+# sourceRedacted says whether they were withheld; the appliesTo fields name the release a row of the
+# release view was resolved for.
 type SafetyContextEntry {
 	uuid: ID
 	kind: SafetyContextKind
@@ -6273,8 +6334,28 @@ type SafetyContextEntry {
 	levelNormalized: String
 	levelRank: Int
 	levelNote: SafetyLevelNote
+	# The strictest comparison with: the level the release shows at this or a broader scope, the
+	# level it shows carried from another version, and the latest level of the package line in the
+	# component and on the release's own scope chain. NEW when there is none of these.
 	levelChange: SafetyLevelChange
-	# True on the highest-ranked ACTIVE level for this component and scheme across all assets.
+	# The record the comparison that gave levelChange was made with; null unless the caller may
+	# read that record.
+	comparedRecordUuid: ID
+	# Which comparison gave levelChange; null with NEW.
+	comparedWith: SafetyComparedWith
+	# Release view: the scope of the broader level of the same package version this level overrides.
+	overridesScope: AnalysisScope
+	# Release view: that overridden level (normalized, else raw).
+	overridesLevel: String
+	# Release view: the uuid of that overridden record.
+	overridesRecordUuid: ID
+	# Release view: true when this row is the level of another version of the package, shown
+	# because shownForPurl has no level of its own yet; false otherwise; null outside the release view.
+	carried: Boolean
+	# Release view, carried rows: the inventory purl the carried level is shown for.
+	shownForPurl: String
+	# True on the highest-ranked ACTIVE level for this component and scheme across all assets;
+	# false on a carried row.
 	componentMostConservative: Boolean
 	verificationStatus: SafetyVerificationStatus
 	issuerClassDerived: IssuerClass
@@ -6295,8 +6376,14 @@ type SafetyContextEntry {
 	sourceDeleted: Boolean
 	releaseUuid: ID
 	# Version of the release the level was uploaded on; a component-, branch- or org-scope level
-	# also applies to other releases.
+	# also applies to other releases. Null when sourceRedacted. See sourceReleaseState.
 	sourceReleaseVersion: String
+	# Component of the release the level was uploaded on; null unless sourceReleaseState is
+	# AVAILABLE or ARCHIVED.
+	sourceComponentName: String
+	# Whether the caller may see the release the level was uploaded on; set when releaseUuid is.
+	# NOT_VISIBLE exactly when sourceRedacted is true.
+	sourceReleaseState: SafetySourceReleaseState
 	sourceFormat: SafetySourceFormat
 	specCommit: String
 	docSerialNumber: String
@@ -6310,6 +6397,12 @@ type SafetyContextEntry {
 	acceptComment: String
 	rejectReason: String
 	acceptedRecordUuid: ID
+	# The bulk reject call that rejected this proposal; the same on every row of that call. Null
+	# when sourceRedacted.
+	rejectBatch: ID
+	# Kind PROPOSAL, status REJECTED: why it was rejected (REVIEWED for rejections stored before kinds
+	# existed); null for any other status, and null when sourceRedacted.
+	rejectKind: SafetyRejectKind
 	proposalUuid: ID
 	acceptedVia: SafetyAcceptedVia
 	acceptedBy: ID
@@ -6317,21 +6410,184 @@ type SafetyContextEntry {
 	acceptedAt: String
 	acceptedByUploader: Boolean
 	supersededBy: ID
+	# NOT_IN_INVENTORY when the release the level was uploaded on no longer lists this purl after its
+	# last SBOM processing; NOT_IN_ANALYSED_INVENTORY when it does not list it and carries a BOM
+	# document that could not be analysed, so the package may still be in it; records only (null on
+	# proposals, and on records never found missing).
+	uploadReleaseInventory: SafetyReleaseInventory
+	# True when the source fields were withheld because the caller may not read the release the
+	# level was uploaded on (every one of them is then null); false when they are as stored (a null
+	# there means absent). Set on every entry.
+	sourceRedacted: Boolean
+	# Release view and device view only (null elsewhere): the release whose own view this row was
+	# resolved for. On a product release it is the product release or one of its component releases;
+	# the same level can be listed under several of them.
+	appliesToRelease: ID
+	# Release view and device view only: the version of appliesToRelease.
+	appliesToReleaseVersion: String
+	# Release view and device view only: the component of appliesToRelease.
+	appliesToComponent: ID
+	# Release view and device view only: the name of that component.
+	appliesToComponentName: String
+	# Release view and device view only: true when appliesToRelease is archived.
+	appliesToReleaseArchived: Boolean
 }
 
+# The safety levels of a release and, for a product release, of every release it is built from
+# (its dependency tree, nested products included), each resolved as that release's own Safety
+# Context tab resolves it.
+type SafetyContextReleaseView {
+	# The release viewed.
+	release: ID
+	# True when the release viewed is a product release (its component releases are listed).
+	productView: Boolean
+	# One page of the rows of the visible releases (limit default 100, max 500): the release viewed
+	# first, then its component releases by component name, component, version and release.
+	rows: [SafetyContextEntry]
+	# The number of rows of the visible releases, all pages.
+	totalRows: Int
+	# Per scheme, the most stringent level among the shown rows of every page of the visible releases;
+	# hidden releases never count, superseded rows never count.
+	summary: [SafetyLevelSummary]
+	# The releases of the view: the release viewed and, for a product release, every release of its
+	# dependency tree, each once.
+	constituentReleaseCount: Int
+	# The releases whose levels were read (at most 200, the release viewed included).
+	evaluatedReleaseCount: Int
+	# Evaluated releases left out because the caller may not read their Finding Analysis.
+	hiddenReleaseCount: Int
+	# Distinct levels shown on the hidden releases and not on any visible one, counted, never included
+	# in rows or summary.
+	hiddenLevelCount: Int
+	# Visible releases whose SBOM inventory is being reprocessed.
+	pendingInventoryReleaseCount: Int
+	# Visible releases whose SBOM includes a BOM document ReARM stored but could not analyse; a product
+	# release whose dependency tree holds one counts too, as for pendingInventoryReleaseCount.
+	notAnalysableInventoryReleaseCount: Int
+	# False when any reason is listed; the most stringent level may then be higher than the summary says.
+	complete: Boolean
+	# Why the view is not complete, in this order: HIDDEN_RELEASES, CONSTITUENT_CAP, INVENTORY_PENDING,
+	# INVENTORY_NOT_ANALYSABLE, READ_CAP.
+	incompleteReasons: [SafetyViewIncompleteReason]
+}
+
+# The most stringent level of one scheme in a release view.
+type SafetyLevelSummary {
+	schemeKey: String
+	# The highest-ranked level (normalized, else raw); null when no level of the scheme can be ranked.
+	level: String
+	# Its rank within the scheme; null when no level of the scheme can be ranked.
+	levelRank: Int
+	# Distinct releases with a level at the most stringent rank.
+	releaseCount: Int
+	# Distinct level records at that rank; one record that applies to several releases counts once.
+	recordCount: Int
+	# True when every row at that rank is carried from another version of its package.
+	fromCarriedOnly: Boolean
+	# Levels of the scheme that cannot be ranked (unmapped, custom scheme, decomposition, conflicting),
+	# listed beside the most stringent level, never compared with it.
+	unrankedLevels: [String]
+}
+
+# HIDDEN_RELEASES: a release the caller may not read was left out. CONSTITUENT_CAP: releases beyond
+# the 200 evaluated were not read. INVENTORY_PENDING: a visible release's SBOM inventory is being
+# reprocessed. INVENTORY_NOT_ANALYSABLE: a visible release's SBOM includes a BOM document ReARM stored
+# but could not analyse; packages listed only there are not in its inventory, so their levels are not
+# shown. READ_CAP: a visible release has more levels than one read returns.
+enum SafetyViewIncompleteReason { HIDDEN_RELEASES CONSTITUENT_CAP INVENTORY_PENDING INVENTORY_NOT_ANALYSABLE READ_CAP }
+
 enum SafetyContextKind { PROPOSAL RECORD }
+# Whether the release a record was uploaded on still lists its purl after the release's last SBOM processing:
+# NOT_IN_INVENTORY when it no longer lists it; NOT_IN_ANALYSED_INVENTORY when it does not list it and carries a
+# BOM document that could not be analysed, so the package may still be in it.
+enum SafetyReleaseInventory { IN_INVENTORY NOT_IN_INVENTORY NOT_IN_ANALYSED_INVENTORY }
 enum SafetyRecordStatus { ACTIVE SUPERSEDED }
 enum SafetyLevelNote { OK UNMAPPED DECOMPOSITION CUSTOM_SCHEME }
 enum SafetyLevelChange { NEW UNCHANGED UPGRADE DOWNGRADE UNCOMPARABLE }
+enum SafetyComparedWith { SHOWN_ON_RELEASE LATEST_FOR_PACKAGE LATEST_ON_CHAIN CARRIED_ON_RELEASE }
 enum SafetyVerificationStatus { UNVERIFIED }
+# NO_FINDING_ANALYSIS_WRITE: the uploading credential lacks Finding Analysis write at the import's
+# target, so the level staged. WIDE_SCOPE is historical (rows stored by earlier builds); no longer written.
 enum SafetyGateRule {
 	DOWNGRADE THIRD_PARTY_STAGE SELF_AUTO VENDOR_CUSTOM VENDOR_UNMAPPED VENDOR_DECOMPOSITION
 	VENDOR_BOTTOM VENDOR_AUTO INTRA_ASSET_CONFLICT UNMATCHED AMBIGUOUS SBOM_PENDING UNCOMPARABLE WIDE_SCOPE
+	NO_FINDING_ANALYSIS_WRITE
 }
-enum SafetyNote { CROSS_DOC_CONFLICT USER_MODE_STAGE OVERRIDE_IGNORED }
+# RECHECKED_AFTER_RECONCILE: the level waited for the release's SBOM processing and was re-matched
+# when it completed. NOT_IN_RELEASE_INVENTORY: a pending level whose purl the release's last SBOM
+# processing removed; it reads UNMATCHED until the purl is back. INVENTORY_NOT_ANALYSABLE: the level's
+# purl is not in the release's analysed SBOM and a BOM document on the release could not be analysed.
+enum SafetyNote {
+	CROSS_DOC_CONFLICT USER_MODE_STAGE OVERRIDE_IGNORED RECHECKED_AFTER_RECONCILE NOT_IN_RELEASE_INVENTORY
+	INVENTORY_NOT_ANALYSABLE
+}
 enum SafetyMatchStatus { MATCHED UNMATCHED AMBIGUOUS SBOM_PENDING }
 enum SafetySourceFormat { CDX_2_0 }
 enum SafetyAcceptedVia { AUTO_SELF AUTO_VENDOR MANUAL }
+# AVAILABLE / ARCHIVED: the caller may read the source release (ARCHIVED: it is archived). DELETED: it
+# no longer exists (shown only to org-wide readers). NOT_VISIBLE: the caller may not read it.
+enum SafetySourceReleaseState { AVAILABLE ARCHIVED DELETED NOT_VISIBLE }
+# REVIEWED: a reviewer rejected the level (single reject or a selection); an identical re-upload stays
+# rejected. UPLOAD_UNDONE: the upload was undone (document-mode bulk reject); an identical re-upload stages again.
+enum SafetyRejectKind { REVIEWED UPLOAD_UNDONE }
+
+# What accepting a PENDING proposal would compare it with now: SAFE-2's decision baseline recomputed
+# at request time (accept recomputes it again under its lock).
+type SafetyContextDecisionContext {
+	# The proposal, as in the lists.
+	proposal: SafetyContextEntry!
+	# The proposal's level against the baseline now; NEW when there is no level to compare with.
+	levelChange: SafetyLevelChange!
+	# Which comparison gave levelChange; null with NEW.
+	comparedWith: SafetyComparedWith
+	# The level compared with: the full record (baselineDetail FULL) or only its level, scope and
+	# acceptance (LEVEL_ONLY, for a record the caller may not read); null with NEW.
+	baseline: SafetyContextEntry
+	baselineDetail: SafetyBaselineDetail
+	# Pass as acceptSafetyContextProposal's expectedBaseline to refuse an accept against a changed baseline.
+	baselineToken: String!
+}
+# FULL: the caller may read the baseline record. LEVEL_ONLY: only the level, scope, package, scheme,
+# record status and acceptance way and time are set; every other field is null.
+enum SafetyBaselineDetail { FULL LEVEL_ONLY }
+# Exactly one mode: proposals (1 to 500 uuids), or one uploaded document version (sourceArtifact with
+# sourceDocumentHash, every one of its pending levels the caller may list or write).
+input SafetyContextRejectSelection {
+	proposals: [ID!]
+	sourceArtifact: ID
+	sourceDocumentHash: String
+}
+# The outcome of one bulk reject call: a count per outcome, the call's batch (null when nothing was
+# rejected), and one row per proposal answered, in ascending uuid order.
+type SafetyContextBulkRejectResult {
+	rejected: Int!
+	alreadyDecided: Int!
+	notPermitted: Int!
+	notFound: Int!
+	# Document mode: pending proposals the undone upload had replaced, back to PENDING.
+	restored: Int!
+	batch: ID
+	rows: [SafetyContextBulkRejectRow!]!
+}
+# status: the proposal's status after the call; null for NOT_FOUND.
+type SafetyContextBulkRejectRow {
+	uuid: ID!
+	outcome: SafetyBulkRejectOutcome!
+	status: ProposalStatus
+}
+# REJECTED by this call; ALREADY_DECIDED: not pending when locked, left as it is; NOT_PERMITTED: the caller
+# lists it but lacks Finding Analysis write at its scope; NOT_FOUND: no such proposal in this org, or not
+# visible to the caller; RESTORED: back to PENDING because the undone upload had replaced it.
+enum SafetyBulkRejectOutcome { REJECTED ALREADY_DECIDED NOT_PERMITTED NOT_FOUND RESTORED }
+# Counts of PENDING proposals uploaded on the release (by stored levelChange and SBOM_PENDING match);
+# all null unless canRead (Finding Analysis read on the release).
+type SafetyContextReleaseSummary {
+	canRead: Boolean!
+	pending: Int
+	pendingDowngrade: Int
+	pendingUncomparable: Int
+	pendingAwaitingSbom: Int
+}
 
 type ViolationWithAttribution {
 	# Opaque handle to page this finding's full attribution via findingAttributionByDate.

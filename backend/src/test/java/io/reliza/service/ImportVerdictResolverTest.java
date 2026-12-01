@@ -98,7 +98,7 @@ class ImportVerdictResolverTest {
         // ORG row says NOT_AFFECTED (suppressing); incoming RELEASE proposal says EXPLOITABLE (loud).
         VulnAnalysisData broader = analysis(AnalysisScope.ORG, AnalysisState.NOT_AFFECTED);
         var v = r.resolveWithConflictCheck(IssuerClass.SELF, AnalysisState.EXPLOITABLE,
-            ImportMode.AUTO_ACCEPT, AnalysisScope.RELEASE, List.of(broader));
+            ImportMode.AUTO_ACCEPT, AnalysisScope.RELEASE, null, List.of(broader));
         assertEquals(TrustAction.STAGE, v.action());
         assertEquals(ImportVerdictResolver.DEMOTION_REASON_BROADER_SCOPE, v.demotionReason());
     }
@@ -108,7 +108,7 @@ class ImportVerdictResolverTest {
         // Both suppressing (NOT_AFFECTED ↔ FALSE_POSITIVE): no metric impact, no demotion.
         VulnAnalysisData broader = analysis(AnalysisScope.ORG, AnalysisState.NOT_AFFECTED);
         var v = r.resolveWithConflictCheck(IssuerClass.SELF, AnalysisState.FALSE_POSITIVE,
-            ImportMode.AUTO_ACCEPT, AnalysisScope.RELEASE, List.of(broader));
+            ImportMode.AUTO_ACCEPT, AnalysisScope.RELEASE, null, List.of(broader));
         assertEquals(TrustAction.AUTO_ACCEPT, v.action());
         assertNull(v.demotionReason());
     }
@@ -118,7 +118,7 @@ class ImportVerdictResolverTest {
         // Existing RELEASE row, incoming COMPONENT proposal — RELEASE is NOT broader than COMPONENT.
         VulnAnalysisData narrower = analysis(AnalysisScope.RELEASE, AnalysisState.NOT_AFFECTED);
         var v = r.resolveWithConflictCheck(IssuerClass.SELF, AnalysisState.EXPLOITABLE,
-            ImportMode.AUTO_ACCEPT, AnalysisScope.COMPONENT, List.of(narrower));
+            ImportMode.AUTO_ACCEPT, AnalysisScope.COMPONENT, null, List.of(narrower));
         assertEquals(TrustAction.AUTO_ACCEPT, v.action());
     }
 
@@ -127,7 +127,7 @@ class ImportVerdictResolverTest {
         // Already STAGE (e.g., user picked STAGE) — no demotion, no reason needed.
         VulnAnalysisData broader = analysis(AnalysisScope.ORG, AnalysisState.NOT_AFFECTED);
         var v = r.resolveWithConflictCheck(IssuerClass.SELF, AnalysisState.EXPLOITABLE,
-            ImportMode.STAGE, AnalysisScope.RELEASE, List.of(broader));
+            ImportMode.STAGE, AnalysisScope.RELEASE, null, List.of(broader));
         assertEquals(TrustAction.STAGE, v.action());
         assertNull(v.demotionReason());
     }
@@ -135,7 +135,7 @@ class ImportVerdictResolverTest {
     @Test
     void conflictGuardEmptyExistingRowsLetsAutoThrough() {
         var v = r.resolveWithConflictCheck(IssuerClass.SELF, AnalysisState.EXPLOITABLE,
-            ImportMode.AUTO_ACCEPT, AnalysisScope.RELEASE, List.of());
+            ImportMode.AUTO_ACCEPT, AnalysisScope.RELEASE, null, List.of());
         assertEquals(TrustAction.AUTO_ACCEPT, v.action());
     }
 
@@ -146,7 +146,7 @@ class ImportVerdictResolverTest {
         VulnAnalysisData orgRow = analysis(AnalysisScope.ORG, AnalysisState.NOT_AFFECTED);
         VulnAnalysisData componentRow = analysis(AnalysisScope.COMPONENT, AnalysisState.NOT_AFFECTED);
         var v = r.resolveWithConflictCheck(IssuerClass.SELF, AnalysisState.EXPLOITABLE,
-            ImportMode.AUTO_ACCEPT, AnalysisScope.RELEASE, List.of(orgRow, componentRow));
+            ImportMode.AUTO_ACCEPT, AnalysisScope.RELEASE, null, List.of(orgRow, componentRow));
         assertEquals(TrustAction.STAGE, v.action());
         assertNotNull(v.demotionReason());
     }

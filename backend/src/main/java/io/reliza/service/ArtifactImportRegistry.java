@@ -12,7 +12,6 @@ import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
-import io.reliza.common.Utils.ArtifactBelongsTo;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.model.ArtifactData.ArtifactType;
 import io.reliza.model.ReleaseData;
@@ -51,6 +50,15 @@ public class ArtifactImportRegistry {
 		return type != null && handlers.containsKey(type);
 	}
 
+	/**
+	 * True when {@code type}'s handler dispatches after every part of a programmatic call that
+	 * attaches a BOM has committed (SAFE-3 REQ-301); false for a type with no handler.
+	 */
+	public boolean dispatchesAfterInventory(ArtifactType type) {
+		ArtifactImportHandler h = type == null ? null : handlers.get(type);
+		return h != null && h.dispatchAfterInventoryCommit();
+	}
+
 	/** Runs the precondition of each distinct importable type in {@code types}, once per type. */
 	public void verifyPreconditions(Collection<ArtifactType> types, ReleaseData rd) throws RelizaException {
 		for (ArtifactType t : types.stream().distinct().toList()) {
@@ -65,11 +73,11 @@ public class ArtifactImportRegistry {
 	 * A type with no handler is a no-op.
 	 */
 	public void dispatchAndRecord(UUID artifactUuid, ArtifactDto artDto, ReleaseData rd,
-			ArtifactBelongsTo belongsTo, byte[] content, WhoUpdated wu) {
+			ImportOrigin origin, byte[] content, ImportAuthority authority, WhoUpdated wu) {
 		ArtifactImportHandler h = handlers.get(artDto.getType());
 		if (h == null) return;
 		try {
-			ImportSummary summary = h.dispatch(artifactUuid, artDto, rd, belongsTo, content, wu);
+			ImportSummary summary = h.dispatch(artifactUuid, artDto, rd, origin, content, authority, wu);
 			// Stamp the outcome on the artifact so the UI can report matched / unmatched
 			// counts instead of a silently empty tab.
 			artifactService.saveArtifactImportSummary(artifactUuid, summary, wu);

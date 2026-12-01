@@ -205,8 +205,8 @@ class ProductPushAfterCommitTest extends ProductPushTestBase {
 		parents.add(entry);
 		Release p = bareRelease(org, "ASSEMBLED", parents);
 		String lapsed = OffsetDateTime.now(ZoneOffset.UTC).minusMinutes(1).format(PG_TIMESTAMPTZ);
-		p.setFlowControl(new FlowControl(null, null, null, null, null, null, null, null, lapsed, 11,
-				null, null, null, null, null, null, null, null));
+		p.setFlowControl(new FlowControl(null, null, null, null, null, null, null, null, null, null, lapsed, 11,
+				null, null, null, null, null, null, null, null, null));
 		return releaseRepository.save(p).getUuid();
 	}
 

@@ -173,6 +173,12 @@ public class VariantService {
 				vd.setOutboundDeliverables(new HashSet<>());
 				Map<String,Object> recordData = Utils.dataToRecord(vd);
 				saveVariant(vOpt.get(), recordData, wu);
+				// SAFE-3 REQ-319 (b): the outbound list feeds the release's inventory, so the
+				// release's reconcile is requested in this transaction. The removed set was read
+				// from vd, a copy taken before saveVariant set the new record.
+				if (vd.getRelease() != null) {
+					sbomComponentService.requestReconcile(vd.getRelease());
+				}
 			}
 		}
 	}

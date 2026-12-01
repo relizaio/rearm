@@ -149,6 +149,36 @@ class SafetyContextDataFetcherAuthorizationTest {
 			"the refused accept changed nothing");
 	}
 
+	/**
+	 * A COMPONENT-scope row whose component no longer exists (or never did) must be refused exactly
+	 * like a missing uuid, not crash with a different, uncaught exception from the empty Optional.
+	 */
+	@Test
+	void componentScopeRowWithNoSuchComponentLooksUniformlyMissing() throws Exception {
+		Organization org = testInitializer.obtainOrganization();
+		SafetyContextProposalData d = new SafetyContextProposalData();
+		d.setUuid(UUID.randomUUID());
+		d.setOrg(org.getUuid());
+		d.setScope(AnalysisScope.COMPONENT);
+		d.setScopeUuid(UUID.randomUUID());
+		d.setComponentPurl("pkg:generic/acme/fw@1.0.0");
+		d.setSchemeKey("IEC-62304");
+		d.setAssetRefId("asset-" + UUID.randomUUID());
+		d.setLevelRaw("Class C");
+		d.setLineageKey("lineage-" + UUID.randomUUID());
+		d.setSourceAssertionHash("h");
+		d.setSourceAssertionJson("{\"refId\":\"asset\"}");
+		d.setStatus(ProposalStatus.PENDING);
+		SafetyContextProposalData p = safetyContextService.saveProposal(d, WU);
+		UserData reader = user(org, List.of(PermissionFunction.RESOURCE, PermissionFunction.FINDING_ANALYSIS_READ));
+		ExecutionResult brokenComponent = as(reader, ASSERTION, Map.of("u", p.getUuid().toString()));
+		ExecutionResult missing = as(reader, ASSERTION, Map.of("u", UUID.randomUUID().toString()));
+		assertFalse(brokenComponent.getErrors().isEmpty(), "a component-scope row with no such component must still be refused");
+		assertEquals(missing.getErrors().size(), brokenComponent.getErrors().size());
+		assertEquals(missing.getErrors().get(0).getMessage(), brokenComponent.getErrors().get(0).getMessage(),
+			"a row whose component cannot be found must look exactly like a missing uuid, not crash differently");
+	}
+
 	@Test
 	void readerCannotAccept() throws Exception {
 		Organization org = testInitializer.obtainOrganization();

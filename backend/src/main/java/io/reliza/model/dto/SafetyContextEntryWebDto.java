@@ -4,6 +4,7 @@
 package io.reliza.model.dto;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import io.reliza.common.Utils.ArtifactBelongsTo;
@@ -12,6 +13,7 @@ import io.reliza.model.ImportMode;
 import io.reliza.model.IssuerClass;
 import io.reliza.model.ProposalStatus;
 import io.reliza.model.SafetyContextData;
+import io.reliza.model.SafetyContextData.ComparedWith;
 import io.reliza.model.SafetyContextData.GateRule;
 import io.reliza.model.SafetyContextData.LevelChange;
 import io.reliza.model.SafetyContextData.LevelNote;
@@ -20,20 +22,39 @@ import io.reliza.model.SafetyContextData.Note;
 import io.reliza.model.SafetyContextData.DocumentFormat;
 import io.reliza.model.SafetyContextData.VerificationStatus;
 import io.reliza.model.SafetyContextProposalData;
+import io.reliza.model.SafetyContextProposalData.RejectKind;
 import io.reliza.model.SafetyContextRecordData;
 import io.reliza.model.SafetyContextRecordData.AcceptedVia;
 import io.reliza.model.SafetyContextRecordData.RecordStatus;
+import io.reliza.model.SafetyContextRecordData.ReleaseInventory;
 import lombok.Data;
 
 /**
  * GraphQL view of a safety-context proposal or record (GraphQL type SafetyContextEntry). The raw
  * asset JSON is deliberately absent; it is served only by getSafetyContextSourceAssertion.
- * Timestamps are UTC instants.
+ * Timestamps are UTC instants. Every field is classified in {@link SafetyContextRedaction} as a
+ * source field (withheld from a caller who may not read the source release) or a kept one.
  */
 @Data
 public class SafetyContextEntryWebDto {
 
 	public enum Kind { PROPOSAL, RECORD }
+
+	/**
+	 * The release a level was uploaded on, as the caller may see it: AVAILABLE or ARCHIVED when the
+	 * caller may read it, DELETED when it no longer exists and the caller reads the org wide,
+	 * NOT_VISIBLE otherwise.
+	 */
+	public enum SourceReleaseState { AVAILABLE, ARCHIVED, DELETED, NOT_VISIBLE }
+
+	/**
+	 * The only fields {@link #levelOnly} sets (SAFE-8 REQ-802): the level, its scope and package,
+	 * and how and when it was accepted, NOT_VISIBLE and sourceRedacted true (SAFE-8 3.9, i26). Every
+	 * other field keeps its default.
+	 */
+	public static final Set<String> LEVEL_ONLY_FIELDS = Set.of("kind", "org", "scope", "componentPurl", "schemeKey",
+		"levelRaw", "levelNormalized", "levelRank", "recordStatus", "acceptedVia", "acceptedAt", "sourceReleaseState",
+		"sourceRedacted");
 
 	private UUID uuid;
 	private Kind kind;
@@ -52,6 +73,16 @@ public class SafetyContextEntryWebDto {
 	private Integer levelRank;
 	private LevelNote levelNote;
 	private LevelChange levelChange;
+	// Null unless the caller may read the compared record (set by the data fetcher).
+	private UUID comparedRecordUuid;
+	private ComparedWith comparedWith;
+	// Release view only: the nearest broader ACTIVE level this row hides.
+	private AnalysisScope overridesScope;
+	private String overridesLevel;
+	private UUID overridesRecordUuid;
+	// Release view only: true when the row is carried from another version for shownForPurl; null elsewhere.
+	private Boolean carried;
+	private String shownForPurl;
 	private Boolean componentMostConservative;
 	private VerificationStatus verificationStatus;
 	private IssuerClass issuerClassDerived;
@@ -71,8 +102,13 @@ public class SafetyContextEntryWebDto {
 	private UUID sourceArtifact;
 	private Boolean sourceDeleted;
 	private UUID releaseUuid;
-	// Version of the release the level was uploaded on (set on read; may differ from the release viewed).
+	// Version of the release the level was uploaded on (set on read; may differ from the release viewed;
+	// null when sourceRedacted).
 	private String sourceReleaseVersion;
+	// Component of the release the level was uploaded on; null unless sourceReleaseState is AVAILABLE or ARCHIVED.
+	private String sourceComponentName;
+	// Set on read for every entry with a releaseUuid, and NOT_VISIBLE on every entry with sourceRedacted true.
+	private SourceReleaseState sourceReleaseState;
 	private DocumentFormat sourceFormat;
 	private String specCommit;
 	private String docSerialNumber;
@@ -86,6 +122,9 @@ public class SafetyContextEntryWebDto {
 	private String acceptComment;
 	private String rejectReason;
 	private UUID acceptedRecordUuid;
+	private UUID rejectBatch;
+	// The stored kind of a REJECTED proposal, REVIEWED when it has none; null for any other status.
+	private RejectKind rejectKind;
 	private UUID proposalUuid;
 	private AcceptedVia acceptedVia;
 	private UUID acceptedBy;
@@ -93,6 +132,20 @@ public class SafetyContextEntryWebDto {
 	private String acceptedAt;
 	private boolean acceptedByUploader;
 	private UUID supersededBy;
+	// Records only (SAFE-3 REQ-314): whether the upload release still lists the purl; null on proposals
+	// and when sourceRedacted (it describes the upload release, a SOURCE_FIELD).
+	private ReleaseInventory uploadReleaseInventory;
+	// Release view and device view only (null elsewhere): the release whose own view this row was
+	// resolved for (on a product release, the product or one of its component releases), its version,
+	// component, component name and whether it is archived (SAFE-4 REQ-402).
+	private UUID appliesToRelease;
+	private String appliesToReleaseVersion;
+	private UUID appliesToComponent;
+	private String appliesToComponentName;
+	private Boolean appliesToReleaseArchived;
+	// Set on read for every entry: true when the caller may not read the release the level was uploaded
+	// on, and every field of SafetyContextRedaction.SOURCE_FIELDS was withheld (null whatever is stored).
+	private Boolean sourceRedacted;
 
 	public static SafetyContextEntryWebDto fromProposal(SafetyContextProposalData d) {
 		SafetyContextEntryWebDto dto = shared(d, Kind.PROPOSAL);
@@ -103,6 +156,34 @@ public class SafetyContextEntryWebDto {
 		dto.setAcceptComment(d.getAcceptComment());
 		dto.setRejectReason(d.getRejectReason());
 		dto.setAcceptedRecordUuid(d.getAcceptedRecordUuid());
+		dto.setRejectBatch(d.getRejectBatch());
+		if (d.getStatus() == ProposalStatus.REJECTED) {
+			dto.setRejectKind(d.getRejectKind() != null ? d.getRejectKind() : RejectKind.REVIEWED);
+		}
+		return dto;
+	}
+
+	/**
+	 * A record the caller may not read, shown only as its level: the fields of
+	 * {@link #LEVEL_ONLY_FIELDS}, with {@code sourceReleaseState} NOT_VISIBLE and {@code sourceRedacted}
+	 * true (the source fields are withheld, SAFE-4 SC7). Nothing else is copied,
+	 * so no identifying or source field (today's or one added later) can reach the caller.
+	 */
+	public static SafetyContextEntryWebDto levelOnly(SafetyContextRecordData d) {
+		SafetyContextEntryWebDto dto = new SafetyContextEntryWebDto();
+		dto.setKind(Kind.RECORD);
+		dto.setOrg(d.getOrg());
+		dto.setScope(d.getScope());
+		dto.setComponentPurl(d.getComponentPurl());
+		dto.setSchemeKey(d.getSchemeKey());
+		dto.setLevelRaw(d.getLevelRaw());
+		dto.setLevelNormalized(d.getLevelNormalized());
+		dto.setLevelRank(d.getLevelRank());
+		dto.setRecordStatus(d.getStatus());
+		dto.setAcceptedVia(d.getAcceptedVia());
+		dto.setAcceptedAt(d.getAcceptedAt() == null ? null : d.getAcceptedAt().toString());
+		dto.setSourceReleaseState(SourceReleaseState.NOT_VISIBLE);
+		dto.setSourceRedacted(Boolean.TRUE);
 		return dto;
 	}
 
@@ -116,6 +197,7 @@ public class SafetyContextEntryWebDto {
 		dto.setAcceptedByUploader(d.isAcceptedByUploader());
 		dto.setAcceptComment(d.getAcceptComment());
 		dto.setSupersededBy(d.getSupersededBy());
+		dto.setUploadReleaseInventory(d.getUploadReleaseInventory());
 		return dto;
 	}
 
@@ -136,6 +218,8 @@ public class SafetyContextEntryWebDto {
 		dto.setLevelRank(d.getLevelRank());
 		dto.setLevelNote(d.getLevelNote());
 		dto.setLevelChange(d.getLevelChange());
+		dto.setComparedRecordUuid(d.getComparedRecordUuid());
+		dto.setComparedWith(d.getComparedWith());
 		dto.setVerificationStatus(d.getVerificationStatus());
 		dto.setIssuerClassDerived(d.getIssuerClassDerived());
 		dto.setIssuerClassEffective(d.getIssuerClassEffective());

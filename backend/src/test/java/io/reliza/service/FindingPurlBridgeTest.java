@@ -28,6 +28,7 @@ import io.reliza.service.FindingPurlBridge.ComponentIndex;
 import io.reliza.service.FindingPurlBridge.InventoryPresence;
 import io.reliza.service.FindingPurlBridge.InventoryState;
 import io.reliza.service.FindingPurlBridge.ReleaseInventory;
+import io.reliza.service.SbomComponentService.LatestVersion;
 import io.reliza.service.SbomComponentService.ReleaseComponentPurls;
 
 /**
@@ -155,6 +156,14 @@ class FindingPurlBridgeTest {
 		// a pending inventory still answers for what it holds
 		assertEquals(GLIBC, new ReleaseInventory(InventoryState.INVENTORY_PENDING, ComponentIndex.of(CANONICALS), Map.of())
 				.match("pkg:deb/debian/glibc@2.36-9%2Bdeb12u14?distro=debian-12").sbomComponentUuid());
+		// SAFE-44 f4: a BOM document the release has but could not analyse may list the package
+		ReleaseInventory notAnalysable = new ReleaseInventory(InventoryState.NOT_ANALYSABLE_BOM_PRESENT,
+				ComponentIndex.of(CANONICALS), Map.of(GLIBC, new LatestVersion("2.41", "2026-11-01T00:00:00Z")));
+		assertEquals(FindingSbomMissReason.NOT_IN_ANALYSED_INVENTORY, notAnalysable.match(absent).missReason());
+		FindingSbomMatch glibc = notAnalysable.match("pkg:deb/debian/glibc@2.36-9%2Bdeb12u14?distro=debian-12");
+		assertEquals(GLIBC, glibc.sbomComponentUuid());
+		assertEquals("2.41", glibc.latestVersion());
+		assertNull(glibc.missReason());
 	}
 
 	@Test
@@ -210,7 +219,7 @@ class FindingPurlBridgeTest {
 	void theInventoryIsTheReleasesComponents() {
 		UUID release = UUID.randomUUID();
 		when(sbomComponentService.resolveReleaseComponentPurls(release)).thenReturn(new ReleaseComponentPurls(
-				UUID.randomUUID(), Map.of(GLIBC, CANONICALS.get(GLIBC), BABEL, CANONICALS.get(BABEL)), Map.of(), false));
+				UUID.randomUUID(), Map.of(GLIBC, CANONICALS.get(GLIBC), BABEL, CANONICALS.get(BABEL)), Map.of(), false, 0));
 
 		ReleaseInventory inventory = bridge.inventoryOf(release);
 
@@ -223,7 +232,7 @@ class FindingPurlBridgeTest {
 	void presentInReleaseAnswersWithTheInventoryStateInTheOrderAsked() {
 		UUID release = UUID.randomUUID();
 		when(sbomComponentService.resolveReleaseComponentPurls(release)).thenReturn(new ReleaseComponentPurls(
-				UUID.randomUUID(), Map.of(ZLIB, CANONICALS.get(ZLIB), BABEL, CANONICALS.get(BABEL)), Map.of(), false));
+				UUID.randomUUID(), Map.of(ZLIB, CANONICALS.get(ZLIB), BABEL, CANONICALS.get(BABEL)), Map.of(), false, 0));
 		String zlib = "pkg:deb/debian/zlib@1%3A1.2.13.dfsg-1?distro=debian-12";
 		String gone = "pkg:deb/debian/zlib@1:1.2.13.dfsg-1+deb12u1?distro=debian-12";
 		String babel = "pkg:npm/@babel/traverse@7.22.0";
@@ -239,13 +248,74 @@ class FindingPurlBridgeTest {
 		UUID pending = UUID.randomUUID();
 		UUID empty = UUID.randomUUID();
 		when(sbomComponentService.resolveReleaseComponentPurls(pending)).thenReturn(new ReleaseComponentPurls(
-				UUID.randomUUID(), Map.of(ZLIB, CANONICALS.get(ZLIB)), Map.of(), true));
+				UUID.randomUUID(), Map.of(ZLIB, CANONICALS.get(ZLIB)), Map.of(), true, 0));
 		when(sbomComponentService.resolveReleaseComponentPurls(empty)).thenReturn(new ReleaseComponentPurls(
-				UUID.randomUUID(), Map.of(), Map.of(), false));
+				UUID.randomUUID(), Map.of(), Map.of(), false, 0));
 
 		assertEquals(InventoryState.INVENTORY_PENDING, bridge.presentInRelease(pending, List.of()).state());
 		assertEquals(InventoryState.NO_INVENTORY, bridge.presentInRelease(empty, List.of("pkg:npm/a@1")).state());
 		assertEquals(Set.of(), bridge.presentInRelease(empty, List.of("pkg:npm/a@1")).present());
 		assertEquals(InventoryState.NO_INVENTORY, bridge.inventoryOf(null).state());
+	}
+
+	private void stub(UUID release, Map<UUID, String> components, boolean pending, int notAnalysableBomCount) {
+		when(sbomComponentService.resolveReleaseComponentPurls(release)).thenReturn(new ReleaseComponentPurls(
+				UUID.randomUUID(), components, Map.of(), pending, notAnalysableBomCount));
+	}
+
+	/** SAFE-44 f1: a BOM document that could not be analysed turns absence into no answer; count 0 does not. */
+	@Test
+	void anUnanalysedBomDocumentMakesAMissNotInAnalysedInventory() {
+		UUID release = UUID.randomUUID();
+		UUID release0 = UUID.randomUUID();
+		Map<UUID, String> components = Map.of(GLIBC, CANONICALS.get(GLIBC), BABEL, CANONICALS.get(BABEL));
+		stub(release, components, false, 1);
+		stub(release0, components, false, 0);
+
+		ReleaseInventory inventory = bridge.inventoryOf(release);
+		assertEquals(InventoryState.NOT_ANALYSABLE_BOM_PRESENT, inventory.state());
+		assertEquals(GLIBC, inventory.match("pkg:deb/debian/glibc@2.36-9%2Bdeb12u14?distro=debian-12").sbomComponentUuid());
+		assertEquals(FindingSbomMissReason.NOT_IN_ANALYSED_INVENTORY, inventory.match(CANONICALS.get(ZLIB)).missReason());
+		assertEquals(FindingSbomMissReason.NO_PURL, inventory.match(null).missReason());
+		assertEquals(FindingSbomMissReason.UNPARSEABLE_PURL, inventory.match("pkg:npm").missReason());
+
+		ReleaseInventory inventory0 = bridge.inventoryOf(release0);
+		assertEquals(InventoryState.SETTLED, inventory0.state());
+		assertEquals(FindingSbomMissReason.NOT_IN_INVENTORY, inventory0.match(CANONICALS.get(ZLIB)).missReason());
+	}
+
+	/** SAFE-44 f2: pending wins over the count, and no components wins over the count. */
+	@Test
+	void pendingAndNoComponentsComeBeforeTheUnanalysedCount() {
+		UUID pending = UUID.randomUUID();
+		UUID empty = UUID.randomUUID();
+		UUID emptyPending = UUID.randomUUID();
+		stub(pending, Map.of(ZLIB, CANONICALS.get(ZLIB)), true, 2);
+		stub(empty, Map.of(), false, 1);
+		stub(emptyPending, Map.of(), true, 1);
+		String absent = "pkg:npm/left-pad@1.3.0";
+
+		ReleaseInventory p = bridge.inventoryOf(pending);
+		assertEquals(InventoryState.INVENTORY_PENDING, p.state());
+		assertEquals(FindingSbomMissReason.INVENTORY_PENDING, p.match(absent).missReason());
+		ReleaseInventory e = bridge.inventoryOf(empty);
+		assertEquals(InventoryState.NO_INVENTORY, e.state());
+		assertEquals(FindingSbomMissReason.NO_INVENTORY, e.match(absent).missReason());
+		assertEquals(InventoryState.INVENTORY_PENDING, bridge.inventoryOf(emptyPending).state());
+	}
+
+	/** SAFE-44 f3: presentInRelease passes the new state through and keeps the order asked. */
+	@Test
+	void presentInReleaseSaysAnUnanalysedBomDocumentIsPresent() {
+		UUID release = UUID.randomUUID();
+		stub(release, Map.of(ZLIB, CANONICALS.get(ZLIB), BABEL, CANONICALS.get(BABEL)), false, 1);
+		String zlib = "pkg:deb/debian/zlib@1%3A1.2.13.dfsg-1?distro=debian-12";
+		String gone = "pkg:deb/debian/zlib@1:1.2.13.dfsg-1+deb12u1?distro=debian-12";
+		String babel = "pkg:npm/@babel/traverse@7.22.0";
+
+		InventoryPresence p = bridge.presentInRelease(release, List.of(zlib, gone, babel));
+
+		assertEquals(InventoryState.NOT_ANALYSABLE_BOM_PRESENT, p.state());
+		assertEquals(List.of(zlib, babel), new ArrayList<>(p.present()));
 	}
 }

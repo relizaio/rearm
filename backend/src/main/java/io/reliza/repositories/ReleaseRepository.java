@@ -176,6 +176,33 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 			nativeQuery = true)
 	List<UUID> findReleaseUuidsBySyntheticArtifact(String artifactUuidAsString, String orgUuidAsString);
 
+	// SAFE-3 inventory holders (REQ-320): uuid-only, org-bound reads for the reconcile requests
+	// where inventory sources are saved (SbomComponentService.requestReconcileFor*).
+
+	/** Releases of the org whose variant lists the deliverable as outbound; uuid-only {@link #findReleasesByDeliverable}. */
+	@Query(
+			value = VariableQueries.FIND_RELEASE_UUIDS_BY_DELIVERABLE_OUTBOUND,
+			nativeQuery = true)
+	List<UUID> findReleaseUuidsByDeliverableOutbound(String deliverableUuidAsString, String orgUuidAsString);
+
+	/** Releases of the org listing the deliverable in inboundDeliverables. */
+	@Query(
+			value = VariableQueries.FIND_RELEASE_UUIDS_BY_INBOUND_DELIVERABLE,
+			nativeQuery = true)
+	List<UUID> findReleaseUuidsByInboundDeliverable(String deliverableUuidAsString, String orgUuidAsString);
+
+	/** Releases of the org listing as inbound a deliverable of the org that lists the artifact. */
+	@Query(
+			value = VariableQueries.FIND_RELEASE_UUIDS_BY_INBOUND_DELIVERABLE_ARTIFACT,
+			nativeQuery = true)
+	List<UUID> findReleaseUuidsByInboundDeliverableArtifact(String artifactUuidAsString, String orgUuidAsString);
+
+	/** Releases of the org referencing the source code entry, any component. */
+	@Query(
+			value = VariableQueries.FIND_RELEASE_UUIDS_BY_SCE,
+			nativeQuery = true)
+	List<UUID> findReleaseUuidsBySce(String sceUuidAsString, String orgUuidAsString);
+
 	@Query(
 			value = VariableQueries.FIND_PENDING_RELEASES_AFTER_CUTOFF,
 			nativeQuery = true)
@@ -623,15 +650,51 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 	/**
 	 * Mark the release as needing SBOM-component reconciliation. First-write
 	 * wins on the timestamp so FIFO drain order is preserved when several
-	 * triggers fire close together; subsequent calls are no-ops until the
-	 * scheduler clears the sbomReconcile* keys on flow_control.
+	 * triggers fire close together.
+	 *
+	 * <p>SAFE-3 REQ-302 (lost-request guard, decision d16): every request writes the row,
+	 * in every state. When the marker is absent it sets the marker; otherwise it records
+	 * {@code sbomReconcileRequestedAgain} (the marker's value is never rewritten, so FIFO
+	 * order holds). The WHERE is {@code uuid = :uuid} and nothing else, never a predicate
+	 * that can match no row: under READ COMMITTED an UPDATE that matches no row takes no
+	 * row lock, so a drain statement on this release would not wait for the requester's
+	 * commit and the pass could read the source the request was made for before it is
+	 * committed. Written, the requester holds the release row lock until its transaction
+	 * ends, and every drain UPDATE whose WHERE is true on the committed row (the stamp, the
+	 * drop, the requeue, the failure record, and the clear while no re-request is committed)
+	 * waits for it. The stamp removes a flag written while no pass runs; the clear refuses
+	 * while one written during the pass is present.
+	 *
+	 * <p>Bookkeeping: an in-place native update of {@code flow_control}; writes no
+	 * revision and no audit row.
 	 */
 	@Transactional
 	@Modifying
 	@Query(value = "UPDATE rearm.releases "
-			+ "SET flow_control = jsonb_set(coalesce(flow_control, '{}'::jsonb), '{sbomReconcileRequestedAt}', to_jsonb(now()), true) "
-			+ "WHERE uuid = :uuid AND (flow_control->>'sbomReconcileRequestedAt') IS NULL", nativeQuery = true)
+			+ "SET flow_control = CASE "
+			+ "    WHEN (flow_control->>'sbomReconcileRequestedAt') IS NULL "
+			+ "        THEN jsonb_set(coalesce(flow_control, '{}'::jsonb), '{sbomReconcileRequestedAt}', to_jsonb(now()), true) "
+			+ "    ELSE jsonb_set(flow_control, '{sbomReconcileRequestedAgain}', 'true'::jsonb, true) "
+			+ "    END "
+			+ "WHERE uuid = :uuid", nativeQuery = true)
 	void markSbomReconcileRequested(@Param("uuid") UUID uuid);
+
+	/**
+	 * SAFE-3 REQ-302: stamp the start of a drain pass on a queued release, right before
+	 * the pass reads the release. Sets {@code sbomReconcilePassStartedAt} and removes any
+	 * {@code sbomReconcileRequestedAgain} left by an earlier pass, so only a request made
+	 * from now on keeps the marker at the clear. A release with no marker is not stamped.
+	 *
+	 * <p>Bookkeeping: an in-place native update of {@code flow_control}; writes no
+	 * revision and no audit row.
+	 */
+	@Transactional
+	@Modifying
+	@Query(value = "UPDATE rearm.releases "
+			+ "SET flow_control = jsonb_set(flow_control - 'sbomReconcileRequestedAgain', "
+			+ "    '{sbomReconcilePassStartedAt}', to_jsonb(now()), true) "
+			+ "WHERE uuid = :uuid AND (flow_control->>'sbomReconcileRequestedAt') IS NOT NULL", nativeQuery = true)
+	int stampSbomReconcilePassStarted(@Param("uuid") UUID uuid);
 
 	/**
 	 * Picked up by the every-minute dependency-track scheduler. Excludes rows
@@ -659,26 +722,111 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 	 * Clear the queue marker after a successful reconcile. Strips just the
 	 * sbomReconcile* keys (preserves any future flow keys that may be
 	 * sharing the column) and collapses an emptied object back to NULL.
+	 *
+	 * <p>SAFE-3 REQ-302: clears only when no request arrived during the pass
+	 * ({@code sbomReconcileRequestedAgain} absent); returns 1 when it cleared, 0 when
+	 * the re-request kept the marker (the caller then calls
+	 * {@link #requeueSbomReconcile}) or the row is gone. Also strips
+	 * {@code sbomReconcilePassStartedAt}.
+	 *
+	 * <p>Bookkeeping: an in-place native update of {@code flow_control}; writes no
+	 * revision and no audit row.
 	 */
 	@Transactional
 	@Modifying
 	@Query(value = "UPDATE rearm.releases "
 			+ "SET flow_control = NULLIF("
-			+ "    flow_control - 'sbomReconcileRequestedAt' - 'sbomReconcileSkipUntil' - 'sbomReconcileFailureCount', "
+			+ "    flow_control - 'sbomReconcileRequestedAt' - 'sbomReconcileSkipUntil' - 'sbomReconcileFailureCount' "
+			+ "        - 'sbomReconcilePassStartedAt', "
+			+ "    '{}'::jsonb) "
+			+ "WHERE uuid = :uuid AND (flow_control->>'sbomReconcileRequestedAgain') IS NULL", nativeQuery = true)
+	int clearSbomReconcileRequested(@Param("uuid") UUID uuid);
+
+	/**
+	 * SAFE-36 REQ-3609: record how many BOM documents ReARM stored but could not analyse the
+	 * last SBOM reconcile pass of the release read. Sets
+	 * {@code flow_control.sbomNotAnalysableBomCount} when {@code count} is above 0 and
+	 * removes the key when it is 0, collapsing an emptied object back to NULL. Changes no
+	 * row when the stored key already says the count (the same value, or absent for 0).
+	 * The clear, requeue, drop and failure statements name the keys they strip, so they
+	 * keep this one.
+	 *
+	 * <p>Bookkeeping: writes no revision and no audit row; joins the caller's transaction.
+	 */
+	@Transactional
+	@Modifying
+	@Query(value = "UPDATE rearm.releases "
+			+ "SET flow_control = CASE WHEN :count > 0 "
+			+ "    THEN jsonb_set(COALESCE(flow_control, '{}'::jsonb), '{sbomNotAnalysableBomCount}', "
+			+ "        to_jsonb(CAST(:count AS integer)), true) "
+			+ "    ELSE NULLIF(COALESCE(flow_control, '{}'::jsonb) - 'sbomNotAnalysableBomCount', '{}'::jsonb) END "
+			+ "WHERE uuid = :uuid AND flow_control->'sbomNotAnalysableBomCount' IS DISTINCT FROM "
+			+ "    CASE WHEN :count > 0 THEN to_jsonb(CAST(:count AS integer)) END", nativeQuery = true)
+	int updateSbomNotAnalysableBomCount(@Param("uuid") UUID uuid, @Param("count") int count);
+
+	/**
+	 * SAFE-3 REQ-302: end a pass whose clear was refused by a re-request. Strips the two
+	 * pass keys ({@code sbomReconcilePassStartedAt}, {@code sbomReconcileRequestedAgain})
+	 * only, so the marker and its {@code sbomReconcileRequestedAt} stay: the release keeps
+	 * its FIFO position and the next tick re-runs the pass.
+	 *
+	 * <p>Pinned (REQ-302, F-13): the WHERE is {@code uuid = :uuid} and nothing else, so this
+	 * statement waits for every open requester of the release. When a re-request is already
+	 * committed the clear refuses at once without waiting, and this requeue is the step that
+	 * waits, so the next tick's stamp runs after that requester ended.
+	 *
+	 * <p>Bookkeeping: an in-place native update of {@code flow_control}; writes no
+	 * revision and no audit row.
+	 */
+	@Transactional
+	@Modifying
+	@Query(value = "UPDATE rearm.releases "
+			+ "SET flow_control = NULLIF("
+			+ "    flow_control - 'sbomReconcilePassStartedAt' - 'sbomReconcileRequestedAgain', "
 			+ "    '{}'::jsonb) "
 			+ "WHERE uuid = :uuid", nativeQuery = true)
-	void clearSbomReconcileRequested(@Param("uuid") UUID uuid);
+	int requeueSbomReconcile(@Param("uuid") UUID uuid);
+
+	/**
+	 * SAFE-3 REQ-302: drop the queue marker unconditionally (a release that is not
+	 * scanned, {@code SbomComponentService.dropIfNotScannable}). Strips every
+	 * sbomReconcile* key, the two pass keys included, so a marker left with
+	 * {@code sbomReconcileRequestedAgain} by a pass the process died in still drops, and
+	 * collapses an emptied object back to NULL. Returns 1 when it dropped a marker, 0
+	 * when the release had none.
+	 *
+	 * <p>Bookkeeping: an in-place native update of {@code flow_control}; writes no
+	 * revision and no audit row.
+	 */
+	@Transactional
+	@Modifying
+	@Query(value = "UPDATE rearm.releases "
+			+ "SET flow_control = NULLIF("
+			+ "    flow_control - 'sbomReconcileRequestedAt' - 'sbomReconcileSkipUntil' - 'sbomReconcileFailureCount' "
+			+ "        - 'sbomReconcilePassStartedAt' - 'sbomReconcileRequestedAgain', "
+			+ "    '{}'::jsonb) "
+			+ "WHERE uuid = :uuid AND (flow_control->>'sbomReconcileRequestedAt') IS NOT NULL", nativeQuery = true)
+	int dropSbomReconcileMarker(@Param("uuid") UUID uuid);
 
 	/**
 	 * Record a reconcile failure: bump the counter and push the next attempt
 	 * out by {@code skipSeconds}. Leaves the requested-at timestamp in place
 	 * so the row stays queued and retains FIFO position.
+	 *
+	 * <p>SAFE-3 REQ-302: also strips the two pass keys
+	 * ({@code sbomReconcilePassStartedAt}, {@code sbomReconcileRequestedAgain}); the kept
+	 * marker already re-runs the pass, which absorbs any request made during it. Pinned
+	 * (REQ-302): the WHERE is {@code uuid = :uuid} and nothing else, so it waits for every
+	 * open requester of the release.
+	 *
+	 * <p>Bookkeeping: an in-place native update of {@code flow_control}; writes no
+	 * revision and no audit row.
 	 */
 	@Transactional
 	@Modifying
 	@Query(value = "UPDATE rearm.releases "
 			+ "SET flow_control = jsonb_set("
-			+ "    jsonb_set(coalesce(flow_control, '{}'::jsonb), "
+			+ "    jsonb_set(coalesce(flow_control, '{}'::jsonb) - 'sbomReconcilePassStartedAt' - 'sbomReconcileRequestedAgain', "
 			+ "              '{sbomReconcileFailureCount}', "
 			+ "              to_jsonb(coalesce((flow_control->>'sbomReconcileFailureCount')::int, 0) + 1), "
 			+ "              true), "

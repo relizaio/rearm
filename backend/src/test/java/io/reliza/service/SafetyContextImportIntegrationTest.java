@@ -24,26 +24,25 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.stream.Collectors;
 
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.springframework.test.util.ReflectionTestUtils;
 
 import io.reliza.common.CommonVariables.ProgrammaticType;
 import io.reliza.common.Utils;
 import io.reliza.common.Utils.ArtifactBelongsTo;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.model.AnalysisScope;
+import io.reliza.model.ImportCredential;
+import io.reliza.model.ImportDemotionReason;
 import io.reliza.model.ImportMode;
+import io.reliza.model.ImportOverrideOutcome;
 import io.reliza.model.IssuerClass;
 import io.reliza.model.ProposalStatus;
-import io.reliza.model.ReleaseData;
+import io.reliza.model.SafetyContextData.ComparedWith;
 import io.reliza.model.SafetyContextData.GateRule;
 import io.reliza.model.SafetyContextData.LevelChange;
+import io.reliza.model.SafetyContextData.LevelNote;
 import io.reliza.model.SafetyContextData.MatchStatus;
 import io.reliza.model.SafetyContextData.Note;
 import io.reliza.model.SafetyContextProposalData;
@@ -54,100 +53,57 @@ import io.reliza.model.WhoUpdated;
 import io.reliza.model.dto.ArtifactDto;
 import io.reliza.model.dto.ImportSummary;
 import io.reliza.model.dto.MatchCandidate;
-import io.reliza.ws.App;
 
 /**
  * SAFETY_CONTEXT import against a real database. The release inventory and the scope target are
  * mocked; everything else (gate, no-op, supersede, audit path, unique indexes) is real.
  */
-@SpringBootTest(classes = {App.class})
-class SafetyContextImportIntegrationTest {
+class SafetyContextImportIntegrationTest extends SafetyContextImportTestBase {
 
-	private static final String PUMP = "pkg:generic/acme/acme-pump-firmware@3.2.0";
-	private static final String TLS = "pkg:maven/com.globex/globex-tls@1.4.2";
+	@Autowired private SafetyContextImportWriter writer;
+	@Autowired private SafetyContextRecheckService recheck;
 
-	@Autowired private SafetyContextImportService handler;
-	@Autowired private SafetyContextService service;
-	@MockitoBean private SbomComponentService sbomComponentService;
-	@MockitoBean private ScopeTargetResolver scopeTargetResolver;
-
-	private UUID org;
-	private UUID release;
-	private UUID component;
-	private UUID pumpComponent;
-	private ReleaseData rd;
-	private final WhoUpdated uploader = WhoUpdated.getWhoUpdated(ProgrammaticType.MANUAL, UUID.randomUUID(), "127.0.0.1");
-	private final WhoUpdated reviewer = WhoUpdated.getWhoUpdated(ProgrammaticType.MANUAL, UUID.randomUUID(), "127.0.0.1");
-
-	/** One asset: refId, component refId, purl, scheme (predefined name, or "custom:<name>"), level. */
-	private record Asset(String refId, String componentRef, String purl, String scheme, String level) {}
-
-	@BeforeEach
-	void setUp() {
-		org = UUID.randomUUID();
-		release = UUID.randomUUID();
-		component = UUID.randomUUID();
-		pumpComponent = UUID.randomUUID();
-		rd = new ReleaseData();
-		ReflectionTestUtils.setField(rd, "uuid", release);
-		ReflectionTestUtils.setField(rd, "org", org);
-		Map<UUID, String> purls = new LinkedHashMap<>();
-		purls.put(pumpComponent, PUMP);
-		purls.put(UUID.randomUUID(), TLS);
-		when(sbomComponentService.releaseHasSbomComponents(release, org)).thenReturn(true);
-		when(sbomComponentService.resolveReleaseComponentPurls(release))
-			.thenReturn(new SbomComponentService.ReleaseComponentPurls(org, purls, Map.of(), false));
-		when(scopeTargetResolver.targets(eq(org), any(), any(), eq(release)))
-			.thenReturn(List.of(new MatchCandidate(AnalysisScope.COMPONENT, component)));
+	/** A COMPONENT-scope pump candidate at a given document hash, level and rank, for direct writer calls. */
+	private SafetyContextProposalData writerCandidate(String docHash, String assertionHash, String levelRaw, int rank) {
+		SafetyContextProposalData d = new SafetyContextProposalData();
+		d.setUuid(UUID.randomUUID());
+		d.setOrg(org);
+		d.setScope(AnalysisScope.COMPONENT);
+		d.setScopeUuid(component);
+		d.setComponentPurl(PUMP);
+		d.setSchemeKey("IEC-62304");
+		d.setBlueprintRefId("bp-1");
+		d.setAssetRefId("asset-pump");
+		d.setLevelRaw(levelRaw);
+		d.setLevelNormalized("Class " + levelRaw.toUpperCase());
+		d.setLevelRank(rank);
+		d.setLevelNote(LevelNote.OK);
+		d.setIssuerClassEffective(IssuerClass.SELF);
+		d.setReleaseUuid(release);
+		d.setReleaseComponent(component);
+		d.setSourceAssertionHash(assertionHash);
+		d.setSourceDocumentHash(docHash);
+		d.setLineageKey("lineage-" + UUID.randomUUID());
+		return d;
 	}
 
-	private static String doc(List<Asset> assets) {
-		Map<String, String> components = new LinkedHashMap<>();
-		for (Asset a : assets) if (a.componentRef() != null && a.purl() != null) components.put(a.componentRef(), a.purl());
-		String comps = components.entrySet().stream().map(e -> """
-			{"refId":"%s","type":"firmware","name":"%s","identifiers":[{"identities":[{"scheme":"purl","value":"%s"}]}]}"""
-			.formatted(e.getKey(), e.getKey(), e.getValue())).collect(Collectors.joining(","));
-		String assetJson = assets.stream().map(a -> {
-			String scheme = a.scheme().startsWith("custom:")
-				? "{\"name\":\"" + a.scheme().substring(7) + "\",\"description\":\"d\"}"
-				: "\"" + a.scheme() + "\"";
-			String ref = a.componentRef() == null ? "" : ",\"componentRef\":\"" + a.componentRef() + "\"";
-			return """
-				{"refId":"%s","name":"%s"%s,"classification":{"safetyIntegrityLevels":[{"scheme":%s,"level":"%s"}]}}"""
-				.formatted(a.refId(), a.refId(), ref, scheme, a.level());
-		}).collect(Collectors.joining(","));
-		return """
-			{"specFormat":"CycloneDX","specVersion":"2.0","serialNumber":"urn:uuid:5d1c7a3e-2b4f-4c6a-9e8d-1f2a3b4c5d6e",
-			 "version":1,"definitions":{"components":[%s]},
-			 "blueprints":[{"refId":"bp-1","name":"bp","modelTypes":["safety"],"assets":[%s]}]}"""
-			.formatted(comps, assetJson);
-	}
-
-	private ImportSummary upload(String json, ArtifactBelongsTo belongsTo, IssuerClass override, ImportMode mode,
-			WhoUpdated wu) throws RelizaException {
-		ArtifactDto dto = ArtifactDto.builder().userIssuerClassOverride(override).importMode(mode).build();
-		ImportSummary s = handler.dispatch(UUID.randomUUID(), dto, rd, belongsTo, json.getBytes(StandardCharsets.UTF_8), wu);
-		assertEquals(s.getStatementsTotal(), s.getProposalsCreated() + s.getProposalsAutoAccepted()
-			+ s.getProposalsAutoRejected() + s.getStatementsUnchanged() + s.getStatementsErrored(), "summary invariant");
-		assertTrue(s.getStatementsUnmatched() <= s.getProposalsCreated(), "unmatched is a subset of created");
-		return s;
-	}
-
-	private ImportSummary upload(String json, ArtifactBelongsTo belongsTo) throws RelizaException {
-		return upload(json, belongsTo, null, null, uploader);
-	}
-
-	private List<SafetyContextRecordData> active() {
-		return service.recordsApplyingTo(org, release, null, component, Set.of(PUMP, TLS), false, 100, 0);
-	}
-
-	private List<SafetyContextProposalData> pending() {
-		return service.listProposals(org, ProposalStatus.PENDING, 100, 0);
-	}
-
-	private static String twoAssets(String pumpLevel) {
-		return doc(List.of(new Asset("asset-pump", "comp-pump", PUMP, "IEC-62304", pumpLevel),
-			new Asset("asset-tls", "comp-tls", TLS, "IEC-61508", "SIL 2")));
+	/**
+	 * CROSS_DOC_CONFLICT marks a level change that came from a document different from the one the
+	 * active record was accepted from; a lower level re-declared by the very same document is a
+	 * legitimate correction, not a conflict between two sources, even though it is still a downgrade.
+	 */
+	@Test
+	void sameDocumentReuploadIsNeverACrossDocConflictEvenOnADowngrade() throws Exception {
+		service.upsertActive(writerCandidate("DOC_A", "assertion-1", "C", 2), AcceptedVia.AUTO_SELF,
+			uploader.getLastUpdatedBy(), null, uploader);
+		SafetyContextProposalData sameDocLower = writerCandidate("DOC_A", "assertion-2", "B", 1);
+		SafetyContextTrustPolicy.ReleaseChain chain = new SafetyContextTrustPolicy.ReleaseChain(org, release, branch, component);
+		writer.importAll(List.of(sameDocLower), chain, null, uploader);
+		SafetyContextProposalData staged = pending().stream()
+			.filter(p -> sameDocLower.getUuid().equals(p.getUuid())).findFirst().orElseThrow();
+		assertEquals(LevelChange.DOWNGRADE, staged.getLevelChange(), "the level really dropped, this is not a no-op");
+		assertFalse(staged.isConflictFlag(), "the active record came from this very document, so this is not a cross-document conflict");
+		assertFalse(staged.getNotes().contains(Note.CROSS_DOC_CONFLICT));
 	}
 
 	@Test
@@ -236,10 +192,12 @@ class SafetyContextImportIntegrationTest {
 
 	@Test
 	void vendorRuleAndIgnoredOverride() throws Exception {
-		// The test uploader has no Finding Analysis write permission, so the VENDOR override is ignored.
-		ImportSummary s = upload(twoAssets("class-c"), null, IssuerClass.VENDOR, null, uploader);
+		// A credential without Finding Analysis write at the target: the VENDOR override raises trust
+		// over the THIRD_PARTY binding, so it is ignored (SAFE-1 REQ-103), and the levels stage.
+		ImportSummary s = upload(twoAssets("class-c"), null, IssuerClass.VENDOR, null, ImportAuthority.NONE, uploader);
 		assertEquals(2, s.getProposalsCreated());
 		assertTrue(s.getErrorMessages().stream().anyMatch(m -> m.contains("ignored")));
+		assertEquals(ImportOverrideOutcome.IGNORED, s.getOverrideOutcome());
 		SafetyContextProposalData p = pending().get(0);
 		assertEquals(IssuerClass.THIRD_PARTY, p.getIssuerClassEffective());
 		assertEquals(IssuerClass.VENDOR, p.getIssuerOverride());
@@ -303,6 +261,26 @@ class SafetyContextImportIntegrationTest {
 		ImportSummary rejected = upload(doc(List.of(new Asset("asset-z", "comp-tls", TLS, "EN-50128", "SIL 4"))),
 			ArtifactBelongsTo.RELEASE, null, ImportMode.REJECT, uploader);
 		assertEquals(1, rejected.getProposalsAutoRejected());
+	}
+
+	/**
+	 * Note.USER_MODE_STAGE means the import mode overrode an auto-accept, not that the gate itself
+	 * staged the row; a normal auto-accept and a gate-driven stage (a downgrade) must each lack it
+	 * alone, not only when both conditions fail together.
+	 */
+	@Test
+	void userModeStageNoteOnlyMarksAGateDrivenAutoAcceptOverriddenByMode() throws Exception {
+		upload(twoAssets("class-c"), ArtifactBelongsTo.RELEASE);
+		SafetyContextRecordData pump = active().stream().filter(r -> PUMP.equals(r.getComponentPurl())).findFirst().orElseThrow();
+		assertFalse(pump.getNotes().contains(Note.USER_MODE_STAGE),
+			"a normal auto-accept (no mode override) must not carry a note meant for a mode-forced stage");
+
+		upload(twoAssets("class-b"), ArtifactBelongsTo.RELEASE);
+		SafetyContextProposalData downgraded = pending().stream().filter(p -> PUMP.equals(p.getComponentPurl())).findFirst()
+			.orElseThrow();
+		assertEquals(GateRule.DOWNGRADE, downgraded.getGateRule());
+		assertFalse(downgraded.getNotes().contains(Note.USER_MODE_STAGE),
+			"the gate itself staged this for being a downgrade, not because the import mode overrode an auto-accept");
 	}
 
 	@Test
@@ -372,14 +350,29 @@ class SafetyContextImportIntegrationTest {
 	}
 
 	@Test
+	void anErrorEntryCountsOncePerTarget() throws Exception {
+		UUID other = UUID.randomUUID();
+		when(scopeTargetResolver.targets(eq(org), any(), any(), eq(release)))
+			.thenReturn(List.of(new MatchCandidate(AnalysisScope.COMPONENT, component),
+				new MatchCandidate(AnalysisScope.COMPONENT, other)));
+		String json = doc(List.of(new Asset("asset-orphan", null, null, "IEC-62304", "C")));
+		ImportSummary s = upload(json, ArtifactBelongsTo.RELEASE);
+		assertEquals(2, s.getStatementsErrored(), "one error entry, multiplied by its two targets");
+		assertEquals(0, s.getProposalsCreated());
+	}
+
+	@Test
 	void wideScopeWithoutWritePermissionStages() throws Exception {
 		when(scopeTargetResolver.targets(eq(org), eq(AnalysisScope.ORG), any(), eq(release)))
 			.thenReturn(List.of(new MatchCandidate(AnalysisScope.ORG, org)));
 		ArtifactDto dto = ArtifactDto.builder().importScope(AnalysisScope.ORG).build();
-		ImportSummary s = handler.dispatch(UUID.randomUUID(), dto, rd, ArtifactBelongsTo.RELEASE,
-			twoAssets("class-c").getBytes(StandardCharsets.UTF_8), uploader);
+		ImportSummary s = handler.dispatch(UUID.randomUUID(), dto, rd, origin(ArtifactBelongsTo.RELEASE),
+			twoAssets("class-c").getBytes(StandardCharsets.UTF_8), ImportAuthority.NONE, uploader);
 		assertEquals(2, s.getProposalsCreated());
-		assertTrue(pending().stream().allMatch(p -> p.getGateRule() == GateRule.WIDE_SCOPE));
+		assertTrue(pending().stream().allMatch(p -> p.getGateRule() == GateRule.NO_FINDING_ANALYSIS_WRITE),
+			"SAFE-1 REQ-102: no new row carries WIDE_SCOPE");
+		assertEquals(List.of(new ImportSummary.ImportDemotionCount(ImportDemotionReason.NO_FINDING_ANALYSIS_WRITE, 2)),
+			s.getDemotions());
 		assertTrue(active().isEmpty());
 	}
 
@@ -424,20 +417,50 @@ class SafetyContextImportIntegrationTest {
 		assertTrue(active().isEmpty());
 	}
 
+	/**
+	 * SAFE-3 i2 (REQ-300, O14): while the release's reconcile is queued every level waits, also one whose
+	 * purl the previous inventory has; once settled, the recheck decides each against the new inventory.
+	 * The rig's stand-in credential records no credential (REQ-308 kind NONE), so the matched level stays
+	 * staged for authority (REQ-307); the accept with a real credential is i2 in
+	 * {@code SafetyContextRecheckIntegrationTest}. The release is synthetic, so the recheck is called with
+	 * its org.
+	 */
 	@Test
-	void aPendingReconcileDoesNotUnmatchAPurlTheInventoryHas() throws Exception {
-		// Any artifact upload marks the release's inventory for reconcile; a purl already in it still matches.
+	void aPendingReconcileStagesEveryLevel() throws Exception {
 		Map<UUID, String> purls = new LinkedHashMap<>();
 		purls.put(pumpComponent, PUMP);
 		when(sbomComponentService.resolveReleaseComponentPurls(release))
-			.thenReturn(new SbomComponentService.ReleaseComponentPurls(org, purls, Map.of(), true));
+			.thenReturn(new SbomComponentService.ReleaseComponentPurls(org, purls, Map.of(), true, 0));
 		String json = doc(List.of(new Asset("asset-pump", "comp-pump", PUMP, "IEC-62304", "C"),
 			new Asset("asset-new", "comp-new", "pkg:npm/not-yet@1.0.0", "IEC-62304", "B")));
 		ImportSummary s = upload(json, ArtifactBelongsTo.RELEASE);
-		assertEquals(1, s.getProposalsAutoAccepted(), "the inventory's purl matches and SELF accepts it");
-		assertEquals(1, s.getProposalsCreated());
-		SafetyContextProposalData waiting = pending().get(0);
-		assertEquals(MatchStatus.SBOM_PENDING, waiting.getMatchStatus(), "a purl not found yet waits on the reconcile");
+		assertEquals(0, s.getProposalsAutoAccepted(), "a purl of the previous inventory does not match while pending");
+		assertEquals(2, s.getProposalsCreated());
+		assertEquals(2, s.getStatementsAwaitingReconcile());
+		assertEquals(0, s.getStatementsUnmatched());
+		assertEquals(2, pending().size());
+		assertTrue(pending().stream().allMatch(p -> p.getMatchStatus() == MatchStatus.SBOM_PENDING
+			&& p.getGateRule() == GateRule.SBOM_PENDING), "both wait");
+		assertTrue(active().isEmpty(), "nothing ACTIVE while pending");
+
+		UUID notYetComponent = UUID.randomUUID();
+		when(sbomComponentService.resolveReleaseComponentPurls(release))
+			.thenReturn(new SbomComponentService.ReleaseComponentPurls(org, Map.of(notYetComponent, "pkg:npm/not-yet@1.0.0"),
+				Map.of(), false, 0));
+		recheck.recheckRelease(org, release);
+
+		SafetyContextProposalData pump = pending().stream().filter(p -> PUMP.equals(p.getComponentPurl())).findFirst()
+			.orElseThrow();
+		assertEquals(MatchStatus.UNMATCHED, pump.getMatchStatus());
+		assertEquals(GateRule.UNMATCHED, pump.getGateRule());
+		assertEquals("Component not in the release SBOM", pump.getStatusReason());
+		assertTrue(pump.getNotes().contains(Note.RECHECKED_AFTER_RECONCILE));
+		SafetyContextProposalData notYet = pending().stream().filter(p -> !PUMP.equals(p.getComponentPurl())).findFirst()
+			.orElseThrow();
+		assertEquals(MatchStatus.MATCHED, notYet.getMatchStatus());
+		assertEquals(notYetComponent, notYet.getSbomComponentUuid());
+		assertEquals(GateRule.NO_FINDING_ANALYSIS_WRITE, notYet.getGateRule(), "no recorded credential (REQ-307)");
+		assertTrue(active().isEmpty());
 	}
 
 	@Test
@@ -457,23 +480,49 @@ class SafetyContextImportIntegrationTest {
 
 	@Test
 	void theMostSpecificScopeWins() throws Exception {
-		upload(twoAssets("class-c"), ArtifactBelongsTo.RELEASE);
-		when(scopeTargetResolver.targets(eq(org), eq(AnalysisScope.RELEASE), any(), eq(release)))
-			.thenReturn(List.of(new MatchCandidate(AnalysisScope.RELEASE, release)));
-		ArtifactDto dto = ArtifactDto.builder().importScope(AnalysisScope.RELEASE).build();
-		handler.dispatch(UUID.randomUUID(), dto, rd, ArtifactBelongsTo.RELEASE,
-			twoAssets("class-b").getBytes(StandardCharsets.UTF_8), uploader);
-		UUID branch = UUID.randomUUID();
-		SafetyContextRecordData onThisRelease = service.recordsApplyingTo(org, release, branch, component,
-			Set.of(PUMP, TLS), false, 100, 0).stream().filter(r -> PUMP.equals(r.getComponentPurl())).findFirst().orElseThrow();
-		assertEquals(AnalysisScope.RELEASE, onThisRelease.getScope());
-		assertEquals("Class B", onThisRelease.getLevelNormalized(), "the release's own level overrides the component's");
+		// SAFE-2 acceptance 1: a narrower lower level is a downgrade of what the release shows.
+		uploadAt(rd, AnalysisScope.COMPONENT, pump(PUMP, "class-c"), ArtifactBelongsTo.RELEASE, uploader);
+		SafetyContextRecordData compC = active().get(0);
+		ImportSummary s = uploadAt(rd, AnalysisScope.RELEASE, pump(PUMP, "class-b"), ArtifactBelongsTo.RELEASE, uploader);
+		assertEquals(1, s.getProposalsCreated());
+		assertEquals(0, s.getProposalsAutoAccepted());
+		SafetyContextProposalData p = pending().get(0);
+		assertEquals(GateRule.DOWNGRADE, p.getGateRule());
+		assertEquals(LevelChange.DOWNGRADE, p.getLevelChange());
+		assertEquals(ComparedWith.SHOWN_ON_RELEASE, p.getComparedWith());
+		assertEquals(compC.getUuid(), p.getComparedRecordUuid());
+		List<SafetyContextTrustPolicy.AppliedLevel> before = service.levelsApplyingTo(org, release, branch, component,
+			Set.of(PUMP), false, 100, 0);
+		assertEquals(1, before.size());
+		assertEquals(AnalysisScope.COMPONENT, before.get(0).record().getScope());
+		assertEquals("Class C", before.get(0).record().getLevelNormalized(), "the staged B does not hide the C");
+
+		assertThrows(RelizaException.class, () -> service.accept(p.getUuid(), null, " ", reviewer));
+		service.accept(p.getUuid(), null, "release-specific re-assessment", reviewer);
+		List<SafetyContextTrustPolicy.AppliedLevel> after = service.levelsApplyingTo(org, release, branch, component,
+			Set.of(PUMP), false, 100, 0);
+		assertEquals(1, after.size(), "one level per package and scheme on a release, not one per scope");
+		assertEquals(AnalysisScope.RELEASE, after.get(0).record().getScope());
+		assertEquals("Class B", after.get(0).record().getLevelNormalized(), "the accepted release level overrides the component's");
+		assertEquals(AnalysisScope.COMPONENT, after.get(0).overrides().getScope());
+		assertEquals("Class C", after.get(0).overrides().getLevelNormalized());
 		SafetyContextRecordData onAnother = service.recordsApplyingTo(org, UUID.randomUUID(), branch, component,
-			Set.of(PUMP, TLS), false, 100, 0).stream().filter(r -> PUMP.equals(r.getComponentPurl())).findFirst().orElseThrow();
+			Set.of(PUMP), false, 100, 0).get(0);
 		assertEquals(AnalysisScope.COMPONENT, onAnother.getScope());
 		assertEquals("Class C", onAnother.getLevelNormalized());
-		assertEquals(2, service.recordsApplyingTo(org, release, branch, component, Set.of(PUMP, TLS), false, 100, 0).size(),
-			"one level per package and scheme on a release, not one per scope");
+	}
+
+	/** A page must never hold more rows than the cap, nor more than asked for when that is smaller. */
+	@Test
+	void listProposalsNeverExceedsThePageCapEvenWhenFarMoreRowsExist() throws Exception {
+		for (int i = 0; i < 12; i++) {
+			SafetyContextProposalData d = writerCandidate("DOC_CAP", "assertion-cap-" + i, "C", 2);
+			d.setAssetRefId("asset-cap-" + i);
+			d.setStatus(ProposalStatus.PENDING);
+			service.saveProposal(d, uploader);
+		}
+		List<SafetyContextProposalData> page = service.listProposals(org, ProposalStatus.PENDING, 5, 0);
+		assertEquals(5, page.size(), "a page must hold exactly the rows asked for, not every row up to the cap");
 	}
 
 	@Test
