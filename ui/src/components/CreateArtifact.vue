@@ -515,26 +515,10 @@ const onSubmit = async () => {
     }
 };
 
-// The outcome text, followed by one line per reason statements were staged and whether the issuer
-// override was applied (importOutcomeLines). Built as elements so server text is never parsed as HTML.
-function outcomeContent(text: string, summary: any): HTMLElement {
-    const box = document.createElement('div')
-    const p = document.createElement('p')
-    p.textContent = text
-    box.appendChild(p)
-    const lines = importOutcomeLines(summary)
-    if (lines.length) {
-        const ul = document.createElement('ul')
-        ul.setAttribute('data-testid', 'import-outcome-reasons')
-        ul.style.textAlign = 'left'
-        for (const line of lines) {
-            const li = document.createElement('li')
-            li.textContent = line
-            ul.appendChild(li)
-        }
-        box.appendChild(ul)
-    }
-    return box
+// The outcome text, followed by one sentence per reason statements were staged and whether the issuer
+// override was applied (importOutcomeLines). Plain text: the dialog never renders server text as HTML.
+function outcomeText(text: string, summary: any): string {
+    return [text, ...importOutcomeLines(summary).map((l: string) => l + '.')].join(' ')
 }
 
 // Report the SAFETY_CONTEXT import outcome (synchronous, like VEX).
@@ -554,7 +538,7 @@ function showSafetyOutcome(release: any, displayId: string) {
     Swal.fire({
         icon: s.statementsErrored ? 'warning' : 'success',
         title: 'Safety context processed',
-        html: outcomeContent(`${parts.join(' ')} ${messages} Levels are the issuer's declaration; ReARM does not verify them. `
+        text: outcomeText(`${parts.join(' ')} ${messages} Levels are the issuer's declaration; ReARM does not verify them. `
             + 'Open the Safety Context tab on this release to review.', s)
     })
 }
@@ -607,7 +591,7 @@ function showVexOutcome(release: any, displayId: string) {
         if (unmatched > 0) parts.push(`${unmatched} unmatched: the VEX product PURLs / versions do not correspond to any component in this release's SBOM -- check that the VEX targets the same PURLs (including version) that appear in the SBOM.`)
         if (errored > 0) parts.push(`${errored} could not be processed.`)
         if (details) parts.push(details)
-        Swal.fire({ icon: 'warning', title: 'No VEX statements matched', html: outcomeContent(parts.join(' '), s), showConfirmButton: true })
+        Swal.fire({ icon: 'warning', title: 'No VEX statements matched', text: outcomeText(parts.join(' '), s), showConfirmButton: true })
         return
     }
 
@@ -630,7 +614,7 @@ function showVexOutcome(release: any, displayId: string) {
     const reasons = importOutcomeLines(s)
     Swal.fire({
         icon: 'success', title: 'VEX processed',
-        html: outcomeContent(`${total} statement${total === 1 ? '' : 's'}${breakdown}. Open the VEX tab to review.${deferredHint}${suffix}`, s),
+        text: outcomeText(`${total} statement${total === 1 ? '' : 's'}${breakdown}. Open the VEX tab to review.${deferredHint}${suffix}`, s),
         // A dialog that explains why statements were staged stays until it is closed.
         timer: reasons.length ? undefined : (deferred > 0 ? 10000 : 7000), showConfirmButton: true,
     })

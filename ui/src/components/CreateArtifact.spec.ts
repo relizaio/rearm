@@ -112,10 +112,9 @@ describe('CreateArtifact import settings', () => {
         mutate.mockResolvedValue(summaryResult(type, SUMMARY))
         await submit(w)
         const text = lastDialogText()
-        expect(text).toContain('2 staged: you need Finding Analysis write at this scope')
-        expect(text).toContain('Issuer override not applied')
-        const reasons = fire.mock.calls.at(-1)![0].html.querySelectorAll('[data-testid="import-outcome-reasons"] li')
-        expect(reasons.length).toBe(2)
+        expect(fire.mock.calls.at(-1)![0].html).toBeUndefined()
+        expect(text).toContain('2 staged: you need Finding Analysis write at this scope.')
+        expect(text).toContain('Issuer override not applied.')
     })
 
     it('says nothing about the override when it was applied, and lists no reasons when nothing was demoted', async () => {
@@ -125,7 +124,8 @@ describe('CreateArtifact import settings', () => {
         const text = lastDialogText()
         expect(text).toContain('3 auto-accepted')
         expect(text).not.toContain('Issuer override not applied')
-        expect(fire.mock.calls.at(-1)![0].html.querySelector('[data-testid="import-outcome-reasons"]')).toBeNull()
+        expect(fire.mock.calls.at(-1)![0].html).toBeUndefined()
+        expect(text).not.toContain('staged:')
     })
 
     it('both import documents select demotions and the override outcome', () => {

@@ -49,7 +49,7 @@ watch(() => [props.show, props.uuid], async () => {
         })
         raw.value = r.data?.getSafetyContextSourceAssertion ?? ''
     } catch (err: any) {
-        Swal.fire('Error!', commonFunctions.parseGraphQLError(err.message), 'error')
+        Swal.fire({ titleText: 'Error!', text: commonFunctions.parseGraphQLError(err.message), icon: 'error' })
     } finally {
         loading.value = false
     }

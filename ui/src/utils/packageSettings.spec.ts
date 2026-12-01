@@ -376,7 +376,7 @@ describe('the Regulatory pane in words (FDAW-78 row 14)', () => {
         }
         // control: the old artifactTypes help carries an enum name
         expect('Attached release artifacts of these types ride along as RAW_ARTIFACTS; at least one type when included').toMatch(ENUM_RE)
-        expect(PACKAGE_ARTIFACT_TYPE_OPTIONS.map(o => o.label)).toEqual(['BOM', 'Attestation', 'VDR', 'BOV', 'VEX', 'User document',
+        expect(PACKAGE_ARTIFACT_TYPE_OPTIONS.map(o => o.label)).toEqual(['BOM', 'Attestation', 'VDR', 'BOV', 'VEX', 'Safety context', 'User document',
             'Development document', 'Project document', 'Marketing document', 'Test report', 'Code scanning result', 'SARIF',
             'Build metadata', 'Certification', 'Formulation', 'License', 'Release notes', 'security.txt', 'Threat model', 'Signature',
             'Signed payload', 'Public key', 'X.509 certificate', 'PGP certificate', 'Risk assessment', 'Agentic report',
