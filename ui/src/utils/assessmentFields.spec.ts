@@ -23,6 +23,7 @@ import {
     controlTypeOptions,
     effectivePatchDisposition,
     emptyAssessmentForm,
+    hasConclusion,
     ASSESSMENT_GAP_LABELS,
     ASSESSMENT_IN_TRIAGE_NOTE,
     ASSESSMENT_KEV_NOTE,
@@ -522,6 +523,35 @@ describe('the update plan (FDAW-218 T-12)', () => {
         expect(assessmentSummaryLines({ residualRiskAcceptability: 'NOT_ACCEPTABLE' }))
             .toEqual(['Residual risk conclusion: Not acceptable (uncontrolled risk)', 'Update plan: Out-of-cycle update, as soon as possible'])
         expect(ASSESSMENT_GAP_LABELS.RESIDUAL_RISK_ACCEPTABILITY).toBe('residual risk conclusion')
+    })
+})
+
+describe('withdrawing a conclusion (FDAW-219 T-8)', () => {
+    const form = (patch: Record<string, unknown>) => ({ ...emptyAssessmentForm(), ...patch })
+
+    it('hasConclusion: each conclusion field alone is one; empty or blank is none', () => {
+        expect(hasConclusion(form({ residualRiskAcceptability: 'ACCEPTABLE' }))).toBe(true)
+        expect(hasConclusion(form({ residualRiskAcceptability: 'NOT_ACCEPTABLE' }))).toBe(true)
+        expect(hasConclusion(form({ residualRiskRationale: 'Isolated network.' }))).toBe(true)
+        expect(hasConclusion(form({ riskFileReference: 'SRMR-014 4.2' }))).toBe(true)
+        expect(hasConclusion(form({ patchDisposition: 'REGULAR_CYCLE' }))).toBe(true)
+        expect(hasConclusion(form({ storedPatchDisposition: 'NOT_NEEDED' }))).toBe(true)
+        expect(hasConclusion(emptyAssessmentForm())).toBe(false)
+        expect(hasConclusion(form({ residualRiskRationale: '   ', riskFileReference: ' \n ' }))).toBe(false)
+        expect(hasConclusion(form({ discoveryMethod: 'SBOM_ANALYSIS', riskLevel: 'LOW' }))).toBe(false)
+        expect(hasConclusion(null)).toBe(false)
+        expect(hasConclusion(assessmentFormOf({ residualRiskAcceptability: 'ACCEPTABLE' }))).toBe(true)
+        expect(hasConclusion(assessmentFormOf({}))).toBe(false)
+    })
+
+    it('the summary lines put the withdrawal first, by name or by a user', () => {
+        expect(assessmentSummaryLines({
+            discoveryMethod: 'SBOM_ANALYSIS',
+            conclusionWithdrawal: { reason: 'wrong scope', withdrawnBy: 'u-1', withdrawnByName: 'Ana' }
+        })).toEqual(['Residual risk conclusion withdrawn by Ana: wrong scope', 'Discovery method: SBOM analysis'])
+        expect(assessmentSummaryLines({ conclusionWithdrawal: { reason: 'wrong scope', withdrawnBy: 'u-1', withdrawnByName: null } }))
+            .toEqual(['Residual risk conclusion withdrawn by a user: wrong scope'])
+        expect(assessmentSummaryLines({ conclusionWithdrawal: null })).toEqual([])
     })
 })
 
