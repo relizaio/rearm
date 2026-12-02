@@ -221,7 +221,7 @@
                         >
                             <n-select
                                 v-model:value="control.type"
-                                :options="RISK_CONTROL_TYPE_OPTIONS"
+                                :options="controlTypeOptions(control.type)"
                                 placeholder="Kind"
                                 style="width: 200px; flex-shrink: 0;"
                             />
@@ -244,13 +244,31 @@
                         :show-require-mark="required.residualRiskAcceptability"
                     >
                         <template #label>
-                            <field-label label="Residual risk" :tip="FIELD_HELP.residualRisk" />
+                            <field-label label="Residual risk conclusion" :tip="FIELD_HELP.residualRisk" />
                         </template>
                         <n-select
                             v-model:value="assessmentForm.residualRiskAcceptability"
                             :options="RESIDUAL_RISK_OPTIONS"
                             placeholder="Select acceptable or not acceptable"
+                            @update:value="onAcceptabilityChange"
                         />
+                    </n-form-item>
+
+                    <n-form-item path="patchDisposition">
+                        <template #label>
+                            <field-label label="Update plan" :tip="FIELD_HELP.patchDisposition" />
+                        </template>
+                        <div style="width: 100%;">
+                            <n-select
+                                v-model:value="assessmentForm.patchDisposition"
+                                :options="updatePlanOptions(assessmentForm.residualRiskAcceptability)"
+                                :disabled="updatePlanLocked(assessmentForm)"
+                                placeholder="Select how the fix reaches devices"
+                            />
+                            <div v-if="updatePlanNote" data-testid="update-plan-note" style="margin-top: 4px; font-size: 12px; opacity: 0.85;">
+                                {{ updatePlanNote }}
+                            </div>
+                        </div>
                     </n-form-item>
 
                     <n-form-item path="residualRiskRationale" :show-require-mark="required.residualRiskRationale">
@@ -323,20 +341,25 @@ import {
     MAX_RESIDUAL_RISK_RATIONALE_LENGTH,
     MAX_RISK_FILE_REFERENCE_LENGTH,
     RESIDUAL_RISK_OPTIONS,
-    RISK_CONTROL_TYPE_OPTIONS,
-    RISK_LEVEL_OPTIONS
+    RISK_LEVEL_OPTIONS,
+    UPDATE_PLAN_LOCKED_NOTE,
+    UPDATE_PLAN_NOT_NEEDED_NOTE
 } from '@/constants/vulnAnalysis'
 import {
     assessmentFieldsAvailable,
     assessmentInputOf,
     emptyAssessmentForm,
     answersOf,
+    applyUpdatePlanRule,
     assessmentGapsOf,
     assessmentMissingText,
     assessmentRequiredLegend,
     assessmentSaveNotice,
+    controlTypeOptions,
     requiredAssessmentFields,
     shownAssessmentForm,
+    updatePlanLocked,
+    updatePlanOptions,
     validateControls,
     visibleAssessmentFields,
     type AssessmentForm
@@ -530,6 +553,17 @@ const addControl = () => {
 const removeControl = (index: number) => {
     assessmentForm.value.controls.splice(index, 1)
 }
+
+// FDAW-218 3.8: the update plan follows the conclusion (Not acceptable sets and locks Out-of-cycle)
+const onAcceptabilityChange = (value: string | null) => {
+    assessmentForm.value.residualRiskAcceptability = value
+    applyUpdatePlanRule(assessmentForm.value)
+}
+const updatePlanNote = computed(() => {
+    if (updatePlanLocked(assessmentForm.value)) return UPDATE_PLAN_LOCKED_NOTE
+    if (assessmentForm.value.patchDisposition === 'NOT_NEEDED') return UPDATE_PLAN_NOT_NEEDED_NOTE
+    return null
+})
 
 /** The assessment keys to merge into the input, or null when the controls are refused (shown on the form). */
 const assessmentInput = (): Record<string, unknown> | null => {

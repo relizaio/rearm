@@ -37,9 +37,11 @@ export const FIELD_HELP: Record<string, string> = {
     riskLevel:
         'Your assessed risk of this finding for the device, with its risk controls in place. Shown for an exploitable or resolved finding.',
     controls:
-        'Up to 10 risk controls, each a kind and a one-line description of how the risk is controlled. Shown for an exploitable or resolved finding.',
+        'Up to 10 risk controls, each a kind and a one-line description of how the risk is controlled. Shown for an exploitable or resolved finding. A planned update is no longer offered as a kind: record how the fix ships in the Update plan. A stored planned-update control is kept and shown as Planned update (not yet in place).',
     residualRisk:
-        'Whether the residual risk of this finding is acceptable for the device, with its risk controls in place. Needed with its rationale for an exploitable finding before a regulatory package can be confirmed or finalized. Shown for an exploitable finding. ' + FDA_SUMMARY_ONLY,
+        'Your risk management decision for this device with its controls in place: acceptable or not acceptable residual risk as in ISO 14971, IEC 61508 and ISO 26262. FDA cybersecurity guidance calls these controlled and uncontrolled risk (for FDA, the residual risk of patient harm). ReARM records your review; the decision of record is in your risk management file. Needed with its rationale for an exploitable finding before a regulatory package can be confirmed or finalized. Shown for an exploitable finding. ' + FDA_SUMMARY_ONLY,
+    patchDisposition:
+        'How the fix reaches devices in the field. FD&C Act 524B(b)(2): a regular cycle covers (A) known unacceptable vulnerabilities; out of cycle covers (B) critical vulnerabilities that could cause uncontrolled risks. Shown for an exploitable finding; set to out-of-cycle and locked for a Not acceptable conclusion. ' + FDA_SUMMARY_ONLY,
     residualRiskRationale:
         'Why the residual risk is or is not acceptable, for example how the controls reduce it and when the fix ships. ' + FDA_SUMMARY_ONLY,
     riskFileReference:

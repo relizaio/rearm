@@ -78,8 +78,14 @@ export const RISK_CONTROL_TYPE_OPTIONS = [
     { label: 'Design', value: 'DESIGN' },
     { label: 'Compensating', value: 'COMPENSATING' },
     { label: 'Labeling', value: 'LABELING' },
-    { label: 'Planned update', value: 'PLANNED_UPDATE' }
+    { label: 'Planned update (not yet in place)', value: 'PLANNED_UPDATE' }
 ]
+
+/**
+ * The control kinds a new control row can pick (FDAW-218 3.8): a planned update is no longer offered, because it
+ * controls nothing until it ships; a row that already holds one keeps it (controlTypeOptions).
+ */
+export const CONTROL_TYPE_PICKER_VALUES = ['DESIGN', 'COMPENSATING', 'LABELING']
 
 /** At most this many risk controls per assessment (the backend's AssessmentFields.MAX_CONTROLS). */
 export const MAX_CONTROLS = 10
@@ -89,9 +95,22 @@ export const MAX_CONTROL_DESCRIPTION_LENGTH = 2048
 
 /** The residual risk conclusion of an exploitable finding (FDAW-162; the backend's ResidualRiskAcceptability and AssessmentLabels). */
 export const RESIDUAL_RISK_OPTIONS = [
-    { label: 'Acceptable', value: 'ACCEPTABLE' },
-    { label: 'Not acceptable', value: 'NOT_ACCEPTABLE' }
+    { label: 'Acceptable (controlled risk)', value: 'ACCEPTABLE' },
+    { label: 'Not acceptable (uncontrolled risk)', value: 'NOT_ACCEPTABLE' }
 ]
+
+/** The update plan of an exploitable finding (FDAW-218; the backend's PatchDisposition and AssessmentLabels), in enum order. */
+export const PATCH_DISPOSITION_OPTIONS = [
+    { label: 'No update needed', value: 'NOT_NEEDED' },
+    { label: 'Regular update cycle', value: 'REGULAR_CYCLE' },
+    { label: 'Out-of-cycle update, as soon as possible', value: 'OUT_OF_CYCLE' }
+]
+
+/** The note under a locked update plan: the backend's AssessmentFields.UPDATE_PLAN_OUT_OF_CYCLE, word for word. */
+export const UPDATE_PLAN_LOCKED_NOTE = 'An uncontrolled residual risk needs an out-of-cycle update.'
+
+/** The note under the update plan when No update needed is chosen. */
+export const UPDATE_PLAN_NOT_NEEDED_NOTE = 'Say why in the rationale.'
 
 /** The longest residual risk rationale the backend accepts (AssessmentFields.MAX_RESIDUAL_RISK_RATIONALE_LENGTH). */
 export const MAX_RESIDUAL_RISK_RATIONALE_LENGTH = 2048

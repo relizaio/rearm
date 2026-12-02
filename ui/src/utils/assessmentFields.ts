@@ -1,7 +1,9 @@
 import {
     AnalysisState,
+    CONTROL_TYPE_PICKER_VALUES,
     DISCOVERY_METHOD_OPTIONS,
     MAX_CONTROLS,
+    PATCH_DISPOSITION_OPTIONS,
     RESIDUAL_RISK_OPTIONS,
     RISK_CONTROL_TYPE_OPTIONS,
     RISK_LEVEL_OPTIONS
@@ -9,7 +11,8 @@ import {
 
 /**
  * The typed assessment fields of a finding analysis (discovery method, risk level, risk
- * controls, and the residual risk conclusion of FDAW-162) as the Create and Update dialogs edit them, and the permission check both
+ * controls, the residual risk conclusion of FDAW-162 and the update plan of FDAW-218) as the Create and Update
+ * dialogs edit them, and the permission check both
  * finding analysis views share. Pure: no store, no GraphQL.
  *
  * The backend reads a missing or null key as "keep what is stored" and an empty controls list
@@ -29,13 +32,17 @@ export interface AssessmentForm {
     residualRiskAcceptability: string | null
     residualRiskRationale: string
     riskFileReference: string
+    /** The update plan the dialog shows: the effective plan of the record (a Not acceptable one reads OUT_OF_CYCLE). */
+    patchDisposition: string | null
+    /** The update plan as stored (null on a record written before FDAW-218); never edited by the dialogs. */
+    storedPatchDisposition: string | null
 }
 
 export interface VisibleAssessmentFields {
     discoveryMethod: boolean
     riskLevel: boolean
     controls: boolean
-    /** The residual risk conclusion (acceptability, rationale, risk file reference): Exploitable only. */
+    /** The residual risk conclusion (acceptability, update plan, rationale, risk file reference): Exploitable only. */
     residualRisk: boolean
 }
 
@@ -51,8 +58,16 @@ export function emptyAssessmentForm (): AssessmentForm {
         controls: [],
         residualRiskAcceptability: null,
         residualRiskRationale: '',
-        riskFileReference: ''
+        riskFileReference: '',
+        patchDisposition: null,
+        storedPatchDisposition: null
     }
+}
+
+/** PatchDisposition.effective (rearm-saas): OUT_OF_CYCLE for a Not acceptable conclusion, else the stored plan. */
+export function effectivePatchDisposition (acceptability: string | null | undefined,
+    stored: string | null | undefined): string | null {
+    return acceptability === 'NOT_ACCEPTABLE' ? 'OUT_OF_CYCLE' : (stored || null)
 }
 
 /** The form of a stored analysis record (or history entry); a record without the fields reads as empty. */
@@ -63,7 +78,9 @@ export function assessmentFormOf (record: any): AssessmentForm {
         controls: (record?.controls || []).map((c: any) => ({ type: c?.type || null, description: c?.description || '' })),
         residualRiskAcceptability: record?.residualRiskAcceptability || null,
         residualRiskRationale: record?.residualRiskRationale || '',
-        riskFileReference: record?.riskFileReference || ''
+        riskFileReference: record?.riskFileReference || '',
+        patchDisposition: effectivePatchDisposition(record?.residualRiskAcceptability, record?.patchDisposition),
+        storedPatchDisposition: record?.patchDisposition ?? null
     }
 }
 
@@ -74,7 +91,7 @@ export function assessmentFieldsAvailable (installationType: string | null | und
 
 /**
  * Discovery method for every state but In Triage (and none); risk level and controls for Exploitable and Resolved;
- * the residual risk conclusion for Exploitable only.
+ * the residual risk conclusion and the update plan for Exploitable only.
  */
 export function visibleAssessmentFields (state: string | null | undefined): VisibleAssessmentFields {
     const assessed = !!state && state !== AnalysisState.IN_TRIAGE
@@ -116,7 +133,9 @@ export function shownAssessmentForm (initial: AssessmentForm, form: AssessmentFo
         controls: visible.controls ? form.controls : initial.controls,
         residualRiskAcceptability: visible.residualRisk ? form.residualRiskAcceptability : initial.residualRiskAcceptability,
         residualRiskRationale: visible.residualRisk ? form.residualRiskRationale : initial.residualRiskRationale,
-        riskFileReference: visible.residualRisk ? form.riskFileReference : initial.riskFileReference
+        riskFileReference: visible.residualRisk ? form.riskFileReference : initial.riskFileReference,
+        patchDisposition: visible.residualRisk ? form.patchDisposition : initial.patchDisposition,
+        storedPatchDisposition: initial.storedPatchDisposition
     }
 }
 
@@ -125,7 +144,10 @@ export function shownAssessmentForm (initial: AssessmentForm, form: AssessmentFo
  * set and different from the initial value; controls (cleaned, [] to clear) when they differ
  * from the initial ones in order or content; residualRiskAcceptability when set and different; the residual risk
  * rationale and the risk file reference, trimmed, when their trimmed value differs from the trimmed initial one
- * ('' to clear a stored text). For a create, initial is emptyAssessmentForm().
+ * ('' to clear a stored text). patchDisposition (FDAW-218 3.8) when set, different from the stored plan
+ * (initial.storedPatchDisposition, not the shown one), and not Not acceptable both before and now: so the save sends
+ * the plan the user sees whenever the server would otherwise keep another, and an untouched Not acceptable record
+ * sends none. For a create, initial is emptyAssessmentForm().
  */
 export function assessmentInputOf (initial: AssessmentForm, form: AssessmentForm): Record<string, unknown> {
     const input: Record<string, unknown> = {}
@@ -146,7 +168,41 @@ export function assessmentInputOf (initial: AssessmentForm, form: AssessmentForm
     if (rationale !== (initial.residualRiskRationale || '').trim()) input.residualRiskRationale = rationale
     const reference = (form.riskFileReference || '').trim()
     if (reference !== (initial.riskFileReference || '').trim()) input.riskFileReference = reference
+    const keptNotAcceptable = initial.residualRiskAcceptability === 'NOT_ACCEPTABLE'
+        && form.residualRiskAcceptability === 'NOT_ACCEPTABLE'
+    if (form.patchDisposition && form.patchDisposition !== initial.storedPatchDisposition && !keptNotAcceptable) {
+        input.patchDisposition = form.patchDisposition
+    }
     return input
+}
+
+/** The update plan options for a conclusion (FDAW-218 3.8): No update needed only with Acceptable; Not acceptable: Out-of-cycle. */
+export function updatePlanOptions (acceptability: string | null | undefined): Array<{ label: string, value: string }> {
+    if (acceptability === 'NOT_ACCEPTABLE') return PATCH_DISPOSITION_OPTIONS.filter(o => o.value === 'OUT_OF_CYCLE')
+    if (acceptability === 'ACCEPTABLE') return PATCH_DISPOSITION_OPTIONS.slice()
+    return PATCH_DISPOSITION_OPTIONS.filter(o => o.value !== 'NOT_NEEDED')
+}
+
+/** The update plan after the conclusion changed: Not acceptable sets Out-of-cycle; only Acceptable keeps No update needed. */
+export function applyUpdatePlanRule (form: AssessmentForm): void {
+    if (form.residualRiskAcceptability === 'NOT_ACCEPTABLE') form.patchDisposition = 'OUT_OF_CYCLE'
+    else if (form.residualRiskAcceptability !== 'ACCEPTABLE' && form.patchDisposition === 'NOT_NEEDED') {
+        form.patchDisposition = null
+    }
+}
+
+/** Is the update plan locked (a Not acceptable conclusion always has an out-of-cycle update). */
+export function updatePlanLocked (form: AssessmentForm): boolean {
+    return form.residualRiskAcceptability === 'NOT_ACCEPTABLE'
+}
+
+/**
+ * The control kinds a row offers: the picker's kinds, plus PLANNED_UPDATE only when the row already holds it, so a
+ * stored planned update is never lost or renamed and a new row cannot pick it.
+ */
+export function controlTypeOptions (current: string | null | undefined): Array<{ label: string, value: string }> {
+    return RISK_CONTROL_TYPE_OPTIONS.filter(o => CONTROL_TYPE_PICKER_VALUES.includes(o.value)
+        || (o.value === 'PLANNED_UPDATE' && current === 'PLANNED_UPDATE'))
 }
 
 /** The text before the missing labels (FDAW-162's RESIDUAL_RISK_MISSING_PREFIX, renamed by FDAW-169). */
@@ -169,7 +225,7 @@ export const ASSESSMENT_GAP_LABELS: Record<AssessmentGapCode, string> = {
     RISK_LEVEL: 'risk level',
     CONTROLS: 'controls',
     RESPONSE: 'response',
-    RESIDUAL_RISK_ACCEPTABILITY: 'residual risk acceptability',
+    RESIDUAL_RISK_ACCEPTABILITY: 'residual risk conclusion',
     RESIDUAL_RISK_RATIONALE: 'residual risk rationale'
 }
 
@@ -309,7 +365,8 @@ const labelOf = (options: Array<{ label: string, value: string }>, value: string
 /**
  * The typed fields of a record or history entry as tooltip lines, by their labels:
  * `Discovery method: <label>`, `Risk level: <label>`, one `Risk control: <kind>: <description>` per control, then
- * `Residual risk: <label>`, `Residual risk rationale: <text>` and `Risk file reference: <text>` when present.
+ * `Residual risk conclusion: <label>`, `Update plan: <label>` (the effective plan), `Residual risk rationale: <text>`
+ * and `Risk file reference: <text>` when present.
  */
 export function assessmentSummaryLines (entry: any): string[] {
     const lines: string[] = []
@@ -319,8 +376,10 @@ export function assessmentSummaryLines (entry: any): string[] {
         lines.push(`Risk control: ${labelOf(RISK_CONTROL_TYPE_OPTIONS, c?.type)}: ${c?.description || ''}`)
     }
     if (entry?.residualRiskAcceptability) {
-        lines.push(`Residual risk: ${labelOf(RESIDUAL_RISK_OPTIONS, entry.residualRiskAcceptability)}`)
+        lines.push(`Residual risk conclusion: ${labelOf(RESIDUAL_RISK_OPTIONS, entry.residualRiskAcceptability)}`)
     }
+    const plan = effectivePatchDisposition(entry?.residualRiskAcceptability, entry?.patchDisposition)
+    if (plan) lines.push(`Update plan: ${labelOf(PATCH_DISPOSITION_OPTIONS, plan)}`)
     if (entry?.residualRiskRationale) lines.push(`Residual risk rationale: ${entry.residualRiskRationale}`)
     if (entry?.riskFileReference) lines.push(`Risk file reference: ${entry.riskFileReference}`)
     return lines
