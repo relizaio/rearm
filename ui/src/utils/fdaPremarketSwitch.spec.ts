@@ -10,8 +10,8 @@ const query = vi.fn()
 vi.mock('@/utils/graphql', () => ({ default: { query: (...a: any[]) => query(...a), mutate: vi.fn() } }))
 vi.mock('@/utils/fetchClient', () => ({ fetchWithAuth: vi.fn(), fetchArrayBufferWithAuth: vi.fn() }))
 
-const { FDA_PREMARKET_SWITCH_QUERY, fdaPremarketLabel, fdaPremarketSwitchOf, useFdaPremarketSwitch } =
-    await import('./fdaPremarketSwitch')
+const { FDA_PREMARKET_SWITCH_QUERY, fdaPremarketLabel, fdaPremarketOffered, fdaPremarketSwitchOf,
+    useFdaPremarketSwitch } = await import('./fdaPremarketSwitch')
 
 const OFF = { available: false, on: false, offered: false, previewText: null }
 const PREVIEW = 'PREVIEW - not validated for submission'
@@ -78,5 +78,38 @@ describe('fdaPremarketSwitch (FDAW-164 U-2)', () => {
         expect(fdaPremarketLabel(PREVIEW)).toBe('FDA premarket (preview)')
         expect(fdaPremarketLabel(null)).toBe('FDA premarket')
         expect(fdaPremarketLabel('')).toBe('FDA premarket')
+    })
+})
+
+describe('fdaPremarketOffered (FDAW-231 T-11)', () => {
+    beforeEach(() => { query.mockReset() })
+    const answer = (offered: unknown) => ({ data: { fdaPremarketSwitch: { available: true, on: true, offered,
+        previewText: PREVIEW } } })
+
+    it('is true only for offered exactly true, read with no-cache', async () => {
+        query.mockResolvedValue(answer(true))
+        expect(await fdaPremarketOffered('o1', 'SAAS')).toBe(true)
+        expect(query.mock.calls).toEqual([[{ query: FDA_PREMARKET_SWITCH_QUERY, variables: { org: 'o1' }, fetchPolicy: 'no-cache' }]])
+        query.mockResolvedValue(answer(false))
+        expect(await fdaPremarketOffered('o1', 'SAAS')).toBe(false)
+        query.mockResolvedValue(answer('true'))
+        expect(await fdaPremarketOffered('o1', 'SAAS')).toBe(false)
+    })
+
+    it('is false on a refusal and on a thrown query', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        query.mockResolvedValue({ ...answer(true), errors: [{ message: 'Not authorized' }] })
+        expect(await fdaPremarketOffered('o1', 'SAAS')).toBe(false)
+        query.mockRejectedValue(new Error('network'))
+        expect(await fdaPremarketOffered('o1', 'SAAS')).toBe(false)
+        warn.mockRestore()
+    })
+
+    it('sends no query on OSS or without an organization', async () => {
+        query.mockResolvedValue(answer(true))
+        expect(await fdaPremarketOffered('o1', 'OSS')).toBe(false)
+        expect(await fdaPremarketOffered(null, 'SAAS')).toBe(false)
+        expect(await fdaPremarketOffered(undefined, 'SAAS')).toBe(false)
+        expect(query).not.toHaveBeenCalled()
     })
 })
