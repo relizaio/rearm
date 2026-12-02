@@ -2,6 +2,7 @@
 // renders from the server's steps and status.
 import { describe, expect, it, vi } from 'vitest'
 import {
+    COMPONENT_DEVICE_HINT, COMPONENT_FDA_PREMARKET_HINT, DEVICE_FIELD_HELP,
     EMPTY_DEVICE_PROFILE, ISSUING_AGENCY_HELP, ISSUING_AGENCY_OPTIONS, MEDICAL_DEVICE_SAVED, MEDICAL_DEVICE_SETUP_LINK_TEXT, QUESTION_FDA_PREMARKET,
     QUESTION_TRACKED_821, SUBMISSIONS_ADMIN_DOES_THIS, SUBMISSIONS_NOT_SET_UP_CELL_LINK, SUBMISSIONS_NOT_SET_UP_TAIL,
     answersFromDeviceClass, completeSetupOffered, deviceClassFromAnswers, deviceProfileDiffers, deviceProfileFormOf,
@@ -250,5 +251,46 @@ describe('Issuing agency help and options (FDAW-157)', () => {
     it('T-1: the three agencies, in order, each shown by its own name', () => {
         expect(ISSUING_AGENCY_OPTIONS.map(o => o.value)).toEqual(['GS1', 'HIBCC', 'ICCBBA'])
         for (const o of ISSUING_AGENCY_OPTIONS) expect(o.label).toBe(o.value)
+    })
+})
+
+describe('help under the device fields and the component hints (FDAW-174 T-1)', () => {
+    const FDA_UDI = 'https://www.fda.gov/medical-devices/unique-device-identification-system-udi-system/'
+    it('DEVICE_FIELD_HELP has exactly the four field keys', () => {
+        expect(Object.keys(DEVICE_FIELD_HELP).sort()).toEqual(['brandName', 'companyName', 'gmdnCode', 'udiBearing'])
+    })
+
+    it('each text is the design\'s wording exactly', () => {
+        expect(DEVICE_FIELD_HELP.udiBearing.text).toBe("On for the one component whose releases carry the device's UDI device "
+            + 'identifier (UDI-DI); ReARM reads the device identifier from that release.')
+        expect(DEVICE_FIELD_HELP.brandName.text).toBe('The Brand Name as you record it in GUDID, kept here as the default for '
+            + 'this device; ReARM does not send it to GUDID.')
+        expect(DEVICE_FIELD_HELP.companyName.text).toBe('The Company Name as you record it in GUDID, kept here as the default '
+            + 'for this device; ReARM does not send it to GUDID.')
+        expect(DEVICE_FIELD_HELP.gmdnCode.text).toBe('The GMDN code as you record it in GUDID, kept here as the default for '
+            + 'this device; ReARM does not send it to GUDID.')
+    })
+
+    it.each(Object.entries(DEVICE_FIELD_HELP))('%s: one line, no raw enum, an FDA UDI page link', (_k, h) => {
+        expect(h.text).not.toMatch(/\n/)
+        expect(h.text).not.toMatch(/\b[A-Z0-9]+_[A-Z0-9_]+\b/)
+        expect(h.link.url.startsWith(FDA_UDI)).toBe(true)
+        expect(h.link.text).toMatch(/^FDA's page on /)
+    })
+
+    it('the two links: UDI basics for UDI-bearing, GUDID for the three GUDID defaults', () => {
+        expect(DEVICE_FIELD_HELP.udiBearing.link).toEqual({ text: "FDA's page on UDI basics", url: FDA_UDI + 'udi-basics' })
+        for (const k of ['brandName', 'companyName', 'gmdnCode'] as const) {
+            expect(DEVICE_FIELD_HELP[k].link).toEqual({ text: "FDA's page on GUDID",
+                url: FDA_UDI + 'global-unique-device-identification-database-gudid' })
+        }
+    })
+
+    it('the component hints are the round 2 wording, and question 1\'s hint has no Yes (F-4)', () => {
+        expect(COMPONENT_DEVICE_HINT).toBe('A medical device is usually set up on its product. Make a component a medical '
+            + "device when it is the device's UDI-bearing component or has its own device support dates.")
+        expect(COMPONENT_FDA_PREMARKET_HINT).toBe('FDA premarket submissions are usually prepared on the product, '
+            + "from its Submissions tab. Yes here switches them on for this component's own releases only.")
+        expect(COMPONENT_DEVICE_HINT).not.toContain('Yes')
     })
 })

@@ -55,7 +55,7 @@ const props = withDefaults(defineProps<{
 const lines = computed(() => setupStatusLines(props.status))
 const anyNotDone = computed(() => lines.value.some(l => !l.done))
 const fdaTextsRoute = computed(() => ({ name: 'OrgSettings', params: { orguuid: props.orgUuid },
-    query: { tab: 'adminSettings', adminTab: 'general' }, hash: '#submission-labeling-text' }))
+    query: { tab: 'adminSettings', adminTab: 'regulatory' }, hash: '#submission-labeling-text' }))
 const sbomProfilesRoute = computed(() => ({ name: 'OrgSettings', params: { orguuid: props.orgUuid },
     query: { tab: 'adminSettings', adminTab: 'sbomProfiles' } }))
 </script>
