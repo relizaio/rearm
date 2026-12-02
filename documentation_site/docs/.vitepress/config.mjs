@@ -31,6 +31,7 @@ function sidebar() {
           {text: 'Auditing Findings', link: '/workflows/auditing-findings'},
           {text: 'Importing VEX', link: '/workflows/importing-vex'},
           {text: 'Safety Context', link: '/workflows/safety-context'},
+          {text: 'Supplier Safety Levels vs Your Safety Class', link: '/workflows/supplier-safety-levels'},
           {text: 'Supplier Intake over TEA', link: '/workflows/supplier-intake'},
           {text: 'Supply Chain Forensics', link: '/workflows/supply-chain-forensics'},
           {text: 'Exporting Compliance Artifacts', link: '/workflows/exporting-compliance-artifacts'},

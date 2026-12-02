@@ -174,6 +174,33 @@ It declares the pump firmware `pkg:generic/acme/acme-pump-firmware@3.2.0` at IEC
 - Two different levels for one scheme on one asset become one staged proposal that cannot be accepted ("The asset declares conflicting levels for this scheme; reject it and correct the document").
 - The same asset and scheme declared twice for one scope target: the later entry is ignored.
 
+## Formats {#formats}
+
+What ReARM reads:
+
+- A `SAFETY_CONTEXT` artifact holding one CycloneDX JSON document with `specFormat` `"CycloneDX"` and a `specVersion` starting with `2.`.
+- Only the safety integrity level part of the CycloneDX 2.0 draft: `blueprints[].assets[].classification.safetyIntegrityLevels[]`, with the components they name in `definitions.components` and `inventories`. The document is not validated against the schema. The fields ReARM reads follow the CycloneDX 2.0 development draft at commit `ea8c3605`; the 2.0 specification is not final.
+
+Not supported:
+
+- **CycloneDX 1.x, in any form.** A CycloneDX 1.x document uploaded as `SAFETY_CONTEXT` is stored, but none of its levels is imported; the import summary says so ([Messages](#messages)). Levels written as properties or annotations of a CycloneDX 1.x SBOM are not read: the `SAFETY_CONTEXT` import is the only place ReARM reads safety integrity levels.
+- **XML.** A CycloneDX XML document is stored, but none of its levels is imported: `SAFETY_CONTEXT document is not readable JSON or exceeds the import limits`.
+- **Uploads on a product release.** A `SAFETY_CONTEXT` document on a product release is refused and nothing is stored. Upload it to the component releases the document describes.
+- **The CycloneDX 2.0 risk parts** (risks, assessments, conclusions, likelihood, risk methodology) are not read. Fields outside the safety integrity level part are ignored.
+- **VEX inside a CycloneDX 2.0 document** is not read. VEX is imported from separate VEX artifacts, in CycloneDX-VEX 1.4 to 1.7 and OpenVEX 0.2.0; see [Importing VEX](./importing-vex).
+- **CSAF as VEX.** ReARM recognises a CSAF 2.0 or 2.1 document's format, but does not import CSAF as VEX.
+- **Any CycloneDX 2.0 output.** ReARM writes no CycloneDX 2.0 document.
+- **Blueprint assumptions** are kept with the artifact and not imported as levels.
+
+### SBOMs used for matching {#sbom-formats}
+
+Levels are matched against the components ReARM analysed from the release's BOM artifacts:
+
+- **Analysed:** a BOM artifact stored with a BOM format. ReARM detects the format from JSON content only: CycloneDX JSON (`bomFormat` or `specFormat` `CycloneDX` with a `specVersion`) and SPDX JSON (`spdxVersion` 2.0 to 2.3, or 3.0). Upload SBOMs as CycloneDX JSON or SPDX JSON.
+- **Stored but not analysed:** a BOM artifact stored without a BOM format, because its format could not be detected (for example CycloneDX XML, SPDX tag-value, or JSON without a recognisable spec version) and the upload named none. Such a document is counted as not analysable each time the release's SBOM is processed.
+- Levels of packages listed only in such a document stay Pending with component match `UNMATCHED`, the release's Safety Context tab shows a banner that a BOM document could not be analysed, and the release's findings tag such packages `not in analysed SBOM` ([A partly analysed SBOM](#partly-analysed-sbom)).
+- Those levels are checked again when the release's SBOM is processed again with an analysable document.
+
 ## Schemes and level order {#schemes-and-level-order}
 
 | `scheme` value (exact, case-sensitive) | Levels, lowest first | Lowest level |
@@ -435,6 +462,7 @@ After exit 3 the document is stored: read the summary block first. If it says `N
 | `SAFETY_CONTEXT document is empty or larger than 5 MB; nothing was imported` | in the import summary; the document is stored, none of its levels is imported, and the summary counts one errored statement |
 | `SAFETY_CONTEXT document is not readable JSON or exceeds the import limits` | in the import summary; the document is stored, none of its levels is imported, and the summary counts one errored statement |
 | `SAFETY_CONTEXT document is not a CycloneDX 2.x JSON document` | in the import summary; the document is stored, none of its levels is imported, and the summary counts one errored statement |
+| `This is a CycloneDX <version> document; safety context needs a CycloneDX 2.0 draft document with blueprints[].assets[].classification.safetyIntegrityLevels.` | in the import summary, for a CycloneDX 1.x document; the document is stored, none of its levels is imported, and the summary counts one errored statement; see [Formats](#formats) |
 | `Finding Analysis write at the <scope> scope is needed for levels to take effect; all levels were staged for review` | in the import summary; the credential lacks Finding Analysis write at the target |
 | `Import scope <scope> is not supported for SAFETY_CONTEXT` | in the import summary; the document is stored, none of its levels is imported, and the summary counts one errored statement (Resource group) |
 | `Issuer override <class> ignored: raising trust needs Finding Analysis write at the <scope> scope; the upload's own class <class> was used` | in the import summary (the same text for VEX) |
