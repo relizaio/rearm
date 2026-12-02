@@ -13,7 +13,9 @@ function navbar() {
 
 function sidebar() {
     return [
-        {text: 'Getting Started', link: '/get-started/'},
+        {text: 'Getting Started', link: '/get-started/', items: [
+          {text: 'Add a User to Managed ReARM Pro', link: '/get-started/create-pro-user'}
+        ]},
         {text: 'Installation', link: '/installation/', items: [
           {text: 'Egress Policy of the rebom Pod', link: '/installation/rebom-egress'}
         ]},
@@ -85,11 +87,15 @@ function sidebar() {
             {text: 'Slack', link: '/integrations/slack'},
             {text: 'Microsoft Teams', link: '/integrations/msteams'},
             {text: 'Microsoft Sentinel', link: '/integrations/sentinel'},
+            {text: 'Email', link: '/integrations/email'},
             {text: 'Dependency-Track', link: '/integrations/dtrack',
               items: [
                 {text: 'Dependency-Track 5 Helm Chart', link: '/integrations/dtrackChart'}
               ]
             },
+            {text: 'CISA KEV', link: '/integrations/cisaKev'},
+            {text: 'VulnCheck KEV', link: '/integrations/vulncheckKev'},
+            {text: 'Supplier TEA Servers', link: '/integrations/supplierTea'},
             {text: 'Identity Providers', link: '/integrations/identityProviders',
               items: [
                 {text: 'Microsoft', link: '/integrations/identityProviders/microsoft'}
