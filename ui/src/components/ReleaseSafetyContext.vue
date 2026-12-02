@@ -29,6 +29,7 @@
                 {{ b.text }}
             </n-alert>
         </n-space>
+        <safety-class-comparison key="safety-class" :release-uuid="releaseUuid" :view="recordsError ? null : view" />
         <n-alert v-if="recordsError" key="records-error" type="error" :show-icon="false" data-testid="safety-records-error"
             style="word-break: break-word;">
             Could not load the safety levels of this release: {{ recordsError }}
@@ -71,6 +72,7 @@ import { renderComponentCell } from './safetyComponentCell'
 import { layoutColumns, useTableLayout } from './safetyTableLayout'
 import SafetyContextProposals from './SafetyContextProposals.vue'
 import SafetyContextSourceModal from './SafetyContextSourceModal.vue'
+import SafetyClassComparison from './SafetyClassComparison.vue'
 
 const props = defineProps<{ orgUuid: string, releaseUuid: string }>()
 const emit = defineEmits(['changed'])

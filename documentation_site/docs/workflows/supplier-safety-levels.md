@@ -8,7 +8,7 @@ ReARM shows the safety integrity levels that suppliers, and you, declared for co
 
 The most stringent level is a lower bound, not your device's safety class. Under IEC 62304 (clause 4.3), the manufacturer assigns the software safety class.
 
-ReARM does not assign, derive or check a class from supplier levels, and stores no class of your own.
+ReARM does not assign, derive or check a class from supplier levels.
 
 ## Why the card can show less, or other, than you expect
 
@@ -18,6 +18,14 @@ ReARM does not assign, derive or check a class from supplier levels, and stores 
 - **Levels of different schemes are never compared** ([Schemes and level order](./safety-context#schemes-and-level-order)).
 - **Schemes ReARM cannot rank.** ReARM ranks only the five predefined schemes. A safety or security level scheme without a predefined value, for example ISO/SAE 21434 CAL or IEC 62443 SL, can only be uploaded as a custom scheme object; a scheme string such as `ISO-21434` is ignored with a message. Custom-scheme levels are never ranked: they are listed beside the card's level as levels that cannot be ranked, and are never the most stringent level. The same holds for an ISO 26262 decomposed level such as `ASIL B(D)`, and for level text a predefined scheme does not recognise ([Schemes and level order](./safety-context#schemes-and-level-order)).
 - **Carried levels.** A package version with no level of its own can show the level of an earlier accepted version of the same package ([Which level a release shows](./safety-context#which-level-a-release-shows)).
+
+## Your safety class in ReARM
+
+You can record the class you assigned on any component or product: open its settings, then the Safety class tab. Pick the scheme (IEC 62304, IEC 61508 or ISO 26262) and the level, and give a reason; a risk file reference is optional. Every declaration is kept with who made it and when, and the latest one per scheme is the current class. You need write access to the component or product.
+
+On a product release's Safety tab the current class is shown next to the most stringent accepted supplier-declared level of each scheme. It is the class of the component or product now, not the class when the release was made: it is not recorded with a release and not included in finalized packages or exports. ReARM draws no conclusion from the two values, marks levels of different schemes not comparable, and says when the supplier levels of the release are incomplete.
+
+Only accepted supplier levels are shown there, and accepted is not verified ([Safety Context: What it is and what it is not](./safety-context#what-it-is)). A supplier level still pending review is not counted, so check the pending proposals before you read a lower or missing supplier level as the supplier's ([Safety Context: Reviewing staged levels](./safety-context#inbox)).
 
 ## Related
 
