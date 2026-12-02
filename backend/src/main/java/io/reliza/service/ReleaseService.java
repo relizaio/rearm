@@ -124,6 +124,7 @@ import io.reliza.model.ComponentData.ComponentType;
 import io.reliza.model.ArtifactData.DigestRecord;
 import io.reliza.model.ArtifactData.DigestScope;
 import io.reliza.model.DeliverableData;
+import io.reliza.model.ImportDispatchTiming;
 import io.reliza.model.OrganizationData;
 import io.reliza.model.ParentRelease;
 import io.reliza.model.Release;
@@ -2427,12 +2428,14 @@ public class ReleaseService {
 	 */
 	private static ArtifactType parseArtifactType(Object raw) {
 		if (raw == null) return null;
-		if (raw instanceof ArtifactType t) return t;
+		ArtifactType parsed = null;
+		if (raw instanceof ArtifactType t) parsed = t;
 		if (raw instanceof String s) {
-			try { return ArtifactType.valueOf(s); }
+			try { parsed = ArtifactType.valueOf(s); }
 			catch (IllegalArgumentException e) { return null; }
 		}
-		return null;
+		// UNKNOWN marks a stored type this build does not know; as input it is unrecognised (SAFE-11)
+		return ArtifactType.UNKNOWN == parsed ? null : parsed;
 	}
 
 	/**
@@ -2494,11 +2497,19 @@ public class ReleaseService {
 	 * with {@code artIds}. Best-effort -- a dispatch failure is logged, never blocks the
 	 * upload result.
 	 *
-	 * @param belongsTo binding of the uploaded artifacts (RELEASE / DELIVERABLE / SCE);
-	 *                  drives issuer-class derivation inside the import handler.
+	 * @param origin binding of the uploaded artifacts (RELEASE / DELIVERABLE / SCE) and the
+	 *               issuer class it implies (SAFE-1 REQ-104).
+	 * @param importAuthority the calling credential's import authority (SAFE-1 REQ-100); the
+	 *               handler decides with it what takes effect.
+	 * @param timing AFTER_ALL_PARTS returns, unimported, the uploads whose handler dispatches after
+	 *               the call's inventory has committed (SAFE-3 REQ-301); everything else is
+	 *               dispatched here. IN_PART dispatches everything here.
+	 * @return the deferred imports, in upload order; empty for IN_PART
 	 */
-	private void dispatchImportArtifacts(List<ImportUpload> importUploads, List<UUID> artIds,
-			ReleaseData rd, ArtifactBelongsTo belongsTo, WhoUpdated wu) {
+	private List<DeferredImport> dispatchImportArtifacts(List<ImportUpload> importUploads, List<UUID> artIds,
+			ReleaseData rd, ImportOrigin origin, ImportAuthority importAuthority, ImportDispatchTiming timing,
+			WhoUpdated wu) {
+		List<DeferredImport> deferred = new ArrayList<>();
 		for (int i = 0; i < artIds.size() && i < importUploads.size(); i++) {
 			ImportUpload iu = importUploads.get(i);
 			if (iu == null || iu.content() == null) continue;
@@ -2513,7 +2524,34 @@ public class ReleaseService {
 			dispatchDto.setImportScope(iu.inputDto().getImportScope());
 			dispatchDto.setImportMode(iu.inputDto().getImportMode());
 			dispatchDto.setUserIssuerClassOverride(iu.inputDto().getUserIssuerClassOverride());
-			importRegistry.dispatchAndRecord(artId, dispatchDto, rd, belongsTo, iu.content(), wu);
+			if (timing == ImportDispatchTiming.AFTER_ALL_PARTS && importRegistry.dispatchesAfterInventory(dispatchDto.getType())) {
+				deferred.add(new DeferredImport(artId, dispatchDto, origin, iu.content()));
+				continue;
+			}
+			importRegistry.dispatchAndRecord(artId, dispatchDto, rd, origin, iu.content(), importAuthority, wu);
+		}
+		return deferred;
+	}
+
+	/**
+	 * An import stored by a programmatic part and dispatched after the call's last part (SAFE-3
+	 * REQ-301): the stored artifact, the DTO {@link #dispatchImportArtifacts} built for it, its
+	 * binding and the captured document.
+	 */
+	public record DeferredImport(UUID artifact, ArtifactDto dispatchDto, ImportOrigin origin, byte[] content) {}
+
+	/**
+	 * Runs the imports the parts of a programmatic call deferred (SAFE-3 REQ-301), in list order
+	 * (part order, then upload order). Not transactional: every part that returned has committed
+	 * its attach and the release's reconcile marker, so each import reads the release pending.
+	 * Each dispatch saves its own summary and is best-effort, as inside a part.
+	 */
+	public void dispatchDeferredImports(List<DeferredImport> deferred, ReleaseData rd, ImportAuthority importAuthority,
+			WhoUpdated wu) {
+		if (deferred == null) return;
+		for (DeferredImport di : deferred) {
+			importRegistry.dispatchAndRecord(di.artifact(), di.dispatchDto(), rd, di.origin(), di.content(),
+					importAuthority, wu);
 		}
 	}
 
@@ -2521,14 +2559,15 @@ public class ReleaseService {
 	 * Process and upload release artifacts, then attach them to the release.
 	 *
 	 * <p>Importable artifacts (VEX today) additionally trigger their inbound import - see
-	 * {@link #dispatchImportArtifacts}.
+	 * {@link #dispatchImportArtifacts}; with {@code timing} AFTER_ALL_PARTS the SAFETY_CONTEXT ones
+	 * are returned for {@link #dispatchDeferredImports} instead (SAFE-3 REQ-301).
 	 */
 	@Transactional
-	public void processReleaseArtifacts(List<Map<String, Object>> artifactsList, ReleaseData rd,
-			ComponentData cd, OrganizationData od, String version, SbomWriteAuthority authority, WhoUpdated wu)
-			throws RelizaException {
+	public List<DeferredImport> processReleaseArtifacts(List<Map<String, Object>> artifactsList, ReleaseData rd,
+			ComponentData cd, OrganizationData od, String version, SbomWriteAuthority authority,
+			ImportAuthority importAuthority, ImportDispatchTiming timing, WhoUpdated wu) throws RelizaException {
 		if (null == artifactsList || artifactsList.isEmpty()) {
-			return;
+			return List.of();
 		}
 
 		String purl = SidPurlUtils.pickPreferredPurl(rd.getIdentifiers())
@@ -2550,7 +2589,8 @@ public class ReleaseService {
 			addArtifact(artId, rd.getUuid(), wu);
 		}
 
-		dispatchImportArtifacts(importUploads, artIds, rd, ArtifactBelongsTo.RELEASE, wu);
+		return dispatchImportArtifacts(importUploads, artIds, rd, importOrigin(ArtifactBelongsTo.RELEASE, rd, null),
+				importAuthority, timing, wu);
 	}
 	
 	/** One {@code deliverableArtifacts} entry, its deliverable resolved in the release's organization. */
@@ -2561,7 +2601,25 @@ public class ReleaseService {
 
 	/** An addArtifactProgrammatic input checked whole against its release; empty parts are empty lists. */
 	public record ProgrammaticArtifactTargets(List<Map<String, Object>> releaseArtifacts,
-			List<DeliverableArtifacts> deliverableArtifacts, List<SceArtifacts> sceArtifacts) {}
+			List<DeliverableArtifacts> deliverableArtifacts, List<SceArtifacts> sceArtifacts) {
+
+		/**
+		 * True when any part attaches an artifact of type BOM, so the call changes the release's
+		 * inventory and its SAFETY_CONTEXT imports wait for every part to commit (SAFE-3 REQ-301).
+		 */
+		public boolean attachesInventory() {
+			return Stream.of(
+					streamOf(releaseArtifacts),
+					streamOf(deliverableArtifacts).flatMap(d -> streamOf(d.artifacts())),
+					streamOf(sceArtifacts).flatMap(s -> streamOf(s.artifacts())))
+				.flatMap(x -> x)
+				.anyMatch(a -> a != null && ArtifactType.BOM == parseArtifactType(a.get("type")));
+		}
+
+		private static <T> Stream<T> streamOf(List<T> list) {
+			return list == null ? Stream.empty() : list.stream();
+		}
+	}
 
 	/**
 	 * The deliverable an artifact upload naming rd may attach to, on either lane (TPF-44): one of rd's own
@@ -2570,6 +2628,21 @@ public class ReleaseService {
 	 */
 	public DeliverableData resolveReleaseDeliverable(ReleaseData rd, String deliverableId) throws RelizaException {
 		return resolveReleaseDeliverable(rd, deliverableId, deliverablesOfRelease(rd));
+	}
+
+	/**
+	 * The origin of an import file attached to rd (SAFE-1 REQ-104): a DELIVERABLE binding is VENDOR
+	 * when the deliverable is one of rd's inbound deliverables, SELF when it is an outbound deliverable
+	 * of one of rd's variants (inbound wins), VENDOR otherwise; RELEASE and SCE are SELF.
+	 */
+	public ImportOrigin importOrigin(ArtifactBelongsTo belongsTo, ReleaseData rd, UUID deliverable) {
+		Set<UUID> outbound = new LinkedHashSet<>();
+		if (ArtifactBelongsTo.DELIVERABLE == belongsTo && null != deliverable && null != rd) {
+			for (VariantData vd : variantService.getVariantsOfRelease(rd.getUuid())) {
+				if (null != vd.getOutboundDeliverables()) outbound.addAll(vd.getOutboundDeliverables());
+			}
+		}
+		return ImportOrigin.of(belongsTo, rd, deliverable, outbound);
 	}
 
 	/** rd's inbound deliverables and the outbound deliverables of each of its variants. */
@@ -2705,11 +2778,13 @@ public class ReleaseService {
 	 * same {@code rd} the multipart manual path passes for DELIVERABLE bindings.
 	 */
 	@Transactional
-	public void processDeliverableArtifacts(List<DeliverableArtifacts> delArtsList, ReleaseData rd, ComponentData cd,
-			OrganizationData od, String version, SbomWriteAuthority authority, WhoUpdated wu) throws RelizaException {
+	public List<DeferredImport> processDeliverableArtifacts(List<DeliverableArtifacts> delArtsList, ReleaseData rd,
+			ComponentData cd, OrganizationData od, String version, SbomWriteAuthority authority,
+			ImportAuthority importAuthority, ImportDispatchTiming timing, WhoUpdated wu) throws RelizaException {
 		if (null == delArtsList || delArtsList.isEmpty()) {
-			return;
+			return List.of();
 		}
+		List<DeferredImport> deferred = new ArrayList<>();
 		
 		for (DeliverableArtifacts delArts : delArtsList) {
 			DeliverableData dd = delArts.deliverable();
@@ -2747,8 +2822,10 @@ public class ReleaseService {
 				deliverableService.addArtifact(deliverableId, artId, wu);
 			}
 
-			dispatchImportArtifacts(importUploads, artIds, rd, ArtifactBelongsTo.DELIVERABLE, wu);
+			deferred.addAll(dispatchImportArtifacts(importUploads, artIds, rd,
+					importOrigin(ArtifactBelongsTo.DELIVERABLE, rd, deliverableId), importAuthority, timing, wu));
 		}
+		return deferred;
 	}
 	
 	/**
@@ -2761,11 +2838,13 @@ public class ReleaseService {
 	 * {@code rd} the multipart manual path passes for SCE bindings.
 	 */
 	@Transactional
-	public void processSceArtifacts(List<SceArtifacts> sceArtsList, ReleaseData rd, ComponentData cd,
-			OrganizationData od, String version, SbomWriteAuthority authority, WhoUpdated wu) throws RelizaException {
+	public List<DeferredImport> processSceArtifacts(List<SceArtifacts> sceArtsList, ReleaseData rd, ComponentData cd,
+			OrganizationData od, String version, SbomWriteAuthority authority, ImportAuthority importAuthority,
+			ImportDispatchTiming timing, WhoUpdated wu) throws RelizaException {
 		if (null == sceArtsList || sceArtsList.isEmpty()) {
-			return;
+			return List.of();
 		}
+		List<DeferredImport> deferred = new ArrayList<>();
 		
 		for (SceArtifacts sceArts : sceArtsList) {
 			SourceCodeEntryData sced = sceArts.sce();
@@ -2792,7 +2871,8 @@ public class ReleaseService {
 				sourceCodeEntryService.addArtifact(sceUuid, sceArt, wu);
 			}
 
-			dispatchImportArtifacts(importUploads, artIds, rd, ArtifactBelongsTo.SCE, wu);
+			deferred.addAll(dispatchImportArtifacts(importUploads, artIds, rd, importOrigin(ArtifactBelongsTo.SCE, rd, null),
+					importAuthority, timing, wu));
 			// Auto-fire signature verification when a SIGNATURE artifact
 			// tagged signatureSubject=COMMIT was just attached. Pairs with
 			// the SIGNED_PAYLOAD sibling carrying the same signedCommitSha
@@ -2802,6 +2882,7 @@ public class ReleaseService {
 			// addrelease which is wrong UX (the artifact attach succeeded).
 			autoVerifyCommitSignatures(sceUuid, artIds, wu);
 		}
+		return deferred;
 	}
 
 	/**

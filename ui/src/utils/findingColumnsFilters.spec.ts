@@ -229,3 +229,38 @@ describe('the fix version columns', () => {
         expect(plain.fixedIn).toBeUndefined()
     })
 })
+
+describe('the SBOM tags of a component', () => {
+    const NOT_IN_ANALYSED_SBOM_TITLE = 'The analysed SBOM of the release does not list this package at this version, '
+        + 'but a BOM document of the release could not be analysed and may list it'
+    const missed = (missReason: string) => ({ sbomComponentUuid: null, canonicalPurl: null, missReason })
+    const vuln = (id: string, purl: string, sbomMatch: any) => ({ type: 'Vulnerability', id, purl, severity: 'HIGH', sbomMatch } as any)
+    const NTag = { name: 'NTagStub' }
+    // The tags after the component name: the ecosystem tag comes before it.
+    const sbomTagsOf = (group: any) => {
+        const columns = buildComponentGroupColumns(h, NTag, Stub, {
+            findingColumns: () => [], rowKey: (r: any) => r.id, onUpdateFilters: () => {}
+        }) as any[]
+        const cell: any = column(columns, 'label').render(group)
+        return cell.children.filter((part: any) => part.tag === NTag && part.children() !== group.ecosystem)
+    }
+
+    it('shows a neutral not in analysed SBOM tag, the not in SBOM tag as before, or none (x3)', () => {
+        const [analysed] = groupFindingsByComponent([vuln('CVE-1', 'pkg:npm/a@1', missed('NOT_IN_ANALYSED_INVENTORY'))])
+        expect(analysed.notInAnalysedSbom).toBe(true)
+        const [analysedTag] = sbomTagsOf(analysed)
+        expect(sbomTagsOf(analysed)).toHaveLength(1)
+        expect(analysedTag.children()).toBe('not in analysed SBOM')
+        expect(analysedTag.props).toMatchObject({ type: 'default', size: 'small', bordered: false, style: 'margin-left: 6px;' })
+        expect(analysedTag.props.title).toBe(NOT_IN_ANALYSED_SBOM_TITLE)
+
+        const [carried] = groupFindingsByComponent([vuln('CVE-2', 'pkg:npm/b@1', missed('NOT_IN_INVENTORY'))])
+        const carriedTags = sbomTagsOf(carried)
+        expect(carriedTags.map((t: any) => [t.children(), t.props.type])).toEqual([['not in SBOM', 'warning']])
+
+        const [matched] = groupFindingsByComponent([vuln('CVE-3', 'pkg:npm/c@1',
+            { sbomComponentUuid: 'c-c', canonicalPurl: 'pkg:npm/c@1', missReason: null })])
+        expect(matched.ecosystem).toBe('npm')
+        expect(sbomTagsOf(matched)).toEqual([])
+    })
+})

@@ -13,7 +13,9 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * Typed view of the {@code releases.flow_control} jsonb column. Holds
  * scheduling state for async flows that operate on a release. Today the
  * only consumer is the SBOM-component reconcile queue, drained by the
- * every-minute Dependency-Track scheduler.
+ * every-minute Dependency-Track scheduler. The column also holds one result
+ * of that reconcile: {@code sbomNotAnalysableBomCount}, the number of BOM
+ * documents the last pass read that ReARM stored but could not analyse.
  *
  * <p>Keys are kept flat (one level deep). Postgres {@code jsonb_set} with
  * {@code create_missing=true} only creates the leaf, not intermediate path
@@ -45,6 +47,13 @@ public record FlowControl(
         String sbomReconcileRequestedAt,
         String sbomReconcileSkipUntil,
         Integer sbomReconcileFailureCount,
+        // SAFE-3 REQ-302 (lost-request guard of the reconcile queue). The drain stamps
+        // sbomReconcilePassStartedAt before it reads the release; a request made while
+        // that stamp is set records sbomReconcileRequestedAgain, and the clear after the
+        // pass then keeps the marker so the next tick re-runs the pass. Modelled here so
+        // a whole-release save round-trips both keys instead of dropping a re-request.
+        String sbomReconcilePassStartedAt,
+        Boolean sbomReconcileRequestedAgain,
         // One-shot marker for the once-per-release BOM-diff (SBOM components
         // changelog) notification. Stamped by the first reconcile at lifecycle
         // >= ASSEMBLED whose diff is non-empty; an empty diff leaves it unset
@@ -104,7 +113,13 @@ public record FlowControl(
         String teaActComment,
         String teaActClaimedAt,
         String teaActSkipUntil,
-        Integer teaActFailureCount) implements Serializable {
+        Integer teaActFailureCount,
+        // SAFE-36: a result of the SBOM reconcile, not queue state. The number of BOM
+        // documents ReARM stored but could not analyse that the last reconcile pass of this
+        // release read; absent when none. Written only by
+        // ReleaseRepository.updateSbomNotAnalysableBomCount; modelled here so a
+        // whole-release save round-trips it as it does the pass keys.
+        Integer sbomNotAnalysableBomCount) implements Serializable {
 
     /** What a queued TEA act does; Jackson writes the name into the jsonb and the SQL compares the same name. */
     public enum TeaActKind { PUBLISH, HIDE }

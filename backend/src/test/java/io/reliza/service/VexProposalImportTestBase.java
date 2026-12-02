@@ -33,6 +33,7 @@ import io.reliza.model.ImportMode;
 import io.reliza.model.IssuerClass;
 import io.reliza.model.ProposalStatus;
 import io.reliza.model.ReleaseArtifactIndex;
+import io.reliza.model.ReleaseData;
 import io.reliza.model.SbomComponent;
 import io.reliza.model.SourceFormat;
 import io.reliza.model.VexStatementProposalData;
@@ -205,9 +206,9 @@ public abstract class VexProposalImportTestBase extends MetricsVulnerabilityTest
 	protected ImportSummary upload(Fixture f, UUID artifact, BomFormat format, AnalysisScope scope, ImportMode mode,
 			String document) throws RelizaException {
 		ArtifactDto dto = ArtifactDto.builder().bomFormat(format).importScope(scope).importMode(mode).build();
-		return vexImportService.dispatch(artifact, dto,
-				sharedReleaseService.getReleaseData(f.release(), f.org()).orElseThrow(), ArtifactBelongsTo.RELEASE,
-				document.getBytes(StandardCharsets.UTF_8), WU);
+		ReleaseData rd = sharedReleaseService.getReleaseData(f.release(), f.org()).orElseThrow();
+		return vexImportService.dispatch(artifact, dto, rd, ImportOrigin.of(ArtifactBelongsTo.RELEASE, rd, null, Set.of()),
+				document.getBytes(StandardCharsets.UTF_8), SafetyContextImportTestBase.HOLDS_FAW, WU);
 	}
 
 	protected ImportSummary uploadCdx(Fixture f, UUID artifact, AnalysisScope scope, String document)

@@ -250,4 +250,48 @@ describe('grouping on the server\'s SBOM match', () => {
         expect(onlyViolations.map(g => g.key)).toEqual(['sbom:c-log4j'])
         expect(componentCountOf(all, identities)).toBe(1)
     })
+
+    describe('a package the analysed SBOM does not hold while a BOM document was not analysed', () => {
+        const ANALYSED_MISS = 'pkg:npm/left-pad@1.3.0'
+        const PLAIN_MISS = 'pkg:npm/right-pad@2.0.0'
+        const flagsOf = (groups: ReturnType<typeof groupFindingsByComponent>) =>
+            new Map(groups.map(g => [g.key, [g.notInAnalysedSbom, g.notInSbom]]))
+
+        it('flags a group whose rows are all NOT_IN_ANALYSED_INVENTORY, apart from a NOT_IN_INVENTORY or matched one (x1)', () => {
+            const flags = flagsOf(groupFindingsByComponent([
+                row({ type: 'Vulnerability', id: 'CVE-1', purl: ANALYSED_MISS, sbomMatch: missed(FindingSbomMissReason.NOT_IN_ANALYSED_INVENTORY) }),
+                row({ type: 'Vulnerability', id: 'CVE-2', purl: ANALYSED_MISS, sbomMatch: missed(FindingSbomMissReason.NOT_IN_ANALYSED_INVENTORY) }),
+                row({ type: 'Vulnerability', id: 'CVE-3', purl: PLAIN_MISS, sbomMatch: missed(FindingSbomMissReason.NOT_IN_INVENTORY) }),
+                row({ type: 'Vulnerability', id: 'CVE-4', purl: PLAIN_MISS, sbomMatch: missed(FindingSbomMissReason.NOT_IN_INVENTORY) }),
+                row({ type: 'Vulnerability', id: 'CVE-5', purl: GLIBC, sbomMatch: matched('c-glibc', GLIBC) })
+            ]))
+            // [notInAnalysedSbom, notInSbom]
+            expect(flags.get(ANALYSED_MISS)).toEqual([true, false])
+            expect(flags.get(PLAIN_MISS)).toEqual([false, true])
+            expect(flags.get('sbom:c-glibc')).toEqual([false, false])
+        })
+
+        it('flags neither on NO_INVENTORY, INVENTORY_PENDING, an unknown reason or a mix of the two misses (x2)', () => {
+            const reasons: Record<string, FindingSbomMissReason[]> = {
+                'pkg:npm/no-inventory@1': [FindingSbomMissReason.NO_INVENTORY, FindingSbomMissReason.NO_INVENTORY],
+                'pkg:npm/pending@1': [FindingSbomMissReason.INVENTORY_PENDING, FindingSbomMissReason.INVENTORY_PENDING],
+                'pkg:npm/later@1': ['SOME_LATER_REASON' as FindingSbomMissReason, 'SOME_LATER_REASON' as FindingSbomMissReason],
+                'pkg:npm/mixed@1': [FindingSbomMissReason.NOT_IN_INVENTORY, FindingSbomMissReason.NOT_IN_ANALYSED_INVENTORY]
+            }
+            const flags = flagsOf(groupFindingsByComponent(Object.entries(reasons).flatMap(([purl, rs]) =>
+                rs.map((reason, i) => row({ type: 'Vulnerability', id: `${purl}-${i}`, purl, sbomMatch: missed(reason) })))))
+            expect(flags.size).toBe(4)
+            for (const purl of Object.keys(reasons)) {
+                expect(flags.get(purl), purl).toEqual([false, false])
+            }
+        })
+
+        it('flags neither on a violation-only group: an empty vulnerabilities list is not every vulnerability missing (x4)', () => {
+            const [group] = groupFindingsByComponent([
+                row({ type: 'Violation', id: 'LICENSE', purl: 'pkg:npm/violation-only@1', severity: '-' })
+            ])
+            expect(group.rows.filter(r => r.type === 'Vulnerability')).toHaveLength(0)
+            expect(flagsOf([group]).get(group.key)).toEqual([false, false])
+        })
+    })
 })

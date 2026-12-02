@@ -263,6 +263,8 @@ abstract class TeaPublicationServiceTestBase {
 		ReflectionTestUtils.setField(service, "artifactService", artifactService);
 		ReflectionTestUtils.setField(service, "publicationRepository", publications);
 		ReflectionTestUtils.setField(service, "collectionRepository", collections);
+		// SAFE-4 3.10: these unit classes publish no SAFETY_CONTEXT, so the review is never reached
+		ReflectionTestUtils.setField(service, "safetyContextPublicationCheck", mock(SafetyContextPublicationCheck.class));
 		ReflectionTestUtils.setField(service, "ossReleaseService", oss);
 		ReflectionTestUtils.setField(service, "auditService", audit);
 		ReflectionTestUtils.setField(service, "releaseChangeHook", hook);

@@ -38,14 +38,14 @@ describe('parts and options (row 20)', () => {
         }
     })
 
-    it('the artifact types are the CE ArtifactType enum, labelled in words (FDAW-78 X8)', () => {
-        expect(values(PACKAGE_ARTIFACT_TYPE_OPTIONS)).toEqual(enumValuesOf(ceSchema, 'ArtifactType'))
+    it('the artifact types are the CE ArtifactType enum without UNKNOWN, labelled in words (FDAW-78 X8)', () => {
+        expect(values(PACKAGE_ARTIFACT_TYPE_OPTIONS)).toEqual(enumValuesOf(ceSchema, 'ArtifactType').filter(v => v !== 'UNKNOWN'))
         expect(PACKAGE_ARTIFACT_TYPE_OPTIONS.find(o => o.value === 'USER_DOCUMENT')!.label).toBe('User document')
         expect(PACKAGE_ARTIFACT_TYPE_OPTIONS.find(o => o.value === 'OTHER')!.label).toBe('Uncategorized')
     })
 
-    it.runIf(proSchema)('the lists equal the Pro enums, and every part label is a PackagePart and back', () => {
-        expect(values(PACKAGE_ARTIFACT_TYPE_OPTIONS)).toEqual(enumValuesOf(proSchema!, 'ArtifactType'))
+    it.runIf(proSchema)('the lists equal the Pro enums (artifact types without UNKNOWN), and every part label is a PackagePart and back', () => {
+        expect(values(PACKAGE_ARTIFACT_TYPE_OPTIONS)).toEqual(enumValuesOf(proSchema!, 'ArtifactType').filter(v => v !== 'UNKNOWN'))
         expect(Object.keys(PACKAGE_PART_LABELS).sort()).toEqual(enumValuesOf(proSchema!, 'PackagePart').sort())
         expect(values(PACKAGE_SUPPRESSED_FINDINGS_OPTIONS).sort()).toEqual(enumValuesOf(proSchema!, 'SuppressedFindings').sort())
         expect(values(PACKAGE_IN_TRIAGE_FINDINGS_OPTIONS).sort()).toEqual(enumValuesOf(proSchema!, 'InTriageFindings').sort())
@@ -376,7 +376,7 @@ describe('the Regulatory pane in words (FDAW-78 row 14)', () => {
         }
         // control: the old artifactTypes help carries an enum name
         expect('Attached release artifacts of these types ride along as RAW_ARTIFACTS; at least one type when included').toMatch(ENUM_RE)
-        expect(PACKAGE_ARTIFACT_TYPE_OPTIONS.map(o => o.label)).toEqual(['BOM', 'Attestation', 'VDR', 'BOV', 'VEX', 'User document',
+        expect(PACKAGE_ARTIFACT_TYPE_OPTIONS.map(o => o.label)).toEqual(['BOM', 'Attestation', 'VDR', 'BOV', 'VEX', 'Safety context', 'User document',
             'Development document', 'Project document', 'Marketing document', 'Test report', 'Code scanning result', 'SARIF',
             'Build metadata', 'Certification', 'Formulation', 'License', 'Release notes', 'security.txt', 'Threat model', 'Signature',
             'Signed payload', 'Public key', 'X.509 certificate', 'PGP certificate', 'Risk assessment', 'Agentic report',

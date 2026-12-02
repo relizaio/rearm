@@ -7,6 +7,7 @@ package io.reliza.model;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.UUID;
 
@@ -24,10 +25,10 @@ import tools.jackson.databind.JsonNode;
 class FlowControlTest {
 
 	private static FlowControl teaAct(UUID trigger) {
-		return new FlowControl(null, null, null, null, null, null, null, null, null, null,
+		return new FlowControl(null, null, null, null, null, null, null, null, null, null, null, null,
 				"2026-10-08T04:00:00.123456+00:00", TeaActKind.HIDE, trigger, "hide-on-reject",
 				"Action 'hide-on-reject' fired by rule 'rejected'", "2026-10-08T04:00:01+00:00",
-				"2026-10-08T04:01:01+00:00", 2);
+				"2026-10-08T04:01:01+00:00", 2, null);
 	}
 
 	@Test
@@ -57,10 +58,55 @@ class FlowControlTest {
 
 	@Test
 	void anUnusedFlowWritesNoKey() throws Exception {
-		FlowControl fc = new FlowControl("2026-10-08T04:00:00+00:00", null, null, null, null, null, null, null, null,
-				null, null, null, null, null, null, null, null, null);
+		FlowControl fc = new FlowControl("2026-10-08T04:00:00+00:00", null, null, null, null, null, null, null, null, null, null,
+				null, null, null, null, null, null, null, null, null, null);
 		String json = Utils.OM.writeValueAsString(fc);
 		assertFalse(json.contains("teaAct"), json);
+	}
+
+	/** SAFE-3 REQ-302 (g5): the two pass keys round-trip in the shape the SQL writes. */
+	@Test
+	void theReconcilePassKeysRoundTrip() throws Exception {
+		FlowControl fc = new FlowControl("2026-11-25T10:00:00+00:00", null, null, "2026-11-25T10:01:00.5+00:00",
+				Boolean.TRUE, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+		String json = Utils.OM.writeValueAsString(fc);
+		JsonNode node = Utils.OM.readTree(json);
+		assertEquals("2026-11-25T10:01:00.5+00:00", node.get("sbomReconcilePassStartedAt").asText());
+		assertTrue(node.get("sbomReconcileRequestedAgain").isBoolean(), "a jsonb boolean, as 'true'::jsonb writes it");
+		assertEquals(fc, Utils.OM.readValue(json, FlowControl.class));
+
+		FlowControl fromSql = Utils.OM.readValue("{\"sbomReconcileRequestedAt\": \"2026-11-25T10:00:00+00:00\", "
+				+ "\"sbomReconcilePassStartedAt\": \"2026-11-25T10:01:00+00:00\", \"sbomReconcileRequestedAgain\": true}",
+				FlowControl.class);
+		assertEquals("2026-11-25T10:01:00+00:00", fromSql.sbomReconcilePassStartedAt());
+		assertEquals(Boolean.TRUE, fromSql.sbomReconcileRequestedAgain());
+		assertFalse(Utils.OM.writeValueAsString(teaAct(UUID.randomUUID())).contains("sbomReconcilePass"),
+				"an unused pass writes no key");
+	}
+
+	/** SAFE-36 u5 (REQ-3610): the not-analysable BOM count round-trips, alone and beside the reconcile keys. */
+	@Test
+	void theNotAnalysableBomCountRoundTrips() throws Exception {
+		FlowControl fc = new FlowControl(null, null, null, null, null, null, null, null, null, null, null, null, null,
+				null, null, null, null, null, null, null, 2);
+		String json = Utils.OM.writeValueAsString(fc);
+		assertEquals("{\"sbomNotAnalysableBomCount\":2}", json);
+		assertEquals(fc, Utils.OM.readValue(json, FlowControl.class));
+
+		FlowControl none = new FlowControl("2026-11-30T10:00:00+00:00", null, null, null, null, null, null, null, null,
+				null, null, null, null, null, null, null, null, null, null, null, null);
+		assertFalse(Utils.OM.writeValueAsString(none).contains("sbomNotAnalysableBomCount"), "absent when null");
+
+		FlowControl fromSql = Utils.OM.readValue("{\"sbomReconcileRequestedAt\": \"2026-11-30T10:00:00+00:00\", "
+				+ "\"sbomReconcileSkipUntil\": \"2026-11-30T10:01:00+00:00\", \"sbomReconcileFailureCount\": 3, "
+				+ "\"sbomReconcilePassStartedAt\": \"2026-11-30T10:00:30+00:00\", \"sbomReconcileRequestedAgain\": true, "
+				+ "\"sbomNotAnalysableBomCount\": 4}", FlowControl.class);
+		assertEquals("2026-11-30T10:00:00+00:00", fromSql.sbomReconcileRequestedAt());
+		assertEquals("2026-11-30T10:01:00+00:00", fromSql.sbomReconcileSkipUntil());
+		assertEquals(3, fromSql.sbomReconcileFailureCount());
+		assertEquals("2026-11-30T10:00:30+00:00", fromSql.sbomReconcilePassStartedAt());
+		assertEquals(Boolean.TRUE, fromSql.sbomReconcileRequestedAgain());
+		assertEquals(4, fromSql.sbomNotAnalysableBomCount());
 	}
 
 	@Test

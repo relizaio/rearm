@@ -61,6 +61,11 @@ public class VexStatementProposalData extends RelizaDataParent implements Reliza
 	// Audit
 	@JsonProperty("actedAt") private ZonedDateTime actedAt;
 	@JsonProperty("actedBy") private UUID actedBy;
+	// SAFE-1 REQ-115: the credential that accepted, written only by VexStatementProposalService.accept;
+	// null on rows accepted before SAFE-1 and on rows not accepted. actedBy stays attribution.
+	@JsonProperty("acceptedVia") private VexProposalAcceptedVia acceptedVia;
+	@JsonProperty("acceptedByKind") private ImportPrincipal acceptedByKind;
+	@JsonProperty("acceptedByCredential") private UUID acceptedByCredential;
 
 	// Audit (v1.2 — user-controllable upload flow)
 	@JsonProperty("issuerClass") private IssuerClass issuerClass;

@@ -78,6 +78,7 @@ import io.reliza.model.ComponentData;
 import io.reliza.model.ComponentData.InputConditionGroup;
 import io.reliza.model.Deliverable;
 import io.reliza.model.DeliverableData;
+import io.reliza.model.ImportDispatchTiming;
 import io.reliza.model.OrganizationData;
 import io.reliza.model.PullRequestData;
 import io.reliza.model.ReleaseBranchScope;
@@ -123,11 +124,14 @@ import io.reliza.service.ArtifactService;
 import io.reliza.service.SbomUpdateGuard;
 import io.reliza.service.SbomWriteAuthority;
 import io.reliza.service.SbomWriteAuthorityService;
+import io.reliza.service.ImportAuthority;
+import io.reliza.service.ImportAuthorityService;
+import io.reliza.service.ImportOrigin;
 import io.reliza.service.SbomSupplierNames;
 import io.reliza.service.AuthorizationService;
 import io.reliza.service.ProgrammaticReleaseTargetService;
 import io.reliza.service.ProgrammaticReleaseTargetService.ProgrammaticReleaseTarget;
-import io.reliza.service.ProgrammaticReleaseTargetService.RbacKeyPolicy;
+import io.reliza.service.ReleaseService.DeferredImport;
 import io.reliza.service.ReleaseService.ProgrammaticArtifactTargets;
 import io.reliza.service.BranchService;
 import io.reliza.dto.ChangelogFindingKind;
@@ -255,6 +259,9 @@ public class ReleaseDatafetcher {
 
 	@Autowired
 	private SbomWriteAuthorityService sbomWriteAuthorityService;
+
+	@Autowired
+	private ImportAuthorityService importAuthorityService;
 
 	@Autowired
 	private ArtifactAttachmentGuard artifactAttachmentGuard;
@@ -2040,7 +2047,12 @@ public class ReleaseDatafetcher {
 						artDto.getType(), artId, e.getMessage());
 				}
 				if (content != null) {
-					importRegistry.dispatchAndRecord(artId, artDto, rd, belongsTo, content, wu);
+					// SAFE-1 REQ-100/REQ-104: the signed-in user's own authority decides what takes
+					// effect; the binding decides the issuer class.
+					ImportOrigin origin = releaseService.importOrigin(belongsTo, rd,
+							toDeliverable ? targetDeliverable.getUuid() : null);
+					ImportAuthority importAuthority = importAuthorityService.forUser(oud.get(), rd.getOrg());
+					importRegistry.dispatchAndRecord(artId, artDto, rd, origin, content, importAuthority, wu);
 				}
 			}
 		}
@@ -2094,7 +2106,7 @@ public class ReleaseDatafetcher {
 		// of the authorized component, in the key's org; anything else reads "not found".
 		ProgrammaticReleaseTarget target = programmaticReleaseTargetService.resolveProgrammaticReleaseTarget(ahp,
 				(String) addArtifactInput.get(CommonVariables.COMPONENT_FIELD),
-				(String) addArtifactInput.get(CommonVariables.RELEASE_FIELD), version, null, RbacKeyPolicy.ACCEPTED);
+				(String) addArtifactInput.get(CommonVariables.RELEASE_FIELD), version, null);
 		ReleaseData rd = target.release();
 		ComponentData cd = target.component();
 		WhoUpdated wu = target.whoUpdated();
@@ -2114,17 +2126,33 @@ public class ReleaseDatafetcher {
 		ProgrammaticArtifactTargets targets = releaseService.resolveProgrammaticArtifactTargets(addArtifactInput, rd);
 		// Rule B reads the calling key's own rights on every upload below (SCORE-52 ADR-2).
 		SbomWriteAuthority authority = sbomWriteAuthorityService.forKey(vk.principal(), cd.getOrg());
+		// What an import may make take effect is the calling key's own Finding Analysis write (SAFE-1 REQ-100).
+		ImportAuthority importAuthority = importAuthorityService.forKey(vk.principal(), cd.getOrg());
+
+		// A call that attaches a BOM imports its SAFETY_CONTEXT documents after every part has
+		// committed its attach and the release's reconcile marker, so their levels wait for the
+		// reconcile instead of matching the previous inventory (SAFE-3 REQ-301).
+		ImportDispatchTiming timing = targets.attachesInventory()
+				? ImportDispatchTiming.AFTER_ALL_PARTS : ImportDispatchTiming.IN_PART;
+		List<DeferredImport> deferred = new ArrayList<>();
 
 		// Delegate artifact processing to service layer
 		try {
-			releaseService.processReleaseArtifacts(targets.releaseArtifacts(), rd, cd, od, version, authority, wu);
-			releaseService.processDeliverableArtifacts(targets.deliverableArtifacts(), rd, cd, od, version, authority, wu);
-			releaseService.processSceArtifacts(targets.sceArtifacts(), rd, cd, od, version, authority, wu);
+			deferred.addAll(releaseService.processReleaseArtifacts(targets.releaseArtifacts(), rd, cd, od, version,
+					authority, importAuthority, timing, wu));
+			deferred.addAll(releaseService.processDeliverableArtifacts(targets.deliverableArtifacts(), rd, cd, od, version,
+					authority, importAuthority, timing, wu));
+			deferred.addAll(releaseService.processSceArtifacts(targets.sceArtifacts(), rd, cd, od, version,
+					authority, importAuthority, timing, wu));
 		} catch (SbomUpdateNotPermittedException e) {
 			// The refused part's own transaction has rolled back; the earlier parts stay. Recorded
 			// on the release in its own transaction (SCORE-47 ADR-14).
 			sbomUpdateGuard.recordRefusal(rd.getUuid(), cd.getUuid(), e, wu);
 			throw e;
+		} finally {
+			// Only the parts that returned (and so committed) added to the list; a refused or failed
+			// part's rolled-back artifacts are never dispatched.
+			releaseService.dispatchDeferredImports(deferred, rd, importAuthority, wu);
 		}
 		
 		// Reconcile merged SBOM, from the release as stored once the attach is committed

@@ -27,7 +27,8 @@ public record FindingSbomMatch(UUID sbomComponentUuid, String canonicalPurl, Fin
 		UNPARSEABLE_PURL,
 		/**
 		 * The release resolves to no SBOM components: no BOM artifact, a BOM
-		 * stored elsewhere, or one not indexed yet.
+		 * stored elsewhere, one not indexed yet, or only BOM documents ReARM
+		 * could not analyse.
 		 */
 		NO_INVENTORY,
 		/**
@@ -40,7 +41,13 @@ public record FindingSbomMatch(UUID sbomComponentUuid, String canonicalPurl, Fin
 		 * version, for instance a finding carried forward from a BOM the release
 		 * no longer has.
 		 */
-		NOT_IN_INVENTORY
+		NOT_IN_INVENTORY,
+		/**
+		 * No analysed component matched, but at least one BOM document of the
+		 * release (or of a product's dependency) was stored and could not be
+		 * analysed, so it may list the package.
+		 */
+		NOT_IN_ANALYSED_INVENTORY
 	}
 
 	public static FindingSbomMatch matched(UUID sbomComponentUuid, String canonicalPurl, String latestVersion,

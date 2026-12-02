@@ -28,7 +28,7 @@ each profile it gives:
   **READY**;
 - a **score** from 0 to 100: over the REQUIRED checks that passed or failed, the average share of
   what passed (for a component check, the share of components that have the field), rounded
-  down, so 100 means every such check passed in full; shown as "—" when there is no such check;
+  down, so 100 means every such check passed in full; shown as a dash when there is no such check;
 - the **checks**, each with a status:
   - **PASS**: the document has what the check asks for;
   - **FAIL**: it does not, for the document or for the components listed;
@@ -140,7 +140,7 @@ before INFO. Its columns:
 | **Status** | PASS, FAIL, NOT ASSESSED or ERROR |
 | **Check** | The check's title and its id; for a failed check the engine's note and the **remedy**, for a check not assessed the reason, for an error the engine's message |
 | **Level** | REQUIRED or INFO |
-| **Result** | Passed out of total (components for a component check, 1 for a document check); "—" when not assessed or in error |
+| **Result** | Passed out of total (components for a component check, 1 for a document check); a dash when not assessed or in error |
 | **Reference** | The section of the source document the check comes from |
 
 A failed component check expands to the list of failing components (the purl or name of each,
@@ -192,8 +192,10 @@ rearm bomutils score -f <sbom file> --profile cisa-2026 --profile fda --format j
 - `--format` `text` (the default) or `json`; the JSON report is the document the UI shows;
 - `--fail-on-not-ready` exits 3 when a requested profile is NOT_READY or UNKNOWN (the report is
   still written), for use as a CI gate;
-- `--skip-files` (from the release of the CLI that adds it) leaves `type: file` components out of
-  the per-component checks and records that in the report.
+- `--skip-files` leaves `type: file` components out of the per-component checks and records that in
+  the report (CISA 2026 Coverage allows excluding non-code files);
+- `--signature-key` verifies the root JSF signature with this public key (a PEM, JWK or JWKS file);
+  the CISA 2026 signature check then passes only when the signature verifies with it.
 
 Exit codes: 0 scored, whatever the verdict; 1 unsupported or unparsable input; 2 unknown
 `--profile` or `--format` value; 3 with `--fail-on-not-ready`, as above.

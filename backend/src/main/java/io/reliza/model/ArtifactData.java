@@ -7,12 +7,16 @@ package io.reliza.model;
 import java.net.URI;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
+import com.fasterxml.jackson.annotation.JsonAnyGetter;
+import com.fasterxml.jackson.annotation.JsonAnySetter;
+import com.fasterxml.jackson.annotation.JsonEnumDefaultValue;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -44,6 +48,7 @@ public class ArtifactData extends RelizaDataParent implements RelizaObject {
         VDR,
         BOV,
         VEX,
+        SAFETY_CONTEXT,
         USER_DOCUMENT,
         DEVELOPMENT_DOCUMENT,
         PROJECT_DOCUMENT,
@@ -75,7 +80,30 @@ public class ArtifactData extends RelizaDataParent implements RelizaObject {
         // assessment narrative, the device support statement, the support addendum, the CLE and the
         // package manifest. The submission's kind and part are on its submissionKind / submissionPart tags.
         REGULATORY_DOCUMENT,
-        OTHER
+        OTHER,
+        /**
+         * Marks a stored type name this server version does not know (a type a newer build added, read
+         * after a rollback or a downgrade). Never stored: the stored name is kept verbatim and written
+         * back (see {@link ArtifactData#getStoredTypeName()}). Never accepted as input. Reserved: no real
+         * type may ever be called UNKNOWN. Declared last; also the default for the one property that
+         * reads unknown names leniently ({@link PackagePartOptions#artifactTypes()}).
+         */
+        @JsonEnumDefaultValue
+        UNKNOWN;
+
+        /**
+         * The parser for a type name read from storage: null for null, the value for a declared name
+         * other than UNKNOWN, and UNKNOWN for anything else, the literal "UNKNOWN" included. Unlike a
+         * boundary parser it never returns null for an unrecognised name: a stored row must be listed,
+         * and null would read as an untyped artifact.
+         */
+        public static ArtifactType fromStoredName(String name) {
+            if (null == name) return null;
+            for (ArtifactType t : values()) {
+                if (t != UNKNOWN && t.name().equals(name)) return t;
+            }
+            return UNKNOWN;
+        }
     }
     
 	public enum StoredIn {
@@ -198,7 +226,8 @@ public class ArtifactData extends RelizaDataParent implements RelizaObject {
 		 * caller choose the checksum ReARM publishes as its own, or aim the download at bytes
 		 * that are not theirs.
 		 */
-		private static final Set<DigestScope> SERVER_DERIVED = Set.of(AS_UPLOADED, RAW_OCI_STORAGE);
+		// REARM: the only source of a REARM record is rebom's bomDigest, the content identity the SBOM pipeline joins on (SAFE-12).
+		private static final Set<DigestScope> SERVER_DERIVED = Set.of(AS_UPLOADED, RAW_OCI_STORAGE, REARM);
 
 		/** True when a client is allowed to declare this scope on an input digest record. */
 		public boolean isClientDeclarable() {
@@ -214,7 +243,7 @@ public class ArtifactData extends RelizaDataParent implements RelizaObject {
 		UUID originalUuid,        // CRITICAL: Preserve original UUID for replacement scenarios
 		ZonedDateTime versionDate,
 		String version,
-		ArtifactType type,
+		@JsonProperty("type") String storedType,  // the stored type name, verbatim (SAFE-11); read it as an enum through type()
 		String displayIdentifier,
 		List<Link> downloadLinks,
 		List<InventoryType> inventoryTypes,
@@ -230,6 +259,14 @@ public class ArtifactData extends RelizaDataParent implements RelizaObject {
 		String rawOciRepositoryName  // OCI repository holding this version's RAW uploaded bytes; null for versions written before raw retention
 	) {
 		/**
+		 * The snapshot's type: UNKNOWN when the stored name is not one this build knows, null when none.
+		 * Not a record component, so Jackson does not see it; GraphQL resolves through it.
+		 */
+		public ArtifactType type() {
+			return ArtifactType.fromStoredName(storedType);
+		}
+
+		/**
 		 * Creates a version snapshot from current ArtifactData state
 		 */
 		public static ArtifactVersionSnapshot fromArtifactData(ArtifactData ad) {
@@ -237,7 +274,7 @@ public class ArtifactData extends RelizaDataParent implements RelizaObject {
 				ad.getUuid(),
 				ZonedDateTime.now(),
 				ad.getVersion(),
-				ad.getType(),
+				ad.getStoredTypeName(),
 				ad.getDisplayIdentifier(),
 				ad.getDownloadLinks() != null ? new ArrayList<>(ad.getDownloadLinks()) : new ArrayList<>(),
 				ad.getInventoryTypes() != null ? new ArrayList<>(ad.getInventoryTypes()) : new ArrayList<>(),
@@ -263,7 +300,7 @@ public class ArtifactData extends RelizaDataParent implements RelizaObject {
 			ad.setCreatedDate(snapshot.versionDate());
 			ad.setUpdatedDate(snapshot.versionDate());
 			ad.setVersion(snapshot.version());
-			ad.setType(snapshot.type());
+			ad.setStoredTypeName(snapshot.storedType());
 			ad.setDisplayIdentifier(snapshot.displayIdentifier());
 			ad.setDownloadLinks(snapshot.downloadLinks());
 			ad.setInventoryTypes(snapshot.inventoryTypes());
@@ -378,7 +415,15 @@ public class ArtifactData extends RelizaDataParent implements RelizaObject {
 
 	private UUID org;
 	
-	private ArtifactType type;
+	/**
+	 * The stored type name, verbatim (SAFE-11): the single source of truth, so a name this build does
+	 * not know is written back unchanged by every whole-record save. Read it as an enum through
+	 * {@link #getType()}; copy it with {@link #getStoredTypeName()} / {@link #setStoredTypeName(String)}.
+	 */
+	@JsonProperty("type")
+	@Getter(AccessLevel.NONE)
+	@Setter(AccessLevel.NONE)
+	private String type;
 	
 	private String displayIdentifier;
 	private List<Link> downloadLinks = new ArrayList<>();
@@ -456,6 +501,22 @@ public class ArtifactData extends RelizaDataParent implements RelizaObject {
 	@Getter(AccessLevel.PUBLIC)
 	@Setter(AccessLevel.PRIVATE)
 	private List<ArtifactVersionSnapshot> previousVersions = new ArrayList<>();
+
+	/**
+	 * Top-level keys of a stored record that this class does not map: keys a newer build wrote
+	 * (SAFE-11). Filled only from stored records ({@code record_data} through {@link #dataFromRecord}
+	 * and {@link #fromLite}), written back at the top level by every whole-record save, never served
+	 * and never set from input (inputs bind {@link ArtifactDto}; {@link #artifactDataFactory} starts
+	 * with an empty map). Keys below the top level are not kept.
+	 */
+	@JsonIgnore
+	@Getter(AccessLevel.NONE)
+	@Setter(AccessLevel.NONE)
+	private Map<String, Object> unmappedRecordKeys = new LinkedHashMap<>();
+
+	/** Names this class declares and does not store; a legacy record carrying one does not get it back. */
+	private static final Set<String> IGNORED_RECORD_KEYS = Set.of("metrics", "resourceGroup", "copyRow",
+			"signatureType", "importSummary", "storedTypeName");
 
 	// FIND OUT UNIQUENESS HERE?
 
@@ -546,6 +607,52 @@ public class ArtifactData extends RelizaDataParent implements RelizaObject {
 		return ad;
 	}
 	
+	/** The type: UNKNOWN when the stored name is not one this build knows, null when none. */
+	@JsonIgnore
+	public ArtifactType getType() {
+		return ArtifactType.fromStoredName(type);
+	}
+
+	/**
+	 * Sets the type from the enum; null clears it.
+	 * @throws IllegalArgumentException for UNKNOWN, which is never stored
+	 */
+	@JsonIgnore
+	public void setType(ArtifactType t) {
+		if (ArtifactType.UNKNOWN == t) {
+			throw new IllegalArgumentException("Artifact type UNKNOWN is never stored");
+		}
+		this.type = (null == t) ? null : t.name();
+	}
+
+	/** The stored type name, verbatim, also when this build does not know it. */
+	@JsonIgnore
+	public String getStoredTypeName() {
+		return type;
+	}
+
+	/**
+	 * Copies a stored type name verbatim. Only for copies of a stored value (another artifact's
+	 * {@link #getStoredTypeName()}, a snapshot's stored type); a caller's choice goes through
+	 * {@link #setType(ArtifactType)}.
+	 */
+	@JsonIgnore
+	public void setStoredTypeName(String storedTypeName) {
+		this.type = storedTypeName;
+	}
+
+	@JsonAnySetter
+	void putUnmappedRecordKey(String key, Object value) {
+		if (!IGNORED_RECORD_KEYS.contains(key)) {
+			unmappedRecordKeys.put(key, value);
+		}
+	}
+
+	@JsonAnyGetter
+	Map<String, Object> unmappedRecordKeys() {
+		return unmappedRecordKeys;
+	}
+
 	/** Whether this BOM row is a copy under rule B ({@link #bomCopy}); null reads as false. */
 	@JsonIgnore
 	public boolean isCopyRow() {
@@ -554,8 +661,9 @@ public class ArtifactData extends RelizaDataParent implements RelizaObject {
 
 	@JsonIgnore
 	public boolean isSignatureType() {
-		if (this.type == ArtifactType.SIGNATURE || this.type == ArtifactType.CERTIFICATE_PGP || this.type == ArtifactType.CERTIFICATE_X_509 
-				|| this.type == ArtifactType.PUBLIC_KEY || this.type == ArtifactType.SIGNED_PAYLOAD) return true;
+		ArtifactType t = getType();
+		if (t == ArtifactType.SIGNATURE || t == ArtifactType.CERTIFICATE_PGP || t == ArtifactType.CERTIFICATE_X_509 
+				|| t == ArtifactType.PUBLIC_KEY || t == ArtifactType.SIGNED_PAYLOAD) return true;
 			else return false;
 	}
 	

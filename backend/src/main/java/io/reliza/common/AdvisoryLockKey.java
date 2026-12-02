@@ -134,7 +134,27 @@ public enum AdvisoryLockKey {
 	 * The minute tick of the supplier VEX importer (TPF-184 design 3.2 d); a scheduler lock. 58, not the 57 the design
 	 * named: 57 is claimed by PACKAGE_RETENTION on the FDA board's branch, and 58 is free on main and on every branch.
 	 */
-	UPSTREAM_VEX_IMPORT(58);
+	UPSTREAM_VEX_IMPORT(58),
+	/**
+	 * Serialises SAFETY_CONTEXT imports and manual accepts that touch the same line lock key (org,
+	 * package base, scheme), and the import's per-release pending cap key, so the ACTIVE-record
+	 * upsert and the downgrade check see a stable baseline across scopes and package versions and two
+	 * uploads to one release cannot both pass the pending cap. Two-key form. 60: 54 to 57 are claimed
+	 * on other branches.
+	 */
+	SAFETY_CONTEXT(60),
+	/**
+	 * SBOM canonical content keys (SAFE-12): serialises every transaction that makes an
+	 * artifact_canonical_map row record a content digest or stop recording it, writes or deletes a
+	 * canonical's component rows, re-keys its index rows, or rebuilds a release's index over it.
+	 * Two-key form, second key the folded value {@code (hashtext(org) & -16) | (hashtext(key) & 15)}
+	 * (ArtifactCanonicalMapRepository.contentLockValues): one of 16 slots of the org's band, so one
+	 * transaction holds at most 16 of these whatever the number of keys. Always the FIRST locks of a
+	 * SAFE-12 transaction, all taken at its start in ascending lock value, before any row lock
+	 * (CanonicalContentLocks); not a scheduler lock. 61: 59 is left alone in case another branch
+	 * holds it.
+	 */
+	SBOM_CANONICAL_CONTENT(61);
 	
 	private int queryVal;
 	

@@ -93,6 +93,7 @@ const tooltipFor = (b: string) =>
           {ceBullets.map((b) => <li><span class="check">✓</span>{b}</li>)}
         </ul>
         <a class="btn btn--navy" href={links.docs} target="_blank" rel="noopener noreferrer">Documentation</a>
+        <span class="tier-demo tier-demo--spacer" aria-hidden="true">&nbsp;</span>
       </div>
 
       <!-- Starter -->
@@ -114,7 +115,8 @@ const tooltipFor = (b: string) =>
             </li>
           ))}
         </ul>
-        <a class="btn btn--navy" href="https://calendly.com/pavel-reliza/30min" target="_blank" rel="noopener">Book Demo</a>
+        <a class="btn btn--navy" href={links.buyStarter}>Start Free Trial</a>
+        <a class="tier-demo" href={links.privateDemo} target="_blank" rel="noopener">or book a demo</a>
       </div>
 
       <!-- Standard -->
@@ -137,7 +139,8 @@ const tooltipFor = (b: string) =>
             </li>
           ))}
         </ul>
-        <a class="btn btn--orange" href="https://calendly.com/pavel-reliza/30min" target="_blank" rel="noopener">Book Demo</a>
+        <a class="btn btn--orange" href={links.buyStandard}>Start Free Trial</a>
+        <a class="tier-demo" href={links.privateDemo} target="_blank" rel="noopener">or book a demo</a>
       </div>
 
       <!-- Enterprise -->
@@ -154,6 +157,7 @@ const tooltipFor = (b: string) =>
           ))}
         </ul>
         <a class="btn btn--navy" href="https://calendly.com/pavel-reliza/30min" target="_blank" rel="noopener">Book Demo</a>
+        <span class="tier-demo tier-demo--spacer" aria-hidden="true">&nbsp;</span>
       </div>
     </div>
 
@@ -161,6 +165,9 @@ const tooltipFor = (b: string) =>
       <p class="tiers-note">
         Each paid seat is one user. On Standard and Enterprise, one additional read-only user is included
         at no extra cost for every 2 users. Details in the <a href="/pricing-faq/">Pricing FAQ</a>.
+      </p>
+      <p class="tiers-note">
+        Subscribed to Starter or Standard on this website?{' '}<a href={links.manageSubscription} target="_blank" rel="noopener">Manage your subscription</a>{' '}to update your payment method, download invoices or cancel.
       </p>
     </div>
   </section>
@@ -174,15 +181,15 @@ const tooltipFor = (b: string) =>
   // so returning visitors keep their selection).
   const KEY = 'rearm_pricing_region';
   type Region = 'US' | 'EU' | 'CA' | 'GB' | 'AU' | 'SG';
-  // Standard is priced by its endpoints (15 and 39 users); the per-user step is
-  // the linear interpolation between them, rounded to whole currency units.
-  const PRICES: Record<Region, { sym: string; startupBase: number; startupPerUser: number; standardBase: number; standardMax: number; enterprise: string }> = {
-    US: { sym: '$', startupBase: 295, startupPerUser: 45, standardBase: 1450, standardMax: 2910, enterprise: '$75' },
-    EU: { sym: '€', startupBase: 250, startupPerUser: 40, standardBase: 1255, standardMax: 2490, enterprise: '€65' },
-    CA: { sym: 'C$', startupBase: 390, startupPerUser: 60, standardBase: 1990, standardMax: 3890, enterprise: 'C$100' },
-    GB: { sym: '£', startupBase: 220, startupPerUser: 35, standardBase: 1095, standardMax: 2316, enterprise: '£60' },
-    AU: { sym: 'A$', startupBase: 415, startupPerUser: 65, standardBase: 2090, standardMax: 3990, enterprise: 'A$105' },
-    SG: { sym: 'S$', startupBase: 370, startupPerUser: 55, standardBase: 1855, standardMax: 3698, enterprise: 'S$95' },
+  // Standard: the 15-user base plus a whole per-user amount for each user above 15,
+  // chosen so that 39 users stay just below 39 x the Enterprise per-user price.
+  const PRICES: Record<Region, { sym: string; startupBase: number; startupPerUser: number; standardBase: number; standardPerUser: number; enterprise: string }> = {
+    US: { sym: '$', startupBase: 295, startupPerUser: 45, standardBase: 1450, standardPerUser: 61, enterprise: '$75' },
+    EU: { sym: '€', startupBase: 250, startupPerUser: 40, standardBase: 1255, standardPerUser: 52, enterprise: '€65' },
+    CA: { sym: 'C$', startupBase: 390, startupPerUser: 60, standardBase: 1990, standardPerUser: 79, enterprise: 'C$100' },
+    GB: { sym: '£', startupBase: 220, startupPerUser: 35, standardBase: 1095, standardPerUser: 51, enterprise: '£60' },
+    AU: { sym: 'A$', startupBase: 415, startupPerUser: 65, standardBase: 2090, standardPerUser: 79, enterprise: 'A$105' },
+    SG: { sym: 'S$', startupBase: 370, startupPerUser: 55, standardBase: 1855, standardPerUser: 77, enterprise: 'S$95' },
   };
 
   function detectRegion(): Region {
@@ -222,7 +229,7 @@ const tooltipFor = (b: string) =>
     document.getElementById('starter-price')!.textContent = p.sym + fmt(p.startupBase + (su - 1) * p.startupPerUser);
     const stMin = +standardNum.min, stMax = +standardNum.max;
     const stClamped = Math.min(stMax, Math.max(stMin, st));
-    const stPrice = Math.round(p.standardBase + (stClamped - stMin) * (p.standardMax - p.standardBase) / (stMax - stMin));
+    const stPrice = p.standardBase + (stClamped - stMin) * p.standardPerUser;
     document.getElementById('standard-price')!.textContent = p.sym + fmt(stPrice);
     document.getElementById('enterprise-price')!.textContent = p.enterprise;
     document.querySelectorAll('.region-btn').forEach((b) => {
@@ -295,6 +302,10 @@ const tooltipFor = (b: string) =>
   .tier li { display: flex; gap: 9px; font-size: 13.5px; line-height: 1.5; color: var(--body-2); padding: 5px 0; }
   .check { color: var(--green); font-weight: 700; }
   .tier .btn { text-align: center; }
+  .tier-demo { display: block; margin-top: 10px; text-align: center; font-size: 13.5px; color: var(--muted-2); }
+  .tier-demo:hover { color: var(--navy); }
+  /* keeps the CE and Enterprise buttons level with the Start Free Trial buttons, which have a line below them */
+  .tier-demo--spacer { visibility: hidden; }
   .tiers-note { margin-top: 22px; font-size: 13px; color: var(--muted-2); max-width: 760px; }
 
   /* tooltip for asterisked features */

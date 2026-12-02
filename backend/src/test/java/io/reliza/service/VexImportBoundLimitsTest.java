@@ -20,7 +20,9 @@ import io.reliza.ws.App;
 /**
  * The three limits of the VEX import's plan, each above and at its boundary, through the upload's
  * entry: a document above a limit is refused with nothing written and no exception, one at the
- * limit is imported. Scope ORG, so every reference is a candidate whatever the inventory holds.
+ * limit is imported. Scope ORG: every reference is one candidate at the organization. The fixture
+ * indexes the purls each document names, because an ORG target needs a release of the organization
+ * to hold the purl (SAFE-1 REQ-105).
  */
 @SpringBootTest(classes = {App.class})
 public class VexImportBoundLimitsTest extends VexProposalImportTestBase {
@@ -28,7 +30,7 @@ public class VexImportBoundLimitsTest extends VexProposalImportTestBase {
 	/** T-337: the limit on proposals, above it (five) and at it (four). */
 	@Test
 	public void theLimitOnProposals() throws Exception {
-		Fixture f = fixture(purl("inventory"));
+		Fixture f = fixture(purls("t337-", 5).toArray(String[]::new));
 		limit(MAX_PROPOSALS, 4L);
 
 		UUID above = UUID.randomUUID();
@@ -55,7 +57,7 @@ public class VexImportBoundLimitsTest extends VexProposalImportTestBase {
 	/** T-338: the limit on proposal text, at 3 x s - 1 (refused) and at 3 x s (imported). */
 	@Test
 	public void theLimitOnProposalText() throws Exception {
-		Fixture f = fixture(purl("inventory"));
+		Fixture f = fixture(purls("t338-", 3).toArray(String[]::new));
 		String doc = cdx(notAffected("CVE-2026-33801", purls("t338-", 3)));
 		long s = cdxTextLength(doc);
 
@@ -72,7 +74,7 @@ public class VexImportBoundLimitsTest extends VexProposalImportTestBase {
 	/** T-339: the limit on dedupe reads, at 3 x 3 x (s + 1,000) - 1 (refused) and at it (imported). */
 	@Test
 	public void theLimitOnDedupeReads() throws Exception {
-		Fixture f = fixture(purl("inventory"));
+		Fixture f = fixture(purls("t339-", 3).toArray(String[]::new));
 		String doc = cdx(notAffected("CVE-2026-33901", purls("t339-", 3)));
 		long reads = 3 * 3 * (cdxTextLength(doc) + 1_000L);
 

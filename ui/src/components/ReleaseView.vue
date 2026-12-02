@@ -2238,6 +2238,15 @@
                 <n-tab-pane v-if="!isDocumentRound" name="fdaCheck" tab="FDA check" data-testid="release-fda-check-tab">
                     <ReleaseFdaCheckPanel v-if="updatedRelease && updatedRelease.uuid" :release-uuid="updatedRelease.uuid" />
                 </n-tab-pane>
+                <n-tab-pane v-if="!isDocumentRound" name="safety" tab="Safety Context" data-testid="release-safety-context-tab">
+                    <template #tab>
+                        Safety Context
+                        <safety-pending-badge v-if="release && release.org" :org-uuid="release.org" :release-uuid="releaseUuid"
+                            :refresh-key="safetyRefreshKey" />
+                    </template>
+                    <release-safety-context v-if="release && release.org" :org-uuid="release.org" :release-uuid="releaseUuid"
+                        @changed="safetyRefreshKey++" />
+                </n-tab-pane>
                 <!-- SUPPORT: everything this release ASSERTS about support, in one place.
                      Until now these controls were scattered down the Components tab, between
                      the component table and the artifact list, where an operator preparing a
@@ -2859,6 +2868,8 @@ import CreateArtifact from '@/components/CreateArtifact.vue'
 import CreateDeliverable from '@/components/CreateDeliverable.vue'
 import CreateRelease from '@/components/CreateRelease.vue'
 import CreateSourceCodeEntry from '@/components/CreateSourceCodeEntry.vue'
+import ReleaseSafetyContext from '@/components/ReleaseSafetyContext.vue'
+import SafetyPendingBadge from '@/components/SafetyPendingBadge.vue'
 import SbomScorePanel from '@/components/SbomScorePanel.vue'
 import ArtifactScanStatusPanel from '@/components/ArtifactScanStatusPanel.vue'
 import ReleaseSubmissionsPanel from '@/components/ReleaseSubmissionsPanel.vue'
@@ -2944,6 +2955,7 @@ import { loadSbomComponentSupportDetail } from '@/utils/sbomComponentSupportDeta
 import { setSbomComponentSupportVars, setVendoredComponentSupportVars } from '@/utils/setSbomComponentSupport'
 import { useReleaseSupportCoverage } from '@/utils/useReleaseSupportCoverage'
 import { useReleaseDeclaredLicense } from '@/utils/useReleaseDeclaredLicense'
+import { loadReleaseTagKeyOptions } from '@/utils/releaseTagKeyOptions'
 import { useReleaseDisplayedVersion } from '@/utils/useReleaseDisplayedVersion'
 import { DISPLAYED_VERSION_CLEAR, DISPLAYED_VERSION_CLEARED, DISPLAYED_VERSION_HINT, DISPLAYED_VERSION_INTRO,
     DISPLAYED_VERSION_MAX_LENGTH, DISPLAYED_VERSION_PLACEHOLDER, DISPLAYED_VERSION_SAVE, DISPLAYED_VERSION_SAVED,
@@ -7739,6 +7751,8 @@ async function loadArtifactSbomScore (signal: AbortSignal): Promise<string> {
 const showScanStatusModal: Ref<boolean> = ref(false)
 const scanStatusArtifact: Ref<any> = ref(null)
 const scanStatusRun: Ref<number> = ref(0)
+// Bumped when the Safety Context tab changes a proposal, so the tab's pending badge reloads.
+const safetyRefreshKey: Ref<number> = ref(0)
 
 function openScanStatusModal (artifact: any) {
     scanStatusArtifact.value = artifact
@@ -8752,14 +8766,7 @@ async function addTag () {
     }
 }
 async function fetchReleaseKeys () {
-    const response = await graphqlClient.query({
-        query: gql`
-            query releaseTagKeys($orgId: ID!) {
-                releaseTagKeys(orgUuid: $orgId)
-            }`,
-        variables: { orgId: release.value.org }
-    })
-    releaseTagKeys.value = response.data.releaseTagKeys.map((tag: string) => {return {'label': tag, 'value': tag}})
+    releaseTagKeys.value = await loadReleaseTagKeyOptions(graphqlClient, release.value?.org, isWritable.value)
 }
 const cloneReleaseToFsObj = ref({
     showModal: false,
@@ -9040,6 +9047,9 @@ const parentReleaseRowKey = (row: any) => row.release
 
 function renderArtifactTypeColumn (row: any) {
     let content = row.type
+    if (row.type === 'SAFETY_CONTEXT') {
+        content = 'Safety Context'
+    }
     if (row.specVersion && row.serializationFormat) {
         content += ` - ${commonFunctions.formatSpecVersion(row.specVersion)} (${row.serializationFormat})`
     } else if (row.type === 'BOM') {
@@ -9150,6 +9160,15 @@ function renderArtifactFactsColumn (row: any) {
             }
             factContent.push(h('li', {}, adChildren))
         })
+    }
+    if (row.type === 'SAFETY_CONTEXT' && row.importSummary) {
+        const sum = row.importSummary
+        factContent.push(h('li', `Safety levels: ${sum.statementsTotal ?? 0} (auto-accepted ${sum.proposalsAutoAccepted ?? 0}, `
+            + `staged ${sum.proposalsCreated ?? 0}, unmatched ${sum.statementsUnmatched ?? 0}, `
+            + `errored ${sum.statementsErrored ?? 0}). Declared by the issuer; not verified by ReARM.`))
+        if (sum.errorMessages && sum.errorMessages.length) {
+            factContent.push(h('li', 'Import messages:'), h('ul', sum.errorMessages.map((m: string) => h('li', m))))
+        }
     }
     return h('div', [
         h(NTooltip, {

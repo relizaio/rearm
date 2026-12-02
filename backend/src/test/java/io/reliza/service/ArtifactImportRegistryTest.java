@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import io.reliza.common.Utils.ArtifactBelongsTo;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.model.ArtifactData.ArtifactType;
+import io.reliza.model.IssuerClass;
 import io.reliza.model.ReleaseData;
 import io.reliza.model.WhoUpdated;
 import io.reliza.model.dto.ArtifactDto;
@@ -42,6 +43,8 @@ class ArtifactImportRegistryTest {
 	private final WhoUpdated wu = mock(WhoUpdated.class);
 	private final UUID artId = UUID.randomUUID();
 	private final byte[] content = "{}".getBytes();
+	private final ImportOrigin origin = new ImportOrigin(ArtifactBelongsTo.RELEASE, IssuerClass.SELF);
+	private final ImportAuthority authority = ImportAuthority.NONE;
 
 	@BeforeEach
 	void setUp() {
@@ -90,17 +93,17 @@ class ArtifactImportRegistryTest {
 	void dispatchStoresTheSummaryOnTheArtifact() throws RelizaException {
 		ArtifactDto dto = dtoOf(ArtifactType.VEX);
 		ImportSummary summary = new ImportSummary();
-		when(vexHandler.dispatch(artId, dto, rd, ArtifactBelongsTo.RELEASE, content, wu)).thenReturn(summary);
-		registry.dispatchAndRecord(artId, dto, rd, ArtifactBelongsTo.RELEASE, content, wu);
+		when(vexHandler.dispatch(artId, dto, rd, origin, content, authority, wu)).thenReturn(summary);
+		registry.dispatchAndRecord(artId, dto, rd, origin, content, authority, wu);
 		verify(artifactService).saveArtifactImportSummary(artId, summary, wu);
 	}
 
 	@Test
 	void failingImportDoesNotFailTheUploadAndStoresNothing() throws RelizaException {
 		ArtifactDto dto = dtoOf(ArtifactType.VEX);
-		when(vexHandler.dispatch(any(), any(), any(), any(), any(), any()))
+		when(vexHandler.dispatch(any(), any(), any(), any(), any(), any(), any()))
 			.thenThrow(new IllegalStateException("boom"));
-		assertDoesNotThrow(() -> registry.dispatchAndRecord(artId, dto, rd, ArtifactBelongsTo.RELEASE, content, wu));
+		assertDoesNotThrow(() -> registry.dispatchAndRecord(artId, dto, rd, origin, content, authority, wu));
 		verify(artifactService, never()).saveArtifactImportSummary(any(), any(), any());
 	}
 
@@ -108,16 +111,16 @@ class ArtifactImportRegistryTest {
 	void failingSummarySaveDoesNotFailTheUpload() throws RelizaException {
 		ArtifactDto dto = dtoOf(ArtifactType.VEX);
 		ImportSummary summary = new ImportSummary();
-		when(vexHandler.dispatch(any(), any(), any(), any(), any(), any())).thenReturn(summary);
+		when(vexHandler.dispatch(any(), any(), any(), any(), any(), any(), any())).thenReturn(summary);
 		doThrow(new RelizaException("gone"))
 			.when(artifactService).saveArtifactImportSummary(artId, summary, wu);
-		assertDoesNotThrow(() -> registry.dispatchAndRecord(artId, dto, rd, ArtifactBelongsTo.RELEASE, content, wu));
+		assertDoesNotThrow(() -> registry.dispatchAndRecord(artId, dto, rd, origin, content, authority, wu));
 	}
 
 	@Test
 	void typeWithoutHandlerIsANoOp() throws RelizaException {
-		registry.dispatchAndRecord(artId, dtoOf(ArtifactType.BOM), rd, ArtifactBelongsTo.RELEASE, content, wu);
-		verify(vexHandler, never()).dispatch(any(), any(), any(), any(), any(), any());
+		registry.dispatchAndRecord(artId, dtoOf(ArtifactType.BOM), rd, origin, content, authority, wu);
+		verify(vexHandler, never()).dispatch(any(), any(), any(), any(), any(), any(), any());
 		verify(artifactService, never()).saveArtifactImportSummary(any(), any(), any());
 	}
 }

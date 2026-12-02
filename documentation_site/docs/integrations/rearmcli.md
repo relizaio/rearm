@@ -4,18 +4,17 @@ Open source Rearm CLI project can be found at <https://github.com/relizaio/rearm
 
 This project provides variety of common integration scenarios with Reliza's ReARM and can be used in any home-made or 3rd party tool.
 
-For how the CLI authenticates — signing in with an API key id and secret, signing in from your
+For how the CLI authenticates (signing in with an API key id and secret, signing in from your
 browser with no secret to store, authenticating a GitHub Actions job with its own identity token
-(`--auth github-oidc`), and `rearm whoami` / `rearm logout` — see
-[Programmatic Access](../configure/programmatic-access). The browser and federated-identity flows
-are **preview** functionality that has not shipped in a released version yet.
+with `--auth github-oidc`, and `rearm whoami` / `rearm logout`) see
+[Programmatic Access](../configure/programmatic-access).
 
-The CLI also carries the **`rearm agent`** subcommand family
-(`session init / show / touch / close / add-artifact / inbox`,
-plus `enrollkey`) — these are what an AI coding agent runs against
-a ReARM Pro instance after the operator hands it the FREEFORM
-`AGENT` key. See [Bootstrap an AI Agent](../workflows/agentic) for
-the operator-facing setup and the agent-side contract URL.
+The CLI also carries the **`rearm agent`** subcommand family, which an AI coding agent runs against
+a ReARM instance after the operator hands it the FREEFORM `AGENT` key, and **`rearm boards`**, the
+board actions a person takes from a terminal. See
+[AI agent and task board commands](#ai-agent-and-task-board-commands) below, and
+[Bootstrap an AI Agent](../workflows/agentic) for the operator-facing setup and the agent-side
+contract URL.
 
 - **`rearm bomutils score`** scores an SBOM file locally against the CISA 2026, NTIA 2021 and
   FDA minimum elements and writes the same report the ReARM UI shows; see
@@ -23,6 +22,88 @@ the operator-facing setup and the agent-side contract URL.
 - **`rearm tea discovery`** and **`rearm tea full_tea_flow`** read a Transparency Exchange API
   1.0.0 server, a ReARM organization's TEA API included; see
   [Reading with the ReARM CLI](../tea/#reading-with-the-rearm-cli).
+- **`rearm bomutils enrich`**, **`enrichsupplier`** and **`enrichlicense`** fill in missing
+  suppliers, licenses and copyright strings from a [BEAR](./bear) instance; see
+  [BEAR enrichment](#bear-enrichment).
+- **`rearm tea machine`** is the TEA client for services, and **`rearm oolong`** writes the content
+  directory of an Oolong TEA server; see [TEA machine mode and Oolong](#tea-machine-mode-and-oolong).
+
+### BEAR enrichment
+
+`rearm bomutils enrich` enriches the supplier (if missing), the license (if missing or a
+`LicenseRef-scancode` one) and the copyright (if missing) of every component of a CycloneDX BOM, using
+[BEAR](./bear). `enrichsupplier` and `enrichlicense` do one of these only. The BOM is read from
+`-f` (`--infile`) and written to `-o` (`--outfile`).
+
+::: warning Breaking change in ReARM CLI 26.11.13
+The BEAR URI is required: there is no default instance any more. Earlier releases sent requests to
+the public demo instance (`https://beardemo.rearmhq.com`) when no URI was given. A run without a URI
+is refused before the BOM is read, with exit code 2 and the line
+`Error: no BEAR URI given: pass --bearUri or set REARM_BEARURI (there is no default)`. If you relied
+on the default, pass `--bearUri https://beardemo.rearmhq.com`.
+:::
+
+| Flag | Environment variable | Meaning |
+|---|---|---|
+| `--bearUri` | `REARM_BEARURI` | The BEAR instance, an absolute http or https URI with a host. Required. |
+| `--bearApiKey` | `REARM_BEARAPIKEY` | The BEAR API key, sent as the `X-API-Key` header when set. The variable keeps the key off the command line. |
+| `--skipPattern` | | `enrich` only. Skip components whose purl contains this pattern; repeatable. Skipped components are not sent to BEAR. |
+| `--resilientDns` | | On by default: treat the BEAR host as a fully qualified name and retry transient resolver errors. Set `--resilientDns=false` when BEAR is in the cluster and resolves only through search domains. |
+
+The flag wins when both a flag and its variable are given. The key is sent with the requests to the URI of the run
+(and to any redirect it answers with); the first output line, `Using BEAR at <uri>`, names it.
+
+```bash
+export REARM_BEARURI=https://bear.example.com
+export REARM_BEARAPIKEY=...
+rearm bomutils enrich -f sbom.cdx.json -o sbom.enriched.cdx.json
+```
+
+### TEA machine mode and Oolong
+
+`rearm tea machine <verb>` reads a TEA 1.0.0 server for a program rather than a person: every
+setting is on the command line, it never prompts, stdout carries at most one JSON document, and
+every read is bounded. ReARM Pro's rebom uses it to fetch from supplier TEA servers (see
+[Supplier TEA Servers](./supplierTea)).
+
+| Verb | What it returns |
+|---|---|
+| `resolve --tei` | The product release(s) a TEI names, and on which servers |
+| `product`, `component` | One product or component by uuid |
+| `products`, `components` | One page of a server's products or components |
+| `releases` | The releases of a product or a component, paged |
+| `release` | One release with its latest collection and lifecycle |
+| `download` | The artifacts of one collection version, checksum-verified, into a new directory |
+
+Every verb except `resolve` takes `--api-root`. The machine mode ignores proxy variables and refuses
+some target addresses, such as cloud metadata and link-local addresses, see
+[The address refusal of the ReARM CLI](../installation/rebom-egress#the-address-refusal-of-the-rearm-cli).
+Flags, limits, the JSON contract and the exit codes are in the CLI's own
+[TEA commands documentation](https://github.com/relizaio/rearm-cli/blob/main/docs/tea.md#116-machine-mode).
+
+`rearm oolong` manages the content directory of an Oolong TEA server: `add_product`, `add_component`, `add_component_release`, `add_product_release`,
+`add_artifact`, `add_artifact_to_releases` and `add_distribution_to_component_release`. Each writes
+YAML files under `--contentdir` in the TEA 1.0.0 content layout. See the CLI's
+[Oolong documentation](https://github.com/relizaio/rearm-cli/blob/main/docs/oolong.md).
+
+### Upload limit (HTTP 413)
+
+ReARM refuses an upload larger than its upload limit with HTTP 413. The CLI then prints, for example:
+
+```
+Error: the request of 72.4 MB exceeds the upload limit of this server (HTTP 413). The default limit is 50 MB, but it may be different on this server; it is set by the server's administrator (Helm value max_upload_size_in_MB).
+```
+
+The message adds who answered: the ReARM web server (nginx) or the ReARM backend, both governed by
+that Helm value, or something in front of ReARM (an ingress, a gateway) with a limit of its own,
+whose answer is quoted. For `addreleases` it adds "For a batch, send fewer releases per call."
+
+The Helm value `max_upload_size_in_MB` (default `50`) sets both the backend limit (`MAX_UPLOAD_SIZE`)
+and the UI nginx body limit (`MAX_BODY_SIZE`). When you raise it, also check
+`programmatic_api_timeout_in_seconds` (default `600`), how long the UI nginx waits for the backend on
+a CLI call. Raising the upload limit alone can turn the 413 of a large batch into a 504: the batch is
+accepted, takes longer than the proxy waits, and the backend still completes it. Any proxy or load
+balancer in front of the UI must wait at least as long.
 
 ### Rebuilds and SBOM serial numbers
 
@@ -37,3 +118,223 @@ scanned, so a second upload claiming the same identity cannot replace them. A hi
 a serialNumber that other components of the organization hold is refused unless the key can write
 to all of them. See
 [Who may upload a new version of an SBOM](../workflows/exporting-compliance-artifacts#who-may-upload-a-new-version-of-an-sbom).
+
+### Importing VEX and safety context from CI
+
+::: warning Needs a ReARM CLI release newer than 26.11.13
+The import summary, the exit code 3, `--wait-for-sbom`, `--allow-import-failure`, the
+`importScope` / `importMode` field names and the refusals before any request described in this
+section are on the CLI's main branch and not yet in a release. ReARM CLI 26.11.13 uploads a VEX
+document with the `vexScope` and `vexImportMode` fields, prints no import summary and does not check
+that the import took effect.
+:::
+
+A VEX document or a SAFETY_CONTEXT document (a CycloneDX 2.x JSON snapshot of declared safety levels)
+is uploaded with `rearm addartifact` as an artifact of type `VEX` or `SAFETY_CONTEXT`, and the server
+imports it into the release. The CLI prints the result of each import and fails the step when an
+artifact imported nothing, so a green step means the document was imported.
+
+#### SBOM first
+
+The release's SBOM must be indexed before the import runs. Upload the SBOM in its own `addartifact`
+(or `addrelease`) call, then the VEX or SAFETY_CONTEXT document; an SBOM in the same call does not
+count. `--wait-for-sbom 10m` retries the upload while the release has no indexed SBOM, for at most
+that long; nothing is stored while the server refuses. `0`, the default, does not wait.
+
+```bash
+rearm addartifact --component "$COMPONENT_UUID" --version "$RELEASE_VERSION" \
+    --artifacts '[{"filePath": "sbom.cdx.json", "type": "BOM", "bomFormat": "CYCLONEDX", "displayIdentifier": "sbom"}]'
+
+rearm addartifact --component "$COMPONENT_UUID" --version "$RELEASE_VERSION" \
+    --wait-for-sbom 10m \
+    --artifacts '[{"filePath": "vendor-vex.cdx.json", "type": "VEX", "displayIdentifier": "vendor-vex", "importScope": "COMPONENT", "importMode": "STAGE"}]'
+```
+
+A SAFETY_CONTEXT document is uploaded the same way:
+
+```bash
+rearm addartifact --component "$COMPONENT_UUID" --version "$RELEASE_VERSION" \
+    --wait-for-sbom 10m \
+    --artifacts '[{"filePath": "safety-context.cdx.json", "type": "SAFETY_CONTEXT", "displayIdentifier": "iec62304-classes", "importScope": "COMPONENT"}]'
+```
+
+#### Import fields
+
+| Field | Values | Default |
+|---|---|---|
+| `importScope` | `ORG`, `RESOURCE_GROUP`, `COMPONENT`, `BRANCH`, `RELEASE` | `COMPONENT` |
+| `importMode` | `AUTO_ACCEPT`, `STAGE`, `REJECT` | `AUTO_ACCEPT` |
+| `userIssuerClassOverride` | `SELF`, `VENDOR`, `THIRD_PARTY` | derived by the server |
+
+`vexScope` and `vexImportMode` are deprecated aliases of `importScope` and `importMode`; when both are
+set, the generic field wins. An artifact field the CLI does not know is refused before anything is
+sent. See [Importing VEX](../workflows/importing-vex#uploading-a-vex-artifact) for what scope, mode and
+issuer class mean.
+
+#### Who can make an import take effect
+
+Any key that may add artifacts to the release can upload the document. A statement or level takes
+effect automatically only when the uploading key itself holds Finding Analysis write at the import
+scope: on the release for `RELEASE`, on the component for `COMPONENT`, at the organization for
+`BRANCH` and `ORG`; `RESOURCE_GROUP` never takes effect automatically. Otherwise it is staged for
+review (reason `NO_FINDING_ANALYSIS_WRITE` in the summary); other reasons can stage it too, and the
+summary names them. Component keys and organization-wide read-write keys never hold Finding Analysis
+write: use a FREEFORM key granted it at the scope you import to. A personal (USER) key holds only what
+both the key and its owner hold now. A `userIssuerClassOverride` that raises trust (`THIRD_PARTY`,
+then `VENDOR`, then `SELF`) also needs that permission; without it the override is ignored and the
+summary says so. After `rearm login`, the key the session is bound to is judged. For the Finding
+Analysis write grant each scope needs, see
+[Who can make levels take effect](../workflows/safety-context#who-can-make-levels-take-effect).
+
+#### The import summary
+
+stdout keeps the JSON answer. For each VEX or SAFETY_CONTEXT artifact the CLI prints the server's
+import summary on stderr, then a final check line. A FREEFORM key without Finding Analysis write that
+uploads a VEX to a release with an indexed SBOM gets, for example:
+
+```
+import VEX --artifacts[0] "vendor-vex" artifact 0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b: IMPORTED
+  total=12 auto-accepted=0 staged=9 unchanged=0 unmatched=3 errored=0 auto-rejected=0 attestations-deferred=0 awaiting-sbom=-
+  staged-by-reason: NO_FINDING_ANALYSIS_WRITE=9
+  note: the uploading key does not hold Finding Analysis write at the import scope; these statements wait for review
+import check passed: 1 of 1 VEX/SAFETY_CONTEXT artifacts imported
+```
+
+An artifact counts as imported when the server stored at least one of its statements or levels
+(auto-accepted, staged, auto-rejected or unchanged). Statements that matched no component of the
+release's SBOM, errored statements and an unreadable document import nothing; the block then reads
+`NOTHING IMPORTED: ...` with the reason, followed by the server's messages. A count the server does not
+report prints as `-`, as `awaiting-sbom` does above.
+
+A SAFETY_CONTEXT level that matched no component is still stored as a pending proposal: it is counted
+in both `staged` and `unmatched`, and not counted as imported. See
+[Unmatched levels](../workflows/safety-context#unmatched-levels).
+
+#### Exit codes
+
+| Exit | Meaning |
+|---|---|
+| 0 | every VEX or SAFETY_CONTEXT artifact imported something (or the upload completed and `--allow-import-failure` was given) |
+| 1 | the call did not complete or nothing was sent: an input error, the server refused the call, the server refused the CLI's question about which import result fields it reports, a transport error, or `--wait-for-sbom` ran out |
+| 3 | the upload completed, but an artifact imported nothing or its result is unknown; the artifacts are stored, so a re-run uploads them again |
+
+When an artifact fails the check the final line reads
+`import check failed: <f> of <k> VEX/SAFETY_CONTEXT artifacts imported nothing or have no known result; the artifacts are stored (exit 3). Pass --allow-import-failure to accept this.`
+
+#### `--allow-import-failure`
+
+With `--allow-import-failure` on the command line, `addartifact` exits 0 even when an artifact imported
+nothing or its result is unknown, and still prints the summary; the final line then reads
+`import check: <f> of <k> VEX/SAFETY_CONTEXT artifacts imported nothing or have no known result; accepted by --allow-import-failure`.
+
+The flag does not cover a server that refuses the CLI's question about which import result fields it reports: the CLI then uploads nothing and exits 1 with or without the flag, and re-running the step is safe.
+
+The flag is read only from the command line. No environment variable and no config file key sets it,
+so a CI variable cannot turn the check off: put the flag on the step's own command.
+
+#### What is refused before any request
+
+- an artifact field the CLI does not know;
+- `--artifacts` together with `--releasearts`, `--deliverablearts` or `--scearts` (put release
+  artifacts in `--releasearts`);
+- a VEX or SAFETY_CONTEXT artifact on a source code entry (`--scearts`) or nested under another
+  artifact, unless `--allow-import-failure` is given, because its result cannot be checked. Use
+  `--releasearts`: the import runs against the release either way. With the flag, such an artifact is
+  uploaded unchecked and its block reads `NOT REPORTED` (source code entry) or `NOT IMPORTED` (nested);
+- a `digestRecords` scope `AS_UPLOADED`, `RAW_OCI_STORAGE` or `REARM`: ReARM computes those.
+
+`addrelease`, `addreleases`, `addodeliverable` and `getversion` store a VEX or SAFETY_CONTEXT artifact
+but never import it, so they refuse one unless `--allow-import-failure` is given; with the flag each
+such artifact gets a notice and the call runs as before. Upload the document with `addartifact` once
+the release's SBOM is indexed.
+
+### AI agent and task board commands
+
+These commands are in ReARM CLI 26.11.13. Each one's `--help` has the full rules; the agent learns
+when to run which from the orientation document (`$REARM_URL/api/agents/orientation.md`). Commands
+marked "Coordinator" need the board's coordinator seat session (`--session`). Board files are
+described in [Task Boards as Files](../workflows/agent-boards-as-files).
+
+#### `rearm agent session`
+
+| Command | Purpose |
+|---|---|
+| `session open` | Init, the orientation report and the current session for this repository, in one step (`--agent-name`, `--agent-model`, `--board`, `--role`) |
+| `session init` / `show` / `touch` / `close` | Open a session, show its state, heartbeat, close it (`close --final` files the FINAL report first) |
+| `session current` | Print or record the current session for this repository |
+| `session add-artifact` | Upload an artifact and bind it to the session |
+| `session inbox` | Poll the release lifecycle, approval and policy events of the session |
+| `session update-meta` / `usage` | Update the title or the conversation working it; report tokens, turns and tool calls |
+
+Also under `rearm agent`: `enrollkey` (enrol a signing public key), `orientation` (print the
+orientation, or one `--section`), `release show`, `presets apply` / `presets export` (role presets
+as a file), `claude hooks install` / `uninstall` and `claude usage` (Claude Code usage reporting).
+
+#### `rearm agent task`
+
+| Command | Purpose and key flags |
+|---|---|
+| `task next` | Worker poll: the lowest-ordered task the session can claim, with its role and prompt (`--board`, `--role`, `--session`) |
+| `task assign` | Bind a QUEUED task to the session |
+| `task brief` | Everything a fresh context needs for one task: prompt, documents, repository, rules, notes |
+| `task show` / `task list` | One or more tasks; a board's tasks by `--status`, `--tag`, `--group` or `--changed-since` |
+| `task signoff` | Record the hop's sign-off: `--outcome PASSED` or `REJECTED`, `--note`, `--pr`, `--outputs`. `--no-change` on a PASSED answer that changes nothing to build; `--no-split` (with `--note`, by the design role) waives the coordinator checkpoint for a design that fits one coder pass |
+| `task return` | Hand the task back to the coordinator with `--reason` (`TASK_UNCLEAR`, `ROLE_MISMATCH`, `MISSING_CAPABILITY`, `BLOCKED_ON_DEPENDENCY`, `NEEDS_HUMAN`, `SPLIT`, `OTHER`). With `SPLIT`, `--children-json` proposes the children |
+| `task verify` | Run the hand-over checks locally before the sign-off |
+| `task push` | Push HEAD to the head branch of the task's linked PR, fast-forward only, and verify it landed |
+| `task linkpr` / `unlinkpr` / `supersedepr` / `mergeplan` | Attach, unlink or supersede a delivering PR; print per PR the tested head and the merge command |
+| `task register` / `withdraw` | Register a tracker item as a PENDING_INTAKE task; withdraw it while it waits on intake |
+| `task commission` | Ask a role for an investigation report that comes back pinned on your task |
+| `task hold` | Coordinator: put the task ON_HOLD (`--reason`), or park it for an operator decision (`--operator --question`) |
+| `task authorize` | Coordinator: queue the task for a role (`--role`, `--depends-on`, `--budget`, `--required-strength`). With a split request on the task, `--note` says why it is sent on rather than split |
+| `task split` | Coordinator: split into PENDING_INTAKE children (`--children-json`); `--from-request` takes the children a role proposed with `return --reason SPLIT` |
+| `task confirm-answer` | Coordinator: `--verdict CONFIRMED` or `REFUSED` for an answer signed off `--no-change` (`--note`) |
+| `task lifthold` / `escalate` / `reopen` / `unassign` | Coordinator: lift a hold, hand a hold to the operator, send a finished task back, unassign a stalled one |
+| `task complete` / `cancel` / `order` / `tag` / `setgroup` / `work-level` / `requirereview` | Coordinator: finish, cancel, re-prioritize, tag, group, set the work level, require human review |
+| `task declare-delivery` | Declare that a PR merged, a push landed, or a unit is abandoned |
+| `task bindref` | Bind a draft split child's tracker ref once its issue exists |
+
+`rearm agent wait` waits for work in the background: a worker waits for `task next` to offer a task,
+a coordinator (`--coordinator`) for something that needs it. It exits 0 with the work, 2 on the
+`--timeout`, 1 on repeated errors.
+
+#### `rearm agent board`
+
+| Command | Purpose and key flags |
+|---|---|
+| `board list` / `show` / `snapshot` | The organization's boards; one board; every task with who holds it and what it waits on |
+| `board agents` / `events` | Each session's state, last poll and spend; the board's events since a point |
+| `board apply` / `export` | Apply a board file (`-f`, `--dry-run`); export a board as a board file |
+| `board coordinate` | Claim the board's coordinator seat for the calling session |
+| `board pause` / `resume` / `postevent` | Coordinator: pause or resume new assignments; post an ALERT or INFO event |
+| `board group set` / `list` / `close` / `reopen` | A board's task groups |
+| `board roleconfig list` | A board's role configs in order |
+| `board roleconfig set` | Coordinator: create or change a role config (`--name`, `--order`, `--prompt` or `--prompt-file`, `--wip-limit`, `--inactive`). `--run-when-tagged-any` and `--run-when-tagged-none` limit an OPTIONAL role to tasks with or without these tag keys, `--run-when-clear` removes the condition. `--coordinator-checkpoint` is operator-only: set it in the board file or the UI |
+
+#### Documents, notes and git
+
+| Command | Purpose |
+|---|---|
+| `agent doc publish` | Publish a document version (review items, test reports, designs) committed in the board's documents repository (`--board`, `--task`, `--type`, `--file`, `--dry-run`) |
+| `agent doc elements` / `element-check` | Print the element index a document would publish; re-run a document's element checks |
+| `agent notes append` / `tail` | Append a dated line to `notes/<role>.md` in the documents repository, committed and pushed; print its last lines |
+| `agent git commit` | Stage exactly the named paths and commit them, signed, with the session's trailer block |
+| `agent git merge` | Merge a ref with `--no-ff` and commit the merge with the session's trailer block |
+
+#### `rearm boards`
+
+The board actions a person takes, recorded under their name. They run on a browser login
+(`rearm login`) or a personal key and need the organization's admin permission; an organization key
+is refused. A task argument takes the task's uuid or its key, for example `RD-42`.
+
+| Command | Purpose |
+|---|---|
+| `boards list` / `tasks` / `apply` | The organization's boards; a board's tasks; apply a board file |
+| `boards register` / `authorize` / `signoff` / `complete` / `cancel` | Register a task by hand, authorize it for a role, sign off a task in a human role, complete or cancel it |
+| `boards answer` | Answer the questions a task waits on |
+| `boards confirm-answer` | Confirm or refuse an answer signed off `--no-change`, as the coordinator does |
+| `boards review` / `decide` / `require-review` | A verdict on a human gate (`--accept` or `--reject`); decide review items; require a human review |
+| `boards hold` / `lifthold` | Put an operator hold on a task, which the coordinator cannot lift; lift a hold (`--note` answers a question hold) |
+| `boards pause` / `resume` | Operator pause of the board, which the coordinator cannot lift |
+| `boards order` / `tag` / `group` / `setgroup` / `unassign` / `declare-delivery` | Order, tags, groups, unassign a stalled task, declare a delivery |
+| `boards budget` / `strength` / `work-level` | What one task may spend, the model strength it needs, its work level |
