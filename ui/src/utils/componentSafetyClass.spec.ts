@@ -81,6 +81,12 @@ describe('c3 comparisonLines', () => {
         expect(out).not.toContain(NO_SUPPLIER_LEVEL_TEXT)
     })
 
+    it('c3d2 a view with no summary field at all is treated as an empty summary (fail-closed)', () => {
+        const noSummary: any = { productView: true, complete: true, incompleteReasons: [] }
+        delete noSummary.summary
+        expect(lines([JANE], noSummary)).toEqual([JANE_LINE, NO_SUPPLIER_LEVEL_TEXT])
+    })
+
     it('c3e a level-null entry of the declared scheme is shown, without suffix', () => {
         expect(lines([JANE], V([{ schemeKey: 'IEC-62304', level: null, unrankedLevels: ['Class X'] }])))
             .toEqual([JANE_LINE, 'Most stringent accepted supplier-declared, IEC-62304: cannot be ranked (Class X)'])
