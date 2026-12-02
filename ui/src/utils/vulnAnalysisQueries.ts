@@ -4,8 +4,9 @@
  * to the Update dialog, which fills its form from it and sends responses, recommendation and
  * workaround on every save: they are selected here so a save does not clear them.
  *
- * The Pro variant adds the typed assessment fields (with the residual risk conclusion of FDAW-162). The CE
- * schema has them since the CE catch-up (FDAW-194); a CE backend from before it refuses a document that selects them.
+ * The Pro variant adds the typed assessment fields (with the residual risk conclusion of FDAW-162 and the update plan
+ * of FDAW-218). The CE schema has the FDAW-162 ones since the CE catch-up (FDAW-194); a CE backend from before it
+ * refuses a document that selects them, and none has patchDisposition until the CE sync.
  */
 export function vulnAnalysisFieldsFragment (pro: boolean): string {
     const assessment = pro
@@ -18,7 +19,8 @@ export function vulnAnalysisFieldsFragment (pro: boolean): string {
         }
         residualRiskAcceptability
         residualRiskRationale
-        riskFileReference`
+        riskFileReference
+        patchDisposition`
         : ''
     return `
     uuid

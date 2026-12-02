@@ -65,8 +65,8 @@ async function save (w: any, kind: Kind) {
     await flushPromises()
 }
 
-const EIGHT = ['Discovery method', 'Risk level', 'Risk controls', 'Responses', 'Recommendation', 'Workaround', 'Residual risk',
-    'Residual risk rationale']
+const EIGHT = ['Discovery method', 'Risk level', 'Risk controls', 'Responses', 'Recommendation', 'Workaround',
+    'Residual risk conclusion', 'Residual risk rationale']
 
 beforeEach(() => {
     user.installationType = 'SAAS'
@@ -146,7 +146,7 @@ describe.each(['create', 'update'] as Kind[])('%s dialog: required marks (FDAW-1
     it('Save with gaps is not blocked: the mutation is sent, then the warning names what is missing', async () => {
         const w = await open(kind)
         await state(w, 'EXPLOITABLE')
-        const text = MISSING + 'discovery method, risk level, controls, response, residual risk acceptability, residual risk rationale'
+        const text = MISSING + 'discovery method, risk level, controls, response, residual risk conclusion, residual risk rationale'
         expect(alert(w).text()).toBe(text)
         await save(w, kind)
         expect(mutate).toHaveBeenCalledTimes(1)

@@ -4,17 +4,24 @@ import {
     MAX_CONTROLS,
     MAX_RESIDUAL_RISK_RATIONALE_LENGTH,
     MAX_RISK_FILE_REFERENCE_LENGTH,
+    CONTROL_TYPE_PICKER_VALUES,
+    PATCH_DISPOSITION_OPTIONS,
     RESIDUAL_RISK_OPTIONS,
     RISK_CONTROL_TYPE_OPTIONS,
-    RISK_LEVEL_OPTIONS
+    RISK_LEVEL_OPTIONS,
+    UPDATE_PLAN_LOCKED_NOTE,
+    UPDATE_PLAN_NOT_NEEDED_NOTE
 } from '@/constants/vulnAnalysis'
 import {
+    applyUpdatePlanRule,
     assessmentFieldsAvailable,
     assessmentFormOf,
     assessmentInputOf,
     assessmentSummaryLines,
     canWriteFindingAnalysis,
     cleanControls,
+    controlTypeOptions,
+    effectivePatchDisposition,
     emptyAssessmentForm,
     ASSESSMENT_GAP_LABELS,
     ASSESSMENT_IN_TRIAGE_NOTE,
@@ -31,6 +38,8 @@ import {
     type AnalysisAnswers,
     type AssessmentGapCode,
     shownAssessmentForm,
+    updatePlanLocked,
+    updatePlanOptions,
     validateControls,
     visibleAssessmentFields,
     type AssessmentForm
@@ -67,7 +76,7 @@ describe('option lists', () => {
             { label: 'Design', value: 'DESIGN' },
             { label: 'Compensating', value: 'COMPENSATING' },
             { label: 'Labeling', value: 'LABELING' },
-            { label: 'Planned update', value: 'PLANNED_UPDATE' }
+            { label: 'Planned update (not yet in place)', value: 'PLANNED_UPDATE' }
         ])
         expect(MAX_CONTROLS).toBe(10)
     })
@@ -231,7 +240,7 @@ describe('the gate mirror (FDAW-169 T-2)', () => {
             RISK_LEVEL: 'risk level',
             CONTROLS: 'controls',
             RESPONSE: 'response',
-            RESIDUAL_RISK_ACCEPTABILITY: 'residual risk acceptability',
+            RESIDUAL_RISK_ACCEPTABILITY: 'residual risk conclusion',
             RESIDUAL_RISK_RATIONALE: 'residual risk rationale'
         })
     })
@@ -309,8 +318,8 @@ describe('the residual risk conclusion (FDAW-162 T-12)', () => {
 
     it('the residual risk options: values and labels', () => {
         expect(RESIDUAL_RISK_OPTIONS).toEqual([
-            { label: 'Acceptable', value: 'ACCEPTABLE' },
-            { label: 'Not acceptable', value: 'NOT_ACCEPTABLE' }
+            { label: 'Acceptable (controlled risk)', value: 'ACCEPTABLE' },
+            { label: 'Not acceptable (uncontrolled risk)', value: 'NOT_ACCEPTABLE' }
         ])
         expect(MAX_RESIDUAL_RISK_RATIONALE_LENGTH).toBe(2048)
         expect(MAX_RISK_FILE_REFERENCE_LENGTH).toBe(512)
@@ -361,26 +370,158 @@ describe('the residual risk conclusion (FDAW-162 T-12)', () => {
             form({ discoveryMethod: 'SBOM_ANALYSIS' }), false))).toBeNull()
         expect(missing({ ...stored, ...rest })).toBeNull()
         expect(missing(form(rest))).toBe(
-            'Needed before a regulatory package can be confirmed or finalized: residual risk acceptability, residual risk rationale')
-        expect(missing({ ...stored, ...rest, residualRiskAcceptability: null })).toBe(MISSING + 'residual risk acceptability')
+            'Needed before a regulatory package can be confirmed or finalized: residual risk conclusion, residual risk rationale')
+        expect(missing({ ...stored, ...rest, residualRiskAcceptability: null })).toBe(MISSING + 'residual risk conclusion')
         expect(missing({ ...stored, ...rest, residualRiskRationale: '  ' })).toBe(MISSING + 'residual risk rationale')
         expect(ASSESSMENT_MISSING_PREFIX).toBe(MISSING)
     })
 
     it('a record fills the three; a history entry names them by their labels', () => {
         expect(assessmentFormOf({ residualRiskAcceptability: 'NOT_ACCEPTABLE', residualRiskRationale: 'r', riskFileReference: 'f' }))
-            .toEqual(form({ residualRiskAcceptability: 'NOT_ACCEPTABLE', residualRiskRationale: 'r', riskFileReference: 'f' }))
+            .toEqual(form({ residualRiskAcceptability: 'NOT_ACCEPTABLE', residualRiskRationale: 'r', riskFileReference: 'f',
+                patchDisposition: 'OUT_OF_CYCLE' }))
         expect(assessmentSummaryLines({
             controls: [{ type: 'PLANNED_UPDATE', description: 'next release' }],
             residualRiskAcceptability: 'NOT_ACCEPTABLE',
             residualRiskRationale: 'Fixed in 2.5.',
             riskFileReference: 'SRMR-014'
         })).toEqual([
-            'Risk control: Planned update: next release',
-            'Residual risk: Not acceptable',
+            'Risk control: Planned update (not yet in place): next release',
+            'Residual risk conclusion: Not acceptable (uncontrolled risk)',
+            'Update plan: Out-of-cycle update, as soon as possible',
             'Residual risk rationale: Fixed in 2.5.',
             'Risk file reference: SRMR-014'
         ])
+    })
+})
+
+describe('the update plan (FDAW-218 T-12)', () => {
+    const PLANS = ['NOT_NEEDED', 'REGULAR_CYCLE', 'OUT_OF_CYCLE']
+    const legacyNa = { residualRiskAcceptability: 'NOT_ACCEPTABLE', residualRiskRationale: 'r' }
+
+    it('the options and labels, in enum order; the notes', () => {
+        expect(PATCH_DISPOSITION_OPTIONS).toEqual([
+            { label: 'No update needed', value: 'NOT_NEEDED' },
+            { label: 'Regular update cycle', value: 'REGULAR_CYCLE' },
+            { label: 'Out-of-cycle update, as soon as possible', value: 'OUT_OF_CYCLE' }
+        ])
+        expect(CONTROL_TYPE_PICKER_VALUES).toEqual(['DESIGN', 'COMPENSATING', 'LABELING'])
+        expect(UPDATE_PLAN_LOCKED_NOTE).toBe('An uncontrolled residual risk needs an out-of-cycle update.')
+        expect(UPDATE_PLAN_NOT_NEEDED_NOTE).toBe('Say why in the rationale.')
+    })
+
+    it.each([null, 'ACCEPTABLE', 'NOT_ACCEPTABLE'])('effectivePatchDisposition over %s and every stored plan (as T-2)', (a) => {
+        for (const stored of [null, ...PLANS]) {
+            expect(effectivePatchDisposition(a, stored)).toBe(a === 'NOT_ACCEPTABLE' ? 'OUT_OF_CYCLE' : stored)
+        }
+        expect(effectivePatchDisposition(a, undefined)).toBe(a === 'NOT_ACCEPTABLE' ? 'OUT_OF_CYCLE' : null)
+    })
+
+    it('a legacy Not acceptable record shows Out-of-cycle, stores none, and an untouched save sends no plan', () => {
+        const f = assessmentFormOf(legacyNa)
+        expect(f.patchDisposition).toBe('OUT_OF_CYCLE')
+        expect(f.storedPatchDisposition).toBeNull()
+        expect('patchDisposition' in assessmentInputOf(assessmentFormOf(legacyNa), assessmentFormOf(legacyNa))).toBe(false)
+        // other fields edited: still no plan
+        const edited = { ...assessmentFormOf(legacyNa), residualRiskRationale: 'other' }
+        expect(assessmentInputOf(assessmentFormOf(legacyNa), edited)).toEqual({ residualRiskRationale: 'other' })
+    })
+
+    it('F-2: the legacy record moved to Acceptable with the shown plan kept sends both keys', () => {
+        const initial = assessmentFormOf(legacyNa)
+        const f = assessmentFormOf(legacyNa)
+        f.residualRiskAcceptability = 'ACCEPTABLE'
+        applyUpdatePlanRule(f)
+        expect(f.patchDisposition).toBe('OUT_OF_CYCLE')
+        expect(assessmentInputOf(initial, f)).toEqual({ residualRiskAcceptability: 'ACCEPTABLE', patchDisposition: 'OUT_OF_CYCLE' })
+    })
+
+    it('a stored Acceptable + Out-of-cycle record, changed to Not acceptable and back, sends no plan', () => {
+        const rec = { residualRiskAcceptability: 'ACCEPTABLE', patchDisposition: 'OUT_OF_CYCLE' }
+        const initial = assessmentFormOf(rec)
+        expect(initial.storedPatchDisposition).toBe('OUT_OF_CYCLE')
+        const f = assessmentFormOf(rec)
+        f.residualRiskAcceptability = 'NOT_ACCEPTABLE'
+        applyUpdatePlanRule(f)
+        f.residualRiskAcceptability = 'ACCEPTABLE'
+        applyUpdatePlanRule(f)
+        expect('patchDisposition' in assessmentInputOf(initial, f)).toBe(false)
+        // a stored plan equal to the shown one sends nothing; a different one is sent
+        const regular = assessmentFormOf({ residualRiskAcceptability: 'ACCEPTABLE', patchDisposition: 'REGULAR_CYCLE' })
+        expect(assessmentInputOf(regular, { ...regular })).toEqual({})
+        expect(assessmentInputOf(regular, { ...regular, patchDisposition: 'NOT_NEEDED' })).toEqual({ patchDisposition: 'NOT_NEEDED' })
+    })
+
+    it('shownAssessmentForm keeps storedPatchDisposition from initial, and the initial plan for a hidden state', () => {
+        const initial = assessmentFormOf({ residualRiskAcceptability: 'ACCEPTABLE', patchDisposition: 'REGULAR_CYCLE' })
+        const edited = form({ residualRiskAcceptability: 'ACCEPTABLE', patchDisposition: 'NOT_NEEDED', storedPatchDisposition: 'X' })
+        expect(shownAssessmentForm(initial, edited, 'EXPLOITABLE').storedPatchDisposition).toBe('REGULAR_CYCLE')
+        expect(shownAssessmentForm(initial, edited, 'EXPLOITABLE').patchDisposition).toBe('NOT_NEEDED')
+        for (const state of ['NOT_AFFECTED', 'RESOLVED', 'IN_TRIAGE']) {
+            const shown = shownAssessmentForm(initial, edited, state)
+            expect(shown.patchDisposition).toBe('REGULAR_CYCLE')
+            expect(shown.storedPatchDisposition).toBe('REGULAR_CYCLE')
+            expect(assessmentInputOf(initial, shown)).toEqual({})
+        }
+    })
+
+    it('a new form with Not acceptable gets Out-of-cycle and sends both keys', () => {
+        const f = form({ residualRiskAcceptability: 'NOT_ACCEPTABLE' })
+        applyUpdatePlanRule(f)
+        expect(f.patchDisposition).toBe('OUT_OF_CYCLE')
+        expect(updatePlanLocked(f)).toBe(true)
+        expect(assessmentInputOf(emptyAssessmentForm(), f))
+            .toEqual({ residualRiskAcceptability: 'NOT_ACCEPTABLE', patchDisposition: 'OUT_OF_CYCLE' })
+        expect(emptyAssessmentForm().patchDisposition).toBeNull()
+        expect(emptyAssessmentForm().storedPatchDisposition).toBeNull()
+    })
+
+    it('the rule: No update needed to Not acceptable gives Out-of-cycle; to no conclusion clears it; Acceptable keeps any', () => {
+        const f = form({ residualRiskAcceptability: 'ACCEPTABLE', patchDisposition: 'NOT_NEEDED' })
+        f.residualRiskAcceptability = 'NOT_ACCEPTABLE'
+        applyUpdatePlanRule(f)
+        expect(f.patchDisposition).toBe('OUT_OF_CYCLE')
+        const g = form({ residualRiskAcceptability: 'ACCEPTABLE', patchDisposition: 'NOT_NEEDED' })
+        g.residualRiskAcceptability = null
+        applyUpdatePlanRule(g)
+        expect(g.patchDisposition).toBeNull()
+        const h = form({ residualRiskAcceptability: null, patchDisposition: 'REGULAR_CYCLE' })
+        applyUpdatePlanRule(h)
+        expect(h.patchDisposition).toBe('REGULAR_CYCLE')
+        for (const p of PLANS) {
+            const k = form({ residualRiskAcceptability: 'ACCEPTABLE', patchDisposition: p })
+            applyUpdatePlanRule(k)
+            expect(k.patchDisposition).toBe(p)
+            expect(updatePlanLocked(k)).toBe(false)
+        }
+        expect(updatePlanLocked(form())).toBe(false)
+    })
+
+    it('updatePlanOptions: all three for Acceptable, no No update needed without a conclusion, Out-of-cycle only for Not acceptable', () => {
+        expect(updatePlanOptions('ACCEPTABLE').map(o => o.value)).toEqual(PLANS)
+        expect(updatePlanOptions(null).map(o => o.value)).toEqual(['REGULAR_CYCLE', 'OUT_OF_CYCLE'])
+        expect(updatePlanOptions('NOT_ACCEPTABLE')).toEqual([{ label: 'Out-of-cycle update, as soon as possible', value: 'OUT_OF_CYCLE' }])
+    })
+
+    it('controlTypeOptions offers a planned update only to a row that holds one, with the new label', () => {
+        expect(controlTypeOptions(null).map(o => o.value)).toEqual(['DESIGN', 'COMPENSATING', 'LABELING'])
+        expect(controlTypeOptions('DESIGN').map(o => o.value)).toEqual(['DESIGN', 'COMPENSATING', 'LABELING'])
+        expect(controlTypeOptions('PLANNED_UPDATE')).toEqual([
+            { label: 'Design', value: 'DESIGN' },
+            { label: 'Compensating', value: 'COMPENSATING' },
+            { label: 'Labeling', value: 'LABELING' },
+            { label: 'Planned update (not yet in place)', value: 'PLANNED_UPDATE' }
+        ])
+    })
+
+    it('the summary lines name the conclusion and the effective update plan', () => {
+        expect(assessmentSummaryLines({ residualRiskAcceptability: 'ACCEPTABLE', patchDisposition: 'REGULAR_CYCLE' }))
+            .toEqual(['Residual risk conclusion: Acceptable (controlled risk)', 'Update plan: Regular update cycle'])
+        expect(assessmentSummaryLines({ residualRiskAcceptability: 'ACCEPTABLE' }))
+            .toEqual(['Residual risk conclusion: Acceptable (controlled risk)'])
+        expect(assessmentSummaryLines({ residualRiskAcceptability: 'NOT_ACCEPTABLE' }))
+            .toEqual(['Residual risk conclusion: Not acceptable (uncontrolled risk)', 'Update plan: Out-of-cycle update, as soon as possible'])
+        expect(ASSESSMENT_GAP_LABELS.RESIDUAL_RISK_ACCEPTABILITY).toBe('residual risk conclusion')
     })
 })
 
@@ -468,7 +609,7 @@ describe('edition, record fill and history lines', () => {
         })).toEqual([
             'Discovery method: Supplier notification',
             'Risk level: Negligible',
-            'Risk control: Planned update: next release'
+            'Risk control: Planned update (not yet in place): next release'
         ])
         expect(assessmentSummaryLines({ state: 'IN_TRIAGE', controls: [] })).toEqual([])
     })

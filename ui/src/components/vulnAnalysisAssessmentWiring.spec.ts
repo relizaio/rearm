@@ -29,7 +29,7 @@ describe.each(['./CreateVulnAnalysisModal.vue', './UpdateVulnAnalysisModal.vue']
 
     it.each([
         'assessmentInputOf', 'visibleAssessmentFields', 'validateControls', 'shownAssessmentForm',
-        'assessmentFieldsAvailable', 'DISCOVERY_METHOD_OPTIONS', 'RISK_LEVEL_OPTIONS', 'RISK_CONTROL_TYPE_OPTIONS', 'MAX_CONTROLS'
+        'assessmentFieldsAvailable', 'DISCOVERY_METHOD_OPTIONS', 'RISK_LEVEL_OPTIONS', 'controlTypeOptions', 'MAX_CONTROLS'
     ])('imports %s, which it uses', (name) => {
         expectImportedAndUsed(code, name)
     })
@@ -37,7 +37,9 @@ describe.each(['./CreateVulnAnalysisModal.vue', './UpdateVulnAnalysisModal.vue']
     it('binds each option list to its select', () => {
         expect(code).toMatch(/v-model:value="assessmentForm\.discoveryMethod"\s+:options="DISCOVERY_METHOD_OPTIONS"/)
         expect(code).toMatch(/v-model:value="assessmentForm\.riskLevel"\s+:options="RISK_LEVEL_OPTIONS"/)
-        expect(code).toMatch(/v-model:value="control\.type"\s+:options="RISK_CONTROL_TYPE_OPTIONS"/)
+        // FDAW-218 3.8: a row offers PLANNED_UPDATE only when it already holds it
+        expect(code).toMatch(/v-model:value="control\.type"\s+:options="controlTypeOptions\(control\.type\)"/)
+        expect(code).not.toContain('RISK_CONTROL_TYPE_OPTIONS')
     })
 
     it('gates the three controls on the edition not being OSS, then each on the state', () => {
@@ -91,9 +93,27 @@ describe.each(['./CreateVulnAnalysisModal.vue', './UpdateVulnAnalysisModal.vue']
         expect(residualBlock).toContain(':tip="FIELD_HELP.residualRisk"')
         expect(residualBlock).toContain(':tip="FIELD_HELP.residualRiskRationale"')
         expect(residualBlock).toContain(':tip="FIELD_HELP.riskFileReference"')
-        expect(residualBlock).toContain('label="Residual risk"')
+        expect(residualBlock).toContain('label="Residual risk conclusion"')
         expect(residualBlock).toContain('label="Residual risk rationale"')
         expect(residualBlock).toContain('label="Risk file reference (optional)"')
+    })
+
+    it('FDAW-218 T-13: the Update plan item sits right after the conclusion and before the rationale, bound and locked', () => {
+        expectImportedAndUsed(code, 'updatePlanOptions')
+        expectImportedAndUsed(code, 'updatePlanLocked')
+        expectImportedAndUsed(code, 'applyUpdatePlanRule')
+        expectImportedAndUsed(code, 'UPDATE_PLAN_LOCKED_NOTE')
+        expectImportedAndUsed(code, 'UPDATE_PLAN_NOT_NEEDED_NOTE')
+        const conclusion = residualBlock.indexOf('path="residualRiskAcceptability"')
+        const plan = residualBlock.indexOf('path="patchDisposition"')
+        expect(conclusion).toBeGreaterThanOrEqual(0)
+        expect(plan).toBeGreaterThan(conclusion)
+        expect(plan).toBeLessThan(residualBlock.indexOf('path="residualRiskRationale"'))
+        expect(residualBlock).toContain('label="Update plan" :tip="FIELD_HELP.patchDisposition"')
+        expect(residualBlock).toMatch(/v-model:value="assessmentForm\.patchDisposition"\s+:options="updatePlanOptions\(assessmentForm\.residualRiskAcceptability\)"\s+:disabled="updatePlanLocked\(assessmentForm\)"/)
+        expect(residualBlock).toMatch(/:options="RESIDUAL_RISK_OPTIONS"[\s\S]*?@update:value="onAcceptabilityChange"/)
+        expect(code).toMatch(/applyUpdatePlanRule\(assessmentForm\.value\)/)
+        expect(residualBlock).not.toContain('v-html')
     })
 
     it('FDAW-169 T-13: the marks, the legend and the missing list come from the gate mirror; no per-item warning', () => {
@@ -123,6 +143,11 @@ describe('the residual risk help texts say where the fields go (FDAW-162 F-3)', 
         expect(FDA_SUMMARY_ONLY).toBe('Printed in the vulnerability assessment summary of a regulatory package (fda/); not included in the VDR or VEX.')
         expect(FIELD_HELP.residualRisk.endsWith(' ' + FDA_SUMMARY_ONLY)).toBe(true)
         expect(FIELD_HELP.residualRiskRationale.endsWith(' ' + FDA_SUMMARY_ONLY)).toBe(true)
+        // FDAW-218: the update plan follows the same rule; the decided help texts lead
+        expect(FIELD_HELP.patchDisposition.startsWith('How the fix reaches devices in the field. FD&C Act 524B(b)(2): ')).toBe(true)
+        expect(FIELD_HELP.patchDisposition.endsWith(' ' + FDA_SUMMARY_ONLY)).toBe(true)
+        expect(FIELD_HELP.residualRisk.startsWith('Your risk management decision for this device with its controls in place: ')).toBe(true)
+        expect(FIELD_HELP.controls).toContain('A planned update is no longer offered as a kind')
         expect(FIELD_HELP.riskFileReference.endsWith(' ' + FDA_SUMMARY_ONLY + ' Do not enter internal links or credentials.')).toBe(true)
     })
 })
