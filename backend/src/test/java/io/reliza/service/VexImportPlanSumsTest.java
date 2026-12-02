@@ -115,6 +115,7 @@ class VexImportPlanSumsTest {
         svc.matcher = matcher;
         svc.verdictResolver = new ImportVerdictResolver();
         svc.vulnAnalysisService = mock(VulnAnalysisService.class);
+        svc.vulnerabilityRecordService = mock(VulnerabilityRecordService.class);
         proposals = mock(VexStatementProposalService.class);
         when(proposals.createProposal(any(), any())).thenAnswer(inv -> inv.getArgument(0));
         svc.proposalService = proposals;

@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -224,7 +225,7 @@ public class ArtifactServiceDirectStorageTagTest {
 	@Test
 	void everyDeclaredSha256RecordIsComparedInEitherOrder() throws Exception {
 		DigestRecord good = new DigestRecord(DigestAlgorithm.SHA_256, sha(A), DigestScope.ORIGINAL_FILE);
-		DigestRecord bad = new DigestRecord(DigestAlgorithm.SHA_256, "c".repeat(64), DigestScope.REARM);
+		DigestRecord bad = new DigestRecord(DigestAlgorithm.SHA_256, "c".repeat(64), DigestScope.ORIGINAL_FILE);
 		for (List<DigestRecord> order : List.of(List.of(good, bad), List.of(bad, good))) {
 			ArtifactDto dto = otherDto(null, order.toArray(DigestRecord[]::new));
 			RelizaException e = assertThrows(RelizaException.class, () -> upload(dto, A), "order " + order);
@@ -237,7 +238,7 @@ public class ArtifactServiceDirectStorageTagTest {
 	void twoDeclaredSha256RecordsThatBothMatchArePushed() throws Exception {
 		UUID row = upload(otherDto(null,
 				new DigestRecord(DigestAlgorithm.SHA_256, sha(A), DigestScope.ORIGINAL_FILE),
-				new DigestRecord(DigestAlgorithm.SHA_256, sha(A), DigestScope.REARM)), A);
+				new DigestRecord(DigestAlgorithm.SHA_256, sha(A).toUpperCase(Locale.ROOT), DigestScope.ORIGINAL_FILE)), A);
 
 		assertEquals(List.of(new Push(row + "-" + sha(A), sha(A))), pushes());
 	}

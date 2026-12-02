@@ -165,7 +165,12 @@ public class TeaPublicationService {
 
 	public enum TeaRideAlongStatus { PUBLISHED, SKIPPED_NO_RAW_BYTES, SKIPPED_NO_CHECKSUM,
 			SKIPPED_VERSION_NOT_INTEGER, SKIPPED_SIGNATURE_TYPE, SKIPPED_NO_DOWNLOAD_LINK, SKIPPED_LINK_NOT_HTTP_URL,
-			SKIPPED_VDR_SNAPSHOT }
+			SKIPPED_UNKNOWN_TYPE,
+			/**
+			 * SAFE-4 d14: a SAFETY_CONTEXT document is published only when every level it declares is the
+			 * level ReARM applies to the release (accepted, in effect, not overridden).
+			 */
+			SKIPPED_SAFETY_NOT_ACCEPTED, SKIPPED_VDR_SNAPSHOT }
 
 	/** The detail of a SKIPPED_VDR_SNAPSHOT outcome (FDAW-80): a fixed text with no name, uuid or exception text. */
 	static final String VDR_SNAPSHOT_SKIP_DETAIL = "a VDR snapshot stored by a release action is not published on TEA";
@@ -350,6 +355,7 @@ public class TeaPublicationService {
 	@Autowired private AuditService auditService;
 	@Autowired private TeaPublishLock teaPublishLock;
 	@Autowired private ComponentRepository componentRepository;
+	@Autowired private SafetyContextPublicationCheck safetyContextPublicationCheck;
 	/**
 	 * For the hide's cancel of publish at shipped's pending request (FDAW-36, 3.2 item 3). Null in
 	 * hand-built rigs: {@code commitHide} then cancels nothing.
@@ -1438,6 +1444,8 @@ public class TeaPublicationService {
 		if (null == inventory || inventory.isEmpty()) return out;
 		Map<UUID, ArtifactData> byId = new HashMap<>();
 		artifactService.getArtifactDataList(inventory).forEach(ad -> byId.put(ad.getUuid(), ad));
+		// SAFE-4 3.10.2: each release's own safety view is read once per publish
+		Map<UUID, SafetyContextService.ReleaseLevels> levelsByRelease = new HashMap<>();
 		Set<UUID> withheld = null == upstreamSnapshotGuard ? Set.of()
 				: upstreamSnapshotGuard.withheldFromPublication(ctx.rd().getOrg(), inventory);
 		int leftOut = 0;
@@ -1458,6 +1466,18 @@ public class TeaPublicationService {
 						ad.getDisplayIdentifier(), r.skip());
 				outcomes.add(new TeaRideAlongOutcome(ad.getUuid(), r.skip(), r.detail()));
 				continue;
+			}
+			// SAFE-4 d15: after rideAlong, so the unknown-type check stays first; checks the bytes TEA advertises
+			if (ArtifactType.SAFETY_CONTEXT == ad.getType()) {
+				SafetyContextPublicationCheck.DocumentReview review = safetyContextPublicationCheck.review(ctx.rd(), ad,
+						r.checksums(), levelsByRelease);
+				if (!review.publishable()) {
+					log.warn("TEA publication of release {}: artifact {} ({}) not published: {}", ctx.label(),
+							ad.getUuid(), ad.getDisplayIdentifier(), TeaRideAlongStatus.SKIPPED_SAFETY_NOT_ACCEPTED);
+					outcomes.add(new TeaRideAlongOutcome(ad.getUuid(), TeaRideAlongStatus.SKIPPED_SAFETY_NOT_ACCEPTED,
+							review.detail()));
+					continue;
+				}
 			}
 			UUID teaUuid = null != ad.getTeaUuid() ? ad.getTeaUuid() : artifactService.ensureTeaUuid(ad.getUuid(), wu);
 			TeaArtifactType type = TeaTransformerService.transformArtifactTypeToTea(ad.getType());
@@ -1536,6 +1556,12 @@ public class TeaPublicationService {
 	}
 
 	static RideAlong rideAlong(ArtifactData ad) {
+		// SAFE-11: checked first. This build cannot know the publication rules of a type a newer build
+		// added, so the artifact is never published from here (fail closed).
+		if (ArtifactType.UNKNOWN == ad.getType()) {
+			return RideAlong.skipped(TeaRideAlongStatus.SKIPPED_UNKNOWN_TYPE,
+					"type " + ad.getStoredTypeName() + " is not known to this server version");
+		}
 		// FDAW-80: a VDR snapshot carries the analyst's free text and never rides along, whatever the profile says
 		if (VdrSnapshotIdentity.isSnapshot(ad)) {
 			return RideAlong.skipped(TeaRideAlongStatus.SKIPPED_VDR_SNAPSHOT, VDR_SNAPSHOT_SKIP_DETAIL);

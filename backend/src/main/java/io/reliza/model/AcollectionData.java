@@ -13,6 +13,7 @@ import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonProperty;
 
 import io.reliza.common.Utils;
 import io.reliza.model.ArtifactData.ArtifactType;
@@ -22,7 +23,31 @@ import lombok.Data;
 @Data
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class AcollectionData extends RelizaDataParent implements RelizaObject {
-	public record VersionedArtifact(UUID artifactUuid, Long version, ArtifactType type) {}
+	/**
+	 * One artifact of a collection. The stored type name is kept verbatim (SAFE-11), so a collection
+	 * read with a name this build does not know is written back with it, and equality compares the
+	 * stored names.
+	 */
+	public record VersionedArtifact(UUID artifactUuid, Long version, @JsonProperty("type") String storedType) {
+		/**
+		 * @throws IllegalArgumentException for UNKNOWN, which is never stored
+		 */
+		public VersionedArtifact(UUID artifactUuid, Long version, ArtifactType type) {
+			this(artifactUuid, version, storedNameOf(type));
+		}
+
+		private static String storedNameOf(ArtifactType type) {
+			if (ArtifactType.UNKNOWN == type) {
+				throw new IllegalArgumentException("Artifact type UNKNOWN is never stored");
+			}
+			return (null == type) ? null : type.name();
+		}
+
+		/** The type: UNKNOWN when the stored name is not one this build knows. Not a component; GraphQL resolves through it. */
+		public ArtifactType type() {
+			return ArtifactType.fromStoredName(storedType);
+		}
+	}
 	public record DiffComponent(String purl, String version) {}
 	public record ArtifactChangelog (Set<DiffComponent> added, Set<DiffComponent> removed) {}
 	public record ArtifactComparison (ArtifactChangelog changelog, UUID comparedReleaseUuid) {}

@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -18,9 +19,11 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
@@ -48,6 +51,7 @@ import io.reliza.repositories.ReleaseArtifactIndexRepository;
 import io.reliza.repositories.SbomComponentRepository;
 import io.reliza.repositories.SbomComponentSupportAuditRepository;
 import io.reliza.repositories.SbomComponentSupportRepository;
+import io.reliza.service.SbomComponentService.ResolvedBom;
 
 /**
  * TEA-4: the sbom_components reconcile (and through it the Dependency-Track fan-out, which reads
@@ -169,9 +173,9 @@ class SbomComponentServiceSyntheticExclusionTest {
 
 	@SuppressWarnings("unchecked")
 	private Set<UUID> indexedCanonicals() {
-		ArgumentCaptor<Set<UUID>> set = ArgumentCaptor.forClass(Set.class);
-		verify(self).rebuildReleaseArtifactIndex(eq(rd.getUuid()), eq(ORG), set.capture(), anyBoolean());
-		return set.getValue();
+		ArgumentCaptor<Map<UUID, ResolvedBom>> resolved = ArgumentCaptor.forClass(Map.class);
+		verify(self).rebuildReleaseArtifactIndex(eq(rd.getUuid()), eq(ORG), resolved.capture(), anyBoolean(), anyInt());
+		return resolved.getValue().values().stream().map(ResolvedBom::canonical).collect(Collectors.toSet());
 	}
 
 	private HbomComponentService hbomService() {

@@ -75,15 +75,12 @@ public class UserDataFetcher {
 			@InputArgument("tosAccepted") Boolean acceptPolicies, 
 			@InputArgument("marketingAccepted") Boolean acceptMarketing,
 			@InputArgument("email") String email
-		) {
+		) throws RelizaException {
 		JwtAuthenticationToken auth = (JwtAuthenticationToken) SecurityContextHolder.getContext().getAuthentication();
 		User retU = null;
 		try {
 			UserData ud = userService.resolveUser(auth);
 		    retU = userService.parsePostSignupData(ud.getUuid(), acceptPolicies, acceptMarketing, email);
-		} catch (RelizaException re) {
-			log.error("Error on accepting user policies", re);
-		    throw new RuntimeException(re.getMessage());
 		} catch (UnsupportedEncodingException uee) {
 			log.error("Error with encoding on accepting user policies", uee);
 			throw new RuntimeException(uee.getMessage());

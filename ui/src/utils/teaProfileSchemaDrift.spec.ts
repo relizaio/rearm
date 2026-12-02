@@ -171,8 +171,12 @@ describe('TEA publication documents (TEA-5) and the edition gate', () => {
         }
     })
 
+    // Present in the UI before the Pro schema; remove each once rearm-saas main has it.
+    // SKIPPED_UNKNOWN_TYPE: SAFE-11. SKIPPED_SAFETY_NOT_ACCEPTED: the SAFETY_CONTEXT review-state rule.
+    const TRANSITION_RIDE_ALONG_STATUSES = ['SKIPPED_UNKNOWN_TYPE', 'SKIPPED_SAFETY_NOT_ACCEPTED']
+
     it.runIf(proSchema)('the ride-along statuses equal the Pro TeaRideAlongStatus, and every one but PUBLISHED has a summary label', () => {
-        const pro = enumValuesOf(proSchema!, 'TeaRideAlongStatus')
+        const pro = [...new Set([...enumValuesOf(proSchema!, 'TeaRideAlongStatus'), ...TRANSITION_RIDE_ALONG_STATUSES])]
         expect([...TEA_RIDE_ALONG_STATUSES].sort()).toEqual([...pro].sort())
         expect(Object.keys(TEA_RIDE_ALONG_SKIP_LABELS).sort()).toEqual(pro.filter(v => v !== 'PUBLISHED').sort())
     })

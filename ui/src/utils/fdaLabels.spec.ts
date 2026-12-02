@@ -51,9 +51,9 @@ describe('the tables, each compared whole', () => {
         expect(Object.keys(HISTORY_SCOPE_LABELS)).toHaveLength(23)
     })
 
-    it('ARTIFACT_TYPE_LABELS: the 28 artifact types, in the order of ARTIFACT_TYPES', () => {
+    it('ARTIFACT_TYPE_LABELS: the 29 artifact types, in the order of ARTIFACT_TYPES', () => {
         expect(ARTIFACT_TYPE_LABELS).toEqual({
-            BOM: 'BOM', ATTESTATION: 'Attestation', VDR: 'VDR', BOV: 'BOV', VEX: 'VEX', USER_DOCUMENT: 'User document',
+            BOM: 'BOM', ATTESTATION: 'Attestation', VDR: 'VDR', BOV: 'BOV', VEX: 'VEX', SAFETY_CONTEXT: 'Safety context', USER_DOCUMENT: 'User document',
             DEVELOPMENT_DOCUMENT: 'Development document', PROJECT_DOCUMENT: 'Project document',
             MARKETING_DOCUMENT: 'Marketing document', TEST_REPORT: 'Test report', CODE_SCANNING_RESULT: 'Code scanning result',
             SARIF: 'SARIF', BUILD_META: 'Build metadata', CERTIFICATION: 'Certification', FORMULATION: 'Formulation',
@@ -94,7 +94,7 @@ describe('the tables, each compared whole', () => {
                 n++
             }
         }
-        expect(n).toBe(2 + 4 + 23 + 28 + 2 + 7)
+        expect(n).toBe(2 + 4 + 23 + 29 + 2 + 7)
         expectSweepControl()
         expect('NO_COMMITTED_END_OF_SUPPORT').toMatch(ENUM_RE)
     })

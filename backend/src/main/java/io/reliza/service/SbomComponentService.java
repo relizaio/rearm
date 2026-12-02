@@ -4,7 +4,10 @@
 package io.reliza.service;
 
 import java.nio.charset.StandardCharsets;
+import java.sql.SQLException;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -25,6 +28,7 @@ import java.util.TreeSet;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+import org.hibernate.JDBCException;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
@@ -50,8 +54,6 @@ import io.reliza.model.AcollectionData.ArtifactChangelog;
 import io.reliza.model.AcollectionData.DiffComponent;
 import io.reliza.model.Artifact;
 import io.reliza.model.ArtifactCanonicalMap;
-import io.reliza.model.ArtifactData.DigestRecord;
-import io.reliza.model.ArtifactData.DigestScope;
 import io.reliza.model.ArtifactData;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.model.ArtifactSbomComponent;
@@ -100,6 +102,7 @@ import io.reliza.model.Rebom.ParsedBomComponent;
 import io.reliza.model.Rebom.ParsedBomDependency;
 import io.reliza.repositories.ArtifactCanonicalMapRepository;
 import io.reliza.repositories.ArtifactCanonicalMapRepository.PendingCanonicalForm;
+import io.reliza.repositories.ArtifactRepository;
 import io.reliza.repositories.ArtifactSbomComponentRepository;
 import io.reliza.repositories.ReleaseArtifactIndexRepository;
 import io.reliza.repositories.ReleaseRepository;
@@ -109,6 +112,14 @@ import io.reliza.repositories.SbomComponentRepository.CanonicalPurlRow;
 import io.reliza.repositories.SbomComponentSupportAuditRepository;
 import io.reliza.repositories.SbomComponentSupportRepository;
 import io.reliza.repositories.SbomComponentSupportRepository.SupportPayloadRow;
+import io.reliza.service.CanonicalContentPolicy.CanonicalDecision;
+import io.reliza.service.CanonicalContentPolicy.CanonicalOutcome;
+import io.reliza.service.CanonicalContentPolicy.LegacyDigest;
+import io.reliza.service.CanonicalContentPolicy.LegacyDigestState;
+import io.reliza.service.CanonicalContentPolicy.RearmDigest;
+import io.reliza.service.CanonicalContentPolicy.RearmDigestState;
+import io.reliza.service.CanonicalContentPolicy.ResolutionFacts;
+import io.reliza.service.CanonicalContentPolicy.ResolutionSkip;
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -131,6 +142,11 @@ import lombok.extern.slf4j.Slf4j;
  * canonical artifacts have already been parsed by a prior reconcile —
  * existence check via {@code ArtifactSbomComponentRepository.existsByCanonicalArtifactUuid}
  * avoids re-parsing identical content across releases.
+ *
+ * <p>Since SAFE-12 "content-addressed" means keyed by the recorded content digest: each
+ * {@code artifact_canonical_map} row records the REARM digest of the content its canonical
+ * holds, and an artifact re-uploaded in place with other content moves to another canonical
+ * (see {@link #resolveCanonicalForContent}) instead of keeping the parse of its first upload.
  */
 @Slf4j
 @Service
@@ -162,8 +178,13 @@ public class SbomComponentService {
 	// @Lazy: the post-reconcile pipeline calls back into AcollectionService for
 	// the snapshot resolve + changelog cache; lazy keeps startup wiring cycle-safe.
 	@Autowired @Lazy private AcollectionService acollectionService;
+	// @Lazy: SAFE-3 REQ-303 hook after a completed reconcile; the recheck service reaches this
+	// service back through SafetyContextService, so lazy keeps startup wiring cycle-safe.
+	@Autowired @Lazy private SafetyContextRecheckService safetyContextRecheckService;
 	@Autowired private ReleaseRepository releaseRepository;
 	@Autowired private ComponentKindPolicy componentKindPolicy;
+	@Autowired private CanonicalContentLocks canonicalContentLocks;
+	@Autowired private ArtifactRepository artifactRepository;
 	@Autowired private SupportBulkActService supportBulkActService;
 	@Autowired private SbomComponentOverlayRepository sbomComponentOverlayRepository;
 	// @Lazy: the rule pass writes overlay rows through SbomComponentOverlayService, which reads this service.
@@ -296,14 +317,79 @@ public class SbomComponentService {
 	}
 
 	/**
+	 * SAFE-3 REQ-320: {@link #requestReconcile} (its scannable check kept) for each release, in
+	 * ascending uuid order, so one transaction marks release rows in one lock order.
+	 */
+	public void requestReconcileOf(Collection<UUID> releases) {
+		if (releases == null || releases.isEmpty()) return;
+		TreeSet<UUID> ordered = releases.stream().filter(Objects::nonNull)
+				.collect(Collectors.toCollection(TreeSet::new));
+		ordered.forEach(this::requestReconcile);
+	}
+
+	/**
+	 * SAFE-3 REQ-319 (c), REQ-320: the releases of {@code org} whose inventory reads the
+	 * deliverable (a variant's outbound list, or a release's inbound list).
+	 */
+	public void requestReconcileForDeliverable(UUID deliverable, UUID org) {
+		if (deliverable == null || org == null) return;
+		Set<UUID> releases = new HashSet<>(releaseRepository.findReleaseUuidsByDeliverableOutbound(
+				deliverable.toString(), org.toString()));
+		releases.addAll(releaseRepository.findReleaseUuidsByInboundDeliverable(deliverable.toString(), org.toString()));
+		requestReconcileOf(releases);
+	}
+
+	/**
+	 * SAFE-3 REQ-319 (d), REQ-320: the releases of {@code org} referencing the source code entry,
+	 * of every component (a superset of those whose component filter reads the changed artifact).
+	 */
+	public void requestReconcileForSce(UUID sce, UUID org) {
+		if (sce == null || org == null) return;
+		requestReconcileOf(releaseRepository.findReleaseUuidsBySce(sce.toString(), org.toString()));
+	}
+
+	/**
+	 * SAFE-3 REQ-321, REQ-320: every release of {@code org} holding the artifact: directly, through
+	 * a source code entry, through a deliverable in a variant's outbound list or a release's inbound
+	 * list, and as a synthetic artifact. The gather's SCE and deliverable statements carry no org
+	 * predicate, so the ids are hydrated through the org-bound light read before any is marked.
+	 */
+	public void requestReconcileForArtifact(UUID artifact, UUID org) {
+		if (artifact == null || org == null) return;
+		Set<UUID> candidates = new HashSet<>(sharedReleaseService.gatherReleaseIdsForArtifacts(List.of(artifact), org));
+		candidates.addAll(releaseRepository.findReleaseUuidsByInboundDeliverableArtifact(artifact.toString(), org.toString()));
+		List<UUID> inOrg = sharedReleaseService.getReleaseDataListLight(candidates, org).stream()
+				.map(ReleaseData::getUuid).toList();
+		requestReconcileOf(inOrg);
+	}
+
+	/**
 	 * The dequeue half of the rule above: a release that is not scanned but already sits in the
 	 * queue (queued before RD4-11, or by a path that wrote the marker directly) has its marker
-	 * dropped instead of being reconciled. Returns whether it was dropped.
+	 * dropped instead of being reconciled. Returns whether it was not scannable (and so skipped).
+	 *
+	 * <p>SAFE-3 REQ-302/REQ-303: the drop is unconditional ({@code dropSbomReconcileMarker} strips
+	 * every sbomReconcile* key, the pass keys included); when it dropped a marker the safety hook
+	 * runs, since no reconcile is coming for this release.
 	 */
 	public boolean dropIfNotScannable(UUID releaseUuid) {
 		if (componentKindPolicy.isScannableRelease(releaseUuid)) return false;
-		releaseRepository.clearSbomReconcileRequested(releaseUuid);
+		if (releaseRepository.dropSbomReconcileMarker(releaseUuid) == 1) {
+			runSafetyHook(releaseUuid);
+		}
 		return true;
+	}
+
+	/**
+	 * SAFE-3 REQ-303: best-effort safety recheck after a reconcile completed, a marker was
+	 * dropped, or a forced reconcile finished. A failure is logged and never stops the caller.
+	 */
+	private void runSafetyHook(UUID releaseUuid) {
+		try {
+			safetyContextRecheckService.afterReconcile(releaseUuid);
+		} catch (Exception e) {
+			log.error("Safety context recheck after reconcile failed for release {}", releaseUuid, e);
+		}
 	}
 
 	public void processPendingReconciles(int batchLimit) {
@@ -352,6 +438,9 @@ public class SbomComponentService {
 					processed++;
 					continue;
 				}
+				// SAFE-3 REQ-302: stamp the pass before it reads the release, so a request made
+				// from here on is recorded and keeps the marker at the clear below.
+				releaseRepository.stampSbomReconcilePassStarted(releaseUuid);
 				int skippedArts = self.reconcileReleaseSbomComponents(releaseUuid);
 				if (skippedArts > 0) {
 					// Incomplete pass: keep the queue marker and back off on
@@ -369,13 +458,20 @@ public class SbomComponentService {
 					processed++;
 					continue;
 				}
-				releaseRepository.clearSbomReconcileRequested(releaseUuid);
-				// The release's full inventory is now rebuilt — the natural
-				// "all BOMs reconciled" moment. Run the post-reconcile pipeline:
-				// refresh the acollection snapshot, recompute the changelog cache,
-				// and fire the once-per-release notification. Best-effort; won't
-				// disturb the drain.
-				postReconcileBomDiff(releaseUuid);
+				if (releaseRepository.clearSbomReconcileRequested(releaseUuid) == 1) {
+					// The release's full inventory is now rebuilt - the natural
+					// "all BOMs reconciled" moment. Run the post-reconcile pipeline:
+					// refresh the acollection snapshot, recompute the changelog cache,
+					// and fire the once-per-release notification. Best-effort; won't
+					// disturb the drain.
+					postReconcileBomDiff(releaseUuid);
+					runSafetyHook(releaseUuid);
+				} else {
+					// SAFE-3 REQ-302: a request arrived during the pass; keep the marker
+					// (and its FIFO position) so the next tick re-runs the pass.
+					releaseRepository.requeueSbomReconcile(releaseUuid);
+					log.debug("SBOM reconcile of release {} re-requested during the pass; re-queued", releaseUuid);
+				}
 				processed++;
 			} catch (Exception e) {
 				int nextAttempt = releaseRepository.findById(releaseUuid)
@@ -410,9 +506,11 @@ private static int currentReconcileFailureCount(Release r) {
 	 * {@code release_artifact_index} entries to point at the resolved
 	 * canonical set, and stamp {@code releases.sbom_schema_version}.
 	 *
-	 * <p>The artifact rows are content-addressed and immutable. A reconcile
-	 * on another release that shares the same BOM content reuses them
-	 * without re-parsing.
+	 * <p>The artifact rows are keyed by the recorded content digest and
+	 * immutable (SAFE-12): a canonical's rows never change after its parse, and
+	 * an artifact whose content changed moves to another canonical
+	 * ({@link #resolveCanonicalForContent}). A reconcile on another release that
+	 * shares the same BOM content reuses them without re-parsing.
 	 *
 	 * <p>This outer method is intentionally NOT {@code @Transactional}. Each
 	 * artifact's parse + persist happens in its own short-lived transaction
@@ -427,8 +525,12 @@ private static int currentReconcileFailureCount(Release r) {
 	 * single-transaction rebuild step at the tail.
 	 *
 	 * @return the number of BOM artifacts that were SKIPPED this pass (a
-	 *   referenced artifact row that couldn't be read, or a BOM-type
-	 *   artifact with no internalBom yet). A non-zero return means the
+	 *   referenced artifact row that couldn't be read, or a row
+	 *   {@link #reconcileRole} reads as {@link ReconcileRole#RETRY}: a
+	 *   REARM-stored BOM without internalBom that has a BOM format or no
+	 *   stored-file record). A BOM document ReARM stored without a BOM
+	 *   format ({@link ReconcileRole#NOT_INVENTORY}) is not a skip: it is
+	 *   counted and recorded with the index (SAFE-36). A non-zero return means the
 	 *   release's component inventory is incomplete: the caller must NOT
 	 *   clear the reconcile-queue marker, so the pass is retried. Without
 	 *   this, a transient read anomaly during one pass silently and
@@ -451,8 +553,9 @@ private static int currentReconcileFailureCount(Release r) {
 					"reconcileReleaseSbomComponents: release " + releaseUuid + " has no org");
 		}
 
-		Set<UUID> canonicalArtifactSet = new LinkedHashSet<>();
+		Map<UUID, ResolvedBom> resolved = new LinkedHashMap<>();
 		int skipped = 0;
+		int notAnalysable = 0;
 
 		for (UUID artifactUuid : collectBomArtifactUuids(rd)) {
 			Optional<ArtifactData> oad = artifactService.getArtifactData(artifactUuid);
@@ -467,49 +570,68 @@ private static int currentReconcileFailureCount(Release r) {
 				continue;
 			}
 			ArtifactData ad = oad.get();
-			if (ad.getInternalBom() == null || ad.getInternalBom().id() == null) {
-				// Non-BOM artifact types (signatures, certificates, scan
-				// results) legitimately have no internalBom — this branch is
-				// their intended filter and stays silent. So do BOM artifacts
-				// without a REARM-stored file: a metadata-only BOM
-				// (downloadLinks, no upload) or an externally-stored one never
-				// gets a rebom side, so "no internalBom" is its permanent,
-				// correct state — counting it as a skip put the release in an
-				// endless retry loop and deferred its bomDiff forever
-				// (caught by the e2e harness's metadata-only-BOM scenario on
-				// first deploy). Only a REARM-stored BOM whose rebom id is
-				// missing indicates an incomplete upload worth retrying.
-				if (ad.getType() == ArtifactData.ArtifactType.BOM
-						&& ad.getStoredIn() == ArtifactData.StoredIn.REARM) {
-					log.warn("SBOM reconcile of release {}: REARM-stored BOM artifact {} has no internalBom — pass will be retried",
+			switch (reconcileRole(ad)) {
+				case NOT_INVENTORY -> {
+					// Not inventory and not a skip (SAFE-36): non-BOM types, metadata-only or externally
+					// stored BOMs (no internalBom is their permanent, correct state), and a BOM document
+					// ReARM stored without a BOM format, which rebom is never asked to analyse. Only
+					// the last is logged and counted.
+					if (ad.getType() == ArtifactData.ArtifactType.BOM
+							&& ad.getStoredIn() == ArtifactData.StoredIn.REARM) {
+						log.info("SBOM reconcile of release {}: BOM artifact {} is stored without a BOM format; not inventory",
+								releaseUuid, artifactUuid);
+						notAnalysable++;
+					}
+					continue;
+				}
+				case RETRY -> {
+					// A REARM-stored BOM that lost its file reference or its rebom pointer (legacy
+					// damage, see reconcileRole): fail closed, the pass is retried.
+					log.warn("SBOM reconcile of release {}: REARM-stored BOM artifact {} has no internalBom -- pass will be retried",
 							releaseUuid, artifactUuid);
 					skipped++;
+					continue;
+				}
+				case SYNTHETIC_LISTED -> {
+					// A document ReARM generated belongs in ReleaseData.syntheticArtifacts, which this
+					// collector never reads; one sitting in an inventory list is not inventory either.
+					log.warn("[SYNTHETIC-IN-INVENTORY] SBOM reconcile of release {}: synthetic artifact {} is listed as inventory; not reconciled",
+							releaseUuid, artifactUuid);
+					continue;
+				}
+				case INVENTORY -> {
+					// resolved and parsed below
+				}
+			}
+
+			CanonicalResolution r = resolveCanonicalForContent(ad, orgUuid, releaseUuid);
+			if (r.skipped()) {
+				// Not resolved this pass (rebom down, content not proven, retries exhausted): the
+				// artifact keeps naming its old canonical with the complete old set (F-4), and the
+				// skip keeps the release's marker. A first sight without a row is left out, as before.
+				skipped++;
+				if (r.canonical() != null) {
+					resolved.put(artifactUuid, new ResolvedBom(r.canonical(), null, r.contentKey(), false, r.loaded()));
 				}
 				continue;
 			}
-			if (ad.getInternalBom().belongsTo() == Utils.ArtifactBelongsTo.SYNTHETIC) {
-				// A document ReARM generated belongs in ReleaseData.syntheticArtifacts, which this
-				// collector never reads; one sitting in an inventory list is not inventory either.
-				log.warn("[SYNTHETIC-IN-INVENTORY] SBOM reconcile of release {}: synthetic artifact {} is listed as inventory; not reconciled",
-						releaseUuid, artifactUuid);
+			UUID canonicalArtifactUuid = r.canonical();
+			resolved.put(artifactUuid, new ResolvedBom(canonicalArtifactUuid, r.digest(), r.contentKey(), true, r.loaded()));
+			if (r.digest() != null) {
+				// Resolved by content: the move transaction already wrote the canonical's rows when it
+				// had none (parse first, one commit), so there is nothing left to parse here.
 				continue;
 			}
 
-			UUID canonicalArtifactUuid = resolveCanonicalArtifact(ad, orgUuid);
-			canonicalArtifactSet.add(canonicalArtifactUuid);
-
-			// Skip the parse if this canonical's component graph is already on disk.
-			// The artifact_sbom_components rows are content-addressed and immutable;
-			// BEAR enrichment never changes the component set, only licenses — which
-			// are pulled into sbom_components out-of-band by the enrichment puller,
-			// so a re-parse here is unnecessary.
+			// No REARM digest (O1, O2): today's path. Skip the parse if this canonical's
+			// component graph is already on disk.
 			if (artifactSbomComponentRepository.existsByCanonicalArtifactUuid(canonicalArtifactUuid)) {
 				continue;
 			}
 
 			// Each artifact's parse runs in its own @Transactional via the Spring
 			// proxy. The local ParsedBom + aggregation Maps inside the call are
-			// fully GC-eligible the moment that transaction commits — they don't
+			// fully GC-eligible the moment that transaction commits -- they don't
 			// have to wait for the whole release reconcile to finish.
 			if (self.parseAndUpsertArtifactSbomComponents(ad, canonicalArtifactUuid, orgUuid)) {
 				// TPF-114 W4: the map row was committed before these component rows,
@@ -519,17 +641,70 @@ private static int currentReconcileFailureCount(Release r) {
 				requeueFanOutForParsedCanonical(orgUuid, canonicalArtifactUuid);
 			} else {
 				// rebom couldn't serve the parsed BOM this pass (already
-				// warn-logged inside) — count as a skip so the pass retries.
+				// warn-logged inside) -- count as a skip so the pass retries.
 				skipped++;
 			}
 		}
 
 		// Index rebuild always runs (wholesale replacement is idempotent), but
-		// the schema-version cookie is only stamped on a complete pass — a
+		// the schema-version cookie is only stamped on a complete pass -- a
 		// stamped release is never revisited by cookie-driven catch-up, so
-		// stamping over skips would make the gap permanent.
-		self.rebuildReleaseArtifactIndex(releaseUuid, orgUuid, canonicalArtifactSet, skipped == 0);
+		// stamping over skips would make the gap permanent. A mapping or a
+		// committed digest that moved during the pass (REQ-1210) counts as one
+		// more skip, so the drain keeps the marker.
+		if (self.rebuildReleaseArtifactIndex(releaseUuid, orgUuid, resolved, skipped == 0, notAnalysable)) {
+			skipped++;
+		}
 		return skipped;
+	}
+
+	/**
+	 * How the SBOM reconcile reads one artifact it collected (SAFE-36): inventory, a synthetic
+	 * document listed as inventory, not inventory, or a row whose pass is retried.
+	 */
+	public enum ReconcileRole { INVENTORY, SYNTHETIC_LISTED, NOT_INVENTORY, RETRY }
+
+	/**
+	 * The reconcile role of an artifact row, from the row alone (SAFE-36 REQ-3600), in order:
+	 * <ol>
+	 * <li>an {@code internalBom} with an id wins: {@link ReconcileRole#SYNTHETIC_LISTED} when it
+	 * belongs to SYNTHETIC, else {@link ReconcileRole#INVENTORY}, whatever the type, format,
+	 * digest records and status;</li>
+	 * <li>a type BOM row stored in REARM: {@link ReconcileRole#RETRY} when it has a BOM format
+	 * ({@link ArtifactService#rebomStoreable}), RETRY when it has no {@code OCI_STORAGE} digest
+	 * record, else {@link ReconcileRole#NOT_INVENTORY};</li>
+	 * <li>every other row: NOT_INVENTORY.</li>
+	 * </ol>
+	 * A format-less REARM BOM is never sent to rebom, and its {@code OCI_STORAGE} record says
+	 * ReARM stored a file: the current writers of that shape are a user BOM upload with no
+	 * detectable format (the upload's direct leg), an ingested document rebom could not analyse
+	 * and an ingested TEA BOM outside the SBOM class ({@code UpstreamDocumentIngestion}). It is
+	 * final and not inventory. The RETRY shapes are legacy damage no current writer produces:
+	 * a REARM BOM with a format but no rebom pointer ({@code [BOM-POINTER-MISSING]}, logged by
+	 * {@code AcollectionService}), and a format-less one without a stored-file record (the no-file
+	 * writes {@code ArtifactService.rejectReArmStorageWithoutFile} now refuses). Retrying them
+	 * fails closed.
+	 */
+	public static ReconcileRole reconcileRole(ArtifactData ad) {
+		if (ad.getInternalBom() != null && ad.getInternalBom().id() != null) {
+			return ad.getInternalBom().belongsTo() == Utils.ArtifactBelongsTo.SYNTHETIC
+					? ReconcileRole.SYNTHETIC_LISTED : ReconcileRole.INVENTORY;
+		}
+		if (ad.getType() == ArtifactData.ArtifactType.BOM && ad.getStoredIn() == ArtifactData.StoredIn.REARM) {
+			if (ArtifactService.rebomStoreable(ad.getType(), ad.getBomFormat())) return ReconcileRole.RETRY;
+			if (!hasStoredFileRecord(ad)) return ReconcileRole.RETRY;
+			return ReconcileRole.NOT_INVENTORY;
+		}
+		return ReconcileRole.NOT_INVENTORY;
+	}
+
+	/** Whether the row carries a digest record with scope {@code OCI_STORAGE}; null-safe over the set and each scope. */
+	private static boolean hasStoredFileRecord(ArtifactData ad) {
+		if (ad.getDigestRecords() == null) return false;
+		for (ArtifactData.DigestRecord dr : ad.getDigestRecords()) {
+			if (dr != null && dr.scope() == ArtifactData.DigestScope.OCI_STORAGE) return true;
+		}
+		return false;
 	}
 
 	/** TPF-114 W4, see the call site; a failure is logged and does not fail the reconcile. */
@@ -545,20 +720,70 @@ private static int currentReconcileFailureCount(Release r) {
 	/**
 	 * Wipe and rewrite {@code release_artifact_index} for one release, then
 	 * stamp {@code releases.sbom_schema_version}. Runs as its own
-	 * transaction so the entity manager's L1 cache is fresh — separate
-	 * from any per-artifact parse transactions that ran earlier in the
+	 * transaction so the entity manager's L1 cache is fresh -- separate
+	 * from any per-artifact transactions that ran earlier in the
 	 * release's reconcile.
 	 *
 	 * <p>The release's BOM artifact set may have shifted since the last
-	 * reconcile (a deliverable detached, a new SCE artifact added, etc.) —
+	 * reconcile (a deliverable detached, a new SCE artifact added, etc.) --
 	 * wholesale replacement keeps the index in sync with the current
 	 * artifact set.
+	 *
+	 * <p>Drift check (SAFE-12 REQ-1210): the transaction first takes the content
+	 * keys of what the pass resolved (no row lock), so under them no row of a
+	 * resolved digest can move and no canonical of one can lose its rows. It then
+	 * re-reads the artifacts' map rows and committed REARM records; when a
+	 * canonical differs from what the pass used, a row is missing, or a current
+	 * entry's committed record differs from the one it loaded, the index is
+	 * written from the re-read canonicals, the release is not stamped, and the
+	 * method returns true.
+	 *
+	 * <p>SAFE-36 REQ-3609: also records {@code notAnalysableBomCount}, the BOM documents
+	 * the pass read that ReARM stored but could not analyse, in
+	 * {@code flow_control.sbomNotAnalysableBomCount} (the key removed at 0), whatever
+	 * {@code complete} and the drift are.
+	 *
+	 * @return true when the pass drifted (the caller counts one more skip)
 	 */
 	@Transactional
-	public void rebuildReleaseArtifactIndex(UUID releaseUuid, UUID orgUuid, Set<UUID> canonicalArtifactSet,
-			boolean complete) {
+	public boolean rebuildReleaseArtifactIndex(UUID releaseUuid, UUID orgUuid, Map<UUID, ResolvedBom> resolved,
+			boolean complete, int notAnalysableBomCount) {
+		Map<UUID, ResolvedBom> entries = resolved == null ? Map.of() : resolved;
+		canonicalContentLocks.lockKeys(orgUuid, entries.values().stream()
+				.map(ResolvedBom::contentKey).filter(Objects::nonNull).distinct().toList());
+
+		boolean drift = false;
+		Set<UUID> canonicalArtifactSet = new LinkedHashSet<>();
+		if (!entries.isEmpty()) {
+			String uuids = joinUuids(entries.keySet());
+			Map<UUID, UUID> rowCanonical = new HashMap<>();
+			for (ArtifactCanonicalMapRepository.ArtifactRow row
+					: artifactCanonicalMapRepository.findRowsForArtifacts(orgUuid, uuids)) {
+				rowCanonical.put(row.getArtifactUuid(), row.getCanonicalArtifactUuid());
+			}
+			Map<UUID, List<String>> committedValues = new HashMap<>();
+			for (ArtifactRepository.ArtifactRearmDigest rec : artifactRepository.findRearmDigests(uuids)) {
+				committedValues.computeIfAbsent(rec.getArtifactUuid(), k -> new ArrayList<>()).add(rec.getDigest());
+			}
+			for (Map.Entry<UUID, ResolvedBom> e : entries.entrySet()) {
+				ResolvedBom rb = e.getValue();
+				UUID current = rowCanonical.get(e.getKey());
+				if (current == null) {
+					drift = true;
+					continue;
+				}
+				if (!current.equals(rb.canonical())) drift = true;
+				canonicalArtifactSet.add(current);
+				if (rb.current()) {
+					RearmDigest committed = CanonicalContentPolicy.rearmDigestOfValues(
+							committedValues.getOrDefault(e.getKey(), List.of()));
+					if (!CanonicalContentPolicy.sameRecord(rb.loaded(), committed)) drift = true;
+				}
+			}
+		}
+
 		releaseArtifactIndexRepository.deleteAllByOrgAndReleaseUuid(orgUuid, releaseUuid);
-		if (canonicalArtifactSet != null && !canonicalArtifactSet.isEmpty()) {
+		if (!canonicalArtifactSet.isEmpty()) {
 			List<ReleaseArtifactIndex> rows = new ArrayList<>(canonicalArtifactSet.size());
 			for (UUID canonical : canonicalArtifactSet) {
 				ReleaseArtifactIndex idx = new ReleaseArtifactIndex();
@@ -569,9 +794,17 @@ private static int currentReconcileFailureCount(Release r) {
 			}
 			saveAllChunked(rows, releaseArtifactIndexRepository::saveAll);
 		}
-		// Only stamp the cookie when every BOM artifact was ingested — see
+		// SAFE-36 REQ-3609: on every pass, complete or not, so the count describes the same
+		// artifact set as the index just written.
+		releaseRepository.updateSbomNotAnalysableBomCount(releaseUuid, notAnalysableBomCount);
+		if (drift) {
+			log.info("SBOM reconcile of release {}: a mapping or a committed digest moved during the pass; index written from the current rows, release not stamped",
+					releaseUuid);
+		}
+		// Only stamp the cookie when every BOM artifact was ingested -- see
 		// reconcileReleaseSbomComponents' return contract.
-		if (complete) markReleaseReconciled(releaseUuid);
+		if (complete && !drift) markReleaseReconciled(releaseUuid);
+		return drift;
 	}
 
 	// ===================================================================
@@ -966,15 +1199,39 @@ private static int currentReconcileFailureCount(Release r) {
 	}
 
 	/**
-	 * Resolve a representative BOM id for a canonical sbom_component: pick any
-	 * artifact that declares it, map to its canonical artifact, and read that
-	 * artifact's internal BOM id. Null when no such artifact / BOM exists.
+	 * Resolve a representative BOM id for a canonical sbom_component (REQ-1215): from the canonical
+	 * of a component row declaring it, page the canonical's map rows of the org and take the first
+	 * artifact whose current record is SINGLE with the row's content digest (a null row digest
+	 * accepts the artifact as before); its internal BOM id is the BOM to fetch. A content key is not
+	 * an artifact uuid, and a legacy canonical's own artifact may now hold other content. With no
+	 * match, the canonical uuid is read as an artifact, as before. Null when nothing resolves.
 	 */
 	private UUID resolveBomForComponent(UUID orgUuid, UUID sbomComponentUuid) {
-		return artifactSbomComponentRepository
+		Optional<UUID> canonical = artifactSbomComponentRepository
 				.findFirstByOrgAndSbomComponentUuid(orgUuid, sbomComponentUuid)
-				.map(ArtifactSbomComponent::getCanonicalArtifactUuid)
-				.flatMap(artifactService::getArtifactData)
+				.map(ArtifactSbomComponent::getCanonicalArtifactUuid);
+		if (canonical.isEmpty()) return null;
+		ZonedDateTime afterCreated = BEFORE_ANY_ROW;
+		UUID afterUuid = ZERO_UUID;
+		while (true) {
+			List<ArtifactCanonicalMapRepository.CanonicalMember> page = artifactCanonicalMapRepository
+					.findArtifactsOfCanonical(orgUuid, canonical.get(), afterCreated, afterUuid, ENRICHMENT_MEMBER_PAGE);
+			if (page == null || page.isEmpty()) break;
+			for (ArtifactCanonicalMapRepository.CanonicalMember m : page) {
+				Optional<ArtifactData> oad = artifactService.getArtifactData(m.getArtifactUuid());
+				if (oad.isEmpty() || oad.get().getInternalBom() == null || oad.get().getInternalBom().id() == null) continue;
+				if (m.getContentDigest() != null) {
+					RearmDigest rd = CanonicalContentPolicy.rearmDigest(oad.get().getDigestRecords());
+					if (rd.state() != RearmDigestState.SINGLE || !m.getContentDigest().equals(rd.digest())) continue;
+				}
+				return oad.get().getInternalBom().id();
+			}
+			if (page.size() < ENRICHMENT_MEMBER_PAGE) break;
+			ArtifactCanonicalMapRepository.CanonicalMember last = page.get(page.size() - 1);
+			afterCreated = last.getCreatedDate().atZone(ZoneOffset.UTC);
+			afterUuid = last.getUuid();
+		}
+		return canonical.flatMap(artifactService::getArtifactData)
 				.map(ad -> ad.getInternalBom() != null ? ad.getInternalBom().id() : null)
 				.orElse(null);
 	}
@@ -1113,16 +1370,18 @@ private static int currentReconcileFailureCount(Release r) {
 	/**
 	 * Parse one canonical artifact's BOM via rebom and write the
 	 * per-component {@code artifact_sbom_components} rows. Called only
-	 * when the canonical's rows don't already exist on disk.
+	 * when the canonical's rows don't already exist on disk, and since
+	 * SAFE-12 only for an artifact without a REARM digest (a digest-bearing
+	 * artifact is parsed by the proven fetch and written in its move
+	 * transaction, {@link #applyCanonicalMove}).
 	 *
 	 * <p>Annotated {@code @Transactional} so each canonical's persist runs
-	 * in its own short-lived session — see {@link #reconcileReleaseSbomComponents}
+	 * in its own short-lived session -- see {@link #reconcileReleaseSbomComponents}
 	 * for why the outer method dropped the transaction wrapper. Must be
 	 * called through Spring's proxy ({@code self.*}) for the annotation to
 	 * fire.
-	 */
-	/**
-	 * @return true when the parse output was upserted (an empty BOM counts —
+	 *
+	 * @return true when the parse output was upserted (an empty BOM counts --
 	 *   zero components is a legitimate parse); false when the parsed BOM
 	 *   could not be fetched from rebom, so the caller can treat the
 	 *   artifact as skipped-this-pass instead of silently complete.
@@ -1140,8 +1399,17 @@ private static int currentReconcileFailureCount(Release r) {
 			return false;
 		}
 		if (parsed == null) return false;
+		// The raw ParsedBom can be tens of MB for large BOMs; only the aggregation is kept.
+		ParsedContent content = aggregateParsedBom(parsed);
+		writeComponents(content, canonicalArtifactUuid, orgUuid, true);
+		return true;
+	}
 
-		// Aggregate the components this BOM declares, keyed by canonical purl.
+	/**
+	 * Aggregate a parsed BOM in memory: the components keyed by canonical purl and their in-edges
+	 * (parents) keyed by target canonical purl. No database access.
+	 */
+	ParsedContent aggregateParsedBom(ParsedBom parsed) {
 		Map<String, ComponentAggregation> componentAggs = new LinkedHashMap<>();
 		if (parsed.components() != null) {
 			for (ParsedBomComponent pc : parsed.components()) {
@@ -1152,8 +1420,6 @@ private static int currentReconcileFailureCount(Release r) {
 				agg.setExactPurl(pc.fullPurl());
 			}
 		}
-
-		// Aggregate the in-edges (parents) keyed by target canonical purl.
 		Map<String, Map<ParentKey, ParentEdge>> parentAggs = new LinkedHashMap<>();
 		if (parsed.dependencies() != null) {
 			for (ParsedBomDependency pd : parsed.dependencies()) {
@@ -1165,18 +1431,27 @@ private static int currentReconcileFailureCount(Release r) {
 						.putIfAbsent(key, edge);
 			}
 		}
+		return new ParsedContent(componentAggs, parentAggs);
+	}
 
-		// The raw ParsedBom can be tens of MB for large BOMs. We've extracted
-		// everything we need into the smaller aggregation maps; releasing the
-		// reference here lets the JVM mark it for collection while we move on
-		// to the persist phase rather than waiting for the method to exit.
-		parsed = null;
+	/**
+	 * Write aggregated content as {@code canonical}'s component rows inside the caller's transaction
+	 * (the SAFE-12 move): the sbom_components upsert and the row inserts. A conflict is not caught:
+	 * it rolls the move back and the resolution retries (REQ-1209). An empty BOM writes no row.
+	 */
+	public void writeCanonicalComponents(ParsedContent content, UUID canonicalArtifactUuid, UUID orgUuid) {
+		writeComponents(content, canonicalArtifactUuid, orgUuid, false);
+	}
 
-		// Empty component list is a legitimate parse (a BOM with no deps) —
+	private void writeComponents(ParsedContent content, UUID canonicalArtifactUuid, UUID orgUuid,
+			boolean tolerateConflicts) {
+		Map<String, ComponentAggregation> componentAggs = content.components;
+		Map<String, Map<ParentKey, ParentEdge>> parentAggs = content.parents;
+		// Empty component list is a legitimate parse (a BOM with no deps) --
 		// the artifact is fully processed, not skipped.
-		if (componentAggs.isEmpty()) return true;
+		if (componentAggs.isEmpty()) return;
 
-		// Upsert canonical sbom_components and get back canonical→uuid map.
+		// Upsert canonical sbom_components and get back canonical->uuid map.
 		Map<String, UUID> canonicalToUuid = upsertSbomComponents(componentAggs.values(), orgUuid);
 		applyOverlayRulesAfterCommit(orgUuid, canonicalToUuid.keySet());
 
@@ -1200,15 +1475,14 @@ private static int currentReconcileFailureCount(Release r) {
 			rows.add(row);
 		}
 
-		// Drop the aggregation maps — no longer needed once rows are built.
-		componentAggs = null;
-		parentAggs = null;
-		canonicalToUuid = null;
-
+		if (!tolerateConflicts) {
+			saveAllChunked(rows, artifactSbomComponentRepository::saveAll);
+			return;
+		}
 		try {
 			saveAllChunked(rows, artifactSbomComponentRepository::saveAll);
 		} catch (DataIntegrityViolationException dive) {
-			// Lost the race with a concurrent reconcile of the same canonical —
+			// Lost the race with a concurrent reconcile of the same canonical --
 			// per-row save in case some were inserted, ignore conflicts. Chunked
 			// flush already happened on prior batches; no harm.
 			for (ArtifactSbomComponent row : rows) {
@@ -1218,7 +1492,6 @@ private static int currentReconcileFailureCount(Release r) {
 				}
 			}
 		}
-		return true;
 	}
 
 	/**
@@ -1247,19 +1520,16 @@ private static int currentReconcileFailureCount(Release r) {
 	// ===================================================================
 
 	/**
-	 * Pure canonical resolution — no persistence. Digest-matches against
-	 * existing artifacts, then chases the match's own mapping one hop so
-	 * repeated same-content artifacts converge on a single canonical root.
-	 * Without the hop (plus the deterministic oldest-first pick in
-	 * findArtifactByStoredDigest), the arbitrary row the digest lookup
-	 * returned became the "canonical", fragmenting identical content across
-	 * several roots — observed as 8 identical BOMs split over 2 canonicals,
-	 * each parsed and bucketed separately.
+	 * Pure canonical resolution for an artifact WITHOUT a REARM digest (or, through the unmapped
+	 * sweep's old path, any artifact): digest-matches against existing artifacts, then chases the
+	 * match's own mapping one hop. Since SAFE-12 a digest-bearing artifact never comes here
+	 * ({@link #resolveCanonicalForContent} resolves it by the digest its map rows record); an
+	 * AMBIGUOUS record is treated as no digest, so a declared value never steers a join.
 	 */
 	private UUID computeCanonicalArtifact(ArtifactData ad, UUID orgUuid) {
-		String rearmDigest = extractRearmDigest(ad);
-		if (rearmDigest == null) return ad.getUuid();
-		Optional<Artifact> match = sharedArtifactService.findArtifactByStoredDigest(orgUuid, rearmDigest);
+		RearmDigest rd = CanonicalContentPolicy.rearmDigest(ad.getDigestRecords());
+		if (rd.state() != RearmDigestState.SINGLE) return ad.getUuid();
+		Optional<Artifact> match = sharedArtifactService.findArtifactByStoredDigest(orgUuid, rd.digest());
 		if (match.isEmpty()) return ad.getUuid();
 		UUID matchUuid = match.get().getUuid();
 		return artifactCanonicalMapRepository.findByArtifactUuid(matchUuid)
@@ -1267,38 +1537,482 @@ private static int currentReconcileFailureCount(Release r) {
 				.orElse(matchUuid);
 	}
 
-	private UUID resolveCanonicalArtifact(ArtifactData ad, UUID orgUuid) {
-		UUID artifactUuid = ad.getUuid();
+	/**
+	 * What one resolution returned (REQ-1202). {@code digest} is {@code d}, null on the null-digest
+	 * outcomes O1 and O2 and on a skip. {@code contentKey} is the key the index rebuild locks for
+	 * this artifact: {@code key(d)} when resolved, the old row's key when skipped with a row, null
+	 * otherwise. {@code loaded} is the record the resolution read (REQ-1210's drift compare).
+	 */
+	public record CanonicalResolution(UUID canonical, String digest, CanonicalOutcome outcome, ResolutionSkip skip,
+			String contentKey, RearmDigest loaded) {
 
-		Optional<ArtifactCanonicalMap> existing =
-				artifactCanonicalMapRepository.findByArtifactUuid(artifactUuid);
-		if (existing.isPresent()) {
-			return existing.get().getCanonicalArtifactUuid();
+		boolean skipped() {
+			return outcome == CanonicalOutcome.SKIPPED;
+		}
+	}
+
+	/** One artifact as the index rebuild receives it (REQ-1210). */
+	public record ResolvedBom(UUID canonical, String digest, String contentKey, boolean current, RearmDigest loaded) {}
+
+	/** Counts of one repair-job tick (REQ-1213). */
+	public record LegacyDigestSweep(int rowsRead, int stamped, int moved, int skipped) {}
+
+	/** Why a move transaction rolled back and the resolution restarted (P6). */
+	public enum MoveRetryReason { ROW_MOVED, RECORD_CHANGED, TARGET_WITHOUT_ROWS, SQL_STATE }
+
+	/** Rolls a move transaction back so the resolution restarts from the unlocked read (3.6.3). */
+	static final class CanonicalMoveRetry extends RuntimeException {
+		private static final long serialVersionUID = 1L;
+		private final MoveRetryReason reason;
+
+		CanonicalMoveRetry(MoveRetryReason reason) {
+			super(reason.name(), null, false, false);
+			this.reason = reason;
 		}
 
-		UUID canonical = computeCanonicalArtifact(ad, orgUuid);
+		MoveRetryReason reason() {
+			return reason;
+		}
+	}
 
+	/** A BOM's components and in-edges, aggregated in memory before any transaction (REQ-1209). */
+	public static final class ParsedContent {
+		private final Map<String, ComponentAggregation> components;
+		private final Map<String, Map<ParentKey, ParentEdge>> parents;
+
+		private ParsedContent(Map<String, ComponentAggregation> components,
+				Map<String, Map<ParentKey, ParentEdge>> parents) {
+			this.components = components;
+			this.parents = parents;
+		}
+
+		public int componentCount() {
+			return components.size();
+		}
+	}
+
+	/** Content fetched and proven to be {@code digest} (REQ-1209, d12). */
+	public record ContentFetch(String digest, ParsedContent content) {}
+
+	/**
+	 * Everything the move transaction re-validates, read before any lock: the artifact, its digest
+	 * {@code d}, the record that gave it, and the unlocked read of its row (with the legacy
+	 * derivation of a null row).
+	 */
+	public record MovePlan(UUID org, UUID artifact, String digest, RearmDigest loaded, boolean rowPresent,
+			UUID rowCanonical, String rowDigest, LegacyDigest legacy) {
+
+		/** The old content's digest key, when the row records or derives one. */
+		String oldDigest() {
+			if (!rowPresent) return null;
+			if (rowDigest != null) return rowDigest;
+			return legacy != null && legacy.state() == LegacyDigestState.DERIVED ? legacy.digest() : null;
+		}
+
+		/** The undecidable legacy canonical whose key the move takes, when the row's C is one. */
+		UUID undecidableCanonical() {
+			return rowPresent && rowDigest == null && legacy != null
+					&& legacy.state() == LegacyDigestState.UNDECIDABLE ? rowCanonical : null;
+		}
+	}
+
+	/** What a committed move wrote; the requests and the fan-out requeue follow its commit. */
+	public record MoveResult(CanonicalOutcome outcome, UUID target, List<UUID> releasesToRequest,
+			boolean componentsWritten) {}
+
+	private record FetchResult(ContentFetch fetch, ResolutionSkip skip) {}
+
+	/** Attempts per artifact per call before {@code RETRIES_EXHAUSTED} (REQ-1202). */
+	private static final int MOVE_ATTEMPTS = 3;
+
+	/** Page size of REQ-1206's read of the releases indexed on the old canonical. */
+	private static final int MOVE_REQUEST_PAGE = 500;
+
+	/** Page size of REQ-1215's walk over a canonical's map rows. */
+	private static final int ENRICHMENT_MEMBER_PAGE = 50;
+
+	private static final UUID ZERO_UUID = new UUID(0L, 0L);
+
+	private static final ZonedDateTime BEFORE_ANY_ROW = ZonedDateTime.of(1970, 1, 1, 0, 0, 0, 0, ZoneOffset.UTC);
+
+	/**
+	 * Resolve the artifact's current content to its canonical (REQ-1202 to REQ-1209, REQ-1212,
+	 * REQ-1222; protocol of architecture 3.6). Not transactional: every rebom call runs with no
+	 * transaction and no lock, and the one write is the move transaction
+	 * {@link #applyCanonicalMove}, reached through {@code self}. A record with no REARM digest keeps
+	 * today's behavior (O1, O2), and its parse stays with the caller.
+	 *
+	 * @param requestingRelease the release whose pass called, excluded from the move's requests;
+	 *        null from the sweeps
+	 */
+	public CanonicalResolution resolveCanonicalForContent(ArtifactData ad, UUID org, UUID requestingRelease) {
+		ArtifactData current = ad;
+		MoveRetryReason lastReason = null;
+		for (int attempt = 1; attempt <= MOVE_ATTEMPTS; attempt++) {
+			if (attempt > 1) {
+				Optional<ArtifactData> reread = artifactService.getArtifactData(ad.getUuid());
+				if (reread.isPresent()) current = reread.get();
+			}
+			RearmDigest loaded = CanonicalContentPolicy.rearmDigest(current.getDigestRecords());
+			if (loaded.state() == RearmDigestState.NONE) return resolveWithoutDigest(current, org, loaded);
+
+			// (1a) an AMBIGUOUS record's own values are never used: d is rebom's attested value
+			String d;
+			List<RebomService.BomMeta> attested = null;
+			if (loaded.state() == RearmDigestState.AMBIGUOUS) {
+				UUID serial = current.getInternalBom() != null ? current.getInternalBom().id() : null;
+				List<RebomService.BomMeta> p0 = null;
+				if (serial != null) {
+					try {
+						p0 = rebomService.resolveBomMetas(serial, org);
+					} catch (Exception e) {
+						log.error("[SBOM-CONTENT-NOT-PROVEN] attestation probe of artifact {} (serial {}) failed",
+								current.getUuid(), serial, e);
+						return skippedWithRow(current, org, loaded, ResolutionSkip.FETCH_FAILED);
+					}
+				}
+				String single = singleDigest(p0);
+				if (single == null || !loaded.values().contains(single)) {
+					log.warn("[SBOM-CONTENT-NOT-PROVEN] artifact {} (serial {}) carries REARM values {} and rebom attests {}: not resolved this pass",
+							current.getUuid(), serial, loaded.values(), describeMetas(p0));
+					return skippedWithRow(current, org, loaded, ResolutionSkip.CONTENT_NOT_PROVEN);
+				}
+				d = single;
+				attested = p0;
+			} else {
+				d = loaded.digest();
+			}
+
+			// (1) unlocked read of the row; (2) identical content: nothing to do
+			Optional<ArtifactCanonicalMapRepository.CanonicalRow> row =
+					artifactCanonicalMapRepository.findRowByArtifact(org, current.getUuid());
+			if (row.isPresent() && d.equals(row.get().getContentDigest())) {
+				return new CanonicalResolution(row.get().getCanonicalArtifactUuid(), d, CanonicalOutcome.O5,
+						ResolutionSkip.NONE, CanonicalContentLocks.digestKey(org, d), loaded);
+			}
+			LegacyDigest legacy = LegacyDigest.NOT_LEGACY;
+			if (row.isPresent() && row.get().getContentDigest() == null) {
+				legacy = deriveLegacyDigest(org, row.get().getCanonicalArtifactUuid());
+			}
+			MovePlan plan = new MovePlan(org, current.getUuid(), d, loaded, row.isPresent(),
+					row.map(ArtifactCanonicalMapRepository.CanonicalRow::getCanonicalArtifactUuid).orElse(null),
+					row.map(ArtifactCanonicalMapRepository.CanonicalRow::getContentDigest).orElse(null), legacy);
+
+			// (4) read-only plan of the target, (5) the fetch when it has no component rows
+			CanonicalDecision planned = CanonicalContentPolicy.decide(readFacts(plan));
+			ContentFetch fetched = null;
+			if (planned.outcome() != CanonicalOutcome.O6
+					&& !artifactSbomComponentRepository.existsByCanonicalArtifactUuid(planned.target())) {
+				FetchResult fr = fetchContent(current, org, d, attested);
+				if (fr.fetch() == null) return skippedWithRow(current, org, loaded, fr.skip());
+				fetched = fr.fetch();
+			}
+
+			// (6) the move transaction
+			MoveResult result;
+			try {
+				result = self.applyCanonicalMove(plan, fetched);
+			} catch (CanonicalMoveRetry retry) {
+				lastReason = retry.reason();
+				noteMoveRetry(current.getUuid(), retry.reason(), attempt);
+				continue;
+			} catch (RuntimeException e) {
+				String state = sqlState(e);
+				if (state == null || !RETRYABLE_SQL_STATES.contains(state)) throw e;
+				lastReason = MoveRetryReason.SQL_STATE;
+				log.warn("Canonical move of artifact {} rolled back with SQLState {} (attempt {}); retrying",
+						current.getUuid(), state, attempt);
+				noteMoveRetry(current.getUuid(), MoveRetryReason.SQL_STATE, attempt);
+				continue;
+			}
+
+			// (7) after the commit: the requests, then the fan-out requeue of freshly parsed rows
+			sendMoveRequests(result.releasesToRequest(), requestingRelease);
+			if (result.componentsWritten()) requeueFanOutForParsedCanonical(org, result.target());
+			return new CanonicalResolution(result.target(), d, result.outcome(), ResolutionSkip.NONE,
+					CanonicalContentLocks.digestKey(org, d), loaded);
+		}
+		log.warn("Canonical resolution of artifact {} gave up after {} attempts (last reason {}); the pass is retried",
+				ad.getUuid(), MOVE_ATTEMPTS, lastReason);
+		return skippedWithRow(current, org, CanonicalContentPolicy.rearmDigest(current.getDigestRecords()),
+				ResolutionSkip.RETRIES_EXHAUSTED);
+	}
+
+	private static final Set<String> RETRYABLE_SQL_STATES = Set.of("40P01", "40001", "23505");
+
+	/**
+	 * Hook called once per rolled-back move attempt (P6), before the restart. Logs at WARN; public
+	 * so a test spy can count the retries and their reasons.
+	 */
+	public void noteMoveRetry(UUID artifact, MoveRetryReason reason, int attempt) {
+		log.warn("Canonical move of artifact {} restarts after attempt {}: {}", artifact, attempt, reason);
+	}
+
+	/** The SQLState in an exception's cause chain, null when there is none. */
+	static String sqlState(Throwable t) {
+		Set<Throwable> seen = new HashSet<>();
+		for (Throwable c = t; c != null && seen.add(c); c = c.getCause()) {
+			if (c instanceof SQLException se && se.getSQLState() != null) return se.getSQLState();
+			if (c instanceof JDBCException je && je.getSQLState() != null) return je.getSQLState();
+		}
+		return null;
+	}
+
+	/** O1 and O2: today's behavior for an artifact without a REARM digest (REQ-1201). */
+	private CanonicalResolution resolveWithoutDigest(ArtifactData ad, UUID org, RearmDigest loaded) {
+		UUID artifactUuid = ad.getUuid();
+		Optional<ArtifactCanonicalMap> existing = artifactCanonicalMapRepository.findByArtifactUuid(artifactUuid);
+		if (existing.isPresent()) {
+			return new CanonicalResolution(existing.get().getCanonicalArtifactUuid(), null, CanonicalOutcome.O1,
+					ResolutionSkip.NONE, null, loaded);
+		}
+		UUID canonical = computeCanonicalArtifact(ad, org);
 		ArtifactCanonicalMap row = new ArtifactCanonicalMap();
-		row.setOrg(orgUuid);
+		row.setOrg(org);
 		row.setArtifactUuid(artifactUuid);
 		row.setCanonicalArtifactUuid(canonical);
 		try {
 			artifactCanonicalMapRepository.save(row);
 		} catch (DataIntegrityViolationException dive) {
-			return artifactCanonicalMapRepository.findByArtifactUuid(artifactUuid)
+			canonical = artifactCanonicalMapRepository.findByArtifactUuid(artifactUuid)
 					.map(ArtifactCanonicalMap::getCanonicalArtifactUuid)
 					.orElse(artifactUuid);
 		}
-		return canonical;
+		return new CanonicalResolution(canonical, null, CanonicalOutcome.O2, ResolutionSkip.NONE, null, loaded);
 	}
 
-	private static String extractRearmDigest(ArtifactData ad) {
-		Set<DigestRecord> drs = ad.getDigestRecords();
-		if (drs == null || drs.isEmpty()) return null;
-		for (DigestRecord dr : drs) {
-			if (dr.scope() == DigestScope.REARM && dr.digest() != null) return dr.digest();
+	/**
+	 * A skipped resolution: an artifact that has a row keeps naming the row's canonical with the
+	 * old content's key (REQ-1210), so the index keeps the complete old set; a first sight has none.
+	 */
+	private CanonicalResolution skippedWithRow(ArtifactData ad, UUID org, RearmDigest loaded, ResolutionSkip skip) {
+		Optional<ArtifactCanonicalMapRepository.CanonicalRow> row =
+				artifactCanonicalMapRepository.findRowByArtifact(org, ad.getUuid());
+		if (row.isEmpty()) return new CanonicalResolution(null, null, CanonicalOutcome.SKIPPED, skip, null, loaded);
+		UUID c = row.get().getCanonicalArtifactUuid();
+		String key;
+		if (row.get().getContentDigest() != null) {
+			key = CanonicalContentLocks.digestKey(org, row.get().getContentDigest());
+		} else {
+			LegacyDigest legacy = deriveLegacyDigest(org, c);
+			key = legacy.state() == LegacyDigestState.DERIVED
+					? CanonicalContentLocks.digestKey(org, legacy.digest()) : CanonicalContentLocks.canonicalKey(org, c);
 		}
-		return null;
+		return new CanonicalResolution(c, null, CanonicalOutcome.SKIPPED, skip, key, loaded);
+	}
+
+	/** REQ-1211's derivation for a legacy canonical, from its first parse time and its own artifact. */
+	private LegacyDigest deriveLegacyDigest(UUID org, UUID canonical) {
+		Instant parsedAt = artifactSbomComponentRepository.findFirstParsedAt(org, canonical);
+		ArtifactData canonicalArtifact = parsedAt == null ? null
+				: artifactService.getArtifactData(canonical).orElse(null);
+		return CanonicalContentPolicy.legacyContentDigest(canonical, parsedAt, canonicalArtifact);
+	}
+
+	/** The facts of a plan (or of the re-read under the locks): the target lookups are org-bound. */
+	private ResolutionFacts readFacts(MovePlan plan) {
+		UUID existing = artifactCanonicalMapRepository
+				.findCanonicalByContentDigest(plan.org(), plan.digest(), plan.artifact()).orElse(null);
+		boolean ownUuidFree = !plan.rowPresent()
+				&& !artifactCanonicalMapRepository.existsByOrgAndCanonicalArtifactUuid(plan.org(), plan.artifact())
+				&& !artifactSbomComponentRepository.existsByCanonicalArtifactUuid(plan.artifact());
+		return new ResolutionFacts(plan.artifact(), plan.org(), plan.digest(), plan.rowCanonical(), plan.rowPresent(),
+				plan.rowDigest(), plan.legacy(), existing, ownUuidFree);
+	}
+
+	/**
+	 * The proven fetch (REQ-1209, d12), with no transaction and no lock: rebom's newest version under
+	 * the serial is read before (P0) and after (P1) {@code parseBom}; both must be the same single
+	 * row with {@code bomDigest} equal to {@code d}. A P0 that is not {@code d} stops before the
+	 * parse. {@code attestedP0}, when given, is the attestation probe's answer of this attempt.
+	 */
+	private FetchResult fetchContent(ArtifactData ad, UUID org, String d, List<RebomService.BomMeta> attestedP0) {
+		UUID serial = ad.getInternalBom() != null ? ad.getInternalBom().id() : null;
+		if (serial == null) {
+			log.warn("[SBOM-CONTENT-NOT-PROVEN] artifact {} has REARM digest {} but no internal BOM: not resolved this pass",
+					ad.getUuid(), d);
+			return new FetchResult(null, ResolutionSkip.CONTENT_NOT_PROVEN);
+		}
+		List<RebomService.BomMeta> p0;
+		List<RebomService.BomMeta> p1 = null;
+		ParsedBom parsed;
+		try {
+			p0 = attestedP0 != null ? attestedP0 : rebomService.resolveBomMetas(serial, org);
+			if (p0 == null) {
+				log.warn("Unable to probe rebom for artifact {} (bom {}): no answer", ad.getUuid(), serial);
+				return new FetchResult(null, ResolutionSkip.FETCH_FAILED);
+			}
+			if (!d.equals(singleDigest(p0))) {
+				log.warn("[SBOM-CONTENT-NOT-PROVEN] artifact {} (serial {}) has REARM digest {}; rebom's newest version is {}: not parsed this pass",
+						ad.getUuid(), serial, d, describeMetas(p0));
+				return new FetchResult(null, ResolutionSkip.CONTENT_NOT_PROVEN);
+			}
+			parsed = rebomService.parseBom(serial, org);
+			if (parsed == null) {
+				log.warn("Unable to fetch parsed BOM for artifact {} (bom {}): no answer", ad.getUuid(), serial);
+				return new FetchResult(null, ResolutionSkip.FETCH_FAILED);
+			}
+			p1 = rebomService.resolveBomMetas(serial, org);
+		} catch (Exception e) {
+			log.error("Unable to fetch parsed BOM for artifact {} (bom {})", ad.getUuid(), serial, e);
+			return new FetchResult(null, ResolutionSkip.FETCH_FAILED);
+		}
+		if (!d.equals(singleDigest(p1)) || !Objects.equals(p0.get(0).bomVersion(), p1.get(0).bomVersion())) {
+			log.warn("[SBOM-CONTENT-NOT-PROVEN] artifact {} (serial {}) has REARM digest {}; rebom's newest version is {} before the parse, {} after: not parsed this pass",
+					ad.getUuid(), serial, d, describeMetas(p0), describeMetas(p1));
+			return new FetchResult(null, ResolutionSkip.CONTENT_NOT_PROVEN);
+		}
+		return new FetchResult(new ContentFetch(d, aggregateParsedBom(parsed)), ResolutionSkip.NONE);
+	}
+
+	/** The {@code bomDigest} of a probe answer when it is exactly one row, else null. */
+	private static String singleDigest(List<RebomService.BomMeta> metas) {
+		if (metas == null || metas.size() != 1 || metas.get(0) == null) return null;
+		return metas.get(0).bomDigest();
+	}
+
+	private static String describeMetas(List<RebomService.BomMeta> metas) {
+		if (metas == null) return "no answer";
+		return metas.stream().map(m -> m == null ? "null" : "(" + m.bomVersion() + ", " + m.bomDigest() + ")")
+				.collect(Collectors.joining(", ", "[", "]"));
+	}
+
+	/**
+	 * The move transaction (REQ-1202 step 6; architecture 3.6): the content keys first, then the
+	 * artifact's one map row FOR UPDATE, re-validation of the row and of the committed record
+	 * against the plan, the decision on the re-read facts, the target's component rows when it has
+	 * none, the row write, and on a last departure the re-key and delete of the old canonical. A
+	 * miss throws {@link CanonicalMoveRetry} and rolls everything back. Called through {@code self}.
+	 */
+	@Transactional
+	public MoveResult applyCanonicalMove(MovePlan plan, ContentFetch fetched) {
+		UUID org = plan.org();
+		UUID artifact = plan.artifact();
+		List<String> digests = new ArrayList<>(2);
+		digests.add(plan.digest());
+		if (plan.oldDigest() != null) digests.add(plan.oldDigest());
+		UUID undecidable = plan.undecidableCanonical();
+		canonicalContentLocks.lockAll(org, digests, undecidable == null ? List.of() : List.of(undecidable));
+
+		Optional<ArtifactCanonicalMapRepository.CanonicalRow> locked =
+				artifactCanonicalMapRepository.findRowByArtifactForUpdate(org, artifact);
+		boolean rowPresent = locked.isPresent();
+		if (rowPresent != plan.rowPresent()
+				|| (rowPresent && (!Objects.equals(locked.get().getCanonicalArtifactUuid(), plan.rowCanonical())
+						|| !Objects.equals(locked.get().getContentDigest(), plan.rowDigest())))) {
+			throw new CanonicalMoveRetry(MoveRetryReason.ROW_MOVED);
+		}
+		RearmDigest committed = CanonicalContentPolicy.rearmDigestOfValues(artifactRepository.findRearmDigest(artifact));
+		if (!CanonicalContentPolicy.sameRecord(plan.loaded(), committed)) {
+			throw new CanonicalMoveRetry(MoveRetryReason.RECORD_CHANGED);
+		}
+
+		CanonicalDecision decision = CanonicalContentPolicy.decide(readFacts(plan));
+		CanonicalOutcome outcome = decision.outcome();
+		UUID target = decision.target();
+		if (outcome == CanonicalOutcome.O6) {
+			artifactCanonicalMapRepository.stampOwnLegacyDigest(org, artifact, plan.rowCanonical(), plan.digest());
+			return new MoveResult(outcome, target, List.of(), false);
+		}
+		boolean componentsWritten = false;
+		if (!artifactSbomComponentRepository.existsByCanonicalArtifactUuid(target)) {
+			if (fetched == null || !plan.digest().equals(fetched.digest())) {
+				throw new CanonicalMoveRetry(MoveRetryReason.TARGET_WITHOUT_ROWS);
+			}
+			writeCanonicalComponents(fetched.content(), target, org);
+			componentsWritten = true;
+		}
+		if (!rowPresent) {
+			artifactCanonicalMapRepository.insertRow(UUID.randomUUID(), org, artifact, target, plan.digest());
+			return new MoveResult(outcome, target, List.of(), componentsWritten);
+		}
+
+		UUID old = plan.rowCanonical();
+		List<UUID> releases = new ArrayList<>();
+		UUID after = ZERO_UUID;
+		while (true) {
+			List<UUID> page = releaseArtifactIndexRepository.findReleaseUuidsByCanonical(org, old, after,
+					MOVE_REQUEST_PAGE);
+			releases.addAll(page);
+			if (page.size() < MOVE_REQUEST_PAGE) break;
+			after = page.get(page.size() - 1);
+		}
+		artifactCanonicalMapRepository.moveToCanonical(org, artifact, target, plan.digest());
+		if (!artifactCanonicalMapRepository.existsByOrgAndCanonicalArtifactUuid(org, old)) {
+			releaseArtifactIndexRepository.rekeyCanonical(org, old, target);
+			artifactSbomComponentRepository.deleteByOrgAndCanonicalArtifactUuid(org, old);
+			if (outcome == CanonicalOutcome.O9) outcome = CanonicalOutcome.O11;
+			else if (outcome == CanonicalOutcome.O10) outcome = CanonicalOutcome.O12;
+		}
+		return new MoveResult(outcome, target, releases, componentsWritten);
+	}
+
+	/**
+	 * REQ-1206 after the move's commit: each release indexed on the old canonical, ascending, each in
+	 * its own statement, except the release whose pass made the move. A failed request is logged and
+	 * the next one is sent.
+	 */
+	private void sendMoveRequests(List<UUID> releases, UUID requestingRelease) {
+		if (releases == null || releases.isEmpty()) return;
+		for (UUID r : new TreeSet<>(releases)) {
+			if (r.equals(requestingRelease)) continue;
+			try {
+				requestReconcile(r);
+			} catch (Exception e) {
+				log.error("Reconcile request for release {} after a canonical move failed", r, e);
+			}
+		}
+	}
+
+	// ===================================================================
+	// Repair job for map rows written before V125 (REQ-1213)
+	// ===================================================================
+
+	/** Keyset cursor of the repair job over the null rows; in memory, the drain's thread only. */
+	private UUID legacyCursorCanonical = ZERO_UUID;
+	private UUID legacyCursorArtifact = ZERO_UUID;
+
+	/**
+	 * Resolve up to {@code batchLimit} map rows that carry no content digest, after an in-memory
+	 * cursor that wraps to the start after a short page. Each row goes through
+	 * {@link #resolveCanonicalForContent}: a fresh row is stamped (O6, that row only), a stale one
+	 * moves (O7) to the canonical of its current content, an undecidable canonical's rows each move
+	 * to their own content (O8) and the canonical is never stamped. Rows of artifacts without a REARM
+	 * digest (or gone) are passed over with no write. Idempotent; one try/catch per row.
+	 */
+	public LegacyDigestSweep sweepLegacyCanonicalDigests(int batchLimit) {
+		List<ArtifactCanonicalMapRepository.LegacyRow> rows = artifactCanonicalMapRepository
+				.findLegacyRowsAfter(legacyCursorCanonical, legacyCursorArtifact, batchLimit);
+		int stamped = 0;
+		int moved = 0;
+		int skipped = 0;
+		for (ArtifactCanonicalMapRepository.LegacyRow row : rows) {
+			legacyCursorCanonical = row.getCanonicalArtifactUuid();
+			legacyCursorArtifact = row.getArtifactUuid();
+			try {
+				Optional<ArtifactData> oad = artifactService.getArtifactData(row.getArtifactUuid());
+				if (oad.isEmpty()) continue;
+				if (CanonicalContentPolicy.rearmDigest(oad.get().getDigestRecords()).state() == RearmDigestState.NONE) {
+					continue;
+				}
+				CanonicalResolution r = resolveCanonicalForContent(oad.get(), row.getOrg(), null);
+				if (r.outcome() == CanonicalOutcome.O6) stamped++;
+				else if (r.skipped()) skipped++;
+				else if (CanonicalContentPolicy.isMove(r.outcome())) moved++;
+			} catch (Exception e) {
+				log.error("[CANONICAL-CONTENT-REPAIR] resolution of map row of artifact {} (canonical {}, org {}) failed",
+						row.getArtifactUuid(), row.getCanonicalArtifactUuid(), row.getOrg(), e);
+			}
+		}
+		if (rows.size() < batchLimit) {
+			legacyCursorCanonical = ZERO_UUID;
+			legacyCursorArtifact = ZERO_UUID;
+		}
+		if (stamped + moved + skipped > 0) {
+			log.info("[CANONICAL-CONTENT-REPAIR] read {} legacy map row(s): stamped {}, moved {}, skipped {}",
+					rows.size(), stamped, moved, skipped);
+		}
+		return new LegacyDigestSweep(rows.size(), stamped, moved, skipped);
 	}
 
 	// ===================================================================
@@ -1395,6 +2109,15 @@ private static int currentReconcileFailureCount(Release r) {
 			if (oad.isEmpty()) continue;
 			ArtifactData ad = oad.get();
 			if (ad.getOrg() == null || ad.getInternalBom() == null || ad.getInternalBom().id() == null) continue;
+			if (CanonicalContentPolicy.rearmDigest(ad.getDigestRecords()).state() != RearmDigestState.NONE) {
+				// REQ-1214: the resolution parses first and writes the row in the same commit, so a
+				// failed or unproven fetch leaves the artifact unmapped for the next tick.
+				CanonicalResolution r = resolveCanonicalForContent(ad, ad.getOrg(), null);
+				if (r.skipped()) continue;
+				log.warn("Unmapped-BOM sweep healed artifact {} (org {}, canonical {}) -- no release reconcile pass had covered it",
+						artifactUuid, ad.getOrg(), r.canonical());
+				continue;
+			}
 			UUID canonical = computeCanonicalArtifact(ad, ad.getOrg());
 			if (!artifactSbomComponentRepository.existsByCanonicalArtifactUuid(canonical)
 					&& !self.parseAndUpsertArtifactSbomComponents(ad, canonical, ad.getOrg())) {
@@ -1402,7 +2125,7 @@ private static int currentReconcileFailureCount(Release r) {
 				// artifact unmapped so the next sweep tick retries it.
 				continue;
 			}
-			resolveCanonicalArtifact(ad, ad.getOrg());
+			resolveWithoutDigest(ad, ad.getOrg(), RearmDigest.NONE);
 			log.warn("Unmapped-BOM sweep healed artifact {} (org {}, canonical {}) — no release reconcile pass had covered it",
 					artifactUuid, ad.getOrg(), canonical);
 		}
@@ -1705,6 +2428,7 @@ private static int currentReconcileFailureCount(Release r) {
 			}
 		}
 		self.reconcileReleaseSbomComponents(releaseUuid);
+		runSafetyHook(releaseUuid);
 	}
 
 	// ===================================================================
@@ -2012,10 +2736,14 @@ private static int currentReconcileFailureCount(Release r) {
 	 * @param reconcilePending while true the components may be stale or partial: a queued
 	 *        reconcile has not indexed a new BOM yet, or the last pass skipped a BOM after
 	 *        {@code release_artifact_index} already pointed at its unparsed canonical
+	 * @param notAnalysableBomCount BOM documents ReARM stored but could not analyse, as the last
+	 *        reconcile pass of the release and, for a PRODUCT, of each release of its dependency
+	 *        unwind read them (SAFE-36); while above 0 the components are only those of the
+	 *        analysed BOMs
 	 */
 	public record ReleaseComponentPurls(UUID org, Map<UUID, String> canonicalByComponent,
-			Map<UUID, LatestVersion> latestByComponent, boolean reconcilePending) {
-		static final ReleaseComponentPurls NONE = new ReleaseComponentPurls(null, Map.of(), Map.of(), false);
+			Map<UUID, LatestVersion> latestByComponent, boolean reconcilePending, int notAnalysableBomCount) {
+		static final ReleaseComponentPurls NONE = new ReleaseComponentPurls(null, Map.of(), Map.of(), false, 0);
 	}
 
 	/**
@@ -2046,15 +2774,19 @@ private static int currentReconcileFailureCount(Release r) {
 			}
 		}
 		return new ReleaseComponentPurls(artifacts.org(), canonicalByComponent, latestByComponent,
-				artifacts.reconcilePending());
+				artifacts.reconcilePending(), artifacts.notAnalysableBomCount());
 	}
 
-	/** The canonical artifacts a release resolves to, and whether any release on the path has a reconcile queued. */
-	private record ReleaseArtifacts(UUID org, Set<UUID> canonicalArtifacts, boolean reconcilePending) {}
+	/**
+	 * The canonical artifacts a release resolves to, whether any release on the path has a reconcile queued, and
+	 * the sum of their not-analysable BOM counts (SAFE-36).
+	 */
+	private record ReleaseArtifacts(UUID org, Set<UUID> canonicalArtifacts, boolean reconcilePending,
+			int notAnalysableBomCount) {}
 
 	private ReleaseArtifacts resolveReleaseArtifacts(ReleaseData rd) {
 		UUID orgUuid = rd.getOrg();
-		if (orgUuid == null) return new ReleaseArtifacts(null, Set.of(), false);
+		if (orgUuid == null) return new ReleaseArtifacts(null, Set.of(), false, 0);
 
 		boolean isProduct = getComponentService.getComponentData(rd.getComponent())
 				.map(cd -> cd.getType() == ComponentType.PRODUCT)
@@ -2063,10 +2795,12 @@ private static int currentReconcileFailureCount(Release r) {
 		Set<UUID> sourceReleaseUuids = new LinkedHashSet<>();
 		sourceReleaseUuids.add(rd.getUuid());
 		boolean reconcilePending = Boolean.TRUE.equals(rd.getSbomReconcilePending());
+		int notAnalysableBomCount = notAnalysableBomCountOf(rd);
 		if (isProduct) {
 			for (ReleaseData dep : sharedReleaseService.unwindReleaseDependencies(rd)) {
 				sourceReleaseUuids.add(dep.getUuid());
 				reconcilePending |= Boolean.TRUE.equals(dep.getSbomReconcilePending());
+				notAnalysableBomCount += notAnalysableBomCountOf(dep);
 			}
 		}
 
@@ -2077,7 +2811,11 @@ private static int currentReconcileFailureCount(Release r) {
 				releaseArtifactIndexRepository.findByOrgAndReleaseUuidIn(orgUuid, sourceReleaseUuids)) {
 			canonicalSet.add(idx.getCanonicalArtifactUuid());
 		}
-		return new ReleaseArtifacts(orgUuid, canonicalSet, reconcilePending);
+		return new ReleaseArtifacts(orgUuid, canonicalSet, reconcilePending, notAnalysableBomCount);
+	}
+
+	private static int notAnalysableBomCountOf(ReleaseData rd) {
+		return rd.getSbomNotAnalysableBomCount() == null ? 0 : rd.getSbomNotAnalysableBomCount();
 	}
 
 	/** The distinct canonical component uuids a release resolves to. */

@@ -82,6 +82,7 @@ export const ARTIFACT_TYPE_LABELS: Record<string, string> = {
     VDR: 'VDR',
     BOV: 'BOV',
     VEX: 'VEX',
+    SAFETY_CONTEXT: 'Safety context',
     USER_DOCUMENT: 'User document',
     DEVELOPMENT_DOCUMENT: 'Development document',
     PROJECT_DOCUMENT: 'Project document',

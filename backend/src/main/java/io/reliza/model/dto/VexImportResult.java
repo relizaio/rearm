@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import io.reliza.model.ImportOverrideOutcome;
 import lombok.Data;
 
 @Data
@@ -29,11 +30,14 @@ public class VexImportResult {
     private List<String> errorMessages = new LinkedList<>();
     /** Counter map: demotion reason -> number of proposals demoted with that reason. */
     private Map<String, Integer> demotionReasons = new LinkedHashMap<>();
+    /** What the upload's issuer override did (SAFE-1 REQ-103); NONE when none was sent. */
+    private ImportOverrideOutcome overrideOutcome = ImportOverrideOutcome.NONE;
     /**
      * True only when the import refused the whole document before writing anything, because the
      * statements it would open to the per-location dedupe exceed one of the import's limits
      * (VexImportService.BOUND_EXCEEDED_MESSAGE). Every count is then 0 and errorMessages holds
-     * exactly that message.
+     * exactly that message, after the ignored-override message when an upload's issuer override was
+     * IGNORED (SAFE-1 REQ-103).
      */
     private boolean boundExceeded;
 }

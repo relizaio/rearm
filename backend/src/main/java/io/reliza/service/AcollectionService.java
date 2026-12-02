@@ -175,7 +175,7 @@ public class AcollectionService {
 				// TODO
 				version = Long.valueOf(1);
 			}
-			VersionedArtifact va = new VersionedArtifact(aid, version, ad.getType());
+			VersionedArtifact va = new VersionedArtifact(aid, version, ad.getStoredTypeName());
 			versionedArtifacts.add(va);
 		});
 		

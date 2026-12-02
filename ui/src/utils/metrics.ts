@@ -784,6 +784,12 @@ export function buildComponentGroupColumns(
             title: 'The release\'s SBOM does not list this package at this version: the findings may be carried over from an SBOM the release no longer has'
           }, () => 'not in SBOM'))
         }
+        if (group.notInAnalysedSbom) {
+          parts.push(h(NTag, {
+            type: 'default', size: 'small', bordered: false, style: 'margin-left: 6px;',
+            title: 'The analysed SBOM of the release does not list this package at this version, but a BOM document of the release could not be analysed and may list it'
+          }, () => 'not in analysed SBOM'))
+        }
         return h('span', {}, parts)
       }
     },

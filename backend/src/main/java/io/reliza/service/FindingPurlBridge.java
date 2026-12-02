@@ -57,7 +57,14 @@ public class FindingPurlBridge {
 		 */
 		INVENTORY_PENDING,
 		/** The release resolves to no components. */
-		NO_INVENTORY
+		NO_INVENTORY,
+		/**
+		 * Indexed, no reconcile queued, and the release resolves to components,
+		 * but at least one BOM document of the release, or of a PRODUCT's
+		 * dependency, was stored and could not be analysed (SAFE-36): a listed
+		 * component is in the release; the absence of one proves nothing.
+		 */
+		NOT_ANALYSABLE_BOM_PRESENT
 	}
 
 	@Autowired
@@ -87,6 +94,7 @@ public class FindingPurlBridge {
 			case INVENTORY_PENDING -> FindingSbomMissReason.INVENTORY_PENDING;
 			case NO_INVENTORY -> FindingSbomMissReason.NO_INVENTORY;
 			case SETTLED -> FindingSbomMissReason.NOT_IN_INVENTORY;
+			case NOT_ANALYSABLE_BOM_PRESENT -> FindingSbomMissReason.NOT_IN_ANALYSED_INVENTORY;
 			});
 		}
 	}
@@ -175,13 +183,24 @@ public class FindingPurlBridge {
 		return Utils.purlSemanticKey(Utils.canonicalizePurlPreservingEncoding(purl));
 	}
 
-	/** The release's components and how far to trust them: two indexed reads, plus the PRODUCT unwind. */
+	/**
+	 * The release's components and how far to trust them: two indexed reads, plus the PRODUCT unwind.
+	 * The state is, first match wins: INVENTORY_PENDING when a reconcile is queued; NO_INVENTORY when
+	 * the release resolves to no components; NOT_ANALYSABLE_BOM_PRESENT when
+	 * {@code ReleaseComponentPurls.notAnalysableBomCount()} is above 0; SETTLED otherwise.
+	 * Absence is proof only in state SETTLED. In NOT_ANALYSABLE_BOM_PRESENT a purl in {@code present}
+	 * is in the release, and a purl not in it may be listed in a BOM document ReARM could not analyse:
+	 * treat it as UNKNOWN, like INVENTORY_PENDING and NO_INVENTORY.
+	 */
 	public ReleaseInventory inventoryOf(UUID releaseUuid) {
 		if (releaseUuid == null) return ReleaseInventory.NONE;
 		ReleaseComponentPurls purls = sbomComponentService.resolveReleaseComponentPurls(releaseUuid);
 		ComponentIndex index = ComponentIndex.of(purls.canonicalByComponent());
-		InventoryState state = purls.reconcilePending() ? InventoryState.INVENTORY_PENDING
-				: index.isEmpty() ? InventoryState.NO_INVENTORY : InventoryState.SETTLED;
+		InventoryState state;
+		if (purls.reconcilePending()) state = InventoryState.INVENTORY_PENDING;
+		else if (index.isEmpty()) state = InventoryState.NO_INVENTORY;
+		else if (purls.notAnalysableBomCount() > 0) state = InventoryState.NOT_ANALYSABLE_BOM_PRESENT;
+		else state = InventoryState.SETTLED;
 		return new ReleaseInventory(state, index, purls.latestByComponent());
 	}
 
@@ -194,7 +213,10 @@ public class FindingPurlBridge {
 	 * {@code SbomComponentService.releaseHasSbomComponents}, which reads only
 	 * the release's own index rows: false for a PRODUCT whose components come
 	 * from its dependencies, and true while an index row points at a BOM the
-	 * reconcile has not parsed.
+	 * reconcile has not parsed. Absence is proof only in state SETTLED. In
+	 * NOT_ANALYSABLE_BOM_PRESENT a purl in {@code present} is in the release,
+	 * and a purl not in it may be listed in a BOM document ReARM could not
+	 * analyse: treat it as UNKNOWN, like INVENTORY_PENDING and NO_INVENTORY.
 	 *
 	 * @return the purls present, as given, in the order given
 	 */

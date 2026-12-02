@@ -54,6 +54,7 @@ import io.reliza.model.Branch;
 import io.reliza.model.Component;
 import io.reliza.model.ComponentData;
 import io.reliza.model.ComponentData.ComponentType;
+import io.reliza.model.ImportDispatchTiming;
 import io.reliza.model.OrganizationData;
 import io.reliza.model.ArtifactData.ArtifactType;
 import io.reliza.model.ArtifactData.StoredIn;
@@ -82,6 +83,7 @@ import io.reliza.service.GetOrganizationService;
 import io.reliza.service.LicenseStatus;
 import io.reliza.service.ReleaseService;
 import io.reliza.service.SbomWriteAuthority;
+import io.reliza.service.ImportAuthority;
 import io.reliza.service.SharedReleaseService;
 import io.reliza.service.UserService;
 import io.reliza.service.oss.OssReleaseService;
@@ -326,7 +328,8 @@ public class ReleaseArtifactAppendConcurrencyTest {
 				ComponentData cd = getComponentService.getComponentData(rd.getComponent()).orElseThrow();
 				OrganizationData od = getOrganizationService.getOrganizationData(rd.getOrg()).orElseThrow();
 				releaseService.processReleaseArtifacts(List.of(Map.of("type", "OTHER"), Map.of("type", "OTHER")),
-						rd, cd, od, rd.getVersion(), SbomWriteAuthority.NO_PRINCIPAL, WU);
+						rd, cd, od, rd.getVersion(), SbomWriteAuthority.NO_PRINCIPAL, ImportAuthority.NONE,
+						ImportDispatchTiming.IN_PART, WU);
 			} catch (RelizaException e) {
 				throw new IllegalStateException(e);
 			}

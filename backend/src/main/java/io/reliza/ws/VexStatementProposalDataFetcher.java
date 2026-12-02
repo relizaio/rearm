@@ -23,6 +23,8 @@ import com.netflix.graphql.dgs.InputArgument;
 import io.reliza.common.CommonVariables.CallType;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.model.AnalysisScope;
+import io.reliza.model.ImportCredential;
+import io.reliza.model.ImportPrincipal;
 import io.reliza.model.ArtifactData;
 import io.reliza.model.OrganizationData;
 import io.reliza.model.ProposalStatus;
@@ -31,6 +33,7 @@ import io.reliza.model.RelizaObject;
 import io.reliza.model.UserPermission.PermissionFunction;
 import io.reliza.model.UserPermission.PermissionScope;
 import io.reliza.model.UserData;
+import io.reliza.model.VexProposalAcceptedVia;
 import io.reliza.model.VexStatementProposalData;
 import io.reliza.model.WhoUpdated;
 import io.reliza.model.dto.VexStatementProposalWebDto;
@@ -40,6 +43,8 @@ import io.reliza.service.AuthorizationService;
 import io.reliza.service.GetOrganizationService;
 import io.reliza.service.SharedReleaseService;
 import io.reliza.service.UserService;
+import io.reliza.service.VexImportAuthorityReportService;
+import io.reliza.service.VexImportAuthorityReportService.VexImportAuthorityReport;
 import io.reliza.service.VexStatementProposalService;
 import lombok.extern.slf4j.Slf4j;
 
@@ -67,6 +72,9 @@ public class VexStatementProposalDataFetcher {
 
 	@Autowired
 	private VexProposalScopeResolver vexProposalScopeResolver;
+
+	@Autowired
+	private VexImportAuthorityReportService vexImportAuthorityReportService;
 
 	@PreAuthorize("isAuthenticated()")
 	@DgsData(parentType = "Query", field = "getVexStatementProposals")
@@ -122,6 +130,21 @@ public class VexStatementProposalDataFetcher {
 			.map(VexStatementProposalWebDto::fromData).collect(Collectors.toList()));
 	}
 
+	/**
+	 * SAFE-1 REQ-111: accepted VEX statements whose accepting credential cannot be shown to hold
+	 * Finding Analysis write at their scope now. Org admins and global admins only: it reads across
+	 * every product of the org, so an organization read would leak across products.
+	 */
+	@PreAuthorize("isAuthenticated()")
+	@DgsData(parentType = "Query", field = "vexImportAuthorityReport")
+	public VexImportAuthorityReport vexImportAuthorityReport(
+			@InputArgument("org") UUID org,
+			@InputArgument("includeHeld") Boolean includeHeld) throws RelizaException {
+		UserData oud = currentUser();
+		gateOrg(oud, org, PermissionFunction.RESOURCE, CallType.ADMIN);
+		return vexImportAuthorityReportService.report(org, Boolean.TRUE.equals(includeHeld));
+	}
+
 	@PreAuthorize("isAuthenticated()")
 	@DgsData(parentType = "Mutation", field = "acceptVexStatementProposal")
 	public VexStatementProposalWebDto accept(
@@ -132,7 +155,9 @@ public class VexStatementProposalDataFetcher {
 		if (opt.isEmpty()) throw new AccessDeniedException("Proposal not found: " + uuid);
 		gateProposal(oud, opt.get(), PermissionFunction.FINDING_ANALYSIS_WRITE, CallType.WRITE);
 		WhoUpdated wu = WhoUpdated.getWhoUpdated(oud);
-		return resolved(VexStatementProposalWebDto.fromData(proposalService.accept(uuid, comment, wu)));
+		// SAFE-1 REQ-115: a person's accept, recorded with the person's own credential
+		return resolved(VexStatementProposalWebDto.fromData(proposalService.accept(uuid, comment,
+			VexProposalAcceptedVia.MANUAL, new ImportCredential(ImportPrincipal.USER, oud.getUuid()), wu)));
 	}
 
 	@PreAuthorize("isAuthenticated()")

@@ -24,12 +24,15 @@ import io.reliza.model.AnalysisScope;
 import io.reliza.model.ArtifactData;
 import io.reliza.model.ClaimType;
 import io.reliza.model.DeliverableData;
+import io.reliza.model.ImportCredential;
+import io.reliza.model.ImportPrincipal;
 import io.reliza.model.MitigationAttestationData;
 import io.reliza.model.ProposalStatus;
 import io.reliza.model.ReleaseData;
 import io.reliza.model.SourceCodeEntryData;
 import io.reliza.model.SourceCodeEntryData.SCEArtifact;
 import io.reliza.model.VariantData;
+import io.reliza.model.VexProposalAcceptedVia;
 import io.reliza.model.VexStatementProposal;
 import io.reliza.model.VexStatementProposalData;
 import io.reliza.model.VulnAnalysisData;
@@ -169,8 +172,19 @@ public class VexStatementProposalService {
         return saveProposal(e, data.toRecordData(), wu);
     }
 
+    /**
+     * Accepts a PENDING proposal: writes its analysis, or creates its mitigation attestation and
+     * defers the write for a conditional claim, and records who accepted it. Unchecked: the caller
+     * authorizes (the GraphQL accept through its proposal gate, an import through SAFE-1 REQ-102).
+     *
+     * <p>SAFE-1 REQ-115: {@code via} and {@code credential} are stored as {@code acceptedVia},
+     * {@code acceptedByKind} and {@code acceptedByCredential} beside {@code actedAt} and
+     * {@code actedBy}, so a later reader can judge the credential itself (a USER key, not its owner,
+     * whom {@code actedBy} names). Every later save of the row carries them unchanged.
+     */
     @Transactional
-    public VexStatementProposalData accept(UUID proposalUuid, String comment, WhoUpdated wu) throws RelizaException {
+    public VexStatementProposalData accept(UUID proposalUuid, String comment, VexProposalAcceptedVia via,
+            ImportCredential credential, WhoUpdated wu) throws RelizaException {
         Optional<VexStatementProposal> opt = repository.findByIdWriteLocked(proposalUuid);
         if (opt.isEmpty()) throw new RelizaException("Proposal not found: " + proposalUuid);
         VexStatementProposal e = opt.get();
@@ -210,14 +224,32 @@ public class VexStatementProposalService {
         d.setStatus(ProposalStatus.ACCEPTED);
         d.setActedAt(ZonedDateTime.now());
         d.setActedBy(wu != null ? wu.getLastUpdatedBy() : null);
+        ImportCredential c = credential != null ? credential : ImportCredential.NONE;
+        d.setAcceptedVia(via);
+        d.setAcceptedByKind(c.kind());
+        d.setAcceptedByCredential(c.uuid());
         if (comment != null && !comment.isBlank()) d.setStatusReason(comment);
         return saveProposal(e, d.toRecordData(), wu);
     }
 
-    /** Convenience overload preserving the older signature (no acceptance comment). */
+    /**
+     * A person's accept, kept for callers on other branches: MANUAL, credential the {@code wu} user
+     * (the GraphQL accept is user-only).
+     */
+    @Transactional
+    public VexStatementProposalData accept(UUID proposalUuid, String comment, WhoUpdated wu) throws RelizaException {
+        UUID user = wu != null ? wu.getLastUpdatedBy() : null;
+        return accept(proposalUuid, comment, VexProposalAcceptedVia.MANUAL,
+            new ImportCredential(ImportPrincipal.USER, user), wu);
+    }
+
+    /**
+     * An import's auto-accept without a credential, kept for callers on other branches (the
+     * supplier importer): IMPORT, credential NONE.
+     */
     @Transactional
     public VexStatementProposalData accept(UUID proposalUuid, WhoUpdated wu) throws RelizaException {
-        return accept(proposalUuid, null, wu);
+        return accept(proposalUuid, null, VexProposalAcceptedVia.IMPORT, ImportCredential.NONE, wu);
     }
 
     /**
