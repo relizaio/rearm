@@ -6,7 +6,7 @@ ReARM supports integration with Reliza's [BEAR](https://github.com/relizaio/bear
 BEAR is used to enrich SBOMs/xBOMs with the following elements, if not present already:
 - Supplier
 - License
-- Copyryght string
+- Copyright string
 
 This is particular useful for the [License Compliance workflow](../workflows/license-compliance) and to achieve regulatory compliance, such as [NTIA minimum elements](https://worklifenotes.com/2025/04/30/practical-guide-to-ntia-compliant-sbom/).
 
@@ -23,5 +23,11 @@ Configure API token as described in the [BEAR documentation](https://github.com/
 2. In the Integrations section, click on "Add BEAR Integration" button.
 3. Enter your BEAR URI (if you are a ReARM Pro user, this will be provided to you by Reliza).
 4. Enter your BEAR API Key (if you are a ReARM Pro user, this will be provided to you by Reliza).
-5. Optionally, configure skip patterns - these are patterns to match on your organization internal components for which you would like to aovid BEAR enrichment (such components will not be sent to BEAR service for enrichment).
+5. Optionally, configure skip patterns - these are patterns to match on your organization internal components for which you would like to avoid BEAR enrichment (such components will not be sent to BEAR service for enrichment).
 6. Click `Submit` - your BEAR integration is now configured.
+
+## ReARM CLI Part
+The ReARM CLI enriches a BOM file with BEAR before you upload it: `rearm bomutils enrich`,
+`enrichsupplier` and `enrichlicense`. Since ReARM CLI 26.11.13 these commands need the BEAR URI,
+from `--bearUri` or the environment variable `REARM_BEARURI`; there is no default instance. The API
+key goes in `--bearApiKey` or `REARM_BEARAPIKEY`. See [BEAR enrichment](./rearmcli#bear-enrichment).
