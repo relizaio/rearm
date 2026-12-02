@@ -189,9 +189,9 @@ describe.each(['./VulnerabilityAnalysis.vue', './ViewVulnAnalysisModal.vue'])('%
     })
 })
 
-describe('ViewVulnAnalysisModal history tooltip', () => {
-    it('lists the typed fields of each history entry', () => {
-        const code = source('./ViewVulnAnalysisModal.vue')
+describe.each(['./VulnerabilityAnalysis.vue', './ViewVulnAnalysisModal.vue'])('%s history tooltip (FDAW-219 T-11)', (file) => {
+    it('lists the typed fields and the withdrawal of each history entry', () => {
+        const code = source(file)
         expectImportedAndUsed(code, 'assessmentSummaryLines')
         expect(code).toMatch(/tooltipLines\.push\(\.\.\.assessmentSummaryLines\(history\)\)/)
     })

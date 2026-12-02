@@ -259,9 +259,58 @@
                             :maxlength="MAX_RISK_FILE_REFERENCE_LENGTH"
                         />
                     </n-form-item>
+
+                    <n-form-item v-if="withdrawShown" :show-label="false">
+                        <div style="margin-left: 180px;">
+                            <n-button
+                                size="small"
+                                secondary
+                                data-testid="withdraw-conclusion"
+                                @click="openWithdraw"
+                            >
+                                Withdraw conclusion
+                            </n-button>
+                        </div>
+                    </n-form-item>
                 </template>
             </template>
         </n-form>
+
+        <n-modal
+            v-model:show="withdrawVisible"
+            preset="dialog"
+            :show-icon="false"
+            :title="WITHDRAW_TITLE"
+            style="width: 40%;"
+            data-testid="withdraw-conclusion-dialog"
+        >
+            <p data-testid="withdraw-conclusion-text">{{ WITHDRAW_TEXT }}</p>
+            <n-form-item label="Reason" label-placement="top" :show-feedback="false">
+                <n-input
+                    v-model:value="withdrawReason"
+                    type="textarea"
+                    data-testid="withdraw-conclusion-reason"
+                    placeholder="Why the conclusion no longer stands"
+                    :rows="3"
+                    :maxlength="MAX_WITHDRAWAL_REASON_LENGTH"
+                    show-count
+                />
+            </n-form-item>
+            <template #action>
+                <n-space>
+                    <n-button data-testid="withdraw-conclusion-cancel" @click="withdrawVisible = false">Cancel</n-button>
+                    <n-button
+                        type="warning"
+                        data-testid="withdraw-conclusion-confirm"
+                        :disabled="!withdrawReason.trim()"
+                        :loading="withdrawing"
+                        @click="confirmWithdraw"
+                    >
+                        Withdraw conclusion
+                    </n-button>
+                </n-space>
+            </template>
+        </n-modal>
 
         <n-alert
             v-if="assessmentShown && missingText"
@@ -321,7 +370,9 @@ import {
     assessmentMissingText,
     assessmentRequiredLegend,
     assessmentSaveNotice,
+    canWriteFindingAnalysis,
     controlTypeOptions,
+    hasConclusion,
     requiredAssessmentFields,
     shownAssessmentForm,
     updatePlanLocked,
@@ -331,6 +382,7 @@ import {
     type AssessmentForm
 } from '@/utils/assessmentFields'
 import { FIELD_HELP, STATE_GUIDANCE } from '@/constants/vulnAnalysisFieldHelp'
+import { clearVulnAnalysisConclusionMutation } from '@/utils/vulnAnalysisQueries'
 import FieldLabel from './FieldLabel.vue'
 import { analysisScopeLabel } from '@/utils/findingAnalysisLabels'
 
@@ -427,6 +479,60 @@ const updatePlanNote = computed(() => {
     if (assessmentForm.value.patchDisposition === 'NOT_NEEDED') return UPDATE_PLAN_NOT_NEEDED_NOTE
     return null
 })
+
+// FDAW-219 3.7: withdraw the residual risk conclusion of the record as opened, with a required reason (Pro, writers)
+const WITHDRAW_TITLE = 'Withdraw residual risk conclusion'
+const WITHDRAW_TEXT = 'This clears the residual risk conclusion, its rationale, the risk file reference and the update'
+    + ' plan of this record. Discovery method, risk level, risk controls and the VEX statement are kept. The withdrawn'
+    + ' conclusion stays in the history with your reason. Unsaved changes in the Update dialog are discarded.'
+const MAX_WITHDRAWAL_REASON_LENGTH = MAX_RESIDUAL_RISK_RATIONALE_LENGTH
+const withdrawVisible = ref(false)
+const withdrawReason = ref('')
+const withdrawing = ref(false)
+const canWrite = computed(() => canWriteFindingAnalysis(
+    Object.values(store.getters.myuser?.permissions?.permissions || {}), props.analysisRecord?.org))
+const withdrawShown = computed(() => assessmentShown.value && canWrite.value && hasConclusion(initialAssessment.value))
+const openWithdraw = () => {
+    withdrawReason.value = ''
+    withdrawVisible.value = true
+}
+/** The gaps of a record as the server returned it, as the regulatory package gate reads its newest entry. */
+const recordGaps = (record: any) => {
+    const history = record?.analysisHistory || []
+    const latest = history.length ? history[history.length - 1] : {}
+    return assessmentGapsOf(record?.analysisState, answersOf({
+        justification: record?.analysisJustification,
+        details: latest?.details,
+        responses: latest?.responses,
+        recommendation: latest?.recommendation,
+        workaround: latest?.workaround
+    }), assessmentFormOf(record), knownExploited.value)
+}
+const confirmWithdraw = async () => {
+    const reason = withdrawReason.value.trim()
+    if (!reason || !props.analysisRecord?.uuid) return
+    withdrawing.value = true
+    try {
+        const response = await graphqlClient.mutate<{ clearVulnAnalysisConclusion: any }>({
+            mutation: gql(clearVulnAnalysisConclusionMutation()),
+            variables: { analysisUuid: props.analysisRecord.uuid, reason }
+        })
+        const record = response.data?.clearVulnAnalysisConclusion
+        const notice = record?.analysisState === AnalysisState.EXPLOITABLE ? assessmentSaveNotice(recordGaps(record)) : null
+        notification.success({ content: 'Residual risk conclusion withdrawn', meta: notice || undefined, duration: notice ? 8000 : 3000 })
+        emit('updated', record)
+        withdrawVisible.value = false
+        isVisible.value = false
+    } catch (error: any) {
+        notification.error({
+            content: 'Failed to withdraw the residual risk conclusion',
+            meta: error?.message || 'Unknown error',
+            duration: 5000
+        })
+    } finally {
+        withdrawing.value = false
+    }
+}
 
 /** The assessment keys to merge into the input, or null when the controls are refused (shown on the form). */
 const assessmentInput = (): Record<string, unknown> | null => {

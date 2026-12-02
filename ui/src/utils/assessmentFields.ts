@@ -84,6 +84,17 @@ export function assessmentFormOf (record: any): AssessmentForm {
     }
 }
 
+/**
+ * Does the form (the record as opened) hold a residual risk conclusion to withdraw (FDAW-219 3.7): an acceptability, a
+ * non-blank rationale, a non-blank risk file reference or an update plan. The server's check is the same.
+ */
+export function hasConclusion (form: AssessmentForm | null | undefined): boolean {
+    if (!form) return false
+    return !!form.residualRiskAcceptability || !!(form.residualRiskRationale || '').trim()
+        || !!(form.riskFileReference || '').trim()
+        || !!form.patchDisposition || !!form.storedPatchDisposition
+}
+
 /** Is the edition one whose backend has the fields? Unknown is treated as not, so no CE backend is sent them. */
 export function assessmentFieldsAvailable (installationType: string | null | undefined): boolean {
     return !!installationType && installationType !== 'OSS'
@@ -363,13 +374,18 @@ const labelOf = (options: Array<{ label: string, value: string }>, value: string
     options.find(o => o.value === value)?.label || value
 
 /**
- * The typed fields of a record or history entry as tooltip lines, by their labels:
+ * The typed fields of a record or history entry as tooltip lines, by their labels: first, on an entry that records a
+ * withdrawal (FDAW-219), `Residual risk conclusion withdrawn by <name, else "a user">: <reason>`; then
  * `Discovery method: <label>`, `Risk level: <label>`, one `Risk control: <kind>: <description>` per control, then
  * `Residual risk conclusion: <label>`, `Update plan: <label>` (the effective plan), `Residual risk rationale: <text>`
  * and `Risk file reference: <text>` when present.
  */
 export function assessmentSummaryLines (entry: any): string[] {
     const lines: string[] = []
+    const withdrawal = entry?.conclusionWithdrawal
+    if (withdrawal) {
+        lines.push(`Residual risk conclusion withdrawn by ${withdrawal.withdrawnByName || 'a user'}: ${withdrawal.reason || ''}`)
+    }
     if (entry?.discoveryMethod) lines.push(`Discovery method: ${labelOf(DISCOVERY_METHOD_OPTIONS, entry.discoveryMethod)}`)
     if (entry?.riskLevel) lines.push(`Risk level: ${labelOf(RISK_LEVEL_OPTIONS, entry.riskLevel)}`)
     for (const c of entry?.controls || []) {

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { parse, validate, type GraphQLSchema } from 'graphql'
-import { vulnAnalysisFieldsFragment, ORG_ASSESSMENTS_TO_CONFIRM_QUERY, CONFIRM_ORG_ASSESSMENTS_MUTATION } from './vulnAnalysisQueries'
+import { vulnAnalysisFieldsFragment, ORG_ASSESSMENTS_TO_CONFIRM_QUERY, CONFIRM_ORG_ASSESSMENTS_MUTATION, clearVulnAnalysisConclusionMutation } from './vulnAnalysisQueries'
 import { ceSchema, proSchema } from './schemaDriftSupport'
 
 /**
@@ -70,6 +70,26 @@ describe.runIf(proSchema)('Pro fragment', () => {
                 expect(count(part, field), field).toBe(1)
             }
         }
+    })
+})
+
+describe('FDAW-219 T-10: the withdrawal of a conclusion', () => {
+    it('the Pro fragment selects conclusionWithdrawal { reason withdrawnBy withdrawnByName } inside analysisHistory only', () => {
+        const pro = vulnAnalysisFieldsFragment(true)
+        expect(count(historyOf(pro), 'conclusionWithdrawal')).toBe(1)
+        expect(count(recordOf(pro), 'conclusionWithdrawal')).toBe(0)
+        expect(historyOf(pro).replace(/\s+/g, ' ')).toContain('conclusionWithdrawal { reason withdrawnBy withdrawnByName }')
+    })
+
+    it('the CE fragment does not select it, and the CE schema has no withdrawal mutation', () => {
+        expect(vulnAnalysisFieldsFragment(false)).not.toContain('conclusionWithdrawal')
+        expect(validate(ceSchema, parse(clearVulnAnalysisConclusionMutation()))).not.toEqual([])
+    })
+
+    it.runIf(proSchema)('the mutation, selecting the Pro fragment, validates against the Pro schema', () => {
+        const doc = clearVulnAnalysisConclusionMutation()
+        expect(doc).toContain('clearVulnAnalysisConclusion(analysisUuid: $analysisUuid, reason: $reason)')
+        expect(validate(proSchema as GraphQLSchema, parse(doc))).toEqual([])
     })
 })
 

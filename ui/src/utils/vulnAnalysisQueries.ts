@@ -6,7 +6,8 @@
  *
  * The Pro variant adds the typed assessment fields (with the residual risk conclusion of FDAW-162 and the update plan
  * of FDAW-218). The CE schema has the FDAW-162 ones since the CE catch-up (FDAW-194); a CE backend from before it
- * refuses a document that selects them, and none has patchDisposition until the CE sync.
+ * refuses a document that selects them, and none has patchDisposition until the CE sync. The Pro variant also selects
+ * the withdrawal a history entry records (FDAW-219, conclusionWithdrawal); the CE variant does not.
  */
 export function vulnAnalysisFieldsFragment (pro: boolean): string {
     const assessment = pro
@@ -21,6 +22,14 @@ export function vulnAnalysisFieldsFragment (pro: boolean): string {
         residualRiskRationale
         riskFileReference
         patchDisposition`
+        : ''
+    const withdrawal = pro
+        ? `
+        conclusionWithdrawal {
+            reason
+            withdrawnBy
+            withdrawnByName
+        }`
         : ''
     return `
     uuid
@@ -46,7 +55,7 @@ export function vulnAnalysisFieldsFragment (pro: boolean): string {
         createdDate
         responses
         recommendation
-        workaround${assessment}
+        workaround${assessment}${withdrawal}
     }
     releaseDetails {
         uuid
@@ -88,3 +97,10 @@ export const CONFIRM_ORG_ASSESSMENTS_MUTATION = `mutation confirmOrgAssessmentsF
         uuid
     }
 }`
+
+/** FDAW-219: withdraw the residual risk conclusion of one record with a reason; Pro only (the CE schema has no field). */
+export function clearVulnAnalysisConclusionMutation (): string {
+    return `mutation clearVulnAnalysisConclusion($analysisUuid: ID!, $reason: String!) {
+    clearVulnAnalysisConclusion(analysisUuid: $analysisUuid, reason: $reason) {${vulnAnalysisFieldsFragment(true)}}
+}`
+}
