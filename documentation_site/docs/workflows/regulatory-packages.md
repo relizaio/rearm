@@ -10,14 +10,14 @@ Regulatory packages and submissions are ReARM Pro only. A ReARM Community Editio
 
 FDA premarket is a preview: its packages are not validated for a submission to the FDA. It is off by default, at two levels, and both must be on before anything of it is offered.
 
-1. **The installation.** The operator of the installation makes it available: the Helm value `fdaPremarketAvailable: true`, which sets the backend's `RELIZAPROP_FDA_PREMARKET_AVAILABLE`. Without it, no organization can switch FDA premarket on, and an attempt is refused with "FDA premarket (preview) is not available on this ReARM installation. The operator of the installation can make it available."
-2. **The organization.** An organization administrator switches it on under **Organization Settings > Regulatory**, with the switch **FDA premarket (preview)**. Anyone who can read the organization sees the switch; only an organization administrator changes it. Switching it off is always allowed.
+1. **The installation.** The operator of the installation makes it available: the Helm value `fdaPremarketAvailable: true`, which sets the backend's `RELIZAPROP_FDA_PREMARKET_AVAILABLE`. Without it, no organization can switch FDA premarket on: an attempt is refused with "FDA premarket (preview) is not available on this ReARM installation. The operator of the installation can make it available."
+2. **The organization.** An organization administrator switches it on under **Organization Settings > Admin Settings > Regulatory**, with the switch **FDA premarket (preview)**. Admin Settings is shown to organization administrators only, so only they see the switch in the UI. The API serves the switch to anyone who can read the organization (`fdaPremarketSwitch`); only an organization administrator changes it (`setFdaPremarketSwitch`). Switching it off is always allowed. While the installation does not make it available, the switch is greyed out with "Not available on this ReARM installation: the operator of the installation makes it available."
 
 While FDA premarket is not offered (either level off):
 
 - The UI hides the FDA screens: the FDA half of a component's Medical device tab, a product's Submissions tab, the Regulatory tab of the component settings and of a release, and the package settings editors of the organization and of a perspective. The device class, UDI and support window fields of the Medical device tab stay.
-- The server refuses every act on an FDA premarket draft or submission (start, rebuild, confirm, finalize, discard, return, cancel, record as sent, add an FDA number, add a timeline entry, withdraw) with "FDA premarket (preview) is switched off for this organization. An organization administrator can switch it on under Organization Settings > Regulatory." The Prepare view answers `FDA_PREMARKET_OFF`. A package settings save that would leave `FDA_PREMARKET` enabled is refused, and so is a Medical device setup that asks for the FDA steps; a save that disables, follows a perspective or deletes is allowed.
-- The TEA device support statement is withdrawn from a release's collection on its next publish, with the same sentence as the skip reason.
+- The server refuses every act on an FDA premarket draft or submission (start, rebuild, confirm, finalize, discard, return, cancel, record as sent, add an FDA number, add a timeline entry, withdraw). While the installation does not make FDA premarket available, the refusal reads "FDA premarket (preview) is not available on this ReARM installation. The operator of the installation can make it available."; while the installation makes it available and the organization has not switched it on, it reads "FDA premarket (preview) is switched off for this organization. An organization administrator can switch it on under Organization Settings > Regulatory." (The second sentence is the server's; the tab is under Admin Settings.) The Prepare view answers `FDA_PREMARKET_OFF`. A package settings save that would leave `FDA_PREMARKET` enabled is refused, and so is a Medical device setup that asks for the FDA steps; a save that disables, follows a perspective or deletes is allowed.
+- The TEA device support statement is withdrawn from a release's collection on its next publish, with the matching sentence above as the skip reason.
 - Reads and downloads stay: the submissions, versions, drafts and package settings already stored are listed and read as before, and a version's zip downloads as before.
 
 Every package version built while FDA premarket is a preview carries the stamp **PREVIEW - not validated for submission**:
@@ -44,6 +44,7 @@ The build records whether it was a preview, and the stamp follows that record, n
 | `MISSING_INFORMATION` | `REQUIRED` | `INCLUDE` | `missing-information.html` | `text/html; charset=utf-8` | The justification for missing SBOM information: each component of the package SBOM whose end-of-support date or hash is given as a justified unknown, and the reason; for a missing hash, the manufacturer's explanation; and, where ReARM linked components that the SBOM gave no dependency relationship, the node whose dependency structure was not determined. Generated from that SBOM and the hash explanations recorded in ReARM. |
 | `DEVICE_SUPPORT_STATEMENT` | `OPTIONAL` | `EXCLUDE` | `device-support-statement.html` | `text/html; charset=utf-8` | The device software support statement; product releases only |
 | `RAW_ARTIFACTS` | `OPTIONAL` | `EXCLUDE` | no file | - | References to the release's own artifacts of the chosen artifact types |
+| `CHECK_REPORT` | `REQUIRED` | `INCLUDE` | `check-report.json` | `application/json` | The readiness check of the release SBOM the build pinned: the pin, the counts of components without an identifier and of those that may be described as vendored, the dependency links ReARM inferred, and the checking engine's report. For your own records: the zip puts it under `internal/`, not `fda/`. The UI calls it **Check report** |
 
 A required part cannot be excluded. A required part that produces nothing refuses the act; an optional one is recorded as `SKIPPED` with its reason: `NOT_APPLICABLE`, `NO_CONTENT` or `EXCLUDED_BY_SETTINGS`.
 
@@ -57,7 +58,7 @@ No part is a PDF: the addendum is CSV, and the statement and the vulnerability a
 
 ### The support addendum
 
-The file is titled "FDA software support addendum". A header block (the device, the release, the support window, the counts and a note that the SBOM's support properties are worked out from ReARM's records and are not the attestation) comes first, then the ten columns Component, Version, PURL, Level of support, End of support, Justification, Attestation state, Last assessed, Source and Asserted by, with one row per listed component (see below) in a fixed order (display name lower-cased, version, purl, then uuid), so the same data renders the same bytes. An empty release renders its header and the column row. Source says how the level of support was recorded (for example `manual`, with ` (bulk)` when a bulk act wrote it), followed by `; justification` or `; bulk justification` when the end of support is a justified unknown. Attestation state says `attested`, or `attested (bulk entry)` when a bulk act wrote the level or the justified unknown. Asserted by names the user who asserted the level of support, followed by `; justification: ` and a second name when another user justified the unknown. No attestation note or party is in the file.
+The file is titled "FDA software support addendum". A header block (the device, the release, the support window, the counts and a note that the SBOM's support properties are worked out from ReARM's records and are not the attestation) comes first, then the ten columns Component, Version, PURL, Level of support, End of support, Justification, Attestation state, Last assessed, Source and Asserted by, with one row per listed component (see below) in a fixed order (display name lower-cased, version, purl, then uuid), so the same data renders the same bytes. An empty release renders its header and the column row. Source says how the level of support was recorded (for example `manual`, with ` (bulk)` when a bulk act wrote it), followed by `; justification` or `; bulk justification` when the end of support is a justified unknown. Attestation state says `attested`, or `attested (bulk entry)` when a bulk act wrote the level or the justified unknown. Asserted by names the user who asserted the level of support, followed by `; justification: ` and a second name when another user justified the unknown. No attestation note or party is in the file. How the levels of support, end-of-support dates, vendored component descriptions and hash justifications are recorded is on the [SBOM Support Attestation](./sbom-support-attestation) page.
 
 The file is RFC 4180 CSV with a UTF-8 byte order mark first (a parser strips U+FEFF) and CRLF line ends; the quoting rule is the one the UI's addendum download uses. A cell whose first character is `=`, `+`, `-`, `@`, TAB or CR gets one apostrophe before it, so a spreadsheet never evaluates it. The server-rendered file also puts one apostrophe before such a character when it follows a `;` or a line break inside a cell, so a bulleted or indented line of a multi-line justification shows `'-` in every reader.
 
@@ -106,9 +107,20 @@ The fields:
 - per-part options: `selection` (`INCLUDE` or `EXCLUDE`) for every part; `suppressedFindings` for `VDR` and `VEX`; `inTriageFindings` and `vexFormat` for `VEX`; `artifactTypes` for `RAW_ARTIFACTS`;
 - a description.
 
-The built-in default per kind names `default` with the kind's default selections, so a first submission needs no setup. A save is refused when a required part is excluded, when an included `RAW_ARTIFACTS` has no artifact type, when an option does not apply to its part, or when the named SBOM profile does not resolve at the scope. Package settings carry no visibility: nothing they shape is ever public. What the API enforces: reading package settings needs read access on the scope's object, and `savePackageSettings` and `deletePackageSettings` need ADMIN on it (an ADMIN grant on the component or product, on the perspective, or organization-wide; an organization admin holds it at every scope). In the UI, the package settings editor is editable by organization admins, and a perspective, component or product admin can also save through the user GraphQL API.
+The built-in default per kind names `default` with the kind's default selections, and the kind switched off: a kind is never on until someone switches it on, at the organization (On by default) or for a product or component (Enabled, or the [Medical device setup](#medical-device-setup)). Start draft, a rebuild, Finalize and the preview on a release whose effective settings leave the kind off are refused with `KIND_DISABLED`; reading, cancelling and the acts on a Final or Sent version stay open. A save is refused when a required part is excluded, when an included `RAW_ARTIFACTS` has no artifact type, when an option does not apply to its part, or when the named SBOM profile does not resolve at the scope. Package settings carry no visibility: nothing they shape is ever public. What the API enforces: reading package settings needs read access on the scope's object, and `savePackageSettings` and `deletePackageSettings` need ADMIN on it (an ADMIN grant on the component or product, on the perspective, or organization-wide; an organization admin holds it at every scope). In the UI, the package settings editor is editable by organization admins, and a perspective, component or product admin can also save through the user GraphQL API.
 
-The package settings editor is per scope and kind, generic over the kinds the server lists, with the profile picker for the SBOM part and the per-part options. The organization's package settings are under Organization Settings > Admin Settings > Regulatory, a component's or product's on the Regulatory tab of its settings, and a perspective's in its TEA profile dialog on the Perspectives tab of Organization Settings (ReARM Pro). Screenshots and the exact labels follow once the UI task that builds them lands.
+The package settings editor is per scope and kind, generic over the kinds the server lists. The organization's package settings are under Organization Settings > Admin Settings > Regulatory, headed "Regulatory package settings"; a component's or product's on the Regulatory tab of its settings; and a perspective's in its TEA profile dialog on the Perspectives tab of Organization Settings, in the section "Package settings of this perspective" (ReARM Pro). Every one of these editors, the organization's included, shows only while FDA premarket is offered.
+
+The editor's fields:
+
+- **Package kind**: the kind to edit.
+- **Mode** (not at the organization): for a component or product, "Inherit: use the perspective or organization settings", "Override: this component defines its own package settings" or "Follow one of its perspectives", with **Followed perspective** for the last; for a perspective, "Inherit: use the organization settings" or "Override: this perspective defines its own package settings".
+- **On by default** at the organization, **Enabled** elsewhere: whether the kind is switched on at this scope. The help line under it says what the value does. A component's help line adds "On the Medical device tab this is question 2" (see [Medical device setup](#medical-device-setup)).
+- **SBOM profile**: the profile picker for the SBOM part.
+- The parts table, with the columns Part, Requirement, Selection and Options. Selection is **Included** or **Excluded**; a required part reads "Always included: FDA premarket requires this part".
+- **Description**.
+
+**Save** stores the row; at the organization, **Remove** deletes a stored row. A user without the right sees "Read-only: changing regulatory package settings needs admin rights here."
 
 The user GraphQL API serves `packageKinds`, `packageSettings(org, scope, object, kind)`, `packageSettingsOfScope(org, scope, object)`, `packageSettingsOfOrg(org)`, `packageSettingsEffective(org, scope, object, kind)`, `packageSettingsEditorView(org, scope, object, kind)`, `savePackageSettings(org, scope, object, kind, settings)` and `deletePackageSettings(org, scope, object, kind)`; there is no programmatic operation for package settings. Deleting an SBOM profile that package settings name is refused while they would stop resolving it.
 
@@ -130,6 +142,27 @@ When a catalog synchronizes:
 Where CISA's catalog comes from: `relizaprops.kevFeedUrl` (default `https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json`) and, when that fetch fails, `relizaprops.kevFeedBackupUrl` (default `https://raw.githubusercontent.com/cisagov/kev-data/refs/heads/develop/known_exploited_vulnerabilities.json`). An installation whose backend cannot reach either can point them at a copy it can reach; that copy must be of CISA's catalog, and it is trusted as CISA's feed is. A fetch that fails stamps nothing, so the catalog stays unsynchronized until a fetch succeeds. A catalog that has synchronized once stays usable however old; there is no staleness limit. ReARM has no upload of a catalog.
 
 KEV notifications are described in [KEV (Known Exploited Vulnerabilities) notifications](../configure/notifications#kev-known-exploited-vulnerabilities-notifications).
+
+## Medical device setup
+
+The Medical device tab of a product's or component's settings sets a device up for FDA premarket packages in one save. Its link text elsewhere in the UI is "Settings > Medical device", for example on the Submissions tab of a product that is not set up.
+
+The tab asks two questions:
+
+1. **"Is Widget Pro a medical device?"** (with the name of the product or component) Yes or No, with the checkbox "Subject to an FDA tracking order (21 CFR 821)". Answering No removes the device support dates. For a device, the tab also shows the UDI fields (Issuing agency, UDI-bearing component, Brand name, Company name, GMDN code) and the **Device support window**.
+2. **"Prepare FDA premarket submissions (US)?"** Yes or No. Shown for a device while FDA premarket is offered. Yes switches the kind on in the product's own package settings. On a product, Yes also includes the device support statement, unless the product's row already stores a choice for that part. The line under the answer says which settings apply ("Using organization defaults (FDA recipe)", or "Customized for this product: ..."); **Customize** or **Edit** opens the Regulatory tab.
+
+Under question 2 the tab lists the organization steps, each as done (with a check mark) or as "Not done yet: ...":
+
+- support information (level of support, end-of-support dates) is included in the SBOMs the organization exports;
+- the FDA recipe for SBOMs is ready (SBOM profile `fda`);
+- the organization's FDA premarket defaults use the FDA recipe.
+
+**Save** writes, in one transaction and in this order, the organization's support disclosure export switch, the organization's FDA premarket package settings (named `fda` only when they are absent or name `default`; the organization's own on/off state is never changed), the product's own FDA premarket row, and the device answers. Each step runs only where you have the right: the device answers need write on the component, the product's row needs ADMIN on it, and the organization steps need an organization administrator. A step you cannot make is listed as "Still to do: ..." with the server's sentence, for example "An organization administrator must finish the organization steps, under Organization Settings > Admin Settings: General (Support disclosure export), SBOM Profiles and Regulatory". When you hold no unsaved edit, both questions are answered Yes, and at least one step that you can make is pending, the tab offers **Complete setup** in place of Save.
+
+Answering No to question 1 does not switch FDA premarket off: the tab says "FDA premarket submissions stay switched on for Widget Pro: switch them off under Settings > Regulatory".
+
+In the API, `medicalDeviceSetupStatus(component)` (read access on the component) answers the organization's three facts, the product's own row and state, the must-fix lines and the pending steps, and `setUpMedicalDevice(component, setup)` makes the save and answers each step as `WRITTEN`, `UNCHANGED`, `NOT_AUTHORIZED` or `NOT_REQUESTED`. A setup that asks for the FDA steps is refused while FDA premarket is not offered.
 
 ## Submissions
 
@@ -165,11 +198,11 @@ Once a version is sent, the state reads with its dates and number: "Sent to FDA 
 - **The banner** says "Not built yet", "Inputs unchanged", or how many changes there are since the build, with what moved in words (for example "cover summary changed" or "files of a release changed"), never the identifiers behind them.
 - **Greyed buttons** say why on hover: Confirm and Finalize while a rebuild is in progress or the inputs changed since the build ("Rebuild first"), Discard while a rebuild is requested, Finalize for the person who confirmed when a second confirmer is required, below Assembled, or when the package already has the version the draft planned.
 - **Confirm** and **Finalize** each ask to tick the statement "I reviewed the contents and the accepted items and confirm this package is ready for submission." Finalize writes the Final version from the build the card shows; nothing is generated again. **Discard**, **Return to draft** and **Cancel** ask for a reason, and **Add FDA number** for the number; **Record as sent**, **Add timeline entry** and **Withdraw** are forms. A refused act shows the server's sentence and the page reads again.
-- **The second confirmer** is a switch on the Regulatory tab of Organization Settings, "Require a second confirmer for regulatory packages", off by default; an organization administrator changes it. When it is on, one person confirms a built draft and a different person finalizes it. A change applies to drafts already open at their next act: a draft confirmed while it was on and finalized after it was switched off records the finalizer alone, and a draft being edited when it is switched on needs a Confirm by one person and a Finalize by another. An open release page reads the setting again within 30 seconds.
+- **The second confirmer** is a switch under Organization Settings > Admin Settings > Regulatory, "Require a second confirmer for regulatory packages", off by default; an organization administrator changes it. When it is on, one person confirms a built draft and a different person finalizes it. A change applies to drafts already open at their next act: a draft confirmed while it was on and finalized after it was switched off records the finalizer alone, and a draft being edited when it is switched on needs a Confirm by one person and a Finalize by another. An open release page reads the setting again within 30 seconds.
 
 The release History tab records each act as a row of scope SUBMISSION: ADDED when a draft is started and for the first version, CHANGED for a later version (also one finalized over a cancelled version), CHANGED also when a version is recorded as sent (`FINAL v<n>` to `SENT v<n>`) and when a replacement supersedes it (`SENT v<m>` to `SUPERSEDED v<m>`, on the release of the replaced submission); REMOVED when a draft is discarded, a version is cancelled or a Sent version is withdrawn at FDA, with the reason shown with the row when one was given.
 
-There is no organization-level list of submissions (see [Not implemented](#not-implemented)). Screenshots and the exact labels follow once the UI task that builds these screens lands.
+There is no organization-level list of submissions (see [Not implemented](#not-implemented)).
 
 ### The manifest
 
@@ -397,18 +430,16 @@ FREEFORM and USER API keys read through the four programmatic operations below w
 
 ### Refusals
 
-An act or a preview that cannot go ahead answers one of these `SubmissionRefusal` values:
+An act or a preview that cannot go ahead answers one of these `SubmissionRefusal` values, with a sentence. The sentences quoted below are the server's; `...` stands for a name or a list that the sentence fills in.
 
 | Value | Meaning |
 |---|---|
 | `RELEASE_NOT_FOUND` | The release, or its component, does not exist |
 | `RELEASE_ARCHIVED` | The release is archived (Start draft and Finalize) |
 | `COMPONENT_ARCHIVED` | The release's component is archived (Start draft and Finalize) |
-| `ORGANIZATION_ARCHIVED` | The organization is archived (Start draft and Finalize) |
 | `LIFECYCLE_TOO_LOW` | The release is below ASSEMBLED (Start draft and Finalize) |
 | `ALREADY_SUBMITTED` | No act answers it any more; the value stays in the enum |
 | `NOT_SUBMITTED` | An act on a submission (Cancel and the four acts on a Final or Sent version) names no existing submission |
-| `NOT_FINAL` | The act needs a Final latest version (Cancel, Record as sent) |
 | `STALE_HEAD` | The draft changed since it was opened (Confirm and Finalize), or the draft was planned for a version the package already has (Finalize), or Record as sent named a version that is not the latest |
 | `REASON_REQUIRED` | Discard, Return to draft, Cancel or Withdraw without a reason; Start draft without a reason category, without a reason text for any category but "First version", or with "First version" for a kind that has a submission |
 | `SUBMISSION_IN_PROGRESS` | Another publish, hide or submission act on the same release held it for 30 seconds; repeat the act |
@@ -421,11 +452,34 @@ An act or a preview that cannot go ahead answers one of these `SubmissionRefusal
 | `PART_FAILED` | A part's producer failed, for example a missing prose slot of the statement |
 | `GENERATION_FAILED` | The act lost its lease, or a stored document did not read back as uploaded |
 | `REASON_INVALID` | The reason is longer than 2048 characters or holds a control character other than TAB, LF and CR |
+| `ACTOR_NOT_MEMBER` | The acting user is not a current member of the release's organization ("the acting user is not a current member of the organization"), or the user who requested a rebuild no longer is one with write on the component ("Rebuild failed: the user who requested this rebuild is no longer a member with write on this component; request it again") |
+| `EDITION_UNSUPPORTED` | The server has no submission support (a ReARM Community Edition server) |
+| `KIND_DISABLED` | The kind is not switched on in the component's effective package settings (Start draft, a rebuild, Finalize and the preview), for example "Release Widget Pro 1.2.0: the FDA premarket package is not switched on for product Widget Pro; switch it on under the product's Settings > Regulatory" |
+| `INVENTORY_CHANGED` | A file the build pinned or references was removed from the release or archived while the package was being composed ("... was removed from the release or archived; rebuild the draft") |
+| `DRAFT_EXISTS` | Start draft while the release already holds a draft of this kind ("A draft already exists for this release and kind") |
+| `DRAFT_NOT_FOUND` | No such draft, or one of another organization ("Draft not found") |
+| `DRAFT_AWAITING_CONFIRMATION` | The act needs a draft being edited, and this one awaits its second confirmation ("Return to draft first") |
+| `BUILD_IN_PROGRESS` | A rebuild of the draft is requested or running ("A rebuild of this draft is in progress; wait for it to finish") |
+| `NO_BUILD` | The draft has no usable build ("Rebuild first: this draft has no build", "Rebuild first: the last rebuild of this draft did not finish", "Rebuild first: this build was made before a draft could be finalized" or "Rebuild first: this build was made before readiness was checked") |
+| `REBUILD_FIRST` | The inputs moved since the draft's build ("Rebuild first: 3 changes since this build"), or the confirmation was given for an earlier build ("The confirmation was given for an earlier build; return the draft to editing and confirm again") |
+| `CONFIRMATION_REQUIRED` | Finalize without the Confirm the second confirmer needs ("Confirm first; this organization requires a second confirmer"); Confirm where the organization uses no second confirmer; Return to draft on a draft that is not awaiting confirmation |
+| `SAME_CONFIRMER` | Finalize by the person who confirmed, while a second confirmer is required ("The second confirmation must come from a different person than the first; ask another member to finalize") |
+| `NOT_FINAL` | The act needs a Final latest version (Cancel, Record as sent) |
+| `REPLACES_NOT_FOUND` | The version that Start draft names as replaced is missing, of another organization or component, or not readable by you ("The version to replace was not found") |
+| `REPLACES_NOT_REPLACEABLE` | The version named as replaced is neither Final nor Sent |
+| `SUPPORT_DISCLOSURE_OFF` | A rebuild while support information is not exported: the organization's Support disclosure export is off, or the SBOM profile the package uses leaves support information out |
+| `SUPPORT_INJECTION_FAILED` | A rebuild whose merged SBOM carries no support disclosure marker ("Rebuild failed: the merged SBOM carries no support disclosure marker") |
+| `PART_MISMATCH` | A stored part no longer matches the build ("... no longer matches this build; rebuild the draft") |
+| `PIN_MISMATCH` | The release SBOM the build pinned is no longer stored as built ("The release SBOM this build pinned (version 2) is no longer stored as built; rebuild the draft") |
+| `REBUILD_LIMIT` | The organization already has 2 rebuilds in progress ("Rebuild limit: this organization already has 2 rebuilds in progress; wait for one to finish") |
+| `MUST_FIX_OPEN` | Confirm or Finalize while a must-fix readiness row of the build is open ("2 must-fix items open: ...", with each row's text) |
+| `READINESS_CHECK_FAILED` | Confirm or Finalize when readiness could not be checked for the build ("Readiness could not be checked, so nothing was changed: ... Rebuild the draft; if it fails again, contact your ReARM administrator.") |
 | `NOT_SENT` | The act needs a Sent version and the submission has none (Add FDA number, Add timeline entry, Withdraw) |
 | `FDA_NUMBER_INVALID` | The FDA number is not 1 to 32 letters, digits, `/` or `-` (Add FDA number; Record as sent when one is given) |
 | `DATE_INVALID` | A date is not written as `yyyy-MM-dd`, or lies outside its window: a sent date from the day before the version was written to tomorrow (UTC), a timeline or withdrawal date from the Sent version's sent date to tomorrow (UTC) |
 | `DECISION_INVALID` | A decision entry without Cleared or Not cleared, or another entry with a decision |
-| `EDITION_UNSUPPORTED` | The server has no submission support (a ReARM Community Edition server) |
+| `ORGANIZATION_ARCHIVED` | The organization is archived (Start draft and Finalize) |
+| `FDA_PREMARKET_OFF` | FDA premarket is not offered to the organization: the installation does not make it available, or the organization switched it off (see [Switching FDA premarket on](#switching-fda-premarket-on-preview)) |
 
 The preview, `submissionPreview(release, kind)`, reports the plan and the first refusal before anything is generated.
 
@@ -468,7 +522,11 @@ Submissions are never public. A submission's documents carry no TEA id and no TE
 
 ### Submissions in the API
 
-The user GraphQL API serves `submissionsOfRelease(release)`, `submissionsOfComponent(component, kind, state)`, `submission(uuid)`, `submissionVersion(submission, version)`, `submissionPreview(release, kind)` and `Release.submissions`, and the acts `startDraft(release, kind, reasonCategory, reasonText, replacesSubmission, replacesVersion)`, `discardDraft(draft, reason)`, `confirmDraft(draft, expectedRevision)`, `finalizeDraft(draft, expectedRevision)`, `rebuildDraft(draft)`, `returnDraftToEditing(draft, reason)`, `cancelSubmission(submission, reason)`, `recordSubmissionSent(submission, version, sentDate, submissionType, fdaNumber)`, `addFdaNumber(submission, fdaNumber, reason)`, `addTimelineEntry(submission, entryKind, entryDate, decision, note)` and `withdrawSubmission(submission, withdrawnDate, reason)`.
+The user GraphQL API serves `submissionsOfRelease(release)`, `submissionsOfComponent(component, kind, state)`, `submission(uuid)`, `submissionVersion(submission, version)`, `submissionPreview(release, kind)`, `draft(uuid)` (a draft of a next version, with read access on its release), `submissionVersionCheckRerun(submission, version)` and `Release.submissions`, and the acts `startDraft(release, kind, reasonCategory, reasonText, replacesSubmission, replacesVersion)`, `discardDraft(draft, reason)`, `confirmDraft(draft, expectedRevision)`, `finalizeDraft(draft, expectedRevision)`, `rebuildDraft(draft)`, `returnDraftToEditing(draft, reason)`, `cancelSubmission(submission, reason)`, `recordSubmissionSent(submission, version, sentDate, submissionType, fdaNumber)`, `addFdaNumber(submission, fdaNumber, reason)`, `addTimelineEntry(submission, entryKind, entryDate, decision, note)` and `withdrawSubmission(submission, withdrawnDate, reason)`.
+
+`submissionVersionCheckRerun` runs the readiness check of a Final version again: it answers the report its `CHECK_REPORT` part stored and the report the checking engine gives now on the same pinned release SBOM, side by side (`storedChecker`, `stored`, `freshChecker`, `fresh`). It needs the Artifact Download function on the version's release, writes nothing, and is an error for a version finalized before readiness was checked.
+
+The FDA premarket switch is `fdaPremarketSwitch(org)` (read access on the organization), also served as `Release.fdaPremarketSwitch` and `Component.fdaPremarketSwitch`, and `setFdaPremarketSwitch(org, on)` (ADMIN on the organization). Each answers `available` (the installation makes it available), `on` (the organization switched it on), `offered` (both) and `previewText` (the stamp every package carries while FDA premarket is a preview). The Medical device setup is `medicalDeviceSetupStatus(component)` and `setUpMedicalDevice(component, setup)` (see [Medical device setup](#medical-device-setup)).
 
 `createSubmission` and `resubmitSubmission` are no longer served (Start draft, Rebuild, Finalize and Cancel replace them). `withdrawSubmission` is served again, for a Sent version and with a required `withdrawnDate`, so a call in the retired shape `withdrawSubmission(submission, reason)` is refused with a GraphQL validation error and writes nothing. `Submission.lastActKind` and `SubmissionActResult.outcome` are gone (`Submission.lastAct` and the kind of the answer's `act` replace them). A request that names one of them, an API key's read that selects `lastActKind` included, is refused with a GraphQL validation error and writes nothing.
 
