@@ -11,12 +11,16 @@ keycloak.onTokenExpired = async () => {
     try {
         await keycloak.updateToken(30)
     } catch (e) {
-        // Refresh failed — e.g. the rotated refresh token was revoked after a
-        // lost-response retry (revokeRefreshToken realm setting). Without this
-        // the session is silently dead and every API call 401s; bounce through
-        // login instead (a silent redirect while the SSO cookie is alive).
-        console.warn('token refresh failed, re-authenticating', e)
-        await keycloak.login()
+        if (!keycloak.refreshToken) {
+            // Keycloak refused the refresh (the SSO session ended, or the rotated refresh token
+            // was revoked): keycloak-js cleared the tokens. Ask the person to sign in again
+            // instead of redirecting away and losing what they typed (FDAW-176).
+            const { sessionExpired } = await import('./sessionExpiry')
+            sessionExpired()
+        } else {
+            // A network failure: the tokens are kept; the next call retries the refresh.
+            console.warn('token refresh failed', e)
+        }
     }
 }
 
@@ -26,7 +30,7 @@ keycloak.onTokenExpired = async () => {
 // the IdP redirect and reaches the local-account form even when the IdP is
 // down. Routing the hint through keycloak-js (instead of a hand-built /auth
 // URL) keeps the flow on Authorization Code + PKCE.
-const idpHint = new URLSearchParams(window.location.search).get('kc_idp_hint')
+export const idpHint = new URLSearchParams(window.location.search).get('kc_idp_hint')
 
 await keycloak.init({
     onLoad: idpHint ? 'check-sso' : 'login-required',
@@ -38,5 +42,17 @@ await keycloak.init({
 if (!keycloak.authenticated) {
     await keycloak.login(idpHint ? { idpHint } : {})
 }
+// FDAW-176: keycloak-js's clearToken() would otherwise redirect to the sign-in on its own when a
+// refresh is refused, without a warning; sessionExpiry.ts shows the session dialog instead.
+keycloak.loginRequired = false
+
+// A laptop that wakes after the SSO session ended shows the session dialog when the person comes
+// back to the tab, before they start typing. The refresh is shared with any request in flight.
+document.addEventListener('visibilitychange', async () => {
+    if (document.visibilityState === 'visible') {
+        const { freshToken } = await import('./sessionExpiry')
+        freshToken().catch(() => {})
+    }
+})
 
 export default keycloak
