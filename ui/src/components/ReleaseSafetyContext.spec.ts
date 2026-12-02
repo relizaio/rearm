@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
-import { NDataTable } from 'naive-ui'
+import { NCheckbox, NDataTable } from 'naive-ui'
 import { columnsScrollX, rulesSentences } from '@/utils/safetyContextView'
 
 const query = vi.fn()
@@ -463,7 +463,9 @@ describe('ReleaseSafetyContext device view (product release)', () => {
 // Readers without Finding Analysis read on the release: the summary answers canRead false and the
 // tab shows one note and runs no other query. Load errors of the tab are inline, never a popup.
 describe('ReleaseSafetyContext access and load errors', () => {
-    const stubs = { NTooltip: tooltip, Tooltip: tooltip, SafetyContextProposals: true, SafetyContextSourceModal: true }
+    // The safety class comparison runs its own query; SafetyClassComparison.spec.ts covers it.
+    const stubs = { NTooltip: tooltip, Tooltip: tooltip, SafetyContextProposals: true, SafetyContextSourceModal: true,
+        SafetyClassComparison: true }
 
     beforeEach(() => { query.mockReset(); vi.mocked(Swal.fire).mockClear() })
 
@@ -552,5 +554,63 @@ describe('ReleaseSafetyContext not-analysable BOM banner (w3)', () => {
         await mounted([row({})])
         const call = query.mock.calls.find((c: any) => docName(c[0].query) === 'GetSafetyContextReleaseView')!
         expect(call[0].query.loc.source.body).toContain('notAnalysableInventoryReleaseCount')
+    })
+})
+
+describe('ReleaseSafetyContext safety class comparison (REQ-5811)', () => {
+    const comparison = { name: 'SafetyClassComparison', props: ['releaseUuid', 'view'], template: '<div data-testid="safety-class-comparison-stub"></div>' }
+    const stubs = { NTooltip: tooltip, Tooltip: tooltip, SafetyContextProposals: true, SafetyContextSourceModal: true,
+        SafetyClassComparison: comparison }
+
+    beforeEach(() => { query.mockReset() })
+
+    async function mountWith (route: (name: string, vars: any) => Promise<any>) {
+        query.mockImplementation(({ query: doc, variables }: any) => route(docName(doc), variables))
+        const w = mount(ReleaseSafetyContext, { props: { orgUuid: 'org-1', releaseUuid: 'rel-1' }, global: { stubs } })
+        await flushPromises()
+        return w
+    }
+
+    const canRead = (v: boolean) => Promise.resolve({ data: { getSafetyContextReleaseSummary: { canRead: v, pending: 0 } } })
+
+    it('mounted with the view and the release uuid, after the summary card and the banners', async () => {
+        const view = releaseView([row({})], {
+            productView: true, summary: [{ schemeKey: 'IEC-62304', level: 'Class B', releaseCount: 1 }],
+            hiddenReleaseCount: 1, hiddenLevelCount: 1, complete: false, incompleteReasons: ['HIDDEN_RELEASES']
+        })
+        const w = await mountWith((name) => name === 'GetSafetyContextReleaseSummary'
+            ? canRead(true) : Promise.resolve({ data: { getSafetyContextReleaseView: view } }))
+        const c = w.findComponent({ name: 'SafetyClassComparison' })
+        expect(c.exists()).toBe(true)
+        expect(c.props('releaseUuid')).toBe('rel-1')
+        expect(c.props('view')).toEqual(view)
+        const ids = w.findAll('[data-testid]').map((n: any) => n.attributes('data-testid'))
+        const at = (id: string) => ids.indexOf(id)
+        expect(at('safety-context-summary')).toBeGreaterThan(-1)
+        expect(at('safety-context-banners')).toBeGreaterThan(-1)
+        expect(at('safety-class-comparison-stub')).toBeGreaterThan(at('safety-context-summary'))
+        expect(at('safety-class-comparison-stub')).toBeGreaterThan(at('safety-context-banners'))
+        expect(at('safety-class-comparison-stub')).toBeLessThan(at('safety-context-records'))
+    })
+
+    it('a records error after a successful read gives the comparison no view', async () => {
+        let views = 0
+        const w = await mountWith((name) => {
+            if (name === 'GetSafetyContextReleaseSummary') return canRead(true)
+            views++
+            return views === 1
+                ? Promise.resolve({ data: { getSafetyContextReleaseView: releaseView([row({})], { productView: true }) } })
+                : Promise.reject(new Error('Database error'))
+        })
+        expect(w.findComponent({ name: 'SafetyClassComparison' }).props('view')).not.toBeNull()
+        await w.findComponent(NCheckbox as any).vm.$emit('update:checked', true)
+        await flushPromises()
+        expect(w.find('[data-testid="safety-records-error"]').exists()).toBe(true)
+        expect(w.findComponent({ name: 'SafetyClassComparison' }).props('view')).toBeNull()
+    })
+
+    it('not mounted without Finding Analysis read', async () => {
+        const w = await mountWith(() => canRead(false))
+        expect(w.findComponent({ name: 'SafetyClassComparison' }).exists()).toBe(false)
     })
 })
