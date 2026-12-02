@@ -2,6 +2,15 @@ apiVersion: v2
 name: rearm
 description: ReARM Helm chart for Kubernetes
 
+annotations:
+  artifacthub.io/category: security
+  artifacthub.io/license: AGPL-3.0-only
+  artifacthub.io/links: |
+    - name: Website
+      url: https://rearmhq.com
+    - name: Source
+      url: https://github.com/relizaio/rearm
+
 type: application
 
 version: 1.5.0
