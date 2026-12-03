@@ -1,10 +1,5 @@
 #!/bin/sh
 
-if [ ! -z "$MAX_BODY_SIZE" ]
-then
-    find /etc/nginx/templates/ -type f -exec sed -i "s,client_max_body_size 1m;,client_max_body_size $MAX_BODY_SIZE;," {} \;
-fi
-
 if [ ! -z "$REARM_PRODUCT_VERSION" ]
 then
     find /usr/share/nginx/html/assets/ -type f -exec sed -i "s|54ab89bb-f1f1-459c-afbf-e4d78655b298|$REARM_PRODUCT_VERSION|" {} \;
@@ -46,6 +41,62 @@ case "$PROGRAMMATIC_API_TIMEOUT" in
         ;;
 esac
 export PROGRAMMATIC_API_TIMEOUT
+
+# Upload size (TPF-288): default.conf.template uses MAX_BODY_SIZE as the request body limit of the
+# two upload locations (/api/programmatic/graphql and /graphql) and of the internal and error-page
+# locations an upload passes through; every other location keeps 1m. Unset or empty means 1m. A
+# number followed by at most one of the units k K m M g G (0: no limit, as in nginx); anything else
+# (MB, a decimal, a sign, a space) stops the start here with one line instead of an nginx
+# configuration error. Exported, because the image entrypoint's envsubst substitutes only defined
+# variables.
+case "$MAX_BODY_SIZE" in
+    '') MAX_BODY_SIZE=1m ;;
+esac
+case "${MAX_BODY_SIZE%[kKmMgG]}" in
+    ''|*[!0-9]*)
+        echo "nginx_start.sh: MAX_BODY_SIZE must be a number followed by at most one of the units k K m M g G; got: $MAX_BODY_SIZE" >&2
+        exit 1
+        ;;
+esac
+export MAX_BODY_SIZE
+
+# Concurrent large uploads per client address (TPF-288): default.conf.template uses
+# MAX_CONCURRENT_UPLOADS_PER_CLIENT as the limit_conn of the two upload locations, counting large
+# requests only, per TCP peer address; one over it is refused with 429. Unset or empty means 50.
+# Anything but a whole number from 1 to 65535, digits only, no leading zero, stops the start here
+# with one line. Exported for envsubst.
+case "$MAX_CONCURRENT_UPLOADS_PER_CLIENT" in
+    '') MAX_CONCURRENT_UPLOADS_PER_CLIENT=50 ;;
+esac
+case "$MAX_CONCURRENT_UPLOADS_PER_CLIENT" in
+    *[!0-9]*|0*|??????*) uploads_refused=1 ;;
+    *) if [ "$MAX_CONCURRENT_UPLOADS_PER_CLIENT" -gt 65535 ]; then uploads_refused=1; else uploads_refused=0; fi ;;
+esac
+if [ "$uploads_refused" = 1 ]; then
+    echo "nginx_start.sh: MAX_CONCURRENT_UPLOADS_PER_CLIENT must be a whole number from 1 to 65535, digits only; got: $MAX_CONCURRENT_UPLOADS_PER_CLIENT" >&2
+    exit 1
+fi
+export MAX_CONCURRENT_UPLOADS_PER_CLIENT
+
+# Credential check before a large programmatic upload is read (TPF-288): UPLOAD_KEY_CHECK is true
+# (unset or empty) or false; anything else stops the start here with one line. The template reads
+# UPLOAD_KEY_CHECK_URI, which is set here from it in every case (never taken from the environment):
+# the internal check location, or off. false needs no backend support for the check and stores a
+# large body before the backend's 401, as before.
+KEY_CHECK_ON=true
+KEY_CHECK_OFF=false
+case "$UPLOAD_KEY_CHECK" in
+    '') UPLOAD_KEY_CHECK=$KEY_CHECK_ON ;;
+esac
+case "$UPLOAD_KEY_CHECK" in
+    "$KEY_CHECK_ON") UPLOAD_KEY_CHECK_URI=/_upload_check ;;
+    "$KEY_CHECK_OFF") UPLOAD_KEY_CHECK_URI=off ;;
+    *)
+        echo "nginx_start.sh: UPLOAD_KEY_CHECK must be $KEY_CHECK_ON or $KEY_CHECK_OFF; got: $UPLOAD_KEY_CHECK" >&2
+        exit 1
+        ;;
+esac
+export UPLOAD_KEY_CHECK UPLOAD_KEY_CHECK_URI
 
 # run regular entrypoint -- exec, so nginx becomes PID 1 and can be signalled at all.
 # Without it this script stays PID 1: the kernel gives PID 1 in a namespace

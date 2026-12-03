@@ -6,6 +6,27 @@
 # nginx.conf's http block, the context the directive belongs to, and nginx refuses it twice.
 server_names_hash_bucket_size 512;
 
+# Large uploads (TPF-288). Only the two upload locations of the main server below admit request bodies
+# up to MAX_BODY_SIZE; every other location keeps the server's 1m. A request is small only when it is
+# HTTP/1.0 or HTTP/1.1, has no Transfer-Encoding header and declares no length (it then has no body:
+# nginx reads none) or a length of at most six digits (under 1,000,000 bytes). Everything else is
+# large: a length of 1,000,000 bytes or more, a body with no declared length (chunked), and any other
+# protocol version, since HTTP/2 and HTTP/3 can carry a body with neither header. The map is closed by
+# default, so an odd header or version text cannot make a large body small. If HTTP/2 is ever enabled
+# on the main server, every request on the two upload locations is large: decide that here first.
+map "$server_protocol|$http_transfer_encoding|$content_length" $upload_large {
+    default 1;
+    "~^HTTP/1\.[01]\|\|[0-9]{0,6}$" 0;
+}
+# Only large requests are counted by the upload limit: a request with an empty key is not counted.
+# The key is the TCP peer of the connection; behind a proxy (Traefik, a load balancer) that is the
+# proxy for every client, so the limit is then one cap for all clients behind it.
+map $upload_large $upload_conn_key {
+    default "";
+    1       $binary_remote_addr;
+}
+limit_conn_zone $upload_conn_key zone=uploads:1m;
+
 upstream backend {
     server ${HUB_HOST}:${HUB_PORT};
 }
@@ -40,6 +61,16 @@ server {
         # <style> blocks and inline style attributes; img-src allows data:/blob: for
         # generated charts and client-side downloads.
         add_header Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" always;
+
+        # nginx's own error pages (the server-level error_page lines below) for an upload: nginx
+        # compares the declared length with client_max_body_size again in the page's location, so
+        # with the server's 1m a 502, 504, 429 or 500 for a large upload would come out as a bare
+        # 413. Static: a body sent here is discarded, never stored. root, index and the add_header
+        # lines above are inherited; try_files is not, hence repeated.
+        location /error_pages/ {
+            client_max_body_size ${MAX_BODY_SIZE};
+            try_files $uri $uri/ /index.html;
+        }
     }
 
     location /v1 {
@@ -84,6 +115,79 @@ server {
         proxy_send_timeout ${PROGRAMMATIC_API_TIMEOUT};
     }
 
+    # The programmatic upload path (TPF-288): the one path under /api/programmatic that takes an
+    # upload, so the one with MAX_BODY_SIZE; the prefix location above keeps the server's 1m, so a
+    # spelling nginx does not match here can only be refused, never pass a large body unchecked. The
+    # proxy lines are those of /api/programmatic. Before nginx reads a large body, the backend checks
+    # the credential (auth_request, /_upload_check below; UPLOAD_KEY_CHECK=false renders off), and
+    # large requests are counted by the upload limit (uploads zone, MAX_CONCURRENT_UPLOADS_PER_CLIENT,
+    # refused with 429). A refused check is answered by /_upload_refused below from these variables.
+    location = /api/programmatic/graphql {
+        client_max_body_size ${MAX_BODY_SIZE};
+        limit_conn uploads ${MAX_CONCURRENT_UPLOADS_PER_CLIENT};
+        auth_request ${UPLOAD_KEY_CHECK_URI};
+        auth_request_set $upload_check_backend       $upstream_http_x_rearm_upload_check;
+        auth_request_set $upload_refusal_status      $upstream_http_x_rearm_refusal_status;
+        auth_request_set $upload_refusal_body        $upstream_http_x_rearm_refusal_body;
+        auth_request_set $upload_refusal_cache       $upstream_http_cache_control;
+        auth_request_set $upload_refusal_retry_after $upstream_http_retry_after;
+        auth_request_set $upload_refusal_remaining   $upstream_http_x_rate_limit_remaining;
+        proxy_pass http://backend;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host            $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header        X-Forwarded-Proto $http_x_forwarded_proto; # aws version - essentially this sets https schema
+        proxy_connect_timeout 90;
+        proxy_read_timeout ${PROGRAMMATIC_API_TIMEOUT};
+        proxy_send_timeout ${PROGRAMMATIC_API_TIMEOUT};
+    }
+
+    # The credential check of a large programmatic upload: a GET with the client's headers and no
+    # body. A small request is answered here with 204 and makes no backend call. The backend answers
+    # 204 for a valid credential and 401 for a refused one, with the X-Rearm-Upload-Check marker on
+    # both; anything else (an unreachable backend included) makes nginx answer 500, so a failing
+    # check never lets a large body through. MAX_BODY_SIZE because nginx compares the client's
+    # declared length with it here too; this location never reads a body.
+    location = /_upload_check {
+        internal;
+        client_max_body_size ${MAX_BODY_SIZE};
+        if ($upload_large = 0) {
+            return 204;
+        }
+        proxy_pass http://backend/api/programmatic/upload/check;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host            $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+        proxy_connect_timeout 90;
+        proxy_read_timeout 90;
+        proxy_send_timeout 90;
+    }
+
+    # A refused check (error_page 401 below): the backend's own answer, carried in the check's
+    # response headers, status, headers and body, so the client reads the same refusal as from the
+    # backend. return discards the unread body: nothing is stored. Without the marker the backend
+    # does not know the check: 503 with the remedies instead of a false "wrong key".
+    location = /_upload_refused {
+        internal;
+        client_max_body_size ${MAX_BODY_SIZE};
+        default_type application/json;
+        add_header Cache-Control          $upload_refusal_cache       always;
+        add_header Retry-After            $upload_refusal_retry_after always;
+        add_header X-Rate-Limit-Remaining $upload_refusal_remaining   always;
+        if ($upload_check_backend = "") {
+            return 503 '{"error":"upload_check_unavailable","error_description":"this ReARM backend does not answer the upload key check; upgrade the backend or set UPLOAD_KEY_CHECK=false on the UI"}';
+        }
+        if ($upload_refusal_status = 429) {
+            return 429 $upload_refusal_body;
+        }
+        return 401 $upload_refusal_body;
+    }
+
     location /tea {
         proxy_pass http://backend;
         proxy_http_version 1.1;
@@ -110,7 +214,11 @@ server {
         proxy_send_timeout 60;
     }
 
+    # The UI's upload path (TPF-288): MAX_BODY_SIZE and the upload limit, no credential check (the
+    # backend authorizes each GraphQL operation).
     location /graphql {
+        client_max_body_size ${MAX_BODY_SIZE};
+        limit_conn uploads ${MAX_CONCURRENT_UPLOADS_PER_CLIENT};
         proxy_pass http://backend;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
@@ -210,8 +318,13 @@ server {
     # 504: the server-down page) and a request nginx refuses itself (400, 405, 408, 413, 414 ...).
     # Never set proxy_intercept_errors on, here or in a location, and never give a location an
     # error_page of its own: it would replace these inherited lines and lose the server-down page.
+    # The one 401 nginx makes itself is a refused upload check (auth_request in
+    # location = /api/programmatic/graphql), so 401 goes to /_upload_refused, which answers with the
+    # backend's refusal; an upstream's 401 still passes as sent. The upload limit's refusal is 429
+    # with the generic page (503 would show the server-down page, which would be false).
     proxy_intercept_errors off;
-    error_page  401              /error_pages/401.html;
+    limit_conn_status 429;
+    error_page  401 = /_upload_refused;
     error_page  402              /error_pages/402.html;
     error_page  403              /error_pages/403.html;
     error_page  404              /error_pages/404.html;
