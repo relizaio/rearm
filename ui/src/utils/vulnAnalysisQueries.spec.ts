@@ -93,6 +93,25 @@ describe('FDAW-219 T-10: the withdrawal of a conclusion', () => {
     })
 })
 
+describe('FDAW-220 T-13: who concluded', () => {
+    it('the Pro fragment selects conclusionRecord on the record and concludedBy / concludedAt inside analysisHistory', () => {
+        const pro = vulnAnalysisFieldsFragment(true)
+        expect(count(recordOf(pro), 'conclusionRecord')).toBe(1)
+        expect(count(historyOf(pro), 'conclusionRecord')).toBe(0)
+        expect(recordOf(pro).replace(/\s+/g, ' ')).toContain(
+            'conclusionRecord { concludedBy { user name } concludedByKind concludedAt derived reconfirmationNeeded }')
+        expect(historyOf(pro).replace(/\s+/g, ' ')).toContain('concludedBy { user name } concludedAt')
+        expect(count(historyOf(pro), 'concludedByKind')).toBe(0)
+    })
+
+    it('the CE fragment selects none of it', () => {
+        const ce = vulnAnalysisFieldsFragment(false)
+        for (const field of ['conclusionRecord', 'concludedBy', 'concludedAt', 'concludedByKind', 'reconfirmationNeeded']) {
+            expect(ce).not.toContain(field)
+        }
+    })
+})
+
 describe.runIf(proSchema)('FDAW-165 3.9: the Confirm for this release documents', () => {
     it.each([['query', ORG_ASSESSMENTS_TO_CONFIRM_QUERY], ['mutation', CONFIRM_ORG_ASSESSMENTS_MUTATION]])(
         'the %s validates against the Pro schema', (_k, doc) => {

@@ -20,7 +20,13 @@ import {
     assessmentSummaryLines,
     canWriteFindingAnalysis,
     cleanControls,
+    conclusionCarried,
+    conclusionCarriedText,
+    conclusionStampText,
+    concluderText,
     controlTypeOptions,
+    formatConcludedAt,
+    type ConclusionRecord,
     effectivePatchDisposition,
     emptyAssessmentForm,
     hasConclusion,
@@ -248,7 +254,8 @@ describe('the gate mirror (FDAW-169 T-2)', () => {
             CONTROLS: 'controls',
             RESPONSE: 'response',
             RESIDUAL_RISK_ACCEPTABILITY: 'residual risk conclusion',
-            RESIDUAL_RISK_RATIONALE: 'residual risk rationale'
+            RESIDUAL_RISK_RATIONALE: 'residual risk rationale',
+            CONCLUSION_NOT_RECONFIRMED: 'residual risk conclusion confirmed since the finding became exploitable again'
         })
     })
 
@@ -647,6 +654,81 @@ describe('withdrawing a conclusion (FDAW-219 T-8)', () => {
         expect(assessmentSummaryLines({ conclusionWithdrawal: { reason: 'wrong scope', withdrawnBy: 'u-1', withdrawnByName: null } }))
             .toEqual(['Residual risk conclusion withdrawn by a user: wrong scope'])
         expect(assessmentSummaryLines({ conclusionWithdrawal: null })).toEqual([])
+    })
+})
+
+describe('who concluded, and confirming a carried conclusion (FDAW-220 T-11)', () => {
+    const AT = '2026-12-03T10:15:30.123456Z'
+    const rec = (over: Partial<ConclusionRecord> = {}): ConclusionRecord => ({
+        concludedBy: { user: 'u-1', name: 'Dana Analyst' },
+        concludedByKind: 'USER',
+        concludedAt: AT,
+        derived: false,
+        reconfirmationNeeded: false,
+        ...over
+    })
+
+    it('reconfirm sends an unchanged acceptability; without it nothing is sent', () => {
+        const initial = form({ residualRiskAcceptability: 'ACCEPTABLE' })
+        const same = form({ residualRiskAcceptability: 'ACCEPTABLE' })
+        expect(assessmentInputOf(initial, same, true)).toEqual({ residualRiskAcceptability: 'ACCEPTABLE' })
+        expect(assessmentInputOf(initial, same, false)).toEqual({})
+        expect(assessmentInputOf(initial, same)).toEqual({})
+        expect(assessmentInputOf(form(), form(), true)).toEqual({})
+    })
+
+    it('formatConcludedAt prints the minute in UTC', () => {
+        expect(formatConcludedAt(AT)).toBe('2026-12-03 10:15 UTC')
+    })
+
+    it('concluderText names each kind', () => {
+        expect(concluderText(rec({ concludedBy: null, concludedByKind: 'API_KEY' }))).toBe('an API key')
+        expect(concluderText(rec({ concludedBy: null, concludedByKind: 'AUTOMATED' }))).toBe('automation')
+        expect(concluderText(rec({ concludedBy: null, concludedByKind: 'UNKNOWN' }))).toBe('an unknown user')
+        expect(concluderText(rec())).toBe('Dana Analyst')
+        expect(concluderText(rec({ concludedBy: { user: 'u-1', name: null } }))).toBe('a user')
+        expect(concluderText(rec({ concludedBy: { user: 'u-1', name: null }, derived: true }))).toBeNull()
+        expect(concluderText(null)).toBeNull()
+    })
+
+    it('conclusionStampText: stored, derived and none', () => {
+        expect(conclusionStampText(rec())).toBe('Concluded by Dana Analyst, 2026-12-03 10:15 UTC')
+        expect(conclusionStampText(rec({ concludedBy: { user: 'u-1', name: null } })))
+            .toBe('Concluded by a user, 2026-12-03 10:15 UTC')
+        expect(conclusionStampText(rec({ concludedBy: null, concludedByKind: 'API_KEY' })))
+            .toBe('Concluded by an API key, 2026-12-03 10:15 UTC')
+        expect(conclusionStampText(rec({ concludedBy: { user: 'u-1', name: null }, derived: true })))
+            .toBe('Concluded 2026-12-03 10:15 UTC (derived from history)')
+        expect(conclusionStampText(rec({ concludedBy: null, concludedByKind: 'API_KEY', derived: true })))
+            .toBe('Concluded by an API key, 2026-12-03 10:15 UTC (derived from history)')
+        expect(conclusionStampText(null)).toBeNull()
+        expect(conclusionStampText(undefined)).toBeNull()
+    })
+
+    it('conclusionCarriedText names the concluder, or says derived from history', () => {
+        expect(conclusionCarriedText(rec({ concludedBy: null, concludedByKind: 'AUTOMATED', derived: true })))
+            .toBe('Residual risk conclusion carried from 2026-12-03 10:15 UTC (automation). The finding became'
+                + ' exploitable again after it was recorded: confirm or change it.')
+        expect(conclusionCarriedText(rec({ concludedBy: { user: 'u-1', name: null }, derived: true })))
+            .toContain('(derived from history)')
+    })
+
+    it('conclusionCarried: the server flag, or this save making a concluded record exploitable again', () => {
+        expect(conclusionCarried({ analysisState: 'EXPLOITABLE', conclusionRecord: rec({ reconfirmationNeeded: true }) },
+            'EXPLOITABLE')).toBe(true)
+        expect(conclusionCarried({ analysisState: 'NOT_AFFECTED', conclusionRecord: rec() }, 'EXPLOITABLE')).toBe(true)
+        expect(conclusionCarried({ analysisState: 'NOT_AFFECTED', conclusionRecord: rec() }, 'NOT_AFFECTED')).toBe(false)
+        expect(conclusionCarried({ analysisState: 'EXPLOITABLE', conclusionRecord: rec() }, 'EXPLOITABLE')).toBe(false)
+        expect(conclusionCarried({ analysisState: 'NOT_AFFECTED' }, 'EXPLOITABLE')).toBe(false)
+        expect(conclusionCarried(null, 'EXPLOITABLE')).toBe(false)
+    })
+
+    it('the three texts hold none of the banned words', () => {
+        const banned = /signed|approved|authorized|\bSign\b|critical|Known unacceptable|reportable/i
+        for (const t of [conclusionStampText(rec()), conclusionCarriedText(rec()), 'Confirm this residual risk conclusion now',
+            conclusionStampText(rec({ derived: true, concludedBy: null, concludedByKind: 'UNKNOWN' }))]) {
+            expect(t).not.toMatch(banned)
+        }
     })
 })
 
