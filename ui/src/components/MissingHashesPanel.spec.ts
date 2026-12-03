@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 //
 // FDAW-171 T-8: the Missing hashes half. The GraphQL client is mocked by operation name; the panel mounts as is.
+// FDAW-168 T-14: the package registry lookup (button, OFF tooltip, rebuild line), over the same mount helper. Without
+// registry rows the registry list query is refused, as on a backend without the field, and the panel falls back.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
@@ -9,8 +11,9 @@ const mutate = vi.fn()
 vi.mock('@/utils/graphql', () => ({ default: { query: (q: any) => query(q), mutate: (m: any) => mutate(m) } }))
 
 const { default: Panel } = await import('./MissingHashesPanel.vue')
-const { NRadioGroup, NSelect, NCheckbox, NAlert } = await import('naive-ui')
+const { NRadioGroup, NSelect, NCheckbox, NAlert, NTooltip } = await import('naive-ui')
 const { HASH_SELECTOR_SKIP_NOTE } = await import('@/utils/releaseSbomHashJustification')
+const { REGISTRY_LOOKUP_HINT_CLAUSE } = await import('@/utils/bulkNeeds')
 
 const HEAD = { uuid: 'h1', profileName: 'fda', latestVersion: 2, hashlessCount: 4 }
 const HEAD2 = { uuid: 'h2', profileName: 'other', latestVersion: 1, hashlessCount: 1 }
@@ -21,10 +24,20 @@ const COMPONENTS = [
     { key: 'pkg:npm/d@1', name: 'd', version: '1', justification: { code: 'OTHER', text: 'x', bulkAct: null } },
 ]
 
+/** The rows the registry list query answers (FDAW-168); null: the query is refused, as by a backend without it. */
+let registryRows: any[] | null = null
+const lookup = (state: string, detail = `detail of ${state}`) =>
+    ({ state, registry: null, file: null, fetchedAt: null, detail })
+const withRegistry = (states: string[]) => COMPONENTS.map((c, i) => ({ ...c, registryHash: lookup(states[i]) }))
+
 function answer (heads: any[], count = 3) {
     query.mockImplementation(async (opts: any) => {
         const op = opts.query.definitions[0].name.value
         if (op === 'releaseSboms') return { data: { releaseSboms: heads } }
+        if (op === 'releaseSbomHashlessComponentsWithRegistry') {
+            if (registryRows) return { data: { releaseSbomHashlessComponents: registryRows } }
+            throw new Error('Validation error: Field registryHash is undefined')
+        }
         if (op === 'releaseSbomHashlessComponents') return { data: { releaseSbomHashlessComponents: COMPONENTS } }
         if (op === 'releaseSbomHashlessSelectorCount') return { data: { releaseSbomHashlessSelectorCount: count } }
         throw new Error('unexpected ' + op)
@@ -48,7 +61,7 @@ async function chooseType (w: any, type: string) {
 }
 const errorAlerts = (w: any) => w.findAllComponents(NAlert).filter((a: any) => a.props('type') === 'error')
 
-beforeEach(() => { query.mockReset(); mutate.mockReset() })
+beforeEach(() => { query.mockReset(); mutate.mockReset(); registryRows = null })
 
 describe('MissingHashesPanel (FDAW-171 T-8)', () => {
     it('one head: a line without the profile name, no select', async () => {
@@ -146,4 +159,101 @@ describe('MissingHashesPanel (FDAW-171 T-8)', () => {
         expect(tid(w, 'missing-hashes-count').text()).toBe('No component without a hash matches deb in this release SBOM.')
         expect(tid(w, 'missing-hashes-skip-note').exists()).toBe(false)
     })
+})
+
+describe('MissingHashesPanel package registry lookups (FDAW-168 T-14)', () => {
+    const ops = () => query.mock.calls.map((c: any) => c[0].query.definitions[0].name.value)
+
+    it('a backend without the lookup: the list still loads, no button, no row text, no hint clause', async () => {
+        const w = await open()
+        expect(w.findAll('[data-testid="missing-hashes-justified"]')).toHaveLength(1)
+        expect(ops()).toEqual(['releaseSboms', 'releaseSbomHashlessComponentsWithRegistry',
+            'releaseSbomHashlessComponents'])
+        expect(tid(w, 'missing-hashes-registry').exists()).toBe(false)
+        expect(tid(w, 'missing-hashes-registry-lookup').exists()).toBe(false)
+        expect(w.findAll('[data-testid="missing-hashes-registry-state"]')).toHaveLength(0)
+        w.findAllComponents(NCheckbox)[0].vm.$emit('update:checked', true)
+        await flushPromises()
+        expect(tid(w, 'missing-hashes-ecosystem-hint').text()).not.toContain('Look up in package registries')
+    })
+
+    it('each row shows Package registry: its label and the server sentence', async () => {
+        registryRows = withRegistry(['PENDING', 'NOT_FOUND', 'NOT_APPLICABLE', 'MISMATCH'])
+        const w = await open()
+        expect(ops()).toEqual(['releaseSboms', 'releaseSbomHashlessComponentsWithRegistry'])
+        expect(w.findAll('[data-testid="missing-hashes-registry-state"]').map((r: any) => r.text())).toEqual([
+            'Package registry: Pending \u2014 detail of PENDING',
+            'Package registry: Not found \u2014 detail of NOT_FOUND',
+            'Package registry: Not looked up \u2014 detail of NOT_APPLICABLE',
+            'Package registry: Digest mismatch \u2014 detail of MISMATCH'])
+    })
+
+    it('the button calls the mutation for the head and reloads the list', async () => {
+        registryRows = withRegistry(['NOT_REQUESTED', 'NOT_REQUESTED', 'NOT_APPLICABLE', 'NOT_REQUESTED'])
+        const w = await open()
+        const button = tid(w, 'missing-hashes-registry-lookup')
+        expect(button.text()).toBe('Look up in package registries')
+        expect(button.attributes('disabled')).toBeUndefined()
+        expect(w.findAllComponents(NTooltip).find((t: any) =>
+            t.find('[data-testid="missing-hashes-registry-lookup"]').exists()).props('disabled')).toBe(true)
+        mutate.mockImplementation(async (opts: any) => {
+            expect(opts.mutation.definitions[0].name.value).toBe('lookUpRegistryHashes')
+            registryRows = withRegistry(['PENDING', 'PENDING', 'NOT_APPLICABLE', 'PENDING'])
+            return { data: { lookUpRegistryHashes: registryRows } }
+        })
+        query.mockClear()
+        await button.trigger('click')
+        await flushPromises()
+        expect(mutate).toHaveBeenCalledTimes(1)
+        expect(mutate.mock.calls[0][0].variables).toEqual({ releaseSbom: 'h1' })
+        expect(ops()).toEqual(['releaseSbomHashlessComponentsWithRegistry'])
+        expect(w.findAll('[data-testid="missing-hashes-registry-state"]')[0].text())
+            .toBe('Package registry: Pending \u2014 detail of PENDING')
+    })
+
+    it('a refused lookup shows the server sentence as an error', async () => {
+        registryRows = withRegistry(['NOT_REQUESTED', 'NOT_REQUESTED', 'NOT_APPLICABLE', 'NOT_REQUESTED'])
+        const w = await open()
+        mutate.mockRejectedValue({ graphQLErrors: [{ message: 'Package registry lookups are not available on this installation' }] })
+        await tid(w, 'missing-hashes-registry-lookup').trigger('click')
+        await flushPromises()
+        expect(errorAlerts(w).map((a: any) => a.text()))
+            .toContain('Package registry lookups are not available on this installation')
+    })
+
+    it('OFF: the button is disabled with the OFF detail as its tooltip, and the hint has no lookup clause', async () => {
+        registryRows = withRegistry(['OFF', 'OFF', 'OFF', 'OFF'])
+        const w = await open()
+        const button = tid(w, 'missing-hashes-registry-lookup')
+        expect(button.attributes('disabled')).toBeDefined()
+        const tip = w.findAllComponents(NTooltip).find((t: any) =>
+            t.find('[data-testid="missing-hashes-registry-lookup"]').exists())
+        expect(tip.props('disabled')).toBe(false)
+        const content = (tip.vm.$slots as any).default()
+        expect(content[0].props['data-testid']).toBe('missing-hashes-registry-off')
+        expect(content[0].children).toBe('detail of OFF')
+        await button.trigger('click')
+        await flushPromises()
+        expect(mutate).not.toHaveBeenCalled()
+        w.findAllComponents(NCheckbox)[0].vm.$emit('update:checked', true)
+        await flushPromises()
+        expect(tid(w, 'missing-hashes-ecosystem-hint').text()).not.toContain(REGISTRY_LOOKUP_HINT_CLAUSE.slice(2))
+    })
+
+    it('the rebuild line shows only with a FOUND row; the hint gains the lookup clause while lookups are on',
+        async () => {
+            registryRows = withRegistry(['PENDING', 'NOT_FOUND', 'NOT_APPLICABLE', 'PENDING'])
+            let w = await open()
+            expect(tid(w, 'missing-hashes-registry-rebuild').exists()).toBe(false)
+            w.findAllComponents(NCheckbox)[0].vm.$emit('update:checked', true)
+            await flushPromises()
+            expect(tid(w, 'missing-hashes-ecosystem-hint').text()).toContain(
+                'upload it again, or use Look up in package registries below for npm, PyPI and Maven Central;'
+                + ' justify only what still has no hash.')
+            w.unmount()
+
+            registryRows = withRegistry(['FOUND', 'NOT_FOUND', 'NOT_APPLICABLE', 'PENDING'])
+            w = await open()
+            expect(tid(w, 'missing-hashes-registry-rebuild').text()).toBe('Rebuild the draft to add the hashes found')
+        })
 })

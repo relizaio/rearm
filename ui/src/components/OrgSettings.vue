@@ -1373,6 +1373,9 @@
                             <SubmissionSecondConfirmerSetting
                                 :org-uuid="orgResolved"
                                 :is-writable="isOrgAdmin" />
+                            <RegistryHashSetting
+                                :org-uuid="orgResolved"
+                                :is-org-admin="isOrgAdmin" />
                         </div>
                         <!-- FDAW-174: the four organization texts have their own titled section on the
                              Regulatory sub-tab and their own Save; they are no longer part of General. -->
@@ -1606,6 +1609,7 @@ import SbomProfileOverrides from './SbomProfileOverrides.vue'
 import PackageSettingsEditor from './PackageSettingsEditor.vue'
 import SubmissionSecondConfirmerSetting from './SubmissionSecondConfirmerSetting.vue'
 import FdaPremarketSwitchSetting from './FdaPremarketSwitchSetting.vue'
+import RegistryHashSetting from './RegistryHashSetting.vue'
 import { useFdaPremarketSwitch } from '@/utils/fdaPremarketSwitch'
 import { regulatoryPackagesAvailable } from '@/utils/packageSettings'
 import { teaConfirmBeforeMembership, teaMembershipDelta, teaProfilesAvailable } from '@/utils/teaProfile'
