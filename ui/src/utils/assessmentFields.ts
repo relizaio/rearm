@@ -384,7 +384,12 @@ export const ASSESSMENT_MISSING_PREFIX_NEUTRAL = 'Still missing for a complete a
  * The requirement table (FDAW-231 3.3): ui/src/constants/assessmentRequirements.json is a byte copy of the file
  * rearm-saas generates from AssessmentRequirements and pins in AssessmentRequirementsTest; never edit it by hand.
  */
-export interface AssessmentRequirement { gap: string, states: string[], kevOnly: boolean, anyOf: string[] }
+export interface AssessmentRequirement {
+    gap: string, states: string[], kevOnly: boolean,
+    /** FDAW-223: the row applies only with this residual risk conclusion; null: whatever the conclusion. */
+    conclusion: string | null,
+    anyOf: string[]
+}
 export interface AssessmentRequirementTable {
     version: number, fields: string[], gaps: Array<{ gap: string, label: string }>, requirements: AssessmentRequirement[]
 }
@@ -393,7 +398,7 @@ export const ASSESSMENT_REQUIREMENTS: AssessmentRequirementTable = TABLE
 /** The fields a requirement can ask for (AssessmentRequirements.Field). */
 export type AssessmentFieldId = 'DISCOVERY_METHOD' | 'JUSTIFICATION' | 'DETAILS' | 'RISK_LEVEL' | 'CONTROLS'
     | 'RESPONSES' | 'RECOMMENDATION' | 'WORKAROUND' | 'RESIDUAL_RISK_ACCEPTABILITY' | 'RESIDUAL_RISK_RATIONALE'
-    | 'PATCH_DISPOSITION'
+    | 'PATCH_DISPOSITION' | 'CONTROLS_IN_PLACE'
 
 /**
  * A gap of the table (AssessmentGap). A dialog never produces NO_PACKAGE_IDENTIFIER (it asks no purl question), but
@@ -458,7 +463,9 @@ export const ASSESSMENT_FIELD_ITEMS: Record<AssessmentFieldId, { key: keyof Requ
     WORKAROUND: { key: 'workaround', label: 'Workaround' },
     RESIDUAL_RISK_ACCEPTABILITY: { key: 'residualRiskAcceptability', label: 'Residual risk conclusion' },
     RESIDUAL_RISK_RATIONALE: { key: 'residualRiskRationale', label: 'Residual risk rationale' },
-    PATCH_DISPOSITION: { key: 'patchDisposition', label: 'Update plan' }
+    PATCH_DISPOSITION: { key: 'patchDisposition', label: 'Update plan' },
+    /** FDAW-223: a control other than a planned update; the same dialog item as CONTROLS. */
+    CONTROLS_IN_PLACE: { key: 'controls', label: 'Risk controls' }
 }
 
 const itemOf = (field: string) => (ASSESSMENT_FIELD_ITEMS as Record<string, { key: keyof RequiredAssessmentFields,
@@ -481,13 +488,23 @@ function fieldPresent (field: string, answers: AnalysisAnswers, form: Assessment
     case 'RESIDUAL_RISK_ACCEPTABILITY': return !!form.residualRiskAcceptability
     case 'RESIDUAL_RISK_RATIONALE': return !blank(form.residualRiskRationale)
     case 'PATCH_DISPOSITION': return !!form.patchDisposition
+    case 'CONTROLS_IN_PLACE': {
+        // an empty list is the CONTROLS gap, not this one
+        const c = cleanControls(form.controls)
+        return c.length === 0 || c.some(x => x.type !== 'PLANNED_UPDATE')
+    }
     default: return false
     }
 }
 
-/** The rows of the table that apply in this state: the state listed, and a kevOnly row only for a known exploited one. */
-function applicableRows (state: string, knownExploited: boolean, table: AssessmentRequirementTable): AssessmentRequirement[] {
-    return table.requirements.filter(r => r.states.includes(state) && (!r.kevOnly || knownExploited))
+/**
+ * The rows of the table that apply in this state: the state listed, a kevOnly row only for a known exploited one, and
+ * a row with a conclusion only with that residual risk conclusion (FDAW-223).
+ */
+function applicableRows (state: string, knownExploited: boolean, table: AssessmentRequirementTable,
+    conclusion: string | null = null): AssessmentRequirement[] {
+    return table.requirements.filter(r => r.states.includes(state) && (!r.kevOnly || knownExploited)
+        && (r.conclusion == null || r.conclusion === conclusion))
 }
 
 /**
@@ -500,7 +517,7 @@ export function assessmentGapsOf (state: string | null | undefined, answers: Ana
     if (!state) return ['NO_ASSESSMENT']
     if (state === AnalysisState.IN_TRIAGE) return ['IN_TRIAGE']
     const gaps = new Set<string>()
-    for (const r of applicableRows(state, knownExploited, table)) {
+    for (const r of applicableRows(state, knownExploited, table, form.residualRiskAcceptability)) {
         if (!r.anyOf.some(f => fieldPresent(f, answers, form))) gaps.add(r.gap)
     }
     return table.gaps.map(g => g.gap).filter(g => gaps.has(g))
@@ -527,10 +544,11 @@ function noMarks (): RequiredAssessmentFields {
  * sentences): every field of a one-field row is marked; a several-field row marks all its fields unless one of them
  * is already marked by a one-field row, which then meets it.
  */
-function marksOf (state: string, knownExploited: boolean, table: AssessmentRequirementTable):
+function marksOf (state: string, knownExploited: boolean, table: AssessmentRequirementTable,
+    conclusion: string | null = null):
     { marks: RequiredAssessmentFields, choices: AssessmentRequirement[], rows: AssessmentRequirement[] } {
     const marks = noMarks()
-    const rows = applicableRows(state, knownExploited, table)
+    const rows = applicableRows(state, knownExploited, table, conclusion)
     const single = new Set<string>()
     for (const r of rows) {
         if (r.anyOf.length !== 1) continue
@@ -548,11 +566,31 @@ function marksOf (state: string, knownExploited: boolean, table: AssessmentRequi
     return { marks, choices, rows }
 }
 
-/** The table's marks on the dialog's items, without the values; nothing for no state and In triage. */
+/**
+ * The table's marks on the dialog's items, without the values; nothing for no state and In triage. A row with a
+ * conclusion marks its item only when that conclusion is chosen (FDAW-223: Update plan with Acceptable).
+ */
 export function requiredAssessmentFields (state: string | null | undefined, knownExploited: boolean,
-    table: AssessmentRequirementTable = ASSESSMENT_REQUIREMENTS): RequiredAssessmentFields {
+    table: AssessmentRequirementTable = ASSESSMENT_REQUIREMENTS, conclusion: string | null = null): RequiredAssessmentFields {
     if (!state || state === AnalysisState.IN_TRIAGE) return noMarks()
-    return marksOf(state, knownExploited, table).marks
+    return marksOf(state, knownExploited, table, conclusion).marks
+}
+
+/** FDAW-223 (panel 3 T1a): the dialog's warning when every listed control of an Acceptable conclusion is a planned update. */
+export const CONTROLS_NOT_IN_PLACE_NOTE = 'A planned update does not control the risk until it ships. Add a design,'
+    + ' compensating or labeling control, or conclude Not acceptable (uncontrolled risk).'
+/** FDAW-223: the dialog's prompt when labeling is the only control in place under an Acceptable conclusion; no gap. */
+export const LABELING_ONLY_NOTE = 'Labeling is the only risk control in place. Check that your risk management file'
+    + ' supports Acceptable (controlled risk) with labeling alone.'
+
+/**
+ * FDAW-223 (panel 3 count A'): Exploitable, concluded Acceptable, and the controls in place are labeling only: at least
+ * one labeling control and every control labeling or a planned update.
+ */
+export function labelingOnly (state: string | null | undefined, form: AssessmentForm): boolean {
+    if (state !== AnalysisState.EXPLOITABLE || form.residualRiskAcceptability !== 'ACCEPTABLE') return false
+    const types = cleanControls(form.controls).map(c => c.type)
+    return types.includes('LABELING') && types.every(t => t === 'LABELING' || t === 'PLANNED_UPDATE')
 }
 
 export const ASSESSMENT_REQUIRED_LEGEND = 'Fields marked * are needed before a regulatory package can be confirmed or'

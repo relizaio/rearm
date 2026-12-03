@@ -26,7 +26,10 @@ import {
     conclusionStampText,
     concluderText,
     controlTypeOptions,
+    CONTROLS_NOT_IN_PLACE_NOTE,
     formatConcludedAt,
+    LABELING_ONLY_NOTE,
+    labelingOnly,
     type ConclusionRecord,
     effectivePatchDisposition,
     emptyAssessmentForm,
@@ -213,9 +216,10 @@ describe('the gate mirror (FDAW-169 T-2)', () => {
     const M = 'SBOM_ANALYSIS'
     const CTL = [row('COMPENSATING', 'Network segmentation')]
     const RATIONALE = 'Reachable only on the service port, which the device closes.'
+    // FDAW-223: an Acceptable form carries an update plan, so the cases written before UPDATE_PLAN keep their gaps
     const complete = (over: Partial<AssessmentForm> = {}) => form({
         discoveryMethod: M, riskLevel: 'MEDIUM', controls: CTL, residualRiskAcceptability: 'ACCEPTABLE',
-        residualRiskRationale: RATIONALE, ...over
+        residualRiskRationale: RATIONALE, patchDisposition: 'REGULAR_CYCLE', ...over
     })
 
     // The parity case table: the same cases, numbered the same, as AssessmentCompletenessTest (rearm-saas)
@@ -253,9 +257,11 @@ describe('the gate mirror (FDAW-169 T-2)', () => {
             EXPLANATION: 'explanation',
             RISK_LEVEL: 'risk level',
             CONTROLS: 'controls',
+            CONTROLS_NOT_IN_PLACE: 'control in place (a planned update is not one)',
             RESPONSE: 'response',
             RESIDUAL_RISK_ACCEPTABILITY: 'residual risk conclusion',
             RESIDUAL_RISK_RATIONALE: 'residual risk rationale',
+            UPDATE_PLAN: 'update plan',
             CONCLUSION_NOT_RECONFIRMED: 'residual risk conclusion confirmed since the finding became exploitable again'
         })
     })
@@ -366,7 +372,8 @@ describe('table-driven requirements (FDAW-231 T-7)', () => {
         ({ justification: null, details: '', responses: [], recommendation: '', workaround: '', ...over })
     const withRows = (...rows: AssessmentRequirementTable['requirements']): AssessmentRequirementTable =>
         ({ ...ASSESSMENT_REQUIREMENTS, requirements: [...ASSESSMENT_REQUIREMENTS.requirements, ...rows] })
-    const plan = withRows({ gap: 'RISK_LEVEL', states: ['EXPLOITABLE'], kevOnly: false, anyOf: ['PATCH_DISPOSITION'] })
+    const plan = withRows({ gap: 'RISK_LEVEL', states: ['EXPLOITABLE'], kevOnly: false, conclusion: null,
+        anyOf: ['PATCH_DISPOSITION'] })
     const complete = (over: Partial<AssessmentForm> = {}) => form({
         discoveryMethod: 'SBOM_ANALYSIS', riskLevel: 'MEDIUM', controls: [row('COMPENSATING', 'Network segmentation')],
         residualRiskAcceptability: 'ACCEPTABLE', residualRiskRationale: 'Reachable only on the service port.', ...over
@@ -380,15 +387,16 @@ describe('table-driven requirements (FDAW-231 T-7)', () => {
 
     it('a new gap is listed until its field is answered', () => {
         const answers = A({ responses: ['UPDATE'] })
-        expect(assessmentGapsOf('EXPLOITABLE', answers, complete(), false)).toEqual([])
+        // FDAW-223: the real UPDATE_PLAN row lists its gap on the Acceptable form without a plan
+        expect(assessmentGapsOf('EXPLOITABLE', answers, complete(), false)).toEqual(['UPDATE_PLAN'])
         expect(assessmentGapsOf('EXPLOITABLE', answers, complete({ patchDisposition: null }), false, plan))
-            .toEqual(['RISK_LEVEL'])
+            .toEqual(['RISK_LEVEL', 'UPDATE_PLAN'])
         expect(assessmentGapsOf('EXPLOITABLE', answers, complete({ patchDisposition: 'REGULAR_CYCLE' }), false, plan))
             .toEqual([])
     })
 
     it('a three-field row adds its choice sentence', () => {
-        const table = withRows({ gap: 'CONTROLS', states: ['RESOLVED'], kevOnly: false,
+        const table = withRows({ gap: 'CONTROLS', states: ['RESOLVED'], kevOnly: false, conclusion: null,
             anyOf: ['RISK_LEVEL', 'CONTROLS', 'PATCH_DISPOSITION'] })
         expect(assessmentRequiredLegend('RESOLVED', false, true, table)).toBe(ASSESSMENT_REQUIRED_LEGEND
             + ' For Risk level, Risk controls and Update plan, one of the three is enough.')
@@ -397,18 +405,94 @@ describe('table-driven requirements (FDAW-231 T-7)', () => {
     })
 
     it('a row with more than three fields says one of them', () => {
-        const table = withRows({ gap: 'CONTROLS', states: ['RESOLVED'], kevOnly: false,
+        const table = withRows({ gap: 'CONTROLS', states: ['RESOLVED'], kevOnly: false, conclusion: null,
             anyOf: ['RISK_LEVEL', 'CONTROLS', 'RESPONSES', 'WORKAROUND'] })
         expect(assessmentRequiredLegend('RESOLVED', false, false, table)).toBe(ASSESSMENT_REQUIRED_LEGEND_NEUTRAL
             + ' For Risk level, Risk controls, Responses and Workaround, one of them is enough.')
     })
 
     it('an unknown field id keeps its gap listed and marks nothing', () => {
-        const table = withRows({ gap: 'RISK_LEVEL', states: ['RESOLVED'], kevOnly: false, anyOf: ['NOT_A_FIELD'] })
+        const table = withRows({ gap: 'RISK_LEVEL', states: ['RESOLVED'], kevOnly: false, conclusion: null,
+            anyOf: ['NOT_A_FIELD'] })
         expect(assessmentGapsOf('RESOLVED', A({ details: 'Fixed' }), form({ discoveryMethod: 'SBOM_ANALYSIS' }), false,
             table)).toEqual(['RISK_LEVEL'])
         expect(requiredAssessmentFields('RESOLVED', false, table)).toEqual(requiredAssessmentFields('RESOLVED', false))
         expect(assessmentRequiredLegend('RESOLVED', false, true, table)).toBe(ASSESSMENT_REQUIRED_LEGEND)
+    })
+})
+
+describe('a control in place and an update plan with an Acceptable conclusion (FDAW-223 T-11)', () => {
+    const A = (over: Partial<AnalysisAnswers> = {}): AnalysisAnswers =>
+        ({ justification: null, details: 'x', responses: ['UPDATE'], recommendation: '', workaround: '', ...over })
+    const ex = (conclusion: string | null, plan: string | null, ...types: string[]) => form({
+        discoveryMethod: 'SBOM_ANALYSIS', riskLevel: 'MEDIUM', controls: types.map(t => row(t, 'Control')),
+        residualRiskAcceptability: conclusion, residualRiskRationale: 'Reachable only on the service port.',
+        patchDisposition: plan
+    })
+    const P = 'PLANNED_UPDATE'
+    // the same cases, lettered the same, as AssessmentCompletenessTest (rearm-saas)
+    // anAcceptableConclusionNeedsAControlInPlaceAndAnUpdatePlan
+    const cases: Array<[string, AssessmentForm, AssessmentGapCode[]]> = [
+        ['(a)', ex('ACCEPTABLE', 'REGULAR_CYCLE', P), ['CONTROLS_NOT_IN_PLACE']],
+        ['(b)', ex('ACCEPTABLE', 'REGULAR_CYCLE', P, P), ['CONTROLS_NOT_IN_PLACE']],
+        ['(c)', ex('ACCEPTABLE', 'REGULAR_CYCLE', P, 'DESIGN'), []],
+        ['(d)', ex('ACCEPTABLE', 'REGULAR_CYCLE', 'LABELING'), []],
+        ['(e)', ex('ACCEPTABLE', 'REGULAR_CYCLE'), ['CONTROLS']],
+        // (f) the dialog holds the effective plan: Not acceptable reads Out-of-cycle
+        ['(f)', ex('NOT_ACCEPTABLE', 'OUT_OF_CYCLE', P), []],
+        ['(f) no plan held', ex('NOT_ACCEPTABLE', null, P), []],
+        ['(g)', ex('ACCEPTABLE', null, 'COMPENSATING'), ['UPDATE_PLAN']],
+        ['(g) not needed', ex('ACCEPTABLE', 'NOT_NEEDED', 'COMPENSATING'), []],
+        ['(g) out of cycle', ex('ACCEPTABLE', 'OUT_OF_CYCLE', 'COMPENSATING'), []],
+        ['(h)', ex(null, null, P), ['RESIDUAL_RISK_ACCEPTABILITY']],
+        ['(i)', ex('ACCEPTABLE', null, P), ['CONTROLS_NOT_IN_PLACE', 'UPDATE_PLAN']]
+    ]
+
+    it.each(cases)('case %s', (_n, f, gaps) => {
+        expect(assessmentGapsOf('EXPLOITABLE', A(), f, false)).toEqual(gaps)
+    })
+
+    it('(j) a not affected form with an Acceptable conclusion and no plan has no new gap', () => {
+        expect(assessmentGapsOf('NOT_AFFECTED', A({ justification: 'CODE_NOT_PRESENT' }), ex('ACCEPTABLE', null, P), false))
+            .toEqual([])
+    })
+
+    it('Update plan is marked only when Acceptable is chosen', () => {
+        expect(requiredAssessmentFields('EXPLOITABLE', false, ASSESSMENT_REQUIREMENTS, 'ACCEPTABLE').patchDisposition)
+            .toBe(true)
+        expect(requiredAssessmentFields('EXPLOITABLE', false, ASSESSMENT_REQUIREMENTS, null).patchDisposition).toBe(false)
+        expect(requiredAssessmentFields('EXPLOITABLE', false, ASSESSMENT_REQUIREMENTS, 'NOT_ACCEPTABLE').patchDisposition)
+            .toBe(false)
+        expect(requiredAssessmentFields('EXPLOITABLE', true, ASSESSMENT_REQUIREMENTS, 'ACCEPTABLE').patchDisposition)
+            .toBe(true)
+        expect(requiredAssessmentFields('RESOLVED', false, ASSESSMENT_REQUIREMENTS, 'ACCEPTABLE').patchDisposition)
+            .toBe(false)
+        // the legend takes no conclusion and is unchanged: the conclusion rows are one-field rows
+        expect(assessmentRequiredLegend('EXPLOITABLE', false, true)).toBe(ASSESSMENT_REQUIRED_LEGEND
+            + ASSESSMENT_RESPONSE_NOTE)
+    })
+
+    it('labelingOnly: labeling is the only control in place under Acceptable', () => {
+        expect(labelingOnly('EXPLOITABLE', ex('ACCEPTABLE', 'REGULAR_CYCLE', 'LABELING'))).toBe(true)
+        expect(labelingOnly('EXPLOITABLE', ex('ACCEPTABLE', 'REGULAR_CYCLE', 'LABELING', P))).toBe(true)
+        expect(labelingOnly('EXPLOITABLE', ex('ACCEPTABLE', 'REGULAR_CYCLE', 'LABELING', 'DESIGN'))).toBe(false)
+        expect(labelingOnly('EXPLOITABLE', ex('NOT_ACCEPTABLE', 'OUT_OF_CYCLE', 'LABELING'))).toBe(false)
+        expect(labelingOnly('EXPLOITABLE', ex(null, null, 'LABELING'))).toBe(false)
+        expect(labelingOnly('EXPLOITABLE', ex('ACCEPTABLE', 'REGULAR_CYCLE'))).toBe(false)
+        expect(labelingOnly('EXPLOITABLE', ex('ACCEPTABLE', 'REGULAR_CYCLE', P))).toBe(false)
+        expect(labelingOnly('RESOLVED', ex('ACCEPTABLE', 'REGULAR_CYCLE', 'LABELING'))).toBe(false)
+    })
+
+    it('the two notes, word for word, with none of the banned words', () => {
+        expect(CONTROLS_NOT_IN_PLACE_NOTE).toBe('A planned update does not control the risk until it ships. Add a design,'
+            + ' compensating or labeling control, or conclude Not acceptable (uncontrolled risk).')
+        expect(LABELING_ONLY_NOTE).toBe('Labeling is the only risk control in place. Check that your risk management'
+            + ' file supports Acceptable (controlled risk) with labeling alone.')
+        for (const t of [CONTROLS_NOT_IN_PLACE_NOTE, LABELING_ONLY_NOTE]) {
+            for (const w of ['signed', 'approved', 'authorized', 'Sign', 'critical', 'Known unacceptable', 'reportable']) {
+                expect(t.includes(w), `${w} in ${t}`).toBe(false)
+            }
+        }
     })
 })
 
@@ -468,7 +552,9 @@ describe('the residual risk conclusion (FDAW-162 T-12)', () => {
     it('the missing text names the residual risk pair the gate would call missing (moved to assessmentGapsOf by FDAW-169)', () => {
         // an exploitable form with everything but the residual risk pair
         const answers = { justification: null, details: '', responses: ['UPDATE'], recommendation: '', workaround: '' }
-        const rest = { discoveryMethod: 'SBOM_ANALYSIS', riskLevel: 'LOW', controls: [row('DESIGN', 'Segmentation')] }
+        // FDAW-223: with the update plan an Acceptable conclusion needs
+        const rest = { discoveryMethod: 'SBOM_ANALYSIS', riskLevel: 'LOW', controls: [row('DESIGN', 'Segmentation')],
+            patchDisposition: 'REGULAR_CYCLE' }
         const missing = (f: AssessmentForm) => assessmentMissingText(assessmentGapsOf('EXPLOITABLE', answers, f, false), true)
         expect(assessmentMissingText(assessmentGapsOf('NOT_AFFECTED', { ...answers, justification: 'CODE_NOT_PRESENT' },
             form({ discoveryMethod: 'SBOM_ANALYSIS' }), false), true)).toBeNull()
