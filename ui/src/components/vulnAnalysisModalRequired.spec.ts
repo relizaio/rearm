@@ -35,14 +35,16 @@ const switchCalls = () => query.mock.calls.filter(c => c[0]?.query === FDA_PREMA
 
 const global = { stubs: { Modal: { props: ['show'], template: '<div v-if="show"><slot/><slot name="action"/></div>' } } }
 const ROW = { id: 'CVE-2099-0001', type: 'Vulnerability', purl: 'pkg:npm/a@1', location: 'pkg:npm/a@1', aliases: [], severity: 'HIGH' }
-const RECORD = { uuid: 'a1', org: 'o1', findingId: 'CVE-2099-0001', location: 'pkg:npm/a@1', scope: 'ORG',
+const RECORD = { uuid: 'a1', org: 'o1', findingId: 'CVE-2099-0001', location: 'pkg:npm/a@1', scope: 'RELEASE',
     analysisState: 'IN_TRIAGE', analysisHistory: [], findingAliases: [] }
 const MISSING = 'Needed before a regulatory package can be confirmed or finalized: '
 
 type Kind = 'create' | 'update'
 async function open (kind: Kind, kev = false) {
     const w = kind === 'create'
-        ? mount(Create, { props: { show: false, findingRow: { ...ROW, knownExploited: kev }, orgUuid: 'o1' }, global })
+        // FDAW-222 T-12: release context, so Create defaults to RELEASE and offers the residual risk items
+        ? mount(Create, { props: { show: false, findingRow: { ...ROW, knownExploited: kev }, orgUuid: 'o1',
+            releaseUuid: 'r1', releaseVersion: '1.0.0' }, global })
         : mount(Update, { props: { show: false, analysisRecord: RECORD, knownExploited: kev }, global })
     await w.setProps({ show: true })
     await flushPromises()

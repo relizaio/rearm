@@ -63,7 +63,8 @@ describe.each(['./CreateVulnAnalysisModal.vue', './UpdateVulnAnalysisModal.vue']
 
     it('merges only the changed assessment keys into the input, and stops on refused controls', () => {
         expect(code).toMatch(/return assessmentInputOf\(initialAssessment\.value, shown\)/)
-        expect(code).toMatch(/const assessment = assessmentInput\(\)\s+if \(!assessment\) return\s+Object\.assign\(input, assessment\)/)
+        // FDAW-222: no conclusion key is sent at ORG or RESOURCE_GROUP scope
+        expect(code).toMatch(/const assessment = assessmentInput\(\)\s+if \(!assessment\) return\s+Object\.assign\(input, withoutConclusionAt\((formData\.value\.scope|props\.analysisRecord\?\.scope), assessment\)\)/)
         expect(code).toMatch(/if \(!assessmentShown\.value\) return \{\}/)
     })
 })
@@ -71,11 +72,11 @@ describe.each(['./CreateVulnAnalysisModal.vue', './UpdateVulnAnalysisModal.vue']
 describe.each(['./CreateVulnAnalysisModal.vue', './UpdateVulnAnalysisModal.vue'])('%s residual risk conclusion (FDAW-162 T-15)', (file) => {
     const code = source(file)
     const assessmentBlock = code.match(/<template v-if="assessmentShown">([\s\S]*?)\n {12}<\/template>/)?.[1] || ''
-    const residualBlock = assessmentBlock.match(/<template v-if="visibleAssessment\.residualRisk">([\s\S]*?)\n {16}<\/template>/)?.[1] || ''
+    const residualBlock = assessmentBlock.match(/<template v-if="visibleAssessment\.residualRisk(?: && conclusionAllowedAtScope\(formData\.scope\))?">([\s\S]*?)\n {16}<\/template>/)?.[1] || ''
 
     it.each(['assessmentGapsOf', 'assessmentMissingText', 'assessmentSaveNotice', 'requiredAssessmentFields',
         'assessmentRequiredLegend', 'RESIDUAL_RISK_OPTIONS', 'MAX_RESIDUAL_RISK_RATIONALE_LENGTH',
-        'MAX_RISK_FILE_REFERENCE_LENGTH'])('imports %s, which it uses', (name) => {
+        'MAX_RISK_FILE_REFERENCE_LENGTH', 'withoutConclusionAt', 'conclusionAllowedAtScope'])('imports %s, which it uses', (name) => {
         expectImportedAndUsed(code, name)
     })
 
@@ -110,9 +111,29 @@ describe.each(['./CreateVulnAnalysisModal.vue', './UpdateVulnAnalysisModal.vue']
         expect(plan).toBeGreaterThan(conclusion)
         expect(plan).toBeLessThan(residualBlock.indexOf('path="residualRiskRationale"'))
         expect(residualBlock).toContain('label="Update plan" :tip="FIELD_HELP.patchDisposition"')
-        expect(residualBlock).toMatch(/v-model:value="assessmentForm\.patchDisposition"\s+:options="updatePlanOptions\(assessmentForm\.residualRiskAcceptability\)"\s+:disabled="updatePlanLocked\(assessmentForm\)"/)
+        expect(residualBlock).toMatch(/v-model:value="assessmentForm\.patchDisposition"\s+:options="updatePlanOptions\(assessmentForm\.residualRiskAcceptability\)"\s+:disabled="(?:conclusionLocked \|\| )?updatePlanLocked\(assessmentForm\)"/)
         expect(residualBlock).toMatch(/:options="RESIDUAL_RISK_OPTIONS"[\s\S]*?@update:value="onAcceptabilityChange"/)
         expect(code).toMatch(/applyUpdatePlanRule\(assessmentForm\.value\)/)
+        expect(residualBlock).not.toContain('v-html')
+    })
+
+    it('FDAW-222 T-12: the residual block is hidden at ORG in Create and locked in Update, with the scope note as text', () => {
+        expect(residualBlock.length).toBeGreaterThan(0)
+        if (file.includes('Create')) {
+            expect(code).toContain('<template v-if="visibleAssessment.residualRisk && conclusionAllowedAtScope(formData.scope)">')
+            expect(code).not.toContain('conclusionLocked')
+            expectImportedAndUsed(code, 'defaultCreateScope')
+        } else {
+            expect(code).toContain('<template v-if="visibleAssessment.residualRisk">')
+            expect(code).toContain(':disabled="conclusionLocked || updatePlanLocked(assessmentForm)"')
+            expect(code).toMatch(/const conclusionLocked = computed\(\(\) => !conclusionAllowedAtScope\(props\.analysisRecord\?\.scope\)\)/)
+            expectImportedAndUsed(code, 'ORG_CONCLUSION_KEPT_NOTE')
+        }
+        expectImportedAndUsed(code, 'CONCLUSION_SCOPE_NOTE')
+        expect(code).toContain('data-testid="conclusion-scope-note"')
+        const note = code.match(/<div v-if="[^"]*" data-testid="conclusion-scope-note">[\s\S]*?<\/div>/)?.[0] || ''
+        expect(note.length).toBeGreaterThan(0)
+        expect(note).not.toContain('v-html')
         expect(residualBlock).not.toContain('v-html')
     })
 
