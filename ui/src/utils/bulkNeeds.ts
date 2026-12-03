@@ -183,12 +183,20 @@ export function hashPublishingCounts (rows: NeedsRow[]): Array<{ type: string, c
         .map(([type, count]) => ({ type, count }))
 }
 
-/** The hint above the hash reason select: the fix for these ecosystems is a regenerated SBOM. */
-export function ecosystemHashHint (counts: Array<{ type: string, count: number }>): string | null {
+/** The clause the hint gains while the package registry lookups are on (FDAW-171 3.6, FDAW-168 3.11). */
+export const REGISTRY_LOOKUP_HINT_CLAUSE = ', or use Look up in package registries below for npm, PyPI and Maven Central'
+
+/**
+ * The hint above the hash reason select: the fix for these ecosystems is a regenerated SBOM, or, while the package
+ * registry lookups are on (instance and organization), a lookup. It never claims a hash exists.
+ */
+export function ecosystemHashHint (counts: Array<{ type: string, count: number }>, lookupAvailable = false)
+    : string | null {
     if (!counts.length) return null
     return `${counts.map(c => `${c.type} (${c.count})`).join(', ')}: these registries publish a hash for every`
         + ' package file, so the hash can usually be given. Regenerate the SBOM with hashes (most generators have a'
-        + ' setting for it) and upload it again; justify only what still has no hash.'
+        + ` setting for it) and upload it again${lookupAvailable ? REGISTRY_LOOKUP_HINT_CLAUSE : ''}; justify only what`
+        + ' still has no hash.'
 }
 
 export const BULK_NEEDS_PAGE_QUERY = gql`
