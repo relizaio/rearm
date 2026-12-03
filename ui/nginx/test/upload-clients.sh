@@ -266,6 +266,9 @@ if [ "$HOLE_HANGS" = 0 ]; then
 elif ! printf '%s' "$HOLE_END" | grep -q 'upstream timed out'; then
     # The upload must still be refused with the 500 page; only the timing of nginx's timeout cannot be seen.
     start; expect_status hole 500; expect_body_file hole "$GENERIC"
+    # nginx logged no connect timeout of its own, so the network must have ended the attempt before the 90 seconds:
+    # a longer attempt that nginx did not time out is a connect timeout longer than 90.
+    [ $((T2 - T3)) -lt 88 ] || PROBLEMS="$PROBLEMS the attempt lasted $((T2 - T3)) s and nginx logged no connect timeout of its own (want it logged at about 90, or the network to end the attempt before 88);"
     if [ -n "$PROBLEMS" ]; then
         verdict CHECK "a check whose connection the network ends first: 500 with the generic page"
     else

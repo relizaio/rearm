@@ -8,7 +8,8 @@
 //   Bearer stub-redirect: 302; Bearer stub-slow-good: 204 with the marker after four seconds; Bearer stub-ok-nomarker:
 //   200 text/html without the marker (a 2xx from something that is not the check); Bearer stub-method: 405 with the
 //   marker and Allow: GET (the backend's answer to a method it does not take); Bearer stub-forbidden: 403 with the
-//   marker; anything else, none included: 401
+//   marker; Bearer stub-reset: closes the connection without an answer; Bearer stub-answer-<status>-<m or n>: that status
+//   (three digits) with the marker (m) or without it (n); anything else, none included: 401
 //   with the marker, WWW-Authenticate, Cache-Control no-store, X-Rate-Limit-Remaining 42, refusal
 //   status 401 and a JSON refusal body.
 // - POST /api/programmatic/graphql and POST /graphql answer 200 with the number of body bytes and their
@@ -39,6 +40,7 @@ const LIMITED_BODY = '{"error":"Rate limit exceeded"}'
 
 function check (req, res) {
     const auth = req.headers.authorization || ''
+    let answer
     if (auth === 'Bearer stub-good') {
         res.writeHead(204, { [MARKER]: '1' })
         res.end()
@@ -68,6 +70,13 @@ function check (req, res) {
     } else if (auth === 'Bearer stub-forbidden') {
         res.writeHead(403, { [MARKER]: '1', 'Content-Type': 'application/json' })
         res.end('{"stub":"forbidden"}')
+    } else if (auth === 'Bearer stub-reset') {
+        // closes the connection without answering
+        req.socket.destroy()
+    } else if ((answer = /^Bearer stub-answer-([0-9]{3})-([mn])$/.exec(auth))) {
+        // Bearer stub-answer-<status>-<m or n>: that status, with the marker (m) or without it (n)
+        res.writeHead(Number(answer[1]), answer[2] === 'm' ? { [MARKER]: '1', 'Content-Type': 'application/json' } : { 'Content-Type': 'application/json' })
+        res.end('{"stub":"answer"}')
     } else if (auth === 'Bearer stub-slow-good') {
         setTimeout(() => {
             if (res.destroyed) return

@@ -290,6 +290,17 @@ describe('large uploads only on the two upload paths, with an upload limit and a
         expect(template).toContain('        if ($upload_large = 0) {\n            return 204;\n        }\n')
     })
 
+    it('says in the comment above the check location what each answer of the check does, as the rows of upload-check-answers.sh pin', () => {
+        const start = template.indexOf('    # The credential check of a large programmatic upload')
+        const comment = template.slice(start, template.indexOf('    location = /_upload_check {')).replace(/\n\s*#\s*/g, ' ')
+        expect(start).toBeGreaterThan(0)
+        expect(comment).toContain('The backend answers 204 for a valid credential and 401 for a refused one, with the X-Rearm-Upload-Check marker on both.')
+        expect(comment).toContain('auth_request admits on any 2xx and reads the marker only on a 401 (/_upload_refused)')
+        expect(comment).toContain('a 2xx without the marker admits the upload too.')
+        expect(comment).toContain('A 403 is refused with nginx\'s 403 page;')
+        expect(comment).toContain('every other status (a fault, a 405, a redirect, an unreachable or silent backend) makes nginx answer 500')
+    })
+
     it('gives the refusal location exactly these directives and conditions, in this order', () => {
         const mine = directives
             .filter(d => d.block.includes('location = /_upload_refused'))
