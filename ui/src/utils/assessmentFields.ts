@@ -96,6 +96,11 @@ export function hasConclusion (form: AssessmentForm | null | undefined): boolean
         || !!form.patchDisposition || !!form.storedPatchDisposition
 }
 
+/** FDAW-222: where a residual risk conclusion is recorded, shown in place of the conclusion fields at ORG scope. */
+export const CONCLUSION_SCOPE_NOTE = 'A residual risk conclusion is recorded on the release, branch or component, not organization-wide.'
+/** FDAW-222: shown in the Update dialog of an organization-wide record that holds a conclusion recorded before. */
+export const ORG_CONCLUSION_KEPT_NOTE = 'This organization-wide assessment keeps its residual risk conclusion as recorded. To change it, withdraw it here, or assess the finding for the release, branch or component.'
+
 /** Is the edition one whose backend has the fields? Unknown is treated as not, so no CE backend is sent them. */
 export function assessmentFieldsAvailable (installationType: string | null | undefined): boolean {
     return !!installationType && installationType !== 'OSS'

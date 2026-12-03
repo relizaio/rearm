@@ -197,6 +197,8 @@ When creating or updating a finding analysis, you will be able to work with the 
 | **Residual risk rationale** | Why the residual risk is or is not acceptable; shown for an exploitable finding (ReARM Pro only). Printed in the vulnerability assessment summary of a regulatory package (fda/); not included in the VDR or VEX |
 | **Risk file reference** | Optional, one line: where your security risk management file records the conclusion; shown for an exploitable finding (ReARM Pro only). Printed in the vulnerability assessment summary of a regulatory package (fda/); not included in the VDR or VEX. Do not enter internal links or credentials |
 
+In ReARM Pro a residual risk conclusion, its rationale, the risk file reference and the update plan are recorded on a release, branch or component analysis, not on an organization-wide one: the dialogs do not offer them at Organization scope, and the server refuses a write that sends them there. An organization-wide analysis recorded with a conclusion before this change keeps it; it can be withdrawn (see below), and an import or a state change keeps it. The Create dialog starts at the component scope when a component is in view, else at the release.
+
 ### Analysis States
 
 | State | Tag Color | Meaning |
@@ -217,9 +219,9 @@ In ReARM Pro the analysis dialogs mark with * the fields this asks for in the ch
 
 In ReARM Pro a residual risk conclusion recorded by mistake, at the wrong scope, or made obsolete by new information can be withdrawn. In the Update dialog of the analysis, **Withdraw conclusion** (under the residual risk fields, shown when the record holds a conclusion) asks for a reason and then clears the residual risk conclusion, its rationale, the risk file reference and the update plan of that record. The discovery method, risk level, risk controls and the VEX statement (state, justification, details, responses, recommendation and workaround) are kept. The reason is required, at most 2048 characters, and holds no control or format character (TAB, LF and CR allowed) and no URL with a user name or password in it.
 
-The withdrawal adds an entry to the analysis history with the reason and who withdrew it; the earlier entries, including the one with the withdrawn conclusion, are kept unchanged. It is allowed at every scope (release, branch, component, organization) for users with the Finding Analysis Write permission, and in every state; the dialog offers it while the state is Exploitable. A later update can record a conclusion again.
+The withdrawal adds an entry to the analysis history with the reason and who withdrew it; the earlier entries, including the one with the withdrawn conclusion, are kept unchanged. It is allowed at every scope (release, branch, component, organization) for users with the Finding Analysis Write permission, and in every state; the dialog offers it while the state is Exploitable. A later update can record a conclusion again, except on an organization-wide analysis, where it is recorded on the release, branch or component instead.
 
-An exploitable finding whose conclusion was withdrawn is not completely assessed: the open regulatory package drafts of its releases show it under the readiness row Every finding has an assessment, and Confirm and Finalize are refused, until a conclusion is recorded again or the finding is assessed for the release. Finalized packages, the VDR and the VEX do not change; the reason is never exported.
+An exploitable finding whose conclusion was withdrawn is not completely assessed: the open regulatory package drafts of its releases show it under the readiness row Every finding has an assessment, and Confirm and Finalize are refused, until a conclusion is recorded again (on the release, branch or component when the analysis is organization-wide) or the finding is assessed for the release. Finalized packages, the VDR and the VEX do not change; the reason is never exported.
 
 ### Who concluded, and confirming a carried conclusion
 

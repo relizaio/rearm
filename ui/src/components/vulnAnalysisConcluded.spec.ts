@@ -82,6 +82,14 @@ describe('the conclusion stamp and the carried conclusion (FDAW-220 T-12)', () =
         w.unmount()
     })
 
+    it('at ORG scope the carried notice shows but the confirm box does not (FDAW-222 conclusionLocked)', async () => {
+        const w = await openUpdate({ ...CARRIED, scope: 'ORG' })
+        expect(carried(w).exists()).toBe(true)
+        expect(box(w).exists()).toBe(false)
+        expect(w.find('[data-testid="conclusion-scope-note"]').exists()).toBe(true)
+        w.unmount()
+    })
+
     it('Save with the box ticked sends the acceptability unchanged; without it, it is not sent', async () => {
         const w = await openUpdate(CARRIED)
         await save(w)
