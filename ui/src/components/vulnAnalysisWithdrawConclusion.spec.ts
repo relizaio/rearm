@@ -29,6 +29,9 @@ vi.mock('vuex', () => ({ useStore: () => ({ getters }) }))
 
 // Module level: the cold SFC and naive-ui transform runs while the file is collected (FDAW-169 round 2, T-1).
 const { default: Update } = await import('./UpdateVulnAnalysisModal.vue')
+const { default: FieldLabel } = await import('./FieldLabel.vue')
+const { NFormItem, NSelect, NInput } = await import('naive-ui')
+const A = await import('@/utils/assessmentFields')
 
 const global = { stubs: { Modal: { props: ['show', 'title'],
     template: '<div v-if="show"><div>{{ title }}</div><slot/><slot name="action"/></div>' } } }
@@ -95,6 +98,67 @@ describe('the Withdraw conclusion button (FDAW-219 T-9 a)', () => {
         const w = await openUpdate({ ...CONCLUDED, residualRiskAcceptability: null, residualRiskRationale: null,
             riskFileReference: null, patchDisposition: null })
         expect(button(w).exists()).toBe(false)
+        w.unmount()
+    })
+})
+
+describe('an organization-wide record (FDAW-222 T-11)', () => {
+    const ORG_CONCLUDED = { ...CONCLUDED, scope: 'ORG' }
+    const ORG_PLAIN = { ...CONCLUDED, scope: 'ORG', residualRiskAcceptability: null, residualRiskRationale: null,
+        riskFileReference: null, patchDisposition: null }
+    const EIGHT = ['Discovery method', 'Risk level', 'Risk controls', 'Responses', 'Recommendation', 'Workaround',
+        'Residual risk conclusion', 'Residual risk rationale']
+    const CONCLUSION_KEYS = ['residualRiskAcceptability', 'residualRiskRationale', 'riskFileReference', 'patchDisposition']
+    const labelOf = (item: any) => item.findComponent(FieldLabel).exists() ? item.findComponent(FieldLabel).props('label') : item.props('label')
+    const item = (w: any, label: string) => w.findAllComponents(NFormItem).find((i: any) => labelOf(i) === label)
+    const conclusionInputs = (w: any) => [
+        item(w, 'Residual risk conclusion').findComponent(NSelect),
+        item(w, 'Update plan').findComponent(NSelect),
+        item(w, 'Residual risk rationale').findComponent(NInput),
+        item(w, 'Risk file reference (optional)').findComponent(NInput)
+    ]
+    const note = (w: any) => w.find('[data-testid="conclusion-scope-note"]')
+
+    it('holding a conclusion: the four inputs are disabled and show it, keep their marks, with the kept note and Withdraw', async () => {
+        const w = await openUpdate(ORG_CONCLUDED)
+        const inputs = conclusionInputs(w)
+        for (const i of inputs) expect(i.props('disabled')).toBe(true)
+        expect(inputs.map((i: any) => i.props('value'))).toEqual(['ACCEPTABLE', 'REGULAR_CYCLE', 'Isolated network.', 'SRMR-014 4.2'])
+        const marked = w.findAllComponents(NFormItem).filter((i: any) => i.props('showRequireMark') === true).map(labelOf)
+        expect(marked.sort()).toEqual([...EIGHT].sort())
+        expect(note(w).text()).toBe(A.ORG_CONCLUSION_KEPT_NOTE)
+        expect(button(w).exists()).toBe(true)
+        w.unmount()
+    })
+
+    it('holding a conclusion: Save sends none of the four keys, even when a locked input reports a change', async () => {
+        mutate.mockResolvedValue({ data: { updateVulnAnalysis: { uuid: 'a1' } } })
+        const w = await openUpdate(ORG_CONCLUDED)
+        item(w, 'Residual risk rationale').findComponent(NInput).vm.$emit('update:value', 'Changed at ORG.')
+        item(w, 'Details (Impact Statement)').findComponent(NInput).vm.$emit('update:value', 'Still reachable.')
+        await flushPromises()
+        await w.findAll('button').find((b: any) => b.text() === 'Update Analysis')!.trigger('click')
+        await flushPromises()
+        expect(mutate).toHaveBeenCalledTimes(1)
+        const sent = mutate.mock.calls[0][0].variables.analysis
+        expect(sent.details).toBe('Still reachable.')
+        for (const key of CONCLUSION_KEYS) expect(sent).not.toHaveProperty(key)
+        w.unmount()
+    })
+
+    it('without a conclusion: the inputs are disabled, the scope note shows, no Withdraw', async () => {
+        const w = await openUpdate(ORG_PLAIN)
+        for (const i of conclusionInputs(w)) expect(i.props('disabled')).toBe(true)
+        expect(note(w).text()).toBe(A.CONCLUSION_SCOPE_NOTE)
+        expect(button(w).exists()).toBe(false)
+        w.unmount()
+    })
+
+    it('a release record is unchanged: the inputs are enabled and there is no note', async () => {
+        const w = await openUpdate(CONCLUDED)
+        const [acceptability, , rationale, reference] = conclusionInputs(w)
+        for (const i of [acceptability, rationale, reference]) expect(i.props('disabled')).toBeFalsy()
+        expect(note(w).exists()).toBe(false)
         w.unmount()
     })
 })

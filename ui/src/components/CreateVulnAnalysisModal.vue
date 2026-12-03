@@ -238,7 +238,7 @@
                     </n-space>
                 </n-form-item>
 
-                <template v-if="visibleAssessment.residualRisk">
+                <template v-if="visibleAssessment.residualRisk && conclusionAllowedAtScope(formData.scope)">
                     <n-form-item
                         path="residualRiskAcceptability"
                         :show-require-mark="required.residualRiskAcceptability"
@@ -295,6 +295,7 @@
                         />
                     </n-form-item>
                 </template>
+                <div v-if="visibleAssessment.residualRisk && !conclusionAllowedAtScope(formData.scope)" data-testid="conclusion-scope-note">{{ CONCLUSION_SCOPE_NOTE }}</div>
             </template>
         </n-form>
 
@@ -355,6 +356,7 @@ import {
     assessmentMissingText,
     assessmentRequiredLegend,
     assessmentSaveNotice,
+    CONCLUSION_SCOPE_NOTE,
     controlTypeOptions,
     requiredAssessmentFields,
     shownAssessmentForm,
@@ -364,6 +366,7 @@ import {
     visibleAssessmentFields,
     type AssessmentForm
 } from '@/utils/assessmentFields'
+import { conclusionAllowedAtScope, defaultCreateScope, withoutConclusionAt } from '@/utils/analysisScope'
 import { fdaPremarketOffered } from '@/utils/fdaPremarketSwitch'
 import { FIELD_HELP, STATE_GUIDANCE } from '@/constants/vulnAnalysisFieldHelp'
 import FieldLabel from './FieldLabel.vue'
@@ -638,33 +641,30 @@ const rules = computed<FormRules>(() => {
     return baseRules
 })
 
-// Helper function to set default scope based on available options
+// Helper function to set default scope based on available options (FDAW-222: COMPONENT when component context
+// exists, else RELEASE, else BRANCH, else ORG; a residual risk conclusion is not recorded organization-wide)
 const setDefaultScope = () => {
-    // If availableScopesOnly is provided, use the first available scope
-    if (props.availableScopesOnly && props.availableScopesOnly.length > 0) {
-        const firstAvailableScope = props.availableScopesOnly[0]
-        formData.value.scope = firstAvailableScope
-        
-        // Set the appropriate scopeUuid based on the selected scope
-        switch (firstAvailableScope) {
-        case 'RELEASE':
-            formData.value.scopeUuid = props.releaseUuid
-            break
-        case 'BRANCH':
-            formData.value.scopeUuid = props.branchUuid
-            break
-        case 'COMPONENT':
-            formData.value.scopeUuid = props.componentUuid
-            break
-        case 'ORG':
-        default:
-            formData.value.scopeUuid = props.orgUuid
-            break
-        }
-    } else {
-        // Default to Organization scope
-        formData.value.scope = 'ORG'
+    const offered = props.availableScopesOnly && props.availableScopesOnly.length > 0
+        ? props.availableScopesOnly
+        : scopeOptions.value.map(opt => opt.value)
+    const scope = defaultCreateScope(offered)
+    formData.value.scope = scope
+
+    // Set the appropriate scopeUuid based on the selected scope
+    switch (scope) {
+    case 'RELEASE':
+        formData.value.scopeUuid = props.releaseUuid
+        break
+    case 'BRANCH':
+        formData.value.scopeUuid = props.branchUuid
+        break
+    case 'COMPONENT':
+        formData.value.scopeUuid = props.componentUuid
+        break
+    case 'ORG':
+    default:
         formData.value.scopeUuid = props.orgUuid
+        break
     }
 }
 
@@ -772,7 +772,7 @@ const handleSubmit = async () => {
 
         const assessment = assessmentInput()
         if (!assessment) return
-        Object.assign(input, assessment)
+        Object.assign(input, withoutConclusionAt(formData.value.scope, assessment))
         
         const response = await graphqlClient.mutate({
             mutation: gql`

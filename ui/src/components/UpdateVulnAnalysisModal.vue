@@ -215,6 +215,7 @@
                             v-model:value="assessmentForm.residualRiskAcceptability"
                             :options="RESIDUAL_RISK_OPTIONS"
                             placeholder="Select acceptable or not acceptable"
+                            :disabled="conclusionLocked"
                             @update:value="onAcceptabilityChange"
                         />
                     </n-form-item>
@@ -227,7 +228,7 @@
                             <n-select
                                 v-model:value="assessmentForm.patchDisposition"
                                 :options="updatePlanOptions(assessmentForm.residualRiskAcceptability)"
-                                :disabled="updatePlanLocked(assessmentForm)"
+                                :disabled="conclusionLocked || updatePlanLocked(assessmentForm)"
                                 placeholder="Select how the fix reaches devices"
                             />
                             <div v-if="updatePlanNote" data-testid="update-plan-note" style="margin-top: 4px; font-size: 12px; opacity: 0.85;">
@@ -246,6 +247,7 @@
                             placeholder="Why the residual risk is or is not acceptable"
                             :rows="3"
                             :maxlength="MAX_RESIDUAL_RISK_RATIONALE_LENGTH"
+                            :disabled="conclusionLocked"
                         />
                     </n-form-item>
 
@@ -257,8 +259,13 @@
                             v-model:value="assessmentForm.riskFileReference"
                             placeholder="For example SRMR-014 section 4.2"
                             :maxlength="MAX_RISK_FILE_REFERENCE_LENGTH"
+                            :disabled="conclusionLocked"
                         />
                     </n-form-item>
+
+                    <div v-if="conclusionLocked" data-testid="conclusion-scope-note">
+                        {{ hasConclusion(initialAssessment) ? ORG_CONCLUSION_KEPT_NOTE : CONCLUSION_SCOPE_NOTE }}
+                    </div>
 
                     <n-form-item v-if="withdrawShown" :show-label="false">
                         <div style="margin-left: 180px;">
@@ -371,8 +378,10 @@ import {
     assessmentRequiredLegend,
     assessmentSaveNotice,
     canWriteFindingAnalysis,
+    CONCLUSION_SCOPE_NOTE,
     controlTypeOptions,
     hasConclusion,
+    ORG_CONCLUSION_KEPT_NOTE,
     requiredAssessmentFields,
     shownAssessmentForm,
     updatePlanLocked,
@@ -381,6 +390,7 @@ import {
     visibleAssessmentFields,
     type AssessmentForm
 } from '@/utils/assessmentFields'
+import { conclusionAllowedAtScope, withoutConclusionAt } from '@/utils/analysisScope'
 import { fdaPremarketOffered } from '@/utils/fdaPremarketSwitch'
 import { FIELD_HELP, STATE_GUIDANCE } from '@/constants/vulnAnalysisFieldHelp'
 import { clearVulnAnalysisConclusionMutation } from '@/utils/vulnAnalysisQueries'
@@ -504,6 +514,8 @@ const withdrawReason = ref('')
 const withdrawing = ref(false)
 const canWrite = computed(() => canWriteFindingAnalysis(
     Object.values(store.getters.myuser?.permissions?.permissions || {}), props.analysisRecord?.org))
+/** FDAW-222: an organization-wide (or resource group) record records no residual risk conclusion; a stored one stays visible. */
+const conclusionLocked = computed(() => !conclusionAllowedAtScope(props.analysisRecord?.scope))
 const withdrawShown = computed(() => assessmentShown.value && canWrite.value && hasConclusion(initialAssessment.value))
 const openWithdraw = () => {
     withdrawReason.value = ''
@@ -702,7 +714,7 @@ const handleSubmit = async () => {
 
         const assessment = assessmentInput()
         if (!assessment) return
-        Object.assign(input, assessment)
+        Object.assign(input, withoutConclusionAt(props.analysisRecord?.scope, assessment))
         
         const response = await graphqlClient.mutate<{ updateVulnAnalysis: any }>({
             mutation: gql`
