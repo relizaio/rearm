@@ -5,7 +5,10 @@
 //   Bearer stub-good: 204 with the marker; Bearer stub-limited: 401 with the marker, Retry-After 7,
 //   refusal status 429 and the limiter's body; Bearer stub-old: 401 with WWW-Authenticate and no
 //   marker (a backend without the check); Bearer stub-broken: 500; Bearer stub-hang: never answers;
-//   Bearer stub-redirect: 302; Bearer stub-slow-good: 204 with the marker after four seconds; anything else, none included: 401
+//   Bearer stub-redirect: 302; Bearer stub-slow-good: 204 with the marker after four seconds; Bearer stub-ok-nomarker:
+//   200 text/html without the marker (a 2xx from something that is not the check); Bearer stub-method: 405 with the
+//   marker and Allow: GET (the backend's answer to a method it does not take); Bearer stub-forbidden: 403 with the
+//   marker; anything else, none included: 401
 //   with the marker, WWW-Authenticate, Cache-Control no-store, X-Rate-Limit-Remaining 42, refusal
 //   status 401 and a JSON refusal body.
 // - POST /api/programmatic/graphql and POST /graphql answer 200 with the number of body bytes and their
@@ -56,6 +59,15 @@ function check (req, res) {
     } else if (auth === 'Bearer stub-redirect') {
         res.writeHead(302, { Location: '/login' })
         res.end()
+    } else if (auth === 'Bearer stub-ok-nomarker') {
+        res.writeHead(200, { 'Content-Type': 'text/html' })
+        res.end('<html>not the check</html>')
+    } else if (auth === 'Bearer stub-method') {
+        res.writeHead(405, { [MARKER]: '1', Allow: 'GET', 'Content-Type': 'application/json' })
+        res.end('{"stub":"method"}')
+    } else if (auth === 'Bearer stub-forbidden') {
+        res.writeHead(403, { [MARKER]: '1', 'Content-Type': 'application/json' })
+        res.end('{"stub":"forbidden"}')
     } else if (auth === 'Bearer stub-slow-good') {
         setTimeout(() => {
             if (res.destroyed) return

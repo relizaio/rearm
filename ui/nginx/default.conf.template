@@ -146,9 +146,12 @@ server {
     # The credential check of a large programmatic upload: a GET with the client's headers and no
     # body. A small request is answered here with 204 and makes no backend call. The backend answers
     # 204 for a valid credential and 401 for a refused one, with the X-Rearm-Upload-Check marker on
-    # both; anything else (an unreachable backend included) makes nginx answer 500, so a failing
-    # check never lets a large body through. MAX_BODY_SIZE because nginx compares the client's
-    # declared length with it here too; this location never reads a body.
+    # both. auth_request admits on any 2xx and reads the marker only on a 401 (/_upload_refused), so
+    # the backend is trusted on the allow path: a 2xx without the marker admits the upload too. A 403
+    # is refused with nginx's 403 page; every other status (a fault, a 405, a redirect, an
+    # unreachable or silent backend) makes nginx answer 500, so a failing check never lets a large
+    # body through. MAX_BODY_SIZE because
+    # nginx compares the client's declared length with it here too; this location never reads a body.
     location = /_upload_check {
         internal;
         client_max_body_size ${MAX_BODY_SIZE};

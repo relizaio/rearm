@@ -445,6 +445,21 @@ send t1448-broken "$UI" POST "$PROG" -H 'Authorization: Bearer stub-broken' "${O
 start t1448-broken; expect_status t1448-broken 500; expect_header t1448-broken content-type text/html
 expect_body_file t1448-broken "$GENERIC"; expect_log t1448-broken "GET $CHECK 0 auth"
 verdict T-1448 "a failing check: 500 with the generic page, nothing upstream"
+send t1448-method "$UI" POST "$PROG" -H 'Authorization: Bearer stub-method' "${OCTET[@]}" --data-binary "@$B2M"
+start t1448-method; expect_status t1448-method 500; expect_header t1448-method content-type text/html
+expect_no_header t1448-method allow
+expect_body_file t1448-method "$GENERIC"; expect_log t1448-method "GET $CHECK 0 auth"
+verdict T-1448 "a check answering 405 with the marker and Allow: GET: 500 with the generic page, nothing upstream"
+send t1448-forbidden "$UI" POST "$PROG" -H 'Authorization: Bearer stub-forbidden' "${OCTET[@]}" --data-binary "@$B2M"
+start t1448-forbidden; expect_status t1448-forbidden 403; expect_header t1448-forbidden content-type text/html
+expect_body_file t1448-forbidden "$PAGES/403.html"; expect_log t1448-forbidden "GET $CHECK 0 auth"
+verdict T-1448 "a check answering 403: nginx's 403 page, nothing upstream"
+# The marker is read on the refusal path only: on the allow path the backend is trusted, so a 2xx
+# without the marker admits the upload like a 204 (the template's comment on /_upload_check says so).
+send t1448-nomarker "$UI" POST "$PROG" -H 'Authorization: Bearer stub-ok-nomarker' "${OCTET[@]}" --data-binary "@$B2M"
+start t1448-nomarker; expect_status t1448-nomarker 200; expect_upload t1448-nomarker "$B2M"
+expect_log t1448-nomarker "GET $CHECK 0 auth; POST $PROG 2097152 auth"
+verdict T-1448 "a check answering 200 without the marker: admitted, the upload arrives whole after one check"
 
 echo "-- nginx's own errors for a large upload keep their pages (T-1449)"
 for c in "$UI_DOWN_OFF" "$UI_DOWN_ON"; do
