@@ -13,9 +13,29 @@ const ASSESSED = ['EXPLOITABLE', 'FALSE_POSITIVE', 'NOT_AFFECTED', 'RESOLVED']
 const NOT_ROWS = ['NO_PACKAGE_IDENTIFIER', 'NO_ASSESSMENT', 'IN_TRIAGE', 'CONCLUSION_NOT_RECONFIRMED']
 
 describe('the assessment requirement table (FDAW-231 T-6)', () => {
-    it('is the imported file, version 1', () => {
+    it('is the imported file, version 2 (FDAW-223: the conclusion column)', () => {
         expect(ASSESSMENT_REQUIREMENTS).toBe(TABLE)
-        expect(TABLE.version).toBe(1)
+        expect(TABLE.version).toBe(2)
+    })
+
+    it('every row has a conclusion key; a row with one is a one-field EXPLOITABLE row, not KEV-only (FDAW-223 T-10)', () => {
+        let withConclusion = 0
+        for (const r of TABLE.requirements) {
+            expect(Object.keys(r), r.gap).toContain('conclusion')
+            expect([null, 'ACCEPTABLE', 'NOT_ACCEPTABLE'], r.gap).toContain(r.conclusion)
+            if (r.conclusion === null) continue
+            withConclusion++
+            expect(r.anyOf.length, r.gap).toBe(1)
+            expect(r.kevOnly, r.gap).toBe(false)
+            expect(r.states, r.gap).toEqual(['EXPLOITABLE'])
+        }
+        expect(withConclusion).toBe(2)
+    })
+
+    it('maps CONTROLS_IN_PLACE to the Risk controls item (FDAW-223 T-10)', () => {
+        expect(TABLE.fields).toContain('CONTROLS_IN_PLACE')
+        expect(ASSESSMENT_FIELD_ITEMS.CONTROLS_IN_PLACE.key).toBe('controls')
+        expect(ASSESSMENT_FIELD_ITEMS.CONTROLS_IN_PLACE.label).toBe('Risk controls')
     })
 
     it('names the same fields as the dialog items, both ways', () => {

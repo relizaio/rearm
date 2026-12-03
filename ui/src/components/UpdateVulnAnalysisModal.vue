@@ -202,6 +202,14 @@
                         </n-button>
                     </n-space>
                 </n-form-item>
+                <div v-if="visibleAssessment.controls && (controlsNotInPlace || controlsLabelingOnly)" style="margin-bottom: 12px;">
+                    <n-alert v-if="controlsNotInPlace" type="warning" data-testid="controls-not-in-place">
+                        {{ CONTROLS_NOT_IN_PLACE_NOTE }}
+                    </n-alert>
+                    <n-alert v-if="controlsLabelingOnly" type="info" data-testid="labeling-only">
+                        {{ LABELING_ONLY_NOTE }}
+                    </n-alert>
+                </div>
 
                 <template v-if="visibleAssessment.residualRisk">
                     <n-form-item
@@ -220,7 +228,7 @@
                         />
                     </n-form-item>
 
-                    <n-form-item path="patchDisposition" :show-require-mark="required.patchDisposition">
+                    <n-form-item path="patchDisposition" :show-require-mark="(assessmentShown && required.patchDisposition) || undefined">
                         <template #label>
                             <field-label label="Update plan" :tip="FIELD_HELP.patchDisposition" />
                         </template>
@@ -389,6 +397,7 @@ import {
     UPDATE_PLAN_NOT_NEEDED_NOTE
 } from '@/constants/vulnAnalysis'
 import {
+    ASSESSMENT_REQUIREMENTS,
     assessmentFieldsAvailable,
     assessmentInputOf,
     assessmentFormOf,
@@ -404,8 +413,11 @@ import {
     conclusionCarriedText,
     conclusionStampText,
     CONCLUSION_SCOPE_NOTE,
+    CONTROLS_NOT_IN_PLACE_NOTE,
     controlTypeOptions,
     hasConclusion,
+    LABELING_ONLY_NOTE,
+    labelingOnly,
     ORG_CONCLUSION_KEPT_NOTE,
     requiredAssessmentFields,
     shownAssessmentForm,
@@ -499,12 +511,17 @@ watch(() => props.show, async (open) => {
 }, { immediate: true })
 // FDAW-169: the fields the regulatory package gate asks for in this state (marks and a legend), and what is still
 // missing (an alert, and a warning after Save); a warning, never a block on Save
-const required = computed(() => requiredAssessmentFields(formData.value.state, knownExploited.value))
+const required = computed(() => requiredAssessmentFields(formData.value.state, knownExploited.value,
+    ASSESSMENT_REQUIREMENTS, assessmentForm.value.residualRiskAcceptability))
 const requiredLegend = computed(() => assessmentRequiredLegend(formData.value.state, knownExploited.value,
     regulatory.value))
 const gaps = computed(() => assessmentGapsOf(formData.value.state, answersOf(formData.value),
     shownAssessmentForm(initialAssessment.value, assessmentForm.value, formData.value.state), knownExploited.value))
 const missingText = computed(() => assessmentMissingText(gaps.value, regulatory.value))
+// FDAW-223: the planned-update warning (a gap) and the labeling-only prompt (no gap), over the shown form
+const controlsNotInPlace = computed(() => assessmentShown.value && gaps.value.includes('CONTROLS_NOT_IN_PLACE'))
+const controlsLabelingOnly = computed(() => assessmentShown.value && labelingOnly(formData.value.state,
+    shownAssessmentForm(initialAssessment.value, assessmentForm.value, formData.value.state)))
 const controlsError = ref<string | null>(null)
 watch(() => assessmentForm.value.controls, () => { controlsError.value = null }, { deep: true })
 
