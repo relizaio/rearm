@@ -115,10 +115,12 @@ expect_log() { # id, lines
     [ "$got" = "$2" ] || PROBLEMS="$PROBLEMS stand-in log [$got], want [$2];"
 }
 # The headers the stand-in saw for one request line of this id: host, x-forwarded-for, x-forwarded-proto,
-# connection, content-length and transfer-encoding (- for absent), then the HTTP version.
+# connection, content-length and transfer-encoding (- for absent), then the HTTP version. The address of the
+# TCP peer, whatever the docker network makes it, is written PEER.
 expect_headers() { # id, "<method> <path>", expected
     local got
-    got="$(awk -v t="$1" -v mp="$2" '$1 == t && ($2 " " $3) == mp { $1 = ""; $2 = ""; $3 = ""; sub(/^ +/, ""); print }' "$HEADERS" | tr '\n' '|')"
+    got="$(awk -v t="$1" -v mp="$2" '$1 == t && ($2 " " $3) == mp { $1 = ""; $2 = ""; $3 = ""; sub(/^ +/, ""); print }' "$HEADERS" \
+        | sed -E 's/(xff=([0-9.]+, )?)[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/\1PEER/' | tr '\n' '|')"
     [ "$got" = "$3|" ] || PROBLEMS="$PROBLEMS headers of $2 [${got%|}], want [$3];"
 }
 start() { PROBLEMS=""; }
@@ -209,12 +211,12 @@ echo "-- the headers nginx sends upstream with the check and with the upload (T-
 send t1441h "$UI" POST "$PROG" "${GOOD[@]}" "${OCTET[@]}" -H 'X-Forwarded-For: 203.0.113.9' \
     -H 'X-Forwarded-Proto: https' --data-binary "@$B2M"
 start; expect_status t1441h 200
-expect_headers t1441h "GET $CHECK" 'host=127.0.0.1 xff=203.0.113.9, 127.0.0.1 proto=https conn=- cl=- te=- ver=1.1'
-expect_headers t1441h "POST $PROG" 'host=127.0.0.1 xff=203.0.113.9, 127.0.0.1 proto=https conn=- cl=2097152 te=- ver=1.1'
+expect_headers t1441h "GET $CHECK" 'host=127.0.0.1 xff=203.0.113.9, PEER proto=https conn=- cl=- te=- ver=1.1'
+expect_headers t1441h "POST $PROG" 'host=127.0.0.1 xff=203.0.113.9, PEER proto=https conn=- cl=2097152 te=- ver=1.1'
 verdict T-1441 "Content-Length 2 MiB: the check has no length and no body, both carry Host, X-Forwarded-For (client then peer) and Proto"
 send t1443h "$UI" POST "$PROG" "${GOOD[@]}" "${OCTET[@]}" -H 'Transfer-Encoding: chunked' -T "$B2M"
 start; expect_status t1443h 200
-expect_headers t1443h "GET $CHECK" 'host=127.0.0.1 xff=127.0.0.1 proto=- conn=- cl=- te=- ver=1.1'
+expect_headers t1443h "GET $CHECK" 'host=127.0.0.1 xff=PEER proto=- conn=- cl=- te=- ver=1.1'
 verdict T-1443 "chunked 2 MiB: the check has neither a length nor a Transfer-Encoding, the client's X-Forwarded-For absent"
 
 echo "-- the upload limit counts the TCP peer, not a header the client sends (T-1446)"
@@ -231,18 +233,34 @@ start
 verdict T-1446 "three uploads at once, each with another X-Forwarded-For, limit 2: two 200, one 429"
 
 echo "-- the start script at the edges of what it accepts (T-1451)"
+answers() { # url: true once it answers 200 (20 tries, half a second apart)
+    local i
+    for i in $(seq 1 20); do
+        [ "$(curl -s -o /dev/null -w '%{http_code}' "$1" || true)" = 200 ] && return 0
+        sleep 0.5
+    done
+    return 1
+}
 count() { grep -cE -- "$2" "$1" || true; }
 accepted() { # description, line regexp, wanted count, docker run -e arguments ...
     local what="$1" line="$2" want="$3" n
     shift 3
     run_ui "$UI_ACCEPTED" "$@"
     URL[$UI_ACCEPTED]="http://127.0.0.1:$(host_port "$UI_ACCEPTED" 80)"
-    wait_for "$UI_ACCEPTED" "${URL[$UI_ACCEPTED]}/error_pages/generic.html" 200
+    if ! answers "${URL[$UI_ACCEPTED]}/error_pages/generic.html"; then
+        fail "T-1451 (b) $what: the container did not start: $(docker logs "$UI_ACCEPTED" 2>&1 | tr '\n' ' ' | head -c 200)"
+        docker rm -f "$UI_ACCEPTED" >/dev/null 2>&1 || true
+        return 0
+    fi
     docker exec "$UI_ACCEPTED" cat /etc/nginx/conf.d/default.conf > "$O/accepted.conf"
     docker rm -f "$UI_ACCEPTED" >/dev/null 2>&1 || true
     n="$(count "$O/accepted.conf" "$line")"
     if [ "$n" = "$want" ]; then pass "T-1451 (b) $what: nginx started, [$line] $n times"; else fail "T-1451 (b) $what: [$line] $n times, want $want"; fi
 }
+for v in 1k 1K 2m 1M 1g 1G; do
+    accepted "MAX_BODY_SIZE=$v" "^ *client_max_body_size $v;\$" 5 -e "MAX_BODY_SIZE=$v"
+done
+accepted "MAX_CONCURRENT_UPLOADS_PER_CLIENT=65535" '^ *limit_conn uploads 65535;$' 2 -e MAX_CONCURRENT_UPLOADS_PER_CLIENT=65535
 accepted "MAX_BODY_SIZE=0 (no limit, as in nginx)" '^ *client_max_body_size 0;$' 5 -e MAX_BODY_SIZE=0
 accepted "MAX_BODY_SIZE=1K" '^ *client_max_body_size 1K;$' 5 -e MAX_BODY_SIZE=1K
 accepted "MAX_BODY_SIZE=0050M" '^ *client_max_body_size 0050M;$' 5 -e MAX_BODY_SIZE=0050M
