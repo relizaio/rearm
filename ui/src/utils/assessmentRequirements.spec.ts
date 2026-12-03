@@ -8,7 +8,9 @@ import { ASSESSMENT_FIELD_ITEMS, ASSESSMENT_REQUIREMENTS } from './assessmentFie
 const ASSESSED = ['EXPLOITABLE', 'FALSE_POSITIVE', 'NOT_AFFECTED', 'RESOLVED']
 // preconditions decided in code (3.1), never a row; a later gap that is deliberately not a dialog requirement is
 // added here with its reason (mirrors NOT_ROWS in rearm-saas AssessmentRequirementsTest)
-const NOT_ROWS = ['NO_PACKAGE_IDENTIFIER', 'NO_ASSESSMENT', 'IN_TRIAGE']
+// FDAW-220: CONCLUSION_NOT_RECONFIRMED is decided over the history in AssessmentCompleteness.gapsOf(ResolvedFinding), not
+// a field a dialog can ask for
+const NOT_ROWS = ['NO_PACKAGE_IDENTIFIER', 'NO_ASSESSMENT', 'IN_TRIAGE', 'CONCLUSION_NOT_RECONFIRMED']
 
 describe('the assessment requirement table (FDAW-231 T-6)', () => {
     it('is the imported file, version 1', () => {

@@ -223,6 +223,12 @@ The withdrawal adds an entry to the analysis history with the reason and who wit
 
 An exploitable finding whose conclusion was withdrawn is not completely assessed: the open regulatory package drafts of its releases show it under the readiness row Every finding has an assessment, and Confirm and Finalize are refused, until a conclusion is recorded again (on the release, branch or component when the analysis is organization-wide) or the finding is assessed for the release. Finalized packages, the VDR and the VEX do not change; the reason is never exported.
 
+### Who concluded, and confirming a carried conclusion
+
+In ReARM Pro a residual risk conclusion records who recorded it and when. Any save that sends the residual risk conclusion, its rationale or the update plan records the person who saved and the time, unchanged values included; a save that changes only other fields keeps the earlier record. Confirming an organization-wide assessment for a release records the person who confirmed it. The Update dialog shows the record under the residual risk fields, for example "Concluded by Dana Analyst, 2026-12-03 10:15 UTC"; a conclusion saved with an API key or by automation shows that instead of a name. A conclusion recorded before ReARM kept this record shows the date of the history entry that first held it, marked "derived from history".
+
+When a finding becomes exploitable again after its conclusion was recorded (for example exploitable, then not affected, then exploitable again), the conclusion is carried but must be confirmed or changed. The Update dialog then shows a notice and **Confirm this residual risk conclusion now**; saving with the box ticked records you and the time as the concluder, and changing the conclusion, its rationale or the update plan does the same. Until then the finding counts as not completely assessed ("residual risk conclusion confirmed since the finding became exploitable again" is missing): the open regulatory package drafts of its releases show it under the readiness row Every finding has an assessment, and a regulatory package cannot be finalized. Saving without the box is not blocked. Withdrawing the conclusion (above) ends the carried conclusion; the residual risk conclusion and rationale are then missing instead.
+
 
 
 ## Managing Existing Analysis Records

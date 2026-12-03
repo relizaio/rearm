@@ -164,9 +164,10 @@ export function shownAssessmentForm (initial: AssessmentForm, form: AssessmentFo
  * ('' to clear a stored text). patchDisposition (FDAW-218 3.8) when set, different from the stored plan
  * (initial.storedPatchDisposition, not the shown one), and not Not acceptable both before and now: so the save sends
  * the plan the user sees whenever the server would otherwise keep another, and an untouched Not acceptable record
- * sends none. For a create, initial is emptyAssessmentForm().
+ * sends none. For a create, initial is emptyAssessmentForm(). FDAW-220 3.8: with reconfirm true and an acceptability set,
+ * the acceptability is sent even when unchanged, so the save stamps the conclusion (the confirm of a carried one).
  */
-export function assessmentInputOf (initial: AssessmentForm, form: AssessmentForm): Record<string, unknown> {
+export function assessmentInputOf (initial: AssessmentForm, form: AssessmentForm, reconfirm = false): Record<string, unknown> {
     const input: Record<string, unknown> = {}
     if (form.discoveryMethod && form.discoveryMethod !== initial.discoveryMethod) {
         input.discoveryMethod = form.discoveryMethod
@@ -178,7 +179,8 @@ export function assessmentInputOf (initial: AssessmentForm, form: AssessmentForm
     if (!sameControls(controls, cleanControls(initial.controls))) {
         input.controls = controls.map(c => ({ type: c.type, description: c.description }))
     }
-    if (form.residualRiskAcceptability && form.residualRiskAcceptability !== initial.residualRiskAcceptability) {
+    if (form.residualRiskAcceptability
+        && (reconfirm || form.residualRiskAcceptability !== initial.residualRiskAcceptability)) {
         input.residualRiskAcceptability = form.residualRiskAcceptability
     }
     const rationale = (form.residualRiskRationale || '').trim()
@@ -191,6 +193,67 @@ export function assessmentInputOf (initial: AssessmentForm, form: AssessmentForm
         input.patchDisposition = form.patchDisposition
     }
     return input
+}
+
+/**
+ * FDAW-220 3.8: the conclusionRecord of a finding analysis (Pro): who concluded (null without a user; see
+ * concludedByKind), when (RFC 3339, UTC), whether derived from the history, and whether it must be confirmed.
+ */
+export interface ConclusionRecord {
+    concludedBy?: { user?: string | null, name?: string | null } | null
+    concludedByKind: string
+    concludedAt: string
+    derived: boolean
+    reconfirmationNeeded: boolean
+}
+
+/** `2026-12-03T10:15:30.123456Z` -> `2026-12-03 10:15 UTC` (minute precision, as the documents print it). */
+export function formatConcludedAt (s: string): string {
+    return s.slice(0, 16).replace('T', ' ') + ' UTC'
+}
+
+/**
+ * Who concluded, by concludedByKind (FDAW-220 3.8, F-2): an API key, automation, an unknown user; for a user the
+ * stored name, else "a user" for a stored stamp and null for a derived one (the API does no name lookup).
+ */
+export function concluderText (rec: ConclusionRecord | null | undefined): string | null {
+    if (!rec) return null
+    switch (rec.concludedByKind) {
+    case 'API_KEY': return 'an API key'
+    case 'AUTOMATED': return 'automation'
+    case 'UNKNOWN': return 'an unknown user'
+    default: {
+        const name = rec.concludedBy?.name
+        if (name) return name
+        return rec.derived ? null : 'a user'
+    }
+    }
+}
+
+/** The stamp line of the Update dialog (FDAW-220 3.8); null without a conclusionRecord. */
+export function conclusionStampText (rec: ConclusionRecord | null | undefined): string | null {
+    if (!rec) return null
+    const at = formatConcludedAt(rec.concludedAt)
+    const by = concluderText(rec)
+    if (!rec.derived) return `Concluded by ${by}, ${at}`
+    return by !== null ? `Concluded by ${by}, ${at} (derived from history)` : `Concluded ${at} (derived from history)`
+}
+
+/**
+ * Is the conclusion carried into a new exploitable period (FDAW-220 3.8): the server says it needs confirming, or the
+ * record is not exploitable now and this save would make it exploitable with its conclusion.
+ */
+export function conclusionCarried (record: any, formState: string | null | undefined): boolean {
+    if (record?.conclusionRecord?.reconfirmationNeeded) return true
+    return !!record?.conclusionRecord && record?.analysisState !== 'EXPLOITABLE' && formState === 'EXPLOITABLE'
+}
+
+/** The carried-conclusion notice of the Update dialog (FDAW-220 3.8). */
+export function conclusionCarriedText (rec: ConclusionRecord | null | undefined): string {
+    const at = rec ? formatConcludedAt(rec.concludedAt) : ''
+    const by = concluderText(rec) ?? 'derived from history'
+    return `Residual risk conclusion carried from ${at} (${by}). The finding became exploitable again after it was`
+        + ' recorded: confirm or change it.'
 }
 
 /** The update plan options for a conclusion (FDAW-218 3.8): No update needed only with Acceptable; Not acceptable: Out-of-cycle. */
