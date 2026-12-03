@@ -3,9 +3,10 @@
 
 Usage: python3 check_ui_upload_defaults.py        (needs helm on the PATH, and PyYAML)
 
-Renders the chart twice with `helm template`: with its default values, and with
+Renders the chart with `helm template`: with its default values, with
 --set max_concurrent_uploads_per_client=8 --set upload_key_check=false
---set max_upload_size_in_MB=80. In each render the rearm-ui container must have
+--set max_upload_size_in_MB=80, with other valid values, and with the invalid limits
+0 and 65536 (which the chart must pass on unchanged). In each render the rearm-ui container must have
 exactly one env entry each (keys name and value, string values) of
 MAX_CONCURRENT_UPLOADS_PER_CLIENT, UPLOAD_KEY_CHECK, MAX_BODY_SIZE and
 PROGRAMMATIC_API_TIMEOUT, none named UPLOAD_KEY_CHECK_URI, and the rearm-backend
@@ -40,6 +41,20 @@ RENDERS = [
         'UPLOAD_KEY_CHECK': 'true',
         'MAX_BODY_SIZE': '50M',
         'PROGRAMMATIC_API_TIMEOUT': '1200',
+    }, '50MB'),
+    # An invalid limit reaches the container as it is, so that nginx_start.sh refuses to start on it;
+    # the chart must not replace it by a default of its own (values.yaml: "refuses to start").
+    ('invalid-limit-zero', ['--set', 'max_concurrent_uploads_per_client=0'], {
+        'MAX_CONCURRENT_UPLOADS_PER_CLIENT': '0',
+        'UPLOAD_KEY_CHECK': 'true',
+        'MAX_BODY_SIZE': '50M',
+        'PROGRAMMATIC_API_TIMEOUT': '600',
+    }, '50MB'),
+    ('invalid-limit-too-big', ['--set', 'max_concurrent_uploads_per_client=65536'], {
+        'MAX_CONCURRENT_UPLOADS_PER_CLIENT': '65536',
+        'UPLOAD_KEY_CHECK': 'true',
+        'MAX_BODY_SIZE': '50M',
+        'PROGRAMMATIC_API_TIMEOUT': '600',
     }, '50MB'),
 ]
 

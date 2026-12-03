@@ -74,6 +74,7 @@ need('values.yaml comments', values_comments, [
     'Large uploads (1,000,000 bytes or more, or sent without a declared length)',
     'one more is refused with HTTP 429',
     'A whole number from 1 to 65535',
+    'A whole number from 1 to 65535: the UI container refuses to start on anything else.',
     '(HTTP 401, as from the backend)',
     'refused with HTTP 503 and the error upload_check_unavailable',
     'set false until it is',
