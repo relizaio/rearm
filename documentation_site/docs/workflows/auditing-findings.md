@@ -229,6 +229,10 @@ In ReARM Pro a residual risk conclusion records who recorded it and when. Any sa
 
 When a finding becomes exploitable again after its conclusion was recorded (for example exploitable, then not affected, then exploitable again), the conclusion is carried but must be confirmed or changed. The Update dialog then shows a notice and **Confirm this residual risk conclusion now**; saving with the box ticked records you and the time as the concluder, and changing the conclusion, its rationale or the update plan does the same. Until then the finding counts as not completely assessed ("residual risk conclusion confirmed since the finding became exploitable again" is missing): the open regulatory package drafts of its releases show it under the readiness row Every finding has an assessment, and a regulatory package cannot be finalized. Saving without the box is not blocked. Withdrawing the conclusion (above) ends the carried conclusion; the residual risk conclusion and rationale are then missing instead.
 
+### Awareness date
+
+In ReARM Pro, when a finding is first recorded as exploitable, ReARM stores the date your organization became aware of it: the earliest of the date the finding was first seen on the device, a VEX statement received in ReARM, and the first entry of the analysis. The Update dialog shows it with its source, and **Change awareness date** changes it with a required reason; every change stays in the history. The date is not exported in the VDR or the VEX. See [Awareness date](./fda-awareness-date.md).
+
 
 
 ## Managing Existing Analysis Records

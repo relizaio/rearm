@@ -256,6 +256,96 @@ export function conclusionCarriedText (rec: ConclusionRecord | null | undefined)
         + ' recorded: confirm or change it.'
 }
 
+/**
+ * FDAW-226 3.5: the awareness date of a finding analysis (Pro): the current value (RFC 3339, UTC), its source and the
+ * reason of a person's value; whether it is estimated from the history; and the value ReARM first stored, with
+ * whether the current one is later than it.
+ */
+export interface AwarenessRecord {
+    at: string
+    source: string
+    reason?: string | null
+    derived: boolean
+    firstSeenAt?: string | null
+    firstSeenSource?: string | null
+    laterThanFirstSeen: boolean
+}
+
+/** FDAW-226 3.7: the label of each awareness source. */
+export const AWARENESS_SOURCE_LABELS: Record<string, string> = {
+    FIRST_ATTRIBUTED: 'First seen on this device',
+    SUPPLIER_VEX_RECEIVED: 'Supplier VEX received',
+    OWN_VEX_RECEIVED: 'Own VEX received',
+    FIRST_RECORDED: 'First recorded in ReARM',
+    ADVISORY_PUBLISHED: 'Advisory published',
+    MANUAL: 'Edited',
+    LEGACY_ESTIMATED: 'Estimated (recorded before awareness tracking)'
+}
+
+export const AWARENESS_EDIT_TITLE = 'Change awareness date'
+export const AWARENESS_EDIT_TEXT = 'The awareness date is when your organization became aware of this vulnerability.'
+    + ' ReARM set it when the finding was first recorded as exploitable. A changed date is kept in the history with'
+    + ' your reason.'
+export const MAX_AWARENESS_REASON_LENGTH = 512
+
+/** `2026-12-03T10:15:30.123456Z` -> `2026-12-03`. */
+export function awarenessDate (at: string): string {
+    return at.slice(0, 10)
+}
+
+/** `Aware since <date>`; null without an awareness value. */
+export function awarenessText (rec: AwarenessRecord | null | undefined): string | null {
+    if (!rec?.at) return null
+    return `Aware since ${awarenessDate(rec.at)}`
+}
+
+/** The note shown when a person set a date later than the one ReARM first stored; null otherwise. */
+export function awarenessLaterText (rec: AwarenessRecord | null | undefined): string | null {
+    if (!rec?.laterThanFirstSeen || !rec.firstSeenAt) return null
+    return `Later than ReARM first saw this finding (${awarenessDate(rec.firstSeenAt)})`
+}
+
+/** The line beside a Not acceptable conclusion (panel 3 "Display"); null without an awareness value. */
+export function awarenessNotAcceptableText (rec: AwarenessRecord | null | undefined): string | null {
+    if (!rec?.at) return null
+    return `Aware since ${awarenessDate(rec.at)}. Correct it if you learned of this earlier.`
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/**
+ * The advisory hint of the change dialog: null unless the advisory's UTC date is before the awareness date; else the
+ * hint text, a disclosure line when it is more than 30 days earlier, and the advisory's date.
+ */
+export function advisoryHint (rec: AwarenessRecord | null | undefined, publishedIso: string | null | undefined):
+    { text: string, disclosed: string | null, date: string } | null {
+    if (!rec?.at || !publishedIso) return null
+    const published = new Date(publishedIso)
+    if (isNaN(published.getTime())) return null
+    const date = published.toISOString().slice(0, 10)
+    const aware = awarenessDate(rec.at)
+    if (!(date < aware)) return null
+    const n = Math.round((Date.parse(aware + 'T00:00:00Z') - Date.parse(date + 'T00:00:00Z')) / DAY_MS)
+    return {
+        text: `Advisory published ${date}, ${n} days earlier`,
+        disclosed: n > 30 ? `Publicly disclosed ${date}; an auditor may ask why awareness is later.` : null,
+        date
+    }
+}
+
+const pad2 = (n: number) => String(n).padStart(2, '0')
+
+/**
+ * The date picker's is-date-disabled (FDAW-226 round 2, F-5): `ts` is the cell's local midnight, so the cell's date is
+ * its local calendar date; today is the UTC date of `nowMs` (the server's rule). Disabled when the cell is after today.
+ */
+export function awarenessDateDisabled (ts: number, nowMs: number = Date.now()): boolean {
+    const d = new Date(ts)
+    const cell = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+    const today = new Date(nowMs).toISOString().slice(0, 10)
+    return cell > today
+}
+
 /** The update plan options for a conclusion (FDAW-218 3.8): No update needed only with Acceptable; Not acceptable: Out-of-cycle. */
 export function updatePlanOptions (acceptability: string | null | undefined): Array<{ label: string, value: string }> {
     if (acceptability === 'NOT_ACCEPTABLE') return PATCH_DISPOSITION_OPTIONS.filter(o => o.value === 'OUT_OF_CYCLE')
@@ -547,7 +637,9 @@ const labelOf = (options: Array<{ label: string, value: string }>, value: string
 
 /**
  * The typed fields of a record or history entry as tooltip lines, by their labels: first, on an entry that records a
- * withdrawal (FDAW-219), `Residual risk conclusion withdrawn by <name, else "a user">: <reason>`; then
+ * withdrawal (FDAW-219), `Residual risk conclusion withdrawn by <name, else "a user">: <reason>`; then, on an entry
+ * that records a person's change of the awareness date (FDAW-226),
+ * `Awareness date changed to <date> by <name, else "a user">: <reason>`; then
  * `Discovery method: <label>`, `Risk level: <label>`, one `Risk control: <kind>: <description>` per control, then
  * `Residual risk conclusion: <label>`, `Update plan: <label>` (the effective plan), `Residual risk rationale: <text>`
  * and `Risk file reference: <text>` when present.
@@ -557,6 +649,11 @@ export function assessmentSummaryLines (entry: any): string[] {
     const withdrawal = entry?.conclusionWithdrawal
     if (withdrawal) {
         lines.push(`Residual risk conclusion withdrawn by ${withdrawal.withdrawnByName || 'a user'}: ${withdrawal.reason || ''}`)
+    }
+    const awarenessEdit = entry?.awarenessEdit
+    if (awarenessEdit) {
+        lines.push(`Awareness date changed to ${awarenessDate(entry?.awarenessAt || '')} by`
+            + ` ${awarenessEdit.editedByName || 'a user'}: ${entry?.awarenessReason || ''}`)
     }
     if (entry?.discoveryMethod) lines.push(`Discovery method: ${labelOf(DISCOVERY_METHOD_OPTIONS, entry.discoveryMethod)}`)
     if (entry?.riskLevel) lines.push(`Risk level: ${labelOf(RISK_LEVEL_OPTIONS, entry.riskLevel)}`)

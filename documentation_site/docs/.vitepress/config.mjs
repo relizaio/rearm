@@ -29,6 +29,7 @@ function sidebar() {
           {text: 'DevOps: Instances & Delivery', link: '/workflows/devops'},
           {text: 'License Compliance', link: '/workflows/license-compliance'},
           {text: 'Auditing Findings', link: '/workflows/auditing-findings'},
+          {text: 'Awareness date (ReARM Pro)', link: '/workflows/fda-awareness-date'},
           {text: 'Importing VEX', link: '/workflows/importing-vex'},
           {text: 'Safety Context', link: '/workflows/safety-context'},
           {text: 'Supplier Intake over TEA', link: '/workflows/supplier-intake'},
