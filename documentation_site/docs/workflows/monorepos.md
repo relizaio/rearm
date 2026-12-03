@@ -28,13 +28,58 @@ Point several Components at the same VCS URI and give each one a distinct reposi
 | `myorg-backend` | `https://github.com/myorg/myrepo` | `backend` |
 | `myorg-docs` | `https://github.com/myorg/myrepo` | `documentation_site` |
 
-The repository path is a first-class field on the Component, so `(vcsUri, repoPath)` resolves to exactly one Component. That pair is what CI passes when it has no Component UUID at hand, and what [Feature Set](/concepts/#feature-set) overrides use to name a constituent of a Product.
+The repository path is a first-class field on the Component, so `(vcsUri, repoPath)` names a Component as long as one Component is bound to that path; when several are, see [Several artifacts from one folder](#several-artifacts-from-one-folder). While it names one Component, that pair is what CI passes when it has no Component UUID at hand, and what [Feature Set](/concepts/#feature-set) overrides can use to name a constituent of a Product.
 
 Everything downstream follows from this: each Component versions on its own schedule, carries its own [Branches](/concepts/#branch), and produces its own [Releases](/concepts/#release) with their own SBOMs, deliverables and findings. A change to `ui` never bumps `backend`.
 
 Authentication can go either way. Give each Component its own Component API key — the key then identifies the Component and CI passes nothing else — or use a single FREEFORM key whose permissions cover all of them (organization scope, or a perspective in ReARM Pro) and identify the target with `--component <uuid>` (CLI) / the `component` input (actions), or by the VCS URI and repository path.
 
 Components do not have to exist before their first build: a FREEFORM key with wide-enough permissions can register them from CI on the fly, which suits monorepos where new directories appear regularly. See [Self-Registering Components from CI](./self-registration).
+
+## Several artifacts from one folder
+
+Sometimes one folder builds several artifacts: a Cargo workspace that produces two images, Go binaries under `cmd/`, a JavaScript workspace built from its root. Each artifact that is released on its own needs its own Component, because a Component is one release line, with its own versions and its own last released commit.
+
+Give each Component a distinct name and the **same** repository path. The path stays the shared folder because the build check asks "has anything under this path changed since this Component's last release", and a change anywhere in a shared workspace can change each artifact built from it. Each Component keeps its own last released commit, so each one decides for itself: an artifact whose last build failed rebuilds, and the others do not.
+
+### Say which Component you mean
+
+With several Components on one path, the pair of repository and path no longer names one of them, and a call that sends only the pair is refused with `Multiple components found ... Please use component UUID instead.` From then on each call must say which Component is meant. What it accepts depends on the call:
+
+- **A UUID or a name.** `getversion`, `addrelease` (and each entry of an `addreleases` file), `getlatestrelease`, `syncbranches` and `pullrequest upsert` take `--component` as a Component UUID or as a name. A name needs an organization-scoped or FREEFORM key (a Component API key already names its Component and takes no name). It is matched ignoring case and surrounding spaces among the active Components and Products of the organization, and it must match exactly one of them.
+- **A UUID only.** `addartifact`, `addodeliverable` and `approverelease` take neither a name nor the pair: address the release by its UUID, or send the Component's UUID together with the version, as the help of each command lists. For `addartifact` and `addodeliverable` a Component API key names the Component, as everywhere.
+- **A Feature Set override.** An override in `versionfeatureset --overrides` names its Component by `componentUuid` or by the pair of `vcsUri` and `repoPath`. On a shared path the pair is refused as above, so use `componentUuid`. An override takes no name.
+
+In CI, the answer of `addrelease` carries the Component's UUID, so a later step can read it from there.
+
+### The first build
+
+`getversion` and `addrelease` with `--component <name>` and `--createcomponent` create the Component under that name, on the repository and path of the call, when no Component carries the name. Two jobs that start at the same moment with the same new name create one Component, not two. Each artifact of the folder passes its own name:
+
+```bash
+rearm getversion \
+  -i "$REARM_API_ID" -k "$REARM_API_KEY" -u "$REARM_API_URL" \
+  --component "myrepo-api" --vcsuri "github.com/myorg/myrepo" --repo-path "." -b "main" \
+  --createcomponent --createcomponent-version-schema semver --createcomponent-branch-version-schema Branch.Micro
+
+rearm getversion \
+  -i "$REARM_API_ID" -k "$REARM_API_KEY" -u "$REARM_API_URL" \
+  --component "myrepo-worker" --vcsuri "github.com/myorg/myrepo" --repo-path "." -b "main" \
+  --createcomponent --createcomponent-version-schema semver --createcomponent-branch-version-schema Branch.Micro
+```
+
+The name given in `--component` is the name of the new Component, so leave `--createcomponent-name` out; a different value there is refused. A name that is carried by more than one active Component or Product is refused as ambiguous, and never creates anything.
+
+With `--vcsuri`, a name selects only a Component of that repository. A name carried by a Component of another repository, by a Component with no repository, or by a Product is refused with `VCS URI does not match component's VCS repository`, not reused.
+
+### Cautions
+
+- **The name is the identity for a build that addresses by name.** After a rename in the UI, a build that still sends the old name with `--createcomponent` creates a new Component under the old name, with default settings. Change the name in CI in the same step as the rename, or address the Component by UUID.
+- **A folder that already has one auto-created Component.** Rename that Component to the name the first artifact will use before you turn names on. Otherwise the first build by name creates a second Component, and the history stays on the old one.
+- **`pullrequest upsert --component <name>` does not create.** On the very first build it reports that no Component of that name exists. The pull request is registered by the build's own `getversion` or `addrelease`, when they carry the `--pr-*` flags.
+- **A name that no Component carries yet can be created first by anyone in the organization who may create Components.** After the first build, check that the Component the build used is yours, and address it by UUID from then on where that matters. Send `--vcsuri` together with a name, because the repository is checked only when it is sent.
+
+This section describes the CLI. The `component` input of the GitHub actions is not described here for names.
 
 ## How ReARM decides what to build
 
@@ -313,7 +358,7 @@ An empty `LAST_COMMIT` means the component has never been released, and a first 
 
 **Keep repository paths stable.** The path is half of the identity ReARM resolves a Component by. Renaming `ui` to `frontend` makes the pair `(vcsUri, ui)` stop resolving, and CI behaves as if it were building a brand-new component. When a move is unavoidable, update the Component's repository path in ReARM in the same change.
 
-**One key per component, or one key plus an explicit component.** A Component API key implies its Component; a FREEFORM key covering many components does not. If you reuse a single key across monorepo jobs, identify the target in every job — `--component` / the `component` input, or the VCS URI and repository path — or releases will pile up on whichever Component the key happens to resolve to.
+**One key per component, or one key plus an explicit component.** A Component API key implies its Component; a FREEFORM key covering many components does not. If you reuse a single key across monorepo jobs, identify the target in every job - `--component` / the `component` input, or the VCS URI and repository path - or releases will pile up on whichever Component the key happens to resolve to. The explicit Component is a UUID or, on the calls that take one (see [Say which Component you mean](#say-which-component-you-mean)), a unique name. The VCS URI and repository path identify the target only while one Component is bound to the path.
 
 **Force pushes break the anchor and the audit trail.** The whole scheme is anchored to commits: `do_build` diffs against the commit of the last release, and every release records the commit it was built from. Rewriting history on a branch that CI builds from invalidates both. The immediate symptom is mild — the anchor commit is no longer reachable, the check fails safe, and the component rebuilds once. The durable damage is not: released Source Code Entries now name commits that no longer exist in the repository, so commit signature verification, [committer attribution](./committers) and [supply chain forensics](./supply-chain-forensics) can no longer resolve what produced a shipped artifact, and changelogs between releases are computed across a history that has changed underneath them.
 
