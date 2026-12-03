@@ -38,10 +38,28 @@
                             <n-button size="tiny" text type="error" style="margin-left: 6px;"
                                 data-testid="missing-hashes-clear" @click="clearOne(c.key)">Clear</n-button>
                         </span>
+                        <!-- The package registry lookup of the row (FDAW-168 3.11): label and the server's sentence. -->
+                        <div v-if="registryHashText(c.registryHash)" data-testid="missing-hashes-registry-state"
+                            style="color: #8a8a8a; margin-left: 24px;">{{ registryHashText(c.registryHash) }}</div>
                     </div>
                 </div>
                 <n-alert v-if="hashHint" type="info" :show-icon="false" style="margin-bottom: 12px; font-size: 12px;"
                     data-testid="missing-hashes-ecosystem-hint">{{ hashHint }}</n-alert>
+                <!-- Package registry lookups (FDAW-168 3.11): shown only when the backend serves the rows' lookup. -->
+                <div v-if="registryView.shown" data-testid="missing-hashes-registry" style="margin-bottom: 12px;">
+                    <n-tooltip :disabled="!registryView.off" trigger="hover">
+                        <template #trigger>
+                            <span>
+                                <n-button size="small" data-testid="missing-hashes-registry-lookup"
+                                    :disabled="registryView.off || lookingUp || saving" :loading="lookingUp"
+                                    @click="lookUp">{{ REGISTRY_LOOKUP_BUTTON }}</n-button>
+                            </span>
+                        </template>
+                        <span data-testid="missing-hashes-registry-off">{{ registryView.offDetail }}</span>
+                    </n-tooltip>
+                    <div v-if="registryView.anyFound" data-testid="missing-hashes-registry-rebuild"
+                        style="font-size: 12px; margin-top: 6px;">{{ REGISTRY_REBUILD_LINE }}</div>
+                </div>
                 <n-form-item label="Why the hash cannot be given" show-require-mark>
                     <n-select v-model:value="input.code" :options="justifiedUnknownOptions(HASH_CODES)"
                         placeholder="Choose a reason" />
@@ -98,15 +116,18 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import type { Ref } from 'vue'
 import { NAlert, NButton, NCheckbox, NForm, NFormItem, NInput, NRadioButton, NRadioGroup, NSelect, NSpace, NSpin,
-    NTag } from 'naive-ui'
+    NTag, NTooltip } from 'naive-ui'
 import graphqlClient from '../utils/graphql'
 import { SELECTOR_FORM_OPTIONS, emptySelectorChoice, selectorLabel, validateSelector } from '@/utils/bulkSelectorForm'
 import type { BulkSelectorChoice } from '@/utils/bulkSelectorForm'
 import { HASH_CODES, REGISTRY_HINT, justifiedUnknownLabel, justifiedUnknownOptions, showsRegistryHint }
     from '@/utils/justifiedUnknownLabels'
 import { HASH_SELECTOR_SKIP_NOTE, NO_IDENTITY_SENTENCE, clearHashJustification, countHashlessBySelector,
-    hashNoMatchText, headLabel, loadHashlessComponents, loadReleaseSbomHeads, singleHeadLine, skippedKeysText,
-    submitHashJustification, validateHashJustification } from '@/utils/releaseSbomHashJustification'
+    hashNoMatchText, headLabel, loadHashlessComponents, loadReleaseSbomHeads, lookUpRegistryHashes, singleHeadLine,
+    skippedKeysText, submitHashJustification, validateHashJustification } from '@/utils/releaseSbomHashJustification'
+import { REGISTRY_LOOKUP_BUTTON, REGISTRY_REBUILD_LINE, registryHashText, registryLookupView }
+    from '@/utils/registryHashLabels'
+import { graphqlRefusalText } from '@/utils/graphqlErrorText'
 import { ecosystemHashHint, hashPublishingCounts, matchingRows, needsSummary, purlParts } from '@/utils/bulkNeeds'
 import type { NeedsRow } from '@/utils/bulkNeeds'
 import { BULK_TEXT_LEGEND, HASH_EXPLANATION_HELP, HASH_REASON_HELP } from '@/utils/bulkTextKinds'
@@ -128,6 +149,7 @@ const saving = ref(false)
 const writeError: Ref<string | null> = ref(null)
 const result: Ref<HashJustificationResult | null> = ref(null)
 const previewCount: Ref<number | null> = ref(null)
+const lookingUp = ref(false)
 const choice: BulkSelectorChoice = reactive(emptySelectorChoice())
 const input: HashJustificationInput = reactive({ code: null, text: '', reason: '' })
 
@@ -148,12 +170,14 @@ const unjustifiedRows = computed((): NeedsRow[] => componentRows.value.filter((_
     !components.value[i].justification))
 const needs = computed(() => needsSummary(unjustifiedRows.value, matchingRows(unjustifiedRows.value, choice), 'hashes',
     choice))
+/** The rows' package registry lookups: whether to offer the button, its OFF state and the rebuild line. */
+const registryView = computed(() => registryLookupView(components.value))
 /** The rows the write would reach: the checked ones (Shown) or the unjustified matches (selector). */
 const hashHint = computed((): string | null => {
     const selection = choice.form === 'EXPLICIT'
         ? componentRows.value.filter(r => checked.value.includes(r.key))
         : matchingRows(unjustifiedRows.value, choice)
-    return ecosystemHashHint(hashPublishingCounts(selection))
+    return ecosystemHashHint(hashPublishingCounts(selection), registryView.value.shown && !registryView.value.off)
 })
 
 // A preview counted for another selector is not this selector's count.
@@ -213,6 +237,21 @@ async function submit () {
         writeError.value = err?.message || String(err)
     } finally {
         saving.value = false
+    }
+}
+
+/** Queue the lookups, then read the list again (FDAW-168 3.11); the lookup itself runs later on the server. */
+async function lookUp () {
+    if (!headUuid.value || registryView.value.off) return
+    lookingUp.value = true
+    writeError.value = null
+    try {
+        await lookUpRegistryHashes(graphqlClient as any, headUuid.value)
+        await loadComponents()
+    } catch (err: any) {
+        writeError.value = graphqlRefusalText(err)
+    } finally {
+        lookingUp.value = false
     }
 }
 
