@@ -31,14 +31,20 @@ const PROPOSAL = {
     issuerClass: 'SELF', userImportMode: 'STAGE', userIssuerClassOverride: null, demotionReason: null
 }
 let proposal: any = PROPOSAL
+let ceBackend = false
 
 beforeEach(() => {
     proposal = PROPOSAL
+    ceBackend = false
     query.mockReset()
     mutate.mockReset()
     query.mockImplementation(async (opts: any) => {
         const op = opts.query.definitions[0].name.value
-        if (op === 'GetVexStatementProposal') return { data: { getVexStatementProposal: proposal } }
+        if (op === 'GetVexStatementProposal') {
+            const full = opts.query.loc.source.body.includes('discoveryMethod')
+            if (full && ceBackend) throw { errors: [{ message: 'Validation error (FieldUndefined@[getVexStatementProposal/discoveryMethod])' }] }
+            return { data: { getVexStatementProposal: full ? proposal : { ...proposal, discoveryMethod: undefined, riskLevel: undefined, controls: undefined } } }
+        }
         if (op === 'GetVulnAnalysisByLocationAndFinding') return { data: { getVulnAnalysisByLocationAndFinding: [] } }
         return { data: {} }
     })
@@ -97,6 +103,20 @@ describe('VexProposalReview discovery method, risk level and controls (T-12)', (
         const updates = mutate.mock.calls[0][0].variables.updates
         expect(Object.prototype.hasOwnProperty.call(updates, 'discoveryMethod')).toBe(false)
         expect(updates.analysisState).toBe('EXPLOITABLE')
+        w.unmount()
+    })
+
+    it('a backend without the fields (the CE mirror): the review loads without them, and Modify offers no method', async () => {
+        ceBackend = true
+        const w = await opened()
+        expect(w.text()).toContain('VEX Proposal')
+        expect(tid(w, 'vex-proposal-method').exists()).toBe(false)
+        await w.findAll('button').find((b: any) => b.text() === 'Modify')!.trigger('click')
+        await flushPromises()
+        expect(w.findAllComponents(NSelect).some((s: any) => s.attributes('data-testid') === 'vex-proposal-method-select')).toBe(false)
+        await w.findAll('button').find((b: any) => b.text() === 'Save changes')!.trigger('click')
+        await flushPromises()
+        expect(Object.prototype.hasOwnProperty.call(mutate.mock.calls[0][0].variables.updates, 'discoveryMethod')).toBe(false)
         w.unmount()
     })
 })

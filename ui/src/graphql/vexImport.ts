@@ -7,7 +7,6 @@ export const GET_VEX_PROPOSALS = gql`
             scope scopeUuid location rawLocation findingId findingType
             analysisState analysisJustification details severity
             responses recommendation workaround
-            discoveryMethod riskLevel controls { type description }
             status statusReason targetVulnAnalysis mitigationAttestation
             actedAt actedBy
             translationNotes
@@ -23,7 +22,6 @@ export const GET_VEX_PROPOSALS_BY_RELEASE = gql`
             uuid org sourceArtifact sourceFormat
             scope scopeUuid location findingId findingType
             analysisState analysisJustification
-            discoveryMethod riskLevel controls { type description }
             status actedAt
             issuerClass demotionReason
             scopeComponentUuid scopeComponentName scopeBranchUuid scopeBranchName scopeReleaseUuid scopeReleaseVersion
@@ -31,6 +29,8 @@ export const GET_VEX_PROPOSALS_BY_RELEASE = gql`
     }
 `
 
+// The discovery method, risk level and controls (FDAW-175 3.3) are on the #additive-field line: the CE mirror has none of
+// them until the ce-sync, so the review falls back to the document without that line (graphqlDriftFallback).
 export const GET_VEX_PROPOSAL = gql`
     query GetVexStatementProposal($uuid: ID!) {
         getVexStatementProposal(uuid: $uuid) {
@@ -38,7 +38,7 @@ export const GET_VEX_PROPOSAL = gql`
             scope scopeUuid location rawLocation findingId findingType
             analysisState analysisJustification details severity
             responses recommendation workaround
-            discoveryMethod riskLevel controls { type description }
+            discoveryMethod riskLevel controls { type description } #additive-field
             status statusReason targetVulnAnalysis mitigationAttestation
             actedAt actedBy
             translationNotes
@@ -52,7 +52,7 @@ export const UPDATE_VEX_PROPOSAL = gql`
     mutation UpdateVexStatementProposal($uuid: ID!, $updates: VexProposalUpdateInput!) {
         updateVexStatementProposal(uuid: $uuid, updates: $updates) {
             uuid status analysisState analysisJustification details severity
-            responses recommendation workaround discoveryMethod
+            responses recommendation workaround
         }
     }
 `

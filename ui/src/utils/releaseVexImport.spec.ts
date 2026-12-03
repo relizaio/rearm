@@ -4,7 +4,8 @@ import {
     APPLY_RELEASE_VEX_IMPORT, GET_VEX_PROPOSAL, GET_VEX_PROPOSALS, GET_VEX_PROPOSALS_BY_RELEASE,
     PREVIEW_RELEASE_VEX_IMPORT, UPDATE_VEX_PROPOSAL
 } from '@/graphql/vexImport'
-import { enumValuesOf, proSchema } from './schemaDriftSupport'
+import { ceSchema, enumValuesOf, proSchema } from './schemaDriftSupport'
+import { withoutAdditiveFields } from './graphqlDriftFallback'
 import {
     demotionWords, IMPORT_ISSUER_OPTIONS, IMPORT_SCOPE_OPTIONS, METHOD_SOURCE_TEXT, REF_REASON_TEXT, refReasonText,
     releaseVexTabRoute, rowCheckable, rowCheckedByDefault, scopeWords, SEVERITY_SOURCE_TEXT, SKIP_REASON_TEXT,
@@ -13,8 +14,9 @@ import {
 import { DEMOTION_TEXT } from './importOutcome'
 
 // FDAW-175 3.9: the rules and words of the release VEX import dialog, and its documents against the Pro schema
-// (REARM_PRO_SCHEMA or a rearm-core checkout; the Pro cells skip without one). The CE mirror has none of these
-// fields until the ce-sync, so no CE cell.
+// (REARM_PRO_SCHEMA or a rearm-core checkout; the Pro cells skip without one). The CE mirror has neither mutation nor
+// the proposal's new fields until the ce-sync: the proposal documents stay valid on it (the review's without its
+// #additive-field line).
 const base = { verdict: 'AUTO_ACCEPT', needsAttestation: false, refusal: null, supersededBy: null, shadowedBy: null,
     change: 'NEW', targetScope: 'RELEASE', demotionReason: null }
 
@@ -123,5 +125,21 @@ describe.runIf(proSchema)('against the Pro schema', () => {
         const modes = enumValuesOf(proSchema!, 'ImportMode')
         expect(IMPORT_MODE_OPTIONS.every(o => modes.includes(o.value))).toBe(true)
         expect(Object.keys(DEMOTION_TEXT).sort()).toEqual(enumValuesOf(proSchema!, 'ImportDemotionReason').sort())
+    })
+})
+
+describe('the proposal documents on the CE mirror', () => {
+    it.each([
+        ['GET_VEX_PROPOSALS', GET_VEX_PROPOSALS], ['GET_VEX_PROPOSALS_BY_RELEASE', GET_VEX_PROPOSALS_BY_RELEASE],
+        ['GET_VEX_PROPOSAL without the additive line', withoutAdditiveFields(GET_VEX_PROPOSAL)],
+        ['UPDATE_VEX_PROPOSAL', UPDATE_VEX_PROPOSAL]
+    ])('%s is valid', (_name, doc) => {
+        expect(errorsAgainst(ceSchema, doc)).toEqual([])
+    })
+
+    it('the review document selects the three fields on its additive line only', () => {
+        const body = (GET_VEX_PROPOSAL as any).loc.source.body as string
+        const line = body.split('\n').find(l => l.includes('discoveryMethod'))
+        expect(line).toMatch(/discoveryMethod riskLevel controls \{ type description \} #additive-field/)
     })
 })

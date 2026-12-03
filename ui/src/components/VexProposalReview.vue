@@ -57,7 +57,7 @@
                         <n-descriptions-item label="Details">{{ proposal.details ?? '—' }}</n-descriptions-item>
                         <n-descriptions-item label="Recommendation">{{ proposal.recommendation ?? '—' }}</n-descriptions-item>
                         <n-descriptions-item label="Workaround">{{ proposal.workaround ?? '—' }}</n-descriptions-item>
-                        <n-descriptions-item label="Discovery method">
+                        <n-descriptions-item v-if="assessmentServed" label="Discovery method">
                             <span data-testid="vex-proposal-method">{{ proposal.discoveryMethod ? discoveryMethodLabel(proposal.discoveryMethod) : '—' }}</span>
                         </n-descriptions-item>
                         <n-descriptions-item v-if="proposal.riskLevel" label="Risk level">
@@ -93,7 +93,7 @@
                         <n-form-item label="Workaround">
                             <n-input v-model:value="edits.workaround" type="textarea" :autosize="{ minRows: 2, maxRows: 4 }" placeholder="Workaround text" />
                         </n-form-item>
-                        <n-form-item label="Discovery method">
+                        <n-form-item v-if="assessmentServed" label="Discovery method">
                             <n-select v-model:value="edits.discoveryMethod" :options="DISCOVERY_METHOD_OPTIONS" clearable
                                 data-testid="vex-proposal-method-select" />
                         </n-form-item>
@@ -229,6 +229,7 @@ import {
     GET_VULN_ANALYSIS_BY_LOCATION_AND_FINDING, REJECT_VEX_PROPOSAL, UPDATE_VEX_PROPOSAL
 } from '@/graphql/vexImport'
 import { DISCOVERY_METHOD_OPTIONS } from '@/constants/vulnAnalysis'
+import { loadWithSchemaDriftFallback, withoutAdditiveFields } from '@/utils/graphqlDriftFallback'
 import { controlTypeLabel, discoveryMethodLabel, riskLevelLabel } from '@/utils/releaseVexImport'
 
 const route = useRoute()
@@ -259,6 +260,8 @@ const actionComment = ref('')
 const busy = ref(false)
 const loading = ref(false)
 const proposal = ref<any | null>(null)
+// false on a backend without the proposal's discovery method, risk level and controls (the CE mirror until the ce-sync)
+const assessmentServed = ref(true)
 const attestation = ref<any | null>(null)
 const allAnalyses = ref<any[]>([])
 
@@ -366,12 +369,14 @@ const otherAnalysisColumns = [
 async function fetchProposal () {
     loading.value = true
     try {
-        const r = await graphqlClient.query({
-            query: GET_VEX_PROPOSAL,
+        const r = await loadWithSchemaDriftFallback(graphqlClient as any, {
+            fullQuery: GET_VEX_PROPOSAL,
+            coreQuery: withoutAdditiveFields(GET_VEX_PROPOSAL),
             variables: { uuid: uuid.value },
-            fetchPolicy: 'network-only'
+            extractPath: (d: any) => d?.getVexStatementProposal
         })
-        proposal.value = r.data?.getVexStatementProposal ?? null
+        assessmentServed.value = !r.degraded
+        proposal.value = r.data ?? null
         if (proposal.value) {
             await fetchExistingAnalyses()
             await fetchAttestation()
