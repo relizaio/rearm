@@ -105,6 +105,28 @@ a CLI call. Raising the upload limit alone can turn the 413 of a large batch int
 accepted, takes longer than the proxy waits, and the backend still completes it. Any proxy or load
 balancer in front of the UI must wait at least as long.
 
+The UI nginx accepts bodies up to that limit only on the two upload paths: `/api/programmatic/graphql`,
+which the CLI and API keys use, and `/graphql`, which the web UI uses. Every other path accepts 1 MB.
+
+Two more Helm values govern large uploads, that is requests of 1,000,000 bytes or more, or sent without
+a declared length. Smaller requests are not affected by either.
+
+- `max_concurrent_uploads_per_client` (default `50`): how many large uploads the UI nginx accepts at
+  once from one client address, on the two upload paths together. One more is refused with **HTTP 429**
+  (an HTML error page) until one of them ends; send fewer uploads in parallel, or retry after the
+  running ones complete. Behind an ingress or a load balancer the UI sees the same address for every
+  client, so the number then applies to all clients together; raise it if many clients upload at the
+  same time. A whole number from 1 to 65535. In Docker Compose it is `MAX_CONCURRENT_UPLOADS_PER_CLIENT`
+  of the `rearm-ui` service.
+- `upload_key_check` (default `true`): before the UI nginx reads a large upload on
+  `/api/programmatic/graphql`, ReARM checks the credential, so an upload without a valid API key or
+  token is refused with the usual HTTP 401 before its body is stored. A rate-limited check is answered
+  HTTP 429 with a `Retry-After` header, as any rate-limited call. The check needs a ReARM backend that
+  supports it. With an older backend, large CLI uploads are refused with **HTTP 503** and the error
+  `upload_check_unavailable`. Either upgrade the backend to the release that matches the UI, or set
+  `upload_key_check: false` until you do (in Docker Compose, `UPLOAD_KEY_CHECK=false` on the `rearm-ui`
+  service). With `false`, uploads work as before the check existed. `true` or `false`.
+
 ### Rebuilds and SBOM serial numbers
 
 A rebuild uploads a new SBOM. If your generator pins `serialNumber`, it must also increment
