@@ -27,7 +27,9 @@
                     </div>
                 </template>
                 <span v-else class="text-muted" style="margin-left: 8px;">No submission</span>
-                <n-space v-if="isWritable" class="submission-actions">
+                <!-- FDAW-240: a plain flex row, not n-space, for the reason of FDAW-172 T-1: its v-if buttons change in place
+                     after Finalize, Discard, Record as sent and Cancel. -->
+                <div v-if="isWritable" class="submission-actions" data-testid="submission-actions">
                     <n-button v-if="!draftOf(k)" size="tiny" data-testid="draft-start" :loading="acts.busy.value"
                         :disabled="acts.busy.value || !canCreate" :title="canCreate ? '' : CREATE_LIFECYCLE_REASON"
                         @click="startDraft(k)">Start draft</n-button>
@@ -46,7 +48,7 @@
                     </template>
                     <n-button v-if="shareState(k).shown" size="tiny" data-testid="submission-share"
                         :disabled="shareState(k).disabled" :title="shareState(k).title" @click="share(k)">{{ TEA_SHARE_BUTTON }}</n-button>
-                </n-space>
+                </div>
             </div>
             <!-- The draft of this kind's next version (FDAW-32 3.6): one card per kind, under its head. -->
             <SubmissionDraftCard v-if="draftOf(k)" :draft="draftOf(k)" :second-confirmer="secondConfirmer" :is-writable="isWritable"
@@ -156,7 +158,7 @@
             <div v-if="startForm" data-testid="draft-start-form">
                 <!-- FDAW-172 3.3 (ux.md T3): the fields carry labels, not only placeholders -->
                 <n-form label-placement="top" :show-feedback="false">
-                    <n-space vertical>
+                    <div class="draft-start-fields" data-testid="draft-start-fields">
                         <n-form-item :label="DRAFT_REASON_LABEL">
                             <n-select data-testid="draft-reason-category" v-model:value="startFields.reasonCategory" :options="startFields.reasonOptions"
                                 :disabled="!startFields.hasHead" :placeholder="DRAFT_REASON_LABEL" />
@@ -171,7 +173,7 @@
                         </n-form-item>
                         <span v-else-if="startFields.replacesError" data-testid="draft-replaces-error" class="text-muted">{{ REPLACES_UNREAD }}</span>
                         <div v-if="startProblem" data-testid="draft-start-problem" class="text-muted">{{ startProblem }}</div>
-                    </n-space>
+                    </div>
                 </n-form>
             </div>
             <template #footer>
@@ -225,7 +227,7 @@
         <n-modal :show="timelineForm !== null" preset="card" title="Add timeline entry" style="max-width: 560px" data-testid="submission-timeline-modal"
             :mask-closable="!acts.busy.value" @update:show="(v: boolean) => { if (!v) closeSentForms() }">
             <div v-if="timelineForm" data-testid="submission-timeline-form">
-                <n-space vertical>
+                <div class="timeline-fields" data-testid="timeline-fields">
                     <n-select data-testid="timeline-kind" v-model:value="timelineForm.form.entryKind" :options="TIMELINE_KIND_OPTIONS"
                         placeholder="Entry" />
                     <n-date-picker data-testid="timeline-date" v-model:formatted-value="timelineForm.form.entryDate" type="date"
@@ -235,7 +237,7 @@
                     <n-input data-testid="timeline-note" v-model:value="timelineForm.form.note" type="textarea" :rows="3"
                         :maxlength="SUBMISSION_REASON_MAX" show-count placeholder="Note (optional)" />
                     <div v-if="timelineError" data-testid="timeline-problem" class="text-muted">{{ timelineError }}</div>
-                </n-space>
+                </div>
             </div>
             <template #footer>
                 <n-space justify="end">
@@ -251,13 +253,13 @@
             :mask-closable="!acts.busy.value" @update:show="(v: boolean) => { if (!v) closeSentForms() }">
             <div v-if="withdrawForm" data-testid="submission-withdraw-form">
                 <p class="text-muted">Withdraws the Sent version v{{ withdrawForm.head?.currentSentVersion }} at FDA.</p>
-                <n-space vertical>
+                <div class="withdraw-fields" data-testid="withdraw-fields">
                     <n-date-picker data-testid="withdraw-date" v-model:formatted-value="withdrawForm.form.withdrawnDate" type="date"
                         value-format="yyyy-MM-dd" placeholder="Withdrawal date" />
                     <n-input data-testid="withdraw-reason" v-model:value="withdrawForm.form.reason" type="textarea" :rows="3"
                         :maxlength="SUBMISSION_REASON_MAX" show-count placeholder="Reason (required)" />
                     <div v-if="withdrawError" data-testid="withdraw-problem" class="text-muted">{{ withdrawError }}</div>
-                </n-space>
+                </div>
             </div>
             <template #footer>
                 <n-space justify="end">
@@ -1002,8 +1004,13 @@ defineExpose({ read })
 .submission-head {
     margin-bottom: 0.5rem;
 }
+/* FDAW-240: the gap of n-space medium (row 8px, column 12px), without its item wrappers */
 .submission-actions {
     margin-top: 4px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
 }
 .submission-latest {
     margin-bottom: 0.5rem;
@@ -1039,6 +1046,13 @@ defineExpose({ read })
     display: flex;
     flex-direction: column;
     align-items: flex-start;
+    gap: 8px;
+}
+/* FDAW-240: the Start draft, timeline and withdraw fields, as n-space vertical (full-width items, 8px apart) */
+.draft-start-fields, .timeline-fields, .withdraw-fields {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
     gap: 8px;
 }
 .record-sent-fields > .n-form-item, .draft-reason-edit-fields > .n-form-item, .draft-reason-edit-fields > .n-alert {

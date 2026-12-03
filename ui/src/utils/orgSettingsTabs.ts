@@ -17,7 +17,9 @@ export function resolveOrgSettingsTab (tab: string): { tab: string, programmatic
 }
 
 /** FDAW-174: the texts moved from General to Regulatory; an old General link with their anchor asks for Regulatory. */
-export const SUBMISSION_TEXTS_HASH = '#submission-labeling-text'
+/** FDAW-240: the id of the Submission and labeling text heading on the Regulatory sub-tab. */
+export const LABELING_TEXT_ANCHOR_ID = 'submission-labeling-text'
+export const SUBMISSION_TEXTS_HASH = '#' + LABELING_TEXT_ANCHOR_ID
 export function adminSubTabRequested (t: string | undefined | null, hash: string | undefined | null): string | undefined | null {
     return t === 'general' && hash === SUBMISSION_TEXTS_HASH ? 'regulatory' : t
 }

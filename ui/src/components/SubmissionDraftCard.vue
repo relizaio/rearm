@@ -96,7 +96,10 @@
         </div>
         <n-alert v-if="zipMessage" data-testid="draft-zip-message" type="warning" :show-icon="false" class="draft-line">{{ zipMessage }}</n-alert>
         <div v-if="draft.build?.releaseSbom" data-testid="draft-pin" class="draft-line">Release SBOM version {{ draft.build.releaseSbom.version }}</div>
-        <n-space v-if="anyButton" class="draft-actions">
+        <!-- FDAW-240 (FDAW-239 Finding 3): a plain flex row, not n-space: NSpace re-parents each v-if button into an item
+             wrapper of its own with one shared key, so Confirm (three buttons hidden, two shown in one update) left stale
+             Finalize buttons in the row until a reload. -->
+        <div v-if="anyButton" class="draft-actions" data-testid="draft-actions">
             <n-button v-if="buttons.rebuild.shown" size="tiny" data-testid="draft-rebuild" :disabled="buttons.rebuild.disabled"
                 :title="buttons.rebuild.title" @click="emit('rebuild')">Rebuild</n-button>
             <n-button v-if="buttons.discard.shown" size="tiny" type="error" data-testid="draft-discard" :disabled="buttons.discard.disabled"
@@ -107,7 +110,7 @@
                 :title="buttons.returnToEditing.title" @click="emit('return')">Return to draft</n-button>
             <n-button v-if="buttons.finalize.shown" size="tiny" type="primary" data-testid="draft-finalize" :disabled="buttons.finalize.disabled"
                 :title="buttons.finalize.title" @click="emit('finalize')">Finalize</n-button>
-        </n-space>
+        </div>
         <div v-if="blockedLine" data-testid="draft-blocked-reason" class="draft-line text-muted">{{ blockedLine }}</div>
     </div>
 </template>
@@ -118,7 +121,7 @@
 // the five draft buttons. It emits the acts and never calls the client itself except for a part's download. Every value is a text binding;
 // a moved fingerprint line is shown by its label only.
 import { computed, ref, watch } from 'vue'
-import { NAlert, NButton, NSpace, NTag, useNotification } from 'naive-ui'
+import { NAlert, NButton, NTag, useNotification } from 'naive-ui'
 import { DRAFT_JOB_STATE_LABELS, DRAFT_STATE_LABELS, NEW_VERSION_REASON_LABELS, labelOf, submissionActorText, submissionDateText } from '@/utils/submissions'
 import {
     DRAFT_FILES_HINT, READINESS_FIX_TEXT, READINESS_ITEMS_TRUNCATED, READINESS_TAGS, READINESS_UNCHECKED, READINESS_UNCHECKED_AWAITING, SETTING_UNREAD, STALE_NOT_BUILT,
@@ -299,7 +302,12 @@ async function download (part: DraftPartDownload) {
     padding: 2px 8px;
     text-align: left;
 }
+/* FDAW-240: the gap of n-space medium (row 8px, column 12px), without its item wrappers */
 .draft-actions {
     margin-top: 6px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
 }
 </style>

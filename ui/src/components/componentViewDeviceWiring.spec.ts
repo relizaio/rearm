@@ -37,12 +37,22 @@ describe('the Medical device tab in words (FDAW-78 row 17)', () => {
         expect(heading).not.toBeNull()
         const guard = orgSettings.indexOf('route.hash === SUBMISSION_TEXTS_HASH')
         expect(guard).toBeGreaterThan(-1)
+        // FDAW-240 U-3: the heading is followed until the page settles (anchorFollow.ts), not scrolled once on nextTick
         const after = orgSettings.slice(guard, guard + 400)
-        expect(after).toContain('scrollIntoView')
-        expect(after).toContain("getElementById('submission-labeling-text')")
+        expect(after).toContain('labelingTextScrolled = true')
+        expect(after).toContain('followAnchor(LABELING_TEXT_ANCHOR_ID)')
+        expect(after).not.toContain('nextTick(')
         // called once the settings have loaded
         const load = orgSettings.slice(orgSettings.indexOf('async function loadOrgSettings'))
         expect(load.slice(0, load.indexOf('\n}\n'))).toContain('scrollToLabelingTextOnce()')
+        // and ended on unmount and on a tab change (a route-driven change has no pointer event)
+        const body = (start: string) => {
+            const at = orgSettings.indexOf(start)
+            expect(at, start).toBeGreaterThan(-1)
+            return orgSettings.slice(at, orgSettings.indexOf('\n', at))
+        }
+        expect(body('onBeforeUnmount(')).toContain('stopLabelingFollow')
+        expect(body('watch([currentTab, adminSubTab]')).toContain('stopLabelingFollow')
     })
 })
 
