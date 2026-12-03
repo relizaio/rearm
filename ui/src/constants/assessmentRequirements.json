@@ -34,6 +34,9 @@
   }, {
     "gap" : "RESIDUAL_RISK_RATIONALE",
     "label" : "residual risk rationale"
+  }, {
+    "gap" : "CONCLUSION_NOT_RECONFIRMED",
+    "label" : "residual risk conclusion confirmed since the finding became exploitable again"
   } ],
   "requirements" : [ {
     "gap" : "DISCOVERY_METHOD",

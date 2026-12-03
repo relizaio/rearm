@@ -266,6 +266,28 @@
                     <div v-if="conclusionLocked" data-testid="conclusion-scope-note">
                         {{ hasConclusion(initialAssessment) ? ORG_CONCLUSION_KEPT_NOTE : CONCLUSION_SCOPE_NOTE }}
                     </div>
+                    <n-form-item v-if="conclusionStamp" :show-label="false">
+                        <div style="margin-left: 180px;" data-testid="conclusion-stamp">{{ conclusionStamp }}</div>
+                    </n-form-item>
+                    <n-form-item v-if="carried" :show-label="false">
+                        <div style="margin-left: 180px;">
+                            <n-alert
+                                type="warning"
+                                :show-icon="false"
+                                data-testid="conclusion-carried"
+                            >
+                                {{ carriedText }}
+                            </n-alert>
+                            <n-checkbox
+                                v-if="!conclusionLocked"
+                                v-model:checked="reconfirmConclusion"
+                                data-testid="confirm-carried-conclusion"
+                                style="margin-top: 8px;"
+                            >
+                                Confirm this residual risk conclusion now
+                            </n-checkbox>
+                        </div>
+                    </n-form-item>
 
                     <n-form-item v-if="withdrawShown" :show-label="false">
                         <div style="margin-left: 180px;">
@@ -348,7 +370,7 @@ export default {
 <script lang="ts" setup>
 import { ref, computed, watch } from 'vue'
 import { useStore } from 'vuex'
-import { NModal, NForm, NFormItem, NSelect, NInput, NButton, NSpace, NDynamicInput, NAlert, useNotification, FormInst, FormItemRule, FormRules } from 'naive-ui'
+import { NModal, NForm, NFormItem, NSelect, NInput, NButton, NSpace, NDynamicInput, NAlert, NCheckbox, useNotification, FormInst, FormItemRule, FormRules } from 'naive-ui'
 import gql from 'graphql-tag'
 import graphqlClient from '@/utils/graphql'
 import {
@@ -378,6 +400,9 @@ import {
     assessmentRequiredLegend,
     assessmentSaveNotice,
     canWriteFindingAnalysis,
+    conclusionCarried,
+    conclusionCarriedText,
+    conclusionStampText,
     CONCLUSION_SCOPE_NOTE,
     controlTypeOptions,
     hasConclusion,
@@ -559,13 +584,21 @@ const confirmWithdraw = async () => {
     }
 }
 
+// FDAW-220 3.8: who concluded and when, and the confirm of a conclusion carried into a new exploitable period; a save
+// without the box keeps the gap (a warning, never a block)
+const reconfirmConclusion = ref(false)
+watch(() => props.show, (open) => { if (open) reconfirmConclusion.value = false })
+const conclusionStamp = computed(() => conclusionStampText(props.analysisRecord?.conclusionRecord))
+const carried = computed(() => conclusionCarried(props.analysisRecord, formData.value.state))
+const carriedText = computed(() => conclusionCarriedText(props.analysisRecord?.conclusionRecord))
+
 /** The assessment keys to merge into the input, or null when the controls are refused (shown on the form). */
 const assessmentInput = (): Record<string, unknown> | null => {
     if (!assessmentShown.value) return {}
     const shown = shownAssessmentForm(initialAssessment.value, assessmentForm.value, formData.value.state)
     controlsError.value = visibleAssessment.value.controls ? validateControls(shown.controls) : null
     if (controlsError.value) return null
-    return assessmentInputOf(initialAssessment.value, shown)
+    return assessmentInputOf(initialAssessment.value, shown, reconfirmConclusion.value)
 }
 
 const justificationPlaceholder = computed(() => {

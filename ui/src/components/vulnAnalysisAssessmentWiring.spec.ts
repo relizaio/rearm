@@ -62,7 +62,8 @@ describe.each(['./CreateVulnAnalysisModal.vue', './UpdateVulnAnalysisModal.vue']
     })
 
     it('merges only the changed assessment keys into the input, and stops on refused controls', () => {
-        expect(code).toMatch(/return assessmentInputOf\(initialAssessment\.value, shown\)/)
+        // FDAW-220: the Update dialog also passes the confirm-carried-conclusion box
+        expect(code).toMatch(/return assessmentInputOf\(initialAssessment\.value, shown(, reconfirmConclusion\.value)?\)/)
         // FDAW-222: no conclusion key is sent at ORG or RESOURCE_GROUP scope
         expect(code).toMatch(/const assessment = assessmentInput\(\)\s+if \(!assessment\) return\s+Object\.assign\(input, withoutConclusionAt\((formData\.value\.scope|props\.analysisRecord\?\.scope), assessment\)\)/)
         expect(code).toMatch(/if \(!assessmentShown\.value\) return \{\}/)
