@@ -1,6 +1,22 @@
 # ReARM Helm chart
 
-Every option of this chart is documented in `values.yaml`, next to the value. This file holds what needs more room than a comment.
+[ReARM](https://rearmhq.com) is a release and supply chain evidence manager: it stores SBOMs, xBOMs, VEX and other release artifacts per release, tracks their vulnerabilities and serves them over the Transparency Exchange API (TEA). This chart installs ReARM Community Edition on Kubernetes.
+
+## Installing
+
+Prerequisites: a Kubernetes cluster and Helm 3.8 or later (for OCI charts).
+
+Prepare a values file (`rearm-values.yaml`) as described in the [installation guide](https://docs.rearmhq.com/installation/), then run:
+
+```bash
+helm upgrade --install --create-namespace -n rearm -f rearm-values.yaml rearm oci://registry.relizahub.com/library/rearm
+```
+
+The guide also covers the login URIs, the Keycloak admin credentials and the first administrative user.
+
+## Reference
+
+Every option of this chart is documented in `values.yaml`, next to the value. The sections below hold what needs more room than a comment.
 
 ## Run mode of the artifact service
 
