@@ -16,6 +16,7 @@ exists. Run against a sandbox with an org, a component and a release you can wri
 | `safety-next-version-lower.cdx20.json` | Pump 3.3.0, Class B (step 10) |
 | `safety-next-version-same.cdx20.json` | Pump 3.3.0, Class C (step 10) |
 | `sbom-pump-dropped.cdx.json` | The SBOM without the pump firmware, TLS library only (steps 16 and 17) |
+| `supplier-globex-tls.cdx20.json` | Globex Corp. supplier statement: TLS library, IEC 62304 Class B (uploaded with `userIssuerClassOverride: VENDOR`) |
 
 ## Steps
 
