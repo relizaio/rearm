@@ -57,6 +57,16 @@
                         <n-descriptions-item label="Details">{{ proposal.details ?? '—' }}</n-descriptions-item>
                         <n-descriptions-item label="Recommendation">{{ proposal.recommendation ?? '—' }}</n-descriptions-item>
                         <n-descriptions-item label="Workaround">{{ proposal.workaround ?? '—' }}</n-descriptions-item>
+                        <n-descriptions-item label="Discovery method">
+                            <span data-testid="vex-proposal-method">{{ proposal.discoveryMethod ? discoveryMethodLabel(proposal.discoveryMethod) : '—' }}</span>
+                        </n-descriptions-item>
+                        <n-descriptions-item v-if="proposal.riskLevel" label="Risk level">
+                            <span data-testid="vex-proposal-risk-level">{{ riskLevelLabel(proposal.riskLevel) }}</span>
+                        </n-descriptions-item>
+                        <n-descriptions-item v-if="proposal.controls?.length" label="Risk controls">
+                            <div v-for="(c, i) in proposal.controls" :key="i" style="white-space: pre-wrap;"
+                                data-testid="vex-proposal-control">{{ controlTypeLabel(c.type) }}: {{ c.description }}</div>
+                        </n-descriptions-item>
                         <n-descriptions-item label="Status">{{ proposal.status }}</n-descriptions-item>
                     </n-descriptions>
 
@@ -82,6 +92,10 @@
                         </n-form-item>
                         <n-form-item label="Workaround">
                             <n-input v-model:value="edits.workaround" type="textarea" :autosize="{ minRows: 2, maxRows: 4 }" placeholder="Workaround text" />
+                        </n-form-item>
+                        <n-form-item label="Discovery method">
+                            <n-select v-model:value="edits.discoveryMethod" :options="DISCOVERY_METHOD_OPTIONS" clearable
+                                data-testid="vex-proposal-method-select" />
                         </n-form-item>
                         <n-space>
                             <n-button size="small" type="primary" :loading="busy" @click="onSaveEdits">Save changes</n-button>
@@ -214,6 +228,8 @@ import {
     ACCEPT_VEX_PROPOSAL, GET_MITIGATION_ATTESTATION, GET_VEX_PROPOSAL,
     GET_VULN_ANALYSIS_BY_LOCATION_AND_FINDING, REJECT_VEX_PROPOSAL, UPDATE_VEX_PROPOSAL
 } from '@/graphql/vexImport'
+import { DISCOVERY_METHOD_OPTIONS } from '@/constants/vulnAnalysis'
+import { controlTypeLabel, discoveryMethodLabel, riskLevelLabel } from '@/utils/releaseVexImport'
 
 const route = useRoute()
 const router = useRouter()
@@ -255,6 +271,7 @@ const edits = ref<any>({
     responses: [],
     recommendation: null,
     workaround: null,
+    discoveryMethod: null,
 })
 
 const stateOptions = [
@@ -457,8 +474,15 @@ function startEditing () {
         responses: proposal.value.responses ? [...proposal.value.responses] : [],
         recommendation: proposal.value.recommendation,
         workaround: proposal.value.workaround,
+        discoveryMethod: proposal.value.discoveryMethod ?? null,
     }
     editing.value = true
+}
+
+// The discovery method is sent only when one is chosen: left out keeps the proposal's (FDAW-175 3.3).
+function proposalUpdatesOf (e: any): Record<string, unknown> {
+    const { discoveryMethod, ...rest } = e
+    return discoveryMethod ? { ...rest, discoveryMethod } : rest
 }
 
 function cancelEditing () {
@@ -470,7 +494,7 @@ async function onSaveEdits () {
     try {
         await graphqlClient.mutate({
             mutation: UPDATE_VEX_PROPOSAL,
-            variables: { uuid: uuid.value, updates: edits.value }
+            variables: { uuid: uuid.value, updates: proposalUpdatesOf(edits.value) }
         })
         message.success('Proposal updated')
         editing.value = false
