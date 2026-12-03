@@ -6,6 +6,9 @@ import { ASSESSMENT_FIELD_ITEMS, ASSESSMENT_REQUIREMENTS } from './assessmentFie
 // FDAW-231 T-6: the imported requirement table (a byte copy of rearm-saas AssessmentRequirements.json()) and the UI's
 // map of its fields: every field the table names has a dialog item, so no requirement goes unmarked unnoticed.
 const ASSESSED = ['EXPLOITABLE', 'FALSE_POSITIVE', 'NOT_AFFECTED', 'RESOLVED']
+// preconditions decided in code (3.1), never a row; a later gap that is deliberately not a dialog requirement is
+// added here with its reason (mirrors NOT_ROWS in rearm-saas AssessmentRequirementsTest)
+const NOT_ROWS = ['NO_PACKAGE_IDENTIFIER', 'NO_ASSESSMENT', 'IN_TRIAGE']
 
 describe('the assessment requirement table (FDAW-231 T-6)', () => {
     it('is the imported file, version 1', () => {
@@ -31,6 +34,14 @@ describe('the assessment requirement table (FDAW-231 T-6)', () => {
             expect(r.states, r.gap).not.toContain('IN_TRIAGE')
             if (r.kevOnly) expect([...r.states].sort(), r.gap).toEqual([...ASSESSED].sort())
         }
+    })
+
+    it('every gap other than the preconditions is the gap of at least one row (FDAW-231 round 3, tester T-1)', () => {
+        const rowGaps = new Set(TABLE.requirements.map(r => r.gap))
+        const want = TABLE.gaps.map(g => g.gap).filter(g => !NOT_ROWS.includes(g))
+        for (const p of NOT_ROWS) expect(TABLE.gaps.map(g => g.gap), p).toContain(p)
+        for (const g of want) expect(rowGaps.has(g), g + ' has no requirement row').toBe(true)
+        expect([...rowGaps].sort()).toEqual([...want].sort())
     })
 
     it('labels the conclusion and the update plan by their decided names (FDAW-218)', () => {
