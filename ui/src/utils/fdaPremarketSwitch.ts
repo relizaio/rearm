@@ -46,6 +46,24 @@ export function fdaPremarketLabel (previewText: string | null | undefined): stri
     return previewText ? 'FDA premarket (preview)' : 'FDA premarket'
 }
 
+/**
+ * Is FDA premarket offered to this organization (FDAW-231 3.5): the switch query's `offered`, read once with no-cache;
+ * false on OSS and with no organization (no query sent), on a refusal and on an error.
+ */
+export async function fdaPremarketOffered (orgUuid: string | null | undefined,
+    installationType: string | null | undefined): Promise<boolean> {
+    if (!orgUuid || !regulatoryPackagesAvailable(installationType)) return false
+    try {
+        const resp: any = await graphqlClient.query({ query: FDA_PREMARKET_SWITCH_QUERY, variables: { org: orgUuid },
+            fetchPolicy: 'no-cache' })
+        if (resp?.errors?.length) throw new Error('fdaPremarketSwitch refused')
+        return fdaPremarketSwitchOf(resp?.data?.fdaPremarketSwitch).offered
+    } catch (e) {
+        console.warn('Failed to read the FDA premarket switch', e)
+        return false
+    }
+}
+
 export interface FdaPremarketSwitchHandle {
     fdaSwitch: ComputedRef<FdaPremarketSwitchState>
     loaded: Ref<boolean>

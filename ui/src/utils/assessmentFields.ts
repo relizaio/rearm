@@ -8,6 +8,7 @@ import {
     RISK_CONTROL_TYPE_OPTIONS,
     RISK_LEVEL_OPTIONS
 } from '@/constants/vulnAnalysis'
+import TABLE from '@/constants/assessmentRequirements.json'
 
 /**
  * The typed assessment fields of a finding analysis (discovery method, risk level, risk
@@ -218,27 +219,33 @@ export function controlTypeOptions (current: string | null | undefined): Array<{
 
 /** The text before the missing labels (FDAW-162's RESIDUAL_RISK_MISSING_PREFIX, renamed by FDAW-169). */
 export const ASSESSMENT_MISSING_PREFIX = 'Needed before a regulatory package can be confirmed or finalized: '
+/** FDAW-231 3.5: the prefix while FDA premarket is not offered to the organization. */
+export const ASSESSMENT_MISSING_PREFIX_NEUTRAL = 'Still missing for a complete assessment: '
 
-/** The gaps a dialog can produce, in the backend's AssessmentGap order (NO_PACKAGE_IDENTIFIER never: no purl question). */
-export type AssessmentGapCode = 'NO_ASSESSMENT' | 'IN_TRIAGE' | 'DISCOVERY_METHOD' | 'JUSTIFICATION_OR_EXPLANATION'
-    | 'EXPLANATION' | 'RISK_LEVEL' | 'CONTROLS' | 'RESPONSE' | 'RESIDUAL_RISK_ACCEPTABILITY' | 'RESIDUAL_RISK_RATIONALE'
-
-const GAP_ORDER: AssessmentGapCode[] = ['NO_ASSESSMENT', 'IN_TRIAGE', 'DISCOVERY_METHOD', 'JUSTIFICATION_OR_EXPLANATION',
-    'EXPLANATION', 'RISK_LEVEL', 'CONTROLS', 'RESPONSE', 'RESIDUAL_RISK_ACCEPTABILITY', 'RESIDUAL_RISK_RATIONALE']
-
-/** The backend's AssessmentLabels.of(AssessmentGap), word for word. */
-export const ASSESSMENT_GAP_LABELS: Record<AssessmentGapCode, string> = {
-    NO_ASSESSMENT: 'no assessment',
-    IN_TRIAGE: 'in triage',
-    DISCOVERY_METHOD: 'discovery method',
-    JUSTIFICATION_OR_EXPLANATION: 'justification or explanation',
-    EXPLANATION: 'explanation',
-    RISK_LEVEL: 'risk level',
-    CONTROLS: 'controls',
-    RESPONSE: 'response',
-    RESIDUAL_RISK_ACCEPTABILITY: 'residual risk conclusion',
-    RESIDUAL_RISK_RATIONALE: 'residual risk rationale'
+/**
+ * The requirement table (FDAW-231 3.3): ui/src/constants/assessmentRequirements.json is a byte copy of the file
+ * rearm-saas generates from AssessmentRequirements and pins in AssessmentRequirementsTest; never edit it by hand.
+ */
+export interface AssessmentRequirement { gap: string, states: string[], kevOnly: boolean, anyOf: string[] }
+export interface AssessmentRequirementTable {
+    version: number, fields: string[], gaps: Array<{ gap: string, label: string }>, requirements: AssessmentRequirement[]
 }
+export const ASSESSMENT_REQUIREMENTS: AssessmentRequirementTable = TABLE
+
+/** The fields a requirement can ask for (AssessmentRequirements.Field). */
+export type AssessmentFieldId = 'DISCOVERY_METHOD' | 'JUSTIFICATION' | 'DETAILS' | 'RISK_LEVEL' | 'CONTROLS'
+    | 'RESPONSES' | 'RECOMMENDATION' | 'WORKAROUND' | 'RESIDUAL_RISK_ACCEPTABILITY' | 'RESIDUAL_RISK_RATIONALE'
+    | 'PATCH_DISPOSITION'
+
+/**
+ * A gap of the table (AssessmentGap). A dialog never produces NO_PACKAGE_IDENTIFIER (it asks no purl question), but
+ * the table labels it as the record does.
+ */
+export type AssessmentGapCode = string
+
+/** The backend's AssessmentLabels.of(AssessmentGap), from the table: every gap, in enum order. */
+export const ASSESSMENT_GAP_LABELS: Record<string, string> = Object.fromEntries(
+    ASSESSMENT_REQUIREMENTS.gaps.map(g => [g.gap, g.label]))
 
 /** The answers of a dialog that are not assessment fields. */
 export interface AnalysisAnswers {
@@ -262,101 +269,198 @@ export function answersOf (formData: any): AnalysisAnswers {
     }
 }
 
-/**
- * AssessmentCompleteness.gapsOf (rearm-saas) for one dialog's values, in the backend's enum order; [] = the gate
- * accepts it. The backend's table is mirrored here line for line: change both, and the case table of
- * AssessmentCompletenessTest and assessmentFields.spec.ts. Pass the shownAssessmentForm, so a value typed under a
- * hidden state does not count.
- */
-export function assessmentGapsOf (state: string | null | undefined, answers: AnalysisAnswers,
-    form: AssessmentForm, knownExploited: boolean): AssessmentGapCode[] {
-    if (!state) return ['NO_ASSESSMENT']
-    if (state === AnalysisState.IN_TRIAGE) return ['IN_TRIAGE']
-    const gaps = new Set<AssessmentGapCode>()
-    if (!form.discoveryMethod) gaps.add('DISCOVERY_METHOD')
-    const noDetails = blank(answers.details)
-    if (state === AnalysisState.EXPLOITABLE) {
-        if (!form.riskLevel) gaps.add('RISK_LEVEL')
-        if (!cleanControls(form.controls).length) gaps.add('CONTROLS')
-        if (!(answers.responses || []).length && blank(answers.recommendation) && blank(answers.workaround)) {
-            gaps.add('RESPONSE')
-        }
-        if (!form.residualRiskAcceptability) gaps.add('RESIDUAL_RISK_ACCEPTABILITY')
-        if (blank(form.residualRiskRationale)) gaps.add('RESIDUAL_RISK_RATIONALE')
-    } else if (state === AnalysisState.NOT_AFFECTED || state === AnalysisState.FALSE_POSITIVE) {
-        if (!answers.justification && noDetails) gaps.add('JUSTIFICATION_OR_EXPLANATION')
-    } else if (state === AnalysisState.RESOLVED) {
-        if (noDetails) gaps.add('EXPLANATION')
-    }
-    if (knownExploited && noDetails) gaps.add('EXPLANATION')
-    return GAP_ORDER.filter(g => gaps.has(g))
-}
-
-/** Which dialog items carry the * mark (true = mark it), whatever they hold now. */
+/** Which dialog items carry the * mark (true = mark it), whatever they hold now: one key per field of the table. */
 export interface RequiredAssessmentFields {
     discoveryMethod: boolean
-    riskLevel: boolean
-    controls: boolean
-    /** Responses, Recommendation and Workaround (one of the three is enough). */
-    response: boolean
     justification: boolean
     details: boolean
+    riskLevel: boolean
+    controls: boolean
+    responses: boolean
+    recommendation: boolean
+    workaround: boolean
     residualRiskAcceptability: boolean
     residualRiskRationale: boolean
+    /** The Update plan item. */
+    patchDisposition: boolean
 }
 
-/** assessmentGapsOf's table without the values, as marks on the dialog's items; nothing for no state and In triage. */
-export function requiredAssessmentFields (state: string | null | undefined, knownExploited: boolean): RequiredAssessmentFields {
-    const assessed = !!state && state !== AnalysisState.IN_TRIAGE
-    const exploitable = state === AnalysisState.EXPLOITABLE
-    const pair = state === AnalysisState.NOT_AFFECTED || state === AnalysisState.FALSE_POSITIVE
-    return {
-        discoveryMethod: assessed,
-        riskLevel: exploitable,
-        controls: exploitable,
-        response: exploitable,
-        // with KEV, Details is needed anyway and meets the pair on its own
-        justification: pair && !knownExploited,
-        details: assessed && (pair || state === AnalysisState.RESOLVED || knownExploited),
-        residualRiskAcceptability: exploitable,
-        residualRiskRationale: exploitable
+/**
+ * The dialog item of each field: its key in RequiredAssessmentFields and the name the legend sentences use (the
+ * dialog's field label; Details keeps the short name its item's "Details (Impact Statement)" starts with).
+ */
+export const ASSESSMENT_FIELD_ITEMS: Record<AssessmentFieldId, { key: keyof RequiredAssessmentFields, label: string }> = {
+    DISCOVERY_METHOD: { key: 'discoveryMethod', label: 'Discovery method' },
+    JUSTIFICATION: { key: 'justification', label: 'Justification' },
+    DETAILS: { key: 'details', label: 'Details' },
+    RISK_LEVEL: { key: 'riskLevel', label: 'Risk level' },
+    CONTROLS: { key: 'controls', label: 'Risk controls' },
+    RESPONSES: { key: 'responses', label: 'Responses' },
+    RECOMMENDATION: { key: 'recommendation', label: 'Recommendation' },
+    WORKAROUND: { key: 'workaround', label: 'Workaround' },
+    RESIDUAL_RISK_ACCEPTABILITY: { key: 'residualRiskAcceptability', label: 'Residual risk conclusion' },
+    RESIDUAL_RISK_RATIONALE: { key: 'residualRiskRationale', label: 'Residual risk rationale' },
+    PATCH_DISPOSITION: { key: 'patchDisposition', label: 'Update plan' }
+}
+
+const itemOf = (field: string) => (ASSESSMENT_FIELD_ITEMS as Record<string, { key: keyof RequiredAssessmentFields,
+    label: string } | undefined>)[field]
+
+/**
+ * Field.presentIn (rearm-saas) on a dialog's values: the same presence tests. The form holds the effective update
+ * plan (assessmentFormOf). A field id this UI does not know is absent, so its gap stays listed.
+ */
+function fieldPresent (field: string, answers: AnalysisAnswers, form: AssessmentForm): boolean {
+    switch (field) {
+    case 'DISCOVERY_METHOD': return !!form.discoveryMethod
+    case 'JUSTIFICATION': return !!answers.justification
+    case 'DETAILS': return !blank(answers.details)
+    case 'RISK_LEVEL': return !!form.riskLevel
+    case 'CONTROLS': return cleanControls(form.controls).length > 0
+    case 'RESPONSES': return (answers.responses || []).length > 0
+    case 'RECOMMENDATION': return !blank(answers.recommendation)
+    case 'WORKAROUND': return !blank(answers.workaround)
+    case 'RESIDUAL_RISK_ACCEPTABILITY': return !!form.residualRiskAcceptability
+    case 'RESIDUAL_RISK_RATIONALE': return !blank(form.residualRiskRationale)
+    case 'PATCH_DISPOSITION': return !!form.patchDisposition
+    default: return false
     }
+}
+
+/** The rows of the table that apply in this state: the state listed, and a kevOnly row only for a known exploited one. */
+function applicableRows (state: string, knownExploited: boolean, table: AssessmentRequirementTable): AssessmentRequirement[] {
+    return table.requirements.filter(r => r.states.includes(state) && (!r.kevOnly || knownExploited))
+}
+
+/**
+ * AssessmentCompleteness.gapsOf (rearm-saas) for one dialog's values, in the table's gap order; [] = the gate accepts
+ * it. Both sides evaluate the same table (AssessmentRequirements.ROWS). Pass the shownAssessmentForm, so a value typed
+ * under a hidden state does not count.
+ */
+export function assessmentGapsOf (state: string | null | undefined, answers: AnalysisAnswers,
+    form: AssessmentForm, knownExploited: boolean, table: AssessmentRequirementTable = ASSESSMENT_REQUIREMENTS): AssessmentGapCode[] {
+    if (!state) return ['NO_ASSESSMENT']
+    if (state === AnalysisState.IN_TRIAGE) return ['IN_TRIAGE']
+    const gaps = new Set<string>()
+    for (const r of applicableRows(state, knownExploited, table)) {
+        if (!r.anyOf.some(f => fieldPresent(f, answers, form))) gaps.add(r.gap)
+    }
+    return table.gaps.map(g => g.gap).filter(g => gaps.has(g))
+}
+
+function noMarks (): RequiredAssessmentFields {
+    return {
+        discoveryMethod: false,
+        justification: false,
+        details: false,
+        riskLevel: false,
+        controls: false,
+        responses: false,
+        recommendation: false,
+        workaround: false,
+        residualRiskAcceptability: false,
+        residualRiskRationale: false,
+        patchDisposition: false
+    }
+}
+
+/**
+ * The marks of the applicable rows and the several-field rows that marked their fields (for the legend's choice
+ * sentences): every field of a one-field row is marked; a several-field row marks all its fields unless one of them
+ * is already marked by a one-field row, which then meets it.
+ */
+function marksOf (state: string, knownExploited: boolean, table: AssessmentRequirementTable):
+    { marks: RequiredAssessmentFields, choices: AssessmentRequirement[], rows: AssessmentRequirement[] } {
+    const marks = noMarks()
+    const rows = applicableRows(state, knownExploited, table)
+    const single = new Set<string>()
+    for (const r of rows) {
+        if (r.anyOf.length !== 1) continue
+        single.add(r.anyOf[0])
+        const item = itemOf(r.anyOf[0])
+        if (item) marks[item.key] = true
+    }
+    const choices: AssessmentRequirement[] = []
+    for (const r of rows) {
+        if (r.anyOf.length < 2 || r.anyOf.some(f => single.has(f))) continue
+        const items = r.anyOf.map(itemOf).filter(i => !!i)
+        items.forEach(i => { marks[i!.key] = true })
+        if (items.length) choices.push(r)
+    }
+    return { marks, choices, rows }
+}
+
+/** The table's marks on the dialog's items, without the values; nothing for no state and In triage. */
+export function requiredAssessmentFields (state: string | null | undefined, knownExploited: boolean,
+    table: AssessmentRequirementTable = ASSESSMENT_REQUIREMENTS): RequiredAssessmentFields {
+    if (!state || state === AnalysisState.IN_TRIAGE) return noMarks()
+    return marksOf(state, knownExploited, table).marks
 }
 
 export const ASSESSMENT_REQUIRED_LEGEND = 'Fields marked * are needed before a regulatory package can be confirmed or'
     + ' finalized. Save is not blocked.'
+/** FDAW-231 3.5: the legend while FDA premarket is not offered to the organization. */
+export const ASSESSMENT_REQUIRED_LEGEND_NEUTRAL = 'Fields marked * complete the assessment. Save is not blocked.'
 export const ASSESSMENT_PAIR_NOTE = ' For Justification and Details, one of the two is enough.'
 export const ASSESSMENT_RESPONSE_NOTE = ' For Responses, Recommendation and Workaround, one of the three is enough.'
 export const ASSESSMENT_KEV_NOTE = ' A known exploited finding needs Details in every state but In triage.'
 export const ASSESSMENT_IN_TRIAGE_NOTE = 'A finding in triage is not assessed for a regulatory package.'
+/** FDAW-231 3.5: the in-triage note while FDA premarket is not offered to the organization. */
+export const ASSESSMENT_IN_TRIAGE_NOTE_NEUTRAL = 'A finding in triage is not yet assessed.'
 
-/** The legend line for these marks; ASSESSMENT_IN_TRIAGE_NOTE for In triage; null when nothing is marked. */
-export function assessmentRequiredLegend (state: string | null | undefined, knownExploited: boolean): string | null {
+const COUNT_WORDS: Record<number, string> = { 2: 'one of the two', 3: 'one of the three' }
+
+/** "A", "A and B", "A, B and C". */
+function joinLabels (labels: string[]): string {
+    return labels.length < 2 ? (labels[0] || '') : labels.slice(0, -1).join(', ') + ' and ' + labels[labels.length - 1]
+}
+
+/** The choice sentence of a several-field row: ' For <A> and <B>, one of the two is enough.' (three, or "one of them"). */
+function choiceSentence (labels: string[]): string {
+    return ` For ${joinLabels(labels)}, ${COUNT_WORDS[labels.length] || 'one of them'} is enough.`
+}
+
+/**
+ * The legend line for these marks: the base legend (regulatory or neutral), a choice sentence per several-field row
+ * that marked its fields, in row order, then the known exploited sentence when a kevOnly row applies; the in-triage
+ * note for In triage; null for no state.
+ */
+export function assessmentRequiredLegend (state: string | null | undefined, knownExploited: boolean, regulatory: boolean,
+    table: AssessmentRequirementTable = ASSESSMENT_REQUIREMENTS): string | null {
     if (!state) return null
-    if (state === AnalysisState.IN_TRIAGE) return ASSESSMENT_IN_TRIAGE_NOTE
-    let text = ASSESSMENT_REQUIRED_LEGEND
-    if (state === AnalysisState.EXPLOITABLE) text += ASSESSMENT_RESPONSE_NOTE
-    else if ((state === AnalysisState.NOT_AFFECTED || state === AnalysisState.FALSE_POSITIVE) && !knownExploited) {
-        text += ASSESSMENT_PAIR_NOTE
+    if (state === AnalysisState.IN_TRIAGE) return regulatory ? ASSESSMENT_IN_TRIAGE_NOTE : ASSESSMENT_IN_TRIAGE_NOTE_NEUTRAL
+    const { choices, rows } = marksOf(state, knownExploited, table)
+    let text = regulatory ? ASSESSMENT_REQUIRED_LEGEND : ASSESSMENT_REQUIRED_LEGEND_NEUTRAL
+    for (const r of choices) {
+        text += choiceSentence(r.anyOf.map(itemOf).filter(i => !!i).map(i => i!.label))
     }
-    if (knownExploited) text += ASSESSMENT_KEV_NOTE
+    const kevLabels: string[] = []
+    for (const r of rows) {
+        if (!r.kevOnly) continue
+        for (const f of r.anyOf) {
+            const label = itemOf(f)?.label
+            if (label && !kevLabels.includes(label)) kevLabels.push(label)
+        }
+    }
+    if (kevLabels.length) text += ` A known exploited finding needs ${kevLabels.join(' or ')} in every state but In triage.`
     return text
 }
 
-/** null when gaps is empty or is [IN_TRIAGE] (the note says it), else ASSESSMENT_MISSING_PREFIX + the labels. */
-export function assessmentMissingText (gaps: AssessmentGapCode[]): string | null {
+/** null when gaps is empty or is [IN_TRIAGE] (the note says it), else the prefix (regulatory or neutral) + the labels. */
+export function assessmentMissingText (gaps: AssessmentGapCode[], regulatory: boolean): string | null {
     if (!gaps.length || (gaps.length === 1 && gaps[0] === 'IN_TRIAGE')) return null
-    return ASSESSMENT_MISSING_PREFIX + gaps.map(g => ASSESSMENT_GAP_LABELS[g]).join(', ')
+    return (regulatory ? ASSESSMENT_MISSING_PREFIX : ASSESSMENT_MISSING_PREFIX_NEUTRAL)
+        + gaps.map(g => ASSESSMENT_GAP_LABELS[g] || g).join(', ')
 }
 
 /**
  * What Save says after a successful save: null when gaps is empty (the success notification), the in-triage note for
  * [IN_TRIAGE], else assessmentMissingText(gaps). A warning only: Save is never blocked by it.
  */
-export function assessmentSaveNotice (gaps: AssessmentGapCode[]): string | null {
+export function assessmentSaveNotice (gaps: AssessmentGapCode[], regulatory: boolean): string | null {
     if (!gaps.length) return null
-    if (gaps.length === 1 && gaps[0] === 'IN_TRIAGE') return ASSESSMENT_IN_TRIAGE_NOTE
-    return assessmentMissingText(gaps)
+    if (gaps.length === 1 && gaps[0] === 'IN_TRIAGE') return regulatory ? ASSESSMENT_IN_TRIAGE_NOTE : ASSESSMENT_IN_TRIAGE_NOTE_NEUTRAL
+    return assessmentMissingText(gaps, regulatory)
 }
 
 /**

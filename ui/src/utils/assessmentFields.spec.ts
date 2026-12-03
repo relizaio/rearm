@@ -26,10 +26,15 @@ import {
     hasConclusion,
     ASSESSMENT_GAP_LABELS,
     ASSESSMENT_IN_TRIAGE_NOTE,
+    ASSESSMENT_IN_TRIAGE_NOTE_NEUTRAL,
     ASSESSMENT_KEV_NOTE,
     ASSESSMENT_MISSING_PREFIX,
+    ASSESSMENT_MISSING_PREFIX_NEUTRAL,
     ASSESSMENT_PAIR_NOTE,
     ASSESSMENT_REQUIRED_LEGEND,
+    ASSESSMENT_REQUIRED_LEGEND_NEUTRAL,
+    ASSESSMENT_REQUIREMENTS,
+    type AssessmentRequirementTable,
     ASSESSMENT_RESPONSE_NOTE,
     assessmentGapsOf,
     assessmentMissingText,
@@ -233,6 +238,7 @@ describe('the gate mirror (FDAW-169 T-2)', () => {
 
     it('the labels are the backend AssessmentLabels, word for word', () => {
         expect(ASSESSMENT_GAP_LABELS).toEqual({
+            NO_PACKAGE_IDENTIFIER: 'package identifier',
             NO_ASSESSMENT: 'no assessment',
             IN_TRIAGE: 'in triage',
             DISCOVERY_METHOD: 'discovery method',
@@ -263,10 +269,11 @@ describe('the gate mirror (FDAW-169 T-2)', () => {
             .toEqual(['CONTROLS'])
     })
 
-    const none = { discoveryMethod: false, riskLevel: false, controls: false, response: false, justification: false,
-        details: false, residualRiskAcceptability: false, residualRiskRationale: false }
-    const exploitable = { ...none, discoveryMethod: true, riskLevel: true, controls: true, response: true,
-        residualRiskAcceptability: true, residualRiskRationale: true }
+    const none = { discoveryMethod: false, riskLevel: false, controls: false, responses: false, recommendation: false,
+        workaround: false, justification: false, details: false, residualRiskAcceptability: false,
+        residualRiskRationale: false, patchDisposition: false }
+    const exploitable = { ...none, discoveryMethod: true, riskLevel: true, controls: true, responses: true,
+        recommendation: true, workaround: true, residualRiskAcceptability: true, residualRiskRationale: true }
     const BASE = ASSESSMENT_REQUIRED_LEGEND
     const marks: Array<[string | null, boolean, object, string | null]> = [
         [null, false, none, null],
@@ -285,7 +292,24 @@ describe('the gate mirror (FDAW-169 T-2)', () => {
 
     it.each(marks)('marks and legend for %s (kev %s)', (state, kev, expected, legend) => {
         expect(requiredAssessmentFields(state, kev)).toEqual(expected)
-        expect(assessmentRequiredLegend(state, kev)).toBe(legend)
+        expect(assessmentRequiredLegend(state, kev, true)).toBe(legend)
+    })
+
+    // FDAW-231 T-5: the same cases, neutral while FDA premarket is not offered
+    it.each(marks)('neutral legend for %s (kev %s)', (state, kev, _expected, legend) => {
+        const neutral = legend === null ? null
+            : legend === ASSESSMENT_IN_TRIAGE_NOTE ? ASSESSMENT_IN_TRIAGE_NOTE_NEUTRAL
+                : ASSESSMENT_REQUIRED_LEGEND_NEUTRAL + legend.slice(BASE.length)
+        expect(assessmentRequiredLegend(state, kev, false)).toBe(neutral)
+        if (neutral && neutral !== ASSESSMENT_IN_TRIAGE_NOTE_NEUTRAL) {
+            expect(neutral.startsWith(ASSESSMENT_REQUIRED_LEGEND_NEUTRAL)).toBe(true)
+        }
+    })
+
+    it('the choice and KEV sentences the table builds are the FDAW-169 constants', () => {
+        expect(assessmentRequiredLegend('NOT_AFFECTED', false, true)).toBe(BASE + ASSESSMENT_PAIR_NOTE)
+        expect(assessmentRequiredLegend('EXPLOITABLE', false, true)).toBe(BASE + ASSESSMENT_RESPONSE_NOTE)
+        expect(assessmentRequiredLegend('RESOLVED', true, true)).toBe(BASE + ASSESSMENT_KEV_NOTE)
     })
 
     it('the legend texts', () => {
@@ -295,17 +319,88 @@ describe('the gate mirror (FDAW-169 T-2)', () => {
         expect(ASSESSMENT_RESPONSE_NOTE).toBe(' For Responses, Recommendation and Workaround, one of the three is enough.')
         expect(ASSESSMENT_KEV_NOTE).toBe(' A known exploited finding needs Details in every state but In triage.')
         expect(ASSESSMENT_IN_TRIAGE_NOTE).toBe('A finding in triage is not assessed for a regulatory package.')
+        expect(ASSESSMENT_REQUIRED_LEGEND_NEUTRAL).toBe('Fields marked * complete the assessment. Save is not blocked.')
+        expect(ASSESSMENT_MISSING_PREFIX_NEUTRAL).toBe('Still missing for a complete assessment: ')
+        expect(ASSESSMENT_IN_TRIAGE_NOTE_NEUTRAL).toBe('A finding in triage is not yet assessed.')
+    })
+
+    it('no wording text holds a banned word (FDAW-214 list)', () => {
+        const texts = [ASSESSMENT_REQUIRED_LEGEND, ASSESSMENT_REQUIRED_LEGEND_NEUTRAL, ASSESSMENT_MISSING_PREFIX,
+            ASSESSMENT_MISSING_PREFIX_NEUTRAL, ASSESSMENT_IN_TRIAGE_NOTE, ASSESSMENT_IN_TRIAGE_NOTE_NEUTRAL]
+        for (const t of texts) {
+            for (const w of ['signed', 'approved', 'authorized', 'Sign', 'critical', 'Known unacceptable', 'reportable']) {
+                expect(t.includes(w), `${w} in ${t}`).toBe(false)
+            }
+        }
     })
 
     it('the missing text and the save notice', () => {
         const prefix = 'Needed before a regulatory package can be confirmed or finalized: '
-        expect(assessmentMissingText([])).toBeNull()
-        expect(assessmentMissingText(['IN_TRIAGE'])).toBeNull()
-        expect(assessmentMissingText(['DISCOVERY_METHOD', 'RISK_LEVEL'])).toBe(prefix + 'discovery method, risk level')
-        expect(assessmentMissingText(['NO_ASSESSMENT'])).toBe(prefix + 'no assessment')
-        expect(assessmentSaveNotice([])).toBeNull()
-        expect(assessmentSaveNotice(['IN_TRIAGE'])).toBe(ASSESSMENT_IN_TRIAGE_NOTE)
-        expect(assessmentSaveNotice(['DISCOVERY_METHOD'])).toBe(prefix + 'discovery method')
+        const neutral = 'Still missing for a complete assessment: '
+        for (const regulatory of [true, false]) {
+            expect(assessmentMissingText([], regulatory)).toBeNull()
+            expect(assessmentMissingText(['IN_TRIAGE'], regulatory)).toBeNull()
+            expect(assessmentSaveNotice([], regulatory)).toBeNull()
+        }
+        expect(assessmentMissingText(['DISCOVERY_METHOD', 'RISK_LEVEL'], true)).toBe(prefix + 'discovery method, risk level')
+        expect(assessmentMissingText(['NO_ASSESSMENT'], true)).toBe(prefix + 'no assessment')
+        expect(assessmentMissingText(['DISCOVERY_METHOD'], true)).toBe(prefix + 'discovery method')
+        expect(assessmentMissingText(['DISCOVERY_METHOD'], false)).toBe(neutral + 'discovery method')
+        expect(assessmentSaveNotice(['IN_TRIAGE'], true)).toBe(ASSESSMENT_IN_TRIAGE_NOTE)
+        expect(assessmentSaveNotice(['IN_TRIAGE'], false)).toBe(ASSESSMENT_IN_TRIAGE_NOTE_NEUTRAL)
+        expect(assessmentSaveNotice(['DISCOVERY_METHOD'], true)).toBe(prefix + 'discovery method')
+        expect(assessmentSaveNotice(['DISCOVERY_METHOD'], false)).toBe(neutral + 'discovery method')
+    })
+})
+
+describe('table-driven requirements (FDAW-231 T-7)', () => {
+    const A = (over: Partial<AnalysisAnswers> = {}): AnalysisAnswers =>
+        ({ justification: null, details: '', responses: [], recommendation: '', workaround: '', ...over })
+    const withRows = (...rows: AssessmentRequirementTable['requirements']): AssessmentRequirementTable =>
+        ({ ...ASSESSMENT_REQUIREMENTS, requirements: [...ASSESSMENT_REQUIREMENTS.requirements, ...rows] })
+    const plan = withRows({ gap: 'RISK_LEVEL', states: ['EXPLOITABLE'], kevOnly: false, anyOf: ['PATCH_DISPOSITION'] })
+    const complete = (over: Partial<AssessmentForm> = {}) => form({
+        discoveryMethod: 'SBOM_ANALYSIS', riskLevel: 'MEDIUM', controls: [row('COMPENSATING', 'Network segmentation')],
+        residualRiskAcceptability: 'ACCEPTABLE', residualRiskRationale: 'Reachable only on the service port.', ...over
+    })
+
+    it('a one-field row marks its field', () => {
+        expect(requiredAssessmentFields('EXPLOITABLE', false, plan).patchDisposition).toBe(true)
+        expect(requiredAssessmentFields('EXPLOITABLE', false).patchDisposition).toBe(false)
+        expect(requiredAssessmentFields('RESOLVED', false, plan).patchDisposition).toBe(false)
+    })
+
+    it('a new gap is listed until its field is answered', () => {
+        const answers = A({ responses: ['UPDATE'] })
+        expect(assessmentGapsOf('EXPLOITABLE', answers, complete(), false)).toEqual([])
+        expect(assessmentGapsOf('EXPLOITABLE', answers, complete({ patchDisposition: null }), false, plan))
+            .toEqual(['RISK_LEVEL'])
+        expect(assessmentGapsOf('EXPLOITABLE', answers, complete({ patchDisposition: 'REGULAR_CYCLE' }), false, plan))
+            .toEqual([])
+    })
+
+    it('a three-field row adds its choice sentence', () => {
+        const table = withRows({ gap: 'CONTROLS', states: ['RESOLVED'], kevOnly: false,
+            anyOf: ['RISK_LEVEL', 'CONTROLS', 'PATCH_DISPOSITION'] })
+        expect(assessmentRequiredLegend('RESOLVED', false, true, table)).toBe(ASSESSMENT_REQUIRED_LEGEND
+            + ' For Risk level, Risk controls and Update plan, one of the three is enough.')
+        const marks = requiredAssessmentFields('RESOLVED', false, table)
+        expect([marks.riskLevel, marks.controls, marks.patchDisposition]).toEqual([true, true, true])
+    })
+
+    it('a row with more than three fields says one of them', () => {
+        const table = withRows({ gap: 'CONTROLS', states: ['RESOLVED'], kevOnly: false,
+            anyOf: ['RISK_LEVEL', 'CONTROLS', 'RESPONSES', 'WORKAROUND'] })
+        expect(assessmentRequiredLegend('RESOLVED', false, false, table)).toBe(ASSESSMENT_REQUIRED_LEGEND_NEUTRAL
+            + ' For Risk level, Risk controls, Responses and Workaround, one of them is enough.')
+    })
+
+    it('an unknown field id keeps its gap listed and marks nothing', () => {
+        const table = withRows({ gap: 'RISK_LEVEL', states: ['RESOLVED'], kevOnly: false, anyOf: ['NOT_A_FIELD'] })
+        expect(assessmentGapsOf('RESOLVED', A({ details: 'Fixed' }), form({ discoveryMethod: 'SBOM_ANALYSIS' }), false,
+            table)).toEqual(['RISK_LEVEL'])
+        expect(requiredAssessmentFields('RESOLVED', false, table)).toEqual(requiredAssessmentFields('RESOLVED', false))
+        expect(assessmentRequiredLegend('RESOLVED', false, true, table)).toBe(ASSESSMENT_REQUIRED_LEGEND)
     })
 })
 
@@ -366,9 +461,9 @@ describe('the residual risk conclusion (FDAW-162 T-12)', () => {
         // an exploitable form with everything but the residual risk pair
         const answers = { justification: null, details: '', responses: ['UPDATE'], recommendation: '', workaround: '' }
         const rest = { discoveryMethod: 'SBOM_ANALYSIS', riskLevel: 'LOW', controls: [row('DESIGN', 'Segmentation')] }
-        const missing = (f: AssessmentForm) => assessmentMissingText(assessmentGapsOf('EXPLOITABLE', answers, f, false))
+        const missing = (f: AssessmentForm) => assessmentMissingText(assessmentGapsOf('EXPLOITABLE', answers, f, false), true)
         expect(assessmentMissingText(assessmentGapsOf('NOT_AFFECTED', { ...answers, justification: 'CODE_NOT_PRESENT' },
-            form({ discoveryMethod: 'SBOM_ANALYSIS' }), false))).toBeNull()
+            form({ discoveryMethod: 'SBOM_ANALYSIS' }), false), true)).toBeNull()
         expect(missing({ ...stored, ...rest })).toBeNull()
         expect(missing(form(rest))).toBe(
             'Needed before a regulatory package can be confirmed or finalized: residual risk conclusion, residual risk rationale')

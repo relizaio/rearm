@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 //
-// FDAW-169 T-7 (3.2, 3.3): the Create and Update finding analysis dialogs mark, per state, the fields a regulatory
+// FDAW-169 T-7 (3.2, 3.3), FDAW-231 T-8: the Create and Update finding analysis dialogs mark, per state, the fields a regulatory
 // package needs, show one legend line and the list of what is missing, never block Save, and say after Save what is
 // still missing. Mounted with a Pro or an OSS user; the GraphQL client and the notification are mocked and the
 // teleporting modal renders in place.
@@ -8,7 +8,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
 const mutate = vi.fn()
-vi.mock('@/utils/graphql', () => ({ default: { query: vi.fn(), mutate: (m: any) => mutate(m) } }))
+// FDAW-231 T-8: the dialogs read the FDA premarket switch on open; by default it answers offered, so the regulatory
+// wording of FDAW-169 stands
+const query = vi.fn()
+vi.mock('@/utils/graphql', () => ({ default: { query: (q: any) => query(q), mutate: (m: any) => mutate(m) } }))
 const success = vi.fn()
 const warning = vi.fn()
 const error = vi.fn()
@@ -24,6 +27,11 @@ const { default: Update } = await import('./UpdateVulnAnalysisModal.vue')
 const { default: FieldLabel } = await import('./FieldLabel.vue')
 const { NFormItem, NSelect, NInput } = await import('naive-ui')
 const A = await import('@/utils/assessmentFields')
+const { FDA_PREMARKET_SWITCH_QUERY } = await import('@/utils/fdaPremarketSwitch')
+const OFFERED = { data: { fdaPremarketSwitch: { available: true, on: true, offered: true, previewText: 'p' } } }
+const NOT_OFFERED = { data: { fdaPremarketSwitch: { available: true, on: false, offered: false, previewText: null } } }
+let switchAnswer: () => Promise<any> = async () => OFFERED
+const switchCalls = () => query.mock.calls.filter(c => c[0]?.query === FDA_PREMARKET_SWITCH_QUERY)
 
 const global = { stubs: { Modal: { props: ['show'], template: '<div v-if="show"><slot/><slot name="action"/></div>' } } }
 const ROW = { id: 'CVE-2099-0001', type: 'Vulnerability', purl: 'pkg:npm/a@1', location: 'pkg:npm/a@1', aliases: [], severity: 'HIGH' }
@@ -70,6 +78,9 @@ const EIGHT = ['Discovery method', 'Risk level', 'Risk controls', 'Responses', '
 
 beforeEach(() => {
     user.installationType = 'SAAS'
+    switchAnswer = async () => OFFERED
+    query.mockReset()
+    query.mockImplementation((q: any) => q?.query === FDA_PREMARKET_SWITCH_QUERY ? switchAnswer() : undefined)
     mutate.mockReset()
     mutate.mockResolvedValue({ data: { createVulnAnalysis: { uuid: 'a1' }, updateVulnAnalysis: { uuid: 'a1' } } })
     success.mockReset()
@@ -187,6 +198,74 @@ describe('the Create dialog reads the KEV flag of its finding row (FDAW-169 T-7,
         await choose(w, 'Select how the finding was found', 'SBOM_ANALYSIS')
         await choose(w, 'Select justification', 'CODE_NOT_PRESENT')
         expect(alert(w).text()).toBe(MISSING + 'explanation')
+        w.unmount()
+    })
+})
+
+describe.each(['create', 'update'] as Kind[])('%s dialog: wording follows the FDA premarket switch (FDAW-231 T-8)', (kind) => {
+    const NEUTRAL = 'Still missing for a complete assessment: '
+    const EXPLOITABLE_GAPS = 'discovery method, risk level, controls, response, residual risk conclusion, residual risk rationale'
+
+    it('the Update plan item is not marked by today\'s table', async () => {
+        const w = await open(kind)
+        await state(w, 'EXPLOITABLE')
+        expect(marked(w)).not.toContain('Update plan')
+        expect(shown(w)).toContain('Update plan')
+        w.unmount()
+    })
+
+    it('not offered: the neutral legend, alert and save warning; the marks are the same', async () => {
+        switchAnswer = async () => NOT_OFFERED
+        const w = await open(kind)
+        await state(w, 'EXPLOITABLE')
+        expect(marked(w).sort()).toEqual([...EIGHT].sort())
+        expect(legend(w).text().startsWith('Fields marked * complete the assessment.')).toBe(true)
+        expect(legend(w).text()).toBe(A.ASSESSMENT_REQUIRED_LEGEND_NEUTRAL + A.ASSESSMENT_RESPONSE_NOTE)
+        expect(alert(w).text()).toBe(NEUTRAL + EXPLOITABLE_GAPS)
+        await save(w, kind)
+        expect(mutate).toHaveBeenCalledTimes(1)
+        expect(warning).toHaveBeenCalledWith({ title: 'Analysis saved', content: NEUTRAL + EXPLOITABLE_GAPS, duration: 8000 })
+        w.unmount()
+    })
+
+    it('not offered, In triage: the neutral note', async () => {
+        switchAnswer = async () => NOT_OFFERED
+        const w = await open(kind)
+        await state(w, 'EXPLOITABLE')
+        await state(w, 'IN_TRIAGE')
+        expect(legend(w).text()).toBe(A.ASSESSMENT_IN_TRIAGE_NOTE_NEUTRAL)
+        await save(w, kind)
+        expect(warning).toHaveBeenCalledWith({ title: 'Analysis saved', content: A.ASSESSMENT_IN_TRIAGE_NOTE_NEUTRAL, duration: 8000 })
+        w.unmount()
+    })
+
+    it('the switch query failing: neutral', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        switchAnswer = async () => { throw new Error('network') }
+        const w = await open(kind)
+        await state(w, 'EXPLOITABLE')
+        expect(legend(w).text().startsWith(A.ASSESSMENT_REQUIRED_LEGEND_NEUTRAL)).toBe(true)
+        expect(alert(w).text().startsWith(NEUTRAL)).toBe(true)
+        w.unmount()
+        warn.mockRestore()
+    })
+
+    it('read once per open, for the dialog\'s organization', async () => {
+        const w = await open(kind)
+        expect(switchCalls()).toEqual([[{ query: FDA_PREMARKET_SWITCH_QUERY, variables: { org: 'o1' }, fetchPolicy: 'no-cache' }]])
+        await w.setProps({ show: false })
+        await flushPromises()
+        await w.setProps({ show: true })
+        await flushPromises()
+        expect(switchCalls().length).toBe(2)
+        w.unmount()
+    })
+
+    it('an OSS user: no switch query', async () => {
+        user.installationType = 'OSS'
+        const w = await open(kind)
+        await state(w, 'EXPLOITABLE')
+        expect(switchCalls()).toEqual([])
         w.unmount()
     })
 })

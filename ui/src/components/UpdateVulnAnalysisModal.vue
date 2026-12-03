@@ -84,7 +84,7 @@
             <n-form-item
                 v-if="showResponses"
                 path="responses"
-                :show-require-mark="(assessmentShown && required.response) || undefined"
+                :show-require-mark="(assessmentShown && required.responses) || undefined"
             >
                 <template #label>
                     <field-label label="Responses" :tip="FIELD_HELP.responses" />
@@ -101,7 +101,7 @@
             <n-form-item
                 v-if="showRecommendation"
                 path="recommendation"
-                :show-require-mark="(assessmentShown && required.response) || undefined"
+                :show-require-mark="(assessmentShown && required.recommendation) || undefined"
             >
                 <template #label>
                     <field-label label="Recommendation" :tip="FIELD_HELP.recommendation" />
@@ -117,7 +117,7 @@
             <n-form-item
                 v-if="showWorkaround"
                 path="workaround"
-                :show-require-mark="(assessmentShown && required.response) || undefined"
+                :show-require-mark="(assessmentShown && required.workaround) || undefined"
             >
                 <template #label>
                     <field-label label="Workaround" :tip="FIELD_HELP.workaround" />
@@ -125,7 +125,7 @@
                 <n-input
                     v-model:value="formData.workaround"
                     type="textarea"
-                    :placeholder="assessmentShown && required.response ? 'Workaround description' : 'Workaround description (optional)'"
+                    :placeholder="assessmentShown && required.workaround ? 'Workaround description' : 'Workaround description (optional)'"
                     :rows="2"
                 />
             </n-form-item>
@@ -219,7 +219,7 @@
                         />
                     </n-form-item>
 
-                    <n-form-item path="patchDisposition">
+                    <n-form-item path="patchDisposition" :show-require-mark="required.patchDisposition">
                         <template #label>
                             <field-label label="Update plan" :tip="FIELD_HELP.patchDisposition" />
                         </template>
@@ -381,6 +381,7 @@ import {
     visibleAssessmentFields,
     type AssessmentForm
 } from '@/utils/assessmentFields'
+import { fdaPremarketOffered } from '@/utils/fdaPremarketSwitch'
 import { FIELD_HELP, STATE_GUIDANCE } from '@/constants/vulnAnalysisFieldHelp'
 import { clearVulnAnalysisConclusionMutation } from '@/utils/vulnAnalysisQueries'
 import FieldLabel from './FieldLabel.vue'
@@ -450,13 +451,25 @@ const knownExploited = computed(() => props.knownExploited === true)
 const visibleAssessment = computed(() => visibleAssessmentFields(formData.value.state))
 const initialAssessment = ref<AssessmentForm>(emptyAssessmentForm())
 const assessmentForm = ref<AssessmentForm>(emptyAssessmentForm())
+// FDAW-231 3.5: regulatory wording only once the organization's FDA premarket switch reads offered; read on each
+// open, neutral until it answers and whenever it cannot be read
+const regulatory = ref(false)
+let regulatorySeq = 0
+watch(() => props.show, async (open) => {
+    const mine = ++regulatorySeq
+    regulatory.value = false
+    if (!open || !assessmentShown.value) return
+    const offered = await fdaPremarketOffered(props.analysisRecord?.org, store.getters.myuser?.installationType)
+    if (mine === regulatorySeq) regulatory.value = offered
+}, { immediate: true })
 // FDAW-169: the fields the regulatory package gate asks for in this state (marks and a legend), and what is still
 // missing (an alert, and a warning after Save); a warning, never a block on Save
 const required = computed(() => requiredAssessmentFields(formData.value.state, knownExploited.value))
-const requiredLegend = computed(() => assessmentRequiredLegend(formData.value.state, knownExploited.value))
+const requiredLegend = computed(() => assessmentRequiredLegend(formData.value.state, knownExploited.value,
+    regulatory.value))
 const gaps = computed(() => assessmentGapsOf(formData.value.state, answersOf(formData.value),
     shownAssessmentForm(initialAssessment.value, assessmentForm.value, formData.value.state), knownExploited.value))
-const missingText = computed(() => assessmentMissingText(gaps.value))
+const missingText = computed(() => assessmentMissingText(gaps.value, regulatory.value))
 const controlsError = ref<string | null>(null)
 watch(() => assessmentForm.value.controls, () => { controlsError.value = null }, { deep: true })
 
@@ -518,7 +531,7 @@ const confirmWithdraw = async () => {
             variables: { analysisUuid: props.analysisRecord.uuid, reason }
         })
         const record = response.data?.clearVulnAnalysisConclusion
-        const notice = record?.analysisState === AnalysisState.EXPLOITABLE ? assessmentSaveNotice(recordGaps(record)) : null
+        const notice = record?.analysisState === AnalysisState.EXPLOITABLE ? assessmentSaveNotice(recordGaps(record), regulatory.value) : null
         notification.success({ content: 'Residual risk conclusion withdrawn', meta: notice || undefined, duration: notice ? 8000 : 3000 })
         emit('updated', record)
         withdrawVisible.value = false
@@ -726,7 +739,7 @@ const handleSubmit = async () => {
         })
         
         // FDAW-169: no save is silent about what a regulatory package would still miss
-        const notice = assessmentShown.value ? assessmentSaveNotice(gaps.value) : null
+        const notice = assessmentShown.value ? assessmentSaveNotice(gaps.value, regulatory.value) : null
         if (notice) {
             notification.warning({ title: 'Analysis saved', content: notice, duration: 8000 })
         } else {

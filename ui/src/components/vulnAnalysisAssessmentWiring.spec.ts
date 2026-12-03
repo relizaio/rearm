@@ -138,6 +138,35 @@ describe.each(['./CreateVulnAnalysisModal.vue', './UpdateVulnAnalysisModal.vue']
     })
 })
 
+describe.each(['./CreateVulnAnalysisModal.vue', './UpdateVulnAnalysisModal.vue'])('%s table-driven marks and wording (FDAW-231 T-9)', (file) => {
+    const code = source(file)
+    const OLD_KEY = /required\.response\b/
+
+    it('the old-key check itself catches the old binding and passes the new ones', () => {
+        expect(OLD_KEY.test('required.response) || undefined')).toBe(true)
+        expect(OLD_KEY.test('required.response ? ')).toBe(true)
+        expect(OLD_KEY.test('required.responses) || undefined')).toBe(false)
+    })
+
+    it('binds the three response keys and the update plan mark; no old key', () => {
+        expect(code).toMatch(/path="responses"\s+:show-require-mark="\(assessmentShown && required\.responses\) \|\| undefined"/)
+        expect(code).toMatch(/path="recommendation"\s+:show-require-mark="\(assessmentShown && required\.recommendation\) \|\| undefined"/)
+        expect(code).toMatch(/path="workaround"\s+:show-require-mark="\(assessmentShown && required\.workaround\) \|\| undefined"/)
+        expect(code).toContain('<n-form-item path="patchDisposition" :show-require-mark="required.patchDisposition">')
+        expect(code).toContain(":placeholder=\"assessmentShown && required.workaround ? 'Workaround description'")
+        expect(code).not.toMatch(OLD_KEY)
+    })
+
+    it('reads the switch on open and passes regulatory.value to the three texts', () => {
+        expectImportedAndUsed(code, 'fdaPremarketOffered')
+        expect(code).toMatch(/assessmentRequiredLegend\(formData\.value\.state, knownExploited\.value,\s+regulatory\.value\)/)
+        expect(code).toMatch(/assessmentMissingText\(gaps\.value, regulatory\.value\)/)
+        expect(code).toMatch(/assessmentSaveNotice\(gaps\.value, regulatory\.value\)/)
+        expect(code).toMatch(/watch\(\(\) => props\.show, async \(open\) => \{[\s\S]*?fdaPremarketOffered\([\s\S]*?\}, \{ immediate: true \}\)/)
+        expect(code).not.toContain('v-html')
+    })
+})
+
 describe('the residual risk help texts say where the fields go (FDAW-162 F-3)', () => {
     it('the shared sentence, and the three entries that end with it', () => {
         expect(FDA_SUMMARY_ONLY).toBe('Printed in the vulnerability assessment summary of a regulatory package (fda/); not included in the VDR or VEX.')

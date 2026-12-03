@@ -19,7 +19,11 @@ const getters: any = {
     myuser: { installationType: 'SAAS', ...WRITER }, myorg: {}, orgById: () => ({ settings: {} }), componentById: () => null,
     branchById: () => null, releaseById: () => null
 }
-vi.mock('@/utils/graphql', () => ({ default: { query: vi.fn(), mutate: (m: any) => mutate(m) } }))
+// FDAW-231: the dialog reads the FDA premarket switch on open; it answers offered, so the regulatory wording stands
+vi.mock('@/utils/graphql', () => ({ default: { query: vi.fn(async (o: any) =>
+    o?.query?.definitions?.[0]?.name?.value === 'FdaPremarketSwitch'
+        ? { data: { fdaPremarketSwitch: { available: true, on: true, offered: true, previewText: 'p' } } } : undefined),
+mutate: (m: any) => mutate(m) } }))
 vi.mock('naive-ui', async (orig) => ({ ...(await orig() as any), useNotification: () => notified }))
 vi.mock('vuex', () => ({ useStore: () => ({ getters }) }))
 
