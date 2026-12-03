@@ -125,3 +125,19 @@ describe('FDAW-165 3.9: the Confirm for this release documents (CE)', () => {
         expect(validate(ceSchema, parse(CONFIRM_ORG_ASSESSMENTS_MUTATION))).not.toEqual([])
     })
 })
+
+describe('FDAW-175 T-13: the VEX import a history entry came from', () => {
+    it('the Pro fragment selects importedFromArtifact and importedFromProposal inside analysisHistory only', () => {
+        const pro = vulnAnalysisFieldsFragment(true)
+        for (const field of ['importedFromArtifact', 'importedFromProposal']) {
+            expect(count(historyOf(pro), field), field).toBe(1)
+            expect(count(recordOf(pro), field), field).toBe(0)
+        }
+    })
+
+    it('the CE fragment does not select them', () => {
+        const ce = vulnAnalysisFieldsFragment(false)
+        expect(ce).not.toContain('importedFromArtifact')
+        expect(ce).not.toContain('importedFromProposal')
+    })
+})

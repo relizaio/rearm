@@ -2221,6 +2221,10 @@
                 </n-tab-pane>
                 <n-tab-pane v-if="!isDocumentRound" name="vex" tab="VEX">
                     <n-space vertical>
+                        <div v-if="canImportReleaseVex">
+                            <n-button size="small" type="primary" data-testid="release-import-vex"
+                                @click="showImportReleaseVexModal = true">Import VEX...</n-button>
+                        </div>
                         <h3>VEX Statement Proposals for this Release</h3>
                         <n-text depth="3" style="font-size: 12px;">
                             Showing the latest accept per (scope, finding, component). Earlier accepts collapse into the row's audit trail — click ▶ to expand.
@@ -2714,7 +2718,15 @@
             :initial-finding-keys="currentFindingKeys"
             :initial-finding-keys-truncated="currentFindingKeysTruncated"
             :initial-sort-key="currentSortKey"
+            :can-import-vex="canWriteFindingAnalysisHere && isWritable && !currentArtifactDisplayId"
             @refresh-data="handleRefreshVulnerabilityData"
+        />
+        <import-release-vex-modal
+            v-if="releaseUuid"
+            v-model:show="showImportReleaseVexModal"
+            :org="release.orgDetails?.uuid || ''"
+            :release="releaseUuid"
+            @applied="onReleaseVexImported"
         />
         <n-modal
             v-model:show="showUploadArtifactModal"
@@ -2878,6 +2890,7 @@ import { artifactDownloadUrl, downloadArtifactBytes, saveBlob } from '@/utils/ar
 import gql from 'graphql-tag'
 import graphqlClient from '../utils/graphql'
 import { GET_VEX_PROPOSALS_BY_RELEASE } from '@/graphql/vexImport'
+import ImportReleaseVexModal from './ImportReleaseVexModal.vue'
 import commonFunctions, { SwalData } from '@/utils/commonFunctions'
 import { hasLostStoredBom, artifactBelongsToForRow } from '@/utils/artifactNewVersion'
 import { collectAddendumData } from '@/utils/addendumData'
@@ -3541,6 +3554,11 @@ onMounted(async () => {
     if (hasPendingStatuses()) ensureStatusPolling()
     isLoading.value = false
     loadingBar.finish()
+    // ?tab=vex opens the VEX tab (the "Imported from a VEX" history link, FDAW-175 3.9)
+    if (route.query?.tab === 'vex' && !isDocumentRound.value) {
+        activeTab.value = 'vex'
+        await handleTabSwitch('vex')
+    }
 })
 
 /**
@@ -3728,6 +3746,14 @@ const releaseVexColumns = [
         }
     }
 ]
+// FDAW-175 3.9 (a): the VEX tab's Import VEX opener, for a user who may write finding analyses and edit this release.
+const showImportReleaseVexModal: Ref<boolean> = ref(false)
+const canImportReleaseVex: ComputedRef<boolean> = computed((): boolean => canWriteFindingAnalysisHere.value && isWritable.value)
+async function onReleaseVexImported () {
+    await fetchReleaseVexProposals()
+    await fetchRelease()
+}
+
 async function fetchReleaseVexProposals () {
     if (!release.value?.org || !releaseUuid.value) return
     releaseVexLoading.value = true

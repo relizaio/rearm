@@ -8,7 +8,8 @@
  * of FDAW-218). The CE schema has the FDAW-162 ones since the CE catch-up (FDAW-194); a CE backend from before it
  * refuses a document that selects them, and none has patchDisposition until the CE sync. The Pro variant also selects
  * the withdrawal a history entry records (FDAW-219, conclusionWithdrawal), the record's conclusionRecord and each
- * entry's stored concludedBy / concludedAt (FDAW-220); the CE variant does not.
+ * entry's stored concludedBy / concludedAt (FDAW-220), and the VEX import an entry came from (FDAW-175 3.4,
+ * importedFromArtifact and importedFromProposal); the CE variant does not.
  */
 export function vulnAnalysisFieldsFragment (pro: boolean): string {
     const assessment = pro
@@ -35,7 +36,9 @@ export function vulnAnalysisFieldsFragment (pro: boolean): string {
             user
             name
         }
-        concludedAt`
+        concludedAt
+        importedFromArtifact
+        importedFromProposal`
         : ''
     const conclusionRecord = pro
         ? `
