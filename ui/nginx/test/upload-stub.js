@@ -20,6 +20,10 @@ const crypto = require('crypto')
 const fs = require('fs')
 
 const LOG = process.env.STUB_LOG
+// The headers nginx sent to the stand-in, one line per request, beside the log: <tag> <method> <path> then
+// host, x-forwarded-for, x-forwarded-proto, connection, content-length and transfer-encoding (- when absent),
+// then the HTTP version of the request.
+const HEADER_LOG = LOG + '.headers'
 
 const MARKER = 'X-Rearm-Upload-Check'
 const REFUSAL_STATUS = 'X-Rearm-Refusal-Status'
@@ -70,6 +74,9 @@ function serve (port, name) {
             const path = req.url.split('?')[0]
             const tag = req.headers['x-stub-tag'] || '-'
             fs.appendFileSync(LOG, `${tag} ${req.method} ${path} ${bytes} ${req.headers.authorization ? 'auth' : 'noauth'}\n`)
+            const h = name => req.headers[name] || '-'
+            fs.appendFileSync(HEADER_LOG, `${tag} ${req.method} ${path} host=${h('host')} xff=${h('x-forwarded-for')} ` +
+                `proto=${h('x-forwarded-proto')} conn=${h('connection')} cl=${h('content-length')} te=${h('transfer-encoding')} ver=${req.httpVersion}\n`)
             if (name === 'backend' && path === CHECK_PATH && req.method === 'GET') {
                 check(req, res)
             } else if (name === 'backend' && UPLOAD_PATHS.includes(path) && req.method === 'POST') {

@@ -180,7 +180,7 @@ send() {
     local how=(-X "$method")
     [ "$method" = HEAD ] && how=(-I)
     local w
-    if ! w="$(curl -sS -D "$O/$id.h" -o "$O/$id.b" -w '%{http_code} %{time_total} %{http_version}' "${how[@]}" \
+    if ! w="$(curl -sS --max-time 120 -D "$O/$id.h" -o "$O/$id.b" -w '%{http_code} %{time_total} %{http_version}' "${how[@]}" \
             -H "X-Stub-Tag: $id" "$@" "${URL[$c]}$path" 2>"$O/$id.err")"; then
         echo "curl error: $(tr '\n' ' ' < "$O/$id.err")" > "$O/$id.curl"
     fi

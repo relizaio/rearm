@@ -192,6 +192,14 @@ describe('large uploads only on the two upload paths, with an upload limit and a
         expect(startScript.split('\n').filter(l => /sed\s+-i/.test(l) && l.includes('/etc/nginx/templates'))).toEqual([])
     })
 
+    it('exports each variable the start script sets, so that the entrypoint substitutes it', () => {
+        const lines = startScript.split('\n')
+        for (const exported of ['export MAX_BODY_SIZE', 'export MAX_CONCURRENT_UPLOADS_PER_CLIENT',
+            'export UPLOAD_KEY_CHECK UPLOAD_KEY_CHECK_URI']) {
+            expect(lines.filter(l => l === exported), exported).toHaveLength(1)
+        }
+    })
+
     it('keeps the programmatic upload path a copy of /api/programmatic, plus the size, the limit and the check', () => {
         const added = ['client_max_body_size', 'limit_conn', 'auth_request', 'auth_request_set']
         const exact = own('= /api/programmatic/graphql').filter(d => !added.includes(d.name))
@@ -246,6 +254,64 @@ describe('large uploads only on the two upload paths, with an upload limit and a
         expect(lines.filter(l => l.trim().startsWith('map ')).map(l => l.trim())).toEqual([
             open, 'map $upload_large $upload_conn_key {',
         ])
+    })
+
+    it('keys the upload limit by the TCP peer address for large requests and by nothing for small ones', () => {
+        const lines = template.split('\n')
+        const open = 'map $upload_large $upload_conn_key {'
+        const start = lines.indexOf(open)
+        expect(start, 'the $upload_conn_key map opening line').toBeGreaterThanOrEqual(0)
+        const end = lines.indexOf('}', start)
+        const entries = lines.slice(start + 1, end).map(l => l.trim().replace(/\s+/g, ' ')).filter(l => l && !l.startsWith('#'))
+        expect(entries).toEqual(['default "";', '1 $binary_remote_addr;'])
+        expect(template.split('$binary_remote_addr')).toHaveLength(2)
+    })
+
+    it('gives the check location exactly these directives and conditions, nothing else', () => {
+        const mine = (name: string) => directives
+            .filter(d => d.block.includes(`location = ${name}`))
+            .map(d => `${d.block.slice(d.block.indexOf(`location = ${name}`) + 1).join(' > ')}|${d.name} ${d.args.replace(/\s+/g, ' ')}`.replace(/^\|/, ''))
+        expect(mine('/_upload_check')).toEqual([
+            'internal ',
+            'client_max_body_size ${MAX_BODY_SIZE}',
+            'if|return 204',
+            'proxy_pass http://backend/api/programmatic/upload/check',
+            'proxy_pass_request_body off',
+            'proxy_set_header Content-Length ""',
+            'proxy_http_version 1.1',
+            'proxy_set_header Connection ""',
+            'proxy_set_header Host $host',
+            'proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for',
+            'proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto',
+            'proxy_connect_timeout 90',
+            'proxy_read_timeout 90',
+            'proxy_send_timeout 90',
+        ])
+        expect(template).toContain('        if ($upload_large = 0) {\n            return 204;\n        }\n')
+    })
+
+    it('gives the refusal location exactly these directives and conditions, in this order', () => {
+        const mine = directives
+            .filter(d => d.block.includes('location = /_upload_refused'))
+            .map(d => `${d.block.slice(d.block.indexOf('location = /_upload_refused') + 1).join(' > ')}|${d.name} ${d.args.replace(/\s+/g, ' ')}`.replace(/^\|/, ''))
+        expect(mine).toEqual([
+            'internal ',
+            'client_max_body_size ${MAX_BODY_SIZE}',
+            'default_type application/json',
+            'add_header Cache-Control $upload_refusal_cache always',
+            'add_header Retry-After $upload_refusal_retry_after always',
+            'add_header X-Rate-Limit-Remaining $upload_refusal_remaining always',
+            'if|return 503 \'{"error":"upload_check_unavailable","error_description":"this ReARM backend does not answer '
+                + 'the upload key check; upgrade the backend or set UPLOAD_KEY_CHECK=false on the UI"}\'',
+            'if|return 429 $upload_refusal_body',
+            'return 401 $upload_refusal_body',
+        ])
+        const at = (text: string) => template.indexOf(text)
+        const marker = at('        if ($upload_check_backend = "") {\n            return 503 ')
+        const limited = at('        if ($upload_refusal_status = 429) {\n            return 429 $upload_refusal_body;\n        }\n')
+        expect(marker).toBeGreaterThan(0)
+        expect(limited).toBeGreaterThan(marker)
+        expect(at('        return 401 $upload_refusal_body;\n')).toBeGreaterThan(limited)
     })
 
     it('does not enable HTTP/2 or HTTP/3, in the template or in nginx.conf', () => {
