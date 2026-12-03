@@ -10,7 +10,7 @@ Safety Context works the same in both editions: the upload, the import rules, th
 
 ## What it is and what it is not {#what-it-is}
 
-Levels are **declared, not verified**. ReARM records who declared a level, on which document, and who accepted it. It does not check that a classification is right: an accepted level is a record of a declaration and a review, not evidence that the classification was performed correctly. The UI says so wherever accepted levels are shown: "Declared by the issuer; not verified by ReARM."
+Levels are **declared, not verified**. ReARM records who declared a level, on which document, and who accepted it. It does not check that a classification is right: an accepted level is a record of a declaration and of its acceptance, by a reviewer or automatically by the trust rules ([What happens to each level](#what-happens-to-each-level)), not evidence that the classification was performed correctly. The UI says so wherever accepted levels are shown: "Declared by the issuer; not verified by ReARM."
 
 Safety Context is not a risk-management or classification tool, and it does not replace the safety classification rationale in your own records. ReARM is not a qualified or certified tool under any of these standards.
 
@@ -18,7 +18,7 @@ Levels show on the release page, in the **Safety Context** tab.
 
 ## The document: CycloneDX 2.0 {#the-document}
 
-The document is CycloneDX JSON with `specFormat` `"CycloneDX"` and a `specVersion` starting with `2.`. Levels sit in `blueprints[].assets[].classification.safetyIntegrityLevels[]` as `{scheme, level}` pairs. Each asset names its component by `componentRef`, which must be the `refId` of exactly one component in `definitions.components`, and that component must carry a `purl` identity. Other parts of the document (metadata, inventories, assumptions) are kept with the artifact but not imported.
+The document is CycloneDX JSON with `specFormat` `"CycloneDX"` and a `specVersion` starting with `2.`. Levels sit in `blueprints[].assets[].classification.safetyIntegrityLevels[]` as `{scheme, level}` pairs. Each asset names its component by `componentRef`, which must be the `refId` of exactly one component in `definitions.components`, and that component must carry a `purl` identity. Other parts of the document (metadata, inventories, assumptions) are kept with the artifact but not imported. Blueprint assumptions that apply to an asset still count when ReARM decides whether a level is the same as one it already has ([Uploading the same document again](#re-uploading)).
 
 A sample:
 
@@ -166,6 +166,7 @@ It declares the pump firmware `pkg:generic/acme/acme-pump-firmware@3.2.0` at IEC
 |---|---|
 | document at most 5 MB; JSON nesting at most 64 levels deep | the document is stored; none of its levels is imported |
 | at most 50 blueprints, 5000 assets, 8 levels per asset, 5000 levels to import in all, 64 KB of JSON per asset | the document is stored; none of its levels is imported |
+| at most 100000 asset-assumption pairs per document: each blueprint assumption counts once for every asset with levels that it applies to | the document is stored; none of its levels is imported |
 | level text at most 64 characters, ref ids at most 256 characters, purl at most 1024 characters | that level is ignored and counted as errored |
 
 ### One proposal per asset and scheme
@@ -179,7 +180,7 @@ It declares the pump firmware `pkg:generic/acme/acme-pump-firmware@3.2.0` at IEC
 What ReARM reads:
 
 - A `SAFETY_CONTEXT` artifact holding one CycloneDX JSON document with `specFormat` `"CycloneDX"` and a `specVersion` starting with `2.`.
-- Only the safety integrity level part of the CycloneDX 2.0 draft: `blueprints[].assets[].classification.safetyIntegrityLevels[]`, with the components they name in `definitions.components` and `inventories`. The document is not validated against the schema. The fields ReARM reads follow the CycloneDX 2.0 development draft at commit `ea8c3605`; the 2.0 specification is not final.
+- Only the safety integrity level part of the CycloneDX 2.0 draft: `blueprints[].assets[].classification.safetyIntegrityLevels[]`, with the components they name in `definitions.components` and `inventories`. The document is not validated against the schema. The fields ReARM reads follow the CycloneDX 2.0 development draft at commit `af522c00`; the 2.0 specification is not final. Each imported level records the draft commit it was read against (`specCommit`). Levels imported while ReARM followed the earlier commit `ea8c3605` keep that commit; the change of commit does not re-import or re-stage them.
 
 Not supported:
 
@@ -190,7 +191,7 @@ Not supported:
 - **VEX inside a CycloneDX 2.0 document** is not read. VEX is imported from separate VEX artifacts, in CycloneDX-VEX 1.4 to 1.7 and OpenVEX 0.2.0; see [Importing VEX](./importing-vex).
 - **CSAF as VEX.** ReARM recognises a CSAF 2.0 or 2.1 document's format, but does not import CSAF as VEX.
 - **Any CycloneDX 2.0 output.** ReARM writes no CycloneDX 2.0 document.
-- **Blueprint assumptions** are kept with the artifact and not imported as levels.
+- **Blueprint assumptions** are kept with the artifact and not imported as levels. A change to an assumption that applies to an asset means that asset's levels are no longer counted unchanged: they are decided again by the usual rules ([Uploading the same document again](#re-uploading)).
 
 ### SBOMs used for matching {#sbom-formats}
 
@@ -214,7 +215,7 @@ Levels are matched against the components ReARM analysed from the release's BOM 
 - Level text is matched ignoring case, spaces, `_`, `-`, `.` and `:`, and the scheme's word (ASIL, SIL, DAL or LEVEL, or CLASS), so `class-c`, `Class C` and `C` are the same IEC 62304 level.
 - For IEC 61508, `none`, `non-SIL` and `no SIL` read as SIL 0.
 - An ISO 26262 decomposed level such as `ASIL B(D)` is kept but not ranked. Any other text under a predefined scheme is also kept but not ranked.
-- A scheme written as an object, `{"name": ...}`, is a custom scheme. Its name must be 1 to 64 letters, digits, spaces, `.`, `_` or `-`, and its levels are never ranked.
+- A scheme written as an object, `{"name": ...}`, is a custom scheme. Its name must be 1 to 64 letters, digits, spaces, `.`, `_` or `-`, and its levels are never ranked. On the **Safety Context** tab its levels carry the tag `unranked scheme`, and the product card lists the scheme as `CUSTOM:<name>: unranked scheme (<levels>)`.
 - A scheme string that is none of the five values above, or a custom name outside that pattern, is ignored with a message.
 - Levels compare only within one scheme. Two unranked levels compare equal only when their text matches after the same folding; otherwise they are "not comparable".
 
@@ -279,7 +280,7 @@ For each level of an upload, the first step that applies decides:
 
 1. The whole document is refused (too large, unreadable, not CycloneDX 2.x, unsupported scope, a limit exceeded, too many pending proposals, the import aborted): the document is stored, but none of its levels is imported, and the summary counts one errored statement with the message. The CLI reports `NOTHING IMPORTED: statements errored` and exits 3.
 2. The level is invalid (no scheme or level, too long, unknown scheme, an asset without exactly one component, no usable purl): it is ignored and counted as errored.
-3. The level is identical to the accepted level at the same scope target, or to a pending or rejected proposal from the same upload source ([Uploading the same document again](#re-uploading)): it is counted unchanged and nothing is written.
+3. The level is identical to the accepted level at the same scope target, or to a pending or rejected proposal from the same upload source (identical as defined in [Uploading the same document again](#re-uploading), assumptions included) ([Uploading the same document again](#re-uploading)): it is counted unchanged and nothing is written.
 4. The level is staged before the trust rules run when its component is unmatched, ambiguous or the SBOM is still being processed, when the asset declares conflicting levels, or else when the credential lacks Finding Analysis write at the target (`NO_FINDING_ANALYSIS_WRITE`). Its comparison with the current level is still computed and shown.
 5. The trust rules in the table below decide.
 6. The import mode applies, least permissive wins: Reject all turns any outcome into auto-rejected (nothing stored); Stage all for review turns an automatic acceptance into a staged level ("Staged by the upload's import mode").
@@ -310,9 +311,25 @@ The upload's own issuer class is only ever Self or Vendor (see [Uploading](#uplo
 - **Show superseded levels** lists the levels that an accepted later level replaced at the same scope target.
 - A level whose source release the reader cannot read shows the level and why it applies, but not where it came from: the source reads "uploaded on a release not visible to you" and the acceptor "reviewer (not visible to you)". The uploader, override and decision details are withheld too.
 
+### Live view {#live-view}
+
+The **Safety Context** tab of every release shows, under the box "Declared by the issuer; not verified by ReARM.", the note `Live view, recomputed on every read; not part of finalized packages; levels accepted after <date> are included.` `<date>` is the day the release was created, in UTC (`YYYY-MM-DD`). When the release has no creation time, the note ends `levels accepted after this release was created are included.`
+
+The tab works out its levels each time it is read, from the levels accepted so far: a level accepted after the release was created shows on it, and a level superseded since then no longer does (unless **Show superseded levels** is on). It is not a record of the levels at the time of the release.
+
+### Packages without a level {#undeclared-count}
+
+Under the banners, the tab gives the number of packages with no accepted level of their own: `<n> of <m> components declare no safety level` (`component` and `declares` when the number is 1).
+
+- `<m>` counts the distinct packages, by purl, in the analysed SBOM of the release. On a product release it counts the packages of the component releases the view evaluates and you can read; the product release's own SBOM, and that of a nested product release, is not counted. A package in several component releases counts once.
+- `<n>` counts those with no accepted level of their own on any scheme. A package whose levels on the release are all carried from another version counts as declaring none; a package with a level of its own on one scheme counts as declaring one, even if its other levels are carried. On a product release, a package without a level of its own in any one of the component releases that contain it counts as declaring none.
+- Only accepted levels count. A level still pending review, or rejected, does not: a package whose supplier's level waits for review counts as declaring none ([What it is and what it is not](#what-it-is), [Reviewing staged levels](#inbox)).
+- When a BOM document of a release in the view could not be analysed, the line reads `<n> of <m> components declare no safety level; packages listed only in a BOM document that could not be analysed are not counted` ([A partly analysed SBOM](#partly-analysed-sbom)).
+- There is no line when the counted releases list no package, when the view has more levels than can be listed, or while the SBOM of a counted release is still being processed. On a release that is not a product release no banner says so in those last two cases; the line shows once processing has finished, or once the release has fewer levels than the listing limit. Component releases you cannot read, and releases beyond the number evaluated per view, are not counted; the banners say so ([The product (device) view](#product-view)).
+
 ### The product (device) view {#product-view}
 
-The **Safety Context** tab of a product release lists the levels that apply to the product release and to each component release it contains. Each component release is resolved the way its own Safety Context tab resolves it, and a **Release** column names the release each row applies to. A card, **Most stringent level per scheme**, gives the highest ranked level of each scheme and the number of releases at that level; levels that cannot be ranked are listed beside it.
+The **Safety Context** tab of a product release lists the levels that apply to the product release and to each component release it contains. Each component release is resolved the way its own Safety Context tab resolves it, and a **Release** column names the release each row applies to. A card, **Most stringent level per scheme**, gives the highest ranked level of each scheme and the number of releases at that level; levels of that scheme that cannot be ranked follow it (`; also cannot be ranked: <levels>`). A predefined scheme with no ranked level reads `<scheme>: cannot be ranked (<levels>)`, and a custom scheme `CUSTOM:<name>: unranked scheme (<levels>)`.
 
 The warnings give counts of releases, not their names:
 
@@ -383,7 +400,7 @@ The release page shows the number of pending proposals uploaded to the release b
 ### Rejecting several levels, and undoing an upload {#bulk-reject}
 
 - **Reject selected.** Tick pending proposals in the release's **Proposals for this release** list, or in the inbox with the Pending filter, and click **Reject selected (&lt;n&gt;)**. One reason is required and is recorded on every level. At most 500 proposals at a time (`Select at most 500 proposals at a time`). The rejection is recorded as a reviewer's rejection: the same level uploaded again by the same uploader is not staged again.
-- **Undo this upload.** The action **Undo this upload: reject all its pending levels** on a pending proposal rejects every pending level of that uploaded document, also levels not listed on the page. Pending levels from an earlier upload that this one replaced come back to review. The status reads "REJECTED (upload undone)". A level rejected this way does not block the same level when it is uploaded again, so uploading the document again, or a corrected one, imports its levels again. Levels that the upload accepted automatically stay in force until a corrected level is reviewed. A document with more than 10000 pending levels is refused (`This document has more than 10000 pending levels; select them in parts`): reject its levels with Reject selected instead.
+- **Undo this upload.** The action **Undo this upload: reject all its pending levels** on a pending proposal rejects every pending level of that uploaded document, also levels not listed on the page. Pending levels from an earlier upload that this one replaced come back to review. The status reads "REJECTED (upload undone)". A level rejected this way does not block the same level when it is uploaded again, so uploading the document again, or a corrected one, imports its levels again. Levels that the upload accepted automatically stay in force until a later accepted level replaces them ([Known limits](#known-limits), No withdrawal). A document with more than 10000 pending levels is refused (`This document has more than 10000 pending levels; select them in parts`): reject its levels with Reject selected instead.
 - Each level is rejected only where you hold Finding Analysis write at its scope target. The result lists how many were rejected, how many someone else had already decided, how many you may not reject (left pending), how many were not found (a selected proposal that does not exist or that you cannot see; `Not found: <n>.`), and how many came back to review.
 - Accept is still one level at a time.
 
@@ -397,8 +414,9 @@ The release page shows the number of pending proposals uploaded to the release b
 
 ## Uploading the same document again {#re-uploading}
 
+- Two levels are the same only when the document gives them the same scheme and level text, the same whole asset entry (with all its levels) and the same blueprint assumptions that apply to the asset, each as written: a reordered key counts as a change, white space between values does not. An assumption applies to an asset when its `relatedAssets` lists the asset's `refId`, or when it lists no asset; then it applies to every asset of its blueprint. So a document whose only change is to such an assumption is not counted unchanged: its levels are decided again by the usual rules ([What happens to each level](#what-happens-to-each-level)). Its comparison is with the current level, as for any level ([Lower levels and downgrades](#downgrades)): Unchanged when the current level has the same level text, New when there is none. A pending or rejected proposal from the same upload source does not hold it back: a pending one is replaced, and a rejected one is not taken into account, so the trust rules may accept the level automatically, without a review. A change to an assumption that applies to no asset with levels changes nothing.
 - A level identical to the accepted level at the same scope target is counted unchanged.
-- A level identical to a pending or rejected proposal uploaded to the same release, through the same kind of attachment, with the same issuer class and by the same uploader, is also counted unchanged: it is not staged again, and a rejected level stays rejected. To have it reviewed again, change the document, or decide the pending proposal in the inbox. A level rejected by [Undo this upload](#bulk-reject) is the exception: it is imported again.
+- A level identical to a pending or rejected proposal uploaded to the same release, through the same kind of attachment, with the same issuer class and by the same uploader, is also counted unchanged: it is not staged again, and a rejected level stays rejected. A changed level, one that is not the same as defined in the first bullet (including one whose only change is to an assumption that applies to its asset or to the order of keys in its asset entry), is decided again by the trust rules, which may accept it automatically ([What happens to each level](#what-happens-to-each-level)); a level accepted that way stays in force until a later accepted level replaces it ([Known limits](#known-limits), No withdrawal). A pending proposal is decided in the inbox. A level rejected by [Undo this upload](#bulk-reject) is the exception: it is imported again.
 - A changed level from the same upload source replaces that source's pending proposal, which becomes Superseded. A pending proposal from another document or uploader for the same component and scheme is flagged as a conflicting declaration on both ("Another declaration for this component and scheme disagrees with this one.").
 
 ## CI ordering {#ci-ordering}
@@ -462,7 +480,8 @@ After exit 3 the document is stored: read the summary block first. If it says `N
 | `SAFETY_CONTEXT document is empty or larger than 5 MB; nothing was imported` | in the import summary; the document is stored, none of its levels is imported, and the summary counts one errored statement |
 | `SAFETY_CONTEXT document is not readable JSON or exceeds the import limits` | in the import summary; the document is stored, none of its levels is imported, and the summary counts one errored statement |
 | `SAFETY_CONTEXT document is not a CycloneDX 2.x JSON document` | in the import summary; the document is stored, none of its levels is imported, and the summary counts one errored statement |
-| `This is a CycloneDX <version> document; safety context needs a CycloneDX 2.0 draft document with blueprints[].assets[].classification.safetyIntegrityLevels.` | in the import summary, for a CycloneDX 1.x document; the document is stored, none of its levels is imported, and the summary counts one errored statement; see [Formats](#formats) |
+| `This is a CycloneDX <version> document; safety context needs a CycloneDX 2.0 draft document with blueprints[].assets[].classification.safetyIntegrityLevels.` | in the import summary, for a JSON document whose `bomFormat` or `specFormat` is `CycloneDX` and whose `specVersion` is a string of `1.` and one or two digits, such as `"1.6"`; the document is stored, none of its levels is imported, and the summary counts one errored statement; any other JSON document that is not CycloneDX 2.x gets `SAFETY_CONTEXT document is not a CycloneDX 2.x JSON document`; see [Formats](#formats) |
+| `Blueprint assumptions apply to too many assets (limit 100000 asset-assumption pairs)` | in the import summary; the document is stored, none of its levels is imported, and the summary counts one errored statement ([Limits](#limits)) |
 | `Finding Analysis write at the <scope> scope is needed for levels to take effect; all levels were staged for review` | in the import summary; the credential lacks Finding Analysis write at the target |
 | `Import scope <scope> is not supported for SAFETY_CONTEXT` | in the import summary; the document is stored, none of its levels is imported, and the summary counts one errored statement (Resource group) |
 | `Issuer override <class> ignored: raising trust needs Finding Analysis write at the <scope> scope; the upload's own class <class> was used` | in the import summary (the same text for VEX) |
@@ -495,10 +514,10 @@ Once an installation holds SAFETY_CONTEXT artifacts, do not roll it back to a Re
 - **Levels uploaded before the SBOM is indexed.** With no indexed component at all, the upload is refused, and `--wait-for-sbom` retries it (a ReARM CLI newer than 26.11.13, [CI ordering](#ci-ordering)). A level staged `SBOM_PENDING` is re-checked when the SBOM finishes processing, but a level staged `UNMATCHED` is not matched again: a reviewer accepts it by choosing its component, or rejects it ([Unmatched levels](#unmatched-levels)).
 - **Re-uploads.** Uploading an unchanged document again does not re-stage or re-match a pending or rejected level ([Uploading the same document again](#re-uploading)), so a fixed SBOM does not by itself match levels left unmatched. Undo the upload ([Rejecting several levels, and undoing an upload](#bulk-reject)) and upload it again, or accept each level by choosing its component.
 - **Not on a product release.** A SAFETY_CONTEXT document cannot be uploaded to a product release. Upload it to the component releases; the product release shows their levels ([The product (device) view](#product-view)).
-- **Transparency Exchange API.** TEA publishes a SAFETY_CONTEXT document of a release only when every level it declares is the level ReARM applies to that release: accepted, in effect and not overridden. Otherwise the document is left out of the publication (`SKIPPED_SAFETY_NOT_ACCEPTED`).
+- **Transparency Exchange API.** TEA publishes a SAFETY_CONTEXT document of a release only when every level it declares is the level ReARM applies to that release, accepted from an identical declaration (the same asset entry and applicable assumptions, see [Uploading the same document again](#re-uploading)), in effect, not carried and not overridden. Otherwise the document is left out of the publication (`SKIPPED_SAFETY_NOT_ACCEPTED`).
 - **Reviewing.** Accept is one level at a time; reject can take a selection or a whole upload ([Rejecting several levels, and undoing an upload](#bulk-reject)). A release holds at most 10000 pending proposals.
 - **No withdrawal.** An accepted level cannot be withdrawn; it can only be replaced by a later accepted level. Undoing an upload leaves the levels it accepted automatically in force.
-- **Custom schemes have no order.** A different level of a custom scheme is always "not comparable" and is staged.
+- **Custom schemes have no order.** A different level of a custom scheme is always "not comparable" and is staged. Its levels are tagged `unranked scheme` and are never the most stringent level.
 - **No export or API review.** Levels cannot be exported, and no API key can read or decide them; accept and reject are UI actions of a signed-in user.
 - **Resource group scope.** A Resource group scope is not supported.
 
