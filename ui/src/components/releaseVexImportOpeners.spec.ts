@@ -81,6 +81,26 @@ describe('VulnerabilityModal Import VEX opener (T-11)', () => {
     })
 })
 
+// FDAW-212 T-1: the opener sits in an n-space beside Export; the button coming and going logs no duplicate-key warning.
+describe('VulnerabilityModal Import VEX opener: no duplicate-key warnings (FDAW-212 T-1)', () => {
+    it('the button shown, hidden and shown again', async () => {
+        const warnings: string[] = []
+        const config = { warnHandler: (msg: string) => { warnings.push(msg) } }
+        const w = mount(VulnerabilityModal, { props: { show: true, data: [], orgUuid: 'o1', releaseUuid: 'r1' },
+            global: { ...global, config } })
+        await flushPromises()
+        for (const canImportVex of [true, false, true]) {
+            await w.setProps({ canImportVex })
+            await flushPromises()
+            expect(button(w).exists()).toBe(canImportVex)
+        }
+        await button(w).trigger('click')
+        await flushPromises()
+        expect(warnings.filter(m => m.includes('Duplicate keys'))).toEqual([])
+        w.unmount()
+    })
+})
+
 function source (file: string): string {
     return withoutComments(readFileSync(resolve(__dirname, file), 'utf8'))
 }

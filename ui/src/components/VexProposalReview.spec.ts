@@ -120,3 +120,25 @@ describe('VexProposalReview discovery method, risk level and controls (T-12)', (
         w.unmount()
     })
 })
+
+// FDAW-212 T-1: the new v-if items in the proposal's n-descriptions and the Modify form, read and edited, with and
+// without the fields and on a backend without them, log no duplicate-key warning.
+describe('VexProposalReview: no duplicate-key warnings (FDAW-212 T-1)', () => {
+    it.each([
+        ['all fields', () => { proposal = PROPOSAL }],
+        ['no method, risk level or controls', () => { proposal = { ...PROPOSAL, discoveryMethod: null, riskLevel: null, controls: null } }],
+        ['the CE mirror', () => { ceBackend = true }]
+    ])('%s: read, Modify, Cancel', async (_name, arrange) => {
+        arrange()
+        const warnings: string[] = []
+        const w = mount(Review, { global: { config: { warnHandler: (msg: string) => { warnings.push(msg) } } } })
+        await flushPromises()
+        await w.findAll('button').find((b: any) => b.text() === 'Modify')!.trigger('click')
+        await flushPromises()
+        await w.findAll('button').find((b: any) => b.text() === 'Cancel')!.trigger('click')
+        await flushPromises()
+        expect(w.text()).toContain('VEX Proposal')
+        expect(warnings.filter(m => m.includes('Duplicate keys'))).toEqual([])
+        w.unmount()
+    })
+})

@@ -65,3 +65,27 @@ describe('ViewVulnAnalysisModal history: Imported from a VEX (T-13)', () => {
         plain.unmount()
     })
 })
+
+// FDAW-212 T-1: the history column with and without the imported mark, and the host release changing, logs no
+// duplicate-key warning.
+describe('ViewVulnAnalysisModal history: no duplicate-key warnings (FDAW-212 T-1)', () => {
+    it('the imported mark rendered, re-rendered and gone', async () => {
+        record = RECORD
+        const warnings: string[] = []
+        const config = { warnHandler: (msg: string) => { warnings.push(msg) } }
+        const w = mount(View, { props: { show: false, orgUuid: 'o1', location: 'pkg:npm/a@1', findingId: 'CVE-2099-0001',
+            findingType: 'VULNERABILITY', releaseUuid: 'r9' }, global: { ...global, config } })
+        await w.setProps({ show: true })
+        await flushPromises()
+        expect(w.findAll('[data-testid="history-imported-from-vex"]')).toHaveLength(1)
+        await w.setProps({ releaseUuid: 'r8' })
+        await flushPromises()
+        await w.setProps({ show: false })
+        await flushPromises()
+        record = { ...RECORD, analysisHistory: RECORD.analysisHistory.map((e: any) => ({ ...e, importedFromArtifact: null })) }
+        await w.setProps({ show: true })
+        await flushPromises()
+        expect(warnings.filter(m => m.includes('Duplicate keys'))).toEqual([])
+        w.unmount()
+    })
+})

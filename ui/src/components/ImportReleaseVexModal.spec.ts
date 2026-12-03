@@ -382,3 +382,58 @@ describe('ImportReleaseVexModal: VEX text is text (T-10, FDAW-165 F-6)', () => {
         expect(code).toMatch(/\.vex-text \{\s*white-space: pre-wrap;/)
     })
 })
+
+// FDAW-212 T-1: naive-ui 2.45's n-space gives every item wrapper the same key, so a v-if child that comes or goes among
+// other items made Vue log "Duplicate keys found during update" after each preview. Each walk below goes through the
+// states the tester saw warn (preview, method change, stage, expand, refused and successful apply, errors, bound
+// exceeded) with Vue's warnHandler collecting, and fails on any duplicate-key warning.
+describe('ImportReleaseVexModal: no duplicate-key warnings (FDAW-212 T-1)', () => {
+    async function watched () {
+        const warnings: string[] = []
+        const config = { warnHandler: (msg: string) => { warnings.push(msg) } }
+        const w = mount(Dialog, { props: { show: false, org: 'o1', release: 'r1' }, global: { ...global, config },
+            attachTo: document.body })
+        await w.setProps({ show: true })
+        await flushPromises()
+        return { w, duplicateKeys: () => warnings.filter(m => m.includes('Duplicate keys')) }
+    }
+
+    it('preview, method change, stage everything, expand and apply', async () => {
+        const { w, duplicateKeys } = await watched()
+        await previewed(w)
+        expect(duplicateKeys()).toEqual([])
+        await choose(w, 'import-vex-method', 'SBOM_ANALYSIS')
+        await tid(w, 'import-vex-mode').findComponent(NRadioGroup).vm.$emit('update:value', 'STAGE')
+        await flushPromises()
+        await rowEl(w, 0).find('[data-testid="import-vex-expand"]').trigger('click')
+        await flushPromises()
+        expect(duplicateKeys()).toEqual([])
+        await tid(w, 'import-vex-mode').findComponent(NRadioGroup).vm.$emit('update:value', 'AUTO_ACCEPT')
+        await flushPromises()
+        mutate.mockRejectedValueOnce(new Error('The file differs from the one previewed; preview it again'))
+        await applyButton(w).trigger('click')
+        await flushPromises()
+        expect(tid(w, 'import-vex-error').exists()).toBe(true)
+        await applyButton(w).trigger('click')
+        await flushPromises()
+        expect(tid(w, 'import-vex-result').exists()).toBe(true)
+        expect(duplicateKeys()).toEqual([])
+        w.unmount()
+    })
+
+    it('an error, then a preview over the limits with messages, then an error again', async () => {
+        const { w, duplicateKeys } = await watched()
+        mutate.mockRejectedValueOnce(new Error('Only CycloneDX JSON VEX and OpenVEX JSON can be imported here'))
+        await previewed(w)
+        expect(tid(w, 'import-vex-error').exists()).toBe(true)
+        previewAnswer = { ...PREVIEW, boundExceeded: true, errorMessages: ['too many entries', 'too many rows'] }
+        await tid(w, 'import-vex-preview').trigger('click')
+        await flushPromises()
+        expect(tid(w, 'import-vex-messages').exists()).toBe(true)
+        mutate.mockRejectedValueOnce(new Error('Not authorized'))
+        await tid(w, 'import-vex-preview').trigger('click')
+        await flushPromises()
+        expect(duplicateKeys()).toEqual([])
+        w.unmount()
+    })
+})

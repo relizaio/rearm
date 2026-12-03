@@ -7,7 +7,9 @@
         :mask-closable="false"
         data-testid="import-release-vex-modal"
     >
-        <n-space vertical :size="16">
+        <!-- Plain flex stacks, not n-space: naive-ui 2.45's n-space gives every item wrapper the same key, so a v-if
+             child that comes or goes among other items logs Vue's duplicate-key warning (FDAW-212 T-1). -->
+        <div class="vex-stack">
             <!-- 1. Choose -->
             <n-form label-placement="left" :label-width="170" size="small">
                 <n-form-item label="VEX file">
@@ -45,7 +47,7 @@
             </n-alert>
 
             <!-- 2. Preview -->
-            <template v-if="preview">
+            <div v-if="preview" class="vex-stack" data-testid="import-vex-preview-block">
                 <n-text data-testid="import-vex-summary">
                     {{ formatWords }}: {{ preview.statementsTotal }} {{ preview.statementsTotal === 1 ? 'entry' : 'entries' }},
                     {{ preview.rows.length }} {{ preview.rows.length === 1 ? 'row' : 'rows' }} for findings of this release
@@ -186,7 +188,7 @@
                         <n-text v-if="!discoveryMethod" depth="3" style="font-size: 12px;">Choose a discovery method to apply.</n-text>
                     </n-space>
                 </n-space>
-            </template>
+            </div>
 
             <n-alert v-if="result" type="success" data-testid="import-vex-result">
                 <div v-for="(line, i) in resultLines(result)" :key="i">{{ line }}</div>
@@ -198,7 +200,7 @@
                 </div>
                 <div v-for="(m, i) in result.errorMessages" :key="`e${i}`" class="vex-text">{{ m }}</div>
             </n-alert>
-        </n-space>
+        </div>
     </n-modal>
 </template>
 
@@ -376,6 +378,14 @@ async function runApply () {
 </script>
 
 <style scoped>
+.vex-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+.vex-stack > * {
+    max-width: 100%;
+}
 .vex-text {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
