@@ -614,3 +614,192 @@ describe('ReleaseSafetyContext safety class comparison (REQ-5811)', () => {
         expect(w.findComponent({ name: 'SafetyClassComparison' }).exists()).toBe(false)
     })
 })
+
+// The count of packages without a level, the live-view note and the unranked-scheme tag.
+describe('ReleaseSafetyContext count line, live-view note, unranked scheme', () => {
+    const comparison = { name: 'SafetyClassComparison', props: ['releaseUuid', 'view'], template: '<div data-testid="safety-class-comparison-stub"></div>' }
+    const stubs = { NTooltip: tooltip, Tooltip: tooltip, SafetyContextProposals: true, SafetyContextSourceModal: true,
+        SafetyClassComparison: comparison }
+    const LIVE = 'Live view, recomputed on every read; not part of finalized packages; levels accepted after'
+    const FALLBACK = `${LIVE} this release was created are included.`
+    const COUNT = '4 of 12 components declare no safety level'
+    const QUALIFIED = `${COUNT}; packages listed only in a BOM document that could not be analysed are not counted`
+
+    beforeEach(() => { query.mockReset() })
+    afterEach(() => { restoreWidth() })
+
+    async function mountWith (viewAnswer: () => Promise<any>) {
+        query.mockImplementation(({ query: doc }: any) => docName(doc) === 'GetSafetyContextReleaseSummary'
+            ? Promise.resolve({ data: { getSafetyContextReleaseSummary: { canRead: true, pending: 0 } } })
+            : viewAnswer())
+        const w = mount(ReleaseSafetyContext, { props: { orgUuid: 'org-1', releaseUuid: 'rel-1' }, global: { stubs } })
+        await flushPromises()
+        return w
+    }
+
+    const withView = (rows: any[], over: any = {}) =>
+        mountWith(() => Promise.resolve({ data: { getSafetyContextReleaseView: releaseView(rows, over) } }))
+
+    function el (w: any, id: string): Element {
+        const e = w.element.querySelector(`[data-testid="${id}"]`)
+        expect(e, id).not.toBeNull()
+        return e
+    }
+
+    function before (w: any, a: string, b: string): boolean {
+        return (el(w, a).compareDocumentPosition(el(w, b)) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+    }
+
+    // The [data-testid] nodes in document order, without those inside the not-verified box and the live-view note.
+    function testidsAfterNotVerified (w: any): string[] {
+        const all: Element[] = Array.from(w.element.querySelectorAll('[data-testid]'))
+        const box = el(w, 'safety-context-not-verified')
+        const live = w.element.querySelector('[data-testid="safety-live-view"]')
+        const kept = all.filter(n => !((box !== n && box.contains(n)) || (live && live !== n && live.contains(n))))
+        const ids = kept.map(n => n.getAttribute('data-testid') as string)
+        return ids.slice(ids.indexOf('safety-context-not-verified') + 1)
+    }
+
+    it('c1 the count line is plain text after the banners, before the comparison and the table', async () => {
+        const w = await withView([row({})], { inventoryComponentCount: 12, undeclaredComponentCount: 4 })
+        const line = w.find('[data-testid="safety-undeclared-count"]')
+        expect(line.text()).toBe(COUNT)
+        expect(line.element.closest('.n-alert')).toBeNull()
+        expect(before(w, 'safety-context-not-verified', 'safety-undeclared-count')).toBe(true)
+        expect(before(w, 'safety-undeclared-count', 'safety-context-records')).toBe(true)
+        expect(before(w, 'safety-undeclared-count', 'safety-class-comparison-stub')).toBe(true)
+
+        const p = await withView([row({})], {
+            productView: true, inventoryComponentCount: 12, undeclaredComponentCount: 4,
+            summary: [{ schemeKey: 'IEC-62304', level: 'Class B', releaseCount: 1, unrankedLevels: [] }],
+            hiddenReleaseCount: 1, hiddenLevelCount: 1, complete: false, incompleteReasons: ['HIDDEN_RELEASES']
+        })
+        expect(p.find('[data-testid="safety-undeclared-count"]').text()).toBe(COUNT)
+        expect(p.find('[data-testid="safety-undeclared-count"]').element.closest('.n-alert')).toBeNull()
+        expect(before(p, 'safety-context-banners', 'safety-undeclared-count')).toBe(true)
+        expect(before(p, 'safety-context-summary', 'safety-undeclared-count')).toBe(true)
+        expect(before(p, 'safety-undeclared-count', 'safety-class-comparison-stub')).toBe(true)
+        expect(before(p, 'safety-undeclared-count', 'safety-context-records')).toBe(true)
+    })
+
+    it('c2 no count line for 0 of 0, for null counts or without the fields', async () => {
+        const zero = await withView([], { inventoryComponentCount: 0, undeclaredComponentCount: 0 })
+        expect(zero.find('[data-testid="safety-undeclared-count"]').exists()).toBe(false)
+        const nulls = await withView([row({})], { inventoryComponentCount: null, undeclaredComponentCount: null })
+        expect(nulls.find('[data-testid="safety-undeclared-count"]').exists()).toBe(false)
+        const absent = await withView([row({})])
+        expect(absent.find('[data-testid="safety-undeclared-count"]').exists()).toBe(false)
+    })
+
+    it('c3 the live-view note comes right after the not-verified box, once the view has loaded', async () => {
+        const w = await withView([row({})], { releaseCreatedAt: '2026-03-04T10:00:00Z' })
+        expect(w.find('[data-testid="safety-live-view"]').text()).toBe(`${LIVE} 2026-03-04 are included.`)
+        expect(testidsAfterNotVerified(w)[0]).toBe('safety-live-view')
+
+        const p = await withView([row({})], { productView: true, releaseCreatedAt: '2026-03-04T10:00:00Z' })
+        const after = testidsAfterNotVerified(p)
+        expect(after[0]).toBe('safety-live-view')
+        expect(after[1]).toBe('safety-context-summary')
+
+        const plain = await withView([row({})])
+        expect(plain.find('[data-testid="safety-live-view"]').text()).toBe(FALLBACK)
+
+        const pending = await mountWith(() => new Promise(() => {}))
+        expect(pending.find('[data-testid="safety-context-not-verified"]').exists()).toBe(true)
+        expect(pending.find('[data-testid="safety-live-view"]').exists()).toBe(false)
+
+        const rejected = await mountWith(() => Promise.reject(new Error('Database error')))
+        expect(rejected.find('[data-testid="safety-records-error"]').exists()).toBe(true)
+        expect(rejected.find('[data-testid="safety-live-view"]').exists()).toBe(false)
+    })
+
+    it('c4 a custom-scheme level shows the unranked scheme tag, before the carried tag', async () => {
+        const custom = { levelNote: 'CUSTOM_SCHEME', schemeKey: 'CUSTOM:acme', levelNormalized: null, levelRaw: 'Gold' }
+        const w = await withView([row(custom)])
+        const cell = w.findAll('[data-col-key="levelRaw"]')[1]
+        expect(cell.find('[data-testid="safety-unranked-scheme"]').text()).toBe('unranked scheme')
+        expect(cell.text().startsWith('Gold')).toBe(true)
+
+        const plain = await withView([row({}), row({ uuid: 'r2', levelNote: 'UNMAPPED' })])
+        expect(plain.find('[data-testid="safety-unranked-scheme"]').exists()).toBe(false)
+
+        const carried = await withView([row({
+            ...custom, carried: true, componentPurl: 'pkg:generic/acme/pump@1.0.0', shownForPurl: 'pkg:generic/acme/pump@1.1.0'
+        })])
+        const both = carried.findAll('[data-col-key="levelRaw"]')[1]
+        expect(both.find('[data-testid="safety-unranked-scheme"]').exists()).toBe(true)
+        expect(both.find('[data-testid="safety-carried"]').exists()).toBe(true)
+        const unrankedTag = both.find('[data-testid="safety-unranked-scheme"]').element
+        const carriedTag = both.find('[data-testid="safety-carried"]').element
+        expect(unrankedTag.compareDocumentPosition(carriedTag) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+    })
+
+    it('c5 the summary line of a custom scheme with no ranked level says unranked scheme', async () => {
+        const w = await withView([row({})], {
+            productView: true, summary: [{ schemeKey: 'CUSTOM:acme', level: null, releaseCount: 0, unrankedLevels: ['Gold'] }]
+        })
+        expect(w.find('[data-testid="safety-summary-line"]').text()).toBe('CUSTOM:acme: unranked scheme (Gold)')
+    })
+
+    it('c6 hostile scheme keys, labels and creation values render as literal text', async () => {
+        const w = await withView([row({ levelNote: 'CUSTOM_SCHEME', schemeKey: 'CUSTOM:<b>s</b>', levelNormalized: null,
+            levelRaw: '<img src=x>' })], {
+            productView: true, releaseCreatedAt: '<b>x</b>',
+            summary: [{ schemeKey: 'CUSTOM:<b>s</b>', level: null, releaseCount: 0, unrankedLevels: ['<img src=x>'] }]
+        })
+        for (const id of ['safety-context-summary', 'safety-context-records', 'safety-live-view']) {
+            const n = w.find(`[data-testid="${id}"]`)
+            expect(n.exists(), id).toBe(true)
+            expect(n.find('b').exists(), id).toBe(false)
+            expect(n.find('img').exists(), id).toBe(false)
+        }
+        expect(w.find('[data-testid="safety-live-view"]').text()).toBe(FALLBACK)
+        expect(w.find('[data-testid="safety-summary-line"]').text()).toBe('CUSTOM:<b>s</b>: unranked scheme (<img src=x>)')
+        expect(w.find('[data-testid="safety-context-records"]').text()).toContain('<img src=x>')
+    })
+
+    it('c7 the view query asks for the three new fields', async () => {
+        await withView([row({})])
+        const call = query.mock.calls.find((c: any) => docName(c[0].query) === 'GetSafetyContextReleaseView')!
+        const body = call[0].query.loc.source.body
+        for (const f of ['inventoryComponentCount', 'undeclaredComponentCount', 'releaseCreatedAt']) expect(body).toContain(f)
+    })
+
+    it('c8 the SAFE-40 table layout holds with the count line, the note and a custom-scheme row', async () => {
+        const NARROW = [
+            ['componentPurl', 180], ['assetRefId', 110], ['schemeKey', 100], ['scope', 130], ['levelRaw', 150],
+            ['recordStatus', 120], ['acceptedVia', 140], ['issuerClassEffective', 110], ['sourceArtifact', 130]
+        ]
+        const WIDE = NARROW.map(([k, px]) => [k, k === 'componentPurl' ? 260 : px])
+        const over = { inventoryComponentCount: 12, undeclaredComponentCount: 4, releaseCreatedAt: '2026-03-04T10:00:00Z' }
+        const rows = [row({ levelNote: 'CUSTOM_SCHEME', schemeKey: 'CUSTOM:acme', levelNormalized: null, levelRaw: 'Gold' })]
+        for (const [px, scrollX, widths] of [[375, 1170, NARROW], [1280, 1250, WIDE]] as const) {
+            setWidth(px)
+            const w = await withView(rows, over)
+            expect(w.find('[data-testid="safety-undeclared-count"]').exists()).toBe(true)
+            expect(w.find('[data-testid="safety-live-view"]').exists()).toBe(true)
+            expect(w.find('[data-testid="safety-unranked-scheme"]').exists()).toBe(true)
+            const table = w.findComponent(NDataTable)
+            expect(table.props('scrollX')).toBe(scrollX)
+            expect(table.props('columns').map((c: any) => [c.key, c.width])).toEqual(widths)
+        }
+    })
+
+    it('c9 the count line beside the incomplete reasons', async () => {
+        const na = await withView([row({})], {
+            inventoryComponentCount: 12, undeclaredComponentCount: 4, complete: false, incompleteReasons: ['INVENTORY_NOT_ANALYSABLE']
+        })
+        expect(na.find('[data-testid="safety-undeclared-count"]').text()).toBe(QUALIFIED)
+        expect(before(na, 'safety-banner-INVENTORY_NOT_ANALYSABLE', 'safety-undeclared-count')).toBe(true)
+
+        const pending = { inventoryComponentCount: null, undeclaredComponentCount: null, complete: false,
+            incompleteReasons: ['INVENTORY_PENDING'], pendingInventoryReleaseCount: 1 }
+        const own = await withView([row({})], pending)
+        expect(own.find('[data-testid="safety-undeclared-count"]').exists()).toBe(false)
+        expect(own.find('[data-testid^="safety-banner-"]').exists()).toBe(false)
+
+        const product = await withView([row({})], { ...pending, productView: true })
+        expect(product.find('[data-testid="safety-undeclared-count"]').exists()).toBe(false)
+        expect(product.find('[data-testid="safety-banner-INVENTORY_PENDING"]').exists()).toBe(true)
+    })
+})
