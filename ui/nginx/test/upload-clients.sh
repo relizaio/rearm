@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # TPF-288: more rows for the UI nginx template, in the same set-up as upload-paths.sh (the nginx image
 # ui/Dockerfile ships, the real nginx_start.sh, upload-stub.js behind it), each with literal expectations:
-#   - the upload limit counts every client address apart (a second address is admitted while the first is full);
+#   - the upload limit counts every client address apart (a second address is admitted while the first is full;
+#     the second client is a container on the test network, and also 127.0.0.2 where nginx sees that apart);
 #   - a check that never answers, or whose connection never completes, is refused with the generic 500 page
 #     within the check's timeouts of 90 seconds, and nothing reaches the backend; a check that redirects is
 #     refused the same way; a slow check (4 seconds) is waited for;
@@ -14,7 +15,8 @@
 # timeout rows wait for the real timeouts, in the background). The second client address is 127.0.0.2, which curl binds
 # with --interface; where the docker network shows both addresses as one peer (the published port of a real docker
 # host does), the row reports SKIP, not ok; the connect timeout row reports SKIP where the network refuses
-# a connection to an unowned address at once. The other rows are unaffected.
+# a connection to an unowned address at once, or ends the attempt before nginx's 90 seconds (rootless docker
+# does after about 75; that row still requires the 500 page). The other rows are unaffected.
 set -eu
 
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -39,7 +41,7 @@ UI_HOLE="uihole-$SUFFIX"
 WORK="$(mktemp -d)"
 O="$WORK/out"
 cleanup() {
-    docker rm -f "$STUB" "$UI" "$UI_LIMIT" "$UI_DOWN" "$UI_HOLE" >/dev/null 2>&1 || true
+    docker rm -f "$STUB" "$UI" "$UI_LIMIT" "$UI_DOWN" "$UI_HOLE" "client-$SUFFIX" >/dev/null 2>&1 || true
     docker network rm "$NET" >/dev/null 2>&1 || true
     rm -rf "$WORK"
 }
@@ -167,19 +169,50 @@ HOLE_PID="${BG[0]}"
 BG=()
 
 echo "-- the upload limit counts each client address apart (limit 2 here)"
-# The peer address nginx sees for each client, from two small requests (small requests are not counted).
+# A second client inside the test network: a container whose own address nginx sees, wherever the published
+# port shows every host client as one peer (rootless docker does). It stays up; each request is a docker exec.
+CLIENT="client-$SUFFIX"
+docker run -d --name "$CLIENT" --network "$NET" "$NODE_IMAGE" node -e 'setInterval(() => {}, 1 << 30)' >/dev/null
+# net_send <id> <method> <path> [body bytes]: from that container straight to the limit's nginx on port 80; leaves
+# $O/<id>.code. The body, when given, is that many bytes with its length declared (a large upload from 1,000,000).
+net_send() {
+    docker exec -e TAG="$1" -e METHOD="$2" -e TARGET="http://$UI_LIMIT:80$3" -e BYTES="${4:-0}" "$CLIENT" node -e '
+const http = require("http")
+const body = Buffer.alloc(Number(process.env.BYTES), 120)
+const headers = { "X-Stub-Tag": process.env.TAG, "Content-Type": "application/octet-stream" }
+if (body.length) headers["Content-Length"] = body.length
+const r = http.request(process.env.TARGET, { method: process.env.METHOD, headers }, res => {
+    res.resume()
+    res.on("end", () => console.log(res.statusCode))
+})
+r.on("error", () => console.log("000"))
+r.end(body)' > "$O/$1.code" 2>"$O/$1.err" || echo 000 > "$O/$1.code"
+}
+# The peer address nginx sees for each client, from small requests (small requests are not counted).
 send pr1 "$UI_LIMIT" GET /api/x
 send pr2 "$UI_LIMIT" GET /api/x --interface 127.0.0.2
+net_send pr3 GET /api/x
 PEER1="$(peer_of pr1 "GET /api/x")"
 PEER2="$(peer_of pr2 "GET /api/x")"
+PEER3="$(peer_of pr3 "GET /api/x")"
 bg_send c1-1 "$UI_LIMIT" POST /graphql "${SLOW[@]}" "${OCTET[@]}" --data-binary "@$B2M"
 bg_send c1-2 "$UI_LIMIT" POST /graphql "${SLOW[@]}" "${OCTET[@]}" --data-binary "@$B2M"
 sleep 1
 send c1-same "$UI_LIMIT" POST /graphql "${OCTET[@]}" --data-binary "@$B2M"
 send c1-other "$UI_LIMIT" POST /graphql "${OCTET[@]}" --interface 127.0.0.2 --data-binary "@$B2M"
+net_send c1-net POST /graphql 2097152
+send c1-same2 "$UI_LIMIT" POST /graphql "${OCTET[@]}" --data-binary "@$B2M"
 wait_all
-start; expect_status c1-1 200; expect_status c1-2 200; expect_status c1-same 429
-verdict LIMIT "two slow uploads fill the limit of 2; a third from the same address is 429"
+start; expect_status c1-1 200; expect_status c1-2 200; expect_status c1-same 429; expect_status c1-same2 429
+verdict LIMIT "two slow uploads fill the limit of 2; a third from the same address is 429 (before and after the other clients)"
+if [ -z "$PEER3" ] || [ "$PEER1" = "$PEER3" ]; then
+    start; PROBLEMS=" nginx saw the peer [$PEER1] for the host and [$PEER3] for the container on the test network;"
+    verdict LIMIT "a third upload from a container on the test network"
+else
+    start; expect_status c1-net 200
+    expect_log c1-net "POST /graphql 2097152 noauth"
+    verdict LIMIT "a third upload from a container on the test network ($PEER3, not $PEER1) is admitted: not counted with the first client"
+fi
 if [ -z "$PEER1" ] || [ -z "$PEER2" ] || [ "$PEER1" = "$PEER2" ]; then
     echo "SKIP LIMIT a third upload from another client address: nginx saw the peer [$PEER1] and [$PEER2] for the two clients, so a second client cannot be told apart in this set-up"
 else
@@ -225,8 +258,19 @@ verdict CHECK "a check that never answers: 500 with the generic page after $((T1
 echo "-- a check whose connection never completes (started at the top of the script)"
 wait "$HOLE_PID" || true
 T2="$(cat "$O/hole.end" 2>/dev/null || echo 0)"
+# Who ended the connection attempt: nginx's own connect timeout logs upstream timed out; a network that gives up
+# first (rootless docker's user-mode network refuses after about 75 seconds) makes nginx log connect() failed.
+HOLE_END="$(docker logs "$UI_HOLE" 2>&1 | grep 'while connecting to upstream' | head -n 1 || true)"
 if [ "$HOLE_HANGS" = 0 ]; then
     echo "SKIP CHECK a check whose connection never completes: this network refuses a connection to 192.0.2.1 at once, so the connect timeout cannot be seen in this set-up"
+elif ! printf '%s' "$HOLE_END" | grep -q 'upstream timed out'; then
+    # The upload must still be refused with the 500 page; only the timing of nginx's timeout cannot be seen.
+    start; expect_status hole 500; expect_body_file hole "$GENERIC"
+    if [ -n "$PROBLEMS" ]; then
+        verdict CHECK "a check whose connection the network ends first: 500 with the generic page"
+    else
+        echo "SKIP CHECK a check whose connection never completes: the network ended the attempt after $((T2 - T3)) s, before nginx's connect timeout of 90 (nginx logged: $(printf '%s' "$HOLE_END" | sed -E 's/.*\[error\] [0-9#]+: [*][0-9]+ //; s/, client:.*//')), so the timeout cannot be seen in this set-up; the upload was refused with 500 and the generic page"
+    fi
 else
     start; expect_status hole 500; expect_body_file hole "$GENERIC"
     [ $((T2 - T3)) -ge 85 ] || PROBLEMS="$PROBLEMS refused after $((T2 - T3)) s, want about 90;"
