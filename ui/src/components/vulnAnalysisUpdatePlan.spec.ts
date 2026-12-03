@@ -44,7 +44,9 @@ async function save (w: any, label: string) {
     await flushPromises()
 }
 async function openCreate () {
-    const w = mount(Create, { props: { show: false, findingRow: ROW, orgUuid: 'o1' }, global })
+    // FDAW-222 T-12: release context, so Create defaults to RELEASE and offers the update plan
+    const w = mount(Create, { props: { show: false, findingRow: ROW, orgUuid: 'o1', releaseUuid: 'r1',
+        releaseVersion: '1.0.0' }, global })
     await w.setProps({ show: true })
     await flushPromises()
     await choose(w, 'Select analysis state', 'EXPLOITABLE')
