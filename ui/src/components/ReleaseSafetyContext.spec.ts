@@ -110,11 +110,17 @@ describe('SAFE-37 layout', () => {
         return w
     }
 
-    function ruleTexts (w: any): string[] {
-        return w.find('[data-testid="safety-context-rules"]').findAll('p').map((p: any) => p.text())
+    function rules (): Element | null {
+        return document.querySelector('[data-testid="safety-context-rules"]')
     }
 
-    it('t4 the info box is one line with a disclosure button that shows the rules in place', async () => {
+    function ruleTexts (): string[] {
+        return Array.from(rules()?.querySelectorAll('p') ?? []).map(p => p.textContent ?? '')
+    }
+
+    // SAFE-69 w4 (was t4): the rules moved from an inline region to a click popover beside the one line.
+    it('w4 the info box is one line; How levels apply opens the rules in a popover, closed on every mount', async () => {
+        document.body.innerHTML = ''
         const w = await attached(false)
         try {
             const text = w.find('[data-testid="safety-context-not-verified-text"]')
@@ -124,34 +130,35 @@ describe('SAFE-37 layout', () => {
             expect(button.text()).toBe('How levels apply')
             expect(button.attributes('tabindex')).not.toBe('-1')
             expect(button.attributes('aria-expanded')).toBe('false')
-            const region = w.find('[data-testid="safety-context-rules"]')
-            const controls = button.attributes('aria-controls')
-            expect(controls).toBeTruthy()
-            expect(controls).toBe(region.attributes('id'))
-            expect(w.find('[data-testid="safety-context-not-verified"]').element.contains(region.element)).toBe(true)
-            expect(button.element.compareDocumentPosition(region.element) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
-            expect(region.isVisible()).toBe(false)
-            expect(w.findComponent({ name: 'Popover' }).exists()).toBe(false)
-            for (const s of rulesSentences(false)) {
-                expect(text.text()).not.toContain(s)
-                expect(button.text()).not.toContain(s)
-            }
+            expect(button.attributes('aria-controls')).toBeTruthy()
+            expect(w.findComponent({ name: 'Popover' }).exists()).toBe(true)
+            expect(rules()).toBeNull()
+            expect(w.find('[data-testid="safety-context-not-verified"]').text())
+                .toBe('Declared by the issuer; not verified by ReARM.How levels apply')
+            for (const s of rulesSentences(false)) expect(document.body.textContent).not.toContain(s)
 
             await button.trigger('click')
+            await flushPromises()
             expect(button.attributes('aria-expanded')).toBe('true')
-            expect(w.find('[data-testid="safety-context-rules"]').isVisible()).toBe(true)
-            expect(ruleTexts(w)).toEqual(rulesSentences(false))
+            expect(rules()).not.toBeNull()
+            expect(rules()!.getAttribute('id')).toBe(button.attributes('aria-controls'))
+            expect(ruleTexts()).toEqual(rulesSentences(false))
+            expect(w.find('[data-testid="safety-context-not-verified"]').element.contains(rules())).toBe(false)
 
             await button.trigger('click')
+            await flushPromises()
             expect(button.attributes('aria-expanded')).toBe('false')
-            expect(w.find('[data-testid="safety-context-rules"]').isVisible()).toBe(false)
         } finally {
             w.unmount()
         }
+        document.body.innerHTML = ''
         const p = await attached(true)
         try {
-            await p.find('[data-testid="safety-context-rules-button"]').trigger('click')
-            expect(ruleTexts(p)).toEqual(rulesSentences(true))
+            const again = p.find('[data-testid="safety-context-rules-button"]')
+            expect(again.attributes('aria-expanded')).toBe('false')
+            await again.trigger('click')
+            await flushPromises()
+            expect(ruleTexts()).toEqual(rulesSentences(true))
         } finally {
             p.unmount()
         }
@@ -163,7 +170,7 @@ describe('SAFE-37 layout', () => {
         expect(table.attributes('data-testid')).toBe('safety-context-records')
         const cols: any[] = table.props('columns')
         expect(cols.map((c: any) => [c.key, c.width])).toEqual([
-            ['componentPurl', 260], ['assetRefId', 110], ['schemeKey', 100], ['scope', 130], ['levelRaw', 150],
+            ['componentPurl', 360], ['assetRefId', 110], ['schemeKey', 100], ['scope', 130], ['levelRaw', 150],
             ['recordStatus', 120], ['acceptedVia', 140], ['issuerClassEffective', 110], ['sourceArtifact', 130]
         ])
         for (const c of cols) {
@@ -176,7 +183,8 @@ describe('SAFE-37 layout', () => {
         expect(cols[cols.length - 1].key).toBe('sourceArtifact')
         expect(cols[cols.length - 1].fixed).toBe('right')
         expect(cols.filter((c: any) => c.fixed).length).toBe(1)
-        expect(table.props('scrollX')).toBe(1250)
+        // SAFE-69 w5: Component 360 (was 260), so 1350 (was 1250) and 1470 on a product (was 1370).
+        expect(table.props('scrollX')).toBe(1350)
         expect(table.props('scrollX')).toBe(columnsScrollX(cols))
         const sourceCells = w.findAll('td[data-col-key="sourceArtifact"]')
         expect(sourceCells.length).toBeGreaterThan(0)
@@ -187,7 +195,7 @@ describe('SAFE-37 layout', () => {
         const pCols: any[] = pTable.props('columns')
         expect(pCols[0].key).toBe('appliesToRelease')
         expect(pCols[0].width).toBe(120)
-        expect(pTable.props('scrollX')).toBe(1370)
+        expect(pTable.props('scrollX')).toBe(1470)
     })
 })
 
@@ -221,8 +229,8 @@ describe('SAFE-40 phone width', () => {
 
     function expectWide (w: any) {
         const cols = columns(w)
-        expect(table(w).props('scrollX')).toBe(1250)
-        expect(cols.find((c: any) => c.key === 'componentPurl').width).toBe(260)
+        expect(table(w).props('scrollX')).toBe(1350)
+        expect(cols.find((c: any) => c.key === 'componentPurl').width).toBe(360)
         expect(cols[cols.length - 1].key).toBe('sourceArtifact')
         expect(cols[cols.length - 1].fixed).toBe('right')
         const source = w.findAll('td[data-col-key="sourceArtifact"]')
@@ -371,12 +379,25 @@ describe('ReleaseSafetyContext device view (product release)', () => {
 
     const product = (rows: any[], over: any = {}) => mounted(rows, { productView: true, ...over })
 
-    it('non-product view: no "Release" column, no summary card, no banner', async () => {
+    // SAFE-69 w1 (was "no summary card"): a component view shows the card, in its own forms.
+    it('w1 non-product view: the summary card without a release count, no "Release" column, no banner', async () => {
         const w = await mounted([row({})], { incompleteReasons: ['READ_CAP'], complete: false })
         expect(w.find('[data-col-key="appliesToRelease"]').exists()).toBe(false)
-        expect(w.find('[data-testid="safety-context-summary"]').exists()).toBe(false)
+        expect(w.find('[data-testid="safety-context-summary"]').text()).toContain('Most stringent level per scheme')
+        expect(w.find('[data-testid="safety-summary-empty"]').text())
+            .toBe('No safety integrity levels are shown, but the levels of this release are incomplete: some may be missing.')
         expect(w.find('[data-testid^="safety-banner-"]').exists()).toBe(false)
-        expect(w.text()).toContain('Levels come from SAFETY_CONTEXT')
+        // The rule sentences are in the How levels apply popover now (w4), not inline.
+        expect(w.text()).not.toContain('Levels come from SAFETY_CONTEXT')
+
+        const ranked = await mounted([row({})], {
+            summary: [{ schemeKey: 'IEC-62304', level: 'Class C', levelRank: 2, releaseCount: 1, recordCount: 1, unrankedLevels: [] }]
+        })
+        expect(ranked.find('[data-testid="safety-summary-line"]').text()).toBe('IEC-62304: Class C')
+        expect(ranked.find('[data-col-key="appliesToRelease"]').exists()).toBe(false)
+
+        const empty = await mounted([row({})])
+        expect(empty.find('[data-testid="safety-summary-empty"]').text()).toBe('No safety integrity levels apply to this release.')
     })
 
     it('product view: the "Release" column, the summary card and a HIDDEN_RELEASES banner', async () => {
@@ -400,7 +421,8 @@ describe('ReleaseSafetyContext device view (product release)', () => {
         expect(w.find('[data-testid="safety-summary-line"]').text()).toBe('IEC-62304: Class C (1 release)')
         expect(w.find('[data-testid="safety-banner-HIDDEN_RELEASES"]').text()).toBe('1 component release(s) are not visible to you;'
             + ' 2 level(s) on them are not shown. The most stringent level of this product may be higher than shown.')
-        expect(w.text()).toContain('This is a product release.')
+        // The rule sentences are in the How levels apply popover now (w4), not inline.
+        expect(w.text()).not.toContain('This is a product release.')
         expect(w.text()).not.toContain('Levels come from SAFETY_CONTEXT')
     })
 
@@ -527,12 +549,13 @@ describe('ReleaseSafetyContext access and load errors', () => {
 describe('ReleaseSafetyContext not-analysable BOM banner (w3)', () => {
     beforeEach(() => { query.mockReset() })
 
-    it('shows the non-product text and no summary card in a non-product view', async () => {
+    it('shows the non-product text and the component summary card in a non-product view', async () => {
         const w = await mounted([row({})], { incompleteReasons: ['INVENTORY_NOT_ANALYSABLE'], complete: false })
         expect(w.find('[data-testid="safety-banner-INVENTORY_NOT_ANALYSABLE"]').text()).toBe('The SBOM of this release'
             + ' includes a BOM document that could not be analysed; levels for packages listed only in it are not shown.'
             + ' The most stringent level of this release may be higher than shown.')
-        expect(w.find('[data-testid="safety-context-summary"]').exists()).toBe(false)
+        expect(w.find('[data-testid="safety-summary-empty"]').text())
+            .toBe('No safety integrity levels are shown, but the levels of this release are incomplete: some may be missing.')
     })
 
     it('still shows no banner for READ_CAP in a non-product view', async () => {
@@ -554,6 +577,88 @@ describe('ReleaseSafetyContext not-analysable BOM banner (w3)', () => {
         await mounted([row({})])
         const call = query.mock.calls.find((c: any) => docName(c[0].query) === 'GetSafetyContextReleaseView')!
         expect(call[0].query.loc.source.body).toContain('notAnalysableInventoryReleaseCount')
+    })
+})
+
+// SAFE-69: the count line's own-entry label (w3) and the summary card's loading and failure states (w6, w7).
+describe('SAFE-69 count label and summary card states', () => {
+    const comparison = { name: 'SafetyClassComparison', props: ['releaseUuid', 'view'], template: '<div data-testid="safety-class-comparison-stub"></div>' }
+    const stubs = { NTooltip: tooltip, Tooltip: tooltip, SafetyContextProposals: true, SafetyContextSourceModal: true,
+        SafetyClassComparison: comparison }
+    const S5 = 'No safety integrity levels apply to this release.'
+
+    beforeEach(() => { query.mockReset() })
+
+    async function mountWith (viewAnswer: () => Promise<any>) {
+        query.mockImplementation(({ query: doc }: any) => docName(doc) === 'GetSafetyContextReleaseSummary'
+            ? Promise.resolve({ data: { getSafetyContextReleaseSummary: { canRead: true, pending: 0 } } })
+            : viewAnswer())
+        const w = mount(ReleaseSafetyContext, { props: { orgUuid: 'org-1', releaseUuid: 'rel-1' }, global: { stubs } })
+        await flushPromises()
+        return w
+    }
+
+    const withView = (over: any) =>
+        mountWith(() => Promise.resolve({ data: { getSafetyContextReleaseView: releaseView([row({})], over) } }))
+    const countLine = (w: any) => w.find('[data-testid="safety-undeclared-count"]').text()
+
+    it('w3 the count line names the release itself only when its own entry is among the undeclared', async () => {
+        const own = await withView({ inventoryComponentCount: 4, undeclaredComponentCount: 3, selfComponentCount: 1,
+            selfUndeclaredComponentCount: 1 })
+        expect(countLine(own)).toBe('3 of 4 components declare no safety level (incl. this release)')
+        const product = await withView({ productView: true, inventoryComponentCount: 4, undeclaredComponentCount: 3,
+            selfComponentCount: 1, selfUndeclaredComponentCount: 1 })
+        expect(countLine(product)).toBe('3 of 4 components declare no safety level (incl. 1 entry for a component release)')
+        const declared = await withView({ inventoryComponentCount: 2, undeclaredComponentCount: 1, selfComponentCount: 1,
+            selfUndeclaredComponentCount: 0 })
+        expect(countLine(declared)).toBe('1 of 2 components declares no safety level')
+    })
+
+    it('w3b the view query asks for the self counts and the own-entry flag', async () => {
+        await withView({})
+        const call = query.mock.calls.find((c: any) => docName(c[0].query) === 'GetSafetyContextReleaseView')!
+        const body = call[0].query.loc.source.body
+        for (const f of ['selfComponentCount', 'selfUndeclaredComponentCount', 'fromOwnEntryOnly']) expect(body).toContain(f)
+    })
+
+    it('w6 no card while the first read is pending or after it failed, product and component view alike', async () => {
+        const pending = await mountWith(() => new Promise(() => {}))
+        expect(pending.find('[data-testid="safety-context-summary"]').exists()).toBe(false)
+        expect(pending.text()).not.toContain(S5)
+
+        const rejected = await mountWith(() => Promise.reject(new Error('Database error')))
+        expect(rejected.find('[data-testid="safety-records-error"]').exists()).toBe(true)
+        expect(rejected.find('[data-testid="safety-context-summary"]').exists()).toBe(false)
+        expect(rejected.text()).not.toContain(S5)
+        expect(rejected.text()).not.toContain('No safety integrity levels apply to this product release')
+
+        for (const productView of [true, false]) {
+            const loaded = await withView({ productView })
+            expect(loaded.find('[data-testid="safety-context-summary"]').exists(), String(productView)).toBe(true)
+        }
+    })
+
+    it('w7 a later failed read hides the card and gives the comparison no view; a good read brings it back', async () => {
+        let views = 0
+        const answers: Array<() => Promise<any>> = [
+            () => Promise.resolve({ data: { getSafetyContextReleaseView: releaseView([row({})], {
+                summary: [{ schemeKey: 'IEC-62304', level: 'Class C', releaseCount: 1, unrankedLevels: [] }] }) } }),
+            () => Promise.reject(new Error('Database error')),
+            () => Promise.resolve({ data: { getSafetyContextReleaseView: releaseView([row({})]) } })
+        ]
+        const w = await mountWith(() => answers[views++]())
+        expect(w.find('[data-testid="safety-summary-line"]').text()).toBe('IEC-62304: Class C')
+        const checkbox = w.findComponent(NCheckbox as any)
+        await checkbox.vm.$emit('update:checked', true)
+        await flushPromises()
+        expect(w.find('[data-testid="safety-records-error"]').exists()).toBe(true)
+        expect(w.find('[data-testid="safety-context-summary"]').exists()).toBe(false)
+        expect(w.findComponent({ name: 'SafetyClassComparison' }).props('view')).toBeNull()
+        await checkbox.vm.$emit('update:checked', false)
+        await flushPromises()
+        // NAlert leaves through its own transition, so the card and the comparison's view show the recovery.
+        expect(w.findComponent({ name: 'SafetyClassComparison' }).props('view')).not.toBeNull()
+        expect(w.find('[data-testid="safety-summary-empty"]').text()).toBe(S5)
     })
 })
 
@@ -770,10 +875,10 @@ describe('ReleaseSafetyContext count line, live-view note, unranked scheme', () 
             ['componentPurl', 180], ['assetRefId', 110], ['schemeKey', 100], ['scope', 130], ['levelRaw', 150],
             ['recordStatus', 120], ['acceptedVia', 140], ['issuerClassEffective', 110], ['sourceArtifact', 130]
         ]
-        const WIDE = NARROW.map(([k, px]) => [k, k === 'componentPurl' ? 260 : px])
+        const WIDE = NARROW.map(([k, px]) => [k, k === 'componentPurl' ? 360 : px])
         const over = { inventoryComponentCount: 12, undeclaredComponentCount: 4, releaseCreatedAt: '2026-03-04T10:00:00Z' }
         const rows = [row({ levelNote: 'CUSTOM_SCHEME', schemeKey: 'CUSTOM:acme', levelNormalized: null, levelRaw: 'Gold' })]
-        for (const [px, scrollX, widths] of [[375, 1170, NARROW], [1280, 1250, WIDE]] as const) {
+        for (const [px, scrollX, widths] of [[375, 1170, NARROW], [1280, 1350, WIDE]] as const) {
             setWidth(px)
             const w = await withView(rows, over)
             expect(w.find('[data-testid="safety-undeclared-count"]').exists()).toBe(true)
