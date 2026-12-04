@@ -45,6 +45,28 @@
                 {{ stateGuidance }}
             </n-alert>
 
+            <div v-if="awarenessShown" style="margin: -8px 0 16px 180px;" data-testid="awareness-block">
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                    <span data-testid="awareness-line">{{ awarenessText(awareness) }}</span>
+                    <n-tag size="small" :bordered="false" data-testid="awareness-source">{{ awarenessSourceLabel }}</n-tag>
+                    <n-button
+                        v-if="canWrite"
+                        size="tiny"
+                        secondary
+                        data-testid="awareness-edit"
+                        @click="openAwarenessEdit"
+                    >
+                        {{ AWARENESS_EDIT_TITLE }}
+                    </n-button>
+                </div>
+                <div v-if="awarenessLater" data-testid="awareness-later" style="font-size: 12px; opacity: 0.85;">
+                    {{ awarenessLater }}
+                </div>
+                <div v-if="awarenessReasonShown" data-testid="awareness-reason" style="font-size: 12px; opacity: 0.85;">
+                    Reason: {{ awareness?.reason }}
+                </div>
+            </div>
+
             <div
                 v-if="assessmentShown && requiredLegend"
                 data-testid="assessment-required-legend"
@@ -227,6 +249,9 @@
                             @update:value="onAcceptabilityChange"
                         />
                     </n-form-item>
+                    <n-form-item v-if="awarenessNotAcceptable" :show-label="false">
+                        <div style="margin-left: 180px;" data-testid="awareness-not-acceptable">{{ awarenessNotAcceptable }}</div>
+                    </n-form-item>
 
                     <n-form-item path="patchDisposition" :show-require-mark="(assessmentShown && required.patchDisposition) || undefined">
                         <template #label>
@@ -349,6 +374,54 @@
             </template>
         </n-modal>
 
+        <n-modal
+            v-model:show="awarenessEditVisible"
+            preset="dialog"
+            :show-icon="false"
+            :title="AWARENESS_EDIT_TITLE"
+            style="width: 40%;"
+            data-testid="awareness-edit-dialog"
+        >
+            <p data-testid="awareness-edit-text">{{ AWARENESS_EDIT_TEXT }}</p>
+            <n-form-item label="Awareness date" label-placement="top" :show-feedback="false">
+                <n-date-picker
+                    v-model:formatted-value="awarenessEditDate"
+                    type="date"
+                    value-format="yyyy-MM-dd"
+                    :is-date-disabled="(ts: number) => awarenessDateDisabled(ts, Date.now())"
+                    data-testid="awareness-edit-date"
+                />
+            </n-form-item>
+            <div v-if="awarenessHint" data-testid="awareness-advisory" style="margin: 8px 0;">
+                <div data-testid="awareness-advisory-text">{{ awarenessHint.text }}</div>
+                <div v-if="awarenessHint.disclosed" data-testid="awareness-advisory-disclosed">{{ awarenessHint.disclosed }}</div>
+                <n-button size="tiny" secondary data-testid="awareness-use-advisory" @click="useAdvisoryDate">Use this date</n-button>
+            </div>
+            <n-form-item label="Reason" label-placement="top" :show-feedback="false">
+                <n-input
+                    v-model:value="awarenessEditReason"
+                    data-testid="awareness-edit-reason"
+                    placeholder="Why the date is changed"
+                    :maxlength="MAX_AWARENESS_REASON_LENGTH"
+                    show-count
+                />
+            </n-form-item>
+            <template #action>
+                <div style="display: flex; gap: 8px;">
+                    <n-button data-testid="awareness-edit-cancel" @click="awarenessEditVisible = false">Cancel</n-button>
+                    <n-button
+                        type="primary"
+                        data-testid="awareness-edit-confirm"
+                        :disabled="!awarenessEditDate || !awarenessEditReason.trim()"
+                        :loading="awarenessSaving"
+                        @click="confirmAwarenessEdit"
+                    >
+                        Save awareness date
+                    </n-button>
+                </div>
+            </template>
+        </n-modal>
+
         <n-alert
             v-if="assessmentShown && missingText"
             type="warning"
@@ -378,7 +451,7 @@ export default {
 <script lang="ts" setup>
 import { ref, computed, watch } from 'vue'
 import { useStore } from 'vuex'
-import { NModal, NForm, NFormItem, NSelect, NInput, NButton, NSpace, NDynamicInput, NAlert, NCheckbox, useNotification, FormInst, FormItemRule, FormRules } from 'naive-ui'
+import { NModal, NForm, NFormItem, NSelect, NInput, NButton, NSpace, NDynamicInput, NAlert, NCheckbox, NDatePicker, NTag, useNotification, FormInst, FormItemRule, FormRules } from 'naive-ui'
 import gql from 'graphql-tag'
 import graphqlClient from '@/utils/graphql'
 import {
@@ -397,6 +470,17 @@ import {
     UPDATE_PLAN_NOT_NEEDED_NOTE
 } from '@/constants/vulnAnalysis'
 import {
+    advisoryHint,
+    AWARENESS_EDIT_TEXT,
+    AWARENESS_EDIT_TITLE,
+    AWARENESS_SOURCE_LABELS,
+    awarenessDateDisabled,
+    awarenessDate,
+    awarenessLaterText,
+    awarenessNotAcceptableText,
+    awarenessText,
+    MAX_AWARENESS_REASON_LENGTH,
+    type AwarenessRecord,
     ASSESSMENT_REQUIREMENTS,
     assessmentFieldsAvailable,
     assessmentInputOf,
@@ -430,7 +514,7 @@ import {
 import { conclusionAllowedAtScope, withoutConclusionAt } from '@/utils/analysisScope'
 import { fdaPremarketOffered } from '@/utils/fdaPremarketSwitch'
 import { FIELD_HELP, STATE_GUIDANCE } from '@/constants/vulnAnalysisFieldHelp'
-import { clearVulnAnalysisConclusionMutation } from '@/utils/vulnAnalysisQueries'
+import { clearVulnAnalysisConclusionMutation, updateVulnAnalysisAwarenessMutation } from '@/utils/vulnAnalysisQueries'
 import FieldLabel from './FieldLabel.vue'
 import { analysisScopeLabel } from '@/utils/findingAnalysisLabels'
 
@@ -608,6 +692,71 @@ watch(() => props.show, (open) => { if (open) reconfirmConclusion.value = false 
 const conclusionStamp = computed(() => conclusionStampText(props.analysisRecord?.conclusionRecord))
 const carried = computed(() => conclusionCarried(props.analysisRecord, formData.value.state))
 const carriedText = computed(() => conclusionCarriedText(props.analysisRecord?.conclusionRecord))
+
+// FDAW-226 3.7: the awareness date of the record as opened (Pro), and its change with a required reason (writers)
+const awareness = computed<AwarenessRecord | null>(() => props.analysisRecord?.awareness || null)
+const awarenessShown = computed(() => assessmentShown.value && !!awareness.value)
+const awarenessSourceLabel = computed(() => {
+    const source = awareness.value?.source || ''
+    return AWARENESS_SOURCE_LABELS[source] || source
+})
+const awarenessLater = computed(() => awarenessShown.value ? awarenessLaterText(awareness.value) : null)
+const awarenessReasonShown = computed(() => awarenessShown.value && !!awareness.value?.reason)
+const awarenessNotAcceptable = computed(() => awarenessShown.value
+    && assessmentForm.value.residualRiskAcceptability === 'NOT_ACCEPTABLE' ? awarenessNotAcceptableText(awareness.value) : null)
+const awarenessEditVisible = ref(false)
+const awarenessEditDate = ref<string | null>(null)
+const awarenessEditReason = ref('')
+const awarenessSaving = ref(false)
+const advisoryPublished = ref<string | null>(null)
+const awarenessHint = computed(() => advisoryHint(awareness.value, advisoryPublished.value))
+const openAwarenessEdit = async () => {
+    awarenessEditDate.value = awareness.value?.at ? awarenessDate(awareness.value.at) : null
+    awarenessEditReason.value = ''
+    advisoryPublished.value = null
+    awarenessEditVisible.value = true
+    const record = props.analysisRecord
+    if (record?.findingType !== 'VULNERABILITY' || !record?.org || !record?.findingId) return
+    try {
+        const response = await graphqlClient.query<{ vulnerabilityRecordDetails: { published?: string | null } | null }>({
+            query: gql`query vulnerabilityRecordPublished($orgUuid: ID!, $vulnId: String!) {
+                vulnerabilityRecordDetails(orgUuid: $orgUuid, vulnId: $vulnId) { published }
+            }`,
+            variables: { orgUuid: record.org, vulnId: record.findingId },
+            fetchPolicy: 'no-cache'
+        })
+        advisoryPublished.value = response?.data?.vulnerabilityRecordDetails?.published || null
+    } catch {
+        advisoryPublished.value = null
+    }
+}
+const useAdvisoryDate = () => {
+    if (awarenessHint.value) awarenessEditDate.value = awarenessHint.value.date
+}
+const confirmAwarenessEdit = async () => {
+    const reason = awarenessEditReason.value.trim()
+    const date = awarenessEditDate.value
+    if (!reason || !date || !props.analysisRecord?.uuid) return
+    awarenessSaving.value = true
+    try {
+        const response = await graphqlClient.mutate<{ updateVulnAnalysisAwareness: any }>({
+            mutation: gql(updateVulnAnalysisAwarenessMutation()),
+            variables: { analysisUuid: props.analysisRecord.uuid, date, reason }
+        })
+        notification.success({ content: 'Awareness date changed', duration: 3000 })
+        emit('updated', response.data?.updateVulnAnalysisAwareness)
+        awarenessEditVisible.value = false
+        isVisible.value = false
+    } catch (error: any) {
+        notification.error({
+            content: 'Failed to change the awareness date',
+            meta: error?.message || 'Unknown error',
+            duration: 5000
+        })
+    } finally {
+        awarenessSaving.value = false
+    }
+}
 
 /** The assessment keys to merge into the input, or null when the controls are refused (shown on the form). */
 const assessmentInput = (): Record<string, unknown> | null => {

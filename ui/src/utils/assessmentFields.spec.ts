@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect } from 'vitest'
+import * as A from './assessmentFields'
 import {
     DISCOVERY_METHOD_OPTIONS,
     MAX_CONTROLS,
@@ -905,5 +906,88 @@ describe('edition, record fill and history lines', () => {
             'Risk control: Planned update (not yet in place): next release'
         ])
         expect(assessmentSummaryLines({ state: 'IN_TRIAGE', controls: [] })).toEqual([])
+    })
+})
+
+describe('FDAW-226 T-11: the awareness date', () => {
+    const REC = (over: Partial<A.AwarenessRecord> = {}): A.AwarenessRecord => ({ at: '2026-11-20T00:00:00.000000Z',
+        source: 'MANUAL', reason: 'Supplier email', derived: false, firstSeenAt: '2026-10-01T08:00:00.000000Z',
+        firstSeenSource: 'FIRST_ATTRIBUTED', laterThanFirstSeen: false, ...over })
+
+    it('labels exactly the seven sources', () => {
+        expect(A.AWARENESS_SOURCE_LABELS).toEqual({
+            FIRST_ATTRIBUTED: 'First seen on this device',
+            SUPPLIER_VEX_RECEIVED: 'Supplier VEX received',
+            OWN_VEX_RECEIVED: 'Own VEX received',
+            FIRST_RECORDED: 'First recorded in ReARM',
+            ADVISORY_PUBLISHED: 'Advisory published',
+            MANUAL: 'Edited',
+            LEGACY_ESTIMATED: 'Estimated (recorded before awareness tracking)'
+        })
+    })
+
+    it('awarenessText, awarenessLaterText and awarenessNotAcceptableText', () => {
+        expect(A.awarenessText(REC())).toBe('Aware since 2026-11-20')
+        expect(A.awarenessText(null)).toBeNull()
+        expect(A.awarenessLaterText(REC())).toBeNull()
+        expect(A.awarenessLaterText(REC({ laterThanFirstSeen: true })))
+            .toBe('Later than ReARM first saw this finding (2026-10-01)')
+        expect(A.awarenessNotAcceptableText(REC())).toBe('Aware since 2026-11-20. Correct it if you learned of this earlier.')
+        expect(A.awarenessNotAcceptableText(undefined)).toBeNull()
+        expect(A.MAX_AWARENESS_REASON_LENGTH).toBe(512)
+    })
+
+    it('advisoryHint', () => {
+        expect(A.advisoryHint(REC(), '2026-11-10T00:00:00Z'))
+            .toEqual({ text: 'Advisory published 2026-11-10, 10 days earlier', disclosed: null, date: '2026-11-10' })
+        expect(A.advisoryHint(REC(), '2026-09-01T12:00:00Z')).toEqual({
+            text: 'Advisory published 2026-09-01, 80 days earlier',
+            disclosed: 'Publicly disclosed 2026-09-01; an auditor may ask why awareness is later.',
+            date: '2026-09-01'
+        })
+        expect(A.advisoryHint(REC(), '2026-11-25T00:00:00Z')).toBeNull()
+        expect(A.advisoryHint(REC(), '2026-11-20T23:00:00Z')).toBeNull()
+        expect(A.advisoryHint(REC(), null)).toBeNull()
+        expect(A.advisoryHint(null, '2026-11-10T00:00:00Z')).toBeNull()
+    })
+
+    describe('awarenessDateDisabled across zones (round 2, F-5)', () => {
+        let saved: string | undefined
+        beforeEach(() => { saved = process.env.TZ })
+        afterEach(() => { if (saved === undefined) delete process.env.TZ; else process.env.TZ = saved })
+        const cell = (y: number, m: number, d: number) => new Date(y, m - 1, d).getTime()
+        const cases: Array<[string, number, string, Array<[number, number, number, boolean]>]> = [
+            ['Asia/Tokyo', -540, '2026-12-03T20:00:00Z', [[2026, 12, 3, false], [2026, 12, 4, true]]],
+            ['America/New_York', 300, '2026-12-04T03:30:00Z', [[2026, 12, 4, false], [2026, 12, 5, true]]],
+            ['UTC', 0, '2026-12-03T10:00:00Z', [[2026, 12, 3, false], [2026, 12, 4, true]]]
+        ]
+        it.each(cases)('%s', (zone, offset, now, cells) => {
+            process.env.TZ = zone
+            expect(new Date(2026, 11, 4).getTimezoneOffset()).toBe(offset)
+            for (const [y, m, d, disabled] of cells) {
+                expect(A.awarenessDateDisabled(cell(y, m, d), Date.parse(now)), `${y}-${m}-${d}`).toBe(disabled)
+            }
+        })
+    })
+
+    it('assessmentSummaryLines of an entry with awarenessEdit, with and without a name', () => {
+        const entry = { awarenessAt: '2026-08-01T00:00:00.000000Z', awarenessSource: 'MANUAL', awarenessReason: 'Minutes',
+            awarenessEdit: { editedBy: 'u1', editedByName: 'Ana' } }
+        expect(A.assessmentSummaryLines(entry)).toEqual(['Awareness date changed to 2026-08-01 by Ana: Minutes'])
+        expect(A.assessmentSummaryLines({ ...entry, awarenessEdit: { editedBy: 'u1', editedByName: null } }))
+            .toEqual(['Awareness date changed to 2026-08-01 by a user: Minutes'])
+        expect(A.assessmentSummaryLines({ ...entry, awarenessEdit: null })).toEqual([])
+        expect(A.assessmentSummaryLines({ ...entry, awarenessEdit: { editedBy: 'u1', editedByName: 'Ana' },
+            conclusionWithdrawal: { reason: 'x', withdrawnByName: 'Bo' } })[1])
+            .toBe('Awareness date changed to 2026-08-01 by Ana: Minutes')
+    })
+
+    it('none of the new texts holds a banned word (FDAW-214 list)', () => {
+        const banned = /signed|approved|authorized|\bSign\b|critical|Known unacceptable|reportable/i
+        const r = REC({ laterThanFirstSeen: true })
+        const texts = [...Object.values(A.AWARENESS_SOURCE_LABELS), A.AWARENESS_EDIT_TITLE, A.AWARENESS_EDIT_TEXT,
+            A.awarenessText(r), A.awarenessLaterText(r), A.awarenessNotAcceptableText(r),
+            A.advisoryHint(r, '2026-01-01T00:00:00Z')?.text, A.advisoryHint(r, '2026-01-01T00:00:00Z')?.disclosed]
+        for (const t of texts) expect(t).not.toMatch(banned)
     })
 })
