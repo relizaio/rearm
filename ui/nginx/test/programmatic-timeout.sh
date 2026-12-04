@@ -20,9 +20,9 @@ TEMPLATE="${NGINX_TEMPLATE:-$UI_DIR/nginx/default.conf.template}"
 TEMPLATE="$(cd "$(dirname "$TEMPLATE")" && pwd)/$(basename "$TEMPLATE")"
 PAGES="$UI_DIR/public/error_pages"
 
-IMAGE="$(sed -n 's/^FROM \(nginx:[^ ]*\) AS artifact-stage$/\1/p' "$UI_DIR/Dockerfile")"
+IMAGE="$(sed -n 's/^FROM \(nginx:[^ ]*\) AS runtime-base$/\1/p' "$UI_DIR/Dockerfile")"
 if [ -z "$IMAGE" ]; then
-    echo "FAIL: no 'FROM nginx:... AS artifact-stage' line in $UI_DIR/Dockerfile" >&2
+    echo "FAIL: no 'FROM nginx:... AS runtime-base' line in $UI_DIR/Dockerfile" >&2
     exit 1
 fi
 NODE_IMAGE="$(sed -n 's/^FROM \(node:[^ ]*\) AS build-stage$/\1/p' "$UI_DIR/Dockerfile")"
@@ -42,11 +42,12 @@ UI_EMPTY="uiempty-$SUFFIX"
 UI_SHORT="uishort-$SUFFIX"
 UI_MIN="uimin-$SUFFIX"
 UI_MAX="uimax-$SUFFIX"
+UI_TOKEN="uitoken-$SUFFIX"
 REFUSED="uirefused-$SUFFIX"
 WORK="$(mktemp -d)"
 
 cleanup() {
-    docker rm -f "$STUB" "$UI_DEFAULT" "$UI_EMPTY" "$UI_SHORT" "$UI_MIN" "$UI_MAX" "$REFUSED" >/dev/null 2>&1 || true
+    docker rm -f "$STUB" "$UI_DEFAULT" "$UI_EMPTY" "$UI_SHORT" "$UI_MIN" "$UI_MAX" "$UI_TOKEN" "$REFUSED" >/dev/null 2>&1 || true
     docker network rm "$NET" >/dev/null 2>&1 || true
     rm -rf "$WORK"
 }
@@ -102,8 +103,8 @@ docker run -d --name "$STUB" --network "$NET" -p 127.0.0.1::8086 "$NODE_IMAGE" n
 wait_for "$STUB" "http://127.0.0.1:$(host_port "$STUB" 8086)/" 200
 
 # 2. The UI nginx through the real start script, so its default and its guard run on this image.
-#    MAX_BODY_SIZE and REARM_PRODUCT_VERSION are not set: the script's sed -i steps do not run
-#    against the read-only mounts. Extra docker run arguments (the PROGRAMMATIC_API_TIMEOUT line)
+#    REARM_PRODUCT_VERSION is not set, so the script's sed -i over the UI assets does not run against
+#    the read-only mount; MAX_BODY_SIZE and the other TPF-288 settings take the script's defaults. Extra docker run arguments (the PROGRAMMATIC_API_TIMEOUT line)
 #    follow the name; with -d the container runs detached, without it the run waits for the exit.
 ui_args() { # extra docker run arguments ...
     UI_ARGS=(--network "$NET"
@@ -126,11 +127,14 @@ run_ui "$UI_EMPTY" -e PROGRAMMATIC_API_TIMEOUT=
 run_ui "$UI_SHORT" -e PROGRAMMATIC_API_TIMEOUT=2
 run_ui "$UI_MIN" -e PROGRAMMATIC_API_TIMEOUT=1
 run_ui "$UI_MAX" -e PROGRAMMATIC_API_TIMEOUT=99999
+# TPF-288: a container of its own for the T-4 request to the prefix location (the token endpoint),
+# since the programmatic upload path has an exact location of its own and uishort's 504 is its last.
+run_ui "$UI_TOKEN" -e PROGRAMMATIC_API_TIMEOUT=2
 declare -A URL
-for c in "$UI_DEFAULT" "$UI_EMPTY" "$UI_SHORT" "$UI_MIN" "$UI_MAX"; do
+for c in "$UI_DEFAULT" "$UI_EMPTY" "$UI_SHORT" "$UI_MIN" "$UI_MAX" "$UI_TOKEN"; do
     URL[$c]="http://127.0.0.1:$(host_port "$c" 80)"
 done
-for c in "$UI_DEFAULT" "$UI_EMPTY" "$UI_SHORT" "$UI_MIN" "$UI_MAX"; do
+for c in "$UI_DEFAULT" "$UI_EMPTY" "$UI_SHORT" "$UI_MIN" "$UI_MAX" "$UI_TOKEN"; do
     wait_for "$c" "${URL[$c]}/error_pages/generic.html" 200
 done
 
@@ -146,11 +150,12 @@ done
 count() { grep -cxF -- "$2" "$1" || true; }
 READ90='        proxy_read_timeout 90;'
 WANT90="$(count "$TEMPLATE" "$READ90")"
+# Each timeout line twice: location /api/programmatic and location = /api/programmatic/graphql (TPF-288).
 timeouts() { # container short name, seconds, rows
     local c="$1" s="$2" rows="$3" line n
     for line in "        proxy_read_timeout $s;" "        proxy_send_timeout $s;"; do
         n="$(count "$WORK/out/$c.T" "$line")"
-        if [ "$n" = 1 ]; then pass "$rows $c nginx -T has [${line#        }] once"; else fail "$rows $c nginx -T has [${line#        }] $n times"; fi
+        if [ "$n" = 2 ]; then pass "$rows $c nginx -T has [${line#        }] twice"; else fail "$rows $c nginx -T has [${line#        }] $n times, want twice"; fi
     done
 }
 for c in uidefault uiempty; do timeouts "$c" 600 T-3; done
@@ -206,6 +211,8 @@ request T-4 "$UI_DEFAULT" POST /api/programmatic/graphql 200 "$SLOW" application
 request T-4 "$UI_SHORT" GET /api/stub 200 "$SLOW" application/json
 # Last request to uishort: nginx's own 504 after 2 seconds, with the inherited server-down page.
 request T-4 "$UI_SHORT" POST /api/programmatic/graphql 504 "$PAGES/server_down.html" text/html 4
+# The prefix location keeps the timeout too (TPF-288): its own container, its 504 the last request there.
+request T-4 "$UI_TOKEN" POST /api/programmatic/token 504 "$PAGES/server_down.html" text/html 4
 
 echo "-- refused values (T-5)"
 for v in 0 090 10m 600s -5 6.5 1e+06 100000 ' 600' '600;'; do
