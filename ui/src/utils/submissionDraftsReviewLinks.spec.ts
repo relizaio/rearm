@@ -29,8 +29,8 @@ describe('FDAW-173 T-12: every readiness rule has a source or says it has none',
         const known = ['SBOM_AUTHOR', 'SBOM_TIMESTAMP', 'SBOM_SUPPLIER', 'SBOM_COMPONENT_NAME', 'SBOM_VERSION', 'SBOM_HASH',
             'SBOM_IDENTIFIER', 'SBOM_RELATIONSHIP', 'SUPPORT_LEVEL', 'SUPPORT_END_DATE', 'SUPPORT_CLAIM_CONFLICT',
             'VENDORED_UNDESCRIBED', 'COVER_SUMMARY', 'DEVICE_DATES', 'OPTIONAL_PARTS_OFF', 'VULN_KEV_UNASSESSED',
-            'VULN_FINDING_UNASSESSED', 'VULN_KEV_AFFECTS_DEVICE']
-        // the parse works: at least the 18 known ids
+            'VULN_FINDING_UNASSESSED', 'VULN_KEV_AFFECTS_DEVICE', 'VULN_ORG_SCOPED_UNCONFIRMED', 'VULN_SBOM_NOT_ANALYSED']
+        // the parse works: at least the 20 known ids (FDAW-224 T-9: the copied page has row 20)
         expect(ids).toEqual(expect.arrayContaining(known))
         for (const id of ids) {
             expect(id in READINESS_SOURCES || id in READINESS_NO_SOURCE, id).toBe(true)
@@ -71,6 +71,13 @@ describe('FDAW-173 T-12: every readiness rule has a source or says it has none',
         expect(one(row('OPTIONAL_PARTS_OFF', 'FAIL', { verb: 'SOMETHING_NEW' })).review?.source).toBe('SOURCE_PACKAGE_SETTINGS')
         // a known server verb on a passing row wins over the table
         expect(one(row('SUPPORT_LEVEL', 'PASS', { verb: 'ASSESS_SUPPORT' })).review?.source).toBe('ASSESS_SUPPORT')
+    })
+
+    it('FDAW-224 T-9: an open SBOM analysis row has no verb and links to the BOM components, for a writer while Editing', () => {
+        const v = one(row('VULN_SBOM_NOT_ANALYSED', 'FAIL', { count: 1 }))
+        expect(v.verb).toBeNull()
+        expect(v.review).toEqual({ source: 'SOURCE_SBOM_COMPONENTS', disabled: false, title: '' })
+        expect(v.noSource).toBeNull()
     })
 
     it('an unknown rule gets neither a link nor a line', () => {
