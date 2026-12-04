@@ -303,6 +303,12 @@ describe('FDAW-172 U-1: draftBlockedLine, the reason a disabled Finalize or Conf
             .toBe('Finalize is not available: Fix the must-fix items, then rebuild the draft')
         expect(D.BLOCKED_LINE_SUFFIX).toBe(' is not available: ')
     })
+    it('FDAW-224 T-10: Finalize off when the only open row is the SBOM analysis row', () => {
+        const SBOM = { rule: 'VULN_SBOM_NOT_ANALYSED', severity: 'MUST_FIX', outcome: 'FAIL', verb: null }
+        const d = draft({ readiness: { ruleSetVersion: '10', rows: [SBOM] } })
+        expect(D.mustFixOpen(d)).toBe(1)
+        expect(line(d, { secondConfirmer: false })).toBe('Finalize is not available: Fix the must-fix items, then rebuild the draft')
+    })
     it('Confirm off in EDITING with the second confirmer on and the job not built', () => {
         expect(line(draft({ job: { state: 'NONE' }, build: null }), { secondConfirmer: true })).toBe('Confirm is not available: ' + T16)
     })
