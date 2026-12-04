@@ -15,7 +15,7 @@ import {
 } from './submissions'
 import {
     CONFIRMATION_STATEMENT, STATEMENT_REQUIRED, draftConfirmConfirm, draftDiscardConfirm, draftFinalizeConfirm, draftReturnConfirm,
-    draftReasonEditVariables, draftStartVariables, type DraftReasonEditForm, type DraftStartForm,
+    draftDocumentationLevelVariables, draftReasonEditVariables, draftStartVariables, type DraftReasonEditForm, type DraftStartForm,
 } from './submissionDrafts'
 import { graphqlRefusalText } from './graphqlErrorText'
 
@@ -141,6 +141,25 @@ export function useSubmissionActs (deps: SubmissionActsDeps) {
         return answered ?? { ok: false, error: null }
     }
 
+    /**
+     * FDAW-230 3.7: Edit documentation level from the panel's modal, at the revision the modal read when it opened; null
+     * clears it. A refusal is answered as the server's sentence for the modal to keep showing; success reads the panel again.
+     */
+    async function changeDocumentationLevel (draft: any, revision: number, level: string | null): Promise<{ ok: boolean, error: string | null }> {
+        const answered = await oneAtATime(async () => {
+            try {
+                await deps.client.mutate({ mutation: submissionQueries.ChangeDraftDocumentationLevelGql,
+                    variables: draftDocumentationLevelVariables(draft, revision, level) })
+            } catch (err: any) {
+                console.error(err)
+                return { ok: false, error: graphqlRefusalText(err) }
+            }
+            await deps.reload()
+            return { ok: true, error: null }
+        })
+        return answered ?? { ok: false, error: null }
+    }
+
     async function finalize (draft: any, names: SubmissionNames, secondConfirmer: boolean | null) {
         await oneAtATime(async () => {
             const expectedRevision = draft.revision
@@ -206,6 +225,6 @@ export function useSubmissionActs (deps: SubmissionActsDeps) {
         })
     }
 
-    return { busy, start, rebuild, discard, confirm, returnToEditing, changeReason, finalize, cancel, recordSent, addTimelineEntry,
+    return { busy, start, rebuild, discard, confirm, returnToEditing, changeReason, changeDocumentationLevel, finalize, cancel, recordSent, addTimelineEntry,
         withdrawSent, addFdaNumber }
 }

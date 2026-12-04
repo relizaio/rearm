@@ -92,6 +92,36 @@ describe('row 2 (c) draftButtons', () => {
     })
 })
 
+// FDAW-230 T-16: the FDA documentation level of a draft: its text, the mutation's variables, and its moved line
+describe('the documentation level (FDAW-230)', () => {
+    it('reads Not stated for none or a value the page does not know, else the label', () => {
+        expect(D.documentationLevelText(null)).toBe('Not stated')
+        expect(D.documentationLevelText(undefined)).toBe('Not stated')
+        expect(D.documentationLevelText('BASIC')).toBe('Basic')
+        expect(D.documentationLevelText('ENHANCED')).toBe('Enhanced')
+        expect(D.documentationLevelText('MODERATE')).toBe('Not stated')
+        expect(D.documentationLevelText('toString')).toBe('Not stated')
+        expect(D.documentationLevelText(1)).toBe('Not stated')
+    })
+    it('sends the revision the modal read and null for Not stated', () => {
+        expect(D.draftDocumentationLevelVariables(draft(), 4, 'ENHANCED')).toEqual({ draft: 'd1', expectedRevision: 4, documentationLevel: 'ENHANCED' })
+        expect(D.draftDocumentationLevelVariables(draft(), 7, null)).toEqual({ draft: 'd1', expectedRevision: 7, documentationLevel: null })
+        expect(D.draftDocumentationLevelVariables(draft(), 7, undefined)).toEqual({ draft: 'd1', expectedRevision: 7, documentationLevel: null })
+    })
+    it('names a moved doclevel line, after the displayed version', () => {
+        expect(D.draftStaleBanner(draft({ changesSinceBuild: { count: 1, fingerprintEqual: false, movedLines: ['doclevel:' + U1] } })))
+            .toEqual({ kind: 'changed', text: '1 changes since this build', labels: ['FDA documentation level changed'] })
+        expect(D.MOVED_LINE_LABELS.findIndex(([p]) => p === 'doclevel'))
+            .toBe(D.MOVED_LINE_LABELS.findIndex(([p]) => p === 'displayed') + 1)
+    })
+    it('the help says what ReARM does with the level and that it does not check it', () => {
+        expect(D.DOCUMENTATION_LEVEL_HELP).toBe("The Documentation Level of FDA's premarket guidance for device software functions (2023), "
+            + 'Basic or Enhanced, as your own risk assessment sets it. ReARM records it and prints it under the title of the cover summary '
+            + 'and the missing-information justification; it does not check it. Changing it needs a rebuild.')
+        expectSwept(D.DOCUMENTATION_LEVEL_HELP)
+    })
+})
+
 describe('row 2 others', () => {
     it('(a) moved lines', () => {
         const lines = ['support:pkg:npm/' + HOSTILE + '@1?a=b', 'disclosure:' + U1, 'artifact:' + U1 + ':' + U1,

@@ -56,7 +56,8 @@
                 :lifecycle="lifecycle" :head="headOf(k)" @rebuild="acts.rebuild(draftOf(k))" @discard="acts.discard(draftOf(k), actNames)"
                 @confirm="acts.confirm(draftOf(k), actNames)" @return="acts.returnToEditing(draftOf(k), actNames)"
                 @finalize="acts.finalize(draftOf(k), actNames, secondConfirmer)" @refresh="read" @fix="(verb: string, keys?: string[], truncated?: boolean) => fix(k, verb, keys, truncated)"
-                :cover-summary-editable="needsNarrative(k)" @edit-reason="openReasonForm(k)" />
+                :cover-summary-editable="needsNarrative(k)" @edit-reason="openReasonForm(k)"
+                @edit-documentation-level="openDocumentationLevelForm(k)" />
             <!-- The regulatory story of the head (FDAW-10 3.7): its sent, number, timeline, amend, supersede,
                  withdraw and cancel acts by their day, from the acts' snapshots only. -->
             <div v-if="timelineOf(k).length" class="submission-timeline" :data-testid="'submission-timeline-' + k">
@@ -118,6 +119,32 @@
                     <n-button data-testid="narrative-confirm" type="primary" :loading="narrativeSaving"
                         :disabled="Boolean(narrativeProblem) || narrativeSaving" @click="confirmPrompt">{{ pending?.act === 'edit' ? 'Save' : 'Continue' }}</n-button>
                 </n-space>
+            </template>
+        </n-modal>
+
+        <!-- Edit documentation level (FDAW-230 3.7): set or clear the draft's FDA documentation level while it is Editing, at
+             the revision read when the modal opened; a refusal stays here with the server's sentence. Plain flex divs, no
+             n-space (FDAW-240: a conditional child of n-space breaks its wrappers). -->
+        <n-modal :show="levelForm !== null" preset="card" title="Edit documentation level" style="max-width: 640px"
+            data-testid="documentation-level-modal" :mask-closable="!acts.busy.value"
+            @update:show="(v: boolean) => { if (!v) closeDocumentationLevelForm() }">
+            <div v-if="levelForm" class="draft-reason-edit-fields" data-testid="documentation-level-form">
+                <n-radio-group data-testid="documentation-level-choice" v-model:value="levelFields.choice" name="documentation-level"
+                    @update:value="levelError = null">
+                    <div class="documentation-level-options">
+                        <n-radio v-for="o in DOCUMENTATION_LEVEL_CHOICES" :key="o.key" :value="o.value" :label="o.label"
+                            :data-testid="'documentation-level-option-' + o.key" />
+                    </div>
+                </n-radio-group>
+                <div data-testid="documentation-level-help" class="text-muted">{{ DOCUMENTATION_LEVEL_HELP }}</div>
+                <n-alert v-if="levelError" data-testid="documentation-level-error" type="error" :show-icon="true">{{ levelError }}</n-alert>
+            </div>
+            <template #footer>
+                <div class="documentation-level-footer">
+                    <n-button data-testid="documentation-level-cancel" :disabled="acts.busy.value" @click="closeDocumentationLevelForm">Cancel</n-button>
+                    <n-button data-testid="documentation-level-save" type="primary" :loading="acts.busy.value"
+                        :disabled="acts.busy.value" @click="confirmDocumentationLevelForm">Save</n-button>
+                </div>
             </template>
         </n-modal>
 
@@ -284,7 +311,9 @@
 // file names and the manifest are text bindings; downloads go through the one URL builder with the
 // record's uuid and integer version (design 3.5.2).
 import { computed, h, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { NAlert, NButton, NDataTable, NDatePicker, NDropdown, NForm, NFormItem, NInput, NModal, NSelect, NSpace, NTag, useNotification } from 'naive-ui'
+import {
+    NAlert, NButton, NDataTable, NDatePicker, NDropdown, NForm, NFormItem, NInput, NModal, NRadio, NRadioGroup, NSelect, NSpace, NTag, useNotification,
+} from 'naive-ui'
 import graphqlClient from '@/utils/graphql'
 import profilesQueries from '@/utils/profilesQueries'
 import submissionQueries from '@/utils/submissionQueries'
@@ -319,6 +348,9 @@ import {
 import { RERUN_CHECK_BUTTON, RERUN_CHECK_TITLE, canRerunCheck } from '@/utils/submissionCheckRerun'
 // FDAW-173: Change reason and the cover summary edited from the draft card
 import { NARRATIVE_EDIT_REBUILD, draftReasonEditProblem, type DraftReasonEditForm } from '@/utils/submissionDrafts'
+// FDAW-230: the FDA documentation level edited from the draft card
+import { DOCUMENTATION_LEVEL_HELP, documentationLevelText } from '@/utils/submissionDrafts'
+import { DOCUMENTATION_LEVEL_LABELS, DOCUMENTATION_LEVEL_NOT_STATED } from '@/utils/submissions'
 import SubmissionDraftCard from './SubmissionDraftCard.vue'
 import SubmissionCheckRerunDialog from './SubmissionCheckRerunDialog.vue'
 
@@ -467,6 +499,39 @@ async function confirmReasonForm () {
     if (r.ok) {
         if (reasonForm.value === f) reasonForm.value = null
     } else if (r.error !== null) reasonError.value = r.error
+}
+
+// Edit documentation level (FDAW-230 3.7): seeded with the draft's level, holding the revision read when it opened.
+// The radio's value for Not stated is the empty string (a radio value cannot be null); Save sends it as null.
+const DOCUMENTATION_LEVEL_CHOICES = [
+    { key: 'none', value: '', label: DOCUMENTATION_LEVEL_NOT_STATED },
+    ...Object.entries(DOCUMENTATION_LEVEL_LABELS).map(([value, label]) => ({ key: value, value, label })),
+]
+const levelForm = ref<{ kind: string, draft: any, revision: number, choice: string } | null>(null)
+const DETACHED_LEVEL = reactive({ kind: '', draft: null as any, revision: 0, choice: '' })
+const levelFields = computed(() => levelForm.value ?? DETACHED_LEVEL)
+const levelError = ref<string | null>(null)
+
+function openDocumentationLevelForm (kind: string) {
+    const draft = draftOf(kind)
+    if (!draft) return
+    levelError.value = null
+    levelForm.value = reactive({ kind, draft, revision: draft.revision,
+        choice: typeof draft.documentationLevel === 'string' ? draft.documentationLevel : '' })
+}
+
+function closeDocumentationLevelForm () {
+    if (acts.busy.value) return
+    levelForm.value = null
+}
+
+async function confirmDocumentationLevelForm () {
+    const f = levelForm.value
+    if (!f || acts.busy.value) return
+    const r = await acts.changeDocumentationLevel(f.draft, f.revision, f.choice || null)
+    if (r.ok) {
+        if (levelForm.value === f) levelForm.value = null
+    } else if (r.error !== null) levelError.value = r.error
 }
 
 /** Start draft: the narrative prompt first for a kind that needs it, then the Start form. */
@@ -823,6 +888,8 @@ function versionColumns (kind: string) {
             ? h('span', { 'data-testid': 'submission-actor', title: r.createdBy }, submissionActorText(r.createdByName, r.createdBy))
             : '' },
         { key: 'reason', title: 'Reason', render: (r: any) => h('span', { 'data-testid': 'submission-reason', style: 'white-space: pre-wrap;' }, r.reason) },
+        { key: 'documentationLevel', title: 'Documentation level', render: (r: any) => h('span', { 'data-testid': 'submission-documentation-level' },
+            documentationLevelText(r.versionObject?.documentationLevel)) },
         { key: 'settingsLabel', title: 'Settings' },
         { key: 'profileLabel', title: 'SBOM profile' },
         { key: 'parts', title: 'Parts', render: (r: any) => r.producedCount + ' generated, ' + r.skippedCount + ' skipped of ' + r.partCount },
@@ -1057,5 +1124,16 @@ defineExpose({ read })
 }
 .record-sent-fields > .n-form-item, .draft-reason-edit-fields > .n-form-item, .draft-reason-edit-fields > .n-alert {
     align-self: stretch;
+}
+/* FDAW-230: the documentation level choice, one option per line, and the modal's buttons at the end */
+.documentation-level-options {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.documentation-level-footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 12px;
 }
 </style>

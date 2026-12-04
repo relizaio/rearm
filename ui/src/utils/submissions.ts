@@ -37,7 +37,16 @@ export const SUBMISSION_ACT_KIND_LABELS: Record<string, string> = {
     CANCEL: 'Cancelled',
     MIGRATED: 'Migrated',
     CHANGE_DRAFT_REASON: 'Draft reason changed',
+    CHANGE_DRAFT_DOCUMENTATION_LEVEL: 'Documentation level changed',
 }
+
+/** FDAW-230 3.7: the FDA documentation level a manufacturer states for a draft or version (FdaDocumentationLevel). */
+export const DOCUMENTATION_LEVEL_LABELS: Record<string, string> = {
+    BASIC: 'Basic',
+    ENHANCED: 'Enhanced',
+}
+/** FDAW-230 3.7: the text of a draft or version with no documentation level stated. */
+export const DOCUMENTATION_LEVEL_NOT_STATED = 'Not stated'
 
 /** The reason of a package's first version: offered alone without a head, never over one. */
 export const FIRST_VERSION_REASON = 'FIRST_VERSION'
