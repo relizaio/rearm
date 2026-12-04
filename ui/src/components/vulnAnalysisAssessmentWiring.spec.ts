@@ -62,7 +62,8 @@ describe.each(['./CreateVulnAnalysisModal.vue', './UpdateVulnAnalysisModal.vue']
     })
 
     it('merges only the changed assessment keys into the input, and stops on refused controls', () => {
-        expect(code).toMatch(/return assessmentInputOf\(initialAssessment\.value, shown\)/)
+        // FDAW-220: the Update dialog also passes the confirm-carried-conclusion box
+        expect(code).toMatch(/return assessmentInputOf\(initialAssessment\.value, shown(, reconfirmConclusion\.value)?\)/)
         // FDAW-222: no conclusion key is sent at ORG or RESOURCE_GROUP scope
         expect(code).toMatch(/const assessment = assessmentInput\(\)\s+if \(!assessment\) return\s+Object\.assign\(input, withoutConclusionAt\((formData\.value\.scope|props\.analysisRecord\?\.scope), assessment\)\)/)
         expect(code).toMatch(/if \(!assessmentShown\.value\) return \{\}/)
@@ -138,7 +139,8 @@ describe.each(['./CreateVulnAnalysisModal.vue', './UpdateVulnAnalysisModal.vue']
     })
 
     it('FDAW-169 T-13: the marks, the legend and the missing list come from the gate mirror; no per-item warning', () => {
-        expect(code).toMatch(/const required = computed\(\(\) => requiredAssessmentFields\(formData\.value\.state, knownExploited\.value\)\)/)
+        // FDAW-223 T-13: the conclusion shown in the dialog decides the rows that need one (Update plan with Acceptable)
+        expect(code).toMatch(/const required = computed\(\(\) => requiredAssessmentFields\(formData\.value\.state, knownExploited\.value,\s+ASSESSMENT_REQUIREMENTS, assessmentForm\.value\.residualRiskAcceptability\)\)/)
         expect(code).toMatch(/const gaps = computed\(\(\) => assessmentGapsOf\(formData\.value\.state, answersOf\(formData\.value\),\s+shownAssessmentForm\(initialAssessment\.value, assessmentForm\.value, formData\.value\.state\), knownExploited\.value\)\)/)
         expect(residualBlock).toMatch(/path="residualRiskAcceptability"\s+:show-require-mark="required\.residualRiskAcceptability"\s*>/)
         expect(residualBlock).not.toContain(':validation-status')
@@ -173,7 +175,8 @@ describe.each(['./CreateVulnAnalysisModal.vue', './UpdateVulnAnalysisModal.vue']
         expect(code).toMatch(/path="responses"\s+:show-require-mark="\(assessmentShown && required\.responses\) \|\| undefined"/)
         expect(code).toMatch(/path="recommendation"\s+:show-require-mark="\(assessmentShown && required\.recommendation\) \|\| undefined"/)
         expect(code).toMatch(/path="workaround"\s+:show-require-mark="\(assessmentShown && required\.workaround\) \|\| undefined"/)
-        expect(code).toContain('<n-form-item path="patchDisposition" :show-require-mark="required.patchDisposition">')
+        // FDAW-223 T-13: the update plan mark in the other items' form
+        expect(code).toContain('<n-form-item path="patchDisposition" :show-require-mark="(assessmentShown && required.patchDisposition) || undefined">')
         expect(code).toContain(":placeholder=\"assessmentShown && required.workaround ? 'Workaround description'")
         expect(code).not.toMatch(OLD_KEY)
     })
@@ -184,6 +187,28 @@ describe.each(['./CreateVulnAnalysisModal.vue', './UpdateVulnAnalysisModal.vue']
         expect(code).toMatch(/assessmentMissingText\(gaps\.value, regulatory\.value\)/)
         expect(code).toMatch(/assessmentSaveNotice\(gaps\.value, regulatory\.value\)/)
         expect(code).toMatch(/watch\(\(\) => props\.show, async \(open\) => \{[\s\S]*?fdaPremarketOffered\([\s\S]*?\}, \{ immediate: true \}\)/)
+        expect(code).not.toContain('v-html')
+    })
+})
+
+describe.each(['./CreateVulnAnalysisModal.vue', './UpdateVulnAnalysisModal.vue'])('%s planned-update and labeling notes (FDAW-223 T-13)', (file) => {
+    const code = source(file)
+
+    it.each(['CONTROLS_NOT_IN_PLACE_NOTE', 'LABELING_ONLY_NOTE', 'labelingOnly', 'ASSESSMENT_REQUIREMENTS'])('imports %s, which it uses', (name) => {
+        expectImportedAndUsed(code, name)
+    })
+
+    it('the warning follows the gap and the prompt the shown form, after the Risk controls item, as text', () => {
+        expect(code).toMatch(/const controlsNotInPlace = computed\(\(\) => assessmentShown\.value && gaps\.value\.includes\('CONTROLS_NOT_IN_PLACE'\)\)/)
+        expect(code).toMatch(/const controlsLabelingOnly = computed\(\(\) => assessmentShown\.value && labelingOnly\(formData\.value\.state,\s+shownAssessmentForm\(initialAssessment\.value, assessmentForm\.value, formData\.value\.state\)\)\)/)
+        const controlsItem = code.indexOf('path="controls"')
+        const block = code.match(/<div v-if="visibleAssessment\.controls && \(controlsNotInPlace \|\| controlsLabelingOnly\)"[\s\S]*?\n {16}<\/div>/)?.[0] || ''
+        expect(block.length).toBeGreaterThan(0)
+        expect(code.indexOf(block)).toBeGreaterThan(controlsItem)
+        expect(block).toContain('<n-alert v-if="controlsNotInPlace" type="warning" data-testid="controls-not-in-place">')
+        expect(block).toContain('{{ CONTROLS_NOT_IN_PLACE_NOTE }}')
+        expect(block).toContain('<n-alert v-if="controlsLabelingOnly" type="info" data-testid="labeling-only">')
+        expect(block).toContain('{{ LABELING_ONLY_NOTE }}')
         expect(code).not.toContain('v-html')
     })
 })

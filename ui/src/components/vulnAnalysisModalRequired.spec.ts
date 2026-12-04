@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 //
-// FDAW-169 T-7 (3.2, 3.3), FDAW-231 T-8: the Create and Update finding analysis dialogs mark, per state, the fields a regulatory
+// FDAW-169 T-7 (3.2, 3.3), FDAW-231 T-8, FDAW-223 T-12: the Create and Update finding analysis dialogs mark, per state, the fields a regulatory
 // package needs, show one legend line and the list of what is missing, never block Save, and say after Save what is
 // still missing. Mounted with a Pro or an OSS user; the GraphQL client and the notification are mocked and the
 // teleporting modal renders in place.
@@ -180,6 +180,90 @@ describe.each(['create', 'update'] as Kind[])('%s dialog: required marks (FDAW-1
         expect(mutate).toHaveBeenCalledTimes(1)
         expect(success).toHaveBeenCalledTimes(1)
         expect(warning).not.toHaveBeenCalled()
+        w.unmount()
+    })
+})
+
+describe.each(['create', 'update'] as Kind[])('%s dialog: a control in place and an update plan (FDAW-223 T-12)', (kind) => {
+    const conclude = (w: any, value: string | null) => choose(w, 'Select acceptable or not acceptable', value)
+    async function addControl (w: any, type: string, description: string) {
+        await w.findAll('button').find((b: any) => b.text() === 'Add risk control')!.trigger('click')
+        await flushPromises()
+        const kinds = w.findAllComponents(NSelect).filter((s: any) => s.props('placeholder') === 'Kind')
+        kinds[kinds.length - 1].vm.$emit('update:value', type)
+        const texts = w.findAllComponents(NInput).filter((i: any) => i.props('placeholder') === 'One-line description')
+        texts[texts.length - 1].vm.$emit('update:value', description)
+        await flushPromises()
+    }
+    const warned = (w: any) => w.find('[data-testid="controls-not-in-place"]')
+    const prompted = (w: any) => w.find('[data-testid="labeling-only"]')
+    const NOT_IN_PLACE = 'control in place (a planned update is not one)'
+
+    it('Exploitable with Acceptable chosen marks Update plan; with Not acceptable or none it does not', async () => {
+        const w = await open(kind)
+        await state(w, 'EXPLOITABLE')
+        expect(marked(w)).not.toContain('Update plan')
+        await conclude(w, 'ACCEPTABLE')
+        expect(marked(w)).toContain('Update plan')
+        expect(alert(w).text()).toContain('update plan')
+        await conclude(w, 'NOT_ACCEPTABLE')
+        expect(marked(w)).not.toContain('Update plan')
+        await conclude(w, null)
+        expect(marked(w)).not.toContain('Update plan')
+        w.unmount()
+    })
+
+    it('Acceptable with only a planned update: the warning, and the label in the missing text; Save is sent', async () => {
+        const w = await open(kind)
+        await state(w, 'EXPLOITABLE')
+        await conclude(w, 'ACCEPTABLE')
+        await addControl(w, 'PLANNED_UPDATE', 'Upgrade in the next release')
+        expect(warned(w).exists()).toBe(true)
+        expect(warned(w).text()).toBe(A.CONTROLS_NOT_IN_PLACE_NOTE)
+        expect(prompted(w).exists()).toBe(false)
+        expect(alert(w).text()).toContain(NOT_IN_PLACE)
+        await save(w, kind)
+        expect(mutate).toHaveBeenCalledTimes(1)
+        expect(warning.mock.calls[0][0].content).toContain(NOT_IN_PLACE)
+        // a control in place beside it clears the warning
+        await addControl(w, 'DESIGN', 'Port closed by default')
+        expect(warned(w).exists()).toBe(false)
+        w.unmount()
+    })
+
+    it('Acceptable with only labeling: the prompt and no warning; Save is sent', async () => {
+        const w = await open(kind)
+        await state(w, 'EXPLOITABLE')
+        await conclude(w, 'ACCEPTABLE')
+        await addControl(w, 'LABELING', 'Warning in the instructions for use')
+        expect(prompted(w).exists()).toBe(true)
+        expect(prompted(w).text()).toBe(A.LABELING_ONLY_NOTE)
+        expect(warned(w).exists()).toBe(false)
+        expect(alert(w).text()).not.toContain(NOT_IN_PLACE)
+        await save(w, kind)
+        expect(mutate).toHaveBeenCalledTimes(1)
+        w.unmount()
+    })
+
+    it('Not acceptable with only a planned update: neither note; Save is sent', async () => {
+        const w = await open(kind)
+        await state(w, 'EXPLOITABLE')
+        await conclude(w, 'NOT_ACCEPTABLE')
+        await addControl(w, 'PLANNED_UPDATE', 'Upgrade in the next release')
+        expect(warned(w).exists()).toBe(false)
+        expect(prompted(w).exists()).toBe(false)
+        expect(alert(w).text()).not.toContain(NOT_IN_PLACE)
+        await save(w, kind)
+        expect(mutate).toHaveBeenCalledTimes(1)
+        w.unmount()
+    })
+
+    it('an OSS user: neither note', async () => {
+        user.installationType = 'OSS'
+        const w = await open(kind)
+        await state(w, 'EXPLOITABLE')
+        expect(warned(w).exists()).toBe(false)
+        expect(prompted(w).exists()).toBe(false)
         w.unmount()
     })
 })

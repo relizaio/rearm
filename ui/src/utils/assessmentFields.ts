@@ -164,9 +164,10 @@ export function shownAssessmentForm (initial: AssessmentForm, form: AssessmentFo
  * ('' to clear a stored text). patchDisposition (FDAW-218 3.8) when set, different from the stored plan
  * (initial.storedPatchDisposition, not the shown one), and not Not acceptable both before and now: so the save sends
  * the plan the user sees whenever the server would otherwise keep another, and an untouched Not acceptable record
- * sends none. For a create, initial is emptyAssessmentForm().
+ * sends none. For a create, initial is emptyAssessmentForm(). FDAW-220 3.8: with reconfirm true and an acceptability set,
+ * the acceptability is sent even when unchanged, so the save stamps the conclusion (the confirm of a carried one).
  */
-export function assessmentInputOf (initial: AssessmentForm, form: AssessmentForm): Record<string, unknown> {
+export function assessmentInputOf (initial: AssessmentForm, form: AssessmentForm, reconfirm = false): Record<string, unknown> {
     const input: Record<string, unknown> = {}
     if (form.discoveryMethod && form.discoveryMethod !== initial.discoveryMethod) {
         input.discoveryMethod = form.discoveryMethod
@@ -178,7 +179,8 @@ export function assessmentInputOf (initial: AssessmentForm, form: AssessmentForm
     if (!sameControls(controls, cleanControls(initial.controls))) {
         input.controls = controls.map(c => ({ type: c.type, description: c.description }))
     }
-    if (form.residualRiskAcceptability && form.residualRiskAcceptability !== initial.residualRiskAcceptability) {
+    if (form.residualRiskAcceptability
+        && (reconfirm || form.residualRiskAcceptability !== initial.residualRiskAcceptability)) {
         input.residualRiskAcceptability = form.residualRiskAcceptability
     }
     const rationale = (form.residualRiskRationale || '').trim()
@@ -191,6 +193,157 @@ export function assessmentInputOf (initial: AssessmentForm, form: AssessmentForm
         input.patchDisposition = form.patchDisposition
     }
     return input
+}
+
+/**
+ * FDAW-220 3.8: the conclusionRecord of a finding analysis (Pro): who concluded (null without a user; see
+ * concludedByKind), when (RFC 3339, UTC), whether derived from the history, and whether it must be confirmed.
+ */
+export interface ConclusionRecord {
+    concludedBy?: { user?: string | null, name?: string | null } | null
+    concludedByKind: string
+    concludedAt: string
+    derived: boolean
+    reconfirmationNeeded: boolean
+}
+
+/** `2026-12-03T10:15:30.123456Z` -> `2026-12-03 10:15 UTC` (minute precision, as the documents print it). */
+export function formatConcludedAt (s: string): string {
+    return s.slice(0, 16).replace('T', ' ') + ' UTC'
+}
+
+/**
+ * Who concluded, by concludedByKind (FDAW-220 3.8, F-2): an API key, automation, an unknown user; for a user the
+ * stored name, else "a user" for a stored stamp and null for a derived one (the API does no name lookup).
+ */
+export function concluderText (rec: ConclusionRecord | null | undefined): string | null {
+    if (!rec) return null
+    switch (rec.concludedByKind) {
+    case 'API_KEY': return 'an API key'
+    case 'AUTOMATED': return 'automation'
+    case 'UNKNOWN': return 'an unknown user'
+    default: {
+        const name = rec.concludedBy?.name
+        if (name) return name
+        return rec.derived ? null : 'a user'
+    }
+    }
+}
+
+/** The stamp line of the Update dialog (FDAW-220 3.8); null without a conclusionRecord. */
+export function conclusionStampText (rec: ConclusionRecord | null | undefined): string | null {
+    if (!rec) return null
+    const at = formatConcludedAt(rec.concludedAt)
+    const by = concluderText(rec)
+    if (!rec.derived) return `Concluded by ${by}, ${at}`
+    return by !== null ? `Concluded by ${by}, ${at} (derived from history)` : `Concluded ${at} (derived from history)`
+}
+
+/**
+ * Is the conclusion carried into a new exploitable period (FDAW-220 3.8): the server says it needs confirming, or the
+ * record is not exploitable now and this save would make it exploitable with its conclusion.
+ */
+export function conclusionCarried (record: any, formState: string | null | undefined): boolean {
+    if (record?.conclusionRecord?.reconfirmationNeeded) return true
+    return !!record?.conclusionRecord && record?.analysisState !== 'EXPLOITABLE' && formState === 'EXPLOITABLE'
+}
+
+/** The carried-conclusion notice of the Update dialog (FDAW-220 3.8). */
+export function conclusionCarriedText (rec: ConclusionRecord | null | undefined): string {
+    const at = rec ? formatConcludedAt(rec.concludedAt) : ''
+    const by = concluderText(rec) ?? 'derived from history'
+    return `Residual risk conclusion carried from ${at} (${by}). The finding became exploitable again after it was`
+        + ' recorded: confirm or change it.'
+}
+
+/**
+ * FDAW-226 3.5: the awareness date of a finding analysis (Pro): the current value (RFC 3339, UTC), its source and the
+ * reason of a person's value; whether it is estimated from the history; and the value ReARM first stored, with
+ * whether the current one is later than it.
+ */
+export interface AwarenessRecord {
+    at: string
+    source: string
+    reason?: string | null
+    derived: boolean
+    firstSeenAt?: string | null
+    firstSeenSource?: string | null
+    laterThanFirstSeen: boolean
+}
+
+/** FDAW-226 3.7: the label of each awareness source. */
+export const AWARENESS_SOURCE_LABELS: Record<string, string> = {
+    FIRST_ATTRIBUTED: 'First seen on this device',
+    SUPPLIER_VEX_RECEIVED: 'Supplier VEX received',
+    OWN_VEX_RECEIVED: 'Own VEX received',
+    FIRST_RECORDED: 'First recorded in ReARM',
+    ADVISORY_PUBLISHED: 'Advisory published',
+    MANUAL: 'Edited',
+    LEGACY_ESTIMATED: 'Estimated (recorded before awareness tracking)'
+}
+
+export const AWARENESS_EDIT_TITLE = 'Change awareness date'
+export const AWARENESS_EDIT_TEXT = 'The awareness date is when your organization became aware of this vulnerability.'
+    + ' ReARM set it when the finding was first recorded as exploitable. A changed date is kept in the history with'
+    + ' your reason.'
+export const MAX_AWARENESS_REASON_LENGTH = 512
+
+/** `2026-12-03T10:15:30.123456Z` -> `2026-12-03`. */
+export function awarenessDate (at: string): string {
+    return at.slice(0, 10)
+}
+
+/** `Aware since <date>`; null without an awareness value. */
+export function awarenessText (rec: AwarenessRecord | null | undefined): string | null {
+    if (!rec?.at) return null
+    return `Aware since ${awarenessDate(rec.at)}`
+}
+
+/** The note shown when a person set a date later than the one ReARM first stored; null otherwise. */
+export function awarenessLaterText (rec: AwarenessRecord | null | undefined): string | null {
+    if (!rec?.laterThanFirstSeen || !rec.firstSeenAt) return null
+    return `Later than ReARM first saw this finding (${awarenessDate(rec.firstSeenAt)})`
+}
+
+/** The line beside a Not acceptable conclusion (panel 3 "Display"); null without an awareness value. */
+export function awarenessNotAcceptableText (rec: AwarenessRecord | null | undefined): string | null {
+    if (!rec?.at) return null
+    return `Aware since ${awarenessDate(rec.at)}. Correct it if you learned of this earlier.`
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/**
+ * The advisory hint of the change dialog: null unless the advisory's UTC date is before the awareness date; else the
+ * hint text, a disclosure line when it is more than 30 days earlier, and the advisory's date.
+ */
+export function advisoryHint (rec: AwarenessRecord | null | undefined, publishedIso: string | null | undefined):
+    { text: string, disclosed: string | null, date: string } | null {
+    if (!rec?.at || !publishedIso) return null
+    const published = new Date(publishedIso)
+    if (isNaN(published.getTime())) return null
+    const date = published.toISOString().slice(0, 10)
+    const aware = awarenessDate(rec.at)
+    if (!(date < aware)) return null
+    const n = Math.round((Date.parse(aware + 'T00:00:00Z') - Date.parse(date + 'T00:00:00Z')) / DAY_MS)
+    return {
+        text: `Advisory published ${date}, ${n} days earlier`,
+        disclosed: n > 30 ? `Publicly disclosed ${date}; an auditor may ask why awareness is later.` : null,
+        date
+    }
+}
+
+const pad2 = (n: number) => String(n).padStart(2, '0')
+
+/**
+ * The date picker's is-date-disabled (FDAW-226 round 2, F-5): `ts` is the cell's local midnight, so the cell's date is
+ * its local calendar date; today is the UTC date of `nowMs` (the server's rule). Disabled when the cell is after today.
+ */
+export function awarenessDateDisabled (ts: number, nowMs: number = Date.now()): boolean {
+    const d = new Date(ts)
+    const cell = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+    const today = new Date(nowMs).toISOString().slice(0, 10)
+    return cell > today
 }
 
 /** The update plan options for a conclusion (FDAW-218 3.8): No update needed only with Acceptable; Not acceptable: Out-of-cycle. */
@@ -231,7 +384,12 @@ export const ASSESSMENT_MISSING_PREFIX_NEUTRAL = 'Still missing for a complete a
  * The requirement table (FDAW-231 3.3): ui/src/constants/assessmentRequirements.json is a byte copy of the file
  * rearm-saas generates from AssessmentRequirements and pins in AssessmentRequirementsTest; never edit it by hand.
  */
-export interface AssessmentRequirement { gap: string, states: string[], kevOnly: boolean, anyOf: string[] }
+export interface AssessmentRequirement {
+    gap: string, states: string[], kevOnly: boolean,
+    /** FDAW-223: the row applies only with this residual risk conclusion; null: whatever the conclusion. */
+    conclusion: string | null,
+    anyOf: string[]
+}
 export interface AssessmentRequirementTable {
     version: number, fields: string[], gaps: Array<{ gap: string, label: string }>, requirements: AssessmentRequirement[]
 }
@@ -240,7 +398,7 @@ export const ASSESSMENT_REQUIREMENTS: AssessmentRequirementTable = TABLE
 /** The fields a requirement can ask for (AssessmentRequirements.Field). */
 export type AssessmentFieldId = 'DISCOVERY_METHOD' | 'JUSTIFICATION' | 'DETAILS' | 'RISK_LEVEL' | 'CONTROLS'
     | 'RESPONSES' | 'RECOMMENDATION' | 'WORKAROUND' | 'RESIDUAL_RISK_ACCEPTABILITY' | 'RESIDUAL_RISK_RATIONALE'
-    | 'PATCH_DISPOSITION'
+    | 'PATCH_DISPOSITION' | 'CONTROLS_IN_PLACE'
 
 /**
  * A gap of the table (AssessmentGap). A dialog never produces NO_PACKAGE_IDENTIFIER (it asks no purl question), but
@@ -305,7 +463,9 @@ export const ASSESSMENT_FIELD_ITEMS: Record<AssessmentFieldId, { key: keyof Requ
     WORKAROUND: { key: 'workaround', label: 'Workaround' },
     RESIDUAL_RISK_ACCEPTABILITY: { key: 'residualRiskAcceptability', label: 'Residual risk conclusion' },
     RESIDUAL_RISK_RATIONALE: { key: 'residualRiskRationale', label: 'Residual risk rationale' },
-    PATCH_DISPOSITION: { key: 'patchDisposition', label: 'Update plan' }
+    PATCH_DISPOSITION: { key: 'patchDisposition', label: 'Update plan' },
+    /** FDAW-223: a control other than a planned update; the same dialog item as CONTROLS. */
+    CONTROLS_IN_PLACE: { key: 'controls', label: 'Risk controls' }
 }
 
 const itemOf = (field: string) => (ASSESSMENT_FIELD_ITEMS as Record<string, { key: keyof RequiredAssessmentFields,
@@ -328,13 +488,23 @@ function fieldPresent (field: string, answers: AnalysisAnswers, form: Assessment
     case 'RESIDUAL_RISK_ACCEPTABILITY': return !!form.residualRiskAcceptability
     case 'RESIDUAL_RISK_RATIONALE': return !blank(form.residualRiskRationale)
     case 'PATCH_DISPOSITION': return !!form.patchDisposition
+    case 'CONTROLS_IN_PLACE': {
+        // an empty list is the CONTROLS gap, not this one
+        const c = cleanControls(form.controls)
+        return c.length === 0 || c.some(x => x.type !== 'PLANNED_UPDATE')
+    }
     default: return false
     }
 }
 
-/** The rows of the table that apply in this state: the state listed, and a kevOnly row only for a known exploited one. */
-function applicableRows (state: string, knownExploited: boolean, table: AssessmentRequirementTable): AssessmentRequirement[] {
-    return table.requirements.filter(r => r.states.includes(state) && (!r.kevOnly || knownExploited))
+/**
+ * The rows of the table that apply in this state: the state listed, a kevOnly row only for a known exploited one, and
+ * a row with a conclusion only with that residual risk conclusion (FDAW-223).
+ */
+function applicableRows (state: string, knownExploited: boolean, table: AssessmentRequirementTable,
+    conclusion: string | null = null): AssessmentRequirement[] {
+    return table.requirements.filter(r => r.states.includes(state) && (!r.kevOnly || knownExploited)
+        && (r.conclusion == null || r.conclusion === conclusion))
 }
 
 /**
@@ -347,7 +517,7 @@ export function assessmentGapsOf (state: string | null | undefined, answers: Ana
     if (!state) return ['NO_ASSESSMENT']
     if (state === AnalysisState.IN_TRIAGE) return ['IN_TRIAGE']
     const gaps = new Set<string>()
-    for (const r of applicableRows(state, knownExploited, table)) {
+    for (const r of applicableRows(state, knownExploited, table, form.residualRiskAcceptability)) {
         if (!r.anyOf.some(f => fieldPresent(f, answers, form))) gaps.add(r.gap)
     }
     return table.gaps.map(g => g.gap).filter(g => gaps.has(g))
@@ -374,10 +544,11 @@ function noMarks (): RequiredAssessmentFields {
  * sentences): every field of a one-field row is marked; a several-field row marks all its fields unless one of them
  * is already marked by a one-field row, which then meets it.
  */
-function marksOf (state: string, knownExploited: boolean, table: AssessmentRequirementTable):
+function marksOf (state: string, knownExploited: boolean, table: AssessmentRequirementTable,
+    conclusion: string | null = null):
     { marks: RequiredAssessmentFields, choices: AssessmentRequirement[], rows: AssessmentRequirement[] } {
     const marks = noMarks()
-    const rows = applicableRows(state, knownExploited, table)
+    const rows = applicableRows(state, knownExploited, table, conclusion)
     const single = new Set<string>()
     for (const r of rows) {
         if (r.anyOf.length !== 1) continue
@@ -395,11 +566,31 @@ function marksOf (state: string, knownExploited: boolean, table: AssessmentRequi
     return { marks, choices, rows }
 }
 
-/** The table's marks on the dialog's items, without the values; nothing for no state and In triage. */
+/**
+ * The table's marks on the dialog's items, without the values; nothing for no state and In triage. A row with a
+ * conclusion marks its item only when that conclusion is chosen (FDAW-223: Update plan with Acceptable).
+ */
 export function requiredAssessmentFields (state: string | null | undefined, knownExploited: boolean,
-    table: AssessmentRequirementTable = ASSESSMENT_REQUIREMENTS): RequiredAssessmentFields {
+    table: AssessmentRequirementTable = ASSESSMENT_REQUIREMENTS, conclusion: string | null = null): RequiredAssessmentFields {
     if (!state || state === AnalysisState.IN_TRIAGE) return noMarks()
-    return marksOf(state, knownExploited, table).marks
+    return marksOf(state, knownExploited, table, conclusion).marks
+}
+
+/** FDAW-223 (panel 3 T1a): the dialog's warning when every listed control of an Acceptable conclusion is a planned update. */
+export const CONTROLS_NOT_IN_PLACE_NOTE = 'A planned update does not control the risk until it ships. Add a design,'
+    + ' compensating or labeling control, or conclude Not acceptable (uncontrolled risk).'
+/** FDAW-223: the dialog's prompt when labeling is the only control in place under an Acceptable conclusion; no gap. */
+export const LABELING_ONLY_NOTE = 'Labeling is the only risk control in place. Check that your risk management file'
+    + ' supports Acceptable (controlled risk) with labeling alone.'
+
+/**
+ * FDAW-223 (panel 3 count A'): Exploitable, concluded Acceptable, and the controls in place are labeling only: at least
+ * one labeling control and every control labeling or a planned update.
+ */
+export function labelingOnly (state: string | null | undefined, form: AssessmentForm): boolean {
+    if (state !== AnalysisState.EXPLOITABLE || form.residualRiskAcceptability !== 'ACCEPTABLE') return false
+    const types = cleanControls(form.controls).map(c => c.type)
+    return types.includes('LABELING') && types.every(t => t === 'LABELING' || t === 'PLANNED_UPDATE')
 }
 
 export const ASSESSMENT_REQUIRED_LEGEND = 'Fields marked * are needed before a regulatory package can be confirmed or'
@@ -484,7 +675,9 @@ const labelOf = (options: Array<{ label: string, value: string }>, value: string
 
 /**
  * The typed fields of a record or history entry as tooltip lines, by their labels: first, on an entry that records a
- * withdrawal (FDAW-219), `Residual risk conclusion withdrawn by <name, else "a user">: <reason>`; then
+ * withdrawal (FDAW-219), `Residual risk conclusion withdrawn by <name, else "a user">: <reason>`; then, on an entry
+ * that records a person's change of the awareness date (FDAW-226),
+ * `Awareness date changed to <date> by <name, else "a user">: <reason>`; then
  * `Discovery method: <label>`, `Risk level: <label>`, one `Risk control: <kind>: <description>` per control, then
  * `Residual risk conclusion: <label>`, `Update plan: <label>` (the effective plan), `Residual risk rationale: <text>`
  * and `Risk file reference: <text>` when present.
@@ -494,6 +687,11 @@ export function assessmentSummaryLines (entry: any): string[] {
     const withdrawal = entry?.conclusionWithdrawal
     if (withdrawal) {
         lines.push(`Residual risk conclusion withdrawn by ${withdrawal.withdrawnByName || 'a user'}: ${withdrawal.reason || ''}`)
+    }
+    const awarenessEdit = entry?.awarenessEdit
+    if (awarenessEdit) {
+        lines.push(`Awareness date changed to ${awarenessDate(entry?.awarenessAt || '')} by`
+            + ` ${awarenessEdit.editedByName || 'a user'}: ${entry?.awarenessReason || ''}`)
     }
     if (entry?.discoveryMethod) lines.push(`Discovery method: ${labelOf(DISCOVERY_METHOD_OPTIONS, entry.discoveryMethod)}`)
     if (entry?.riskLevel) lines.push(`Risk level: ${labelOf(RISK_LEVEL_OPTIONS, entry.riskLevel)}`)

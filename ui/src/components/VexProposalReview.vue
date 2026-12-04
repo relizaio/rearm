@@ -57,6 +57,16 @@
                         <n-descriptions-item label="Details">{{ proposal.details ?? '—' }}</n-descriptions-item>
                         <n-descriptions-item label="Recommendation">{{ proposal.recommendation ?? '—' }}</n-descriptions-item>
                         <n-descriptions-item label="Workaround">{{ proposal.workaround ?? '—' }}</n-descriptions-item>
+                        <n-descriptions-item v-if="assessmentServed" label="Discovery method">
+                            <span data-testid="vex-proposal-method">{{ proposal.discoveryMethod ? discoveryMethodLabel(proposal.discoveryMethod) : '—' }}</span>
+                        </n-descriptions-item>
+                        <n-descriptions-item v-if="proposal.riskLevel" label="Risk level">
+                            <span data-testid="vex-proposal-risk-level">{{ riskLevelLabel(proposal.riskLevel) }}</span>
+                        </n-descriptions-item>
+                        <n-descriptions-item v-if="proposal.controls?.length" label="Risk controls">
+                            <div v-for="(c, i) in proposal.controls" :key="i" style="white-space: pre-wrap;"
+                                data-testid="vex-proposal-control">{{ controlTypeLabel(c.type) }}: {{ c.description }}</div>
+                        </n-descriptions-item>
                         <n-descriptions-item label="Status">{{ proposal.status }}</n-descriptions-item>
                     </n-descriptions>
 
@@ -82,6 +92,10 @@
                         </n-form-item>
                         <n-form-item label="Workaround">
                             <n-input v-model:value="edits.workaround" type="textarea" :autosize="{ minRows: 2, maxRows: 4 }" placeholder="Workaround text" />
+                        </n-form-item>
+                        <n-form-item v-if="assessmentServed" label="Discovery method">
+                            <n-select v-model:value="edits.discoveryMethod" :options="DISCOVERY_METHOD_OPTIONS" clearable
+                                data-testid="vex-proposal-method-select" />
                         </n-form-item>
                         <n-space>
                             <n-button size="small" type="primary" :loading="busy" @click="onSaveEdits">Save changes</n-button>
@@ -214,6 +228,9 @@ import {
     ACCEPT_VEX_PROPOSAL, GET_MITIGATION_ATTESTATION, GET_VEX_PROPOSAL,
     GET_VULN_ANALYSIS_BY_LOCATION_AND_FINDING, REJECT_VEX_PROPOSAL, UPDATE_VEX_PROPOSAL
 } from '@/graphql/vexImport'
+import { DISCOVERY_METHOD_OPTIONS } from '@/constants/vulnAnalysis'
+import { loadWithSchemaDriftFallback, withoutAdditiveFields } from '@/utils/graphqlDriftFallback'
+import { controlTypeLabel, discoveryMethodLabel, riskLevelLabel } from '@/utils/releaseVexImport'
 
 const route = useRoute()
 const router = useRouter()
@@ -243,6 +260,8 @@ const actionComment = ref('')
 const busy = ref(false)
 const loading = ref(false)
 const proposal = ref<any | null>(null)
+// false on a backend without the proposal's discovery method, risk level and controls (the CE mirror until the ce-sync)
+const assessmentServed = ref(true)
 const attestation = ref<any | null>(null)
 const allAnalyses = ref<any[]>([])
 
@@ -255,6 +274,7 @@ const edits = ref<any>({
     responses: [],
     recommendation: null,
     workaround: null,
+    discoveryMethod: null,
 })
 
 const stateOptions = [
@@ -349,12 +369,14 @@ const otherAnalysisColumns = [
 async function fetchProposal () {
     loading.value = true
     try {
-        const r = await graphqlClient.query({
-            query: GET_VEX_PROPOSAL,
+        const r = await loadWithSchemaDriftFallback(graphqlClient as any, {
+            fullQuery: GET_VEX_PROPOSAL,
+            coreQuery: withoutAdditiveFields(GET_VEX_PROPOSAL),
             variables: { uuid: uuid.value },
-            fetchPolicy: 'network-only'
+            extractPath: (d: any) => d?.getVexStatementProposal
         })
-        proposal.value = r.data?.getVexStatementProposal ?? null
+        assessmentServed.value = !r.degraded
+        proposal.value = r.data ?? null
         if (proposal.value) {
             await fetchExistingAnalyses()
             await fetchAttestation()
@@ -457,8 +479,15 @@ function startEditing () {
         responses: proposal.value.responses ? [...proposal.value.responses] : [],
         recommendation: proposal.value.recommendation,
         workaround: proposal.value.workaround,
+        discoveryMethod: proposal.value.discoveryMethod ?? null,
     }
     editing.value = true
+}
+
+// The discovery method is sent only when one is chosen: left out keeps the proposal's (FDAW-175 3.3).
+function proposalUpdatesOf (e: any): Record<string, unknown> {
+    const { discoveryMethod, ...rest } = e
+    return discoveryMethod ? { ...rest, discoveryMethod } : rest
 }
 
 function cancelEditing () {
@@ -470,7 +499,7 @@ async function onSaveEdits () {
     try {
         await graphqlClient.mutate({
             mutation: UPDATE_VEX_PROPOSAL,
-            variables: { uuid: uuid.value, updates: edits.value }
+            variables: { uuid: uuid.value, updates: proposalUpdatesOf(edits.value) }
         })
         message.success('Proposal updated')
         editing.value = false

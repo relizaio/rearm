@@ -436,6 +436,7 @@
             :artifact-view-only="false"
             :initial-severity-filter="currentSeverityFilter"
             :initial-type-filter="currentTypeFilter"
+            :can-import-vex="canImportVexHere"
             @refresh-data="handleRefreshVulnerabilityData"
         />
     </div>
@@ -472,6 +473,7 @@ import { renderVulnerabilityCells, renderViolationCells } from '@/utils/releaseS
 import Swal from 'sweetalert2'
 import { splitDocumentDependencies } from '@/utils/agentDocumentsView'
 import { SwalData } from '@/utils/commonFunctions'
+import { canWriteFindingAnalysis } from '@/utils/assessmentFields'
 import { useAutoIntegratePreview, triggerNotice } from '@/utils/autoIntegratePreview'
 
 async function loadEnvironmentTypes (org: string) {
@@ -594,6 +596,9 @@ const releaseBranchLock = async () => {
 }
 
 const isWritable : ComputedRef<boolean> = computed((): boolean => componentPageWritable(myUser?.permissions?.permissions, orguuid, myPerspective.value, branchData.value?.component))
+// FDAW-175 3.9 (b): the findings list's Import VEX opener, for a user who may write finding analyses and edit here.
+const canImportVexHere: ComputedRef<boolean> = computed((): boolean =>
+    canWriteFindingAnalysis(Object.values(myUser?.permissions?.permissions || {}), currentReleaseOrgUuid.value) && isWritable.value)
 
 const showReleaseModal: Ref<boolean> = ref(false)
 const showReleaseUuid: Ref<string> = ref('')

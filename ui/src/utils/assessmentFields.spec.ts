@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect } from 'vitest'
+import * as A from './assessmentFields'
 import {
     DISCOVERY_METHOD_OPTIONS,
     MAX_CONTROLS,
@@ -20,7 +21,16 @@ import {
     assessmentSummaryLines,
     canWriteFindingAnalysis,
     cleanControls,
+    conclusionCarried,
+    conclusionCarriedText,
+    conclusionStampText,
+    concluderText,
     controlTypeOptions,
+    CONTROLS_NOT_IN_PLACE_NOTE,
+    formatConcludedAt,
+    LABELING_ONLY_NOTE,
+    labelingOnly,
+    type ConclusionRecord,
     effectivePatchDisposition,
     emptyAssessmentForm,
     hasConclusion,
@@ -206,9 +216,10 @@ describe('the gate mirror (FDAW-169 T-2)', () => {
     const M = 'SBOM_ANALYSIS'
     const CTL = [row('COMPENSATING', 'Network segmentation')]
     const RATIONALE = 'Reachable only on the service port, which the device closes.'
+    // FDAW-223: an Acceptable form carries an update plan, so the cases written before UPDATE_PLAN keep their gaps
     const complete = (over: Partial<AssessmentForm> = {}) => form({
         discoveryMethod: M, riskLevel: 'MEDIUM', controls: CTL, residualRiskAcceptability: 'ACCEPTABLE',
-        residualRiskRationale: RATIONALE, ...over
+        residualRiskRationale: RATIONALE, patchDisposition: 'REGULAR_CYCLE', ...over
     })
 
     // The parity case table: the same cases, numbered the same, as AssessmentCompletenessTest (rearm-saas)
@@ -246,9 +257,12 @@ describe('the gate mirror (FDAW-169 T-2)', () => {
             EXPLANATION: 'explanation',
             RISK_LEVEL: 'risk level',
             CONTROLS: 'controls',
+            CONTROLS_NOT_IN_PLACE: 'control in place (a planned update is not one)',
             RESPONSE: 'response',
             RESIDUAL_RISK_ACCEPTABILITY: 'residual risk conclusion',
-            RESIDUAL_RISK_RATIONALE: 'residual risk rationale'
+            RESIDUAL_RISK_RATIONALE: 'residual risk rationale',
+            UPDATE_PLAN: 'update plan',
+            CONCLUSION_NOT_RECONFIRMED: 'residual risk conclusion confirmed since the finding became exploitable again'
         })
     })
 
@@ -358,7 +372,8 @@ describe('table-driven requirements (FDAW-231 T-7)', () => {
         ({ justification: null, details: '', responses: [], recommendation: '', workaround: '', ...over })
     const withRows = (...rows: AssessmentRequirementTable['requirements']): AssessmentRequirementTable =>
         ({ ...ASSESSMENT_REQUIREMENTS, requirements: [...ASSESSMENT_REQUIREMENTS.requirements, ...rows] })
-    const plan = withRows({ gap: 'RISK_LEVEL', states: ['EXPLOITABLE'], kevOnly: false, anyOf: ['PATCH_DISPOSITION'] })
+    const plan = withRows({ gap: 'RISK_LEVEL', states: ['EXPLOITABLE'], kevOnly: false, conclusion: null,
+        anyOf: ['PATCH_DISPOSITION'] })
     const complete = (over: Partial<AssessmentForm> = {}) => form({
         discoveryMethod: 'SBOM_ANALYSIS', riskLevel: 'MEDIUM', controls: [row('COMPENSATING', 'Network segmentation')],
         residualRiskAcceptability: 'ACCEPTABLE', residualRiskRationale: 'Reachable only on the service port.', ...over
@@ -372,15 +387,16 @@ describe('table-driven requirements (FDAW-231 T-7)', () => {
 
     it('a new gap is listed until its field is answered', () => {
         const answers = A({ responses: ['UPDATE'] })
-        expect(assessmentGapsOf('EXPLOITABLE', answers, complete(), false)).toEqual([])
+        // FDAW-223: the real UPDATE_PLAN row lists its gap on the Acceptable form without a plan
+        expect(assessmentGapsOf('EXPLOITABLE', answers, complete(), false)).toEqual(['UPDATE_PLAN'])
         expect(assessmentGapsOf('EXPLOITABLE', answers, complete({ patchDisposition: null }), false, plan))
-            .toEqual(['RISK_LEVEL'])
+            .toEqual(['RISK_LEVEL', 'UPDATE_PLAN'])
         expect(assessmentGapsOf('EXPLOITABLE', answers, complete({ patchDisposition: 'REGULAR_CYCLE' }), false, plan))
             .toEqual([])
     })
 
     it('a three-field row adds its choice sentence', () => {
-        const table = withRows({ gap: 'CONTROLS', states: ['RESOLVED'], kevOnly: false,
+        const table = withRows({ gap: 'CONTROLS', states: ['RESOLVED'], kevOnly: false, conclusion: null,
             anyOf: ['RISK_LEVEL', 'CONTROLS', 'PATCH_DISPOSITION'] })
         expect(assessmentRequiredLegend('RESOLVED', false, true, table)).toBe(ASSESSMENT_REQUIRED_LEGEND
             + ' For Risk level, Risk controls and Update plan, one of the three is enough.')
@@ -389,18 +405,94 @@ describe('table-driven requirements (FDAW-231 T-7)', () => {
     })
 
     it('a row with more than three fields says one of them', () => {
-        const table = withRows({ gap: 'CONTROLS', states: ['RESOLVED'], kevOnly: false,
+        const table = withRows({ gap: 'CONTROLS', states: ['RESOLVED'], kevOnly: false, conclusion: null,
             anyOf: ['RISK_LEVEL', 'CONTROLS', 'RESPONSES', 'WORKAROUND'] })
         expect(assessmentRequiredLegend('RESOLVED', false, false, table)).toBe(ASSESSMENT_REQUIRED_LEGEND_NEUTRAL
             + ' For Risk level, Risk controls, Responses and Workaround, one of them is enough.')
     })
 
     it('an unknown field id keeps its gap listed and marks nothing', () => {
-        const table = withRows({ gap: 'RISK_LEVEL', states: ['RESOLVED'], kevOnly: false, anyOf: ['NOT_A_FIELD'] })
+        const table = withRows({ gap: 'RISK_LEVEL', states: ['RESOLVED'], kevOnly: false, conclusion: null,
+            anyOf: ['NOT_A_FIELD'] })
         expect(assessmentGapsOf('RESOLVED', A({ details: 'Fixed' }), form({ discoveryMethod: 'SBOM_ANALYSIS' }), false,
             table)).toEqual(['RISK_LEVEL'])
         expect(requiredAssessmentFields('RESOLVED', false, table)).toEqual(requiredAssessmentFields('RESOLVED', false))
         expect(assessmentRequiredLegend('RESOLVED', false, true, table)).toBe(ASSESSMENT_REQUIRED_LEGEND)
+    })
+})
+
+describe('a control in place and an update plan with an Acceptable conclusion (FDAW-223 T-11)', () => {
+    const A = (over: Partial<AnalysisAnswers> = {}): AnalysisAnswers =>
+        ({ justification: null, details: 'x', responses: ['UPDATE'], recommendation: '', workaround: '', ...over })
+    const ex = (conclusion: string | null, plan: string | null, ...types: string[]) => form({
+        discoveryMethod: 'SBOM_ANALYSIS', riskLevel: 'MEDIUM', controls: types.map(t => row(t, 'Control')),
+        residualRiskAcceptability: conclusion, residualRiskRationale: 'Reachable only on the service port.',
+        patchDisposition: plan
+    })
+    const P = 'PLANNED_UPDATE'
+    // the same cases, lettered the same, as AssessmentCompletenessTest (rearm-saas)
+    // anAcceptableConclusionNeedsAControlInPlaceAndAnUpdatePlan
+    const cases: Array<[string, AssessmentForm, AssessmentGapCode[]]> = [
+        ['(a)', ex('ACCEPTABLE', 'REGULAR_CYCLE', P), ['CONTROLS_NOT_IN_PLACE']],
+        ['(b)', ex('ACCEPTABLE', 'REGULAR_CYCLE', P, P), ['CONTROLS_NOT_IN_PLACE']],
+        ['(c)', ex('ACCEPTABLE', 'REGULAR_CYCLE', P, 'DESIGN'), []],
+        ['(d)', ex('ACCEPTABLE', 'REGULAR_CYCLE', 'LABELING'), []],
+        ['(e)', ex('ACCEPTABLE', 'REGULAR_CYCLE'), ['CONTROLS']],
+        // (f) the dialog holds the effective plan: Not acceptable reads Out-of-cycle
+        ['(f)', ex('NOT_ACCEPTABLE', 'OUT_OF_CYCLE', P), []],
+        ['(f) no plan held', ex('NOT_ACCEPTABLE', null, P), []],
+        ['(g)', ex('ACCEPTABLE', null, 'COMPENSATING'), ['UPDATE_PLAN']],
+        ['(g) not needed', ex('ACCEPTABLE', 'NOT_NEEDED', 'COMPENSATING'), []],
+        ['(g) out of cycle', ex('ACCEPTABLE', 'OUT_OF_CYCLE', 'COMPENSATING'), []],
+        ['(h)', ex(null, null, P), ['RESIDUAL_RISK_ACCEPTABILITY']],
+        ['(i)', ex('ACCEPTABLE', null, P), ['CONTROLS_NOT_IN_PLACE', 'UPDATE_PLAN']]
+    ]
+
+    it.each(cases)('case %s', (_n, f, gaps) => {
+        expect(assessmentGapsOf('EXPLOITABLE', A(), f, false)).toEqual(gaps)
+    })
+
+    it('(j) a not affected form with an Acceptable conclusion and no plan has no new gap', () => {
+        expect(assessmentGapsOf('NOT_AFFECTED', A({ justification: 'CODE_NOT_PRESENT' }), ex('ACCEPTABLE', null, P), false))
+            .toEqual([])
+    })
+
+    it('Update plan is marked only when Acceptable is chosen', () => {
+        expect(requiredAssessmentFields('EXPLOITABLE', false, ASSESSMENT_REQUIREMENTS, 'ACCEPTABLE').patchDisposition)
+            .toBe(true)
+        expect(requiredAssessmentFields('EXPLOITABLE', false, ASSESSMENT_REQUIREMENTS, null).patchDisposition).toBe(false)
+        expect(requiredAssessmentFields('EXPLOITABLE', false, ASSESSMENT_REQUIREMENTS, 'NOT_ACCEPTABLE').patchDisposition)
+            .toBe(false)
+        expect(requiredAssessmentFields('EXPLOITABLE', true, ASSESSMENT_REQUIREMENTS, 'ACCEPTABLE').patchDisposition)
+            .toBe(true)
+        expect(requiredAssessmentFields('RESOLVED', false, ASSESSMENT_REQUIREMENTS, 'ACCEPTABLE').patchDisposition)
+            .toBe(false)
+        // the legend takes no conclusion and is unchanged: the conclusion rows are one-field rows
+        expect(assessmentRequiredLegend('EXPLOITABLE', false, true)).toBe(ASSESSMENT_REQUIRED_LEGEND
+            + ASSESSMENT_RESPONSE_NOTE)
+    })
+
+    it('labelingOnly: labeling is the only control in place under Acceptable', () => {
+        expect(labelingOnly('EXPLOITABLE', ex('ACCEPTABLE', 'REGULAR_CYCLE', 'LABELING'))).toBe(true)
+        expect(labelingOnly('EXPLOITABLE', ex('ACCEPTABLE', 'REGULAR_CYCLE', 'LABELING', P))).toBe(true)
+        expect(labelingOnly('EXPLOITABLE', ex('ACCEPTABLE', 'REGULAR_CYCLE', 'LABELING', 'DESIGN'))).toBe(false)
+        expect(labelingOnly('EXPLOITABLE', ex('NOT_ACCEPTABLE', 'OUT_OF_CYCLE', 'LABELING'))).toBe(false)
+        expect(labelingOnly('EXPLOITABLE', ex(null, null, 'LABELING'))).toBe(false)
+        expect(labelingOnly('EXPLOITABLE', ex('ACCEPTABLE', 'REGULAR_CYCLE'))).toBe(false)
+        expect(labelingOnly('EXPLOITABLE', ex('ACCEPTABLE', 'REGULAR_CYCLE', P))).toBe(false)
+        expect(labelingOnly('RESOLVED', ex('ACCEPTABLE', 'REGULAR_CYCLE', 'LABELING'))).toBe(false)
+    })
+
+    it('the two notes, word for word, with none of the banned words', () => {
+        expect(CONTROLS_NOT_IN_PLACE_NOTE).toBe('A planned update does not control the risk until it ships. Add a design,'
+            + ' compensating or labeling control, or conclude Not acceptable (uncontrolled risk).')
+        expect(LABELING_ONLY_NOTE).toBe('Labeling is the only risk control in place. Check that your risk management'
+            + ' file supports Acceptable (controlled risk) with labeling alone.')
+        for (const t of [CONTROLS_NOT_IN_PLACE_NOTE, LABELING_ONLY_NOTE]) {
+            for (const w of ['signed', 'approved', 'authorized', 'Sign', 'critical', 'Known unacceptable', 'reportable']) {
+                expect(t.includes(w), `${w} in ${t}`).toBe(false)
+            }
+        }
     })
 })
 
@@ -460,7 +552,9 @@ describe('the residual risk conclusion (FDAW-162 T-12)', () => {
     it('the missing text names the residual risk pair the gate would call missing (moved to assessmentGapsOf by FDAW-169)', () => {
         // an exploitable form with everything but the residual risk pair
         const answers = { justification: null, details: '', responses: ['UPDATE'], recommendation: '', workaround: '' }
-        const rest = { discoveryMethod: 'SBOM_ANALYSIS', riskLevel: 'LOW', controls: [row('DESIGN', 'Segmentation')] }
+        // FDAW-223: with the update plan an Acceptable conclusion needs
+        const rest = { discoveryMethod: 'SBOM_ANALYSIS', riskLevel: 'LOW', controls: [row('DESIGN', 'Segmentation')],
+            patchDisposition: 'REGULAR_CYCLE' }
         const missing = (f: AssessmentForm) => assessmentMissingText(assessmentGapsOf('EXPLOITABLE', answers, f, false), true)
         expect(assessmentMissingText(assessmentGapsOf('NOT_AFFECTED', { ...answers, justification: 'CODE_NOT_PRESENT' },
             form({ discoveryMethod: 'SBOM_ANALYSIS' }), false), true)).toBeNull()
@@ -650,6 +744,81 @@ describe('withdrawing a conclusion (FDAW-219 T-8)', () => {
     })
 })
 
+describe('who concluded, and confirming a carried conclusion (FDAW-220 T-11)', () => {
+    const AT = '2026-12-03T10:15:30.123456Z'
+    const rec = (over: Partial<ConclusionRecord> = {}): ConclusionRecord => ({
+        concludedBy: { user: 'u-1', name: 'Dana Analyst' },
+        concludedByKind: 'USER',
+        concludedAt: AT,
+        derived: false,
+        reconfirmationNeeded: false,
+        ...over
+    })
+
+    it('reconfirm sends an unchanged acceptability; without it nothing is sent', () => {
+        const initial = form({ residualRiskAcceptability: 'ACCEPTABLE' })
+        const same = form({ residualRiskAcceptability: 'ACCEPTABLE' })
+        expect(assessmentInputOf(initial, same, true)).toEqual({ residualRiskAcceptability: 'ACCEPTABLE' })
+        expect(assessmentInputOf(initial, same, false)).toEqual({})
+        expect(assessmentInputOf(initial, same)).toEqual({})
+        expect(assessmentInputOf(form(), form(), true)).toEqual({})
+    })
+
+    it('formatConcludedAt prints the minute in UTC', () => {
+        expect(formatConcludedAt(AT)).toBe('2026-12-03 10:15 UTC')
+    })
+
+    it('concluderText names each kind', () => {
+        expect(concluderText(rec({ concludedBy: null, concludedByKind: 'API_KEY' }))).toBe('an API key')
+        expect(concluderText(rec({ concludedBy: null, concludedByKind: 'AUTOMATED' }))).toBe('automation')
+        expect(concluderText(rec({ concludedBy: null, concludedByKind: 'UNKNOWN' }))).toBe('an unknown user')
+        expect(concluderText(rec())).toBe('Dana Analyst')
+        expect(concluderText(rec({ concludedBy: { user: 'u-1', name: null } }))).toBe('a user')
+        expect(concluderText(rec({ concludedBy: { user: 'u-1', name: null }, derived: true }))).toBeNull()
+        expect(concluderText(null)).toBeNull()
+    })
+
+    it('conclusionStampText: stored, derived and none', () => {
+        expect(conclusionStampText(rec())).toBe('Concluded by Dana Analyst, 2026-12-03 10:15 UTC')
+        expect(conclusionStampText(rec({ concludedBy: { user: 'u-1', name: null } })))
+            .toBe('Concluded by a user, 2026-12-03 10:15 UTC')
+        expect(conclusionStampText(rec({ concludedBy: null, concludedByKind: 'API_KEY' })))
+            .toBe('Concluded by an API key, 2026-12-03 10:15 UTC')
+        expect(conclusionStampText(rec({ concludedBy: { user: 'u-1', name: null }, derived: true })))
+            .toBe('Concluded 2026-12-03 10:15 UTC (derived from history)')
+        expect(conclusionStampText(rec({ concludedBy: null, concludedByKind: 'API_KEY', derived: true })))
+            .toBe('Concluded by an API key, 2026-12-03 10:15 UTC (derived from history)')
+        expect(conclusionStampText(null)).toBeNull()
+        expect(conclusionStampText(undefined)).toBeNull()
+    })
+
+    it('conclusionCarriedText names the concluder, or says derived from history', () => {
+        expect(conclusionCarriedText(rec({ concludedBy: null, concludedByKind: 'AUTOMATED', derived: true })))
+            .toBe('Residual risk conclusion carried from 2026-12-03 10:15 UTC (automation). The finding became'
+                + ' exploitable again after it was recorded: confirm or change it.')
+        expect(conclusionCarriedText(rec({ concludedBy: { user: 'u-1', name: null }, derived: true })))
+            .toContain('(derived from history)')
+    })
+
+    it('conclusionCarried: the server flag, or this save making a concluded record exploitable again', () => {
+        expect(conclusionCarried({ analysisState: 'EXPLOITABLE', conclusionRecord: rec({ reconfirmationNeeded: true }) },
+            'EXPLOITABLE')).toBe(true)
+        expect(conclusionCarried({ analysisState: 'NOT_AFFECTED', conclusionRecord: rec() }, 'EXPLOITABLE')).toBe(true)
+        expect(conclusionCarried({ analysisState: 'NOT_AFFECTED', conclusionRecord: rec() }, 'NOT_AFFECTED')).toBe(false)
+        expect(conclusionCarried({ analysisState: 'EXPLOITABLE', conclusionRecord: rec() }, 'EXPLOITABLE')).toBe(false)
+        expect(conclusionCarried({ analysisState: 'NOT_AFFECTED' }, 'EXPLOITABLE')).toBe(false)
+        expect(conclusionCarried(null, 'EXPLOITABLE')).toBe(false)
+    })
+
+    it('the three texts hold none of the banned words', () => {
+        const banned = /signed|approved|authorized|\bSign\b|critical|Known unacceptable|reportable/i
+        for (const t of [conclusionStampText(rec()), conclusionCarriedText(rec()), 'Confirm this residual risk conclusion now',
+            conclusionStampText(rec({ derived: true, concludedBy: null, concludedByKind: 'UNKNOWN' }))]) {
+            expect(t).not.toMatch(banned)
+        }
+    })
+})
+
 describe('cleanControls', () => {
     it('trims and drops only rows with neither a type nor a description', () => {
         expect(cleanControls([row(null, ''), row(null, ' d '), row('DESIGN', '')]))
@@ -737,5 +906,88 @@ describe('edition, record fill and history lines', () => {
             'Risk control: Planned update (not yet in place): next release'
         ])
         expect(assessmentSummaryLines({ state: 'IN_TRIAGE', controls: [] })).toEqual([])
+    })
+})
+
+describe('FDAW-226 T-11: the awareness date', () => {
+    const REC = (over: Partial<A.AwarenessRecord> = {}): A.AwarenessRecord => ({ at: '2026-11-20T00:00:00.000000Z',
+        source: 'MANUAL', reason: 'Supplier email', derived: false, firstSeenAt: '2026-10-01T08:00:00.000000Z',
+        firstSeenSource: 'FIRST_ATTRIBUTED', laterThanFirstSeen: false, ...over })
+
+    it('labels exactly the seven sources', () => {
+        expect(A.AWARENESS_SOURCE_LABELS).toEqual({
+            FIRST_ATTRIBUTED: 'First seen on this device',
+            SUPPLIER_VEX_RECEIVED: 'Supplier VEX received',
+            OWN_VEX_RECEIVED: 'Own VEX received',
+            FIRST_RECORDED: 'First recorded in ReARM',
+            ADVISORY_PUBLISHED: 'Advisory published',
+            MANUAL: 'Edited',
+            LEGACY_ESTIMATED: 'Estimated (recorded before awareness tracking)'
+        })
+    })
+
+    it('awarenessText, awarenessLaterText and awarenessNotAcceptableText', () => {
+        expect(A.awarenessText(REC())).toBe('Aware since 2026-11-20')
+        expect(A.awarenessText(null)).toBeNull()
+        expect(A.awarenessLaterText(REC())).toBeNull()
+        expect(A.awarenessLaterText(REC({ laterThanFirstSeen: true })))
+            .toBe('Later than ReARM first saw this finding (2026-10-01)')
+        expect(A.awarenessNotAcceptableText(REC())).toBe('Aware since 2026-11-20. Correct it if you learned of this earlier.')
+        expect(A.awarenessNotAcceptableText(undefined)).toBeNull()
+        expect(A.MAX_AWARENESS_REASON_LENGTH).toBe(512)
+    })
+
+    it('advisoryHint', () => {
+        expect(A.advisoryHint(REC(), '2026-11-10T00:00:00Z'))
+            .toEqual({ text: 'Advisory published 2026-11-10, 10 days earlier', disclosed: null, date: '2026-11-10' })
+        expect(A.advisoryHint(REC(), '2026-09-01T12:00:00Z')).toEqual({
+            text: 'Advisory published 2026-09-01, 80 days earlier',
+            disclosed: 'Publicly disclosed 2026-09-01; an auditor may ask why awareness is later.',
+            date: '2026-09-01'
+        })
+        expect(A.advisoryHint(REC(), '2026-11-25T00:00:00Z')).toBeNull()
+        expect(A.advisoryHint(REC(), '2026-11-20T23:00:00Z')).toBeNull()
+        expect(A.advisoryHint(REC(), null)).toBeNull()
+        expect(A.advisoryHint(null, '2026-11-10T00:00:00Z')).toBeNull()
+    })
+
+    describe('awarenessDateDisabled across zones (round 2, F-5)', () => {
+        let saved: string | undefined
+        beforeEach(() => { saved = process.env.TZ })
+        afterEach(() => { if (saved === undefined) delete process.env.TZ; else process.env.TZ = saved })
+        const cell = (y: number, m: number, d: number) => new Date(y, m - 1, d).getTime()
+        const cases: Array<[string, number, string, Array<[number, number, number, boolean]>]> = [
+            ['Asia/Tokyo', -540, '2026-12-03T20:00:00Z', [[2026, 12, 3, false], [2026, 12, 4, true]]],
+            ['America/New_York', 300, '2026-12-04T03:30:00Z', [[2026, 12, 4, false], [2026, 12, 5, true]]],
+            ['UTC', 0, '2026-12-03T10:00:00Z', [[2026, 12, 3, false], [2026, 12, 4, true]]]
+        ]
+        it.each(cases)('%s', (zone, offset, now, cells) => {
+            process.env.TZ = zone
+            expect(new Date(2026, 11, 4).getTimezoneOffset()).toBe(offset)
+            for (const [y, m, d, disabled] of cells) {
+                expect(A.awarenessDateDisabled(cell(y, m, d), Date.parse(now)), `${y}-${m}-${d}`).toBe(disabled)
+            }
+        })
+    })
+
+    it('assessmentSummaryLines of an entry with awarenessEdit, with and without a name', () => {
+        const entry = { awarenessAt: '2026-08-01T00:00:00.000000Z', awarenessSource: 'MANUAL', awarenessReason: 'Minutes',
+            awarenessEdit: { editedBy: 'u1', editedByName: 'Ana' } }
+        expect(A.assessmentSummaryLines(entry)).toEqual(['Awareness date changed to 2026-08-01 by Ana: Minutes'])
+        expect(A.assessmentSummaryLines({ ...entry, awarenessEdit: { editedBy: 'u1', editedByName: null } }))
+            .toEqual(['Awareness date changed to 2026-08-01 by a user: Minutes'])
+        expect(A.assessmentSummaryLines({ ...entry, awarenessEdit: null })).toEqual([])
+        expect(A.assessmentSummaryLines({ ...entry, awarenessEdit: { editedBy: 'u1', editedByName: 'Ana' },
+            conclusionWithdrawal: { reason: 'x', withdrawnByName: 'Bo' } })[1])
+            .toBe('Awareness date changed to 2026-08-01 by Ana: Minutes')
+    })
+
+    it('none of the new texts holds a banned word (FDAW-214 list)', () => {
+        const banned = /signed|approved|authorized|\bSign\b|critical|Known unacceptable|reportable/i
+        const r = REC({ laterThanFirstSeen: true })
+        const texts = [...Object.values(A.AWARENESS_SOURCE_LABELS), A.AWARENESS_EDIT_TITLE, A.AWARENESS_EDIT_TEXT,
+            A.awarenessText(r), A.awarenessLaterText(r), A.awarenessNotAcceptableText(r),
+            A.advisoryHint(r, '2026-01-01T00:00:00Z')?.text, A.advisoryHint(r, '2026-01-01T00:00:00Z')?.disclosed]
+        for (const t of texts) expect(t).not.toMatch(banned)
     })
 })

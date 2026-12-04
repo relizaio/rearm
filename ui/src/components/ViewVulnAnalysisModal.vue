@@ -65,6 +65,7 @@ import { Info20Regular } from '@vicons/fluent'
 import commonFunctions from '@/utils/commonFunctions'
 import { assessmentFieldsAvailable, assessmentSummaryLines, canWriteFindingAnalysis } from '@/utils/assessmentFields'
 import { vulnAnalysisFieldsFragment } from '@/utils/vulnAnalysisQueries'
+import { IMPORTED_FROM_VEX_TEXT, releaseVexTabRoute } from '@/utils/releaseVexImport'
 import { analysisJustificationLabel, analysisResponseLabel, analysisScopeLabel, analysisStateLabel, findingTypeLabel, locationTypeLabel } from '@/utils/findingAnalysisLabels'
 
 interface Props {
@@ -388,10 +389,20 @@ const columns: DataTableColumns<any> = [
                         default: () => tooltipContent
                     })
                     
+                    const parts = [tag, dateSpan, infoIcon]
+                    if (history.importedFromArtifact) {
+                        const to = releaseVexTabRoute(props.releaseUuid || row.releaseDetails?.uuid)
+                        parts.push(to
+                            ? h(RouterLink, { to, style: 'margin-left: 6px;', 'data-testid': 'history-imported-from-vex' },
+                                { default: () => IMPORTED_FROM_VEX_TEXT })
+                            : h('span', { style: 'margin-left: 6px;', 'data-testid': 'history-imported-from-vex' },
+                                IMPORTED_FROM_VEX_TEXT))
+                    }
+
                     return h('div', { 
                         key: index, 
                         style: 'display: flex; align-items: center; font-size: 12px;' 
-                    }, [tag, dateSpan, infoIcon])
+                    }, parts)
                 })
             })
         }

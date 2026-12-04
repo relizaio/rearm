@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { parse, validate, type GraphQLSchema } from 'graphql'
-import { vulnAnalysisFieldsFragment, ORG_ASSESSMENTS_TO_CONFIRM_QUERY, CONFIRM_ORG_ASSESSMENTS_MUTATION, clearVulnAnalysisConclusionMutation } from './vulnAnalysisQueries'
+import { vulnAnalysisFieldsFragment, ORG_ASSESSMENTS_TO_CONFIRM_QUERY, CONFIRM_ORG_ASSESSMENTS_MUTATION, clearVulnAnalysisConclusionMutation, updateVulnAnalysisAwarenessMutation } from './vulnAnalysisQueries'
 import { ceSchema, proSchema } from './schemaDriftSupport'
 
 /**
@@ -93,6 +93,25 @@ describe('FDAW-219 T-10: the withdrawal of a conclusion', () => {
     })
 })
 
+describe('FDAW-220 T-13: who concluded', () => {
+    it('the Pro fragment selects conclusionRecord on the record and concludedBy / concludedAt inside analysisHistory', () => {
+        const pro = vulnAnalysisFieldsFragment(true)
+        expect(count(recordOf(pro), 'conclusionRecord')).toBe(1)
+        expect(count(historyOf(pro), 'conclusionRecord')).toBe(0)
+        expect(recordOf(pro).replace(/\s+/g, ' ')).toContain(
+            'conclusionRecord { concludedBy { user name } concludedByKind concludedAt derived reconfirmationNeeded }')
+        expect(historyOf(pro).replace(/\s+/g, ' ')).toContain('concludedBy { user name } concludedAt')
+        expect(count(historyOf(pro), 'concludedByKind')).toBe(0)
+    })
+
+    it('the CE fragment selects none of it', () => {
+        const ce = vulnAnalysisFieldsFragment(false)
+        for (const field of ['conclusionRecord', 'concludedBy', 'concludedAt', 'concludedByKind', 'reconfirmationNeeded']) {
+            expect(ce).not.toContain(field)
+        }
+    })
+})
+
 describe.runIf(proSchema)('FDAW-165 3.9: the Confirm for this release documents', () => {
     it.each([['query', ORG_ASSESSMENTS_TO_CONFIRM_QUERY], ['mutation', CONFIRM_ORG_ASSESSMENTS_MUTATION]])(
         'the %s validates against the Pro schema', (_k, doc) => {
@@ -104,5 +123,51 @@ describe('FDAW-165 3.9: the Confirm for this release documents (CE)', () => {
     it('neither field is in the CE schema, so only Pro sends them', () => {
         expect(validate(ceSchema, parse(ORG_ASSESSMENTS_TO_CONFIRM_QUERY))).not.toEqual([])
         expect(validate(ceSchema, parse(CONFIRM_ORG_ASSESSMENTS_MUTATION))).not.toEqual([])
+    })
+})
+
+describe('FDAW-175 T-13: the VEX import a history entry came from', () => {
+    it('the Pro fragment selects importedFromArtifact and importedFromProposal inside analysisHistory only', () => {
+        const pro = vulnAnalysisFieldsFragment(true)
+        for (const field of ['importedFromArtifact', 'importedFromProposal']) {
+            expect(count(historyOf(pro), field), field).toBe(1)
+            expect(count(recordOf(pro), field), field).toBe(0)
+        }
+    })
+
+    it('the CE fragment does not select them', () => {
+        const ce = vulnAnalysisFieldsFragment(false)
+        expect(ce).not.toContain('importedFromArtifact')
+        expect(ce).not.toContain('importedFromProposal')
+    })
+})
+
+describe('FDAW-226 T-13: the awareness date', () => {
+    it('the Pro fragment selects awareness on the record and the four keys inside analysisHistory only', () => {
+        const pro = vulnAnalysisFieldsFragment(true)
+        expect(count(recordOf(pro), 'awareness')).toBe(1)
+        expect(count(historyOf(pro), 'awareness')).toBe(0)
+        expect(recordOf(pro).replace(/\s+/g, ' ')).toContain(
+            'awareness { at source reason derived firstSeenAt firstSeenSource laterThanFirstSeen }')
+        expect(historyOf(pro).replace(/\s+/g, ' ')).toContain(
+            'awarenessAt awarenessSource awarenessReason awarenessEdit { editedBy editedByName }')
+        for (const field of ['awarenessAt', 'awarenessSource', 'awarenessReason', 'awarenessEdit']) {
+            expect(count(recordOf(pro), field), field).toBe(0)
+            expect(count(historyOf(pro), field), field).toBe(1)
+        }
+    })
+
+    it('the CE fragment selects none of it, and the CE schema has no awareness mutation', () => {
+        expect(vulnAnalysisFieldsFragment(false).toLowerCase()).not.toContain('awareness')
+        expect(validate(ceSchema, parse(updateVulnAnalysisAwarenessMutation()))).not.toEqual([])
+    })
+
+    it('the mutation names its three arguments', () => {
+        expect(updateVulnAnalysisAwarenessMutation()).toContain(
+            'updateVulnAnalysisAwareness(analysisUuid: $analysisUuid, date: $date, reason: $reason)')
+    })
+
+    it.runIf(proSchema)('the mutation, selecting the Pro fragment, validates against the Pro schema', () => {
+        expect(validate(proSchema as GraphQLSchema, parse(updateVulnAnalysisAwarenessMutation()))).toEqual([])
     })
 })
