@@ -29,8 +29,9 @@ describe('FDAW-173 T-12: every readiness rule has a source or says it has none',
         const known = ['SBOM_AUTHOR', 'SBOM_TIMESTAMP', 'SBOM_SUPPLIER', 'SBOM_COMPONENT_NAME', 'SBOM_VERSION', 'SBOM_HASH',
             'SBOM_IDENTIFIER', 'SBOM_RELATIONSHIP', 'SUPPORT_LEVEL', 'SUPPORT_END_DATE', 'SUPPORT_CLAIM_CONFLICT',
             'VENDORED_UNDESCRIBED', 'COVER_SUMMARY', 'DEVICE_DATES', 'OPTIONAL_PARTS_OFF', 'VULN_KEV_UNASSESSED',
-            'VULN_FINDING_UNASSESSED', 'VULN_KEV_AFFECTS_DEVICE', 'VULN_ORG_SCOPED_UNCONFIRMED', 'VULN_SBOM_NOT_ANALYSED']
-        // the parse works: at least the 20 known ids (FDAW-224 T-9: the copied page has row 20)
+            'VULN_FINDING_UNASSESSED', 'VULN_KEV_AFFECTS_DEVICE', 'VULN_ORG_SCOPED_UNCONFIRMED', 'VULN_SBOM_NOT_ANALYSED',
+            'VULN_UNCONTROLLED']
+        // the parse works: at least the 21 known ids (FDAW-224 T-9: row 20; FDAW-227 T-17: row 21)
         expect(ids).toEqual(expect.arrayContaining(known))
         for (const id of ids) {
             expect(id in READINESS_SOURCES || id in READINESS_NO_SOURCE, id).toBe(true)
@@ -78,6 +79,15 @@ describe('FDAW-173 T-12: every readiness rule has a source or says it has none',
         expect(v.verb).toBeNull()
         expect(v.review).toEqual({ source: 'SOURCE_SBOM_COMPONENTS', disabled: false, title: '' })
         expect(v.noSource).toBeNull()
+    })
+
+    it('FDAW-227 T-17: an open uncontrolled risks row with its verb keeps the button; without one it links to the findings', () => {
+        expect(READINESS_SOURCES.VULN_UNCONTROLLED).toBe('ASSESS_FINDINGS')
+        const v = one(row('VULN_UNCONTROLLED', 'FAIL', { severity: 'REVIEW', count: 1, verb: 'ASSESS_FINDINGS' }))
+        expect(v.verb).toBe('ASSESS_FINDINGS')
+        expect(v.review).toBeNull()
+        const linked = one(row('VULN_UNCONTROLLED', 'FAIL', { severity: 'REVIEW', count: 1 }))
+        expect(linked.review?.source).toBe('ASSESS_FINDINGS')
     })
 
     it('an unknown rule gets neither a link nor a line', () => {
