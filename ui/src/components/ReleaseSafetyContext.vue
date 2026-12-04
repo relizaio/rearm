@@ -20,6 +20,7 @@
                 <p v-for="(s, i) in rulesSentences(productView)" :key="i" style="margin: 0 0 6px 0;">{{ s }}</p>
             </div>
         </n-alert>
+        <n-alert v-if="view" key="live-view" type="info" :show-icon="false" data-testid="safety-live-view">{{ liveViewText(view.releaseCreatedAt) }}</n-alert>
         <n-card v-if="productView" key="summary" size="small" :title="SUMMARY_TITLE" data-testid="safety-context-summary">
             <div v-if="!summary.length" data-testid="safety-summary-empty">{{ emptySummaryText(complete) }}</div>
             <div v-for="s in summary" :key="s.schemeKey" data-testid="safety-summary-line">{{ summaryLine(s) }}</div>
@@ -29,6 +30,8 @@
                 {{ b.text }}
             </n-alert>
         </n-space>
+        <div v-if="undeclaredLine" key="undeclared" data-testid="safety-undeclared-count">{{ undeclaredLine }}</div>
+        <safety-class-comparison key="safety-class" :release-uuid="releaseUuid" :view="recordsError ? null : view" />
         <n-alert v-if="recordsError" key="records-error" type="error" :show-icon="false" data-testid="safety-records-error"
             style="word-break: break-word;">
             Could not load the safety levels of this release: {{ recordsError }}
@@ -64,13 +67,15 @@ import graphqlClient from '@/utils/graphql'
 import { graphqlRefusalText } from '@/utils/graphqlErrorText'
 import { DECLARED_NOT_VERIFIED, GET_SAFETY_RELEASE_SUMMARY, GET_SAFETY_RELEASE_VIEW, scopeLabel } from '@/graphql/safetyContext'
 import {
-    REDACTED_SOURCE_TEXT, SUMMARY_TITLE, acceptedDetail, acceptedWho, columnsScrollX, distinctActiveLevels,
-    emptySummaryText, issuerOverrideTooltip, releaseCellText, rowKey, rulesSentences, showingText, shownBanners, summaryLine
+    REDACTED_SOURCE_TEXT, SUMMARY_TITLE, UNRANKED_SCHEME_TEXT, acceptedDetail, acceptedWho, columnsScrollX,
+    distinctActiveLevels, emptySummaryText, issuerOverrideTooltip, liveViewText, releaseCellText, rowKey, rulesSentences,
+    showingText, shownBanners, summaryLine, undeclaredCountText
 } from '@/utils/safetyContextView'
 import { renderComponentCell } from './safetyComponentCell'
 import { layoutColumns, useTableLayout } from './safetyTableLayout'
 import SafetyContextProposals from './SafetyContextProposals.vue'
 import SafetyContextSourceModal from './SafetyContextSourceModal.vue'
+import SafetyClassComparison from './SafetyClassComparison.vue'
 
 const props = defineProps<{ orgUuid: string, releaseUuid: string }>()
 const emit = defineEmits(['changed'])
@@ -82,6 +87,8 @@ const summary = computed<any[]>(() => view.value?.summary ?? [])
 const complete = computed(() => view.value?.complete !== false)
 const viewBanners = computed(() => shownBanners(view.value))
 const showing = computed(() => showingText(records.value.length, view.value?.totalRows))
+// A count, not a warning: a plain line after the banners.
+const undeclaredLine = computed(() => undeclaredCountText(view.value))
 const loading = ref(false)
 const includeSuperseded = ref(false)
 const sourceOpen = ref(false)
@@ -210,9 +217,14 @@ const baseColumns = [
             const label = h('strong', {}, r.levelNormalized || r.levelRaw)
             // Marked only where several active levels exist for the component and scheme.
             const stringent = r.componentMostConservative && distinctActiveLevels(records.value, r) > 1
-            if (!stringent && !r.carried) return label
+            // A custom scheme's levels cannot be ranked; the server marks them (levelNote CUSTOM_SCHEME).
+            const unranked = r.levelNote === 'CUSTOM_SCHEME'
+            if (!stringent && !r.carried && !unranked) return label
             const parts: any[] = [label]
             if (stringent) parts.push(' ', h(NTag, { size: 'small', type: 'warning', round: true }, () => 'most stringent'))
+            if (unranked) {
+                parts.push(' ', h(NTag, { size: 'small', round: true, 'data-testid': 'safety-unranked-scheme' }, () => UNRANKED_SCHEME_TEXT))
+            }
             if (r.carried) {
                 parts.push(' ', h(NTooltip, { trigger: 'hover' }, {
                     trigger: () => h(NTag, { size: 'small', round: true, type: 'info', 'data-testid': 'safety-carried' },
