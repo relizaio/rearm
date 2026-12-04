@@ -132,3 +132,28 @@ describe('documentation: regulatory package downloads (FDAW-122)', () => {
         }
     })
 })
+
+// FDAW-214 R-1 (T-17) and R-2 (T-20): the trigger paragraph word for word, and the switched-off refusal quoting the
+// server's new Settings path.
+describe('documentation: the trigger paragraph and the switched-off refusal (FDAW-214)', () => {
+    const R1 = "Package versions, every submission act (on a draft or on a version) and the audit rows of submissions are "
+        + 'insert-only: database triggers refuse every update and every delete of them, from the application or from SQL, '
+        + "except the one-time fill of a version's reserved signature slot, which nothing writes today. Other rows of the "
+        + 'audit table, package settings included, keep their ordinary audit history. A trigger does not bind the database '
+        + "owner, who can disable it; protecting the database itself is the operator's."
+
+    it('R-1: Notifications and audit holds the paragraph word for word, after the History sentence, and no "Other audit rows"', () => {
+        const s = section(page, '### Notifications and audit')
+        expect(s).toContain('Every act is a History row and an audit record. See [Notifications](../configure/notifications).\n\n'
+            + R1 + '\n')
+        expect(s).not.toContain('Other audit rows')
+    })
+
+    it('R-2: Switching FDA premarket on quotes the refusal with Admin Settings and drops the old parenthesis', () => {
+        const s = section(page, '## Switching FDA premarket on (preview)')
+        expect(s).toContain('"FDA premarket (preview) is switched off for this organization. An organization administrator can '
+            + 'switch it on under Organization Settings > Admin Settings > Regulatory."')
+        expect(s).not.toContain("(The second sentence is the server's")
+        expect(s).not.toContain('switch it on under Organization Settings > Regulatory')
+    })
+})
