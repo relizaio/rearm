@@ -38,12 +38,12 @@ describe('SbomScoreReport', () => {
     it('renders one profile: verdict, score, rows failed first, source link', () => {
         const w = mountReport('fda.spdx')
         expect(w.findAll('.n-tabs-tab[data-name]')).toHaveLength(1)
-        expect(w.find('[data-testid="sbom-score-verdict"]').text()).toBe('NOT READY')
+        expect(w.find('[data-testid="sbom-score-verdict"]').text()).toBe('Not ready')
         expect(w.find('[data-testid="sbom-score-score"]').text()).toBe('Score: 90 / 100')
         expect(w.find('[data-testid="sbom-score-summary"]').text()).toBe('9 passed, 1 failed, 1 not assessed')
         const rows = bodyRows(w)
         expect(rows).toHaveLength(11)
-        expect(rows[0].text()).toContain('FAIL')
+        expect(rows[0].text()).toContain('Fail')
         expect(rows[0].text()).toContain('fda.component.support-level')
         const link = w.find('a[data-testid="sbom-score-source"]')
         expect(link.attributes('href')).toBe('https://www.fda.gov/media/119933/download')
@@ -60,7 +60,7 @@ describe('SbomScoreReport', () => {
 
         // The first profile: score null, the ERROR row with the engine's message, NOT_ASSESSED greyed with its note.
         expect(w.find('[data-testid="sbom-score-score"]').text()).toBe('Score: —')
-        expect(w.find('[data-testid="sbom-score-verdict"]').text()).toBe('NOT READY')
+        expect(w.find('[data-testid="sbom-score-verdict"]').text()).toBe('Not ready')
         const rows = bodyRows(w)
         const byId = (id: string) => rows.find(r => r.text().includes(id))!
         expect(byId('cisa.component.supplier').text()).toContain('supplier field has an unexpected type')
@@ -73,11 +73,11 @@ describe('SbomScoreReport', () => {
         // FAIL: note and remedy shown; remedy only on FAIL rows.
         const hash = byId('cisa.component.hash')
         expect(hash.text()).toContain('a hash is required for every component')
-        expect(hash.text()).toContain('Remedy: regenerate the SBOM with hashes')
-        expect(rows.filter(r => r.text().includes('Remedy:')).map(r => r.text().includes('FAIL'))).toEqual([true, true])
+        expect(hash.text()).toContain('To fix: regenerate the SBOM with hashes')
+        expect(rows.filter(r => r.text().includes('To fix:')).map(r => r.text().includes('Fail'))).toEqual([true, true])
         // The fixture gives a remedy to a PASS, a NOT_ASSESSED and an ERROR check too; none is shown.
         for (const id of ['cisa.component.name', 'cisa.document.generation-context', 'cisa.component.supplier']) {
-            expect(byId(id).text(), id).not.toContain('Remedy:')
+            expect(byId(id).text(), id).not.toContain('To fix:')
         }
         expect(w.text()).not.toContain('keep a name on every component')
         expect(w.text()).not.toContain('record when and how the SBOM was generated')
@@ -163,11 +163,11 @@ describe('SbomScoreReport', () => {
         w.unmount()
     })
 
-    // Design 3.5: READY green, NOT READY red, anything else grey.
+    // Design 3.5: Ready green, Not ready red, anything else grey (FDAW-214 C-5: words, not the enum).
     it.each([
-        ['READY', 'READY', 'success'],
-        ['NOT_READY', 'NOT READY', 'error'],
-        ['UNKNOWN', 'UNKNOWN', 'default'],
+        ['READY', 'Ready', 'success'],
+        ['NOT_READY', 'Not ready', 'error'],
+        ['UNKNOWN', 'Unknown', 'default'],
     ])('colours the %s verdict tag', (verdict, text, type) => {
         const w = mountEdited('fda.cdx', r => { r.profiles[0].verdict = verdict })
         expect(w.find('[data-testid="sbom-score-verdict"]').text()).toBe(text)
@@ -183,7 +183,7 @@ describe('SbomScoreReport', () => {
         const rows = bodyRows(w)
         for (const c of passWithRemedy) {
             const row = rows.find(r => r.text().includes(c.id))!
-            expect(row.text(), c.id).not.toContain('Remedy:')
+            expect(row.text(), c.id).not.toContain('To fix:')
         }
         w.unmount()
     })
@@ -209,7 +209,7 @@ describe('SbomScoreReport skipped entries per check', () => {
         const w = mountReport('self')
         for (const id of SUPPORT) {
             const text = rowOf(w, id).text()
-            expect(text, id).toContain('PASS')
+            expect(text, id).toContain('Pass')
             expect(text, id).toContain('4/4')
             expect(text, id).toContain(TYPE_LINE)
             expect(text, id).toContain(SELF_LINE)
@@ -238,7 +238,7 @@ describe('SbomScoreReport skipped entries per check', () => {
         const line = text.indexOf('3 components of type data, file not counted (not software packages)')
         expect(line).toBeGreaterThanOrEqual(0)
         expect(line).toBeLessThan(text.indexOf('one component has no support level'))
-        expect(line).toBeLessThan(text.indexOf('Remedy: attest the component'))
+        expect(line).toBeLessThan(text.indexOf('To fix: attest the component'))
         w.unmount()
     })
 
@@ -277,5 +277,59 @@ describe('SbomScoreReport skipped entries per check', () => {
         const files = mountReport('skip-files')
         expect(files.find('[data-testid="sbom-score-header"]').text()).toContain('3 file components skipped')
         files.unmount()
+    })
+})
+
+// FDAW-214 C-5 (T-3): the verdict, the status column and the Level column read words, not the engine's enums. The
+// engine's own titles, notes, remedies, ids and references keep their acronyms and are not checked here.
+describe('SbomScoreReport words (FDAW-214 C-5)', () => {
+    const RAW_ENUM = /\b[A-Z]{2,}(?:[_ ][A-Z]{2,})*\b/
+    const statusTags = (w: ReturnType<typeof mountReport>) => w.findAllComponents(NTag)
+        .filter(t => t.attributes('data-testid') !== 'sbom-score-verdict')
+    const levelCells = (w: ReturnType<typeof mountReport>) => w.findAll('td[data-col-key="level"]')
+
+    it.each([
+        ['PASS', 'Pass', 'success'],
+        ['FAIL', 'Fail', 'error'],
+        ['NOT_ASSESSED', 'Not assessed', 'default'],
+        ['ERROR', 'Error', 'warning'],
+    ])('renders the %s status as %s with its tag colour', (status, text, type) => {
+        const w = mountEdited('fda.cdx', r => {
+            const c = r.profiles[0].checks.find((x: any) => x.id === 'fda.component.support-level')
+            c.status = status
+        })
+        const row = bodyRows(w).find(r => r.text().includes('fda.component.support-level'))!
+        const tag = row.findAllComponents(NTag)[0]
+        expect(tag.text()).toBe(text)
+        expect(tag.props('type')).toBe(type)
+        w.unmount()
+    })
+
+    it('renders the REQUIRED and INFO levels as Required and Info', () => {
+        const w = mountReport('fda.cdx')
+        const cells = levelCells(w).map(c => c.text())
+        expect(cells).toContain('Required')
+        expect(cells).toContain('Info')
+        expect(cells.filter(t => t === 'REQUIRED' || t === 'INFO')).toEqual([])
+        w.unmount()
+    })
+
+    it('prefixes a failing remedy with To fix: and never with Remedy:', () => {
+        const w = mountReport('two-profiles')
+        expect(w.text()).toContain('To fix: regenerate the SBOM with hashes')
+        expect(w.text()).not.toContain('Remedy:')
+        w.unmount()
+    })
+
+    it('shows no raw enum in the verdict tag, the status tags or the Level cells of the fda.cdx report', () => {
+        const w = mountReport('fda.cdx')
+        const verdict = w.find('[data-testid="sbom-score-verdict"]').text()
+        expect(verdict).not.toMatch(RAW_ENUM)
+        const tags = statusTags(w).map(t => t.text())
+        const levels = levelCells(w).map(c => c.text())
+        expect(tags.length).toBeGreaterThan(0)
+        expect(levels.length).toBeGreaterThan(0)
+        for (const t of [...tags, ...levels]) expect(t).not.toMatch(RAW_ENUM)
+        w.unmount()
     })
 })

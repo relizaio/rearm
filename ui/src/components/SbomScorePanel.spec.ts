@@ -63,7 +63,7 @@ describe('SbomScorePanel', () => {
         await flushPromises()
         expect(w.find('[data-testid="sbom-score-loading"]').exists()).toBe(false)
         expect(w.findComponent({ name: 'SbomScoreReport' }).exists()).toBe(true)
-        expect(w.find('[data-testid="sbom-score-verdict"]').text()).toBe('READY')
+        expect(w.find('[data-testid="sbom-score-verdict"]').text()).toBe('Ready')
         expect(w.emitted('update:pending')?.at(-1)).toEqual([false])
 
         const blobs: Blob[] = []

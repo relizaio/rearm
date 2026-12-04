@@ -567,3 +567,12 @@ describe('the component page counts a scoped ADMIN grant as write (FDAW-66)', ()
         expect(line).not.toMatch(/<(n-[\w-]+|input|select|textarea|button)\b/)
     })
 })
+
+/** FDAW-214 C-9 (T-7): the window note says what the dates do, not "the DEVICE's window". */
+describe('the device window note reads plain words (FDAW-214 C-9)', () => {
+    it('states the C-9 sentence and drops the old one', () => {
+        const flat = source.replace(/\s+/g, ' ')
+        expect(flat).toContain('These dates apply to every release of this product, unless a release sets its own end of support.')
+        expect(source).not.toContain("DEVICE's window")
+    })
+})

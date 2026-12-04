@@ -86,7 +86,7 @@ describe('ReleaseView export dialog: the support metadata switch', () => {
         expect(text(node)).toBe('')
         expect(definition('const exportSupportHint')).toMatch(/= exportSupportSwitch\.hint$/)
         // No second hint carries a state's text of its own beside the bound one.
-        for (const literal of ['Support disclosure is off', 'Checking whether this organization', 'could not determine whether']) {
+        for (const literal of ['Support data is not included', 'Checking whether this organization', 'could not determine whether']) {
             expect(find((n) => text(n).includes(literal))).toHaveLength(0)
         }
     })

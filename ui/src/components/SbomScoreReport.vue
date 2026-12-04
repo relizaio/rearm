@@ -100,8 +100,28 @@ function scoreText (score: number | null | undefined): string {
     return typeof score === 'number' ? `Score: ${score} / 100` : 'Score: —'
 }
 
+// FDAW-214 C-5: an engine enum read as words: '_' as a blank, first letter upper case, the rest lower case.
+function enumWords (value: string | null | undefined): string {
+    const words = String(value ?? '').replace(/_/g, ' ').toLowerCase()
+    return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+const VERDICT_TEXT: Record<string, string> = { READY: 'Ready', NOT_READY: 'Not ready', UNKNOWN: 'Unknown' }
+const STATUS_TEXT: Record<string, string> = {
+    PASS: 'Pass', FAIL: 'Fail', NOT_ASSESSED: 'Not assessed', ERROR: 'Error'
+}
+const LEVEL_TEXT: Record<string, string> = { REQUIRED: 'Required', INFO: 'Info' }
+
 function verdictText (verdict: SbomScoreVerdict): string {
-    return verdict.replace(/_/g, ' ')
+    return VERDICT_TEXT[verdict] ?? enumWords(verdict)
+}
+
+function statusText (status: SbomScoreStatus): string {
+    return STATUS_TEXT[status] ?? enumWords(status)
+}
+
+function levelText (level: string): string {
+    return LEVEL_TEXT[level] ?? enumWords(level)
 }
 
 const STATUS_TAG: Record<SbomScoreStatus, 'success' | 'error' | 'default' | 'warning'> = {
@@ -146,7 +166,7 @@ function detailLines (row: SbomScoreCheck): any[] {
     const lines: any[] = [...skippedLines(row)]
     if (row.status === 'FAIL') {
         if (row.note) lines.push(h('div', { class: 'sbom-score-note' }, row.note))
-        if (row.remedy) lines.push(h('div', { class: 'sbom-score-remedy' }, `Remedy: ${row.remedy}`))
+        if (row.remedy) lines.push(h('div', { class: 'sbom-score-remedy' }, `To fix: ${row.remedy}`))
     } else if (row.status === 'NOT_ASSESSED') {
         if (row.note) lines.push(h('div', { class: 'sbom-score-note' }, row.note))
     } else if (row.status === 'ERROR') {
@@ -170,7 +190,7 @@ const columns: DataTableColumns<SbomScoreCheck> = [
         title: 'Status',
         width: 130,
         render: (row: SbomScoreCheck) => h(NTag, { type: STATUS_TAG[row.status] ?? 'default', size: 'small' },
-            () => row.status.replace(/_/g, ' '))
+            () => statusText(row.status))
     },
     {
         key: 'title',
@@ -181,7 +201,7 @@ const columns: DataTableColumns<SbomScoreCheck> = [
             ...detailLines(row)
         ])
     },
-    { key: 'level', title: 'Level', width: 100 },
+    { key: 'level', title: 'Level', width: 100, render: (row: SbomScoreCheck) => levelText(row.level) },
     {
         key: 'result',
         title: 'Result',

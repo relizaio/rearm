@@ -287,7 +287,7 @@ import graphqlClient from '@/utils/graphql'
 import profilesQueries from '@/utils/profilesQueries'
 import submissionQueries from '@/utils/submissionQueries'
 import { graphqlErrorEntries, graphqlRefusalText } from '@/utils/graphqlErrorText'
-import { packageKindLabel } from '@/utils/packageSettings'
+import { PACKAGE_PART_HELP, packageKindLabel } from '@/utils/packageSettings'
 import { labelOrHumanized, REQUIREMENT_LABELS } from '@/utils/fdaLabels'
 import {
     CREATE_LIFECYCLE_REASON, DRAFT_REASON_LABEL, DRAFT_REASON_TEXT_LABEL, FDA_DECISION_LABELS, FDA_SUBMISSION_TYPE_HELP,
@@ -733,8 +733,8 @@ function shaCell (full: string, short: string) {
 }
 
 const partColumnsOf = (key: string) => [
-    { key: 'label', title: 'Part' },
-    { key: 'requirement', title: 'Requirement', render: (r: any) => labelOrHumanized(REQUIREMENT_LABELS, r.requirement) },
+    { key: 'label', title: 'Part', render: (r: any) => h('span', { title: PACKAGE_PART_HELP[r.part] }, r.label) },
+    { key: 'requirement', title: 'Requirement', minWidth: 120, render: (r: any) => labelOrHumanized(REQUIREMENT_LABELS, r.requirement) },
     { key: 'outcome', title: 'Outcome', render: (r: any) => r.outcome === 'SKIPPED'
         ? r.outcomeLabel + (r.skipText ? ': ' + r.skipText : '') : r.outcomeLabel },
     { key: 'fileName', title: 'File name' },
