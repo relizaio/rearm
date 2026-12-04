@@ -12,7 +12,8 @@ export interface BannedWordExemption { where: string, text: string, reason: stri
 const STATUTE_HELP = 'FD&C Act 524B(b)(2): a regular cycle covers (A) known unacceptable vulnerabilities; out of cycle '
     + 'covers (B) critical vulnerabilities that could cause uncontrolled risks.'
 
-/** 3.3.2 of the FDAW-214 design; a new entry is an operator decision. */
+/** 3.3.2 of the FDAW-214 design, plus the fifth row decided by the operator (214-EXEMPT); a new entry is an
+ * operator decision. */
 export const BANNED_WORD_EXEMPTIONS: readonly BannedWordExemption[] = [
     {
         where: 'ui/src/constants/vulnAnalysisFieldHelp.ts FIELD_HELP.patchDisposition',
@@ -27,6 +28,14 @@ export const BANNED_WORD_EXEMPTIONS: readonly BannedWordExemption[] = [
     },
     {
         where: 'ui/src/utils/fdaLabels.ts ARTIFACT_TYPE_LABELS.SIGNED_PAYLOAD',
+        text: 'Signed payload',
+        reason: 'A ReARM-wide artifact type (a cryptographically signed file), not a statement about the review record.',
+    },
+    {
+        // 214-EXEMPT (operator, 2026-12-04, answer (a) to the FDAW-214 r1 park): the same ReARM-wide label as the row
+        // above, on a second screen: the package settings Raw artifacts type picker builds its options at load time
+        // from ARTIFACT_TYPE_LABELS, so the label is found at this option's location too.
+        where: 'ui/src/utils/packageSettings.ts PACKAGE_ARTIFACT_TYPE_OPTIONS.21.label',
         text: 'Signed payload',
         reason: 'A ReARM-wide artifact type (a cryptographically signed file), not a statement about the review record.',
     },

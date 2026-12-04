@@ -1,7 +1,8 @@
 // FDAW-214 T-18 (design 3.3): the banned-words check over the assessment, package and FDA copy of the UI, and over
 // the FDA documentation pages. The rule and both lists are in ./bannedWords; the server's half is rearm-saas
 // AssessmentCopyBannedWordsTest. Copy a later task adds to a scanned module, template or page is checked here as soon
-// as it merges; a new exemption is a person's decision (design 3.3.4), never an edit of this spec.
+// as it merges; a new exemption is a person's decision (design 3.3.4; the fifth row is the operator's 214-EXEMPT),
+// never a coder's own edit of this spec.
 import { describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -137,13 +138,14 @@ describe('the lists (FDAW-214 T-18 b)', () => {
         expect(BANNED_WORDS).toEqual(['signed', 'approved', 'authorized', 'Sign', 'critical', 'Known unacceptable', 'reportable'])
     })
 
-    it('BANNED_WORD_EXEMPTIONS holds exactly the four rows of design 3.3.2', () => {
+    it('BANNED_WORD_EXEMPTIONS holds exactly the four rows of design 3.3.2 and the operator\'s fifth (214-EXEMPT)', () => {
         const help = 'FD&C Act 524B(b)(2): a regular cycle covers (A) known unacceptable vulnerabilities; out of cycle covers '
             + '(B) critical vulnerabilities that could cause uncontrolled risks.'
         expect(BANNED_WORD_EXEMPTIONS.map(e => [e.where, e.text])).toEqual([
             ['ui/src/constants/vulnAnalysisFieldHelp.ts FIELD_HELP.patchDisposition', help],
             ['documentation_site/docs/workflows/fda-residual-risk-and-update-plan.md', help],
             ['ui/src/utils/fdaLabels.ts ARTIFACT_TYPE_LABELS.SIGNED_PAYLOAD', 'Signed payload'],
+            ['ui/src/utils/packageSettings.ts PACKAGE_ARTIFACT_TYPE_OPTIONS.21.label', 'Signed payload'],
             ['ui/src/utils/fdaLabels.ts HISTORY_SCOPE_LABELS.APPROVED_ENVIRONMENT', 'Approved environment'],
         ])
         for (const e of BANNED_WORD_EXEMPTIONS) expect(e.reason.length, e.where).toBeGreaterThan(0)
