@@ -27,6 +27,8 @@ Resolution happens on every build, so self-registration is naturally idempotent:
 
 For a single-project repository the repository path is simply `.`; in a monorepo each component passes its own subdirectory.
 
+A build may instead identify itself by a name with `--component`, see [Several artifacts from one folder](./monorepos#several-artifacts-from-one-folder). Then the name, not the pair, decides whether the Component exists.
+
 ## Permissions
 
 Component-scoped API keys cannot self-register, since such a key exists only *because* its Component already does. Creation needs a **FREEFORM key with permissions wide enough to cover the new Component**, which in practice means one of:
@@ -95,7 +97,7 @@ Unless you pass a name, ReARM derives one from the coordinates: the last segment
 
 The shared prefix this produces for monorepo components is convenient later: a [dependency pattern](./bundling#dependency-patterns) such as `^myrepo-.*` picks up every component from the repository, including ones registered after the Feature Set was configured.
 
-Override with `--createcomponent-name` when you want something else. Renaming afterwards in the UI is safe — identity is the VCS URI and path, not the display name.
+Override with `--createcomponent-name` when you want something else. Renaming afterwards in the UI is safe - identity is the VCS URI and path, not the display name - unless your builds address the Component by name.
 
 ## When to create components by hand instead
 

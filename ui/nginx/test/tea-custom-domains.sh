@@ -21,9 +21,9 @@ TEMPLATE="${NGINX_TEMPLATE:-$UI_DIR/nginx/default.conf.template}"
 TEMPLATE="$(cd "$(dirname "$TEMPLATE")" && pwd)/$(basename "$TEMPLATE")"
 PAGES="$UI_DIR/public/error_pages"
 
-IMAGE="$(sed -n 's/^FROM \(nginx:[^ ]*\) AS artifact-stage$/\1/p' "$UI_DIR/Dockerfile")"
+IMAGE="$(sed -n 's/^FROM \(nginx:[^ ]*\) AS runtime-base$/\1/p' "$UI_DIR/Dockerfile")"
 if [ -z "$IMAGE" ]; then
-    echo "FAIL: no 'FROM nginx:... AS artifact-stage' line in $UI_DIR/Dockerfile" >&2
+    echo "FAIL: no 'FROM nginx:... AS runtime-base' line in $UI_DIR/Dockerfile" >&2
     exit 1
 fi
 echo "image:    $IMAGE"
@@ -86,8 +86,8 @@ wait_for "$STUB" "http://127.0.0.1:$(host_port "$STUB" 8086)/" 200
 wait_for "$STUB" "http://127.0.0.1:$(host_port "$STUB" 9080)/" 200
 
 # 2. The UI nginx through the real start script, so its placeholder and its guard run on this image.
-#    MAX_BODY_SIZE and REARM_PRODUCT_VERSION are not set: the script's sed -i steps do not run
-#    against the read-only mounts. Extra docker run arguments (the TEA_CUSTOM_DOMAINS line) follow
+#    REARM_PRODUCT_VERSION is not set, so the script's sed -i over the UI assets does not run against
+#    the read-only mount; MAX_BODY_SIZE and the other TPF-288 settings take the script's defaults. Extra docker run arguments (the TEA_CUSTOM_DOMAINS line) follow
 #    the name; with -d the container runs detached, without it the run waits for the exit status.
 ui_args() { # extra docker run arguments ...
     UI_ARGS=(--network "$NET"
