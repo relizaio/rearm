@@ -165,8 +165,9 @@ describe('FDAW-173 T-13: the reason edited on the card', () => {
 
     it('the draft query reads the acts with their reason fields', () => {
         const q = readFileSync(fileURLToPath(new URL('./submissionQueries.ts', import.meta.url)), 'utf8')
+        // FDAW-230: the acts' two documentation level fields follow the reason fields
         expect(q).toContain('acts { uuid kind actedAt actor actorName reasonText reasonCategory previousReasonCategory '
-            + 'previousReasonText }')
+            + 'previousReasonText\n        documentationLevel previousDocumentationLevel }')
         expect(q).toContain('changeDraftReason(draft: $draft, expectedRevision: $expectedRevision')
     })
 })

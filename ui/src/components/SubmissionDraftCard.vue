@@ -7,9 +7,13 @@
         <div data-testid="draft-started" class="draft-line">
             {{ startedText }}{{ draft.reasonText ? ' - ' : '' }}<span v-if="draft.reasonText" data-testid="draft-reason" class="draft-reason">{{ draft.reasonText }}</span>
         </div>
+        <!-- FDAW-230 3.7: the FDA documentation level the draft states, always shown -->
+        <div data-testid="draft-documentation-level" class="draft-line">FDA documentation level: {{ documentationLevelText(draft.documentationLevel) }}</div>
         <!-- FDAW-173 3.3: the reason and the release's cover summary are edited at their source while Editing -->
         <div v-if="editable" data-testid="draft-edit-actions" class="draft-line draft-edit-actions">
             <n-button size="tiny" data-testid="draft-edit-reason" :disabled="busy" @click="emit('edit-reason')">Edit reason</n-button>
+            <n-button size="tiny" data-testid="draft-edit-documentation-level" :disabled="busy"
+                @click="emit('edit-documentation-level')">Edit documentation level</n-button>
             <n-button v-if="coverSummaryEditable" size="tiny" data-testid="draft-edit-cover-summary" :disabled="busy"
                 @click="emit('fix', 'EDIT_COVER_SUMMARY', [], false)">Edit cover summary</n-button>
         </div>
@@ -129,7 +133,7 @@ import {
     draftStaleBanner, draftZipOffered, mustFixOpen, readinessRows, type DraftPartDownload,
 } from '@/utils/submissionDrafts'
 // FDAW-173: the card's edit actions, the reason's history and the readiness rows' Review link
-import { READINESS_REVIEW_LABEL, draftEditable, draftReasonChanges } from '@/utils/submissionDrafts'
+import { READINESS_REVIEW_LABEL, documentationLevelText, draftEditable, draftReasonChanges } from '@/utils/submissionDrafts'
 import { DOWNLOAD_NOT_ASKED, draftZipUrl, fetchPackageFile, packageFallbackName, saveFile } from '@/utils/packageDownloads'
 import { artifactDownloadUrl, downloadArtifactFile, saveBlob } from '@/utils/artifactDownload'
 
@@ -163,7 +167,8 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
     (e: 'rebuild'): void, (e: 'discard'): void, (e: 'confirm'): void, (e: 'return'): void, (e: 'finalize'): void, (e: 'refresh'): void,
-    (e: 'fix', verb: string, keys?: string[], truncated?: boolean): void, (e: 'edit-reason'): void
+    (e: 'fix', verb: string, keys?: string[], truncated?: boolean): void, (e: 'edit-reason'): void,
+    (e: 'edit-documentation-level'): void
 }>()
 
 const notification = useNotification()
