@@ -10,8 +10,9 @@ const query = vi.fn()
 vi.mock('@/utils/graphql', () => ({ default: { query: (...a: any[]) => query(...a), mutate: vi.fn() } }))
 vi.mock('@/utils/fetchClient', () => ({ fetchWithAuth: vi.fn(), fetchArrayBufferWithAuth: vi.fn() }))
 
-const { FDA_PREMARKET_SWITCH_QUERY, fdaPremarketLabel, fdaPremarketOffered, fdaPremarketSwitchOf,
-    useFdaPremarketSwitch } = await import('./fdaPremarketSwitch')
+const { FDA_PREMARKET_SWITCH_OFF, FDA_PREMARKET_SWITCH_QUERY, fdaPremarketLabel, fdaPremarketOffered, fdaPremarketSwitchOf,
+    SUBMISSIONS_SWITCH_OFF_HINT_LEAD, SUBMISSIONS_SWITCH_OFF_HINT_LINK, SUBMISSIONS_SWITCH_OFF_HINT_TAIL,
+    submissionsSwitchOffHintShown, useFdaPremarketSwitch } = await import('./fdaPremarketSwitch')
 
 const OFF = { available: false, on: false, offered: false, previewText: null }
 const PREVIEW = 'PREVIEW - not validated for submission'
@@ -111,5 +112,36 @@ describe('fdaPremarketOffered (FDAW-231 T-11)', () => {
         expect(await fdaPremarketOffered(null, 'SAAS')).toBe(false)
         expect(await fdaPremarketOffered(undefined, 'SAAS')).toBe(false)
         expect(query).not.toHaveBeenCalled()
+    })
+})
+
+describe('FDAW-256 hint', () => {
+    const SWITCHED_OFF = { available: true, on: false, offered: false, previewText: null }
+    const OPTS = { isProduct: true, isOrgAdmin: true, installationType: 'SAAS' }
+
+    it('shows for an administrator on a product while the installation makes it available and the organization has it off', () => {
+        expect(submissionsSwitchOffHintShown(SWITCHED_OFF, OPTS)).toBe(true)
+    })
+
+    it('does not show when any one condition changes', () => {
+        expect(submissionsSwitchOffHintShown(SWITCHED_OFF, { ...OPTS, isOrgAdmin: false })).toBe(false)
+        expect(submissionsSwitchOffHintShown(SWITCHED_OFF, { ...OPTS, isProduct: false })).toBe(false)
+        expect(submissionsSwitchOffHintShown(SWITCHED_OFF, { ...OPTS, installationType: 'OSS' })).toBe(false)
+        expect(submissionsSwitchOffHintShown({ ...SWITCHED_OFF, on: true, offered: true }, OPTS)).toBe(false)
+        expect(submissionsSwitchOffHintShown({ ...SWITCHED_OFF, available: false }, OPTS)).toBe(false)
+        expect(submissionsSwitchOffHintShown(FDA_PREMARKET_SWITCH_OFF, OPTS)).toBe(false)
+        expect(submissionsSwitchOffHintShown(null, OPTS)).toBe(false)
+        expect(submissionsSwitchOffHintShown(undefined, OPTS)).toBe(false)
+    })
+
+    it('the three texts word for word, with none of the banned words (FDAW-214 list)', () => {
+        expect(SUBMISSIONS_SWITCH_OFF_HINT_LEAD).toBe('Submissions are hidden: FDA premarket (preview) is switched off for'
+            + ' this organization. You can switch it on under ')
+        expect(SUBMISSIONS_SWITCH_OFF_HINT_LINK).toBe('Organization Settings > Admin Settings > Regulatory')
+        expect(SUBMISSIONS_SWITCH_OFF_HINT_TAIL).toBe('.')
+        const t = SUBMISSIONS_SWITCH_OFF_HINT_LEAD + SUBMISSIONS_SWITCH_OFF_HINT_LINK + SUBMISSIONS_SWITCH_OFF_HINT_TAIL
+        for (const w of ['signed', 'approved', 'authorized', 'Sign', 'critical', 'Known unacceptable', 'reportable']) {
+            expect(t.includes(w), `${w} in ${t}`).toBe(false)
+        }
     })
 })

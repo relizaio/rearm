@@ -41,6 +41,20 @@ export function fdaPremarketSwitchOf (raw: any): FdaPremarketSwitchState {
     return { available: raw.available === true, on: raw.on === true, offered: raw.offered === true, previewText }
 }
 
+// FDAW-256: the product page's hint, for organization administrators, that the organization's switch hides
+// Submissions. Shown only while the installation makes FDA premarket available and the organization has it off:
+// an unloaded state, a read error and an installation that does not make it available all read available false.
+export const SUBMISSIONS_SWITCH_OFF_HINT_LEAD = 'Submissions are hidden: FDA premarket (preview) is switched off for this organization. You can switch it on under '
+export const SUBMISSIONS_SWITCH_OFF_HINT_LINK = 'Organization Settings > Admin Settings > Regulatory'
+export const SUBMISSIONS_SWITCH_OFF_HINT_TAIL = '.'
+
+/** FDAW-256: the product page's hint that the organization's switch hides Submissions; administrators only. */
+export function submissionsSwitchOffHintShown (state: FdaPremarketSwitchState | null | undefined,
+    opts: { isProduct: boolean, isOrgAdmin: boolean, installationType: string | null | undefined }): boolean {
+    return opts.isProduct === true && opts.isOrgAdmin === true && regulatoryPackagesAvailable(opts.installationType)
+        && state?.available === true && state?.on === false
+}
+
 /** "FDA premarket (preview)" while the server sends a preview text, "FDA premarket" otherwise. */
 export function fdaPremarketLabel (previewText: string | null | undefined): string {
     return previewText ? 'FDA premarket (preview)' : 'FDA premarket'
