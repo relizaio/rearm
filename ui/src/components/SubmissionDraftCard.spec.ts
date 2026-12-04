@@ -321,6 +321,36 @@ describe('SubmissionDraftCard (FDAW-32 row 7)', () => {
 
 // FDAW-16 architecture round 3, section 4 row 14: the readiness block of the card (3.8), its verbs by the two
 // facts of F-30, text 13 under the rows, and texts 9 and 16 for a build without readiness.
+// FDAW-230 T-18: the documentation level line, always shown, and its edit button for a writer while Editing
+describe('SubmissionDraftCard: the FDA documentation level (FDAW-230)', () => {
+    it('reads Not stated with none and the label with one', async () => {
+        let { w } = await mountCard()
+        expect(testid(w, 'draft-documentation-level').text()).toBe('FDA documentation level: Not stated')
+        w.unmount();
+        ({ w } = await mountCard({ draft: with_({ documentationLevel: 'ENHANCED' }) }))
+        expect(testid(w, 'draft-documentation-level').text()).toBe('FDA documentation level: Enhanced')
+        w.unmount();
+        // awaiting confirmation and a reader: the line stays
+        ({ w } = await mountCard({ draft: with_(AWAIT, { documentationLevel: 'BASIC' }), isWritable: false }))
+        expect(testid(w, 'draft-documentation-level').text()).toBe('FDA documentation level: Basic')
+        w.unmount()
+    })
+
+    it('Edit documentation level shows only for a writer while Editing and emits edit-documentation-level', async () => {
+        let { w, card } = await mountCard()
+        expect(testid(w, 'draft-edit-documentation-level').text()).toBe('Edit documentation level')
+        await testid(w, 'draft-edit-documentation-level').trigger('click')
+        expect(card().emitted('edit-documentation-level')).toEqual([[]])
+        w.unmount();
+        ({ w } = await mountCard({ isWritable: false }))
+        expect(testid(w, 'draft-edit-documentation-level').exists()).toBe(false)
+        w.unmount();
+        ({ w } = await mountCard({ draft: with_(AWAIT) }))
+        expect(testid(w, 'draft-edit-documentation-level').exists()).toBe(false)
+        w.unmount()
+    })
+})
+
 describe('SubmissionDraftCard: readiness (FDAW-16 row 14)', () => {
     const TEXT_13 = 'Fix these items, then rebuild the draft. A must-fix item without a button, or an entry a button does not list, is '
         + 'corrected in the SBOM uploaded to the release, or to the component release that carries the entry, unless its text names another place.'
