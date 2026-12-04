@@ -13,17 +13,20 @@
         <h3>Safety integrity levels</h3>
         <n-alert type="info" :show-icon="false" data-testid="safety-context-not-verified">
             <span data-testid="safety-context-not-verified-text">{{ DECLARED_NOT_VERIFIED }}</span>
-            <n-button text type="primary" size="small" style="margin-left: 8px;" data-testid="safety-context-rules-button"
-                :aria-expanded="rulesOpen ? 'true' : 'false'" :aria-controls="rulesId"
-                @click="rulesOpen = !rulesOpen">How levels apply</n-button>
-            <div v-show="rulesOpen" :id="rulesId" data-testid="safety-context-rules" style="margin-top: 6px;">
-                <p v-for="(s, i) in rulesSentences(productView)" :key="i" style="margin: 0 0 6px 0;">{{ s }}</p>
-            </div>
+            <n-popover v-model:show="rulesOpen" trigger="click" placement="bottom-start" style="max-width: min(480px, 90vw);">
+                <template #trigger>
+                    <n-button text type="primary" size="small" style="margin-left: 8px;" data-testid="safety-context-rules-button"
+                        :aria-expanded="rulesOpen ? 'true' : 'false'" :aria-controls="rulesId">How levels apply</n-button>
+                </template>
+                <div :id="rulesId" data-testid="safety-context-rules">
+                    <p v-for="(s, i) in rulesSentences(productView)" :key="i" style="margin: 0 0 6px 0;">{{ s }}</p>
+                </div>
+            </n-popover>
         </n-alert>
         <n-alert v-if="view" key="live-view" type="info" :show-icon="false" data-testid="safety-live-view">{{ liveViewText(view.releaseCreatedAt) }}</n-alert>
-        <n-card v-if="productView" key="summary" size="small" :title="SUMMARY_TITLE" data-testid="safety-context-summary">
-            <div v-if="!summary.length" data-testid="safety-summary-empty">{{ emptySummaryText(complete) }}</div>
-            <div v-for="s in summary" :key="s.schemeKey" data-testid="safety-summary-line">{{ summaryLine(s) }}</div>
+        <n-card v-if="view && !recordsError" key="summary" size="small" :title="SUMMARY_TITLE" data-testid="safety-context-summary">
+            <div v-if="!summary.length" data-testid="safety-summary-empty">{{ emptySummaryText(complete, productView) }}</div>
+            <div v-for="s in summary" :key="s.schemeKey" data-testid="safety-summary-line">{{ summaryLine(s, productView) }}</div>
         </n-card>
         <n-space v-if="viewBanners.length" key="banners" vertical data-testid="safety-context-banners">
             <n-alert v-for="b in viewBanners" :key="b.reason" type="warning" :data-testid="`safety-banner-${b.reason}`">
@@ -61,7 +64,7 @@ export default {
 <script lang="ts" setup>
 import { computed, h, onMounted, ref, useId, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { NAlert, NButton, NCard, NCheckbox, NDataTable, NIcon, NSpace, NSpin, NTag, NTooltip } from 'naive-ui'
+import { NAlert, NButton, NCard, NCheckbox, NDataTable, NIcon, NPopover, NSpace, NSpin, NTag, NTooltip } from 'naive-ui'
 import { Code } from '@vicons/tabler'
 import graphqlClient from '@/utils/graphql'
 import { graphqlRefusalText } from '@/utils/graphqlErrorText'
@@ -72,7 +75,7 @@ import {
     showingText, shownBanners, summaryLine, undeclaredCountText
 } from '@/utils/safetyContextView'
 import { renderComponentCell } from './safetyComponentCell'
-import { layoutColumns, useTableLayout } from './safetyTableLayout'
+import { COMPONENT_WIDTH_WIDE, layoutColumns, useTableLayout } from './safetyTableLayout'
 import SafetyContextProposals from './SafetyContextProposals.vue'
 import SafetyContextSourceModal from './SafetyContextSourceModal.vue'
 import SafetyClassComparison from './SafetyClassComparison.vue'
@@ -93,7 +96,7 @@ const loading = ref(false)
 const includeSuperseded = ref(false)
 const sourceOpen = ref(false)
 const sourceUuid = ref<string | null>(null)
-// The info box rules, shown on demand under its one line; closed on every mount.
+// The info box rules, shown on demand in a popover beside its one line; closed on every mount.
 const rulesOpen = ref(false)
 const rulesId = useId()
 
@@ -185,7 +188,7 @@ const releaseColumn = {
 }
 
 const baseColumns = [
-    { title: 'Component', key: 'componentPurl', width: 260, render: (r: any) => renderComponentCell(r.componentPurl) },
+    { title: 'Component', key: 'componentPurl', width: COMPONENT_WIDTH_WIDE, render: (r: any) => renderComponentCell(r.componentPurl) },
     { title: 'Asset', key: 'assetRefId', width: 110, ellipsis: { tooltip: true } },
     { title: 'Scheme', key: 'schemeKey', width: 100, ellipsis: { tooltip: true } },
     {

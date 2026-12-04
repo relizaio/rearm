@@ -47,10 +47,11 @@ export const GET_SAFETY_RELEASE_VIEW = gql`
             limit: $limit, offset: $offset) {
             release productView totalRows
             rows { ${ENTRY_FIELDS} }
-            summary { schemeKey level levelRank releaseCount recordCount fromCarriedOnly unrankedLevels }
+            summary { schemeKey level levelRank releaseCount recordCount fromCarriedOnly fromOwnEntryOnly unrankedLevels }
             constituentReleaseCount evaluatedReleaseCount hiddenReleaseCount hiddenLevelCount
             pendingInventoryReleaseCount notAnalysableInventoryReleaseCount complete incompleteReasons
-            inventoryComponentCount undeclaredComponentCount releaseCreatedAt
+            inventoryComponentCount undeclaredComponentCount selfComponentCount selfUndeclaredComponentCount
+            releaseCreatedAt
         }
     }
 `
