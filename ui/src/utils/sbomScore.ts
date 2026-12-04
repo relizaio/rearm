@@ -61,12 +61,12 @@ export interface SbomScoreReport {
     errors: { check: string, message: string }[]
 }
 
-export const FDA_PROFILE = 'fda-premarket'
+export const FDA_SCORE_PROFILE = 'fda-premarket'
 // The keys a report can carry: an older report, or one asked for under the older name, has `fda`.
-export const FDA_PROFILE_NAMES = [FDA_PROFILE, 'fda']
+export const FDA_SCORE_PROFILE_NAMES = [FDA_SCORE_PROFILE, 'fda']
 
 // Both profiles on every call: one call scores both, the view separates them (design D-7).
-export const SBOM_SCORE_PROFILES = ['cisa-2026', FDA_PROFILE]
+export const SBOM_SCORE_PROFILES = ['cisa-2026', FDA_SCORE_PROFILE]
 
 // The client gives up after this; the backend and nginx stop at 180 s (design D-9).
 export const SBOM_SCORE_ABORT_MS = 185_000
@@ -125,7 +125,8 @@ export function fdaRuleSetOf (raw: string): string | null {
     if (parsed === null || typeof parsed !== 'object') return null
     const profiles = (parsed as { profiles?: unknown }).profiles
     if (!Array.isArray(profiles)) return null
-    const fda = profiles.filter(p => p !== null && typeof p === 'object' && FDA_PROFILE_NAMES.includes((p as { key: string }).key))
+    const fda = profiles.filter(p => p !== null && typeof p === 'object'
+        && FDA_SCORE_PROFILE_NAMES.some(n => n === (p as { key?: unknown }).key))
     if (fda.length !== 1) return null
     const n = (fda[0] as { ruleSetVersion?: unknown }).ruleSetVersion
     return typeof n === 'string' && n !== '' ? n : null
