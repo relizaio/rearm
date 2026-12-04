@@ -1,4 +1,4 @@
-# Awareness date (ReARM Pro)
+# Awareness date and the 30/60-day flag (ReARM Pro)
 
 The awareness date of a finding analysis is the date your organization became aware of the vulnerability. Time limits that count from awareness, such as the 30 and 60 days of an uncontrolled risk, count from this date.
 
@@ -43,10 +43,36 @@ In the Update dialog of the analysis, **Change awareness date** opens a dialog w
 
 Every change adds an entry to the analysis history with the date, the reason and who changed it. Earlier entries are kept. A change does not change who concluded the residual risk conclusion, nor the analyst and assessment date the documents show.
 
+## The 30/60-day flag
+
+A finding assessed as exploitable with the residual risk conclusion Not acceptable is an uncontrolled risk. When it has an awareness date, ReARM shows the days since that date:
+
+- Day 0 is the awareness date. Days are counted in whole UTC days.
+- The flag also gives the dates of day 30 and day 60, for example "Uncontrolled risk: day 12 since awareness (day 30: 2026-12-20, day 60: 2027-01-19)".
+- Colours: neutral before day 20, warning from day 20 to day 30, error after day 30.
+- It shows in the Update dialog of the analysis and on the Finding Analysis page.
+- It stops when the conclusion becomes Acceptable, when the state is no longer exploitable, or when the finding is resolved, normally by a person's change.
+
+An imported VEX statement that would change the state of an analysis recorded as an uncontrolled risk, or that would make another analysis answer for that finding in a release (for example a release-level statement under an organization-wide analysis, or a statement on a product release whose finding is answered by its component release's analysis), is staged for review and changes nothing until a person with Finding Analysis write accepts it. ReARM checks the releases that list the finding when the statement is imported. A release created or scanned later shows whichever analysis then answers for it, which can be an analysis an earlier import wrote. See [Importing VEX](./importing-vex.md). An imported statement that sets a finding back to exploitable while a Not acceptable conclusion is stored starts the flag again.
+
+ReARM counts days only. It sends no notification, keeps no checklist, and does not decide whether the conditions of FDA's postmarket cybersecurity guidance (section VIII.B) are met. An estimated awareness date counts as any other. A finding whose awareness date cannot be read shows "Uncontrolled risk: no awareness date" and no day.
+
+## Uncontrolled risks list
+
+On the Finding Analysis page, **Uncontrolled risk only** lists the uncontrolled risks of the chosen scope, with the number of such records beside the switch. While it is on, the list adds four columns: **Aware since** (the date, UTC, and its source label), **Day**, **Update plan** and **Decided in** (the risk file reference, or "not referenced"). The Scope Details and Finding ID columns name the device and the finding. The list includes findings without an awareness date. A link to the page with `?uncontrolled=1` opens the list.
+
+When the records cannot be read, the page says "Uncontrolled risks could not be read" instead of a number.
+
+## Readiness
+
+The readiness row Uncontrolled risks in this release counts each finding of the release whose answering analysis is assessed as exploitable with the residual risk conclusion Not acceptable. It reads the conclusion as recorded and does not judge whether a risk is controlled. A finding with no assessment recorded in ReARM, an exploitable state that only a scanner reports, a finding on a component without a package URL, and a vulnerability the scan did not find are not counted.
+
+It is a review row: it lists each such finding on the readiness card of a regulatory package, with its awareness date, so that the submission can justify it. It does not refuse Confirm or Finalize. Like every readiness row, it refuses both when it cannot be checked. A finalized version keeps the row's text, which gives the number of such findings and no finding, date or reference.
+
 ## Findings recorded as exploitable before this release
 
-A finding that was exploitable before ReARM kept the awareness date shows a date estimated from its history, labelled "Estimated (recorded before awareness tracking)". No readiness gap is raised for it, and the date can be changed like any other.
+A finding that was exploitable before ReARM kept the awareness date shows a date estimated from its history, labelled "Estimated (recorded before awareness tracking)". The estimated date raises no readiness gap of its own, and it can be changed like any other. If the finding's conclusion is Not acceptable (uncontrolled risk), the readiness row Uncontrolled risks in this release lists it whatever its date (see Readiness).
 
 ## Where it appears
 
-The awareness date appears in the Update dialog of the analysis and in the analysis history. It is not in the VDR, the VEX, or the documents of a regulatory package.
+The awareness date appears in the Update dialog of the analysis and in the analysis history. The day count and the uncontrolled risks list appear in ReARM only. None of them, nor the awareness date, is in the VDR, the VEX, or the documents of a regulatory package; the readiness row's text names no date.
