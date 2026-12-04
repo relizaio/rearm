@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { PROGRAMMATIC_SUBTABS, PROGRAMMATIC_TAB, SUBMISSION_TEXTS_HASH, adminSubTabRequested, resolveOrgSettingsTab } from './orgSettingsTabs'
+import { LABELING_TEXT_ANCHOR_ID, PROGRAMMATIC_SUBTABS, PROGRAMMATIC_TAB, SUBMISSION_TEXTS_HASH, adminSubTabRequested, resolveOrgSettingsTab } from './orgSettingsTabs'
 
 // API Key Groups moved under Programmatic Access, as Free Form Keys did before it: an old link lands on the sub-tab.
 describe('the Organization Settings tab a link lands on', () => {
@@ -26,6 +26,9 @@ describe('the Organization Settings tab a link lands on', () => {
 describe('an old General link to the submission and labeling texts (FDAW-174 T-8)', () => {
     it('general with the texts anchor asks for regulatory', () => {
         expect(SUBMISSION_TEXTS_HASH).toBe('#submission-labeling-text')
+        // FDAW-240 U-2: the heading's id is one constant, and the hash is built from it
+        expect(LABELING_TEXT_ANCHOR_ID).toBe('submission-labeling-text')
+        expect(SUBMISSION_TEXTS_HASH).toBe('#' + LABELING_TEXT_ANCHOR_ID)
         expect(adminSubTabRequested('general', '#submission-labeling-text')).toBe('regulatory')
     })
     it('general without that anchor stays general', () => {
