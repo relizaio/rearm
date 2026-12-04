@@ -13,7 +13,7 @@ const {
     submissionActorText, submissionProfileLabel, submissionInStateFilter,
     SUBMISSION_FILTERED_OUT_TEXT, submissionRefLabel, submissionWrittenText, CREATE_LIFECYCLE_REASON,
     SUBMISSION_ACT_KIND_LABELS, NEW_VERSION_REASON_LABELS, DRAFT_STATE_LABELS, DRAFT_JOB_STATE_LABELS,
-    submissionLastActWord, submissionCancelConfirm, submissionReleaseLabel,
+    submissionLastActWord, submissionCancelConfirm, submissionReleaseLabel, releasePackageRoute,
 } = await import('./submissions')
 const submissionsModule = await import('./submissions')
 const { historyActionLabel } = await import('./fdaLabels')
@@ -564,5 +564,11 @@ describe('FDAW-172 U-4: FDA_SUBMISSION_TYPE_HELP', () => {
         expect(RECORD_SENT_TYPE_HELP).toBe('The FDA submission type this version was sent under, as your regulatory team filed it.'
             + ' ReARM records it and does not check it.')
         expect([DRAFT_REASON_LABEL, DRAFT_REASON_TEXT_LABEL]).toEqual(['Reason', 'Reason text'])
+    })
+})
+
+describe('FDAW-256 T-1: releasePackageRoute', () => {
+    it('is the release page opened on its Regulatory tab (the package page)', () => {
+        expect(releasePackageRoute('r1')).toEqual({ name: 'ReleaseView', params: { uuid: 'r1' }, query: { tab: 'regulatory' } })
     })
 })

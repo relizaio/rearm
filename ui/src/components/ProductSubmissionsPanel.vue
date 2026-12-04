@@ -51,8 +51,8 @@ import {
 } from '@/utils/medicalDeviceSetup'
 import {
     CREATE_LIFECYCLE_REASON, SUBMISSION_FILTERED_OUT_TEXT, SUBMISSION_STATE_LABELS, canCreateSubmission,
-    labelOf, submissionInStateFilter, submissionLastActWord, submissionOtherRows, submissionReleaseRows, submissionStateTagType,
-    submissionStateText,
+    labelOf, releasePackageRoute, submissionInStateFilter, submissionLastActWord, submissionOtherRows, submissionReleaseRows,
+    submissionStateTagType, submissionStateText,
 } from '@/utils/submissions'
 
 const props = withDefaults(defineProps<{
@@ -112,8 +112,9 @@ const otherRows = computed(() => submissionOtherRows(releases.value,
 const rowKey = (r: any) => r.release
 const otherRowKey = (r: any) => r.uuid
 
+// FDAW-256: every link to a release opens its package page (the release page's Regulatory tab).
 function releaseLink (uuid: string, text: string) {
-    return h(RouterLink, { to: { name: 'ReleaseView', params: { uuid } }, 'data-testid': 'submission-release-link' }, () => text)
+    return h(RouterLink, { to: releasePackageRoute(uuid), 'data-testid': 'submission-release-link' }, () => text)
 }
 
 function dateText (d: string | null | undefined): string {
@@ -140,13 +141,15 @@ function kindCell (row: any, kind: string) {
         if (!props.isWritable) return h('span', { class: 'text-muted' }, 'No submission')
         if (enabledKinds.value !== null && !enabledKinds.value.includes(kind)) return notSetUpCell(kind)
         if (!canCreateSubmission(row.lifecycle)) return h('span', { class: 'text-muted' }, CREATE_LIFECYCLE_REASON)
-        return h(RouterLink, { to: { name: 'ReleaseView', params: { uuid: row.release } }, 'data-testid': 'submission-draft-link' },
+        return h(RouterLink, { to: releasePackageRoute(row.release), 'data-testid': 'submission-draft-link' },
             () => DRAFT_LINK_TEXT)
     }
     return h('div', { 'data-testid': 'submission-cell-' + kind }, [
-        h(NTag, { size: 'small', type: submissionStateTagType(head.state), 'data-testid': 'submission-state' },
-            () => submissionStateText(head)),
-        ' v' + head.latestVersion,
+        h(RouterLink, { to: releasePackageRoute(row.release), 'data-testid': 'submission-package-link-' + kind }, () => [
+            h(NTag, { size: 'small', type: submissionStateTagType(head.state), 'data-testid': 'submission-state' },
+                () => submissionStateText(head)),
+            ' v' + head.latestVersion,
+        ]),
         h('div', { class: 'text-muted' }, submissionLastActWord(head) + ' ' + dateText(head.lastActDate)),
     ])
 }

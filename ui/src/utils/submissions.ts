@@ -13,6 +13,11 @@ import { artifactDownloadRef, ArtifactDownloadRef } from './artifactDownload'
 /** One gate, two names: the product and release pages ask this one. */
 export const submissionsAvailable = regulatoryPackagesAvailable
 
+/** FDAW-256: the package page of a release: its release page opened on the Regulatory tab. */
+export function releasePackageRoute (releaseUuid: string) {
+    return { name: 'ReleaseView', params: { uuid: releaseUuid }, query: { tab: 'regulatory' } }
+}
+
 /** Defined in fdaLabels.ts (the release History parses with it) and read here under its old name. */
 export { SUBMISSION_STATE_LABELS }
 

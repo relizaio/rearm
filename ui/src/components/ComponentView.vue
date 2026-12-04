@@ -1475,6 +1475,10 @@
                 <document-component-panel v-if="isDocument" :component="componentData" :org-uuid="componentData?.org"
                                           :base-branch-uuid="baseBranchUuid"/>
                 <div class="componentDetails" v-if="!isDocument">
+                    <!-- FDAW-256: an organization administrator learns where the organization's switch turns Submissions on. -->
+                    <div v-if="submissionsSwitchOffHint" class="text-muted" data-testid="submissions-switch-off-hint"
+                         style="font-size: 12px; margin-bottom: 6px;">{{ SUBMISSIONS_SWITCH_OFF_HINT_LEAD }}<router-link
+                         data-testid="submissions-switch-off-hint-link" :to="orgRegulatoryRoute">{{ SUBMISSIONS_SWITCH_OFF_HINT_LINK }}</router-link>{{ SUBMISSIONS_SWITCH_OFF_HINT_TAIL }}</div>
                     <n-tabs v-if="componentData" v-model:value="selectedTab" type="segment" @update:value="handleTabChange" animated>
                         <n-tab-pane name="latest" tab="Latest">
                             <latest-releases-of-component
@@ -1583,7 +1587,8 @@ import ProductSubmissionsPanel from './ProductSubmissionsPanel.vue'
 import { regulatoryPackagesAvailable } from '@/utils/packageSettings'
 import { submissionsAvailable } from '@/utils/submissions'
 import submissionQueries from '@/utils/submissionQueries'
-import { FDA_PREMARKET_SWITCH_OFF, fdaPremarketSwitchOf, FdaPremarketSwitchState } from '@/utils/fdaPremarketSwitch'
+import { FDA_PREMARKET_SWITCH_OFF, fdaPremarketSwitchOf, FdaPremarketSwitchState, submissionsSwitchOffHintShown,
+    SUBMISSIONS_SWITCH_OFF_HINT_LEAD, SUBMISSIONS_SWITCH_OFF_HINT_LINK, SUBMISSIONS_SWITCH_OFF_HINT_TAIL } from '@/utils/fdaPremarketSwitch'
 import { teaConfirmBeforeMembership, teaMembershipDelta, teaPublicBanner, teaProfilesAvailable } from '@/utils/teaProfile'
 import { loadTeaDocument } from '@/utils/teaDocuments'
 import { outputEventTypeLabel, outputEventTypeOptionsForEdition, teaConfirmBeforeAutoPublish, TeaEditorView, teaPublicBadgeTitle,
@@ -2171,6 +2176,12 @@ const myPerspective: ComputedRef<string> = computed((): string => store.getters.
 const supportsComponentKind : boolean = myUser?.installationType !== 'OSS'
 
 const isAdmin : boolean = commonFunctions.isAdmin(orguuid.value, myUser)
+
+// FDAW-256: the hint above the tabs while the organization's switch hides Submissions (administrators only).
+const submissionsSwitchOffHint: ComputedRef<boolean> = computed(() => submissionsSwitchOffHintShown(fdaSwitch.value,
+    { isProduct: componentData.value?.type === 'PRODUCT', isOrgAdmin: isAdmin, installationType: myUser.installationType }))
+const orgRegulatoryRoute = computed(() => ({ name: 'OrgSettings', params: { orguuid: orguuid.value },
+    query: { tab: 'adminSettings', adminTab: 'regulatory' } }))
 const isWritable : ComputedRef<boolean> = computed((): boolean => componentPageWritable(myUser?.permissions?.permissions, orguuid.value, myPerspective.value, componentUuid))
 
 // Org-wide READ_ONLY or above gates the "Effective policy:" deep-link
