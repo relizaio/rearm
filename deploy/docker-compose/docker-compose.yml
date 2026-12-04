@@ -42,6 +42,10 @@ services:
      # Seconds the UI nginx waits for the backend on /api/programmatic (CLI and API keys);
      # other /api routes keep 90. Raise it together with MAX_BODY_SIZE for large batches.
      - PROGRAMMATIC_API_TIMEOUT=600
+     # Large uploads one client address may send at once (HTTP 429 over it), and the backend's check
+     # of the credential before a large CLI upload is read (false for a backend without the check).
+     - MAX_CONCURRENT_UPLOADS_PER_CLIENT=50
+     - UPLOAD_KEY_CHECK=true
      - HUB_HOST=rearm-core
      - HUB_PORT=8086
      - PROJECT_ORIGIN=${REARM_PROTOCOL:-http}://${REARM_HOST:-localhost:8092}
