@@ -36,7 +36,7 @@ vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push: 
 
 const { default: Update } = await import('./UpdateVulnAnalysisModal.vue')
 const { default: Page } = await import('./VulnerabilityAnalysis.vue')
-const { NSwitch, NTag } = await import('naive-ui')
+const { NDataTable, NSwitch, NTag } = await import('naive-ui')
 const { UNCONTROLLED_READ_FAILED } = await import('@/utils/assessmentFields')
 
 const modalStub = { props: ['show', 'title'], template: '<div v-if="show"><div>{{ title }}</div><slot/><slot name="action"/></div>' }
@@ -183,6 +183,93 @@ describe('the Finding Analysis page (FDAW-227 T-14)', () => {
         expect(uncontrolledSwitch(w)).toBeUndefined()
         expect(find(w, 'uncontrolled-count').exists()).toBe(false)
         expect(findAll(w, 'uncontrolled-badge').length).toBe(0)
+        w.unmount()
+    })
+})
+
+// FDAW-250 round 1 (T-1): the badge stays inside its Current State cell. Happy-dom does no layout, so these cells pin
+// the rules that keep it there (its own full-width line, capped at the cell, wrapping text, a 240 px column on Pro and a
+// table as wide as its columns); the tester checks the real geometry in a browser.
+describe('the badge in the list (FDAW-250 round 1, T-1)', () => {
+    async function openPage (switchOn: boolean) {
+        const w = mount(Page, { global: pageGlobal, attachTo: document.body })
+        await flushPromises()
+        if (switchOn) {
+            await w.findAllComponents(NSwitch).find((s: any) => s.attributes('data-testid') === 'uncontrolled-only')
+                .vm.$emit('update:value', true)
+            await flushPromises()
+        }
+        return w
+    }
+    const styleOf = (el: Element) => el.getAttribute('style') || ''
+    const table = (w: any) => w.findComponent(NDataTable)
+    const widthOf = (c: any) => c.width ?? c.minWidth ?? 0
+
+    for (const switchOn of [false, true]) {
+        const when = switchOn ? 'switch on' : 'switch off'
+
+        it(`puts every badge on its own capped line inside the cell (${when})`, async () => {
+            records.mockResolvedValue({ data: { getVulnAnalysis: [U1, U3] } })
+            const w = await openPage(switchOn)
+            const badges = findAll(w, 'uncontrolled-badge')
+            expect(badges.length).toBe(2)
+            for (const b of badges) {
+                const line = b.element.closest('[data-testid="uncontrolled-badge-line"]') as Element
+                expect(line).not.toBeNull()
+                // happy-dom serialises the shorthand flex: 0 0 100% as its three longhands
+                const lineStyle = (line as HTMLElement).style
+                expect([lineStyle.flexGrow, lineStyle.flexShrink, lineStyle.flexBasis]).toEqual(['0', '0', '100%'])
+                expect(styleOf(line)).toContain('max-width: 100%')
+                const cell = line.parentElement as Element
+                expect(styleOf(cell)).toContain('flex-wrap: wrap')
+                expect(styleOf(cell)).toContain('max-width: 100%')
+                const own = styleOf(b.element)
+                expect(own).toContain('white-space: normal')
+                expect(own).toContain('height: auto')
+                expect(own).toContain('max-width: 100%')
+                expect(own).not.toMatch(/(^|;)\s*position\s*:/)
+                expect(own).not.toMatch(/(^|;)\s*margin-left\s*:/)
+                const text = b.element.querySelector('span[style*="overflow-wrap"]') as Element
+                expect(text).not.toBeNull()
+                expect(styleOf(text)).toContain('overflow-wrap: anywhere')
+                expect(b.text()).not.toContain('\u2026')
+            }
+            expect(badges[0].text()).toMatch(/^Uncontrolled risk: day \d+ since awareness \(day 30: 2026-12-20, day 60: 2027-01-19\)$/)
+            expect(badges[1].text()).toBe('Uncontrolled risk: no awareness date')
+            w.unmount()
+        })
+
+        it(`widens the Current State column to 240 and the table to its columns' sum on Pro (${when})`, async () => {
+            const w = await openPage(switchOn)
+            const columns = table(w).props('columns') as any[]
+            const state = columns.find((c: any) => c.key === 'analysisState')
+            expect(state.width).toBe(240)
+            expect(state.ellipsis).toBeFalsy()
+            const sum = columns.reduce((n: number, c: any) => n + widthOf(c), 0)
+            expect(table(w).props('scrollX')).toBe(Math.max(1500, sum))
+            expect(table(w).props('scrollX')).toBe(switchOn ? 2180 : 1520)
+            w.unmount()
+        })
+    }
+
+    it('keeps 180 and a 1500 px table on CE', async () => {
+        getters.myuser = { installationType: 'OSS', ...WRITER }
+        const w = await openPage(false)
+        const columns = table(w).props('columns') as any[]
+        const state = columns.find((c: any) => c.key === 'analysisState')
+        expect(state.width).toBe(180)
+        expect(state.ellipsis).toBeFalsy()
+        expect(columns.reduce((n: number, c: any) => n + widthOf(c), 0)).toBeLessThanOrEqual(1500)
+        expect(table(w).props('scrollX')).toBe(1500)
+        w.unmount()
+    })
+
+    it('leaves the Update dialog badge as built (no list line)', async () => {
+        const w = mount(Update, { props: { show: false, analysisRecord: U1 }, global })
+        await w.setProps({ show: true })
+        await flushPromises()
+        expect(find(w, 'uncontrolled-badge').exists()).toBe(true)
+        expect(find(w, 'uncontrolled-badge-line').exists()).toBe(false)
         w.unmount()
     })
 })
