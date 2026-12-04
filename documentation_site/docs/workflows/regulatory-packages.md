@@ -170,7 +170,7 @@ In the API, `medicalDeviceSetupStatus(component)` (read access on the component)
 
 ### What a submission is
 
-There is one submission per release and kind, with versions numbered from 1. A version is immutable: it is never updated or deleted, by the application or by SQL (a database trigger refuses it). A later version is written when a later draft of the release is finalized; it turns the Final version before it `SUPERSEDED`, and the earlier versions stay readable. A cancellation turns a Final version `CANCELLED` and keeps every version and document. A Final version recorded as sent to FDA is `SENT`; a later version of the same submission recorded as sent turns it `AMENDED`; a version of another release that replaces it, once recorded as sent, turns it `SUPERSEDED`; and a Sent version can be withdrawn at FDA (`WITHDRAWN`). Every version stays readable in each of these states.
+There is one submission per release and kind, with versions numbered from 1. A version is immutable: it is never updated or deleted by the application. A later version is written when a later draft of the release is finalized; it turns the Final version before it `SUPERSEDED`, and the earlier versions stay readable. A cancellation turns a Final version `CANCELLED` and keeps every version and document. A Final version recorded as sent to FDA is `SENT`; a later version of the same submission recorded as sent turns it `AMENDED`; a version of another release that replaces it, once recorded as sent, turns it `SUPERSEDED`; and a Sent version can be withdrawn at FDA (`WITHDRAWN`). Every version stays readable in each of these states.
 
 ### Drafting, finalizing, sending, cancelling
 
