@@ -108,7 +108,6 @@
                             </span>
                         </n-dropdown>
                         <n-icon class="ml-1 clickable" @click="showAgentDataModal = true" title="Show Agent Data" size="20"><InfoCircle /></n-icon>
-                        <n-icon v-if="isWritable" class="ml-1 clickable" @click="clearAgentData" title="Clear Agent Data" size="20"><CircleX /></n-icon>
                     </div>
                     <div v-if="deployedDetailsLoading" class="historyLoading">Loading…</div>
                     <div v-else-if="deployedDetailsFailed" class="historyEmpty">Could not load deployed release details. <a href="#" @click.prevent="retryReleaseDetails('releases')">Retry</a></div>
@@ -502,7 +501,7 @@ import 'prismjs/components/prism-yaml';
 import 'prismjs/components/prism-json';
 import 'prismjs/themes/prism-tomorrow.css';
 import { AlertOff24Regular, AlertOn24Regular, Edit24Regular, Target20Regular, DismissCircle20Regular} from '@vicons/fluent'
-import { Copy, LayoutColumns, Filter, Trash, Link as LinkIcon, Share as ShareIcon, ExternalLink, LockOpen, Download, Tool, Refresh, CirclePlus, TrendingUp, InfoCircle, CircleX, X, Check, Server, History, Bell, Target, Rocket, AlertTriangle } from '@vicons/tabler'
+import { Copy, LayoutColumns, Filter, Trash, Link as LinkIcon, Share as ShareIcon, ExternalLink, LockOpen, Download, Tool, Refresh, CirclePlus, TrendingUp, InfoCircle, X, Check, Server, History, Bell, Target, Rocket, AlertTriangle } from '@vicons/tabler'
 import { Commit } from '@vicons/carbon'
 import constants from '@/utils/constants'
 import CreateInstance from '@/components/CreateInstance.vue'
@@ -1414,20 +1413,6 @@ const saveConfiguration = async function () {
         await save()
     }
     showEditConfigurationModal.value = false
-}
-
-const clearAgentData = async function () {
-    const onSwalConfirm = async function () {
-        updatedInstance.value.agentData = ''
-        await save()
-    }
-    const swalData: SwalData = {
-        questionText: 'This will clear all agent data currently stored on the instance.',
-        successTitle: 'Cleared!',
-        successText: 'Agent data has been deleted.',
-        dismissText: 'Agent data is intact.'
-    }
-    await commonFunctions.swalWrapper(onSwalConfirm, swalData, notify)
 }
 
 const componentTargetReleaseAdded = async function (rlz: any) {
