@@ -5,7 +5,7 @@
 // the .vue files so the specs pin them.
 
 import { isProEdition } from './editionCapabilities'
-import { regulatoryPackagesAvailable } from './packageSettings'
+import { regulatoryPackagesAvailable, SBOM_FDA_NAME } from './packageSettings'
 import { CE_SBOM_PROFILE, teaSourceLabel } from './teaProfile'
 
 export type SbomScope = 'ORGANIZATION' | 'PERSPECTIVE' | 'COMPONENT'
@@ -108,8 +108,8 @@ export const SBOM_PROFILE_FIELDS = ['dependencyDepth', 'componentScope', 'struct
 export const SBOM_PROFILE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 /** The built-in name every scope resolves (SbomProfileData.DEFAULT_NAME). */
 export const SBOM_DEFAULT_NAME = 'default'
-/** ReARM Pro's built-in FDA recipe: ReARM Pro's server refuses to save this name at any scope (ReARM CE accepts it). */
-export const SBOM_FDA_NAME = 'fda'
+// SBOM_FDA_NAME lives in packageSettings.ts, which cannot import from this file (this file imports it).
+export { SBOM_FDA_NAME }
 export const SBOM_DESCRIPTION_MAX = 1024
 
 export interface SbomProfileForm {

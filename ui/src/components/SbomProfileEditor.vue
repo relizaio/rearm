@@ -105,6 +105,7 @@ import {
     sbomResetRecipe, sbomScopeWord, sbomSourceLine,
 } from '@/utils/sbomProfile'
 import { deleteSbomProfileConfirmed } from '@/utils/sbomProfileDelete'
+import { isProEdition } from '@/utils/editionCapabilities'
 
 const props = withDefaults(defineProps<{
     orgUuid: string
@@ -142,7 +143,7 @@ const loadError = ref<string | null>(null)
 const copying = ref(false)
 
 const createMode = computed(() => !props.name || copying.value)
-const builtInOnly = computed(() => props.name === SBOM_FDA_NAME && !copying.value && props.installationType !== 'OSS')
+const builtInOnly = computed(() => props.name === SBOM_FDA_NAME && !copying.value && isProEdition(props.installationType))
 const formDisabled = computed(() => !props.isWritable || builtInOnly.value)
 const effectiveName = computed(() => createMode.value ? typedName.value.trim() : props.name ?? '')
 const nameError = computed(() => createMode.value ? sbomNameError(typedName.value) : null)
@@ -153,7 +154,7 @@ const allNames = computed((): Record<string, string> => {
     for (const p of view.value?.effective?.conflictingPerspectives ?? []) names[p.uuid] = p.name
     return names
 })
-const showMode = computed(() => props.scope === 'COMPONENT' && props.installationType !== 'OSS' && !builtInOnly.value)
+const showMode = computed(() => props.scope === 'COMPONENT' && isProEdition(props.installationType) && !builtInOnly.value)
 const follows = computed(() => props.scope === 'COMPONENT' && form.value.mode === 'FOLLOW_PERSPECTIVE')
 // Create mode offers Follow only where one of the component's perspectives defines the typed name,
 // and lists only those; the edit of a stored name keeps every mode and every perspective.

@@ -8,6 +8,9 @@ import { isProEdition } from './editionCapabilities'
 import { TEA_INHERIT, teaInheritConflictHint } from './teaProfile'
 import { ARTIFACT_TYPE_LABELS, humanizeEnum, labelOrHumanized, PACKAGE_KIND_LABELS } from './fdaLabels'
 
+/** ReARM Pro's built-in FDA recipe: ReARM Pro's server refuses to save this name at any scope (ReARM CE accepts it). */
+export const SBOM_FDA_NAME = 'fda'
+
 /**
  * Whether this edition serves regulatory package settings and submissions. The Pro backend does;
  * the CE backend has neither (no CE backend sync on the 2026-10 TEA work). A separate gate from
@@ -244,7 +247,7 @@ export function packageFormFromView (view: any, scope: PackageScope): PackageSet
         mode,
         followedPerspective: scope === 'COMPONENT' ? (stored?.followedPerspective ?? null) : null,
         state: packageStateOf(base),
-        sbomProfile: (storedHasFields ? stored?.sbomProfile : null) ?? view?.parent?.settings?.sbomProfile ?? 'fda',
+        sbomProfile: (storedHasFields ? stored?.sbomProfile : null) ?? view?.parent?.settings?.sbomProfile ?? SBOM_FDA_NAME,
         description: stored?.description ?? '',
         parts,
     }
