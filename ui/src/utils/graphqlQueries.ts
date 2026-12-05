@@ -317,6 +317,12 @@ const INSTANCE_TAIL_GQL_DATA = `
     }
     deploymentHealth
     agentData
+    lastSeen
+    senders {
+        senderId
+        lastSeen
+        lastSeenSource
+    }
     environment
     productPlans {
         featureSet
