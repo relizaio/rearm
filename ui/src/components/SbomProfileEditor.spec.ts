@@ -423,7 +423,7 @@ describe('SbomProfileEditor: the four knobs and the built-in fda (FDAW-46 row 22
         const w = await mountWith(fdaView({ stored: profile({ name: 'fda', componentScope: 'ALL' }) }), { ...ORG, name: 'fda' })
         expect(select(w, 'sbom-component-scope').props('value')).toBe('RUNTIME_ONLY')
         expect(w.find('[data-testid="sbom-source"]').text())
-            .toBe('A row of this name is stored for this organization: it is ignored, and can be deleted.')
+            .toBe('A profile of this name is saved for this organization: it is not used, and can be deleted.')
     })
 
     it('a host that keeps the name after a saved copy gets the built-in view again', async () => {
@@ -440,6 +440,7 @@ describe('SbomProfileEditor: the four knobs and the built-in fda (FDAW-46 row 22
     it('a reader gets no copy button', async () => {
         const w = await mountFda({}, { ...ORG, isWritable: false })
         expect(w.find('[data-testid="sbom-copy"]').exists()).toBe(false)
+        expect(w.find('[data-testid="sbom-built-in"]').text()).toBe('fda is the built-in FDA recipe. It cannot be changed.')
     })
 
     it('a copy keeps the recipe after a name is typed, saves it, and leaves the load to the new name', async () => {

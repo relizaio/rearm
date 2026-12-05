@@ -6,8 +6,9 @@
                 Read-only: changing SBOM profiles needs admin rights here.
             </n-alert>
             <n-alert v-if="builtInOnly" data-testid="sbom-built-in" type="info" class="sbom-alert">
-                fda is the built-in FDA recipe. It cannot be changed. To use other settings, save a copy under another name.
-                Saving a copy does not use it yet. {{ copyUseHint }}
+                fda is the built-in FDA recipe. It cannot be changed.
+                <template v-if="isWritable">To use other settings, save a copy under another name.
+                    Saving a copy does not use it yet. {{ copyUseHint }}</template>
             </n-alert>
             <n-form label-placement="left" label-width="210" :disabled="formDisabled" size="small">
                 <n-form-item v-if="createMode" label-for="sbom-name">
@@ -22,7 +23,7 @@
 
                 <template v-if="view && !copying">
                     <p v-if="!builtInOnly" data-testid="sbom-source" class="text-muted">{{ sourceLine }}</p>
-                    <p v-else-if="view.stored" data-testid="sbom-source" class="text-muted">A row of this name is stored for this {{ scopeWord }}: it is ignored, and can be deleted.</p>
+                    <p v-else-if="view.stored" data-testid="sbom-source" class="text-muted">A profile of this name is saved for this {{ scopeWord }}: it is not used, and can be deleted.</p>
                     <p data-testid="sbom-effective" class="text-muted">{{ effectiveLine }}</p>
                     <n-alert v-if="view.parent?.status === 'CONFLICT'" data-testid="sbom-conflict" type="warning" class="sbom-alert">
                         {{ sourceLine }}
