@@ -738,8 +738,8 @@ describe('the supplier sweep outcome', () => {
         expect(groups).toHaveLength(1)
         expect(groups[0].reason).toBe('SKIPPED_HAS_SUPPLIER')
         expect(groups[0].title).toBe('1 skipped: already hold a supplier')
-        expect(groups[0].explanation).toBe('They already hold a supplier; a sweep never replaces one. Change them'
-            + ' one by one in the Supplier and licence editor.')
+        expect(groups[0].explanation).toBe('They already hold a supplier, entered or given by an overlay rule; a'
+            + ' sweep never replaces one. Change them one by one in the Supplier and licence editor.')
         expect(groups[0].entries.map(e => e.uuid)).toEqual(['b'])
         expect(groups.map(g => g.reason)).not.toContain('UNKNOWN')
     })
