@@ -22,7 +22,7 @@ import { pool } from '../../src/utils';
  */
 
 const FIXTURES = path.join(__dirname, '..', 'fixtures', 'score');
-const ALL_PROFILES = ['cisa-2026', 'ntia-2021', 'fda'];
+const ALL_PROFILES = ['cisa-2026', 'ntia-2021', 'fda-premarket'];
 const VERDICTS = ['READY', 'NOT_READY', 'UNKNOWN'];
 const QUERY = 'query Score($bom: String!, $profiles: [String!]!) { scoreBomProbe(bom: $bom, profiles: $profiles) }';
 
@@ -98,6 +98,16 @@ describe('scoreBomProbe with the real rearm CLI', () => {
     it('I-1 keeps the order the caller gave', async () => {
         const report = JSON.parse(await scored(fixture('full.cdx.json'), ['fda', 'cisa-2026']));
         expect(report.profiles.map((p: any) => p.key)).toEqual(['fda', 'cisa-2026']);
+    });
+
+    it('gives the same report under fda-premarket and its older name fda, apart from the key', async () => {
+        const bom = fixture('full.cdx.json');
+        const now = JSON.parse(await scored(bom, ['fda-premarket']));
+        const old = JSON.parse(await scored(bom, ['fda']));
+        expect(now.profiles[0].key).toBe('fda-premarket');
+        expect(old.profiles[0].key).toBe('fda');
+        old.profiles[0].key = 'fda-premarket';
+        expect(old).toEqual(now);
     });
 
     it.each([
