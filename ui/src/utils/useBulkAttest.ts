@@ -566,8 +566,8 @@ const NOT_WRITTEN_EXPLANATION: Record<Exclude<NotWrittenReason, 'NO_RESULT'>, st
         + ' attestations were left untouched.',
     SKIPPED_HAS_END_OF_SUPPORT: 'They already hold an end-of-support date or a justified unknown; a'
         + ' sweep never replaces either. Change them one by one in the component editor.',
-    SKIPPED_HAS_SUPPLIER: 'They already hold a supplier; a sweep never replaces one. Change them one by one in'
-        + ' the Supplier and licence editor.',
+    SKIPPED_HAS_SUPPLIER: 'They already hold a supplier, entered or given by an overlay rule; a sweep'
+        + ' never replaces one. Change them one by one in the Supplier and licence editor.',
     FAILED: 'Nothing was written for them. The message beside each entry is the server\'s.',
     UNKNOWN: 'They are counted in none of the totals above. Check them before relying on'
         + ' this sweep.'

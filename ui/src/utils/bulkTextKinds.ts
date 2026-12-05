@@ -22,7 +22,7 @@ export const SUPPORT_REASON_HELP = 'Why this sweep is made; written to every aud
 export const HASH_EXPLANATION_HELP = 'Printed in the FDA package\'s missing-information document.'
 export const HASH_REASON_HELP = 'Written to the audit log of this change.'
 export const SUPPLIER_VALUE_HELP = 'Written into the SBOM of every matching component whose uploaded SBOM names no'
-    + ' supplier. Where an overlay rule gives a component its supplier, this value replaces the rule\'s.'
+    + ' supplier. A component that already has a supplier in ReARM, entered or given by an overlay rule, is skipped.'
 export const SUPPLIER_REASON_HELP = 'Written to the audit log of this sweep.'
 
 /** The party field, here and in the single-component dialog (3.4, D-3): whose component it is. */

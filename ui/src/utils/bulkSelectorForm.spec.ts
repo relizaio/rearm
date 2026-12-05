@@ -266,7 +266,7 @@ describe('the confirm stage count lines (FDAW-171)', () => {
         expect(selectorSkipNote('support', 'END_OF_SUPPORT')).toBe('This count includes components that already hold'
             + ' an end-of-support date or reason; the sweep skips them and the result lists them as skipped.')
         expect(selectorSkipNote('supplier')).toBe('This count includes components that already have a supplier'
-            + ' entered in ReARM; the sweep skips them. A component whose supplier comes from an overlay rule is'
-            + ' written: this supplier replaces the rule\'s.')
+            + ' in ReARM, entered or given by an overlay rule; the sweep skips them and the result lists them as'
+            + ' skipped.')
     })
 })

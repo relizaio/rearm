@@ -28,7 +28,8 @@ describe('bulkTextKinds', () => {
         expect(HASH_EXPLANATION_HELP).toBe('Printed in the FDA package\'s missing-information document.')
         expect(HASH_REASON_HELP).toBe('Written to the audit log of this change.')
         expect(SUPPLIER_VALUE_HELP).toBe('Written into the SBOM of every matching component whose uploaded SBOM names'
-            + ' no supplier. Where an overlay rule gives a component its supplier, this value replaces the rule\'s.')
+            + ' no supplier. A component that already has a supplier in ReARM, entered or given by an overlay rule, is'
+            + ' skipped.')
         expect(SUPPLIER_REASON_HELP).toBe('Written to the audit log of this sweep.')
     })
 
