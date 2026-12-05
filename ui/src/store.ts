@@ -1385,7 +1385,6 @@ const storeObject : any = {
                 uri: instanceProps.uri,
                 org: instanceProps.org,
                 properties: instProperties,
-                agentData: instanceProps.agentData,
                 releases: instComponents,
                 targetReleases: instTargetReleases,
                 environment: instanceProps.environment,
