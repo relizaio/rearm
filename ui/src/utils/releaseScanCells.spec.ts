@@ -218,7 +218,7 @@ describe('release posture line (TPF-297)', () => {
     const groupsOf = (line: any): VNode[] => line.children as VNode[]
     const circlesInGroup = (group: any): VNode[] => circlesOf(slotOf((group.children as VNode[])[0]))
 
-    it('T-1900 a scanned branch row: one wrapping line, five vulnerability circles then three violation circles in two groups', () => {
+    it('T-1900 a scanned branch row: one wrapping line, five vulnerability circles then three violation circles in two groups that may shrink', () => {
         const row = branchRow(null)
         const opener = vi.fn()
         const result = renderPostureLine(row, status('ready'), opener) as VNode[]
@@ -227,9 +227,15 @@ describe('release posture line (TPF-297)', () => {
         expect(line.type).toBe('div')
         expect(line.props['data-testid']).toBe('release-posture-line')
         expect(String(line.props.style)).toContain('flex-wrap: wrap')
+        expect(String(line.props.style)).toContain('min-width: 0')
         const groups = groupsOf(line)
         expect(groups).toHaveLength(2)
-        for (const group of groups) expect(String((group.props as any).style)).toContain('flex: 0 0 auto')
+        for (const group of groups) {
+            expect(String((group.props as any).style)).toContain('flex: 0 1 auto')
+            expect(String((group.props as any).style)).toContain('min-width: 0')
+        }
+        // a group that cannot shrink paints over the next cell when the cell is narrower than the group
+        expect(renderPostureLine.toString()).not.toContain('0 0 auto')
         const vulnerabilities = circlesInGroup(groups[0])
         const violations = circlesInGroup(groups[1])
         expect(vulnerabilities).toHaveLength(5)

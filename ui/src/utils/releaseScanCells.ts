@@ -65,15 +65,16 @@ export function renderViolationCells (row: any, status: ReleaseScanStatus, open:
  * Both cells on one line, for a table cell that holds the version above them (the instance Product
  * Releases table): the vulnerability cell, and beside it the violation circles only when circles are
  * drawn, so a badge, 'N/A' or nothing is said once and not once per cell. The two circle groups wrap
- * as wholes when the cell is narrow; a group never breaks inside itself. Built only from the two
+ * as wholes when the cell is narrow; in a cell narrower than one group, that group shrinks to the
+ * cell and its circles wrap inside it, so nothing is painted outside the cell. Built only from the two
  * cells above, so the line shows exactly what the branch release table shows for the same row.
  */
 export function renderPostureLine (row: any, status: ReleaseScanStatus, open: OpenVulnDetails) {
     const vulnerabilities = renderVulnerabilityCells(row, status, open)
     if (!(status.kind === 'ready' && row.metrics && row.metrics.lastScanned)) return vulnerabilities
-    const group = (children: any) => h('div', { style: 'flex: 0 0 auto;' }, children)
+    const group = (children: any) => h('div', { style: 'flex: 0 1 auto; min-width: 0;' }, children)
     return [h('div', {
         'data-testid': 'release-posture-line',
-        style: 'display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px;'
+        style: 'display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0;'
     }, [group(vulnerabilities), group(renderViolationCells(row, status, open))])]
 }
