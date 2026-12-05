@@ -108,6 +108,10 @@
                             </span>
                         </n-dropdown>
                         <n-icon class="ml-1 clickable" @click="showAgentDataModal = true" title="Show Agent Data" size="20"><InfoCircle /></n-icon>
+                        <n-tooltip trigger="hover" placement="top" :style="{maxWidth: '420px'}">
+                            <template #trigger><span class="ml-1 lastReportText">{{ lastReportLine }}</span></template>
+                            {{ LAST_REPORT_TOOLTIP }}
+                        </n-tooltip>
                     </div>
                     <div v-if="deployedDetailsLoading" class="historyLoading">Loading…</div>
                     <div v-else-if="deployedDetailsFailed" class="historyEmpty">Could not load deployed release details. <a href="#" @click.prevent="retryReleaseDetails('releases')">Retry</a></div>
@@ -239,6 +243,13 @@
             style="width: 90%;"
             title="Instance Agent Data"
         >
+            <n-data-table
+                v-if="agentDataSenders.length"
+                class="agentDataSenders"
+                size="small"
+                :data="agentDataSenders"
+                :columns="agentDataSenderColumns"
+            />
             <prism-editor
                 class="editor agentDataEditor"
                 v-model="prettyAgentData"
@@ -506,6 +517,7 @@ import { Commit } from '@vicons/carbon'
 import constants from '@/utils/constants'
 import CreateInstance from '@/components/CreateInstance.vue'
 import ReleaseFindingsModal from '@/components/ReleaseFindingsModal.vue'
+import { LAST_REPORT_TOOLTIP, SENDER_TABLE_COLUMNS, lastReportText, relativeFromNow, senderRows } from '@/utils/instanceSenders'
 import { getReleaseScanStatus, isDtrackConfiguredForOrg } from '@/utils/releaseScanStatus'
 import { renderVulnerabilityCells, renderViolationCells } from '@/utils/releaseScanCells'
 import { matchedReleaseUuid, shownTargetReleaseUuid, productReleaseRefs, renderProductReleasePosture, renderVersionWithPosture, type PostureLoad } from '@/utils/instanceReleasePosture'
@@ -749,21 +761,12 @@ const deploymentHealthChip: ComputedRef<any> = computed((): any => {
         tip: 'Open deployment failures exist but none was re-reported recently — either they were fixed, or the CD agent stopped reporting. Check Last Seen below.' }
 })
 
-// "3 minutes ago" style helper for failure recency; the absolute timestamp is
-// always shown alongside so the relative form is a convenience, not the source
-// of truth.
-function relativeFromNow (iso: string): string {
-    if (!iso) return ''
-    const then = new Date(iso).getTime()
-    if (Number.isNaN(then)) return ''
-    const secs = Math.max(0, Math.round((Date.now() - then) / 1000))
-    if (secs < 60) return `${secs}s ago`
-    const mins = Math.round(secs / 60)
-    if (mins < 60) return `${mins}m ago`
-    const hours = Math.round(mins / 60)
-    if (hours < 48) return `${hours}h ago`
-    return `${Math.round(hours / 24)}d ago`
-}
+// The header line and the sender table of the Agent Data dialog. The absolute
+// date is always shown with the relative form, which is a convenience, not the
+// source of truth. A cluster has no Deployed tab, so its line is never shown.
+const lastReportLine = computed<string>(() => lastReportText(updatedInstance.value?.lastSeen))
+const agentDataSenders = computed(() => senderRows(updatedInstance.value?.senders))
+const agentDataSenderColumns = SENDER_TABLE_COLUMNS.map((c) => ({ key: c.key, title: c.title, className: c.className }))
 
 // Build the body for the bulls-eye Actual-column tooltip. Lists every
 // feature-set dependency with its target version, the actual deployed
@@ -2539,6 +2542,9 @@ await onCreate()
     line-height: 1.5;
     padding: 5px;
   }
+.agentDataSenders :deep(td.senderIdCell) { word-break: break-all; }
+.agentDataSenders :deep(td.senderFixedCell),
+.agentDataSenders :deep(th.senderFixedCell) { white-space: nowrap; }
 .agentDataEditor {
     max-height: 70vh;
     overflow: auto;
