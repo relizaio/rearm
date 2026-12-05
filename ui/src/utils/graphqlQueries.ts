@@ -475,14 +475,24 @@ query FetchInstanceCore($instanceUuid: ID!, $revision:Int, $stateType: InstanceS
     }
 }`
 
-// Deferred halves of the instance view: release details for the deployed /
-// target release rows, keyed by the row's release uuid. Only the fields the
-// instance tables and the product-match tooltip read -- not the full release
-// fragment, whose artifact / ticket / metrics fan-out is the expensive part.
+// Deferred halves of the instance view: release details for every release
+// the instance tables show (deployed rows, individual target rows, and the
+// Actual and Target cells of Product Releases), keyed by the release uuid.
+// One fragment for all of them, so the view's one cache stays uniform
+// whichever document filled an entry. It carries what the tables and the
+// product-match tooltip read, plus the scan-state inputs the shared posture
+// helpers (getReleaseScanStatus, renderVulnerabilityCells,
+// renderViolationCells) read on a branch-list row: lifecycle, the metrics
+// totals with the BOM scan tally, and the own artifacts' enrichment status.
+// Totals only: no finding detail lists, and of the artifacts only
+// enrichmentStatus; the findings dialog loads the details of one release on
+// a click. branch is the branch uuid, for the triage dialogs.
 // InstanceView merges these onto the shallow rows it already holds.
 const DEPLOYED_RELEASE_DETAILS_GQL_DATA = `
             uuid
             version
+            lifecycle
+            branch
             componentDetails {
                 uuid
                 name
@@ -494,6 +504,23 @@ const DEPLOYED_RELEASE_DETAILS_GQL_DATA = `
                 vcsRepository {
                     uri
                 }
+            }
+            metrics {
+                dtrackFetchStatus
+                lastScanned
+                firstScanned
+                critical
+                high
+                medium
+                low
+                unassigned
+                policyViolationsSecurityTotal
+                policyViolationsLicenseTotal
+                policyViolationsOperationalTotal
+                bomScan { state scannableBoms notScannableBoms reasons }
+            }
+            artifactDetails {
+                enrichmentStatus
             }
 `
 const INSTANCE_DEPLOYED_RELEASE_DETAILS_GQL = gql`
@@ -516,6 +543,29 @@ query FetchInstanceTargetReleaseDetails($instanceUuid: ID!) {
         targetReleases {
             release
             releaseDetails {
+                ${DEPLOYED_RELEASE_DETAILS_GQL_DATA}
+            }
+        }
+    }
+}`
+
+// The releases of the Product Releases table: the target of each plan and
+// the release matched for each actual. Its own deferred document rather than
+// two more selections in the core one, because the core selection is also
+// the answer of every instance save.
+const INSTANCE_PRODUCT_RELEASE_DETAILS_GQL = gql`
+query FetchInstanceProductReleaseDetails($instanceUuid: ID!) {
+    instance(instanceUuid: $instanceUuid, revision: -1) {
+        uuid
+        productPlans {
+            targetRelease
+            targetReleaseDetails {
+                ${DEPLOYED_RELEASE_DETAILS_GQL_DATA}
+            }
+        }
+        productActuals {
+            matchedRelease
+            matchedReleaseDetails {
                 ${DEPLOYED_RELEASE_DETAILS_GQL_DATA}
             }
         }
@@ -2462,8 +2512,11 @@ export default {
     // select the deferred half by field name (see store.fetchInstanceReleaseDetails).
     InstanceReleaseDetailsGql: {
         releases: INSTANCE_DEPLOYED_RELEASE_DETAILS_GQL,
-        targetReleases: INSTANCE_TARGET_RELEASE_DETAILS_GQL
+        targetReleases: INSTANCE_TARGET_RELEASE_DETAILS_GQL,
+        productReleases: INSTANCE_PRODUCT_RELEASE_DETAILS_GQL
     },
+    // The release fragment every instance table row is read with (for the specs).
+    InstanceRowReleaseGqlData: DEPLOYED_RELEASE_DETAILS_GQL_DATA,
     InstancesGql: INSTANCES_GQL,
     InstanceStatusGql: INSTANCE_STATUS_GQL,
     OrgDefaultViewGql: ORG_DEFAULT_VIEW_GQL,

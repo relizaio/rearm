@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { validate, parse, DocumentNode } from 'graphql'
+import { validate, parse, print, DocumentNode, type FieldNode, type SelectionSetNode, type GraphQLSchema } from 'graphql'
 import graphqlQueries from './graphqlQueries'
-import { ceSchema } from './schemaDriftSupport'
+import { ceSchema, proSchema } from './schemaDriftSupport'
 
 // The instance view is fetched in two halves: a core document without
 // DeployedRelease.releaseDetails, plus one deferred document per release list
@@ -33,7 +33,8 @@ const INSTANCE_DOCUMENTS: Array<[string, DocumentNode]> = [
     ['InstanceCoreGql', graphqlQueries.InstanceCoreGql],
     ['InstanceGql', graphqlQueries.InstanceGql],
     ['InstanceReleaseDetailsGql.releases', graphqlQueries.InstanceReleaseDetailsGql.releases],
-    ['InstanceReleaseDetailsGql.targetReleases', graphqlQueries.InstanceReleaseDetailsGql.targetReleases]
+    ['InstanceReleaseDetailsGql.targetReleases', graphqlQueries.InstanceReleaseDetailsGql.targetReleases],
+    ['InstanceReleaseDetailsGql.productReleases', graphqlQueries.InstanceReleaseDetailsGql.productReleases]
 ]
 
 describe('instance selection fragments vs the CE schema', () => {
@@ -84,5 +85,93 @@ describe('instance selection fragments vs the CE schema', () => {
             expect(names).toContain('release')
             expect(names).toContain('releaseDetails')
         }
+    })
+})
+
+// TPF-297: the posture circles of the instance release tables. Every release the tables show is read
+// with one fragment, which carries the scan-state inputs as totals only.
+const DEFERRED_DOCUMENTS: Array<[string, DocumentNode]> = [
+    ['releases', graphqlQueries.InstanceReleaseDetailsGql.releases],
+    ['targetReleases', graphqlQueries.InstanceReleaseDetailsGql.targetReleases],
+    ['productReleases', graphqlQueries.InstanceReleaseDetailsGql.productReleases]
+]
+
+function fieldsOf (selection: SelectionSetNode | undefined): FieldNode[] {
+    return (selection?.selections || []).filter((sel): sel is FieldNode => sel.kind === 'Field')
+}
+
+function namesOf (selection: SelectionSetNode | undefined): string[] {
+    return fieldsOf(selection).map((f) => f.name.value)
+}
+
+function fieldNamed (selection: SelectionSetNode | undefined, name: string): FieldNode {
+    const field = fieldsOf(selection).find((f) => f.name.value === name)
+    if (!field) throw new Error(`expected field ${name}`)
+    return field
+}
+
+function instanceSelection (doc: DocumentNode): SelectionSetNode {
+    const op = doc.definitions[0]
+    if (op.kind !== 'OperationDefinition') throw new Error('expected an operation')
+    return fieldNamed(op.selectionSet, 'instance').selectionSet as SelectionSetNode
+}
+
+function fragmentSelection (fragment: string): SelectionSetNode {
+    const op = parse(`{ x { ${fragment} } }`).definitions[0]
+    if (op.kind !== 'OperationDefinition') throw new Error('expected an operation')
+    return fieldNamed(op.selectionSet, 'x').selectionSet as SelectionSetNode
+}
+
+/** Every field name anywhere under a selection. */
+function allNames (selection: SelectionSetNode | undefined): string[] {
+    return fieldsOf(selection).flatMap((f) => [f.name.value, ...allNames(f.selectionSet)])
+}
+
+describe('instance release row fragment (TPF-297)', () => {
+    const fragment: string = graphqlQueries.InstanceRowReleaseGqlData
+
+    it.runIf(proSchema)('T-1910 the three deferred documents validate against the Pro schema', () => {
+        for (const [, doc] of DEFERRED_DOCUMENTS) {
+            expect(validate(proSchema as GraphQLSchema, doc).map(e => e.message)).toEqual([])
+        }
+    })
+
+    it('T-1910 the three deferred documents carry the one row fragment', () => {
+        for (const [, doc] of DEFERRED_DOCUMENTS) {
+            expect(doc.loc?.source.body).toContain(fragment)
+        }
+    })
+
+    it('T-1911 the fragment selects the scan-state inputs as totals only', () => {
+        const selection = fragmentSelection(fragment)
+        const metrics = fieldNamed(selection, 'metrics').selectionSet
+        expect(namesOf(metrics)).toEqual(['dtrackFetchStatus', 'lastScanned', 'firstScanned', 'critical', 'high', 'medium', 'low',
+            'unassigned', 'policyViolationsSecurityTotal', 'policyViolationsLicenseTotal', 'policyViolationsOperationalTotal', 'bomScan'])
+        expect(namesOf(fieldNamed(metrics, 'bomScan').selectionSet)).toEqual(['state', 'scannableBoms', 'notScannableBoms', 'reasons'])
+        const everything = allNames(selection)
+        for (const details of ['vulnerabilityDetails', 'violationDetails', 'weaknessDetails']) {
+            expect(everything).not.toContain(details)
+        }
+        expect(namesOf(fieldNamed(selection, 'artifactDetails').selectionSet)).toEqual(['enrichmentStatus'])
+        expect(namesOf(selection)).toEqual(expect.arrayContaining(['lifecycle', 'branch']))
+        expect(fieldNamed(selection, 'branch').selectionSet).toBeUndefined()
+        expect(namesOf(fieldNamed(selection, 'componentDetails').selectionSet)).toEqual(['uuid', 'name', 'type'])
+        expect(fragment).not.toContain('#additive-field')
+    })
+
+    it('T-1912 the product document selects the release keys and the fragment, and the core document stays without scan inputs', () => {
+        const instance = instanceSelection(graphqlQueries.InstanceReleaseDetailsGql.productReleases)
+        expect(namesOf(fieldNamed(instance, 'productPlans').selectionSet)).toEqual(['targetRelease', 'targetReleaseDetails'])
+        expect(namesOf(fieldNamed(instance, 'productActuals').selectionSet)).toEqual(['matchedRelease', 'matchedReleaseDetails'])
+
+        const core = instanceSelection(graphqlQueries.InstanceCoreGql)
+        const planTarget = fieldNamed(fieldNamed(core, 'productPlans').selectionSet, 'targetReleaseDetails')
+        const actualMatched = fieldNamed(fieldNamed(core, 'productActuals').selectionSet, 'matchedReleaseDetails')
+        for (const field of [planTarget, actualMatched]) {
+            const names = namesOf(field.selectionSet)
+            expect(names).not.toContain('metrics')
+            expect(names).not.toContain('artifactDetails')
+        }
+        expect(print(graphqlQueries.InstanceCoreGql)).not.toContain('bomScan')
     })
 })

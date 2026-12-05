@@ -11,6 +11,7 @@ import { seatRefusalOf, withCombinedPermissionsOf } from './utils/licenseSeats'
 import { DashboardView, isDashboardView, dashboardViewFromWire } from '@/utils/dashboardView'
 import { classifyGraphqlError } from '@/utils/graphqlDriftFallback'
 import { withExpectedRevision } from '@/utils/componentRevision'
+import { productReleasePairs } from '@/utils/instanceReleasePosture'
 import VcsReposOfOrg from './components/VcsReposOfOrg.vue'
 
 // Browser memory of the view choice; sibling of relizaOrgUuid / relizaPerspectiveUuid.
@@ -2353,15 +2354,17 @@ const storeObject : any = {
             return response.data.instance
         },
         // params.part is the Instance field to resolve with releaseDetails:
-        // 'releases' (deployed) or 'targetReleases'. Returns
-        // { release, releaseDetails } pairs for that field only; the caller
-        // merges them onto the shallow rows it already holds.
-        async fetchInstanceReleaseDetails (context: any, params: { id: string, part: 'releases' | 'targetReleases' }) {
+        // 'releases' (deployed) or 'targetReleases', or 'productReleases' for
+        // the releases of the Product Releases table (plan targets and matched
+        // actuals). Returns { release, releaseDetails } pairs for that part
+        // only; the caller merges them onto the rows it already holds.
+        async fetchInstanceReleaseDetails (context: any, params: { id: string, part: 'releases' | 'targetReleases' | 'productReleases' }) {
             const response = await graphqlClient.query({
                 query: graphqlQueries.InstanceReleaseDetailsGql[params.part],
                 variables: { instanceUuid: params.id },
                 fetchPolicy: 'no-cache'
             })
+            if (params.part === 'productReleases') return productReleasePairs(response.data.instance)
             return response.data.instance ? (response.data.instance[params.part] || []) : []
         },
         // DevOps dashboard reads. Neither is committed to the store: the status
