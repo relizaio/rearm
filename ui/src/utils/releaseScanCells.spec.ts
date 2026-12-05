@@ -9,7 +9,7 @@ import type { VNode } from 'vue'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
-import { renderVulnerabilityCells, renderViolationCells, renderPendingBadge, renderNotScannableNote } from './releaseScanCells'
+import { renderVulnerabilityCells, renderViolationCells, renderPendingBadge, renderNotScannableNote, renderPostureLine } from './releaseScanCells'
 import { getReleaseScanStatus, type ReleaseScanStatus } from './releaseScanStatus'
 import { notScannableTitle, reasonLabel } from './artifactScanStatus'
 
@@ -210,5 +210,82 @@ describe('release scan cells over a served BOM scan tally (TPF-133)', () => {
         const v = expectCircles(some)
         expect(notesOf(v)).toHaveLength(1)
         expect((notesOf(v)[0] as any).children).toBe('1 BOM not scannable')
+    })
+})
+
+// TPF-297: the posture line of a two-line cell (the instance Product Releases table), built only from the two cells above.
+describe('release posture line (TPF-297)', () => {
+    const groupsOf = (line: any): VNode[] => line.children as VNode[]
+    const circlesInGroup = (group: any): VNode[] => circlesOf(slotOf((group.children as VNode[])[0]))
+
+    it('T-1900 a scanned branch row: one wrapping line, five vulnerability circles then three violation circles in two groups that may shrink', () => {
+        const row = branchRow(null)
+        const opener = vi.fn()
+        const result = renderPostureLine(row, status('ready'), opener) as VNode[]
+        expect(result).toHaveLength(1)
+        const line = result[0] as any
+        expect(line.type).toBe('div')
+        expect(line.props['data-testid']).toBe('release-posture-line')
+        expect(String(line.props.style)).toContain('flex-wrap: wrap')
+        expect(String(line.props.style)).toContain('min-width: 0')
+        const groups = groupsOf(line)
+        expect(groups).toHaveLength(2)
+        for (const group of groups) {
+            expect(String((group.props as any).style)).toContain('flex: 0 1 auto')
+            expect(String((group.props as any).style)).toContain('min-width: 0')
+        }
+        // a group that cannot shrink paints over the next cell when the cell is narrower than the group
+        expect(renderPostureLine.toString()).not.toContain('0 0 auto')
+        const vulnerabilities = circlesInGroup(groups[0])
+        const violations = circlesInGroup(groups[1])
+        expect(vulnerabilities).toHaveLength(5)
+        expect(violations).toHaveLength(3)
+        expect((vulnerabilities[0] as any).props.title).toBe('Critical Severity Vulnerabilities')
+        expect((violations[0] as any).props.title).toBe('Licensing Policy Violations')
+
+        const event = { stopPropagation: vi.fn() }
+        ;(vulnerabilities[1] as any).props.onClick(event)
+        expect(opener).toHaveBeenCalledWith(row, 'HIGH', ['Vulnerability', 'Weakness'])
+        expect(event.stopPropagation).toHaveBeenCalledTimes(1)
+        ;(violations[1] as any).props.onClick({ stopPropagation: vi.fn() })
+        expect(opener).toHaveBeenLastCalledWith(row, '', 'Violation')
+        expect(opener).toHaveBeenCalledTimes(2)
+    })
+
+    it.each([['scan-pending'], ['enrichment-pending'], ['rejected'], ['not-scannable'], ['dtrack-pending']] as const)(
+        'T-1901 %s: one badge, as the vulnerability cell draws it, and no circle', (kind) => {
+            const row = branchRow(null)
+            const s = status(kind)
+            const result = renderPostureLine(row, s, open) as VNode[]
+            const expected = renderVulnerabilityCells(row, s, open) as VNode[]
+            expect(result).toHaveLength(1)
+            const badge = result[0] as any
+            expect(badge.type).toBe('span')
+            expect(badge.children).toBe((expected[0] as any).children)
+            expect(badge.props.title).toBe((expected[0] as any).props.title)
+            expect(badge.props.style).toBe((expected[0] as any).props.style)
+            expect(badge.props.class).toBeUndefined()
+        })
+
+    it('T-1902 not-applicable gives nothing; ready without lastScanned gives the N/A pair once', () => {
+        expect(renderPostureLine(branchRow(null), status('not-applicable'), open)).toEqual([])
+        const row = { ...branchRow(null), metrics: { ...ANCHORED, lastScanned: null } }
+        const result = renderPostureLine(row, status('ready'), open) as any[]
+        const expected = renderVulnerabilityCells(row, status('ready'), open) as any[]
+        expect(result).toHaveLength(2)
+        expect((result[0] as any).type).toBe((expected[0] as any).type)
+        expect(result[1]).toBe('N/A')
+        expect(result.filter((n: any) => n?.props?.class === 'circle')).toHaveLength(0)
+    })
+
+    it('T-1903 a row with no metrics, through the real status: one yellow Scan pending badge, no circle', () => {
+        const row = { uuid: 'r1', lifecycle: 'ASSEMBLED', componentDetails: { type: 'COMPONENT' }, metrics: null, artifactDetails: [] }
+        const result = renderPostureLine(row, getReleaseScanStatus(row, true), open) as VNode[]
+        expect(result).toHaveLength(1)
+        const badge = result[0] as any
+        expect(badge.type).toBe('span')
+        expect(badge.children).toBe('Scan pending')
+        expect(String(badge.props.style)).toContain('#ffc107')
+        expect(badge.props.class).not.toBe('circle')
     })
 })

@@ -469,6 +469,7 @@
                 <n-button type="success" :disabled="!cdxExportStateType" :loading="exportingCdx" @click="doExportCycloneDx">Export</n-button>
             </template>
         </n-modal>
+        <release-findings-modal ref="findingsModal" :org-uuid="updatedInstance.org || ''" />
     </div>
 </template>
 
@@ -505,6 +506,10 @@ import { Copy, LayoutColumns, Filter, Trash, Link as LinkIcon, Share as ShareIco
 import { Commit } from '@vicons/carbon'
 import constants from '@/utils/constants'
 import CreateInstance from '@/components/CreateInstance.vue'
+import ReleaseFindingsModal from '@/components/ReleaseFindingsModal.vue'
+import { getReleaseScanStatus, isDtrackConfiguredForOrg } from '@/utils/releaseScanStatus'
+import { renderVulnerabilityCells, renderViolationCells } from '@/utils/releaseScanCells'
+import { matchedReleaseUuid, shownTargetReleaseUuid, productReleaseRefs, renderProductReleasePosture, renderVersionWithPosture, type PostureLoad } from '@/utils/instanceReleasePosture'
 import graphqlClient from '../utils/graphql'
 import graphqlQueries from '@/utils/graphqlQueries'
 import gql from 'graphql-tag'
@@ -581,14 +586,20 @@ const activeTab = ref<InstTab>(isInstTab(route.query.instTab) ? route.query.inst
 // keyed by release uuid and merged onto whatever rows are current, a
 // response that arrives after the list changed can never resurrect a stale
 // list -- it only fills in details for rows that are still there.
-type ReleaseListPart = 'releases' | 'targetReleases'
+// The third part, productReleases, is the releases of the Product Releases
+// table (plan targets and matched actuals): its cells read the cache by
+// release uuid, so it is not one of the row lists details are written onto.
+type ReleaseListPart = 'releases' | 'targetReleases' | 'productReleases'
 const RELEASE_LIST_PARTS: ReleaseListPart[] = ['releases', 'targetReleases']
 const releaseDetailCache = ref<Record<string, any>>({})
 const releaseDetailState: Record<ReleaseListPart, { loading: Ref<boolean>, failed: Ref<boolean> }> = {
     releases: { loading: ref(false), failed: ref(false) },
-    targetReleases: { loading: ref(false), failed: ref(false) }
+    targetReleases: { loading: ref(false), failed: ref(false) },
+    productReleases: { loading: ref(false), failed: ref(false) }
 }
-const releaseRows = (part: ReleaseListPart): any[] => (updatedInstance.value && updatedInstance.value[part]) || []
+const releaseRows = (part: ReleaseListPart): any[] => part === 'productReleases'
+    ? productReleaseRefs(updatedInstance.value?.productPlans)
+    : (updatedInstance.value && updatedInstance.value[part]) || []
 // True when every row of the list has its details resolved (an empty list is
 // trivially loaded). Derived from the rows and the cache rather than stored,
 // so it cannot go stale when either changes.
@@ -600,6 +611,20 @@ const deployedDetailsLoading = releaseDetailState.releases.loading
 const targetDetailsLoading = releaseDetailState.targetReleases.loading
 const deployedDetailsFailed = releaseDetailState.releases.failed
 const targetDetailsFailed = releaseDetailState.targetReleases.failed
+
+// Posture circles of the release tables: drawn by the shared scan helpers as
+// in the branch release table; a circle opens the findings of its release.
+const dtrackConfigured = ref(false)
+const findingsModal: Ref<{ open: (release: any, severityFilter?: string, typeFilter?: string | string[]) => void } | null> = ref(null)
+function openReleaseFindings (release: any, severityFilter: string, typeFilter: string | string[]) {
+    findingsModal.value?.open(release, severityFilter, typeFilter)
+}
+// The load state of the product releases' details, for the Product Releases cells.
+function productPostureLoad (): PostureLoad {
+    if (releaseDetailState.productReleases.failed.value) return 'FAILED'
+    if (releaseDetailState.productReleases.loading.value) return 'LOADING'
+    return 'READY'
+}
 
 const isCluster = computed<boolean>(() => updatedInstance.value && updatedInstance.value.instanceType === InstanceType.CLUSTER)
 // The two release tabs have neither a pill nor a panel on a CLUSTER, so a
@@ -1127,7 +1152,9 @@ function onMatchTooltipShow (show: boolean) {
 }
 
 async function lazyLoadTab(t: InstTab) {
-    if (t === 'plan-history' && !planHistoryLoaded.value) {
+    if (t === 'instance' && !isCluster.value) {
+        await ensureReleaseDetails('productReleases')
+    } else if (t === 'plan-history' && !planHistoryLoaded.value) {
         await fetchPlanHistory()
     } else if (t === 'actual-history' && !actualHistoryLoaded.value) {
         await fetchActualHistory()
@@ -1468,6 +1495,7 @@ const onCreate = async function () {
         return
     releaseDetailCache.value = {}
     await fetchInstance()
+    isDtrackConfiguredForOrg(updatedInstance.value.org).then((configured) => { dtrackConfigured.value = configured })
 
     graphqlClient.query({
         query: graphqlQueries.EnvironmentTypesGql,
@@ -1640,6 +1668,10 @@ const matchedProductFields: any[] = [
                 els.push(h('span', { style: 'margin-left: 4px;' }, 'Not Matched'))
             }
 
+            const matched = matchedReleaseUuid(row)
+            if (matched) {
+                return renderVersionWithPosture(els, renderProductReleasePosture(releaseDetailCache.value[matched], productPostureLoad(), dtrackConfigured.value, openReleaseFindings))
+            }
             return els
         }
     },
@@ -1649,8 +1681,9 @@ matchedProductFields.push({
     title: 'Target',
     render: (row: any) => {
         let els = []
+        const target = shownTargetReleaseUuid(row)
         if(row.type !== 'INTEGRATE'){
-            if(row.targetRelease && row.targetReleaseDetails.version){
+            if(target){
                 els.push(
                     h('span', [
                         h('a', {
@@ -1698,6 +1731,9 @@ matchedProductFields.push({
             }, { default: () => h(LayoutColumns) 
             }))
         } 
+        if (target) {
+            return renderVersionWithPosture(els, renderProductReleasePosture(releaseDetailCache.value[target], productPostureLoad(), dtrackConfigured.value, openReleaseFindings))
+        }
         return els
     }
 })
@@ -1843,6 +1879,16 @@ const targetReleaseFeilds: any[] = [
         key: 'namespace',
         title: 'Namespace',
         render: (row: any) => row.namespace
+    },
+    {
+        key: 'vulnerabilities',
+        title: 'Vulnerabilities',
+        render: (row: any) => renderVulnerabilityCells(row.release, getReleaseScanStatus(row.release, dtrackConfigured.value), openReleaseFindings)
+    },
+    {
+        key: 'violations',
+        title: 'Violations',
+        render: (row: any) => renderViolationCells(row.release, getReleaseScanStatus(row.release, dtrackConfigured.value), openReleaseFindings)
     },
     {
         key: 'deliverable',
@@ -2095,6 +2141,16 @@ const deployedReleaseFeilds: any[] = [
         key: 'state',
         title: 'State',
         render: (row: any) => row.state
+    },
+    {
+        key: 'vulnerabilities',
+        title: 'Vulnerabilities',
+        render: (row: any) => renderVulnerabilityCells(row.release, getReleaseScanStatus(row.release, dtrackConfigured.value), openReleaseFindings)
+    },
+    {
+        key: 'violations',
+        title: 'Violations',
+        render: (row: any) => renderViolationCells(row.release, getReleaseScanStatus(row.release, dtrackConfigured.value), openReleaseFindings)
     },
     {
         key: 'deliverable',
