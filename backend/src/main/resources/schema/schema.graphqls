@@ -203,6 +203,8 @@ type Component {
 	every other kind and for a document no board owns. The board page checks the board's permissions.
 	"""
 	agentBoard: AgentBoardRef
+	"""Set when this product or component is ingested from an upstream source (ReARM Pro)"""
+	ingestedFrom: UpstreamItem
 }
 
 """A freeform stakeholder contact for someone who is not a registered ReARM user."""
@@ -1301,6 +1303,8 @@ type Release {
 	sessions: [Session]
 	"The regulatory package kinds this release offers: those switched on for its component, plus any it holds a submission of; empty on ReARM CE"
 	regulatoryPackageKinds: [PackageKind!]!
+	"""Set when this release is ingested or adopted by a follow (ReARM Pro)"""
+	ingestedFrom: UpstreamRelease
 }
 
 type IntermediateFailedRelease {
@@ -1479,6 +1483,10 @@ type Artifact {
 	vexImportSummary: VexImportSummary @deprecated(reason: "Use importSummary")
 	"The artifact's TEA id, minted when a TEA publication first names it; read-only"
 	teaUuid: ID
+	"""Set when an ingested collection version created this row (ReARM Pro)"""
+	ingested: UpstreamArtifactOrigin
+	"""The import of this stored supplier VEX document; null for every other artifact (ReARM Pro)"""
+	vexImport: UpstreamVexImport
 }
 
 # Counts from a single inbound import, persisted on the artifact that produced
@@ -2488,6 +2496,12 @@ enum TeaChildOutcome {
 	REFUSED
 }
 
+"""What a publish does with a release that has no SBOM for an SBOM profile name of its TEA profile (task TPF-257): REFUSE, the default, refuses it with NO_SBOM_ARTIFACTS; PUBLISH_WITHOUT_AGGREGATE publishes it without an aggregate for that name."""
+enum TeaNoSbomPolicy {
+	REFUSE
+	PUBLISH_WITHOUT_AGGREGATE
+}
+
 """Why a release artifact did or did not ride along with a publication."""
 enum TeaRideAlongStatus {
 	PUBLISHED
@@ -2664,6 +2678,8 @@ type TeaChildPublishResult {
 	refusal: TeaPublishRefusal
 	detail: String
 	publication: ID
+	"The SBOM profile names this child was published without an aggregate for, in profile order; empty when it has every aggregate or was not published (task TPF-257)"
+	withoutAggregate: [String!]!
 }
 
 type TeaPublishResult {
@@ -2673,6 +2689,8 @@ type TeaPublishResult {
 	outcome: TeaPublishOutcome!
 	artifacts: [TeaRideAlongOutcome!]!
 	children: [TeaChildPublishResult!]!
+	"The SBOM profile names the release was published without an aggregate for, in profile order; always empty under REFUSE (task TPF-257)"
+	withoutAggregate: [String!]!
 }
 
 """What the release page needs to offer Publish, Re-publish and Hide, and to list the collections."""
@@ -2699,6 +2717,17 @@ type TeaPublishPreview {
 	profiles: [String!]!
 	"The effective publishing switch of the profile the release resolves to; null when the release is unknown"
 	publishing: TeaPublishing
+	"The releases a publish would publish that have no SBOM for some SBOM profile names: the release first, then the cascade's children in cascade order; computed only when selected (task TPF-257)"
+	withoutSbom: [TeaReleaseWithoutSbom!]!
+}
+
+"""A release a publish of this release would publish that has no SBOM for some SBOM profile names (task TPF-257)."""
+type TeaReleaseWithoutSbom {
+	release: ID!
+	componentName: String
+	version: String
+	"The SBOM profile names it has no SBOM for, in profile order"
+	profiles: [String!]!
 }
 
 type ApprovalRequirement {
@@ -2915,6 +2944,8 @@ type FindingSourceDto {
 	variant: ID
 	analysisState: AnalysisState
 	analysisDate: DateTime
+	"The instance on which the finding was observed; null in every document of a release or an artifact."
+	instance: ID
 	releaseDetails: Release
 	artifactDetails: Artifact
 }
@@ -3314,6 +3345,8 @@ input ArtifactInput {
 	version: String
 	file: Upload
 	fileSce: Upload
+# How the multipart part bound to `file` was packed for transfer. GZIP: the part is the file as one gzip stream (RFC 1952, one member); the server unpacks it before anything reads the file, and stores the original. Absent, null or NONE: the part is the file itself. Must be sent in the variables of the request. Does not apply to fileSce.
+	fileCompression: UploadCompression
 	stripBom: StripBomEnum
 	digestRecords: [DigestRecordInput]
 	artifacts: [ArtifactInput]
@@ -3326,6 +3359,12 @@ input ArtifactInput {
 	vexImportMode: VexImportMode @deprecated(reason: "Use importMode; importMode wins if both are sent")
 # Override the heuristic-derived issuer class.
 	userIssuerClassOverride: IssuerClass
+}
+
+# How an uploaded file was packed for transfer (ArtifactInput.fileCompression). NONE: as it is. GZIP: one gzip member, unpacked by the server before anything reads it.
+enum UploadCompression {
+	NONE
+	GZIP
 }
 
 enum ImportMode {
@@ -3658,6 +3697,679 @@ enum AutoIntegrateState {
 	DISABLED
 }
 
+# ---- Upstream sources (ReARM Pro, TPF-181) ----
+
+enum UpstreamSourceKind { TEA }
+enum UpstreamSourceStatus { ACTIVE ARCHIVED }
+enum UpstreamDocumentClass { SBOM VEX OTHER }
+enum UpstreamCredentialKind { NONE BEARER_TOKEN API_KEY }
+enum UpstreamProbeState { PENDING DONE }
+"""Whether a source's documents other than analysed SBOMs ride along in the organization's own TEA publications (ReARM Pro)"""
+enum UpstreamDocumentReServing { WITHHELD RE_SERVED }
+enum UpstreamProbeResult {
+	REACHABLE AUTHENTICATION_FAILED ADDRESS_REFUSED COULD_NOT_CONNECT URL_REFUSED TIMED_OUT
+	CERTIFICATE_NOT_TRUSTED SERVER_ERROR NOT_A_TEA_SERVER FETCHER_NOT_CONFIGURED
+	FETCHER_NOT_AVAILABLE FETCHER_BUSY CREDENTIAL_UNREADABLE NOT_RUN NOT_COMPLETED FAILED
+}
+
+"""
+A configured upstream server of one organization (ReARM Pro). Named ConfiguredUpstreamSource because the
+enum UpstreamSource (the advisory feed of a vulnerability snapshot) already holds that name.
+"""
+type ConfiguredUpstreamSource {
+	uuid: ID!
+	org: ID!
+	kind: UpstreamSourceKind!
+	name: String!
+	status: UpstreamSourceStatus!
+	documentClasses: [UpstreamDocumentClass!]!
+	vexImportMode: ImportMode!
+	autoIntegrate: AutoIntegrateState!
+	"""Settings of kind TEA; null for any other kind."""
+	tea: UpstreamTeaSettings
+	"""What is known about the stored credential. The credential itself is never returned."""
+	credential: UpstreamCredentialInfo!
+	"""The last probe; null only for a source that was never probed."""
+	probe: UpstreamProbe
+	createdDate: DateTime!
+	lastUpdatedDate: DateTime!
+	archivedDate: DateTime
+	"""Minutes between two scheduled syncs, 60 to 43200 (ReARM Pro)"""
+	syncIntervalMinutes: Int!
+	"""When the next scheduled sync starts; null until the schedule first finds the source (ReARM Pro)"""
+	nextSync: DateTime
+	"""The source's failed syncs in a row; 0 after a sync that completed (ReARM Pro)"""
+	syncFailures: Int!
+	"""The newest sync of the source; null before the first (ReARM Pro)"""
+	lastSync: UpstreamSync
+	"""Whether this supplier's documents other than analysed SBOMs ride along in this organization's own TEA publications. The organization's choice; WITHHELD when unset (ReARM Pro)"""
+	documentReServing: UpstreamDocumentReServing!
+}
+
+# ---- The schedule of upstream sources (ReARM Pro, TPF-183) ----
+
+enum UpstreamSyncOrigin { SCHEDULED MANUAL }
+enum UpstreamSyncState { RUNNING COMPLETED COMPLETED_WITH_FAILURES FAILED }
+
+"""What a sync did, from its runs; all 0 while it runs (ReARM Pro)"""
+type UpstreamSyncCounters {
+	"""Runs the sync queued, one per follow"""
+	follows: Int!
+	runsCompleted: Int!
+	runsWithFailures: Int!
+	"""Runs that ended STOPPED or FAILED"""
+	runsStopped: Int!
+	"""Releases created or adopted by its runs"""
+	ingested: Int!
+	newCollectionVersions: Int!
+	"""Releases held for drift"""
+	held: Int!
+	"""Releases that failed in its runs"""
+	failed: Int!
+}
+
+"""One sync of an upstream source: the runs the schedule or sync now queued for its follows in one pass (ReARM Pro)"""
+type UpstreamSync {
+	uuid: ID!
+	origin: UpstreamSyncOrigin!
+	state: UpstreamSyncState!
+	"""FAILED only: the stop of the run that ended the sync"""
+	stopReason: UpstreamRunStop
+	"""FAILED only: the source's or the fetcher's result, when that run had one"""
+	sourceFailure: UpstreamProbeResult
+	createdDate: DateTime!
+	finished: DateTime
+	counters: UpstreamSyncCounters!
+}
+
+type UpstreamTeaSettings {
+	"""The normalised server root."""
+	root: String!
+}
+
+type UpstreamCredentialInfo {
+	kind: UpstreamCredentialKind!
+	"""The id of a stored API key; null for other kinds, and null for a caller without ADMIN on the organization."""
+	keyId: String
+	setDate: DateTime
+}
+
+type UpstreamProbe {
+	state: UpstreamProbeState!
+	"""Null while the probe is pending."""
+	result: UpstreamProbeResult
+	"""A fixed sentence for the result, in English; null while pending."""
+	message: String
+	requestedDate: DateTime!
+	finishedDate: DateTime
+}
+
+input UpstreamTeaSettingsInput {
+	root: String!
+}
+
+"""Write-only. NONE takes no other field; BEARER_TOKEN takes token; API_KEY takes keyId and keySecret."""
+input UpstreamCredentialInput {
+	kind: UpstreamCredentialKind!
+	token: String
+	keyId: String
+	keySecret: String
+}
+
+input UpstreamSourceInput {
+	kind: UpstreamSourceKind!
+	name: String!
+	"""Required for kind TEA."""
+	tea: UpstreamTeaSettingsInput
+	"""Absent means NONE."""
+	credential: UpstreamCredentialInput
+	documentClasses: [UpstreamDocumentClass!]!
+	vexImportMode: ImportMode!
+	"""Absent means DISABLED."""
+	autoIntegrate: AutoIntegrateState
+	"""Minutes between two scheduled syncs, 60 to 43200; absent means 1440 (ReARM Pro)"""
+	syncIntervalMinutes: Int
+	"""Whether this supplier's documents other than analysed SBOMs ride along in this organization's own TEA publications. The organization's choice; WITHHELD when unset (ReARM Pro)"""
+	documentReServing: UpstreamDocumentReServing
+}
+
+"""Every field is optional; an absent or null field keeps the stored value. The kind cannot change."""
+input UpstreamSourceUpdateInput {
+	name: String
+	tea: UpstreamTeaSettingsInput
+	"""Absent keeps the stored credential; {kind: NONE} removes it; a complete credential replaces it."""
+	credential: UpstreamCredentialInput
+	documentClasses: [UpstreamDocumentClass!]
+	vexImportMode: ImportMode
+	autoIntegrate: AutoIntegrateState
+	"""Minutes between two scheduled syncs, 60 to 43200 (ReARM Pro)"""
+	syncIntervalMinutes: Int
+	"""Whether this supplier's documents other than analysed SBOMs ride along in this organization's own TEA publications. The organization's choice; WITHHELD when unset (ReARM Pro)"""
+	documentReServing: UpstreamDocumentReServing
+}
+
+# ---- Following upstream items (ReARM Pro, TPF-182; child 1, TPF-191: PREPARE) ----
+
+enum UpstreamItemKind { PRODUCT COMPONENT }
+enum UpstreamBackfillKind { LATEST_PER_LINE FROM_DATE FROM_RELEASE }
+enum UpstreamPreRelease { YES NO UNSTATED }
+enum UpstreamPreReleaseRecognition { STATED NOT_STATED MIXED }
+enum UpstreamDepthBasis { HISTORY DEFAULT_TOO_LITTLE_HISTORY DEFAULT_NOTHING_FITS NO_LINE_STRUCTURE }
+enum UpstreamDepthFit { FITS NO_LINE_STRUCTURE DOES_NOT_FIT }
+enum UpstreamDepthOrigin { CHOSEN PROPOSED ADAPTED }
+enum UpstreamItemMapping { CREATED ADOPTED }
+enum UpstreamItemUpdateState { UPDATED NO_LONGER_UPDATED }
+enum UpstreamPreparationState { PENDING READY FAILED CONSUMED }
+enum UpstreamPreparationFailure {
+	ITEM_NOT_FOUND TOO_MANY_RELEASES ANSWER_INVALID ROOT_CHANGED SOURCE_ARCHIVED CREDENTIAL_UNREADABLE
+	SOURCE_FAILURE TIMED_OUT NOT_COMPLETED
+}
+
+"""A backfill point: exactly one form, with its one value (ReARM Pro)"""
+input UpstreamBackfillInput {
+	kind: UpstreamBackfillKind!
+	"""LATEST_PER_LINE: 1 to 50 (ReARM Pro)"""
+	count: Int
+	"""FROM_DATE: a UTC instant (ReARM Pro)"""
+	date: DateTime
+	"""FROM_RELEASE: an upstream release of the prepared item that is final and usable (ReARM Pro)"""
+	release: ID
+}
+
+"""One line a depth yields on the real history (ReARM Pro)"""
+type UpstreamLineProposal {
+	lineKey: String!
+	branchName: String!
+	releases: Int!
+	lowestVersion: String!
+	highestVersion: String!
+	newestDate: DateTime
+}
+
+"""Whether a depth fits the history, and the lines it yields; at most 200 lines (ReARM Pro)"""
+type UpstreamDepthAssessment {
+	depth: Int!
+	fit: UpstreamDepthFit!
+	lineCount: Int!
+	unplaceable: Int!
+	lines: [UpstreamLineProposal!]!
+	linesTruncated: Boolean!
+}
+
+"""An EXTERNAL product or component of the organization that could be adopted instead of creating one (ReARM Pro)"""
+type UpstreamAdoptionCandidate {
+	component: ID!
+	name: String!
+	releases: Int!
+	releasesWithUpstreamVersion: Int!
+}
+
+"""One upstream item as PREPARE read it (ReARM Pro)"""
+type UpstreamItemProposal {
+	kind: UpstreamItemKind!
+	upstreamUuid: ID!
+	upstreamName: String!
+	rearmName: String!
+	nameCollides: Boolean!
+	"""Set when this upstream item is already mapped; its depth then stands and is not a choice (ReARM Pro)"""
+	existingItem: UpstreamItem
+	adoptionCandidates: [UpstreamAdoptionCandidate!]!
+	releases: Int!
+	finalReleases: Int!
+	preReleases: Int!
+	releasesNotStatingPreRelease: Int!
+	releasesWithDate: Int!
+	releasesWithUnusableVersion: Int!
+	preReleaseRecognition: UpstreamPreReleaseRecognition!
+	proposedDepth: Int!
+	depthBasis: UpstreamDepthBasis!
+	depths: [UpstreamDepthAssessment!]!
+	"""Why this component could not be read; null for the root and for a component that was read (ReARM Pro)"""
+	failure: UpstreamPreparationFailure
+}
+
+"""What following one upstream item would mean, read asynchronously; nothing is created by it (ReARM Pro)"""
+type UpstreamFollowPreparation {
+	uuid: ID!
+	org: ID!
+	source: ID!
+	state: UpstreamPreparationState!
+	failure: UpstreamPreparationFailure
+	"""When the failure is the source's or the fetcher's: the same values and sentences as a probe (ReARM Pro)"""
+	sourceFailure: UpstreamProbeResult
+	"""A fixed sentence for the failure, in English (ReARM Pro)"""
+	message: String
+	createdDate: DateTime!
+	finishedDate: DateTime
+	expires: DateTime!
+	item: UpstreamItemProposal
+	"""For a product: the components of its newest releases (ReARM Pro)"""
+	components: [UpstreamItemProposal!]!
+	componentsTruncated: Boolean!
+	maxBackfillReleases: Int!
+}
+
+"""version is null, and usable false, when the supplier's version is not one ReARM keeps; such a release cannot be chosen or ingested (ReARM Pro)"""
+type UpstreamPreparedRelease {
+	upstreamUuid: ID!
+	version: String
+	date: DateTime
+	preRelease: UpstreamPreRelease!
+	usable: Boolean!
+}
+
+"""A page of the release list of a preparation (ReARM Pro)"""
+type UpstreamPreparedReleasePage {
+	releases: [UpstreamPreparedRelease!]!
+	endCursor: String
+	total: Int!
+}
+
+"""What a backfill choice would ingest, computed on the stored release list (ReARM Pro)"""
+type UpstreamBackfillScope {
+	releases: Int!
+	withinLimit: Boolean!
+	lines: [UpstreamLineProposal!]!
+	linesTruncated: Boolean!
+	onBaseBranch: Int!
+	skippedPreReleases: Int!
+}
+
+"""The link between an upstream item and a ReARM product or component (ReARM Pro)"""
+type UpstreamItem {
+	uuid: ID!
+	org: ID!
+	source: ID!
+	"""The name of the upstream source that `source` names, as it is now; an archived source keeps its name. Served to whoever may read this object, while the source itself needs read access to the whole organization. Null when the organization has no such source (ReARM Pro)"""
+	sourceName: String
+	kind: UpstreamItemKind!
+	upstreamUuid: ID!
+	upstreamName: String!
+	component: ID!
+	depth: Int!
+	depthOrigin: UpstreamDepthOrigin!
+	mapping: UpstreamItemMapping!
+	updateState: UpstreamItemUpdateState!
+	lines: [UpstreamLine!]!
+	"""The uuid of the ACTIVE follow whose root is this item; null when the item is not followed itself or was unfollowed. Served to whoever may read this object, while reading the follow needs read access to the whole organization (ReARM Pro)"""
+	activeFollow: ID
+	"""The uuids of the ACTIVE follows of products whose ingested releases reference this item, oldest first; the reverse of UpstreamFollow.components. Reading a follow needs read access to the whole organization (ReARM Pro)"""
+	coveringFollows: [ID!]!
+}
+
+"""A version line of an item and its branch (ReARM Pro)"""
+type UpstreamLine {
+	lineKey: String!
+	branch: ID!
+	"""The upstream release row (UpstreamRelease.uuid) of the latest ingested release of the line; not a ReARM release (ReARM Pro)"""
+	latestRelease: ID
+	latestVersion: String
+	"""The ReARM release (Release.uuid) of the latest ingested release of the line: UpstreamRelease.release of the row latestRelease names; null when the line has no latest or that row has no ReARM release (ReARM Pro)"""
+	latestRearmRelease: ID
+}
+
+# ---- Following upstream items (ReARM Pro, TPF-182; child 2, TPF-192: the follow) ----
+
+enum UpstreamFollowStatus { ACTIVE UNFOLLOWED }
+enum UpstreamDriftBehaviour { STOP ADAPT }
+enum UpstreamRunKind { BACKFILL SYNC ONE_OFF }
+enum UpstreamRunOrigin { CONFIRM MANUAL SYNC }
+enum UpstreamRunState { QUEUED RUNNING COMPLETED COMPLETED_WITH_FAILURES STOPPED FAILED }
+enum UpstreamRunStop {
+	UNFOLLOWED ORGANIZATION_ARCHIVED SOURCE_ARCHIVED CREDENTIAL_UNREADABLE ROOT_CHANGED ITEM_GONE TOO_MANY_RELEASES
+	ANSWER_INVALID SOURCE_FAILURE FETCHER_UNAVAILABLE FETCHER_BUSY RELEASE_LIMIT BYTE_LIMIT TIME_LIMIT INTERNAL_ERROR
+}
+
+"""The backfill point of a follow; for FROM_RELEASE also the named release's version as PREPARE read it (ReARM Pro)"""
+type UpstreamBackfill {
+	kind: UpstreamBackfillKind!
+	count: Int
+	date: DateTime
+	release: ID
+	releaseVersion: String
+}
+
+"""What a run did; all 0 before the run starts (ReARM Pro)"""
+type UpstreamRunCounters {
+	releasesInScope: Int!
+	created: Int!
+	adopted: Int!
+	alreadyIngested: Int!
+	skippedPreReleases: Int!
+	failed: Int!
+	failedComponentRefs: Int!
+	documentsPending: Int!
+	filesStored: Int!
+	filesNotKept: Int!
+	bytes: Float!
+	"""Ingested releases a SYNC run re-read (ReARM Pro)"""
+	checked: Int!
+	"""Later collection versions committed beside earlier ones (ReARM Pro)"""
+	newCollectionVersions: Int!
+	"""Releases marked gone upstream (ReARM Pro)"""
+	gone: Int!
+	"""Artifacts and parent links a SYNC run put back on ingested releases (ReARM Pro)"""
+	repaired: Int!
+	"""Releases the run held because they do not fit their item's version lines (ReARM Pro)"""
+	held: Int!
+}
+
+"""One run of the ingestion engine for one follow, or for one one-off release by TEI (ReARM Pro)"""
+type UpstreamIngestRun {
+	uuid: ID!
+	"""The follow of the run; null for a run of kind ONE_OFF (ReARM Pro)"""
+	follow: ID
+	"""The one-off of a run of kind ONE_OFF; null for a run of a follow (ReARM Pro)"""
+	oneOff: ID
+	kind: UpstreamRunKind!
+	"""CONFIRM for the first run of a follow, MANUAL for a run started by hand, SYNC for a run a sync queued (ReARM Pro)"""
+	origin: UpstreamRunOrigin!
+	state: UpstreamRunState!
+	stopReason: UpstreamRunStop
+	sourceFailure: UpstreamProbeResult
+	message: String
+	createdDate: DateTime!
+	startedDate: DateTime
+	finishedDate: DateTime
+	counters: UpstreamRunCounters!
+	"""The sync that queued the run; null for a run of another origin (ReARM Pro)"""
+	sync: ID
+}
+
+"""An administrator's decision to follow one upstream item of one source (ReARM Pro)"""
+type UpstreamFollow {
+	uuid: ID!
+	org: ID!
+	source: ID!
+	status: UpstreamFollowStatus!
+	item: UpstreamItem!
+	backfill: UpstreamBackfill!
+	onDrift: UpstreamDriftBehaviour!
+	createdDate: DateTime!
+	unfollowedDate: DateTime
+	"""The newest run; null only before the first is inserted (ReARM Pro)"""
+	lastRun: UpstreamIngestRun
+	"""For a product: the items of the components its ingested releases reference (ReARM Pro)"""
+	components: [UpstreamItem!]!
+	"""The releases held for drift, of the follow's item and its components, oldest first; limit is at most 200, 50 when absent (ReARM Pro)"""
+	pending(limit: Int): [UpstreamRelease!]!
+	pendingCount: Int!
+}
+
+# ---- Following upstream items (ReARM Pro, TPF-182; child 3, TPF-193: the engine's releases and references) ----
+
+enum UpstreamReleaseState { INGESTED DOCUMENTS_PENDING SKIPPED_PRE_RELEASE FAILED HELD }
+"""Why a release did not fit its item's version lines when a sync met it (ReARM Pro)"""
+enum UpstreamDriftKind { UNPLACEABLE NUMBERING_RESTART SHAPE_CHANGE }
+enum UpstreamReleaseFailure {
+	RELEASE_NOT_FOUND ANSWER_INVALID VERSION_UNUSABLE VERSION_HELD TOO_MANY_COMPONENT_REFS COMPONENT_LOCKED GUARD_REFUSED
+	ITEM_ARCHIVED DOCUMENTS_FAILED SOURCE_FAILURE ADOPTION_REFUSED INTERNAL_ERROR
+}
+enum UpstreamReleaseIntegrity { CONSISTENT UPSTREAM_REWROTE_COLLECTION }
+enum UpstreamPresence { PRESENT GONE }
+enum UpstreamComponentRefState { LINKED UNPINNED SKIPPED_PRE_RELEASE FAILED HELD }
+
+"""One reference of a product release to a component, and what the engine made of it (ReARM Pro)"""
+type UpstreamComponentRef {
+	upstreamComponent: ID!
+	"""The component release the supplier pinned; null when unpinned (ReARM Pro)"""
+	upstreamRelease: ID
+	state: UpstreamComponentRefState!
+	failure: UpstreamReleaseFailure
+	"""The ReARM release of the component release, when the reference is LINKED (ReARM Pro)"""
+	release: ID
+}
+
+"""The ingested-from link of a release, and the engine's result for an upstream release (ReARM Pro)"""
+type UpstreamRelease {
+	uuid: ID!
+	item: ID!
+	source: ID!
+	"""The name of the upstream source that `source` names, as it is now; an archived source keeps its name. Served to whoever may read this object, while the source itself needs read access to the whole organization. Null when the organization has no such source (ReARM Pro)"""
+	sourceName: String
+	upstreamUuid: ID!
+	"""Null exactly when the release failed with VERSION_UNUSABLE (ReARM Pro)"""
+	upstreamVersion: String
+	upstreamDate: DateTime
+	state: UpstreamReleaseState!
+	failure: UpstreamReleaseFailure
+	message: String
+	integrity: UpstreamReleaseIntegrity!
+	updateState: UpstreamItemUpdateState!
+	release: ID
+	lineKey: String
+	componentRefs: [UpstreamComponentRef!]!
+	"""The ingested collection versions of the release, newest first (ReARM Pro)"""
+	collections: [UpstreamCollectionVersion!]!
+	"""GONE once the upstream no longer lists the release; nothing is deleted (ReARM Pro)"""
+	presence: UpstreamPresence!
+	goneSince: DateTime
+	"""Why a sync held the release, or ingested it although it did not fit (ReARM Pro)"""
+	drift: UpstreamDriftKind
+	"""Set while the release is frozen: the one-off whose run created the row, which may be another one-off than the one it is read through; no sync touches it until a follow adopts it, which clears this (ReARM Pro)"""
+	oneOff: ID
+}
+
+# ---- Following upstream items (ReARM Pro, TPF-183; child 5, TPF-201: one release by TEI) ----
+
+"""Where a one-off release by TEI stands; INGESTED, FAILED and ADOPTED are read from its newest run and its release rows; ADOPTED means no row of the release is frozen, so a follow owns it (ReARM Pro)"""
+enum UpstreamOneOffState { RESOLVING AMBIGUOUS REFUSED QUEUED INGESTED FAILED ADOPTED }
+"""Why a one-off release by TEI was refused (ReARM Pro)"""
+enum UpstreamOneOffFailure { INVALID_TEI NOT_FOUND NO_MATCHING_SOURCE CREDENTIAL_NEEDED SOURCE_FAILURE TIMED_OUT BUSY }
+
+"""A release the TEI resolved to on a root equal to a source's root (ReARM Pro)"""
+type UpstreamOneOffCandidate {
+	upstreamRelease: ID!
+	source: ID!
+	root: String!
+}
+
+"""One release asked for by TEI, without a follow (ReARM Pro)"""
+type UpstreamOneOff {
+	uuid: ID!
+	tei: String!
+	state: UpstreamOneOffState!
+	failure: UpstreamOneOffFailure
+	"""The fine reason of a failed resolve, for administrators of the organization only; null for everyone else (ReARM Pro)"""
+	sourceFailure: UpstreamProbeResult
+	"""The matched source; null until matched (ReARM Pro)"""
+	source: ID
+	"""The normalised roots of an answer that matched no source, at most 10 (ReARM Pro)"""
+	unmatchedRoots: [String!]!
+	"""True for an administrator reading a one-off whose answer matched no source: the root can be added as a source (ReARM Pro)"""
+	sourceCanBeAdded: Boolean!
+	"""The candidates to choose from when the TEI resolved to more than one on configured sources; a candidate is chosen by its release and its source (ReARM Pro)"""
+	candidates: [UpstreamOneOffCandidate!]!
+	"""The release row, once the run found or created the release's item (ReARM Pro)"""
+	release: UpstreamRelease
+	lastRun: UpstreamIngestRun
+	createdDate: DateTime!
+}
+
+# ---- Following upstream items (ReARM Pro, TPF-242: what a source offers) ----
+
+"""The type of an identifier of a TEA product or component (ReARM Pro)"""
+enum UpstreamIdentifierType { CPE TEI PURL COMPLIANCE_DOCUMENT }
+"""Why no page of what a source offers was read; SOURCE_FAILURE comes with sourceFailure (ReARM Pro)"""
+enum UpstreamOfferFailure {
+	TOKEN_NOT_ACCEPTED FILTER_REFUSED LIST_NOT_SUPPORTED ANSWER_INVALID ANSWER_TOO_LARGE CREDENTIAL_UNREADABLE SOURCE_FAILURE
+}
+"""NONE: the server said this is the last page. TOKEN: nextPageToken asks for the next page. TOKEN_UNUSABLE: the server has more rows that cannot be paged to (ReARM Pro)"""
+enum UpstreamOfferNext { NONE TOKEN TOKEN_UNUSABLE }
+"""Whether rows of the server's answer are missing from the page: NONE, MAX_ROWS (more rows than are read), OTHER (ReARM Pro)"""
+enum UpstreamOfferCut { NONE MAX_ROWS OTHER }
+
+"""An exact identifier to look one item up by; idValue is 1 to 2048 printable ASCII characters, sent as typed (ReARM Pro)"""
+input UpstreamIdentifierInput {
+	idType: UpstreamIdentifierType!
+	idValue: String!
+}
+
+"""One identifier of an offered item, the supplier's text (ReARM Pro)"""
+type UpstreamOfferedIdentifier {
+	idType: UpstreamIdentifierType!
+	idValue: String!
+}
+
+"""One product or component a source offers; every string is the supplier's text, to be shown as text, never as markup (ReARM Pro)"""
+type UpstreamOfferedItem {
+	"""The upstream uuid, canonical and lower case; it can be passed to prepareUpstreamFollow as it is (ReARM Pro)"""
+	upstreamUuid: ID!
+	"""At most 512 code points, no control or format characters; null when nothing printable is left (ReARM Pro)"""
+	name: String
+	"""At most 50, of the four TEA types (ReARM Pro)"""
+	identifiers: [UpstreamOfferedIdentifier!]!
+	"""How many identifiers of the row were not kept: another type, an unusable value, beyond 50 (ReARM Pro)"""
+	identifiersDropped: Int!
+	"""The ACTIVE follow of the organization on this item of this source and kind; null when it is not followed itself (ReARM Pro)"""
+	activeFollow: ID
+}
+
+"""One page of what a source offers, or why none was read; with failure set there are no items, next is NONE and the counts are 0 (ReARM Pro)"""
+type UpstreamOfferPage {
+	source: ID!
+	kind: UpstreamItemKind!
+	failure: UpstreamOfferFailure
+	"""When the failure is the source's or the fetcher's: the same values and sentences as a probe (ReARM Pro)"""
+	sourceFailure: UpstreamProbeResult
+	"""A fixed sentence for the failure, in English (ReARM Pro)"""
+	message: String
+	"""Every row the server gave with a usable uuid, in its order; up to 1000, whatever pageSize was (ReARM Pro)"""
+	items: [UpstreamOfferedItem!]!
+	next: UpstreamOfferNext!
+	"""Set exactly when next is TOKEN: pass it back for the same source, kind and identifier only (ReARM Pro)"""
+	nextPageToken: String
+	"""How many rows the server's answer held (ReARM Pro)"""
+	rowsReceived: Int!
+	"""Rows not served: an unusable or repeated uuid (ReARM Pro)"""
+	rowsDropped: Int!
+	cut: UpstreamOfferCut!
+}
+
+# ---- Following upstream items (ReARM Pro, TPF-182; child 4, TPF-194: ingested documents and the snapshot) ----
+
+enum UpstreamFileOutcome { STORED_SBOM STORED_FILE NOT_KEPT NOT_SELECTED }
+enum UpstreamFileReason {
+	NO_USABLE_CHECKSUM CHECKSUM_MISMATCH TOO_LARGE TOTAL_BYTES NOT_ATTEMPTED ADDRESS_REFUSED URL_REFUSED COULD_NOT_CONNECT
+	TIMED_OUT SERVER_FAILED INVALID_RESPONSE SPDX_NAMESPACE_REUSED LINEAGE_HELD_ELSEWHERE VERSION_CONFLICT STORE_FAILED
+	STORAGE_FAILED TRANSFER_CORRUPTED CONTENT_CHANGED_UPSTREAM NOT_ANALYSABLE STORE_ANSWER_INVALID OTHER
+}
+
+"""A checksum the supplier listed for a file (ReARM Pro)"""
+type UpstreamChecksum {
+	algorithm: String!
+	value: String!
+}
+
+"""One manifest row of an ingested collection version, kept or not (ReARM Pro)"""
+type UpstreamCollectionFile {
+	number: Int!
+	outcome: UpstreamFileOutcome!
+	reason: UpstreamFileReason
+	"""A fixed sentence for the reason (ReARM Pro)"""
+	message: String
+	"""The artifact row this file became; null when it was not kept (ReARM Pro)"""
+	artifact: ID
+	"""The stored artifact that holds an SPDX namespace this file reused, when it is in the organization (ReARM Pro)"""
+	conflictArtifact: ID
+	upstreamArtifact: ID!
+	upstreamArtifactVersion: Int!
+	upstreamArtifactName: String
+	upstreamArtifactType: String!
+	documentClass: UpstreamDocumentClass!
+	"""The media type the supplier declared, as a record (ReARM Pro)"""
+	mediaType: String!
+	sizeBytes: Float
+	"""The SHA-256 of the bytes held and stored (ReARM Pro)"""
+	sha256: String
+	checksums: [UpstreamChecksum!]!
+}
+
+"""One immutable ingested collection version (ReARM Pro)"""
+type UpstreamCollectionVersion {
+	version: Int!
+	upstreamCreatedDate: DateTime
+	updateReasonType: String
+	updateReasonComment: String
+	ingestedDate: DateTime!
+	files: [UpstreamCollectionFile!]!
+}
+
+"""Where an ingested artifact row came from: the source, the supplier's release, the collection version and row (ReARM Pro)"""
+type UpstreamArtifactOrigin {
+	source: ID!
+	upstreamRelease: ID!
+	collectionVersion: Int!
+	number: Int!
+	upstreamArtifact: ID!
+	upstreamArtifactVersion: Int!
+	"""GONE when the newest stored collection version of the release no longer names the document, or the release is gone (ReARM Pro)"""
+	presence: UpstreamPresence!
+}
+
+# ---- Supplier VEX import (ReARM Pro, TPF-184 child 2: the import of a stored supplier VEX document, read) ----
+
+enum UpstreamVexImportState { PENDING IMPORTED NOT_IMPORTED FAILED }
+enum UpstreamVexImportReason {
+	SOURCE_REJECTS SOURCE_ARCHIVED WAITING_FOR_INVENTORY RETRYING
+	NO_INVENTORY TOO_LARGE UNSUPPORTED_FORMAT DOCUMENT_UNREADABLE TOO_MANY_STATEMENTS TOO_MANY_PRODUCTS NEWER_VERSION_STORED
+	IMPORT_FAILED HELD_FOR_REVIEW
+}
+
+"""The import of one stored supplier VEX document (ReARM Pro)"""
+type UpstreamVexImport {
+	state: UpstreamVexImportState!
+	"""On PENDING, SOURCE_REJECTS and SOURCE_ARCHIVED are read from the source as it is now; HELD_FOR_REVIEW on IMPORTED when a statement would lower what ReARM holds (ReARM Pro)"""
+	reason: UpstreamVexImportReason
+	"""The mode the document was imported under; set only on IMPORTED (ReARM Pro)"""
+	modeUsed: ImportMode
+	storedDate: DateTime!
+	finishedDate: DateTime
+	"""The counts of the import; set only on IMPORTED (ReARM Pro)"""
+	statementsTotal: Int
+	proposalsStaged: Int
+	proposalsAccepted: Int
+	statementsUnmatched: Int
+	statementsErrored: Int
+}
+
+"""A choice for one component of a followed product that the preparation sampled (ReARM Pro)"""
+input UpstreamComponentChoiceInput {
+	upstreamUuid: ID!
+	"""0 to 4; the engine's proposal when absent (ReARM Pro)"""
+	depth: Int
+	"""An existing EXTERNAL component of the organization to adopt instead of creating one (ReARM Pro)"""
+	adopt: ID
+}
+
+"""The choices of a confirmation; everything else comes from the stored preparation (ReARM Pro)"""
+input UpstreamFollowConfirmInput {
+	"""0 to 4 (ReARM Pro)"""
+	depth: Int!
+	backfill: UpstreamBackfillInput!
+	"""STOP when absent (ReARM Pro)"""
+	onDrift: UpstreamDriftBehaviour
+	"""Another name for the created root item; ignored with adopt (ReARM Pro)"""
+	name: String
+	"""An existing EXTERNAL product or component of the organization to adopt instead of creating one (ReARM Pro)"""
+	adopt: ID
+	components: [UpstreamComponentChoiceInput!]
+}
+
+"""One item of a follow and the depth an administrator gives it (ReARM Pro)"""
+input UpstreamItemDepthInput {
+	item: ID!
+	"""0 to 4 (ReARM Pro)"""
+	depth: Int!
+}
+
+"""A reconfiguration of a follow: the depths of its items, accepting what they hold, and onDrift (ReARM Pro)"""
+input UpstreamFollowReconfigureInput {
+	"""The follow's item or component items it references; the same depth accepts the held releases as they are (ReARM Pro)"""
+	items: [UpstreamItemDepthInput!]
+	onDrift: UpstreamDriftBehaviour
+}
+
 enum ArtifactBelonging {
 	INTERNAL
 	EXTERNAL
@@ -3984,11 +4696,53 @@ type Instance {
 	# Derived from deploymentFailures -- see DeploymentHealth.
 	deploymentHealth: DeploymentHealth
 	agentData: String
+	"The senders of agent data of this instance as it is now (also when an earlier revision was asked for), latest first. Empty for a cluster"
+	senders: [InstanceSender!]
+	"The latest lastSeen of the senders. Null when there is none"
+	lastSeen: DateTime
 	productPlans: [InstanceProductMapPlan]
 	productActuals: [InstanceProductMapActual]
 	createdType: ProgrammaticType
 	lastUpdatedBy: ID
 	createdDate: DateTime
+	"The findings document of what the instance runs, state and totals only. Describes the instance as it is now, also when the query asked for an earlier revision"
+	metricsActual: InstanceMetricsSummary
+	"The findings document of what the instance's plan targets, state and totals only. Describes the instance as it is now, also when the query asked for an earlier revision"
+	metricsPlan: InstanceMetricsSummary
+}
+
+enum InstanceMetricsState {
+	"No document has been computed yet. Not the same as nothing found"
+	NOT_COMPUTED
+	"A document is stored and a newer compute is pending; the totals are the last computed ones"
+	STALE
+	"The stored document answers the newest request. Zero counts mean nothing was found"
+	CURRENT
+}
+
+"The state and totals of one findings document of an instance or cluster"
+type InstanceMetricsSummary {
+	state: InstanceMetricsState!
+	"0 while NOT_COMPUTED; plus one with every stored document"
+	revision: Int!
+	"The counts of the stored document. The three detail lists are always empty here; read them with Query.instanceMetricsDocument. Null while NOT_COMPUTED"
+	totals: DependencyTrackMetrics
+}
+
+"Where the lastSeen of an instance sender comes from"
+enum InstanceSenderLastSeenSource {
+	"The server time at which a report of this sender last arrived, whether it changed anything or not. Written at most once a minute"
+	REPORT
+	"No report is recorded for this sender: the time, by the sender's own clock, of its last report that changed the deployed set"
+	AGENT_DATA
+}
+
+"A sender of agent data of an instance and when it last reported. A sender reports when what runs in its namespace changes, so an old date does not by itself mean the sender stopped"
+type InstanceSender {
+	senderId: String!
+	"Null when the sender's stored date cannot be read"
+	lastSeen: DateTime
+	lastSeenSource: InstanceSenderLastSeenSource!
 }
 
 type UnmatchedImage {
@@ -4002,6 +4756,8 @@ type UnmatchedImage {
 	lastSeen: DateTime
 	state: ServiceState
 	replicas: [DeployedReplica]
+	"The ids of the senders whose stored agent data holds this row's image in its namespace. Empty when none is found; null on rows that are not deployed data (target releases)"
+	senders: [String!]
 }
 
 type DeployedRelease {
@@ -4016,6 +4772,8 @@ type DeployedRelease {
 	isInError: Boolean
 	partOf: String
 	releaseDetails: Release
+	"The ids of the senders whose stored agent data holds this row's image in its namespace. Empty when none is found; null on rows that are not deployed data (target releases)"
+	senders: [String!]
 }
 
 type DeployedReplica {
