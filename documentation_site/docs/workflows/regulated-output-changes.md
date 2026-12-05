@@ -73,6 +73,6 @@ The newest entry is the last.
 
 - Outputs: Release SBOM; Package zip; Check report; FDA checker rules
 - Kind of change: content: other bytes for the same input
-- What changed: New check reports and manifests name the scoring profile `fda-premarket`, not `fda`. FDA checker rule set 3 is rule set 2 with the new name; no check changed.
+- What changed: New check reports and manifests name the scoring profile `fda-premarket`, not `fda`. FDA checker rule set 3 is rule set 2 with the new name; no check changed. The merge of the release SBOM is unchanged: the engine's changes since 26.11.14 touch no merge code.
 - What to do: Update scripts that look for the profile `fda` in new packages. Finished packages are unchanged.
 - Identifiers: `rebom-engine` 26.11.14 -> 26.12.2; `rebom-tools` 57dfbbfd6ba6837b2a5fb51e86e8440f26b6cd2c5a679b6c321b9e222968590b -> d38a7b782d44f1a9a71e5b0ec63bdc05a9260a04a3f2fb201778bb9ed029f592; `fda-checker-rules` dbb97073e9d7ebb3ccb1dbc1fc25bee9f750981b05b9d2f720f40b8cc4981b2c -> 33567b9a8b2a7ff0875352d0204c5061bb5cb51c3f53259f83635a134eb02b70
