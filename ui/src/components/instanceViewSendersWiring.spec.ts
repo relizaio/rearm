@@ -51,4 +51,13 @@ describe('InstanceView shows the last report and the senders with the shared hel
         expect(script).toContain('senderRows(updatedInstance.value?.senders)')
         expect(script).toMatch(/agentDataSenderColumns = SENDER_TABLE_COLUMNS\.map/)
     })
+
+    it('a long sender id wraps in its own cell and never squeezes the date and basis cells', () => {
+        // Measured in Chromium (TPF-301 round 2): without these rules one 256-character id
+        // pushed the date over three to five lines and broke "report received" inside a word.
+        const styles = descriptor.styles.map((st) => st.content).join('\n')
+        expect(styles).toMatch(/\.agentDataSenders :deep\(td\.senderIdCell\)\s*\{[^}]*word-break:\s*break-all/)
+        expect(styles).toMatch(/\.agentDataSenders :deep\(td\.senderFixedCell\),\s*\.agentDataSenders :deep\(th\.senderFixedCell\)\s*\{[^}]*white-space:\s*nowrap/)
+        expect(script).toContain('className: c.className')
+    })
 })

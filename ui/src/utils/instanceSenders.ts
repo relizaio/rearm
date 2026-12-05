@@ -35,11 +35,15 @@ export const SENDER_BASIS_LABELS: Record<InstanceSenderSource, string> = {
 /** Shown where a sender has no readable date. */
 export const NO_DATE_TEXT = '\u2014'
 
-/** The columns of the sender table: the row key and the title shown. */
-export const SENDER_TABLE_COLUMNS: ReadonlyArray<{ key: keyof InstanceSenderRow, title: string }> = [
-    { key: 'senderId', title: 'Sender' },
-    { key: 'lastReport', title: 'Last report' },
-    { key: 'basis', title: 'Basis' }
+/**
+ * The columns of the sender table: the row key, the title shown and the class of its cells. A sender
+ * id can be 256 characters or, when it is served from the stored data, any length, so the view lets
+ * the Sender cells wrap anywhere and keeps the other two on one line (see the styles of the view).
+ */
+export const SENDER_TABLE_COLUMNS: ReadonlyArray<{ key: keyof InstanceSenderRow, title: string, className: string }> = [
+    { key: 'senderId', title: 'Sender', className: 'senderIdCell' },
+    { key: 'lastReport', title: 'Last report', className: 'senderFixedCell' },
+    { key: 'basis', title: 'Basis', className: 'senderFixedCell' }
 ]
 
 /** "3m ago" style recency of an instant; empty when it is missing or unreadable. */

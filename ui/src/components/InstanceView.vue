@@ -766,7 +766,7 @@ const deploymentHealthChip: ComputedRef<any> = computed((): any => {
 // source of truth. A cluster has no Deployed tab, so its line is never shown.
 const lastReportLine = computed<string>(() => lastReportText(updatedInstance.value?.lastSeen))
 const agentDataSenders = computed(() => senderRows(updatedInstance.value?.senders))
-const agentDataSenderColumns = SENDER_TABLE_COLUMNS.map((c) => ({ key: c.key, title: c.title }))
+const agentDataSenderColumns = SENDER_TABLE_COLUMNS.map((c) => ({ key: c.key, title: c.title, className: c.className }))
 
 // Build the body for the bulls-eye Actual-column tooltip. Lists every
 // feature-set dependency with its target version, the actual deployed
@@ -2542,6 +2542,9 @@ await onCreate()
     line-height: 1.5;
     padding: 5px;
   }
+.agentDataSenders :deep(td.senderIdCell) { word-break: break-all; }
+.agentDataSenders :deep(td.senderFixedCell),
+.agentDataSenders :deep(th.senderFixedCell) { white-space: nowrap; }
 .agentDataEditor {
     max-height: 70vh;
     overflow: auto;

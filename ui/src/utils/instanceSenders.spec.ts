@@ -102,9 +102,9 @@ describe('senderRows (TPF-301, T-1728)', () => {
 describe('the sender table columns', () => {
     it('are Sender, Last report and Basis, each keyed by a field of a row', () => {
         expect(SENDER_TABLE_COLUMNS).toEqual([
-            { key: 'senderId', title: 'Sender' },
-            { key: 'lastReport', title: 'Last report' },
-            { key: 'basis', title: 'Basis' }
+            { key: 'senderId', title: 'Sender', className: 'senderIdCell' },
+            { key: 'lastReport', title: 'Last report', className: 'senderFixedCell' },
+            { key: 'basis', title: 'Basis', className: 'senderFixedCell' }
         ])
         const row = senderRows([{ senderId: 'a', lastSeen: null, lastSeenSource: 'REPORT' }], NOW)[0]
         for (const c of SENDER_TABLE_COLUMNS) expect(Object.keys(row)).toContain(c.key)
