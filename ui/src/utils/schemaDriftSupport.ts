@@ -18,26 +18,82 @@ import { buildSchema, GraphQLEnumType, type GraphQLSchema } from 'graphql'
  * CE ships in this repo, so it loads eagerly and a missing or unbuildable CE schema fails the
  * suite. Pro lives in the sibling rearm-core checkout: absent means null, and the Pro checks
  * gate on it with `it.runIf(proSchema)` so they report SKIPPED rather than a silent pass.
+ *
+ * The CE backend sources are read here as well, for the one spec that asks whether CE resolves a
+ * field its schema declares (teaProfileSchemaDrift.spec.ts, the TPF-257 canary): a schema file that
+ * is synced alone declares a field the backend cannot answer. `ceSchemaSdl` is the joined schema
+ * text `ceSchema` is built from, `ceDgsSources()` the Java sources of the CE data fetchers, read
+ * lazily on the first call (45 specs import this module and one needs them), and `bindsDgsField`
+ * the pure reader of a data fetcher binding.
  */
 const CE_SCHEMA_DIR = fileURLToPath(new URL(
     '../../../backend/src/main/resources/schema/', import.meta.url))
 const PRO_SCHEMA_DIR = process.env.REARM_PRO_SCHEMA || fileURLToPath(new URL(
     '../../../../rearm-core/backend/src/main/resources/schema/', import.meta.url))
 
-/** The schema under `dir`, or null when it holds no schema files. Throws if they do not build. */
-function loadSchemaDir (dir: string): GraphQLSchema | null {
+/** The joined text of the schema files under `dir`, or null when it holds none. */
+function readSchemaSdl (dir: string): string | null {
     if (!existsSync(dir)) return null
     const files = readdirSync(dir, { recursive: true, encoding: 'utf8' })
         .filter(f => /\.graphqls?$/.test(f)).sort()
-    return files.length
-        ? buildSchema(files.map(f => readFileSync(join(dir, f), 'utf8')).join('\n'))
-        : null
+    return files.length ? files.map(f => readFileSync(join(dir, f), 'utf8')).join('\n') : null
 }
 
-const ce = loadSchemaDir(CE_SCHEMA_DIR)
-if (!ce) throw new Error(`CE mirror schema not found at ${CE_SCHEMA_DIR}`)
-export const ceSchema: GraphQLSchema = ce
+/** The schema under `dir`, or null when it holds no schema files. Throws if they do not build. */
+function loadSchemaDir (dir: string): GraphQLSchema | null {
+    const sdl = readSchemaSdl(dir)
+    return sdl === null ? null : buildSchema(sdl)
+}
+
+const ceSdl = readSchemaSdl(CE_SCHEMA_DIR)
+if (ceSdl === null) throw new Error(`CE mirror schema not found at ${CE_SCHEMA_DIR}`)
+/** The joined text `ceSchema` is built from, for specs that derive a variant of it. */
+export const ceSchemaSdl: string = ceSdl
+export const ceSchema: GraphQLSchema = buildSchema(ceSdl)
 export const proSchema: GraphQLSchema | null = loadSchemaDir(PRO_SCHEMA_DIR)
+
+const CE_DGS_DIR = fileURLToPath(new URL(
+    '../../../backend/src/main/java/io/reliza/ws/', import.meta.url))
+let ceDgsSourcesCache: readonly string[] | null | undefined
+
+/**
+ * The text of every `.java` file under the CE data fetcher directory, recursively, in sorted order;
+ * null when the directory does not exist or holds no Java file. Read on the first call and kept.
+ */
+export function ceDgsSources (): readonly string[] | null {
+    if (ceDgsSourcesCache !== undefined) return ceDgsSourcesCache
+    let texts: string[] | null = null
+    if (existsSync(CE_DGS_DIR)) {
+        const files = readdirSync(CE_DGS_DIR, { recursive: true, encoding: 'utf8' })
+            .filter(f => f.endsWith('.java')).sort()
+        if (files.length) texts = files.map(f => readFileSync(join(CE_DGS_DIR, f), 'utf8'))
+    }
+    ceDgsSourcesCache = texts
+    return texts
+}
+
+/** Java source without block comments and without lines that hold only a `//` comment. */
+function stripJavaComments (src: string): string {
+    return src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+}
+
+function escapeRegExp (text: string): string {
+    return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/**
+ * Whether any of the Java sources binds a data fetcher to `parentType.field`: an `@DgsData(...)`
+ * annotation with exactly those two names as its `parentType` and `field` attributes, in either
+ * order, with any white space between the tokens. Comments are ignored, the two names are matched
+ * whole, and null or an empty list answers false.
+ */
+export function bindsDgsField (javaSources: readonly string[] | null, parentType: string, field: string): boolean {
+    if (!javaSources) return false
+    const p = `parentType\\s*=\\s*"${escapeRegExp(parentType)}"`
+    const f = `field\\s*=\\s*"${escapeRegExp(field)}"`
+    const binding = new RegExp(`@DgsData\\(\\s*(?:${p}\\s*,\\s*${f}|${f}\\s*,\\s*${p})\\s*\\)`)
+    return javaSources.some(src => binding.test(stripJavaComments(src)))
+}
 
 /** The member names of enum `name` in `schema`, in declaration order. */
 export function enumValuesOf (schema: GraphQLSchema, name: string): string[] {
