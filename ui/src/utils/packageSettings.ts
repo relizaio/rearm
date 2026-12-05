@@ -244,7 +244,7 @@ export function packageFormFromView (view: any, scope: PackageScope): PackageSet
         mode,
         followedPerspective: scope === 'COMPONENT' ? (stored?.followedPerspective ?? null) : null,
         state: packageStateOf(base),
-        sbomProfile: (storedHasFields ? stored?.sbomProfile : null) ?? view?.parent?.settings?.sbomProfile ?? 'default',
+        sbomProfile: (storedHasFields ? stored?.sbomProfile : null) ?? view?.parent?.settings?.sbomProfile ?? 'fda',
         description: stored?.description ?? '',
         parts,
     }
