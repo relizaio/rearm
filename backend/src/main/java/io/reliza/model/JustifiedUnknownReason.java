@@ -8,12 +8,13 @@ package io.reliza.model;
  * premarket guidance (section V.A.4(b)) asks for when an SBOM element is missing (FDAW-1 D5).
  * ReARM writes the enum NAME as the value of the server-owned component properties
  * {@code reliza:support:justifiedUnknown:endOfSupport} and
- * {@code reliza:support:justifiedUnknown:hash} (cyclonedx-taxonomy.md), and the fda profile of
- * {@code rearm bomutils score} counts a component that lacks the fact but carries one of these
- * names, matched exactly, as justified. The names are published taxonomy: renaming or removing
- * one breaks every CLI that reads them; adding one needs the CLI's list changed too. The free
- * text of a justification stays in ReARM and is not written into the BOM; the explanation of a
- * hash justification is printed in the FDA package's missing-information document (FDAW-159).
+ * {@code reliza:support:justifiedUnknown:hash} (cyclonedx-taxonomy.md), and the fda-premarket
+ * profile of {@code rearm bomutils score} counts a component that lacks the fact but carries
+ * one of these names, matched exactly, as justified. The names are published taxonomy: renaming
+ * or removing one breaks every CLI that reads them; adding one needs the CLI's list changed too.
+ * The free text of a justification stays in ReARM and is not written into the BOM; the
+ * explanation of a hash justification is printed in the FDA package's missing-information
+ * document (FDAW-159).
  *
  * <p>Written by name in JSON, never by ordinal; the declaration order is the order the
  * missing-information document groups reasons in, so {@link #OTHER} stays last.

@@ -41,7 +41,7 @@ public class SbomProfileData extends RelizaDataParent implements RelizaObject {
 	/** The name a TEA row names by default and every organization resolves before its first save. */
 	public static final String DEFAULT_NAME = "default";
 
-	/** The FDA premarket recipe's name: ReARM Pro resolves it as a built-in where no row defines it (FDAW-19). */
+	/** The FDA premarket recipe's name: on ReARM Pro it always resolves to the built-in and cannot be saved (FDAW-19). */
 	public static final String FDA_NAME = "fda";
 
 	/** ASCII, no whitespace, at most 64 characters, compared exactly (case-sensitive). */
@@ -187,7 +187,7 @@ public class SbomProfileData extends RelizaDataParent implements RelizaObject {
 	/**
 	 * The built-in {@code fda} profile (FDAW-19): the FDA premarket recipe, scope ORGANIZATION, no
 	 * uuid, no object. Runtime only; dev, test and build-time coverage out; support metadata in.
-	 * ReARM Pro resolves it where no row defines the name; ReARM CE has no such built-in
+	 * ReARM Pro always resolves the name to it, whatever is stored; ReARM CE has no such built-in
 	 * ({@code SbomProfileService.builtIn}).
 	 */
 	public static SbomProfileData builtInFda(UUID org) {

@@ -315,7 +315,7 @@ class SbomCanonicalContentMoveIntegrationTest extends SbomCanonicalContentTestBa
 		verify(mapRepository, never()).insertRow(any(), any(), eq(a.uuid()), any(), any());
 	}
 
-	/** i20 (REQ-1217): V125 applied. */
+	/** i20 (REQ-1217): V109 applied. */
 	@Test
 	void i20MigrationAddsTheColumnAndBothPartialIndexes() {
 		String nullable = jdbcTemplate.queryForObject("SELECT is_nullable FROM information_schema.columns"

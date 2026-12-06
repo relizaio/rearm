@@ -26,6 +26,8 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -42,6 +44,7 @@ import io.reliza.model.ComponentData.ReleaseOutputEvent;
 import io.reliza.model.WhoUpdated;
 import io.reliza.model.dto.ComponentDto;
 import io.reliza.repositories.ComponentRepository;
+import io.reliza.service.ComponentService.SafetyClassWrite;
 import io.reliza.service.ComponentService.WiringWrite;
 import io.reliza.service.oss.OssPerspectiveService;
 import jakarta.persistence.EntityManager;
@@ -137,15 +140,17 @@ class ComponentServiceWiringCarryTest {
 		return ComponentData.dataFromRecord(c);
 	}
 
-	@Test
-	void carryWritesTheStoredFiveKeysAndTheTeaIdAndLeavesTheRest() {
+	/** SAFE-61 w3: the wiring and TEA behaviour is the same under either safety class mode. */
+	@ParameterizedTest
+	@EnumSource(SafetyClassWrite.class)
+	void carryWritesTheStoredFiveKeysAndTheTeaIdAndLeavesTheRest(SafetyClassWrite safetyClassMode) {
 		Map<String, Object> caller = new LinkedHashMap<>(component.getRecordData());
 		caller.put("visibilitySetting", "PUBLIC");
 		caller.put("teaUuid", UUID.randomUUID().toString());
 		Map<String, Object> rowWithoutRefs = new LinkedHashMap<>(row);
 		rowWithoutRefs.remove("globalInputEventRefs");
 		Map<String, Object> out = ComponentService.withStoredKeys(caller,
-				Optional.of(Utils.OM.writeValueAsString(rowWithoutRefs)), WiringWrite.CARRY);
+				Optional.of(Utils.OM.writeValueAsString(rowWithoutRefs)), WiringWrite.CARRY, safetyClassMode);
 		for (String key : List.of("name", "approvalPolicy", "outputTriggers", "releaseInputTriggers", "teaUuid")) {
 			assertEquals(Utils.OM.convertValue(rowWithoutRefs.get(key), Object.class), out.get(key), key);
 		}
@@ -153,11 +158,12 @@ class ComponentServiceWiringCarryTest {
 		assertEquals("PUBLIC", out.get("visibilitySetting"), "every other key is the caller's");
 	}
 
-	@Test
-	void writeWritesTheCallersFiveKeysAndCarriesTheTeaIdOnly() {
+	@ParameterizedTest
+	@EnumSource(SafetyClassWrite.class)
+	void writeWritesTheCallersFiveKeysAndCarriesTheTeaIdOnly(SafetyClassWrite safetyClassMode) {
 		Map<String, Object> caller = new LinkedHashMap<>(component.getRecordData());
 		Map<String, Object> out = ComponentService.withStoredKeys(caller, Optional.of(Utils.OM.writeValueAsString(row)),
-				WiringWrite.WRITE);
+				WiringWrite.WRITE, safetyClassMode);
 		for (String key : ComponentService.WIRING_KEYS) {
 			assertEquals(caller.get(key), out.get(key), key);
 		}

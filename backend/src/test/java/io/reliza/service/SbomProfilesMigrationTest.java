@@ -10,19 +10,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
-import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.Arguments;
-import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -37,37 +31,20 @@ import io.reliza.model.SbomProfileData.SbomPersonalData;
 import io.reliza.repositories.SbomProfileRepository;
 
 /**
- * FDAW-19 rows 14 and 15 (REQ-6, FDAW-45 architecture 3.3): the SBOM profiles migration over rows seeded raw in
- * the shapes stored before it. B5's unedited organisation fda row is retired; a row differing from that shape in
- * any one clause of the retirement predicate is kept with its revision and its differing field, and gains the
- * new keys where absent; a FOLLOW row gains none; a row this release wrote is unchanged; a second run changes
- * nothing. The file is found by its suffix, so a renumber touches the file name only.
+ * FDAW-19 row 14 (REQ-6, FDAW-45 architecture 3.3): V107 over SBOM profile rows seeded raw in the shapes stored before
+ * it. Every row that carries a recipe keeps its fields and revision and gains the four new keys; a FOLLOW row gains none;
+ * a row this release wrote is unchanged; a second run changes nothing. The name {@code fda} belongs to the built-in
+ * profile: a stored one is renamed, with every setting and published artifact that names it.
  */
-public class SbomProfilesMigrationTest extends TeaProfileGraphqlIntegrationTestBase {
+class SbomProfilesMigrationTest extends TeaProfileGraphqlIntegrationTestBase {
 
-	private static final Path MIGRATIONS = Path.of("src/main/resources/db/migration");
-	private static final String SUFFIX = "__sbom_profiles_fda_builtin_and_component_scope.sql";
-	/**
-	 * The description B5's setup save wrote (FdaDocumentStrings.FDA_PROFILE_DESCRIPTION); this shared suite keeps
-	 * its own copy, which the Pro companion SbomProfilesMigrationDescriptionTest compares with the constant.
-	 */
-	public static final String B5_DESCRIPTION = "FDA premarket package: the default recipe with support metadata (phase 1)";
 	private static final List<String> NEW_KEYS = List.of("componentScope", "excludedScope", "personalData", "localPaths");
 
 	@Autowired JdbcTemplate jdbc;
 	@Autowired SbomProfileRepository sbomProfileRepository;
 
-	static String migrationFile() throws IOException {
-		try (Stream<Path> files = Files.list(MIGRATIONS)) {
-			List<String> names = files.map(p -> p.getFileName().toString()).filter(n -> n.endsWith(SUFFIX)).toList();
-			assertEquals(1, names.size(), names.toString());
-			return names.get(0);
-		}
-	}
-
-	/** The migration's text, read from the classpath. */
-	public static String migrationSql() throws IOException {
-		return new String(new ClassPathResource("db/migration/" + migrationFile()).getInputStream().readAllBytes(),
+	private static String migrationSql() throws IOException {
+		return new String(new ClassPathResource("db/migration/V107__fda_workflow.sql").getInputStream().readAllBytes(),
 				StandardCharsets.UTF_8);
 	}
 
@@ -75,10 +52,10 @@ public class SbomProfilesMigrationTest extends TeaProfileGraphqlIntegrationTestB
 		jdbc.execute(migrationSql());
 	}
 
-	/** B5's shape (what MedicalDeviceSetupService.fdaProfile wrote in phase 1): no componentScope, no knob keys. */
-	private static Map<String, Object> b5Shape() {
+	/** A recipe as stored before V107: no componentScope, no knob keys. */
+	private static Map<String, Object> oldShape() {
 		Map<String, Object> r = new LinkedHashMap<>();
-		r.put("description", B5_DESCRIPTION);
+		r.put("description", "an FDA recipe");
 		r.put("mode", null);
 		r.put("followedPerspective", null);
 		r.put("dependencyDepth", "FULL");
@@ -92,16 +69,20 @@ public class SbomProfilesMigrationTest extends TeaProfileGraphqlIntegrationTestB
 		return r;
 	}
 
-	private static Map<String, Object> b5ShapeWith(Consumer<Map<String, Object>> change) {
-		Map<String, Object> r = b5Shape();
+	private static Map<String, Object> oldShapeWith(Consumer<Map<String, Object>> change) {
+		Map<String, Object> r = oldShape();
 		change.accept(r);
 		return r;
 	}
 
 	/** A row inserted raw in its own organisation: the key columns, revision and the record as given. */
 	private UUID seed(String scope, UUID object, String name, int revision, Map<String, Object> fields) throws Exception {
+		return seed(UUID.randomUUID(), scope, object, name, revision, fields);
+	}
+
+	private UUID seed(UUID org, String scope, UUID object, String name, int revision, Map<String, Object> fields)
+			throws Exception {
 		UUID uuid = UUID.randomUUID();
-		UUID org = UUID.randomUUID();
 		Map<String, Object> record = new LinkedHashMap<>();
 		record.put("uuid", uuid.toString());
 		record.put("org", org.toString());
@@ -138,14 +119,14 @@ public class SbomProfilesMigrationTest extends TeaProfileGraphqlIntegrationTestB
 	}
 
 	/**
-	 * A kept recipe row: present, its revision as seeded, every seeded key as seeded, and the new keys added where
-	 * they were absent (componentScope by step 2's mapping, the three knobs EXCLUDE).
+	 * A kept recipe row: present, its revision as seeded, every seeded key as seeded (the name by {@link #renamed}),
+	 * and the new keys added where they were absent (componentScope by step 2's mapping, the three knobs EXCLUDE).
 	 */
 	private void assertKeptWithTheNewKeys(UUID uuid, Map<String, Object> before, int seededRevision) throws Exception {
 		assertTrue(exists(uuid), "kept: " + before);
 		assertEquals(seededRevision, revision(uuid), "the revision is untouched");
 		Map<String, Object> after = record(uuid);
-		Map<String, Object> want = new LinkedHashMap<>(before);
+		Map<String, Object> want = renamed(before);
 		if (null == before.get("componentScope")) {
 			want.put("componentScope", "EXCLUDE".equals(before.get("optionalDependencies")) ? "RUNTIME_ONLY" : "ALL");
 		}
@@ -155,28 +136,145 @@ public class SbomProfilesMigrationTest extends TeaProfileGraphqlIntegrationTestB
 		assertEquals(want, after, "only the absent new keys are added");
 	}
 
+	/** The record with the name of a stored {@code fda} in an organization that has no {@code fda-custom}. */
+	private static Map<String, Object> renamed(Map<String, Object> before) {
+		Map<String, Object> want = new LinkedHashMap<>(before);
+		want.replace("name", "fda", "fda-custom");
+		return want;
+	}
+
+	private static Map<String, Object> followShape() {
+		Map<String, Object> r = new LinkedHashMap<>(oldShape());
+		r.replaceAll((k, v) -> null);
+		r.put("mode", "FOLLOW_PERSPECTIVE");
+		r.put("followedPerspective", UUID.randomUUID().toString());
+		return r;
+	}
+
+	private UUID seedPackageSettings(UUID org, String scope, UUID object, String profile) throws Exception {
+		UUID uuid = UUID.randomUUID();
+		jdbc.update("INSERT INTO rearm.package_settings (uuid, org, scope, object, kind, revision, record_data) VALUES "
+				+ "(?, ?, ?, ?, 'FDA_PREMARKET', 3, ?::jsonb)", uuid, org, scope, object, Utils.OM.writeValueAsString(
+						Map.of("uuid", uuid.toString(), "org", org.toString(), "scope", scope, "kind", "FDA_PREMARKET",
+								"state", "ENABLED", "sbomProfile", profile)));
+		return uuid;
+	}
+
+	private UUID seedTeaProfile(UUID org, List<String> profiles) throws Exception {
+		UUID uuid = UUID.randomUUID();
+		jdbc.update("INSERT INTO rearm.tea_profiles (uuid, org, scope, revision, record_data) VALUES "
+				+ "(?, ?, 'ORGANIZATION', 3, ?::jsonb)", uuid, org, Utils.OM.writeValueAsString(
+						Map.of("uuid", uuid.toString(), "org", org.toString(), "scope", "ORGANIZATION", "profiles", profiles)));
+		return uuid;
+	}
+
+	private static Map<String, Object> tag(String key, String value, String removable) {
+		return Map.of("key", key, "value", value, "removable", removable);
+	}
+
+	private UUID seedArtifact(UUID org, List<Map<String, Object>> tags) throws Exception {
+		UUID uuid = UUID.randomUUID();
+		jdbc.update("INSERT INTO rearm.artifacts (uuid, revision, record_data) VALUES (?, 3, ?::jsonb)", uuid,
+				Utils.OM.writeValueAsString(Map.of("uuid", uuid.toString(), "org", org.toString(), "tags", tags)));
+		return uuid;
+	}
+
+	/** Every row of the four tables that belongs to {@code org}: its text with the revision and the update time. */
+	private List<String> rowsOf(UUID org) {
+		String o = org.toString();
+		return jdbc.queryForList("SELECT to_jsonb(t)::text FROM rearm.sbom_profiles t WHERE org::text = ?"
+				+ " UNION ALL SELECT to_jsonb(t)::text FROM rearm.package_settings t WHERE org::text = ?"
+				+ " UNION ALL SELECT to_jsonb(t)::text FROM rearm.tea_profiles t WHERE org::text = ?"
+				+ " UNION ALL SELECT to_jsonb(t)::text FROM rearm.artifacts t WHERE record_data->>'org' = ? ORDER BY 1",
+				String.class, o, o, o, o);
+	}
+
+	private String text(String sql, UUID uuid) {
+		return jdbc.queryForObject(sql, String.class, uuid);
+	}
+
+	private void assertProfileName(String name, UUID uuid) throws Exception {
+		assertEquals(name, text("SELECT name FROM rearm.sbom_profiles WHERE uuid = ?", uuid));
+		assertEquals(name, record(uuid).get("name"));
+		assertEquals(2, revision(uuid), "the revision is untouched");
+	}
+
 	@Test
-	void theB5RowIsRetiredEditedRowsAreKeptAndEveryRecipeRowGainsTheNewKeys() throws Exception {
-		UUID a = seedOrg("fda", b5Shape());
-		UUID b = seedOrg("fda", b5ShapeWith(r -> r.put("description", "our own fda recipe")));
-		UUID c = seedOrg("fda", b5ShapeWith(r -> r.put("excludedCoverage", List.of("DEV"))));
-		UUID d = seedOrg("fda", b5ShapeWith(r -> r.put("supportMetadata", "EXCLUDE")));
-		UUID e = seed("PERSPECTIVE", UUID.randomUUID(), "fda", 2, b5Shape());
-		UUID f = seedOrg("default", b5ShapeWith(r -> {
+	void aStoredFdaIsRenamedWithEverythingThatNamesIt() throws Exception {
+		UUID org = UUID.randomUUID();
+		UUID orgRow = seed(org, "ORGANIZATION", null, "fda", 2, oldShape());
+		UUID perspectiveRow = seed(org, "PERSPECTIVE", UUID.randomUUID(), "fda", 2, oldShape());
+		UUID componentRow = seed(org, "COMPONENT", UUID.randomUUID(), "fda", 2, oldShapeWith(r -> r.put("mode", "OVERRIDE")));
+		UUID followRow = seed(org, "COMPONENT", UUID.randomUUID(), "fda", 2, followShape());
+		UUID taken = seed(org, "ORGANIZATION", null, "fda-custom", 2, oldShape());
+		UUID settings = seedPackageSettings(org, "ORGANIZATION", null, "fda");
+		UUID otherSettings = seedPackageSettings(org, "COMPONENT", UUID.randomUUID(), "default");
+		UUID tea = seedTeaProfile(org, List.of("default", "fda"));
+		UUID artifact = seedArtifact(org, List.of(tag("teaProfileName", "fda", "NO"), tag("note", "fda", "YES")));
+		// the second organization means the built-in: it names fda and stores none
+		UUID builtInOrg = UUID.randomUUID();
+		seedPackageSettings(builtInOrg, "ORGANIZATION", null, "fda");
+		seedTeaProfile(builtInOrg, List.of("default", "fda"));
+		seedArtifact(builtInOrg, List.of(tag("teaProfileName", "fda", "NO")));
+		List<String> builtInBefore = rowsOf(builtInOrg);
+
+		runMigration();
+
+		for (UUID u : List.of(orgRow, perspectiveRow, componentRow, followRow)) assertProfileName("fda-custom-2", u);
+		assertProfileName("fda-custom", taken);
+		assertEquals("fda-custom-2", text("SELECT record_data->>'sbomProfile' FROM rearm.package_settings WHERE uuid = ?",
+				settings));
+		assertEquals("default", text("SELECT record_data->>'sbomProfile' FROM rearm.package_settings WHERE uuid = ?",
+				otherSettings));
+		assertEquals("[\"default\", \"fda-custom-2\"]", text("SELECT (record_data->'profiles')::text FROM rearm.tea_profiles"
+				+ " WHERE uuid = ?", tea));
+		assertEquals(Utils.OM.valueToTree(List.of(tag("teaProfileName", "fda-custom-2", "NO"), tag("note", "fda", "YES"))),
+				Utils.OM.readTree(text("SELECT (record_data->'tags')::text FROM rearm.artifacts WHERE uuid = ?", artifact)));
+		for (String t : List.of("package_settings", "tea_profiles")) {
+			assertEquals(List.of(3), jdbc.queryForList("SELECT DISTINCT revision FROM rearm." + t + " WHERE org = ?",
+					Integer.class, org), t + ": the revisions are untouched");
+		}
+		assertEquals("3", text("SELECT revision::text FROM rearm.artifacts WHERE uuid = ?", artifact));
+		assertEquals(builtInBefore, rowsOf(builtInOrg), "an organization without an fda row is unchanged");
+
+		List<String> once = rowsOf(org);
+		runMigration();
+		assertEquals(once, rowsOf(org), "a second run changes nothing");
+		assertEquals(builtInBefore, rowsOf(builtInOrg));
+	}
+
+	@Test
+	void aNameThatOnlyAnArtifactOrASettingUsesIsNotFree() throws Exception {
+		UUID published = UUID.randomUUID();
+		UUID a = seed(published, "ORGANIZATION", null, "fda", 2, oldShape());
+		seedArtifact(published, List.of(tag("teaProfileName", "fda-custom", "NO")));
+		UUID named = UUID.randomUUID();
+		UUID b = seed(named, "ORGANIZATION", null, "fda", 2, oldShape());
+		seedPackageSettings(named, "ORGANIZATION", null, "fda-custom");
+		UUID listed = UUID.randomUUID();
+		UUID c = seed(listed, "ORGANIZATION", null, "fda", 2, oldShape());
+		seedTeaProfile(listed, List.of("fda-custom"));
+
+		runMigration();
+
+		for (UUID u : List.of(a, b, c)) assertProfileName("fda-custom-2", u);
+	}
+
+	@Test
+	void everyRecipeRowIsKeptAndGainsTheNewKeys() throws Exception {
+		UUID a = seedOrg("fda", oldShape());
+		UUID b = seedOrg("fda", oldShapeWith(r -> r.put("description", "our own fda recipe")));
+		UUID c = seedOrg("fda", oldShapeWith(r -> r.put("excludedCoverage", List.of("DEV"))));
+		UUID d = seedOrg("fda", oldShapeWith(r -> r.put("supportMetadata", "EXCLUDE")));
+		UUID e = seed("PERSPECTIVE", UUID.randomUUID(), "fda", 2, oldShape());
+		UUID f = seedOrg("default", oldShapeWith(r -> {
 			r.put("description", null);
 			r.put("optionalDependencies", "EXCLUDE");
 			r.put("supportMetadata", "EXCLUDE");
 		}));
-		Map<String, Object> followFields = new LinkedHashMap<>();
-		followFields.put("mode", "FOLLOW_PERSPECTIVE");
-		followFields.put("followedPerspective", UUID.randomUUID().toString());
-		for (String k : List.of("description", "dependencyDepth", "optionalDependencies", "structure", "sources",
-				"excludedCoverage", "supportMetadata", "internalMetadata", "vulnerabilityDocuments")) {
-			followFields.put(k, null);
-		}
-		UUID g = seed("COMPONENT", UUID.randomUUID(), "default", 2, followFields);
+		UUID g = seed("COMPONENT", UUID.randomUUID(), "default", 2, followShape());
 		// (h) a row this release wrote: both component keys and the three knobs present
-		Map<String, Object> thisRelease = b5ShapeWith(r -> {
+		Map<String, Object> thisRelease = oldShapeWith(r -> {
 			r.put("description", "written by this release");
 			r.put("componentScope", "ALL");
 			r.put("excludedScope", "EXCLUDE");
@@ -185,12 +283,11 @@ public class SbomProfilesMigrationTest extends TeaProfileGraphqlIntegrationTestB
 		});
 		UUID h = seedOrg("fda", thisRelease);
 		Map<UUID, Map<String, Object>> before = new LinkedHashMap<>();
-		for (UUID u : List.of(b, c, d, e, f, g, h)) before.put(u, record(u));
+		for (UUID u : List.of(a, b, c, d, e, f, g, h)) before.put(u, record(u));
 
 		runMigration();
 
-		assertFalse(exists(a), "(a) B5's unedited row is retired");
-		for (UUID u : List.of(b, c, d, e)) {
+		for (UUID u : List.of(a, b, c, d, e)) {
 			assertKeptWithTheNewKeys(u, before.get(u), 2);
 			assertEquals("INCLUDE", record(u).get("optionalDependencies"), "the old key is kept");
 			assertEquals("ALL", record(u).get("componentScope"));
@@ -200,7 +297,7 @@ public class SbomProfilesMigrationTest extends TeaProfileGraphqlIntegrationTestB
 		assertEquals("EXCLUDE", record(f).get("optionalDependencies"));
 		assertEquals(before.get(g), record(g), "(g) a FOLLOW row carries no recipe key");
 		for (String k : NEW_KEYS) assertFalse(record(g).containsKey(k), "(g) " + k);
-		assertEquals(before.get(h), record(h), "(h) unchanged");
+		assertEquals(renamed(before.get(h)), record(h), "(h) unchanged but for the name");
 		assertEquals(2, revision(h));
 
 		SbomProfileData fd = data(f);
@@ -223,113 +320,5 @@ public class SbomProfilesMigrationTest extends TeaProfileGraphqlIntegrationTestB
 			assertEquals(once.get(u), record(u));
 			assertEquals(2, revision(u));
 		}
-	}
-
-	/** Row 15: equality is by fields, not revision. */
-	@Test
-	void revisionIsNotComparedAndOneCharacterOfDescriptionKeepsTheRow() throws Exception {
-		UUID editedBack = seed("ORGANIZATION", null, "fda", 3, b5Shape());
-		Map<String, Object> oneOff = b5ShapeWith(r -> r.put("description", B5_DESCRIPTION.replace("(phase 1)",
-				"(phase 1).")));
-		UUID kept = seedOrg("fda", oneOff);
-		Map<String, Object> before = record(kept);
-		runMigration();
-		assertFalse(exists(editedBack), "revision 3 with B5's fields is retired");
-		assertKeptWithTheNewKeys(kept, before, 2);
-	}
-
-	/** FDAW-45 architecture 3.3's table: each entry fails exactly the clause it pins. */
-	static Stream<Arguments> oneClauseOff() {
-		return Stream.of(
-				Arguments.of("i1", "ORGANIZATION", false, "fda",
-						(Consumer<Map<String, Object>>) r -> r.put("dependencyDepth", "TOP_LEVEL_ONLY")),
-				Arguments.of("i2", "ORGANIZATION", false, "fda",
-						(Consumer<Map<String, Object>>) r -> r.put("optionalDependencies", "EXCLUDE")),
-				Arguments.of("i3", "ORGANIZATION", false, "fda", (Consumer<Map<String, Object>>) r -> {
-					r.put("componentScope", "RUNTIME_ONLY");
-					r.put("excludedScope", "EXCLUDE");
-					r.put("personalData", "EXCLUDE");
-					r.put("localPaths", "EXCLUDE");
-				}),
-				Arguments.of("i4", "ORGANIZATION", false, "fda",
-						(Consumer<Map<String, Object>>) r -> r.put("structure", "HIERARCHICAL")),
-				Arguments.of("i5", "ORGANIZATION", false, "fda",
-						(Consumer<Map<String, Object>>) r -> r.put("sources", List.of("DELIVERABLE", "RELEASE"))),
-				Arguments.of("i6", "ORGANIZATION", false, "fda", (Consumer<Map<String, Object>>) r -> r.put("sources",
-						List.of("DELIVERABLE", "RELEASE", "SOURCE_CODE", "RELEASE"))),
-				Arguments.of("i7", "ORGANIZATION", false, "fda", (Consumer<Map<String, Object>>) r -> r
-						.put("excludedCoverage", List.of("DEV", "TEST", "BUILD_TIME"))),
-				Arguments.of("i8", "ORGANIZATION", false, "fda",
-						(Consumer<Map<String, Object>>) r -> r.put("internalMetadata", "INCLUDE")),
-				Arguments.of("i9", "ORGANIZATION", false, "fda", knobs("INCLUDE", "EXCLUDE", "EXCLUDE")),
-				Arguments.of("i10", "ORGANIZATION", false, "fda", knobs("EXCLUDE", "INCLUDE", "EXCLUDE")),
-				Arguments.of("i11", "ORGANIZATION", false, "fda", knobs("EXCLUDE", "EXCLUDE", "INCLUDE")),
-				Arguments.of("i12", "ORGANIZATION", false, "fda",
-						(Consumer<Map<String, Object>>) r -> r.remove("vulnerabilityDocuments")),
-				Arguments.of("i13", "ORGANIZATION", true, "fda", (Consumer<Map<String, Object>>) r -> {}),
-				Arguments.of("i14", "PERSPECTIVE", false, "fda", (Consumer<Map<String, Object>>) r -> {}),
-				Arguments.of("i15", "ORGANIZATION", false, "default", (Consumer<Map<String, Object>>) r -> {}),
-				Arguments.of("i16", "ORGANIZATION", false, "fda",
-						(Consumer<Map<String, Object>>) r -> r.put("sources", List.of("DELIVERABLE", "RELEASE", "RELEASE"))),
-				Arguments.of("i17", "ORGANIZATION", false, "fda",
-						(Consumer<Map<String, Object>>) r -> r.put("excludedCoverage", List.of("DEV", "BUILD_TIME"))));
-	}
-
-	private static Consumer<Map<String, Object>> knobs(String excludedScope, String personalData, String localPaths) {
-		return r -> {
-			r.put("componentScope", "ALL");
-			r.put("excludedScope", excludedScope);
-			r.put("personalData", personalData);
-			r.put("localPaths", localPaths);
-		};
-	}
-
-	@ParameterizedTest(name = "{0}")
-	@MethodSource("oneClauseOff")
-	void aRowOffByOneClauseIsKept(String entry, String scope, boolean withObject, String name,
-			Consumer<Map<String, Object>> change) throws Exception {
-		UUID control = seedOrg("fda", b5Shape());
-		UUID row = seed(scope, withObject ? UUID.randomUUID() : null, name, 2, b5ShapeWith(change));
-		Map<String, Object> before = record(row);
-
-		runMigration();
-
-		assertFalse(exists(control), entry + ": the B5 row in the same run is retired");
-		assertKeptWithTheNewKeys(row, before, 2);
-		Map<String, Object> once = record(row);
-		runMigration();
-		assertEquals(once, record(row), entry + ": the second run changes nothing");
-		assertEquals(2, revision(row));
-	}
-
-	/**
-	 * Step 2 writes each new key where it alone is absent: a recipe row that carries three of the four (the present
-	 * ones not at their defaults) gains exactly the missing one, and the present ones are untouched.
-	 */
-	@ParameterizedTest(name = "{0} absent")
-	@MethodSource("newKeys")
-	void aRowMissingOneNewKeyGainsThatKeyAlone(String missing) throws Exception {
-		UUID row = seedOrg("default", b5ShapeWith(r -> {
-			r.put("description", "three of the four new keys");
-			r.put("optionalDependencies", "EXCLUDE");
-			r.put("componentScope", "RUNTIME_ONLY");
-			r.put("excludedScope", "INCLUDE");
-			r.put("personalData", "INCLUDE");
-			r.put("localPaths", "INCLUDE");
-			r.remove(missing);
-		}));
-		Map<String, Object> before = record(row);
-
-		runMigration();
-
-		assertKeptWithTheNewKeys(row, before, 2);
-		assertEquals("componentScope".equals(missing) ? "RUNTIME_ONLY" : "EXCLUDE", record(row).get(missing));
-		Map<String, Object> once = record(row);
-		runMigration();
-		assertEquals(once, record(row), missing + ": the second run changes nothing");
-	}
-
-	static Stream<String> newKeys() {
-		return NEW_KEYS.stream();
 	}
 }

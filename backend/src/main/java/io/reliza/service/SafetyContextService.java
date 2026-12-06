@@ -7,6 +7,7 @@ import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -19,6 +20,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.function.Function;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -50,10 +52,14 @@ import io.reliza.model.dto.SafetyContextBulkRejectResultWebDto.Outcome;
 import io.reliza.model.dto.SafetyContextBulkRejectResultWebDto.Row;
 import io.reliza.repositories.SafetyContextProposalRepository;
 import io.reliza.repositories.SafetyContextProposalRepository.PendingSummary;
+import io.reliza.repositories.SafetyContextProposalRepository.SafetyContextLevelDecisionRow;
+import io.reliza.repositories.SafetyContextProposalRepository.SafetyContextRejectionRow;
 import io.reliza.repositories.SafetyContextRecordRepository;
 import io.reliza.service.SafetyContextTrustPolicy.AppliedLevel;
 import io.reliza.service.SafetyContextTrustPolicy.Baseline;
 import io.reliza.service.SafetyContextTrustPolicy.BaselineInput;
+import io.reliza.service.SafetyContextTrustPolicy.LevelDecision;
+import io.reliza.service.SafetyContextTrustPolicy.Rejection;
 import io.reliza.service.SafetyContextTrustPolicy.ReleaseChain;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
@@ -436,6 +442,92 @@ public class SafetyContextService {
 			&& blank(a.getAssetRefId()).equals(blank(b.getAssetRefId()));
 	}
 
+	/** The chain of {@code d}'s upload {@code release}; without it, {@code d}'s own scope target and the org. */
+	static ReleaseChain chainOf(SafetyContextData d, Optional<ReleaseData> release) {
+		return chainOf(d.getOrg(), d.getScope(), d.getScopeUuid(), release);
+	}
+
+	/** {@link #chainOf(SafetyContextData, Optional)} on plain values. */
+	static ReleaseChain chainOf(UUID org, AnalysisScope scope, UUID scopeUuid, Optional<ReleaseData> release) {
+		if (release.isPresent()) {
+			ReleaseData rd = release.get();
+			return new ReleaseChain(org, rd.getUuid(), rd.getBranch(), rd.getComponent());
+		}
+		return new ReleaseChain(org, scope == AnalysisScope.RELEASE ? scopeUuid : null,
+			scope == AnalysisScope.BRANCH ? scopeUuid : null, scope == AnalysisScope.COMPONENT ? scopeUuid : null);
+	}
+
+	/**
+	 * SAFE-68: whether a reviewer's rejection holds {@code d}'s level ({@link SafetyContextTrustPolicy#rejectionHolds}).
+	 * The REJECTED rows of d's (org, purl) are read once per unit through {@code reads}; only when one
+	 * of d's scheme match key counts and holds d are the MANUAL records of (org, purl) read (once per
+	 * unit), and only for a rejection that some same-scheme acceptance would clear on level and time
+	 * is its upload release looked up (once per release per unit) to build its chain. The caller holds
+	 * d's line lock; see {@link SafetyContextHoldReads} for when the memo is valid.
+	 */
+	public boolean rejectedLevelHeld(SafetyContextData d, SafetyContextHoldReads reads) {
+		SafetyContextHoldReads.HoldReadKey key = new SafetyContextHoldReads.HoldReadKey(d.getOrg(), d.getComponentPurl());
+		List<SafetyContextHoldReads.RejectionRow> rows = reads.rejections.computeIfAbsent(key, k ->
+			proposalRepository.findRejectionsForHoldKey(k.org().toString(), k.componentPurl(),
+				RejectKind.UPLOAD_UNDONE.name()).stream().map(SafetyContextService::rejectionRow).toList());
+		String scheme = SafetyContextData.schemeMatchKey(d.getSchemeKey());
+		List<SafetyContextHoldReads.RejectionRow> holding = rows.stream()
+			.filter(r -> Objects.equals(scheme, SafetyContextData.schemeMatchKey(r.rejection().decision().schemeKey()))
+				&& SafetyContextTrustPolicy.countsAsReviewerRejection(r.rejection().kind(), r.rejection().hasActor())
+				&& SafetyContextTrustPolicy.holds(r.rejection().decision(), d))
+			.toList();
+		if (holding.isEmpty()) return false;
+		List<LevelDecision> acceptances = reads.manualAcceptances.computeIfAbsent(key, k ->
+			recordRepository.findManualAcceptancesForHoldKey(k.org().toString(), k.componentPurl(),
+				AcceptedVia.MANUAL.name()).stream().map(SafetyContextService::levelDecision).toList())
+			.stream().filter(a -> Objects.equals(scheme, SafetyContextData.schemeMatchKey(a.schemeKey()))).toList();
+		List<Rejection> rejections = new ArrayList<>();
+		for (SafetyContextHoldReads.RejectionRow row : holding) {
+			Rejection r = row.rejection();
+			// The chain is needed only where an acceptance passes the level and time conditions.
+			if (acceptances.stream().noneMatch(a -> SafetyContextTrustPolicy.clearsOnLevelAndTime(a, r.decision(), d))) {
+				rejections.add(r);
+				continue;
+			}
+			Optional<ReleaseData> release = row.releaseUuid() == null ? Optional.empty()
+				: reads.releases.computeIfAbsent(row.releaseUuid(),
+					u -> sharedReleaseService.getReleaseDataLight(u, d.getOrg()));
+			rejections.add(new Rejection(r.decision(), r.kind(), r.hasActor(),
+				chainOf(d.getOrg(), r.decision().scope(), r.decision().scopeUuid(), release)));
+		}
+		return SafetyContextTrustPolicy.rejectionHolds(d, rejections, acceptances);
+	}
+
+	/** A hold read's level row as the trust policy reads it; a value that does not parse reads as null. */
+	static LevelDecision levelDecision(SafetyContextLevelDecisionRow row) {
+		return new LevelDecision(row.getSchemeKey(), row.getLevelRaw(), row.getLevelNormalized(),
+			parseOrNull("levelRank", row.getLevelRank(), Integer::valueOf),
+			parseOrNull("decidedAt", row.getDecidedAt(), Instant::parse),
+			parseOrNull("scope", row.getScope(), AnalysisScope::valueOf),
+			parseOrNull("scopeUuid", row.getScopeUuid(), UUID::fromString));
+	}
+
+	/** A REJECTED proposal row of a hold read, its chain not yet resolved; an unknown reject kind reads as absent. */
+	static SafetyContextHoldReads.RejectionRow rejectionRow(SafetyContextRejectionRow row) {
+		Rejection r = new Rejection(levelDecision(row), parseOrNull("rejectKind", row.getRejectKind(), RejectKind::valueOf),
+			row.getHasActor(), null);
+		return new SafetyContextHoldReads.RejectionRow(r, parseOrNull("releaseUuid", row.getReleaseUuid(), UUID::fromString));
+	}
+
+	/**
+	 * Parses one stored value of a hold read; a value that does not parse is logged once at warn, with the field,
+	 * the value (server-written, not document text) and the throwable, and reads as null.
+	 */
+	private static <T> T parseOrNull(String field, String text, Function<String, T> parse) {
+		if (text == null) return null;
+		try {
+			return parse.apply(text);
+		} catch (RuntimeException e) {
+			log.warn("Safety context hold read: unreadable stored {}, read as null: value={}", field, text, e);
+			return null;
+		}
+	}
+
 	/** The PENDING proposals of one uploaded document version in {@code org}, ascending by uuid, at most {@code limit}. */
 	public List<SafetyContextProposalData> listPendingForDocument(UUID org, UUID artifact, String hash, int limit) {
 		return proposalRepository.findPendingByDocument(org.toString(), artifact.toString(), hash, limit)
@@ -460,18 +552,13 @@ public class SafetyContextService {
 	Baseline baselineAtDecision(SafetyContextProposalData d) {
 		Optional<ReleaseData> ord = d.getReleaseUuid() == null ? Optional.empty()
 			: sharedReleaseService.getReleaseDataLight(d.getReleaseUuid(), d.getOrg());
-		ReleaseChain chain;
+		ReleaseChain chain = chainOf(d, ord);
 		UUID component;
 		if (ord.isPresent()) {
-			chain = new ReleaseChain(d.getOrg(), ord.get().getUuid(), ord.get().getBranch(), ord.get().getComponent());
 			component = ord.get().getComponent();
 		} else {
-			UUID target = d.getScopeUuid();
-			chain = new ReleaseChain(d.getOrg(), d.getScope() == AnalysisScope.RELEASE ? target : null,
-				d.getScope() == AnalysisScope.BRANCH ? target : null,
-				d.getScope() == AnalysisScope.COMPONENT ? target : null);
 			component = d.getReleaseComponent() != null ? d.getReleaseComponent()
-				: d.getScope() == AnalysisScope.COMPONENT ? target : null;
+				: d.getScope() == AnalysisScope.COMPONENT ? d.getScopeUuid() : null;
 		}
 		boolean orgWide = d.getScope() == AnalysisScope.ORG;
 		BaselineInput in = readBaselineInput(chain, component, orgWide, List.of(d));
@@ -572,9 +659,12 @@ public class SafetyContextService {
 	 * @param inventoryPending the release's SBOM reconcile is queued
 	 * @param notAnalysableBomCount BOM documents of the release's inventory ReARM stored but could not
 	 *        analyse (SAFE-36), {@code ReleaseComponentPurls.notAnalysableBomCount()}
+	 * @param inventorySbomPurls the non-blank purls of the release's inventory as the SBOM index holds
+	 *        them ({@code ReleaseComponentPurls.canonicalByComponent()} values), in sorted order; the
+	 *        device view counts its packages over them (SAFE-56 architecture 3.1)
 	 */
 	public record ReleaseLevels(List<AppliedLevel> levels, boolean readCapReached, boolean inventoryPending,
-			int notAnalysableBomCount) {}
+			int notAnalysableBomCount, Set<String> inventorySbomPurls) {}
 
 	/** Rows of one scope chain against one inventory, unpaged; {@code carryComplete} as in {@link #appliedAt}. */
 	record AppliedAt(List<AppliedLevel> levels, boolean carryComplete) {}
@@ -608,8 +698,12 @@ public class SafetyContextService {
 		SbomComponentService.ReleaseComponentPurls inventory = sbomComponentService.resolveReleaseComponentPurls(n.getUuid());
 		Set<String> purls = inventoryPurls(inventory.canonicalByComponent().values());
 		AppliedAt at = appliedAt(org, n.getUuid(), n.getBranch(), n.getComponent(), purls, includeSuperseded);
+		Set<String> sbomPurls = new TreeSet<>();
+		for (String p : inventory.canonicalByComponent().values()) {
+			if (p != null && !p.isBlank()) sbomPurls.add(p);
+		}
 		return new ReleaseLevels(at.levels(), !at.carryComplete(), inventory.reconcilePending(),
-				inventory.notAnalysableBomCount());
+				inventory.notAnalysableBomCount(), Collections.unmodifiableSet(sbomPurls));
 	}
 
 	/** {@link #levelsForRelease} for a known chain and inventory, as records (carried rows included). */
@@ -664,7 +758,7 @@ public class SafetyContextService {
 		return levels.stream().skip(Math.max(0, offset)).limit(page(limit)).toList();
 	}
 
-	private static String canonicalOrSelf(String purl) {
+	static String canonicalOrSelf(String purl) {
 		try {
 			String canonical = Utils.canonicalizePurl(purl);
 			return canonical != null ? canonical : purl;

@@ -50,6 +50,35 @@ public interface SafetyContextProposalRepository extends JpaRepository<SafetyCon
 		@Param("lineageKey") String lineageKey, @Param("sourceAssertionHash") String sourceAssertionHash,
 		@Param("undoneKind") String undoneKind);
 
+	/**
+	 * One decided level of a hold key as the rejected-level hold reads it (SAFE-68), all as stored
+	 * text: {@code decidedAt} is a proposal's {@code actedAt} or a record's {@code acceptedAt}.
+	 */
+	interface SafetyContextLevelDecisionRow {
+		String getSchemeKey();
+		String getLevelRaw();
+		String getLevelNormalized();
+		String getLevelRank();
+		String getDecidedAt();
+		String getScope();
+		String getScopeUuid();
+	}
+
+	/** A REJECTED proposal of a hold key: its level and place, upload release, reject kind and whether it has an actor. */
+	interface SafetyContextRejectionRow extends SafetyContextLevelDecisionRow {
+		String getReleaseUuid();
+		String getRejectKind();
+		boolean getHasActor();
+	}
+
+	/**
+	 * See {@link VariableQueries#FIND_SAFETY_CONTEXT_PROPOSAL_REJECTIONS_FOR_HOLD_KEY}: REJECTED proposals of
+	 * (org, purl) whose rejectKind is not {@code undoneKind}, any scheme, asset, scope target and lineage.
+	 */
+	@Query(value = VariableQueries.FIND_SAFETY_CONTEXT_PROPOSAL_REJECTIONS_FOR_HOLD_KEY, nativeQuery = true)
+	List<SafetyContextRejectionRow> findRejectionsForHoldKey(@Param("org") String org,
+		@Param("componentPurl") String componentPurl, @Param("undoneKind") String undoneKind);
+
 	@Query(value = VariableQueries.COUNT_SAFETY_CONTEXT_PROPOSALS_PENDING_BY_ORG_AND_RELEASE, nativeQuery = true)
 	long countPendingByOrgAndRelease(@Param("org") String org, @Param("release") String release);
 

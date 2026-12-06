@@ -91,6 +91,7 @@ import io.reliza.service.IntegrationService.DependencyTrackUploadResult;
 import io.reliza.service.IntegrationService.UploadableBom;
 import io.reliza.service.RebomService.MalformedRebomAnswerException;
 import io.reliza.service.SbomUpdateGuard.UploadKind;
+import io.reliza.ws.UnpackedUpload;
 import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Mono;
 
@@ -727,8 +728,8 @@ public class ArtifactService {
 					authority, wu);
 		}
 		artMap.remove("artifacts");
-		MultipartFile file = (MultipartFile) artMap.get("file");
-		artMap.remove("file");
+		MultipartFile file = UnpackedUpload.fileOf(artMap);
+		artMap.remove(CommonVariables.ARTIFACT_FILE_FIELD);
 		ArtifactDto artDto = uploadDtoOf(artMap);
 		artDto.setArtifacts(artifactsOfThisArtifact);
 		artDto.setOrg(od.getOrg());
@@ -769,13 +770,14 @@ public class ArtifactService {
 	}
 
 	/**
-	 * The DTO an upload-list entry becomes: file and nested artifacts aside, stored in ReARM unless
+	 * The DTO an upload-list entry becomes: file, its transfer marker and nested artifacts aside, stored in ReARM unless
 	 * it says otherwise, deprecated import aliases resolved into the generic import fields.
 	 */
 	static ArtifactDto uploadDtoOf(Map<String, Object> artMap) {
 		Map<String, Object> dtoMap = new HashMap<>(artMap);
 		dtoMap.remove("artifacts");
-		dtoMap.remove("file");
+		dtoMap.remove(CommonVariables.ARTIFACT_FILE_FIELD);
+		dtoMap.remove(CommonVariables.FILE_COMPRESSION_FIELD);
 		if (!dtoMap.containsKey("storedIn") || StringUtils.isEmpty((String) dtoMap.get("storedIn"))) {
 			dtoMap.put("storedIn", StoredIn.REARM.name());
 		}
@@ -797,7 +799,7 @@ public class ArtifactService {
 		if (artMap.get("artifacts") instanceof List<?> nested) {
 			for (Object n : nested) validateUploadInput((Map<String, Object>) n);
 		}
-		if (!(artMap.get("file") instanceof MultipartFile)) {
+		if (null == UnpackedUpload.fileOf(artMap)) {
 			throw new RelizaException("Every artifact in this upload needs a file: " + artMap.get("displayIdentifier"));
 		}
 		ArtifactDto artDto = uploadDtoOf(artMap);

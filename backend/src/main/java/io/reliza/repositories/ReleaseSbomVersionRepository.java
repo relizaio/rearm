@@ -15,8 +15,7 @@ import io.reliza.model.ReleaseSbomVersionId;
 
 /**
  * The immutable release SBOM versions (FDAW-1 D1). A plain {@link Repository}, so it offers an insert
- * and reads only: no removal and no bulk update exist on it, and the V109 trigger refuses both from any
- * other SQL path.
+ * and reads only: no removal and no bulk update exist on it.
  */
 public interface ReleaseSbomVersionRepository extends Repository<ReleaseSbomVersion, ReleaseSbomVersionId> {
 

@@ -2506,7 +2506,7 @@ class VariableQueries {
 			""";
 
 	/*
-	 * SAFETY_CONTEXT proposals and records (V123). Every query filters by org first; identity
+	 * SAFETY_CONTEXT proposals and records (V108). Every query filters by org first; identity
 	 * predicates repeat the partial unique index expressions verbatim (null scopeUuid and refs are
 	 * bound as '').
 	 */
@@ -2541,6 +2541,44 @@ class VariableQueries {
 			AND record_data->>'sourceAssertionHash' = :sourceAssertionHash
 			AND (record_data->>'status' = 'PENDING'
 				OR (record_data->>'status' = 'REJECTED' AND COALESCE(record_data->>'rejectKind', '') <> :undoneKind))
+			""";
+
+	/** The rejected-level hold key's reads (SAFE-68): org first, then the purl; scheme and level are compared in Java. */
+	private static final String SAFETY_CONTEXT_HOLD_KEY = """
+			record_data->>'org' = :org
+			AND record_data->>'componentPurl' = :componentPurl
+			""";
+
+	/** The level columns both hold reads select, aliased for {@code SafetyContextLevelDecisionRow}. */
+	private static final String SAFETY_CONTEXT_HOLD_LEVEL_COLUMNS = """
+			record_data->>'schemeKey' AS "schemeKey", record_data->>'levelRaw' AS "levelRaw",
+			record_data->>'levelNormalized' AS "levelNormalized", record_data->>'levelRank' AS "levelRank",
+			record_data->>'scope' AS "scope", record_data->>'scopeUuid' AS "scopeUuid",
+			""";
+
+	/**
+	 * REJECTED proposals of one (org, purl) other than the undo of an upload, with what the hold
+	 * reads of each (SAFE-68): the level, the place, {@code actedAt}, the upload release, the reject
+	 * kind and whether an actor is set.
+	 */
+	protected static final String FIND_SAFETY_CONTEXT_PROPOSAL_REJECTIONS_FOR_HOLD_KEY = "SELECT "
+			+ SAFETY_CONTEXT_HOLD_LEVEL_COLUMNS + """
+			record_data->>'actedAt' AS "decidedAt", record_data->>'releaseUuid' AS "releaseUuid",
+			record_data->>'rejectKind' AS "rejectKind", (record_data->>'actedBy') IS NOT NULL AS "hasActor"
+			FROM rearm.safety_context_proposals WHERE\s""" + SAFETY_CONTEXT_HOLD_KEY + """
+			AND record_data->>'status' = 'REJECTED'
+			AND COALESCE(record_data->>'rejectKind', '') <> :undoneKind
+			""";
+
+	/**
+	 * Records of one (org, purl) accepted by a reviewer ({@code acceptedVia} {@code :manual}), ACTIVE
+	 * or SUPERSEDED, with the level, the place and {@code acceptedAt} (SAFE-68).
+	 */
+	protected static final String FIND_SAFETY_CONTEXT_RECORD_MANUAL_ACCEPTANCES_FOR_HOLD_KEY = "SELECT "
+			+ SAFETY_CONTEXT_HOLD_LEVEL_COLUMNS + """
+			record_data->>'acceptedAt' AS "decidedAt"
+			FROM rearm.safety_context_records WHERE\s""" + SAFETY_CONTEXT_HOLD_KEY + """
+			AND record_data->>'acceptedVia' = :manual
 			""";
 
 	protected static final String COUNT_SAFETY_CONTEXT_PROPOSALS_PENDING_BY_ORG_AND_RELEASE = """
@@ -2631,11 +2669,11 @@ class VariableQueries {
 			""";
 
 	/*
-	 * SAFE-2 package-line reads (V124). The gate's four head reads (EXACT, FAMILY_HEAD,
+	 * SAFE-2 package-line reads (V108). The gate's four head reads (EXACT, FAMILY_HEAD,
 	 * CHAIN_HEADS, CARRY_HEADS) keep one row per group with DISTINCT ON in the "Latest" order and
 	 * have no LIMIT by design: a read returns at most 13 rows per candidate whatever the org holds,
 	 * so no comparison is made from a truncated set (F-5). Line and level keys are bound as one
-	 * jsonb array, never concatenated into SQL. The package-base expression is V124's index
+	 * jsonb array, never concatenated into SQL. The package-base expression is V108's index
 	 * expression verbatim and equals SafetyContextData.packageBase.
 	 */
 	static final String SAFETY_CONTEXT_PACKAGE_BASE =
@@ -2796,7 +2834,7 @@ class VariableQueries {
 	/*
 	 * SAFE-3 safety recheck after an SBOM reconcile (architecture 3.7). Every read binds the org
 	 * first, except the sweep's, which returns (org, release) pairs for org-bound reads. The
-	 * per-release reads use V123's org-release indexes; the sweep uses V126. No decision read has
+	 * per-release reads use V108's org-release indexes; the sweep its SBOM_PENDING index. No decision read has
 	 * a LIMIT: flag pages are keyset pages looped to exhaustion; the sweep's LIMIT only batches.
 	 */
 
@@ -2867,7 +2905,7 @@ class VariableQueries {
 
 	/**
 	 * The sweep (REQ-312): (org, release) pairs with a PENDING SBOM_PENDING proposal older than two
-	 * minutes, after the cursor, by release uuid (V126).
+	 * minutes, after the cursor, by release uuid (V108).
 	 */
 	protected static final String FIND_RELEASES_WITH_SBOM_PENDING = """
 			SELECT record_data->>'org' AS org, record_data->>'releaseUuid' AS releaseUuid

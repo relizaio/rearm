@@ -110,11 +110,13 @@ public final class SafetyContextRecheckPolicy {
 	 * credential's answer now (REQ-322), each null when absent; {@code baseline} is SAFE-2's
 	 * baseline for the row (null with RELEASE_GONE); {@code otherLineagePending} whether a PENDING
 	 * proposal at the identity exists with another uuid and another lineage; {@code coverage} that of
-	 * the inventory the row was matched against (SAFE-36; null reads ANALYSED).
+	 * the inventory the row was matched against (SAFE-36; null reads ANALYSED);
+	 * {@code rejectedLevelHeld} whether a reviewer's rejection holds the row's level (SAFE-68,
+	 * {@code SafetyContextService.rejectedLevelHeld}; false with RELEASE_GONE).
 	 */
 	public record RecheckInput(SafetyContextProposalData row, MatchResult match, ImportAuthorityCheck atImport,
 			ImportAuthorityCheck now, Optional<SafetyContextRecordData> activeAtIdentity, Baseline baseline,
-			boolean otherLineagePending, InventoryCoverage coverage) {}
+			boolean otherLineagePending, InventoryCoverage coverage, boolean rejectedLevelHeld) {}
 
 	/** What the writer does with the row: accept it, keep it PENDING, or close it SUPERSEDED or REJECTED. */
 	public enum Action { ACCEPT, STAGE, SUPERSEDE, REJECT }
@@ -136,7 +138,9 @@ public final class SafetyContextRecheckPolicy {
 	 * (1) release gone, (2) identity no-op, (3) baseline compare and cross-document note, (4) forced
 	 * stage rules in phase-A precedence (INTRA_ASSET_CONFLICT, the match rule, then
 	 * NO_FINDING_ANALYSIS_WRITE unless the import-time and the current authority are both YES),
-	 * (5) the trust gate, (6) the stored import mode, (7) the other-lineage conflict flags. The
+	 * (5) the trust gate, (6) the stored import mode, then the rejected-level hold (SAFE-68: an
+	 * automatic acceptance of a held level stages with PREVIOUSLY_REJECTED), (7) the other-lineage
+	 * conflict flags. The
 	 * stored SBOM_PENDING gate rule is never an input, nor is the stored UNMATCHED of a row carrying
 	 * INVENTORY_NOT_ANALYSABLE (SAFE-36 REQ-3621: a match the server could not make). With coverage
 	 * NOT_ANALYSABLE_BOM_PRESENT an UNMATCHED match adds the note INVENTORY_NOT_ANALYSABLE after
@@ -218,6 +222,11 @@ public final class SafetyContextRecheckPolicy {
 		}
 		if (action == TrustAction.STAGE && gateAction == TrustAction.AUTO_ACCEPT) {
 			notes.add(Note.USER_MODE_STAGE);
+		}
+		// SAFE-68: the rejected-level hold, after the import mode.
+		if (action == TrustAction.AUTO_ACCEPT && in.rejectedLevelHeld()) {
+			action = TrustAction.STAGE;
+			rule = GateRule.PREVIOUSLY_REJECTED;
 		}
 
 		// Step 7: other lineages pending at the identity.
