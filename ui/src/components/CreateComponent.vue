@@ -75,11 +75,7 @@
                             v-model:value="value.idValue"
                             :options="constants.SpecificationTypes"
                             placeholder="Choose the document this component carries" />
-                        <n-select v-else-if="value.idType === 'COMPLIANCE_DOCUMENT'" style="width: 260px;"
-                            v-model:value="value.idValue"
-                            :options="constants.ComplianceDocumentTypes"
-                            filterable tag
-                            placeholder="Choose or enter a compliance document" />
+                        <compliance-document-select v-else-if="value.idType === 'COMPLIANCE_DOCUMENT'" v-model:value="value.idValue" />
                         <n-input v-else type="text" v-model:value="value.idValue" placeholder="Enter identifier value" />
                     </template>
                 </n-dynamic-input>
@@ -210,11 +206,7 @@
                             v-model:value="value.idValue"
                             :options="constants.SpecificationTypes"
                             placeholder="Choose the document this component carries" />
-                        <n-select v-else-if="value.idType === 'COMPLIANCE_DOCUMENT'" style="width: 260px;"
-                            v-model:value="value.idValue"
-                            :options="constants.ComplianceDocumentTypes"
-                            filterable tag
-                            placeholder="Choose or enter a compliance document" />
+                        <compliance-document-select v-else-if="value.idType === 'COMPLIANCE_DOCUMENT'" v-model:value="value.idValue" />
                         <n-input v-else type="text" v-model:value="value.idValue" placeholder="Enter identifier value" />
                     </template>
                 </n-dynamic-input>
@@ -237,6 +229,7 @@ import { Ref, ref, ComputedRef, computed } from 'vue'
 import { useStore } from 'vuex'
 import { FormInst, NForm, NFormItem, NInput, NButton, NSelect, NSwitch, NDynamicInput, NTabs, NTabPane } from 'naive-ui'
 import { useNotification } from 'naive-ui'
+import ComplianceDocumentSelect from '@/components/ComplianceDocumentSelect.vue'
 import gql from 'graphql-tag'
 import graphqlClient from '@/utils/graphql'
 import CreateVcsRepository from '@/components/CreateVcsRepository.vue'
