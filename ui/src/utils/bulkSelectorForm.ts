@@ -108,8 +108,8 @@ export function selectorNoMatchText (choice: BulkSelectorChoice, scope: BulkSele
  */
 export function selectorSkipNote (half: 'support' | 'supplier', kind: 'LEVEL' | 'END_OF_SUPPORT' = 'LEVEL'): string {
     if (half === 'supplier') {
-        return 'This count includes components that already have a supplier entered in ReARM; the sweep skips them. A'
-            + ' component whose supplier comes from an overlay rule is written: this supplier replaces the rule\'s.'
+        return 'This count includes components that already have a supplier in ReARM, entered or given by an overlay'
+            + ' rule; the sweep skips them and the result lists them as skipped.'
     }
     if (kind === 'END_OF_SUPPORT') {
         return 'This count includes components that already hold an end-of-support date or reason; the sweep skips'

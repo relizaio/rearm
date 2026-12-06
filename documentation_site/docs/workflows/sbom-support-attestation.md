@@ -74,7 +74,7 @@ An overlay rule writes a value to every component that matches it, now and when 
 - `createSbomOverlayRule(orgUuid, rule)`, `updateSbomOverlayRule(ruleUuid, version, rule)` and `setSbomOverlayRuleStatus(ruleUuid, version, status)` (`ACTIVE` or `DISABLED`) need organization write; `sbomOverlayRules(orgUuid)` lists them with organization read. A rule is never deleted, only disabled.
 - A rule's `field` is `SUPPLIER` (it sets `supplier`) or `SUPPORT` (it sets `levelOfSupport`, with `justification` required for `NO_LONGER_MAINTAINED` and `ABANDONED`, and an optional `endOfSupportUnknown`). The field cannot change after the rule is created.
 - The `matcher` selects components by exact equality on the stored purl, every version: `TYPE` (the purl type), `NAMESPACE` (type and namespace) or `NAME` (type, optional namespace, and name). When rules disagree, the higher `priority` wins, then the more specific matcher.
-- A rule is applied to matching components within about a minute. A supplier that a person entered outranks a rule's, field by field. A support rule never overwrites an attestation a person recorded: it writes only components whose support row it owns.
+- A rule is applied to matching components within about a minute. A supplier that a person entered outranks a rule's, field by field. The **Supplier** half of **Bulk support assessment** skips components that have a supplier from a rule. A support rule never overwrites an attestation a person recorded: it writes only components whose support row it owns.
 
 ## Hash justifications
 
