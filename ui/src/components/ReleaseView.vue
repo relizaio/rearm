@@ -2240,7 +2240,8 @@
                         <template #default="{ value }">
                             <n-select style="width: 200px;" v-model:value="value.idType"
                                 :options="[{label: 'PURL', value: 'PURL'}, {label: 'TEI', value: 'TEI'}, {label: 'CPE', value: 'CPE'}]" />
-                            <n-input type="text" minlength="100" v-model:value="value.idValue" placeholder="Enter identifier value" />
+                            <compliance-document-select v-if="value.idType === 'COMPLIANCE_DOCUMENT'" v-model:value="value.idValue" />
+                            <n-input v-else type="text" minlength="100" v-model:value="value.idValue" placeholder="Enter identifier value" />
                         </template>
                     </n-dynamic-input>
                 </n-form-item>
@@ -2355,6 +2356,7 @@ import CreateArtifact from '@/components/CreateArtifact.vue'
 import CreateDeliverable from '@/components/CreateDeliverable.vue'
 import CreateRelease from '@/components/CreateRelease.vue'
 import CreateSourceCodeEntry from '@/components/CreateSourceCodeEntry.vue'
+import ComplianceDocumentSelect from '@/components/ComplianceDocumentSelect.vue'
 import SbomScorePanel from '@/components/SbomScorePanel.vue'
 import ArtifactScanStatusPanel from '@/components/ArtifactScanStatusPanel.vue'
 import ReleaseSubmissionsPanel from '@/components/ReleaseSubmissionsPanel.vue'

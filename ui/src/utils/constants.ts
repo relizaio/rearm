@@ -168,9 +168,12 @@ const IDENTIFIER_TYPES = [
     { label: 'Specification', value: 'SPECIFICATION' }
 ]
 
-// TEA's well-known compliance documents. Offered as suggestions, not a closed set: the spec
-// says the value SHOULD be one of these, so an audit report outside the list stays typeable.
-// Values are the wire form TEA expects -- note FedRAMP, which is not the enum-name spelling.
+// The closed list of a COMPLIANCE_DOCUMENT identifier's value: the 21 values of the TEA 1.0.0
+// compliance-document-type, in the specification's order, and the server refuses any other.
+// Values are TEA's wire form (FEDRAMP, upper case); labels are for people. The picker offers no
+// typed value. complianceDocumentTypes.spec.ts compares this list with the TEA 1.0.0 specification
+// file under backend/src/test/resources/schema, so a specification update that is not followed
+// here fails that spec.
 const COMPLIANCE_DOCUMENT_TYPES = [
     { label: 'SOC 2 Type I', value: 'SOC_2_TYPE_I' },
     { label: 'SOC 2 Type II', value: 'SOC_2_TYPE_II' },
@@ -182,7 +185,7 @@ const COMPLIANCE_DOCUMENT_TYPES = [
     { label: 'ISO 42001', value: 'ISO_42001' },
     { label: 'PCI DSS', value: 'PCI_DSS' },
     { label: 'HIPAA', value: 'HIPAA' },
-    { label: 'FedRAMP', value: 'FedRAMP' },
+    { label: 'FedRAMP', value: 'FEDRAMP' },
     { label: 'GDPR', value: 'GDPR' },
     { label: 'CSA STAR', value: 'CSA_STAR' },
     { label: 'NIST 800-53', value: 'NIST_800_53' },
@@ -191,7 +194,8 @@ const COMPLIANCE_DOCUMENT_TYPES = [
     { label: 'HITRUST', value: 'HITRUST' },
     { label: 'TISAX', value: 'TISAX' },
     { label: 'Cyber Essentials', value: 'CYBER_ESSENTIALS' },
-    { label: 'Cyber Essentials Plus', value: 'CYBER_ESSENTIALS_PLUS' }
+    { label: 'Cyber Essentials Plus', value: 'CYBER_ESSENTIALS_PLUS' },
+    { label: 'EU Declaration of Conformity', value: 'EU_DECLARATION_OF_CONFORMITY' }
 ]
 
 const SPECIFICATION_TYPES = [

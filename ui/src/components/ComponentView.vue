@@ -378,11 +378,7 @@
                                                         v-model:value="value.idValue"
                                                         :options="constants.SpecificationTypes"
                                                         placeholder="Choose the document this component carries" />
-                                                    <n-select v-else-if="value.idType === 'COMPLIANCE_DOCUMENT'" style="width: 260px;"
-                                                        v-model:value="value.idValue"
-                                                        :options="constants.ComplianceDocumentTypes"
-                                                        filterable tag
-                                                        placeholder="Choose or enter a compliance document" />
+                                                    <compliance-document-select v-else-if="value.idType === 'COMPLIANCE_DOCUMENT'" v-model:value="value.idValue" />
                                                     <n-input v-else type="text" minlength="100" v-model:value="value.idValue" />
                                                 </template>
                                             </n-dynamic-input>
@@ -1440,6 +1436,7 @@ import LatestReleasesOfComponent from './LatestReleasesOfComponent.vue'
 import FindingsOverTimeChart from './FindingsOverTimeChart.vue'
 import DeployedToWidget from './DeployedToWidget.vue'
 import DocumentComponentPanel from './DocumentComponentPanel.vue'
+import ComplianceDocumentSelect from './ComplianceDocumentSelect.vue'
 import UpstreamIngestedMarker from './upstream/UpstreamIngestedMarker.vue'
 import { upstreamSourcesAvailable } from '@/utils/upstream'
 import { isDocumentComponent } from '@/utils/agentDocumentsView'
