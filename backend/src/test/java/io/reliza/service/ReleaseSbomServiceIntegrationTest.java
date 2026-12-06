@@ -168,12 +168,12 @@ class ReleaseSbomServiceIntegrationTest extends ReleaseSbomIntegrationTestBase {
 	}
 
 	/**
-	 * FDAW-19 row 16 (REQ-5, REQ-6, F-13 item 4): an identity minted under fda with B5's stored row keeps its serial
-	 * once the migration retires the row and the built-in resolves: a document merged under the built-in with a
+	 * FDAW-19 row 16 (REQ-5, REQ-6, F-13 item 4): an identity minted under a stored fda row keeps its serial once the
+	 * row is deleted and the built-in resolves: a document merged under the built-in with a
 	 * different digest is version 2, an identical one stays version 1.
 	 */
 	@Test
-	void anFdaIdentityMintedUnderB5sRowKeepsItsSerialUnderTheBuiltIn() throws Exception {
+	void anFdaIdentityMintedUnderAStoredRowKeepsItsSerialUnderTheBuiltIn() throws Exception {
 		World w = componentRelease("pkg:generic/infuser@1.0.0");
 		jdbc.update("DELETE FROM rearm.sbom_profiles WHERE org = ? AND name = 'fda'", org.getUuid());
 		UUID b5Row = UUID.randomUUID();
@@ -183,7 +183,7 @@ class ReleaseSbomServiceIntegrationTest extends ReleaseSbomIntegrationTestBase {
 		b5.put("scope", "ORGANIZATION");
 		b5.put("object", null);
 		b5.put("name", "fda");
-		b5.put("description", SbomProfilesMigrationTest.B5_DESCRIPTION);
+		b5.put("description", "our own fda recipe");
 		b5.put("mode", null);
 		b5.put("followedPerspective", null);
 		b5.put("dependencyDepth", "FULL");
@@ -205,8 +205,7 @@ class ReleaseSbomServiceIntegrationTest extends ReleaseSbomIntegrationTestBase {
 		assertEquals(1, minted.version());
 		bind(w.release(), minted.artifact());
 
-		jdbc.execute(SbomProfilesMigrationTest.migrationSql());
-		assertTrue(sbomProfileRepository.findById(b5Row).isEmpty(), "the migration retired B5's row");
+		assertEquals(1, jdbc.update("DELETE FROM rearm.sbom_profiles WHERE uuid = ?", b5Row));
 		SbomProfileData builtIn = SbomProfileData.builtInFda(org.getUuid());
 		if (!LicensingConstants.isOssEdition()) {
 			SbomProfileResolution r = sbomProfileResolver.effectiveOfScope(org.getUuid(),

@@ -40,11 +40,16 @@ public interface ArtifactCanonicalMapRepository extends CrudRepository<ArtifactC
 	 *
 	 * <p>DISTINCT because several artifacts dedupe onto one canonical; the repair
 	 * unit is the canonical, not the artifact.
+	 *
+	 * <p>A row whose last verification failed is left out until its
+	 * canonicalFormSkipUntil has passed ({@link #recordCanonicalFormFailure}).
 	 */
 	@Query(value = """
 			SELECT DISTINCT acm.org AS org, acm.canonical_artifact_uuid AS canonicalArtifactUuid
 			FROM rearm.artifact_canonical_map acm
 			WHERE coalesce((acm.flow_control->>'canonicalFormVersion')::int, 0) < :version
+			  AND (acm.flow_control->>'canonicalFormSkipUntil' IS NULL
+			       OR (acm.flow_control->>'canonicalFormSkipUntil')::timestamptz < now())
 			LIMIT :batchLimit
 			""", nativeQuery = true)
 	List<PendingCanonicalForm> findPendingCanonicalForm(
@@ -53,18 +58,49 @@ public interface ArtifactCanonicalMapRepository extends CrudRepository<ArtifactC
 	/**
 	 * Stamp every map row of a canonical as verified against {@code version}.
 	 * Merges into flow_control rather than replacing it so unrelated per-artifact
-	 * keys added later survive the sweep.
+	 * keys added later survive the sweep; the retry keys of an earlier failure go.
+	 */
+	@Modifying
+	@Transactional
+	@Query(value = """
+			UPDATE rearm.artifact_canonical_map
+			SET flow_control = (coalesce(flow_control, '{}'::jsonb)
+			                    - 'canonicalFormSkipUntil' - 'canonicalFormFailureCount')
+			                   || jsonb_build_object('canonicalFormVersion', cast(:version as int))
+			WHERE canonical_artifact_uuid = :canonicalArtifactUuid
+			""", nativeQuery = true)
+	void markCanonicalFormVerified(
+			@Param("canonicalArtifactUuid") UUID canonicalArtifactUuid, @Param("version") int version);
+
+	/** Failed verifications in a row of a canonical; 0 when the last one was clean or there was none. */
+	@Query(value = """
+			SELECT coalesce(max((acm.flow_control->>'canonicalFormFailureCount')::int), 0)
+			FROM rearm.artifact_canonical_map acm
+			WHERE acm.org = :org AND acm.canonical_artifact_uuid = :canonicalArtifactUuid
+			""", nativeQuery = true)
+	int findCanonicalFormFailureCount(@Param("org") UUID org,
+			@Param("canonicalArtifactUuid") UUID canonicalArtifactUuid);
+
+	/**
+	 * Record a failed verification on every map row of a canonical: one more failure, and no retry before
+	 * {@code skipSeconds} from now (database clock, ISO-8601 UTC). canonicalFormVersion is not touched, so the
+	 * canonical stays to be verified. Bookkeeping write: no revision, no audit row.
 	 */
 	@Modifying
 	@Transactional
 	@Query(value = """
 			UPDATE rearm.artifact_canonical_map
 			SET flow_control = coalesce(flow_control, '{}'::jsonb)
-			                   || jsonb_build_object('canonicalFormVersion', cast(:version as int))
-			WHERE canonical_artifact_uuid = :canonicalArtifactUuid
+			                   || jsonb_build_object(
+			                        'canonicalFormFailureCount',
+			                        coalesce((flow_control->>'canonicalFormFailureCount')::int, 0) + 1,
+			                        'canonicalFormSkipUntil',
+			                        to_char((clock_timestamp() + cast(:skipSeconds as int) * interval '1 second')
+			                                AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
+			WHERE org = :org AND canonical_artifact_uuid = :canonicalArtifactUuid
 			""", nativeQuery = true)
-	void markCanonicalFormVerified(
-			@Param("canonicalArtifactUuid") UUID canonicalArtifactUuid, @Param("version") int version);
+	int recordCanonicalFormFailure(@Param("org") UUID org,
+			@Param("canonicalArtifactUuid") UUID canonicalArtifactUuid, @Param("skipSeconds") int skipSeconds);
 
 	/**
 	 * Fan-out candidates that no pass has stamped yet (TPF-114): map rows of the org without
@@ -304,13 +340,13 @@ public interface ArtifactCanonicalMapRepository extends CrudRepository<ArtifactC
 	List<ArtifactCanonicalMap> findByOrgAndCanonicalArtifactUuid(UUID org, UUID canonicalArtifactUuid);
 
 	// ===================================================================
-	// SAFE-12: content-digest identity (V125). Every statement below binds the org of the artifact
+	// SAFE-12: content-digest identity (V109). Every statement below binds the org of the artifact
 	// being resolved, except the repair scan findLegacyRowsAfter, which returns each row's org. No
 	// statement locks more than one map row. The UPDATEs write one row in place: no revision, no
 	// audit row (the table has neither; coding principle "Bookkeeping writes are in-place updates").
 	// ===================================================================
 
-	/** One map row's canonical and recorded content digest (null for a row written before V125). */
+	/** One map row's canonical and recorded content digest (null for a row written before V109). */
 	interface CanonicalRow {
 		UUID getCanonicalArtifactUuid();
 		String getContentDigest();
@@ -341,7 +377,7 @@ public interface ArtifactCanonicalMapRepository extends CrudRepository<ArtifactC
 
 	/**
 	 * The canonical of the oldest map row of the org, other than the given artifact's, that records
-	 * {@code digest} (a pick, not a cap). Served by artifact_canonical_map_content_digest_idx (V125).
+	 * {@code digest} (a pick, not a cap). Served by artifact_canonical_map_content_digest_idx (V109).
 	 */
 	@Query(value = """
 			SELECT acm.canonical_artifact_uuid
@@ -366,7 +402,8 @@ public interface ArtifactCanonicalMapRepository extends CrudRepository<ArtifactC
 	 * Move one artifact's row to another canonical with the content digest it now holds (REQ-1208):
 	 * fanOutAt and canonicalFormVersion are dropped and fanOutRequeuedAt is set to the database
 	 * clock (the TPF-114 requeue shape), so a fan-out pass over the target cannot stamp the row it
-	 * has not applied to, and the qualifier sweep verifies the new canonical once. One row by
+	 * has not applied to, and the qualifier sweep verifies the new canonical once, without waiting
+	 * for a retry time of the old one. One row by
 	 * artifact_uuid; no revision, no audit row.
 	 */
 	@Modifying
@@ -375,7 +412,8 @@ public interface ArtifactCanonicalMapRepository extends CrudRepository<ArtifactC
 			UPDATE rearm.artifact_canonical_map
 			SET canonical_artifact_uuid = :target,
 			    content_digest = :digest,
-			    flow_control = (coalesce(flow_control, '{}'::jsonb) - 'fanOutAt' - 'canonicalFormVersion')
+			    flow_control = (coalesce(flow_control, '{}'::jsonb) - 'fanOutAt' - 'canonicalFormVersion'
+			                    - 'canonicalFormSkipUntil' - 'canonicalFormFailureCount')
 			                   || jsonb_build_object('fanOutRequeuedAt',
 			                        to_char(clock_timestamp() AT TIME ZONE 'UTC',
 			                                'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
@@ -425,7 +463,7 @@ public interface ArtifactCanonicalMapRepository extends CrudRepository<ArtifactC
 	/**
 	 * The repair job's scan (REQ-1213): rows of every org without a content digest, after the
 	 * (canonical, artifact) cursor, in that order. Served by
-	 * artifact_canonical_map_content_digest_pending_idx (V125), whose predicate this repeats.
+	 * artifact_canonical_map_content_digest_pending_idx (V109), whose predicate this repeats.
 	 */
 	@Query(value = """
 			SELECT acm.org AS org, acm.canonical_artifact_uuid AS canonicalArtifactUuid,

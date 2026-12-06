@@ -34,11 +34,13 @@ import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * Runs on the stateless programmatic chain, in front of the GraphQL endpoint and the programmatic
- * artifact downloads ({@link ArtifactWs#PROGRAMMATIC_ARTIFACT_PATTERN}, TPF-13); the other paths of
+ * Runs on the stateless programmatic chain, in front of the GraphQL endpoint, the programmatic
+ * artifact downloads ({@link ArtifactWs#PROGRAMMATIC_ARTIFACT_PATTERN}, TPF-13) and the upload key check
+ * ({@link UploadCheckController#PATH}, TPF-280: the UI nginx asks it before it reads a large upload, so it must admit
+ * and refuse exactly what the GraphQL endpoint does, with the same answers); the other paths of
  * the chain (token, schema, device, revoke, webhook) are not filtered. The filter decides its path set on the parsed,
  * decoded request path with the matcher type the chain is built from, from the same constants, so the chain's claim is
- * a superset of the filter's by construction: every spelling of these two paths the chain claims is filtered (TPF-24).
+ * a superset of the filter's by construction: every spelling of these three paths the chain claims is filtered (TPF-24).
  *
  * <ul>
  * <li>{@code Authorization: Bearer <access token>}: verifies the token (signature, issuer,
@@ -98,14 +100,15 @@ public class ProgrammaticAuthenticationFilter extends OncePerRequestFilter {
 	}
 
 	/**
-	 * The GraphQL path and the artifact download paths, both matched with the matcher type
+	 * The GraphQL path, the artifact download paths and the upload key check, all matched with the matcher type
 	 * {@code securityMatcher(String...)} builds for the chain, from the same constants, on the parsed and decoded
-	 * request path, so every spelling of these two patterns the chain claims (a percent-encoded letter included), this
-	 * filter claims. The GraphQL matcher takes no method, so any method on the path is filtered.
+	 * request path, so every spelling of these three patterns the chain claims (a percent-encoded letter included), this
+	 * filter claims. The GraphQL and check matchers take no method, so any method on those paths is filtered.
 	 */
 	private static final RequestMatcher FILTERED_PATHS = new OrRequestMatcher(
 			PathPatternRequestMatcher.withDefaults().matcher(ProgrammaticGraphQlConfig.PATH),
-			PathPatternRequestMatcher.withDefaults().matcher(ArtifactWs.PROGRAMMATIC_ARTIFACT_PATTERN));
+			PathPatternRequestMatcher.withDefaults().matcher(ArtifactWs.PROGRAMMATIC_ARTIFACT_PATTERN),
+			PathPatternRequestMatcher.withDefaults().matcher(UploadCheckController.PATH));
 
 	@Override
 	protected boolean shouldNotFilter(HttpServletRequest request) {

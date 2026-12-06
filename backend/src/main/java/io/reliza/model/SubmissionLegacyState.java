@@ -4,7 +4,7 @@
 
 package io.reliza.model;
 
-/** The state a submission head held before V108 migrated it (FDAW-1 D6); null on every other head. */
+/** The state a submission head held before V107 migrated it (FDAW-1 D6); null on every other head. */
 public enum SubmissionLegacyState {
 	ACTIVE, WITHDRAWN
 }

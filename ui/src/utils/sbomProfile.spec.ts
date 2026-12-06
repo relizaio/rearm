@@ -8,8 +8,8 @@ import {
     SBOM_MODE_OPTIONS, SBOM_PERSONAL_DATA_OPTIONS, SBOM_PROFILE_FIELDS, SBOM_SOURCES_OPTIONS,
     SBOM_STRUCTURE_OPTIONS, SBOM_SUPPORT_METADATA_OPTIONS, SBOM_VULNERABILITY_DOCUMENTS_OPTIONS, sbomBuiltInDefaults,
     sbomCatalogRows, sbomDeleteConfirm, sbomEffectiveLine, sbomFormFromView, sbomNameError, sbomPickerLines,
-    sbomPickerMultiple, sbomPickerOptions, sbomProfileInput, sbomProfileNamesAvailable, sbomResetAvailable,
-    sbomResetLabel, sbomResetRecipe, sbomRowsForEdition, sbomSourceLabel, sbomSourceLine,
+    sbomPickerMultiple, sbomPickerOptions, sbomProfileInput, sbomProfileNamesAvailable,
+    sbomResetRecipe, sbomCaseOfFda, sbomRowsForEdition, sbomSourceLabel, sbomSourceLine,
     sbomValueText, sbomPerspectivesDefiningName,
     conflictNames, sbomNotFoundWarning,
 } from './sbomProfile'
@@ -102,6 +102,11 @@ describe('the name rule (row 2)', () => {
             expect(sbomNameError(bad), bad).toBe('Letters, digits, dot, underscore and dash only, 1 to 64 characters, '
                 + 'starting with a letter or digit')
         }
+        for (const reserved of ['fda', 'FDA', 'Fda']) {
+            expect(sbomNameError(reserved), reserved).toBe('fda is the built-in FDA recipe: choose another name')
+        }
+        expect(sbomNameError('fda-custom')).toBeNull()
+        expect(['FDA', 'Fda', 'fda', 'fda-custom', null].map(sbomCaseOfFda)).toEqual([true, true, false, false, false])
     })
 })
 
@@ -384,16 +389,9 @@ describe('the built-in label of a named built-in (FDAW-46 row 21)', () => {
     })
 })
 
-describe('the reset helpers (FDAW-46 row 21)', () => {
+describe('the reset recipe (FDAW-46 row 21)', () => {
     const recipe = (p: any) => { const f: any = sbomFormFromView({ stored: p }, 'ORGANIZATION'); delete f.mode
         delete f.followedPerspective; delete f.description; return f }
-
-    it('the reset is offered for default and for a name whose parent is a built-in', () => {
-        expect(sbomResetAvailable(null, 'default')).toBe(true)
-        expect(sbomResetAvailable({ parent: resolved('DEFAULT', FDA) }, 'fda')).toBe(true)
-        expect(sbomResetAvailable({ parent: { status: 'NOT_FOUND', profile: null } }, 'top')).toBe(false)
-        expect(sbomResetAvailable({ parent: resolved('ORGANIZATION', FDA) }, 'top')).toBe(false)
-    })
 
     it('resets to the built-in parent profile, else the built-in defaults', () => {
         const r = sbomResetRecipe({ parent: resolved('DEFAULT', FDA) })
@@ -404,11 +402,6 @@ describe('the reset helpers (FDAW-46 row 21)', () => {
         expect(sbomResetRecipe({ parent: resolved('ORGANIZATION', FDA) })).toEqual(builtIn)
         expect(sbomResetRecipe({ parent: { status: 'NOT_FOUND', profile: null } })).toEqual(builtIn)
         expect(sbomResetRecipe(null)).toEqual(builtIn)
-    })
-
-    it('says which built-in it resets to', () => {
-        expect(sbomResetLabel('default')).toBe('Reset to built-in defaults')
-        expect(sbomResetLabel('fda')).toBe('Reset to the built-in fda recipe')
     })
 })
 

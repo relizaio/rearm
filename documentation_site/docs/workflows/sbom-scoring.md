@@ -17,7 +17,7 @@ on this server".
 ## What a score is
 
 ::: tip A scoring profile is not an SBOM profile
-A scoring profile (`cisa-2026`, `fda`) is a list of required SBOM content the score checks against; it is not an SBOM profile, which is a named recipe for generating an aggregated SBOM (see [SBOM profiles](../tea/#sbom-profiles)). An export generated with any SBOM profile can be scored.
+A scoring profile (`cisa-2026`, `fda-premarket`) is a list of required SBOM content the score checks against; it is not an SBOM profile, which is a named recipe for generating an aggregated SBOM (see [SBOM profiles](../tea/#sbom-profiles)). An export generated with any SBOM profile can be scored.
 :::
 
 A score report has one section per **profile** (a published list of required SBOM content). For
@@ -47,7 +47,7 @@ ReARM scores both profiles on every request.
 | Profile | What it checks | Source |
 |---|---|---|
 | `cisa-2026` | The 17 data fields of the CISA 2026 Minimum Elements, Table 1 | CISA et al., [2026 Minimum Elements for a Software Bill of Materials (SBOM)](https://www.cisa.gov/sites/default/files/2026-07/2026_cisa_sbom_minimum_elements_508c.pdf), version 2.1, 2026-07-29 |
-| `fda` | The NTIA 2021 baseline attributes (author, timestamp, supplier, component name, version, hash, unique identifier, relationship) plus each component's **level of support** and **end-of-support date** | FDA, [Cybersecurity in Medical Devices: Quality Management System Considerations and Content of Premarket Submissions](https://www.fda.gov/media/119933/download), section V.A.4(b), 2026-02-03; baseline from NTIA, [Framing Software Component Transparency, second edition](https://www.ntia.gov/files/ntia/publications/ntia_sbom_framing_2nd_edition_20211021.pdf), section 2.2, 2021-10-21 |
+| `fda-premarket` | The NTIA 2021 baseline attributes (author, timestamp, supplier, component name, version, hash, unique identifier, relationship) plus each component's **level of support** and **end-of-support date** | FDA, [Cybersecurity in Medical Devices: Quality Management System Considerations and Content of Premarket Submissions](https://www.fda.gov/media/119933/download), section V.A.4(b), 2026-02-03; baseline from NTIA, [Framing Software Component Transparency, second edition](https://www.ntia.gov/files/ntia/publications/ntia_sbom_framing_2nd_edition_20211021.pdf), section 2.2, 2021-10-21 |
 
 The FDA level of support and end-of-support date are read from the properties ReARM writes into
 an export when it includes support metadata (`reliza:support:levelOfSupport` and
@@ -64,15 +64,16 @@ report **Check this export** opens shows the same number under the check. The co
 leave the same entries out, so you attest third-party components only. An export or score without
 support metadata carries no marker, and the two checks fail every component as before.
 
-The `fda` checks are listed in [FDA checker rules](./fda-checker-rules), a list with a rule set number. A
-JSON report names the number in the `ruleSetVersion` of its `fda` profile. A Final version of a regulatory
-package keeps the engine's report in its **Check report** part, under `engineReport`: the rule set that
-judged the version is the `ruleSetVersion` of the entry of `engineReport.profiles` whose `key` is `fda`. A
-part without that key was made by an engine older than rule set 1; the version's checker version names
-that engine. The `ruleSetVersion` of the version's check summary is another number: it numbers ReARM's
+The `fda-premarket` checks are listed in [FDA checker rules](./fda-checker-rules), a list with a rule set
+number. A JSON report names the number in the `ruleSetVersion` of its `fda-premarket` profile. A Final
+version of a regulatory package keeps the engine's report in its **Check report** part, under `engineReport`: the rule set that
+judged the version is the `ruleSetVersion` of the entry of `engineReport.profiles` whose `key` is
+`fda-premarket`, or `fda` in an older report. A part without that `ruleSetVersion` was made by an engine
+older than rule set 1; the version's checker version names that engine. The `ruleSetVersion` of the version's check summary is another number: it numbers ReARM's
 readiness rules. **Re-run check** shows the stored and the fresh report, each headed with the checker
-version that made it and, when its `fda` profile names one, its FDA checker rule set. For the `fda` profile that page is the authority: where this page and the
-list differ, the list is right.
+version that made it and, when its `fda-premarket` profile names one, its FDA checker rule set.
+Rule set 3 is rule set 2 with the profile's new name: no check changed. For the `fda-premarket` profile the
+FDA checker rules page is the authority: where this page and the list differ, the list is right.
 
 ## Where to score
 
@@ -160,12 +161,12 @@ The same engine is in the [ReARM CLI](../integrations/rearmcli), and runs locall
 and no credentials:
 
 ```bash
-rearm bomutils score -f <sbom file> --profile cisa-2026 --profile fda --format json
+rearm bomutils score -f <sbom file> --profile cisa-2026 --profile fda-premarket --format json
 ```
 
 - `-f` the SBOM file (CycloneDX JSON or XML 1.0 to 1.7, SPDX JSON, YAML or tag-value 2.1 to 2.3);
   without it, standard input;
-- `--profile` repeatable: `cisa-2026` (the default), `ntia-2021` or `fda`;
+- `--profile` repeatable: `cisa-2026` (the default), `ntia-2021` or `fda-premarket` (the older name `fda` still works);
 - `--format` `text` (the default) or `json`; the JSON report is the document the UI shows;
 - `--fail-on-not-ready` exits 3 when a requested profile is NOT_READY or UNKNOWN (the report is
   still written), for use as a CI gate;

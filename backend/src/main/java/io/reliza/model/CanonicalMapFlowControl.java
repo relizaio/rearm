@@ -21,11 +21,11 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
  * the sweep exactly once. See
  * {@code SbomComponentService.sweepStaleCanonicalQualifiers}.
  *
- * <p>Unlike the release-side fence keys there is no {@code skipUntil} /
- * {@code failureCount} pair here: the sweep calls nothing external (it derives
- * the corrected canonical locally via {@link io.reliza.common.Utils#canonicalizePurl}),
- * so there is no transient upstream failure to space retries against. Add them
- * if that ever stops being true.
+ * <p>{@code canonicalFormSkipUntil} (ISO-8601 UTC instant) and {@code canonicalFormFailureCount}
+ * space the retries of a canonical whose verification failed: it is retried with backoff, like
+ * {@code sbomReconcileSkipUntil} / {@code sbomReconcileFailureCount} on releases. Written by
+ * {@code ArtifactCanonicalMapRepository.recordCanonicalFormFailure}, removed once the canonical is
+ * verified or the artifact moves to another canonical.
  *
  * <p>{@code fanOutAt} (TPF-114): absent means the canonical has never been fanned
  * out, so the never-stamped candidate query takes it. The value is the bucket-state
@@ -43,5 +43,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 public record CanonicalMapFlowControl(
 		Integer canonicalFormVersion,
 		String fanOutAt,
-		String fanOutRequeuedAt) implements Serializable {
+		String fanOutRequeuedAt,
+		String canonicalFormSkipUntil,
+		Integer canonicalFormFailureCount) implements Serializable {
 }

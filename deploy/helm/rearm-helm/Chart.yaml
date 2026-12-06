@@ -1,10 +1,40 @@
 apiVersion: v2
 name: rearm
-description: ReARM Helm chart for Kubernetes
+description: "ReARM Community Edition: release and supply chain evidence management for SBOMs, xBOMs and VEX, with a Transparency Exchange API (TEA) endpoint"
+home: https://rearmhq.com
+icon: https://rearmhq.com/birds.png
+sources:
+  - https://github.com/relizaio/rearm
+keywords:
+  - rearm
+  - sbom
+  - xbom
+  - vex
+  - cyclonedx
+  - spdx
+  - tea
+  - transparency-exchange-api
+  - supply-chain-security
+  - release-management
+maintainers:
+  - name: Reliza Incorporated
+    email: info@reliza.io
+    url: https://reliza.io
+
+annotations:
+  artifacthub.io/category: security
+  artifacthub.io/license: AGPL-3.0-only
+  artifacthub.io/links: |
+    - name: Website
+      url: https://rearmhq.com
+    - name: Source
+      url: https://github.com/relizaio/rearm
+    - name: Documentation
+      url: https://docs.rearmhq.com
 
 type: application
 
-version: 1.5.0
+version: 1.6.0
 
 appVersion: "26.11.59"
 

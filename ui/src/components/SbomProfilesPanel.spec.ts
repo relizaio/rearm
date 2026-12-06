@@ -108,7 +108,7 @@ describe('SbomProfilesPanel', () => {
         w.unmount()
     })
 
-    it('FDAW-46 row 23: lists fda as built-in with Edit and no Delete, each new column showing its own field', async () => {
+    it('FDAW-46 row 23: lists fda as built-in with View and no Delete, each new column showing its own field', async () => {
         catalog = [...CATALOG, { name: 'fda', resolution: { status: 'RESOLVED', source: 'DEFAULT', sourceObject: null,
             profile: FDA, conflictingPerspectives: [] } }]
         const w = await mountPanel()
@@ -125,7 +125,8 @@ describe('SbomProfilesPanel', () => {
         const fda = rows[1]
         expect(cell(fda, 'Source')).toBe('built-in')
         expect(cell(rows[0], 'Source')).toBe('built-in defaults')
-        expect(fda.find('[data-testid="sbom-edit"]').exists()).toBe(true)
+        expect(fda.find('[data-testid="sbom-edit"]').text()).toBe('View')
+        expect(rows[0].find('[data-testid="sbom-edit"]').text()).toBe('Edit')
         expect(fda.find('[data-testid="sbom-delete-row"]').exists()).toBe(false)
         expect(fda.text()).toContain('Runtime only: leave out components with scope optional')
         expect(cell(fda, 'Component scope')).toBe('Runtime only: leave out components with scope optional')
@@ -164,6 +165,17 @@ describe('SbomProfilesPanel', () => {
         expect(editor(w).exists()).toBe(true)
         expect(editor(w).props('name')).toBeNull()
         expect(editor(w).props('scope')).toBe('ORGANIZATION')
+        w.unmount()
+    })
+
+    it('a copy saved from the editor of another name moves the editor to the copy', async () => {
+        const w = await mountPanel()
+        await w.find('[data-testid="sbom-edit"]').trigger('click')
+        await flushPromises()
+        expect(editor(w).props('name')).toBe('default')
+        editor(w).vm.$emit('saved', { name: 'device' })
+        await flushPromises()
+        expect(editor(w).props('name')).toBe('device')
         w.unmount()
     })
 

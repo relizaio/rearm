@@ -123,7 +123,7 @@ class SafetyContextRecheckPolicyTest {
 	private static RecheckInput in(SafetyContextProposalData row, MatchResult m, ImportAuthorityCheck atImport,
 			ImportAuthorityCheck now, SafetyContextRecordData active, LevelChange change, boolean others) {
 		return new RecheckInput(row, m, atImport, now, Optional.ofNullable(active),
-			change == null ? null : baseline(change), others, InventoryCoverage.ANALYSED);
+			change == null ? null : baseline(change), others, InventoryCoverage.ANALYSED, false);
 	}
 
 	/** The common case: authority YES twice, no ACTIVE record, no other lineage. */
@@ -430,7 +430,7 @@ class SafetyContextRecheckPolicyTest {
 		assertNull(MatchResult.RELEASE_GONE.component());
 		// No baseline, identity or authority is given: decide must not read them.
 		RecheckOutcome o = SafetyContextRecheckPolicy.decide(new RecheckInput(self(), MatchResult.RELEASE_GONE, null, null,
-			null, null, true, InventoryCoverage.ANALYSED), RESOLVER);
+			null, null, true, InventoryCoverage.ANALYSED, false), RESOLVER);
 		assertEquals(MatchStatus.UNMATCHED, o.matchStatus());
 		assertEquals(GateRule.UNMATCHED, o.gateRule());
 		assertEquals(List.of(Note.RECHECKED_AFTER_RECONCILE), o.addNotes());

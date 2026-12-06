@@ -7,6 +7,7 @@ import java.io.Serializable;
 import java.time.ZonedDateTime;
 import java.util.UUID;
 
+import org.hibernate.annotations.Immutable;
 import org.hibernate.annotations.Type;
 
 import io.hypersistence.utils.hibernate.type.json.JsonBinaryType;
@@ -32,6 +33,7 @@ import jakarta.persistence.Table;
  * evidence to a reviewer.
  */
 @Entity
+@Immutable
 @Table(schema = ModelProperties.DB_SCHEMA, name = "sbom_component_support_audit")
 public class SbomComponentSupportAudit implements Serializable {
 	private static final long serialVersionUID = 830264L;

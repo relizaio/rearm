@@ -115,7 +115,7 @@ public class SafetyContextRecheckWriter {
 			for (SafetyContextProposal e : kept) {
 				SafetyContextProposalData row = SafetyContextProposalData.dataFromRecord(e);
 				RecheckOutcome o = SafetyContextRecheckPolicy.decide(new RecheckInput(row, MatchResult.RELEASE_GONE,
-					null, null, Optional.empty(), null, false, InventoryCoverage.ANALYSED), verdictResolver);
+					null, null, Optional.empty(), null, false, InventoryCoverage.ANALYSED, false), verdictResolver);
 				apply(row, o, List.of(), wu);
 			}
 			return UnitResult.RELEASE_GONE;
@@ -141,6 +141,7 @@ public class SafetyContextRecheckWriter {
 		Map<UUID, Baseline> baselines = readBaselines(rows, rd);
 
 		Map<AuthorityKey, ImportAuthorityCheck> memo = new HashMap<>();
+		SafetyContextHoldReads holdReads = new SafetyContextHoldReads();
 		for (SafetyContextProposal e : kept) {
 			// Converted at the row's turn: an earlier row's other-lineage flag may have saved it.
 			SafetyContextProposalData row = SafetyContextProposalData.dataFromRecord(e);
@@ -152,8 +153,10 @@ public class SafetyContextRecheckWriter {
 			List<SafetyContextProposalData> others = service.findAllPendingAtIdentity(row).stream()
 				.filter(p -> !p.getUuid().equals(row.getUuid()) && !Objects.equals(p.getLineageKey(), row.getLineageKey()))
 				.toList();
+			// SAFE-68: read under the unit's line locks.
+			boolean held = service.rejectedLevelHeld(row, holdReads);
 			RecheckOutcome o = SafetyContextRecheckPolicy.decide(new RecheckInput(row, match, atImport, now, active,
-				baselines.get(row.getUuid()), !others.isEmpty(), coverage), verdictResolver);
+				baselines.get(row.getUuid()), !others.isEmpty(), coverage, held), verdictResolver);
 			apply(row, o, others, wu);
 		}
 		return UnitResult.DONE;

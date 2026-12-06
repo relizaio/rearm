@@ -57,12 +57,17 @@ public class SafetyContextReleaseViewService {
 
 	/**
 	 * One view. {@code rows} is the requested page of the visible rows; {@code summary} is computed
-	 * over all visible shown rows, not the page.
+	 * over all visible shown rows, not the page. {@code inventoryComponentCount} and
+	 * {@code undeclaredComponentCount} count packages over the visible, evaluated constituents that are
+	 * not product releases (SAFE-56 architecture 3.1); both are null when READ_CAP is listed or when one
+	 * of those constituents has its SBOM reconcile queued. {@code releaseCreatedAt} is the viewed
+	 * release's creation instant (RFC 3339, UTC), null when it has none.
 	 */
 	public record ReleaseView(UUID release, boolean productView, List<ViewRow> rows, int totalRows,
 			List<LevelSummary> summary, int constituentReleaseCount, int evaluatedReleaseCount, int hiddenReleaseCount,
 			int hiddenLevelCount, int pendingInventoryReleaseCount, int notAnalysableInventoryReleaseCount,
-			List<SafetyViewIncompleteReason> incompleteReasons) {
+			List<SafetyViewIncompleteReason> incompleteReasons, Integer inventoryComponentCount,
+			Integer undeclaredComponentCount, String releaseCreatedAt) {
 
 		public boolean complete() {
 			return incompleteReasons.isEmpty();
@@ -112,6 +117,9 @@ public class SafetyContextReleaseViewService {
 		int hiddenReleases = 0;
 		int pendingInventory = 0;
 		int notAnalysableInventory = 0;
+		// Package key (canonical purl) -> undeclared in at least one counting constituent that holds it.
+		Map<String, Boolean> undeclaredByPackage = new HashMap<>();
+		boolean countPending = false;
 		for (int i = 0; i < evaluated; i++) {
 			ReleaseData n = constituents.get(i);
 			boolean visible = i == 0 || canSeeRows.covers(n);
@@ -134,6 +142,14 @@ public class SafetyContextReleaseViewService {
 					notAnalysableInventory++;
 					reasons.add(SafetyViewIncompleteReason.INVENTORY_NOT_ANALYSABLE);
 				}
+				// SAFE-56: a product release's inventory is its whole unwind, hidden releases included,
+				// so every product constituent (the viewed one and nested ones) adds nothing to the count.
+				boolean product = component(components, n.getComponent())
+					.map(cd -> cd.getType() == ComponentType.PRODUCT).orElse(false);
+				if (!product) {
+					countPackages(levels, undeclaredByPackage);
+					if (levels.inventoryPending()) countPending = true;
+				}
 			} else {
 				hiddenReleases++;
 				reasons.add(SafetyViewIncompleteReason.HIDDEN_RELEASES);
@@ -148,8 +164,34 @@ public class SafetyContextReleaseViewService {
 
 		List<LevelSummary> summary = SafetyContextViewPolicy.summarize(rows);
 		List<ViewRow> page = SafetyContextService.paged(rows, limit, offset);
+		boolean countKnown = !countPending && !reasons.contains(SafetyViewIncompleteReason.READ_CAP);
+		Integer inventoryCount = countKnown ? undeclaredByPackage.size() : null;
+		Integer undeclaredCount = countKnown
+			? (int) undeclaredByPackage.values().stream().filter(Boolean::booleanValue).count()
+			: null;
+		String createdAt = r.getCreatedDate() == null ? null : r.getCreatedDate().toInstant().toString();
 		return new ReleaseView(r.getUuid(), productView, page, rows.size(), summary, constituents.size(), evaluated,
-			hiddenReleases, hiddenRecords.size(), pendingInventory, notAnalysableInventory, List.copyOf(reasons));
+			hiddenReleases, hiddenRecords.size(), pendingInventory, notAnalysableInventory, List.copyOf(reasons),
+			inventoryCount, undeclaredCount, createdAt);
+	}
+
+	/**
+	 * Adds one counting constituent's packages to {@code undeclaredByPackage}: each inventory purl's
+	 * canonical form, undeclared (true) unless a shown row of the constituent that is not carried names
+	 * the purl in either form; a package undeclared in any constituent stays undeclared (SAFE-56 3.1).
+	 */
+	private static void countPackages(ReleaseLevels levels, Map<String, Boolean> undeclaredByPackage) {
+		Set<String> covered = new HashSet<>();
+		for (AppliedLevel level : levels.levels()) {
+			if (level.carried() || level.record().getStatus() != RecordStatus.ACTIVE) continue;
+			String purl = level.record().getComponentPurl();
+			if (purl != null) covered.add(purl);
+		}
+		for (String p : levels.inventorySbomPurls()) {
+			String key = SafetyContextService.canonicalOrSelf(p);
+			boolean uncovered = !covered.contains(p) && !covered.contains(key);
+			undeclaredByPackage.merge(key, uncovered, Boolean::logicalOr);
+		}
 	}
 
 	/** The component, read once per distinct uuid for the request. */

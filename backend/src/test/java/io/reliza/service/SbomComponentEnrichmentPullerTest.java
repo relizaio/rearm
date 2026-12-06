@@ -3,6 +3,7 @@
 */
 package io.reliza.service;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
@@ -14,6 +15,8 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -22,6 +25,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -472,5 +477,174 @@ class SbomComponentEnrichmentPullerTest {
 		// terminal reason but NEVER the unpullable one before 3 consecutive.
 		verify(sbomComponentRepository, org.mockito.Mockito.never())
 				.markEnrichmentTerminal(any(), eq("OWN_BOM_UNPULLABLE"));
+	}
+
+	// ---------------- rows whose key keeps the letter case of the upload ----------------
+
+	/**
+	 * One pull of one BOM over {@code rows}, the organization's rows, of which {@code candidates} belong to the BOM.
+	 * The repository answers only the rows whose key or name is asked for, and each candidate can be marked.
+	 */
+	private void pull(List<ParsedBomComponent> components, List<SbomComponent> candidates, List<SbomComponent> rows) {
+		when(rebomService.isEnrichmentConfigured(ORG)).thenReturn(true);
+		when(sbomComponentRepository.findUnenrichedMatchableByOrgOrdered(eq(ORG.toString()), anyInt()))
+				.thenReturn(candidates);
+		UUID bomId = UUID.randomUUID();
+		for (SbomComponent c : candidates) {
+			wireComponentToBom(c, bomId);
+			lenient().when(sbomComponentRepository.findById(c.getUuid())).thenReturn(Optional.of(c));
+		}
+		when(rebomService.getBomMetadataById(bomId, ORG)).thenReturn(meta(RebomService.EnrichmentStatus.COMPLETED));
+		when(rebomService.parseBom(bomId, ORG)).thenReturn(new ParsedBom(components, List.of()));
+		when(sbomComponentRepository.findByOrgAndCanonicalPurlIn(eq(ORG.toString()), any())).thenAnswer(i -> {
+			Collection<String> keys = i.getArgument(1);
+			return rows.stream().filter(r -> keys.contains(r.getCanonicalPurl())).toList();
+		});
+		lenient().when(sbomComponentRepository.findCandidatesByOrgAndNames(eq(ORG), any())).thenAnswer(i -> {
+			Collection<String> names = i.getArgument(1);
+			return rows.stream().filter(r -> names.contains(r.getRecordData().get("name"))).toList();
+		});
+		lenient().when(sbomComponentRepository.markEnrichmentTerminal(any(), any())).thenReturn(1);
+		service.pullEnrichmentForOrg(ORG);
+	}
+
+	/** A stored row with rebom's name, as ingest writes it. */
+	private SbomComponent row(String canonicalPurl, String name) {
+		SbomComponent sc = comp(canonicalPurl);
+		sc.setRecordData(new HashMap<>(Map.of("name", name)));
+		return sc;
+	}
+
+	private static ParsedBomComponent uploaded(String rebomKey, String fullPurl, List<Map<String, Object>> licenses) {
+		return new ParsedBomComponent(rebomKey, fullPurl, "library", null, "n", "1.0", false, null, licenses);
+	}
+
+	@ParameterizedTest
+	@CsvSource({
+			"pkg:npm/JSONStream@1.3.5, jsonstream, pkg:npm/jsonstream@1.3.5, pkg:npm/JSONStream@1.3.5",
+			"pkg:npm/@Scope/Foo@1.0, foo, pkg:npm/%40scope/foo@1.0, pkg:npm/@Scope/Foo@1.0",
+			"pkg:npm/Foo@1.0%2Bx, foo, pkg:npm/foo@1.0+x, pkg:npm/Foo@1.0%2Bx",
+			"pkg:npm/%40Scope/Foo@1.0, foo, pkg:npm/%40scope/foo@1.0, pkg:npm/@Scope/Foo@1.0"})
+	void aRowUnderTheUploadedCaseIsEnrichedFromItsBom(String stored, String name, String rebomKey, String fullPurl) {
+		SbomComponent row = row(stored, name);
+
+		pull(List.of(uploaded(rebomKey, fullPurl, licenses("MIT"))), List.of(row), List.of(row));
+
+		assertNotNull(row.getEnrichedAt(), stored);
+		assertEquals(licenses("MIT"), row.getLicenses());
+		verify(sbomComponentRepository, never()).markEnrichmentTerminal(any(), any());
+	}
+
+	/** Another package of the organization whose name differs in case only is none of this BOM's business. */
+	@Test
+	void aRowThatDiffersInCaseOnlyIsNotTouched() {
+		SbomComponent upper = row("pkg:npm/JSONStream@1.3.5", "jsonstream");
+		SbomComponent lower = row("pkg:npm/jsonstream@1.3.5", "jsonstream");
+
+		pull(List.of(uploaded("pkg:npm/jsonstream@1.3.5", "pkg:npm/JSONStream@1.3.5", licenses("MIT"))),
+				List.of(upper), List.of(upper, lower));
+
+		assertNotNull(upper.getEnrichedAt());
+		assertNull(lower.getEnrichedAt());
+		assertNull(lower.getLicenses());
+		verify(sbomComponentRepository, never()).save(lower);
+	}
+
+	/**
+	 * A row of this BOM the sweep has not moved yet counts as enriched and keeps the licences it has. Once moved it
+	 * is not enriched (CanonicalQualifierSweepTest.aMoveThatOnlyChangesTheCaseIsEnrichedAgain) and the next pull gives
+	 * it the BOM's licences.
+	 */
+	@Test
+	void aRowTheSweepHasNotMovedYetGetsTheBomsLicencesOnceMoved() {
+		SbomComponent lower = row("pkg:npm/jsonstream@1.3.5", "jsonstream");
+		lower.setLicenses(licenses("ISC"));
+		List<ParsedBomComponent> bom =
+				List.of(uploaded("pkg:npm/jsonstream@1.3.5", "pkg:npm/JSONStream@1.3.5", licenses("MIT")));
+
+		pull(bom, List.of(lower), List.of(lower));
+
+		assertNotNull(lower.getEnrichedAt());
+		assertEquals(licenses("ISC"), lower.getLicenses());
+		verify(sbomComponentRepository, never()).markEnrichmentTerminal(any(), any());
+
+		// the row as the sweep writes it under the uploaded case: licences carried over, enriched_at not
+		SbomComponent moved = row("pkg:npm/JSONStream@1.3.5", "jsonstream");
+		moved.setLicenses(lower.getLicenses());
+
+		pull(bom, List.of(moved), List.of(moved));
+
+		assertNotNull(moved.getEnrichedAt());
+		assertEquals(licenses("MIT"), moved.getLicenses());
+	}
+
+	@Test
+	void twoPackagesThatDifferInCaseGetTheirOwnLicences() {
+		SbomComponent upper = row("pkg:npm/JSONStream@1.3.5", "jsonstream");
+		SbomComponent lower = row("pkg:npm/jsonstream@1.3.5", "jsonstream");
+
+		pull(List.of(uploaded("pkg:npm/jsonstream@1.3.5", "pkg:npm/JSONStream@1.3.5", licenses("MIT")),
+						uploaded("pkg:npm/jsonstream@1.3.5", "pkg:npm/jsonstream@1.3.5", licenses("ISC"))),
+				List.of(upper, lower), List.of(upper, lower));
+
+		assertEquals(licenses("MIT"), upper.getLicenses());
+		assertEquals(licenses("ISC"), lower.getLicenses());
+	}
+
+	/** Guard: a row that is not in its BOM is still marked. */
+	@Test
+	void aRowThatIsNotInItsBomIsStillMarked() {
+		SbomComponent row = row("pkg:npm/Gone@1.0", "gone");
+
+		pull(List.of(uploaded("pkg:npm/jsonstream@1.3.5", "pkg:npm/JSONStream@1.3.5", licenses("MIT"))),
+				List.of(row), List.of(row));
+
+		assertNull(row.getEnrichedAt());
+		verify(sbomComponentRepository).markEnrichmentTerminal(row.getUuid(), "OWN_BOM_PULLED_UNMATCHED");
+	}
+
+	/** A row of another SBOM in the same window is not matched against this SBOM's components. */
+	@Test
+	void aRowOfAnotherBomInTheWindowIsNotTouched() {
+		SbomComponent upper = row("pkg:npm/JSONStream@1.3.5", "jsonstream");
+		SbomComponent other = row("pkg:npm/jsonstream@1.3.5", "jsonstream");
+		List<SbomComponent> rows = List.of(upper, other);
+		UUID bomA = UUID.randomUUID();
+		UUID bomB = UUID.randomUUID();
+		wireComponentToBom(upper, bomA);
+		wireComponentToBom(other, bomB);
+		for (SbomComponent c : rows) lenient().when(sbomComponentRepository.findById(c.getUuid())).thenReturn(Optional.of(c));
+		when(rebomService.isEnrichmentConfigured(ORG)).thenReturn(true);
+		when(sbomComponentRepository.findUnenrichedMatchableByOrgOrdered(eq(ORG.toString()), anyInt())).thenReturn(rows);
+		when(rebomService.getBomMetadataById(bomA, ORG)).thenReturn(meta(RebomService.EnrichmentStatus.COMPLETED));
+		when(rebomService.getBomMetadataById(bomB, ORG)).thenReturn(meta(RebomService.EnrichmentStatus.PENDING));
+		when(rebomService.parseBom(bomA, ORG)).thenReturn(new ParsedBom(
+				List.of(uploaded("pkg:npm/jsonstream@1.3.5", "pkg:npm/JSONStream@1.3.5", licenses("MIT"))), List.of()));
+		when(sbomComponentRepository.findByOrgAndCanonicalPurlIn(eq(ORG.toString()), any())).thenAnswer(i -> {
+			Collection<String> keys = i.getArgument(1);
+			return rows.stream().filter(r -> keys.contains(r.getCanonicalPurl())).toList();
+		});
+		lenient().when(sbomComponentRepository.findCandidatesByOrgAndNames(eq(ORG), any())).thenAnswer(i -> {
+			Collection<String> names = i.getArgument(1);
+			return rows.stream().filter(r -> names.contains(r.getRecordData().get("name"))).toList();
+		});
+		lenient().when(sbomComponentRepository.markEnrichmentTerminal(any(), any())).thenReturn(1);
+
+		service.pullEnrichmentForOrg(ORG);
+
+		assertEquals(licenses("MIT"), upper.getLicenses());
+		assertNull(other.getEnrichedAt());
+		assertNull(other.getLicenses());
+	}
+
+	/** Neither key is a purl: two missing folded forms are no match, and the row is marked as not in its BOM. */
+	@Test
+	void twoKeysWithoutAFoldedFormDoNotMatch() {
+		SbomComponent row = row("cpe:2.3:a:other:z:2:*:*:*:*:*:*:*", "z");
+
+		pull(List.of(uploaded("cpe:2.3:a:vendor:y:1:*:*:*:*:*:*:*", null, licenses("MIT"))), List.of(row), List.of(row));
+
+		assertNull(row.getEnrichedAt());
+		verify(sbomComponentRepository).markEnrichmentTerminal(row.getUuid(), "OWN_BOM_PULLED_UNMATCHED");
 	}
 }

@@ -19,9 +19,9 @@ import io.reliza.model.EngineCheck;
 import io.reliza.model.ReleaseSbomRef;
 
 /**
- * FDAW-16 row 1: the reader takes the profile keyed fda, not the first, and exactly the ten REQUIRED ids in the
- * order of 3.5; it refuses an absent or doubled id and a verdict no failing check explains; an absent justified
- * reads 0.
+ * FDAW-16 row 1: the reader takes the profile keyed fda-premarket or its older name fda, not the first, and exactly
+ * the ten REQUIRED ids in the order of 3.5; it refuses an absent or doubled id and a verdict no failing check
+ * explains; an absent justified reads 0.
  */
 class CheckReportReaderTest {
 
@@ -146,6 +146,24 @@ class CheckReportReaderTest {
 				+ "{\"key\":\"fda\",\"verdict\":\"NOT_READY\",\"score\":72,\"checks\":[" + checks + "]}]}}")
 				.getBytes(StandardCharsets.UTF_8);
 		assertThrows(IllegalArgumentException.class, () -> CheckReportReader.read(bytes));
+	}
+
+	/** The profile reads under its name and its older one, and the build's check keeps the one found in the report. */
+	@Test
+	void jEachNameOfTheProfileReads() {
+		String old = new String(part("NOT_READY", fdaChecks(TEN, true)), StandardCharsets.UTF_8);
+		String now = old.replace("\"key\":\"fda\"", "\"key\":\"fda-premarket\"");
+		assertEquals("fda", CheckReportReader.read(old.getBytes(StandardCharsets.UTF_8)).profile());
+		assertEquals("fda-premarket", CheckReportReader.read(now.getBytes(StandardCharsets.UTF_8)).profile());
+	}
+
+	@Test
+	void kOneProfileUnderEachNameThrows() {
+		String one = new String(part("NOT_READY", fdaChecks(TEN, true)), StandardCharsets.UTF_8);
+		String both = one.replace("\"key\":\"cisa-2026\"", "\"key\":\"fda-premarket\"");
+		IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+				() -> CheckReportReader.read(both.getBytes(StandardCharsets.UTF_8)));
+		assertEquals("the engine report has two fda profiles", e.getMessage());
 	}
 
 	@Test

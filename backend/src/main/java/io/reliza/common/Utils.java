@@ -7,6 +7,7 @@ package io.reliza.common;
 import java.io.IOException;
 import java.io.InputStream;
 import java.security.DigestInputStream;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -28,6 +29,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -1529,6 +1531,41 @@ public class Utils {
 			}
 		}
 		return kept.length() > 0 ? head + "?" + kept : head;
+	}
+
+	/**
+	 * The canonical purl the canonical-form sweep gives a component: the one derived from the purl as uploaded when
+	 * that is another identity than {@code canonicalPurl} (rebom lower-cases some names), else {@code canonicalPurl}.
+	 */
+	public static String correctedCanonicalPurl(String exactPurl, String canonicalPurl) {
+		String want = canonicalizePurlPreservingEncoding(exactPurl);
+		return null != want && !purlsSemanticallyEqual(want, canonicalPurl) ? want : canonicalPurl;
+	}
+
+	/**
+	 * A purl without qualifiers and subpath, percent-decoded ({@code +} kept) and in lower case. Only for matching a
+	 * component to its own SBOM, where a key may differ in letter case and escapes; never for identity.
+	 *
+	 * @return the folded form; null, never an exception, when the input is null, no {@code pkg:} purl or has a broken
+	 *   escape. Two nulls are no match.
+	 */
+	public static String purlFoldedCoordinates(String purl) {
+		if (null == purl || !purl.startsWith(PURL_SCHEME_PREFIX)) return null;
+		try {
+			String decoded = URLDecoder.decode(withoutQualifiers(purl).replace("+", "%2B"), StandardCharsets.UTF_8);
+			// the decoder's mark for bytes that are no UTF-8: different ones would compare equal
+			return decoded.indexOf('\uFFFD') >= 0 ? null : decoded.toLowerCase(Locale.ROOT);
+		} catch (IllegalArgumentException e) {
+			return null;
+		}
+	}
+
+	/** The purl up to its qualifiers and subpath. */
+	public static String withoutQualifiers(String purl) {
+		int hash = purl.indexOf('#');
+		String base = hash >= 0 ? purl.substring(0, hash) : purl;
+		int q = base.indexOf('?');
+		return q >= 0 ? base.substring(0, q) : base;
 	}
 
 	/**

@@ -247,3 +247,75 @@ describe('SAFE-37 rulesSentences, purlNameVersion, columnsScrollX', () => {
         expect(columnsScrollX([])).toBe(0)
     })
 })
+
+// The count line, the live-view note and the unranked-scheme wording of the Safety tab.
+describe('undeclaredCountText (v1)', () => {
+    const c = (m: any, n: any, over: any = {}) => view.undeclaredCountText({ inventoryComponentCount: m, undeclaredComponentCount: n, ...over })
+
+    it('singular and plural forms', () => {
+        expect(c(12, 4)).toBe('4 of 12 components declare no safety level')
+        expect(c(12, 1)).toBe('1 of 12 components declares no safety level')
+        expect(c(12, 0)).toBe('0 of 12 components declare no safety level')
+        expect(c(1, 1)).toBe('1 of 1 component declares no safety level')
+        expect(c(1, 0)).toBe('0 of 1 component declare no safety level')
+    })
+
+    it('no line for 0 of 0, null counts or absent fields', () => {
+        expect(c(0, 0)).toBeNull()
+        expect(c(12, null)).toBeNull()
+        expect(c(null, 4)).toBeNull()
+        expect(view.undeclaredCountText({})).toBeNull()
+        expect(view.undeclaredCountText(null)).toBeNull()
+        expect(view.undeclaredCountText(undefined)).toBeNull()
+    })
+
+    it('adds the fixed qualifier only when INVENTORY_NOT_ANALYSABLE is listed', () => {
+        const na = { incompleteReasons: ['INVENTORY_NOT_ANALYSABLE'] }
+        expect(view.NOT_ANALYSABLE_COUNT_QUALIFIER)
+            .toBe('packages listed only in a BOM document that could not be analysed are not counted')
+        expect(c(12, 4, na)).toBe('4 of 12 components declare no safety level; packages listed only in a BOM document'
+            + ' that could not be analysed are not counted')
+        expect(c(1, 1, na)).toBe('1 of 1 component declares no safety level; packages listed only in a BOM document'
+            + ' that could not be analysed are not counted')
+        expect(c(12, 4, { incompleteReasons: ['HIDDEN_RELEASES', 'CONSTITUENT_CAP', 'INVENTORY_PENDING', 'READ_CAP'] }))
+            .toBe('4 of 12 components declare no safety level')
+        expect(c(0, 0, na)).toBeNull()
+        expect(c(null, null, na)).toBeNull()
+    })
+})
+
+describe('liveViewText (v2)', () => {
+    const FALLBACK = 'Live view, recomputed on every read; not part of finalized packages; levels accepted after this release'
+        + ' was created are included.'
+
+    it('names the UTC calendar date of the creation instant', () => {
+        expect(view.liveViewText('2026-03-04T23:30:00Z')).toBe('Live view, recomputed on every read; not part of finalized'
+            + ' packages; levels accepted after 2026-03-04 are included.')
+        expect(view.liveViewText('2026-03-04T23:30:00-05:00')).toBe('Live view, recomputed on every read; not part of'
+            + ' finalized packages; levels accepted after 2026-03-05 are included.')
+    })
+
+    it('falls back to a fixed text when the instant is absent or does not parse', () => {
+        expect(view.liveViewText(null)).toBe(FALLBACK)
+        expect(view.liveViewText(undefined)).toBe(FALLBACK)
+        expect(view.liveViewText('')).toBe(FALLBACK)
+        expect(view.liveViewText('not a date')).toBe(FALLBACK)
+    })
+})
+
+describe('summaryLine of a custom scheme (v3)', () => {
+    it('says "unranked scheme" with the labels, or alone without them', () => {
+        expect(view.UNRANKED_SCHEME_TEXT).toBe('unranked scheme')
+        expect(summaryLine({ schemeKey: 'CUSTOM:acme', level: null, levelRank: null, releaseCount: 0, unrankedLevels: ['Gold', 'Silver'] }))
+            .toBe('CUSTOM:acme: unranked scheme (Gold, Silver)')
+        expect(summaryLine({ schemeKey: 'CUSTOM:acme', level: null, levelRank: null, releaseCount: 0, unrankedLevels: [] }))
+            .toBe('CUSTOM:acme: unranked scheme')
+    })
+
+    it('leaves a ranked custom-scheme line and a predefined scheme with no ranked level as they were', () => {
+        expect(summaryLine({ schemeKey: 'acme-internal', level: null, levelRank: null, releaseCount: 0, unrankedLevels: ['Gold'] }))
+            .toBe('acme-internal: cannot be ranked (Gold)')
+        expect(summaryLine({ schemeKey: 'CUSTOM:acme', level: 'Gold', releaseCount: 1, unrankedLevels: [] }))
+            .toBe('CUSTOM:acme: Gold (1 release)')
+    })
+})

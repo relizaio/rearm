@@ -142,6 +142,29 @@ public interface ComponentRepository extends CrudRepository<Component, UUID> {
 	Integer lockTeaIdMint(@Param("lockNamespace") int lockNamespace, @Param("componentUuidAsString") String componentUuidAsString);
 
 	/**
+	 * Take the transaction lock that serializes check-and-create of an auto-created component on
+	 * one lookup key (TPF-275 3.3.1, ComponentService.autoCreateLockKey); released when the
+	 * transaction ends. Two-key form, {@code lockNamespace} = {@code AdvisoryLockKey.COMPONENT_AUTO_CREATE}.
+	 * The component raced for does not exist yet, so a row lock has nothing to hold.
+	 */
+	@Query(
+		value = """
+			SELECT 1 FROM (
+			  SELECT pg_advisory_xact_lock(:lockNamespace, hashtext(:key))
+			) AS locked
+			""",
+		nativeQuery = true)
+	Integer lockAutoCreate(@Param("lockNamespace") int lockNamespace, @Param("key") String key);
+
+	/** This transaction's {@code lock_timeout}, to set back after a bounded lock wait. */
+	@Query(value = "SELECT current_setting('lock_timeout')", nativeQuery = true)
+	String currentLockTimeout();
+
+	/** Bound how long this transaction waits for any lock (transaction-local, as VersionAssignmentRepository's). */
+	@Query(value = "SELECT set_config('lock_timeout', :timeout, true)", nativeQuery = true)
+	String setLocalLockTimeout(@Param("timeout") String timeout);
+
+	/**
 	 * The component's TEA id mint (TEA-5 round 4, decision 24): one conditional statement that sets
 	 * the one JSON key where it is null and touches no other column (no revision, no last-updated
 	 * date, no audit row). Answers the rows updated, 1 or 0.

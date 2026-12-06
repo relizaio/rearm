@@ -786,6 +786,9 @@
                                             </n-space>
                                         </div>
                                     </n-tab-pane>
+                                    <n-tab-pane name="safetyClass" tab="Safety class" v-if="safetyClassSupported && !isDocument">
+                                        <ComponentSafetyClassPane :component-uuid="componentUuid" :device-class="componentData?.deviceClass || 'NONE'" />
+                                    </n-tab-pane>
                                     <n-tab-pane name="tea" tab="TEA" v-if="teaProfilesAvailable(myUser.installationType)">
                                         <!-- Every edition (CE: the one `default` SBOM profile). Shown to everyone,
                                              writable by an admin, as the Guards tab. -->
@@ -1583,6 +1586,8 @@ import SbomProfileOverrides from './SbomProfileOverrides.vue'
 import PackageSettingsEditor from './PackageSettingsEditor.vue'
 import DeviceStatementSetupLine from './DeviceStatementSetupLine.vue'
 import MedicalDeviceSetupStatus from './MedicalDeviceSetupStatus.vue'
+import ComponentSafetyClassPane from './ComponentSafetyClassPane.vue'
+import { loadComponentSafetyClasses } from '@/utils/componentSafetyClass'
 import ProductSubmissionsPanel from './ProductSubmissionsPanel.vue'
 import { regulatoryPackagesAvailable } from '@/utils/packageSettings'
 import { submissionsAvailable } from '@/utils/submissions'
@@ -1638,6 +1643,8 @@ onMounted(async () => {
     await loadTeaBanner()
     // Never throws (it catches every read error), so the settings modal below always opens.
     await loadComponentLicense()
+    // Never throws: whether this backend serves the manufacturer-assigned safety class.
+    await loadSafetyClassSupport()
     // Initialize component settings modal from URL query parameter after data is loaded
     if (route.query.componentSettingsView === 'true') {
         await openComponentSettings()
@@ -1952,6 +1959,19 @@ async function loadSetupStatus (): Promise<void> {
 
 const deviceWindowDirty: ComputedRef<boolean> = computed((): boolean =>
     deviceWindow.eos !== deviceWindowBaseline.eos || deviceWindow.eol !== deviceWindowBaseline.eol)
+
+// The manufacturer-assigned safety class pane: its own capability only (the backend serving the
+// field), on any component or product that is not a document.
+const safetyClassSupported: Ref<boolean> = ref(false)
+
+async function loadSafetyClassSupport (): Promise<void> {
+    if (!componentUuid) return
+    try {
+        safetyClassSupported.value = (await loadComponentSafetyClasses(graphqlClient as any, componentUuid)).supported
+    } catch (e: any) {
+        safetyClassSupported.value = false
+    }
+}
 
 async function loadDeviceWindow (): Promise<void> {
     if (!componentUuid) return
@@ -2341,6 +2361,7 @@ function visibleSettingsTabs (): string[] {
     const pro = myUser.installationType !== 'OSS'
     return [SETTINGS_DEFAULT_TAB, 'licenseSupplier',
         ...(deviceWindowSupported.value ? ['device'] : []),
+        ...(safetyClassSupported.value && !isDocument.value ? ['safetyClass'] : []),
         ...(teaProfilesAvailable(myUser.installationType) ? ['tea', 'sbomProfiles'] : []),
         ...(regulatoryPackagesAvailable(myUser.installationType) && fdaSwitch.value.offered ? ['regulatory'] : []),
         ...(pro && !isDocument.value ? ['outputTriggers', 'Input Events'] : []),
