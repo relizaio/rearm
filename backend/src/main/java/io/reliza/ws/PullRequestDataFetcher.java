@@ -48,6 +48,7 @@ import io.reliza.model.dto.ProgrammaticAuthContext;
 import io.reliza.service.AgentService;
 import io.reliza.service.AuthorizationService;
 import io.reliza.service.AuthorizationService.FreeformKeyVerification;
+import io.reliza.service.ComponentService;
 import io.reliza.service.GetComponentService;
 import io.reliza.service.GetOrganizationService;
 import io.reliza.service.GetSourceCodeEntryService;
@@ -75,6 +76,9 @@ public class PullRequestDataFetcher {
 
 	@Autowired
 	private GetComponentService getComponentService;
+
+	@Autowired
+	private ComponentService componentService;
 
 	@Autowired
 	private GetSourceCodeEntryService getSourceCodeEntryService;
@@ -166,8 +170,10 @@ public class PullRequestDataFetcher {
 		String repoPath = (String) input.get("repoPath");
 		String vcsDisplayName = (String) input.get("vcsDisplayName");
 
-		UUID componentId = io.reliza.common.Utils.resolveProgrammaticComponentId(
-				(String) input.get("component"), ahp);
+		// A uuid, or a unique name for an organization-scoped key (TPF-275 3.6); an unknown name is
+		// an error, with no fallback to the repository lookup below.
+		String componentReference = (String) input.get("component");
+		UUID componentId = componentService.resolveComponentReference(componentReference, ahp, authOrgUuid);
 
 		UUID targetVcs = null;
 		UUID resolvedOrg = null;
@@ -176,6 +182,11 @@ public class PullRequestDataFetcher {
 			final UUID compUuid = componentId;
 			resolvedComponent = getComponentService.getComponentData(compUuid)
 					.orElseThrow(() -> new RelizaException("Component not found: " + compUuid));
+			// D9, D12: a name sent with vcsUri must be the name of a component of that repository;
+			// with a uuid, vcsUri stays ignored
+			if (ComponentService.isNameReference(componentReference) && StringUtils.isNotBlank(vcsUri)) {
+				componentService.requireVcsUriOfComponent(resolvedComponent, vcsUri);
+			}
 			targetVcs = resolvedComponent.getVcs();
 			resolvedOrg = resolvedComponent.getOrg();
 			if (targetVcs == null) {

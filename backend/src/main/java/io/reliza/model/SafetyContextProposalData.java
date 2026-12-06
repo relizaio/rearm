@@ -53,7 +53,8 @@ public class SafetyContextProposalData extends SafetyContextData {
 	/**
 	 * Set by every reviewer rejection since SAFE-8 (single reject REVIEWED, bulk reject its mode's kind);
 	 * absent on older REJECTED rows and on the import-mode rejection of SAFE-3's recheck, both read as
-	 * REVIEWED.
+	 * REVIEWED. The rejected-level hold (SAFE-68) counts a kind-less rejection only with
+	 * {@code actedBy}, so the recheck's import-mode rejection does not hold.
 	 */
 	@JsonProperty("rejectKind") private RejectKind rejectKind;
 	/** The proposal that superseded this one (set with status SUPERSEDED; cleared by a restore). */

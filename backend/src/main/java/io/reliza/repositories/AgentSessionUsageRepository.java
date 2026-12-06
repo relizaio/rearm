@@ -3,6 +3,7 @@
 */
 package io.reliza.repositories;
 
+import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -84,6 +85,45 @@ public interface AgentSessionUsageRepository extends CrudRepository<AgentSession
 			nativeQuery = true)
 	List<TaskSessionLastReport> lastReportsForTasks(@Param("tasks") java.util.Collection<UUID> tasks,
 			@Param("from") ZonedDateTime from);
+
+	/**
+	 * The columns of a usage row that pricing reads (TPF-279), for a row attributed to a task. This list is the
+	 * contract with {@code ModelPricingService} and {@code AgentBudgetService.costOf}: a pricing rule that
+	 * starts reading another column of the row must be added here, or the board snapshot prices that row
+	 * without it. {@code recordData} is the row's {@code record_data} without its {@code raw} key, as text.
+	 */
+	interface TaskUsagePricingRow {
+		UUID getUuid();
+		UUID getTask();
+		UUID getModel();
+		String getHosting();
+		Instant getReportedAt();
+		Long getInputTokens();
+		Long getOutputTokens();
+		Long getCacheReadTokens();
+		Long getCacheWriteTokens();
+		Long getMaxRequestContextTokens();
+		Long getMinRequestContextTokens();
+		String getRecordData();
+	}
+
+	/**
+	 * The board's task-attributed usage rows as {@link TaskUsagePricingRow}s, in one statement (TPF-279): the
+	 * filter of {@link #findByBoard} less the coordinator seat's rows (no task), and no entity, so the raw
+	 * payload is neither read nor kept in the persistence context. What the board snapshot prices per poll.
+	 */
+	@Query(value = """
+			SELECT u.uuid AS "uuid", u.task AS "task", u.model AS "model", u.hosting AS "hosting",
+			       u.reported_at AS "reportedAt",
+			       u.input_tokens AS "inputTokens", u.output_tokens AS "outputTokens",
+			       u.cache_read_tokens AS "cacheReadTokens", u.cache_write_tokens AS "cacheWriteTokens",
+			       u.max_request_context_tokens AS "maxRequestContextTokens",
+			       u.min_request_context_tokens AS "minRequestContextTokens",
+			       CAST(u.record_data - 'raw' AS text) AS "recordData"
+			FROM rearm.agent_session_usages u
+			WHERE u.board = :board AND u.task IS NOT NULL
+			""", nativeQuery = true)
+	List<TaskUsagePricingRow> findTaskPricingRows(@Param("board") UUID board);
 
 	@Query(value = "SELECT * FROM rearm.agent_session_usages u "
 			+ "WHERE u.board = :board AND u.reported_at >= :from AND u.reported_at < :to",

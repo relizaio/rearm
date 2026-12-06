@@ -21,8 +21,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import io.reliza.ws.App;
 
 /**
- * SAFE-3 REQ-315: the partial index of the safety recheck sweep (migration "safety context sbom
- * pending idx", asserted by description and index name, never by number) indexes the release uuid
+ * SAFE-3 REQ-315: the partial index of the safety recheck sweep (migration "safety context",
+ * asserted by description and index name, never by number) indexes the release uuid
  * of PENDING SBOM_PENDING proposals only, and the sweep's query ({@link
  * VariableQueries#FIND_RELEASES_WITH_SBOM_PENDING}, EXPLAINed from the constant itself) is planned on
  * it: a partial index is usable only when the query's WHERE implies the index predicate.
@@ -37,7 +37,7 @@ class SafetyContextSweepIndexTest {
 	@Test
 	void theMigrationAppliedOnceAndTheIndexIsPartialOnPendingSbomPending() {
 		List<Map<String, Object>> applied = jdbc.queryForList("SELECT version, success FROM public.flyway_schema_history"
-				+ " WHERE description = 'safety context sbom pending idx'");
+				+ " WHERE description = 'safety context'");
 		assertEquals(1, applied.size(), applied.toString());
 		assertEquals(Boolean.TRUE, applied.get(0).get("success"), applied.toString());
 

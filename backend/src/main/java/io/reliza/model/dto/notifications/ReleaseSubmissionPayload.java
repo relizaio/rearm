@@ -53,8 +53,8 @@ public record ReleaseSubmissionPayload(
     /**
      * The tolerant reader of {@code act} (FDAW-31 3.9): {@code CREATED} and {@code RESUBMITTED} read as
      * FINALIZE, {@code WITHDRAWN} and {@code CANCELLED} as CANCEL (an instance of the old build may write
-     * them after V120 ran), a {@link SubmissionActKind} name as itself, and anything else (another
-     * string, a number, an object) as null. Case-sensitive, as V120 is.
+     * them after V107 ran), a {@link SubmissionActKind} name as itself, and anything else (another
+     * string, a number, an object) as null. Case-sensitive, as V107 is.
      */
     public static final class ActReader extends StdDeserializer<SubmissionActKind> {
 

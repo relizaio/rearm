@@ -120,6 +120,7 @@ import io.reliza.service.CanonicalContentPolicy.RearmDigest;
 import io.reliza.service.CanonicalContentPolicy.RearmDigestState;
 import io.reliza.service.CanonicalContentPolicy.ResolutionFacts;
 import io.reliza.service.CanonicalContentPolicy.ResolutionSkip;
+import io.reliza.util.BackoffPolicy;
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -913,11 +914,8 @@ private static int currentReconcileFailureCount(Release r) {
 							"parse returned no components");
 					continue;
 				}
-				Map<String, List<Map<String, Object>>> licByCanonical = new LinkedHashMap<>();
-				for (ParsedBomComponent pc : parsed.components()) {
-					if (pc == null || pc.canonicalPurl() == null) continue;
-					licByCanonical.putIfAbsent(pc.canonicalPurl(), pc.licenses());
-				}
+				Map<String, List<Map<String, Object>>> licByCanonical = licensesByRowKey(
+						parsed.components(), candidatesByBom.getOrDefault(bomId, List.of()));
 				int[] stamped = self.stampEnrichedLicenses(orgUuid, licByCanonical);
 				t.byteStamped += stamped[0];
 				t.coordStamped += stamped[1];
@@ -977,6 +975,48 @@ private static int currentReconcileFailureCount(Release r) {
 				t.pullAttempted, t.pullOk, t.parseNull, t.parseErr,
 				t.byteStamped, t.coordStamped, t.strikeMatched, t.strikeUnpullable, pullFailureCounts.size(),
 				t.msWindow, t.msTwin, t.msResolve, t.msPullLoop);
+	}
+
+	/**
+	 * The licences of a pulled BOM by the canonical purl of the rows that carry its components. The canonical-form
+	 * sweep keeps the letter case of the upload and rebom's canonical does not, so a component is listed under the
+	 * sweep's key and not under rebom's, which can be another package's.
+	 *
+	 * <p>A candidate row of this BOM that still has no entry gets one under its own key: the licences of the component
+	 * with its coordinates, or, when only rebom's lower-cased canonical matches it, an empty list. An empty list marks
+	 * the row enriched and leaves its licences as they are. A row with no entry is not in its BOM.
+	 */
+	static Map<String, List<Map<String, Object>>> licensesByRowKey(List<ParsedBomComponent> components,
+			List<SbomComponent> candidates) {
+		Map<String, List<Map<String, Object>>> byKey = new LinkedHashMap<>();
+		for (ParsedBomComponent pc : components) {
+			if (pc == null || pc.canonicalPurl() == null) continue;
+			byKey.putIfAbsent(Utils.correctedCanonicalPurl(pc.fullPurl(), pc.canonicalPurl()), pc.licenses());
+		}
+		List<String> missing = candidates.stream().map(SbomComponent::getCanonicalPurl)
+				.filter(key -> key != null && !byKey.containsKey(key)).distinct().toList();
+		if (missing.isEmpty()) return byKey;
+
+		Map<String, List<Map<String, Object>>> byCoordinates = new HashMap<>();
+		byKey.forEach((key, licenses) -> {
+			String coordinates = Utils.purlSemanticKey(Utils.withoutQualifiers(key));
+			if (coordinates != null) byCoordinates.putIfAbsent(coordinates, licenses == null ? List.of() : licenses);
+		});
+		Set<String> folded = new HashSet<>();
+		for (ParsedBomComponent pc : components) {
+			String form = pc == null ? null : Utils.purlFoldedCoordinates(pc.canonicalPurl());
+			if (form != null) folded.add(form);
+		}
+		for (String key : missing) {
+			String coordinates = Utils.purlSemanticKey(Utils.withoutQualifiers(key));
+			String form = Utils.purlFoldedCoordinates(key);
+			if (coordinates != null && byCoordinates.containsKey(coordinates)) {
+				byKey.put(key, byCoordinates.get(coordinates));
+			} else if (form != null && folded.contains(form)) {
+				byKey.put(key, List.of());
+			}
+		}
+		return byKey;
 	}
 
 	/**
@@ -1965,7 +2005,7 @@ private static int currentReconcileFailureCount(Release r) {
 	}
 
 	// ===================================================================
-	// Repair job for map rows written before V125 (REQ-1213)
+	// Repair job for map rows written before V109 (REQ-1213)
 	// ===================================================================
 
 	/** Keyset cursor of the repair job over the null rows; in memory, the drain's thread only. */
@@ -2202,7 +2242,7 @@ private static int currentReconcileFailureCount(Release r) {
 							p.getOrg(), p.getCanonicalArtifactUuid());
 				}
 				// Stamped only after a clean pass - on failure the marker stays below
-				// the current version so the next tick retries this canonical.
+				// the current version so a later tick retries this canonical.
 				artifactCanonicalMapRepository.markCanonicalFormVerified(
 						p.getCanonicalArtifactUuid(), CANONICAL_FORM_VERSION);
 				if (repaired > 0) {
@@ -2212,7 +2252,21 @@ private static int currentReconcileFailureCount(Release r) {
 			} catch (Exception e) {
 				log.error("Stale-canonical sweep failed for canonical artifact {} (org {}): {}",
 						p.getCanonicalArtifactUuid(), p.getOrg(), e.getMessage(), e);
+				delayCanonicalFormRetry(p);
 			}
+		}
+	}
+
+	/** Space the retries of a canonical whose verification failed; called after its transaction rolled back. */
+	private void delayCanonicalFormRetry(PendingCanonicalForm p) {
+		try {
+			int failures = artifactCanonicalMapRepository.findCanonicalFormFailureCount(
+					p.getOrg(), p.getCanonicalArtifactUuid()) + 1;
+			artifactCanonicalMapRepository.recordCanonicalFormFailure(p.getOrg(), p.getCanonicalArtifactUuid(),
+					BackoffPolicy.canonicalFormSkipSeconds(failures));
+		} catch (Exception e) {
+			log.error("Could not record the failed sweep of canonical artifact {} (org {}): {}",
+					p.getCanonicalArtifactUuid(), p.getOrg(), e.getMessage(), e);
 		}
 	}
 
@@ -2252,7 +2306,9 @@ private static int currentReconcileFailureCount(Release r) {
 			if (want != null && current != null
 					&& !Utils.purlsSemanticallyEqual(want, current.getCanonicalPurl())) {
 				UUID target = resolveCorrectedCanonical(orgUuid, want, current, resolved);
-				if (target != null && !target.equals(r.getSbomComponentUuid())) {
+				// An SBOM maps a component once (artifact_sbom_components_unique). componentUuids holds the
+				// components its rows have or are getting, so a row that would be a second one stays put.
+				if (target != null && !target.equals(r.getSbomComponentUuid()) && componentUuids.add(target)) {
 					r.setSbomComponentUuid(target);
 					changed = true;
 					repaired++;
@@ -2278,6 +2334,10 @@ private static int currentReconcileFailureCount(Release r) {
 	 * enrichment gate until the puller happened to stamp it, opening a coverage gap
 	 * and a burst of {@code [SYNTHETIC-STALL]} noise. This inherits the same
 	 * fill-once approximation {@code stampEnrichedLicenses} already documents.
+	 *
+	 * <p>Not {@code enriched_at} when the new canonical differs from the seed's only in letter case or escapes
+	 * ({@link #onlyCaseOrEscapesDiffer}): the puller may have stamped the seed from its BOM without licences, as a
+	 * row that still waits for this move, and the new row then takes its licences on the next pull.
 	 */
 	private UUID resolveCorrectedCanonical(
 			UUID orgUuid, String canonicalPurl, SbomComponent seed, Map<String, UUID> cache) {
@@ -2309,7 +2369,8 @@ private static int currentReconcileFailureCount(Release r) {
 		created.setIdentities(retargetIdentities(
 				seed.getIdentities(), seed.getCanonicalPurl(), canonicalPurl));
 		created.setLicenses(seed.getLicenses());
-		created.setEnrichedAt(seed.getEnrichedAt());
+		created.setEnrichedAt(onlyCaseOrEscapesDiffer(seed.getCanonicalPurl(), canonicalPurl)
+				? null : seed.getEnrichedAt());
 		stampTerminalIfUnmatchablePurlType(created);
 		try {
 			created = sbomComponentRepository.save(created);
@@ -2322,6 +2383,16 @@ private static int currentReconcileFailureCount(Release r) {
 		}
 		cache.put(canonicalPurl, created.getUuid());
 		return created.getUuid();
+	}
+
+	/**
+	 * Whether two purls are other coordinates that differ only in letter case or escapes; qualifiers do not count.
+	 */
+	static boolean onlyCaseOrEscapesDiffer(String a, String b) {
+		String folded = Utils.purlFoldedCoordinates(a);
+		if (folded == null || !folded.equals(Utils.purlFoldedCoordinates(b))) return false;
+		return !Objects.equals(Utils.purlSemanticKey(Utils.withoutQualifiers(a)),
+				Utils.purlSemanticKey(Utils.withoutQualifiers(b)));
 	}
 
 	/**

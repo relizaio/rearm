@@ -1473,6 +1473,25 @@ public class ReleaseDatafetcher {
 		return created;
 	}
 
+	/**
+	 * Authorize a programmatic write to an existing component: an RBAC key by RESOURCE / COMPONENT /
+	 * WRITE on it, any other key by the historic types (COMPONENT, ORGANIZATION_RW). Called for a
+	 * component the first resolution found, and for one the second resolution under the creation
+	 * lock found (TPF-275 D4).
+	 */
+	private AuthorizationResponse authorizeForExistingComponent(AuthHeaderParse ahp, ComponentData cd) throws RelizaException {
+		if (ahp.isRbacKey()) {
+			FreeformKeyVerification fkv = authorizationService.isFreeformKeyAuthorizedForObjectGraphQL(
+					ahp, PermissionFunction.RESOURCE, PermissionScope.COMPONENT, cd.getUuid(),
+					List.of(cd), CallType.WRITE);
+			AuthorizationResponse ar = AuthorizationResponse.initialize(InitType.ALLOW);
+			ar.setWhoUpdated(fkv.whoUpdated());
+			return ar;
+		}
+		return authorizationService.isApiKeyAuthorized(ahp, List.of(ApiTypeEnum.COMPONENT, ApiTypeEnum.ORGANIZATION_RW),
+				cd.getOrg(), CallType.WRITE, cd);
+	}
+
 	private ReleaseData createReleaseFromProgrammaticInput(Map<String, Object> progReleaseInput, String path,
 			ProgrammaticAuthContext authCtx, VerifiedProgrammaticKey vk, boolean deferAutoIntegrate)
 			throws IOException, RelizaException, Exception {
@@ -1503,7 +1522,7 @@ public class ReleaseDatafetcher {
 				componentService.resolveComponentResolutionFromInput(progReleaseInput, authCtx);
 		switch (componentResolution.status()) {
 			case FOUND -> componentId = componentResolution.componentId();
-			case AMBIGUOUS -> throw new RelizaException("Component cannot be resolved: " + componentResolution.detail());
+			case AMBIGUOUS -> throw ComponentService.resolutionRefusal(componentResolution);
 			case NOT_FOUND -> {
 				Boolean createComponentIfMissing = (Boolean) progReleaseInput.get("createComponentIfMissing");
 				if (Boolean.TRUE.equals(createComponentIfMissing)) {
@@ -1511,7 +1530,7 @@ public class ReleaseDatafetcher {
 					ComponentService.logWillCreate(componentResolution);
 				} else {
 					ComponentService.logResolutionFailed(componentResolution);
-					throw new RelizaException("Component cannot be resolved: " + componentResolution.detail());
+					throw ComponentService.resolutionRefusal(componentResolution);
 				}
 			}
 		}
@@ -1521,23 +1540,12 @@ public class ReleaseDatafetcher {
 		String perspectiveStr = (String) progReleaseInput.get("perspective");
 		UUID perspectiveUuid = StringUtils.isNotEmpty(perspectiveStr) ? UUID.fromString(perspectiveStr) : null;
 
-		List<ApiTypeEnum> supportedApiTypes = Arrays.asList(ApiTypeEnum.COMPONENT, ApiTypeEnum.ORGANIZATION_RW);
 		Optional<ComponentData> ocd = (componentId != null) ? getComponentService.getComponentData(componentId) : Optional.empty();
 		RelizaObject ro = ocd.isPresent() ? ocd.get() : null;
 
 		AuthorizationResponse ar = AuthorizationResponse.initialize(InitType.FORBID);
 		if (null != ro) {
-			// Existing component. Accept the historic key types (COMPONENT, ORGANIZATION_RW),
-			// or a FREEFORM key whose permissions cover this component (org/perspective/component scope).
-			if (ahp.isRbacKey()) {
-				FreeformKeyVerification fkv = authorizationService.isFreeformKeyAuthorizedForObjectGraphQL(
-						ahp, PermissionFunction.RESOURCE, PermissionScope.COMPONENT, ro.getUuid(),
-						List.of(ro), CallType.WRITE);
-				ar = AuthorizationResponse.initialize(InitType.ALLOW);
-				ar.setWhoUpdated(fkv.whoUpdated());
-			} else {
-				ar = authorizationService.isApiKeyAuthorized(ahp, supportedApiTypes, ro.getOrg(), CallType.WRITE, ro);
-			}
+			ar = authorizeForExistingComponent(ahp, ocd.get());
 		} else if (perspectiveUuid != null) {
 			// Component will be created and assigned to a perspective. Required scope on the
 			// API key is WRITE on the perspective (FREEFORM keys), or any broader scope that
@@ -1585,12 +1593,6 @@ public class ReleaseDatafetcher {
 
 		// If component was not resolved, create it now (authorization was done earlier)
 		if (componentId == null) {
-			String vcsUri = (String) progReleaseInput.get("vcsUri");
-			String repoPath = (String) progReleaseInput.get("repoPath");
-			String vcsDisplayName = (String) progReleaseInput.get("vcsDisplayName");
-			String versionSchema = (String) progReleaseInput.get("createComponentVersionSchema");
-			String featureBranchVersionSchema = (String) progReleaseInput.get("createComponentFeatureBranchVersionSchema");
-			String componentNameOverride = (String) progReleaseInput.get("createComponentName");
 			// Extract vcsType from sourceCodeEntry if provided
 			VcsType vcsType = null;
 			@SuppressWarnings("unchecked")
@@ -1603,19 +1605,22 @@ public class ReleaseDatafetcher {
 			}
 			// A refused creation is a client error nothing else logs (TPF-250):
 			// log it once with the call's facts and rethrow the same exception.
+			ComponentService.AutoCreateResult created;
 			try {
-				ComponentData newComponent = componentService.createComponentFromVcsUri(authOrgUuid, vcsUri, repoPath, vcsDisplayName, vcsType, versionSchema, featureBranchVersionSchema, componentNameOverride, ar.getWhoUpdated());
-				componentId = newComponent.getUuid();
-				if (perspectiveUuid != null) {
-					componentService.setPerspectives(componentId, List.of(perspectiveUuid), ar.getWhoUpdated());
-					ocd = getComponentService.getComponentData(componentId);
-				} else {
-					ocd = Optional.of(newComponent);
-				}
+				created = componentService.createComponentIfStillMissing(progReleaseInput, authCtx, perspectiveUuid, vcsType,
+						ar.getWhoUpdated());
 			} catch (RelizaException e) {
 				ComponentService.logAutoCreateFailed(componentResolution, authOrgUuid, e);
 				throw e;
 			}
+			if (created.outcome() == ComponentService.AutoCreateOutcome.FOUND_EXISTING) {
+				// Another call created it while this one waited for the lock (TPF-275 D4): authorized
+				// to create says nothing about writing a component another call made, so authorize
+				// as for any existing component before anything is written; a perspective is ignored.
+				ar = authorizeForExistingComponent(ahp, created.component());
+			}
+			componentId = created.component().getUuid();
+			ocd = Optional.of(created.component());
 		}
 		
 		BranchData bd = resolveAddReleaseProgrammaticBranchData(componentId, (String) progReleaseInput.get(CommonVariables.BRANCH_FIELD),
@@ -1893,14 +1898,12 @@ public class ReleaseDatafetcher {
 		SourceCodeEntryData targetSce = (toSce || null != createArtifactInput.sce())
 				? releaseService.resolveReleaseSourceCodeEntry(rd, (String) artifactInput.get("sce")) : null;
 
-		MultipartFile multipartFile = null;
-		if (artifact != null && artifact.containsKey("file")) {
-			multipartFile = (MultipartFile) artifact.get("file");
-			
-		}
+		// TPF-281 (D3): the backstop refuses a marker beside a file the multipart resolver did not unpack
+		MultipartFile multipartFile = null == artifact ? null : UnpackedUpload.fileOf(artifact);
 
-		if (artifact != null && multipartFile != null) {
-			artifact.remove("file");
+		if (artifact != null) {
+			artifact.remove(CommonVariables.ARTIFACT_FILE_FIELD);
+			artifact.remove(CommonVariables.FILE_COMPRESSION_FIELD);
 		}
 
 		if (null == artifact) throw new RelizaException("artifactInput.artifact: required");

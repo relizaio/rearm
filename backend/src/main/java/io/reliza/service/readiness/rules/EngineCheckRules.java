@@ -15,7 +15,7 @@ import io.reliza.service.readiness.ReadinessVerbs;
 /**
  * Rows 1 to 10 of FDAW-16 3.5 as one literal table, each row a bean of {@link EngineCheckRule}; the order is ten
  * times the row number. {@link #ENGINE_IDS} is the ten engine ids in that order, what the check report reader takes
- * from the engine's fda profile.
+ * from the engine's fda-premarket profile.
  */
 @Configuration
 public class EngineCheckRules {

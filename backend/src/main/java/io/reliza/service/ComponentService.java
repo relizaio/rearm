@@ -3,14 +3,18 @@
 */
 package io.reliza.service;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -26,6 +30,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,6 +46,7 @@ import io.reliza.common.CommonVariables.VisibilitySetting;
 import io.reliza.common.LogSafe;
 import io.reliza.common.Utils;
 import io.reliza.common.VcsType;
+import io.reliza.exceptions.ComponentCreationContendedException;
 import io.reliza.exceptions.ComponentRevisionConflictException;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.model.ApiKey.ApiTypeEnum;
@@ -50,6 +56,8 @@ import io.reliza.model.BranchData.BranchType;
 import io.reliza.model.Component;
 import io.reliza.model.ComponentData;
 import io.reliza.model.ComponentLock;
+import io.reliza.model.ComponentData.DeclaredSafetyClass;
+import io.reliza.model.DeclaredSafetyClasses;
 import io.reliza.model.RearmIdentifier;
 import io.reliza.model.SupportTextBounds;
 import io.reliza.model.DeclarativeProvenance;
@@ -137,6 +145,12 @@ public class ComponentService {
 	@Autowired
 	@Lazy
 	private TeaProfileService teaProfileService;
+
+	// The bean's own proxy, so the transaction of lockResolveAndCreate applies when
+	// createComponentIfStillMissing calls it (TPF-275 3.3, D13).
+	@Autowired
+	@Lazy
+	private ComponentService self;
 
 	private static final Logger log = LoggerFactory.getLogger(ComponentService.class);
 			
@@ -232,21 +246,39 @@ public class ComponentService {
 	 * surrounding whitespace.
 	 */
 	static ComponentData pickUniqueByName(Collection<ComponentData> candidates, String name) throws RelizaException {
+		List<ComponentData> hits = selectByName(candidates, name);
+		if (hits.isEmpty()) {
+			throw new RelizaException(unknownNameText(name));
+		}
+		if (hits.size() > 1) {
+			throw ambiguousName(name, hits);
+		}
+		return hits.get(0);
+	}
+
+	/**
+	 * The selection behind {@link #pickUniqueByName} and the name branch of
+	 * {@link #resolveComponentResolutionFromInput} (TPF-275 3.1): the blank refusal
+	 * first, then every non-archived candidate whose trimmed name equals the trimmed
+	 * {@code name} ignoring case. Never throws for the number of hits.
+	 */
+	static List<ComponentData> selectByName(Collection<ComponentData> candidates, String name) throws RelizaException {
 		if (StringUtils.isBlank(name)) throw new RelizaException("Component name must not be empty");
 		String wanted = name.trim();
-		List<ComponentData> hits = candidates.stream()
+		return candidates.stream()
 				.filter(c -> c.getStatus() != StatusEnum.ARCHIVED)
 				.filter(c -> null != c.getName() && c.getName().trim().equalsIgnoreCase(wanted))
 				.collect(Collectors.toList());
-		if (hits.isEmpty()) {
-			throw new RelizaException("No active component or product named '" + wanted + "' in this organization");
-		}
-		if (hits.size() > 1) {
-			throw new RelizaException("Component name '" + wanted + "' is ambiguous: " + hits.size()
-					+ " active components or products carry it (" + hits.stream().map(c -> c.getUuid().toString()).collect(Collectors.joining(", "))
-					+ "); use the uuid");
-		}
-		return hits.get(0);
+	}
+
+	private static String unknownNameText(String name) {
+		return "No active component or product named '" + name.trim() + "' in this organization";
+	}
+
+	private static RelizaException ambiguousName(String name, List<ComponentData> hits) {
+		return new RelizaException("Component name '" + name.trim() + "' is ambiguous: " + hits.size()
+				+ " active components or products carry it (" + hits.stream().map(c -> c.getUuid().toString()).collect(Collectors.joining(", "))
+				+ "); use the uuid");
 	}
 
 	/**
@@ -259,16 +291,47 @@ public class ComponentService {
 	 * mismatch rules are unchanged.
 	 */
 	public UUID resolveComponentReference(String reference, CommonVariables.AuthHeaderParse ahp, UUID orgUuid) throws RelizaException {
-		if (StringUtils.isNotEmpty(reference) && !isUuidReference(reference)) {
-			if (null == ahp || ApiTypeEnum.COMPONENT == ahp.getType()) {
-				throw new RelizaException("A component name cannot be used with a component-scoped API key; pass the uuid or omit it");
-			}
-			if (null == orgUuid) {
-				throw new RelizaException("Component name lookup requires an organization-scoped API key");
-			}
+		if (isNameReference(reference)) {
+			refuseNameLookupWithout(ahp, orgUuid);
 			return resolveUniqueComponentUuidByName(orgUuid, reference);
 		}
 		return Utils.resolveProgrammaticComponentId(reference, ahp);
+	}
+
+	/** The two refusals of a name reference before any lookup: a component-scoped key, and no organization. */
+	private static void refuseNameLookupWithout(CommonVariables.AuthHeaderParse ahp, UUID orgUuid) throws RelizaException {
+		if (null == ahp || ApiTypeEnum.COMPONENT == ahp.getType()) {
+			throw new RelizaException("A component name cannot be used with a component-scoped API key; pass the uuid or omit it");
+		}
+		if (null == orgUuid) {
+			throw new RelizaException("Component name lookup requires an organization-scoped API key");
+		}
+	}
+
+	/**
+	 * A programmatic component reference that is a name: not empty and not a uuid. A reference
+	 * of spaces only is a name (and refused as a blank one by the name selection).
+	 */
+	public static boolean isNameReference(String reference) {
+		return StringUtils.isNotEmpty(reference) && !isUuidReference(reference);
+	}
+
+	/**
+	 * The strict repository check of a component against a {@code vcsUri} the caller sent
+	 * (TPF-275 D9, D12): refused when the component has no VCS repository (a component created
+	 * without one, or a product), when {@code vcsUri} names no registered repository of the
+	 * component's organization, and when it names another one than the component's.
+	 */
+	public void requireVcsUriOfComponent(ComponentData cd, String vcsUri) throws RelizaException {
+		if (null == cd.getVcs()) throw vcsUriMismatch();
+		Optional<VcsRepositoryData> vcsRepoData = vcsRepositoryService.getVcsRepositoryDataByUri(cd.getOrg(), vcsUri);
+		if (vcsRepoData.isEmpty() || !vcsRepoData.get().getUuid().equals(cd.getVcs())) {
+			throw vcsUriMismatch();
+		}
+	}
+
+	private static RelizaException vcsUriMismatch() {
+		return new RelizaException("VCS URI does not match component's VCS repository");
 	}
 
 	static boolean isUuidReference(String reference) {
@@ -1150,6 +1213,35 @@ public class ComponentService {
 		return ComponentData.dataFromRecord(saveComponent(c, Utils.dataToRecord(cd), wu));
 	}
 
+	static final String SAFETY_CLASS_BOARD_DOCUMENT = "A board document has no safety class";
+	static final String SAFETY_CLASS_ARCHIVED = "This component is archived: its safety class cannot be declared";
+	static final String SAFETY_CLASS_CAP = "This component already has " + DeclaredSafetyClasses.MAX_DECLARATIONS
+			+ " safety class declarations, the most it can hold";
+
+	/**
+	 * Appends one manufacturer declaration of a safety class (SAFE-58 3.3) under the component's row lock:
+	 * earlier entries are kept unchanged; a board document, an archived component and a component that
+	 * already holds {@link DeclaredSafetyClasses#MAX_DECLARATIONS} entries are refused with nothing written.
+	 * {@code declaredBy} is the caller and {@code declaredAt} the server's UTC instant; neither is an input.
+	 * The one save that writes the list ({@link SafetyClassWrite#WRITE}); authorisation is the caller's.
+	 */
+	@Transactional
+	public ComponentData declareSafetyClass(UUID componentUuid, DeclaredSafetyClasses.Validated v, UUID declaredBy,
+			WhoUpdated wu) throws RelizaException {
+		Component c = lockedComponentRow(componentUuid)
+				.orElseThrow(() -> new RelizaException("Component not found"));
+		ComponentData cd = ComponentData.dataFromRecord(c);
+		if (ComponentKind.BOARD_DOCUMENT == cd.getKind()) throw new RelizaException(SAFETY_CLASS_BOARD_DOCUMENT);
+		if (StatusEnum.ARCHIVED == cd.getStatus()) throw new RelizaException(SAFETY_CLASS_ARCHIVED);
+		List<DeclaredSafetyClass> list = new ArrayList<>(cd.getDeclaredSafetyClasses());
+		if (list.size() >= DeclaredSafetyClasses.MAX_DECLARATIONS) throw new RelizaException(SAFETY_CLASS_CAP);
+		list.add(new DeclaredSafetyClass(v.scheme().key(), v.level(), v.reason(), v.riskFileReference(), declaredBy,
+				DateTimeFormatter.ISO_INSTANT.format(Instant.now().truncatedTo(ChronoUnit.MILLIS))));
+		cd.setDeclaredSafetyClasses(list);
+		return ComponentData.dataFromRecord(saveComponent(c, Utils.dataToRecord(cd), wu, WiringWrite.CARRY,
+				SafetyClassWrite.WRITE));
+	}
+
 	/**
 	 * The component's TEA-facing id, minted on the first call and returned unchanged after that
 	 * (task TEA-2). Its production caller is the first TEA publication of the component (task
@@ -1218,18 +1310,32 @@ public class ComponentService {
 	 */
 	enum WiringWrite { CARRY, WRITE }
 
+	/**
+	 * How a whole-record save treats the manufacturer's declared safety classes (SAFE-58 3.3): {@code CARRY}
+	 * writes the locked row's list back over the caller's record (absent stays absent), so a save prepared
+	 * from a stale copy cannot drop or rewrite a declaration; {@code WRITE} writes the caller's list and is
+	 * used only by {@link #declareSafetyClass}.
+	 */
+	enum SafetyClassWrite { CARRY, WRITE }
+
 	/** The keys {@link WiringWrite#CARRY} writes back from the locked row. */
 	static final List<String> WIRING_KEYS = List.of(CommonVariables.NAME_FIELD, "approvalPolicy", "outputTriggers",
 			"releaseInputTriggers", "globalInputEventRefs");
 
 	@Transactional
 	private Component saveComponent (Component p, Map<String,Object> recordData, WhoUpdated wu) throws RelizaException {
-		return saveComponent(p, recordData, wu, WiringWrite.CARRY);
+		return saveComponent(p, recordData, wu, WiringWrite.CARRY, SafetyClassWrite.CARRY);
 	}
 
 	@Transactional
 	private Component saveComponent (Component p, Map<String,Object> recordData, WhoUpdated wu, WiringWrite mode)
 			throws RelizaException {
+		return saveComponent(p, recordData, wu, mode, SafetyClassWrite.CARRY);
+	}
+
+	@Transactional
+	private Component saveComponent (Component p, Map<String,Object> recordData, WhoUpdated wu, WiringWrite mode,
+			SafetyClassWrite safetyClassMode) throws RelizaException {
 		// let's add some validation here
 		// per schema version 0 we require that schema version 0 has name and organization
 		if (null == recordData || recordData.isEmpty() || 
@@ -1241,7 +1347,7 @@ public class ComponentService {
 		
 		Optional<Component> op = getComponentService.getComponent(p.getUuid());
 		if (op.isPresent()) {
-			recordData = withStoredKeys(recordData, repository.lockRowForUpdate(p.getUuid()), mode);
+			recordData = withStoredKeys(recordData, repository.lockRowForUpdate(p.getUuid()), mode, safetyClassMode);
 			auditService.createAndSaveAuditRecord(TableName.COMPONENTS, p);
 			p.setRevision(p.getRevision() + 1);
 			p.setLastUpdatedDate(ZonedDateTime.now());
@@ -1252,13 +1358,14 @@ public class ComponentService {
 	}
 
 	/**
-	 * The caller's record with the locked row's TEA id, and in {@link WiringWrite#CARRY} mode its
-	 * five wiring keys, in place of the caller's (absent stays absent). A row that is gone leaves
-	 * the record as the caller sent it, without a TEA id.
+	 * The caller's record with the locked row's TEA id, in {@link WiringWrite#CARRY} mode its
+	 * five wiring keys, and in {@link SafetyClassWrite#CARRY} mode its declared safety classes, in
+	 * place of the caller's (absent stays absent). A row that is gone leaves the record as the
+	 * caller sent it, without a TEA id.
 	 */
 	@SuppressWarnings("unchecked")
 	static Map<String, Object> withStoredKeys(Map<String, Object> recordData, Optional<String> storedJson,
-			WiringWrite mode) {
+			WiringWrite mode, SafetyClassWrite safetyClassMode) {
 		Map<String, Object> stored = storedJson.map(json -> (Map<String, Object>) Utils.OM.readValue(json, Map.class))
 				.orElse(Map.of());
 		Object teaUuid = stored.get(CommonVariables.TEA_UUID_FIELD);
@@ -1268,6 +1375,13 @@ public class ComponentService {
 			for (String key : WIRING_KEYS) {
 				if (stored.containsKey(key)) out.put(key, stored.get(key));
 				else out.remove(key);
+			}
+		}
+		if (SafetyClassWrite.CARRY == safetyClassMode && storedJson.isPresent()) {
+			if (stored.containsKey(DeclaredSafetyClasses.RECORD_KEY)) {
+				out.put(DeclaredSafetyClasses.RECORD_KEY, stored.get(DeclaredSafetyClasses.RECORD_KEY));
+			} else {
+				out.remove(DeclaredSafetyClasses.RECORD_KEY);
 			}
 		}
 		return out;
@@ -1499,7 +1613,7 @@ public class ComponentService {
 	 * log it (TPF-250); null when no VCS lookup was made.
 	 */
 	public static record ComponentResolution(ComponentResolutionStatus status, UUID componentId, String detail,
-			VcsLookup lookup) {
+			VcsLookup lookup, ResolvedBy resolvedBy) {
 		/**
 		 * The organization, the vcsUri as the lookup was given it (already
 		 * normalized, no user part of an http(s) URI), the repoPath, and the VCS
@@ -1507,18 +1621,53 @@ public class ComponentService {
 		 */
 		public static record VcsLookup(UUID orgUuid, String vcsUri, String repoPath, UUID vcsUuid) {}
 
+		/**
+		 * Which lookup produced the outcome (TPF-275 3.1): a name reference, the
+		 * repository and path lookup, or anything else (a uuid, no lookup at all).
+		 * {@link ComponentService#resolutionRefusal} answers a not-found by NAME
+		 * unprefixed.
+		 */
+		public static enum ResolvedBy { NAME, VCS_PATH, OTHER }
+
 		public static ComponentResolution found(UUID componentId) {
-			return new ComponentResolution(ComponentResolutionStatus.FOUND, componentId, null, null);
+			return new ComponentResolution(ComponentResolutionStatus.FOUND, componentId, null, null, ResolvedBy.OTHER);
+		}
+		public static ComponentResolution foundByName(UUID componentId) {
+			return new ComponentResolution(ComponentResolutionStatus.FOUND, componentId, null, null, ResolvedBy.NAME);
+		}
+		public static ComponentResolution foundByVcsPath(UUID componentId) {
+			return new ComponentResolution(ComponentResolutionStatus.FOUND, componentId, null, null, ResolvedBy.VCS_PATH);
 		}
 		public static ComponentResolution notFound(String detail) {
-			return new ComponentResolution(ComponentResolutionStatus.NOT_FOUND, null, detail, null);
+			return new ComponentResolution(ComponentResolutionStatus.NOT_FOUND, null, detail, null, ResolvedBy.OTHER);
+		}
+		public static ComponentResolution notFoundByName(String detail) {
+			return new ComponentResolution(ComponentResolutionStatus.NOT_FOUND, null, detail, null, ResolvedBy.NAME);
+		}
+		public static ComponentResolution notFoundByVcsPath(String detail) {
+			return new ComponentResolution(ComponentResolutionStatus.NOT_FOUND, null, detail, null, ResolvedBy.VCS_PATH);
 		}
 		public static ComponentResolution ambiguous(String detail) {
-			return new ComponentResolution(ComponentResolutionStatus.AMBIGUOUS, null, detail, null);
+			return new ComponentResolution(ComponentResolutionStatus.AMBIGUOUS, null, detail, null, ResolvedBy.OTHER);
+		}
+		public static ComponentResolution ambiguousByVcsPath(String detail) {
+			return new ComponentResolution(ComponentResolutionStatus.AMBIGUOUS, null, detail, null, ResolvedBy.VCS_PATH);
 		}
 		public ComponentResolution withLookup(VcsLookup vcsLookup) {
-			return new ComponentResolution(status, componentId, detail, vcsLookup);
+			return new ComponentResolution(status, componentId, detail, vcsLookup, resolvedBy);
 		}
+	}
+
+	/**
+	 * The exception a resolver throws for a resolution that fails its call (TPF-275 3.1, D1):
+	 * a not-found by NAME carries the unknown-name text as it is, every other not-found or
+	 * ambiguous outcome today's {@code Component cannot be resolved: <detail>}.
+	 */
+	public static RelizaException resolutionRefusal(ComponentResolution r) {
+		if (r.status() == ComponentResolutionStatus.NOT_FOUND && r.resolvedBy() == ComponentResolution.ResolvedBy.NAME) {
+			return new RelizaException(r.detail());
+		}
+		return new RelizaException("Component cannot be resolved: " + r.detail());
 	}
 
 	/**
@@ -1564,7 +1713,7 @@ public class ComponentService {
 		log.debug("Found {} components for vcsUuid={}, orgUuid={}, repoPath={}", components.size(), vcsUuid, orgUuid, repoPath);
 
 		if (components.isEmpty()) {
-			return ComponentResolution.notFound(String.format(
+			return ComponentResolution.notFoundByVcsPath(String.format(
 				"Component not found for VCS UUID '%s' and repo path '%s'", vcsUuid, repoPath));
 		}
 
@@ -1574,12 +1723,12 @@ public class ComponentService {
 				.collect(java.util.stream.Collectors.joining(", "));
 			log.error("Multiple components found (ambiguous): vcsUuid={}, orgUuid={}, repoPath={}, count={}, componentIds={}", 
 				vcsUuid, orgUuid, repoPath, components.size(), componentIds);
-			return ComponentResolution.ambiguous(String.format(
+			return ComponentResolution.ambiguousByVcsPath(String.format(
 				"Multiple components found for VCS UUID '%s' and repo path '%s'. Component IDs: %s. Please use component UUID instead.", 
 				vcsUuid, repoPath, componentIds));
 		}
 
-		return ComponentResolution.found(components.get(0).getUuid());
+		return ComponentResolution.foundByVcsPath(components.get(0).getUuid());
 	}
 
 	/**
@@ -1630,14 +1779,33 @@ public class ComponentService {
 	 * AMBIGUOUS} (duplicate registrations for the same VCS + repoPath) must fail
 	 * the call rather than mint another duplicate. Genuine errors that are not
 	 * resolution outcomes (wrong key type, VCS/component mismatch) still throw.
+	 *
+	 * <p>A name reference (TPF-275 3.1): the two refusals of {@link #resolveComponentReference},
+	 * then the name selection (the blank refusal first). No hit is a NOT_FOUND by NAME with the
+	 * unknown-name text, so a creating caller may create under that name; more than one hit
+	 * throws the ambiguity text and never creates. With {@code vcsUri} the one hit must be a
+	 * component of that repository, one with no repository and a product included (D12,
+	 * {@link #requireVcsUriOfComponent}). A uuid keeps today's check, which compares only when
+	 * the component has a repository.
 	 */
 	public ComponentResolution resolveComponentResolutionFromInput(Map<String, Object> inputMap, ProgrammaticAuthContext authCtx) throws RelizaException {
 		CommonVariables.AuthHeaderParse ahp = authCtx == null ? null : authCtx.ahp();
 		UUID orgUuid = authCtx == null ? null : authCtx.orgUuid();
 		String vcsUri = Utils.normalizeVcsUri((String) inputMap.get("vcsUri"));
 		String repoPath = (String) inputMap.get("repoPath");
+		String reference = (String) inputMap.get(CommonVariables.COMPONENT_FIELD);
 
-		UUID componentId = resolveComponentReference((String) inputMap.get(CommonVariables.COMPONENT_FIELD), ahp, orgUuid);
+		if (isNameReference(reference)) {
+			refuseNameLookupWithout(ahp, orgUuid);
+			List<ComponentData> hits = selectByName(
+					listComponentDataByOrganization(orgUuid, ComponentType.COMPONENT, ComponentType.PRODUCT), reference);
+			if (hits.isEmpty()) return ComponentResolution.notFoundByName(unknownNameText(reference));
+			if (hits.size() > 1) throw ambiguousName(reference, hits);
+			if (vcsUri != null) requireVcsUriOfComponent(hits.get(0), vcsUri);
+			return ComponentResolution.foundByName(hits.get(0).getUuid());
+		}
+
+		UUID componentId = Utils.resolveProgrammaticComponentId(reference, ahp);
 
 		if (null == componentId &&
 			!(ApiTypeEnum.ORGANIZATION_RW == ahp.getType()
@@ -1648,16 +1816,12 @@ public class ComponentService {
 
 		// If componentId is already resolved, use it directly
 		if (null != componentId) {
-			// If vcsUri is also provided, validate it matches the component's VCS
+			// If vcsUri is also provided, validate it matches the component's VCS; for a uuid
+			// only when the component has one (a uuid cannot be given to something else).
 			if (vcsUri != null) {
 				Optional<ComponentData> ocd = getComponentService.getComponentData(componentId);
 				if (ocd.isPresent() && ocd.get().getVcs() != null) {
-					// Use the component's organization to look up VCS repository
-					UUID componentOrgUuid = ocd.get().getOrg();
-					Optional<VcsRepositoryData> vcsRepoData = vcsRepositoryService.getVcsRepositoryDataByUri(componentOrgUuid, vcsUri);
-					if (vcsRepoData.isEmpty() || !vcsRepoData.get().getUuid().equals(ocd.get().getVcs())) {
-						throw new RelizaException("VCS URI does not match component's VCS repository");
-					}
+					requireVcsUriOfComponent(ocd.get(), vcsUri);
 				}
 			}
 			return ComponentResolution.found(componentId);
@@ -1699,14 +1863,37 @@ public class ComponentService {
 		// VCS row is stored in this form, and deriving the component NAME from a
 		// lesser form leaked '.git' into names (e.g. 'repo.git-alpha').
 		String cleanVcsUri = Utils.cleanVcsUri(Utils.normalizeVcsUri(vcsUri));
+		UUID vcsUuid = provisionVcsRepositoryForCreation(orgUuid, cleanVcsUri, vcsDisplayName, vcsType, wu);
+		return createComponentOnRepository(orgUuid, vcsUuid, cleanVcsUri, repoPath, componentNameOverride,
+				versionSchema, featureBranchVersionSchema, wu);
+	}
 
-		// Find or create the VCS repository, committed in its own transaction: the
-		// source code entry the caller records next is created in a REQUIRES_NEW
-		// transaction that validates the repository and cannot see a row still
-		// uncommitted in the caller's (PFA-1). The display name names a new row only.
+	/**
+	 * Find or create the VCS repository, committed in its own transaction: the source code entry
+	 * the caller records next is created in a REQUIRES_NEW transaction that validates the
+	 * repository and cannot see a row still uncommitted in the caller's (PFA-1). The display name
+	 * names a new row only.
+	 *
+	 * <p>TPF-275 D8: two first builds on one unregistered repository provision it at once; the
+	 * loser's insert fails on the unique index inside its own transaction, which has already
+	 * rolled back when the exception gets here, and one more call finds the row the other one
+	 * committed. A second violation propagates.
+	 */
+	private UUID provisionVcsRepositoryForCreation(UUID orgUuid, String cleanVcsUri, String vcsDisplayName, VcsType vcsType,
+			WhoUpdated wu) {
 		VcsType effectiveVcsType = (vcsType != null) ? vcsType : VcsType.GIT;
-		UUID vcsUuid = vcsRepositoryService.provisionVcsRepository(orgUuid, cleanVcsUri, vcsDisplayName, effectiveVcsType, wu);
+		try {
+			return vcsRepositoryService.provisionVcsRepository(orgUuid, cleanVcsUri, vcsDisplayName, effectiveVcsType, wu);
+		} catch (DataIntegrityViolationException e) {
+			log.error("VCS repository provisioning collided with a concurrent one, provisioning once more : orgUuid={}", orgUuid, e);
+			return vcsRepositoryService.provisionVcsRepository(orgUuid, cleanVcsUri, vcsDisplayName, effectiveVcsType, wu);
+		}
+	}
 
+	/** The creation of an auto-created component on a provisioned repository (name override, else the derived name). */
+	private ComponentData createComponentOnRepository(UUID orgUuid, UUID vcsUuid, String cleanVcsUri, String repoPath,
+			String componentNameOverride, String versionSchema, String featureBranchVersionSchema, WhoUpdated wu)
+			throws RelizaException {
 		// Create component (use override name if provided, otherwise resolve from VCS URI)
 		String componentName = StringUtils.isNotEmpty(componentNameOverride)
 			? componentNameOverride
@@ -1724,6 +1911,158 @@ public class ComponentService {
 		
 		Component component = createComponent(cpd, wu);
 		return ComponentData.dataFromRecord(component);
+	}
+
+	/** What {@link #createComponentIfStillMissing} did: created the component, or found one another call created. */
+	public static enum AutoCreateOutcome {
+		CREATED,
+		/**
+		 * The second resolution under the lock found a component: another call created it
+		 * meanwhile. The caller authorizes the call for it as for any existing component before
+		 * it writes anything (TPF-275 D4); the creation authorization does not carry over.
+		 */
+		FOUND_EXISTING
+	}
+
+	public static record AutoCreateResult(AutoCreateOutcome outcome, ComponentData component) {}
+
+	/** The text of a lock wait that ended without the lock (TPF-275 3.3.3). */
+	public static final String AUTO_CREATE_CONTENDED_TEXT =
+			"Component creation for this name or repository path is in progress in another request; retry";
+
+	/** TPF-275 D7: how long a creating call waits for the lock of its lookup key; never "0" (no bound for Postgres). */
+	static final String AUTO_CREATE_LOCK_TIMEOUT = "30s";
+
+	private volatile String autoCreateLockTimeout = AUTO_CREATE_LOCK_TIMEOUT;
+
+	/**
+	 * Tests only: shorten the lock wait of {@link #lockResolveAndCreate}, and set it back with
+	 * {@link #AUTO_CREATE_LOCK_TIMEOUT}. A blank value and any value that reads as zero are
+	 * refused: for Postgres zero means no bound.
+	 */
+	public void setAutoCreateLockTimeoutForTests(String timeout) {
+		if (StringUtils.isBlank(timeout) || timeout.trim().matches("0+\\s*[a-zA-Z]*")) {
+			throw new IllegalArgumentException("the auto-create lock wait must be bounded");
+		}
+		this.autoCreateLockTimeout = timeout.trim();
+	}
+
+	public String getAutoCreateLockTimeout() {
+		return autoCreateLockTimeout;
+	}
+
+	/**
+	 * The lock key of a creating call's lookup (TPF-275 3.3.1): two calls the lookup would answer
+	 * with the same component always build the same key. A name reference is
+	 * {@code <org>|name|<folded name>}, the name trimmed and folded code point by code point the
+	 * way {@link String#equalsIgnoreCase} compares; otherwise {@code <org>|path|<repository>|<path>}
+	 * with the repository canonical and in lower case and a null, empty or {@code .} path as the
+	 * empty text. Never logged.
+	 */
+	public static String autoCreateLockKey(UUID org, String reference, String vcsUri, String repoPath) {
+		if (isNameReference(reference)) {
+			StringBuilder folded = new StringBuilder();
+			reference.trim().codePoints()
+					.map(cp -> Character.toLowerCase(Character.toUpperCase(cp)))
+					.forEach(folded::appendCodePoint);
+			return org + "|name|" + folded;
+		}
+		String repository = StringUtils.isBlank(vcsUri) ? "" : Utils.canonicalVcsUri(vcsUri).toLowerCase(Locale.ROOT);
+		String path = (null == repoPath || repoPath.isEmpty() || ".".equals(repoPath)) ? "" : repoPath;
+		return org + "|path|" + repository + "|" + path;
+	}
+
+	/**
+	 * The only place {@code getNewVersionProgrammatic}, {@code addReleaseProgrammatic} and
+	 * {@code addReleasesProgrammatic} create a component (TPF-275 3.3), called by a caller already
+	 * authorized to create after its first resolution found nothing. Not transactional:
+	 * <ol>
+	 * <li>the refusals before anything is written: a reference of spaces only, a creation without
+	 * {@code vcsUri} (D3), a {@code createComponentName} other than the name reference (D2);</li>
+	 * <li>the repository is provisioned, with the retry of D8, before the lock and outside the
+	 * transaction that takes it (D13), so on the {@code getNewVersionProgrammatic} path a creating
+	 * call uses one pooled connection from start to end, holding the lock or waiting for it;</li>
+	 * <li>{@link #lockResolveAndCreate} through the bean's proxy: lock, second resolution, create
+	 * only if still missing.</li>
+	 * </ol>
+	 * Never call it from a {@code REQUIRES_NEW} transaction nested in a request that may already
+	 * hold the lock: the inner connection would wait for the outer one, which Postgres cannot see
+	 * as a deadlock.
+	 */
+	public AutoCreateResult createComponentIfStillMissing(Map<String, Object> inputMap, ProgrammaticAuthContext authCtx,
+			UUID perspectiveUuid, VcsType vcsType, WhoUpdated wu) throws RelizaException {
+		UUID orgUuid = null == authCtx ? null : authCtx.orgUuid();
+		if (null == orgUuid) throw new IllegalArgumentException("a component is created in the organization of the key");
+		String reference = (String) inputMap.get(CommonVariables.COMPONENT_FIELD);
+		String vcsUri = (String) inputMap.get("vcsUri");
+		boolean byName = isNameReference(reference);
+		if (byName && StringUtils.isBlank(reference)) throw new RelizaException("Component name must not be empty");
+		if (StringUtils.isBlank(vcsUri)) {
+			throw new RelizaException("createComponentIfMissing needs vcsUri: a component is created on a repository");
+		}
+		String createComponentName = (String) inputMap.get("createComponentName");
+		if (byName && StringUtils.isNotBlank(createComponentName)
+				&& !createComponentName.trim().equalsIgnoreCase(reference.trim())) {
+			throw new RelizaException("createComponentName '" + createComponentName + "' does not match the component reference '"
+					+ reference.trim() + "': a component created through a name reference takes the reference as its name");
+		}
+		String cleanVcsUri = Utils.cleanVcsUri(Utils.normalizeVcsUri(vcsUri));
+		UUID vcsUuid = provisionVcsRepositoryForCreation(orgUuid, cleanVcsUri, (String) inputMap.get("vcsDisplayName"), vcsType, wu);
+		return self.lockResolveAndCreate(inputMap, authCtx, vcsUuid, perspectiveUuid, wu);
+	}
+
+	/**
+	 * Steps 3 and 4 of {@link #createComponentIfStillMissing}, called only by it through the
+	 * bean's proxy. Begins the transaction on the {@code getNewVersionProgrammatic} path, where
+	 * component, base branch and perspective then commit together and the commit releases the
+	 * lock; joins the release transaction of {@code addReleaseProgrammatic} and
+	 * {@code addReleasesProgrammatic}, which holds the lock to its end (D6).
+	 *
+	 * <p>Takes the advisory lock of the call's lookup key with a bounded wait (30 seconds, D7),
+	 * the transaction's previous {@code lock_timeout} set back once the lock is held; a wait that
+	 * ends without the lock is {@link ComponentCreationContendedException}. The same transaction
+	 * may take one key twice (re-entrant); a batch naming one new component twice finds it on its
+	 * second input's first resolution and does not get here. Then resolves again with
+	 * {@link #resolveComponentResolutionFromInput} (native lookups, so a component another call
+	 * committed is seen): FOUND answers {@link AutoCreateOutcome#FOUND_EXISTING}, AMBIGUOUS throws,
+	 * NOT_FOUND creates on {@code vcsUuid}. Provisions nothing.
+	 */
+	@Transactional(rollbackFor = RelizaException.class)
+	public AutoCreateResult lockResolveAndCreate(Map<String, Object> inputMap, ProgrammaticAuthContext authCtx,
+			UUID vcsUuid, UUID perspectiveUuid, WhoUpdated wu) throws RelizaException {
+		UUID orgUuid = authCtx.orgUuid();
+		String reference = (String) inputMap.get(CommonVariables.COMPONENT_FIELD);
+		String vcsUri = (String) inputMap.get("vcsUri");
+		String repoPath = (String) inputMap.get("repoPath");
+		String previousLockTimeout = repository.currentLockTimeout();
+		repository.setLocalLockTimeout(autoCreateLockTimeout);
+		try {
+			repository.lockAutoCreate(AdvisoryLockKey.COMPONENT_AUTO_CREATE.getQueryVal(),
+					autoCreateLockKey(orgUuid, reference, vcsUri, repoPath));
+		} catch (PessimisticLockingFailureException e) {
+			// the transaction is aborted: no statement, the restore included, can run in it any more
+			throw new ComponentCreationContendedException(AUTO_CREATE_CONTENDED_TEXT, e);
+		}
+		repository.setLocalLockTimeout(previousLockTimeout);
+
+		ComponentResolution resolution = resolveComponentResolutionFromInput(inputMap, authCtx);
+		switch (resolution.status()) {
+			case FOUND -> {
+				ComponentData existing = getComponentService.getComponentData(resolution.componentId())
+						.orElseThrow(() -> new RelizaException("Component " + resolution.componentId() + " not found"));
+				return new AutoCreateResult(AutoCreateOutcome.FOUND_EXISTING, existing);
+			}
+			case AMBIGUOUS -> throw resolutionRefusal(resolution);
+			default -> { /* NOT_FOUND: create below */ }
+		}
+		String componentName = isNameReference(reference) ? reference.trim() : (String) inputMap.get("createComponentName");
+		ComponentData created = createComponentOnRepository(orgUuid, vcsUuid, Utils.cleanVcsUri(Utils.normalizeVcsUri(vcsUri)),
+				repoPath, componentName, (String) inputMap.get("createComponentVersionSchema"),
+				(String) inputMap.get("createComponentFeatureBranchVersionSchema"), wu);
+		if (null != perspectiveUuid) setPerspectives(created.getUuid(), List.of(perspectiveUuid), wu);
+		ComponentData stored = getComponentService.getComponentData(created.getUuid())
+				.orElseThrow(() -> new RelizaException("Component " + created.getUuid() + " not found"));
+		return new AutoCreateResult(AutoCreateOutcome.CREATED, stored);
 	}
 	
 		
@@ -1765,7 +2104,7 @@ public class ComponentService {
 		// the call or the component is created (TPF-250): the result carries the facts.
 		Optional<VcsRepositoryData> vcsRepoData = vcsRepositoryService.getVcsRepositoryDataByUri(orgUuid, cleanVcsUri);
 		if (!vcsRepoData.isPresent()) {
-			return ComponentResolution.notFound("VCS repository " + cleanVcsUri + " not found in this organization")
+			return ComponentResolution.notFoundByVcsPath("VCS repository " + cleanVcsUri + " not found in this organization")
 					.withLookup(new ComponentResolution.VcsLookup(orgUuid, vcsUri, repoPath, null));
 		}
 
