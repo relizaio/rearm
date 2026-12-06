@@ -10,20 +10,23 @@ ARG TARGETOS
 # unpacked. To move it: change this value and both zip lines, with hashes from
 # <cdn>/rearm-download/<version>/sha256sums.txt (SCORE-7 design 3.5). The move needs an RO-1
 # correction, or once a release carries RO-1, a new entry for rebom-engine and rebom-tools
-# (FDAW-127). 26.11.14 is rearm-cli main 92133e51 (tree equal to the FDA branch's 946e9096;
-# FDAW-198). It replaced the FDAW-111 source pin at promotion (decision 190c, FDAW-196). It is built
-# on Go 1.26.11 (CVE-2026-97054) by rearm-cli's digest-pinned Dockerfile.exec. Keep
+# (FDAW-127). 26.12.2 is rearm-cli main 5c793b38 (rearm-cli#221: the scoring profile fda is named
+# fda-premarket, fda still accepted; FDA checker rule set 3). The release pin replaced the FDAW-111
+# source pin at promotion (decision 190c, FDAW-196). It is built on Go 1.26.11 (CVE-2026-97054) by
+# rearm-cli's digest-pinned Dockerfile.exec. Keep
 # test/fixtures/score/full.justified.cdx.json equal to the release commit's
 # internal/bomscore/testdata/full.justified.cdx.json.
 # The engine checks in the builder's tools RUN fail the build on another version or an older engine:
-# `rearm version` must print exactly this release. The fda report on
-# test/fixtures/score/full.self.cdx.json must carry both "skippedTypes" (SCORE-20) and
-# "selfComponentsSkipped" (SCORE-59; pinned by SCORE-60 ADR-2) and must carry
-# "ruleSetVersion": "2" (FDAW-75, FDAW-125; rule set 2 from FDAW-177/FDAW-159: the score counts present
-# elements only, and the report names the checks that rest on justifications only): a release with another fda rule set needs
+# `rearm version` must print exactly this release. The report on test/fixtures/score/full.self.cdx.json,
+# asked for under the older profile name fda, must carry both "skippedTypes" (SCORE-20) and
+# "selfComponentsSkipped" (SCORE-59; pinned by SCORE-60 ADR-2) and must carry "ruleSetVersion": "3"
+# (FDAW-75, FDAW-125; rule set 2 from FDAW-177/FDAW-159: the score counts present elements only, and
+# the report names the checks that rest on justifications only; rule set 3 is rule set 2 with the
+# profile's new name): a release with another FDA rule set needs
 # documentation_site/docs/workflows/fda-checker-rules.md replaced with its docs/fda-checker-rules.md,
-# and this number and the sum in documentation_site/Dockerfile changed, the fda report on
-# full.justified.cdx.json must carry a "justified" count of 1 or more (FDAW-13, FDAW-111), and
+# and this number and the sum in documentation_site/Dockerfile changed. The report on
+# full.justified.cdx.json, asked for under the new name fda-premarket, so the build tries both names,
+# must carry a "justified" count of 1 or more (FDAW-13, FDAW-111), and
 # the merge of the two engine-check fixtures (test/fixtures/merge/engine-check-a.cdx.json and
 # engine-check-b.cdx.json) must print `folds into root` on stderr (SCORE-67; pinned by SCORE-68 ADR-2).
 # The TEA operations run the CLI's machine mode (TPF-180 design 3.9): `rearm tea machine` without a
@@ -31,9 +34,9 @@ ARG TARGETOS
 # list verbs `products` and `components` (TPF-240) must each, without a flag, exit 2 with reason
 # USAGE and `--api-root is required`. Since TPF-255 and TPF-263 the BEAR enrich commands require the
 # URI (no default); rebom always passes --bearUri, so enrichment is unchanged. merge-boms and score
-# behave as in rearm-cli 26.10.15, so the "rearm-cli 26.10.15" behaviour notes in src/ and test/
-# still hold.
-ARG REARM_CLI_VERSION=26.11.14
+# behave as in rearm-cli 26.10.15 apart from the profile's new name, so the "rearm-cli 26.10.15"
+# behaviour notes in src/ and test/ still hold.
+ARG REARM_CLI_VERSION=26.12.2
 
 # October 2026 eMudhra CA compromise: the fixed Alpine bundle, and Node on it (--use-openssl-ca)
 # until FIXED_NODE is set in ci/trust-gate/trust-gate.mjs.
@@ -85,8 +88,8 @@ RUN wget https://d7ge14utcyki8.cloudfront.net/rearm-download/${REARM_CLI_VERSION
     rearm bomutils score --format json --profile fda --infile /tmp/engine-check.cdx.json > /tmp/engine-check.json && \
     grep -q '"skippedTypes"' /tmp/engine-check.json && \
     grep -q '"selfComponentsSkipped"' /tmp/engine-check.json && \
-    grep -q '"ruleSetVersion": "2"' /tmp/engine-check.json && \
-    rearm bomutils score --format json --profile fda --infile /tmp/engine-check-justified.cdx.json > /tmp/engine-check-justified.json && \
+    grep -q '"ruleSetVersion": "3"' /tmp/engine-check.json && \
+    rearm bomutils score --format json --profile fda-premarket --infile /tmp/engine-check-justified.cdx.json > /tmp/engine-check-justified.json && \
     grep -Eq '"justified": ?[1-9]' /tmp/engine-check-justified.json && \
     rearm bomutils merge-boms --name engine-check --version 1.0.0 --input-files /tmp/engine-check-a.cdx.json --input-files /tmp/engine-check-b.cdx.json --outfile /tmp/engine-check-merged.json 2> /tmp/engine-check-merge.err && \
     test -s /tmp/engine-check-merged.json && \

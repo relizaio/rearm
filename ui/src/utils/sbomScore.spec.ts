@@ -176,6 +176,11 @@ describe('fdaRuleSetOf and checkRerunHeader', () => {
     it('(c) empty string', () => expect(fdaRuleSetOf(report(fda({ ruleSetVersion: '' })))).toBeNull())
     it('(d) a number', () => expect(fdaRuleSetOf(report(fda({ ruleSetVersion: 1 })))).toBeNull())
     it('(e) two fda entries, both 1', () => expect(fdaRuleSetOf(report(fda({ ruleSetVersion: '1' }), fda({ ruleSetVersion: '1' })))).toBeNull())
+    it('reads both names of the profile, and refuses one entry under each', () => {
+        expect(fdaRuleSetOf(report(fda({ key: 'fda-premarket', ruleSetVersion: '3' }), cisa({})))).toBe('3')
+        expect(fdaRuleSetOf(report(fda({ ruleSetVersion: '2' }), cisa({})))).toBe('2')
+        expect(fdaRuleSetOf(report(fda({ key: 'fda-premarket', ruleSetVersion: '3' }), fda({ ruleSetVersion: '3' })))).toBeNull()
+    })
     it('(f) cisa-2026 with 9, fda without', () => expect(fdaRuleSetOf(report(cisa({ ruleSetVersion: '9' }), fda({})))).toBeNull())
     it('(g) not JSON, null JSON, a JSON string, profiles not an array: null, no throw; a null profile entry is skipped', () => {
         expect(fdaRuleSetOf('not json')).toBeNull()
@@ -229,7 +234,7 @@ describe('buildReleaseScoreVariables', () => {
             belongsTo: null,
             excludeCoverageTypes: null,
             excludeFileComponents: null,
-            profiles: ['cisa-2026', 'fda'],
+            profiles: ['cisa-2026', 'fda-premarket'],
         })
         expect('mediaType' in v).toBe(false)
     })
@@ -255,7 +260,7 @@ describe('buildReleaseScoreVariables', () => {
             includeSupportMetadata: null,
             includeInternalMetadata: null,
             excludeFileComponents: true,
-            profiles: ['cisa-2026', 'fda'],
+            profiles: ['cisa-2026', 'fda-premarket'],
         })
         expect('mediaType' in v).toBe(false)
     })
@@ -292,7 +297,7 @@ describe('buildReleaseScoreVariables', () => {
     it('returns a fresh profiles array each time', () => {
         const a = buildReleaseScoreVariables(defaults)
         a.profiles.push('x')
-        expect(buildReleaseScoreVariables(defaults).profiles).toEqual(['cisa-2026', 'fda'])
+        expect(buildReleaseScoreVariables(defaults).profiles).toEqual(['cisa-2026', 'fda-premarket'])
     })
 })
 
@@ -326,7 +331,7 @@ function abortError (): any {
 describe('classifySbomScoreError', () => {
     // T-7: every row of design 3.6.
     it.each([
-        ['UNKNOWN_PROFILE', 'The server does not know the profiles this UI asked for (cisa-2026, fda). Update the server. server says why', false],
+        ['UNKNOWN_PROFILE', 'The server does not know the profiles this UI asked for (cisa-2026, fda-premarket). Update the server. server says why', false],
         ['INPUT_TOO_LARGE', 'This SBOM is too large to score on this server. server says why', false],
         ['INPUT_REFUSED', 'The scoring engine cannot score this document: server says why', false],
         ['NOT_SCORABLE', 'This artifact is not a scorable SBOM: server says why', false],
