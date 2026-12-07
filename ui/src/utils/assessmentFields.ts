@@ -346,6 +346,115 @@ export function awarenessDateDisabled (ts: number, nowMs: number = Date.now()): 
     return cell > today
 }
 
+// ---- FDAW-227 3.4: the 30/60-day flag of an uncontrolled risk (Pro) ------------------------------------------------
+
+/** An uncontrolled risk: the record's mirror is EXPLOITABLE with the residual risk conclusion Not acceptable. */
+export function isUncontrolledRisk (rec: any): boolean {
+    return rec?.analysisState === 'EXPLOITABLE' && rec?.residualRiskAcceptability === 'NOT_ACCEPTABLE'
+}
+
+/** `2026-12-03T10:15:30.123456Z` -> `2026-12-03`: the UTC date of an RFC 3339 UTC value. */
+export function utcDay (iso: string): string {
+    return iso.slice(0, 10)
+}
+
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/
+
+/** The UTC date of a readable awareness value, else null. */
+function readableAwarenessDay (at: string | null | undefined): string | null {
+    if (typeof at !== 'string') return null
+    const d = utcDay(at)
+    if (!DAY_RE.test(d) || isNaN(Date.parse(d + 'T00:00:00Z'))) return null
+    return d
+}
+
+/** Whole days from the UTC date of `awarenessAt` to the UTC date of `nowMs`, never below 0: the awareness day is day 0. */
+export function uncontrolledDay (awarenessAt: string, nowMs: number = Date.now()): number {
+    const d1 = utcDay(awarenessAt)
+    const d2 = new Date(nowMs).toISOString().slice(0, 10)
+    const n = Math.round((Date.parse(d2 + 'T00:00:00Z') - Date.parse(d1 + 'T00:00:00Z')) / DAY_MS)
+    return n > 0 ? n : 0
+}
+
+/** The UTC date `k` days after the awareness date, `yyyy-MM-dd`. */
+export function uncontrolledDayDate (awarenessAt: string, k: number): string {
+    return new Date(Date.parse(utcDay(awarenessAt) + 'T00:00:00Z') + k * DAY_MS).toISOString().slice(0, 10)
+}
+
+/** Neutral before day 20, warning from day 20 to 30, error from day 31. */
+export function uncontrolledTone (day: number): 'default' | 'warning' | 'error' {
+    if (day < 20) return 'default'
+    if (day <= 30) return 'warning'
+    return 'error'
+}
+
+/** Row 21's detail words, for an uncontrolled risk whose awareness date cannot be read. */
+export const UNCONTROLLED_NO_AWARENESS_TEXT = 'Uncontrolled risk: no awareness date'
+
+/**
+ * The badge of an uncontrolled risk; null unless {@link isUncontrolledRisk}. Fails closed: an uncontrolled risk always
+ * gets a badge, the no-date text when its awareness value cannot be read.
+ */
+export function uncontrolledBadgeText (rec: any, nowMs: number = Date.now()): string | null {
+    if (!isUncontrolledRisk(rec)) return null
+    const day = readableAwarenessDay(rec?.awareness?.at)
+    if (!day) return UNCONTROLLED_NO_AWARENESS_TEXT
+    const n = uncontrolledDay(day, nowMs)
+    return `Uncontrolled risk: day ${n} since awareness (day 30: ${uncontrolledDayDate(day, 30)},`
+        + ` day 60: ${uncontrolledDayDate(day, 60)})`
+}
+
+/** The badge's tone: by the day with a readable awareness value, else error (a missing date never reads as day 0). */
+export function uncontrolledBadgeTone (rec: any, nowMs: number = Date.now()): 'default' | 'warning' | 'error' {
+    const day = readableAwarenessDay(rec?.awareness?.at)
+    if (!day) return 'error'
+    return uncontrolledTone(uncontrolledDay(day, nowMs))
+}
+
+export const UNCONTROLLED_BADGE_HELP = 'Days since the awareness date (UTC) of a finding assessed as exploitable with the'
+    + ' residual risk conclusion Not acceptable (uncontrolled risk). FDA postmarket cybersecurity guidance (section'
+    + ' VIII.B) describes conditions at 30 and 60 days after awareness. ReARM counts the days only; it does not track or'
+    + ' decide those conditions.'
+export const UNCONTROLLED_ESTIMATED_HELP = 'The awareness date is estimated from the analysis history.'
+export const UNCONTROLLED_NO_AWARENESS_HELP = 'No awareness date can be read for this finding, so no day is counted.'
+    + ' The readiness row Uncontrolled risks in this release lists it.'
+
+/** The help of the badge: the no-date help, or the badge help with the estimated note when the date is derived. */
+export function uncontrolledBadgeHelp (rec: any): string {
+    if (!readableAwarenessDay(rec?.awareness?.at)) return UNCONTROLLED_NO_AWARENESS_HELP
+    return rec?.awareness?.derived ? `${UNCONTROLLED_BADGE_HELP} ${UNCONTROLLED_ESTIMATED_HELP}` : UNCONTROLLED_BADGE_HELP
+}
+
+export const UNCONTROLLED_READ_FAILED = 'Uncontrolled risks could not be read. This does not mean there are none.'
+export const UNCONTROLLED_FILTER_LABEL = 'Uncontrolled risk only'
+export const UNCONTROLLED_DECIDED_IN_NONE = 'not referenced'
+export const UNCONTROLLED_NO_AWARENESS_CELL = 'no awareness date'
+
+/** The list's "Aware since" cell: the UTC date and the awareness source's label, else "no awareness date". */
+export function uncontrolledAwareSinceText (rec: any): string {
+    const day = readableAwarenessDay(rec?.awareness?.at)
+    if (!day) return UNCONTROLLED_NO_AWARENESS_CELL
+    const label = AWARENESS_SOURCE_LABELS[rec?.awareness?.source]
+    return label ? `${day} (${label})` : day
+}
+
+/** The list's "Day" cell: the day number, else "-". */
+export function uncontrolledDayText (rec: any, nowMs: number = Date.now()): string {
+    const day = readableAwarenessDay(rec?.awareness?.at)
+    return day ? String(uncontrolledDay(day, nowMs)) : '-'
+}
+
+/** The list's "Update plan" cell: the dialog's label of the effective update plan, else "-". */
+export function uncontrolledUpdatePlanText (rec: any): string {
+    const plan = effectivePatchDisposition(rec?.residualRiskAcceptability, rec?.patchDisposition)
+    return plan ? labelOf(PATCH_DISPOSITION_OPTIONS, plan) : '-'
+}
+
+/** The list's "Decided in" cell: the risk file reference, else "not referenced". */
+export function uncontrolledDecidedInText (rec: any): string {
+    return rec?.riskFileReference || UNCONTROLLED_DECIDED_IN_NONE
+}
+
 /** The update plan options for a conclusion (FDAW-218 3.8): No update needed only with Acceptable; Not acceptable: Out-of-cycle. */
 export function updatePlanOptions (acceptability: string | null | undefined): Array<{ label: string, value: string }> {
     if (acceptability === 'NOT_ACCEPTABLE') return PATCH_DISPOSITION_OPTIONS.filter(o => o.value === 'OUT_OF_CYCLE')
