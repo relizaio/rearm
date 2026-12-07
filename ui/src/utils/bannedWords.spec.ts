@@ -88,7 +88,7 @@ const DOCS = 'documentation_site/docs/workflows/'
 const PAGES = ['fda-premarket-walkthrough.md', 'fda-validation-support.md', 'fda-residual-risk-and-update-plan.md',
     'fda-record-of-review.md'].map(p => DOCS + p)
 const R1_AT = DOCS + 'regulatory-packages.md R-1'
-const R1_START = 'Package versions, every submission act (on a draft or on a version) and the audit rows of submissions are insert-only'
+const R1_START = 'Package versions and every submission act (on a draft or on a version) are insert-only in ReARM'
 
 /** R-1's paragraph of regulatory-packages.md "Notifications and audit". */
 function r1Paragraph (): string {
