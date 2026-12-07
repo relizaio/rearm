@@ -67,6 +67,15 @@
                 </div>
             </div>
 
+            <div v-if="uncontrolledBadge" style="margin: -8px 0 16px 180px;">
+                <n-tooltip trigger="hover">
+                    <template #trigger>
+                        <n-tag size="small" :type="uncontrolledTone" data-testid="uncontrolled-badge">{{ uncontrolledBadge }}</n-tag>
+                    </template>
+                    {{ uncontrolledHelp }}
+                </n-tooltip>
+            </div>
+
             <div
                 v-if="assessmentShown && requiredLegend"
                 data-testid="assessment-required-legend"
@@ -451,7 +460,7 @@ export default {
 <script lang="ts" setup>
 import { ref, computed, watch } from 'vue'
 import { useStore } from 'vuex'
-import { NModal, NForm, NFormItem, NSelect, NInput, NButton, NSpace, NDynamicInput, NAlert, NCheckbox, NDatePicker, NTag, useNotification, FormInst, FormItemRule, FormRules } from 'naive-ui'
+import { NModal, NForm, NFormItem, NSelect, NInput, NButton, NSpace, NDynamicInput, NAlert, NCheckbox, NDatePicker, NTag, NTooltip, useNotification, FormInst, FormItemRule, FormRules } from 'naive-ui'
 import gql from 'graphql-tag'
 import graphqlClient from '@/utils/graphql'
 import {
@@ -509,6 +518,9 @@ import {
     updatePlanOptions,
     validateControls,
     visibleAssessmentFields,
+    uncontrolledBadgeHelp,
+    uncontrolledBadgeText,
+    uncontrolledBadgeTone,
     type AssessmentForm
 } from '@/utils/assessmentFields'
 import { conclusionAllowedAtScope, withoutConclusionAt } from '@/utils/analysisScope'
@@ -578,6 +590,10 @@ const showWorkaround = computed(() => formData.value.state === AnalysisState.EXP
 
 // Typed assessment fields (Pro): shown per state; only what the user changed is sent.
 const assessmentShown = computed(() => assessmentFieldsAvailable(store.getters.myuser?.installationType))
+// FDAW-227 3.4: the 30/60-day flag of the stored record (not the unsaved form), Pro only
+const uncontrolledBadge = computed(() => assessmentShown.value ? uncontrolledBadgeText(props.analysisRecord) : null)
+const uncontrolledTone = computed(() => uncontrolledBadgeTone(props.analysisRecord))
+const uncontrolledHelp = computed(() => uncontrolledBadgeHelp(props.analysisRecord))
 const knownExploited = computed(() => props.knownExploited === true)
 const visibleAssessment = computed(() => visibleAssessmentFields(formData.value.state))
 const initialAssessment = ref<AssessmentForm>(emptyAssessmentForm())

@@ -197,6 +197,7 @@ export const READINESS_SOURCES: Record<string, string> = {
     VULN_KEV_AFFECTS_DEVICE: 'ASSESS_FINDINGS',
     VULN_ORG_SCOPED_UNCONFIRMED: 'ASSESS_FINDINGS', // FDAW-165 row 19
     VULN_SBOM_NOT_ANALYSED: 'SOURCE_SBOM_COMPONENTS', // FDAW-224 row 20
+    VULN_UNCONTROLLED: 'ASSESS_FINDINGS', // FDAW-227 row 21
 }
 /** FDAW-173 F-1: rules whose value ReARM sets itself; no Review link, this line instead. */
 export const READINESS_NO_SOURCE: Record<string, string> = {

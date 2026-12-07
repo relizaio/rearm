@@ -134,6 +134,7 @@ Anyone who may add artifacts to the release can upload a VEX document. A stateme
 
 - the trust gate (see [Issuer class](#issuer-class)) and the import mode allow it;
 - no analysis at a broader scope, or at the same scope, has the other suppression class;
+- the statement does not change the state of an analysis that is assessed as exploitable with the residual risk conclusion Not acceptable (uncontrolled risk), and does not make another analysis answer instead of such an analysis for a finding of a release that lists the finding when the statement is imported;
 - a severity is known (see [Severity](#severity));
 - the statement does not change the finding's severity, unless the issuer is Self;
 - the uploading credential itself holds Finding Analysis write that covers the import's target.
@@ -144,9 +145,13 @@ Otherwise it is staged, and the proposal and the upload summary name the reasons
 |---|---|
 | `NO_FINDING_ANALYSIS_WRITE` | staged: you need Finding Analysis write at this scope |
 | `SAME_SCOPE_CONFLICT` | staged: an existing analysis at this scope says otherwise |
+| `UNCONTROLLED_RISK_CONFLICT` | staged: this finding is recorded as an uncontrolled risk; a person decides a change of it |
+| `PERSON_DECISION_REQUIRED` | staged: a person must decide this change |
 | `BROADER_SCOPE_CONFLICT` | staged: an analysis at a broader scope already exists with a different suppression class |
 | `SEVERITY_MISSING` | staged: the statement has no severity and none could be derived |
 | `SEVERITY_CHANGE` | staged: the statement changes the severity |
+
+`UNCONTROLLED_RISK_CONFLICT`: the analysis at the statement's own scope is recorded as an uncontrolled risk. `PERSON_DECISION_REQUIRED`: the statement could change which analysis answers for a finding of some release, or ReARM could not check that within its limits; it names no release, product or analysis, and reads the same in every case. A release created or scanned after the import is not checked; it shows whichever analysis then answers for the finding.
 
 The Finding Analysis write grant each scope needs:
 
