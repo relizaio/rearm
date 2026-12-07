@@ -608,9 +608,14 @@ describe('SBOM profile recipe fields against the Pro schema (FDAW-46 row 24)', (
 describe('Medical device setup documents (FDAW-18)', () => {
     const SETUP_DOCS = { MEDICAL_DEVICE_SETUP_STATUS_QUERY, SET_UP_MEDICAL_DEVICE }
 
-    it('the status and the save validate against the CE schema of this checkout', () => {
+    // FDAW-264 canary: the CE mirror keeps fdaProfile until the end-of-feature ce-sync (CE sync deferred), so each
+    // document's one CE error is pinned. When this fails because CE now serves recipeStatus, turn it back into
+    // toEqual([]).
+    it('the status and the save validate against the CE schema of this checkout except recipeStatus, which the CE'
+        + ' mirror lacks until the ce-sync (FDAW-264 canary)', () => {
         for (const [name, doc] of Object.entries(SETUP_DOCS)) {
-            expect(validate(ceSchema, doc).map(e => e.message), name).toEqual([])
+            expect(validate(ceSchema, doc).map(e => e.message), name)
+                .toEqual(['Cannot query field "recipeStatus" on type "MedicalDeviceSetupStatus".'])
         }
     })
 
