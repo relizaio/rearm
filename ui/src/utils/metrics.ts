@@ -226,6 +226,9 @@ export function buildVulnerabilityColumns(
     // Controlled sort, kept by the caller from the table's update:sorter;
     // without it the table sorts by severity on its own.
     sortState?: () => FindingSortState
+    // FDAW-227 3.5: a badge rendered beside the row's state (the uncontrolled
+    // risk badge of the release view); null or undefined renders nothing.
+    stateBadge?: (row: any) => any
   }
 ): DataTableColumns<any> {
   // Controlled, every sortable column carries its order (naive-ui ignores a
@@ -341,6 +344,7 @@ export function buildVulnerabilityColumns(
           style: tagStyle
         }, () => row.type)
         
+        const badge = options?.stateBadge ? options.stateBadge(row) : null
         // Show info icon for any finding with an analysis state
         if (row.analysisState) {
           const tooltipContent = [
@@ -360,11 +364,12 @@ export function buildVulnerabilityColumns(
                 style: 'cursor: help; margin-left: 4px;'
               }, () => h(Info20Regular)),
               default: () => tooltipContent
-            })
+            }),
+            ...(badge ? [badge] : [])
           ])
         }
         
-        return typeTag
+        return badge ? h('div', {}, [typeTag, badge]) : typeTag
       }
     },
     {
