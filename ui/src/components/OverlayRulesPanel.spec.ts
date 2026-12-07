@@ -218,6 +218,22 @@ describe('OverlayRulesPanel: the form', () => {
         w.unmount()
     })
 
+    it('keeps the edit on the right row after a stale refusal, when other rules are loaded too', async () => {
+        const w = await mountPanel([rule({ uuid: 'a', name: 'alpha' }), rule({ uuid: 'b', name: 'beta' })])
+        await w.findAll('[data-testid="rule-edit"]')[1].trigger('click')
+        await flushPromises()
+        mutate.mockRejectedValueOnce(new Error(RULE_STALE_TEXT))
+        query.mockResolvedValueOnce(listed([rule({ uuid: 'a', name: 'alpha' }), rule({ uuid: 'b', name: 'beta', version: 5 })]))
+        await w.find('[data-testid="rule-save"]').trigger('click')
+        await flushPromises()
+        mutate.mockResolvedValueOnce({ data: { updateSbomOverlayRule: rule({ uuid: 'b', name: 'beta', version: 6 }) } })
+        query.mockResolvedValueOnce(listed([rule({ uuid: 'a', name: 'alpha' }), rule({ uuid: 'b', name: 'beta', version: 6 })]))
+        await w.find('[data-testid="rule-save"]').trigger('click')
+        await flushPromises()
+        expect(mutate.mock.calls[1][0].variables).toMatchObject({ ruleUuid: 'b', version: 5 })
+        w.unmount()
+    })
+
     it('enables and disables with the row\'s version', async () => {
         const w = await mountPanel([rule()])
         mutate.mockResolvedValueOnce({ data: { setSbomOverlayRuleStatus: rule({ status: 'DISABLED', version: 3 }) } })
