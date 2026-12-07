@@ -10,7 +10,9 @@
  * the withdrawal a history entry records (FDAW-219, conclusionWithdrawal), the record's conclusionRecord and each
  * entry's stored concludedBy / concludedAt (FDAW-220), and the VEX import an entry came from (FDAW-175 3.4,
  * importedFromArtifact and importedFromProposal), and the awareness date (FDAW-226: the record's awareness and each
- * entry's awarenessAt, awarenessSource, awarenessReason and awarenessEdit); the CE variant does not.
+ * entry's awarenessAt, awarenessSource, awarenessReason and awarenessEdit), and the correction/CAPA reference (FDAW-227:
+ * the record's correctionReference and each entry's correctionReference and correctionReferenceEdit); the CE variant
+ * does not.
  */
 export function vulnAnalysisFieldsFragment (pro: boolean): string {
     const assessment = pro
@@ -46,6 +48,11 @@ export function vulnAnalysisFieldsFragment (pro: boolean): string {
         awarenessEdit {
             editedBy
             editedByName
+        }
+        correctionReference
+        correctionReferenceEdit {
+            editedBy
+            editedByName
         }`
         : ''
     const conclusionRecord = pro
@@ -68,6 +75,11 @@ export function vulnAnalysisFieldsFragment (pro: boolean): string {
         firstSeenAt
         firstSeenSource
         laterThanFirstSeen
+    }
+    correctionReference {
+        reference
+        setByName
+        setAt
     }`
         : ''
     return `
@@ -141,6 +153,16 @@ export const CONFIRM_ORG_ASSESSMENTS_MUTATION = `mutation confirmOrgAssessmentsF
 export function clearVulnAnalysisConclusionMutation (): string {
     return `mutation clearVulnAnalysisConclusion($analysisUuid: ID!, $reason: String!) {
     clearVulnAnalysisConclusion(analysisUuid: $analysisUuid, reason: $reason) {${vulnAnalysisFieldsFragment(true)}}
+}`
+}
+
+/**
+ * FDAW-227 3.6: set or clear (empty or null) the correction/CAPA reference of one record; Pro only (the CE schema has
+ * no field).
+ */
+export function updateVulnAnalysisCorrectionReferenceMutation (): string {
+    return `mutation updateVulnAnalysisCorrectionReference($analysisUuid: ID!, $reference: String) {
+    updateVulnAnalysisCorrectionReference(analysisUuid: $analysisUuid, reference: $reference) {${vulnAnalysisFieldsFragment(true)}}
 }`
 }
 

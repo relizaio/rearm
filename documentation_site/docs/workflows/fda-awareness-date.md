@@ -59,9 +59,19 @@ ReARM counts days only. It sends no notification, keeps no checklist, and does n
 
 ## Uncontrolled risks list
 
-On the Finding Analysis page, **Uncontrolled risk only** lists the uncontrolled risks of the chosen scope, with the number of such records beside the switch. While it is on, the list adds four columns: **Aware since** (the date, UTC, and its source label), **Day**, **Update plan** and **Decided in** (the risk file reference, or "not referenced"). The Scope Details and Finding ID columns name the device and the finding. The list includes findings without an awareness date. A link to the page with `?uncontrolled=1` opens the list.
+On the Finding Analysis page, **Uncontrolled risk only** lists the uncontrolled risks of the chosen scope, with the number of such records beside the switch. While it is on, the list adds five columns: **Aware since** (the date, UTC, and its source label), **Day**, **Update plan**, **Decided in** (the risk file reference, or "not referenced") and **Correction/CAPA reference** (see below, or "-"). The Scope Details and Finding ID columns name the device and the finding. The list includes findings without an awareness date. A link to the page with `?uncontrolled=1` opens the list.
 
 When the records cannot be read, the page says "Uncontrolled risks could not be read" instead of a number.
+
+## Correction/CAPA reference
+
+An uncontrolled risk can carry one **Correction/CAPA reference**: where your organization tracks the correction of the risk, for example a CAPA number. In the Update dialog of the analysis, a user with Finding Analysis Write sets it with **Set Correction/CAPA reference** (or **Change Correction/CAPA reference** once one is stored).
+
+- It is one line of at most 512 characters, without control characters and without a user name or password in a URL.
+- It can be set only on an analysis assessed as exploitable with the residual risk conclusion Not acceptable (uncontrolled risk). A stored reference can be cleared at any time, also after the conclusion changed.
+- Every change adds an entry to the analysis history with the reference and who set or cleared it; the dialog shows who set it and when. A change does not change who concluded the residual risk conclusion, the awareness date, nor the analyst and assessment date the documents show.
+- It is shown with the day count, which then ends with "- tracked in" and the reference, for example "Uncontrolled risk: day 12 since awareness (day 30: 2026-12-20, day 60: 2027-01-19) - tracked in CAPA-2026-014". It does not end the count and does not change the colour.
+- It is not exported: it is in ReARM only.
 
 ## Readiness
 
@@ -75,4 +85,4 @@ A finding that was exploitable before ReARM kept the awareness date shows a date
 
 ## Where it appears
 
-The awareness date appears in the Update dialog of the analysis and in the analysis history. The day count and the uncontrolled risks list appear in ReARM only. None of them, nor the awareness date, is in the VDR, the VEX, or the documents of a regulatory package; the readiness row's text names no date.
+The awareness date appears in the Update dialog of the analysis and in the analysis history. The day count, the uncontrolled risks list and the correction/CAPA reference appear in ReARM only. None of them, nor the awareness date, is in the VDR, the VEX, or the documents of a regulatory package; the readiness row's text names no date and no reference.
