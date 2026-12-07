@@ -17,9 +17,9 @@ TEMPLATE="${NGINX_TEMPLATE:-$UI_DIR/nginx/default.conf.template}"
 TEMPLATE="$(cd "$(dirname "$TEMPLATE")" && pwd)/$(basename "$TEMPLATE")"
 PAGES="$UI_DIR/public/error_pages"
 
-IMAGE="$(sed -n 's/^FROM \(nginx:[^ ]*\) AS artifact-stage$/\1/p' "$UI_DIR/Dockerfile")"
+IMAGE="$(sed -n 's/^FROM \(nginx:[^ ]*\) AS runtime-base$/\1/p' "$UI_DIR/Dockerfile")"
 if [ -z "$IMAGE" ]; then
-    echo "FAIL: no 'FROM nginx:... AS artifact-stage' line in $UI_DIR/Dockerfile" >&2
+    echo "FAIL: no 'FROM nginx:... AS runtime-base' line in $UI_DIR/Dockerfile" >&2
     exit 1
 fi
 echo "image:    $IMAGE"
@@ -77,9 +77,10 @@ wait_for "$STUB" "http://127.0.0.1:$STUB_BACKEND/" 409
 wait_for "$STUB" "http://127.0.0.1:$STUB_KEYCLOAK/" 409
 
 # 2. The UI nginx as both charts and compose run it: the image's entrypoint renders the template
-#    with these variables. nginx_start.sh does not run, so client_max_body_size stays 1m, and
-#    PROGRAMMATIC_API_TIMEOUT is set here to the default nginx_start.sh would give it: the
-#    entrypoint's envsubst substitutes only defined variables, and nginx refuses the bare placeholder.
+#    with these variables. nginx_start.sh does not run, so the variables it would set are set here
+#    to the defaults it gives them (MAX_BODY_SIZE 1m, MAX_CONCURRENT_UPLOADS_PER_CLIENT 50, the
+#    upload key check on, PROGRAMMATIC_API_TIMEOUT 600): the entrypoint's envsubst substitutes only
+#    defined variables, and nginx refuses a bare placeholder.
 run_ui() { # name, backend port, keycloak port
     docker run -d --name "$1" --network "$NET" \
         -v "$UI_DIR/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" \
@@ -89,6 +90,7 @@ run_ui() { # name, backend port, keycloak port
         -e KEYCLOAK_HOST="$STUB" -e KEYCLOAK_PORT="$3" \
         -e KEYCLOAK_ADMIN_ACCESS= -e KEYCLOAK_RELIZA_ADMIN_ACCESS= \
         -e PROGRAMMATIC_API_TIMEOUT=600 \
+        -e MAX_BODY_SIZE=1m -e MAX_CONCURRENT_UPLOADS_PER_CLIENT=50 -e UPLOAD_KEY_CHECK_URI=/_upload_check \
         -p 127.0.0.1::80 "$IMAGE" >/dev/null
 }
 run_ui "$UI" 8086 9080

@@ -187,6 +187,7 @@ import io.reliza.service.RebomService.BomStructureType;
 import io.reliza.service.kev.KevCatalogStateService;
 import io.reliza.service.kev.KevCatalogStateService.KevCatalogState;
 import io.reliza.service.oss.OssReleaseService;
+import io.reliza.ws.UnpackedUpload;
 
 @Service
 public class ReleaseService {
@@ -2470,7 +2471,7 @@ public class ReleaseService {
 			ImportUpload iu = null;
 			if (isImportUpload(a)) {
 				byte[] bytes = null;
-				try { bytes = ((MultipartFile) a.get("file")).getBytes(); }
+				try { bytes = UnpackedUpload.fileOf(a).getBytes(); }
 				catch (IOException e) {
 					log.warn("Failed to capture import bytes for downstream dispatch: {}", e.getMessage());
 				}

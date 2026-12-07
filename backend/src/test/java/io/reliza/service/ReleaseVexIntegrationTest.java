@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -40,7 +39,6 @@ import org.junit.jupiter.api.Test;
 import org.mockito.invocation.InvocationOnMock;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.Resource;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -392,17 +390,6 @@ class ReleaseVexIntegrationTest extends TeaPublicationIntegrationTestBase {
 			assertEquals("PUBLISHED", d.get("status"), d.toString());
 			assertNull(d.get("detail"), d.toString());
 		}
-	}
-
-	@Test
-	void theTriggerRefusesEveryUpdateAndDelete() throws Exception {
-		UUID release = componentRelease(X_CLEAN).release();
-		UUID serial = publish(release, TeaPublishMode.PUBLISH).publication().getVexArtifacts().getFirst().serial();
-		assertThrows(DataIntegrityViolationException.class,
-				() -> jdbc.update("UPDATE rearm.release_vex_versions SET sbom_version = 9 WHERE uuid = ?", serial));
-		assertThrows(DataIntegrityViolationException.class,
-				() -> jdbc.update("DELETE FROM rearm.release_vex_versions WHERE uuid = ?", serial));
-		assertEquals(1, vexVersionRepository.maxVersion(serial));
 	}
 
 	// ------------------------------------------------------------------ FDAW-69 row 1 (REQ-81)

@@ -6,8 +6,6 @@ package io.reliza.model;
 
 import java.io.Serializable;
 import java.time.ZonedDateTime;
-import java.util.HashMap;
-import java.util.Map;
 import java.util.UUID;
 
 import jakarta.persistence.Column;
@@ -18,10 +16,7 @@ import jakarta.persistence.PostPersist;
 import jakarta.persistence.Table;
 import jakarta.persistence.Transient;
 
-import org.hibernate.annotations.Type;
 import org.springframework.data.domain.Persistable;
-
-import io.hypersistence.utils.hibernate.type.json.JsonBinaryType;
 
 /**
  * The release SBOM head of one (release, SBOM profile name) (FDAW-1 D1): its uuid is the CycloneDX
@@ -61,10 +56,6 @@ public class ReleaseSbom implements Serializable, Persistable<UUID> {
 
 	@Column(nullable = false)
 	private int schemaVersion = 0;
-
-	@Type(JsonBinaryType.class)
-	@Column(columnDefinition = ModelProperties.JSONB)
-	private Map<String, Object> recordData = new HashMap<>();
 
 	@Transient
 	private transient boolean fresh = true;
@@ -143,9 +134,5 @@ public class ReleaseSbom implements Serializable, Persistable<UUID> {
 
 	public int getSchemaVersion() {
 		return schemaVersion;
-	}
-
-	public Map<String, Object> getRecordData() {
-		return recordData;
 	}
 }

@@ -346,6 +346,10 @@ public class CommonVariables {
 	/*** Artifact Tags ***/
 	public static final String TAG_FIELD = "tag";
 	public static final String FILE_NAME_FIELD = "fileName";
+	/** The key of an artifact input object (GraphQL {@code ArtifactInput}) that holds the uploaded file. */
+	public static final String ARTIFACT_FILE_FIELD = "file";
+	/** The key of an artifact input object that says how its {@link #ARTIFACT_FILE_FIELD} part was packed (TPF-281). */
+	public static final String FILE_COMPRESSION_FIELD = "fileCompression";
 	public static final String DOWNLOADABLE_ARTIFACT = "downloadableArtifact";
 	public static final String ARTIFACT_COVERAGE_TYPE_TAG_KEY = "COVERAGE_TYPE";
 	public static final String ARTIFACT_LIFECYCLE_DECLARED_TAG_KEY = "LIFECYCLE_DECLARED";

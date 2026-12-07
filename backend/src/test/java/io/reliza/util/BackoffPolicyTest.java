@@ -47,6 +47,14 @@ class BackoffPolicyTest {
     }
 
     @Test
+    void canonicalFormDoublesFromOneMinuteAndCapsAtAnHour() {
+        int[] minutes = {1, 2, 4, 8, 16, 32, 60, 60};
+        for (int i = 0; i < minutes.length; i++) {
+            assertEquals(minutes[i] * 60, BackoffPolicy.canonicalFormSkipSeconds(i + 1));
+        }
+    }
+
+    @Test
     void autoIntegrateStartsAtTwoMinutesAndDoublesToACapOfSixtyFour() {
         assertEquals(120, BackoffPolicy.autoIntegrateSkipSeconds(1));
         assertEquals(240, BackoffPolicy.autoIntegrateSkipSeconds(2));

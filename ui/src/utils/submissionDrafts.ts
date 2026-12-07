@@ -9,7 +9,7 @@ import { teaOneLine, teaShortSha } from './teaPublication'
 import { ARTIFACT_UUID, downloadFileName } from './artifactDownload'
 import { orgWriteSentence } from './orgWrite'
 import {
-    CREATE_LIFECYCLE_REASON, FIRST_VERSION_REASON, NEW_VERSION_REASON_LABELS, SUBMISSION_STATE_LABELS, SubmissionConfirm, canCreateSubmission, labelOf,
+    CREATE_LIFECYCLE_REASON, DOCUMENTATION_LEVEL_LABELS, DOCUMENTATION_LEVEL_NOT_STATED, FIRST_VERSION_REASON, NEW_VERSION_REASON_LABELS, SUBMISSION_STATE_LABELS, SubmissionConfirm, canCreateSubmission, labelOf,
     submissionActorText, submissionDateText, submissionReasonError, submissionReleaseLabel,
 } from './submissions'
 
@@ -25,6 +25,7 @@ export const MOVED_LINE_LABELS: [string, string][] = [
     ['prose', 'organization FDA statements changed'],
     ['narrative', 'cover summary changed'],
     ['displayed', 'displayed version changed'],
+    ['doclevel', 'FDA documentation level changed'],
     ['device', 'device support dates changed'],
     ['support', 'support data of a component changed'],
     ['overlay', 'manual or rule overlay changed'],
@@ -195,6 +196,7 @@ export const READINESS_SOURCES: Record<string, string> = {
     VULN_FINDING_UNASSESSED: 'ASSESS_FINDINGS',
     VULN_KEV_AFFECTS_DEVICE: 'ASSESS_FINDINGS',
     VULN_ORG_SCOPED_UNCONFIRMED: 'ASSESS_FINDINGS', // FDAW-165 row 19
+    VULN_SBOM_NOT_ANALYSED: 'SOURCE_SBOM_COMPONENTS', // FDAW-224 row 20
 }
 /** FDAW-173 F-1: rules whose value ReARM sets itself; no Review link, this line instead. */
 export const READINESS_NO_SOURCE: Record<string, string> = {
@@ -446,6 +448,23 @@ export function draftReasonEditProblem (form: DraftReasonEditForm, draft: any): 
 export function draftReasonEditVariables (draft: any, revision: number, form: DraftReasonEditForm) {
     const text = (form?.reasonText ?? '').trim()
     return { draft: draft?.uuid, expectedRevision: revision, reasonCategory: form?.reasonCategory, reasonText: text || null }
+}
+
+/** FDAW-230 3.7: under the Edit documentation level choice. */
+export const DOCUMENTATION_LEVEL_HELP = 'The Documentation Level of FDA\'s premarket guidance for device software functions (2023), '
+    + 'Basic or Enhanced, as your own risk assessment sets it. ReARM records it and prints it under the title of the cover summary '
+    + 'and the missing-information justification; it does not check it. Changing it needs a rebuild.'
+
+/** FDAW-230 3.7: a stated documentation level's label; Not stated for null or a value this page does not know. */
+export function documentationLevelText (level: unknown): string {
+    return typeof level === 'string' && Object.prototype.hasOwnProperty.call(DOCUMENTATION_LEVEL_LABELS, level)
+        ? DOCUMENTATION_LEVEL_LABELS[level]
+        : DOCUMENTATION_LEVEL_NOT_STATED
+}
+
+/** FDAW-230 3.7: the variables of changeDraftDocumentationLevel, with the revision the modal read when it opened; null clears. */
+export function draftDocumentationLevelVariables (draft: any, revision: number, level: string | null | undefined) {
+    return { draft: draft?.uuid, expectedRevision: revision, documentationLevel: level ?? null }
 }
 
 export function draftStartProblem (category: string | null | undefined, text: string | null | undefined): string | null {

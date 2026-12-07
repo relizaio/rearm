@@ -1552,7 +1552,7 @@
   
 <script lang="ts" setup>
 import { NSpace, NIcon, NCheckbox, NCheckboxGroup, NDropdown, NInput, NModal, NCard, NDataTable, NForm, NInputGroup, NButton, NFormItem, NSelect, NRadioGroup, NRadioButton, NTabs, NTabPane, NTooltip, NotificationType, useNotification, NFlex, NH5, NText, NGrid, NGi, DataTableColumns, NDynamicInput, NSwitch, NInputNumber, NAlert, NRadio, NDivider, NPopconfirm, NTag, NCollapse, NCollapseItem, NEmpty } from 'naive-ui'
-import { ComputedRef, h, ref, Ref, computed, nextTick, onMounted, reactive, watch } from 'vue'
+import { ComputedRef, h, ref, Ref, computed, onBeforeUnmount, onMounted, reactive, watch } from 'vue'
 import type { SelectOption } from 'naive-ui'
 import { useStore } from 'vuex'
 import { useRoute, useRouter, RouterLink } from 'vue-router'
@@ -1630,7 +1630,8 @@ import { idleCloseHoursOf, IDLE_CLOSE_HOURS_DEFAULT, IDLE_CLOSE_HOURS_MAX, IDLE_
 import { agentDisplayLabel } from '@/utils/agentSessionLabel'
 import { apiKeyLabel, apiKeyLabelOf, cleanLabelText } from '@/utils/apiKeyLabel'
 import { FREEFORM_CREATE_CONFIRM, keyCreatedFollowUp } from '@/utils/apiKeyCreated'
-import { adminSubTabRequested, resolveOrgSettingsTab, SUBMISSION_TEXTS_HASH, type ProgrammaticSubTab } from '@/utils/orgSettingsTabs'
+import { adminSubTabRequested, LABELING_TEXT_ANCHOR_ID, resolveOrgSettingsTab, SUBMISSION_TEXTS_HASH, type ProgrammaticSubTab } from '@/utils/orgSettingsTabs'
+import { followAnchor } from '@/utils/anchorFollow'
 import { loadApiKeyGroups } from '@/utils/apiKeyGroupsQuery'
 import { apiKeyGroupsOfKey } from '@/utils/apiKeyGroupInput'
 import { loadCombinedApiKeyOrgPermissions } from '@/utils/apiKeyGroupMembership'
@@ -4331,13 +4332,19 @@ async function loadOrgSettings() {
 
 // FDAW-78 3.6 (C5): the Medical device tab links here with this hash; once the settings have loaded,
 // the Submission and labeling text heading is scrolled into view, once per page visit.
+// FDAW-240 (FDAW-239 Finding 2): the Regulatory pane's blocks render above the heading after this, so the
+// heading is followed until the page settles or the user acts (anchorFollow.ts), not scrolled once.
 let labelingTextScrolled = false
+let stopLabelingFollow: (() => void) | null = null
 function scrollToLabelingTextOnce () {
     if (!labelingTextScrolled && route.hash === SUBMISSION_TEXTS_HASH) {
         labelingTextScrolled = true
-        nextTick(() => document.getElementById('submission-labeling-text')?.scrollIntoView())
+        stopLabelingFollow = followAnchor(LABELING_TEXT_ANCHOR_ID)
     }
 }
+// a route-driven tab change has no pointer event, so it ends the follow here
+watch([currentTab, adminSubTab], () => { stopLabelingFollow?.(); stopLabelingFollow = null })
+onBeforeUnmount(() => { stopLabelingFollow?.(); stopLabelingFollow = null })
 
 /**
  * The organization settings save, one document for the General save and the Save texts of the

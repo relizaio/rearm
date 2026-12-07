@@ -274,7 +274,7 @@ metadata**): it scores the document the organization setting gives, with the sup
 included when the organization's support disclosure is ENABLED and ReARM's markers kept. The
 other options, **Leave out file components** included, apply to the score as to the export.
 
-The `fda` support checks (level of support and end of support) do not judge files, cryptographic
+The `fda-premarket` support checks (level of support and end of support) do not judge files, cryptographic
 assets, data, machine-learning models or devices: those components are not software packages a
 supplier supports, and the report says how many it skipped.
 
@@ -455,7 +455,7 @@ Two layers, both emitted together and both governed by that single setting.
 | `reliza:support:party` | Whether the manufacturer is a first or third party to the component |
 | `reliza:support:source:<milestone>` | Where each milestone date came from |
 | `cdx:lifecycle:milestone:endOfSupport` (and `endOfLife`, `endOfGuaranteedSupport`) | Standard CycloneDX milestone dates |
-| `reliza:support:selfComponent` | `true` on the organization's own release or artifact listed in the export: its row is a root, or ReARM's merge wrote the node as a release's root and the organization lists its purl nowhere as a component. The fda support checks of `rearm bomutils score` do not judge it |
+| `reliza:support:selfComponent` | `true` on the organization's own release or artifact listed in the export: its row is a root, or ReARM's merge wrote the node as a release's root and the organization lists its purl nowhere as a component. The fda-premarket support checks of `rearm bomutils score` do not judge it |
 
 **A `declarations` block** at the document level, in CycloneDX's own attestation vocabulary:
 

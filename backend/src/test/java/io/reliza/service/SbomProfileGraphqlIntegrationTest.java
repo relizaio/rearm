@@ -452,7 +452,7 @@ public class SbomProfileGraphqlIntegrationTest extends TeaProfileGraphqlIntegrat
 	}
 
 	@Test
-	public void aReaderCannotWidenARecipeAndAComponentAdminCannotSaveFdaAtTheOrganization() throws RelizaException {
+	public void aReaderCannotWidenARecipeAndAComponentAdminCannotSaveAtTheOrganization() throws RelizaException {
 		Organization org = testInitializer.obtainOrganization();
 		Component c = component(org);
 		UserData reader = reader(org);
@@ -460,9 +460,18 @@ public class SbomProfileGraphqlIntegrationTest extends TeaProfileGraphqlIntegrat
 		int rows = sbomProfileRepository.listByOrg(org.getUuid()).size();
 		assertFalse(saveSbom(reader, org, "ORGANIZATION", null, "default", recipe("personalData", "INCLUDE"))
 				.getErrors().isEmpty(), "a READ user's save is refused");
-		assertFalse(saveSbom(componentAdmin, org, "ORGANIZATION", null, "fda", recipe()).getErrors().isEmpty(),
+		assertFalse(saveSbom(componentAdmin, org, "ORGANIZATION", null, "premarket", recipe()).getErrors().isEmpty(),
 				"a component admin is refused at the organization");
 		assertEquals(rows, sbomProfileRepository.listByOrg(org.getUuid()).size(), "nothing stored");
+	}
+
+	@Test
+	public void anOrganizationAdminCannotSaveFda() throws RelizaException {
+		assumeFalse(LicensingConstants.isOssEdition(), "only ReARM Pro reserves the name");
+		Organization org = testInitializer.obtainOrganization();
+		failsWith(saveSbom(admin(org), org, "ORGANIZATION", null, "fda", recipe()), "The name fda is reserved for the"
+				+ " built-in SBOM profile, which cannot be changed. Save a copy under another name.");
+		assertTrue(sbomProfileRepository.listByOrg(org.getUuid()).isEmpty(), "nothing stored");
 	}
 
 	/** A FREEFORM key whose one permission is READ on {@code component} (FDAW-45 3.6). */
@@ -484,7 +493,7 @@ public class SbomProfileGraphqlIntegrationTest extends TeaProfileGraphqlIntegrat
 		Component c2 = component(org);
 		UUID p = perspective(admin, org, "fdaw19-key");
 		perspectivesOf(admin, c1, p);
-		Map<String, Object> c2Row = ok(saveSbom(admin, org, "COMPONENT", c2.getUuid(), "fda",
+		Map<String, Object> c2Row = ok(saveSbom(admin, org, "COMPONENT", c2.getUuid(), "premarket",
 				recipe("mode", "OVERRIDE")), "saveSbomProfile");
 
 		// the organisation-scope READ key of A: the built-in at ORGANIZATION, at a component and at a perspective
@@ -510,7 +519,7 @@ public class SbomProfileGraphqlIntegrationTest extends TeaProfileGraphqlIntegrat
 				"n", "fda"), "sbomProfileEffectiveProgrammatic");
 		assertEquals("DEFAULT", atC1.get("source"));
 		assertEquals("RUNTIME_ONLY", at(atC1, "profile.componentScope"));
-		ExecutionResult atC2 = asKey(c1Key, EFFECTIVE_KEY_KNOBS, "s", "COMPONENT", "ob", s(c2.getUuid()), "n", "fda");
+		ExecutionResult atC2 = asKey(c1Key, EFFECTIVE_KEY_KNOBS, "s", "COMPONENT", "ob", s(c2.getUuid()), "n", "premarket");
 		assertFalse(atC2.getErrors().isEmpty(), "refused at another component of the organisation");
 		assertNull(null == atC2.getData() ? null : ((Map<?, ?>) atC2.getData()).get("sbomProfileEffectiveProgrammatic"),
 				"no profile in the response");

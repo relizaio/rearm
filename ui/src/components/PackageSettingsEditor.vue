@@ -138,7 +138,7 @@ import {
     packageFormFromView, packageKindLabel, packagePartFields, packagePartLabel, packageRemoveConfirm,
     packageSettingsInput, packageSourceLine,
 } from '@/utils/packageSettings'
-import { sbomScopeWord } from '@/utils/sbomProfile'
+import { SBOM_FDA_NAME, sbomScopeWord } from '@/utils/sbomProfile'
 import { labelOrHumanized, REQUIREMENT_LABELS } from '@/utils/fdaLabels'
 
 const props = withDefaults(defineProps<{
@@ -168,7 +168,7 @@ const dialog = useDialog()
 const kinds = ref<any[]>([])
 const kind = ref<string | null>(null)
 const view = ref<any>(null)
-const form = ref<PackageSettingsForm>({ mode: null, followedPerspective: null, state: 'DISABLED', sbomProfile: 'default', description: '', parts: [] })
+const form = ref<PackageSettingsForm>({ mode: null, followedPerspective: null, state: 'DISABLED', sbomProfile: SBOM_FDA_NAME, description: '', parts: [] })
 const catalog = ref<any[]>([])
 const catalogError = ref<string | null>(null)
 const loading = ref(false)

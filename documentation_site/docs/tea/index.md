@@ -159,7 +159,7 @@ An SBOM profile is, in the words of the GraphQL schema, "A named SBOM profile: t
 
 SBOM profiles live at three scopes: the organization, a perspective (ReARM Pro; never a product-based perspective) and a component or product (a product is a component here). A component's or product's row of a name is either an override with a recipe of its own, or a choice to follow one of the component's perspectives for that name; a following row carries no recipe fields and no description.
 
-A name matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` and names are compared exactly, so `Default` and `default` are different profiles. A description is at most 1024 characters. `default` is the one name with a built-in: it answers at every scope where no row defines it; any scope may define its own `default`, which overrides the built-in there, and deleting the organization's `default` reverts to the built-in.
+A name matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` and names are compared exactly, so `Default` and `default` are different profiles. A description is at most 1024 characters. `default` has a built-in: it answers at every scope where no row defines it; any scope may define its own `default`, which overrides the built-in there, and deleting the organization's `default` reverts to the built-in. On ReARM Pro `fda` is built in too, as the recipe of FDA premarket packages: it resolves the same at every scope, and cannot be saved or overridden at any of them. To use other settings, save a copy under another name.
 
 The recipe (the built-in `default` in brackets):
 
@@ -183,10 +183,10 @@ A component or product resolves an SBOM profile by name, one name at a time:
 1. its own row of that name: an override, or the row of the same name of the perspective it follows for that name;
 2. else the row of the single perspective of the component that defines the name; when several of its perspectives define the name and the component neither overrides nor follows one of them for that name, the name resolves to a conflict;
 3. else the organization's row of the name;
-4. else, for `default`, the built-in;
+4. else, for `default`, the built-in (on ReARM Pro `fda` is always its built-in, whatever the steps above hold);
 5. else the name is not found.
 
-A name defined at a lower scope resolves there and below, and is not found above. A product resolves like a component, through the real perspectives it is a member of, and conflicts the same way: when two of its perspectives define the name and the product neither overrides nor follows one of them for that name, the name resolves to a conflict, which the product settles on its TEA tab. A perspective derived from a product is never a candidate, so a product is never a candidate perspective of its own components: its settings reach their releases through the cascade (see [Products](#products)). The catalog of a scope lists `default` and every name stored at the organization, at the candidate perspectives and at the object, each with how it resolves there (`RESOLVED`, `CONFLICT` or `NOT_FOUND`). The catalog does not say whether a publish would succeed; the publish preview does.
+A name defined at a lower scope resolves there and below, and is not found above. A product resolves like a component, through the real perspectives it is a member of, and conflicts the same way: when two of its perspectives define the name and the product neither overrides nor follows one of them for that name, the name resolves to a conflict, which the product settles on its TEA tab. A perspective derived from a product is never a candidate, so a product is never a candidate perspective of its own components: its settings reach their releases through the cascade (see [Products](#products)). The catalog of a scope lists `default` (on ReARM Pro `fda` too) and every name stored at the organization, at the candidate perspectives and at the object, each with how it resolves there (`RESOLVED`, `CONFLICT` or `NOT_FOUND`). The catalog does not say whether a publish would succeed; the publish preview does.
 
 ### Editing SBOM profiles
 
@@ -207,9 +207,9 @@ An SBOM profile that TEA publishing settings or [package settings](../workflows/
 
 ### SBOM profiles in the API
 
-The user GraphQL API reads and writes SBOM profiles with `sbomProfiles(org, scope, object)`, `sbomProfilesOfOrg(org)`, `sbomProfile(org, scope, object, name)`, `sbomProfileEffective(org, scope, object, name)`, `sbomProfileCatalog(org, scope, object)`, `sbomProfileEditorView(org, scope, object, name)`, `saveSbomProfile(org, scope, object, name, profile)` and `deleteSbomProfile(org, scope, object, name)`. FREEFORM and USER API keys with read access on the scope's object read them with `sbomProfilesProgrammatic(scope, object)` and `sbomProfileEffectiveProgrammatic(scope, object, name)`; there is no programmatic write.
+The user GraphQL API reads and writes SBOM profiles with `sbomProfiles(org, scope, object)`, `sbomProfilesOfOrg(org)`, `sbomProfile(org, scope, object, name)`, `sbomProfileEffective(org, scope, object, name)`, `sbomProfileCatalog(org, scope, object)`, `sbomProfileEditorView(org, scope, object, name)`, `saveSbomProfile(org, scope, object, name, profile)` and `deleteSbomProfile(org, scope, object, name)`. FREEFORM and USER API keys with read access on the scope's object read them with `sbomProfilesProgrammatic(scope, object)` and `sbomProfileEffectiveProgrammatic(scope, object, name)`; there is no programmatic write. On ReARM Pro `saveSbomProfile` refuses the name `fda`, and a new name that differs from it by case only.
 
-SBOM profiles work the same on both editions, except that the perspective scope is ReARM Pro, a ReARM Community Edition installation keeps one SBOM profile, `default` (a save under any other name stores `default`; a component or product can still override it), and the number of SBOM profiles a TEA publishing settings row may name differs (see [Edition differences](#edition-differences)).
+SBOM profiles work the same on both editions, except that ReARM Pro has the built-in `fda`, the perspective scope is ReARM Pro, a ReARM Community Edition installation keeps one SBOM profile, `default` (a save under any other name stores `default`; a component or product can still override it), and the number of SBOM profiles a TEA publishing settings row may name differs (see [Edition differences](#edition-differences)).
 
 ## TEA publishing settings
 

@@ -16,7 +16,7 @@ import io.reliza.model.OverlayProvenance;
 import io.reliza.model.SbomComponentOverlay;
 
 /**
- * The current overlays of component keys (FDAW-15 3.1, 3.2): at most one row per key and provenance (V117's
+ * The current overlays of component keys (FDAW-15 3.1, 3.2): at most one row per key and provenance (V107's
  * unique key), so a key may hold a MANUAL row and a RULE row (FDAW-20 3.1 item 1). Every single-row finder
  * names the provenance.
  */

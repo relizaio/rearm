@@ -20,6 +20,7 @@ vi.mock('@/utils/fetchClient', () => ({ fetchWithAuth: vi.fn(), fetchArrayBuffer
 
 const { default: Panel } = await import('./ProductSubmissionsPanel.vue')
 const { expectSwept, UUID_RE } = await import('@/utils/__fixtures__/fdaSweep')
+const { releasePackageRoute } = await import('@/utils/submissions')
 
 const operation = (opts: any) => (opts.query ?? opts.mutation)?.definitions?.[0]?.name?.value
 const calls = (name: string) => query.mock.calls.filter(c => operation(c[0]) === name)
@@ -92,13 +93,14 @@ describe('ProductSubmissionsPanel', () => {
         answers()
     })
 
-    it('shows the head with no button for a writer, and the lifecycle reason, no link, on a DRAFT (FDAW-32 3.8)', async () => {
+    it('shows the head with no button for a writer, its state linked to the package, and the lifecycle reason, no draft link, on a DRAFT (FDAW-32 3.8, FDAW-256)', async () => {
         const { w } = await mountPanel()
         const assembled = rowOf(w, '1.0.0')
         expect(assembled.find('[data-testid="submission-state"]').text()).toBe('Final (no confirmation record) - not sent')
         expect(assembled.text()).toContain('v2')
         expect(assembled.find('[data-testid="submission-cell-FDA_PREMARKET"]').findAll('button')).toHaveLength(0)
         expect(assembled.find('[data-testid="submission-draft-link"]').exists()).toBe(false)
+        expect(assembled.find('[data-testid="submission-package-link-FDA_PREMARKET"]').exists()).toBe(true)
         const draft = rowOf(w, '1.1.0')
         expect(draft.find('[data-testid="submission-draft-link"]').exists()).toBe(false)
         expect(draft.findAll('td')[3].text()).toBe('The release must be Assembled or later')
@@ -107,7 +109,7 @@ describe('ProductSubmissionsPanel', () => {
         w.unmount()
     })
 
-    it('a CANCELLED head and a FINAL head show their cells with no button and no link (FDAW-32 3.8)', async () => {
+    it('a CANCELLED head and a FINAL head show their cells with no button and no draft link; the state links to the package (FDAW-32 3.8, FDAW-256)', async () => {
         const { w } = await mountPanel()
         const cell = rowOf(w, '0.8.0').find('[data-testid="submission-cell-FDA_PREMARKET"]')
         expect(cell.exists()).toBe(true)
@@ -115,9 +117,11 @@ describe('ProductSubmissionsPanel', () => {
         expect(cell.text()).toContain('v3')
         expect(cell.findAll('button')).toHaveLength(0)
         expect(cell.find('[data-testid="submission-draft-link"]').exists()).toBe(false)
+        expect(cell.find('[data-testid="submission-package-link-FDA_PREMARKET"]').exists()).toBe(true)
         const active = rowOf(w, '1.0.0').find('[data-testid="submission-cell-FDA_PREMARKET"]')
         expect(active.findAll('button')).toHaveLength(0)
         expect(active.find('[data-testid="submission-draft-link"]').exists()).toBe(false)
+        expect(active.find('[data-testid="submission-package-link-FDA_PREMARKET"]').exists()).toBe(true)
         w.unmount()
     })
 
@@ -130,14 +134,14 @@ describe('ProductSubmissionsPanel', () => {
         w.unmount()
     })
 
-    it('lists the head of another feature set with its release version, and links releases to the release page', async () => {
+    it('lists the head of another feature set with its release version, and links releases to the package page', async () => {
         const { w } = await mountPanel()
         const other = w.find('[data-testid="submissions-other-rows"]')
         expect(other.text()).toContain('0.9.0')
         expect(other.text()).toContain('Cancelled')
         const links = w.findAllComponents(RouterLinkStub)
-        expect(links.map((l: any) => l.props('to'))).toContainEqual({ name: 'ReleaseView', params: { uuid: 'r1' } })
-        expect(links.map((l: any) => l.props('to'))).toContainEqual({ name: 'ReleaseView', params: { uuid: 'r-old' } })
+        expect(links.map((l: any) => l.props('to'))).toContainEqual({ name: 'ReleaseView', params: { uuid: 'r1' }, query: { tab: 'regulatory' } })
+        expect(links.map((l: any) => l.props('to'))).toContainEqual({ name: 'ReleaseView', params: { uuid: 'r-old' }, query: { tab: 'regulatory' } })
         w.unmount()
     })
 
@@ -333,7 +337,7 @@ describe('ProductSubmissionsPanel: state filter (FDAW-63)', () => {
             const row = rowOf(w, '1.2.0')
             const link = row.findComponent(RouterLinkStub)
             expect(row.find('[data-testid="submission-draft-link"]').exists(), label).toBe(true)
-            expect(link.props('to'), label).toEqual({ name: 'ReleaseView', params: { uuid: 'r4' } })
+            expect(link.props('to'), label).toEqual({ name: 'ReleaseView', params: { uuid: 'r4' }, query: { tab: 'regulatory' } })
             expect(marker(row).exists(), label).toBe(false)
         }
         expectEnabledCreate('All')
@@ -541,7 +545,8 @@ describe('ProductSubmissionsPanel in words (FDAW-78 row 15)', () => {
 
 // Task FDAW-32 (architecture round 2, 3.8, row 9): the product tab no longer acts. A release without a
 // version of a kind links to its release page, after the filter marker and the not-set-up cell; a head's
-// cell is its tag, version and last act in words, and nothing else.
+// cell is its tag, version and last act in words; since FDAW-256 the tag and version link to the package page (the release
+// page's Regulatory tab), and every link to the release page opens that tab.
 describe('ProductSubmissionsPanel offers no act (FDAW-32 row 9)', () => {
     const R4 = { uuid: 'r4', version: '1.2.0', lifecycle: 'READY_TO_SHIP', createdDate: '2026-10-08T00:00:00Z' }
     const LIFE_RELEASES = [
@@ -589,12 +594,12 @@ describe('ProductSubmissionsPanel offers no act (FDAW-32 row 9)', () => {
         }
     })
 
-    it('(b) an ASSEMBLED release without a head links to its release page; a DRAFT one reads the lifecycle; a reader No submission', async () => {
+    it('(b) an ASSEMBLED release without a head links to its package page; a DRAFT one reads the lifecycle; a reader No submission', async () => {
         serve(LIFE_RELEASES, [])
         let { w } = await mountPanel()
         const link = rowOf(w, '4.0.0').findComponent(RouterLinkStub)
         expect(rowOf(w, '4.0.0').find('[data-testid="submission-draft-link"]').text()).toBe('Draft on the release page')
-        expect(link.props('to')).toEqual({ name: 'ReleaseView', params: { uuid: 'l1' } })
+        expect(link.props('to')).toEqual({ name: 'ReleaseView', params: { uuid: 'l1' }, query: { tab: 'regulatory' } })
         const draft = rowOf(w, '2.0.0')
         expect(draft.findAll('td')[3].text()).toBe('The release must be Assembled or later')
         expect(draft.find('[data-testid="submission-draft-link"]').exists()).toBe(false)
@@ -668,5 +673,100 @@ describe('ProductSubmissionsPanel offers no act (FDAW-32 row 9)', () => {
         expect(mutate.mock.calls).toEqual([])
         expect(query).toHaveBeenCalled()
         w.unmount()
+    })
+})
+
+// FDAW-256 T-3 (architecture round 2, 3.2): a Submissions row opens the package (the release page's Regulatory tab).
+// The Release link, the draft link and a head's state and version link there; nothing else in a cell does.
+describe('ProductSubmissionsPanel: rows open the package (FDAW-256)', () => {
+    const R4 = { uuid: 'r4', version: '1.2.0', lifecycle: 'READY_TO_SHIP', createdDate: '2026-10-08T00:00:00Z' }
+    const serve = (releases: any[], heads: any[], kindsOn: string[] = ['FDA_PREMARKET']) => {
+        query.mockReset()
+        query.mockImplementation(async (opts: any) => {
+            switch (operation(opts)) {
+            case 'PackageKinds': return { data: { packageKinds: [{ kind: 'FDA_PREMARKET', parts: [] }] } }
+            case 'SubmissionsOfComponent': return { data: { submissionsOfComponent: heads } }
+            case 'SubmissionReleasesOfBranch': return { data: { releases } }
+            case 'ComponentRegulatoryPackageKinds': return { data: { component: { uuid: 'c1', regulatoryPackageKinds: kindsOn } } }
+            default: throw new Error('unexpected query ' + operation(opts))
+            }
+        })
+    }
+    const packageLink = (row: any) => row.find('[data-testid="submission-package-link-FDA_PREMARKET"]')
+    const anyPackageLink = (row: any) => row.find('[data-testid^="submission-package-link-"]')
+
+    beforeEach(() => {
+        failing = false
+        enabledKinds = ['FDA_PREMARKET']
+        kindsFailing = false
+    })
+
+    it('a head\'s state and version link to the package; the last-act line is outside the link', async () => {
+        serve(RELEASES, HEADS)
+        const { w } = await mountPanel()
+        const cell = rowOf(w, '1.0.0').find('[data-testid="submission-cell-FDA_PREMARKET"]')
+        const link = packageLink(cell)
+        expect(link.exists()).toBe(true)
+        const stub = cell.findAllComponents(RouterLinkStub)
+            .find((l: any) => l.attributes('data-testid') === 'submission-package-link-FDA_PREMARKET')
+        expect(stub!.props('to')).toEqual(releasePackageRoute('r1'))
+        expect(link.find('[data-testid="submission-state"]').exists()).toBe(true)
+        expect(link.text()).toContain('v2')
+        expect(link.text()).not.toContain('Finalized')
+        expect(cell.text()).toContain('Finalized')
+        const g = rowOf(w, '0.8.0').findAllComponents(RouterLinkStub)
+            .find((l: any) => l.attributes('data-testid') === 'submission-package-link-FDA_PREMARKET')
+        expect(g!.props('to')).toEqual(releasePackageRoute('r3'))
+        w.unmount()
+    })
+
+    it('a reader still gets the Release link and the head link to the package, and no draft link', async () => {
+        serve([...RELEASES, R4], HEADS)
+        const { w } = await mountPanel({ isWritable: false })
+        const row = rowOf(w, '1.0.0')
+        expect(row.find('[data-testid="submission-release-link"]').exists()).toBe(true)
+        expect(packageLink(row).exists()).toBe(true)
+        expect(w.find('[data-testid="submission-draft-link"]').exists()).toBe(false)
+        const tos = w.findAllComponents(RouterLinkStub).map((l: any) => l.props('to'))
+        expect(tos).toContainEqual(releasePackageRoute('r1'))
+        w.unmount()
+    })
+
+    it('a filtered-out head, No submission, the lifecycle reason and a not-set-up cell carry no package link', async () => {
+        serve([...RELEASES, R4], HEADS)
+        let { w } = await mountPanel()
+        await select(w, 'submissions-state').vm.$emit('update:value', 'CANCELLED')
+        await flushPromises()
+        const hidden = rowOf(w, '1.0.0')
+        expect(hidden.find('[data-testid="submission-filtered-FDA_PREMARKET"]').exists()).toBe(true)
+        expect(anyPackageLink(hidden).exists()).toBe(false)
+        const draft = rowOf(w, '1.1.0')
+        expect(draft.findAll('td')[3].text()).toBe('The release must be Assembled or later')
+        expect(anyPackageLink(draft).exists()).toBe(false)
+        w.unmount();
+
+        ({ w } = await mountPanel({ isWritable: false }))
+        expect(rowOf(w, '1.2.0').findAll('td')[3].text()).toBe('No submission')
+        expect(anyPackageLink(rowOf(w, '1.2.0')).exists()).toBe(false)
+        w.unmount()
+
+        serve([...RELEASES, R4], HEADS, [])
+        ;({ w } = await mountPanel({ canConfigure: true }))
+        const notSetUp = rowOf(w, '1.2.0')
+        expect(notSetUp.find('[data-testid="submission-not-set-up-FDA_PREMARKET"]').exists()).toBe(true)
+        expect(anyPackageLink(notSetUp).exists()).toBe(false)
+        w.unmount()
+    })
+
+    it('every link to the release page opens its Regulatory tab (no link to the default tab is left)', async () => {
+        for (const props of [{}, { isWritable: false }]) {
+            serve([...RELEASES, R4], HEADS)
+            const { w } = await mountPanel(props)
+            const toRelease = w.findAllComponents(RouterLinkStub).map((l: any) => l.props('to'))
+                .filter((to: any) => to?.name === 'ReleaseView')
+            expect(toRelease.length).toBeGreaterThan(0)
+            for (const to of toRelease) expect(to.query?.tab, JSON.stringify(to)).toBe('regulatory')
+            w.unmount()
+        }
     })
 })

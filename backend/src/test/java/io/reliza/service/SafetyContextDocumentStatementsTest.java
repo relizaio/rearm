@@ -243,7 +243,8 @@ class SafetyContextDocumentStatementsTest {
 		String cdx16 = """
 			{"bomFormat":"CycloneDX","specVersion":"1.6","serialNumber":"urn:uuid:3e671687-395b-41f5-a30f-a58921a69b79",
 			 "version":1,"components":[{"type":"library","name":"x","purl":"pkg:npm/x@1.0.0"}]}""";
-		assertEquals("SAFETY_CONTEXT document is not a CycloneDX 2.x JSON document",
+		assertEquals("This is a CycloneDX 1.6 document; safety context needs a CycloneDX 2.0 draft document with "
+			+ "blueprints[].assets[].classification.safetyIntegrityLevels.",
 			SafetyContextDocumentStatements.parse(cdx16.getBytes(StandardCharsets.UTF_8)).refusal());
 
 		byte[] ok = doc(List.of(new Comp("comp-pump", PUMP)),

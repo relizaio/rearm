@@ -51,6 +51,21 @@ public class ComponentData extends RelizaDataParent implements RelizaObject {
 	public record ComponentAuthentication (String login, String password, RearmCDAuthType type) {}
 
 	/**
+	 * One manufacturer declaration of a safety class (SAFE-58 3.1). {@code scheme} is the stored key string
+	 * ({@link DeclaredSafetyScheme#key()}), not the enum, so a scheme this build does not know still reads;
+	 * {@code declaredAt} is the server's UTC instant (ISO_INSTANT, milliseconds).
+	 */
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	public record DeclaredSafetyClass(String scheme, String level, String reason, String riskFileReference,
+			UUID declaredBy, String declaredAt) {}
+
+	/** The stored declarations, oldest first; an empty list (never null) when there are none. A null element is skipped. */
+	public List<DeclaredSafetyClass> getDeclaredSafetyClasses() {
+		return null == declaredSafetyClasses ? List.of()
+				: declaredSafetyClasses.stream().filter(d -> null != d).toList();
+	}
+
+	/**
 	 * The component's durable owner (RFC Phase 4, sec. 10.2): a reference to a
 	 * {@code UserGroup} (TEAM, the durable form) or a single user (USER, an
 	 * escape hatch, always non-durable). Stored on the component; {@code ownerRef}
@@ -603,6 +618,14 @@ public class ComponentData extends RelizaDataParent implements RelizaObject {
 	/** Regulatory axis. Defaults to NONE for legacy rows. */
 	@JsonProperty
 	private DeviceClass deviceClass = DeviceClass.NONE;
+	/**
+	 * S2-5: the manufacturer's declared safety classes, append-only, oldest first; the last entry of a scheme is current.
+	 * Written only by ComponentService.declareSafetyClass; every other save carries the stored list (withStoredKeys).
+	 * Absent on rows written before; never written empty.
+	 */
+	@JsonProperty
+	@JsonInclude(JsonInclude.Include.NON_EMPTY)
+	private List<DeclaredSafetyClass> declaredSafetyClasses;
 
 	/**
 	 * Locks raised on this component, active and recently released. A lock refuses the writes

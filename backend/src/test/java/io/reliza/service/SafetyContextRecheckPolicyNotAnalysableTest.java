@@ -118,7 +118,7 @@ class SafetyContextRecheckPolicyNotAnalysableTest {
 	private static RecheckOutcome decide(SafetyContextProposalData row, MatchResult m, SafetyContextRecordData active,
 			InventoryCoverage coverage) {
 		return SafetyContextRecheckPolicy.decide(new RecheckInput(row, m, YES, YES, Optional.ofNullable(active),
-			new Baseline(LevelChange.NEW, null, null), false, coverage), RESOLVER);
+			new Baseline(LevelChange.NEW, null, null), false, coverage, false), RESOLVER);
 	}
 
 	// coverageOf
@@ -171,7 +171,7 @@ class SafetyContextRecheckPolicyNotAnalysableTest {
 	@Test
 	void aGoneReleaseWithoutACoverageIsAsBefore() {
 		RecheckOutcome o = SafetyContextRecheckPolicy.decide(new RecheckInput(sbomPending(), MatchResult.RELEASE_GONE,
-			null, null, null, null, false, null), RESOLVER);
+			null, null, null, null, false, null, false), RESOLVER);
 		assertEquals(Action.STAGE, o.action());
 		assertEquals(MatchStatus.UNMATCHED, o.matchStatus());
 		assertEquals(GateRule.UNMATCHED, o.gateRule());
@@ -237,7 +237,7 @@ class SafetyContextRecheckPolicyNotAnalysableTest {
 	@Test
 	void e10ANotedRowOfAGoneReleaseTakesStepOne() {
 		RecheckOutcome o = SafetyContextRecheckPolicy.decide(new RecheckInput(noted(), MatchResult.RELEASE_GONE,
-			null, null, null, null, false, ANALYSED), RESOLVER);
+			null, null, null, null, false, ANALYSED, false), RESOLVER);
 		assertEquals(MatchStatus.UNMATCHED, o.matchStatus());
 		assertEquals(GateRule.UNMATCHED, o.gateRule());
 		assertEquals(SafetyContextRecheckPolicy.REASON_RELEASE_GONE, o.statusReason());

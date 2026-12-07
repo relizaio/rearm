@@ -14,14 +14,14 @@ import tools.jackson.databind.ObjectMapper;
  * the subset are ignored and an unknown enum value reads as null. It checks only that the input
  * is a JSON CycloneDX document with a 2.x {@code specVersion}; it does not validate against the
  * schema. The subset is bound to the 2.0-dev snapshot at {@link #CDX_2_0_DEV_PINNED_COMMIT}
- * ({@code src/test/resources/schema/cyclonedx-2.0-dev-ea8c3605.bundled.schema.json}), checked by
+ * ({@code src/test/resources/schema/cyclonedx-2.0-dev-af522c00.bundled.schema.json}), checked by
  * {@code Cdx20SchemaConformanceTest}.
  */
 @Slf4j
 public final class Cdx20DocumentReader {
 
-	/** The CycloneDX specification commit (branch 2.0-dev) the subset and its tests are pinned to. */
-	public static final String CDX_2_0_DEV_PINNED_COMMIT = "ea8c3605829d1da13339a0790b6da73548e42a6b";
+	/** The CycloneDX specification commit (branch 2.0-dev) the subset and its tests are pinned to. New proposals record this commit as specCommit; stored rows keep the commit they were imported at. */
+	public static final String CDX_2_0_DEV_PINNED_COMMIT = "af522c00512170a677885525b3c2796ce183ed0b";
 
 	private static final String SPEC_FORMAT = "CycloneDX";
 

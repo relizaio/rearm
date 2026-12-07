@@ -53,7 +53,7 @@ import graphqlQueries from '@/utils/graphqlQueries'
 import profilesQueries from '@/utils/profilesQueries'
 import { graphqlRefusalText } from '@/utils/graphqlErrorText'
 import { TeaNamedObject, teaRowObject } from '@/utils/teaProfile'
-import { sbomCatalogRows, sbomProfileNamesAvailable, sbomRowsForEdition, sbomValueText } from '@/utils/sbomProfile'
+import { SBOM_FDA_NAME, sbomCatalogRows, sbomProfileNamesAvailable, sbomRowsForEdition, sbomValueText } from '@/utils/sbomProfile'
 import { deleteSbomProfileConfirmed } from '@/utils/sbomProfileDelete'
 import SbomProfileEditor from './SbomProfileEditor.vue'
 
@@ -125,7 +125,8 @@ const catalogColumns = computed(() => [
         key: 'actions',
         title: 'Actions',
         render: (r: any) => props.isOrgAdmin ? h('span', { class: 'sbom-actions' }, [
-            h(NButton, { size: 'tiny', 'data-testid': 'sbom-edit', onClick: () => openEditor(r.name) }, () => 'Edit'),
+            h(NButton, { size: 'tiny', 'data-testid': 'sbom-edit', onClick: () => openEditor(r.name) },
+                () => r.name === SBOM_FDA_NAME ? 'View' : 'Edit'),
             r.storedHere
                 ? h(NButton, { size: 'tiny', type: 'error', 'data-testid': 'sbom-delete-row', style: 'margin-left: 6px;',
                     onClick: () => deleteRow(r.name) }, () => 'Delete')
@@ -202,7 +203,7 @@ function openEditor (name: string | null) {
 }
 
 async function onSaved (profile: any) {
-    if (!editingName.value && profile?.name) editingName.value = profile.name
+    if (profile?.name) editingName.value = profile.name
     await afterCatalogChange()
 }
 

@@ -23,15 +23,18 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * Reads a CHECK_REPORT part into the build's {@link BuildCheck} (FDAW-16 3.3), pure. It takes the engine report's
- * profile whose key is {@code fda} (not the first) and from its checks exactly the ten REQUIRED ids of the rules, in
- * their order. It throws {@link IllegalArgumentException} when the part is not such a document, the profile is
- * absent, an id is absent or present twice, or the profile's verdict is not READY while none of the ten fails or
- * errs: that is an engine with a REQUIRED check this code does not know. An absent {@code justified} reads 0; an
- * absent {@code inferredDependencyLinks} (a report written before FDAW-160) reads null.
+ * profile whose key is {@link #PROFILE} or its older name (not the first) and from its checks exactly the ten
+ * REQUIRED ids of the rules, in their order. It throws {@link IllegalArgumentException} when the part is not such a
+ * document, the profile is absent, an id is absent or present twice, or the profile's verdict is not READY while none
+ * of the ten fails or errs: that is an engine with a REQUIRED check this code does not know. An absent
+ * {@code justified} reads 0; an absent {@code inferredDependencyLinks} (a report written before FDAW-160) reads null.
  */
 public final class CheckReportReader {
 
-	public static final String PROFILE = "fda";
+	/** The name of the FDA scoring profile, as ReARM asks for it. */
+	public static final String PROFILE = "fda-premarket";
+	/** Its older name: the key of reports made before the rename, and of an engine asked under that name. */
+	static final String OLD_PROFILE = "fda";
 	static final String READY = "READY";
 
 	private CheckReportReader() {}
@@ -47,7 +50,8 @@ public final class CheckReportReader {
 		JsonNode report = root.path("engineReport");
 		JsonNode profile = null;
 		for (JsonNode p : report.path("profiles")) {
-			if (PROFILE.equals(p.path("key").asString(null))) {
+			String key = p.path("key").asString(null);
+			if (PROFILE.equals(key) || OLD_PROFILE.equals(key)) {
 				if (null != profile) throw new IllegalArgumentException("the engine report has two fda profiles");
 				profile = p;
 			}
@@ -76,7 +80,7 @@ public final class CheckReportReader {
 		}
 
 		JsonNode score = profile.path("score");
-		return new BuildCheck(checkerOf(report), PROFILE, instantOf(root.path("ranAt")), verdict,
+		return new BuildCheck(checkerOf(report), profile.path("key").asString(), instantOf(root.path("ranAt")), verdict,
 				score.isNumber() ? score.asInt() : null, List.copyOf(checks), intOrNull(root.path("unidentifiedComponents")),
 				intOrNull(root.path("describableComponents")), pinOf(root.path("releaseSbom")),
 				intOrNull(root.path("inferredDependencyLinks")));

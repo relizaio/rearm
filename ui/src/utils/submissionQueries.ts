@@ -20,6 +20,7 @@ const SUBMISSION_VERSION_GQL = `
     createdBy
     createdByName
     reason
+    documentationLevel
     settings { ${SUBMISSION_REF_GQL} }
     sbomProfile { name ${SUBMISSION_REF_GQL} }
     parts { ${SUBMISSION_PART_GQL} }
@@ -93,7 +94,9 @@ const DRAFT_GQL = `uuid org release component kind submission state revision pla
         diff { ${DRAFT_DIFF_GQL} } }
     confirmation { actor actorName capacity confirmedAt } changesSinceBuild { count fingerprintEqual movedLines }
     readiness { rows { rule severity outcome count justified text verb items { key label detail } itemsTruncated } }
-    acts { uuid kind actedAt actor actorName reasonText reasonCategory previousReasonCategory previousReasonText }`
+    acts { uuid kind actedAt actor actorName reasonText reasonCategory previousReasonCategory previousReasonText
+        documentationLevel previousDocumentationLevel }
+    documentationLevel`
 
 const RELEASE_DRAFTS = gql`
 query ReleaseDrafts($releaseID: ID!, $orgID: ID) {
@@ -145,6 +148,13 @@ const CHANGE_DRAFT_REASON = gql`
 mutation ChangeDraftReason($draft: ID!, $expectedRevision: Int!, $reasonCategory: NewVersionReason!, $reasonText: String) {
     changeDraftReason(draft: $draft, expectedRevision: $expectedRevision, reasonCategory: $reasonCategory,
         reasonText: $reasonText) { ${DRAFT_ACT_RESULT_GQL} }
+}`
+
+// FDAW-230 3.7: set or clear (null) the FDA documentation level of a draft while it is EDITING, at the revision the modal read.
+const CHANGE_DRAFT_DOCUMENTATION_LEVEL = gql`
+mutation ChangeDraftDocumentationLevel($draft: ID!, $expectedRevision: Int!, $documentationLevel: FdaDocumentationLevel) {
+    changeDraftDocumentationLevel(draft: $draft, expectedRevision: $expectedRevision,
+        documentationLevel: $documentationLevel) { ${DRAFT_ACT_RESULT_GQL} }
 }`
 
 const FINALIZE_DRAFT = gql`
@@ -238,4 +248,5 @@ export default {
     AddTimelineEntryGql: ADD_TIMELINE_ENTRY,
     WithdrawSubmissionGql: WITHDRAW_SUBMISSION,
     ChangeDraftReasonGql: CHANGE_DRAFT_REASON,
+    ChangeDraftDocumentationLevelGql: CHANGE_DRAFT_DOCUMENTATION_LEVEL,
 }

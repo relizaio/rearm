@@ -41,8 +41,9 @@ import io.reliza.service.oss.OssPerspectiveService.TeaPerspectiveRef;
  * Stores SBOM profiles (task TEA-27): one wholesale row per (org, scope, object, name), validated on
  * every save. Which row a name resolves to is {@link SbomProfileResolver}'s business. A profile is a
  * catalog entry: the organization row of a name can be deleted, and {@code default} then falls back
- * to the built-in. A delete is refused while a channel ({@link SbomProfileConsumer}) names the
- * profile and the name would stop resolving there.
+ * to the built-in. ReARM Pro's built-in {@code fda} is reserved ({@link #isReserved}): no save takes the
+ * name and no stored row of it resolves. A delete is refused while a channel ({@link SbomProfileConsumer})
+ * names the profile and the name would stop resolving there.
  */
 @Service
 public class SbomProfileService {
@@ -97,7 +98,8 @@ public class SbomProfileService {
 	}
 
 	/**
-	 * The store of one name, for the engine: the rows of {@code name} at each scope, the built-in of
+	 * The store of one name, for the engine: the rows of {@code name} at each scope (none for a reserved
+	 * name, so a row that arrived some other way never changes a package), the built-in of
 	 * the name in this edition ({@link #builtIn}), and TEA-2's supportMetadata rule as the normalization: INCLUDE reads EXCLUDE
 	 * while the organization's support injection is off, on a detached copy, never on the stored row.
 	 */
@@ -107,23 +109,25 @@ public class SbomProfileService {
 
 	private final class NameStore implements ScopedSettingsStore<SbomProfileData> {
 		private final String name;
+		private final boolean reserved;
 
 		NameStore(String name) {
 			this.name = name;
+			this.reserved = isReserved(name, LicensingConstants.isOssEdition());
 		}
 
 		@Override public String label() { return WHAT + " " + name; }
 		@Override public Optional<SbomProfileData> organizationRow(UUID org) {
-			return getProfile(org, SettingsScope.ORGANIZATION, null, name);
+			return reserved ? Optional.empty() : getProfile(org, SettingsScope.ORGANIZATION, null, name);
 		}
 		@Override public Optional<SbomProfileData> perspectiveRow(UUID org, UUID perspective) {
-			return getProfile(org, SettingsScope.PERSPECTIVE, perspective, name);
+			return reserved ? Optional.empty() : getProfile(org, SettingsScope.PERSPECTIVE, perspective, name);
 		}
 		@Override public List<SbomProfileData> perspectiveRows(UUID org, Collection<UUID> perspectives) {
-			return listPerspectiveProfiles(org, perspectives, name);
+			return reserved ? List.of() : listPerspectiveProfiles(org, perspectives, name);
 		}
 		@Override public Optional<SbomProfileData> componentRow(UUID org, UUID component) {
-			return getProfile(org, SettingsScope.COMPONENT, component, name);
+			return reserved ? Optional.empty() : getProfile(org, SettingsScope.COMPONENT, component, name);
 		}
 		@Override public Optional<SbomProfileData> builtInDefault(UUID org) {
 			return builtIn(name, org, LicensingConstants.isOssEdition());
@@ -170,6 +174,14 @@ public class SbomProfileService {
 	static String editionName(String name, boolean ossEdition) {
 		return ossEdition ? SbomProfileData.DEFAULT_NAME : name;
 	}
+
+	/** ReARM Pro's built-in {@code fda} cannot be stored or overridden. ReARM CE has no such built-in. */
+	static boolean isReserved(String name, boolean ossEdition) {
+		return !ossEdition && SbomProfileData.FDA_NAME.equals(name);
+	}
+
+	static final String RESERVED_REFUSAL = "The name " + SbomProfileData.FDA_NAME + " is reserved for the built-in SBOM "
+			+ "profile, which cannot be changed. Save a copy under another name.";
 
 	/** ASCII, no whitespace, at most 64 characters; the refusal never echoes the refused name. */
 	public static void validateName(String name) throws RelizaException {
@@ -223,13 +235,15 @@ public class SbomProfileService {
 	/**
 	 * Upsert the row of (org, scope, object, name) with {@code incoming}, wholesale. A non-FOLLOW row
 	 * needs every recipe field, never defaulted; a FOLLOW_PERSPECTIVE row carries none. An update bumps
-	 * the revision and writes an audit record.
+	 * the revision and writes an audit record. The reserved {@code fda} is refused at every scope; a new row
+	 * whose name differs from it by case only is refused too, while a stored one stays editable.
 	 */
 	@Transactional
 	public SbomProfileData saveProfile(UUID org, SettingsScope scope, UUID object, String name,
 			SbomProfileInputDto incoming, WhoUpdated wu) throws RelizaException {
 		name = editionName(name, LicensingConstants.isOssEdition());
 		validateName(name);
+		if (isReserved(name, LicensingConstants.isOssEdition())) throw new RelizaException(RESERVED_REFUSAL);
 		if (null == incoming) throw new RelizaException("profile is required");
 		if (null != org) {
 			getOrganizationService.getOrganizationData(org)
@@ -265,6 +279,9 @@ public class SbomProfileService {
 			e.setRevision(e.getRevision() + 1);
 			e.setLastUpdatedDate(ZonedDateTime.now());
 		} else {
+			if (!LicensingConstants.isOssEdition() && SbomProfileData.FDA_NAME.equalsIgnoreCase(name)) {
+				throw new RelizaException(RESERVED_REFUSAL);
+			}
 			e = new SbomProfile();
 			e.setUuid(UUID.randomUUID());
 		}

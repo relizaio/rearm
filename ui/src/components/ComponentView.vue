@@ -785,6 +785,9 @@
                                             </n-space>
                                         </div>
                                     </n-tab-pane>
+                                    <n-tab-pane name="safetyClass" tab="Safety class" v-if="safetyClassSupported && !isDocument">
+                                        <ComponentSafetyClassPane :component-uuid="componentUuid" :device-class="componentData?.deviceClass || 'NONE'" />
+                                    </n-tab-pane>
                                     <n-tab-pane name="tea" tab="TEA" v-if="teaProfilesAvailable(myUser.installationType)">
                                         <!-- Every edition (CE: the one `default` SBOM profile). Shown to everyone,
                                              writable by an admin, as the Guards tab. -->
@@ -1474,6 +1477,10 @@
                 <document-component-panel v-if="isDocument" :component="componentData" :org-uuid="componentData?.org"
                                           :base-branch-uuid="baseBranchUuid"/>
                 <div class="componentDetails" v-if="!isDocument">
+                    <!-- FDAW-256: an organization administrator learns where the organization's switch turns Submissions on. -->
+                    <div v-if="submissionsSwitchOffHint" class="text-muted" data-testid="submissions-switch-off-hint"
+                         style="font-size: 12px; margin-bottom: 6px;">{{ SUBMISSIONS_SWITCH_OFF_HINT_LEAD }}<router-link
+                         data-testid="submissions-switch-off-hint-link" :to="orgRegulatoryRoute">{{ SUBMISSIONS_SWITCH_OFF_HINT_LINK }}</router-link>{{ SUBMISSIONS_SWITCH_OFF_HINT_TAIL }}</div>
                     <n-tabs v-if="componentData" v-model:value="selectedTab" type="segment" @update:value="handleTabChange" animated>
                         <n-tab-pane name="latest" tab="Latest">
                             <latest-releases-of-component
@@ -1578,11 +1585,14 @@ import SbomProfileOverrides from './SbomProfileOverrides.vue'
 import PackageSettingsEditor from './PackageSettingsEditor.vue'
 import DeviceStatementSetupLine from './DeviceStatementSetupLine.vue'
 import MedicalDeviceSetupStatus from './MedicalDeviceSetupStatus.vue'
+import ComponentSafetyClassPane from './ComponentSafetyClassPane.vue'
+import { loadComponentSafetyClasses } from '@/utils/componentSafetyClass'
 import ProductSubmissionsPanel from './ProductSubmissionsPanel.vue'
 import { regulatoryPackagesAvailable } from '@/utils/packageSettings'
 import { submissionsAvailable } from '@/utils/submissions'
 import submissionQueries from '@/utils/submissionQueries'
-import { FDA_PREMARKET_SWITCH_OFF, fdaPremarketSwitchOf, FdaPremarketSwitchState } from '@/utils/fdaPremarketSwitch'
+import { FDA_PREMARKET_SWITCH_OFF, fdaPremarketSwitchOf, FdaPremarketSwitchState, submissionsSwitchOffHintShown,
+    SUBMISSIONS_SWITCH_OFF_HINT_LEAD, SUBMISSIONS_SWITCH_OFF_HINT_LINK, SUBMISSIONS_SWITCH_OFF_HINT_TAIL } from '@/utils/fdaPremarketSwitch'
 import { teaConfirmBeforeMembership, teaMembershipDelta, teaPublicBanner, teaProfilesAvailable } from '@/utils/teaProfile'
 import { loadTeaDocument } from '@/utils/teaDocuments'
 import { outputEventTypeLabel, outputEventTypeOptionsForEdition, teaConfirmBeforeAutoPublish, TeaEditorView, teaPublicBadgeTitle,
@@ -1632,6 +1642,8 @@ onMounted(async () => {
     await loadTeaBanner()
     // Never throws (it catches every read error), so the settings modal below always opens.
     await loadComponentLicense()
+    // Never throws: whether this backend serves the manufacturer-assigned safety class.
+    await loadSafetyClassSupport()
     // Initialize component settings modal from URL query parameter after data is loaded
     if (route.query.componentSettingsView === 'true') {
         await openComponentSettings()
@@ -1947,6 +1959,19 @@ async function loadSetupStatus (): Promise<void> {
 const deviceWindowDirty: ComputedRef<boolean> = computed((): boolean =>
     deviceWindow.eos !== deviceWindowBaseline.eos || deviceWindow.eol !== deviceWindowBaseline.eol)
 
+// The manufacturer-assigned safety class pane: its own capability only (the backend serving the
+// field), on any component or product that is not a document.
+const safetyClassSupported: Ref<boolean> = ref(false)
+
+async function loadSafetyClassSupport (): Promise<void> {
+    if (!componentUuid) return
+    try {
+        safetyClassSupported.value = (await loadComponentSafetyClasses(graphqlClient as any, componentUuid)).supported
+    } catch (e: any) {
+        safetyClassSupported.value = false
+    }
+}
+
 async function loadDeviceWindow (): Promise<void> {
     if (!componentUuid) return
     try {
@@ -2170,6 +2195,12 @@ const myPerspective: ComputedRef<string> = computed((): string => store.getters.
 const supportsComponentKind : boolean = myUser?.installationType !== 'OSS'
 
 const isAdmin : boolean = commonFunctions.isAdmin(orguuid.value, myUser)
+
+// FDAW-256: the hint above the tabs while the organization's switch hides Submissions (administrators only).
+const submissionsSwitchOffHint: ComputedRef<boolean> = computed(() => submissionsSwitchOffHintShown(fdaSwitch.value,
+    { isProduct: componentData.value?.type === 'PRODUCT', isOrgAdmin: isAdmin, installationType: myUser.installationType }))
+const orgRegulatoryRoute = computed(() => ({ name: 'OrgSettings', params: { orguuid: orguuid.value },
+    query: { tab: 'adminSettings', adminTab: 'regulatory' } }))
 const isWritable : ComputedRef<boolean> = computed((): boolean => componentPageWritable(myUser?.permissions?.permissions, orguuid.value, myPerspective.value, componentUuid))
 
 // Org-wide READ_ONLY or above gates the "Effective policy:" deep-link
@@ -2329,6 +2360,7 @@ function visibleSettingsTabs (): string[] {
     const pro = myUser.installationType !== 'OSS'
     return [SETTINGS_DEFAULT_TAB, 'licenseSupplier',
         ...(deviceWindowSupported.value ? ['device'] : []),
+        ...(safetyClassSupported.value && !isDocument.value ? ['safetyClass'] : []),
         ...(teaProfilesAvailable(myUser.installationType) ? ['tea', 'sbomProfiles'] : []),
         ...(regulatoryPackagesAvailable(myUser.installationType) && fdaSwitch.value.offered ? ['regulatory'] : []),
         ...(pro && !isDocument.value ? ['outputTriggers', 'Input Events'] : []),

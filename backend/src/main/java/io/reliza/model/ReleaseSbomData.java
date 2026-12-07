@@ -11,7 +11,7 @@ import lombok.Data;
 
 /**
  * The release SBOM head of one (release, SBOM profile name) as the service reads it (FDAW-1 D1): the
- * uuid is the CycloneDX serialNumber. Its record carries nothing yet; every field is a column.
+ * uuid is the CycloneDX serialNumber. Every field is a column.
  */
 @Data
 public class ReleaseSbomData {

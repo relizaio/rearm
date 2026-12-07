@@ -373,6 +373,34 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 		Boolean getProduct();
 	}
 
+	/**
+	 * What the board snapshot reads of a document release (TPF-279): its uuid, the stored specification name
+	 * (null when the document names none) and whether a later version replaced it ({@code supersededBy} set,
+	 * the test of {@code DocumentRef.superseded()}, task RD4-7). No entity, so nothing of the release's record,
+	 * metrics or events is loaded or kept in the persistence context.
+	 */
+	interface DocumentMark {
+		UUID getUuid();
+		String getSpecification();
+		Boolean getSuperseded();
+	}
+
+	/**
+	 * The document marks of these releases in one statement (TPF-279), whatever their number. {@code uuids} is
+	 * one comma-separated text of release uuids (the pattern of
+	 * {@code SbomComponentSupportRepository.findRawByComponentUuids}): uuids of stored records, never request
+	 * text. A release without a document object (absent or JSON null) and an unknown uuid return no row.
+	 */
+	@Query(value = """
+			SELECT r.uuid AS "uuid",
+			       r.record_data->'document'->>'specification' AS "specification",
+			       (r.record_data->'document'->>'supersededBy') IS NOT NULL AS "superseded"
+			FROM rearm.releases r
+			WHERE r.uuid = ANY(CAST(string_to_array(:uuids, ',') AS uuid[]))
+			  AND jsonb_typeof(r.record_data->'document') = 'object'
+			""", nativeQuery = true)
+	List<DocumentMark> findDocumentMarks(@Param("uuids") String uuids);
+
 	/** The BY_UPDATE metrics finder: the oldest {@code limit} eligible releases, as candidates (no entity). */
 	@Query(
 			value = VariableQueries.FIND_RELEASES_FOR_METRICS_COMPUTE_BY_UPDATE,

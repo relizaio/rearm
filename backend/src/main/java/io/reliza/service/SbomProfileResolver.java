@@ -31,7 +31,8 @@ import io.reliza.service.oss.OssPerspectiveService.TeaPerspectiveRef;
  * that name, then among two or more the recorded row and the preferred perspective's row (the publish
  * path only), else a CONFLICT for that name only; then the organization's row of that name, then the
  * built-in for {@code default}, else NOT_FOUND. A lower scope overrides a higher one by defining the
- * same name; a scope may define a name no higher scope knows.
+ * same name; a scope may define a name no higher scope knows. On ReARM Pro {@code fda} always resolves to
+ * the built-in: no row overrides it at any scope.
  */
 @Service
 public class SbomProfileResolver {

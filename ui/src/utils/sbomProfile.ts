@@ -5,7 +5,7 @@
 // the .vue files so the specs pin them.
 
 import { isProEdition } from './editionCapabilities'
-import { regulatoryPackagesAvailable } from './packageSettings'
+import { regulatoryPackagesAvailable, SBOM_FDA_NAME } from './packageSettings'
 import { CE_SBOM_PROFILE, teaSourceLabel } from './teaProfile'
 
 export type SbomScope = 'ORGANIZATION' | 'PERSPECTIVE' | 'COMPONENT'
@@ -108,6 +108,8 @@ export const SBOM_PROFILE_FIELDS = ['dependencyDepth', 'componentScope', 'struct
 export const SBOM_PROFILE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 /** The built-in name every scope resolves (SbomProfileData.DEFAULT_NAME). */
 export const SBOM_DEFAULT_NAME = 'default'
+// SBOM_FDA_NAME lives in packageSettings.ts, which cannot import from this file (this file imports it).
+export { SBOM_FDA_NAME }
 export const SBOM_DESCRIPTION_MAX = 1024
 
 export interface SbomProfileForm {
@@ -164,13 +166,19 @@ export function sbomBuiltInDefaults (): SbomProfileForm {
     }
 }
 
-/** The client copy of the server's name rule; the server validates again. */
+/** A name the server refuses for a new row on ReARM Pro without being fda itself: fda in another case. */
+export function sbomCaseOfFda (name: string | null | undefined): boolean {
+    return !!name && name !== SBOM_FDA_NAME && name.toLowerCase() === SBOM_FDA_NAME
+}
+
+/** The client copy of the server's rule for a new name; the server validates again. */
 export function sbomNameError (name: string | null | undefined): string | null {
     const n = name ?? ''
     if (!n.trim()) return 'A profile name is required'
     if (!SBOM_PROFILE_NAME_PATTERN.test(n)) {
         return 'Letters, digits, dot, underscore and dash only, 1 to 64 characters, starting with a letter or digit'
     }
+    if (n.toLowerCase() === SBOM_FDA_NAME) return 'fda is the built-in FDA recipe: choose another name'
     return null
 }
 
@@ -201,22 +209,9 @@ export function sbomFormFromView (view: SbomEditorView | null | undefined, scope
     }
 }
 
-/**
- * Whether the editor offers a reset (at organization scope): for `default`, and for any name whose
- * parent resolution is a built-in (the server's `fda`).
- */
-export function sbomResetAvailable (view: SbomEditorView | null | undefined, name: string | null | undefined): boolean {
-    return name === SBOM_DEFAULT_NAME || view?.parent?.source === 'DEFAULT'
-}
-
 /** The recipe a reset brings back: the built-in parent's profile, else the built-in defaults. */
 export function sbomResetRecipe (view: SbomEditorView | null | undefined): Pick<SbomProfileForm, typeof SBOM_PROFILE_FIELDS[number]> {
     return view?.parent?.source === 'DEFAULT' ? recipeOf(view.parent.profile) : recipeOf(null)
-}
-
-/** The reset button's text: which built-in it resets to. */
-export function sbomResetLabel (name: string | null | undefined): string {
-    return name === SBOM_DEFAULT_NAME ? 'Reset to built-in defaults' : 'Reset to the built-in ' + name + ' recipe'
 }
 
 /**

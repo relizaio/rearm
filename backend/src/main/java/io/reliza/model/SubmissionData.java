@@ -49,11 +49,11 @@ public class SubmissionData extends RelizaDataParent implements RelizaObject {
 	/** The latest version's state (the column). */
 	@JsonProperty
 	private SubmissionState state;
-	/** The state the head held before V108 migrated it; null on a head created since (FDAW-1 D6). */
+	/** The state the head held before V107 migrated it; null on a head created since (FDAW-1 D6). */
 	@JsonProperty
 	private SubmissionLegacyState legacyState;
 	/**
-	 * Each version's state, in version order, as the acts left it; null on a head V108 migrated and
+	 * Each version's state, in version order, as the acts left it; null on a head V107 migrated and
 	 * no act has saved since ({@link #versionStatesOrDerived()} answers it then).
 	 */
 	@JsonProperty
@@ -83,7 +83,7 @@ public class SubmissionData extends RelizaDataParent implements RelizaObject {
 	@JsonProperty
 	private SubmissionActRef lastAct;
 	/**
-	 * Read-only since FDAW-8; written by no act (the withdrawal of a head from before V108) (legacy; a withdrawal at
+	 * Read-only since FDAW-8; written by no act (the withdrawal of a head from before V107) (legacy; a withdrawal at
 	 * FDA is on the WITHDRAW act and the version's state).
 	 */
 	@JsonProperty

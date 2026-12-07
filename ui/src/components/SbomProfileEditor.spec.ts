@@ -325,7 +325,7 @@ describe('SbomProfileEditor', () => {
 })
 
 // FDAW-46 (FDAW-19 C1c) row 22: each select bound to its own field, label and help text; the three
-// switches pre-filled and saved per field; the built-in fda labelled and reset to its recipe.
+// switches pre-filled and saved per field; the built-in fda read only, with a copy under another name.
 const SWITCHES = ['excludedScope', 'personalData', 'localPaths'] as const
 const FDA = { ...sbomBuiltInDefaults(), name: 'fda', revision: 0, description: 'Built-in FDA premarket recipe',
     componentScope: 'RUNTIME_ONLY', excludedCoverage: ['DEV', 'TEST', 'BUILD_TIME'], supportMetadata: 'INCLUDE' }
@@ -380,42 +380,140 @@ describe('SbomProfileEditor: the four knobs and the built-in fda (FDAW-46 row 22
         for (const other of SWITCHES.filter(o => o !== s)) expect(sent[other], other).toBe('EXCLUDE')
     })
 
-    it('an unsaved fda at the organization pre-fills the built-in recipe, reads built-in, and resets to it', async () => {
-        const parent = resolved('DEFAULT', FDA)
-        const w = await mountWith(view({ stored: null, parent, effective: parent }), { ...ORG, name: 'fda' })
-        expect(select(w, 'sbom-component-scope').props('value')).toBe('RUNTIME_ONLY')
-        expect(w.find('[data-testid="sbom-source"]').text()).toBe('Nothing saved for this organization: pre-filled from built-in')
-        expect(w.find('[data-testid="sbom-effective"]').text()).toBe('In use here: built-in')
-        expect(w.find('[data-testid="sbom-reset"]').text()).toBe('Reset to the built-in fda recipe')
-
-        await select(w, 'sbom-component-scope').vm.$emit('update:value', 'ALL')
-        await select(w, 'sbom-excluded-coverage').vm.$emit('update:value', ['DEV'])
-        await select(w, 'sbom-support-metadata').vm.$emit('update:value', 'EXCLUDE')
-        await w.find('[data-testid="sbom-description"] textarea').setValue('mine')
-        expect(select(w, 'sbom-component-scope').props('value')).toBe('ALL')
-        await w.find('[data-testid="sbom-reset"]').trigger('click')
+    const BUILT_IN = resolved('DEFAULT', FDA)
+    const NOT_FOUND = { status: 'NOT_FOUND', source: null, sourceObject: null, profile: null, conflictingPerspectives: [] }
+    const fdaView = (changes: Record<string, any> = {}) => view({ parent: BUILT_IN, effective: BUILT_IN, ...changes })
+    const freeView = (changes: Record<string, any> = {}) => view({ parent: NOT_FOUND, effective: NOT_FOUND, ...changes })
+    /** The editor on fda, its other names answered by `views` (free when absent). */
+    async function mountFda (views: Record<string, any> = {}, props: Record<string, any> = ORG) {
+        const w = await mountWith(fdaView(), { name: 'fda', ...props })
+        query.mockImplementation(async (opts: any) => {
+            const v = opts.variables.name in views ? views[opts.variables.name] : freeView()
+            if (v instanceof Error) throw v
+            return { data: { sbomProfileEditorView: v } }
+        })
+        return w
+    }
+    async function copyAs (w: any, name: string) {
+        await w.find('[data-testid="sbom-copy"]').trigger('click')
+        const input = w.find('[data-testid="sbom-name"] input')
+        await input.setValue(name)
+        await input.trigger('blur')
         await flushPromises()
-        expect(select(w, 'sbom-component-scope').props('value')).toBe('RUNTIME_ONLY')
-        expect(select(w, 'sbom-excluded-coverage').props('value')).toEqual(['DEV', 'TEST', 'BUILD_TIME'])
-        expect(select(w, 'sbom-support-metadata').props('value')).toBe('INCLUDE')
-        expect((w.find('[data-testid="sbom-description"] textarea').element as HTMLTextAreaElement).value).toBe('mine')
+    }
+    const saveButton = (w: any) => w.find('[data-testid="sbom-save"]')
 
-        await w.find('[data-testid="sbom-save"]').trigger('click')
-        await flushPromises()
-        const expectedForm = { ...sbomBuiltInDefaults(), description: 'mine', componentScope: 'RUNTIME_ONLY',
-            excludedCoverage: ['DEV', 'TEST', 'BUILD_TIME'], supportMetadata: 'INCLUDE' }
-        expect(mutate.mock.calls[0][0].variables).toEqual({ org: 'o1', scope: 'ORGANIZATION', object: null, name: 'fda',
-            profile: sbomProfileInput(expectedForm, 'ORGANIZATION') })
+    it.each([ORG, { scope: 'PERSPECTIVE', objectUuid: 'p1' }, { scope: 'COMPONENT', objectUuid: 'c1' }])(
+        'the built-in fda shows its recipe read only: no Save, no Reset, no mode ($scope)', async (at) => {
+            const w = await mountFda({}, at)
+            expect(w.find('[data-testid="sbom-built-in"]').text()).toContain('fda is the built-in FDA recipe. It cannot be changed.')
+            for (const t of ['sbom-save', 'sbom-reset', 'sbom-mode', 'sbom-name']) {
+                expect(w.find('[data-testid="' + t + '"]').exists(), t).toBe(false)
+            }
+            expect(select(w, 'sbom-component-scope').props('value')).toBe('RUNTIME_ONLY')
+            for (const f of SBOM_PROFILE_FIELDS) expect(select(w, SELECT_TESTIDS[f]).props('disabled'), f).toBe(true)
+            expect(w.find('[data-testid="sbom-source"]').exists()).toBe(false)
+            expect(w.find('[data-testid="sbom-effective"]').text()).toBe('In use here: built-in')
+            expect(w.find('[data-testid="sbom-built-in"]').text()).toContain(at.scope === 'ORGANIZATION'
+                ? 'Choose it in the Regulatory settings of the organization, and of each product that has its own settings.'
+                : 'Choose it in the Regulatory settings of this ' + (at.scope === 'COMPONENT' ? 'component' : 'perspective') + '.')
+        })
+
+    it('a stored fda row never shows in place of the built-in recipe', async () => {
+        const w = await mountWith(fdaView({ stored: profile({ name: 'fda', componentScope: 'ALL' }) }), { ...ORG, name: 'fda' })
+        expect(select(w, 'sbom-component-scope').props('value')).toBe('RUNTIME_ONLY')
+        expect(w.find('[data-testid="sbom-source"]').text())
+            .toBe('A profile of this name is saved for this organization: it is not used, and can be deleted.')
     })
 
-    it('with the support injection off, the fda reset keeps support metadata at EXCLUDE', async () => {
-        const parent = resolved('DEFAULT', FDA)
-        const w = await mountWith(view({ stored: null, parent, effective: parent, supportInjection: 'DISABLED' }),
-            { ...ORG, name: 'fda' })
-        await w.find('[data-testid="sbom-reset"]').trigger('click')
+    it('a host that keeps the name after a saved copy gets the built-in view again', async () => {
+        const w = await mountFda({ fda: fdaView() })
+        await copyAs(w, 'device')
+        await select(w, 'sbom-component-scope').vm.$emit('update:value', 'ALL')
+        await saveButton(w).trigger('click')
         await flushPromises()
+        expect(query.mock.calls.at(-1)![0].variables.name).toBe('fda')
+        expect(w.find('[data-testid="sbom-copy"]').exists()).toBe(true)
         expect(select(w, 'sbom-component-scope').props('value')).toBe('RUNTIME_ONLY')
-        expect(select(w, 'sbom-support-metadata').props('value')).toBe('EXCLUDE')
+    })
+
+    it('a reader gets no copy button', async () => {
+        const w = await mountFda({}, { ...ORG, isWritable: false })
+        expect(w.find('[data-testid="sbom-copy"]').exists()).toBe(false)
+        expect(w.find('[data-testid="sbom-built-in"]').text()).toBe('fda is the built-in FDA recipe. It cannot be changed.')
+    })
+
+    it('a copy keeps the recipe after a name is typed, saves it, and leaves the load to the new name', async () => {
+        const w = await mountFda()
+        await copyAs(w, 'device')
+        expect(select(w, 'sbom-component-scope').props('value')).toBe('RUNTIME_ONLY')
+        expect(select(w, 'sbom-component-scope').props('disabled')).toBe(false)
+        expect(select(w, 'sbom-support-metadata').props('value')).toBe('INCLUDE')
+        mutate.mockResolvedValue({ data: { saveSbomProfile: { name: 'device' } } })
+        await saveButton(w).trigger('click')
+        await flushPromises()
+        expect(mutate.mock.calls[0][0].variables).toEqual({ org: 'o1', scope: 'ORGANIZATION', object: null, name: 'device',
+            profile: sbomProfileInput({ ...sbomBuiltInDefaults(), componentScope: 'RUNTIME_ONLY',
+                excludedCoverage: ['DEV', 'TEST', 'BUILD_TIME'], supportMetadata: 'INCLUDE' }, 'ORGANIZATION') })
+        expect(w.emitted('saved')).toEqual([[{ name: 'device' }]])
+        const reads = query.mock.calls.length
+        await w.setProps({ name: 'device' })
+        await flushPromises()
+        expect(query.mock.calls.length).toBe(reads + 1)
+        expect(query.mock.calls.at(-1)![0].variables.name).toBe('device')
+        expect(w.find('[data-testid="sbom-name"]').exists()).toBe(false)
+    })
+
+    it('a copy at a component is saved as an Override', async () => {
+        const w = await mountFda({}, { scope: 'COMPONENT', objectUuid: 'c1' })
+        await copyAs(w, 'device')
+        await saveButton(w).trigger('click')
+        await flushPromises()
+        expect(mutate.mock.calls[0][0].variables.profile.mode).toBe('OVERRIDE')
+    })
+
+    it.each(['default', 'top'])('a copy refuses %s, which resolves here with nothing stored', async (name) => {
+        const taken = resolved(name === 'default' ? 'DEFAULT' : 'ORGANIZATION', profile({ name }))
+        const w = await mountFda({ [name]: view({ parent: taken, effective: taken }) })
+        await copyAs(w, name)
+        expect(w.find('[data-testid="sbom-name-taken"]').text()).toBe('This name is already in use: choose another name')
+        expect(saveButton(w).attributes('disabled')).toBeDefined()
+    })
+
+    it.each([
+        ['taken', view()],
+        ['unreadable', new Error('down')],
+        ['answered with no view', null],
+        ['without support disclosure export', freeView({ supportInjection: 'DISABLED' })],
+    ])('a copy reads the name again at Save and stops when it is %s', async (_what, then) => {
+        const views: Record<string, any> = {}
+        const w = await mountFda(views)
+        await copyAs(w, 'device')
+        views.device = then
+        await saveButton(w).trigger('click')
+        await flushPromises()
+        expect(mutate).not.toHaveBeenCalled()
+        expect(select(w, 'sbom-component-scope').props('value')).toBe('RUNTIME_ONLY')
+        expect(select(w, 'sbom-support-metadata').props('value')).toBe('INCLUDE')
+    })
+
+    it('with support disclosure export off the copy button is disabled, with the reason', async () => {
+        const w = await mountWith(fdaView({ supportInjection: 'DISABLED' }), { ...ORG, name: 'fda' })
+        expect(w.find('[data-testid="sbom-copy"]').attributes('disabled')).toBeDefined()
+        expect(w.find('[data-testid="sbom-copy-reason"]').text())
+            .toBe('Turn on Support disclosure export first. A copy saved now would leave out support information.')
+    })
+
+    it.each(['fda', 'FDA'])('%s is refused as a new name', async (name) => {
+        const w = await mountWith(view(), { ...ORG, name: null })
+        await w.find('[data-testid="sbom-name"] input').setValue(name)
+        expect(w.find('[data-testid="sbom-name-error"]').text()).toBe('fda is the built-in FDA recipe: choose another name')
+        expect(saveButton(w).attributes('disabled')).toBeDefined()
+    })
+
+    it('a stored FDA can still be edited', async () => {
+        const w = await mountWith(view({ stored: profile({ name: 'FDA' }) }), { ...ORG, name: 'FDA' })
+        expect(saveButton(w).attributes('disabled')).toBeUndefined()
     })
 
     it('default resets to the built-in defaults, with its own text', async () => {
@@ -434,8 +532,8 @@ describe('SbomProfileEditor: the four knobs and the built-in fda (FDAW-46 row 22
         const top = await mountWith(view({ stored: profile(), parent: { status: 'NOT_FOUND', source: null,
             sourceObject: null, profile: null, conflictingPerspectives: [] } }), { ...ORG, name: 'top' })
         expect(top.find('[data-testid="sbom-reset"]').exists()).toBe(false)
-        const parent = resolved('DEFAULT', FDA)
-        const component = await mountWith(view({ stored: null, parent, effective: parent }), { name: 'fda' })
+        const parent = resolved('DEFAULT', profile({ name: 'default' }))
+        const component = await mountWith(view({ stored: null, parent, effective: parent }), { name: 'default' })
         expect(component.find('[data-testid="sbom-reset"]').exists()).toBe(false)
     })
 })

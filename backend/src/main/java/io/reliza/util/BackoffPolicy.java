@@ -31,6 +31,17 @@ public final class BackoffPolicy {
     }
 
     /**
+     * Exponential backoff for an SBOM whose canonical-form verification failed:
+     * 1, 2, 4, 8, 16, 32, then 60 minutes (cap).
+     *
+     * @param failureCount post-increment failure count (1 = first failure).
+     * @return seconds to push {@code canonicalFormSkipUntil} forward by.
+     */
+    public static int canonicalFormSkipSeconds(int failureCount) {
+        return dtrackFetchSkipSeconds(failureCount);
+    }
+
+    /**
      * Exponential backoff for auto-integrate failures: 2, 4, 8, 16, 32, then 64 minutes (cap).
      *
      * <p>Slower to start than {@link #dtrackFetchSkipSeconds} and slower to cap, because the two

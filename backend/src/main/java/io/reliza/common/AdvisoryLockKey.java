@@ -154,7 +154,17 @@ public enum AdvisoryLockKey {
 	 * (CanonicalContentLocks); not a scheduler lock. 61: 59 is left alone in case another branch
 	 * holds it.
 	 */
-	SBOM_CANONICAL_CONTENT(61);
+	SBOM_CANONICAL_CONTENT(61),
+	/**
+	 * Auto-created components (TPF-275 3.3.1): serialises check-and-create of a component that
+	 * getNewVersionProgrammatic, addReleaseProgrammatic and addReleasesProgrammatic create when
+	 * their lookup finds nothing. Two-key form, second key hashtext of
+	 * ComponentService.autoCreateLockKey (the organization and the name, or the organization,
+	 * repository and path). Transaction-level, taken only by a call authorized to create, with a
+	 * 30 second wait; on the release path held to the end of the release transaction. Not a
+	 * scheduler lock. 62: 61 was the highest on every branch.
+	 */
+	COMPONENT_AUTO_CREATE(62);
 	
 	private int queryVal;
 	

@@ -556,7 +556,7 @@ describe('the component page counts a scoped ADMIN grant as write (FDAW-66)', ()
         const bound = tags(pane).filter(t => /\s(v-model(:[\w-]+)?|@update:[\w-]+|@click)="/.test(t))
         expect(bound.length).toBeGreaterThan(0)
         for (const t of bound) {
-            for (const org of ['supportExport', 'fdaProfile', 'orgPackageProfile', 'ORG_']) {
+            for (const org of ['supportExport', 'recipeStatus', 'orgPackageProfile', 'ORG_']) {
                 expect(t, org).not.toContain(org)
             }
         }
@@ -574,5 +574,25 @@ describe('the device window note reads plain words (FDAW-214 C-9)', () => {
         const flat = source.replace(/\s+/g, ' ')
         expect(flat).toContain('These dates apply to every release of this product, unless a release sets its own end of support.')
         expect(source).not.toContain("DEVICE's window")
+    })
+})
+
+/**
+ * FDAW-264 T-16: the Medical device setup documents speak the recipe vocabulary. With comments stripped,
+ * medicalDeviceSetup.ts names none of the removed API names, and its status selection reads recipeStatus.
+ */
+describe('the Medical device setup documents use the recipe names (FDAW-264)', () => {
+    const setup = readFileSync(fileURLToPath(new URL('../utils/medicalDeviceSetup.ts', import.meta.url)), 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/(^|[^:])\/\/.*$/gm, '$1')
+
+    it('names none of fdaSbomProfile, fdaProfile and ORG_FDA_PROFILE, and STATUS_FIELDS selects recipeStatus', () => {
+        for (const old of ['fdaSbomProfile', 'fdaProfile', 'ORG_FDA_PROFILE']) {
+            expect(setup, old).not.toContain(old)
+        }
+        const at = setup.indexOf('const STATUS_FIELDS')
+        expect(at).toBeGreaterThan(-1)
+        const fields = setup.slice(at, setup.indexOf('\n\n', at))
+        expect(fields).toContain('recipeStatus')
     })
 })

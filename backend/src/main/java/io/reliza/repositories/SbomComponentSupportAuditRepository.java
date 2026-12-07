@@ -17,8 +17,7 @@ import io.reliza.model.SbomComponentSupportAudit;
 /**
  * Append-only. A plain {@link Repository} offering the insert and the three reads: there is
  * deliberately no delete or update method here, and none should be added: a support attestation
- * is corrected by superseding it, never by erasing it. The V107 trigger refuses UPDATE and DELETE
- * from every other SQL path too (FDAW-1 F-8). See {@link io.reliza.model.SbomComponentSupportAudit}.
+ * is corrected by superseding it, never by erasing it. See {@link io.reliza.model.SbomComponentSupportAudit}.
  */
 public interface SbomComponentSupportAuditRepository extends Repository<SbomComponentSupportAudit, UUID> {
 

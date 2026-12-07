@@ -1691,8 +1691,8 @@ describe('ReleaseSubmissionsPanel: form labels and the submission-type help (FDA
             expect(numberInputs(), step).toBe(1)
             expect(order(), step).toEqual(want)
         }
-        // Inside the form only: the head's own action n-space (submission-actions, not part of this change) warns at base too.
-        expect(warn.mock.calls.map(c => c.map(String).join(' ')).filter(m => m.includes('Duplicate keys') && m.includes('<Form'))).toEqual([])
+        // FDAW-240 widened this from the form to the whole panel: the head's action row is a flex div now too.
+        expect(warn.mock.calls.map(c => c.map(String).join(' ')).filter(m => m.includes('Duplicate keys'))).toEqual([])
         warn.mockRestore()
         w.unmount()
     })
@@ -1732,6 +1732,59 @@ describe('the parts table words (FDAW-214 C-12, C-13)', () => {
         const requirement = table.props('columns').find((c: any) => c.key === 'requirement')
         expect(requirement.minWidth).toBe(120)
         expect(requirement.title).toBe('Requirement')
+        w.unmount()
+    })
+})
+
+// FDAW-240 C-2, C-3 (FDAW-239 Finding 3): the draft card's row and the head's action row change in place after an act's
+// re-read, without a remount. Under n-space either kept or misplaced buttons, with Vue's duplicate-key warning.
+describe('ReleaseSubmissionsPanel: the action rows after an act, without a remount (FDAW-240)', () => {
+    const inRow = (w: any, testid: string) => w.findAll(`[data-testid="${testid}"] button[data-testid]`)
+        .map((b: any) => b.attributes('data-testid'))
+    let warn: any
+    const duplicateKeys = () => warn.mock.calls.map((c: any[]) => c.map(String).join(' ')).filter((m: string) => m.includes('Duplicate keys'))
+
+    beforeEach(() => {
+        resetMocks()
+        install({})
+        warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    })
+    afterEach(() => warn.mockRestore())
+
+    it('C-2: second confirmer on, another member clicks Confirm; the re-read turns the card row into Return to draft, Finalize', async () => {
+        let confirmed = false
+        install({ OrgSecondConfirmer: SETTING(true), ReleaseDrafts: () => DRAFTS(confirmed ? { ...D, ...AWAIT } : D) })
+        fire.mockResolvedValue({ isConfirmed: true, value: 1 })
+        mutate.mockImplementation(async (opts: any) => {
+            const field = opts.mutation.definitions[0].selectionSet.selections[0].name.value
+            if (field === 'confirmDraft') confirmed = true
+            return { data: { [field]: { draft: { uuid: 'd1', state: 'AWAITING_CONFIRMATION', revision: 8 } } } }
+        })
+        const w = await mountPanel({ kinds: ['FDA_PREMARKET'], currentUser: 'u2' })
+        const card = w.find('[data-testid="draft-card"]').element
+        expect(inRow(w, 'draft-actions')).toEqual(['draft-rebuild', 'draft-discard', 'draft-confirm'])
+        await button(w, 'draft-confirm').trigger('click')
+        await flushPromises()
+        expect(confirmed).toBe(true)
+        expect(w.find('[data-testid="draft-card"]').element).toBe(card)
+        expect(inRow(w, 'draft-actions')).toEqual(['draft-return', 'draft-finalize'])
+        expect(w.findAll('[data-testid="draft-actions"] button')).toHaveLength(2)
+        expect(duplicateKeys()).toEqual([])
+        w.unmount()
+    })
+
+    it('C-3: the FINAL head row with a draft, then the re-read with no draft (after Finalize or Discard): each act once', async () => {
+        let draft: any = DH
+        install({ SubmissionsOfRelease: { data: { submissionsOfRelease: [FINAL_S1] } },
+            ReleaseDrafts: () => ({ data: { release: { uuid: 'r1', drafts: draft ? [draft] : [] } } }) })
+        const w = await mountPanel({ kinds: ['FDA_PREMARKET'], teaView: TEA_ENABLED })
+        expect(inRow(w, 'submission-actions')).toEqual(['submission-record-sent', 'submission-cancel', 'submission-share'])
+        draft = null
+        await (w.findComponent(Panel).vm as any).read()
+        await flushPromises()
+        expect(w.find('[data-testid="draft-card"]').exists()).toBe(false)
+        expect(inRow(w, 'submission-actions')).toEqual(['draft-start', 'submission-record-sent', 'submission-cancel', 'submission-share'])
+        expect(duplicateKeys()).toEqual([])
         w.unmount()
     })
 })

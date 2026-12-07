@@ -5060,8 +5060,15 @@ const regulatoryTabShown: ComputedRef<boolean> = computed(() => submissionsAvail
     && !isDocumentRound.value && regulatoryPackageKinds.value.length > 0 && fdaSwitch.value.offered)
 
 // As the TEA tab: a Regulatory tab that goes away while open falls back to Components.
+// FDAW-256: ?tab=regulatory (a product Submissions link) opens the Regulatory tab once it shows, once per mount,
+// only on the routed page and only while the user has not picked another tab.
+let regulatoryTabRequested = route.name === 'ReleaseView' && route.query?.tab === 'regulatory'
 watch(regulatoryTabShown, (shown) => {
     if (!shown && activeTab.value === 'regulatory') activeTab.value = 'components'
+    if (shown && regulatoryTabRequested) {
+        regulatoryTabRequested = false
+        if (activeTab.value === 'components') activeTab.value = 'regulatory'
+    }
 })
 
 /**

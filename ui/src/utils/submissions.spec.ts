@@ -12,8 +12,8 @@ const {
     submissionStateTagType, submissionStateNote, submissionDateText, SUBMISSION_STATE_LABELS,
     submissionActorText, submissionProfileLabel, submissionInStateFilter,
     SUBMISSION_FILTERED_OUT_TEXT, submissionRefLabel, submissionWrittenText, CREATE_LIFECYCLE_REASON,
-    SUBMISSION_ACT_KIND_LABELS, NEW_VERSION_REASON_LABELS, DRAFT_STATE_LABELS, DRAFT_JOB_STATE_LABELS,
-    submissionLastActWord, submissionCancelConfirm, submissionReleaseLabel,
+    SUBMISSION_ACT_KIND_LABELS, DOCUMENTATION_LEVEL_LABELS, DOCUMENTATION_LEVEL_NOT_STATED, NEW_VERSION_REASON_LABELS, DRAFT_STATE_LABELS, DRAFT_JOB_STATE_LABELS,
+    submissionLastActWord, submissionCancelConfirm, submissionReleaseLabel, releasePackageRoute,
 } = await import('./submissions')
 const submissionsModule = await import('./submissions')
 const { historyActionLabel } = await import('./fdaLabels')
@@ -283,7 +283,11 @@ describe('the head state texts (FDAW-8)', () => {
         expect(SUBMISSION_ACT_KIND_LABELS).toEqual({ START_DRAFT: 'Draft started', DISCARD_DRAFT: 'Draft discarded',
             RETURN_TO_DRAFT: 'Returned to draft', CONFIRM: 'Confirmed', FINALIZE: 'Finalized', RECORD_SENT: 'Recorded as sent',
             FDA_NUMBER_ADDED: 'FDA number added', TIMELINE_ENTRY: 'Timeline entry', AMENDED: 'Amended', SUPERSEDED: 'Superseded',
-            WITHDRAW: 'Withdrawn', CANCEL: 'Cancelled', MIGRATED: 'Migrated', CHANGE_DRAFT_REASON: 'Draft reason changed' })
+            WITHDRAW: 'Withdrawn', CANCEL: 'Cancelled', MIGRATED: 'Migrated', CHANGE_DRAFT_REASON: 'Draft reason changed',
+            CHANGE_DRAFT_DOCUMENTATION_LEVEL: 'Documentation level changed' })
+        // FDAW-230 T-17: the documentation level labels and the text of none stated
+        expect(DOCUMENTATION_LEVEL_LABELS).toEqual({ BASIC: 'Basic', ENHANCED: 'Enhanced' })
+        expect(DOCUMENTATION_LEVEL_NOT_STATED).toBe('Not stated')
         expect(NEW_VERSION_REASON_LABELS).toEqual({ FIRST_VERSION: 'First version', FDA_REQUEST_RESPONSE: 'Response to an FDA request',
             CORRECTION: 'Correction', OTHER: 'Other' })
         expect(DRAFT_STATE_LABELS).toEqual({ EDITING: 'Editing', AWAITING_CONFIRMATION: 'Awaiting second confirmation' })
@@ -564,5 +568,11 @@ describe('FDAW-172 U-4: FDA_SUBMISSION_TYPE_HELP', () => {
         expect(RECORD_SENT_TYPE_HELP).toBe('The FDA submission type this version was sent under, as your regulatory team filed it.'
             + ' ReARM records it and does not check it.')
         expect([DRAFT_REASON_LABEL, DRAFT_REASON_TEXT_LABEL]).toEqual(['Reason', 'Reason text'])
+    })
+})
+
+describe('FDAW-256 T-1: releasePackageRoute', () => {
+    it('is the release page opened on its Regulatory tab (the package page)', () => {
+        expect(releasePackageRoute('r1')).toEqual({ name: 'ReleaseView', params: { uuid: 'r1' }, query: { tab: 'regulatory' } })
     })
 })

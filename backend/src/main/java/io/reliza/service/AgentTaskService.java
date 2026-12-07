@@ -81,6 +81,7 @@ import io.reliza.model.tracker.TrackerRef;
 import io.reliza.model.tracker.TrackerSource;
 import io.reliza.model.WhoUpdated;
 import io.reliza.repositories.AgentTaskRepository;
+import io.reliza.repositories.ReleaseRepository.DocumentMark;
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -3931,9 +3932,18 @@ public class AgentTaskService {
 	 * the behaviour this exists to remove.
 	 */
 	public BoardSnapshot snapshot(AgentBoardData board) {
-		// Spend is read from the board's usage rows once for the whole snapshot, not per task.
-		AgentBudgetService.BoardSpend spend = budgetService.boardSpend(board);
-		List<AgentTaskData> tasks = spend.tasks();
+		// A fixed number of statements whatever the board's history (TPF-279): the tasks, the cost of their usage
+		// rows from one narrow read, and the document marks of every release they link from one more.
+		List<AgentTaskData> tasks = listByBoard(board.getUuid(), null);
+		Map<UUID, Long> rowCosts = budgetService.taskRowCosts(board.getUuid());
+		Set<UUID> linked = new LinkedHashSet<>();
+		for (AgentTaskData td : tasks) {
+			if (null == td.getReleases()) continue;
+			for (UUID r : td.getReleases()) {
+				if (null != r) linked.add(r);
+			}
+		}
+		Map<UUID, DocumentMark> marks = sharedReleaseService.getDocumentMarks(linked);
 		Map<UUID, AgentTaskData> byUuid = new LinkedHashMap<>();
 		tasks.forEach(t -> byUuid.put(t.getUuid(), t));
 		List<TaskSnapshot> out = new ArrayList<>();
@@ -3956,26 +3966,30 @@ public class AgentTaskService {
 					null != td.getAssignment() ? AgentActor.ofSession(td.getAssignment().session()) : null,
 					null != td.getAssignment() ? td.getAssignment().assignedAt() : null,
 					deps,
-					latestDocumentReleases(td),
+					latestDocumentReleases(td, marks),
 					td.getQuestionStack().isEmpty() ? null
 							: td.getQuestionStack().get(td.getQuestionStack().size() - 1),
-					spend.spentOn(td),
+					AgentBudgetService.withCoordinatorShare(td, rowCosts.getOrDefault(td.getUuid(), 0L)),
 					td.getBudgetMicros()));
 		}
 		return new BoardSnapshot(board, out);
 	}
 
-	/** Newest release per specification type on a task. */
-	private List<UUID> latestDocumentReleases(AgentTaskData td) {
+	/**
+	 * Newest release per specification type on a task, from the document marks read for the whole board: each
+	 * type keeps the position of its first live release in {@code td.getReleases()} and the uuid of its last. A
+	 * release without a document, or no longer stored, has no mark and is skipped. Grouped by the stored
+	 * specification name, so a name this build's enum does not know is its own type rather than a failed read.
+	 */
+	private static List<UUID> latestDocumentReleases(AgentTaskData td, Map<UUID, DocumentMark> marks) {
 		if (null == td.getReleases()) return List.of();
-		Map<RearmSpecificationType, UUID> newest = new LinkedHashMap<>();
+		Map<String, UUID> newest = new LinkedHashMap<>();
 		for (UUID r : td.getReleases()) {
-			sharedReleaseService.getReleaseData(r).ifPresent(rd -> {
-				// A replaced version is never the newest of its round (task RD4-7).
-				if (null != rd.getDocument() && !rd.getDocument().superseded()) {
-					newest.put(rd.getDocument().specification(), rd.getUuid());
-				}
-			});
+			DocumentMark mark = null == r ? null : marks.get(r);
+			// A replaced version is never the newest of its round (task RD4-7).
+			if (null != mark && !Boolean.TRUE.equals(mark.getSuperseded())) {
+				newest.put(mark.getSpecification(), r);
+			}
 		}
 		return List.copyOf(newest.values());
 	}

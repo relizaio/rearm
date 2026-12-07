@@ -45,7 +45,7 @@ export interface SbomScoreProfile {
     summary: { pass: number, fail: number, notAssessed: number, errors: number }
     checks: SbomScoreCheck[]
     // The FDA checker rule set (rearm-cli FDAW-124, internal/bomscore/report.go, omitempty): absent from
-    // reports of older engines and from profiles other than fda.
+    // reports of older engines and from profiles other than fda-premarket.
     ruleSetVersion?: string
 }
 
@@ -61,8 +61,12 @@ export interface SbomScoreReport {
     errors: { check: string, message: string }[]
 }
 
+export const FDA_SCORE_PROFILE = 'fda-premarket'
+// The keys a report can carry: an older report, or one asked for under the older name, has `fda`.
+export const FDA_SCORE_PROFILE_NAMES = [FDA_SCORE_PROFILE, 'fda']
+
 // Both profiles on every call: one call scores both, the view separates them (design D-7).
-export const SBOM_SCORE_PROFILES = ['cisa-2026', 'fda']
+export const SBOM_SCORE_PROFILES = ['cisa-2026', FDA_SCORE_PROFILE]
 
 // The client gives up after this; the backend and nginx stop at 180 s (design D-9).
 export const SBOM_SCORE_ABORT_MS = 185_000
@@ -121,7 +125,8 @@ export function fdaRuleSetOf (raw: string): string | null {
     if (parsed === null || typeof parsed !== 'object') return null
     const profiles = (parsed as { profiles?: unknown }).profiles
     if (!Array.isArray(profiles)) return null
-    const fda = profiles.filter(p => p !== null && typeof p === 'object' && (p as { key?: unknown }).key === 'fda')
+    const fda = profiles.filter(p => p !== null && typeof p === 'object'
+        && FDA_SCORE_PROFILE_NAMES.some(n => n === (p as { key?: unknown }).key))
     if (fda.length !== 1) return null
     const n = (fda[0] as { ruleSetVersion?: unknown }).ruleSetVersion
     return typeof n === 'string' && n !== '' ? n : null

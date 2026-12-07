@@ -31,7 +31,7 @@ import lombok.extern.slf4j.Slf4j;
  * raises them as the migration's failure. The callback never throws, opens no connection and reads
  * no table: an exception in a callback would fail the migration.
  *
- * <p>Convention for data migrations (V114 and after):
+ * <p>Convention for data migrations (V107 and after):
  * <ol>
  * <li>Counts and identifiers a migration reports are {@code RAISE NOTICE} lines (SQL state
  * {@code 00000}). The deploy log carries each twice at INFO: as {@code migration V<n> notice: <text>}
@@ -46,8 +46,8 @@ import lombok.extern.slf4j.Slf4j;
  * as NOTICEs in the Flyway log": the log never contains the word NOTICE.</li>
  * <li>A notice carries counts and row identifiers (uuids), never a column that can hold a
  * credential, a person's name or e-mail, or free text a user wrote: the line goes to the same log
- * as every other application line and nothing redacts it. The same holds for functions and
- * triggers a migration creates that run at request time: they raise no NOTICE, WARNING or INFO
+ * as every other application line and nothing redacts it. The same holds for functions a
+ * migration creates that run at request time: they raise no NOTICE, WARNING or INFO
  * carrying person data, user-written text or credentials.</li>
  * </ol>
  *
@@ -55,12 +55,6 @@ import lombok.extern.slf4j.Slf4j;
  * admits it; a role or database default above NOTICE drops it silently. {@code spring.flyway.init-sqls}
  * in {@code backend/application.yaml} ({@code SET client_min_messages TO NOTICE}) is run by Flyway on
  * every connection it opens, so the migration statements run in a session that admits notices.
- *
- * <p>V108 ({@code V108__submissions_state_final_cancelled.sql}, FDAW-8) says in its header that its
- * counts are "printed as NOTICEs in the Flyway log". That sentence means Flyway's INFO line
- * {@code DB: <text>} and, on a database that applies V108 after FDAW-47, also
- * {@code migration V108 notice: <text>}. V108 is not edited to say so: Flyway checksums the whole
- * file, comments included, and every database that has applied it would refuse to start.
  */
 @Slf4j
 @Component
