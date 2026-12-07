@@ -7,6 +7,7 @@ import java.io.Serializable;
 import java.time.ZonedDateTime;
 import java.util.UUID;
 
+import org.hibernate.annotations.Immutable;
 import org.hibernate.annotations.Type;
 
 import io.hypersistence.utils.hibernate.type.json.JsonBinaryType;
@@ -18,12 +19,12 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
 /**
- * One overlay write: the after-image, who, why and under which bulk act (FDAW-15 3.1). Insert-only in three
- * layers: the service only inserts, the repository offers no update or delete, and the V117 trigger refuses
- * both from every other SQL path. {@code removed} marks the row of a removed description, which holds the
- * row's last after-image.
+ * One overlay write: the after-image, who, why and under which bulk act (FDAW-15 3.1). Insert-only in the
+ * application: the service only inserts and the repository offers no update or delete. {@code removed} marks
+ * the row of a removed description, which holds the row's last after-image.
  */
 @Entity
+@Immutable
 @Table(schema = ModelProperties.DB_SCHEMA, name = "sbom_component_overlay_audit")
 public class SbomComponentOverlayAudit implements Serializable {
 	private static final long serialVersionUID = 20261107L;
@@ -44,7 +45,7 @@ public class SbomComponentOverlayAudit implements Serializable {
 	@Column(nullable = false)
 	private OverlayKind kind;
 
-	/** The provenance of the row this write was of (FDAW-20 3.3); V119 defaults older rows to MANUAL. */
+	/** The provenance of the row this write was of (FDAW-20 3.3). */
 	@Enumerated(EnumType.STRING)
 	@Column(nullable = false)
 	private OverlayProvenance provenance = OverlayProvenance.MANUAL;

@@ -17,6 +17,10 @@ import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+
+import io.reliza.common.Utils;
 import io.reliza.model.AgentBoardData;
 import io.reliza.model.AgentSessionData.UsageTotals;
 import io.reliza.model.AgentSessionUsage;
@@ -29,7 +33,9 @@ import io.reliza.model.AgentTaskData.TaskReturn;
 import io.reliza.model.AgentTaskData.TaskStatus;
 import io.reliza.model.AgentTaskRoleConfigData;
 import io.reliza.model.ModelOntologyData;
+import io.reliza.model.SessionUsageHosting;
 import io.reliza.repositories.AgentSessionUsageRepository;
+import io.reliza.repositories.AgentSessionUsageRepository.TaskUsagePricingRow;
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -144,8 +150,7 @@ public class AgentBudgetService {
 
 		/** The task's rows plus its apportioned coordinator estimate. */
 		public long spentOn(AgentTaskData td) {
-			long rows = costByTask.getOrDefault(td.getUuid(), 0L);
-			return null != td.getCoordinatorEstimateMicros() ? rows + td.getCoordinatorEstimateMicros() : rows;
+			return withCoordinatorShare(td, costByTask.getOrDefault(td.getUuid(), 0L));
 		}
 
 		boolean costCompleteFor(AgentTaskData td) {
@@ -284,8 +289,74 @@ public class AgentBudgetService {
 			Long cost = costOf(row, models);
 			if (null != cost) rows += cost;
 		}
+		return withCoordinatorShare(td, rows);
+	}
+
+	/**
+	 * A task's spend from the cost of its usage rows: the rows plus its apportioned coordinator estimate. The one
+	 * place of that rule, read by {@link BoardSpend#spentOn}, {@link #spentOnTask(AgentTaskData)} and the board
+	 * snapshot (TPF-279), so the three figures cannot drift.
+	 */
+	public static long withCoordinatorShare(AgentTaskData td, long rows) {
 		return null != td.getCoordinatorEstimateMicros() ? rows + td.getCoordinatorEstimateMicros() : rows;
 	}
+
+	/**
+	 * The cost of the usage rows of each task of the board, keyed by task (TPF-279): what the board snapshot
+	 * serves as {@code spentMicros} before the coordinator share, read from one narrow statement
+	 * ({@link AgentSessionUsageRepository#findTaskPricingRows}) instead of every usage entity of the board.
+	 * Every row is priced by {@link #costOf}, as {@link #boardSpend} prices it, and a row without a price counts
+	 * 0, as there; a task without a row is absent. The coordinator seat's rows (no task) are not read.
+	 *
+	 * <p>The projection's columns are the contract with {@code ModelPricingService}: every field pricing reads
+	 * of a row is set from them, each explicitly, because a new {@link AgentSessionUsage} defaults its uuid,
+	 * hosting ({@code DIRECT}) and reportedAt (now), and a field left at its default prices silently. A pricing
+	 * rule that reads another column must be added to the projection.
+	 */
+	public Map<UUID, Long> taskRowCosts(UUID board) {
+		Map<UUID, ModelOntologyData> models = new HashMap<>();
+		Map<UUID, Long> costByTask = new HashMap<>();
+		for (TaskUsagePricingRow p : usageRepository.findTaskPricingRows(board)) {
+			Long cost = costOf(pricingCopy(p), models);
+			costByTask.merge(p.getTask(), null == cost ? 0L : cost, Long::sum);
+		}
+		return costByTask;
+	}
+
+	/**
+	 * The usage row as pricing reads it, filled from the projection and never given to an EntityManager, so the
+	 * cut record can neither be flushed nor stand in for the stored row. No conversion has a fallback: a null
+	 * reportedAt, a hosting name the enum does not have and a record text that does not parse each fail the call
+	 * (the entity read fails on the last two too), never price the row with a default.
+	 */
+	static AgentSessionUsage pricingCopy(TaskUsagePricingRow p) {
+		AgentSessionUsage row = new AgentSessionUsage();
+		row.setUuid(p.getUuid());
+		row.setTask(p.getTask());
+		row.setModel(p.getModel());
+		row.setHosting(SessionUsageHosting.valueOf(p.getHosting()));
+		row.setReportedAt(p.getReportedAt().atZone(Utils.UTC_ZONE_ID));
+		row.setInputTokens(p.getInputTokens());
+		row.setOutputTokens(p.getOutputTokens());
+		row.setCacheReadTokens(p.getCacheReadTokens());
+		row.setCacheWriteTokens(p.getCacheWriteTokens());
+		row.setMaxRequestContextTokens(p.getMaxRequestContextTokens());
+		row.setMinRequestContextTokens(p.getMinRequestContextTokens());
+		row.setRecordData(recordDataOf(p));
+		return row;
+	}
+
+	/** The record text parsed by the mapper the entity's jsonb field is read with (hypersistence's). */
+	private static Map<String, Object> recordDataOf(TaskUsagePricingRow p) {
+		try {
+			return Utils.JSONB_OM.readValue(p.getRecordData(), RECORD_DATA_TYPE);
+		} catch (JsonProcessingException e) {
+			log.error("Usage row {} has a record that does not parse", p.getUuid(), e);
+			throw new IllegalStateException("unreadable record of usage row " + p.getUuid(), e);
+		}
+	}
+
+	private static final TypeReference<Map<String, Object>> RECORD_DATA_TYPE = new TypeReference<>() {};
 
 	// ---------- the Usage tab's breakdown (task RD2-8) ----------
 

@@ -344,7 +344,7 @@ abstract class SbomCanonicalContentTestBase {
 		return counts.size() > before ? counts.get(counts.size() - 1) : 0;
 	}
 
-	// ------------------------------------------------------------------ legacy rows (written before V125)
+	// ------------------------------------------------------------------ legacy rows (written before V109)
 
 	/** Parses {@code bom}'s current rebom answer as the component rows of {@code canonical}. */
 	protected void seedComponentRows(UUID org, UUID canonical, Bom bom, String minutesAgoInterval) {
@@ -627,7 +627,7 @@ abstract class SbomCanonicalContentTestBase {
 		};
 	}
 
-	/** Makes an artifact's map row legacy (content_digest NULL), as rows written before V125. */
+	/** Makes an artifact's map row legacy (content_digest NULL), as rows written before V109. */
 	protected void makeLegacy(UUID artifact) {
 		int n = jdbcTemplate.update("UPDATE rearm.artifact_canonical_map SET content_digest = NULL WHERE artifact_uuid = ?",
 				artifact);

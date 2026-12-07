@@ -342,7 +342,7 @@ public class SchedulingService {
 					}
 
 					// SAFE-12 repair job: resolve the artifact_canonical_map rows written before
-					// V125 (no content digest) through the reconcile's own resolution, 500 per tick:
+					// V109 (no content digest) through the reconcile's own resolution, 500 per tick:
 					// a fresh row is stamped, a row whose artifact was re-uploaded in place moves to
 					// a canonical of its current content and its holders are requested. Steady state:
 					// only rows of digest-less artifacts are read, with no write.

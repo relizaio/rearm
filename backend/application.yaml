@@ -161,6 +161,10 @@ relizaprops:
   # drains, notification delivery, KEV sync, retention) and logs that at ERROR on boot. The test
   # build turns it off; per-job *Enabled flags below are the levers for pausing a single job.
   schedulingEnabled: ${SCHEDULING_ENABLED:true}
+  # TPF-281: the cap on the UNPACKED size of the files of one multipart request that sends a file compressed
+  # (ArtifactInput.fileCompression GZIP), raw files of that request included; same syntax as MAX_UPLOAD_SIZE and
+  # equal to it unless set. Enforced while unpacking (io.reliza.ws.CompressedUploadResolver); over it is a 413.
+  maxUnpackedUploadSize: ${MAX_UNPACKED_UPLOAD_SIZE:${MAX_UPLOAD_SIZE:50MB}}
   # CSV allowlist of Keycloak client ids (token `azp`) accepted by the resource
   # server. Binds JWTs to known first-party clients; a token minted for any other
   # client in the same realm is rejected. Default: the SPA login client.

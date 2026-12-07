@@ -13,6 +13,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import io.reliza.model.SafetyContextRecord;
+import io.reliza.repositories.SafetyContextProposalRepository.SafetyContextLevelDecisionRow;
 import io.reliza.repositories.SafetyContextProposalRepository.SafetyContextRowRef;
 
 /** Accepted safety-context records; queries in {@link VariableQueries} (org first, index expressions verbatim). */
@@ -23,6 +24,14 @@ public interface SafetyContextRecordRepository extends JpaRepository<SafetyConte
 		@Param("scope") String scope, @Param("scopeUuid") String scopeUuid,
 		@Param("componentPurl") String componentPurl, @Param("schemeKey") String schemeKey,
 		@Param("blueprintRefId") String blueprintRefId, @Param("assetRefId") String assetRefId);
+
+	/**
+	 * See {@link VariableQueries#FIND_SAFETY_CONTEXT_RECORD_MANUAL_ACCEPTANCES_FOR_HOLD_KEY}: records of
+	 * (org, purl) with acceptedVia {@code manual}, ACTIVE or SUPERSEDED, any scheme, asset and scope target.
+	 */
+	@Query(value = VariableQueries.FIND_SAFETY_CONTEXT_RECORD_MANUAL_ACCEPTANCES_FOR_HOLD_KEY, nativeQuery = true)
+	List<SafetyContextLevelDecisionRow> findManualAcceptancesForHoldKey(@Param("org") String org,
+		@Param("componentPurl") String componentPurl, @Param("manual") String manual);
 
 	/** ACTIVE records for one component and scheme across all assets (coarse key). */
 	@Query(value = VariableQueries.FIND_SAFETY_CONTEXT_RECORDS_ACTIVE_AT_COARSE_KEY, nativeQuery = true)

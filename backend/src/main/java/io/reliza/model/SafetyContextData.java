@@ -5,6 +5,7 @@ package io.reliza.model;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
@@ -20,11 +21,11 @@ import lombok.EqualsAndHashCode;
  * safety integrity level that an imported CycloneDX 2.0 asset declares for a component, the
  * scope target it applies to, how the trust gate classified it, and where it came from.
  *
- * <p>Identity (the ACTIVE-record upsert key, see V123): org, scope, scopeUuid, componentPurl,
+ * <p>Identity (the ACTIVE-record upsert key, see V108): org, scope, scopeUuid, componentPurl,
  * schemeKey, blueprintRefId, assetRefId. The level is a declaration by the issuer;
  * {@link #verificationStatus} says ReARM has not verified it.
  *
- * <p>Package line (SAFE-2, index in V124): the identity without scope target and with the purl
+ * <p>Package line (SAFE-2, index in V108): the identity without scope target and with the purl
  * cut to its {@link #packageBase}, so every version of one package's asset level compares.
  */
 @Data
@@ -64,12 +65,17 @@ public abstract class SafetyContextData extends RelizaDataParent implements Reli
 	 * The trust-gate row that decided the outcome; one value per decision row.
 	 * NO_FINDING_ANALYSIS_WRITE: the uploading credential lacks Finding Analysis write at the
 	 * import's target, so the level staged (SAFE-1 REQ-102). WIDE_SCOPE is historical: rows stored by
-	 * earlier builds carry it; it is no longer written.
+	 * earlier builds carry it; it is no longer written. PREVIOUSLY_REJECTED (SAFE-68): a level the
+	 * trust rules would accept automatically, staged because a reviewer rejected the same level for its
+	 * package version (purl) and scheme, and no reviewer has accepted that level since at a target that
+	 * clears the rejection (its own target or the org; for a Release-scope rejection also its branch or
+	 * component).
 	 */
 	public enum GateRule {
 		DOWNGRADE, THIRD_PARTY_STAGE, SELF_AUTO, VENDOR_CUSTOM, VENDOR_UNMAPPED,
 		VENDOR_DECOMPOSITION, VENDOR_BOTTOM, VENDOR_AUTO, INTRA_ASSET_CONFLICT,
-		UNMATCHED, AMBIGUOUS, SBOM_PENDING, UNCOMPARABLE, WIDE_SCOPE, NO_FINDING_ANALYSIS_WRITE
+		UNMATCHED, AMBIGUOUS, SBOM_PENDING, UNCOMPARABLE, WIDE_SCOPE, NO_FINDING_ANALYSIS_WRITE,
+		PREVIOUSLY_REJECTED
 	}
 
 	/**
@@ -152,7 +158,7 @@ public abstract class SafetyContextData extends RelizaDataParent implements Reli
 	 * The package base of a stored canonical purl: cut at the first {@code ?} or {@code #}, then at
 	 * the first {@code @}. A canonical purl percent-encodes {@code @} in namespace and name, so the
 	 * first raw {@code @} is the version separator. Qualifiers and subpath are dropped. The SQL twin
-	 * is {@code VariableQueries.SAFETY_CONTEXT_PACKAGE_BASE} (V124's index expression).
+	 * is {@code VariableQueries.SAFETY_CONTEXT_PACKAGE_BASE} (V108's index expression).
 	 */
 	public static String packageBase(String canonicalPurl) {
 		if (canonicalPurl == null) return null;
@@ -165,9 +171,37 @@ public abstract class SafetyContextData extends RelizaDataParent implements Reli
 		return at >= 0 ? s.substring(0, at) : s;
 	}
 
-	/** The advisory lock key of the package line: org, package base, scheme. */
+	/**
+	 * The advisory lock key of the package line: org, package base and the scheme match key
+	 * ({@link #schemeMatchKey}), so every spelling of one custom scheme name takes one lock (SAFE-68
+	 * d10); a predefined scheme's key is its stored key.
+	 */
 	public static String lineLockKey(SafetyContextData d) {
-		return String.join("|", d.getOrg().toString(), packageBase(d.getComponentPurl()), d.getSchemeKey());
+		return String.join("|", d.getOrg().toString(), packageBase(d.getComponentPurl()), schemeMatchKey(d.getSchemeKey()));
+	}
+
+	/** The stored prefix of a custom scheme's key, followed by its name. */
+	private static final String CUSTOM_SCHEME_PREFIX = "CUSTOM:";
+
+	/**
+	 * A label as the trust rules compare it: whitespace, underscores, dashes, dots and colons
+	 * removed, upper-cased in {@link Locale#ROOT}.
+	 */
+	public static String squashLabel(String s) {
+		return s.replaceAll("[\\s_\\-.:]+", "").toUpperCase(Locale.ROOT);
+	}
+
+	/**
+	 * The scheme as the rejected-level hold (SAFE-68) and the line lock compare it: a custom scheme
+	 * ({@code CUSTOM:} and its name) is {@code CUSTOM:} followed by the {@link #squashLabel} of the
+	 * name; any other key is returned as stored; null stays null.
+	 */
+	public static String schemeMatchKey(String schemeKey) {
+		if (schemeKey == null) return null;
+		if (schemeKey.startsWith(CUSTOM_SCHEME_PREFIX)) {
+			return CUSTOM_SCHEME_PREFIX + squashLabel(schemeKey.substring(CUSTOM_SCHEME_PREFIX.length()));
+		}
+		return schemeKey;
 	}
 
 	/** This level's identity without its scope target; null refs read as "". */

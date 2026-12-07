@@ -45,6 +45,9 @@ fullnameOverride: ""
 projectProtocol: http
 projectHost: rearm.localhost
 useDefaultSecrets: true
+# Largest upload in MB, for the backend (MAX_UPLOAD_SIZE) and the UI nginx (MAX_BODY_SIZE). The UI
+# nginx accepts bodies of this size only on the two upload paths, /api/programmatic/graphql (the CLI
+# and API keys) and /graphql (the UI); every other path accepts 1 MB.
 max_upload_size_in_MB: 50
 # Seconds the UI nginx waits for the backend on a programmatic API call (/api/programmatic/...:
 # the CLI and API keys), between two reads or two writes. 600 matches the 10 minutes the rearm
@@ -54,6 +57,18 @@ max_upload_size_in_MB: 50
 # waits, and the backend still completes it. Size this value for the largest batch you send, and
 # let any proxy or load balancer in front of the UI wait at least as long.
 programmatic_api_timeout_in_seconds: 600
+# Large uploads (1,000,000 bytes or more, or sent without a declared length) the UI nginx accepts at
+# once from one client address, on the two upload paths together; one more is refused with HTTP 429
+# until one of them ends. Smaller requests are not counted. Behind an ingress or a load balancer the
+# UI sees one address for every client, so the number is then a cap for all clients together. A
+# whole number from 1 to 65535: the UI container refuses to start on anything else.
+max_concurrent_uploads_per_client: 50
+# true: before the UI nginx reads a large upload on /api/programmatic/graphql, the backend checks the
+# credential, and a request without a valid one is refused (HTTP 401, as from the backend) before its
+# body is stored. Needs a backend that answers the check: with an older backend such uploads are
+# refused with HTTP 503 and the error upload_check_unavailable; upgrade the backend first, or set
+# false until it is. false: no check; the body is stored before the backend refuses it. true or false.
+upload_key_check: true
 # SBOM reconciles processed per scheduler tick (relizaprops.sbomReconcileDrainBatch).
 # Raise for burst ingestion: a 20k-release burst test cleared backlog at ~245/min
 # at 250 (11G heap) vs ~66/min at the default 50. Size to expected peak

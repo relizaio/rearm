@@ -12,6 +12,7 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import io.reliza.model.AnalysisScope;
 import io.reliza.model.ProposalStatus;
@@ -41,6 +42,21 @@ class SafetyContextDataFetcherRecordsTest extends SafetyContextDataFetcherTestBa
 		+ "{ uuid comparedRecordUuid comparedWith levelChange } }";
 
 	@Autowired GetComponentService getComponentService;
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void g7bReleaseViewOfAnUnknownReleaseNullsTheNewCounts() throws Exception {
+		UserData admin = user(PermissionScope.ORGANIZATION, org.getUuid());
+		ReflectionTestUtils.setField(admin, "globalAdmin", true);
+		Map<String, Object> view = (Map<String, Object>) ((Map<String, Object>) as(admin,
+			"query($o: ID!, $r: ID!) { getSafetyContextReleaseView(org: $o, release: $r) { release "
+			+ "inventoryComponentCount undeclaredComponentCount releaseCreatedAt } }",
+			Map.of("o", org.getUuid().toString(), "r", UUID.randomUUID().toString())).getData())
+			.get("getSafetyContextReleaseView");
+		assertNull(view.get("inventoryComponentCount"));
+		assertNull(view.get("undeclaredComponentCount"));
+		assertNull(view.get("releaseCreatedAt"));
+	}
 
 	@Test
 	@SuppressWarnings("unchecked")

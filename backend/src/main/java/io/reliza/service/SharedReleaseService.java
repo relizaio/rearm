@@ -75,6 +75,7 @@ import io.reliza.model.RearmIdentifier;
 import io.reliza.model.RearmIdentifierType;
 import io.reliza.repositories.ReleaseLiteRepository;
 import io.reliza.repositories.ReleaseRepository;
+import io.reliza.repositories.ReleaseRepository.DocumentMark;
 import io.reliza.dto.ChangelogRecords.CommitRecord;
 import lombok.extern.slf4j.Slf4j;
 
@@ -421,6 +422,21 @@ public class SharedReleaseService {
 			ReleaseData rd = ReleaseData.dataFromRecord(r);
 			out.put(rd.getUuid(), rd);
 		}
+		return out;
+	}
+
+	/**
+	 * The document marks of these releases, keyed by uuid, in one statement (TPF-279): the uuid, the stored
+	 * specification name and the superseded flag, and nothing else of the release. A release without a document
+	 * and an unknown uuid are absent. An empty or null set issues no statement. What the board snapshot reads
+	 * for every release its tasks link, on every poll; {@link #getReleaseDataByUuids} would load each release
+	 * whole for two facts.
+	 */
+	public Map<UUID, DocumentMark> getDocumentMarks (Collection<UUID> uuids) {
+		Map<UUID, DocumentMark> out = new HashMap<>();
+		if (null == uuids || uuids.isEmpty()) return out;
+		String ids = uuids.stream().map(UUID::toString).collect(Collectors.joining(","));
+		for (DocumentMark m : repository.findDocumentMarks(ids)) out.put(m.getUuid(), m);
 		return out;
 	}
 

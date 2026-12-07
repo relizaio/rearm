@@ -16,7 +16,7 @@ import io.reliza.model.SbomComponentOverlayAudit;
 
 /**
  * The insert-only history of overlay writes (FDAW-15 3.1). A plain {@link Repository}: the insert and reads
- * only, no update and no delete; the V117 trigger refuses both from any other SQL path.
+ * only, no update and no delete.
  */
 public interface SbomComponentOverlayAuditRepository extends Repository<SbomComponentOverlayAudit, UUID> {
 
