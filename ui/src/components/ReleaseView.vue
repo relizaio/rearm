@@ -1312,13 +1312,28 @@
                     </n-alert>
                     <n-form label-placement="top" :disabled="overlayAccess.readOnly">
                         <n-form-item label="Third-party supplier">
-                            <n-input v-model:value="overlayForm.supplier" :maxlength="OVERLAY_SUPPLIER_MAX_LENGTH" />
-                            <n-tag v-if="overlayStored?.supplierBulkAct" size="small" style="margin-left: 6px;"
-                                data-testid="overlay-supplier-bulk">bulk</n-tag>
+                            <div style="width: 100%;">
+                                <div style="display: flex; align-items: center;">
+                                    <n-input v-model:value="overlayForm.supplier" :maxlength="OVERLAY_SUPPLIER_MAX_LENGTH" />
+                                    <n-tag v-if="overlayStored?.supplierBulkAct" size="small" style="margin-left: 6px;"
+                                        data-testid="overlay-supplier-bulk">bulk</n-tag>
+                                </div>
+                                <RuleValueLine :rule-overlay="overlayRuleOverlay" field="SUPPLIER"
+                                    :manual="overlayStored?.supplier" />
+                            </div>
                         </n-form-item>
                         <n-form-item label="Third-party licence (SPDX expression)">
                             <n-input v-model:value="overlayForm.licence" :maxlength="OVERLAY_LICENCE_MAX_LENGTH"
                                 placeholder="e.g. MIT OR Apache-2.0" />
+                        </n-form-item>
+                        <!-- FDAW-61 (3.4): the classification, only when the backend served it (not degraded). -->
+                        <n-form-item v-if="!overlayDegraded" label="Classification" data-testid="overlay-classification">
+                            <div style="width: 100%;">
+                                <n-select v-model:value="overlayForm.classification"
+                                    :options="OVERLAY_CLASSIFICATION_SELECT_OPTIONS" />
+                                <RuleValueLine :rule-overlay="overlayRuleOverlay" field="CLASSIFICATION"
+                                    :manual="overlayStored?.classification" />
+                            </div>
                         </n-form-item>
                         <n-form-item label="Reason (audit only, never exported)">
                             <n-input v-model:value="overlayForm.reason" type="textarea" :rows="2"
@@ -1338,7 +1353,7 @@
                             {{ overlayAccess.readOnly ? 'Close' : 'Cancel' }}</n-button>
                         <n-button v-if="!overlayAccess.readOnly" size="small" type="primary"
                             :disabled="overlayLoading || overlaySaving || overlayErrors.length > 0
-                                || !overlaySendsAnything(overlayForm, overlayStored)"
+                                || !overlaySendsAnything(overlayForm, overlayStored, overlayDegraded)"
                             :loading="overlaySaving"
                             data-testid="overlay-save"
                             @click="saveOverlay">Save</n-button>
@@ -2936,6 +2951,9 @@ import { OVERLAY_LICENCE_MAX_LENGTH, OVERLAY_REASON_MAX_LENGTH, OVERLAY_SUPPLIER
     overlayEditorAccess, overlayFormOf, overlaySendsAnything, overlayVariables, saveComponentOverlay,
     validateOverlay } from '@/utils/overlayInput'
 import type { OverlayForm, StoredOverlay } from '@/utils/overlayInput'
+import { OVERLAY_CLASSIFICATION_OPTIONS } from '@/utils/overlayRules'
+import type { RuleOverlayView } from '@/utils/overlayRules'
+import RuleValueLine from '@/components/RuleValueLine.vue'
 import { VENDORED_COPY_FROM_HINT, VENDORED_COPY_FROM_LABEL, VENDORED_EMPTY_TEXT, VENDORED_IDENTIFIER_NOTE,
     VENDORED_NO_SBOM_NOTE, VENDORED_ORG_WRITE_SENTENCE,
     copyVendoredDescription, describeVendored, describeVendoredVariables, loadUnidentifiedComponents,
@@ -6233,6 +6251,10 @@ const overlayRow: Ref<any> = ref(null)
 const overlayLoading: Ref<boolean> = ref(false)
 const overlaySaving: Ref<boolean> = ref(false)
 const overlayStored: Ref<StoredOverlay | null> = ref(null)
+// FDAW-61 (3.2, 3.4): the rule overlay beside the manual one, and whether only the core document was served.
+const overlayRuleOverlay: Ref<RuleOverlayView | null> = ref(null)
+const overlayDegraded: Ref<boolean> = ref(false)
+const OVERLAY_CLASSIFICATION_SELECT_OPTIONS = OVERLAY_CLASSIFICATION_OPTIONS.map((o) => ({ ...o }))
 const overlayForm: OverlayForm = reactive(overlayFormOf(null))
 const overlayAccess = computed(() => overlayEditorAccess(canWriteOrg.value))
 const overlayErrors: ComputedRef<string[]> = computed((): string[] => validateOverlay(overlayForm))
@@ -6242,15 +6264,19 @@ async function openOverlayEditor (row: any) {
     const gen = ++overlayGen
     overlayRow.value = row
     overlayStored.value = null
+    overlayRuleOverlay.value = null
+    overlayDegraded.value = false
     Object.assign(overlayForm, overlayFormOf(null))
     overlayModalOpen.value = true
     overlayLoading.value = true
     try {
-        const stored = await loadComponentOverlay(graphqlClient as any, updatedRelease.value.uuid,
+        const loaded = await loadComponentOverlay(graphqlClient as any, updatedRelease.value.uuid,
             row.component?.uuid || row.sbomComponentUuid)
         if (gen !== overlayGen) return
-        overlayStored.value = stored
-        Object.assign(overlayForm, overlayFormOf(stored))
+        overlayStored.value = loaded.overlay
+        overlayRuleOverlay.value = loaded.ruleOverlay
+        overlayDegraded.value = loaded.degraded
+        Object.assign(overlayForm, overlayFormOf(loaded.overlay))
     } catch (err: any) {
         if (gen !== overlayGen) return
         notify('error', 'Error', commonFunctions.parseGraphQLError(err.message))
@@ -6268,13 +6294,14 @@ function cancelOverlayEditor () {
 
 async function saveOverlay () {
     if (overlaySaving.value || overlayAccess.value.readOnly || overlayErrors.value.length
-        || !overlaySendsAnything(overlayForm, overlayStored.value)) return
+        || !overlaySendsAnything(overlayForm, overlayStored.value, overlayDegraded.value)) return
     overlaySaving.value = true
     const gen = overlayGen
     let saved = false
     try {
         const uuid = overlayRow.value.component?.uuid || overlayRow.value.sbomComponentUuid
-        await saveComponentOverlay(graphqlClient as any, overlayVariables(uuid, overlayForm, overlayStored.value))
+        await saveComponentOverlay(graphqlClient as any,
+            overlayVariables(uuid, overlayForm, overlayStored.value, overlayDegraded.value), overlayDegraded.value)
         // Only the editor this save came from: another row's editor opened meanwhile stays open.
         if (gen === overlayGen) overlayModalOpen.value = false
         saved = true
