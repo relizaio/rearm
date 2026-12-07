@@ -51,6 +51,9 @@ describe('whatHappens', () => {
         expect(demotionWords('NEW_REASON')).toBe('NEW_REASON')
         expect(demotionWords('SAME_SCOPE_CONFLICT;SEVERITY_CHANGE'))
             .toBe('an existing analysis at this scope says otherwise; the statement changes the severity')
+        // FDAW-232 T-9
+        expect(demotionWords('NO_FINDING_ANALYSIS_WRITE;JUSTIFICATION_REQUIRED'))
+            .toBe('you need Finding Analysis write at this scope; this organization requires a justification for Not affected')
     })
 })
 

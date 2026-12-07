@@ -4,14 +4,15 @@
 // grants, so it reports what the server did, not what it would do.
 
 export type ImportDemotionReason = 'NO_FINDING_ANALYSIS_WRITE' | 'SAME_SCOPE_CONFLICT' | 'BROADER_SCOPE_CONFLICT'
-    | 'SEVERITY_MISSING' | 'SEVERITY_CHANGE'
+    | 'SEVERITY_MISSING' | 'SEVERITY_CHANGE' | 'JUSTIFICATION_REQUIRED'
 
 export const DEMOTION_TEXT: Record<ImportDemotionReason, string> = {
     NO_FINDING_ANALYSIS_WRITE: 'staged: you need Finding Analysis write at this scope',
     SAME_SCOPE_CONFLICT: 'staged: an existing analysis at this scope says otherwise',
     BROADER_SCOPE_CONFLICT: 'staged: an analysis at a broader scope already exists with a different suppression class',
     SEVERITY_MISSING: 'staged: the statement has no severity and none could be derived',
-    SEVERITY_CHANGE: 'staged: the statement changes the severity'
+    SEVERITY_CHANGE: 'staged: the statement changes the severity',
+    JUSTIFICATION_REQUIRED: 'staged: this organization requires a justification for Not affected'
 }
 
 export const OVERRIDE_IGNORED_TEXT = 'Issuer override not applied'
