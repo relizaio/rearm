@@ -167,12 +167,12 @@ export default {
 import { computed, h, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { NAlert, NButton, NDataTable, NDescriptions, NDescriptionsItem, NFormItem, NIcon, NInput, NModal, NRadioButton, NRadioGroup, NSelect, NSpace, NTag, NText, NTooltip } from 'naive-ui'
-import { ArrowBackUp, Check, Code, X } from '@vicons/tabler'
+import { ArrowBackUp, Check, Code, InfoCircle, X } from '@vicons/tabler'
 import Swal from 'sweetalert2'
 import graphqlClient from '@/utils/graphql'
 import commonFunctions from '@/utils/commonFunctions'
 import { graphqlRefusalText } from '@/utils/graphqlErrorText'
-import { columnsScrollX } from '@/utils/safetyContextView'
+import { LEVEL_CHANGE_HELP, PENDING_HELP, WHY_HELP, columnsScrollX } from '@/utils/safetyContextView'
 import {
     ACCEPT_SAFETY_PROPOSAL, BASELINE_CHANGED_TEXT, COMPARED_WITH_LABELS, DECLARED_NOT_VERIFIED,
     GET_RELEASE_SBOM_COMPONENT_CHOICES, GET_SAFETY_DECISION_CONTEXT, GET_SAFETY_PROPOSALS, GET_SAFETY_PROPOSALS_BY_RELEASE,
@@ -182,7 +182,8 @@ import {
 } from '@/graphql/safetyContext'
 import SafetyContextSourceModal from './SafetyContextSourceModal.vue'
 import { renderComponentCell } from './safetyComponentCell'
-import { layoutColumns, useTableLayout } from './safetyTableLayout'
+import { COMPONENT_WIDTH_WIDE, layoutColumns, useTableLayout } from './safetyTableLayout'
+import { HELP_TOOLTIP_STYLE } from './safetyHelpStyle'
 
 const props = defineProps<{
     orgUuid?: string
@@ -479,7 +480,7 @@ function iconButton (title: string, icon: any, type: any, onClick: () => void, d
 const layout = useTableLayout()
 const columns = computed(() => {
     const cols: any[] = [
-        { title: 'Component', key: 'componentPurl', width: 260, render: (r: any) => renderComponentCell(r.componentPurl) },
+        { title: 'Component', key: 'componentPurl', width: COMPONENT_WIDTH_WIDE, render: (r: any) => renderComponentCell(r.componentPurl) },
         { title: 'Asset', key: 'assetRefId', width: 110, ellipsis: { tooltip: true } },
         {
             title: 'Level',
@@ -494,14 +495,30 @@ const columns = computed(() => {
             title: 'Change',
             key: 'levelChange',
             width: 140,
-            render: (r: any) => r.levelChange
-                ? h(NTag, { size: 'small', round: true,
+            render: (r: any) => {
+                if (!r.levelChange) return '-'
+                const tag = () => h(NTag, { size: 'small', round: true,
                     type: r.levelChange === 'DOWNGRADE' ? 'error' : r.levelChange === 'UNCOMPARABLE' ? 'warning' : 'default' },
                 () => r.levelChange)
-                : '-'
+                const help = Object.prototype.hasOwnProperty.call(LEVEL_CHANGE_HELP, r.levelChange)
+                    ? LEVEL_CHANGE_HELP[r.levelChange] : null
+                return help
+                    ? h(NTooltip, { trigger: 'hover', style: HELP_TOOLTIP_STYLE }, {
+                        trigger: tag,
+                        default: () => h('span', { 'data-testid': 'safety-change-help' }, help)
+                    })
+                    : tag()
+            }
         },
         {
-            title: 'Why',
+            title: () => h('span', {}, [
+                'Why ',
+                h(NTooltip, { trigger: 'hover', style: HELP_TOOLTIP_STYLE }, {
+                    trigger: () => h(NIcon, { size: 14, 'data-testid': 'safety-why-help', 'aria-label': 'About Why',
+                        style: 'vertical-align: middle; cursor: help;' }, { default: () => h(InfoCircle) }),
+                    default: () => h('span', { 'data-testid': 'safety-why-help-text' }, WHY_HELP)
+                })
+            ]),
             key: 'gateRule',
             width: 140,
             render: (r: any) => {
@@ -541,9 +558,17 @@ const columns = computed(() => {
             title: 'Status',
             key: 'proposalStatus',
             width: 190,
-            render: (r: any) => h(NTag, { size: 'small', round: true,
-                type: r.proposalStatus === 'ACCEPTED' ? 'success' : r.proposalStatus === 'PENDING' ? 'warning'
-                    : r.proposalStatus === 'REJECTED' ? 'error' : 'default' }, () => proposalStatusText(r))
+            render: (r: any) => {
+                const tag = () => h(NTag, { size: 'small', round: true,
+                    type: r.proposalStatus === 'ACCEPTED' ? 'success' : r.proposalStatus === 'PENDING' ? 'warning'
+                        : r.proposalStatus === 'REJECTED' ? 'error' : 'default' }, () => proposalStatusText(r))
+                return r.proposalStatus === 'PENDING'
+                    ? h(NTooltip, { trigger: 'hover', style: HELP_TOOLTIP_STYLE }, {
+                        trigger: tag,
+                        default: () => h('span', { 'data-testid': 'safety-pending-help' }, PENDING_HELP)
+                    })
+                    : tag()
+            }
         })
         cols.push({
             title: 'Acted',

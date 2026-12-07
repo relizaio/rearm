@@ -118,7 +118,7 @@ describe('SAFE-37 layout', () => {
 
     const PURL = 'pkg:generic/acme/acme-pump-firmware@1.1.0'
     const WIDTHS: Record<string, number> = {
-        componentPurl: 260, releaseUuid: 120, assetRefId: 110, levelRaw: 120, levelChange: 140, gateRule: 140,
+        componentPurl: 360, releaseUuid: 120, assetRefId: 110, levelRaw: 120, levelChange: 140, gateRule: 140,
         issuerClassEffective: 110, proposalStatus: 190, actedAt: 120, actions: 170
     }
 
@@ -151,21 +151,22 @@ describe('SAFE-37 layout', () => {
         for (const c of actionCells) expect(c.classes()).toContain('n-data-table-td--fixed-right')
     }
 
-    it('t6 release mode: Component cell, widths, pinned Actions, scroll-x 1400', async () => {
+    // SAFE-69 p1: the Component column is 360 px wide (was 260), so each scroll-x grew by 100.
+    it('t6 release mode: Component cell, widths, pinned Actions, scroll-x 1500', async () => {
         const w = await mounted([row({ componentPurl: PURL })], { props: { orgUuid: 'org-1', releaseUuid: 'rel-1' } })
         expect(w.findComponent(NDataTable).props('columns')[0].type).toBe('selection')
         checkLayout(w, ['componentPurl', 'assetRefId', 'levelRaw', 'levelChange', 'gateRule', 'issuerClassEffective',
-            'proposalStatus', 'actedAt', 'actions'], 1400)
+            'proposalStatus', 'actedAt', 'actions'], 1500)
     })
 
-    it('t6 inbox PENDING: Component cell, widths, pinned Actions, scroll-x 1210', async () => {
+    it('t6 inbox PENDING: Component cell, widths, pinned Actions, scroll-x 1310', async () => {
         const w = await mounted([row({ componentPurl: PURL })])
         expect(w.findComponent(NDataTable).props('columns')[0].type).toBe('selection')
         checkLayout(w, ['componentPurl', 'releaseUuid', 'assetRefId', 'levelRaw', 'levelChange', 'gateRule',
-            'issuerClassEffective', 'actions'], 1210)
+            'issuerClassEffective', 'actions'], 1310)
     })
 
-    it('t6 inbox ACCEPTED: Component cell, widths, pinned Actions, scroll-x 1480', async () => {
+    it('t6 inbox ACCEPTED: Component cell, widths, pinned Actions, scroll-x 1580', async () => {
         const w = await mounted([row({ componentPurl: PURL })])
         query.mockResolvedValueOnce({ data: { getSafetyContextProposals: [row({ componentPurl: PURL, proposalStatus: 'ACCEPTED' })] } })
         const accepted = w.findAll('input[type="radio"]').find((i: any) => i.attributes('value') === 'ACCEPTED')!
@@ -173,7 +174,7 @@ describe('SAFE-37 layout', () => {
         await flushPromises()
         expect(w.findComponent(NDataTable).props('columns').some((c: any) => c.type === 'selection')).toBe(false)
         checkLayout(w, ['componentPurl', 'releaseUuid', 'assetRefId', 'levelRaw', 'levelChange', 'gateRule',
-            'issuerClassEffective', 'proposalStatus', 'actedAt', 'actions'], 1480)
+            'issuerClassEffective', 'proposalStatus', 'actedAt', 'actions'], 1580)
     })
 })
 
@@ -220,8 +221,8 @@ describe('SAFE-40 phone width', () => {
 
     function expectWidePending (w: any) {
         const cols = columns(w)
-        expect(table(w).props('scrollX')).toBe(1210)
-        expect(cols.find((c: any) => c.key === 'componentPurl').width).toBe(260)
+        expect(table(w).props('scrollX')).toBe(1310)
+        expect(cols.find((c: any) => c.key === 'componentPurl').width).toBe(360)
         expect(cols[cols.length - 1].key).toBe('actions')
         expect(cols[cols.length - 1].fixed).toBe('right')
         const actions = w.findAll('td[data-col-key="actions"]')
@@ -284,6 +285,69 @@ describe('SAFE-40 phone width', () => {
         setWidth(1280)
         await nextTick()
         expectWidePending(w)
+    })
+})
+
+describe('SAFE-69 proposal help (p2-p5)', () => {
+    beforeEach(() => { query.mockReset(); mutate.mockReset(); vi.mocked(Swal.fire).mockClear(); setWidth(1280) })
+    afterEach(() => { restoreWidth() })
+
+    const RELEASE = { props: { orgUuid: 'org-1', releaseUuid: 'rel-1' } }
+    const changeHelp = (w: any) => w.findAll('td[data-col-key="levelChange"]')
+        .map((c: any) => c.find('[data-testid="safety-change-help"]'))
+
+    it('p2 the Change tag carries the help of its value; an unknown value or none has no help', async () => {
+        const w = await mounted([
+            row({ uuid: 'a', levelChange: 'UPGRADE' }), row({ uuid: 'b', levelChange: 'DOWNGRADE' }),
+            row({ uuid: 'c', levelChange: 'SIDEWAYS' }), row({ uuid: 'd', levelChange: null })
+        ], RELEASE)
+        const help = changeHelp(w)
+        expect(help.length).toBe(4)
+        expect(help[0].text()).toBe('Raised: higher than the current level.')
+        expect(help[1].text()).toBe('Lower than the current level: always staged for review; accepting it needs a comment.')
+        expect(help[2].exists()).toBe(false)
+        expect(help[3].exists()).toBe(false)
+        const tags = w.findAll('td[data-col-key="levelChange"]').map((c: any) => c.find('.n-tag'))
+        expect(tags.slice(0, 3).map((t: any) => t.text())).toEqual(['UPGRADE', 'DOWNGRADE', 'SIDEWAYS'])
+        expect(w.findAll('td[data-col-key="levelChange"]')[3].text()).toBe('-')
+    })
+
+    it('p3 a PENDING status carries the pending help; an ACCEPTED one does not', async () => {
+        const w = await mounted([row({ uuid: 'a', proposalStatus: 'PENDING' }), row({ uuid: 'b', proposalStatus: 'ACCEPTED' })],
+            RELEASE)
+        const cells = w.findAll('td[data-col-key="proposalStatus"]')
+        expect(cells[0].find('[data-testid="safety-pending-help"]').text()).toBe('Pending: waiting for a reviewer to accept'
+            + ' or reject it. It does not count on the Safety Context tab until it is accepted.')
+        expect(cells[0].find('.n-tag').text()).toBe('PENDING')
+        expect(cells[1].find('[data-testid="safety-pending-help"]').exists()).toBe(false)
+        expect(cells[1].find('.n-tag').text()).toBe('ACCEPTED')
+    })
+
+    it('p4 the Why header has an info icon with the help', async () => {
+        const w = await mounted([row({})], RELEASE)
+        const header = w.find('th[data-col-key="gateRule"]')
+        expect(header.text()).toContain('Why')
+        expect(header.find('[data-testid="safety-why-help"]').exists()).toBe(true)
+        expect(header.find('[data-testid="safety-why-help-text"]').text()).toBe('Why the level was staged for review (held'
+            + ' until a reviewer accepts or rejects it) or accepted automatically. "Staged by the upload\'s import mode"'
+            + ' means the upload asked for every level to be reviewed.')
+    })
+
+    // SAFE-69 F-1: each help tooltip has the bounded width (safetyHelpStyle.spec.ts h2 checks the bound keeps the
+    // box inside the window), so a long help wraps instead of running off the screen.
+    it('p5 every help tooltip (Change of each value, PENDING, Why) is bounded in width', async () => {
+        const changes = ['NEW', 'UNCHANGED', 'UPGRADE', 'DOWNGRADE', 'UNCOMPARABLE']
+        const w = await mounted([
+            ...changes.map((c, i) => row({ uuid: `c${i}`, levelChange: c, proposalStatus: 'ACCEPTED' })),
+            row({ uuid: 'p', levelChange: null, proposalStatus: 'PENDING' })
+        ], RELEASE)
+        const styleOf = (testid: string) => w.findAllComponents(tooltip)
+            .filter((t: any) => t.find(`[data-testid="${testid}"]`).exists())
+            .map((t: any) => t.attributes('style'))
+        const bounded = 'max-width: min(420px, calc(50vw - 16px)); box-sizing: border-box;'
+        expect(styleOf('safety-change-help')).toEqual(changes.map(() => bounded))
+        expect(styleOf('safety-pending-help')).toEqual([bounded])
+        expect(styleOf('safety-why-help-text')).toEqual([bounded])
     })
 })
 
@@ -722,7 +786,7 @@ describe('SafetyContextProposals Release column, status and hostile values', () 
             row({ uuid: 'c', proposalStatus: 'PENDING', rejectKind: null }),
             row({ uuid: 'd', proposalStatus: 'ACCEPTED', rejectKind: null })
         ], { props: { orgUuid: 'org-1', releaseUuid: 'rel-1' } })
-        const cells = w.findAll('[data-col-key="proposalStatus"]').slice(1).map((c: any) => c.text())
+        const cells = w.findAll('[data-col-key="proposalStatus"]').slice(1).map((c: any) => c.find('.n-tag').text())
         expect(cells).toEqual(['REJECTED (upload undone)', 'REJECTED', 'PENDING', 'ACCEPTED'])
     })
 
