@@ -20,6 +20,6 @@ The decision of record is in the manufacturer's risk management file, which "Dec
 
 A record of review does not replace the manufacturer's validation of software used in its quality management system (ISO 13485:2016 clause 4.1.6). What ReARM gives a validator is on [Validating ReARM for FDA](./fda-validation-support).
 
-## What the database refuses to change
+## Which records are insert-only
 
-Which package records database triggers keep from being updated or deleted, and the limits of that rule, are stated in [Notifications and audit](./regulatory-packages#notifications-and-audit).
+Which package records are insert-only in ReARM, and the limits of that rule, are stated in [Notifications and audit](./regulatory-packages#notifications-and-audit).

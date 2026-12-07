@@ -1,5 +1,5 @@
 // FDAW-214 T-21 (design 3.2, 3.4, 3.5): the FDA documentation pages say what the screens say, link each other, and
-// make no claim of their own about what the database refuses. Labels are read from the constants, never pinned as
+// make no claim of their own about which records are insert-only. Labels are read from the constants, never pinned as
 // literals here, so a later task that changes a label changes the page with it.
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
@@ -41,15 +41,26 @@ describe('Page D: record of review, not a signature (FDAW-214 T-21)', () => {
         for (const s of ['not an electronic signature', 'Part 11', 'ISO 13485', '4.1.6']) expect(pageD, s).toContain(s)
     })
 
-    it('states the database rule only by link to Notifications and audit', () => {
+    it('states which records are insert-only only by link to Notifications and audit, with no trigger (design round 2)', () => {
+        expect(pageD).toContain('\n## Which records are insert-only\n')
+        expect(pageD).not.toContain('What the database refuses to change')
         expect(pageD).toMatch(/\]\(\.\/regulatory-packages(\.md)?#notifications-and-audit\)/)
-        for (const claim of ['cannot be changed', 'immutable']) expect(pageD.toLowerCase(), claim).not.toContain(claim)
+        for (const claim of ['cannot be changed', 'immutable', 'trigger']) expect(pageD.toLowerCase(), claim).not.toContain(claim)
     })
 })
 
 describe('Page B: validating ReARM for FDA (FDAW-214 T-17, T-21)', () => {
-    it('has no "cannot be changed" or "immutable" of its own, and links Notifications and audit and Page D', () => {
-        for (const claim of ['cannot be changed', 'immutable']) expect(pageB.toLowerCase(), claim).not.toContain(claim)
+    const INSERT_ONLY = "- **Which package records are insert-only.** Package versions and every submission act are insert-only in ReARM, "
+        + "except the one-time fill of a version's reserved signature slot, which nothing writes today; audit rows of "
+        + 'submissions are never updated. The database does not enforce this. The scope and its limits are stated in '
+        + '[Notifications and audit](./regulatory-packages#notifications-and-audit).'
+
+    it('holds the insert-only item word for word (design round 2)', () => {
+        expect(pageB.split('\n')).toContain(INSERT_ONLY)
+    })
+
+    it('has no "cannot be changed", "immutable" or "trigger" of its own, and links Notifications and audit and Page D', () => {
+        for (const claim of ['cannot be changed', 'immutable', 'trigger']) expect(pageB.toLowerCase(), claim).not.toContain(claim)
         expect(pageB).toMatch(/\]\(\.\/regulatory-packages(\.md)?#notifications-and-audit\)/)
         expect(links(pageB, 'fda-record-of-review')).toBe(true)
     })
