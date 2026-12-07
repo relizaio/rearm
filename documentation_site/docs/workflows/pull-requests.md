@@ -108,7 +108,7 @@ rearm-cli pullrequest upsert \
   --commit "$PR_HEAD_SHA"   # optional — advances PR head when SCE exists
 ```
 
-VCS resolution: pass either `--component <UUID>` or `--vcsuri` plus `--repo-path` (with optional `--vcs-display-name`). The `--commit` flag is optional — when set and an SCE already exists for `(target VCS, commit)`, the PR head is advanced in the same call without needing a separate `addrelease`.
+VCS resolution: pass either `--component <UUID or name>` (an unknown name is an error) or `--vcsuri` plus `--repo-path` (with optional `--vcs-display-name`). The `--commit` flag is optional - when set and an SCE already exists for `(target VCS, commit)`, the PR head is advanced in the same call without needing a separate `addrelease`.
 
 ### Programmatic GraphQL
 

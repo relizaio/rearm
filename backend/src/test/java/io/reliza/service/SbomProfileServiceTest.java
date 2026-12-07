@@ -76,6 +76,45 @@ class SbomProfileServiceTest extends SbomProfileServiceTestBase {
 	}
 
 	@Test
+	void theBuiltInFdaIsReservedAtEveryScope() throws RelizaException {
+		assumeFalse(LicensingConstants.isOssEdition(), CE_NAMES);
+		String refusal = "The name fda is reserved for the built-in SBOM profile, which cannot be changed."
+				+ " Save a copy under another name.";
+		SbomProfileInputDto follow = SbomProfileInputDto.builder().mode(ScopedSettingsMode.FOLLOW_PERSPECTIVE)
+				.followedPerspective(alpha.uuid()).build();
+		assertEquals(refusal, refused(SettingsScope.ORGANIZATION, null, "fda", recipe()).getMessage());
+		assertEquals(refusal, refused(SettingsScope.PERSPECTIVE, alpha.uuid(), "fda", recipe()).getMessage());
+		assertEquals(refusal, refused(SettingsScope.COMPONENT, cd.getUuid(), "fda", override()).getMessage());
+		assertEquals(refusal, refused(SettingsScope.COMPONENT, cd.getUuid(), "fda", follow).getMessage());
+		assertEquals(refusal, refused(SettingsScope.ORGANIZATION, null, "FDA", recipe()).getMessage(),
+				"a new name that differs by case only");
+		assertTrue(stored.isEmpty(), "nothing is stored");
+
+		SbomProfile kept = orgRow("fda", SbomDependencyDepth.FULL);
+		String keptData = String.valueOf(kept.getRecordData());
+		assertEquals(refusal, refused(SettingsScope.ORGANIZATION, null, "fda", recipe()).getMessage(),
+				"a stored fda row is refused too");
+		assertEquals(1, stored.size(), "nothing more is stored");
+		assertEquals(keptData, String.valueOf(stored.get(0).getRecordData()), "the stored row is unchanged");
+
+		orgRow("FDA", SbomDependencyDepth.FULL);
+		assertEquals("FDA", save(SettingsScope.ORGANIZATION, null, "FDA", recipe()).getName(), "a stored one stays editable");
+		assertEquals(2, stored.size());
+	}
+
+	@Test
+	void onlyProReservesFda() throws RelizaException {
+		assertTrue(SbomProfileService.isReserved("fda", false));
+		assertFalse(SbomProfileService.isReserved("fda", true));
+		assertFalse(SbomProfileService.isReserved("FDA", false));
+		assertFalse(SbomProfileService.isReserved("default", false));
+		assertFalse(SbomProfileService.isReserved(null, false));
+		if (LicensingConstants.isOssEdition()) {
+			assertEquals("default", save(SettingsScope.ORGANIZATION, null, "fda", recipe()).getName());
+		}
+	}
+
+	@Test
 	void theOrganizationScopeTakesNoObjectAndNoMode() {
 		assertTrue(refused(SettingsScope.ORGANIZATION, cd.getUuid(), "default", recipe()).getMessage()
 				.contains("object must be empty for an ORGANIZATION SBOM profile"));

@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -91,6 +92,7 @@ abstract class SafetyContextReleaseViewTestBase {
 	static final String VIEW = "query($o: ID!, $r: ID!, $l: Int) { getSafetyContextReleaseView(org: $o, release: $r, limit: $l) "
 		+ "{ release productView totalRows constituentReleaseCount evaluatedReleaseCount hiddenReleaseCount hiddenLevelCount "
 		+ "pendingInventoryReleaseCount notAnalysableInventoryReleaseCount complete incompleteReasons "
+		+ "inventoryComponentCount undeclaredComponentCount releaseCreatedAt "
 		+ "summary { schemeKey level levelRank releaseCount recordCount fromCarriedOnly unrankedLevels } rows " + ENTRY + " } }";
 	static final String RECORDS = "query($o: ID!, $r: ID!, $l: Int) { getSafetyContextRecordsByRelease(org: $o, release: $r, "
 		+ "limit: $l) " + ENTRY + " }";
@@ -181,6 +183,12 @@ abstract class SafetyContextReleaseViewTestBase {
 	/** An ACTIVE IEC-62304 record accepted by hand by {@link #acceptor}, uploaded on {@code on}. */
 	SafetyContextRecordData record(AnalysisScope scope, UUID scopeUuid, ReleaseData on, String purl, String asset,
 			String level, int rank) {
+		return record(scope, scopeUuid, on, purl, asset, level, rank, d -> { });
+	}
+
+	/** {@link #record} with {@code before} applied to the data right before it is saved. */
+	SafetyContextRecordData record(AnalysisScope scope, UUID scopeUuid, ReleaseData on, String purl, String asset,
+			String level, int rank, Consumer<SafetyContextRecordData> before) {
 		SafetyContextRecordData d = new SafetyContextRecordData();
 		d.setUuid(UUID.randomUUID());
 		d.setOrg(org.getUuid());
@@ -204,6 +212,7 @@ abstract class SafetyContextReleaseViewTestBase {
 		d.setAcceptComment("reviewed");
 		d.setAcceptedAt(Instant.now());
 		d.setLevelChange(LevelChange.NEW);
+		before.accept(d);
 		return safetyContextService.saveRecord(d, WU);
 	}
 

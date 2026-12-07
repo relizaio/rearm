@@ -88,12 +88,12 @@ afterEach(() => {
 
 describe('scoreBom: profiles (U-1, U-2)', () => {
     it.each([
-        ['an unknown key', ['nope'], 'Unknown profile "nope"; valid profiles: cisa-2026, ntia-2021, fda'],
-        ['an empty list', [], 'No profile requested; valid profiles: cisa-2026, ntia-2021, fda'],
-        ['a key in another case', ['FDA'], 'Unknown profile "FDA"; valid profiles: cisa-2026, ntia-2021, fda'],
-        ['a valid key after an unknown one', ['fda', 'x'], 'Unknown profile "x"; valid profiles: cisa-2026, ntia-2021, fda'],
+        ['an unknown key', ['nope'], 'Unknown profile "nope"; valid profiles: cisa-2026, ntia-2021, fda-premarket, fda'],
+        ['an empty list', [], 'No profile requested; valid profiles: cisa-2026, ntia-2021, fda-premarket, fda'],
+        ['a key in another case', ['FDA'], 'Unknown profile "FDA"; valid profiles: cisa-2026, ntia-2021, fda-premarket, fda'],
+        ['a valid key after an unknown one', ['fda', 'x'], 'Unknown profile "x"; valid profiles: cisa-2026, ntia-2021, fda-premarket, fda'],
         ['a key with shell characters', ['cisa-2026; rm -rf /'],
-            'Unknown profile "cisa-2026; rm -rf /"; valid profiles: cisa-2026, ntia-2021, fda']
+            'Unknown profile "cisa-2026; rm -rf /"; valid profiles: cisa-2026, ntia-2021, fda-premarket, fda']
     ])('refuses %s before any file or process', async (_label, profiles, message) => {
         const err = await scoreError('{}', profiles);
         expect(err.reason).toBe(BomScoreErrorReason.UNKNOWN_PROFILE);
@@ -104,7 +104,7 @@ describe('scoreBom: profiles (U-1, U-2)', () => {
 
     it('cuts an echoed key to 64 characters', async () => {
         const err = await scoreError('{}', ['a'.repeat(200)]);
-        expect(err.message).toBe(`Unknown profile "${'a'.repeat(64)}"; valid profiles: cisa-2026, ntia-2021, fda`);
+        expect(err.message).toBe(`Unknown profile "${'a'.repeat(64)}"; valid profiles: cisa-2026, ntia-2021, fda-premarket, fda`);
     });
 });
 

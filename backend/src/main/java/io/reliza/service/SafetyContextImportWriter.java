@@ -108,7 +108,8 @@ public class SafetyContextImportWriter {
 
 	/**
 	 * The per-candidate step order below (identity no-op, baseline, cross-document note, forced
-	 * stage, gate, import mode, other-lineage flags, accept or stage) is written a second time in
+	 * stage, gate, import mode, rejected-level hold, other-lineage flags, accept or stage) is written
+	 * a second time in
 	 * {@code SafetyContextRecheckPolicy.decide}, the recheck's copy for rows already stored (SAFE-3
 	 * REQ-309, d10): a change to one is made to the other.
 	 */
@@ -121,6 +122,7 @@ public class SafetyContextImportWriter {
 		long before = service.countPending(chain.org(), chain.release());
 		int supersededPending = 0;
 		Map<UUID, Baseline> baselines = readBaselines(candidates, chain);
+		SafetyContextHoldReads holdReads = new SafetyContextHoldReads();
 		int created = 0;
 		int autoAccepted = 0;
 		int autoRejected = 0;
@@ -168,6 +170,11 @@ public class SafetyContextImportWriter {
 			}
 			if (action == TrustAction.STAGE && gateAction == TrustAction.AUTO_ACCEPT) {
 				c.addNote(Note.USER_MODE_STAGE);
+			}
+			// SAFE-68: a level a reviewer rejected is not accepted automatically until one is accepted.
+			if (action == TrustAction.AUTO_ACCEPT && service.rejectedLevelHeld(c, holdReads)) {
+				action = TrustAction.STAGE;
+				c.setGateRule(GateRule.PREVIOUSLY_REJECTED);
 			}
 
 			if (service.supersedePendingOfLineage(c, wu)) supersededPending++;

@@ -18,6 +18,7 @@ import jakarta.persistence.PostPersist;
 import jakarta.persistence.Table;
 import jakarta.persistence.Transient;
 
+import org.hibernate.annotations.Immutable;
 import org.hibernate.annotations.Type;
 import org.springframework.data.domain.Persistable;
 
@@ -28,9 +29,10 @@ import io.hypersistence.utils.hibernate.type.json.JsonBinaryType;
  * the ORIGINAL_FILE sha256 of its bytes, the content digest the next publish compares with, and the
  * release SBOM version it describes. Built through one constructor and never changed: {@link #isNew()}
  * answers true until the row is persisted or loaded, so a save always inserts and a second save of one
- * (uuid, version) fails on the primary key. The migration's trigger refuses every UPDATE and DELETE.
+ * (uuid, version) fails on the primary key.
  */
 @Entity
+@Immutable
 @IdClass(ReleaseVexVersionId.class)
 @Table(schema = ModelProperties.DB_SCHEMA, name = "release_vex_versions")
 public class ReleaseVexVersion implements Serializable, Persistable<ReleaseVexVersionId> {

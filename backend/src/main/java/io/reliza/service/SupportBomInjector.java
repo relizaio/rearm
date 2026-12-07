@@ -144,12 +144,12 @@ public final class SupportBomInjector {
 	/**
 	 * The organization's own entry: written, value {@code true}, on a component node that is the
 	 * organization's own release or artifact rather than a third-party dependency (SCORE-58
-	 * ADR-3, built as SCORE-60). The fda support checks of {@code rearm bomutils score} do not
-	 * judge such a node. In the reserved {@code reliza:support:} namespace, so
-	 * {@link #stripReservedEverywhere} removes every copy an upload carried before the injector
-	 * writes its own, and {@link #DISCLOSURE_PREFIXES} keeps it through the internal strip; it
-	 * rides the support disclosure switch. Not {@link #PROP_PARTY}: that is a stored attestation
-	 * fact, never derived from {@code isRoot}.
+	 * ADR-3, built as SCORE-60). The support checks of the fda-premarket profile of
+	 * {@code rearm bomutils score} do not judge such a node. In the reserved
+	 * {@code reliza:support:} namespace, so {@link #stripReservedEverywhere} removes every copy
+	 * an upload carried before the injector writes its own, and {@link #DISCLOSURE_PREFIXES}
+	 * keeps it through the internal strip; it rides the support disclosure switch. Not
+	 * {@link #PROP_PARTY}: that is a stored attestation fact, never derived from {@code isRoot}.
 	 */
 	public static final String PROP_SELF = "reliza:support:selfComponent";
 	/**
@@ -157,7 +157,7 @@ public final class SupportBomInjector {
 	 * end-of-support date or its hash, the {@link io.reliza.model.JustifiedUnknownReason} name
 	 * the manufacturer recorded for why the fact cannot be given. Nothing writes them yet: the
 	 * writes from {@code SupportData} and the release SBOM's hash justifications land with
-	 * FDAW-14. The fda profile of {@code rearm bomutils score} reads them, counting such a
+	 * FDAW-14. The fda-premarket profile of {@code rearm bomutils score} reads them, counting such a
 	 * component as {@code justified} on {@code fda.component.end-of-support} and
 	 * {@code fda.baseline.component-hash}. Under {@link #RELIZA_SUPPORT_PREFIX}, so
 	 * {@link #stripReservedEverywhere} and {@link #stripOnly} already remove every copy an upload

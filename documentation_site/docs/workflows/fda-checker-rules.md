@@ -1,10 +1,12 @@
-# `fda` checker rules, rule set 2
+# `fda-premarket` checker rules, rule set 3
 
 <!-- Generated: go test ./internal/bomscore -run TestFDARuleListDocument -update. Do not edit. -->
 
-The checks of the profile `fda` of `rearm bomutils score`, in the order of the report. A JSON report names this list in the `ruleSetVersion` of its `fda` profile and the engine that ran in `engine`; a report whose `fda` profile has no `ruleSetVersion` was written by an engine older than rule set 1.
+The checks of the profile `fda-premarket` of `rearm bomutils score`, in the order of the report. A JSON report names this list in the `ruleSetVersion` of its `fda-premarket` profile and the engine that ran in `engine`; a report whose `fda-premarket` profile has no `ruleSetVersion` was written by an engine older than rule set 1.
 
-The number is the engine's and numbers this list only: a `ruleSetVersion` anywhere else than in the `fda` profile of an engine report is another number.
+The number is the engine's and numbers this list only: a `ruleSetVersion` anywhere else than in the `fda-premarket` profile of an engine report is another number.
+
+The `key` of that profile is `fda` in a report asked for under the profile's older name, and in one made before rule set 3.
 
 This list says what each check reads and when it passes, so that the checker can be compared with what you expect of it. It is not a statement that a document which passes meets the expectations of the source document.
 

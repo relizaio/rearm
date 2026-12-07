@@ -1320,6 +1320,15 @@ input GetLatestReleaseInput {
 }
 
 input GetNewVersionInput {
+	"""
+	Component UUID, or for an organization-scoped or FREEFORM key the name of the
+	component: matched ignoring case and surrounding spaces among the active
+	components and products of the organization, and it must match exactly one.
+	An unknown name is an error unless createComponentIfMissing is true, which
+	then creates the component under that name. When vcsUri is also sent, a name
+	must be the name of a component of that repository (a component with no
+	repository and a product are refused).
+	"""
 	component: ID
 	branch: String!
 	modifier: String
@@ -1333,7 +1342,20 @@ input GetNewVersionInput {
 	vcsUri: String
 	repoPath: String
 	vcsDisplayName: String
+	"""
+	Create the component when it does not exist: looked up by component when
+	that is a name, otherwise by vcsUri and repoPath. Needs vcsUri. Two calls
+	that create the same name, or the same repository and path, at once get one
+	component; a call that waits longer than 30 seconds for the other is told
+	to retry. An ambiguous name never creates.
+	"""
 	createComponentIfMissing: Boolean
+	"""
+	Name of a component created through createComponentIfMissing when component
+	is not a name (otherwise derived from vcsUri and repoPath). With a name in
+	component leave it out: that name is used, and a different value is
+	refused. Ignored when the component already exists.
+	"""
 	createComponentName: String
 	createComponentVersionSchema: String
 	createComponentFeatureBranchVersionSchema: String
@@ -1481,10 +1503,14 @@ input PullRequestUpsertProgrammaticInput {
 	Target VCS resolution. With a COMPONENT API key the component is
 	implicit (the key identifies it) -- `component` / `vcsUri` are not
 	needed. With an ORGANIZATION_RW or FREEFORM key, supply either
-	`component` (UUID of the target component, whose VCS is used) or
-	the (`vcsUri`, `repoPath`) pair plus optionally `vcsDisplayName`.
-	When both are present, `component` wins and vcsUri/repoPath are
-	ignored.
+	`component` (UUID or unique name of the target component, whose VCS
+	is used) or the (`vcsUri`, `repoPath`) pair plus optionally
+	`vcsDisplayName`. A name is matched ignoring case and surrounding
+	spaces among the active components and products of the organization;
+	an unknown name is an error, nothing is created and the pull request
+	is not registered by repository instead. When both are present,
+	`component` wins and repoPath is ignored; vcsUri is ignored with a
+	UUID, and with a name it must be that component's repository.
 	"""
 	component: ID
 	vcsUri: String
@@ -1517,6 +1543,15 @@ type ReleaseByCommitMatch {
 input ReleaseInputProg {
 	version: String!
 	lifecycle: ReleaseLifecycleEnum
+	"""
+	Component UUID, or for an organization-scoped or FREEFORM key the name of the
+	component: matched ignoring case and surrounding spaces among the active
+	components and products of the organization, and it must match exactly one.
+	An unknown name is an error unless createComponentIfMissing is true, which
+	then creates the component under that name. When vcsUri is also sent, a name
+	must be the name of a component of that repository (a component with no
+	repository and a product are refused).
+	"""
 	component: ID
 	branch: String
 	sourceCodeEntry: SourceCodeEntryInput
@@ -1551,7 +1586,20 @@ input ReleaseInputProg {
 	vcsUri: String
 	repoPath: String
 	vcsDisplayName: String
+	"""
+	Create the component when it does not exist: looked up by component when
+	that is a name, otherwise by vcsUri and repoPath. Needs vcsUri. Two calls
+	that create the same name, or the same repository and path, at once get one
+	component; a call that waits longer than 30 seconds for the other is told
+	to retry. An ambiguous name never creates.
+	"""
 	createComponentIfMissing: Boolean
+	"""
+	Name of a component created through createComponentIfMissing when component
+	is not a name (otherwise derived from vcsUri and repoPath). With a name in
+	component leave it out: that name is used, and a different value is
+	refused. Ignored when the component already exists.
+	"""
 	createComponentName: String
 	createComponentVersionSchema: String
 	createComponentFeatureBranchVersionSchema: String
@@ -1744,6 +1792,12 @@ input SpawnSubAgentInput {
 }
 
 input SynchronizeBranchInput {
+	"""
+	Component UUID, or for an organization-scoped or FREEFORM key the unique name
+	of an active component or product of the organization (never created here).
+	When vcsUri is also sent, a name must be the name of a component of that
+	repository.
+	"""
 	component: String
 	liveBranches: [String]
 	vcsUri: String

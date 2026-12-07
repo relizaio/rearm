@@ -3,13 +3,15 @@
 */
 package io.reliza.service;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
@@ -27,6 +29,7 @@ import io.reliza.model.SafetyContextData.LevelChange;
 import io.reliza.model.SafetyContextData.LevelKey;
 import io.reliza.model.SafetyContextData.LevelNote;
 import io.reliza.model.SafetyContextData.LineKey;
+import io.reliza.model.SafetyContextProposalData.RejectKind;
 import io.reliza.model.SafetyContextRecordData;
 import io.reliza.model.SafetyContextRecordData.RecordStatus;
 import io.reliza.model.TrustAction;
@@ -51,6 +54,9 @@ import io.reliza.model.TrustAction;
  * scheme's bottom level (IEC 62304 Class A included);</li>
  * <li>VENDOR otherwise auto-accepts.</li>
  * </ol>
+ *
+ * <p>After the import mode, an automatic acceptance of a level a reviewer rejected stages instead
+ * ({@code PREVIOUSLY_REJECTED}, SAFE-68; {@link #rejectionHolds}).
  */
 public final class SafetyContextTrustPolicy {
 
@@ -127,15 +133,129 @@ public final class SafetyContextTrustPolicy {
 
 	/** Whether the row's scope target is one of the chain's targets. */
 	public static boolean onChain(SafetyContextData r, ReleaseChain chain) {
-		if (r.getScope() == null || r.getScopeUuid() == null) return false;
-		UUID target = switch (r.getScope()) {
+		return onChain(r.getScope(), r.getScopeUuid(), chain);
+	}
+
+	/** Whether the scope target ({@code scope}, {@code scopeUuid}) is one of the chain's targets. */
+	public static boolean onChain(AnalysisScope scope, UUID scopeUuid, ReleaseChain chain) {
+		if (scope == null || scopeUuid == null) return false;
+		UUID target = switch (scope) {
 			case RELEASE -> chain.release();
 			case BRANCH -> chain.branch();
 			case COMPONENT -> chain.component();
 			case ORG -> chain.org();
 			default -> null;
 		};
-		return r.getScopeUuid().equals(target);
+		return scopeUuid.equals(target);
+	}
+
+	/*
+	 * SAFE-68: the rejected-level hold (decision C). Hold key (org, componentPurl, scheme match key);
+	 * the reads filter by org and purl, the rules below by scheme match key, level and place.
+	 */
+
+	/**
+	 * One decided level of a hold key as the hold reads it: a rejection's {@code decidedAt} is its
+	 * {@code actedAt}, an acceptance's its {@code acceptedAt}. A value that could not be read is null.
+	 */
+	public record LevelDecision(String schemeKey, String levelRaw, String levelNormalized, Integer levelRank,
+			Instant decidedAt, AnalysisScope scope, UUID scopeUuid) {}
+
+	/**
+	 * A REJECTED proposal of the hold key: its level and place, its reject kind (null when absent),
+	 * whether it names an actor, and the chain of its upload release (null until resolved; R's own
+	 * target and the org when the release is gone).
+	 */
+	public record Rejection(LevelDecision decision, RejectKind kind, boolean hasActor, ReleaseChain chain) {}
+
+	/**
+	 * Whether a REJECTED proposal is a person's rejection that holds its level: kind REVIEWED, or
+	 * no kind and an actor (a row from before rejectKind). UPLOAD_UNDONE, and the recheck's
+	 * import-mode rejection (no kind, no actor), never count.
+	 */
+	public static boolean countsAsReviewerRejection(RejectKind kind, boolean hasActor) {
+		return kind == RejectKind.REVIEWED || (kind == null && hasActor);
+	}
+
+	/**
+	 * Whether {@code rejection} holds {@code candidate}'s level: the candidate cannot be ranked, or
+	 * {@link #levelChange} of the rejection against it is UNCHANGED (equal rank, or equal labels when
+	 * either side is unranked). Schemes are not compared here.
+	 */
+	public static boolean holds(LevelDecision rejection, SafetyContextData candidate) {
+		if (candidate.getLevelRank() == null) return true;
+		return sameLevel(rejection, candidate);
+	}
+
+	/**
+	 * The scopes at which a MANUAL acceptance can clear a rejection made at {@code rejectionScope}:
+	 * the targets whose Finding Analysis write gate implies the rejection's and whose place covers
+	 * it. RELEASE (gate: a grant on the release, its component or a perspective holding it, or the
+	 * org): the release, its branch, its component, the org. BRANCH (gate: the org): the branch, the
+	 * org. COMPONENT (gate: a grant on the component or a perspective holding it, or the org): the
+	 * component, the org. ORG (gate: the org): the org. RESOURCE_GROUP and a missing scope: none.
+	 */
+	public static Set<AnalysisScope> clearingScopes(AnalysisScope rejectionScope) {
+		if (rejectionScope == null) return EnumSet.noneOf(AnalysisScope.class);
+		return switch (rejectionScope) {
+			case RELEASE -> EnumSet.of(AnalysisScope.RELEASE, AnalysisScope.BRANCH, AnalysisScope.COMPONENT,
+				AnalysisScope.ORG);
+			case BRANCH -> EnumSet.of(AnalysisScope.BRANCH, AnalysisScope.ORG);
+			case COMPONENT -> EnumSet.of(AnalysisScope.COMPONENT, AnalysisScope.ORG);
+			case ORG -> EnumSet.of(AnalysisScope.ORG);
+			case RESOURCE_GROUP -> EnumSet.noneOf(AnalysisScope.class);
+		};
+	}
+
+	/**
+	 * Whether the MANUAL {@code acceptance} clears {@code rejection} for {@code candidate}: the
+	 * acceptance's level is the candidate's ({@link #levelChange} UNCHANGED, strictly), it was
+	 * accepted strictly after the rejection, and its target is in the rejection's
+	 * {@link #clearingScopes} and on the rejection's chain. A missing time, scope target or chain
+	 * clears nothing.
+	 */
+	public static boolean clears(LevelDecision acceptance, Rejection rejection, SafetyContextData candidate) {
+		return clearsOnLevelAndTime(acceptance, rejection.decision(), candidate)
+			&& rejection.chain() != null
+			&& clearingScopes(rejection.decision().scope()).contains(acceptance.scope())
+			&& onChain(acceptance.scope(), acceptance.scopeUuid(), rejection.chain());
+	}
+
+	/**
+	 * The first two conditions of {@link #clears}, which need no chain: the acceptance's level is the
+	 * candidate's, and it was accepted strictly after the rejection (a missing time is never after).
+	 */
+	public static boolean clearsOnLevelAndTime(LevelDecision acceptance, LevelDecision rejection,
+			SafetyContextData candidate) {
+		Instant rejectedAt = rejection.decidedAt();
+		return sameLevel(acceptance, candidate) && rejectedAt != null && acceptance.decidedAt() != null
+			&& acceptance.decidedAt().isAfter(rejectedAt);
+	}
+
+	/**
+	 * Whether {@code candidate} is held: some rejection with the candidate's scheme match key counts
+	 * ({@link #countsAsReviewerRejection}), holds it ({@link #holds}) and is cleared by no acceptance
+	 * with the candidate's scheme match key ({@link #clears}). {@code manualAcceptances} are the
+	 * MANUAL records (ACTIVE or SUPERSEDED) of the hold key.
+	 */
+	public static boolean rejectionHolds(SafetyContextData candidate, List<Rejection> rejections,
+			List<LevelDecision> manualAcceptances) {
+		String scheme = SafetyContextData.schemeMatchKey(candidate.getSchemeKey());
+		for (Rejection r : rejections) {
+			if (!Objects.equals(scheme, SafetyContextData.schemeMatchKey(r.decision().schemeKey()))) continue;
+			if (!countsAsReviewerRejection(r.kind(), r.hasActor()) || !holds(r.decision(), candidate)) continue;
+			boolean cleared = manualAcceptances.stream()
+				.anyMatch(a -> Objects.equals(scheme, SafetyContextData.schemeMatchKey(a.schemeKey()))
+					&& clears(a, r, candidate));
+			if (!cleared) return true;
+		}
+		return false;
+	}
+
+	/** {@link #levelChange} of {@code decided} against {@code candidate} is UNCHANGED. */
+	private static boolean sameLevel(LevelDecision decided, SafetyContextData candidate) {
+		return levelChange(true, decided.levelRank(), label(decided.levelNormalized(), decided.levelRaw()),
+			candidate.getLevelRank(), label(candidate.getLevelNormalized(), candidate.getLevelRaw())) == LevelChange.UNCHANGED;
 	}
 
 	/**
@@ -372,10 +492,6 @@ public final class SafetyContextTrustPolicy {
 	}
 
 	private static boolean sameLabel(String a, String b) {
-		return b != null && squash(a).equals(squash(b));
-	}
-
-	private static String squash(String s) {
-		return s.replaceAll("[\\s_\\-.:]+", "").toUpperCase(Locale.ROOT);
+		return b != null && SafetyContextData.squashLabel(a).equals(SafetyContextData.squashLabel(b));
 	}
 }

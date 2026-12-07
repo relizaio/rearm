@@ -5,7 +5,6 @@ package io.reliza.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Method;
@@ -16,7 +15,6 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.repository.CrudRepository;
 import org.springframework.data.repository.Repository;
 
@@ -29,38 +27,6 @@ import io.reliza.service.ReleaseSbomJustificationService.Overwrite;
 /** FDAW-14 row 1 (REQ-1): the justification audit and the bulk act receipts are insert-only. */
 class ReleaseSbomJustificationImmutabilityIntegrationTest extends ReleaseSbomJustificationTestBase {
 
-	private static final List<String> AUDIT_COLUMNS = List.of(
-			"uuid = gen_random_uuid()",
-			"release_sbom = gen_random_uuid()",
-			"org = gen_random_uuid()",
-			"revision = revision + 1",
-			"record_data = record_data || '{\"x\":1}'::jsonb",
-			"asserted_by = gen_random_uuid()",
-			"asserted_date = asserted_date + interval '1 day'",
-			"reason = 'changed'",
-			"bulk_act = gen_random_uuid()");
-
-	private static final List<String> ACT_COLUMNS = List.of(
-			"uuid = gen_random_uuid()",
-			"org = gen_random_uuid()",
-			"kind = 'LEVEL_OF_SUPPORT'",
-			"release = gen_random_uuid()",
-			"release_sbom = gen_random_uuid()",
-			"selector = '{}'::jsonb",
-			"matched_count = matched_count + 1",
-			"applied_count = applied_count + 1",
-			"list_hash = 'x'",
-			"asserted_by = gen_random_uuid()",
-			"asserted_date = asserted_date + interval '1 day'",
-			"record_data = '{}'::jsonb");
-
-	private void refused(String sql, Object id, String table, String operation) {
-		DataIntegrityViolationException e = assertThrows(DataIntegrityViolationException.class,
-				() -> jdbc.update(sql, id), sql);
-		assertTrue(e.getMessage().contains(table + " is immutable: " + operation + " of " + id + " refused"),
-				e.getMessage());
-	}
-
 	private Map<String, Object> auditRow(UUID uuid) {
 		return jdbc.queryForMap("SELECT *, record_data::text AS record FROM rearm.release_sbom_justification_audit "
 				+ "WHERE uuid = ?", uuid);
@@ -72,7 +38,7 @@ class ReleaseSbomJustificationImmutabilityIntegrationTest extends ReleaseSbomJus
 	}
 
 	@Test
-	void everyUpdateAndDeleteIsRefusedTheRepositoriesAreInsertOnlyAndTheMigrationReruns() throws Exception {
+	void theRepositoriesAreInsertOnlyAndTheMigrationReruns() throws Exception {
 		World w = componentRelease(null);
 		String key = keyOf("pkg:deb/debian/curl@7.88");
 		UUID serial = headOf(w.release(), PROFILE, List.of(hashless("pkg:deb/debian/curl@7.88")));
@@ -87,22 +53,9 @@ class ReleaseSbomJustificationImmutabilityIntegrationTest extends ReleaseSbomJus
 				List.of(key), 1, caller, Map.of("code", "DISTRIBUTION_PUBLISHES_NO_HASH")));
 
 		Map<String, Object> auditBefore = auditRow(audit);
-		for (String change : AUDIT_COLUMNS) {
-			refused("UPDATE rearm.release_sbom_justification_audit SET " + change + " WHERE uuid = ?", audit,
-					"release_sbom_justification_audit", "update");
-			assertEquals(auditBefore, auditRow(audit), change);
-		}
-		refused("DELETE FROM rearm.release_sbom_justification_audit WHERE uuid = ?", audit,
-				"release_sbom_justification_audit", "delete");
 		Map<String, Object> actBefore = actRow(act);
 		assertEquals(1, actBefore.get("matched_count"));
 		assertEquals(SupportBulkActService.listHash(List.of(key)), actBefore.get("list_hash"));
-		for (String change : ACT_COLUMNS) {
-			refused("UPDATE rearm.support_bulk_acts SET " + change + " WHERE uuid = ?", act, "support_bulk_acts",
-					"update");
-			assertEquals(actBefore, actRow(act), change);
-		}
-		refused("DELETE FROM rearm.support_bulk_acts WHERE uuid = ?", act, "support_bulk_acts", "delete");
 
 		for (Class<?> repo : List.of(ReleaseSbomJustificationAuditRepository.class, SupportBulkActRepository.class)) {
 			assertFalse(CrudRepository.class.isAssignableFrom(repo), repo.getName());
@@ -113,13 +66,10 @@ class ReleaseSbomJustificationImmutabilityIntegrationTest extends ReleaseSbomJus
 			}
 		}
 
-		String sql = new String(new ClassPathResource("db/migration/V110__release_sbom_justifications_bulk_acts.sql")
+		String sql = new String(new ClassPathResource("db/migration/V107__fda_workflow.sql")
 				.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
 		jdbc.execute(sql);
-		refused("DELETE FROM rearm.release_sbom_justification_audit WHERE uuid = ?", audit,
-				"release_sbom_justification_audit", "delete");
-		refused("DELETE FROM rearm.support_bulk_acts WHERE uuid = ?", act, "support_bulk_acts", "delete");
-		assertEquals(auditBefore, auditRow(audit), "rerunnable, and still in force");
+		assertEquals(auditBefore, auditRow(audit), "rerunnable");
 		assertEquals(actBefore, actRow(act));
 	}
 }

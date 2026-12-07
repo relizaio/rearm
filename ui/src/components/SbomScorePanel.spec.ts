@@ -143,7 +143,7 @@ describe('SbomScorePanel', () => {
 
     // T-14: every condition of design 3.6, Retry only where it says, never a stack.
     it.each([
-        ['UNKNOWN_PROFILE', () => scoreError('UNKNOWN_PROFILE'), 'The server does not know the profiles this UI asked for (cisa-2026, fda). Update the server. server says why', false],
+        ['UNKNOWN_PROFILE', () => scoreError('UNKNOWN_PROFILE'), 'The server does not know the profiles this UI asked for (cisa-2026, fda-premarket). Update the server. server says why', false],
         ['INPUT_TOO_LARGE', () => scoreError('INPUT_TOO_LARGE'), 'This SBOM is too large to score on this server. server says why', false],
         ['HTTP 413', () => httpError(413), 'This SBOM is too large to score on this server.', false],
         ['INPUT_REFUSED', () => scoreError('INPUT_REFUSED'), 'The scoring engine cannot score this document: server says why', false],

@@ -10,9 +10,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.ParameterizedType;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -82,6 +86,25 @@ class Cdx20SchemaConformanceTest {
 		Object validity = properties(resolve("#/$defs/cyclonedx-blueprint-2.0/$defs/assumption")).get("validity");
 		assertEquals(enumValues(validity),
 			Arrays.stream(Cdx20AssumptionValidity.values()).map(Cdx20AssumptionValidity::value).toList());
+	}
+
+	/** u1 (SAFE-55): the pin is a full commit id and the snapshot's file name carries its short form. */
+	@Test
+	void pinAndSnapshotNameAgree() {
+		String pin = Cdx20DocumentReader.CDX_2_0_DEV_PINNED_COMMIT;
+		assertTrue(pin.matches("[0-9a-f]{40}"), pin);
+		assertEquals("af522c00512170a677885525b3c2796ce183ed0b", pin);
+		assertEquals("/schema/cyclonedx-2.0-dev-" + pin.substring(0, 8) + ".bundled.schema.json", Cdx20TestResources.SCHEMA);
+	}
+
+	/** u2 (SAFE-55): the snapshot is the upstream file byte for byte (its git blob id matches). */
+	@Test
+	void snapshotIsTheUpstreamBlob() throws NoSuchAlgorithmException {
+		byte[] bytes = Cdx20TestResources.readBytes(Cdx20TestResources.SCHEMA);
+		MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
+		sha1.update(("blob " + bytes.length + "\0").getBytes(StandardCharsets.US_ASCII));
+		sha1.update(bytes);
+		assertEquals(Cdx20TestResources.SCHEMA_GIT_BLOB, HexFormat.of().formatHex(sha1.digest()));
 	}
 
 	/** The string enum values of a property, from the property itself or its first enum branch. */

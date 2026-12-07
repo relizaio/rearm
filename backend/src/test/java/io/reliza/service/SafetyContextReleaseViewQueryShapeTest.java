@@ -95,7 +95,7 @@ class SafetyContextReleaseViewQueryShapeTest extends SafetyContextReleaseViewTes
 		Pump p = pump();
 		doAnswer(inv -> {
 			ReleaseLevels real = (ReleaseLevels) inv.callRealMethod();
-			return new ReleaseLevels(real.levels(), true, real.inventoryPending(), 0);
+			return new ReleaseLevels(real.levels(), true, real.inventoryPending(), 0, real.inventorySbomPurls());
 		}).when(spiedSafetyContextService).appliedFor(eq(org.getUuid()),
 			argThat(n -> n != null && p.a2.getUuid().equals(n.getUuid())), anyBoolean());
 		Map<String, Object> view = view(orgReader(), p.p1);

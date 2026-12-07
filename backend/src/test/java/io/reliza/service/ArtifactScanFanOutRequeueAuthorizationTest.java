@@ -139,7 +139,7 @@ public class ArtifactScanFanOutRequeueAuthorizationTest {
 		m.setOrg(org.getUuid());
 		m.setArtifactUuid(artifact);
 		m.setCanonicalArtifactUuid(canonical);
-		m.setFlowControl(new CanonicalMapFlowControl(null, STAMP, null));
+		m.setFlowControl(new CanonicalMapFlowControl(null, STAMP, null, null, null));
 		artifactCanonicalMapRepository.save(m);
 	}
 

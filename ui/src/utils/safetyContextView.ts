@@ -61,9 +61,19 @@ export const REDACTED_SOURCE_TEXT = 'uploaded on a release not visible to you'
 export const REDACTED_REVIEWER_TEXT = 'reviewer (not visible to you)'
 export const OWN_RELEASE_TEXT = 'This release'
 
+/** The tag of a level whose scheme is custom (levelNote CUSTOM_SCHEME), and the summary wording for such a scheme. */
+export const UNRANKED_SCHEME_TEXT = 'unranked scheme'
+// The stored key of a custom scheme: "CUSTOM:" plus its name, as the safety context import writes it.
+export const CUSTOM_SCHEME_PREFIX = 'CUSTOM:'
+
 /** One line of the summary card for one SafetyLevelSummary entry. */
 export function summaryLine (s: any): string {
     const unranked: string[] = s?.unrankedLevels || []
+    if (s?.level == null && String(s?.schemeKey).startsWith(CUSTOM_SCHEME_PREFIX)) {
+        return unranked.length
+            ? `${s.schemeKey}: ${UNRANKED_SCHEME_TEXT} (${unranked.join(', ')})`
+            : `${s.schemeKey}: ${UNRANKED_SCHEME_TEXT}`
+    }
     if (s?.level == null) return `${s?.schemeKey}: cannot be ranked (${unranked.join(', ')})`
     const n = s.releaseCount ?? 0
     let line = `${s.schemeKey}: ${s.level} (${n} ${n === 1 ? 'release' : 'releases'})`
@@ -116,6 +126,33 @@ export function shownBanners (v: any): { reason: IncompleteReason, text: string 
     if (!v) return []
     const all = banners(v)
     return v.productView === true ? all : all.filter(b => b.reason === 'INVENTORY_NOT_ANALYSABLE')
+}
+
+const LIVE_VIEW_PREFIX = 'Live view, recomputed on every read; not part of finalized packages; levels accepted after'
+
+/** The note under the info box: the tab is recomputed on every read. The date is the UTC calendar date of the
+ *  release's creation instant; a missing or unparseable value gives a fixed text, never the raw value. */
+export function liveViewText (createdAt: string | null | undefined): string {
+    const t = createdAt ? new Date(createdAt) : null
+    if (t && !Number.isNaN(t.getTime())) return `${LIVE_VIEW_PREFIX} ${t.toISOString().slice(0, 10)} are included.`
+    return `${LIVE_VIEW_PREFIX} this release was created are included.`
+}
+
+export const NOT_ANALYSABLE_COUNT_QUALIFIER = 'packages listed only in a BOM document that could not be analysed are not counted'
+
+function isCount (x: unknown): x is number {
+    return typeof x === 'number' && Number.isFinite(x)
+}
+
+/** The count line after the banners: how many of the view's packages declare no safety level. Null (no line) unless
+ *  the server sent both counts and at least one package; the server sends null counts when they cannot be decided. */
+export function undeclaredCountText (v: any): string | null {
+    const m = v?.inventoryComponentCount
+    const n = v?.undeclaredComponentCount
+    if (!isCount(m) || !isCount(n) || m <= 0) return null
+    let text = `${n} of ${m} ${m === 1 ? 'component' : 'components'} ${n === 1 ? 'declares' : 'declare'} no safety level`
+    if ((v.incompleteReasons || []).includes('INVENTORY_NOT_ANALYSABLE')) text += '; ' + NOT_ANALYSABLE_COUNT_QUALIFIER
+    return text
 }
 
 /** The line under the table when the server holds more rows than it sent; null otherwise. */

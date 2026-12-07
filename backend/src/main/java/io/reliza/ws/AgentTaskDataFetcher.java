@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
@@ -24,6 +25,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 
+import graphql.GraphQLContext;
 import graphql.execution.DataFetcherResult;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
@@ -386,8 +388,35 @@ public class AgentTaskDataFetcher {
 		numbered(requireOrgBoard(ctx, boardUuid).getUuid());
 		AgentTaskService.BoardSnapshot snap = agentTaskService.snapshot(requireOrgBoard(ctx, boardUuid));
 		snap.tasks().forEach(ts -> agentTaskService.forReader(ts.task(), ctx.apiKeyUuid()));
+		seedBoardContext(dfe, snap);
 		return snap;
 	}
+
+	/**
+	 * Hands the snapshot's board and task list to the request's context under the keys the group and work-level
+	 * resolvers read (TPF-279), so they do not read the board's tasks and the board a second time in the same
+	 * request. The list is this request's own task objects after {@code forReader}: those resolvers read only
+	 * a task's group and status, which the redaction does not touch, and the context dies with the request. An
+	 * environment without a context (one built by hand in a test) skips the step.
+	 */
+	private static void seedBoardContext(DgsDataFetchingEnvironment dfe, AgentTaskService.BoardSnapshot snap) {
+		GraphQLContext gctx = dfe.getGraphQlContext();
+		if (null == gctx) return;
+		AgentBoardData board = snap.board();
+		List<AgentTaskData> tasks = snap.tasks().stream().map(AgentTaskService.TaskSnapshot::task).toList();
+		Map<UUID, List<AgentTaskData>> boardTasks = gctx.computeIfAbsent(WAITING_ON_GROUPS_TASKS_KEY,
+				k -> new ConcurrentHashMap<>());
+		boardTasks.put(board.getUuid(), tasks);
+		Map<UUID, Optional<AgentBoardData>> boards = gctx.computeIfAbsent(EFFECTIVE_WORK_LEVEL_BOARDS_KEY,
+				k -> new ConcurrentHashMap<>());
+		boards.put(board.getUuid(), Optional.of(board));
+	}
+
+	/** Request-context key of the board tasks {@code waitingOnGroups} reads, one list per board. */
+	private static final String WAITING_ON_GROUPS_TASKS_KEY = "waitingOnGroupsTasks";
+
+	/** Request-context key of the boards {@code group}, {@code waitingOnGroups} and {@code effectiveWorkLevel} read. */
+	private static final String EFFECTIVE_WORK_LEVEL_BOARDS_KEY = "effectiveWorkLevelBoards";
 
 	@DgsData(parentType = "Query", field = "agentBoardProgrammatic")
 	public AgentBoardData agentBoardProgrammatic(@InputArgument("boardUuid") UUID boardUuid,
@@ -1284,7 +1313,7 @@ public class AgentTaskDataFetcher {
 		if (null == board) return List.of();
 		// The board's tasks once per request, however many of its tasks the reply carries.
 		Map<UUID, List<AgentTaskData>> tasks = dfe.getGraphQlContext()
-				.computeIfAbsent("waitingOnGroupsTasks", k -> new java.util.concurrent.ConcurrentHashMap<>());
+				.computeIfAbsent(WAITING_ON_GROUPS_TASKS_KEY, k -> new ConcurrentHashMap<>());
 		return agentTaskService.waitingOnGroups(td, board,
 				tasks.computeIfAbsent(board.getUuid(), b -> agentTaskService.listByBoard(b, null)));
 	}
@@ -1292,7 +1321,7 @@ public class AgentTaskDataFetcher {
 	/** A task's board, read once per request (the same cache effectiveWorkLevel uses). */
 	private AgentBoardData boardOfTask(DgsDataFetchingEnvironment dfe, AgentTaskData td) {
 		Map<UUID, Optional<AgentBoardData>> boards = dfe.getGraphQlContext()
-				.computeIfAbsent("effectiveWorkLevelBoards", k -> new java.util.concurrent.ConcurrentHashMap<>());
+				.computeIfAbsent(EFFECTIVE_WORK_LEVEL_BOARDS_KEY, k -> new ConcurrentHashMap<>());
 		return boards.computeIfAbsent(td.getBoard(), agentBoardService::getBoardData).orElse(null);
 	}
 
@@ -3005,7 +3034,7 @@ public class AgentTaskDataFetcher {
 		if (null == td) return null;
 		if (null != td.getWorkLevel()) return td.getWorkLevel();
 		Map<UUID, Optional<AgentBoardData>> boards = dfe.getGraphQlContext()
-				.computeIfAbsent("effectiveWorkLevelBoards", k -> new java.util.concurrent.ConcurrentHashMap<>());
+				.computeIfAbsent(EFFECTIVE_WORK_LEVEL_BOARDS_KEY, k -> new ConcurrentHashMap<>());
 		AgentBoardData board = boards.computeIfAbsent(td.getBoard(), agentBoardService::getBoardData).orElse(null);
 		return AgentTaskService.effectiveWorkLevel(td, board);
 	}

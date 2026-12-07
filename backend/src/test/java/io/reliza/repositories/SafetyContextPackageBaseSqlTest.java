@@ -17,7 +17,7 @@ import io.reliza.common.Utils;
 import io.reliza.model.SafetyContextData;
 import io.reliza.ws.App;
 
-/** SAFE-2 REQ-211: the SQL package-base expression (V124's index expression) equals SafetyContextData.packageBase. */
+/** SAFE-2 REQ-211: the SQL package-base expression (V108's index expression) equals SafetyContextData.packageBase. */
 @SpringBootTest(classes = {App.class})
 class SafetyContextPackageBaseSqlTest {
 

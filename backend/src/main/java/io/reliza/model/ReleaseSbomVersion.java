@@ -18,6 +18,7 @@ import jakarta.persistence.PostPersist;
 import jakarta.persistence.Table;
 import jakarta.persistence.Transient;
 
+import org.hibernate.annotations.Immutable;
 import org.hibernate.annotations.Type;
 import org.springframework.data.domain.Persistable;
 
@@ -28,9 +29,10 @@ import io.hypersistence.utils.hibernate.type.json.JsonBinaryType;
  * the AS_UPLOADED sha256 of its bytes, and the content digest the next writer compares with. Built
  * through one constructor and never changed: {@link #isNew()} answers true until the row is
  * persisted or loaded, so a save always inserts and a second save of one (uuid, version) fails on the
- * primary key. The V109 trigger refuses every UPDATE and DELETE.
+ * primary key.
  */
 @Entity
+@Immutable
 @IdClass(ReleaseSbomVersionId.class)
 @Table(schema = ModelProperties.DB_SCHEMA, name = "release_sbom_versions")
 public class ReleaseSbomVersion implements Serializable, Persistable<ReleaseSbomVersionId> {

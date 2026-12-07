@@ -225,6 +225,15 @@ public class App {
 	 * authentication filter, so a refused or flooding caller is counted before any credential is
 	 * verified (TPF-26).
 	 *
+	 * <p>The upload key check ({@link UploadCheckController#PATH}, TPF-280) is on this chain too: the UI nginx asks it
+	 * before it reads a large upload to the GraphQL endpoint, and the limiter and the authentication filter answer it as
+	 * they answer that endpoint. {@link UploadCheckFilter} runs in front of the limiter on that path only and puts the
+	 * answer into the form nginx relays (a marker header, a 429 as 401 with the real status and body in headers).
+	 * The error dispatch of that path ({@link #isUploadCheckErrorDispatch}, TPF-287 D14) belongs to this chain too, so a
+	 * fault of the check reaches nginx with its own status (500 for an exception, the sent status for a refused method)
+	 * and not as the browser chain's 401; the error dispatch of every other path of this chain still goes to the
+	 * browser chain.
+	 *
 	 * <p>{@link ProgrammaticAuthenticationFilter} runs on the GraphQL endpoint and on the artifact
 	 * downloads: it verifies a ReARM bearer access token (key exchange, CLI session, federated
 	 * exchange) and, since TPF-27, an HTTP Basic key credential too (deprecated, still admitted), so
@@ -246,15 +255,20 @@ public class App {
 	public SecurityFilterChain programmaticFilterChain(HttpSecurity http, ApiTokenService apiTokenService, ApiKeyService apiKeyService,
 			RateLimitingFilter rateLimitingFilter) throws Exception {
 		http
-			.securityMatcher(ProgrammaticGraphQlConfig.PATH, ProgrammaticTokenController.PATH, ProgrammaticSchemaController.PATH,
-					DeviceAuthorizationController.DEVICE_CODE_PATH, DeviceAuthorizationController.REVOKE_PATH, "/api/programmatic/v1/webhook/**",
-					ArtifactWs.PROGRAMMATIC_ARTIFACT_PATTERN)
+			// TPF-287 D14: the error dispatch of the upload key check stays here, so a fault of the check is answered as a
+			// fault (Spring Boot's error page with its status), not with the browser chain's 401 nginx would relay
+			.securityMatchers(m -> m.requestMatchers(ProgrammaticGraphQlConfig.PATH, ProgrammaticTokenController.PATH,
+					ProgrammaticSchemaController.PATH, DeviceAuthorizationController.DEVICE_CODE_PATH, DeviceAuthorizationController.REVOKE_PATH,
+					"/api/programmatic/v1/webhook/**", ArtifactWs.PROGRAMMATIC_ARTIFACT_PATTERN, UploadCheckController.PATH)
+					.requestMatchers(App::isUploadCheckErrorDispatch))
 			.csrf(c -> c.disable())
 			.sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 			// bearer access tokens and Basic key credentials are verified here (TPF-27), every other credential is a 401
 			.addFilterBefore(new ProgrammaticAuthenticationFilter(apiTokenService, apiKeyService, apiKeyAccessService, cliSessionService, federatedTrustRuleService), AuthorizationFilter.class)
 			// TPF-26: every request on this chain is counted before any credential is verified (bearers by key, Basic by its canonical key id)
 			.addFilterBefore(rateLimitingFilter, ProgrammaticAuthenticationFilter.class)
+			// TPF-280: on the upload key check only, in front of the limiter, so its 429 is relayable as well
+			.addFilterBefore(new UploadCheckFilter(), RateLimitingFilter.class)
 			.authorizeHttpRequests(authz -> authz.anyRequest().permitAll()); // per-operation auth in the resolvers
 		return http.build();
 	}
@@ -285,6 +299,21 @@ public class App {
 			// the token endpoint authenticates itself; TEA controllers authorize per object; the discovery document is public
 			.authorizeHttpRequests(authz -> authz.anyRequest().permitAll());
 		return http.build();
+	}
+
+	private static final PathPattern UPLOAD_CHECK_PATTERN = PathPatternParser.defaultInstance.parse(UploadCheckController.PATH);
+
+	/**
+	 * The error dispatch of a request whose original path is the upload key check ({@link UploadCheckController#PATH}),
+	 * read as the chains read a path ({@link #chainPathOf}): within the application, each segment decoded and without
+	 * path parameters (TPF-287, D14). The programmatic chain claims it, so a fault of the check reaches nginx with its own
+	 * status. False for every other dispatch type, for any other original path (the other paths of the programmatic
+	 * chain included), and for a missing original URI or one that is not a text.
+	 */
+	static boolean isUploadCheckErrorDispatch(HttpServletRequest request) {
+		if (request.getDispatcherType() != DispatcherType.ERROR) return false;
+		Object original = request.getAttribute(RequestDispatcher.ERROR_REQUEST_URI);
+		return original instanceof String uri && chainPathOf(uri, request.getContextPath()).filter(UPLOAD_CHECK_PATTERN::matches).isPresent();
 	}
 
 	/** The TEA API: bare /tea and everything under /tea/ (task TEA-3). */

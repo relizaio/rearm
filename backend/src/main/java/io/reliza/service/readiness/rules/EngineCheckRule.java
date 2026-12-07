@@ -15,9 +15,9 @@ import io.reliza.service.readiness.ReadinessRule;
 import io.reliza.service.readiness.ReadinessSeverity;
 
 /**
- * Rows 1 to 10 of FDAW-16 3.5: one REQUIRED check of the engine's fda profile, read from the build's check by its
- * engine id. MUST_FIX; the verb (null for none) only when the outcome is not PASS. An absent check, an absent id or
- * a status other than PASS, FAIL and NOT_ASSESSED throws, which the service answers with its error row.
+ * Rows 1 to 10 of FDAW-16 3.5: one REQUIRED check of the engine's fda-premarket profile, read from the build's check
+ * by its engine id. MUST_FIX; the verb (null for none) only when the outcome is not PASS. An absent check, an absent
+ * id or a status other than PASS, FAIL and NOT_ASSESSED throws, which the service answers with its error row.
  *
  * <p>FDAW-161 3.1: a PASS with no component meeting the check ({@code passed == 0}) is a REVIEW row, outcome FAIL,
  * whatever the row: the engine passed the check on justifications alone. FDA accepts a justified missing element,
