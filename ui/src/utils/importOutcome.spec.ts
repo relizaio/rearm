@@ -15,7 +15,30 @@ describe('importOutcomeLines', () => {
 
     it('has a text for every reason the schema names', () => {
         expect(Object.keys(DEMOTION_TEXT).sort()).toEqual(
-            ['BROADER_SCOPE_CONFLICT', 'NO_FINDING_ANALYSIS_WRITE', 'SAME_SCOPE_CONFLICT', 'SEVERITY_CHANGE', 'SEVERITY_MISSING'])
+            ['BROADER_SCOPE_CONFLICT', 'JUSTIFICATION_REQUIRED', 'NO_FINDING_ANALYSIS_WRITE', 'SAME_SCOPE_CONFLICT',
+                'SEVERITY_CHANGE', 'SEVERITY_MISSING'])
+    })
+
+    // FDAW-232 T-9
+    it('says why a statement was staged for the organization justification rule', () => {
+        expect(importOutcomeLines({ demotions: [{ reason: 'JUSTIFICATION_REQUIRED', count: 2 }] }))
+            .toEqual(['2 staged: this organization requires a justification for Not affected'])
+    })
+
+    it('reads a summary of the older reasons as before', () => {
+        expect(importOutcomeLines({ demotions: [{ reason: 'NO_FINDING_ANALYSIS_WRITE', count: 3 },
+            { reason: 'SEVERITY_MISSING', count: 1 }] })).toEqual([
+            '3 staged: you need Finding Analysis write at this scope',
+            '1 staged: the statement has no severity and none could be derived'
+        ])
+    })
+
+    it('no reason text holds a banned word (FDAW-214 list)', () => {
+        for (const t of Object.values(DEMOTION_TEXT)) {
+            for (const w of ['signed', 'approved', 'authorized', 'sign', 'critical', 'known unacceptable', 'reportable']) {
+                expect(new RegExp(`\\b${w}\\b`, 'i').test(t), `${w} in ${t}`).toBe(false)
+            }
+        }
     })
 
     it.each(['NONE', 'UNCHANGED', 'LOWERED', 'RAISED', null, undefined])('says nothing about an override outcome %s', (overrideOutcome) => {
