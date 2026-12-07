@@ -397,11 +397,13 @@ export const UNCONTROLLED_NO_AWARENESS_TEXT = 'Uncontrolled risk: no awareness d
  */
 export function uncontrolledBadgeText (rec: any, nowMs: number = Date.now()): string | null {
     if (!isUncontrolledRisk(rec)) return null
+    const reference = correctionReferenceOf(rec)
+    const tracked = reference ? ` - tracked in ${reference}` : ''
     const day = readableAwarenessDay(rec?.awareness?.at)
-    if (!day) return UNCONTROLLED_NO_AWARENESS_TEXT
+    if (!day) return UNCONTROLLED_NO_AWARENESS_TEXT + tracked
     const n = uncontrolledDay(day, nowMs)
     return `Uncontrolled risk: day ${n} since awareness (day 30: ${uncontrolledDayDate(day, 30)},`
-        + ` day 60: ${uncontrolledDayDate(day, 60)})`
+        + ` day 60: ${uncontrolledDayDate(day, 60)})${tracked}`
 }
 
 /** The badge's tone: by the day with a readable awareness value, else error (a missing date never reads as day 0). */
@@ -453,6 +455,44 @@ export function uncontrolledUpdatePlanText (rec: any): string {
 /** The list's "Decided in" cell: the risk file reference, else "not referenced". */
 export function uncontrolledDecidedInText (rec: any): string {
     return rec?.riskFileReference || UNCONTROLLED_DECIDED_IN_NONE
+}
+
+/** The list's "Correction/CAPA reference" cell: the stored reference, else "-". */
+export function uncontrolledCorrectionReferenceText (rec: any): string {
+    return correctionReferenceOf(rec) || '-'
+}
+
+// ---- FDAW-227 3.6: the correction/CAPA reference (Pro) ------------------------------------------------------------
+
+export const CORRECTION_REFERENCE_LABEL = 'Correction/CAPA reference'
+export const CORRECTION_REFERENCE_TEXT = 'Where your organization tracks the correction of this uncontrolled risk, for'
+    + ' example a CAPA number. It is shown with the day count and does not end it.'
+export const MAX_CORRECTION_REFERENCE_LENGTH = 512
+
+/** A correction/CAPA reference shape: the record's `{ reference, setByName, setAt }` (VulnAnalysisWebDto). */
+export interface CorrectionReferenceRecord {
+    reference: string
+    setByName?: string | null
+    setAt: string
+}
+
+/**
+ * The stored correction/CAPA reference of a record, else null: the record's `correctionReference.reference`, or the
+ * plain string of a release view's UncontrolledRisk (FDAW-227 3.5).
+ */
+export function correctionReferenceOf (rec: any): string | null {
+    const c = rec?.correctionReference
+    if (typeof c === 'string') return c || null
+    return typeof c?.reference === 'string' && c.reference ? c.reference : null
+}
+
+/** `<reference> (set by <name, else "a user">, <UTC date>)`; null without a stored reference. */
+export function correctionReferenceText (rec: any): string | null {
+    const c = rec?.correctionReference
+    const reference = correctionReferenceOf(rec)
+    if (!reference) return null
+    const setAt = typeof c?.setAt === 'string' && c.setAt ? `, ${utcDay(c.setAt)}` : ''
+    return `${reference} (set by ${c?.setByName || 'a user'}${setAt})`
 }
 
 /** The update plan options for a conclusion (FDAW-218 3.8): No update needed only with Acceptable; Not acceptable: Out-of-cycle. */
@@ -786,7 +826,9 @@ const labelOf = (options: Array<{ label: string, value: string }>, value: string
  * The typed fields of a record or history entry as tooltip lines, by their labels: first, on an entry that records a
  * withdrawal (FDAW-219), `Residual risk conclusion withdrawn by <name, else "a user">: <reason>`; then, on an entry
  * that records a person's change of the awareness date (FDAW-226),
- * `Awareness date changed to <date> by <name, else "a user">: <reason>`; then
+ * `Awareness date changed to <date> by <name, else "a user">: <reason>`; then, on an entry that records a person's
+ * change of the correction/CAPA reference (FDAW-227), `Correction/CAPA reference set to <reference> by <name, else "a
+ * user">` or `Correction/CAPA reference cleared by <name, else "a user">`; then
  * `Discovery method: <label>`, `Risk level: <label>`, one `Risk control: <kind>: <description>` per control, then
  * `Residual risk conclusion: <label>`, `Update plan: <label>` (the effective plan), `Residual risk rationale: <text>`
  * and `Risk file reference: <text>` when present.
@@ -801,6 +843,13 @@ export function assessmentSummaryLines (entry: any): string[] {
     if (awarenessEdit) {
         lines.push(`Awareness date changed to ${awarenessDate(entry?.awarenessAt || '')} by`
             + ` ${awarenessEdit.editedByName || 'a user'}: ${entry?.awarenessReason || ''}`)
+    }
+    const referenceEdit = entry?.correctionReferenceEdit
+    if (referenceEdit) {
+        const name = referenceEdit.editedByName || 'a user'
+        lines.push(entry?.correctionReference
+            ? `Correction/CAPA reference set to ${entry.correctionReference} by ${name}`
+            : `Correction/CAPA reference cleared by ${name}`)
     }
     if (entry?.discoveryMethod) lines.push(`Discovery method: ${labelOf(DISCOVERY_METHOD_OPTIONS, entry.discoveryMethod)}`)
     if (entry?.riskLevel) lines.push(`Risk level: ${labelOf(RISK_LEVEL_OPTIONS, entry.riskLevel)}`)

@@ -5,11 +5,15 @@
 // Acceptable and never on CE; the Finding Analysis page's "Uncontrolled risk only" switch lists only such records,
 // counts them (with or without an awareness value), appends four columns, opens with ?uncontrolled=1, and says the
 // records could not be read when the record query fails. Mocks as in vulnAnalysisAwareness.spec.ts.
+// FDAW-227 T-16 (3.6, S1-2c): the correction/CAPA reference line and its dialog in the Update dialog (writer only),
+// Save with the trimmed value, Clear with null, a refusal's server text, the history line, text rendering, the badge
+// suffix and the list column.
 import { reactive } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
 const records = vi.fn()
+const mutate = vi.fn()
 const notified = { success: vi.fn(), warning: vi.fn(), error: vi.fn(), create: vi.fn() }
 const WRITER = { permissions: { permissions: [{ scope: 'ORGANIZATION', org: 'o1', object: 'o1', type: 'READ_ONLY',
     functions: ['FINDING_ANALYSIS_READ', 'FINDING_ANALYSIS_WRITE'] }] } }
@@ -29,7 +33,7 @@ vi.mock('@/utils/graphql', () => ({ default: { query: vi.fn(async (o: any) => {
     if (name === 'findingsPerDay') return { data: { findingsPerDay: { vulnerabilityDetails: [] } } }
     return { data: {} }
 }),
-mutate: vi.fn() } }))
+mutate: (m: any) => mutate(m) } }))
 vi.mock('naive-ui', async (orig) => ({ ...(await orig() as any), useNotification: () => notified }))
 vi.mock('vuex', () => ({ useStore: () => ({ getters, dispatch: vi.fn(async () => undefined) }) }))
 vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }))
@@ -37,7 +41,7 @@ vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push: 
 const { default: Update } = await import('./UpdateVulnAnalysisModal.vue')
 const { default: Page } = await import('./VulnerabilityAnalysis.vue')
 const { NDataTable, NSwitch, NTag } = await import('naive-ui')
-const { UNCONTROLLED_READ_FAILED } = await import('@/utils/assessmentFields')
+const { UNCONTROLLED_READ_FAILED, assessmentSummaryLines, CORRECTION_REFERENCE_TEXT, uncontrolledBadgeText, uncontrolledBadgeTone } = await import('@/utils/assessmentFields')
 
 const modalStub = { props: ['show', 'title'], template: '<div v-if="show"><div>{{ title }}</div><slot/><slot name="action"/></div>' }
 const global = { stubs: { Modal: modalStub } }
@@ -62,6 +66,7 @@ const find = (w: any, id: string) => w.find(`[data-testid="${id}"]`)
 const findAll = (w: any, id: string) => w.findAll(`[data-testid="${id}"]`)
 
 beforeEach(() => {
+    mutate.mockReset()
     records.mockReset()
     records.mockResolvedValue({ data: { getVulnAnalysis: [U1, U2, U3, ACCEPTABLE, TRIAGE] } })
     notified.error.mockReset()
@@ -247,7 +252,8 @@ describe('the badge in the list (FDAW-250 round 1, T-1)', () => {
             expect(state.ellipsis).toBeFalsy()
             const sum = columns.reduce((n: number, c: any) => n + widthOf(c), 0)
             expect(table(w).props('scrollX')).toBe(Math.max(1500, sum))
-            expect(table(w).props('scrollX')).toBe(switchOn ? 2180 : 1520)
+            // FDAW-227 S1-2c: the switch adds a fifth column, Correction/CAPA reference (200)
+            expect(table(w).props('scrollX')).toBe(switchOn ? 2380 : 1520)
             w.unmount()
         })
     }
@@ -270,6 +276,176 @@ describe('the badge in the list (FDAW-250 round 1, T-1)', () => {
         await flushPromises()
         expect(find(w, 'uncontrolled-badge').exists()).toBe(true)
         expect(find(w, 'uncontrolled-badge-line').exists()).toBe(false)
+        w.unmount()
+    })
+})
+
+// FDAW-227 T-16 (3.6, S1-2c)
+const READER = { permissions: { permissions: [{ scope: 'ORGANIZATION', org: 'o1', object: 'o1', type: 'READ_ONLY',
+    functions: ['FINDING_ANALYSIS_READ'] }] } }
+const REFERENCE = { reference: 'CAPA-2026-014', setByName: 'Eve Reviewer', setAt: '2026-12-01T09:30:00.123456Z' }
+const TRACKED = base('a6', 'CVE-2099-0006', { correctionReference: REFERENCE })
+
+describe('the correction/CAPA reference (FDAW-227 T-16)', () => {
+    async function openUpdate (record: any) {
+        const w = mount(Update, { props: { show: false, analysisRecord: record }, global })
+        await w.setProps({ show: true })
+        await flushPromises()
+        return w
+    }
+    async function openDialog (w: any) {
+        await find(w, 'correction-reference-edit').trigger('click')
+        await flushPromises()
+    }
+    async function type (w: any, value: string) {
+        await w.find('[data-testid="correction-reference-input"] input').setValue(value)
+        await flushPromises()
+    }
+    const button = (w: any, id: string) => find(w, id)
+
+    it('shows the line and the edit button for a writer, on an uncontrolled risk without a reference', async () => {
+        const w = await openUpdate(U2)
+        expect(find(w, 'correction-reference').text()).toBe('Correction/CAPA reference: none')
+        expect(find(w, 'correction-reference-edit').text()).toBe('Set Correction/CAPA reference')
+        w.unmount()
+    })
+
+    it('shows the stored reference with who and when, and the badge says where it is tracked', async () => {
+        const w = await openUpdate(TRACKED)
+        expect(find(w, 'correction-reference').text())
+            .toBe('Correction/CAPA reference: CAPA-2026-014 (set by Eve Reviewer, 2026-12-01)')
+        expect(find(w, 'correction-reference-edit').text()).toBe('Change Correction/CAPA reference')
+        expect(find(w, 'uncontrolled-badge').text()).toMatch(/^Uncontrolled risk: day \d+ since awareness \(day 30: 2026-12-20, day 60: 2027-01-19\) - tracked in CAPA-2026-014$/)
+        w.unmount()
+    })
+
+    it('shows the line without the button for a reader, and nothing on a record that is not an uncontrolled risk', async () => {
+        getters.myuser = { installationType: 'SAAS', ...READER }
+        const r = await openUpdate(TRACKED)
+        expect(find(r, 'correction-reference').exists()).toBe(true)
+        expect(find(r, 'correction-reference-edit').exists()).toBe(false)
+        r.unmount()
+        getters.myuser = { installationType: 'SAAS', ...WRITER }
+        const a = await openUpdate(ACCEPTABLE)
+        expect(find(a, 'correction-reference').exists()).toBe(false)
+        a.unmount()
+        // a stored reference on a record that left the uncontrolled state stays visible and clearable
+        const left = await openUpdate({ ...ACCEPTABLE, correctionReference: REFERENCE })
+        expect(find(left, 'correction-reference').exists()).toBe(true)
+        expect(find(left, 'correction-reference-edit').exists()).toBe(true)
+        left.unmount()
+    })
+
+    it('shows nothing on CE', async () => {
+        getters.myuser = { installationType: 'OSS', ...WRITER }
+        const w = await openUpdate(TRACKED)
+        expect(find(w, 'correction-reference').exists()).toBe(false)
+        w.unmount()
+    })
+
+    it('Save sends updateVulnAnalysisCorrectionReference with the trimmed value', async () => {
+        const saved = { ...U2, correctionReference: { ...REFERENCE } }
+        mutate.mockResolvedValue({ data: { updateVulnAnalysisCorrectionReference: saved } })
+        const w = await openUpdate(U2)
+        await openDialog(w)
+        expect(find(w, 'correction-reference-dialog').exists()).toBe(true)
+        expect(find(w, 'correction-reference-text').text()).toBe(CORRECTION_REFERENCE_TEXT)
+        expect(find(w, 'correction-reference-clear').exists()).toBe(false)
+        expect(button(w, 'correction-reference-save').attributes('disabled')).toBeDefined()
+        await type(w, '   ')
+        expect(button(w, 'correction-reference-save').attributes('disabled')).toBeDefined()
+        await type(w, '  CAPA-2026-014  ')
+        expect(button(w, 'correction-reference-save').attributes('disabled')).toBeUndefined()
+        await button(w, 'correction-reference-save').trigger('click')
+        await flushPromises()
+        expect(mutate).toHaveBeenCalledTimes(1)
+        const m = mutate.mock.calls[0][0]
+        expect(m.mutation.definitions[0].name.value).toBe('updateVulnAnalysisCorrectionReference')
+        expect(m.variables).toEqual({ analysisUuid: 'a2', reference: 'CAPA-2026-014' })
+        expect(w.emitted('updated')?.[0]).toEqual([saved])
+        expect(w.emitted('update:show')?.pop()).toEqual([false])
+        w.unmount()
+    })
+
+    it('prefills the stored value, and Clear sends null', async () => {
+        mutate.mockResolvedValue({ data: { updateVulnAnalysisCorrectionReference: { ...TRACKED, correctionReference: null } } })
+        const w = await openUpdate(TRACKED)
+        await openDialog(w)
+        expect((w.find('[data-testid="correction-reference-input"] input').element as HTMLInputElement).value)
+            .toBe('CAPA-2026-014')
+        await button(w, 'correction-reference-clear').trigger('click')
+        await flushPromises()
+        expect(mutate).toHaveBeenCalledTimes(1)
+        expect(mutate.mock.calls[0][0].variables).toEqual({ analysisUuid: 'a6', reference: null })
+        w.unmount()
+    })
+
+    it('keeps the dialog open and shows the server message on a refusal', async () => {
+        const message = 'The correction/CAPA reference is unchanged.'
+        mutate.mockRejectedValue(new Error(message))
+        const w = await openUpdate(TRACKED)
+        await openDialog(w)
+        await button(w, 'correction-reference-save').trigger('click')
+        await flushPromises()
+        expect(find(w, 'correction-reference-error').text()).toBe(message)
+        expect(notified.error).toHaveBeenCalledTimes(1)
+        expect(notified.error.mock.calls[0][0].meta).toBe(message)
+        expect(find(w, 'correction-reference-dialog').exists()).toBe(true)
+        expect(w.emitted('updated')).toBeUndefined()
+        w.unmount()
+    })
+
+    it('renders a reference as text', async () => {
+        const markup = '<b>x</b>'
+        const w = await openUpdate(base('a7', 'CVE-2099-0007', { correctionReference: { ...REFERENCE, reference: markup } }))
+        expect(find(w, 'correction-reference').text()).toContain(markup)
+        expect(w.find('[data-testid="correction-reference"] b').exists()).toBe(false)
+        expect(find(w, 'uncontrolled-badge').text()).toContain(`tracked in ${markup}`)
+        expect(w.find('[data-testid="uncontrolled-badge"] b').exists()).toBe(false)
+        w.unmount()
+    })
+
+    it('the suffix follows the no-date badge and the plain string of the release view, and never changes the tone', () => {
+        const noDate = { analysisState: 'EXPLOITABLE', residualRiskAcceptability: 'NOT_ACCEPTABLE', awareness: null }
+        expect(uncontrolledBadgeText({ ...noDate, correctionReference: REFERENCE }))
+            .toBe('Uncontrolled risk: no awareness date - tracked in CAPA-2026-014')
+        expect(uncontrolledBadgeText({ ...noDate, correctionReference: 'CAPA-9' }))
+            .toBe('Uncontrolled risk: no awareness date - tracked in CAPA-9')
+        expect(uncontrolledBadgeText({ ...noDate, correctionReference: '' }))
+            .toBe('Uncontrolled risk: no awareness date')
+        expect(uncontrolledBadgeTone({ ...noDate, correctionReference: REFERENCE })).toBe('error')
+        const now = Date.parse('2026-11-25T12:00:00Z')
+        expect(uncontrolledBadgeTone({ ...U2, correctionReference: REFERENCE }, now))
+            .toBe(uncontrolledBadgeTone(U2, now))
+        expect(uncontrolledBadgeText({ ...ACCEPTABLE, correctionReference: REFERENCE })).toBeNull()
+    })
+
+    it('writes the history line of a set and of a clear', () => {
+        expect(assessmentSummaryLines({ correctionReference: 'CAPA-2026-014',
+            correctionReferenceEdit: { editedBy: 'u1', editedByName: 'Eve Reviewer' } }))
+            .toEqual(['Correction/CAPA reference set to CAPA-2026-014 by Eve Reviewer'])
+        expect(assessmentSummaryLines({ correctionReference: null,
+            correctionReferenceEdit: { editedBy: 'u1', editedByName: null } }))
+            .toEqual(['Correction/CAPA reference cleared by a user'])
+        // a carried value without the editor writes no line
+        expect(assessmentSummaryLines({ correctionReference: 'CAPA-2026-014', correctionReferenceEdit: null })).toEqual([])
+    })
+
+    it('the list adds the column, as text', async () => {
+        records.mockResolvedValue({ data: { getVulnAnalysis: [U2, { ...TRACKED, correctionReference: { ...REFERENCE,
+            reference: '<b>x</b>' } }] } })
+        route.query = { uncontrolled: '1' }
+        const w = mount(Page, { global: pageGlobal, attachTo: document.body })
+        await flushPromises()
+        const h = w.findAll('th').map((t: any) => t.text())
+        const at = h.indexOf('Correction/CAPA reference')
+        expect(at).toBeGreaterThan(h.indexOf('Decided in'))
+        expect(at).toBeLessThan(h.indexOf('Actions'))
+        const rows = w.findAll('tbody tr').map((r: any) => r.findAll('td').map((c: any) => c.text()))
+        const cellOf = (id: string) => rows.find((r: string[]) => r.some(c => c.includes(id)))![at]
+        expect(cellOf('CVE-2099-0002')).toBe('-')
+        expect(cellOf('CVE-2099-0006')).toBe('<b>x</b>')
+        expect(w.find('tbody b').exists()).toBe(false)
         w.unmount()
     })
 })
