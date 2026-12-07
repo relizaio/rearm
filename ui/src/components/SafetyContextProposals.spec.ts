@@ -288,7 +288,7 @@ describe('SAFE-40 phone width', () => {
     })
 })
 
-describe('SAFE-69 proposal help (p2-p4)', () => {
+describe('SAFE-69 proposal help (p2-p5)', () => {
     beforeEach(() => { query.mockReset(); mutate.mockReset(); vi.mocked(Swal.fire).mockClear(); setWidth(1280) })
     afterEach(() => { restoreWidth() })
 
@@ -331,6 +331,23 @@ describe('SAFE-69 proposal help (p2-p4)', () => {
         expect(header.find('[data-testid="safety-why-help-text"]').text()).toBe('Why the level was staged for review (held'
             + ' until a reviewer accepts or rejects it) or accepted automatically. "Staged by the upload\'s import mode"'
             + ' means the upload asked for every level to be reviewed.')
+    })
+
+    // SAFE-69 F-1: each help tooltip has the bounded width (safetyHelpStyle.spec.ts h2 checks the bound keeps the
+    // box inside the window), so a long help wraps instead of running off the screen.
+    it('p5 every help tooltip (Change of each value, PENDING, Why) is bounded in width', async () => {
+        const changes = ['NEW', 'UNCHANGED', 'UPGRADE', 'DOWNGRADE', 'UNCOMPARABLE']
+        const w = await mounted([
+            ...changes.map((c, i) => row({ uuid: `c${i}`, levelChange: c, proposalStatus: 'ACCEPTED' })),
+            row({ uuid: 'p', levelChange: null, proposalStatus: 'PENDING' })
+        ], RELEASE)
+        const styleOf = (testid: string) => w.findAllComponents(tooltip)
+            .filter((t: any) => t.find(`[data-testid="${testid}"]`).exists())
+            .map((t: any) => t.attributes('style'))
+        const bounded = 'max-width: min(420px, calc(50vw - 16px)); box-sizing: border-box;'
+        expect(styleOf('safety-change-help')).toEqual(changes.map(() => bounded))
+        expect(styleOf('safety-pending-help')).toEqual([bounded])
+        expect(styleOf('safety-why-help-text')).toEqual([bounded])
     })
 })
 

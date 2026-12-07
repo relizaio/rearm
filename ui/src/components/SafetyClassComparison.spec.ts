@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
 //
-// The advisory comparison on a release's Safety tab (SAFE-69 z1-z7): hidden unless the release's
+// The advisory comparison on a release's Safety tab (SAFE-69 z1-z9): hidden unless the release's
 // component has a manufacturer-assigned class and the read answered; a table with one row per scheme
 // (comparisonRows), the gap line, and the rules in a popover behind "About this comparison".
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { h } from 'vue'
+import { NPopover, NTable, NTooltip } from 'naive-ui'
 
 const query = vi.fn()
 vi.mock('@/utils/graphql', () => ({ default: { query } }))
@@ -40,7 +42,7 @@ const cells = (w: any) => w.findAll('[data-testid="safety-class-comparison-row"]
     r.find('[data-testid="safety-class-comparison-parts"]').text()
 ])
 
-describe('SafetyClassComparison (SAFE-69 z1-z7)', () => {
+describe('SafetyClassComparison (SAFE-69 z1-z9)', () => {
     beforeEach(() => {
         query.mockReset()
         document.body.innerHTML = ''
@@ -115,13 +117,24 @@ describe('SafetyClassComparison (SAFE-69 z1-z7)', () => {
         w.unmount()
     })
 
-    it('z6 fixed table layout and wrapping cells', async () => {
+    // SAFE-69 F-3: naive-ui's table stylesheet gives every th white-space: nowrap, so a header would be cut
+    // at phone width however its overflow-wrap is set. The check reads the computed style, with naive-ui's
+    // stylesheet loaded; the control th in a bare NTable shows that stylesheet is there and does set nowrap.
+    it('z6 fixed table layout, wrapping cells, and headers that wrap despite naive-ui nowrap', async () => {
+        const control = mount({ render: () => h(NTable, {}, () => [h('thead', [h('tr', [h('th', { 'data-testid': 'control-th' }, 'x')])])]) },
+            { attachTo: document.body })
+        expect(getComputedStyle(document.querySelector('[data-testid="control-th"]')!).whiteSpace).toBe('nowrap')
+        control.unmount()
+
         const w = await mounted(V)
         const table = tid(w, 'safety-class-comparison-table')
         expect(table.attributes('style')).toContain('table-layout: fixed')
         for (const cell of [...w.findAll('th'), ...w.findAll('td')]) {
             expect(cell.attributes('style')).toContain('overflow-wrap: anywhere')
         }
+        const headers = w.findAll('th')
+        expect(headers.map((t: any) => t.text())).toEqual(['Scheme', 'Your class', 'Parts declare (most stringent)'])
+        for (const th of headers) expect(getComputedStyle(th.element).whiteSpace).toBe('normal')
         w.unmount()
     })
 
@@ -130,5 +143,56 @@ describe('SafetyClassComparison (SAFE-69 z1-z7)', () => {
             summary: [{ schemeKey: 'IEC-62304', level: 'Class C', releaseCount: 1, fromOwnEntryOnly: true }] })
         expect(cells(w)).toEqual([['IEC-62304', 'Class C', 'Class C; for this release itself, not a part']])
         w.unmount()
+    })
+
+    // SAFE-69 F-1 and F-2: the class detail tooltip and the About popover are bounded by half the window,
+    // padding included (safetyHelpStyle.spec.ts h2 and h3).
+    it('z8 on a wide window the class detail tooltip and the About popover are bounded in width', async () => {
+        const w = await mounted(V)
+        const detail = w.findAllComponents(NTooltip)
+        expect(detail.length).toBe(1)
+        expect(w.findAllComponents(NPopover).length).toBe(2)
+        expect(detail[0].vm.$attrs.style).toBe('max-width: min(420px, calc(50vw - 16px)); box-sizing: border-box;')
+        const button = tid(w, 'safety-class-comparison-about-button')
+        expect(button.attributes('aria-expanded')).toBe('false')
+        await button.trigger('click')
+        await flushPromises()
+        expect(button.attributes('aria-expanded')).toBe('true')
+        const about = document.querySelector('[data-testid="safety-class-comparison-about"]')!
+        expect(about.getAttribute('id')).toBe(button.attributes('aria-controls'))
+        expect(about.closest('.n-popover')!.getAttribute('style'))
+            .toContain('max-width: min(480px, calc(50vw - 16px)); box-sizing: border-box;')
+        w.unmount()
+    })
+
+    // SAFE-69 F-2: below WIDE_LAYOUT_MIN_WIDTH the About text opens inline in the card, so it wraps inside the page.
+    it('z9 on a narrow window About this comparison opens inline in the card', async () => {
+        try {
+            for (const px of [360, 375, 414, 767]) {
+                document.body.innerHTML = ''
+                ;(window as any).happyDOM.setViewport({ width: px, height: 800 })
+                const w = await mounted(V)
+                const card = tid(w, 'safety-class-comparison')
+                const button = tid(w, 'safety-class-comparison-about-button')
+                // NTooltip is built on NPopover: the only popovers left are those of the tooltips.
+                expect(w.findAllComponents(NPopover).length).toBe(w.findAllComponents(NTooltip).length)
+                expect(button.attributes('aria-expanded')).toBe('false')
+                expect(document.querySelector('[data-testid="safety-class-comparison-about"]')).toBeNull()
+                await button.trigger('click')
+                await flushPromises()
+                const about = document.querySelector('[data-testid="safety-class-comparison-about"]')!
+                expect(button.attributes('aria-expanded')).toBe('true')
+                expect(about.getAttribute('id')).toBe(button.attributes('aria-controls'))
+                expect(card.element.contains(about)).toBe(true)
+                expect(about.closest('.n-popover')).toBeNull()
+                expect(Array.from(about.querySelectorAll('p')).map(p => p.textContent)).toEqual([LIVE_CLASS_TEXT, COMPARISON_NOTE])
+                await button.trigger('click')
+                await flushPromises()
+                expect(document.querySelector('[data-testid="safety-class-comparison-about"]')).toBeNull()
+                w.unmount()
+            }
+        } finally {
+            (window as any).happyDOM.setViewport({ width: 1024, height: 768 })
+        }
     })
 })

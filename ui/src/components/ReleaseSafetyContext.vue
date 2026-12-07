@@ -13,7 +13,7 @@
         <h3>Safety integrity levels</h3>
         <n-alert type="info" :show-icon="false" data-testid="safety-context-not-verified">
             <span data-testid="safety-context-not-verified-text">{{ DECLARED_NOT_VERIFIED }}</span>
-            <n-popover v-model:show="rulesOpen" trigger="click" placement="bottom-start" style="max-width: min(480px, 90vw);">
+            <n-popover v-if="layout === 'WIDE'" v-model:show="rulesOpen" trigger="click" placement="bottom-start" :style="RULES_POPOVER_STYLE">
                 <template #trigger>
                     <n-button text type="primary" size="small" style="margin-left: 8px;" data-testid="safety-context-rules-button"
                         :aria-expanded="rulesOpen ? 'true' : 'false'" :aria-controls="rulesId">How levels apply</n-button>
@@ -22,6 +22,15 @@
                     <p v-for="(s, i) in rulesSentences(productView)" :key="i" style="margin: 0 0 6px 0;">{{ s }}</p>
                 </div>
             </n-popover>
+            <!-- Narrow window: the rules open inline in the box, so they wrap inside the page (SAFE-69 F-2). -->
+            <template v-else>
+                <n-button text type="primary" size="small" style="margin-left: 8px;" data-testid="safety-context-rules-button"
+                    :aria-expanded="rulesOpen ? 'true' : 'false'" :aria-controls="rulesId"
+                    @click="rulesOpen = !rulesOpen">How levels apply</n-button>
+                <div v-if="rulesOpen" :id="rulesId" data-testid="safety-context-rules" style="margin-top: 6px;">
+                    <p v-for="(s, i) in rulesSentences(productView)" :key="i" style="margin: 0 0 6px 0;">{{ s }}</p>
+                </div>
+            </template>
         </n-alert>
         <n-alert v-if="view" key="live-view" type="info" :show-icon="false" data-testid="safety-live-view">{{ liveViewText(view.releaseCreatedAt) }}</n-alert>
         <n-card v-if="view && !recordsError" key="summary" size="small" :title="SUMMARY_TITLE" data-testid="safety-context-summary">
@@ -76,6 +85,7 @@ import {
 } from '@/utils/safetyContextView'
 import { renderComponentCell } from './safetyComponentCell'
 import { COMPONENT_WIDTH_WIDE, layoutColumns, useTableLayout } from './safetyTableLayout'
+import { RULES_POPOVER_STYLE } from './safetyHelpStyle'
 import SafetyContextProposals from './SafetyContextProposals.vue'
 import SafetyContextSourceModal from './SafetyContextSourceModal.vue'
 import SafetyClassComparison from './SafetyClassComparison.vue'
@@ -96,7 +106,8 @@ const loading = ref(false)
 const includeSuperseded = ref(false)
 const sourceOpen = ref(false)
 const sourceUuid = ref<string | null>(null)
-// The info box rules, shown on demand in a popover beside its one line; closed on every mount.
+// The info box rules, shown on demand in a popover beside its one line (inline below it on a narrow window);
+// closed on every mount.
 const rulesOpen = ref(false)
 const rulesId = useId()
 

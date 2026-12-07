@@ -164,6 +164,51 @@ describe('SAFE-37 layout', () => {
         }
     })
 
+    // SAFE-69 F-2: on the wide layout the popover is bounded by half the window, padding included
+    // (safetyHelpStyle.spec.ts h3); below WIDE_LAYOUT_MIN_WIDTH the rules open inline inside the info box,
+    // so they wrap inside the page at phone width.
+    it('w4b the rules popover is bounded on a wide window and opens inline in the box on a narrow one', async () => {
+        document.body.innerHTML = ''
+        const wide = await attached(false)
+        try {
+            await wide.find('[data-testid="safety-context-rules-button"]').trigger('click')
+            await flushPromises()
+            const body = rules()!.closest('.n-popover')
+            expect(body).not.toBeNull()
+            expect(body!.getAttribute('style')).toContain('max-width: min(480px, calc(50vw - 16px)); box-sizing: border-box;')
+        } finally {
+            wide.unmount()
+        }
+        for (const px of [360, 375, 414, 767]) {
+            document.body.innerHTML = ''
+            setWidth(px)
+            const w = await attached(px === 375)
+            try {
+                const box = w.find('[data-testid="safety-context-not-verified"]')
+                const button = w.find('[data-testid="safety-context-rules-button"]')
+                expect(w.findComponent({ name: 'Popover' }).exists()).toBe(false)
+                expect(button.attributes('aria-expanded')).toBe('false')
+                expect(rules()).toBeNull()
+
+                await button.trigger('click')
+                await flushPromises()
+                expect(button.attributes('aria-expanded')).toBe('true')
+                expect(rules()).not.toBeNull()
+                expect(rules()!.getAttribute('id')).toBe(button.attributes('aria-controls'))
+                expect(box.element.contains(rules())).toBe(true)
+                expect(rules()!.closest('.n-popover')).toBeNull()
+                expect(ruleTexts()).toEqual(rulesSentences(px === 375))
+
+                await button.trigger('click')
+                await flushPromises()
+                expect(button.attributes('aria-expanded')).toBe('false')
+                expect(rules()).toBeNull()
+            } finally {
+                w.unmount()
+            }
+        }
+    })
+
     it('t5 every levels column has its width, Source is pinned right and scroll-x is the sum', async () => {
         const w = await mounted([row({})])
         const table = w.findComponent(NDataTable)

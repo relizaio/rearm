@@ -183,6 +183,7 @@ import {
 import SafetyContextSourceModal from './SafetyContextSourceModal.vue'
 import { renderComponentCell } from './safetyComponentCell'
 import { COMPONENT_WIDTH_WIDE, layoutColumns, useTableLayout } from './safetyTableLayout'
+import { HELP_TOOLTIP_STYLE } from './safetyHelpStyle'
 
 const props = defineProps<{
     orgUuid?: string
@@ -502,7 +503,7 @@ const columns = computed(() => {
                 const help = Object.prototype.hasOwnProperty.call(LEVEL_CHANGE_HELP, r.levelChange)
                     ? LEVEL_CHANGE_HELP[r.levelChange] : null
                 return help
-                    ? h(NTooltip, { trigger: 'hover' }, {
+                    ? h(NTooltip, { trigger: 'hover', style: HELP_TOOLTIP_STYLE }, {
                         trigger: tag,
                         default: () => h('span', { 'data-testid': 'safety-change-help' }, help)
                     })
@@ -512,7 +513,7 @@ const columns = computed(() => {
         {
             title: () => h('span', {}, [
                 'Why ',
-                h(NTooltip, { trigger: 'hover' }, {
+                h(NTooltip, { trigger: 'hover', style: HELP_TOOLTIP_STYLE }, {
                     trigger: () => h(NIcon, { size: 14, 'data-testid': 'safety-why-help', 'aria-label': 'About Why',
                         style: 'vertical-align: middle; cursor: help;' }, { default: () => h(InfoCircle) }),
                     default: () => h('span', { 'data-testid': 'safety-why-help-text' }, WHY_HELP)
@@ -562,7 +563,7 @@ const columns = computed(() => {
                     type: r.proposalStatus === 'ACCEPTED' ? 'success' : r.proposalStatus === 'PENDING' ? 'warning'
                         : r.proposalStatus === 'REJECTED' ? 'error' : 'default' }, () => proposalStatusText(r))
                 return r.proposalStatus === 'PENDING'
-                    ? h(NTooltip, { trigger: 'hover' }, {
+                    ? h(NTooltip, { trigger: 'hover', style: HELP_TOOLTIP_STYLE }, {
                         trigger: tag,
                         default: () => h('span', { 'data-testid': 'safety-pending-help' }, PENDING_HELP)
                     })
