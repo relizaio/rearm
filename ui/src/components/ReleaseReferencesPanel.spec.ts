@@ -366,6 +366,69 @@ describe('the References tab: styles of what the render functions draw (F-1)', (
     })
 })
 
+// happy-dom does no layout, so these rows pin the inline declarations a browser lays the row, the
+// confirmation and the table out by; the measured result is the tester's browser check.
+describe('the References tab: the parts of a row, the confirmation height and the Note column', () => {
+    const styleOf = (el: any) => (el.element as HTMLElement).style
+    const SECTIONS = ['describes', 'derived-from', 'derived-by', 'described-by']
+    const childIds = (main: any) => [...(main.element as HTMLElement).children].map(c => c.getAttribute('data-testid'))
+
+    it('lays out every Release cell as wrapping flex items 6px apart, the scope on its own line (F-3)', async () => {
+        answering({ [DOC.uuid]: A, [P2.uuid]: P2_ANSWER })
+        const doc = mountPanel()
+        const product = mountPanel({ releaseUuid: P2.uuid, component: PLAIN_DETAILS })
+        await flushPromises()
+        const mains = [...doc.findAll('.reference-main'), ...product.findAll('.reference-main')]
+        const allRows = (w: VueWrapper) => SECTIONS.reduce((n, section) => n + rows(w, section).length, 0)
+        expect(mains).toHaveLength(allRows(doc) + allRows(product))
+        for (const m of mains) {
+            expect(styleOf(m).display).toBe('flex')
+            expect(styleOf(m).flexWrap).toBe('wrap')
+            expect(styleOf(m).columnGap).toBe('6px')
+        }
+        // The parts are the cell's own children, so the gap is between each two of them.
+        const main = (section: string, i = 0) => rows(doc, section)[i].find('.reference-main')
+        expect(childIds(main('derived-from'))).toEqual(['reference-component-link', 'reference-release-link', null])
+        expect(childIds(main('describes', 0)).slice(0, 3)).toEqual(['reference-component-link', 'reference-pin', 'reference-release-link'])
+        const byIds = childIds(main('described-by'))
+        expect(byIds[0]).toBe('reference-component-link')
+        expect(byIds.filter(id => id === 'reference-identifier-tag')).toHaveLength(1)
+        expect(byIds.indexOf('reference-identifier-tag')).toBeLessThan(byIds.indexOf('reference-release-link'))
+        const scope = rows(doc, 'describes')[1].find('.reference-scope')
+        expect(scope.element.parentElement).toBe(main('describes', 1).element)
+        expect(styleOf(scope).flexBasis).toBe('100%')
+    })
+
+    it('bounds every archive confirmation to half the window less its frame and scrolls a longer text in it (F-4)', async () => {
+        answering({ [DOC.uuid]: A, [P2.uuid]: P2_ANSWER })
+        const doc = mountPanel()
+        const product = mountPanel({ releaseUuid: P2.uuid, component: PLAIN_DETAILS })
+        await flushPromises()
+        const confirms = [...doc.findAll('[data-testid="archive-confirm-text"]'), ...product.findAll('[data-testid="archive-confirm-text"]')]
+        expect(confirms.length).toBeGreaterThanOrEqual(6)
+        for (const c of confirms) {
+            expect(styleOf(c).maxHeight).toBe('max(120px, calc(50vh - 100px))')
+            expect(styleOf(c).overflowY).toBe('auto')
+            // The question is the block's first line, where its scroll starts.
+            expect((c.element as HTMLElement).firstElementChild?.textContent).toMatch(/^Archive this /)
+        }
+    })
+
+    it('gives the Note column a width of its own beside the fixed Created and actions columns (F-5)', async () => {
+        answering({ [DOC.uuid]: A })
+        const doc = mountPanel()
+        const reader = mountPanel({ writable: false })
+        await flushPromises()
+        for (const section of SECTIONS) {
+            const keys = (w: VueWrapper) => (tableOf(w, section)!.props('columns') as any[]).map(c => [c.key, c.width])
+            expect(keys(doc)).toEqual([['main', undefined], ['note', 240], ['createdDate', 170], ['actions', 190]])
+            expect(keys(reader)).toEqual([['main', undefined], ['note', 240], ['createdDate', 170]])
+            const cols = tableOf(doc, section)!.findAll('col').map(c => styleOf(c).width)
+            expect(cols).toEqual(['', '240px', '170px', '190px'])
+        }
+    })
+})
+
 describe('the References tab: the release changes', () => {
     it('puts back what belonged to the previous release (T-2654)', async () => {
         deferredQueries()

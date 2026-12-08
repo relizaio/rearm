@@ -204,11 +204,26 @@ async function archive (link: RefLink): Promise<void> {
 // Elements built here with h() get no scope attribute: they are created while n-data-table renders its
 // cells and n-popconfirm its slot (the popover is teleported to the body), so a rule of the scoped
 // style block never reaches them. Their styles go on them inline (TPF-333 F-1).
+// The parts of a row's Release cell (names, versions, tags, the range) are flex items with a gap, so no
+// two of them touch and two neighbouring links never read as one; the scope starts its own line.
+const MAIN_STYLE = { display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', columnGap: '6px', rowGap: '4px' }
 const RANGE_STYLE = { overflowWrap: 'anywhere', margin: '0 6px' }
-const SCOPE_STYLE = { marginTop: '4px' }
+const SCOPE_STYLE = { marginTop: '4px', flexBasis: '100%' }
 const SCOPE_RELEASE_STYLE = { marginRight: '10px' }
 const SCOPE_NOTE_STYLE = { color: 'var(--n-text-color-3, #666)' }
-const ARCHIVE_CONFIRM_STYLE = { maxWidth: '480px', overflowWrap: 'anywhere' }
+// The confirmation is bounded in height as well as width: the popover takes the side of its trigger with
+// more room, which is at least half the window less the trigger, so a block of at most half the window
+// less the popover's own frame (icon, buttons, padding, arrow) always fits there, and a longer text
+// scrolls inside it from its first line, the question.
+const ARCHIVE_CONFIRM_STYLE = {
+    maxWidth: '480px',
+    overflowWrap: 'anywhere',
+    maxHeight: 'max(120px, calc(50vh - 100px))',
+    overflowY: 'auto'
+}
+// The Note column has a width of its own: without one the table's automatic layout gives a long range
+// almost all of the free width, and a note beside it breaks every few characters (TPF-333 F-5).
+const NOTE_COLUMN_WIDTH = 240
 
 const rowKey = (row: RefLink) => row.uuid
 const rowPropsOf = (s: Section) => () => ({ 'data-testid': `${s.testid}-row` })
@@ -298,7 +313,7 @@ function mainCell (s: Section, row: RefLink): VNodeChild {
             }
         }
     }
-    return h('div', { class: 'reference-main' }, parts)
+    return h('div', { class: 'reference-main', style: MAIN_STYLE }, parts)
 }
 
 function actionsCell (s: Section, row: RefLink): VNodeChild {
@@ -325,7 +340,7 @@ function actionsCell (s: Section, row: RefLink): VNodeChild {
 function columnsOf (s: Section): DataTableColumns<RefLink> {
     const columns: DataTableColumns<RefLink> = [
         { title: 'Release', key: 'main', render: (row: RefLink) => mainCell(s, row) },
-        { title: 'Note', key: 'note', render: (row: RefLink) => h('span', { 'data-testid': 'reference-note' }, plainText(row.note)) },
+        { title: 'Note', key: 'note', width: NOTE_COLUMN_WIDTH, render: (row: RefLink) => h('span', { 'data-testid': 'reference-note' }, plainText(row.note)) },
         { title: 'Created', key: 'createdDate', width: 170,
             render: (row: RefLink) => row.createdDate ? new Date(row.createdDate).toLocaleString('en-CA') : '' }
     ]
