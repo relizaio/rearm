@@ -3,7 +3,7 @@
 // The advisory comparison on a release's Safety tab (SAFE-69 z1-z9): hidden unless the release's
 // component has a manufacturer-assigned class and the read answered; a table with one row per scheme
 // (comparisonRows), the gap line, and the rules in a popover behind "About this comparison".
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { h } from 'vue'
 import { NPopover, NTable, NTooltip } from 'naive-ui'
@@ -16,6 +16,7 @@ const {
     CLASS_COLUMN_PARTS, CLASS_COLUMN_SCHEME, CLASS_COLUMN_YOURS, COMPARISON_BUTTON, COMPARISON_NOTE, GAP_LINE,
     LIVE_CLASS_TEXT, PARTS_NOT_LOADED
 } = await import('@/utils/componentSafetyClass')
+const { helpShown, sampleShown, tap } = await import('./safetyHelpTapEvents')
 
 const JANE = { scheme: 'IEC-62304', level: 'Class C', reason: 'r', riskFileReference: null, declaredBy: 'u1',
     declaredByName: 'Jane Roe', declaredAt: '2026-12-01T10:00:00.000Z' }
@@ -194,5 +195,45 @@ describe('SafetyClassComparison (SAFE-69 z1-z9)', () => {
         } finally {
             (window as any).happyDOM.setViewport({ width: 1024, height: 768 })
         }
+    })
+})
+
+// SAFE-82 (F-1 of SAFE-81 report-2): a tap on the class cell keeps its detail open at phone width.
+describe('SafetyClassComparison help on a tap (SAFE-82 p3, p5)', () => {
+    beforeEach(() => {
+        query.mockReset()
+        document.body.innerHTML = ''
+        ;(window as any).happyDOM.setViewport({ width: 375, height: 800 })
+    })
+    afterEach(() => {
+        vi.useRealTimers()
+        ;(window as any).happyDOM.setViewport({ width: 1024, height: 768 })
+        document.body.innerHTML = ''
+    })
+
+    const DETAIL = 'safety-class-comparison-yours-detail'
+    const classSpan = () => document.querySelector('[data-testid="safety-class-comparison-yours"] span:not([data-testid])')!
+
+    it('p3 a tap on the class keeps who recorded it and when open', async () => {
+        for (const leaveAfter of [20, 139]) {
+            document.body.innerHTML = ''
+            const w = await mounted(V)
+            vi.useFakeTimers()
+            await tap(classSpan(), leaveAfter)
+            expect(await sampleShown(() => helpShown(DETAIL)
+                && document.querySelector(`[data-testid="${DETAIL}"]`)!.textContent === 'recorded by Jane Roe on 2026-12-01',
+            300, 3000, 100)).toEqual(Array(28).fill(true))
+            w.unmount()
+            vi.useRealTimers()
+        }
+    })
+
+    it('p5 the class detail trigger sits in a help wrapper with a manual tooltip', async () => {
+        const w = await mounted(V)
+        expect(classSpan().textContent).toBe('Class C')
+        expect(classSpan().closest('[data-testid="safety-help-trigger"]')).not.toBeNull()
+        const tooltips = w.findAllComponents(NTooltip)
+        expect(tooltips.map((t: any) => t.props('trigger'))).toEqual(['manual'])
+        w.unmount()
     })
 })

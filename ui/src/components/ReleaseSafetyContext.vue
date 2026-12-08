@@ -73,7 +73,7 @@ export default {
 <script lang="ts" setup>
 import { computed, h, onMounted, ref, useId, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { NAlert, NButton, NCard, NCheckbox, NDataTable, NIcon, NPopover, NSpace, NSpin, NTag, NTooltip } from 'naive-ui'
+import { NAlert, NButton, NCard, NCheckbox, NDataTable, NIcon, NPopover, NSpace, NSpin, NTag } from 'naive-ui'
 import { Code } from '@vicons/tabler'
 import graphqlClient from '@/utils/graphql'
 import { graphqlRefusalText } from '@/utils/graphqlErrorText'
@@ -89,6 +89,7 @@ import { RULES_POPOVER_STYLE } from './safetyHelpStyle'
 import SafetyContextProposals from './SafetyContextProposals.vue'
 import SafetyContextSourceModal from './SafetyContextSourceModal.vue'
 import SafetyClassComparison from './SafetyClassComparison.vue'
+import SafetyHelpTip from './SafetyHelpTip.vue'
 
 const props = defineProps<{ orgUuid: string, releaseUuid: string }>()
 const emit = defineEmits(['changed'])
@@ -240,7 +241,7 @@ const baseColumns = [
                 parts.push(' ', h(NTag, { size: 'small', round: true, 'data-testid': 'safety-unranked-scheme' }, () => UNRANKED_SCHEME_TEXT))
             }
             if (r.carried) {
-                parts.push(' ', h(NTooltip, { trigger: 'hover' }, {
+                parts.push(' ', h(SafetyHelpTip, null, {
                     trigger: () => h(NTag, { size: 'small', round: true, type: 'info', 'data-testid': 'safety-carried' },
                         () => `carried from ${purlVersion(r.componentPurl)}`),
                     default: () => `declared for ${r.componentPurl}; no level declared yet for ${r.shownForPurl}`
@@ -263,7 +264,7 @@ const baseColumns = [
         render: (r: any) => {
             const text = `${acceptedWho(r)}${r.acceptedAt ? ', ' + new Date(r.acceptedAt).toLocaleString() : ''}`
             const detail = acceptedDetail(r)
-            return detail ? h(NTooltip, { trigger: 'hover' }, { trigger: () => h('span', {}, text), default: () => detail }) : text
+            return detail ? h(SafetyHelpTip, null, { trigger: () => h('span', {}, text), default: () => detail }) : text
         }
     },
     {
@@ -271,7 +272,7 @@ const baseColumns = [
         key: 'issuerClassEffective',
         width: 110,
         render: (r: any) => r.elevatedByOverride
-            ? h(NTooltip, { trigger: 'hover' }, {
+            ? h(SafetyHelpTip, null, {
                 trigger: () => h('span', {}, `${r.issuerClassEffective} *`),
                 default: () => issuerOverrideTooltip(r)
             })

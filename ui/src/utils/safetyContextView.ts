@@ -183,7 +183,7 @@ export function selfCountLabel (v: any): string {
     return u === k ? ` (incl. ${k} entries for ${whose})` : ` (incl. ${u} of the ${k} entries for ${whose})`
 }
 
-/** The help of each proposal Change value, shown on hover; the tag keeps the raw value. */
+/** The help of each proposal Change value, shown on hover or tap; the tag keeps the raw value. */
 export const LEVEL_CHANGE_HELP: Record<string, string> = {
     NEW: 'New: no current level of this package was found to compare with.',
     UNCHANGED: 'Unchanged: the same level as the current one.',
@@ -193,7 +193,7 @@ export const LEVEL_CHANGE_HELP: Record<string, string> = {
         + ' decomposition): always staged for review; accepting it needs a comment.'
 }
 
-/** The help of a PENDING proposal status, shown on hover. */
+/** The help of a PENDING proposal status, shown on hover or tap. */
 export const PENDING_HELP = 'Pending: waiting for a reviewer to accept or reject it. It does not count on the Safety'
     + ' Context tab until it is accepted.'
 

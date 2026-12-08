@@ -12,10 +12,10 @@
                 <tr v-for="row in rows" :key="row.scheme" data-testid="safety-class-comparison-row">
                     <td :style="CELL_STYLE" data-testid="safety-class-comparison-scheme">{{ row.scheme }}</td>
                     <td :style="CELL_STYLE" data-testid="safety-class-comparison-yours">
-                        <n-tooltip v-if="row.yoursDetail" trigger="hover" :style="HELP_TOOLTIP_STYLE">
+                        <safety-help-tip v-if="row.yoursDetail">
                             <template #trigger><span>{{ row.yours }}</span></template>
                             <span data-testid="safety-class-comparison-yours-detail">{{ row.yoursDetail }}</span>
-                        </n-tooltip>
+                        </safety-help-tip>
                         <span v-else>{{ row.yours }}</span>
                     </td>
                     <td :style="CELL_STYLE" data-testid="safety-class-comparison-parts">{{ row.parts }}</td>
@@ -53,14 +53,15 @@ export default {
 </script>
 <script lang="ts" setup>
 import { computed, onMounted, ref, useId, watch } from 'vue'
-import { NButton, NCard, NPopover, NTable, NTooltip } from 'naive-ui'
+import { NButton, NCard, NPopover, NTable } from 'naive-ui'
 import graphqlClient from '@/utils/graphql'
 import { RELEASE_COMPONENT_SAFETY_CLASSES } from '@/graphql/componentSafetyClass'
 import {
     CLASS_COLUMN_PARTS, CLASS_COLUMN_SCHEME, CLASS_COLUMN_YOURS, COMPARISON_BUTTON, COMPARISON_NOTE, GAP_LINE,
     LIVE_CLASS_TEXT, PANE_TITLE, comparisonRows
 } from '@/utils/componentSafetyClass'
-import { CLASS_TABLE_CELL_STYLE, CLASS_TABLE_HEADER_STYLE, HELP_TOOLTIP_STYLE, RULES_POPOVER_STYLE } from './safetyHelpStyle'
+import { CLASS_TABLE_CELL_STYLE, CLASS_TABLE_HEADER_STYLE, RULES_POPOVER_STYLE } from './safetyHelpStyle'
+import SafetyHelpTip from './SafetyHelpTip.vue'
 import { useTableLayout } from './safetyTableLayout'
 
 const props = defineProps<{ releaseUuid: string, view: any }>()

@@ -400,7 +400,7 @@ Reject needs a reason. Accept and reject comments are at most 2000 characters. A
 
 The release page shows the number of pending proposals uploaded to the release beside the **Safety Context** tab label ("&lt;n&gt; pending"), with a second tag for those lower than the current level ("&lt;n&gt; downgrades"). Hover it for the full counts. It needs Finding Analysis read on the release.
 
-In the proposal lists, hover the Change value (NEW, UNCHANGED, UPGRADE, DOWNGRADE, UNCOMPARABLE) for what it means (UPGRADE is Raised), the PENDING status for "waiting for a reviewer; it does not count until accepted", and the icon beside **Why** for what staged means.
+In the proposal lists, hover or tap the Change value (NEW, UNCHANGED, UPGRADE, DOWNGRADE, UNCOMPARABLE) for what it means (UPGRADE is Raised), the PENDING status for "waiting for a reviewer; it does not count until accepted", and the icon beside **Why** for what staged means. A tapped or clicked help text stays open until you tap or click it again, tap or click elsewhere, or press Escape.
 
 ### Rejecting several levels, and undoing an upload {#bulk-reject}
 

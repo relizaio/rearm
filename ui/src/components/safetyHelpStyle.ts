@@ -5,6 +5,9 @@
 // room. That side always has at least half the window, so a box no wider than half the window minus a
 // margin stays on screen wherever its trigger sits. On a wide window the fixed cap applies instead.
 // box-sizing keeps the padding inside the cap.
+//
+// The help tooltips (SafetyHelpTip.vue, SAFE-82) open on hover with a mouse and on a tap or click, stay open
+// until closed (a second tap or click, a press elsewhere, Escape), and scroll inside a bounded height.
 
 // Cap (px) of a help tooltip (Change, Status and Why help, the class detail).
 export const HELP_TOOLTIP_MAX_WIDTH = 420
@@ -29,3 +32,12 @@ export function boundedWidthAt (cap: number, windowWidth: number): number {
 // would be cut at phone width instead of wrapping (SAFE-69 F-3).
 export const CLASS_TABLE_CELL_STYLE = 'overflow-wrap: anywhere;'
 export const CLASS_TABLE_HEADER_STYLE = 'overflow-wrap: anywhere; white-space: normal;'
+
+// Delay (ms) from a mouse entering a help trigger to the help showing (naive-ui's default tooltip delay).
+export const HELP_HOVER_DELAY_MS = 100
+// Delay (ms) from a mouse leaving a help trigger or box to the help hiding (naive-ui's default duration).
+export const HELP_HOVER_HIDE_MS = 100
+// The only pointer type that hovers; touch and pen act through click (a tap) instead.
+export const MOUSE_POINTER_TYPE = 'mouse'
+// Content of a help tooltip: a long text wraps (a purl too) and scrolls inside a bounded height.
+export const HELP_CONTENT_STYLE = 'display: block; max-height: min(50vh, 320px); overflow-y: auto; overflow-wrap: anywhere;'

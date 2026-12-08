@@ -33,7 +33,7 @@
             data-testid="safety-context-proposals"
         />
         <n-text depth="3" style="font-size: 12px; display: block; margin-top: 4px;">
-            * Hover the reason for details: a conflicting declaration, an issuer raised or ignored override.
+            * Hover or tap the reason for details: a conflicting declaration, an issuer raised or ignored override.
         </n-text>
         <n-text v-if="truncated" type="warning" style="font-size: 12px;">
             Showing the first {{ PAGE_LIMIT }} proposals; act on these to see the rest.
@@ -166,7 +166,7 @@ export default {
 <script lang="ts" setup>
 import { computed, h, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
-import { NAlert, NButton, NDataTable, NDescriptions, NDescriptionsItem, NFormItem, NIcon, NInput, NModal, NRadioButton, NRadioGroup, NSelect, NSpace, NTag, NText, NTooltip } from 'naive-ui'
+import { NAlert, NButton, NDataTable, NDescriptions, NDescriptionsItem, NFormItem, NIcon, NInput, NModal, NRadioButton, NRadioGroup, NSelect, NSpace, NTag, NText } from 'naive-ui'
 import { ArrowBackUp, Check, Code, InfoCircle, X } from '@vicons/tabler'
 import Swal from 'sweetalert2'
 import graphqlClient from '@/utils/graphql'
@@ -183,7 +183,7 @@ import {
 import SafetyContextSourceModal from './SafetyContextSourceModal.vue'
 import { renderComponentCell } from './safetyComponentCell'
 import { COMPONENT_WIDTH_WIDE, layoutColumns, useTableLayout } from './safetyTableLayout'
-import { HELP_TOOLTIP_STYLE } from './safetyHelpStyle'
+import SafetyHelpTip from './SafetyHelpTip.vue'
 
 const props = defineProps<{
     orgUuid?: string
@@ -503,7 +503,7 @@ const columns = computed(() => {
                 const help = Object.prototype.hasOwnProperty.call(LEVEL_CHANGE_HELP, r.levelChange)
                     ? LEVEL_CHANGE_HELP[r.levelChange] : null
                 return help
-                    ? h(NTooltip, { trigger: 'hover', style: HELP_TOOLTIP_STYLE }, {
+                    ? h(SafetyHelpTip, null, {
                         trigger: tag,
                         default: () => h('span', { 'data-testid': 'safety-change-help' }, help)
                     })
@@ -513,7 +513,7 @@ const columns = computed(() => {
         {
             title: () => h('span', {}, [
                 'Why ',
-                h(NTooltip, { trigger: 'hover', style: HELP_TOOLTIP_STYLE }, {
+                h(SafetyHelpTip, null, {
                     trigger: () => h(NIcon, { size: 14, 'data-testid': 'safety-why-help', 'aria-label': 'About Why',
                         style: 'vertical-align: middle; cursor: help;' }, { default: () => h(InfoCircle) }),
                     default: () => h('span', { 'data-testid': 'safety-why-help-text' }, WHY_HELP)
@@ -531,7 +531,7 @@ const columns = computed(() => {
                 }
                 const text = stagedReason(r)
                 return flags.length
-                    ? h(NTooltip, { trigger: 'hover' }, { trigger: () => h('span', {}, `${text} *`), default: () => flags.join('; ') })
+                    ? h(SafetyHelpTip, null, { trigger: () => h('span', {}, `${text} *`), default: () => flags.join('; ') })
                     : text
             }
         },
@@ -563,7 +563,7 @@ const columns = computed(() => {
                     type: r.proposalStatus === 'ACCEPTED' ? 'success' : r.proposalStatus === 'PENDING' ? 'warning'
                         : r.proposalStatus === 'REJECTED' ? 'error' : 'default' }, () => proposalStatusText(r))
                 return r.proposalStatus === 'PENDING'
-                    ? h(NTooltip, { trigger: 'hover', style: HELP_TOOLTIP_STYLE }, {
+                    ? h(SafetyHelpTip, null, {
                         trigger: tag,
                         default: () => h('span', { 'data-testid': 'safety-pending-help' }, PENDING_HELP)
                     })
