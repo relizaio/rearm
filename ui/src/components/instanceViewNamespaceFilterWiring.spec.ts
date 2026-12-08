@@ -258,8 +258,9 @@ describe('InstanceView: one filter function and one state (TPF-326)', () => {
 
         const titles = [
             { testId: 'instance-count-target', tab: 'target-releases', args: 'targetIndividualReleases.length, allTargetRows.length, selectedNamespace' },
-            { testId: 'instance-count-component', tab: 'deployed-releases', args: 'deployedReleases.length, allDeployedRows.length, selectedNamespace' },
-            { testId: 'instance-count-unmatched', tab: 'deployed-releases', args: 'filteredUnmatchedReleases.length, allUnmatchedRows.length, selectedNamespace' },
+            { testId: 'instance-count-component', tab: 'deployed-releases', args: 'deployedTab.componentReleases.rows.length, deployedTab.componentReleases.total, selectedNamespace' },
+            { testId: 'instance-count-outside', tab: 'deployed-releases', args: 'deployedTab.outsideRequestedProducts.rows.length, deployedTab.outsideRequestedProducts.total, selectedNamespace' },
+            { testId: 'instance-count-unmatched', tab: 'deployed-releases', args: 'deployedTab.unmatchedImages.rows.length, deployedTab.unmatchedImages.total, selectedNamespace' },
             { testId: 'instance-count-failures', tab: 'cd-failures', args: 'filteredDeploymentFailures.length, deploymentFailureCount, selectedNamespace' }
         ]
         for (const { testId, tab, args } of titles) {
