@@ -250,6 +250,14 @@ enum ComponentKind {
 	GENERIC
 	"""A board's document series. Boards set it; a component update cannot change a kind to or from it."""
 	BOARD_DOCUMENT
+	"""
+	A component that holds documents (a system model, a threat model). The artifacts of its releases
+	are not scanned. A release of it that pins no other release answers dtrackFetchStatus
+	NOT_APPLICABLE in Release.metrics and is left out of product rollups; one that pins releases
+	carries their findings like any release. Chosen when the component or product is created; a
+	component update cannot change a kind to or from it.
+	"""
+	DOCUMENT
 }
 
 type Identifier {
@@ -2717,8 +2725,41 @@ type TeaPublishPreview {
 	profiles: [String!]!
 	"The effective publishing switch of the profile the release resolves to; null when the release is unknown"
 	publishing: TeaPublishing
+	"The BOM files a publish would leave out of the aggregated SBOM, the release's and those of its closure of the same organization, with whether each is published as a raw file; computed only when selected (task TPF-322)"
+	leftOutOfAggregate: [TeaAggregateLeftOut!]!
 	"The releases a publish would publish that have no SBOM for some SBOM profile names: the release first, then the cascade's children in cascade order; computed only when selected (task TPF-257)"
 	withoutSbom: [TeaReleaseWithoutSbom!]!
+}
+
+# TODO(TPF-322): temporary, until the SBOM merge reads CycloneDX 2.0; see SbomMergeReadability.
+"""Why a BOM file is not part of an aggregated SBOM (task TPF-322)."""
+enum TeaAggregateLeftOutReason {
+	"The SBOM merge does not read the file's spec version"
+	SPEC_VERSION_NOT_MERGED
+}
+
+"""Whether a BOM file left out of the aggregate is published as a raw file (task TPF-322)."""
+enum TeaLeftOutRawFile {
+	"A raw file of its release's publication, when this publish publishes that release"
+	RAW_FILE
+	"This publish publishes its release, without this file"
+	NOT_PUBLISHED
+	"This publish does not publish its release"
+	RELEASE_NOT_IN_THIS_PUBLISH
+}
+
+"""A BOM file a publish of the release leaves out of the aggregated SBOM (task TPF-322)."""
+type TeaAggregateLeftOut {
+	release: ID!
+	componentName: String
+	version: String
+	artifact: ID!
+	displayIdentifier: String
+	specVersion: SpecVersion
+	reason: TeaAggregateLeftOutReason!
+	"The SBOM profile names whose aggregate leaves it out, in profile order"
+	profiles: [String!]!
+	rawFile: TeaLeftOutRawFile!
 }
 
 """A release a publish of this release would publish that has no SBOM for some SBOM profile names (task TPF-257)."""
@@ -3248,6 +3289,11 @@ input CreateComponentInput {
 	that release's export. An identical file is answered with the stored row, unchanged.
 	"""
 	supplierName: String
+	"""
+	The component's kind; GENERIC when omitted. DOCUMENT can be chosen only here. BOARD_DOCUMENT is
+	refused: boards set it.
+	"""
+	kind: ComponentKind
 }
 
 """A declared licence as resolved for a release (SCORE-39)."""
@@ -4582,6 +4628,11 @@ enum SpecificationType {
 	DECISION_RECORD
 	"""Threat model: the assets, trust boundaries and threats the system is designed against, and their mitigations."""
 	THREAT_MODEL
+	"""
+	System model: the system a threat model is made for -- its components, actors, zones, trust
+	boundaries, data flows and use cases.
+	"""
+	SYSTEM_MODEL
 	"""One review round of one task. Task-scoped: one component per board target holds every task's rounds."""
 	BOARD_REVIEW_ITEMS
 	"""One test run of one task. Task-scoped, like BOARD_REVIEW_ITEMS."""
@@ -4774,6 +4825,16 @@ type DeployedRelease {
 	releaseDetails: Release
 	"The ids of the senders whose stored agent data holds this row's image in its namespace. Empty when none is found; null on rows that are not deployed data (target releases)"
 	senders: [String!]
+	"The group of this deployed row, by the rule the instance's actual findings document uses. For an earlier revision: that revision's rows against today's products. Null on rows that are not deployed data (target releases), when the instance's plan is over the size limit of the classification, and when the request has spent its budget for matching dependency patterns"
+	group: DeployedReleaseGroup
+}
+
+"Which group of the Deployed tab a deployed row belongs to"
+enum DeployedReleaseGroup {
+	"Requested for its namespace, or in a namespace without a product plan"
+	COMPONENT_RELEASES
+	"A release known to ReARM, in a namespace with a product plan, that belongs to none of its products and is not of a component with an individual target release there"
+	OUTSIDE_REQUESTED_PRODUCTS
 }
 
 type DeployedReplica {
