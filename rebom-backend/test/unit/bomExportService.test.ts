@@ -12,6 +12,31 @@ async function load(base64: string): Promise<ExcelJS.Workbook> {
     return wb;
 }
 
+// Today's SBOM rows, built from the fixture independently of bomExportService:
+// [name, group, version, purl, publisher || author, license ids/names joined '; '].
+function expectedSbomRows(): string[][] {
+    return FIXTURE.components.map((c: any) => [
+        c.name || '',
+        c.group || '',
+        c.version || '',
+        c.purl || '',
+        c.publisher || c.author || '',
+        (Array.isArray(c.licenses) ? c.licenses : [])
+            .map((l: any) => (l.license && (l.license.id || l.license.name)) || (typeof l === 'string' ? l : ''))
+            .filter(Boolean)
+            .join('; ')
+    ]);
+}
+
+function sbomRows(sheet: ExcelJS.Worksheet): string[][] {
+    const rows: string[][] = [];
+    for (let r = 2; r <= sheet.rowCount; r++) {
+        const v = sheet.getRow(r).values as any[];
+        rows.push([1, 2, 3, 4, 5, 6].map(i => (v[i] === undefined || v[i] === null ? '' : String(v[i]))));
+    }
+    return rows;
+}
+
 describe('bomToExcel About sheet (FDAW-281)', () => {
     it('without notes has exactly one worksheet SBOM with the header and one row per component', async () => {
         const wb = await load(await bomToExcel(FIXTURE));
@@ -19,6 +44,14 @@ describe('bomToExcel About sheet (FDAW-281)', () => {
         const sheet = wb.getWorksheet('SBOM')!;
         expect(sheet.getRow(1).values).toEqual([undefined, 'name', 'group', 'version', 'purl', 'author', 'license']);
         expect(sheet.rowCount).toBe(FIXTURE.components.length + 1);
+        expect(sbomRows(sheet)).toEqual(expectedSbomRows());
+    });
+
+    it('fixture exercises versions, purls and licenses so the row values are not vacuous', () => {
+        const rows = expectedSbomRows();
+        expect(rows.some(r => r[2] !== '')).toBe(true);
+        expect(rows.some(r => r[3] !== '')).toBe(true);
+        expect(rows.some(r => r[5] !== '')).toBe(true);
     });
 
     it('with notes adds About after SBOM, one note per row in column A', async () => {
@@ -28,12 +61,14 @@ describe('bomToExcel About sheet (FDAW-281)', () => {
         expect(about.getCell('A1').value).toBe('a');
         expect(about.getCell('A2').value).toBe('b');
         expect(about.rowCount).toBe(2);
+        expect(sbomRows(wb.getWorksheet('SBOM')!)).toEqual(expectedSbomRows());
     });
 
     it('with a single note About A1 is that note', async () => {
         const wb = await load(await bomToExcel(FIXTURE, ['a']));
         expect(wb.worksheets.map(w => w.name)).toEqual(['SBOM', 'About']);
         expect(wb.getWorksheet('About')!.getCell('A1').value).toBe('a');
+        expect(sbomRows(wb.getWorksheet('SBOM')!)).toEqual(expectedSbomRows());
     });
 
     it('with an empty notes list has no About sheet', async () => {
