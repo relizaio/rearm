@@ -1555,6 +1555,9 @@
                         <p>Open this tab to load the list of product releases that include this release.</p>
                     </div>
                 </n-tab-pane>
+                <n-tab-pane name="references" tab="References" data-testid="release-references-tab">
+                    <release-references-panel :release-uuid="releaseUuid" :org-uuid="updatedRelease.orgDetails.uuid" :component="updatedRelease.componentDetails" :writable="isWritable" />
+                </n-tab-pane>
                 <n-tab-pane v-if="false" name="tickets" tab="Tickets">
                     <div class="container">
                         <h3>Tickets</h3>
@@ -2360,6 +2363,7 @@ import ComplianceDocumentSelect from '@/components/ComplianceDocumentSelect.vue'
 import SbomScorePanel from '@/components/SbomScorePanel.vue'
 import ArtifactScanStatusPanel from '@/components/ArtifactScanStatusPanel.vue'
 import ReleaseSubmissionsPanel from '@/components/ReleaseSubmissionsPanel.vue'
+import ReleaseReferencesPanel from '@/components/ReleaseReferencesPanel.vue'
 import { submissionHistoryText, submissionsAvailable } from '@/utils/submissions'
 import VulnerabilityModal from '@/components/VulnerabilityModal.vue'
 import { fetchWithAuth } from '../utils/fetchClient'

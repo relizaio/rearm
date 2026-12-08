@@ -1489,6 +1489,10 @@ const singleReleaseDataNoParent = `
         nature
         resourceGroup
         versionType
+        identifiers {
+            idType
+            idValue
+        }
         approvalPolicyDetails {
             uuid
             policyName
@@ -2061,6 +2065,10 @@ const singleReleaseProductNoParent = `
         nature
         resourceGroup
         versionType
+        identifiers {
+            idType
+            idValue
+        }
         approvalPolicyDetails {
             uuid
             policyName
@@ -2553,6 +2561,55 @@ query releasesByDateRangeAndPerspective($perspectiveUuid: ID!, $startDate: DateT
 const RELEASES_BY_DATE_RANGE_AND_PERSPECTIVE_GQL_CORE = withoutAdditiveFields(RELEASES_BY_DATE_RANGE_AND_PERSPECTIVE_GQL)
 const RELEASES_BY_DATE_RANGE_AND_PERSPECTIVE_GQL_WITHOUT_BOM_SCAN = withoutAdditiveFields(RELEASES_BY_DATE_RANGE_AND_PERSPECTIVE_GQL, BOM_SCAN_FIELD_MARKER)
 
+// TPF-333 (TPF-308 child B): release references on the release page. One document serves the whole
+// References tab: the three root fields share their entry check (read on the release), so they
+// succeed or fail together. createdBy, archivedBy and archivedDate are not selected: the tab shows
+// no user and no archived link.
+const RELEASE_REFERENCE_LINK_FIELDS = `
+    uuid
+    org
+    type
+    status
+    note
+    createdDate
+    source { uuid version lifecycle createdDate }
+    sourceComponent { uuid name type status documentIdentifiers { idType idValue } }
+    targetComponent { uuid name type status documentIdentifiers { idType idValue } }
+    targetMode
+    targetRelease { uuid version lifecycle createdDate }
+    targetRange
+    rangeExtent
+`
+
+const RELEASE_REFERENCES_OF_RELEASE = gql`
+query ReleaseReferencesOfRelease($releaseUuid: ID!) {
+    outgoing: releaseReferencesOfSource(releaseUuid: $releaseUuid, status: ACTIVE) {
+        ${RELEASE_REFERENCE_LINK_FIELDS}
+        scope { state tested total noOrder releases { uuid version lifecycle createdDate } }
+    }
+    describedBy: releaseReferencesToRelease(releaseUuid: $releaseUuid, type: DESCRIBES) {
+        ${RELEASE_REFERENCE_LINK_FIELDS}
+    }
+    derivedBy: releaseReferencesToRelease(releaseUuid: $releaseUuid, type: DERIVED_FROM) {
+        ${RELEASE_REFERENCE_LINK_FIELDS}
+    }
+}`
+
+const CREATE_RELEASE_REFERENCE = gql`
+mutation CreateReleaseReference($input: ReleaseReferenceInput!) {
+    createReleaseReference(input: $input) { uuid }
+}`
+
+const ARCHIVE_RELEASE_REFERENCE = gql`
+mutation ArchiveReleaseReference($uuid: ID!) {
+    archiveReleaseReference(uuid: $uuid) { uuid status }
+}`
+
+const RELEASE_REFERENCE_PIN_CANDIDATES = gql`
+query ReleaseReferencePinCandidates($branchUuid: ID!, $numRecords: Int) {
+    releases(branchFilter: $branchUuid, numRecords: $numRecords) { uuid version lifecycle createdDate }
+}`
+
 export default {
     BranchGql: BRANCH_GQL_DATA,
     BranchesGql: BRANCHES_GQL,
@@ -2645,4 +2702,8 @@ export default {
     LatestReleasesOfComponentGqlWithoutBomScan: LATEST_RELEASES_OF_COMPONENT_GQL_WITHOUT_BOM_SCAN,
     ReleasesByDateRangeAndPerspectiveGqlWithoutBomScan: RELEASES_BY_DATE_RANGE_AND_PERSPECTIVE_GQL_WITHOUT_BOM_SCAN,
     SingleReleaseProductGqlWithoutBomScan: SINGLE_RELEASE_PRODUCT_GQL_WITHOUT_BOM_SCAN,
+    ReleaseReferencesOfReleaseGql: RELEASE_REFERENCES_OF_RELEASE,
+    CreateReleaseReferenceGql: CREATE_RELEASE_REFERENCE,
+    ArchiveReleaseReferenceGql: ARCHIVE_RELEASE_REFERENCE,
+    ReleaseReferencePinCandidatesGql: RELEASE_REFERENCE_PIN_CANDIDATES,
 }
