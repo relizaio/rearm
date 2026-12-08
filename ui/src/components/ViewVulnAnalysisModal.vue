@@ -8,6 +8,7 @@
     >
         <n-spin :show="loading">
             <n-space vertical>
+                <n-alert v-if="scopeNote" type="info" :show-icon="false" data-testid="analysis-scope-note">{{ scopeNote }}</n-alert>
                 <n-data-table
                     :columns="columns"
                     :data="analysisRecords"
@@ -40,6 +41,7 @@
         :release-version="releaseVersion"
         :artifact-view-only="artifactViewOnly"
         :available-scopes-only="availableScopes"
+        :scope-note="scopeNote"
         @created="onAnalysisCreated"
     />
 </template>
@@ -52,7 +54,7 @@ export default {
 
 <script lang="ts" setup>
 import { ref, computed, watch, h } from 'vue'
-import { NModal, NSpin, NDataTable, NTag, NSpace, NButton, NIcon, NTooltip, useNotification, DataTableColumns, NA } from 'naive-ui'
+import { NAlert, NModal, NSpin, NDataTable, NTag, NSpace, NButton, NIcon, NTooltip, useNotification, DataTableColumns, NA } from 'naive-ui'
 import { RouterLink } from 'vue-router'
 import gql from 'graphql-tag'
 import graphqlClient from '@/utils/graphql'
@@ -79,6 +81,8 @@ interface Props {
     branchName?: string
     releaseVersion?: string
     artifactViewOnly?: boolean
+    // A note above the records, when not empty, also shown in the create dialog this one opens
+    scopeNote?: string
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -91,7 +95,8 @@ const props = withDefaults(defineProps<Props>(), {
     componentType: '',
     branchName: '',
     releaseVersion: '',
-    artifactViewOnly: false
+    artifactViewOnly: false,
+    scopeNote: ''
 })
 
 const emit = defineEmits<{

@@ -323,7 +323,11 @@
                                             <label for="componentKind">Component Kind</label>
                                             <n-input type="text" value="Document" readonly/>
                                         </div>
-                                        <div class="versionSchemaBlock" v-if="updatedComponent && componentData && (componentData.type === 'COMPONENT') && supportsComponentKind && !isDocument">
+                                        <div class="versionSchemaBlock" data-testid="component-kind-document" v-if="updatedComponent && componentData && componentData.kind === 'DOCUMENT'">
+                                            <label for="componentKind">Component Kind</label>
+                                            <n-input type="text" value="Document" readonly/>
+                                        </div>
+                                        <div class="versionSchemaBlock" v-if="updatedComponent && componentData && (componentData.type === 'COMPONENT') && supportsComponentKind && !isDocument && componentData.kind !== 'DOCUMENT'">
                                             <label  id="componentKindLabel" for="componentKind">Component Kind</label>
                                             <n-select v-if="isWritable" v-on:update:value="updateComponentKind" :options="[{label: 'Generic', value: 'GENERIC'}, {label: 'Helm', value: 'HELM'}]" v-model:value="updatedComponent.kind" clearable />
                                             <n-input v-if="!isWritable" type="text" :value="updatedComponent.kind" readonly/>

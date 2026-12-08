@@ -385,7 +385,7 @@ const INSTANCE_TAIL_GQL_DATA = `
 // instance page header. Totals only: the finding lists of a document are read
 // when the user opens them, not with the instance. `state` decides what the
 // header draws (NOT_COMPUTED is not the same as nothing found).
-const INSTANCE_METRICS_TOTALS_GQL_DATA = `
+export const INSTANCE_METRICS_TOTALS_GQL_DATA = `
             lastScanned
             critical
             high
@@ -1473,6 +1473,7 @@ const singleReleaseDataNoParent = `
         uuid
         name
         type
+        kind
         nature
         resourceGroup
         versionType
@@ -2048,6 +2049,7 @@ const singleReleaseProductNoParent = `
         uuid
         name
         type
+        kind
         nature
         resourceGroup
         versionType
@@ -2149,6 +2151,7 @@ const SINGLE_RELEASE_PRODUCT_GQL_DATA = `
                 uuid
                 name
                 type
+                kind
             }
             metrics {
                 dtrackFetchStatus
@@ -2190,6 +2193,7 @@ const SINGLE_RELEASE_PRODUCT_GQL_DATA = `
                         uuid
                         name
                         type
+                        kind
                     }
                     metrics {
                         dtrackFetchStatus

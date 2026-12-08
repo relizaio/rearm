@@ -10,6 +10,8 @@ import { FindingType } from '@/constants/findingType'
 import type { FindingSbomMissReason } from '@/constants/findingSbomMissReason'
 import type { LatestFixVerdict } from '@/constants/latestFixVerdict'
 import constants from '@/utils/constants'
+import { renderFindingSources } from '@/utils/findingSources'
+import type { FindingSourceContext } from '@/utils/findingSources'
 import type { FindingComponentGroup } from '@/utils/findingGroups'
 import type { ComponentFixTargets, FixedIn, VulnScore } from '@/utils/vulnerabilityRecordService'
 import {
@@ -185,6 +187,10 @@ export function processMetricsData(metrics: any): DetailedMetric[] {
   return combinedData
 }
 
+// A Details or Sources cell of a list with a source context: whole and wrapped,
+// long tokens (digests, purls) broken where needed.
+const WRAPPED_CELL_STYLE = 'white-space: normal; overflow-wrap: anywhere;'
+
 // Build shared vulnerability/violation/weakness columns
 export function buildVulnerabilityColumns(
   h: any,
@@ -225,8 +231,18 @@ export function buildVulnerabilityColumns(
     // Controlled sort, kept by the caller from the table's update:sorter;
     // without it the table sorts by severity on its own.
     sortState?: () => FindingSortState
+    // The subject of a list that is not a release's (an instance or a cluster):
+    // when it yields one, the Sources cell names the instance's own source and a
+    // cluster's children, and the Details and Sources cells wrap instead of being
+    // cut to one line. Without it both columns are as a release's list has them.
+    sourceContext?: () => FindingSourceContext | undefined
   }
 ): DataTableColumns<any> {
+  const sourceContext = options?.sourceContext?.()
+  // One line with a tooltip, unless the list has a source context: then the whole
+  // text (an operational violation's ends with a sentence that matters) is in the cell.
+  const oneLine = sourceContext ? {} : { ellipsis: { tooltip: true } }
+  const wrapped = (content: any) => sourceContext ? h('div', { style: WRAPPED_CELL_STYLE }, [content]) : content
   // Controlled, every sortable column carries its order (naive-ui ignores a
   // sortable column without one once any column is controlled). A sort on a
   // score column that is not shown falls back to the severity order.
@@ -467,7 +483,7 @@ export function buildVulnerabilityColumns(
       title: 'Details', 
       key: 'details', 
       minWidth: 200,
-      ellipsis: { tooltip: true },
+      ...oneLine,
       render: (row: any) => {
         const elements = []
         let details = row.details || ''
@@ -498,15 +514,16 @@ export function buildVulnerabilityColumns(
           elements.push(h('span', {}, `Attributed: ${formattedDate}`))
         }
         
-        return elements.length > 0 ? h('span', {}, elements) : '-'
+        return wrapped(elements.length > 0 ? h('span', {}, elements) : '-')
       }
     },
     {
       title: 'Sources',
       key: 'sources',
       minWidth: 280,
-      ellipsis: { tooltip: true },
+      ...oneLine,
       render: (row: any) => {
+        if (sourceContext) return wrapped(renderFindingSources(h, RouterLink, row.sources, sourceContext))
         if (!row.sources || row.sources.length === 0) return '-'
         
         const sourceElements = row.sources.map((source: any, index: number) => {
