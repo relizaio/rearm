@@ -100,7 +100,7 @@
             <div v-if="activeTab === 'deployed-releases' && updatedInstance && updatedInstance.instanceType !== InstanceType.CLUSTER">
                 <div class="instanceReleaseBlock actualReleasesOnInstance">
                     <div class="listHeaderText">Deployed Component Releases:
-                        <span v-if="!deployedDetailsLoading && !deployedDetailsFailed" class="listCount" data-testid="instance-count-component">{{ countText(deployedReleases.length, allDeployedRows.length, selectedNamespace) }}</span>
+                        <span v-if="!deployedDetailsLoading && !deployedDetailsFailed" class="listCount" data-testid="instance-count-component">{{ countText(deployedTab.componentReleases.rows.length, deployedTab.componentReleases.total, selectedNamespace) }}</span>
                         <n-icon class="ml-1 clickable" @click="showAgentDataModal = true" title="Show Agent Data" size="20"><InfoCircle /></n-icon>
                         <n-tooltip trigger="hover" placement="top" :style="{maxWidth: '420px'}">
                             <template #trigger><span class="ml-1 lastReportText">{{ lastReportLine }}</span></template>
@@ -109,18 +109,31 @@
                     </div>
                     <div v-if="deployedDetailsLoading" class="historyLoading">Loading…</div>
                     <div v-else-if="deployedDetailsFailed" class="historyEmpty">Could not load deployed release details. <a href="#" @click.prevent="retryReleaseDetails('releases')">Retry</a></div>
-                    <n-data-table v-else :data="deployedReleases" :columns="deployedReleaseFeilds"></n-data-table>
+                    <n-data-table v-else-if="deployedTab.componentReleases.rows.length" :data="deployedTab.componentReleases.rows" :columns="deployedReleaseFeilds"></n-data-table>
+                    <div v-else class="historyEmpty">{{ noneText(selectedNamespace) }}</div>
                 </div>
-                <div v-if="filteredUnmatchedReleases.length" class="instanceReleaseBlock unmatchedImagesOnInstance">
+                <div class="instanceReleaseBlock outsideRequestedProductsOnInstance">
+                    <div class="listHeaderText">Deployed Outside Requested Products:
+                        <span v-if="!deployedDetailsLoading && !deployedDetailsFailed" class="listCount" data-testid="instance-count-outside">{{ countText(deployedTab.outsideRequestedProducts.rows.length, deployedTab.outsideRequestedProducts.total, selectedNamespace) }}</span>
+                    </div>
+                    <div class="groupNote">{{ OUTSIDE_GROUP_NOTE }}</div>
+                    <template v-if="!deployedDetailsLoading && !deployedDetailsFailed">
+                        <div v-if="!deployedTab.determined" class="historyEmpty">{{ GROUP_NOT_DETERMINED_TEXT }}</div>
+                        <n-data-table v-if="deployedTab.outsideRequestedProducts.rows.length" :data="deployedTab.outsideRequestedProducts.rows" :columns="deployedReleaseFeilds"></n-data-table>
+                        <div v-else-if="deployedTab.determined" class="historyEmpty">{{ noneText(selectedNamespace) }}</div>
+                    </template>
+                </div>
+                <div class="instanceReleaseBlock unmatchedImagesOnInstance">
                     <div class="listHeaderText">
                         Unmatched Deployed Images:
-                        <span class="listCount" data-testid="instance-count-unmatched">{{ countText(filteredUnmatchedReleases.length, allUnmatchedRows.length, selectedNamespace) }}</span>
+                        <span class="listCount" data-testid="instance-count-unmatched">{{ countText(deployedTab.unmatchedImages.rows.length, deployedTab.unmatchedImages.total, selectedNamespace) }}</span>
                         <n-tooltip trigger="hover" placement="top" :style="{maxWidth: '420px'}">
                             <template #trigger><n-icon class="ml-1 clickable" size="18"><InfoCircle /></n-icon></template>
                             Images reported by the cluster watcher whose digest does not resolve to any known deliverable in this org. Typically third-party sidecars (redis, postgres, etc.) or pods missing build-time metadata.
                         </n-tooltip>
                     </div>
-                    <n-data-table :data="filteredUnmatchedReleases" :columns="unmatchedImageFields" />
+                    <n-data-table v-if="deployedTab.unmatchedImages.rows.length" :data="deployedTab.unmatchedImages.rows" :columns="unmatchedImageFields" />
+                    <div v-else class="historyEmpty">{{ noneText(selectedNamespace) }}</div>
                 </div>
             </div>
 
@@ -514,6 +527,7 @@ import { renderVulnerabilityCells, renderViolationCells } from '@/utils/releaseS
 import { matchedReleaseUuid, shownTargetReleaseUuid, productReleaseRefs, renderProductReleasePosture, renderVersionWithPosture, type PostureLoad } from '@/utils/instanceReleasePosture'
 import { countText, filterByNamespace, isNamespaceSelected, keptNamespace, namespaceFilterVisible, namespaceOptions } from '@/utils/instanceNamespaceFilter'
 import InstanceNamespaceFilter from '@/components/InstanceNamespaceFilter.vue'
+import { deployedTabView, noneText, OUTSIDE_GROUP_NOTE, GROUP_NOT_DETERMINED_TEXT } from '@/utils/instanceDeployedGroups'
 import graphqlClient from '../utils/graphql'
 import graphqlQueries from '@/utils/graphqlQueries'
 import gql from 'graphql-tag'
@@ -713,13 +727,11 @@ const allDeployedRows: ComputedRef<any[]> = computed((): any[] =>
 const allUnmatchedRows: ComputedRef<any[]> = computed((): any[] =>
     (updatedInstance.value && updatedInstance.value.unmatchedReleases) || [])
 
-// The four namespaced lists, each through the one filter.
+// The namespaced lists, each through the one filter. The Deployed tab draws three groups: the
+// deployed rows split by the server's mark, and the unmatched images.
 const targetIndividualReleases: ComputedRef<any[]> = computed((): any[] =>
     filterByNamespace(allTargetRows.value, selectedNamespace.value))
-const deployedReleases: ComputedRef<any[]> = computed((): any[] =>
-    filterByNamespace(allDeployedRows.value, selectedNamespace.value))
-const filteredUnmatchedReleases: ComputedRef<any[]> = computed((): any[] =>
-    filterByNamespace(allUnmatchedRows.value, selectedNamespace.value))
+const deployedTab = computed(() => deployedTabView(allDeployedRows.value, allUnmatchedRows.value, selectedNamespace.value))
 // Open deployment failures reported by ReARM CD.
 const filteredDeploymentFailures: ComputedRef<any[]> = computed((): any[] =>
     filterByNamespace(updatedInstance.value && updatedInstance.value.deploymentFailures, selectedNamespace.value))
@@ -1279,6 +1291,7 @@ const parseDeployedReleases = function (releases: any) {
                 componentType: deployedRl.componentDetails.type,
                 index: index,
                 namespace: rl.namespace,
+                group: rl.group,
                 state: rl.state
             }
             deployedRls.push(dRlObj)
@@ -2331,6 +2344,12 @@ await onCreate()
 }
 .listCount {
     margin-left: 4px;
+}
+.groupNote {
+    text-align: center;
+    color: #7a8590;
+    font-size: 0.9em;
+    margin-bottom: 8px;
 }
 .historyLoading, .historyEmpty {
     padding: 16px 0;
