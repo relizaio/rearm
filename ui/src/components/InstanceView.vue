@@ -47,6 +47,9 @@
                 </button>
             </div>
 
+            <!-- One namespace filter for the namespaced tabs, above the panels; one selection for the page. -->
+            <instance-namespace-filter v-if="namespaceFilterShown" :options="namespaceFilterOptions" v-model:selected="selectedNamespace" />
+
             <!-- ================= Instance tab (current view) ================== -->
             <div v-if="activeTab === 'instance'">
                 <div v-if="updatedInstance && updatedInstance.instanceType === InstanceType.CLUSTER" class="listHeaderText">
@@ -84,12 +87,7 @@
             <!-- ================= Individual Target Releases tab ================== -->
             <div v-if="activeTab === 'target-releases' && updatedInstance && updatedInstance.instanceType !== InstanceType.CLUSTER" class="instanceReleaseBlock individualTargetReleases">
                 <div class="listHeaderText">Individual Target Releases:
-                    <n-dropdown v-if="showNamespaceFilter" title="Select Namespace" trigger="hover" :options="namespacesForDropdown" @select="$key => {selectedNamespace = $key}">
-                        <span>
-                            <span>{{ selectedNamespace ? selectedNamespace : 'Filter By Namespace' }}</span>
-                            <Icon><CaretDownFilled/></Icon>
-                        </span>
-                    </n-dropdown>
+                    <span v-if="!targetDetailsLoading && !targetDetailsFailed" class="listCount" data-testid="instance-count-target">{{ countText(targetIndividualReleases.length, allTargetRows.length, selectedNamespace) }}</span>
                     <n-icon v-if="isWritable" class="clickable" @click="showAddComponentTargetReleaseModal = true" title="Add Component Target Release" size="24"><CirclePlus /></n-icon>
                 </div>
                 <div v-if="targetDetailsLoading" class="historyLoading">Loading…</div>
@@ -101,12 +99,7 @@
             <div v-if="activeTab === 'deployed-releases' && updatedInstance && updatedInstance.instanceType !== InstanceType.CLUSTER">
                 <div class="instanceReleaseBlock actualReleasesOnInstance">
                     <div class="listHeaderText">Deployed Component Releases:
-                        <n-dropdown v-if="showNamespaceFilter" title="Select Namespace" trigger="hover" :options="namespacesForDropdown" @select="$key => {selectedNamespace = $key}">
-                            <span>
-                                <span>{{ selectedNamespace ? selectedNamespace : 'Filter By Namespace' }}</span>
-                                <Icon><CaretDownFilled/></Icon>
-                            </span>
-                        </n-dropdown>
+                        <span v-if="!deployedDetailsLoading && !deployedDetailsFailed" class="listCount" data-testid="instance-count-component">{{ countText(deployedReleases.length, allDeployedRows.length, selectedNamespace) }}</span>
                         <n-icon class="ml-1 clickable" @click="showAgentDataModal = true" title="Show Agent Data" size="20"><InfoCircle /></n-icon>
                         <n-tooltip trigger="hover" placement="top" :style="{maxWidth: '420px'}">
                             <template #trigger><span class="ml-1 lastReportText">{{ lastReportLine }}</span></template>
@@ -120,6 +113,7 @@
                 <div v-if="filteredUnmatchedReleases.length" class="instanceReleaseBlock unmatchedImagesOnInstance">
                     <div class="listHeaderText">
                         Unmatched Deployed Images:
+                        <span class="listCount" data-testid="instance-count-unmatched">{{ countText(filteredUnmatchedReleases.length, allUnmatchedRows.length, selectedNamespace) }}</span>
                         <n-tooltip trigger="hover" placement="top" :style="{maxWidth: '420px'}">
                             <template #trigger><n-icon class="ml-1 clickable" size="18"><InfoCircle /></n-icon></template>
                             Images reported by the cluster watcher whose digest does not resolve to any known deliverable in this org. Typically third-party sidecars (redis, postgres, etc.) or pods missing build-time metadata.
@@ -133,6 +127,7 @@
             <div v-if="activeTab === 'cd-failures'" class="instanceReleaseBlock deploymentFailuresOnInstance">
                 <div class="listHeaderText">
                     Deployment Failures:
+                    <span class="listCount" data-testid="instance-count-failures">{{ countText(filteredDeploymentFailures.length, deploymentFailureCount, selectedNamespace) }}</span>
                     <n-tooltip trigger="hover" placement="top" :style="{maxWidth: '460px'}">
                         <template #trigger><n-icon class="ml-1 clickable" size="18"><InfoCircle /></n-icon></template>
                         Failures reported by ReARM CD while reconciling this instance. A failure that repeats is shown once with its occurrence count — First Seen is when the current incident started, Last Seen is the most recent report. Rows disappear once the agent stops reporting the failure.
@@ -141,15 +136,9 @@
                            :title="deploymentHealthChip.tip">
                         {{ deploymentHealthChip.label }}
                     </n-tag>
-                    <n-dropdown v-if="showNamespaceFilter" title="Select Namespace" trigger="hover" :options="namespacesForDropdown" @select="$key => {selectedNamespace = $key}">
-                        <span class="ml-1">
-                            <span>{{ selectedNamespace ? selectedNamespace : 'Filter By Namespace' }}</span>
-                            <Icon><CaretDownFilled/></Icon>
-                        </span>
-                    </n-dropdown>
                 </div>
                 <n-data-table v-if="filteredDeploymentFailures.length" :data="filteredDeploymentFailures" :columns="deploymentFailureFields" />
-                <div v-else class="historyEmpty">No open deployment failures reported by ReARM CD{{ selectedNamespace && selectedNamespace !== 'ALL' ? ' in namespace ' + selectedNamespace : '' }}.</div>
+                <div v-else class="historyEmpty">No open deployment failures reported by ReARM CD{{ isNamespaceSelected(selectedNamespace) ? ' in namespace ' + selectedNamespace : '' }}.</div>
             </div>
 
             <!-- ================= Plan History tab ================== -->
@@ -521,6 +510,8 @@ import { LAST_REPORT_TOOLTIP, SENDER_TABLE_COLUMNS, lastReportText, relativeFrom
 import { getReleaseScanStatus, isDtrackConfiguredForOrg } from '@/utils/releaseScanStatus'
 import { renderVulnerabilityCells, renderViolationCells } from '@/utils/releaseScanCells'
 import { matchedReleaseUuid, shownTargetReleaseUuid, productReleaseRefs, renderProductReleasePosture, renderVersionWithPosture, type PostureLoad } from '@/utils/instanceReleasePosture'
+import { countText, filterByNamespace, isNamespaceSelected, keptNamespace, namespaceFilterVisible, namespaceOptions } from '@/utils/instanceNamespaceFilter'
+import InstanceNamespaceFilter from '@/components/InstanceNamespaceFilter.vue'
 import graphqlClient from '../utils/graphql'
 import graphqlQueries from '@/utils/graphqlQueries'
 import gql from 'graphql-tag'
@@ -645,11 +636,12 @@ const isCluster = computed<boolean>(() => updatedInstance.value && updatedInstan
 function tabAvailableHere (t: InstTab): InstTab {
     return isCluster.value && (t === 'target-releases' || t === 'deployed-releases') ? 'instance' : t
 }
-// The namespace dropdown scopes the release, unmatched-image and failure
-// tables; it is only meaningful for a standalone instance, which is the one
-// type that can span namespaces.
-const showNamespaceFilter = computed<boolean>(() =>
-    updatedInstance.value && updatedInstance.value.instanceType === InstanceType.STANDALONE_INSTANCE)
+// The one namespace filter scopes the release, unmatched-image and failure
+// tables. It is drawn once above the panels, on the namespaced tabs of a
+// standalone instance (the one type that can span namespaces); a tab change
+// keeps the selection.
+const namespaceFilterShown = computed<boolean>(() =>
+    namespaceFilterVisible(updatedInstance.value?.instanceType, activeTab.value))
 const planHistory: Ref<any[]> = ref([])
 const actualHistory: Ref<any[]> = ref([])
 const planHistoryLoading = ref(false)
@@ -706,40 +698,29 @@ const focusedProperty: Ref<any> = ref({})
 
 const updatedPropValue = ref('')
 
-const targetIndividualReleases: ComputedRef<any> = computed((): any => {
-    let deployedRls = []
-    if (updatedInstance.value && updatedInstance.value.targetReleases && updatedInstance.value.targetReleases.length) {
-        deployedRls = parseDeployedReleases(updatedInstance.value.targetReleases)
-    }
-    return deployedRls
-})
-
-const deployedReleases: ComputedRef<any> = computed((): any => {
-    let deployedRls = []
-    if (updatedInstance.value && updatedInstance.value.releases && updatedInstance.value.releases.length) {
-        deployedRls = parseDeployedReleases(updatedInstance.value.releases)
-    }
-    return deployedRls
-})
-
+// The release rows of the two release tables, before the namespace filter:
+// the totals of the title counts.
+const allTargetRows: ComputedRef<any[]> = computed((): any[] =>
+    parseDeployedReleases((updatedInstance.value && updatedInstance.value.targetReleases) || []))
+const allDeployedRows: ComputedRef<any[]> = computed((): any[] =>
+    parseDeployedReleases((updatedInstance.value && updatedInstance.value.releases) || []))
 // Watcher-reported images whose digest is not in this org's ontology.
-// Snapshot only — refreshes on every watcher tick on the backend. Empty
+// Snapshot only -- refreshes on every watcher tick on the backend. Empty
 // when nothing unrecognised is currently running (or watcher hasn't
-// reported yet). Filtered by namespace when the same dropdown that
-// scopes Deployed Component Releases has a value selected.
-const filteredUnmatchedReleases: ComputedRef<any[]> = computed((): any[] => {
-    const list = (updatedInstance.value && updatedInstance.value.unmatchedReleases) || []
-    if (!selectedNamespace.value || selectedNamespace.value === 'ALL') return list
-    return list.filter((u: any) => u.namespace === selectedNamespace.value)
-})
+// reported yet).
+const allUnmatchedRows: ComputedRef<any[]> = computed((): any[] =>
+    (updatedInstance.value && updatedInstance.value.unmatchedReleases) || [])
 
-// Open deployment failures reported by ReARM CD. Namespace-filtered by the
-// same dropdown that scopes the other instance tables.
-const filteredDeploymentFailures: ComputedRef<any[]> = computed((): any[] => {
-    const list = (updatedInstance.value && updatedInstance.value.deploymentFailures) || []
-    if (!selectedNamespace.value || selectedNamespace.value === 'ALL') return list
-    return list.filter((f: any) => f.namespace === selectedNamespace.value)
-})
+// The four namespaced lists, each through the one filter.
+const targetIndividualReleases: ComputedRef<any[]> = computed((): any[] =>
+    filterByNamespace(allTargetRows.value, selectedNamespace.value))
+const deployedReleases: ComputedRef<any[]> = computed((): any[] =>
+    filterByNamespace(allDeployedRows.value, selectedNamespace.value))
+const filteredUnmatchedReleases: ComputedRef<any[]> = computed((): any[] =>
+    filterByNamespace(allUnmatchedRows.value, selectedNamespace.value))
+// Open deployment failures reported by ReARM CD.
+const filteredDeploymentFailures: ComputedRef<any[]> = computed((): any[] =>
+    filterByNamespace(updatedInstance.value && updatedInstance.value.deploymentFailures, selectedNamespace.value))
 
 // Unfiltered count for the tab pill -- the pill must reflect every open
 // failure regardless of the namespace filter, which only scopes the table.
@@ -872,21 +853,8 @@ const cluster: ComputedRef<any> = computed((): any => {
 if(!isWritable && cluster.value && cluster.value.uuid && cluster.value.uuid !== ''){
     isWritable = commonFunctions.isWritable(orguuid.value, myUser, 'INSTANCE', cluster.value.uuid)
 }
-const namespacesForDropdown: ComputedRef<any[]> = computed((): any => {
-    let retNs: any[] = []
-    const namespaces = new Set()
-    namespaces.add('ALL')
-    namespaces.add('default')
-    if (updatedInstance.value && updatedInstance.value.releases && updatedInstance.value.releases.length) {
-        updatedInstance.value.releases.forEach((dr: any) => {
-            namespaces.add(dr.namespace)
-        })
-    }
-    if (namespaces.size) {
-        retNs = Array.from(namespaces).map(n => {return {key: n, label: n}})
-    }
-    return retNs
-})
+// ALL, default and the namespaces of every list the filter applies to.
+const namespaceFilterOptions = computed(() => namespaceOptions(updatedInstance.value))
 
 const knownNamespaces: ComputedRef<any[]> = computed((): any => {
     let knownNamespaces = []
@@ -1250,7 +1218,11 @@ const fetchInstance = async function() {
             })
         }
     }
+    // The selection outlives a read of the same instance only: compare the
+    // uuid strings before the answer replaces the instance shown.
+    const sameInstance = !!updatedInstance.value?.uuid && updatedInstance.value.uuid === updatedInstancePrep.uuid
     updatedInstance.value = updatedInstancePrep
+    selectedNamespace.value = keptNamespace(selectedNamespace.value, namespaceFilterOptions.value, sameInstance)
     // The core document replaced both release lists with shallow rows; put
     // the cached details back on the rows that are still there, then load
     // whatever the open tab is missing. Not awaited: the view is rendered
@@ -1294,23 +1266,20 @@ const linkifyCommit = function (uri: string, commit: string) {
 const parseDeployedReleases = function (releases: any) {
     const deployedRls: any[] = []
     releases.forEach((rl: any, index: number) => {
-        if (!selectedNamespace.value || selectedNamespace.value === 'ALL' ||
-            selectedNamespace.value === rl.namespace) {
-            let deployedRl = rl.releaseDetails
-            if (deployedRl) {
-                let dRlObj = {
-                    originalReleaseId: rl.release,
-                    release: deployedRl,
-                    type: rl.type,
-                    component: deployedRl.componentDetails.name,
-                    componentUuid: deployedRl.componentDetails.uuid,
-                    componentType: deployedRl.componentDetails.type,
-                    index: index,
-                    namespace: rl.namespace,
-                    state: rl.state
-                }
-                deployedRls.push(dRlObj)
+        let deployedRl = rl.releaseDetails
+        if (deployedRl) {
+            let dRlObj = {
+                originalReleaseId: rl.release,
+                release: deployedRl,
+                type: rl.type,
+                component: deployedRl.componentDetails.name,
+                componentUuid: deployedRl.componentDetails.uuid,
+                componentType: deployedRl.componentDetails.type,
+                index: index,
+                namespace: rl.namespace,
+                state: rl.state
             }
+            deployedRls.push(dRlObj)
         }
     })
     if (deployedRls) {
@@ -2357,6 +2326,9 @@ await onCreate()
 .historyFilterItem {
     display: inline-flex;
     align-items: center;
+}
+.listCount {
+    margin-left: 4px;
 }
 .historyLoading, .historyEmpty {
     padding: 16px 0;
