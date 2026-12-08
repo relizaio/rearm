@@ -1,6 +1,6 @@
 import gql from 'graphql-tag'
 import graphqlClient from './graphql'
-import { isDocumentComponent } from './agentDocumentsView'
+import { holdsDocuments, isDocumentComponent } from './agentDocumentsView'
 import { notScannableReleaseTitle, notScannableCountLabel, type ArtifactNotScannable } from './artifactScanStatus'
 import { BOM_SCAN_STATES, type BomScanState } from './celConditionBuilder'
 
@@ -128,6 +128,12 @@ export function releaseBomScanState (release: any): ReleaseBomScan | null {
  *  not-applicable      a board's document round (task RD4-11): never scanned, so
  *                      the caller shows no scan state at all — no badge and no
  *                      circles. Checked first: a document never becomes ready.
+ *
+ * A release of a DOCUMENT component (TPF-308) follows two rules. R1: whether the release is scanned at
+ * all is the server's answer: it reads not-applicable only through metrics.dtrackFetchStatus, because a
+ * document release that pins software is computed from its pins. R2: its own BOM files are never
+ * submitted, so the dtrack-pending stage, which is derived from them, is skipped for a component that
+ * holds documents (holdsDocuments).
  */
 export function getReleaseScanStatus (release: any, dtrackConfigured: boolean): ReleaseScanStatus {
     if (isScanNotApplicable(release)) {
@@ -143,7 +149,7 @@ export function getReleaseScanStatus (release: any, dtrackConfigured: boolean): 
         }
     }
     const rejected = release?.lifecycle === 'REJECTED'
-    if (dtrackConfigured) {
+    if (dtrackConfigured && !holdsDocuments(release?.componentDetails)) {
         const hasDtrackPending = artifacts.some((a) => isBomDtrackPending(a))
         if (hasDtrackPending) {
             if (rejected) return rejectedStatus()
@@ -179,7 +185,9 @@ export function getReleaseScanStatus (release: any, dtrackConfigured: boolean): 
 /**
  * Whether a release is outside vulnerability scanning (task RD4-11): its component
  * is a board's BOARD_DOCUMENT component, or the backend says so on the metrics it serves
- * (NOT_APPLICABLE, which also covers a legacy board's GENERIC document component).
+ * (NOT_APPLICABLE, which also covers a legacy board's GENERIC document component). Kind
+ * DOCUMENT is deliberately not tested here (R1): such a release reads not-applicable only
+ * when the server says so, since one that pins software is computed and has findings.
  */
 export function isScanNotApplicable (release: any): boolean {
     return isDocumentComponent(release?.componentDetails)
@@ -264,6 +272,23 @@ export function collectArtifactsForStatus (release: any): any[] {
         }
     }
     return out
+}
+
+/**
+ * Whether one file of a release is a document's own file that nothing scans (R2 for one file): the component holds
+ * documents, the file is a BOM, and its metrics state no scan fact at all. An artifact can be held by several
+ * releases; a file that a scanned release also holds is scanned through it, the server then states a fact about it,
+ * and the file keeps what the server says (its pill, its findings, its explainer).
+ */
+export function ownFileNotScanned (artifact: any, component: { kind?: string | null } | null | undefined): boolean {
+    if (!holdsDocuments(component)) return false
+    if (!artifact || artifact.type !== 'BOM') return false
+    const m = artifact.metrics || {}
+    if (m.firstScanned || m.lastScanned || m.dependencyTrackFullUri) return false
+    if (m.dtrackSubmissionFailed === true) return false
+    if (m.notScannable) return false
+    if (m.dtrackFetchStatus === 'FAILED') return false
+    return true
 }
 
 function isBomDtrackPending (a: any): boolean {
