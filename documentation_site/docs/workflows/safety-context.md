@@ -351,6 +351,26 @@ When a BOM document of the release could not be analysed, the release's analysed
 - a level whose package is not in the analysed SBOM is staged with the reason "Component not found in the analysed SBOM; a BOM document on this release could not be analysed", and is checked again when the SBOM is next processed ([Unmatched levels](#unmatched-levels));
 - in the release's findings, with **Group by Component** on, a package that the analysed SBOM does not list carries the tag "not in analysed SBOM".
 
+## Safety impact report {#safety-impact-report}
+
+The **Safety impact report** (ReARM Pro) is a page per release that says what the release declares about safety levels and what changed since an earlier release. Open it with the **Safety impact report** link under the heading of the release's **Safety Context** tab; the link shows when you can read the tab. The page is a record of review: it lists and groups levels, and it draws no conclusion. The decision of record stays in your risk management file.
+
+**Device picture.** The first section shows:
+
+- the current manufacturer safety class of the release's component per scheme, with the date it was declared, when you can read the component; otherwise "Your manufacturer safety class is not shown: you need read access to the component.";
+- the same most stringent level per scheme, and the same warnings, as the Safety Context tab ([The product (device) view](#product-view));
+- the number of levels uploaded on the release that are still pending review; they are not counted and are never rows;
+- one row per level the tab shows, with its package, scheme, level and who declared it. Levels are shown as declared, never as checked by ReARM: "Supplier-declared level (unverified)" for a Vendor or Third party issuer, "Self-declared level (imported, unverified)" for a Self issuer.
+
+**Changes since the baseline.** The second section compares the release with a baseline. The baseline is the latest earlier release of the same component that has a finalized FDA premarket package, on any branch. Without one, it is the previous release on the same branch; cancelled releases are skipped. A cancelled release, or a release with no earlier release and no finalized package, has no baseline, and the section says so. When you cannot read the baseline release, the section says only that it is not visible to you.
+
+- Changes are listed by kind: level removed, lowered, changed (not comparable by rank), raised or added, declared by a different issuer, or another package version with the same level. Each row shows the levels on both sides. Levels with no change are counted, not listed. "No changes" and the count of unchanged levels appear only when a baseline was compared.
+- The report is computed when you open it. Both releases are resolved with the levels recorded today and their inventories as they are today, not as they stood at the baseline. The baseline time is when the package version was finalized, or else when the baseline release was created.
+- A level the baseline release shows that was recorded after the baseline time is listed with "Baseline level recorded after the baseline", never counted as unchanged: the level that stood at the baseline is not known.
+- A component whose release is hidden from you, not evaluated, or not fully read on either side is not compared. The section gives the number of such components and the reasons.
+
+Each table lists at most 2000 rows, and each side of a change at most 20 entries, those that differ from the other side first; the page says when a list is cut. **Download JSON** saves the same report as `safety-impact-report-<release uuid>.json` (format `rearm-safety-impact-report`, version 1). It holds what the page shows you and nothing more.
+
 ## Lower levels and downgrades {#downgrades}
 
 Every level is compared, at upload and again when a reviewer accepts it, with the strictest of:
@@ -525,7 +545,7 @@ Once an installation holds SAFETY_CONTEXT artifacts, do not roll it back to a Re
 - **Reviewing.** Accept is one level at a time; reject can take a selection or a whole upload ([Rejecting several levels, and undoing an upload](#bulk-reject)). A release holds at most 10000 pending proposals.
 - **No withdrawal.** An accepted level cannot be withdrawn; it can only be replaced by a later accepted level. Undoing an upload leaves the levels it accepted automatically in force.
 - **Custom schemes have no order.** A different level of a custom scheme is always "not comparable" and is staged. Its levels are tagged `unranked scheme` and are never the most stringent level.
-- **No export or API review.** Levels cannot be exported, and no API key can read or decide them; accept and reject are UI actions of a signed-in user.
+- **No export or API review.** Levels cannot be exported, except as part of the [Safety impact report](#safety-impact-report) JSON download, and no API key can read or decide them; accept and reject are UI actions of a logged-in user.
 - **Resource group scope.** A Resource group scope is not supported.
 
 ## Worked example: IEC 62304 {#worked-example-iec-62304}
