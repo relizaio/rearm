@@ -1,11 +1,19 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { useSbomComponentsPaging } from './useSbomComponentsPaging'
+import { SBOM_COMPONENTS_PAGE_QUERY, SBOM_COMPONENTS_PAGE_QUERY_FULL, resetSbomTableLatchForTests } from './sbomComponentsQuery'
+import { SAFETY_FILTER_REFUSED_TEXT } from './sbomComponentColumns'
+
+beforeEach(() => { resetSbomTableLatchForTests() })
+
+// The table load goes through the drift fallback (SAFE-71), a few promise hops deeper than the plain
+// query was: settle them all before asserting.
+const flush = async (n = 6) => { for (let i = 0; i < n; i++) await Promise.resolve() }
 
 /** A client whose responses are resolved by the test, so ordering is explicit. */
 function deferredClient () {
-    const pending: Array<{ vars: any, resolve: (v: any) => void, reject: (e: any) => void }> = []
+    const pending: Array<{ vars: any, doc: any, resolve: (v: any) => void, reject: (e: any) => void }> = []
     const query = vi.fn((opts: any) => new Promise((resolve, reject) => {
-        pending.push({ vars: opts.variables, resolve, reject })
+        pending.push({ vars: opts.variables, doc: opts.query, resolve, reject })
     }))
     return { client: { query } as any, pending, query }
 }
@@ -26,22 +34,29 @@ describe('useSbomComponentsPaging request fencing', () => {
 
         p.load()
         pending[0].resolve(page([row('a1'), row('a2')], 99, 'ca2', true))
-        await Promise.resolve(); await Promise.resolve()
+        await flush()
         expect(p.items.value.map((r: any) => r.uuid)).toEqual(['a1', 'a2'])
 
         const more = p.loadMore()            // issued under ALL
         p.filter.value = 'UNATTESTED'
         p.onFilterChange()                   // replaces the list
-        pending[2].resolve(page([row('u1')], 5, 'cu1', false))
-        await Promise.resolve(); await Promise.resolve()
+        pending[2].resolve(page([row('u1')], 5, 'cu1', true))
+        await flush()
         pending[1].resolve(page([row('a3')], 99, 'ca3', true))   // the stale one, last
         await more
         await Promise.resolve()
 
         expect(p.items.value.map((r: any) => r.uuid)).toEqual(['u1'])
         expect(p.totalCount.value).toBe(5)
-        expect(p.hasMore.value).toBe(false)
+        expect(p.hasMore.value).toBe(true)
         expect(p.appliedFilter.value).toBe('UNATTESTED')
+        // SAFE-71 F-7 (REQ-7117): the superseded "Load more" left the button busy for good.
+        expect(p.loadingMore.value).toBe(false)
+        p.loadMore()
+        await Promise.resolve()
+        expect(pending).toHaveLength(4)
+        expect(pending[3].vars.after).toBe('cu1')
+        expect(pending[3].vars.attestation).toBe('UNATTESTED')
     })
 
     it('keeps the last-ISSUED search when two resolve out of order', async () => {
@@ -57,9 +72,9 @@ describe('useSbomComponentsPaging request fencing', () => {
 
         // The FIRST request resolves last.
         pending[1].resolve(page([row('jackson-1')], 1, null, false))
-        await Promise.resolve(); await Promise.resolve()
+        await flush()
         pending[0].resolve(page([row('log4j-1')], 1, null, false))
-        await Promise.resolve(); await Promise.resolve()
+        await flush()
 
         expect(p.items.value.map((r: any) => r.uuid)).toEqual(['jackson-1'])
         expect(p.appliedSearch.value).toBe('jackson')
@@ -76,7 +91,7 @@ describe('useSbomComponentsPaging request fencing', () => {
         current = 'rel-B'
         p.reset()
         pending[0].resolve(page([row('from-A')], 7, null, false))
-        await Promise.resolve(); await Promise.resolve()
+        await flush()
 
         expect(p.items.value).toEqual([])
         expect(p.loaded.value).toBe(false)
@@ -88,7 +103,7 @@ describe('useSbomComponentsPaging request fencing', () => {
         const p = useSbomComponentsPaging({ client, releaseUuid: () => 'rel-1', onError: vi.fn() })
         p.load()
         pending[0].resolve(page([row('a1')], 312, 'c1', true))
-        await Promise.resolve(); await Promise.resolve()
+        await flush()
         expect(p.totalCount.value).toBe(312)
 
         p.reset()
@@ -146,12 +161,12 @@ describe('useSbomComponentsPaging failure handling', () => {
         const p = useSbomComponentsPaging({ client, releaseUuid: () => 'rel-1', onError })
         p.load()
         pending[0].resolve(page([row('a1'), row('a2')], 2, null, false))
-        await Promise.resolve(); await Promise.resolve()
+        await flush()
 
         p.filter.value = 'UNATTESTED'
         p.onFilterChange()
         pending[1].reject(new Error('boom'))
-        await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+        await flush()
 
         expect(p.items.value).toEqual([])
         expect(p.failed.value).toBe(true)
@@ -163,7 +178,7 @@ describe('useSbomComponentsPaging failure handling', () => {
         const p = useSbomComponentsPaging({ client, releaseUuid: () => 'rel-1', onError: vi.fn() })
         p.load()
         pending[0].resolve(page([row('a1')], 9, null, true))
-        await Promise.resolve(); await Promise.resolve()
+        await flush()
         expect(p.hasMore.value).toBe(true)
 
         await p.loadMore()
@@ -175,7 +190,7 @@ describe('useSbomComponentsPaging failure handling', () => {
         const p = useSbomComponentsPaging({ client, releaseUuid: () => 'rel-1', onError: vi.fn() })
         p.load()
         pending[0].resolve(page([row('a1')], 9, 'c1', true))
-        await Promise.resolve(); await Promise.resolve()
+        await flush()
 
         const more = p.loadMore()
         pending[1].reject(new Error('network'))
@@ -187,5 +202,391 @@ describe('useSbomComponentsPaging failure handling', () => {
         p.loadMore()
         await Promise.resolve()
         expect(pending[2].vars.after).toBe('c1')
+    })
+})
+
+// ---- SAFE-71 u5: the findings and safety filters, the CORE fallback, the refusal and the d16 rules ----
+
+
+function fullPage (items: any[], totalCount: number, endCursor: string | null, hasMore: boolean,
+    safetyIncompleteReasons: string[] | null = []) {
+    return { data: { getReleaseSbomComponentsPage: { items, totalCount, endCursor, hasMore, safetyIncompleteReasons } } }
+}
+
+const driftError = () => Object.assign(new Error('Validation error: Cannot query field "safety"'), {
+    errors: [{ message: 'Validation error (FieldUndefined): Cannot query field "safety" on type "ReleaseSbomComponent"',
+        extensions: { classification: 'ValidationError' } }]
+})
+
+const R = { message: 'Not authorized', extensions: { classification: 'DataFetchingException' } }
+const N = {
+    message: 'The field at path \'/getReleaseSbomComponentsPage\' was declared as a non null type, but the code involved in '
+        + 'retrieving data has wrongly returned a null value.',
+    path: ['getReleaseSbomComponentsPage'],
+    extensions: { classification: 'NullValueInNonNullableField' }
+}
+const joined = (entries: any[]) => Object.assign(new Error(entries.map(e => e.message).join(', ')), { errors: entries })
+
+function setup () {
+    const c = deferredClient()
+    const onError = vi.fn()
+    const p = useSbomComponentsPaging({ client: c.client, releaseUuid: () => 'rel-1', onError })
+    return { ...c, onError, p }
+}
+
+describe('useSbomComponentsPaging findings and safety filters (SAFE-71)', () => {
+    it('a first page with reasons [] is extended and safety readable; null is not safety readable', async () => {
+        const { pending, p } = setup()
+        p.load()
+        expect(pending[0].doc).toBe(SBOM_COMPONENTS_PAGE_QUERY_FULL)
+        expect(pending[0].vars).toMatchObject({ findings: 'ALL', safety: 'ALL' })
+        pending[0].resolve(fullPage([row('a1')], 1, null, false, ['READ_CAP']))
+        await flush()
+        expect(p.extended.value).toBe(true)
+        expect(p.safetyReadable.value).toBe(true)
+        expect(p.safetyIncompleteReasons.value).toEqual(['READ_CAP'])
+
+        p.onFilterChange()
+        pending[1].resolve(fullPage([row('a1')], 1, null, false, null))
+        await flush()
+        expect(p.extended.value).toBe(true)
+        expect(p.safetyReadable.value).toBe(false)
+        expect(p.safetyIncompleteReasons.value).toEqual([])
+    })
+
+    it('a findings change reloads from the first page and replaces items and count (REQ-7104)', async () => {
+        const { pending, p } = setup()
+        p.load()
+        pending[0].resolve(fullPage([row('a1'), row('a2')], 40, 'ca2', true))
+        await flush()
+        p.findingsFilter.value = 'ANY'
+        p.onFilterChange()
+        expect(pending[1].vars).toMatchObject({ after: null, findings: 'ANY', safety: 'ALL' })
+        expect(p.appliedFindings.value).toBe('ALL')
+        expect(p.viewFiltersApplied.value).toBe(false)
+        pending[1].resolve(fullPage([row('f1')], 3, 'cf1', true))
+        await flush()
+        expect(p.items.value.map((r: any) => r.uuid)).toEqual(['f1'])
+        expect(p.totalCount.value).toBe(3)
+        expect(p.appliedFindings.value).toBe('ANY')
+        expect(p.viewFiltersApplied.value).toBe(true)
+    })
+
+    it('discards a load-more issued before the findings change; the button works after (REQ-7104, REQ-7117)', async () => {
+        const { pending, p } = setup()
+        p.load()
+        pending[0].resolve(fullPage([row('a1')], 40, 'ca1', true))
+        await flush()
+        const more = p.loadMore()
+        expect(p.loadingMore.value).toBe(true)
+        p.findingsFilter.value = 'ANY'
+        p.onFilterChange()
+        expect(p.loadingMore.value).toBe(false)
+        pending[2].resolve(fullPage([row('f1')], 3, 'cf1', true))
+        await flush()
+        pending[1].resolve(fullPage([row('a2')], 40, 'ca2', true))
+        await more
+        await flush()
+        expect(p.items.value.map((r: any) => r.uuid)).toEqual(['f1'])
+        expect(p.loadingMore.value).toBe(false)
+        expect(p.loading.value).toBe(false)
+        p.loadMore()
+        await flush()
+        expect(pending[3].vars).toMatchObject({ after: 'cf1', findings: 'ANY' })
+    })
+
+    it('a settled search during a load-more leaves the button working (REQ-7117)', async () => {
+        const c = deferredClient()
+        const p = useSbomComponentsPaging({ client: c.client, releaseUuid: () => 'rel-1', onError: vi.fn(), debounceMs: 0 })
+        p.load()
+        c.pending[0].resolve(fullPage([row('a1')], 40, 'ca1', true))
+        await flush()
+        const more = p.loadMore()
+        vi.useFakeTimers()
+        p.searchInput.value = 'log4j'
+        p.onSearchInput(); vi.advanceTimersByTime(1)
+        vi.useRealTimers()
+        expect(p.loadingMore.value).toBe(false)
+        c.pending[2].resolve(fullPage([row('s1')], 2, 'cs1', true))
+        await flush()
+        c.pending[1].resolve(fullPage([row('a2')], 40, 'ca2', true))
+        await more
+        await flush()
+        expect(p.items.value.map((r: any) => r.uuid)).toEqual(['s1'])
+        expect(p.loadingMore.value).toBe(false)
+        p.loadMore()
+        await flush()
+        expect(c.pending[3].vars).toMatchObject({ after: 'cs1', search: 'log4j' })
+    })
+
+    it('a load-more sends the applied values, not the controls (REQ-7104)', async () => {
+        const { pending, p } = setup()
+        p.findingsFilter.value = 'NONE'
+        p.load()
+        pending[0].resolve(fullPage([row('a1')], 40, 'ca1', true))
+        await flush()
+        p.findingsFilter.value = 'ANY'
+        p.safetyFilter.value = 'DECLARED'
+        p.loadMore()
+        await flush()
+        expect(pending[1].vars).toMatchObject({ after: 'ca1', findings: 'NONE', safety: 'ALL' })
+    })
+
+    it('reset sets the safety filter back and hides it, and keeps the findings filter (REQ-7105)', async () => {
+        const { pending, p } = setup()
+        p.findingsFilter.value = 'ANY'
+        p.safetyFilter.value = 'DECLARED'
+        p.load()
+        pending[0].resolve(fullPage([row('a1')], 1, null, false, ['READ_CAP']))
+        await flush()
+        expect(p.appliedSafety.value).toBe('DECLARED')
+        p.reset()
+        expect(p.safetyFilter.value).toBe('ALL')
+        expect(p.appliedSafety.value).toBe('ALL')
+        expect(p.safetyReadable.value).toBe(false)
+        expect(p.safetyIncompleteReasons.value).toEqual([])
+        expect(p.findingsFilter.value).toBe('ANY')
+        expect(p.appliedFindings.value).toBe('ANY')
+        expect(p.extended.value).toBe(true)
+    })
+
+    it('a CORE-served first page sets both filters and applied values to ALL (REQ-7103)', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => {})
+        const { pending, p } = setup()
+        p.findingsFilter.value = 'ANY'
+        p.load()
+        expect(pending[0].vars).toMatchObject({ findings: 'ANY' })
+        pending[0].reject(driftError())
+        await flush()
+        expect(pending[1].doc).toBe(SBOM_COMPONENTS_PAGE_QUERY)
+        expect(Object.keys(pending[1].vars)).not.toContain('findings')
+        pending[1].resolve(page([row('c1')], 1, null, false))
+        await flush()
+        expect(p.items.value.map((r: any) => r.uuid)).toEqual(['c1'])
+        expect(p.extended.value).toBe(false)
+        expect(p.safetyReadable.value).toBe(false)
+        expect(p.findingsFilter.value).toBe('ALL')
+        expect(p.safetyFilter.value).toBe('ALL')
+        expect(p.appliedFindings.value).toBe('ALL')
+        expect(p.appliedSafety.value).toBe('ALL')
+        vi.restoreAllMocks()
+    })
+})
+
+describe('useSbomComponentsPaging safety refusal (SAFE-71 d8, REQ-7106, REQ-7118)', () => {
+    async function servedWith (safety: 'ALL' | 'DECLARED', hasMore: boolean) {
+        const s = setup()
+        s.p.safetyFilter.value = safety
+        s.p.load()
+        s.pending[0].resolve(fullPage([row('a1')], 9, hasMore ? 'ca1' : null, hasMore))
+        await flush()
+        return s
+    }
+
+    it.each([['[R, N]', [R, N]], ['[N, R]', [N, R]]])('(a/b) a refused first page %s: reset control, one retry with ALL', async (_n, entries) => {
+        const { pending, p, onError } = await servedWith('ALL', false)
+        expect(p.safetyReadable.value).toBe(true)
+        p.safetyFilter.value = 'UNDECLARED'
+        p.onFilterChange()
+        pending[1].reject(joined(entries))
+        await flush()
+        expect(onError).toHaveBeenCalledOnce()
+        expect(onError).toHaveBeenCalledWith(SAFETY_FILTER_REFUSED_TEXT)
+        expect(p.safetyFilter.value).toBe('ALL')
+        expect(p.safetyReadable.value).toBe(false)
+        expect(p.appliedSafety.value).toBe('ALL')
+        expect(p.appliedFindings.value).toBe('ALL')
+        expect(p.items.value.map((r: any) => r.uuid)).toEqual(['a1'])
+        expect(pending).toHaveLength(3)
+        expect(pending[2].vars).toMatchObject({ safety: 'ALL', after: null })
+        pending[2].resolve(fullPage([row('r1')], 1, null, false, null))
+        await flush()
+        expect(p.appliedSafety.value).toBe('ALL')
+        expect(p.items.value.map((r: any) => r.uuid)).toEqual(['r1'])
+        expect(onError).toHaveBeenCalledOnce()
+    })
+
+    it.each([['[R, N]', [R, N]], ['[N, R]', [N, R]]])('(c/d) a refused load-more %s: applied stays until the retry answers', async (_n, entries) => {
+        const { pending, p, onError } = await servedWith('DECLARED', true)
+        expect(p.appliedSafety.value).toBe('DECLARED')
+        const more = p.loadMore()
+        expect(pending[1].vars).toMatchObject({ safety: 'DECLARED', after: 'ca1' })
+        pending[1].reject(joined(entries))
+        await more
+        await flush()
+        expect(onError).toHaveBeenCalledOnce()
+        expect(onError).toHaveBeenCalledWith(SAFETY_FILTER_REFUSED_TEXT)
+        expect(p.safetyFilter.value).toBe('ALL')
+        expect(p.safetyReadable.value).toBe(false)
+        expect(p.appliedSafety.value).toBe('DECLARED')
+        expect(p.viewFiltersApplied.value).toBe(true)
+        expect(pending).toHaveLength(3)
+        expect(pending[2].vars).toMatchObject({ safety: 'ALL', after: null })
+        pending[2].resolve(fullPage([row('r1')], 30, 'cr1', true, null))
+        await flush()
+        expect(p.appliedSafety.value).toBe('ALL')
+        expect(p.loading.value).toBe(false)
+        expect(p.loadingMore.value).toBe(false)
+        p.loadMore()
+        await flush()
+        expect(pending[3].vars).toMatchObject({ after: 'cr1', safety: 'ALL' })
+    })
+
+    it('(e) a one-entry graphQLErrors refusal counts', async () => {
+        const { pending, p, onError } = await servedWith('ALL', false)
+        p.safetyFilter.value = 'DECLARED'
+        p.onFilterChange()
+        pending[1].reject({ graphQLErrors: [R] })
+        await flush()
+        expect(onError).toHaveBeenCalledWith(SAFETY_FILTER_REFUSED_TEXT)
+        expect(pending[2].vars).toMatchObject({ safety: 'ALL' })
+    })
+
+    it('(f) a refusal with safety ALL reports Not authorized once, no retry (REQ-7120)', async () => {
+        const { pending, p, onError } = await servedWith('ALL', true)
+        p.onFilterChange()
+        pending[1].reject(joined([R, N]))
+        await flush()
+        expect(onError).toHaveBeenCalledOnce()
+        expect(onError).toHaveBeenCalledWith('Not authorized')
+        expect(pending).toHaveLength(2)
+        expect(p.failed.value).toBe(true)
+    })
+
+    it('(f) the same on a load-more with safety ALL, [N, R]', async () => {
+        const { pending, p, onError } = await servedWith('ALL', true)
+        const more = p.loadMore()
+        pending[1].reject(joined([N, R]))
+        await more
+        expect(onError).toHaveBeenCalledOnce()
+        expect(onError).toHaveBeenCalledWith('Not authorized')
+        expect(pending).toHaveLength(2)
+    })
+
+    it('(f) a plain Error reports its message', async () => {
+        const { pending, p, onError } = await servedWith('ALL', false)
+        p.onFilterChange()
+        pending[1].reject(new Error('boom'))
+        await flush()
+        expect(onError).toHaveBeenCalledWith('boom')
+    })
+
+    it('(g) another server error with a non-ALL safety takes the error path, no retry', async () => {
+        const { pending, p, onError } = await servedWith('ALL', false)
+        p.safetyFilter.value = 'UNDECLARED'
+        p.onFilterChange()
+        pending[1].reject(joined([N, { message: 'Something else' }]))
+        await flush()
+        expect(onError).toHaveBeenCalledOnce()
+        expect(onError).toHaveBeenCalledWith('Something else')
+        expect(pending).toHaveLength(2)
+        expect(p.safetyFilter.value).toBe('UNDECLARED')
+    })
+
+    it('a stale load-more failure reports nothing (REQ-7120)', async () => {
+        const { pending, p, onError } = await servedWith('ALL', true)
+        const more = p.loadMore()
+        p.findingsFilter.value = 'ANY'
+        p.onFilterChange()
+        pending[1].reject(new Error('late'))
+        await more
+        await flush()
+        expect(onError).not.toHaveBeenCalled()
+    })
+})
+
+describe('useSbomComponentsPaging load-more of another shape (SAFE-71 S-2, REQ-7119)', () => {
+    it('CORE answering a load-more is not appended; the list reloads as CORE', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => {})
+        const { pending, p, onError } = setup()
+        p.findingsFilter.value = 'ANY'
+        p.load()
+        pending[0].resolve(fullPage([row('a1')], 9, 'ca1', true))
+        await flush()
+        const more = p.loadMore()
+        pending[1].reject(driftError())
+        await flush()
+        expect(pending[2].doc).toBe(SBOM_COMPONENTS_PAGE_QUERY)
+        pending[2].resolve(page([row('c2')], 9, 'cc2', true))
+        await more
+        await flush()
+        expect(p.items.value.map((r: any) => r.uuid)).toEqual(['a1'])
+        expect(onError).not.toHaveBeenCalled()
+        expect(pending).toHaveLength(4)
+        expect(pending[3].doc).toBe(SBOM_COMPONENTS_PAGE_QUERY)
+        expect(pending[3].vars.after).toBeNull()
+        pending[3].resolve(page([row('c1')], 9, null, false))
+        await flush()
+        expect(p.items.value.map((r: any) => r.uuid)).toEqual(['c1'])
+        expect(p.extended.value).toBe(false)
+        expect(p.findingsFilter.value).toBe('ALL')
+        expect(p.safetyFilter.value).toBe('ALL')
+        expect(p.appliedFindings.value).toBe('ALL')
+        expect(p.appliedSafety.value).toBe('ALL')
+        vi.restoreAllMocks()
+    })
+
+    it('a FULL load-more whose reasons turned null is not appended; the reload is not safety readable', async () => {
+        const { pending, p, onError } = setup()
+        p.load()
+        pending[0].resolve(fullPage([row('a1')], 9, 'ca1', true, []))
+        await flush()
+        expect(p.safetyReadable.value).toBe(true)
+        const more = p.loadMore()
+        pending[1].resolve(fullPage([row('a2')], 9, 'ca2', true, null))
+        await more
+        await flush()
+        expect(p.items.value.map((r: any) => r.uuid)).toEqual(['a1'])
+        expect(onError).not.toHaveBeenCalled()
+        expect(pending[2].vars.after).toBeNull()
+        pending[2].resolve(fullPage([row('a1')], 9, 'ca1', true, null))
+        await flush()
+        expect(p.safetyReadable.value).toBe(false)
+        expect(p.loadingMore.value).toBe(false)
+    })
+})
+
+describe('useSbomComponentsPaging failed first page under the new filters (REQ-7115)', () => {
+    it('a network error clears the list and applies the sent findings value', async () => {
+        const { pending, p, onError } = setup()
+        p.load()
+        pending[0].resolve(fullPage([row('a1')], 1, null, false))
+        await flush()
+        p.findingsFilter.value = 'ANY'
+        p.onFilterChange()
+        pending[1].reject(new Error('Failed to fetch'))
+        await flush()
+        expect(p.items.value).toEqual([])
+        expect(p.appliedFindings.value).toBe('ANY')
+        expect(p.appliedSafety.value).toBe('ALL')
+        expect(p.viewFiltersApplied.value).toBe(true)
+        expect(p.failed.value).toBe(true)
+        expect(onError).toHaveBeenCalledOnce()
+        expect(onError).toHaveBeenCalledWith('Failed to fetch')
+        expect(pending).toHaveLength(2)
+    })
+
+    it('a non-refusal server error with safety DECLARED applies DECLARED and keeps safetyReadable', async () => {
+        const { pending, p } = setup()
+        p.load()
+        pending[0].resolve(fullPage([row('a1')], 1, null, false, []))
+        await flush()
+        p.safetyFilter.value = 'DECLARED'
+        p.onFilterChange()
+        pending[1].reject(joined([{ message: 'Internal error' }]))
+        await flush()
+        expect(p.appliedSafety.value).toBe('DECLARED')
+        expect(p.safetyReadable.value).toBe(true)
+        expect(p.extended.value).toBe(true)
+        expect(pending).toHaveLength(2)
+    })
+
+    it('viewFiltersApplied follows the applied values, not the controls', async () => {
+        const { pending, p } = setup()
+        p.load()
+        pending[0].resolve(fullPage([row('a1')], 1, null, false))
+        await flush()
+        p.findingsFilter.value = 'NONE'
+        expect(p.viewFiltersApplied.value).toBe(false)
     })
 })
