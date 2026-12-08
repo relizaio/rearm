@@ -90,6 +90,10 @@
                 <n-alert v-if="levelChangeMoved" type="warning" :show-icon="false" data-testid="safety-level-change-moved">
                     When it was uploaded this level compared as {{ current.levelChange }}; against the current level it is now {{ ctx.levelChange }}.
                 </n-alert>
+                <n-alert v-if="rejectedOnOtherVersionText(current)" type="warning" :show-icon="false" class="safety-wrap"
+                    data-testid="safety-accept-rejected-other-version">
+                    {{ rejectedOnOtherVersionText(current) }}
+                </n-alert>
                 <n-alert v-if="current.conflictFlag" type="warning" :show-icon="false">
                     Another declaration for this component and scheme disagrees with this one.
                 </n-alert>
@@ -172,13 +176,14 @@ import Swal from 'sweetalert2'
 import graphqlClient from '@/utils/graphql'
 import commonFunctions from '@/utils/commonFunctions'
 import { graphqlRefusalText } from '@/utils/graphqlErrorText'
-import { LEVEL_CHANGE_HELP, PENDING_HELP, WHY_HELP, columnsScrollX } from '@/utils/safetyContextView'
+import { LEVEL_CHANGE_HELP, PENDING_HELP, REJECTED_OTHER_VERSION_HELP, WHY_HELP, columnsScrollX } from '@/utils/safetyContextView'
+import { loadWithSchemaDriftFallback, withoutAdditiveFields } from '@/utils/graphqlDriftFallback'
 import {
     ACCEPT_SAFETY_PROPOSAL, BASELINE_CHANGED_TEXT, COMPARED_WITH_LABELS, DECLARED_NOT_VERIFIED,
     GET_RELEASE_SBOM_COMPONENT_CHOICES, GET_SAFETY_DECISION_CONTEXT, GET_SAFETY_PROPOSALS, GET_SAFETY_PROPOSALS_BY_RELEASE,
     MAX_BULK_REJECT, MAX_BULK_REJECT_TEXT, REJECT_SAFETY_PROPOSAL, REJECT_SAFETY_PROPOSALS, baselineAcceptedText,
     bulkRejectDocumentText, bulkRejectResultLines, bulkRejectSelectionText, notPendingStatus, proposalStatusText,
-    scopeLabel, sourceReleaseHref, sourceReleaseLabel, stagedReason
+    rejectedOnOtherVersionText, scopeLabel, sourceReleaseHref, sourceReleaseLabel, stagedReason
 } from '@/graphql/safetyContext'
 import SafetyContextSourceModal from './SafetyContextSourceModal.vue'
 import { renderComponentCell } from './safetyComponentCell'
@@ -201,6 +206,8 @@ const loading = ref(false)
 const loadError = ref<string | null>(null)
 const PAGE_LIMIT = 500
 const truncated = computed(() => proposals.value.length >= PAGE_LIMIT)
+const PROPOSALS_CORE = withoutAdditiveFields(GET_SAFETY_PROPOSALS)
+const PROPOSALS_BY_RELEASE_CORE = withoutAdditiveFields(GET_SAFETY_PROPOSALS_BY_RELEASE)
 // Only the latest request may write the list: a slow earlier response must not overwrite a newer tab.
 let requestSeq = 0
 
@@ -209,23 +216,28 @@ async function fetchProposals () {
     const seq = ++requestSeq
     loading.value = true
     try {
+        // SAFE-72: a backend without the note's field serves the core document; the rows show without notes.
         if (props.releaseUuid) {
-            const r = await graphqlClient.query({
-                query: GET_SAFETY_PROPOSALS_BY_RELEASE,
+            const r = await loadWithSchemaDriftFallback(graphqlClient, {
+                fullQuery: GET_SAFETY_PROPOSALS_BY_RELEASE,
+                coreQuery: PROPOSALS_BY_RELEASE_CORE,
                 variables: { org: org.value, release: props.releaseUuid, limit: PAGE_LIMIT },
+                extractPath: (d: any) => d?.getSafetyContextProposalsByRelease,
                 fetchPolicy: 'network-only'
             })
             if (seq === requestSeq) {
-                proposals.value = (r.data as any)?.getSafetyContextProposalsByRelease ?? []
+                proposals.value = r.data ?? []
                 loadError.value = null
             }
         } else {
-            const r = await graphqlClient.query({
-                query: GET_SAFETY_PROPOSALS,
+            const r = await loadWithSchemaDriftFallback(graphqlClient, {
+                fullQuery: GET_SAFETY_PROPOSALS,
+                coreQuery: PROPOSALS_CORE,
                 variables: { org: org.value, status: statusFilter.value, limit: PAGE_LIMIT },
+                extractPath: (d: any) => d?.getSafetyContextProposals,
                 fetchPolicy: 'network-only'
             })
-            if (seq === requestSeq) proposals.value = (r.data as any)?.getSafetyContextProposals ?? []
+            if (seq === requestSeq) proposals.value = r.data ?? []
         }
         if (seq === requestSeq) checked.value = []
     } catch (err: any) {
@@ -486,10 +498,26 @@ const columns = computed(() => {
             title: 'Level',
             key: 'levelRaw',
             width: 120,
-            render: (r: any) => h('span', {}, [
-                h('strong', {}, r.levelNormalized || r.levelRaw),
-                h('span', { class: 'text-muted' }, ` (${r.schemeKey})`)
-            ])
+            render: (r: any) => {
+                const level = h('span', {}, [
+                    h('strong', {}, r.levelNormalized || r.levelRaw),
+                    h('span', { class: 'text-muted' }, ` (${r.schemeKey})`)
+                ])
+                const hint = rejectedOnOtherVersionText(r)
+                if (!hint) return level
+                // SAFE-72: inline style, not the scoped safety-wrap class (the data table renders this cell).
+                return [level, h('div', { 'data-testid': 'safety-rejected-other-version',
+                    style: 'font-size: 12px; margin-top: 2px; white-space: normal; word-break: break-word;' }, [
+                    hint, ' ',
+                    h(SafetyHelpTip, null, {
+                        trigger: () => h(NIcon, { size: 14, 'data-testid': 'safety-rejected-other-version-help',
+                            'aria-label': 'About this note', style: 'vertical-align: middle; cursor: help;' },
+                        { default: () => h(InfoCircle) }),
+                        default: () => h('span', { 'data-testid': 'safety-rejected-other-version-help-text' },
+                            REJECTED_OTHER_VERSION_HELP)
+                    })
+                ])]
+            }
         },
         {
             title: 'Change',

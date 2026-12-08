@@ -201,6 +201,11 @@ export const PENDING_HELP = 'Pending: waiting for a reviewer to accept or reject
 export const WHY_HELP = 'Why the level was staged for review (held until a reviewer accepts or rejects it) or accepted'
     + ' automatically. "Staged by the upload\'s import mode" means the upload asked for every level to be reviewed.'
 
+/** SAFE-72: the help beside the note that a level was rejected on an earlier version of the same package. */
+export const REJECTED_OTHER_VERSION_HELP = 'A reviewer rejected this level for an earlier version of the same package,'
+    + ' and that rejection still holds there. It does not change how this version is decided: each package version is'
+    + ' reviewed on its own. Only rejections you can read are counted.'
+
 /** The line under the table when the server holds more rows than it sent; null otherwise. */
 export function showingText (received: number, totalRows: number | null | undefined): string | null {
     return totalRows != null && totalRows > received ? `Showing the first ${received} of ${totalRows} rows.` : null
