@@ -278,6 +278,15 @@ describe('hash-publishing hint (T-5)', () => {
             + ' hash for every package file, so the hash can usually be given. Regenerate the SBOM with hashes (most'
             + ' generators have a setting for it) and upload it again; justify only what still has no hash.')
     })
+    it('while the package registry lookups are on, one clause names them (FDAW-171 3.6, FDAW-168 3.11)', () => {
+        const rows = [row('pkg:npm/n@1')]
+        expect(ecosystemHashHint(hashPublishingCounts(rows), true)).toBe('npm (1): these registries publish a hash for'
+            + ' every package file, so the hash can usually be given. Regenerate the SBOM with hashes (most generators'
+            + ' have a setting for it) and upload it again, or use Look up in package registries below for npm, PyPI'
+            + ' and Maven Central; justify only what still has no hash.')
+        expect(ecosystemHashHint(hashPublishingCounts(rows), false)).toBe(ecosystemHashHint(hashPublishingCounts(rows)))
+        expect(ecosystemHashHint([], true)).toBeNull()
+    })
 })
 
 describe('loadReleaseNeeds (T-6)', () => {

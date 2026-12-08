@@ -9,12 +9,12 @@ RUN npm ci --ignore-scripts
 COPY ./ .
 # Trust-store probe: the node that ran npm ci refuses the compromised chains.
 RUN node ci/trust-gate/trust-gate.mjs
-RUN echo "3a67528adf26d526ba95eb99ba8ff7cf2782fd11fcb4f0500d86c2122b39d9ed  docs/workflows/readiness-rules.md" > /tmp/readiness-rules.sha256 && sha256sum -c /tmp/readiness-rules.sha256
-RUN echo "48fc9e951f8bd21548ef7f8ebd7addb3ca206e8ea9d0ae87cbdda42f11857a70  docs/workflows/regulated-output-changes.md" > /tmp/regulated-output-changes.sha256 && sha256sum -c /tmp/regulated-output-changes.sha256
+RUN echo "918b6977c2c02c18ac35217d111433150c2788143bbb51239025a2eb902820eb  docs/workflows/readiness-rules.md" > /tmp/readiness-rules.sha256 && sha256sum -c /tmp/readiness-rules.sha256
+RUN echo "ddef325569de252d442381e013fb6d8c202fb1ed258f48554a6ca65ee0cba9ea  docs/workflows/regulated-output-changes.md" > /tmp/regulated-output-changes.sha256 && sha256sum -c /tmp/regulated-output-changes.sha256
 RUN node --test ci/regulated-outputs/regulated-outputs.test.mjs
 RUN node ci/regulated-outputs/regulated-outputs.mjs pages
 RUN npm run docs:build
-RUN echo "dbb97073e9d7ebb3ccb1dbc1fc25bee9f750981b05b9d2f720f40b8cc4981b2c  docs/workflows/fda-checker-rules.md" > /tmp/rules.sha256 && sha256sum -c /tmp/rules.sha256
+RUN echo "33567b9a8b2a7ff0875352d0204c5061bb5cb51c3f53259f83635a134eb02b70  docs/workflows/fda-checker-rules.md" > /tmp/rules.sha256 && sha256sum -c /tmp/rules.sha256
 RUN test ! -e ci/regulated-outputs/regulated-outputs.mjs || node --input-type=module -e "import { PAGES, NOT_COMPARED } from './ci/regulated-outputs/regulated-outputs.mjs'; if (PAGES['fda-checker-rules'] !== 'docs/workflows/fda-checker-rules.md' || Object.hasOwn(NOT_COMPARED, 'fda-checker-rules')) { console.error('docs/workflows/fda-checker-rules.md is in this documentation: ci/regulated-outputs/regulated-outputs.mjs must map fda-checker-rules to it in PAGES and leave it out of NOT_COMPARED (FDAW-125)'); process.exit(1) }"
 
 FROM nginx:1.31.8-alpine3.24-slim@sha256:f45171d36c76a8b2f5ef97108a3a8a2294248a6578a0a180edc2d78f7d2edc26 AS artifact-stage

@@ -22,7 +22,7 @@ import submissionQueries from './submissionQueries'
 import { PACKAGE_SELECTION_OPTIONS, PACKAGE_VEX_FORMAT_OPTIONS, regulatoryPackagesAvailable } from './packageSettings'
 import {
     PART_SKIP_REASON_LABELS, SUBMISSION_PART_OUTCOME_LABELS, SUBMISSION_STATE_LABELS,
-    submissionsAvailable, SUBMISSION_ACT_KIND_LABELS, NEW_VERSION_REASON_LABELS, DRAFT_STATE_LABELS, DRAFT_JOB_STATE_LABELS,
+    submissionsAvailable, SUBMISSION_ACT_KIND_LABELS, DOCUMENTATION_LEVEL_LABELS, NEW_VERSION_REASON_LABELS, DRAFT_STATE_LABELS, DRAFT_JOB_STATE_LABELS,
 } from './submissions'
 import { eventTypeOptions } from './notificationsCommon'
 import { SBOM_PROFILE_FIELDS, sbomBuiltInDefaults, sbomProfileInput } from './sbomProfile'
@@ -332,12 +332,17 @@ const ceMutation = (name: string) => Boolean(ceSchema.getMutationType()?.getFiel
 // The CE canary of each submission document (FDAW-32 3.2): the CE catch-up turns them true with no UI edit.
 const ceHeadsCanary = () => ceServesSubmissions() && ceFieldOf('Submission', 'lastAct') && ceFieldOf('SubmissionVersion', 'confirmations')
     && ceFieldOf('SubmissionVersion', 'checkSummary')
+// FDAW-230: the release's heads read selects the versions' documentation level, which the CE schema gains with the
+// end-of-board CE sync
+const ceReleaseHeadsCanary = () => ceHeadsCanary() && ceFieldOf('SubmissionVersion', 'documentationLevel')
 // FDAW-173: the draft reads select its acts' reason fields, which the CE schema gains with the end-of-board CE sync
 const ceDraftCanary = () => ceFieldOf('DraftBuild', 'diff') && ceFieldOf('SubmissionDraft', 'changesSinceBuild')
     && ceFieldOf('SubmissionAct', 'previousReasonText')
+    // FDAW-230: and the draft's and its acts' documentation level
+    && ceFieldOf('SubmissionDraft', 'documentationLevel') && ceFieldOf('SubmissionAct', 'previousDocumentationLevel')
 const SUBMISSION_CANARIES: Record<string, () => boolean> = {
     SubmissionsOfComponentGql: ceHeadsCanary,
-    SubmissionsOfReleaseGql: ceHeadsCanary,
+    SubmissionsOfReleaseGql: ceReleaseHeadsCanary,
     SubmissionVersionCheckRerunGql: () => ceFieldOf('Query', 'submissionVersionCheckRerun'),
     ReleaseDraftsGql: ceDraftCanary,
     DraftGql: ceDraftCanary,
@@ -446,6 +451,8 @@ describe('SBOM profile, package settings and submission documents (TEA-30) and t
         expect(Object.keys(NEW_VERSION_REASON_LABELS)).toEqual(enumValuesOf(proSchema!, 'NewVersionReason'))
         expect(Object.keys(DRAFT_STATE_LABELS)).toEqual(enumValuesOf(proSchema!, 'SubmissionDraftState'))
         expect(Object.keys(DRAFT_JOB_STATE_LABELS)).toEqual(enumValuesOf(proSchema!, 'DraftBuildState'))
+        // FDAW-230: the documentation level's labels in the Pro enum's order
+        expect(Object.keys(DOCUMENTATION_LEVEL_LABELS)).toEqual(enumValuesOf(proSchema!, 'FdaDocumentationLevel'))
         expect(keys(SUBMISSION_PART_OUTCOME_LABELS)).toEqual(enumValuesOf(proSchema!, 'SubmissionPartOutcome').sort())
         expect(keys(PART_SKIP_REASON_LABELS)).toEqual(enumValuesOf(proSchema!, 'PartSkipReason').sort())
         expect(PACKAGE_SELECTION_OPTIONS.map(o => o.value).sort()).toEqual(enumValuesOf(proSchema!, 'PackagePartSelection').sort())
@@ -492,10 +499,12 @@ const SUBMISSION_KEYS = ['SubmissionsOfComponentGql', 'SubmissionsOfReleaseGql',
     // FDAW-10 3.7: the four acts on a Final or Sent head, appended so the first eighteen keep their places
     'RecordSubmissionSentGql', 'AddFdaNumberGql', 'AddTimelineEntryGql', 'WithdrawSubmissionGql',
     // FDAW-173 3.3: Change reason, appended so the others keep their places
-    'ChangeDraftReasonGql']
+    'ChangeDraftReasonGql',
+    // FDAW-230 3.7: Edit documentation level, appended last
+    'ChangeDraftDocumentationLevelGql']
 const ACT_MUTATIONS = ['StartDraftGql', 'RebuildDraftGql', 'DiscardDraftGql', 'ConfirmDraftGql', 'ReturnDraftToEditingGql',
     'FinalizeDraftGql', 'CancelSubmissionGql', 'RecordSubmissionSentGql', 'AddFdaNumberGql', 'AddTimelineEntryGql',
-    'WithdrawSubmissionGql', 'ChangeDraftReasonGql']
+    'WithdrawSubmissionGql', 'ChangeDraftReasonGql', 'ChangeDraftDocumentationLevelGql']
 // The four words of the one-click surface, spelled in parts so that row 11 (c)'s grep over ui/src finds none of
 // them, this spec included. withdrawSubmission is served again since FDAW-10 (a Sent version, with its date).
 const GONE_WORDS = ['lastAct' + 'Kind', 'create' + 'Submission', 'resubmit' + 'Submission', 'submission' + 'Preview']
@@ -509,11 +518,11 @@ const resultFields = (doc: any): string[] => doc.definitions
 describe('the draft flow submission documents (FDAW-32 row 1)', () => {
     const docs = submissionQueries as Record<string, any>
 
-    it('(b) the default export holds the twenty-three documents in order', () => {
+    it('(b) the default export holds the twenty-four documents in order', () => {
         expect(Object.keys(submissionQueries)).toEqual(SUBMISSION_KEYS)
     })
 
-    it.runIf(proSchema)('(c) each of the twenty-three validates against the Pro schema', () => {
+    it.runIf(proSchema)('(c) each of the twenty-four validates against the Pro schema', () => {
         for (const k of SUBMISSION_KEYS) expect([k, validate(proSchema!, docs[k]).map(e => e.message)]).toEqual([k, []])
     })
 
@@ -599,9 +608,14 @@ describe('SBOM profile recipe fields against the Pro schema (FDAW-46 row 24)', (
 describe('Medical device setup documents (FDAW-18)', () => {
     const SETUP_DOCS = { MEDICAL_DEVICE_SETUP_STATUS_QUERY, SET_UP_MEDICAL_DEVICE }
 
-    it('the status and the save validate against the CE schema of this checkout', () => {
+    // FDAW-264 canary: the CE mirror keeps fdaProfile until the end-of-feature ce-sync (CE sync deferred), so each
+    // document's one CE error is pinned. When this fails because CE now serves recipeStatus, turn it back into
+    // toEqual([]).
+    it('the status and the save validate against the CE schema of this checkout except recipeStatus, which the CE'
+        + ' mirror lacks until the ce-sync (FDAW-264 canary)', () => {
         for (const [name, doc] of Object.entries(SETUP_DOCS)) {
-            expect(validate(ceSchema, doc).map(e => e.message), name).toEqual([])
+            expect(validate(ceSchema, doc).map(e => e.message), name)
+                .toEqual(['Cannot query field "recipeStatus" on type "MedicalDeviceSetupStatus".'])
         }
     })
 

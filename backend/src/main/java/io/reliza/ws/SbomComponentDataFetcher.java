@@ -1125,7 +1125,7 @@ public class SbomComponentDataFetcher {
 
 	/**
 	 * The overlays of the components by key, one read (FDAW-15 3.7), each row in the map of its provenance
-	 * (FDAW-20 3.5): V117's unique key allows one row per key and provenance, so whatever order the rows were
+	 * (FDAW-20 3.5): V107's unique key allows one row per key and provenance, so whatever order the rows were
 	 * written or read in, {@code overlay} is the MANUAL row and {@code ruleOverlay} the RULE row.
 	 */
 	private OverlayRows overlaysOf(UUID orgUuid, Collection<SbomComponent> components) {

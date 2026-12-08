@@ -83,7 +83,7 @@ public final class VendoredIdentifier {
 
 	/**
 	 * The organization-uuid form a key had before FDAW-151 ({@code pkg:generic/<org uuid>/} plus the encoded
-	 * tail): for tests and the V122 migration test only, no production reader falls back to it.
+	 * tail): for tests only, no production reader falls back to it.
 	 */
 	public static String legacyKey(UUID org, String key) {
 		if (!hasMintedForm(key)) throw new IllegalArgumentException("not a minted key");

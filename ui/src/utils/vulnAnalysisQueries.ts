@@ -4,8 +4,13 @@
  * to the Update dialog, which fills its form from it and sends responses, recommendation and
  * workaround on every save: they are selected here so a save does not clear them.
  *
- * The Pro variant adds the typed assessment fields (with the residual risk conclusion of FDAW-162). The CE
- * schema has them since the CE catch-up (FDAW-194); a CE backend from before it refuses a document that selects them.
+ * The Pro variant adds the typed assessment fields (with the residual risk conclusion of FDAW-162 and the update plan
+ * of FDAW-218). The CE schema has the FDAW-162 ones since the CE catch-up (FDAW-194); a CE backend from before it
+ * refuses a document that selects them, and none has patchDisposition until the CE sync. The Pro variant also selects
+ * the withdrawal a history entry records (FDAW-219, conclusionWithdrawal), the record's conclusionRecord and each
+ * entry's stored concludedBy / concludedAt (FDAW-220), and the VEX import an entry came from (FDAW-175 3.4,
+ * importedFromArtifact and importedFromProposal), and the awareness date (FDAW-226: the record's awareness and each
+ * entry's awarenessAt, awarenessSource, awarenessReason and awarenessEdit); the CE variant does not.
  */
 export function vulnAnalysisFieldsFragment (pro: boolean): string {
     const assessment = pro
@@ -18,7 +23,52 @@ export function vulnAnalysisFieldsFragment (pro: boolean): string {
         }
         residualRiskAcceptability
         residualRiskRationale
-        riskFileReference`
+        riskFileReference
+        patchDisposition`
+        : ''
+    const withdrawal = pro
+        ? `
+        conclusionWithdrawal {
+            reason
+            withdrawnBy
+            withdrawnByName
+        }
+        concludedBy {
+            user
+            name
+        }
+        concludedAt
+        importedFromArtifact
+        importedFromProposal
+        awarenessAt
+        awarenessSource
+        awarenessReason
+        awarenessEdit {
+            editedBy
+            editedByName
+        }`
+        : ''
+    const conclusionRecord = pro
+        ? `
+    conclusionRecord {
+        concludedBy {
+            user
+            name
+        }
+        concludedByKind
+        concludedAt
+        derived
+        reconfirmationNeeded
+    }
+    awareness {
+        at
+        source
+        reason
+        derived
+        firstSeenAt
+        firstSeenSource
+        laterThanFirstSeen
+    }`
         : ''
     return `
     uuid
@@ -35,7 +85,7 @@ export function vulnAnalysisFieldsFragment (pro: boolean): string {
     severity
     responses
     recommendation
-    workaround${assessment}
+    workaround${assessment}${conclusionRecord}
     analysisHistory {
         state
         justification
@@ -44,7 +94,7 @@ export function vulnAnalysisFieldsFragment (pro: boolean): string {
         createdDate
         responses
         recommendation
-        workaround${assessment}
+        workaround${assessment}${withdrawal}
     }
     releaseDetails {
         uuid
@@ -86,3 +136,17 @@ export const CONFIRM_ORG_ASSESSMENTS_MUTATION = `mutation confirmOrgAssessmentsF
         uuid
     }
 }`
+
+/** FDAW-219: withdraw the residual risk conclusion of one record with a reason; Pro only (the CE schema has no field). */
+export function clearVulnAnalysisConclusionMutation (): string {
+    return `mutation clearVulnAnalysisConclusion($analysisUuid: ID!, $reason: String!) {
+    clearVulnAnalysisConclusion(analysisUuid: $analysisUuid, reason: $reason) {${vulnAnalysisFieldsFragment(true)}}
+}`
+}
+
+/** FDAW-226: change the awareness date of one record with a reason; Pro only (the CE schema has no field). */
+export function updateVulnAnalysisAwarenessMutation (): string {
+    return `mutation updateVulnAnalysisAwareness($analysisUuid: ID!, $date: String!, $reason: String!) {
+    updateVulnAnalysisAwareness(analysisUuid: $analysisUuid, date: $date, reason: $reason) {${vulnAnalysisFieldsFragment(true)}}
+}`
+}

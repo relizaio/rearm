@@ -413,6 +413,10 @@ type Query {
 	packageSettingsEditorView(org: ID!, scope: SettingsScope!, object: ID, kind: PackageKind!): PackageSettingsEditorView!
 	"The Medical device setup status of a product (FDAW-18): the organization's three facts, the product's own FDA_PREMARKET row and state, the must-fix lines and the pending steps (READ on the component)."
 	medicalDeviceSetupStatus(component: ID!): MedicalDeviceSetupStatus!
+	"The manufacturer-assigned safety classes of a component (READ on the component): the current class per scheme and every declaration, newest first."
+	componentSafetyClasses(component: ID!): ComponentSafetyClasses!
+	"The manufacturer-assigned safety classes of the component or product a release belongs to (READ on it), for the release Safety tab."
+	componentSafetyClassesOfRelease(release: ID!): ComponentSafetyClasses!
 	"Whether FDA premarket is offered to the organization (FDAW-164): available on the installation and switched on by the organization (READ on the organization)."
 	fdaPremarketSwitch(org: ID!): FdaPremarketSwitch!
 
@@ -1409,7 +1413,7 @@ type Mutation {
 	deleteTeaProfile(org: ID!, scope: TeaProfileScope!, object: ID): Boolean
 	"""Set how the organization is served and whether the instance hosts its .well-known/tea (TPF-142). Organization administrators. DOMAIN needs an assigned host; hosting DOMAIN needs serving DOMAIN. A mode other than NONE mints the organization TEA id in the same save when it has none (TPF-149), so the answer carries it; NONE never mints or clears the id."""
 	setTeaOrgServing(org: ID!, teaServing: TeaServing!, teaWellKnownHosting: TeaWellKnownHosting!): TeaOrgDiscovery!
-	"Save the SBOM profile of a name at a scope, wholesale (ADMIN on the scope's object)."
+	"Save the SBOM profile of a name at a scope, wholesale (ADMIN on the scope's object). The name fda is refused on ReARM Pro."
 	saveSbomProfile(org: ID!, scope: SettingsScope!, object: ID, name: String!, profile: SbomProfileInput!): SbomProfile!
 	"Remove the SBOM profile of a name at a scope; answers whether one existed. Refused while TEA publishing settings name it and it would no longer resolve there."
 	deleteSbomProfile(org: ID!, scope: SettingsScope!, object: ID, name: String!): Boolean!
@@ -1417,6 +1421,8 @@ type Mutation {
 	savePackageSettings(org: ID!, scope: SettingsScope!, object: ID, kind: PackageKind!, settings: PackageSettingsInput!): PackageSettings!
 	"The Medical device setup save (FDAW-18): the device answers (WRITE on the component), the product's FDA package settings (ADMIN on the component) and the organization steps (organization ADMIN), in one transaction; each step the caller does not clear answers NOT_AUTHORIZED with the sentence naming who completes it."
 	setUpMedicalDevice(component: ID!, setup: MedicalDeviceSetupInput!): MedicalDeviceSetupResult!
+	"Declare a manufacturer-assigned safety class on a component or product (WRITE on it). Appends one declaration; earlier ones are kept unchanged."
+	declareComponentSafetyClass(component: ID!, declaration: SafetyClassDeclarationInput!): ComponentSafetyClasses!
 	"Switch FDA premarket on or off for the organization (ADMIN on the organization). On is refused while the installation does not make it available."
 	setFdaPremarketSwitch(org: ID!, on: Boolean!): FdaPremarketSwitch!
 	"Remove the package settings of a kind at a scope; answers whether one existed (ADMIN on the scope's object)."
@@ -6469,6 +6475,15 @@ type SafetyContextReleaseView {
 	# Why the view is not complete, in this order: HIDDEN_RELEASES, CONSTITUENT_CAP, INVENTORY_PENDING,
 	# INVENTORY_NOT_ANALYSABLE, READ_CAP.
 	incompleteReasons: [SafetyViewIncompleteReason]
+	# Distinct packages (by canonical purl) in the SBOM inventories of the visible, evaluated releases of the view
+	# that are not product releases (for a release that is not a product, its own inventory). Null when READ_CAP is
+	# listed or when one of those releases has its SBOM reconcile queued.
+	inventoryComponentCount: Int
+	# Of those, the packages without a shown level declared for them (ACTIVE and not carried) in at least one of
+	# those releases that contains them. Null when inventoryComponentCount is null.
+	undeclaredComponentCount: Int
+	# When the release viewed was created, a UTC instant (RFC 3339), e.g. 2026-12-01T09:30:00Z.
+	releaseCreatedAt: String
 }
 
 # The most stringent level of one scheme in a release view.
@@ -6508,10 +6523,12 @@ enum SafetyComparedWith { SHOWN_ON_RELEASE LATEST_FOR_PACKAGE LATEST_ON_CHAIN CA
 enum SafetyVerificationStatus { UNVERIFIED }
 # NO_FINDING_ANALYSIS_WRITE: the uploading credential lacks Finding Analysis write at the import's
 # target, so the level staged. WIDE_SCOPE is historical (rows stored by earlier builds); no longer written.
+# PREVIOUSLY_REJECTED: a reviewer rejected the same level for this package version and scheme, and no
+# reviewer has accepted it since where that ends the rejection's hold, so the level staged.
 enum SafetyGateRule {
 	DOWNGRADE THIRD_PARTY_STAGE SELF_AUTO VENDOR_CUSTOM VENDOR_UNMAPPED VENDOR_DECOMPOSITION
 	VENDOR_BOTTOM VENDOR_AUTO INTRA_ASSET_CONFLICT UNMATCHED AMBIGUOUS SBOM_PENDING UNCOMPARABLE WIDE_SCOPE
-	NO_FINDING_ANALYSIS_WRITE
+	NO_FINDING_ANALYSIS_WRITE PREVIOUSLY_REJECTED
 }
 # RECHECKED_AFTER_RECONCILE: the level waited for the release's SBOM processing and was re-matched
 # when it completed. NOT_IN_RELEASE_INVENTORY: a pending level whose purl the release's last SBOM
@@ -6794,4 +6811,40 @@ input WebhookUpdateInput {
 	# the slug also changes the public webhook URL -- re-register it on
 	# the GitHub App side at the same time.
 	slug: String
+}
+
+"The schemes a manufacturer can declare a safety class in."
+enum DeclaredSafetyScheme { IEC_62304 IEC_61508 ISO_26262 }
+
+input SafetyClassDeclarationInput {
+	scheme: DeclaredSafetyScheme!
+	"A level of the scheme, for example C, SIL 2, ASIL B or QM; stored in the scheme's own spelling (Class C, SIL 2, ASIL B, QM)."
+	level: String!
+	"Why this class applies: required, at most 2048 characters."
+	reason: String!
+	"Where the risk analysis is kept: optional, one line, at most 512 characters."
+	riskFileReference: String
+}
+
+type ComponentSafetyClasses {
+	component: ID!
+	"The latest declaration of each scheme: IEC-62304, IEC-61508, ISO-26262, then any other stored scheme by name."
+	current: [DeclaredSafetyClass!]!
+	"Every declaration, newest first."
+	history: [DeclaredSafetyClass!]!
+	"Whether the caller may declare a class here now: WRITE on it, not archived, not a board document."
+	canDeclare: Boolean!
+}
+
+type DeclaredSafetyClass {
+	"The scheme key, as the Safety tab writes it (for example IEC-62304)."
+	scheme: String!
+	level: String!
+	reason: String
+	riskFileReference: String
+	declaredBy: ID
+	"The name of the user who declared it; null when that user no longer exists."
+	declaredByName: String
+	"When it was declared: a UTC RFC-3339 instant set by the server."
+	declaredAt: String
 }

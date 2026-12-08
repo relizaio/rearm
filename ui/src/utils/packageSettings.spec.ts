@@ -109,7 +109,7 @@ describe('the form and the save over two kinds (row 21)', () => {
         expect(two.description).toBe('')
         expect(two.mode).toBeNull()
         expect(packageFormFromView(view(TEST_PARTS, { parent: { status: 'NOT_FOUND', settings: null } }), 'ORGANIZATION').sbomProfile)
-            .toBe('default')
+            .toBe('fda')
     })
 
     it('FDAW-17 row 17 (c), (d): suppressed findings fill INCLUDE, a stored EXCLUDE stays, and the save sends the fill', () => {

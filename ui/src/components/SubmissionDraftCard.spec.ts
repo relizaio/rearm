@@ -4,8 +4,8 @@
 // alone: the job line, the stale banner by label, the five buttons shown, disabled and titled as the page
 // knows, the parts with a download named by the server, the diff, hostile text as text only, the sweep,
 // the still-running line, and the confirmation line by the setting as read. The card never calls the client.
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent, h } from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, h, reactive } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { NNotificationProvider } from 'naive-ui'
 
@@ -321,6 +321,36 @@ describe('SubmissionDraftCard (FDAW-32 row 7)', () => {
 
 // FDAW-16 architecture round 3, section 4 row 14: the readiness block of the card (3.8), its verbs by the two
 // facts of F-30, text 13 under the rows, and texts 9 and 16 for a build without readiness.
+// FDAW-230 T-18: the documentation level line, always shown, and its edit button for a writer while Editing
+describe('SubmissionDraftCard: the FDA documentation level (FDAW-230)', () => {
+    it('reads Not stated with none and the label with one', async () => {
+        let { w } = await mountCard()
+        expect(testid(w, 'draft-documentation-level').text()).toBe('FDA documentation level: Not stated')
+        w.unmount();
+        ({ w } = await mountCard({ draft: with_({ documentationLevel: 'ENHANCED' }) }))
+        expect(testid(w, 'draft-documentation-level').text()).toBe('FDA documentation level: Enhanced')
+        w.unmount();
+        // awaiting confirmation and a reader: the line stays
+        ({ w } = await mountCard({ draft: with_(AWAIT, { documentationLevel: 'BASIC' }), isWritable: false }))
+        expect(testid(w, 'draft-documentation-level').text()).toBe('FDA documentation level: Basic')
+        w.unmount()
+    })
+
+    it('Edit documentation level shows only for a writer while Editing and emits edit-documentation-level', async () => {
+        let { w, card } = await mountCard()
+        expect(testid(w, 'draft-edit-documentation-level').text()).toBe('Edit documentation level')
+        await testid(w, 'draft-edit-documentation-level').trigger('click')
+        expect(card().emitted('edit-documentation-level')).toEqual([[]])
+        w.unmount();
+        ({ w } = await mountCard({ isWritable: false }))
+        expect(testid(w, 'draft-edit-documentation-level').exists()).toBe(false)
+        w.unmount();
+        ({ w } = await mountCard({ draft: with_(AWAIT) }))
+        expect(testid(w, 'draft-edit-documentation-level').exists()).toBe(false)
+        w.unmount()
+    })
+})
+
 describe('SubmissionDraftCard: readiness (FDAW-16 row 14)', () => {
     const TEXT_13 = 'Fix these items, then rebuild the draft. A must-fix item without a button, or an entry a button does not list, is '
         + 'corrected in the SBOM uploaded to the release, or to the component release that carries the entry, unless its text names another place.'
@@ -454,6 +484,79 @@ describe('FDAW-172 U-2: the reason a disabled Finalize is off, as a line under t
         ({ w } = await mountCard({ busy: true }))
         expect(btn(w, 'draft-finalize').disabled).toBe(true)
         expect(testid(w, 'draft-blocked-reason').exists()).toBe(false)
+        w.unmount()
+    })
+})
+
+// FDAW-240 C-1 (FDAW-239 Finding 3): one mounted card whose draft changes in place, as the panel's re-read does after
+// an act. Under n-space the row kept stale Finalize buttons after Confirm until a reload.
+describe('FDAW-240: the action row after an act, in one mounted card', () => {
+    const ROW = '[data-testid="draft-actions"]'
+    const row = (w: any) => w.find(ROW).findAll('button').map((b: any) => b.attributes('data-testid'))
+    const labels = (w: any) => w.find(ROW).findAll('button').map((b: any) => b.text())
+    const duplicateKeyWarnings: string[] = []
+    let warn: any
+
+    // The card's props live in a reactive object the render function reads, so a change reaches the mounted card
+    // without a remount (mountCard's wrapper renders the card inside a provider, where setProps does not reach it).
+    async function mountLive (props: Record<string, any>) {
+        const live = reactive({ draft: D, secondConfirmer: false, isWritable: true, busy: false, stillRunning: false, names: NAMES,
+            currentUser: null as string | null, lifecycle: 'ASSEMBLED', head: null, ...props })
+        const w = mount(defineComponent({ render: () => h(NNotificationProvider, () => h(Card, { ...live })) }), {
+            attachTo: document.body,
+            global: { config: { warnHandler: (msg: string) => { if (msg.includes('Duplicate keys')) duplicateKeyWarnings.push(msg) } } },
+        })
+        await flushPromises()
+        const set = async (draft: any) => {
+            live.draft = draft
+            await flushPromises()
+        }
+        return { w, set }
+    }
+
+    beforeEach(() => {
+        duplicateKeyWarnings.length = 0
+        warn = vi.spyOn(console, 'warn')
+    })
+    afterEach(() => {
+        // (d) across (a) to (c): no duplicate-key warning, whether Vue sends it to the handler or to the console
+        expect(duplicateKeyWarnings).toEqual([])
+        expect(warn.mock.calls.filter((c: any[]) => String(c[0]).includes('Duplicate keys'))).toEqual([])
+        warn.mockRestore()
+    })
+
+    it('(a) second confirmer on, another member: Confirm turns the row into Return to draft, Finalize; and back', async () => {
+        const { w, set } = await mountLive({ secondConfirmer: true, currentUser: 'u2' })
+        expect(row(w)).toEqual(['draft-rebuild', 'draft-discard', 'draft-confirm'])
+        await set({ ...D, ...AWAIT })
+        expect(row(w)).toEqual(['draft-return', 'draft-finalize'])
+        expect(labels(w)).toEqual(['Return to draft', 'Finalize'])
+        expect(w.find(ROW).findAll('button')).toHaveLength(2)
+        expect(btn(w, 'draft-finalize').disabled).toBe(false)
+        await set(D)
+        expect(row(w)).toEqual(['draft-rebuild', 'draft-discard', 'draft-confirm'])
+        w.unmount()
+    })
+
+    it('(b) second confirmer on, the confirmer: the same two buttons, Finalize off with T29', async () => {
+        const { w, set } = await mountLive({ secondConfirmer: true, currentUser: 'u1' })
+        expect(row(w)).toEqual(['draft-rebuild', 'draft-discard', 'draft-confirm'])
+        await set({ ...D, ...AWAIT })
+        expect(row(w)).toEqual(['draft-return', 'draft-finalize'])
+        expect(w.find(ROW).findAll('button')).toHaveLength(2)
+        expect(btn(w, 'draft-finalize').disabled).toBe(true)
+        expect(btn(w, 'draft-finalize').getAttribute('title')).toBe(T29)
+        w.unmount()
+    })
+
+    it('(c) second confirmer off: Rebuild requested and built again keeps Rebuild, Discard, Finalize once each', async () => {
+        const { w, set } = await mountLive({ secondConfirmer: false })
+        const ids = ['draft-rebuild', 'draft-discard', 'draft-finalize']
+        expect(row(w)).toEqual(ids)
+        await set({ ...D, job: { state: 'REQUESTED', attempt: 2 }, build: null })
+        expect(row(w)).toEqual(ids)
+        await set(D)
+        expect(row(w)).toEqual(ids)
         w.unmount()
     })
 })

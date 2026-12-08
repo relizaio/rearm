@@ -13,6 +13,11 @@ import { artifactDownloadRef, ArtifactDownloadRef } from './artifactDownload'
 /** One gate, two names: the product and release pages ask this one. */
 export const submissionsAvailable = regulatoryPackagesAvailable
 
+/** FDAW-256: the package page of a release: its release page opened on the Regulatory tab. */
+export function releasePackageRoute (releaseUuid: string) {
+    return { name: 'ReleaseView', params: { uuid: releaseUuid }, query: { tab: 'regulatory' } }
+}
+
 /** Defined in fdaLabels.ts (the release History parses with it) and read here under its old name. */
 export { SUBMISSION_STATE_LABELS }
 
@@ -32,7 +37,16 @@ export const SUBMISSION_ACT_KIND_LABELS: Record<string, string> = {
     CANCEL: 'Cancelled',
     MIGRATED: 'Migrated',
     CHANGE_DRAFT_REASON: 'Draft reason changed',
+    CHANGE_DRAFT_DOCUMENTATION_LEVEL: 'Documentation level changed',
 }
+
+/** FDAW-230 3.7: the FDA documentation level a manufacturer states for a draft or version (FdaDocumentationLevel). */
+export const DOCUMENTATION_LEVEL_LABELS: Record<string, string> = {
+    BASIC: 'Basic',
+    ENHANCED: 'Enhanced',
+}
+/** FDAW-230 3.7: the text of a draft or version with no documentation level stated. */
+export const DOCUMENTATION_LEVEL_NOT_STATED = 'Not stated'
 
 /** The reason of a package's first version: offered alone without a head, never over one. */
 export const FIRST_VERSION_REASON = 'FIRST_VERSION'

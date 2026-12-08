@@ -92,6 +92,36 @@ describe('row 2 (c) draftButtons', () => {
     })
 })
 
+// FDAW-230 T-16: the FDA documentation level of a draft: its text, the mutation's variables, and its moved line
+describe('the documentation level (FDAW-230)', () => {
+    it('reads Not stated for none or a value the page does not know, else the label', () => {
+        expect(D.documentationLevelText(null)).toBe('Not stated')
+        expect(D.documentationLevelText(undefined)).toBe('Not stated')
+        expect(D.documentationLevelText('BASIC')).toBe('Basic')
+        expect(D.documentationLevelText('ENHANCED')).toBe('Enhanced')
+        expect(D.documentationLevelText('MODERATE')).toBe('Not stated')
+        expect(D.documentationLevelText('toString')).toBe('Not stated')
+        expect(D.documentationLevelText(1)).toBe('Not stated')
+    })
+    it('sends the revision the modal read and null for Not stated', () => {
+        expect(D.draftDocumentationLevelVariables(draft(), 4, 'ENHANCED')).toEqual({ draft: 'd1', expectedRevision: 4, documentationLevel: 'ENHANCED' })
+        expect(D.draftDocumentationLevelVariables(draft(), 7, null)).toEqual({ draft: 'd1', expectedRevision: 7, documentationLevel: null })
+        expect(D.draftDocumentationLevelVariables(draft(), 7, undefined)).toEqual({ draft: 'd1', expectedRevision: 7, documentationLevel: null })
+    })
+    it('names a moved doclevel line, after the displayed version', () => {
+        expect(D.draftStaleBanner(draft({ changesSinceBuild: { count: 1, fingerprintEqual: false, movedLines: ['doclevel:' + U1] } })))
+            .toEqual({ kind: 'changed', text: '1 changes since this build', labels: ['FDA documentation level changed'] })
+        expect(D.MOVED_LINE_LABELS.findIndex(([p]) => p === 'doclevel'))
+            .toBe(D.MOVED_LINE_LABELS.findIndex(([p]) => p === 'displayed') + 1)
+    })
+    it('the help says what ReARM does with the level and that it does not check it', () => {
+        expect(D.DOCUMENTATION_LEVEL_HELP).toBe("The Documentation Level of FDA's premarket guidance for device software functions (2023), "
+            + 'Basic or Enhanced, as your own risk assessment sets it. ReARM records it and prints it under the title of the cover summary '
+            + 'and the missing-information justification; it does not check it. Changing it needs a rebuild.')
+        expectSwept(D.DOCUMENTATION_LEVEL_HELP)
+    })
+})
+
 describe('row 2 others', () => {
     it('(a) moved lines', () => {
         const lines = ['support:pkg:npm/' + HOSTILE + '@1?a=b', 'disclosure:' + U1, 'artifact:' + U1 + ':' + U1,
@@ -279,6 +309,19 @@ describe('FDAW-16 row 13: readinessRows and the readiness terms of draftButtons'
         expect(b(withRows(DEVICE, PASSED), { secondConfirmer: false })).toBe('on on - - on')
         expect(b(withRows(DEVICE, PASSED), { secondConfirmer: true })).toBe('on on on - -')
     })
+    it('FDAW-227 T-18: an open uncontrolled risks row is a review row: it lists its items and refuses nothing', () => {
+        const UNCONTROLLED = { rule: 'VULN_UNCONTROLLED', severity: 'REVIEW', outcome: 'FAIL', count: 1, justified: null,
+            text: 'Uncontrolled risks in this release: 1 finding assessed as exploitable with the residual risk conclusion'
+                + ' not acceptable (uncontrolled risk)', verb: 'ASSESS_FINDINGS',
+            items: [{ key: 'CVE-2024-0001|pkg:npm/a@1|EXPLOITABLE', label: 'CVE-2024-0001 on pkg:npm/a@1',
+                detail: 'uncontrolled risk, aware since 2026-11-20 (UTC)' }] }
+        expect(D.mustFixOpen(withRows(UNCONTROLLED, PASSED))).toBe(0)
+        const v = one(UNCONTROLLED, { writable: true, canWriteOrg: true, canWriteFindingAnalysis: true })
+        expect(v.tag).toBe('Review')
+        expect(v.items).toEqual(['CVE-2024-0001 on pkg:npm/a@1 (uncontrolled risk, aware since 2026-11-20 (UTC))'])
+        expect(b(withRows(UNCONTROLLED, PASSED), { secondConfirmer: false })).toBe('on on - - on')
+        expect(b(withRows(UNCONTROLLED, PASSED), { secondConfirmer: true })).toBe('on on on - -')
+    })
     it('draftButtons: a build without readiness gives text 9, text 16 awaiting', () => {
         expect(b(draft({ readiness: null }), { secondConfirmer: false })).toBe('on on - - off(' + T9 + ')')
         expect(b(draft({ readiness: null }), { secondConfirmer: true })).toBe('on on off(' + T9 + ') - -')
@@ -302,6 +345,12 @@ describe('FDAW-172 U-1: draftBlockedLine, the reason a disabled Finalize or Conf
         expect(line(draft({ readiness: { ruleSetVersion: '1', rows: [SUPPLIER] } }), { secondConfirmer: false }))
             .toBe('Finalize is not available: Fix the must-fix items, then rebuild the draft')
         expect(D.BLOCKED_LINE_SUFFIX).toBe(' is not available: ')
+    })
+    it('FDAW-224 T-10: Finalize off when the only open row is the SBOM analysis row', () => {
+        const SBOM = { rule: 'VULN_SBOM_NOT_ANALYSED', severity: 'MUST_FIX', outcome: 'FAIL', verb: null }
+        const d = draft({ readiness: { ruleSetVersion: '10', rows: [SBOM] } })
+        expect(D.mustFixOpen(d)).toBe(1)
+        expect(line(d, { secondConfirmer: false })).toBe('Finalize is not available: Fix the must-fix items, then rebuild the draft')
     })
     it('Confirm off in EDITING with the second confirmer on and the job not built', () => {
         expect(line(draft({ job: { state: 'NONE' }, build: null }), { secondConfirmer: true })).toBe('Confirm is not available: ' + T16)

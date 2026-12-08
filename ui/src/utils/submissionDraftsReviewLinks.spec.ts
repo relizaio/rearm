@@ -29,8 +29,9 @@ describe('FDAW-173 T-12: every readiness rule has a source or says it has none',
         const known = ['SBOM_AUTHOR', 'SBOM_TIMESTAMP', 'SBOM_SUPPLIER', 'SBOM_COMPONENT_NAME', 'SBOM_VERSION', 'SBOM_HASH',
             'SBOM_IDENTIFIER', 'SBOM_RELATIONSHIP', 'SUPPORT_LEVEL', 'SUPPORT_END_DATE', 'SUPPORT_CLAIM_CONFLICT',
             'VENDORED_UNDESCRIBED', 'COVER_SUMMARY', 'DEVICE_DATES', 'OPTIONAL_PARTS_OFF', 'VULN_KEV_UNASSESSED',
-            'VULN_FINDING_UNASSESSED', 'VULN_KEV_AFFECTS_DEVICE']
-        // the parse works: at least the 18 known ids
+            'VULN_FINDING_UNASSESSED', 'VULN_KEV_AFFECTS_DEVICE', 'VULN_ORG_SCOPED_UNCONFIRMED', 'VULN_SBOM_NOT_ANALYSED',
+            'VULN_UNCONTROLLED']
+        // the parse works: at least the 21 known ids (FDAW-224 T-9: row 20; FDAW-227 T-17: row 21)
         expect(ids).toEqual(expect.arrayContaining(known))
         for (const id of ids) {
             expect(id in READINESS_SOURCES || id in READINESS_NO_SOURCE, id).toBe(true)
@@ -71,6 +72,22 @@ describe('FDAW-173 T-12: every readiness rule has a source or says it has none',
         expect(one(row('OPTIONAL_PARTS_OFF', 'FAIL', { verb: 'SOMETHING_NEW' })).review?.source).toBe('SOURCE_PACKAGE_SETTINGS')
         // a known server verb on a passing row wins over the table
         expect(one(row('SUPPORT_LEVEL', 'PASS', { verb: 'ASSESS_SUPPORT' })).review?.source).toBe('ASSESS_SUPPORT')
+    })
+
+    it('FDAW-224 T-9: an open SBOM analysis row has no verb and links to the BOM components, for a writer while Editing', () => {
+        const v = one(row('VULN_SBOM_NOT_ANALYSED', 'FAIL', { count: 1 }))
+        expect(v.verb).toBeNull()
+        expect(v.review).toEqual({ source: 'SOURCE_SBOM_COMPONENTS', disabled: false, title: '' })
+        expect(v.noSource).toBeNull()
+    })
+
+    it('FDAW-227 T-17: an open uncontrolled risks row with its verb keeps the button; without one it links to the findings', () => {
+        expect(READINESS_SOURCES.VULN_UNCONTROLLED).toBe('ASSESS_FINDINGS')
+        const v = one(row('VULN_UNCONTROLLED', 'FAIL', { severity: 'REVIEW', count: 1, verb: 'ASSESS_FINDINGS' }))
+        expect(v.verb).toBe('ASSESS_FINDINGS')
+        expect(v.review).toBeNull()
+        const linked = one(row('VULN_UNCONTROLLED', 'FAIL', { severity: 'REVIEW', count: 1 }))
+        expect(linked.review?.source).toBe('ASSESS_FINDINGS')
     })
 
     it('an unknown rule gets neither a link nor a line', () => {
@@ -158,8 +175,9 @@ describe('FDAW-173 T-13: the reason edited on the card', () => {
 
     it('the draft query reads the acts with their reason fields', () => {
         const q = readFileSync(fileURLToPath(new URL('./submissionQueries.ts', import.meta.url)), 'utf8')
+        // FDAW-230: the acts' two documentation level fields follow the reason fields
         expect(q).toContain('acts { uuid kind actedAt actor actorName reasonText reasonCategory previousReasonCategory '
-            + 'previousReasonText }')
+            + 'previousReasonText\n        documentationLevel previousDocumentationLevel }')
         expect(q).toContain('changeDraftReason(draft: $draft, expectedRevision: $expectedRevision')
     })
 })

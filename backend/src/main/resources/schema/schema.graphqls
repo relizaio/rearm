@@ -4069,6 +4069,8 @@ input ArtifactInput {
 	version: String
 	file: Upload
 	fileSce: Upload
+# How the multipart part bound to `file` was packed for transfer. GZIP: the part is the file as one gzip stream (RFC 1952, one member); the server unpacks it before anything reads the file, and stores the original. Absent, null or NONE: the part is the file itself. Must be sent in the variables of the request. Does not apply to fileSce.
+	fileCompression: UploadCompression
 	stripBom: StripBomEnum
 	digestRecords: [DigestRecordInput]
 	artifacts: [ArtifactInput]
@@ -4081,6 +4083,12 @@ input ArtifactInput {
 	vexImportMode: VexImportMode @deprecated(reason: "Use importMode; importMode wins if both are sent")
 # Override the heuristic-derived issuer class.
 	userIssuerClassOverride: IssuerClass
+}
+
+# How an uploaded file was packed for transfer (ArtifactInput.fileCompression). NONE: as it is. GZIP: one gzip member, unpacked by the server before anything reads it.
+enum UploadCompression {
+	NONE
+	GZIP
 }
 
 enum ImportMode {

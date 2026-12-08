@@ -127,18 +127,18 @@ public class SubmissionActData {
 	/** SUPERSEDED by replacement: the head whose send superseded this version (FDAW-10 3.4). */
 	@JsonProperty
 	private ReplacedBy replacedBy;
-	/** MIGRATED: the state before V108. */
+	/** MIGRATED: the state before V107. */
 	@JsonProperty
 	private SubmissionLegacyState fromState;
-	/** MIGRATED: the state V108 wrote. */
+	/** MIGRATED: the state V107 wrote. */
 	@JsonProperty
 	private SubmissionState toState;
 	@JsonProperty
 	private Integer latestVersion;
-	/** MIGRATED: sha256 of the head row before V108 (the formula is in V108's header). */
+	/** MIGRATED: sha256 of the head row before V107 (the formula is in V107's header). */
 	@JsonProperty
 	private String beforeHash;
-	/** MIGRATED: sha256 of the head row as V108 left it. */
+	/** MIGRATED: sha256 of the head row as V107 left it. */
 	@JsonProperty
 	private String afterHash;
 	/** MIGRATED from WITHDRAWN: the withdrawal triple copied from the head record. */

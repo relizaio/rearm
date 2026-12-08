@@ -15,8 +15,7 @@ import io.reliza.model.ReleaseVexVersionId;
 
 /**
  * The immutable release VEX versions (FDAW-25 3.2). A plain {@link Repository}, so it offers an insert
- * and reads only: no removal and no bulk update exist on it, and the migration's trigger refuses both from any
- * other SQL path.
+ * and reads only: no removal and no bulk update exist on it.
  */
 public interface ReleaseVexVersionRepository extends Repository<ReleaseVexVersion, ReleaseVexVersionId> {
 

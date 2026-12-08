@@ -85,6 +85,11 @@ public class SafetyContextImportService implements ArtifactImportHandler {
 	static final int MAX_PURL_CHARS = 1024;
 	/** Each asset's JSON is stored on every row it yields; larger assets refuse the import. */
 	static final int MAX_ASSET_JSON_CHARS = 64 * 1024;
+	/**
+	 * Per document, the sum over assets with at least one statement of the blueprint assumptions
+	 * that apply to the asset; a larger sum refuses the import.
+	 */
+	static final int MAX_ASSUMPTION_LINKS = 100_000;
 	/** SAFE-3 REQ-300: the status reason of a level staged while the release's SBOM reconcile is queued. */
 	static final String SBOM_PENDING_REASON = "Waiting for the release's SBOM to finish processing";
 

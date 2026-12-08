@@ -2,11 +2,17 @@
 // hand on a component row whose uploaded SBOM left them empty. The server stores them as an
 // overlay and applies them on export to empty fields only; this module holds the documents
 // and the variables rule so both are tested here rather than in ReleaseView.
+//
+// FDAW-61 (ARCHITECTURE r3 3.2): the classification (Dev, Runtime) and the rule overlay beside the manual
+// one. `classification` lines carry #additive-field: a backend without C2b's schema (CE until the ce-sync)
+// serves the core document, the read is `degraded`, and the editor neither shows nor sends a classification.
 
 import gql from 'graphql-tag'
 import type { DriftFallbackClient } from './graphqlDriftFallback'
 import type { MutationClient } from './setSbomComponentSupport'
+import { loadWithSchemaDriftFallback, withoutAdditiveFields } from './graphqlDriftFallback'
 import { orgWriteSentence } from './orgWrite'
+import type { RuleOverlayView } from './overlayRules'
 
 /**
  * The overlay of one component, loaded when the editor opens, not with the list (the
@@ -23,10 +29,16 @@ export const SBOM_COMPONENT_OVERLAY_DETAIL = gql`
                 overlay {
                     supplier
                     licence
+                    classification #additive-field
                     revision
                     assertedByName
                     assertedAt
                     supplierBulkAct
+                }
+                ruleOverlay {
+                    supplier
+                    classification #additive-field
+                    rules { field name version }
                 }
             }
         }
@@ -47,6 +59,7 @@ export const SET_SBOM_COMPONENT_OVERLAY = gql`
             overlay {
                 supplier
                 licence
+                classification #additive-field
                 revision
                 assertedByName
                 assertedAt
@@ -64,12 +77,18 @@ export interface StoredOverlay {
     assertedAt?: string | null
     /** Set when a supplier sweep wrote the supplier; the editor shows a bulk tag beside it. */
     supplierBulkAct?: string | null
+    /** DEV or RUNTIME on the MANUAL row; absent on a degraded read. */
+    classification?: string | null
 }
+
+export type OverlayClassification = '' | 'DEV' | 'RUNTIME'
 
 export interface OverlayForm {
     supplier: string
     licence: string
     reason: string
+    /** '' is "Not set". */
+    classification: OverlayClassification
 }
 
 /** The server's bounds (SupportTextBounds): one-line supplier and licence, multi-line reason. */
@@ -82,7 +101,13 @@ export const OVERLAY_ORG_WRITE_SENTENCE = orgWriteSentence('Editing the supplier
 
 /** The form seeded from the stored overlay, or empty for a row that holds none. */
 export function overlayFormOf (stored: StoredOverlay | null | undefined): OverlayForm {
-    return { supplier: stored?.supplier ?? '', licence: stored?.licence ?? '', reason: '' }
+    const c = stored?.classification
+    return {
+        supplier: stored?.supplier ?? '',
+        licence: stored?.licence ?? '',
+        reason: '',
+        classification: c === 'DEV' || c === 'RUNTIME' ? c : ''
+    }
 }
 
 /**
@@ -96,26 +121,41 @@ export function overlayFieldValue (typed: string | null | undefined, stored: str
     return t
 }
 
-/** The variables of setSbomComponentOverlay for this form against the stored overlay. */
+export interface OverlayPatch {
+    supplier: string | null
+    licence: string | null
+    /** Present only when changed on a full read: DEV or RUNTIME, or "" to clear. */
+    classification?: string
+}
+
+/**
+ * The variables of setSbomComponentOverlay for this form against the stored overlay. The classification key
+ * is present only when the read was not `degraded` and the select differs from the stored value (a present key
+ * is refused by a backend whose input type has no such field, so unchanged or degraded leaves it out).
+ */
 export function overlayVariables (
     sbomComponentUuid: string,
     form: OverlayForm,
-    stored: StoredOverlay | null | undefined
-): { sbomComponentUuid: string, overlay: { supplier: string | null, licence: string | null }, reason: string | null } {
+    stored: StoredOverlay | null | undefined,
+    degraded = false
+): { sbomComponentUuid: string, overlay: OverlayPatch, reason: string | null } {
+    const overlay: OverlayPatch = {
+        supplier: overlayFieldValue(form.supplier, stored?.supplier),
+        licence: overlayFieldValue(form.licence, stored?.licence)
+    }
+    const chosen = form.classification ?? ''
+    if (!degraded && chosen !== (stored?.classification ?? '')) overlay.classification = chosen
     return {
         sbomComponentUuid,
-        overlay: {
-            supplier: overlayFieldValue(form.supplier, stored?.supplier),
-            licence: overlayFieldValue(form.licence, stored?.licence)
-        },
+        overlay,
         reason: (form.reason ?? '').trim() || null
     }
 }
 
 /** False when the save would change nothing: the server would write no revision for it. */
-export function overlaySendsAnything (form: OverlayForm, stored: StoredOverlay | null | undefined): boolean {
-    const v = overlayVariables('', form, stored).overlay
-    return v.supplier !== null || v.licence !== null
+export function overlaySendsAnything (form: OverlayForm, stored: StoredOverlay | null | undefined, degraded = false): boolean {
+    const v = overlayVariables('', form, stored, degraded).overlay
+    return v.supplier !== null || v.licence !== null || v.classification !== undefined
 }
 
 // eslint-disable-next-line no-control-regex
@@ -144,29 +184,48 @@ export function overlayEditorAccess (canWriteOrg: boolean): { readOnly: boolean,
     return canWriteOrg ? { readOnly: false, sentence: null } : { readOnly: true, sentence: OVERLAY_ORG_WRITE_SENTENCE }
 }
 
-/** The stored overlay of one component, never cached: the editor seeds its patch from it. */
+export interface LoadedOverlay {
+    /** The MANUAL row, or null for a row that holds none. */
+    overlay: StoredOverlay | null
+    /** The RULE row (the values rules gave this component and the rules they came from), or null. */
+    ruleOverlay: RuleOverlayView | null
+    /** True when only the core document was served: no classification on this backend. */
+    degraded: boolean
+}
+
+/**
+ * The stored overlay of one component, never cached: the editor seeds its patch from it. The full document
+ * first; on a schema-validation refusal only, the core one (`degraded`). Any other error surfaces unchanged.
+ */
 export async function loadComponentOverlay (
     client: DriftFallbackClient,
     releaseUuid: string,
     sbomComponentUuid: string
-): Promise<StoredOverlay | null> {
-    const resp = await client.query({
-        query: SBOM_COMPONENT_OVERLAY_DETAIL,
+): Promise<LoadedOverlay> {
+    const r = await loadWithSchemaDriftFallback(client, {
+        fullQuery: SBOM_COMPONENT_OVERLAY_DETAIL,
+        coreQuery: withoutAdditiveFields(SBOM_COMPONENT_OVERLAY_DETAIL),
         variables: { releaseUuid, sbomComponentUuid },
+        extractPath: (d: any) => d?.getReleaseSbomComponentGraph?.component,
         fetchPolicy: 'network-only'
     })
-    const component = (resp.data as any)?.getReleaseSbomComponentGraph?.component
+    const component = r.data
     // A vanished row is an error, never an empty baseline: an empty form compared with an
     // empty baseline could not clear a stored value and would tell the operator none exists.
     if (!component) throw new Error('sbom component not found')
-    return component.overlay ?? null
+    return { overlay: component.overlay ?? null, ruleOverlay: component.ruleOverlay ?? null, degraded: r.degraded }
 }
 
-/** One overlay write. Throws on refusal (the server's `licence invalid: ...` text included). */
+/**
+ * One overlay write: the full document when the editor's read was not `degraded`, else the core one.
+ * Throws on refusal (the server's `licence invalid: ...` text included).
+ */
 export async function saveComponentOverlay (
     client: MutationClient,
-    variables: ReturnType<typeof overlayVariables>
+    variables: ReturnType<typeof overlayVariables>,
+    degraded = false
 ): Promise<StoredOverlay | null> {
-    const resp = await client.mutate({ mutation: SET_SBOM_COMPONENT_OVERLAY, variables })
+    const mutation = degraded ? withoutAdditiveFields(SET_SBOM_COMPONENT_OVERLAY) : SET_SBOM_COMPONENT_OVERLAY
+    const resp = await client.mutate({ mutation, variables })
     return (resp.data as any)?.setSbomComponentOverlay?.overlay ?? null
 }

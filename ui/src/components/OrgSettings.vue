@@ -1042,6 +1042,11 @@
                     </n-modal>
                 </div>
             </n-tab-pane>
+            <!-- FDAW-61: the organisation's SBOM overlay rules. Every member may open it (read-only with the sentence
+                 without organization write); in neither adminOnlyTabs nor proOnlyTabs, CE serves the rule wire. -->
+            <n-tab-pane name="sbomRules" tab="SBOM Rules">
+                <OverlayRulesPanel :org-uuid="orgResolved" :can-write-org="canWriteOrgRules" />
+            </n-tab-pane>
             <n-tab-pane name="adminSettings" tab="Admin Settings" v-if="isOrgAdmin">
                 <!-- The organization-wide settings, one sub-tab per area (?adminTab=, like the Audit sub-tabs).
                      SBOM Profiles and Transparency Exchange API show on every edition (CE: the single
@@ -1373,6 +1378,9 @@
                             <SubmissionSecondConfirmerSetting
                                 :org-uuid="orgResolved"
                                 :is-writable="isOrgAdmin" />
+                            <RegistryHashSetting
+                                :org-uuid="orgResolved"
+                                :is-org-admin="isOrgAdmin" />
                         </div>
                         <!-- FDAW-174: the four organization texts have their own titled section on the
                              Regulatory sub-tab and their own Save; they are no longer part of General. -->
@@ -1549,7 +1557,7 @@
   
 <script lang="ts" setup>
 import { NSpace, NIcon, NCheckbox, NCheckboxGroup, NDropdown, NInput, NModal, NCard, NDataTable, NForm, NInputGroup, NButton, NFormItem, NSelect, NRadioGroup, NRadioButton, NTabs, NTabPane, NTooltip, NotificationType, useNotification, NFlex, NH5, NText, NGrid, NGi, DataTableColumns, NDynamicInput, NSwitch, NInputNumber, NAlert, NRadio, NDivider, NPopconfirm, NTag, NCollapse, NCollapseItem, NEmpty } from 'naive-ui'
-import { ComputedRef, h, ref, Ref, computed, nextTick, onMounted, reactive, watch } from 'vue'
+import { ComputedRef, h, ref, Ref, computed, onBeforeUnmount, onMounted, reactive, watch } from 'vue'
 import type { SelectOption } from 'naive-ui'
 import { useStore } from 'vuex'
 import { useRoute, useRouter, RouterLink } from 'vue-router'
@@ -1606,6 +1614,9 @@ import SbomProfileOverrides from './SbomProfileOverrides.vue'
 import PackageSettingsEditor from './PackageSettingsEditor.vue'
 import SubmissionSecondConfirmerSetting from './SubmissionSecondConfirmerSetting.vue'
 import FdaPremarketSwitchSetting from './FdaPremarketSwitchSetting.vue'
+import RegistryHashSetting from './RegistryHashSetting.vue'
+import OverlayRulesPanel from './OverlayRulesPanel.vue'
+import { orgRulesWrite } from '@/utils/overlayRules'
 import { useFdaPremarketSwitch } from '@/utils/fdaPremarketSwitch'
 import { regulatoryPackagesAvailable } from '@/utils/packageSettings'
 import { teaConfirmBeforeMembership, teaMembershipDelta, teaProfilesAvailable } from '@/utils/teaProfile'
@@ -1626,7 +1637,8 @@ import { idleCloseHoursOf, IDLE_CLOSE_HOURS_DEFAULT, IDLE_CLOSE_HOURS_MAX, IDLE_
 import { agentDisplayLabel } from '@/utils/agentSessionLabel'
 import { apiKeyLabel, apiKeyLabelOf, cleanLabelText } from '@/utils/apiKeyLabel'
 import { FREEFORM_CREATE_CONFIRM, keyCreatedFollowUp } from '@/utils/apiKeyCreated'
-import { adminSubTabRequested, resolveOrgSettingsTab, SUBMISSION_TEXTS_HASH, type ProgrammaticSubTab } from '@/utils/orgSettingsTabs'
+import { adminSubTabRequested, LABELING_TEXT_ANCHOR_ID, resolveOrgSettingsTab, SUBMISSION_TEXTS_HASH, type ProgrammaticSubTab } from '@/utils/orgSettingsTabs'
+import { followAnchor } from '@/utils/anchorFollow'
 import { loadApiKeyGroups } from '@/utils/apiKeyGroupsQuery'
 import { apiKeyGroupsOfKey } from '@/utils/apiKeyGroupInput'
 import { loadCombinedApiKeyOrgPermissions } from '@/utils/apiKeyGroupMembership'
@@ -1980,6 +1992,8 @@ if (route.params.orguuid) {
 } else {
     orgResolved.value = myorg.value.uuid
 }
+// FDAW-61 (3.3, F-2): the SBOM Rules tab's organization write fact, over the refs as declared (orgRulesWrite unwraps).
+const canWriteOrgRules: ComputedRef<boolean> = orgRulesWrite(myUser, orgResolved)
 // FDAW-164: the FDA premarket (preview) switch; the package settings editors show only while it is offered.
 const { fdaSwitch, apply: applyFdaSwitch } = useFdaPremarketSwitch(orgResolved,
     computed(() => myUser.value?.installationType))
@@ -4327,13 +4341,19 @@ async function loadOrgSettings() {
 
 // FDAW-78 3.6 (C5): the Medical device tab links here with this hash; once the settings have loaded,
 // the Submission and labeling text heading is scrolled into view, once per page visit.
+// FDAW-240 (FDAW-239 Finding 2): the Regulatory pane's blocks render above the heading after this, so the
+// heading is followed until the page settles or the user acts (anchorFollow.ts), not scrolled once.
 let labelingTextScrolled = false
+let stopLabelingFollow: (() => void) | null = null
 function scrollToLabelingTextOnce () {
     if (!labelingTextScrolled && route.hash === SUBMISSION_TEXTS_HASH) {
         labelingTextScrolled = true
-        nextTick(() => document.getElementById('submission-labeling-text')?.scrollIntoView())
+        stopLabelingFollow = followAnchor(LABELING_TEXT_ANCHOR_ID)
     }
 }
+// a route-driven tab change has no pointer event, so it ends the follow here
+watch([currentTab, adminSubTab], () => { stopLabelingFollow?.(); stopLabelingFollow = null })
+onBeforeUnmount(() => { stopLabelingFollow?.(); stopLabelingFollow = null })
 
 /**
  * The organization settings save, one document for the General save and the Save texts of the

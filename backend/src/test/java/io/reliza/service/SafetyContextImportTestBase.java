@@ -140,6 +140,14 @@ abstract class SafetyContextImportTestBase {
 	}
 
 	protected static String doc(List<Asset> assets) {
+		return doc(assets, null);
+	}
+
+	/**
+	 * {@link #doc(List)} with a blueprint {@code assumptions} array after the assets, holding the
+	 * given JSON elements in order; no {@code assumptions} key when {@code assumptions} is null.
+	 */
+	protected static String doc(List<Asset> assets, List<String> assumptions) {
 		Map<String, String> components = new LinkedHashMap<>();
 		for (Asset a : assets) if (a.componentRef() != null && a.purl() != null) components.put(a.componentRef(), a.purl());
 		String comps = components.entrySet().stream().map(e -> """
@@ -157,8 +165,8 @@ abstract class SafetyContextImportTestBase {
 		return """
 			{"specFormat":"CycloneDX","specVersion":"2.0","serialNumber":"urn:uuid:5d1c7a3e-2b4f-4c6a-9e8d-1f2a3b4c5d6e",
 			 "version":1,"definitions":{"components":[%s]},
-			 "blueprints":[{"refId":"bp-1","name":"bp","modelTypes":["safety"],"assets":[%s]}]}"""
-			.formatted(comps, assetJson);
+			 "blueprints":[{"refId":"bp-1","name":"bp","modelTypes":["safety"],"assets":[%s]%s}]}"""
+			.formatted(comps, assetJson, assumptions == null ? "" : ",\"assumptions\":[" + String.join(",", assumptions) + "]");
 	}
 
 	/** Uploads {@code json} on {@code rd} with a credential holding Finding Analysis write. */

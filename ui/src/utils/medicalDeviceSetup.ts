@@ -234,7 +234,7 @@ export interface MedicalDeviceSetupDraft {
  * The MedicalDeviceSetupInput of the tab's one Save (3.5). The class from the answers; `medicalProfile`
  * whole when a UDI field changed, else null (F-6); under a device class the window part of FDAW-3's rule
  * (`deviceSupportWindow`, or `clearDeviceSupportWindow` on blanked dates), none under NONE; `fdaPremarket`
- * when the FDA half is shown and question 1 is yes, else null (F-8); `fdaSbomProfile` only for a
+ * when the FDA half is shown and question 1 is yes, else null (F-8); `sbomRecipe` only for a
  * "Customized" row. The caller adds `expectedRevision` with `withExpectedRevision`.
  */
 export function medicalDeviceSetupInput (d: MedicalDeviceSetupDraft): Record<string, unknown> {
@@ -247,7 +247,7 @@ export function medicalDeviceSetupInput (d: MedicalDeviceSetupDraft): Record<str
         if (w && 'clearDeviceSupportWindow' in w) input.clearDeviceSupportWindow = w.clearDeviceSupportWindow
     }
     input.fdaPremarket = d.fdaShown && isDevice ? d.fdaPremarket : null
-    input.fdaSbomProfile = input.fdaPremarket && isCustomized(d.productPackage, d.orgPackageProfile)
+    input.sbomRecipe = input.fdaPremarket && isCustomized(d.productPackage, d.orgPackageProfile)
         ? d.productPackage.sbomProfile : null
     return input
 }
@@ -302,9 +302,9 @@ export function setupStatusLines (status: any): SetupStatusLine[] {
         { step: 'ORG_SUPPORT_EXPORT', done: status.supportExport === 'ENABLED',
             text: 'Support information is included in the SBOMs this organization exports',
             todo: 'include support information (level of support, end-of-support dates) in the SBOMs this organization exports' },
-        { step: 'ORG_FDA_PROFILE', done: status.fdaProfile === 'INCLUDES_SUPPORT',
+        { step: 'ORG_RECIPE', done: status.recipeStatus === 'INCLUDES_SUPPORT',
             text: 'The FDA recipe for SBOMs is ready (SBOM profile fda)',
-            todo: status.fdaProfile === 'EXCLUDES_SUPPORT'
+            todo: status.recipeStatus === 'EXCLUDES_SUPPORT'
                 ? 'the FDA recipe for SBOMs (SBOM profile fda) leaves out support information'
                 : 'add the FDA recipe for SBOMs (SBOM profile fda)' },
         { step: 'ORG_PACKAGE_SETTINGS', done: !!p && p !== 'default',
@@ -316,7 +316,7 @@ export function setupStatusLines (status: any): SetupStatusLine[] {
 
 // ---- The documents --------------------------------------------------------------------------------
 
-const STATUS_FIELDS = 'supportExport fdaProfile orgPackageProfile productPackage { mode state enabled sbomProfile parts { part options { selection } } } '
+const STATUS_FIELDS = 'supportExport recipeStatus orgPackageProfile productPackage { mode state enabled sbomProfile parts { part options { selection } } } '
     + 'productState mustFix pending pendingForCaller'
 
 /**

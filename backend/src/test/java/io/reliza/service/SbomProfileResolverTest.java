@@ -186,16 +186,29 @@ class SbomProfileResolverTest extends SbomProfileServiceTestBase {
 	}
 
 	@Test
-	void anFdaRowShadowsTheBuiltInAtItsScope() {
+	void noStoredFdaRowOverridesTheBuiltIn() {
 		assumeFalse(LicensingConstants.isOssEdition(), "the built-in fda is ReARM Pro only");
-		SbomProfile o = orgRow("fda", TOP);
-		SbomProfileResolution atOrg = resolver.resolveForComponent(cd, "fda");
-		assertEquals(ScopedSettingsSource.ORGANIZATION, atOrg.source());
-		assertEquals(o.getUuid(), atOrg.profile().getUuid());
-		SbomProfile c = componentRow("fda", FULL);
-		SbomProfileResolution atComponent = resolver.resolveForComponent(cd, "fda");
-		assertEquals(ScopedSettingsSource.COMPONENT, atComponent.source());
-		assertEquals(c.getUuid(), atComponent.profile().getUuid());
+		injection(SupportInjectionSetting.ENABLED);
+		lenient().when(perspectives.teaPerspectivesOfComponent(any())).thenReturn(List.of(alpha));
+		orgRow("fda", TOP);
+		perspectiveRow(alpha, "fda", TOP);
+		SbomProfile own = componentRow("fda", TOP);
+		assertTheBuiltInFdaEverywhere();
+
+		stored.remove(own);
+		followRow("fda", alpha);
+		assertTheBuiltInFdaEverywhere();
+	}
+
+	private void assertTheBuiltInFdaEverywhere() {
+		for (SbomProfileResolution r : List.of(resolver.resolveForComponent(cd, "fda"),
+				resolver.effectiveOfScope(org, SettingsScope.ORGANIZATION, null, "fda"),
+				resolver.effectiveOfScope(org, SettingsScope.PERSPECTIVE, alpha.uuid(), "fda"),
+				resolver.effectiveOfScope(org, SettingsScope.COMPONENT, cd.getUuid(), "fda"))) {
+			assertEquals(ScopedResolutionStatus.RESOLVED, r.status());
+			assertEquals(ScopedSettingsSource.DEFAULT, r.source());
+			assertEquals(SbomProfileData.builtInFda(org), r.profile());
+		}
 	}
 
 	@Test

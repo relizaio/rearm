@@ -1312,13 +1312,28 @@
                     </n-alert>
                     <n-form label-placement="top" :disabled="overlayAccess.readOnly">
                         <n-form-item label="Third-party supplier">
-                            <n-input v-model:value="overlayForm.supplier" :maxlength="OVERLAY_SUPPLIER_MAX_LENGTH" />
-                            <n-tag v-if="overlayStored?.supplierBulkAct" size="small" style="margin-left: 6px;"
-                                data-testid="overlay-supplier-bulk">bulk</n-tag>
+                            <div style="width: 100%;">
+                                <div style="display: flex; align-items: center;">
+                                    <n-input v-model:value="overlayForm.supplier" :maxlength="OVERLAY_SUPPLIER_MAX_LENGTH" />
+                                    <n-tag v-if="overlayStored?.supplierBulkAct" size="small" style="margin-left: 6px;"
+                                        data-testid="overlay-supplier-bulk">bulk</n-tag>
+                                </div>
+                                <RuleValueLine :rule-overlay="overlayRuleOverlay" field="SUPPLIER"
+                                    :manual="overlayStored?.supplier" />
+                            </div>
                         </n-form-item>
                         <n-form-item label="Third-party licence (SPDX expression)">
                             <n-input v-model:value="overlayForm.licence" :maxlength="OVERLAY_LICENCE_MAX_LENGTH"
                                 placeholder="e.g. MIT OR Apache-2.0" />
+                        </n-form-item>
+                        <!-- FDAW-61 (3.4): the classification, only when the backend served it (not degraded). -->
+                        <n-form-item v-if="!overlayDegraded" label="Classification" data-testid="overlay-classification">
+                            <div style="width: 100%;">
+                                <n-select v-model:value="overlayForm.classification"
+                                    :options="OVERLAY_CLASSIFICATION_SELECT_OPTIONS" />
+                                <RuleValueLine :rule-overlay="overlayRuleOverlay" field="CLASSIFICATION"
+                                    :manual="overlayStored?.classification" />
+                            </div>
                         </n-form-item>
                         <n-form-item label="Reason (audit only, never exported)">
                             <n-input v-model:value="overlayForm.reason" type="textarea" :rows="2"
@@ -1338,7 +1353,7 @@
                             {{ overlayAccess.readOnly ? 'Close' : 'Cancel' }}</n-button>
                         <n-button v-if="!overlayAccess.readOnly" size="small" type="primary"
                             :disabled="overlayLoading || overlaySaving || overlayErrors.length > 0
-                                || !overlaySendsAnything(overlayForm, overlayStored)"
+                                || !overlaySendsAnything(overlayForm, overlayStored, overlayDegraded)"
                             :loading="overlaySaving"
                             data-testid="overlay-save"
                             @click="saveOverlay">Save</n-button>
@@ -2221,6 +2236,10 @@
                 </n-tab-pane>
                 <n-tab-pane v-if="!isDocumentRound" name="vex" tab="VEX">
                     <n-space vertical>
+                        <div v-if="canImportReleaseVex">
+                            <n-button size="small" type="primary" data-testid="release-import-vex"
+                                @click="showImportReleaseVexModal = true">Import VEX...</n-button>
+                        </div>
                         <h3>VEX Statement Proposals for this Release</h3>
                         <n-text depth="3" style="font-size: 12px;">
                             Showing the latest accept per (scope, finding, component). Earlier accepts collapse into the row's audit trail — click ▶ to expand.
@@ -2719,7 +2738,15 @@
             :initial-finding-keys="currentFindingKeys"
             :initial-finding-keys-truncated="currentFindingKeysTruncated"
             :initial-sort-key="currentSortKey"
+            :can-import-vex="canWriteFindingAnalysisHere && isWritable && !currentArtifactDisplayId"
             @refresh-data="handleRefreshVulnerabilityData"
+        />
+        <import-release-vex-modal
+            v-if="releaseUuid"
+            v-model:show="showImportReleaseVexModal"
+            :org="release.orgDetails?.uuid || ''"
+            :release="releaseUuid"
+            @applied="onReleaseVexImported"
         />
         <n-modal
             v-model:show="showUploadArtifactModal"
@@ -2884,6 +2911,7 @@ import { artifactDownloadUrl, downloadArtifactBytes, saveBlob } from '@/utils/ar
 import gql from 'graphql-tag'
 import graphqlClient from '../utils/graphql'
 import { GET_VEX_PROPOSALS_BY_RELEASE } from '@/graphql/vexImport'
+import ImportReleaseVexModal from './ImportReleaseVexModal.vue'
 import commonFunctions, { SwalData } from '@/utils/commonFunctions'
 import { hasLostStoredBom, artifactBelongsToForRow } from '@/utils/artifactNewVersion'
 import { collectAddendumData } from '@/utils/addendumData'
@@ -2929,6 +2957,9 @@ import { OVERLAY_LICENCE_MAX_LENGTH, OVERLAY_REASON_MAX_LENGTH, OVERLAY_SUPPLIER
     overlayEditorAccess, overlayFormOf, overlaySendsAnything, overlayVariables, saveComponentOverlay,
     validateOverlay } from '@/utils/overlayInput'
 import type { OverlayForm, StoredOverlay } from '@/utils/overlayInput'
+import { OVERLAY_CLASSIFICATION_OPTIONS } from '@/utils/overlayRules'
+import type { RuleOverlayView } from '@/utils/overlayRules'
+import RuleValueLine from '@/components/RuleValueLine.vue'
 import { VENDORED_COPY_FROM_HINT, VENDORED_COPY_FROM_LABEL, VENDORED_EMPTY_TEXT, VENDORED_IDENTIFIER_NOTE,
     VENDORED_NO_SBOM_NOTE, VENDORED_ORG_WRITE_SENTENCE,
     copyVendoredDescription, describeVendored, describeVendoredVariables, loadUnidentifiedComponents,
@@ -3547,6 +3578,11 @@ onMounted(async () => {
     if (hasPendingStatuses()) ensureStatusPolling()
     isLoading.value = false
     loadingBar.finish()
+    // ?tab=vex opens the VEX tab (the "Imported from a VEX" history link, FDAW-175 3.9)
+    if (route.query?.tab === 'vex' && !isDocumentRound.value) {
+        activeTab.value = 'vex'
+        await handleTabSwitch('vex')
+    }
 })
 
 /**
@@ -3734,6 +3770,14 @@ const releaseVexColumns = [
         }
     }
 ]
+// FDAW-175 3.9 (a): the VEX tab's Import VEX opener, for a user who may write finding analyses and edit this release.
+const showImportReleaseVexModal: Ref<boolean> = ref(false)
+const canImportReleaseVex: ComputedRef<boolean> = computed((): boolean => canWriteFindingAnalysisHere.value && isWritable.value)
+async function onReleaseVexImported () {
+    await fetchReleaseVexProposals()
+    await fetchRelease()
+}
+
 async function fetchReleaseVexProposals () {
     if (!release.value?.org || !releaseUuid.value) return
     releaseVexLoading.value = true
@@ -5040,8 +5084,15 @@ const regulatoryTabShown: ComputedRef<boolean> = computed(() => submissionsAvail
     && !isDocumentRound.value && regulatoryPackageKinds.value.length > 0 && fdaSwitch.value.offered)
 
 // As the TEA tab: a Regulatory tab that goes away while open falls back to Components.
+// FDAW-256: ?tab=regulatory (a product Submissions link) opens the Regulatory tab once it shows, once per mount,
+// only on the routed page and only while the user has not picked another tab.
+let regulatoryTabRequested = route.name === 'ReleaseView' && route.query?.tab === 'regulatory'
 watch(regulatoryTabShown, (shown) => {
     if (!shown && activeTab.value === 'regulatory') activeTab.value = 'components'
+    if (shown && regulatoryTabRequested) {
+        regulatoryTabRequested = false
+        if (activeTab.value === 'components') activeTab.value = 'regulatory'
+    }
 })
 
 /**
@@ -6206,6 +6257,10 @@ const overlayRow: Ref<any> = ref(null)
 const overlayLoading: Ref<boolean> = ref(false)
 const overlaySaving: Ref<boolean> = ref(false)
 const overlayStored: Ref<StoredOverlay | null> = ref(null)
+// FDAW-61 (3.2, 3.4): the rule overlay beside the manual one, and whether only the core document was served.
+const overlayRuleOverlay: Ref<RuleOverlayView | null> = ref(null)
+const overlayDegraded: Ref<boolean> = ref(false)
+const OVERLAY_CLASSIFICATION_SELECT_OPTIONS = OVERLAY_CLASSIFICATION_OPTIONS.map((o) => ({ ...o }))
 const overlayForm: OverlayForm = reactive(overlayFormOf(null))
 const overlayAccess = computed(() => overlayEditorAccess(canWriteOrg.value))
 const overlayErrors: ComputedRef<string[]> = computed((): string[] => validateOverlay(overlayForm))
@@ -6215,15 +6270,19 @@ async function openOverlayEditor (row: any) {
     const gen = ++overlayGen
     overlayRow.value = row
     overlayStored.value = null
+    overlayRuleOverlay.value = null
+    overlayDegraded.value = false
     Object.assign(overlayForm, overlayFormOf(null))
     overlayModalOpen.value = true
     overlayLoading.value = true
     try {
-        const stored = await loadComponentOverlay(graphqlClient as any, updatedRelease.value.uuid,
+        const loaded = await loadComponentOverlay(graphqlClient as any, updatedRelease.value.uuid,
             row.component?.uuid || row.sbomComponentUuid)
         if (gen !== overlayGen) return
-        overlayStored.value = stored
-        Object.assign(overlayForm, overlayFormOf(stored))
+        overlayStored.value = loaded.overlay
+        overlayRuleOverlay.value = loaded.ruleOverlay
+        overlayDegraded.value = loaded.degraded
+        Object.assign(overlayForm, overlayFormOf(loaded.overlay))
     } catch (err: any) {
         if (gen !== overlayGen) return
         notify('error', 'Error', commonFunctions.parseGraphQLError(err.message))
@@ -6241,13 +6300,14 @@ function cancelOverlayEditor () {
 
 async function saveOverlay () {
     if (overlaySaving.value || overlayAccess.value.readOnly || overlayErrors.value.length
-        || !overlaySendsAnything(overlayForm, overlayStored.value)) return
+        || !overlaySendsAnything(overlayForm, overlayStored.value, overlayDegraded.value)) return
     overlaySaving.value = true
     const gen = overlayGen
     let saved = false
     try {
         const uuid = overlayRow.value.component?.uuid || overlayRow.value.sbomComponentUuid
-        await saveComponentOverlay(graphqlClient as any, overlayVariables(uuid, overlayForm, overlayStored.value))
+        await saveComponentOverlay(graphqlClient as any,
+            overlayVariables(uuid, overlayForm, overlayStored.value, overlayDegraded.value), overlayDegraded.value)
         // Only the editor this save came from: another row's editor opened meanwhile stays open.
         if (gen === overlayGen) overlayModalOpen.value = false
         saved = true

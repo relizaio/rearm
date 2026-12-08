@@ -113,13 +113,15 @@ public class SafetyContextDataFetcher {
 
 	/**
 	 * GraphQL type SafetyContextReleaseView: one page of rows, the summary over every visible row and
-	 * the completeness counts (SAFE-4 architecture 3.5.2, 3.8).
+	 * the completeness counts (SAFE-4 architecture 3.5.2, 3.8), the package counts and the release's
+	 * creation instant (SAFE-56 architecture 3.1, 3.2).
 	 */
 	public record ReleaseViewWebDto(UUID release, Boolean productView, List<SafetyContextEntryWebDto> rows,
 			Integer totalRows, List<LevelSummary> summary, Integer constituentReleaseCount,
 			Integer evaluatedReleaseCount, Integer hiddenReleaseCount, Integer hiddenLevelCount,
 			Integer pendingInventoryReleaseCount, Integer notAnalysableInventoryReleaseCount, Boolean complete,
-			List<SafetyViewIncompleteReason> incompleteReasons) {}
+			List<SafetyViewIncompleteReason> incompleteReasons, Integer inventoryComponentCount,
+			Integer undeclaredComponentCount, String releaseCreatedAt) {}
 
 	@PreAuthorize("isAuthenticated()")
 	@DgsData(parentType = "Query", field = "getSafetyContextProposals")
@@ -183,7 +185,8 @@ public class SafetyContextDataFetcher {
 			Integer limit, Integer offset) throws RelizaException {
 		Optional<ReleaseData> ord = gateRelease(oud, org, release, PermissionFunction.FINDING_ANALYSIS_READ, CallType.READ);
 		if (ord.isEmpty()) {
-			return new ReleaseViewWebDto(release, false, List.of(), 0, List.of(), 0, 0, 0, 0, 0, 0, true, List.of());
+			return new ReleaseViewWebDto(release, false, List.of(), 0, List.of(), 0, 0, 0, 0, 0, 0, true, List.of(), null, null,
+				null);
 		}
 		ReleaseData rd = ord.get();
 		ReleaseReadability far = authorizationService.releaseReadability(oud, org, PermissionFunction.FINDING_ANALYSIS_READ);
@@ -192,7 +195,7 @@ public class SafetyContextDataFetcher {
 		return new ReleaseViewWebDto(v.release(), v.productView(), records(oud, v.rows(), true), v.totalRows(),
 			v.summary(), v.constituentReleaseCount(), v.evaluatedReleaseCount(), v.hiddenReleaseCount(),
 			v.hiddenLevelCount(), v.pendingInventoryReleaseCount(), v.notAnalysableInventoryReleaseCount(), v.complete(),
-			v.incompleteReasons());
+			v.incompleteReasons(), v.inventoryComponentCount(), v.undeclaredComponentCount(), v.releaseCreatedAt());
 	}
 
 	@PreAuthorize("isAuthenticated()")

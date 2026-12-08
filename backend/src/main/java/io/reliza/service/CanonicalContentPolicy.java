@@ -23,7 +23,7 @@ import io.reliza.model.ArtifactData.DigestScope;
 /**
  * The pure rules of the SBOM canonical identity model (SAFE-12, architecture 3.4): which canonical
  * an artifact's current content maps to, how a REARM digest is read off a record, and which digest
- * a canonical written before V125 was parsed from. No Spring, no database: every input is a fact
+ * a canonical written before V109 was parsed from. No Spring, no database: every input is a fact
  * the caller read, so the same {@link #decide} runs on the unlocked plan facts and again on the
  * facts re-read under the content locks, and only the second one writes.
  */
@@ -109,7 +109,7 @@ public final class CanonicalContentPolicy {
 		NO_COMPONENT_ROWS, ARTIFACT_ABSENT, UNATTRIBUTED_SNAPSHOT, NO_REARM_RECORD, AMBIGUOUS_REARM_RECORD
 	}
 
-	/** The content digest a canonical written before V125 was parsed from, or why it cannot be told. */
+	/** The content digest a canonical written before V109 was parsed from, or why it cannot be told. */
 	public record LegacyDigest(LegacyDigestState state, String digest, LegacyUndecidable reason) {
 		public static final LegacyDigest NOT_LEGACY = new LegacyDigest(LegacyDigestState.NOT_LEGACY, null, null);
 

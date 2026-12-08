@@ -50,6 +50,7 @@ export const GET_SAFETY_RELEASE_VIEW = gql`
             summary { schemeKey level levelRank releaseCount recordCount fromCarriedOnly unrankedLevels }
             constituentReleaseCount evaluatedReleaseCount hiddenReleaseCount hiddenLevelCount
             pendingInventoryReleaseCount notAnalysableInventoryReleaseCount complete incompleteReasons
+            inventoryComponentCount undeclaredComponentCount releaseCreatedAt
         }
     }
 `

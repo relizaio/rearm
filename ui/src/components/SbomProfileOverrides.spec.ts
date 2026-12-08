@@ -97,7 +97,19 @@ describe('SbomProfileOverrides', () => {
         const { w } = await mountOverrides()
         expect(rowOf(w, 'fda').findAll('td')[1].text()).toBe('In use here: built-in')
         expect(rowOf(w, 'default').findAll('td')[1].text()).toBe('In use here: organization, revision 2')
+        expect(rowOf(w, 'fda').find('[data-testid="sbom-override"]').text()).toBe('View')
+        expect(rowOf(w, 'default').find('[data-testid="sbom-override"]').text()).toBe('Override')
+        await rowOf(w, 'fda').find('[data-testid="sbom-override"]').trigger('click')
+        await flushPromises()
+        editor(w).vm.$emit('saved', { name: 'device' })
+        await flushPromises()
+        expect(editor(w).props('name')).toBe('device')
         w.unmount()
+        answers([...CATALOG, { name: 'FDA', resolution: { status: 'RESOLVED', source: 'ORGANIZATION', sourceObject: null,
+            profile: { name: 'FDA', revision: 1 }, conflictingPerspectives: [] } }])
+        const cased = (await mountOverrides()).w
+        expect(rowOf(cased, 'FDA').find('[data-testid="sbom-override"]').exists()).toBe(false)
+        cased.unmount()
     })
 
     it('Override opens the editor for the row name at this scope; Define opens create mode', async () => {

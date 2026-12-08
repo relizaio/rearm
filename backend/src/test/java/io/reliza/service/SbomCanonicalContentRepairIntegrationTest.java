@@ -44,7 +44,7 @@ import io.reliza.service.SbomComponentService.LegacyDigestSweep;
 
 /**
  * SAFE-12 architecture 4.2 i13 (REQ-1211 to REQ-1213, acceptance 4): the repair job over map rows
- * written before V125. Rows are seeded with a null content digest by native INSERT, their
+ * written before V109. Rows are seeded with a null content digest by native INSERT, their
  * canonicals' component rows with a chosen parsed_at, and the artifacts' histories as the upload
  * path writes them. The job reads the null rows of every org from an in-memory cursor, so each case
  * runs it until two calls have returned a short page and then asserts on its own rows only.
