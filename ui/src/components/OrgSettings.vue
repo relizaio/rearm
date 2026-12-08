@@ -1569,6 +1569,7 @@ import { FDA_PROSE_FIELDS, FDA_PROSE_MAX_LENGTH, FDA_PROSE_TEA_NOTE, proseDiff, 
 import { organizationToCommit, supportInjectionFromSettings } from '@/utils/orgSettingsCommit'
 import { SSO_USERS_WITHOUT_ROLE_OPTIONS, SsoUsersWithoutRole, ssoUsersWithoutRoleInput, ssoUsersWithoutRoleOf } from '@/utils/licenseSeats'
 import { addPerspectiveToComponent } from '@/utils/perspectiveMembership'
+import { inviteFailureText } from '@/utils/inviteUser'
 import Swal, { SweetAlertOptions } from 'sweetalert2'
 import { Marked } from '@ts-stack/markdown'
 import gql from 'graphql-tag'
@@ -4799,6 +4800,7 @@ async function genUserRegistryToken(type: string, notes: string) {
 async function inviteUser() {
     processingMode.value = true
     let isError = false
+    let failureText = 'There was an error inviting ' + invitee.value.email
     try {
         const resp = await graphqlClient.mutate({
             mutation: gql`
@@ -4821,10 +4823,12 @@ async function inviteUser() {
     } catch (error: any) {
         console.error(error)
         isError = true
+        // FDAW-259: the server's own text (a named refusal, or Internal server error with its ref)
+        failureText = inviteFailureText(error)
     }
     processingMode.value = false
     if (isError) {
-        notify('error', 'Failed to Invite', 'There was an error inviting ' + invitee.value.email)
+        notify('error', 'Failed to Invite', failureText)
     }
     //    store.dispatch('fetchMyOrganizations')
 }
