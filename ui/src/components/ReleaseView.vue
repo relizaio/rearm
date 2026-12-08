@@ -2253,6 +2253,11 @@
                         />
                     </n-space>
                 </n-tab-pane>
+                <!-- FDAW-197 3.6: the fda check of the release SBOM as published, read-only; no edition gate (D-4). Mounted once
+                     when first shown (show:lazy): a return to the tab neither re-runs the check nor drops the profile. -->
+                <n-tab-pane v-if="!isDocumentRound" name="fdaCheck" tab="FDA check" display-directive="show:lazy" data-testid="release-fda-check-tab">
+                    <ReleaseFdaCheckPanel v-if="updatedRelease && updatedRelease.uuid" :release-uuid="updatedRelease.uuid" />
+                </n-tab-pane>
                 <n-tab-pane v-if="!isDocumentRound" name="safety" tab="Safety Context" data-testid="release-safety-context-tab">
                     <template #tab>
                         Safety Context
@@ -2896,6 +2901,7 @@ import SafetyPendingBadge from '@/components/SafetyPendingBadge.vue'
 import SbomScorePanel from '@/components/SbomScorePanel.vue'
 import ArtifactScanStatusPanel from '@/components/ArtifactScanStatusPanel.vue'
 import ReleaseSubmissionsPanel from '@/components/ReleaseSubmissionsPanel.vue'
+import ReleaseFdaCheckPanel from '@/components/ReleaseFdaCheckPanel.vue'
 import ConfirmOrgAssessmentsModal from '@/components/ConfirmOrgAssessmentsModal.vue'
 import { submissionHistoryText, submissionsAvailable } from '@/utils/submissions'
 import { historyActionColumn, historyScopeColumn } from '@/utils/releaseHistoryRender'
