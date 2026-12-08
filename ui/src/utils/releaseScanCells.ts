@@ -10,6 +10,12 @@ import { scanBadgeBackground, ownNotScannableNote, NOT_SCANNABLE_GREY, type Rele
 
 export type OpenVulnDetails = (row: any, severityFilter: string, typeFilter: string | string[]) => void
 
+/** What a circle opens: the severity and type filters of the findings list, as a release's circle passes them. */
+export type OpenCircleFindings = (severityFilter: string, typeFilter: string | string[], options?: { kevOnly?: boolean }) => void
+
+const VULNERABILITY_TYPES = ['Vulnerability', 'Weakness']
+const VIOLATION_TYPE = 'Violation'
+
 export function renderPendingBadge (status: ReleaseScanStatus) {
     const bg = scanBadgeBackground(status)
     return h('span', {
@@ -23,8 +29,39 @@ export function renderNotScannableNote (note: ReleaseNotScannableNote) {
     return h('span', { title: note.title, 'data-testid': 'release-not-scannable-note', style: `color: ${NOT_SCANNABLE_GREY}; font-size: 0.8em; white-space: nowrap; align-self: center; margin-left: 4px;` }, note.label)
 }
 
-function circle (title: string, color: string, value: any, onClick: () => void) {
+/** One count circle. Without a click handler it has no pointer cursor and no onClick: a circle that opens nothing is not clickable. */
+function circle (title: string, color: string, value: any, onClick?: () => void) {
+    if (!onClick) return h('div', { title, class: 'circle', style: `background: ${color};` }, value)
     return h('div', { title, class: 'circle', style: `background: ${color}; cursor: pointer;`, onClick: (e: Event) => { e.stopPropagation(); onClick() } }, value)
+}
+
+/** The five severity circles, critical to unassigned, over a metrics or totals object. Clickable only with `open`. */
+export function vulnerabilityCircles (m: any, open?: OpenCircleFindings) {
+    // a new array per click, as before: the list may keep the filter it is given
+    const on = (severity: string) => open ? () => open(severity, [...VULNERABILITY_TYPES]) : undefined
+    return [
+        circle('Critical Severity Vulnerabilities', constants.VulnerabilityColors.CRITICAL, m.critical, on('CRITICAL')),
+        circle('High Severity Vulnerabilities', constants.VulnerabilityColors.HIGH, m.high, on('HIGH')),
+        circle('Medium Severity Vulnerabilities', constants.VulnerabilityColors.MEDIUM, m.medium, on('MEDIUM')),
+        circle('Low Severity Vulnerabilities', constants.VulnerabilityColors.LOW, m.low, on('LOW')),
+        circle('Vulnerabilities with Unassigned Severity', constants.VulnerabilityColors.UNASSIGNED, m.unassigned, on('UNASSIGNED'))
+    ]
+}
+
+/** The three policy violation circles: license, security, operational. Clickable only with `open`. */
+export function violationCircles (m: any, open?: OpenCircleFindings) {
+    const on = open ? () => open('', VIOLATION_TYPE) : undefined
+    return [
+        circle('Licensing Policy Violations', constants.ViolationColors.LICENSE, m.policyViolationsLicenseTotal, on),
+        circle('Security Policy Violations', constants.ViolationColors.SECURITY, m.policyViolationsSecurityTotal, on),
+        circle('Operational Policy Violations', constants.ViolationColors.OPERATIONAL, m.policyViolationsOperationalTotal, on)
+    ]
+}
+
+/** The known exploited vulnerabilities circle, as the release page draws it; null unless kevCount is above zero. */
+export function kevCircle (m: any, open?: OpenCircleFindings) {
+    if (!(m && m.kevCount > 0)) return null
+    return circle('Known exploited vulnerabilities (CISA KEV)', constants.KevSeriesColor, m.kevCount, open ? () => open('', '', { kevOnly: true }) : undefined)
 }
 
 /**
@@ -39,11 +76,7 @@ export function renderVulnerabilityCells (row: any, status: ReleaseScanStatus, o
     const m = row.metrics
     const note = ownNotScannableNote(row)
     return [h(NSpace, { size: 1 }, () => [
-        circle('Critical Severity Vulnerabilities', constants.VulnerabilityColors.CRITICAL, m.critical, () => open(row, 'CRITICAL', ['Vulnerability', 'Weakness'])),
-        circle('High Severity Vulnerabilities', constants.VulnerabilityColors.HIGH, m.high, () => open(row, 'HIGH', ['Vulnerability', 'Weakness'])),
-        circle('Medium Severity Vulnerabilities', constants.VulnerabilityColors.MEDIUM, m.medium, () => open(row, 'MEDIUM', ['Vulnerability', 'Weakness'])),
-        circle('Low Severity Vulnerabilities', constants.VulnerabilityColors.LOW, m.low, () => open(row, 'LOW', ['Vulnerability', 'Weakness'])),
-        circle('Vulnerabilities with Unassigned Severity', constants.VulnerabilityColors.UNASSIGNED, m.unassigned, () => open(row, 'UNASSIGNED', ['Vulnerability', 'Weakness'])),
+        ...vulnerabilityCircles(m, (severity, type) => open(row, severity, type)),
         ...(note ? [renderNotScannableNote(note)] : [])
     ])]
 }
@@ -54,11 +87,7 @@ export function renderViolationCells (row: any, status: ReleaseScanStatus, open:
     if (status.kind !== 'ready') return [renderPendingBadge(status)]
     if (!(row.metrics && row.metrics.lastScanned)) return [h('div'), 'N/A']
     const m = row.metrics
-    return [h(NSpace, { size: 1 }, () => [
-        circle('Licensing Policy Violations', constants.ViolationColors.LICENSE, m.policyViolationsLicenseTotal, () => open(row, '', 'Violation')),
-        circle('Security Policy Violations', constants.ViolationColors.SECURITY, m.policyViolationsSecurityTotal, () => open(row, '', 'Violation')),
-        circle('Operational Policy Violations', constants.ViolationColors.OPERATIONAL, m.policyViolationsOperationalTotal, () => open(row, '', 'Violation'))
-    ])]
+    return [h(NSpace, { size: 1 }, () => violationCircles(m, (severity, type) => open(row, severity, type)))]
 }
 
 /**

@@ -14,6 +14,7 @@
                     </h4>
                     <span v-if="updatedInstance.instanceType === InstanceType.CLUSTER_INSTANCE"> Part of Cluster: <router-link :to="{ name: 'Instance', params: {orguuid: orguuid, instuuid: cluster.uuid }}">{{ cluster.name }}</router-link></span>
                     <span v-if="updatedInstance.instanceType === InstanceType.CLUSTER_INSTANCE"> Namespace: {{updatedInstance.namespace}}</span>
+                    <instance-posture :instance="updatedInstance" :child-instances="props.childInstances" />
                 </div>
                 <!-- Archival moved to the Settings modal's Danger Zone (matches
                      ComponentView's pattern). -->
@@ -506,6 +507,7 @@ import { Commit } from '@vicons/carbon'
 import constants from '@/utils/constants'
 import CreateInstance from '@/components/CreateInstance.vue'
 import ReleaseFindingsModal from '@/components/ReleaseFindingsModal.vue'
+import InstancePosture from '@/components/InstancePosture.vue'
 import { LAST_REPORT_TOOLTIP, SENDER_TABLE_COLUMNS, lastReportText, relativeFromNow, senderRows } from '@/utils/instanceSenders'
 import { getReleaseScanStatus, isDtrackConfiguredForOrg } from '@/utils/releaseScanStatus'
 import { renderVulnerabilityCells, renderViolationCells } from '@/utils/releaseScanCells'
