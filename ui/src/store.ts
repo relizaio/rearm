@@ -4,7 +4,7 @@ import gql from 'graphql-tag'
 import constants from './utils/constants'
 import graphqlClient from './utils/graphql'
 import graphqlQueries from './utils/graphqlQueries'
-import { SOFTWARE_KINDS } from './utils/agentDocumentsView'
+import { LISTED_COMPONENT_KINDS } from './utils/agentDocumentsView'
 import { loadWithSchemaDriftFallback, sendWithLatchedFallback, sendWithLatchedTiers, withoutAdditiveFields, artifactScanStateLatch, releaseBomScanLatch } from './utils/graphqlDriftFallback'
 import { ORGANIZATIONS_CORE, ORGANIZATIONS_FULL } from './utils/organizationsQuery'
 import { seatRefusalOf, withCombinedPermissionsOf } from './utils/licenseSeats'
@@ -1037,8 +1037,8 @@ const storeObject : any = {
             const variables: any = { 
                 orgUuid: orgid,
                 componentType: 'COMPONENT',
-                // Software only: a board's BOARD_DOCUMENT components are shown inside their board (task 36d0549e).
-                kinds: SOFTWARE_KINDS
+                // Software and DOCUMENT components: a board's BOARD_DOCUMENT components are shown inside their board (task 36d0549e).
+                kinds: LISTED_COMPONENT_KINDS
             }
             
             // Add perspective parameter if non-default perspective is selected

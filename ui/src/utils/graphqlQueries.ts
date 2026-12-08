@@ -1473,6 +1473,7 @@ const singleReleaseDataNoParent = `
         uuid
         name
         type
+        kind
         nature
         resourceGroup
         versionType
@@ -2044,6 +2045,7 @@ const singleReleaseProductNoParent = `
         uuid
         name
         type
+        kind
         nature
         resourceGroup
         versionType
@@ -2141,6 +2143,7 @@ const SINGLE_RELEASE_PRODUCT_GQL_DATA = `
                 uuid
                 name
                 type
+                kind
             }
             metrics {
                 dtrackFetchStatus
@@ -2182,6 +2185,7 @@ const SINGLE_RELEASE_PRODUCT_GQL_DATA = `
                         uuid
                         name
                         type
+                        kind
                     }
                     metrics {
                         dtrackFetchStatus
