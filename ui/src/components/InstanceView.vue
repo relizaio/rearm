@@ -509,6 +509,7 @@ import CreateInstance from '@/components/CreateInstance.vue'
 import ReleaseFindingsModal from '@/components/ReleaseFindingsModal.vue'
 import InstancePosture from '@/components/InstancePosture.vue'
 import { LAST_REPORT_TOOLTIP, SENDER_TABLE_COLUMNS, lastReportText, relativeFromNow, senderRows } from '@/utils/instanceSenders'
+import { renderRowSenders, rowSenderCell } from '@/utils/instanceRowSenders'
 import { getReleaseScanStatus, isDtrackConfiguredForOrg } from '@/utils/releaseScanStatus'
 import { renderVulnerabilityCells, renderViolationCells } from '@/utils/releaseScanCells'
 import { matchedReleaseUuid, shownTargetReleaseUuid, productReleaseRefs, renderProductReleasePosture, renderVersionWithPosture, type PostureLoad } from '@/utils/instanceReleasePosture'
@@ -1278,6 +1279,7 @@ const parseDeployedReleases = function (releases: any) {
                 componentUuid: deployedRl.componentDetails.uuid,
                 componentType: deployedRl.componentDetails.type,
                 index: index,
+                senders: rl.senders,
                 namespace: rl.namespace,
                 state: rl.state
             }
@@ -2142,6 +2144,15 @@ const deployedReleaseFeilds: any[] = [
     }
     
 ]
+// The Sender column, one definition for the two deployed release tables and the unmatched images:
+// the senders whose stored agent data holds the row's image, each with its last report.
+const rowSendersColumn = {
+    key: 'senders',
+    title: 'Sender',
+    render: (row: any) => renderRowSenders(rowSenderCell(row.senders, updatedInstance.value?.senders))
+}
+deployedReleaseFeilds.push(rowSendersColumn)
+unmatchedImageFields.push(rowSendersColumn)
 const instPropFeilds: any[] = [
     {
         key: 'prop_key',
