@@ -367,3 +367,102 @@ describe('SAFE-77 u3 download', () => {
         expect(created).toHaveLength(0)
     })
 })
+
+// SAFE-77 round 2 (SAFE-77 architecture round 2, 3.5, 3.6, 4.3 u2; REQ-7700, REQ-7702..7704; THREAT_MODEL round 2 T6).
+describe('SAFE-77 r2 u2 section 1 banners (Q-1, REQ-7700)', () => {
+    beforeEach(() => { query.mockReset(); getters.myuser = SAAS; getters.myorg = null })
+
+    it('a product fixture with INVENTORY_PENDING and INVENTORY_NOT_ANALYSABLE renders both count-free texts', async () => {
+        answer(report({ release: { uuid: REL, version: '2.0.0', componentName: 'pump-system', productView: true } },
+            { complete: false, incompleteReasons: ['INVENTORY_NOT_ANALYSABLE', 'INVENTORY_PENDING'] }))
+        const w = await page()
+        const s1 = w.find('[data-testid="impact-section-1"]')
+        expect(s1.find('[data-testid="impact-banner-INVENTORY_PENDING"]').text()).toBe(T.INVENTORY_PENDING_BANNER)
+        expect(s1.find('[data-testid="impact-banner-INVENTORY_NOT_ANALYSABLE"]').text()).toBe(T.INVENTORY_NOT_ANALYSABLE_PRODUCT_BANNER)
+        expect(T.INVENTORY_PENDING_BANNER).toBe('The SBOM of at least one release is still being processed; levels for packages'
+            + ' not yet indexed are missing.')
+        expect(s1.text()).not.toMatch(/undefined|NaN/)
+    })
+})
+
+describe('SAFE-77 r2 u2 change table (REQ-7702, REQ-7703, REQ-7704)', () => {
+    beforeEach(() => { query.mockReset(); getters.myuser = SAAS; getters.myorg = null })
+
+    function packageCellLines (row: any): string[] {
+        return row.find('[data-testid="impact-package-cell"]').findAll('[data-testid="impact-package-line"]').map((l: any) => l.text())
+    }
+
+    it('the header cells are exactly Component, Package, Scheme, Baseline, This release', async () => {
+        answer(report())
+        const w = await page()
+        expect(w.find('[data-testid="impact-changes"]').find('thead').findAll('th').map(th => th.text()))
+            .toEqual(['Component', 'Package', 'Scheme', 'Baseline', 'This release'])
+    })
+
+    it('two rows differing only in assetRefId render their own refs; blueprint and none', async () => {
+        answer(report({}, {}, visibleChanges({
+            rows: [
+                changeRow({ assetRefId: 'A1' }),
+                changeRow({ assetRefId: 'A2' }),
+                changeRow({ blueprintRefId: 'B1' }),
+                changeRow({ assetRefId: 'A3', blueprintRefId: 'B3' }),
+                changeRow({ assetRefId: '', blueprintRefId: '' })
+            ],
+            rowsTotal: 5
+        })))
+        const w = await page()
+        const rows = w.findAll('[data-testid="impact-change-row"]')
+        expect(packageCellLines(rows[0])).toEqual(['pkg:generic/acme/pump', 'Asset: A1'])
+        expect(packageCellLines(rows[1])).toEqual(['pkg:generic/acme/pump', 'Asset: A2'])
+        expect(packageCellLines(rows[2])).toEqual(['pkg:generic/acme/pump', 'Blueprint: B1'])
+        expect(packageCellLines(rows[3])).toEqual(['pkg:generic/acme/pump', 'Asset: A3', 'Blueprint: B3'])
+        expect(packageCellLines(rows[4])).toEqual(['pkg:generic/acme/pump'])
+        expect(rows[4].text()).not.toContain('Asset:')
+        expect(rows[4].text()).not.toContain('Blueprint:')
+    })
+
+    it('a row with both refs null renders neither "Asset:" nor "Blueprint:"', async () => {
+        answer(report())
+        const w = await page()
+        const row = w.find('[data-testid="impact-change-row"]')
+        expect(packageCellLines(row)).toEqual(['pkg:generic/acme/pump'])
+        expect(row.text()).not.toContain('Asset:')
+        expect(row.text()).not.toContain('Blueprint:')
+    })
+
+    it('the flag only on other change rows with decidedAfterBaseline, as plain text in the Package cell, no tag', async () => {
+        answer(report({}, {}, visibleChanges({
+            rows: [
+                changeRow({ change: 'DECIDED_AFTER_BASELINE', changeText: T.CHANGE_TEXTS.DECIDED_AFTER_BASELINE, decidedAfterBaseline: true }),
+                changeRow({ change: 'ADDED', changeText: T.CHANGE_TEXTS.ADDED, before: null, decidedAfterBaseline: true }),
+                changeRow({ change: 'LOWERED', changeText: T.CHANGE_TEXTS.LOWERED, decidedAfterBaseline: true, assetRefId: 'A1' })
+            ],
+            rowsTotal: 3
+        })))
+        const w = await page()
+        const rows = w.findAll('[data-testid="impact-change-row"]')
+        expect(rows[0].find('[data-testid="impact-decided-after-flag"]').exists()).toBe(false)
+        expect(rows[1].find('[data-testid="impact-decided-after-flag"]').exists()).toBe(false)
+        const flag = rows[2].find('[data-testid="impact-package-cell"]').find('[data-testid="impact-decided-after-flag"]')
+        expect(flag.exists()).toBe(true)
+        expect(flag.text()).toBe(T.DECIDED_AFTER_BASELINE_FLAG)
+        expect(flag.element.tagName).toBe('DIV')
+        expect(flag.element.children.length).toBe(0)
+        expect(flag.attributes('style') ?? '').not.toContain('nowrap')
+        // Package cell order: package, asset, then the flag.
+        const cellLines = rows[2].find('[data-testid="impact-package-cell"]').findAll('div').map(d => d.text())
+        expect(cellLines).toEqual(['pkg:generic/acme/pump', 'Asset: A1', T.DECIDED_AFTER_BASELINE_FLAG])
+        const table = w.find('[data-testid="impact-changes"]')
+        expect(table.find('.n-tag').exists()).toBe(false)
+        expect(table.html()).not.toContain('nowrap')
+    })
+
+    it('markup in an assetRefId renders as literal text (T6)', async () => {
+        answer(report({}, {}, visibleChanges({ rows: [changeRow({ assetRefId: HOSTILE, blueprintRefId: HOSTILE })] })))
+        const w = await page()
+        const row = w.find('[data-testid="impact-change-row"]')
+        expect(packageCellLines(row)).toEqual(['pkg:generic/acme/pump', `Asset: ${HOSTILE}`, `Blueprint: ${HOSTILE}`])
+        expect(w.find('img').exists()).toBe(false)
+        expect(w.html()).not.toContain('<img')
+    })
+})

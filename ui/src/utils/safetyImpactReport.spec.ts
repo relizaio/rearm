@@ -1,11 +1,14 @@
 // SAFE-77 u1 (SAFE-73 architecture 3.5, 3.6; REQ-7313, REQ-7314, REQ-7315): the fixed texts of the Safety impact
 // report page, its edition gate and the pure helpers it renders with.
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import * as M from './safetyImpactReport'
 import {
     ALL_TEXTS, BASELINE_NONE, BASELINE_NONE_CANCELLED, BASELINE_NOT_VISIBLE, CHANGE_TEXTS, ENTRIES_TRUNCATED_TEXT,
+    DECIDED_AFTER_BASELINE_FLAG, INVENTORY_NOT_ANALYSABLE_PRODUCT_BANNER, INVENTORY_PENDING_BANNER,
     baselineSentence, baselineTimeLine, changeGroups, entriesTruncatedText, entryLine, fileName, notComparedText,
-    safetyImpactReportAvailable, showComparison, truncatedText
+    packageLines, pictureBanners, safetyImpactReportAvailable, showComparison, showDecidedAfterFlag, truncatedText
 } from './safetyImpactReport'
 
 const visible = (over: any = {}) => ({
@@ -141,5 +144,136 @@ describe('SAFE-77 u1 edition gate, file name, groups and lines', () => {
             .toBe('Showing 2 of 3 entries on this side, those that differ from the other side first; the change is computed over all of them.')
         expect(entriesTruncatedText({ entries: [{}, {}], entriesTotal: 2, entriesTruncated: false })).toBeNull()
         expect(entriesTruncatedText(null)).toBeNull()
+    })
+})
+
+// SAFE-77 round 2 (SAFE-77 architecture round 2, 3.5, 3.6; REQ-7700..7705): the answers to Q-1 and Q-2 and the
+// review items F-1 to F-3.
+const PRODUCT_PICTURE = {
+    incompleteReasons: ['INVENTORY_NOT_ANALYSABLE', 'INVENTORY_PENDING', 'HIDDEN_RELEASES'],
+    hiddenReleaseCount: 2, hiddenLevelCount: 5, evaluatedReleaseCount: 4, constituentReleaseCount: 6
+}
+
+describe('SAFE-77 r2 u1 section 1 banners (Q-1, REQ-7700)', () => {
+    it('holds the two count-free banner texts exactly', () => {
+        expect(INVENTORY_PENDING_BANNER).toBe('The SBOM of at least one release is still being processed; levels for'
+            + ' packages not yet indexed are missing.')
+        expect(INVENTORY_NOT_ANALYSABLE_PRODUCT_BANNER).toBe('The SBOM of at least one release includes a BOM document'
+            + ' that could not be analysed; levels for packages listed only in such a document are not shown. The most'
+            + ' stringent level of this product may be higher than shown.')
+    })
+
+    it('a product picture with no inventory counts gives the three banners in enum order, count-free', () => {
+        const shown = pictureBanners(PRODUCT_PICTURE, true)
+        expect(shown.map(b => b.reason)).toEqual(['HIDDEN_RELEASES', 'INVENTORY_PENDING', 'INVENTORY_NOT_ANALYSABLE'])
+        expect(shown[0].text).toBe('2 component release(s) are not visible to you; 5 level(s) on them are not shown.'
+            + ' The most stringent level of this product may be higher than shown.')
+        expect(shown[1].text).toBe(INVENTORY_PENDING_BANNER)
+        expect(shown[2].text).toBe(INVENTORY_NOT_ANALYSABLE_PRODUCT_BANNER)
+        for (const b of shown) expect(b.text).not.toMatch(/undefined|null|NaN/)
+    })
+
+    it('replaces the texts even when a count field is present', () => {
+        const shown = pictureBanners({ ...PRODUCT_PICTURE, pendingInventoryReleaseCount: 3, notAnalysableInventoryReleaseCount: 1 }, true)
+        expect(shown[1].text).toBe(INVENTORY_PENDING_BANNER)
+        expect(shown[2].text).toBe(INVENTORY_NOT_ANALYSABLE_PRODUCT_BANNER)
+    })
+
+    it('a release picture keeps only the not-analysable banner, with the Safety tab release text', () => {
+        const shown = pictureBanners({ incompleteReasons: ['INVENTORY_PENDING', 'INVENTORY_NOT_ANALYSABLE'] }, false)
+        expect(shown).toEqual([{
+            reason: 'INVENTORY_NOT_ANALYSABLE',
+            text: 'The SBOM of this release includes a BOM document that could not be analysed; levels for packages'
+                + ' listed only in it are not shown. The most stringent level of this release may be higher than shown.'
+        }])
+        expect(pictureBanners(null, true)).toEqual([])
+    })
+})
+
+describe('SAFE-77 r2 u1 not-compared line (Q-2, REQ-7701)', () => {
+    it('all five reasons out of order give the five phrases in enum order joined by "; "', () => {
+        const changes = visible({
+            changesComplete: false,
+            notComparedComponentCount: 7,
+            notComparedReasons: ['READ_CAP', 'INVENTORY_NOT_ANALYSABLE', 'HIDDEN_RELEASES', 'INVENTORY_PENDING', 'CONSTITUENT_CAP']
+        })
+        expect(notComparedText(changes)).toBe('7 components were not compared, because on one side they are hidden from you,'
+            + ' not evaluated or not fully read: a component release is not visible to you; a release was not evaluated'
+            + ' (more releases than are evaluated per view); the SBOM of a release is still being processed; the SBOM of a'
+            + ' release includes a BOM document that could not be analysed; a release has more levels than can be listed')
+    })
+
+    it('one reason gives one phrase; null when complete or not visible', () => {
+        expect(notComparedText(visible({ changesComplete: false, notComparedComponentCount: 1, notComparedReasons: ['INVENTORY_PENDING'] })))
+            .toBe('1 components were not compared, because on one side they are hidden from you, not evaluated or not fully'
+                + ' read: the SBOM of a release is still being processed')
+        expect(notComparedText(visible({ changesComplete: true, notComparedReasons: ['READ_CAP'] }))).toBeNull()
+        expect(notComparedText({ ...NONE, changesComplete: false, notComparedReasons: ['READ_CAP'] })).toBeNull()
+    })
+
+    it('holds the five phrases exactly', () => {
+        expect(M.NOT_COMPARED_REASON_TEXTS).toEqual({
+            HIDDEN_RELEASES: 'a component release is not visible to you',
+            CONSTITUENT_CAP: 'a release was not evaluated (more releases than are evaluated per view)',
+            INVENTORY_PENDING: 'the SBOM of a release is still being processed',
+            INVENTORY_NOT_ANALYSABLE: 'the SBOM of a release includes a BOM document that could not be analysed',
+            READ_CAP: 'a release has more levels than can be listed'
+        })
+    })
+})
+
+describe('SAFE-77 r2 u1 change row Package cell and flag (REQ-7702, REQ-7703)', () => {
+    it('holds the asset and blueprint line texts exactly', () => {
+        expect(M.ASSET_LINE).toBe('Asset: {ref}')
+        expect(M.BLUEPRINT_LINE).toBe('Blueprint: {ref}')
+    })
+
+    it('packageLines gives the package, then asset, then blueprint, leaving out null or empty refs', () => {
+        expect(packageLines({ packageKey: 'pkg:npm/a@1', assetRefId: 'A1', blueprintRefId: null })).toEqual(['pkg:npm/a@1', 'Asset: A1'])
+        expect(packageLines({ packageKey: 'pkg:npm/a@1', assetRefId: 'A1', blueprintRefId: 'B1' }))
+            .toEqual(['pkg:npm/a@1', 'Asset: A1', 'Blueprint: B1'])
+        expect(packageLines({ packageKey: 'pkg:npm/a@1', assetRefId: '', blueprintRefId: 'B1' })).toEqual(['pkg:npm/a@1', 'Blueprint: B1'])
+        expect(packageLines({ packageKey: 'pkg:npm/a@1', assetRefId: null, blueprintRefId: '' })).toEqual(['pkg:npm/a@1'])
+    })
+
+    it('showDecidedAfterFlag only on other change rows with decidedAfterBaseline true', () => {
+        expect(showDecidedAfterFlag({ change: 'LOWERED', decidedAfterBaseline: true })).toBe(true)
+        expect(showDecidedAfterFlag({ change: 'REMOVED', decidedAfterBaseline: true })).toBe(true)
+        expect(showDecidedAfterFlag({ change: 'ADDED', decidedAfterBaseline: true })).toBe(false)
+        expect(showDecidedAfterFlag({ change: 'DECIDED_AFTER_BASELINE', decidedAfterBaseline: true })).toBe(false)
+        expect(showDecidedAfterFlag({ change: 'LOWERED', decidedAfterBaseline: false })).toBe(false)
+    })
+
+    it('the new texts are in the word check', () => {
+        for (const t of [M.ASSET_LINE, M.BLUEPRINT_LINE, INVENTORY_PENDING_BANNER, INVENTORY_NOT_ANALYSABLE_PRODUCT_BANNER,
+            ...Object.values(M.NOT_COMPARED_REASON_TEXTS)]) {
+            expect(ALL_TEXTS).toContain(t)
+        }
+    })
+})
+
+describe('SAFE-77 r2 u1 docs section (F-1, REQ-7705)', () => {
+    const DOC = fileURLToPath(new URL('../../../documentation_site/docs/workflows/safety-context.md', import.meta.url))
+    const section = (): string => {
+        const text = readFileSync(DOC, 'utf8')
+        const start = text.indexOf('## Safety impact report {#safety-impact-report}')
+        expect(start).toBeGreaterThanOrEqual(0)
+        const end = text.indexOf('\n## ', start + 1)
+        return end < 0 ? text.slice(start) : text.slice(start, end)
+    }
+
+    it('quotes the same-level change text and the flag exactly', () => {
+        const s = section()
+        expect(s).toContain(`"${CHANGE_TEXTS.DECIDED_AFTER_BASELINE}"`)
+        expect(s).toContain(`"${DECIDED_AFTER_BASELINE_FLAG}"`)
+    })
+
+    it('no line holds both the flag text and the same-level kind', () => {
+        const lines = section().split('\n')
+        expect(lines.some(l => l.includes(DECIDED_AFTER_BASELINE_FLAG))).toBe(true)
+        expect(lines.some(l => l.includes('Same level on both sides'))).toBe(true)
+        for (const l of lines) {
+            expect(l.includes(DECIDED_AFTER_BASELINE_FLAG) && l.includes('Same level on both sides')).toBe(false)
+        }
     })
 })

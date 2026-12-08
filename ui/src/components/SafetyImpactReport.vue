@@ -73,11 +73,9 @@
                                 </tr>
                                 <tr v-for="(r, ri) in g.rows" :key="'r' + ri" data-testid="impact-change-row">
                                     <td>{{ r.componentName }}</td>
-                                    <td>
-                                        {{ r.packageKey }}
-                                        <div v-if="r.decidedAfterBaseline && r.change !== 'ADDED'" data-testid="impact-decided-after-flag">
-                                            <n-tag size="small" type="warning" round>{{ DECIDED_AFTER_BASELINE_FLAG }}</n-tag>
-                                        </div>
+                                    <td data-testid="impact-package-cell">
+                                        <div v-for="(line, li) in packageLines(r)" :key="'l' + li" data-testid="impact-package-line">{{ line }}</div>
+                                        <div v-if="showDecidedAfterFlag(r)" class="impact-flag" data-testid="impact-decided-after-flag">{{ DECIDED_AFTER_BASELINE_FLAG }}</div>
                                     </td>
                                     <td>{{ r.schemeKey }}</td>
                                     <td data-testid="impact-side-before">
@@ -112,17 +110,18 @@ export default {
 <script lang="ts" setup>
 import { computed, ref, watch } from 'vue'
 import { useStore } from 'vuex'
-import { NAlert, NButton, NSpace, NSpin, NTable, NTag } from 'naive-ui'
+import { NAlert, NButton, NSpace, NSpin, NTable } from 'naive-ui'
 import graphqlClient from '@/utils/graphql'
 import { graphqlRefusalText } from '@/utils/graphqlErrorText'
 import { isUuid } from '@/utils/upstream'
-import { shownBanners, summaryLine } from '@/utils/safetyContextView'
+import { summaryLine } from '@/utils/safetyContextView'
 import { GET_SAFETY_IMPACT_REPORT, GET_SAFETY_IMPACT_REPORT_JSON } from '@/graphql/safetyImpactReport'
 import {
     BASELINE_LIVE_TEXT, CHANGES_TITLE, DECIDED_AFTER_BASELINE_FLAG, DEVICE_PICTURE_TITLE, DOWNLOAD_JSON_TEXT,
     MANUFACTURER_NOT_VISIBLE, NO_CHANGES_TEXT, NO_LEVELS_TEXT, NOT_AVAILABLE_TEXT, PENDING_TEXT, RECORD_NOTE, TITLE,
     UNCHANGED_TEXT, baselineSentence, baselineTimeLine, changeGroups, entriesTruncatedText, entryLine, fileName, fill,
-    manufacturerClassLine, notComparedText, safetyImpactReportAvailable, showComparison, truncatedText
+    manufacturerClassLine, notComparedText, packageLines, pictureBanners as pictureBannersOf, safetyImpactReportAvailable,
+    showComparison, showDecidedAfterFlag, truncatedText
 } from '@/utils/safetyImpactReport'
 
 const props = defineProps<{ releaseUuid: string, orgUuid?: string }>()
@@ -209,7 +208,7 @@ const changes = computed<any>(() => report.value?.changes ?? {})
 const manufacturerClasses = computed<any[]>(() => picture.value.manufacturerClassVisible ? (picture.value.manufacturerClasses ?? []) : [])
 const summary = computed<any[]>(() => picture.value.summary ?? [])
 const parts = computed<any[]>(() => picture.value.parts ?? [])
-const pictureBanners = computed(() => report.value ? shownBanners({ ...picture.value, productView: productView.value }) : [])
+const pictureBanners = computed(() => report.value ? pictureBannersOf(picture.value, productView.value) : [])
 const pendingLine = computed(() => (picture.value.pendingLevelCount ?? 0) > 0 ? fill(PENDING_TEXT, { n: picture.value.pendingLevelCount }) : null)
 const partsTruncatedLine = computed(() => truncatedText(parts.value.length, picture.value.partsTotal, picture.value.partsTruncated))
 const comparison = computed(() => showComparison(changes.value))
@@ -232,4 +231,5 @@ function partRelease (p: any): string {
 .wrap { word-break: break-word; overflow-wrap: anywhere; }
 .impact-table td, .impact-table th { word-break: break-word; overflow-wrap: anywhere; white-space: normal; }
 .impact-note { font-size: 12px; opacity: 0.8; }
+.impact-flag { color: #f0a020; }
 </style>

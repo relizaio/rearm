@@ -3,6 +3,7 @@
 // with. The backend holds the same texts (SafetyImpactTexts); the report lists and groups, it never
 // concludes.
 import { isProEdition } from './editionCapabilities'
+import { shownBanners } from './safetyContextView'
 
 export const TITLE = 'Safety impact report'
 export const RECORD_NOTE = 'Record of review prepared in ReARM. It lists the safety levels this release declares, what'
@@ -39,6 +40,9 @@ export const CHANGE_TEXTS: Record<string, string> = {
 }
 
 export const DECIDED_AFTER_BASELINE_FLAG = 'Baseline level recorded after the baseline'
+/** The asset and blueprint lines of a change row's Package cell, when the row's ref is set. */
+export const ASSET_LINE = 'Asset: {ref}'
+export const BLUEPRINT_LINE = 'Blueprint: {ref}'
 export const NOT_COMPARED_TEXT = '{n} components were not compared, because on one side they are hidden from you, not'
     + ' evaluated or not fully read: {reasons}'
 export const NO_CHANGES_TEXT = 'No changes'
@@ -51,6 +55,16 @@ export const ENTRIES_TRUNCATED_TEXT = 'Showing {shown} of {total} entries on thi
     + ' other side first; the change is computed over all of them.'
 export const MANUFACTURER_NOT_VISIBLE = 'Your manufacturer safety class is not shown: you need read access to the'
     + ' component.'
+
+/**
+ * Section 1 banners whose Safety tab text carries a release count the report record does not hold: the
+ * Safety tab's texts with the count replaced by "at least one release".
+ */
+export const INVENTORY_PENDING_BANNER = 'The SBOM of at least one release is still being processed; levels for'
+    + ' packages not yet indexed are missing.'
+export const INVENTORY_NOT_ANALYSABLE_PRODUCT_BANNER = 'The SBOM of at least one release includes a BOM document'
+    + ' that could not be analysed; levels for packages listed only in such a document are not shown. The most'
+    + ' stringent level of this product may be higher than shown.'
 
 /** Section headings and the download button of the page. */
 export const DEVICE_PICTURE_TITLE = 'Device picture'
@@ -137,10 +151,44 @@ export function manufacturerClassLine (c: any): string {
     return c?.declaredAt ? `${c.scheme}: ${c.level}, declared ${c.declaredAt}` : `${c?.scheme}: ${c?.level}`
 }
 
-// One short phrase per reason a component was not compared, in the enum order of the reasons. The
-// existing banner texts carry the counts of one view, which the changes section does not have for
-// either side, so the reasons are named here (see the implementation note of SAFE-77).
-const NOT_COMPARED_REASON_TEXTS: Record<string, string> = {
+/**
+ * The section 1 banners: the Safety tab's banners (shownBanners) over the device picture, with the
+ * release's productView, in the same order. The INVENTORY_PENDING text and, in a product view, the
+ * INVENTORY_NOT_ANALYSABLE text are replaced by count-free texts, because the record has no inventory
+ * release counts; the other texts are the tab's.
+ */
+export function pictureBanners (devicePicture: any, productView: boolean): { reason: string, text: string }[] {
+    if (!devicePicture) return []
+    return shownBanners({ ...devicePicture, productView }).map(b => {
+        if (b.reason === 'INVENTORY_PENDING') return { reason: b.reason, text: INVENTORY_PENDING_BANNER }
+        if (b.reason === 'INVENTORY_NOT_ANALYSABLE' && productView === true) {
+            return { reason: b.reason, text: INVENTORY_NOT_ANALYSABLE_PRODUCT_BANNER }
+        }
+        return b
+    })
+}
+
+/** The text lines of a change row's Package cell: the package, then its asset and blueprint when set. */
+export function packageLines (row: any): string[] {
+    const lines: string[] = [row?.packageKey ?? '']
+    if (typeof row?.assetRefId === 'string' && row.assetRefId !== '') lines.push(fill(ASSET_LINE, { ref: row.assetRefId }))
+    if (typeof row?.blueprintRefId === 'string' && row.blueprintRefId !== '') {
+        lines.push(fill(BLUEPRINT_LINE, { ref: row.blueprintRefId }))
+    }
+    return lines
+}
+
+/**
+ * Whether a change row shows DECIDED_AFTER_BASELINE_FLAG: only when the server set decidedAfterBaseline
+ * and the change is neither ADDED (no baseline side) nor DECIDED_AFTER_BASELINE (its change text already
+ * says it).
+ */
+export function showDecidedAfterFlag (row: any): boolean {
+    return row?.decidedAfterBaseline === true && row?.change !== 'ADDED' && row?.change !== 'DECIDED_AFTER_BASELINE'
+}
+
+/** One phrase per reason a component was not compared, in the enum order of the reasons. */
+export const NOT_COMPARED_REASON_TEXTS: Record<string, string> = {
     HIDDEN_RELEASES: 'a component release is not visible to you',
     CONSTITUENT_CAP: 'a release was not evaluated (more releases than are evaluated per view)',
     INVENTORY_PENDING: 'the SBOM of a release is still being processed',
@@ -164,5 +212,6 @@ export const ALL_TEXTS: string[] = [
     BASELINE_INSTANT_UNKNOWN, ...Object.values(CHANGE_TEXTS), DECIDED_AFTER_BASELINE_FLAG, NOT_COMPARED_TEXT,
     NO_CHANGES_TEXT, UNCHANGED_TEXT, NO_LEVELS_TEXT, NOT_AVAILABLE_TEXT, PENDING_TEXT, TRUNCATED_TEXT,
     ENTRIES_TRUNCATED_TEXT, MANUFACTURER_NOT_VISIBLE, DEVICE_PICTURE_TITLE, CHANGES_TITLE, DOWNLOAD_JSON_TEXT,
-    ...Object.values(NOT_COMPARED_REASON_TEXTS)
+    ...Object.values(NOT_COMPARED_REASON_TEXTS), ASSET_LINE, BLUEPRINT_LINE, INVENTORY_PENDING_BANNER,
+    INVENTORY_NOT_ANALYSABLE_PRODUCT_BANNER
 ]
