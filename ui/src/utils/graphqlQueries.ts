@@ -381,7 +381,39 @@ const INSTANCE_TAIL_GQL_DATA = `
     status
     spawnType
 `
-// Slim shape: shallow release rows only. What InstanceView loads first.
+// The Actual and Plan findings totals of an instance or cluster, drawn in the
+// instance page header. Totals only: the finding lists of a document are read
+// when the user opens them, not with the instance. `state` decides what the
+// header draws (NOT_COMPUTED is not the same as nothing found).
+const INSTANCE_METRICS_TOTALS_GQL_DATA = `
+            lastScanned
+            critical
+            high
+            medium
+            low
+            unassigned
+            kevCount
+            policyViolationsSecurityTotal
+            policyViolationsLicenseTotal
+            policyViolationsOperationalTotal
+`
+const INSTANCE_METRICS_SUMMARY_GQL_DATA = `
+    metricsActual {
+        state
+        revision
+        totals {
+            ${INSTANCE_METRICS_TOTALS_GQL_DATA}
+        }
+    }
+    metricsPlan {
+        state
+        revision
+        totals {
+            ${INSTANCE_METRICS_TOTALS_GQL_DATA}
+        }
+    }
+`
+// Slim shape: shallow release rows only, plus the header totals. What InstanceView loads first.
 const INSTANCE_CORE_GQL_DATA = `
     ${INSTANCE_HEAD_GQL_DATA}
     releases {
@@ -390,6 +422,7 @@ const INSTANCE_CORE_GQL_DATA = `
     targetReleases {
         ${TARGET_RELEASE_SHALLOW_GQL_DATA}
     }
+    ${INSTANCE_METRICS_SUMMARY_GQL_DATA}
     ${INSTANCE_TAIL_GQL_DATA}
 `
 // Full shape: core plus resolved release details on both deployed-release
@@ -2512,6 +2545,7 @@ export default {
     InstanceGqlData: INSTANCE_GQL_DATA,
     InstanceCoreGql: INSTANCE_CORE_GQL,
     InstanceCoreGqlData: INSTANCE_CORE_GQL_DATA,
+    InstanceMetricsSummaryGqlData: INSTANCE_METRICS_SUMMARY_GQL_DATA,
     DeployedReleaseShallowGqlData: DEPLOYED_RELEASE_SHALLOW_GQL_DATA,
     TargetReleaseShallowGqlData: TARGET_RELEASE_SHALLOW_GQL_DATA,
     // Keyed by the Instance field each document resolves, so callers can

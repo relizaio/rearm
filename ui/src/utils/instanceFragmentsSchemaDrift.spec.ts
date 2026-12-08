@@ -175,3 +175,40 @@ describe('instance release row fragment (TPF-297)', () => {
         expect(print(graphqlQueries.InstanceCoreGql)).not.toContain('bomScan')
     })
 })
+
+// TPF-324: the Actual and Plan totals of the instance header ride in the core document only.
+const SUMMARY_FIELDS = ['metricsActual', 'metricsPlan']
+const TOTALS_FIELDS = ['lastScanned', 'critical', 'high', 'medium', 'low', 'unassigned', 'kevCount',
+    'policyViolationsSecurityTotal', 'policyViolationsLicenseTotal', 'policyViolationsOperationalTotal']
+
+describe('instance header totals (TPF-324)', () => {
+    it('T-3000 the core document selects metricsActual and metricsPlan under instance, each with state, revision and totals', () => {
+        const instance = instanceSelection(graphqlQueries.InstanceCoreGql)
+        for (const name of SUMMARY_FIELDS) {
+            expect(namesOf(fieldNamed(instance, name).selectionSet)).toEqual(['state', 'revision', 'totals'])
+        }
+        // the existing CE case above still validates the core document with the summaries in it
+        expect(validate(ceSchema, graphqlQueries.InstanceCoreGql).map(e => e.message)).toEqual([])
+    })
+
+    it('T-3001 each totals selects exactly the ten totals fields and no detail list', () => {
+        const instance = instanceSelection(graphqlQueries.InstanceCoreGql)
+        for (const name of SUMMARY_FIELDS) {
+            const totals = fieldNamed(fieldNamed(instance, name).selectionSet, 'totals').selectionSet
+            expect([...namesOf(totals)].sort()).toEqual([...TOTALS_FIELDS].sort())
+            const everything = allNames(totals)
+            for (const absent of ['vulnerabilityDetails', 'violationDetails', 'weaknessDetails', 'bomScan', 'riskSummary', 'fixTargets']) {
+                expect(everything).not.toContain(absent)
+            }
+        }
+    })
+
+    it('T-3002 only the core document carries the summaries: not the full, list or status documents', () => {
+        const core = print(graphqlQueries.InstanceCoreGql)
+        for (const name of SUMMARY_FIELDS) expect(core).toContain(name)
+        for (const doc of [graphqlQueries.InstancesGql, graphqlQueries.InstanceGql, graphqlQueries.InstanceStatusGql]) {
+            const printed = print(doc)
+            for (const name of SUMMARY_FIELDS) expect(printed).not.toContain(name)
+        }
+    })
+})
