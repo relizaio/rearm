@@ -110,7 +110,7 @@ describe('the documentation level (FDAW-230)', () => {
     })
     it('names a moved doclevel line, after the displayed version', () => {
         expect(D.draftStaleBanner(draft({ changesSinceBuild: { count: 1, fingerprintEqual: false, movedLines: ['doclevel:' + U1] } })))
-            .toEqual({ kind: 'changed', text: '1 changes since this build', labels: ['FDA documentation level changed'] })
+            .toEqual({ kind: 'changed', text: '1 change since this build', labels: ['FDA documentation level changed'] })
         expect(D.MOVED_LINE_LABELS.findIndex(([p]) => p === 'doclevel'))
             .toBe(D.MOVED_LINE_LABELS.findIndex(([p]) => p === 'displayed') + 1)
     })
@@ -145,13 +145,14 @@ describe('row 2 others', () => {
         expect(D.draftStaleBanner(draft({ changesSinceBuild: { count: 4, fingerprintEqual: true, movedLines: [] } }))).toEqual({ kind: 'unchanged', text: 'Inputs unchanged', labels: [] })
         expect(D.draftStaleBanner(draft({ changesSinceBuild: { count: 3, fingerprintEqual: false, movedLines: ['narrative:' + U1, 'displayed:' + U1] } })))
             .toEqual({ kind: 'changed', text: '3 changes since this build', labels: ['cover summary changed', 'displayed version changed'] })
+        // FDAW-101 P1: one change reads in the singular
         expect(D.draftStaleBanner(draft({ changesSinceBuild: { count: 1, fingerprintEqual: false, movedLines: [] } })))
-            .toEqual({ kind: 'changed', text: '1 changes since this build', labels: [] })
+            .toEqual({ kind: 'changed', text: '1 change since this build', labels: [] })
         // a changed banner with no usable count (0, or not an integer) falls back to 1, never 0 or -1
         expect(D.draftStaleBanner(draft({ changesSinceBuild: { count: 0, fingerprintEqual: false, movedLines: [] } })))
-            .toEqual({ kind: 'changed', text: '1 changes since this build', labels: [] })
+            .toEqual({ kind: 'changed', text: '1 change since this build', labels: [] })
         expect(D.draftStaleBanner(draft({ changesSinceBuild: { count: -1, fingerprintEqual: false, movedLines: [] } })))
-            .toEqual({ kind: 'changed', text: '1 changes since this build', labels: [] })
+            .toEqual({ kind: 'changed', text: '1 change since this build', labels: [] })
         expect(D.draftStaleBanner(draft({ changesSinceBuild: null })).kind).toBe('changed')
     })
     it('(d) poll', () => {

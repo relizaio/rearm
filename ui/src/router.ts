@@ -196,6 +196,13 @@ const routes : any[] = [
         component: () => import('@/components/DistributionOfOrg.vue')
     },
     {
+        // FDAW-24 3.5: the organization's Submissions list (Pro)
+        path: '/submissionsOfOrg/:orguuid',
+        name: 'SubmissionsOfOrg',
+        component: () => import('@/components/SubmissionsOfOrg.vue'),
+        meta: { nav: 'submissions' }
+    },
+    {
         path: '/release/show/:uuid',
         name: 'ReleaseView',
         component: () => import('@/components/ReleaseView.vue')

@@ -52,17 +52,17 @@ describe('FDAW-256 T-4: Submissions package entry wiring', () => {
         expect(paneOf(cvTemplate, 'name="submissions" tab="Submissions"')).toContain('<ProductSubmissionsPanel')
     })
 
-    it('ReleaseView: ?tab=regulatory opens the Regulatory tab once, from the default tab, on the routed page only', () => {
-        expect(releaseView).toContain("let regulatoryTabRequested = route.name === 'ReleaseView' && route.query?.tab === 'regulatory'")
+    // FDAW-24 3.4: the opener moved into usePackageRoute (utils/packageRoute.ts, its own spec pins the behaviour);
+    // ReleaseView wires it on the routed page and the fallback to Components stays.
+    it('ReleaseView: ?tab=regulatory opens the Regulatory tab through usePackageRoute; a tab that goes away falls back', () => {
+        expect(releaseView).toContain('const packageRoute = usePackageRoute({ route, router, uuidprop: props.uuidprop, regulatoryTabShown, activeTab,')
+        expect(releaseView).toContain("open: () => { handleTabSwitch('regulatory') } })")
+        expect(releaseView).toContain('@update:value="onTabPicked"')
+        expect(releaseView).not.toContain('regulatoryTabRequested')
         const at = releaseView.indexOf('watch(regulatoryTabShown')
         expect(at).toBeGreaterThan(-1)
         const body = releaseView.slice(at, releaseView.indexOf('\n})', at))
         expect(body).toContain("if (!shown && activeTab.value === 'regulatory') activeTab.value = 'components'")
-        const cleared = body.indexOf('regulatoryTabRequested = false')
-        const opened = body.indexOf("activeTab.value = 'regulatory'")
-        expect(cleared).toBeGreaterThan(-1)
-        expect(opened).toBeGreaterThan(cleared)
-        expect(body).toContain("if (activeTab.value === 'components') activeTab.value = 'regulatory'")
     })
 
     it('ReleaseView: the Regulatory pane still renders ReleaseSubmissionsPanel (entry point 2 kept)', () => {

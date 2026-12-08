@@ -13,9 +13,21 @@ import { artifactDownloadRef, ArtifactDownloadRef } from './artifactDownload'
 /** One gate, two names: the product and release pages ask this one. */
 export const submissionsAvailable = regulatoryPackagesAvailable
 
-/** FDAW-256: the package page of a release: its release page opened on the Regulatory tab. */
+/**
+ * FDAW-24 3.4: the package page, `/release/show/<release>?tab=regulatory&kind=<kind>&version=<n>`: the release page
+ * opened on the Regulatory tab, on one kind's version. A missing kind is left out, and so is a version that is not a
+ * positive integer. Every link to a package goes through it; built from served uuids and integers only.
+ */
+export function packagePageRoute (release: string, kind?: string | null, version?: number | null) {
+    const query: Record<string, string> = { tab: 'regulatory' }
+    if (kind) query.kind = kind
+    if (typeof version === 'number' && Number.isInteger(version) && version > 0) query.version = String(version)
+    return { name: 'ReleaseView', params: { uuid: release }, query }
+}
+
+/** FDAW-256: the package page of a release: its release page opened on the Regulatory tab (packagePageRoute). */
 export function releasePackageRoute (releaseUuid: string) {
-    return { name: 'ReleaseView', params: { uuid: releaseUuid }, query: { tab: 'regulatory' } }
+    return packagePageRoute(releaseUuid)
 }
 
 /** Defined in fdaLabels.ts (the release History parses with it) and read here under its old name. */
@@ -353,6 +365,17 @@ function timelineDetails (a: any): string {
     case 'WITHDRAW':
     case 'CANCEL':
         return ['v' + (a.version ?? ''), a.reasonText ?? ''].filter(Boolean).join(': ')
+    // FDAW-24 3.6: the draft acts and Finalize
+    case 'START_DRAFT':
+    case 'DISCARD_DRAFT':
+    case 'RETURN_TO_DRAFT':
+    case 'CHANGE_DRAFT_REASON':
+        return a.reasonText ?? ''
+    case 'CONFIRM':
+        return a.capacity === 'SECOND_CONFIRMER' ? 'second confirmation' : ''
+    case 'FINALIZE':
+    case 'MIGRATED':
+        return a.version != null ? 'v' + a.version : ''
     default:
         return ''
     }
@@ -385,6 +408,58 @@ export function submissionTimelineLines (head: any): SubmissionTimelineLine[] {
         by: a?.cause === 'USER' ? submissionActorText(a?.actorName, a?.actor) : '',
         actor: a?.cause === 'USER' ? (a?.actor ?? null) : null,
     }))
+}
+
+/** FDAW-24 3.6: the suffix of a discarded draft's act on the package Timeline. */
+export const DISCARDED_DRAFT_SUFFIX = ' (discarded draft)'
+/** FDAW-24 3.6: the TEA share line's label (FDAW-25 3.9); it names no person. */
+export const TEA_SHARE_TIMELINE_LABEL = 'Shared with customers (TEA), last published'
+
+/**
+ * The package's whole Timeline (FDAW-24 3.6, F-1): every act of the head (all kinds) and every act of the kind's
+ * discarded drafts, one line per act uuid, by the day rule of submissionTimelineLines, oldest first and stable. An act
+ * of a discarded draft (its draft is one of `discarded`) has its label suffixed; a SUPERSEDED act never follows its
+ * cause to another head (the cause is looked up among these acts only). With the head shown and a TEA publication
+ * date, one last line says when the release was last published to customers, naming no one.
+ */
+export function packageTimelineLines (head: any, discarded: any[] | null | undefined, teaShare?: any): SubmissionTimelineLine[] {
+    const seen = new Set<string>()
+    const acts: any[] = []
+    const add = (a: any) => {
+        if (!a) return
+        if (a.uuid) {
+            if (seen.has(a.uuid)) return
+            seen.add(a.uuid)
+        }
+        acts.push(a)
+    }
+    for (const a of head?.acts ?? []) add(a)
+    for (const d of discarded ?? []) for (const a of d?.acts ?? []) add(a)
+    const discardedDrafts = new Set((discarded ?? []).map((d: any) => d?.draft).filter(Boolean))
+    const byUuid = new Map(acts.filter(a => a?.uuid).map(a => [a.uuid, a]))
+    const ownDay = (a: any): string => submissionDayText(a?.declaredDate)
+    const dayOf = (a: any): string => {
+        const own = ownDay(a)
+        if (own) return own
+        const cause = a?.causedBy ? byUuid.get(a.causedBy) : null
+        if (cause) return ownDay(cause) || (cause.actedAt ? localDayOf(cause.actedAt) : '')
+        return a?.actedAt ? localDayOf(a.actedAt) : ''
+    }
+    const days = new Map(acts.map(a => [a, dayOf(a)]))
+    const lines: SubmissionTimelineLine[] = [...acts]
+        .sort((x, y) => (days.get(x)! < days.get(y)! ? -1 : days.get(x)! > days.get(y)! ? 1 : 0)).map((a, i) => ({
+            key: a?.uuid ?? 'act-' + i,
+            when: ownDay(a) || submissionDateText(a?.actedAt),
+            label: labelOf(SUBMISSION_ACT_KIND_LABELS, a?.kind) + (a?.draft && discardedDrafts.has(a.draft) ? DISCARDED_DRAFT_SUFFIX : ''),
+            details: timelineDetails(a),
+            by: a?.cause === 'USER' ? submissionActorText(a?.actorName, a?.actor) : '',
+            actor: a?.cause === 'USER' ? (a?.actor ?? null) : null,
+        }))
+    const published = teaShare?.publication?.lastPublishedDate
+    if (head && published) {
+        lines.push({ key: 'tea-share', when: submissionDateText(published), label: TEA_SHARE_TIMELINE_LABEL, details: '', by: '', actor: null })
+    }
+    return lines
 }
 
 export const SUBMISSION_FDA_NUMBER_MAX = 32
@@ -573,11 +648,14 @@ export function submissionVersionRows (head: any, names: Record<string, string> 
             createdDate: v.createdDate ?? null,
             createdBy: v.createdBy ?? null,
             createdByName: v.createdByName ?? null,
-            reason: v.reason ?? '',
+            // FDAW-101 C11: the version's own reason text, else its reason category's label
+            reason: (typeof v.reason === 'string' && v.reason.trim()) ? v.reason : labelOf(NEW_VERSION_REASON_LABELS, v.newVersionReason),
             settingsLabel: capitalFirst(submissionRefLabel(v.settings, names, typeWord)),
             profileLabel: submissionProfileLabel(v.sbomProfile, names, typeWord),
             partCount: parts.length,
-            producedCount: parts.filter(p => p?.outcome === 'PRODUCED' || p?.outcome === 'REFERENCED').length,
+            // FDAW-24 C11 (F-8): generated means PRODUCED only; referenced files are counted on their own
+            producedCount: parts.filter(p => p?.outcome === 'PRODUCED').length,
+            referencedCount: parts.filter(p => p?.outcome === 'REFERENCED').length,
             skippedCount: parts.filter(p => p?.outcome === 'SKIPPED').length,
             manifestSha256: v.manifestSha256 ?? '',
             manifestSha256Short: teaShortSha(v.manifestSha256),
@@ -586,13 +664,55 @@ export function submissionVersionRows (head: any, names: Record<string, string> 
     })
 }
 
+/** FDAW-24 C11: the versions table's Parts cell, `<g> generated, <r> referenced, <s> skipped`, a 0 printed too. */
+export function submissionPartsSummary (row: any): string {
+    return (row?.producedCount ?? 0) + ' generated, ' + (row?.referencedCount ?? 0) + ' referenced, '
+        + (row?.skippedCount ?? 0) + ' skipped'
+}
+
+/**
+ * The version switcher's options (FDAW-24 3.4), newest first: `v<n> · <state text>`, and ` (current)` on the head's
+ * current Sent version.
+ */
+export function submissionVersionOptions (head: any): { label: string, value: number }[] {
+    const versions: any[] = [...(head?.versions ?? [])].filter((v: any) => Number.isInteger(v?.version))
+        .sort((a, b) => b.version - a.version)
+    return versions.map((v: any) => {
+        // a head that lists no state of the version (a legacy head) names the version alone
+        const state = submissionVersionStateText(head, v)
+        return {
+            value: v.version,
+            label: 'v' + v.version + (state ? ' \u00b7 ' + state : '') + (v.version === head?.currentSentVersion ? ' (current)' : ''),
+        }
+    })
+}
+
+/**
+ * The parts of a version split for the package page (FDAW-24 3.7): `files`, every part but RAW_ARTIFACTS, for the
+ * parts table; `attached`, the RAW_ARTIFACTS rows that are not SKIPPED, for Attached documents; and the line shown when
+ * there is none: the skip text of a SKIPPED RAW_ARTIFACTS row, or that the version has none.
+ */
+export function submissionPartGroups (version: any): { files: any[], attached: any[], attachedSkipText: string } {
+    const rows = submissionPartRows(version)
+    const raw = rows.filter(r => r.part === 'RAW_ARTIFACTS')
+    const attached = raw.filter(r => r.outcome !== 'SKIPPED')
+    const skipped = raw.find(r => r.outcome === 'SKIPPED')
+    let attachedSkipText = ''
+    if (!attached.length) {
+        attachedSkipText = skipped ? 'No attached documents: ' + (skipped.skipText || skipped.outcomeLabel)
+            : 'No attached documents in this version'
+    }
+    return { files: rows.filter(r => r.part !== 'RAW_ARTIFACTS'), attached, attachedSkipText }
+}
+
 /** The parts of one version, in manifest order; a SKIPPED part and one with no integer version have no download. */
 export function submissionPartRows (version: any): any[] {
-    return (version?.parts ?? []).map((p: any) => {
+    return (version?.parts ?? []).map((p: any, index: number) => {
         const skipped = p?.outcome === 'SKIPPED'
         const reason = labelOf(PART_SKIP_REASON_LABELS, p?.skipReason)
         return {
-            key: p.part,
+            // FDAW-24 3.7: one RAW_ARTIFACTS row per attached document, so the part alone is no key
+            key: p.part + ':' + index,
             part: p.part,
             label: packagePartLabel(p.part),
             requirement: p.requirement ?? '',
