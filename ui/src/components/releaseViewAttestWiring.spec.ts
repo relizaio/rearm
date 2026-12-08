@@ -286,6 +286,69 @@ describe('the overlay UI is wired into ReleaseView', () => {
     })
 })
 
+/** FDAW-61 row 24 (REQ-13, ARCHITECTURE r3 3.4, 3.4.1, F-3): the classification and the rule value lines. */
+describe('the overlay editor\'s classification and rule value lines are wired into ReleaseView', () => {
+    const block = (): string => {
+        const start = code.indexOf('data-testid="overlay-editor"')
+        return code.slice(start, code.indexOf('</n-modal>', start))
+    }
+
+    it('imports RuleValueLine and the classification options', () => {
+        expect(source).toMatch(/import RuleValueLine from '@\/components\/RuleValueLine\.vue'/)
+        expect(source).toMatch(/import\s+\{[^}]*\bOVERLAY_CLASSIFICATION_OPTIONS\b[^}]*\}\s+from\s+'@\/utils\/overlayRules'/)
+        expect(code).toMatch(/const OVERLAY_CLASSIFICATION_SELECT_OPTIONS = OVERLAY_CLASSIFICATION_OPTIONS\.map\(/)
+    })
+
+    it('renders exactly two rule value lines in the overlay modal, one per field, beside the stored MANUAL value', () => {
+        const b = block()
+        const tags = b.match(/<RuleValueLine[^>]*\/>/g) ?? []
+        expect(tags).toHaveLength(2)
+        expect(tags[0]).toContain('field="SUPPLIER"')
+        expect(tags[0]).toContain(':manual="overlayStored?.supplier"')
+        expect(tags[0]).toContain(':rule-overlay="overlayRuleOverlay"')
+        expect(tags[1]).toContain('field="CLASSIFICATION"')
+        expect(tags[1]).toContain(':manual="overlayStored?.classification"')
+        expect(tags[1]).toContain(':rule-overlay="overlayRuleOverlay"')
+        const outside = tags.reduce((rest, t) => rest.replace(t, ''), b)
+        expect(outside).not.toMatch(/ruleOverlay|overlayRuleOverlay/i)
+        expect(code.match(/<RuleValueLine\b/g)).toHaveLength(2)
+    })
+
+    it('shows the Classification form item in the modal only when the read was not degraded', () => {
+        const b = block()
+        const item = b.slice(b.lastIndexOf('<n-form-item', b.indexOf('data-testid="overlay-classification"')))
+        expect(item).toMatch(/^<n-form-item v-if="!overlayDegraded" label="Classification"/)
+        const select = item.slice(item.indexOf('<n-select'), item.indexOf('/>', item.indexOf('<n-select')))
+        expect(select).toContain('v-model:value="overlayForm.classification"')
+        expect(select).toContain(':options="OVERLAY_CLASSIFICATION_SELECT_OPTIONS"')
+        expect(select).not.toMatch(/render-label|render-option|renderLabel|renderOption/)
+        expect(b.indexOf('data-testid="overlay-classification"')).toBeGreaterThan(b.indexOf('Third-party licence'))
+    })
+
+    it('keeps the read\'s degraded flag and rule overlay, and sends by it', () => {
+        const open = anyFunctionBody('openOverlayEditor')
+        expect(open).toMatch(/overlayRuleOverlay\.value = null/)
+        expect(open).toMatch(/overlayDegraded\.value = false/)
+        expect(open).toMatch(/overlayStored\.value = loaded\.overlay/)
+        expect(open).toMatch(/overlayRuleOverlay\.value = loaded\.ruleOverlay/)
+        expect(open).toMatch(/overlayDegraded\.value = loaded\.degraded/)
+        const save = anyFunctionBody('saveOverlay')
+        expect(save).toMatch(/overlayVariables\(uuid, overlayForm, overlayStored\.value, overlayDegraded\.value\), overlayDegraded\.value\)/)
+        expect(save).toMatch(/overlaySendsAnything\(overlayForm, overlayStored\.value, overlayDegraded\.value\)/)
+    })
+
+    it('holds no markup binding, and a refused save reaches notify as a string', () => {
+        expect(code).not.toMatch(/\bv-html\b/)
+        expect(code).not.toMatch(/\binnerHTML\b/)
+        const start = code.indexOf('const notify = async function')
+        const notifyBody = code.slice(start, code.indexOf('\n}', start))
+        expect(notifyBody).toMatch(/content: content/)
+        expect(notifyBody).not.toMatch(/\bh\(/)
+        expect(anyFunctionBody('saveOverlay'))
+            .toContain("notify('error', 'Not saved', commonFunctions.parseGraphQLError(err.message))")
+    })
+})
+
 /** FDAW-15 row 16 (REQ-15) and FDAW-51 3.3.3: the Supplier half of the bulk dialog. */
 describe('the Supplier half is wired into ReleaseView', () => {
     it('is the third button of the bulk-half group', () => {

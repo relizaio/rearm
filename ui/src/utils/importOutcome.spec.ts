@@ -15,8 +15,22 @@ describe('importOutcomeLines', () => {
 
     it('has a text for every reason the schema names', () => {
         expect(Object.keys(DEMOTION_TEXT).sort()).toEqual(
-            ['BROADER_SCOPE_CONFLICT', 'NO_FINDING_ANALYSIS_WRITE', 'SAME_SCOPE_CONFLICT', 'SEVERITY_CHANGE', 'SEVERITY_MISSING'])
+            ['BROADER_SCOPE_CONFLICT', 'NO_FINDING_ANALYSIS_WRITE', 'PERSON_DECISION_REQUIRED', 'SAME_SCOPE_CONFLICT',
+                'SEVERITY_CHANGE', 'SEVERITY_MISSING', 'UNCONTROLLED_RISK_CONFLICT'])
     })
+
+    // FDAW-227 T-21 (3.8)
+    it('says why a statement over an uncontrolled risk was staged', () => {
+        expect(importOutcomeLines({ demotions: [{ reason: 'UNCONTROLLED_RISK_CONFLICT', count: 1 }] }))
+            .toEqual(['1 staged: this finding is recorded as an uncontrolled risk; a person decides a change of it'])
+        expect(importOutcomeLines({ demotions: [{ reason: 'PERSON_DECISION_REQUIRED', count: 2 }] }))
+            .toEqual(['2 staged: a person must decide this change'])
+    })
+
+    it.each(['uncontrolled', 'risk', 'release', 'product', 'source'])(
+        'the person-decision text names nothing it checked: no "%s"', (word) => {
+            expect(DEMOTION_TEXT.PERSON_DECISION_REQUIRED).not.toMatch(new RegExp(word, 'i'))
+        })
 
     it.each(['NONE', 'UNCHANGED', 'LOWERED', 'RAISED', null, undefined])('says nothing about an override outcome %s', (overrideOutcome) => {
         expect(importOutcomeLines({ demotions: [], overrideOutcome })).toEqual([])

@@ -6,6 +6,8 @@ import { DESCRIBE_VENDORED_COMPONENT, RELEASE_UNIDENTIFIED_COMPONENTS, REMOVE_VE
 import { SET_VENDORED_COMPONENT_SUPPORT } from './setSbomComponentSupport'
 import { BULK_SET_SUPPLIER_BY_SELECTOR } from './bulkSelectorForm'
 import { SBOM_COMPONENT_SUPPORT_DETAIL } from './sbomComponentSupportDetail'
+import { CREATE_SBOM_OVERLAY_RULE, SBOM_OVERLAY_RULES, SET_SBOM_OVERLAY_RULE_STATUS, UPDATE_SBOM_OVERLAY_RULE } from './overlayRules'
+import { ADDITIVE_FIELD_MARKER, withoutAdditiveFields } from './graphqlDriftFallback'
 import { ceSchema, proSchema } from './schemaDriftSupport'
 
 /**
@@ -13,6 +15,9 @@ import { ceSchema, proSchema } from './schemaDriftSupport'
  * 16 mock the client, so a typo in one of these would otherwise first surface at request
  * time. Each is validated against the CE mirror's schema, which this PR carries, and against
  * Pro's when the rearm-core checkout (or REARM_PRO_SCHEMA) is present.
+ *
+ * FDAW-61 (ARCHITECTURE r3 3.2, row 24): the four rule documents join; the CE schema lags C2b (no classification),
+ * so each document validates against Pro in full and against CE without its #additive-field lines.
  */
 const DOCUMENTS: Array<[string, any]> = [
     ['SBOM_COMPONENT_OVERLAY_DETAIL', SBOM_COMPONENT_OVERLAY_DETAIL],
@@ -23,7 +28,21 @@ const DOCUMENTS: Array<[string, any]> = [
     ['DESCRIBE_VENDORED_COMPONENT', DESCRIBE_VENDORED_COMPONENT],
     ['REMOVE_VENDORED_DESCRIPTION', REMOVE_VENDORED_DESCRIPTION],
     ['SET_VENDORED_COMPONENT_SUPPORT', SET_VENDORED_COMPONENT_SUPPORT],
-    ['BULK_SET_SUPPLIER_BY_SELECTOR', BULK_SET_SUPPLIER_BY_SELECTOR]
+    ['BULK_SET_SUPPLIER_BY_SELECTOR', BULK_SET_SUPPLIER_BY_SELECTOR],
+    ['SBOM_OVERLAY_RULES', SBOM_OVERLAY_RULES],
+    ['CREATE_SBOM_OVERLAY_RULE', CREATE_SBOM_OVERLAY_RULE],
+    ['UPDATE_SBOM_OVERLAY_RULE', UPDATE_SBOM_OVERLAY_RULE],
+    ['SET_SBOM_OVERLAY_RULE_STATUS', SET_SBOM_OVERLAY_RULE_STATUS]
+]
+
+/** The documents FDAW-61 touched: each `classification` line, and no other, carries #additive-field. */
+const CLASSIFICATION_DOCUMENTS: Array<[string, any]> = [
+    ['SBOM_COMPONENT_OVERLAY_DETAIL', SBOM_COMPONENT_OVERLAY_DETAIL],
+    ['SET_SBOM_COMPONENT_OVERLAY', SET_SBOM_COMPONENT_OVERLAY],
+    ['SBOM_OVERLAY_RULES', SBOM_OVERLAY_RULES],
+    ['CREATE_SBOM_OVERLAY_RULE', CREATE_SBOM_OVERLAY_RULE],
+    ['UPDATE_SBOM_OVERLAY_RULE', UPDATE_SBOM_OVERLAY_RULE],
+    ['SET_SBOM_OVERLAY_RULE_STATUS', SET_SBOM_OVERLAY_RULE_STATUS]
 ]
 
 function errorsAgainst (schema: GraphQLSchema, doc: any): string[] {
@@ -31,21 +50,36 @@ function errorsAgainst (schema: GraphQLSchema, doc: any): string[] {
 }
 
 describe('the overlay documents', () => {
-    it('are nine', () => {
-        expect(DOCUMENTS).toHaveLength(9)
+    it('are thirteen', () => {
+        expect(DOCUMENTS).toHaveLength(13)
     })
 
     it.each(DOCUMENTS)('%s: parses', (_name, doc) => {
         expect(() => parse(doc.loc.source.body)).not.toThrow()
     })
 
-    it.each(DOCUMENTS)('%s: validates against the CE schema', (_name, doc) => {
-        expect(errorsAgainst(ceSchema, doc)).toEqual([])
+    it.each(DOCUMENTS)('%s: validates against the CE schema without its additive fields', (_name, doc) => {
+        expect(errorsAgainst(ceSchema, withoutAdditiveFields(doc))).toEqual([])
     })
 
     /** runIf, never an early return: an absent Pro schema must read SKIPPED, not PASSED. */
     it.runIf(proSchema).each(DOCUMENTS)('%s: validates against the Pro schema', (_name, doc) => {
         expect(errorsAgainst(proSchema as GraphQLSchema, doc)).toEqual([])
+    })
+})
+
+describe('the classification lines (FDAW-61)', () => {
+    it.each(CLASSIFICATION_DOCUMENTS)('%s: every classification line, and no other, carries #additive-field', (_name, doc) => {
+        const lines: string[] = doc.loc.source.body.split('\n')
+        const marked = lines.filter(l => l.includes(ADDITIVE_FIELD_MARKER))
+        expect(marked.length).toBeGreaterThan(0)
+        expect(marked.every(l => /\bclassification\b/.test(l))).toBe(true)
+        expect(lines.filter(l => /\bclassification\b/.test(l)).every(l => l.includes(ADDITIVE_FIELD_MARKER))).toBe(true)
+    })
+
+    it('the full overlay detail document validates on CE exactly when CE serves ComponentClassification', () => {
+        const ceServes = Boolean(ceSchema.getType('ComponentClassification'))
+        expect(errorsAgainst(ceSchema, SBOM_COMPONENT_OVERLAY_DETAIL).length === 0).toBe(ceServes)
     })
 })
 
