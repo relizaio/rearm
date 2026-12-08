@@ -455,6 +455,49 @@ export function uncontrolledDecidedInText (rec: any): string {
     return rec?.riskFileReference || UNCONTROLLED_DECIDED_IN_NONE
 }
 
+// ---- FDAW-227 3.5: the release's findings view (Pro) ---------------------------------------------------------------
+
+/** One answer of uncontrolledRisksOfRelease: the record that answers for the finding, its key and its awareness. */
+export interface UncontrolledRiskOfRelease {
+    analysis: string
+    findingId: string
+    location?: string | null
+    awarenessAt?: string | null
+    awarenessSource?: string | null
+    awarenessDerived: boolean
+    correctionReference?: string | null
+}
+
+/** The key that matches an answered risk to a findings row: the finding id and its location. */
+export function uncontrolledRiskKey (findingId: string | null | undefined, location: string | null | undefined): string {
+    return `${findingId ?? ''}|${location ?? ''}`
+}
+
+/** The findings row's key: its id and its purl (or location). */
+export function uncontrolledRowKey (row: any): string {
+    return uncontrolledRiskKey(row?.id, row?.purl ?? row?.location)
+}
+
+/** The record shape the badge reads, built from an answered risk (the server answered it as uncontrolled). */
+export function uncontrolledRecordOf (risk: UncontrolledRiskOfRelease): any {
+    return {
+        analysisState: 'EXPLOITABLE',
+        residualRiskAcceptability: 'NOT_ACCEPTABLE',
+        awareness: { at: risk.awarenessAt ?? null, derived: risk.awarenessDerived === true },
+        correctionReference: risk.correctionReference ?? null
+    }
+}
+
+/** The release view's summary line: "1 uncontrolled risk in this release", "2 uncontrolled risks in this release". */
+export function uncontrolledSummaryText (n: number): string {
+    return `${n} uncontrolled risk${n === 1 ? '' : 's'} in this release`
+}
+
+/** An answered risk whose key matches no row of the table, named in the summary rather than dropped. */
+export function uncontrolledNotInTableText (risk: UncontrolledRiskOfRelease): string {
+    return `not in the table: ${risk.findingId} on ${risk.location ?? 'no location'}`
+}
+
 /** The update plan options for a conclusion (FDAW-218 3.8): No update needed only with Acceptable; Not acceptable: Out-of-cycle. */
 export function updatePlanOptions (acceptability: string | null | undefined): Array<{ label: string, value: string }> {
     if (acceptability === 'NOT_ACCEPTABLE') return PATCH_DISPOSITION_OPTIONS.filter(o => o.value === 'OUT_OF_CYCLE')
