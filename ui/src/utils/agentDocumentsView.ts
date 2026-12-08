@@ -3,11 +3,30 @@
 // language. Access is unchanged (board-permissions.md D18); this is presentation only.
 import { lifecycleWord, specWord } from './agentWords'
 
-/** The kinds the component lists, the pickers and the most-recent-releases lists (home widget and full page, RD4-10 and TPF-157) show: software. BOARD_DOCUMENT components are shown inside their board. */
+/**
+ * The software kinds. The most-recent-releases lists (home widget and full page, RD4-10 and TPF-157), the instance
+ * status widget and the distribution classification ask for these: they are views of software. BOARD_DOCUMENT
+ * components are shown inside their board.
+ */
 export const SOFTWARE_KINDS = ['GENERIC', 'HELM']
 
+/**
+ * The kinds the organization's component list (and every picker it feeds) and the perspective members dialog ask
+ * for: the software kinds and DOCUMENT, whose components have no other home than that list (TPF-308).
+ */
+export const LISTED_COMPONENT_KINDS = [...SOFTWARE_KINDS, 'DOCUMENT']
+
+/** A component whose page is a board document's page. A DOCUMENT component is not one: it has the ordinary page. */
 export function isDocumentComponent (c: { kind?: string | null } | null | undefined): boolean {
     return c?.kind === 'BOARD_DOCUMENT'
+}
+
+/**
+ * A component whose releases hold documents: their own files are never submitted for a scan. Decides only what the
+ * browser derives from a release's own BOM files; whether a release is scanned at all is the server's answer.
+ */
+export function holdsDocuments (c: { kind?: string | null } | null | undefined): boolean {
+    return c?.kind === 'DOCUMENT' || c?.kind === 'BOARD_DOCUMENT'
 }
 
 /**

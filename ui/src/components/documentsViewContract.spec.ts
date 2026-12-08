@@ -28,12 +28,35 @@ describe('documents view contract', () => {
         expect(cv).toContain('value="Document" readonly')
     })
 
-    it('the components cache asks for the software kinds, and so do the perspective and classification lists', () => {
-        expect(src('../store.ts')).toContain('kinds: SOFTWARE_KINDS')
+    // T-2605 (TPF-308): the component list and the perspective members dialog name DOCUMENT; the instance status
+    // widget and the distribution classification stay views of software.
+    it('the components cache and the perspective members ask for the listed kinds; the status and classification lists for software', () => {
+        expect(src('../store.ts')).toContain('kinds: LISTED_COMPONENT_KINDS')
         expect(src('../store.ts')).toContain('kinds: $kinds')
         expect(src('../utils/graphqlQueries.ts')).toContain('componentsOfPerspective(perspectiveUuid: $perspectiveUuid, kinds: [GENERIC, HELM])')
-        expect(src('OrgSettings.vue')).toContain('kinds: [GENERIC, HELM]')
+        const org = src('OrgSettings.vue')
+        expect(org).toContain('componentsOfPerspective(perspectiveUuid: $perspectiveUuid, kinds: $kinds)')
+        expect(org).toContain('kinds: LISTED_COMPONENT_KINDS')
+        expect(org).not.toContain('kinds: [GENERIC, HELM]')
         expect(src('DistributionOfOrg.vue')).toContain('kinds: [GENERIC, HELM]')
+    })
+
+    // T-2609 (TPF-308): a DOCUMENT component's kind is fixed at creation, so the page shows it read-only and does
+    // not draw the Generic/Helm select.
+    it('ComponentView shows a DOCUMENT kind read-only and draws the kind select for other kinds only', () => {
+        const cv = src('ComponentView.vue')
+        const tagOf = (marker: string): string => {
+            const at = cv.indexOf(marker)
+            expect(at, marker).toBeGreaterThan(-1)
+            const open = cv.lastIndexOf('<div', at)
+            return cv.slice(open, cv.indexOf('>', open) + 1)
+        }
+        const documentBlock = tagOf('data-testid="component-kind-document"')
+        expect(documentBlock).toContain("componentData.kind === 'DOCUMENT'")
+        const selectBlock = tagOf('id="componentKindLabel"')
+        expect(selectBlock).toContain("componentData.kind !== 'DOCUMENT'")
+        const after = cv.slice(cv.indexOf('data-testid="component-kind-document"'))
+        expect(after.slice(0, after.indexOf('</div>'))).toContain('value="Document" readonly')
     })
 
     it('BranchView lists software dependencies and groups the documents, collapsed', () => {

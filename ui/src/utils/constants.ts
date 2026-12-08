@@ -212,7 +212,8 @@ const SPECIFICATION_TYPES = [
     { label: 'Test plan', value: 'TEST_PLAN' },
     { label: 'Glossary', value: 'GLOSSARY' },
     { label: 'Decision record (ADR)', value: 'DECISION_RECORD' },
-    { label: 'Threat model', value: 'THREAT_MODEL' }
+    { label: 'Threat model', value: 'THREAT_MODEL' },
+    { label: 'System model', value: 'SYSTEM_MODEL' }
 ]
 
 const PERMISSION_FUNCTIONS: string[] = [
