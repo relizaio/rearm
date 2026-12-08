@@ -1,6 +1,6 @@
 // The Safety impact report page (ReARM Pro, SAFE-73 architecture 3.5 and 3.6): its fixed texts, the
 // edition gate of the page and of the link on the Safety tab, and the pure helpers the page renders
-// with. The backend holds the same texts (SafetyImpactTexts); the report lists and groups, it never
+// with. The backend holds the same texts; the report lists and groups, it never
 // concludes.
 import { isProEdition } from './editionCapabilities'
 import { shownBanners } from './safetyContextView'
