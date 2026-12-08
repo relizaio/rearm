@@ -6,8 +6,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
-import { NCheckbox, NDataTable } from 'naive-ui'
-import { columnsScrollX, rulesSentences } from '@/utils/safetyContextView'
+import { NCheckbox, NDataTable, NTooltip } from 'naive-ui'
+import { acceptedDetail, columnsScrollX, issuerOverrideTooltip, rulesSentences } from '@/utils/safetyContextView'
+import { HELP_CONTENT_STYLE } from './safetyHelpStyle'
 
 const query = vi.fn()
 vi.mock('@/utils/graphql', () => ({ default: { query } }))
@@ -15,6 +16,7 @@ vi.mock('vue-router', () => ({ useRoute: () => ({ params: {} }), RouterLink: { p
 vi.mock('sweetalert2', () => ({ default: { fire: vi.fn() } }))
 const { default: Swal } = await import('sweetalert2')
 const { default: ReleaseSafetyContext } = await import('./ReleaseSafetyContext.vue')
+const { helpShownByText, sampleShown, tap } = await import('./safetyHelpTapEvents')
 
 function docName (doc: any): string {
     return doc?.definitions?.[0]?.name?.value ?? ''
@@ -951,5 +953,95 @@ describe('ReleaseSafetyContext count line, live-view note, unranked scheme', () 
         const product = await withView([row({})], { ...pending, productView: true })
         expect(product.find('[data-testid="safety-undeclared-count"]').exists()).toBe(false)
         expect(product.find('[data-testid="safety-banner-INVENTORY_PENDING"]').exists()).toBe(true)
+    })
+})
+
+// SAFE-82 (F-1 of SAFE-81 report-2): the carried, Accepted and Issuer help of the levels table stay open on a
+// tap at phone width. These mount the real NTooltip and tap the same inner element before and after the fix.
+describe('ReleaseSafetyContext help on a tap (SAFE-82 p4, p5, p6)', () => {
+    beforeEach(() => {
+        query.mockReset()
+        document.body.innerHTML = ''
+        setWidth(375)
+    })
+    afterEach(() => {
+        vi.useRealTimers()
+        restoreWidth()
+        document.body.innerHTML = ''
+    })
+
+    const CARRIED = row({ uuid: 'r-carried', carried: true, componentPurl: 'pkg:generic/acme/pump@1.0.0',
+        shownForPurl: 'pkg:generic/acme/pump@1.1.0' })
+    const ACCEPTED = row({ uuid: 'r-accepted', acceptedVia: 'MANUAL', acceptedByName: 'Jane Roe', gateRule: 'THIRD_PARTY_STAGE',
+        acceptComment: 'checked against the supplier letter' })
+    const OVERRIDE = row({ uuid: 'r-override', elevatedByOverride: true, issuerClassEffective: 'MANUFACTURER',
+        issuerClassDerived: 'THIRD_PARTY', overrideActorName: 'Sam Poe' })
+    const LONG = row({ uuid: 'r-long', acceptedVia: 'MANUAL', acceptedByName: 'Jane Roe', gateRule: 'THIRD_PARTY_STAGE',
+        acceptComment: 'x'.repeat(1990) + ' end-check' })
+
+    // As mounted() above, but with the real NTooltip, attached to the document.
+    async function mountedReal (rows: any[]) {
+        query.mockImplementation(({ query: doc }: any) => Promise.resolve(docName(doc) === 'GetSafetyContextReleaseSummary'
+            ? { data: { getSafetyContextReleaseSummary: { canRead: true, pending: 0 } } }
+            : { data: { getSafetyContextReleaseView: releaseView(rows) } }))
+        const w = mount(ReleaseSafetyContext, {
+            props: { orgUuid: 'org-1', releaseUuid: 'rel-1' },
+            attachTo: document.body,
+            global: { stubs: { SafetyContextProposals: true, SafetyContextSourceModal: true } }
+        })
+        await flushPromises()
+        return w
+    }
+
+    // The innermost span of a cell: the trigger element before and after the fix.
+    const innerSpan = (colKey: string) => Array.from(document.querySelectorAll(`td[data-col-key="${colKey}"] span`))
+        .find(e => !e.querySelector('span'))!
+    const carriedTag = () => document.querySelector('[data-testid="safety-carried"]')!
+
+    async function expectOpenAfterTap (rows: any[], trigger: () => Element, text: string) {
+        for (const leaveAfter of [20, 139]) {
+            document.body.innerHTML = ''
+            const w = await mountedReal(rows)
+            vi.useFakeTimers()
+            await tap(trigger(), leaveAfter)
+            expect(await sampleShown(() => helpShownByText(text), 300, 3000, 100)).toEqual(Array(28).fill(true))
+            w.unmount()
+            vi.useRealTimers()
+        }
+    }
+
+    it('p4 a tap on the carried tag, the Accepted cell and a raised Issuer keeps their help open', async () => {
+        await expectOpenAfterTap([CARRIED], carriedTag,
+            'declared for pkg:generic/acme/pump@1.0.0; no level declared yet for pkg:generic/acme/pump@1.1.0')
+        expect(acceptedDetail(ACCEPTED)).toContain('checked against the supplier letter')
+        await expectOpenAfterTap([ACCEPTED], () => innerSpan('acceptedVia'), acceptedDetail(ACCEPTED))
+        expect(issuerOverrideTooltip(OVERRIDE)).toBe('Raised from THIRD_PARTY by Sam Poe')
+        await expectOpenAfterTap([OVERRIDE], () => innerSpan('issuerClassEffective'), issuerOverrideTooltip(OVERRIDE))
+    })
+
+    it('p5 every help trigger of the levels table sits in a help wrapper with a manual tooltip', async () => {
+        const w = await mountedReal([CARRIED, ACCEPTED, OVERRIDE])
+        const inner = [carriedTag(), innerSpan('acceptedVia'), innerSpan('issuerClassEffective')]
+        for (const e of inner) expect(e.closest('[data-testid="safety-help-trigger"]')).not.toBeNull()
+        const tooltips = w.findAllComponents(NTooltip).filter((t: any) => t.vm.$parent?.$options?.name !== 'Ellipsis')
+        expect(tooltips.length).toBe(document.querySelectorAll('[data-testid="safety-help-trigger"]').length)
+        expect(tooltips.length).toBeGreaterThanOrEqual(3)
+        expect(tooltips.map((t: any) => t.props('trigger'))).toEqual(tooltips.map(() => 'manual'))
+        w.unmount()
+    })
+
+    it('p6 a 2000-character accept comment opens on a tap and scrolls inside a bounded height', async () => {
+        const w = await mountedReal([LONG])
+        vi.useFakeTimers()
+        await tap(innerSpan('acceptedVia'), 20)
+        await vi.advanceTimersByTimeAsync(300)
+        expect(helpShownByText('end-check')).toBe(true)
+        const holder = Array.from(document.querySelectorAll('div')).filter(e => (e.textContent ?? '').includes('end-check'))
+            .find(e => !Array.from(e.children).some(c => (c.textContent ?? '').includes('end-check')))!
+        const content = holder.closest('div[style]')!
+        expect(content.getAttribute('style')).toBe(HELP_CONTENT_STYLE)
+        expect(content.getAttribute('style')).toContain('max-height: min(50vh, 320px)')
+        expect(content.getAttribute('style')).toContain('overflow-y: auto')
+        w.unmount()
     })
 })

@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
-import { NDataTable } from 'naive-ui'
+import { NDataTable, NTooltip } from 'naive-ui'
 import { columnsScrollX } from '@/utils/safetyContextView'
 
 const query = vi.fn()
@@ -17,6 +17,7 @@ vi.mock('@/utils/graphql', () => ({ default: { query, mutate } }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ params: { orguuid: 'org-1' } }), RouterLink: { props: ['to'], template: '<a :href="to"><slot/></a>' } }))
 vi.mock('sweetalert2', () => ({ default: { fire: vi.fn() } }))
 const { default: Swal } = await import('sweetalert2')
+const { helpShown, helpShownByText, sampleShown, tap } = await import('./safetyHelpTapEvents')
 const { default: Proposals } = await import('./SafetyContextProposals.vue')
 
 // Modals teleport; render them in place when shown.
@@ -854,5 +855,100 @@ describe('SafetyContextProposals not-analysable BOM note (w4)', () => {
     it('keeps the import-mode text on a staged row carrying the note', async () => {
         const w = await mounted([row({ gateRule: 'SELF_AUTO', notes: ['USER_MODE_STAGE', NOTE], issuerClassEffective: 'SELF' })])
         expect(whyCell(w).text()).toContain("Staged by the upload's import mode")
+    })
+})
+
+// SAFE-82 (F-1 of SAFE-81 report-2): on a phone a tap sends click and then a compatibility mouseleave 20-140 ms
+// later; naive-ui's hover trigger closed the help at once. These mount the real NTooltip and tap the same inner
+// element before and after the fix (the click bubbles to the help's trigger wrapper).
+describe('SAFE-82 proposal help on a tap (p1, p2, p5, p7)', () => {
+    beforeEach(() => {
+        query.mockReset(); mutate.mockReset(); vi.mocked(Swal.fire).mockClear()
+        document.body.innerHTML = ''
+        setWidth(375)
+    })
+    afterEach(() => {
+        vi.useRealTimers()
+        restoreWidth()
+        document.body.innerHTML = ''
+    })
+
+    const RELEASE = { orgUuid: 'org-1', releaseUuid: 'rel-1' }
+    const PENDING_UPGRADE = row({ levelChange: 'UPGRADE', proposalStatus: 'PENDING' })
+    const CONFLICT = row({ conflictFlag: true })
+
+    // As mounted() above, but with the real NTooltip, attached to the document.
+    async function mountedReal (rows: any[]) {
+        query.mockImplementation(({ query: doc }: any) => docName(doc) === 'GetSafetyContextProposalsByRelease'
+            ? Promise.resolve({ data: { getSafetyContextProposalsByRelease: rows } })
+            : Promise.reject(new Error('unexpected query ' + docName(doc))))
+        const w = mount(Proposals, {
+            props: RELEASE,
+            attachTo: document.body,
+            global: { stubs: { NModal: modal, Modal: modal, SafetyContextSourceModal: true } }
+        })
+        await flushPromises()
+        return w
+    }
+
+    // Taps the trigger on a fresh mount, the mouseleave 20 ms and 139 ms later, and samples from 300 ms to 3 s.
+    async function expectOpenAfterTap (rows: any[], trigger: () => Element, shown: () => boolean) {
+        for (const leaveAfter of [20, 139]) {
+            document.body.innerHTML = ''
+            const w = await mountedReal(rows)
+            vi.useFakeTimers()
+            await tap(trigger(), leaveAfter)
+            expect(await sampleShown(shown, 300, 3000, 100)).toEqual(Array(28).fill(true))
+            w.unmount()
+            vi.useRealTimers()
+        }
+    }
+
+    const q = (selector: string) => document.querySelector(selector)!
+    const reasonSpan = () => Array.from(document.querySelectorAll('td[data-col-key="gateRule"] span'))
+        .find(e => !e.querySelector('span') && (e.textContent ?? '').endsWith(' *'))!
+
+    it('p1 a tap on the UPGRADE tag, the PENDING tag and the Why icon keeps their help open', async () => {
+        await expectOpenAfterTap([PENDING_UPGRADE], () => q('td[data-col-key="levelChange"] .n-tag'),
+            () => helpShown('safety-change-help') && q('[data-testid="safety-change-help"]').textContent
+                === 'Raised: higher than the current level.')
+        await expectOpenAfterTap([PENDING_UPGRADE], () => q('td[data-col-key="proposalStatus"] .n-tag'),
+            () => helpShown('safety-pending-help') && (q('[data-testid="safety-pending-help"]').textContent ?? '')
+                .startsWith('Pending: waiting for a reviewer to accept or reject it.'))
+        await expectOpenAfterTap([PENDING_UPGRADE], () => q('[data-testid="safety-why-help"]'),
+            () => helpShown('safety-why-help-text') && (q('[data-testid="safety-why-help-text"]').textContent ?? '')
+                .startsWith('Why the level was staged for review'))
+    })
+
+    it('p2 a tap on a flagged reason keeps its details open', async () => {
+        await expectOpenAfterTap([CONFLICT], reasonSpan, () => helpShownByText('conflicts with another declaration'))
+    })
+
+    it('p5 every help trigger sits in a help wrapper with a manual tooltip', async () => {
+        const w = await mountedReal([PENDING_UPGRADE, row({ uuid: 'p2', conflictFlag: true, levelChange: 'DOWNGRADE' })])
+        const inner = [
+            ...Array.from(document.querySelectorAll('td[data-col-key="levelChange"] .n-tag')),
+            ...Array.from(document.querySelectorAll('td[data-col-key="proposalStatus"] .n-tag')),
+            q('[data-testid="safety-why-help"]'),
+            reasonSpan()
+        ]
+        expect(inner.length).toBe(6)
+        for (const e of inner) expect(e.closest('[data-testid="safety-help-trigger"]')).not.toBeNull()
+        // The data table's own ellipsis tooltips (cut text) are a different mechanism, left as they are.
+        const tooltips = w.findAllComponents(NTooltip).filter((t: any) => t.vm.$parent?.$options?.name !== 'Ellipsis')
+        expect(tooltips.length).toBe(6)
+        expect(document.querySelectorAll('[data-testid="safety-help-trigger"]').length).toBe(6)
+        expect(tooltips.map((t: any) => t.props('trigger'))).toEqual(tooltips.map(() => 'manual'))
+        w.unmount()
+    })
+
+    it('p7 the note under the table says hover or tap', async () => {
+        const w = await mountedReal([CONFLICT])
+        const NOTE = '* Hover or tap the reason for details: a conflicting declaration, an issuer raised or ignored override.'
+        const notes = Array.from(document.querySelectorAll('*'))
+            .filter(e => !e.children.length && (e.textContent ?? '').includes('the reason for details'))
+        expect(notes.map(e => (e.textContent ?? '').trim())).toEqual([NOTE])
+        expect(document.body.textContent).not.toContain('Hover the reason')
+        w.unmount()
     })
 })
