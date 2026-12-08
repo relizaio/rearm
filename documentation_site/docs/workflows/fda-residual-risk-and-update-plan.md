@@ -53,6 +53,7 @@ The word the statute uses for its out-of-cycle bucket would collide with the CVS
 - A conclusion recorded by mistake, at the wrong scope or made obsolete can be withdrawn (see [Withdrawing a residual risk conclusion](./auditing-findings#withdrawing-a-residual-risk-conclusion)).
 - An organization-wide assessment is not a statement about one device: the release's draft asks you to **Confirm for this release** (see [Organization-wide assessments](./regulatory-packages#organization-wide-assessments)). A residual risk conclusion is recorded on the release, branch or component, not organization-wide; the server refuses one sent on an organization-wide assessment with "A residual risk conclusion or update plan cannot be recorded on an organization-wide or resource group assessment; record it on the release, branch or component, or withdraw it."
 - When a finding is first recorded as exploitable, ReARM stores the date your organization became aware of it; see [Awareness date](./fda-awareness-date.md).
+- While a finding is assessed as exploitable with the residual risk conclusion Not acceptable (uncontrolled risk), ReARM shows the days since its awareness date, and the readiness row Uncontrolled risks in this release lists it; see [Awareness date and the 30/60-day flag](./fda-awareness-date.md).
 
 ## What ReARM does not decide
 

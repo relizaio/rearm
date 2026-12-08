@@ -34,6 +34,17 @@ describe('Page C: residual risk conclusion and update plan (FDAW-214 T-21)', () 
         expect(links(pageC, 'fda-validation-support')).toBe(true)
         expect(links(pageC, 'fda-record-of-review')).toBe(true)
     })
+
+    it('holds the uncontrolled-risk line word for word after the awareness line (FDAW-227 architecture-8 3.7, O-4)', () => {
+        const AWARENESS = '- When a finding is first recorded as exploitable, ReARM stores the date your organization became '
+            + 'aware of it; see [Awareness date](./fda-awareness-date.md).'
+        const UNCONTROLLED = '- While a finding is assessed as exploitable with the residual risk conclusion Not acceptable '
+            + '(uncontrolled risk), ReARM shows the days since its awareness date, and the readiness row Uncontrolled risks '
+            + 'in this release lists it; see [Awareness date and the 30/60-day flag](./fda-awareness-date.md).'
+        const section = pageC.split('\n## Where the conclusion appears\n')[1].split('\n## ')[0].split('\n')
+        expect(section.indexOf(AWARENESS)).toBeGreaterThan(-1)
+        expect(section.indexOf(UNCONTROLLED)).toBe(section.indexOf(AWARENESS) + 1)
+    })
 })
 
 describe('Page D: record of review, not a signature (FDAW-214 T-21)', () => {
