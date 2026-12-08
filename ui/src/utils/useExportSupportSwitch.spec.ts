@@ -92,7 +92,7 @@ describe('the hint under the support switch (T-19)', () => {
     })
 
     it('words each hint as the design does', () => {
-        expect(SUPPORT_HINT_DISABLED).toBe('Support disclosure is off for this organization. An organization admin turns it on in Organization Settings → Support disclosure export.')
+        expect(SUPPORT_HINT_DISABLED).toBe("Support data is not included in this organization's SBOM exports. An organization admin can turn on Support disclosure export in Organization Settings.")
         expect(SUPPORT_HINT_CHECKING).toBe('Checking whether this organization discloses support metadata…')
         expect(SUPPORT_HINT_UNKNOWN).toBe('ReARM could not determine whether this organization discloses support metadata. The export follows the organization setting.')
     })

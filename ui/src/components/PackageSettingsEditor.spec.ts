@@ -235,7 +235,7 @@ describe('PackageSettingsEditor', () => {
         ] }))
         await dialogWarning.mock.calls[0][0].onPositiveClick()
         await flushPromises()
-        expect(fire.mock.calls.at(-1)).toEqual([{ title: 'Error!', text: 'Not authorized', icon: 'error' }])
+        expect(fire.mock.calls.at(-1)).toEqual([{ title: 'Not done', text: 'Not authorized', icon: 'warning' }])
         expect(w.emitted('removed')).toBeUndefined()
     })
 
@@ -547,5 +547,58 @@ describe('PackageSettingsEditor in words (FDAW-78 row 15)', () => {
         expect(text(w)).toContain('gone-profile: Not found here: drop it or define it')
         expectSwept(text(w), 'stale profile pane')
         noScope(text(w))
+    })
+})
+
+// FDAW-214 C-7 (T-5): one package kind reads as text, two or more as the select. C-11 (T-6): a refused save or
+// remove opens a "Not done" warning with the refusal text, never "Error!".
+describe('PackageSettingsEditor kind and refusals (FDAW-214)', () => {
+    let kinds: any[] = []
+    beforeEach(() => {
+        query.mockReset()
+        mutate.mockReset()
+        fire.mockReset()
+        dialogWarning.mockReset()
+        views = { FDA_PREMARKET: viewOf(FDA), TEST_KIND: viewOf(TEST_KIND) }
+        query.mockImplementation(async (opts: any) => {
+            switch (operation(opts)) {
+            case 'PackageKinds': return { data: { packageKinds: kinds } }
+            case 'PackageSettingsEditorView': return { data: { packageSettingsEditorView: views[opts.variables.kind] } }
+            case 'SbomProfileCatalog': return { data: { sbomProfileCatalog: CATALOG } }
+            default: throw new Error('unexpected query ' + operation(opts))
+            }
+        })
+    })
+
+    it('with one kind shows its label as text and no select', async () => {
+        kinds = [FDA]
+        const w = await mountWith()
+        expect(w.find('[data-testid="package-kind-text"]').text()).toBe('FDA premarket')
+        expect(select(w, 'package-kind')).toBeUndefined()
+        expect(w.find('[data-testid="package-kind"]').exists()).toBe(false)
+    })
+
+    it('with two kinds shows the select and no text', async () => {
+        kinds = [FDA, TEST_KIND]
+        const w = await mountWith()
+        expect(select(w, 'package-kind')).toBeDefined()
+        expect(w.find('[data-testid="package-kind-text"]').exists()).toBe(false)
+    })
+
+    it('a refused save opens Not done with the refusal text and emits no saved', async () => {
+        kinds = [FDA]
+        const w = await mountWith()
+        await pickMode(w, 'OVERRIDE')
+        mutate.mockRejectedValueOnce(Object.assign(new Error('Not authorized'), { errors: [
+            { message: 'Not authorized', extensions: { classification: 'DataFetchingException' } }] }))
+        await w.find('[data-testid="package-save"]').trigger('click')
+        await flushPromises()
+        expect(fire.mock.calls.at(-1)).toEqual([{ title: 'Not done', text: 'Not authorized', icon: 'warning' }])
+        expect(w.emitted('saved')).toBeUndefined()
+    })
+
+    it('no dialog of the editor is titled Error!', () => {
+        const source = readFileSync(resolve(__dirname, 'PackageSettingsEditor.vue'), 'utf8')
+        expect(source).not.toContain("'Error!'")
     })
 })

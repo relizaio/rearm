@@ -394,3 +394,14 @@ describe('the Regulatory pane in words (FDAW-78 row 14)', () => {
         expectSwept(lines.join('\n'))
     })
 })
+
+// FDAW-214 C-12 (T-15): the VDR and VEX part names carry their expansion as a hover; no other part has one.
+describe('the part help (FDAW-214 C-12)', () => {
+    it('has exactly the keys VDR and VEX, each a part label key, with the C-12 texts', async () => {
+        const { PACKAGE_PART_HELP } = await import('./packageSettings')
+        expect(Object.keys(PACKAGE_PART_HELP).sort()).toEqual(['VDR', 'VEX'])
+        for (const k of Object.keys(PACKAGE_PART_HELP)) expect(PACKAGE_PART_LABELS, k).toHaveProperty(k)
+        expect(PACKAGE_PART_HELP.VDR).toBe('Vulnerability Disclosure Report: every known vulnerability of the release and its assessment')
+        expect(PACKAGE_PART_HELP.VEX).toBe('Vulnerability Exploitability eXchange: for each vulnerability, whether it affects the device')
+    })
+})
