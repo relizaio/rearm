@@ -314,6 +314,58 @@ describe('the References tab: controls and archive', () => {
     })
 })
 
+describe('the References tab: styles of what the render functions draw (F-1)', () => {
+    // The table's cells and the popconfirm's content are drawn outside the panel's scope, so their
+    // styles have to be on the elements themselves: a rule of the scoped block would not reach them.
+    const styleOf = (el: any) => (el.element as HTMLElement).style
+
+    it('holds every archive confirmation to 480px and wraps it anywhere (3.6)', async () => {
+        answering({ [P2.uuid]: P2_ANSWER, [DOC.uuid]: A })
+        const product = mountPanel({ releaseUuid: P2.uuid, component: PLAIN_DETAILS })
+        const doc = mountPanel()
+        await flushPromises()
+        const confirms = [
+            ...product.findAll('[data-testid="archive-confirm-text"]'),
+            ...doc.findAll('[data-testid="archive-confirm-text"]')
+        ]
+        const allRows = (w: VueWrapper) => ['describes', 'derived-from', 'derived-by', 'described-by']
+            .reduce((n, section) => n + rows(w, section).length, 0)
+        expect(confirms).toHaveLength(allRows(product) + allRows(doc))
+        expect(confirms.length).toBeGreaterThanOrEqual(4)
+        for (const c of confirms) {
+            expect(styleOf(c).maxWidth).toBe('480px')
+            expect(styleOf(c).overflowWrap).toBe('anywhere')
+        }
+    })
+
+    it('sets each range apart from the name and the releases in scope apart from each other', async () => {
+        const twelve = outgoing({ n: 1105, type: 'DESCRIBES', source: DOC, sourceComponent: TM, targetComponent: P, targetRange: 'vers:semver/>=9.0.0', rangeExtent: 'STANDING' },
+            { state: 'PARTIAL', tested: 20, total: 12, noOrder: 0, releases: manyReleases(8100, 12) })
+        answering({ [DOC.uuid]: { outgoing: [twelve], describedBy: [], derivedBy: [] }, [P2.uuid]: P2_ANSWER })
+        const doc = mountPanel()
+        const product = mountPanel({ releaseUuid: P2.uuid, component: PLAIN_DETAILS })
+        await flushPromises()
+        const ranges = [
+            ...rows(doc, 'describes')[0].findAll('[data-testid="reference-range"]'),
+            ...product.findAll('[data-testid="reference-range"]')
+        ]
+        expect(ranges).toHaveLength(2)
+        for (const r of ranges) {
+            expect(styleOf(r).marginLeft).toBe('6px')
+            expect(styleOf(r).marginRight).toBe('6px')
+            expect(styleOf(r).overflowWrap).toBe('anywhere')
+        }
+        const row = rows(doc, 'describes')[0]
+        const released = row.findAll('.reference-scope-release')
+        expect(released).toHaveLength(10)
+        for (const r of released) expect(styleOf(r).marginRight).toBe('10px')
+        expect(styleOf(row.find('.reference-scope')).marginTop).toBe('4px')
+        const notes = row.findAll('[data-testid="reference-scope-note"]')
+        expect(notes.length).toBeGreaterThan(0)
+        for (const n of notes) expect(styleOf(n).color).toBe('var(--n-text-color-3, #666)')
+    })
+})
+
 describe('the References tab: the release changes', () => {
     it('puts back what belonged to the previous release (T-2654)', async () => {
         deferredQueries()

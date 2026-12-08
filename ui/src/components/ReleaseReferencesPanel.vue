@@ -65,7 +65,7 @@ import graphqlClient from '@/utils/graphql'
 import graphqlQueries from '@/utils/graphqlQueries'
 import ReleaseReferenceForm from '@/components/ReleaseReferenceForm.vue'
 import {
-    COLLAPSED_RELEASES, EMPTY_TEXTS, LinkSide, RangeExtent, REFERENCES_PAGE_SIZE, STANDING_TITLE, TargetMode,
+    COLLAPSED_RELEASES, ComponentStatus, EMPTY_TEXTS, LinkSide, RangeExtent, REFERENCES_PAGE_SIZE, STANDING_TITLE, TargetMode,
     archiveConfirmLines, clampPage, componentRoute, documentIdentifierTags, isDocumentRelease, plainText,
     rangeView, refusalOf, releaseRoute, scopeLines, shownReleases, splitReferences,
     type LinkSideName, type RefComponent, type RefLink, type RefRelease, type SplitReferences
@@ -201,6 +201,15 @@ async function archive (link: RefLink): Promise<void> {
     }
 }
 
+// Elements built here with h() get no scope attribute: they are created while n-data-table renders its
+// cells and n-popconfirm its slot (the popover is teleported to the body), so a rule of the scoped
+// style block never reaches them. Their styles go on them inline (TPF-333 F-1).
+const RANGE_STYLE = { overflowWrap: 'anywhere', margin: '0 6px' }
+const SCOPE_STYLE = { marginTop: '4px' }
+const SCOPE_RELEASE_STYLE = { marginRight: '10px' }
+const SCOPE_NOTE_STYLE = { color: 'var(--n-text-color-3, #666)' }
+const ARCHIVE_CONFIRM_STYLE = { maxWidth: '480px', overflowWrap: 'anywhere' }
+
 const rowKey = (row: RefLink) => row.uuid
 const rowPropsOf = (s: Section) => () => ({ 'data-testid': `${s.testid}-row` })
 
@@ -239,14 +248,14 @@ function standingTag (): VNodeChild {
 function rangeBlock (row: RefLink): VNodeChild[] {
     const view = rangeView(row)
     if (!view) return []
-    const out: VNodeChild[] = [h('code', { class: 'reference-range', 'data-testid': 'reference-range' }, plainText(view.text))]
+    const out: VNodeChild[] = [h('code', { class: 'reference-range', style: RANGE_STYLE, 'data-testid': 'reference-range' }, plainText(view.text))]
     if (view.standing) out.push(standingTag())
     if (view.unreadable) out.push(h(NTag, { size: 'small', type: 'warning', 'data-testid': 'reference-unreadable' }, () => 'unreadable'))
     const lines = scopeLines(view)
     const isExpanded = expanded.value.has(row.uuid)
     const scope: VNodeChild[] = [h('div', { 'data-testid': 'reference-scope-line' }, lines.count)]
     scope.push(h('div', { class: 'reference-scope-releases' },
-        shownReleases(view.releases, isExpanded).map(r => h('span', { class: 'reference-scope-release' },
+        shownReleases(view.releases, isExpanded).map(r => h('span', { class: 'reference-scope-release', style: SCOPE_RELEASE_STYLE },
             [releaseLink(r, 'reference-scope-release-link'), lifecycleOf(r)]))))
     if (!isExpanded && view.releases.length > COLLAPSED_RELEASES) {
         scope.push(h(NButton, {
@@ -255,9 +264,9 @@ function rangeBlock (row: RefLink): VNodeChild[] {
         }, () => `Show all ${view.releases.length}`))
     }
     for (const line of [lines.listed, lines.state, lines.noOrder]) {
-        if (line) scope.push(h('div', { class: 'reference-scope-note', 'data-testid': 'reference-scope-note' }, line))
+        if (line) scope.push(h('div', { class: 'reference-scope-note', style: SCOPE_NOTE_STYLE, 'data-testid': 'reference-scope-note' }, line))
     }
-    out.push(h('div', { class: 'reference-scope' }, scope))
+    out.push(h('div', { class: 'reference-scope', style: SCOPE_STYLE }, scope))
     return out
 }
 
@@ -265,7 +274,7 @@ function mainCell (s: Section, row: RefLink): VNodeChild {
     const parts: VNodeChild[] = []
     if (s.key === 'describes') {
         parts.push(componentLink(row.targetComponent, row.org, 'reference-component-link'))
-        if (row.targetComponent?.status === 'ARCHIVED') parts.push(h(NTag, { size: 'small', 'data-testid': 'reference-archived-component' }, () => 'archived'))
+        if (row.targetComponent?.status === ComponentStatus.ARCHIVED) parts.push(h(NTag, { size: 'small', 'data-testid': 'reference-archived-component' }, () => 'archived'))
         if (row.targetMode === TargetMode.RANGE) {
             parts.push(...rangeBlock(row))
         } else {
@@ -282,7 +291,7 @@ function mainCell (s: Section, row: RefLink): VNodeChild {
         if (s.key === 'describedBy') {
             if (row.targetMode === TargetMode.RANGE) {
                 parts.push(h('span', { 'data-testid': 'reference-by' }, ' by range '))
-                parts.push(h('code', { class: 'reference-range', 'data-testid': 'reference-range' }, plainText(row.targetRange)))
+                parts.push(h('code', { class: 'reference-range', style: RANGE_STYLE, 'data-testid': 'reference-range' }, plainText(row.targetRange)))
                 if (row.rangeExtent === RangeExtent.STANDING) parts.push(standingTag())
             } else {
                 parts.push(h('span', { 'data-testid': 'reference-by' }, ' by pin'))
@@ -307,7 +316,7 @@ function actionsCell (s: Section, row: RefLink): VNodeChild {
         onPositiveClick: () => { void archive(row) }
     }, {
         trigger: () => h(NButton, { size: 'tiny', disabled: archivePending.value, 'data-testid': 'reference-archive' }, () => 'Archive'),
-        default: () => h('div', { class: 'archive-confirm', 'data-testid': 'archive-confirm-text' },
+        default: () => h('div', { class: 'archive-confirm', style: ARCHIVE_CONFIRM_STYLE, 'data-testid': 'archive-confirm-text' },
             lines.map(line => h('div', line)))
     }))
     return h('div', { class: 'reference-actions' }, els)
@@ -338,22 +347,5 @@ defineExpose({ pages, load })
 }
 .references-section {
     margin-bottom: 20px;
-}
-.reference-range {
-    overflow-wrap: anywhere;
-    margin: 0 6px;
-}
-.reference-scope {
-    margin-top: 4px;
-}
-.reference-scope-release {
-    margin-right: 10px;
-}
-.reference-scope-note {
-    color: var(--n-text-color-3, #666);
-}
-.archive-confirm {
-    max-width: 480px;
-    overflow-wrap: anywhere;
 }
 </style>

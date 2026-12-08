@@ -28,6 +28,14 @@ export const ScopeState = { RESOLVED: 'RESOLVED', PARTIAL: 'PARTIAL', SCHEME_CHA
 export type ScopeStateName = typeof ScopeState[keyof typeof ScopeState]
 export const SCOPE_STATES: ScopeStateName[] = Object.values(ScopeState)
 
+/** ReleaseReferenceStatus of the schema, in declaration order. */
+export const ReferenceStatus = { ACTIVE: 'ACTIVE', ARCHIVED: 'ARCHIVED' } as const
+export type ReferenceStatusName = typeof ReferenceStatus[keyof typeof ReferenceStatus]
+export const REFERENCE_STATUSES: ReferenceStatusName[] = Object.values(ReferenceStatus)
+
+/** The value of the schema's Status (Component.status) that the target rules compare with. */
+export const ComponentStatus = { ARCHIVED: 'ARCHIVED' } as const
+
 /** Which end of a link the release on screen is. The UI's own; no schema twin. */
 export const LinkSide = { SOURCE: 'SOURCE', TARGET: 'TARGET' } as const
 export type LinkSideName = typeof LinkSide[keyof typeof LinkSide]
@@ -226,7 +234,7 @@ export function replacedLink (form: Pick<ReferenceForm, 'type' | 'targetComponen
     if (form.type !== ReferenceType.DESCRIBES || form.mode !== TargetMode.RANGE || !form.targetComponent) return null
     const list = Array.isArray(outgoing) ? outgoing : []
     return list.find(l => l.type === form.type && l.targetMode === TargetMode.RANGE
-        && (l.status == null || l.status === 'ACTIVE') && l.targetComponent?.uuid === form.targetComponent) ?? null
+        && (l.status == null || l.status === ReferenceStatus.ACTIVE) && l.targetComponent?.uuid === form.targetComponent) ?? null
 }
 
 /** The mode a form sends: DERIVED_FROM takes a pin only, whatever the form held. */
@@ -262,7 +270,7 @@ export function canSubmit (form: ReferenceForm): boolean {
 export function targetOptions (rows: any[] | null | undefined, orgUuid: string, type: string, sourceComponentUuid: string | null | undefined) {
     const list = Array.isArray(rows) ? rows : []
     return list
-        .filter(c => c && c.org === orgUuid && c.status !== 'ARCHIVED')
+        .filter(c => c && c.org === orgUuid && c.status !== ComponentStatus.ARCHIVED)
         .filter(c => !(type === ReferenceType.DESCRIBES && c.uuid === sourceComponentUuid))
         .map(c => ({ label: plainText(c.name), value: c.uuid }))
 }

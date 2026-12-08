@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { execute, validate, type GraphQLSchema } from 'graphql'
 import graphqlQueries from './graphqlQueries'
 import { ceSchema, enumValuesOf, proSchema } from './schemaDriftSupport'
-import { RANGE_EXTENTS, REFERENCE_TYPES, SCOPE_STATES, TARGET_MODES } from './releaseReferences'
+import { ComponentStatus, RANGE_EXTENTS, REFERENCE_STATUSES, REFERENCE_TYPES, SCOPE_STATES, TARGET_MODES } from './releaseReferences'
 import { A, B, DOC } from './__fixtures__/releaseReferences/fixtures'
 
 // TPF-333 T-2640 (design TPF-308 4.2): the release reference documents against the target schema, the
@@ -61,5 +61,7 @@ describe('the release reference documents (T-2640)', () => {
         expect(TARGET_MODES).toEqual(enumValuesOf(target, 'ReleaseReferenceTargetMode'))
         expect(RANGE_EXTENTS).toEqual(enumValuesOf(target, 'ReleaseReferenceRangeExtent'))
         expect(SCOPE_STATES).toEqual(enumValuesOf(target, 'ReleaseReferenceScopeState'))
+        expect(REFERENCE_STATUSES).toEqual(enumValuesOf(target, 'ReleaseReferenceStatus'))
+        expect(enumValuesOf(target, 'Status')).toContain(ComponentStatus.ARCHIVED)
     })
 })
