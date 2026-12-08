@@ -1,7 +1,9 @@
-// The component overlay editor (FDAW-15 3.6): a third-party supplier and licence filled by
-// hand on a component row whose uploaded SBOM left them empty. The server stores them as an
-// overlay and applies them on export to empty fields only; this module holds the documents
-// and the variables rule so both are tested here rather than in ReleaseView.
+// The component overlay editor (FDAW-15 3.6): a third-party supplier and licence entered by
+// hand on a component row. The server stores them as an overlay; since FDAW-266 D-2 (O-1
+// answered C, FDAW-277) a stored value replaces the SBOM's in every document ReARM produces,
+// and the editor shows the SBOM's own values beside each field (`documentValues`, an
+// #additive-field). This module holds the documents and the variables rule so both are
+// tested here rather than in ReleaseView.
 //
 // FDAW-61 (ARCHITECTURE r3 3.2): the classification (Dev, Runtime) and the rule overlay beside the manual
 // one. `classification` lines carry #additive-field: a backend without C2b's schema (CE until the ce-sync)
@@ -13,6 +15,7 @@ import type { MutationClient } from './setSbomComponentSupport'
 import { loadWithSchemaDriftFallback, withoutAdditiveFields } from './graphqlDriftFallback'
 import { orgWriteSentence } from './orgWrite'
 import type { RuleOverlayView } from './overlayRules'
+import type { DocumentValues } from './documentValues'
 
 /**
  * The overlay of one component, loaded when the editor opens, not with the list (the
@@ -24,6 +27,7 @@ export const SBOM_COMPONENT_OVERLAY_DETAIL = gql`
             releaseUuid: $releaseUuid
             sbomComponentUuid: $sbomComponentUuid
         ) {
+            documentValues { licences suppliers descriptions } #additive-field
             component {
                 uuid
                 overlay {
@@ -191,6 +195,8 @@ export interface LoadedOverlay {
     ruleOverlay: RuleOverlayView | null
     /** True when only the core document was served: no classification on this backend. */
     degraded: boolean
+    /** What the release's SBOM states for the component (FDAW-277); null on a degraded read or a failed server read. */
+    documentValues: DocumentValues | null
 }
 
 /**
@@ -206,14 +212,19 @@ export async function loadComponentOverlay (
         fullQuery: SBOM_COMPONENT_OVERLAY_DETAIL,
         coreQuery: withoutAdditiveFields(SBOM_COMPONENT_OVERLAY_DETAIL),
         variables: { releaseUuid, sbomComponentUuid },
-        extractPath: (d: any) => d?.getReleaseSbomComponentGraph?.component,
+        extractPath: (d: any) => d?.getReleaseSbomComponentGraph,
         fetchPolicy: 'network-only'
     })
-    const component = r.data
+    const component = r.data?.component
     // A vanished row is an error, never an empty baseline: an empty form compared with an
     // empty baseline could not clear a stored value and would tell the operator none exists.
     if (!component) throw new Error('sbom component not found')
-    return { overlay: component.overlay ?? null, ruleOverlay: component.ruleOverlay ?? null, degraded: r.degraded }
+    return {
+        overlay: component.overlay ?? null,
+        ruleOverlay: component.ruleOverlay ?? null,
+        degraded: r.degraded,
+        documentValues: r.data?.documentValues ?? null
+    }
 }
 
 /**

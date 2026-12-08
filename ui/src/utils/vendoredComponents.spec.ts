@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
+import { print } from 'graphql'
 import { DESCRIBE_VENDORED_COMPONENT, RELEASE_UNIDENTIFIED_COMPONENTS, REMOVE_VENDORED_DESCRIPTION,
     VENDORED_DESCRIPTIONS_BY_NAME, VENDORED_EMPTY_TEXT, VENDORED_IDENTIFIER, VENDORED_ORG_WRITE_SENTENCE,
     copyVendoredDescription, vendoredNoSbomNote,
@@ -117,6 +118,45 @@ describe('the row actions', () => {
         expect(a.refusal).toBe('version holds a control character')
         expect(a.attest.shown).toBe(false)
         expect(a.remove.shown).toBe(false)
+    })
+})
+
+/** FDAW-277 (FDAW-266 3.2.1): the SBOM's own values of a row, and a backend that does not serve them. */
+describe('the document values', () => {
+    const documentValues = { licences: ['MIT'], suppliers: [], descriptions: ['first', 'second'] }
+
+    function driftError (): any {
+        const err: any = new Error('Validation error (FieldUndefined@[releaseUnidentifiedComponents/documentValues]) :'
+            + ' Field \'documentValues\' in type \'VendoredComponent\' is undefined')
+        err.errors = [{ message: err.message, extensions: { classification: 'ValidationError' } }]
+        return err
+    }
+
+    it('seeds the Describe editor with the values of the re-read row', async () => {
+        const { c } = client([row({ described: true, documentValues })])
+        expect((await openVendoredEditor(c, RELEASE, row({ described: true }), true)).documentValues).toEqual(documentValues)
+    })
+
+    it('seeds none for a row the backend served without values, and for a vanished row', async () => {
+        expect((await openVendoredEditor(client([row()]).c, RELEASE, row(), false)).documentValues).toBeNull()
+        expect((await openVendoredEditor(client([]).c, RELEASE, row(), false)).documentValues).toBeNull()
+    })
+
+    it('lists through the document without documentValues when the backend refuses the field', async () => {
+        const rows = [row()]
+        const query = vi.fn()
+            .mockRejectedValueOnce(driftError())
+            .mockResolvedValueOnce({ data: { releaseUnidentifiedComponents: rows } })
+        expect(await loadUnidentifiedComponents({ query } as any, RELEASE)).toEqual(rows)
+        expect(query.mock.calls[0][0].query).toBe(RELEASE_UNIDENTIFIED_COMPONENTS)
+        expect(print(query.mock.calls[1][0].query)).not.toContain('documentValues')
+        expect(query.mock.calls[1][0].fetchPolicy).toBe('network-only')
+    })
+
+    it('surfaces any other error without a retry', async () => {
+        const query = vi.fn().mockRejectedValueOnce(new Error('Failed to fetch'))
+        await expect(loadUnidentifiedComponents({ query } as any, RELEASE)).rejects.toThrow('Failed to fetch')
+        expect(query).toHaveBeenCalledOnce()
     })
 })
 

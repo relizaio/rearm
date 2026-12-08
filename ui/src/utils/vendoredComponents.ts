@@ -9,13 +9,16 @@ import type { DriftFallbackClient } from './graphqlDriftFallback'
 import type { MutationClient } from './setSbomComponentSupport'
 import type { SupportDetailResult } from './sbomComponentSupportDetail'
 import { orgWriteSentence } from './orgWrite'
+import { loadWithSchemaDriftFallback, withoutAdditiveFields } from './graphqlDriftFallback'
+import type { DocumentValues } from './documentValues'
 import { OVERLAY_REASON_MAX_LENGTH, OVERLAY_SUPPLIER_MAX_LENGTH, overlayFieldValue } from './overlayInput'
 
 /**
  * The panel's list and the vendored Attest seed, one document (FDAW-51 3.3.1). The selection
  * under `component` is the field set SBOM_COMPONENT_SUPPORT_DETAIL selects under `component`,
  * written out literally so the seed cannot drift from the component form's (the drift spec
- * compares the two by parse).
+ * compares the two by parse). `documentValues` (FDAW-277) is what the release's SBOM states for
+ * the nodes of the row, an #additive-field: a backend without it serves the document without it.
  */
 export const RELEASE_UNIDENTIFIED_COMPONENTS = gql`
     query releaseUnidentifiedComponents($releaseUuid: ID!) {
@@ -27,6 +30,7 @@ export const RELEASE_UNIDENTIFIED_COMPONENTS = gql`
             described
             describable
             refusal
+            documentValues { licences suppliers descriptions } #additive-field
             overlay {
                 origin
                 supplier
@@ -116,6 +120,8 @@ export interface VendoredRow {
     refusal: string | null
     overlay?: VendoredDescription | null
     component?: { uuid?: string, attestationState?: string | null, [k: string]: unknown } | null
+    /** What the release's SBOM states for the row's nodes (FDAW-277); absent from a backend without the field. */
+    documentValues?: DocumentValues | null
 }
 
 /** An earlier description of the same name, offered as a copy source (F-7). */
@@ -203,17 +209,27 @@ export function vendoredRowActions (row: VendoredRow, isWritable: boolean, canWr
     }
 }
 
+/**
+ * The list, network-only so a refetch after a save is never a cached copy: the full document first, the one without
+ * its #additive-field lines on a schema-validation refusal only (a backend without `documentValues`).
+ */
+async function readUnidentifiedComponents (client: DriftFallbackClient, releaseUuid: string): Promise<VendoredRow[]> {
+    const r = await loadWithSchemaDriftFallback(client, {
+        fullQuery: RELEASE_UNIDENTIFIED_COMPONENTS,
+        coreQuery: withoutAdditiveFields(RELEASE_UNIDENTIFIED_COMPONENTS),
+        variables: { releaseUuid },
+        extractPath: (d: any) => d?.releaseUnidentifiedComponents,
+        fetchPolicy: 'network-only'
+    })
+    return (r.data ?? []) as VendoredRow[]
+}
+
 /** One read of the panel's list; network-only so a refetch after a save is never a cached copy. */
 export async function loadUnidentifiedComponents (
     client: DriftFallbackClient,
     releaseUuid: string
 ): Promise<VendoredRow[]> {
-    const resp = await client.query({
-        query: RELEASE_UNIDENTIFIED_COMPONENTS,
-        variables: { releaseUuid },
-        fetchPolicy: 'network-only'
-    })
-    return ((resp.data as any)?.releaseUnidentifiedComponents ?? []) as VendoredRow[]
+    return readUnidentifiedComponents(client, releaseUuid)
 }
 
 /** Null equals null; a version is never matched by `''` (the server never lists `''`). */
@@ -231,12 +247,7 @@ export async function loadVendoredRow (
     name: string,
     version: string | null
 ): Promise<VendoredRow | null> {
-    const resp = await client.query({
-        query: RELEASE_UNIDENTIFIED_COMPONENTS,
-        variables: { releaseUuid },
-        fetchPolicy: 'network-only'
-    })
-    const rows = ((resp.data as any)?.releaseUnidentifiedComponents ?? []) as VendoredRow[]
+    const rows = await readUnidentifiedComponents(client, releaseUuid)
     return rows.find(r => r.name === name && sameVersion(r.version, version)) ?? null
 }
 
@@ -361,6 +372,8 @@ export interface VendoredEditorSeed {
     stored: VendoredDescription | null
     copySources: VendoredCopySource[]
     readOnly: boolean
+    /** What the release's SBOM states for the node (FDAW-277), from the same re-read; null when not served. */
+    documentValues: DocumentValues | null
 }
 
 /**
@@ -393,7 +406,7 @@ export async function openVendoredEditor (
         })
         copySources = ((resp.data as any)?.vendoredDescriptionsByName ?? []) as VendoredCopySource[]
     }
-    return { identifier, stored, copySources, readOnly: !canWriteOrg }
+    return { identifier, stored, copySources, readOnly: !canWriteOrg, documentValues: fresh?.documentValues ?? null }
 }
 
 export async function describeVendored (client: MutationClient, variables: Record<string, unknown>): Promise<void> {
