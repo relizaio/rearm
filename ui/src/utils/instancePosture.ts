@@ -6,8 +6,10 @@ import {
     InstanceMetricsKind, InstanceMetricsState, INSTANCE_METRICS_SUMMARY_FIELD, POSTURE_ROW_LABEL, POSTURE_CHANGED_AT_PREFIX,
     POSTURE_NOT_COMPUTED_LABEL, POSTURE_NOT_COMPUTED_TITLE, POSTURE_STALE_LABEL, POSTURE_STALE_TITLE,
     POSTURE_UNAVAILABLE_LABEL, POSTURE_UNAVAILABLE_TITLE, POSTURE_NO_PLAN_NOTE, POSTURE_NO_CLUSTER_INSTANCES_NOTE,
-    POSTURE_NOT_COMPUTED_COLOR, POSTURE_STALE_COLOR, POSTURE_MUTED_COLOR
+    POSTURE_NOT_COMPUTED_COLOR, POSTURE_STALE_COLOR, POSTURE_MUTED_COLOR,
+    FINDINGS_SUBJECT_INSTANCE_PREFIX, FINDINGS_SUBJECT_CLUSTER_PREFIX, FINDINGS_TRIAGE_NOTICE, FINDINGS_STALE_NOTICE
 } from '@/constants/instanceMetrics'
+import { FindingSubject, type FindingSourceContext } from '@/utils/findingSources'
 
 /** What a header row draws. The values are the row's data-state attribute. */
 export enum PostureDisplay {
@@ -105,4 +107,54 @@ export function postureMarkOf (display: PostureDisplay): PostureMark | null {
 /** The title of a row label: when the drawn result last changed, in local time; empty without drawn totals. */
 export function postureChangedTitle (row: PostureRow): string {
     return row.changedAt ? POSTURE_CHANGED_AT_PREFIX + new Date(row.changedAt).toLocaleString() : ''
+}
+
+/** A summary as the header draws it, or as a findings document answer reports it. */
+export interface MetricsSummary {
+    state: InstanceMetricsState | string
+    revision: number
+    totals: any | null
+}
+
+/**
+ * What the header shows for a kind after a findings document of that kind answered (design D11):
+ * an answer of a lower revision than the shown summary keeps the shown one; an equal or higher one,
+ * or any answer when nothing is shown, takes the answer.
+ */
+export function adoptedSummary (shown: MetricsSummary | null | undefined, answer: MetricsSummary): MetricsSummary {
+    if (!shown || typeof shown.revision !== 'number') return answer
+    return answer.revision < shown.revision ? shown : answer
+}
+
+/**
+ * The notice above a findings list: the triage notice while the answer's revision is not above the
+ * revision shown when an analysis was saved (null when none was), else the stale notice for a
+ * STALE answer, else none.
+ */
+export function findingsNoticeOf (answer: MetricsSummary, revisionAtTriage: number | null | undefined): string {
+    if (typeof revisionAtTriage === 'number' && !(answer.revision > revisionAtTriage)) return FINDINGS_TRIAGE_NOTICE
+    if (answer.state === InstanceMetricsState.STALE) return FINDINGS_STALE_NOTICE
+    return ''
+}
+
+function isCluster (instance: any): boolean {
+    return !!instance && instance.instanceType === constants.InstanceType.CLUSTER
+}
+
+/** The subject in the findings list's title: `cluster <name>` for a cluster, `instance <uri>` otherwise. */
+export function findingsSubjectTitleOf (instance: any): string {
+    if (!instance) return ''
+    return isCluster(instance)
+        ? FINDINGS_SUBJECT_CLUSTER_PREFIX + (instance.name || instance.uri || instance.uuid)
+        : FINDINGS_SUBJECT_INSTANCE_PREFIX + (instance.uri || instance.name || instance.uuid)
+}
+
+/** The source context of the findings list: a cluster's subject names its children from the page's own list of them. */
+export function findingSourceContextOf (instance: any, childInstances: any[] | null | undefined): FindingSourceContext {
+    return {
+        subject: isCluster(instance) ? FindingSubject.CLUSTER : FindingSubject.INSTANCE,
+        instanceUuid: instance?.uuid || '',
+        children: (childInstances || []).filter((c) => c && c.uuid)
+            .map((c) => ({ uuid: c.uuid, namespace: c.namespace, uri: c.uri, name: c.name }))
+    }
 }

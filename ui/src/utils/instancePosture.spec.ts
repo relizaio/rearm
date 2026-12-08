@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import { postureRowOf, postureRowsOf, postureMarkOf, postureChangedTitle, PostureDisplay } from './instancePosture'
+import {
+    postureRowOf, postureRowsOf, postureMarkOf, postureChangedTitle, PostureDisplay,
+    adoptedSummary, findingsNoticeOf, findingsSubjectTitleOf, findingSourceContextOf
+} from './instancePosture'
+import { FINDINGS_TRIAGE_NOTICE, FINDINGS_STALE_NOTICE } from '@/constants/instanceMetrics'
+import { FindingSubject } from './findingSources'
 import {
     InstanceMetricsKind, InstanceMetricsState, POSTURE_NO_PLAN_NOTE, POSTURE_NO_CLUSTER_INSTANCES_NOTE,
     POSTURE_NOT_COMPUTED_LABEL, POSTURE_STALE_LABEL, POSTURE_UNAVAILABLE_LABEL, POSTURE_CHANGED_AT_PREFIX
@@ -116,5 +121,49 @@ describe('postureMarkOf and postureChangedTitle (TPF-324)', () => {
         const row = postureRowOf(InstanceMetricsKind.ACTUAL, instanceWith(summary(InstanceMetricsState.CURRENT, totals(0, '2026-12-01T10:00:00Z'))))
         expect(postureChangedTitle(row)).toBe(POSTURE_CHANGED_AT_PREFIX + new Date('2026-12-01T10:00:00Z').toLocaleString())
         expect(postureChangedTitle(actualOf(summary(InstanceMetricsState.NOT_COMPUTED, zeros())))).toBe('')
+    })
+})
+
+// TPF-325: what the header takes over from a findings list answer, and the notice above the list.
+describe('the findings list rules (TPF-325)', () => {
+    const shown = summary(InstanceMetricsState.STALE, totals(0), 4)
+
+    it('T-3041 adoptedSummary: a lower revision keeps the shown summary; an equal or higher one, or nothing shown, takes the answer', () => {
+        const lower = summary(InstanceMetricsState.CURRENT, totals(20), 3)
+        const equal = summary(InstanceMetricsState.CURRENT, totals(30), 4)
+        const higher = summary(InstanceMetricsState.CURRENT, totals(40), 5)
+        expect(adoptedSummary(shown, lower)).toBe(shown)
+        expect(adoptedSummary(shown, equal)).toBe(equal)
+        expect(adoptedSummary(shown, higher)).toBe(higher)
+        expect(adoptedSummary(null, lower)).toBe(lower)
+        expect(adoptedSummary(undefined, lower)).toBe(lower)
+    })
+
+    it('T-3041 findingsNoticeOf: the triage notice while the revision is not above the one at triage, then the stale notice for STALE, else none', () => {
+        expect(findingsNoticeOf(summary(InstanceMetricsState.CURRENT, totals(0), 4), 4)).toBe(FINDINGS_TRIAGE_NOTICE)
+        expect(findingsNoticeOf(summary(InstanceMetricsState.STALE, totals(0), 4), 4)).toBe(FINDINGS_TRIAGE_NOTICE)
+        expect(findingsNoticeOf(summary(InstanceMetricsState.CURRENT, totals(0), 3), 4)).toBe(FINDINGS_TRIAGE_NOTICE)
+        expect(findingsNoticeOf(summary(InstanceMetricsState.CURRENT, totals(0), 5), 4)).toBe('')
+        expect(findingsNoticeOf(summary(InstanceMetricsState.STALE, totals(0), 5), 4)).toBe(FINDINGS_STALE_NOTICE)
+        expect(findingsNoticeOf(summary(InstanceMetricsState.STALE, totals(0), 1), null)).toBe(FINDINGS_STALE_NOTICE)
+        expect(findingsNoticeOf(summary(InstanceMetricsState.CURRENT, totals(0), 1), null)).toBe('')
+        expect(findingsNoticeOf(summary(InstanceMetricsState.CURRENT, totals(0), 0), 0)).toBe(FINDINGS_TRIAGE_NOTICE)
+    })
+
+    it('the list title names a cluster by its name and anything else by its uri', () => {
+        expect(findingsSubjectTitleOf({ uuid: 'cl1', name: 'prod', uri: 'prod.example.com', instanceType: 'CLUSTER' })).toBe('cluster prod')
+        expect(findingsSubjectTitleOf({ uuid: 'i1', name: 'one', uri: 'one.example.com', instanceType: 'STANDALONE_INSTANCE' })).toBe('instance one.example.com')
+        expect(findingsSubjectTitleOf({ uuid: 'c1', name: 'child', uri: 'child.example.com', instanceType: 'CLUSTER_INSTANCE' })).toBe('instance child.example.com')
+        expect(findingsSubjectTitleOf({ uuid: 'i2', instanceType: 'STANDALONE_INSTANCE' })).toBe('instance i2')
+    })
+
+    it('the source context is a cluster only for a cluster, with the page children by uuid, namespace, uri and name', () => {
+        const children = [{ uuid: 'c1', namespace: 'ns-a', uri: 'c1.example.com', name: 'one', metricsActual: {} }, null, { name: 'no uuid' }]
+        expect(findingSourceContextOf({ uuid: 'cl1', instanceType: 'CLUSTER' }, children)).toEqual({
+            subject: FindingSubject.CLUSTER, instanceUuid: 'cl1', children: [{ uuid: 'c1', namespace: 'ns-a', uri: 'c1.example.com', name: 'one' }]
+        })
+        expect(findingSourceContextOf({ uuid: 'i1', instanceType: 'STANDALONE_INSTANCE' }, undefined))
+            .toEqual({ subject: FindingSubject.INSTANCE, instanceUuid: 'i1', children: [] })
+        expect(findingSourceContextOf({ uuid: 'c1', instanceType: 'CLUSTER_INSTANCE' }, []).subject).toBe(FindingSubject.INSTANCE)
     })
 })
