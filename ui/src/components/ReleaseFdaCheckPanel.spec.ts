@@ -3,7 +3,9 @@
 // FDAW-197 4.7: the release's FDA check panel, mounted with the query mocked. It runs once when shown and again on
 // Check again; a profile select appears with two profiles or more; the rows are read-only.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, h, nextTick, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
+import { NTabPane, NTabs } from 'naive-ui'
 
 const query = vi.fn()
 vi.mock('@/utils/graphql', () => ({ default: { query: (...a: any[]) => query(...a), mutate: vi.fn() } }))
@@ -102,5 +104,75 @@ describe('ReleaseFdaCheckPanel (FDAW-197 3.6)', () => {
         const w = await mountPanel()
         expect(w.find('[data-testid="release-fda-check-error"]').text()).toBe('This ReARM backend does not offer the FDA check yet')
         expect(w.findAll('[data-testid="release-fda-check-row"]')).toHaveLength(0)
+    })
+
+    it('r2 T-4: no Vue warning (duplicate keys) on a CHECKED render, nor across states', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        try {
+            query.mockReset()
+            let n = 0
+            query.mockImplementation(async () => {
+                n++
+                if (n === 2) throw { message: 'x', errors: [{ message: 'Not authorized' }] }
+                return { data: { releaseFdaCheck: { ...checked(), notes: n === 3 ? ['note V'] : [] } } }
+            })
+            const w = await mountPanel()
+            expect(w.findAll('[data-testid="release-fda-check-row"]')).toHaveLength(3)
+            await w.find('[data-testid="release-fda-check-rerun"]').trigger('click')
+            await flushPromises()
+            expect(w.find('[data-testid="release-fda-check-error"]').exists()).toBe(true)
+            await w.find('[data-testid="release-fda-check-rerun"]').trigger('click')
+            await flushPromises()
+            expect(w.find('[data-testid="release-fda-check-note"]').text()).toBe('note V')
+            const vueWarnings = warn.mock.calls.map(c => c.map(String).join(' ')).filter(t => t.includes('[Vue warn]'))
+            expect(vueWarnings).toEqual([])
+        } finally {
+            warn.mockRestore()
+        }
+    })
+
+    it('r2 T-5: in a show:lazy tab pane a return to the tab neither re-runs the check nor drops the chosen profile', async () => {
+        query.mockImplementation(async (opts: any) => ({ data: { releaseFdaCheck:
+            checked(opts.variables.profileName ?? 'alpha', ['alpha', 'beta']) } }))
+        const tab = ref('other')
+        // As ReleaseView's n-tabs (animated): its panes carry v-if, so the template compiler keys them, as here.
+        const Host = defineComponent({
+            setup: () => () => h(NTabs, { value: tab.value, animated: true, 'onUpdate:value': (v: string) => { tab.value = v } }, () => [
+                h(NTabPane, { key: 'other', name: 'other', tab: 'Other' }, () => h('div', 'other')),
+                h(NTabPane, { key: 'fdaCheck', name: 'fdaCheck', tab: 'FDA check', displayDirective: 'show:lazy' },
+                    () => h(Panel, { releaseUuid: 'r1' })),
+            ]),
+        })
+        const w = mount(Host)
+        await flushPromises()
+        expect(query).toHaveBeenCalledTimes(0)
+        tab.value = 'fdaCheck'
+        await nextTick()
+        await flushPromises()
+        expect(query).toHaveBeenCalledTimes(1)
+        w.findComponent({ name: 'Select' }).vm.$emit('update:value', 'beta')
+        await flushPromises()
+        expect(query).toHaveBeenCalledTimes(2)
+        tab.value = 'other'
+        await nextTick()
+        await flushPromises()
+        tab.value = 'fdaCheck'
+        await nextTick()
+        await flushPromises()
+        expect(query).toHaveBeenCalledTimes(2)
+        expect(w.find('[data-testid="release-fda-check-headline"]').text()).toContain('(profile beta)')
+    })
+
+    it('r2 T-5: another release starts over on the default profile', async () => {
+        query.mockImplementation(async (opts: any) => ({ data: { releaseFdaCheck:
+            { ...checked(opts.variables.profileName ?? 'alpha', ['alpha', 'beta']), release: opts.variables.release } } }))
+        const w = await mountPanel()
+        w.findComponent({ name: 'Select' }).vm.$emit('update:value', 'beta')
+        await flushPromises()
+        await w.setProps({ releaseUuid: 'r2' })
+        await flushPromises()
+        expect(query).toHaveBeenCalledTimes(3)
+        expect(query.mock.calls[2][0].variables).toEqual({ release: 'r2', profileName: null })
+        expect(w.find('[data-testid="release-fda-check-headline"]').text()).toContain('(profile alpha)')
     })
 })

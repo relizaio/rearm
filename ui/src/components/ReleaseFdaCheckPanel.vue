@@ -18,7 +18,9 @@
             <n-text depth="3" data-testid="release-fda-check-read-only">{{ FDA_CHECK_READ_ONLY_TEXT }}</n-text>
             <n-spin v-if="loading && !check" size="small" />
             <n-alert v-if="error" type="error" :show-icon="false" data-testid="release-fda-check-error">{{ error }}</n-alert>
-            <template v-if="check && !error">
+            <!-- FDAW-197 r2 T-4: its own n-space, so the v-if keys below do not collide with the spin and the error
+                 alert above when the outer n-space flattens its children. -->
+            <n-space v-if="check && !error" vertical data-testid="release-fda-check-body">
                 <n-alert v-if="check.message" type="info" :show-icon="false" data-testid="release-fda-check-message">
                     {{ check.message }}
                 </n-alert>
@@ -35,7 +37,7 @@
                 <div v-for="note in check.notes" :key="note" data-testid="release-fda-check-note">
                     <n-text depth="3">{{ note }}</n-text>
                 </div>
-            </template>
+            </n-space>
         </n-space>
     </div>
 </template>
@@ -44,7 +46,9 @@
 // FDAW-197 3.6: the release's FDA check, the fda profile's readiness check of the newest versioned release SBOM,
 // read-only. The query runs when the tab is first shown and on Check again, never on a poll; a profile select
 // appears when the release has more than one release SBOM profile. No row has a button, link or verb.
-import { computed, onMounted, ref } from 'vue'
+// ReleaseView mounts the panel once (display-directive show:lazy, r2 T-5), so a return to the tab keeps the answer
+// and the chosen profile; another release in the same view starts over on the default profile.
+import { computed, onMounted, ref, watch } from 'vue'
 import { NAlert, NButton, NIcon, NSelect, NSpace, NSpin, NText } from 'naive-ui'
 import { AlertCircle, CircleCheck, CircleX } from '@vicons/tabler'
 import graphqlClient from '@/utils/graphql'
@@ -106,6 +110,12 @@ function onProfile (value: string) {
 }
 
 onMounted(() => run(null))
+
+watch(() => props.releaseUuid, () => {
+    check.value = null
+    profileName.value = null
+    run(null)
+})
 </script>
 
 <style scoped>

@@ -2234,8 +2234,9 @@
                         />
                     </n-space>
                 </n-tab-pane>
-                <!-- FDAW-197 3.6: the fda check of the release SBOM as published, read-only; no edition gate (D-4). -->
-                <n-tab-pane v-if="!isDocumentRound" name="fdaCheck" tab="FDA check" data-testid="release-fda-check-tab">
+                <!-- FDAW-197 3.6: the fda check of the release SBOM as published, read-only; no edition gate (D-4). Mounted once
+                     when first shown (show:lazy): a return to the tab neither re-runs the check nor drops the profile. -->
+                <n-tab-pane v-if="!isDocumentRound" name="fdaCheck" tab="FDA check" display-directive="show:lazy" data-testid="release-fda-check-tab">
                     <ReleaseFdaCheckPanel v-if="updatedRelease && updatedRelease.uuid" :release-uuid="updatedRelease.uuid" />
                 </n-tab-pane>
                 <n-tab-pane v-if="!isDocumentRound" name="safety" tab="Safety Context" data-testid="release-safety-context-tab">

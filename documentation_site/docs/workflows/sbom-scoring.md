@@ -118,9 +118,9 @@ checked on a release SBOM published without the support disclosure, and the tab 
 read a regulatory draft (cover summary, device dates, optional parts, support claims, vulnerability
 assessments) are not part of it: they appear only on a draft of a regulatory package on ReARM Pro.
 
-The check is read-only. It runs when you open the tab and when you click **Check again**, is stored
-nowhere, and no row has an action: to change a row, correct the SBOMs uploaded to the release and publish
-again. It is a readiness check of the document; it does not say that the release meets FDA requirements.
+The check is read-only. It runs the first time you open the tab and when you click **Check again**;
+going back to the tab shows the last answer and keeps the profile you chose. It is stored nowhere, and
+no row has an action: to change a row, correct the SBOMs uploaded to the release and publish again. It is a readiness check of the document; it does not say that the release meets FDA requirements.
 
 **Check this export** scores the document an export would give you now, with the options you choose;
 the FDA check scores the release SBOM already published, as stored. The FDA check needs the same

@@ -36,4 +36,8 @@ describe('the FDA check tab is wired into ReleaseView (FDAW-197 3.6)', () => {
         expect(tabBody()).toMatch(/<ReleaseFdaCheckPanel[^>]*:release-uuid="updatedRelease\.uuid"/)
         expect(code).toMatch(/import ReleaseFdaCheckPanel from '@\/components\/ReleaseFdaCheckPanel\.vue'/)
     })
+
+    it('r2 T-5: the pane mounts the panel once (show:lazy), so a return to the tab keeps its answer and profile', () => {
+        expect(tabTag()).toMatch(/display-directive="show:lazy"/)
+    })
 })
