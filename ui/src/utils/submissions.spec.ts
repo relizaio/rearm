@@ -93,7 +93,8 @@ describe('the version and part rows (row 30)', () => {
         expect(rows[0].reason).toBe('second')
         expect(rows[0].settingsLabel).toBe('Organization settings, revision 3')
         expect(rows[0].profileLabel).toBe('default (built-in defaults)')
-        expect([rows[0].partCount, rows[0].producedCount, rows[0].skippedCount]).toEqual([3, 2, 1])
+        // FDAW-24 3.7: Produced counts PRODUCED only; the attached document is REFERENCED
+        expect([rows[0].partCount, rows[0].producedCount, rows[0].skippedCount, rows[0].referencedCount]).toEqual([3, 1, 1, 1])
         expect(rows[0].manifestSha256Short).toBe('a'.repeat(12))
     })
 
@@ -215,6 +216,19 @@ describe('the History text (row 35)', () => {
             ['Changed', 'Regulatory submission updated'],
         ])
         expectSwept(outs.flat().join('\n'))
+    })
+
+    // FDAW-101 C12: the reason the server wrote on a draft event (its message) follows the started and discarded texts
+    it('the message of a draft started or discarded follows its text; a blank one and other rows add nothing', () => {
+        const m = (r: any, message: any) => ({ ...r, message })
+        expect(submissionHistoryText(m(row('ADDED', null, 'FDA_PREMARKET draft'), 'First <b>cut</b>')))
+            .toBe('FDA premarket submission: draft started: First <b>cut</b>')
+        expect(submissionHistoryText(m(row('REMOVED', 'FDA_PREMARKET draft', null), ' typo ')))
+            .toBe('FDA premarket submission: draft discarded: typo')
+        expect(submissionHistoryText(m(row('REMOVED', 'FDA_PREMARKET draft', null), '   ')))
+            .toBe('FDA premarket submission: draft discarded')
+        expect(submissionHistoryText(m(row('ADDED', null, 'FDA_PREMARKET v1'), 'why'))).toBe('FDA premarket submission: version 1 created')
+        expect(submissionHistoryText(m(row('ADDED', null, 'FDA_PREMARKET draft'), null))).toBe('FDA premarket submission: draft started')
     })
 
     it('an unknown kind humanized; an empty value never the uuid; null rows do not throw', () => {
@@ -574,5 +588,111 @@ describe('FDAW-172 U-4: FDA_SUBMISSION_TYPE_HELP', () => {
 describe('FDAW-256 T-1: releasePackageRoute', () => {
     it('is the release page opened on its Regulatory tab (the package page)', () => {
         expect(releasePackageRoute('r1')).toEqual({ name: 'ReleaseView', params: { uuid: 'r1' }, query: { tab: 'regulatory' } })
+    })
+})
+
+// FDAW-24 row 10: the package URL, the version switcher's options, the whole Timeline, the parts split and the C11
+// counts and reason.
+describe('the package page (FDAW-24 row 10)', () => {
+    const M = submissionsModule as any
+
+    it('packagePageRoute leaves out a missing kind and a version that is not a positive integer', () => {
+        expect(M.packagePageRoute('r1')).toEqual({ name: 'ReleaseView', params: { uuid: 'r1' }, query: { tab: 'regulatory' } })
+        expect(M.packagePageRoute('r1', 'FDA_PREMARKET', 2))
+            .toEqual({ name: 'ReleaseView', params: { uuid: 'r1' }, query: { tab: 'regulatory', kind: 'FDA_PREMARKET', version: '2' } })
+        for (const v of [0, -1, 1.5, NaN, null, undefined]) {
+            expect([v, M.packagePageRoute('r1', 'FDA_PREMARKET', v).query]).toEqual([v, { tab: 'regulatory', kind: 'FDA_PREMARKET' }])
+        }
+        expect(M.packagePageRoute('r1', null, 2).query).toEqual({ tab: 'regulatory', version: '2' })
+        expect(releasePackageRoute('r1')).toEqual(M.packagePageRoute('r1'))
+    })
+
+    it('submissionVersionOptions: newest first, the state of each version, the current Sent version marked', () => {
+        const head = { state: 'FINAL', latestVersion: 2, currentSentVersion: 1, versions: [{ version: 1 }, { version: 2 }],
+            versionStates: [{ version: 1, state: 'SENT', sentDate: '2026-11-03' }, { version: 2, state: 'FINAL' }] }
+        const options = M.submissionVersionOptions(head)
+        expect(options.map((o: any) => o.value)).toEqual([2, 1])
+        expect(options[0].label).toMatch(/^v2 · Final/)
+        expect(options[0].label).not.toContain('(current)')
+        expect(options[1].label).toBe('v1 · Sent to FDA 2026-11-03 (current)')
+        // a head that lists no state of a version names the version alone
+        expect(M.submissionVersionOptions({ versions: [{ version: 1 }] })[0].label).toMatch(/^v1/)
+        expect(M.submissionVersionOptions(null)).toEqual([])
+    })
+
+    describe('packageTimelineLines (3.6, F-1)', () => {
+        const D_GONE = 'dd000000-0000-4000-8000-000000000001'
+        const D_OPEN = 'dd000000-0000-4000-8000-000000000002'
+        const act = (uuid: string, kind: string, actedAt: string, extra: Record<string, any> = {}) =>
+            ({ uuid, kind, cause: 'USER', version: 2, actedAt, actor: 'u1', actorName: 'Ann', ...extra })
+        const START = act('a1', 'START_DRAFT', '2026-11-01T10:00:00Z', { draft: D_GONE, reasonText: 'fix the SBOM' })
+        const CONFIRM = act('a2', 'CONFIRM', '2026-11-02T10:00:00Z', { draft: D_GONE, capacity: 'SECOND_CONFIRMER' })
+        const DISCARD = act('a3', 'DISCARD_DRAFT', '2026-11-03T10:00:00Z', { draft: D_GONE, reasonText: 'typo' })
+        const OPEN = act('a4', 'START_DRAFT', '2026-11-04T10:00:00Z', { draft: D_OPEN, reasonText: 'again' })
+        const FIN = act('a0', 'FINALIZE', '2026-10-30T10:00:00Z', { version: 1 })
+        const head = { acts: [FIN, START, CONFIRM, DISCARD, OPEN] }
+        const discarded = [{ draft: D_GONE, kind: 'FDA_PREMARKET', acts: [START, CONFIRM, DISCARD] }]
+
+        it('an act in both the head and its discarded draft is one line, suffixed; an open draft\'s act is not; keys unique', () => {
+            const lines = M.packageTimelineLines(head, discarded)
+            expect(lines.map((l: any) => l.label)).toEqual(['Finalized', 'Draft started (discarded draft)', 'Confirmed (discarded draft)',
+                'Draft discarded (discarded draft)', 'Draft started'])
+            expect(lines.map((l: any) => l.details)).toEqual(['v1', 'fix the SBOM', 'second confirmation', 'typo', 'again'])
+            expect(new Set(lines.map((l: any) => l.key)).size).toBe(5)
+            expect(lines.every((l: any) => l.by.startsWith('Ann'))).toBe(true)
+        })
+
+        it('a discarded first draft (no head) gives its lines with the suffix; a first confirmation has no detail', () => {
+            const lines = M.packageTimelineLines(null, [{ draft: D_GONE, kind: 'FDA_PREMARKET',
+                acts: [START, { ...CONFIRM, capacity: 'AUTHOR' }, DISCARD] }])
+            expect(lines.map((l: any) => l.label)).toEqual(['Draft started (discarded draft)', 'Confirmed (discarded draft)',
+                'Draft discarded (discarded draft)'])
+            expect(lines[1].details).toBe('')
+        })
+
+        it('the TEA share line comes last, names no one, and only with the head shown', () => {
+            const tea = { publication: { lastPublishedDate: '2026-11-20T00:00:00Z' } }
+            const lines = M.packageTimelineLines(head, discarded, tea)
+            const last = lines[lines.length - 1]
+            expect(last).toEqual({ key: 'tea-share', when: submissionDateText('2026-11-20T00:00:00Z'),
+                label: 'Shared with customers (TEA), last published', details: '', by: '', actor: null })
+            expect(M.packageTimelineLines(null, discarded, tea).some((l: any) => l.key === 'tea-share')).toBe(false)
+            expect(M.packageTimelineLines(head, discarded, { publication: null }).some((l: any) => l.key === 'tea-share')).toBe(false)
+        })
+
+        it('a SUPERSEDED act with no cause in the list and a replacement uses its own day and names the replacement', () => {
+            const sup = { uuid: 's1', kind: 'SUPERSEDED', cause: 'SYSTEM', causedBy: null, version: 1, actedAt: '2026-11-05T12:00:00Z',
+                replacedBy: { releaseVersion: '2.0.0', version: 1 } }
+            const lines = M.packageTimelineLines({ acts: [sup, FIN] }, [])
+            expect(lines.map((l: any) => l.label)).toEqual(['Finalized', 'Superseded'])
+            expect(lines[1].when).toBe(submissionDateText('2026-11-05T12:00:00Z'))
+            expect(lines[1].details).toBe('v1 by 2.0.0 v1')
+            expect(lines[1].by).toBe('')
+        })
+    })
+
+    it('submissionPartGroups: two attached documents with distinct keys; a skipped one says why; none says so', () => {
+        const raw = (fileName: string) => ({ part: 'RAW_ARTIFACTS', requirement: 'OPTIONAL', outcome: 'REFERENCED', artifact: A2,
+            artifactVersion: '1', fileName })
+        const two = M.submissionPartGroups({ parts: [version(1).parts[0], raw('a.pdf'), raw('b.pdf')] })
+        expect(two.files.map((r: any) => r.part)).toEqual(['AGGREGATE_SBOM'])
+        expect(two.attached.map((r: any) => r.fileName)).toEqual(['a.pdf', 'b.pdf'])
+        expect(new Set(two.attached.map((r: any) => r.key)).size).toBe(2)
+        expect(two.attachedSkipText).toBe('')
+        const skipped = M.submissionPartGroups({ parts: [{ part: 'RAW_ARTIFACTS', requirement: 'OPTIONAL', outcome: 'SKIPPED',
+            skipReason: 'EXCLUDED_BY_SETTINGS' }] })
+        expect(skipped.attached).toEqual([])
+        expect(skipped.attachedSkipText).toMatch(/^No attached documents: /)
+        expect(M.submissionPartGroups({ parts: [] }).attachedSkipText).toBe('No attached documents in this version')
+    })
+
+    it('C11: the parts summary of three counts, a 0 printed; the reason falls back to its category', () => {
+        const [row] = submissionVersionRows({ versions: [version(1)] })
+        expect(M.submissionPartsSummary(row)).toBe('1 generated, 1 referenced, 1 skipped')
+        const [noSkip] = submissionVersionRows({ versions: [version(1, { parts: version(1).parts.filter((p: any) => p.outcome !== 'SKIPPED') })] })
+        expect(M.submissionPartsSummary(noSkip)).toBe('1 generated, 1 referenced, 0 skipped')
+        expect(submissionVersionRows({ versions: [version(1, { reason: '  ', newVersionReason: 'CORRECTION' })] })[0].reason).toBe('Correction')
+        expect(submissionVersionRows({ versions: [version(1, { reason: 'mine', newVersionReason: 'CORRECTION' })] })[0].reason).toBe('mine')
+        expect(submissionVersionRows({ versions: [version(1, { reason: null, newVersionReason: null })] })[0].reason).toBe('')
     })
 })

@@ -1717,7 +1717,7 @@
         </div>
 
         <div class="row" v-if="release && release.orgDetails && updatedRelease && updatedRelease.orgDetails">
-            <n-tabs style="padding-left:0.2%;" type="segment" v-model:value="activeTab" @update:value="handleTabSwitch" animated>
+            <n-tabs style="padding-left:0.2%;" type="segment" v-model:value="activeTab" @update:value="onTabPicked" animated>
                 <n-tab-pane name="components" tab="Components">
                     <!-- A document round (RD2-24): what the round is, where it sits and what it said, in place of
                          the software panels this page hides for it. -->
@@ -2420,6 +2420,10 @@
                             :org-narrative="orgNarrativeDefault"
                             :tea-view="teaView"
                             :tea-acting="teaActing !== null"
+                            :routed="packageRouted"
+                            :selected-kind="packageSelectedKind"
+                            :selected-version="packageSelectedVersion"
+                            @select-version="packageRoute.selectVersion"
                             @narrative-saved="onSubmissionNarrativeSaved"
                             @share="shareWithCustomers"
                             @fix="onReadinessFix"
@@ -2922,7 +2926,8 @@ import { SBOM_SCORE_PROFILES, buildReleaseScoreVariables } from '@/utils/sbomSco
 import { loadArtifactScanStatus, requeueArtifactScanFanOut, scanStatusSupported, notScannableTitle } from '@/utils/artifactScanStatus'
 import { FDA_PROSE_MAX_LENGTH } from '@/utils/fdaProseInput'
 import { formatNarrativeChange } from '@/utils/narrativeHistory'
-import { generatedArtifactRows, belongsToLabel, syntheticArtifactsAvailable, syntheticHistoryText, generatedArtifactDownloadRef, generatedArtifactOrigin } from '@/utils/generatedArtifacts'
+import { generatedArtifactRows, belongsToLabel, syntheticArtifactsAvailable, syntheticHistoryText, generatedArtifactDownloadRef, generatedArtifactOrigin, packagePartsByArtifact, type PackagePartRef } from '@/utils/generatedArtifacts'
+import { usePackageRoute, isRoutedReleaseView, selectedKindOf, selectedVersionOf } from '@/utils/packageRoute'
 import { teaProfilesAvailable, teaSourceLabel } from '@/utils/teaProfile'
 import { teaActLabel, teaActProgress, type TeaAct, teaPublishConfirm, teaHideConfirm, teaPublicUrlText, teaPublishSummary, teaCollectionRows, teaEntryRows,
     teaPublicationBanner, teaPublicationHistoryText, teaConcealedText, teaPublishedWithText, teaActErrorText,
@@ -5078,16 +5083,44 @@ const regulatoryTabShown: ComputedRef<boolean> = computed(() => submissionsAvail
     && !isDocumentRound.value && regulatoryPackageKinds.value.length > 0 && fdaSwitch.value.offered)
 
 // As the TEA tab: a Regulatory tab that goes away while open falls back to Components.
-// FDAW-256: ?tab=regulatory (a product Submissions link) opens the Regulatory tab once it shows, once per mount,
-// only on the routed page and only while the user has not picked another tab.
-let regulatoryTabRequested = route.name === 'ReleaseView' && route.query?.tab === 'regulatory'
 watch(regulatoryTabShown, (shown) => {
     if (!shown && activeTab.value === 'regulatory') activeTab.value = 'components'
-    if (shown && regulatoryTabRequested) {
-        regulatoryTabRequested = false
-        if (activeTab.value === 'components') activeTab.value = 'regulatory'
-    }
 })
+
+// FDAW-24 3.4 (after FDAW-256): the package URL ?tab=regulatory&kind=<kind>&version=<n>. On the routed page only, the
+// query opens the Regulatory tab once it shows and again on a same-path query change (a back link from Generated
+// artifacts does not remount the view); a tab the user picks writes the query back by replace.
+const packageRoute = usePackageRoute({ route, router, uuidprop: props.uuidprop, regulatoryTabShown, activeTab,
+    open: () => { handleTabSwitch('regulatory') } })
+const packageRouted: ComputedRef<boolean> = computed(() => isRoutedReleaseView(route, props.uuidprop))
+const packageSelectedKind: ComputedRef<string | null> = computed(() => packageRouted.value ? selectedKindOf(route) : null)
+const packageSelectedVersion: ComputedRef<number | null> = computed(() => packageRouted.value ? selectedVersionOf(route) : null)
+
+/** A tab the user picked: the package query follows it, then the tab's own load. */
+async function onTabPicked (tab: string) {
+    packageRoute.followTab(tab)
+    await handleTabSwitch(tab)
+}
+
+// FDAW-24 3.9: which package versions hold which generated artifact, read with the Regulatory tab's kinds (Pro, while
+// the tab shows); a failed read leaves the map empty and the table keeps its tag titles.
+const packagePartsMap: Ref<Map<string, PackagePartRef[]>> = ref(new Map())
+let packagePartsSeq = 0
+async function loadPackageParts () {
+    const seq = ++packagePartsSeq
+    const forRelease = releaseUuid.value
+    packagePartsMap.value = new Map()
+    if (!regulatoryTabShown.value || !forRelease) return
+    try {
+        const resp: any = await graphqlClient.query({ query: submissionQueries.ReleasePackagePartsGql,
+            variables: { release: forRelease }, fetchPolicy: 'no-cache' })
+        if (seq !== packagePartsSeq) return
+        packagePartsMap.value = packagePartsByArtifact(resp?.data?.submissionsOfRelease)
+    } catch (e) {
+        console.warn('Failed to load the package parts of release', e)
+    }
+}
+watch([regulatoryTabShown, releaseUuid], () => { loadPackageParts() })
 
 /**
  * The submission prompt wrote the release's narrative override: refetch, which re-seeds the Support
@@ -9456,10 +9489,12 @@ const generatedArtifactsTableFields: DataTableColumns<any> = [
         // what the generator wrote the artifact for: a TEA publication (and its profile) or a regulatory
         // submission (its kind, version and part); blank when the tags name neither
         render: (row: any) => {
-            const o = generatedArtifactOrigin(row)
+            const o = generatedArtifactOrigin(row, packagePartsMap.value, releaseUuid.value)
             if (!o) return ''
+            // FDAW-24 3.9: a package part links to its package page (a same-path link: the query watch opens the tab)
             return h('div', { 'data-testid': 'generated-artifact-origin' }, [
-                h('div', h('strong', o.title)),
+                h('div', h('strong', o.link ? h(RouterLink, { to: o.link, 'data-testid': 'generated-artifact-package-link' },
+                    () => o.title) : o.title)),
                 ...o.details.map(d => h('div', d.label + ': ' + d.value))
             ])
         }

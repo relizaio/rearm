@@ -340,6 +340,8 @@ const ceDraftCanary = () => ceFieldOf('DraftBuild', 'diff') && ceFieldOf('Submis
     && ceFieldOf('SubmissionAct', 'previousReasonText')
     // FDAW-230: and the draft's and its acts' documentation level
     && ceFieldOf('SubmissionDraft', 'documentationLevel') && ceFieldOf('SubmissionAct', 'previousDocumentationLevel')
+    // FDAW-24: and the release's discarded drafts
+    && ceFieldOf('Release', 'discardedDrafts')
 const SUBMISSION_CANARIES: Record<string, () => boolean> = {
     SubmissionsOfComponentGql: ceHeadsCanary,
     SubmissionsOfReleaseGql: ceReleaseHeadsCanary,
@@ -356,6 +358,9 @@ const SUBMISSION_CANARIES: Record<string, () => boolean> = {
     CancelSubmissionGql: () => ceMutation('cancelSubmission'),
     OrgSecondConfirmerGql: () => ceFieldOf('Settings', 'submissionSecondConfirmer'),
     UpdateSecondConfirmerGql: () => ceFieldOf('SettingsInput', 'submissionSecondConfirmer'),
+    // FDAW-24: the organization's list and the package parts read of the release page
+    SubmissionsOfOrgGql: () => ceFieldOf('Query', 'submissionsOfOrg'),
+    ReleasePackagePartsGql: ceServesSubmissions,
 }
 
 describe('SBOM profile, package settings and submission documents (TEA-30) and their gates', () => {
@@ -500,8 +505,10 @@ const SUBMISSION_KEYS = ['SubmissionsOfComponentGql', 'SubmissionsOfReleaseGql',
     'RecordSubmissionSentGql', 'AddFdaNumberGql', 'AddTimelineEntryGql', 'WithdrawSubmissionGql',
     // FDAW-173 3.3: Change reason, appended so the others keep their places
     'ChangeDraftReasonGql',
-    // FDAW-230 3.7: Edit documentation level, appended last
-    'ChangeDraftDocumentationLevelGql']
+    // FDAW-230 3.7: Edit documentation level, appended so the others keep their places
+    'ChangeDraftDocumentationLevelGql',
+    // FDAW-24 3.5 and 3.9: the organization's list and the package parts of a release, appended last
+    'SubmissionsOfOrgGql', 'ReleasePackagePartsGql']
 const ACT_MUTATIONS = ['StartDraftGql', 'RebuildDraftGql', 'DiscardDraftGql', 'ConfirmDraftGql', 'ReturnDraftToEditingGql',
     'FinalizeDraftGql', 'CancelSubmissionGql', 'RecordSubmissionSentGql', 'AddFdaNumberGql', 'AddTimelineEntryGql',
     'WithdrawSubmissionGql', 'ChangeDraftReasonGql', 'ChangeDraftDocumentationLevelGql']
@@ -518,16 +525,22 @@ const resultFields = (doc: any): string[] => doc.definitions
 describe('the draft flow submission documents (FDAW-32 row 1)', () => {
     const docs = submissionQueries as Record<string, any>
 
-    it('(b) the default export holds the twenty-four documents in order', () => {
+    it('(b) the default export holds the twenty-six documents in order', () => {
         expect(Object.keys(submissionQueries)).toEqual(SUBMISSION_KEYS)
     })
 
-    it.runIf(proSchema)('(c) each of the twenty-four validates against the Pro schema', () => {
+    it.runIf(proSchema)('(c) each of the twenty-six validates against the Pro schema', () => {
         for (const k of SUBMISSION_KEYS) expect([k, validate(proSchema!, docs[k]).map(e => e.message)]).toEqual([k, []])
     })
 
     it('(d) on CE each of the first fourteen validates exactly when its canary says so', () => {
         for (const k of SUBMISSION_KEYS.slice(0, 14)) {
+            expect([k, validate(ceSchema, docs[k]).length === 0]).toEqual([k, SUBMISSION_CANARIES[k]()])
+        }
+    })
+
+    it('(d3) on CE the organization list and the package parts read (FDAW-24) validate exactly when their canaries say so', () => {
+        for (const k of ['SubmissionsOfOrgGql', 'ReleasePackagePartsGql']) {
             expect([k, validate(ceSchema, docs[k]).length === 0]).toEqual([k, SUBMISSION_CANARIES[k]()])
         }
     })
@@ -565,8 +578,18 @@ describe('the head fields of Record as sent in both head reads (FDAW-10 row 18a)
             expect(body, k).toMatch(/\bfdaSubmissionType\b/)
             expect(body, k).toContain('versionStates { version state byVersion sentDate withdrawnDate replacedBy { releaseVersion version } }')
             expect(body, k).toContain('acts { uuid kind cause version actedAt actor actorName reasonText causedBy declaredDate submissionType '
-                + 'fdaNumber previousFdaNumber entryKind decision byVersion replacedBy { releaseVersion version } }')
+                + 'fdaNumber previousFdaNumber entryKind decision byVersion replacedBy { releaseVersion version } draft capacity }')
         }
+    })
+
+    // FDAW-24 3.4: the timeline marks a discarded draft's acts and the second confirmation from the acts' draft and capacity
+    it('the acts of both head reads and of the discarded drafts select draft and capacity', () => {
+        const docs = submissionQueries as Record<string, any>
+        for (const k of ['SubmissionsOfComponentGql', 'SubmissionsOfReleaseGql']) {
+            expect(flat(docs[k]), k).toContain('byVersion replacedBy { releaseVersion version } draft capacity }')
+        }
+        expect(flat(docs.ReleaseDraftsGql)).toContain('discardedDrafts { draft kind acts { uuid kind cause version ')
+        expect(flat(docs.ReleaseDraftsGql)).toContain('byVersion replacedBy { releaseVersion version } draft capacity } }')
     })
 })
 

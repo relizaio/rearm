@@ -76,7 +76,8 @@ import { RouterLink, useRoute } from 'vue-router'
 import { navKeyOf } from '@/utils/leftNavKey'
 import { useStore } from 'vuex'
 import { HomeOutlined as HomeIcon, CloudServerOutlined, BugOutlined } from '@vicons/antd'
-import { Adjustments, Folder, Stack2, BrandGit, Key, ChartBar, GitPullRequest, Robot, Truck } from '@vicons/tabler'
+import { Adjustments, Folder, Stack2, BrandGit, Key, ChartBar, GitPullRequest, Robot, Truck, FileCertificate } from '@vicons/tabler'
+import { useFdaPremarketSwitch } from '@/utils/fdaPremarketSwitch'
 import { CloudDownload } from '@vicons/tabler'
 
 
@@ -85,7 +86,7 @@ function renderIcon (icon: Component) {
 }
 
 
-const menuOptions = function (org : string, myuser: any) : MenuOption[] {
+const menuOptions = function (org : string, myuser: any, fdaOffered = false) : MenuOption[] {
     const baseOptions =  [
         {
             label: () =>
@@ -212,6 +213,22 @@ const menuOptions = function (org : string, myuser: any) : MenuOption[] {
             key: 'distribution',
             icon: renderIcon(Truck)
         }] : []),
+        // FDAW-24 3.5: the organization's Submissions list, while FDA premarket is offered to the organization (F-7)
+        ...(fdaOffered ? [{
+            label: () =>
+                h(
+                    RouterLink,
+                    {
+                        to: {
+                            name: 'SubmissionsOfOrg',
+                            params: {orguuid: org}
+                        }
+                    },
+                    { default: () => 'Submissions' }
+                ),
+            key: 'submissions',
+            icon: renderIcon(FileCertificate)
+        }] : []),
         {
             label: () =>
                 h(
@@ -307,7 +324,10 @@ const routerViewEventHandle = function (event : any) {
     console.log(event)
 }
 
-const computedMenuOptions : ComputedRef<MenuOption[]> = computed((): MenuOption[] => menuOptions(myorg.value.uuid, myUser))
+// FDAW-24 3.5 (F-7): the switch of the organization the nav shows, read again when the organization changes.
+const fdaSwitch = useFdaPremarketSwitch(computed(() => myorg.value?.uuid), myUser?.installationType).fdaSwitch
+const computedMenuOptions : ComputedRef<MenuOption[]> = computed((): MenuOption[] => menuOptions(myorg.value.uuid, myUser,
+    fdaSwitch.value.offered))
 const activeKey: Ref<string> =  ref<string>('home')
 const collapsed: Ref<boolean> =  ref(true)
 

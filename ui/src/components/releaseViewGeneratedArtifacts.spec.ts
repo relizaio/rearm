@@ -55,7 +55,9 @@ describe('ReleaseView Generated artifacts section', () => {
         const fields = declaration('generatedArtifactsTableFields')
         expect(fields).toContain("key: 'generatedFor'")
         expect(fields).toContain("title: 'Generated for'")
-        expect(fields).toContain('generatedArtifactOrigin(row)')
+        // FDAW-24 3.9: with the package parts map and the release, for the back link to the package page
+        expect(fields).toContain('generatedArtifactOrigin(row, packagePartsMap.value, releaseUuid.value)')
+        expect(fields).toContain("'data-testid': 'generated-artifact-package-link'")
         expect(fields).not.toContain("title: 'Submission'")
     })
 

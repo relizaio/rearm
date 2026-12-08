@@ -68,15 +68,20 @@
                         :title="line.actor ?? ''">{{ line.by }}</span></template>
                 </div>
             </div>
-            <!-- The newest version's parts, downloads and manifest in the open, without the chevron
-                 (task FDAW-4, B13): after Finalize the re-read moves it to the new version. -->
-            <div v-if="latestOf(k)" class="submission-latest" :data-testid="'submission-latest-' + k">
-                <div class="submission-latest-heading">Latest: v{{ latestOf(k).version }}</div>
-                <VersionDetail :kind="k" :version="latestOf(k)" />
+            <!-- The selected version's parts, attached documents, downloads and manifest in the open (task FDAW-4, B13;
+                 FDAW-24 3.4): the version switcher picks it, the package URL names it, else the newest; after Finalize the
+                 re-read moves it to the new version. -->
+            <div v-if="shownVersionOf(k)" class="submission-latest" :data-testid="'submission-latest-' + k">
+                <div class="submission-version-switch">
+                    <span class="submission-latest-heading">Version</span>
+                    <n-select size="small" class="submission-version-select" :data-testid="'submission-version-select-' + k"
+                        :options="submissionVersionOptions(headOf(k))" :value="shownVersionOf(k).version"
+                        :consistent-menu-width="false" @update:value="(n: number) => pickVersion(k, n)" />
+                </div>
+                <VersionDetail :kind="k" :version="shownVersionOf(k)" />
             </div>
             <n-data-table v-if="headOf(k)" :data-testid="'submission-versions-' + k" :columns="versionColumns(k)"
-                :data="versionRows(k)" :row-key="versionKey" :expanded-row-keys="expanded[k] ?? []"
-                :pagination="false" :bordered="false" size="small" @update:expanded-row-keys="(keys: any) => expanded[k] = keys" />
+                :data="versionRows(k)" :row-key="versionKey" :pagination="false" :bordered="false" size="small" />
         </div>
 
         <!-- The re-run of a version's check (FDAW-16 3.9a): the stored and the fresh engine report side by side. -->
@@ -324,8 +329,9 @@ import {
     CREATE_LIFECYCLE_REASON, DRAFT_REASON_LABEL, DRAFT_REASON_TEXT_LABEL, FDA_DECISION_LABELS, FDA_SUBMISSION_TYPE_HELP,
     FDA_SUBMISSION_TYPE_LABELS, FIRST_VERSION_REASON, RECORD_SENT_TYPE_HELP, SUBMISSION_FDA_NUMBER_MAX,
     SUBMISSION_REASON_MAX, TIMELINE_ENTRY_KIND_LABELS, canCreateSubmission, localDayOf, manifestDownloadRef, recordSentProblem,
-    recordSentVariables, submissionActorText, submissionLastActWord, submissionPartRows, submissionSentActs, submissionSentLine,
-    submissionStateNote, submissionStateTagType, submissionStateText, submissionTimelineLines, submissionVersionRows,
+    recordSentVariables, submissionActorText, submissionLastActWord, submissionSentActs, submissionSentLine,
+    submissionStateNote, submissionStateTagType, submissionStateText, packageTimelineLines, submissionVersionRows,
+    submissionVersionOptions, submissionPartGroups, submissionPartsSummary,
     submissionVersionStateText, timelineEntryProblem, timelineEntryVariables, withdrawSentProblem, withdrawSentVariables,
     componentTypeWord, type RecordSentForm, type TimelineEntryForm, type WithdrawSentForm,
 } from '@/utils/submissions'
@@ -373,6 +379,10 @@ const props = withDefaults(defineProps<{
     teaView?: any
     teaActing?: boolean
     currentUser?: string | null
+    /** FDAW-24 3.4: whether the host is the routed release page, whose URL names the shown kind and version. */
+    routed?: boolean
+    selectedKind?: string | null
+    selectedVersion?: number | null
 }>(), {
     orgUuid: null,
     releaseUuid: null,
@@ -392,10 +402,14 @@ const props = withDefaults(defineProps<{
     teaView: null,
     teaActing: false,
     currentUser: null,
+    routed: false,
+    selectedKind: null,
+    selectedVersion: null,
 })
 
 const emit = defineEmits<{
-    (e: 'narrative-saved', narrative: string): void, (e: 'share', share: TeaShare): void, (e: 'fix', verb: string, keys?: string[], truncated?: boolean): void
+    (e: 'narrative-saved', narrative: string): void, (e: 'share', share: TeaShare): void, (e: 'fix', verb: string, keys?: string[], truncated?: boolean): void,
+    (e: 'select-version', kind: string, version: number): void
 }>()
 
 const NOT_DOWNLOADABLE = 'not downloadable: no artifact version recorded'
@@ -405,7 +419,8 @@ const catalogKinds = ref<any[]>([])
 const heads = ref<any[]>([])
 const loaded = ref(false)
 const loadError = ref<string | null>(null)
-const expanded = reactive<Record<string, any[]>>({})
+// FDAW-24 3.4: the version the user picked per kind, until the URL's selection changes.
+const pickedVersion = reactive<Record<string, number>>({})
 const shownManifests = reactive<Record<string, boolean>>({})
 // The package downloads of one version (FDAW-122), by `kind:version`: the request in flight and the last message.
 const packageBusy = reactive<Record<string, string>>({})
@@ -417,11 +432,15 @@ const acts = useSubmissionActs({ client: graphqlClient, reload: () => read() })
 // false when the answer holds this organization, null when the read failed or it is not in the answer (3.6).
 const drafts = ref<any[]>([])
 const secondConfirmer = ref<boolean | null>(null)
+// FDAW-24 3.6: the release's discarded drafts with their acts (F-4), from the drafts read.
+const discardedDrafts = ref<any[]>([])
 
 const kindList = computed((): string[] => {
     const list = props.kinds ? [...props.kinds] : catalogKinds.value.map((k: any) => k.kind)
     for (const hd of heads.value) if (hd?.kind && !list.includes(hd.kind)) list.push(hd.kind)
     for (const d of drafts.value) if (d?.kind && !list.includes(d.kind)) list.push(d.kind)
+    // FDAW-24 3.6: a kind whose only draft was discarded keeps its section, with its Timeline
+    for (const d of discardedDrafts.value) if (d?.kind && !list.includes(d.kind)) list.push(d.kind)
     return list
 })
 const canCreate = computed(() => canCreateSubmission(props.lifecycle))
@@ -651,8 +670,9 @@ async function confirmWithdraw () {
     if (await acts.withdrawSent(withdrawSentVariables(f.head, f.form)) && withdrawForm.value === f) withdrawForm.value = null
 }
 
+/** FDAW-24 3.6: the package's whole Timeline: the head's acts, the kind's discarded drafts' acts, the last TEA share. */
 function timelineOf (kind: string) {
-    return submissionTimelineLines(headOf(kind))
+    return packageTimelineLines(headOf(kind), discardedDrafts.value.filter((d: any) => d?.kind === kind), props.teaView)
 }
 
 /** Writes the release's narrative when the text changes it; false (the error shown) when the write fails. */
@@ -702,6 +722,33 @@ function latestOf (kind: string): any {
     return versions.find((v: any) => v?.version === latest)
         ?? versions.reduce((a: any, b: any) => ((b?.version ?? 0) > (a?.version ?? 0) ? b : a))
 }
+
+/**
+ * The version the package page shows of a kind (FDAW-24 3.4): the user's pick; else the URL's version when the URL
+ * names this kind (or no kind) and the head has that version; else the newest. A version the head lacks falls back.
+ */
+function shownVersionOf (kind: string): any {
+    const versions: any[] = headOf(kind)?.versions ?? []
+    const byNumber = (n: number | null | undefined) => (n == null ? null : versions.find((v: any) => v?.version === n) ?? null)
+    const picked = byNumber(pickedVersion[kind])
+    if (picked) return picked
+    if (props.selectedVersion != null && (props.selectedKind == null || props.selectedKind === kind)) {
+        const named = byNumber(props.selectedVersion)
+        if (named) return named
+    }
+    return latestOf(kind)
+}
+
+/** A version picked in the switcher or the versions table: shown here, and the routed page's URL names it. */
+function pickVersion (kind: string, version: number) {
+    pickedVersion[kind] = version
+    emit('select-version', kind, version)
+}
+
+// F-4: a changed URL wins over an earlier pick (a link to another version of the same release shows that version).
+watch(() => [props.selectedKind, props.selectedVersion], () => {
+    for (const k of Object.keys(pickedVersion)) delete pickedVersion[k]
+})
 
 /** Share with customers on the head of a kind (FDAW-39 3.8): shown from Final onward while the release's TEA settings publish. */
 function shareState (kind: string): { shown: boolean, disabled: boolean, title: string } {
@@ -824,10 +871,27 @@ const partColumnsOf = (key: string) => [
     },
 ]
 
-/** One version's parts, downloads and manifest: the inline newest block and each history row's expansion. */
+/** FDAW-24 3.7: the Attached documents table: not printable parts, so a download without print. */
+const attachedColumns = [
+    { key: 'fileName', title: 'File name' },
+    { key: 'mediaType', title: 'Media type' },
+    { key: 'size', title: 'Size (bytes)', render: (r: any) => r.size != null ? String(r.size) : '' },
+    { key: 'sha256', title: 'SHA-256', render: (r: any) => shaCell(r.sha256, r.sha256Short) },
+    {
+        key: 'download',
+        title: 'Download',
+        render: (r: any) => r.download
+            ? h(NButton, { size: 'tiny', 'data-testid': 'submission-download', title: 'Download ' + r.download.fileName,
+                'aria-label': 'Download ' + r.download.fileName, onClick: () => download(r.download, r.mediaType) }, () => 'Download')
+            : h('span', { class: 'text-muted', title: NOT_DOWNLOADABLE, 'data-testid': 'submission-not-downloadable' }, NOT_DOWNLOADABLE),
+    },
+]
+
+/** One version's parts, attached documents, downloads and manifest: the version block of the package page. */
 function versionDetail (kind: string, v: any) {
     const key = kind + ':' + v?.version
     const manifest = manifestDownloadRef(v)
+    const groups = submissionPartGroups(v)
     const busy = packageBusy[key]
     const packageButton = (what: PackageDownloadKind, testid: string, label: string, first = false) => h(NButton, { size: 'tiny',
         style: first ? '' : 'margin-left: 6px;', 'data-testid': testid, loading: busy === what, disabled: Boolean(busy),
@@ -841,7 +905,13 @@ function versionDetail (kind: string, v: any) {
                 'data-testid': 'submission-package-message' }, () => packageMessage[key]) : null,
         ]),
         h(NDataTable, { 'data-testid': 'submission-parts-' + kind + '-' + v?.version, columns: partColumnsOf(key),
-            data: submissionPartRows(v), rowKey: (r: any) => r.key, size: 'small', pagination: false, bordered: false }),
+            data: groups.files, rowKey: (r: any) => r.key, size: 'small', pagination: false, bordered: false }),
+        // FDAW-24 3.7: the version's attached documents (its RAW_ARTIFACTS rows), on their own
+        h('div', { class: 'submission-latest-heading submission-attached-heading' }, 'Attached documents'),
+        groups.attached.length
+            ? h(NDataTable, { 'data-testid': 'submission-attached-' + kind + '-' + v?.version, columns: attachedColumns,
+                data: groups.attached, rowKey: (r: any) => r.key, size: 'small', pagination: false, bordered: false })
+            : h('div', { class: 'text-muted', 'data-testid': 'submission-attached-none' }, groups.attachedSkipText),
         ...(v?.confirmations ?? []).map((c: any) => h('div', { 'data-testid': 'submission-confirmation', class: 'submission-confirmation' },
             confirmationRecordLine(c))),
         h('div', { class: 'submission-manifest-block' }, [
@@ -879,8 +949,9 @@ const VersionDetail = (p: { kind: string, version: any }) => versionDetail(p.kin
 
 function versionColumns (kind: string) {
     return [
-        { type: 'expand' as const, renderExpand: (row: any) => versionDetail(kind, row.versionObject) },
-        { key: 'version', title: 'Version', render: (r: any) => 'v' + r.version },
+        // FDAW-24 3.4: the switcher replaced the expand column; the Version cell picks that version
+        { key: 'version', title: 'Version', render: (r: any) => h(NButton, { text: true, type: 'primary', 'data-testid': 'submission-version-pick',
+            onClick: () => pickVersion(kind, r.version) }, () => 'v' + r.version) },
         { key: 'state', title: 'State', render: (r: any) => h('span', { 'data-testid': 'submission-version-state' },
             submissionVersionStateText(headOf(kind), r.versionObject)) },
         { key: 'createdDate', title: 'Created', render: (r: any) => dateText(r.createdDate) },
@@ -892,7 +963,7 @@ function versionColumns (kind: string) {
             documentationLevelText(r.versionObject?.documentationLevel)) },
         { key: 'settingsLabel', title: 'Settings' },
         { key: 'profileLabel', title: 'SBOM profile' },
-        { key: 'parts', title: 'Parts', render: (r: any) => r.producedCount + ' generated, ' + r.skippedCount + ' skipped of ' + r.partCount },
+        { key: 'parts', title: 'Parts', render: (r: any) => h('span', { 'data-testid': 'submission-parts-summary' }, submissionPartsSummary(r)) },
         { key: 'manifestSha256', title: 'Manifest sha256', render: (r: any) => shaCell(r.manifestSha256, r.manifestSha256Short) },
         { key: 'check', title: 'Check', render: (r: any) => rerunCell(kind, r) },
     ]
@@ -928,6 +999,7 @@ async function read () {
         if (k) catalogKinds.value = k.data.packageKinds ?? []
         heads.value = s.data.submissionsOfRelease ?? []
         drafts.value = d?.data?.release?.drafts ?? []
+        discardedDrafts.value = d?.data?.release?.discardedDrafts ?? []
         secondConfirmer.value = settingOf(o)
         loaded.value = true
         const now = Date.now()
@@ -944,6 +1016,7 @@ async function read () {
         if (unmounted) return
         heads.value = []
         drafts.value = []
+        discardedDrafts.value = []
         loadError.value = graphqlRefusalText(err)
     }
 }
@@ -1085,6 +1158,23 @@ defineExpose({ read })
 .submission-latest-heading {
     font-weight: 600;
     margin-bottom: 4px;
+}
+/* FDAW-24 3.4: the version switcher's heading row */
+.submission-version-switch {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 4px;
+}
+.submission-version-switch .submission-latest-heading {
+    margin-bottom: 0;
+}
+.submission-version-select {
+    min-width: 220px;
+    max-width: 420px;
+}
+.submission-attached-heading {
+    margin-top: 6px;
 }
 .submission-manifest-block {
     margin-top: 6px;

@@ -178,24 +178,29 @@ describe('ReleaseSubmissionsPanel: package downloads (FDAW-122 row 7)', () => {
 
     it('(d) an older version has its own buttons and its own message', async () => {
         const w = await mountPanel()
-        const row = w.findAll('[data-testid="submission-versions-FDA_PREMARKET"] tbody tr').find((r: any) => r.findAll('td')[1]?.text() === 'v1')!
-        await row.find('.n-data-table-expand-trigger').trigger('click')
+        // FDAW-24 3.4: the Version cell picks v1 into the version block
+        const row = w.findAll('[data-testid="submission-versions-FDA_PREMARKET"] tbody tr').find((r: any) => r.findAll('td')[0]?.text() === 'v1')!
+        await row.find('[data-testid="submission-version-pick"]').trigger('click')
         await flushPromises()
-        const old = w.find('[data-testid="submission-versions-FDA_PREMARKET"] [data-testid="submission-package-FDA_PREMARKET-1"]')
+        const old = w.find('[data-testid="submission-latest-FDA_PREMARKET"] [data-testid="submission-package-FDA_PREMARKET-1"]')
         fetchPackageFile.mockResolvedValueOnce({ ok: false, status: 404, message: 'not found' })
         await old.find('[data-testid="submission-zip-download"]').trigger('click')
         await flushPromises()
         expect(fetchPackageFile.mock.calls).toEqual([['zip', '/api/manual/v1/submission/' + HEAD + '/version/1/zip', 'package-v1.zip']])
         expect(old.find('[data-testid="submission-package-message"]').text()).toBe('not found')
-        expect(block(w).find('[data-testid="submission-package-message"]').exists()).toBe(false)
+        expect(w.find('[data-testid="submission-package-FDA_PREMARKET-2"]').exists()).toBe(false)
         w.unmount()
     })
 
     it('(e) Print or save as PDF is on the generated HTML part only, and prints its stored bytes in the frame', async () => {
         const w = await mountPanel()
         const rows = latest(w).findAll('[data-testid="submission-parts-FDA_PREMARKET-2"] tbody tr')
-        expect(rows.map((r: any) => r.find('[data-testid="submission-print"]').exists())).toEqual([false, true, false])
-        expect(rows.map((r: any) => r.find('[data-testid="submission-download"]').exists())).toEqual([true, true, true])
+        expect(rows.map((r: any) => r.find('[data-testid="submission-print"]').exists())).toEqual([false, true])
+        expect(rows.map((r: any) => r.find('[data-testid="submission-download"]').exists())).toEqual([true, true])
+        // FDAW-24 3.7: the attached document is in its own table, with a download and no print
+        const attached = latest(w).findAll('[data-testid="submission-attached-FDA_PREMARKET-2"] tbody tr')
+        expect(attached.map((r: any) => r.find('[data-testid="submission-print"]').exists())).toEqual([false])
+        expect(attached.map((r: any) => r.find('[data-testid="submission-download"]').exists())).toEqual([true])
         const print = rows[1].find('[data-testid="submission-print"]')
         expect(print.text()).toBe('Print or save as PDF')
         fetchPartBytes.mockResolvedValueOnce({ ok: true, bytes: new TextEncoder().encode(STATEMENT).buffer })

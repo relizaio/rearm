@@ -429,8 +429,10 @@ describe('TEA surfaces contract', () => {
         // The gate: Pro, not a document round, a kind the release offers or holds a submission of, and (FDAW-164,
         // the last term) FDA premarket offered.
         expect(rv).toMatch(/const regulatoryTabShown: ComputedRef<boolean> = computed\(\(\) => submissionsAvailable\(myUser\?\.installationType\)\s*&& !isDocumentRound\.value && regulatoryPackageKinds\.value\.length > 0 && fdaSwitch\.value\.offered\)/)
-        // An open Regulatory tab that goes away falls back to Components, as the TEA tab does; FDAW-256: ?tab=regulatory opens it once, from the default tab.
-        expect(rv).toMatch(/watch\(regulatoryTabShown, \(shown\) => \{\s*if \(!shown && activeTab\.value === 'regulatory'\) activeTab\.value = 'components'\s*if \(shown && regulatoryTabRequested\) \{\s*regulatoryTabRequested = false\s*if \(activeTab\.value === 'components'\) activeTab\.value = 'regulatory'\s*\}\s*\}\)/)
+        // An open Regulatory tab that goes away falls back to Components, as the TEA tab does; FDAW-24 3.4 (after FDAW-256):
+        // ?tab=regulatory opens it through usePackageRoute (utils/packageRoute.spec.ts pins the opening).
+        expect(rv).toMatch(/watch\(regulatoryTabShown, \(shown\) => \{\s*if \(!shown && activeTab\.value === 'regulatory'\) activeTab\.value = 'components'\s*\}\)/)
+        expect(rv).toContain('const packageRoute = usePackageRoute({ route, router, uuidprop: props.uuidprop, regulatoryTabShown, activeTab,')
         const components = rv.indexOf('<n-tab-pane name="components" tab="Components">')
         const componentsPane = rv.slice(components, rv.indexOf('</n-tab-pane>', components))
         expect(componentsPane).not.toContain('ReleaseSubmissionsPanel')

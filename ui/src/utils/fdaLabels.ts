@@ -221,11 +221,14 @@ export function submissionHistoryShape (row: any): { action: string, text: strin
     if (rua === 'ADDED' && !oldRaw && n?.kind && n.version != null) {
         return { action: 'Created', text: kindWord(n.kind) + ' submission: version ' + n.version + ' created' }
     }
+    // FDAW-101 C12: the reason the server writes on the event (the row's message) follows the started and discarded texts
+    const message = typeof row?.message === 'string' ? row.message.trim() : ''
+    const withMessage = (text: string) => (message ? text + ': ' + message : text)
     if (rua === 'ADDED' && !oldRaw && n?.kind && n.draft) {
-        return { action: 'Draft started', text: kindWord(n.kind) + ' submission: draft started' }
+        return { action: 'Draft started', text: withMessage(kindWord(n.kind) + ' submission: draft started') }
     }
     if (rua === 'REMOVED' && o?.kind && o.draft && !newRaw) {
-        return { action: 'Draft discarded', text: kindWord(o.kind) + ' submission: draft discarded' }
+        return { action: 'Draft discarded', text: withMessage(kindWord(o.kind) + ' submission: draft discarded') }
     }
     if (rua === 'CHANGED' && o?.kind && o.version != null && n?.kind && n.version != null) {
         return { action: 'Created', text: kindWord(n.kind) + ' submission: version ' + n.version

@@ -20,6 +20,7 @@ const SUBMISSION_VERSION_GQL = `
     createdBy
     createdByName
     reason
+    newVersionReason
     documentationLevel
     settings { ${SUBMISSION_REF_GQL} }
     sbomProfile { name ${SUBMISSION_REF_GQL} }
@@ -31,6 +32,11 @@ const SUBMISSION_VERSION_GQL = `
     signature
     checkSummary { checkerVersion ranAt }
 `
+
+// One act of the record as the package Timeline reads it (FDAW-24 3.6): the head's acts and a discarded draft's acts
+// share it, with the act's draft (to mark a discarded draft's acts) and the confirmer's capacity (F-1, F-3).
+const SUBMISSION_ACT_GQL = `uuid kind cause version actedAt actor actorName reasonText causedBy declaredDate submissionType fdaNumber previousFdaNumber
+        entryKind decision byVersion replacedBy { releaseVersion version } draft capacity`
 
 const SUBMISSION_HEAD_GQL = `
     uuid
@@ -55,8 +61,7 @@ const SUBMISSION_HEAD_GQL = `
     fdaNumber
     fdaSubmissionType
     versionStates { version state byVersion sentDate withdrawnDate replacedBy { releaseVersion version } }
-    acts { uuid kind cause version actedAt actor actorName reasonText causedBy declaredDate submissionType fdaNumber previousFdaNumber
-        entryKind decision byVersion replacedBy { releaseVersion version } }
+    acts { ${SUBMISSION_ACT_GQL} }
     settings { ${SUBMISSION_REF_GQL} }
 `
 
@@ -100,7 +105,7 @@ const DRAFT_GQL = `uuid org release component kind submission state revision pla
 
 const RELEASE_DRAFTS = gql`
 query ReleaseDrafts($releaseID: ID!, $orgID: ID) {
-    release(releaseUuid: $releaseID, orgUuid: $orgID) { uuid drafts { ${DRAFT_GQL} } }
+    release(releaseUuid: $releaseID, orgUuid: $orgID) { uuid drafts { ${DRAFT_GQL} } discardedDrafts { draft kind acts { ${SUBMISSION_ACT_GQL} } } }
 }`
 
 const DRAFT = gql`
@@ -224,6 +229,27 @@ query ComponentRegulatoryPackageKinds($componentUuid: ID!) {
     component(componentUuid: $componentUuid) { uuid regulatoryPackageKinds fdaPremarketSwitch { available on offered previewText } }
 }`
 
+// FDAW-24 3.5: the organization's Submissions list, a page of rows of the releases the caller may read. Pro, user schema.
+const SUBMISSIONS_OF_ORG = gql`
+query SubmissionsOfOrg($org: ID!, $kind: PackageKind, $limit: Int, $offset: Int) {
+    submissionsOfOrg(org: $org, kind: $kind, limit: $limit, offset: $offset) {
+        total
+        rows {
+            release releaseVersion component componentName componentType kind lastActivity
+            head { uuid kind state latestVersion currentSentVersion fdaNumber legacyState
+                versionStates { version state byVersion sentDate withdrawnDate replacedBy { releaseVersion version } } }
+            draft { uuid kind state plannedVersion }
+            discarded { draft kind acts { kind actedAt actorName reasonText cause } }
+        }
+    }
+}`
+
+// FDAW-24 3.9: which package versions hold which artifact, for the Generated artifacts back links.
+const RELEASE_PACKAGE_PARTS = gql`
+query ReleasePackageParts($release: ID!) {
+    submissionsOfRelease(release: $release) { uuid kind versions { version parts { part artifact } } }
+}`
+
 export default {
     SubmissionsOfComponentGql: SUBMISSIONS_OF_COMPONENT,
     SubmissionsOfReleaseGql: SUBMISSIONS_OF_RELEASE,
@@ -249,4 +275,6 @@ export default {
     WithdrawSubmissionGql: WITHDRAW_SUBMISSION,
     ChangeDraftReasonGql: CHANGE_DRAFT_REASON,
     ChangeDraftDocumentationLevelGql: CHANGE_DRAFT_DOCUMENTATION_LEVEL,
+    SubmissionsOfOrgGql: SUBMISSIONS_OF_ORG,
+    ReleasePackagePartsGql: RELEASE_PACKAGE_PARTS,
 }
