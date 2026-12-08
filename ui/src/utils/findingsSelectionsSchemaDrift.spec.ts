@@ -8,7 +8,13 @@ import {
     RELEASE_FINDINGS_QUERY_CORE,
     RELEASE_FINDINGS_QUERY_LATEST,
     RELEASE_FINDINGS_QUERY_MATCHED,
-    RELEASE_FINDINGS_QUERY_SCORED
+    RELEASE_FINDINGS_QUERY_SCORED,
+    FINDING_FIX_FIELDS,
+    FINDING_SBOM_FIELDS,
+    FINDING_SBOM_LATEST_FIELDS,
+    FINDING_SCORE_FIELDS,
+    FIX_TARGET_FIELDS,
+    findingsMetrics
 } from './findingsQuery'
 import { ceSchema, enumValuesOf, proSchema } from './schemaDriftSupport'
 import { FIXED_IN_TITLES } from './fixedInDisplay'
@@ -196,5 +202,39 @@ describe('the release findings LATEST document', () => {
     it.runIf(proSchema)('the verdicts mirror LatestFixVerdict on Pro (skipped if rearm-core absent)', () => {
         expect(Object.values(LatestFixVerdict).sort())
             .toEqual(enumValuesOf(proSchema as GraphQLSchema, 'LatestFixVerdict').sort())
+    })
+})
+
+// TPF-325: findingsMetrics takes a third argument, the fields the instance document adds inside
+// each sources selection. The release and artifact documents pass none and stay as they were.
+describe('the release and artifact documents with the source fields parameter (TPF-325)', () => {
+    const PAIRS: Array<[string, string, string]> = [
+        ['LATEST', FINDING_SCORE_FIELDS + FINDING_FIX_FIELDS + FINDING_SBOM_LATEST_FIELDS, FIX_TARGET_FIELDS],
+        ['MATCHED', FINDING_SCORE_FIELDS + FINDING_FIX_FIELDS + FINDING_SBOM_FIELDS, FIX_TARGET_FIELDS],
+        ['FULL', FINDING_SCORE_FIELDS + FINDING_FIX_FIELDS, FIX_TARGET_FIELDS],
+        ['SCORED', FINDING_SCORE_FIELDS, ''],
+        ['CORE', '', '']
+    ]
+    const EIGHT: Array<[string, DocumentNode]> = [
+        ['release LATEST', RELEASE_FINDINGS_QUERY_LATEST], ['release MATCHED', RELEASE_FINDINGS_QUERY_MATCHED],
+        ['release FULL', RELEASE_FINDINGS_QUERY], ['release SCORED', RELEASE_FINDINGS_QUERY_SCORED], ['release CORE', RELEASE_FINDINGS_QUERY_CORE],
+        ['artifact FULL', ARTIFACT_FINDINGS_QUERY], ['artifact SCORED', ARTIFACT_FINDINGS_QUERY_SCORED], ['artifact CORE', ARTIFACT_FINDINGS_QUERY_CORE]
+    ]
+
+    it.each(PAIRS)('T-3022 the %s arguments print the same text with and without an empty third argument', (_name, optional, metricsFields) => {
+        expect(findingsMetrics(optional, metricsFields)).toBe(findingsMetrics(optional, metricsFields, ''))
+    })
+
+    it.each(EIGHT)('T-3022 no sources selection of the %s document selects instance', (_name, doc) => {
+        let sources = 0
+        visit(doc, {
+            Field: node => {
+                // the fix version's sources is a list of names, not a selection
+                if (node.name.value !== 'sources' || !node.selectionSet) return
+                sources++
+                expect(node.selectionSet.selections.some(s => s.kind === Kind.FIELD && s.name.value === 'instance')).toBe(false)
+            }
+        })
+        expect(sources).toBeGreaterThanOrEqual(3)
     })
 })

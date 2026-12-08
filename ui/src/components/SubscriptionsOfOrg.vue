@@ -179,7 +179,7 @@
                             </div>
                             <div v-if="advancedFilter" class="field-hint" data-testid="cel-help-component-kind">
                                 On release and approval events <code>event.componentKind</code> is the component's kind
-                                as a string: <code>GENERIC</code>, <code>HELM</code> or <code>BOARD_DOCUMENT</code>, empty
+                                as a string: <code>GENERIC</code>, <code>HELM</code>, <code>DOCUMENT</code> or <code>BOARD_DOCUMENT</code>, empty
                                 on events written before it existed; compare it with <code>==</code> or <code>!=</code>.
                                 Board document releases are left out before this filter runs unless "Include board
                                 document releases" is on, so a filter never needs to exclude them; use it to narrow

@@ -61,6 +61,16 @@
                             v-model:value="customFeatureBranchVersioning"
                             placeholder="Custom Feature Branch Version Schema" />
             </n-form-item>
+            <n-form-item    path="kind"
+                            label="Kind">
+                <n-select
+                            v-model:value="componentKind"
+                            data-testid="component-kind-select"
+                            :options="CREATE_KIND_OPTIONS" />
+                <template #feedback>
+                    {{ CREATE_KIND_HELP }}
+                </template>
+            </n-form-item>
             <n-form-item    path="identifiers"
                             label="Identifiers">
                 <n-dynamic-input v-model:value="component.identifiers" :on-create="onCreateIdentifier">
@@ -192,6 +202,16 @@
                             v-model:value="customMarketingVersion"
                             placeholder="Custom Version Schema" />
             </n-form-item>
+            <n-form-item    path="kind"
+                            label="Kind">
+                <n-select
+                            v-model:value="componentKind"
+                            data-testid="component-kind-select"
+                            :options="CREATE_KIND_OPTIONS" />
+                <template #feedback>
+                    {{ CREATE_KIND_HELP }}
+                </template>
+            </n-form-item>
             <n-form-item    path="identifiers"
                             label="Identifiers">
                 <n-dynamic-input v-model:value="component.identifiers" :on-create="onCreateIdentifier">
@@ -235,6 +255,7 @@ import graphqlClient from '@/utils/graphql'
 import CreateVcsRepository from '@/components/CreateVcsRepository.vue'
 import constants from '@/utils/constants'
 import commonFunctions from '@/utils/commonFunctions'
+import { CREATE_KIND_HELP, CREATE_KIND_OPTIONS, DEFAULT_CREATE_KIND, ComponentKindName, withCreateKind } from '@/utils/componentKinds'
 
 const props = defineProps<{
     orgProp: string,
@@ -274,6 +295,9 @@ const featureBranchVersionTypes = constants.BranchVersionTypes
 
 const marketingVersionEnabled = ref(false)
 
+// Kept beside the form object: the input carries a kind only when DOCUMENT is chosen (withCreateKind).
+const componentKind = ref<ComponentKindName>(DEFAULT_CREATE_KIND)
+
 
 const toggleMarketingVersion = async function(value: boolean){
     if(value){
@@ -311,7 +335,7 @@ const onSubmitSuccess = async function () {
     const mergedIds = [...(component.value.identifiers || []), ...(udiIdentifiers.value || [])]
         .filter((i: any) => i.idType && i.idValue)
     component.value.identifiers = mergedIds
-    const storeResp = await store.dispatch('createComponent', component.value)
+    const storeResp = await store.dispatch('createComponent', withCreateKind(component.value, componentKind.value))
     emit('componentCreated', storeResp.uuid)
     onReset()
 }
@@ -331,6 +355,7 @@ const onReset = function () {
         identifiers: []
     }
     udiIdentifiers.value = []
+    componentKind.value = DEFAULT_CREATE_KIND
 }
 
 const component = ref<any>({

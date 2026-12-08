@@ -16,6 +16,13 @@
             <span v-if="line.mark" data-testid="instance-posture-mark" :title="line.mark.title" :style="line.mark.style">{{ line.mark.label }}</span>
             <span v-if="line.row.note" class="postureNote" data-testid="instance-posture-note" :style="{ color: POSTURE_MUTED_COLOR }">{{ line.row.note }}</span>
         </div>
+        <instance-findings-modal
+            ref="findingsModal"
+            :instance-uuid="instance.uuid"
+            :org-uuid="instance.org || ''"
+            :subject-title="subjectTitle"
+            :source-context="sourceContext"
+            @loaded="onLoaded" />
     </div>
 </template>
 
@@ -23,12 +30,19 @@
 // The Actual and Plan totals of an instance, cluster instance or cluster, in the header of the
 // instance page. Each row is decided by utils/instancePosture from the instance's own summary (a
 // cluster's summaries are the server's roll-up of its children; nothing is added up here), and its
-// circles are the ones the release tables draw. The circles open nothing yet, so they are drawn
-// without a click handler and without a pointer cursor.
-import { computed } from 'vue'
-import { POSTURE_ROW_TEST_ID, POSTURE_MUTED_COLOR } from '@/constants/instanceMetrics'
-import { postureRowsOf, postureMarkOf, postureChangedTitle } from '@/utils/instancePosture'
-import { vulnerabilityCircles, violationCircles, kevCircle } from '@/utils/releaseScanCells'
+// circles are the ones the release tables draw. A circle opens the findings list of its row's
+// document with the filter the same circle of a release row passes. When the list reads a
+// document, the row of that kind shows the answer's state and totals unless it is of a lower
+// revision than the row shows, so the header and the open list agree; a new summary in the
+// instance prop, or another instance, drops what was taken over.
+import { computed, ref, watch, type Ref } from 'vue'
+import { InstanceMetricsKind, INSTANCE_METRICS_SUMMARY_FIELD, POSTURE_ROW_TEST_ID, POSTURE_MUTED_COLOR } from '@/constants/instanceMetrics'
+import {
+    postureRowsOf, postureMarkOf, postureChangedTitle, adoptedSummary, findingsSubjectTitleOf, findingSourceContextOf,
+    type MetricsSummary
+} from '@/utils/instancePosture'
+import { vulnerabilityCircles, violationCircles, kevCircle, type OpenCircleFindings } from '@/utils/releaseScanCells'
+import InstanceFindingsModal from '@/components/InstanceFindingsModal.vue'
 
 const props = withDefaults(defineProps<{
     instance: any
@@ -39,13 +53,40 @@ const props = withDefaults(defineProps<{
 
 const hasInstance = computed<boolean>(() => !!(props.instance && props.instance.uuid))
 
-const lines = computed(() => postureRowsOf(props.instance).map((row) => {
-    const kev = row.totals ? kevCircle(row.totals) : null
+const findingsModal: Ref<InstanceType<typeof InstanceFindingsModal> | null> = ref(null)
+
+// The summaries taken over from answers of the findings list, by kind.
+const adopted: Ref<Partial<Record<InstanceMetricsKind, MetricsSummary>>> = ref({})
+watch(() => [props.instance?.uuid, props.instance?.metricsActual, props.instance?.metricsPlan], () => { adopted.value = {} })
+
+// The instance as the header draws it: its own summaries, or the ones taken over from the list.
+const shownInstance = computed(() => {
+    if (!props.instance) return props.instance
+    const shown = { ...props.instance }
+    for (const kind of Object.values(InstanceMetricsKind)) {
+        const taken = adopted.value[kind]
+        if (taken) shown[INSTANCE_METRICS_SUMMARY_FIELD[kind]] = taken
+    }
+    return shown
+})
+
+function onLoaded (answer: { kind: InstanceMetricsKind } & MetricsSummary) {
+    const shown = shownInstance.value?.[INSTANCE_METRICS_SUMMARY_FIELD[answer.kind]]
+    const summary = { state: answer.state, revision: answer.revision, totals: answer.totals }
+    adopted.value = { ...adopted.value, [answer.kind]: adoptedSummary(shown, summary) }
+}
+
+const subjectTitle = computed(() => findingsSubjectTitleOf(props.instance))
+const sourceContext = computed(() => findingSourceContextOf(props.instance, props.childInstances))
+
+const lines = computed(() => postureRowsOf(shownInstance.value).map((row) => {
+    const open: OpenCircleFindings = (...filters) => findingsModal.value?.open(row.kind, ...filters)
+    const kev = row.totals ? kevCircle(row.totals, open) : null
     return {
         row,
         labelTitle: postureChangedTitle(row),
-        vulnerabilities: row.totals ? [...vulnerabilityCircles(row.totals), ...(kev ? [kev] : [])] : [],
-        violations: row.totals ? violationCircles(row.totals) : [],
+        vulnerabilities: row.totals ? [...vulnerabilityCircles(row.totals, open), ...(kev ? [kev] : [])] : [],
+        violations: row.totals ? violationCircles(row.totals, open) : [],
         mark: postureMarkOf(row.display)
     }
 }))

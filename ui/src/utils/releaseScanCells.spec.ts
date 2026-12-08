@@ -49,6 +49,29 @@ const slotOf = (cell: any): VNode[] => (cell.children as any).default()
 const circlesOf = (nodes: VNode[]) => nodes.filter((n: any) => n.props?.class === 'circle')
 const notesOf = (nodes: VNode[]) => nodes.filter((n: any) => n.props?.['data-testid'] === 'release-not-scannable-note')
 
+// TPF-308 (T-2614): a DOCUMENT release shows what the server answers. One that pins nothing draws nothing; a product
+// of documents only is scanned with 0 findings and draws circles that read 0.
+describe('release scan cells of DOCUMENT releases (TPF-308)', () => {
+    it('draw nothing for a DOCUMENT release the server answers NOT_APPLICABLE', () => {
+        const row = { componentDetails: { type: 'COMPONENT', kind: 'DOCUMENT' }, metrics: { dtrackFetchStatus: 'NOT_APPLICABLE', firstScanned: null },
+            artifactDetails: [{ type: 'BOM', enrichmentStatus: 'PENDING', metrics: {} }] }
+        const s = getReleaseScanStatus(row, true)
+        expect(renderVulnerabilityCells(row, s, open)).toEqual([])
+        expect(renderViolationCells(row, s, open)).toEqual([])
+    })
+    it('draw circles that read 0 for a DOCUMENT product scanned with no findings', () => {
+        const zero = { firstScanned: '2026-12-01T00:00:00Z', lastScanned: '2026-12-01T00:00:00Z', critical: 0, high: 0, medium: 0, low: 0,
+            unassigned: 0, policyViolationsLicenseTotal: 0, policyViolationsSecurityTotal: 0, policyViolationsOperationalTotal: 0 }
+        const row = { componentDetails: { type: 'PRODUCT', kind: 'DOCUMENT' }, metrics: zero, artifactDetails: [] }
+        const s = getReleaseScanStatus(row, true)
+        expect(s.kind).toBe('ready')
+        const vulns = circlesOf(slotOf((renderVulnerabilityCells(row, s, open) as VNode[])[0]))
+        expect(vulns.map((c) => c.children)).toEqual(['0', '0', '0', '0', '0'])
+        const violations = circlesOf(slotOf((renderViolationCells(row, s, open) as VNode[])[0]))
+        expect(violations.map((c) => c.children)).toEqual(['0', '0', '0'])
+    })
+})
+
 describe('release scan cells: not scannable (TPF-127)', () => {
     it('draw one grey span and no circle for the not-scannable kind, in both columns', () => {
         for (const render of [renderVulnerabilityCells, renderViolationCells]) {
