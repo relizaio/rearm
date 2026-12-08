@@ -2,11 +2,28 @@
 //
 // TPF-324: the Actual and Plan rows in the header of the instance page, mounted with their real
 // circle builders. The graphql client is mocked because the shared scan helpers import it.
-import { describe, expect, it, vi } from 'vitest'
+// TPF-325: the findings list the circles open is stubbed by a component that records its props
+// and exposes a spy as its open.
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, h } from 'vue'
 import { mount, type VueWrapper } from '@vue/test-utils'
 
+const { openFindings } = vi.hoisted(() => ({ openFindings: vi.fn() }))
 vi.mock('@/utils/graphql', () => ({ default: { query: vi.fn(), mutate: vi.fn() } }))
+vi.mock('./InstanceFindingsModal.vue', () => ({
+    default: defineComponent({
+        name: 'InstanceFindingsModal',
+        props: ['instanceUuid', 'orgUuid', 'subjectTitle', 'sourceContext'],
+        emits: ['loaded'],
+        setup (_props, { expose }) {
+            expose({ open: openFindings })
+            return () => h('div')
+        }
+    })
+}))
 const { default: InstancePosture } = await import('./InstancePosture.vue')
+
+beforeEach(() => openFindings.mockReset())
 
 const totals = (values: number[], kevCount = 0, lastScanned = '2026-12-01T10:00:00Z') => ({
     lastScanned,
@@ -34,8 +51,8 @@ describe('InstancePosture (TPF-324)', () => {
         expect(rowOf(w, 'plan').get('.postureLabel').text()).toBe('Plan')
         const rows = w.findAll('[data-testid^="instance-posture-"][data-state]')
         expect(rows.map((r) => r.attributes('data-testid'))).toEqual(['instance-posture-actual', 'instance-posture-plan'])
-        // circles of this child open nothing: no pointer cursor
-        for (const c of w.findAll('.circle')) expect(c.attributes('style') || '').not.toContain('cursor')
+        // TPF-325: every circle of a computed row opens the findings list, so each has the pointer cursor
+        for (const c of w.findAll('.circle')) expect(c.attributes('style') || '').toContain('cursor: pointer')
         expect(rowOf(w, 'actual').get('.postureLabel').attributes('title')).toBe('Result last changed: ' + new Date('2026-12-01T10:00:00Z').toLocaleString())
     })
 
@@ -118,5 +135,94 @@ describe('InstancePosture (TPF-324)', () => {
     it('draws nothing while the instance has no uuid', () => {
         const w = mount(InstancePosture, { props: { instance: {} } })
         expect(w.find('[data-testid="instance-posture"]').exists()).toBe(false)
+    })
+})
+
+const list = (w: VueWrapper) => w.findComponent({ name: 'InstanceFindingsModal' })
+const circles = (w: VueWrapper, kind: 'actual' | 'plan', group: 'vulnerabilities' | 'violations') =>
+    rowOf(w, kind).findAll(`[data-testid="instance-posture-${group}"] .circle`)
+
+describe('InstancePosture opens the findings list (TPF-325)', () => {
+    it('T-3039 each circle opens the list of its own row with the filter of the same circle of a release row', async () => {
+        const w = mount(InstancePosture, { props: { instance: instance('i1',
+            summary('CURRENT', totals(range(1), 0)), summary('STALE', totals(range(11), 2))) } })
+        await circles(w, 'plan', 'vulnerabilities')[1].trigger('click')
+        expect(openFindings).toHaveBeenLastCalledWith('PLAN', 'HIGH', ['Vulnerability', 'Weakness'])
+        await circles(w, 'actual', 'violations')[2].trigger('click')
+        expect(openFindings).toHaveBeenLastCalledWith('ACTUAL', '', 'Violation')
+        const kev = circles(w, 'plan', 'vulnerabilities')[5]
+        expect(kev.text()).toBe('2')
+        await kev.trigger('click')
+        expect(openFindings).toHaveBeenLastCalledWith('PLAN', '', '', { kevOnly: true })
+        await circles(w, 'actual', 'vulnerabilities')[0].trigger('click')
+        expect(openFindings).toHaveBeenLastCalledWith('ACTUAL', 'CRITICAL', ['Vulnerability', 'Weakness'])
+        expect(openFindings).toHaveBeenCalledTimes(4)
+    })
+
+    it('T-3039 a row that is not computed or not available offers nothing to click', async () => {
+        const w = mount(InstancePosture, { props: { instance: instance('i1',
+            { state: 'NOT_COMPUTED', revision: 0, totals: null }, null) } })
+        for (const kind of ['actual', 'plan'] as const) {
+            expect(rowOf(w, kind).findAll('.circle')).toHaveLength(0)
+            for (const el of rowOf(w, kind).findAll('*')) await el.trigger('click')
+            expect(rowOf(w, kind).html()).not.toContain('cursor')
+        }
+        expect(openFindings).not.toHaveBeenCalled()
+    })
+
+    it('T-3039 the list gets the instance, its organisation, an instance title and an instance source context', () => {
+        const w = mount(InstancePosture, { props: { instance: { ...instance('i1', summary('CURRENT', totals(range(1))), null), org: 'o1' } } })
+        const props = list(w).props()
+        expect(props.instanceUuid).toBe('i1')
+        expect(props.orgUuid).toBe('o1')
+        expect(props.subjectTitle).toBe('instance i1.example.com')
+        expect(props.sourceContext).toEqual({ subject: 'INSTANCE', instanceUuid: 'i1', children: [] })
+    })
+
+    it('T-3039 on a cluster the list gets a cluster title and the page children as the source context', () => {
+        const cluster = { ...instance('cl1', summary('CURRENT', totals(range(21))), summary('CURRENT', totals(range(31))),
+            { instanceType: 'CLUSTER', instances: ['c1', 'c2'], name: 'prod-cluster' }), org: 'o1' }
+        const childInstances = [
+            { uuid: 'c1', namespace: 'ns-a', uri: 'c1.example.com', name: 'one', instanceType: 'CLUSTER_INSTANCE', metricsActual: null },
+            { uuid: 'c2', namespace: 'ns-b', uri: 'c2.example.com', name: 'two', instanceType: 'CLUSTER_INSTANCE' }
+        ]
+        const w = mount(InstancePosture, { props: { instance: cluster, childInstances } })
+        const props = list(w).props()
+        expect(props.subjectTitle).toBe('cluster prod-cluster')
+        expect(props.sourceContext).toEqual({ subject: 'CLUSTER', instanceUuid: 'cl1', children: [
+            { uuid: 'c1', namespace: 'ns-a', uri: 'c1.example.com', name: 'one' },
+            { uuid: 'c2', namespace: 'ns-b', uri: 'c2.example.com', name: 'two' }
+        ] })
+    })
+
+    it('T-3040 the header takes over a list answer of the same kind unless its revision is lower; a new summary in the prop wins', async () => {
+        const w = mount(InstancePosture, { props: { instance: instance('i1',
+            summary('STALE', totals([1, 2, 3, 4, 5, 6, 7, 8]), 3), summary('CURRENT', totals(range(11)), 9)) } })
+        expect(rowOf(w, 'actual').attributes('data-state')).toBe('stale')
+        list(w).vm.$emit('loaded', { kind: 'ACTUAL', state: 'CURRENT', revision: 4, totals: totals([0, 2, 3, 4, 5, 6, 7, 8]) })
+        await w.vm.$nextTick()
+        expect(rowOf(w, 'actual').attributes('data-state')).toBe('current')
+        expect(circleTexts(w, 'actual')[0]).toBe('0')
+        expect(rowOf(w, 'actual').find('[data-testid="instance-posture-mark"]').exists()).toBe(false)
+        expect(rowOf(w, 'plan').attributes('data-state')).toBe('current')
+        expect(circleTexts(w, 'plan')).toEqual(range(11).map(String))
+        list(w).vm.$emit('loaded', { kind: 'ACTUAL', state: 'STALE', revision: 2, totals: totals([9, 9, 9, 9, 9, 9, 9, 9]) })
+        await w.vm.$nextTick()
+        expect(rowOf(w, 'actual').attributes('data-state')).toBe('current')
+        expect(circleTexts(w, 'actual')[0]).toBe('0')
+        await w.setProps({ instance: instance('i1',
+            summary('CURRENT', totals([5, 0, 0, 0, 0, 0, 0, 0]), 5), summary('CURRENT', totals(range(11)), 9)) })
+        expect(circleTexts(w, 'actual')[0]).toBe('5')
+        expect(rowOf(w, 'actual').attributes('data-state')).toBe('current')
+    })
+
+    it('T-3040 a list answer of one kind leaves the other row as it is', async () => {
+        const w = mount(InstancePosture, { props: { instance: instance('i1',
+            summary('CURRENT', totals(range(1)), 3), summary('STALE', totals(range(11)), 3)) } })
+        list(w).vm.$emit('loaded', { kind: 'PLAN', state: 'CURRENT', revision: 3, totals: totals(range(41)) })
+        await w.vm.$nextTick()
+        expect(circleTexts(w, 'plan')).toEqual(range(41).map(String))
+        expect(rowOf(w, 'plan').attributes('data-state')).toBe('current')
+        expect(circleTexts(w, 'actual')).toEqual(range(1).map(String))
     })
 })

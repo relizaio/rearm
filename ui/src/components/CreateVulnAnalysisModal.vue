@@ -6,6 +6,7 @@
         :show-icon="false"
         style="width: 70%;"
     >
+        <n-alert v-if="scopeNote" type="info" :show-icon="false" style="margin-bottom: 16px;" data-testid="analysis-scope-note">{{ scopeNote }}</n-alert>
         <n-form ref="formRef" :model="formData" :rules="rules" label-placement="left" label-width="180px">
             <n-form-item label="Finding ID" path="findingId">
                 <n-tag type="info" size="medium">
@@ -213,6 +214,8 @@ interface Props {
     artifactViewOnly?: boolean
     // If provided, only these scopes will be available for selection
     availableScopesOnly?: string[]
+    // A note above the form, when not empty: what the offered scopes mean where the dialog was opened
+    scopeNote?: string
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -225,7 +228,8 @@ const props = withDefaults(defineProps<Props>(), {
     releaseVersion: '',
     featureSetLabel: 'Feature Set',
     artifactViewOnly: false,
-    availableScopesOnly: () => []
+    availableScopesOnly: () => [],
+    scopeNote: ''
 })
 
 const emit = defineEmits<{
