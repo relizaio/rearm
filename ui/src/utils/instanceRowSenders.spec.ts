@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import type { VNode } from 'vue'
-import { NO_DATE_TEXT, senderRows, type InstanceSender } from './instanceSenders'
-import { ROW_SENDER_LIMIT, moreSendersText, renderRowSenders, rowSenderCell } from './instanceRowSenders'
+import { NO_DATE_TEXT, localDate, relativeFromNow, senderRows, type InstanceSender } from './instanceSenders'
+import { ROW_SENDER_LIMIT, ROW_SENDER_MAX_WIDTH_PX, moreSendersText, renderRowSenders, rowSenderCell } from './instanceRowSenders'
 
 const NOW = Date.parse('2026-12-05T12:00:00Z')
 
@@ -32,8 +32,8 @@ describe('rowSenderCell (TPF-328, T-3121)', () => {
     it('joins each row sender with the instance list by id, in the order of the row', () => {
         const cell = rowSenderCell(['w1', 'w2'], INSTANCE_SENDERS, NOW)
         expect(cell.shown).toEqual([
-            { senderId: 'w1', lastReport: shown(t1, '5m ago') },
-            { senderId: 'w2', lastReport: shown(t2, '3h ago') }
+            { senderId: 'w1', lastReport: shown(t1, '5m ago'), recency: '5m ago' },
+            { senderId: 'w2', lastReport: shown(t2, '3h ago'), recency: '3h ago' }
         ])
         expect(cell.hidden).toEqual([])
         expect(rowSenderCell(['w2', 'w1'], INSTANCE_SENDERS, NOW).shown.map((s) => s.senderId)).toEqual(['w2', 'w1'])
@@ -41,10 +41,10 @@ describe('rowSenderCell (TPF-328, T-3121)', () => {
 
     it('shows the dash for a sender the instance list lacks and for one without a date', () => {
         expect(rowSenderCell(['gone', 'nodate'], INSTANCE_SENDERS, NOW).shown).toEqual([
-            { senderId: 'gone', lastReport: NO_DATE_TEXT },
-            { senderId: 'nodate', lastReport: NO_DATE_TEXT }
+            { senderId: 'gone', lastReport: NO_DATE_TEXT, recency: NO_DATE_TEXT },
+            { senderId: 'nodate', lastReport: NO_DATE_TEXT, recency: NO_DATE_TEXT }
         ])
-        expect(rowSenderCell(['w1'], null, NOW).shown).toEqual([{ senderId: 'w1', lastReport: NO_DATE_TEXT }])
+        expect(rowSenderCell(['w1'], null, NOW).shown).toEqual([{ senderId: 'w1', lastReport: NO_DATE_TEXT, recency: NO_DATE_TEXT }])
     })
 
     it('gives nothing to show for null, undefined and an empty list', () => {
@@ -97,17 +97,30 @@ describe('renderRowSenders (TPF-328, T-3122)', () => {
         expect(node.children).toBe(NO_DATE_TEXT)
     })
 
-    it('draws one line per shown sender: the id breaks anywhere, the date never wraps', () => {
+    it('draws one line per shown sender: the id breaks anywhere, one space, the recency never wraps and carries the dialog text as its title', () => {
         const node = renderRowSenders(rowSenderCell(['w1', 'w2'], INSTANCE_SENDERS, NOW))
         const lines = children(node)
         expect(lines).toHaveLength(2)
         lines.forEach((line, i) => {
-            const [id, date] = children(line)
+            const parts = line.children as unknown[]
+            expect(parts).toHaveLength(3)
+            const [id, space, date] = parts as [VNode, string, VNode]
             expect(id.children).toBe(['w1', 'w2'][i])
             expect(styleOf(id)).toContain('word-break: break-all')
+            expect(space).toBe(' ')
             expect(styleOf(date)).toContain('white-space: nowrap')
-            expect(date.children).toBe([shown(t1, '5m ago'), shown(t2, '3h ago')][i])
+            expect(date.children).toBe(['5m ago', '3h ago'][i])
+            expect(date.props?.title).toBe([shown(t1, '5m ago'), shown(t2, '3h ago')][i])
         })
+    })
+
+    it('draws the dash and no title for a sender without a date', () => {
+        const node = renderRowSenders(rowSenderCell(['nodate', 'gone'], INSTANCE_SENDERS, NOW))
+        for (const line of children(node)) {
+            const date = (line.children as unknown[])[2] as VNode
+            expect(date.children).toBe(NO_DATE_TEXT)
+            expect(Object.keys(date.props || {})).not.toContain('title')
+        }
     })
 
     it('keeps an id with markup as the text child of its node', () => {
@@ -128,5 +141,41 @@ describe('renderRowSenders (TPF-328, T-3122)', () => {
         expect(more.children).toBe('+2 more')
         expect(more.children).toBe(moreSendersText(2))
         expect(more.props?.title).toBe('d, e')
+    })
+})
+
+describe('the bound of a Sender cell and its agreement with the Agent Data dialog (TPF-328, T-3124)', () => {
+    it('holds the content of every cell to 200 px, whatever the id and however many senders', () => {
+        expect(ROW_SENDER_MAX_WIDTH_PX).toBe(200)
+        const longId = 'a'.repeat(256)
+        for (const ids of [['w1'], [longId], ['a', 'b', 'c', 'd', 'e']]) {
+            const node = renderRowSenders(rowSenderCell(ids, INSTANCE_SENDERS, NOW))
+            expect(styleOf(node), ids[0]).toContain('max-width: 200px')
+        }
+        const five = renderRowSenders(rowSenderCell(['a', 'b', 'c', 'd', 'e'], INSTANCE_SENDERS, NOW))
+        // the +N more line is a child of the bounded root
+        expect(children(five)[3].children).toBe('+2 more')
+    })
+
+    it('shows the recency of the dialog text, from the same date and the same now', () => {
+        const list: InstanceSender[] = [
+            { senderId: 's10', lastSeen: ago(10), lastSeenSource: 'REPORT' },
+            { senderId: 'm5', lastSeen: ago(5 * 60), lastSeenSource: 'REPORT' },
+            { senderId: 'h3', lastSeen: ago(3 * 3600), lastSeenSource: 'AGENT_DATA' },
+            { senderId: 'h26', lastSeen: ago(26 * 3600), lastSeenSource: 'REPORT' },
+            { senderId: 'd40', lastSeen: ago(40 * 86400), lastSeenSource: 'AGENT_DATA' },
+            { senderId: 'future', lastSeen: ago(-5 * 60), lastSeenSource: 'REPORT' }
+        ]
+        const expected: Record<string, string> = {
+            s10: '10s ago', m5: '5m ago', h3: '3h ago', h26: '26h ago', d40: '40d ago', future: '0s ago'
+        }
+        const dialog = senderRows(list, NOW)
+        for (const each of list) {
+            const [entry] = rowSenderCell([each.senderId], list, NOW).shown
+            expect(entry.recency, each.senderId).toBe(relativeFromNow(each.lastSeen, NOW))
+            expect(entry.recency, each.senderId).toBe(expected[each.senderId])
+            expect(entry.lastReport, each.senderId).toBe(dialog.find((row) => row.senderId === each.senderId)?.lastReport)
+            expect(entry.lastReport, each.senderId).toBe(`${localDate(each.lastSeen)} (${entry.recency})`)
+        }
     })
 })
