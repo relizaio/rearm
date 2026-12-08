@@ -269,6 +269,8 @@ A publish is refused, with the reason, when:
 - the caller lacks the Publish Externally (TEA) permission on the release's component. Users and RBAC (FREEFORM or USER) API keys can hold it; organization admins have it implicitly;
 - another publish or hide of the same release is still running, on this or another ReARM instance, after 30 seconds of waiting (five minutes for automatic publication); the act can simply be repeated once it has finished.
 
+On ReARM Pro, a release that has no SBOM to aggregate is published, with no aggregated SBOM, by a publish that asks for it: on the release page by confirming **Publish without SBOM**, and through the API with the argument `noSbom: PUBLISH_WITHOUT_AGGREGATE` of the publish and re-publish mutations, which an API key can send too. Automatic publication does not send it. See [Merged SBOMs and delivery over TEA](../workflows/threat-models#delivery-over-tea).
+
 ### Re-publish and hide
 
 Re-publish regenerates every named aggregated SBOM and writes a new collection version only when any of them, or a ride-along artifact, changed; otherwise it reports that nothing changed since the latest version. An SBOM profile taken off the list is recorded as removed in the next version while its earlier revisions stay served; an SBOM profile added is recorded as added; an SBOM profile put back keeps its TEA id; a change of order alone writes nothing. Hide stops serving the release on TEA. Nothing is deleted: the collections stay, and a later re-publish makes the release served again and continues their numbering. To a TEA consumer, a hidden release, and every collection and artifact only it published, answers `404` with `{"error": "OBJECT_UNKNOWN"}`, exactly as something that never existed.
