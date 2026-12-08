@@ -177,6 +177,50 @@ describe('instance release row fragment (TPF-297)', () => {
     })
 })
 
+// TPF-328: the senders of each deployed row and unmatched image, read with the rows of the core document only.
+/** The selections of every field named `name` anywhere under a selection, at any depth. */
+function rowListSelections (selection: SelectionSetNode | undefined, name: string): SelectionSetNode[] {
+    return fieldsOf(selection).flatMap((f) => [
+        ...(f.name.value === name && f.selectionSet ? [f.selectionSet] : []),
+        ...rowListSelections(f.selectionSet, name)
+    ])
+}
+
+describe('the senders of deployed rows and unmatched images (TPF-328)', () => {
+    it('T-3120 the core document selects senders on the deployed and unmatched rows only, and the full document does not', () => {
+        const core = instanceSelection(graphqlQueries.InstanceCoreGql)
+        const releases = namesOf(fieldNamed(core, 'releases').selectionSet)
+        expect(releases).toContain('senders')
+        expect(releases).toContain('namespace')
+        // unmatchedReleases is selected twice (the shared tail and the senders); GraphQL merges the two
+        const unmatched = fieldsOf(core).filter((f) => f.name.value === 'unmatchedReleases')
+        expect(unmatched.length).toBeGreaterThanOrEqual(1)
+        const unmatchedNames = unmatched.flatMap((f) => namesOf(f.selectionSet))
+        expect(unmatchedNames).toContain('senders')
+        expect(unmatchedNames).toContain('image')
+        const targets = namesOf(fieldNamed(core, 'targetReleases').selectionSet)
+        expect(targets).not.toContain('senders')
+        expect(targets).toContain('namespace')
+
+        let rowLists = 0
+        for (const [name, doc] of [['InstanceGql', graphqlQueries.InstanceGql], ['InstancesGql', graphqlQueries.InstancesGql],
+            ['InstanceStatusGql', graphqlQueries.InstanceStatusGql],
+            ['InstanceReleaseDetailsGql.releases', graphqlQueries.InstanceReleaseDetailsGql.releases]] as const) {
+            const op = doc.definitions[0]
+            if (op.kind !== 'OperationDefinition') throw new Error('expected an operation')
+            for (const list of ['releases', 'unmatchedReleases']) {
+                for (const selection of rowListSelections(op.selectionSet, list)) {
+                    rowLists++
+                    expect(namesOf(selection), `${name} ${list}`).not.toContain('senders')
+                }
+            }
+        }
+        // InstanceGql selects both lists, InstancesGql and the deferred document a releases list
+        expect(rowLists).toBeGreaterThanOrEqual(4)
+        expect(graphqlQueries.DeployedReleaseShallowGqlData).not.toMatch(/\bsenders\b/)
+    })
+})
+
 // TPF-324: the Actual and Plan totals of the instance header ride in the core document only.
 const SUMMARY_FIELDS = ['metricsActual', 'metricsPlan']
 const TOTALS_FIELDS = ['lastScanned', 'critical', 'high', 'medium', 'low', 'unassigned', 'kevCount',

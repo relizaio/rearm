@@ -420,6 +420,7 @@ const INSTANCE_METRICS_SUMMARY_GQL_DATA = `
 const INSTANCE_CORE_GQL_DATA = `
     ${INSTANCE_HEAD_GQL_DATA}
     releases {
+        senders
         ${DEPLOYED_RELEASE_SHALLOW_GQL_DATA}
         group
     }
@@ -428,6 +429,13 @@ const INSTANCE_CORE_GQL_DATA = `
     }
     ${INSTANCE_METRICS_SUMMARY_GQL_DATA}
     ${INSTANCE_TAIL_GQL_DATA}
+    # The senders of each deployed row and unmatched image (the Sender column of the Deployed tab)
+    # are read here only, not in the shared shallow fragment or tail, so the full document stays as
+    # it is. This second unmatchedReleases selection merges with the one of the tail (same field,
+    # no arguments).
+    unmatchedReleases {
+        senders
+    }
 `
 // Full shape: core plus resolved release details on both deployed-release
 // lists. Used where a single round trip must return everything (revision
