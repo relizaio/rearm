@@ -131,6 +131,22 @@ export const ORG_ASSESSMENTS_TO_CONFIRM_QUERY = `query orgAssessmentsToConfirm($
     }
 }`
 
+/**
+ * FDAW-227 3.5: the findings of the release recorded as uncontrolled risks, as readiness row 21 reads them. Pro only:
+ * the CE schema has no such field.
+ */
+export const UNCONTROLLED_RISKS_OF_RELEASE_QUERY = `query uncontrolledRisksOfRelease($release: ID!) {
+    uncontrolledRisksOfRelease(release: $release) {
+        analysis
+        findingId
+        location
+        awarenessAt
+        awarenessSource
+        awarenessDerived
+        correctionReference
+    }
+}`
+
 export const CONFIRM_ORG_ASSESSMENTS_MUTATION = `mutation confirmOrgAssessmentsForRelease($release: ID!, $confirmations: [OrgAssessmentConfirmationInput!]!) {
     confirmOrgAssessmentsForRelease(release: $release, confirmations: $confirmations) {
         uuid

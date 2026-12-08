@@ -187,6 +187,12 @@ export function processMetricsData(metrics: any): DetailedMetric[] {
 }
 
 // Build shared vulnerability/violation/weakness columns
+/**
+ * FDAW-251 round 1 (T-1): the Type cell's container while it holds a state badge. It wraps, so a badge
+ * given a full-width line of its own sits below the type tag and the state icon, inside the cell.
+ */
+export const STATE_BADGE_CELL_STYLE = 'display: flex; align-items: center; flex-wrap: wrap; min-width: 0; max-width: 100%;'
+
 export function buildVulnerabilityColumns(
   h: any,
   NTag: any,
@@ -226,6 +232,12 @@ export function buildVulnerabilityColumns(
     // Controlled sort, kept by the caller from the table's update:sorter;
     // without it the table sorts by severity on its own.
     sortState?: () => FindingSortState
+    // FDAW-227 3.5: a badge rendered beside the row's state (the uncontrolled
+    // risk badge of the release view); null or undefined renders nothing.
+    stateBadge?: (row: any) => any
+    // FDAW-251 round 1 (T-1): the Type column's width; the host widens it while a
+    // state badge can show, so the badge wraps inside the cell. Default 124.
+    typeColumnWidth?: number
   }
 ): DataTableColumns<any> {
   // Controlled, every sortable column carries its order (naive-ui ignores a
@@ -315,7 +327,7 @@ export function buildVulnerabilityColumns(
     {
       title: 'Type',
       key: 'type',
-      width: 124,
+      width: options?.typeColumnWidth ?? 124,
       sorter: 'default',
       ...sortOrderOf('type'),
       filterOptions: [
@@ -341,6 +353,7 @@ export function buildVulnerabilityColumns(
           style: tagStyle
         }, () => row.type)
         
+        const badge = options?.stateBadge ? options.stateBadge(row) : null
         // Show info icon for any finding with an analysis state
         if (row.analysisState) {
           const tooltipContent = [
@@ -349,7 +362,7 @@ export function buildVulnerabilityColumns(
             `Date: ${row.analysisDate ? new Date(row.analysisDate).toLocaleString('en-CA', {hour12: false}) : 'Unknown'}`
           ]
           
-          return h('div', {}, [
+          return h('div', badge ? { style: STATE_BADGE_CELL_STYLE } : {}, [
             typeTag,
             h(NTooltip, {
               trigger: 'hover'
@@ -360,11 +373,12 @@ export function buildVulnerabilityColumns(
                 style: 'cursor: help; margin-left: 4px;'
               }, () => h(Info20Regular)),
               default: () => tooltipContent
-            })
+            }),
+            ...(badge ? [badge] : [])
           ])
         }
         
-        return typeTag
+        return badge ? h('div', { style: STATE_BADGE_CELL_STYLE }, [typeTag, badge]) : typeTag
       }
     },
     {
@@ -736,6 +750,8 @@ export function buildComponentGroupColumns(
     showFixedIn?: boolean
     // Adds the Latest column; set when the rows carry the latest versions.
     showLatest?: boolean
+    // FDAW-251 round 1 (T-1): the nested findings table's width (default 1400).
+    findingsScrollX?: number
   }
 ): DataTableColumns<FindingComponentGroup> {
   const severityCircle = (severity: string, count: number) => h('span', {
@@ -752,7 +768,7 @@ export function buildComponentGroupColumns(
         columns: options.showFixedIn ? withBumpMarks(h, options.findingColumns(), groupBumpOf(group.rows)) : options.findingColumns(),
         rowKey: options.rowKey,
         pagination: group.rows.length > 10 ? { pageSize: 10 } : false,
-        scrollX: 1400,
+        scrollX: options.findingsScrollX ?? 1400,
         size: 'small',
         'onUpdate:filters': options.onUpdateFilters,
         'onUpdate:sorter': options.onUpdateSorter
