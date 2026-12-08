@@ -18,23 +18,23 @@ const script = (descriptor.scriptSetup || descriptor.script)!.content
 const template = descriptor.template!.content.replace(/<!--[\s\S]*?-->/g, '')
 const styles = descriptor.styles.map((block) => block.content).join('\n').replace(/\/\*[\s\S]*?\*\//g, '')
 
-/** The element that opens at `start` of the template, up to its matching closing `</div>`. */
-function divAt (start: number): string {
+/** The element that opens at `start` of a template (this view's by default), up to its matching closing `</div>`. */
+function divAt (start: number, text: string = template): string {
     const tags = /<div\b|<\/div>/g
     tags.lastIndex = start
     let depth = 0
-    for (let tag = tags.exec(template); tag; tag = tags.exec(template)) {
+    for (let tag = tags.exec(text); tag; tag = tags.exec(text)) {
         depth += tag[0] === '</div>' ? -1 : 1
-        if (depth === 0) return template.slice(start, tag.index + tag[0].length)
+        if (depth === 0) return text.slice(start, tag.index + tag[0].length)
     }
     return ''
 }
 
-/** The declarations of the style rule whose selector is exactly `selector`. */
-function styleBlock (selector: string): string {
-    const at = styles.indexOf(selector + ' {')
+/** The declarations of the style rule whose selector is exactly `selector`, in this view's styles by default. */
+function styleBlock (selector: string, text: string = styles): string {
+    const at = text.indexOf(selector + ' {')
     if (at < 0) return ''
-    return styles.slice(styles.indexOf('{', at) + 1, styles.indexOf('}', at))
+    return text.slice(text.indexOf('{', at) + 1, text.indexOf('}', at))
 }
 
 function count (haystack: string, needle: string): number {
@@ -129,5 +129,38 @@ describe('InstanceView names the sender of each deployed row and unmatched image
             expect(text, array).toContain('key: ')
             expect(text, array).not.toContain('ellipsis')
         }
+    })
+})
+
+/*
+ * The page that hosts the view: its frame is the item of the flexible column of a grid, and must be
+ * held to that column, or a table of the view that keeps its words whole widens the whole view past
+ * the window instead of scrolling in its own block (TPF-328, F-3).
+ */
+const hostDescriptor = parseSfc(readFileSync(fileURLToPath(new URL('./InstancesOfOrg.vue', import.meta.url)), 'utf8')).descriptor
+const hostTemplate = hostDescriptor.template!.content.replace(/<!--[\s\S]*?-->/g, '')
+const hostStyles = hostDescriptor.styles.map((block) => block.content).join('\n').replace(/\/\*[\s\S]*?\*\//g, '')
+
+describe('the instance page holds the frame of the view to its grid column (TPF-328)', () => {
+    it('T-3126 the frame of the view is the grid item, and its rule sets min-width: 0 in a scoped block', () => {
+        // (a) the frame holds the view, and the frame is an item of the grid
+        expect(count(hostTemplate, 'class="instanceDetails"')).toBe(1)
+        const frameStart = hostTemplate.indexOf('<div class="instanceDetails"')
+        expect(frameStart).toBeGreaterThan(-1)
+        const frame = divAt(frameStart, hostTemplate)
+        expect(frame).toContain('<instance-view')
+        expect(count(hostTemplate, '<div class="instanceDisplayWrapper">')).toBe(1)
+        const gridStart = hostTemplate.indexOf('<div class="instanceDisplayWrapper">')
+        const grid = divAt(gridStart, hostTemplate)
+        expect(grid).not.toBe('')
+        expect(frameStart).toBeGreaterThan(gridStart)
+        expect(frameStart + frame.length).toBeLessThanOrEqual(gridStart + grid.length)
+
+        // (b) every style block is scoped; the grid is a grid, and its item may be narrower than its content
+        expect(hostDescriptor.styles.length).toBeGreaterThan(0)
+        for (const block of hostDescriptor.styles) expect(block.scoped).toBe(true)
+        expect(styleBlock('.instanceDisplayWrapper', hostStyles)).toContain('display: grid')
+        expect(styleBlock('.instanceDetails', hostStyles)).toContain('min-width: 0')
+        expect(count(hostStyles, 'min-width: 0')).toBe(1)
     })
 })

@@ -141,6 +141,8 @@ describe('renderRowSenders (TPF-328, T-3122)', () => {
         expect(more.children).toBe('+2 more')
         expect(more.children).toBe(moreSendersText(2))
         expect(more.props?.title).toBe('d, e')
+        // the count line never wraps at its space in a narrow column (F-4)
+        expect(styleOf(more)).toContain('white-space: nowrap')
     })
 })
 

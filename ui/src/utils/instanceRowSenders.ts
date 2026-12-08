@@ -75,7 +75,8 @@ export function rowSenderCell (
 /**
  * The cell as nodes: one line per shown sender, the id (which may break anywhere: an id can be of
  * any length when served from stored data), one space, and the recency (never wrapped) with the
- * dialog's text as its title; then the count of the hidden senders with their ids as its title.
+ * dialog's text as its title; then the count of the hidden senders with their ids as its title,
+ * a line that never wraps either, so that a narrow column cannot break it at its space.
  * The space lets the recency move under a long id as a whole. A sender without a date shows the
  * dash and no title. The content of the cell is at most ROW_SENDER_MAX_WIDTH_PX wide. A cell
  * without senders is the dash. Every id is a text child, never markup.
@@ -91,7 +92,11 @@ export function renderRowSenders (cell: RowSenderCell): VNode {
         }, sender.recency)
     ]))
     if (cell.hidden.length) {
-        lines.push(h('div', { class: 'rowSendersMore', title: cell.hidden.join(', ') }, moreSendersText(cell.hidden.length)))
+        lines.push(h('div', {
+            class: 'rowSendersMore',
+            style: 'white-space: nowrap;',
+            title: cell.hidden.join(', ')
+        }, moreSendersText(cell.hidden.length)))
     }
     return h('div', { class: 'rowSenders', style: `max-width: ${ROW_SENDER_MAX_WIDTH_PX}px;` }, lines)
 }
