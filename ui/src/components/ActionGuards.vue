@@ -86,6 +86,42 @@
                         placeholder="The action proceeds only while this is true, e.g. release.dependencies.all(d, d.maturity >= 3)"
                     />
                 </n-form-item>
+                <!-- TPF-323: a guard is evaluated as written, and until a release's first scan every
+                     scan counter reads 0. Everything here is fixed text; the names listed come from
+                     the constant, never from the expression. -->
+                <n-alert v-if="firstScanCounters.length" type="warning" class="first-scan-warning"
+                         data-testid="guard-first-scan-warning">
+                    <div>
+                        This guard reads scan results ({{ firstScanCounterList }}) but does not wait for the
+                        release's first scan. Until that scan every scan counter reads 0, so the guard is
+                        satisfied on a release that nothing has scanned yet.
+                    </div>
+                    <div class="first-scan-line">
+                        The button adds release.firstScanned == true to the condition, which holds the guarded
+                        action until the first scan. Nothing is saved until you press Save. Before you add it:
+                    </div>
+                    <ul class="first-scan-limits">
+                        <li v-if="draft.action === 'RELEASE_PROMOTION'">
+                            A release promotion guard is also checked when a release is created at Draft or
+                            later, and a new release has not been scanned yet. With the flag on every move, a
+                            guard in Block mode refuses to create it. To hold only later moves, test
+                            action.targetLifecycle (see the samples below).
+                        </li>
+                        <li>
+                            A release of a Document component that has no dependencies is never scanned, so a
+                            guard with the flag refuses it every time.
+                        </li>
+                    </ul>
+                    <n-button size="tiny" type="warning" :disabled="firstScanBlocked"
+                              data-testid="guard-first-scan-add" @click="addFirstScanFlag">
+                        Add release.firstScanned == true
+                    </n-button>
+                    <div v-if="firstScanBlocked" class="first-scan-line" data-testid="guard-first-scan-blocked">
+                        The button is not available: the condition's parentheses or quotes do not match. A
+                        parenthesis closes before it opens or is never closed, or a quote is not closed. Fix
+                        the condition first.
+                    </div>
+                </n-alert>
                 <div class="samples">
                     <div class="samples-title">
                         <span>Start from a sample:</span>
@@ -145,6 +181,7 @@ import {
 } from 'naive-ui'
 import { CirclePlus, QuestionMark, Edit as EditIcon, Trash } from '@vicons/tabler'
 import CelExpressionBuilder from './CelExpressionBuilder.vue'
+import { canAddFirstScanFlag, needsFirstScanFlag, scanCountersRead, withFirstScanFlag } from '@/utils/celFirstScan'
 
 const props = withDefaults(defineProps<{
     scope: 'ORG' | 'COMPONENT' | 'PERSPECTIVE'
@@ -220,6 +257,24 @@ const guardExampleDocs = samples.map(s => s.cel)
 
 const editorTitle = computed(() => editingIndex.value === null ? 'Add guard' : 'Edit guard')
 const canSave = computed(() => !!(draft.name && draft.action && (draft.cel || draft.mode === 'OFF')))
+
+// TPF-323: the counters the expression reads while it does not wait for the first scan; empty
+// when the guard is Off (the server does not evaluate it) or reads no counter. No state of its own:
+// it follows the draft, which opening the form resets or overwrites.
+const firstScanCounters = computed((): string[] => {
+    if (draft.mode === 'OFF') return []
+    return needsFirstScanFlag(draft.cel) ? scanCountersRead(draft.cel) : []
+})
+const firstScanCounterList = computed(() => firstScanCounters.value.map(n => `release.${n}`).join(', '))
+// The button cannot wrap a text whose parentheses or quotes do not match: it stays in view,
+// disabled, under the warning, and a line says why.
+const firstScanBlocked = computed(() => firstScanCounters.value.length > 0 && !canAddFirstScanFlag(draft.cel))
+
+// Writes the form's text only; nothing is sent until Save. A text the button cannot wrap comes
+// back unchanged.
+const addFirstScanFlag = () => {
+    draft.cel = withFirstScanFlag(draft.cel)
+}
 
 const modeLabel = (m: string) => {
     if (m === 'BLOCK') return 'Block'
@@ -407,6 +462,17 @@ onMounted(async () => {
 }
 .sample-label {
     color: #666;
+}
+.first-scan-warning {
+    margin: 0 0 0.75rem 0;
+    font-size: 13px;
+}
+.first-scan-line {
+    margin-top: 6px;
+}
+.first-scan-limits {
+    margin: 4px 0 6px 0;
+    padding-left: 18px;
 }
 .mt-3 { margin-top: 0.75rem; }
 // The explanations under the action and pattern fields are a couple of lines each; without this
