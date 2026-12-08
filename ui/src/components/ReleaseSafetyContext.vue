@@ -11,6 +11,9 @@
     </n-alert>
     <n-space v-else key="tab" vertical>
         <h3>Safety integrity levels</h3>
+        <div v-if="impactReportLink" key="impact-report-link">
+            <router-link :to="impactReportLink" data-testid="safety-impact-report-link">{{ IMPACT_REPORT_TITLE }}</router-link>
+        </div>
         <n-alert type="info" :show-icon="false" data-testid="safety-context-not-verified">
             <span data-testid="safety-context-not-verified-text">{{ DECLARED_NOT_VERIFIED }}</span>
             <n-popover v-if="layout === 'WIDE'" v-model:show="rulesOpen" trigger="click" placement="bottom-start" :style="RULES_POPOVER_STYLE">
@@ -73,10 +76,12 @@ export default {
 <script lang="ts" setup>
 import { computed, h, onMounted, ref, useId, watch } from 'vue'
 import { RouterLink } from 'vue-router'
+import { useStore } from 'vuex'
 import { NAlert, NButton, NCard, NCheckbox, NDataTable, NIcon, NPopover, NSpace, NSpin, NTag } from 'naive-ui'
 import { Code } from '@vicons/tabler'
 import graphqlClient from '@/utils/graphql'
 import { graphqlRefusalText } from '@/utils/graphqlErrorText'
+import { TITLE as IMPACT_REPORT_TITLE, safetyImpactReportAvailable } from '@/utils/safetyImpactReport'
 import { DECLARED_NOT_VERIFIED, GET_SAFETY_RELEASE_SUMMARY, GET_SAFETY_RELEASE_VIEW, scopeLabel } from '@/graphql/safetyContext'
 import {
     REDACTED_SOURCE_TEXT, SUMMARY_TITLE, UNRANKED_SCHEME_TEXT, acceptedDetail, acceptedWho, columnsScrollX,
@@ -93,6 +98,7 @@ import SafetyHelpTip from './SafetyHelpTip.vue'
 
 const props = defineProps<{ orgUuid: string, releaseUuid: string }>()
 const emit = defineEmits(['changed'])
+const store = useStore()
 
 const view = ref<any>(null)
 const records = computed<any[]>(() => view.value?.rows ?? [])
@@ -120,6 +126,11 @@ const summaryLoading = ref(true)
 const summaryError = ref<string | null>(null)
 const canRead = ref(false)
 let summarySeq = 0
+
+// The Safety impact report (ReARM Pro): linked only where the edition has it and the caller may read the tab.
+const impactReportLink = computed(() => canRead.value && safetyImpactReportAvailable(store.getters.myuser?.installationType)
+    ? { name: 'SafetyImpactReport', params: { releaseUuid: props.releaseUuid }, query: { org: props.orgUuid } }
+    : null)
 
 async function fetchSummary () {
     if (!props.orgUuid || !props.releaseUuid) return

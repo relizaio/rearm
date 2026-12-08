@@ -14,6 +14,8 @@ const query = vi.fn()
 vi.mock('@/utils/graphql', () => ({ default: { query } }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ params: {} }), RouterLink: { props: ['to'], template: '<a :href="to"><slot/></a>' } }))
 vi.mock('sweetalert2', () => ({ default: { fire: vi.fn() } }))
+// No user record: the Safety impact report link (ReleaseSafetyContextImpactLink.spec.ts) stays hidden here.
+vi.mock('vuex', () => ({ useStore: () => ({ getters: { myuser: null } }) }))
 const { default: Swal } = await import('sweetalert2')
 const { default: ReleaseSafetyContext } = await import('./ReleaseSafetyContext.vue')
 const { helpShownByText, sampleShown, tap } = await import('./safetyHelpTapEvents')
