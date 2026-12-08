@@ -414,10 +414,14 @@ const INSTANCE_METRICS_SUMMARY_GQL_DATA = `
     }
 `
 // Slim shape: shallow release rows only, plus the header totals. What InstanceView loads first.
+// group is the server's mark of each deployed row (the groups of the Deployed tab). It belongs to
+// a row and changes with the plan, so it is read here, with the rows, and not with the release
+// details the view caches by release; the shared shallow fragment stays without it.
 const INSTANCE_CORE_GQL_DATA = `
     ${INSTANCE_HEAD_GQL_DATA}
     releases {
         ${DEPLOYED_RELEASE_SHALLOW_GQL_DATA}
+        group
     }
     targetReleases {
         ${TARGET_RELEASE_SHALLOW_GQL_DATA}

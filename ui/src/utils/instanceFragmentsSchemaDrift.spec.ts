@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { validate, parse, print, DocumentNode, type FieldNode, type SelectionSetNode, type GraphQLSchema } from 'graphql'
 import graphqlQueries from './graphqlQueries'
-import { ceSchema, proSchema } from './schemaDriftSupport'
+import { ceSchema, enumValuesOf, proSchema } from './schemaDriftSupport'
+import { DeployedReleaseGroup } from '@/constants/deployedReleaseGroup'
 
 // The instance view is fetched in two halves: a core document without
 // DeployedRelease.releaseDetails, plus one deferred document per release list
@@ -210,5 +211,57 @@ describe('instance header totals (TPF-324)', () => {
             const printed = print(doc)
             for (const name of SUMMARY_FIELDS) expect(printed).not.toContain(name)
         }
+    })
+})
+
+// TPF-327: the server's group mark of each deployed row, read with the rows of the core document only.
+/** The selection of every field named `name` anywhere in the document, at any depth. */
+function selectionsNamed (selection: SelectionSetNode | undefined, name: string): SelectionSetNode[] {
+    return fieldsOf(selection).flatMap((f) => [
+        ...(f.name.value === name && f.selectionSet ? [f.selectionSet] : []),
+        ...selectionsNamed(f.selectionSet, name)
+    ])
+}
+
+function operationSelection (doc: DocumentNode): SelectionSetNode {
+    const op = doc.definitions[0]
+    if (op.kind !== 'OperationDefinition') throw new Error('expected an operation')
+    return op.selectionSet
+}
+
+describe('the group mark of deployed rows (TPF-327)', () => {
+    it('T-3110 the core document selects group on the deployed rows only, and no other instance document does', () => {
+        const core = instanceSelection(graphqlQueries.InstanceCoreGql)
+        expect(namesOf(fieldNamed(core, 'releases').selectionSet)).toContain('group')
+        expect(namesOf(fieldNamed(core, 'releases').selectionSet)).toContain('namespace')
+        expect(namesOf(fieldNamed(core, 'targetReleases').selectionSet)).not.toContain('group')
+        expect(namesOf(fieldNamed(core, 'targetReleases').selectionSet)).toContain('namespace')
+
+        const others: Array<[string, DocumentNode]> = [
+            ['InstanceGql', graphqlQueries.InstanceGql],
+            ['InstancesGql', graphqlQueries.InstancesGql],
+            ['InstanceStatusGql', graphqlQueries.InstanceStatusGql],
+            ['InstanceReleaseDetailsGql.releases', graphqlQueries.InstanceReleaseDetailsGql.releases]
+        ]
+        let releaseLists = 0
+        for (const [name, doc] of others) {
+            for (const releases of selectionsNamed(operationSelection(doc), 'releases')) {
+                releaseLists++
+                expect(namesOf(releases), name).not.toContain('group')
+            }
+        }
+        // InstanceGql, InstancesGql and the deferred document each select a releases list
+        expect(releaseLists).toBeGreaterThanOrEqual(3)
+        expect(graphqlQueries.DeployedReleaseShallowGqlData).not.toMatch(/\bgroup\b/)
+    })
+
+    it('T-3111 the schema of this repository declares DeployedReleaseGroup with the values of the UI enum', () => {
+        expect([...enumValuesOf(ceSchema, 'DeployedReleaseGroup')].sort()).toEqual([...Object.values(DeployedReleaseGroup)].sort())
+    })
+
+    it.runIf(proSchema)('T-3111 the supplied schema declares the same enum and the core document validates on it', () => {
+        const schema = proSchema as GraphQLSchema
+        expect([...enumValuesOf(schema, 'DeployedReleaseGroup')].sort()).toEqual([...Object.values(DeployedReleaseGroup)].sort())
+        expect(validate(schema, graphqlQueries.InstanceCoreGql).map(e => e.message)).toEqual([])
     })
 })
