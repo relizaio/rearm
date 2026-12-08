@@ -330,6 +330,23 @@ Under the banners, the tab gives the number of packages with no accepted level o
 - When a BOM document of a release in the view could not be analysed, the line reads `<n> of <m> components declare no safety level (incl. this release); packages listed only in a BOM document that could not be analysed are not counted` (the label only when it applies, in the forms given above) ([A partly analysed SBOM](#partly-analysed-sbom)).
 - There is no line when the counted releases list no package, when the view has more levels than can be listed, or while the SBOM of a counted release is still being processed. On a release that is not a product release no banner says so in those last two cases; the line shows once processing has finished, or once the release has fewer levels than the listing limit. Component releases you cannot read, and releases beyond the number evaluated per view, are not counted; the banners say so ([The product (device) view](#product-view)).
 
+### On the SBOM components list {#sbom-list}
+
+The **Safety** column of the release's **SBOM Components** list (tab **BOM Components**, List view) shows, per package:
+
+- `<scheme>: <level> (<issuer>)` for each accepted level of its own that the Safety Context tab shows; carried levels are not listed;
+- `undeclared` when a release the tab counts holds the package and has no accepted level of its own for it (the rule of [Packages without a level](#undeclared-count));
+- `-` when the tab does not count the package. Its help reads: "Not counted on the Safety Context tab: the package is only in releases you cannot read, in releases beyond those evaluated or in product releases, or a release that holds it has more levels than can be listed.";
+- `level pending review` under any of them when a level for the package waits for review.
+
+The filter `Safety level declared` lists the packages that every counting release declares, and `No safety level declared` those shown as `undeclared`; a package shown as `-` is listed only under `Safety: all`.
+
+The line `Safety levels may be incomplete: <reasons>.` shows above the list when some levels may be missing. Its reasons are: `some component releases are not visible to you`, `not every component release was evaluated`, `an SBOM is still being processed`, `a BOM document could not be analysed` and `some releases have more levels than can be listed`.
+
+Readers without Finding Analysis read on the release see no Safety column, no safety filter and no such line.
+
+The list leaves out the SBOM main components (the release's own entry and, on a product release, the entries for its component releases) and any package flagged as a main component in another release; the count of [Packages without a level](#undeclared-count) includes all of them. Levels are declared by their issuer and not verified by ReARM.
+
 ### The product (device) view {#product-view}
 
 The **Safety Context** tab of a product release lists the levels that apply to the product release and to each component release it contains. Each component release is resolved the way its own Safety Context tab resolves it, and a **Release** column names the release each row applies to. The card (see [Which level a release shows](#which-level-a-release-shows)) gives the number of releases at each scheme's level.
