@@ -1,6 +1,6 @@
 import ExcelJS from 'exceljs';
 
-export async function bomToExcel(bom: any): Promise<string> {
+export async function bomToExcel(bom: any, notes: string[] = []): Promise<string> {
   const fields = [
     'name',
     'group',
@@ -46,6 +46,11 @@ export async function bomToExcel(bom: any): Promise<string> {
         });
       }
     });
+  }
+
+  if (notes.length > 0) {
+    const about = workbook.addWorksheet('About');
+    notes.forEach(note => about.addRow([note]));
   }
 
   const xlsxBuffer = await workbook.xlsx.writeBuffer()
