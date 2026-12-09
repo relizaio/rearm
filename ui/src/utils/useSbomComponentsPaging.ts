@@ -1,7 +1,10 @@
-import { ref, type Ref } from 'vue'
-import { loadSbomComponentsPage } from './sbomComponentsQuery'
+import { computed, ref, type ComputedRef, type Ref } from 'vue'
+import { loadSbomComponentsTablePage } from './sbomComponentsQuery'
 import type { DriftFallbackClient } from './graphqlDriftFallback'
-import type { SupportAttestationFilter } from './sbomComponentsQuery'
+import type { SbomFindingsFilter, SbomSafetyFilter, SupportAttestationFilter } from './sbomComponentsQuery'
+import { graphqlRefusalText } from './graphqlErrorText'
+import { NOT_AUTHORIZED } from './upstream'
+import { SAFETY_FILTER_REFUSED_TEXT } from './sbomComponentColumns'
 
 /**
  * Paging + filtering state for a release's SBOM component list.
@@ -24,6 +27,19 @@ import type { SupportAttestationFilter } from './sbomComponentsQuery'
  *  - A trailing debounce firing after the user navigated to another release. The old
  *    release's components would load and mark the list loaded, so every later load
  *    early-returned and release B kept showing release A's SBOM.
+ *
+ * The loader's rules (SAFE-71 d16), each held by a test in useSbomComponentsPaging.spec.ts:
+ *  1. Fence: a request takes its sequence number before its first await and writes only while
+ *     it is the newest and the release is unchanged.
+ *  2. Busy flags follow the newest request: a first page sets loading and clears loadingMore,
+ *     because every older request, a "Load more" included, is stale from then on.
+ *  3. The applied values describe the rows on screen: only a first page's answer, its failure
+ *     and reset() write them; neither "Load more" nor the safety refusal does.
+ *  4. The page-level refs (extended, safetyReadable, safetyIncompleteReasons) describe the shape
+ *     of the rows on screen; a "Load more" answer of another shape is not appended, the list
+ *     reloads from the first page instead.
+ *  5. A failed newest request reports once, graphqlRefusalText(err) || String(err); the safety
+ *     refusal reports SAFETY_FILTER_REFUSED_TEXT instead; a stale failure reports nothing.
  */
 export interface SbomComponentsPaging {
     items: Ref<any[]>
@@ -44,6 +60,18 @@ export interface SbomComponentsPaging {
      */
     appliedFilter: Ref<SupportAttestationFilter>
     appliedSearch: Ref<string>
+    /** The findings and safety filter controls, and the values the rows on screen were fetched with. */
+    findingsFilter: Ref<SbomFindingsFilter>
+    safetyFilter: Ref<SbomSafetyFilter>
+    appliedFindings: Ref<SbomFindingsFilter>
+    appliedSafety: Ref<SbomSafetyFilter>
+    /** true once a first page was served with the findings and safety fields (FULL) */
+    extended: Ref<boolean>
+    /** true when the newest first page shows the reader may read the release's safety data */
+    safetyReadable: Ref<boolean>
+    safetyIncompleteReasons: Ref<string[]>
+    /** a findings or safety filter is applied to the rows on screen */
+    viewFiltersApplied: ComputedRef<boolean>
     load: (force?: boolean) => Promise<void>
     loadMore: () => Promise<void>
     onFilterChange: () => void
@@ -78,6 +106,14 @@ export function useSbomComponentsPaging (deps: SbomComponentsPagingDeps): SbomCo
     const searchInput = ref('')
     const appliedFilter: Ref<SupportAttestationFilter> = ref('ALL')
     const appliedSearch = ref('')
+    const findingsFilter: Ref<SbomFindingsFilter> = ref('ALL')
+    const safetyFilter: Ref<SbomSafetyFilter> = ref('ALL')
+    const appliedFindings: Ref<SbomFindingsFilter> = ref('ALL')
+    const appliedSafety: Ref<SbomSafetyFilter> = ref('ALL')
+    const extended = ref(false)
+    const safetyReadable = ref(false)
+    const safetyIncompleteReasons: Ref<string[]> = ref([])
+    const viewFiltersApplied = computed(() => appliedFindings.value !== 'ALL' || appliedSafety.value !== 'ALL')
 
     let cursor: string | null = null
     let seq = 0
@@ -100,11 +136,16 @@ export function useSbomComponentsPaging (deps: SbomComponentsPagingDeps): SbomCo
         const mySeq = nextSeq()
         cursor = null
         loading.value = true
+        // Rule 2: any "Load more" in flight is stale now; its finally will not clear the flag.
+        loadingMore.value = false
         const reqFilter = filter.value
         const reqSearch = searchInput.value
+        const reqFindings = findingsFilter.value
+        const reqSafety = safetyFilter.value
         try {
-            const page = await loadSbomComponentsPage(deps.client, releaseUuid, {
-                attestation: reqFilter, search: reqSearch, limit: pageSize
+            const page = await loadSbomComponentsTablePage(deps.client, releaseUuid, {
+                attestation: reqFilter, search: reqSearch, limit: pageSize,
+                findings: reqFindings, safety: reqSafety
             })
             if (stale(mySeq, releaseUuid)) return
             items.value = page.items
@@ -113,11 +154,28 @@ export function useSbomComponentsPaging (deps: SbomComponentsPagingDeps): SbomCo
             hasMore.value = page.hasMore
             appliedFilter.value = reqFilter
             appliedSearch.value = reqSearch
+            extended.value = page.extended
+            safetyReadable.value = page.safetyReadable
+            safetyIncompleteReasons.value = page.safetyIncompleteReasons
+            if (page.extended) {
+                appliedFindings.value = reqFindings
+                appliedSafety.value = reqSafety
+            } else {
+                // CORE answered: the server applied neither filter, so none is shown as applied.
+                findingsFilter.value = 'ALL'
+                safetyFilter.value = 'ALL'
+                appliedFindings.value = 'ALL'
+                appliedSafety.value = 'ALL'
+            }
             loaded.value = true
             failed.value = false
             if (deps.onDataReplaced) deps.onDataReplaced()
         } catch (err: any) {
             if (stale(mySeq, releaseUuid)) return
+            if (isSafetyRefusal(err, reqSafety)) {
+                onSafetyRefused()
+                return
+            }
             // Clear rather than leave the previous filter's rows on screen under the new
             // filter's label -- that reads as a successful, differently-filtered result.
             items.value = []
@@ -128,7 +186,9 @@ export function useSbomComponentsPaging (deps: SbomComponentsPagingDeps): SbomCo
             loaded.value = true
             appliedFilter.value = reqFilter
             appliedSearch.value = reqSearch
-            deps.onError(err?.message || String(err))
+            appliedFindings.value = reqFindings
+            appliedSafety.value = reqSafety
+            deps.onError(errorText(err))
         } finally {
             if (!stale(mySeq, releaseUuid)) loading.value = false
         }
@@ -142,24 +202,54 @@ export function useSbomComponentsPaging (deps: SbomComponentsPagingDeps): SbomCo
         const mySeq = nextSeq()
         const after = cursor
         loadingMore.value = true
+        const reqSafety = appliedSafety.value
         try {
-            const page = await loadSbomComponentsPage(deps.client, releaseUuid, {
+            const page = await loadSbomComponentsTablePage(deps.client, releaseUuid, {
                 attestation: appliedFilter.value, search: appliedSearch.value,
-                limit: pageSize, after
+                limit: pageSize, after, findings: appliedFindings.value, safety: reqSafety
             })
             if (stale(mySeq, releaseUuid)) return
+            if (page.extended !== extended.value || page.safetyReadable !== safetyReadable.value) {
+                // Rule 4: rows of another shape (the session fell back to CORE, or the reader lost
+                // safety read) must not join rows fetched under the first page's filters.
+                reloadFromStart()
+                return
+            }
             items.value = items.value.concat(page.items)
             totalCount.value = page.totalCount
             cursor = page.endCursor
             hasMore.value = page.hasMore
         } catch (err: any) {
             if (stale(mySeq, releaseUuid)) return
+            if (isSafetyRefusal(err, reqSafety)) {
+                onSafetyRefused()
+                return
+            }
             // Cursor and hasMore deliberately untouched: the button stays and a retry
             // resumes from the correct position rather than stranding the walk.
-            deps.onError(err?.message || String(err))
+            deps.onError(errorText(err))
         } finally {
             if (!stale(mySeq, releaseUuid)) loadingMore.value = false
         }
+    }
+
+    function errorText (err: any): string {
+        return graphqlRefusalText(err) || String(err)
+    }
+
+    /** The server's uniform refusal of a safety filter the reader may not use (SAFE-71 d8). */
+    function isSafetyRefusal (err: any, reqSafety: SbomSafetyFilter): boolean {
+        return reqSafety !== 'ALL' && graphqlRefusalText(err) === NOT_AUTHORIZED
+    }
+
+    // Sets the control back and hides the safety controls, but writes no applied value and keeps
+    // the list: the retry with safety ALL replaces both (rule 3). The retry sends ALL, so it
+    // cannot take this branch again.
+    function onSafetyRefused (): void {
+        safetyFilter.value = 'ALL'
+        safetyReadable.value = false
+        deps.onError(SAFETY_FILTER_REFUSED_TEXT)
+        reloadFromStart()
     }
 
     function reloadFromStart (): void {
@@ -198,6 +288,13 @@ export function useSbomComponentsPaging (deps: SbomComponentsPagingDeps): SbomCo
         failed.value = false
         appliedFilter.value = filter.value
         appliedSearch.value = searchInput.value
+        // The findings filter is kept like the others; whether the reader may use the safety
+        // filter is decided per release. extended stays: the latch is per session.
+        safetyFilter.value = 'ALL'
+        appliedSafety.value = 'ALL'
+        appliedFindings.value = findingsFilter.value
+        safetyReadable.value = false
+        safetyIncompleteReasons.value = []
     }
 
     function dispose (): void {
@@ -210,6 +307,8 @@ export function useSbomComponentsPaging (deps: SbomComponentsPagingDeps): SbomCo
     return {
         items, totalCount, hasMore, loading, loadingMore, loaded, failed,
         filter, searchInput, appliedFilter, appliedSearch,
+        findingsFilter, safetyFilter, appliedFindings, appliedSafety,
+        extended, safetyReadable, safetyIncompleteReasons, viewFiltersApplied,
         load, loadMore, onFilterChange, onSearchInput, reset, dispose
     }
 }

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { defineComponent, h, nextTick, type Ref } from 'vue'
 import { mount } from '@vue/test-utils'
 import {
-    COMPONENT_WIDTH_NARROW, WIDE_LAYOUT_MIN_WIDTH, layoutColumns, tableLayoutFor, useTableLayout, type TableLayout
+    COMPONENT_WIDTH_NARROW, COMPONENT_WIDTH_WIDE, WIDE_LAYOUT_MIN_WIDTH, layoutColumns, tableLayoutFor, useTableLayout, type TableLayout
 } from './safetyTableLayout'
 
 function setWidth (px: number) {
@@ -15,6 +15,14 @@ function setWidth (px: number) {
 
 describe('SAFE-40 safetyTableLayout', () => {
     afterEach(() => { (window as any).happyDOM.setViewport({ width: 1024, height: 768 }) })
+
+    it('t1 (SAFE-69) the Component column is 360 px wide on wide screens and 180 px on narrow ones', () => {
+        expect(COMPONENT_WIDTH_WIDE).toBe(360)
+        expect(COMPONENT_WIDTH_NARROW).toBe(180)
+        const cols = [{ key: 'componentPurl', width: COMPONENT_WIDTH_WIDE }, { key: 'x', width: 10, fixed: 'right' }]
+        expect(layoutColumns(cols, 'WIDE')[0].width).toBe(360)
+        expect(layoutColumns(cols, 'NARROW')[0].width).toBe(180)
+    })
 
     it('u1 tableLayoutFor is NARROW exactly for a finite width above 0 and below 768', () => {
         expect(WIDE_LAYOUT_MIN_WIDTH).toBe(768)

@@ -1981,9 +1981,29 @@
                                 style="width: 260px;"
                                 :options="sbomAttestationFilterOptions"
                             />
+                            <n-select
+                                v-if="sbomViewMode === 'list' && sbomPaging.extended.value"
+                                v-model:value="sbomPaging.findingsFilter.value"
+                                @update:value="onSbomFilterChange"
+                                data-testid="sbom-findings-filter"
+                                aria-label="Findings filter"
+                                size="small"
+                                style="width: 180px;"
+                                :options="FINDINGS_FILTER_OPTIONS"
+                            />
+                            <n-select
+                                v-if="sbomViewMode === 'list' && sbomPaging.safetyReadable.value"
+                                v-model:value="sbomPaging.safetyFilter.value"
+                                @update:value="onSbomFilterChange"
+                                data-testid="sbom-safety-filter"
+                                aria-label="Safety filter"
+                                size="small"
+                                style="width: 200px;"
+                                :options="SAFETY_FILTER_OPTIONS"
+                            />
                             <n-button
                                 v-if="sbomViewMode === 'list' && isWritable
-                                    && sbomAppliedFilter === 'UNATTESTED'"
+                                    && sbomAppliedFilter === 'UNATTESTED' && !sbomPaging.viewFiltersApplied.value"
                                 size="small" type="primary" ghost
                                 :disabled="!canWriteOrg"
                                 :title="canWriteOrg ? '' : ATTEST_ALL_ORG_WRITE_SENTENCE"
@@ -1993,15 +2013,25 @@
                             <!-- Under isWritable, not canWriteOrg: its Missing hashes half is
                                  COMPONENT WRITE (F-32). The support half gates itself. -->
                             <n-button
-                                v-if="sbomViewMode === 'list' && isWritable"
+                                v-if="sbomViewMode === 'list' && isWritable && !sbomPaging.viewFiltersApplied.value"
                                 size="small" ghost data-testid="bulk-assessment"
                                 @click="openBulkAttest()">
                                 Bulk assessment
                             </n-button>
                             <div v-if="sbomViewMode === 'list' && isWritable && sbomAppliedFilter === 'UNATTESTED'
-                                    && !canWriteOrg"
+                                    && !canWriteOrg && !sbomPaging.viewFiltersApplied.value"
                                 data-testid="attest-all-org-write" style="flex-basis: 100%; font-size: 12px;">
                                 {{ ATTEST_ALL_ORG_WRITE_SENTENCE }}
+                            </div>
+                            <div v-if="sbomViewMode === 'list' && isWritable && sbomPaging.viewFiltersApplied.value"
+                                data-testid="sbom-bulk-needs-all" style="flex-basis: 100%; font-size: 12px;">
+                                {{ BULK_NEEDS_ALL_TEXT }}
+                            </div>
+                            <div v-if="sbomViewMode === 'list' && sbomPaging.safetyReadable.value
+                                    && safetyIncompleteText(sbomPaging.safetyIncompleteReasons.value) !== null"
+                                data-testid="sbom-safety-incomplete"
+                                style="flex-basis: 100%; font-size: 12px; white-space: normal; overflow-wrap: anywhere;">
+                                {{ safetyIncompleteText(sbomPaging.safetyIncompleteReasons.value) }}
                             </div>
                             <n-radio-group v-model:value="sbomViewMode" size="small" @update:value="handleSbomViewModeChange">
                                 <n-radio-button value="list" label="List" />
@@ -2049,7 +2079,7 @@
                                  would report an empty inventory for a release that has one. -->
                             <p v-if="sbomFilterIsActive">
                                 No components match this filter.
-                                <template v-if="sbomAppliedFilter === 'UNATTESTED'">
+                                <template v-if="sbomAppliedFilter === 'UNATTESTED' && !sbomPaging.viewFiltersApplied.value">
                                     Every component in this release has a support disclosure.
                                 </template>
                             </p>
@@ -2918,6 +2948,8 @@ import { useReleaseSbomScore } from '@/utils/useReleaseSbomScore'
 import { exportSigningLine as signingLineFor, signatureStatus } from '@/utils/sbomSigning'
 import type { ExportMediaType, SignedStatus } from '@/utils/sbomSigning'
 import type { SupportAttestationFilter } from '@/utils/sbomComponentsQuery'
+import { BULK_NEEDS_ALL_TEXT, FINDINGS_FILTER_OPTIONS, SAFETY_FILTER_OPTIONS, safetyIncompleteText, sbomComponentGraphRoute } from '@/utils/sbomComponentColumns'
+import { sbomExtraColumns } from './sbomComponentColumnsRender'
 import { GlobeAdd24Regular, Info24Regular, Edit24Regular } from '@vicons/fluent'
 import { Bell, Check, CirclePlus, ClipboardCheck, Copy, Download, Edit, Eye, EyeOff, GitCompare, Link, ReportAnalytics, Stethoscope, Tag, Trash, Refresh, WorldUpload, X } from '@vicons/tabler'
 import { Icon } from '@vicons/utils'
@@ -5576,7 +5608,7 @@ const sbomAppliedSearch = sbomPaging.appliedSearch
 // in-flight request they differ, and "3 matching" over unfiltered rows is a claim about the
 // data that is not true yet.
 const sbomFilterIsActive: ComputedRef<boolean> = computed(
-    (): boolean => sbomAppliedFilter.value !== 'ALL' || !!sbomAppliedSearch.value)
+    (): boolean => sbomAppliedFilter.value !== 'ALL' || !!sbomAppliedSearch.value || sbomPaging.viewFiltersApplied.value)
 
 // Labels say what the filter MEANS for disclosure, not just the enum name: "Not disclosed"
 // is the operator's word for UNATTESTED, and it is the same population the coverage gauge
@@ -6377,7 +6409,14 @@ function deviceRiskBadge (c: any): any {
     })
 }
 
-const sbomComponentsTableFields: DataTableColumns<any> = [
+// The Findings and Safety columns (SAFE-71) follow Support; their rules and cells are in
+// utils/sbomComponentColumns.ts and sbomComponentColumnsRender.ts.
+function findingsHref (row: any): string | null {
+    const loc = sbomComponentGraphRoute(updatedRelease.value?.uuid, row)
+    return loc ? router.resolve(loc).href : null
+}
+
+const sbomComponentsTableFields: ComputedRef<DataTableColumns<any>> = computed((): DataTableColumns<any> => [
     {
         key: 'name',
         title: 'Name',
@@ -6422,6 +6461,7 @@ const sbomComponentsTableFields: DataTableColumns<any> = [
             return renderSupportCell(c, deviceRiskBadge(c))
         }
     },
+    ...sbomExtraColumns({ extended: sbomPaging.extended.value, safetyReadable: sbomPaging.safetyReadable.value, findingsHref }),
     {
         key: 'artifacts',
         title: 'Artifacts',
@@ -6465,7 +6505,7 @@ const sbomComponentsTableFields: DataTableColumns<any> = [
             return h('div', { style: 'display: flex; gap: 6px;' }, els)
         }
     }
-]
+])
 
 // Tree view (Dependency-Track-style horizontal tree). Renders from root components
 // outward, lazily expanded per node. Cycles in the dependency graph are detected via

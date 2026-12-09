@@ -1,5 +1,8 @@
-import { describe, expect, it, vi } from 'vitest'
-import { loadSbomComponentsPage } from './sbomComponentsQuery'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+    SBOM_COMPONENTS_PAGE_QUERY, SBOM_COMPONENTS_PAGE_QUERY_FULL, loadSbomComponentsPage, loadSbomComponentsTablePage,
+    resetSbomTableLatchForTests
+} from './sbomComponentsQuery'
 
 function clientReturning (page: any) {
     const query = vi.fn().mockResolvedValue({ data: { getReleaseSbomComponentsPage: page } })
@@ -87,5 +90,99 @@ describe('loadSbomComponentsPage', () => {
         const query = vi.fn().mockRejectedValue(new Error('unknown pagination cursor: abc'))
         await expect(loadSbomComponentsPage({ query } as any, 'rel-1', { after: 'abc' }))
             .rejects.toThrow('unknown pagination cursor')
+    })
+})
+
+// SAFE-71 u3 (REQ-7100, REQ-7101): the SBOM table's load sends FULL while the session latch holds and
+// falls back to CORE, with no findings or safety variable, on a schema-drift refusal only.
+describe('loadSbomComponentsTablePage', () => {
+    beforeEach(() => { resetSbomTableLatchForTests() })
+    afterEach(() => { vi.restoreAllMocks() })
+
+    const fullPage = (over: Record<string, unknown> = {}) => ({
+        data: { getReleaseSbomComponentsPage: { items: [{ uuid: 'a' }], totalCount: 1, endCursor: 'c', hasMore: true, safetyIncompleteReasons: [], ...over } }
+    })
+    const corePage = { data: { getReleaseSbomComponentsPage: { items: [{ uuid: 'b' }], totalCount: 1, endCursor: null, hasMore: false } } }
+    const driftError = () => Object.assign(new Error('Validation error: Cannot query field "safety" on type "ReleaseSbomComponent"'), {
+        errors: [{ message: 'Validation error (FieldUndefined): Cannot query field "safety" on type "ReleaseSbomComponent"',
+            extensions: { classification: 'ValidationError' } }]
+    })
+
+    it('sends FULL with findings and safety ALL by default, network-only', async () => {
+        const query = vi.fn().mockResolvedValue(fullPage())
+        const r = await loadSbomComponentsTablePage({ query } as any, 'rel-1')
+        expect(query).toHaveBeenCalledOnce()
+        expect(query.mock.calls[0][0].query).toBe(SBOM_COMPONENTS_PAGE_QUERY_FULL)
+        expect(query.mock.calls[0][0].fetchPolicy).toBe('network-only')
+        expect(query.mock.calls[0][0].variables).toEqual({
+            releaseUuid: 'rel-1', attestation: 'ALL', search: null, limit: 50, after: null, findings: 'ALL', safety: 'ALL'
+        })
+        expect(r).toEqual({ items: [{ uuid: 'a' }], totalCount: 1, endCursor: 'c', hasMore: true,
+            extended: true, safetyReadable: true, safetyIncompleteReasons: [] })
+    })
+
+    it('passes the given findings and safety values', async () => {
+        const query = vi.fn().mockResolvedValue(fullPage())
+        await loadSbomComponentsTablePage({ query } as any, 'rel-1', { findings: 'ANY', safety: 'UNDECLARED', after: 'c9' })
+        expect(query.mock.calls[0][0].variables).toMatchObject({ findings: 'ANY', safety: 'UNDECLARED', after: 'c9' })
+    })
+
+    it('falls back to CORE on a validation error, without findings or safety, and stays on CORE', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => {})
+        const query = vi.fn()
+            .mockRejectedValueOnce(driftError())
+            .mockResolvedValue(corePage)
+        const r = await loadSbomComponentsTablePage({ query } as any, 'rel-1', { findings: 'ANY', safety: 'DECLARED' })
+        expect(query).toHaveBeenCalledTimes(2)
+        expect(query.mock.calls[1][0].query).toBe(SBOM_COMPONENTS_PAGE_QUERY)
+        const coreVars = query.mock.calls[1][0].variables
+        expect(Object.keys(coreVars)).not.toContain('findings')
+        expect(Object.keys(coreVars)).not.toContain('safety')
+        expect(r.extended).toBe(false)
+        expect(r.safetyReadable).toBe(false)
+        expect(r.safetyIncompleteReasons).toEqual([])
+        expect(console.warn).toHaveBeenCalledOnce()
+
+        await loadSbomComponentsTablePage({ query } as any, 'rel-1')
+        expect(query).toHaveBeenCalledTimes(3)
+        expect(query.mock.calls[2][0].query).toBe(SBOM_COMPONENTS_PAGE_QUERY)
+
+        resetSbomTableLatchForTests()
+        await loadSbomComponentsTablePage({ query } as any, 'rel-1')
+        expect(query.mock.calls[3][0].query).toBe(SBOM_COMPONENTS_PAGE_QUERY_FULL)
+    })
+
+    it.each([
+        ['a network error', () => new Error('Failed to fetch')],
+        ['Not authorized', () => Object.assign(new Error('Not authorized'),
+            { errors: [{ message: 'Not authorized', extensions: { classification: 'DataFetchingException' } }] })]
+    ])('rethrows %s of FULL, sends no CORE and keeps the latch', async (_n, make) => {
+        const err = make()
+        const query = vi.fn().mockRejectedValueOnce(err).mockResolvedValue(fullPage())
+        await expect(loadSbomComponentsTablePage({ query } as any, 'rel-1')).rejects.toBe(err)
+        expect(query).toHaveBeenCalledOnce()
+        await loadSbomComponentsTablePage({ query } as any, 'rel-1')
+        expect(query.mock.calls[1][0].query).toBe(SBOM_COMPONENTS_PAGE_QUERY_FULL)
+    })
+
+    it('safetyReadable is true for [], false for null and for an absent field', async () => {
+        const q1 = vi.fn().mockResolvedValue(fullPage({ safetyIncompleteReasons: ['READ_CAP'] }))
+        expect(await loadSbomComponentsTablePage({ query: q1 } as any, 'rel-1')).toMatchObject(
+            { safetyReadable: true, safetyIncompleteReasons: ['READ_CAP'] })
+        const q2 = vi.fn().mockResolvedValue(fullPage({ safetyIncompleteReasons: null }))
+        expect(await loadSbomComponentsTablePage({ query: q2 } as any, 'rel-1')).toMatchObject(
+            { extended: true, safetyReadable: false, safetyIncompleteReasons: [] })
+        const q3 = vi.fn().mockResolvedValue({ data: { getReleaseSbomComponentsPage: { items: [], totalCount: 0, endCursor: null, hasMore: false } } })
+        expect(await loadSbomComponentsTablePage({ query: q3 } as any, 'rel-1')).toMatchObject(
+            { extended: true, safetyReadable: false })
+    })
+
+    it('loadSbomComponentsPage still sends CORE with exactly the variables it sent before', async () => {
+        const query = vi.fn().mockResolvedValue(corePage)
+        await loadSbomComponentsPage({ query } as any, 'rel-1', { attestation: 'UNATTESTED', search: 'x', after: 'c1' })
+        expect(query.mock.calls[0][0].query).toBe(SBOM_COMPONENTS_PAGE_QUERY)
+        expect(query.mock.calls[0][0].variables).toEqual({
+            releaseUuid: 'rel-1', attestation: 'UNATTESTED', search: 'x', limit: 50, after: 'c1'
+        })
     })
 })
