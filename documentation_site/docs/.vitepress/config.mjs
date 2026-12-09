@@ -37,6 +37,7 @@ function sidebar() {
           {text: 'Exporting Compliance Artifacts', link: '/workflows/exporting-compliance-artifacts'},
           {text: 'SBOM Support Attestation', link: '/workflows/sbom-support-attestation'},
           {text: 'Regulatory Packages and Submissions', link: '/workflows/regulatory-packages'},
+          {text: 'Threat Models and System Models', link: '/workflows/threat-models'},
           {text: 'FDA checker rules', link: '/workflows/fda-checker-rules'},
           {text: 'Readiness rules', link: '/workflows/readiness-rules'},
           {text: 'Regulated output changes', link: '/workflows/regulated-output-changes'},

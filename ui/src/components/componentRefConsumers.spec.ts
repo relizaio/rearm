@@ -47,7 +47,10 @@ function sources (dir = SRC): string[] {
 
 type Getter = 'componentsOfOrg' | 'productsOfOrg'
 const BOTH: Getter[] = ['componentsOfOrg', 'productsOfOrg']
-/** The fifteen readers (the fourteen of 2.5 and the TPF-113 permission templates panel) and the getters each calls. */
+/**
+ * The sixteen readers (the fourteen of 2.5, the TPF-113 permission templates panel and the TPF-333 release
+ * reference form, which reads uuid, name, org and status) and the getters each calls.
+ */
 const READERS: Record<string, Getter[]> = {
     'components/AddComponent.vue': BOTH,
     'components/AddComponentBranch.vue': ['productsOfOrg'],
@@ -62,6 +65,7 @@ const READERS: Record<string, Getter[]> = {
     'components/FederatedTrustRulesPanel.vue': BOTH,
     'components/OrgSettings.vue': BOTH,
     'components/PermissionTemplatesPanel.vue': BOTH,
+    'components/ReleaseReferenceForm.vue': BOTH,
     'components/VcsReposOfOrg.vue': ['componentsOfOrg'],
     'components/VulnerabilityAnalysis.vue': BOTH,
 }
