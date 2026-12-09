@@ -1,7 +1,8 @@
 // Release SBOM-components query.
 
 import gql from 'graphql-tag'
-import type { DriftFallbackClient } from './graphqlDriftFallback'
+import { sendWithLatchedFallback, withoutAdditiveFields } from './graphqlDriftFallback'
+import type { DriftFallbackClient, LatchedFallbackLatch } from './graphqlDriftFallback'
 
 /**
  * Which slice of a release's non-root components to load.
@@ -13,6 +14,12 @@ import type { DriftFallbackClient } from './graphqlDriftFallback'
  * agree with a gauge computed over the whole release.
  */
 export type SupportAttestationFilter = 'ALL' | 'ATTESTED' | 'UNATTESTED'
+
+/** Mirrors the backend SbomFindingsFilter: ANY lists rows with at least one finding (suppressed ones included). */
+export type SbomFindingsFilter = 'ALL' | 'ANY' | 'NONE'
+
+/** Mirrors the backend SbomSafetyFilter; a value other than ALL needs Finding Analysis read on the release. */
+export type SbomSafetyFilter = 'ALL' | 'DECLARED' | 'UNDECLARED'
 
 /**
  * The base component sub-selection.
@@ -69,14 +76,21 @@ export const SBOM_COMPONENT_FIELDS = releaseComponentFields(COMPONENT_FULL_SELEC
  * on the paged query the server hydrates only the page, so those three report edges WITHIN
  * the page rather than within the release -- wrong data presented as complete. The graph
  * view uses the unpaged query for that.
+ *
+ * FULL adds the findings and safety filters, the per-row findings and safety and the page's
+ * safety completeness on lines tagged #additive-field (SAFE-71). A backend whose schema lacks
+ * them (a CE server before its schema sync) refuses FULL as schema drift; the table load then
+ * sends CORE, which is FULL without those lines and is the document every backend serves.
  */
-export const SBOM_COMPONENTS_PAGE_QUERY = gql`
+export const SBOM_COMPONENTS_PAGE_QUERY_FULL = gql`
     query getReleaseSbomComponentsPage(
         $releaseUuid: ID!
         $attestation: SupportAttestationFilter
         $search: String
         $limit: Int
         $after: ID
+        $findings: SbomFindingsFilter #additive-field
+        $safety: SbomSafetyFilter #additive-field
     ) {
         getReleaseSbomComponentsPage(
             releaseUuid: $releaseUuid
@@ -84,15 +98,23 @@ export const SBOM_COMPONENTS_PAGE_QUERY = gql`
             search: $search
             limit: $limit
             after: $after
+            findings: $findings #additive-field
+            safety: $safety #additive-field
         ) {
             items {${SBOM_COMPONENT_FIELDS}
+            findings { severity analysisState knownExploited } #additive-field
+            safety { state pending levels { schemeKey level levelRank issuerClass } } #additive-field
             }
             totalCount
+            safetyIncompleteReasons #additive-field
             limit
             endCursor
             hasMore
         }
     }`
+
+/** The page document every backend serves: FULL without its #additive-field lines. The bulk walk sends it. */
+export const SBOM_COMPONENTS_PAGE_QUERY = withoutAdditiveFields(SBOM_COMPONENTS_PAGE_QUERY_FULL)
 
 /** The unpaged query, used by callers that genuinely want the whole release at once. */
 export const SBOM_COMPONENTS_QUERY = gql`
@@ -175,4 +197,83 @@ export async function loadSbomComponentsForRelease (
         fetchPolicy: 'network-only'
     })
     return (resp.data as any)?.getReleaseSbomComponents || []
+}
+
+let sbomTableExtendedSupported = true
+
+/**
+ * The session verdict on whether the backend serves SBOM_COMPONENTS_PAGE_QUERY_FULL. Kept in this
+ * module, not in the store, so the paging composable and its spec need no store; every surface on
+ * the page talks to one backend.
+ */
+export const sbomTableExtendedLatch: LatchedFallbackLatch = {
+    supported: () => sbomTableExtendedSupported,
+    markUnsupported: (err: any) => {
+        console.warn('The SBOM components page findings and safety fields are not available on this backend; the list is loaded without them', err)
+        sbomTableExtendedSupported = false
+    }
+}
+
+/** Test hook: the next table load sends FULL again. */
+export function resetSbomTableLatchForTests (): void {
+    sbomTableExtendedSupported = true
+}
+
+export interface SbomComponentsTablePage extends SbomComponentsPage {
+    /** true when FULL was served: the rows carry findings and safety and the two filters were applied */
+    extended: boolean
+    /** true when FULL was served and the page lists safetyIncompleteReasons (the caller may read safety) */
+    safetyReadable: boolean
+    /** the page's reasons, or [] when none are listed or the caller may not read safety */
+    safetyIncompleteReasons: string[]
+}
+
+/**
+ * One page of the release's components for the SBOM table: FULL while the session latch holds,
+ * else CORE (sendWithLatchedFallback). CORE carries no findings or safety variable. Errors other
+ * than a schema-drift refusal of FULL are rethrown unchanged.
+ */
+export async function loadSbomComponentsTablePage (
+    client: DriftFallbackClient,
+    releaseUuid: string,
+    opts: {
+        attestation?: SupportAttestationFilter,
+        search?: string,
+        limit?: number,
+        after?: string | null,
+        findings?: SbomFindingsFilter,
+        safety?: SbomSafetyFilter
+    } = {}
+): Promise<SbomComponentsTablePage> {
+    const coreVariables = {
+        releaseUuid,
+        attestation: opts.attestation || 'ALL',
+        search: opts.search && opts.search.trim() ? opts.search.trim() : null,
+        limit: opts.limit || 50,
+        after: opts.after || null
+    }
+    const fullVariables = { ...coreVariables, findings: opts.findings || 'ALL', safety: opts.safety || 'ALL' }
+    const r = await sendWithLatchedFallback<any>({
+        preferred: SBOM_COMPONENTS_PAGE_QUERY_FULL,
+        fallback: SBOM_COMPONENTS_PAGE_QUERY,
+        latch: sbomTableExtendedLatch,
+        send: (doc) => client.query({
+            query: doc,
+            variables: doc === SBOM_COMPONENTS_PAGE_QUERY_FULL ? fullVariables : coreVariables,
+            fetchPolicy: 'network-only'
+        })
+    })
+    const page = (r.data as any)?.data?.getReleaseSbomComponentsPage
+    const extended = r.served === 'preferred'
+    const reasons = page?.safetyIncompleteReasons
+    const safetyReadable = extended && Array.isArray(reasons)
+    return {
+        items: page?.items || [],
+        totalCount: page?.totalCount || 0,
+        endCursor: page?.endCursor || null,
+        hasMore: !!page?.hasMore,
+        extended,
+        safetyReadable,
+        safetyIncompleteReasons: safetyReadable ? reasons : []
+    }
 }

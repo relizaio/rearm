@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { validate, parse, type GraphQLSchema } from 'graphql'
-import { SBOM_COMPONENTS_PAGE_QUERY, SBOM_COMPONENTS_QUERY } from './sbomComponentsQuery'
+import { SBOM_COMPONENTS_PAGE_QUERY, SBOM_COMPONENTS_PAGE_QUERY_FULL, SBOM_COMPONENTS_QUERY } from './sbomComponentsQuery'
 import { ceSchema, proSchema } from './schemaDriftSupport'
 
 /**
@@ -32,7 +32,7 @@ function errorsAgainst (schema: GraphQLSchema, doc: any): string[] {
 }
 
 describe('the interpolated SBOM component documents', () => {
-    it.each(DOCUMENTS)('%s: parses after interpolation', (_name, doc) => {
+    it.each([...DOCUMENTS, ['paged FULL', SBOM_COMPONENTS_PAGE_QUERY_FULL]])('%s: parses after interpolation', (_name, doc) => {
         expect(() => parse(doc.loc.source.body)).not.toThrow()
     })
 
@@ -46,5 +46,36 @@ describe('the interpolated SBOM component documents', () => {
      */
     it.runIf(proSchema).each(DOCUMENTS)('%s: validates against the Pro schema', (_name, doc) => {
         expect(errorsAgainst(proSchema as GraphQLSchema, doc)).toEqual([])
+    })
+})
+
+/**
+ * SAFE-71 u4 (REQ-7101): the table's FULL page document carries the findings and safety filters and
+ * fields on #additive-field lines; CORE is FULL without them and is what CE serves until its schema
+ * sync. FULL against CE may fail only on those names, so a typo elsewhere in FULL fails on CE too;
+ * once the CE schema carries them the list is empty and the case still passes.
+ */
+describe('the SBOM table FULL / CORE page documents', () => {
+    const ADDITIVE_NAMES = /safetyIncompleteReasons|\bsafety\b|\bfindings\b|SbomFindingsFilter|SbomSafetyFilter/
+
+    it.runIf(proSchema)('FULL validates against the Pro schema', () => {
+        expect(errorsAgainst(proSchema as GraphQLSchema, SBOM_COMPONENTS_PAGE_QUERY_FULL)).toEqual([])
+    })
+
+    it('CORE selects and declares none of the additive names', () => {
+        const core = SBOM_COMPONENTS_PAGE_QUERY.loc.source.body
+        for (const t of ['safety', 'safetyIncompleteReasons', 'findings {', '$findings', '$safety']) {
+            expect(core).not.toContain(t)
+        }
+        const full = SBOM_COMPONENTS_PAGE_QUERY_FULL.loc!.source.body
+        for (const t of ['safety {', 'safetyIncompleteReasons', 'findings {', '$findings', '$safety']) {
+            expect(full).toContain(t)
+        }
+    })
+
+    it('FULL against the CE schema fails only on the additive names', () => {
+        for (const m of errorsAgainst(ceSchema, SBOM_COMPONENTS_PAGE_QUERY_FULL)) {
+            expect(m).toMatch(ADDITIVE_NAMES)
+        }
     })
 })
