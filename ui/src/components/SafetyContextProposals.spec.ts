@@ -952,3 +952,204 @@ describe('SAFE-82 proposal help on a tap (p1, p2, p5, p7)', () => {
         w.unmount()
     })
 })
+
+// SAFE-72 (architecture round 4, 4.4 v1-v7): the note on a proposal whose level a reviewer rejected on an
+// earlier version of the same package, in the Level cell and in the accept dialog, and the drift fallback
+// of the two list documents.
+describe('SAFE-72 rejected on another version (v1-v7)', () => {
+    beforeEach(() => {
+        query.mockReset(); mutate.mockReset(); mutate.mockResolvedValue({ data: {} }); vi.mocked(Swal.fire).mockClear()
+        setWidth(1280)
+    })
+    afterEach(() => {
+        vi.useRealTimers()
+        restoreWidth()
+        document.body.innerHTML = ''
+    })
+
+    const RELEASE = { props: { orgUuid: 'org-1', releaseUuid: 'rel-1' } }
+    const hint = (n: number) => ({ version: '3.2.0', level: 'Class C', otherVersionCount: n })
+    const S1 = 'Level Class C was rejected on version 3.2.0.'
+    const S2 = 'Level Class C was rejected on version 3.2.0 and 1 other version.'
+    const S3 = 'Level Class C was rejected on version 3.2.0 and 3 other versions.'
+    const S4 = 'A reviewer rejected this level for an earlier version of the same package, and that rejection still'
+        + ' holds there. It does not change how this version is decided: each package version is reviewed on its own.'
+        + ' Only rejections you can read are counted.'
+    const NOTE = '[data-testid="safety-rejected-other-version"]'
+
+    const levelCells = (w: any) => w.findAll('td[data-col-key="levelRaw"]')
+    // The note's own text: its direct text nodes, without the help tip beside it.
+    const ownText = (el: Element) => Array.from(el.childNodes).filter(n => n.nodeType === 3)
+        .map(n => n.textContent).join('')
+
+    function validationError (field = 'rejectedOnOtherVersion'): any {
+        const message = `Validation error of type FieldUndefined: Field '${field}' is undefined`
+        return Object.assign(new Error(message), { errors: [{ message, extensions: { classification: 'ValidationError' } }] })
+    }
+
+    const bodyOf = (doc: any): string => doc?.loc?.source?.body ?? ''
+
+    // The list documents as a backend without the field answers them: the full one is refused as schema
+    // drift, the core one serves the rows.
+    function driftBackend (rows: any[]) {
+        query.mockImplementation(({ query: doc }: any) => {
+            const name = docName(doc)
+            if (name !== 'GetSafetyContextProposals' && name !== 'GetSafetyContextProposalsByRelease') {
+                return Promise.reject(new Error('unexpected query ' + name))
+            }
+            if (bodyOf(doc).includes('rejectedOnOtherVersion')) return Promise.reject(validationError())
+            return Promise.resolve({ data: name === 'GetSafetyContextProposals'
+                ? { getSafetyContextProposals: rows } : { getSafetyContextProposalsByRelease: rows } })
+        })
+    }
+
+    function mountWith (props: any) {
+        return mount(Proposals, {
+            props,
+            global: { stubs: { NModal: modal, Modal: modal, NTooltip: tooltip, Tooltip: tooltip, SafetyContextSourceModal: true } }
+        })
+    }
+
+    it('v1 the Level cell shows s1, s2 or s3 by the count of other versions, exactly', async () => {
+        const w = await mounted([
+            row({ uuid: 'a', rejectedOnOtherVersion: hint(0) }),
+            row({ uuid: 'b', rejectedOnOtherVersion: hint(1) }),
+            row({ uuid: 'c', rejectedOnOtherVersion: hint(3) })
+        ], RELEASE)
+        const notes = levelCells(w).map((c: any) => c.find(NOTE))
+        expect(notes.length).toBe(3)
+        expect(notes.map((n: any) => ownText(n.element))).toEqual([S1 + ' ', S2 + ' ', S3 + ' '])
+        expect(notes.map((n: any) => n.element.tagName)).toEqual(['DIV', 'DIV', 'DIV'])
+        // The level itself is unchanged before the note.
+        expect(levelCells(w)[0].find('strong').text()).toBe('Class C')
+    })
+
+    it('v2 a row whose field is null or absent has no note', async () => {
+        const absent = row({ uuid: 'b' })
+        delete (absent as any).rejectedOnOtherVersion
+        const w = await mounted([row({ uuid: 'a', rejectedOnOtherVersion: null }), absent], RELEASE)
+        expect(levelCells(w).length).toBe(2)
+        expect(w.find(NOTE).exists()).toBe(false)
+        expect(w.find('[data-testid="safety-rejected-other-version-help"]').exists()).toBe(false)
+        expect(levelCells(w).map((c: any) => c.text())).toEqual(['Class C (IEC-62304)', 'Class C (IEC-62304)'])
+    })
+
+    it('v3 the help icon is labelled "About this note" and opens s4 on a click', async () => {
+        document.body.innerHTML = ''
+        setWidth(375)
+        query.mockImplementation(({ query: doc }: any) => docName(doc) === 'GetSafetyContextProposalsByRelease'
+            ? Promise.resolve({ data: { getSafetyContextProposalsByRelease: [row({ rejectedOnOtherVersion: hint(0) })] } })
+            : Promise.reject(new Error('unexpected query ' + docName(doc))))
+        const w = mount(Proposals, {
+            props: RELEASE.props,
+            attachTo: document.body,
+            global: { stubs: { NModal: modal, Modal: modal, SafetyContextSourceModal: true } }
+        })
+        await flushPromises()
+        const icon = document.querySelector('[data-testid="safety-rejected-other-version-help"]')!
+        expect(icon).not.toBeNull()
+        expect(icon.getAttribute('aria-label')).toBe('About this note')
+        expect(icon.closest('[data-testid="safety-help-trigger"]')).not.toBeNull()
+        expect(helpShown('safety-rejected-other-version-help-text')).toBe(false)
+        vi.useFakeTimers()
+        icon.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }))
+        const open = () => helpShown('safety-rejected-other-version-help-text')
+            && document.querySelector('[data-testid="safety-rejected-other-version-help-text"]')!.textContent === S4
+        expect(await sampleShown(open, 300, 1000, 100)).toEqual(Array(8).fill(true))
+        w.unmount()
+    })
+
+    it('v4 the accept dialog shows s1; the Accept button and comment rule are as without the field', async () => {
+        for (const levelChange of ['UPGRADE', 'DOWNGRADE']) {
+            const states: any[] = []
+            for (const over of [{ rejectedOnOtherVersion: hint(0) }, {}]) {
+                query.mockReset()
+                const w = await mounted([row(over)], { ctx: context({ levelChange }) })
+                const m = await openAccept(w)
+                const alert = m.find('[data-testid="safety-accept-rejected-other-version"]')
+                if ('rejectedOnOtherVersion' in over) expect(alert.text()).toBe(S1)
+                else expect(alert.exists()).toBe(false)
+                states.push({
+                    disabled: modalButton(m, 'Accept').attributes('disabled') !== undefined,
+                    commentLabel: m.findAll('label').map((l: any) => l.text()).find((t: string) => t.startsWith('Comment'))
+                })
+                w.unmount()
+            }
+            expect(states[0]).toEqual(states[1])
+            expect(states[0].disabled).toBe(levelChange === 'DOWNGRADE')
+        }
+    })
+
+    it('v5 a backend without the field: rows render without notes, no error; a transport error still shows', async () => {
+        const rows = [row({ uuid: 'a' }), row({ uuid: 'b', componentPurl: 'pkg:generic/acme/other@2.0.0' })]
+        driftBackend(rows)
+        const inbox = mountWith({})
+        await flushPromises()
+        expect(inbox.text()).toContain('pkg:generic/acme/other@2.0.0')
+        expect(levelCells(inbox).length).toBe(2)
+        expect(inbox.find(NOTE).exists()).toBe(false)
+        expect(Swal.fire).not.toHaveBeenCalled()
+        inbox.unmount()
+
+        driftBackend(rows)
+        const release = mountWith(RELEASE.props)
+        await flushPromises()
+        expect(levelCells(release).length).toBe(2)
+        expect(release.find(NOTE).exists()).toBe(false)
+        expect(release.find('[data-testid="safety-proposals-load-error"]').exists()).toBe(false)
+        expect(Swal.fire).not.toHaveBeenCalled()
+        release.unmount()
+
+        query.mockReset()
+        query.mockRejectedValue(new Error('Failed to fetch'))
+        const failedRelease = mountWith(RELEASE.props)
+        await flushPromises()
+        expect(failedRelease.find('[data-testid="safety-proposals-load-error"]').text())
+            .toContain('Could not load the proposals of this release:')
+        expect(query).toHaveBeenCalledTimes(1)
+        expect(Swal.fire).not.toHaveBeenCalled()
+        failedRelease.unmount()
+
+        query.mockReset()
+        query.mockRejectedValue(new Error('Failed to fetch'))
+        const failedInbox = mountWith({})
+        await flushPromises()
+        expect(query).toHaveBeenCalledTimes(1)
+        expect(Swal.fire).toHaveBeenCalledTimes(1)
+        expect(vi.mocked(Swal.fire).mock.calls[0][0]).toMatchObject({ titleText: 'Error!', icon: 'error' })
+        failedInbox.unmount()
+    })
+
+    it('v6 the core document sent after the refusal has no rejectedOnOtherVersion; the full one has it', async () => {
+        for (const [props, name] of [[{}, 'GetSafetyContextProposals'], [RELEASE.props, 'GetSafetyContextProposalsByRelease']] as const) {
+            query.mockReset()
+            driftBackend([row({})])
+            const w = mountWith(props)
+            await flushPromises()
+            const calls = callsOf(query, name)
+            expect(calls.length).toBe(2)
+            expect(bodyOf(calls[0].query)).toContain('rejectedOnOtherVersion { version level otherVersionCount }')
+            expect(bodyOf(calls[1].query)).not.toContain('rejectedOnOtherVersion')
+            expect(bodyOf(calls[1].query)).toContain('levelNormalized')
+            expect(calls[1].variables).toEqual(calls[0].variables)
+            expect(calls.map((c: any) => c.fetchPolicy)).toEqual(['network-only', 'network-only'])
+            w.unmount()
+        }
+    })
+
+    it('v7 the note wraps (no nowrap) and the Level column stays 120 wide, scroll-x unchanged', async () => {
+        const w = await mounted([row({ rejectedOnOtherVersion: hint(3) })], RELEASE)
+        const note = w.find(NOTE)
+        const style = note.attributes('style') ?? ''
+        expect(style).toContain('white-space: normal')
+        expect(style).toContain('word-break: break-word')
+        expect(style).not.toContain('nowrap')
+        for (let e: Element | null = note.element; e && e.tagName !== 'TD'; e = e.parentElement) {
+            expect(e.getAttribute('style') ?? '').not.toContain('nowrap')
+        }
+        expect(note.find('.n-tag').exists()).toBe(false)
+        const cols: any[] = w.findComponent(NDataTable).props('columns')
+        expect(cols.find((c: any) => c.key === 'levelRaw').width).toBe(120)
+        expect(w.findComponent(NDataTable).props('scrollX')).toBe(1500)
+    })
+})
