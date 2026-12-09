@@ -78,6 +78,7 @@ import io.reliza.model.ComponentData;
 import io.reliza.model.ComponentData.InputConditionGroup;
 import io.reliza.model.Deliverable;
 import io.reliza.model.DeliverableData;
+import io.reliza.model.ImportDispatchTiming;
 import io.reliza.model.OrganizationData;
 import io.reliza.model.PullRequestData;
 import io.reliza.model.ReleaseBranchScope;
@@ -123,11 +124,14 @@ import io.reliza.service.ArtifactService;
 import io.reliza.service.SbomUpdateGuard;
 import io.reliza.service.SbomWriteAuthority;
 import io.reliza.service.SbomWriteAuthorityService;
+import io.reliza.service.ImportAuthority;
+import io.reliza.service.ImportAuthorityService;
+import io.reliza.service.ImportOrigin;
 import io.reliza.service.SbomSupplierNames;
 import io.reliza.service.AuthorizationService;
 import io.reliza.service.ProgrammaticReleaseTargetService;
 import io.reliza.service.ProgrammaticReleaseTargetService.ProgrammaticReleaseTarget;
-import io.reliza.service.ProgrammaticReleaseTargetService.RbacKeyPolicy;
+import io.reliza.service.ReleaseService.DeferredImport;
 import io.reliza.service.ReleaseService.ProgrammaticArtifactTargets;
 import io.reliza.service.BranchService;
 import io.reliza.dto.ChangelogFindingKind;
@@ -255,6 +259,9 @@ public class ReleaseDatafetcher {
 
 	@Autowired
 	private SbomWriteAuthorityService sbomWriteAuthorityService;
+
+	@Autowired
+	private ImportAuthorityService importAuthorityService;
 
 	@Autowired
 	private ArtifactAttachmentGuard artifactAttachmentGuard;
@@ -1015,6 +1022,8 @@ public class ReleaseDatafetcher {
 
 	@PreAuthorize("isAuthenticated()")
 	@DgsData(parentType = "Mutation", field = "addReleaseManual")
+	// FDAW-99: a refusal (RelizaException) rolls the whole call back
+	@Transactional(rollbackFor = RelizaException.class)
 	public ReleaseData addRelease(DgsDataFetchingEnvironment dfe)  throws RelizaException {
 		JwtAuthenticationToken auth = (JwtAuthenticationToken) SecurityContextHolder.getContext().getAuthentication();
 		var oud = userService.getUserDataByAuth(auth);
@@ -1094,7 +1103,8 @@ public class ReleaseDatafetcher {
 		return new BulkLifecycleUpdateResult(bumped.size(), bumped);
 	}
 	
-	@Transactional
+	// FDAW-87: a refusal (RelizaException) rolls the whole request back
+	@Transactional(rollbackFor = RelizaException.class)
 	@PreAuthorize("isAuthenticated()")
 	@DgsData(parentType = "Mutation", field = "updateRelease")
 	public ReleaseData updateRelease(DgsDataFetchingEnvironment dfe) throws RelizaException {
@@ -1405,7 +1415,8 @@ public class ReleaseDatafetcher {
 	}
 
 	@DgsData(parentType = "Mutation", field = "addReleaseProgrammatic")
-	@Transactional
+	// FDAW-87: a refusal (RelizaException) rolls the whole request back
+	@Transactional(rollbackFor = RelizaException.class)
 	public ReleaseData addReleaseProgrammatic(DgsDataFetchingEnvironment dfe) throws IOException, RelizaException, Exception {
 		DgsWebMvcRequestData requestData = (DgsWebMvcRequestData) DgsContext.getRequestData(dfe);
 		var servletWebRequest = (ServletWebRequest) requestData.getWebRequest();
@@ -1436,6 +1447,7 @@ public class ReleaseDatafetcher {
 	 * files already uploaded to external storage (PFA-1).
 	 */
 	@DgsData(parentType = "Mutation", field = "addReleasesProgrammatic")
+	// PFA-1: any exception rolls the whole batch back (covers FDAW-87's refusal, RelizaException)
 	@Transactional(rollbackFor = Exception.class)
 	public List<ReleaseData> addReleasesProgrammatic(DgsDataFetchingEnvironment dfe) throws IOException, RelizaException, Exception {
 		DgsWebMvcRequestData requestData = (DgsWebMvcRequestData) DgsContext.getRequestData(dfe);
@@ -1459,6 +1471,25 @@ public class ReleaseDatafetcher {
 		// given feature set).
 		ossReleaseService.autoIntegrateProductsForBatch(created);
 		return created;
+	}
+
+	/**
+	 * Authorize a programmatic write to an existing component: an RBAC key by RESOURCE / COMPONENT /
+	 * WRITE on it, any other key by the historic types (COMPONENT, ORGANIZATION_RW). Called for a
+	 * component the first resolution found, and for one the second resolution under the creation
+	 * lock found (TPF-275 D4).
+	 */
+	private AuthorizationResponse authorizeForExistingComponent(AuthHeaderParse ahp, ComponentData cd) throws RelizaException {
+		if (ahp.isRbacKey()) {
+			FreeformKeyVerification fkv = authorizationService.isFreeformKeyAuthorizedForObjectGraphQL(
+					ahp, PermissionFunction.RESOURCE, PermissionScope.COMPONENT, cd.getUuid(),
+					List.of(cd), CallType.WRITE);
+			AuthorizationResponse ar = AuthorizationResponse.initialize(InitType.ALLOW);
+			ar.setWhoUpdated(fkv.whoUpdated());
+			return ar;
+		}
+		return authorizationService.isApiKeyAuthorized(ahp, List.of(ApiTypeEnum.COMPONENT, ApiTypeEnum.ORGANIZATION_RW),
+				cd.getOrg(), CallType.WRITE, cd);
 	}
 
 	private ReleaseData createReleaseFromProgrammaticInput(Map<String, Object> progReleaseInput, String path,
@@ -1491,15 +1522,15 @@ public class ReleaseDatafetcher {
 				componentService.resolveComponentResolutionFromInput(progReleaseInput, authCtx);
 		switch (componentResolution.status()) {
 			case FOUND -> componentId = componentResolution.componentId();
-			case AMBIGUOUS -> throw new RelizaException("Component cannot be resolved: " + componentResolution.detail());
+			case AMBIGUOUS -> throw ComponentService.resolutionRefusal(componentResolution);
 			case NOT_FOUND -> {
 				Boolean createComponentIfMissing = (Boolean) progReleaseInput.get("createComponentIfMissing");
 				if (Boolean.TRUE.equals(createComponentIfMissing)) {
 					// Will create component after authorization is established
-					log.info("Component not found ({}), will create due to createComponentIfMissing flag",
-							componentResolution.detail());
+					ComponentService.logWillCreate(componentResolution);
 				} else {
-					throw new RelizaException("Component cannot be resolved: " + componentResolution.detail());
+					ComponentService.logResolutionFailed(componentResolution);
+					throw ComponentService.resolutionRefusal(componentResolution);
 				}
 			}
 		}
@@ -1509,23 +1540,12 @@ public class ReleaseDatafetcher {
 		String perspectiveStr = (String) progReleaseInput.get("perspective");
 		UUID perspectiveUuid = StringUtils.isNotEmpty(perspectiveStr) ? UUID.fromString(perspectiveStr) : null;
 
-		List<ApiTypeEnum> supportedApiTypes = Arrays.asList(ApiTypeEnum.COMPONENT, ApiTypeEnum.ORGANIZATION_RW);
 		Optional<ComponentData> ocd = (componentId != null) ? getComponentService.getComponentData(componentId) : Optional.empty();
 		RelizaObject ro = ocd.isPresent() ? ocd.get() : null;
 
 		AuthorizationResponse ar = AuthorizationResponse.initialize(InitType.FORBID);
 		if (null != ro) {
-			// Existing component. Accept the historic key types (COMPONENT, ORGANIZATION_RW),
-			// or a FREEFORM key whose permissions cover this component (org/perspective/component scope).
-			if (ahp.isRbacKey()) {
-				FreeformKeyVerification fkv = authorizationService.isFreeformKeyAuthorizedForObjectGraphQL(
-						ahp, PermissionFunction.RESOURCE, PermissionScope.COMPONENT, ro.getUuid(),
-						List.of(ro), CallType.WRITE);
-				ar = AuthorizationResponse.initialize(InitType.ALLOW);
-				ar.setWhoUpdated(fkv.whoUpdated());
-			} else {
-				ar = authorizationService.isApiKeyAuthorized(ahp, supportedApiTypes, ro.getOrg(), CallType.WRITE, ro);
-			}
+			ar = authorizeForExistingComponent(ahp, ocd.get());
 		} else if (perspectiveUuid != null) {
 			// Component will be created and assigned to a perspective. Required scope on the
 			// API key is WRITE on the perspective (FREEFORM keys), or any broader scope that
@@ -1573,12 +1593,6 @@ public class ReleaseDatafetcher {
 
 		// If component was not resolved, create it now (authorization was done earlier)
 		if (componentId == null) {
-			String vcsUri = (String) progReleaseInput.get("vcsUri");
-			String repoPath = (String) progReleaseInput.get("repoPath");
-			String vcsDisplayName = (String) progReleaseInput.get("vcsDisplayName");
-			String versionSchema = (String) progReleaseInput.get("createComponentVersionSchema");
-			String featureBranchVersionSchema = (String) progReleaseInput.get("createComponentFeatureBranchVersionSchema");
-			String componentNameOverride = (String) progReleaseInput.get("createComponentName");
 			// Extract vcsType from sourceCodeEntry if provided
 			VcsType vcsType = null;
 			@SuppressWarnings("unchecked")
@@ -1589,14 +1603,24 @@ public class ReleaseDatafetcher {
 					vcsType = VcsType.resolveStringToType(vcsTypeStr);
 				}
 			}
-			ComponentData newComponent = componentService.createComponentFromVcsUri(authOrgUuid, vcsUri, repoPath, vcsDisplayName, vcsType, versionSchema, featureBranchVersionSchema, componentNameOverride, ar.getWhoUpdated());
-			componentId = newComponent.getUuid();
-			if (perspectiveUuid != null) {
-				componentService.setPerspectives(componentId, List.of(perspectiveUuid), ar.getWhoUpdated());
-				ocd = getComponentService.getComponentData(componentId);
-			} else {
-				ocd = Optional.of(newComponent);
+			// A refused creation is a client error nothing else logs (TPF-250):
+			// log it once with the call's facts and rethrow the same exception.
+			ComponentService.AutoCreateResult created;
+			try {
+				created = componentService.createComponentIfStillMissing(progReleaseInput, authCtx, perspectiveUuid, vcsType,
+						ar.getWhoUpdated());
+			} catch (RelizaException e) {
+				ComponentService.logAutoCreateFailed(componentResolution, authOrgUuid, e);
+				throw e;
 			}
+			if (created.outcome() == ComponentService.AutoCreateOutcome.FOUND_EXISTING) {
+				// Another call created it while this one waited for the lock (TPF-275 D4): authorized
+				// to create says nothing about writing a component another call made, so authorize
+				// as for any existing component before anything is written; a perspective is ignored.
+				ar = authorizeForExistingComponent(ahp, created.component());
+			}
+			componentId = created.component().getUuid();
+			ocd = Optional.of(created.component());
 		}
 		
 		BranchData bd = resolveAddReleaseProgrammaticBranchData(componentId, (String) progReleaseInput.get(CommonVariables.BRANCH_FIELD),
@@ -1737,6 +1761,8 @@ public class ReleaseDatafetcher {
 		}
 		// Declared licence override (SCORE-39 ADR-1), validated by createRelease.
 		releaseDtoBuilder.licenseExpression((String) progReleaseInput.get("licenseExpression"));
+		// The displayed version (FDAW-74 3.2), normalized by createRelease; omitted stays null (unchanged on a rebuild).
+		releaseDtoBuilder.displayedVersion((String) progReleaseInput.get("displayedVersion"));
 		try {
 			releaseDtoBuilder.version(version)
 							.inboundDeliverables(inboundDeliverables)
@@ -1872,14 +1898,12 @@ public class ReleaseDatafetcher {
 		SourceCodeEntryData targetSce = (toSce || null != createArtifactInput.sce())
 				? releaseService.resolveReleaseSourceCodeEntry(rd, (String) artifactInput.get("sce")) : null;
 
-		MultipartFile multipartFile = null;
-		if (artifact != null && artifact.containsKey("file")) {
-			multipartFile = (MultipartFile) artifact.get("file");
-			
-		}
+		// TPF-281 (D3): the backstop refuses a marker beside a file the multipart resolver did not unpack
+		MultipartFile multipartFile = null == artifact ? null : UnpackedUpload.fileOf(artifact);
 
-		if (artifact != null && multipartFile != null) {
-			artifact.remove("file");
+		if (artifact != null) {
+			artifact.remove(CommonVariables.ARTIFACT_FILE_FIELD);
+			artifact.remove(CommonVariables.FILE_COMPRESSION_FIELD);
 		}
 
 		if (null == artifact) throw new RelizaException("artifactInput.artifact: required");
@@ -1957,9 +1981,14 @@ public class ReleaseDatafetcher {
 
 		if (multipartFile != null) {
 			artDto.setOrg(rd.getOrg());
+			// FDAW-5 (C4a): a new version of a row of this release's own inventory names the release, so
+			// an upload that would replace a row a package version of it pins is refused before it is
+			// retained; the deliverable and source code entry lists hold nothing a version pins.
+			UUID replacingOn = (null != inputArtifactUuid && !toDeliverable && !toSce) ? rd.getUuid() : null;
 			try {
 				artId = artifactService.uploadArtifact(artDto, multipartFile.getResource(),  new RebomOptions(cd.getName(), od.getName(), rd.getVersion(), belongsTo, hash, artDto.getStripBom(), purl)
-						.withSupplierName(supplierName), sbomWriteAuthorityService.forUser(oud.get(), rd.getOrg()), wu);
+						.withSupplierName(supplierName), sbomWriteAuthorityService.forUser(oud.get(), rd.getOrg()), wu,
+						replacingOn);
 			} catch (SbomUpdateNotPermittedException e) {
 				// Nothing of the release is written before the upload, so the record's own
 				// transaction does not wait on this one (SCORE-47 ADR-14).
@@ -2021,7 +2050,12 @@ public class ReleaseDatafetcher {
 						artDto.getType(), artId, e.getMessage());
 				}
 				if (content != null) {
-					importRegistry.dispatchAndRecord(artId, artDto, rd, belongsTo, content, wu);
+					// SAFE-1 REQ-100/REQ-104: the signed-in user's own authority decides what takes
+					// effect; the binding decides the issuer class.
+					ImportOrigin origin = releaseService.importOrigin(belongsTo, rd,
+							toDeliverable ? targetDeliverable.getUuid() : null);
+					ImportAuthority importAuthority = importAuthorityService.forUser(oud.get(), rd.getOrg());
+					importRegistry.dispatchAndRecord(artId, artDto, rd, origin, content, importAuthority, wu);
 				}
 			}
 		}
@@ -2075,7 +2109,7 @@ public class ReleaseDatafetcher {
 		// of the authorized component, in the key's org; anything else reads "not found".
 		ProgrammaticReleaseTarget target = programmaticReleaseTargetService.resolveProgrammaticReleaseTarget(ahp,
 				(String) addArtifactInput.get(CommonVariables.COMPONENT_FIELD),
-				(String) addArtifactInput.get(CommonVariables.RELEASE_FIELD), version, null, RbacKeyPolicy.ACCEPTED);
+				(String) addArtifactInput.get(CommonVariables.RELEASE_FIELD), version, null);
 		ReleaseData rd = target.release();
 		ComponentData cd = target.component();
 		WhoUpdated wu = target.whoUpdated();
@@ -2095,17 +2129,33 @@ public class ReleaseDatafetcher {
 		ProgrammaticArtifactTargets targets = releaseService.resolveProgrammaticArtifactTargets(addArtifactInput, rd);
 		// Rule B reads the calling key's own rights on every upload below (SCORE-52 ADR-2).
 		SbomWriteAuthority authority = sbomWriteAuthorityService.forKey(vk.principal(), cd.getOrg());
+		// What an import may make take effect is the calling key's own Finding Analysis write (SAFE-1 REQ-100).
+		ImportAuthority importAuthority = importAuthorityService.forKey(vk.principal(), cd.getOrg());
+
+		// A call that attaches a BOM imports its SAFETY_CONTEXT documents after every part has
+		// committed its attach and the release's reconcile marker, so their levels wait for the
+		// reconcile instead of matching the previous inventory (SAFE-3 REQ-301).
+		ImportDispatchTiming timing = targets.attachesInventory()
+				? ImportDispatchTiming.AFTER_ALL_PARTS : ImportDispatchTiming.IN_PART;
+		List<DeferredImport> deferred = new ArrayList<>();
 
 		// Delegate artifact processing to service layer
 		try {
-			releaseService.processReleaseArtifacts(targets.releaseArtifacts(), rd, cd, od, version, authority, wu);
-			releaseService.processDeliverableArtifacts(targets.deliverableArtifacts(), rd, cd, od, version, authority, wu);
-			releaseService.processSceArtifacts(targets.sceArtifacts(), rd, cd, od, version, authority, wu);
+			deferred.addAll(releaseService.processReleaseArtifacts(targets.releaseArtifacts(), rd, cd, od, version,
+					authority, importAuthority, timing, wu));
+			deferred.addAll(releaseService.processDeliverableArtifacts(targets.deliverableArtifacts(), rd, cd, od, version,
+					authority, importAuthority, timing, wu));
+			deferred.addAll(releaseService.processSceArtifacts(targets.sceArtifacts(), rd, cd, od, version,
+					authority, importAuthority, timing, wu));
 		} catch (SbomUpdateNotPermittedException e) {
 			// The refused part's own transaction has rolled back; the earlier parts stay. Recorded
 			// on the release in its own transaction (SCORE-47 ADR-14).
 			sbomUpdateGuard.recordRefusal(rd.getUuid(), cd.getUuid(), e, wu);
 			throw e;
+		} finally {
+			// Only the parts that returned (and so committed) added to the list; a refused or failed
+			// part's rolled-back artifacts are never dispatched.
+			releaseService.dispatchDeferredImports(deferred, rd, importAuthority, wu);
 		}
 		
 		// Reconcile merged SBOM, from the release as stored once the attach is committed

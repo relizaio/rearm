@@ -228,13 +228,16 @@ public class TeaSurfaceArtifactExternalIntegrationTest extends TeaSurfaceArtifac
 			for (TeaLogCapture c : List.of(service, controller, responses)) assertEquals(0, c.withThrowable());
 		}
 
-		// the control: hosted bytes that cannot be read stay a 500 with one ERROR and no row
+		// the control: hosted bytes that cannot be read are a 503 without a body (FDAW-79 3.3: the rig's read fails
+		// with a RelizaException, which is Unreadable), with one ERROR and no row
 		Art nosig = w.pub().nosig();
 		retained.remove(nosig.sha256());
 		ZonedDateTime control = ZonedDateTime.now();
 		try (TeaLogCapture logs = TeaLogCapture.of(TeaArtifactSurfaceService.class)) {
-			assertNotTeaError(get(url(w, nosig, String.valueOf(nosig.revision()), "/download"), null), 500, "Internal Server Error",
-					"a hosted blob that is gone");
+			HttpResponse<String> unreadable = get(url(w, nosig, String.valueOf(nosig.revision()), "/download"), null);
+			assertEquals(503, unreadable.statusCode(), "a hosted blob that cannot be read: " + unreadable.body());
+			assertEquals("", unreadable.body());
+			assertEquals("no-store", header(unreadable, "Cache-Control"));
 			assertEquals(1, logs.errors().size(), logs.errors().toString());
 		}
 		assertEquals(List.of(), awaitTeaDownloads(control, 1));

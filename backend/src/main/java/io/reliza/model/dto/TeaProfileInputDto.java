@@ -10,6 +10,7 @@ import java.util.UUID;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
 import io.reliza.model.ReleaseData.ReleaseLifecycle;
+import io.reliza.model.TeaProfileData.TeaAutoPublish;
 import io.reliza.model.TeaProfileData.TeaComponentProfileMode;
 import io.reliza.model.TeaProfileData.TeaProductComponents;
 import io.reliza.model.TeaProfileData.TeaPublishing;
@@ -44,4 +45,6 @@ public class TeaProfileInputDto {
 	private String teiDomain;
 	/** The names of the SBOM profiles to publish (task TEA-27); none on a FOLLOW_PERSPECTIVE row. */
 	private List<String> profiles;
+	/** Publish at shipped (task FDAW-36); optional, absent stores DISABLED. */
+	private TeaAutoPublish autoPublish;
 }

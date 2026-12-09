@@ -17,7 +17,7 @@ on this server".
 ## What a score is
 
 ::: tip A scoring profile is not an SBOM profile
-A scoring profile (`cisa-2026`, `fda`) is a list of required SBOM content the score checks against; it is not an SBOM profile, which is a named recipe for generating an aggregated SBOM (see [SBOM profiles](../tea/#sbom-profiles)). An export generated with any SBOM profile can be scored.
+A scoring profile (`cisa-2026`, `fda-premarket`) is a list of required SBOM content the score checks against; it is not an SBOM profile, which is a named recipe for generating an aggregated SBOM (see [SBOM profiles](../tea/#sbom-profiles)). An export generated with any SBOM profile can be scored.
 :::
 
 A score report has one section per **profile** (a published list of required SBOM content). For
@@ -28,7 +28,7 @@ each profile it gives:
   **READY**;
 - a **score** from 0 to 100: over the REQUIRED checks that passed or failed, the average share of
   what passed (for a component check, the share of components that have the field), rounded
-  down, so 100 means every such check passed in full; shown as "—" when there is no such check;
+  down, so 100 means every such check passed in full; shown as a dash when there is no such check;
 - the **checks**, each with a status:
   - **PASS**: the document has what the check asks for;
   - **FAIL**: it does not, for the document or for the components listed;
@@ -47,7 +47,7 @@ ReARM scores both profiles on every request.
 | Profile | What it checks | Source |
 |---|---|---|
 | `cisa-2026` | The 17 data fields of the CISA 2026 Minimum Elements, Table 1 | CISA et al., [2026 Minimum Elements for a Software Bill of Materials (SBOM)](https://www.cisa.gov/sites/default/files/2026-07/2026_cisa_sbom_minimum_elements_508c.pdf), version 2.1, 2026-07-29 |
-| `fda` | The NTIA 2021 baseline attributes (author, timestamp, supplier, component name, version, hash, unique identifier, relationship) plus each component's **level of support** and **end-of-support date** | FDA, [Cybersecurity in Medical Devices: Quality Management System Considerations and Content of Premarket Submissions](https://www.fda.gov/media/119933/download), section V.A.4(b), 2026-02-03; baseline from NTIA, [Framing Software Component Transparency, second edition](https://www.ntia.gov/files/ntia/publications/ntia_sbom_framing_2nd_edition_20211021.pdf), section 2.2, 2021-10-21 |
+| `fda-premarket` | The NTIA 2021 baseline attributes (author, timestamp, supplier, component name, version, hash, unique identifier, relationship) plus each component's **level of support** and **end-of-support date** | FDA, [Cybersecurity in Medical Devices: Quality Management System Considerations and Content of Premarket Submissions](https://www.fda.gov/media/119933/download), section V.A.4(b), 2026-02-03; baseline from NTIA, [Framing Software Component Transparency, second edition](https://www.ntia.gov/files/ntia/publications/ntia_sbom_framing_2nd_edition_20211021.pdf), section 2.2, 2021-10-21 |
 
 The FDA level of support and end-of-support date are read from the properties ReARM writes into
 an export when it includes support metadata (`reliza:support:levelOfSupport` and
@@ -60,24 +60,35 @@ releases; in any release, the root of an SBOM attached to the release itself, wh
 folds into the release's node.
 The export with support metadata marks each of them `reliza:support:selfComponent` = `true`, and
 the report says how many it left out under `selfComponentsSkipped` on each of the two checks; the
-**Score** dialog shows the same number under the check. The coverage gauge and bulk attestation
+report **Check this export** opens shows the same number under the check. The coverage gauge and bulk attestation
 leave the same entries out, so you attest third-party components only. An export or score without
 support metadata carries no marker, and the two checks fail every component as before.
+
+The `fda-premarket` checks are listed in [FDA checker rules](./fda-checker-rules), a list with a rule set
+number. A JSON report names the number in the `ruleSetVersion` of its `fda-premarket` profile. A Final
+version of a regulatory package keeps the engine's report in its **Check report** part, under `engineReport`: the rule set that
+judged the version is the `ruleSetVersion` of the entry of `engineReport.profiles` whose `key` is
+`fda-premarket`, or `fda` in an older report. A part without that `ruleSetVersion` was made by an engine
+older than rule set 1; the version's checker version names that engine. The `ruleSetVersion` of the version's check summary is another number: it numbers ReARM's
+readiness rules. **Re-run check** shows the stored and the fresh report, each headed with the checker
+version that made it and, when its `fda-premarket` profile names one, its FDA checker rule set.
+Rule set 3 is rule set 2 with the profile's new name: no check changed. For the `fda-premarket` profile the
+FDA checker rules page is the authority: where this page and the list differ, the list is right.
 
 ## Where to score
 
 ### The release BOM export
 
 Open a release, click the export icon, choose **SBOM** and the **CycloneDX 1.6 (JSON)** format, set
-the options as you would for the export, and click **Score** (beside **Export**). The report opens
+the options as you would for the export, and click **Check this export** (beside **Export**). The report opens
 in the same dialog.
 
 The score is of exactly the document **Export** would give you with the same options: SBOM
 configuration, structure, top-level dependencies only, ignore optional dependencies, the coverage
 type filter, the support and internal metadata options and **Leave out file components** all change
-the scored document. Scoring applies to JSON SBOM exports only; for CSV and Excel the button is
-disabled. If you change an option after scoring, the dialog says "Options changed; score again"
-until you score again.
+the scored document. The check applies to JSON SBOM exports only; for CSV and Excel the button is
+disabled. If you change an option after a check, the dialog says "Options changed; check again"
+until you check again.
 
 With **Leave out file components** on, the score is of the document the dialog would export,
 without the file components; the report's `componentsSkipped` is the CLI flag's count (see
@@ -107,7 +118,7 @@ before INFO. Its columns:
 | **Status** | PASS, FAIL, NOT ASSESSED or ERROR |
 | **Check** | The check's title and its id; for a failed check the engine's note and the **remedy**, for a check not assessed the reason, for an error the engine's message |
 | **Level** | REQUIRED or INFO |
-| **Result** | Passed out of total (components for a component check, 1 for a document check); "—" when not assessed or in error |
+| **Result** | Passed out of total (components for a component check, 1 for a document check); a dash when not assessed or in error |
 | **Reference** | The section of the source document the check comes from |
 
 A failed component check expands to the list of failing components (the purl or name of each,
@@ -150,17 +161,19 @@ The same engine is in the [ReARM CLI](../integrations/rearmcli), and runs locall
 and no credentials:
 
 ```bash
-rearm bomutils score -f <sbom file> --profile cisa-2026 --profile fda --format json
+rearm bomutils score -f <sbom file> --profile cisa-2026 --profile fda-premarket --format json
 ```
 
 - `-f` the SBOM file (CycloneDX JSON or XML 1.0 to 1.7, SPDX JSON, YAML or tag-value 2.1 to 2.3);
   without it, standard input;
-- `--profile` repeatable: `cisa-2026` (the default), `ntia-2021` or `fda`;
+- `--profile` repeatable: `cisa-2026` (the default), `ntia-2021` or `fda-premarket` (the older name `fda` still works);
 - `--format` `text` (the default) or `json`; the JSON report is the document the UI shows;
 - `--fail-on-not-ready` exits 3 when a requested profile is NOT_READY or UNKNOWN (the report is
   still written), for use as a CI gate;
-- `--skip-files` (from the release of the CLI that adds it) leaves `type: file` components out of
-  the per-component checks and records that in the report.
+- `--skip-files` leaves `type: file` components out of the per-component checks and records that in
+  the report (CISA 2026 Coverage allows excluding non-code files);
+- `--signature-key` verifies the root JSF signature with this public key (a PEM, JWK or JWKS file);
+  the CISA 2026 signature check then passes only when the signature verifies with it.
 
 Exit codes: 0 scored, whatever the verdict; 1 unsupported or unparsable input; 2 unknown
 `--profile` or `--format` value; 3 with `--fail-on-not-ready`, as above.

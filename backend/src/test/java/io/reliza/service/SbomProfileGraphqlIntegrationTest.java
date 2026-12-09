@@ -8,10 +8,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -71,6 +73,18 @@ public class SbomProfileGraphqlIntegrationTest extends TeaProfileGraphqlIntegrat
 			+ " sbomProfilesProgrammatic(scope: $s, object: $ob) { uuid name org } }";
 	private static final String EFFECTIVE_KEY = "query($s: SettingsScope!, $ob: ID, $n: String!) {"
 			+ " sbomProfileEffectiveProgrammatic(scope: $s, object: $ob, name: $n) { status source profile { uuid org } } }";
+	/** FDAW-19: the four fields and the alias, as each read serves them. */
+	private static final String KNOBS = "componentScope optionalDependencies excludedScope personalData localPaths";
+	private static final String GET_KNOBS = "query($o: ID!, $s: SettingsScope!, $ob: ID, $n: String!) {"
+			+ " sbomProfile(org: $o, scope: $s, object: $ob, name: $n) { uuid " + KNOBS + " } }";
+	private static final String EFFECTIVE_KNOBS = "query($o: ID!, $s: SettingsScope!, $ob: ID, $n: String!) {"
+			+ " sbomProfileEffective(org: $o, scope: $s, object: $ob, name: $n) { status source"
+			+ " profile { uuid org name dependencyDepth structure supportMetadata internalMetadata " + KNOBS + " } } }";
+	private static final String LIST_KEY_KNOBS = "query($s: SettingsScope!, $ob: ID) {"
+			+ " sbomProfilesProgrammatic(scope: $s, object: $ob) { uuid name " + KNOBS + " } }";
+	private static final String EFFECTIVE_KEY_KNOBS = "query($s: SettingsScope!, $ob: ID, $n: String!) {"
+			+ " sbomProfileEffectiveProgrammatic(scope: $s, object: $ob, name: $n) { status source"
+			+ " profile { uuid org name " + KNOBS + " } } }";
 
 	@Autowired private ApiKeyService apiKeyService;
 	@Autowired private SbomProfileRepository sbomProfileRepository;
@@ -78,7 +92,10 @@ public class SbomProfileGraphqlIntegrationTest extends TeaProfileGraphqlIntegrat
 	private static Map<String, Object> recipe(Object... changes) {
 		Map<String, Object> p = new LinkedHashMap<>();
 		p.put("dependencyDepth", "FULL");
-		p.put("optionalDependencies", "INCLUDE");
+		p.put("componentScope", "ALL");
+		p.put("excludedScope", "EXCLUDE");
+		p.put("personalData", "EXCLUDE");
+		p.put("localPaths", "EXCLUDE");
 		p.put("structure", "FLAT");
 		p.put("sources", List.of("DELIVERABLE", "RELEASE", "SOURCE_CODE"));
 		p.put("excludedCoverage", List.of("DEV", "TEST"));
@@ -184,9 +201,13 @@ public class SbomProfileGraphqlIntegrationTest extends TeaProfileGraphqlIntegrat
 
 		List<Map<String, Object>> catalog = ok(exec(admin, CATALOG_SBOM, "o", s(org.getUuid()), "s", "COMPONENT", "ob",
 				s(c.getUuid())), "sbomProfileCatalog");
-		assertEquals(List.of("default", "premarket"), catalog.stream().map(e -> e.get("name")).toList());
-		assertEquals("PERSPECTIVE", at(catalog.get(1), "resolution.source"));
-		assertEquals("DEFAULT", at(catalog.get(0), "resolution.source"));
+		// FDAW-19: the built-in fda is in every ReARM Pro catalog
+		assertEquals(List.of("default", "fda", "premarket"), catalog.stream().map(e -> e.get("name")).toList());
+		Map<String, Map<String, Object>> byName = new LinkedHashMap<>();
+		catalog.forEach(e -> byName.put((String) e.get("name"), e));
+		assertEquals("PERSPECTIVE", at(byName.get("premarket"), "resolution.source"));
+		assertEquals("DEFAULT", at(byName.get("default"), "resolution.source"));
+		assertEquals("DEFAULT", at(byName.get("fda"), "resolution.source"));
 
 		Map<String, Object> above = ok(effective(admin, org, "ORGANIZATION", null, "premarket"), "sbomProfileEffective");
 		assertEquals("NOT_FOUND", above.get("status"));
@@ -194,7 +215,7 @@ public class SbomProfileGraphqlIntegrationTest extends TeaProfileGraphqlIntegrat
 		assertNull(above.get("source"));
 		List<Map<String, Object>> orgCatalog = ok(exec(admin, CATALOG_SBOM, "o", s(org.getUuid()), "s", "ORGANIZATION"),
 				"sbomProfileCatalog");
-		assertEquals(List.of("default"), orgCatalog.stream().map(e -> e.get("name")).toList());
+		assertEquals(List.of("default", "fda"), orgCatalog.stream().map(e -> e.get("name")).toList());
 	}
 
 	@Test
@@ -349,5 +370,171 @@ public class SbomProfileGraphqlIntegrationTest extends TeaProfileGraphqlIntegrat
 				"sbomProfileEffectiveProgrammatic");
 		assertEquals("DEFAULT", foreignDefault.get("source"));
 		assertEquals(other.getUuid().toString(), at(foreignDefault, "profile.org"));
+	}
+
+	// ---------------------------------------------------------------- FDAW-19 rows 13 and 30
+
+	/** The derived alias reads as componentScope says: ALL is INCLUDE, RUNTIME_ONLY is EXCLUDE. */
+	private static void assertAliasConsistent(Object profile) {
+		@SuppressWarnings("unchecked")
+		Map<String, Object> p = (Map<String, Object>) profile;
+		assertEquals("RUNTIME_ONLY".equals(p.get("componentScope")) ? "EXCLUDE" : "INCLUDE",
+				p.get("optionalDependencies"), p.toString());
+	}
+
+	@Test
+	public void theFourFieldsAndTheAliasSaveAndReadBackConsistently() throws RelizaException {
+		Organization org = testInitializer.obtainOrganization();
+		UserData admin = admin(org);
+		String o = s(org.getUuid());
+		ok(saveSbom(admin, org, "ORGANIZATION", null, "default", recipe("componentScope", "RUNTIME_ONLY",
+				"excludedScope", "INCLUDE", "personalData", "EXCLUDE", "localPaths", "INCLUDE")), "saveSbomProfile");
+		Map<String, Object> got = ok(exec(admin, GET_KNOBS, "o", o, "s", "ORGANIZATION", "n", "default"), "sbomProfile");
+		assertEquals("RUNTIME_ONLY", got.get("componentScope"));
+		assertEquals("EXCLUDE", got.get("optionalDependencies"));
+		assertEquals("INCLUDE", got.get("excludedScope"));
+		assertEquals("EXCLUDE", got.get("personalData"));
+		assertEquals("INCLUDE", got.get("localPaths"));
+		Map<String, Object> eff = ok(exec(admin, EFFECTIVE_KNOBS, "o", o, "s", "ORGANIZATION", "n", "default"),
+				"sbomProfileEffective");
+		assertEquals("RUNTIME_ONLY", at(eff, "profile.componentScope"));
+		assertAliasConsistent(eff.get("profile"));
+
+		// the alias alone is mapped (one release); both sent is refused and nothing changes
+		Map<String, Object> alias = recipe("optionalDependencies", "INCLUDE");
+		alias.remove("componentScope");
+		ok(saveSbom(admin, org, "ORGANIZATION", null, "premarket", alias), "saveSbomProfile");
+		Map<String, Object> viaAlias = ok(exec(admin, GET_KNOBS, "o", o, "s", "ORGANIZATION", "n",
+				LicensingConstants.isOssEdition() ? "default" : "premarket"), "sbomProfile");
+		assertEquals("ALL", viaAlias.get("componentScope"));
+		assertEquals("INCLUDE", viaAlias.get("optionalDependencies"));
+		int rows = sbomProfileRepository.listByOrg(org.getUuid()).size();
+		failsWith(saveSbom(admin, org, "ORGANIZATION", null, "other", recipe("optionalDependencies", "EXCLUDE")),
+				"send componentScope, not optionalDependencies");
+		assertEquals(rows, sbomProfileRepository.listByOrg(org.getUuid()).size(), "nothing stored");
+	}
+
+	@Test
+	public void theBuiltInFdaResolvesOnProAndIsInTheCatalog() throws RelizaException {
+		assumeFalse(LicensingConstants.isOssEdition(), "the built-in fda is ReARM Pro");
+		Organization org = testInitializer.obtainOrganization();
+		UserData admin = admin(org);
+		Map<String, Object> eff = ok(exec(admin, EFFECTIVE_KNOBS, "o", s(org.getUuid()), "s", "ORGANIZATION", "n", "fda"),
+				"sbomProfileEffective");
+		assertEquals("RESOLVED", eff.get("status"));
+		assertEquals("DEFAULT", eff.get("source"));
+		assertNull(at(eff, "profile.uuid"), "the built-in has no row");
+		assertEquals("FULL", at(eff, "profile.dependencyDepth"));
+		assertEquals("RUNTIME_ONLY", at(eff, "profile.componentScope"));
+		assertEquals("FLAT", at(eff, "profile.structure"));
+		assertEquals("EXCLUDE", at(eff, "profile.internalMetadata"));
+		assertEquals("EXCLUDE", at(eff, "profile.supportMetadata"), "INCLUDE reads EXCLUDE while the switch is off");
+		for (String k : List.of("excludedScope", "personalData", "localPaths")) {
+			assertEquals("EXCLUDE", at(eff, "profile." + k), k);
+		}
+		assertAliasConsistent(eff.get("profile"));
+		List<Map<String, Object>> catalog = ok(exec(admin, CATALOG_SBOM, "o", s(org.getUuid()), "s", "ORGANIZATION"),
+				"sbomProfileCatalog");
+		assertTrue(catalog.stream().anyMatch(e -> "fda".equals(e.get("name"))
+				&& "DEFAULT".equals(at(e, "resolution.source"))), catalog.toString());
+	}
+
+	@Test
+	public void theBuiltInFdaIsNotFoundOnCe() throws RelizaException {
+		assumeTrue(LicensingConstants.isOssEdition(), "ReARM CE has no built-in fda");
+		Organization org = testInitializer.obtainOrganization();
+		UserData admin = admin(org);
+		Map<String, Object> eff = ok(effective(admin, org, "ORGANIZATION", null, "fda"), "sbomProfileEffective");
+		assertEquals("NOT_FOUND", eff.get("status"));
+		assertNull(eff.get("profile"));
+		assertEquals("NOT_FOUND", at(ok(asKey(readKey(org.getUuid()), EFFECTIVE_KEY, "s", "ORGANIZATION", "n", "fda"),
+				"sbomProfileEffectiveProgrammatic"), "status"));
+	}
+
+	@Test
+	public void aReaderCannotWidenARecipeAndAComponentAdminCannotSaveAtTheOrganization() throws RelizaException {
+		Organization org = testInitializer.obtainOrganization();
+		Component c = component(org);
+		UserData reader = reader(org);
+		UserData componentAdmin = user(org, PermissionScope.COMPONENT, c.getUuid());
+		int rows = sbomProfileRepository.listByOrg(org.getUuid()).size();
+		assertFalse(saveSbom(reader, org, "ORGANIZATION", null, "default", recipe("personalData", "INCLUDE"))
+				.getErrors().isEmpty(), "a READ user's save is refused");
+		assertFalse(saveSbom(componentAdmin, org, "ORGANIZATION", null, "premarket", recipe()).getErrors().isEmpty(),
+				"a component admin is refused at the organization");
+		assertEquals(rows, sbomProfileRepository.listByOrg(org.getUuid()).size(), "nothing stored");
+	}
+
+	@Test
+	public void anOrganizationAdminCannotSaveFda() throws RelizaException {
+		assumeFalse(LicensingConstants.isOssEdition(), "only ReARM Pro reserves the name");
+		Organization org = testInitializer.obtainOrganization();
+		failsWith(saveSbom(admin(org), org, "ORGANIZATION", null, "fda", recipe()), "The name fda is reserved for the"
+				+ " built-in SBOM profile, which cannot be changed. Save a copy under another name.");
+		assertTrue(sbomProfileRepository.listByOrg(org.getUuid()).isEmpty(), "nothing stored");
+	}
+
+	/** A FREEFORM key whose one permission is READ on {@code component} (FDAW-45 3.6). */
+	private ApiKey componentReadKey(UUID org, UUID component) throws RelizaException {
+		ApiKey key = apiKeyService.createObjectApiKey(org, ApiTypeEnum.FREEFORM, org, UUID.randomUUID().toString(),
+				"fdaw19 component reader", WU);
+		apiKeyService.setPermissionsOnApiKey(key.getUuid(), null, List.of(new PermissionDto(org,
+				PermissionScope.COMPONENT, component, PermissionType.READ_ONLY, Set.of(PermissionFunction.RESOURCE), null)),
+				WU);
+		return apiKeyService.getApiKey(key.getUuid()).orElseThrow();
+	}
+
+	@Test
+	public void theThreeKeysReadTheBuiltInFdaWithinTheirBoundaries() throws RelizaException {
+		assumeFalse(LicensingConstants.isOssEdition(), "the built-in fda and perspectives are ReARM Pro");
+		Organization org = testInitializer.obtainOrganization();
+		UserData admin = admin(org);
+		Component c1 = component(org);
+		Component c2 = component(org);
+		UUID p = perspective(admin, org, "fdaw19-key");
+		perspectivesOf(admin, c1, p);
+		Map<String, Object> c2Row = ok(saveSbom(admin, org, "COMPONENT", c2.getUuid(), "premarket",
+				recipe("mode", "OVERRIDE")), "saveSbomProfile");
+
+		// the organisation-scope READ key of A: the built-in at ORGANIZATION, at a component and at a perspective
+		ApiKey orgKey = readKey(org.getUuid());
+		for (Object[] where : new Object[][] { {"ORGANIZATION", null}, {"COMPONENT", c1.getUuid()}, {"PERSPECTIVE", p} }) {
+			Map<String, Object> eff = ok(asKey(orgKey, EFFECTIVE_KEY_KNOBS, "s", where[0], "ob", s((UUID) where[1]),
+					"n", "fda"), "sbomProfileEffectiveProgrammatic");
+			assertEquals("RESOLVED", eff.get("status"), String.valueOf(where[0]));
+			assertEquals("DEFAULT", eff.get("source"), String.valueOf(where[0]));
+			assertNull(at(eff, "profile.uuid"));
+			assertEquals(org.getUuid().toString(), at(eff, "profile.org"));
+			assertEquals("RUNTIME_ONLY", at(eff, "profile.componentScope"));
+			assertEquals("EXCLUDE", at(eff, "profile.optionalDependencies"));
+		}
+		List<Map<String, Object>> c2Listed = ok(asKey(orgKey, LIST_KEY_KNOBS, "s", "COMPONENT", "ob", s(c2.getUuid())),
+				"sbomProfilesProgrammatic");
+		assertEquals(List.of(c2Row.get("uuid")), c2Listed.stream().map(r -> r.get("uuid")).toList());
+		assertAliasConsistent(c2Listed.get(0));
+
+		// the component-scope READ key on C1: the built-in at C1, refused at C2 with no profile, never C2's row
+		ApiKey c1Key = componentReadKey(org.getUuid(), c1.getUuid());
+		Map<String, Object> atC1 = ok(asKey(c1Key, EFFECTIVE_KEY_KNOBS, "s", "COMPONENT", "ob", s(c1.getUuid()),
+				"n", "fda"), "sbomProfileEffectiveProgrammatic");
+		assertEquals("DEFAULT", atC1.get("source"));
+		assertEquals("RUNTIME_ONLY", at(atC1, "profile.componentScope"));
+		ExecutionResult atC2 = asKey(c1Key, EFFECTIVE_KEY_KNOBS, "s", "COMPONENT", "ob", s(c2.getUuid()), "n", "premarket");
+		assertFalse(atC2.getErrors().isEmpty(), "refused at another component of the organisation");
+		assertNull(null == atC2.getData() ? null : ((Map<?, ?>) atC2.getData()).get("sbomProfileEffectiveProgrammatic"),
+				"no profile in the response");
+		ExecutionResult listC2 = asKey(c1Key, LIST_KEY_KNOBS, "s", "COMPONENT", "ob", s(c2.getUuid()));
+		assertFalse(listC2.getErrors().isEmpty(), "C2's rows are never listed to it");
+		assertFalse(Objects.toString(listC2.getData()).contains((String) c2Row.get("uuid")));
+
+		// a key of organisation B: B's own built-in, "not found" for A's component and perspective
+		Organization other = testInitializer.obtainOrganization();
+		ApiKey foreignKey = readKey(other.getUuid());
+		Map<String, Object> foreignFda = ok(asKey(foreignKey, EFFECTIVE_KEY_KNOBS, "s", "ORGANIZATION", "n", "fda"),
+				"sbomProfileEffectiveProgrammatic");
+		assertEquals("DEFAULT", foreignFda.get("source"));
+		assertEquals(other.getUuid().toString(), at(foreignFda, "profile.org"));
+		failsWith(asKey(foreignKey, EFFECTIVE_KEY, "s", "COMPONENT", "ob", s(c1.getUuid()), "n", "fda"), "not found");
+		failsWith(asKey(foreignKey, EFFECTIVE_KEY, "s", "PERSPECTIVE", "ob", s(p), "n", "fda"), "not found");
 	}
 }

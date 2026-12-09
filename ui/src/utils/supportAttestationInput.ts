@@ -1,6 +1,8 @@
 // Form state -> setSbomComponentSupport variables, honouring the mutation's PATCH contract.
 
 import type { SupportAttestationFilter } from './sbomComponentsQuery'
+import { validateJustifiedUnknown } from './justifiedUnknownLabels'
+import { humanizeEnum } from './fdaLabels'
 
 export type LevelOfSupport = 'ACTIVELY_MAINTAINED' | 'NO_LONGER_MAINTAINED' | 'ABANDONED'
 /**
@@ -13,6 +15,38 @@ export type LevelOfSupport = 'ACTIVELY_MAINTAINED' | 'NO_LONGER_MAINTAINED' | 'A
  * server cannot store a full support attestation. Upgrade the backend before attesting."
  * The same disguise the detail query wore, on the write path where it is harder to notice.
  */
+/** The level select's options, shared by the single-component editor and the bulk dialog (FDAW-150 3.3). */
+export const LEVEL_OF_SUPPORT_OPTIONS: Array<{ label: string, value: LevelOfSupport }> = [
+    { label: 'Actively maintained', value: 'ACTIVELY_MAINTAINED' },
+    { label: 'No longer maintained', value: 'NO_LONGER_MAINTAINED' },
+    { label: 'Abandoned', value: 'ABANDONED' }
+]
+
+/** The editor's label of a level; an unknown value humanized; null or empty reads 'not stated'. */
+export function levelOfSupportLabel (value: LevelOfSupport | null | undefined): string {
+    if (!value) return 'not stated'
+    const option = LEVEL_OF_SUPPORT_OPTIONS.find(o => o.value === value)
+    return option ? option.label : humanizeEnum(value)
+}
+
+/**
+ * FDAW-161 3.3: true when the level and the end-of-support reason contradict each other, the same table as the
+ * server's SupportClaimConflict. Today one pair: actively maintained with "community project, no support commitment".
+ */
+export function supportClaimsContradict (level: string | null | undefined, unknownCode: string | null | undefined): boolean {
+    return level === 'ACTIVELY_MAINTAINED' && unknownCode === 'COMMUNITY_PROJECT'
+}
+
+/** The single attestation form's warning while the effective values contradict (FDAW-161 3.8); Save stays enabled. */
+export const SUPPORT_CLAIM_CONFLICT_WARNING = 'Actively maintained together with "community project, no support'
+    + ' commitment" reads as a contradiction in the FDA addendum. Saved as you enter it, and listed for review before'
+    + ' Finalize.'
+
+/** The server's refusal of a bulk request carrying the pair (SupportClaimConflict.BULK_REQUEST_REFUSED), word for word. */
+export const BULK_CLAIM_CONFLICT_ERROR = 'A bulk entry cannot record the level actively maintained together with the'
+    + ' end-of-support reason "community project, no support commitment": for each component one of them is likely'
+    + ' untrue. Check each project and record the level one component at a time, or choose another reason.'
+
 export type SupportParty = 'FIRST_PARTY' | 'THIRD_PARTY'
 export type SupportMilestoneType =
     'END_OF_GUARANTEED_SUPPORT' | 'END_OF_SUPPORT' | 'END_OF_LIFE'
@@ -54,6 +88,16 @@ export interface AttestationForm {
      * exactly this reason; the single-component form has to as well.
      */
     state: 'ATTESTED' | null
+    /**
+     * End of support is a DATE or a JUSTIFIED UNKNOWN (FDAW-14 3.9). In UNKNOWN mode the
+     * date is never sent; on a row that holds a date, the unknown REPLACES it, which sends
+     * clearMilestones [END_OF_SUPPORT] with the unknown and a reason in one call.
+     */
+    endOfSupportMode: 'DATE' | 'UNKNOWN'
+    endOfSupportUnknownCode: string | null
+    endOfSupportUnknownText: string
+    /** Remove the stored unknown; needs a reason. */
+    clearEndOfSupportUnknown: boolean
 }
 
 export function emptyAttestationForm (): AttestationForm {
@@ -72,8 +116,49 @@ export function emptyAttestationForm (): AttestationForm {
         reason: '',
         clearMilestones: [],
         clearJustification: false,
-        state: null
+        state: null,
+        endOfSupportMode: 'DATE',
+        endOfSupportUnknownCode: null,
+        endOfSupportUnknownText: '',
+        clearEndOfSupportUnknown: false
     }
+}
+
+/** The stored unknown of a baseline, as the detail query returns it. */
+function storedUnknown (baseline?: Partial<Record<string, unknown>> | null): { code: string, text: string } | null {
+    const u = baseline?.endOfSupportUnknown as any
+    return u && u.code ? { code: u.code, text: (u.text ?? '').trim() } : null
+}
+
+/**
+ * True when this save replaces a STORED end-of-support date with a justified unknown: the
+ * one path where the unknown and a clear of END_OF_SUPPORT travel together, with a reason.
+ */
+export function replacesStoredDate (form: AttestationForm, baseline?: Partial<Record<string, unknown>> | null): boolean {
+    return form.endOfSupportMode === 'UNKNOWN' && !!form.endOfSupportUnknownCode && !form.clearEndOfSupportUnknown
+        && !!baseline?.endOfSupportDate
+}
+
+/** True when the form's unknown differs from the stored one (a new choice replaces it, 3.2a rule 2). */
+export function unknownChanged (form: AttestationForm, baseline?: Partial<Record<string, unknown>> | null): boolean {
+    if (form.endOfSupportMode !== 'UNKNOWN' || !form.endOfSupportUnknownCode || form.clearEndOfSupportUnknown) return false
+    const stored = storedUnknown(baseline)
+    return !stored || stored.code !== form.endOfSupportUnknownCode
+        || stored.text !== (form.endOfSupportUnknownText ?? '').trim()
+}
+
+/**
+ * FDAW-161 3.8: true when the values a save would leave contradict. The level is the form's, else the stored one; the
+ * end-of-support reason is the form's choice in Justified unknown mode, none when the form clears the stored unknown,
+ * else the stored one.
+ */
+export function attestationClaimConflict (form: AttestationForm, baseline?: Partial<Record<string, unknown>> | null): boolean {
+    const level = form.levelOfSupport ?? (baseline?.attestedLevelOfSupport ?? baseline?.levelOfSupport ?? null) as string | null
+    let code: string | null
+    if (form.clearEndOfSupportUnknown) code = null
+    else if (form.endOfSupportMode === 'UNKNOWN' && form.endOfSupportUnknownCode) code = form.endOfSupportUnknownCode
+    else code = storedUnknown(baseline)?.code ?? null
+    return supportClaimsContradict(level, code)
 }
 
 /**
@@ -131,16 +216,29 @@ export function attestationVariables (
         vars.justification = text(form.justification)
     }
     if (text(form.reason)) vars.reason = text(form.reason)
+    const unknownMode = form.endOfSupportMode === 'UNKNOWN'
     for (const field of Object.keys(MILESTONE_FIELD_TO_TYPE)) {
         const value = (form as any)[field] as string | null
         if (!value) continue
+        // A date and an unknown are alternatives: in UNKNOWN mode the date is never sent.
+        if (unknownMode && field === 'endOfSupportDate') continue
         // Never set a milestone this save is also clearing: the server refuses the pair, and
         // a seeded form holds the stored date, so a clear would otherwise always collide.
         if (form.clearMilestones.includes(MILESTONE_FIELD_TO_TYPE[field])) continue
         if (unchanged(field, value)) continue
         vars[field] = value
     }
-    if (form.clearMilestones.length) vars.clearMilestones = form.clearMilestones
+    const clears = [...form.clearMilestones]
+    if (form.clearEndOfSupportUnknown) {
+        vars.clearEndOfSupportUnknown = true
+    } else if (unknownChanged(form, baseline)) {
+        const t = (form.endOfSupportUnknownText ?? '').trim()
+        vars.endOfSupportUnknown = { code: form.endOfSupportUnknownCode, text: t || null }
+        // Replace the date with a justified unknown: one call, the clear and the unknown
+        // together (3.2 item 2, r2). Without the clear the server refuses the pair.
+        if (replacesStoredDate(form, baseline) && !clears.includes('END_OF_SUPPORT')) clears.push('END_OF_SUPPORT')
+    }
+    if (clears.length) vars.clearMilestones = clears
     if (form.state) vars.state = form.state
     return vars
 }
@@ -174,6 +272,17 @@ export function validateAttestation (form: AttestationForm): string[] {
     if (negative && !form.justification.trim() && !form.clearJustification) {
         errors.push(`A level of ${form.levelOfSupport} is a negative claim about someone`
             + " else's project, so it needs a justification recording its basis.")
+    }
+    if (form.clearEndOfSupportUnknown && !hasReason) {
+        errors.push('Clearing the justified unknown needs a reason: the audit row is the only'
+            + ' record that it happened.')
+    }
+    if (form.endOfSupportMode === 'UNKNOWN' && !form.clearEndOfSupportUnknown) {
+        if (!form.endOfSupportUnknownCode) {
+            errors.push('Choose why the end-of-support date cannot be given, or switch back to Date.')
+        } else {
+            errors.push(...validateJustifiedUnknown(form.endOfSupportUnknownCode, form.endOfSupportUnknownText))
+        }
     }
     if (negative && form.clearJustification) {
         errors.push(`You cannot clear the justification while setting ${form.levelOfSupport}:`

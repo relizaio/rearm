@@ -75,6 +75,7 @@ import io.reliza.model.dto.ReleaseMetricsDto;
 import io.reliza.model.dto.ReleaseMetricsDto.VulnerabilityDto;
 import io.reliza.model.dto.ReleaseMetricsDto.VulnerabilitySeverity;
 import io.reliza.service.ArtifactService;
+import io.reliza.repositories.SbomComponentOverlayRepository;
 import io.reliza.service.AuthorizationService;
 import io.reliza.service.DeviceLifecycleHook;
 import io.reliza.service.FindingPurlBridge;
@@ -162,7 +163,7 @@ class ReleaseSbomComponentFindingsTest {
 		// the bridge's own read of the release inventory, for sbomMatch
 		when(sbomComponentService.resolveReleaseComponentPurls(RELEASE))
 				.thenReturn(new ReleaseComponentPurls(ORG, CANONICALS,
-						Map.of(NPM_A, new LatestVersion("1.5.0", "2026-09-29T06:00:00Z")), false));
+						Map.of(NPM_A, new LatestVersion("1.5.0", "2026-09-29T06:00:00Z")), false, 0));
 
 		SecurityContext security = mock(SecurityContext.class);
 		when(security.getAuthentication()).thenReturn(mock(JwtAuthenticationToken.class));
@@ -209,6 +210,7 @@ class ReleaseSbomComponentFindingsTest {
 		UserService userService = mock(UserService.class);
 		when(userService.getUserDataByAuth(any(JwtAuthenticationToken.class))).thenReturn(Optional.of(mock(UserData.class)));
 		ReflectionTestUtils.setField(sbom, "authorizationService", mock(AuthorizationService.class));
+		ReflectionTestUtils.setField(sbom, "sbomComponentOverlayRepository", mock(SbomComponentOverlayRepository.class));
 		ReflectionTestUtils.setField(sbom, "userService", userService);
 		ReflectionTestUtils.setField(sbom, "sharedReleaseService", sharedReleaseService);
 		ReflectionTestUtils.setField(sbom, "sbomComponentService", sbomComponentService);
@@ -376,6 +378,24 @@ class ReleaseSbomComponentFindingsTest {
 		// an artifact's findings belong to no one release
 		assertNull(at(data, "release", "artifactDetails", 0, "metrics", "vulnerabilityDetails", 0, "sbomMatch"));
 		verify(sbomComponentService, times(1)).resolveReleaseComponentPurls(RELEASE);
+	}
+
+	/** SAFE-44 g1: the new miss reason serialises through the schema enum; a hit and NO_PURL are as before. */
+	@Test
+	void aMissBesideAnUnanalysedBomDocumentSaysNotInAnalysedInventory() {
+		when(sbomComponentService.resolveReleaseComponentPurls(RELEASE))
+				.thenReturn(new ReleaseComponentPurls(ORG, CANONICALS,
+						Map.of(NPM_A, new LatestVersion("1.5.0", "2026-09-29T06:00:00Z")), false, 1));
+
+		Map<String, Object> data = run("{ release(releaseUuid: \"x\") {"
+				+ " metrics { vulnerabilityDetails { vulnId sbomMatch { sbomComponentUuid canonicalPurl missReason } } } } }");
+
+		List<Object> rows = at(data, "release", "metrics", "vulnerabilityDetails");
+		assertEquals(GLIBC.toString(), at(rows, 0, "sbomMatch", "sbomComponentUuid"));
+		assertNull(at(rows, 0, "sbomMatch", "missReason"));
+		assertEquals("NOT_IN_ANALYSED_INVENTORY", at(rows, 3, "sbomMatch", "missReason"));
+		assertNull(at(rows, 3, "sbomMatch", "sbomComponentUuid"));
+		assertEquals("NO_PURL", at(rows, 4, "sbomMatch", "missReason"));
 	}
 
 	@Test

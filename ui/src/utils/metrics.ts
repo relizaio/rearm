@@ -4,6 +4,7 @@ import { searchDtrackComponentByPurl } from '@/utils/dtrack'
 import { Info20Regular } from '@vicons/fluent'
 import { Edit, Eye } from '@vicons/tabler'
 import { isSuppressedAnalysisState } from '@/constants/vulnAnalysis'
+import { analysisStateLabel } from '@/utils/findingAnalysisLabels'
 import { resolveKevCveId } from '@/utils/kevService'
 import { ROW_SEVERITIES, emptySeverityCounts, findingTypeOf, renderFindingId, severityBucketOf } from '@/utils/findingUtils'
 import { FindingType } from '@/constants/findingType'
@@ -359,7 +360,7 @@ export function buildVulnerabilityColumns(
         // Show info icon for any finding with an analysis state
         if (row.analysisState) {
           const tooltipContent = [
-            `State: ${row.analysisState}`,
+            `State: ${analysisStateLabel(row.analysisState)}`,
             h('br'),
             `Date: ${row.analysisDate ? new Date(row.analysisDate).toLocaleString('en-CA', {hour12: false}) : 'Unknown'}`
           ]
@@ -799,6 +800,12 @@ export function buildComponentGroupColumns(
             type: 'warning', size: 'small', bordered: false, style: 'margin-left: 6px;',
             title: 'The release\'s SBOM does not list this package at this version: the findings may be carried over from an SBOM the release no longer has'
           }, () => 'not in SBOM'))
+        }
+        if (group.notInAnalysedSbom) {
+          parts.push(h(NTag, {
+            type: 'default', size: 'small', bordered: false, style: 'margin-left: 6px;',
+            title: 'The analysed SBOM of the release does not list this package at this version, but a BOM document of the release could not be analysed and may list it'
+          }, () => 'not in analysed SBOM'))
         }
         return h('span', {}, parts)
       }

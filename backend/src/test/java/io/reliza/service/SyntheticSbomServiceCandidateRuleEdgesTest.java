@@ -35,7 +35,7 @@ class SyntheticSbomServiceCandidateRuleEdgesTest {
 
 	private ArtifactCanonicalMap stampedRow() {
 		ArtifactCanonicalMap own = new ArtifactCanonicalMap();
-		own.setFlowControl(new CanonicalMapFlowControl(null, iso(STAMPED), null));
+		own.setFlowControl(new CanonicalMapFlowControl(null, iso(STAMPED), null, null, null));
 		return own;
 	}
 

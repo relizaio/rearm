@@ -5,7 +5,9 @@ vi.mock('pdfmake/build/vfs_fonts', () => ({ default: { vfs: {} } }))
 
 import { buildDeviceSupportStatementDefinition, statementBlockReason, missingProseSlots,
     componentsEndingBeforeDevice, deviceSupportStatementFileName, STATEMENT_TITLE,
-    NOT_DECLARED, REQUIRED_PROSE_SLOTS, renderDeviceSupportStatementBlob } from './deviceSupportStatement'
+    NOT_DECLARED, REQUIRED_PROSE_SLOTS, renderDeviceSupportStatementBlob, statementStrings,
+    PROSE_SETTINGS_LOCATION } from './deviceSupportStatement'
+import { UUID_RE } from './__fixtures__/fdaSweep'
 import type { AddendumComponent, AddendumData } from './addendumData'
 
 function comp (over: Partial<AddendumComponent> = {}): AddendumComponent {
@@ -14,7 +16,8 @@ function comp (over: Partial<AddendumComponent> = {}): AddendumComponent {
         purl: 'pkg:maven/org.apache/log4j-core@2.14.1', attestationState: 'ATTESTED',
         levelOfSupport: 'actively maintained', levelOfSupportEnum: 'ACTIVELY_MAINTAINED',
         endOfSupportDate: '2029-01-01', justification: null,
-        assessedAt: '2026-09-01T00:00:00Z', ...over
+        assessedAt: '2026-09-01T00:00:00Z', source: null, bulk: false, endOfSupportUnknownCode: null, endOfSupportUnknownBulk: false,
+        assertedByName: null, justifiedByName: null, ...over
     }
 }
 
@@ -67,6 +70,15 @@ describe('statementBlockReason', () => {
         expect(msg).toContain(slot.label)
     })
 
+    // FDAW-78 X4: the path named is the one that exists, as the server's DeviceSupportStatementPartGenerator names it.
+    it('says where the text is written, by the full Organization Settings path (FDAW-78 X4)', () => {
+        expect(PROSE_SETTINGS_LOCATION).toBe('Organization Settings > Admin Settings > General > Submission and labeling text')
+        const msg = statementBlockReason(data({ patchesMayCeaseStatement: null })) as string
+        expect(msg.endsWith('Add the text under Organization Settings > Admin Settings > General > Submission and labeling text.'))
+            .toBe(true)
+        expect(msg).not.toContain('->')
+    })
+
     it('treats a whitespace-only slot as empty', () => {
         expect(statementBlockReason(data({ riskTransferProcessRef: '   ' }))).not.toBeNull()
     })
@@ -117,6 +129,31 @@ describe('statementBlockReason', () => {
             components: [comp({ name: '\u65e5\u672c\u8a9e' })]
         })) as string
         expect(msg).toContain('product release')
+    })
+})
+
+describe('the displayed version line (FDAW-74 row 20 d, e)', () => {
+    const DV = 'GV-2.4.1 (Build 118)'
+    const SP = 'R&D <b>"5"</b> =1+1, \'x\'; \u00fc'
+    it('stands as content[2] between the version subtitle and the organization', () => {
+        const without = buildDeviceSupportStatementDefinition(data()).content as any[]
+        const withIt = buildDeviceSupportStatementDefinition(data({ displayedVersion: DV })).content as any[]
+        expect(withIt[2]).toEqual({ text: 'Shown on the device as GV-2.4.1 (Build 118)', style: 'subtitle' })
+        expect(withIt[1]).toEqual(without[1])
+        expect(withIt[1].text).toBe('Infusion Pump 9000, version 9000.1.0')
+        expect(withIt[3]).toEqual(without[2])
+        expect(without[2].text).toBe('Acme')
+        expect(flat(data())).not.toContain('Shown on the device')
+        const sp = buildDeviceSupportStatementDefinition(data({ displayedVersion: SP })).content as any[]
+        expect(sp[2].text).toBe('Shown on the device as ' + SP)
+    })
+
+    it('is in the font check: an undrawable character refuses, a plain value does not', () => {
+        const msg = statementBlockReason(data({ displayedVersion: 'GV \u65e5\u672c\u8a9e' })) as string
+        expect(msg).not.toBeNull()
+        expect(msg).toContain('cannot draw')
+        expect(statementBlockReason(data({ displayedVersion: DV }))).toBeNull()
+        expect(statementStrings(data({ displayedVersion: DV }))).toContain(DV)
     })
 })
 
@@ -236,8 +273,11 @@ describe('buildDeviceSupportStatementDefinition', () => {
     // for a document read as two separate commitments.
     it('shows device EOS and EOL as two separate labelled facts', () => {
         const s = flat(data())
-        expect(s).toContain('end of support')
-        expect(s).toContain('end of life / end of sale')
+        expect(s).toContain('Device end of support (last security update)')
+        expect(s).toContain('Device end of life (last sale date)')
+        // FDAW-3, B11: the old wording is gone from the rendered statement
+        expect(s).not.toMatch(/end of sale/i)
+        expect(s).not.toContain('(EOL)')
         expect(s).toContain('2030-06-30')
         expect(s).toContain('2033-01-01')
     })
@@ -296,9 +336,37 @@ describe('buildDeviceSupportStatementDefinition', () => {
         it('carries device identity, a UTC instant and page N of M', () => {
             const t = footer().columns.map((c: any) => c.text).join(' | ')
             expect(t).toContain('Infusion Pump 9000')
-            expect(t).toContain('r-1')
-            expect(t).toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z/)
+            expect(t).not.toContain('r-1')
+            expect(t).toMatch(/Generated \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC/)
             expect(t).toContain('Page 2 of 3')
+        })
+
+        // FDAW-78 row 18 (REQ-69): the statement footer prints what the server's footer prints.
+        it('reads <device> <version> and the document instant, no uuid, on every page (FDAW-78 row 18)', () => {
+            const uuid = '3bef7cde-2edb-47cb-aa4e-94487c2cdced'
+            const cols = (d: any, page: number) => (buildDeviceSupportStatementDefinition(d).footer as any)(page, 2)
+                .columns.map((c: any) => c.text)
+            const base = { componentName: 'Pump', releaseVersion: '1.2.0', releaseUuid: uuid,
+                generatedAt: '2026-10-20T08:15:30.123Z' }
+            for (const page of [1, 2]) {
+                const c = cols(data(base), page)
+                expect(c[0]).toBe('Pump 1.2.0')
+                expect(c[1]).toBe('Generated 2026-10-20 08:15 UTC')
+                expect(c[2]).toBe('Page ' + page + ' of 2')
+                expect(c.join(' ')).not.toMatch(UUID_RE)
+            }
+            expect(cols(data({ ...base, componentName: null }), 1)[0]).toBe('(unnamed device) 1.2.0')
+            expect(cols(data({ ...base, releaseVersion: null }), 1)[0]).toBe('Pump')
+            // control: the expression finds the fixture's uuid
+            expect(uuid).toMatch(UUID_RE)
+        })
+
+        it('statementStrings lists no release uuid and the instant as printed (FDAW-78 row 18)', () => {
+            const d = data({ releaseUuid: '3bef7cde-2edb-47cb-aa4e-94487c2cdced', generatedAt: '2026-10-20T08:15:30.123Z' })
+            const strings = statementStrings(d)
+            expect(strings).not.toContain(d.releaseUuid)
+            expect(strings).not.toContain(d.generatedAt)
+            expect(strings).toContain('2026-10-20 08:15 UTC')
         })
     })
 
@@ -509,14 +577,14 @@ describe('the device window provenance line', () => {
                 level: 'SHIPMENT', siteName: 'St Elsewhere ICU', shipDate: '2026-04-02',
                 batchIdentifier: 'LOT-77' }
         })
-        // The CONTENT carries no uuid, and the FOOTER deliberately does -- they are different
-        // claims, and `flat()` only walks content, so the old document-wide assertion was
-        // never testing the footer at all. Both stated here so neither can quietly change.
+        // The CONTENT carries no uuid, and since FDAW-78 (O-2) neither does the FOOTER: `flat()`
+        // only walks content, so the footer is read on its own. Both stated here so neither can
+        // quietly change.
         expect(text).not.toMatch(/277c971c/)
         const footerText = (buildDeviceSupportStatementDefinition(
             data({ releaseUuid: '277c971c-687d-46eb-bded-74a55149a978' })).footer as any)(1, 1)
             .columns.map((c: any) => c.text).join(' | ')
-        expect(footerText).toMatch(/277c971c/)
+        expect(footerText).not.toMatch(/277c971c/)
         const line = text.split('\n').find(l => /delivered to/.test(l)) || ''
         expect(line).not.toBe('')
         expect(line.toLowerCase()).not.toMatch(/override/)

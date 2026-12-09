@@ -142,7 +142,7 @@ describe('ReleaseView export dialog: the support metadata switch', () => {
 })
 
 /**
- * T-26 (SCORE-35, design 3.5): one status line under Export and Score, read from the document the
+ * T-26 (SCORE-35, design 3.5): one status line under Export and Check this export, read from the document the
  * export just received. The texts and the per-fixture lines are run in utils/sbomSigning.spec.ts
  * (T-27); this pins where the line reads its status and where it renders.
  */
@@ -173,7 +173,7 @@ describe('ReleaseView export dialog: the signing status line', () => {
         expect(code).toMatch(/import \{ exportSigningLine as signingLineFor, signatureStatus \} from '@\/utils\/sbomSigning'/)
     })
 
-    it('renders one element, bound to the line alone, between the Export and Score buttons and the score block', () => {
+    it('renders one element, bound to the line alone, between the Export and Check this export buttons and the score block', () => {
         expect(line).toHaveLength(1)
         const node = line[0][line[0].length - 1]
         expect(directive(node, 'if')).toBe('exportSigningLine')
@@ -198,5 +198,17 @@ describe('ReleaseView export dialog: the signing status line', () => {
         for (const literal of ['Signed with organization key', 'Not signed', 'Signing applies to CycloneDX JSON exports only']) {
             expect(template).not.toContain(literal)
         }
+    })
+})
+
+/**
+ * Task FDAW-4 (B5, T1): "Top Level Dependencies Only" starts off, as the server's default does, so an
+ * export and the visible score cover the whole tree unless the user switches it on.
+ */
+describe('ReleaseView export dialog: Top Level Dependencies Only starts off', () => {
+    it('declares tldOnly as ref(false) and assigns it nowhere else', () => {
+        expect(code).toContain('const tldOnly: Ref<boolean> = ref(false)')
+        expect(code).not.toContain('const tldOnly: Ref<boolean> = ref(true)')
+        expect(code.match(/tldOnly\.value\s*=[^=]/g) ?? []).toEqual([])
     })
 })

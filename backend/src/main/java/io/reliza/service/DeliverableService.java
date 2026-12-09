@@ -12,12 +12,15 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import io.reliza.model.dto.CarryForwardArm;
 import io.reliza.model.dto.CarryForwardPairing;
@@ -93,9 +96,13 @@ public class DeliverableService {
 	@Autowired 
 	private SharedReleaseService sharedReleaseService;
 	
-	@Autowired 
+	@Autowired
 	private AcollectionService acollectionService;
-			
+
+	@Lazy
+	@Autowired
+	private SbomComponentService sbomComponentService;
+
 	private final DeliverableRepository repository;
 	
 	DeliverableService(DeliverableRepository repository) {
@@ -137,6 +144,9 @@ public class DeliverableService {
 	private Deliverable saveDeliverable (Deliverable d, Map<String, Object> recordData, WhoUpdated wu) {
 		// TODO: add validation
 		Optional<Deliverable> od = getDeliverableService.getDeliverable(d.getUuid());
+		// SAFE-3 REQ-319 (c), d13: the stored artifact set, copied before any setter below runs;
+		// od can be the managed instance d itself, which holds the new record after setRecordData.
+		Set<UUID> beforeArtifacts = od.map(x -> artifactSetOf(DeliverableData.dataFromRecord(x))).orElse(null);
 		if (od.isPresent()) {
 			auditService.createAndSaveAuditRecord(TableName.DELIVERABLES, d);
 			d.setRevision(d.getRevision() + 1);
@@ -146,6 +156,10 @@ public class DeliverableService {
 		d = (Deliverable) WhoUpdated.injectWhoUpdatedData(d, wu);
 		d = repository.save(d);
 		DeliverableData dd = DeliverableData.dataFromRecord(d);
+		// A new deliverable has no holder yet: the variant or release save that attaches it requests.
+		if (beforeArtifacts != null && !beforeArtifacts.equals(artifactSetOf(dd))) {
+			sbomComponentService.requestReconcileForDeliverable(dd.getUuid(), dd.getOrg());
+		}
 		Set<UUID> releaseIds = new HashSet<>();
 		var ropt = sharedReleaseService.getReleaseByOutboundDeliverable(dd.getUuid(), dd.getOrg());
 		if (ropt.isPresent()) releaseIds.add(ropt.get().getUuid());
@@ -156,7 +170,13 @@ public class DeliverableService {
 		releaseIds.forEach(r -> acollectionService.resolveReleaseCollection(r, wu));
 		return d;
 	}
-	
+
+	/** An immutable copy of the deliverable's artifact set; a null list reads as empty. */
+	private static Set<UUID> artifactSetOf(DeliverableData dd) {
+		if (dd.getArtifacts() == null) return Set.of();
+		return dd.getArtifacts().stream().filter(Objects::nonNull).collect(Collectors.toUnmodifiableSet());
+	}
+
 	public List<UUID> prepareListofDeliverables(List<Map<String, Object>> deliverablesList,
 			UUID branchUUID, String version, SbomWriteAuthority authority, WhoUpdated wu) throws RelizaException{
 		return prepareListofDeliverables(deliverablesList, branchUUID, version, false, authority, wu);

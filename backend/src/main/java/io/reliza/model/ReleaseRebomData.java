@@ -36,7 +36,8 @@ public class ReleaseRebomData extends RelizaDataParent implements RelizaObject {
 		/**
 		 * Whether rows stored with options {@code a} and {@code b} answer the same merge request
 		 * (SCORE-39 ADR-5): the same {@code belongsTo}, {@code tldOnly}, {@code ignoreDev},
-		 * {@code structure}, file-component switch (null read as off) and missing-SBOM mode (null
+		 * {@code structure}, file-component switch (null read as off), keep switches (null read as off,
+		 * FDAW-19) and missing-SBOM mode (null
 		 * read as PLACEHOLDER, TEA-15), whatever the merge version or release node facts key each
 		 * was built under. A new row replaces every row of its request, so a release keeps one row
 		 * per request and mode: a product's TEA publication row sits beside its placeholder row.
@@ -48,6 +49,9 @@ public class ReleaseRebomData extends RelizaDataParent implements RelizaObject {
 					&& Objects.equals(a.ignoreDev(), b.ignoreDev())
 					&& Objects.equals(a.structure(), b.structure())
 					&& Boolean.TRUE.equals(a.excludeFileComponents()) == Boolean.TRUE.equals(b.excludeFileComponents())
+					&& Boolean.TRUE.equals(a.keepExcludedScope()) == Boolean.TRUE.equals(b.keepExcludedScope())
+					&& Boolean.TRUE.equals(a.keepPersonalData()) == Boolean.TRUE.equals(b.keepPersonalData())
+					&& Boolean.TRUE.equals(a.keepLocalPaths()) == Boolean.TRUE.equals(b.keepLocalPaths())
 					&& a.effectiveMissingSbomMode() == b.effectiveMissingSbomMode();
 		}
 	}

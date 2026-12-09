@@ -4,19 +4,23 @@
 package io.reliza.service.tea;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
 
 import io.reliza.common.CommonVariables;
 import io.reliza.common.CommonVariables.TagRecord;
@@ -43,6 +47,7 @@ import io.reliza.service.tea.TeaSurfaceService.Decision;
 import io.reliza.service.tea.TeaSurfaceService.TeaOrg;
 import io.reliza.ws.tea.TeaArtifactResponses;
 import io.reliza.ws.tea.TeaJson;
+import io.reliza.ws.tea.TeaRefusal;
 import lombok.extern.slf4j.Slf4j;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -69,6 +74,12 @@ public class TeaArtifactSurfaceService {
 
 	/** Bytes as stored, their sha256, the content type and the file name to serve them under. */
 	public record RawBytes(byte[] bytes, String sha256, String contentType, String fileName) {}
+
+	/** Why a published revision is not served (FDAW-80). */
+	public enum TeaWithdrawnReason { VDR_SNAPSHOT }
+
+	/** One published revision the artifact endpoints answer 410 for, as the publisher is told (FDAW-80). */
+	public record TeaWithdrawnRevision(UUID teaUuid, int revision, TeaWithdrawnReason reason) {}
 
 	@Autowired private TeaPublicationService teaPublicationService;
 	@Autowired private TeaSurfaceService teaSurfaceService;
@@ -231,10 +242,9 @@ public class TeaArtifactSurfaceService {
 		UUID row = r.entry().artifact();
 		Optional<ArtifactData> ad = artifactService.getArtifactDataByVersion(row, r.revision());
 		if (ad.isEmpty()) {
-			log.error("TEA artifact {} revision {} (artifact row {}, publication {}): the row or its version is gone",
+			log.error("TEA artifact {} revision {} (artifact row {}, publication {}): the row or its version is gone, so the stored content bytes are gone",
 					r.teaUuid(), r.revision(), row, publicationOf(r));
-			throw new IllegalStateException("the stored bytes of TEA artifact " + r.teaUuid() + " revision " + r.revision()
-					+ " are not available");
+			throw new TeaContentUnavailableException(TeaContentUnavailableException.Kind.GONE);
 		}
 		byte[] bytes = fetch(r, ad.get(), "content");
 		// decision 24: the rendering of the parsed media type, never the stored string
@@ -375,9 +385,52 @@ public class TeaArtifactSurfaceService {
 		return parsed.filter(MediaType::isConcrete);
 	}
 
+	// ------------------------------------------------------------------ withdrawn revisions (FDAW-80)
+
+	/** Whether the row this revision was published from is, at that revision, a stored VDR snapshot (FDAW-80). */
+	public boolean isWithdrawn(ArtifactRevision r) {
+		if (null == r || null == r.entry()) return false;
+		boolean withdrawn = isWithdrawn(r.entry().artifact(), r.revision());
+		if (withdrawn) {
+			log.debug("TEA artifact {} revision {} (artifact row {}, publication {}): a VDR snapshot, withdrawn",
+					r.teaUuid(), r.revision(), r.entry().artifact(), publicationOf(r));
+		}
+		return withdrawn;
+	}
+
+	/** The one identity read of the endpoints and of the publisher's list: the row at the revision, never the live row. */
+	public boolean isWithdrawn(UUID artifactRow, int revision) {
+		if (null == artifactRow) return false;
+		return artifactService.getArtifactDataByVersion(artifactRow, revision)
+				.map(VdrSnapshotIdentity::isSnapshot).orElse(false);
+	}
+
+	/** The withdrawn revisions these collection versions name, each once, in first-named order. */
+	public List<TeaWithdrawnRevision> withdrawnOf(List<TeaPublishedCollectionData> collections) {
+		List<TeaWithdrawnRevision> withdrawn = new ArrayList<>();
+		if (null == collections) return withdrawn;
+		Set<NamedRevision> asked = new HashSet<>();
+		for (TeaPublishedCollectionData c : collections) {
+			if (null == c || null == c.getEntries()) continue;
+			for (TeaPublishedEntry e : c.getEntries()) {
+				if (null == e || null == e.teaUuid()) continue;
+				if (!asked.add(new NamedRevision(e.artifact(), e.teaUuid(), e.revision()))) continue;
+				if (isWithdrawn(e.artifact(), e.revision())) {
+					withdrawn.add(new TeaWithdrawnRevision(e.teaUuid(), e.revision(), TeaWithdrawnReason.VDR_SNAPSHOT));
+				}
+			}
+		}
+		return withdrawn;
+	}
+
+	/** One artifact row, TEA id and revision, asked once by {@link #withdrawnOf}. */
+	private record NamedRevision(UUID artifactRow, UUID teaUuid, int revision) {}
+
 	// ------------------------------------------------------------------ the one byte-stable read
 
 	private byte[] fetch(ArtifactRevision r, ArtifactData ad, String what) {
+		// FDAW-80: before the try, whose catch would turn the refusal into "unreadable"
+		if (VdrSnapshotIdentity.isSnapshot(ad)) throw TeaRefusal.revisionWithdrawn();
 		try {
 			ResponseEntity<byte[]> response = sharedArtifactService.downloadRawArtifact(ad).block();
 			if (null == response || null == response.getBody()) {
@@ -385,11 +438,22 @@ public class TeaArtifactSurfaceService {
 			}
 			return response.getBody();
 		} catch (Exception e) {
+			// FDAW-79 3.3: chosen by exception type only, never by a message. The registry's own
+			// not-found (the storage service answers 404 only for it) is Gone, logged without the
+			// exception object; every other failure is Unreadable, logged with it.
+			if (registryNotFound(e)) {
+				log.error("TEA artifact {} revision {} (artifact row {} version {}, publication {}): the stored {} bytes are gone",
+						r.teaUuid(), r.revision(), ad.getUuid(), LogSafe.text(ad.getVersion()), publicationOf(r), what);
+				throw new TeaContentUnavailableException(TeaContentUnavailableException.Kind.GONE);
+			}
 			log.error("TEA artifact {} revision {} (artifact row {} version {}, publication {}): fetching the stored {} bytes failed",
 					r.teaUuid(), r.revision(), ad.getUuid(), LogSafe.text(ad.getVersion()), publicationOf(r), what, e);
-			throw new IllegalStateException("the stored " + what + " bytes of TEA artifact " + r.teaUuid() + " revision "
-					+ r.revision() + " could not be read", e);
+			throw new TeaContentUnavailableException(TeaContentUnavailableException.Kind.UNREADABLE);
 		}
+	}
+
+	private static boolean registryNotFound(Throwable e) {
+		return ExceptionUtils.indexOfType(e, WebClientResponseException.NotFound.class) >= 0;
 	}
 
 	private static UUID publicationOf(ArtifactRevision r) {

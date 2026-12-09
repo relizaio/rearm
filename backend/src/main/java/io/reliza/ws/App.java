@@ -4,6 +4,7 @@
 package io.reliza.ws;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.Optional;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -37,6 +38,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
+import org.springframework.core.task.TaskExecutor;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -223,6 +225,15 @@ public class App {
 	 * authentication filter, so a refused or flooding caller is counted before any credential is
 	 * verified (TPF-26).
 	 *
+	 * <p>The upload key check ({@link UploadCheckController#PATH}, TPF-280) is on this chain too: the UI nginx asks it
+	 * before it reads a large upload to the GraphQL endpoint, and the limiter and the authentication filter answer it as
+	 * they answer that endpoint. {@link UploadCheckFilter} runs in front of the limiter on that path only and puts the
+	 * answer into the form nginx relays (a marker header, a 429 as 401 with the real status and body in headers).
+	 * The error dispatch of that path ({@link #isUploadCheckErrorDispatch}, TPF-287 D14) belongs to this chain too, so a
+	 * fault of the check reaches nginx with its own status (500 for an exception, the sent status for a refused method)
+	 * and not as the browser chain's 401; the error dispatch of every other path of this chain still goes to the
+	 * browser chain.
+	 *
 	 * <p>{@link ProgrammaticAuthenticationFilter} runs on the GraphQL endpoint and on the artifact
 	 * downloads: it verifies a ReARM bearer access token (key exchange, CLI session, federated
 	 * exchange) and, since TPF-27, an HTTP Basic key credential too (deprecated, still admitted), so
@@ -244,15 +255,20 @@ public class App {
 	public SecurityFilterChain programmaticFilterChain(HttpSecurity http, ApiTokenService apiTokenService, ApiKeyService apiKeyService,
 			RateLimitingFilter rateLimitingFilter) throws Exception {
 		http
-			.securityMatcher(ProgrammaticGraphQlConfig.PATH, ProgrammaticTokenController.PATH, ProgrammaticSchemaController.PATH,
-					DeviceAuthorizationController.DEVICE_CODE_PATH, DeviceAuthorizationController.REVOKE_PATH, "/api/programmatic/v1/webhook/**",
-					ArtifactWs.PROGRAMMATIC_ARTIFACT_PATTERN)
+			// TPF-287 D14: the error dispatch of the upload key check stays here, so a fault of the check is answered as a
+			// fault (Spring Boot's error page with its status), not with the browser chain's 401 nginx would relay
+			.securityMatchers(m -> m.requestMatchers(ProgrammaticGraphQlConfig.PATH, ProgrammaticTokenController.PATH,
+					ProgrammaticSchemaController.PATH, DeviceAuthorizationController.DEVICE_CODE_PATH, DeviceAuthorizationController.REVOKE_PATH,
+					"/api/programmatic/v1/webhook/**", ArtifactWs.PROGRAMMATIC_ARTIFACT_PATTERN, UploadCheckController.PATH)
+					.requestMatchers(App::isUploadCheckErrorDispatch))
 			.csrf(c -> c.disable())
 			.sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 			// bearer access tokens and Basic key credentials are verified here (TPF-27), every other credential is a 401
 			.addFilterBefore(new ProgrammaticAuthenticationFilter(apiTokenService, apiKeyService, apiKeyAccessService, cliSessionService, federatedTrustRuleService), AuthorizationFilter.class)
 			// TPF-26: every request on this chain is counted before any credential is verified (bearers by key, Basic by its canonical key id)
 			.addFilterBefore(rateLimitingFilter, ProgrammaticAuthenticationFilter.class)
+			// TPF-280: on the upload key check only, in front of the limiter, so its 429 is relayable as well
+			.addFilterBefore(new UploadCheckFilter(), RateLimitingFilter.class)
 			.authorizeHttpRequests(authz -> authz.anyRequest().permitAll()); // per-operation auth in the resolvers
 		return http.build();
 	}
@@ -283,6 +299,21 @@ public class App {
 			// the token endpoint authenticates itself; TEA controllers authorize per object; the discovery document is public
 			.authorizeHttpRequests(authz -> authz.anyRequest().permitAll());
 		return http.build();
+	}
+
+	private static final PathPattern UPLOAD_CHECK_PATTERN = PathPatternParser.defaultInstance.parse(UploadCheckController.PATH);
+
+	/**
+	 * The error dispatch of a request whose original path is the upload key check ({@link UploadCheckController#PATH}),
+	 * read as the chains read a path ({@link #chainPathOf}): within the application, each segment decoded and without
+	 * path parameters (TPF-287, D14). The programmatic chain claims it, so a fault of the check reaches nginx with its own
+	 * status. False for every other dispatch type, for any other original path (the other paths of the programmatic
+	 * chain included), and for a missing original URI or one that is not a text.
+	 */
+	static boolean isUploadCheckErrorDispatch(HttpServletRequest request) {
+		if (request.getDispatcherType() != DispatcherType.ERROR) return false;
+		Object original = request.getAttribute(RequestDispatcher.ERROR_REQUEST_URI);
+		return original instanceof String uri && chainPathOf(uri, request.getContextPath()).filter(UPLOAD_CHECK_PATTERN::matches).isPresent();
 	}
 
 	/** The TEA API: bare /tea and everything under /tea/ (task TEA-3). */
@@ -484,19 +515,51 @@ public class App {
 	 * and {@code @Async} falls back to the bean NAMED {@code taskExecutor}
 	 * -- the test-sync executor -- so test semantics stay intact while prod
 	 * resolves this bean as the single primary.
+	 *
+	 * <p>Shutdown (TPF-217 section 3.11, TPF-227). The executor is a
+	 * {@link DrainingTaskExecutor}. It is not shut down at the context-close
+	 * event: it accepts tasks until this bean is destroyed, so the hand-offs of
+	 * requests that finish in the web server's graceful phase are run instead
+	 * of silently discarded. Its running and queued tasks, and the tasks handed
+	 * over meanwhile, are waited for in the executor's own lifecycle phase,
+	 * after the web server, the scheduler and the other executors have stopped
+	 * and before the Reactor Netty resources stop (phase 0) and the persistence
+	 * beans are destroyed (this bean is created after them, so it is destroyed
+	 * before them): everything the tasks use is still up during the wait.
+	 * Nothing running is interrupted and nothing queued is cancelled.
+	 * {@code awaitTermination}
+	 * ({@code spring.task.execution.shutdown.await-termination-period}, env
+	 * {@code ASYNC_POOL_SHUTDOWN_AWAIT}, 20 s) bounds that wait and the wait at
+	 * destruction together, and is not cut by
+	 * {@code spring.lifecycle.timeout-per-shutdown-phase}. At the bound one WARN
+	 * line with the counts and the shutdown goes on; what is still running or
+	 * queued then ends with the process. The bound shares the pod's grace
+	 * period with the request drain: a kill at the end of the grace period ends
+	 * the drain as well. A task submitted once the pool is shut down is
+	 * discarded, as {@code CallerRunsPolicy} does, and logged at WARN.
 	 */
 	@Bean
 	@Primary
 	public ThreadPoolTaskExecutor defaultAsyncExecutor(
 			@Value("${spring.task.execution.pool.core-size:4}") int coreSize,
 			@Value("${spring.task.execution.pool.max-size:8}") int maxSize,
-			@Value("${spring.task.execution.pool.queue-capacity:1000}") int queueCapacity) {
-		ThreadPoolTaskExecutor ex = new ThreadPoolTaskExecutor();
+			@Value("${spring.task.execution.pool.queue-capacity:1000}") int queueCapacity,
+			@Value("${spring.task.execution.shutdown.await-termination-period:20s}") Duration awaitTermination) {
+		ThreadPoolTaskExecutor ex = new DrainingTaskExecutor(awaitTermination);
 		ex.setCorePoolSize(coreSize);
 		ex.setMaxPoolSize(maxSize);
 		ex.setQueueCapacity(queueCapacity);
 		ex.setThreadNamePrefix("async-");
-		ex.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
+		// CallerRunsPolicy plus a trace: overflow runs on the caller while the
+		// pool is up; once it is shut down the task is discarded, as before,
+		// but no longer without a word.
+		ex.setRejectedExecutionHandler((Runnable task, ThreadPoolExecutor pool) -> {
+			if (!pool.isShutdown()) {
+				task.run();
+			} else {
+				log.warn("defaultAsyncExecutor is shut down: an @Async task was discarded");
+			}
+		});
 		return ex;
 	}
 
@@ -529,7 +592,7 @@ public class App {
 		ex.setMaxPoolSize(3);
 		ex.setQueueCapacity(2000);
 		ex.setThreadNamePrefix("auto-integrate-");
-		ex.setRejectedExecutionHandler(new java.util.concurrent.ThreadPoolExecutor.DiscardPolicy());
+		ex.setRejectedExecutionHandler(new ThreadPoolExecutor.DiscardPolicy());
 		ex.initialize();
 		return ex;
 	}
@@ -550,7 +613,24 @@ public class App {
 		ex.setMaxPoolSize(4);
 		ex.setQueueCapacity(200);
 		ex.setThreadNamePrefix("tea-act-");
-		ex.setRejectedExecutionHandler(new java.util.concurrent.ThreadPoolExecutor.DiscardPolicy());
+		ex.setRejectedExecutionHandler(new ThreadPoolExecutor.DiscardPolicy());
+		ex.initialize();
+		return ex;
+	}
+
+	/**
+	 * The draft Rebuild pool (task FDAW-30 3.5): one build at a time, a second only once fifty dispatches
+	 * wait, since a build merges and runs three generators. Discarding on overflow is safe: the request is
+	 * durable on the draft row and the per-minute drain dispatches it again.
+	 */
+	@Bean(name = "draftBuildExecutor")
+	public TaskExecutor draftBuildExecutor() {
+		ThreadPoolTaskExecutor ex = new ThreadPoolTaskExecutor();
+		ex.setCorePoolSize(1);
+		ex.setMaxPoolSize(2);
+		ex.setQueueCapacity(50);
+		ex.setThreadNamePrefix("draft-build-");
+		ex.setRejectedExecutionHandler(new ThreadPoolExecutor.DiscardPolicy());
 		ex.initialize();
 		return ex;
 	}

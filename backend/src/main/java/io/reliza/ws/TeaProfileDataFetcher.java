@@ -16,6 +16,7 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 
 import com.netflix.graphql.dgs.DgsComponent;
 import com.netflix.graphql.dgs.DgsData;
+import com.netflix.graphql.dgs.DgsDataFetchingEnvironment;
 import com.netflix.graphql.dgs.InputArgument;
 
 import io.reliza.common.CommonVariables.CallType;
@@ -28,6 +29,7 @@ import io.reliza.model.OrganizationData.TeaWellKnownHosting;
 import io.reliza.model.RelizaObject;
 import io.reliza.model.SupportInjectionSetting;
 import io.reliza.model.TeaProfileData;
+import io.reliza.model.TeaProfileData.TeaAutoPublishState;
 import io.reliza.model.TeaProfileData.TeaProfileScope;
 import io.reliza.model.UserData;
 import io.reliza.model.UserPermission.PermissionFunction;
@@ -44,6 +46,7 @@ import io.reliza.service.TeaProfileService;
 import io.reliza.service.TeaProfileService.TeaCaller;
 import io.reliza.service.TeaProfileService.TeaExposureChange;
 import io.reliza.service.TeaProfileService.TeaOrgDiscovery;
+import io.reliza.service.TeaPublicationService.PublishedCounts;
 import io.reliza.service.UserService;
 import io.reliza.service.oss.OssPerspectiveService;
 
@@ -69,7 +72,7 @@ public class TeaProfileDataFetcher {
 
 	/** Everything the profile editor needs in one round trip. */
 	public record TeaProfileEditorView(TeaProfileData stored, TeaResolvedProfile effective, TeaResolvedProfile parent,
-			int publishedReleases, SupportInjectionSetting supportInjection) {}
+			int publishedReleases, int publishedVersions, SupportInjectionSetting supportInjection) {}
 
 	@PreAuthorize("isAuthenticated()")
 	@DgsData(parentType = "Query", field = "teaProfile")
@@ -84,11 +87,22 @@ public class TeaProfileDataFetcher {
 	public TeaProfileEditorView teaProfileEditorView(@InputArgument("org") UUID org,
 			@InputArgument("scope") TeaProfileScope scope, @InputArgument("object") UUID object) throws RelizaException {
 		authorize(currentUser(), org, scope, object, CallType.READ);
+		PublishedCounts counts = teaProfileService.countPublishedReleasesResolvingTo(org, scope, object);
 		return new TeaProfileEditorView(teaProfileService.getProfile(org, scope, object).orElse(null),
 				teaProfileResolver.effectiveOfScope(org, scope, object),
 				teaProfileResolver.parentOfScope(org, scope, object),
-				teaProfileService.countPublishedReleasesResolvingTo(org, scope, object),
+				counts.releases(), counts.versions(),
 				teaProfileResolver.supportInjectionOf(org));
+	}
+
+	/**
+	 * What the editor shows of publish at shipped (task FDAW-36): derived from the row, never the
+	 * stamp, on every TeaProfile the reads above serve (the parent query authorized it).
+	 */
+	@DgsData(parentType = "TeaProfile", field = "autoPublishState")
+	public TeaAutoPublishState autoPublishState(DgsDataFetchingEnvironment dfe) {
+		TeaProfileData row = dfe.getSource();
+		return teaProfileService.autoPublishState(row);
 	}
 
 	@PreAuthorize("isAuthenticated()")
@@ -126,7 +140,7 @@ public class TeaProfileDataFetcher {
 			throws RelizaException {
 		UserData ud = currentUser();
 		authorize(ud, org, scope, object, CallType.ADMIN);
-		return teaProfileService.saveProfile(org, scope, object, input(profile), caller(ud, org),
+		return teaProfileService.saveProfile(org, scope, object, input(profile), caller(ud, org, scope, object),
 				WhoUpdated.getWhoUpdated(ud));
 	}
 
@@ -151,16 +165,21 @@ public class TeaProfileDataFetcher {
 			@InputArgument("object") UUID object) throws RelizaException {
 		UserData ud = currentUser();
 		authorize(ud, org, scope, object, CallType.ADMIN);
-		return teaProfileService.deleteProfile(org, scope, object, caller(ud, org), WhoUpdated.getWhoUpdated(ud));
+		return teaProfileService.deleteProfile(org, scope, object, caller(ud, org, scope, object),
+				WhoUpdated.getWhoUpdated(ud));
 	}
 
 	private static TeaProfileInputDto input(Map<String, Object> profile) {
 		return null == profile ? null : InputConversion.convert(profile, TeaProfileInputDto.class, "profile");
 	}
 
-	/** ORG_ADMIN when the user holds organization ADMIN, else SCOPE_ADMIN (the scope ADMIN was checked before). */
-	private TeaCaller caller(UserData ud, UUID org) {
-		return authorizationService.teaCaller(ud, org);
+	/**
+	 * ORG_ADMIN when the user holds organization ADMIN, else SCOPE_PUBLISHER when the user holds
+	 * PUBLISH_EXTERNALLY at WRITE on the mutation's object, else SCOPE_ADMIN (the scope ADMIN was
+	 * checked before; task FDAW-36).
+	 */
+	private TeaCaller caller(UserData ud, UUID org, TeaProfileScope scope, UUID object) {
+		return authorizationService.teaCaller(ud, org, scope, object);
 	}
 
 	private UserData currentUser() throws RelizaException {

@@ -66,6 +66,10 @@ public class ReleaseChangeHookImpl implements ReleaseChangeHook {
 	@Autowired(required = false)
 	private ApprovalEventNotifier approvalEventNotifier;
 
+	// SAAS-only; absent on CE (no followed upstream items there).
+	@Autowired(required = false)
+	private UpstreamSnapshotGuard upstreamSnapshotGuard;
+
 	@Override
 	@Transactional(propagation = Propagation.MANDATORY)
 	public void onReleaseCreated(ReleaseData rd, boolean scheduled) {
@@ -98,6 +102,8 @@ public class ReleaseChangeHookImpl implements ReleaseChangeHook {
 	@Transactional(propagation = Propagation.REQUIRED)
 	public void onReleaseBomDiff(ReleaseData rd, ArtifactChangelog changelog) {
 		if (rd == null || changelog == null || support.isExternalOrIncomplete(rd)) return;
+		// An ingested release's BOM is the supplier's: its diff notifies nothing (a backfill must not notify fifty times).
+		if (null != upstreamSnapshotGuard && upstreamSnapshotGuard.isIngestedRelease(rd.getOrg(), rd.getUuid())) return;
 		List<BomComponentChange> added = ReleaseNotificationSupport.mapDiff(changelog.added());
 		List<BomComponentChange> removed = ReleaseNotificationSupport.mapDiff(changelog.removed());
 		// Notify on any non-empty diff (TPF-147, operator decision 2): an add-only diff is a

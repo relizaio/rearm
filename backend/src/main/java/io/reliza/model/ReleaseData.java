@@ -126,7 +126,9 @@ public class ReleaseData extends RelizaDataParent implements RelizaObject, Gener
 		 */
 		SUBMISSION,
 		/** The per-release declared licence override (SCORE-39 ADR-1). */
-		DECLARED_LICENSE
+		DECLARED_LICENSE,
+		/** The version the device shows its user (FDAW-74 3.2); old and new value on the event. */
+		DISPLAYED_VERSION
 	}
 	
 	public enum ReleaseUpdateAction {
@@ -434,6 +436,31 @@ public class ReleaseData extends RelizaDataParent implements RelizaObject, Gener
 		return null != artifactUuid && this.syntheticArtifacts.remove(artifactUuid);
 	}
 	
+	/**
+	 * The order of an ingested release in its upstream version line (TPF-182, design 3.5.1): a fixed-width key whose
+	 * string order is the line's order ({@link #LINE_ORDER_LENGTH} characters of {@code 0-9}, {@code a-f} and
+	 * {@code -}). Null for every release that is not ingested, and then omitted from the stored record. Written only
+	 * by the ingestion engine, through {@code OssReleaseService.createRelease} in mode {@code INGESTED} and
+	 * {@code OssReleaseService.setLineOrder}; no input type and no DTO carries it, and nothing takes authority from
+	 * it: {@link ReleaseVersionComparator} orders by it, and a release that lost it falls back to ReARM's own order.
+	 */
+	@JsonProperty(CommonVariables.LINE_ORDER_FIELD)
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	private String lineOrder;
+
+	/** The width of a line order key: eight groups of 18 digits, the date part of 20, a uuid of 36. */
+	public static final int LINE_ORDER_LENGTH = 200;
+
+	/** Whether {@code key} has the shape of a line order: {@link #LINE_ORDER_LENGTH} characters of 0-9, a-f and -. */
+	public static boolean isLineOrderKey(String key) {
+		if (null == key || key.length() != LINE_ORDER_LENGTH) return false;
+		for (int i = 0; i < key.length(); i++) {
+			char c = key.charAt(i);
+			if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || c == '-')) return false;
+		}
+		return true;
+	}
+
 	@JsonProperty
 	private List<UUID> inboundDeliverables = new LinkedList<>();
 	
@@ -533,6 +560,15 @@ public class ReleaseData extends RelizaDataParent implements RelizaObject, Gener
 	 */
 	@JsonProperty
 	private String licenseExpression;
+
+	/**
+	 * The version the device shows its user (FDAW-74 3.2), as the manufacturer entered it: stripped, at most
+	 * {@link DisplayedVersion#MAX_LENGTH} characters, one line. Null means not set; an empty string is never
+	 * stored. Written into the merged release SBOM as {@link DisplayedVersion#PROPERTY} and into the support
+	 * addendum and the device support statement; never replaces {@link #getVersion()}.
+	 */
+	@JsonProperty
+	private String displayedVersion;
 
 	/**
 	 * The most recent SUPPORT_WINDOW {@link ReleaseUpdateEvent}, or null if the
@@ -916,6 +952,14 @@ public class ReleaseData extends RelizaDataParent implements RelizaObject, Gener
 	@JsonIgnore
 	private Boolean sbomReconcilePending = Boolean.FALSE;
 
+	/**
+	 * SAFE-36: BOM documents ReARM stored but could not analyse that the last SBOM reconcile
+	 * pass of this release read; from {@code flow_control.sbomNotAnalysableBomCount}, 0 when
+	 * absent. Never part of {@code record_data}.
+	 */
+	@JsonIgnore
+	private Integer sbomNotAnalysableBomCount = 0;
+
 	@JsonIgnore
 	public Set<UUID> getCoreParentReleases () {
 		return getParentReleases().stream().map(x -> x.getRelease()).collect(Collectors.toSet());
@@ -992,6 +1036,10 @@ public class ReleaseData extends RelizaDataParent implements RelizaObject, Gener
 			}
 			rd.setLicenseExpression(expression);
 		}
+		// createRelease has already normalized a non-blank value; a blank one is no value on a new release
+		if (null != releaseDto.getDisplayedVersion() && !releaseDto.getDisplayedVersion().isBlank()) {
+			rd.setDisplayedVersion(releaseDto.getDisplayedVersion().strip());
+		}
 		return rd;
 	}
 	
@@ -1055,6 +1103,13 @@ public class ReleaseData extends RelizaDataParent implements RelizaObject, Gener
 				vr.setErrors(errors);
 			}
 		}
+		// The displayed version, for every writer as the two rules above (FDAW-74 3.2).
+		String displayedVersionProblem = DisplayedVersion.problemOf(rd.getDisplayedVersion());
+		if (null != displayedVersionProblem) {
+			List<String> errors = new ArrayList<>(vr.getErrors());
+			errors.add("Release displayed version is invalid: " + displayedVersionProblem);
+			vr.setErrors(errors);
+		}
 		return vr;
 	}
 	
@@ -1081,6 +1136,7 @@ public class ReleaseData extends RelizaDataParent implements RelizaObject, Gener
 		}
 		FlowControl fc = r.getFlowControl();
 		rd.setSbomReconcilePending(fc != null && fc.sbomReconcileRequestedAt() != null);
+		rd.setSbomNotAnalysableBomCount(notAnalysableBomCountOf(fc));
 		return rd;
 	}
 
@@ -1104,7 +1160,12 @@ public class ReleaseData extends RelizaDataParent implements RelizaObject, Gener
 		}
 		FlowControl fc = r.getFlowControl();
 		rd.setSbomReconcilePending(fc != null && fc.sbomReconcileRequestedAt() != null);
+		rd.setSbomNotAnalysableBomCount(notAnalysableBomCountOf(fc));
 		return rd;
+	}
+
+	private static int notAnalysableBomCountOf(FlowControl fc) {
+		return fc == null || fc.sbomNotAnalysableBomCount() == null ? 0 : fc.sbomNotAnalysableBomCount();
 	}
 
 	public static class ReleaseDateComparator implements Comparator<ReleaseData> {
@@ -1128,6 +1189,16 @@ public class ReleaseData extends RelizaDataParent implements RelizaObject, Gener
 		
 		@Override
 		public int compare(GenericReleaseData o1, GenericReleaseData o2) {
+			// releases with a line order first, highest first (TPF-182, design 3.5.1); two without one compare
+			// exactly as below
+			String k1 = o1.getLineOrder();
+			String k2 = o2.getLineOrder();
+			if (null != k1 || null != k2) {
+				if (null == k1) return 1;
+				if (null == k2) return -1;
+				int byLine = k2.compareTo(k1);
+				if (0 != byLine) return byLine;
+			}
 			// if schema or pin not set, use dates
 			if (StringUtils.isEmpty(versionSchema) || StringUtils.isEmpty(versionPin)) {
 				return o2.getCreatedDate().compareTo(o1.getCreatedDate());

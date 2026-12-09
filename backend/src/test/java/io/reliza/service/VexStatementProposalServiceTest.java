@@ -14,6 +14,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -45,7 +46,9 @@ import io.reliza.model.SourceFormat;
 import io.reliza.model.VariantData;
 import io.reliza.model.VexStatementProposal;
 import io.reliza.model.VexStatementProposalData;
+import io.reliza.model.VulnAnalysisData;
 import io.reliza.model.WhoUpdated;
+import io.reliza.model.dto.CreateVulnAnalysisDto;
 import io.reliza.model.dto.ReleaseMetricsDto.VulnerabilitySeverity;
 import io.reliza.repositories.VexStatementProposalRepository;
 
@@ -132,7 +135,7 @@ class VexStatementProposalServiceTest {
         when(repo.findForDedupe(
                 old.getOrg().toString(), old.getSourceArtifact().toString(), "h1",
                 old.getScope().name(), old.getScopeUuid().toString()))
-            .thenReturn(Optional.of(oldE));
+            .thenReturn(List.of(oldE));
         when(repo.findByIdWriteLocked(old.getUuid())).thenReturn(Optional.of(oldE));
         when(repo.save(any(VexStatementProposal.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -151,14 +154,14 @@ class VexStatementProposalServiceTest {
         // One inbound VEX statement resolves to N scope-targets (one per component for COMPONENT
         // scope) and each target gets its own proposal lifecycle. A re-upload's dedupe pass for
         // (org, artifact, hash, scope, scopeUuid_A) MUST NOT find or supersede the prior proposal
-        // for the same (org, artifact, hash) but scopeUuid_B — they are independent rows.
+        // for the same (org, artifact, hash) but scopeUuid_B -- they are independent rows.
         UUID org = UUID.randomUUID();
         UUID artifact = UUID.randomUUID();
         UUID componentA = UUID.randomUUID();
         UUID componentB = UUID.randomUUID();
 
         // Only the componentA row is registered with the dedupe mock; componentB is intentionally
-        // absent so the test pins that we keyed correctly (returning Optional.empty(), not
+        // absent so the test pins that we keyed correctly (returning an empty list, not
         // accidentally finding the A row when looking up B).
         VexStatementProposalData oldA = VexStatementProposalData.createVexStatementProposalData(
             org, artifact, SourceFormat.OPENVEX, "h1", "{}",
@@ -174,20 +177,20 @@ class VexStatementProposalServiceTest {
         when(repo.findForDedupe(
                 org.toString(), artifact.toString(), "h1",
                 AnalysisScope.COMPONENT.name(), componentA.toString()))
-            .thenReturn(Optional.of(oldAE));
+            .thenReturn(List.of(oldAE));
         when(repo.findForDedupe(
                 org.toString(), artifact.toString(), "h1",
                 AnalysisScope.COMPONENT.name(), componentB.toString()))
-            .thenReturn(Optional.empty());
+            .thenReturn(List.of());
         when(repo.findByIdWriteLocked(oldA.getUuid())).thenReturn(Optional.of(oldAE));
         when(repo.save(any(VexStatementProposal.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        // Supersede with componentB key — should hit the empty branch and NOT touch the A row.
+        // Supersede with componentB key -- should hit the empty branch and NOT touch the A row.
         svc.markSuperseded(org, artifact, "h1",
             AnalysisScope.COMPONENT, componentB, WhoUpdated.getTestWhoUpdated());
         verify(repo, never()).save(any(VexStatementProposal.class));
 
-        // Supersede with componentA key — finds and supersedes the A row.
+        // Supersede with componentA key -- finds and supersedes the A row.
         svc.markSuperseded(org, artifact, "h1",
             AnalysisScope.COMPONENT, componentA, WhoUpdated.getTestWhoUpdated());
         ArgumentCaptor<VexStatementProposal> captor = ArgumentCaptor.forClass(VexStatementProposal.class);
@@ -209,6 +212,106 @@ class VexStatementProposalServiceTest {
         assertEquals(true, e2.getMessage().contains("scope"));
     }
 
+    /** A stored row of a proposal at the given status, for the dedupe finders to return. */
+    private static VexStatementProposal row(VexStatementProposalData d, ProposalStatus status) {
+        d.setStatus(status);
+        VexStatementProposal e = new VexStatementProposal();
+        e.setUuid(d.getUuid());
+        e.setRecordData(d.toRecordData());
+        return e;
+    }
+
+    /**
+     * T-334 arm 1: the five-part finder returns PENDING, ACCEPTED, PENDING. Both PENDING rows are
+     * read under the write lock and saved SUPERSEDED with actedAt; the ACCEPTED one is neither
+     * locked nor saved, and the number of rows is no error.
+     */
+    @Test
+    void markSupersededTakesEveryPendingRowOfTheStatementAtTheTarget() throws RelizaException {
+        VexStatementProposalData first = newProposal();
+        UUID org = first.getOrg();
+        UUID artifact = first.getSourceArtifact();
+        UUID target = first.getScopeUuid();
+        VexStatementProposal pending1 = row(first, ProposalStatus.PENDING);
+        VexStatementProposal accepted = row(newProposal(), ProposalStatus.ACCEPTED);
+        VexStatementProposal pending2 = row(newProposal(), ProposalStatus.PENDING);
+        when(repo.findForDedupe(org.toString(), artifact.toString(), "h1",
+                AnalysisScope.RELEASE.name(), target.toString()))
+            .thenReturn(List.of(pending1, accepted, pending2));
+        when(repo.findByIdWriteLocked(pending1.getUuid())).thenReturn(Optional.of(pending1));
+        when(repo.findByIdWriteLocked(pending2.getUuid())).thenReturn(Optional.of(pending2));
+        when(repo.save(any(VexStatementProposal.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        svc.markSuperseded(org, artifact, "h1", AnalysisScope.RELEASE, target, WhoUpdated.getTestWhoUpdated());
+
+        verify(repo).findByIdWriteLocked(pending1.getUuid());
+        verify(repo).findByIdWriteLocked(pending2.getUuid());
+        verify(repo, never()).findByIdWriteLocked(accepted.getUuid());
+        ArgumentCaptor<VexStatementProposal> captor = ArgumentCaptor.forClass(VexStatementProposal.class);
+        verify(repo, times(2)).save(captor.capture());
+        assertEquals(List.of(pending1.getUuid(), pending2.getUuid()),
+            captor.getAllValues().stream().map(VexStatementProposal::getUuid).toList());
+        for (VexStatementProposal saved : captor.getAllValues()) {
+            VexStatementProposalData d = VexStatementProposalData.dataFromRecord(saved);
+            assertEquals(ProposalStatus.SUPERSEDED, d.getStatus());
+            assertNotNull(d.getActedAt());
+        }
+    }
+
+    /** T-334 arm 2: a row the finder returns as PENDING that reads ACCEPTED under the lock is not saved. */
+    @Test
+    void markSupersededDecidesOnTheRowReadUnderTheLock() throws RelizaException {
+        VexStatementProposalData d = newProposal();
+        VexStatementProposal asFound = row(d, ProposalStatus.PENDING);
+        VexStatementProposal underLock = row(VexStatementProposalData.dataFromRecord(asFound), ProposalStatus.ACCEPTED);
+        when(repo.findForDedupe(d.getOrg().toString(), d.getSourceArtifact().toString(), "h1",
+                AnalysisScope.RELEASE.name(), d.getScopeUuid().toString()))
+            .thenReturn(List.of(asFound));
+        when(repo.findByIdWriteLocked(asFound.getUuid())).thenReturn(Optional.of(underLock));
+
+        svc.markSuperseded(d.getOrg(), d.getSourceArtifact(), "h1", AnalysisScope.RELEASE, d.getScopeUuid(),
+            WhoUpdated.getTestWhoUpdated());
+
+        verify(repo).findByIdWriteLocked(asFound.getUuid());
+        verify(repo, never()).save(any(VexStatementProposal.class));
+    }
+
+    /** T-334 arm 3: scope null, and scopeUuid null, are refused as before. */
+    @Test
+    void markSupersededStillRequiresTheTarget() {
+        assertThrows(IllegalArgumentException.class, () -> svc.markSuperseded(UUID.randomUUID(),
+            UUID.randomUUID(), "h1", null, UUID.randomUUID(), WhoUpdated.getTestWhoUpdated()));
+        assertThrows(IllegalArgumentException.class, () -> svc.markSuperseded(UUID.randomUUID(),
+            UUID.randomUUID(), "h1", AnalysisScope.RELEASE, null, WhoUpdated.getTestWhoUpdated()));
+        verify(repo, never()).findForDedupe(any(), any(), any(), any(), any());
+    }
+
+    /**
+     * createProposal supersedes through the six-part key with the location of the data it is
+     * given, never through the five-part one, so a statement's other locations stay open.
+     */
+    @Test
+    void createProposalSupersedesOnlyAtItsOwnLocation() throws RelizaException {
+        VexStatementProposalData d = newProposal();
+        VexStatementProposal earlier = row(newProposal(), ProposalStatus.PENDING);
+        when(repo.findForDedupeAtLocation(d.getOrg().toString(), d.getSourceArtifact().toString(), "h1",
+                AnalysisScope.RELEASE.name(), d.getScopeUuid().toString(), d.getLocation()))
+            .thenReturn(List.of(earlier));
+        when(repo.findByIdWriteLocked(earlier.getUuid())).thenReturn(Optional.of(earlier));
+        when(repo.findById(any(UUID.class))).thenReturn(Optional.empty());
+        when(repo.save(any(VexStatementProposal.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        svc.createProposal(d, WhoUpdated.getTestWhoUpdated());
+
+        verify(repo, never()).findForDedupe(any(), any(), any(), any(), any());
+        ArgumentCaptor<VexStatementProposal> captor = ArgumentCaptor.forClass(VexStatementProposal.class);
+        verify(repo, times(2)).save(captor.capture());
+        assertEquals(earlier.getUuid(), captor.getAllValues().get(0).getUuid());
+        assertEquals(ProposalStatus.SUPERSEDED,
+            VexStatementProposalData.dataFromRecord(captor.getAllValues().get(0)).getStatus());
+        assertEquals(d.getUuid(), captor.getAllValues().get(1).getUuid());
+    }
+
     @Test
     void acceptFlipsStatusAndDelegatesToVulnAnalysis() throws RelizaException {
         VexStatementProposalData d = newProposal();
@@ -218,16 +321,16 @@ class VexStatementProposalServiceTest {
         when(repo.findByIdWriteLocked(d.getUuid())).thenReturn(Optional.of(e));
         when(repo.save(any(VexStatementProposal.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        // No existing VulnAnalysis row for this 5-tuple → goes through the create path.
+        // No existing VulnAnalysis row for this 5-tuple -> goes through the create path.
         when(vulnService.findByOrgAndLocationAndFindingIdAndScopeAndType(
                 any(UUID.class), any(String.class), any(String.class),
                 any(AnalysisScope.class), any(UUID.class), any(FindingType.class)))
             .thenReturn(Optional.empty());
 
         UUID createdAnalysisUuid = UUID.randomUUID();
-        io.reliza.model.VulnAnalysisData createdAnalysis = mock(io.reliza.model.VulnAnalysisData.class);
+        VulnAnalysisData createdAnalysis = mock(VulnAnalysisData.class);
         when(createdAnalysis.getUuid()).thenReturn(createdAnalysisUuid);
-        when(vulnService.createVulnAnalysis(any(io.reliza.model.dto.CreateVulnAnalysisDto.class), any(WhoUpdated.class)))
+        when(vulnService.createVulnAnalysis(any(CreateVulnAnalysisDto.class), any(WhoUpdated.class)))
             .thenReturn(createdAnalysis);
 
         VexStatementProposalData out = svc.accept(d.getUuid(), WhoUpdated.getTestWhoUpdated());
@@ -235,26 +338,26 @@ class VexStatementProposalServiceTest {
         assertEquals(ProposalStatus.ACCEPTED, out.getStatus());
         assertEquals(createdAnalysisUuid, out.getTargetVulnAnalysis());
         assertNotNull(out.getActedAt());
-        verify(vulnService).createVulnAnalysis(any(io.reliza.model.dto.CreateVulnAnalysisDto.class), any(WhoUpdated.class));
+        verify(vulnService).createVulnAnalysis(any(CreateVulnAnalysisDto.class), any(WhoUpdated.class));
     }
 
     @Test
     void acceptForConditionalClaimCreatesAttestationAndDefersVulnAnalysis() throws RelizaException {
         // Build a proposal with NOT_AFFECTED + PROTECTED_AT_PERIMETER (conditional claim).
         VexStatementProposalData d = VexStatementProposalData.createVexStatementProposalData(
-            UUID.randomUUID(), UUID.randomUUID(), io.reliza.model.SourceFormat.OPENVEX, "h1", "{}",
-            io.reliza.model.AnalysisScope.RELEASE, UUID.randomUUID(),
-            "pkg:x/y", "pkg:x/y@1", io.reliza.model.LocationType.PURL,
-            "CVE-1", java.util.List.of(), io.reliza.model.FindingType.VULNERABILITY,
-            io.reliza.model.AnalysisState.NOT_AFFECTED,
-            io.reliza.model.AnalysisJustification.PROTECTED_AT_PERIMETER,
-            "behind mTLS", VulnerabilitySeverity.HIGH, java.util.List.of(), null, null, java.util.List.of(),
+            UUID.randomUUID(), UUID.randomUUID(), SourceFormat.OPENVEX, "h1", "{}",
+            AnalysisScope.RELEASE, UUID.randomUUID(),
+            "pkg:x/y", "pkg:x/y@1", LocationType.PURL,
+            "CVE-1", List.of(), FindingType.VULNERABILITY,
+            AnalysisState.NOT_AFFECTED,
+            AnalysisJustification.PROTECTED_AT_PERIMETER,
+            "behind mTLS", VulnerabilitySeverity.HIGH, List.of(), null, null, List.of(),
             null, null, null);
 
         VexStatementProposal e = new VexStatementProposal();
         e.setUuid(d.getUuid());
         e.setRecordData(d.toRecordData());
-        when(repo.findByIdWriteLocked(d.getUuid())).thenReturn(java.util.Optional.of(e));
+        when(repo.findByIdWriteLocked(d.getUuid())).thenReturn(Optional.of(e));
         when(repo.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
         // Inject the new collaborators
@@ -265,18 +368,18 @@ class VexStatementProposalServiceTest {
         // Capture the attestation that gets created.
         when(attestSvc.create(any(), any())).thenAnswer(inv -> inv.getArgument(0));
 
-        VexStatementProposalData out = svc.accept(d.getUuid(), io.reliza.model.WhoUpdated.getTestWhoUpdated());
+        VexStatementProposalData out = svc.accept(d.getUuid(), WhoUpdated.getTestWhoUpdated());
 
-        assertEquals(io.reliza.model.ProposalStatus.ACCEPTED, out.getStatus());
+        assertEquals(ProposalStatus.ACCEPTED, out.getStatus());
         assertNotNull(out.getMitigationAttestation()); // attestation linked
-        assertNull(out.getTargetVulnAnalysis()); // deferred — VulnAnalysis NOT written yet
-        verify(vulnService, org.mockito.Mockito.never()).createVulnAnalysis(any(), any());
-        verify(vulnService, org.mockito.Mockito.never()).updateAnalysisState(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+        assertNull(out.getTargetVulnAnalysis()); // deferred -- VulnAnalysis NOT written yet
+        verify(vulnService, never()).createVulnAnalysis(any(), any());
+        verify(vulnService, never()).updateAnalysisState(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
     void acceptRefusesNullSeverity() throws RelizaException {
-        // A proposal with severity=null shouldn't be acceptable — the import-time STAGE demotion
+        // A proposal with severity=null shouldn't be acceptable -- the import-time STAGE demotion
         // and accept-time guard both exist for the case where the inbound VEX had no rating and
         // the fallback chain (existing analyses, vulnerability_records) also came up empty.
         VexStatementProposalData d = VexStatementProposalData.createVexStatementProposalData(
@@ -296,8 +399,8 @@ class VexStatementProposalServiceTest {
             () -> svc.accept(d.getUuid(), WhoUpdated.getTestWhoUpdated()));
         assertEquals(true, ex.getMessage().startsWith("Severity is required"));
         // VulnAnalysis must not have been mutated.
-        verify(vulnService, org.mockito.Mockito.never()).createVulnAnalysis(any(), any());
-        verify(vulnService, org.mockito.Mockito.never()).updateAnalysisState(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+        verify(vulnService, never()).createVulnAnalysis(any(), any());
+        verify(vulnService, never()).updateAnalysisState(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     // --- listForRelease: cross-binding VEX collection ------------------------
@@ -359,7 +462,7 @@ class VexStatementProposalServiceTest {
         when(sced.getArtifacts()).thenReturn(List.of(new SCEArtifact(sceVex, UUID.randomUUID())));
         when(getSourceCodeEntryService.getSourceCodeEntryDataList(any())).thenReturn(List.of(sced));
 
-        // Build the ArtifactData mocks up front — artifactOfType() itself stubs, so it
+        // Build the ArtifactData mocks up front -- artifactOfType() itself stubs, so it
         // must not be called inside an enclosing when(...).thenReturn(...) argument.
         ArtifactData releaseVexAd = artifactOfType(releaseVex, ArtifactData.ArtifactType.VEX);
         ArtifactData inboundVexAd = artifactOfType(inboundDeliverableVex, ArtifactData.ArtifactType.VEX);
@@ -370,7 +473,7 @@ class VexStatementProposalServiceTest {
             releaseVex, releaseVexAd, inboundDeliverableVex, inboundVexAd,
             outboundDeliverableVex, outboundVexAd, sceVex, sceVexAd, decoyBom, decoyBomAd);
         // Answer like the real findAllById: return only the artifacts actually passed
-        // in. A binding path the traversal misses therefore never reaches the query —
+        // in. A binding path the traversal misses therefore never reaches the query --
         // which is exactly what the captor assertions below pin down.
         when(artifactService.getArtifactDataListLight(any())).thenAnswer(inv -> {
             List<ArtifactData> found = new ArrayList<>();

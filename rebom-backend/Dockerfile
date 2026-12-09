@@ -5,24 +5,38 @@ FROM node:26.12.1-alpine3.24@sha256:40cd011b55415bc894e45b02fdd5a5dfde056921b7d2
 
 ARG TARGETARCH
 ARG TARGETOS
-# The rearm CLI release rebom runs (bomutils merge-boms, bomutils score). To move to a newer
-# release: change this value and the rearm zip line of tools.amd64.sha256 and tools.arm64.sha256
-# (hashes from <cdn>/rearm-download/<version>/sha256sums.txt, SCORE-7 design 3.5). The engine
-# checks in the tools RUN fail the build on a zip without `bomutils score` or with an older engine:
-# the fda report on test/fixtures/score/full.self.cdx.json must carry both "skippedTypes" (SCORE-20)
-# and "selfComponentsSkipped" (SCORE-59; pinned by SCORE-60 ADR-2). The merge of the two
-# engine-check fixtures (test/fixtures/merge/engine-check-a.cdx.json and engine-check-b.cdx.json)
-# must print `folds into root` on stderr (SCORE-67; pinned by SCORE-68 ADR-2).
+# The rearm CLI release rebom runs (bomutils merge-boms, bomutils score, tea machine), checked with
+# sha256sum -c against its zip line in tools.amd64.sha256 and tools.arm64.sha256 before it is
+# unpacked. To move it: change this value and both zip lines, with hashes from
+# <cdn>/rearm-download/<version>/sha256sums.txt (SCORE-7 design 3.5). The move needs an RO-1
+# correction, or once a release carries RO-1, a new entry for rebom-engine and rebom-tools
+# (FDAW-127). 26.12.2 is rearm-cli main 5c793b38 (rearm-cli#221: the scoring profile fda is named
+# fda-premarket, fda still accepted; FDA checker rule set 3). The release pin replaced the FDAW-111
+# source pin at promotion (decision 190c, FDAW-196). It is built on Go 1.26.11 (CVE-2026-97054) by
+# rearm-cli's digest-pinned Dockerfile.exec. Keep
+# test/fixtures/score/full.justified.cdx.json equal to the release commit's
+# internal/bomscore/testdata/full.justified.cdx.json.
+# The engine checks in the builder's tools RUN fail the build on another version or an older engine:
+# `rearm version` must print exactly this release. The report on test/fixtures/score/full.self.cdx.json,
+# asked for under the older profile name fda, must carry both "skippedTypes" (SCORE-20) and
+# "selfComponentsSkipped" (SCORE-59; pinned by SCORE-60 ADR-2) and must carry "ruleSetVersion": "3"
+# (FDAW-75, FDAW-125; rule set 2 from FDAW-177/FDAW-159: the score counts present elements only, and
+# the report names the checks that rest on justifications only; rule set 3 is rule set 2 with the
+# profile's new name): a release with another FDA rule set needs
+# documentation_site/docs/workflows/fda-checker-rules.md replaced with its docs/fda-checker-rules.md,
+# and this number and the sum in documentation_site/Dockerfile changed. The report on
+# full.justified.cdx.json, asked for under the new name fda-premarket, so the build tries both names,
+# must carry a "justified" count of 1 or more (FDAW-13, FDAW-111), and
+# the merge of the two engine-check fixtures (test/fixtures/merge/engine-check-a.cdx.json and
+# engine-check-b.cdx.json) must print `folds into root` on stderr (SCORE-67; pinned by SCORE-68 ADR-2).
 # The TEA operations run the CLI's machine mode (TPF-180 design 3.9): `rearm tea machine` without a
-# verb must exit 2 with a TEA_ERROR object of format version 1 on stderr, or the build fails.
-# 26.11.6 is the first release with the machine mode. 26.11.10 is rearm-cli fc611b39 (#200) built on
-# Go 1.26.11 (CVE-2026-97054); merge-boms and score are unchanged since 26.10.15, so the
-# "rearm-cli 26.10.15" behaviour notes in src/ and test/ still hold.
-# 26.11.12 (rearm-cli 021fea5) is the first release with the list verbs `products` and `components`
-# (TPF-240): each without a flag must exit 2 with reason USAGE and `--api-root is required`.
-# 26.11.13 (rearm-cli 2e286529) adds TPF-255 and TPF-263: the BEAR enrich commands require the URI
-# (no default); rebom always passes --bearUri, so enrichment is unchanged.
-ARG REARM_CLI_VERSION=26.11.13
+# verb must exit 2 with a TEA_ERROR object of format version 1 on stderr, or the build fails. The
+# list verbs `products` and `components` (TPF-240) must each, without a flag, exit 2 with reason
+# USAGE and `--api-root is required`. Since TPF-255 and TPF-263 the BEAR enrich commands require the
+# URI (no default); rebom always passes --bearUri, so enrichment is unchanged. merge-boms and score
+# behave as in rearm-cli 26.10.15 apart from the profile's new name, so the "rearm-cli 26.10.15"
+# behaviour notes in src/ and test/ still hold.
+ARG REARM_CLI_VERSION=26.12.2
 
 # October 2026 eMudhra CA compromise: the fixed Alpine bundle, and Node on it (--use-openssl-ca)
 # until FIXED_NODE is set in ci/trust-gate/trust-gate.mjs.
@@ -54,8 +68,8 @@ COPY tools.${TARGETARCH}.sha256 /tmp/tools.sha256
 COPY test/fixtures/score/full.self.cdx.json /tmp/engine-check.cdx.json
 COPY test/fixtures/merge/engine-check-a.cdx.json /tmp/engine-check-a.cdx.json
 COPY test/fixtures/merge/engine-check-b.cdx.json /tmp/engine-check-b.cdx.json
+COPY test/fixtures/score/full.justified.cdx.json /tmp/engine-check-justified.cdx.json
 RUN wget https://d7ge14utcyki8.cloudfront.net/rearm-download/${REARM_CLI_VERSION}/rearm-${REARM_CLI_VERSION}-linux-${TARGETARCH}.zip && \
-    unzip rearm-${REARM_CLI_VERSION}-linux-${TARGETARCH}.zip && \
     if [ "$TARGETARCH" = "amd64" ]; then \
         wget https://github.com/CycloneDX/cyclonedx-cli/releases/download/v0.32.0/cyclonedx-linux-musl-x64 ;\
         mv cyclonedx-linux-musl-x64 /usr/local/bin/cyclonedx-cli ;\
@@ -64,13 +78,19 @@ RUN wget https://d7ge14utcyki8.cloudfront.net/rearm-download/${REARM_CLI_VERSION
         mv cyclonedx-${TARGETOS}-${TARGETARCH} /usr/local/bin/cyclonedx-cli ;\
     fi && \
     sha256sum -c /tmp/tools.sha256 && \
+    unzip rearm-${REARM_CLI_VERSION}-linux-${TARGETARCH}.zip && \
     mv rearm /usr/local/bin/rearm && \
+    rm -f rearm-${REARM_CLI_VERSION}-linux-${TARGETARCH}.zip && \
     chmod +x /usr/local/bin/rearm && \
     chmod +x /usr/local/bin/cyclonedx-cli && \
+    rearm version | grep -qx "ReARM CLI version: ${REARM_CLI_VERSION}" && \
     rearm bomutils score --help | grep -q -- '--profile' && \
     rearm bomutils score --format json --profile fda --infile /tmp/engine-check.cdx.json > /tmp/engine-check.json && \
     grep -q '"skippedTypes"' /tmp/engine-check.json && \
     grep -q '"selfComponentsSkipped"' /tmp/engine-check.json && \
+    grep -q '"ruleSetVersion": "3"' /tmp/engine-check.json && \
+    rearm bomutils score --format json --profile fda-premarket --infile /tmp/engine-check-justified.cdx.json > /tmp/engine-check-justified.json && \
+    grep -Eq '"justified": ?[1-9]' /tmp/engine-check-justified.json && \
     rearm bomutils merge-boms --name engine-check --version 1.0.0 --input-files /tmp/engine-check-a.cdx.json --input-files /tmp/engine-check-b.cdx.json --outfile /tmp/engine-check-merged.json 2> /tmp/engine-check-merge.err && \
     test -s /tmp/engine-check-merged.json && \
     grep -q 'folds into root' /tmp/engine-check-merge.err && \
@@ -80,7 +100,7 @@ RUN wget https://d7ge14utcyki8.cloudfront.net/rearm-download/${REARM_CLI_VERSION
     grep -q '"reason":"USAGE"' /tmp/tea-products.err && grep -q -- '--api-root is required' /tmp/tea-products.err && \
     (rearm tea machine components > /dev/null 2> /tmp/tea-components.err; test $? -eq 2) && \
     grep -q '"reason":"USAGE"' /tmp/tea-components.err && grep -q -- '--api-root is required' /tmp/tea-components.err && \
-    rm -f /tmp/engine-check.cdx.json /tmp/engine-check.json /tmp/engine-check-a.cdx.json /tmp/engine-check-b.cdx.json /tmp/engine-check-merged.json /tmp/engine-check-merge.err /tmp/tea-machine.err /tmp/tea-products.err /tmp/tea-components.err
+    rm -f /tmp/engine-check.cdx.json /tmp/engine-check.json /tmp/engine-check-a.cdx.json /tmp/engine-check-b.cdx.json /tmp/engine-check-merged.json /tmp/engine-check-merge.err /tmp/engine-check-justified.cdx.json /tmp/engine-check-justified.json /tmp/tea-machine.err /tmp/tea-products.err /tmp/tea-components.err
 
 # cyclonedx-cli has no musl build for arm64 (v0.32.0 publishes cyclonedx-linux-musl-x64 and
 # cyclonedx-linux-musl-arm only); the arm64 pin is the glibc build and needs gcompat on alpine

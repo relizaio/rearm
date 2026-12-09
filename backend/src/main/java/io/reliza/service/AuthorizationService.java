@@ -5,6 +5,7 @@ package io.reliza.service;
 
 import java.io.IOException;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.LinkedList;
@@ -27,6 +28,7 @@ import org.springframework.web.context.request.ServletWebRequest;
 import com.netflix.graphql.dgs.exceptions.DgsEntityNotFoundException;
 
 import io.reliza.common.CommonVariables;
+import io.reliza.common.CommonVariables.ApiKeyGroupKind;
 import io.reliza.common.CommonVariables.AuthHeaderParse;
 import io.reliza.common.CommonVariables.AuthorizationStatus;
 import io.reliza.common.CommonVariables.CallType;
@@ -47,6 +49,7 @@ import io.reliza.model.ComponentData;
 import io.reliza.model.FederatedTrustRule;
 import io.reliza.model.OrganizationData;
 import io.reliza.model.RelizaObject;
+import io.reliza.model.TeaProfileData;
 import io.reliza.model.AgentBoardData;
 import io.reliza.model.UserData;
 import io.reliza.model.UserPermission.Permissions;
@@ -119,7 +122,7 @@ public class AuthorizationService {
 	@Autowired
 	private AgentIdentityService agentIdentityService;
 
-	// TPF-91: a FREEFORM key's effective permissions union its ACTIVE API key groups (keyPermissions)
+	// TPF-91: a FREEFORM key's effective permissions union its ACTIVE INTERNAL API key groups (keyPermissions)
 	@Autowired
 	@Lazy
 	private ApiKeyGroupService apiKeyGroupService;
@@ -582,14 +585,27 @@ public class AuthorizationService {
 			Optional<UserData> backer = cliSessionService.backerOf(key, akd);
 			if (backer.isEmpty()) return false;
 			owner = backer.get();
-		} else if (akd.effectiveSecrets(key.getApiKey()).stream().noneMatch(s -> s.isUsable() && null != s.getHash()) // (a) in memory
-				&& cliSessionService.backerOf(key, akd).isEmpty() // (c) at most one user read; none without a holder
-				&& federatedTrustRuleService.listBoundToKey(org, key.getUuid()).stream()
-						.noneMatch(FederatedTrustRule::isUsable)) { // (b) one query, last
+		} else if (!freeformKeyCanAuthenticate(key, akd, org)) {
 			return false;
 		}
 		RbacKey rk = new RbacKey(key.getUuid(), akd, org, owner, type, null);
 		return bothAuthorize(rk, ownerSide(rk), org, function, PermissionScope.BOARD, board, ct);
+	}
+
+	/**
+	 * Whether a FREEFORM key could authenticate now, by any of TPF-174's three ways: (a) it has a usable
+	 * secret with a hash; (c) a person could sign in with it through a CLI login ({@link CliSessionService#backerOf}
+	 * finds an ACTIVE, admitted holder who is a member of the org or a global admin); (b) a usable trust rule is
+	 * bound to it. Checked in that order: (a) in memory, (c) at most one user read, (b) one query, last. The
+	 * caller checks the key's type, org and ACTIVE status. Used by {@code boardPermission(ApiKey, ...)} and by
+	 * the safety recheck's "can the recorded credential act now" ({@link ImportAuthorityService#checkStoredCredentialCanActNow},
+	 * SAFE-3 REQ-322).
+	 */
+	boolean freeformKeyCanAuthenticate(ApiKey key, ApiKeyData akd, UUID org) {
+		return !(akd.effectiveSecrets(key.getApiKey()).stream().noneMatch(s -> s.isUsable() && null != s.getHash()) // (a) in memory
+				&& cliSessionService.backerOf(key, akd).isEmpty() // (c) at most one user read; none without a holder
+				&& federatedTrustRuleService.listBoundToKey(org, key.getUuid()).stream()
+						.noneMatch(FederatedTrustRule::isUsable)); // (b) one query, last
 	}
 
 	/**
@@ -726,7 +742,9 @@ public class AuthorizationService {
 
 	/**
 	 * The caller's standing for the TEA gates (task TEA-9): ORG_ADMIN for a global admin or a holder
-	 * of organization ADMIN, else SCOPE_ADMIN. The one computation every gate uses.
+	 * of organization ADMIN, else SCOPE_ADMIN. It answers no right on an object: the board paths and
+	 * the wiring basis keep it; a person's path on a TEA profile object uses
+	 * {@link #teaCaller(UserData, UUID, TeaProfileData.TeaProfileScope, UUID)} (task FDAW-36).
 	 */
 	public TeaProfileService.TeaCaller teaCaller(UserData ud, UUID org) {
 		if (null == ud || null == org) return TeaProfileService.TeaCaller.SCOPE_ADMIN;
@@ -736,6 +754,33 @@ public class AuthorizationService {
 		return isUserAuthorizedForObject(ud, PermissionFunction.RESOURCE, PermissionScope.ORGANIZATION, org,
 				List.of(od.get()), CallType.ADMIN) ? TeaProfileService.TeaCaller.ORG_ADMIN
 						: TeaProfileService.TeaCaller.SCOPE_ADMIN;
+	}
+
+	/**
+	 * The caller's standing on a TEA profile object (task FDAW-36, FDAW-25 3.3): ORG_ADMIN as
+	 * {@link #teaCaller(UserData, UUID)} answers it, else SCOPE_PUBLISHER for a holder of
+	 * PUBLISH_EXTERNALLY at WRITE on the object (COMPONENT: the component; PERSPECTIVE and
+	 * ORGANIZATION: at ORGANIZATION scope), else SCOPE_ADMIN. A null user or org is SCOPE_ADMIN.
+	 */
+	public TeaProfileService.TeaCaller teaCaller(UserData ud, UUID org, TeaProfileData.TeaProfileScope scope,
+			UUID object) {
+		if (null == ud || null == org) return TeaProfileService.TeaCaller.SCOPE_ADMIN;
+		TeaProfileService.TeaCaller standing = teaCaller(ud, org);
+		if (TeaProfileService.TeaCaller.ORG_ADMIN == standing) return standing;
+		return holdsPublishExternally(ud, org, scope, object) ? TeaProfileService.TeaCaller.SCOPE_PUBLISHER
+				: TeaProfileService.TeaCaller.SCOPE_ADMIN;
+	}
+
+	private boolean holdsPublishExternally(UserData ud, UUID org, TeaProfileData.TeaProfileScope scope, UUID object) {
+		if (TeaProfileData.TeaProfileScope.COMPONENT == scope) {
+			if (null == object) return false;
+			Optional<ComponentData> cd = getComponentService.getComponentData(object).filter(c -> org.equals(c.getOrg()));
+			return cd.isPresent() && isUserAuthorizedForObject(ud, PermissionFunction.PUBLISH_EXTERNALLY,
+					PermissionScope.COMPONENT, object, List.of(cd.get()), CallType.WRITE);
+		}
+		Optional<OrganizationData> od = getOrganizationService.getOrganizationData(org);
+		return od.isPresent() && isUserAuthorizedForObject(ud, PermissionFunction.PUBLISH_EXTERNALLY,
+				PermissionScope.ORGANIZATION, org, List.of(od.get()), CallType.WRITE);
 	}
 
 	/**
@@ -1386,6 +1431,47 @@ public class AuthorizationService {
 		return readableComponentUuids(perms.getOrgPermissionsAsSet(org), org);
 	}
 
+	/**
+	 * The releases of {@code org} the user may read for {@code function}, as one precomputed
+	 * predicate (SAFE-4 architecture 3.6). Each grant is expanded once here: a grant must clear
+	 * the call ({@link #permissionClearsCall} at READ); an ORGANIZATION grant covers the org, a
+	 * RELEASE grant its own release, a COMPONENT or PERSPECTIVE grant the components
+	 * {@link #componentsInScope} expands it to for a read; BRANCH, BOARD and INSTANCE grants
+	 * expand to no component and so cover no release. That is {@link #doesPermissionAuthorize}
+	 * for objectType RELEASE with the release's component taken from the release itself.
+	 *
+	 * <p>{@link ReleaseReadability#covers} must stay equal to
+	 * {@code isUserAuthorizedForObject(ud, function, RELEASE, rd.uuid, [rd], READ)} for every
+	 * release of {@code org}; a change to either side changes both (ReleaseReadabilityTest).
+	 */
+	public ReleaseReadability releaseReadability(UserData ud, UUID org, @NonNull PermissionFunction function) {
+		if (ud.isGlobalAdmin()) return ReleaseReadability.globalAdmin(org);
+		if (null == org) return ReleaseReadability.of(null, false, Set.of(), Set.of());
+		Set<UserPermission> perms = organizationService.obtainCombinedUserOrgPermissions(ud, org)
+				.getOrgPermissionsAsSet(org);
+		boolean orgWide = false;
+		Set<UUID> releases = new HashSet<>();
+		Set<UUID> components = new HashSet<>();
+		for (UserPermission p : perms) {
+			if (!permissionClearsCall(p, org, function, CallType.READ)) continue;
+			switch (p.getScope()) {
+			case ORGANIZATION:
+				orgWide = true;
+				break;
+			case RELEASE:
+				if (null != p.getObject()) releases.add(p.getObject());
+				break;
+			case COMPONENT:
+			case PERSPECTIVE:
+				componentsInScope(p, org, PermissionType.READ_ONLY).forEach(c -> components.add(c.getUuid()));
+				break;
+			default:
+				break;
+			}
+		}
+		return ReleaseReadability.of(org, orgWide, releases, components);
+	}
+
 	/** The set-only half, so it can be driven from a test without a database. */
 	Set<UUID> readableComponentUuids(Set<UserPermission> set, UUID org) {
 		return coveredComponentUuids(set, org, PermissionFunction.RESOURCE);
@@ -1467,7 +1553,7 @@ public class AuthorizationService {
 	}
 
 	/**
-	 * The key's permissions in its org. FREEFORM: its own grants union every ACTIVE API key group of
+	 * The key's permissions in its org. FREEFORM: its own grants union every ACTIVE INTERNAL API key group of
 	 * its organization holding it (TPF-91), the whole story. USER: the stored set, the ceiling the
 	 * callers intersect with the owner. FEDERATED: the trust rules.
 	 *
@@ -1490,7 +1576,7 @@ public class AuthorizationService {
 	/**
 	 * The effective permissions of a STORED RBAC key in its organization (TPF-118/TPF-123 extracts this from
 	 * keyPermissions so the browser read answers the rows every check enforces, from the same code):
-	 * FREEFORM: its own grants union every ACTIVE API key group of the organization holding it (TPF-91),
+	 * FREEFORM: its own grants union every ACTIVE INTERNAL API key group of the organization holding it (TPF-91),
 	 * read per call, no cache; any other stored type (USER): its own grants, the ceiling the callers
 	 * intersect with the owner. A FEDERATED identity stores no set and is not answered here: keyPermissions
 	 * takes it to the trust rules before calling this.
@@ -1498,9 +1584,9 @@ public class AuthorizationService {
 	public Set<UserPermission> effectiveStoredKeyPermissions(UUID keyUuid, ApiTypeEnum type, ApiKeyData akd, UUID org) {
 		Set<UserPermission> own = akd.getPermissions(org).getOrgPermissionsAsSet(org);
 		if (type == ApiTypeEnum.FREEFORM) {
-			// own grants union every ACTIVE API key group of this org holding the key (TPF-91); read per call, no cache
+			// own grants union every ACTIVE INTERNAL API key group of this org holding the key (TPF-91); read per call, no cache
 			return OrganizationService.combinePermissions(own, org,
-					apiKeyGroupService.permissionSetsForKey(keyUuid, org)).getOrgPermissionsAsSet(org);
+					apiKeyGroupService.permissionSetsForKey(keyUuid, org, ApiKeyGroupKind.INTERNAL)).getOrgPermissionsAsSet(org);
 		}
 		return own;   // USER: the stored ceiling, intersected with ownerSide by the callers, exactly as today
 	}
@@ -1692,6 +1778,19 @@ public class AuthorizationService {
 	 * key of another organization.
 	 */
 	public boolean rbacKeyWrites(AuthHeaderParse ahp, UUID org, PermissionScope scope, UUID object) {
+		return rbacKeyAuthorizes(ahp, org, PermissionFunction.RESOURCE, scope, object, CallType.WRITE);
+	}
+
+	/**
+	 * Whether an RBAC key (FREEFORM, USER, FEDERATED) clears {@code function} at {@code ct} on
+	 * {@code object} at {@code scope} in {@code org}, without the refusal and without recording a key
+	 * access: {@link #rbacKeyWrites} generalised to any function and call type (SAFE-1 REQ-100). A USER
+	 * key is capped by its owner's current permissions, a FEDERATED key by its trust rules. A key refused
+	 * at key level (an inactive USER-key owner, a FEDERATED identity without its exchange) answers false,
+	 * as does a key of another organization.
+	 */
+	public boolean rbacKeyAuthorizes(AuthHeaderParse ahp, UUID org, @NonNull PermissionFunction function,
+			PermissionScope scope, UUID object, CallType ct) {
 		RbacKey key;
 		try {
 			key = resolveRbacKey(ahp);
@@ -1701,7 +1800,31 @@ public class AuthorizationService {
 		if (null == org || null == object || !org.equals(key.orgUuid())) {
 			return false;
 		}
-		return bothAuthorize(key, ownerSide(key), org, PermissionFunction.RESOURCE, scope, object, CallType.WRITE);
+		return bothAuthorize(key, ownerSide(key), org, function, scope, object, ct);
+	}
+
+	/**
+	 * What a STORED FREEFORM or USER key holds now, for the import authority report (SAFE-1 REQ-111):
+	 * an ACTIVE key of {@code org}; a USER key's grants intersected with its owner's current ones, the
+	 * owner read through {@link CliSessionService#backerOf} (no backer: false). It mirrors the last steps
+	 * of {@code boardPermission(ApiKey, ...)} without that method's usability checks, which ask whether
+	 * the key can still act, not what it holds. Any other key type answers false.
+	 */
+	public boolean storedKeyAuthorizes(ApiKey key, UUID org, @NonNull PermissionFunction function,
+			PermissionScope scope, UUID object, CallType ct) {
+		if (null == key || null == org || null == object) return false;
+		ApiTypeEnum type = key.getObjectType();
+		if (ApiTypeEnum.FREEFORM != type && ApiTypeEnum.USER != type) return false;
+		ApiKeyData akd = ApiKeyData.dataFromRecord(key);
+		if (!org.equals(akd.getOrg()) || ApiKeyData.ApiKeyStatus.ACTIVE != akd.getStatus()) return false;
+		UserData owner = null;
+		if (ApiTypeEnum.USER == type) {
+			Optional<UserData> backer = cliSessionService.backerOf(key, akd);
+			if (backer.isEmpty()) return false;
+			owner = backer.get();
+		}
+		RbacKey rk = new RbacKey(key.getUuid(), akd, org, owner, type, null);
+		return bothAuthorize(rk, ownerSide(rk), org, function, scope, object, ct);
 	}
 
 	public FreeformKeyVerification isFreeformKeyAuthorizedForObjectGraphQL(AuthHeaderParse ahp,
@@ -1814,7 +1937,7 @@ public class AuthorizationService {
 		// without triggering security alerts on every fallback caller.
 		//
 		// TPF-91 (decision 10): a FREEFORM key's org-wide entry is read from its effective set, its own grants
-		// union every ACTIVE API key group of its organization holding it, through keyPermissions (the same
+		// union every ACTIVE INTERNAL API key group of its organization holding it, through keyPermissions (the same
 		// combinePermissions / permissionSetsForKey pair as every other check); read per call, no cache. A
 		// USER key keeps its own row here (the owner check below is its ceiling); a FEDERATED identity row
 		// stores nothing and stays refused, as today.

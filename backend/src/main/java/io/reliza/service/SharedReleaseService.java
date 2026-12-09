@@ -23,6 +23,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
@@ -56,6 +57,7 @@ import io.reliza.model.ArtifactData;
 import io.reliza.model.Release;
 import io.reliza.model.ReleaseBranchScope;
 import io.reliza.model.ReleaseData;
+import io.reliza.model.ReleaseLite;
 import io.reliza.model.SourceCodeEntryData;
 import io.reliza.model.VcsRepositoryData;
 import io.reliza.model.BranchData.ChildComponent;
@@ -73,6 +75,7 @@ import io.reliza.model.RearmIdentifier;
 import io.reliza.model.RearmIdentifierType;
 import io.reliza.repositories.ReleaseLiteRepository;
 import io.reliza.repositories.ReleaseRepository;
+import io.reliza.repositories.ReleaseRepository.DocumentMark;
 import io.reliza.dto.ChangelogRecords.CommitRecord;
 import lombok.extern.slf4j.Slf4j;
 
@@ -423,6 +426,21 @@ public class SharedReleaseService {
 	}
 
 	/**
+	 * The document marks of these releases, keyed by uuid, in one statement (TPF-279): the uuid, the stored
+	 * specification name and the superseded flag, and nothing else of the release. A release without a document
+	 * and an unknown uuid are absent. An empty or null set issues no statement. What the board snapshot reads
+	 * for every release its tasks link, on every poll; {@link #getReleaseDataByUuids} would load each release
+	 * whole for two facts.
+	 */
+	public Map<UUID, DocumentMark> getDocumentMarks (Collection<UUID> uuids) {
+		Map<UUID, DocumentMark> out = new HashMap<>();
+		if (null == uuids || uuids.isEmpty()) return out;
+		String ids = uuids.stream().map(UUID::toString).collect(Collectors.joining(","));
+		for (DocumentMark m : repository.findDocumentMarks(ids)) out.put(m.getUuid(), m);
+		return out;
+	}
+
+	/**
 	 * Totals-only read: returns ReleaseData built from the light view (no
 	 * per-finding metric detail arrays, no approval/update events). Use on read
 	 * paths that only need release fields + severity/policy totals to avoid
@@ -619,7 +637,12 @@ public class SharedReleaseService {
 	public List<ReleaseData> listReleaseDataOfBranchLight (UUID branchUuid, Integer numRecords, boolean sorted) {
 		if (null == numRecords || 0 == numRecords) numRecords = DEFAULT_NUM_RELEASES;
 		String limitAsStr = numRecords < 1 ? "ALL" : numRecords.toString();
-		List<ReleaseData> rdList = liteRepository.findReleasesOfBranchLite(branchUuid.toString(), limitAsStr, "0")
+		// a branch that holds ingested releases: those with a line order first (TPF-182, design 3.5.1); none (every
+		// other branch) leaves the window exactly as before
+		List<ReleaseLite> lineOrdered = liteRepository.findLineOrderedReleasesOfBranchLite(branchUuid.toString(), limitAsStr);
+		List<ReleaseLite> window = liteRepository.findReleasesOfBranchLite(branchUuid.toString(), limitAsStr, "0");
+		if (!lineOrdered.isEmpty()) window = fillWindow(lineOrdered, window, ReleaseLite::getUuid, numRecords);
+		List<ReleaseData> rdList = window
 										.stream()
 										.map(ReleaseData::fromLite)
 										.collect(Collectors.toList());
@@ -662,10 +685,41 @@ public class SharedReleaseService {
 		} else {
 			offsetAsStr = offset.toString();
 		}
+		if ("0".equals(offsetAsStr)) {
+			// a branch that holds ingested releases: those with a line order first, highest first (TPF-182, design
+			// 3.5.1); none (every other branch) leaves the window exactly as below
+			List<Release> lineOrdered = (upToDate != null)
+					? repository.findLineOrderedReleasesOfBranchUpToDate(branchUuid.toString(), upToDate, limitAsStr)
+					: repository.findLineOrderedReleasesOfBranch(branchUuid.toString(), limitAsStr);
+			if (!lineOrdered.isEmpty()) {
+				List<Release> rest = (upToDate != null)
+						? repository.findReleasesOfBranchUpToDate(branchUuid.toString(), upToDate, limitAsStr, offsetAsStr)
+						: repository.findReleasesOfBranch(branchUuid.toString(), limitAsStr, offsetAsStr);
+				return fillWindow(lineOrdered, rest, Release::getUuid, limit);
+			}
+		}
 		if (upToDate != null) {
 			return repository.findReleasesOfBranchUpToDate(branchUuid.toString(), upToDate, limitAsStr, offsetAsStr);
 		}
 		return repository.findReleasesOfBranch(branchUuid.toString(), limitAsStr, offsetAsStr);
+	}
+
+	/**
+	 * A branch's window when it holds releases with a line order (TPF-182, design 3.5.1, functional F-7): the
+	 * line-ordered rows first, then the rows of the existing statement (asked with the full limit) that are not
+	 * among them, the union cut to the limit; without a limit nothing is cut.
+	 */
+	static <T> List<T> fillWindow(List<T> lineOrdered, List<T> byCreation, Function<T, UUID> uuidOf, Integer limit) {
+		Set<UUID> held = new HashSet<>();
+		List<T> out = new ArrayList<>(lineOrdered.size() + byCreation.size());
+		for (T t : lineOrdered) {
+			if (held.add(uuidOf.apply(t))) out.add(t);
+		}
+		for (T t : byCreation) {
+			if (held.add(uuidOf.apply(t))) out.add(t);
+		}
+		if (null != limit && limit > 0 && out.size() > limit) return new ArrayList<>(out.subList(0, limit));
+		return out;
 	}
 
 	public List<ReleaseData> listReleaseDatasOfComponent (UUID componentUuid, Integer limit, Integer offset) {

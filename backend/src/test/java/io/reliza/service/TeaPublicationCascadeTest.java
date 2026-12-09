@@ -50,9 +50,9 @@ import io.reliza.model.ReleaseData.ReleaseLifecycle;
 import io.reliza.model.ReleaseData.ReleaseUpdateAction;
 import io.reliza.model.ReleaseData.ReleaseUpdateEvent;
 import io.reliza.model.SbomProfileData;
+import io.reliza.model.SbomProfileData.SbomComponentScope;
 import io.reliza.model.SbomProfileData.SbomDependencyDepth;
 import io.reliza.model.SbomProfileData.SbomInternalMetadata;
-import io.reliza.model.SbomProfileData.SbomOptionalDependencies;
 import io.reliza.model.SbomProfileData.SbomSourceKind;
 import io.reliza.model.SbomProfileData.SbomSupportMetadata;
 import io.reliza.model.TeaProfileData;
@@ -280,7 +280,7 @@ class TeaPublicationCascadeTest extends TeaPublicationServiceTestBase {
 		product.setRevision(9);
 		product.setSources(EnumSet.of(SbomSourceKind.RELEASE));
 		product.setDependencyDepth(SbomDependencyDepth.TOP_LEVEL_ONLY);
-		product.setOptionalDependencies(SbomOptionalDependencies.EXCLUDE);
+		product.setComponentScope(SbomComponentScope.RUNTIME_ONLY);
 		product.setStructure(BomStructureType.HIERARCHICAL);
 		product.setExcludedCoverage(EnumSet.of(ArtifactCoverageType.TEST));
 		product.setSupportMetadata(SbomSupportMetadata.INCLUDE);
@@ -291,7 +291,7 @@ class TeaPublicationCascadeTest extends TeaPublicationServiceTestBase {
 		assertEquals(9, k.getRevision());
 		assertEquals(product.getSources(), k.getSources());
 		assertEquals(product.getDependencyDepth(), k.getDependencyDepth());
-		assertEquals(product.getOptionalDependencies(), k.getOptionalDependencies());
+		assertEquals(product.getComponentScope(), k.getComponentScope());
 		assertEquals(product.getStructure(), k.getStructure());
 		assertEquals(product.getExcludedCoverage(), k.getExcludedCoverage());
 		assertEquals(product.getSupportMetadata(), k.getSupportMetadata());

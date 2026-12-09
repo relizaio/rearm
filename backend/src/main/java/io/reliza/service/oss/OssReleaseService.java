@@ -48,6 +48,7 @@ import io.reliza.model.BranchData.AutoIntegrateState;
 import io.reliza.model.BranchData.BranchType;
 import io.reliza.model.BranchData.ChildComponent;
 import io.reliza.model.ComponentData;
+import io.reliza.model.DisplayedVersion;
 import io.reliza.model.ComponentData.ConditionGroup;
 import io.reliza.model.GenericReleaseData;
 import io.reliza.model.OrganizationData;
@@ -56,6 +57,7 @@ import io.reliza.model.RearmIdentifierType;
 import io.reliza.model.ParentRelease;
 import io.reliza.model.Release;
 import io.reliza.model.ReleaseData;
+import io.reliza.model.ReleaseInventoryInputs;
 import io.reliza.model.ReleaseData.ReleaseLifecycle;
 import io.reliza.model.ReleaseData.ReleaseStatus;
 import io.reliza.model.ReleaseData.ReleaseUpdateAction;
@@ -78,6 +80,8 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import io.reliza.service.AcollectionService;
 import io.reliza.service.ArtifactAttachmentGuard;
+import io.reliza.service.ArtifactRetentionLock;
+import io.reliza.service.ArtifactRetentionLock.Retention;
 import io.reliza.service.ArtifactService;
 import io.reliza.service.DeclaredLicenses;
 import io.reliza.service.ReleaseRebomService;
@@ -153,6 +157,10 @@ public class OssReleaseService {
 
 	@Autowired
 	private ArtifactAttachmentGuard artifactAttachmentGuard;
+
+	@Lazy
+	@Autowired
+	private ArtifactRetentionLock artifactRetentionLock;
 			
 	@Autowired
 	@Lazy
@@ -254,6 +262,10 @@ public class OssReleaseService {
 			throw new IllegalStateException(vr.getSingleStringError());
 		}
 		Optional<Release> or = sharedReleaseService.getRelease(r.getUuid());
+		// SAFE-3 REQ-319 (a), d13: the stored inventory inputs, copied before any setter on r below;
+		// or can be the managed instance r itself, which holds the new record after setRecordData.
+		ReleaseInventoryInputs inventoryBefore = or.map(x -> ReleaseInventoryInputs.of(ReleaseData.dataFromRecord(x))).orElse(null);
+		ReleaseInventoryInputs inventoryAfter = ReleaseInventoryInputs.of(rdValidated);
 		if (or.isPresent()) {
 			r.setRevision(r.getRevision() + 1);
 			r.setLastUpdatedDate(ZonedDateTime.now());
@@ -270,6 +282,10 @@ public class OssReleaseService {
 		log.debug("setting release recordData:{}", recordData);
 		r = (Release) WhoUpdated.injectWhoUpdatedData(r, wu);
 		r = repository.save(r);
+		if (inventoryAfter.changedFrom(inventoryBefore)) {
+			// the release's inventory reads these fields: request its reconcile in this transaction
+			sbomComponentService.requestReconcile(r.getUuid());
+		}
 		if (acollectionMode == AcollectionMode.RESOLVE) acollectionService.resolveReleaseCollection(r.getUuid(), wu);
 		// Re-aggregate any open PR whose commits[] includes this release's
 		// SCE. Covers the case where a release is created/updated without
@@ -643,8 +659,10 @@ public class OssReleaseService {
 						LockedOperation.RELEASE_CONTENT));
 		}
 		Release r = null;
-		// locate and lock release in db
-		Optional<Release> rOpt = sharedReleaseService.getRelease(releaseDto.getUuid());
+		// locate and lock release in db: FDAW-5, the retention check of a dropped artifact and an act's
+		// commit both decide under this row's write lock, each seeing the other's commit.
+		Optional<Release> rOpt = repository.findByIdWriteLocked(releaseDto.getUuid());
+		rOpt.ifPresent(entityManager::refresh);
 		if (rOpt.isPresent()) {
 			r = rOpt.get();
 			ReleaseData rData = ReleaseData.dataFromRecord(r);
@@ -880,6 +898,11 @@ public class OssReleaseService {
 						artifactService.getArtifactData(ad.object()).orElse(null));
 			}
 		}
+		// FDAW-5: a dropped artifact a package version of this release pins is refused before anything
+		// is written; one pinned only by another release's version is unbound and kept (never archived).
+		List<UUID> removedArtifacts = artDiff.stream().filter(ad -> ad.diffAction() == ReleaseUpdateAction.REMOVED)
+				.map(UuidDiff::object).toList();
+		final Retention held = artifactRetentionLock.assertNotUnbindable(rData.getOrg(), r.getUuid(), removedArtifacts);
 		if (!artDiff.isEmpty()) {
 			rData.setArtifacts(releaseDto.getArtifacts());
 			artDiff.forEach(ad -> {
@@ -889,7 +912,11 @@ public class OssReleaseService {
 					Optional<ArtifactData> oad = artifactService.getArtifactData(ad.object());
 					if (oad.isPresent()) {
 						List<Release> or = sharedReleaseService.findReleasesByReleaseArtifact(ad.object(), oad.get().getOrg());
-						if (or.isEmpty() || (or.size() == 1 && or.get(0).getUuid().equals(r.getUuid()))) {
+						boolean noOtherHolder = or.isEmpty() || (or.size() == 1 && or.get(0).getUuid().equals(r.getUuid()));
+						if (noOtherHolder && held.retains(ad.object())) {
+							log.info("artifact {} unbound from release {} and kept: pinned by {}", ad.object(), r.getUuid(),
+									held.describe(ad.object()));
+						} else if (noOtherHolder) {
 							artifactService.archiveArtifact(ad.object(), wu);
 						}
 					}
@@ -915,6 +942,18 @@ public class OssReleaseService {
 						ReleaseData.narrativeAction(oldLicense, newLicense), oldLicense, newLicense,
 						null, ZonedDateTime.now(), wu));
 				declaredLicenseChanged = true;
+			}
+		}
+		// The displayed version (FDAW-74 3.2). PATCH as the two blocks above; a refusal throws before any setter of
+		// this block and before the save, so nothing of the update is stored.
+		if (null != releaseDto.getDisplayedVersion()) {
+			String oldDisplayed = rData.getDisplayedVersion();
+			String newDisplayed = DisplayedVersion.normalize(releaseDto.getDisplayedVersion());
+			if (!Objects.equals(oldDisplayed, newDisplayed)) {
+				rData.setDisplayedVersion(newDisplayed);
+				rData.addUpdateEvent(new ReleaseUpdateEvent(ReleaseUpdateScope.DISPLAYED_VERSION,
+						ReleaseData.narrativeAction(oldDisplayed, newDisplayed), oldDisplayed, newDisplayed,
+						null, ZonedDateTime.now(), wu));
 			}
 		}
 		if(null != releaseDto.getParentReleases()){
@@ -2024,6 +2063,11 @@ public class OssReleaseService {
 		if (null != releaseDto.getLicenseExpression() && !releaseDto.getLicenseExpression().isBlank()) {
 			releaseDto.setLicenseExpression(
 					DeclaredLicenses.canonicalExpression(releaseDto.getLicenseExpression(), "licenseExpression"));
+		}
+		// The displayed version with the same rule (FDAW-74 3.2): a non-blank value is refused here, before anything
+		// is written; a blank one is left for the factory (null) or, on an existing release, for updateRelease (a clear).
+		if (null != releaseDto.getDisplayedVersion() && !releaseDto.getDisplayedVersion().isBlank()) {
+			releaseDto.setDisplayedVersion(DisplayedVersion.normalize(releaseDto.getDisplayedVersion()));
 		}
 		ReleaseData rData = ReleaseData.releaseDataFactory(releaseDto);
 		ReleaseUpdateEvent rue = new ReleaseUpdateEvent(ReleaseUpdateScope.RELEASE_CREATED, ReleaseUpdateAction.ADDED, null, null, null,

@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
 import io.reliza.model.ArtifactData.ArtifactType;
@@ -18,11 +19,14 @@ import io.reliza.model.ArtifactData.ArtifactType;
  * The options of one part of a regulatory package (tasks TEA-29, TEA-33). Every component is nullable:
  * a null means the part's default, which {@link #filled} supplies; which component applies to which
  * part is {@link #applicableTo}, the one table the settings save validates against. Shared, because
- * the schema carries it; it imports nothing from a Pro package.
+ * the schema carries it; it imports nothing from a Pro package. A stored artifact type name this build
+ * does not know reads as {@link ArtifactType#UNKNOWN} (SAFE-11), on this property only; the only writer
+ * builds the options from input, which refuses UNKNOWN.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record PackagePartOptions(PackagePartSelection selection, SuppressedFindings suppressedFindings,
-		InTriageFindings inTriageFindings, VexDocumentFormat vexFormat, List<ArtifactType> artifactTypes) {
+		InTriageFindings inTriageFindings, VexDocumentFormat vexFormat,
+		@JsonFormat(with = JsonFormat.Feature.READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE) List<ArtifactType> artifactTypes) {
 
 	/** The option fields, each with its name in the GraphQL input. */
 	public enum Field {
@@ -89,12 +93,13 @@ public record PackagePartOptions(PackagePartSelection selection, SuppressedFindi
 	}
 
 	/**
-	 * Every null replaced by its default: the selection by {@code defaultSelection}, suppressed and
-	 * in-triage findings EXCLUDE, the VEX format CYCLONEDX_VEX, the artifact types an empty list.
+	 * Every null replaced by its default: the selection by {@code defaultSelection}, suppressed findings
+	 * INCLUDE (each listed and marked as suppressed, FDAW-17 3.2a), in-triage findings EXCLUDE, the VEX
+	 * format CYCLONEDX_VEX, the artifact types an empty list. A stored value is never replaced.
 	 */
 	public PackagePartOptions filled(PackagePartSelection defaultSelection) {
 		return new PackagePartOptions(null != selection ? selection : defaultSelection,
-				null != suppressedFindings ? suppressedFindings : SuppressedFindings.EXCLUDE,
+				null != suppressedFindings ? suppressedFindings : SuppressedFindings.INCLUDE,
 				null != inTriageFindings ? inTriageFindings : InTriageFindings.EXCLUDE,
 				null != vexFormat ? vexFormat : VexDocumentFormat.CYCLONEDX_VEX,
 				null != artifactTypes ? artifactTypes : List.of());

@@ -42,12 +42,18 @@ import io.reliza.service.AuthorizationService.VerifiedProgrammaticKey;
 import io.reliza.service.SharedReleaseService;
 import io.reliza.service.TeaPublicationService;
 import io.reliza.service.TeaPublicationService.TeaConcealReason;
+import io.reliza.service.TeaPublicationService.TeaActLane;
 import io.reliza.service.TeaPublicationService.TeaExposureState;
+import io.reliza.service.TeaPublicationService.TeaPreviewChild;
+import io.reliza.service.TeaPublicationService.TeaNoSbomPolicy;
 import io.reliza.service.TeaPublicationService.TeaPublishMode;
 import io.reliza.service.TeaPublicationService.TeaPublishPreview;
 import io.reliza.service.TeaPublicationService.TeaPublishRequest;
 import io.reliza.service.TeaPublicationService.TeaPublishResult;
+import io.reliza.service.TeaPublicationService.TeaReleaseWithoutSbom;
 import io.reliza.service.UserService;
+import io.reliza.service.tea.TeaArtifactSurfaceService;
+import io.reliza.service.tea.TeaArtifactSurfaceService.TeaWithdrawnRevision;
 
 /**
  * GraphQL entry points of the TEA publication engine (task TEA-5). Publish, re-publish and hide
@@ -56,7 +62,9 @@ import io.reliza.service.UserService;
  * programmatic twins take FREEFORM or USER keys only: an object-bound key carries no function
  * grants. Authorization happens here, before the service is called; a cascade is authorized on
  * the product alone. The programmatic twins verify the key and the instance state before the
- * release is read, and read it in the key's organisation (TEA-25, the TPF-17 order).
+ * release is read, and read it in the key's organisation (TEA-25, the TPF-17 order). The four publish
+ * acts take the optional {@code noSbom} policy (task TPF-257): absent or null is REFUSE; it is a property of
+ * a publish the caller may already make and needs no permission of its own.
  */
 @DgsComponent
 public class TeaPublicationDataFetcher {
@@ -65,6 +73,7 @@ public class TeaPublicationDataFetcher {
 	@Autowired private AuthorizationService authorizationService;
 	@Autowired private SharedReleaseService sharedReleaseService;
 	@Autowired private TeaPublicationService teaPublicationService;
+	@Autowired private TeaArtifactSurfaceService teaArtifactSurfaceService;
 
 	// ------------------------------------------------------------------ user surface
 
@@ -94,21 +103,23 @@ public class TeaPublicationDataFetcher {
 	@PreAuthorize("isAuthenticated()")
 	@DgsData(parentType = "Mutation", field = "publishReleaseOnTea")
 	public TeaPublishResult publishReleaseOnTea(@InputArgument("release") UUID release,
-			@InputArgument("comment") String comment) throws RelizaException {
+			@InputArgument("comment") String comment, @InputArgument("noSbom") TeaNoSbomPolicy noSbom)
+			throws RelizaException {
 		UserData ud = currentUser();
 		ReleaseData rd = authorizeUserPublish(ud, release);
 		return teaPublicationService.publish(new TeaPublishRequest(rd.getUuid(), TeaPublishMode.PUBLISH, comment,
-				WhoUpdated.getWhoUpdated(ud)));
+				WhoUpdated.getWhoUpdated(ud), TeaActLane.INTERACTIVE, null, noSbom));
 	}
 
 	@PreAuthorize("isAuthenticated()")
 	@DgsData(parentType = "Mutation", field = "republishReleaseOnTea")
 	public TeaPublishResult republishReleaseOnTea(@InputArgument("release") UUID release,
-			@InputArgument("comment") String comment) throws RelizaException {
+			@InputArgument("comment") String comment, @InputArgument("noSbom") TeaNoSbomPolicy noSbom)
+			throws RelizaException {
 		UserData ud = currentUser();
 		ReleaseData rd = authorizeUserPublish(ud, release);
 		return teaPublicationService.publish(new TeaPublishRequest(rd.getUuid(), TeaPublishMode.REPUBLISH, comment,
-				WhoUpdated.getWhoUpdated(ud)));
+				WhoUpdated.getWhoUpdated(ud), TeaActLane.INTERACTIVE, null, noSbom));
 	}
 
 	@PreAuthorize("isAuthenticated()")
@@ -133,24 +144,26 @@ public class TeaPublicationDataFetcher {
 
 	@DgsData(parentType = "Mutation", field = "publishReleaseOnTeaProgrammatic")
 	public TeaPublishResult publishReleaseOnTeaProgrammatic(@InputArgument("release") UUID release,
-			@InputArgument("comment") String comment, DgsDataFetchingEnvironment dfe) throws RelizaException {
+			@InputArgument("comment") String comment, @InputArgument("noSbom") TeaNoSbomPolicy noSbom,
+			DgsDataFetchingEnvironment dfe) throws RelizaException {
 		VerifiedProgrammaticKey vk = verifiedKey(dfe, CallType.WRITE);
 		ReleaseData rd = release(release, vk.org());
 		FreeformKeyVerification fkv = authorizeKey(vk.principal(), rd, PermissionFunction.PUBLISH_EXTERNALLY,
 				CallType.WRITE);
 		return teaPublicationService.publish(new TeaPublishRequest(rd.getUuid(), TeaPublishMode.PUBLISH, comment,
-				fkv.whoUpdated()));
+				fkv.whoUpdated(), TeaActLane.INTERACTIVE, null, noSbom));
 	}
 
 	@DgsData(parentType = "Mutation", field = "republishReleaseOnTeaProgrammatic")
 	public TeaPublishResult republishReleaseOnTeaProgrammatic(@InputArgument("release") UUID release,
-			@InputArgument("comment") String comment, DgsDataFetchingEnvironment dfe) throws RelizaException {
+			@InputArgument("comment") String comment, @InputArgument("noSbom") TeaNoSbomPolicy noSbom,
+			DgsDataFetchingEnvironment dfe) throws RelizaException {
 		VerifiedProgrammaticKey vk = verifiedKey(dfe, CallType.WRITE);
 		ReleaseData rd = release(release, vk.org());
 		FreeformKeyVerification fkv = authorizeKey(vk.principal(), rd, PermissionFunction.PUBLISH_EXTERNALLY,
 				CallType.WRITE);
 		return teaPublicationService.publish(new TeaPublishRequest(rd.getUuid(), TeaPublishMode.REPUBLISH, comment,
-				fkv.whoUpdated()));
+				fkv.whoUpdated(), TeaActLane.INTERACTIVE, null, noSbom));
 	}
 
 	@DgsData(parentType = "Mutation", field = "hideReleaseOnTeaProgrammatic")
@@ -172,6 +185,17 @@ public class TeaPublicationDataFetcher {
 		return null == rd ? null : teaPublicationService.getPublicationOfRelease(rd.getUuid()).orElse(null);
 	}
 
+	/**
+	 * The preview's releases without an SBOM (task TPF-257, design 3.6), resolved only when a query selects the
+	 * field: the walk reads every release of a product's closure, which the page-load query must not pay for. The
+	 * parent query authorized the caller for the release; the walk names only releases of its organization.
+	 */
+	@DgsData(parentType = "TeaPublishPreview", field = "withoutSbom")
+	public List<TeaReleaseWithoutSbom> previewWithoutSbom(DgsDataFetchingEnvironment dfe) {
+		TeaPublishPreview p = dfe.getSource();
+		return null == p || null == p.release() ? List.of() : teaPublicationService.releasesWithoutSbom(p.release());
+	}
+
 	/** The spec string of a frozen checksum's type ({@code SHA-256}); the schema field stays a String. */
 	@DgsData(parentType = "TeaPublishedChecksum", field = "algType")
 	public String publishedChecksumAlgType(DgsDataFetchingEnvironment dfe) {
@@ -189,6 +213,27 @@ public class TeaPublicationDataFetcher {
 	public TeaConcealReason concealedBecause(DgsDataFetchingEnvironment dfe) {
 		TeaPublicationData p = dfe.getSource();
 		return teaPublicationService.exposureOf(p).concealedBecause();
+	}
+
+	/**
+	 * What the product publish would do with each direct component release (task FDAW-38, FDAW-25 3.7).
+	 * A resolver, so only a caller that selects it pays the reads; the parent query authorized the release.
+	 */
+	@DgsData(parentType = "TeaPublishPreview", field = "children")
+	public List<TeaPreviewChild> previewChildren(DgsDataFetchingEnvironment dfe) {
+		TeaPublishPreview p = dfe.getSource();
+		return null == p ? List.of() : teaPublicationService.previewChildren(p.release());
+	}
+
+	/**
+	 * The published artifact revisions of the release's publication that the TEA artifact endpoints answer 410 for
+	 * (task FDAW-80, design 3.7 part 2), by the endpoints' own read. A resolver, as children is; the parent query
+	 * authorized the release.
+	 */
+	@DgsData(parentType = "TeaPublishPreview", field = "withdrawn")
+	public List<TeaWithdrawnRevision> withdrawn(DgsDataFetchingEnvironment dfe) {
+		TeaPublishPreview p = dfe.getSource();
+		return null == p ? List.of() : teaArtifactSurfaceService.withdrawnOf(p.collections());
 	}
 
 	@DgsData(parentType = "TeaPublication", field = "cascadeOfLabel")

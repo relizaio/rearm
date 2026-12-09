@@ -171,7 +171,7 @@ class SyntheticSbomServiceScanStatusTest {
 	/** The own map row, found by artifact uuid. */
 	private ArtifactCanonicalMap ownRow(String fanOutAt, String fanOutRequeuedAt) {
 		CanonicalMapFlowControl fc = (null == fanOutAt && null == fanOutRequeuedAt) ? null
-				: new CanonicalMapFlowControl(null, fanOutAt, fanOutRequeuedAt);
+				: new CanonicalMapFlowControl(null, fanOutAt, fanOutRequeuedAt, null, null);
 		ArtifactCanonicalMap own = mapRow(ARTIFACT, fc);
 		when(artifactCanonicalMapRepository.findByArtifactUuid(ARTIFACT)).thenReturn(Optional.of(own));
 		return own;

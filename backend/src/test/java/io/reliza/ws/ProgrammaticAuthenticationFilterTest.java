@@ -147,18 +147,23 @@ public class ProgrammaticAuthenticationFilterTest {
 	}
 
 	// test 1: the filtered paths answer a request with no header; the unfiltered ones pass it on
+	// TPF-280 (T-1435 a): the upload key check is the third filtered pattern
 	@Test
-	void theArtifactDownloadsAndGraphQlAreFilteredAndNothingElse() throws Exception {
-		// TPF-24: the five percent-encoded spellings are matched on the decoded path, as the chain matches them
+	void theArtifactDownloadsGraphQlAndTheUploadCheckAreFilteredAndNothingElse() throws Exception {
+		// TPF-24: the seven percent-encoded spellings are matched on the decoded path, as the chain matches them
 		List<String[]> filtered = List.of(
 				new String[] {"POST", ProgrammaticGraphQlConfig.PATH},
 				new String[] {"GET", DOWNLOAD},
 				new String[] {"GET", RAW_DOWNLOAD},
+				new String[] {"GET", UploadCheckController.PATH},
+				new String[] {"POST", UploadCheckController.PATH},
 				new String[] {"POST", "/api/programmatic/%67raphql"},
 				new String[] {"POST", "/api/programmatic/graph%71l"},
 				new String[] {"POST", "/api/%70rogrammatic/graphql"},
 				new String[] {"GET", "/api/programmatic/v1/%61rtifact/" + ARTIFACT + "/download"},
-				new String[] {"GET", "/api/%70rogrammatic/v1/artifact/" + ARTIFACT + "/rawdownload"});
+				new String[] {"GET", "/api/%70rogrammatic/v1/artifact/" + ARTIFACT + "/rawdownload"},
+				new String[] {"GET", "/api/programmatic/upload/%63heck"},
+				new String[] {"GET", "/api/programmatic/%75pload/check"});
 		for (String[] m : filtered) {
 			for (String query : new String[] {null, "version=2"}) {
 				Run r = run(spelled(m[0], m[1], query));
@@ -170,7 +175,8 @@ public class ProgrammaticAuthenticationFilterTest {
 		List<String> unfiltered = List.of(ProgrammaticTokenController.PATH, ProgrammaticSchemaController.PATH,
 				DeviceAuthorizationController.DEVICE_CODE_PATH, DeviceAuthorizationController.REVOKE_PATH,
 				"/api/programmatic/v1/webhook/o/s", "/graphql", "/api/manual/v1/artifact/" + ARTIFACT + "/download",
-				"/api/healthCheck", "/api/programmatic/%74oken", "/api/programmatic/device/%63ode");
+				"/api/healthCheck", "/api/programmatic/%74oken", "/api/programmatic/device/%63ode",
+				"/api/programmatic/upload/other", "/api/programmatic/upload", "/api/programmatic/upload/check/x");
 		for (String path : unfiltered) {
 			Run r = run(spelled("GET", path, null));
 			assertEquals(200, r.response().getStatus(), path + " is not filtered");
@@ -451,18 +457,23 @@ public class ProgrammaticAuthenticationFilterTest {
 
 	private static final String ARTIFACT_BASE = "/api/programmatic/v1/artifact/" + UUID.randomUUID();
 
-	/** T-11: filtered are the GraphQL endpoint and both artifact downloads; every other path of the chain is not. */
+	/**
+	 * T-11: filtered are the GraphQL endpoint, both artifact downloads and (TPF-280, T-1435 a) the upload key check;
+	 * every other path of the chain is not.
+	 */
 	@Test
-	void theFilterRunsOnTheGraphQlEndpointAndTheArtifactDownloadsOnly() {
+	void theFilterRunsOnTheGraphQlEndpointTheArtifactDownloadsAndTheUploadCheckOnly() {
 		ProgrammaticAuthenticationFilter f = new ProgrammaticAuthenticationFilter(null, null, null, null, null);
-		for (String uri : new String[] { ProgrammaticGraphQlConfig.PATH, ARTIFACT_BASE + "/download", ARTIFACT_BASE + "/rawdownload" }) {
+		for (String uri : new String[] { ProgrammaticGraphQlConfig.PATH, ARTIFACT_BASE + "/download", ARTIFACT_BASE + "/rawdownload",
+				UploadCheckController.PATH }) {
 			assertFalse(f.shouldNotFilter(get(uri, null)), uri);
 		}
 		assertFalse(f.shouldNotFilter(get(ARTIFACT_BASE + "/download", "version=2&releaseUuid=" + UUID.randomUUID())), "with a query string");
 		assertFalse(f.shouldNotFilter(get(ARTIFACT_BASE + "/rawdownload", "version=2")), "raw, with a query string");
 		for (String uri : new String[] { ProgrammaticTokenController.PATH, ProgrammaticSchemaController.PATH,
 				DeviceAuthorizationController.DEVICE_CODE_PATH, DeviceAuthorizationController.REVOKE_PATH,
-				"/api/programmatic/v1/webhook/x/y", "/graphql", "/api/manual/v1/artifact/" + UUID.randomUUID() + "/download" }) {
+				"/api/programmatic/v1/webhook/x/y", "/graphql", "/api/manual/v1/artifact/" + UUID.randomUUID() + "/download",
+				"/api/programmatic/upload/other" }) {
 			assertTrue(f.shouldNotFilter(get(uri, null)), uri);
 		}
 	}

@@ -15,6 +15,7 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
+import org.hibernate.annotations.Immutable;
 import org.hibernate.annotations.Type;
 
 import io.hypersistence.utils.hibernate.type.json.JsonBinaryType;
@@ -28,6 +29,7 @@ import io.reliza.common.CommonVariables.TableName;
 import io.reliza.common.Utils;
 
 @Entity
+@Immutable
 @Table(schema=ModelProperties.DB_SCHEMA, name="audit")
 public class Audit implements Serializable {
 	private static final long serialVersionUID = 234734;

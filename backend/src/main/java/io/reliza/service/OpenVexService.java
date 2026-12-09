@@ -17,11 +17,13 @@ import org.cyclonedx.model.Bom;
 import org.cyclonedx.model.vulnerability.Vulnerability;
 import org.springframework.stereotype.Service;
 
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import io.reliza.common.SidPurlUtils;
 import io.reliza.model.ReleaseData;
 import io.reliza.model.ReleaseData.ReleaseLifecycle;
+import io.reliza.model.ReleaseSbomRef;
 import io.reliza.model.VdrSnapshotType;
 import io.reliza.model.RearmIdentifier;
 
@@ -55,7 +57,8 @@ import io.reliza.model.RearmIdentifier;
  * preferred sid PURL (or any other PURL on the release) is used when available — falling back
  * to {@code urn:uuid:<release>} when the release carries no PURL identifier. This is a
  * release-level VEX; consumers who need component-level granularity should consume the paired
- * CycloneDX VEX.
+ * CycloneDX VEX. In a package build with a pinned release SBOM whose root has a bom-ref, the product is
+ * the device's BOM-Link instead (FDAW-152 3.1).
  */
 @Service
 public class OpenVexService {
@@ -87,6 +90,27 @@ public class OpenVexService {
 	 */
 	public String generateOpenVex(ReleaseData releaseData, Boolean includeSuppressed, Boolean includeInTriage,
 			ZonedDateTime upToDate, ReleaseLifecycle targetLifecycle) throws Exception {
+		return generateOpenVex(releaseData, includeSuppressed, includeInTriage, upToDate, targetLifecycle, null);
+	}
+
+	/**
+	 * {@link #generateOpenVex} with the document's {@code @id} given (FDAW-2, B1): a package build
+	 * passes a fresh one so no two builds share an identity. Null keeps {@link #buildOpenVexDocId}.
+	 */
+	public String generateOpenVex(ReleaseData releaseData, Boolean includeSuppressed, Boolean includeInTriage,
+			ZonedDateTime upToDate, ReleaseLifecycle targetLifecycle, String docId) throws Exception {
+		return generateOpenVex(releaseData, includeSuppressed, includeInTriage, upToDate, targetLifecycle, docId, null,
+				null);
+	}
+
+	/**
+	 * {@link #generateOpenVex} with the release SBOM pin of a package build and the package's SBOM given (FDAW-152
+	 * 3.1): with a pin and the package's SBOM whose root has a bom-ref, every product is the device's BOM-Link into
+	 * that SBOM (FDAW-187); otherwise today's product. Nothing is read for the link.
+	 */
+	public String generateOpenVex(ReleaseData releaseData, Boolean includeSuppressed, Boolean includeInTriage,
+			ZonedDateTime upToDate, ReleaseLifecycle targetLifecycle, String docId, ReleaseSbomRef pin,
+			JsonNode packageSbom) throws Exception {
 		ZonedDateTime cutOffDate = releaseService.computeLifecycleCutoffDate(releaseData, upToDate, targetLifecycle);
 		VdrSnapshotType snapshotType = null;
 		String snapshotValue = null;
@@ -97,7 +121,7 @@ public class OpenVexService {
 			snapshotType = VdrSnapshotType.DATE;
 		}
 		return generateOpenVexWithSnapshot(releaseData, includeSuppressed, includeInTriage,
-				cutOffDate, snapshotType, snapshotValue);
+				cutOffDate, snapshotType, snapshotValue, docId, pin, packageSbom);
 	}
 
 	/**
@@ -106,13 +130,35 @@ public class OpenVexService {
 	 */
 	public String generateOpenVexWithSnapshot(ReleaseData releaseData, Boolean includeSuppressed, Boolean includeInTriage,
 			ZonedDateTime cutOffDate, VdrSnapshotType snapshotType, String snapshotValue) throws Exception {
+		return generateOpenVexWithSnapshot(releaseData, includeSuppressed, includeInTriage, cutOffDate, snapshotType,
+				snapshotValue, null);
+	}
+
+	/** {@link #generateOpenVexWithSnapshot} with the {@code @id} given; null keeps {@link #buildOpenVexDocId}. */
+	public String generateOpenVexWithSnapshot(ReleaseData releaseData, Boolean includeSuppressed, Boolean includeInTriage,
+			ZonedDateTime cutOffDate, VdrSnapshotType snapshotType, String snapshotValue, String docId) throws Exception {
+		return generateOpenVexWithSnapshot(releaseData, includeSuppressed, includeInTriage, cutOffDate, snapshotType,
+				snapshotValue, docId, null, null);
+	}
+
+	/**
+	 * {@link #generateOpenVexWithSnapshot} with the {@code @id}, the release SBOM pin and the package's SBOM given
+	 * (FDAW-152 3.1): with a pin and the package's SBOM whose root has a bom-ref, every product is the device's
+	 * BOM-Link into that SBOM (FDAW-187); otherwise today's product. Nothing is read for the link.
+	 */
+	public String generateOpenVexWithSnapshot(ReleaseData releaseData, Boolean includeSuppressed, Boolean includeInTriage,
+			ZonedDateTime cutOffDate, VdrSnapshotType snapshotType, String snapshotValue, String docId,
+			ReleaseSbomRef pin, JsonNode packageSbom) throws Exception {
+		String deviceRef = null == pin || null == packageSbom ? null
+				: ReleaseService.deviceRef(pin, BomLinkIndex.of(packageSbom));
 		Bom vexBom = releaseService.buildCdxVexBom(releaseData, includeSuppressed, includeInTriage,
 				cutOffDate, snapshotType, snapshotValue);
 		String productPurl = SidPurlUtils.pickPreferredPurl(releaseData.getIdentifiers())
 				.map(RearmIdentifier::getIdValue)
 				.orElse(null);
-		Map<String, Object> doc = buildOpenVexDocument(vexBom, releaseData.getUuid(), productPurl,
-				cutOffDate, snapshotType, snapshotValue, includeSuppressed, includeInTriage);
+		Map<String, Object> doc = buildOpenVexDocument(vexBom, releaseData.getUuid(),
+				null != deviceRef ? deviceRef : productPurl,
+				cutOffDate, snapshotType, snapshotValue, includeSuppressed, includeInTriage, docId);
 		return objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(doc);
 	}
 
@@ -126,9 +172,17 @@ public class OpenVexService {
 	static Map<String, Object> buildOpenVexDocument(Bom vexBom, UUID releaseUuid, String productPurl,
 			ZonedDateTime cutOffDate, VdrSnapshotType snapshotType, String snapshotValue,
 			Boolean includeSuppressed, Boolean includeInTriage) {
+		return buildOpenVexDocument(vexBom, releaseUuid, productPurl, cutOffDate, snapshotType, snapshotValue,
+				includeSuppressed, includeInTriage, null);
+	}
+
+	/** {@link #buildOpenVexDocument} with the {@code @id} given; null keeps {@link #buildOpenVexDocId}. */
+	static Map<String, Object> buildOpenVexDocument(Bom vexBom, UUID releaseUuid, String productPurl,
+			ZonedDateTime cutOffDate, VdrSnapshotType snapshotType, String snapshotValue,
+			Boolean includeSuppressed, Boolean includeInTriage, String docId) {
 		Map<String, Object> doc = new LinkedHashMap<>();
 		doc.put("@context", OPENVEX_CONTEXT);
-		doc.put("@id", buildOpenVexDocId(releaseUuid, snapshotType, snapshotValue, cutOffDate,
+		doc.put("@id", null != docId ? docId : buildOpenVexDocId(releaseUuid, snapshotType, snapshotValue, cutOffDate,
 				includeSuppressed, includeInTriage));
 		doc.put("author", OPENVEX_AUTHOR);
 		doc.put("timestamp", (cutOffDate != null ? cutOffDate : ZonedDateTime.now()).toInstant().toString());

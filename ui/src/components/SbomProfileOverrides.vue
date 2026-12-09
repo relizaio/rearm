@@ -11,7 +11,7 @@
 
         <n-modal v-model:show="showEditor" preset="dialog" :show-icon="false" style="width: 900px;">
             <n-card size="huge" :bordered="false" role="dialog" aria-modal="true"
-                :title="editingName ? 'SBOM profile override' : 'Define an SBOM profile here'">
+                :title="!editingName ? 'Define an SBOM profile here' : editingName === SBOM_FDA_NAME ? 'SBOM profile' : 'SBOM profile override'">
                 <SbomProfileEditor
                     v-if="showEditor"
                     :org-uuid="orgUuid"
@@ -45,7 +45,7 @@ import graphqlClient from '@/utils/graphql'
 import profilesQueries from '@/utils/profilesQueries'
 import { graphqlRefusalText } from '@/utils/graphqlErrorText'
 import {
-    Option, sbomCatalogRows, sbomEffectiveLine, sbomProfileNamesAvailable, sbomRowsForEdition, sbomScopeWord,
+    Option, SBOM_FDA_NAME, sbomCaseOfFda, sbomCatalogRows, sbomEffectiveLine, sbomProfileNamesAvailable, sbomRowsForEdition, sbomScopeWord,
 } from '@/utils/sbomProfile'
 import { deleteSbomProfileConfirmed } from '@/utils/sbomProfileDelete'
 import SbomProfileEditor from './SbomProfileEditor.vue'
@@ -93,14 +93,14 @@ const columns = computed(() => [
     { key: 'name', title: 'Name' },
     {
         key: 'effective',
-        title: 'Effective here',
+        title: 'In use here',
         render: (r: any) => r.status === 'CONFLICT'
             ? h('span', {}, [
                 h(NTag, { size: 'small', type: 'warning', 'data-testid': 'sbom-conflict-tag' }, () => 'conflict'),
-                ' ', sbomEffectiveLine(r.resolution, allNames.value),
+                ' ', sbomEffectiveLine(r.resolution, allNames.value, r.name),
                 h('div', { class: 'text-muted' }, 'Choose Override here, or Follow one of the perspectives.'),
             ])
-            : sbomEffectiveLine(r.resolution, allNames.value),
+            : sbomEffectiveLine(r.resolution, allNames.value, r.name),
     },
     {
         key: 'storedHere',
@@ -113,9 +113,10 @@ const columns = computed(() => [
     {
         key: 'actions',
         title: 'Actions',
+        // A new row whose name differs from fda by case only is refused by the server.
         render: (r: any) => props.isWritable ? h('span', {}, [
-            h(NButton, { size: 'tiny', 'data-testid': 'sbom-override', onClick: () => openEditor(r.name) },
-                () => r.storedHere ? 'Edit override' : 'Override'),
+            sbomCaseOfFda(r.name) && !r.storedHere ? null : h(NButton, { size: 'tiny', 'data-testid': 'sbom-override', onClick: () => openEditor(r.name) },
+                () => r.name === SBOM_FDA_NAME ? 'View' : r.storedHere ? 'Edit override' : 'Override'),
             r.storedHere
                 ? h(NButton, { size: 'tiny', type: 'error', 'data-testid': 'sbom-remove-override', style: 'margin-left: 6px;',
                     onClick: () => removeOverride(r.name) }, () => 'Remove override')
@@ -156,7 +157,7 @@ function openEditor (name: string | null) {
 }
 
 async function onSaved (profile: any) {
-    if (!editingName.value && profile?.name) editingName.value = profile.name
+    if (profile?.name) editingName.value = profile.name
     await afterWrite()
 }
 

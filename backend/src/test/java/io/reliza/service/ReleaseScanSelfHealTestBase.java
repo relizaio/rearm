@@ -49,8 +49,8 @@ public abstract class ReleaseScanSelfHealTestBase {
 	@Autowired protected ArtifactRepository artifactRepository;
 
 	static FlowControl fcWithFailures(int failureCount) {
-		return new FlowControl(null, null, null, null, null, null, null, null, null, failureCount,
-				null, null, null, null, null, null, null, null);
+		return new FlowControl(null, null, null, null, null, null, null, null, null, null, null, failureCount,
+				null, null, null, null, null, null, null, null, null);
 	}
 
 	/**

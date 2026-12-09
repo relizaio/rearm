@@ -28,6 +28,7 @@ import io.reliza.exceptions.RelizaException;
 import io.reliza.model.UserPermission.PermissionFunction;
 import io.reliza.model.UserPermission.PermissionScope;
 import io.reliza.model.AnalysisState;
+import io.reliza.model.AssessmentFields;
 import io.reliza.model.BranchData;
 import io.reliza.model.ComponentData;
 import io.reliza.model.FindingType;
@@ -274,6 +275,9 @@ public class VulnAnalysisDataFetcher {
 				updateDto.getResponses(),
 				updateDto.getRecommendation(),
 				updateDto.getWorkaround(),
+				new AssessmentFields(updateDto.getDiscoveryMethod(), updateDto.getRiskLevel(),
+						updateDto.getControls(), updateDto.getResidualRiskAcceptability(),
+						updateDto.getResidualRiskRationale(), updateDto.getRiskFileReference()),
 				wu);
 		
 		return VulnAnalysisWebDto.fromVulnAnalysisData(vad);

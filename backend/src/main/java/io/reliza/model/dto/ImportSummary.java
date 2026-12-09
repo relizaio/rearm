@@ -3,10 +3,15 @@
 */
 package io.reliza.model.dto;
 
+import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
+import io.reliza.model.ImportDemotionReason;
+import io.reliza.model.ImportOverrideOutcome;
 import lombok.Data;
 
 /**
@@ -24,6 +29,11 @@ import lombok.Data;
  * {@code proposalsAutoAccepted} counts statements applied immediately. A
  * statement that matched no component in the release's SBOM inventory is
  * counted in {@code statementsUnmatched} and produces no proposal.
+ *
+ * <p>SAFE-1 REQ-108: {@code demotions} counts the statements staged instead of auto-accepted, per
+ * reason (a statement staged by the uploader's permission counts in {@code proposalsCreated} and
+ * under NO_FINDING_ANALYSIS_WRITE here); {@code overrideOutcome} says what the upload's issuer
+ * override did. Both are absent on summaries stored before SAFE-1.
  */
 @Data
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -36,9 +46,23 @@ public class ImportSummary {
     // write is deferred behind a PENDING MitigationAttestation (conditional claims).
     private int attestationsDeferred;
     private int statementsUnmatched;
+    /**
+     * SAFE-3 REQ-313: PENDING proposals the import stored with matchStatus SBOM_PENDING (waiting for
+     * the release's SBOM reconcile; re-checked automatically when it completes). Disjoint from
+     * statementsUnmatched; both are subsets of proposalsCreated.
+     */
+    private int statementsAwaitingReconcile;
     private int statementsErrored;
+    // Re-imported statements identical to what is already stored (no new proposal or record).
+    private int statementsUnchanged;
     // Capped at MAX_ERROR_MESSAGES so a pathological VEX can't bloat the artifact record.
     private List<String> errorMessages;
+    // Statements staged instead of auto-accepted, per reason; empty when nothing was demoted.
+    private List<ImportDemotionCount> demotions = new ArrayList<>();
+    private ImportOverrideOutcome overrideOutcome = ImportOverrideOutcome.NONE;
+
+    /** One demotion reason and how many statements it staged. */
+    public record ImportDemotionCount(ImportDemotionReason reason, int count) {}
 
     public static final int MAX_ERROR_MESSAGES = 20;
 
@@ -51,6 +75,8 @@ public class ImportSummary {
         s.setAttestationsDeferred(r.getAttestationsDeferred());
         s.setStatementsUnmatched(r.getStatementsUnmatched());
         s.setStatementsErrored(r.getStatementsErrored());
+        s.setDemotions(demotionCounts(r.getDemotionReasons()));
+        s.setOverrideOutcome(r.getOverrideOutcome() != null ? r.getOverrideOutcome() : ImportOverrideOutcome.NONE);
         List<String> errors = r.getErrorMessages();
         if (errors != null && !errors.isEmpty()) {
             s.setErrorMessages(errors.size() > MAX_ERROR_MESSAGES
@@ -58,5 +84,26 @@ public class ImportSummary {
                 : List.copyOf(errors));
         }
         return s;
+    }
+
+    /**
+     * Counts per reason from VEX's demotion map, whose keys are reasons joined with {@code ;}: each
+     * key is split and its count added to every reason it names; unknown names are skipped. In the
+     * enum's order.
+     */
+    static List<ImportDemotionCount> demotionCounts(Map<String, Integer> demotionReasons) {
+        Map<ImportDemotionReason, Integer> counts = new EnumMap<>(ImportDemotionReason.class);
+        if (demotionReasons != null) {
+            demotionReasons.forEach((key, n) -> {
+                if (key == null || n == null) return;
+                for (String part : key.split(ImportDemotionReason.SEPARATOR)) {
+                    ImportDemotionReason reason = ImportDemotionReason.parse(part);
+                    if (reason != null) counts.merge(reason, n, Integer::sum);
+                }
+            });
+        }
+        List<ImportDemotionCount> out = new ArrayList<>();
+        counts.forEach((reason, n) -> out.add(new ImportDemotionCount(reason, n)));
+        return out;
     }
 }

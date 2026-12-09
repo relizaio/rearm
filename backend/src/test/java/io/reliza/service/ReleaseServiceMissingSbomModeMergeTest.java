@@ -18,6 +18,7 @@ import static org.mockito.Mockito.when;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import org.apache.logging.log4j.Level;
@@ -34,12 +35,14 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import io.reliza.common.Utils;
 import io.reliza.common.Utils.ArtifactBelongsTo;
+import io.reliza.common.VendoredIdentifier;
 import io.reliza.exceptions.MergedSbomUnavailableException;
 import io.reliza.exceptions.MergedSbomUnavailableException.ChildBomStatus;
 import io.reliza.exceptions.MergedSbomUnavailableException.Reason;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.model.ArtifactData;
 import io.reliza.model.ReleaseData;
+import io.reliza.model.VariantData;
 import io.reliza.model.ReleaseRebomData.ReleaseBom;
 import io.reliza.model.dto.ExportMetadataOptions;
 import io.reliza.model.Rebom.InternalBom;
@@ -49,6 +52,7 @@ import io.reliza.model.Rebom.MissingSbomReason;
 import io.reliza.model.Rebom.RebomOptions;
 import io.reliza.service.RebomService.BomStructureType;
 import io.reliza.service.ReleaseService.PublicationMergeRequest;
+import tools.jackson.databind.JsonNode;
 
 /**
  * TEA-15 (architecture 3.1 to 3.4, 4.1 cases 1 to 11): the missing-SBOM mode of a product merge. The TEA
@@ -117,7 +121,7 @@ class ReleaseServiceMissingSbomModeMergeTest extends ReleaseServiceMergeTestBase
 	 */
 	private void publish() throws Exception {
 		svc.generateMergedBomForPublication(product, new PublicationMergeRequest(java.util.Set.of(ArtifactBelongsTo.RELEASE),
-				false, false, FLAT, null, ExportMetadataOptions.callerSilent()), WU);
+				false, false, FLAT, null, ExportMetadataOptions.callerSilent(), null), WU);
 	}
 
 	/** The internal export of the same knobs: a placeholder request. */
@@ -154,6 +158,44 @@ class ReleaseServiceMissingSbomModeMergeTest extends ReleaseServiceMergeTestBase
 
 	private List<String> omittedLines() {
 		return messages(Level.INFO, "TEA publication of release");
+	}
+
+	/**
+	 * FDAW-98 row 10 (REQ-138, REQ-144): the vendored list reads the placeholder merge, the publication (and the
+	 * FDA package) the OMIT merge, so a component release without an SBOM is listed and is not in the package.
+	 */
+	@Test
+	void theVendoredListReadsThePlaceholderMergeAndThePublicationTheOmitMerge() throws Exception {
+		withBomAndBare();
+		// the list's merge reads every source: no deliverable and no source code entry here
+		VariantService variants = mock(VariantService.class);
+		when(variants.getBaseVariantForRelease(any(ReleaseData.class))).thenReturn(mock(VariantData.class));
+		ReflectionTestUtils.setField(svc, "variantService", variants);
+		ReflectionTestUtils.setField(svc, "getDeliverableService", mock(GetDeliverableService.class));
+		String lib = "{\"type\":\"library\",\"name\":\"lib\",\"version\":\"1.0\",\"bom-ref\":\"lib\"}";
+		String bare = "{\"type\":\"library\",\"name\":\"component\",\"version\":\"3.0.0\",\"bom-ref\":\"urn:rearm:release:"
+				+ BARE + "\",\"properties\":[{\"name\":\"reliza:sbom:missing\",\"value\":\"NO_SBOM_ARTIFACT\"}]}";
+		// rebom lists a placeholder exactly when the product merge request names it
+		when(rebomService.findBomByIdJson(any(), any())).thenAnswer(inv -> {
+			Merge asked = productMerges().stream().filter(m -> m.merged().equals(inv.getArgument(0))).findFirst()
+					.orElseThrow();
+			return Utils.OM.readTree("{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.6\",\"components\":[" + lib
+					+ (null == asked.options().missingSbomComponents() ? "" : "," + bare) + "]}");
+		});
+
+		List<String> listed = svc.keylessNodesOf(product, WU).stream()
+				.map(n -> n.get("name").asString() + "|" + n.get("version").asString()).toList();
+		JsonNode published = svc.generateMergedBomForPublication(product, new PublicationMergeRequest(Set.of(), false,
+				false, FLAT, null, ExportMetadataOptions.callerSilent(), null), WU);
+		List<String> packaged = OverlayBomInjector.overlayNodes(published).stream().filter(VendoredIdentifier::candidate)
+				.map(n -> n.get("name").asString() + "|" + n.get("version").asString()).toList();
+
+		assertEquals(List.of("lib|1.0", "component|3.0.0"), listed);
+		assertEquals(List.of("lib|1.0"), packaged);
+		assertEquals(2, productMerges().size(), merges.toString());
+		assertEquals(List.of(missing(BARE, "3.0.0", MissingSbomReason.NO_SBOM_ARTIFACT)),
+				productMerges().get(0).options().missingSbomComponents());
+		assertNull(productMerges().get(1).options().missingSbomComponents());
 	}
 
 	// 1

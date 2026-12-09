@@ -25,7 +25,7 @@ class PackagePartOptionsTest {
 	@Test
 	void filledReplacesEveryNullWithItsDefault() {
 		PackagePartOptions f = PackagePartOptions.empty().filled(PackagePartSelection.EXCLUDE);
-		assertEquals(new PackagePartOptions(PackagePartSelection.EXCLUDE, SuppressedFindings.EXCLUDE,
+		assertEquals(new PackagePartOptions(PackagePartSelection.EXCLUDE, SuppressedFindings.INCLUDE,
 				InTriageFindings.EXCLUDE, VexDocumentFormat.CYCLONEDX_VEX, List.of()), f);
 		assertEquals(PackagePartSelection.INCLUDE,
 				PackagePartOptions.empty().filled(PackagePartSelection.INCLUDE).selection());
@@ -38,18 +38,38 @@ class PackagePartOptionsTest {
 		assertEquals(set, set.filled(PackagePartSelection.EXCLUDE));
 	}
 
+	/**
+	 * FDAW-17 row 8 (i): suppressed findings default to INCLUDE, and a stored EXCLUDE is never replaced (3.2a);
+	 * in-triage findings still default to EXCLUDE and the VEX format to CycloneDX.
+	 */
 	@Test
-	void applicableToIsTheTableForAllEightParts() {
-		Map<PackagePart, EnumSet<Field>> expected = Map.of(
-				PackagePart.AGGREGATE_SBOM, EnumSet.of(Field.SELECTION),
-				PackagePart.VDR, EnumSet.of(Field.SELECTION, Field.SUPPRESSED_FINDINGS),
-				PackagePart.VEX, EnumSet.of(Field.SELECTION, Field.SUPPRESSED_FINDINGS, Field.IN_TRIAGE_FINDINGS,
-						Field.VEX_FORMAT),
-				PackagePart.SUPPORT_ADDENDUM, EnumSet.of(Field.SELECTION),
-				PackagePart.DEVICE_SUPPORT_STATEMENT, EnumSet.of(Field.SELECTION),
-				PackagePart.NARRATIVE, EnumSet.of(Field.SELECTION),
-				PackagePart.CLE, EnumSet.of(Field.SELECTION),
-				PackagePart.RAW_ARTIFACTS, EnumSet.of(Field.SELECTION, Field.ARTIFACT_TYPES));
+	void suppressedFindingsDefaultToIncludeAndAStoredExcludeStays() {
+		assertEquals(SuppressedFindings.INCLUDE,
+				PackagePartOptions.empty().filled(PackagePartSelection.INCLUDE).suppressedFindings());
+		assertEquals(SuppressedFindings.EXCLUDE, new PackagePartOptions(null, SuppressedFindings.EXCLUDE, null, null, null)
+				.filled(PackagePartSelection.INCLUDE).suppressedFindings());
+		assertEquals(InTriageFindings.EXCLUDE,
+				PackagePartOptions.empty().filled(PackagePartSelection.INCLUDE).inTriageFindings());
+		assertEquals(VexDocumentFormat.CYCLONEDX_VEX,
+				PackagePartOptions.empty().filled(PackagePartSelection.INCLUDE).vexFormat());
+	}
+
+	@Test
+	void applicableToIsTheTableForAllElevenParts() {
+		// FDAW-154: eleven parts, more than Map.of takes
+		Map<PackagePart, EnumSet<Field>> expected = Map.ofEntries(
+				Map.entry(PackagePart.AGGREGATE_SBOM, EnumSet.of(Field.SELECTION)),
+				Map.entry(PackagePart.VDR, EnumSet.of(Field.SELECTION, Field.SUPPRESSED_FINDINGS)),
+				Map.entry(PackagePart.VEX, EnumSet.of(Field.SELECTION, Field.SUPPRESSED_FINDINGS, Field.IN_TRIAGE_FINDINGS,
+						Field.VEX_FORMAT)),
+				Map.entry(PackagePart.SUPPORT_ADDENDUM, EnumSet.of(Field.SELECTION)),
+				Map.entry(PackagePart.DEVICE_SUPPORT_STATEMENT, EnumSet.of(Field.SELECTION)),
+				Map.entry(PackagePart.NARRATIVE, EnumSet.of(Field.SELECTION)),
+				Map.entry(PackagePart.CLE, EnumSet.of(Field.SELECTION)),
+				Map.entry(PackagePart.RAW_ARTIFACTS, EnumSet.of(Field.SELECTION, Field.ARTIFACT_TYPES)),
+				Map.entry(PackagePart.CHECK_REPORT, EnumSet.of(Field.SELECTION)),
+				Map.entry(PackagePart.VULNERABILITY_ASSESSMENT, EnumSet.of(Field.SELECTION)),
+				Map.entry(PackagePart.MISSING_INFORMATION, EnumSet.of(Field.SELECTION)));
 		assertEquals(PackagePart.values().length, expected.size());
 		for (PackagePart p : PackagePart.values()) {
 			assertEquals(expected.get(p), PackagePartOptions.applicableTo(p), p.name());

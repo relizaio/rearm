@@ -20,15 +20,19 @@ import org.springframework.transaction.annotation.Transactional;
 
 import io.reliza.common.CommonVariables.TableName;
 import io.reliza.exceptions.RelizaException;
+import io.reliza.model.AnalysisScope;
 import io.reliza.model.ArtifactData;
 import io.reliza.model.ClaimType;
 import io.reliza.model.DeliverableData;
+import io.reliza.model.ImportCredential;
+import io.reliza.model.ImportPrincipal;
 import io.reliza.model.MitigationAttestationData;
 import io.reliza.model.ProposalStatus;
 import io.reliza.model.ReleaseData;
 import io.reliza.model.SourceCodeEntryData;
 import io.reliza.model.SourceCodeEntryData.SCEArtifact;
 import io.reliza.model.VariantData;
+import io.reliza.model.VexProposalAcceptedVia;
 import io.reliza.model.VexStatementProposal;
 import io.reliza.model.VexStatementProposalData;
 import io.reliza.model.VulnAnalysisData;
@@ -77,7 +81,7 @@ public class VexStatementProposalService {
     }
 
     /**
-     * Lists VEX proposals whose source artifact was uploaded to the given release —
+     * Lists VEX proposals whose source artifact was uploaded to the given release --
      * "what VEX has been uploaded here". A VEX artifact can be bound to a release
      * through several paths, so this walks all of them: the release's own artifacts,
      * its deliverables (release-level inbound plus each variant's outbound), and its
@@ -106,10 +110,10 @@ public class VexStatementProposalService {
     }
 
     /**
-     * Collects every VEX-typed artifact bound to a release — directly, or through one
+     * Collects every VEX-typed artifact bound to a release -- directly, or through one
      * of its deliverables or source code entries. Returns a de-duplicated set in
      * discovery order. Dangling child references are tolerated: a missing deliverable
-     * or SCE is skipped, never thrown (the model carries no DB-level FKs — see
+     * or SCE is skipped, never thrown (the model carries no DB-level FKs -- see
      * {@code coding_principles.md}).
      */
     private Set<UUID> collectVexArtifactUuids(ReleaseData rd) {
@@ -146,7 +150,7 @@ public class VexStatementProposalService {
 
         // Keep only VEX-typed artifacts: the proposal table only ever keys off a VEX
         // source artifact, and this trims the IN-list handed to the repository. One
-        // batch lookup — missing artifacts are simply absent from the result.
+        // batch lookup -- missing artifacts are simply absent from the result.
         return artifactService.getArtifactDataListLight(candidates).stream()
             .filter(ad -> ad.getType() == ArtifactData.ArtifactType.VEX)
             .map(ArtifactData::getUuid)
@@ -155,18 +159,32 @@ public class VexStatementProposalService {
 
     @Transactional
     public VexStatementProposalData createProposal(VexStatementProposalData data, WhoUpdated wu) throws RelizaException {
-        // Dedupe per (org, artifact, hash, scope, scopeUuid) — one inbound statement can resolve
-        // to many scope-targets and each target's proposal has its own supersession lifecycle.
-        markSuperseded(data.getOrg(), data.getSourceArtifact(), data.getSourceStatementHash(),
-            data.getScope(), data.getScopeUuid(), wu);
+        // Dedupe per (org, artifact, hash, scope, scopeUuid, location): one inbound statement can
+        // resolve to many scope-targets and, at one target, to several locations; each location at
+        // each target has its own supersession lifecycle.
+        requireTarget(data.getScope(), data.getScopeUuid());
+        supersedePending(repository.findForDedupeAtLocation(
+            data.getOrg().toString(), data.getSourceArtifact().toString(), data.getSourceStatementHash(),
+            data.getScope().name(), data.getScopeUuid().toString(), data.getLocation()), wu);
 
         VexStatementProposal e = new VexStatementProposal();
         e.setUuid(data.getUuid());
         return saveProposal(e, data.toRecordData(), wu);
     }
 
+    /**
+     * Accepts a PENDING proposal: writes its analysis, or creates its mitigation attestation and
+     * defers the write for a conditional claim, and records who accepted it. Unchecked: the caller
+     * authorizes (the GraphQL accept through its proposal gate, an import through SAFE-1 REQ-102).
+     *
+     * <p>SAFE-1 REQ-115: {@code via} and {@code credential} are stored as {@code acceptedVia},
+     * {@code acceptedByKind} and {@code acceptedByCredential} beside {@code actedAt} and
+     * {@code actedBy}, so a later reader can judge the credential itself (a USER key, not its owner,
+     * whom {@code actedBy} names). Every later save of the row carries them unchanged.
+     */
     @Transactional
-    public VexStatementProposalData accept(UUID proposalUuid, String comment, WhoUpdated wu) throws RelizaException {
+    public VexStatementProposalData accept(UUID proposalUuid, String comment, VexProposalAcceptedVia via,
+            ImportCredential credential, WhoUpdated wu) throws RelizaException {
         Optional<VexStatementProposal> opt = repository.findByIdWriteLocked(proposalUuid);
         if (opt.isEmpty()) throw new RelizaException("Proposal not found: " + proposalUuid);
         VexStatementProposal e = opt.get();
@@ -184,7 +202,7 @@ public class VexStatementProposalService {
             d.getWorkaround(), d.getResponses());
 
         if (conditional) {
-            // Conditional claim — create the attestation and DEFER the VulnAnalysis write.
+            // Conditional claim -- create the attestation and DEFER the VulnAnalysis write.
             // The actual VulnAnalysis mutation fires later when MitigationAttestationService.attest()
             // is called and reaches back through VexImportService.onAttested(...) (Task 20).
             ClaimType claimType = conditionalPredicate.classify(
@@ -194,7 +212,7 @@ public class VexStatementProposalService {
                 : ("not_affected with " + d.getAnalysisJustification() + ": " + (d.getDetails() == null ? "" : d.getDetails()));
             MitigationAttestationData attest = MitigationAttestationData.createMitigationAttestationData(
                 d.getOrg(), d.getUuid(), claimType, claimText,
-                null /* assignee — set by reviewer in UI */,
+                null /* assignee -- set by reviewer in UI */,
                 d.getScope(), d.getScopeUuid(), null /* deadline */);
             attestationService.create(attest, wu);
             d.setMitigationAttestation(attest.getUuid());
@@ -206,21 +224,39 @@ public class VexStatementProposalService {
         d.setStatus(ProposalStatus.ACCEPTED);
         d.setActedAt(ZonedDateTime.now());
         d.setActedBy(wu != null ? wu.getLastUpdatedBy() : null);
+        ImportCredential c = credential != null ? credential : ImportCredential.NONE;
+        d.setAcceptedVia(via);
+        d.setAcceptedByKind(c.kind());
+        d.setAcceptedByCredential(c.uuid());
         if (comment != null && !comment.isBlank()) d.setStatusReason(comment);
         return saveProposal(e, d.toRecordData(), wu);
     }
 
-    /** Convenience overload preserving the older signature (no acceptance comment). */
+    /**
+     * A person's accept, kept for callers on other branches: MANUAL, credential the {@code wu} user
+     * (the GraphQL accept is user-only).
+     */
+    @Transactional
+    public VexStatementProposalData accept(UUID proposalUuid, String comment, WhoUpdated wu) throws RelizaException {
+        UUID user = wu != null ? wu.getLastUpdatedBy() : null;
+        return accept(proposalUuid, comment, VexProposalAcceptedVia.MANUAL,
+            new ImportCredential(ImportPrincipal.USER, user), wu);
+    }
+
+    /**
+     * An import's auto-accept without a credential, kept for callers on other branches (the
+     * supplier importer): IMPORT, credential NONE.
+     */
     @Transactional
     public VexStatementProposalData accept(UUID proposalUuid, WhoUpdated wu) throws RelizaException {
-        return accept(proposalUuid, null, wu);
+        return accept(proposalUuid, null, VexProposalAcceptedVia.IMPORT, ImportCredential.NONE, wu);
     }
 
     /**
      * Apply user edits to a PENDING proposal in-place. The user-editable fields are the
      * triage-affecting ones (state, justification, details, severity, responses,
      * recommendation, workaround). All other fields (provenance, match keys, audit fields)
-     * are immutable. Updates do not transition status — the user still has to Accept or Reject.
+     * are immutable. Updates do not transition status -- the user still has to Accept or Reject.
      */
     @Transactional
     public VexStatementProposalData updateProposal(UUID proposalUuid, VexStatementProposalData updates, WhoUpdated wu) throws RelizaException {
@@ -257,10 +293,21 @@ public class VexStatementProposalService {
         return saveProposal(e, d.toRecordData(), wu);
     }
 
+    /**
+     * Supersedes every PENDING proposal of one statement at one target, whatever its location.
+     * A proposal a person accepted or rejected is never touched.
+     */
     @Transactional
     public void markSuperseded(UUID org, UUID sourceArtifact, String sourceStatementHash,
-                               io.reliza.model.AnalysisScope scope, UUID scopeUuid,
+                               AnalysisScope scope, UUID scopeUuid,
                                WhoUpdated wu) throws RelizaException {
+        requireTarget(scope, scopeUuid);
+        supersedePending(repository.findForDedupe(
+            org.toString(), sourceArtifact.toString(), sourceStatementHash,
+            scope.name(), scopeUuid.toString()), wu);
+    }
+
+    private static void requireTarget(AnalysisScope scope, UUID scopeUuid) {
         if (scope == null || scopeUuid == null) {
             // Defensive: VEX proposals always carry scope + scopeUuid (set by ScopeTargetResolver
             // before createProposal is invoked); if a caller forgets, we'd otherwise key dedupe
@@ -268,18 +315,26 @@ public class VexStatementProposalService {
             throw new IllegalArgumentException(
                 "markSuperseded requires scope + scopeUuid (per-target dedupe key)");
         }
-        Optional<VexStatementProposal> opt = repository.findForDedupe(
-            org.toString(), sourceArtifact.toString(), sourceStatementHash,
-            scope.name(), scopeUuid.toString());
-        if (opt.isEmpty()) return;
-        Optional<VexStatementProposal> locked = repository.findByIdWriteLocked(opt.get().getUuid());
-        if (locked.isEmpty()) return;
-        VexStatementProposal e = locked.get();
-        VexStatementProposalData d = VexStatementProposalData.dataFromRecord(e);
-        if (d.getStatus() != ProposalStatus.PENDING) return;
-        d.setStatus(ProposalStatus.SUPERSEDED);
-        d.setActedAt(ZonedDateTime.now());
-        saveProposal(e, d.toRecordData(), wu);
+    }
+
+    /**
+     * Saves each row found as SUPERSEDED when it is still PENDING, in the order found (the finders
+     * order by uuid, so two transactions lock the same rows in the same order). A row that does not
+     * read PENDING is passed over without a lock; one that does is read again under the write lock
+     * and decided on what that read says. Any number of rows is fine.
+     */
+    private void supersedePending(List<VexStatementProposal> found, WhoUpdated wu) throws RelizaException {
+        for (VexStatementProposal row : found) {
+            if (VexStatementProposalData.dataFromRecord(row).getStatus() != ProposalStatus.PENDING) continue;
+            Optional<VexStatementProposal> locked = repository.findByIdWriteLocked(row.getUuid());
+            if (locked.isEmpty()) continue;
+            VexStatementProposal e = locked.get();
+            VexStatementProposalData d = VexStatementProposalData.dataFromRecord(e);
+            if (d.getStatus() != ProposalStatus.PENDING) continue;
+            d.setStatus(ProposalStatus.SUPERSEDED);
+            d.setActedAt(ZonedDateTime.now());
+            saveProposal(e, d.toRecordData(), wu);
+        }
     }
 
     /**

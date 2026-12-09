@@ -12,6 +12,7 @@ sidebarDepth: 2
 - [License Compliance](./license-compliance)
 - [Auditing Findings](./auditing-findings)
 - [Importing VEX](./importing-vex)
+- [Safety Context](./safety-context)
 - [Supplier Intake over TEA (ReARM Pro)](./supplier-intake)
 - [Supply Chain Forensics](./supply-chain-forensics)
 - [Exporting Compliance Artifacts](./exporting-compliance-artifacts)

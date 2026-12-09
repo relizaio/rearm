@@ -75,7 +75,7 @@ The Findings Modal is accessible from release views, component views, and the da
 - **Sources** - list of sources that reported the finding (specific Releases and Artifacts where finding was discoverd)
 
 The switches above the table filter it:
-- **Show Suppressed** and **Show Unsuppressed** - suppressed findings (state `FALSE_POSITIVE` or `NOT_AFFECTED`) are shown as strikethrough.
+- **Show closed** and **Show open** - closed findings (state `FALSE_POSITIVE`, `NOT_AFFECTED` or `RESOLVED`) are shown as strikethrough.
 - **KEV Only** - only known exploited vulnerabilities.
 - **Has Fix** - only findings whose advisory names a version that fixes them.
 - **Group by Component** - one row per component; see [Grouping by Component](#grouping-by-component). ReARM remembers the choice.
@@ -189,6 +189,12 @@ When creating or updating a finding analysis, you will be able to work with the 
 | **Justification** | Reason for the decision - may be mandatory (see Admin Settings) |
 | **Severity** | Optional severity override |
 | **Details** | Free-form notes |
+| **Discovery method** | How the finding was found: SBOM analysis, security testing, supplier notification, external report or internal review; shown once a state other than In Triage is chosen (ReARM Pro only) |
+| **Risk level** | High, Medium, Low or Negligible; shown for an exploitable or resolved finding (ReARM Pro only) |
+| **Risk controls** | Up to ten risk controls, each a kind (design, compensating, labeling or planned update) and a one-line description; shown for an exploitable or resolved finding (ReARM Pro only) |
+| **Residual risk** | Acceptable or Not acceptable: your conclusion on the finding's residual risk with its controls in place; shown for an exploitable finding (ReARM Pro only). Printed in the vulnerability assessment summary of a regulatory package (fda/); not included in the VDR or VEX |
+| **Residual risk rationale** | Why the residual risk is or is not acceptable; shown for an exploitable finding (ReARM Pro only). Printed in the vulnerability assessment summary of a regulatory package (fda/); not included in the VDR or VEX |
+| **Risk file reference** | Optional, one line: where your security risk management file records the conclusion; shown for an exploitable finding (ReARM Pro only). Printed in the vulnerability assessment summary of a regulatory package (fda/); not included in the VDR or VEX. Do not enter internal links or credentials |
 
 ### Analysis States
 
@@ -198,8 +204,11 @@ When creating or updating a finding analysis, you will be able to work with the 
 | **Exploitable** | Error | Finding is confirmed and actively exploitable |
 | **False Positive** | Success | Finding does not apply, should not have been reported in the first place - **suppresses** the finding |
 | **Not Affected** | Info | Component is not affected - **suppresses** the finding |
+| **Resolved** | Success | The finding was fixed in this component - **suppresses** the finding |
 
-Findings in `FALSE_POSITIVE` or `NOT_AFFECTED` state are **suppressed** and excluded from active finding counts.
+Findings in `FALSE_POSITIVE`, `NOT_AFFECTED` or `RESOLVED` state are **suppressed** and excluded from active finding counts. The screens call such a finding closed; the API, the package settings and the VDR/VEX options keep the word suppressed.
+
+Confirm and Finalize of a regulatory package need every finding of the release assessed: not in triage, with a discovery method, and what its state asks for (a justification or an explanation for Not Affected and False Positive, an explanation for Resolved, and a risk level, at least one risk control, a response, recommendation or workaround, and a residual risk conclusion with its rationale for Exploitable); a known exploited finding also needs an explanation. See [Readiness rules](./readiness-rules). An assessment that was never given a discovery method, such as one made before ReARM's analysis dialogs offered the field or created by a VEX import, has none until one is set.
 
 
 
@@ -221,8 +230,8 @@ The Finding Analysis view supports the following filters:
 - **Branch / Feature Set** - filter to a specific branch
 - **Release** - filter to a specific release version
 - **Finding ID search** - free-text search across finding IDs and aliases
-- **Show Suppressed** toggle - include or exclude suppressed findings
-- **Show Unsuppressed** toggle - include or exclude active findings
+- **Show closed** toggle - include or exclude closed analysis records
+- **Show open** toggle - include or exclude open analysis records
 
 When component, branch, or release filters are active, the view also surfaces **new findings** from those release artifacts that have not yet been analyzed, allowing you to triage them inline.
 

@@ -209,7 +209,10 @@ public class TeaProfileGraphqlIntegrationTest extends TeaProfileGraphqlIntegrati
 		Map<String, Object> p = new java.util.LinkedHashMap<>();
 		p.put("mode", "OVERRIDE");
 		p.put("dependencyDepth", "TOP_LEVEL_ONLY");
-		p.put("optionalDependencies", "INCLUDE");
+		p.put("componentScope", "ALL");
+		p.put("excludedScope", "EXCLUDE");
+		p.put("personalData", "EXCLUDE");
+		p.put("localPaths", "EXCLUDE");
 		p.put("structure", "FLAT");
 		p.put("sources", List.of("DELIVERABLE", "RELEASE", "SOURCE_CODE"));
 		p.put("excludedCoverage", List.of());

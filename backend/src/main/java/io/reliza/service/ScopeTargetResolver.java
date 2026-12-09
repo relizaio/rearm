@@ -21,9 +21,9 @@ import io.reliza.model.dto.MatchCandidate;
  * Maps user-picked scope + resolved releases to concrete (scope, scopeUuid) targets.
  *
  * <ul>
- *   <li>ORG -- one candidate (ORG, orgUuid) regardless of release coverage. The user's
- *       authority overrides relevance: vendor VEX about a component the org hasn't
- *       deployed yet still produces a proposal for the future.</li>
+ *   <li>ORG -- one candidate (ORG, orgUuid) when the PURL resolved to at least one release
+ *       of the org, none otherwise (SAFE-1 REQ-105): no caller creates an org-wide row for a
+ *       package the org does not have, and the statement counts as unmatched.</li>
  *   <li>RELEASE -- one candidate per resolved release.</li>
  *   <li>BRANCH -- one candidate per distinct branch among the resolved releases.</li>
  *   <li>COMPONENT -- one candidate per distinct component among the resolved releases.</li>
@@ -51,6 +51,7 @@ public class ScopeTargetResolver {
                                         Set<UUID> resolvedReleases, UUID restrictToRelease) {
         AnalysisScope effective = userScope == null ? AnalysisScope.RELEASE : userScope;
         if (effective == AnalysisScope.ORG) {
+            if (resolvedReleases == null || resolvedReleases.isEmpty()) return List.of();
             return List.of(new MatchCandidate(AnalysisScope.ORG, org));
         }
         switch (effective) {

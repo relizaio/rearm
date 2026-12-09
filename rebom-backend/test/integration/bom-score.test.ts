@@ -22,7 +22,7 @@ import { pool } from '../../src/utils';
  */
 
 const FIXTURES = path.join(__dirname, '..', 'fixtures', 'score');
-const ALL_PROFILES = ['cisa-2026', 'ntia-2021', 'fda'];
+const ALL_PROFILES = ['cisa-2026', 'ntia-2021', 'fda-premarket'];
 const VERDICTS = ['READY', 'NOT_READY', 'UNKNOWN'];
 const QUERY = 'query Score($bom: String!, $profiles: [String!]!) { scoreBomProbe(bom: $bom, profiles: $profiles) }';
 
@@ -30,7 +30,8 @@ function fixture(name: string): string {
     return fs.readFileSync(path.join(FIXTURES, name), 'utf8');
 }
 
-// I-0: the image carries the released rearm CLI with `bomutils score` on every
+// I-0: the image carries the rearm CLI the Dockerfile pins (a release, or until promotion
+// a build from source at a fixed commit, FDAW-111) with `bomutils score` on every
 // architecture it is built for (SCORE-7), so nothing is skipped: a CLI without the
 // command fails this suite on any of them.
 describe('scoreBomProbe with the real rearm CLI', () => {
@@ -99,6 +100,16 @@ describe('scoreBomProbe with the real rearm CLI', () => {
         expect(report.profiles.map((p: any) => p.key)).toEqual(['fda', 'cisa-2026']);
     });
 
+    it('gives the same report under fda-premarket and its older name fda, apart from the key', async () => {
+        const bom = fixture('full.cdx.json');
+        const now = JSON.parse(await scored(bom, ['fda-premarket']));
+        const old = JSON.parse(await scored(bom, ['fda']));
+        expect(now.profiles[0].key).toBe('fda-premarket');
+        expect(old.profiles[0].key).toBe('fda');
+        old.profiles[0].key = 'fda-premarket';
+        expect(old).toEqual(now);
+    });
+
     it.each([
         ['full.cdx.xml', 'CycloneDX', 'xml'],
         ['full.spdx', 'SPDX', 'tag-value'],
@@ -138,7 +149,7 @@ describe('scoreBomProbe with the real rearm CLI', () => {
     // engine before SCORE-10/SCORE-20 and the pinned one, so an old pin fails here.
     it('T-3 fda support checks skip the non-package component types', async () => {
         const report = JSON.parse(await scored(fixture('full.types.cdx.json'), ['fda']));
-        expect(report.engine.version).toMatch(/^\d+\.\d+\.\d+$/);
+        expect(report.engine.version).toMatch(/^\d+\.\d+\.\d+(-\d+-g[0-9a-f]{8})?$/);
         expect(report.input.components).toBe(6);
         expect(report.input.componentsSkipped).toBe(0);
         expect(report.profiles[0].key).toBe('fda');

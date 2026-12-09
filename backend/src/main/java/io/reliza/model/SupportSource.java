@@ -8,8 +8,12 @@ package io.reliza.model;
  * path, never read from client input or from an ingested BOM: MANUAL in the
  * setSbomComponentSupport mutation, SUPPLIER at BOM reconcile (later slice),
  * ENRICHED is reserved for the future BEAR integration (t20260830-164619-4069). Precedence for the merge
- * is MANUAL greater-than SUPPLIER greater-than ENRICHED.
+ * is MANUAL greater-than SUPPLIER greater-than ENRICHED. RULE at the overlay rule pass (FDAW-20 3.9), which
+ * writes only rule-owned rows ({@link SupportData#ruleOwned}), so a person's assessment always outranks it.
+ *
+ * <p><b>Forward-only.</b> Stored by name, and {@link SupportData} fails loudly on an unknown value, so a
+ * Pro build from before {@code RULE} cannot read a rule-written row: no Pro rollback across this release.
  */
 public enum SupportSource {
-	MANUAL, SUPPLIER, ENRICHED
+	MANUAL, SUPPLIER, ENRICHED, RULE
 }

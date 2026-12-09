@@ -31,7 +31,8 @@ import io.reliza.service.oss.OssPerspectiveService.TeaPerspectiveRef;
  * that name, then among two or more the recorded row and the preferred perspective's row (the publish
  * path only), else a CONFLICT for that name only; then the organization's row of that name, then the
  * built-in for {@code default}, else NOT_FOUND. A lower scope overrides a higher one by defining the
- * same name; a scope may define a name no higher scope knows.
+ * same name; a scope may define a name no higher scope knows. On ReARM Pro {@code fda} always resolves to
+ * the built-in: no row overrides it at any scope.
  */
 @Service
 public class SbomProfileResolver {
@@ -84,11 +85,10 @@ public class SbomProfileResolver {
 	 * Every name that resolves or conflicts at the scope, in name order, each with its resolution
 	 * there (no fallback): the names stored at the organization, at the scope's candidate perspectives
 	 * (the component's, or the one perspective at PERSPECTIVE scope) and at the scope's own object,
-	 * plus {@code default}.
+	 * plus the edition's built-in names ({@code default}, and {@code fda} on ReARM Pro; FDAW-19).
 	 */
 	public List<SbomProfileCatalogEntry> catalogOfScope(UUID org, SettingsScope scope, UUID object) {
-		Set<String> names = new LinkedHashSet<>();
-		names.add(SbomProfileData.DEFAULT_NAME);
+		Set<String> names = new LinkedHashSet<>(SbomProfileService.builtInNames());
 		sbomProfileService.listProfilesOfScope(org, SettingsScope.ORGANIZATION, null).forEach(p -> names.add(p.getName()));
 		if (SettingsScope.PERSPECTIVE == scope && null != object) {
 			sbomProfileService.listProfilesOfScope(org, SettingsScope.PERSPECTIVE, object)

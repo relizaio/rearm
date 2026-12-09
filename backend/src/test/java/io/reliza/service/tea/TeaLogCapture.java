@@ -80,6 +80,13 @@ public final class TeaLogCapture implements AutoCloseable {
 		}
 	}
 
+	/** The exception object of each captured line that carries one, at any level, in order (FDAW-94). */
+	public List<Throwable> thrown() {
+		synchronized (events) {
+			return events.stream().map(LogEvent::getThrown).filter(t -> null != t).toList();
+		}
+	}
+
 	/** The formatted messages at exactly {@code level}, in order. */
 	public List<String> lines(Level level) {
 		synchronized (events) {

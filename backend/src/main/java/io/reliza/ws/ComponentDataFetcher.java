@@ -35,6 +35,7 @@ import com.netflix.graphql.dgs.context.DgsContext;
 import com.netflix.graphql.dgs.internal.DgsWebMvcRequestData;
 
 import io.reliza.common.CommonVariables;
+import io.reliza.common.CommonVariables.AuthHeaderParse;
 import io.reliza.common.CommonVariables.CallType;
 import io.reliza.common.CommonVariables.VersionResponse;
 import io.reliza.common.InputConversion;
@@ -66,6 +67,7 @@ import io.reliza.model.dto.CreateComponentDto;
 import io.reliza.model.dto.SceDto;
 import io.reliza.model.dto.AuthorizationResponse.InitType;
 import io.reliza.model.ComponentOwnershipStatus;
+import io.reliza.model.DeviceWindowWarning;
 import io.reliza.model.dto.ComponentDto;
 import io.reliza.model.dto.ComponentOwnership;
 import io.reliza.model.dto.ComponentOwnershipReportRow;
@@ -320,15 +322,15 @@ public class ComponentDataFetcher {
 				componentService.resolveComponentResolutionFromInput(getNewVersionInput, authCtx);
 		switch (componentResolution.status()) {
 			case FOUND -> componentId = componentResolution.componentId();
-			case AMBIGUOUS -> throw new RelizaException("Component cannot be resolved: " + componentResolution.detail());
+			case AMBIGUOUS -> throw ComponentService.resolutionRefusal(componentResolution);
 			case NOT_FOUND -> {
 				Boolean createComponentIfMissing = (Boolean) getNewVersionInput.get("createComponentIfMissing");
 				if (Boolean.TRUE.equals(createComponentIfMissing)) {
 					// Will create component after authorization is established
-					log.info("Component not found ({}), will create due to createComponentIfMissing flag",
-							componentResolution.detail());
+					ComponentService.logWillCreate(componentResolution);
 				} else {
-					throw new RelizaException("Component cannot be resolved: " + componentResolution.detail());
+					ComponentService.logResolutionFailed(componentResolution);
+					throw ComponentService.resolutionRefusal(componentResolution);
 				}
 			}
 		}
@@ -338,22 +340,11 @@ public class ComponentDataFetcher {
 		String perspectiveStr = (String) getNewVersionInput.get("perspective");
 		UUID perspectiveUuid = StringUtils.isNotEmpty(perspectiveStr) ? UUID.fromString(perspectiveStr) : null;
 
-		List<ApiTypeEnum> supportedApiTypes = Arrays.asList(ApiTypeEnum.COMPONENT, ApiTypeEnum.ORGANIZATION_RW);
 		Optional<ComponentData> ocd = (componentId != null) ? getComponentService.getComponentData(componentId) : Optional.empty();
 		RelizaObject ro = ocd.isPresent() ? ocd.get() : null;
 		AuthorizationResponse ar = AuthorizationResponse.initialize(InitType.FORBID);
 		if (null != ro) {
-			// Existing component. Accept the historic key types (COMPONENT, ORGANIZATION_RW),
-			// or a FREEFORM key whose permissions cover this component.
-			if (ahp.isRbacKey()) {
-				FreeformKeyVerification fkv = authorizationService.isFreeformKeyAuthorizedForObjectGraphQL(
-						ahp, PermissionFunction.RESOURCE, PermissionScope.COMPONENT, ro.getUuid(),
-						List.of(ro), CallType.WRITE);
-				ar = AuthorizationResponse.initialize(InitType.ALLOW);
-				ar.setWhoUpdated(fkv.whoUpdated());
-			} else {
-				ar = authorizationService.isApiKeyAuthorized(ahp, supportedApiTypes, ro.getOrg(), CallType.WRITE, ro);
-			}
+			ar = authorizeForExistingComponent(ahp, ocd.get());
 		} else if (perspectiveUuid != null) {
 			// Component will be created and assigned to a perspective. Required scope on the
 			// API key is WRITE on the perspective (FREEFORM keys), or ORGANIZATION_RW which
@@ -403,12 +394,6 @@ public class ComponentDataFetcher {
 
 		// If component was not resolved, create it now (authorization was done earlier)
 		if (componentId == null) {
-			String vcsUri = (String) getNewVersionInput.get("vcsUri");
-			String repoPath = (String) getNewVersionInput.get("repoPath");
-			String vcsDisplayName = (String) getNewVersionInput.get("vcsDisplayName");
-			String versionSchema = (String) getNewVersionInput.get("createComponentVersionSchema");
-			String featureBranchVersionSchema = (String) getNewVersionInput.get("createComponentFeatureBranchVersionSchema");
-			String componentNameOverride = (String) getNewVersionInput.get("createComponentName");
 			// Extract vcsType from sourceCodeEntry if provided
 			VcsType vcsType = null;
 			@SuppressWarnings("unchecked")
@@ -419,14 +404,24 @@ public class ComponentDataFetcher {
 					vcsType = VcsType.resolveStringToType(vcsTypeStr);
 				}
 			}
-			ComponentData newComponent = componentService.createComponentFromVcsUri(authOrgUuid, vcsUri, repoPath, vcsDisplayName, vcsType, versionSchema, featureBranchVersionSchema, componentNameOverride, ar.getWhoUpdated());
-			componentId = newComponent.getUuid();
-			if (perspectiveUuid != null) {
-				componentService.setPerspectives(componentId, List.of(perspectiveUuid), ar.getWhoUpdated());
-				ocd = getComponentService.getComponentData(componentId);
-			} else {
-				ocd = Optional.of(newComponent);
+			// A refused creation is a client error nothing else logs (TPF-250):
+			// log it once with the call's facts and rethrow the same exception.
+			ComponentService.AutoCreateResult created;
+			try {
+				created = componentService.createComponentIfStillMissing(getNewVersionInput, authCtx, perspectiveUuid, vcsType,
+						ar.getWhoUpdated());
+			} catch (RelizaException e) {
+				ComponentService.logAutoCreateFailed(componentResolution, authOrgUuid, e);
+				throw e;
 			}
+			if (created.outcome() == ComponentService.AutoCreateOutcome.FOUND_EXISTING) {
+				// Another call created it while this one waited for the lock (TPF-275 D4): authorized
+				// to create says nothing about writing a component another call made, so authorize
+				// as for any existing component before anything is written; a perspective is ignored.
+				ar = authorizeForExistingComponent(ahp, created.component());
+			}
+			componentId = created.component().getUuid();
+			ocd = Optional.of(created.component());
 		}
 		
 		String branchStr = (String) getNewVersionInput.get(CommonVariables.BRANCH_FIELD);
@@ -518,6 +513,25 @@ public class ComponentDataFetcher {
 		return vr;
 	}
 	
+	/**
+	 * Authorize a programmatic write to an existing component: an RBAC key by RESOURCE / COMPONENT /
+	 * WRITE on it, any other key by the historic types (COMPONENT, ORGANIZATION_RW). Called for a
+	 * component the first resolution found, and for one the second resolution under the creation
+	 * lock found (TPF-275 D4).
+	 */
+	private AuthorizationResponse authorizeForExistingComponent(AuthHeaderParse ahp, ComponentData cd) throws RelizaException {
+		if (ahp.isRbacKey()) {
+			FreeformKeyVerification fkv = authorizationService.isFreeformKeyAuthorizedForObjectGraphQL(
+					ahp, PermissionFunction.RESOURCE, PermissionScope.COMPONENT, cd.getUuid(),
+					List.of(cd), CallType.WRITE);
+			AuthorizationResponse ar = AuthorizationResponse.initialize(InitType.ALLOW);
+			ar.setWhoUpdated(fkv.whoUpdated());
+			return ar;
+		}
+		return authorizationService.isApiKeyAuthorized(ahp, List.of(ApiTypeEnum.COMPONENT, ApiTypeEnum.ORGANIZATION_RW),
+				cd.getOrg(), CallType.WRITE, cd);
+	}
+
 	@DgsData(parentType = "Mutation", field = "createComponentProgrammatic")
 	public ComponentDto createComponentProgrammatic(DgsDataFetchingEnvironment dfe) throws RelizaException {
 		DgsWebMvcRequestData requestData =  (DgsWebMvcRequestData) DgsContext.getRequestData(dfe);
@@ -903,6 +917,17 @@ public class ComponentDataFetcher {
 					"No component context");
 		}
 		return componentOwnershipService.resolveOwnership(cd);
+	}
+
+	// Derived on read, never stored (FDAW-3, B3): one rule for the component's window and the
+	// batch override, which is the same Java class (ShippedProductData.deviceSupportWindow), so
+	// this one resolver serves both parents and rides the object either save already returns.
+	// Pure: fires only on a window the caller was already authorized to load. A parent of any
+	// other shape answers no warning rather than failing the field.
+	@DgsData(parentType = "DeviceSupportWindow", field = "warnings")
+	public List<DeviceWindowWarning> deviceWindowWarnings (DgsDataFetchingEnvironment dfe) {
+		Object source = dfe.getSource();
+		return source instanceof ComponentData.DeviceSupportWindow w ? DeviceWindowWarning.of(w) : List.of();
 	}
 
 	private static List<OrgUserData> toOrgUserData (List<UserData> uds, UUID org) {

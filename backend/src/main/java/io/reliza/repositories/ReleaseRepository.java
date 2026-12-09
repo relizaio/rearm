@@ -14,6 +14,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.CrudRepository;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import io.reliza.model.Release;
@@ -49,6 +50,18 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 			value = VariableQueries.FIND_ALL_RELEASES_OF_BRANCH_UP_TO_DATE,
 			nativeQuery = true)
 	List<Release> findReleasesOfBranchUpToDate(String branchUuidAsString, ZonedDateTime upToDate, String limitAsStr, String offsetAsStr);
+
+	/** The branch's releases that carry a line order, highest first (TPF-182, design 3.5.1). */
+	@Query(
+			value = VariableQueries.FIND_LINE_ORDERED_RELEASES_OF_BRANCH,
+			nativeQuery = true)
+	List<Release> findLineOrderedReleasesOfBranch(String branchUuidAsString, String limitAsStr);
+
+	/** {@link #findLineOrderedReleasesOfBranch} among the releases created before {@code upToDate}. */
+	@Query(
+			value = VariableQueries.FIND_LINE_ORDERED_RELEASES_OF_BRANCH_UP_TO_DATE,
+			nativeQuery = true)
+	List<Release> findLineOrderedReleasesOfBranchUpToDate(String branchUuidAsString, ZonedDateTime upToDate, String limitAsStr);
 
 	@Query(
 			value = VariableQueries.FIND_ALL_RELEASES_OF_BRANCH_WHERE_IN_SCE,
@@ -162,6 +175,33 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 			value = VariableQueries.FIND_RELEASE_UUIDS_BY_SYNTHETIC_ARTIFACT_AND_ORG,
 			nativeQuery = true)
 	List<UUID> findReleaseUuidsBySyntheticArtifact(String artifactUuidAsString, String orgUuidAsString);
+
+	// SAFE-3 inventory holders (REQ-320): uuid-only, org-bound reads for the reconcile requests
+	// where inventory sources are saved (SbomComponentService.requestReconcileFor*).
+
+	/** Releases of the org whose variant lists the deliverable as outbound; uuid-only {@link #findReleasesByDeliverable}. */
+	@Query(
+			value = VariableQueries.FIND_RELEASE_UUIDS_BY_DELIVERABLE_OUTBOUND,
+			nativeQuery = true)
+	List<UUID> findReleaseUuidsByDeliverableOutbound(String deliverableUuidAsString, String orgUuidAsString);
+
+	/** Releases of the org listing the deliverable in inboundDeliverables. */
+	@Query(
+			value = VariableQueries.FIND_RELEASE_UUIDS_BY_INBOUND_DELIVERABLE,
+			nativeQuery = true)
+	List<UUID> findReleaseUuidsByInboundDeliverable(String deliverableUuidAsString, String orgUuidAsString);
+
+	/** Releases of the org listing as inbound a deliverable of the org that lists the artifact. */
+	@Query(
+			value = VariableQueries.FIND_RELEASE_UUIDS_BY_INBOUND_DELIVERABLE_ARTIFACT,
+			nativeQuery = true)
+	List<UUID> findReleaseUuidsByInboundDeliverableArtifact(String artifactUuidAsString, String orgUuidAsString);
+
+	/** Releases of the org referencing the source code entry, any component. */
+	@Query(
+			value = VariableQueries.FIND_RELEASE_UUIDS_BY_SCE,
+			nativeQuery = true)
+	List<UUID> findReleaseUuidsBySce(String sceUuidAsString, String orgUuidAsString);
 
 	@Query(
 			value = VariableQueries.FIND_PENDING_RELEASES_AFTER_CUTOFF,
@@ -332,6 +372,34 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 		Integer getMetricsComputeFailureCount();
 		Boolean getProduct();
 	}
+
+	/**
+	 * What the board snapshot reads of a document release (TPF-279): its uuid, the stored specification name
+	 * (null when the document names none) and whether a later version replaced it ({@code supersededBy} set,
+	 * the test of {@code DocumentRef.superseded()}, task RD4-7). No entity, so nothing of the release's record,
+	 * metrics or events is loaded or kept in the persistence context.
+	 */
+	interface DocumentMark {
+		UUID getUuid();
+		String getSpecification();
+		Boolean getSuperseded();
+	}
+
+	/**
+	 * The document marks of these releases in one statement (TPF-279), whatever their number. {@code uuids} is
+	 * one comma-separated text of release uuids (the pattern of
+	 * {@code SbomComponentSupportRepository.findRawByComponentUuids}): uuids of stored records, never request
+	 * text. A release without a document object (absent or JSON null) and an unknown uuid return no row.
+	 */
+	@Query(value = """
+			SELECT r.uuid AS "uuid",
+			       r.record_data->'document'->>'specification' AS "specification",
+			       (r.record_data->'document'->>'supersededBy') IS NOT NULL AS "superseded"
+			FROM rearm.releases r
+			WHERE r.uuid = ANY(CAST(string_to_array(:uuids, ',') AS uuid[]))
+			  AND jsonb_typeof(r.record_data->'document') = 'object'
+			""", nativeQuery = true)
+	List<DocumentMark> findDocumentMarks(@Param("uuids") String uuids);
 
 	/** The BY_UPDATE metrics finder: the oldest {@code limit} eligible releases, as candidates (no entity). */
 	@Query(
@@ -532,6 +600,22 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 	void touchLastScanned(@Param("uuid") UUID uuid);
 
 	/**
+	 * TPF-208: {@link #touchLastScanned} for a release that is already settled, a no-op on a dirty
+	 * one. The guard is the negation of the dirty term of the BY_UPDATE eligibility
+	 * ({@code VariableQueries.METRICS_COMPUTE_BY_UPDATE_ELIGIBLE}) and deliberately ignores the
+	 * fence: a dirty row behind a backoff fence still waits for its rescan. The non-rescan
+	 * (triage) compute settles through this statement because it applies analyses only and has
+	 * not consumed whatever made the row dirty -- a pushed product, or a release waiting for a
+	 * rescan, must stay queued. The rescan settles keep {@link #touchLastScanned}.
+	 */
+	@Transactional
+	@Modifying
+	@Query(value = "UPDATE rearm.releases SET metrics = jsonb_set(coalesce(metrics, '{}'), '{lastScanned}', to_jsonb(extract(epoch from now()))), last_updated_date = now() "
+			+ "WHERE uuid = :uuid "
+			+ "AND last_updated_date <= to_timestamp(coalesce(cast (metrics->>'lastScanned' as float), 0))", nativeQuery = true)
+	void touchLastScannedIfSettled(@Param("uuid") UUID uuid);
+
+	/**
 	 * TPF-129: write the BOM tally (ReleaseMetricsDto.BomScanTally, as Utils.OM writes it) at
 	 * metrics.bomScan in place: no metrics_revision bump, no audit row, last_updated_date untouched.
 	 * The compute calls it when only the tally changed; the whole save carries the same key.
@@ -594,15 +678,51 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 	/**
 	 * Mark the release as needing SBOM-component reconciliation. First-write
 	 * wins on the timestamp so FIFO drain order is preserved when several
-	 * triggers fire close together; subsequent calls are no-ops until the
-	 * scheduler clears the sbomReconcile* keys on flow_control.
+	 * triggers fire close together.
+	 *
+	 * <p>SAFE-3 REQ-302 (lost-request guard, decision d16): every request writes the row,
+	 * in every state. When the marker is absent it sets the marker; otherwise it records
+	 * {@code sbomReconcileRequestedAgain} (the marker's value is never rewritten, so FIFO
+	 * order holds). The WHERE is {@code uuid = :uuid} and nothing else, never a predicate
+	 * that can match no row: under READ COMMITTED an UPDATE that matches no row takes no
+	 * row lock, so a drain statement on this release would not wait for the requester's
+	 * commit and the pass could read the source the request was made for before it is
+	 * committed. Written, the requester holds the release row lock until its transaction
+	 * ends, and every drain UPDATE whose WHERE is true on the committed row (the stamp, the
+	 * drop, the requeue, the failure record, and the clear while no re-request is committed)
+	 * waits for it. The stamp removes a flag written while no pass runs; the clear refuses
+	 * while one written during the pass is present.
+	 *
+	 * <p>Bookkeeping: an in-place native update of {@code flow_control}; writes no
+	 * revision and no audit row.
 	 */
 	@Transactional
 	@Modifying
 	@Query(value = "UPDATE rearm.releases "
-			+ "SET flow_control = jsonb_set(coalesce(flow_control, '{}'::jsonb), '{sbomReconcileRequestedAt}', to_jsonb(now()), true) "
-			+ "WHERE uuid = :uuid AND (flow_control->>'sbomReconcileRequestedAt') IS NULL", nativeQuery = true)
+			+ "SET flow_control = CASE "
+			+ "    WHEN (flow_control->>'sbomReconcileRequestedAt') IS NULL "
+			+ "        THEN jsonb_set(coalesce(flow_control, '{}'::jsonb), '{sbomReconcileRequestedAt}', to_jsonb(now()), true) "
+			+ "    ELSE jsonb_set(flow_control, '{sbomReconcileRequestedAgain}', 'true'::jsonb, true) "
+			+ "    END "
+			+ "WHERE uuid = :uuid", nativeQuery = true)
 	void markSbomReconcileRequested(@Param("uuid") UUID uuid);
+
+	/**
+	 * SAFE-3 REQ-302: stamp the start of a drain pass on a queued release, right before
+	 * the pass reads the release. Sets {@code sbomReconcilePassStartedAt} and removes any
+	 * {@code sbomReconcileRequestedAgain} left by an earlier pass, so only a request made
+	 * from now on keeps the marker at the clear. A release with no marker is not stamped.
+	 *
+	 * <p>Bookkeeping: an in-place native update of {@code flow_control}; writes no
+	 * revision and no audit row.
+	 */
+	@Transactional
+	@Modifying
+	@Query(value = "UPDATE rearm.releases "
+			+ "SET flow_control = jsonb_set(flow_control - 'sbomReconcileRequestedAgain', "
+			+ "    '{sbomReconcilePassStartedAt}', to_jsonb(now()), true) "
+			+ "WHERE uuid = :uuid AND (flow_control->>'sbomReconcileRequestedAt') IS NOT NULL", nativeQuery = true)
+	int stampSbomReconcilePassStarted(@Param("uuid") UUID uuid);
 
 	/**
 	 * Picked up by the every-minute dependency-track scheduler. Excludes rows
@@ -630,26 +750,111 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 	 * Clear the queue marker after a successful reconcile. Strips just the
 	 * sbomReconcile* keys (preserves any future flow keys that may be
 	 * sharing the column) and collapses an emptied object back to NULL.
+	 *
+	 * <p>SAFE-3 REQ-302: clears only when no request arrived during the pass
+	 * ({@code sbomReconcileRequestedAgain} absent); returns 1 when it cleared, 0 when
+	 * the re-request kept the marker (the caller then calls
+	 * {@link #requeueSbomReconcile}) or the row is gone. Also strips
+	 * {@code sbomReconcilePassStartedAt}.
+	 *
+	 * <p>Bookkeeping: an in-place native update of {@code flow_control}; writes no
+	 * revision and no audit row.
 	 */
 	@Transactional
 	@Modifying
 	@Query(value = "UPDATE rearm.releases "
 			+ "SET flow_control = NULLIF("
-			+ "    flow_control - 'sbomReconcileRequestedAt' - 'sbomReconcileSkipUntil' - 'sbomReconcileFailureCount', "
+			+ "    flow_control - 'sbomReconcileRequestedAt' - 'sbomReconcileSkipUntil' - 'sbomReconcileFailureCount' "
+			+ "        - 'sbomReconcilePassStartedAt', "
+			+ "    '{}'::jsonb) "
+			+ "WHERE uuid = :uuid AND (flow_control->>'sbomReconcileRequestedAgain') IS NULL", nativeQuery = true)
+	int clearSbomReconcileRequested(@Param("uuid") UUID uuid);
+
+	/**
+	 * SAFE-36 REQ-3609: record how many BOM documents ReARM stored but could not analyse the
+	 * last SBOM reconcile pass of the release read. Sets
+	 * {@code flow_control.sbomNotAnalysableBomCount} when {@code count} is above 0 and
+	 * removes the key when it is 0, collapsing an emptied object back to NULL. Changes no
+	 * row when the stored key already says the count (the same value, or absent for 0).
+	 * The clear, requeue, drop and failure statements name the keys they strip, so they
+	 * keep this one.
+	 *
+	 * <p>Bookkeeping: writes no revision and no audit row; joins the caller's transaction.
+	 */
+	@Transactional
+	@Modifying
+	@Query(value = "UPDATE rearm.releases "
+			+ "SET flow_control = CASE WHEN :count > 0 "
+			+ "    THEN jsonb_set(COALESCE(flow_control, '{}'::jsonb), '{sbomNotAnalysableBomCount}', "
+			+ "        to_jsonb(CAST(:count AS integer)), true) "
+			+ "    ELSE NULLIF(COALESCE(flow_control, '{}'::jsonb) - 'sbomNotAnalysableBomCount', '{}'::jsonb) END "
+			+ "WHERE uuid = :uuid AND flow_control->'sbomNotAnalysableBomCount' IS DISTINCT FROM "
+			+ "    CASE WHEN :count > 0 THEN to_jsonb(CAST(:count AS integer)) END", nativeQuery = true)
+	int updateSbomNotAnalysableBomCount(@Param("uuid") UUID uuid, @Param("count") int count);
+
+	/**
+	 * SAFE-3 REQ-302: end a pass whose clear was refused by a re-request. Strips the two
+	 * pass keys ({@code sbomReconcilePassStartedAt}, {@code sbomReconcileRequestedAgain})
+	 * only, so the marker and its {@code sbomReconcileRequestedAt} stay: the release keeps
+	 * its FIFO position and the next tick re-runs the pass.
+	 *
+	 * <p>Pinned (REQ-302, F-13): the WHERE is {@code uuid = :uuid} and nothing else, so this
+	 * statement waits for every open requester of the release. When a re-request is already
+	 * committed the clear refuses at once without waiting, and this requeue is the step that
+	 * waits, so the next tick's stamp runs after that requester ended.
+	 *
+	 * <p>Bookkeeping: an in-place native update of {@code flow_control}; writes no
+	 * revision and no audit row.
+	 */
+	@Transactional
+	@Modifying
+	@Query(value = "UPDATE rearm.releases "
+			+ "SET flow_control = NULLIF("
+			+ "    flow_control - 'sbomReconcilePassStartedAt' - 'sbomReconcileRequestedAgain', "
 			+ "    '{}'::jsonb) "
 			+ "WHERE uuid = :uuid", nativeQuery = true)
-	void clearSbomReconcileRequested(@Param("uuid") UUID uuid);
+	int requeueSbomReconcile(@Param("uuid") UUID uuid);
+
+	/**
+	 * SAFE-3 REQ-302: drop the queue marker unconditionally (a release that is not
+	 * scanned, {@code SbomComponentService.dropIfNotScannable}). Strips every
+	 * sbomReconcile* key, the two pass keys included, so a marker left with
+	 * {@code sbomReconcileRequestedAgain} by a pass the process died in still drops, and
+	 * collapses an emptied object back to NULL. Returns 1 when it dropped a marker, 0
+	 * when the release had none.
+	 *
+	 * <p>Bookkeeping: an in-place native update of {@code flow_control}; writes no
+	 * revision and no audit row.
+	 */
+	@Transactional
+	@Modifying
+	@Query(value = "UPDATE rearm.releases "
+			+ "SET flow_control = NULLIF("
+			+ "    flow_control - 'sbomReconcileRequestedAt' - 'sbomReconcileSkipUntil' - 'sbomReconcileFailureCount' "
+			+ "        - 'sbomReconcilePassStartedAt' - 'sbomReconcileRequestedAgain', "
+			+ "    '{}'::jsonb) "
+			+ "WHERE uuid = :uuid AND (flow_control->>'sbomReconcileRequestedAt') IS NOT NULL", nativeQuery = true)
+	int dropSbomReconcileMarker(@Param("uuid") UUID uuid);
 
 	/**
 	 * Record a reconcile failure: bump the counter and push the next attempt
 	 * out by {@code skipSeconds}. Leaves the requested-at timestamp in place
 	 * so the row stays queued and retains FIFO position.
+	 *
+	 * <p>SAFE-3 REQ-302: also strips the two pass keys
+	 * ({@code sbomReconcilePassStartedAt}, {@code sbomReconcileRequestedAgain}); the kept
+	 * marker already re-runs the pass, which absorbs any request made during it. Pinned
+	 * (REQ-302): the WHERE is {@code uuid = :uuid} and nothing else, so it waits for every
+	 * open requester of the release.
+	 *
+	 * <p>Bookkeeping: an in-place native update of {@code flow_control}; writes no
+	 * revision and no audit row.
 	 */
 	@Transactional
 	@Modifying
 	@Query(value = "UPDATE rearm.releases "
 			+ "SET flow_control = jsonb_set("
-			+ "    jsonb_set(coalesce(flow_control, '{}'::jsonb), "
+			+ "    jsonb_set(coalesce(flow_control, '{}'::jsonb) - 'sbomReconcilePassStartedAt' - 'sbomReconcileRequestedAgain', "
 			+ "              '{sbomReconcileFailureCount}', "
 			+ "              to_jsonb(coalesce((flow_control->>'sbomReconcileFailureCount')::int, 0) + 1), "
 			+ "              true), "
@@ -727,11 +932,15 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 	 * children looked like when it last computed (observed in prod: a product
 	 * release aggregated once at creation and ignored three days of new child
 	 * findings, including a new critical).
+	 *
+	 * <p>TPF-272: the bump is clock_timestamp(), the time the row is written, after the row lock is
+	 * held, so it is later than the lastScanned of every compute that committed before it, whatever
+	 * the order in which PostgreSQL grants a waited-for lock.
 	 */
 	@Transactional
 	@Modifying
 	@Query(value = "UPDATE rearm.releases "
-			+ "SET last_updated_date = now(), "
+			+ "SET last_updated_date = clock_timestamp(), "
 			+ "    flow_control = NULLIF("
 			+ "    coalesce(flow_control, '{}'::jsonb) - 'metricsComputeSkipUntil' - 'metricsComputeFailureCount', "
 			+ "    '{}'::jsonb) "
@@ -742,6 +951,29 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 			+ "AND (last_updated_date <= to_timestamp(coalesce(cast (metrics->>'lastScanned' as float), 0)) "
 			+ "     OR flow_control->>'metricsComputeSkipUntil' IS NOT NULL)", nativeQuery = true)
 	void touchForMetricsRecompute(@Param("uuid") UUID uuid);
+
+	/**
+	 * TPF-272: lock a release row before a guarded touch that follows another release's commit. Waits
+	 * for a metrics compute of this release that is in flight (it holds the row from its first
+	 * statement, findByIdWriteLocked), so the touch that follows, a new statement, decides on what
+	 * that compute committed. FOR NO KEY UPDATE is the lock the touch's own UPDATE takes, and it
+	 * conflicts with the compute's PESSIMISTIC_WRITE whether Hibernate renders that as FOR UPDATE or
+	 * FOR NO KEY UPDATE. Uuid only: no entity is loaded. Empty for a release that no longer exists.
+	 */
+	@Transactional(propagation = Propagation.MANDATORY)
+	@Query(value = "SELECT uuid FROM rearm.releases WHERE uuid = :uuid FOR NO KEY UPDATE", nativeQuery = true)
+	List<UUID> lockForMetricsPush(@Param("uuid") UUID uuid);
+
+	/**
+	 * TPF-272: lockForMetricsPush without the wait. Empty when the row is locked by another
+	 * transaction (a metrics compute of this release in flight, another push, a record write) or no
+	 * longer exists; the caller then hands the push to the push executor, whose lockForMetricsPush
+	 * waits. A FOR KEY SHARE (a foreign-key check) does not conflict with FOR NO KEY UPDATE, so it
+	 * does not make a row look locked.
+	 */
+	@Transactional(propagation = Propagation.MANDATORY)
+	@Query(value = "SELECT uuid FROM rearm.releases WHERE uuid = :uuid FOR NO KEY UPDATE SKIP LOCKED", nativeQuery = true)
+	List<UUID> tryLockForMetricsPush(@Param("uuid") UUID uuid);
 
 	/**
 	 * Drain-mode product deferral: push an ALREADY-ELIGIBLE release to the back
@@ -1029,7 +1261,10 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 	 * later state of the release -- except that a PUBLISH never overwrites a pending HIDE (it
 	 * updates nothing and answers 0), and a HIDE that supersedes a pending request also drops the
 	 * fence and the failure count a fenced publish left, so the hide runs at the next claim
-	 * (task TEA-7, round 2, T-2: on the row, the resolution that does not expose wins). Never
+	 * (task TEA-7, round 2, T-2: on the row, the resolution that does not expose wins). Publish at
+	 * shipped's PUBLISH (a null trigger) never overwrites a pending wired PUBLISH (trigger set),
+	 * claimed or not, and answers 0; a wired PUBLISH still overwrites a pending one of publish at
+	 * shipped (FDAW-36, round 2, F-1: the wired request wins both ways). Never
 	 * touches the claim. Runs inside the trigger pass's transaction, so a pass that rolls back
 	 * takes its request with it; a second pass waits on the row lock and re-evaluates the
 	 * predicate on the committed row. The stamp is clock_timestamp(), not now(): now() is the
@@ -1049,7 +1284,11 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 			+ "WHERE uuid = :uuid "
 			+ "AND NOT (CAST(:kind AS text) = 'PUBLISH' "
 			+ "         AND (flow_control->>'teaActRequestedAt') IS NOT NULL "
-			+ "         AND coalesce(flow_control->>'teaActKind', '') = 'HIDE')", nativeQuery = true)
+			+ "         AND coalesce(flow_control->>'teaActKind', '') = 'HIDE') "
+			+ "AND NOT (CAST(:kind AS text) = 'PUBLISH' AND CAST(:trigger AS text) IS NULL "
+			+ "         AND (flow_control->>'teaActRequestedAt') IS NOT NULL "
+			+ "         AND coalesce(flow_control->>'teaActKind', '') = 'PUBLISH' "
+			+ "         AND (flow_control->>'teaActTrigger') IS NOT NULL)", nativeQuery = true)
 	int requestTeaAct(@Param("uuid") UUID uuid, @Param("kind") String kind, @Param("trigger") String trigger,
 			@Param("name") String name, @Param("comment") String comment);
 
@@ -1105,6 +1344,22 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 			+ "    '{}'::jsonb) "
 			+ "WHERE uuid = :uuid", nativeQuery = true)
 	void clearTeaActRequested(@Param("uuid") UUID uuid);
+
+	/**
+	 * A hide cancels publish at shipped's pending request (FDAW-36, 3.2 item 3): drops the eight
+	 * teaAct keys, claimed or not, when the request is a PUBLISH with a null trigger; a HIDE or a
+	 * wired PUBLISH request is left as it is. Runs in the hide's transaction, under its lease.
+	 * Answers the rows changed (0 when no such request is pending).
+	 */
+	@Transactional
+	@Modifying
+	@Query(value = "UPDATE rearm.releases "
+			+ "SET flow_control = NULLIF(flow_control - 'teaActRequestedAt' - 'teaActKind' - 'teaActTrigger' "
+			+ "    - 'teaActTriggerName' - 'teaActComment' - 'teaActSkipUntil' - 'teaActFailureCount' "
+			+ "    - 'teaActClaimedAt', '{}'::jsonb) "
+			+ "WHERE uuid = :uuid AND flow_control->>'teaActKind' = 'PUBLISH' "
+			+ "AND flow_control->>'teaActTrigger' IS NULL", nativeQuery = true)
+	int cancelAutoPublishRequest(@Param("uuid") UUID uuid);
 
 	/**
 	 * A TEA act to be retried: the failure count plus one, the fence {@code skipSeconds} out, the

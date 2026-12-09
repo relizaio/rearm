@@ -203,6 +203,10 @@ type Component {
 	every other kind and for a document no board owns. The board page checks the board's permissions.
 	"""
 	agentBoard: AgentBoardRef
+	"The regulatory package kinds switched on for this component (its effective package settings); empty on ReARM CE"
+	regulatoryPackageKinds: [PackageKind!]!
+	"Whether FDA premarket is offered to this component's organization (FDAW-164); all false on ReARM CE"
+	fdaPremarketSwitch: FdaPremarketSwitch!
 	"""Set when this product or component is ingested from an upstream source (ReARM Pro)"""
 	ingestedFrom: UpstreamItem
 }
@@ -490,6 +494,8 @@ type Settings {
 	security control and a content choice are not the same switch.
 	"""
 	supportInjection: SupportInjectionSetting
+	"Whether a package needs a second confirmer: Confirm is open and Finalize needs a second person. Unset reads as off."
+	submissionSecondConfirmer: Boolean
 	"""
 	Labeling VI.A.2: that patches and software updates may cease at end of support.
 	"""
@@ -1200,6 +1206,8 @@ type Release {
 	teaPublication: TeaPublication
 	"The release's regulatory submissions, every kind (task TEA-35); empty on an edition without submissions"
 	submissions: [Submission!]
+	"The release's drafts, at most one per kind; empty for an API key and on an edition without submissions"
+	drafts: [SubmissionDraft!]!
 	inboundDeliverables: [ID]
 	inboundDeliverableDetails: [Deliverable]
 	tickets: [ID]
@@ -1253,6 +1261,12 @@ type Release {
 	MEANS INHERIT: read effectiveLicense for what ReARM writes on the release's SBOM node.
 	"""
 	licenseExpression: String
+	"""
+	The version the device shows its user (FDAW-74), as the manufacturer entered it; null when not set. Written
+	into the merged release SBOM as the property reliza:displayedVersion on metadata.component; never replaces
+	version.
+	"""
+	displayedVersion: String
 	"""
 	The licence ReARM declares for this release's node in a merged SBOM (SCORE-39): the
 	release override, else the component's licence, else the organization default; null when
@@ -1311,6 +1325,8 @@ type Release {
 	sessions: [Session]
 	"The regulatory package kinds this release offers: those switched on for its component, plus any it holds a submission of; empty on ReARM CE"
 	regulatoryPackageKinds: [PackageKind!]!
+	"Whether FDA premarket is offered to this release's organization (FDAW-164); all false on ReARM CE"
+	fdaPremarketSwitch: FdaPremarketSwitch!
 	"""Set when this release is ingested or adopted by a follow (ReARM Pro)"""
 	ingestedFrom: UpstreamRelease
 }
@@ -1502,6 +1518,8 @@ type Artifact {
 # proposalsAutoAccepted = statements applied immediately; statementsUnmatched =
 # statements whose product did not match any component in the release's SBOM
 # inventory (these produce no proposal). attestationsDeferred is VEX only.
+# A statement staged by the uploader's permission counts in proposalsCreated and
+# in demotions (NO_FINDING_ANALYSIS_WRITE).
 type ImportSummary {
 	statementsTotal: Int
 	proposalsCreated: Int
@@ -1512,9 +1530,23 @@ type ImportSummary {
 	# justifications like requires_environment, or exploitable-with-workaround).
 	attestationsDeferred: Int
 	statementsUnmatched: Int
+	# Levels staged until the release's SBOM finishes processing; re-checked automatically then. Not
+	# counted in statementsUnmatched.
+	statementsAwaitingReconcile: Int
 	statementsErrored: Int
+	# Re-imported statements identical to what is already stored.
+	statementsUnchanged: Int
 	errorMessages: [String]
+	# Statements staged instead of auto-accepted, per reason. NO_FINDING_ANALYSIS_WRITE: the uploading
+	# credential lacks Finding Analysis write at the import's target scope.
+	demotions: [ImportDemotionCount!]
+	# What the upload's issuer override did: raising trust needs Finding Analysis write at the target.
+	overrideOutcome: ImportOverrideOutcome
 }
+
+enum ImportDemotionReason { NO_FINDING_ANALYSIS_WRITE SAME_SCOPE_CONFLICT BROADER_SCOPE_CONFLICT SEVERITY_MISSING SEVERITY_CHANGE }
+enum ImportOverrideOutcome { NONE UNCHANGED LOWERED RAISED IGNORED }
+type ImportDemotionCount { reason: ImportDemotionReason! count: Int! }
 
 # Deprecated: same fields as ImportSummary, served by Artifact.vexImportSummary.
 type VexImportSummary {
@@ -1528,6 +1560,8 @@ type VexImportSummary {
 	attestationsDeferred: Int
 	statementsUnmatched: Int
 	statementsErrored: Int
+	# Re-imported statements identical to what is already stored.
+	statementsUnchanged: Int
 	errorMessages: [String]
 }
 
@@ -1875,6 +1909,26 @@ enum TeaTei {
 	UUID
 }
 
+"""
+Publish at shipped: AT_SHIPPED publishes a release once it reaches GENERAL_AVAILABILITY (Shipped) and
+re-publishes a published one when it changes, on ReARM Pro, while the row is confirmed.
+"""
+enum TeaAutoPublish {
+	DISABLED
+	AT_SHIPPED
+}
+
+"""
+What publish at shipped does under a TEA profile row: OFF (not ENABLED and AT_SHIPPED), ARMED (it fires),
+NEEDS_CONFIRMATION (ENABLED and AT_SHIPPED, but the settings changed since a holder of Publish Externally
+(TEA) or an organization admin confirmed them, so nothing is published until one saves them again).
+"""
+enum TeaAutoPublishState {
+	OFF
+	ARMED
+	NEEDS_CONFIRMATION
+}
+
 enum TeaResolutionStatus {
 	RESOLVED
 	CONFLICT
@@ -1910,6 +1964,10 @@ type TeaProfile {
 	teiDomain: String
 	"The names of the SBOM profiles this row publishes, in order, one aggregated SBOM each; null on a FOLLOW_PERSPECTIVE row."
 	profiles: [String!]
+	"Publish at shipped; DISABLED on a stored row saved without it. The built-in defaults carry AT_SHIPPED with publishing DISABLED, which never fires."
+	autoPublish: TeaAutoPublish!
+	"Whether publish at shipped fires under this row, derived on read."
+	autoPublishState: TeaAutoPublishState!
 	revision: Int
 	createdDate: DateTime
 	lastUpdatedBy: ID
@@ -1933,6 +1991,13 @@ input TeaProfileInput {
 	tei: TeaTei
 	teiDomain: String
 	profiles: [String!]
+	"""
+	Publish at shipped; optional, absent saves DISABLED. A save that leaves the row ENABLED and AT_SHIPPED
+	needs organization ADMIN or the Publish Externally (TEA) permission at WRITE (on the component for a
+	COMPONENT row, organization-wide for a PERSPECTIVE or ORGANIZATION row), unless it keeps confirmed
+	settings unchanged or narrows a confirmed parent row.
+	"""
+	autoPublish: TeaAutoPublish
 }
 
 type TeaPerspectiveRef {
@@ -1980,6 +2045,30 @@ enum SbomOptionalDependencies {
 	EXCLUDE
 }
 
+"""RUNTIME_ONLY leaves components with CycloneDX scope optional out of the merge; replaces SbomOptionalDependencies."""
+enum SbomComponentScope {
+	ALL
+	RUNTIME_ONLY
+}
+
+"""INCLUDE keeps components with CycloneDX scope excluded in the merge."""
+enum SbomExcludedScope {
+	INCLUDE
+	EXCLUDE
+}
+
+"""INCLUDE keeps maintainer e-mails and handles in the merge."""
+enum SbomPersonalData {
+	INCLUDE
+	EXCLUDE
+}
+
+"""INCLUDE keeps local build paths in the merge."""
+enum SbomLocalPaths {
+	INCLUDE
+	EXCLUDE
+}
+
 enum SbomSourceKind {
 	DELIVERABLE
 	RELEASE
@@ -2012,13 +2101,17 @@ type SbomProfile {
 	followedPerspective: ID
 	description: String
 	dependencyDepth: SbomDependencyDepth
-	optionalDependencies: SbomOptionalDependencies
+	componentScope: SbomComponentScope
+	optionalDependencies: SbomOptionalDependencies @deprecated(reason: "Replaced by componentScope (FDAW-19); served for one release")
 	structure: BomStructureType
 	sources: [SbomSourceKind!]
 	excludedCoverage: [ArtifactCoverageType!]
 	supportMetadata: SbomSupportMetadata
 	internalMetadata: SbomInternalMetadata
 	vulnerabilityDocuments: SbomVulnerabilityDocuments
+	excludedScope: SbomExcludedScope
+	personalData: SbomPersonalData
+	localPaths: SbomLocalPaths
 	revision: Int
 	createdDate: DateTime
 	lastUpdatedBy: ID
@@ -2034,6 +2127,8 @@ input SbomProfileInput {
 	followedPerspective: ID
 	description: String
 	dependencyDepth: SbomDependencyDepth
+	componentScope: SbomComponentScope
+	"""Deprecated: replaced by componentScope (FDAW-19), accepted for one release when componentScope is absent; both sent is refused."""
 	optionalDependencies: SbomOptionalDependencies
 	structure: BomStructureType
 	sources: [SbomSourceKind!]
@@ -2041,6 +2136,9 @@ input SbomProfileInput {
 	supportMetadata: SbomSupportMetadata
 	internalMetadata: SbomInternalMetadata
 	vulnerabilityDocuments: SbomVulnerabilityDocuments
+	excludedScope: SbomExcludedScope
+	personalData: SbomPersonalData
+	localPaths: SbomLocalPaths
 }
 
 """Which SBOM profile row a name resolves to at a scope, with no channel fallback; profile is null on CONFLICT and NOT_FOUND."""
@@ -2089,16 +2187,24 @@ type TeaProfileEditorView {
 	parent: TeaResolvedProfile!
 	"Published releases resolving to this scope's profile; 0 until publication lands."
 	publishedReleases: Int!
+	"The sum of the collection versions of those releases, earlier versions included."
+	publishedVersions: Int!
 	supportInjection: SupportInjectionSetting!
 }
 
 # Regulatory packages and submissions (task TEA-29; TEA-33 enums, options, settings and kinds; TEA-35 submissions,
-# with the enums PartSkipReason, SubmissionState, SubmissionPartOutcome, SubmissionActOutcome and SubmissionRefusal,
+# with the enums PartSkipReason, SubmissionState, SubmissionPartOutcome and SubmissionRefusal,
 # whose Java twins TEA-33 added: SchemaParsesTest refuses a type nothing references)
 
 """A regulatory package kind; each declares its ordered part list in code."""
 enum PackageKind {
 	FDA_PREMARKET
+}
+
+"""Whether a package kind is switched on at a scope (FDAW-18); a kind is never on until someone says so."""
+enum PackageKindState {
+	ENABLED
+	DISABLED
 }
 
 """A document kind a package part generator produces from a release, in document order."""
@@ -2111,6 +2217,9 @@ enum PackagePart {
 	NARRATIVE
 	CLE
 	RAW_ARTIFACTS
+	CHECK_REPORT
+	VULNERABILITY_ASSESSMENT
+	MISSING_INFORMATION
 }
 
 """Whether a package kind requires a part; a REQUIRED part is always included."""
@@ -2150,8 +2259,48 @@ enum PartSkipReason {
 	EXCLUDED_BY_SETTINGS
 }
 
-"""The state of a regulatory submission head."""
+"""The state of one regulatory submission version, derived from its acts; a head's state is its latest version's. FINAL and CANCELLED replace ACTIVE and WITHDRAWN."""
 enum SubmissionState {
+	FINAL
+	SENT
+	AMENDED
+	SUPERSEDED
+	WITHDRAWN
+	CANCELLED
+}
+
+"""The kind of one row of a submission's append-only act record."""
+enum SubmissionActKind {
+	START_DRAFT
+	DISCARD_DRAFT
+	RETURN_TO_DRAFT
+	CONFIRM
+	FINALIZE
+	RECORD_SENT
+	FDA_NUMBER_ADDED
+	TIMELINE_ENTRY
+	AMENDED
+	SUPERSEDED
+	WITHDRAW
+	CANCEL
+	MIGRATED
+}
+
+"""Why a submission act row exists: a person did it (USER, the only cause that names an actor), it followed another act (SYSTEM), or a data migration wrote it (MIGRATION)."""
+enum ActCause {
+	USER
+	SYSTEM
+	MIGRATION
+}
+
+"""In which capacity a person acted on a submission."""
+enum ConfirmationCapacity {
+	AUTHOR
+	SECOND_CONFIRMER
+}
+
+"""The state a submission head held before the FINAL/CANCELLED migration; null on every head created since."""
+enum SubmissionLegacyState {
 	ACTIVE
 	WITHDRAWN
 }
@@ -2161,14 +2310,6 @@ enum SubmissionPartOutcome {
 	PRODUCED
 	REFERENCED
 	SKIPPED
-}
-
-"""What a submission act did."""
-enum SubmissionActOutcome {
-	CREATED
-	RESUBMITTED
-	WITHDRAWN
-	UNCHANGED
 }
 
 """Why a submission act was refused; EDITION_UNSUPPORTED is the answer of an edition without submissions."""
@@ -2191,9 +2332,73 @@ enum SubmissionRefusal {
 	PART_FAILED
 	GENERATION_FAILED
 	REASON_INVALID
+	"The acting user is not a current member of the release's organization"
+	ACTOR_NOT_MEMBER
 	EDITION_UNSUPPORTED
 	"The kind is not switched on in the component's effective package settings"
 	KIND_DISABLED
+	"A REFERENCED artifact left the release's inventory or was archived while the package was being composed; repeat the act"
+	INVENTORY_CHANGED
+	DRAFT_EXISTS
+	DRAFT_NOT_FOUND
+	DRAFT_AWAITING_CONFIRMATION
+	BUILD_IN_PROGRESS
+	NO_BUILD
+	REBUILD_FIRST
+	CONFIRMATION_REQUIRED
+	SAME_CONFIRMER
+	NOT_FINAL
+	REPLACES_NOT_FOUND
+	REPLACES_NOT_REPLACEABLE
+	SUPPORT_DISCLOSURE_OFF
+	SUPPORT_INJECTION_FAILED
+	PART_MISMATCH
+	PIN_MISMATCH
+	REBUILD_LIMIT
+	MUST_FIX_OPEN
+	READINESS_CHECK_FAILED
+	NOT_SENT
+	FDA_NUMBER_INVALID
+	DATE_INVALID
+	DECISION_INVALID
+	ORGANIZATION_ARCHIVED
+	"FDA premarket is not offered to the organization: not available on the installation, or switched off by it (FDAW-164)"
+	FDA_PREMARKET_OFF
+}
+
+"Whether FDA premarket is offered to an organization: available on this installation (a deployment setting) and switched on by the organization. The query needs READ on the organization; the Release and Component fields are authorized by their parent."
+type FdaPremarketSwitch {
+	available: Boolean!
+	on: Boolean!
+	offered: Boolean!
+	"The stamp every package of the kind carries while FDA premarket is a preview; null when it is not one."
+	previewText: String
+}
+
+"""The FDA submission type a version was recorded as sent under."""
+enum FdaSubmissionType {
+	K510_TRADITIONAL
+	K510_SPECIAL
+	K510_ABBREVIATED
+	DE_NOVO
+	PMA
+	PMA_SUPPLEMENT
+	PDP
+	HDE
+	PRE_SUBMISSION
+}
+
+"""What a timeline entry on a Sent version records."""
+enum TimelineEntryKind {
+	AI_REQUEST_RECEIVED
+	RESPONSE_SENT
+	DECISION
+}
+
+"""FDA's decision, as a DECISION timeline entry records it."""
+enum FdaDecision {
+	CLEARED
+	NOT_CLEARED
 }
 
 """The options of one package part; a null field takes the part's default."""
@@ -2230,8 +2435,10 @@ type PackageSettings {
 	kind: PackageKind!
 	mode: ScopedSettingsMode
 	followedPerspective: ID
-	"Whether the kind is switched on at this scope (off in the built-in default); null on a FOLLOW_PERSPECTIVE row"
-	enabled: Boolean
+	"Whether the kind is switched on at this scope: DISABLED in the built-in default; null on a FOLLOW_PERSPECTIVE row"
+	state: PackageKindState
+	"state == ENABLED; null on a FOLLOW_PERSPECTIVE row"
+	enabled: Boolean @deprecated(reason: "FDAW-18: read state")
 	sbomProfile: String
 	parts: [PackagePartSettings!]
 	description: String
@@ -2240,12 +2447,14 @@ type PackageSettings {
 	lastUpdatedBy: ID
 }
 
-"""A package settings save; the kind and the key come as arguments. A FOLLOW_PERSPECTIVE row sends none of enabled, sbomProfile, parts and description."""
+"""A package settings save; the kind and the key come as arguments. A FOLLOW_PERSPECTIVE row sends none of state, enabled, sbomProfile, parts and description."""
 input PackageSettingsInput {
 	mode: ScopedSettingsMode
 	followedPerspective: ID
-	"Switch the kind on at this scope; absent means off. Must be absent on a FOLLOW_PERSPECTIVE row"
-	enabled: Boolean
+	"Whether the kind is switched on at this scope; absent means DISABLED. Must be absent on a FOLLOW_PERSPECTIVE row"
+	state: PackageKindState
+	"true is state ENABLED, false DISABLED; a save carrying both state and enabled is refused"
+	enabled: Boolean @deprecated(reason: "FDAW-18: send state")
 	sbomProfile: String
 	parts: [PackagePartOptionsInput!]
 	description: String
@@ -2301,6 +2510,14 @@ type SubmissionProfileRef {
 	sourceObject: ID
 }
 
+"""The release SBOM a package version pins: the CycloneDX serialNumber (a uuid), the document version, the sha256 of the stored bytes and the artifact that holds them; download it with the artifact and version."""
+type ReleaseSbomRef {
+	serial: ID!
+	version: Int!
+	sha256: String!
+	artifact: ID!
+}
+
 """One part of a submission version, in manifest order; download a PRODUCED or REFERENCED artifact through the artifact rawdownload endpoints with artifactVersion."""
 type SubmissionPart {
 	part: PackagePart!
@@ -2312,6 +2529,9 @@ type SubmissionPart {
 	mediaType: String
 	size: Long
 	sha256: String
+	"The document identity of a VDR, a VEX or the referenced release SBOM: urn:uuid of its serialNumber (or the OpenVEX @id)."
+	documentSerial: String
+	documentVersion: Int
 	skipReason: PartSkipReason
 	detail: String
 }
@@ -2325,9 +2545,13 @@ type SubmissionVersion {
 	kind: PackageKind!
 	createdDate: DateTime
 	createdBy: ID
+	"The creator, as a reader knows them: their name, else their email in this organization while a current member; null otherwise"
+	createdByName: String
 	reason: String
 	settings: SubmissionSettingsRef
 	sbomProfile: SubmissionProfileRef
+	"The release SBOM this version pins; null when the aggregate is excluded or skipped."
+	releaseSbom: ReleaseSbomRef
 	parts: [SubmissionPart!]!
 	manifestArtifact: ID
 	manifestArtifactVersion: String
@@ -2335,6 +2559,81 @@ type SubmissionVersion {
 	manifest: String!
 	"Reserved for a manifest signature; null today."
 	signature: String
+	"The confirmations Finalize recorded, in order; empty on a version written before Finalize."
+	confirmations: [VersionConfirmation!]!
+	"The build Finalize locked; null on a version written before Finalize."
+	build: VersionBuild
+	"Why this version was drafted; null on a version written before Finalize."
+	newVersionReason: NewVersionReason
+	"The version this one replaces, as its draft named it."
+	replaces: ReplacesRef
+	"The counts of the build's diff against its baseline; null without one."
+	diffSummary: DiffSummary
+	"The readiness check Finalize judged; null on a version written before readiness was checked."
+	checkSummary: CheckSummary
+}
+
+"""The readiness check a Final version keeps: the engine and rule-set versions, the engine's verdict and score, four counts over the ten engine rows, every row in order, and the release SBOM it checked."""
+type CheckSummary {
+	checkerVersion: String
+	ruleSetVersion: String
+	profile: String
+	ranAt: DateTime
+	verdict: String
+	score: Int
+	passed: Int!
+	passedWithJustified: Int!
+	failed: Int!
+	"engine rows that pass but are a review item: no component meets the check, or the dependency graph holds links ReARM inferred; null on a version finalized before"
+	review: Int
+	rows: [CheckRow!]!
+	releaseSbom: ReleaseSbomRef
+}
+
+"""One readiness row a Final version keeps, as the gate judged it."""
+type CheckRow {
+	rule: String!
+	severity: String!
+	outcome: String!
+	count: Int!
+	justified: Int
+	text: String!
+}
+
+"""One confirmation a Final version records: who, in which capacity, the statement and its version, and when."""
+type VersionConfirmation {
+	actor: ID!
+	actorName: String
+	actorEmail: String
+	capacity: ConfirmationCapacity!
+	statementId: String!
+	statementVersion: Int!
+	confirmedAt: DateTime!
+}
+
+"""The build a Final version locked: its inputs fingerprint, when it was built, its closure of releases and who requested it."""
+type VersionBuild {
+	inputsFingerprint: String!
+	builtAt: DateTime
+	closure: [ID!]!
+	requestedBy: ID
+	requestedByName: String
+}
+
+"""The counts of a build's diff a Final version keeps; findingsChanged is findings added plus removed."""
+type DiffSummary {
+	added: Int!
+	removed: Int!
+	changed: Int!
+	supportChanged: Int!
+	findingsChanged: Int!
+}
+
+"""The last act on a submission head: its kind, when, and the actor's name as recorded."""
+type SubmissionActRef {
+	kind: SubmissionActKind!
+	actedAt: DateTime
+	actorName: String
 }
 
 """The head of a regulatory submission: one per release and package kind, with its immutable versions."""
@@ -2352,20 +2651,325 @@ type Submission {
 	createdBy: ID
 	lastActDate: DateTime
 	lastActBy: ID
-	lastActKind: SubmissionActOutcome
+	"The last act a person took on this head: FINALIZE, CANCEL, RECORD_SENT, FDA_NUMBER_ADDED, TIMELINE_ENTRY or WITHDRAW, with the actor's name; a SYSTEM act (AMENDED, SUPERSEDED) does not move it; null on a head stored before Finalize existed."
+	lastAct: SubmissionActRef
+	"Legacy, read-only: the withdrawal of a head from before the FINAL/CANCELLED migration; written by no act. A withdrawal at FDA is on the version's SubmissionVersionState.withdrawnDate."
 	withdrawnDate: DateTime
+	"Legacy, read-only."
 	withdrawnBy: ID
+	"Legacy, read-only."
 	withdrawReason: String
+	"The state the head held before the FINAL/CANCELLED migration; null on a head created since."
+	legacyState: SubmissionLegacyState
+	"The version recorded as sent; null while none is."
+	currentSentVersion: Int
+	"The FDA number of the submission the current Sent version belongs to, as recorded."
+	fdaNumber: String
+	"The FDA submission type the current Sent version was recorded under."
+	fdaSubmissionType: FdaSubmissionType
+	"Each version's state, in version order."
+	versionStates: [SubmissionVersionState!]!
+	"The head's act record, oldest first."
+	acts: [SubmissionAct!]!
+	"The creator, as a reader knows them: their name, else their email in this organization while a current member; null otherwise"
+	createdByName: String
+	"The last actor, resolved as createdByName is"
+	lastActByName: String
+	"Legacy, read-only: the user in withdrawnBy, resolved as createdByName is; null for a withdrawal at FDA, whose person is the actor of the WITHDRAW act."
+	withdrawnByName: String
 	settings: SubmissionSettingsRef
 	versions: [SubmissionVersion!]!
 	latest: SubmissionVersion
 }
 
-"""What a submission act did: the head as the act left it and the version it wrote (null for a withdrawal and for UNCHANGED)."""
+"""One version's state. byVersion is the later version of the same head that amended or superseded it; replacedBy is the version of another head whose send superseded it, and byVersion is then null; sentDate and withdrawnDate are the days declared when the version was recorded as sent and withdrawn at FDA. Each is null otherwise."""
+type SubmissionVersionState {
+	version: Int!
+	state: SubmissionState!
+	byVersion: Int
+	sentDate: String
+	withdrawnDate: String
+	replacedBy: SubmissionReplacedBy
+}
+
+"""The release version label and the version of another head of the same component whose send superseded this version, as snapshotted at the act."""
+type SubmissionReplacedBy {
+	releaseVersion: String
+	version: Int!
+}
+
+"""One row of a submission's append-only act record. Only a USER act names a person: actor, actorName and actorEmail (the name and organization e-mail when the act was written) are null on SYSTEM and MIGRATION acts."""
+type SubmissionAct {
+	uuid: ID!
+	submission: ID
+	draft: ID
+	release: ID!
+	version: Int
+	kind: SubmissionActKind!
+	cause: ActCause!
+	causedBy: ID
+	actor: ID
+	actorName: String
+	actorEmail: String
+	capacity: ConfirmationCapacity
+	actedAt: DateTime!
+	reasonText: String
+	declaredDate: String
+	submissionType: FdaSubmissionType
+	fdaNumber: String
+	previousFdaNumber: String
+	entryKind: TimelineEntryKind
+	decision: FdaDecision
+	byVersion: Int
+	replacedBy: SubmissionReplacedBy
+}
+
+"""What a submission act did: the head as the act left it (null while a draft has no version yet), the version it wrote (Finalize only; null for every other act), the act row and the draft as committed. A refusal is an error, never data."""
 type SubmissionActResult {
-	outcome: SubmissionActOutcome!
-	submission: Submission!
+	act: SubmissionAct
+	submission: Submission
 	version: SubmissionVersion
+	draft: SubmissionDraft
+}
+
+"""Why a next version is being drafted."""
+enum NewVersionReason {
+	FIRST_VERSION
+	FDA_REQUEST_RESPONSE
+	CORRECTION
+	OTHER
+}
+
+"""Where a draft stands: EDITING, or held by a confirmation until it is finalized or returned."""
+enum SubmissionDraftState {
+	EDITING
+	AWAITING_CONFIRMATION
+}
+
+"""Where a draft's build job stands; NONE on a draft never rebuilt."""
+enum DraftBuildState {
+	NONE
+	REQUESTED
+	RUNNING
+	BUILT
+	FAILED
+}
+
+"""A person as recorded when they acted: their uuid, name and e-mail in the organization."""
+type DraftActor {
+	actor: ID!
+	actorName: String
+	actorEmail: String
+}
+
+"""The version a new version replaces."""
+type ReplacesRef {
+	submission: ID!
+	version: Int!
+}
+
+"""The SBOM profile row and revision a build used."""
+type SbomProfileRef {
+	uuid: ID
+	revision: Int
+}
+
+"""The package settings row and revision a build used."""
+type PackageSettingsRef {
+	uuid: ID
+	revision: Int
+}
+
+"""One component of a build: its key and the support row and revision it read."""
+type DraftComponentRef {
+	key: String!
+	supportRow: ID
+	supportRevision: Int
+}
+
+"""One part a build generated: an unbound artifact until the draft is finalized."""
+type DraftPart {
+	part: PackagePart!
+	artifact: ID!
+	sha256: String
+	sizeBytes: Long
+	documentSerial: String
+	documentVersion: Int
+}
+
+"""A draft's build job: the last request and how it stands. failureText names a refusal or a class, nothing else."""
+type DraftJob {
+	state: DraftBuildState!
+	requestedAt: DateTime
+	requestedBy: DraftActor
+	startedAt: DateTime
+	finishedAt: DateTime
+	attempt: Int!
+	failureRefusal: SubmissionRefusal
+	failureText: String
+}
+
+"""A draft's last successful build."""
+type DraftBuild {
+	builtAt: DateTime!
+	requestedBy: DraftActor
+	inputsFingerprint: String!
+	closure: [ID!]!
+	componentKeys: [String!]!
+	componentRefs: [DraftComponentRef!]!
+	releaseSbom: ReleaseSbomRef
+	releaseSbomNeedsBind: Boolean!
+	parts: [DraftPart!]!
+	sbomProfile: SbomProfileRef
+	settings: PackageSettingsRef
+	"What the build changes against its baseline (the previous version, else the replaced one); null without one."
+	diff: DraftDiff
+}
+
+"""What a draft build changes against its baseline. Each list keeps at most 500 rows; its count is the full number."""
+type DraftDiff {
+	baseline: DraftDiffBaseline!
+	added: [DraftDiffComponent!]!
+	addedCount: Int!
+	removed: [DraftDiffComponent!]!
+	removedCount: Int!
+	changed: [DraftDiffVersionChange!]!
+	changedCount: Int!
+	supportChanged: [DraftDiffSupportChange!]!
+	supportChangedCount: Int!
+	"False when either side has no VDR part; the finding lists are then empty."
+	findingsCompared: Boolean!
+	findingsAdded: [DraftDiffFinding!]!
+	findingsAddedCount: Int!
+	findingsRemoved: [DraftDiffFinding!]!
+	findingsRemovedCount: Int!
+}
+
+"""The submission version a draft build was compared with."""
+type DraftDiffBaseline {
+	submission: ID!
+	version: Int!
+}
+
+"""A component added or removed, by its version-less identity."""
+type DraftDiffComponent {
+	identity: String!
+	name: String
+	version: String!
+}
+
+"""A component whose one version changed."""
+type DraftDiffVersionChange {
+	identity: String!
+	name: String
+	fromVersion: String!
+	toVersion: String!
+}
+
+"""A support property of a component key that differs; values cut at 512 characters, a justification change carries none."""
+type DraftDiffSupportChange {
+	key: String!
+	property: String!
+	before: String
+	after: String
+}
+
+"""A finding of the VDR: a vulnerability id and the component it affects."""
+type DraftDiffFinding {
+	vulnerabilityId: String!
+	"""The component as the documents name it: its purl, else its name with group and version, else the reference itself (of a BOM-Link, the part after its serial and version); null when the vulnerability names no component."""
+	affectedRef: String
+}
+
+"""The confirmation a draft holds until it is finalized or returned, of the build buildFingerprint names."""
+type HeldConfirmation {
+	actor: ID!
+	actorName: String
+	actorEmail: String
+	capacity: ConfirmationCapacity!
+	statementId: String!
+	statementVersion: Int!
+	confirmedAt: DateTime!
+	buildFingerprint: String!
+}
+
+"""The working copy of a submission's next version: one per release and kind. Signed-in users only."""
+type SubmissionDraft {
+	uuid: ID!
+	org: ID!
+	release: ID!
+	component: ID!
+	kind: PackageKind!
+	"The head; null until the first version exists."
+	submission: ID
+	state: SubmissionDraftState!
+	"Moves on every write of the draft; the token Confirm takes."
+	revision: Int!
+	plannedSubmission: ID!
+	plannedVersion: Int!
+	startedAt: DateTime!
+	startedBy: DraftActor!
+	reasonCategory: NewVersionReason!
+	reasonText: String
+	replaces: ReplacesRef
+	job: DraftJob!
+	build: DraftBuild
+	confirmation: HeldConfirmation
+	"The draft's act record, oldest first."
+	acts: [SubmissionAct!]!
+	"What moved since the build, recomputed on every read; never stored."
+	changesSinceBuild: ChangesSinceBuild!
+	"Whether the inputs are as the build read them: changesSinceBuild.fingerprintEqual."
+	inputsUnchanged: Boolean!
+	"The readiness rows over the build's stored check, evaluated on every read; null without a build or for a build made before the check."
+	readiness: ReadinessReport
+}
+
+"""A draft's readiness rows in the rules' order, and the rule set's version."""
+type ReadinessReport {
+	ruleSetVersion: String!
+	rows: [ReadinessRow!]!
+}
+
+"""One readiness rule as evaluated: the verb is the key of the act that fixes it, set only when the outcome is not PASS."""
+type ReadinessRow {
+	rule: String!
+	severity: ReadinessSeverity!
+	outcome: ReadinessOutcome!
+	count: Int!
+	justified: Int
+	text: String!
+	verb: String
+	items: [ReadinessItem!]!
+	itemsTruncated: Boolean!
+}
+
+"""One item a readiness row lists."""
+type ReadinessItem {
+	key: String!
+	label: String!
+	detail: String
+}
+
+"""Whether an open readiness row refuses Finalize (MUST_FIX) or only informs (REVIEW)."""
+enum ReadinessSeverity {
+	MUST_FIX
+	REVIEW
+}
+
+"""A readiness row's outcome; ERROR is a rule that could not be evaluated."""
+enum ReadinessOutcome {
+	PASS
+	FAIL
+	ERROR
+}
+
+"""What moved since a draft's build: the fingerprint lines that differ, and the writes behind them, each counted once."""
+type ChangesSinceBuild {
+	count: Int!
+	fingerprintEqual: Boolean!
+	"The names of the fingerprint lines that differ, added or vanished."
+	movedLines: [String!]!
 }
 
 """One part of a submission preview's plan."""
@@ -2388,14 +2992,14 @@ type SubmissionPreview {
 	plan: [SubmissionPlanEntry!]!
 }
 
-"""The visibility a TEA resolution exposes; a CONFLICT (concealed) is UNRESOLVED."""
+"""What a TEA resolution lets anyone read: PUBLIC only when the resolved profile has visibility PUBLIC and publishing ENABLED, which is when the TEA API serves it without a token; PRIVATE otherwise; a CONFLICT (concealed) is UNRESOLVED, unless a release the component published is served through the settings that publication recorded, which then decide."""
 enum TeaEffectiveVisibility {
 	PUBLIC
 	PRIVATE
 	UNRESOLVED
 }
 
-"""How a TEA profile save or removal, or a change of a component's perspectives, reaches PUBLIC; anything but NONE needs an organization admin."""
+"""How a TEA profile save or removal, or a change of a component's perspectives, reaches a PUBLIC profile; anything but NONE needs an organization admin. ROW_PUBLIC is a saved row whose visibility is PUBLIC, whatever its publishing; the other three are a resolution that comes to a PUBLIC profile it did not have, whatever that profile's publishing, or that becomes readable by anyone."""
 enum TeaPublicPath {
 	NONE
 	ROW_PUBLIC
@@ -2405,24 +3009,31 @@ enum TeaPublicPath {
 }
 
 """
-What a save (profile given) or a removal (profile null) does to the effective visibility of
-the scope's object. A path other than NONE needs an organization admin; after PUBLIC with
-before not PUBLIC is what the editor asks to confirm.
+What a save (profile given) or a removal (profile null) does to what anyone can read of the
+scope's object. A path other than NONE needs an organization admin; after PUBLIC with
+before not PUBLIC is what the editor asks to confirm. When the write makes something of the
+object readable by anyone that was not, before is not PUBLIC.
 """
 type TeaExposureChange {
 	before: TeaEffectiveVisibility!
 	after: TeaEffectiveVisibility!
 	path: TeaPublicPath!
-	"The source of the profile the object resolves to afterwards; null on a CONFLICT."
+	"The source of the profile the object resolves to afterwards; on a CONFLICT null, or the source of the recorded settings a published release of the component is served through."
 	afterSource: TeaProfileSource
 	afterSourceObject: ID
 	"Published releases resolving to this scope's profile; 0 until publication lands."
 	publishedReleases: Int!
-	"The other components the write makes PUBLIC: the direct members of a perspective whose row is removed or which is deleted; empty otherwise."
+	"The sum of the collection versions of those releases, earlier versions included."
+	publishedVersions: Int!
+	"The other components the write brings to a PUBLIC profile or makes readable by anyone: the direct members of a perspective whose row is removed or which is deleted; empty otherwise."
 	widened: [TeaWidenedComponent!]!
+	"Whether the write makes the assessed object resolve to a TEA profile row that publishes at shipped when it did not before; never for a board document."
+	autoPublishStarts: Boolean!
+	"The direct members the write starts publishing at shipped, in name order: a perspective whose row is removed or which is deleted; empty otherwise."
+	autoPublishStartsFor: [TeaWidenedComponent!]!
 }
 
-"A component, other than the assessed object, that the write makes PUBLIC."
+"A component, other than the assessed object, that the write brings to a PUBLIC profile or makes readable by anyone."
 type TeaWidenedComponent {
 	component: ID!
 	name: String!
@@ -2520,6 +3131,12 @@ enum TeaRideAlongStatus {
 	SKIPPED_NO_DOWNLOAD_LINK
 	"""the first download link is not an absolute http or https URI of at most 4096 octets, or carries user information."""
 	SKIPPED_LINK_NOT_HTTP_URL
+	"""the artifact's stored type is not known to this server version."""
+	SKIPPED_UNKNOWN_TYPE
+	"""a SAFETY_CONTEXT document is published only when every level it declares is the level ReARM applies to the release (accepted, in effect, not overridden)."""
+	SKIPPED_SAFETY_NOT_ACCEPTED
+	"""a VDR snapshot stored by a release action: never published on TEA (FDAW-80)."""
+	SKIPPED_VDR_SNAPSHOT
 }
 
 """Live: what a publication is right now. CONCEALED is hidden, disabled, conflicting or missing."""
@@ -2595,6 +3212,16 @@ type TeaAggregateArtifact {
 	artifact: ID!
 }
 
+"""One SBOM profile name's living VEX on TEA, and the release SBOM version it describes (FDAW-25)."""
+type TeaVexArtifact {
+	profileName: String!
+	artifact: ID!
+	serial: ID
+	version: Int
+	sbomSerial: ID
+	sbomVersion: Int
+}
+
 """
 A release's publication on TEA (task TEA-5): the mutable head. Its uuid is the TEA release id and
 the TEA collection id.
@@ -2615,6 +3242,9 @@ type TeaPublication {
 	cascadeOf: ID
 	"The generated aggregated SBOMs, one per SBOM profile, in the order published"
 	aggregateArtifacts: [TeaAggregateArtifact!]!
+	vexArtifacts: [TeaVexArtifact!]!
+	"The device support statement row the TEA publish serves for a device release; null when none was stored"
+	deviceSupportStatementArtifact: ID
 	aggregateArtifact: ID @deprecated(reason: "Task TEA-28: one aggregate per SBOM profile; read aggregateArtifacts. Answers the default profile's artifact, else the first, else null.")
 	tei: String
 	firstPublishedDate: DateTime
@@ -2678,6 +3308,19 @@ type TeaRideAlongOutcome {
 	detail: String
 }
 
+"""Why a published artifact revision is not served on TEA."""
+enum TeaWithdrawnReason {
+	"""a VDR snapshot stored by a release action (FDAW-80)."""
+	VDR_SNAPSHOT
+}
+
+"""One published artifact revision that is withdrawn from TEA: its artifact endpoints answer 410."""
+type TeaWithdrawnRevision {
+	teaUuid: ID!
+	revision: Int!
+	reason: TeaWithdrawnReason!
+}
+
 type TeaChildPublishResult {
 	release: ID!
 	componentName: String
@@ -2690,6 +3333,48 @@ type TeaChildPublishResult {
 	withoutAggregate: [String!]!
 }
 
+"""What a product publish would do with one of its direct component releases, read before the click: WILL_PUBLISH stands for PUBLISHED, REPUBLISHED and UNCHANGED, and is a forecast."""
+enum TeaPreviewChildOutcome {
+	WILL_PUBLISH
+	SKIPPED_DIRECT
+	SKIPPED_HIDDEN
+	SKIPPED_OTHER_PRODUCT
+	REFUSED
+}
+
+type TeaPreviewChild {
+	release: ID!
+	componentName: String
+	version: String
+	outcome: TeaPreviewChildOutcome!
+	refusal: TeaPublishRefusal
+	detail: String
+	"The child's own COMPONENT TEA profile row when its DISABLED publishing is the refusal; null otherwise."
+	ownRow: ID
+}
+
+enum TeaGeneratedDocumentKind {
+	VEX
+	DEVICE_SUPPORT_STATEMENT
+	PACKAGE_PROFILE_SBOM
+}
+
+enum TeaGeneratedDocumentStatus {
+	PUBLISHED
+	UNCHANGED
+	SKIPPED
+	"A skip that kept the last published entry"
+	KEPT
+}
+
+"""One document a publish generates beside the aggregates; detail says why it was skipped."""
+type TeaGeneratedDocumentOutcome {
+	kind: TeaGeneratedDocumentKind!
+	profileName: String
+	status: TeaGeneratedDocumentStatus!
+	detail: String
+}
+
 type TeaPublishResult {
 	publication: TeaPublication!
 	"The collection version written, or the latest one when nothing changed"
@@ -2697,6 +3382,7 @@ type TeaPublishResult {
 	outcome: TeaPublishOutcome!
 	artifacts: [TeaRideAlongOutcome!]!
 	children: [TeaChildPublishResult!]!
+	documents: [TeaGeneratedDocumentOutcome!]!
 	"The SBOM profile names the release was published without an aggregate for, in profile order; always empty under REFUSE (task TPF-257)"
 	withoutAggregate: [String!]!
 }
@@ -2718,6 +3404,10 @@ type TeaPublishPreview {
 	cascades: Boolean!
 	"The number of component releases a cascade would publish"
 	cascadeChildren: Int!
+	"One line per direct component release of a product, in list order, classified as the cascade would; empty when the release does not cascade"
+	children: [TeaPreviewChild!]!
+	"The published artifact revisions the TEA artifact endpoints answer 410 for, each once, in the order the collection versions first name them (FDAW-80); empty when there is none"
+	withdrawn: [TeaWithdrawnRevision!]!
 	profileRevision: Int
 	publication: TeaPublication
 	collections: [TeaPublishedCollection!]!
@@ -2948,6 +3638,37 @@ enum AnalysisState {
 	RESOLVED
 }
 
+"How the manufacturer learned of a finding (FDA premarket guidance V.A.4(b))."
+enum DiscoveryMethod {
+	SBOM_ANALYSIS
+	SECURITY_TESTING
+	SUPPLIER_NOTIFICATION
+	EXTERNAL_REPORT
+	INTERNAL_REVIEW
+}
+
+"The manufacturer's assessed risk of a finding for the device, with the controls in place."
+enum RiskLevel {
+	HIGH
+	MEDIUM
+	LOW
+	NEGLIGIBLE
+}
+
+"The kind of one risk control of an assessment."
+enum RiskControlType {
+	DESIGN
+	COMPENSATING
+	LABELING
+	PLANNED_UPDATE
+}
+
+"The manufacturer's conclusion on whether a finding's residual risk is acceptable for the device, with its risk controls in place."
+enum ResidualRiskAcceptability {
+	ACCEPTABLE
+	NOT_ACCEPTABLE
+}
+
 
 # Vulnerability ID types based on OSV schema
 # See: https://ossf.github.io/osv-schema/
@@ -3073,7 +3794,8 @@ enum FindingSbomMissReason {
 	# The finding's package URL does not parse.
 	UNPARSEABLE_PURL
 	# The release resolves to no SBOM components: no BOM artifact, a BOM
-	# stored elsewhere, or one not indexed yet.
+	# stored elsewhere, one not indexed yet, or only BOM documents ReARM
+	# could not analyse.
 	NO_INVENTORY
 	# No component matched while an SBOM reconcile of the release (or of a
 	# product's dependency) is still queued, so its components may be stale.
@@ -3082,6 +3804,10 @@ enum FindingSbomMissReason {
 	# version, for instance a finding carried forward from a BOM the release
 	# no longer has.
 	NOT_IN_INVENTORY
+	# No analysed component matched, but at least one BOM document of the
+	# release (or of a product's dependency) was stored and could not be
+	# analysed, so it may list the package.
+	NOT_IN_ANALYSED_INVENTORY
 }
 
 # Which version fixes a finding, according to the affected ranges its
@@ -4571,6 +5297,8 @@ enum ReleaseUpdateScopeEnum {
 	# The per-release declared licence override (SCORE-39). Added with the Java value: a value
 	# missing here fails the serialisation of every release that carries it.
 	DECLARED_LICENSE
+	# The displayed version (FDAW-74). Added with the Java value, for the same reason.
+	DISPLAYED_VERSION
 }
 
 enum ReleaseUpdateActionEnum {
@@ -4685,6 +5413,7 @@ enum ArtifactType {
 	VDR
 	BOV
 	VEX
+	SAFETY_CONTEXT
 	USER_DOCUMENT
 	DEVELOPMENT_DOCUMENT
 	PROJECT_DOCUMENT
@@ -4710,6 +5439,8 @@ enum ArtifactType {
 	"""A document generated for a regulatory submission (an FDA premarket package): the assessment narrative, the device support statement, the support addendum, the CLE and the package manifest. Its submissionKind and submissionPart tags name the submission and the part."""
 	REGULATORY_DOCUMENT
 	OTHER
+	"""a stored type this server version does not know; upgrade to read it; never accepted as input"""
+	UNKNOWN
 }
 
 # ========== Instance Types ==========
@@ -7798,7 +8529,9 @@ type MedicalProfile {
 
 	Null means NOT DECLARED, which is a fact in its own right rather than an unknown to
 	fill in. This is the DEVICE window; it is not Release.eos/eol, which are release
-	lifecycle for TEA/CLE and are unrelated to a support commitment.
+	lifecycle for TEA/CLE and are unrelated to a support commitment. Its eol (end of life)
+	is the last sale date and its eos (end of support) the last security update; eol
+	normally precedes eos.
 	"""
 	deviceSupportWindow: DeviceSupportWindow
 }
@@ -7814,13 +8547,14 @@ A manufacturer's declared section 524B support window for a device (decision D7)
 
 Declared on the PRODUCT COMPONENT (the device model), optionally overridden per
 ShippedProduct (a batch), and evaluated per Device (a unit). `eos` and `eol` are SEPARATE
-FACTS and are never merged: under D5, `eol` means END OF SALE, which is not a support
-horizon -- only `eos` is.
+FACTS and are never merged: `eol` is end of life, the last sale date (IMDRF N70, CycloneDX,
+D5), which is not a support horizon; `eos` is end of support, the last security update, and
+only it is. `eol` normally precedes `eos`.
 """
 type DeviceSupportWindow {
-	"""Section 524B end of support: the device horizon. Null = not declared."""
+	"""End of support (last security update), section 524B: the device horizon. Null = not declared."""
 	eos: String
-	"""End of SALE per CycloneDX and D5, NOT a support horizon. Null = not declared."""
+	"""End of life (last sale date) per IMDRF N70, CycloneDX and D5, NOT a support horizon. Null = not declared."""
 	eol: String
 	"""The user who asserted this window."""
 	assertedBy: ID
@@ -7828,6 +8562,25 @@ type DeviceSupportWindow {
 	assessedAt: String
 	"""How it arrived: a human in the UI, an API caller, an automation."""
 	source: ProgrammaticType
+	"""
+	Derived on read, never stored: what is unusual about the declared dates. Empty when
+	nothing is. EOS_BEFORE_EOL: end of support precedes end of life (last sale), so units
+	would be sold after the last security update. A warning returned with the save, never a
+	refusal (FDAW-3, B3).
+	"""
+	warnings: [DeviceWindowWarning!]
+}
+
+"""One derived observation about a declared device window."""
+type DeviceWindowWarning {
+	code: DeviceWindowWarningCode
+	message: String
+}
+
+"""What can be unusual about a declared device window."""
+enum DeviceWindowWarningCode {
+	"""End of support precedes end of life (last sale date): units sold after the last security update."""
+	EOS_BEFORE_EOL
 }
 
 

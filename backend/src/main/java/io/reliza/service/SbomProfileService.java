@@ -41,8 +41,9 @@ import io.reliza.service.oss.OssPerspectiveService.TeaPerspectiveRef;
  * Stores SBOM profiles (task TEA-27): one wholesale row per (org, scope, object, name), validated on
  * every save. Which row a name resolves to is {@link SbomProfileResolver}'s business. A profile is a
  * catalog entry: the organization row of a name can be deleted, and {@code default} then falls back
- * to the built-in. A delete is refused while a channel ({@link SbomProfileConsumer}) names the
- * profile and the name would stop resolving there.
+ * to the built-in. ReARM Pro's built-in {@code fda} is reserved ({@link #isReserved}): no save takes the
+ * name and no stored row of it resolves. A delete is refused while a channel ({@link SbomProfileConsumer})
+ * names the profile and the name would stop resolving there.
  */
 @Service
 public class SbomProfileService {
@@ -97,8 +98,9 @@ public class SbomProfileService {
 	}
 
 	/**
-	 * The store of one name, for the engine: the rows of {@code name} at each scope, the built-in for
-	 * {@code default} only, and TEA-2's supportMetadata rule as the normalization: INCLUDE reads EXCLUDE
+	 * The store of one name, for the engine: the rows of {@code name} at each scope (none for a reserved
+	 * name, so a row that arrived some other way never changes a package), the built-in of
+	 * the name in this edition ({@link #builtIn}), and TEA-2's supportMetadata rule as the normalization: INCLUDE reads EXCLUDE
 	 * while the organization's support injection is off, on a detached copy, never on the stored row.
 	 */
 	public ScopedSettingsStore<SbomProfileData> storeFor(String name) {
@@ -107,27 +109,28 @@ public class SbomProfileService {
 
 	private final class NameStore implements ScopedSettingsStore<SbomProfileData> {
 		private final String name;
+		private final boolean reserved;
 
 		NameStore(String name) {
 			this.name = name;
+			this.reserved = isReserved(name, LicensingConstants.isOssEdition());
 		}
 
 		@Override public String label() { return WHAT + " " + name; }
 		@Override public Optional<SbomProfileData> organizationRow(UUID org) {
-			return getProfile(org, SettingsScope.ORGANIZATION, null, name);
+			return reserved ? Optional.empty() : getProfile(org, SettingsScope.ORGANIZATION, null, name);
 		}
 		@Override public Optional<SbomProfileData> perspectiveRow(UUID org, UUID perspective) {
-			return getProfile(org, SettingsScope.PERSPECTIVE, perspective, name);
+			return reserved ? Optional.empty() : getProfile(org, SettingsScope.PERSPECTIVE, perspective, name);
 		}
 		@Override public List<SbomProfileData> perspectiveRows(UUID org, Collection<UUID> perspectives) {
-			return listPerspectiveProfiles(org, perspectives, name);
+			return reserved ? List.of() : listPerspectiveProfiles(org, perspectives, name);
 		}
 		@Override public Optional<SbomProfileData> componentRow(UUID org, UUID component) {
-			return getProfile(org, SettingsScope.COMPONENT, component, name);
+			return reserved ? Optional.empty() : getProfile(org, SettingsScope.COMPONENT, component, name);
 		}
 		@Override public Optional<SbomProfileData> builtInDefault(UUID org) {
-			return SbomProfileData.DEFAULT_NAME.equals(name) ? Optional.of(SbomProfileData.builtInDefault(org))
-					: Optional.empty();
+			return builtIn(name, org, LicensingConstants.isOssEdition());
 		}
 		@Override public UUID uuidOf(SbomProfileData row) { return row.getUuid(); }
 		@Override public UUID objectOf(SbomProfileData row) { return row.getObject(); }
@@ -143,12 +146,42 @@ public class SbomProfileService {
 	}
 
 	/**
+	 * The built-in profile of {@code name} (FDAW-19): {@code default} in both editions, {@code fda} on
+	 * ReARM Pro only ({@code ossEdition} false), none for any other name. Public because the medical
+	 * device setup (a {@code saas} service) reads it.
+	 */
+	public static Optional<SbomProfileData> builtIn(String name, UUID org, boolean ossEdition) {
+		if (SbomProfileData.DEFAULT_NAME.equals(name)) return Optional.of(SbomProfileData.builtInDefault(org));
+		if (!ossEdition && SbomProfileData.FDA_NAME.equals(name)) return Optional.of(SbomProfileData.builtInFda(org));
+		return Optional.empty();
+	}
+
+	/** The names that have a built-in profile in this edition: {@code default}, and {@code fda} on ReARM Pro. */
+	static List<String> builtInNames(boolean ossEdition) {
+		return ossEdition ? List.of(SbomProfileData.DEFAULT_NAME)
+				: List.of(SbomProfileData.DEFAULT_NAME, SbomProfileData.FDA_NAME);
+	}
+
+	/** {@link #builtInNames(boolean)} of the running edition. */
+	static List<String> builtInNames() {
+		return builtInNames(LicensingConstants.isOssEdition());
+	}
+
+	/**
 	 * ReARM CE has one SBOM profile, {@code default}: a save under any other name stores {@code default}
 	 * (overridable per component like any profile). ReARM Pro keeps the name as sent.
 	 */
 	static String editionName(String name, boolean ossEdition) {
 		return ossEdition ? SbomProfileData.DEFAULT_NAME : name;
 	}
+
+	/** ReARM Pro's built-in {@code fda} cannot be stored or overridden. ReARM CE has no such built-in. */
+	static boolean isReserved(String name, boolean ossEdition) {
+		return !ossEdition && SbomProfileData.FDA_NAME.equals(name);
+	}
+
+	static final String RESERVED_REFUSAL = "The name " + SbomProfileData.FDA_NAME + " is reserved for the built-in SBOM "
+			+ "profile, which cannot be changed. Save a copy under another name.";
 
 	/** ASCII, no whitespace, at most 64 characters; the refusal never echoes the refused name. */
 	public static void validateName(String name) throws RelizaException {
@@ -165,13 +198,16 @@ public class SbomProfileService {
 	private static Map<String, Function<SbomProfileData, Object>> requiredFields() {
 		Map<String, Function<SbomProfileData, Object>> m = new LinkedHashMap<>();
 		m.put("dependencyDepth", SbomProfileData::getDependencyDepth);
-		m.put("optionalDependencies", SbomProfileData::getOptionalDependencies);
+		m.put("componentScope", SbomProfileData::getComponentScope);
 		m.put("structure", SbomProfileData::getStructure);
 		m.put("sources", SbomProfileData::getSources);
 		m.put("excludedCoverage", SbomProfileData::getExcludedCoverage);
 		m.put("supportMetadata", SbomProfileData::getSupportMetadata);
 		m.put("internalMetadata", SbomProfileData::getInternalMetadata);
 		m.put("vulnerabilityDocuments", SbomProfileData::getVulnerabilityDocuments);
+		m.put("excludedScope", SbomProfileData::getExcludedScope);
+		m.put("personalData", SbomProfileData::getPersonalData);
+		m.put("localPaths", SbomProfileData::getLocalPaths);
 		return m;
 	}
 
@@ -189,19 +225,25 @@ public class SbomProfileService {
 		m.put("supportMetadata", SbomProfileInputDto::getSupportMetadata);
 		m.put("internalMetadata", SbomProfileInputDto::getInternalMetadata);
 		m.put("vulnerabilityDocuments", SbomProfileInputDto::getVulnerabilityDocuments);
+		m.put("componentScope", SbomProfileInputDto::getComponentScope);
+		m.put("excludedScope", SbomProfileInputDto::getExcludedScope);
+		m.put("personalData", SbomProfileInputDto::getPersonalData);
+		m.put("localPaths", SbomProfileInputDto::getLocalPaths);
 		return m;
 	}
 
 	/**
 	 * Upsert the row of (org, scope, object, name) with {@code incoming}, wholesale. A non-FOLLOW row
 	 * needs every recipe field, never defaulted; a FOLLOW_PERSPECTIVE row carries none. An update bumps
-	 * the revision and writes an audit record.
+	 * the revision and writes an audit record. The reserved {@code fda} is refused at every scope; a new row
+	 * whose name differs from it by case only is refused too, while a stored one stays editable.
 	 */
 	@Transactional
 	public SbomProfileData saveProfile(UUID org, SettingsScope scope, UUID object, String name,
 			SbomProfileInputDto incoming, WhoUpdated wu) throws RelizaException {
 		name = editionName(name, LicensingConstants.isOssEdition());
 		validateName(name);
+		if (isReserved(name, LicensingConstants.isOssEdition())) throw new RelizaException(RESERVED_REFUSAL);
 		if (null == incoming) throw new RelizaException("profile is required");
 		if (null != org) {
 			getOrganizationService.getOrganizationData(org)
@@ -237,6 +279,9 @@ public class SbomProfileService {
 			e.setRevision(e.getRevision() + 1);
 			e.setLastUpdatedDate(ZonedDateTime.now());
 		} else {
+			if (!LicensingConstants.isOssEdition() && SbomProfileData.FDA_NAME.equalsIgnoreCase(name)) {
+				throw new RelizaException(RESERVED_REFUSAL);
+			}
 			e = new SbomProfile();
 			e.setUuid(UUID.randomUUID());
 		}
@@ -250,16 +295,28 @@ public class SbomProfileService {
 		return SbomProfileData.dataFromRecord(repository.save(e));
 	}
 
-	private static void copyRecipe(SbomProfileInputDto in, SbomProfileData d) {
+	/**
+	 * Copies the recipe of {@code in} onto {@code d}. The deprecated {@code optionalDependencies}
+	 * (FDAW-19, one release) is mapped onto {@code componentScope} when that is absent, before the
+	 * required-field check runs; both sent is refused.
+	 */
+	private static void copyRecipe(SbomProfileInputDto in, SbomProfileData d) throws RelizaException {
+		if (null != in.getComponentScope() && null != in.getOptionalDependencies()) {
+			throw new RelizaException("send componentScope, not optionalDependencies");
+		}
 		d.setDescription(in.getDescription());
 		d.setDependencyDepth(in.getDependencyDepth());
-		d.setOptionalDependencies(in.getOptionalDependencies());
+		d.setComponentScope(in.getComponentScope());
+		d.setLegacyOptionalDependencies(in.getOptionalDependencies());
 		d.setStructure(in.getStructure());
 		d.setSources(in.getSources());
 		d.setExcludedCoverage(in.getExcludedCoverage());
 		d.setSupportMetadata(in.getSupportMetadata());
 		d.setInternalMetadata(in.getInternalMetadata());
 		d.setVulnerabilityDocuments(in.getVulnerabilityDocuments());
+		d.setExcludedScope(in.getExcludedScope());
+		d.setPersonalData(in.getPersonalData());
+		d.setLocalPaths(in.getLocalPaths());
 	}
 
 	static void validateRecipe(SbomProfileData d, boolean injectionEnabled) throws RelizaException {

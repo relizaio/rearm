@@ -13,7 +13,8 @@ import { buildChildEnv, ChildTool } from '../../childEnv';
  * Design: SCORE-4 architecture round 1 (amends SCORE-2 section 3.6).
  */
 
-export const SCORE_PROFILES: readonly string[] = ['cisa-2026', 'ntia-2021', 'fda'];
+// `fda` is the older name of `fda-premarket`; both stay accepted, and a report carries the name asked for.
+export const SCORE_PROFILES: readonly string[] = ['cisa-2026', 'ntia-2021', 'fda-premarket', 'fda'];
 export const SCORE_TIMEOUT_MS = 60000;
 export const SCORE_MAX_INPUT_BYTES = 50 * 1024 * 1024;
 export const SCORE_MAX_REPORT_BYTES = 16 * 1024 * 1024;

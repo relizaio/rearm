@@ -54,6 +54,7 @@ import io.reliza.model.Branch;
 import io.reliza.model.Component;
 import io.reliza.model.ComponentData;
 import io.reliza.model.ComponentData.ComponentType;
+import io.reliza.model.ImportDispatchTiming;
 import io.reliza.model.OrganizationData;
 import io.reliza.model.ArtifactData.ArtifactType;
 import io.reliza.model.ArtifactData.StoredIn;
@@ -82,6 +83,7 @@ import io.reliza.service.GetOrganizationService;
 import io.reliza.service.LicenseStatus;
 import io.reliza.service.ReleaseService;
 import io.reliza.service.SbomWriteAuthority;
+import io.reliza.service.ImportAuthority;
 import io.reliza.service.SharedReleaseService;
 import io.reliza.service.UserService;
 import io.reliza.service.oss.OssReleaseService;
@@ -288,7 +290,7 @@ public class ReleaseArtifactAppendConcurrencyTest {
 		doAnswer(inv -> {
 			r1.set(secondWriter(o.release()));
 			return b;
-		}).when(artifactService).uploadArtifact(any(), any(), any(), any(), any());
+		}).when(artifactService).uploadArtifact(any(), any(), any(), any(), any(), any());
 
 		Map<String, Object> artifact = new LinkedHashMap<>();
 		artifact.put("type", ArtifactType.OTHER.name());
@@ -297,7 +299,7 @@ public class ReleaseArtifactAppendConcurrencyTest {
 				"tpf-36 replacement".getBytes(StandardCharsets.UTF_8)));
 		addAs(writer, o.release(), o.artifact(), artifact);
 
-		verify(artifactService, times(1)).uploadArtifact(any(), any(), any(), any(), any());
+		verify(artifactService, times(1)).uploadArtifact(any(), any(), any(), any(), any(), any());
 		ReleaseData rd = readBack(o.release());
 		assertLifecycleSurvived(rd);
 		assertTrue(artifactAddedIds(rd).contains(b), "no ARTIFACT ADDED event for " + b);
@@ -326,7 +328,8 @@ public class ReleaseArtifactAppendConcurrencyTest {
 				ComponentData cd = getComponentService.getComponentData(rd.getComponent()).orElseThrow();
 				OrganizationData od = getOrganizationService.getOrganizationData(rd.getOrg()).orElseThrow();
 				releaseService.processReleaseArtifacts(List.of(Map.of("type", "OTHER"), Map.of("type", "OTHER")),
-						rd, cd, od, rd.getVersion(), SbomWriteAuthority.NO_PRINCIPAL, WU);
+						rd, cd, od, rd.getVersion(), SbomWriteAuthority.NO_PRINCIPAL, ImportAuthority.NONE,
+						ImportDispatchTiming.IN_PART, WU);
 			} catch (RelizaException e) {
 				throw new IllegalStateException(e);
 			}

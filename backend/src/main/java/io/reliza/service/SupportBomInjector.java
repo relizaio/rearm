@@ -18,6 +18,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import com.github.packageurl.MalformedPackageURLException;
@@ -30,12 +31,16 @@ import tools.jackson.databind.node.ObjectNode;
 import io.reliza.common.Utils;
 import io.reliza.model.ArtifactData.SpecVersion;
 import io.reliza.model.DeviceLifecycle;
+import io.reliza.model.DisplayedVersion;
 import io.reliza.model.DeviceSupportRisk;
+import io.reliza.model.JustifiedUnknown;
+import io.reliza.model.JustifiedUnknownReason;
 import io.reliza.model.SbomComponent;
 import io.reliza.model.SupportData;
 import io.reliza.model.SupportMilestoneFact;
 import io.reliza.model.SupportMilestoneType;
 import io.reliza.model.SupportParty;
+import io.reliza.model.SupportSource;
 import io.reliza.model.SupportState;
 import io.reliza.model.SupportStatus;
 import lombok.extern.slf4j.Slf4j;
@@ -100,21 +105,27 @@ public final class SupportBomInjector {
 	static final String PROP_SOURCE_PREFIX = "reliza:support:source:";
 	static final String PROP_LAST_ASSESSED_PREFIX = "reliza:support:lastAssessed:";
 	static final String PROP_PARTY = "reliza:support:party";
-	/** The manufacturer's ATTESTED level of support -- see {@link SupportData}. Never emitted
-	 * without {@link #PROP_ASSESSED_AT} beside it. */
+	/** The manufacturer's ATTESTED level: assessed per component by a person, or declared by an
+	 * organisation rule when {@link #PROP_LEVEL_SOURCE} says RULE -- see {@link SupportData}. Never
+	 * emitted without {@link #PROP_ASSESSED_AT} beside it. */
 	static final String PROP_LEVEL = "reliza:support:levelOfSupport";
-	/** When the human did the assessment (caller-supplied), NOT when the row was written. */
+	/** When the level or the assessment was made: a person's caller-supplied instant, or, beside
+	 * {@link #PROP_LEVEL_SOURCE} RULE, when a person last saved that rule's value. NOT when the row
+	 * was written. */
 	static final String PROP_ASSESSED_AT = "reliza:support:assessedAt";
+	/** Provenance of the level-of-support claim: written, value {@code RULE}, only when an
+	 * organisation's support rule wrote the level (FDAW-20 3.9 item 10); absent when a person did. */
+	static final String PROP_LEVEL_SOURCE = "reliza:support:source:levelOfSupport";
 	/** The manufacturer's stated basis for the claim. See the emit site for why it ships. */
-	static final String PROP_JUSTIFICATION = "reliza:support:justification";
+	public static final String PROP_JUSTIFICATION = "reliza:support:justification";
 	static final String PROP_EOGS = "cdx:lifecycle:milestone:endOfGuaranteedSupport";
-	static final String PROP_EOS = "cdx:lifecycle:milestone:endOfSupport";
+	public static final String PROP_EOS = "cdx:lifecycle:milestone:endOfSupport";
 	static final String PROP_EOL = "cdx:lifecycle:milestone:endOfLife";
 	static final String PROP_DEVICE_SUPPORT_RISK = "reliza:support:deviceSupportRisk";
 	static final String PROP_DEVICE_EOS = "reliza:device:endOfSupport";
 	static final String PROP_DEVICE_EOL = "reliza:device:endOfLife";
-	static final String PROP_DISCLOSURE = "reliza:support:disclosure";
-	static final String DISCLOSURE_CURRENT_STATE = "derived-non-attested-current-state";
+	public static final String PROP_DISCLOSURE = "reliza:support:disclosure";
+	public static final String DISCLOSURE_CURRENT_STATE = "derived-non-attested-current-state";
 	/**
 	 * How many component nodes of a disclosed document could not be identified: no purl, no
 	 * purl-shaped bom-ref and no cpe, so no support fact can ever be matched to them (SCORE-12
@@ -122,7 +133,7 @@ public final class SupportBomInjector {
 	 * {@link #DISCLOSURE_CURRENT_STATE}, so an absent support property can be told apart from
 	 * "this component cannot be looked up at all".
 	 */
-	static final String PROP_UNIDENTIFIED = "reliza:support:unidentifiedComponents";
+	public static final String PROP_UNIDENTIFIED = "reliza:support:unidentifiedComponents";
 	/**
 	 * How many component nodes of a disclosed document were identified but carry no support
 	 * statement, because nobody assessed them (or the attestation was withdrawn). Same stamping
@@ -133,14 +144,31 @@ public final class SupportBomInjector {
 	/**
 	 * The organization's own entry: written, value {@code true}, on a component node that is the
 	 * organization's own release or artifact rather than a third-party dependency (SCORE-58
-	 * ADR-3, built as SCORE-60). The fda support checks of {@code rearm bomutils score} do not
-	 * judge such a node. In the reserved {@code reliza:support:} namespace, so
-	 * {@link #stripReservedEverywhere} removes every copy an upload carried before the injector
-	 * writes its own, and {@link #DISCLOSURE_PREFIXES} keeps it through the internal strip; it
-	 * rides the support disclosure switch. Not {@link #PROP_PARTY}: that is a stored attestation
-	 * fact, never derived from {@code isRoot}.
+	 * ADR-3, built as SCORE-60). The support checks of the fda-premarket profile of
+	 * {@code rearm bomutils score} do not judge such a node. In the reserved
+	 * {@code reliza:support:} namespace, so {@link #stripReservedEverywhere} removes every copy
+	 * an upload carried before the injector writes its own, and {@link #DISCLOSURE_PREFIXES}
+	 * keeps it through the internal strip; it rides the support disclosure switch. Not
+	 * {@link #PROP_PARTY}: that is a stored attestation fact, never derived from {@code isRoot}.
 	 */
-	static final String PROP_SELF = "reliza:support:selfComponent";
+	public static final String PROP_SELF = "reliza:support:selfComponent";
+	/**
+	 * The justified unknowns of the FDA baseline (FDAW-1 D5): on a component that lacks its
+	 * end-of-support date or its hash, the {@link io.reliza.model.JustifiedUnknownReason} name
+	 * the manufacturer recorded for why the fact cannot be given. Nothing writes them yet: the
+	 * writes from {@code SupportData} and the release SBOM's hash justifications land with
+	 * FDAW-14. The fda-premarket profile of {@code rearm bomutils score} reads them, counting such a
+	 * component as {@code justified} on {@code fda.component.end-of-support} and
+	 * {@code fda.baseline.component-hash}. Under {@link #RELIZA_SUPPORT_PREFIX}, so
+	 * {@link #stripReservedEverywhere} and {@link #stripOnly} already remove every copy an upload
+	 * carried, with no code of their own: a justification in a document ReARM produces can only
+	 * be ReARM's. Declared ahead of their writer so the taxonomy rows publish the names before a
+	 * CLI release reads them ({@code CyclonedxTaxonomyDocSyncTest} needs an emitted literal at or
+	 * under every documented name).
+	 */
+	public static final String PROP_JUSTIFIED_END_OF_SUPPORT = "reliza:support:justifiedUnknown:endOfSupport";
+	/** See {@link #PROP_JUSTIFIED_END_OF_SUPPORT}: the hash's justification, same rules. */
+	public static final String PROP_JUSTIFIED_HASH = "reliza:support:justifiedUnknown:hash";
 	/**
 	 * How many component nodes of a disclosed document carry {@link #PROP_SELF} (SCORE-58
 	 * ADR-8). Same stamping rule as {@link #PROP_UNIDENTIFIED}; a self node is in neither other
@@ -164,7 +192,7 @@ public final class SupportBomInjector {
 	 * also covers the per-milestone reliza:support:source: and reliza:support:lastAssessed:
 	 * properties below -- only the CDX standard milestone keys live outside this namespace and
 	 * need an explicit strip. */
-	static final String RELIZA_SUPPORT_PREFIX = "reliza:support:";
+	public static final String RELIZA_SUPPORT_PREFIX = "reliza:support:";
 	static final String RELIZA_DEVICE_PREFIX = "reliza:device:";
 	/**
 	 * Everything ReARM namespaces, disclosure and internal alike.
@@ -222,6 +250,13 @@ public final class SupportBomInjector {
 	 */
 	static final String FOLDED_ROOT_PROPERTY = "reliza:export:foldedRoot";
 	/**
+	 * rebom's record on the root of a merged release BOM whose merge made top-level components that no
+	 * dependency entry named direct dependencies of that root: their number, as a decimal string (FDAW-160
+	 * 3.1). It travels with the node into a product. rebom removes it from every document it did not merge,
+	 * so a copy reaching here is rebom's own.
+	 */
+	public static final String DEPENDENCIES_INFERRED_PROPERTY = "reliza:export:dependenciesInferred";
+	/**
 	 * rebom's stamp, value {@code true}, on the {@code metadata.component} of every merged
 	 * release BOM it builds; it travels into a product export on each component release's root
 	 * (SCORE-58 ADR-5, built as SCORE-60). The injector reads it to decide {@link #PROP_SELF}
@@ -237,6 +272,37 @@ public final class SupportBomInjector {
 	 * {@code metadata.properties}, only when there is one.
 	 */
 	static final String COMPONENTS_WITHOUT_SBOM_PROPERTY = "reliza:export:componentsWithoutSbom";
+	/**
+	 * rebom's records on every merged release and product BOM of what the default merge left out,
+	 * removed or added (FDAW-6, design 3.3): written by its last pass into {@code metadata.properties},
+	 * always, {@code "0"} included, each this merge's count plus what its inputs recorded. Components
+	 * the generator marked as development, test or build tools that were left out.
+	 */
+	static final String DEV_COMPONENTS_EXCLUDED_PROPERTY = "reliza:export:devComponentsExcluded";
+	/** See {@link #DEV_COMPONENTS_EXCLUDED_PROPERTY}: components with {@code scope: excluded} that were left out. */
+	static final String EXCLUDED_SCOPE_DROPPED_PROPERTY = "reliza:export:excludedScopeDropped";
+	/** See {@link #DEV_COMPONENTS_EXCLUDED_PROPERTY}: personal-data properties and fields (maintainer e-mails, npm handles) removed or edited. */
+	static final String PERSONAL_DATA_STRIPPED_PROPERTY = "reliza:export:personalDataStripped";
+	/** See {@link #DEV_COMPONENTS_EXCLUDED_PROPERTY}: local build paths and {@code file:} references removed. */
+	static final String LOCAL_PATHS_STRIPPED_PROPERTY = "reliza:export:localPathsStripped";
+	/** See {@link #DEV_COMPONENTS_EXCLUDED_PROPERTY}: URL fields whose credential userinfo was removed. */
+	static final String CREDENTIALS_STRIPPED_PROPERTY = "reliza:export:credentialsStripped";
+	/** See {@link #DEV_COMPONENTS_EXCLUDED_PROPERTY}: top-level components in no dependency entry, linked under the root. */
+	public static final String ORPHAN_COMPONENTS_LINKED_PROPERTY = "reliza:export:orphanComponentsLinked";
+	/**
+	 * See {@link #DEV_COMPONENTS_EXCLUDED_PROPERTY}: components with {@code scope: optional} (and their
+	 * nested components) that a profile with componentScope RUNTIME_ONLY left out (FDAW-19); written
+	 * only by a merge that ran that pass.
+	 */
+	static final String OPTIONAL_SCOPE_DROPPED_PROPERTY = "reliza:export:optionalScopeDropped";
+	/**
+	 * The seven records of {@link #DEV_COMPONENTS_EXCLUDED_PROPERTY}, in the order rebom writes them,
+	 * {@link #OPTIONAL_SCOPE_DROPPED_PROPERTY} last (FDAW-19). A merge writes the record of a pass only
+	 * when the pass ran.
+	 */
+	static final List<String> MERGE_COUNT_PROPERTIES = List.of(DEV_COMPONENTS_EXCLUDED_PROPERTY,
+			EXCLUDED_SCOPE_DROPPED_PROPERTY, PERSONAL_DATA_STRIPPED_PROPERTY, LOCAL_PATHS_STRIPPED_PROPERTY,
+			CREDENTIALS_STRIPPED_PROPERTY, ORPHAN_COMPONENTS_LINKED_PROPERTY, OPTIONAL_SCOPE_DROPPED_PROPERTY);
 	/**
 	 * ReARM's statement, inside the signed payload of a merged JSON export, that the served
 	 * document carries a root signature ({@code "true"}) or not ({@code "false"}); written last on
@@ -289,15 +355,35 @@ public final class SupportBomInjector {
 	 * without it a reader cannot tell where those fields came from. It sits on
 	 * {@code metadata.component}, and on that node's copy in a product above it.
 	 *
+	 * <p>{@link #DEPENDENCIES_INFERRED_PROPERTY} is here because it is the record of which node's
+	 * dependency list ReARM made up (FDAW-160 3.3): the merge listed components no dependency entry named
+	 * as that node's direct dependencies, and the document's {@code compositions} entry with
+	 * {@code aggregate: unknown} names the node. Without it a reader, and the missing-information
+	 * document, cannot tell which node's dependency structure was not determined. It sits on
+	 * {@code metadata.component}, and on that node's copy in a product above it.
+	 *
 	 * <p>{@link #SIGNED_PROPERTY}, {@link #UNSIGNED_REASON_PROPERTY} and
 	 * {@link #SIGNATURE_KEY_ID_PROPERTY} are here because they say whether the served document is
 	 * signed, by which key, or why not (SCORE-33 section 3.5): stripping them would leave a reader
 	 * unable to tell a pre-signing export from an unsigned one.
+	 *
+	 * <p>The seven {@link #MERGE_COUNT_PROPERTIES} are here for the reason the file count is (FDAW-6
+	 * design 3.3): each says how the served document differs from its inputs, components left out
+	 * ({@link #DEV_COMPONENTS_EXCLUDED_PROPERTY}, {@link #EXCLUDED_SCOPE_DROPPED_PROPERTY},
+	 * {@link #OPTIONAL_SCOPE_DROPPED_PROPERTY}), fields
+	 * removed ({@link #PERSONAL_DATA_STRIPPED_PROPERTY}, {@link #LOCAL_PATHS_STRIPPED_PROPERTY},
+	 * {@link #CREDENTIALS_STRIPPED_PROPERTY}) or dependency edges added
+	 * ({@link #ORPHAN_COMPONENTS_LINKED_PROPERTY}); the default export declines internal metadata, and
+	 * a reader of it must still see them. The set is derived from that list (FDAW-19), so a record
+	 * added to the list cannot be stripped by being missed here.
 	 */
-	private static final Set<String> DOCUMENT_RECORD_PROPERTIES = Set.of(FILE_COMPONENTS_EXCLUDED_PROPERTY,
-			DANGLING_REFS_DROPPED_PROPERTY, SBOM_MISSING_PROPERTY, COMPONENTS_WITHOUT_SBOM_PROPERTY,
-			DROPPED_LICENSE_PROPERTY, FOLDED_ROOT_PROPERTY, SIGNED_PROPERTY, UNSIGNED_REASON_PROPERTY,
-			SIGNATURE_KEY_ID_PROPERTY);
+	static final Set<String> DOCUMENT_RECORD_PROPERTIES = Stream.concat(Stream.of(
+			FILE_COMPONENTS_EXCLUDED_PROPERTY, DANGLING_REFS_DROPPED_PROPERTY, SBOM_MISSING_PROPERTY,
+			COMPONENTS_WITHOUT_SBOM_PROPERTY, DROPPED_LICENSE_PROPERTY, FOLDED_ROOT_PROPERTY,
+			DEPENDENCIES_INFERRED_PROPERTY, SIGNED_PROPERTY, UNSIGNED_REASON_PROPERTY, SIGNATURE_KEY_ID_PROPERTY,
+			DisplayedVersion.PROPERTY),
+			MERGE_COUNT_PROPERTIES.stream())
+			.collect(Collectors.toUnmodifiableSet());
 	/**
 	 * The document-level attestation block (CycloneDX 1.6+), server-owned exactly like the
 	 * reliza namespaces above -- and NOT reachable by the property sweep, which walks property
@@ -337,9 +423,17 @@ public final class SupportBomInjector {
 	/**
 	 * Bundle of a component's identity row plus its stored attestation, keyed for the
 	 * injector's {@code factsByKey}. {@code support} is null when the component resolved
-	 * but was never assessed.
+	 * but was never assessed. {@code supportRow} and {@code supportRevision} are the uuid and
+	 * revision of the support row {@code support} was parsed from (FDAW-30 3.5 step 6), null and 0
+	 * when there is none or its payload did not parse.
 	 */
-	public record ComponentSupportFacts(SbomComponent component, SupportData support) {
+	public record ComponentSupportFacts(SbomComponent component, SupportData support, UUID supportRow,
+			int supportRevision) {
+
+		/** Facts without the support row's identity, as before FDAW-30. */
+		public ComponentSupportFacts(SbomComponent component, SupportData support) {
+			this(component, support, null, 0);
+		}
 
 		/** Milestones asserted by this attestation; empty when none (or when unassessed). */
 		public Map<SupportMilestoneType, SupportMilestoneFact> milestones() {
@@ -585,19 +679,36 @@ public final class SupportBomInjector {
 	 */
 	public static JsonNode inject(JsonNode bom, Map<String, ComponentSupportFacts> factsByKey, LocalDate asOf,
 			DeviceLifecycle device, DeclarationContext declarationContext) {
+		return inject(bom, factsByKey, asOf, device, declarationContext, Map.of());
+	}
+
+	/**
+	 * As above, additionally writing {@link #PROP_JUSTIFIED_HASH} = the code's name on every node whose
+	 * {@code hashes} is absent or empty and whose {@link #componentKey} is in
+	 * {@code hashJustificationsByKey} (FDAW-1 D5, FDAW-14 3.5): the release SBOM head's hash
+	 * justifications. Independent of a support row (a node with no {@code sbom_components} row can be
+	 * justified), applied to {@code metadata.component} and every nested node as the support facts are,
+	 * and never beside a hash. Nothing is stamped in {@code metadata.properties} for hashes.
+	 */
+	public static JsonNode inject(JsonNode bom, Map<String, ComponentSupportFacts> factsByKey, LocalDate asOf,
+			DeviceLifecycle device, DeclarationContext declarationContext,
+			Map<String, JustifiedUnknownReason> hashJustificationsByKey) {
 		if (bom == null || !bom.isObject() || factsByKey == null) {
 			return bom;
 		}
+		Map<String, JustifiedUnknownReason> hashCodes =
+				null == hashJustificationsByKey ? Map.of() : hashJustificationsByKey;
 		// reliza:support:* and reliza:device:* are server-owned namespaces. Strip EVERY occurrence
 		// anywhere in the tree BEFORE we write our own -- not just the component array but pedigree,
 		// services, metadata.tools.components, vulnerabilities, etc. -- so an uploader cannot spoof
 		// our provenance on any document that passes through here. See the class javadoc for the
 		// exact scope of that guarantee: it is not every served document.
 		stripReservedEverywhere(bom);
+		stripMergeCountCopies(bom);
 		stripInboundDeclarations((ObjectNode) bom);
 		stripInboundSignature((ObjectNode) bom);
 		stripAssignedBomRefs(bom);
-		injectInto(bom.get("components"), factsByKey, asOf, device);
+		injectInto(bom.get("components"), factsByKey, asOf, device, hashCodes);
 		// metadata.component is the root self-component (injected too if matched). The
 		// document-level disclosure marker is ALWAYS stamped so the download is labelled
 		// non-attested current-state -- creating metadata if the BOM somehow lacks it.
@@ -607,8 +718,8 @@ public final class SupportBomInjector {
 			metaObj = (ObjectNode) metadata;
 			JsonNode root = metaObj.get("component");
 			if (root != null && root.isObject()) {
-				applyToComponent((ObjectNode) root, factsByKey, asOf, device);
-				injectInto(root.get("components"), factsByKey, asOf, device);
+				applyToComponent((ObjectNode) root, factsByKey, asOf, device, hashCodes);
+				injectInto(root.get("components"), factsByKey, asOf, device, hashCodes);
 			}
 		} else {
 			metaObj = ((ObjectNode) bom).putObject("metadata");
@@ -720,10 +831,31 @@ public final class SupportBomInjector {
 			return false;
 		}
 		stripReservedEverywhere(bom);
+		stripMergeCountCopies(bom);
 		stripInboundDeclarations((ObjectNode) bom);
 		stripInboundSignature((ObjectNode) bom);
 		stripAssignedBomRefs(bom);
 		return true;
+	}
+
+	/**
+	 * Remove every copy of the seven {@link #MERGE_COUNT_PROPERTIES} from every node but the document's
+	 * own {@code metadata.properties} (FDAW-6 T17): rebom writes them there and nowhere else, so a copy on
+	 * a component, a service, the root or a tool arrived in an uploaded document and would otherwise be
+	 * served as a record of the merge. Not in {@link #isReservedNamespace}: that sweep runs document wide
+	 * and would take rebom's own records with it.
+	 */
+	private static void stripMergeCountCopies(JsonNode bom) {
+		Set<String> names = Set.copyOf(MERGE_COUNT_PROPERTIES);
+		for (Map.Entry<String, JsonNode> field : bom.properties()) {
+			if (!"metadata".equals(field.getKey())) {
+				stripPropertiesNamedEverywhere(field.getValue(), names);
+				continue;
+			}
+			for (Map.Entry<String, JsonNode> m : field.getValue().properties()) {
+				if (!"properties".equals(m.getKey())) stripPropertiesNamedEverywhere(m.getValue(), names);
+			}
+		}
 	}
 
 	/**
@@ -888,6 +1020,13 @@ public final class SupportBomInjector {
 			if (support.levelOfSupport() != null && created != null) {
 				evidenceRefs.add(addEvidence(evidence, ++ordinal, target, PROP_LEVEL,
 						support.levelOfSupport().getWireValue(), created, attester));
+				// A RULE-written level says so in this layer too (FDAW-20 3.9 item 10), with the property and
+				// value Layer A writes. The attester of a rule-written row is null (no asserter), so neither
+				// entry names a person as the assessor of a level a rule declared.
+				if (SupportSource.RULE == support.assessmentSource()) {
+					evidenceRefs.add(addEvidence(evidence, ++ordinal, target, PROP_LEVEL_SOURCE,
+							SupportSource.RULE.name(), created, attester));
+				}
 			}
 			// The MILESTONE DATES, which are the FDA-relevant facts and were absent from Layer B
 			// entirely: a milestone-only attestation produced a claim saying "assessed" and no
@@ -1085,7 +1224,7 @@ public final class SupportBomInjector {
 		return out;
 	}
 
-	private static void collectComponentNodes(JsonNode components, List<ObjectNode> out) {
+	static void collectComponentNodes(JsonNode components, List<ObjectNode> out) {
 		if (components == null || !components.isArray()) {
 			return;
 		}
@@ -1162,6 +1301,25 @@ public final class SupportBomInjector {
 		stripPropertiesEverywhere(node, names::contains);
 	}
 
+	/**
+	 * The release's displayed version on a merged release SBOM (FDAW-74 3.3): every copy of
+	 * {@link DisplayedVersion#PROPERTY} goes, at every depth, then {@code value}, when non-null, is appended as the
+	 * last entry of {@code metadata.component.properties}. Nothing else of the document is written: not the
+	 * root's name, version, group, purl or bom-ref, not the serial, version or timestamp. Returns {@code bom}.
+	 */
+	static JsonNode stampDisplayedVersion(JsonNode bom, String value) {
+		if (null == bom) return bom;
+		stripPropertiesNamedEverywhere(bom, Set.of(DisplayedVersion.PROPERTY));
+		if (null != value) {
+			JsonNode metadata = bom.get("metadata");
+			JsonNode component = null == metadata ? null : metadata.get("component");
+			if (null != component && component.isObject()) {
+				appendProperty((ObjectNode) component, DisplayedVersion.PROPERTY, value);
+			}
+		}
+		return bom;
+	}
+
 	/** Append the property {@code name} = {@code value} to the {@code properties} of {@code node}, created when absent. */
 	static void appendProperty(ObjectNode node, String name, String value) {
 		addProperty(properties(node), name, value);
@@ -1225,6 +1383,11 @@ public final class SupportBomInjector {
 	 *   <li><b>{@code reliza:export:foldedRoot}</b> on the release node -- the record of an uploaded
 	 *       root that described the release and was folded into it ({@link #DOCUMENT_RECORD_PROPERTIES}):
 	 *       what explains where the node's description, supplier and licence came from.</li>
+	 *   <li><b>{@code reliza:export:dependenciesInferred}</b> on a node -- the record that the merge
+	 *       listed components no dependency entry named as that node's direct dependencies
+	 *       ({@link #DOCUMENT_RECORD_PROPERTIES}): which node's dependency structure was not determined.</li>
+	 *   <li><b>the seven {@code reliza:export:*} merge counts</b> ({@link #MERGE_COUNT_PROPERTIES}) on the
+	 *       document -- what the default merge left out, removed or linked ({@link #DOCUMENT_RECORD_PROPERTIES}).</li>
 	 *   <li><b>{@code reliza:bomref:*} bom-refs and the {@code reliza:claim:} /
 	 *       {@code reliza:evidence:} / {@code reliza:assessor:} refs inside
 	 *       {@code declarations}</b> -- these are reference IDENTIFIERS, not properties, and they
@@ -1271,15 +1434,15 @@ public final class SupportBomInjector {
 	}
 
 	private static void injectInto(JsonNode components, Map<String, ComponentSupportFacts> factsByKey, LocalDate asOf,
-			DeviceLifecycle device) {
+			DeviceLifecycle device, Map<String, JustifiedUnknownReason> hashCodes) {
 		if (components == null || !components.isArray()) {
 			return;
 		}
 		for (JsonNode c : components) {
 			if (c.isObject()) {
-				applyToComponent((ObjectNode) c, factsByKey, asOf, device);
+				applyToComponent((ObjectNode) c, factsByKey, asOf, device, hashCodes);
 			}
-			injectInto(c.get("components"), factsByKey, asOf, device);
+			injectInto(c.get("components"), factsByKey, asOf, device, hashCodes);
 		}
 	}
 
@@ -1311,9 +1474,10 @@ public final class SupportBomInjector {
 		// gauge reported coverage the served BOM did not contain -- the same gauge-vs-artifact
 		// divergence the WITHDRAWN exclusion was added to prevent, through another door.
 		//
-		// They agree TODAY, and only because MANUAL is the sole writer. This condition is not
-		// the mirror of that query and must not be read as one: it ignores assessmentSource
-		// entirely, while coverage deliberately counts MANUAL only. The first SUPPLIER or
+		// They agree TODAY, and only because MANUAL and RULE (FDAW-20 3.9 item 9) are the only
+		// writers, both counted. This condition is not the mirror of that query and must not be
+		// read as one: it ignores assessmentSource entirely, while coverage deliberately counts
+		// MANUAL and RULE only. The first SUPPLIER or
 		// ENRICHED writer diverges immediately and in the opposite direction -- emitted but
 		// not counted -- which is arguably correct (a machine-sourced fact is a disclosure but
 		// not a manufacturer attestation) and must be decided deliberately rather than
@@ -1367,7 +1531,7 @@ public final class SupportBomInjector {
 	}
 
 	private static void applyToComponent(ObjectNode component, Map<String, ComponentSupportFacts> factsByKey, LocalDate asOf,
-			DeviceLifecycle device) {
+			DeviceLifecycle device, Map<String, JustifiedUnknownReason> hashCodes) {
 		// reliza:support:* was already stripped tree-wide by stripReservedEverywhere; here we
 		// only (re)write on a component we actually attest.
 		String key = componentKey(component);
@@ -1376,6 +1540,13 @@ public final class SupportBomInjector {
 		// (SCORE-58 ADR-4); an operator's statement on it is still written below (ADR-2).
 		if (selfComponent(component, key, facts)) {
 			addProperty(properties(component), PROP_SELF, "true");
+		}
+		// Also before the early return: a hash justification belongs to the release SBOM head, not to a
+		// support row, so a node no one attested can carry one. Only where the fact is absent: a node
+		// with a hash passes as today and is never also justified (D5).
+		JustifiedUnknownReason hashCode = key == null ? null : hashCodes.get(key);
+		if (null != hashCode && !hasHash(component)) {
+			addProperty(properties(component), PROP_JUSTIFIED_HASH, hashCode.name());
 		}
 		SupportData support = emittableSupport(facts);
 		if (support == null) {
@@ -1401,6 +1572,12 @@ public final class SupportBomInjector {
 		emitMilestone(props, SupportMilestoneType.END_OF_GUARANTEED_SUPPORT, eogsM);
 		emitMilestone(props, SupportMilestoneType.END_OF_SUPPORT, eosM);
 		emitMilestone(props, SupportMilestoneType.END_OF_LIFE, eolM);
+		// The end-of-support justified unknown, only when no end-of-support date was emitted: the fact
+		// wins (D5). The code only: its free text and its bulk act stay in ReARM.
+		JustifiedUnknown eosUnknown = support.endOfSupportUnknown();
+		if (null != eosUnknown && null != eosUnknown.code() && (null == eosM || null == eosM.dateValue())) {
+			addProperty(props, PROP_JUSTIFIED_END_OF_SUPPORT, eosUnknown.code().name());
+		}
 		addProperty(props, PROP_STATUS, status.name());
 		// The ATTESTED level is emitted ALONGSIDE the derived status, never instead of it, and
 		// the two are deliberately NOT reconciled here. A maintainer can publish a far-future
@@ -1417,14 +1594,21 @@ public final class SupportBomInjector {
 		// Attribution is deliberately NOT emitted here: the attester is an internal user uuid,
 		// which is meaningless to a BOM consumer and a needless disclosure in a customer-facing
 		// file. Named attribution belongs in the attestation history and the labeling document.
+		//
+		// A level an organisation's support rule wrote says so (FDAW-20 3.9 item 10): PROP_LEVEL_SOURCE
+		// RULE right after PROP_ASSESSED_AT, which then dates when a person last stated the rule's value.
+		// Any other source emits nothing new, so a row a person wrote keeps today's bytes.
+		boolean ruleWritten = SupportSource.RULE == support.assessmentSource();
 		if (support.levelOfSupport() != null && support.assessedAt() != null) {
 			addProperty(props, PROP_LEVEL, support.levelOfSupport().getWireValue());
 			addProperty(props, PROP_ASSESSED_AT, support.assessedAt());
+			if (ruleWritten) addProperty(props, PROP_LEVEL_SOURCE, SupportSource.RULE.name());
 		} else if (support.assessedAt() != null) {
 			// Assessed, with no level and possibly no dates. The instant alone is the
 			// disclosure: it says a human looked and when, which is exactly what the
 			// manufacturer is claiming. Without this the row is countable and invisible.
 			addProperty(props, PROP_ASSESSED_AT, support.assessedAt());
+			if (ruleWritten) addProperty(props, PROP_LEVEL_SOURCE, SupportSource.RULE.name());
 		}
 		// THE BASIS SHIPS WITH THE CLAIM. FDA L1021-1022 asks for a justification when the
 		// information cannot be provided, and NO_LONGER_MAINTAINED / ABANDONED are factual
@@ -1454,6 +1638,36 @@ public final class SupportBomInjector {
 			addProperty(props, PROP_DEVICE_SUPPORT_RISK, deviceSupportRisk.name());
 		}
 		// notes is internal-only and is DELIBERATELY never emitted, for any milestone.
+	}
+
+	/** Whether a node carries at least one hash: a {@code hashes} array that is present and not empty. */
+	static boolean hasHash(JsonNode component) {
+		JsonNode hashes = component.get("hashes");
+		return hashes != null && hashes.isArray() && !hashes.isEmpty();
+	}
+
+	/** One component node of a document as the hash half reads it (FDAW-14 3.3). */
+	public record DocumentNode(String key, String name, String version, boolean hashed) {}
+
+	/**
+	 * Every keyed component node of {@code bom} in document order, at every depth, {@code metadata.component}
+	 * included: the walk {@link #inject} makes, so a key a justification is written for is exactly a key
+	 * the injector can emit it on.
+	 */
+	public static List<DocumentNode> documentNodes(JsonNode bom) {
+		List<DocumentNode> out = new ArrayList<>();
+		if (bom == null || !bom.isObject()) {
+			return out;
+		}
+		for (ObjectNode n : collectComponentNodes((ObjectNode) bom)) {
+			String key = componentKey(n);
+			if (key == null) continue;
+			JsonNode name = n.get("name");
+			JsonNode version = n.get("version");
+			out.add(new DocumentNode(key, name != null && name.isTextual() ? name.asText() : null,
+					version != null && version.isTextual() ? version.asText() : null, hasHash(n)));
+		}
+		return out;
 	}
 
 	/** Emit one milestone's CDX date plus its own per-milestone source/lastAssessed provenance. */

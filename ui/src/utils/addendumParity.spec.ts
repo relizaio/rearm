@@ -7,6 +7,7 @@ import { renderAddendumCsv } from './addendumCsv'
 import { buildAddendumDocDefinition } from './addendumPdf'
 import { ADDENDUM_COLUMNS, ADDENDUM_TITLE } from './addendumDocument'
 import type { AddendumComponent, AddendumData } from './addendumData'
+import { expectSwept } from './__fixtures__/fdaSweep'
 
 /**
  * CSV / PDF parity.
@@ -23,13 +24,16 @@ function comp (over: Partial<AddendumComponent> = {}): AddendumComponent {
         purl: 'pkg:maven/org.apache/log4j-core@2.14.1', attestationState: 'ATTESTED',
         levelOfSupport: 'actively maintained', levelOfSupportEnum: 'ACTIVELY_MAINTAINED',
         endOfSupportDate: '2030-01-01', justification: null,
-        assessedAt: '2026-09-01T00:00:00Z', ...over
+        assessedAt: '2026-09-01T00:00:00Z', source: null, bulk: false, endOfSupportUnknownCode: null, endOfSupportUnknownBulk: false,
+        assertedByName: null, justifiedByName: null, ...over
     }
 }
 
 /** Deliberately awkward: every branch of addendumRow, plus CSV-hostile characters. */
 const COMPONENTS: AddendumComponent[] = [
-    comp({ sbomComponentUuid: 'a', name: 'zeta', group: null }),
+    comp({ sbomComponentUuid: 'a', name: 'zeta', group: null, source: 'MANUAL', bulk: true,
+        endOfSupportDate: null, endOfSupportUnknownCode: 'NO_COMMITTED_END_OF_SUPPORT', endOfSupportUnknownBulk: true,
+        assertedByName: 'A', justifiedByName: 'B' }),
     comp({ sbomComponentUuid: 'b', name: 'alpha', group: 'org.example',
         levelOfSupport: null, justification: 'no upstream date published, and we asked' }),
     comp({ sbomComponentUuid: 'c', name: 'withdrawn-one', attestationState: 'WITHDRAWN',
@@ -39,7 +43,11 @@ const COMPONENTS: AddendumComponent[] = [
     comp({ sbomComponentUuid: 'e', name: 'quote"comma,newline',
         justification: 'said "yes", then\nleft', levelOfSupport: null }),
     comp({ sbomComponentUuid: 'f', name: 'formula', levelOfSupport: null,
-        justification: '=HYPERLINK("http://x","ok")' })
+        justification: '=HYPERLINK("http://x","ok")' }),
+    // FDAW-15 row 13: a vendored component described in ReARM, unassessed.
+    comp({ sbomComponentUuid: 'g', name: 'libdosecalc', group: null, version: '2.3',
+        purl: 'pkg:generic/org-1/libdosecalc@2.3', vendored: true, attestationState: null,
+        levelOfSupport: null, endOfSupportDate: null, assessedAt: null })
 ]
 
 const DATA: AddendumData = {
@@ -98,7 +106,32 @@ const doc: any = buildAddendumDocDefinition(DATA)
 const pdfTable = (doc.content as any[]).filter(c => c && c.table)[1].table
 const pdfDataRows: string[][] = pdfTable.body.slice(1)
 
+describe('the displayed version in both encodings (FDAW-74 row 20 c)', () => {
+    it('the PDF facts table has the pair directly after Release, as the CSV has the row', () => {
+        const withIt = { ...DATA, displayedVersion: 'GV-2.4.1 (Build 118)' }
+        const facts = ((buildAddendumDocDefinition(withIt) as any).content as any[]).filter(c => c && c.table)[0].table
+        const pairs: string[][] = facts.body.map((r: any) => [String(r[0].text), String(r[1].text)])
+        const at = pairs.findIndex(p => p[0] === 'Release')
+        expect(pairs[at]).toEqual(['Release', '9000.1.0'])
+        expect(pairs[at + 1]).toEqual(['Displayed version', 'GV-2.4.1 (Build 118)'])
+        const csv = parseCsv(renderAddendumCsv(withIt))
+        const csvAt = csv.findIndex(r => r[0] === 'Release')
+        expect(csv[csvAt + 1].slice(0, 2)).toEqual(['Displayed version', 'GV-2.4.1 (Build 118)'])
+        const withoutPairs = ((buildAddendumDocDefinition(DATA) as any).content as any[]).filter(c => c && c.table)[0]
+            .table.body.map((r: any) => String(r[0].text))
+        expect(withoutPairs).not.toContain('Displayed version')
+    })
+})
+
 describe('CSV and PDF are the same document in two encodings', () => {
+    // FDAW-78 row 18: the rendered CSV of this fixture prints no uuid, enum name or machine instant.
+    it('the rendered CSV passes the FDAW-78 sweep, with its control, and states the instant in words', () => {
+        const csv = renderAddendumCsv(DATA)
+        expectSwept(csv)
+        expect(csv).toContain('Generated,2026-09-08 12:00 UTC')
+        expect(csv).not.toContain('Release UUID')
+    })
+
     it('agree on the column set and its order', () => {
         expect(csvRows[csvHeaderIdx]).toEqual(ADDENDUM_COLUMNS)
         expect(pdfTable.body[0].map((c: any) => c.text)).toEqual(ADDENDUM_COLUMNS)
@@ -184,5 +217,32 @@ describe('CSV and PDF are the same document in two encodings', () => {
         const differing = csvDataRows.flatMap((r, i) =>
             r.map((c, j) => (c === (pdfDataRows[i] || [])[j] ? null : `${i}:${j}`)).filter(Boolean))
         expect(differing).toEqual([`${formulaIdx}:5`])
+    })
+
+    // FDAW-14 row 14: the Asserted by cell goes through the same encoders as every other cell.
+    it('neutralises a formula-leading Asserted by value in the CSV and keeps it as text in the PDF', () => {
+        const hostile = { ...DATA, components: [comp({ sbomComponentUuid: 'z', name: 'named', source: 'MANUAL',
+            assertedByName: '+SUM(1,2)' })], totalComponents: 1, attestedComponents: 1, unassessedComponents: 0 }
+        const csv = parseCsv(renderAddendumCsv(hostile))
+        const at = ADDENDUM_COLUMNS.indexOf('Asserted by')
+        const header = csv.findIndex(r => r[0] === ADDENDUM_COLUMNS[0] && r[1] === ADDENDUM_COLUMNS[1])
+        expect(csv[header + 1][at]).toBe("'+SUM(1,2)")
+        expect(JSON.stringify(buildAddendumDocDefinition(hostile))).toContain('"+SUM(1,2)"')
+    })
+})
+
+/** FDAW-15 row 13 (REQ-12): both documents print the vendored label as the Pro addendum does. */
+describe('the vendored row in both encodings', () => {
+    const LABELLED = 'pkg:generic/org-1/libdosecalc@2.3 (vendored, described in ReARM)'
+    const purlCol = ADDENDUM_COLUMNS.indexOf('PURL')
+
+    it('the CSV prints the label in the PURL cell', () => {
+        const row = csvDataRows.find(r => r[0] === 'libdosecalc')
+        expect(row?.[purlCol]).toBe(LABELLED)
+    })
+
+    it('the PDF prints the same text', () => {
+        const row = pdfDataRows.find((r: any) => (r[0]?.text ?? r[0]) === 'libdosecalc') as any
+        expect(row?.[purlCol]?.text ?? row?.[purlCol]).toBe(LABELLED)
     })
 })

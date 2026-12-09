@@ -53,23 +53,27 @@ class ScopeTargetResolverTest {
     }
 
     @Test
-    void orgScopeEmitsOneCandidateRegardlessOfReleases() {
+    void orgScopeWithNoResolvedReleaseIsUnmatched() {
+        // SAFE-1 REQ-105: no org-wide row for a package no release of the org has.
         UUID org = UUID.randomUUID();
-        List<MatchCandidate> emptyReleases = r.targets(org, AnalysisScope.ORG, Set.of(), null);
-        assertEquals(1, emptyReleases.size());
-        assertEquals(AnalysisScope.ORG, emptyReleases.get(0).scope());
-        assertEquals(org, emptyReleases.get(0).scopeUuid());
+        assertTrue(r.targets(org, AnalysisScope.ORG, Set.of(), null).isEmpty());
+    }
 
+    @Test
+    void orgScopeWithReleasesEmitsOneOrgCandidate() {
+        UUID org = UUID.randomUUID();
         List<MatchCandidate> withReleases = r.targets(org, AnalysisScope.ORG, Set.of(UUID.randomUUID(), UUID.randomUUID()), null);
         assertEquals(1, withReleases.size());
+        assertEquals(AnalysisScope.ORG, withReleases.get(0).scope());
+        assertEquals(org, withReleases.get(0).scopeUuid());
     }
 
     @Test
     void orgScopeIgnoresRestrictToRelease() {
-        // restrictToRelease is provenance, not applicability — for ORG scope it's a no-op.
+        // restrictToRelease is provenance, not applicability -- for ORG scope it's a no-op.
         UUID org = UUID.randomUUID();
         UUID restrict = UUID.randomUUID();
-        List<MatchCandidate> out = r.targets(org, AnalysisScope.ORG, Set.of(), restrict);
+        List<MatchCandidate> out = r.targets(org, AnalysisScope.ORG, Set.of(UUID.randomUUID()), restrict);
         assertEquals(1, out.size());
         assertEquals(org, out.get(0).scopeUuid());
     }

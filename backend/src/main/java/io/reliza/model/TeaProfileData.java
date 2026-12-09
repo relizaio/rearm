@@ -4,6 +4,7 @@
 
 package io.reliza.model;
 
+import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -11,12 +12,15 @@ import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import io.reliza.common.Utils;
+import io.reliza.model.ComponentData.TeaGrantBasis;
 import io.reliza.model.ReleaseData.ReleaseLifecycle;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
+import lombok.ToString;
 
 /**
  * The TEA publishing settings of a scope (a TEA profile, task TEA-2; trimmed by task TEA-27): the
@@ -51,6 +55,27 @@ public class TeaProfileData extends RelizaDataParent implements RelizaObject {
 
 	/** UUID stamps tei://&lt;teiDomain&gt;/uuid/&lt;TEA release uuid&gt; onto the release identifiers at publish (part 4). */
 	public enum TeaTei { DISABLED, UUID }
+
+	/**
+	 * Publish at shipped (task FDAW-36): AT_SHIPPED lets the Pro trigger pass publish a release at
+	 * GENERAL_AVAILABILITY or later, and re-publish a published one, while the row fires.
+	 */
+	public enum TeaAutoPublish { DISABLED, AT_SHIPPED }
+
+	/**
+	 * What the editor shows of publish at shipped (task FDAW-36): OFF when the row is not ENABLED and
+	 * AT_SHIPPED, ARMED when it fires, NEEDS_CONFIRMATION when it is ENABLED and AT_SHIPPED but stale.
+	 */
+	public enum TeaAutoPublishState { OFF, ARMED, NEEDS_CONFIRMATION }
+
+	/**
+	 * Written by the server when a save confirms publish at shipped (task FDAW-36): the content hash
+	 * of the row and its owner, who confirmed it, on what grant, when (an ISO-8601 instant), and, for
+	 * a stamp carried from the parent row a narrowing child inherits, that row's uuid (null when the
+	 * holder saved this row). Never on an input and never served.
+	 */
+	public record TeaAutoPublishStamp(String hash, UUID by, TeaGrantBasis basis, String at, UUID carriedFrom)
+			implements Serializable {}
 
 	@JsonProperty
 	private UUID uuid;
@@ -88,10 +113,27 @@ public class TeaProfileData extends RelizaDataParent implements RelizaObject {
 	 */
 	@JsonProperty
 	private List<String> profiles;
+	/** Read through {@link #getAutoPublish()}: an absent value is DISABLED. */
+	@JsonProperty
+	private TeaAutoPublish autoPublish;
+	/**
+	 * Server-written (task FDAW-36): the confirmation publish at shipped fires under; never compared,
+	 * never on an input or the wire, never copied from an input.
+	 */
+	@JsonProperty
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	@EqualsAndHashCode.Exclude
+	@ToString.Exclude
+	private TeaAutoPublishStamp autoPublishStamp;
 
 	/** The row's revision, from the entity; not part of the record. */
 	@JsonIgnore
 	private int revision;
+
+	/** DISABLED when the stored record has no value, so an absent key and DISABLED are the same row. */
+	public TeaAutoPublish getAutoPublish() {
+		return null == autoPublish ? TeaAutoPublish.DISABLED : autoPublish;
+	}
 
 	/** A detached list, order kept, so no caller shares the row's own list. */
 	public void setProfiles(List<String> profiles) {
@@ -100,7 +142,8 @@ public class TeaProfileData extends RelizaDataParent implements RelizaObject {
 
 	/**
 	 * The profile every organization has before it saves one: the decided defaults, scope
-	 * ORGANIZATION, no uuid and no object.
+	 * ORGANIZATION, no uuid and no object. AT_SHIPPED with publishing DISABLED and no stamp, so it
+	 * never fires (task FDAW-36).
 	 */
 	public static TeaProfileData builtInDefault(UUID org) {
 		TeaProfileData d = new TeaProfileData();
@@ -113,6 +156,7 @@ public class TeaProfileData extends RelizaDataParent implements RelizaObject {
 		d.setMinimumLifecycle(ReleaseLifecycle.ASSEMBLED);
 		d.setTei(TeaTei.DISABLED);
 		d.setProfiles(List.of(SbomProfileData.DEFAULT_NAME));
+		d.setAutoPublish(TeaAutoPublish.AT_SHIPPED);
 		return d;
 	}
 

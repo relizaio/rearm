@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.Map;
@@ -23,6 +24,7 @@ import io.reliza.model.SupportInjectionSetting;
 import io.reliza.model.SupportParty;
 import io.reliza.model.SupportSource;
 import io.reliza.model.SupportState;
+import io.reliza.repositories.SbomComponentOverlayRepository;
 import io.reliza.repositories.SbomComponentRepository;
 import io.reliza.repositories.SbomComponentSupportRepository;
 import io.reliza.service.SupportBomInjector.ComponentSupportFacts;
@@ -104,7 +106,8 @@ class ReleaseServiceForgedSupportStripTest {
 			    "properties": [
 			      {"name": "reliza:support:disclosure", "value": "forged-marker"},
 			      {"name": "reliza:support:unidentifiedComponents", "value": "forged-count"},
-			      {"name": "reliza:support:unassessedComponents", "value": "forged-count"}
+			      {"name": "reliza:support:unassessedComponents", "value": "forged-count"},
+			      {"name": "reliza:support:justifiedUnknown:hash", "value": "DISTRIBUTION_PUBLISHES_NO_HASH"}
 			    ]
 			  },
 			  "components": [
@@ -113,6 +116,8 @@ class ReleaseServiceForgedSupportStripTest {
 			      "properties": [
 			        {"name": "reliza:support:levelOfSupport", "value": "actively maintained"},
 			        {"name": "reliza:support:justification", "value": "vendor says so"},
+			        {"name": "reliza:support:justifiedUnknown:endOfSupport", "value": "NO_COMMITTED_END_OF_SUPPORT"},
+			        {"name": "reliza:support:justifiedUnknown:hash", "value": "VENDORED_SOURCE_NO_HASH"},
 			        {"name": "some:other:property", "value": "kept"}
 			      ]
 			    }
@@ -132,6 +137,11 @@ class ReleaseServiceForgedSupportStripTest {
 			@Override
 			Optional<UUID> findReleaseBomId(UUID releaseUuid, WhoUpdated wu) {
 				return Optional.of(BOM_ID);
+			}
+
+			@Override
+			String displayedVersionOf(UUID r, UUID o) {
+				return null;
 			}
 		};
 		RebomService rebom = new RebomService("http://rebom.invalid") {
@@ -352,6 +362,25 @@ class ReleaseServiceForgedSupportStripTest {
 		}
 	}
 
+	/** FDAW-15 row 5: an overlay read that fails costs the overlays, never the strip or the injection. */
+	@Test
+	void aFailedOverlayReadServesTheDocumentSweptAndInjectedWithoutOverlays() throws Exception {
+		ReleaseService svc = serviceServingWithInjection(FORGED_MERGED_BOM, SupportInjectionSetting.ENABLED,
+				"pkg:maven/ex/libforged@1.0.0");
+		SbomComponentOverlayRepository overlays = mock(SbomComponentOverlayRepository.class);
+		when(overlays.findByOrgAndCanonicalPurlIn(any(), any())).thenThrow(new RuntimeException("overlay read down"));
+		ReflectionTestUtils.setField(ReflectionTestUtils.getField(svc, "supportInjectionService"),
+				"sbomComponentOverlayRepository", overlays);
+
+		String served = svc.exportReleaseSbom(UUID.randomUUID(), false, false, null, BomStructureType.FLAT,
+				BomMediaType.JSON, UUID.randomUUID(), WhoUpdated.getAutoWhoUpdated(), null);
+
+		verify(overlays).findByOrgAndCanonicalPurlIn(any(), any());
+		assertFalse(served.contains("vendor says so"), "the sweep did not run: " + served);
+		assertFalse(served.contains("forged-marker"), "the sweep did not run: " + served);
+		assertTrue(served.contains("derived-non-attested-current-state"), "the injection did not run: " + served);
+	}
+
 	@Test
 	void forgedSupportPropertiesDoNotSurviveTheMergedExport() throws Exception {
 		String served = serviceServing(FORGED_MERGED_BOM).exportReleaseSbom(
@@ -368,6 +397,9 @@ class ReleaseServiceForgedSupportStripTest {
 				"forged status survived on the root self-component: " + served);
 		assertFalse(served.contains("forged-marker"),
 				"an uploader stamped our own disclosure marker and it survived: " + served);
+		// FDAW-13 T-11: the justified unknowns of FDAW-1 D5, on the component and in metadata.
+		assertFalse(served.contains("reliza:support:justifiedUnknown:"),
+				"an uploader's forged justified unknown survived the merged export: " + served);
 	}
 
 	/**
@@ -464,6 +496,19 @@ class ReleaseServiceForgedSupportStripTest {
 		assertFalse(enabled.contains("actively maintained"),
 				"the forged property survived into the VDR: " + enabled);
 		assertTrue(enabled.contains("provenance-stripped-no-disclosure"), enabled);
+	}
+
+	/** FDAW-74 row 4: a displayed version an upload carries on a component is swept from the VDR's merged bom. */
+	@Test
+	void theVdrsMergedBomCarriesNoDisplayedVersionCopy() throws Exception {
+		String forged = FORGED_MERGED_BOM.replace("{\"name\": \"some:other:property\"",
+				"{\"name\": \"reliza:displayedVersion\", \"value\": \"forged\"}, {\"name\": \"some:other:property\"");
+		assertTrue(forged.contains("reliza:displayedVersion"), "the control: the served document holds a copy");
+		String vdr = serviceServing(forged)
+				.mergedBomForVdr(UUID.randomUUID(), UUID.randomUUID(), WhoUpdated.getAutoWhoUpdated())
+				.orElseThrow().toString();
+		assertFalse(vdr.contains("reliza:displayedVersion"), vdr);
+		assertTrue(vdr.contains("some:other:property"), vdr);
 	}
 
 	/**

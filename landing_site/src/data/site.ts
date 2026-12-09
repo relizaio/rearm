@@ -4,6 +4,11 @@ import design from './design.json';
 
 export const links = {
   privateDemo: 'https://calendly.com/pavel-reliza/30min',
+  // Stripe Payment Links (live) for self-service ReARM Pro purchases.
+  buyStarter: 'https://buy.stripe.com/dRmdR26Vmerr8sj8NIaEE00',
+  buyStandard: 'https://buy.stripe.com/9B6eV60wY833aAr4xsaEE01',
+  // Stripe customer portal (e-mail login) for subscriptions bought through the links above.
+  manageSubscription: 'https://billing.stripe.com/p/login/dRmdR26Vmerr8sj8NIaEE00',
   publicDemo: 'https://demo.rearmhq.com',
   docs: 'https://docs.rearmhq.com',
   discord: 'https://discord.gg/UTxjBf9juQ',

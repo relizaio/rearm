@@ -17,6 +17,8 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 
 import lombok.extern.slf4j.Slf4j;
@@ -27,6 +29,7 @@ import com.github.packageurl.PackageURL;
 import io.reliza.common.Utils;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.model.DeviceLifecycle;
+import io.reliza.model.JustifiedUnknownReason;
 import io.reliza.model.SupportExportState;
 import io.reliza.model.SupportInjectionSetting;
 import io.reliza.model.SbomComponent;
@@ -36,6 +39,7 @@ import io.reliza.model.UserPermission;
 import io.reliza.model.UserPermission.PermissionScope;
 import io.reliza.model.UserPermission.PermissionType;
 import io.reliza.model.dto.ExportMetadataOptions;
+import io.reliza.repositories.SbomComponentOverlayRepository;
 import io.reliza.repositories.SbomComponentRepository;
 import io.reliza.repositories.SbomComponentSupportRepository;
 import io.reliza.repositories.SbomComponentSupportRepository.SupportPayloadRow;
@@ -50,11 +54,12 @@ import tools.jackson.databind.JsonNode;
  * owns the tree edit.
  *
  * <p>Depends on {@link SbomComponentRepository}, {@link SbomComponentSupportRepository},
- * {@link GetOrganizationService} (the export setting) and {@link UserService} (naming the
- * attester, per decision D4). None of those can reach back to {@code SharedArtifactService}
+ * {@link GetOrganizationService} (the export setting), {@link UserService} (naming the
+ * attester, per decision D4) and {@link SbomComponentOverlayRepository} (the overlays of
+ * {@link #applyOverlays}, a repository). None of those can reach back to {@code SharedArtifactService}
  * or {@code SbomComponentService}, so it still introduces no cycle -- but that is now a fact
- * about four collaborators rather than two, and {@link #declarationContext} carries the
- * argument for the one that was added last.
+ * about five collaborators rather than two, and {@link #declarationContext} carries the
+ * argument for the one that needed one.
  */
 @Slf4j
 @Service
@@ -64,15 +69,51 @@ public class SupportInjectionService {
 	private final SbomComponentSupportRepository sbomComponentSupportRepository;
 	private final GetOrganizationService getOrganizationService;
 	private final UserService userService;
+	/** The hash justifications of a publication's release SBOM head (FDAW-14 3.5); null in hand-built rigs. */
+	private final ReleaseSbomJustificationService releaseSbomJustificationService;
+	/** The overlays of {@link #applyOverlays} (FDAW-15 3.4); null in hand-built rigs, where it does nothing. */
+	private final SbomComponentOverlayRepository sbomComponentOverlayRepository;
 
+	/** For the hand-built unit rigs, which serve no publication's hash justifications. */
 	SupportInjectionService(SbomComponentRepository sbomComponentRepository,
 			SbomComponentSupportRepository sbomComponentSupportRepository,
 			GetOrganizationService getOrganizationService,
 			UserService userService) {
+		this(sbomComponentRepository, sbomComponentSupportRepository, getOrganizationService, userService, null, null);
+	}
+
+	@Autowired
+	SupportInjectionService(SbomComponentRepository sbomComponentRepository,
+			SbomComponentSupportRepository sbomComponentSupportRepository,
+			GetOrganizationService getOrganizationService,
+			UserService userService,
+			@Lazy ReleaseSbomJustificationService releaseSbomJustificationService,
+			SbomComponentOverlayRepository sbomComponentOverlayRepository) {
 		this.sbomComponentRepository = sbomComponentRepository;
 		this.sbomComponentSupportRepository = sbomComponentSupportRepository;
 		this.getOrganizationService = getOrganizationService;
 		this.userService = userService;
+		this.releaseSbomJustificationService = releaseSbomJustificationService;
+		this.sbomComponentOverlayRepository = sbomComponentOverlayRepository;
+	}
+
+	/**
+	 * Fills the document's empty standard fields from the overlays and keys its described keyless nodes
+	 * (FDAW-15 3.4), in place. Runs before the sweep and the injection; the seam catches what this throws,
+	 * so on a read failure the document is served without overlays and the sweep and injection run as today.
+	 * Each key's MANUAL and RULE rows are resolved by provenance, manual outranking rule field by field
+	 * (FDAW-20 3.6), never by the order the read returns them in.
+	 */
+	public void applyOverlays(JsonNode bom, UUID org) {
+		if (null == sbomComponentOverlayRepository) return;
+		Map<String, ComponentSupportFacts> facts = resolveSupportFactsForKeys(SupportBomInjector.collectKeys(bom), org);
+		OverlayBomInjector.Overlaid overlaid = OverlayBomInjector.apply(bom, org, OverlayBomInjector.rowKeyOf(facts),
+				keys -> OverlayResolution.effectiveByKey(sbomComponentOverlayRepository.findByOrgAndCanonicalPurlIn(org,
+						keys)));
+		if (overlaid.fieldsFilled() > 0) {
+			log.info("Overlays filled {} fields and keyed {} vendored nodes of {} visited", overlaid.fieldsFilled(),
+					overlaid.vendoredKeyed(), overlaid.nodesVisited());
+		}
 	}
 
 	/**
@@ -130,8 +171,20 @@ public class SupportInjectionService {
 	 */
 	public JsonNode injectIfEnabledElseStrip(JsonNode bom, UUID orgUuid, DeviceLifecycle device,
 			ExportMetadataOptions options) {
+		return injectIfEnabledElseStrip(bom, orgUuid, device, options, null, null);
+	}
+
+	/**
+	 * As above, for a publication of a release SBOM identity: with injection enabled the hash
+	 * justifications of the head {@code (releaseUuid, profileName)} are written too (FDAW-14 3.5). A null
+	 * release or profile (a plain export, a download) writes none. A failure to read them falls into the
+	 * strip-and-mark fallback exactly as a support-facts failure does, so an outage cannot serve a stale
+	 * or forged justification.
+	 */
+	public JsonNode injectIfEnabledElseStrip(JsonNode bom, UUID orgUuid, DeviceLifecycle device,
+			ExportMetadataOptions options, UUID releaseUuid, String profileName) {
 		final ExportMetadataOptions opts = (null == options) ? ExportMetadataOptions.callerSilent() : options;
-		JsonNode served = supportDecision(bom, orgUuid, device, opts);
+		JsonNode served = supportDecision(bom, orgUuid, device, opts, releaseUuid, profileName);
 		if (opts.internalMetadataDeclined()) {
 			served = SupportBomInjector.stripInternalMarkers(served);
 		}
@@ -140,7 +193,7 @@ public class SupportInjectionService {
 
 	/** The support half of the decision above, split out so the internal strip reads as a step. */
 	private JsonNode supportDecision(JsonNode bom, UUID orgUuid, DeviceLifecycle device,
-			ExportMetadataOptions opts) {
+			ExportMetadataOptions opts, UUID releaseUuid, String profileName) {
 		// DECLINED and DISABLED strip identically but say different things, and the difference
 		// is who decided. A caller that sent includeSupportMetadata=false is not making a
 		// support statement, so there is nothing for the marker to qualify and stamping one
@@ -155,7 +208,11 @@ public class SupportInjectionService {
 			return stripForgedProvenanceAndMark(bom);
 		}
 		try {
-			return injectCurrentSupport(bom, orgUuid, device);
+			// Inside the try: a failed justification read takes the same fallback as a failed facts read.
+			Map<String, JustifiedUnknownReason> hashCodes =
+					null == releaseUuid || null == profileName || null == releaseSbomJustificationService
+							? Map.of() : releaseSbomJustificationService.hashCodesFor(releaseUuid, profileName);
+			return injectCurrentSupport(bom, orgUuid, device, hashCodes);
 		} catch (RuntimeException e) {
 			// THE STRIP MUST SURVIVE A FAILED INJECTION, and the fallback belongs HERE so no
 			// egress can forget it.
@@ -330,6 +387,12 @@ public class SupportInjectionService {
 	 * device-related is emitted; the raw component milestone dates still are).
 	 */
 	public JsonNode injectCurrentSupport(JsonNode bom, UUID orgUuid, DeviceLifecycle device) {
+		return injectCurrentSupport(bom, orgUuid, device, Map.of());
+	}
+
+	/** As above, with the hash justifications of the publication's release SBOM head (FDAW-14 3.5). */
+	public JsonNode injectCurrentSupport(JsonNode bom, UUID orgUuid, DeviceLifecycle device,
+			Map<String, JustifiedUnknownReason> hashJustificationsByKey) {
 		// Rows are resolved even for an organization that attests nothing: the injector marks a
 		// node whose row is a root as the organization's own (reliza:support:selfComponent), and
 		// trusts rebom's stamp only for a node it holds no row for (SCORE-58 ADR-4, built as
@@ -341,7 +404,8 @@ public class SupportInjectionService {
 		// read and a user lookup whose result emitDeclarations would discard. This is the
 		// common case: most orgs attest nothing, and every export they take goes through here.
 		DeclarationContext declarations = orgAttests && !facts.isEmpty() ? declarationContext(orgUuid, facts) : null;
-		return SupportBomInjector.inject(bom, facts, LocalDate.now(ZoneOffset.UTC), device, declarations);
+		return SupportBomInjector.inject(bom, facts, LocalDate.now(ZoneOffset.UTC), device, declarations,
+				hashJustificationsByKey);
 	}
 
 	/**
@@ -454,8 +518,15 @@ public class SupportInjectionService {
 	 * {@link SbomComponentSupportRepository#findRawByComponentUuids}).
 	 */
 	public Map<String, ComponentSupportFacts> resolveSupportFactsForBom(JsonNode bom, UUID orgUuid) {
+		return resolveSupportFactsForKeys(SupportBomInjector.collectKeys(bom), orgUuid);
+	}
+
+	/**
+	 * {@link #resolveSupportFactsForBom} over recorded keys, for a reader that holds them without the
+	 * document (FDAW-9 r4 3.5 step 6, FDAW-15 3.4).
+	 */
+	public Map<String, ComponentSupportFacts> resolveSupportFactsForKeys(Set<String> keys, UUID orgUuid) {
 		Map<String, SbomComponent> byKey = new HashMap<>();
-		Set<String> keys = SupportBomInjector.collectKeys(bom);
 		if (keys.isEmpty()) return Map.of();
 
 		// Byte-exact pass (catches the common case, incl. all cpe-only keys). It also probes the
@@ -510,12 +581,16 @@ public class SupportInjectionService {
 		// that may not be in this BOM at all, so an entity-materializing bulk read would
 		// let an unrelated component's poison row take this release's export down.
 		Map<UUID, SupportData> supportByComponent = new HashMap<>();
+		// The parsed row's own uuid and revision beside it (FDAW-30 3.5 step 6): a row that does not
+		// parse stays out of both maps.
+		Map<UUID, SupportPayloadRow> supportRowByComponent = new HashMap<>();
 		if (!candidateUuids.isEmpty()) {
 			for (SupportPayloadRow row : sbomComponentSupportRepository
 					.findRawByComponentUuids(orgUuid.toString(),
 							SbomComponentService.joinUuids(candidateUuids))) {
 				try {
 					supportByComponent.put(row.getComponentUuid(), SupportData.parse(row.getPayload()));
+					supportRowByComponent.put(row.getComponentUuid(), row);
 				} catch (RuntimeException e) {
 					// This is the EXPORT path, so a silent skip is the worst option: a
 					// component would vanish from a served BOM with nothing to explain it.
@@ -550,8 +625,12 @@ public class SupportInjectionService {
 		}
 
 		Map<String, ComponentSupportFacts> result = new HashMap<>();
-		byKey.forEach((key, sc) -> result.put(key,
-				new ComponentSupportFacts(sc, supportByComponent.get(sc.getUuid()))));
+		byKey.forEach((key, sc) -> {
+			SupportPayloadRow row = supportRowByComponent.get(sc.getUuid());
+			result.put(key, new ComponentSupportFacts(sc, supportByComponent.get(sc.getUuid()),
+					null == row ? null : row.getSupportUuid(),
+					null == row || null == row.getRevision() ? 0 : row.getRevision()));
+		});
 		return result;
 	}
 
