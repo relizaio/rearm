@@ -27,7 +27,7 @@ image:
   ociArtifactImage: registry.relizahub.com/library/rearm-oci-artifact-service:26.10.2@sha256:b724b8e6934d578e0ec1763e46e8e85994582dabd3e269c664952f83f7a0be8a
   keycloakImage: registry.relizahub.com/library/rearm-keycloak:26.11.1@sha256:d677bb454f714b0b9f23bf8ec9e01fd058136e8ac15008c8845436e14365faff
   postgresImage: registry.relizahub.com/library/rearm-postgres:0.1.7@sha256:f51a5cfc1027d169ee93f20c22ff441ce720e838ec71119da24e26f967c16b5e
-  rebomBackend: registry.relizahub.com/library/rebom-backend:0.27.3@sha256:8261e5c58c9f151600376b1ed7ddda079e1530cdc25b9ab3d5fc440455193834
+  rebomBackend: registry.relizahub.com/library/rebom-backend:0.30.0@sha256:3bb5aa06bb68cc3831363375b27417df0c80ea0e762e6c4704903e8a686bd333
   flywayImage: docker.io/redgate/flyway:11.20.3-alpine@sha256:52cdd559dc8ae38a17b56615e3c7137d9b01470271112525b40373de470bb005
   zotImage: ghcr.io/project-zot/zot-minimal:v2.1.18@sha256:892f2a5a63dd99bdf85320fee5448506119328a6d5e1a2d14d4db876be595236
   htpasswdImage: docker.io/library/httpd:2.4.68-alpine3.24@sha256:1b766f17b84026429b7cb243317b142921b24432336e798bc881c43f45ed9567

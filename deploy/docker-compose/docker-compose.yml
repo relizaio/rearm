@@ -193,7 +193,7 @@ services:
       restart_policy:
         condition: on-failure
   rebom-backend:
-    image: registry.relizahub.com/library/rebom-backend:0.27.3@sha256:8261e5c58c9f151600376b1ed7ddda079e1530cdc25b9ab3d5fc440455193834
+    image: registry.relizahub.com/library/rebom-backend:0.30.0@sha256:3bb5aa06bb68cc3831363375b27417df0c80ea0e762e6c4704903e8a686bd333
     # Legacy rebom.env kept for one release for backward compatibility --
     # prefer the OCI_* variables in .env (see .env.example).
     env_file:
