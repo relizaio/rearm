@@ -201,21 +201,34 @@ export function glyphUri (key: ReleaseGroup | ArtifactCategory): string {
     return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`
 }
 
-/** The release's label on the map. */
-export function releaseLabel (r: MapRelease): string {
+/**
+ * The release's label on the map. A name that starts with the name of a product on the map and a
+ * dash ("Scribe - System Model") drops that prefix: the map already shows the product.
+ */
+export function releaseLabel (r: MapRelease, productNames: string[] = []): string {
     if (r.group === 'UNAVAILABLE') return 'Not available'
-    return r.version ? `${r.componentName}\n${r.version}` : r.componentName
+    let name = r.componentName
+    for (const p of productNames) {
+        const prefix = `${p} - `
+        if (p && name.startsWith(prefix) && name.length > prefix.length) {
+            name = name.slice(prefix.length)
+            break
+        }
+    }
+    return r.version ? `${name}\n${r.version}` : name
 }
 
 /** The Cytoscape elements of the map: a node per release and per artifact, an edge per link. */
 export function mapElements (map: ReleaseMap): any[] {
     const nodes: any[] = []
     const edges: any[] = []
+    const productNames = [...new Set(map.releases.filter((r) => r.group === 'PRODUCT').map((r) => r.componentName))]
+        .sort((a, b) => b.length - a.length)
     for (const r of map.releases) {
         nodes.push({
             group: 'nodes',
             data: {
-                id: r.uuid, kind: 'release', label: releaseLabel(r), group: r.group, root: r.uuid === map.root,
+                id: r.uuid, kind: 'release', label: releaseLabel(r, productNames), group: r.group, root: r.uuid === map.root,
                 color: GROUP_STYLE[r.group].color, icon: glyphUri(r.group)
             }
         })

@@ -158,6 +158,10 @@ describe('groups, categories and labels', () => {
         const m = await loadReleaseMap(P1, fetcher(ANSWERS))
         expect(releaseLabel(m.releases[0])).toBe('Scribe\n1.0.0')
         expect(releaseLabel({ ...m.releases[0], group: 'UNAVAILABLE' })).toBe('Not available')
+        const doc = { ...m.releases[0], componentName: 'Scribe - System Model', version: '2', group: 'DOCUMENT' as const }
+        expect(releaseLabel(doc, ['Scribe'])).toBe('System Model\n2')
+        expect(releaseLabel(doc, ['Other'])).toBe('Scribe - System Model\n2')
+        expect(releaseLabel({ ...doc, componentName: 'Scribe - ' }, ['Scribe'])).toBe('Scribe - \n2')
     })
 
     it('draws a glyph as an svg data uri', () => {

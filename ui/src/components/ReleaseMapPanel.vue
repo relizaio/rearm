@@ -74,11 +74,13 @@ const LAYOUT = {
     animate: false,
     randomize: true,
     padding: 30,
-    nodeRepulsion: (n: any) => n.data('kind') === 'artifact' ? 4000 : 12000,
-    idealEdgeLength: (e: any) => e.data('kind') === 'HAS' ? 45 : 120,
-    edgeElasticity: (e: any) => e.data('kind') === 'HAS' ? 200 : 80,
-    gravity: 0.3,
-    numIter: 2500
+    componentSpacing: 80,
+    nodeOverlap: 20,
+    nodeRepulsion: (n: any) => n.data('kind') === 'artifact' ? 8000 : 40000,
+    idealEdgeLength: (e: any) => e.data('kind') === 'HAS' ? 50 : 160,
+    edgeElasticity: (e: any) => e.data('kind') === 'HAS' ? 200 : 60,
+    gravity: 0.25,
+    numIter: 3000
 }
 
 const STYLE = [
@@ -105,7 +107,7 @@ const STYLE = [
         }
     },
     { selector: 'edge[kind = "DESCRIBES"]', style: { width: 3 } },
-    { selector: 'edge[kind = "DERIVED_FROM"]', style: { 'line-style': 'dashed' } },
+    { selector: 'edge[kind = "DERIVED_FROM"]', style: { width: 2.5, 'line-style': 'dashed', 'line-dash-pattern': [7, 4] } },
     { selector: 'edge[kind = "HAS"]', style: { width: 1, 'line-color': '#d1d5db', 'target-arrow-shape': 'none', label: '' } }
 ]
 
