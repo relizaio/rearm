@@ -33,9 +33,11 @@
                         :to="{ name: 'ReleaseView', params: { uuid: selected.release.uuid } }" data-testid="release-map-open">Open release</router-link>
                 </template>
                 <template v-else>
-                    <div class="details-title">{{ selected.artifact.name }}</div>
+                    <a class="details-title details-download" title="Download the artifact as uploaded"
+                        data-testid="release-map-download" @click="download(selected.artifact)">{{ selected.artifact.name }}</a>
                     <div class="details-line">{{ selected.artifact.type }}</div>
                     <div class="details-line">On {{ selected.release.componentName }} {{ selected.release.version }}</div>
+                    <div v-if="downloadError !== null" class="details-error" data-testid="release-map-download-error">{{ downloadError }}</div>
                 </template>
             </div>
         </div>
@@ -52,6 +54,7 @@ import { RouterLink } from 'vue-router'
 import { NAlert, NButton, NSpin } from 'naive-ui'
 import graphqlClient from '@/utils/graphql'
 import graphqlQueries from '@/utils/graphqlQueries'
+import { artifactDownloadUrl, downloadArtifactFile, downloadFileName, saveBlob } from '@/utils/artifactDownload'
 import {
     GROUP_STYLE, MAP_MAX_DEPTH, MAP_MAX_RELEASES, legendOf, loadReleaseMap, mapElements,
     type MapArtifact, type MapRelease, type ReleaseMap
@@ -66,6 +69,7 @@ const loadError = ref<string | null>(null)
 const drawn = ref(false)
 const selected = shallowRef<{ kind: 'release', release: MapRelease } | { kind: 'artifact', release: MapRelease, artifact: MapArtifact } | null>(null)
 const legend = computed(() => map.value ? legendOf(map.value) : [])
+const downloadError = ref<string | null>(null)
 let cy: any = null
 let run = 0
 
@@ -180,6 +184,19 @@ async function load () {
     }
 }
 
+// The artifact as it was uploaded (the raw download of its latest version), named after its display identifier.
+async function download (a: MapArtifact) {
+    downloadError.value = null
+    try {
+        const file = await downloadArtifactFile(artifactDownloadUrl(a.uuid, true))
+        saveBlob(file.bytes, downloadFileName(a.name, `${a.uuid}-${a.type || 'artifact'}`), file.mediaType ?? undefined)
+    } catch (e: any) {
+        downloadError.value = `Download failed: ${e?.message || 'unknown error'}`
+    }
+}
+
+watch(selected, () => { downloadError.value = null })
+
 function arrange () {
     if (cy) cy.layout(LAYOUT).run()
 }
@@ -249,5 +266,7 @@ onBeforeUnmount(() => {
     z-index: 3;
     .details-title { font-weight: 600; margin-bottom: 4px; word-break: break-word; }
     .details-line { color: #4b5563; margin-bottom: 2px; word-break: break-word; }
+    .details-download { display: block; color: #2563eb; cursor: pointer; text-decoration: underline; }
+    .details-error { color: #b91c1c; margin-top: 6px; word-break: break-word; }
 }
 </style>

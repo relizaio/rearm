@@ -24,6 +24,15 @@ vi.mock('cytoscape', () => ({
     }
 }))
 
+const downloadArtifactFile = vi.fn()
+const saveBlob = vi.fn()
+vi.mock('@/utils/fetchClient', () => ({ fetchWithAuth: vi.fn(), fetchArrayBufferWithAuth: vi.fn() }))
+vi.mock('@/utils/artifactDownload', async (importOriginal) => ({
+    ...(await importOriginal<any>()),
+    downloadArtifactFile: (...a: any[]) => downloadArtifactFile(...a),
+    saveBlob: (...a: any[]) => saveBlob(...a)
+}))
+
 const { default: Panel } = await import('./ReleaseMapPanel.vue')
 const { default: graphqlQueries } = await import('@/utils/graphqlQueries')
 
@@ -95,6 +104,37 @@ describe('ReleaseMapPanel', () => {
         tap({ target: { data: () => ({ id: ROOT, kind: 'release' }) } })
         await flushPromises()
         expect(w.find('[data-testid="release-map-open"]').exists()).toBe(false)
+    })
+
+    it('downloads a tapped artifact as uploaded when its name is clicked, named after its display identifier', async () => {
+        const bytes = new ArrayBuffer(3)
+        downloadArtifactFile.mockResolvedValue({ bytes, disposition: null, mediaType: 'application/json' })
+        const w = mountPanel()
+        await flushPromises()
+        instances[0].handlers['tap:node']({ target: { data: () => ({ id: `${LIB}/${u(200)}`, kind: 'artifact', release: LIB, artifact: u(200) }) } })
+        await flushPromises()
+        const link = w.get('[data-testid="release-map-download"]')
+        expect(link.text()).toBe('lib.cdx.json')
+        await link.trigger('click')
+        await flushPromises()
+        expect(downloadArtifactFile).toHaveBeenCalledWith(`/api/manual/v1/artifact/${u(200)}/rawdownload`)
+        expect(saveBlob).toHaveBeenCalledWith(bytes, 'lib.cdx.json', 'application/json')
+    })
+
+    it('says when a download is refused, and forgets it on the next selection', async () => {
+        downloadArtifactFile.mockRejectedValue(new Error('HTTP 403: Forbidden'))
+        const w = mountPanel()
+        await flushPromises()
+        const tap = instances[0].handlers['tap:node']
+        tap({ target: { data: () => ({ id: `${LIB}/${u(200)}`, kind: 'artifact', release: LIB, artifact: u(200) }) } })
+        await flushPromises()
+        await w.get('[data-testid="release-map-download"]').trigger('click')
+        await flushPromises()
+        expect(w.get('[data-testid="release-map-download-error"]').text()).toBe('Download failed: HTTP 403: Forbidden')
+        expect(saveBlob).not.toHaveBeenCalled()
+        tap({ target: { data: () => ({ id: LIB, kind: 'release' }) } })
+        await flushPromises()
+        expect(w.find('[data-testid="release-map-download-error"]').exists()).toBe(false)
     })
 
     it('re-arranges and fits on request', async () => {
