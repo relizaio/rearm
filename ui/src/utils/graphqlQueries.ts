@@ -2607,6 +2607,55 @@ query latestReleasesOfComponent($componentUuid: ID!, $limit: Int) {
 }`
 const LATEST_RELEASES_OF_COMPONENT_GQL_CORE = withoutAdditiveFields(LATEST_RELEASES_OF_COMPONENT_GQL)
 const LATEST_RELEASES_OF_COMPONENT_GQL_WITHOUT_BOM_SCAN = withoutAdditiveFields(LATEST_RELEASES_OF_COMPONENT_GQL, BOM_SCAN_FIELD_MARKER)
+// The Underlying Artifacts tab of a product release: the artifacts of the releases the product pins
+// and of the releases those pin, with the artifact fields the release page shows, and nothing else of
+// those releases (the full release document resolves every release's collection, commits and approvals).
+const UNDERLYING_ARTIFACTS_RELEASE_DATA = `
+    uuid
+    version
+    componentDetails {
+        uuid
+        name
+        type
+        kind
+    }
+    artifactDetails {
+        ${ARTIFACT_DETAIL_DATA}
+    }
+    sourceCodeEntry
+    sourceCodeEntryDetails {
+        uuid
+        artifactDetails {
+            ${ARTIFACT_DETAIL_DATA}
+        }
+    }
+    variantDetails {
+        uuid
+        outboundDeliverableDetails {
+            ${DELIVERABLE_DETAIL_DATA}
+        }
+    }
+`
+const UNDERLYING_ARTIFACTS_GQL = gql`
+query FetchUnderlyingArtifacts($releaseID: ID!, $orgID: ID) {
+    release(releaseUuid: $releaseID, orgUuid: $orgID) {
+        uuid
+        parentReleases {
+            release
+            releaseDetails {
+                ${UNDERLYING_ARTIFACTS_RELEASE_DATA}
+                parentReleases {
+                    release
+                    releaseDetails {
+                        ${UNDERLYING_ARTIFACTS_RELEASE_DATA}
+                    }
+                }
+            }
+        }
+    }
+}`
+const UNDERLYING_ARTIFACTS_GQL_CORE = withoutAdditiveFields(UNDERLYING_ARTIFACTS_GQL)
+
 const RELEASES_BY_DATE_RANGE_AND_PERSPECTIVE_GQL = gql`
 query releasesByDateRangeAndPerspective($perspectiveUuid: ID!, $startDate: DateTime!, $endDate: DateTime!, $limit: Int, $componentType: ComponentType, $componentKinds: [ComponentKind]) {
     releasesByDateRangeAndPerspective(perspectiveUuid: $perspectiveUuid, startDate: $startDate, endDate: $endDate, limit: $limit, componentType: $componentType, componentKinds: $componentKinds) {
@@ -2792,6 +2841,8 @@ export default {
     SingleReleaseProductGqlWithoutBomScan: SINGLE_RELEASE_PRODUCT_GQL_WITHOUT_BOM_SCAN,
     ReleaseReferencesOfReleaseGql: RELEASE_REFERENCES_OF_RELEASE,
     ReleaseMapNodeGql: RELEASE_MAP_NODE,
+    UnderlyingArtifactsGql: UNDERLYING_ARTIFACTS_GQL,
+    UnderlyingArtifactsGqlCore: UNDERLYING_ARTIFACTS_GQL_CORE,
     CreateReleaseReferenceGql: CREATE_RELEASE_REFERENCE,
     ArchiveReleaseReferenceGql: ARCHIVE_RELEASE_REFERENCE,
     ReleaseReferencePinCandidatesGql: RELEASE_REFERENCE_PIN_CANDIDATES,

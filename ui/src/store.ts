@@ -1242,6 +1242,16 @@ const storeObject : any = {
             context.commit('ADD_RELEASE', response.data.release)
             return response.data.release
         },
+        // The releases a product pins, and theirs, with their artifacts only (the Underlying Artifacts tab).
+        async fetchUnderlyingArtifacts (context : any, params : any) {
+            const sent = await sendWithLatchedFallback<any>({
+                preferred: graphqlQueries.UnderlyingArtifactsGql,
+                fallback: graphqlQueries.UnderlyingArtifactsGqlCore,
+                send: (query: any) => graphqlClient.query({ query, variables: { releaseID: params.release, orgID: params.org }, fetchPolicy: 'no-cache' }),
+                latch: artifactScanStateLatch(context)
+            })
+            return sent.data.data.release
+        },
         async fetchReleaseType (context : any, params : any) {
             const response = await graphqlClient.query({
                 query: graphqlQueries.SingleReleaseTypeDetectGql,
