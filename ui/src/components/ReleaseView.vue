@@ -3980,6 +3980,8 @@ const isLoading: Ref<boolean> = ref(true)
 const isProductRelease: Ref<boolean> = ref(false)
 const productArtifactsLoaded: Ref<boolean> = ref(false)
 const productArtifactsLoading: Ref<boolean> = ref(false)
+// The pinned releases of the Underlying Artifacts tab, with their artifacts; kept apart from the release itself.
+const underlyingParentReleases: Ref<any[]> = ref([])
 
 // "Part of Products" is fetched lazily — the resolver scans every release
 // that lists this one as a parent, which is expensive for components that
@@ -4004,11 +4006,9 @@ async function detectIsProduct (): Promise<boolean> {
 }
 
 async function fetchRelease () {
-    // Use product-simplified query only if we haven't loaded full artifacts yet
-    const useProductQuery = isProductRelease.value && !productArtifactsLoaded.value
     let rlzFetchObj: any = {
         release: releaseUuid.value,
-        product: useProductQuery
+        product: isProductRelease.value
     }
     if (props.orgprop) {
         rlzFetchObj.org = props.orgprop
@@ -4109,6 +4109,7 @@ async function goToRelease (uuid: string) {
     // right query (and its artifact handling) is used, and reset the lazy
     // product-artifacts flag.
     productArtifactsLoaded.value = false
+    underlyingParentReleases.value = []
     // Same for the SBOM caches: this component is reused across releases rather than
     // remounted, and loadSbomComponents() early-returns while sbomComponentsLoaded is true,
     // so without this the next release renders the previous one's components. That was
@@ -7065,7 +7066,7 @@ const artifacts: ComputedRef<any> = computed((): any => {
 const underlyingReleaseArtifacts: ComputedRef<any> = computed((): any => {
     let underlyingArtifacts: any[] = []
     
-    if (updatedRelease.value && updatedRelease.value.componentDetails && updatedRelease.value.componentDetails.type === 'PRODUCT' && updatedRelease.value.parentReleases && updatedRelease.value.parentReleases.length) {
+    if (updatedRelease.value && updatedRelease.value.componentDetails && updatedRelease.value.componentDetails.type === 'PRODUCT' && underlyingParentReleases.value.length) {
         const collectArtifactsFromRelease = (release: any, componentName: string, releaseVersion: string) => {
             const artifacts: any[] = []
             
@@ -7094,7 +7095,7 @@ const underlyingReleaseArtifacts: ComputedRef<any> = computed((): any => {
             return artifacts
         }
         
-        updatedRelease.value.parentReleases.forEach((pr: any) => {
+        underlyingParentReleases.value.forEach((pr: any) => {
             if (pr.releaseDetails) {
                 const componentName = pr.releaseDetails.componentDetails ? pr.releaseDetails.componentDetails.name : 'Unknown'
                 const releaseVersion = pr.releaseDetails.version || 'Unknown Version'
@@ -10167,17 +10168,12 @@ async function fetchProductArtifacts () {
     if (productArtifactsLoaded.value || productArtifactsLoading.value) return
     productArtifactsLoading.value = true
     try {
-        // Re-fetch with the full query (non-product mode) to get all artifact details
-        let rlzFetchObj: any = {
-            release: releaseUuid.value,
-            product: false
-        }
+        const rlzFetchObj: any = { release: releaseUuid.value }
         if (props.orgprop) {
             rlzFetchObj.org = props.orgprop
         }
-        const fullRelease = await store.dispatch('fetchReleaseById', rlzFetchObj)
-        release.value = fullRelease
-        updatedRelease.value = deepCopyRelease(release.value)
+        const underlying = await store.dispatch('fetchUnderlyingArtifacts', rlzFetchObj)
+        underlyingParentReleases.value = underlying?.parentReleases ?? []
         productArtifactsLoaded.value = true
     } catch (e: any) {
         console.error('Failed to fetch product artifact details:', e)
