@@ -2652,6 +2652,35 @@ query ReleaseReferencesOfRelease($releaseUuid: ID!) {
     }
 }`
 
+// The Map tab of the release page: one release, its artifacts, the releases it pins and its links,
+// fetched once per release the map reaches. The scope of a range and the products that pin the
+// release are asked only of the release the map starts from.
+const RELEASE_MAP_NODE = gql`
+query ReleaseMapNode($releaseUuid: ID!, $root: Boolean!) {
+    release(releaseUuid: $releaseUuid) {
+        uuid
+        version
+        componentDetails { uuid name type kind }
+        artifactDetails { uuid displayIdentifier type }
+        parentReleases { release }
+        inProducts @include(if: $root) { uuid }
+    }
+    outgoing: releaseReferencesOfSource(releaseUuid: $releaseUuid, status: ACTIVE) {
+        uuid
+        type
+        targetRelease { uuid }
+        scope @include(if: $root) { releases { uuid } }
+    }
+    describedBy: releaseReferencesToRelease(releaseUuid: $releaseUuid, type: DESCRIBES) {
+        uuid
+        source { uuid }
+    }
+    derivedBy: releaseReferencesToRelease(releaseUuid: $releaseUuid, type: DERIVED_FROM) {
+        uuid
+        source { uuid }
+    }
+}`
+
 const CREATE_RELEASE_REFERENCE = gql`
 mutation CreateReleaseReference($input: ReleaseReferenceInput!) {
     createReleaseReference(input: $input) { uuid }
@@ -2762,6 +2791,7 @@ export default {
     ReleasesByDateRangeAndPerspectiveGqlWithoutBomScan: RELEASES_BY_DATE_RANGE_AND_PERSPECTIVE_GQL_WITHOUT_BOM_SCAN,
     SingleReleaseProductGqlWithoutBomScan: SINGLE_RELEASE_PRODUCT_GQL_WITHOUT_BOM_SCAN,
     ReleaseReferencesOfReleaseGql: RELEASE_REFERENCES_OF_RELEASE,
+    ReleaseMapNodeGql: RELEASE_MAP_NODE,
     CreateReleaseReferenceGql: CREATE_RELEASE_REFERENCE,
     ArchiveReleaseReferenceGql: ARCHIVE_RELEASE_REFERENCE,
     ReleaseReferencePinCandidatesGql: RELEASE_REFERENCE_PIN_CANDIDATES,
