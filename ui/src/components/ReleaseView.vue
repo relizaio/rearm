@@ -1914,6 +1914,9 @@
                 <n-tab-pane name="references" tab="References" data-testid="release-references-tab">
                     <release-references-panel :release-uuid="releaseUuid" :org-uuid="updatedRelease.orgDetails.uuid" :component="updatedRelease.componentDetails" :writable="isWritable" />
                 </n-tab-pane>
+                <n-tab-pane name="map" tab="Map" data-testid="release-map-tab">
+                    <release-map-panel :release-uuid="releaseUuid" />
+                </n-tab-pane>
                 <n-tab-pane v-if="false" name="tickets" tab="Tickets">
                     <div class="container">
                         <h3>Tickets</h3>
@@ -2839,6 +2842,7 @@ import SbomScorePanel from '@/components/SbomScorePanel.vue'
 import ArtifactScanStatusPanel from '@/components/ArtifactScanStatusPanel.vue'
 import ReleaseSubmissionsPanel from '@/components/ReleaseSubmissionsPanel.vue'
 import ReleaseReferencesPanel from '@/components/ReleaseReferencesPanel.vue'
+import ReleaseMapPanel from '@/components/ReleaseMapPanel.vue'
 import { submissionHistoryText, submissionsAvailable } from '@/utils/submissions'
 import { historyActionColumn, historyScopeColumn } from '@/utils/releaseHistoryRender'
 import VulnerabilityModal from '@/components/VulnerabilityModal.vue'
