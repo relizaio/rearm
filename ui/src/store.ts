@@ -12,6 +12,7 @@ import { DashboardView, isDashboardView, dashboardViewFromWire } from '@/utils/d
 import { classifyGraphqlError } from '@/utils/graphqlDriftFallback'
 import { withExpectedRevision } from '@/utils/componentRevision'
 import { productReleasePairs } from '@/utils/instanceReleasePosture'
+import { orderBranchReleases } from '@/utils/branchReleaseOrder'
 import VcsReposOfOrg from './components/VcsReposOfOrg.vue'
 
 // Browser memory of the view choice; sibling of relizaOrgUuid / relizaPerspectiveUuid.
@@ -384,6 +385,8 @@ const storeObject : any = {
             components: [],
             branches: [],
             releases: [],
+            // branch uuid -> release uuids of its latest fetchReleases page, in the server's order
+            branchReleaseOrder: {},
             marketingReleases: [],
             vcsRepos: [],
             sourceCodeEntries: [],
@@ -521,7 +524,10 @@ const storeObject : any = {
             return (uuid: string) => state.vcsRepos.filter((vcs: any) => (vcs.org === uuid))
         },
         releasesOfBranch (state: any) {
-            return (uuid: string) => state.releases.filter((rlz: any) => (rlz.branch === uuid))
+            // In the order of the branch's latest fetched page, not the order the store loaded them in
+            // (orderBranchReleases says why).
+            return (uuid: string) => orderBranchReleases(
+                state.releases.filter((rlz: any) => (rlz.branch === uuid)), state.branchReleaseOrder[uuid])
         },
         instancesOfOrg (state: any) {
             return (uuid: string) => state.instances.filter((inst: any) => (inst.org === uuid))
@@ -697,6 +703,9 @@ const storeObject : any = {
         },
         SET_RELEASES (state: any, releases: any) {
             state.releases = releases
+        },
+        SET_BRANCH_RELEASE_ORDER (state: any, payload: { branch: string, releases: any[] }) {
+            state.branchReleaseOrder = { ...state.branchReleaseOrder, [payload.branch]: payload.releases.map((r: any) => r.uuid) }
         }
     },
     actions: {
@@ -1120,6 +1129,7 @@ const storeObject : any = {
                 latch: releaseBomScanLatch(context)
             })
             context.commit('ADD_RELEASES', response.data.releases)
+            context.commit('SET_BRANCH_RELEASE_ORDER', { branch: params.branch, releases: response.data.releases })
             return response.data.releases
         },
         async updateMyOrg (context : any, orgUuid : string) {
