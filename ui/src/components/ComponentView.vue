@@ -695,9 +695,8 @@
                                                 subscription SaMD, end of life is the date you stop
                                                 offering it to new customers.
                                                 <span style="display:block; margin-top:6px;">
-                                                    This is the DEVICE's window, inherited by every
-                                                    release of this product. A release's own end-of-support
-                                                    date is release lifecycle and is set on the release.
+                                                    These dates apply to every release of this product,
+                                                    unless a release sets its own end of support.
                                                 </span>
                                             </n-alert>
                                             <n-space align="end" style="margin-bottom: 8px;">

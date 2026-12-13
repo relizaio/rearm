@@ -13,7 +13,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
-import { NNotificationProvider, NSelect } from 'naive-ui'
+import { NDataTable, NNotificationProvider, NSelect } from 'naive-ui'
 
 const query = vi.fn()
 const mutate = vi.fn()
@@ -986,7 +986,7 @@ describe('ReleaseSubmissionsPanel: the draft (FDAW-32 row 6)', () => {
         await button(w, 'draft-start-confirm').trigger('click')
         await flushPromises()
         expect(mutate.mock.calls).toHaveLength(1)
-        expect(fire.mock.calls).toEqual([[{ titleText: 'Error!', text: refusal, icon: 'error' }]])
+        expect(fire.mock.calls).toEqual([[{ titleText: 'Not done', text: refusal, icon: 'warning' }]])
         expect(w.find('[data-testid="draft-start-form"]').exists()).toBe(true)
         expect((w.find('[data-testid="draft-reason-text"] textarea').element as HTMLTextAreaElement).value).toBe('fix')
         w.unmount()
@@ -1707,6 +1707,31 @@ describe('ReleaseSubmissionsPanel: form labels and the submission-type help (FDA
             expect(w.find(`[data-testid="${id}"]`).exists(), id).toBe(true)
         }
         expect(selectOf(w, 'draft-reason-category')!.props('placeholder')).toBe('Reason')
+        w.unmount()
+    })
+})
+
+// FDAW-214 C-12 and C-13 (T-15): the VDR and VEX part names hover their expansion; the Requirement header fits.
+describe('the parts table words (FDAW-214 C-12, C-13)', () => {
+    beforeEach(() => {
+        query.mockReset()
+        mutate.mockReset()
+        fire.mockReset()
+        answers()
+    })
+
+    it('the VEX part cell has the VEX title, a part without help has none, and Requirement has minWidth 120', async () => {
+        const { PACKAGE_PART_HELP } = await import('@/utils/packageSettings')
+        const w = await mountPanel()
+        const parts = w.find('[data-testid="submission-parts-FDA_PREMARKET-2"]')
+        const partCell = (label: string) => parts.findAll('tbody tr').map((r: any) => r.findAll('td')[0])
+            .find((td: any) => td.text() === label)!
+        expect(partCell('VEX').find('span').attributes('title')).toBe(PACKAGE_PART_HELP.VEX)
+        expect(partCell('Aggregate SBOM').find('span').attributes('title')).toBeUndefined()
+        const table = w.findAllComponents(NDataTable).find((t: any) => t.attributes('data-testid') === 'submission-parts-FDA_PREMARKET-2')!
+        const requirement = table.props('columns').find((c: any) => c.key === 'requirement')
+        expect(requirement.minWidth).toBe(120)
+        expect(requirement.title).toBe('Requirement')
         w.unmount()
     })
 })

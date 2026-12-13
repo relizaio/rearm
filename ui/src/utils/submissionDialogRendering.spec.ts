@@ -39,7 +39,7 @@ describe('row 5', () => {
             { ...D.draftDiscardConfirm(draft(), HN), icon: 'warning', ...reason, cancelButtonText: 'Keep draft' },
             { ...D.draftReturnConfirm(HELD, HN), icon: 'warning', ...reason, cancelButtonText: 'Cancel' },
             { ...submissionCancelConfirm({ kind: 'FDA_PREMARKET', latestVersion: 2 }, HN), icon: 'warning', ...reason, cancelButtonText: 'Keep submission' },
-            { titleText: 'Error!', text: HOSTILE, icon: 'error' },
+            { titleText: 'Not done', text: HOSTILE, icon: 'warning' },
             { titleText: 'Submission', text: 'Version 2 created.', icon: 'success' },
         ]
         for (const d of dialogs) {
