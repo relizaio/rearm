@@ -43,7 +43,7 @@ function statementInput () {
 
 function errorDialog (err: any) {
     console.error(err)
-    Swal.fire({ titleText: 'Error!', text: submissionActErrorText(err), icon: 'error' })
+    Swal.fire({ titleText: 'Not done', text: submissionActErrorText(err), icon: 'warning' })
 }
 
 export function useSubmissionActs (deps: SubmissionActsDeps) {
