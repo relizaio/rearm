@@ -1,7 +1,10 @@
 <template>
     <div class="release-fda-check-panel" data-testid="release-fda-check-panel">
-        <n-space vertical>
-            <n-space align="center">
+        <!-- FDAW-197 r3 T-6: plain flex divs instead of n-space. n-space flattens its children and keys them by
+             position, so the keyed v-if children and the keyless v-for fragments of the body collided (Vue warn
+             Duplicate keys) when an answer with a message was followed by a CHECKED one. -->
+        <div class="release-fda-check-stack">
+            <div class="release-fda-check-toolbar">
                 <n-button size="small" :loading="loading" data-testid="release-fda-check-rerun" @click="run(profileName)">
                     Check again
                 </n-button>
@@ -14,13 +17,11 @@
                     :options="check.profiles.map(p => ({ label: p, value: p }))"
                     @update:value="onProfile"
                 />
-            </n-space>
+            </div>
             <n-text depth="3" data-testid="release-fda-check-read-only">{{ FDA_CHECK_READ_ONLY_TEXT }}</n-text>
             <n-spin v-if="loading && !check" size="small" />
             <n-alert v-if="error" type="error" :show-icon="false" data-testid="release-fda-check-error">{{ error }}</n-alert>
-            <!-- FDAW-197 r2 T-4: its own n-space, so the v-if keys below do not collide with the spin and the error
-                 alert above when the outer n-space flattens its children. -->
-            <n-space v-if="check && !error" vertical data-testid="release-fda-check-body">
+            <div v-if="check && !error" class="release-fda-check-stack" data-testid="release-fda-check-body">
                 <n-alert v-if="check.message" type="info" :show-icon="false" data-testid="release-fda-check-message">
                     {{ check.message }}
                 </n-alert>
@@ -37,8 +38,8 @@
                 <div v-for="note in check.notes" :key="note" data-testid="release-fda-check-note">
                     <n-text depth="3">{{ note }}</n-text>
                 </div>
-            </n-space>
-        </n-space>
+            </div>
+        </div>
     </div>
 </template>
 
@@ -49,7 +50,7 @@
 // ReleaseView mounts the panel once (display-directive show:lazy, r2 T-5), so a return to the tab keeps the answer
 // and the chosen profile; another release in the same view starts over on the default profile.
 import { computed, onMounted, ref, watch } from 'vue'
-import { NAlert, NButton, NIcon, NSelect, NSpace, NSpin, NText } from 'naive-ui'
+import { NAlert, NButton, NIcon, NSelect, NSpin, NText } from 'naive-ui'
 import { AlertCircle, CircleCheck, CircleX } from '@vicons/tabler'
 import graphqlClient from '@/utils/graphql'
 import { FDA_CHECK_READ_ONLY_TEXT, RELEASE_FDA_CHECK, fdaCheckErrorText, fdaCheckHeadline, fdaCheckRows } from '@/utils/releaseFdaCheck'
@@ -119,6 +120,17 @@ watch(() => props.releaseUuid, () => {
 </script>
 
 <style scoped>
+.release-fda-check-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.release-fda-check-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+}
 .release-fda-check-row {
     display: flex;
     align-items: flex-start;

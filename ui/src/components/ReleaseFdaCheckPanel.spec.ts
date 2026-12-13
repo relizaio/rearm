@@ -131,6 +131,44 @@ describe('ReleaseFdaCheckPanel (FDAW-197 3.6)', () => {
         }
     })
 
+    // r3 T-6: an answer with a message (NO_RELEASE_SBOM or UNREADABLE) followed by a CHECKED one logged the
+    // duplicate-key warning while the body was an n-space; it is a plain flex div now.
+    for (const state of ['NO_RELEASE_SBOM', 'UNREADABLE']) {
+        it(`r3 T-6: no Vue warning (duplicate keys) on ${state} then CHECKED, nor back`, async () => {
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+            try {
+                let n = 0
+                query.mockImplementation(async () => {
+                    n++
+                    if (n % 2 === 1) {
+                        return { data: { releaseFdaCheck: { ...checked(), state, message: 'served text ' + state,
+                            releaseSbom: null, checker: null, ranAt: null, verdict: null, score: null, readiness: null,
+                            notes: state === 'UNREADABLE' ? ['note U'] : [] } } }
+                    }
+                    return { data: { releaseFdaCheck: { ...checked(), notes: ['note V', 'note W'] } } }
+                })
+                const w = await mountPanel()
+                expect(w.find('[data-testid="release-fda-check-message"]').text()).toBe('served text ' + state)
+                expect(w.findAll('[data-testid="release-fda-check-row"]')).toHaveLength(0)
+                await w.find('[data-testid="release-fda-check-rerun"]').trigger('click')
+                await flushPromises()
+                expect(w.find('[data-testid="release-fda-check-message"]').exists()).toBe(false)
+                expect(w.find('[data-testid="release-fda-check-headline"]').exists()).toBe(true)
+                expect(w.findAll('[data-testid="release-fda-check-row"]')).toHaveLength(3)
+                expect(w.findAll('[data-testid="release-fda-check-note"]')).toHaveLength(2)
+                await w.find('[data-testid="release-fda-check-rerun"]').trigger('click')
+                await flushPromises()
+                expect(w.find('[data-testid="release-fda-check-message"]').text()).toBe('served text ' + state)
+                expect(w.findAll('[data-testid="release-fda-check-row"]')).toHaveLength(0)
+                expect(query).toHaveBeenCalledTimes(3)
+                const vueWarnings = warn.mock.calls.map(c => c.map(String).join(' ')).filter(t => t.includes('[Vue warn]'))
+                expect(vueWarnings).toEqual([])
+            } finally {
+                warn.mockRestore()
+            }
+        })
+    }
+
     it('r2 T-5: in a show:lazy tab pane a return to the tab neither re-runs the check nor drops the chosen profile', async () => {
         query.mockImplementation(async (opts: any) => ({ data: { releaseFdaCheck:
             checked(opts.variables.profileName ?? 'alpha', ['alpha', 'beta']) } }))
