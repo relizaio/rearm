@@ -1,0 +1,19 @@
+{
+  "specFormat": "CycloneDX",
+  "specVersion": "2.0",
+  "serialNumber": "urn:uuid:8a2f4c1e-6b3d-4e7a-9c5b-2d1e0f3a4b5c",
+  "version": 1,
+  "definitions": {
+    "components": [
+      { "refId": "comp-pump", "type": "firmware", "name": "acme-pump-firmware", "version": "3.2.0",
+        "identifiers": [ { "identities": [ { "scheme": "purl", "value": "pkg:generic/acme/acme-pump-firmware@3.2.0" } ] } ] }
+    ]
+  },
+  "blueprints": [
+    { "refId": "bp-pump", "name": "Infusion pump deployment", "modelTypes": [ "deployment" ],
+      "assets": [
+        { "refId": "asset-therapy", "name": "Therapy delivery path", "componentRef": "comp-pump",
+          "classification": { "safetyIntegrityLevels": [ { "scheme": "IEC-62304", "level": "Class B" } ] } }
+      ] }
+  ]
+}

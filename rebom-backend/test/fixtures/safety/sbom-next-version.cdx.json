@@ -1,0 +1,11 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:4c8f1a5d-2e3b-4f6c-9d0e-1b2c3d4e5f6a",
+  "version": 1,
+  "metadata": { "component": { "type": "application", "name": "infusion-pump", "version": "3.3.0" } },
+  "components": [
+    { "type": "firmware", "name": "acme-pump-firmware", "version": "3.3.0", "purl": "pkg:generic/acme/acme-pump-firmware@3.3.0" },
+    { "type": "library", "name": "globex-tls", "version": "1.4.2", "purl": "pkg:maven/com.globex/globex-tls@1.4.2" }
+  ]
+}
