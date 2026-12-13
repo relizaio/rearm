@@ -13,6 +13,7 @@ import { classifyGraphqlError } from '@/utils/graphqlDriftFallback'
 import { withExpectedRevision } from '@/utils/componentRevision'
 import { productReleasePairs } from '@/utils/instanceReleasePosture'
 import VcsReposOfOrg from './components/VcsReposOfOrg.vue'
+import { namespaceOrDefault } from '@/utils/blankNamespace'
 
 // Browser memory of the view choice; sibling of relizaOrgUuid / relizaPerspectiveUuid.
 const VIEW_STORAGE_KEY = 'relizaView'
@@ -1328,7 +1329,7 @@ const storeObject : any = {
                         featureSet: p.featureSet,
                         type: p.type,
                         release: p.matchedRelease,
-                        namespace: p.namespace,
+                        namespace: namespaceOrDefault(p.namespace),
                         targetRelease: p.targetRelease,
                         identifier: p.identifier,
                         configuration: p.configuration,
