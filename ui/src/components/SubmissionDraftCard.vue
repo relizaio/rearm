@@ -84,7 +84,7 @@
             </thead>
             <tbody>
                 <tr v-for="r in partRows" :key="r.key" data-testid="draft-part">
-                    <td>{{ r.label }}</td>
+                    <td :title="PACKAGE_PART_HELP[r.key]">{{ r.label }}</td>
                     <td>{{ r.size != null ? String(r.size) : '' }}</td>
                     <td><span :title="r.sha256">{{ r.sha256Short }}</span></td>
                     <td>
@@ -136,6 +136,8 @@ import {
 import { READINESS_REVIEW_LABEL, documentationLevelText, draftEditable, draftReasonChanges } from '@/utils/submissionDrafts'
 import { DOWNLOAD_NOT_ASKED, draftZipUrl, fetchPackageFile, packageFallbackName, saveFile } from '@/utils/packageDownloads'
 import { artifactDownloadUrl, downloadArtifactFile, saveBlob } from '@/utils/artifactDownload'
+// FDAW-214 C-12: the hover of the VDR and VEX part names
+import { PACKAGE_PART_HELP } from '@/utils/packageSettings'
 
 const props = withDefaults(defineProps<{
     draft: any
