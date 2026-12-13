@@ -319,6 +319,31 @@ describe('the correction/CAPA reference (FDAW-227 T-16)', () => {
         w.unmount()
     })
 
+    // FDAW-252 round 2 (T-3): an n-tag is nowrap at a fixed height, so the suffix ran out of the dialog at 1280 px
+    it('caps the dialog badge at the form column and wraps a long reference inside it', async () => {
+        const long = 'CAPA-' + 'X'.repeat(140)
+        const w = await openUpdate(base('a7', 'CVE-2099-0007', { correctionReference: { ...REFERENCE, reference: long } }))
+        const line = find(w, 'uncontrolled-badge-dialog-line')
+        expect(line.exists()).toBe(true)
+        const ls = (line.element as HTMLElement).style
+        expect(ls.maxWidth).toBe('100%')
+        expect(['0', '0px']).toContain(ls.minWidth)
+        expect(ls.marginLeft).toBe('180px')
+        const tag = line.find('[data-testid="uncontrolled-badge"]')
+        const ts = (tag.element as HTMLElement).style
+        expect(ts.maxWidth).toBe('100%')
+        expect(ts.height).toBe('auto')
+        expect(ts.whiteSpace).toBe('normal')
+        expect(ts.position).toBe('')
+        const span = tag.find('span[style*="overflow-wrap"]')
+        expect(span.exists()).toBe(true)
+        expect((span.element as HTMLElement).style.whiteSpace).toBe('normal')
+        expect((span.element as HTMLElement).style.overflowWrap).toBe('anywhere')
+        expect(tag.text()).toMatch(new RegExp(`- tracked in ${long}$`))
+        expect(tag.text()).not.toContain('\u2026')
+        w.unmount()
+    })
+
     it('shows the line without the button for a reader, and nothing on a record that is not an uncontrolled risk', async () => {
         getters.myuser = { installationType: 'SAAS', ...READER }
         const r = await openUpdate(TRACKED)

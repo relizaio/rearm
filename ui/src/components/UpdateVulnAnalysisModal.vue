@@ -67,10 +67,17 @@
                 </div>
             </div>
 
-            <div v-if="uncontrolledBadge" style="margin: -8px 0 16px 180px;">
+            <!-- FDAW-252 round 2 (T-3): the tag is capped at the form column and its text wraps inside it (an n-tag is
+                 nowrap at a fixed height), so a long correction/CAPA reference suffix never leaves the dialog -->
+            <div v-if="uncontrolledBadge" style="margin: -8px 0 16px 180px; min-width: 0; max-width: 100%;" data-testid="uncontrolled-badge-dialog-line">
                 <n-tooltip trigger="hover">
                     <template #trigger>
-                        <n-tag size="small" :type="uncontrolledTone" data-testid="uncontrolled-badge">{{ uncontrolledBadge }}</n-tag>
+                        <n-tag
+                            size="small"
+                            :type="uncontrolledTone"
+                            style="max-width: 100%; height: auto; white-space: normal; line-height: 16px; padding-top: 2px; padding-bottom: 2px;"
+                            data-testid="uncontrolled-badge"
+                        ><span style="white-space: normal; overflow-wrap: anywhere;">{{ uncontrolledBadge }}</span></n-tag>
                     </template>
                     {{ uncontrolledHelp }}
                 </n-tooltip>
