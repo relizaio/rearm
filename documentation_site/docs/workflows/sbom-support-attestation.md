@@ -10,6 +10,8 @@ Attesting, bulk attesting, vendored component descriptions, overlay rules and ha
 
 Everything below is on the release page, tab **BOM Components**, sub-tab **SBOM Components**, in the List view. Above the list a gauge shows how many components of the release have a support disclosure, and whether the organization's support disclosure export is on. The **Support** column shows each component's state. The filter beside the search box shows **All components**, **Support disclosed** or **Not disclosed**.
 
+The **Findings** column counts the component's open findings in the release per severity, adds `KEV <n>` and `<n> suppressed` when they apply, reads `none` when the component has no findings, and opens the component's page, which lists them. Two more filters narrow the list: `Findings: all`, `With findings` (at least one finding, suppressed ones included) or `Without findings`, and, for readers with Finding Analysis read on the release, `Safety: all`, `Safety level declared` or `No safety level declared` (see [On the SBOM components list](./safety-context#sbom-list)). All filters and the search apply together, and the count under the list (`Showing <shown> of <total> matching`) is the number of matching components; changing a filter starts the list again from its first page. The Findings column and the two filters show only when the server provides them; a ReARM Community Edition server that does not yet do so shows the list without them.
+
 An attestation belongs to the component (its canonical purl) in the organization, not to one release: it shows on every release that holds the component. So writing one needs organization write access (READ_WRITE or ADMIN on the organization). The controls show to anyone with write access on the release's component, and with component write but without organization write:
 
 - **Attest all shown**, the **Support** and **Supplier** halves of **Bulk support assessment**, and the vendored components' **Describe**, **Attest** and **Remove description** are disabled, with a sentence that says the action "changes organization-wide data and needs organization write access, which an organization administrator grants in Organization Settings > Users";
@@ -38,8 +40,10 @@ Support information reaches an exported SBOM only while **Support disclosure exp
 
 Two buttons above the list open **Bulk support assessment**:
 
-- **Attest all shown**, shown while the filter is **Not disclosed**;
-- **Bulk assessment**, always.
+- **Attest all shown**, shown while the filter is **Not disclosed** and the findings and safety filters are at all;
+- **Bulk assessment**, shown while the findings and safety filters are at all.
+
+Otherwise the line "Set the findings and safety filters to all to use bulk actions." shows in their place. The dialog's **Shown components** walk is unchanged: it follows the support filter and the search.
 
 Both need write access on the release's component, and show only in the List view.
 

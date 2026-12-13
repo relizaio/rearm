@@ -4,8 +4,11 @@ import { onBeforeUnmount, onMounted, ref, type Ref } from 'vue'
 export const TABLE_LAYOUTS = ['WIDE', 'NARROW'] as const
 export type TableLayout = typeof TABLE_LAYOUTS[number]
 
-// Window width (px) from which the action column is pinned and the Component column is 260 px wide.
+// Window width (px) from which the action column is pinned and the Component column is COMPONENT_WIDTH_WIDE wide.
 export const WIDE_LAYOUT_MIN_WIDTH = 768
+// The wide-screen width (px) of the Component column of the levels and proposals tables: a purl of about 48
+// characters fits one line; a longer one wraps and is never cut.
+export const COMPONENT_WIDTH_WIDE = 360
 // Component column width below WIDE_LAYOUT_MIN_WIDTH.
 export const COMPONENT_WIDTH_NARROW = 180
 

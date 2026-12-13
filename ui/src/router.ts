@@ -217,6 +217,15 @@ const routes : any[] = [
         })
     },
     {
+        path: '/release/:releaseUuid/safetyImpactReport',
+        name: 'SafetyImpactReport',
+        component: () => import('@/components/SafetyImpactReport.vue'),
+        props: (route: RouteLocationNormalized) => ({
+            releaseUuid: route.params.releaseUuid as string,
+            orgUuid: (route.query.org as string) || ''
+        })
+    },
+    {
         path: '/changelog/:orgprop/:release1prop/:release2prop/:componenttypeprop/:isrouterlink',
         name: 'ChangelogView',
         component: () => import('@/components/ChangelogView.vue'),

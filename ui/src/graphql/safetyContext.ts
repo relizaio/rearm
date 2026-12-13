@@ -18,15 +18,22 @@ const ENTRY_FIELDS = `
     sourceDocumentHash sourceComponentName sourceReleaseState rejectBatch rejectKind
 `
 
+// SAFE-72: the proposal lists also select the note about a rejection of the same level on an earlier
+// version of the package. It is on its own #additive-field line, so a backend without the field serves
+// the lists without it (loaded through loadWithSchemaDriftFallback). Every other document keeps ENTRY_FIELDS.
+const PROPOSAL_FIELDS = ENTRY_FIELDS + `
+    rejectedOnOtherVersion { version level otherVersionCount } #additive-field
+`
+
 export const GET_SAFETY_PROPOSALS = gql`
     query GetSafetyContextProposals($org: ID!, $status: ProposalStatus, $limit: Int, $offset: Int) {
-        getSafetyContextProposals(org: $org, status: $status, limit: $limit, offset: $offset) { ${ENTRY_FIELDS} }
+        getSafetyContextProposals(org: $org, status: $status, limit: $limit, offset: $offset) { ${PROPOSAL_FIELDS} }
     }
 `
 
 export const GET_SAFETY_PROPOSALS_BY_RELEASE = gql`
     query GetSafetyContextProposalsByRelease($org: ID!, $release: ID!, $limit: Int, $offset: Int) {
-        getSafetyContextProposalsByRelease(org: $org, release: $release, limit: $limit, offset: $offset) { ${ENTRY_FIELDS} }
+        getSafetyContextProposalsByRelease(org: $org, release: $release, limit: $limit, offset: $offset) { ${PROPOSAL_FIELDS} }
     }
 `
 
@@ -47,10 +54,11 @@ export const GET_SAFETY_RELEASE_VIEW = gql`
             limit: $limit, offset: $offset) {
             release productView totalRows
             rows { ${ENTRY_FIELDS} }
-            summary { schemeKey level levelRank releaseCount recordCount fromCarriedOnly unrankedLevels }
+            summary { schemeKey level levelRank releaseCount recordCount fromCarriedOnly fromOwnEntryOnly unrankedLevels }
             constituentReleaseCount evaluatedReleaseCount hiddenReleaseCount hiddenLevelCount
             pendingInventoryReleaseCount notAnalysableInventoryReleaseCount complete incompleteReasons
-            inventoryComponentCount undeclaredComponentCount releaseCreatedAt
+            inventoryComponentCount undeclaredComponentCount selfComponentCount selfUndeclaredComponentCount
+            releaseCreatedAt
         }
     }
 `
@@ -147,6 +155,21 @@ export function stagedReason (row: any): string {
         return 'Component not found in the analysed SBOM; a BOM document on this release could not be analysed'
     }
     return GATE_RULE_LABELS[row.gateRule] || row.gateRule || '-'
+}
+
+/**
+ * SAFE-72: the note on a proposal whose level a reviewer rejected on an earlier version of the same
+ * package; null when the row carries none.
+ */
+export function rejectedOnOtherVersionText (row: any): string | null {
+    const hint = row?.rejectedOnOtherVersion
+    if (!hint) return null
+    const l = hint.level
+    const v = hint.version
+    const n = hint.otherVersionCount
+    if (n === 1) return `Level ${l} was rejected on version ${v} and 1 other version.`
+    if (n >= 2) return `Level ${l} was rejected on version ${v} and ${n} other versions.`
+    return `Level ${l} was rejected on version ${v}.`
 }
 
 /** Shown wherever accepted levels are displayed. */

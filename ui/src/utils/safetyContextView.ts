@@ -66,8 +66,9 @@ export const UNRANKED_SCHEME_TEXT = 'unranked scheme'
 // The stored key of a custom scheme: "CUSTOM:" plus its name, as the safety context import writes it.
 export const CUSTOM_SCHEME_PREFIX = 'CUSTOM:'
 
-/** One line of the summary card for one SafetyLevelSummary entry. */
-export function summaryLine (s: any): string {
+/** One line of the summary card for one SafetyLevelSummary entry. On a release that is not a product
+ *  (productView false) the ranked form leaves out the release count, which is always 1 there. */
+export function summaryLine (s: any, productView: boolean = true): string {
     const unranked: string[] = s?.unrankedLevels || []
     if (s?.level == null && String(s?.schemeKey).startsWith(CUSTOM_SCHEME_PREFIX)) {
         return unranked.length
@@ -76,14 +77,22 @@ export function summaryLine (s: any): string {
     }
     if (s?.level == null) return `${s?.schemeKey}: cannot be ranked (${unranked.join(', ')})`
     const n = s.releaseCount ?? 0
-    let line = `${s.schemeKey}: ${s.level} (${n} ${n === 1 ? 'release' : 'releases'})`
+    let line = productView === false
+        ? `${s.schemeKey}: ${s.level}`
+        : `${s.schemeKey}: ${s.level} (${n} ${n === 1 ? 'release' : 'releases'})`
     if (s.fromCarriedOnly) line += ' - carried from a previous package version'
     if (unranked.length) line += `; also cannot be ranked: ${unranked.join(', ')}`
     return line
 }
 
-/** The summary card's text when the summary is empty. */
-export function emptySummaryText (complete: boolean): string {
+/** The summary card's text when the summary is empty; a release that is not a product (productView false) has
+ *  its own texts. */
+export function emptySummaryText (complete: boolean, productView: boolean = true): string {
+    if (productView === false) {
+        return complete
+            ? 'No safety integrity levels apply to this release.'
+            : 'No safety integrity levels are shown, but the levels of this release are incomplete: some may be missing.'
+    }
     return complete
         ? 'No safety integrity levels apply to this product release or its component releases.'
         : 'No safety integrity levels are visible to you.'
@@ -151,9 +160,51 @@ export function undeclaredCountText (v: any): string | null {
     const n = v?.undeclaredComponentCount
     if (!isCount(m) || !isCount(n) || m <= 0) return null
     let text = `${n} of ${m} ${m === 1 ? 'component' : 'components'} ${n === 1 ? 'declares' : 'declare'} no safety level`
+    text += selfCountLabel(v)
     if ((v.incompleteReasons || []).includes('INVENTORY_NOT_ANALYSABLE')) text += '; ' + NOT_ANALYSABLE_COUNT_QUALIFIER
     return text
 }
+
+/**
+ * The label after "no safety level" naming the release's own SBOM entries among the n undeclared packages
+ * (k = selfComponentCount, u = selfUndeclaredComponentCount). Empty when no own entry is among the n (u = 0), and
+ * whenever a count is missing, not a finite number or out of range: a label is left out rather than wrong.
+ */
+export function selfCountLabel (v: any): string {
+    const m = v?.inventoryComponentCount
+    const n = v?.undeclaredComponentCount
+    const k = v?.selfComponentCount
+    const u = v?.selfUndeclaredComponentCount
+    if (!isCount(m) || !isCount(n) || !isCount(k) || !isCount(u)) return ''
+    if (k <= 0 || u <= 0 || u > k || u > n || k > m) return ''
+    const product = v.productView === true
+    if (k === 1) return product ? ' (incl. 1 entry for a component release)' : ' (incl. this release)'
+    const whose = product ? 'component releases' : 'this release'
+    return u === k ? ` (incl. ${k} entries for ${whose})` : ` (incl. ${u} of the ${k} entries for ${whose})`
+}
+
+/** The help of each proposal Change value, shown on hover or tap; the tag keeps the raw value. */
+export const LEVEL_CHANGE_HELP: Record<string, string> = {
+    NEW: 'New: no current level of this package was found to compare with.',
+    UNCHANGED: 'Unchanged: the same level as the current one.',
+    UPGRADE: 'Raised: higher than the current level.',
+    DOWNGRADE: 'Lower than the current level: always staged for review; accepting it needs a comment.',
+    UNCOMPARABLE: 'Not comparable with the current level (a custom scheme, unrecognised level text or an ASIL'
+        + ' decomposition): always staged for review; accepting it needs a comment.'
+}
+
+/** The help of a PENDING proposal status, shown on hover or tap. */
+export const PENDING_HELP = 'Pending: waiting for a reviewer to accept or reject it. It does not count on the Safety'
+    + ' Context tab until it is accepted.'
+
+/** The help beside the proposals' Why column title. */
+export const WHY_HELP = 'Why the level was staged for review (held until a reviewer accepts or rejects it) or accepted'
+    + ' automatically. "Staged by the upload\'s import mode" means the upload asked for every level to be reviewed.'
+
+/** SAFE-72: the help beside the note that a level was rejected on an earlier version of the same package. */
+export const REJECTED_OTHER_VERSION_HELP = 'A reviewer rejected this level for an earlier version of the same package,'
+    + ' and that rejection still holds there. It does not change how this version is decided: each package version is'
+    + ' reviewed on its own. Only rejections you can read are counted.'
 
 /** The line under the table when the server holds more rows than it sent; null otherwise. */
 export function showingText (received: number, totalRows: number | null | undefined): string | null {
