@@ -218,8 +218,8 @@ export function teaPublishConfirm (view: any, names: TeaPublishNames,
             + profileSourceText(view, names?.perspectives || {}) + '.',
     ]
     parts.push(isPublic
-        ? 'Visibility is PUBLIC: anyone who knows the URL can read it without authentication: ' + teaPublicUrlText(view)
-        : 'Visibility: PRIVATE: readable with an external key that covers this ' + kindWord(view) + '.')
+        ? 'Public: anyone who has the link can read it without signing in: ' + teaPublicUrlText(view)
+        : 'Private: only an external key that covers this ' + kindWord(view) + ' can read it.')
     const cascade = cascadePart(view, partial)
     if (cascade) parts.push(cascade.text)
     const listed = withoutSbom || []
