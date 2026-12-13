@@ -382,7 +382,7 @@ The first is for a user, the second for a FREEFORM or USER key. The answer carri
 
 ### Downloading a version as one zip
 
-On the release page's Regulatory tab every version of a package has **Download zip**. The zip holds the files of that version as they are pinned, each under a name that starts with the component name, the release version, the kind and the version number: the files for the submission under `fda/`, and under `internal/` the manifest (`manifest.json`), its check file (`manifest.sha256`), the files that are for your own records, the record of review as HTML and as JSON, an index of the zip (`zip-index.json`) and `README.txt`, which names every file and says how to check it. The zip of a version is made each time it is asked for; the pinned files in it are byte for byte the stored ones.
+On the release page's Regulatory tab every version of a package has **Download zip**. The zip holds the files of that version as they are pinned, each under a name that starts with the component name, the release version, the kind and the version number: the files for the submission under `fda/`, and under `internal/` the manifest (`manifest.json`), its check file (`manifest.sha256`), the files that are for your own records, the record of review as HTML and as JSON, an index of the zip (`zip-index.json`) and `README.txt`, which names every file and says how to check it. The zip of a version is made each time it is asked for; the pinned files in it are byte for byte the stored ones. `README.txt` is stored with the version too, at Finalize (or, for a version made before ReARM stored READMEs, at its first download), so every download of a version carries the same README.
 
 ```
 GET <your ReARM URL>/api/manual/v1/submission/<submission uuid>/version/<version number>/zip
@@ -442,7 +442,7 @@ The check passes when all three are true:
 2. The sha256 in `internal/manifest.sha256` equals the manifest sha256 ReARM shows for this package version: on the release page's Regulatory tab, beside **Download manifest** ("manifest sha256") and in the version table. Without this comparison the line shows only that the files in the folder agree with the manifest in the folder, not that they come from ReARM.
 3. Each file of `fda/`, and each file of `internal/` other than the six the line leaves out, has a line that starts with `OK`, and no line starts with `FAILED`.
 
-A pass shows that the content of each of those files is the content of a part of the record. It does not show that a file is under its own name: the line compares content, not names. The README, the check file, the index and the two record-of-review files are made when the zip is made and are not checked by this line. A draft zip has no manifest and no such line.
+A pass shows that the content of each of those files is the content of a part of the record. It does not show that a file is under its own name: the line compares content, not names. The check file, the index and the two record-of-review files are made when the zip is made, and the README is stored with the version; none of them is checked by this line. A draft zip has no manifest and no such line.
 
 ### Printing the statement and the summary
 
