@@ -318,6 +318,13 @@ function kindTag (row: RefLink): VNodeChild {
         : h(NTag, { size: 'small', type: 'info', title, 'data-testid': 'reference-kind-branch' }, () => word)
 }
 
+/** The tag of a link whose branch or feature set is archived: the link still shows, and says where it comes from. */
+function archivedBranchTag (row: RefLink): VNodeChild {
+    return row.sourceBranch?.status === ComponentStatus.ARCHIVED
+        ? h(NTag, { size: 'small', 'data-testid': 'reference-archived-branch' }, () => 'archived')
+        : null
+}
+
 /** The mark of a link that is not this release's, titled with the rule of its own kind. */
 function supersessionMark (row: RefLink): VNodeChild {
     const text = supersessionText(row)
@@ -343,7 +350,7 @@ function mainCell (s: Section, row: RefLink): VNodeChild {
     const parts: VNodeChild[] = []
     const fromBranch = startsAtBranch(row)
     if (s.key === 'describes') {
-        if (fromBranch && !branchMode.value) parts.push(kindTag(row))
+        if (fromBranch && !branchMode.value) parts.push(kindTag(row), archivedBranchTag(row))
         parts.push(componentLink(row.targetComponent, row.org, 'reference-component-link'))
         if (row.targetComponent?.status === ComponentStatus.ARCHIVED) parts.push(h(NTag, { size: 'small', 'data-testid': 'reference-archived-component' }, () => 'archived'))
         if (row.targetMode === TargetMode.RANGE) {
@@ -361,7 +368,7 @@ function mainCell (s: Section, row: RefLink): VNodeChild {
         parts.push(componentLink(row.sourceComponent, row.org, 'reference-component-link'))
         parts.push(...identifierTags(row.sourceComponent))
         if (fromBranch) {
-            parts.push(kindTag(row))
+            parts.push(kindTag(row), archivedBranchTag(row))
             if (row.source) {
                 parts.push(releaseLink(row.source, 'reference-release-link'), lifecycleOf(row.source))
                 parts.push(h('span', { 'data-testid': 'reference-via' }, viaText(row)))
