@@ -1,7 +1,7 @@
 <template>
     <div class="release-reference-form" data-testid="reference-form">
         <n-form label-placement="top" :show-feedback="false">
-            <n-form-item label="Type">
+            <n-form-item v-if="!branchMode" label="Type">
                 <n-radio-group :value="type" name="referenceType" data-testid="reference-type" @update:value="onType">
                     <n-radio v-for="o in REFERENCE_TYPE_OPTIONS" :key="o.value" :value="o.value" :label="o.label" />
                 </n-radio-group>
@@ -20,6 +20,14 @@
                         @update:value="onTargetComponent"
                     />
                 </div>
+            </n-form-item>
+            <n-form-item v-if="branchMode" label="Follows the newest release that has reached">
+                <n-select
+                    :value="minLifecycle"
+                    :options="MIN_LIFECYCLE_OPTIONS"
+                    data-testid="reference-min-lifecycle"
+                    @update:value="(v: string) => { minLifecycle = v }"
+                />
             </n-form-item>
             <n-form-item v-if="type !== ReferenceType.DERIVED_FROM" label="Target mode">
                 <n-radio-group :value="mode" name="referenceTargetMode" data-testid="reference-mode" @update:value="onMode">
@@ -42,7 +50,7 @@
                     <n-select
                         :value="targetRelease"
                         :options="candidates"
-                        :disabled="!branch"
+                        :disabled="!branch && !targetRelease"
                         :loading="candidatesLoading"
                         filterable
                         placeholder="Choose a release"
@@ -81,11 +89,11 @@
                 />
             </n-form-item>
         </n-form>
-        <n-alert v-if="replaced" type="info" :show-icon="false" data-testid="reference-replace-notice">{{ replaceNotice(replaced) }}</n-alert>
+        <n-alert v-if="replaced" type="info" :show-icon="false" data-testid="reference-replace-notice">{{ branchMode ? branchReplaceNotice(replaced) : replaceNotice(replaced) }}</n-alert>
         <n-alert v-if="error !== null" type="error" :show-icon="false" data-testid="reference-form-error">{{ error }}</n-alert>
         <div class="reference-form-actions">
             <n-button type="primary" :disabled="!submittable" :loading="pending" data-testid="reference-submit" @click="submit">
-                {{ replaced ? 'Replace range' : 'Add link' }}
+                {{ replaced ? (branchMode ? 'Replace link' : 'Replace range') : 'Add link' }}
             </n-button>
         </div>
     </div>
@@ -103,18 +111,25 @@ import { NAlert, NButton, NForm, NFormItem, NInput, NRadio, NRadioGroup, NSelect
 import graphqlClient from '@/utils/graphql'
 import graphqlQueries from '@/utils/graphqlQueries'
 import {
-    NOTE_MAX_LENGTH, PIN_CANDIDATES_LIMIT, RANGE_EXAMPLE_BOUNDED, RANGE_EXAMPLE_STANDING, RANGE_HELP, RANGE_MAX_LENGTH,
+    DEFAULT_MIN_LIFECYCLE, MIN_LIFECYCLE_OPTIONS, NOTE_MAX_LENGTH, PIN_CANDIDATES_LIMIT, RANGE_EXAMPLE_BOUNDED, RANGE_EXAMPLE_STANDING, RANGE_HELP, RANGE_MAX_LENGTH,
     REFERENCE_TYPE_OPTIONS, ReferenceType, STALE_REASONS, TARGET_KIND_OPTIONS, TARGET_MODE_OPTIONS, TargetKind, TargetMode,
-    canSubmit, createInput, effectiveMode, pinCandidateOptions, plainText, refusalOf, replaceNotice, replacedLink, targetOptions,
+    branchReplaceNotice, canSubmit, createInput, effectiveMode, pinCandidateOptions, plainText, refusalOf, replaceNotice, replacedLink, targetOptions,
     type ReferenceForm, type RefLink, type TargetKindName
 } from '@/utils/releaseReferences'
 
 const props = defineProps<{
     orgUuid: string
-    sourceRelease: string
+    sourceRelease?: string
+    /** A branch form (the page of a branch or feature set) makes a link that follows the branch. */
+    sourceBranch?: string | null
     sourceComponent: any
     outgoing: RefLink[]
-    preset?: { targetComponent: { uuid: string, type?: string | null }, targetRange: string } | null
+    preset?: {
+        targetComponent: { uuid: string, type?: string | null }
+        targetRange: string
+        targetRelease?: { uuid: string, version?: string | null } | null
+        minLifecycle?: string | null
+    } | null
 }>()
 const emit = defineEmits<{ (e: 'saved'): void, (e: 'stale'): void }>()
 
@@ -122,15 +137,21 @@ const store = useStore()
 const RANGE_HELP_PARTS = RANGE_HELP.split('`')
 
 const preset = props.preset ?? null
+const branchMode = computed(() => !!props.sourceBranch)
+const minLifecycle = ref<string>(preset?.minLifecycle || DEFAULT_MIN_LIFECYCLE)
 const type = ref<string>(ReferenceType.DESCRIBES)
 const targetKind = ref<TargetKindName>(preset?.targetComponent?.type === TargetKind.PRODUCT ? TargetKind.PRODUCT : TargetKind.COMPONENT)
 const targetComponent = ref<string | null>(preset?.targetComponent?.uuid ?? null)
-const mode = ref<string>(preset ? TargetMode.RANGE : TargetMode.PIN)
+// A preset with a pinned release (Change of a branch link that pins one) shows that release as the only
+// choice until another branch is picked; a preset with a range is a range.
+const presetPin = preset?.targetRelease ?? null
+const mode = ref<string>(preset && !presetPin ? TargetMode.RANGE : TargetMode.PIN)
 const branch = ref<string | null>(null)
-const targetRelease = ref<string | null>(null)
+const targetRelease = ref<string | null>(presetPin?.uuid ?? null)
 const targetRange = ref<string>(preset?.targetRange ?? '')
 const note = ref<string>('')
-const candidates = ref<Array<{ label: string, value: string }>>([])
+const candidates = ref<Array<{ label: string, value: string }>>(
+    presetPin ? [{ label: plainText(presetPin.version), value: presetPin.uuid }] : [])
 const candidatesLoading = ref(false)
 const pending = ref(false)
 const error = ref<string | null>(null)
@@ -140,7 +161,9 @@ let unmounted = false
 
 const sentMode = computed(() => effectiveMode({ type: type.value, mode: mode.value }))
 const form = computed<ReferenceForm>(() => ({
-    sourceRelease: props.sourceRelease,
+    sourceRelease: props.sourceRelease ?? '',
+    sourceBranch: props.sourceBranch ?? null,
+    minLifecycle: props.sourceBranch ? minLifecycle.value : null,
     type: type.value,
     targetComponent: targetComponent.value,
     mode: mode.value,

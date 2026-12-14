@@ -42,6 +42,9 @@
                 <n-icon @click="showFeatureSetParticipationModal = true" class="clickable" :title="'Feature Sets Including This ' + words.branchFirstUpper" size="24" style="margin-left: 4px;">
                     <Eye />
                 </n-icon>
+                <n-icon v-if="isDocumentRelease(branchData.componentDetails)" @click="showReleaseReferencesModal = true" class="clickable" :title="'Links Of This ' + words.branchFirstUpper" size="24" style="margin-left: 4px;">
+                    <Link />
+                </n-icon>
             </div>
         </div>
         <n-modal
@@ -103,6 +106,19 @@
                 :branchUuid="branchData.uuid"
                 :branchName="branchData.name"
                 :componentName="branchData.componentDetails.name"
+            />
+        </n-modal>
+        <n-modal
+            v-model:show="showReleaseReferencesModal"
+            preset="dialog"
+            :show-icon="false"
+            style="width: 90%"
+        >
+            <release-references-panel
+                :branch-uuid="branchData.uuid"
+                :org-uuid="branchData.org"
+                :component="branchData.componentDetails"
+                :writable="isWritable"
             />
         </n-modal>
         <n-modal
@@ -457,13 +473,15 @@ import ReleaseView from './ReleaseView.vue'
 import SideBySide from './SideBySide.vue'
 import LinkVcs from './LinkVcs.vue'
 import FeatureSetParticipation from './FeatureSetParticipation.vue'
+import ReleaseReferencesPanel from './ReleaseReferencesPanel.vue'
+import { isDocumentRelease } from '@/utils/releaseReferences'
 import AutoIntegratePreviewPanel from './AutoIntegratePreviewPanel.vue'
 import commonFunctions from '../utils/commonFunctions'
 import { componentPageWritable } from '@/utils/componentWrite'
 import gql from 'graphql-tag'
 import graphqlClient from '../utils/graphql'
 import graphqlQueries from '../utils/graphqlQueries'
-import { Edit, Eye, X, QuestionMark, CirclePlus, Tool, ArrowForward, LayoutColumns, Filter, Copy, Trash, Check, TrendingUp, Package, Refresh, Lock, LockOpen, ListSearch } from '@vicons/tabler'
+import { Edit, Eye, X, QuestionMark, CirclePlus, Tool, ArrowForward, LayoutColumns, Filter, Copy, Trash, Check, TrendingUp, Package, Refresh, Lock, LockOpen, ListSearch, Link } from '@vicons/tabler'
 import constants from '@/utils/constants'
 import { ReleaseVulnerabilityService } from '@/utils/releaseVulnerabilityService'
 import VulnerabilityModal from '@/components/VulnerabilityModal.vue'
@@ -529,6 +547,7 @@ const showAddComponentModal: Ref<boolean> = ref(false)
 const showEditComponentModal: Ref<boolean> = ref(false)
 const showCreateReleaseModal: Ref<boolean> = ref(false)
 const showFeatureSetParticipationModal: Ref<boolean> = ref(false)
+const showReleaseReferencesModal: Ref<boolean> = ref(false)
 const showPatternPreviewModal: Ref<boolean> = ref(false)
 const patternPreviewData: Ref<any[]> = ref([])
 const selectNewVcsRepo = ref(false)
