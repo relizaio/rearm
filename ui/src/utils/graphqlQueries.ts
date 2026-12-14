@@ -1947,6 +1947,7 @@ const BRANCH_GQL_DATA = `
         nature
         resourceGroup
         versionType
+        identifiers { idType idValue }
     }
     status
     type
@@ -2636,6 +2637,11 @@ const RELEASE_REFERENCE_LINK_FIELDS = `
     targetRelease { uuid version lifecycle createdDate }
     targetRange
     rangeExtent
+    sourceKind
+    sourceBranch { uuid name type status }
+    minLifecycle
+    supersession
+    supersededBy { uuid version lifecycle createdDate }
 `
 
 const RELEASE_REFERENCES_OF_RELEASE = gql`
@@ -2649,6 +2655,15 @@ query ReleaseReferencesOfRelease($releaseUuid: ID!) {
     }
     derivedBy: releaseReferencesToRelease(releaseUuid: $releaseUuid, type: DERIVED_FROM) {
         ${RELEASE_REFERENCE_LINK_FIELDS}
+    }
+}`
+
+// TPF-378 (TPF-352 child 3): the links that start at one branch or feature set, for its page.
+const RELEASE_REFERENCES_OF_BRANCH = gql`
+query ReleaseReferencesOfBranch($branchUuid: ID!) {
+    outgoing: releaseReferencesOfSourceBranch(branchUuid: $branchUuid, status: ACTIVE) {
+        ${RELEASE_REFERENCE_LINK_FIELDS}
+        scope { state tested total noOrder releases { uuid version lifecycle createdDate } }
     }
 }`
 
@@ -2762,6 +2777,7 @@ export default {
     ReleasesByDateRangeAndPerspectiveGqlWithoutBomScan: RELEASES_BY_DATE_RANGE_AND_PERSPECTIVE_GQL_WITHOUT_BOM_SCAN,
     SingleReleaseProductGqlWithoutBomScan: SINGLE_RELEASE_PRODUCT_GQL_WITHOUT_BOM_SCAN,
     ReleaseReferencesOfReleaseGql: RELEASE_REFERENCES_OF_RELEASE,
+    ReleaseReferencesOfBranchGql: RELEASE_REFERENCES_OF_BRANCH,
     CreateReleaseReferenceGql: CREATE_RELEASE_REFERENCE,
     ArchiveReleaseReferenceGql: ARCHIVE_RELEASE_REFERENCE,
     ReleaseReferencePinCandidatesGql: RELEASE_REFERENCE_PIN_CANDIDATES,

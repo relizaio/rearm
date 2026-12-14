@@ -74,6 +74,19 @@ There are two types of link:
 | **Describes** | This document release describes the target, as a threat model or a system model describes a software release | One release, or a version range over the releases of one component or product |
 | **Derived from** | This document release was made from the target, as a threat model is written against one release of the system model | One release |
 
+### Links that follow a branch or feature set {#branch-links}
+
+A **Describes** link starts either at one release of the document or at a branch of the document's component (on a product: a feature set).
+
+- A release link is the record of exactly this release: it says that this release of the document describes the target, and it stays with that release.
+- A branch link is always the current one: it stands for the newest release of the branch that has reached the lifecycle chosen on the link. When a newer release reaches that lifecycle, the link moves to it by itself. No history of what a branch link resolved to is kept.
+
+The lifecycle is **Assembled** unless another is chosen; **Draft**, **Ready to ship** and **General availability** are the other choices. A release has reached a lifecycle when it is at that lifecycle or at a later one. A cancelled, rejected or pending release never counts. A release past general availability still counts. While no release of the branch has reached the lifecycle, the link describes nothing. "Newest" is the release created last, not the highest version: when older versions are added to a branch later, add them in order, keep them below the chosen lifecycle, or use a release link.
+
+A branch link and a release link from the same branch may describe the same target; both are shown. A **Derived from** link always starts at one release.
+
+Add a branch link on the page of the branch or feature set: the link icon opens its links. To change the range or the lifecycle, click **Change** and save; the old link is archived and the new one takes its place.
+
 ### Where links show {#where-links-show}
 
 Every release page has a **References** tab. It holds up to four lists:
@@ -86,6 +99,12 @@ Every release page has a **References** tab. It holds up to four lists:
 | **Described by** | The document releases that describe this one, by pin or by range |
 
 **Described by** shows on every release, so the page of a software release names the documents that describe it. The other three lists show on releases of a component that carries a **Specification** or **Compliance document** identifier, and elsewhere only when they are not empty.
+
+A link that follows a branch is marked with the branch or feature set it comes from; under **Described by** it shows the release it stands for now, "via feature set X".
+
+A link is marked "superseded by release N" on a release once a newer release of the same branch has reached the link's lifecycle; N is the newest such release. For a release link that lifecycle is always Assembled: the link stays with its release and keeps the mark. For a branch link it is the lifecycle chosen on the link: the link has moved to release N.
+
+With a lifecycle other than Assembled the two kinds can differ on the same release. Take a branch link with General availability chosen, release 1.0.0 at General availability and a newer release 1.1.0 that is only Assembled. The branch link still stands for 1.0.0 and shows there without a mark; on 1.1.0 it shows as "not in effect for this release". A release link of 1.0.0 is already marked "superseded by release 1.1.0".
 
 ### Who may add, archive and see links {#link-permissions}
 
@@ -160,7 +179,7 @@ All names here are made up. A team ships a software product, Storefront, version
 
 **5. What then shows.** On the **References** tab of Storefront 2.3.0, **Described by** lists all three documents: the system model and the account recovery threat model by range, the checkout threat model by pin. When Storefront 2.4.0 is released, the system model and the account recovery threat model describe it without anyone doing anything; the checkout threat model does not, because its link is pinned to 2.3.0. When Storefront 3.0.0 is released, only the system model describes it. On Storefront system model 1.0.0, **Derived by** lists the two threat models.
 
-**6. A new revision.** The checkout threat model is revised. The team creates release 1.1.0 of its component and attaches the revised file, with the same `serialNumber` and `version` 2. A link belongs to the release it was added on, so release 1.1.0 starts without links: the team adds its **Describes** and **Derived from** links again, and bundles release 1.1.0 into a new release of Storefront security models.
+**6. A new revision.** The checkout threat model is revised. The team creates release 1.1.0 of its component and attaches the revised file, with the same `serialNumber` and `version` 2. A link belongs to the release it was added on, so release 1.1.0 starts without links: the team adds its **Describes** and **Derived from** links again, and bundles release 1.1.0 into a new release of Storefront security models. With a link from the feature set instead, left at the default lifecycle, Assembled, release 1.1.0 would take the link over as soon as it reaches Assembled, and release 1.0.0 would show it as superseded by release 1.1.0.
 
 ## Merged SBOMs and delivery over TEA {#delivery-over-tea}
 
@@ -183,13 +202,13 @@ Release references are not served over TEA.
 - ReARM stores the documents as files. Of a CycloneDX 2.0 file it reads the format, `specVersion`, `serialNumber` and `version` and nothing else: the content is not interpreted and not validated against the schema.
 - BOM-Links inside a document are not resolved, and ReARM makes no link from what a document says. Every **Describes** and **Derived from** link is added by hand.
 - Links are information only. No approval policy reads them, and nothing checks that a document matches the software it describes.
-- A link belongs to the release it was added on. A new release of the document starts without links.
+- A release link belongs to the release it was added on: a new release of the document starts without release links. A branch link follows the newest release that has reached its lifecycle instead, and ReARM keeps no history of which release it stood for earlier.
 - Links are added, read and archived in the UI by signed-in users. There is no ReARM CLI command for links, and API keys cannot read or write them.
 - Links are not served over TEA.
 - CycloneDX 2.0 files are left out of merged SBOMs and of the aggregated SBOMs published over TEA, for now.
 - A release that holds only such files is not published by automatic publication (the TEA Publish action). It is published only by a publish that names `PUBLISH_WITHOUT_AGGREGATE`, from the release page or through the API, and its files are published only as raw files under **All artifacts**.
 - The kind of a component cannot be changed after creation.
-- A document release holds at most 200 live links, of which at most 10 are ranges. One release can be the pinned target of at most 500 live links, and one component or product the target of at most 500 live ranges of each type.
+- A document release holds at most 200 live links, of which at most 10 are ranges. One release can be the pinned target of at most 500 live links, and one component or product the target of at most 500 live ranges of each type. A branch or feature set holds at most 200 live links of its own, of which at most 10 are ranges.
 - For a target with more than 10,000 releases, a range is tested against the newest 10,000 only. The list of releases inside a range shows the newest 200.
 
 ## Breaking change: compliance document values {#breaking-change-compliance-document-values}
