@@ -114,7 +114,9 @@ const AGENT_TASK_SELECTION = `
     requireHumanReview
     assignment { session agent role assignedAt promptVersion }
     stale { rule since minutes message }
-    signOffs { role roleUuid agent session assignedAt signedOffAt outcome note noSplit promptVersion reviewedBy { kind uuid name } outputs reviewedInputs { release specification round promotedTo } refusedPromotions { release specification round reason } usage { inputTokens outputTokens cacheReadTokens cacheWriteTokens requests turns reports derivedCostMicros costComplete } }
+    notTaken { reason role queuedSince barStands lastSignOffRole lastSignOffAt alertedAt message }
+    sameAgentAllowance { role roleUuid agent againstSignedOffAt grantedBy { kind uuid name } grantedAt reason }
+    signOffs { role roleUuid agent session assignedAt signedOffAt outcome note noSplit promptVersion reviewedBy { kind uuid name } sameAgentAllowance { role roleUuid agent againstSignedOffAt grantedBy { kind uuid name } grantedAt reason } outputs reviewedInputs { release specification round promotedTo } refusedPromotions { release specification round reason } usage { inputTokens outputTokens cacheReadTokens cacheWriteTokens requests turns reports derivedCostMicros costComplete } }
     returns { role agent session reason description returnedAt outputs usage { inputTokens outputTokens cacheReadTokens cacheWriteTokens requests turns reports derivedCostMicros costComplete } }
     designCheckpoint { reachedAt afterRole beforeRole design state settledBy { kind uuid name } settledAt note }
     designCheckpointWaiver { bySession byAgent role roleUuid at designRound note standing }
@@ -3869,6 +3871,21 @@ const storeObject : any = {
                 fetchPolicy: 'no-cache'
             })
             return response.data.agentTaskUnassign
+        },
+        /**
+         * A person with write on the board lets the agent of the last sign-off take the task's role again, past the
+         * same-agent rule (task TPF-390). The reason is required; the server refuses with its own words.
+         */
+        async agentTaskAllowSameAgent (context: any, payload: { taskUuid: string, reason: string }) {
+            const response = await graphqlClient.mutate({
+                mutation: gql`
+                    mutation agentTaskAllowSameAgent($taskUuid: ID!, $reason: String!) {
+                        agentTaskAllowSameAgent(taskUuid: $taskUuid, reason: $reason) { uuid status role }
+                    }`,
+                variables: payload,
+                fetchPolicy: 'no-cache'
+            })
+            return response.data.agentTaskAllowSameAgent
         },
         async agentTaskRequireHumanReview (context: any, payload: { taskUuid: string, value: boolean }) {
             const response = await graphqlClient.mutate({

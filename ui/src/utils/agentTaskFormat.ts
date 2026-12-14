@@ -2,6 +2,7 @@
 // components (components/task/*). Kept here rather than in one component so the page and the
 // drawer cannot drift apart on how a time, a duration or a task's label reads.
 import { statusWord, triggerWord } from './agentWords'
+import { actorLabel } from './agentActors'
 import { investigationRequiredRoles, isInvestigation } from './agentInvestigation'
 import { checkpointPhase, compareHopTimes } from './agentTaskLabels'
 
@@ -184,14 +185,29 @@ export function taskPagePath (uuid: string): string {
  * person's action, or routing before notes were kept -- read as before.
  */
 export function statusRowWords (c: { from?: string | null, to?: string | null, trigger?: string | null,
-    actor?: { kind?: string | null, name?: string | null } | null, note?: string | null }):
-    { arrow: string, routing: string | null, trigger: string } {
+    actor?: { kind?: string | null, uuid?: string | null, name?: string | null } | null, note?: string | null }):
+    { arrow: string, routing: string | null, trigger: string, allowance: string | null } {
     const byRouting = c.actor?.kind === 'SYSTEM' && c.actor?.name === 'routing'
+    const allowed = c.trigger === ALLOW_SAME_AGENT_TRIGGER
     return {
         arrow: `${c.from ? statusWord(c.from) : '·'} → ${statusWord(c.to)}`,
         routing: byRouting && c.note ? `routing: ${c.note}` : null,
-        trigger: triggerWord(c.trigger),
+        trigger: allowed ? SAME_AGENT_ALLOWED : triggerWord(c.trigger),
+        allowance: allowed ? allowanceRowWords(c) : null,
     }
+}
+
+/** The words of a sign-off or status row made under the same-agent allowance (task TPF-390). */
+export const SAME_AGENT_ALLOWED = 'same agent allowed'
+/** The status trigger of a same-agent allowance (task TPF-390): a QUEUED to QUEUED row with the actor and the note. */
+export const ALLOW_SAME_AGENT_TRIGGER = 'ALLOW_SAME_AGENT'
+
+/** "same agent allowed by <actor>: <note>", the allowance row's whole sentence (task TPF-390). */
+function allowanceRowWords (c: { actor?: { kind?: string | null, uuid?: string | null, name?: string | null } | null,
+    note?: string | null }): string {
+    const by = actorLabel(c.actor)
+    const head = by ? `${SAME_AGENT_ALLOWED} by ${by}` : SAME_AGENT_ALLOWED
+    return c.note ? `${head}: ${c.note}` : head
 }
 
 /**

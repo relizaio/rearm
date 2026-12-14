@@ -89,7 +89,8 @@ describe('agentTaskFormat', () => {
         const routing = { kind: 'SYSTEM', name: 'routing' }
         expect(statusRowWords({ from: 'QUEUED', to: 'QUEUED', trigger: 'AUTHORIZE', actor: routing,
             note: 'review items decided; back to designer' }))
-            .toEqual({ arrow: 'queued → queued', routing: 'routing: review items decided; back to designer', trigger: 'authorize' })
+            .toEqual({ arrow: 'queued → queued', routing: 'routing: review items decided; back to designer', trigger: 'authorize',
+                allowance: null })
         expect(statusRowWords({ from: 'QUEUED', to: 'QUEUED', trigger: 'AUTHORIZE', actor: routing, note: null }).routing)
             .toBeNull()
         expect(statusRowWords({ from: 'PENDING_INTAKE', to: 'QUEUED', trigger: 'AUTHORIZE',
