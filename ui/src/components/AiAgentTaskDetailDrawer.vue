@@ -17,6 +17,8 @@
                 </div>
                 <n-alert v-else-if="loadError" type="warning" :bordered="false" data-testid="drawer-load-error">{{ loadError }}</n-alert>
                 <template v-else>
+                    <task-not-taken :task="task" :can-operate="canOperate(board)"
+                                    @allow-same-agent="p => emit('allow-same-agent', p)"/>
                     <task-header :task="task" :tasks="tasks" :roles="roles" :priority-levels="priorityLevels" questions-on-page
                                  :can-operate="canOperate(board)" :board="board"
                                  @human-review="p => emit('human-review', p)"
@@ -49,6 +51,7 @@ import { RouterLink } from 'vue-router'
 import { NAlert, NDrawer, NDrawerContent, NSpin } from 'naive-ui'
 import TaskActions from './task/TaskActions.vue'
 import TaskHeader from './task/TaskHeader.vue'
+import TaskNotTaken from './task/TaskNotTaken.vue'
 import TaskOpenQuestions from './task/TaskOpenQuestions.vue'
 import TaskSummary from './task/TaskSummary.vue'
 import TaskTitle from './task/TaskTitle.vue'
@@ -96,6 +99,7 @@ const emit = defineEmits<{
     (e: 'declare-delivery', p: { task: any, unit: string, commit: string | null, outcome: string, note: string | null }): void
     (e: 'operator-hold', p: { task: any, reason: string }): void
     (e: 'unassign', p: { task: any, reason: string }): void
+    (e: 'allow-same-agent', p: { task: any, reason: string }): void
 }>()
 </script>
 
