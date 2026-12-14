@@ -8,6 +8,7 @@ import { resolve } from 'node:path'
 import { PATCH_DISPOSITION_OPTIONS, RESIDUAL_RISK_OPTIONS, UPDATE_PLAN_LOCKED_NOTE } from '@/constants/vulnAnalysis'
 import { FIELD_HELP } from '@/constants/vulnAnalysisFieldHelp'
 import { BANNED_WORD_EXEMPTIONS } from './bannedWords'
+import { PROSE_SLOT_LABELS } from './addendumDocument'
 
 const DOCS = resolve(__dirname, '../../../documentation_site/docs')
 const doc = (f: string): string => readFileSync(resolve(DOCS, 'workflows', f), 'utf8')
@@ -78,6 +79,20 @@ describe('Page B: validating ReARM for FDA (FDAW-214 T-17, T-21)', () => {
 })
 
 describe('Page A and the sidebar (FDAW-214 T-21)', () => {
+    it('FDAW-295: step 3 names the three labeling texts and where they are written', () => {
+        const step3 = pageA.split('\n## 3. ')[1].split('\n## ')[0]
+        for (const label of Object.values(PROSE_SLOT_LABELS)) expect(step3, label).toContain(label)
+        expect(step3).toContain('Submission and labeling text')
+    })
+
+    it('FDAW-295: step 6 gives the Review link rule of the readiness rows, not "every row"', () => {
+        const step6 = pageA.split('\n## 6. ')[1].split('\n## ')[0]
+        expect(step6).toContain('**Review**')
+        expect(step6).not.toContain('every row has')
+        expect(step6).toContain('every other row')
+        expect(step6).toContain('SBOM author and SBOM timestamp')
+    })
+
     it('Page A links Pages B, C and D', () => {
         for (const p of ['fda-validation-support', 'fda-residual-risk-and-update-plan', 'fda-record-of-review']) {
             expect(links(pageA, p), p).toBe(true)
