@@ -102,7 +102,9 @@ export function draftStaleBanner (draft: any): StaleBanner {
     const c = draft.changesSinceBuild
     if (c?.fingerprintEqual === true) return { kind: 'unchanged', text: STALE_UNCHANGED, labels: [] }
     const count = Number.isInteger(c?.count) && c.count > 0 ? c.count : 1
-    return { kind: 'changed', text: count + ' changes since this build', labels: movedLineLabels(c?.movedLines) }
+    // FDAW-101 P1: one change, two changes
+    return { kind: 'changed', text: count === 1 ? '1 change since this build' : count + ' changes since this build',
+        labels: movedLineLabels(c?.movedLines) }
 }
 
 export interface DraftButton { shown: boolean, disabled: boolean, title: string }
