@@ -4,6 +4,8 @@
              position, so the keyed v-if children and the keyless v-for fragments of the body collided (Vue warn
              Duplicate keys) when an answer with a message was followed by a CHECKED one. -->
         <div class="release-fda-check-stack">
+            <!-- r4 T-7: n-select is width 100% in naive-ui; a direct flex item needs a fixed width to stay on the
+                 button's row as it did inside n-space. -->
             <div class="release-fda-check-toolbar">
                 <n-button size="small" :loading="loading" data-testid="release-fda-check-rerun" @click="run(profileName)">
                     Check again
@@ -11,7 +13,7 @@
                 <n-select
                     v-if="check && check.profiles.length > 1"
                     size="small"
-                    style="min-width: 200px"
+                    style="width: 200px"
                     data-testid="release-fda-check-profile"
                     :value="profileName"
                     :options="check.profiles.map(p => ({ label: p, value: p }))"

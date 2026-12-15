@@ -83,6 +83,19 @@ describe('ReleaseFdaCheckPanel (FDAW-197 3.6)', () => {
         expect(w.find('[data-testid="release-fda-check-headline"]').text()).toContain('(profile beta)')
     })
 
+    it('r4 T-7: the profile select has a fixed 200px width and sits in the toolbar beside Check again', async () => {
+        answer(checked('alpha', ['alpha', 'beta']))
+        const w = await mountPanel()
+        const select = w.find('[data-testid="release-fda-check-profile"]')
+        expect(select.exists()).toBe(true)
+        const style = select.attributes('style') ?? ''
+        expect(style).toMatch(/(^|;|\s)width:\s*200px/)
+        expect(style).not.toContain('min-width')
+        const toolbar = w.find('.release-fda-check-toolbar')
+        expect(toolbar.find('[data-testid="release-fda-check-rerun"]').exists()).toBe(true)
+        expect(toolbar.find('[data-testid="release-fda-check-profile"]').exists()).toBe(true)
+    })
+
     it('with one profile there is no select', async () => {
         answer(checked())
         const w = await mountPanel()
