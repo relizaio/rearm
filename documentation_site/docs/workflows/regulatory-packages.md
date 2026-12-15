@@ -244,7 +244,7 @@ The **version switcher** above the version history picks the version shown: its 
 
 **Attached documents** lists the documents the package references (the raw artifacts part) apart from the generated files, each with its file name, media type, size, SHA-256 and a download. A version without one says "No attached documents in this version", or why they were left out.
 
-The **timeline** lists every act of the package, including the acts of drafts that were discarded, so a draft that never became a version still leaves its trace.
+The **timeline** lists every act of the package, including the acts of drafts that were discarded, so a draft that never became a version still leaves its trace. When the organization requires a second confirmer, the Confirm line is the first confirmation and the Finalize line of the person who finalized reads "(second confirmation)", for example "Finalized: v2 (second confirmation)".
 
 The organization's **Submissions** page (left navigation, shown while FDA premarket is offered to the organization) lists every package of the organization, newest activity first, 50 per page: one row per release and kind with its product, release, kind, version, state, sent day, FDA number and last activity, and one row per discarded draft, with who discarded it and why. It lists only packages of components you can read; the others are left out before the count, so the total is yours. Each release links to its package page at the version the row shows. On ReARM CE the page says that regulatory submissions are a ReARM Pro feature.
 

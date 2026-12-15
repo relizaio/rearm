@@ -50,6 +50,19 @@ describe('orgSubmissionRows (FDAW-24 row 8)', () => {
         expect(r.sentText).toBe('2026-11-03')
     })
 
+    // FDAW-306 F1: the Final text reads the newest version's confirmations, which the list now selects
+    it('a Final head states its confirmations: with one, none, legacy, and with an open draft', () => {
+        const FINAL = { ...SENT_HEAD, state: 'FINAL', currentSentVersion: null, fdaNumber: null,
+            versionStates: [{ version: 2, state: 'FINAL', sentDate: null }] }
+        const text = (head: any, draft: any = null) => orgSubmissionRows([row({ head, draft })], ORG)[0].stateText
+        expect(text({ ...FINAL, latest: { version: 2, confirmations: [{ confirmedAt: '2026-11-12T10:00:00Z' }] } })).toBe('Final - not sent')
+        expect(text({ ...FINAL, latest: { version: 2, confirmations: [] } })).toBe('Final (no confirmation record) - not sent')
+        expect(text({ ...FINAL, legacyState: 'ACTIVE', latest: { version: 2, confirmations: [] } }))
+            .toBe('Final (legacy, no confirmation record) - not sent')
+        expect(text({ ...FINAL, latest: { version: 2, confirmations: [{ confirmedAt: '2026-11-12T10:00:00Z' }] } },
+            { uuid: D1, kind: 'FDA_PREMARKET', state: 'EDITING', plannedVersion: 3 })).toBe('Final - not sent · Draft of v3 open')
+    })
+
     it('a head and its open draft: the head, then the draft of the next version', () => {
         const [r] = orgSubmissionRows([row({ head: SENT_HEAD, draft: { uuid: D1, kind: 'FDA_PREMARKET', state: 'EDITING', plannedVersion: 3 } })], ORG)
         expect(r.versionText).toBe('v2')
