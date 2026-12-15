@@ -869,9 +869,10 @@
                             that holds them. There is no bulk undo.
                         </div>
                     </n-alert>
-                    <n-alert type="default" :show-icon="false" style="font-size: 12px;">
+                    <n-alert type="default" :show-icon="false" style="font-size: 12px;" data-testid="bulk-supplier-writing">
                         Writing: supplier <strong>"{{ bulkSupplierForm.supplier }}"</strong>
-                        on the matching components that hold none.
+                        on each matching component that has no supplier entered by a person or a rule; it replaces the supplier the SBOM
+                        states.
                         <div style="margin-top: 4px;">
                             Audit reason (not exported):
                             <strong>"{{ bulkSupplierForm.reason || '(none)' }}"</strong>
@@ -971,7 +972,7 @@
                             {{ bulkResult.skippedRoot === 1 ? 'component' : 'components' }}.</span>
                         <span v-if="bulkResult.skippedHasEndOfSupport">
                             {{ bulkResult.skippedHasEndOfSupport }} skipped: already hold an end of support.</span>
-                        <span v-if="bulkResult.skippedHasSupplier"> {{ bulkResult.skippedHasSupplier }} skipped: already hold a supplier.</span>
+                        <span v-if="bulkResult.skippedHasSupplier"> {{ bulkResult.skippedHasSupplier }} skipped: already have a supplier entered by a person or a rule.</span>
                         <span v-if="bulkResult.failed"> {{ bulkResult.failed }} failed.</span>
                         <div v-if="bulkResult.bulkActs.length" style="font-size: 12px; margin-top: 4px;"
                             data-testid="bulk-result-act" :data-bulk-acts="bulkResult.bulkActs.join(',')">

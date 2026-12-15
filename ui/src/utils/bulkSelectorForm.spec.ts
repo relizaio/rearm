@@ -256,7 +256,7 @@ describe('the supplier sweep', () => {
 
     it('the over-cap line points to no Shown components, which this half does not offer', () => {
         expect(SUPPLIER_SELECTOR_OVER_CAP_TEXT).toBe('Matches more than 1000 components; narrow the selector by'
-            + ' namespace or to this release')
+            + ' namespace')
         expect(SUPPLIER_SELECTOR_OVER_CAP_TEXT).not.toContain('Shown components')
     })
 

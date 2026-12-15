@@ -397,6 +397,32 @@ describe('the Supplier half is wired into ReleaseView', () => {
         expect(half).not.toContain('that holds none.')
     })
 
+    it('the confirm Writing box and the Supplier field help say what the sweep writes (FDAW-278 T-1, U-11, U-12)', () => {
+        const stage = source.slice(source.indexOf("bulkStage === 'confirm' && bulkTab === 'supplier'"))
+        const box = stage.slice(stage.indexOf('data-testid="bulk-supplier-writing"'), stage.indexOf('data-testid="bulk-supplier-writing"') + 600)
+            .replace(/\s+/g, ' ')
+        expect(box).toContain('on each matching component that has no supplier entered by a person or a rule;'
+            + ' it replaces the supplier the SBOM states.')
+        const start = source.indexOf("bulkStage === 'compose' && bulkTab === 'supplier'")
+        expect(source.slice(start, start + 6000)).toContain(':feedback="SUPPLIER_VALUE_HELP"')
+    })
+
+    it('no Supplier-half source keeps the retired hold-none wording (FDAW-278 T-1)', () => {
+        const dir = fileURLToPath(new URL('..', import.meta.url))
+        const files = [
+            fileURLToPath(new URL('./ReleaseView.vue', import.meta.url)),
+            dir + 'utils/bulkTextKinds.ts',
+            dir + 'utils/bulkSelectorForm.ts',
+            dir + 'utils/useBulkAttest.ts'
+        ]
+        for (const f of files) {
+            const text = readFileSync(f, 'utf8')
+            for (const phrase of ['hold none', 'holds none', 'names no supplier', 'hold a supplier']) {
+                expect(text, f + ' contains "' + phrase + '"').not.toContain(phrase)
+            }
+        }
+    })
+
     it('the confirm sentence says where the write lands, and the note no longer has an organization branch', () => {
         const stage = source.slice(source.indexOf("bulkStage === 'confirm' && bulkTab === 'supplier'"))
         const sentence = stage.slice(0, 1500)
@@ -412,7 +438,7 @@ describe('the Supplier half is wired into ReleaseView', () => {
         const counts = elementAt('bulk-result-counts', 300)
         expect(counts).toContain("bulkResultHalf === 'supplier' ? 'assigned a supplier' : 'attested'")
         expect(source).toContain('<span v-if="bulkResult.skippedHasSupplier"> {{ bulkResult.skippedHasSupplier }}'
-            + ' skipped: already hold a supplier.</span>')
+            + ' skipped: already have a supplier entered by a person or a rule.</span>')
         expect(anyFunctionBody('runBulkSupplier')).toMatch(/bulkResultHalf\.value = 'supplier'/)
         expect(anyFunctionBody('runBulkAttest')).toMatch(/bulkResultHalf\.value = 'support'/)
     })

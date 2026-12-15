@@ -239,9 +239,9 @@ export async function submitBySelector (
     return out
 }
 
-// The Supplier half of the bulk dialog (FDAW-15 3.6): a supplier sweep over the same two
-// selector forms, recorded as one SUPPLIER act. It writes an overlay's supplier on the matched
-// rows that hold none and never touches a support row.
+// The Supplier half of the bulk dialog (FDAW-15 3.6, FDAW-278): a supplier sweep over the same two selector forms
+// in one release, recorded as one SUPPLIER act. It writes a person's (MANUAL) supplier, organization-wide and
+// replacing the SBOM's, on the matched rows with no MANUAL or rule supplier, and never touches a support row.
 
 /** The supplier sweep offers the two selector forms only; Shown components has no act kind here. */
 export const SUPPLIER_SELECTOR_FORM_OPTIONS: Array<{ label: string, value: BulkSelectorForm }> =
@@ -249,7 +249,7 @@ export const SUPPLIER_SELECTOR_FORM_OPTIONS: Array<{ label: string, value: BulkS
 
 /** The supplier half's over-cap line: it has no Shown components to point to. */
 export const SUPPLIER_SELECTOR_OVER_CAP_TEXT = `Matches more than ${BULK_SELECTOR_CAP} components; narrow the`
-    + ' selector by namespace or to this release'
+    + ' selector by namespace'
 
 /** By ecosystem, This release: the supplier half has no explicit form to default to. */
 export function emptySupplierSelectorChoice (): BulkSelectorChoice {
