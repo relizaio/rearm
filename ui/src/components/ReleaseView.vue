@@ -310,6 +310,26 @@
                         <n-switch style="margin-left: 5px;" data-testid="export-exclude-file-components"
                             v-model:value="excludeFileComponents" :disabled="!exportFileSwitchAvailable"/>
                     </n-form-item>
+                    <!-- FDAW-280 3.7: like the file switch it shapes which components every media type
+                         lists, and is disabled, not hidden, on a server without it. -->
+                    <n-form-item>
+                        <span style="display: inline-flex; align-items: center;">
+                            Include components classified Dev:
+                            <n-tooltip trigger="hover" style="max-width: 380px;">
+                                <template #trigger>
+                                    <n-icon size="16" style="margin-left: 4px;">
+                                        <QuestionCircle20Regular />
+                                    </n-icon>
+                                </template>
+                                <span v-if="exportDevSwitchAvailable">
+                                    Components your organization classified as Dev, on the component or by an SBOM rule, are left out of the export by default, in every format. Turn this on to list them. A JSON export records how many in reliza:export:devClassifiedExcluded or reliza:export:devClassifiedIncluded, an EXCEL export on its About sheet; a CSV export has no place for it. This is not Ignore Optional Dependencies, which reads what the SBOM generator marked.
+                                </span>
+                                <span v-else>Not available on this server.</span>
+                            </n-tooltip>
+                        </span>
+                        <n-switch style="margin-left: 5px;" data-testid="export-include-dev-classified"
+                            v-model:value="includeDevClassified" :disabled="!exportDevSwitchAvailable"/>
+                    </n-form-item>
                     <n-form-item>
                         <div style="width: 100%;">
                             <div style="display: inline-flex; align-items: center;">
@@ -2935,7 +2955,8 @@ import { supportExportFormats as supportExportFormatsFor, mediaTypeForBomType } 
 import type { ExportBomType, SupportExportFormat } from '@/utils/exportFormatSelection'
 import { supportMetadataArg } from '@/utils/exportMetadataFallback'
 import { useFileComponentsSwitch } from '@/utils/useFileComponentsSwitch'
-import { SBOM_SCORE_PROFILES, buildReleaseScoreVariables } from '@/utils/sbomScore'
+import { useDevClassifiedSwitch } from '@/utils/useDevClassifiedSwitch'
+import { SBOM_SCORE_PROFILES, buildReleaseScoreVariables, releaseScoreUsesDevSwitch } from '@/utils/sbomScore'
 import { loadArtifactScanStatus, requeueArtifactScanFanOut, scanStatusSupported, notScannableTitle } from '@/utils/artifactScanStatus'
 import { FDA_PROSE_MAX_LENGTH } from '@/utils/fdaProseInput'
 import { formatNarrativeChange } from '@/utils/narrativeHistory'
@@ -4400,6 +4421,13 @@ const fileComponentsSwitch = useFileComponentsSwitch(exportMetadataArgsUnsupport
 const { excludeFileComponents, exportFileSwitchAvailable, excludeFileComponentsRequested } = fileComponentsSwitch
 
 /**
+ * "Include components classified Dev" (FDAW-280 3.7): the switch, its availability on this server
+ * and its refusal latch, in utils/useDevClassifiedSwitch so a test can run them.
+ */
+const devClassifiedSwitch = useDevClassifiedSwitch(exportMetadataArgsUnsupported)
+const { includeDevClassified, exportDevSwitchAvailable, includeDevClassifiedRequested } = devClassifiedSwitch
+
+/**
  * Whether the two metadata options can change the file the operator is about to get.
  *
  * They are still SENT and still validated for CSV and EXCEL, but rebom renders those two from a
@@ -4426,6 +4454,7 @@ function openExportModal () {
     includeSupportMetadata.value = false
     includeInternalMetadata.value = false
     fileComponentsSwitch.reset()
+    devClassifiedSwitch.reset()
     // A reopened dialog starts without a score: the last one may be of other options.
     releaseSbomScore.reset()
     // Nor a signing line: it describes a file this dialog exported, and none is exported yet.
@@ -7766,7 +7795,8 @@ function currentReleaseScoreVariables (): Record<string, any> {
         selectedRebomType: selectedRebomType.value,
         computedExcludeCoverageTypes: computedExcludeCoverageTypes.value,
         exportMetadataArgsUnsupported: exportMetadataArgsUnsupported.value,
-        excludeFileComponents: excludeFileComponentsRequested.value
+        excludeFileComponents: excludeFileComponentsRequested.value,
+        includeDevClassified: includeDevClassifiedRequested.value
     })
 }
 
@@ -7791,9 +7821,11 @@ const exportSigningLine: ComputedRef<string | null> = computed((): string | null
     lastExportSigning.value ? signingLineFor(lastExportSigning.value, lastExportMediaType.value) : null)
 
 async function loadReleaseSbomScore (signal: AbortSignal): Promise<string> {
+    const variables = releaseSbomScore.scoredVariables()
     const resp: any = await graphqlClient.query({
-        query: graphqlQueries.ReleaseSbomScoreGql,
-        variables: releaseSbomScore.scoredVariables(),
+        // FDAW-280: the Dev switch has its own query, so the switch-off form scores on any server.
+        query: releaseScoreUsesDevSwitch(variables) ? graphqlQueries.ReleaseSbomScoreWithDevGql : graphqlQueries.ReleaseSbomScoreGql,
+        variables,
         fetchPolicy: 'no-cache',
         context: { fetchOptions: { signal } }
     })
@@ -7890,7 +7922,8 @@ async function exportReleaseSbom (tldOnly: boolean, ignoreDev: boolean, selected
             run: runSbomExport,
             baseVariables,
             fullVariables,
-            isDriftError: isSchemaDriftError
+            isDriftError: isSchemaDriftError,
+            includeDevClassified: includeDevClassifiedRequested.value
         })
         if (attempt.justDiscovered) {
             // Latched only now that the flagless document has actually WORKED, and said out
@@ -7930,6 +7963,11 @@ async function exportReleaseSbom (tldOnly: boolean, ignoreDev: boolean, selected
         link.click()
         notify('info', 'Processing Download', 'Your artifact is being downloaded...')
     } catch (err: any) {
+        if (devClassifiedSwitch.latchRefusal(err)) {
+            // This server cannot include the Dev components; nothing was exported. Say why.
+            Swal.fire({ titleText: 'Error!', text: err.message, icon: 'error' })
+            return
+        }
         if (fileComponentsSwitch.latchRefusal(err)) {
             // This server cannot leave the files out; nothing was exported. Say why.
             Swal.fire({ titleText: 'Error!', text: err.message, icon: 'error' })
