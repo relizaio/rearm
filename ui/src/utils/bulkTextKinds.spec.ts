@@ -27,9 +27,11 @@ describe('bulkTextKinds', () => {
         expect(SUPPORT_REASON_HELP).toBe('Why this sweep is made; written to every audit row of it.')
         expect(HASH_EXPLANATION_HELP).toBe('Printed in the FDA package\'s missing-information document.')
         expect(HASH_REASON_HELP).toBe('Written to the audit log of this change.')
-        expect(SUPPLIER_VALUE_HELP).toBe('Written into the SBOM of every matching component whose uploaded SBOM names'
-            + ' no supplier. A component that already has a supplier in ReARM, entered or given by an overlay rule, is'
-            + ' skipped.')
+        expect(SUPPLIER_VALUE_HELP).toBe('Written into the SBOM of every matching component that has no supplier entered'
+            + ' by a person or a rule, in every release and export that holds the component; it replaces the supplier the'
+            + ' uploaded SBOM names. A component that already has a supplier in ReARM, entered or given by an overlay rule,'
+            + ' is skipped.')
+        expect(SUPPLIER_VALUE_HELP).not.toContain('names no supplier')
         expect(SUPPLIER_REASON_HELP).toBe('Written to the audit log of this sweep.')
     })
 

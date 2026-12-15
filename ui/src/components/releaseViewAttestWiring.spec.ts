@@ -383,11 +383,62 @@ describe('the Supplier half is wired into ReleaseView', () => {
         expect(anyFunctionBody('runBulkSupplier')).not.toMatch(/bulk\.submit\(|bulk\.collect\(/)
     })
 
+    it('offers This release only, and points to a SUPPLIER rule with the effect text (FDAW-278)', () => {
+        const start = source.indexOf("bulkStage === 'compose' && bulkTab === 'supplier'")
+        const half = source.slice(start, start + 6000)
+        expect(half).toContain('v-for="o in SUPPLIER_SCOPE_OPTIONS"')
+        expect(half).not.toContain('SELECTOR_SCOPE_OPTIONS"')
+        const rule = half.slice(half.indexOf('data-testid="bulk-supplier-make-rule"'))
+        expect(rule.slice(0, 200)).toContain('SUPPLIER_ORG_SCOPE_TEXT')
+        expect(rule).toMatch(/<router-link\s+:to="\{ name: 'OrgSettings'[^"]*tab: 'sbomRules'/)
+        expect(rule).toContain('data-testid="bulk-supplier-make-rule-link"')
+        const effect = half.slice(half.indexOf('data-testid="bulk-supplier-effect"'))
+        expect(effect.slice(0, 120)).toContain('SUPPLIER_SWEEP_EFFECT_TEXT')
+        expect(half).not.toContain('that holds none.')
+    })
+
+    it('the confirm Writing box and the Supplier field help say what the sweep writes (FDAW-278 T-1, U-11, U-12)', () => {
+        const stage = source.slice(source.indexOf("bulkStage === 'confirm' && bulkTab === 'supplier'"))
+        const box = stage.slice(stage.indexOf('data-testid="bulk-supplier-writing"'), stage.indexOf('data-testid="bulk-supplier-writing"') + 600)
+            .replace(/\s+/g, ' ')
+        expect(box).toContain('on each matching component that has no supplier entered by a person or a rule;'
+            + ' it replaces the supplier the SBOM states.')
+        const start = source.indexOf("bulkStage === 'compose' && bulkTab === 'supplier'")
+        expect(source.slice(start, start + 6000)).toContain(':feedback="SUPPLIER_VALUE_HELP"')
+    })
+
+    it('no Supplier-half source keeps the retired hold-none wording (FDAW-278 T-1)', () => {
+        const dir = fileURLToPath(new URL('..', import.meta.url))
+        const files = [
+            fileURLToPath(new URL('./ReleaseView.vue', import.meta.url)),
+            dir + 'utils/bulkTextKinds.ts',
+            dir + 'utils/bulkSelectorForm.ts',
+            dir + 'utils/useBulkAttest.ts'
+        ]
+        for (const f of files) {
+            const text = readFileSync(f, 'utf8')
+            for (const phrase of ['hold none', 'holds none', 'names no supplier', 'hold a supplier']) {
+                expect(text, f + ' contains "' + phrase + '"').not.toContain(phrase)
+            }
+        }
+    })
+
+    it('the confirm sentence says where the write lands, and the note no longer has an organization branch', () => {
+        const stage = source.slice(source.indexOf("bulkStage === 'confirm' && bulkTab === 'supplier'"))
+        const sentence = stage.slice(0, 1500)
+        expect(sentence).not.toContain('across the organization, every product')
+        expect(sentence).toContain('in every release')
+        expect(sentence).toContain('that holds them')
+        const note = code.slice(code.indexOf('const bulkSupplierNeedsNote'), code.indexOf('const bulkSupplierNeedsNote') + 200)
+        expect(note).toContain('NEEDS_SUPPLIER_NOTE')
+        expect(note).not.toContain('NEEDS_ORG_SCOPE_NOTE')
+    })
+
     it('the result stage renders skippedHasSupplier and says assigned a supplier for the supplier half', () => {
         const counts = elementAt('bulk-result-counts', 300)
         expect(counts).toContain("bulkResultHalf === 'supplier' ? 'assigned a supplier' : 'attested'")
         expect(source).toContain('<span v-if="bulkResult.skippedHasSupplier"> {{ bulkResult.skippedHasSupplier }}'
-            + ' skipped: already hold a supplier.</span>')
+            + ' skipped: already have a supplier entered by a person or a rule.</span>')
         expect(anyFunctionBody('runBulkSupplier')).toMatch(/bulkResultHalf\.value = 'supplier'/)
         expect(anyFunctionBody('runBulkAttest')).toMatch(/bulkResultHalf\.value = 'support'/)
     })
