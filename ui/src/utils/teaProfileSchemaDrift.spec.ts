@@ -582,7 +582,7 @@ describe('the head fields of Record as sent in both head reads (FDAW-10 row 18a)
         }
     })
 
-    // FDAW-24 3.4: the timeline marks a discarded draft's acts and the second confirmation from the acts' draft and capacity
+    // FDAW-24 3.4: the timeline marks a discarded draft's acts and the second confirmation (on FINALIZE, FDAW-306) from the acts' draft and capacity
     it('the acts of both head reads and of the discarded drafts select draft and capacity', () => {
         const docs = submissionQueries as Record<string, any>
         for (const k of ['SubmissionsOfComponentGql', 'SubmissionsOfReleaseGql']) {
@@ -590,6 +590,13 @@ describe('the head fields of Record as sent in both head reads (FDAW-10 row 18a)
         }
         expect(flat(docs.ReleaseDraftsGql)).toContain('discardedDrafts { draft kind acts { uuid kind cause version ')
         expect(flat(docs.ReleaseDraftsGql)).toContain('byVersion replacedBy { releaseVersion version } draft capacity } }')
+    })
+
+    // FDAW-306 F1: the list's head selects the newest version's confirmations, which the Final state text needs
+    it('the org list head selects latest { version confirmations { confirmedAt } }', () => {
+        const q = flat((submissionQueries as Record<string, any>).SubmissionsOfOrgGql)
+        expect(q).toContain('head { uuid kind state latestVersion currentSentVersion fdaNumber legacyState')
+        expect(q).toContain('latest { version confirmations { confirmedAt } } }')
     })
 })
 

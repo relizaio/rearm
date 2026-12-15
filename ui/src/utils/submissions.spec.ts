@@ -626,10 +626,10 @@ describe('the package page (FDAW-24 row 10)', () => {
         const act = (uuid: string, kind: string, actedAt: string, extra: Record<string, any> = {}) =>
             ({ uuid, kind, cause: 'USER', version: 2, actedAt, actor: 'u1', actorName: 'Ann', ...extra })
         const START = act('a1', 'START_DRAFT', '2026-11-01T10:00:00Z', { draft: D_GONE, reasonText: 'fix the SBOM' })
-        const CONFIRM = act('a2', 'CONFIRM', '2026-11-02T10:00:00Z', { draft: D_GONE, capacity: 'SECOND_CONFIRMER' })
+        const CONFIRM = act('a2', 'CONFIRM', '2026-11-02T10:00:00Z', { draft: D_GONE, capacity: 'AUTHOR' })
         const DISCARD = act('a3', 'DISCARD_DRAFT', '2026-11-03T10:00:00Z', { draft: D_GONE, reasonText: 'typo' })
         const OPEN = act('a4', 'START_DRAFT', '2026-11-04T10:00:00Z', { draft: D_OPEN, reasonText: 'again' })
-        const FIN = act('a0', 'FINALIZE', '2026-10-30T10:00:00Z', { version: 1 })
+        const FIN = act('a0', 'FINALIZE', '2026-10-30T10:00:00Z', { version: 1, capacity: 'SECOND_CONFIRMER' })
         const head = { acts: [FIN, START, CONFIRM, DISCARD, OPEN] }
         const discarded = [{ draft: D_GONE, kind: 'FDA_PREMARKET', acts: [START, CONFIRM, DISCARD] }]
 
@@ -637,9 +637,17 @@ describe('the package page (FDAW-24 row 10)', () => {
             const lines = M.packageTimelineLines(head, discarded)
             expect(lines.map((l: any) => l.label)).toEqual(['Finalized', 'Draft started (discarded draft)', 'Confirmed (discarded draft)',
                 'Draft discarded (discarded draft)', 'Draft started'])
-            expect(lines.map((l: any) => l.details)).toEqual(['v1', 'fix the SBOM', 'second confirmation', 'typo', 'again'])
+            expect(lines.map((l: any) => l.details)).toEqual(['v1 (second confirmation)', 'fix the SBOM', '', 'typo', 'again'])
             expect(new Set(lines.map((l: any) => l.key)).size).toBe(5)
             expect(lines.every((l: any) => l.by.startsWith('Ann'))).toBe(true)
+        })
+
+        it('FDAW-306: the second confirmation is on FINALIZE with SECOND_CONFIRMER only, never on CONFIRM', () => {
+            const detail = (a: any) => M.packageTimelineLines({ acts: [a] }, [])[0].details
+            expect(detail({ ...FIN, capacity: 'AUTHOR' })).toBe('v1')
+            expect(detail({ ...FIN, capacity: null })).toBe('v1')
+            expect(detail({ ...FIN, version: null })).toBe('second confirmation')
+            expect(detail({ ...CONFIRM, capacity: 'SECOND_CONFIRMER' })).toBe('')
         })
 
         it('a discarded first draft (no head) gives its lines with the suffix; a first confirmation has no detail', () => {

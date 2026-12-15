@@ -237,7 +237,8 @@ query SubmissionsOfOrg($org: ID!, $kind: PackageKind, $limit: Int, $offset: Int)
         rows {
             release releaseVersion component componentName componentType kind lastActivity
             head { uuid kind state latestVersion currentSentVersion fdaNumber legacyState
-                versionStates { version state byVersion sentDate withdrawnDate replacedBy { releaseVersion version } } }
+                versionStates { version state byVersion sentDate withdrawnDate replacedBy { releaseVersion version } }
+                latest { version confirmations { confirmedAt } } }
             draft { uuid kind state plannedVersion }
             discarded { draft kind acts { kind actedAt actorName reasonText cause } }
         }

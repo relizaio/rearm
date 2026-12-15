@@ -372,8 +372,14 @@ function timelineDetails (a: any): string {
     case 'CHANGE_DRAFT_REASON':
         return a.reasonText ?? ''
     case 'CONFIRM':
-        return a.capacity === 'SECOND_CONFIRMER' ? 'second confirmation' : ''
-    case 'FINALIZE':
+        // FDAW-306: the Confirm is the first confirmation (AUTHOR); the second one is the Finalize
+        return ''
+    case 'FINALIZE': {
+        // FDAW-306 (FDAW-31 3.4): the Finalize of a different person is the second confirmation
+        const v = a.version != null ? 'v' + a.version : ''
+        if (a.capacity !== 'SECOND_CONFIRMER') return v
+        return v ? v + ' (second confirmation)' : 'second confirmation'
+    }
     case 'MIGRATED':
         return a.version != null ? 'v' + a.version : ''
     default:

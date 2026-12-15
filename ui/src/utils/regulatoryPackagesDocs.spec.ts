@@ -189,6 +189,11 @@ describe('documentation: the package page and the organization list (FDAW-24)', 
         expect(page).not.toContain('the **timeline** lists its sent, FDA number')
     })
 
+    it('FDAW-306: the timeline sentence says the Finalize line carries the second confirmation', () => {
+        expect(page).toContain('"Finalized: v2 (second confirmation)"')
+        expect(page).toContain('the Confirm line is the first confirmation')
+    })
+
     it('the new copy uses none of the words FDAW-214 keeps out', () => {
         const s = section(page, '### The package page and the organization list')
         for (const w of ['signed', 'approved', 'authorized', 'Sign', 'critical', 'Known unacceptable', 'reportable']) {

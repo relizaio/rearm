@@ -26,7 +26,8 @@ const R1 = '11111111-1111-4111-8111-111111111111'
 const headRow = (i: number) => ({ release: 'r' + i, releaseVersion: '1.0.' + i, component: 'c1', componentName: 'widget',
     componentType: 'PRODUCT', kind: 'FDA_PREMARKET', lastActivity: '2026-11-20T10:00:00Z',
     head: { uuid: 's' + i, kind: 'FDA_PREMARKET', state: 'FINAL', latestVersion: 1, currentSentVersion: null, fdaNumber: null,
-        legacyState: null, versionStates: [{ version: 1, state: 'FINAL' }] }, draft: null, discarded: null })
+        legacyState: null, versionStates: [{ version: 1, state: 'FINAL' }],
+        latest: { version: 1, confirmations: [{ confirmedAt: '2026-11-12T10:00:00Z' }] } }, draft: null, discarded: null })
 
 function serve (rows: any[], total: number) {
     query.mockImplementation(async (opts: any) => {
@@ -63,6 +64,17 @@ describe('SubmissionsOfOrg (FDAW-24 row 9)', () => {
         expect(table.text()).toContain('widget')
         expect(table.text()).toContain('FDA premarket')
         expect(w.find('[data-testid="org-submissions-pagination"]').exists()).toBe(false)
+        w.unmount()
+    })
+
+    it('FDAW-306: the query selects the newest version\'s confirmations and a confirmed Final head never reads no confirmation record', async () => {
+        serve([headRow(1)], 1)
+        const w = await mountPage()
+        const text = query.mock.calls[0][0].query.loc.source.body.replace(/\s+/g, ' ')
+        expect(text).toContain('latest { version confirmations { confirmedAt } }')
+        const table = w.find('[data-testid="org-submissions"]')
+        expect(table.text()).toContain('Final - not sent')
+        expect(table.text()).not.toContain('no confirmation record')
         w.unmount()
     })
 

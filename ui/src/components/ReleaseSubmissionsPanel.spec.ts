@@ -1795,7 +1795,7 @@ describe('ReleaseSubmissionsPanel: the action rows after an act, without a remou
 })
 
 // FDAW-24 row 11: the version switcher and the package URL's props (3.4, F-4), Attached documents (3.7), a kind with
-// only a discarded draft, the second confirmation on the Timeline (3.6, F-3) and the parts summary (C11, F-8).
+// only a discarded draft, the second confirmation on the Timeline's Finalize line (3.6, F-3; FDAW-306) and the parts summary (C11, F-8).
 describe('ReleaseSubmissionsPanel: the package page (FDAW-24 row 11)', () => {
     const D_GONE = 'dd000000-0000-4000-8000-000000000001'
     const SENT_OVER = { ...FINAL_S1, state: 'FINAL', currentSentVersion: 1, fdaNumber: 'K263456',
@@ -1921,13 +1921,17 @@ describe('ReleaseSubmissionsPanel: the package page (FDAW-24 row 11)', () => {
         w.unmount()
     })
 
-    it('F-3: a CONFIRM act of the second confirmer reads second confirmation on the Timeline', async () => {
+    it('F-3 (FDAW-306): the second confirmation reads on the Finalize line, the Confirm line has no detail', async () => {
         install({ SubmissionsOfRelease: { data: { submissionsOfRelease: [{ ...SENT_OVER, acts: [
-            { uuid: 'c1', kind: 'CONFIRM', cause: 'USER', version: 2, actedAt: '2026-11-05T10:00:00Z', actor: 'u2', actorName: 'Bo',
+            { uuid: 'c1', kind: 'CONFIRM', cause: 'USER', version: 2, actedAt: '2026-11-05T10:00:00Z', actor: 'u1', actorName: 'Ann',
+                capacity: 'AUTHOR' },
+            { uuid: 'c2', kind: 'FINALIZE', cause: 'USER', version: 2, actedAt: '2026-11-05T11:00:00Z', actor: 'u2', actorName: 'Bo',
                 capacity: 'SECOND_CONFIRMER' }] }] } } })
         const { w } = await mountRouted({})
-        const line = w.find('[data-testid="submission-timeline-FDA_PREMARKET"] [data-testid="submission-timeline-line"]')
-        expect(line.text().replace(/\s+/g, ' ')).toMatch(/· Confirmed: second confirmation by Bo$/)
+        const lines = w.findAll('[data-testid="submission-timeline-FDA_PREMARKET"] [data-testid="submission-timeline-line"]')
+            .map((l: any) => l.text().replace(/\s+/g, ' '))
+        expect(lines.some((l: string) => /· Finalized: v2 \(second confirmation\) by Bo$/.test(l))).toBe(true)
+        expect(lines.some((l: string) => /· Confirmed by Ann$/.test(l))).toBe(true)
         w.unmount()
     })
 })
