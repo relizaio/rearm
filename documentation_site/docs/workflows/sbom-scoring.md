@@ -104,6 +104,29 @@ ReARM serves as the augmented download) and opens the report in its own dialog.
 Both need the same permission as downloading the document: if you can download it, you can score
 it.
 
+### FDA check of a release
+
+A release page's **FDA check** tab runs the `fda` profile on the release SBOM as published: the newest
+versioned release SBOM of one SBOM profile, the document TEA serves for the release. Publishing the release
+to TEA creates a version; on ReARM Pro, so does rebuilding a regulatory draft. The release's `default`
+profile is checked first, else the first by name; when the release has more than one profile, a selector
+picks another. A release with no versioned release SBOM shows a sentence saying so.
+
+The tab shows the SBOM-borne readiness rows of ReARM's readiness rules: SBOM author, SBOM timestamp,
+supplier name, component name, component version, component hash, unique identifier, dependency
+relationships, level of support, end-of-support date, and vendored code described. The last is not
+checked on a release SBOM published without the support disclosure, and the tab says so. The rows that
+read a regulatory draft (cover summary, device dates, optional parts, support claims, vulnerability
+assessments) are not part of it: they appear only on a draft of a regulatory package on ReARM Pro.
+
+The check is read-only. It runs the first time you open the tab and when you click **Check again**;
+going back to the tab shows the last answer and keeps the profile you chose. It is stored nowhere, and
+no row has an action: to change a row, correct the SBOMs uploaded to the release and publish again. It is a readiness check of the document; it does not say that the release meets FDA requirements.
+
+**Check this export** scores the document an export would give you now, with the options you choose;
+the FDA check scores the release SBOM already published, as stored. The FDA check needs the same
+permission as downloading the release's SBOM.
+
 ## Reading the report
 
 The header names the document's format, spec version and serialization and how many components it
