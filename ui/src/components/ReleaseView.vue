@@ -865,14 +865,14 @@
                         <div style="font-size: 12px; margin-top: 6px;">
                             Selector <strong>{{ bulkSupplierSelector.form === 'TYPE' ? 'ecosystem' : 'namespace' }}
                                 {{ selectorLabel(bulkSupplierSelector) }}</strong>,
-                            {{ bulkSupplierSelector.scope === 'RELEASE' ? 'in this release'
-                                : 'across the organization, every product' }}.
-                            There is no bulk undo.
+                            matched in this release. The supplier applies to those components in every release
+                            that holds them. There is no bulk undo.
                         </div>
                     </n-alert>
-                    <n-alert type="default" :show-icon="false" style="font-size: 12px;">
+                    <n-alert type="default" :show-icon="false" style="font-size: 12px;" data-testid="bulk-supplier-writing">
                         Writing: supplier <strong>"{{ bulkSupplierForm.supplier }}"</strong>
-                        on the matching components that hold none.
+                        on each matching component that has no supplier entered by a person or a rule; it replaces the supplier the SBOM
+                        states.
                         <div style="margin-top: 4px;">
                             Audit reason (not exported):
                             <strong>"{{ bulkSupplierForm.reason || '(none)' }}"</strong>
@@ -972,7 +972,7 @@
                             {{ bulkResult.skippedRoot === 1 ? 'component' : 'components' }}.</span>
                         <span v-if="bulkResult.skippedHasEndOfSupport">
                             {{ bulkResult.skippedHasEndOfSupport }} skipped: already hold an end of support.</span>
-                        <span v-if="bulkResult.skippedHasSupplier"> {{ bulkResult.skippedHasSupplier }} skipped: already hold a supplier.</span>
+                        <span v-if="bulkResult.skippedHasSupplier"> {{ bulkResult.skippedHasSupplier }} skipped: already have a supplier entered by a person or a rule.</span>
                         <span v-if="bulkResult.failed"> {{ bulkResult.failed }} failed.</span>
                         <div v-if="bulkResult.bulkActs.length" style="font-size: 12px; margin-top: 4px;"
                             data-testid="bulk-result-act" :data-bulk-acts="bulkResult.bulkActs.join(',')">
@@ -1045,9 +1045,9 @@
                         data-testid="bulk-supplier-org-write">
                         {{ BULK_SUPPLIER_ORG_WRITE_SENTENCE }}
                     </n-alert>
-                    <n-alert type="warning" :show-icon="true" style="margin-bottom: 12px;">
-                        This writes the same supplier to every matching component that holds none.
-                        A component that already holds a supplier is skipped, never replaced.
+                    <n-alert type="warning" :show-icon="true" style="margin-bottom: 12px;"
+                        data-testid="bulk-supplier-effect">
+                        {{ SUPPLIER_SWEEP_EFFECT_TEXT }}
                     </n-alert>
                     <n-form label-placement="top" :disabled="bulkSupplierCounting || !canWriteOrg">
                         <n-form-item label="Components">
@@ -1061,10 +1061,18 @@
                             :disabled="bulkSupplierCounting || !canWriteOrg" />
                         <n-form-item label="Scope">
                             <n-radio-group v-model:value="bulkSupplierSelector.scope" size="small">
-                                <n-radio v-for="o in SELECTOR_SCOPE_OPTIONS" :key="o.value" :value="o.value"
+                                <n-radio v-for="o in SUPPLIER_SCOPE_OPTIONS" :key="o.value" :value="o.value"
                                     :label="o.label" />
                             </n-radio-group>
                         </n-form-item>
+                        <n-alert type="info" :show-icon="true" style="margin-bottom: 12px;"
+                            data-testid="bulk-supplier-make-rule">
+                            {{ SUPPLIER_ORG_SCOPE_TEXT }}
+                            <router-link
+                                :to="{ name: 'OrgSettings', params: { orguuid: updatedRelease.orgDetails.uuid }, query: { tab: 'sbomRules' } }">
+                                <n-button size="small" data-testid="bulk-supplier-make-rule-link">Make it a rule</n-button>
+                            </router-link>
+                        </n-alert>
                         <bulk-needs-list :summary="bulkSupplierNeeds" :loading="bulkNeedsLoading"
                             :error="bulkNeedsError" :too-many="bulkNeeds?.tooMany === true"
                             :note="bulkSupplierNeedsNote" />
@@ -2988,7 +2996,8 @@ import { canWriteFindingAnalysis } from '@/utils/assessmentFields'
 import { componentPageWritable } from '@/utils/componentWrite'
 import { SELECTOR_FORM_OPTIONS, SELECTOR_SCOPE_OPTIONS, SELECTOR_OVER_CAP_TEXT, emptySelectorChoice, fetchSelectorCount,
     isSelectorForm, selectorCountText, selectorLabel, selectorNoMatchText, selectorSkipNote, submitBySelector, validateSelector,
-    SUPPLIER_SELECTOR_FORM_OPTIONS, SUPPLIER_SELECTOR_OVER_CAP_TEXT, SUPPLIER_MAX_LENGTH, SUPPLIER_REASON_MAX_LENGTH, emptySupplierSelectorChoice,
+    SUPPLIER_SELECTOR_FORM_OPTIONS, SUPPLIER_SELECTOR_OVER_CAP_TEXT, SUPPLIER_SCOPE_OPTIONS, SUPPLIER_ORG_SCOPE_TEXT,
+    SUPPLIER_SWEEP_EFFECT_TEXT, SUPPLIER_MAX_LENGTH, SUPPLIER_REASON_MAX_LENGTH, emptySupplierSelectorChoice,
     emptySupplierForm, submitSupplierBySelector, validateSupplierSweep } from '@/utils/bulkSelectorForm'
 import type { BulkSelectorChoice, BulkSupplierInput, SelectorCount } from '@/utils/bulkSelectorForm'
 import { OVERLAY_LICENCE_MAX_LENGTH, OVERLAY_REASON_MAX_LENGTH, OVERLAY_SUPPLIER_MAX_LENGTH, loadComponentOverlay,
@@ -5851,8 +5860,7 @@ const bulkSupplierNeeds = computed(() => {
     const all = supplierNeedRows(bulkNeedsRows.value)
     return needsSummary(all, matchingRows(all, bulkSupplierSelector), 'supplier', bulkSupplierSelector)
 })
-const bulkSupplierNeedsNote: ComputedRef<string> = computed(() =>
-    (bulkSupplierSelector.scope === 'ORGANIZATION' ? NEEDS_ORG_SCOPE_NOTE + ' ' : '') + NEEDS_SUPPLIER_NOTE)
+const bulkSupplierNeedsNote: ComputedRef<string> = computed(() => NEEDS_SUPPLIER_NOTE)
 
 /**
  * Loads the needs lists. Its own generation counter (F-3): collectBulkTargets and collectSupplierCount bump

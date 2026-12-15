@@ -530,7 +530,7 @@ function notWrittenTitle (reason: NotWrittenReason, n: number): string {
         return `${n} skipped: the release's own ${n === 1 ? 'component' : 'components'}`
     case 'SKIPPED_ATTESTED': return `${n} skipped: already attested`
     case 'SKIPPED_HAS_END_OF_SUPPORT': return `${n} skipped: already hold an end of support`
-    case 'SKIPPED_HAS_SUPPLIER': return `${n} skipped: already hold a supplier`
+    case 'SKIPPED_HAS_SUPPLIER': return `${n} skipped: already have a supplier entered by a person or a rule`
     case 'FAILED': return `${n} failed`
     case 'UNKNOWN': return `${n} with a result this version cannot interpret`
     case 'NO_RESULT': return `${n} with no result`
@@ -566,8 +566,8 @@ const NOT_WRITTEN_EXPLANATION: Record<Exclude<NotWrittenReason, 'NO_RESULT'>, st
         + ' attestations were left untouched.',
     SKIPPED_HAS_END_OF_SUPPORT: 'They already hold an end-of-support date or a justified unknown; a'
         + ' sweep never replaces either. Change them one by one in the component editor.',
-    SKIPPED_HAS_SUPPLIER: 'They already hold a supplier, entered or given by an overlay rule; a sweep'
-        + ' never replaces one. Change them one by one in the Supplier and licence editor.',
+    SKIPPED_HAS_SUPPLIER: 'They already have a supplier entered by a person or given by an overlay rule; a'
+        + ' sweep never replaces one of those. Change them one by one in the Supplier and licence editor.',
     FAILED: 'Nothing was written for them. The message beside each entry is the server\'s.',
     UNKNOWN: 'They are counted in none of the totals above. Check them before relying on'
         + ' this sweep.'
