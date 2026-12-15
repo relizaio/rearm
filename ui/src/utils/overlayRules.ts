@@ -159,14 +159,14 @@ export const OVERLAY_RULES_INTRO: readonly string[] = [
         + ' components are in the release\'s aggregate SBOM but ReARM holds no component of this release for them, so no'
         + ' rule can fill them.',
     'A saved rule reaches matching components within about a minute; the list shows "applying" until then. A Dev'
-        + ' classification leaves the component out of the release SBOM that ReARM merges in CycloneDX JSON: the SBOM'
-        + ' export in that format, TEA publications and FDA packages. The CSV and EXCEL exports, the vulnerability report'
-        + ' (VDR) and the download of a single uploaded SBOM still list it.'
+        + ' classification leaves the component out of the release SBOM that ReARM merges: the SBOM export in CycloneDX'
+        + ' JSON, CSV and EXCEL (unless the export asks to include such components), TEA publications and FDA packages.'
+        + ' The vulnerability report (VDR) and the download of a single uploaded SBOM still list it.'
 ]
 
 /** The classification choices, as the overlay editor's select and the rule form offer them. */
 export const CLASSIFICATION_LABELS: Readonly<Record<ComponentClassification, string>> = {
-    DEV: 'Dev (left out of merged JSON SBOMs)',
+    DEV: 'Dev (left out of merged release SBOMs)',
     RUNTIME: 'Runtime'
 }
 

@@ -69,12 +69,13 @@ A node whose name or version ReARM cannot use offers Describe disabled, with the
 
 ## Overlay rules
 
-An overlay rule writes a value to every component that matches it, now and when a later SBOM brings a new match. Rules have no screen yet: they are served by the user GraphQL API.
+An overlay rule writes a value to every component that matches it, now and when a later SBOM brings a new match. Rules are managed in Organization Settings, tab SBOM Rules (organization write; readers see them read-only), and through the user GraphQL API.
 
 - `createSbomOverlayRule(orgUuid, rule)`, `updateSbomOverlayRule(ruleUuid, version, rule)` and `setSbomOverlayRuleStatus(ruleUuid, version, status)` (`ACTIVE` or `DISABLED`) need organization write; `sbomOverlayRules(orgUuid)` lists them with organization read. A rule is never deleted, only disabled.
-- A rule's `field` is `SUPPLIER` (it sets `supplier`) or `SUPPORT` (it sets `levelOfSupport`, with `justification` required for `NO_LONGER_MAINTAINED` and `ABANDONED`, and an optional `endOfSupportUnknown`). The field cannot change after the rule is created.
+- A rule's `field` is `SUPPLIER` (it sets `supplier`), `CLASSIFICATION` (it sets `classification`, `DEV` or `RUNTIME`) or `SUPPORT` (it sets `levelOfSupport`, with `justification` required for `NO_LONGER_MAINTAINED` and `ABANDONED`, and an optional `endOfSupportUnknown`). The field cannot change after the rule is created.
 - The `matcher` selects components by exact equality on the stored purl, every version: `TYPE` (the purl type), `NAMESPACE` (type and namespace) or `NAME` (type, optional namespace, and name). When rules disagree, the higher `priority` wins, then the more specific matcher.
 - A rule is applied to matching components within about a minute. A supplier that a person entered outranks a rule's, field by field. The **Supplier** half of **Bulk support assessment** skips components that have a supplier from a rule. A support rule never overwrites an attestation a person recorded: it writes only components whose support row it owns.
+- A component classified DEV, by a person on the component or by a CLASSIFICATION rule, is left out of the release SBOM ReARM merges: the SBOM export in every media type unless the export includes such components (Include components classified Dev), TEA publications and regulatory packages. The VDR and a single artifact's download still list it. A classification a person enters outranks a rule's.
 
 ## Hash justifications
 

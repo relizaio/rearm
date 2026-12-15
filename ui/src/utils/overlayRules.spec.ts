@@ -147,16 +147,26 @@ describe('the table helpers', () => {
 describe('the texts', () => {
     it('the intro is three paragraphs; the third names the exports the drop reaches and the ones it does not', () => {
         expect(OVERLAY_RULES_INTRO).toHaveLength(3)
-        for (const s of ['CycloneDX JSON', 'CSV and EXCEL', 'vulnerability report (VDR)', 'single uploaded SBOM']) {
+        for (const s of ['CycloneDX JSON, CSV and EXCEL', 'unless the export asks to include', 'vulnerability report (VDR)', 'single uploaded SBOM']) {
             expect(OVERLAY_RULES_INTRO[2]).toContain(s)
         }
         expect(OVERLAY_RULES_INTRO[1]).toContain('"Components of the aggregate SBOM without a row of this release"')
     })
 
+    // FDAW-280 U6: CSV and EXCEL leave the Dev components out too, unless the export asks to include them.
+    it('the third paragraph is FDAW-280\'s, word for word, and no longer says the CSV and EXCEL exports list it', () => {
+        expect(OVERLAY_RULES_INTRO[2]).toBe('A saved rule reaches matching components within about a minute; the list shows'
+            + ' "applying" until then. A Dev classification leaves the component out of the release SBOM that ReARM merges:'
+            + ' the SBOM export in CycloneDX JSON, CSV and EXCEL (unless the export asks to include such components), TEA'
+            + ' publications and FDA packages. The vulnerability report (VDR) and the download of a single uploaded SBOM'
+            + ' still list it.')
+        expect(OVERLAY_RULES_INTRO[2]).not.toContain('The CSV and EXCEL exports')
+    })
+
     it('the classification labels', () => {
-        expect(CLASSIFICATION_LABELS).toEqual({ DEV: 'Dev (left out of merged JSON SBOMs)', RUNTIME: 'Runtime' })
-        expect(RULE_CLASSIFICATION_OPTIONS.map(o => o.label)).toEqual(['Dev (left out of merged JSON SBOMs)', 'Runtime'])
-        expect(OVERLAY_CLASSIFICATION_OPTIONS.map(o => o.label)).toEqual(['Not set', 'Dev (left out of merged JSON SBOMs)', 'Runtime'])
+        expect(CLASSIFICATION_LABELS).toEqual({ DEV: 'Dev (left out of merged release SBOMs)', RUNTIME: 'Runtime' })
+        expect(RULE_CLASSIFICATION_OPTIONS.map(o => o.label)).toEqual(['Dev (left out of merged release SBOMs)', 'Runtime'])
+        expect(OVERLAY_CLASSIFICATION_OPTIONS.map(o => o.label)).toEqual(['Not set', 'Dev (left out of merged release SBOMs)', 'Runtime'])
         expect(OVERLAY_CLASSIFICATION_OPTIONS.map(o => o.value)).toEqual(['', 'DEV', 'RUNTIME'])
         expect(RULES_ORG_WRITE_SENTENCE).toBe(orgWriteSentence('Managing SBOM rules'))
     })
