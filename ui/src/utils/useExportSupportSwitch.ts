@@ -14,7 +14,7 @@ import type { ReleaseSupportCoverage, SupportExportState } from './releaseSuppor
  */
 
 /** Under the switch when the release's organization does not disclose support metadata. */
-export const SUPPORT_HINT_DISABLED = 'Support disclosure is off for this organization. An organization admin turns it on in Organization Settings → Support disclosure export.'
+export const SUPPORT_HINT_DISABLED = "Support data is not included in this organization's SBOM exports. An organization admin can turn on Support disclosure export in Organization Settings."
 /** Under the switch while the release's organization setting is being asked for. */
 export const SUPPORT_HINT_CHECKING = 'Checking whether this organization discloses support metadata…'
 /** Under the switch when the setting could not be read: request failed, UNKNOWN, retired PARTIAL. */

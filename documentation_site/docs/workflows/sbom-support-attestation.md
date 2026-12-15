@@ -55,13 +55,13 @@ The **Supplier** half writes one supplier to every matching component that holds
 
 ## Supplier and licence of one component
 
-**Supplier and licence** in the Actions column fills a component's **Third-party supplier** and **Third-party licence (SPDX expression)** where the uploaded SBOM left them empty. ReARM stores them as an overlay and writes them into an export only into fields the uploaded SBOM left empty. The **Reason (audit only, never exported)** is not exported.
+**Supplier and licence** in the Actions column sets a component's **Third-party supplier** and **Third-party licence (SPDX expression)**. ReARM stores them as an overlay. A supplier or licence you save replaces the uploaded or enriched SBOM's value in every document ReARM produces: the merged SBOM export, TEA and the FDA package. The supplier is written with its name only; a url or contact the SBOM gave for another supplier is dropped. A supplier written by the **Supplier** half of **Bulk support assessment** counts as yours. A supplier that comes from an overlay rule is used only where the SBOM states no supplier. Below each field, **In this release's SBOM** shows what the release's own merged SBOM states for the component before your value applies, or "none". The raw SBOM download stays as uploaded, and Dependency-Track keeps reading the uploaded licence. The **Reason (audit only, never exported)** is not exported.
 
 ## Vendored components
 
 Below the list, **Software components without an identifier** lists the software nodes of the release's merged SBOM that have no purl or other identifier, for example source code copied into the product. Files, data, cryptographic assets, models and devices are not listed. Each row shows the name, the version and its state: not described, described, or described, assessed.
 
-- **Describe** opens a dialog titled "Describe" with the node's name and version. ReARM mints the identifier from the name and version (`pkg:generic/vendored/<name>@<version>`; the exported purl adds `?vendored=true`). Fill **Origin**, **Supplier**, **Licence (SPDX)** and **Description**, with a **Reason (audit only, never exported)**. **Copy from** copies the fields of an earlier version of the same name. From then on the export writes the node with that identifier and description.
+- **Describe** opens a dialog titled "Describe" with the node's name and version. ReARM mints the identifier from the name and version (`pkg:generic/vendored/<name>@<version>`; the exported purl adds `?vendored=true`). Fill **Origin**, **Supplier**, **Licence (SPDX)** and **Description**, with a **Reason (audit only, never exported)**. **Copy from** copies the fields of an earlier version of the same name. From then on the export writes the node with that identifier and description; a supplier, licence or description you save replaces the one the SBOM states. Below each of the three, **In this release's SBOM** shows what the SBOM states for the node.
 - **Attest**, once the node is described, opens **Record support attestation (vendored component)**, the same form as for one component.
 - **Remove description** makes the node unidentified again at the next export. It needs a reason. The node's support attestation is kept, and comes back if the node is described again.
 
@@ -69,12 +69,13 @@ A node whose name or version ReARM cannot use offers Describe disabled, with the
 
 ## Overlay rules
 
-An overlay rule writes a value to every component that matches it, now and when a later SBOM brings a new match. Rules have no screen yet: they are served by the user GraphQL API.
+An overlay rule writes a value to every component that matches it, now and when a later SBOM brings a new match. Rules are managed in Organization Settings, tab SBOM Rules (organization write; readers see them read-only), and through the user GraphQL API.
 
 - `createSbomOverlayRule(orgUuid, rule)`, `updateSbomOverlayRule(ruleUuid, version, rule)` and `setSbomOverlayRuleStatus(ruleUuid, version, status)` (`ACTIVE` or `DISABLED`) need organization write; `sbomOverlayRules(orgUuid)` lists them with organization read. A rule is never deleted, only disabled.
-- A rule's `field` is `SUPPLIER` (it sets `supplier`) or `SUPPORT` (it sets `levelOfSupport`, with `justification` required for `NO_LONGER_MAINTAINED` and `ABANDONED`, and an optional `endOfSupportUnknown`). The field cannot change after the rule is created.
+- A rule's `field` is `SUPPLIER` (it sets `supplier`), `CLASSIFICATION` (it sets `classification`, `DEV` or `RUNTIME`) or `SUPPORT` (it sets `levelOfSupport`, with `justification` required for `NO_LONGER_MAINTAINED` and `ABANDONED`, and an optional `endOfSupportUnknown`). The field cannot change after the rule is created.
 - The `matcher` selects components by exact equality on the stored purl, every version: `TYPE` (the purl type), `NAMESPACE` (type and namespace) or `NAME` (type, optional namespace, and name). When rules disagree, the higher `priority` wins, then the more specific matcher.
 - A rule is applied to matching components within about a minute. A supplier that a person entered outranks a rule's, field by field. The **Supplier** half of **Bulk support assessment** skips components that have a supplier from a rule. A support rule never overwrites an attestation a person recorded: it writes only components whose support row it owns.
+- A component classified DEV, by a person on the component or by a CLASSIFICATION rule, is left out of the release SBOM ReARM merges: the SBOM export in every media type unless the export includes such components (Include components classified Dev), TEA publications and regulatory packages. The VDR and a single artifact's download still list it. A classification a person enters outranks a rule's.
 
 ## Hash justifications
 

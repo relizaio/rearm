@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { parse, validate, type GraphQLSchema } from 'graphql'
-import { vulnAnalysisFieldsFragment, ORG_ASSESSMENTS_TO_CONFIRM_QUERY, CONFIRM_ORG_ASSESSMENTS_MUTATION, clearVulnAnalysisConclusionMutation, updateVulnAnalysisAwarenessMutation } from './vulnAnalysisQueries'
+import { vulnAnalysisFieldsFragment, ORG_ASSESSMENTS_TO_CONFIRM_QUERY, CONFIRM_ORG_ASSESSMENTS_MUTATION, clearVulnAnalysisConclusionMutation, updateVulnAnalysisAwarenessMutation, updateVulnAnalysisCorrectionReferenceMutation } from './vulnAnalysisQueries'
 import { ceSchema, proSchema } from './schemaDriftSupport'
 
 /**
@@ -169,5 +169,34 @@ describe('FDAW-226 T-13: the awareness date', () => {
 
     it.runIf(proSchema)('the mutation, selecting the Pro fragment, validates against the Pro schema', () => {
         expect(validate(proSchema as GraphQLSchema, parse(updateVulnAnalysisAwarenessMutation()))).toEqual([])
+    })
+})
+
+describe('FDAW-227 3.6: the correction/CAPA reference', () => {
+    it('the Pro fragment selects the record and the entry keys', () => {
+        const pro = vulnAnalysisFieldsFragment(true)
+        expect(recordOf(pro).replace(/\s+/g, ' ')).toContain('correctionReference { reference setByName setAt }')
+        expect(historyOf(pro).replace(/\s+/g, ' ')).toContain(
+            'correctionReference correctionReferenceEdit { editedBy editedByName }')
+        expect(count(recordOf(pro), 'correctionReferenceEdit')).toBe(0)
+        expect(count(historyOf(pro), 'correctionReference')).toBe(1)
+    })
+
+    it('the CE fragment selects none of it, and the CE schema has no such mutation', () => {
+        expect(vulnAnalysisFieldsFragment(false)).not.toContain('correctionReference')
+        expect(validate(ceSchema, parse(updateVulnAnalysisCorrectionReferenceMutation()))).not.toEqual([])
+    })
+
+    it('the mutation names its two arguments, the reference nullable', () => {
+        const m = updateVulnAnalysisCorrectionReferenceMutation()
+        expect(m).toContain('($analysisUuid: ID!, $reference: String)')
+        expect(m).toContain('updateVulnAnalysisCorrectionReference(analysisUuid: $analysisUuid, reference: $reference)')
+    })
+
+    it.runIf(proSchema)('the mutation and the fragment validate against the Pro schema', () => {
+        expect(validate(proSchema as GraphQLSchema, parse(updateVulnAnalysisCorrectionReferenceMutation()))).toEqual([])
+        for (const d of documents(vulnAnalysisFieldsFragment(true))) {
+            expect(validate(proSchema as GraphQLSchema, parse(d))).toEqual([])
+        }
     })
 })

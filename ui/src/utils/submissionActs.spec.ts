@@ -23,7 +23,7 @@ const NULL_TEXT = "The field at path '/startDraft' was declared as a non null ty
     + 'retrieving data has wrongly returned a null value.  The graphql specification requires that the parent '
     + 'field be set to null, or if that is non nullable that it bubble up null to its parent and so on. The '
     + "non-nullable type is 'SubmissionActResult' within parent type 'Mutation'"
-const TITLES = ['Error!', 'Submission', 'Finalize draft?', 'Confirm draft?', 'Discard draft?', 'Return to draft?', 'Cancel submission?']
+const TITLES = ['Not done', 'Submission', 'Finalize draft?', 'Confirm draft?', 'Discard draft?', 'Return to draft?', 'Cancel submission?']
 const T14 = 'I reviewed the contents and the accepted items and confirm this package is ready for submission.'
 const T15 = 'Tick the statement to continue'
 
@@ -162,7 +162,7 @@ describe('useSubmissionActs (FDAW-32 row 4)', () => {
             { message: NULL_TEXT, extensions: { classification: 'NullValueInNonNullableField' } }] })
         expect(await acts().start('r1', 'FDA_PREMARKET', form)).toBe(false)
         expect(mutate).toHaveBeenCalledTimes(1)
-        expect(fire.mock.calls).toEqual([[{ titleText: 'Error!', text: refusal, icon: 'error' }]])
+        expect(fire.mock.calls).toEqual([[{ titleText: 'Not done', text: refusal, icon: 'warning' }]])
         expect(reload).toHaveBeenCalledTimes(1)
 
         mutate.mockReset()
@@ -174,7 +174,7 @@ describe('useSubmissionActs (FDAW-32 row 4)', () => {
         })
         expect(await acts().start('r1', 'FDA_PREMARKET', form)).toBe(true)
         expect(mutate).toHaveBeenCalledTimes(2)
-        expect(fire.mock.calls).toEqual([[{ titleText: 'Error!', text: limit, icon: 'error' }]])
+        expect(fire.mock.calls).toEqual([[{ titleText: 'Not done', text: limit, icon: 'warning' }]])
     })
 
     it('(h) rebuild sends the draft and opens no dialog; a 503 reads the gateway sentence', async () => {
@@ -226,7 +226,7 @@ describe('useSubmissionActs (FDAW-32 row 4)', () => {
             mutate.mockRejectedValueOnce({ errors: [{ message: sentence }] })
             await run(acts())
             expect(mutate, name).toHaveBeenCalledTimes(1)
-            expect(fire.mock.calls[fire.mock.calls.length - 1], name).toEqual([{ titleText: 'Error!', text: sentence, icon: 'error' }])
+            expect(fire.mock.calls[fire.mock.calls.length - 1], name).toEqual([{ titleText: 'Not done', text: sentence, icon: 'warning' }])
             expect(fire.mock.calls.some(c => c[0]?.icon === 'success'), name).toBe(false)
             expect(reload, name).toHaveBeenCalledTimes(1)
         }
@@ -274,7 +274,7 @@ describe('useSubmissionActs: the acts on a Final or Sent head (FDAW-10 row 19)',
             expect(c.length).toBe(1)
             expect(Object.keys(c[0])).toEqual(expect.arrayContaining(['titleText', 'text']))
             for (const k of ['title', 'html', 'footer']) expect(c[0]).not.toHaveProperty(k)
-            expect(['Error!', 'Submission', 'Add FDA number']).toContain(c[0].titleText)
+            expect(['Not done', 'Submission', 'Add FDA number']).toContain(c[0].titleText)
         }
     })
 
@@ -335,7 +335,7 @@ describe('useSubmissionActs: the acts on a Final or Sent head (FDAW-10 row 19)',
             const answered = await run(acts())
             if (!dialog) expect(answered, name).toBe(false)
             expect(mutate, name).toHaveBeenCalledTimes(1)
-            expect(fire.mock.calls[fire.mock.calls.length - 1], name).toEqual([{ titleText: 'Error!', text: sentence, icon: 'error' }])
+            expect(fire.mock.calls[fire.mock.calls.length - 1], name).toEqual([{ titleText: 'Not done', text: sentence, icon: 'warning' }])
             expect(fire.mock.calls.some(c => c[0]?.icon === 'success'), name).toBe(false)
             expect(reload, name).toHaveBeenCalledTimes(1)
         }
@@ -356,5 +356,17 @@ describe('useSubmissionActs: the acts on a Final or Sent head (FDAW-10 row 19)',
         answer({ isConfirmed: false })
         await first
         expect(a.busy.value).toBe(false)
+    })
+})
+
+// FDAW-214 C-11 (T-6): every FDA draft and submission act shows a refusal as "Not done", a warning, never "Error!".
+describe('submission act refusals read Not done (FDAW-214 C-11)', () => {
+    it('the acts module holds no Error! title and no error icon', async () => {
+        const { readFileSync } = await import('fs')
+        const { fileURLToPath } = await import('url')
+        const source = readFileSync(fileURLToPath(new URL('./submissionActs.ts', import.meta.url)), 'utf8')
+        expect(source).not.toContain("'Error!'")
+        expect(source).toContain("Swal.fire({ titleText: 'Not done', text: submissionActErrorText(err), icon: 'warning' })")
+        expect(TITLES).not.toContain('Error!')
     })
 })

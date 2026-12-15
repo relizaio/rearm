@@ -93,7 +93,7 @@ describe('the documents', () => {
             uuid: 'sc-1', overlay: { supplier: 'Acme', licence: null, revision: 2, supplierBulkAct: 'act-1' } } } } }))
         const got = await loadComponentOverlay({ query } as any, 'rel-1', 'sc-1')
         expect(got).toEqual({ overlay: { supplier: 'Acme', licence: null, revision: 2, supplierBulkAct: 'act-1' },
-            ruleOverlay: null, degraded: false })
+            ruleOverlay: null, degraded: false, documentValues: null })
         const opts = (query.mock.calls[0] as any)[0]
         expect(opts.query).toBe(SBOM_COMPONENT_OVERLAY_DETAIL)
         expect(opts.variables).toEqual({ releaseUuid: 'rel-1', sbomComponentUuid: 'sc-1' })
@@ -169,7 +169,23 @@ describe('the drift fallback', () => {
     it('answers the rule overlay of a full read', async () => {
         const query = vi.fn(async (_o: any) => ({ data: { getReleaseSbomComponentGraph: { component } } }))
         expect(await loadComponentOverlay({ query } as any, 'rel-1', 'sc-1'))
-            .toEqual({ overlay: component.overlay, ruleOverlay: component.ruleOverlay, degraded: false })
+            .toEqual({ overlay: component.overlay, ruleOverlay: component.ruleOverlay, degraded: false,
+                documentValues: null })
+    })
+
+    /** FDAW-277 (FDAW-266 3.2.1): the release SBOM's own values ride the full read beside the component. */
+    it('answers the document values of a full read, and none on a degraded one', async () => {
+        const documentValues = { licences: ['Apache-2.0'], suppliers: ['Uploaded A', 'Uploaded B'], descriptions: [] }
+        const full = vi.fn(async (_o: any) => ({ data: { getReleaseSbomComponentGraph: { documentValues, component } } }))
+        expect((await loadComponentOverlay({ query: full } as any, 'rel-1', 'sc-1')).documentValues).toEqual(documentValues)
+        const degraded = vi.fn()
+            .mockRejectedValueOnce(driftError())
+            .mockResolvedValueOnce({ data: { getReleaseSbomComponentGraph: { component } } })
+        const got = await loadComponentOverlay({ query: degraded } as any, 'rel-1', 'sc-1')
+        expect(got.degraded).toBe(true)
+        expect(got.documentValues).toBeNull()
+        expect(print(degraded.mock.calls[1][0].query)).not.toContain('documentValues')
+        expect(print(SBOM_COMPONENT_OVERLAY_DETAIL)).toMatch(/documentValues \{\s*licences\s*suppliers\s*descriptions\s*\}/)
     })
 
     it('retries the core document on a validation refusal and answers degraded', async () => {
