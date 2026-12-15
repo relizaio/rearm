@@ -34,6 +34,12 @@ export interface ExportFallbackInput {
      * FileSwitchUnsupportedError.
      */
     excludeFileComponents?: boolean
+    /**
+     * The operator asked for components their organization classified Dev to be included
+     * (FDAW-280), and `runFull` is the document that says so. Like the file switch, it has no
+     * flagless equivalent: see DevSwitchUnsupportedError.
+     */
+    includeDevClassified?: boolean
 }
 
 /**
@@ -51,6 +57,25 @@ export class FileSwitchUnsupportedError extends Error {
     constructor (rejection?: any) {
         super('This server cannot leave file components out of the export yet. Turn off "Leave out file components" to export with them.')
         this.name = 'FileSwitchUnsupportedError'
+        this.rejection = rejection
+    }
+}
+
+/**
+ * The server cannot include components classified Dev in an export: it rejected the document
+ * carrying includeDevClassifiedComponents as schema drift, or it already proved it takes no
+ * per-export options (FDAW-280 D-8).
+ *
+ * <p>NEVER RETRIED AS THE CORE DOCUMENT. That document would export without exactly the
+ * components the operator asked to include, and a CSV would not say so. The caller latches,
+ * turns the switch off and tells the operator; exporting without them is then their decision.
+ */
+export class DevSwitchUnsupportedError extends Error {
+    /** The server's rejection, when there was one. */
+    readonly rejection: any
+    constructor (rejection?: any) {
+        super('This server cannot include components classified Dev in the export yet. Turn off "Include components classified Dev" to export without them.')
+        this.name = 'DevSwitchUnsupportedError'
         this.rejection = rejection
     }
 }
@@ -88,7 +113,11 @@ export function fileSwitchAvailable (metadataArgsUnsupported: boolean, fileSwitc
 export async function exportWithMetadataFallback (
     input: ExportFallbackInput
 ): Promise<ExportFallbackResult> {
-    const { runFull, runCore, flagsUnsupported, isDriftError, excludeFileComponents } = input
+    const { runFull, runCore, flagsUnsupported, isDriftError, excludeFileComponents, includeDevClassified } = input
+    // The Dev switch first: with both switches on, a drift refusal is answered as the Dev one.
+    if (includeDevClassified && flagsUnsupported) {
+        throw new DevSwitchUnsupportedError()
+    }
     if (excludeFileComponents && flagsUnsupported) {
         throw new FileSwitchUnsupportedError()
     }
@@ -99,6 +128,7 @@ export async function exportWithMetadataFallback (
         return { data: await runFull(), usedCore: false, justDiscovered: false }
     } catch (err: any) {
         if (!isDriftError(err)) throw err
+        if (includeDevClassified) throw new DevSwitchUnsupportedError(err)
         if (excludeFileComponents) throw new FileSwitchUnsupportedError(err)
         // If THIS fails too, it was never about the arguments: let the real error surface
         // rather than reporting "metadata options ignored" over an unrelated fault.

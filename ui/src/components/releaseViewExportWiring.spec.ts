@@ -202,6 +202,61 @@ describe('ReleaseView export dialog: the signing status line', () => {
 })
 
 /**
+ * FDAW-280 U5: the "Include components classified Dev" switch. Its rules run in
+ * utils/useDevClassifiedSwitch.spec.ts and utils/useFileComponentsSwitch.spec.ts; this pins the binding,
+ * the reset on open, what the export passes, the latch order in the catch, and the texts of 3.8.
+ */
+describe('ReleaseView export dialog: the Dev switch (FDAW-280)', () => {
+    const exportFn = (): string => code.match(/async function exportReleaseSbom \([\s\S]*?\n\}/)?.[0] || ''
+    const devSwitch = find((n) => n.tag === 'n-switch' && attribute(n, 'data-testid') === 'export-include-dev-classified')
+
+    it('holds one switch, bound to includeDevClassified, disabled when not available', () => {
+        expect(devSwitch).toHaveLength(1)
+        const node = devSwitch[0][devSwitch[0].length - 1]
+        expect(directive(node, 'model', 'value')).toBe('includeDevClassified')
+        expect(directive(node, 'bind', 'disabled')).toBe('!exportDevSwitchAvailable')
+        expect(code).toMatch(/const devClassifiedSwitch = useDevClassifiedSwitch\(exportMetadataArgsUnsupported\)\n/)
+        expect(code).toMatch(/const \{ includeDevClassified, exportDevSwitchAvailable, includeDevClassifiedRequested \} = devClassifiedSwitch\n/)
+        expect(code).toMatch(/import \{ useDevClassifiedSwitch \} from '@\/utils\/useDevClassifiedSwitch'/)
+    })
+
+    it('carries the label and both tooltip texts of 3.8 verbatim', () => {
+        const item = devSwitch[0][devSwitch[0].length - 2]
+        expect(item.tag).toBe('n-form-item')
+        const label = find((n) => n.tag === 'span' && text(n).startsWith('Include components classified Dev:'), item)
+        expect(label).toHaveLength(1)
+        expect(text(label[0][label[0].length - 1])).toBe('Include components classified Dev:')
+        const available = find((n) => n.tag === 'span' && directive(n, 'if') === 'exportDevSwitchAvailable', item)
+        expect(available).toHaveLength(1)
+        expect(text(available[0][available[0].length - 1])).toBe('Components your organization classified as Dev, on the'
+            + ' component or by an SBOM rule, are left out of the export by default, in every format. Turn this on to list'
+            + ' them. A JSON export records how many in reliza:export:devClassifiedExcluded or'
+            + ' reliza:export:devClassifiedIncluded, an EXCEL export on its About sheet; a CSV export has no place for it.'
+            + ' This is not Ignore Optional Dependencies, which reads what the SBOM generator marked.')
+        const unavailable = find((n) => n.tag === 'span' && (n.props || []).some((p: any) => p.type === DIRECTIVE && p.name === 'else'), item)
+        expect(unavailable).toHaveLength(1)
+        expect(text(unavailable[0][unavailable[0].length - 1])).toBe('Not available on this server.')
+    })
+
+    it('resets the switch when the dialog opens', () => {
+        expect(openExportModal()).toMatch(/\n    devClassifiedSwitch\.reset\(\)\n/)
+    })
+
+    it('passes includeDevClassifiedRequested to the export', () => {
+        expect(exportFn()).toMatch(/fileComponentsSwitch\.exportReleaseSbom\(\{[\s\S]*?includeDevClassified: includeDevClassifiedRequested\.value\s*\}\)/)
+    })
+
+    it('tries the Dev latch before the file latch, and shows the latched error\'s message', () => {
+        const fn = exportFn()
+        const dev = fn.indexOf('if (devClassifiedSwitch.latchRefusal(err)) {')
+        const file = fn.indexOf('if (fileComponentsSwitch.latchRefusal(err)) {')
+        expect(dev).toBeGreaterThan(-1)
+        expect(file).toBeGreaterThan(dev)
+        expect(fn.slice(dev, file)).toMatch(/Swal\.fire\(\{ titleText: 'Error!', text: err\.message, icon: 'error' \}\)\s*return\s*\}/)
+    })
+})
+
+/**
  * Task FDAW-4 (B5, T1): "Top Level Dependencies Only" starts off, as the server's default does, so an
  * export and the visible score cover the whole tree unless the user switches it on.
  */

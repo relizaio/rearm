@@ -69,17 +69,30 @@ describe('the overlay documents', () => {
 })
 
 describe('the classification lines (FDAW-61)', () => {
-    it.each(CLASSIFICATION_DOCUMENTS)('%s: every classification line, and no other, carries #additive-field', (_name, doc) => {
+    it.each(CLASSIFICATION_DOCUMENTS)('%s: every classification line, and no other but a documentValues one, carries #additive-field', (_name, doc) => {
         const lines: string[] = doc.loc.source.body.split('\n')
         const marked = lines.filter(l => l.includes(ADDITIVE_FIELD_MARKER))
         expect(marked.length).toBeGreaterThan(0)
-        expect(marked.every(l => /\bclassification\b/.test(l))).toBe(true)
+        expect(marked.every(l => /\bclassification\b/.test(l) || /\bdocumentValues\b/.test(l))).toBe(true)
         expect(lines.filter(l => /\bclassification\b/.test(l)).every(l => l.includes(ADDITIVE_FIELD_MARKER))).toBe(true)
     })
 
-    it('the full overlay detail document validates on CE exactly when CE serves ComponentClassification', () => {
-        const ceServes = Boolean(ceSchema.getType('ComponentClassification'))
+    it('the full overlay detail document validates on CE exactly when CE serves ComponentClassification and ComponentDocumentValues', () => {
+        const ceServes = Boolean(ceSchema.getType('ComponentClassification')) && Boolean(ceSchema.getType('ComponentDocumentValues'))
         expect(errorsAgainst(ceSchema, SBOM_COMPONENT_OVERLAY_DETAIL).length === 0).toBe(ceServes)
+    })
+})
+
+/** FDAW-277 (FDAW-266 3.2.1): the two reads that carry documentValues mark it #additive-field, on one line each. */
+describe('the documentValues lines (FDAW-277)', () => {
+    it.each([
+        ['SBOM_COMPONENT_OVERLAY_DETAIL', SBOM_COMPONENT_OVERLAY_DETAIL],
+        ['RELEASE_UNIDENTIFIED_COMPONENTS', RELEASE_UNIDENTIFIED_COMPONENTS]
+    ])('%s: selects the three lists on one #additive-field line, gone from the core document', (_name, doc: any) => {
+        const lines: string[] = doc.loc.source.body.split('\n').filter((l: string) => /\bdocumentValues\b/.test(l))
+        expect(lines).toHaveLength(1)
+        expect(lines[0]).toMatch(/documentValues \{ licences suppliers descriptions \} #additive-field$/)
+        expect(withoutAdditiveFields(doc).loc?.source.body).not.toContain('documentValues')
     })
 })
 

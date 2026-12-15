@@ -14,7 +14,7 @@ Open the product's settings, tab **Medical device**. Answer Yes to "Is ... a med
 
 ## 3. Package defaults and the cover summary template
 
-The organization's package settings are under **Organization Settings > Admin Settings > Regulatory**, headed "Regulatory package settings", next to the **Cover summary template (submission)**. A product that needs its own settings has them on the **Regulatory** tab of its settings. See [Package settings](./regulatory-packages#package-settings).
+The organization's package settings are under **Organization Settings > Admin Settings > Regulatory**, headed "Regulatory package settings", next to the **Cover summary template (submission)**. In the same place, under **Submission and labeling text**, write the three labeling texts the device support statement needs: **Patches may cease at end of support (labeling)**, **Risk-transfer process reference (labeling)** and **Risk increases over time (labeling)**, then **Save texts**. Until all three are written, the first Rebuild fails for that part and names the missing text. A product that needs its own settings has them on the **Regulatory** tab of its settings. See [Package settings](./regulatory-packages#package-settings).
 
 ## 4. Get the release ready
 
@@ -26,7 +26,7 @@ On the release page, tab **Regulatory**, click **Start draft**, give a reason, a
 
 ## 6. Work the readiness rows
 
-The draft card lists the readiness rows. Each must-fix row stops Confirm and Finalize until it passes; a row with a button opens the screen that fixes it, and every row has a **Review** link to where its data is kept, except the rows that say why they have none. Rebuild the draft after each fix. What to fix, by row:
+The draft card lists the readiness rows. Each must-fix row stops Confirm and Finalize until it passes; a row that shows a button opens the screen that fixes it, and every other row, passing or not, has a **Review** link to where its data is kept while the draft is Editing. The SBOM author and SBOM timestamp rows have no link: ReARM sets both, and the row says so. Rebuild the draft after each fix. What to fix, by row:
 
 - Suppliers, hashes, levels of support and end-of-support dates: the release page's **Bulk assessment** dialog, or one component at a time. See [Filling gaps in bulk](./regulatory-packages#filling-gaps-in-bulk) and [SBOM Support Attestation](./sbom-support-attestation).
 - Vendored code without an identifier: describe it. See [Vendored components](./sbom-support-attestation#vendored-components).

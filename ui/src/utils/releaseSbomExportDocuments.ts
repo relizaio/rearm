@@ -10,7 +10,16 @@ import gql from 'graphql-tag'
  * when the operator turned the switch on: a backend without the argument (a CE mirror before its
  * sync) rejects the whole document, and folding the argument into WITH_METADATA_FLAGS would turn
  * that rejection into flagless exports for everyone on such a server, switch or no switch.
+ *
+ * WITH_DEV_SWITCH is WITH_FILE_SWITCH plus includeDevClassifiedComponents (FDAW-280 D-8), sent
+ * ONLY when "Include components classified Dev" is on, for the same reason: the CE mirror lacks
+ * the argument until its sync, and a refusal of it is never retried as another document.
  */
+export const SBOM_EXPORT_WITH_DEV_SWITCH = gql`
+    mutation releaseSbomExport($release: ID!, $tldOnly: Boolean, $ignoreDev: Boolean, $structure: BomStructureType, $belongsTo: ArtifactBelongsToEnum, $mediaType: BomMediaType, $excludeCoverageTypes: [ArtifactCoverageType], $includeSupportMetadata: Boolean, $includeInternalMetadata: Boolean, $excludeFileComponents: Boolean, $includeDevClassifiedComponents: Boolean) {
+        releaseSbomExport(release: $release, tldOnly: $tldOnly, ignoreDev: $ignoreDev, structure: $structure, belongsTo: $belongsTo, mediaType: $mediaType, excludeCoverageTypes: $excludeCoverageTypes, includeSupportMetadata: $includeSupportMetadata, includeInternalMetadata: $includeInternalMetadata, excludeFileComponents: $excludeFileComponents, includeDevClassifiedComponents: $includeDevClassifiedComponents)
+    }`
+
 export const SBOM_EXPORT_WITH_FILE_SWITCH = gql`
     mutation releaseSbomExport($release: ID!, $tldOnly: Boolean, $ignoreDev: Boolean, $structure: BomStructureType, $belongsTo: ArtifactBelongsToEnum, $mediaType: BomMediaType, $excludeCoverageTypes: [ArtifactCoverageType], $includeSupportMetadata: Boolean, $includeInternalMetadata: Boolean, $excludeFileComponents: Boolean) {
         releaseSbomExport(release: $release, tldOnly: $tldOnly, ignoreDev: $ignoreDev, structure: $structure, belongsTo: $belongsTo, mediaType: $mediaType, excludeCoverageTypes: $excludeCoverageTypes, includeSupportMetadata: $includeSupportMetadata, includeInternalMetadata: $includeInternalMetadata, excludeFileComponents: $excludeFileComponents)

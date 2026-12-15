@@ -105,7 +105,7 @@ describe('OverlayRulesPanel: the list', () => {
         const w = await mountPanel([])
         const ps = w.findAll('[data-testid="rules-intro"] p').map((p: any) => p.element.textContent)
         expect(ps).toEqual([...OVERLAY_RULES_INTRO])
-        for (const s of ['CycloneDX JSON', 'CSV and EXCEL', 'vulnerability report (VDR)', 'single uploaded SBOM']) {
+        for (const s of ['CycloneDX JSON, CSV and EXCEL', 'unless the export asks to include', 'vulnerability report (VDR)', 'single uploaded SBOM']) {
             expect(ps[2]).toContain(s)
         }
         w.unmount()
@@ -163,7 +163,7 @@ describe('OverlayRulesPanel: the form', () => {
         expect(select(w, 'rule-field').props('options').map((o: any) => o.value)).toEqual(['SUPPLIER', 'CLASSIFICATION', 'SUPPORT'])
         await choose(w, 'rule-field', 'CLASSIFICATION')
         expect(select(w, 'rule-classification').props('options').map((o: any) => o.label))
-            .toEqual(['Dev (left out of merged JSON SBOMs)', 'Runtime'])
+            .toEqual(['Dev (left out of merged release SBOMs)', 'Runtime'])
         w.unmount()
     })
 
