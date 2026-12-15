@@ -383,6 +383,31 @@ describe('the Supplier half is wired into ReleaseView', () => {
         expect(anyFunctionBody('runBulkSupplier')).not.toMatch(/bulk\.submit\(|bulk\.collect\(/)
     })
 
+    it('offers This release only, and points to a SUPPLIER rule with the effect text (FDAW-278)', () => {
+        const start = source.indexOf("bulkStage === 'compose' && bulkTab === 'supplier'")
+        const half = source.slice(start, start + 6000)
+        expect(half).toContain('v-for="o in SUPPLIER_SCOPE_OPTIONS"')
+        expect(half).not.toContain('SELECTOR_SCOPE_OPTIONS"')
+        const rule = half.slice(half.indexOf('data-testid="bulk-supplier-make-rule"'))
+        expect(rule.slice(0, 200)).toContain('SUPPLIER_ORG_SCOPE_TEXT')
+        expect(rule).toMatch(/<router-link\s+:to="\{ name: 'OrgSettings'[^"]*tab: 'sbomRules'/)
+        expect(rule).toContain('data-testid="bulk-supplier-make-rule-link"')
+        const effect = half.slice(half.indexOf('data-testid="bulk-supplier-effect"'))
+        expect(effect.slice(0, 120)).toContain('SUPPLIER_SWEEP_EFFECT_TEXT')
+        expect(half).not.toContain('that holds none.')
+    })
+
+    it('the confirm sentence says where the write lands, and the note no longer has an organization branch', () => {
+        const stage = source.slice(source.indexOf("bulkStage === 'confirm' && bulkTab === 'supplier'"))
+        const sentence = stage.slice(0, 1500)
+        expect(sentence).not.toContain('across the organization, every product')
+        expect(sentence).toContain('in every release')
+        expect(sentence).toContain('that holds them')
+        const note = code.slice(code.indexOf('const bulkSupplierNeedsNote'), code.indexOf('const bulkSupplierNeedsNote') + 200)
+        expect(note).toContain('NEEDS_SUPPLIER_NOTE')
+        expect(note).not.toContain('NEEDS_ORG_SCOPE_NOTE')
+    })
+
     it('the result stage renders skippedHasSupplier and says assigned a supplier for the supplier half', () => {
         const counts = elementAt('bulk-result-counts', 300)
         expect(counts).toContain("bulkResultHalf === 'supplier' ? 'assigned a supplier' : 'attested'")
