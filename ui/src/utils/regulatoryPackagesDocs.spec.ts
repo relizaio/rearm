@@ -189,6 +189,13 @@ describe('documentation: the package page and the organization list (FDAW-24)', 
         expect(page).not.toContain('the **timeline** lists its sent, FDA number')
     })
 
+    it('FDAW-317: the organization list says the sent day and the FDA number name an earlier version', () => {
+        const s = section(page, '### The package page and the organization list')
+        expect(s).toContain('The sent day shows only while a version is sent.')
+        expect(s).toContain('for example "2026-12-16 (v1)" and "K263140 (v1)"')
+        expect(s).toContain('for example "K263140 (v1, withdrawn)"')
+    })
+
     it('FDAW-306: the timeline sentence says the Finalize line carries the second confirmation', () => {
         expect(page).toContain('"Finalized: v2 (second confirmation)"')
         expect(page).toContain('the Confirm line is the first confirmation')
