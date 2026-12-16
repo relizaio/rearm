@@ -10,11 +10,13 @@ import { graphqlErrorEntries } from './graphqlErrorText'
 /** The `extensions.code` the server puts on a typed seat refusal; the UI switches on it, never on the text. */
 export const SEAT_REFUSED_CODE = 'LICENSE_SEAT_REFUSED'
 
-/** `extensions.reason` of a seat refusal: the three kinds of the error contract. */
+/** `extensions.reason` of a seat refusal: the kinds of the error contract. */
 export const SeatRefusalReason = {
     SEAT_FULL: 'SEAT_FULL',
     OVER_LIMIT: 'OVER_LIMIT',
-    NO_ROLE: 'NO_ROLE'
+    NO_ROLE: 'NO_ROLE',
+    /** A sign-in to an account an administrator deactivated. */
+    DEACTIVATED: 'DEACTIVATED'
 } as const
 export type SeatRefusalReason = typeof SeatRefusalReason[keyof typeof SeatRefusalReason]
 
@@ -32,7 +34,7 @@ const REASONS = new Set<string>(Object.values(SeatRefusalReason))
 
 /**
  * The first seat refusal among GraphQL error entries, or null. An entry counts only when its
- * code is the seat code and its reason one of the three kinds; the message is taken as is.
+ * code is the seat code and its reason one of the known kinds; the message is taken as is.
  */
 export function seatRefusalOf (entries: any[] | null | undefined): SeatRefusal | null {
     for (const e of entries || []) {
