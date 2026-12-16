@@ -83,14 +83,19 @@ describe('ConfirmOrgAssessmentsModal (FDAW-165 T-11)', () => {
         expect(boxes(w)).toHaveLength(2)
     })
 
-    it('nothing is preselected and the button is disabled at 0; it counts the selection', async () => {
+    it('nothing is preselected and the button is disabled at 0; it counts the selection (FDAW-319)', async () => {
         const w = await open()
         expect(boxes(w).map((b: any) => b.props('checked'))).toEqual([false, false])
-        expect(button(w).text()).toBe('Confirm 0 for this release')
+        expect(button(w).text()).toBe('Confirm for this release')
+        expect(button(w).text()).not.toMatch(/\d/)
         expect(button(w).attributes('disabled')).toBeDefined()
         await check(w, 1)
         expect(button(w).text()).toBe('Confirm 1 for this release')
         expect(button(w).attributes('disabled')).toBeUndefined()
+        boxes(w)[1].vm.$emit('update:checked', false)
+        await flushPromises()
+        expect(button(w).text()).toBe('Confirm for this release')
+        expect(button(w).attributes('disabled')).toBeDefined()
     })
 
     it('Select all complete selects only the complete rows', async () => {
@@ -128,6 +133,17 @@ describe('ConfirmOrgAssessmentsModal (FDAW-165 T-11)', () => {
         expect(w.emitted('update:show')).toEqual([[false]])
     })
 
+    it('one confirmation says "1 assessment" (FDAW-319 D-2)', async () => {
+        mutate.mockResolvedValue({ data: { confirmOrgAssessmentsForRelease: [{ uuid: 'a' }] } })
+        const w = await open()
+        await check(w, 0)
+        await button(w).trigger('click')
+        await flushPromises()
+        expect(success).toHaveBeenCalledTimes(1)
+        expect(success.mock.calls[0][0].content).toBe('1 assessment confirmed for this release. Rebuild the draft to use them.')
+        expect(w.emitted('confirmed')).toEqual([[1]])
+    })
+
     it('a refusal shows the server text and reloads the list', async () => {
         const text = 'CVE-2099-0001 on pkg:npm/left-pad@1.3.0: the organization-wide assessment changed since you opened'
             + ' it; reload and review it again'
@@ -140,7 +156,7 @@ describe('ConfirmOrgAssessmentsModal (FDAW-165 T-11)', () => {
         expect(w.find('[data-testid="confirm-org-assessments-refusal"]').text()).toBe(text)
         expect(query).toHaveBeenCalledTimes(2)
         expect(entries(w)).toHaveLength(1)
-        expect(button(w).text()).toBe('Confirm 0 for this release')
+        expect(button(w).text()).toBe('Confirm for this release')
         expect(w.emitted('confirmed')).toBeUndefined()
         expect(success).not.toHaveBeenCalled()
     })
