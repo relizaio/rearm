@@ -67,7 +67,7 @@ function sentEntryOf (head: any): any {
 /**
  * One view row per served row (3.5's table): a head row shows its latest version and state (with the open draft of
  * the next version when there is one), a draft-only row its planned version and the draft's state, a discarded row
- * `Draft discarded` with who and why. The Sent day is the current Sent version's.
+ * `Draft discarded` with who and why. The Sent day is the current Sent version's; the Sent day and the FDA number name their version, `(v<k>)`, when it is earlier than the one the row shows, and an FDA number kept from a withdrawn or superseded version says so, `(v<k>, withdrawn)` (FDAW-317).
  */
 export function orgSubmissionRows (rows: any[] | null | undefined, org?: string | null): OrgSubmissionRowView[] {
     return (rows ?? []).map((r: any, i: number) => {
