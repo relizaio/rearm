@@ -19,7 +19,7 @@ export const PRINT_SANDBOX = 'allow-same-origin allow-modals'
 
 /** The parts whose stored file is an HTML document of the generator (PackagePart). */
 export const PRINTABLE_PARTS: string[] = ['DEVICE_SUPPORT_STATEMENT', 'VULNERABILITY_ASSESSMENT', 'NARRATIVE',
-    'MISSING_INFORMATION']
+    'MISSING_INFORMATION', 'METHODS_STATEMENT']
 
 export const PRINT_BUTTON = 'Print or save as PDF'
 
