@@ -14,6 +14,7 @@ const {
     SUBMISSION_FILTERED_OUT_TEXT, submissionRefLabel, submissionWrittenText, CREATE_LIFECYCLE_REASON,
     SUBMISSION_ACT_KIND_LABELS, DOCUMENTATION_LEVEL_LABELS, DOCUMENTATION_LEVEL_NOT_STATED, NEW_VERSION_REASON_LABELS, DRAFT_STATE_LABELS, DRAFT_JOB_STATE_LABELS,
     submissionLastActWord, submissionCancelConfirm, submissionReleaseLabel, releasePackageRoute,
+    recordSentNumberOf, recordSentNumberHelp, fdaNumberActLabel,
 } = await import('./submissions')
 const submissionsModule = await import('./submissions')
 const { historyActionLabel } = await import('./fdaLabels')
@@ -732,5 +733,27 @@ describe('the package page (FDAW-24 row 10)', () => {
         expect(submissionVersionRows({ versions: [version(1, { reason: '  ', newVersionReason: 'CORRECTION' })] })[0].reason).toBe('Correction')
         expect(submissionVersionRows({ versions: [version(1, { reason: 'mine', newVersionReason: 'CORRECTION' })] })[0].reason).toBe('mine')
         expect(submissionVersionRows({ versions: [version(1, { reason: null, newVersionReason: null })] })[0].reason).toBe('')
+    })
+})
+
+describe('FDAW-320: the FDA number prefill and act label', () => {
+    it('recordSentNumberOf prefills the Sent version number only while a version is Sent', () => {
+        expect(recordSentNumberOf({ currentSentVersion: 1, fdaNumber: ' K263140 ' })).toBe('K263140')
+        expect(recordSentNumberOf({ currentSentVersion: 1, fdaNumber: null })).toBe('')
+        expect(recordSentNumberOf({ currentSentVersion: null, fdaNumber: 'K263140' })).toBe('')
+        expect(recordSentNumberOf(null)).toBe('')
+    })
+
+    it('recordSentNumberHelp reads only on a prefilled number', () => {
+        expect(recordSentNumberHelp({ currentSentVersion: 1, fdaNumber: 'K263140' }))
+            .toBe('Recorded on v1. Keep it when FDA filed this version under the same number; a blank field also keeps it.')
+        expect(recordSentNumberHelp({ currentSentVersion: 1, fdaNumber: null })).toBeNull()
+        expect(recordSentNumberHelp({ currentSentVersion: null, fdaNumber: 'K263140' })).toBeNull()
+        expect(recordSentNumberHelp(null)).toBeNull()
+    })
+
+    it('fdaNumberActLabel is Change once a number is recorded', () => {
+        expect(fdaNumberActLabel({ fdaNumber: 'K1' })).toBe('Change FDA number')
+        for (const n of [null, '', '   ']) expect(fdaNumberActLabel({ fdaNumber: n })).toBe('Add FDA number')
     })
 })

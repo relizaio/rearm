@@ -293,7 +293,7 @@ describe('useSubmissionActs: the acts on a Final or Sent head (FDAW-10 row 19)',
             expect(c.length).toBe(1)
             expect(Object.keys(c[0])).toEqual(expect.arrayContaining(['titleText', 'text']))
             for (const k of ['title', 'html', 'footer']) expect(c[0]).not.toHaveProperty(k)
-            expect(['Not done', 'Submission', 'Add FDA number']).toContain(c[0].titleText)
+            expect(['Not done', 'Submission', 'Add FDA number', 'Change FDA number']).toContain(c[0].titleText)
         }
     })
 
@@ -327,6 +327,24 @@ describe('useSubmissionActs: the acts on a Final or Sent head (FDAW-10 row 19)',
         expect(dialog.inputValidator('P200003/S004')).toBeNull()
         expect(mutate.mock.calls).toEqual([[{ mutation: Q.AddFdaNumberGql, variables: { submission: 's1', fdaNumber: 'K263456', reason: null } }]])
         expect(fire.mock.calls[1][0]).toEqual({ titleText: 'Submission', text: 'FDA number added.', icon: 'success' })
+        expect(reload).toHaveBeenCalledTimes(1)
+    })
+
+    it('FDAW-320: with a number recorded the act reads Change FDA number, opens on it and refuses the same number', async () => {
+        fire.mockResolvedValueOnce({ isConfirmed: true, value: ' K263457 ' })
+        await acts().addFdaNumber({ ...SENT_HEAD, fdaNumber: 'K263456' })
+        const dialog = fire.mock.calls[0][0]
+        expect(dialog).toMatchObject({ titleText: 'Change FDA number',
+            text: 'The FDA number of the Sent version v1 is K263456. The new number replaces it; the timeline keeps the previous one.',
+            input: 'text', inputValue: 'K263456', inputAttributes: { maxlength: '32' }, confirmButtonText: 'Change FDA number',
+            showCancelButton: true })
+        expect(dialog.html).toBeUndefined()
+        expect(dialog.inputValidator('K263456')).toBe('This is the FDA number already recorded')
+        expect(dialog.inputValidator(' K263456 ')).toBe('This is the FDA number already recorded')
+        expect(dialog.inputValidator('')).toBe('An FDA number is required')
+        expect(dialog.inputValidator('K263457')).toBeNull()
+        expect(mutate.mock.calls).toEqual([[{ mutation: Q.AddFdaNumberGql, variables: { submission: 's1', fdaNumber: 'K263457', reason: null } }]])
+        expect(fire.mock.calls[1][0]).toEqual({ titleText: 'Submission', text: 'FDA number changed.', icon: 'success' })
         expect(reload).toHaveBeenCalledTimes(1)
     })
 

@@ -67,6 +67,22 @@ describe('SubmissionsOfOrg (FDAW-24 row 9)', () => {
         w.unmount()
     })
 
+    it('FDAW-317: a Final v2 over a Sent v1 names v1 in the Sent and FDA number cells; after a withdrawal the number says withdrawn', async () => {
+        const over = (i: number, sent: number | null, v1: any) => { const r: any = headRow(i); r.head = { ...r.head, latestVersion: 2, currentSentVersion: sent,
+            fdaNumber: 'K263140', latest: { version: 2, confirmations: [{ confirmedAt: '2026-12-16T10:00:00Z' }] },
+            versionStates: [{ version: 1, sentDate: '2026-12-16', ...v1 }, { version: 2, state: 'FINAL' }] }; return r }
+        serve([over(1, 1, { state: 'SENT' }), over(2, null, { state: 'WITHDRAWN', withdrawnDate: '2026-12-17' })], 2)
+        const w = await mountPage()
+        const rows = w.findAll('[data-testid="org-submissions"] tbody tr')
+        const cell = (tr: any, key: string) => tr.find('td[data-col-key="' + key + '"]').text()
+        expect(cell(rows[0], 'sent')).toBe('2026-12-16 (v1)')
+        expect(cell(rows[0], 'fdaNumber')).toBe('K263140 (v1)')
+        expect(rows[0].find('[data-testid="org-submission-state"]').text()).toBe('Final - not sent')
+        expect(cell(rows[1], 'sent')).toBe('')
+        expect(cell(rows[1], 'fdaNumber')).toBe('K263140 (v1, withdrawn)')
+        w.unmount()
+    })
+
     it('FDAW-306: the query selects the newest version\'s confirmations and a confirmed Final head never reads no confirmation record', async () => {
         serve([headRow(1)], 1)
         const w = await mountPage()

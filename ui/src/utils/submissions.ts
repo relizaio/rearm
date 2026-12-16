@@ -535,6 +535,28 @@ export function submissionSentActs (head: any): { recordSent: boolean, sentActs:
     return { recordSent: head?.state === 'FINAL', sentActs: head?.currentSentVersion != null }
 }
 
+/** FDAW-320: the head's recorded FDA number, trimmed; '' when none. */
+export function recordedFdaNumber (head: any): string {
+    return trimmed(head?.fdaNumber)
+}
+
+/** FDAW-320 3.1: the FDA number Record as sent starts with: the Sent version's, which a blank send keeps (server rule); '' when no version is Sent. */
+export function recordSentNumberOf (head: any): string {
+    return head?.currentSentVersion != null ? recordedFdaNumber(head) : ''
+}
+
+/** FDAW-320 3.1: the line under a prefilled FDA number field; null when nothing is prefilled. */
+export function recordSentNumberHelp (head: any): string | null {
+    const n = recordSentNumberOf(head)
+    if (!n) return null
+    return 'Recorded on v' + head.currentSentVersion + '. Keep it when FDA filed this version under the same number; a blank field also keeps it.'
+}
+
+/** FDAW-320 3.2: the label of the FDA number act: Change once a number is recorded. */
+export function fdaNumberActLabel (head: any): 'Add FDA number' | 'Change FDA number' {
+    return recordedFdaNumber(head) ? 'Change FDA number' : 'Add FDA number'
+}
+
 /** The lifecycles a submission may be created at: ASSEMBLED and above (the server decides again). */
 export const SUBMITTABLE_LIFECYCLES = ['ASSEMBLED', 'READY_TO_SHIP', 'GENERAL_AVAILABILITY', 'END_OF_MARKETING',
     'END_OF_DISTRIBUTION', 'END_OF_SUPPORT', 'END_OF_LIFE']
