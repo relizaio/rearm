@@ -614,10 +614,36 @@ describe('the package page (FDAW-24 row 10)', () => {
         expect(options.map((o: any) => o.value)).toEqual([2, 1])
         expect(options[0].label).toMatch(/^v2 · Final/)
         expect(options[0].label).not.toContain('(current)')
-        expect(options[1].label).toBe('v1 · Sent to FDA 2026-11-03 (current)')
+        expect(options[0].label).not.toContain('(on file with FDA)')
+        expect(options[1].label).toBe('v1 · Sent to FDA 2026-11-03 (on file with FDA)')
+        // FDAW-316 3.3: no option of any fixture says (current)
+        for (const o of [...options, ...M.submissionVersionOptions({ versions: [{ version: 1 }], currentSentVersion: 1 })]) {
+            expect(o.label).not.toContain('(current)')
+        }
         // a head that lists no state of a version names the version alone
         expect(M.submissionVersionOptions({ versions: [{ version: 1 }] })[0].label).toMatch(/^v1/)
         expect(M.submissionVersionOptions(null)).toEqual([])
+    })
+
+    describe('submissionNewerVersionText (FDAW-316 3.2)', () => {
+        const head = { state: 'FINAL', latestVersion: 2, currentSentVersion: 1, versions: [{ version: 1 }, { version: 2 }],
+            versionStates: [{ version: 1, state: 'SENT', sentDate: '2026-11-03' }, { version: 2, state: 'FINAL' }] }
+        it('names the newest version and its state while an older one is shown', () => {
+            const state = M.submissionVersionOptions(head)[0].label.replace('v2 · ', '')
+            expect(M.submissionNewerVersionText(head, 1)).toBe('Showing v1. The newest version is v2 (' + state + ').')
+            expect(state).toMatch(/^Final/)
+        })
+        it('is null for the newest version, a missing shown version or a missing head', () => {
+            expect(M.submissionNewerVersionText(head, 2)).toBeNull()
+            expect(M.submissionNewerVersionText(head, null)).toBeNull()
+            expect(M.submissionNewerVersionText(null, 1)).toBeNull()
+        })
+        it('leaves the parentheses out when the head lists no state, and uses the highest listed version when latestVersion is not listed', () => {
+            expect(M.submissionNewerVersionText({ latestVersion: 2, versions: [{ version: 1 }, { version: 2 }] }, 1))
+                .toBe('Showing v1. The newest version is v2.')
+            expect(M.submissionNewerVersionText({ ...head, latestVersion: 7 }, 1)).toMatch(/^Showing v1\. The newest version is v2 \(/)
+            expect(M.submissionNewerVersionText({ ...head, latestVersion: 7 }, 2)).toBeNull()
+        })
     })
 
     describe('packageTimelineLines (3.6, F-1)', () => {
