@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { execute, validate, type GraphQLSchema } from 'graphql'
 import graphqlQueries from './graphqlQueries'
 import { ceSchema, enumValuesOf, proSchema } from './schemaDriftSupport'
-import { ComponentStatus, RANGE_EXTENTS, REFERENCE_STATUSES, REFERENCE_TYPES, SCOPE_STATES, TARGET_MODES } from './releaseReferences'
-import { A, B, DOC } from './__fixtures__/releaseReferences/fixtures'
+import {
+    ComponentStatus, MIN_LIFECYCLES, RANGE_EXTENTS, REFERENCE_STATUSES, REFERENCE_TYPES, SCOPE_STATES, SOURCE_KINDS, SUPERSESSIONS, TARGET_MODES
+} from './releaseReferences'
+import { A, B, BRANCH_ANSWER, DOC, FS_BRANCH, P2, P2_ANSWER } from './__fixtures__/releaseReferences/fixtures'
 
 // TPF-333 T-2640 (design TPF-308 4.2): the release reference documents against the target schema, the
 // fixtures of the panel spec are exactly what the tab's document selects, and the enum lists of
@@ -53,6 +55,45 @@ describe('the release reference documents (T-2640)', () => {
                 ['to', { releaseUuid: release, type: 'DERIVED_FROM' }]
             ])
         }
+    })
+
+    it.runIf(proSchema)('the branch document validates on the target schema (T-4559)', () => {
+        expect(errorsAgainst(proSchema as GraphQLSchema, graphqlQueries.ReleaseReferencesOfBranchGql)).toEqual([])
+    })
+
+    it.runIf(proSchema)('the branch fixtures come back unchanged through the branch document (T-4559)', async () => {
+        const seen: any[] = []
+        const result: any = await execute({
+            schema: proSchema as GraphQLSchema,
+            document: graphqlQueries.ReleaseReferencesOfBranchGql,
+            rootValue: { releaseReferencesOfSourceBranch: (args: any) => { seen.push(args); return BRANCH_ANSWER.outgoing } },
+            variableValues: { branchUuid: FS_BRANCH.uuid }
+        })
+        expect(result.errors).toBeUndefined()
+        expect(JSON.parse(JSON.stringify(result.data))).toEqual(BRANCH_ANSWER)
+        expect(seen).toEqual([{ branchUuid: FS_BRANCH.uuid, status: 'ACTIVE' }])
+    })
+
+    it.runIf(proSchema)('the target side fixtures carry the new fields through the tab document (T-4559)', async () => {
+        const result: any = await execute({
+            schema: proSchema as GraphQLSchema,
+            document: graphqlQueries.ReleaseReferencesOfReleaseGql,
+            rootValue: {
+                releaseReferencesOfSource: () => [],
+                releaseReferencesToRelease: (args: any) => args.type === 'DESCRIBES' ? P2_ANSWER.describedBy : []
+            },
+            variableValues: { releaseUuid: P2.uuid }
+        })
+        expect(result.errors).toBeUndefined()
+        expect(JSON.parse(JSON.stringify(result.data.describedBy))).toEqual(P2_ANSWER.describedBy)
+        expect(P2_ANSWER.describedBy.every(l => l.sourceKind === 'RELEASE' && l.sourceBranch === null)).toBe(true)
+    })
+
+    it.runIf(proSchema)('the new enum lists are the target schema\'s (T-4559)', () => {
+        const target = proSchema as GraphQLSchema
+        expect(SOURCE_KINDS).toEqual(enumValuesOf(target, 'ReleaseReferenceSourceKind'))
+        expect(MIN_LIFECYCLES).toEqual(enumValuesOf(target, 'ReleaseReferenceMinLifecycle'))
+        expect(SUPERSESSIONS).toEqual(enumValuesOf(target, 'ReleaseReferenceSupersession'))
     })
 
     it.runIf(proSchema)('the enum lists are the target schema\'s', () => {

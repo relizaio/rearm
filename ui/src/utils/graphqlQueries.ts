@@ -337,6 +337,9 @@ const INSTANCE_TAIL_GQL_DATA = `
                 status
                 branch
                 release
+                componentDetails {
+                    name
+                }
             }
         }
         type
@@ -372,6 +375,17 @@ const INSTANCE_TAIL_GQL_DATA = `
         matchedRelease
         matchedReleaseDetails {
             version
+            parentReleases {
+                release
+                releaseDetails {
+                    uuid
+                    version
+                    componentDetails {
+                        uuid
+                        name
+                    }
+                }
+            }
         }
         namespace
         identifier
@@ -1947,6 +1961,7 @@ const BRANCH_GQL_DATA = `
         nature
         resourceGroup
         versionType
+        identifiers { idType idValue }
     }
     status
     type
@@ -1974,6 +1989,7 @@ const BRANCH_GQL_DATA = `
             version
         }
         isFollowVersion
+        autoIntegrateInclusion
     }
     dependencyPatterns {
         uuid
@@ -2000,6 +2016,7 @@ const BRANCH_GQL_DATA = `
             version
         }
         isFollowVersion
+        autoIntegrateInclusion
     }
     vcsRepositoryDetails {
         uuid
@@ -2328,7 +2345,7 @@ query FeatureSetsUsingComponent($componentUuid: ID!) {
         org
         type
         componentDetails { uuid name }
-        dependencies { status branch componentDetails { uuid } }
+        dependencies { status branch autoIntegrateInclusion componentDetails { uuid } }
         dependencyPatterns { pattern defaultStatus targetBranchName fallbackToBase }
     }
 }`
@@ -2341,7 +2358,7 @@ query FeatureSetsUsingBranch($branchUuid: ID!) {
         org
         type
         componentDetails { uuid name }
-        dependencies { status branch componentDetails { uuid } }
+        dependencies { status branch autoIntegrateInclusion componentDetails { uuid } }
         dependencyPatterns { pattern defaultStatus targetBranchName fallbackToBase }
     }
 }`
@@ -2685,6 +2702,11 @@ const RELEASE_REFERENCE_LINK_FIELDS = `
     targetRelease { uuid version lifecycle createdDate }
     targetRange
     rangeExtent
+    sourceKind
+    sourceBranch { uuid name type status }
+    minLifecycle
+    supersession
+    supersededBy { uuid version lifecycle createdDate }
 `
 
 const RELEASE_REFERENCES_OF_RELEASE = gql`
@@ -2727,6 +2749,15 @@ query ReleaseMapNode($releaseUuid: ID!, $root: Boolean!) {
     derivedBy: releaseReferencesToRelease(releaseUuid: $releaseUuid, type: DERIVED_FROM) {
         uuid
         source { uuid }
+    }
+}`
+
+// TPF-378 (TPF-352 child 3): the links that start at one branch or feature set, for its page.
+const RELEASE_REFERENCES_OF_BRANCH = gql`
+query ReleaseReferencesOfBranch($branchUuid: ID!) {
+    outgoing: releaseReferencesOfSourceBranch(branchUuid: $branchUuid, status: ACTIVE) {
+        ${RELEASE_REFERENCE_LINK_FIELDS}
+        scope { state tested total noOrder releases { uuid version lifecycle createdDate } }
     }
 }`
 
@@ -2843,6 +2874,7 @@ export default {
     ReleaseMapNodeGql: RELEASE_MAP_NODE,
     UnderlyingArtifactsGql: UNDERLYING_ARTIFACTS_GQL,
     UnderlyingArtifactsGqlCore: UNDERLYING_ARTIFACTS_GQL_CORE,
+    ReleaseReferencesOfBranchGql: RELEASE_REFERENCES_OF_BRANCH,
     CreateReleaseReferenceGql: CREATE_RELEASE_REFERENCE,
     ArchiveReleaseReferenceGql: ARCHIVE_RELEASE_REFERENCE,
     ReleaseReferencePinCandidatesGql: RELEASE_REFERENCE_PIN_CANDIDATES,

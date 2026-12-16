@@ -58,6 +58,11 @@ interface LinkSpec {
     targetRange?: string
     rangeExtent?: 'BOUNDED' | 'STANDING' | null
     note?: string | null
+    /** A branch link: the branch it starts at and its lifecycle; `source` is then the release it resolves to (or null). */
+    sourceBranch?: any
+    minLifecycle?: 'DRAFT' | 'ASSEMBLED' | 'READY_TO_SHIP' | 'GENERAL_AVAILABILITY'
+    supersession?: 'CURRENT' | 'SUPERSEDED' | 'NOT_IN_EFFECT' | null
+    supersededBy?: any
 }
 
 /** A link as an incoming list serves it: no scope selected. */
@@ -75,7 +80,12 @@ export function incoming (l: LinkSpec) {
         targetMode: l.targetRange !== undefined ? 'RANGE' : 'PIN',
         targetRelease: l.targetRelease ?? null,
         targetRange: l.targetRange ?? null,
-        rangeExtent: l.targetRange !== undefined ? (l.rangeExtent ?? null) : null
+        rangeExtent: l.targetRange !== undefined ? (l.rangeExtent ?? null) : null,
+        sourceKind: l.sourceBranch ? 'BRANCH' : 'RELEASE',
+        sourceBranch: l.sourceBranch ?? null,
+        minLifecycle: l.sourceBranch ? (l.minLifecycle ?? 'ASSEMBLED') : null,
+        supersession: l.supersession ?? null,
+        supersededBy: l.supersededBy ?? null
     }
 }
 
@@ -92,6 +102,22 @@ export const A_RANGE = outgoing({ n: 1002, type: 'DESCRIBES', source: DOC, sourc
 export const A_DERIVED_FROM = outgoing({ n: 1003, type: 'DERIVED_FROM', source: DOC, sourceComponent: TM, targetComponent: SM, targetRelease: SM1 }, pinScope(SM1))
 export const A_DESCRIBED_BY = incoming({ n: 1004, type: 'DESCRIBES', source: SM1, sourceComponent: SM, targetComponent: TM, targetRelease: DOC, note: 'model of the payments flow' })
 export const A_DERIVED_BY = incoming({ n: 1005, type: 'DERIVED_FROM', source: CLI1, sourceComponent: CLI, targetComponent: TM, targetRelease: DOC })
+
+/** The base branch of the document component TM, and the feature set (a product) it is drawn on. */
+export const TM_BRANCH = { uuid: uuidOf(701), name: 'main', type: 'BASE', status: 'ACTIVE' }
+export const FS = { uuid: uuidOf(7), name: 'Payments docs', type: 'PRODUCT', status: 'ACTIVE', documentIdentifiers: docIds }
+export const FS_BRANCH = { uuid: uuidOf(702), name: 'Release 3', type: 'FEATURE', status: 'ACTIVE' }
+
+/** The answer for the branch page of FS_BRANCH: a range with the default lifecycle and a pin of General availability. */
+export const BRANCH_RANGE = outgoing({ n: 4001, type: 'DESCRIBES', source: DOC2, sourceComponent: FS, sourceBranch: FS_BRANCH, targetComponent: P,
+    targetRange: 'vers:semver/>=1.0.0|<2.0.0', rangeExtent: 'BOUNDED', supersession: 'CURRENT' },
+{ state: 'RESOLVED', tested: 3, total: 3, noOrder: 0, releases: [P3, P2, P1] })
+export const BRANCH_PIN = outgoing({ n: 4002, type: 'DESCRIBES', source: null, sourceComponent: FS, sourceBranch: FS_BRANCH, targetComponent: Q,
+    targetRelease: Q1, minLifecycle: 'GENERAL_AVAILABILITY', supersession: 'NOT_IN_EFFECT' }, pinScope(Q1))
+export const BRANCH_ANSWER = { outgoing: [BRANCH_RANGE, BRANCH_PIN] }
+
+/** The answer for the branch page of an empty feature set. */
+export const BRANCH_EMPTY = { outgoing: [] }
 
 /** The answer for DOC: a row in every section. */
 export const A = {
