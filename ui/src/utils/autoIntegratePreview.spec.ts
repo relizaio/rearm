@@ -3,7 +3,7 @@ import { ref } from 'vue'
 import { print } from 'graphql'
 import {
     AUTO_INTEGRATE_EXPLAINED_MUTATION, AUTO_INTEGRATE_LEGACY_MUTATION, AUTO_INTEGRATE_PREVIEW_QUERY,
-    FOREIGN_RELEASE_NOTE, NOT_READABLE_NOTE,
+    EXCLUDED_NOTE, FOREIGN_RELEASE_NOTE, NOT_READABLE_NOTE,
     alertTypeFor, blockingRows, hiddenRequiredRows, isRedactedRow, loadAutoIntegratePreview, outcomeLine, outcomeParts, refLabel, showsExistingReleaseLine,
     releaseCellText, releaseText, rowKind, runAutoIntegrateExplained, runAutoIntegrateLegacy, sourceLabel, triggerNotice,
     useAutoIntegratePreview,
@@ -368,5 +368,42 @@ describe('legacy path parity (row 22)', () => {
         const inner = printed.match(/autoIntegrateFeatureSet\(branchUuid: \$branchUuid\) \{([^}]*)\}/)
         expect(inner).not.toBeNull()
         expect((inner as RegExpMatchArray)[1].trim().split(/\s+/)).toEqual(['uuid', 'version'])
+    })
+})
+
+// TPF-404 (T-6109, T-6110): an entry whose auto-integrate inclusion setting is no. The server sends its stored
+// status, source NONE, no release and the fixed note; the row is its own kind, neither blocking nor counted.
+describe('the excluded row (T-6109, T-6110)', () => {
+    const excluded = (uuid: string, status: string): AutoIntegrateDependencyRow => ({
+        component: { uuid, name: 'part-' + uuid }, branch: { uuid: 'b-' + uuid, name: 'main' }, status,
+        source: 'NONE', release: null, note: 'excluded from auto-integrate'
+    })
+    const xRequired = excluded('x1', 'REQUIRED')
+    const xTransient = excluded('x2', 'TRANSIENT')
+    const xJob = excluded('x3', 'JOB')
+
+    it('T-6109 the note is the server literal; excluded rows are their own kind, redacted and ignored rows keep theirs', () => {
+        expect(EXCLUDED_NOTE).toBe('excluded from auto-integrate')
+        for (const r of [xRequired, xTransient, xJob]) {
+            expect(rowKind(r)).toBe('excluded')
+            expect(releaseCellText(r)).toBe('excluded')
+        }
+        expect(rowKind(cRedacted)).toBe('redacted')
+        expect(rowKind(cIgnored)).toBe('ignored')
+        expect(releaseCellText(cRedacted)).toBe('not shown')
+        expect(releaseCellText(cIgnored)).toBe('ignored')
+    })
+
+    it('T-6110 (a) an excluded REQUIRED row is not named as blocking', () => {
+        const e = ev({ outcome: 'REQUIRED_DEPENDENCY_WITHOUT_RELEASE', dependencies: [c3none, xRequired] })
+        expect(blockingRows(e)).toEqual([c3none])
+        const line = outcomeLine(e, words)
+        expect(line).toBe('Not created: REQUIRED dependency without a release: db (main): no release on branch main.')
+        expect(line).not.toContain('part-x1')
+    })
+
+    it('T-6110 (b) the WOULD_CREATE count leaves out excluded and IGNORED rows', () => {
+        const e = ev({ outcome: 'WOULD_CREATE', dependencies: [c1, xTransient, cIgnored] })
+        expect(outcomeLine(e, words)).toBe('A product release would be created now from 1 dependency.')
     })
 })

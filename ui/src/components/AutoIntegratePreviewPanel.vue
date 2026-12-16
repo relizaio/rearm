@@ -71,6 +71,7 @@ const ROW_CLASSES: Record<RowKind, string> = {
     foreign: 'autoIntegrateForeign',
     none: 'autoIntegrateNoRelease',
     ignored: 'autoIntegrateIgnored',
+    excluded: 'autoIntegrateExcluded',
     release: ''
 }
 
@@ -149,6 +150,9 @@ const columns: DataTableColumns<AutoIntegrateDependencyRow> = [
         opacity: 0.75;
     }
     :deep(.autoIntegrateIgnored td) {
+        opacity: 0.5;
+    }
+    :deep(.autoIntegrateExcluded td) {
         opacity: 0.5;
     }
 }
