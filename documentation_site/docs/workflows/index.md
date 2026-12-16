@@ -17,6 +17,7 @@ sidebarDepth: 2
 - [Supply Chain Forensics](./supply-chain-forensics)
 - [Exporting Compliance Artifacts](./exporting-compliance-artifacts)
 - [Regulatory Packages and Submissions (ReARM Pro)](./regulatory-packages)
+- [Threat Models and System Models (ReARM Pro)](./threat-models)
 - [Scoring an SBOM for CISA 2026 and FDA Readiness](./sbom-scoring)
 - [Signing exported SBOMs](./signing-exported-sboms)
 - [Pull Requests](./pull-requests)

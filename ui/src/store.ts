@@ -4,13 +4,15 @@ import gql from 'graphql-tag'
 import constants from './utils/constants'
 import graphqlClient from './utils/graphql'
 import graphqlQueries from './utils/graphqlQueries'
-import { SOFTWARE_KINDS } from './utils/agentDocumentsView'
+import { LISTED_COMPONENT_KINDS } from './utils/agentDocumentsView'
 import { loadWithSchemaDriftFallback, sendWithLatchedFallback, sendWithLatchedTiers, withoutAdditiveFields, artifactScanStateLatch, releaseBomScanLatch } from './utils/graphqlDriftFallback'
 import { ORGANIZATIONS_CORE, ORGANIZATIONS_FULL } from './utils/organizationsQuery'
 import { seatRefusalOf, withCombinedPermissionsOf } from './utils/licenseSeats'
 import { DashboardView, isDashboardView, dashboardViewFromWire } from '@/utils/dashboardView'
 import { classifyGraphqlError } from '@/utils/graphqlDriftFallback'
 import { withExpectedRevision } from '@/utils/componentRevision'
+import { productReleasePairs } from '@/utils/instanceReleasePosture'
+import { orderBranchReleases } from '@/utils/branchReleaseOrder'
 import VcsReposOfOrg from './components/VcsReposOfOrg.vue'
 
 // Browser memory of the view choice; sibling of relizaOrgUuid / relizaPerspectiveUuid.
@@ -383,6 +385,8 @@ const storeObject : any = {
             components: [],
             branches: [],
             releases: [],
+            // branch uuid -> release uuids of its latest fetchReleases page, in the server's order
+            branchReleaseOrder: {},
             marketingReleases: [],
             vcsRepos: [],
             sourceCodeEntries: [],
@@ -520,7 +524,10 @@ const storeObject : any = {
             return (uuid: string) => state.vcsRepos.filter((vcs: any) => (vcs.org === uuid))
         },
         releasesOfBranch (state: any) {
-            return (uuid: string) => state.releases.filter((rlz: any) => (rlz.branch === uuid))
+            // In the order of the branch's latest fetched page, not the order the store loaded them in
+            // (orderBranchReleases says why).
+            return (uuid: string) => orderBranchReleases(
+                state.releases.filter((rlz: any) => (rlz.branch === uuid)), state.branchReleaseOrder[uuid])
         },
         instancesOfOrg (state: any) {
             return (uuid: string) => state.instances.filter((inst: any) => (inst.org === uuid))
@@ -696,6 +703,9 @@ const storeObject : any = {
         },
         SET_RELEASES (state: any, releases: any) {
             state.releases = releases
+        },
+        SET_BRANCH_RELEASE_ORDER (state: any, payload: { branch: string, releases: any[] }) {
+            state.branchReleaseOrder = { ...state.branchReleaseOrder, [payload.branch]: payload.releases.map((r: any) => r.uuid) }
         }
     },
     actions: {
@@ -1036,8 +1046,8 @@ const storeObject : any = {
             const variables: any = { 
                 orgUuid: orgid,
                 componentType: 'COMPONENT',
-                // Software only: a board's BOARD_DOCUMENT components are shown inside their board (task 36d0549e).
-                kinds: SOFTWARE_KINDS
+                // Software and DOCUMENT components: a board's BOARD_DOCUMENT components are shown inside their board (task 36d0549e).
+                kinds: LISTED_COMPONENT_KINDS
             }
             
             // Add perspective parameter if non-default perspective is selected
@@ -1119,6 +1129,7 @@ const storeObject : any = {
                 latch: releaseBomScanLatch(context)
             })
             context.commit('ADD_RELEASES', response.data.releases)
+            context.commit('SET_BRANCH_RELEASE_ORDER', { branch: params.branch, releases: response.data.releases })
             return response.data.releases
         },
         async updateMyOrg (context : any, orgUuid : string) {
@@ -1240,6 +1251,16 @@ const storeObject : any = {
             }
             context.commit('ADD_RELEASE', response.data.release)
             return response.data.release
+        },
+        // The releases a product pins, and theirs, with their artifacts only (the Underlying Artifacts tab).
+        async fetchUnderlyingArtifacts (context : any, params : any) {
+            const sent = await sendWithLatchedFallback<any>({
+                preferred: graphqlQueries.UnderlyingArtifactsGql,
+                fallback: graphqlQueries.UnderlyingArtifactsGqlCore,
+                send: (query: any) => graphqlClient.query({ query, variables: { releaseID: params.release, orgID: params.org }, fetchPolicy: 'no-cache' }),
+                latch: artifactScanStateLatch(context)
+            })
+            return sent.data.data.release
         },
         async fetchReleaseType (context : any, params : any) {
             const response = await graphqlClient.query({
@@ -1384,7 +1405,6 @@ const storeObject : any = {
                 uri: instanceProps.uri,
                 org: instanceProps.org,
                 properties: instProperties,
-                agentData: instanceProps.agentData,
                 releases: instComponents,
                 targetReleases: instTargetReleases,
                 environment: instanceProps.environment,
@@ -2353,15 +2373,17 @@ const storeObject : any = {
             return response.data.instance
         },
         // params.part is the Instance field to resolve with releaseDetails:
-        // 'releases' (deployed) or 'targetReleases'. Returns
-        // { release, releaseDetails } pairs for that field only; the caller
-        // merges them onto the shallow rows it already holds.
-        async fetchInstanceReleaseDetails (context: any, params: { id: string, part: 'releases' | 'targetReleases' }) {
+        // 'releases' (deployed) or 'targetReleases', or 'productReleases' for
+        // the releases of the Product Releases table (plan targets and matched
+        // actuals). Returns { release, releaseDetails } pairs for that part
+        // only; the caller merges them onto the rows it already holds.
+        async fetchInstanceReleaseDetails (context: any, params: { id: string, part: 'releases' | 'targetReleases' | 'productReleases' }) {
             const response = await graphqlClient.query({
                 query: graphqlQueries.InstanceReleaseDetailsGql[params.part],
                 variables: { instanceUuid: params.id },
                 fetchPolicy: 'no-cache'
             })
+            if (params.part === 'productReleases') return productReleasePairs(response.data.instance)
             return response.data.instance ? (response.data.instance[params.part] || []) : []
         },
         // DevOps dashboard reads. Neither is committed to the store: the status

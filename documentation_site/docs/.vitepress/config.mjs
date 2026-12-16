@@ -42,6 +42,7 @@ function sidebar() {
           {text: 'Residual risk conclusion and update plan', link: '/workflows/fda-residual-risk-and-update-plan'},
           {text: 'Record of review, not a signature', link: '/workflows/fda-record-of-review'},
           {text: 'Validating ReARM for FDA', link: '/workflows/fda-validation-support'},
+          {text: 'Threat Models and System Models', link: '/workflows/threat-models'},
           {text: 'FDA checker rules', link: '/workflows/fda-checker-rules'},
           {text: 'Readiness rules', link: '/workflows/readiness-rules'},
           {text: 'Regulated output changes', link: '/workflows/regulated-output-changes'},

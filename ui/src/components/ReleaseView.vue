@@ -1997,6 +1997,12 @@
                         <p>Open this tab to load the list of product releases that include this release.</p>
                     </div>
                 </n-tab-pane>
+                <n-tab-pane name="references" tab="References" data-testid="release-references-tab">
+                    <release-references-panel :release-uuid="releaseUuid" :org-uuid="updatedRelease.orgDetails.uuid" :component="updatedRelease.componentDetails" :writable="isWritable" />
+                </n-tab-pane>
+                <n-tab-pane name="map" tab="Map" data-testid="release-map-tab">
+                    <release-map-panel :release-uuid="releaseUuid" />
+                </n-tab-pane>
                 <n-tab-pane v-if="false" name="tickets" tab="Tickets">
                     <div class="container">
                         <h3>Tickets</h3>
@@ -2094,7 +2100,7 @@
                                 <n-radio-button value="tree" label="Tree" />
                             </n-radio-group>
                             <n-button
-                                v-if="isWritable"
+                                v-if="isWritable && !holdsDocuments(updatedRelease.componentDetails)"
                                 size="small"
                                 @click="reconcileSbomFromTab"
                                 :loading="reconcileSbomPending"
@@ -2830,7 +2836,8 @@
                         <template #default="{ value }">
                             <n-select style="width: 200px;" v-model:value="value.idType"
                                 :options="[{label: 'PURL', value: 'PURL'}, {label: 'TEI', value: 'TEI'}, {label: 'CPE', value: 'CPE'}]" />
-                            <n-input type="text" minlength="100" v-model:value="value.idValue" placeholder="Enter identifier value" />
+                            <compliance-document-select v-if="value.idType === 'COMPLIANCE_DOCUMENT'" v-model:value="value.idValue" />
+                            <n-input v-else type="text" minlength="100" v-model:value="value.idValue" placeholder="Enter identifier value" />
                         </template>
                     </n-dynamic-input>
                 </n-form-item>
@@ -2945,6 +2952,7 @@ import CreateArtifact from '@/components/CreateArtifact.vue'
 import CreateDeliverable from '@/components/CreateDeliverable.vue'
 import CreateRelease from '@/components/CreateRelease.vue'
 import CreateSourceCodeEntry from '@/components/CreateSourceCodeEntry.vue'
+import ComplianceDocumentSelect from '@/components/ComplianceDocumentSelect.vue'
 import ReleaseSafetyContext from '@/components/ReleaseSafetyContext.vue'
 import SafetyPendingBadge from '@/components/SafetyPendingBadge.vue'
 import SbomScorePanel from '@/components/SbomScorePanel.vue'
@@ -2952,6 +2960,8 @@ import ArtifactScanStatusPanel from '@/components/ArtifactScanStatusPanel.vue'
 import ReleaseSubmissionsPanel from '@/components/ReleaseSubmissionsPanel.vue'
 import ReleaseFdaCheckPanel from '@/components/ReleaseFdaCheckPanel.vue'
 import ConfirmOrgAssessmentsModal from '@/components/ConfirmOrgAssessmentsModal.vue'
+import ReleaseReferencesPanel from '@/components/ReleaseReferencesPanel.vue'
+import ReleaseMapPanel from '@/components/ReleaseMapPanel.vue'
 import { submissionHistoryText, submissionsAvailable } from '@/utils/submissions'
 import { historyActionColumn, historyScopeColumn } from '@/utils/releaseHistoryRender'
 import VulnerabilityModal from '@/components/VulnerabilityModal.vue'
@@ -3069,14 +3079,14 @@ import { ComputedRef, Ref, computed, h, onMounted, onUnmounted, reactive, ref, w
 import type { Component } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useStore } from 'vuex'
-import { documentRoundView } from '@/utils/agentDocumentsView'
+import { documentRoundView, holdsDocuments } from '@/utils/agentDocumentsView'
 import { summarise } from '@/utils/agentElementChecks'
 import constants from '@/utils/constants'
 import { DownloadLink} from '@/utils/commonTypes'
 import { ReleaseVulnerabilityService } from '@/utils/releaseVulnerabilityService'
 import type { FindingSortKey } from '@/utils/metrics'
 import { cvssBandOf, cvssPillOf, epssPillOf } from '@/utils/vulnScoreDisplay'
-import { getReleaseScanStatus, isDtrackConfiguredForOrg, collectArtifactsForStatus, showsScanBadge, scanBadgeBackground, type ReleaseScanStatus } from '@/utils/releaseScanStatus'
+import { getReleaseScanStatus, isDtrackConfiguredForOrg, collectArtifactsForStatus, ownFileNotScanned, showsScanBadge, scanBadgeBackground, type ReleaseScanStatus } from '@/utils/releaseScanStatus'
 import { resolveApprovalRoles } from '@/utils/approvalRoles'
 import { isLockedByOwnVote, isVotingClosed, myVotes, othersVoteCounts, VOTING_CLOSED_TITLE } from '@/utils/approvalMatrix'
 import { exportFindingsToPdf } from '@/utils/pdfExport'
@@ -4121,6 +4131,8 @@ const isLoading: Ref<boolean> = ref(true)
 const isProductRelease: Ref<boolean> = ref(false)
 const productArtifactsLoaded: Ref<boolean> = ref(false)
 const productArtifactsLoading: Ref<boolean> = ref(false)
+// The pinned releases of the Underlying Artifacts tab, with their artifacts; kept apart from the release itself.
+const underlyingParentReleases: Ref<any[]> = ref([])
 
 // "Part of Products" is fetched lazily — the resolver scans every release
 // that lists this one as a parent, which is expensive for components that
@@ -4145,11 +4157,9 @@ async function detectIsProduct (): Promise<boolean> {
 }
 
 async function fetchRelease () {
-    // Use product-simplified query only if we haven't loaded full artifacts yet
-    const useProductQuery = isProductRelease.value && !productArtifactsLoaded.value
     let rlzFetchObj: any = {
         release: releaseUuid.value,
-        product: useProductQuery
+        product: isProductRelease.value
     }
     if (props.orgprop) {
         rlzFetchObj.org = props.orgprop
@@ -4250,6 +4260,7 @@ async function goToRelease (uuid: string) {
     // right query (and its artifact handling) is used, and reset the lazy
     // product-artifacts flag.
     productArtifactsLoaded.value = false
+    underlyingParentReleases.value = []
     // Same for the SBOM caches: this component is reused across releases rather than
     // remounted, and loadSbomComponents() early-returns while sbomComponentsLoaded is true,
     // so without this the next release renders the previous one's components. That was
@@ -6947,7 +6958,8 @@ function hasPendingStatuses (): boolean {
     return allArtifacts.some((a: any) => {
         if (!a) return false
         if (a.enrichmentStatus === 'PENDING') return true
-        if (a.type === 'BOM' && dtrackConfigured.value && !a.metrics?.dependencyTrackFullUri && !a.metrics?.dtrackSubmissionFailed && !a.metrics?.notScannable) return true
+        // A document's own file is never submitted, so it is not waited on (R2); its enrichment still is, above.
+        if (a.type === 'BOM' && dtrackConfigured.value && !a.metrics?.dependencyTrackFullUri && !a.metrics?.dtrackSubmissionFailed && !a.metrics?.notScannable && !ownFileNotScanned(a, release.value?.componentDetails)) return true
         return false
     })
 }
@@ -7360,6 +7372,8 @@ const artifacts: ComputedRef<any> = computed((): any => {
                 }
             })
         }
+        // The rows are copies: mark a document's own file that nothing scans (R2), for the Status column and the icons.
+        for (const ad of artifacts) ad.fileNotScanned = ownFileNotScanned(ad, updatedRelease.value.componentDetails)
     }
     
     return artifacts
@@ -7368,7 +7382,7 @@ const artifacts: ComputedRef<any> = computed((): any => {
 const underlyingReleaseArtifacts: ComputedRef<any> = computed((): any => {
     let underlyingArtifacts: any[] = []
     
-    if (updatedRelease.value && updatedRelease.value.componentDetails && updatedRelease.value.componentDetails.type === 'PRODUCT' && updatedRelease.value.parentReleases && updatedRelease.value.parentReleases.length) {
+    if (updatedRelease.value && updatedRelease.value.componentDetails && updatedRelease.value.componentDetails.type === 'PRODUCT' && underlyingParentReleases.value.length) {
         const collectArtifactsFromRelease = (release: any, componentName: string, releaseVersion: string) => {
             const artifacts: any[] = []
             
@@ -7391,11 +7405,13 @@ const underlyingReleaseArtifacts: ComputedRef<any> = computed((): any => {
                     }
                 })
             }
+            // Decided by the child release's own component, not the product's.
+            for (const ad of artifacts) ad.fileNotScanned = ownFileNotScanned(ad, release.componentDetails)
             
             return artifacts
         }
         
-        updatedRelease.value.parentReleases.forEach((pr: any) => {
+        underlyingParentReleases.value.forEach((pr: any) => {
             if (pr.releaseDetails) {
                 const componentName = pr.releaseDetails.componentDetails ? pr.releaseDetails.componentDetails.name : 'Unknown'
                 const releaseVersion = pr.releaseDetails.version || 'Unknown Version'
@@ -9422,7 +9438,12 @@ function renderArtifactStatusColumn (row: any) {
     const pills: any[] = []
     if (row?.type === 'BOM') {
         pills.push(renderEnrichmentPill(row))
-        pills.push(renderDtrackPill(row))
+        if (row.fileNotScanned) {
+            // A document's own file: no Dependency-Track pill, which would wait for a submission that never comes.
+            pills.push(h(NTag, { type: 'default', size: 'small', round: true, title: 'Files of a document component are not scanned', 'data-testid': 'artifact-not-scanned' }, () => 'Not scanned'))
+        } else {
+            pills.push(renderDtrackPill(row))
+        }
     }
     if (!pills.length) return h('span', '—')
     return h(NSpace, { size: 4, vertical: false, wrap: true }, () => pills)
@@ -9516,7 +9537,7 @@ function renderArtifactActionIcons (row: any): any[] {
     els.push(h(NIcon, { title: 'Download Artifact', class: 'icons clickable', size: 25, onClick: () => openDownloadArtifactModal(row) }, () => h(Download)))
     if (row.type === 'BOM') {
         els.push(h(NIcon, { title: 'Score SBOM', class: 'icons clickable', size: 25, 'data-testid': 'artifact-sbom-score', onClick: () => openSbomScoreModal(row) }, () => h(ReportAnalytics)))
-        if (scanStatusSupported.value !== false) {
+        if (scanStatusSupported.value !== false && !row.fileNotScanned) {
             els.push(h(NIcon, { title: 'Explain scan status', class: 'icons clickable', size: 25, 'data-testid': 'artifact-scan-status', onClick: () => openScanStatusModal(row) }, () => h(Stethoscope)))
         }
     }
@@ -10474,17 +10495,12 @@ async function fetchProductArtifacts () {
     if (productArtifactsLoaded.value || productArtifactsLoading.value) return
     productArtifactsLoading.value = true
     try {
-        // Re-fetch with the full query (non-product mode) to get all artifact details
-        let rlzFetchObj: any = {
-            release: releaseUuid.value,
-            product: false
-        }
+        const rlzFetchObj: any = { release: releaseUuid.value }
         if (props.orgprop) {
             rlzFetchObj.org = props.orgprop
         }
-        const fullRelease = await store.dispatch('fetchReleaseById', rlzFetchObj)
-        release.value = fullRelease
-        updatedRelease.value = deepCopyRelease(release.value)
+        const underlying = await store.dispatch('fetchUnderlyingArtifacts', rlzFetchObj)
+        underlyingParentReleases.value = underlying?.parentReleases ?? []
         productArtifactsLoaded.value = true
     } catch (e: any) {
         console.error('Failed to fetch product artifact details:', e)

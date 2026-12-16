@@ -3,13 +3,13 @@ import { describe, it, expect, vi } from 'vitest'
 // commonFunctions and fetchClient as an import side effect; this spec reads only their data.
 vi.mock('@/utils/commonFunctions', () => ({ default: {} }))
 vi.mock('./fetchClient', () => ({ fetchWithAuth: vi.fn(), fetchArrayBufferWithAuth: vi.fn() }))
-import { coerceInputValue, GraphQLError, GraphQLInputObjectType, Kind, parse, validate } from 'graphql'
+import { buildSchema, coerceInputValue, GraphQLError, GraphQLInputObjectType, Kind, parse, validate, type GraphQLSchema } from 'graphql'
 import graphqlQueries from './graphqlQueries'
 import { editionPermissionFunctions, TEA_PERMISSION_FUNCTIONS, teaProfilesAvailable } from './teaProfile'
 import { TEA_RIDE_ALONG_SKIP_LABELS, TEA_RIDE_ALONG_STATUSES, teaNoSbomConfirmAvailable } from './teaPublication'
 import { TEA_WITHDRAWN_LABELS, TEA_WITHDRAWN_REASONS } from './teaWithdrawn'
 import constants from './constants'
-import { ceSchema, enumValuesOf, proSchema } from './schemaDriftSupport'
+import { bindsDgsField, ceDgsSources, ceSchema, ceSchemaSdl, enumValuesOf, proSchema } from './schemaDriftSupport'
 import { outputEventTypeOptionsForEdition, TEA_OUTPUT_EVENT_TYPE_OPTIONS } from './teaOutputEvents'
 import profilesQueries from './profilesQueries'
 import { MEDICAL_DEVICE_SETUP_STATUS_QUERY, SET_UP_MEDICAL_DEVICE } from './medicalDeviceSetup'
@@ -201,15 +201,45 @@ describe('TEA publication documents (TEA-5) and the edition gate', () => {
 
 /**
  * A publish of releases without an SBOM (task TPF-257, row T-893): the list read on the click and the
- * two publish documents with the noSbom policy are documents of their own that ReleaseView sends behind
- * teaNoSbomConfirmAvailable, and the four publication documents above stay unchanged and valid on CE.
- * The CE schema has their fields since the CE catch-up (FDAW-194); the UI keeps the earlier flow on CE
- * until the gate is removed by its own UI task.
+ * two publish documents with the noSbom policy are documents of their own that ReleaseView sends
+ * behind teaNoSbomConfirmAvailable, and the four publication documents above stay unchanged and valid
+ * on CE. CE serves the three new documents when its backend resolves TeaPublishPreview.withoutSbom
+ * and its schema validates all three; a schema that only declares the field is not enough (the sync
+ * 87fd1736 brought exactly that). Since the CE catch-up (FDAW-194) both hold; the UI keeps the earlier
+ * flow on CE until the gate is removed by its own UI task.
  */
 const NO_SBOM_DOCS = {
     ReleaseTeaPublicationNoSbomGql: graphqlQueries.ReleaseTeaPublicationNoSbomGql,
     PublishReleaseOnTeaNoSbomGql: graphqlQueries.PublishReleaseOnTeaNoSbomGql,
     RepublishReleaseOnTeaNoSbomGql: graphqlQueries.RepublishReleaseOnTeaNoSbomGql,
+}
+
+/** The names of the no-SBOM documents that have at least one validation error on `schema`. */
+function noSbomDocsInvalidOn (schema: GraphQLSchema): string[] {
+    return Object.entries(NO_SBOM_DOCS).filter(([, doc]) => validate(schema, doc).length > 0).map(([name]) => name)
+}
+
+/** CE serves the no-SBOM documents: its backend binds TeaPublishPreview.withoutSbom and its schema validates all three. */
+function noSbomServed (javaSources: readonly string[] | null, schema: GraphQLSchema): boolean {
+    return bindsDgsField(javaSources, 'TeaPublishPreview', 'withoutSbom') && noSbomDocsInvalidOn(schema).length === 0
+}
+
+/** A data fetcher binding of the field, as a backend sync would bring it. */
+const WITHOUT_SBOM_RESOLVER = [
+    '@DgsData(parentType = "TeaPublishPreview", field = "withoutSbom")',
+    'public List<TeaReleaseWithoutSbom> withoutSbom(DgsDataFetchingEnvironment dfe) {'
+].join('\n')
+
+/**
+ * The CE schema text with the noSbom argument declared (or not) on the two publish mutations. The
+ * replacements are anchored on the two field names, so the Programmatic twins and the hide mutation
+ * stay as they are, and each is a no-op on a schema already in its target state.
+ */
+function ceSchemaWithNoSbomArgument (declared: boolean): GraphQLSchema {
+    const field = /\b(publishReleaseOnTea|republishReleaseOnTea)\(release: ID!, comment: String(?:, noSbom: TeaNoSbomPolicy)?\)/g
+    expect(ceSchemaSdl.match(field), 'the two publish mutations are declared in the CE schema').toHaveLength(2)
+    return buildSchema(ceSchemaSdl.replace(field,
+        `$1(release: ID!, comment: String${declared ? ', noSbom: TeaNoSbomPolicy' : ''})`))
 }
 
 describe('TEA publish without an SBOM (TPF-257, T-893) and the edition gate', () => {
@@ -238,12 +268,45 @@ describe('TEA publish without an SBOM (TPF-257, T-893) and the edition gate', ()
         }
     })
 
-    it('the CE schema serves TeaPublishPreview.withoutSbom since the CE catch-up, and the three new documents validate on CE', () => {
+    it('the CE backend sources are read, and bind the preview query the withoutSbom field hangs off (T-1930)', () => {
+        const sources = ceDgsSources()
+        expect(sources, 'no Java source under backend/src/main/java/io/reliza/ws/ of this repository').not.toBeNull()
+        expect(sources!.length).toBeGreaterThan(0)
+        expect(bindsDgsField(sources, 'Query', 'releaseTeaPublicationView')).toBe(true)
+    })
+
+    it('bindsDgsField counts only a binding of exactly that type and field (T-1931)', () => {
+        const binds = (src: string[] | null) => bindsDgsField(src, 'TeaPublishPreview', 'withoutSbom')
+        expect(binds([WITHOUT_SBOM_RESOLVER]), 'the annotation').toBe(true)
+        expect(binds(['@DgsData(field = "withoutSbom", parentType = "TeaPublishPreview")']), 'the other attribute order').toBe(true)
+        expect(binds(['@DgsData(\n    parentType = "TeaPublishPreview",\n    field = "withoutSbom"\n)']), 'broken over lines').toBe(true)
+        expect(binds(null), 'no sources').toBe(false)
+        expect(binds([]), 'an empty list').toBe(false)
+        expect(binds(['@DgsData(parentType = "TeaPublishResult", field = "withoutSbom")']), 'another parent type').toBe(false)
+        expect(binds(['@DgsData(parentType = "TeaPublishPreview", field = "withoutSbomCount")']), 'a longer field name').toBe(false)
+        expect(binds(['/*\n' + WITHOUT_SBOM_RESOLVER + '\n*/']), 'inside a block comment').toBe(false)
+        expect(binds(['    // ' + WITHOUT_SBOM_RESOLVER]), 'after // on a line of its own').toBe(false)
+        expect(binds(['withoutSbom: [TeaReleaseWithoutSbom!]!']), 'the schema declaration line alone').toBe(false)
+    })
+
+    it('CE serves the documents only when its backend resolves the field and its schema validates all three (T-1932)', () => {
+        const declared = ceSchemaWithNoSbomArgument(true)
+        const refused = ceSchemaWithNoSbomArgument(false)
+        expect(noSbomDocsInvalidOn(declared)).toEqual([])
+        expect(noSbomDocsInvalidOn(refused).sort()).toEqual(['PublishReleaseOnTeaNoSbomGql', 'RepublishReleaseOnTeaNoSbomGql'])
+        expect(noSbomServed([WITHOUT_SBOM_RESOLVER], declared), 'resolver and every declaration').toBe(true)
+        expect(noSbomServed([], declared), 'declared everywhere, resolved nowhere').toBe(false)
+        expect(noSbomServed(null, declared), 'no sources').toBe(false)
+        expect(noSbomServed([WITHOUT_SBOM_RESOLVER], refused), 'resolved, but the argument is not declared').toBe(false)
+    })
+
+    it('CE serves the no-SBOM documents since the CE catch-up (its backend resolves TeaPublishPreview.withoutSbom and its schema validates all three); the gate is kept until its own UI task removes it', () => {
         const preview: any = ceSchema.getType('TeaPublishPreview')
         expect(Boolean(preview?.getFields?.().withoutSbom)).toBe(true)
+        for (const [name, doc] of Object.entries(NO_SBOM_DOCS)) expect(validate(ceSchema, doc).map(e => e.message), name).toEqual([])
+        expect(noSbomServed(ceDgsSources(), ceSchema)).toBe(true)
         // the gate is kept until its own UI task removes it (FDAW-194 3.3)
         expect(teaNoSbomConfirmAvailable('OSS')).toBe(false)
-        for (const [name, doc] of Object.entries(NO_SBOM_DOCS)) expect(validate(ceSchema, doc).map(e => e.message), name).toEqual([])
     })
 })
 

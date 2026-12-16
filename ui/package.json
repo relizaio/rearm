@@ -16,6 +16,7 @@
     "@ts-stack/markdown": "^1.5.0",
     "@vicons/utils": "^0.1.4",
     "apollo-upload-client": "^19.0.0",
+    "cytoscape": "^3.35.0",
     "keycloak-js": "^26.2.3",
     "packageurl-js": "^2.0.1",
     "pdfmake": "^0.3.7",

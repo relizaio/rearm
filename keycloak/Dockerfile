@@ -1,4 +1,4 @@
-FROM quay.io/keycloak/keycloak:26.8.2-3@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3 AS builder
+FROM quay.io/keycloak/keycloak:26.8.2-5@sha256:8671e6d0c04be1cbad611282a4f01180c548af08a2b028686b00245e90c24406 AS builder
 
 ENV KC_HEALTH_ENABLED=true
 ENV KC_METRICS_ENABLED=true
@@ -9,7 +9,7 @@ RUN /opt/keycloak/bin/kc.sh build --health-enabled=true --metrics-enabled=true
 
 # Gate build stage: compiles the Java probe (ci/trust-gate/TrustGate.java) for the trust-gate
 # stage below. Only the class file leaves this stage; its own JDK and trust store never do.
-FROM eclipse-temurin:21-jdk-alpine@sha256:fd52084c35bbac78890d95d57707d31ffc9d7a3324199e89c06be2a9dc71bfa0 AS gate-build
+FROM eclipse-temurin:21-jdk-alpine@sha256:c07bb82e004a166b5d3d63b84ad70e2e822f228505e2e0c0b8dfdc2890d22f13 AS gate-build
 COPY ci/trust-gate/ /gate/
 RUN javac -d /gate /gate/TrustGate.java
 
@@ -21,7 +21,7 @@ RUN javac -d /gate /gate/TrustGate.java
 # public key and by issuer and serial; never anchors/) and regenerates every extracted store
 # without them. Only /etc/pki/ca-trust/extracted/ leaves this stage; the stage's own
 # ca-certificates source is deleted first and never read.
-FROM registry.access.redhat.com/ubi9/ubi:9.8@sha256:16e9e43d99e181463513cc84a514859b1abb9460f1c4d9e208da4b4e51cd5cc3 AS trust-regen
+FROM registry.access.redhat.com/ubi9/ubi:9.9-1796198050@sha256:7e9e550cff08de263c70e4808b5d93d3cc9efd371e23e5ef2700919896696609 AS trust-regen
 RUN rm -rf /usr/share/pki/ca-trust-source /etc/pki/ca-trust/source
 COPY --from=builder /usr/share/pki/ca-trust-source/ /usr/share/pki/ca-trust-source/
 COPY --from=builder /etc/pki/ca-trust/source/ /etc/pki/ca-trust/source/
@@ -30,7 +30,7 @@ RUN update-ca-trust \
     && find /etc/pki/ca-trust/extracted -type d -exec chmod 0755 {} + \
     && find /etc/pki/ca-trust/extracted -type f -exec chmod 0444 {} +
 
-FROM quay.io/keycloak/keycloak:26.8.2-3@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3 AS deliverable
+FROM quay.io/keycloak/keycloak:26.8.2-5@sha256:8671e6d0c04be1cbad611282a4f01180c548af08a2b028686b00245e90c24406 AS deliverable
 ARG CI_ENV=noci
 ARG GIT_COMMIT=git_commit_undefined
 ARG GIT_BRANCH=git_branch_undefined
@@ -68,8 +68,8 @@ ENV KEYCLOAK_ADMIN_PASSWORD=admin
 ENV KC_DB_URL=jdbc:postgresql://postgres:5432/keycloak
 ENV KC_DB_USERNAME=postgres
 ENV KC_DB_PASSWORD=password   
-# CVE-2026-114938 (java4shell): the base image's java-21-openjdk must be 21.0.13.1 or later (keycloak 26.8.2-3, the
-# 2026-11-19 rebuild, ships 21.0.13.1+2); the build fails on an older one.
+# CVE-2026-114938 (java4shell): the base image's java-21-openjdk must be 21.0.13.1 or later (keycloak 26.8.2-5, the
+# 2026-12-14 rebuild, ships 21.0.13.1+2); the build fails on an older one.
 RUN v=$(java -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java\.version = //p') && \
     { [ -n "$v" ] || { echo "cannot read java.version from java -XshowSettings:properties" >&2; exit 1; }; } && \
     { [ "$(printf '%s\n' 21.0.13.1 "$v" | sort -V | head -n1)" = 21.0.13.1 ] || \
