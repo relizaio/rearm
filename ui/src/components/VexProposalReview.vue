@@ -122,6 +122,10 @@
                 derive one from existing finding analyses or the canonical vulnerability record.
                 <strong>Use Modify to set severity</strong> before accepting.
             </n-alert>
+            <n-alert v-if="hasDemotion('JUSTIFICATION_REQUIRED')" type="warning" style="margin-bottom: 12px;">
+                Auto-accept was demoted to STAGE: this organization requires a justification for Not affected and the
+                statement has none. <strong>Use Modify to set a justification before accepting.</strong>
+            </n-alert>
             <n-data-table
                 v-if="otherAnalyses.length"
                 :columns="otherAnalysisColumns"

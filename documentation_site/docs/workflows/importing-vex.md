@@ -121,10 +121,14 @@ Every assessment the import writes names the person who applied it (or who later
 The VEX document gets parsed (CycloneDX-VEX or OpenVEX, auto-detected from content). Each statement runs through the import pipeline:
 
 1. **Match** the statement's product PURL to releases in your org's inventory.
-2. **Resolve verdict**, in this order: the trust gate and your import-mode pick; the broader-scope and same-scope conflict guards; a missing severity; a severity change; the uploader's permission (see [Who can make an import take effect](#who-can-make-an-import-take-effect)).
+2. **Resolve verdict**, in this order: the trust gate and your import-mode pick; the broader-scope and same-scope conflict guards; a missing severity; a severity change; the uploader's permission; last the organization's justification rule (see [Who can make an import take effect](#who-can-make-an-import-take-effect)).
 3. **Commit** the verdict - auto-accept writes a Finding Analysis (or a Mitigation Attestation when the claim is conditional), stage creates a `PENDING` proposal, reject records the rejection without writing.
 
 Statements that don't match any release in your inventory are reported as `unmatched` and don't produce proposals. Doc-level parse errors abort the whole import.
+
+### Statements refused for their text {#statements-refused-for-their-text}
+
+A statement whose details, recommendation or workaround is longer than 20 000 characters, or holds a control or invisible formatting character (tab and line breaks are fine), is not imported: nothing is stored for it, not even a staged proposal. The upload summary counts it as errored and lists `<id>: The VEX <field> ...`, with the id as the summary shows every id (control and invisible formatting characters as `?`, cut after 64 characters with `...`). The other statements of the document are imported. Fix the document and upload it again. The same rule applies to the [release import](#importing-a-vex-into-a-releases-findings) and to the supplier importer.
 
 The VEX Proposals inbox lives as a tab on the **Finding Analysis** page (left nav -> **Finding Analysis** -> **VEX Statement Proposals** tab) and shows every staged proposal across the org. Per-release proposals also appear in the **VEX** tab on the release page; click the eye icon to review one - it opens in a new browser tab so you can keep the queue open while triaging.
 
@@ -137,7 +141,8 @@ Anyone who may add artifacts to the release can upload a VEX document. A stateme
 - the statement does not change the state of an analysis that is assessed as exploitable with the residual risk conclusion Not acceptable (uncontrolled risk), and does not make another analysis answer instead of such an analysis for a finding of a release that lists the finding when the statement is imported;
 - a severity is known (see [Severity](#severity));
 - the statement does not change the finding's severity, unless the issuer is Self;
-- the uploading credential itself holds Finding Analysis write that covers the import's target.
+- the uploading credential itself holds Finding Analysis write that covers the import's target;
+- the statement is not Not affected without a justification while the organization requires one (Organization settings, justification mandatory), unless the record at the import's target already has a justification.
 
 Otherwise it is staged, and the proposal and the upload summary name the reasons:
 
@@ -150,6 +155,7 @@ Otherwise it is staged, and the proposal and the upload summary name the reasons
 | `BROADER_SCOPE_CONFLICT` | staged: an analysis at a broader scope already exists with a different suppression class |
 | `SEVERITY_MISSING` | staged: the statement has no severity and none could be derived |
 | `SEVERITY_CHANGE` | staged: the statement changes the severity |
+| `JUSTIFICATION_REQUIRED` | staged: this organization requires a justification for Not affected |
 
 `UNCONTROLLED_RISK_CONFLICT`: the analysis at the statement's own scope is recorded as an uncontrolled risk. `PERSON_DECISION_REQUIRED`: the statement could change which analysis answers for a finding of some release, or ReARM could not check that within its limits; it names no release, product or analysis, and reads the same in every case. A release created or scanned after the import is not checked; it shows whichever analysis then answers for the finding.
 
@@ -210,7 +216,7 @@ Open the VEX Proposals inbox or click into a proposal from the per-release VEX t
 Three terminal verbs:
 
 - **Modify** (PENDING only) - switches the right pane into editable form. Adjust state, justification, details, severity, responses, recommendation, workaround, or discovery method; **Save changes** records the edits via `updateVexStatementProposal`. The proposal stays PENDING. Then click Accept to apply your edited version (not the vendor's original) to the Finding Analysis row.
-- **Accept** - writes the analysis (or creates an attestation, if conditional). Optional comment is captured for the audit log.
+- **Accept** - writes the analysis (or creates an attestation, if conditional). Optional comment is captured for the audit log. Accept is refused when the organization requires a justification for Not affected and neither the proposal nor the analysis at its scope has one, or when a text field breaks the rule in [Statements refused for their text](#statements-refused-for-their-text); use Modify first.
 - **Reject** - records the audit trail without writing. **Requires a comment** explaining why. If an analysis row already exists at this 5-tuple, a yellow warning makes it clear Reject is audit-only and won't unwind the prior decision.
 
 Completed proposals (ACCEPTED, REJECTED) show *Acted by &lt;user&gt; at &lt;time&gt;* + the reviewer comment, so the audit trail is self-explanatory.
