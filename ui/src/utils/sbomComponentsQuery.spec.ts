@@ -92,6 +92,15 @@ describe('loadSbomComponentsPage', () => {
 
 // FDAW-22 row 15: with a gap, the Pro-only gap document and today's variables plus gap; without, today's exactly.
 describe('loadSbomComponentsPage with a gap', () => {
+    it('a refusal of the gap document rejects, with no retry without the gap', async () => {
+        const err: any = new Error('Validation error (UnknownArgument@[getReleaseSbomComponentsPage]) : Unknown field argument \'gap\'')
+        err.errors = [{ message: err.message, extensions: { classification: 'ValidationError' } }]
+        const query = vi.fn().mockRejectedValue(err)
+        await expect(loadSbomComponentsPage({ query } as any, 'rel-1', { gap: { fact: 'SUPPLIER', kind: 'MANUAL' } }))
+            .rejects.toThrow('Unknown field argument')
+        expect(query).toHaveBeenCalledOnce()
+    })
+
     it('sends the gap document with the gap', async () => {
         const { client, query } = clientReturning({ items: [], totalCount: 0, endCursor: null, hasMore: false })
         const gap = { fact: 'SUPPORT_DATA' as const, kind: 'MISSING' as const, namespaceForm: 'TYPE' as const, type: 'npm' }

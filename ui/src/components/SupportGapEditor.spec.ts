@@ -107,6 +107,19 @@ describe('SupportGapEditor', () => {
         w.unmount()
     })
 
+    it('spins while loading', async () => {
+        let resolve: (v: any) => void = () => {}
+        query.mockReturnValueOnce(new Promise((r) => { resolve = r }))
+        const w = mount(Editor, { props: { releaseUuid: 'rel-1', canWriteOrg: true }, attachTo: document.body })
+        await flushPromises()
+        expect((testid(w, 'gap-reload').element as HTMLButtonElement).disabled).toBe(true)
+        expect(w.findComponent({ name: 'Spin' }).props('show')).toBe(true)
+        resolve(answer())
+        await flushPromises()
+        expect(w.findComponent({ name: 'Spin' }).props('show')).toBe(false)
+        w.unmount()
+    })
+
     it('reloads when the release changes', async () => {
         query.mockResolvedValue(answer())
         const w = await mountEditor()

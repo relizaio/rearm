@@ -214,6 +214,19 @@ describe('useSbomComponentsPaging gap', () => {
         expect(pending[1].vars).toMatchObject({ gap: GAP, after: 'c1' })
     })
 
+    it('showGap cancels a pending search debounce and loads once', () => {
+        const { client, query } = deferredClient()
+        const p = useSbomComponentsPaging({ client, releaseUuid: () => 'rel-1', onError: vi.fn(), debounceMs: 50 })
+        vi.useFakeTimers()
+        p.searchInput.value = 'log4j'
+        p.onSearchInput()
+        p.showGap(GAP, 'UNATTESTED', 'label')
+        vi.advanceTimersByTime(100)
+        vi.useRealTimers()
+        expect(query).toHaveBeenCalledTimes(1)
+        expect(query.mock.calls[0][0].variables).toMatchObject({ search: null, gap: GAP })
+    })
+
     it('drops a response under an old gap', async () => {
         const { client, pending } = deferredClient()
         const p = useSbomComponentsPaging({ client, releaseUuid: () => 'rel-1', onError: vi.fn() })

@@ -408,6 +408,15 @@ describe('SubmissionDraftCard: readiness (FDAW-16 row 14)', () => {
         expect(card().emitted('fix')).toEqual([['ASSESS_FINDINGS', ['CVE-1|pkg:npm/a@1|none', 'CVE-2||none'], true, 'VULN_FINDING_UNASSESSED']])
         w.unmount()
     })
+    it('FDAW-22 15a: a SUPPORT_END_DATE row\'s Assess support emits the rule with the verb', async () => {
+        const EOS = { rule: 'SUPPORT_END_DATE', severity: 'MUST_FIX', outcome: 'FAIL', count: 3, justified: null,
+            text: 'End of support: 3 of 10 not met', verb: 'ASSESS_SUPPORT' }
+        const { w, card } = await mountCard({ draft: with_({ readiness: { ruleSetVersion: '6', rows: [EOS] } }),
+            isWritable: true, canWriteOrg: true })
+        await verbs(w)[0].trigger('click')
+        expect(card().emitted('fix')).toEqual([['ASSESS_SUPPORT', [], false, 'SUPPORT_END_DATE']])
+        w.unmount()
+    })
     it('a reader: three rows and no button', async () => {
         const { w } = await mountCard({ draft: THREE, isWritable: false, canWriteOrg: false })
         expect(rowTexts(w)).toEqual([SUPPLIER.text, DEVICE.text, PASSED.text])

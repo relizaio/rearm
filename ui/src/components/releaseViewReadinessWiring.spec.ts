@@ -46,6 +46,12 @@ describe('the readiness verbs are wired into ReleaseView (FDAW-16 3.8)', () => {
         expect(body).not.toContain('EDIT_COVER_SUMMARY')
     })
 
+    it('FDAW-22: ASSESS_SUPPORT stays an organization-wide verb, and the Gaps view is a view mode', () => {
+        const drafts = readFileSync(fileURLToPath(new URL('../utils/submissionDrafts.ts', import.meta.url)), 'utf8')
+        expect(drafts).toMatch(/export const ORG_WIDE_VERBS = \[[^\]]*'ASSESS_SUPPORT'/)
+        expect(code).toMatch(/<n-radio-button value="list" label="List" \/>\s*<n-radio-button value="tree" label="Tree" \/>\s*<n-radio-button value="gaps" label="Gaps" \/>/)
+    })
+
     it('FDAW-173 T-16: the Review links without a verb of their own open the SBOM components or the settings pane', () => {
         const body = functionBody('onReadinessFix')
         expect(body).toMatch(/verb === 'SOURCE_SBOM_COMPONENTS'\) await goToSbomComponents\(\)/)
