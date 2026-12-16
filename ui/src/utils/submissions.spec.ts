@@ -14,7 +14,7 @@ const {
     SUBMISSION_FILTERED_OUT_TEXT, submissionRefLabel, submissionWrittenText, CREATE_LIFECYCLE_REASON,
     SUBMISSION_ACT_KIND_LABELS, DOCUMENTATION_LEVEL_LABELS, DOCUMENTATION_LEVEL_NOT_STATED, NEW_VERSION_REASON_LABELS, DRAFT_STATE_LABELS, DRAFT_JOB_STATE_LABELS,
     submissionLastActWord, submissionCancelConfirm, submissionReleaseLabel, releasePackageRoute,
-    recordSentNumberOf, recordSentNumberHelp, fdaNumberActLabel,
+    recordSentNumberOf, recordSentNumberHelp, fdaNumberActLabel, zipLeafName,
 } = await import('./submissions')
 const submissionsModule = await import('./submissions')
 const { historyActionLabel } = await import('./fdaLabels')
@@ -107,6 +107,33 @@ describe('the version and part rows (row 30)', () => {
         expect(parts[1].download).toBeNull()
         expect(parts[1].skipText).toBe('excluded by settings: VEX excluded')
         expect(parts[2].download).toBeNull()
+    })
+
+    it('FDAW-318: a generated or referenced file is named and sized as the zip has it; an attached document keeps its stored name', () => {
+        expect(zipLeafName('fda/a-b.cdx.json')).toBe('a-b.cdx.json')
+        expect(zipLeafName('x.json')).toBe('x.json')
+        expect(zipLeafName(null)).toBe('')
+        expect(zipLeafName(undefined)).toBe('')
+        const zipName = 'GlucoSense-Hub-1.0.0-fda-premarket-v2-aggregate.cdx.json'
+        const rows = submissionPartRows({ parts: [
+            { part: 'AGGREGATE_SBOM', requirement: 'REQUIRED', outcome: 'REFERENCED', artifact: A1, artifactVersion: '3',
+                fileName: 'GlucoSense Hub-1.0.0-fda-tea-aggregate.cdx.json', size: null,
+                zipEntryName: 'fda/' + zipName, pinnedSize: 48213 },
+            { part: 'VDR', requirement: 'REQUIRED', outcome: 'PRODUCED', artifact: A1, artifactVersion: '1',
+                fileName: 'GlucoSense-Hub-1.0.0-fda-premarket-v2-vdr.cdx.json', size: 56331 },
+            { part: 'RAW_ARTIFACTS', requirement: 'OPTIONAL', outcome: 'REFERENCED', artifact: A1, artifactVersion: '1',
+                fileName: 'report.pdf', size: null,
+                zipEntryName: 'fda/GlucoSense-Hub-1.0.0-fda-premarket-v2-raw-001-report.pdf', pinnedSize: 77 },
+        ] })
+        expect(rows[0].fileName).toBe(zipName)
+        expect(rows[0].size).toBe(48213)
+        expect(rows[0].download).toEqual({ uuid: A1, version: 3, fileName: zipName })
+        // a part without the two fields keeps its recorded name and size
+        expect(rows[1].fileName).toBe('GlucoSense-Hub-1.0.0-fda-premarket-v2-vdr.cdx.json')
+        expect(rows[1].size).toBe(56331)
+        expect(rows[2].fileName).toBe('report.pdf')
+        expect(rows[2].size).toBeNull()
+        expect(rows[2].download.fileName).toBe('report.pdf')
     })
 
     it('names the manifest file after the submission and version (D7)', () => {

@@ -750,11 +750,23 @@ export function submissionPartGroups (version: any): { files: any[], attached: a
     return { files: rows.filter(r => r.part !== 'RAW_ARTIFACTS'), attached, attachedSkipText }
 }
 
-/** The parts of one version, in manifest order; a SKIPPED part and one with no integer version have no download. */
+/** FDAW-318: the leaf of a package zip entry name (after its last '/'), or '' when there is none. */
+export function zipLeafName (entry: string | null | undefined): string {
+    return typeof entry === 'string' ? entry.slice(entry.lastIndexOf('/') + 1) : ''
+}
+
+/**
+ * The parts of one version, in manifest order; a SKIPPED part and one with no integer version have no download.
+ * File name and size are the zip's (`zipEntryName`, `pinnedSize`) for a generated or referenced file, falling back
+ * to the recorded ones; an attached document keeps its stored name.
+ */
 export function submissionPartRows (version: any): any[] {
     return (version?.parts ?? []).map((p: any, index: number) => {
         const skipped = p?.outcome === 'SKIPPED'
         const reason = labelOf(PART_SKIP_REASON_LABELS, p?.skipReason)
+        const attachedDocument = p?.part === 'RAW_ARTIFACTS'
+        const fileName = attachedDocument ? (p.fileName ?? '') : (zipLeafName(p.zipEntryName) || (p.fileName ?? ''))
+        const size = attachedDocument ? (p.size ?? null) : (p.size ?? p.pinnedSize ?? null)
         return {
             // FDAW-24 3.7: one RAW_ARTIFACTS row per attached document, so the part alone is no key
             key: p.part + ':' + index,
@@ -763,13 +775,13 @@ export function submissionPartRows (version: any): any[] {
             requirement: p.requirement ?? '',
             outcome: p.outcome ?? '',
             outcomeLabel: labelOf(SUBMISSION_PART_OUTCOME_LABELS, p.outcome),
-            fileName: p.fileName ?? '',
+            fileName,
             mediaType: p.mediaType ?? '',
-            size: p.size ?? null,
+            size,
             sha256: p.sha256 ?? '',
             sha256Short: teaShortSha(p.sha256),
             skipText: skipped ? [reason, p.detail].filter(Boolean).join(': ') : '',
-            download: skipped ? null : artifactDownloadRef(p.artifact, p.artifactVersion, p.fileName),
+            download: skipped ? null : artifactDownloadRef(p.artifact, p.artifactVersion, fileName),
         }
     })
 }
