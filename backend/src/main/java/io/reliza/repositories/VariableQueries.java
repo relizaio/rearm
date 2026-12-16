@@ -148,6 +148,11 @@ class VariableQueries {
 			+ CommonVariables.OAUTH_ID_FIELD + "' = :oauthId AND (u.record_data->>'"
 			+ CommonVariables.STATUS_FIELD +"'is null OR u.record_data->>'"
 			+ CommonVariables.STATUS_FIELD +"' <> 'INACTIVE')"; //
+
+	/** As FIND_USER_BY_OAUTH_ID_AND_TYPE, inactive accounts included: tells a deactivated account at sign-in. */
+	protected static final String FIND_ANY_USER_BY_OAUTH_ID_AND_TYPE = "select * from rearm.users u where u.record_data->>'"
+			+ CommonVariables.OAUTH_TYPE_FIELD + "' = :oauthType AND u.record_data->>'"
+			+ CommonVariables.OAUTH_ID_FIELD + "' = :oauthId";
 	
 	protected static final String FIND_ALL_USERS_CREATED_AFTER_DATE = "select * from rearm.users u where"
 			+ " u.created_date > cast (:cutOffDate as timestamptz)";
