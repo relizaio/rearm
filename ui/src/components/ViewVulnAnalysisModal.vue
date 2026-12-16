@@ -103,8 +103,8 @@ const props = withDefaults(defineProps<Props>(), {
     branchName: '',
     releaseVersion: '',
     artifactViewOnly: false,
-    knownExploited: false,
-    scopeNote: ''
+    scopeNote: '',
+    knownExploited: false
 })
 
 const emit = defineEmits<{
