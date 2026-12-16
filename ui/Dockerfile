@@ -1,4 +1,4 @@
-FROM node:26.12.1-alpine3.24@sha256:40cd011b55415bc894e45b02fdd5a5dfde056921b7d23a64c74f80497af48797 AS build-stage
+FROM node:26.14.0-alpine3.24@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS build-stage
 WORKDIR /app
 # October 2026 eMudhra CA compromise: the fixed Alpine bundle, and Node on it (--use-openssl-ca)
 # until FIXED_NODE is set in ci/trust-gate/trust-gate.mjs.
@@ -12,8 +12,8 @@ RUN node ci/trust-gate/trust-gate.mjs
 RUN npm run build
 
 # runtime-base is nginx, upgraded; artifact-stage is runtime-base flattened onto scratch.
-FROM nginx:1.31.9-alpine3.24-slim@sha256:5bfced78d24d644270bedb0a9968697042e38d5c03fb6354603df025279c1cbe AS runtime-base
-# Upgrade every package: nginx:1.31.9-alpine3.24-slim still ships libssl3/libcrypto3 3.5.9-r0 and zlib 1.3.2-r1
+FROM nginx:1.31.10-alpine3.24-slim@sha256:c293b28729906d97fa5302fce3bd79bd27a3ea9a5d9604e21c6ff0ebf14549fc AS runtime-base
+# Upgrade every package: nginx:1.31.10-alpine3.24-slim still ships zlib 1.3.2-r1
 # (CVE-2026-4738); the build fails unless each reached its fixed release (a missing package or an
 # incomparable version fails too). The ca-certificates-bundle check stays for the October 2026 eMudhra CA
 # compromise (hygiene; nginx makes no outbound TLS).
@@ -30,7 +30,7 @@ RUN apk upgrade --no-cache && apk info -e -v ca-certificates-bundle && \
 FROM scratch AS artifact-stage
 COPY --from=runtime-base / /
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-ENV NGINX_VERSION=1.31.9 PKG_RELEASE=1 DYNPKG_RELEASE=1
+ENV NGINX_VERSION=1.31.10 PKG_RELEASE=1 DYNPKG_RELEASE=1
 EXPOSE 80
 STOPSIGNAL SIGQUIT
 WORKDIR /
