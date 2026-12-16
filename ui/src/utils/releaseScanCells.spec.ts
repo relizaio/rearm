@@ -9,7 +9,8 @@ import type { VNode } from 'vue'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
-import { renderVulnerabilityCells, renderViolationCells, renderPendingBadge, renderNotScannableNote } from './releaseScanCells'
+import { renderVulnerabilityCells, renderViolationCells, renderPendingBadge, renderNotScannableNote, renderPostureLine, vulnerabilityCircles, violationCircles, kevCircle } from './releaseScanCells'
+import constants from './constants'
 import { getReleaseScanStatus, type ReleaseScanStatus } from './releaseScanStatus'
 import { notScannableTitle, reasonLabel } from './artifactScanStatus'
 
@@ -47,6 +48,29 @@ const marked = (marker: any) => ({ type: 'BOM', metrics: { notScannable: marker 
 const slotOf = (cell: any): VNode[] => (cell.children as any).default()
 const circlesOf = (nodes: VNode[]) => nodes.filter((n: any) => n.props?.class === 'circle')
 const notesOf = (nodes: VNode[]) => nodes.filter((n: any) => n.props?.['data-testid'] === 'release-not-scannable-note')
+
+// TPF-308 (T-2614): a DOCUMENT release shows what the server answers. One that pins nothing draws nothing; a product
+// of documents only is scanned with 0 findings and draws circles that read 0.
+describe('release scan cells of DOCUMENT releases (TPF-308)', () => {
+    it('draw nothing for a DOCUMENT release the server answers NOT_APPLICABLE', () => {
+        const row = { componentDetails: { type: 'COMPONENT', kind: 'DOCUMENT' }, metrics: { dtrackFetchStatus: 'NOT_APPLICABLE', firstScanned: null },
+            artifactDetails: [{ type: 'BOM', enrichmentStatus: 'PENDING', metrics: {} }] }
+        const s = getReleaseScanStatus(row, true)
+        expect(renderVulnerabilityCells(row, s, open)).toEqual([])
+        expect(renderViolationCells(row, s, open)).toEqual([])
+    })
+    it('draw circles that read 0 for a DOCUMENT product scanned with no findings', () => {
+        const zero = { firstScanned: '2026-12-01T00:00:00Z', lastScanned: '2026-12-01T00:00:00Z', critical: 0, high: 0, medium: 0, low: 0,
+            unassigned: 0, policyViolationsLicenseTotal: 0, policyViolationsSecurityTotal: 0, policyViolationsOperationalTotal: 0 }
+        const row = { componentDetails: { type: 'PRODUCT', kind: 'DOCUMENT' }, metrics: zero, artifactDetails: [] }
+        const s = getReleaseScanStatus(row, true)
+        expect(s.kind).toBe('ready')
+        const vulns = circlesOf(slotOf((renderVulnerabilityCells(row, s, open) as VNode[])[0]))
+        expect(vulns.map((c) => c.children)).toEqual(['0', '0', '0', '0', '0'])
+        const violations = circlesOf(slotOf((renderViolationCells(row, s, open) as VNode[])[0]))
+        expect(violations.map((c) => c.children)).toEqual(['0', '0', '0'])
+    })
+})
 
 describe('release scan cells: not scannable (TPF-127)', () => {
     it('draw one grey span and no circle for the not-scannable kind, in both columns', () => {
@@ -210,5 +234,151 @@ describe('release scan cells over a served BOM scan tally (TPF-133)', () => {
         const v = expectCircles(some)
         expect(notesOf(v)).toHaveLength(1)
         expect((notesOf(v)[0] as any).children).toBe('1 BOM not scannable')
+    })
+})
+
+// TPF-297: the posture line of a two-line cell (the instance Product Releases table), built only from the two cells above.
+describe('release posture line (TPF-297)', () => {
+    const groupsOf = (line: any): VNode[] => line.children as VNode[]
+    const circlesInGroup = (group: any): VNode[] => circlesOf(slotOf((group.children as VNode[])[0]))
+
+    it('T-1900 a scanned branch row: one wrapping line, five vulnerability circles then three violation circles in two groups that may shrink', () => {
+        const row = branchRow(null)
+        const opener = vi.fn()
+        const result = renderPostureLine(row, status('ready'), opener) as VNode[]
+        expect(result).toHaveLength(1)
+        const line = result[0] as any
+        expect(line.type).toBe('div')
+        expect(line.props['data-testid']).toBe('release-posture-line')
+        expect(String(line.props.style)).toContain('flex-wrap: wrap')
+        expect(String(line.props.style)).toContain('min-width: 0')
+        const groups = groupsOf(line)
+        expect(groups).toHaveLength(2)
+        for (const group of groups) {
+            expect(String((group.props as any).style)).toContain('flex: 0 1 auto')
+            expect(String((group.props as any).style)).toContain('min-width: 0')
+        }
+        // a group that cannot shrink paints over the next cell when the cell is narrower than the group
+        expect(renderPostureLine.toString()).not.toContain('0 0 auto')
+        const vulnerabilities = circlesInGroup(groups[0])
+        const violations = circlesInGroup(groups[1])
+        expect(vulnerabilities).toHaveLength(5)
+        expect(violations).toHaveLength(3)
+        expect((vulnerabilities[0] as any).props.title).toBe('Critical Severity Vulnerabilities')
+        expect((violations[0] as any).props.title).toBe('Licensing Policy Violations')
+
+        const event = { stopPropagation: vi.fn() }
+        ;(vulnerabilities[1] as any).props.onClick(event)
+        expect(opener).toHaveBeenCalledWith(row, 'HIGH', ['Vulnerability', 'Weakness'])
+        expect(event.stopPropagation).toHaveBeenCalledTimes(1)
+        ;(violations[1] as any).props.onClick({ stopPropagation: vi.fn() })
+        expect(opener).toHaveBeenLastCalledWith(row, '', 'Violation')
+        expect(opener).toHaveBeenCalledTimes(2)
+    })
+
+    it.each([['scan-pending'], ['enrichment-pending'], ['rejected'], ['not-scannable'], ['dtrack-pending']] as const)(
+        'T-1901 %s: one badge, as the vulnerability cell draws it, and no circle', (kind) => {
+            const row = branchRow(null)
+            const s = status(kind)
+            const result = renderPostureLine(row, s, open) as VNode[]
+            const expected = renderVulnerabilityCells(row, s, open) as VNode[]
+            expect(result).toHaveLength(1)
+            const badge = result[0] as any
+            expect(badge.type).toBe('span')
+            expect(badge.children).toBe((expected[0] as any).children)
+            expect(badge.props.title).toBe((expected[0] as any).props.title)
+            expect(badge.props.style).toBe((expected[0] as any).props.style)
+            expect(badge.props.class).toBeUndefined()
+        })
+
+    it('T-1902 not-applicable gives nothing; ready without lastScanned gives the N/A pair once', () => {
+        expect(renderPostureLine(branchRow(null), status('not-applicable'), open)).toEqual([])
+        const row = { ...branchRow(null), metrics: { ...ANCHORED, lastScanned: null } }
+        const result = renderPostureLine(row, status('ready'), open) as any[]
+        const expected = renderVulnerabilityCells(row, status('ready'), open) as any[]
+        expect(result).toHaveLength(2)
+        expect((result[0] as any).type).toBe((expected[0] as any).type)
+        expect(result[1]).toBe('N/A')
+        expect(result.filter((n: any) => n?.props?.class === 'circle')).toHaveLength(0)
+    })
+
+    it('T-1903 a row with no metrics, through the real status: one yellow Scan pending badge, no circle', () => {
+        const row = { uuid: 'r1', lifecycle: 'ASSEMBLED', componentDetails: { type: 'COMPONENT' }, metrics: null, artifactDetails: [] }
+        const result = renderPostureLine(row, getReleaseScanStatus(row, true), open) as VNode[]
+        expect(result).toHaveLength(1)
+        const badge = result[0] as any
+        expect(badge.type).toBe('span')
+        expect(badge.children).toBe('Scan pending')
+        expect(String(badge.props.style)).toContain('#ffc107')
+        expect(badge.props.class).not.toBe('circle')
+    })
+})
+
+// TPF-324: the circle builders the release cells and the instance header share.
+describe('shared circle builders (TPF-324)', () => {
+    const counts = { critical: 1, high: 2, medium: 3, low: 4, unassigned: 5, kevCount: 2,
+        policyViolationsLicenseTotal: 6, policyViolationsSecurityTotal: 7, policyViolationsOperationalTotal: 8 }
+    const props = (n: VNode) => n.props as any
+
+    it('T-3003 vulnerabilityCircles: five circles critical to unassigned, with the titles and colours of the release cells; the third opens MEDIUM', () => {
+        const opener = vi.fn()
+        const circles = vulnerabilityCircles(counts, opener)
+        expect(circles).toHaveLength(5)
+        expect(circles.map((c) => props(c).class)).toEqual(['circle', 'circle', 'circle', 'circle', 'circle'])
+        expect(circles.map((c) => c.children)).toEqual(['1', '2', '3', '4', '5'])
+        // the same titles and colours as the release cell draws for the same metrics
+        const cell = slotOf((renderVulnerabilityCells({ metrics: { ...counts, lastScanned: 'x' } }, status('ready'), open) as VNode[])[0])
+        expect(circles.map((c) => props(c).title)).toEqual(cell.map((c) => props(c).title))
+        expect(circles.map((c) => props(c).style)).toEqual(cell.map((c) => props(c).style))
+        expect(cell.map((c) => c.children)).toEqual(['1', '2', '3', '4', '5'])
+        expect(circles.map((c) => props(c).title)).toEqual(['Critical Severity Vulnerabilities', 'High Severity Vulnerabilities',
+            'Medium Severity Vulnerabilities', 'Low Severity Vulnerabilities', 'Vulnerabilities with Unassigned Severity'])
+        const colours = constants.VulnerabilityColors
+        expect(circles.map((c) => props(c).style)).toEqual([colours.CRITICAL, colours.HIGH, colours.MEDIUM, colours.LOW, colours.UNASSIGNED]
+            .map((colour) => `background: ${colour}; cursor: pointer;`))
+        props(circles[2]).onClick({ stopPropagation: vi.fn() })
+        expect(opener).toHaveBeenCalledTimes(1)
+        expect(opener).toHaveBeenCalledWith('MEDIUM', ['Vulnerability', 'Weakness'])
+    })
+
+    it('T-3004 a circle built without open has no onClick and no pointer cursor; with open it has both', () => {
+        const opener = vi.fn()
+        const built = [...vulnerabilityCircles(counts), ...violationCircles(counts), kevCircle(counts)!]
+        const clickable = [...vulnerabilityCircles(counts, opener), ...violationCircles(counts, opener), kevCircle(counts, opener)!]
+        expect(built).toHaveLength(9)
+        expect(clickable).toHaveLength(9)
+        for (const c of built) {
+            expect(props(c).onClick).toBeUndefined()
+            expect(String(props(c).style)).not.toContain('cursor')
+            expect(String(props(c).style)).toMatch(/^background: #?\w+;$/)
+        }
+        for (const c of clickable) {
+            expect(typeof props(c).onClick).toBe('function')
+            expect(String(props(c).style)).toContain('cursor: pointer')
+        }
+        expect(built.map((c) => c.children)).toEqual(clickable.map((c) => c.children))
+    })
+
+    it('T-3005 violationCircles: license, security, operational; kevCircle only above zero and opening the known exploited filter', () => {
+        const opener = vi.fn()
+        const circles = violationCircles(counts, opener)
+        expect(circles.map((c) => c.children)).toEqual(['6', '7', '8'])
+        expect(circles.map((c) => props(c).title)).toEqual(['Licensing Policy Violations', 'Security Policy Violations', 'Operational Policy Violations'])
+        props(circles[2]).onClick({ stopPropagation: vi.fn() })
+        expect(opener).toHaveBeenCalledTimes(1)
+        expect(opener).toHaveBeenCalledWith('', 'Violation')
+
+        for (const kevCount of [0, null, undefined]) {
+            expect(kevCircle({ ...counts, kevCount }, opener)).toBeNull()
+        }
+        const kev = kevCircle(counts, opener)!
+        expect(kev.children).toBe('2')
+        expect(props(kev).class).toBe('circle')
+        expect(props(kev).title).toBe('Known exploited vulnerabilities (CISA KEV)')
+        expect(String(props(kev).style)).toContain(constants.KevSeriesColor)
+        opener.mockClear()
+        props(kev).onClick({ stopPropagation: vi.fn() })
+        expect(opener).toHaveBeenCalledTimes(1)
+        expect(opener).toHaveBeenCalledWith('', '', { kevOnly: true })
     })
 })

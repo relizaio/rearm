@@ -163,7 +163,7 @@ describe('ReleaseView scan status wiring (row 21)', () => {
         const reconcile = elements('n-button').map(e => e.node).filter((n: any) => textOf(n).trim() === 'Reconcile')
         expect(reconcile).toHaveLength(1)
         const a = attrs(reconcile[0])
-        expect(a).toContain('v-if="isWritable"')
+        expect(a).toContain('v-if="isWritable && !holdsDocuments(updatedRelease.componentDetails)"')
         expect(a).toContain('@click="reconcileSbomFromTab"')
 
         expect(script).toContain('async function reconcileSbomFromTab')

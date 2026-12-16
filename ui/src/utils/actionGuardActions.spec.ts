@@ -3,6 +3,7 @@ import {
     GUARD_ACTION_KEYS, GUARD_SAMPLES, GUARD_VARIABLE_DOCS, GUARDED_ACTION_OPTIONS, actionKeysRead, foreignActionKeys,
     guardedActionLabel,
 } from './actionGuardActions'
+import { needsFirstScanFlag, scanCountersRead } from './celFirstScan'
 
 describe('actionGuardActions', () => {
     it('offers both guarded actions as {label, value}', () => {
@@ -49,5 +50,17 @@ describe('actionGuardActions', () => {
         expect(foreignActionKeys('action.approvals.exists(a, a.entry == "baseline")', 'RELEASE_PROMOTION')).toEqual(['approvals'])
         expect(foreignActionKeys('action.targetLifecycle == "ASSEMBLED"', 'RELEASE_APPROVAL')).toEqual(['targetLifecycle'])
         expect(foreignActionKeys('action.actor.kind == "USER"', 'RELEASE_APPROVAL')).toEqual([])
+    })
+
+    // TPF-323: a sample is copied as it stands, so one that reads scan counters must wait for the
+    // first scan, and only on the moves after creation.
+    it('T-2910 every sample that reads a counter carries the flag', () => {
+        expect(GUARD_SAMPLES.filter(s => scanCountersRead(s.cel).length > 0).map(s => s.label))
+            .toEqual(['Nothing reaches Ready to Ship or Shipped with an open critical or known-exploited finding'])
+        const counterSample = GUARD_SAMPLES.find(s => scanCountersRead(s.cel).length > 0)
+        expect(counterSample?.cel).toBe('action.targetLifecycle in ["READY_TO_SHIP", "GENERAL_AVAILABILITY"]'
+            + ' ? release.firstScanned == true && release.criticalVulns == 0 && release.kevCount == 0 : true')
+        expect(GUARD_SAMPLES.length).toBe(12)
+        for (const s of GUARD_SAMPLES) expect(needsFirstScanFlag(s.cel), s.label).toBe(false)
     })
 })
