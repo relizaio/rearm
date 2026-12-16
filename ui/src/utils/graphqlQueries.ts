@@ -317,6 +317,12 @@ const INSTANCE_TAIL_GQL_DATA = `
     }
     deploymentHealth
     agentData
+    lastSeen
+    senders {
+        senderId
+        lastSeen
+        lastSeenSource
+    }
     environment
     productPlans {
         featureSet
@@ -375,16 +381,61 @@ const INSTANCE_TAIL_GQL_DATA = `
     status
     spawnType
 `
-// Slim shape: shallow release rows only. What InstanceView loads first.
+// The Actual and Plan findings totals of an instance or cluster, drawn in the
+// instance page header. Totals only: the finding lists of a document are read
+// when the user opens them, not with the instance. `state` decides what the
+// header draws (NOT_COMPUTED is not the same as nothing found).
+export const INSTANCE_METRICS_TOTALS_GQL_DATA = `
+            lastScanned
+            critical
+            high
+            medium
+            low
+            unassigned
+            kevCount
+            policyViolationsSecurityTotal
+            policyViolationsLicenseTotal
+            policyViolationsOperationalTotal
+`
+const INSTANCE_METRICS_SUMMARY_GQL_DATA = `
+    metricsActual {
+        state
+        revision
+        totals {
+            ${INSTANCE_METRICS_TOTALS_GQL_DATA}
+        }
+    }
+    metricsPlan {
+        state
+        revision
+        totals {
+            ${INSTANCE_METRICS_TOTALS_GQL_DATA}
+        }
+    }
+`
+// Slim shape: shallow release rows only, plus the header totals. What InstanceView loads first.
+// group is the server's mark of each deployed row (the groups of the Deployed tab). It belongs to
+// a row and changes with the plan, so it is read here, with the rows, and not with the release
+// details the view caches by release; the shared shallow fragment stays without it.
 const INSTANCE_CORE_GQL_DATA = `
     ${INSTANCE_HEAD_GQL_DATA}
     releases {
+        senders
         ${DEPLOYED_RELEASE_SHALLOW_GQL_DATA}
+        group
     }
     targetReleases {
         ${TARGET_RELEASE_SHALLOW_GQL_DATA}
     }
+    ${INSTANCE_METRICS_SUMMARY_GQL_DATA}
     ${INSTANCE_TAIL_GQL_DATA}
+    # The senders of each deployed row and unmatched image (the Sender column of the Deployed tab)
+    # are read here only, not in the shared shallow fragment or tail, so the full document stays as
+    # it is. This second unmatchedReleases selection merges with the one of the tail (same field,
+    # no arguments).
+    unmatchedReleases {
+        senders
+    }
 `
 // Full shape: core plus resolved release details on both deployed-release
 // lists. Used where a single round trip must return everything (revision
@@ -475,14 +526,24 @@ query FetchInstanceCore($instanceUuid: ID!, $revision:Int, $stateType: InstanceS
     }
 }`
 
-// Deferred halves of the instance view: release details for the deployed /
-// target release rows, keyed by the row's release uuid. Only the fields the
-// instance tables and the product-match tooltip read -- not the full release
-// fragment, whose artifact / ticket / metrics fan-out is the expensive part.
+// Deferred halves of the instance view: release details for every release
+// the instance tables show (deployed rows, individual target rows, and the
+// Actual and Target cells of Product Releases), keyed by the release uuid.
+// One fragment for all of them, so the view's one cache stays uniform
+// whichever document filled an entry. It carries what the tables and the
+// product-match tooltip read, plus the scan-state inputs the shared posture
+// helpers (getReleaseScanStatus, renderVulnerabilityCells,
+// renderViolationCells) read on a branch-list row: lifecycle, the metrics
+// totals with the BOM scan tally, and the own artifacts' enrichment status.
+// Totals only: no finding detail lists, and of the artifacts only
+// enrichmentStatus; the findings dialog loads the details of one release on
+// a click. branch is the branch uuid, for the triage dialogs.
 // InstanceView merges these onto the shallow rows it already holds.
 const DEPLOYED_RELEASE_DETAILS_GQL_DATA = `
             uuid
             version
+            lifecycle
+            branch
             componentDetails {
                 uuid
                 name
@@ -494,6 +555,23 @@ const DEPLOYED_RELEASE_DETAILS_GQL_DATA = `
                 vcsRepository {
                     uri
                 }
+            }
+            metrics {
+                dtrackFetchStatus
+                lastScanned
+                firstScanned
+                critical
+                high
+                medium
+                low
+                unassigned
+                policyViolationsSecurityTotal
+                policyViolationsLicenseTotal
+                policyViolationsOperationalTotal
+                bomScan { state scannableBoms notScannableBoms reasons }
+            }
+            artifactDetails {
+                enrichmentStatus
             }
 `
 const INSTANCE_DEPLOYED_RELEASE_DETAILS_GQL = gql`
@@ -516,6 +594,29 @@ query FetchInstanceTargetReleaseDetails($instanceUuid: ID!) {
         targetReleases {
             release
             releaseDetails {
+                ${DEPLOYED_RELEASE_DETAILS_GQL_DATA}
+            }
+        }
+    }
+}`
+
+// The releases of the Product Releases table: the target of each plan and
+// the release matched for each actual. Its own deferred document rather than
+// two more selections in the core one, because the core selection is also
+// the answer of every instance save.
+const INSTANCE_PRODUCT_RELEASE_DETAILS_GQL = gql`
+query FetchInstanceProductReleaseDetails($instanceUuid: ID!) {
+    instance(instanceUuid: $instanceUuid, revision: -1) {
+        uuid
+        productPlans {
+            targetRelease
+            targetReleaseDetails {
+                ${DEPLOYED_RELEASE_DETAILS_GQL_DATA}
+            }
+        }
+        productActuals {
+            matchedRelease
+            matchedReleaseDetails {
                 ${DEPLOYED_RELEASE_DETAILS_GQL_DATA}
             }
         }
@@ -1456,9 +1557,14 @@ const singleReleaseDataNoParent = `
         uuid
         name
         type
+        kind
         nature
         resourceGroup
         versionType
+        identifiers {
+            idType
+            idValue
+        }
         approvalPolicyDetails {
             uuid
             policyName
@@ -2027,9 +2133,14 @@ const singleReleaseProductNoParent = `
         uuid
         name
         type
+        kind
         nature
         resourceGroup
         versionType
+        identifiers {
+            idType
+            idValue
+        }
         approvalPolicyDetails {
             uuid
             policyName
@@ -2124,6 +2235,7 @@ const SINGLE_RELEASE_PRODUCT_GQL_DATA = `
                 uuid
                 name
                 type
+                kind
             }
             metrics {
                 dtrackFetchStatus
@@ -2165,6 +2277,7 @@ const SINGLE_RELEASE_PRODUCT_GQL_DATA = `
                         uuid
                         name
                         type
+                        kind
                     }
                     metrics {
                         dtrackFetchStatus
@@ -2509,6 +2622,55 @@ query latestReleasesOfComponent($componentUuid: ID!, $limit: Int) {
 }`
 const LATEST_RELEASES_OF_COMPONENT_GQL_CORE = withoutAdditiveFields(LATEST_RELEASES_OF_COMPONENT_GQL)
 const LATEST_RELEASES_OF_COMPONENT_GQL_WITHOUT_BOM_SCAN = withoutAdditiveFields(LATEST_RELEASES_OF_COMPONENT_GQL, BOM_SCAN_FIELD_MARKER)
+// The Underlying Artifacts tab of a product release: the artifacts of the releases the product pins
+// and of the releases those pin, with the artifact fields the release page shows, and nothing else of
+// those releases (the full release document resolves every release's collection, commits and approvals).
+const UNDERLYING_ARTIFACTS_RELEASE_DATA = `
+    uuid
+    version
+    componentDetails {
+        uuid
+        name
+        type
+        kind
+    }
+    artifactDetails {
+        ${ARTIFACT_DETAIL_DATA}
+    }
+    sourceCodeEntry
+    sourceCodeEntryDetails {
+        uuid
+        artifactDetails {
+            ${ARTIFACT_DETAIL_DATA}
+        }
+    }
+    variantDetails {
+        uuid
+        outboundDeliverableDetails {
+            ${DELIVERABLE_DETAIL_DATA}
+        }
+    }
+`
+const UNDERLYING_ARTIFACTS_GQL = gql`
+query FetchUnderlyingArtifacts($releaseID: ID!, $orgID: ID) {
+    release(releaseUuid: $releaseID, orgUuid: $orgID) {
+        uuid
+        parentReleases {
+            release
+            releaseDetails {
+                ${UNDERLYING_ARTIFACTS_RELEASE_DATA}
+                parentReleases {
+                    release
+                    releaseDetails {
+                        ${UNDERLYING_ARTIFACTS_RELEASE_DATA}
+                    }
+                }
+            }
+        }
+    }
+}`
+const UNDERLYING_ARTIFACTS_GQL_CORE = withoutAdditiveFields(UNDERLYING_ARTIFACTS_GQL)
+
 const RELEASES_BY_DATE_RANGE_AND_PERSPECTIVE_GQL = gql`
 query releasesByDateRangeAndPerspective($perspectiveUuid: ID!, $startDate: DateTime!, $endDate: DateTime!, $limit: Int, $componentType: ComponentType, $componentKinds: [ComponentKind]) {
     releasesByDateRangeAndPerspective(perspectiveUuid: $perspectiveUuid, startDate: $startDate, endDate: $endDate, limit: $limit, componentType: $componentType, componentKinds: $componentKinds) {
@@ -2520,6 +2682,84 @@ query releasesByDateRangeAndPerspective($perspectiveUuid: ID!, $startDate: DateT
 const RELEASES_BY_DATE_RANGE_AND_PERSPECTIVE_GQL_CORE = withoutAdditiveFields(RELEASES_BY_DATE_RANGE_AND_PERSPECTIVE_GQL)
 const RELEASES_BY_DATE_RANGE_AND_PERSPECTIVE_GQL_WITHOUT_BOM_SCAN = withoutAdditiveFields(RELEASES_BY_DATE_RANGE_AND_PERSPECTIVE_GQL, BOM_SCAN_FIELD_MARKER)
 
+// TPF-333 (TPF-308 child B): release references on the release page. One document serves the whole
+// References tab: the three root fields share their entry check (read on the release), so they
+// succeed or fail together. createdBy, archivedBy and archivedDate are not selected: the tab shows
+// no user and no archived link.
+const RELEASE_REFERENCE_LINK_FIELDS = `
+    uuid
+    org
+    type
+    status
+    note
+    createdDate
+    source { uuid version lifecycle createdDate }
+    sourceComponent { uuid name type status documentIdentifiers { idType idValue } }
+    targetComponent { uuid name type status documentIdentifiers { idType idValue } }
+    targetMode
+    targetRelease { uuid version lifecycle createdDate }
+    targetRange
+    rangeExtent
+`
+
+const RELEASE_REFERENCES_OF_RELEASE = gql`
+query ReleaseReferencesOfRelease($releaseUuid: ID!) {
+    outgoing: releaseReferencesOfSource(releaseUuid: $releaseUuid, status: ACTIVE) {
+        ${RELEASE_REFERENCE_LINK_FIELDS}
+        scope { state tested total noOrder releases { uuid version lifecycle createdDate } }
+    }
+    describedBy: releaseReferencesToRelease(releaseUuid: $releaseUuid, type: DESCRIBES) {
+        ${RELEASE_REFERENCE_LINK_FIELDS}
+    }
+    derivedBy: releaseReferencesToRelease(releaseUuid: $releaseUuid, type: DERIVED_FROM) {
+        ${RELEASE_REFERENCE_LINK_FIELDS}
+    }
+}`
+
+// The Map tab of the release page: one release, its artifacts, the releases it pins and its links,
+// fetched once per release the map reaches. The scope of a range and the products that pin the
+// release are asked only of the release the map starts from.
+const RELEASE_MAP_NODE = gql`
+query ReleaseMapNode($releaseUuid: ID!, $root: Boolean!) {
+    release(releaseUuid: $releaseUuid) {
+        uuid
+        version
+        componentDetails { uuid name type kind }
+        artifactDetails { uuid displayIdentifier type }
+        parentReleases { release }
+        inProducts @include(if: $root) { uuid }
+    }
+    outgoing: releaseReferencesOfSource(releaseUuid: $releaseUuid, status: ACTIVE) {
+        uuid
+        type
+        targetRelease { uuid }
+        scope @include(if: $root) { releases { uuid } }
+    }
+    describedBy: releaseReferencesToRelease(releaseUuid: $releaseUuid, type: DESCRIBES) {
+        uuid
+        source { uuid }
+    }
+    derivedBy: releaseReferencesToRelease(releaseUuid: $releaseUuid, type: DERIVED_FROM) {
+        uuid
+        source { uuid }
+    }
+}`
+
+const CREATE_RELEASE_REFERENCE = gql`
+mutation CreateReleaseReference($input: ReleaseReferenceInput!) {
+    createReleaseReference(input: $input) { uuid }
+}`
+
+const ARCHIVE_RELEASE_REFERENCE = gql`
+mutation ArchiveReleaseReference($uuid: ID!) {
+    archiveReleaseReference(uuid: $uuid) { uuid status }
+}`
+
+const RELEASE_REFERENCE_PIN_CANDIDATES = gql`
+query ReleaseReferencePinCandidates($branchUuid: ID!, $numRecords: Int) {
+    releases(branchFilter: $branchUuid, numRecords: $numRecords) { uuid version lifecycle createdDate }
+}`
+
 export default {
     BranchGql: BRANCH_GQL_DATA,
     BranchesGql: BRANCHES_GQL,
@@ -2528,14 +2768,18 @@ export default {
     InstanceGqlData: INSTANCE_GQL_DATA,
     InstanceCoreGql: INSTANCE_CORE_GQL,
     InstanceCoreGqlData: INSTANCE_CORE_GQL_DATA,
+    InstanceMetricsSummaryGqlData: INSTANCE_METRICS_SUMMARY_GQL_DATA,
     DeployedReleaseShallowGqlData: DEPLOYED_RELEASE_SHALLOW_GQL_DATA,
     TargetReleaseShallowGqlData: TARGET_RELEASE_SHALLOW_GQL_DATA,
     // Keyed by the Instance field each document resolves, so callers can
     // select the deferred half by field name (see store.fetchInstanceReleaseDetails).
     InstanceReleaseDetailsGql: {
         releases: INSTANCE_DEPLOYED_RELEASE_DETAILS_GQL,
-        targetReleases: INSTANCE_TARGET_RELEASE_DETAILS_GQL
+        targetReleases: INSTANCE_TARGET_RELEASE_DETAILS_GQL,
+        productReleases: INSTANCE_PRODUCT_RELEASE_DETAILS_GQL
     },
+    // The release fragment every instance table row is read with (for the specs).
+    InstanceRowReleaseGqlData: DEPLOYED_RELEASE_DETAILS_GQL_DATA,
     InstancesGql: INSTANCES_GQL,
     InstanceStatusGql: INSTANCE_STATUS_GQL,
     OrgDefaultViewGql: ORG_DEFAULT_VIEW_GQL,
@@ -2611,4 +2855,11 @@ export default {
     LatestReleasesOfComponentGqlWithoutBomScan: LATEST_RELEASES_OF_COMPONENT_GQL_WITHOUT_BOM_SCAN,
     ReleasesByDateRangeAndPerspectiveGqlWithoutBomScan: RELEASES_BY_DATE_RANGE_AND_PERSPECTIVE_GQL_WITHOUT_BOM_SCAN,
     SingleReleaseProductGqlWithoutBomScan: SINGLE_RELEASE_PRODUCT_GQL_WITHOUT_BOM_SCAN,
+    ReleaseReferencesOfReleaseGql: RELEASE_REFERENCES_OF_RELEASE,
+    ReleaseMapNodeGql: RELEASE_MAP_NODE,
+    UnderlyingArtifactsGql: UNDERLYING_ARTIFACTS_GQL,
+    UnderlyingArtifactsGqlCore: UNDERLYING_ARTIFACTS_GQL_CORE,
+    CreateReleaseReferenceGql: CREATE_RELEASE_REFERENCE,
+    ArchiveReleaseReferenceGql: ARCHIVE_RELEASE_REFERENCE,
+    ReleaseReferencePinCandidatesGql: RELEASE_REFERENCE_PIN_CANDIDATES,
 }

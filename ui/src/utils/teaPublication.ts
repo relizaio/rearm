@@ -121,10 +121,12 @@ export interface TeaPublishVariables {
 
 /**
  * Whether the release page asks before a publish of releases without an SBOM (TPF-257): the read of
- * TeaPublishPreview.withoutSbom on the click and the publish documents that carry noSbom. The CE schema
- * has those fields since the CE catch-up (FDAW-194), but the page still sends them on the licensed
- * editions only and keeps the earlier flow on CE, where a release without an SBOM stays refused with
- * the server's message, until this gate is removed by its own UI task.
+ * TeaPublishPreview.withoutSbom on the click and the publish documents that carry noSbom. A schema that
+ * only declares the field is not enough: CE serves them once its backend resolves that field and its
+ * schema validates the three documents, which holds since the CE catch-up (FDAW-194). The page still
+ * sends them on the licensed editions only and keeps the earlier flow on CE, where a release without an
+ * SBOM stays refused with the server's message, until this gate is removed by its own UI task.
+ * teaProfileSchemaDrift.spec.ts checks that CE serves them and that the gate still holds.
  */
 export function teaNoSbomConfirmAvailable (installationType: string | undefined | null): boolean {
     return isProEdition(installationType)
