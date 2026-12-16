@@ -91,7 +91,8 @@ const DRAFT_JOB_GQL = `state requestedAt requestedBy { actor actorName } started
 
 const DRAFT_DIFF_GQL = `baseline { submission version } added { identity name version } addedCount removed { identity name version } removedCount
     changed { identity name fromVersion toVersion } changedCount supportChanged { key property } supportChangedCount findingsCompared
-    findingsAdded { vulnerabilityId affectedRef } findingsAddedCount findingsRemoved { vulnerabilityId affectedRef } findingsRemovedCount`
+    findingsAdded { vulnerabilityId affectedRef } findingsAddedCount findingsRemoved { vulnerabilityId affectedRef } findingsRemovedCount
+    valuesCompared valuesChanged { key field before after } valuesChangedCount`
 
 const DRAFT_GQL = `uuid org release component kind submission state revision plannedSubmission plannedVersion startedAt
     startedBy { actor actorName } reasonCategory reasonText replaces { submission version } job { ${DRAFT_JOB_GQL} }

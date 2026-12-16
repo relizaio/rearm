@@ -75,6 +75,8 @@ export const PACKAGE_PART_LABELS: Record<string, string> = {
     RAW_ARTIFACTS: 'Raw artifacts',
     CHECK_REPORT: 'Check report',
     VULNERABILITY_ASSESSMENT: 'Vulnerability assessment summary',
+    METHODS_STATEMENT: 'Methods statement',
+    OVERLAY_SNAPSHOT: 'Value snapshot',
 }
 
 /** FDAW-214 C-12: the hover of a part name whose label is an acronym. A part without an entry gets no title. */

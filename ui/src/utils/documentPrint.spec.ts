@@ -39,7 +39,8 @@ describe('documentPrint (FDAW-122)', () => {
         expect(DP.GENERATED_HEAD_OPEN).toHaveLength(170)
         // FDAW-154 T-12a: the cover summary and the missing-information justification are HTML documents too
         expect(DP.PRINTABLE_PARTS).toEqual(['DEVICE_SUPPORT_STATEMENT', 'VULNERABILITY_ASSESSMENT', 'NARRATIVE',
-            'MISSING_INFORMATION'])
+            'MISSING_INFORMATION', 'METHODS_STATEMENT'])
+        expect(DP.PRINTABLE_PARTS).not.toContain('OVERLAY_SNAPSHOT')
         expect(DP.PRINT_BUTTON).toBe('Print or save as PDF')
         expectSwept([DP.PRINT_BUTTON, DP.NOT_PRINTABLE, DP.PRINT_FAILED].join('\n'))
     })
