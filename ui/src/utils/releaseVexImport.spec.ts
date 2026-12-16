@@ -55,6 +55,15 @@ describe('whatHappens', () => {
         expect(demotionWords('NO_FINDING_ANALYSIS_WRITE;JUSTIFICATION_REQUIRED'))
             .toBe('you need Finding Analysis write at this scope; this organization requires a justification for Not affected')
     })
+
+    // FDAW-227 T-21 (3.8)
+    it('words the uncontrolled risk reasons', () => {
+        expect(demotionWords('UNCONTROLLED_RISK_CONFLICT'))
+            .toBe('this finding is recorded as an uncontrolled risk; a person decides a change of it')
+        expect(demotionWords('PERSON_DECISION_REQUIRED')).toBe('a person must decide this change')
+        expect(whatHappens({ ...base, verdict: 'STAGE', demotionReason: 'PERSON_DECISION_REQUIRED' }, 'AUTO_ACCEPT'))
+            .toBe('Staged for review: a person must decide this change')
+    })
 })
 
 describe('checks', () => {

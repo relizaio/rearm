@@ -531,10 +531,11 @@ export async function collectAddendumData (
         // refusing over: the counts are the part a reviewer actually reads.
         // The ATTESTED count is reconciled as well, and for a sharper reason than the total.
         // isLiveAttestation reads attestationState; the gauge's numerator additionally
-        // requires a MANUAL assessment source. Those agree today because MANUAL is the only
-        // write path that exists -- the moment a SUPPLIER or ENRICHED writer lands they
-        // diverge, and the document would say "0 attested" above a table showing levels and
-        // dates. Comparing them here makes that divergence refuse instead of print.
+        // requires a MANUAL or RULE assessment source. Those agree because both MANUAL and
+        // RULE rows (a person's record, or a SUPPORT rule's, FDAW-60) count as attested -- the
+        // moment another writer (SUPPLIER, ENRICHED) lands they diverge, and the document would
+        // say "0 attested" above a table showing levels and dates. Comparing them here makes
+        // that divergence refuse instead of print.
         const liveRows = components.filter(isLiveAttestation).length
         if (coverage.attested !== liveRows) {
             return { ok: false, error: `The attestation counts do not agree (${liveRows} rows`

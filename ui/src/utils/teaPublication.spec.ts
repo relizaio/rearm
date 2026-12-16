@@ -53,7 +53,7 @@ describe('teaPublishConfirm and teaHideConfirm (54)', () => {
         expect(c.titleText).toBe('Publish shop-api 1.4.0 on TEA?')
         expect(c).not.toHaveProperty('title')
         expect(c.text).toBe('Published as a TEA component release under the organization TEA profile (revision 3). '
-            + 'Visibility: PRIVATE: readable with an external key that covers this component.')
+            + 'Private: only an external key that covers this component can read it.')
         expect(c.showCancelButton).toBe(true)
         expect(c.icon).toBeUndefined()
         expect(c.confirmButtonColor).toBeUndefined()
@@ -90,9 +90,17 @@ describe('teaPublishConfirm and teaHideConfirm (54)', () => {
             publicUrl: API + '/v1.0.0/componentRelease/pub-1' }), NAMES)
         expect(c.icon).toBe('warning')
         expect(c.confirmButtonColor).toBe('#d33')
-        expect(c.text).toContain('Visibility is PUBLIC: anyone who knows the URL can read it without authentication: '
+        expect(c.text).toContain('Public: anyone who has the link can read it without signing in: '
             + API + '/v1.0.0/componentRelease/pub-1')
         expect(c.text).not.toContain('PRIVATE')
+        expect(c.text).not.toContain('PUBLIC')
+    })
+
+    it('FDAW-214 C-4 (T-2): a PRIVATE view says who can read it in plain words', () => {
+        const c = teaPublishConfirm(view({ kind: 'PRODUCT_RELEASE' }), NAMES)
+        expect(c.text).toContain('Private: only an external key that covers this product can read it.')
+        expect(c.text).not.toContain('PRIVATE')
+        expect(c.text).not.toContain('customer key')
     })
 
     it('PUBLIC before the first publish names the base path with the id assigned on publish', () => {
@@ -535,8 +543,8 @@ const PRODUCT = { release: 'r1', kind: 'PRODUCT_RELEASE', canPublish: true, effe
     profiles: ['default'], publishing: 'ENABLED' }
 const COMPONENT = { ...PRODUCT, kind: 'COMPONENT_RELEASE', cascades: false, cascadeChildren: 0 }
 const PNAMES = { component: 'Pump', version: '1.2.0', perspectives: {} }
-const HEAD = 'Published as a TEA product release under the organization TEA profile (revision 3). Visibility: PRIVATE: '
-    + 'readable with an external key that covers this product. '
+const HEAD = 'Published as a TEA product release under the organization TEA profile (revision 3). Private: only an '
+    + 'external key that covers this product can read it. '
 const componentOf = (release: string) => 'comp-' + release
 const ADMIN = { isOrgAdmin: true, componentOf }
 const PUB = child('r-pub', 'Pub', '1.0', 'REFUSED', { refusal: 'PUBLISHING_DISABLED', ownRow: 'rp' })

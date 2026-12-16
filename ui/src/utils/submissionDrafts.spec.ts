@@ -110,7 +110,7 @@ describe('the documentation level (FDAW-230)', () => {
     })
     it('names a moved doclevel line, after the displayed version', () => {
         expect(D.draftStaleBanner(draft({ changesSinceBuild: { count: 1, fingerprintEqual: false, movedLines: ['doclevel:' + U1] } })))
-            .toEqual({ kind: 'changed', text: '1 changes since this build', labels: ['FDA documentation level changed'] })
+            .toEqual({ kind: 'changed', text: '1 change since this build', labels: ['FDA documentation level changed'] })
         expect(D.MOVED_LINE_LABELS.findIndex(([p]) => p === 'doclevel'))
             .toBe(D.MOVED_LINE_LABELS.findIndex(([p]) => p === 'displayed') + 1)
     })
@@ -145,13 +145,14 @@ describe('row 2 others', () => {
         expect(D.draftStaleBanner(draft({ changesSinceBuild: { count: 4, fingerprintEqual: true, movedLines: [] } }))).toEqual({ kind: 'unchanged', text: 'Inputs unchanged', labels: [] })
         expect(D.draftStaleBanner(draft({ changesSinceBuild: { count: 3, fingerprintEqual: false, movedLines: ['narrative:' + U1, 'displayed:' + U1] } })))
             .toEqual({ kind: 'changed', text: '3 changes since this build', labels: ['cover summary changed', 'displayed version changed'] })
+        // FDAW-101 P1: one change reads in the singular
         expect(D.draftStaleBanner(draft({ changesSinceBuild: { count: 1, fingerprintEqual: false, movedLines: [] } })))
-            .toEqual({ kind: 'changed', text: '1 changes since this build', labels: [] })
+            .toEqual({ kind: 'changed', text: '1 change since this build', labels: [] })
         // a changed banner with no usable count (0, or not an integer) falls back to 1, never 0 or -1
         expect(D.draftStaleBanner(draft({ changesSinceBuild: { count: 0, fingerprintEqual: false, movedLines: [] } })))
-            .toEqual({ kind: 'changed', text: '1 changes since this build', labels: [] })
+            .toEqual({ kind: 'changed', text: '1 change since this build', labels: [] })
         expect(D.draftStaleBanner(draft({ changesSinceBuild: { count: -1, fingerprintEqual: false, movedLines: [] } })))
-            .toEqual({ kind: 'changed', text: '1 changes since this build', labels: [] })
+            .toEqual({ kind: 'changed', text: '1 change since this build', labels: [] })
         expect(D.draftStaleBanner(draft({ changesSinceBuild: null })).kind).toBe('changed')
     })
     it('(d) poll', () => {
@@ -308,6 +309,19 @@ describe('FDAW-16 row 13: readinessRows and the readiness terms of draftButtons'
     it('draftButtons: only a REVIEW row failing leaves both enabled', () => {
         expect(b(withRows(DEVICE, PASSED), { secondConfirmer: false })).toBe('on on - - on')
         expect(b(withRows(DEVICE, PASSED), { secondConfirmer: true })).toBe('on on on - -')
+    })
+    it('FDAW-227 T-18: an open uncontrolled risks row is a review row: it lists its items and refuses nothing', () => {
+        const UNCONTROLLED = { rule: 'VULN_UNCONTROLLED', severity: 'REVIEW', outcome: 'FAIL', count: 1, justified: null,
+            text: 'Uncontrolled risks in this release: 1 finding assessed as exploitable with the residual risk conclusion'
+                + ' not acceptable (uncontrolled risk)', verb: 'ASSESS_FINDINGS',
+            items: [{ key: 'CVE-2024-0001|pkg:npm/a@1|EXPLOITABLE', label: 'CVE-2024-0001 on pkg:npm/a@1',
+                detail: 'uncontrolled risk, aware since 2026-11-20 (UTC)' }] }
+        expect(D.mustFixOpen(withRows(UNCONTROLLED, PASSED))).toBe(0)
+        const v = one(UNCONTROLLED, { writable: true, canWriteOrg: true, canWriteFindingAnalysis: true })
+        expect(v.tag).toBe('Review')
+        expect(v.items).toEqual(['CVE-2024-0001 on pkg:npm/a@1 (uncontrolled risk, aware since 2026-11-20 (UTC))'])
+        expect(b(withRows(UNCONTROLLED, PASSED), { secondConfirmer: false })).toBe('on on - - on')
+        expect(b(withRows(UNCONTROLLED, PASSED), { secondConfirmer: true })).toBe('on on on - -')
     })
     it('draftButtons: a build without readiness gives text 9, text 16 awaiting', () => {
         expect(b(draft({ readiness: null }), { secondConfirmer: false })).toBe('on on - - off(' + T9 + ')')

@@ -310,6 +310,26 @@
                         <n-switch style="margin-left: 5px;" data-testid="export-exclude-file-components"
                             v-model:value="excludeFileComponents" :disabled="!exportFileSwitchAvailable"/>
                     </n-form-item>
+                    <!-- FDAW-280 3.7: like the file switch it shapes which components every media type
+                         lists, and is disabled, not hidden, on a server without it. -->
+                    <n-form-item>
+                        <span style="display: inline-flex; align-items: center;">
+                            Include components classified Dev:
+                            <n-tooltip trigger="hover" style="max-width: 380px;">
+                                <template #trigger>
+                                    <n-icon size="16" style="margin-left: 4px;">
+                                        <QuestionCircle20Regular />
+                                    </n-icon>
+                                </template>
+                                <span v-if="exportDevSwitchAvailable">
+                                    Components your organization classified as Dev, on the component or by an SBOM rule, are left out of the export by default, in every format. Turn this on to list them. A JSON export records how many in reliza:export:devClassifiedExcluded or reliza:export:devClassifiedIncluded, an EXCEL export on its About sheet; a CSV export has no place for it. This is not Ignore Optional Dependencies, which reads what the SBOM generator marked.
+                                </span>
+                                <span v-else>Not available on this server.</span>
+                            </n-tooltip>
+                        </span>
+                        <n-switch style="margin-left: 5px;" data-testid="export-include-dev-classified"
+                            v-model:value="includeDevClassified" :disabled="!exportDevSwitchAvailable"/>
+                    </n-form-item>
                     <n-form-item>
                         <div style="width: 100%;">
                             <div style="display: inline-flex; align-items: center;">
@@ -845,14 +865,14 @@
                         <div style="font-size: 12px; margin-top: 6px;">
                             Selector <strong>{{ bulkSupplierSelector.form === 'TYPE' ? 'ecosystem' : 'namespace' }}
                                 {{ selectorLabel(bulkSupplierSelector) }}</strong>,
-                            {{ bulkSupplierSelector.scope === 'RELEASE' ? 'in this release'
-                                : 'across the organization, every product' }}.
-                            There is no bulk undo.
+                            matched in this release. The supplier applies to those components in every release
+                            that holds them. There is no bulk undo.
                         </div>
                     </n-alert>
-                    <n-alert type="default" :show-icon="false" style="font-size: 12px;">
+                    <n-alert type="default" :show-icon="false" style="font-size: 12px;" data-testid="bulk-supplier-writing">
                         Writing: supplier <strong>"{{ bulkSupplierForm.supplier }}"</strong>
-                        on the matching components that hold none.
+                        on each matching component that has no supplier entered by a person or a rule; it replaces the supplier the SBOM
+                        states.
                         <div style="margin-top: 4px;">
                             Audit reason (not exported):
                             <strong>"{{ bulkSupplierForm.reason || '(none)' }}"</strong>
@@ -952,7 +972,7 @@
                             {{ bulkResult.skippedRoot === 1 ? 'component' : 'components' }}.</span>
                         <span v-if="bulkResult.skippedHasEndOfSupport">
                             {{ bulkResult.skippedHasEndOfSupport }} skipped: already hold an end of support.</span>
-                        <span v-if="bulkResult.skippedHasSupplier"> {{ bulkResult.skippedHasSupplier }} skipped: already hold a supplier.</span>
+                        <span v-if="bulkResult.skippedHasSupplier"> {{ bulkResult.skippedHasSupplier }} skipped: already have a supplier entered by a person or a rule.</span>
                         <span v-if="bulkResult.failed"> {{ bulkResult.failed }} failed.</span>
                         <div v-if="bulkResult.bulkActs.length" style="font-size: 12px; margin-top: 4px;"
                             data-testid="bulk-result-act" :data-bulk-acts="bulkResult.bulkActs.join(',')">
@@ -1025,9 +1045,9 @@
                         data-testid="bulk-supplier-org-write">
                         {{ BULK_SUPPLIER_ORG_WRITE_SENTENCE }}
                     </n-alert>
-                    <n-alert type="warning" :show-icon="true" style="margin-bottom: 12px;">
-                        This writes the same supplier to every matching component that holds none.
-                        A component that already holds a supplier is skipped, never replaced.
+                    <n-alert type="warning" :show-icon="true" style="margin-bottom: 12px;"
+                        data-testid="bulk-supplier-effect">
+                        {{ SUPPLIER_SWEEP_EFFECT_TEXT }}
                     </n-alert>
                     <n-form label-placement="top" :disabled="bulkSupplierCounting || !canWriteOrg">
                         <n-form-item label="Components">
@@ -1041,10 +1061,18 @@
                             :disabled="bulkSupplierCounting || !canWriteOrg" />
                         <n-form-item label="Scope">
                             <n-radio-group v-model:value="bulkSupplierSelector.scope" size="small">
-                                <n-radio v-for="o in SELECTOR_SCOPE_OPTIONS" :key="o.value" :value="o.value"
+                                <n-radio v-for="o in SUPPLIER_SCOPE_OPTIONS" :key="o.value" :value="o.value"
                                     :label="o.label" />
                             </n-radio-group>
                         </n-form-item>
+                        <n-alert type="info" :show-icon="true" style="margin-bottom: 12px;"
+                            data-testid="bulk-supplier-make-rule">
+                            {{ SUPPLIER_ORG_SCOPE_TEXT }}
+                            <router-link
+                                :to="{ name: 'OrgSettings', params: { orguuid: updatedRelease.orgDetails.uuid }, query: { tab: 'sbomRules' } }">
+                                <n-button size="small" data-testid="bulk-supplier-make-rule-link">Make it a rule</n-button>
+                            </router-link>
+                        </n-alert>
                         <bulk-needs-list :summary="bulkSupplierNeeds" :loading="bulkNeedsLoading"
                             :error="bulkNeedsError" :too-many="bulkNeeds?.tooMany === true"
                             :note="bulkSupplierNeedsNote" />
@@ -1310,15 +1338,36 @@
                         data-testid="overlay-org-write">
                         {{ overlayAccess.sentence }}
                     </n-alert>
+                    <div style="font-size: 12px; color: #666; margin-bottom: 8px;" data-testid="overlay-precedence">
+                        {{ OVERLAY_PRECEDENCE_SENTENCE }}</div>
                     <n-form label-placement="top" :disabled="overlayAccess.readOnly">
                         <n-form-item label="Third-party supplier">
-                            <n-input v-model:value="overlayForm.supplier" :maxlength="OVERLAY_SUPPLIER_MAX_LENGTH" />
-                            <n-tag v-if="overlayStored?.supplierBulkAct" size="small" style="margin-left: 6px;"
-                                data-testid="overlay-supplier-bulk">bulk</n-tag>
+                            <div style="width: 100%;">
+                                <div style="display: flex; align-items: center;">
+                                    <n-input v-model:value="overlayForm.supplier" :maxlength="OVERLAY_SUPPLIER_MAX_LENGTH" />
+                                    <n-tag v-if="overlayStored?.supplierBulkAct" size="small" style="margin-left: 6px;"
+                                        data-testid="overlay-supplier-bulk">bulk</n-tag>
+                                </div>
+                                <RuleValueLine :rule-overlay="overlayRuleOverlay" field="SUPPLIER"
+                                    :manual="overlayStored?.supplier" />
+                                <DocumentValueLine :values="overlayDocumentValues" field="suppliers" />
+                            </div>
                         </n-form-item>
                         <n-form-item label="Third-party licence (SPDX expression)">
-                            <n-input v-model:value="overlayForm.licence" :maxlength="OVERLAY_LICENCE_MAX_LENGTH"
-                                placeholder="e.g. MIT OR Apache-2.0" />
+                            <div style="width: 100%;">
+                                <n-input v-model:value="overlayForm.licence" :maxlength="OVERLAY_LICENCE_MAX_LENGTH"
+                                    placeholder="e.g. MIT OR Apache-2.0" />
+                                <DocumentValueLine :values="overlayDocumentValues" field="licences" />
+                            </div>
+                        </n-form-item>
+                        <!-- FDAW-61 (3.4): the classification, only when the backend served it (not degraded). -->
+                        <n-form-item v-if="!overlayDegraded" label="Classification" data-testid="overlay-classification">
+                            <div style="width: 100%;">
+                                <n-select v-model:value="overlayForm.classification"
+                                    :options="OVERLAY_CLASSIFICATION_SELECT_OPTIONS" />
+                                <RuleValueLine :rule-overlay="overlayRuleOverlay" field="CLASSIFICATION"
+                                    :manual="overlayStored?.classification" />
+                            </div>
                         </n-form-item>
                         <n-form-item label="Reason (audit only, never exported)">
                             <n-input v-model:value="overlayForm.reason" type="textarea" :rows="2"
@@ -1338,7 +1387,7 @@
                             {{ overlayAccess.readOnly ? 'Close' : 'Cancel' }}</n-button>
                         <n-button v-if="!overlayAccess.readOnly" size="small" type="primary"
                             :disabled="overlayLoading || overlaySaving || overlayErrors.length > 0
-                                || !overlaySendsAnything(overlayForm, overlayStored)"
+                                || !overlaySendsAnything(overlayForm, overlayStored, overlayDegraded)"
                             :loading="overlaySaving"
                             data-testid="overlay-save"
                             @click="saveOverlay">Save</n-button>
@@ -1364,6 +1413,8 @@
                         Identifier: {{ vendoredEditorSeed.identifier }}
                         <div style="font-size: 12px; color: #999;">{{ VENDORED_IDENTIFIER_NOTE }}</div>
                     </div>
+                    <div style="font-size: 12px; color: #666; margin-bottom: 8px;" data-testid="vendored-precedence">
+                        {{ VENDORED_PRECEDENCE_SENTENCE }}</div>
                     <n-form label-placement="top" :disabled="vendoredEditorSeed.readOnly">
                         <n-form-item v-if="!vendoredEditorSeed.readOnly && vendoredCopyOptions.length"
                             :label="VENDORED_COPY_FROM_LABEL">
@@ -1375,14 +1426,23 @@
                             <n-input v-model:value="vendoredForm.origin" :maxlength="VENDORED_LINE_MAX_LENGTH" />
                         </n-form-item>
                         <n-form-item label="Supplier">
-                            <n-input v-model:value="vendoredForm.supplier" :maxlength="VENDORED_LINE_MAX_LENGTH" />
+                            <div style="width: 100%;">
+                                <n-input v-model:value="vendoredForm.supplier" :maxlength="VENDORED_LINE_MAX_LENGTH" />
+                                <DocumentValueLine :values="vendoredEditorSeed.documentValues" field="suppliers" />
+                            </div>
                         </n-form-item>
                         <n-form-item label="Licence (SPDX)">
-                            <n-input v-model:value="vendoredForm.licence" :maxlength="VENDORED_LINE_MAX_LENGTH" />
+                            <div style="width: 100%;">
+                                <n-input v-model:value="vendoredForm.licence" :maxlength="VENDORED_LINE_MAX_LENGTH" />
+                                <DocumentValueLine :values="vendoredEditorSeed.documentValues" field="licences" />
+                            </div>
                         </n-form-item>
                         <n-form-item label="Description">
-                            <n-input v-model:value="vendoredForm.description" type="textarea" :rows="3"
-                                :maxlength="VENDORED_TEXT_MAX_LENGTH" />
+                            <div style="width: 100%;">
+                                <n-input v-model:value="vendoredForm.description" type="textarea" :rows="3"
+                                    :maxlength="VENDORED_TEXT_MAX_LENGTH" />
+                                <DocumentValueLine :values="vendoredEditorSeed.documentValues" field="descriptions" />
+                            </div>
                         </n-form-item>
                         <n-form-item label="Reason (audit only, never exported)">
                             <n-input v-model:value="vendoredForm.reason" :maxlength="VENDORED_TEXT_MAX_LENGTH" />
@@ -1702,7 +1762,7 @@
         </div>
 
         <div class="row" v-if="release && release.orgDetails && updatedRelease && updatedRelease.orgDetails">
-            <n-tabs style="padding-left:0.2%;" type="segment" v-model:value="activeTab" @update:value="handleTabSwitch" animated>
+            <n-tabs style="padding-left:0.2%;" type="segment" v-model:value="activeTab" @update:value="onTabPicked" animated>
                 <n-tab-pane name="components" tab="Components">
                     <!-- A document round (RD2-24): what the round is, where it sits and what it said, in place of
                          the software panels this page hides for it. -->
@@ -2238,6 +2298,11 @@
                         />
                     </n-space>
                 </n-tab-pane>
+                <!-- FDAW-197 3.6: the fda check of the release SBOM as published, read-only; no edition gate (D-4). Mounted once
+                     when first shown (show:lazy): a return to the tab neither re-runs the check nor drops the profile. -->
+                <n-tab-pane v-if="!isDocumentRound" name="fdaCheck" tab="FDA check" display-directive="show:lazy" data-testid="release-fda-check-tab">
+                    <ReleaseFdaCheckPanel v-if="updatedRelease && updatedRelease.uuid" :release-uuid="updatedRelease.uuid" />
+                </n-tab-pane>
                 <n-tab-pane v-if="!isDocumentRound" name="safety" tab="Safety Context" data-testid="release-safety-context-tab">
                     <template #tab>
                         Safety Context
@@ -2405,6 +2470,10 @@
                             :org-narrative="orgNarrativeDefault"
                             :tea-view="teaView"
                             :tea-acting="teaActing !== null"
+                            :routed="packageRouted"
+                            :selected-kind="packageSelectedKind"
+                            :selected-version="packageSelectedVersion"
+                            @select-version="packageRoute.selectVersion"
                             @narrative-saved="onSubmissionNarrativeSaved"
                             @share="shareWithCustomers"
                             @fix="onReadinessFix"
@@ -2881,6 +2950,7 @@ import SafetyPendingBadge from '@/components/SafetyPendingBadge.vue'
 import SbomScorePanel from '@/components/SbomScorePanel.vue'
 import ArtifactScanStatusPanel from '@/components/ArtifactScanStatusPanel.vue'
 import ReleaseSubmissionsPanel from '@/components/ReleaseSubmissionsPanel.vue'
+import ReleaseFdaCheckPanel from '@/components/ReleaseFdaCheckPanel.vue'
 import ConfirmOrgAssessmentsModal from '@/components/ConfirmOrgAssessmentsModal.vue'
 import { submissionHistoryText, submissionsAvailable } from '@/utils/submissions'
 import { historyActionColumn, historyScopeColumn } from '@/utils/releaseHistoryRender'
@@ -2903,11 +2973,13 @@ import { supportExportFormats as supportExportFormatsFor, mediaTypeForBomType } 
 import type { ExportBomType, SupportExportFormat } from '@/utils/exportFormatSelection'
 import { supportMetadataArg } from '@/utils/exportMetadataFallback'
 import { useFileComponentsSwitch } from '@/utils/useFileComponentsSwitch'
-import { SBOM_SCORE_PROFILES, buildReleaseScoreVariables } from '@/utils/sbomScore'
+import { useDevClassifiedSwitch } from '@/utils/useDevClassifiedSwitch'
+import { SBOM_SCORE_PROFILES, buildReleaseScoreVariables, releaseScoreUsesDevSwitch } from '@/utils/sbomScore'
 import { loadArtifactScanStatus, requeueArtifactScanFanOut, scanStatusSupported, notScannableTitle } from '@/utils/artifactScanStatus'
 import { FDA_PROSE_MAX_LENGTH } from '@/utils/fdaProseInput'
 import { formatNarrativeChange } from '@/utils/narrativeHistory'
-import { generatedArtifactRows, belongsToLabel, syntheticArtifactsAvailable, syntheticHistoryText, generatedArtifactDownloadRef, generatedArtifactOrigin } from '@/utils/generatedArtifacts'
+import { generatedArtifactRows, belongsToLabel, syntheticArtifactsAvailable, syntheticHistoryText, generatedArtifactDownloadRef, generatedArtifactOrigin, packagePartsByArtifact, type PackagePartRef } from '@/utils/generatedArtifacts'
+import { usePackageRoute, isRoutedReleaseView, selectedKindOf, selectedVersionOf } from '@/utils/packageRoute'
 import { teaProfilesAvailable, teaSourceLabel } from '@/utils/teaProfile'
 import { teaActLabel, teaActProgress, type TeaAct, teaPublishConfirm, teaHideConfirm, teaPublicUrlText, teaPublishSummary, teaCollectionRows, teaEntryRows,
     teaPublicationBanner, teaPublicationHistoryText, teaConcealedText, teaPublishedWithText, teaActErrorText,
@@ -2929,13 +3001,20 @@ import { canWriteFindingAnalysis } from '@/utils/assessmentFields'
 import { componentPageWritable } from '@/utils/componentWrite'
 import { SELECTOR_FORM_OPTIONS, SELECTOR_SCOPE_OPTIONS, SELECTOR_OVER_CAP_TEXT, emptySelectorChoice, fetchSelectorCount,
     isSelectorForm, selectorCountText, selectorLabel, selectorNoMatchText, selectorSkipNote, submitBySelector, validateSelector,
-    SUPPLIER_SELECTOR_FORM_OPTIONS, SUPPLIER_SELECTOR_OVER_CAP_TEXT, SUPPLIER_MAX_LENGTH, SUPPLIER_REASON_MAX_LENGTH, emptySupplierSelectorChoice,
+    SUPPLIER_SELECTOR_FORM_OPTIONS, SUPPLIER_SELECTOR_OVER_CAP_TEXT, SUPPLIER_SCOPE_OPTIONS, SUPPLIER_ORG_SCOPE_TEXT,
+    SUPPLIER_SWEEP_EFFECT_TEXT, SUPPLIER_MAX_LENGTH, SUPPLIER_REASON_MAX_LENGTH, emptySupplierSelectorChoice,
     emptySupplierForm, submitSupplierBySelector, validateSupplierSweep } from '@/utils/bulkSelectorForm'
 import type { BulkSelectorChoice, BulkSupplierInput, SelectorCount } from '@/utils/bulkSelectorForm'
 import { OVERLAY_LICENCE_MAX_LENGTH, OVERLAY_REASON_MAX_LENGTH, OVERLAY_SUPPLIER_MAX_LENGTH, loadComponentOverlay,
     overlayEditorAccess, overlayFormOf, overlaySendsAnything, overlayVariables, saveComponentOverlay,
     validateOverlay } from '@/utils/overlayInput'
 import type { OverlayForm, StoredOverlay } from '@/utils/overlayInput'
+import { OVERLAY_CLASSIFICATION_OPTIONS } from '@/utils/overlayRules'
+import type { RuleOverlayView } from '@/utils/overlayRules'
+import RuleValueLine from '@/components/RuleValueLine.vue'
+import DocumentValueLine from '@/components/DocumentValueLine.vue'
+import { OVERLAY_PRECEDENCE_SENTENCE, VENDORED_PRECEDENCE_SENTENCE } from '@/utils/documentValues'
+import type { DocumentValues } from '@/utils/documentValues'
 import { VENDORED_COPY_FROM_HINT, VENDORED_COPY_FROM_LABEL, VENDORED_EMPTY_TEXT, VENDORED_IDENTIFIER_NOTE,
     VENDORED_NO_SBOM_NOTE, VENDORED_ORG_WRITE_SENTENCE,
     copyVendoredDescription, describeVendored, describeVendoredVariables, loadUnidentifiedComponents,
@@ -4362,6 +4441,13 @@ const fileComponentsSwitch = useFileComponentsSwitch(exportMetadataArgsUnsupport
 const { excludeFileComponents, exportFileSwitchAvailable, excludeFileComponentsRequested } = fileComponentsSwitch
 
 /**
+ * "Include components classified Dev" (FDAW-280 3.7): the switch, its availability on this server
+ * and its refusal latch, in utils/useDevClassifiedSwitch so a test can run them.
+ */
+const devClassifiedSwitch = useDevClassifiedSwitch(exportMetadataArgsUnsupported)
+const { includeDevClassified, exportDevSwitchAvailable, includeDevClassifiedRequested } = devClassifiedSwitch
+
+/**
  * Whether the two metadata options can change the file the operator is about to get.
  *
  * They are still SENT and still validated for CSV and EXCEL, but rebom renders those two from a
@@ -4388,6 +4474,7 @@ function openExportModal () {
     includeSupportMetadata.value = false
     includeInternalMetadata.value = false
     fileComponentsSwitch.reset()
+    devClassifiedSwitch.reset()
     // A reopened dialog starts without a score: the last one may be of other options.
     releaseSbomScore.reset()
     // Nor a signing line: it describes a file this dialog exported, and none is exported yet.
@@ -5060,16 +5147,44 @@ const regulatoryTabShown: ComputedRef<boolean> = computed(() => submissionsAvail
     && !isDocumentRound.value && regulatoryPackageKinds.value.length > 0 && fdaSwitch.value.offered)
 
 // As the TEA tab: a Regulatory tab that goes away while open falls back to Components.
-// FDAW-256: ?tab=regulatory (a product Submissions link) opens the Regulatory tab once it shows, once per mount,
-// only on the routed page and only while the user has not picked another tab.
-let regulatoryTabRequested = route.name === 'ReleaseView' && route.query?.tab === 'regulatory'
 watch(regulatoryTabShown, (shown) => {
     if (!shown && activeTab.value === 'regulatory') activeTab.value = 'components'
-    if (shown && regulatoryTabRequested) {
-        regulatoryTabRequested = false
-        if (activeTab.value === 'components') activeTab.value = 'regulatory'
-    }
 })
+
+// FDAW-24 3.4 (after FDAW-256): the package URL ?tab=regulatory&kind=<kind>&version=<n>. On the routed page only, the
+// query opens the Regulatory tab once it shows and again on a same-path query change (a back link from Generated
+// artifacts does not remount the view); a tab the user picks writes the query back by replace.
+const packageRoute = usePackageRoute({ route, router, uuidprop: props.uuidprop, regulatoryTabShown, activeTab,
+    open: () => { handleTabSwitch('regulatory') } })
+const packageRouted: ComputedRef<boolean> = computed(() => isRoutedReleaseView(route, props.uuidprop))
+const packageSelectedKind: ComputedRef<string | null> = computed(() => packageRouted.value ? selectedKindOf(route) : null)
+const packageSelectedVersion: ComputedRef<number | null> = computed(() => packageRouted.value ? selectedVersionOf(route) : null)
+
+/** A tab the user picked: the package query follows it, then the tab's own load. */
+async function onTabPicked (tab: string) {
+    packageRoute.followTab(tab)
+    await handleTabSwitch(tab)
+}
+
+// FDAW-24 3.9: which package versions hold which generated artifact, read with the Regulatory tab's kinds (Pro, while
+// the tab shows); a failed read leaves the map empty and the table keeps its tag titles.
+const packagePartsMap: Ref<Map<string, PackagePartRef[]>> = ref(new Map())
+let packagePartsSeq = 0
+async function loadPackageParts () {
+    const seq = ++packagePartsSeq
+    const forRelease = releaseUuid.value
+    packagePartsMap.value = new Map()
+    if (!regulatoryTabShown.value || !forRelease) return
+    try {
+        const resp: any = await graphqlClient.query({ query: submissionQueries.ReleasePackagePartsGql,
+            variables: { release: forRelease }, fetchPolicy: 'no-cache' })
+        if (seq !== packagePartsSeq) return
+        packagePartsMap.value = packagePartsByArtifact(resp?.data?.submissionsOfRelease)
+    } catch (e) {
+        console.warn('Failed to load the package parts of release', e)
+    }
+}
+watch([regulatoryTabShown, releaseUuid], () => { loadPackageParts() })
 
 /**
  * The submission prompt wrote the release's narrative override: refetch, which re-seeds the Support
@@ -5778,8 +5893,7 @@ const bulkSupplierNeeds = computed(() => {
     const all = supplierNeedRows(bulkNeedsRows.value)
     return needsSummary(all, matchingRows(all, bulkSupplierSelector), 'supplier', bulkSupplierSelector)
 })
-const bulkSupplierNeedsNote: ComputedRef<string> = computed(() =>
-    (bulkSupplierSelector.scope === 'ORGANIZATION' ? NEEDS_ORG_SCOPE_NOTE + ' ' : '') + NEEDS_SUPPLIER_NOTE)
+const bulkSupplierNeedsNote: ComputedRef<string> = computed(() => NEEDS_SUPPLIER_NOTE)
 
 /**
  * Loads the needs lists. Its own generation counter (F-3): collectBulkTargets and collectSupplierCount bump
@@ -6233,6 +6347,12 @@ const overlayRow: Ref<any> = ref(null)
 const overlayLoading: Ref<boolean> = ref(false)
 const overlaySaving: Ref<boolean> = ref(false)
 const overlayStored: Ref<StoredOverlay | null> = ref(null)
+// FDAW-61 (3.2, 3.4): the rule overlay beside the manual one, and whether only the core document was served.
+const overlayRuleOverlay: Ref<RuleOverlayView | null> = ref(null)
+const overlayDegraded: Ref<boolean> = ref(false)
+// FDAW-277 (FDAW-266 3.2.1): what the release's SBOM states for the component, shown beside the supplier and licence.
+const overlayDocumentValues: Ref<DocumentValues | null> = ref(null)
+const OVERLAY_CLASSIFICATION_SELECT_OPTIONS = OVERLAY_CLASSIFICATION_OPTIONS.map((o) => ({ ...o }))
 const overlayForm: OverlayForm = reactive(overlayFormOf(null))
 const overlayAccess = computed(() => overlayEditorAccess(canWriteOrg.value))
 const overlayErrors: ComputedRef<string[]> = computed((): string[] => validateOverlay(overlayForm))
@@ -6242,15 +6362,21 @@ async function openOverlayEditor (row: any) {
     const gen = ++overlayGen
     overlayRow.value = row
     overlayStored.value = null
+    overlayRuleOverlay.value = null
+    overlayDegraded.value = false
+    overlayDocumentValues.value = null
     Object.assign(overlayForm, overlayFormOf(null))
     overlayModalOpen.value = true
     overlayLoading.value = true
     try {
-        const stored = await loadComponentOverlay(graphqlClient as any, updatedRelease.value.uuid,
+        const loaded = await loadComponentOverlay(graphqlClient as any, updatedRelease.value.uuid,
             row.component?.uuid || row.sbomComponentUuid)
         if (gen !== overlayGen) return
-        overlayStored.value = stored
-        Object.assign(overlayForm, overlayFormOf(stored))
+        overlayStored.value = loaded.overlay
+        overlayRuleOverlay.value = loaded.ruleOverlay
+        overlayDegraded.value = loaded.degraded
+        overlayDocumentValues.value = loaded.documentValues
+        Object.assign(overlayForm, overlayFormOf(loaded.overlay))
     } catch (err: any) {
         if (gen !== overlayGen) return
         notify('error', 'Error', commonFunctions.parseGraphQLError(err.message))
@@ -6268,13 +6394,14 @@ function cancelOverlayEditor () {
 
 async function saveOverlay () {
     if (overlaySaving.value || overlayAccess.value.readOnly || overlayErrors.value.length
-        || !overlaySendsAnything(overlayForm, overlayStored.value)) return
+        || !overlaySendsAnything(overlayForm, overlayStored.value, overlayDegraded.value)) return
     overlaySaving.value = true
     const gen = overlayGen
     let saved = false
     try {
         const uuid = overlayRow.value.component?.uuid || overlayRow.value.sbomComponentUuid
-        await saveComponentOverlay(graphqlClient as any, overlayVariables(uuid, overlayForm, overlayStored.value))
+        await saveComponentOverlay(graphqlClient as any,
+            overlayVariables(uuid, overlayForm, overlayStored.value, overlayDegraded.value), overlayDegraded.value)
         // Only the editor this save came from: another row's editor opened meanwhile stays open.
         if (gen === overlayGen) overlayModalOpen.value = false
         saved = true
@@ -7715,7 +7842,8 @@ function currentReleaseScoreVariables (): Record<string, any> {
         selectedRebomType: selectedRebomType.value,
         computedExcludeCoverageTypes: computedExcludeCoverageTypes.value,
         exportMetadataArgsUnsupported: exportMetadataArgsUnsupported.value,
-        excludeFileComponents: excludeFileComponentsRequested.value
+        excludeFileComponents: excludeFileComponentsRequested.value,
+        includeDevClassified: includeDevClassifiedRequested.value
     })
 }
 
@@ -7740,9 +7868,11 @@ const exportSigningLine: ComputedRef<string | null> = computed((): string | null
     lastExportSigning.value ? signingLineFor(lastExportSigning.value, lastExportMediaType.value) : null)
 
 async function loadReleaseSbomScore (signal: AbortSignal): Promise<string> {
+    const variables = releaseSbomScore.scoredVariables()
     const resp: any = await graphqlClient.query({
-        query: graphqlQueries.ReleaseSbomScoreGql,
-        variables: releaseSbomScore.scoredVariables(),
+        // FDAW-280: the Dev switch has its own query, so the switch-off form scores on any server.
+        query: releaseScoreUsesDevSwitch(variables) ? graphqlQueries.ReleaseSbomScoreWithDevGql : graphqlQueries.ReleaseSbomScoreGql,
+        variables,
         fetchPolicy: 'no-cache',
         context: { fetchOptions: { signal } }
     })
@@ -7839,7 +7969,8 @@ async function exportReleaseSbom (tldOnly: boolean, ignoreDev: boolean, selected
             run: runSbomExport,
             baseVariables,
             fullVariables,
-            isDriftError: isSchemaDriftError
+            isDriftError: isSchemaDriftError,
+            includeDevClassified: includeDevClassifiedRequested.value
         })
         if (attempt.justDiscovered) {
             // Latched only now that the flagless document has actually WORKED, and said out
@@ -7879,6 +8010,11 @@ async function exportReleaseSbom (tldOnly: boolean, ignoreDev: boolean, selected
         link.click()
         notify('info', 'Processing Download', 'Your artifact is being downloaded...')
     } catch (err: any) {
+        if (devClassifiedSwitch.latchRefusal(err)) {
+            // This server cannot include the Dev components; nothing was exported. Say why.
+            Swal.fire({ titleText: 'Error!', text: err.message, icon: 'error' })
+            return
+        }
         if (fileComponentsSwitch.latchRefusal(err)) {
             // This server cannot leave the files out; nothing was exported. Say why.
             Swal.fire({ titleText: 'Error!', text: err.message, icon: 'error' })
@@ -9429,10 +9565,12 @@ const generatedArtifactsTableFields: DataTableColumns<any> = [
         // what the generator wrote the artifact for: a TEA publication (and its profile) or a regulatory
         // submission (its kind, version and part); blank when the tags name neither
         render: (row: any) => {
-            const o = generatedArtifactOrigin(row)
+            const o = generatedArtifactOrigin(row, packagePartsMap.value, releaseUuid.value)
             if (!o) return ''
+            // FDAW-24 3.9: a package part links to its package page (a same-path link: the query watch opens the tab)
             return h('div', { 'data-testid': 'generated-artifact-origin' }, [
-                h('div', h('strong', o.title)),
+                h('div', h('strong', o.link ? h(RouterLink, { to: o.link, 'data-testid': 'generated-artifact-package-link' },
+                    () => o.title) : o.title)),
                 ...o.details.map(d => h('div', d.label + ': ' + d.value))
             ])
         }

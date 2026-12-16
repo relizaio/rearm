@@ -67,6 +67,37 @@
                 </div>
             </div>
 
+            <!-- FDAW-252 round 2 (T-3): the tag is capped at the form column and its text wraps inside it (an n-tag is
+                 nowrap at a fixed height), so a long correction/CAPA reference suffix never leaves the dialog -->
+            <div v-if="uncontrolledBadge" style="margin: -8px 0 16px 180px; min-width: 0; max-width: 100%;" data-testid="uncontrolled-badge-dialog-line">
+                <n-tooltip trigger="hover">
+                    <template #trigger>
+                        <n-tag
+                            size="small"
+                            :type="uncontrolledTone"
+                            style="max-width: 100%; height: auto; white-space: normal; line-height: 16px; padding-top: 2px; padding-bottom: 2px;"
+                            data-testid="uncontrolled-badge"
+                        ><span style="white-space: normal; overflow-wrap: anywhere;">{{ uncontrolledBadge }}</span></n-tag>
+                    </template>
+                    {{ uncontrolledHelp }}
+                </n-tooltip>
+            </div>
+
+            <div v-if="correctionShown" style="margin: -8px 0 16px 180px;" data-testid="correction-reference-block">
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                    <span data-testid="correction-reference">{{ CORRECTION_REFERENCE_LABEL }}: {{ correctionLine }}</span>
+                    <n-button
+                        v-if="canWrite"
+                        size="tiny"
+                        secondary
+                        data-testid="correction-reference-edit"
+                        @click="openCorrectionEdit"
+                    >
+                        {{ correctionStored ? 'Change' : 'Set' }} {{ CORRECTION_REFERENCE_LABEL }}
+                    </n-button>
+                </div>
+            </div>
+
             <div
                 v-if="assessmentShown && requiredLegend"
                 data-testid="assessment-required-legend"
@@ -422,6 +453,51 @@
             </template>
         </n-modal>
 
+        <n-modal
+            v-model:show="correctionEditVisible"
+            preset="dialog"
+            :show-icon="false"
+            :title="CORRECTION_REFERENCE_LABEL"
+            style="width: 40%;"
+            data-testid="correction-reference-dialog"
+        >
+            <p data-testid="correction-reference-text">{{ CORRECTION_REFERENCE_TEXT }}</p>
+            <n-form-item :label="CORRECTION_REFERENCE_LABEL" label-placement="top" :show-feedback="false">
+                <n-input
+                    v-model:value="correctionEditValue"
+                    data-testid="correction-reference-input"
+                    placeholder="For example CAPA-2026-014"
+                    :maxlength="MAX_CORRECTION_REFERENCE_LENGTH"
+                    show-count
+                />
+            </n-form-item>
+            <div v-if="correctionError" data-testid="correction-reference-error" style="margin-top: 8px; color: var(--n-error-color, #d03050);">
+                {{ correctionError }}
+            </div>
+            <template #action>
+                <div style="display: flex; gap: 8px;">
+                    <n-button data-testid="correction-reference-cancel" @click="correctionEditVisible = false">Cancel</n-button>
+                    <n-button
+                        v-if="correctionStored"
+                        data-testid="correction-reference-clear"
+                        :loading="correctionSaving"
+                        @click="saveCorrection(null)"
+                    >
+                        Clear
+                    </n-button>
+                    <n-button
+                        type="primary"
+                        data-testid="correction-reference-save"
+                        :disabled="!correctionEditValue.trim()"
+                        :loading="correctionSaving"
+                        @click="saveCorrection(correctionEditValue.trim())"
+                    >
+                        Save
+                    </n-button>
+                </div>
+            </template>
+        </n-modal>
+
         <n-alert
             v-if="assessmentShown && missingText"
             type="warning"
@@ -451,7 +527,7 @@ export default {
 <script lang="ts" setup>
 import { ref, computed, watch } from 'vue'
 import { useStore } from 'vuex'
-import { NModal, NForm, NFormItem, NSelect, NInput, NButton, NSpace, NDynamicInput, NAlert, NCheckbox, NDatePicker, NTag, useNotification, FormInst, FormItemRule, FormRules } from 'naive-ui'
+import { NModal, NForm, NFormItem, NSelect, NInput, NButton, NSpace, NDynamicInput, NAlert, NCheckbox, NDatePicker, NTag, NTooltip, useNotification, FormInst, FormItemRule, FormRules } from 'naive-ui'
 import gql from 'graphql-tag'
 import graphqlClient from '@/utils/graphql'
 import {
@@ -509,12 +585,21 @@ import {
     updatePlanOptions,
     validateControls,
     visibleAssessmentFields,
+    uncontrolledBadgeHelp,
+    uncontrolledBadgeText,
+    uncontrolledBadgeTone,
+    CORRECTION_REFERENCE_LABEL,
+    CORRECTION_REFERENCE_TEXT,
+    correctionReferenceOf,
+    correctionReferenceText,
+    isUncontrolledRisk,
+    MAX_CORRECTION_REFERENCE_LENGTH,
     type AssessmentForm
 } from '@/utils/assessmentFields'
 import { conclusionAllowedAtScope, withoutConclusionAt } from '@/utils/analysisScope'
 import { fdaPremarketOffered } from '@/utils/fdaPremarketSwitch'
 import { FIELD_HELP, STATE_GUIDANCE } from '@/constants/vulnAnalysisFieldHelp'
-import { clearVulnAnalysisConclusionMutation, updateVulnAnalysisAwarenessMutation } from '@/utils/vulnAnalysisQueries'
+import { clearVulnAnalysisConclusionMutation, updateVulnAnalysisAwarenessMutation, updateVulnAnalysisCorrectionReferenceMutation } from '@/utils/vulnAnalysisQueries'
 import FieldLabel from './FieldLabel.vue'
 import { analysisScopeLabel } from '@/utils/findingAnalysisLabels'
 
@@ -578,6 +663,10 @@ const showWorkaround = computed(() => formData.value.state === AnalysisState.EXP
 
 // Typed assessment fields (Pro): shown per state; only what the user changed is sent.
 const assessmentShown = computed(() => assessmentFieldsAvailable(store.getters.myuser?.installationType))
+// FDAW-227 3.4: the 30/60-day flag of the stored record (not the unsaved form), Pro only
+const uncontrolledBadge = computed(() => assessmentShown.value ? uncontrolledBadgeText(props.analysisRecord) : null)
+const uncontrolledTone = computed(() => uncontrolledBadgeTone(props.analysisRecord))
+const uncontrolledHelp = computed(() => uncontrolledBadgeHelp(props.analysisRecord))
 const knownExploited = computed(() => props.knownExploited === true)
 const visibleAssessment = computed(() => visibleAssessmentFields(formData.value.state))
 const initialAssessment = ref<AssessmentForm>(emptyAssessmentForm())
@@ -755,6 +844,49 @@ const confirmAwarenessEdit = async () => {
         })
     } finally {
         awarenessSaving.value = false
+    }
+}
+
+// FDAW-227 3.6: the correction/CAPA reference of the record as opened (Pro): shown on an uncontrolled risk or while
+// one is stored; set, changed or cleared by a writer in its own dialog. Rendered as text, never as HTML.
+const correctionStored = computed(() => !!correctionReferenceOf(props.analysisRecord))
+const correctionShown = computed(() => assessmentShown.value
+    && (isUncontrolledRisk(props.analysisRecord) || correctionStored.value))
+const correctionLine = computed(() => correctionReferenceText(props.analysisRecord) || 'none')
+const correctionEditVisible = ref(false)
+const correctionEditValue = ref('')
+const correctionError = ref<string | null>(null)
+const correctionSaving = ref(false)
+const openCorrectionEdit = () => {
+    correctionEditValue.value = correctionReferenceOf(props.analysisRecord) || ''
+    correctionError.value = null
+    correctionEditVisible.value = true
+}
+const saveCorrection = async (reference: string | null) => {
+    if (!props.analysisRecord?.uuid) return
+    correctionSaving.value = true
+    correctionError.value = null
+    try {
+        const response = await graphqlClient.mutate<{ updateVulnAnalysisCorrectionReference: any }>({
+            mutation: gql(updateVulnAnalysisCorrectionReferenceMutation()),
+            variables: { analysisUuid: props.analysisRecord.uuid, reference }
+        })
+        notification.success({
+            content: reference ? 'Correction/CAPA reference set' : 'Correction/CAPA reference cleared',
+            duration: 3000
+        })
+        emit('updated', response.data?.updateVulnAnalysisCorrectionReference)
+        correctionEditVisible.value = false
+        isVisible.value = false
+    } catch (error: any) {
+        correctionError.value = error?.message || 'Unknown error'
+        notification.error({
+            content: 'Failed to change the correction/CAPA reference',
+            meta: correctionError.value,
+            duration: 5000
+        })
+    } finally {
+        correctionSaving.value = false
     }
 }
 

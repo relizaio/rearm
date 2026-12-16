@@ -115,7 +115,8 @@ describe('documentation: regulatory package downloads (FDAW-122)', () => {
         // FDAW-17 3.10a: the summary prints too
         expect(page).toContain('- **PDF rendering of the addendum, the statement and the summary by ReARM.** Not planned, by operator decision.')
         expect(page).toContain('| Download the zip of a version, a draft zip or the record of review; print the statement or the summary | The Artifact Download function')
-        expect(page).toContain("each version's zip and record of review to download, its manifest")
+        // FDAW-24 3.10 (F-6): the sentence names the version switcher now
+        expect(page).toContain('the version switcher (pick a version to see its files, its zip and record of review to download, its manifest')
         const log = section(exporting, '## Download Log')
         expect(log).not.toContain('records SBOM, VDR, and VEX download events')
         expect(log).not.toContain('only records server-side exports from the Release view')
@@ -129,6 +130,74 @@ describe('documentation: regulatory package downloads (FDAW-122)', () => {
             '### Checking a downloaded zip', '### Printing the statement and the summary']) {
             // eslint-disable-next-line no-control-regex
             expect(section(page, h), h).toMatch(/^[\x0a\x20-\x7e]+$/)
+        }
+    })
+})
+
+// FDAW-214 R-1 (T-17, design round 2) and R-2 (T-20): the insert-only paragraph word for word, with no trigger, and the
+// switched-off refusal quoting the server's new Settings path.
+describe('documentation: the insert-only paragraph and the switched-off refusal (FDAW-214)', () => {
+    const R1 = 'Package versions and every submission act (on a draft or on a version) are insert-only in ReARM: the application '
+        + "adds them and never updates or deletes one, except the one-time fill of a version's reserved signature slot, which "
+        + "nothing writes today. The application never updates an audit row of a submission; the operator's audit rotation can "
+        + 'move older audit rows out of the live database. The database does not enforce any of this: protecting the database '
+        + "and its backups is the operator's."
+
+    it('R-1: Notifications and audit holds the paragraph word for word, after the History sentence, and no trigger', () => {
+        const s = section(page, '### Notifications and audit')
+        expect(s).toContain('Every act is a History row and an audit record. See [Notifications](../configure/notifications).\n\n'
+            + R1 + '\n')
+        expect(s).not.toContain('Other audit rows')
+        expect(s.toLowerCase()).not.toContain('trigger')
+    })
+
+    it('R-1: What a submission is says a version is never updated or deleted by the application, and names no trigger', () => {
+        const s = section(page, '### What a submission is')
+        expect(s).toContain('never updated or deleted by the application')
+        expect(s.toLowerCase()).not.toContain('trigger')
+    })
+
+    it('R-2: Switching FDA premarket on quotes the refusal with Admin Settings and drops the old parenthesis', () => {
+        const s = section(page, '## Switching FDA premarket on (preview)')
+        expect(s).toContain('"FDA premarket (preview) is switched off for this organization. An organization administrator can '
+            + 'switch it on under Organization Settings > Admin Settings > Regulatory."')
+        expect(s).not.toContain("(The second sentence is the server's")
+        expect(s).not.toContain('switch it on under Organization Settings > Regulatory')
+    })
+})
+
+// FDAW-24 row 18 (3.10, F-6): the package page and the organization list are documented, and the sentences this task
+// made false are gone.
+describe('documentation: the package page and the organization list (FDAW-24)', () => {
+    it('the section is there with the package address, the switcher, Attached documents and the readable-only list', () => {
+        const s = section(page, '### The package page and the organization list')
+        expect(s).toContain('/release/show/<release uuid>?tab=regulatory&kind=FDA_PREMARKET&version=2')
+        expect(s).toContain('**version switcher**')
+        expect(s).toContain('**Attached documents**')
+        expect(s).toContain('"No attached documents in this version"')
+        expect(s).toContain('It lists only packages of components you can read')
+        expect(s).toContain('regulatory submissions are a ReARM Pro feature')
+    })
+
+    it('F-6: no sentence says there is no organization list; the API list names the two new fields; the timeline lists every act', () => {
+        expect(page).not.toContain('There is no organization-level list of submissions')
+        expect(page).not.toContain('An organization-level submission view')
+        const api = section(page, '### Submissions in the API')
+        expect(api).toContain('`submissionsOfOrg(org, kind, limit, offset)`')
+        expect(api).toContain('`Release.discardedDrafts`')
+        expect(page).toContain('the **timeline** lists every act of the package')
+        expect(page).not.toContain('the **timeline** lists its sent, FDA number')
+    })
+
+    it('FDAW-306: the timeline sentence says the Finalize line carries the second confirmation', () => {
+        expect(page).toContain('"Finalized: v2 (second confirmation)"')
+        expect(page).toContain('the Confirm line is the first confirmation')
+    })
+
+    it('the new copy uses none of the words FDAW-214 keeps out', () => {
+        const s = section(page, '### The package page and the organization list')
+        for (const w of ['signed', 'approved', 'authorized', 'Sign', 'critical', 'Known unacceptable', 'reportable']) {
+            expect([w, s.includes(w)]).toEqual([w, false])
         }
     })
 })

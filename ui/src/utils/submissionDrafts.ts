@@ -102,7 +102,9 @@ export function draftStaleBanner (draft: any): StaleBanner {
     const c = draft.changesSinceBuild
     if (c?.fingerprintEqual === true) return { kind: 'unchanged', text: STALE_UNCHANGED, labels: [] }
     const count = Number.isInteger(c?.count) && c.count > 0 ? c.count : 1
-    return { kind: 'changed', text: count + ' changes since this build', labels: movedLineLabels(c?.movedLines) }
+    // FDAW-101 P1: one change, two changes
+    return { kind: 'changed', text: count === 1 ? '1 change since this build' : count + ' changes since this build',
+        labels: movedLineLabels(c?.movedLines) }
 }
 
 export interface DraftButton { shown: boolean, disabled: boolean, title: string }
@@ -197,6 +199,7 @@ export const READINESS_SOURCES: Record<string, string> = {
     VULN_KEV_AFFECTS_DEVICE: 'ASSESS_FINDINGS',
     VULN_ORG_SCOPED_UNCONFIRMED: 'ASSESS_FINDINGS', // FDAW-165 row 19
     VULN_SBOM_NOT_ANALYSED: 'SOURCE_SBOM_COMPONENTS', // FDAW-224 row 20
+    VULN_UNCONTROLLED: 'ASSESS_FINDINGS', // FDAW-227 row 21
 }
 /** FDAW-173 F-1: rules whose value ReARM sets itself; no Review link, this line instead. */
 export const READINESS_NO_SOURCE: Record<string, string> = {

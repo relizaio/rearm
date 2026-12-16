@@ -1042,6 +1042,11 @@
                     </n-modal>
                 </div>
             </n-tab-pane>
+            <!-- FDAW-61: the organisation's SBOM overlay rules. Every member may open it (read-only with the sentence
+                 without organization write); in neither adminOnlyTabs nor proOnlyTabs, CE serves the rule wire. -->
+            <n-tab-pane name="sbomRules" tab="SBOM Rules">
+                <OverlayRulesPanel :org-uuid="orgResolved" :can-write-org="canWriteOrgRules" />
+            </n-tab-pane>
             <n-tab-pane name="adminSettings" tab="Admin Settings" v-if="isOrgAdmin">
                 <!-- The organization-wide settings, one sub-tab per area (?adminTab=, like the Audit sub-tabs).
                      SBOM Profiles and Transparency Exchange API show on every edition (CE: the single
@@ -1564,6 +1569,7 @@ import { FDA_PROSE_FIELDS, FDA_PROSE_MAX_LENGTH, FDA_PROSE_TEA_NOTE, proseDiff, 
 import { organizationToCommit, supportInjectionFromSettings } from '@/utils/orgSettingsCommit'
 import { SSO_USERS_WITHOUT_ROLE_OPTIONS, SsoUsersWithoutRole, ssoUsersWithoutRoleInput, ssoUsersWithoutRoleOf } from '@/utils/licenseSeats'
 import { addPerspectiveToComponent } from '@/utils/perspectiveMembership'
+import { inviteFailureText } from '@/utils/inviteUser'
 import Swal, { SweetAlertOptions } from 'sweetalert2'
 import { Marked } from '@ts-stack/markdown'
 import gql from 'graphql-tag'
@@ -1610,6 +1616,8 @@ import PackageSettingsEditor from './PackageSettingsEditor.vue'
 import SubmissionSecondConfirmerSetting from './SubmissionSecondConfirmerSetting.vue'
 import FdaPremarketSwitchSetting from './FdaPremarketSwitchSetting.vue'
 import RegistryHashSetting from './RegistryHashSetting.vue'
+import OverlayRulesPanel from './OverlayRulesPanel.vue'
+import { orgRulesWrite } from '@/utils/overlayRules'
 import { useFdaPremarketSwitch } from '@/utils/fdaPremarketSwitch'
 import { regulatoryPackagesAvailable } from '@/utils/packageSettings'
 import { teaConfirmBeforeMembership, teaMembershipDelta, teaProfilesAvailable } from '@/utils/teaProfile'
@@ -1985,6 +1993,8 @@ if (route.params.orguuid) {
 } else {
     orgResolved.value = myorg.value.uuid
 }
+// FDAW-61 (3.3, F-2): the SBOM Rules tab's organization write fact, over the refs as declared (orgRulesWrite unwraps).
+const canWriteOrgRules: ComputedRef<boolean> = orgRulesWrite(myUser, orgResolved)
 // FDAW-164: the FDA premarket (preview) switch; the package settings editors show only while it is offered.
 const { fdaSwitch, apply: applyFdaSwitch } = useFdaPremarketSwitch(orgResolved,
     computed(() => myUser.value?.installationType))
@@ -4790,6 +4800,7 @@ async function genUserRegistryToken(type: string, notes: string) {
 async function inviteUser() {
     processingMode.value = true
     let isError = false
+    let failureText = 'There was an error inviting ' + invitee.value.email
     try {
         const resp = await graphqlClient.mutate({
             mutation: gql`
@@ -4812,10 +4823,12 @@ async function inviteUser() {
     } catch (error: any) {
         console.error(error)
         isError = true
+        // FDAW-259: the server's own text (a named refusal, or Internal server error with its ref)
+        failureText = inviteFailureText(error)
     }
     processingMode.value = false
     if (isError) {
-        notify('error', 'Failed to Invite', 'There was an error inviting ' + invitee.value.email)
+        notify('error', 'Failed to Invite', failureText)
     }
     //    store.dispatch('fetchMyOrganizations')
 }

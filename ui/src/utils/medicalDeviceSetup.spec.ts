@@ -43,7 +43,7 @@ describe('question 1 and the device class', () => {
 describe('medicalDeviceSetupInput', () => {
     it('sends the class, no profile when no UDI field changed, and no window part when the dates did not change', () => {
         expect(medicalDeviceSetupInput(draft())).toEqual({ deviceClass: 'MEDICAL_UNTRACKED', medicalProfile: null,
-            fdaPremarket: 'ENABLED', fdaSbomProfile: null })
+            fdaPremarket: 'ENABLED', sbomRecipe: null })
     })
 
     it('sends the window part by deviceSaveInput rules: new dates, or the clear flag on blanked dates', () => {
@@ -57,7 +57,7 @@ describe('medicalDeviceSetupInput', () => {
     it('under NONE: the class alone, no window part, no profile, no FDA answer (F-8)', () => {
         const none = medicalDeviceSetupInput(draft({ deviceClass: 'NONE', window: { eos: '2040-01-01', eol: null },
             profile: { ...EMPTY_DEVICE_PROFILE, brandName: 'x' } }))
-        expect(none).toEqual({ deviceClass: 'NONE', medicalProfile: null, fdaPremarket: null, fdaSbomProfile: null })
+        expect(none).toEqual({ deviceClass: 'NONE', medicalProfile: null, fdaPremarket: null, sbomRecipe: null })
     })
 
     it('sends the whole profile when one UDI field changed (F-6)', () => {
@@ -80,15 +80,26 @@ describe('medicalDeviceSetupInput', () => {
 
     it('names the profile only for a Customized row', () => {
         const custom = { mode: 'OVERRIDE', state: 'ENABLED', sbomProfile: 'mine', parts: [] }
-        expect(medicalDeviceSetupInput(draft({ productPackage: custom })).fdaSbomProfile).toBe('mine')
+        expect(medicalDeviceSetupInput(draft({ productPackage: custom })).sbomRecipe).toBe('mine')
         const defaults = { mode: 'OVERRIDE', state: 'ENABLED', sbomProfile: 'default', parts: [] }
-        expect(medicalDeviceSetupInput(draft({ productPackage: defaults })).fdaSbomProfile).toBeNull()
-        expect(medicalDeviceSetupInput(draft({ productPackage: custom, fdaShown: false })).fdaSbomProfile).toBeNull()
+        expect(medicalDeviceSetupInput(draft({ productPackage: defaults })).sbomRecipe).toBeNull()
+        expect(medicalDeviceSetupInput(draft({ productPackage: custom, fdaShown: false })).sbomRecipe).toBeNull()
+    })
+
+    // FDAW-264 T-13: the save sends sbomRecipe, never the old fdaSbomProfile
+    it('sends no fdaSbomProfile key, customised or not', () => {
+        const custom = { mode: 'OVERRIDE', state: 'ENABLED', sbomProfile: 'mine', parts: [] }
+        const customised = medicalDeviceSetupInput(draft({ productPackage: custom }))
+        expect('fdaSbomProfile' in customised).toBe(false)
+        expect(customised.sbomRecipe).toBe('mine')
+        const byDefault = medicalDeviceSetupInput(draft())
+        expect('fdaSbomProfile' in byDefault).toBe(false)
+        expect(byDefault.sbomRecipe).toBeNull()
     })
 
     it('carries the expected revision through withExpectedRevision', () => {
         expect(withExpectedRevision(medicalDeviceSetupInput(draft()), 7)).toEqual({ deviceClass: 'MEDICAL_UNTRACKED',
-            medicalProfile: null, fdaPremarket: 'ENABLED', fdaSbomProfile: null, expectedRevision: 7 })
+            medicalProfile: null, fdaPremarket: 'ENABLED', sbomRecipe: null, expectedRevision: 7 })
     })
 })
 
@@ -140,8 +151,7 @@ describe('question 2, the defaults line and Complete setup', () => {
 describe('the save result', () => {
     const result = (device: string) => ({ steps: [
         { step: 'ORG_SUPPORT_EXPORT', outcome: 'NOT_AUTHORIZED', text: 'org sentence' },
-        { step: 'ORG_FDA_PROFILE', outcome: 'NOT_AUTHORIZED', text: 'org sentence' },
-        { step: 'ORG_PACKAGE_SETTINGS', outcome: 'UNCHANGED', text: null },
+        { step: 'ORG_PACKAGE_SETTINGS', outcome: 'NOT_AUTHORIZED', text: 'org sentence' },
         { step: 'PRODUCT_PACKAGE_SETTINGS', outcome: 'WRITTEN', text: 'written' },
         { step: 'DEVICE_ANSWERS', outcome: device, text: null }] })
 
@@ -163,20 +173,20 @@ describe('the save result', () => {
 
     // FDAW-78 row 16 (REQ-68): each line says what is done, or what is still to do.
     it('setupStatusLines: the three organization steps, done or not, in words (FDAW-78 row 16)', () => {
-        const notDone = setupStatusLines({ supportExport: 'DISABLED', fdaProfile: null, orgPackageProfile: null })
-        expect(notDone.map(l => l.step)).toEqual(['ORG_SUPPORT_EXPORT', 'ORG_FDA_PROFILE', 'ORG_PACKAGE_SETTINGS'])
+        const notDone = setupStatusLines({ supportExport: 'DISABLED', recipeStatus: null, orgPackageProfile: null })
+        expect(notDone.map(l => l.step)).toEqual(['ORG_SUPPORT_EXPORT', 'ORG_RECIPE', 'ORG_PACKAGE_SETTINGS'])
         expect(notDone.map(l => l.done)).toEqual([false, false, false])
         expect(notDone.map(l => l.todo)).toEqual([
             'include support information (level of support, end-of-support dates) in the SBOMs this organization exports',
             'add the FDA recipe for SBOMs (SBOM profile fda)',
             'point the organization\'s FDA premarket defaults at the FDA recipe'])
-        const done = setupStatusLines({ supportExport: 'ENABLED', fdaProfile: 'INCLUDES_SUPPORT', orgPackageProfile: 'fda' })
+        const done = setupStatusLines({ supportExport: 'ENABLED', recipeStatus: 'INCLUDES_SUPPORT', orgPackageProfile: 'fda' })
         expect(done.map(l => l.done)).toEqual([true, true, true])
         expect(done.map(l => l.text)).toEqual([
             'Support information is included in the SBOMs this organization exports',
             'The FDA recipe for SBOMs is ready (SBOM profile fda)',
             'The organization\'s FDA premarket defaults use the FDA recipe'])
-        const excludes = setupStatusLines({ fdaProfile: 'EXCLUDES_SUPPORT' })[1]
+        const excludes = setupStatusLines({ recipeStatus: 'EXCLUDES_SUPPORT' })[1]
         expect(excludes.done).toBe(false)
         expect(excludes.todo).toBe('the FDA recipe for SBOMs (SBOM profile fda) leaves out support information')
         const custom = setupStatusLines({ orgPackageProfile: 'custom' })[2]

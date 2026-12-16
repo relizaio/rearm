@@ -346,6 +346,198 @@ export function awarenessDateDisabled (ts: number, nowMs: number = Date.now()): 
     return cell > today
 }
 
+// ---- FDAW-227 3.4: the 30/60-day flag of an uncontrolled risk (Pro) ------------------------------------------------
+
+/** An uncontrolled risk: the record's mirror is EXPLOITABLE with the residual risk conclusion Not acceptable. */
+export function isUncontrolledRisk (rec: any): boolean {
+    return rec?.analysisState === 'EXPLOITABLE' && rec?.residualRiskAcceptability === 'NOT_ACCEPTABLE'
+}
+
+/** `2026-12-03T10:15:30.123456Z` -> `2026-12-03`: the UTC date of an RFC 3339 UTC value. */
+export function utcDay (iso: string): string {
+    return iso.slice(0, 10)
+}
+
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/
+
+/** The UTC date of a readable awareness value, else null. */
+function readableAwarenessDay (at: string | null | undefined): string | null {
+    if (typeof at !== 'string') return null
+    const d = utcDay(at)
+    if (!DAY_RE.test(d) || isNaN(Date.parse(d + 'T00:00:00Z'))) return null
+    return d
+}
+
+/** Whole days from the UTC date of `awarenessAt` to the UTC date of `nowMs`, never below 0: the awareness day is day 0. */
+export function uncontrolledDay (awarenessAt: string, nowMs: number = Date.now()): number {
+    const d1 = utcDay(awarenessAt)
+    const d2 = new Date(nowMs).toISOString().slice(0, 10)
+    const n = Math.round((Date.parse(d2 + 'T00:00:00Z') - Date.parse(d1 + 'T00:00:00Z')) / DAY_MS)
+    return n > 0 ? n : 0
+}
+
+/** The UTC date `k` days after the awareness date, `yyyy-MM-dd`. */
+export function uncontrolledDayDate (awarenessAt: string, k: number): string {
+    return new Date(Date.parse(utcDay(awarenessAt) + 'T00:00:00Z') + k * DAY_MS).toISOString().slice(0, 10)
+}
+
+/** Neutral before day 20, warning from day 20 to 30, error from day 31. */
+export function uncontrolledTone (day: number): 'default' | 'warning' | 'error' {
+    if (day < 20) return 'default'
+    if (day <= 30) return 'warning'
+    return 'error'
+}
+
+/** Row 21's detail words, for an uncontrolled risk whose awareness date cannot be read. */
+export const UNCONTROLLED_NO_AWARENESS_TEXT = 'Uncontrolled risk: no awareness date'
+
+/**
+ * The badge of an uncontrolled risk; null unless {@link isUncontrolledRisk}. Fails closed: an uncontrolled risk always
+ * gets a badge, the no-date text when its awareness value cannot be read.
+ */
+export function uncontrolledBadgeText (rec: any, nowMs: number = Date.now()): string | null {
+    if (!isUncontrolledRisk(rec)) return null
+    const reference = correctionReferenceOf(rec)
+    const tracked = reference ? ` - tracked in ${reference}` : ''
+    const day = readableAwarenessDay(rec?.awareness?.at)
+    if (!day) return UNCONTROLLED_NO_AWARENESS_TEXT + tracked
+    const n = uncontrolledDay(day, nowMs)
+    return `Uncontrolled risk: day ${n} since awareness (day 30: ${uncontrolledDayDate(day, 30)},`
+        + ` day 60: ${uncontrolledDayDate(day, 60)})${tracked}`
+}
+
+/** The badge's tone: by the day with a readable awareness value, else error (a missing date never reads as day 0). */
+export function uncontrolledBadgeTone (rec: any, nowMs: number = Date.now()): 'default' | 'warning' | 'error' {
+    const day = readableAwarenessDay(rec?.awareness?.at)
+    if (!day) return 'error'
+    return uncontrolledTone(uncontrolledDay(day, nowMs))
+}
+
+export const UNCONTROLLED_BADGE_HELP = 'Days since the awareness date (UTC) of a finding assessed as exploitable with the'
+    + ' residual risk conclusion Not acceptable (uncontrolled risk). FDA postmarket cybersecurity guidance (section'
+    + ' VIII.B) describes conditions at 30 and 60 days after awareness. ReARM counts the days only; it does not track or'
+    + ' decide those conditions.'
+export const UNCONTROLLED_ESTIMATED_HELP = 'The awareness date is estimated from the analysis history.'
+export const UNCONTROLLED_NO_AWARENESS_HELP = 'No awareness date can be read for this finding, so no day is counted.'
+    + ' The readiness row Uncontrolled risks in this release lists it.'
+
+/** The help of the badge: the no-date help, or the badge help with the estimated note when the date is derived. */
+export function uncontrolledBadgeHelp (rec: any): string {
+    if (!readableAwarenessDay(rec?.awareness?.at)) return UNCONTROLLED_NO_AWARENESS_HELP
+    return rec?.awareness?.derived ? `${UNCONTROLLED_BADGE_HELP} ${UNCONTROLLED_ESTIMATED_HELP}` : UNCONTROLLED_BADGE_HELP
+}
+
+export const UNCONTROLLED_READ_FAILED = 'Uncontrolled risks could not be read. This does not mean there are none.'
+export const UNCONTROLLED_FILTER_LABEL = 'Uncontrolled risk only'
+export const UNCONTROLLED_DECIDED_IN_NONE = 'not referenced'
+export const UNCONTROLLED_NO_AWARENESS_CELL = 'no awareness date'
+
+/** The list's "Aware since" cell: the UTC date and the awareness source's label, else "no awareness date". */
+export function uncontrolledAwareSinceText (rec: any): string {
+    const day = readableAwarenessDay(rec?.awareness?.at)
+    if (!day) return UNCONTROLLED_NO_AWARENESS_CELL
+    const label = AWARENESS_SOURCE_LABELS[rec?.awareness?.source]
+    return label ? `${day} (${label})` : day
+}
+
+/** The list's "Day" cell: the day number, else "-". */
+export function uncontrolledDayText (rec: any, nowMs: number = Date.now()): string {
+    const day = readableAwarenessDay(rec?.awareness?.at)
+    return day ? String(uncontrolledDay(day, nowMs)) : '-'
+}
+
+/** The list's "Update plan" cell: the dialog's label of the effective update plan, else "-". */
+export function uncontrolledUpdatePlanText (rec: any): string {
+    const plan = effectivePatchDisposition(rec?.residualRiskAcceptability, rec?.patchDisposition)
+    return plan ? labelOf(PATCH_DISPOSITION_OPTIONS, plan) : '-'
+}
+
+/** The list's "Decided in" cell: the risk file reference, else "not referenced". */
+export function uncontrolledDecidedInText (rec: any): string {
+    return rec?.riskFileReference || UNCONTROLLED_DECIDED_IN_NONE
+}
+
+// ---- FDAW-227 3.5: the release's findings view (Pro) ---------------------------------------------------------------
+
+/** One answer of uncontrolledRisksOfRelease: the record that answers for the finding, its key and its awareness. */
+export interface UncontrolledRiskOfRelease {
+    analysis: string
+    findingId: string
+    location?: string | null
+    awarenessAt?: string | null
+    awarenessSource?: string | null
+    awarenessDerived: boolean
+    correctionReference?: string | null
+}
+
+/** The key that matches an answered risk to a findings row: the finding id and its location. */
+export function uncontrolledRiskKey (findingId: string | null | undefined, location: string | null | undefined): string {
+    return `${findingId ?? ''}|${location ?? ''}`
+}
+
+/** The findings row's key: its id and its purl (or location). */
+export function uncontrolledRowKey (row: any): string {
+    return uncontrolledRiskKey(row?.id, row?.purl ?? row?.location)
+}
+
+/** The record shape the badge reads, built from an answered risk (the server answered it as uncontrolled). */
+export function uncontrolledRecordOf (risk: UncontrolledRiskOfRelease): any {
+    return {
+        analysisState: 'EXPLOITABLE',
+        residualRiskAcceptability: 'NOT_ACCEPTABLE',
+        awareness: { at: risk.awarenessAt ?? null, derived: risk.awarenessDerived === true },
+        correctionReference: risk.correctionReference ?? null
+    }
+}
+
+/** The release view's summary line: "1 uncontrolled risk in this release", "2 uncontrolled risks in this release". */
+export function uncontrolledSummaryText (n: number): string {
+    return `${n} uncontrolled risk${n === 1 ? '' : 's'} in this release`
+}
+
+/** An answered risk whose key matches no row of the table, named in the summary rather than dropped. */
+export function uncontrolledNotInTableText (risk: UncontrolledRiskOfRelease): string {
+    return `not in the table: ${risk.findingId} on ${risk.location ?? 'no location'}`
+}
+
+/** The list's "Correction/CAPA reference" cell: the stored reference, else "-". */
+export function uncontrolledCorrectionReferenceText (rec: any): string {
+    return correctionReferenceOf(rec) || '-'
+}
+
+// ---- FDAW-227 3.6: the correction/CAPA reference (Pro) ------------------------------------------------------------
+
+export const CORRECTION_REFERENCE_LABEL = 'Correction/CAPA reference'
+export const CORRECTION_REFERENCE_TEXT = 'Where your organization tracks the correction of this uncontrolled risk, for'
+    + ' example a CAPA number. It is shown with the day count and does not end it.'
+export const MAX_CORRECTION_REFERENCE_LENGTH = 512
+
+/** A correction/CAPA reference shape: the record's `{ reference, setByName, setAt }` (VulnAnalysisWebDto). */
+export interface CorrectionReferenceRecord {
+    reference: string
+    setByName?: string | null
+    setAt: string
+}
+
+/**
+ * The stored correction/CAPA reference of a record, else null: the record's `correctionReference.reference`, or the
+ * plain string of a release view's UncontrolledRisk (FDAW-227 3.5).
+ */
+export function correctionReferenceOf (rec: any): string | null {
+    const c = rec?.correctionReference
+    if (typeof c === 'string') return c || null
+    return typeof c?.reference === 'string' && c.reference ? c.reference : null
+}
+
+/** `<reference> (set by <name, else "a user">, <UTC date>)`; null without a stored reference. */
+export function correctionReferenceText (rec: any): string | null {
+    const c = rec?.correctionReference
+    const reference = correctionReferenceOf(rec)
+    if (!reference) return null
+    const setAt = typeof c?.setAt === 'string' && c.setAt ? `, ${utcDay(c.setAt)}` : ''
+    return `${reference} (set by ${c?.setByName || 'a user'}${setAt})`
+}
+
 /** The update plan options for a conclusion (FDAW-218 3.8): No update needed only with Acceptable; Not acceptable: Out-of-cycle. */
 export function updatePlanOptions (acceptability: string | null | undefined): Array<{ label: string, value: string }> {
     if (acceptability === 'NOT_ACCEPTABLE') return PATCH_DISPOSITION_OPTIONS.filter(o => o.value === 'OUT_OF_CYCLE')
@@ -677,7 +869,9 @@ const labelOf = (options: Array<{ label: string, value: string }>, value: string
  * The typed fields of a record or history entry as tooltip lines, by their labels: first, on an entry that records a
  * withdrawal (FDAW-219), `Residual risk conclusion withdrawn by <name, else "a user">: <reason>`; then, on an entry
  * that records a person's change of the awareness date (FDAW-226),
- * `Awareness date changed to <date> by <name, else "a user">: <reason>`; then
+ * `Awareness date changed to <date> by <name, else "a user">: <reason>`; then, on an entry that records a person's
+ * change of the correction/CAPA reference (FDAW-227), `Correction/CAPA reference set to <reference> by <name, else "a
+ * user">` or `Correction/CAPA reference cleared by <name, else "a user">`; then
  * `Discovery method: <label>`, `Risk level: <label>`, one `Risk control: <kind>: <description>` per control, then
  * `Residual risk conclusion: <label>`, `Update plan: <label>` (the effective plan), `Residual risk rationale: <text>`
  * and `Risk file reference: <text>` when present.
@@ -692,6 +886,13 @@ export function assessmentSummaryLines (entry: any): string[] {
     if (awarenessEdit) {
         lines.push(`Awareness date changed to ${awarenessDate(entry?.awarenessAt || '')} by`
             + ` ${awarenessEdit.editedByName || 'a user'}: ${entry?.awarenessReason || ''}`)
+    }
+    const referenceEdit = entry?.correctionReferenceEdit
+    if (referenceEdit) {
+        const name = referenceEdit.editedByName || 'a user'
+        lines.push(entry?.correctionReference
+            ? `Correction/CAPA reference set to ${entry.correctionReference} by ${name}`
+            : `Correction/CAPA reference cleared by ${name}`)
     }
     if (entry?.discoveryMethod) lines.push(`Discovery method: ${labelOf(DISCOVERY_METHOD_OPTIONS, entry.discoveryMethod)}`)
     if (entry?.riskLevel) lines.push(`Risk level: ${labelOf(RISK_LEVEL_OPTIONS, entry.riskLevel)}`)

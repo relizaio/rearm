@@ -488,6 +488,23 @@ describe('FDAW-172 U-2: the reason a disabled Finalize is off, as a line under t
     })
 })
 
+// FDAW-214 C-12 (T-15): the draft card's part names hover the VDR and VEX expansions; other parts have no title.
+describe('the draft card part help (FDAW-214 C-12)', () => {
+    it('the VDR and VEX rows carry their title, the Aggregate SBOM row none', async () => {
+        const { PACKAGE_PART_HELP } = await import('@/utils/packageSettings')
+        const draft = { ...D, build: { ...D.build, parts: [...D.build.parts,
+            { part: 'VEX', artifact: 'not-a-uuid', sha256: null, sizeBytes: null, documentVersion: null }] } }
+        const { w } = await mountCard({ draft })
+        const rows = testid(w, 'draft-parts').findAll('tbody tr')
+        const cells = rows.map((r: any) => r.findAll('td')[0])
+        expect(cells.map((c: any) => c.text())).toEqual(['Aggregate SBOM', 'VDR', 'VEX'])
+        expect(cells[0].attributes('title')).toBeUndefined()
+        expect(cells[1].attributes('title')).toBe(PACKAGE_PART_HELP.VDR)
+        expect(cells[2].attributes('title')).toBe(PACKAGE_PART_HELP.VEX)
+        w.unmount()
+    })
+})
+
 // FDAW-240 C-1 (FDAW-239 Finding 3): one mounted card whose draft changes in place, as the panel's re-read does after
 // an act. Under n-space the row kept stale Finalize buttons after Confirm until a reload.
 describe('FDAW-240: the action row after an act, in one mounted card', () => {

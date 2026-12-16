@@ -20,7 +20,7 @@ vi.mock('@/utils/fetchClient', () => ({ fetchWithAuth: vi.fn(), fetchArrayBuffer
 
 const { default: Panel } = await import('./ProductSubmissionsPanel.vue')
 const { expectSwept, UUID_RE } = await import('@/utils/__fixtures__/fdaSweep')
-const { releasePackageRoute } = await import('@/utils/submissions')
+const { releasePackageRoute, packagePageRoute } = await import('@/utils/submissions')
 
 const operation = (opts: any) => (opts.query ?? opts.mutation)?.definitions?.[0]?.name?.value
 const calls = (name: string) => query.mock.calls.filter(c => operation(c[0]) === name)
@@ -141,7 +141,9 @@ describe('ProductSubmissionsPanel', () => {
         expect(other.text()).toContain('Cancelled')
         const links = w.findAllComponents(RouterLinkStub)
         expect(links.map((l: any) => l.props('to'))).toContainEqual({ name: 'ReleaseView', params: { uuid: 'r1' }, query: { tab: 'regulatory' } })
-        expect(links.map((l: any) => l.props('to'))).toContainEqual({ name: 'ReleaseView', params: { uuid: 'r-old' }, query: { tab: 'regulatory' } })
+        // FDAW-24 C1: another feature set's head opens its kind at its latest version
+        expect(links.map((l: any) => l.props('to'))).toContainEqual({ name: 'ReleaseView', params: { uuid: 'r-old' },
+            query: { tab: 'regulatory', kind: 'FDA_PREMARKET', version: '1' } })
         w.unmount()
     })
 
@@ -709,14 +711,15 @@ describe('ProductSubmissionsPanel: rows open the package (FDAW-256)', () => {
         expect(link.exists()).toBe(true)
         const stub = cell.findAllComponents(RouterLinkStub)
             .find((l: any) => l.attributes('data-testid') === 'submission-package-link-FDA_PREMARKET')
-        expect(stub!.props('to')).toEqual(releasePackageRoute('r1'))
+        // FDAW-24 C1: the cell opens its kind
+        expect(stub!.props('to')).toEqual(packagePageRoute('r1', 'FDA_PREMARKET'))
         expect(link.find('[data-testid="submission-state"]').exists()).toBe(true)
         expect(link.text()).toContain('v2')
         expect(link.text()).not.toContain('Finalized')
         expect(cell.text()).toContain('Finalized')
         const g = rowOf(w, '0.8.0').findAllComponents(RouterLinkStub)
             .find((l: any) => l.attributes('data-testid') === 'submission-package-link-FDA_PREMARKET')
-        expect(g!.props('to')).toEqual(releasePackageRoute('r3'))
+        expect(g!.props('to')).toEqual(packagePageRoute('r3', 'FDA_PREMARKET'))
         w.unmount()
     })
 

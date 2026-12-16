@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { exportWithMetadataFallback, supportMetadataArg } from './exportMetadataFallback'
+import { DevSwitchUnsupportedError, FileSwitchUnsupportedError, exportWithMetadataFallback, supportMetadataArg } from './exportMetadataFallback'
 
 const drift = (e: any) => e?.drift === true
 const ok = (v: any) => () => Promise.resolve(v)
@@ -74,5 +74,63 @@ describe('the support-metadata argument', () => {
     // make. Both collapse to "the organization decides".
     it('ignores a stale switch value when the question was never asked', () => {
         expect(supportMetadataArg(false, true)).toBeNull()
+    })
+})
+
+// FDAW-280 D-8: a request to include the components classified Dev has no flagless equivalent.
+// Retried as the core document it would export without them, and a CSV would not say so.
+describe('the Dev switch (FDAW-280)', () => {
+    it('throws DevSwitchUnsupportedError on a drift refusal and never sends the core document', async () => {
+        const rejection = { drift: true }
+        const core = vi.fn()
+        const err = await exportWithMetadataFallback({
+            runFull: boom(rejection), runCore: core, flagsUnsupported: false, isDriftError: drift,
+            includeDevClassified: true }).catch(e => e)
+        expect(err).toBeInstanceOf(DevSwitchUnsupportedError)
+        expect(err.rejection).toBe(rejection)
+        expect(err.message).toBe('This server cannot include components classified Dev in the export yet.'
+            + ' Turn off "Include components classified Dev" to export without them.')
+        expect(core).not.toHaveBeenCalled()
+    })
+
+    it('throws before sending anything once the metadata latch is set', async () => {
+        const full = vi.fn()
+        const core = vi.fn()
+        await expect(exportWithMetadataFallback({
+            runFull: full, runCore: core, flagsUnsupported: true, isDriftError: drift,
+            includeDevClassified: true })).rejects.toBeInstanceOf(DevSwitchUnsupportedError)
+        expect(full).not.toHaveBeenCalled()
+        expect(core).not.toHaveBeenCalled()
+    })
+
+    it('is answered before the file switch when both are on', async () => {
+        await expect(exportWithMetadataFallback({
+            runFull: boom({ drift: true }), runCore: vi.fn(), flagsUnsupported: false, isDriftError: drift,
+            includeDevClassified: true, excludeFileComponents: true })).rejects.toBeInstanceOf(DevSwitchUnsupportedError)
+        await expect(exportWithMetadataFallback({
+            runFull: vi.fn(), runCore: vi.fn(), flagsUnsupported: true, isDriftError: drift,
+            includeDevClassified: true, excludeFileComponents: true })).rejects.toBeInstanceOf(DevSwitchUnsupportedError)
+    })
+
+    it('re-throws a failure that is not drift unchanged', async () => {
+        const refusal = { drift: false, message: 'Not authorized' }
+        const core = vi.fn()
+        await expect(exportWithMetadataFallback({
+            runFull: boom(refusal), runCore: core, flagsUnsupported: false, isDriftError: drift,
+            includeDevClassified: true })).rejects.toBe(refusal)
+        expect(core).not.toHaveBeenCalled()
+    })
+
+    it('with the switch off, a file switch refusal is still the file one', async () => {
+        await expect(exportWithMetadataFallback({
+            runFull: boom({ drift: true }), runCore: vi.fn(), flagsUnsupported: false, isDriftError: drift,
+            includeDevClassified: false, excludeFileComponents: true })).rejects.toBeInstanceOf(FileSwitchUnsupportedError)
+    })
+
+    it('answers with the full document when the server accepts it', async () => {
+        const r = await exportWithMetadataFallback({
+            runFull: ok('FULL'), runCore: vi.fn(), flagsUnsupported: false, isDriftError: drift,
+            includeDevClassified: true })
+        expect(r).toEqual({ data: 'FULL', usedCore: false, justDiscovered: false })
     })
 })
