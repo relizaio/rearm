@@ -14,6 +14,7 @@ const {
     SUBMISSION_FILTERED_OUT_TEXT, submissionRefLabel, submissionWrittenText, CREATE_LIFECYCLE_REASON,
     SUBMISSION_ACT_KIND_LABELS, DOCUMENTATION_LEVEL_LABELS, DOCUMENTATION_LEVEL_NOT_STATED, NEW_VERSION_REASON_LABELS, DRAFT_STATE_LABELS, DRAFT_JOB_STATE_LABELS,
     submissionLastActWord, submissionCancelConfirm, submissionReleaseLabel, releasePackageRoute,
+    recordSentNumberOf, recordSentNumberHelp, fdaNumberActLabel,
 } = await import('./submissions')
 const submissionsModule = await import('./submissions')
 const { historyActionLabel } = await import('./fdaLabels')
@@ -614,10 +615,40 @@ describe('the package page (FDAW-24 row 10)', () => {
         expect(options.map((o: any) => o.value)).toEqual([2, 1])
         expect(options[0].label).toMatch(/^v2 · Final/)
         expect(options[0].label).not.toContain('(current)')
-        expect(options[1].label).toBe('v1 · Sent to FDA 2026-11-03 (current)')
+        expect(options[0].label).not.toContain('(on file with FDA)')
+        expect(options[1].label).toBe('v1 · Sent to FDA 2026-11-03 (on file with FDA)')
+        // FDAW-316 3.3: no option of any fixture says (current)
+        for (const o of [...options, ...M.submissionVersionOptions({ versions: [{ version: 1 }], currentSentVersion: 1 })]) {
+            expect(o.label).not.toContain('(current)')
+        }
         // a head that lists no state of a version names the version alone
         expect(M.submissionVersionOptions({ versions: [{ version: 1 }] })[0].label).toMatch(/^v1/)
         expect(M.submissionVersionOptions(null)).toEqual([])
+    })
+
+    describe('submissionNewerVersionText (FDAW-316 3.2)', () => {
+        const conf = [{ confirmedAt: '2026-11-13T06:07:08Z', confirmedBy: 'u1' }]
+        const head = { state: 'FINAL', latestVersion: 2, currentSentVersion: 1,
+            latest: { version: 2, confirmations: conf },
+            versions: [{ version: 1 }, { version: 2, confirmations: conf }],
+            versionStates: [{ version: 1, state: 'SENT', sentDate: '2026-11-03' }, { version: 2, state: 'FINAL' }] }
+        it('names the newest version and its state while an older one is shown', () => {
+            // v2 holds confirmations: the line carries the same text as the switcher option, never the no-record text
+            expect(M.submissionNewerVersionText(head, 1)).toBe('Showing v1. The newest version is v2 (Final - not sent).')
+            expect(M.submissionVersionOptions(head)[0].label).toBe('v2 \u00b7 Final - not sent')
+            expect(M.submissionNewerVersionText(head, 1)).not.toContain('no confirmation record')
+        })
+        it('is null for the newest version, a missing shown version or a missing head', () => {
+            expect(M.submissionNewerVersionText(head, 2)).toBeNull()
+            expect(M.submissionNewerVersionText(head, null)).toBeNull()
+            expect(M.submissionNewerVersionText(null, 1)).toBeNull()
+        })
+        it('leaves the parentheses out when the head lists no state, and uses the highest listed version when latestVersion is not listed', () => {
+            expect(M.submissionNewerVersionText({ latestVersion: 2, versions: [{ version: 1 }, { version: 2 }] }, 1))
+                .toBe('Showing v1. The newest version is v2.')
+            expect(M.submissionNewerVersionText({ ...head, latestVersion: 7 }, 1)).toMatch(/^Showing v1\. The newest version is v2 \(/)
+            expect(M.submissionNewerVersionText({ ...head, latestVersion: 7 }, 2)).toBeNull()
+        })
     })
 
     describe('packageTimelineLines (3.6, F-1)', () => {
@@ -702,5 +733,27 @@ describe('the package page (FDAW-24 row 10)', () => {
         expect(submissionVersionRows({ versions: [version(1, { reason: '  ', newVersionReason: 'CORRECTION' })] })[0].reason).toBe('Correction')
         expect(submissionVersionRows({ versions: [version(1, { reason: 'mine', newVersionReason: 'CORRECTION' })] })[0].reason).toBe('mine')
         expect(submissionVersionRows({ versions: [version(1, { reason: null, newVersionReason: null })] })[0].reason).toBe('')
+    })
+})
+
+describe('FDAW-320: the FDA number prefill and act label', () => {
+    it('recordSentNumberOf prefills the Sent version number only while a version is Sent', () => {
+        expect(recordSentNumberOf({ currentSentVersion: 1, fdaNumber: ' K263140 ' })).toBe('K263140')
+        expect(recordSentNumberOf({ currentSentVersion: 1, fdaNumber: null })).toBe('')
+        expect(recordSentNumberOf({ currentSentVersion: null, fdaNumber: 'K263140' })).toBe('')
+        expect(recordSentNumberOf(null)).toBe('')
+    })
+
+    it('recordSentNumberHelp reads only on a prefilled number', () => {
+        expect(recordSentNumberHelp({ currentSentVersion: 1, fdaNumber: 'K263140' }))
+            .toBe('Recorded on v1. Keep it when FDA filed this version under the same number; a blank field also keeps it.')
+        expect(recordSentNumberHelp({ currentSentVersion: 1, fdaNumber: null })).toBeNull()
+        expect(recordSentNumberHelp({ currentSentVersion: null, fdaNumber: 'K263140' })).toBeNull()
+        expect(recordSentNumberHelp(null)).toBeNull()
+    })
+
+    it('fdaNumberActLabel is Change once a number is recorded', () => {
+        expect(fdaNumberActLabel({ fdaNumber: 'K1' })).toBe('Change FDA number')
+        for (const n of [null, '', '   ']) expect(fdaNumberActLabel({ fdaNumber: n })).toBe('Add FDA number')
     })
 })

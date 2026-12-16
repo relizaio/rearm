@@ -173,6 +173,10 @@ describe('documentation: the package page and the organization list (FDAW-24)', 
         const s = section(page, '### The package page and the organization list')
         expect(s).toContain('/release/show/<release uuid>?tab=regulatory&kind=FDA_PREMARKET&version=2')
         expect(s).toContain('**version switcher**')
+        // FDAW-316 3.4: "(current)" is named for what it is, and the page says where it opens and what a Finalize does
+        expect(s).toContain('"(on file with FDA)"')
+        expect(s).toContain('a Finalize moves the page to the version it wrote')
+        expect(s).not.toContain('marked "(current)"')
         expect(s).toContain('**Attached documents**')
         expect(s).toContain('"No attached documents in this version"')
         expect(s).toContain('It lists only packages of components you can read')
@@ -187,6 +191,13 @@ describe('documentation: the package page and the organization list (FDAW-24)', 
         expect(api).toContain('`Release.discardedDrafts`')
         expect(page).toContain('the **timeline** lists every act of the package')
         expect(page).not.toContain('the **timeline** lists its sent, FDA number')
+    })
+
+    it('FDAW-317: the organization list says the sent day and the FDA number name an earlier version', () => {
+        const s = section(page, '### The package page and the organization list')
+        expect(s).toContain('The sent day shows only while a version is sent.')
+        expect(s).toContain('for example "2026-12-16 (v1)" and "K263140 (v1)"')
+        expect(s).toContain('for example "K263140 (v1, withdrawn)"')
     })
 
     it('FDAW-306: the timeline sentence says the Finalize line carries the second confirmation', () => {

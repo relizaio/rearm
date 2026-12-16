@@ -3,7 +3,7 @@ import { BULK_SET_SUPPORT_BY_SELECTOR, SELECTOR_OVER_CAP_TEXT, SUPPORT_BULK_SELE
     fetchSelectorCount, selectorCountText, selectorInput, selectorRelease, submitBySelector, validateSelector,
     BULK_SET_SUPPLIER_BY_SELECTOR, SUPPLIER_SELECTOR_FORM_OPTIONS, SUPPLIER_SELECTOR_OVER_CAP_TEXT, emptySupplierForm, emptySupplierSelectorChoice,
     SUPPLIER_SCOPE_OPTIONS, SUPPLIER_ORG_SCOPE_TEXT, SUPPLIER_SWEEP_EFFECT_TEXT,
-    submitSupplierBySelector, validateSupplierSweep, selectorNoMatchText, selectorSkipNote }
+    submitSupplierBySelector, validateSupplierSweep, selectorNoMatchText, selectorSkipNote, bulkConfirmLabel }
     from './bulkSelectorForm'
 import type { BulkSelectorChoice } from './bulkSelectorForm'
 import { emptyBulkForm } from './useBulkAttest'
@@ -270,6 +270,19 @@ describe('the supplier sweep', () => {
 
 // FDAW-171 T-7: the confirm stage at zero names the selector; above zero a skip note says what the count includes.
 describe('the confirm stage count lines (FDAW-171)', () => {
+    it('bulkConfirmLabel: no count at zero, singular at one (FDAW-319)', () => {
+        expect(bulkConfirmLabel('Assign to', 0)).toBe('Assign to components')
+        expect(bulkConfirmLabel('Assign to', null)).toBe('Assign to components')
+        expect(bulkConfirmLabel('Apply to', undefined)).toBe('Apply to components')
+        expect(bulkConfirmLabel('Attest', 1)).toBe('Attest 1 component')
+        expect(bulkConfirmLabel('Apply to', 1)).toBe('Apply to 1 component')
+        expect(bulkConfirmLabel('Assign to', 2)).toBe('Assign to 2 components')
+        expect(bulkConfirmLabel('Apply to', 1200)).toBe('Apply to 1200 components')
+        for (const l of [bulkConfirmLabel('Assign to', 0), bulkConfirmLabel('Assign to', null), bulkConfirmLabel('Apply to', undefined)]) {
+            expect(l).not.toMatch(/\d/)
+        }
+    })
+
     const type: BulkSelectorChoice = { form: 'TYPE', type: 'deb', namespace: '', scope: 'RELEASE' }
     const ns: BulkSelectorChoice = { form: 'NAMESPACE', type: 'deb', namespace: ' debian ', scope: 'RELEASE' }
 

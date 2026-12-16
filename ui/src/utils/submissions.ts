@@ -535,6 +535,28 @@ export function submissionSentActs (head: any): { recordSent: boolean, sentActs:
     return { recordSent: head?.state === 'FINAL', sentActs: head?.currentSentVersion != null }
 }
 
+/** FDAW-320: the head's recorded FDA number, trimmed; '' when none. */
+export function recordedFdaNumber (head: any): string {
+    return trimmed(head?.fdaNumber)
+}
+
+/** FDAW-320 3.1: the FDA number Record as sent starts with: the Sent version's, which a blank send keeps (server rule); '' when no version is Sent. */
+export function recordSentNumberOf (head: any): string {
+    return head?.currentSentVersion != null ? recordedFdaNumber(head) : ''
+}
+
+/** FDAW-320 3.1: the line under a prefilled FDA number field; null when nothing is prefilled. */
+export function recordSentNumberHelp (head: any): string | null {
+    const n = recordSentNumberOf(head)
+    if (!n) return null
+    return 'Recorded on v' + head.currentSentVersion + '. Keep it when FDA filed this version under the same number; a blank field also keeps it.'
+}
+
+/** FDAW-320 3.2: the label of the FDA number act: Change once a number is recorded. */
+export function fdaNumberActLabel (head: any): 'Add FDA number' | 'Change FDA number' {
+    return recordedFdaNumber(head) ? 'Change FDA number' : 'Add FDA number'
+}
+
 /** The lifecycles a submission may be created at: ASSEMBLED and above (the server decides again). */
 export const SUBMITTABLE_LIFECYCLES = ['ASSEMBLED', 'READY_TO_SHIP', 'GENERAL_AVAILABILITY', 'END_OF_MARKETING',
     'END_OF_DISTRIBUTION', 'END_OF_SUPPORT', 'END_OF_LIFE']
@@ -677,8 +699,8 @@ export function submissionPartsSummary (row: any): string {
 }
 
 /**
- * The version switcher's options (FDAW-24 3.4), newest first: `v<n> · <state text>`, and ` (current)` on the head's
- * current Sent version.
+ * The version switcher's options (FDAW-24 3.4), newest first: `v<n> · <state text>`, and ` (on file with FDA)` on the
+ * head's current Sent version (FDAW-316 3.3).
  */
 export function submissionVersionOptions (head: any): { label: string, value: number }[] {
     const versions: any[] = [...(head?.versions ?? [])].filter((v: any) => Number.isInteger(v?.version))
@@ -688,9 +710,26 @@ export function submissionVersionOptions (head: any): { label: string, value: nu
         const state = submissionVersionStateText(head, v)
         return {
             value: v.version,
-            label: 'v' + v.version + (state ? ' \u00b7 ' + state : '') + (v.version === head?.currentSentVersion ? ' (current)' : ''),
+            label: 'v' + v.version + (state ? ' \u00b7 ' + state : '') + (v.version === head?.currentSentVersion ? ' (on file with FDA)' : ''),
         }
     })
+}
+
+/**
+ * FDAW-316 3.2: the line under the switcher while an older version is shown, `Showing v<s>. The newest version is
+ * v<n> (<state text>).`, the parentheses left out when the head lists no state of v<n>; null when the shown version
+ * is the newest, or either is missing. The newest is the version at `head.latestVersion` when the head lists it, else
+ * the highest integer version listed.
+ */
+export function submissionNewerVersionText (head: any, shown: number | null | undefined): string | null {
+    if (shown == null) return null
+    const versions: any[] = (head?.versions ?? []).filter((v: any) => Number.isInteger(v?.version))
+    if (!versions.length) return null
+    const newest = versions.find((v: any) => v.version === head?.latestVersion)
+        ?? versions.reduce((a: any, b: any) => (b.version > a.version ? b : a))
+    if (newest.version === shown) return null
+    const state = submissionVersionStateText(head, newest)
+    return 'Showing v' + shown + '. The newest version is v' + newest.version + (state ? ' (' + state + ')' : '') + '.'
 }
 
 /**

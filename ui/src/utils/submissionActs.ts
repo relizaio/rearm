@@ -11,7 +11,7 @@ import { ref } from 'vue'
 import Swal from 'sweetalert2'
 import submissionQueries from './submissionQueries'
 import {
-    SubmissionNames, fdaNumberError, submissionActErrorText, submissionCancelConfirm, submissionReasonError, submissionWrittenText,
+    SubmissionNames, fdaNumberError, recordedFdaNumber, fdaNumberActLabel, submissionActErrorText, submissionCancelConfirm, submissionReasonError, submissionWrittenText,
 } from './submissions'
 import {
     CONFIRMATION_STATEMENT, STATEMENT_REQUIRED, draftConfirmConfirm, draftDiscardConfirm, draftFinalizeConfirm, draftReturnConfirm,
@@ -160,16 +160,23 @@ export function useSubmissionActs (deps: SubmissionActsDeps) {
         return answered ?? { ok: false, error: null }
     }
 
-    async function finalize (draft: any, names: SubmissionNames, secondConfirmer: boolean | null) {
-        await oneAtATime(async () => {
+    /**
+     * Finalize of a draft (FDAW-316 3.1): the version number the mutation wrote when it answered with a positive
+     * integer one; null when the dialog was dismissed, the mutation was refused, or no integer version came back.
+     */
+    async function finalize (draft: any, names: SubmissionNames, secondConfirmer: boolean | null): Promise<number | null> {
+        const written = await oneAtATime(async (): Promise<number | null> => {
             const expectedRevision = draft.revision
             const answer: any = await Swal.fire({ ...draftFinalizeConfirm(draft, names, secondConfirmer), icon: 'question',
                 ...statementInput() })
-            if (!answer?.isConfirmed) return
+            if (!answer?.isConfirmed) return null
             const result = await send(submissionQueries.FinalizeDraftGql, { draft: draft.uuid, expectedRevision }, 'finalizeDraft')
             if (result) Swal.fire({ titleText: 'Submission', text: submissionWrittenText(result), icon: 'success' })
             await deps.reload()
+            const n = result?.version?.version
+            return Number.isInteger(n) && n > 0 ? n : null
         })
+        return written ?? null
     }
 
     async function cancel (head: any, names: SubmissionNames) {
@@ -213,14 +220,21 @@ export function useSubmissionActs (deps: SubmissionActsDeps) {
     /** Add FDA number: one text input (the object form, no html), the number as typed after the strip. */
     async function addFdaNumber (head: any) {
         await oneAtATime(async () => {
-            const answer: any = await Swal.fire({ titleText: 'Add FDA number', text: 'The FDA number of the Sent version v'
-                + (head?.currentSentVersion ?? '') + '.', icon: 'question', input: 'text' as const, inputLabel: 'FDA number',
-            inputAttributes: { maxlength: '32' }, inputValidator: (v: string) => fdaNumberError(v, true), showCancelButton: true,
-            cancelButtonText: 'Cancel', confirmButtonText: 'Add FDA number' })
+            const current = recordedFdaNumber(head)
+            const label = fdaNumberActLabel(head)
+            const version = 'The FDA number of the Sent version v' + (head?.currentSentVersion ?? '')
+            const answer: any = await Swal.fire({ titleText: label, text: current
+                ? version + ' is ' + current + '. The new number replaces it; the timeline keeps the previous one.'
+                : version + '.', icon: 'question', input: 'text' as const, inputLabel: 'FDA number',
+            ...(current ? { inputValue: current } : {}),
+            inputAttributes: { maxlength: '32' },
+            inputValidator: (v: string) => fdaNumberError(v, true)
+                ?? (current && v.trim() === current ? 'This is the FDA number already recorded' : null),
+            showCancelButton: true, cancelButtonText: 'Cancel', confirmButtonText: label })
             if (!answer?.isConfirmed) return
             const result = await send(submissionQueries.AddFdaNumberGql, { submission: head.uuid, fdaNumber: reasonOf(answer.value),
                 reason: null }, 'addFdaNumber')
-            if (result) Swal.fire({ titleText: 'Submission', text: 'FDA number added.', icon: 'success' })
+            if (result) Swal.fire({ titleText: 'Submission', text: current ? 'FDA number changed.' : 'FDA number added.', icon: 'success' })
             await deps.reload()
         })
     }

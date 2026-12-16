@@ -47,10 +47,27 @@ function discardedText (discarded: any): string {
     return text
 }
 
+// FDAW-317 D-3: the word after the version of an FDA number kept from a version no longer on file with FDA
+const ENDED_VERSION_WORDS: Record<string, string> = { WITHDRAWN: 'withdrawn', SUPERSEDED: 'superseded' }
+
+/**
+ * FDAW-317: the versionStates entry the head's Sent day and FDA number belong to: the current Sent version's, else
+ * the highest entry with a sent day (a withdrawn or superseded version keeps its sent day), else null.
+ */
+function sentEntryOf (head: any): any {
+    const m = head?.currentSentVersion
+    if (Number.isInteger(m)) return submissionVersionStateOf(head, m) ?? { version: m }
+    let k: any = null
+    for (const e of head?.versionStates ?? []) {
+        if (Number.isInteger(e?.version) && submissionDayText(e?.sentDate) && (k == null || e.version > k.version)) k = e
+    }
+    return k
+}
+
 /**
  * One view row per served row (3.5's table): a head row shows its latest version and state (with the open draft of
  * the next version when there is one), a draft-only row its planned version and the draft's state, a discarded row
- * `Draft discarded` with who and why. The Sent day is the current Sent version's.
+ * `Draft discarded` with who and why. The Sent day is the current Sent version's; the Sent day and the FDA number name their version, `(v<k>)`, when it is earlier than the one the row shows, and an FDA number kept from a withdrawn or superseded version says so, `(v<k>, withdrawn)` (FDAW-317).
  */
 export function orgSubmissionRows (rows: any[] | null | undefined, org?: string | null): OrgSubmissionRowView[] {
     return (rows ?? []).map((r: any, i: number) => {
@@ -70,7 +87,13 @@ export function orgSubmissionRows (rows: any[] | null | undefined, org?: string 
         } else if (discarded) {
             stateText = discardedText(discarded)
         }
-        const sent = head ? submissionDayText(submissionVersionStateOf(head, head.currentSentVersion)?.sentDate) : ''
+        const m = head && Number.isInteger(head.currentSentVersion) ? head.currentSentVersion : null
+        const k = head ? sentEntryOf(head) : null
+        const earlier = k != null && k.version !== head.latestVersion
+        const day = m != null ? submissionDayText(k?.sentDate) : ''
+        const sentText = m == null ? '' : !earlier ? day : day ? day + ' (v' + m + ')' : 'v' + m
+        const word = earlier ? ENDED_VERSION_WORDS[k.state] : undefined
+        const fdaNumber = head?.fdaNumber ? head.fdaNumber + (earlier ? ' (v' + k.version + (word ? ', ' + word : '') + ')' : '') : ''
         return {
             key: (r?.release ?? '') + ':' + (r?.kind ?? '') + ':' + (discarded?.draft ?? 'package') + ':' + i,
             release: r?.release ?? '',
@@ -82,8 +105,8 @@ export function orgSubmissionRows (rows: any[] | null | undefined, org?: string 
             packageText: r?.kind ? packageKindLabel(r.kind) : 'Package',
             versionText,
             stateText,
-            sentText: sent,
-            fdaNumber: head?.fdaNumber ?? '',
+            sentText: sentText,
+            fdaNumber: fdaNumber,
             lastActivityText: submissionDateText(r?.lastActivity),
         }
     })

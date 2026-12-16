@@ -548,6 +548,10 @@ describe('ReleaseSubmissionsPanel: the newest version and the actors (FDAW-4)', 
             }
         })
         fire.mockResolvedValue({ isConfirmed: true, value: 1 })
+        // FDAW-316: the mutation answers the version it wrote (the draft's planned version), which the page now follows
+        let written = 1
+        mutate.mockImplementation(async () => ({ data: { finalizeDraft: { draft: null,
+            submission: { uuid: 's1', state: 'FINAL', latestVersion: written }, version: { version: written } } } }))
         const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
         expect(w.find('[data-testid="submission-latest-FDA_PREMARKET"]').exists()).toBe(false)
         heads = [{ ...HEADS[0], latestVersion: 1, versions: [v(1)] }]
@@ -559,6 +563,7 @@ describe('ReleaseSubmissionsPanel: the newest version and the actors (FDAW-4)', 
         expect(latest.find('[data-testid="submission-version-select-FDA_PREMARKET"]').text().trim()).toBe('v1')
         expect(latest.find('[data-testid="submission-parts-FDA_PREMARKET-1"]').exists()).toBe(true)
         drafts = [{ ...built, uuid: 'd2', submission: 's1', plannedVersion: 2 }]
+        written = 2
         await (w.findComponent(Panel).vm as any).read()
         await flushPromises()
         heads = [{ ...HEADS[0], latestVersion: 2, versions: [v(1), v(2)] }]
@@ -1410,6 +1415,7 @@ describe('ReleaseSubmissionsPanel: the Regulatory card (FDAW-10 row 18)', () => 
         withHeads(SENT_S1)
         const sent = await mountPanel({ kinds: ['FDA_PREMARKET'] })
         expect(actionIds(sent)).toEqual(['draft-start', ...SENT_ACTS])
+        expect(button(sent, 'submission-add-fda-number').text()).toBe('Add FDA number')
         const more = sent.findAllComponents({ name: 'Dropdown' }).find((c: any) => c.find('[data-testid="submission-more"]').exists())!
         expect(more.props('options')).toEqual([{ label: 'Withdraw', key: 'withdraw' }])
         expect(head(sent).find('[data-testid="submission-sent-line"]').exists()).toBe(false)
@@ -1421,12 +1427,14 @@ describe('ReleaseSubmissionsPanel: the Regulatory card (FDAW-10 row 18)', () => 
         withHeads(FINAL_OVER_SENT)
         const fin = await mountPanel({ kinds: ['FDA_PREMARKET'] })
         expect(actionIds(fin)).toEqual(['draft-start', 'submission-record-sent', 'submission-cancel', ...SENT_ACTS])
+        expect(button(fin, 'submission-add-fda-number').text()).toBe('Change FDA number')
         expect(head(fin).find('[data-testid="submission-sent-line"]').text()).toBe('v1 sent to FDA 2026-11-15 (K263456)')
         fin.unmount()
 
         withHeads(CANCELLED_OVER_SENT)
         const can = await mountPanel({ kinds: ['FDA_PREMARKET'] })
         expect(actionIds(can)).toEqual(['draft-start', ...SENT_ACTS])
+        expect(button(can, 'submission-add-fda-number').text()).toBe('Change FDA number')
         expect(head(can).find('[data-testid="submission-sent-line"]').text()).toBe('v1 sent to FDA 2026-11-15 (K263456)')
         can.unmount()
     })
@@ -1462,6 +1470,50 @@ describe('ReleaseSubmissionsPanel: the Regulatory card (FDAW-10 row 18)', () => 
             { submission: 's1', version: 2, sentDate: '2026-11-14', submissionType: 'DE_NOVO', fdaNumber: null }]])
         expect(w.find('[data-testid="submission-record-sent-form"]').exists()).toBe(false)
         w.unmount()
+    })
+
+    it('FDAW-320: Record as sent over an earlier Sent version starts with its FDA number and a blank clears to null', async () => {
+        withHeads(FINAL_OVER_SENT)
+        const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
+        await button(w, 'submission-record-sent').trigger('click')
+        await flushPromises()
+        expect((w.find('[data-testid="record-sent-number"] input').element as HTMLInputElement).value).toBe('K263456')
+        expect(w.find('[data-testid="record-sent-number-help"]').text())
+            .toBe('Recorded on v1. Keep it when FDA filed this version under the same number; a blank field also keeps it.')
+        selectOf(w, 'record-sent-type')!.vm.$emit('update:value', 'K510_TRADITIONAL')
+        await flushPromises()
+        await button(w, 'record-sent-confirm').trigger('click')
+        await flushPromises()
+        expect(mutate.mock.calls.map(c => [operation(c[0]), c[0].variables.fdaNumber, c[0].variables.version]))
+            .toEqual([['RecordSubmissionSent', 'K263456', 2]])
+        w.unmount()
+
+        mutate.mockClear()
+        const w2 = await mountPanel({ kinds: ['FDA_PREMARKET'] })
+        await button(w2, 'submission-record-sent').trigger('click')
+        await flushPromises()
+        selectOf(w2, 'record-sent-type')!.vm.$emit('update:value', 'K510_TRADITIONAL')
+        await w2.find('[data-testid="record-sent-number"] input').setValue('')
+        await flushPromises()
+        await button(w2, 'record-sent-confirm').trigger('click')
+        await flushPromises()
+        expect(mutate.mock.calls.map(c => [operation(c[0]), c[0].variables.fdaNumber, c[0].variables.version]))
+            .toEqual([['RecordSubmissionSent', null, 2]])
+        w2.unmount()
+    })
+
+    it('FDAW-320: Record as sent with no Sent version (first send, or a withdrawn one) starts empty with no help line', async () => {
+        const withdrawn = { ...FINAL_S1, currentSentVersion: null, fdaNumber: 'K263456',
+            versionStates: [{ ...ENTRY_1, state: 'WITHDRAWN', withdrawnDate: '2026-11-20' }, { version: 2, state: 'FINAL' }] }
+        for (const h of [FINAL_S1, withdrawn]) {
+            withHeads(h)
+            const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
+            await button(w, 'submission-record-sent').trigger('click')
+            await flushPromises()
+            expect((w.find('[data-testid="record-sent-number"] input').element as HTMLInputElement).value).toBe('')
+            expect(w.find('[data-testid="record-sent-number-help"]').exists()).toBe(false)
+            w.unmount()
+        }
     })
 
     it('a refused Record as sent keeps the form open', async () => {
@@ -1800,6 +1852,9 @@ describe('ReleaseSubmissionsPanel: the package page (FDAW-24 row 11)', () => {
     const D_GONE = 'dd000000-0000-4000-8000-000000000001'
     const SENT_OVER = { ...FINAL_S1, state: 'FINAL', currentSentVersion: 1, fdaNumber: 'K263456',
         versionStates: [{ version: 1, state: 'SENT', sentDate: '2026-11-03' }, { version: 2, state: 'FINAL' }] }
+    // T5: the same head with a confirmation on v2, so the line reads the confirmed text
+    const SENT_OVER_CONF = { ...SENT_OVER, versions: SENT_OVER.versions.map((x: any) => x.version === 2
+        ? { ...x, confirmations: [{ confirmedAt: '2026-11-13T06:07:08Z', confirmedBy: 'u1' }] } : x) }
 
     async function mountRouted (props: Record<string, any>) {
         const state = reactive({ routed: true, selectedKind: null as string | null, selectedVersion: null as number | null, ...props })
@@ -1825,7 +1880,8 @@ describe('ReleaseSubmissionsPanel: the package page (FDAW-24 row 11)', () => {
         expect(shown(w)).toBe(2)
         const labels = selectOf(w, 'submission-version-select-FDA_PREMARKET')!.props('options').map((o: any) => o.label)
         expect(labels[0]).toMatch(/^v2 · Final/)
-        expect(labels[1]).toBe('v1 · Sent to FDA 2026-11-03 (K263456) (current)')
+        expect(labels[1]).toBe('v1 · Sent to FDA 2026-11-03 (K263456) (on file with FDA)')
+        expect(w.find('[data-testid="submission-newer-version-FDA_PREMARKET"]').exists()).toBe(false)
         expect(block(w).find('[data-testid="submission-parts-FDA_PREMARKET-2"]').exists()).toBe(true)
         w.unmount()
     })
@@ -1853,6 +1909,98 @@ describe('ReleaseSubmissionsPanel: the package page (FDAW-24 row 11)', () => {
         expect(shown(w)).toBe(2)
         expect(panel.emitted('select-version')).toEqual([['FDA_PREMARKET', 1], ['FDA_PREMARKET', 2]])
         w.unmount()
+    })
+
+    it('FDAW-316 T5: a URL naming v1 shows the newest-version line and Show v2, which picks v2; the line is gone on v2', async () => {
+        install({ SubmissionsOfRelease: { data: { submissionsOfRelease: [SENT_OVER_CONF] } } })
+        const { w, state } = await mountRouted({ selectedKind: 'FDA_PREMARKET', selectedVersion: 1 })
+        expect(shown(w)).toBe(1)
+        const state2 = selectOf(w, 'submission-version-select-FDA_PREMARKET')!.props('options')[0].label.replace('v2 · ', '')
+        expect(state2).toBe('Final - not sent')
+        const line = w.find('[data-testid="submission-newer-version-FDA_PREMARKET"]')
+        expect(line.text().replace(/\s+/g, ' ')).toBe('Showing v1. The newest version is v2 (Final - not sent). Show v2')
+        await w.find('[data-testid="submission-show-newest-FDA_PREMARKET"]').trigger('click')
+        await flushPromises()
+        expect(w.findComponent(Panel).emitted('select-version')).toEqual([['FDA_PREMARKET', 2]])
+        state.selectedVersion = 2
+        await flushPromises()
+        expect(shown(w)).toBe(2)
+        expect(w.find('[data-testid="submission-newer-version-FDA_PREMARKET"]').exists()).toBe(false)
+        w.unmount()
+    })
+
+    describe('FDAW-316: Finalize follows the new version', () => {
+        const BUILT = { uuid: 'd1', org: 'o1', release: 'r1', component: 'c1', kind: 'FDA_PREMARKET', submission: 's1', state: 'EDITING',
+            revision: 7, plannedVersion: 2, startedAt: '2026-11-13T05:00:00Z', startedBy: { actor: 'u1', actorName: 'Ann' },
+            reasonCategory: 'FIRST_VERSION', reasonText: null, replaces: null, job: { state: 'BUILT', attempt: 1 },
+            build: { builtAt: '2026-11-13T06:07:08.123Z', releaseSbom: { version: 3 }, parts: [], diff: null }, confirmation: null,
+            changesSinceBuild: { count: 0, fingerprintEqual: true, movedLines: [] }, readiness: { ruleSetVersion: '1', rows: [] } }
+        let drafts: any[] = []
+        let head: any = null
+        const setup = () => {
+            drafts = [BUILT]
+            head = { ...FINAL_S1, latestVersion: 1, versions: [v(1)], currentSentVersion: 1,
+                versionStates: [{ version: 1, state: 'SENT', sentDate: '2026-11-03' }] }
+            fire.mockReset()
+            fire.mockResolvedValue({ isConfirmed: true, value: 1 })
+            install({ SubmissionsOfRelease: () => ({ data: { submissionsOfRelease: [head] } }),
+                ReleaseDrafts: () => ({ data: { release: { uuid: 'r1', drafts } } }) })
+        }
+        const reread = () => {
+            head = { ...FINAL_S1, latestVersion: 2, versions: [v(1), v(2)], currentSentVersion: 1,
+                versionStates: [{ version: 1, state: 'SENT', sentDate: '2026-11-03' }, { version: 2, state: 'FINAL' }] }
+            drafts = []
+        }
+
+        it('T6: from a URL on v1, a Finalize that wrote v2 emits select-version v2 and the page shows v2 once the URL follows', async () => {
+            setup()
+            mutate.mockImplementation(async () => {
+                reread()
+                return { data: { finalizeDraft: { draft: null, submission: { uuid: 's1', state: 'FINAL', latestVersion: 2 }, version: { version: 2 } } } }
+            })
+            const { w, state } = await mountRouted({ selectedKind: 'FDA_PREMARKET', selectedVersion: 1 })
+            expect(shown(w)).toBe(1)
+            await w.find('[data-testid="draft-finalize"]').trigger('click')
+            await flushPromises()
+            expect(w.findComponent(Panel).emitted('select-version')).toEqual([['FDA_PREMARKET', 2]])
+            state.selectedVersion = 2
+            await flushPromises()
+            expect(shown(w)).toBe(2)
+            expect(block(w).find('[data-testid="submission-parts-FDA_PREMARKET-2"]').exists()).toBe(true)
+            w.unmount()
+        })
+
+        it('T6: unrouted, after a Finalize v2 is shown', async () => {
+            setup()
+            mutate.mockImplementation(async () => {
+                reread()
+                return { data: { finalizeDraft: { draft: null, submission: { uuid: 's1', state: 'FINAL', latestVersion: 2 }, version: { version: 2 } } } }
+            })
+            const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
+            await w.find('[data-testid="draft-finalize"]').trigger('click')
+            await flushPromises()
+            expect(selectOf(w, 'submission-version-select-FDA_PREMARKET')!.props('value')).toBe(2)
+            w.unmount()
+        })
+
+        it('T7: a dismissed dialog or a refused mutation emits no select-version and v1 stays shown', async () => {
+            setup()
+            fire.mockResolvedValue({ isConfirmed: false })
+            const a = await mountRouted({ selectedKind: 'FDA_PREMARKET', selectedVersion: 1 })
+            await a.w.find('[data-testid="draft-finalize"]').trigger('click')
+            await flushPromises()
+            expect(a.w.findComponent(Panel).emitted('select-version')).toBeUndefined()
+            expect(shown(a.w)).toBe(1)
+            a.w.unmount()
+            fire.mockResolvedValue({ isConfirmed: true, value: 1 })
+            mutate.mockRejectedValue(new Error('refused'))
+            const b = await mountRouted({ selectedKind: 'FDA_PREMARKET', selectedVersion: 1 })
+            await b.w.find('[data-testid="draft-finalize"]').trigger('click')
+            await flushPromises()
+            expect(b.w.findComponent(Panel).emitted('select-version')).toBeUndefined()
+            expect(shown(b.w)).toBe(1)
+            b.w.unmount()
+        })
     })
 
     it('F-4: after a local pick of v1, a URL naming v2 shows v2', async () => {
