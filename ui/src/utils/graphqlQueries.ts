@@ -337,6 +337,9 @@ const INSTANCE_TAIL_GQL_DATA = `
                 status
                 branch
                 release
+                componentDetails {
+                    name
+                }
             }
         }
         type
@@ -372,6 +375,17 @@ const INSTANCE_TAIL_GQL_DATA = `
         matchedRelease
         matchedReleaseDetails {
             version
+            parentReleases {
+                release
+                releaseDetails {
+                    uuid
+                    version
+                    componentDetails {
+                        uuid
+                        name
+                    }
+                }
+            }
         }
         namespace
         identifier
