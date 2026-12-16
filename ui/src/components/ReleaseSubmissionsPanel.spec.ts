@@ -1410,6 +1410,7 @@ describe('ReleaseSubmissionsPanel: the Regulatory card (FDAW-10 row 18)', () => 
         withHeads(SENT_S1)
         const sent = await mountPanel({ kinds: ['FDA_PREMARKET'] })
         expect(actionIds(sent)).toEqual(['draft-start', ...SENT_ACTS])
+        expect(button(sent, 'submission-add-fda-number').text()).toBe('Add FDA number')
         const more = sent.findAllComponents({ name: 'Dropdown' }).find((c: any) => c.find('[data-testid="submission-more"]').exists())!
         expect(more.props('options')).toEqual([{ label: 'Withdraw', key: 'withdraw' }])
         expect(head(sent).find('[data-testid="submission-sent-line"]').exists()).toBe(false)
@@ -1421,12 +1422,14 @@ describe('ReleaseSubmissionsPanel: the Regulatory card (FDAW-10 row 18)', () => 
         withHeads(FINAL_OVER_SENT)
         const fin = await mountPanel({ kinds: ['FDA_PREMARKET'] })
         expect(actionIds(fin)).toEqual(['draft-start', 'submission-record-sent', 'submission-cancel', ...SENT_ACTS])
+        expect(button(fin, 'submission-add-fda-number').text()).toBe('Change FDA number')
         expect(head(fin).find('[data-testid="submission-sent-line"]').text()).toBe('v1 sent to FDA 2026-11-15 (K263456)')
         fin.unmount()
 
         withHeads(CANCELLED_OVER_SENT)
         const can = await mountPanel({ kinds: ['FDA_PREMARKET'] })
         expect(actionIds(can)).toEqual(['draft-start', ...SENT_ACTS])
+        expect(button(can, 'submission-add-fda-number').text()).toBe('Change FDA number')
         expect(head(can).find('[data-testid="submission-sent-line"]').text()).toBe('v1 sent to FDA 2026-11-15 (K263456)')
         can.unmount()
     })
@@ -1462,6 +1465,50 @@ describe('ReleaseSubmissionsPanel: the Regulatory card (FDAW-10 row 18)', () => 
             { submission: 's1', version: 2, sentDate: '2026-11-14', submissionType: 'DE_NOVO', fdaNumber: null }]])
         expect(w.find('[data-testid="submission-record-sent-form"]').exists()).toBe(false)
         w.unmount()
+    })
+
+    it('FDAW-320: Record as sent over an earlier Sent version starts with its FDA number and a blank clears to null', async () => {
+        withHeads(FINAL_OVER_SENT)
+        const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
+        await button(w, 'submission-record-sent').trigger('click')
+        await flushPromises()
+        expect((w.find('[data-testid="record-sent-number"] input').element as HTMLInputElement).value).toBe('K263456')
+        expect(w.find('[data-testid="record-sent-number-help"]').text())
+            .toBe('Recorded on v1. Keep it when FDA filed this version under the same number; a blank field also keeps it.')
+        selectOf(w, 'record-sent-type')!.vm.$emit('update:value', 'K510_TRADITIONAL')
+        await flushPromises()
+        await button(w, 'record-sent-confirm').trigger('click')
+        await flushPromises()
+        expect(mutate.mock.calls.map(c => [operation(c[0]), c[0].variables.fdaNumber, c[0].variables.version]))
+            .toEqual([['RecordSubmissionSent', 'K263456', 2]])
+        w.unmount()
+
+        mutate.mockClear()
+        const w2 = await mountPanel({ kinds: ['FDA_PREMARKET'] })
+        await button(w2, 'submission-record-sent').trigger('click')
+        await flushPromises()
+        selectOf(w2, 'record-sent-type')!.vm.$emit('update:value', 'K510_TRADITIONAL')
+        await w2.find('[data-testid="record-sent-number"] input').setValue('')
+        await flushPromises()
+        await button(w2, 'record-sent-confirm').trigger('click')
+        await flushPromises()
+        expect(mutate.mock.calls.map(c => [operation(c[0]), c[0].variables.fdaNumber, c[0].variables.version]))
+            .toEqual([['RecordSubmissionSent', null, 2]])
+        w2.unmount()
+    })
+
+    it('FDAW-320: Record as sent with no Sent version (first send, or a withdrawn one) starts empty with no help line', async () => {
+        const withdrawn = { ...FINAL_S1, currentSentVersion: null, fdaNumber: 'K263456',
+            versionStates: [{ ...ENTRY_1, state: 'WITHDRAWN', withdrawnDate: '2026-11-20' }, { version: 2, state: 'FINAL' }] }
+        for (const h of [FINAL_S1, withdrawn]) {
+            withHeads(h)
+            const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
+            await button(w, 'submission-record-sent').trigger('click')
+            await flushPromises()
+            expect((w.find('[data-testid="record-sent-number"] input').element as HTMLInputElement).value).toBe('')
+            expect(w.find('[data-testid="record-sent-number-help"]').exists()).toBe(false)
+            w.unmount()
+        }
     })
 
     it('a refused Record as sent keeps the form open', async () => {
