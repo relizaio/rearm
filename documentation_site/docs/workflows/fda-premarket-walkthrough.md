@@ -43,7 +43,7 @@ ReARM keeps a record of review of each act: who did it, in which capacity, when,
 
 ## 8. Download, check and print
 
-On the version, **Download zip** gives the package as one zip. Its `internal/README.txt` holds the line that checks it; run it as [Checking a downloaded zip](./regulatory-packages#checking-a-downloaded-zip) says. **Print or save as PDF** hands the device support statement or the vulnerability assessment summary to the browser's print dialog; such a PDF is made by the browser and is not a part of the package. See [Downloading a version as one zip](./regulatory-packages#downloading-a-version-as-one-zip) and [Printing the statement and the summary](./regulatory-packages#printing-the-statement-and-the-summary). The zip holds the files ReARM made; the files it does not hold are named in its README.
+On the version, **Download zip** gives the package as one zip. Its `internal/README.txt` holds the line that checks it; run it as [Checking a downloaded zip](./regulatory-packages#checking-a-downloaded-zip) says. **Print or save as PDF** hands the device support statement, the vulnerability assessment summary, the cover summary, the justification for missing SBOM information or the SBOM methods statement to the browser's print dialog; such a PDF is made by the browser and is not a part of the package. See [Downloading a version as one zip](./regulatory-packages#downloading-a-version-as-one-zip) and [Printing the statement and the summary](./regulatory-packages#printing-the-statement-and-the-summary). The zip holds the files ReARM made; the files it does not hold are named in its README.
 
 ## 9. Record as sent, and after
 

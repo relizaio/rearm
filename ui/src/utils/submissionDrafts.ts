@@ -355,6 +355,21 @@ export function draftDiffSummary (diff: any): string {
     return 'Compared with version ' + n(diff.baseline?.version) + ': ' + n(diff.addedCount) + ' added, ' + n(diff.removedCount)
         + ' removed, ' + n(diff.changedCount) + ' with a changed version, ' + n(diff.supportChangedCount)
         + ' support changes, ' + findings
+        + (diff.valuesCompared === true ? ', ' + n(diff.valuesChangedCount) + ' value changes' : ', values not compared')
+}
+
+/** FDAW-21 3.5: one value change of the snapshot comparison, as its row reads. */
+export function valueChangeRow (c: any): string {
+    const key = String(c?.key ?? '')
+    const field = String(c?.field ?? '')
+    const before = c?.before ?? null
+    const after = c?.after ?? null
+    if (field === 'component' && before === null && after === 'applied') return key + ': values from ReARM, new in this version'
+    if (field === 'component' && before === 'applied' && after === null) return key + ': values from ReARM, not in this version'
+    if (before !== null || after !== null) {
+        return key + ': ' + field + ' (' + (before ?? 'none') + ' to ' + (after ?? 'none') + ')'
+    }
+    return key + ': ' + field
 }
 
 export interface DiffSection { key: string, title: string, count: number, rows: string[], more: number }
@@ -375,6 +390,9 @@ export function draftDiffSections (diff: any): DiffSection[] {
         section('support', 'Support changes', diff.supportChangedCount,
             list(diff.supportChanged).map(c => String(c?.key ?? '') + ': ' + String(c?.property ?? ''))),
     ]
+    if (diff.valuesCompared === true) {
+        out.push(section('values', 'Value changes', diff.valuesChangedCount, list(diff.valuesChanged).map(valueChangeRow)))
+    }
     if (diff.findingsCompared === true) {
         const finding = (f: any) => String(f?.vulnerabilityId ?? '') + (f?.affectedRef ? ' in ' + String(f.affectedRef) : '')
         out.push(section('findings-added', 'Findings added', diff.findingsAddedCount, list(diff.findingsAdded).map(finding)))

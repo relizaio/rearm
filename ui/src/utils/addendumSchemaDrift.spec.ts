@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { validate, parse, type GraphQLSchema } from 'graphql'
+import { validate, parse, type GraphQLSchema, type GraphQLObjectType } from 'graphql'
 import { ADDENDUM_PAGE_QUERY, ADDENDUM_RELEASE_QUERY, ADDENDUM_ORG_QUERY } from './addendumData'
+import { ADDITIVE_FIELD_MARKER, withoutAdditiveFields } from './graphqlDriftFallback'
 import { ceSchema, proSchema } from './schemaDriftSupport'
 
 /**
@@ -41,8 +42,9 @@ describe('the addendum documents', () => {
         expect(() => parse(doc.loc.source.body)).not.toThrow()
     })
 
-    it.each(DOCUMENTS)('%s: validates against the CE schema', (_name, doc) => {
-        expect(errorsAgainst(ceSchema, doc)).toEqual([])
+    // FDAW-21 3.4: the CE schema lags SbomComponent.supportRule, so the CE case validates the core documents
+    it.each(DOCUMENTS)('%s: validates against the CE schema without its additive fields', (_name, doc) => {
+        expect(errorsAgainst(ceSchema, withoutAdditiveFields(doc))).toEqual([])
     })
 
     /**
@@ -58,7 +60,25 @@ describe('the addendum documents', () => {
 describe('the addendum component selection', () => {
     const body = (ADDENDUM_PAGE_QUERY as any).loc.source.body as string
     it.each(['assertedBy', 'assertedByName', 'assessmentSource', 'supportBulkAct',
-        'endOfSupportUnknown { code bulkAct assertedBy assertedByName }'])('selects %s', field => {
+        'endOfSupportUnknown { code bulkAct assertedBy assertedByName }', 'supportRule { name version }'])('selects %s', field => {
         expect(body).toContain(field)
+    })
+})
+
+// FDAW-21 3.4: the one additive line of the page document, and the canary for the ce-sync
+describe('the supportRule line (FDAW-21)', () => {
+    const body = (ADDENDUM_PAGE_QUERY as any).loc.source.body as string
+
+    it('is the one #additive-field line of the page document, and the core document drops it', () => {
+        const marked = body.split('\n').filter(l => l.includes(ADDITIVE_FIELD_MARKER))
+        expect(marked).toHaveLength(1)
+        expect(marked[0]).toMatch(/supportRule \{ name version \} #additive-field$/)
+        expect((withoutAdditiveFields(ADDENDUM_PAGE_QUERY) as any).loc.source.body).not.toContain('supportRule')
+    })
+
+    it('validates on the CE schema in full exactly when CE serves SbomComponent.supportRule', () => {
+        const t = ceSchema.getType('SbomComponent') as GraphQLObjectType | undefined
+        const ceServes = Boolean(t && t.getFields().supportRule)
+        expect(errorsAgainst(ceSchema, ADDENDUM_PAGE_QUERY).length === 0).toBe(ceServes)
     })
 })
