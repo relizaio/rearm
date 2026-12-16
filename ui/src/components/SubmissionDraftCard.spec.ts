@@ -393,7 +393,7 @@ describe('SubmissionDraftCard: readiness (FDAW-16 row 14)', () => {
         expect((verbs(w)[0].element as HTMLButtonElement).disabled).toBe(false)
         expect(block(w).find('[data-testid="draft-readiness-org-write"]').exists()).toBe(false)
         await verbs(w)[0].trigger('click')
-        expect(card().emitted('fix')).toEqual([['ADD_SUPPLIERS', [], false]])
+        expect(card().emitted('fix')).toEqual([['ADD_SUPPLIERS', [], false, 'SBOM_SUPPLIER']])
         w.unmount()
     })
     it('FDAW-169 T-10: the Assess findings verb emits fix with the keys of its row and the truncation', async () => {
@@ -405,7 +405,7 @@ describe('SubmissionDraftCard: readiness (FDAW-16 row 14)', () => {
             isWritable: true, canWriteFindingAnalysis: true })
         expect(verbs(w).length).toBe(1)
         await verbs(w)[0].trigger('click')
-        expect(card().emitted('fix')).toEqual([['ASSESS_FINDINGS', ['CVE-1|pkg:npm/a@1|none', 'CVE-2||none'], true]])
+        expect(card().emitted('fix')).toEqual([['ASSESS_FINDINGS', ['CVE-1|pkg:npm/a@1|none', 'CVE-2||none'], true, 'VULN_FINDING_UNASSESSED']])
         w.unmount()
     })
     it('a reader: three rows and no button', async () => {

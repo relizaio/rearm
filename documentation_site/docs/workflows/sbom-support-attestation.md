@@ -8,7 +8,7 @@ Attesting, bulk attesting, vendored component descriptions, overlay rules and ha
 
 ## Where it is
 
-Everything below is on the release page, tab **BOM Components**, sub-tab **SBOM Components**, in the List view. Above the list a gauge shows how many components of the release have a support disclosure, and whether the organization's support disclosure export is on. The **Support** column shows each component's state. The filter beside the search box shows **All components**, **Support disclosed** or **Not disclosed**.
+Everything below is on the release page, tab **BOM Components**, sub-tab **SBOM Components**, in the List view, except [The Gaps view](#the-gaps-view), which is the third view beside List and Tree. Above the list a gauge shows how many components of the release have a support disclosure, and whether the organization's support disclosure export is on. The **Support** column shows each component's state. The filter beside the search box shows **All components**, **Support disclosed** or **Not disclosed**. While a group opened from the Gaps view is shown, a **Showing:** line above the list names it, and **Clear** returns to the whole list.
 
 An attestation belongs to the component (its canonical purl) in the organization, not to one release: it shows on every release that holds the component. So writing one needs organization write access (READ_WRITE or ADMIN on the organization). The controls show to anyone with write access on the release's component, and with component write but without organization write:
 
@@ -41,17 +41,29 @@ Two buttons above the list open **Bulk support assessment**:
 - **Attest all shown**, shown while the filter is **Not disclosed**;
 - **Bulk assessment**, always.
 
-Both need write access on the release's component, and show only in the List view.
+Both need write access on the release's component, and show only in the List view. While a group from the Gaps view is shown, they cover only that group's components, and the confirmation names the group.
 
 The dialog has three halves: **Support**, **Missing hashes** (see [Hash justifications](#hash-justifications)) and **Supplier**. In the Support half:
 
-- **Components**: **Shown components** (the components the current filter shows), **By ecosystem** (a purl type, for example `npm`) or **By namespace** (a purl type and namespace).
+- **Components**: **Shown components** (the components the current filter, search and Gaps group show), **By ecosystem** (a purl type, for example `npm`) or **By namespace** (a purl type and namespace).
 - **Scope**, for the two selector forms: **This release**, or **Whole organization (across the organization, every product)**.
 - The same fields as for one component, with **Reason for this sweep (audit only, never exported)**.
 
 **Review selection** counts what matches; the confirm button then reads **Attest N components** or **Apply to N components**. A selector that matches more than 1000 components is refused: narrow it by namespace or to this release, or use Shown components. Components that are already attested are skipped, not rewritten. **There is no bulk undo**: correcting a sweep means withdrawing each component on its own, and a withdrawn claim stays on the record. With **Shown components**, **Stop after this batch** stops a running sweep; the selector forms offer no stop. Running the same sweep again is safe.
 
 The **Supplier** half writes one supplier, by ecosystem or namespace, to every matching component of this release that has no supplier entered by a person or a rule, with **Assign to N components**. It offers **This release** only, and the release only selects the components: the supplier is set on each component for the whole organization, so it shows in every release and export that holds that component, and it replaces a supplier the SBOM states. The API refuses a supplier sweep without `releaseUuid`. For a supplier across the organization use an overlay rule: **Make it a rule** opens Organization Settings, tab SBOM Rules. A rule's supplier is used only where the SBOM states none, so it does not do what an organization-wide sweep did: to replace a supplier the SBOM states, run the sweep in a release that holds the component, or set it on the component (**Supplier and licence**).
+
+## The Gaps view
+
+**Gaps**, beside List and Tree, shows for the release how three facts were filled and what is still missing: **Support assessment**, **End of support** and **Supplier held in ReARM**. Each tab starts with a line such as "412 of 475 components have a support assessment: 380 by rule, 32 entered one by one. 63 have none." Below it, one row for each way the values were filled (each rule and version, with its state; each bulk assessment, with what it selected, its date and who ran it; entered one by one; for end of support, also from the supplier's SBOM or enrichment), and the components still missing the fact, grouped by ecosystem (purl type) and by namespace. A namespace list longer than 100 rows is cut, with a line that says how many components are left; show their ecosystem to page through them.
+
+Components classified Dev are counted on their own line. They are left out of the FDA package and TEA publications, and of the release SBOM export unless that export includes components classified Dev.
+
+**Show components** opens the List view with only that group's components, clears the search, and sets the filter to **Not disclosed** for a group without a support assessment (so **Attest all shown** covers exactly the group) and to **All components** otherwise. **Bulk assessment** and **Set supplier for this release** open Bulk support assessment with the group's ecosystem or namespace filled in. **Make a rule** opens Organization Settings, tab SBOM Rules, with a new rule's matcher filled in. These three need organization write; Show components needs only read access to the release.
+
+The supplier tab counts suppliers held in ReARM, not suppliers in the SBOM: ReARM does not record which components the uploaded SBOM names a supplier for. A supplier entered in ReARM, one by one or by the Supplier half, replaces the SBOM's; a rule's supplier is used only where the SBOM names none. The FDA package's supplier name check counts the suppliers the SBOM itself names.
+
+On a draft's readiness, **Assess support** (or **Review**) on the level of support row opens the Gaps view at Support assessment, and on the end-of-support date row at End of support. On the support claims row it opens Bulk support assessment, as before.
 
 ## Supplier and licence of one component
 

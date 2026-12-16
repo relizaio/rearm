@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { loadSbomComponentsPage } from './sbomComponentsQuery'
+import { SBOM_COMPONENTS_GAP_PAGE_QUERY, SBOM_COMPONENTS_PAGE_QUERY, loadSbomComponentsPage } from './sbomComponentsQuery'
 
 function clientReturning (page: any) {
     const query = vi.fn().mockResolvedValue({ data: { getReleaseSbomComponentsPage: page } })
@@ -87,5 +87,25 @@ describe('loadSbomComponentsPage', () => {
         const query = vi.fn().mockRejectedValue(new Error('unknown pagination cursor: abc'))
         await expect(loadSbomComponentsPage({ query } as any, 'rel-1', { after: 'abc' }))
             .rejects.toThrow('unknown pagination cursor')
+    })
+})
+
+// FDAW-22 row 15: with a gap, the Pro-only gap document and today's variables plus gap; without, today's exactly.
+describe('loadSbomComponentsPage with a gap', () => {
+    it('sends the gap document with the gap', async () => {
+        const { client, query } = clientReturning({ items: [], totalCount: 0, endCursor: null, hasMore: false })
+        const gap = { fact: 'SUPPORT_DATA' as const, kind: 'MISSING' as const, namespaceForm: 'TYPE' as const, type: 'npm' }
+        await loadSbomComponentsPage(client, 'rel-1', { attestation: 'UNATTESTED', gap })
+        expect(query.mock.calls[0][0].query).toBe(SBOM_COMPONENTS_GAP_PAGE_QUERY)
+        expect(query.mock.calls[0][0].variables).toEqual({
+            releaseUuid: 'rel-1', attestation: 'UNATTESTED', search: null, limit: 50, after: null, gap
+        })
+    })
+
+    it('a null gap sends the page document without a gap key', async () => {
+        const { client, query } = clientReturning({ items: [], totalCount: 0, endCursor: null, hasMore: false })
+        await loadSbomComponentsPage(client, 'rel-1', { gap: null })
+        expect(query.mock.calls[0][0].query).toBe(SBOM_COMPONENTS_PAGE_QUERY)
+        expect('gap' in query.mock.calls[0][0].variables).toBe(false)
     })
 })

@@ -44,6 +44,12 @@ describe('OrgSettings.vue wires the SBOM Rules tab', () => {
         expect(SOURCE).toContain("import OverlayRulesPanel from './OverlayRulesPanel.vue'")
     })
 
+    it('FDAW-22 3.6 item 7: passes the route query\'s rule prefill through rulePrefillFromQuery', () => {
+        const panel = pane().match(/<OverlayRulesPanel[^>]*\/>/)
+        expect(panel![0]).toContain(':prefill="rulePrefillFromQuery(route.query)"')
+        expect(SOURCE).toContain("import { rulePrefillFromQuery } from '@/utils/supportGaps'")
+    })
+
     it('lists sbomRules in neither adminOnlyTabs nor proOnlyTabs, and leaves adminOnlyTabs as it was', () => {
         expect(arrayOf('adminOnlyTabs')).not.toContain('sbomRules')
         expect(arrayOf('proOnlyTabs')).not.toContain('sbomRules')

@@ -313,6 +313,11 @@ export const NEEDS_TOO_MANY_TEXT = `This release has more than ${BULK_MAX_IDS} c
 export const NEEDS_ORG_SCOPE_NOTE = 'Listed for this release only. Review counts the matches across the organization.'
 export const NEEDS_SUPPLIER_NOTE = 'A supplier the uploaded SBOM already names is not checked here; the package\'s'
     + ' Supplier name check counts it.'
-export function needsShownNote (filterLabel: string): string {
+export function needsShownNote (filterLabel: string, gapLabel?: string | null): string {
+    // FDAW-22 3.7: under a Gaps group the table shows the group too
+    if (gapLabel) {
+        return `Shown components writes the rows the component table shows under its filter (${filterLabel}) and group`
+            + ` (${gapLabel}).`
+    }
     return `Shown components writes the rows the component table shows under its filter (${filterLabel}).`
 }

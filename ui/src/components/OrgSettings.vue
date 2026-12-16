@@ -1045,7 +1045,8 @@
             <!-- FDAW-61: the organisation's SBOM overlay rules. Every member may open it (read-only with the sentence
                  without organization write); in neither adminOnlyTabs nor proOnlyTabs, CE serves the rule wire. -->
             <n-tab-pane name="sbomRules" tab="SBOM Rules">
-                <OverlayRulesPanel :org-uuid="orgResolved" :can-write-org="canWriteOrgRules" />
+                <OverlayRulesPanel :org-uuid="orgResolved" :can-write-org="canWriteOrgRules"
+                    :prefill="rulePrefillFromQuery(route.query)" />
             </n-tab-pane>
             <n-tab-pane name="adminSettings" tab="Admin Settings" v-if="isOrgAdmin">
                 <!-- The organization-wide settings, one sub-tab per area (?adminTab=, like the Audit sub-tabs).
@@ -1617,6 +1618,7 @@ import SubmissionSecondConfirmerSetting from './SubmissionSecondConfirmerSetting
 import FdaPremarketSwitchSetting from './FdaPremarketSwitchSetting.vue'
 import RegistryHashSetting from './RegistryHashSetting.vue'
 import OverlayRulesPanel from './OverlayRulesPanel.vue'
+import { rulePrefillFromQuery } from '@/utils/supportGaps'
 import { orgRulesWrite } from '@/utils/overlayRules'
 import { useFdaPremarketSwitch } from '@/utils/fdaPremarketSwitch'
 import { regulatoryPackagesAvailable } from '@/utils/packageSettings'

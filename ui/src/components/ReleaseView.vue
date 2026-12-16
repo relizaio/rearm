@@ -922,6 +922,8 @@
                         </div>
                         <div style="font-size: 12px; margin-top: 6px;">
                             Filter <strong>{{ bulkAppliedLabel }}</strong><span
+                                v-if="bulkCollected.gap" data-testid="bulk-confirm-gap">, group
+                                <strong>{{ bulkCollected.gapLabel }}</strong></span><span
                                 v-if="bulkCollected.search">, search
                                 <strong>"{{ bulkCollected.search }}"</strong></span>.
                             There is no bulk undo.
@@ -2092,6 +2094,7 @@
                             <n-radio-group v-model:value="sbomViewMode" size="small" @update:value="handleSbomViewModeChange">
                                 <n-radio-button value="list" label="List" />
                                 <n-radio-button value="tree" label="Tree" />
+                                <n-radio-button value="gaps" label="Gaps" />
                             </n-radio-group>
                             <n-button
                                 v-if="isWritable"
@@ -2118,7 +2121,19 @@
                                 Collapse all
                             </n-button>
                         </n-space>
-                        <div v-if="sbomComponentsLoading && !sbomComponentsLoaded">
+                        <!-- FDAW-22 3.6 item 3a: the group the list is narrowed to, in every view mode until cleared -->
+                        <div v-if="sbomAppliedGapLabel" data-testid="sbom-gap-showing"
+                            style="display: flex; align-items: center; gap: 8px; margin-bottom: 8px;">
+                            <span>Showing: {{ sbomAppliedGapLabel }}</span>
+                            <n-button size="tiny" data-testid="sbom-gap-clear" @click="clearSbomGap">Clear</n-button>
+                        </div>
+                        <div v-if="sbomViewMode === 'gaps'" data-testid="sbom-gaps-view">
+                            <SupportGapEditor v-if="updatedRelease?.uuid" :release-uuid="updatedRelease.uuid"
+                                :can-write-org="canWriteOrg" :initial-fact="sbomGapsFact"
+                                @show-components="onGapShowComponents" @open-bulk="onGapOpenBulk"
+                                @open-rule="onGapOpenRule" />
+                        </div>
+                        <div v-else-if="sbomComponentsLoading && !sbomComponentsLoaded">
                             <n-spin size="medium" />
                             <p>Loading SBOM components...</p>
                         </div>
@@ -2135,7 +2150,10 @@
                                  would report an empty inventory for a release that has one. -->
                             <p v-if="sbomFilterIsActive">
                                 No components match this filter.
-                                <template v-if="sbomAppliedFilter === 'UNATTESTED'">
+                                <!-- FDAW-22: under a gap an empty page means the group emptied, not that every
+                                     component is disclosed -->
+                                <template v-if="sbomAppliedGap">{{ GAP_EMPTY_LIST_TEXT }}</template>
+                                <template v-else-if="sbomAppliedFilter === 'UNATTESTED'">
                                     Every component in this release has a support disclosure.
                                 </template>
                             </p>
@@ -2997,6 +3015,9 @@ import { coverageDisplay } from '@/utils/supportCoverageDisplay'
 import type { CoverageDisplay } from '@/utils/supportCoverageDisplay'
 import { useBulkAttest, validateBulkInput, emptyBulkForm, groupNotWritten, bulkSupportVariables } from '@/utils/useBulkAttest'
 import { hasOrgWrite, orgWriteSentence } from '@/utils/orgWrite'
+import { GAP_EMPTY_LIST_TEXT, attestationOf, chipLabel, ruleRouteOf, supportFixLanding } from '@/utils/supportGaps'
+import type { RulePrefill, SupportGapFact, SupportGapFilterInput, SupportGapGroup } from '@/utils/supportGaps'
+import SupportGapEditor from './SupportGapEditor.vue'
 import { canWriteFindingAnalysis } from '@/utils/assessmentFields'
 import { componentPageWritable } from '@/utils/componentWrite'
 import { SELECTOR_FORM_OPTIONS, SELECTOR_SCOPE_OPTIONS, SELECTOR_OVER_CAP_TEXT, emptySelectorChoice, fetchSelectorCount,
@@ -5765,12 +5786,15 @@ const sbomSearchQueryInput = sbomPaging.searchInput
 const sbomAttestationFilter = sbomPaging.filter
 const sbomAppliedFilter = sbomPaging.appliedFilter
 const sbomAppliedSearch = sbomPaging.appliedSearch
+// FDAW-22 3.6 item 3a: the gap group the rows on screen were fetched under, and its label
+const sbomAppliedGap = sbomPaging.appliedGap
+const sbomAppliedGapLabel = sbomPaging.appliedGapLabel
 
 // Labels key off the APPLIED filter, never the control: during the debounce and any
 // in-flight request they differ, and "3 matching" over unfiltered rows is a claim about the
 // data that is not true yet.
 const sbomFilterIsActive: ComputedRef<boolean> = computed(
-    (): boolean => sbomAppliedFilter.value !== 'ALL' || !!sbomAppliedSearch.value)
+    (): boolean => sbomAppliedFilter.value !== 'ALL' || !!sbomAppliedSearch.value || sbomAppliedGap.value !== null)
 
 // Labels say what the filter MEANS for disclosure, not just the enum name: "Not disclosed"
 // is the operator's word for UNATTESTED, and it is the same population the coverage gauge
@@ -5823,10 +5847,13 @@ const bulkForm: BulkAttestInput = reactive(emptyBulkForm())
 interface BulkSelection extends Omit<BulkCollectResult, 'refused'> {
     filter: SupportAttestationFilter
     search: string
+    // FDAW-22: the gap group the walk ran under, and its label for the confirmation
+    gap: SupportGapFilterInput | null
+    gapLabel: string | null
 }
 
 const emptyBulkSelection = (): BulkSelection =>
-    ({ ids: [], backlogTotal: 0, sample: [], labels: {}, filter: 'UNATTESTED', search: '' })
+    ({ ids: [], backlogTotal: 0, sample: [], labels: {}, filter: 'UNATTESTED', search: '', gap: null, gapLabel: null })
 
 const bulkCollected: Ref<BulkSelection> = ref(emptyBulkSelection())
 const bulkResult: Ref<BulkOutcome | null> = ref(null)
@@ -5885,7 +5912,7 @@ const bulkSupportOtherLine: ComputedRef<string | null> = computed(() => (bulkNee
     ? otherSupportNeedLine(bulkSupportKind.value, bulkLevelNeedRows.value.length, bulkEosNeedRows.value.length)
     : null))
 const bulkSupportNeedsNote: ComputedRef<string | null> = computed(() => {
-    if (!isSelectorForm(bulkSelector)) return needsShownNote(filterLabel(sbomAppliedFilter.value))
+    if (!isSelectorForm(bulkSelector)) return needsShownNote(filterLabel(sbomAppliedFilter.value), sbomAppliedGapLabel.value)
     return bulkSelector.scope === 'ORGANIZATION' ? NEEDS_ORG_SCOPE_NOTE : null
 })
 const bulkSupplierNeeds = computed(() => {
@@ -5995,9 +6022,19 @@ function openBulkAttest (half: 'support' | 'hashes' | 'supplier' = 'support') {
  * A readiness row's verb from the draft card on the Regulatory tab (FDAW-16 3.8). Each opens the place that
  * fixes it; the write is that place's own, under its own right. The cover summary is the panel's prompt.
  */
-async function onReadinessFix (verb: string, keys: string[] = [], truncated = false) {
+async function onReadinessFix (verb: string, keys: string[] = [], truncated = false, rule = '') {
     if (verb === 'ADD_SUPPLIERS') openBulkAttest('supplier')
-    else if (verb === 'ASSESS_SUPPORT') openBulkAttest('support')
+    // FDAW-22 3.6 item 3b: the level and end-of-support rows open the Gaps view at their fact; the claims row and
+    // any other keep the dialog
+    else if (verb === 'ASSESS_SUPPORT') {
+        const landing = supportFixLanding(rule)
+        if (landing === 'DIALOG') openBulkAttest('support')
+        else {
+            sbomGapsFact.value = landing
+            sbomViewMode.value = 'gaps'
+            await goToSbomComponents()
+        }
+    }
     else if (verb === 'JUSTIFY_HASHES') openBulkAttest('hashes')
     else if (verb === 'DESCRIBE_VENDORED') {
         vendoredExpanded.value = ['unidentified']
@@ -6071,7 +6108,7 @@ async function collectBulkTargets () {
         return
     }
     const res = await bulk.collect(graphqlClient as any, updatedRelease.value.uuid,
-        sbomAppliedFilter.value, sbomAppliedSearch.value)
+        sbomAppliedFilter.value, sbomAppliedSearch.value, sbomAppliedGap.value)
     if (gen !== bulkGen) return
     if (res.refused) return
     // Pinned alongside the ids: the confirmation must describe -- and the write must use --
@@ -6079,7 +6116,8 @@ async function collectBulkTargets () {
     // the operator reads it.
     bulkCollected.value = {
         ids: res.ids, backlogTotal: res.backlogTotal, sample: res.sample, labels: res.labels,
-        filter: sbomAppliedFilter.value, search: sbomAppliedSearch.value
+        filter: sbomAppliedFilter.value, search: sbomAppliedSearch.value,
+        gap: sbomAppliedGap.value, gapLabel: sbomAppliedGapLabel.value
     }
     bulkStage.value = 'confirm'
 }
@@ -6778,7 +6816,31 @@ const sbomComponentsTableFields: DataTableColumns<any> = [
 // Tree view (Dependency-Track-style horizontal tree). Renders from root components
 // outward, lazily expanded per node. Cycles in the dependency graph are detected via
 // an ancestors set passed down through recursion and rendered as a leaf with a marker.
-const sbomViewMode: Ref<'list' | 'tree'> = ref('list')
+const sbomViewMode: Ref<'list' | 'tree' | 'gaps'> = ref('list')
+// FDAW-22: the Gaps view's tab; a readiness row sets it before switching to the view
+const sbomGapsFact: Ref<SupportGapFact> = ref('SUPPORT_DATA')
+
+/** FDAW-22 3.6 item 3a: the List view under one gap group. */
+function onGapShowComponents (fact: SupportGapFact, group: SupportGapGroup, filter: SupportGapFilterInput) {
+    sbomPaging.showGap(filter, attestationOf(fact, group), chipLabel(fact, group))
+    sbomViewMode.value = 'list'
+}
+
+function clearSbomGap () {
+    sbomPaging.clearGap()
+}
+
+/** The bulk dialog's half with the group's selector, so its own count, needs list and confirm texts run as today. */
+function onGapOpenBulk (half: 'support' | 'supplier', selector: { form: 'TYPE' | 'NAMESPACE', type: string, namespace: string }) {
+    openBulkAttest(half)
+    const target = half === 'supplier' ? bulkSupplierSelector : bulkSelector
+    Object.assign(target, { form: selector.form, type: selector.type, namespace: selector.namespace })
+}
+
+function onGapOpenRule (prefill: RulePrefill | null) {
+    const org = updatedRelease.value?.org || updatedRelease.value?.orgDetails?.uuid
+    if (org) router.push(ruleRouteOf(org, prefill))
+}
 const expandedTreeNodes: Ref<Set<string>> = ref(new Set())
 
 const sbomTreeRoots: ComputedRef<any[]> = computed((): any[] => {
@@ -6799,7 +6861,7 @@ const sbomTreeRoots: ComputedRef<any[]> = computed((): any[] => {
     return orphans.length ? orphans : all
 })
 
-async function handleSbomViewModeChange (mode: 'list' | 'tree') {
+async function handleSbomViewModeChange (mode: 'list' | 'tree' | 'gaps') {
     sbomViewMode.value = mode
     if (mode === 'tree') {
         await ensureSbomGraphLoaded()

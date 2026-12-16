@@ -1191,11 +1191,15 @@ describe('ReleaseSubmissionsPanel: the readiness verbs (FDAW-16 row 21, 3.8)', (
         expect((supplier!.element as HTMLButtonElement).disabled).toBe(false)
         await supplier!.trigger('click')
         await flushPromises()
-        expect(w.findComponent(Panel).emitted('fix')).toEqual([['ADD_SUPPLIERS', [], false]])
+        expect(w.findComponent(Panel).emitted('fix')).toEqual([['ADD_SUPPLIERS', [], false, 'SBOM_SUPPLIER']])
         // FDAW-169 T-10: the keys and the truncation the card sends come up with the verb
         w.findComponent({ name: 'SubmissionDraftCard' }).vm.$emit('fix', 'ASSESS_FINDINGS', ['CVE-1|pkg:npm/a@1|none'], true)
         await flushPromises()
-        expect(w.findComponent(Panel).emitted('fix')?.[1]).toEqual(['ASSESS_FINDINGS', ['CVE-1|pkg:npm/a@1|none'], true])
+        expect(w.findComponent(Panel).emitted('fix')?.[1]).toEqual(['ASSESS_FINDINGS', ['CVE-1|pkg:npm/a@1|none'], true, undefined])
+        // FDAW-22 3.6 item 3b: the card's rule goes up with the verb
+        w.findComponent({ name: 'SubmissionDraftCard' }).vm.$emit('fix', 'ASSESS_SUPPORT', [], false, 'SUPPORT_END_DATE')
+        await flushPromises()
+        expect(w.findComponent(Panel).emitted('fix')?.[2]).toEqual(['ASSESS_SUPPORT', [], false, 'SUPPORT_END_DATE'])
         expect(w.find('[data-testid="narrative-form"]').exists()).toBe(false)
         w.unmount()
         const product = await mountPanel({ kinds: ['FDA_PREMARKET'], orgNarrative: 'Org text' })

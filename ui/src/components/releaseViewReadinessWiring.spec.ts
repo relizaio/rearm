@@ -38,7 +38,9 @@ describe('the readiness verbs are wired into ReleaseView (FDAW-16 3.8)', () => {
     it('each verb opens its place: the bulk dialog on its half, or the vendored table', () => {
         const body = functionBody('onReadinessFix')
         expect(body).toMatch(/verb === 'ADD_SUPPLIERS'\) openBulkAttest\('supplier'\)/)
-        expect(body).toMatch(/verb === 'ASSESS_SUPPORT'\) openBulkAttest\('support'\)/)
+        // FDAW-22 3.6 item 3b: the support verb lands per rule; the claims row and any other keep the dialog
+        expect(body).toMatch(/verb === 'ASSESS_SUPPORT'\) \{\s*const landing = supportFixLanding\(rule\)\s*if \(landing === 'DIALOG'\) openBulkAttest\('support'\)/)
+        expect(body).toMatch(/sbomGapsFact\.value = landing\s*sbomViewMode\.value = 'gaps'\s*await goToSbomComponents\(\)/)
         expect(body).toMatch(/verb === 'JUSTIFY_HASHES'\) openBulkAttest\('hashes'\)/)
         expect(body).toMatch(/verb === 'DESCRIBE_VENDORED'\) \{\s*vendoredExpanded\.value = \['unidentified'\]\s*await goToSbomComponents\(\)/)
         expect(body).not.toContain('EDIT_COVER_SUMMARY')
@@ -58,7 +60,7 @@ describe('the readiness verbs are wired into ReleaseView (FDAW-16 3.8)', () => {
         const body = functionBody('onReadinessFix')
         expect(body).toMatch(/verb === 'ASSESS_FINDINGS' && updatedRelease\.value\?\.uuid\) \{\s*await viewDetailedVulnerabilitiesForRelease\(updatedRelease\.value\.uuid, '', '', \{ kevOnly: false, showSuppressed: true,\s*findingKeys: keys, findingKeysTruncated: truncated \}\)/)
         // FDAW-169 3.5: the row's item keys and their truncation come with the verb
-        expect(body).toMatch(/^async function onReadinessFix \(verb: string, keys: string\[\] = \[\], truncated = false\)/)
+        expect(body).toMatch(/^async function onReadinessFix \(verb: string, keys: string\[\] = \[\], truncated = false, rule = ''\)/)
         const opener = code.slice(code.indexOf('async function viewDetailedVulnerabilitiesForRelease('),
             code.indexOf('async function viewDetailedVulnerabilities('))
         expect(opener).toContain('currentShowSuppressed.value = !!opening.showSuppressed')
