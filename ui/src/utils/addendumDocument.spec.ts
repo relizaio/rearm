@@ -198,6 +198,9 @@ describe('the FDAW-14 columns', () => {
             .toBe('rule npm maintained v3 (bulk)')
         expect(source({ source: 'RULE' })).toBe('rule')
         expect(source({ source: 'RULE', ruleName: 'npm maintained', ruleVersion: null })).toBe('rule')
+        // only a RULE level names a rule: a manual or supplier level that still carries a rule ref prints its source alone
+        expect(source({ source: 'MANUAL', ruleName: 'npm maintained', ruleVersion: 3 })).toBe('manual')
+        expect(source({ source: 'SUPPLIER', ruleName: 'npm maintained', ruleVersion: 3 })).toBe('supplier')
     })
 
     it('reads the Asserted by grammar, the same five cases as the server', () => {

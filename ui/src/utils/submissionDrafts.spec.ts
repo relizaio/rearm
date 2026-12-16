@@ -208,6 +208,14 @@ describe('row 2 others', () => {
             'pkg:npm/a@1: description'] })
         expect(D.draftDiffSections({ ...VALUES, valuesCompared: false }).map(s => s.key)).not.toContain('values')
     })
+    it('(e3) both draft queries select the three value fields the summary and the section read (FDAW-21 3.5)', async () => {
+        const { print } = await import('graphql')
+        const { default: Q } = await import('./submissionQueries')
+        for (const q of [Q.DraftGql, Q.ReleaseDraftsGql]) {
+            const text = print(q).replace(/\s+/g, ' ')
+            expect(text).toContain('findingsRemovedCount valuesCompared valuesChanged { key field before after } valuesChangedCount }')
+        }
+    })
     it('(f) parts', () => {
         expect(D.draftPartRows(draft())).toEqual([
             { key: 'AGGREGATE_SBOM', label: 'Aggregate SBOM', size: 10, sha256: A64, sha256Short: 'aaaaaaaaaaaa', download: { uuid: U1, fallbackName: 'draft-v2-aggregate-sbom' } },
