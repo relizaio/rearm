@@ -54,7 +54,7 @@ const HINT_TEXT = 'Off for every subscription unless turned on here, including s
     + ' this switch. A filter never needs to exclude board document releases; turn this on and narrow with'
     + ' event.componentKind instead.'
 const CEL_HELP_TEXT = 'On release and approval events event.componentKind is the component\'s kind as a string:'
-    + ' GENERIC, HELM or BOARD_DOCUMENT, empty on events written before it existed; compare it with == or !=.'
+    + ' GENERIC, HELM, DOCUMENT or BOARD_DOCUMENT, empty on events written before it existed; compare it with == or !=.'
     + ' Board document releases are left out before this filter runs unless "Include board document releases"'
     + ' is on, so a filter never needs to exclude them; use it to narrow after opting in. A filter naming it on a'
     + ' subscription that also selects a non-release event type is refused at save unless guarded with'

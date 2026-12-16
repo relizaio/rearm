@@ -7,7 +7,8 @@ vi.mock('./graphql', () => ({ default: { query: vi.fn() } }))
 
 import {
     collectArtifactsForStatus, getReleaseScanStatus, isScanNotApplicable, showsScanBadge,
-    hasCompleteScanInputs, releaseBomScanState, scanBadgeBackground, ownNotScannableNote, NOT_SCANNABLE_GREY
+    hasCompleteScanInputs, releaseBomScanState, scanBadgeBackground, ownNotScannableNote, NOT_SCANNABLE_GREY,
+    ownFileNotScanned
 } from './releaseScanStatus'
 import { notScannableTitle, notScannableReleaseTitle, reasonLabel } from './artifactScanStatus'
 import { BOM_SCAN_STATES } from './celConditionBuilder'
@@ -107,6 +108,80 @@ describe('a board document is never scanned (RD4-11)', () => {
         expect(showsScanBadge({ kind: 'ready', label: '', title: '' })).toBe(false)
         for (const kind of ['scan-pending', 'dtrack-pending', 'enrichment-pending', 'rejected', 'not-scannable'] as const) {
             expect(showsScanBadge({ kind, label: '', title: '' })).toBe(true)
+        }
+    })
+})
+
+// --- TPF-308: a release of a DOCUMENT component. R1: whether it is scanned at all is the server's answer.
+// R2: its own BOM files are never submitted, so nothing waits on them. ---
+
+/** A DOCUMENT release that pins nothing, as the server serves it; the BOM is there so that no pending stage answers. */
+function documentRelease (kind = 'DOCUMENT', metrics: any = { dtrackFetchStatus: 'NOT_APPLICABLE', firstScanned: null }, enrichmentStatus = 'PENDING') {
+    return { componentDetails: { type: 'COMPONENT', kind }, metrics, artifactDetails: [{ type: 'BOM', enrichmentStatus, metrics: {} }] }
+}
+const NOT_COMPUTED = { dtrackFetchStatus: null, firstScanned: null }
+const COMPUTED = { firstScanned: '2026-12-01T00:00:00Z', lastScanned: '2026-12-01T00:00:00Z', critical: 2 }
+
+describe('a release of a DOCUMENT component (TPF-308)', () => {
+    // T-2610
+    it('is not applicable when the server says so, before any pending stage', () => {
+        expect(getReleaseScanStatus(documentRelease(), true).kind).toBe('not-applicable')
+    })
+    // T-2611
+    it('that pins and is not computed yet is scan-pending, not not-applicable and not dtrack-pending', () => {
+        expect(isScanNotApplicable(documentRelease('DOCUMENT', NOT_COMPUTED, 'COMPLETED'))).toBe(false)
+        expect(getReleaseScanStatus(documentRelease('DOCUMENT', NOT_COMPUTED, 'COMPLETED'), true).kind).toBe('scan-pending')
+        // control: the same fixture of a software component reaches the dtrack-pending stage
+        expect(getReleaseScanStatus(documentRelease('GENERIC', NOT_COMPUTED, 'COMPLETED'), true).kind).toBe('dtrack-pending')
+    })
+    // T-2612
+    it('that pins and is computed is ready, whatever its own BOM file says', () => {
+        expect(getReleaseScanStatus(documentRelease('DOCUMENT', COMPUTED, 'COMPLETED'), true).kind).toBe('ready')
+        expect(getReleaseScanStatus(documentRelease('GENERIC', COMPUTED, 'COMPLETED'), true).kind).toBe('dtrack-pending')
+    })
+    // T-2613
+    it('shows the enrichment of its own file as served', () => {
+        expect(getReleaseScanStatus(documentRelease('DOCUMENT', NOT_COMPUTED, 'PENDING'), true).kind).toBe('enrichment-pending')
+    })
+})
+
+describe('ownFileNotScanned (TPF-308, R2 for one file)', () => {
+    const NO_FACTS = [
+        { type: 'BOM' },
+        { type: 'BOM', metrics: {} },
+        { type: 'BOM', enrichmentStatus: 'PENDING', metrics: { firstScanned: null, lastScanned: null, dependencyTrackFullUri: null,
+            dtrackSubmissionFailed: false, notScannable: null, dtrackFetchStatus: null } }
+    ]
+    // T-2619
+    it('marks a BOM without any scan fact of a component that holds documents', () => {
+        for (const a of NO_FACTS) {
+            expect(ownFileNotScanned(a, { kind: 'DOCUMENT' })).toBe(true)
+            expect(ownFileNotScanned(a, { kind: 'BOARD_DOCUMENT' })).toBe(true)
+        }
+    })
+    it('marks nothing of another component: the kind decides', () => {
+        for (const a of NO_FACTS) {
+            expect(ownFileNotScanned(a, { kind: 'GENERIC' })).toBe(false)
+            expect(ownFileNotScanned(a, { kind: 'HELM' })).toBe(false)
+            expect(ownFileNotScanned(a, {})).toBe(false)
+            expect(ownFileNotScanned(a, null)).toBe(false)
+        }
+    })
+    it('marks no file of another type and no missing file', () => {
+        expect(ownFileNotScanned({ type: 'ATTESTATION', metrics: {} }, { kind: 'DOCUMENT' })).toBe(false)
+        expect(ownFileNotScanned(null, { kind: 'DOCUMENT' })).toBe(false)
+    })
+    it('keeps the server\'s statement for a file another release had scanned: each scan fact alone unmarks it', () => {
+        const facts: any[] = [
+            { firstScanned: '2026-12-01T00:00:00Z' },
+            { lastScanned: '2026-12-01T00:00:00Z' },
+            { dependencyTrackFullUri: 'https://dtrack.example/projects/p' },
+            { dtrackSubmissionFailed: true },
+            { notScannable: { reason: 'ONLY_ROOT', at: '2026-12-01T00:00:00Z', components: 1, root: 1, terminal: 0, unmatchable: 0 } },
+            { dtrackFetchStatus: 'FAILED' }
+        ]
+        for (const m of facts) {
+            expect(ownFileNotScanned({ type: 'BOM', metrics: m }, { kind: 'DOCUMENT' }), JSON.stringify(m)).toBe(false)
         }
     })
 })

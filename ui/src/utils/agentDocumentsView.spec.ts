@@ -130,9 +130,29 @@ describe('document surfaces', () => {
 
 // RD4-10, TPF-157: the most-recent-releases widget and the full page list software only.
 describe('the most-recent-releases lists send SOFTWARE_KINDS itself (RD4-10, TPF-157)', () => {
-    it('no function chooses the kinds, and the constant is every kind but BOARD_DOCUMENT', () => {
+    it('no function chooses the kinds, and the constant is the software kinds', () => {
         expect('recentReleasesKinds' in view).toBe(false)
         expect(view.SOFTWARE_KINDS).toEqual(['GENERIC', 'HELM'])
         expect(view.SOFTWARE_KINDS).not.toContain('BOARD_DOCUMENT')
+    })
+})
+
+// TPF-308 (T-2603): DOCUMENT components are listed in the component list and the perspective members dialog,
+// and their releases' own files are decided by kind; the board document page stays BOARD_DOCUMENT's.
+describe('the listed kinds and the kinds that hold documents', () => {
+    it('the component list names the software kinds and DOCUMENT, the software lists do not', () => {
+        expect(view.LISTED_COMPONENT_KINDS).toEqual(['GENERIC', 'HELM', 'DOCUMENT'])
+        expect(view.SOFTWARE_KINDS).toEqual(['GENERIC', 'HELM'])
+    })
+    it('holdsDocuments is true for DOCUMENT and BOARD_DOCUMENT only', () => {
+        expect(view.holdsDocuments({ kind: 'DOCUMENT' })).toBe(true)
+        expect(view.holdsDocuments({ kind: 'BOARD_DOCUMENT' })).toBe(true)
+        expect(view.holdsDocuments({ kind: 'GENERIC' })).toBe(false)
+        expect(view.holdsDocuments({ kind: 'HELM' })).toBe(false)
+        expect(view.holdsDocuments({})).toBe(false)
+        expect(view.holdsDocuments(null)).toBe(false)
+    })
+    it('a DOCUMENT component does not get the board document page', () => {
+        expect(isDocumentComponent({ kind: 'DOCUMENT' })).toBe(false)
     })
 })

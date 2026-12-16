@@ -37,6 +37,7 @@ function sidebar() {
           {text: 'Supply Chain Forensics', link: '/workflows/supply-chain-forensics'},
           {text: 'Exporting Compliance Artifacts', link: '/workflows/exporting-compliance-artifacts'},
           {text: 'SBOM Support Attestation', link: '/workflows/sbom-support-attestation'},
+          {text: 'Threat Models and System Models', link: '/workflows/threat-models'},
           {text: 'Regulatory Packages and Submissions', link: '/workflows/regulatory-packages'},
           {text: 'FDA premarket, start to finish', link: '/workflows/fda-premarket-walkthrough'},
           {text: 'Residual risk conclusion and update plan', link: '/workflows/fda-residual-risk-and-update-plan'},

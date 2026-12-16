@@ -1570,6 +1570,7 @@ import { organizationToCommit, supportInjectionFromSettings } from '@/utils/orgS
 import { SSO_USERS_WITHOUT_ROLE_OPTIONS, SsoUsersWithoutRole, ssoUsersWithoutRoleInput, ssoUsersWithoutRoleOf } from '@/utils/licenseSeats'
 import { addPerspectiveToComponent } from '@/utils/perspectiveMembership'
 import { inviteFailureText } from '@/utils/inviteUser'
+import { LISTED_COMPONENT_KINDS } from '@/utils/agentDocumentsView'
 import Swal, { SweetAlertOptions } from 'sweetalert2'
 import { Marked } from '@ts-stack/markdown'
 import gql from 'graphql-tag'
@@ -3120,8 +3121,8 @@ async function showPerspectiveComponentsModalFn(perspectiveUuid: string, perspec
     try {
         const response = await graphqlClient.query({
             query: gql`
-                query componentsOfPerspective($perspectiveUuid: ID!) {
-                    componentsOfPerspective(perspectiveUuid: $perspectiveUuid, kinds: [GENERIC, HELM]) {
+                query componentsOfPerspective($perspectiveUuid: ID!, $kinds: [ComponentKind]) {
+                    componentsOfPerspective(perspectiveUuid: $perspectiveUuid, kinds: $kinds) {
                         uuid
                         name
                         org
@@ -3132,7 +3133,9 @@ async function showPerspectiveComponentsModalFn(perspectiveUuid: string, perspec
                     }
                 }`,
             variables: {
-                perspectiveUuid: perspectiveUuid
+                perspectiveUuid: perspectiveUuid,
+                // The kinds the available list (the store's component list) holds, so that a member is never offered as available.
+                kinds: LISTED_COMPONENT_KINDS
             },
             fetchPolicy: 'no-cache'
         })
