@@ -39,7 +39,7 @@
                         :disabled="acts.busy.value" @click="acts.cancel(headOf(k), actNames)">Cancel</n-button>
                     <template v-if="submissionSentActs(headOf(k)).sentActs">
                         <n-button size="tiny" data-testid="submission-add-fda-number" :disabled="acts.busy.value"
-                            @click="acts.addFdaNumber(headOf(k))">Add FDA number</n-button>
+                            @click="acts.addFdaNumber(headOf(k))">{{ fdaNumberActLabel(headOf(k)) }}</n-button>
                         <n-button size="tiny" data-testid="submission-add-timeline" :disabled="acts.busy.value"
                             @click="openTimelineForm(k)">Add timeline entry</n-button>
                         <n-dropdown trigger="click" :options="MORE_OPTIONS" :disabled="acts.busy.value" @select="(key: string) => moreSelected(k, key)">
@@ -248,6 +248,7 @@
                             <n-input data-testid="record-sent-number" v-model:value="sentFields.fdaNumber" :maxlength="SUBMISSION_FDA_NUMBER_MAX"
                                 placeholder="FDA number (optional)" />
                         </n-form-item>
+                        <div v-if="recordSentNumberHelp(recordSentForm.head)" data-testid="record-sent-number-help" class="text-muted">{{ recordSentNumberHelp(recordSentForm.head) }}</div>
                         <div v-if="recordSentError" data-testid="record-sent-problem" class="text-muted">{{ recordSentError }}</div>
                     </div>
                 </n-form>
@@ -335,7 +336,7 @@ import {
     CREATE_LIFECYCLE_REASON, DRAFT_REASON_LABEL, DRAFT_REASON_TEXT_LABEL, FDA_DECISION_LABELS, FDA_SUBMISSION_TYPE_HELP,
     FDA_SUBMISSION_TYPE_LABELS, FIRST_VERSION_REASON, RECORD_SENT_TYPE_HELP, SUBMISSION_FDA_NUMBER_MAX,
     SUBMISSION_REASON_MAX, TIMELINE_ENTRY_KIND_LABELS, canCreateSubmission, localDayOf, manifestDownloadRef, recordSentProblem,
-    recordSentVariables, submissionActorText, submissionLastActWord, submissionSentActs, submissionSentLine,
+    recordSentVariables, recordSentNumberOf, recordSentNumberHelp, fdaNumberActLabel, submissionActorText, submissionLastActWord, submissionSentActs, submissionSentLine,
     submissionStateNote, submissionStateTagType, submissionStateText, packageTimelineLines, submissionVersionRows,
     submissionVersionOptions, submissionNewerVersionText, submissionPartGroups, submissionPartsSummary,
     submissionVersionStateText, timelineEntryProblem, timelineEntryVariables, withdrawSentProblem, withdrawSentVariables,
@@ -636,7 +637,7 @@ const timelineError = computed(() => timelineForm.value ? timelineEntryProblem(t
 const withdrawError = computed(() => withdrawForm.value ? withdrawSentProblem(withdrawForm.value.form) : null)
 
 function openRecordSentForm (kind: string) {
-    recordSentForm.value = reactive({ head: headOf(kind), form: { sentDate: localDayOf(Date.now()), submissionType: null, fdaNumber: '' } })
+    recordSentForm.value = reactive({ head: headOf(kind), form: { sentDate: localDayOf(Date.now()), submissionType: null, fdaNumber: recordSentNumberOf(headOf(kind)) } })
 }
 
 function openTimelineForm (kind: string) {
