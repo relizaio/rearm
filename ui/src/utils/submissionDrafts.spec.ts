@@ -172,8 +172,8 @@ describe('row 2 others', () => {
             supportChanged: [{ key: 'pkg:npm/c@2', property: 'reliza:support:level' }], supportChangedCount: 1,
             findingsCompared: true, findingsAdded: [{ vulnerabilityId: 'CVE-2026-0001', affectedRef: 'pkg:npm/c@2' }, { vulnerabilityId: 'CVE-2026-0002', affectedRef: null }],
             findingsAddedCount: 2, findingsRemoved: [], findingsRemovedCount: 3 }
-        expect(D.draftDiffSummary(DIFF)).toBe('Compared with version 1: 600 added, 0 removed, 1 with a changed version, 1 support changes, 5 findings changed')
-        expect(D.draftDiffSummary({ ...DIFF, findingsCompared: false })).toBe('Compared with version 1: 600 added, 0 removed, 1 with a changed version, 1 support changes, findings not compared')
+        expect(D.draftDiffSummary(DIFF)).toBe('Compared with version 1: 600 added, 0 removed, 1 with a changed version, 1 support changes, 5 findings changed, values not compared')
+        expect(D.draftDiffSummary({ ...DIFF, findingsCompared: false })).toBe('Compared with version 1: 600 added, 0 removed, 1 with a changed version, 1 support changes, findings not compared, values not compared')
         expect(D.draftDiffSections(DIFF)).toEqual([
             { key: 'added', title: 'Added', count: 600, rows: ['a 1.0', 'pkg:npm/' + HOSTILE + ' 2'], more: 598 },
             { key: 'removed', title: 'Removed', count: 0, rows: [], more: 0 },
@@ -187,6 +187,34 @@ describe('row 2 others', () => {
         expect(D.draftDiffSections({ ...DIFF, removed: [{ identity: 'pkg:npm/r', name: 'r', version: '9' }], removedCount: 0 })[1])
             .toEqual({ key: 'removed', title: 'Removed', count: 0, rows: ['r 9'], more: 0 })
         expect(D.draftDiffSections(null)).toEqual([])
+    })
+    it('(e2) value changes (FDAW-21 3.5)', () => {
+        const BASE = { baseline: { submission: 's0', version: 2 }, added: [], addedCount: 0, removed: [], removedCount: 0,
+            changed: [], changedCount: 0, supportChanged: [], supportChangedCount: 0, findingsCompared: true,
+            findingsAdded: [], findingsAddedCount: 0, findingsRemoved: [], findingsRemovedCount: 0 }
+        const VALUES = { ...BASE, valuesCompared: true, valuesChangedCount: 5, valuesChanged: [
+            { key: 'pkg:npm/n@1', field: 'component', before: null, after: 'applied' },
+            { key: 'pkg:npm/g@1', field: 'component', before: 'applied', after: null },
+            { key: 'pkg:npm/a@1', field: 'supplier', before: null, after: 'Acme [manual]' },
+            { key: 'pkg:npm/a@1', field: 'description', before: null, after: null }] }
+        expect(D.draftDiffSummary(VALUES)).toBe('Compared with version 2: 0 added, 0 removed, 0 with a changed version, 0 support changes, 0 findings changed, 5 value changes')
+        expect(D.draftDiffSummary({ ...BASE, valuesCompared: false })).toMatch(/, values not compared$/)
+        const sections = D.draftDiffSections(VALUES)
+        expect(sections.map(s => s.key)).toEqual(['added', 'removed', 'changed', 'support', 'values', 'findings-added', 'findings-removed'])
+        expect(sections[4]).toEqual({ key: 'values', title: 'Value changes', count: 5, more: 1, rows: [
+            'pkg:npm/n@1: values from ReARM, new in this version',
+            'pkg:npm/g@1: values from ReARM, not in this version',
+            'pkg:npm/a@1: supplier (none to Acme [manual])',
+            'pkg:npm/a@1: description'] })
+        expect(D.draftDiffSections({ ...VALUES, valuesCompared: false }).map(s => s.key)).not.toContain('values')
+    })
+    it('(e3) both draft queries select the three value fields the summary and the section read (FDAW-21 3.5)', async () => {
+        const { print } = await import('graphql')
+        const { default: Q } = await import('./submissionQueries')
+        for (const q of [Q.DraftGql, Q.ReleaseDraftsGql]) {
+            const text = print(q).replace(/\s+/g, ' ')
+            expect(text).toContain('findingsRemovedCount valuesCompared valuesChanged { key field before after } valuesChangedCount }')
+        }
     })
     it('(f) parts', () => {
         expect(D.draftPartRows(draft())).toEqual([

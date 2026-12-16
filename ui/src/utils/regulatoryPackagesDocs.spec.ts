@@ -114,7 +114,14 @@ describe('documentation: regulatory package downloads (FDAW-122)', () => {
         expect(page).toContain('ReARM renders no PDF.')
         // FDAW-17 3.10a: the summary prints too
         expect(page).toContain('- **PDF rendering of the addendum, the statement and the summary by ReARM.** Not planned, by operator decision.')
-        expect(page).toContain('| Download the zip of a version, a draft zip or the record of review; print the statement or the summary | The Artifact Download function')
+        // FDAW-21 3.6 items 6 to 8: every printable HTML document of a version
+        expect(page).toContain('| Download the zip of a version, a draft zip or the record of review; print an HTML document of a version | The Artifact Download function')
+        expect(page).not.toContain('print the statement or the summary |')
+        expect(page).toContain('The package page offers the browser\'s print dialog for the statement, the summary, the cover summary, the justification for missing SBOM information and the SBOM methods statement of a version')
+        expect(page).toContain('The package page can hand each of these documents of a version to the browser\'s print dialog')
+        // FDAW-21 3.6 items 1 and 2 (F-11, F-12)
+        expect(page).toContain('Not in it: the free text of an end-of-support unknown, milestone notes, the origin and the recorded name and version of a vendored component, and the properties ReARM derives from these values.')
+        expect(page).toContain('licence expressions the merge dropped in favour of the licence kept (reliza:license:dropped), and uploaded roots it folded into a release\'s component (reliza:export:foldedRoot)')
         // FDAW-24 3.10 (F-6): the sentence names the version switcher now
         expect(page).toContain('the version switcher (pick a version to see its files, its zip and record of review to download, its manifest')
         const log = section(exporting, '## Download Log')

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { resolveNarrative, toAddendumComponent, isLiveAttestation, collectAddendumData,
-    ADDENDUM_PAGE_QUERY, ADDENDUM_RELEASE_QUERY, ADDENDUM_ORG_QUERY,
+    ADDENDUM_PAGE_QUERY, ADDENDUM_PAGE_QUERY_CORE, ADDENDUM_RELEASE_QUERY, ADDENDUM_ORG_QUERY,
     ADDENDUM_MAX_COMPONENTS } from './addendumData'
 import { BULK_WALK_LIMIT } from './useBulkAttest'
 import { RELEASE_DISPLAYED_VERSION_QUERY } from './displayedVersion'
@@ -54,7 +54,7 @@ describe('toAddendumComponent', () => {
             levelOfSupport: 'actively maintained', levelOfSupportEnum: 'ACTIVELY_MAINTAINED',
             endOfSupportDate: '2030-01-01',
             justification: null, assessedAt: '2026-09-01T00:00:00Z',
-            source: null, bulk: false, endOfSupportUnknownCode: null, endOfSupportUnknownBulk: false,
+            source: null, bulk: false, ruleName: null, ruleVersion: null, endOfSupportUnknownCode: null, endOfSupportUnknownBulk: false,
             assertedByName: null, justifiedByName: null
         })
     })
@@ -112,7 +112,7 @@ function componentRow (i: number, state = 'ATTESTED') {
  * A client that answers each document. `pages` is consumed in order for the paged walk.
  */
 function fakeClient (opts: {
-    pages?: any[], release?: any, org?: any, coverage?: any, throwOn?: string
+    pages?: any[], release?: any, org?: any, coverage?: any, throwOn?: string, pageDrift?: boolean
 }) {
     const pages = [...(opts.pages || [])]
     return {
@@ -126,7 +126,11 @@ function fakeClient (opts: {
                 const o = 'org' in opts ? opts.org : { uuid: 'o1' }
                 return { data: { organizations: o ? [o] : [] } }
             }
-            if (query === ADDENDUM_PAGE_QUERY) {
+            if (opts.pageDrift && query === ADDENDUM_PAGE_QUERY) {
+                throw new Error("Validation error (FieldUndefined@[supportRule]) : Field 'supportRule' in type"
+                    + " 'SbomComponent' is undefined")
+            }
+            if (query === ADDENDUM_PAGE_QUERY || query === ADDENDUM_PAGE_QUERY_CORE) {
                 const page = pages.shift()
                 if (page === undefined) throw new Error('walked past the end of the fixture')
                 return { data: { getReleaseSbomComponentsPage: page } }
@@ -181,6 +185,29 @@ describe('collectAddendumData', () => {
         expect(res.ok).toBe(true)
         if (!res.ok) return
         expect(res.data.components.map(c => c.sbomComponentUuid)).toEqual(['sc-1', 'sc-2', 'sc-3'])
+    })
+
+    it('maps the rule that wrote the level, and null without one (FDAW-21 3.4)', () => {
+        const ruled = toAddendumComponent({ sbomComponentUuid: 's', component: { assessmentSource: 'RULE',
+            supportRule: { name: 'npm maintained', version: 2 } } })
+        expect([ruled.ruleName, ruled.ruleVersion]).toEqual(['npm maintained', 2])
+        const plain = toAddendumComponent({ sbomComponentUuid: 's', component: { assessmentSource: 'MANUAL' } })
+        expect([plain.ruleName, plain.ruleVersion]).toEqual([null, null])
+    })
+
+    it('answers from the core page document on a backend without supportRule, and stays there', async () => {
+        const client = fakeClient({
+            release: okRelease, org: okOrg, coverage: { total: 3, attested: 3 }, pageDrift: true,
+            pages: [
+                { items: [componentRow(1), componentRow(2)], totalCount: 3, endCursor: 'sc-2', hasMore: true },
+                { items: [componentRow(3)], totalCount: 3, endCursor: null, hasMore: false }
+            ]
+        })
+        const res = await collectAddendumData(client as any, 'r1', 'o1')
+        expect(res.ok).toBe(true)
+        const asked = client.query.mock.calls.map((c: any) => c[0].query)
+            .filter((q: any) => q === ADDENDUM_PAGE_QUERY || q === ADDENDUM_PAGE_QUERY_CORE)
+        expect(asked).toEqual([ADDENDUM_PAGE_QUERY, ADDENDUM_PAGE_QUERY_CORE, ADDENDUM_PAGE_QUERY_CORE])
     })
 
     it('walks with the same page size the bulk sweep uses', async () => {
