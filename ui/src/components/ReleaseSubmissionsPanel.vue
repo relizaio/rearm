@@ -55,7 +55,7 @@
                 :can-write-org="canWriteOrg" :can-write-finding-analysis="canWriteFindingAnalysis" :busy="acts.busy.value" :still-running="stillRunning(draftOf(k))" :names="actNames" :current-user="currentUser"
                 :lifecycle="lifecycle" :head="headOf(k)" @rebuild="acts.rebuild(draftOf(k))" @discard="acts.discard(draftOf(k), actNames)"
                 @confirm="acts.confirm(draftOf(k), actNames)" @return="acts.returnToEditing(draftOf(k), actNames)"
-                @finalize="acts.finalize(draftOf(k), actNames, secondConfirmer)" @refresh="read" @fix="(verb: string, keys?: string[], truncated?: boolean) => fix(k, verb, keys, truncated)"
+                @finalize="finalizeOf(k)" @refresh="read" @fix="(verb: string, keys?: string[], truncated?: boolean) => fix(k, verb, keys, truncated)"
                 :cover-summary-editable="needsNarrative(k)" @edit-reason="openReasonForm(k)"
                 @edit-documentation-level="openDocumentationLevelForm(k)" />
             <!-- The regulatory story of the head (FDAW-10 3.7): its sent, number, timeline, amend, supersede,
@@ -69,8 +69,8 @@
                 </div>
             </div>
             <!-- The selected version's parts, attached documents, downloads and manifest in the open (task FDAW-4, B13;
-                 FDAW-24 3.4): the version switcher picks it, the package URL names it, else the newest; after Finalize the
-                 re-read moves it to the new version. -->
+                 FDAW-24 3.4): the version switcher picks it, the package URL names it, else the
+                 newest; a Finalize moves it, and the URL, to the new version. -->
             <div v-if="shownVersionOf(k)" class="submission-latest" :data-testid="'submission-latest-' + k">
                 <div class="submission-version-switch">
                     <span class="submission-latest-heading">Version</span>
@@ -78,6 +78,12 @@
                         :options="submissionVersionOptions(headOf(k))" :value="shownVersionOf(k).version"
                         :consistent-menu-width="false" @update:value="(n: number) => pickVersion(k, n)" />
                 </div>
+                <p v-if="submissionNewerVersionText(headOf(k), shownVersionOf(k).version)" class="text-muted"
+                    :data-testid="'submission-newer-version-' + k">
+                    {{ submissionNewerVersionText(headOf(k), shownVersionOf(k).version) }}
+                    <n-button text type="primary" size="tiny" :data-testid="'submission-show-newest-' + k"
+                        @click="pickVersion(k, latestOf(k).version)">Show v{{ latestOf(k).version }}</n-button>
+                </p>
                 <VersionDetail :kind="k" :version="shownVersionOf(k)" />
             </div>
             <n-data-table v-if="headOf(k)" :data-testid="'submission-versions-' + k" :columns="versionColumns(k)"
@@ -331,7 +337,7 @@ import {
     SUBMISSION_REASON_MAX, TIMELINE_ENTRY_KIND_LABELS, canCreateSubmission, localDayOf, manifestDownloadRef, recordSentProblem,
     recordSentVariables, submissionActorText, submissionLastActWord, submissionSentActs, submissionSentLine,
     submissionStateNote, submissionStateTagType, submissionStateText, packageTimelineLines, submissionVersionRows,
-    submissionVersionOptions, submissionPartGroups, submissionPartsSummary,
+    submissionVersionOptions, submissionNewerVersionText, submissionPartGroups, submissionPartsSummary,
     submissionVersionStateText, timelineEntryProblem, timelineEntryVariables, withdrawSentProblem, withdrawSentVariables,
     componentTypeWord, type RecordSentForm, type TimelineEntryForm, type WithdrawSentForm,
 } from '@/utils/submissions'
@@ -743,6 +749,12 @@ function shownVersionOf (kind: string): any {
 function pickVersion (kind: string, version: number) {
     pickedVersion[kind] = version
     emit('select-version', kind, version)
+}
+
+/** Finalize of a kind's draft; on a written version the page shows it (FDAW-316 3.1), the URL included. */
+async function finalizeOf (kind: string) {
+    const n = await acts.finalize(draftOf(kind), actNames.value, secondConfirmer.value)
+    if (n != null && (headOf(kind)?.versions ?? []).some((v: any) => v?.version === n)) pickVersion(kind, n)
 }
 
 // F-4: a changed URL wins over an earlier pick (a link to another version of the same release shows that version).

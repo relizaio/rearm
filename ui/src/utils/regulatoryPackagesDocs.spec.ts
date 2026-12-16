@@ -173,6 +173,10 @@ describe('documentation: the package page and the organization list (FDAW-24)', 
         const s = section(page, '### The package page and the organization list')
         expect(s).toContain('/release/show/<release uuid>?tab=regulatory&kind=FDA_PREMARKET&version=2')
         expect(s).toContain('**version switcher**')
+        // FDAW-316 3.4: "(current)" is named for what it is, and the page says where it opens and what a Finalize does
+        expect(s).toContain('"(on file with FDA)"')
+        expect(s).toContain('a Finalize moves the page to the version it wrote')
+        expect(s).not.toContain('marked "(current)"')
         expect(s).toContain('**Attached documents**')
         expect(s).toContain('"No attached documents in this version"')
         expect(s).toContain('It lists only packages of components you can read')

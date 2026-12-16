@@ -160,16 +160,23 @@ export function useSubmissionActs (deps: SubmissionActsDeps) {
         return answered ?? { ok: false, error: null }
     }
 
-    async function finalize (draft: any, names: SubmissionNames, secondConfirmer: boolean | null) {
-        await oneAtATime(async () => {
+    /**
+     * Finalize of a draft (FDAW-316 3.1): the version number the mutation wrote when it answered with a positive
+     * integer one; null when the dialog was dismissed, the mutation was refused, or no integer version came back.
+     */
+    async function finalize (draft: any, names: SubmissionNames, secondConfirmer: boolean | null): Promise<number | null> {
+        const written = await oneAtATime(async (): Promise<number | null> => {
             const expectedRevision = draft.revision
             const answer: any = await Swal.fire({ ...draftFinalizeConfirm(draft, names, secondConfirmer), icon: 'question',
                 ...statementInput() })
-            if (!answer?.isConfirmed) return
+            if (!answer?.isConfirmed) return null
             const result = await send(submissionQueries.FinalizeDraftGql, { draft: draft.uuid, expectedRevision }, 'finalizeDraft')
             if (result) Swal.fire({ titleText: 'Submission', text: submissionWrittenText(result), icon: 'success' })
             await deps.reload()
+            const n = result?.version?.version
+            return Number.isInteger(n) && n > 0 ? n : null
         })
+        return written ?? null
     }
 
     async function cancel (head: any, names: SubmissionNames) {
