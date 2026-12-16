@@ -14,6 +14,7 @@ import { withExpectedRevision } from '@/utils/componentRevision'
 import { productReleasePairs } from '@/utils/instanceReleasePosture'
 import VcsReposOfOrg from './components/VcsReposOfOrg.vue'
 import { namespaceOrDefault } from '@/utils/blankNamespace'
+import { dependencyInputs } from '@/utils/autoIntegrateInclusion'
 
 // Browser memory of the view choice; sibling of relizaOrgUuid / relizaPerspectiveUuid.
 const VIEW_STORAGE_KEY = 'relizaView'
@@ -1262,18 +1263,7 @@ const storeObject : any = {
             return response.data.release?.inProducts || []
         },
         async updateBranch (context: any, brProps: any) {
-            let dependencies = []
-            if (brProps.dependencies && brProps.dependencies.length) {
-                dependencies = brProps.dependencies.map((p: any) => {
-                    return {
-                        uuid: p.uuid,
-                        branch: p.branch,
-                        status: p.status,
-                        release: p.release,
-                        isFollowVersion: p.isFollowVersion
-                    }
-                })
-            }
+            const dependencies = dependencyInputs(brProps.dependencies)
             let dependencyPatterns = []
             if (brProps.dependencyPatterns && brProps.dependencyPatterns.length) {
                 dependencyPatterns = brProps.dependencyPatterns.map((p: any) => {

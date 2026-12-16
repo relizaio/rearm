@@ -1989,6 +1989,7 @@ const BRANCH_GQL_DATA = `
             version
         }
         isFollowVersion
+        autoIntegrateInclusion
     }
     dependencyPatterns {
         uuid
@@ -2015,6 +2016,7 @@ const BRANCH_GQL_DATA = `
             version
         }
         isFollowVersion
+        autoIntegrateInclusion
     }
     vcsRepositoryDetails {
         uuid
@@ -2343,7 +2345,7 @@ query FeatureSetsUsingComponent($componentUuid: ID!) {
         org
         type
         componentDetails { uuid name }
-        dependencies { status branch componentDetails { uuid } }
+        dependencies { status branch autoIntegrateInclusion componentDetails { uuid } }
         dependencyPatterns { pattern defaultStatus targetBranchName fallbackToBase }
     }
 }`
@@ -2356,7 +2358,7 @@ query FeatureSetsUsingBranch($branchUuid: ID!) {
         org
         type
         componentDetails { uuid name }
-        dependencies { status branch componentDetails { uuid } }
+        dependencies { status branch autoIntegrateInclusion componentDetails { uuid } }
         dependencyPatterns { pattern defaultStatus targetBranchName fallbackToBase }
     }
 }`

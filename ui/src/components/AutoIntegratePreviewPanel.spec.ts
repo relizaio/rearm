@@ -206,3 +206,19 @@ describe('AutoIntegratePreviewPanel (row 21)', () => {
         expect(r.find('b').exists()).toBe(false)
     })
 })
+
+// TPF-404 (T-6111): the row of an entry excluded from auto-integrate shows the server's note as it is.
+describe('AutoIntegratePreviewPanel: the excluded row (T-6111)', () => {
+    it('T-6111 an excluded REQUIRED row has its kind, its class, the note and the Release cell excluded', () => {
+        const cExcluded: AutoIntegrateDependencyRow = { component: { uuid: 'c9', name: 'store' }, branch: { uuid: 'b9', name: 'main' },
+            status: 'REQUIRED', source: 'NONE', release: null, note: 'excluded from auto-integrate' }
+        const w = open(ev({ outcome: 'WOULD_CREATE', dependencies: [c1, cExcluded] }))
+        expect(rows(w).map((r) => r.attributes('data-row-kind'))).toEqual(['release', 'excluded'])
+        const r = row(w, 'c9')
+        expect(r.classes()).toContain('autoIntegrateExcluded')
+        const cells = r.findAll('td')
+        expect(cells).toHaveLength(6)
+        expect(cells[4].text()).toBe('excluded')
+        expect(cells[5].text()).toBe('excluded from auto-integrate')
+    })
+})

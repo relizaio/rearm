@@ -491,6 +491,7 @@ import Swal from 'sweetalert2'
 import { splitDocumentDependencies } from '@/utils/agentDocumentsView'
 import { SwalData } from '@/utils/commonFunctions'
 import { useAutoIntegratePreview, triggerNotice } from '@/utils/autoIntegratePreview'
+import { AutoIntegrateInclusion, INCLUSION_COLUMN_TITLE, INCLUSION_HELP_TEXT, INCLUSION_OPTIONS, InclusionCellKind, effectiveInclusion, inclusionCell, manualEntryOf } from '@/utils/autoIntegrateInclusion'
 
 async function loadEnvironmentTypes (org: string) {
     let etypesResponse = await graphqlClient.query({
@@ -1052,6 +1053,7 @@ const editingStatus: Ref<string> = ref('')
 const editingBranch: Ref<string> = ref('')
 const editingRelease: Ref<string> = ref('')
 const editingFollowVersion: Ref<boolean> = ref(false)
+const editingAutoIntegrateInclusion: Ref<AutoIntegrateInclusion> = ref(AutoIntegrateInclusion.ENABLED)
 const componentBranches: Ref<any[]> = ref([])
 const branchReleases: Ref<any[]> = ref([])
 const dependenciesMarkedForDeletion: Ref<Set<string>> = ref(new Set())
@@ -1144,8 +1146,8 @@ const addedComponent = function (component: any) {
             return
         }
         
-        // Stage the new dependency instead of immediately saving
-        modifiedBranch.value.dependencies.push(component)
+        // Stage the new dependency instead of immediately saving; it is sent with an explicit yes
+        modifiedBranch.value.dependencies.push({ ...component, autoIntegrateInclusion: AutoIntegrateInclusion.ENABLED })
         
         // Mark as newly added for visual indication
         newlyAddedDependencies.value.add(component.uuid)
@@ -1194,6 +1196,7 @@ const addedComponent = function (component: any) {
             release: component.release || null,
             releaseDetails: releaseDetails,
             isFollowVersion: component.isFollowVersion || false,
+            autoIntegrateInclusion: AutoIntegrateInclusion.ENABLED,
             source: 'MANUAL'
         })
         
@@ -1685,6 +1688,39 @@ const effectiveDepTableFields: DataTableColumns<any> = [
         }
     },
     {
+        title: () => h('span', {
+            style: {
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px'
+            }
+        }, [
+            INCLUSION_COLUMN_TITLE,
+            h(NTooltip, { trigger: 'hover' }, {
+                trigger: () => h(NIcon, { size: 16, style: { cursor: 'help' } }, { default: () => h(QuestionMark) }),
+                default: () => h('div', { style: { maxWidth: '400px' } }, INCLUSION_HELP_TEXT)
+            })
+        ]),
+        key: 'autoIntegrateInclusion',
+        render: (row: any) => {
+            const cell = inclusionCell(row.autoIntegrateInclusion, editingRow.value === row.component?.uuid)
+            if (cell.kind === InclusionCellKind.SELECT) {
+                return h(NSelectComponent, {
+                    value: editingAutoIntegrateInclusion.value,
+                    'onUpdate:value': (value: AutoIntegrateInclusion) => {
+                        editingAutoIntegrateInclusion.value = value
+                    },
+                    options: INCLUSION_OPTIONS.map((o) => ({ label: o.label, value: o.value })),
+                    size: 'small'
+                })
+            }
+            if (cell.kind === InclusionCellKind.TAG) {
+                return h(NTag, { type: 'warning', size: 'small', title: cell.title }, () => cell.label)
+            }
+            return cell.label
+        }
+    },
+    {
         title: 'Source',
         key: 'source',
         render: (row: any) => {
@@ -1799,6 +1835,7 @@ const startEdit = async function(row: any) {
     editingBranch.value = row.branch?.uuid || ''
     editingRelease.value = row.releaseDetails?.uuid || row.release?.uuid || ''
     editingFollowVersion.value = row.isFollowVersion || false
+    editingAutoIntegrateInclusion.value = effectiveInclusion(row.autoIntegrateInclusion)
     
     // Fetch branches for this component
     if (row.component?.uuid) {
@@ -1817,6 +1854,7 @@ const cancelEdit = function() {
     editingBranch.value = ''
     editingRelease.value = ''
     editingFollowVersion.value = false
+    editingAutoIntegrateInclusion.value = AutoIntegrateInclusion.ENABLED
     componentBranches.value = []
     branchReleases.value = []
 }
@@ -1847,13 +1885,14 @@ const applyEditSilent = function(row: any) {
         }
     }
     
-    const manualDep: any = {
+    const manualDep: any = manualEntryOf({
         uuid: row.component.uuid,
         branch: editingBranch.value || row.branch?.uuid,
         status: editingStatus.value,
         release: editingRelease.value || null,
-        isFollowVersion: editingFollowVersion.value
-    }
+        isFollowVersion: editingFollowVersion.value,
+        autoIntegrateInclusion: editingAutoIntegrateInclusion.value
+    })
     
     if (existingIndex >= 0) {
         // Update existing manual dependency
@@ -1871,6 +1910,7 @@ const applyEditSilent = function(row: any) {
         // Update the effective dependency with the new values
         modifiedBranch.value.effectiveDependencies[effectiveDepIndex].status = editingStatus.value
         modifiedBranch.value.effectiveDependencies[effectiveDepIndex].isFollowVersion = editingFollowVersion.value
+        modifiedBranch.value.effectiveDependencies[effectiveDepIndex].autoIntegrateInclusion = editingAutoIntegrateInclusion.value
         
         // Update branch reference if changed
         if (editingBranch.value && editingBranch.value !== row.branch?.uuid) {
@@ -1907,6 +1947,7 @@ const applyEdit = function(row: any) {
     editingBranch.value = ''
     editingRelease.value = ''
     editingFollowVersion.value = false
+    editingAutoIntegrateInclusion.value = AutoIntegrateInclusion.ENABLED
     componentBranches.value = []
     branchReleases.value = []
 }

@@ -54,9 +54,11 @@ export const AUTO_INTEGRATE_LEGACY_MUTATION = gql`
         autoIntegrateFeatureSet(branchUuid: $branchUuid) { uuid version }
     }`
 
-/** The server's two fixed row sentences, compared whole (never parsed). */
+/** The server's fixed row sentences, compared whole (never parsed). */
 export const NOT_READABLE_NOTE = 'release not shown: you have no read permission on this component'
 export const FOREIGN_RELEASE_NOTE = 'release belongs to another organization and cannot be a parent'
+/** The note of an entry whose auto-integrate inclusion setting is no: it is not part of new product releases. */
+export const EXCLUDED_NOTE = 'excluded from auto-integrate'
 
 export type AutoIntegrateOutcome = 'WOULD_CREATE' | 'AUTO_INTEGRATE_DISABLED' | 'REQUIRED_DEPENDENCY_WITHOUT_RELEASE'
     | 'MATCHING_PRODUCT_RELEASE_EXISTS' | 'CREATE_FAILED'
@@ -70,7 +72,7 @@ export interface AutoIntegrateEvaluation {
     outcome: AutoIntegrateOutcome, existingRelease: AutoIntegrateReleaseRef | null, projectedVersion: string | null,
     dependencies: AutoIntegrateDependencyRow[], note: string | null
 }
-export type RowKind = 'release' | 'none' | 'ignored' | 'foreign' | 'redacted'
+export type RowKind = 'release' | 'none' | 'ignored' | 'foreign' | 'redacted' | 'excluded'
 export interface AutoIntegrateWords { branchFirstUpper?: string }
 export interface AutoIntegrateTriggerResult {
     release: { uuid: string, version: string } | null
@@ -120,6 +122,7 @@ export async function runAutoIntegrateLegacy (client: { mutate: Function }, bran
 /** The row's kind, decided by the note FIRST: the redaction sentence is the only reliable marker. */
 export function rowKind (row: AutoIntegrateDependencyRow): RowKind {
     if (row.note === NOT_READABLE_NOTE) return 'redacted'
+    if (row.note === EXCLUDED_NOTE) return 'excluded'
     if (row.release) return 'release'
     if (row.note === FOREIGN_RELEASE_NOTE) return 'foreign'
     if (row.status === 'IGNORED') return 'ignored'
@@ -157,13 +160,18 @@ export function releaseCellText (row: AutoIntegrateDependencyRow): string {
     case 'redacted': return 'not shown'
     case 'foreign': return 'another organization'
     case 'ignored': return 'ignored'
+    case 'excluded': return 'excluded'
     default: return 'none'
     }
 }
 
-/** REQUIRED rows without a release that the UI can name: a foreign one counts, a redacted one cannot be judged. */
+/**
+ * REQUIRED rows without a release that the UI can name: a foreign one counts, a redacted one cannot be judged,
+ * an excluded one does not block.
+ */
 export function blockingRows (ev: { dependencies: AutoIntegrateDependencyRow[] }): AutoIntegrateDependencyRow[] {
-    return (ev.dependencies || []).filter((r) => r.status === 'REQUIRED' && !r.release && rowKind(r) !== 'redacted')
+    return (ev.dependencies || []).filter((r) => r.status === 'REQUIRED' && !r.release
+        && rowKind(r) !== 'redacted' && rowKind(r) !== 'excluded')
 }
 
 export function hiddenRequiredRows (ev: { dependencies: AutoIntegrateDependencyRow[] }): AutoIntegrateDependencyRow[] {
@@ -189,7 +197,7 @@ export function outcomeLine (ev: AutoIntegrateEvaluation, words: AutoIntegrateWo
     const rows = ev.dependencies || []
     switch (ev.outcome) {
     case 'WOULD_CREATE': {
-        const n = rows.filter((r) => r.status !== 'IGNORED').length
+        const n = rows.filter((r) => r.status !== 'IGNORED' && rowKind(r) !== 'excluded').length
         return `A product release would be created now from ${n} ${dependencyNoun(n)}`
             + (ev.projectedVersion ? ` (projected version ${ev.projectedVersion})` : '') + '.'
     }
