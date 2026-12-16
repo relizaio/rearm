@@ -1805,6 +1805,9 @@ describe('ReleaseSubmissionsPanel: the package page (FDAW-24 row 11)', () => {
     const D_GONE = 'dd000000-0000-4000-8000-000000000001'
     const SENT_OVER = { ...FINAL_S1, state: 'FINAL', currentSentVersion: 1, fdaNumber: 'K263456',
         versionStates: [{ version: 1, state: 'SENT', sentDate: '2026-11-03' }, { version: 2, state: 'FINAL' }] }
+    // T5: the same head with a confirmation on v2, so the line reads the confirmed text
+    const SENT_OVER_CONF = { ...SENT_OVER, versions: SENT_OVER.versions.map((x: any) => x.version === 2
+        ? { ...x, confirmations: [{ confirmedAt: '2026-11-13T06:07:08Z', confirmedBy: 'u1' }] } : x) }
 
     async function mountRouted (props: Record<string, any>) {
         const state = reactive({ routed: true, selectedKind: null as string | null, selectedVersion: null as number | null, ...props })
@@ -1862,12 +1865,13 @@ describe('ReleaseSubmissionsPanel: the package page (FDAW-24 row 11)', () => {
     })
 
     it('FDAW-316 T5: a URL naming v1 shows the newest-version line and Show v2, which picks v2; the line is gone on v2', async () => {
+        install({ SubmissionsOfRelease: { data: { submissionsOfRelease: [SENT_OVER_CONF] } } })
         const { w, state } = await mountRouted({ selectedKind: 'FDA_PREMARKET', selectedVersion: 1 })
         expect(shown(w)).toBe(1)
         const state2 = selectOf(w, 'submission-version-select-FDA_PREMARKET')!.props('options')[0].label.replace('v2 · ', '')
-        expect(state2).toMatch(/^Final/)
+        expect(state2).toBe('Final - not sent')
         const line = w.find('[data-testid="submission-newer-version-FDA_PREMARKET"]')
-        expect(line.text().replace(/\s+/g, ' ')).toBe('Showing v1. The newest version is v2 (' + state2 + '). Show v2')
+        expect(line.text().replace(/\s+/g, ' ')).toBe('Showing v1. The newest version is v2 (Final - not sent). Show v2')
         await w.find('[data-testid="submission-show-newest-FDA_PREMARKET"]').trigger('click')
         await flushPromises()
         expect(w.findComponent(Panel).emitted('select-version')).toEqual([['FDA_PREMARKET', 2]])

@@ -626,12 +626,16 @@ describe('the package page (FDAW-24 row 10)', () => {
     })
 
     describe('submissionNewerVersionText (FDAW-316 3.2)', () => {
-        const head = { state: 'FINAL', latestVersion: 2, currentSentVersion: 1, versions: [{ version: 1 }, { version: 2 }],
+        const conf = [{ confirmedAt: '2026-11-13T06:07:08Z', confirmedBy: 'u1' }]
+        const head = { state: 'FINAL', latestVersion: 2, currentSentVersion: 1,
+            latest: { version: 2, confirmations: conf },
+            versions: [{ version: 1 }, { version: 2, confirmations: conf }],
             versionStates: [{ version: 1, state: 'SENT', sentDate: '2026-11-03' }, { version: 2, state: 'FINAL' }] }
         it('names the newest version and its state while an older one is shown', () => {
-            const state = M.submissionVersionOptions(head)[0].label.replace('v2 · ', '')
-            expect(M.submissionNewerVersionText(head, 1)).toBe('Showing v1. The newest version is v2 (' + state + ').')
-            expect(state).toMatch(/^Final/)
+            // v2 holds confirmations: the line carries the same text as the switcher option, never the no-record text
+            expect(M.submissionNewerVersionText(head, 1)).toBe('Showing v1. The newest version is v2 (Final - not sent).')
+            expect(M.submissionVersionOptions(head)[0].label).toBe('v2 \u00b7 Final - not sent')
+            expect(M.submissionNewerVersionText(head, 1)).not.toContain('no confirmation record')
         })
         it('is null for the newest version, a missing shown version or a missing head', () => {
             expect(M.submissionNewerVersionText(head, 2)).toBeNull()
