@@ -429,6 +429,17 @@ The manifest of version 1 of an `FDA_PREMARKET` submission of a component releas
       "digests": [{"alg": "SHA-256", "value": "<64 hex characters>"}]
     },
     {
+      "part": "METHODS_STATEMENT",
+      "requirement": "REQUIRED",
+      "outcome": "PRODUCED",
+      "artifact": "55555555-5555-4555-8555-555555555555",
+      "artifactVersion": "1",
+      "fileName": "Widget-Pro-1.2.0-rc1-fda-premarket-v1-methods-statement.html",
+      "mediaType": "text/html; charset=utf-8",
+      "size": 4120,
+      "digests": [{"alg": "SHA-256", "value": "<64 hex characters>"}]
+    },
+    {
       "part": "DEVICE_SUPPORT_STATEMENT",
       "requirement": "OPTIONAL",
       "outcome": "SKIPPED",
@@ -464,6 +475,17 @@ The manifest of version 1 of an `FDA_PREMARKET` submission of a component releas
       "fileName": "Widget-Pro-1.2.0-rc1-fda-premarket-v1-check-report.json",
       "mediaType": "application/json",
       "size": 18342,
+      "digests": [{"alg": "SHA-256", "value": "<64 hex characters>"}]
+    },
+    {
+      "part": "OVERLAY_SNAPSHOT",
+      "requirement": "REQUIRED",
+      "outcome": "PRODUCED",
+      "artifact": "55555555-5555-4555-8555-555555555555",
+      "artifactVersion": "1",
+      "fileName": "Widget-Pro-1.2.0-rc1-fda-premarket-v1-overlay-snapshot.json",
+      "mediaType": "application/json",
+      "size": 5634,
       "digests": [{"alg": "SHA-256", "value": "<64 hex characters>"}]
     }
   ]

@@ -247,4 +247,26 @@ describe('documentation: the zip names on the package page and the manifest exam
             'mediaType', 'digests', 'documentSerial', 'documentVersion'])
         for (const p of manifest.parts.filter((e: any) => 'size' in e)) expect([p.part, p.outcome]).toEqual([p.part, 'PRODUCED'])
     })
+
+    // FDAW-318 round 2 (T-1): FDAW-21 merged first, so the example carries METHODS_STATEMENT and OVERLAY_SNAPSHOT too.
+    it('the manifest example lists every part of the parts table in its order, each PRODUCED file with its suffix and media type', () => {
+        const rows = section(page, '## Package kinds and parts').split('\n')
+            .map(l => l.match(/^\| `([A-Z_]+)` \| `[A-Z]+` \| `[A-Z]+` \| ([^|]+) \| ([^|]+) \|/))
+            .filter((m): m is RegExpMatchArray => m !== null)
+            .map(m => ({ part: m[1], suffixes: [...m[2].matchAll(/`([^`]+)`/g)].map(x => x[1]),
+                mediaTypes: [...m[3].matchAll(/`([^`]+)`/g)].map(x => x[1]) }))
+        expect(rows.map(r => r.part)).toEqual(['AGGREGATE_SBOM', 'VDR', 'VEX', 'VULNERABILITY_ASSESSMENT', 'NARRATIVE',
+            'SUPPORT_ADDENDUM', 'MISSING_INFORMATION', 'METHODS_STATEMENT', 'DEVICE_SUPPORT_STATEMENT', 'RAW_ARTIFACTS',
+            'CHECK_REPORT', 'OVERLAY_SNAPSHOT'])
+        const manifest = JSON.parse(section(page, '### The manifest').match(/```json\n([\s\S]*?)\n```/)![1])
+        const order = manifest.parts.map((p: any) => p.part).filter((p: string, i: number, a: string[]) => i === 0 || a[i - 1] !== p)
+        expect(order).toEqual(rows.map(r => r.part))
+        for (const p of manifest.parts.filter((e: any) => e.outcome === 'PRODUCED')) {
+            const row = rows.find(r => r.part === p.part)!
+            expect(row.suffixes.some(x => p.fileName === 'Widget-Pro-1.2.0-rc1-fda-premarket-v1-' + x)).toBe(true)
+            expect(row.mediaTypes).toContain(p.mediaType)
+            expect(Object.keys(p)).toEqual(['part', 'requirement', 'outcome', 'artifact', 'artifactVersion', 'fileName',
+                'mediaType', 'size', 'digests', ...('documentSerial' in p ? ['documentSerial', 'documentVersion'] : [])])
+        }
+    })
 })
