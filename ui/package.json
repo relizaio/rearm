@@ -78,5 +78,11 @@
     "> 1%",
     "last 2 versions",
     "not dead"
-  ]
+  ],
+  "overrides": {
+    "js-beautify": {
+      "glob": "14.0.7",
+      "editorconfig": "4.0.3"
+    }
+  }
 }
