@@ -677,8 +677,8 @@ export function submissionPartsSummary (row: any): string {
 }
 
 /**
- * The version switcher's options (FDAW-24 3.4), newest first: `v<n> · <state text>`, and ` (current)` on the head's
- * current Sent version.
+ * The version switcher's options (FDAW-24 3.4), newest first: `v<n> · <state text>`, and ` (on file with FDA)` on the
+ * head's current Sent version (FDAW-316 3.3).
  */
 export function submissionVersionOptions (head: any): { label: string, value: number }[] {
     const versions: any[] = [...(head?.versions ?? [])].filter((v: any) => Number.isInteger(v?.version))
@@ -688,9 +688,26 @@ export function submissionVersionOptions (head: any): { label: string, value: nu
         const state = submissionVersionStateText(head, v)
         return {
             value: v.version,
-            label: 'v' + v.version + (state ? ' \u00b7 ' + state : '') + (v.version === head?.currentSentVersion ? ' (current)' : ''),
+            label: 'v' + v.version + (state ? ' \u00b7 ' + state : '') + (v.version === head?.currentSentVersion ? ' (on file with FDA)' : ''),
         }
     })
+}
+
+/**
+ * FDAW-316 3.2: the line under the switcher while an older version is shown, `Showing v<s>. The newest version is
+ * v<n> (<state text>).`, the parentheses left out when the head lists no state of v<n>; null when the shown version
+ * is the newest, or either is missing. The newest is the version at `head.latestVersion` when the head lists it, else
+ * the highest integer version listed.
+ */
+export function submissionNewerVersionText (head: any, shown: number | null | undefined): string | null {
+    if (shown == null) return null
+    const versions: any[] = (head?.versions ?? []).filter((v: any) => Number.isInteger(v?.version))
+    if (!versions.length) return null
+    const newest = versions.find((v: any) => v.version === head?.latestVersion)
+        ?? versions.reduce((a: any, b: any) => (b.version > a.version ? b : a))
+    if (newest.version === shown) return null
+    const state = submissionVersionStateText(head, newest)
+    return 'Showing v' + shown + '. The newest version is v' + newest.version + (state ? ' (' + state + ')' : '') + '.'
 }
 
 /**

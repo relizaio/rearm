@@ -80,7 +80,8 @@ describe('useSubmissionActs (FDAW-32 row 4)', () => {
             d.revision = 8
             return { isConfirmed: true, value: 1 }
         })
-        await acts().finalize(d, NAMES, false)
+        const written = await acts().finalize(d, NAMES, false)
+        expect(written).toBe(2)
         expect(mutate.mock.calls).toEqual([[{ mutation: Q.FinalizeDraftGql, variables: { draft: 'd1', expectedRevision: 7 } }]])
         expect(fire.mock.calls).toEqual([
             [{ ...D_.draftFinalizeConfirm(D(), NAMES, false), ...STATEMENT }],
@@ -94,10 +95,28 @@ describe('useSubmissionActs (FDAW-32 row 4)', () => {
 
     it('(b) a dismissed Finalize sends nothing and reloads nothing', async () => {
         fire.mockResolvedValueOnce({ isConfirmed: false })
-        await acts().finalize(D(), NAMES, false)
+        expect(await acts().finalize(D(), NAMES, false)).toBeNull()
         expect(mutate.mock.calls).toEqual([])
         expect(reload).not.toHaveBeenCalled()
         expect(fire).toHaveBeenCalledTimes(1)
+    })
+
+    it('(b2) FDAW-316: a refused Finalize, or an answer without a version, resolves to null; a second call while one runs sends nothing', async () => {
+        fire.mockResolvedValue({ isConfirmed: true, value: 1 })
+        mutate.mockRejectedValueOnce(new Error('refused'))
+        const a = acts()
+        expect(await a.finalize(D(), NAMES, false)).toBeNull()
+        expect(reload).toHaveBeenCalledTimes(1)
+        mutate.mockResolvedValueOnce({ data: { finalizeDraft: { submission: { uuid: 's1' } } } })
+        expect(await a.finalize(D(), NAMES, false)).toBeNull()
+        mutate.mockClear()
+        let release: (v: any) => void = () => {}
+        fire.mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
+        const first = a.finalize(D(), NAMES, false)
+        expect(await a.finalize(D(), NAMES, false)).toBeNull()
+        expect(mutate).not.toHaveBeenCalled()
+        release({ isConfirmed: false })
+        expect(await first).toBeNull()
     })
 
     it('(c) confirm sends the revision of the card', async () => {

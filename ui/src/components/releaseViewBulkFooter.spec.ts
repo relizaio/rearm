@@ -10,6 +10,7 @@ import { defineComponent, nextTick, ref } from 'vue'
 import { mount } from '@vue/test-utils'
 import { NButton, NSpace } from 'naive-ui'
 import { bulkFooter } from '@/utils/__fixtures__/bulkFooter'
+import { bulkConfirmLabel } from '@/utils/bulkSelectorForm'
 
 function mountFooter () {
     const ctx = {
@@ -29,6 +30,7 @@ function mountFooter () {
         bulkBackToCompose: vi.fn(),
         runBulkSupplier: vi.fn(),
         runBulkAttest: vi.fn(),
+        bulkConfirmLabel,
     }
     const w = mount(defineComponent({
         template: '<div data-testid="footer-host">' + bulkFooter().inner + '</div>',
@@ -46,10 +48,10 @@ describe('the bulk footer shows exactly the current stage and tab buttons (FDAW-
         const COMPOSE = ['Cancel', 'Review selection']
         const steps: [string, () => void, string[]][] = [
             ['supplier compose', () => {}, COMPOSE],
-            ['supplier confirm', () => { ctx.bulkStage.value = 'confirm' }, ['Cancel', 'Back', 'Assign to 0 components']],
+            ['supplier confirm', () => { ctx.bulkStage.value = 'confirm' }, ['Cancel', 'Back', 'Assign to components']],
             ['supplier back to compose', () => { ctx.bulkStage.value = 'compose' }, COMPOSE],
             ['support compose', () => { ctx.bulkTab.value = 'support' }, COMPOSE],
-            ['support confirm', () => { ctx.bulkStage.value = 'confirm' }, ['Cancel', 'Back', 'Apply to 0 components']],
+            ['support confirm', () => { ctx.bulkStage.value = 'confirm' }, ['Cancel', 'Back', 'Apply to components']],
             ['support back to compose', () => { ctx.bulkStage.value = 'compose' }, COMPOSE],
             ['missing hashes', () => { ctx.bulkTab.value = 'hashes' }, ['Cancel']],
             ['supplier again', () => { ctx.bulkTab.value = 'supplier' }, COMPOSE],
@@ -84,6 +86,47 @@ describe('the bulk footer shows exactly the current stage and tab buttons (FDAW-
         ctx.bulkStage.value = 'confirm'
         await nextTick()
         expect(buttons(w)).toEqual(['Cancel', 'Back', 'Attest 2 components'])
+        w.unmount()
+    })
+
+    it('the confirm buttons drop the count at zero and are singular at one (FDAW-319)', async () => {
+        const { w, ctx } = mountFooter()
+        const disabled = (id: string) => w.find(`[data-testid="${id}"]`).attributes('disabled') !== undefined
+        ctx.bulkStage.value = 'confirm'
+
+        ctx.bulkTab.value = 'supplier'
+        ctx.bulkSelectorCount.value = { matched: 0, overCap: false } as any
+        await nextTick()
+        expect(buttons(w)).toEqual(['Cancel', 'Back', 'Assign to components'])
+        expect(disabled('bulk-supplier-confirm')).toBe(true)
+        ctx.bulkSelectorCount.value = { matched: 1, overCap: false } as any
+        await nextTick()
+        expect(buttons(w)).toEqual(['Cancel', 'Back', 'Assign to 1 component'])
+        expect(disabled('bulk-supplier-confirm')).toBe(false)
+
+        ctx.bulkTab.value = 'support'
+        ctx.bulkSelector.value = { form: 'EXPLICIT' }
+        ctx.bulkCollected.value = { ids: [] }
+        await nextTick()
+        expect(buttons(w)).toEqual(['Cancel', 'Back', 'Attest components'])
+        expect(disabled('bulk-confirm')).toBe(true)
+        ctx.bulkCollected.value = { ids: ['a'] }
+        await nextTick()
+        expect(buttons(w)).toEqual(['Cancel', 'Back', 'Attest 1 component'])
+        expect(disabled('bulk-confirm')).toBe(false)
+
+        ctx.bulkSelector.value = { form: 'TYPE' }
+        ctx.bulkSelectorCount.value = { matched: 0, overCap: false } as any
+        await nextTick()
+        expect(buttons(w)).toEqual(['Cancel', 'Back', 'Apply to components'])
+        expect(disabled('bulk-confirm')).toBe(true)
+        ctx.bulkSelectorCount.value = { matched: 1, overCap: false } as any
+        await nextTick()
+        expect(buttons(w)).toEqual(['Cancel', 'Back', 'Apply to 1 component'])
+        expect(disabled('bulk-confirm')).toBe(false)
+        ctx.bulkSelectorCount.value = { matched: 3, overCap: false } as any
+        await nextTick()
+        expect(buttons(w)).toEqual(['Cancel', 'Back', 'Apply to 3 components'])
         w.unmount()
     })
 })

@@ -73,7 +73,10 @@ const refusal = ref<string | null>(null)
 
 const keyOf = (e: OrgAssessmentToConfirm) => e.orgAnalysis + '|' + e.entryAt
 const completeCount = computed(() => entries.value.filter(e => e.complete).length)
-const buttonText = computed(() => 'Confirm ' + selected.value.length + ' for this release')
+// FDAW-319: no count until a row is ticked; the button stays disabled at 0 (line 29)
+const buttonText = computed(() => selected.value.length === 0
+    ? 'Confirm for this release'
+    : 'Confirm ' + selected.value.length + ' for this release')
 const statement = computed(() => 'I confirm that each selected organization-wide assessment is true for '
     + (props.componentName ?? '') + ' ' + (props.releaseVersion ?? '')
     + '. ReARM records it as this release\'s assessment, under my name.')
@@ -120,7 +123,8 @@ async function confirm () {
             },
         })
         notification.success({
-            content: chosen.length + ' assessments confirmed for this release. Rebuild the draft to use them.',
+            content: (chosen.length === 1 ? '1 assessment' : chosen.length + ' assessments')
+                + ' confirmed for this release. Rebuild the draft to use them.',
             duration: 5000,
         })
         selected.value = []

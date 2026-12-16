@@ -246,7 +246,7 @@ The release History tab records each act as a row of scope SUBMISSION: ADDED whe
 
 The package page of a kind has its own address: `<your ReARM URL>/release/show/<release uuid>?tab=regulatory&kind=FDA_PREMARKET&version=2`. Opening it shows the release page on its Regulatory tab with that version picked; without `version` the newest version is shown, and a version the package does not have shows the newest too. Picking a version or another tab updates the address in place, so the address can be copied and shared, and the browser's Back button leaves the release.
 
-The **version switcher** above the version history picks the version shown: its files, its downloads, its manifest and its confirmations. Each choice reads the version and its state, and the version currently sent to FDA is marked "(current)". The Version cell of each history row picks that version too.
+The **version switcher** above the version history picks the version shown: its files, its downloads, its manifest and its confirmations. Each choice reads the version and its state, and the version on file with FDA (the one currently sent) is marked "(on file with FDA)". The page opens on the newest version unless its address names another. While an older version is shown, a line under the switcher names the newest one, with a button to show it, and a Finalize moves the page to the version it wrote. The Version cell of each history row picks that version too.
 
 **Attached documents** lists the documents the package references (the raw artifacts part) apart from the generated files, each with its file name, media type, size, SHA-256 and a download. A version without one says "No attached documents in this version", or why they were left out.
 

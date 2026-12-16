@@ -121,6 +121,16 @@ export function selectorNoMatchText (choice: BulkSelectorChoice, scope: BulkSele
 }
 
 /**
+ * A bulk confirm button's label (FDAW-319): no count at zero (the button is disabled then), "1 component" at one,
+ * "<n> components" from two. `verb` is the label's fixed head, e.g. "Assign to", "Attest", "Apply to".
+ */
+export function bulkConfirmLabel (verb: string, count: number | null | undefined): string {
+    const n = count ?? 0
+    if (!(n > 0)) return `${verb} components`
+    return `${verb} ${n} ${n === 1 ? 'component' : 'components'}`
+}
+
+/**
  * The grey line under a non-zero confirm count (FDAW-171 3.4, F-2): the server counts every non-root match,
  * so the line says what that number includes and what the sweep does with it.
  */

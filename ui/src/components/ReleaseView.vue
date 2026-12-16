@@ -1123,7 +1123,7 @@
                             :loading="bulk.submitting.value"
                             data-testid="bulk-supplier-confirm"
                             @click="runBulkSupplier">
-                            Assign to {{ bulkSelectorCount?.matched ?? 0 }} components</n-button>
+                            {{ bulkConfirmLabel('Assign to', bulkSelectorCount?.matched) }}</n-button>
                         <n-button v-if="bulkStage === 'confirm' && bulkTab !== 'supplier'" size="small" type="error"
                             :disabled="bulk.submitting.value || bulkErrors.length > 0
                                 || (bulkSelector.form === 'EXPLICIT' ? !bulkCollected.ids.length
@@ -1132,8 +1132,8 @@
                             data-testid="bulk-confirm"
                             @click="runBulkAttest">
                             <template v-if="bulkSelector.form === 'EXPLICIT'">
-                                Attest {{ bulkCollected.ids.length }} components</template>
-                            <template v-else>Apply to {{ bulkSelectorCount?.matched ?? 0 }} components</template>
+                                {{ bulkConfirmLabel('Attest', bulkCollected.ids.length) }}</template>
+                            <template v-else>{{ bulkConfirmLabel('Apply to', bulkSelectorCount?.matched) }}</template>
                         </n-button>
                         <n-button v-if="bulkStage === 'confirm' && bulk.submitting.value
                                 && bulkSelector.form === 'EXPLICIT'"
@@ -3003,7 +3003,7 @@ import { SELECTOR_FORM_OPTIONS, SELECTOR_SCOPE_OPTIONS, SELECTOR_OVER_CAP_TEXT, 
     isSelectorForm, selectorCountText, selectorLabel, selectorNoMatchText, selectorSkipNote, submitBySelector, validateSelector,
     SUPPLIER_SELECTOR_FORM_OPTIONS, SUPPLIER_SELECTOR_OVER_CAP_TEXT, SUPPLIER_SCOPE_OPTIONS, SUPPLIER_ORG_SCOPE_TEXT,
     SUPPLIER_SWEEP_EFFECT_TEXT, SUPPLIER_MAX_LENGTH, SUPPLIER_REASON_MAX_LENGTH, emptySupplierSelectorChoice,
-    emptySupplierForm, submitSupplierBySelector, validateSupplierSweep } from '@/utils/bulkSelectorForm'
+    emptySupplierForm, submitSupplierBySelector, validateSupplierSweep, bulkConfirmLabel } from '@/utils/bulkSelectorForm'
 import type { BulkSelectorChoice, BulkSupplierInput, SelectorCount } from '@/utils/bulkSelectorForm'
 import { OVERLAY_LICENCE_MAX_LENGTH, OVERLAY_REASON_MAX_LENGTH, OVERLAY_SUPPLIER_MAX_LENGTH, loadComponentOverlay,
     overlayEditorAccess, overlayFormOf, overlaySendsAnything, overlayVariables, saveComponentOverlay,
