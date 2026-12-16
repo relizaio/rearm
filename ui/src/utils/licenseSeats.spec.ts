@@ -24,7 +24,7 @@ describe('seatRefusalOf', () => {
 
     it('takes the first entry with the seat code and a known reason, message as is', () => {
         expect(seatRefusalOf([{ message: 'other' }, entry('OVER_LIMIT')])).toEqual({ reason: 'OVER_LIMIT', message: 'text OVER_LIMIT' })
-        for (const r of ['SEAT_FULL', 'OVER_LIMIT', 'NO_ROLE']) expect(seatRefusalOf([entry(r)])?.reason).toBe(r)
+        for (const r of ['SEAT_FULL', 'OVER_LIMIT', 'NO_ROLE', 'DEACTIVATED']) expect(seatRefusalOf([entry(r)])?.reason).toBe(r)
     })
 
     it('ignores another code, an unknown reason, and nothing at all', () => {
@@ -211,7 +211,7 @@ describe('license seat documents and enums vs the Pro schema (skipped without th
         expect(t.getValues().map(v => v.name)).toContain('LICENSE_SEAT_EVENT')
     })
 
-    it('the refusal reasons are the three kinds of the error contract', () => {
-        expect(Object.values(SeatRefusalReason)).toEqual(['SEAT_FULL', 'OVER_LIMIT', 'NO_ROLE'])
+    it('the refusal reasons are the kinds of the error contract', () => {
+        expect(Object.values(SeatRefusalReason)).toEqual(['SEAT_FULL', 'OVER_LIMIT', 'NO_ROLE', 'DEACTIVATED'])
     })
 })

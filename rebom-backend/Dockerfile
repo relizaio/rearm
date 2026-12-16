@@ -1,7 +1,7 @@
-# Node 26.12.1, the release the UI, landing and documentation images build on. Its binary needs
+# Node 26.14.0, the release the UI, landing and documentation images build on. Its binary needs
 # libatomic.so.1, so the plain alpine deliverable below installs libatomic (the TPF-80 risk 1
 # follow-up: node stayed on 26.7.0 until then).
-FROM node:26.12.1-alpine3.24@sha256:40cd011b55415bc894e45b02fdd5a5dfde056921b7d23a64c74f80497af48797 AS builder
+FROM node:26.14.0-alpine3.24@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS builder
 
 ARG TARGETARCH
 ARG TARGETOS
@@ -10,10 +10,11 @@ ARG TARGETOS
 # unpacked. To move it: change this value and both zip lines, with hashes from
 # <cdn>/rearm-download/<version>/sha256sums.txt (SCORE-7 design 3.5). The move needs an RO-1
 # correction, or once a release carries RO-1, a new entry for rebom-engine and rebom-tools
-# (FDAW-127). 26.12.2 is rearm-cli main 5c793b38 (rearm-cli#221: the scoring profile fda is named
-# fda-premarket, fda still accepted; FDA checker rule set 3). The release pin replaced the FDAW-111
-# source pin at promotion (decision 190c, FDAW-196). It is built on Go 1.26.11 (CVE-2026-97054) by
-# rearm-cli's digest-pinned Dockerfile.exec. Keep
+# (FDAW-127). 26.12.4 is rearm-cli main e7e6d244: the engine (merge-boms, score, FDA checker rule
+# set 3) is unchanged from 26.12.2 (rearm-cli#221: the scoring profile fda is named fda-premarket, fda
+# still accepted); it is built on Go 1.26.12 with golang.org/x/crypto v0.60.0 (rearm-cli#234, Go
+# standard library and x/crypto CVEs) by rearm-cli's digest-pinned Dockerfile.exec. The release pin
+# replaced the FDAW-111 source pin at promotion (decision 190c, FDAW-196). Keep
 # test/fixtures/score/full.justified.cdx.json equal to the release commit's
 # internal/bomscore/testdata/full.justified.cdx.json.
 # The engine checks in the builder's tools RUN fail the build on another version or an older engine:
@@ -36,7 +37,7 @@ ARG TARGETOS
 # URI (no default); rebom always passes --bearUri, so enrichment is unchanged. merge-boms and score
 # behave as in rearm-cli 26.10.15 apart from the profile's new name, so the "rearm-cli 26.10.15"
 # behaviour notes in src/ and test/ still hold.
-ARG REARM_CLI_VERSION=26.12.2
+ARG REARM_CLI_VERSION=26.12.4
 
 # October 2026 eMudhra CA compromise: the fixed Alpine bundle, and Node on it (--use-openssl-ca)
 # until FIXED_NODE is set in ci/trust-gate/trust-gate.mjs.
@@ -152,7 +153,7 @@ RUN mkdir /prod && cp package.json package-lock.json /prod/ && \
 # any layer, that finding class is gone structurally, not just until the next
 # npm release. Runtime deps stay installable via apk (gpg / ssh-keygen for
 # signature verification, ICU for cyclonedx-cli); libstdc++ and libatomic are for node itself
-# (node 26.12.1 links libatomic.so.1).
+# (node 26.14.0 links libatomic.so.1).
 # On arm64 only, gcompat lets the glibc-linked cyclonedx-cli start on musl (no musl
 # arm64 build exists; SCORE-7 design round 3, ADR-8).
 # runtime-base is that alpine, upgraded; deliverable is runtime-base flattened onto scratch.
