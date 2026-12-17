@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
-    DEFAULT_DOWNSTREAM, DEFAULT_MAP_LAYOUT, DOWNSTREAM_OPTIONS, HOLDER_ELK_PADDING, MAP_LAYOUT_OPTIONS, MAP_MAX_RELEASES, artifactCategory,
-    artifactPlace, cardWidth, downstreamOf, glyphUri, holderLabel, holdersOf, legendOf, loadReleaseMap, mapElements, mapLayoutOptions,
-    mapNodeVariables, mapView, releaseGroup, releaseLabel, releaseOf, summaryId,
-    type MapNodeAnswer, type ReleaseMap
+    DEFAULT_DOWNSTREAM, DOWNSTREAM_OPTIONS, HOLDER_ELK_PADDING, MAP_MAX_RELEASES, artifactCategory,
+    artifactPlace, capNotice, cardSize, downstreamOf, emptyExpansionText, expandRelease, glyphUri, holderLabel, holdersOf, legendOf, loadReleaseMap, mapElements, mapLayoutOptions,
+    mapNodeVariables, mapView, releaseGroup, releaseLabel, releaseOf, summaryId, summaryText, wrappedLines,
+    type MapExpansion, type MapNodeAnswer, type ReleaseMap
 } from './releaseMap'
 
 // The Map tab of the release page: walking the map out from a release, and the elements it draws.
@@ -55,16 +55,23 @@ function answerFor (a: any, vars: { root: boolean, artifacts: boolean }) {
     return out
 }
 
-function fetcher (answers: Record<string, any>, calls: Array<[string, boolean]> = []) {
-    return async (uuid: string, root: boolean) => {
-        calls.push([uuid, root])
+function fetcher (answers: Record<string, any>, calls: Array<[string, boolean, boolean?]> = []) {
+    return async (uuid: string, root: boolean, artifacts?: boolean) => {
+        calls.push(artifacts ? [uuid, root, true] : [uuid, root])
         const a = answers[uuid]
         if (a instanceof Error) throw a
-        return answerFor(a, mapNodeVariables(uuid, root))
+        return answerFor(a, mapNodeVariables(uuid, root, artifacts))
     }
 }
 
 const view = (m: ReleaseMap, opts: any = {}) => mapView(m, opts)
+// Expands a release of the map as the panel does: with room up to the cap.
+async function expand (m: ReleaseMap, uuid: string, answers: Record<string, any>, opts: any = {}, calls?: Array<[string, boolean, boolean?]>) {
+    const v = view(m, opts)
+    const max = opts.maxReleases ?? MAP_MAX_RELEASES
+    return expandRelease(uuid, fetcher(answers, calls), new Map(v.releases.map((r) => [r.uuid, r])), max - v.releases.length)
+}
+const expansionsOf = (...xs: MapExpansion[]) => new Map(xs.map((x) => [x.uuid, x]))
 
 describe('loadReleaseMap', () => {
     it('reaches the pins, the describing set, its documents and the derivation, each release fetched once', async () => {
@@ -143,11 +150,18 @@ describe('loadReleaseMap', () => {
         const deep = await loadReleaseMap(u(1), fetcher(chain))
         expect(deep.releases.map((r) => r.uuid)).toEqual([u(1), u(2), u(3), u(4)])
         expect(deep.truncated).toBe(true)
+        expect([deep.depthCut, deep.skipped]).toEqual([true, []])
 
         const wide = { [P1]: { release: rel(P1, '1', PRODUCT, { parentReleases: Array.from({ length: MAP_MAX_RELEASES + 5 }, (_, i) => ({ release: u(1000 + i) })) }) } }
         const m = await loadReleaseMap(P1, fetcher(wide))
         expect(m.releases).toHaveLength(MAP_MAX_RELEASES)
         expect(m.truncated).toBe(true)
+        // The releases left out for room are known: the map tells how many exist.
+        expect([m.depthCut, m.skipped.length]).toEqual([false, 6])
+        const v = view(m)
+        expect([v.capped, v.total, v.atLeast]).toEqual([true, MAP_MAX_RELEASES + 6, true])
+        expect(capNotice(v)).toBe(`Showing ${MAP_MAX_RELEASES} of at least ${MAP_MAX_RELEASES + 6} releases (the map is capped at ${MAP_MAX_RELEASES}). Open a release on the map to map from there.`)
+        expect(capNotice(view(deep))).toBe('The map stops 3 links away from this release. Open a release on the map to map from there.')
     })
 
     it('ignores what is not a canonical uuid', async () => {
@@ -242,22 +256,26 @@ const WITH_HOLDERS: Record<string, MapNodeAnswer> = {
 }
 
 describe('source code entry and deliverable artifacts', () => {
-    it('asks for them, and for the downstream lists, for the root only, or for a release whose artifacts were requested', async () => {
+    it('asks for them, and for the downstream lists, for the root only, or for a release expanded on the map', async () => {
         expect(mapNodeVariables(P1, true)).toEqual({ releaseUuid: P1, root: true, artifacts: true })
         expect(mapNodeVariables(L1, false)).toEqual({ releaseUuid: L1, root: false, artifacts: false })
         expect(mapNodeVariables(L1, false, true)).toEqual({ releaseUuid: L1, root: false, artifacts: true })
         const calls: Array<[string, boolean]> = []
         const m = await loadReleaseMap(P1, fetcher(WITH_HOLDERS, calls))
         expect(calls.filter((c) => c[1]).map((c) => c[0])).toEqual([P1])
-        expect(m.releases.find((r) => r.uuid === P1)!.holders.map((h) => h.uuid)).toEqual([SCE, DLV])
+        expect(m.releases.find((r) => r.uuid === P1)!.holders.map((h) => h.uuid)).toEqual([SCE, DLV, DLV2])
         expect(m.releases.find((r) => r.uuid === L1)!.holders).toEqual([])
     })
 
-    it('keeps the source code entry and each deliverable with artifacts once, named by commit and display identifier', () => {
+    it('keeps the source code entry and each deliverable once, with or without artifacts, named by commit and display identifier', () => {
         const holders = holdersOf({ sourceCodeEntryDetails: SCE_DETAILS, variantDetails: VARIANTS })
         expect(holders.map((h) => [h.kind, h.uuid, h.name, h.artifacts.map((a) => a.uuid)])).toEqual([
             ['SOURCE_CODE', SCE, 'Source code 0123456', [u(210)]],
-            ['DELIVERABLE', DLV, 'scribe-image', [u(211), u(212)]]
+            ['DELIVERABLE', DLV, 'scribe-image', [u(211), u(212)]],
+            ['DELIVERABLE', DLV2, 'no-artifacts', []]
+        ])
+        expect(holdersOf({ sourceCodeEntryDetails: { uuid: SCE, commit: 'abc', artifactDetails: [] } })).toEqual([
+            { kind: 'SOURCE_CODE', uuid: SCE, name: 'Source code abc', artifacts: [] }
         ])
         expect(holders[1].artifacts.map((a) => a.category)).toEqual(['BOM', 'ATTESTATION'])
         expect(holdersOf({ sourceCodeEntryDetails: { uuid: SCE, artifactDetails: [{ uuid: u(1) }] } })[0].name).toBe('Source code')
@@ -272,8 +290,7 @@ describe('source code entry and deliverable artifacts', () => {
 
     it('draws each box as a compound node holding its artifacts, linked from its release', async () => {
         const m = await loadReleaseMap(P1, fetcher(WITH_HOLDERS))
-        const extra = releaseOf({ uuid: L1, ...answerFor(WITH_HOLDERS[L1], { root: false, artifacts: true }).release }, 0)
-        const els = mapElements(view(m, { artifacts: new Map([[L1, { artifacts: extra.artifacts, holders: extra.holders }]]) }))
+        const els = mapElements(view(m, { expansions: expansionsOf(await expand(m, L1, WITH_HOLDERS)) }))
         const byId = new Map(els.map((e) => [e.data.id, e]))
         const sceBox = `${P1}/sce/${SCE}`
         const dlvBox = `${P1}/dlv/${DLV}`
@@ -289,22 +306,26 @@ describe('source code entry and deliverable artifacts', () => {
         // The release's own artifacts stay as they were: no parent, linked from the release.
         expect(byId.get(`${L1}/${u(200)}`).data.parent).toBeUndefined()
         expect(byId.has(`has:${L1}/${u(200)}`)).toBe(true)
-        expect(byId.has(`${P1}/dlv/${DLV2}`)).toBe(false)
+        // A deliverable with no artifacts is a box holding a muted hint.
+        expect(byId.get(`${P1}/dlv/${DLV2}`).data).toMatchObject({ kind: 'holder', label: 'no-artifacts' })
+        expect(byId.get(`${P1}/dlv/${DLV2}/empty`).data).toMatchObject({ kind: 'empty', parent: `${P1}/dlv/${DLV2}`, label: 'no artifacts' })
+        expect(byId.has(`${dlvBox}/empty`)).toBe(false)
         const ids = els.map((e) => e.data.id)
         expect(new Set(ids).size).toBe(ids.length)
     })
 
-    it('draws the boxes of the root only, until a release has its artifacts requested', async () => {
+    it('draws the boxes of the root only, until a release is expanded', async () => {
         const m = await loadReleaseMap(P1, fetcher(WITH_HOLDERS))
         const holders = (v: any) => mapElements(v).filter((e) => e.data.kind === 'holder').map((e) => e.data.id)
-        expect(holders(view(m))).toEqual([`${P1}/sce/${SCE}`, `${P1}/dlv/${DLV}`])
-        const extra = releaseOf({ uuid: L1, ...answerFor(WITH_HOLDERS[L1], { root: false, artifacts: true }).release }, 0)
-        const shown = view(m, { artifacts: new Map([[L1, { artifacts: extra.artifacts, holders: extra.holders }]]) })
-        expect(holders(shown)).toEqual([`${P1}/sce/${SCE}`, `${P1}/dlv/${DLV}`, `${L1}/dlv/${LDLV}`])
+        expect(holders(view(m))).toEqual([`${P1}/sce/${SCE}`, `${P1}/dlv/${DLV}`, `${P1}/dlv/${DLV2}`])
+        const x = await expand(m, L1, WITH_HOLDERS)
+        const shown = view(m, { expansions: expansionsOf(x) })
+        expect(holders(shown)).toEqual([`${P1}/sce/${SCE}`, `${P1}/dlv/${DLV}`, `${P1}/dlv/${DLV2}`, `${L1}/dlv/${LDLV}`])
+        expect(shown.expanded).toEqual([L1])
         expect(legendOf(shown).map((l) => l.key)).toContain('a:SECURITY')
         // An unavailable release takes no artifacts.
         const gone = { ...m, releases: m.releases.map((r) => r.uuid === L1 ? { ...r, group: 'UNAVAILABLE' as const } : r) }
-        expect(holders(view(gone, { artifacts: new Map([[L1, { artifacts: [], holders: extra.holders }]]) }))).toHaveLength(2)
+        expect(holders(view(gone, { expansions: expansionsOf(x) }))).toHaveLength(3)
     })
 
     it('shortens a long box label to its last two path segments', () => {
@@ -312,20 +333,57 @@ describe('source code entry and deliverable artifacts', () => {
         expect(holderLabel(h('scribe-image'))).toBe('scribe-image')
         expect(holderLabel(h('registry.example.com/0000-1111-2222-3333-4444/public/mafia-express'))).toBe('.../public/mafia-express')
         expect(holderLabel(h('x'.repeat(50)))).toBe(`${'x'.repeat(37)}...`)
+        // Two segments too long together: the last one.
+        expect(holderLabel(h('registry.test.example.com/fd4383f4-bdef-488e-9578-cd2e4a6b48bc-public/mafia-express'))).toBe('.../mafia-express')
         const label = mapElements({ root: P1, releases: [{ uuid: P1, version: '1', componentUuid: null, componentName: 'P', group: 'PRODUCT', artifacts: [], depth: 0,
             holders: [{ ...h('registry.example.com/0000-1111-2222-3333-4444/public/mafia-express'), artifacts: [{ uuid: u(1), name: 'a', type: 'BOM', category: 'BOM' }] }] }],
-        edges: [], truncated: false, summaries: [] }).find((e) => e.data.kind === 'holder').data.label
+        edges: [], truncated: false, summaries: [], expanded: [], capped: false, depthCut: false, total: 1, atLeast: false }).find((e) => e.data.kind === 'holder').data.label
         expect(label).toBe('.../public/mafia-express')
     })
 
-    it('sizes a release card to its longest label line', async () => {
-        expect(cardWidth('Lib\n1.0.0')).toBe(160)
-        expect(cardWidth('card-shuffle-claude-mafia-express\n0.0.3')).toBe(Math.round(33 * 6.8) + 56)
-        expect(cardWidth('x'.repeat(200))).toBe(300)
-        expect(cardWidth('Lib\n1.0.0', true)).toBe(180)
+    it('sizes a release card so its label sits beside the glyph, wrapping a long one', async () => {
+        // Glyph space 42, right padding 12, 7px a character; at least 160 wide and 50 tall.
+        expect(cardSize('Lib\n1.0.0')).toEqual({ width: 160, height: 50, textWidth: 106 })
+        const mid = cardSize('card-shuffle-claude-mafia-express\n0.0.3')
+        expect(mid.width).toBe(Math.ceil(33 * 7) + 54)
+        expect(mid.textWidth).toBe(mid.width - 54)
+        expect(mid.height).toBe(50)
+        // Past the maximum width the label wraps, and the card grows to hold its lines.
+        const long = cardSize('registry.example.com-team-platform-postgresql-aws-cli-backup-image-builder\n25.11.3-build.1234567890')
+        expect(long.width).toBe(320)
+        expect(long.textWidth).toBe(266)
+        expect(long.height).toBe(wrappedLines('registry.example.com-team-platform-postgresql-aws-cli-backup-image-builder\n25.11.3-build.1234567890', 266, 7) * 15 + 20)
+        expect(long.height).toBeGreaterThan(50)
+        expect(cardSize('Lib\n1.0.0', true).height).toBe(58)
         const m = await loadReleaseMap(P1, fetcher(ANSWERS))
         const root = mapElements(view(m)).find((e) => e.data.id === P1)
-        expect(root.data.width).toBe(cardWidth(root.data.label, true))
+        expect(root.data).toMatchObject(cardSize(root.data.label, true))
+    })
+
+    it('counts the lines a label wraps to, word by word', () => {
+        expect(wrappedLines('PostgreSQL AWS CLI\n25.11.3', 106, 7)).toBe(3)
+        expect(wrappedLines('Lib\n1.0.0', 106, 7)).toBe(2)
+        expect(wrappedLines('x'.repeat(40), 70, 7)).toBe(4)
+        expect(wrappedLines('', 70, 7)).toBe(1)
+    })
+
+    it('gives the full name to a shortened label, and no label to a pins link', async () => {
+        const m = view(await loadReleaseMap(P1, fetcher(WITH_HOLDERS)))
+        const els = mapElements(m)
+        expect(els.find((e) => e.data.kind === 'PINS').data.label).toBe('')
+        expect(els.find((e) => e.data.kind === 'DESCRIBES').data.label).toBe('describes')
+        expect(els.find((e) => e.data.kind === 'DERIVED_FROM').data.label).toBe('derived from')
+        expect(els.find((e) => e.data.id === `${P1}/dlv/${DLV}/${u(211)}`).data.title).toBe('image.cdx.json')
+        expect(els.find((e) => e.data.id === `${P1}/dlv/${DLV}`).data.title).toBeUndefined()
+        expect(els.find((e) => e.data.id === P1).data.title).toBeUndefined()
+        const long = 'registry.example.com/0000-1111-2222-3333-4444/public/mafia-express'
+        const box = mapElements({ ...m, releases: m.releases.map((r) => r.uuid === P1 ? { ...r, holders: [{ kind: 'DELIVERABLE' as const, uuid: DLV, name: long, artifacts: [] }] } : r) })
+            .find((e) => e.data.kind === 'holder')
+        expect(box.data).toMatchObject({ label: '.../public/mafia-express', title: long })
+        // A release named after a product on the map drops the prefix; its full name is the title.
+        const sm = mapElements({ ...m, releases: [...m.releases, { uuid: u(99), version: '7', componentUuid: null, componentName: 'Scribe - System Model', group: 'DOCUMENT', artifacts: [], holders: [], depth: 1 }] })
+            .find((e) => e.data.id === u(99))
+        expect(sm.data).toMatchObject({ label: 'System Model\n7', title: 'Scribe - System Model 7' })
     })
 
     it('says where an artifact sits', async () => {
@@ -418,12 +476,13 @@ describe('downstream: grouped, latest per product, not walked', () => {
         expect(legendOf(v).find((l) => l.key === 's:SUMMARY')!.shape).toBe('pill')
     })
 
-    it('expands one group to all its releases, and All expands every group', async () => {
+    it('draws every downstream release with All, and says what a summary node stands for', async () => {
         const m = await loadReleaseMap(C1, fetcher(DOWN))
-        const one = view(m, { expanded: [`PINS:${PA.uuid}`] })
-        expect(one.releases.map((r) => r.version)).toEqual(['1.0.0', 'D1', 'B2', 'A4', 'A3', 'A2', 'A1'])
-        expect(one.summaries.map((sm) => sm.componentName)).toEqual(['Product B'])
+        const latest = view(m)
+        expect(latest.summaries.map(summaryText)).toEqual(['1 older release of Product B', '3 older releases of Product A'])
+        expect(summaryText({ key: 'k', kind: 'PINS', componentName: 'Product A', count: 4, label: '4 releases' })).toBe('4 releases of Product A')
         const all = view(m, { downstream: 'ALL' })
+        expect(all.releases.map((r) => r.version)).toEqual(['1.0.0', 'D1', 'B2', 'A4', 'B1', 'A3', 'A2', 'A1'])
         expect(all.releases).toHaveLength(1 + 7)
         const ids = mapElements(all).map((e) => e.data.id)
         expect(new Set(ids).size).toBe(ids.length)
@@ -470,20 +529,149 @@ describe('downstream: grouped, latest per product, not walked', () => {
         expect(m.downstream.find((g) => g.componentName === 'Product A')!.releases.map((r) => r.version)).toEqual(['A3', 'A2', 'A1'])
     })
 
-    it('offers Latest per product, the default, and All', () => {
-        expect(DOWNSTREAM_OPTIONS).toEqual([{ label: 'Latest per product', value: 'LATEST' }, { label: 'All', value: 'ALL' }])
+    it('offers Latest product release, the default, and All', () => {
+        expect(DOWNSTREAM_OPTIONS).toEqual([{ label: 'Latest product release', value: 'LATEST' }, { label: 'All', value: 'ALL' }])
         expect(DEFAULT_DOWNSTREAM).toBe('LATEST')
     })
 })
 
-describe('layouts', () => {
-    it('offers Layered, the default, and Free', () => {
-        expect(MAP_LAYOUT_OPTIONS).toEqual([{ label: 'Layered', value: 'LAYERED' }, { label: 'Free', value: 'FREE' }])
-        expect(DEFAULT_MAP_LAYOUT).toBe('LAYERED')
+// Expanding a release other than the root: its artifacts and what it pins or what describes it, one hop out.
+const PO = { uuid: u(912), name: 'Other', type: 'COMPONENT', kind: 'GENERIC' }
+const DEEP = u(71); const DOC = u(72)
+const EXP: Record<string, any> = {
+    ...DOWN,
+    // Product A 4 pins C1 and Other, and a document describes it; product B 2 pins Other too.
+    [u(404)]: { ...DOWN[u(404)], describedBy: [{ uuid: u(130), source: { uuid: DOC } }] },
+    [u(412)]: { release: rel(u(412), 'B2', PB, { parentReleases: [{ release: C1 }, { release: OTHER }] }), outgoing: [], describedBy: [], derivedBy: [] },
+    [u(403)]: { release: rel(u(403), 'A3', PA, { parentReleases: [{ release: C1 }, { release: DEEP }] }), outgoing: [], describedBy: [], derivedBy: [] },
+    [OTHER]: {
+        release: rel(OTHER, '9.0', PO, {
+            parentReleases: [{ release: DEEP }],
+            artifactDetails: [{ uuid: u(230), displayIdentifier: 'other.cdx.json', type: 'BOM' }],
+            variantDetails: [{ uuid: u(83), outboundDeliverableDetails: [{ uuid: u(304), displayIdentifier: 'other-image', artifactDetails: [{ uuid: u(231), type: 'SIGNATURE' }] }] }]
+        }),
+        outgoing: [], describedBy: [], derivedBy: []
+    },
+    [DEEP]: { release: rel(DEEP, '0.1', { uuid: u(913), name: 'Deep', type: 'COMPONENT', kind: 'GENERIC' }), outgoing: [], describedBy: [], derivedBy: [] },
+    [DOC]: { release: rel(DOC, '3', TM), outgoing: [{ uuid: u(130), type: 'DESCRIBES', targetRelease: { uuid: u(404) } }], describedBy: [], derivedBy: [] }
+}
+
+describe('expanding a release', () => {
+    it('draws what a product release pins and what describes it, with their release artifacts, fetching each once', async () => {
+        const m = await loadReleaseMap(C1, fetcher(EXP))
+        const calls: Array<[string, boolean, boolean?]> = []
+        const x = await expand(m, u(404), EXP, {}, calls)
+        // The expanded release with its source code entry and deliverables; each new neighbour plain; C1 is on the map already.
+        expect(calls).toEqual([[u(404), false, true], [OTHER, false], [DOC, false]])
+        // C1, on the map already, is named by the expansion too.
+        expect(x.releases.map((r) => [r.uuid, r.componentName])).toEqual([[C1, 'Lib'], [OTHER, 'Other'], [DOC, 'Threat Model']])
+        expect(x.releases[1].holders).toEqual([])
+        expect(x.truncated).toBe(false)
+        const v = view(m, { expansions: expansionsOf(x) })
+        expect(v.releases.map((r) => r.uuid)).toEqual(expect.arrayContaining([OTHER, DOC]))
+        expect(v.releases.map((r) => r.uuid)).not.toContain(DEEP)
+        expect(v.edges).toEqual(expect.arrayContaining([
+            { from: u(404), to: OTHER, kind: 'PINS' }, { from: DOC, to: u(404), kind: 'DESCRIBES' }, { from: u(404), to: C1, kind: 'PINS' }
+        ]))
+        const ids = mapElements(v).map((e) => e.data.id)
+        expect(ids).toContain(`${OTHER}/${u(230)}`)
+        expect(new Set(ids).size).toBe(ids.length)
+        expect(v.expanded).toEqual([u(404)])
     })
 
-    it('lays Layered out with ELK layered, left to right, the opened release first and room for box labels', () => {
-        const l = mapLayoutOptions('LAYERED')
+    it('keeps a release two expansions name until both collapse, and drops the expansions of what leaves the map', async () => {
+        const m = await loadReleaseMap(C1, fetcher(EXP))
+        const a4 = await expand(m, u(404), EXP)
+        const calls: Array<[string, boolean, boolean?]> = []
+        const b2 = await expand(m, u(412), EXP, { expansions: expansionsOf(a4) }, calls)
+        // Other is on the map already: Product B 2 names it too, without fetching it again; C1 is the root.
+        expect(calls).toEqual([[u(412), false, true]])
+        expect(b2.releases.map((r) => r.uuid)).toEqual([C1, OTHER])
+        expect(b2.releases.find((r) => r.uuid === OTHER)!.holders).toEqual([])
+        const other = await expand(m, OTHER, EXP, { expansions: expansionsOf(a4, b2) })
+        expect(other.releases.map((r) => r.uuid)).toEqual([DEEP])
+        const uuids = (v: any) => v.releases.map((r: any) => r.uuid)
+        const all = view(m, { expansions: expansionsOf(a4, b2, other) })
+        expect(uuids(all)).toEqual(expect.arrayContaining([OTHER, DOC, DEEP]))
+        expect(all.releases.find((r) => r.uuid === OTHER)!.holders.map((h) => h.name)).toEqual(['other-image'])
+        // Collapse Product A 4: its document leaves; Other stays for Product B 2, and so does its expansion.
+        const noA4 = view(m, { expansions: expansionsOf(b2, other) })
+        expect(uuids(noA4)).not.toContain(DOC)
+        expect(uuids(noA4)).toEqual(expect.arrayContaining([OTHER, DEEP]))
+        // Collapse Product B 2 as well: Other leaves, and its expansion is no longer drawn.
+        const none = view(m, { expansions: expansionsOf(other) })
+        expect(uuids(none)).not.toContain(OTHER)
+        expect(uuids(none)).not.toContain(DEEP)
+        expect(none.expanded).toEqual([])
+        expect(uuids(none)).toEqual(uuids(view(m)))
+    })
+
+    it('stops at the release cap and says so', async () => {
+        const m = await loadReleaseMap(C1, fetcher(EXP))
+        const calls: Array<[string, boolean, boolean?]> = []
+        // Room for one more release: Other is fetched, the document is left out.
+        const x = await expand(m, u(404), EXP, { maxReleases: 5 }, calls)
+        expect(calls.map((c) => c[0])).toEqual([u(404), OTHER])
+        expect(x.truncated).toBe(true)
+        expect(view(m, { maxReleases: 5, expansions: expansionsOf(x) }).truncated).toBe(true)
+        expect(view(m, { maxReleases: 5, expansions: expansionsOf(x) }).releases).toHaveLength(5)
+        // The document left out is known: 5 drawn of the 10 there are (C1, 7 downstream, Other, the document), exactly.
+        const capped = view(m, { maxReleases: 5, expansions: expansionsOf(x) })
+        expect([capped.capped, capped.total, capped.atLeast]).toEqual([true, 10, false])
+        expect(capNotice(capped, 5)).toBe('Showing 5 of 10 releases (the map is capped at 5). Open a release on the map to map from there.')
+        // An expansion comes before the older downstream releases of All.
+        const all = view(m, { maxReleases: 6, downstream: 'ALL', expansions: expansionsOf(x) })
+        expect(all.releases.map((r) => r.uuid)).toEqual(expect.arrayContaining([OTHER]))
+        expect(all.releases).toHaveLength(6)
+        expect(all.truncated).toBe(true)
+    })
+
+    it('draws the expansion of an older downstream release only while All draws it', async () => {
+        const m = await loadReleaseMap(C1, fetcher(EXP))
+        const a3 = await expand(m, u(403), EXP, { downstream: 'ALL' })
+        expect(a3.releases.map((r) => r.uuid)).toEqual([C1, DEEP])
+        expect(view(m, { downstream: 'ALL', expansions: expansionsOf(a3) }).releases.map((r) => r.uuid)).toContain(DEEP)
+        const latest = view(m, { expansions: expansionsOf(a3) })
+        expect(latest.releases.map((r) => r.uuid)).not.toContain(DEEP)
+        expect(latest.expanded).toEqual([])
+    })
+
+    it('says when expanding draws nothing new, and why', async () => {
+        const m = await loadReleaseMap(C1, fetcher(EXP))
+        const before = view(m)
+        const lone = { ...EXP, [u(411)]: { release: rel(u(411), 'B1', PB), outgoing: [], describedBy: [], derivedBy: [] } }
+        const all = view(m, { downstream: 'ALL' })
+        const b1 = await expand(m, u(411), lone, { downstream: 'ALL' })
+        const b1Release = all.releases.find((r) => r.uuid === u(411))!
+        expect(emptyExpansionText(b1, b1Release, all, view(m, { downstream: 'ALL', expansions: expansionsOf(b1) })))
+            .toBe('This release has no artifacts, source code entry or deliverables registered, and pins no other releases and nothing describes it.')
+        // Everything it pins is on the map, with its link: nothing to add.
+        const answers = { ...EXP, [u(412)]: { release: rel(u(412), 'B2', PB, { parentReleases: [{ release: C1 }] }), outgoing: [], describedBy: [], derivedBy: [] } }
+        const b2 = await expand(m, u(412), answers)
+        const b2Release = before.releases.find((r) => r.uuid === u(412))!
+        expect(emptyExpansionText(b2, b2Release, before, view(m, { expansions: expansionsOf(b2) })))
+            .toBe('Nothing to add: this release has no artifacts, source code entry or deliverables registered, and what it pins or what describes it is on the map already.')
+        expect(emptyExpansionText(b2, { ...b2Release, artifacts: [{ uuid: u(1), name: 'a', type: 'BOM', category: 'BOM' }] }, before, view(m, { expansions: expansionsOf(b2) })))
+            .toContain('has no source code entry or deliverables registered')
+        // A new release, a new link, a box or a cut by the cap is something.
+        const a4 = await expand(m, u(404), EXP)
+        expect(emptyExpansionText(a4, before.releases.find((r) => r.uuid === u(404))!, before, view(m, { expansions: expansionsOf(a4) }))).toBeNull()
+        expect(emptyExpansionText({ ...b2, holders: [{ kind: 'SOURCE_CODE', uuid: SCE, name: 'Source code', artifacts: [] }] }, b2Release, before, before)).toBeNull()
+        expect(emptyExpansionText({ ...b2, omitted: [DOC], truncated: true }, b2Release, before, before)).toBeNull()
+    })
+
+    it('draws a neighbour it cannot read as unavailable, and throws for the release it cannot read', async () => {
+        const m = await loadReleaseMap(C1, fetcher(EXP))
+        const x = await expand(m, u(404), { ...EXP, [OTHER]: new Error('denied') })
+        expect(x.releases.find((r) => r.uuid === OTHER)!.group).toBe('UNAVAILABLE')
+        await expect(expand(m, u(404), { ...EXP, [u(404)]: new Error('denied') })).rejects.toThrow('denied')
+        await expect(expand(m, u(404), { ...EXP, [u(404)]: { release: null } })).rejects.toThrow()
+    })
+})
+
+describe('layout', () => {
+    it('lays the map out with ELK layered, left to right, the opened release first and room for box labels', () => {
+        const l = mapLayoutOptions()
         expect(l.name).toBe('elk')
         expect(l.elk).toMatchObject({ algorithm: 'layered', 'elk.direction': 'RIGHT', 'elk.edgeRouting': 'ORTHOGONAL' })
         const node = (data: any) => ({ data: (k: string) => data[k] })
@@ -492,32 +680,12 @@ describe('layouts', () => {
         expect(l.nodeLayoutOptions(node({ kind: 'release' }))).toEqual({})
     })
 
-    it('lays Free out with the force layout', () => {
-        const l = mapLayoutOptions('FREE')
-        expect(l.name).toBe('cose')
-        expect(l.nodeRepulsion({ data: () => 'artifact' })).toBeLessThan(l.nodeRepulsion({ data: () => 'release' }))
-    })
-
-    it('draws links as taxi lines in Layered only', async () => {
-        const m = view(await loadReleaseMap(P1, fetcher(ANSWERS)))
-        const edgesOf = (els: any[]) => els.filter((e) => e.group === 'edges')
-        expect(edgesOf(mapElements(m)).every((e) => e.classes === 'taxi')).toBe(true)
-        expect(edgesOf(mapElements(m, { layout: 'LAYERED' })).every((e) => e.classes === 'taxi')).toBe(true)
-        expect(edgesOf(mapElements(m, { layout: 'FREE' })).some((e) => e.classes)).toBe(false)
-        expect(mapElements(m).filter((e) => e.group === 'nodes').some((e) => e.classes)).toBe(false)
-    })
-
-    it('ties the artifacts of a box to its release with unseen links in Free only', async () => {
+    it('draws links as taxi lines, and no unseen links', async () => {
         const m = view(await loadReleaseMap(P1, fetcher(WITH_HOLDERS)))
-        const ties = (layout: 'LAYERED' | 'FREE') => mapElements(m, { layout }).filter((e) => e.data.kind === 'TIE').map((e) => [e.data.source, e.data.target])
-        expect(ties('LAYERED')).toEqual([])
-        expect(ties('FREE')).toEqual([
-            [P1, `${P1}/sce/${SCE}/${u(210)}`],
-            [P1, `${P1}/dlv/${DLV}/${u(211)}`],
-            [P1, `${P1}/dlv/${DLV}/${u(212)}`]
-        ])
-        const l = mapLayoutOptions('FREE')
-        expect(l.idealEdgeLength({ data: () => 'TIE' })).toBe(l.idealEdgeLength({ data: () => 'HAS' }))
+        const els = mapElements(m)
+        expect(els.filter((e) => e.group === 'edges').every((e) => e.classes === 'taxi')).toBe(true)
+        expect(els.filter((e) => e.group === 'nodes').some((e) => e.classes)).toBe(false)
+        expect(els.some((e) => e.data.kind === 'TIE')).toBe(false)
     })
 
     it('colours the glyph of a release card in its group colour', () => {

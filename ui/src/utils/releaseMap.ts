@@ -3,9 +3,10 @@
 // it is derived from) is walked out from the release, one hop per round, and stops at MAP_MAX_DEPTH
 // hops or MAP_MAX_RELEASES releases. Downstream (the products that pin the release and the releases
 // derived from it) comes with the release's own answer and is drawn as leaves, grouped by component:
-// the latest release of each and a summary node for the older ones, until a group is expanded.
+// the latest release of each and a summary node for the older ones, or all of them with Downstream All.
 // Besides its own artifacts, a release can show the artifacts of its source code entry and of its
-// outbound deliverables, each in a box of its own: the opened release always, another on request.
+// outbound deliverables, each in a box of its own: the opened release always, another when it is
+// expanded. Expanding a release also draws what it pins and what describes it, one hop out.
 import { isCanonicalUuid } from '@/utils/releaseReferences'
 
 export const MAP_MAX_DEPTH = 3
@@ -61,6 +62,10 @@ export interface ReleaseMap {
     edges: MapEdge[]
     /** Whether the upstream walk stopped at a limit. */
     truncated: boolean
+    /** The releases the upstream walk did not fetch for want of room (MAP_MAX_RELEASES). */
+    skipped: string[]
+    /** Whether the upstream walk stopped at MAP_MAX_DEPTH. */
+    depthCut: boolean
     downstream: DownstreamGroup[]
 }
 
@@ -71,13 +76,16 @@ export interface MapNodeAnswer {
     describedBy?: any[] | null
     derivedBy?: any[] | null
 }
-/** Fetches one release; the root's answer also holds its downstream and its source code entry and deliverables. */
-export type FetchMapNode = (releaseUuid: string, root: boolean) => Promise<MapNodeAnswer>
+/**
+ * Fetches one release; the root's answer also holds its downstream, and the root's or an expanded
+ * release's answer (artifacts) its source code entry and deliverables.
+ */
+export type FetchMapNode = (releaseUuid: string, root: boolean, artifacts?: boolean) => Promise<MapNodeAnswer>
 
 /**
  * The variables of ReleaseMapNodeGql. The map fetches up to MAP_MAX_RELEASES releases, one query
  * each, so the downstream lists ($root) and the source code entry and deliverables ($artifacts) are
- * asked only for the root, or ($artifacts) for a release whose artifacts were requested on the map.
+ * asked only for the root, or ($artifacts) for a release expanded on the map.
  */
 export function mapNodeVariables (releaseUuid: string, root: boolean, artifacts = false) {
     return { releaseUuid, root, artifacts: root || artifacts }
@@ -115,8 +123,8 @@ function artifactsOf (list: any): MapArtifact[] {
 }
 
 /**
- * The source code entry and the outbound deliverables of a release that hold artifacts, in that order.
- * A deliverable listed by more than one variant is kept once.
+ * The source code entry and the outbound deliverables of a release, in that order, with or without
+ * artifacts. A deliverable listed by more than one variant is kept once.
  */
 export function holdersOf (r: any): MapHolder[] {
     const holders: MapHolder[] = []
@@ -124,7 +132,7 @@ export function holdersOf (r: any): MapHolder[] {
     if (sce?.uuid) {
         const artifacts = artifactsOf(sce.artifactDetails)
         const commit = typeof sce.commit === 'string' ? sce.commit.slice(0, 7) : ''
-        if (artifacts.length) holders.push({ kind: 'SOURCE_CODE', uuid: sce.uuid, name: commit ? `Source code ${commit}` : 'Source code', artifacts })
+        holders.push({ kind: 'SOURCE_CODE', uuid: sce.uuid, name: commit ? `Source code ${commit}` : 'Source code', artifacts })
     }
     const seen = new Set<string>()
     for (const v of Array.isArray(r?.variantDetails) ? r.variantDetails : []) {
@@ -132,7 +140,7 @@ export function holdersOf (r: any): MapHolder[] {
             if (!d?.uuid || seen.has(d.uuid)) continue
             seen.add(d.uuid)
             const artifacts = artifactsOf(d.artifactDetails)
-            if (artifacts.length) holders.push({ kind: 'DELIVERABLE', uuid: d.uuid, name: d.displayIdentifier || 'Deliverable', artifacts })
+            holders.push({ kind: 'DELIVERABLE', uuid: d.uuid, name: d.displayIdentifier || 'Deliverable', artifacts })
         }
     }
     return holders
@@ -220,14 +228,19 @@ export async function loadReleaseMap (root: string, fetchNode: FetchMapNode,
     const queued = new Set<string>([root])
     const candidates: MapEdge[] = []
     let downstream: DownstreamGroup[] = []
-    let truncated = false
+    const skipped = new Set<string>()
+    let depthCut = false
     let frontier = [root]
     for (let depth = 0; frontier.length; depth++) {
         const next: string[] = []
         const enqueue = (uuid: unknown) => {
             if (!isCanonicalUuid(uuid) || queued.has(uuid as string)) return
-            if (depth + 1 > maxDepth || queued.size >= upstreamCap) {
-                truncated = true
+            if (depth + 1 > maxDepth) {
+                depthCut = true
+                return
+            }
+            if (queued.size >= upstreamCap) {
+                skipped.add(uuid as string)
                 return
             }
             queued.add(uuid as string)
@@ -277,19 +290,91 @@ export async function loadReleaseMap (root: string, fetchNode: FetchMapNode,
     })
     // A release walked upstream is drawn there, not again downstream.
     downstream = downstream.map((g) => ({ ...g, releases: g.releases.filter((r) => !releases.has(r.uuid)) })).filter((g) => g.releases.length)
-    return { root, releases: [...releases.values()], edges, truncated, downstream }
+    for (const r of releases.keys()) skipped.delete(r)
+    return { root, releases: [...releases.values()], edges, truncated: depthCut || skipped.size > 0, skipped: [...skipped], depthCut, downstream }
 }
 
 export type DownstreamMode = 'LATEST' | 'ALL'
 export const DEFAULT_DOWNSTREAM: DownstreamMode = 'LATEST'
 /** The Downstream switch of the toolbar. */
 export const DOWNSTREAM_OPTIONS: Array<{ label: string, value: DownstreamMode }> = [
-    { label: 'Latest per product', value: 'LATEST' },
+    { label: 'Latest product release', value: 'LATEST' },
     { label: 'All', value: 'ALL' }
 ]
 
 /** A node standing for the releases of a downstream group that are not drawn. */
 export interface MapSummary { key: string, kind: DownstreamKind, componentName: string, count: number, label: string }
+
+/** What a summary node stands for, for its details card. */
+export function summaryText (sm: MapSummary): string {
+    const of = sm.componentName ? ` of ${sm.componentName}` : ''
+    const which = sm.label.startsWith('+') ? 'older ' : ''
+    return `${sm.count} ${which}release${sm.count === 1 ? '' : 's'}${of}`
+}
+
+/**
+ * What expanding a release brings: its artifacts, with its source code entry and deliverables, the
+ * releases one hop upstream of it (what it pins, what describes it), and the links between those and
+ * the map. A release it names stays on the map while any expansion that names it is drawn.
+ */
+export interface MapExpansion {
+    uuid: string
+    artifacts: MapArtifact[]
+    holders: MapHolder[]
+    releases: MapRelease[]
+    edges: MapEdge[]
+    /** Whether neighbours were left out for want of room. */
+    truncated: boolean
+    /** The neighbours left out for want of room. */
+    omitted: string[]
+}
+
+function linksOf (uuid: string, answer: MapNodeAnswer, withScope: boolean): MapEdge[] {
+    const out: MapEdge[] = []
+    for (const p of answer.release?.parentReleases ?? []) out.push({ from: uuid, to: p?.release, kind: 'PINS' })
+    for (const l of answer.describedBy ?? []) out.push({ from: l?.source?.uuid, to: uuid, kind: 'DESCRIBES' })
+    for (const l of answer.outgoing ?? []) {
+        if (l?.type !== 'DESCRIBES' && l?.type !== 'DERIVED_FROM') continue
+        const targets = l.targetRelease?.uuid ? [l.targetRelease.uuid] : (withScope ? (l.scope?.releases ?? []).map((t: any) => t?.uuid) : [])
+        for (const t of targets) out.push({ from: uuid, to: t, kind: l.type })
+    }
+    return out.filter((e) => isCanonicalUuid(e.from) && isCanonicalUuid(e.to) && e.from !== e.to)
+}
+
+/**
+ * Expands a release other than the root: fetches it with its source code entry and deliverables, and
+ * each release it pins or that describes it which is not on the map yet, up to room of them; one on
+ * the map already is taken from there. A neighbour that cannot be read is drawn as unavailable; the
+ * expanded release that cannot be read throws.
+ */
+export async function expandRelease (uuid: string, fetchNode: FetchMapNode, onMap: Map<string, MapRelease>, room: number): Promise<MapExpansion> {
+    const answer = await fetchNode(uuid, false, true)
+    if (!answer?.release) throw new Error('The release could not be read.')
+    const own = releaseOf({ ...answer.release, uuid }, 0)
+    const edges = linksOf(uuid, answer, false)
+    const fresh: string[] = []
+    const releases: MapRelease[] = []
+    for (const e of edges) {
+        if (e.kind === 'DERIVED_FROM' || (e.kind === 'DESCRIBES' && e.from === uuid)) continue
+        const n = e.from === uuid ? e.to : e.from
+        const known = onMap.get(n)
+        // Taken as the map read it: boxes come only with that release's own expansion.
+        if (known && !releases.some((r) => r.uuid === n)) releases.push({ ...known, holders: [], downstream: undefined })
+        else if (!known && !fresh.includes(n)) fresh.push(n)
+    }
+    const take = fresh.slice(0, Math.max(0, room))
+    const answers = await Promise.all(take.map((n) => fetchNode(n, false).then((a) => ({ n, a }), () => ({ n, a: null as MapNodeAnswer | null }))))
+    for (const { n, a } of answers) {
+        if (!a?.release) {
+            releases.push(unavailableRelease(n, 1))
+            continue
+        }
+        releases.push(releaseOf({ ...a.release, uuid: n }, 1))
+        edges.push(...linksOf(n, a, false))
+    }
+    const omitted = fresh.slice(take.length)
+    return { uuid, artifacts: own.artifacts, holders: own.holders, releases, edges, truncated: omitted.length > 0, omitted }
+}
 
 /** What is drawn: the map's releases and links, the downstream releases shown, and the summaries of the rest. */
 export interface MapView {
@@ -297,68 +382,129 @@ export interface MapView {
     releases: MapRelease[]
     edges: MapEdge[]
     summaries: MapSummary[]
+    /** The releases whose expansion is drawn. */
+    expanded: string[]
+    /** Whether anything is left out: by MAP_MAX_RELEASES (capped) or MAP_MAX_DEPTH (depthCut). */
     truncated: boolean
+    capped: boolean
+    depthCut: boolean
+    /** The releases known to exist on the map: drawn, downstream not drawn, and left out for want of room. */
+    total: number
+    /** Whether more may exist than total: the upstream walk stopped before it read them. */
+    atLeast: boolean
 }
 
 export interface MapViewOptions {
-    layout?: MapLayoutKind
     downstream?: DownstreamMode
-    /** Downstream groups opened to all their releases. */
-    expanded?: Iterable<string>
-    /** The artifacts fetched on request, by release uuid: drawn with their release. */
-    artifacts?: Map<string, { artifacts: MapArtifact[], holders: MapHolder[] }>
+    /** The releases expanded on the map, by uuid: drawn while their release is. */
+    expansions?: Map<string, MapExpansion>
     maxReleases?: number
 }
 
 /**
- * What the map draws. Downstream: the latest release of every group first, then the other releases
- * of the groups that are expanded (or all groups with All), newest first, within maxReleases; what is
- * left out of a group is one summary node. Requested artifacts replace a release's own.
+ * What the map draws, within maxReleases: the map's releases, the latest release of every downstream
+ * group, what the expanded releases added, then (with All) the other downstream releases, newest
+ * first. What is left out of a group is one summary node. An expansion is drawn while its release is,
+ * and its artifacts replace the release's own. A release brought by more than one is drawn once.
  */
 export function mapView (map: ReleaseMap, opts: MapViewOptions = {}): MapView {
     const all = (opts.downstream ?? DEFAULT_DOWNSTREAM) === 'ALL'
-    const expanded = new Set(opts.expanded ?? [])
-    let left = Math.max(0, (opts.maxReleases ?? MAP_MAX_RELEASES) - map.releases.length)
-    const shown = new Map<string, MapRelease[]>()
-    for (const g of map.downstream) {
-        shown.set(g.key, left > 0 ? [g.releases[0]] : [])
-        if (left > 0) left--
+    const expansions = opts.expansions ?? new Map<string, MapExpansion>()
+    const releases = new Map<string, MapRelease>(map.releases.map((r) => [r.uuid, r]))
+    const edges: MapEdge[] = [...map.edges]
+    let left = Math.max(0, (opts.maxReleases ?? MAP_MAX_RELEASES) - releases.size)
+    let cut = false
+    const add = (r: MapRelease): boolean => {
+        if (releases.has(r.uuid)) return true
+        if (left <= 0) {
+            cut = true
+            return false
+        }
+        releases.set(r.uuid, r)
+        left--
+        return true
     }
-    let cut = map.downstream.some((g) => !shown.get(g.key)!.length)
-    for (const g of map.downstream) {
-        if (!all && !expanded.has(g.key)) continue
-        const list = shown.get(g.key)!
-        for (const r of g.releases.slice(list.length)) {
-            if (left <= 0) {
-                cut = true
-                break
+    const downstreamEdge = (g: DownstreamGroup, r: MapRelease) => edges.push({ from: r.uuid, to: map.root, kind: g.kind })
+    for (const g of map.downstream) if (add(g.releases[0])) downstreamEdge(g, g.releases[0])
+    const applied: string[] = []
+    // What is known to exist besides what is drawn.
+    const known = new Set<string>(map.skipped)
+    for (const g of map.downstream) for (const r of g.releases) known.add(r.uuid)
+    const applyExpansions = () => {
+        for (let grew = true; grew;) {
+            grew = false
+            for (const x of expansions.values()) {
+                if (applied.includes(x.uuid) || !releases.has(x.uuid)) continue
+                applied.push(x.uuid)
+                grew = true
+                if (x.truncated) cut = true
+                for (const o of x.omitted) known.add(o)
+                for (const r of x.releases) add(r)
             }
-            list.push(r)
-            left--
         }
     }
-    const withArtifacts = (r: MapRelease): MapRelease => {
-        const extra = opts.artifacts?.get(r.uuid)
-        return extra && r.group !== 'UNAVAILABLE' ? { ...r, artifacts: extra.artifacts, holders: extra.holders } : r
+    applyExpansions()
+    if (all) {
+        for (const g of map.downstream) {
+            for (const r of g.releases.slice(1)) if (!releases.has(r.uuid) && add(r)) downstreamEdge(g, r)
+        }
+        applyExpansions()
     }
-    const releases = map.releases.map(withArtifacts)
-    const edges = [...map.edges]
+    for (const uuid of applied) edges.push(...expansions.get(uuid)!.edges)
+    const seen = new Set<string>()
+    const drawnEdges = edges.filter((e) => {
+        const key = `${e.kind}:${e.from}>${e.to}`
+        if (!releases.has(e.from) || !releases.has(e.to) || seen.has(key)) return false
+        seen.add(key)
+        return true
+    })
     const summaries: MapSummary[] = []
     for (const g of map.downstream) {
-        const list = shown.get(g.key)!
-        for (const r of list) {
-            releases.push(withArtifacts(r))
-            edges.push({ from: r.uuid, to: map.root, kind: g.kind })
-        }
-        const count = g.releases.length - list.length
+        const count = g.releases.filter((r) => !releases.has(r.uuid)).length
         if (count > 0) {
             summaries.push({
                 key: g.key, kind: g.kind, componentName: g.componentName, count,
-                label: list.length ? `+${count} older` : `${count} release${count === 1 ? '' : 's'}`
+                label: count < g.releases.length ? `+${count} older` : `${count} release${count === 1 ? '' : 's'}`
             })
         }
     }
-    return { root: map.root, releases, edges, summaries, truncated: map.truncated || cut }
+    const drawn = [...releases.values()].map((r) => {
+        const x = applied.includes(r.uuid) ? expansions.get(r.uuid) : undefined
+        return x && r.group !== 'UNAVAILABLE' ? { ...r, artifacts: x.artifacts, holders: x.holders } : r
+    })
+    for (const r of releases.keys()) known.add(r)
+    const capped = cut || map.skipped.length > 0
+    return {
+        root: map.root, releases: drawn, edges: drawnEdges, summaries, expanded: applied,
+        truncated: capped || map.depthCut, capped, depthCut: map.depthCut, total: known.size, atLeast: map.truncated
+    }
+}
+
+/**
+ * The notice above a map that leaves releases out: how many are drawn of how many exist when the cap
+ * cut it, or where the walk stopped when only the depth did. Null when nothing is left out.
+ */
+export function capNotice (v: MapView, maxReleases = MAP_MAX_RELEASES, maxDepth = MAP_MAX_DEPTH): string | null {
+    const from = 'Open a release on the map to map from there.'
+    if (v.capped) {
+        return `Showing ${v.releases.length} of ${v.atLeast ? 'at least ' : ''}${v.total} releases (the map is capped at ${maxReleases}). ${from}`
+    }
+    if (v.depthCut) return `The map stops ${maxDepth} links away from this release. ${from}`
+    return null
+}
+
+/**
+ * What the card of an expanded release says when the expansion drew nothing new: no box, no release
+ * and no link. Null when it drew something or left something out for want of room.
+ */
+export function emptyExpansionText (x: MapExpansion, release: MapRelease, before: MapView, after: MapView): string | null {
+    if (x.holders.length || x.omitted.length) return null
+    const ids = (v: MapView) => new Set([...v.releases.map((r) => r.uuid), ...v.edges.map((e) => `${e.kind}:${e.from}>${e.to}`)])
+    const was = ids(before)
+    if ([...ids(after)].some((id) => !was.has(id))) return null
+    const own = release.artifacts.length ? 'no source code entry or deliverables' : 'no artifacts, source code entry or deliverables'
+    if (!x.releases.length) return `This release has ${own} registered, and pins no other releases and nothing describes it.`
+    return `Nothing to add: this release has ${own} registered, and what it pins or what describes it is on the map already.`
 }
 
 export const GROUP_STYLE: Record<ReleaseGroup, { label: string, color: string }> = {
@@ -386,45 +532,18 @@ export const EDGE_STYLE: Record<MapEdgeKind, { label: string, color: string, das
     DERIVED_FROM: { label: 'derived from', color: '#a855f7', dashed: true }
 }
 
-export type MapLayoutKind = 'LAYERED' | 'FREE'
-export const DEFAULT_MAP_LAYOUT: MapLayoutKind = 'LAYERED'
-/** The layouts of the toolbar switch. Layered draws its links as rounded right-angle (taxi) lines. */
-export const MAP_LAYOUTS: Record<MapLayoutKind, { label: string, taxi: boolean }> = {
-    LAYERED: { label: 'Layered', taxi: true },
-    FREE: { label: 'Free', taxi: false }
-}
-export const MAP_LAYOUT_OPTIONS: Array<{ label: string, value: MapLayoutKind }> =
-    (Object.keys(MAP_LAYOUTS) as MapLayoutKind[]).map((k) => ({ label: MAP_LAYOUTS[k].label, value: k }))
-
 /** Room ELK keeps inside a box: its label sits in the top band. */
 export const HOLDER_ELK_PADDING = '[top=34,left=12,bottom=12,right=12]'
 
 /**
- * The Cytoscape layout of a kind. Layered is ELK layered, left to right, with the opened release in
- * the first layer (ELK turns the links into it around for the layering only). Free is the force
- * layout (cose).
+ * The Cytoscape layout of the map: ELK layered, left to right, with the opened release in the first
+ * layer (ELK turns the links into it around for the layering only). The map fits itself after it.
  */
-export function mapLayoutOptions (kind: MapLayoutKind): any {
-    if (kind === 'FREE') {
-        return {
-            name: 'cose',
-            animate: false,
-            randomize: true,
-            padding: 30,
-            componentSpacing: 80,
-            nodeOverlap: 20,
-            nodeRepulsion: (n: any) => n.data('kind') === 'artifact' ? 8000 : 40000,
-            idealEdgeLength: (e: any) => e.data('kind') === 'HAS' || e.data('kind') === 'TIE' ? 50 : 160,
-            edgeElasticity: (e: any) => e.data('kind') === 'HAS' || e.data('kind') === 'TIE' ? 200 : 60,
-            gravity: 0.25,
-            numIter: 3000
-        }
-    }
+export function mapLayoutOptions (): any {
     return {
         name: 'elk',
         animate: false,
-        fit: true,
-        padding: 30,
+        fit: false,
         nodeDimensionsIncludeLabels: true,
         nodeLayoutOptions: (n: any) => {
             if (n.data('root')) return { 'elk.layered.layering.layerConstraint': 'FIRST' }
@@ -447,7 +566,7 @@ export function mapLayoutOptions (kind: MapLayoutKind): any {
 export interface LegendEntry { key: string, label: string, color: string, shape: 'dot' | 'line' | 'dashed' | 'box' | 'pill' }
 
 // A summary node: a small grey pill, as the PERT tab's blocked tasks.
-export const SUMMARY_STYLE = { label: 'Older releases (tap to show)', color: '#b0b0b0' }
+export const SUMMARY_STYLE = { label: 'Older releases not drawn', color: '#b0b0b0' }
 
 /** The legend of the map: only what is on it, releases first, then summaries, boxes, artifacts and links. */
 export function legendOf (view: MapView): LegendEntry[] {
@@ -513,20 +632,58 @@ export function artifactPlace (r: MapRelease, holder: MapHolder | null): string 
     return `On deliverable ${holder.name} of ${release}`
 }
 
-/** The label of a box: a long name (a registry path, say) keeps its last two segments; the details card shows it whole. */
+/**
+ * The label of a box: a long name (a registry path, say) keeps its last two segments, or its last one
+ * when two are too long; the details card and the hover show it whole.
+ */
 export function holderLabel (h: MapHolder, max = 40): string {
     if (h.name.length <= max) return h.name
     const parts = h.name.split('/').filter(Boolean)
-    const tail = parts.slice(-2).join('/')
-    const short = parts.length > 1 && tail.length <= max ? `.../${tail}` : `${h.name.slice(0, max - 3)}...`
+    const tail = [2, 1].map((n) => parts.slice(-n).join('/')).find((t) => parts.length > 1 && t.length + 4 <= max)
+    const short = tail ? `.../${tail}` : `${h.name.slice(0, max - 3)}...`
     return short.length < h.name.length ? short : h.name
 }
 
-/** The width of a release card, from its longest label line, so a long component name fits beside the glyph. */
-export function cardWidth (label: string, root = false): number {
+// A release card: the glyph on the left (12px in, 20px wide, a 10px gap), the label in the rest.
+export const CARD_ICON_SPACE = 42
+export const CARD_RIGHT_PADDING = 12
+const CARD_MIN_WIDTH = 160
+const CARD_MAX_WIDTH = 320
+
+/** How many lines a label wraps to in a width, word by word, a word longer than the width broken anywhere. */
+export function wrappedLines (label: string, width: number, charWidth: number): number {
+    const perLine = Math.max(1, Math.floor(width / charWidth))
+    let lines = 0
+    for (const line of label.split('\n')) {
+        let used = 0
+        let count = 1
+        for (const word of line.split(' ').filter(Boolean)) {
+            const len = word.length
+            if (used && used + 1 + len <= perLine) {
+                used += 1 + len
+                continue
+            }
+            if (used) count++
+            count += Math.ceil(len / perLine) - 1
+            used = len % perLine || perLine
+        }
+        lines += count
+    }
+    return lines
+}
+
+/**
+ * The size of a release card and the width of its label: wide enough for its longest line beside the
+ * glyph, up to a maximum, past which the label wraps; tall enough for the lines it wraps to.
+ */
+export function cardSize (label: string, root = false): { width: number, height: number, textWidth: number } {
+    const charWidth = root ? 7.6 : 7
+    const lineHeight = root ? 16 : 15
     const longest = Math.max(0, ...label.split('\n').map((l) => l.length))
-    const width = Math.min(300, Math.max(160, Math.round(longest * 6.8) + 56))
-    return root ? width + 20 : width
+    const width = Math.min(CARD_MAX_WIDTH, Math.max(CARD_MIN_WIDTH, Math.ceil(longest * charWidth) + CARD_ICON_SPACE + CARD_RIGHT_PADDING))
+    const textWidth = width - CARD_ICON_SPACE - CARD_RIGHT_PADDING
+    const height = Math.max(root ? 58 : 50, wrappedLines(label, textWidth, charWidth) * lineHeight + 20)
+    return { width, height, textWidth }
 }
 
 export function summaryId (key: string): string {
@@ -540,20 +697,19 @@ export function holderId (r: MapRelease, h: MapHolder): string {
 /**
  * The Cytoscape elements of the map: a node per release and per artifact, an edge per link. The
  * source code entry and each deliverable shown are a compound node (a box) holding their artifacts,
- * linked from their release. With the Layered layout, links are drawn as taxi lines.
+ * linked from their release. Links are drawn as rounded right-angle (taxi) lines.
  */
-export function mapElements (map: MapView, opts: MapViewOptions = {}): any[] {
+export function mapElements (map: MapView): any[] {
     const nodes: any[] = []
     const edges: any[] = []
     const productNames = [...new Set(map.releases.filter((r) => r.group === 'PRODUCT').map((r) => r.componentName))]
         .sort((a, b) => b.length - a.length)
-    const taxi = MAP_LAYOUTS[opts.layout ?? DEFAULT_MAP_LAYOUT].taxi
     const pushArtifact = (r: MapRelease, owner: string, a: MapArtifact, holder: MapHolder | null) => {
         const id = `${owner}/${a.uuid}`
         nodes.push({
             group: 'nodes',
             data: {
-                id, kind: 'artifact', release: r.uuid, artifact: a.uuid, label: a.type.replace(/_/g, ' '),
+                id, kind: 'artifact', release: r.uuid, artifact: a.uuid, label: a.type.replace(/_/g, ' '), title: a.name,
                 category: a.category, color: ARTIFACT_STYLE[a.category].color, icon: glyphUri(a.category),
                 ...(holder ? { parent: owner, holder: holder.uuid, holderKind: holder.kind } : {})
             }
@@ -564,31 +720,38 @@ export function mapElements (map: MapView, opts: MapViewOptions = {}): any[] {
         const color = GROUP_STYLE[r.group].color
         const label = releaseLabel(r, productNames)
         const root = r.uuid === map.root
+        const full = releaseLabel(r)
         nodes.push({
             group: 'nodes',
-            data: { id: r.uuid, kind: 'release', label, group: r.group, root, color, icon: glyphUri(r.group, color), width: cardWidth(label, root) }
+            data: {
+                id: r.uuid, kind: 'release', label, group: r.group, root, color, icon: glyphUri(r.group, color), ...cardSize(label, root),
+                ...(full !== label ? { title: full.replace('\n', ' ') } : {})
+            }
         })
         for (const a of r.artifacts) pushArtifact(r, r.uuid, a, null)
         for (const h of r.holders) {
             const id = holderId(r, h)
             nodes.push({
                 group: 'nodes',
-                data: { id, kind: 'holder', release: r.uuid, holder: h.uuid, holderKind: h.kind, label: holderLabel(h), color: HOLDER_STYLE[h.kind].color }
+                data: {
+                    id, kind: 'holder', release: r.uuid, holder: h.uuid, holderKind: h.kind, label: holderLabel(h), color: HOLDER_STYLE[h.kind].color,
+                    ...(holderLabel(h) !== h.name ? { title: h.name } : {})
+                }
             })
-            edges.push({ group: 'edges', data: { id: `has:${id}`, source: r.uuid, target: id, kind: 'HAS' } })
-            for (const a of h.artifacts) {
-                pushArtifact(r, id, a, h)
-                // The force layout does not pull on a link to a box, so in Free an unseen link from the
-                // release to each artifact in the box keeps the box next to its release.
-                if (!taxi) edges.push({ group: 'edges', data: { id: `tie:${id}/${a.uuid}`, source: r.uuid, target: `${id}/${a.uuid}`, kind: 'TIE' } })
+            // An empty box holds a muted hint, so it is drawn as a box with its label above it.
+            if (!h.artifacts.length) {
+                nodes.push({ group: 'nodes', data: { id: `${id}/empty`, kind: 'empty', parent: id, release: r.uuid, holder: h.uuid, holderKind: h.kind, label: 'no artifacts' } })
             }
+            edges.push({ group: 'edges', data: { id: `has:${id}`, source: r.uuid, target: id, kind: 'HAS' } })
+            for (const a of h.artifacts) pushArtifact(r, id, a, h)
         }
     }
     for (const e of map.edges) {
         const style = EDGE_STYLE[e.kind]
         edges.push({
             group: 'edges',
-            data: { id: `${e.kind}:${e.from}>${e.to}`, source: e.from, target: e.to, kind: e.kind, label: style.label, color: style.color }
+            // A pins link has no label: the legend names its colour, and the label would sit on the labels of boxes it runs past.
+            data: { id: `${e.kind}:${e.from}>${e.to}`, source: e.from, target: e.to, kind: e.kind, label: e.kind === 'PINS' ? '' : style.label, color: style.color }
         })
     }
     for (const sm of map.summaries) {
@@ -596,6 +759,6 @@ export function mapElements (map: MapView, opts: MapViewOptions = {}): any[] {
         nodes.push({ group: 'nodes', data: { id, kind: 'summary', summary: sm.key, label: sm.label, color: SUMMARY_STYLE.color } })
         edges.push({ group: 'edges', data: { id: `MORE:${id}>${map.root}`, source: id, target: map.root, kind: 'MORE' } })
     }
-    if (taxi) for (const e of edges) e.classes = 'taxi'
+    for (const e of edges) e.classes = 'taxi'
     return [...nodes, ...edges]
 }
