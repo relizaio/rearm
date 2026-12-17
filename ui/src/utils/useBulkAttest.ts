@@ -2,6 +2,7 @@ import { ref, type Ref } from 'vue'
 import gql from 'graphql-tag'
 import { loadSbomComponentsPage } from './sbomComponentsQuery'
 import type { SupportAttestationFilter } from './sbomComponentsQuery'
+import type { SupportGapFilterInput } from './supportGaps'
 import { classifyGraphqlError, isSchemaDriftError } from './graphqlDriftFallback'
 import type { DriftFallbackClient } from './graphqlDriftFallback'
 import type { MutationClient } from './setSbomComponentSupport'
@@ -319,7 +320,9 @@ export function useBulkAttest () {
         client: DriftFallbackClient,
         releaseUuid: string,
         attestation: SupportAttestationFilter,
-        search: string
+        search: string,
+        // FDAW-22: the applied gap group, sent on every page, so the walk visits only that group
+        gap: SupportGapFilterInput | null = null
     ): Promise<BulkCollectResult> {
         collecting.value = true
         error.value = null
@@ -334,7 +337,7 @@ export function useBulkAttest () {
         try {
             for (;;) {
                 const page = await loadSbomComponentsPage(client, releaseUuid, {
-                    attestation, search, limit: BULK_WALK_LIMIT, after
+                    attestation, search, limit: BULK_WALK_LIMIT, after, gap
                 })
                 if (!ids.length) backlogTotal.value = page.totalCount
                 // Refused on the FIRST page when the server already says the set is too big,

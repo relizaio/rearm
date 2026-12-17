@@ -752,3 +752,20 @@ describe('the supplier sweep outcome', () => {
             .toEqual(['SKIPPED_HAS_END_OF_SUPPORT', 'SKIPPED_HAS_SUPPLIER', 'FAILED'])
     })
 })
+
+// FDAW-22 row 15: a walk under a gap group sends the gap on every page.
+describe('collecting under a gap', () => {
+    it('passes the gap to every page', async () => {
+        const { client, query } = scripted([{ items: ids(500), hasMore: true }, { items: ids(3, 'd'), hasMore: false }])
+        const gap = { fact: 'SUPPORT_DATA' as const, kind: 'MISSING' as const, namespaceForm: 'TYPE' as const, type: 'npm' }
+        await useBulkAttest().collect(client, 'rel-1', 'UNATTESTED', '', gap)
+        expect(query).toHaveBeenCalledTimes(2)
+        for (const call of query.mock.calls as any[]) expect(call[0].variables.gap).toEqual(gap)
+    })
+
+    it('sends no gap key without one', async () => {
+        const { client, query } = scripted([{ items: ids(1), hasMore: false }])
+        await useBulkAttest().collect(client, 'rel-1', 'UNATTESTED', '')
+        expect('gap' in (query.mock.calls as any[])[0][0].variables).toBe(false)
+    })
+})

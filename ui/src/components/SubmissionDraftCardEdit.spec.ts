@@ -86,10 +86,11 @@ describe('FDAW-173 T-14: the draft card while Editing', () => {
         expect(link.text()).toBe('Review')
         expect(link.attributes('aria-label')).toBe('Review: ' + PASSED_SUPPORT.text)
         await link.trigger('click')
-        expect(card().emitted('fix')).toEqual([['ASSESS_SUPPORT', [], false]])
+        // FDAW-22: the rule goes up with the verb, so the release page lands the support row on its fact
+        expect(card().emitted('fix')).toEqual([['ASSESS_SUPPORT', [], false, 'SUPPORT_LEVEL']])
         // the open DEVICE_DATES row without a verb links to the component's settings
         await rows[2].find('[data-testid="draft-readiness-review"]').trigger('click')
-        expect(card().emitted('fix')?.[1]).toEqual(['SOURCE_DEVICE_DATES', [], false])
+        expect(card().emitted('fix')?.[1]).toEqual(['SOURCE_DEVICE_DATES', [], false, 'DEVICE_DATES'])
         w.unmount()
 
         const noOrg = await mountCard({ canWriteOrg: false })

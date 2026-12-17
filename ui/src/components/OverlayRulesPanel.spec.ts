@@ -359,3 +359,42 @@ describe('OverlayRulesPanel.vue source', () => {
             expect(source).not.toMatch(re)
         })
 })
+
+// FDAW-22 row 17 (3.6 item 7): a Make a rule from the Gaps view opens the create form once with the matcher.
+describe('OverlayRulesPanel: the Gaps view prefill', () => {
+    const PREFILL = { field: 'SUPPORT', form: 'NAMESPACE', type: 'npm', namespace: '@acme' } as const
+
+    async function mountPrefilled (canWriteOrg: boolean) {
+        query.mockResolvedValueOnce(listed([rule()]))
+        const w = mount(Panel, { props: { orgUuid: ORG, canWriteOrg, prefill: PREFILL }, attachTo: document.body })
+        await flushPromises()
+        return w
+    }
+
+    it('opens the create form with the matcher, name and value empty', async () => {
+        const w = await mountPrefilled(true)
+        expect(w.find('[data-testid="rule-form"]').exists()).toBe(true)
+        expect(select(w, 'rule-field').props('value')).toBe('SUPPORT')
+        expect(select(w, 'rule-matcher-form').props('value')).toBe('NAMESPACE')
+        expect((w.find('[data-testid="rule-matcher-type"] input').element as HTMLInputElement).value).toBe('npm')
+        expect((w.find('[data-testid="rule-matcher-namespace"] input').element as HTMLInputElement).value).toBe('@acme')
+        expect((w.find('[data-testid="rule-name"] input').element as HTMLInputElement).value).toBe('')
+        expect(select(w, 'rule-level').props('value')).toBeNull()
+        w.unmount()
+    })
+
+    it('opens it once: a closed form stays closed on the same prefill', async () => {
+        const w = await mountPrefilled(true)
+        await w.find('[data-testid="rule-cancel"]').trigger('click')
+        await w.setProps({ prefill: { ...PREFILL } })
+        await flushPromises()
+        expect(w.find('[data-testid="rule-form"]').exists()).toBe(false)
+        w.unmount()
+    })
+
+    it('is ignored without organization write', async () => {
+        const w = await mountPrefilled(false)
+        expect(w.find('[data-testid="rule-form"]').exists()).toBe(false)
+        w.unmount()
+    })
+})

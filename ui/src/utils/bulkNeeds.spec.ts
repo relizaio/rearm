@@ -4,7 +4,8 @@ import {
     BULK_NEEDS_PAGE_QUERY, HASH_PUBLISHING_ECOSYSTEMS, NEEDS_LIST_MAX, NEEDS_NAMESPACE_PENDING_TEXT,
     NEEDS_SELECTOR_PENDING_TEXT, ecosystemHashHint, ecosystemOptions,
     endOfSupportNeedRows, hashPublishingCounts, levelNeedRows, loadReleaseNeeds, matchingRows, namespaceOptions,
-    needsSummary, normalizeEcosystem, otherSupportNeedLine, purlParts, supportSweepKind, unknownEcosystemText,
+    needsShownNote, needsSummary, normalizeEcosystem, otherSupportNeedLine, purlParts, supportSweepKind,
+    unknownEcosystemText,
 } from './bulkNeeds'
 import type { NeedsRow, ReleaseNeedsRow } from './bulkNeeds'
 import type { BulkSelectorChoice } from './bulkSelectorForm'
@@ -347,5 +348,16 @@ describe('loadReleaseNeeds (T-6)', () => {
             { items: [], totalCount: 3, endCursor: 'c1', hasMore: true } } }))
         await expect(loadReleaseNeeds({ query }, 'rel')).rejects.toThrow(/empty page/)
         expect(query).toHaveBeenCalledTimes(1)
+    })
+})
+
+// FDAW-22 3.7: under a Gaps group the Shown components note names the group too
+describe('needsShownNote', () => {
+    it('names the filter, and the group when one is applied', () => {
+        expect(needsShownNote('Not disclosed')).toBe('Shown components writes the rows the component table shows under'
+            + ' its filter (Not disclosed).')
+        expect(needsShownNote('Not disclosed', null)).toBe(needsShownNote('Not disclosed'))
+        expect(needsShownNote('Not disclosed', 'Support assessment: none, npm')).toBe('Shown components writes the rows'
+            + ' the component table shows under its filter (Not disclosed) and group (Support assessment: none, npm).')
     })
 })
