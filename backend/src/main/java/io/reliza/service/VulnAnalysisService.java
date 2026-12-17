@@ -5,6 +5,8 @@
 package io.reliza.service;
 
 import java.time.ZonedDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -15,6 +17,7 @@ import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.IncorrectResultSizeDataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -615,10 +618,11 @@ public class VulnAnalysisService {
 		metricsDto.organizeVulnerabilitiesWithAliases();
 		metricsDto.deduplicateViolations();
 		metricsDto.deduplicateWeaknesses();
+		EnrichmentPass pass = new EnrichmentPass(orgId, scopeId, scopeType, metricsDto, voterReleases);
 		// Process violations
 		if (metricsDto.getViolationDetails() != null && !metricsDto.getViolationDetails().isEmpty()) {
 			List<ReleaseMetricsDto.ViolationDto> enrichedViolations = metricsDto.getViolationDetails().stream()
-					.map(violation -> enrichViolation(orgId, scopeId, scopeType, violation, voterReleases))
+					.map(violation -> enrichViolation(pass, violation, voterReleases))
 					.collect(Collectors.toList());
 			metricsDto.setViolationDetails(enrichedViolations);
 		}
@@ -626,7 +630,7 @@ public class VulnAnalysisService {
 		// Process vulnerabilities
 		if (metricsDto.getVulnerabilityDetails() != null && !metricsDto.getVulnerabilityDetails().isEmpty()) {
 			List<ReleaseMetricsDto.VulnerabilityDto> enrichedVulnerabilities = metricsDto.getVulnerabilityDetails().stream()
-					.map(vulnerability -> enrichVulnerability(orgId, scopeId, scopeType, vulnerability, voterReleases))
+					.map(vulnerability -> enrichVulnerability(pass, vulnerability, voterReleases))
 					.collect(Collectors.toList());
 			metricsDto.setVulnerabilityDetails(enrichedVulnerabilities);
 		}
@@ -634,7 +638,7 @@ public class VulnAnalysisService {
 		// Process weaknesses
 		if (metricsDto.getWeaknessDetails() != null && !metricsDto.getWeaknessDetails().isEmpty()) {
 			List<ReleaseMetricsDto.WeaknessDto> enrichedWeaknesses = metricsDto.getWeaknessDetails().stream()
-					.map(weakness -> enrichWeakness(orgId, scopeId, scopeType, weakness, voterReleases))
+					.map(weakness -> enrichWeakness(pass, weakness, voterReleases))
 					.collect(Collectors.toList());
 			metricsDto.setWeaknessDetails(enrichedWeaknesses);
 		}
@@ -653,7 +657,7 @@ public class VulnAnalysisService {
 		return analysis.getCreatedDate();
 	}
 	
-	private ReleaseMetricsDto.ViolationDto enrichViolation(UUID orgId, UUID scopeId, AnalysisScope scopeType,
+	private ReleaseMetricsDto.ViolationDto enrichViolation(EnrichmentPass pass,
 			ReleaseMetricsDto.ViolationDto violation, Set<UUID> voterReleases) {
 		// TPF-209: the rollup rule over the voters, when at least one source names a voter release.
 		Optional<RollupAnalysisState.Outcome> rolled = RollupAnalysisState.ofVoters(violation.sources(), voterReleases);
@@ -664,10 +668,10 @@ public class VulnAnalysisService {
 		}
 		
 		// Minimize PURL before lookup
-		String normalizedPurl = Utils.minimizePurl(violation.purl());
+		String normalizedPurl = pass.minimize(violation.purl());
 		
 		// Search with priority: Release -> Branch -> Component -> Org
-		Optional<VulnAnalysisData> analysisOpt = findAnalysisWithPriority(orgId, scopeId, scopeType, normalizedPurl, violation.type().name(), FindingType.VIOLATION);
+		Optional<VulnAnalysisData> analysisOpt = pass.lookup().find(normalizedPurl, violation.type().name(), FindingType.VIOLATION);
 		
 		if (analysisOpt.isPresent()) {
 			VulnAnalysisData analysis = analysisOpt.get();
@@ -707,15 +711,15 @@ public class VulnAnalysisService {
 		return violation; // No analysis found anywhere
 	}
 	
-	private ReleaseMetricsDto.VulnerabilityDto enrichVulnerability(UUID orgId, UUID scopeId, AnalysisScope scopeType,
+	private ReleaseMetricsDto.VulnerabilityDto enrichVulnerability(EnrichmentPass pass,
 			ReleaseMetricsDto.VulnerabilityDto vulnerability, Set<UUID> voterReleases) {
 		// TPF-209: the rollup rule over the voters, when at least one source names a voter release.
 		Optional<RollupAnalysisState.Outcome> rolled = RollupAnalysisState.ofVoters(vulnerability.sources(), voterReleases);
 		// Minimize PURL before lookup
-		String normalizedPurl = Utils.minimizePurl(vulnerability.purl());
+		String normalizedPurl = pass.minimize(vulnerability.purl());
 		
 		// Search with priority: Release -> Branch -> Component -> Org
-		Optional<VulnAnalysisData> analysisOpt = findAnalysisWithPriority(orgId, scopeId, scopeType, normalizedPurl, vulnerability.vulnId(), FindingType.VULNERABILITY);
+		Optional<VulnAnalysisData> analysisOpt = pass.lookup().find(normalizedPurl, vulnerability.vulnId(), FindingType.VULNERABILITY);
 		
 		if (analysisOpt.isPresent()) {
 			VulnAnalysisData analysis = analysisOpt.get();
@@ -894,7 +898,7 @@ public class VulnAnalysisService {
 		return null;
 	}
 	
-	private ReleaseMetricsDto.WeaknessDto enrichWeakness(UUID orgId, UUID scopeId, AnalysisScope scopeType,
+	private ReleaseMetricsDto.WeaknessDto enrichWeakness(EnrichmentPass pass,
 			ReleaseMetricsDto.WeaknessDto weakness, Set<UUID> voterReleases) {
 		// TPF-209: the rollup rule over the voters, when at least one source names a voter release.
 		Optional<RollupAnalysisState.Outcome> rolled = RollupAnalysisState.ofVoters(weakness.sources(), voterReleases);
@@ -907,7 +911,7 @@ public class VulnAnalysisService {
 		// Search for analysis by location (code point) and finding ID (cweId or ruleId)
 		String findingId = weakness.cweId() != null ? weakness.cweId() : weakness.ruleId();
 		// Search with priority: Release -> Branch -> Component -> Org
-		Optional<VulnAnalysisData> analysisOpt = findAnalysisWithPriority(orgId, scopeId, scopeType, weakness.location(), findingId, FindingType.WEAKNESS);
+		Optional<VulnAnalysisData> analysisOpt = pass.lookup().find(weakness.location(), findingId, FindingType.WEAKNESS);
 		
 		if (analysisOpt.isPresent()) {
 			VulnAnalysisData analysis = analysisOpt.get();
@@ -960,13 +964,90 @@ public class VulnAnalysisService {
 	 * Priority order: Release -> Branch -> Component -> Org
 	 * Stops at first match found
 	 */
-	private Optional<VulnAnalysisData> findAnalysisWithPriority(UUID orgId, UUID scopeId, AnalysisScope scopeType, String location, String findingId, FindingType findingType) {
-		// Build hierarchy traversal based on starting scope type
+	/**
+	 * One pass of {@link #processReleaseMetricsDto}: its analyses, read once, on the first finding that needs
+	 * a lookup ({@link #enrichmentLookup}), and its purls, minimized once each. The read covers the locations of
+	 * the findings that look up: every vulnerability, and a violation or weakness only when it has voters or
+	 * carries no state yet (the short-circuit of enrichViolation and enrichWeakness), so a finding the enrichment
+	 * skips is not read and a pass that skips them all reads nothing, as with the per-finding statements. Each
+	 * purl the enrichment minimizes is parsed once per pass, so a malformed one logs its warning once here
+	 * (the alias organizing and the deduplication before the enrichment parse purls on their own).
+	 */
+	final class EnrichmentPass {
+		private final UUID orgId;
+		private final UUID scopeId;
+		private final AnalysisScope scopeType;
+		private final ReleaseMetricsDto metricsDto;
+		private final Set<UUID> voterReleases;
+		private final Map<String, String> minimized = new HashMap<>();
+		private EnrichmentLookup lookup;
+
+		EnrichmentPass(UUID orgId, UUID scopeId, AnalysisScope scopeType, ReleaseMetricsDto metricsDto,
+				Set<UUID> voterReleases) {
+			this.orgId = orgId;
+			this.scopeId = scopeId;
+			this.scopeType = scopeType;
+			this.metricsDto = metricsDto;
+			this.voterReleases = voterReleases;
+		}
+
+		String minimize(String purl) {
+			if (minimized.containsKey(purl)) return minimized.get(purl);
+			String m = Utils.minimizePurl(purl);
+			minimized.put(purl, m);
+			return m;
+		}
+
+		EnrichmentLookup lookup() {
+			if (null == lookup) {
+				Set<String> locations = new LinkedHashSet<>();
+				if (metricsDto.getViolationDetails() != null) {
+					metricsDto.getViolationDetails().stream()
+							.filter(v -> looksUp(v.sources(), v.analysisState()))
+							.forEach(v -> locations.add(minimize(v.purl())));
+				}
+				if (metricsDto.getVulnerabilityDetails() != null) {
+					metricsDto.getVulnerabilityDetails().forEach(v -> locations.add(minimize(v.purl())));
+				}
+				if (metricsDto.getWeaknessDetails() != null) {
+					metricsDto.getWeaknessDetails().stream()
+							.filter(w -> looksUp(w.sources(), w.analysisState()))
+							.forEach(w -> locations.add(w.location()));
+				}
+				lookup = enrichmentLookup(orgId, scopeId, scopeType, locations);
+			}
+			return lookup;
+		}
+
+		private boolean looksUp(Set<ReleaseMetricsDto.FindingSourceDto> sources, AnalysisState state) {
+			return RollupAnalysisState.ofVoters(sources, voterReleases).isPresent() || null == state;
+		}
+	}
+
+	/**
+	 * The analyses one enrichment pass ({@link #processReleaseMetricsDto}) can apply, read in one statement
+	 * ({@link VulnAnalysisRepository#findForEnrichment}, the locations as one json array) instead of up to four
+	 * per finding.
+	 * {@link EnrichmentLookup#find} resolves a finding with the rules the per-finding statements had: release,
+	 * then branch, then component, then org scope; the first scope with a row wins; a row matches on location,
+	 * finding type and finding id or one of its aliases; two rows in one scope is an error, as the
+	 * single-result statement was.
+	 *
+	 * The scopes walked are resolved as before: a RELEASE pass adds the release's branch, a BRANCH (or derived)
+	 * branch adds its component, and the org scope is the component's org when there is a component, else the
+	 * pass's org. The release, branch and component scopes are read in the pass's org.
+	 *
+	 * Two edges differ from the per-finding statements, neither reached by a stored row or a caller today: a
+	 * null org reads nothing (the statements threw on it; every caller passes an org), and the match compares
+	 * the stored json's strings, so a row whose org, scope, scopeUuid, location, findingId or findingType is
+	 * not a json string does not match (the statements compared ->> text), while a findingAliases that is not
+	 * an array fails the pass only when its row is the one applied (VulnAnalysisData cannot read it), not for
+	 * every finding at its location as jsonb_array_elements_text did.
+	 */
+	EnrichmentLookup enrichmentLookup(UUID orgId, UUID scopeId, AnalysisScope scopeType, Set<String> locations) {
 		UUID releaseId = null;
 		UUID branchId = null;
 		UUID componentId = null;
-		
-		// Resolve the hierarchy based on the starting scope
 		switch (scopeType) {
 		case RELEASE:
 			releaseId = scopeId;
@@ -984,38 +1065,121 @@ public class VulnAnalysisService {
 		default:
 			throw new RuntimeException("Not implemented");
 		}
-		
 		if (null != releaseId) {
-			Optional<VulnAnalysisData> releaseResult = findByOrgAndLocationAndFindingIdAndScopeAndType(
-					orgId, location, findingId, AnalysisScope.RELEASE, releaseId, findingType);
-			if (releaseResult.isPresent()) return releaseResult;
-			Optional<ReleaseData> releaseOpt = sharedReleaseService.getReleaseData(scopeId);
+			Optional<ReleaseData> releaseOpt = sharedReleaseService.getReleaseData(releaseId);
 			if (releaseOpt.isPresent()) branchId = releaseOpt.get().getBranch();
 		}
-		
 		if (null != branchId) {
-			Optional<VulnAnalysisData> branchResult = findByOrgAndLocationAndFindingIdAndScopeAndType(
-					orgId, location, findingId, AnalysisScope.BRANCH, branchId, findingType);
-			if (branchResult.isPresent()) return branchResult;
 			Optional<BranchData> obd = branchService.getBranchData(branchId);
 			if (obd.isPresent()) componentId = obd.get().getComponent();
-		} 
-		
+		}
+		UUID orgScopeOrg = orgId;
 		if (null != componentId) {
-			Optional<VulnAnalysisData> componentResult = findByOrgAndLocationAndFindingIdAndScopeAndType(
-					orgId, location, findingId, AnalysisScope.COMPONENT, componentId, findingType);
-			if (componentResult.isPresent()) return componentResult;
 			Optional<ComponentData> ocd = getComponentService.getComponentData(componentId);
-			if (ocd.isPresent()) orgId = ocd.get().getOrg();
+			if (ocd.isPresent()) orgScopeOrg = ocd.get().getOrg();
 		}
-		
-		if (null != orgId) {
-			Optional<VulnAnalysisData> orgResult = findByOrgAndLocationAndFindingIdAndScopeAndType(
-					orgId, location, findingId, AnalysisScope.ORG, orgId, findingType);
-			if (orgResult.isPresent()) return orgResult;
+		List<String> wanted = locations.stream().filter(l -> null != l).toList();
+		List<VulnAnalysis> rows = new ArrayList<>();
+		if (!wanted.isEmpty()) {
+			boolean orgScopeInPassOrg = null != orgScopeOrg && orgScopeOrg.equals(orgId);
+			if (null != orgId && (null != releaseId || null != branchId || null != componentId || orgScopeInPassOrg)) {
+				rows.addAll(readForEnrichment(orgId, wanted, releaseId, branchId, componentId,
+						orgScopeInPassOrg ? orgScopeOrg : null));
+			}
+			if (null != orgScopeOrg && !orgScopeInPassOrg) {
+				rows.addAll(readForEnrichment(orgScopeOrg, wanted, null, null, null, orgScopeOrg));
+			}
 		}
-		
-		return Optional.empty();
+		return new EnrichmentLookup(orgId, releaseId, branchId, componentId, orgScopeOrg, rows);
+	}
+
+	private List<VulnAnalysis> readForEnrichment(UUID org, List<String> locations, UUID releaseId, UUID branchId,
+			UUID componentId, UUID orgScopeUuid) {
+		return vulnAnalysisRepository.findForEnrichment(org.toString(), Utils.OM.writeValueAsString(locations),
+				uuidOrEmpty(releaseId), uuidOrEmpty(branchId), uuidOrEmpty(componentId), uuidOrEmpty(orgScopeUuid));
+	}
+
+	private static String uuidOrEmpty(UUID uuid) {
+		return null == uuid ? "" : uuid.toString();
+	}
+
+	/** The analyses of one enrichment pass, by location; see {@link #enrichmentLookup}. */
+	static final class EnrichmentLookup {
+		private final UUID lookupOrg;
+		private final UUID releaseId;
+		private final UUID branchId;
+		private final UUID componentId;
+		private final UUID orgScopeOrg;
+		private final Map<String, List<VulnAnalysis>> byLocation = new HashMap<>();
+		private final Map<UUID, VulnAnalysisData> data = new HashMap<>();
+
+		EnrichmentLookup(UUID lookupOrg, UUID releaseId, UUID branchId, UUID componentId, UUID orgScopeOrg,
+				List<VulnAnalysis> rows) {
+			this.lookupOrg = lookupOrg;
+			this.releaseId = releaseId;
+			this.branchId = branchId;
+			this.componentId = componentId;
+			this.orgScopeOrg = orgScopeOrg;
+			for (VulnAnalysis row : rows) {
+				Object location = row.getRecordData().get("location");
+				if (location instanceof String l) byLocation.computeIfAbsent(l, k -> new ArrayList<>()).add(row);
+			}
+		}
+
+		/** The analysis of a finding, by the scope priority; empty when none applies. */
+		Optional<VulnAnalysisData> find(String location, String findingId, FindingType findingType) {
+			if (null == location || null == findingId) return Optional.empty();
+			List<VulnAnalysis> atLocation = byLocation.getOrDefault(location, List.of());
+			if (atLocation.isEmpty()) return Optional.empty();
+			Optional<VulnAnalysisData> found;
+			if (null != releaseId && null != lookupOrg
+					&& (found = match(atLocation, lookupOrg, AnalysisScope.RELEASE, releaseId, findingId, findingType)).isPresent()) {
+				return found;
+			}
+			if (null != branchId && null != lookupOrg
+					&& (found = match(atLocation, lookupOrg, AnalysisScope.BRANCH, branchId, findingId, findingType)).isPresent()) {
+				return found;
+			}
+			if (null != componentId && null != lookupOrg
+					&& (found = match(atLocation, lookupOrg, AnalysisScope.COMPONENT, componentId, findingId, findingType)).isPresent()) {
+				return found;
+			}
+			if (null != orgScopeOrg) {
+				return match(atLocation, orgScopeOrg, AnalysisScope.ORG, orgScopeOrg, findingId, findingType);
+			}
+			return Optional.empty();
+		}
+
+		private Optional<VulnAnalysisData> match(List<VulnAnalysis> atLocation, UUID org, AnalysisScope scope,
+				UUID scopeUuid, String findingId, FindingType findingType) {
+			VulnAnalysis hit = null;
+			int hits = 0;
+			for (VulnAnalysis row : atLocation) {
+				Map<String, Object> rd = row.getRecordData();
+				if (org.toString().equals(rd.get("org"))
+						&& scope.name().equals(rd.get("scope"))
+						&& scopeUuid.toString().equals(rd.get("scopeUuid"))
+						&& findingType.name().equals(rd.get("findingType"))
+						&& (findingId.equals(rd.get("findingId"))
+								|| (rd.get("findingAliases") instanceof List<?> aliases && aliases.contains(findingId)))) {
+					hit = row;
+					hits++;
+				}
+			}
+			if (hits > 1) {
+				// The per-finding statement read one row and failed on more; keep that.
+				throw new IncorrectResultSizeDataAccessException(
+						"More than one " + scope + " analysis of " + findingId + " at " + locationOf(atLocation), 1, hits);
+			}
+			if (null == hit) return Optional.empty();
+			VulnAnalysis row = hit;
+			return Optional.of(data.computeIfAbsent(row.getUuid(), u -> VulnAnalysisData.dataFromRecord(row)));
+		}
+
+		private static String locationOf(List<VulnAnalysis> atLocation) {
+			Object location = atLocation.get(0).getRecordData().get("location");
+			return String.valueOf(location);
+		}
 	}
 
 }
