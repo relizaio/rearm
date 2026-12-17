@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { validate, parse, type GraphQLSchema } from 'graphql'
-import { SBOM_COMPONENTS_PAGE_QUERY, SBOM_COMPONENTS_QUERY } from './sbomComponentsQuery'
+import { SBOM_COMPONENTS_GAP_PAGE_QUERY, SBOM_COMPONENTS_PAGE_QUERY, SBOM_COMPONENTS_QUERY } from './sbomComponentsQuery'
 import { ceSchema, proSchema } from './schemaDriftSupport'
 
 /**
@@ -46,5 +46,36 @@ describe('the interpolated SBOM component documents', () => {
      */
     it.runIf(proSchema).each(DOCUMENTS)('%s: validates against the Pro schema', (_name, doc) => {
         expect(errorsAgainst(proSchema as GraphQLSchema, doc)).toEqual([])
+    })
+})
+
+/**
+ * FDAW-22 3.6 item 8: the gap page document is Pro-only while the CE schema lags (no SupportGapFilterInput, no gap
+ * argument). The page document above stays CE-valid and unchanged; this one is pinned to it line for line.
+ */
+describe('the gap page document (FDAW-22, Pro only while the CE schema lags)', () => {
+    it('parses after interpolation', () => {
+        expect(() => parse((SBOM_COMPONENTS_GAP_PAGE_QUERY as any).loc.source.body)).not.toThrow()
+    })
+
+    it.runIf(proSchema)('validates against the Pro schema', () => {
+        expect(errorsAgainst(proSchema as GraphQLSchema, SBOM_COMPONENTS_GAP_PAGE_QUERY)).toEqual([])
+    })
+
+    it('validates on the CE schema exactly when CE\'s getReleaseSbomComponentsPage takes gap', () => {
+        const ceTakesGap = Boolean(ceSchema.getQueryType()?.getFields().getReleaseSbomComponentsPage?.args
+            .some(a => a.name === 'gap'))
+        expect(errorsAgainst(ceSchema, SBOM_COMPONENTS_GAP_PAGE_QUERY).length === 0).toBe(ceTakesGap)
+    })
+
+    it('is the page document with the operation name, the $gap line and the gap line only', () => {
+        const page: string = (SBOM_COMPONENTS_PAGE_QUERY as any).loc.source.body
+        const gap: string = (SBOM_COMPONENTS_GAP_PAGE_QUERY as any).loc.source.body
+        expect(page).not.toMatch(/\bgap\b/)
+        const stripped = gap.split('\n')
+            .filter(l => !l.includes('$gap: SupportGapFilterInput!') && !l.includes('gap: $gap'))
+            .join('\n')
+            .replace('getReleaseSbomComponentsGapPage', 'getReleaseSbomComponentsPage')
+        expect(stripped).toEqual(page)
     })
 })

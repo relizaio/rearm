@@ -55,7 +55,7 @@
                 :can-write-org="canWriteOrg" :can-write-finding-analysis="canWriteFindingAnalysis" :busy="acts.busy.value" :still-running="stillRunning(draftOf(k))" :names="actNames" :current-user="currentUser"
                 :lifecycle="lifecycle" :head="headOf(k)" @rebuild="acts.rebuild(draftOf(k))" @discard="acts.discard(draftOf(k), actNames)"
                 @confirm="acts.confirm(draftOf(k), actNames)" @return="acts.returnToEditing(draftOf(k), actNames)"
-                @finalize="finalizeOf(k)" @refresh="read" @fix="(verb: string, keys?: string[], truncated?: boolean) => fix(k, verb, keys, truncated)"
+                @finalize="finalizeOf(k)" @refresh="read" @fix="(verb: string, keys?: string[], truncated?: boolean, rule?: string) => fix(k, verb, keys, truncated, rule)"
                 :cover-summary-editable="needsNarrative(k)" @edit-reason="openReasonForm(k)"
                 @edit-documentation-level="openDocumentationLevelForm(k)" />
             <!-- The regulatory story of the head (FDAW-10 3.7): its sent, number, timeline, amend, supersede,
@@ -415,7 +415,7 @@ const props = withDefaults(defineProps<{
 })
 
 const emit = defineEmits<{
-    (e: 'narrative-saved', narrative: string): void, (e: 'share', share: TeaShare): void, (e: 'fix', verb: string, keys?: string[], truncated?: boolean): void,
+    (e: 'narrative-saved', narrative: string): void, (e: 'share', share: TeaShare): void, (e: 'fix', verb: string, keys?: string[], truncated?: boolean, rule?: string): void,
     (e: 'select-version', kind: string, version: number): void
 }>()
 
@@ -488,9 +488,9 @@ function closePrompt () {
  * A readiness row's verb on the draft card (FDAW-16 3.8): Edit cover summary opens this panel's prompt for the
  * act `edit`; every other verb goes to the release page, which opens the dialog that fixes it.
  */
-function fix (kind: string, verb: string, keys: string[] = [], truncated = false) {
+function fix (kind: string, verb: string, keys: string[] = [], truncated = false, rule?: string) {
     if (verb === 'EDIT_COVER_SUMMARY') openPrompt('edit', kind, headOf(kind))
-    else emit('fix', verb, keys, truncated)
+    else emit('fix', verb, keys, truncated, rule)
 }
 
 // Change reason (FDAW-173 3.3): seeded with the draft's category and text, holding the revision read when it opened.
