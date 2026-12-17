@@ -2725,14 +2725,21 @@ query ReleaseReferencesOfRelease($releaseUuid: ID!) {
 
 // The Map tab of the release page: one release, its artifacts, the releases it pins and its links,
 // fetched once per release the map reaches. The scope of a range and the products that pin the
-// release are asked only of the release the map starts from.
+// release are asked only of the release the map starts from. The artifacts of the source code entry
+// and of the outbound deliverables are asked when $artifacts is set: for the root, or for every
+// release with the map's Show all artifacts.
 const RELEASE_MAP_NODE = gql`
-query ReleaseMapNode($releaseUuid: ID!, $root: Boolean!) {
+query ReleaseMapNode($releaseUuid: ID!, $root: Boolean!, $artifacts: Boolean!) {
     release(releaseUuid: $releaseUuid) {
         uuid
         version
         componentDetails { uuid name type kind }
         artifactDetails { uuid displayIdentifier type }
+        sourceCodeEntryDetails @include(if: $artifacts) { uuid commit artifactDetails { uuid displayIdentifier type } }
+        variantDetails @include(if: $artifacts) {
+            uuid
+            outboundDeliverableDetails { uuid displayIdentifier artifactDetails { uuid displayIdentifier type } }
+        }
         parentReleases { release }
         inProducts @include(if: $root) { uuid }
     }

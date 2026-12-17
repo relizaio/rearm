@@ -7,6 +7,14 @@
                 </span>
             </div>
             <div class="map-actions">
+                <label class="map-toggle" title="Also show the source code entry and deliverable artifacts of every release, not only of this one">
+                    <n-switch size="small" :value="allArtifacts" data-testid="release-map-all-artifacts" @update:value="setAllArtifacts" />
+                    Show all artifacts
+                </label>
+                <n-button-group size="small">
+                    <n-button v-for="o in MAP_LAYOUT_OPTIONS" :key="o.value" :type="layout === o.value ? 'primary' : 'default'"
+                        :data-testid="`release-map-layout-${o.value.toLowerCase()}`" @click="setLayout(o.value)">{{ o.label }}</n-button>
+                </n-button-group>
                 <n-button size="small" data-testid="release-map-arrange" :disabled="!drawn" @click="arrange">Re-arrange</n-button>
                 <n-button size="small" data-testid="release-map-fit" :disabled="!drawn" @click="fit">Fit</n-button>
             </div>
@@ -27,16 +35,25 @@
                     <div v-if="selected.release.version" class="details-line">Version {{ selected.release.version }}</div>
                     <div class="details-line">{{ GROUP_STYLE[selected.release.group].label }}</div>
                     <div v-if="selected.release.artifacts.length" class="details-line">
-                        {{ selected.release.artifacts.length }} artifact{{ selected.release.artifacts.length === 1 ? '' : 's' }}
+                        {{ plural(selected.release.artifacts.length, 'artifact') }}
+                    </div>
+                    <div v-if="selectedHolders.length" class="details-line">
+                        {{ plural(selectedHolders.reduce((n, h) => n + h.artifacts.length, 0), 'artifact') }} on its source code entry and deliverables
                     </div>
                     <router-link v-if="selected.release.uuid !== releaseUuid && selected.release.group !== 'UNAVAILABLE'"
                         :to="{ name: 'ReleaseView', params: { uuid: selected.release.uuid } }" data-testid="release-map-open">Open release</router-link>
+                </template>
+                <template v-else-if="selected.kind === 'holder'">
+                    <div class="details-title">{{ selected.holder.name }}</div>
+                    <div class="details-line">{{ HOLDER_STYLE[selected.holder.kind].label }}</div>
+                    <div class="details-line">{{ artifactPlace(selected.release, null) }}</div>
+                    <div class="details-line">{{ plural(selected.holder.artifacts.length, 'artifact') }}</div>
                 </template>
                 <template v-else>
                     <a class="details-title details-download" title="Download the artifact as uploaded"
                         data-testid="release-map-download" @click="download(selected.artifact)">{{ selected.artifact.name }}</a>
                     <div class="details-line">{{ selected.artifact.type }}</div>
-                    <div class="details-line">On {{ selected.release.componentName }} {{ selected.release.version }}</div>
+                    <div class="details-line" data-testid="release-map-artifact-place">{{ artifactPlace(selected.release, selected.holder) }}</div>
                     <div v-if="downloadError !== null" class="details-error" data-testid="release-map-download-error">{{ downloadError }}</div>
                 </template>
             </div>
@@ -48,17 +65,19 @@
 // The Map tab of the release page: the release, what it pins, what describes it, what is derived from
 // what, and the artifacts of each, drawn as one graph. The page is reused for another release without
 // a remount, so a change of releaseUuid draws again and an answer is applied only when it belongs to
-// the latest load started.
+// the latest load started. Cytoscape and its ELK layout are loaded only when the map draws.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { NAlert, NButton, NSpin } from 'naive-ui'
+import { NAlert, NButton, NButtonGroup, NSpin, NSwitch } from 'naive-ui'
 import graphqlClient from '@/utils/graphql'
 import graphqlQueries from '@/utils/graphqlQueries'
 import { artifactDownloadUrl, downloadArtifactFile, downloadFileName, saveBlob } from '@/utils/artifactDownload'
 import {
-    GROUP_STYLE, MAP_MAX_DEPTH, MAP_MAX_RELEASES, legendOf, loadReleaseMap, mapElements,
-    type MapArtifact, type MapRelease, type ReleaseMap
+    DEFAULT_MAP_LAYOUT, GROUP_STYLE, HOLDER_STYLE, MAP_LAYOUT_OPTIONS, MAP_MAX_DEPTH, MAP_MAX_RELEASES, artifactPlace,
+    holdersShown, legendOf, loadReleaseMap, mapElements, mapLayoutOptions, mapNodeVariables,
+    type MapArtifact, type MapHolder, type MapLayoutKind, type MapRelease, type ReleaseMap
 } from '@/utils/releaseMap'
+import { loadMapLib } from '@/utils/releaseMapLib'
 
 const props = defineProps<{ releaseUuid: string }>()
 
@@ -67,24 +86,21 @@ const map = shallowRef<ReleaseMap | null>(null)
 const loading = ref(false)
 const loadError = ref<string | null>(null)
 const drawn = ref(false)
-const selected = shallowRef<{ kind: 'release', release: MapRelease } | { kind: 'artifact', release: MapRelease, artifact: MapArtifact } | null>(null)
-const legend = computed(() => map.value ? legendOf(map.value) : [])
+type Selection = { kind: 'release', release: MapRelease }
+    | { kind: 'holder', release: MapRelease, holder: MapHolder }
+    | { kind: 'artifact', release: MapRelease, artifact: MapArtifact, holder: MapHolder | null }
+const selected = shallowRef<Selection | null>(null)
+const allArtifacts = ref(false)
+const layout = ref<MapLayoutKind>(DEFAULT_MAP_LAYOUT)
+const legend = computed(() => map.value ? legendOf(map.value, { allArtifacts: allArtifacts.value }) : [])
+const selectedHolders = computed(() => selected.value?.kind === 'release' && map.value
+    ? holdersShown(map.value, selected.value.release, { allArtifacts: allArtifacts.value }) : [])
 const downloadError = ref<string | null>(null)
 let cy: any = null
 let run = 0
 
-const LAYOUT = {
-    name: 'cose',
-    animate: false,
-    randomize: true,
-    padding: 30,
-    componentSpacing: 80,
-    nodeOverlap: 20,
-    nodeRepulsion: (n: any) => n.data('kind') === 'artifact' ? 8000 : 40000,
-    idealEdgeLength: (e: any) => e.data('kind') === 'HAS' ? 50 : 160,
-    edgeElasticity: (e: any) => e.data('kind') === 'HAS' ? 200 : 60,
-    gravity: 0.25,
-    numIter: 3000
+function plural (n: number, word: string): string {
+    return `${n} ${word}${n === 1 ? '' : 's'}`
 }
 
 const STYLE = [
@@ -98,9 +114,28 @@ const STYLE = [
             'text-background-color': '#ffffff', 'text-background-opacity': 0.8, 'text-background-padding': '1px'
         }
     },
-    { selector: 'node[kind = "release"]', style: { width: 44, height: 44, 'font-size': 11, 'font-weight': 600 } },
-    { selector: 'node[?root]', style: { width: 64, height: 64, 'border-width': 5, 'border-color': '#bfdbfe', 'font-size': 12 } },
+    // A release is a card, as a task on the boards' PERT tab: white, its group colour as the border, its glyph on the left.
+    {
+        selector: 'node[kind = "release"]',
+        style: {
+            shape: 'round-rectangle', width: 180, height: 50, 'background-color': '#ffffff', 'border-width': 1.5, 'border-color': 'data(color)',
+            'background-width': '20px', 'background-height': '20px', 'background-position-x': '10px', 'background-position-y': '50%',
+            'text-valign': 'center', 'text-halign': 'center', 'text-margin-x': 12, 'text-margin-y': 0, 'text-max-width': '140px',
+            'text-background-opacity': 0, 'font-size': 11, 'font-weight': 600, color: '#333333'
+        }
+    },
+    { selector: 'node[kind = "release"][group = "UNAVAILABLE"]', style: { 'border-style': 'dashed', 'background-color': '#f7f7f7' } },
+    { selector: 'node[?root]', style: { width: 200, height: 58, 'background-color': '#e8f0fb', 'border-width': 3, 'font-size': 12 } },
     { selector: 'node[kind = "artifact"]', style: { width: 24, height: 24, 'font-size': 8, color: '#6b7280' } },
+    // A source code entry or a deliverable: a box holding its artifacts, its name at the top.
+    {
+        selector: 'node[kind = "holder"]',
+        style: {
+            shape: 'round-rectangle', 'background-color': '#fafafa', 'background-image': 'none', 'border-width': 1.5,
+            'border-color': 'data(color)', padding: '12px', 'text-valign': 'top', 'text-halign': 'center', 'text-margin-y': 22,
+            'font-size': 10, 'font-weight': 600, color: '#333333', 'text-background-opacity': 0, 'text-max-width': '200px'
+        }
+    },
     { selector: 'node:selected', style: { 'border-width': 4, 'border-color': '#f59e0b' } },
     {
         selector: 'edge',
@@ -112,7 +147,9 @@ const STYLE = [
     },
     { selector: 'edge[kind = "DESCRIBES"]', style: { width: 3 } },
     { selector: 'edge[kind = "DERIVED_FROM"]', style: { width: 2.5, 'line-style': 'dashed', 'line-dash-pattern': [7, 4] } },
-    { selector: 'edge[kind = "HAS"]', style: { width: 1, 'line-color': '#d1d5db', 'target-arrow-shape': 'none', label: '' } }
+    { selector: 'edge[kind = "HAS"]', style: { width: 1, 'line-color': '#d1d5db', 'target-arrow-shape': 'none', label: '' } },
+    // Layered: rounded right-angle links, labels kept level.
+    { selector: 'edge.taxi', style: { 'curve-style': 'round-taxi', 'taxi-direction': 'horizontal', 'taxi-radius': 8, 'text-rotation': 'none' } }
 ]
 
 function messageOf (e: any): string {
@@ -128,16 +165,16 @@ function destroy () {
 }
 
 async function draw (m: ReleaseMap, myRun: number) {
-    const { default: cytoscape } = await import('cytoscape')
+    const cytoscape = await loadMapLib()
     await nextTick()
     if (myRun !== run || !canvas.value) return
     destroy()
     const byUuid = new Map(m.releases.map((r) => [r.uuid, r]))
     cy = cytoscape({
         container: canvas.value,
-        elements: mapElements(m),
+        elements: mapElements(m, { allArtifacts: allArtifacts.value, layout: layout.value }),
         style: STYLE as any,
-        layout: LAYOUT as any,
+        layout: mapLayoutOptions(layout.value),
         wheelSensitivity: 0.3,
         minZoom: 0.2,
         maxZoom: 3
@@ -146,11 +183,14 @@ async function draw (m: ReleaseMap, myRun: number) {
         const d = evt.target.data()
         const release = byUuid.get(d.kind === 'release' ? d.id : d.release)
         if (!release) return
+        const holder = d.holder ? release.holders.find((h) => h.uuid === d.holder && h.kind === d.holderKind) ?? null : null
         if (d.kind === 'release') {
             selected.value = { kind: 'release', release }
+        } else if (d.kind === 'holder') {
+            selected.value = holder ? { kind: 'holder', release, holder } : null
         } else {
-            const artifact = release.artifacts.find((a) => a.uuid === d.artifact)
-            selected.value = artifact ? { kind: 'artifact', release, artifact } : null
+            const artifact = (holder ? holder.artifacts : release.artifacts).find((a) => a.uuid === d.artifact)
+            selected.value = artifact ? { kind: 'artifact', release, artifact, holder } : null
         }
     })
     cy.on('tap', (evt: any) => { if (evt.target === cy) selected.value = null })
@@ -160,6 +200,7 @@ async function draw (m: ReleaseMap, myRun: number) {
 async function load () {
     const myRun = ++run
     const root = props.releaseUuid
+    const all = allArtifacts.value
     destroy()
     map.value = null
     loadError.value = null
@@ -168,11 +209,11 @@ async function load () {
         const m = await loadReleaseMap(root, async (releaseUuid, isRoot) => {
             const res: any = await graphqlClient.query({
                 query: graphqlQueries.ReleaseMapNodeGql,
-                variables: { releaseUuid, root: isRoot },
+                variables: mapNodeVariables(releaseUuid, isRoot, all),
                 fetchPolicy: 'no-cache'
             })
             return res.data
-        })
+        }, { allArtifacts: all })
         if (myRun !== run) return
         map.value = m
         loading.value = false
@@ -198,7 +239,29 @@ async function download (a: MapArtifact) {
 watch(selected, () => { downloadError.value = null })
 
 function arrange () {
-    if (cy) cy.layout(LAYOUT).run()
+    if (cy) cy.layout(mapLayoutOptions(layout.value)).run()
+}
+
+// Show all artifacts: the extra fields of the other releases are fetched only when it is turned on;
+// turning it off draws the map already loaded without them.
+async function setAllArtifacts (value: boolean) {
+    allArtifacts.value = value
+    if (!map.value) {
+        if (loading.value && value) await load()
+        return
+    }
+    if (value && !map.value.allArtifacts) {
+        await load()
+        return
+    }
+    await draw(map.value, run)
+}
+
+// Layered or Free: the map is drawn again, with taxi links for Layered.
+async function setLayout (value: MapLayoutKind) {
+    if (layout.value === value) return
+    layout.value = value
+    if (map.value) await draw(map.value, run)
 }
 function fit () {
     if (cy) cy.fit(undefined, 30)
@@ -232,9 +295,11 @@ onBeforeUnmount(() => {
         &--dot { width: 10px; height: 10px; border-radius: 50%; }
         &--line { width: 16px; height: 0; border-top: 2px solid; }
         &--dashed { width: 16px; height: 0; border-top: 2px dashed; }
+        &--box { width: 14px; height: 10px; border: 1.5px solid; border-radius: 3px; background: #fafafa; }
     }
 }
-.map-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.map-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px 10px; flex-shrink: 0; }
+.map-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #4b5563; cursor: pointer; }
 .map-body {
     position: relative;
     border: 1px solid #e5e7eb;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-    MAP_MAX_RELEASES, artifactCategory, glyphUri, legendOf, loadReleaseMap, mapElements, releaseGroup, releaseLabel,
+    DEFAULT_MAP_LAYOUT, HOLDER_ELK_PADDING, MAP_LAYOUT_OPTIONS, MAP_MAX_RELEASES, artifactCategory, artifactPlace, glyphUri,
+    holdersOf, holdersShown, legendOf, loadReleaseMap, mapElements, mapLayoutOptions, mapNodeVariables, releaseGroup, releaseLabel,
     type MapNodeAnswer
 } from './releaseMap'
 
@@ -38,9 +39,10 @@ const ANSWERS: Record<string, MapNodeAnswer> = {
     }
 }
 
-function fetcher (answers: Record<string, any>, calls: Array<[string, boolean]> = []) {
-    return async (uuid: string, root: boolean) => {
+function fetcher (answers: Record<string, any>, calls: Array<[string, boolean]> = [], withArtifacts: Array<[string, boolean]> = []) {
+    return async (uuid: string, root: boolean, artifacts: boolean) => {
         calls.push([uuid, root])
+        withArtifacts.push([uuid, artifacts])
         const a = answers[uuid]
         if (a instanceof Error) throw a
         return JSON.parse(JSON.stringify(a ?? { release: null }))
@@ -190,5 +192,156 @@ describe('mapElements and legendOf', () => {
             'g:PRODUCT', 'g:COMPONENT', 'g:DOCUMENT_SET', 'g:DOCUMENT', 'a:BOM', 'a:THREAT_MODEL', 'e:PINS', 'e:DESCRIBES', 'e:DERIVED_FROM'
         ])
         expect(legendOf(m).find((l) => l.key === 'e:DERIVED_FROM')?.shape).toBe('dashed')
+    })
+})
+
+// The source code entry and outbound deliverables of a release: boxes holding their artifacts.
+const SCE = u(300); const DLV = u(301); const DLV2 = u(302); const LDLV = u(303)
+const SCE_DETAILS = { uuid: SCE, commit: '0123456789abcdef', artifactDetails: [{ uuid: u(210), displayIdentifier: 'sast.sarif', type: 'SARIF' }] }
+const VARIANTS = [
+    { uuid: u(80), outboundDeliverableDetails: [
+        { uuid: DLV, displayIdentifier: 'scribe-image', artifactDetails: [{ uuid: u(211), displayIdentifier: 'image.cdx.json', type: 'BOM' }, { uuid: u(212), displayIdentifier: 'image.sig', type: 'SIGNATURE' }] },
+        { uuid: DLV2, displayIdentifier: 'no-artifacts', artifactDetails: [] }
+    ] },
+    // A second variant listing the same deliverable: it is drawn once.
+    { uuid: u(81), outboundDeliverableDetails: [{ uuid: DLV, displayIdentifier: 'scribe-image', artifactDetails: [{ uuid: u(211), displayIdentifier: 'image.cdx.json', type: 'BOM' }] }] }
+]
+// The answers when the source code entry and the deliverables are asked: the root has both, Lib has a deliverable.
+const WITH_HOLDERS: Record<string, MapNodeAnswer> = {
+    ...ANSWERS,
+    [P1]: { ...ANSWERS[P1], release: { ...ANSWERS[P1].release, sourceCodeEntryDetails: SCE_DETAILS, variantDetails: VARIANTS } },
+    [L1]: {
+        ...ANSWERS[L1],
+        release: {
+            ...ANSWERS[L1].release,
+            sourceCodeEntryDetails: null,
+            variantDetails: [{ uuid: u(82), outboundDeliverableDetails: [{ uuid: LDLV, displayIdentifier: 'lib-jar', artifactDetails: [{ uuid: u(213), displayIdentifier: 'lib.vex.json', type: 'VEX' }] }] }]
+        }
+    }
+}
+
+describe('source code entry and deliverable artifacts', () => {
+    it('asks for them for the root only, or for every release with Show all artifacts', async () => {
+        expect(mapNodeVariables(P1, true, false)).toEqual({ releaseUuid: P1, root: true, artifacts: true })
+        expect(mapNodeVariables(L1, false, false)).toEqual({ releaseUuid: L1, root: false, artifacts: false })
+        expect(mapNodeVariables(L1, false, true)).toEqual({ releaseUuid: L1, root: false, artifacts: true })
+
+        const asked: Array<[string, boolean]> = []
+        const m = await loadReleaseMap(P1, fetcher(ANSWERS, [], asked))
+        expect(m.allArtifacts).toBe(false)
+        expect(asked.filter((a) => a[1]).map((a) => a[0])).toEqual([P1])
+
+        const askedAll: Array<[string, boolean]> = []
+        const all = await loadReleaseMap(P1, fetcher(ANSWERS, [], askedAll), { allArtifacts: true })
+        expect(all.allArtifacts).toBe(true)
+        expect(askedAll.every((a) => a[1])).toBe(true)
+        expect(askedAll).toHaveLength(5)
+    })
+
+    it('keeps the source code entry and each deliverable with artifacts once, named by commit and display identifier', () => {
+        const holders = holdersOf({ sourceCodeEntryDetails: SCE_DETAILS, variantDetails: VARIANTS })
+        expect(holders.map((h) => [h.kind, h.uuid, h.name, h.artifacts.map((a) => a.uuid)])).toEqual([
+            ['SOURCE_CODE', SCE, 'Source code 0123456', [u(210)]],
+            ['DELIVERABLE', DLV, 'scribe-image', [u(211), u(212)]]
+        ])
+        expect(holders[1].artifacts.map((a) => a.category)).toEqual(['BOM', 'ATTESTATION'])
+        expect(holdersOf({ sourceCodeEntryDetails: { uuid: SCE, artifactDetails: [{ uuid: u(1) }] } })[0].name).toBe('Source code')
+        expect(holdersOf({})).toEqual([])
+        expect(holdersOf({ sourceCodeEntryDetails: null, variantDetails: null })).toEqual([])
+    })
+
+    it('draws each box as a compound node holding its artifacts, linked from its release', async () => {
+        const m = await loadReleaseMap(P1, fetcher(WITH_HOLDERS), { allArtifacts: true })
+        const els = mapElements(m, { allArtifacts: true })
+        const byId = new Map(els.map((e) => [e.data.id, e]))
+        const sceBox = `${P1}/sce/${SCE}`
+        const dlvBox = `${P1}/dlv/${DLV}`
+        expect(byId.get(sceBox).data).toMatchObject({ kind: 'holder', release: P1, holder: SCE, holderKind: 'SOURCE_CODE', label: 'Source code 0123456' })
+        expect(byId.get(dlvBox).data).toMatchObject({ kind: 'holder', holderKind: 'DELIVERABLE', label: 'scribe-image' })
+        expect(byId.get(`${sceBox}/${u(210)}`).data).toMatchObject({ kind: 'artifact', parent: sceBox, release: P1, artifact: u(210), holder: SCE })
+        expect(byId.get(`${dlvBox}/${u(211)}`).data.parent).toBe(dlvBox)
+        expect(byId.get(`${dlvBox}/${u(212)}`).data.parent).toBe(dlvBox)
+        expect(byId.get(`${P1}/dlv/${LDLV}/${u(213)}`)).toBeUndefined()
+        expect(byId.get(`${L1}/dlv/${LDLV}/${u(213)}`).data.parent).toBe(`${L1}/dlv/${LDLV}`)
+        // A box is linked from its release; the artifacts inside it are not.
+        expect(byId.get(`has:${dlvBox}`).data).toMatchObject({ source: P1, target: dlvBox, kind: 'HAS' })
+        expect(byId.has(`has:${dlvBox}/${u(211)}`)).toBe(false)
+        // The release's own artifacts stay as they were: no parent, linked from the release.
+        expect(byId.get(`${L1}/${u(200)}`).data.parent).toBeUndefined()
+        expect(byId.has(`has:${L1}/${u(200)}`)).toBe(true)
+        expect(byId.has(`${P1}/dlv/${DLV2}`)).toBe(false)
+        const ids = els.map((e) => e.data.id)
+        expect(new Set(ids).size).toBe(ids.length)
+    })
+
+    it('without Show all artifacts draws the boxes of the root only', async () => {
+        const m = await loadReleaseMap(P1, fetcher(WITH_HOLDERS), { allArtifacts: true })
+        const lib = m.releases.find((r) => r.uuid === L1)!
+        const root = m.releases.find((r) => r.uuid === P1)!
+        expect(holdersShown(m, lib)).toEqual([])
+        expect(holdersShown(m, lib, { allArtifacts: true }).map((h) => h.uuid)).toEqual([LDLV])
+        expect(holdersShown(m, root).map((h) => h.uuid)).toEqual([SCE, DLV])
+        const holders = mapElements(m).filter((e) => e.data.kind === 'holder').map((e) => e.data.id)
+        expect(holders).toEqual([`${P1}/sce/${SCE}`, `${P1}/dlv/${DLV}`])
+        expect(mapElements(m).some((e) => e.data.artifact === u(213))).toBe(false)
+    })
+
+    it('says where an artifact sits', async () => {
+        const m = await loadReleaseMap(P1, fetcher(WITH_HOLDERS))
+        const root = m.releases.find((r) => r.uuid === P1)!
+        expect(artifactPlace(root, null)).toBe('On Scribe 1.0.0')
+        expect(artifactPlace(root, root.holders[0])).toBe('On the source code entry of Scribe 1.0.0')
+        expect(artifactPlace(root, root.holders[1])).toBe('On deliverable scribe-image of Scribe 1.0.0')
+    })
+
+    it('lists the boxes and their artifact categories in the legend only when they are drawn', async () => {
+        const m = await loadReleaseMap(P1, fetcher(WITH_HOLDERS), { allArtifacts: true })
+        expect(legendOf(m).map((l) => l.key)).toEqual([
+            'g:PRODUCT', 'g:COMPONENT', 'g:DOCUMENT_SET', 'g:DOCUMENT', 'b:SOURCE_CODE', 'b:DELIVERABLE',
+            'a:BOM', 'a:THREAT_MODEL', 'a:ATTESTATION', 'a:SECURITY', 'e:PINS', 'e:DESCRIBES', 'e:DERIVED_FROM'
+        ])
+        expect(legendOf(m).find((l) => l.key === 'b:DELIVERABLE')).toMatchObject({ label: 'Deliverable', shape: 'box' })
+        // Lib's VEX shows only with Show all artifacts; the root's SARIF is a scan result as well, so take it away to see.
+        const noSarif = { ...m, releases: m.releases.map((r) => r.uuid === P1 ? { ...r, holders: r.holders.filter((h) => h.kind !== 'SOURCE_CODE') } : r) }
+        expect(legendOf(noSarif).map((l) => l.key)).not.toContain('a:SECURITY')
+        expect(legendOf(noSarif, { allArtifacts: true }).map((l) => l.key)).toContain('a:SECURITY')
+        expect(legendOf(noSarif).map((l) => l.key)).not.toContain('b:SOURCE_CODE')
+    })
+})
+
+describe('layouts', () => {
+    it('offers Layered, the default, and Free', () => {
+        expect(MAP_LAYOUT_OPTIONS).toEqual([{ label: 'Layered', value: 'LAYERED' }, { label: 'Free', value: 'FREE' }])
+        expect(DEFAULT_MAP_LAYOUT).toBe('LAYERED')
+    })
+
+    it('lays Layered out with ELK layered, left to right, the opened release first and room for box labels', () => {
+        const l = mapLayoutOptions('LAYERED')
+        expect(l.name).toBe('elk')
+        expect(l.elk).toMatchObject({ algorithm: 'layered', 'elk.direction': 'RIGHT', 'elk.edgeRouting': 'ORTHOGONAL' })
+        const node = (data: any) => ({ data: (k: string) => data[k] })
+        expect(l.nodeLayoutOptions(node({ root: true, kind: 'release' }))).toEqual({ 'elk.layered.layering.layerConstraint': 'FIRST' })
+        expect(l.nodeLayoutOptions(node({ kind: 'holder' }))).toEqual({ 'elk.padding': HOLDER_ELK_PADDING })
+        expect(l.nodeLayoutOptions(node({ kind: 'release' }))).toEqual({})
+    })
+
+    it('lays Free out with the force layout', () => {
+        const l = mapLayoutOptions('FREE')
+        expect(l.name).toBe('cose')
+        expect(l.nodeRepulsion({ data: () => 'artifact' })).toBeLessThan(l.nodeRepulsion({ data: () => 'release' }))
+    })
+
+    it('draws links as taxi lines in Layered only', async () => {
+        const m = await loadReleaseMap(P1, fetcher(ANSWERS))
+        const edgesOf = (els: any[]) => els.filter((e) => e.group === 'edges')
+        expect(edgesOf(mapElements(m)).every((e) => e.classes === 'taxi')).toBe(true)
+        expect(edgesOf(mapElements(m, { layout: 'LAYERED' })).every((e) => e.classes === 'taxi')).toBe(true)
+        expect(edgesOf(mapElements(m, { layout: 'FREE' })).some((e) => e.classes)).toBe(false)
+        expect(mapElements(m).filter((e) => e.group === 'nodes').some((e) => e.classes)).toBe(false)
+    })
+
+    it('colours the glyph of a release card in its group colour', () => {
+        expect(decodeURIComponent(glyphUri('PRODUCT', '#1d4ed8'))).toContain('stroke="#1d4ed8"')
+        expect(decodeURIComponent(glyphUri('BOM'))).toContain('stroke="#ffffff"')
     })
 })

@@ -1,6 +1,8 @@
 // The Map tab of the release page: one picture of a release, what it pins, what describes it, what it
 // is derived from and the artifacts of each. The map is walked out from the release, one hop per
-// round, and stops at MAP_MAX_DEPTH hops or MAP_MAX_RELEASES releases.
+// round, and stops at MAP_MAX_DEPTH hops or MAP_MAX_RELEASES releases. Besides its own artifacts, a
+// release can show the artifacts of its source code entry and of its outbound deliverables, each in a
+// box of its own: for the opened release always, for the others only with Show all artifacts.
 import { isCanonicalUuid } from '@/utils/releaseReferences'
 
 export const MAP_MAX_DEPTH = 3
@@ -10,7 +12,11 @@ export type MapEdgeKind = 'PINS' | 'DESCRIBES' | 'DERIVED_FROM'
 export type ReleaseGroup = 'PRODUCT' | 'COMPONENT' | 'DOCUMENT_SET' | 'DOCUMENT' | 'UNAVAILABLE'
 export type ArtifactCategory = 'BOM' | 'THREAT_MODEL' | 'ATTESTATION' | 'SECURITY' | 'OTHER'
 
+export type HolderKind = 'SOURCE_CODE' | 'DELIVERABLE'
+
 export interface MapArtifact { uuid: string, name: string, type: string, category: ArtifactCategory }
+/** A source code entry or an outbound deliverable of a release, drawn as a box holding its artifacts. */
+export interface MapHolder { kind: HolderKind, uuid: string, name: string, artifacts: MapArtifact[] }
 export interface MapRelease {
     uuid: string
     version: string
@@ -18,10 +24,19 @@ export interface MapRelease {
     componentName: string
     group: ReleaseGroup
     artifacts: MapArtifact[]
+    /** Empty when they were not asked for (a release other than the root without Show all artifacts). */
+    holders: MapHolder[]
     depth: number
 }
 export interface MapEdge { from: string, to: string, kind: MapEdgeKind }
-export interface ReleaseMap { root: string, releases: MapRelease[], edges: MapEdge[], truncated: boolean }
+export interface ReleaseMap {
+    root: string
+    releases: MapRelease[]
+    edges: MapEdge[]
+    truncated: boolean
+    /** Whether the source code entry and deliverable artifacts were asked for every release, not only the root. */
+    allArtifacts: boolean
+}
 
 /** One answer of ReleaseMapNodeGql. */
 export interface MapNodeAnswer {
@@ -30,7 +45,17 @@ export interface MapNodeAnswer {
     describedBy?: any[] | null
     derivedBy?: any[] | null
 }
-export type FetchMapNode = (releaseUuid: string, root: boolean) => Promise<MapNodeAnswer>
+/** Fetches one release; withArtifacts asks for its source code entry and deliverable artifacts too. */
+export type FetchMapNode = (releaseUuid: string, root: boolean, withArtifacts: boolean) => Promise<MapNodeAnswer>
+
+/**
+ * The variables of ReleaseMapNodeGql. The source code entry and deliverables of a release are asked
+ * only for the root, or for every release with Show all artifacts: the map fetches up to
+ * MAP_MAX_RELEASES releases, one query each.
+ */
+export function mapNodeVariables (releaseUuid: string, root: boolean, allArtifacts: boolean) {
+    return { releaseUuid, root, artifacts: root || allArtifacts }
+}
 
 const DOCUMENT_KINDS = new Set(['DOCUMENT', 'BOARD_DOCUMENT'])
 const ATTESTATION_TYPES = new Set(['ATTESTATION', 'SIGNATURE', 'SIGNED_PAYLOAD', 'PUBLIC_KEY', 'CERTIFICATE_X_509', 'CERTIFICATE_PGP', 'CERTIFICATION'])
@@ -50,6 +75,41 @@ export function artifactCategory (type: unknown): ArtifactCategory {
     return 'OTHER'
 }
 
+function artifactsOf (list: any): MapArtifact[] {
+    const seen = new Set<string>()
+    return (Array.isArray(list) ? list : []).filter((a: any) => {
+        if (!a?.uuid || seen.has(a.uuid)) return false
+        seen.add(a.uuid)
+        return true
+    }).map((a: any) => ({
+        uuid: a.uuid, name: a.displayIdentifier || a.type || a.uuid, type: a.type ?? '', category: artifactCategory(a.type)
+    }))
+}
+
+/**
+ * The source code entry and the outbound deliverables of a release that hold artifacts, in that order.
+ * A deliverable listed by more than one variant is kept once.
+ */
+export function holdersOf (r: any): MapHolder[] {
+    const holders: MapHolder[] = []
+    const sce = r?.sourceCodeEntryDetails
+    if (sce?.uuid) {
+        const artifacts = artifactsOf(sce.artifactDetails)
+        const commit = typeof sce.commit === 'string' ? sce.commit.slice(0, 7) : ''
+        if (artifacts.length) holders.push({ kind: 'SOURCE_CODE', uuid: sce.uuid, name: commit ? `Source code ${commit}` : 'Source code', artifacts })
+    }
+    const seen = new Set<string>()
+    for (const v of Array.isArray(r?.variantDetails) ? r.variantDetails : []) {
+        for (const d of Array.isArray(v?.outboundDeliverableDetails) ? v.outboundDeliverableDetails : []) {
+            if (!d?.uuid || seen.has(d.uuid)) continue
+            seen.add(d.uuid)
+            const artifacts = artifactsOf(d.artifactDetails)
+            if (artifacts.length) holders.push({ kind: 'DELIVERABLE', uuid: d.uuid, name: d.displayIdentifier || 'Deliverable', artifacts })
+        }
+    }
+    return holders
+}
+
 function releaseOf (r: any, depth: number): MapRelease {
     return {
         uuid: r.uuid,
@@ -57,15 +117,14 @@ function releaseOf (r: any, depth: number): MapRelease {
         componentUuid: r.componentDetails?.uuid ?? null,
         componentName: r.componentDetails?.name ?? '',
         group: releaseGroup(r.componentDetails),
-        artifacts: (r.artifactDetails ?? []).filter((a: any) => a?.uuid).map((a: any) => ({
-            uuid: a.uuid, name: a.displayIdentifier || a.type || a.uuid, type: a.type ?? '', category: artifactCategory(a.type)
-        })),
+        artifacts: artifactsOf(r.artifactDetails),
+        holders: holdersOf(r),
         depth
     }
 }
 
 function unavailableRelease (uuid: string, depth: number): MapRelease {
-    return { uuid, version: '', componentUuid: null, componentName: '', group: 'UNAVAILABLE', artifacts: [], depth }
+    return { uuid, version: '', componentUuid: null, componentName: '', group: 'UNAVAILABLE', artifacts: [], holders: [], depth }
 }
 
 /**
@@ -75,9 +134,10 @@ function unavailableRelease (uuid: string, depth: number): MapRelease {
  * release that cannot be read stays on the map as unavailable; the root that cannot be read throws.
  */
 export async function loadReleaseMap (root: string, fetchNode: FetchMapNode,
-    limits: { maxDepth?: number, maxReleases?: number } = {}): Promise<ReleaseMap> {
+    limits: { maxDepth?: number, maxReleases?: number, allArtifacts?: boolean } = {}): Promise<ReleaseMap> {
     const maxDepth = limits.maxDepth ?? MAP_MAX_DEPTH
     const maxReleases = limits.maxReleases ?? MAP_MAX_RELEASES
+    const allArtifacts = limits.allArtifacts ?? false
     const releases = new Map<string, MapRelease>()
     const queued = new Set<string>([root])
     const candidates: MapEdge[] = []
@@ -94,7 +154,7 @@ export async function loadReleaseMap (root: string, fetchNode: FetchMapNode,
             queued.add(uuid as string)
             next.push(uuid as string)
         }
-        const answers = await Promise.all(frontier.map((uuid) => fetchNode(uuid, uuid === root).then(
+        const answers = await Promise.all(frontier.map((uuid) => fetchNode(uuid, uuid === root, uuid === root || allArtifacts).then(
             (answer) => ({ uuid, answer, error: null as unknown }),
             (error) => ({ uuid, answer: null as MapNodeAnswer | null, error }))))
         for (const { uuid, answer, error } of answers) {
@@ -142,7 +202,7 @@ export async function loadReleaseMap (root: string, fetchNode: FetchMapNode,
         seen.add(key)
         return true
     })
-    return { root, releases: [...releases.values()], edges, truncated }
+    return { root, releases: [...releases.values()], edges, truncated, allArtifacts }
 }
 
 export const GROUP_STYLE: Record<ReleaseGroup, { label: string, color: string }> = {
@@ -159,22 +219,96 @@ export const ARTIFACT_STYLE: Record<ArtifactCategory, { label: string, color: st
     SECURITY: { label: 'VEX / VDR / scan result', color: '#eab308' },
     OTHER: { label: 'Other artifact', color: '#6b7280' }
 }
+// The boxes take the colours of the boards' PERT tab: green as its completed tasks, amber as its assigned ones.
+export const HOLDER_STYLE: Record<HolderKind, { label: string, color: string }> = {
+    SOURCE_CODE: { label: 'Source code entry', color: '#4a9d6e' },
+    DELIVERABLE: { label: 'Deliverable', color: '#d9a24a' }
+}
 export const EDGE_STYLE: Record<MapEdgeKind, { label: string, color: string, dashed: boolean }> = {
-    PINS: { label: 'pins', color: '#94a3b8', dashed: false },
+    PINS: { label: 'pins', color: '#b0b0b0', dashed: false },
     DESCRIBES: { label: 'describes', color: '#2563eb', dashed: false },
     DERIVED_FROM: { label: 'derived from', color: '#a855f7', dashed: true }
 }
 
-export interface LegendEntry { key: string, label: string, color: string, shape: 'dot' | 'line' | 'dashed' }
+export type MapLayoutKind = 'LAYERED' | 'FREE'
+export const DEFAULT_MAP_LAYOUT: MapLayoutKind = 'LAYERED'
+/** The layouts of the toolbar switch. Layered draws its links as rounded right-angle (taxi) lines. */
+export const MAP_LAYOUTS: Record<MapLayoutKind, { label: string, taxi: boolean }> = {
+    LAYERED: { label: 'Layered', taxi: true },
+    FREE: { label: 'Free', taxi: false }
+}
+export const MAP_LAYOUT_OPTIONS: Array<{ label: string, value: MapLayoutKind }> =
+    (Object.keys(MAP_LAYOUTS) as MapLayoutKind[]).map((k) => ({ label: MAP_LAYOUTS[k].label, value: k }))
 
-/** The legend of the map: only what is on it, releases first, then artifacts, then links. */
-export function legendOf (map: ReleaseMap): LegendEntry[] {
+/** Room ELK keeps inside a box: its label sits in the top band. */
+export const HOLDER_ELK_PADDING = '[top=34,left=12,bottom=12,right=12]'
+
+/**
+ * The Cytoscape layout of a kind. Layered is ELK layered, left to right, with the opened release in
+ * the first layer (ELK turns the links into it around for the layering only). Free is the force
+ * layout (cose).
+ */
+export function mapLayoutOptions (kind: MapLayoutKind): any {
+    if (kind === 'FREE') {
+        return {
+            name: 'cose',
+            animate: false,
+            randomize: true,
+            padding: 30,
+            componentSpacing: 80,
+            nodeOverlap: 20,
+            nodeRepulsion: (n: any) => n.data('kind') === 'artifact' ? 8000 : 40000,
+            idealEdgeLength: (e: any) => e.data('kind') === 'HAS' ? 50 : 160,
+            edgeElasticity: (e: any) => e.data('kind') === 'HAS' ? 200 : 60,
+            gravity: 0.25,
+            numIter: 3000
+        }
+    }
+    return {
+        name: 'elk',
+        animate: false,
+        fit: true,
+        padding: 30,
+        nodeDimensionsIncludeLabels: true,
+        nodeLayoutOptions: (n: any) => {
+            if (n.data('root')) return { 'elk.layered.layering.layerConstraint': 'FIRST' }
+            if (n.data('kind') === 'holder') return { 'elk.padding': HOLDER_ELK_PADDING }
+            return {}
+        },
+        elk: {
+            algorithm: 'layered',
+            'elk.direction': 'RIGHT',
+            'elk.edgeRouting': 'ORTHOGONAL',
+            'elk.layered.spacing.nodeNodeBetweenLayers': 70,
+            'elk.spacing.nodeNode': 28,
+            'elk.spacing.componentComponent': 60,
+            'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',
+            'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES'
+        }
+    }
+}
+
+export interface MapViewOptions { allArtifacts?: boolean, layout?: MapLayoutKind }
+
+/** The boxes drawn for a release: always for the root, for the others only with Show all artifacts. */
+export function holdersShown (map: ReleaseMap, r: MapRelease, opts: MapViewOptions = {}): MapHolder[] {
+    return r.uuid === map.root || opts.allArtifacts ? r.holders : []
+}
+
+export interface LegendEntry { key: string, label: string, color: string, shape: 'dot' | 'line' | 'dashed' | 'box' }
+
+/** The legend of the map: only what is on it, releases first, then boxes, artifacts and links. */
+export function legendOf (map: ReleaseMap, opts: MapViewOptions = {}): LegendEntry[] {
     const groups = new Set(map.releases.map((r) => r.group))
-    const categories = new Set(map.releases.flatMap((r) => r.artifacts.map((a) => a.category)))
+    const shown = map.releases.flatMap((r) => holdersShown(map, r, opts))
+    const holderKinds = new Set(shown.map((h) => h.kind))
+    const categories = new Set([...map.releases.flatMap((r) => r.artifacts), ...shown.flatMap((h) => h.artifacts)].map((a) => a.category))
     const kinds = new Set(map.edges.map((e) => e.kind))
     return [
         ...(Object.keys(GROUP_STYLE) as ReleaseGroup[]).filter((g) => groups.has(g))
             .map((g) => ({ key: `g:${g}`, label: GROUP_STYLE[g].label, color: GROUP_STYLE[g].color, shape: 'dot' as const })),
+        ...(Object.keys(HOLDER_STYLE) as HolderKind[]).filter((h) => holderKinds.has(h))
+            .map((h) => ({ key: `b:${h}`, label: HOLDER_STYLE[h].label, color: HOLDER_STYLE[h].color, shape: 'box' as const })),
         ...(Object.keys(ARTIFACT_STYLE) as ArtifactCategory[]).filter((c) => categories.has(c))
             .map((c) => ({ key: `a:${c}`, label: ARTIFACT_STYLE[c].label, color: ARTIFACT_STYLE[c].color, shape: 'dot' as const })),
         ...(Object.keys(EDGE_STYLE) as MapEdgeKind[]).filter((k) => kinds.has(k))
@@ -182,7 +316,7 @@ export function legendOf (map: ReleaseMap): LegendEntry[] {
     ]
 }
 
-// White line glyphs drawn on the coloured disc of a node (24x24).
+// Line glyphs drawn on a node (24x24): white on the coloured disc of an artifact, in the group colour on a release card.
 const GLYPHS: Record<ReleaseGroup | ArtifactCategory, string> = {
     PRODUCT: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/>',
     COMPONENT: '<rect x="7" y="7" width="10" height="10" rx="1"/><path d="M10 4v3M14 4v3M10 17v3M14 17v3M4 10h3M4 14h3M17 10h3M17 14h3"/>',
@@ -196,8 +330,8 @@ const GLYPHS: Record<ReleaseGroup | ArtifactCategory, string> = {
     OTHER: '<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/>'
 }
 
-export function glyphUri (key: ReleaseGroup | ArtifactCategory): string {
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${GLYPHS[key]}</svg>`
+export function glyphUri (key: ReleaseGroup | ArtifactCategory, stroke = '#ffffff'): string {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="${stroke}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${GLYPHS[key]}</svg>`
     return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`
 }
 
@@ -218,30 +352,58 @@ export function releaseLabel (r: MapRelease, productNames: string[] = []): strin
     return r.version ? `${name}\n${r.version}` : name
 }
 
-/** The Cytoscape elements of the map: a node per release and per artifact, an edge per link. */
-export function mapElements (map: ReleaseMap): any[] {
+/** Where an artifact sits, for the details card: on the release, its source code entry or a deliverable. */
+export function artifactPlace (r: MapRelease, holder: MapHolder | null): string {
+    const release = [r.componentName, r.version].filter(Boolean).join(' ')
+    if (!holder) return `On ${release}`
+    if (holder.kind === 'SOURCE_CODE') return `On the source code entry of ${release}`
+    return `On deliverable ${holder.name} of ${release}`
+}
+
+export function holderId (r: MapRelease, h: MapHolder): string {
+    return `${r.uuid}/${h.kind === 'SOURCE_CODE' ? 'sce' : 'dlv'}/${h.uuid}`
+}
+
+/**
+ * The Cytoscape elements of the map: a node per release and per artifact, an edge per link. The
+ * source code entry and each deliverable shown are a compound node (a box) holding their artifacts,
+ * linked from their release. With the Layered layout, links are drawn as taxi lines.
+ */
+export function mapElements (map: ReleaseMap, opts: MapViewOptions = {}): any[] {
     const nodes: any[] = []
     const edges: any[] = []
     const productNames = [...new Set(map.releases.filter((r) => r.group === 'PRODUCT').map((r) => r.componentName))]
         .sort((a, b) => b.length - a.length)
+    const pushArtifact = (r: MapRelease, owner: string, a: MapArtifact, holder: MapHolder | null) => {
+        const id = `${owner}/${a.uuid}`
+        nodes.push({
+            group: 'nodes',
+            data: {
+                id, kind: 'artifact', release: r.uuid, artifact: a.uuid, label: a.type.replace(/_/g, ' '),
+                category: a.category, color: ARTIFACT_STYLE[a.category].color, icon: glyphUri(a.category),
+                ...(holder ? { parent: owner, holder: holder.uuid, holderKind: holder.kind } : {})
+            }
+        })
+        if (!holder) edges.push({ group: 'edges', data: { id: `has:${id}`, source: r.uuid, target: id, kind: 'HAS' } })
+    }
     for (const r of map.releases) {
+        const color = GROUP_STYLE[r.group].color
         nodes.push({
             group: 'nodes',
             data: {
                 id: r.uuid, kind: 'release', label: releaseLabel(r, productNames), group: r.group, root: r.uuid === map.root,
-                color: GROUP_STYLE[r.group].color, icon: glyphUri(r.group)
+                color, icon: glyphUri(r.group, color)
             }
         })
-        for (const a of r.artifacts) {
-            const id = `${r.uuid}/${a.uuid}`
+        for (const a of r.artifacts) pushArtifact(r, r.uuid, a, null)
+        for (const h of holdersShown(map, r, opts)) {
+            const id = holderId(r, h)
             nodes.push({
                 group: 'nodes',
-                data: {
-                    id, kind: 'artifact', release: r.uuid, artifact: a.uuid, label: a.type.replace(/_/g, ' '),
-                    category: a.category, color: ARTIFACT_STYLE[a.category].color, icon: glyphUri(a.category)
-                }
+                data: { id, kind: 'holder', release: r.uuid, holder: h.uuid, holderKind: h.kind, label: h.name, color: HOLDER_STYLE[h.kind].color }
             })
             edges.push({ group: 'edges', data: { id: `has:${id}`, source: r.uuid, target: id, kind: 'HAS' } })
+            for (const a of h.artifacts) pushArtifact(r, id, a, h)
         }
     }
     for (const e of map.edges) {
@@ -251,5 +413,6 @@ export function mapElements (map: ReleaseMap): any[] {
             data: { id: `${e.kind}:${e.from}>${e.to}`, source: e.from, target: e.to, kind: e.kind, label: style.label, color: style.color }
         })
     }
+    if (MAP_LAYOUTS[opts.layout ?? DEFAULT_MAP_LAYOUT].taxi) for (const e of edges) e.classes = 'taxi'
     return [...nodes, ...edges]
 }
