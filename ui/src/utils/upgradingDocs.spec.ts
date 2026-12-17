@@ -57,9 +57,11 @@ describe('Upgrading to the FDA premarket workflow release (FDAW-335)', () => {
             'An uncontrolled residual risk needs an out-of-cycle update.',
             'Valid email address required, such as name@example.com',
             'User group not found', 'addArtifactProgrammatic', '--allow-import-failure', 'storedIn',
-            "always out of the SBOM of TEA publications and FDA packages; the VDR (also a package's VDR part) and the single-artifact download list them"]) {
+            "out of the SBOM of TEA publications and FDA packages whatever the request asks; the VDR (also a package's VDR part) and the single-artifact download list them",
+            'If ReARM cannot read the classifications, nothing is left out and the server logs an error.']) {
             expect(section, w).toContain(w)
         }
+        expect(section).not.toContain('always out of the SBOM')
     })
 
     it('4. words the supplier sweep as the human ruled', () => {
