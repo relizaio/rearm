@@ -17,7 +17,6 @@ import java.util.Map;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import io.reliza.common.CommonVariables.OauthType;
 import io.reliza.exceptions.RelizaException;
@@ -51,7 +50,6 @@ public class TeaProfileAutoPublishGraphqlIntegrationTest extends TeaProfileGraph
 			+ " teaProfileEditorView(org: $o, scope: $s, object: $ob) { stored { autoPublish autoPublishState }"
 			+ " effective { profile { autoPublish autoPublishState } } parent { profile { autoPublish autoPublishState } } } }";
 
-	@MockitoSpyBean private TeaProfileService teaProfileService;
 
 	/** A component ADMIN who also holds PUBLISH_EXTERNALLY on it, and no organization ADMIN. */
 	private UserData holder(Organization org, Component c) throws RelizaException {

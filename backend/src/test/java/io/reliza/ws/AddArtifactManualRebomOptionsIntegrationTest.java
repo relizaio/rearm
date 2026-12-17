@@ -29,7 +29,6 @@ import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import com.netflix.graphql.dgs.DgsDataFetchingEnvironment;
 
@@ -80,7 +79,6 @@ class AddArtifactManualRebomOptionsIntegrationTest extends SbomScoreGraphqlTestB
 	private static final String PUBLISHER = "Example Devices Inc.";
 	private static final String SBOM = "{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.6\",\"version\":1,\"components\":[]}";
 
-	@MockitoSpyBean private ArtifactService uploads;
 	@Autowired private ReleaseDatafetcher releaseDatafetcher;
 	@Autowired private DeliverableService deliverableService;
 	@Autowired private SourceCodeEntryService sourceCodeEntryService;

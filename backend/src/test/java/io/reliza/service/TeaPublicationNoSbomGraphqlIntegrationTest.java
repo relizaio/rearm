@@ -6,9 +6,13 @@ package io.reliza.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.doAnswer;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -25,6 +29,8 @@ import org.apache.logging.log4j.core.config.Property;
 import org.junit.jupiter.api.Test;
 
 import graphql.ExecutionResult;
+import io.reliza.exceptions.RelizaException;
+import io.reliza.model.ArtifactData.SpecVersion;
 import io.reliza.model.ApiKey;
 import io.reliza.model.ApiKey.ApiTypeEnum;
 import io.reliza.model.SbomProfileData;
@@ -54,6 +60,13 @@ public class TeaPublicationNoSbomGraphqlIntegrationTest extends TeaPublicationIn
 	private static final String VIEW_WITHOUT_SBOM = "query($r: ID!) { releaseTeaPublicationView(release: $r) { release "
 			+ "canPublish withoutSbom { release componentName version profiles } } }";
 	private static final String WALK_LINE = "TEA preview of release";
+	private static final String VIEW_LEFT_OUT = "query($r: ID!) { releaseTeaPublicationView(release: $r) { release "
+			+ "canPublish leftOutOfAggregate { release componentName version artifact displayIdentifier specVersion "
+			+ "reason profiles rawFile } } }";
+	private static final String VIEW_LEFT_OUT_PROG = "query($r: ID!) { releaseTeaPublicationViewProgrammatic(release: $r) "
+			+ "{ release canPublish leftOutOfAggregate { release componentName version artifact displayIdentifier "
+			+ "specVersion reason profiles rawFile } } }";
+	private static final String LEFT_OUT_LINE_END = "BOM files left out of the aggregate";
 
 	/** Runs {@code act} with the service's DEBUG lines captured; answers the walk's lines it logged. */
 	private List<String> walkLines(Callable<?> act) throws Exception {
@@ -179,5 +192,83 @@ public class TeaPublicationNoSbomGraphqlIntegrationTest extends TeaPublicationIn
 		assertEquals(bare.release().toString(), rows.get(0).get("release"));
 		assertEquals(List.of(SbomProfileData.DEFAULT_NAME), rows.get(0).get("profiles"));
 		assertEquals(stored(bare.release()).getVersion(), rows.get(0).get("version"));
+	}
+
+	/**
+	 * T-2826 (task TPF-322, design 3.7): the preview's leftOutOfAggregate on the user and the key surface, one row for
+	 * a release holding a 1.6 SBOM and a 2.0 file under a profile that publishes raw files ALL, and computed only when
+	 * a query selects it (the preview's own DEBUG line, as the TPF-257 walk test reads it).
+	 */
+	@Test
+	void thePreviewFieldIsServedAndComputedOnlyWhenSelected() throws Exception {
+		saveOrgProfile(TeaRawArtifacts.ALL, TeaProductComponents.PUBLISH_WITH_PRODUCT);
+		World w = componentRelease(null);
+		UUID oneSix = seedBom(org, "tpf322-one-six-" + UUID.randomUUID() + ".cdx.json", SpecVersion.CYCLONEDX_1_6);
+		String twoZeroName = "tpf322-two-zero-" + UUID.randomUUID() + ".cdx.json";
+		UUID twoZero = seedBom(org, twoZeroName, SpecVersion.CYCLONEDX_2_0);
+		releaseService.addArtifact(oneSix, w.release(), WU);
+		releaseService.addArtifact(twoZero, w.release(), WU);
+		mergedPurls.put(w.release(), new ArrayList<>(List.of("pkg:generic/tpf322@1.0.0")));
+		// a merge handed the 2.0 file throws, so a missing filter is a failure and never a pass
+		UUID twoZeroId = artifactService.getArtifactData(twoZero).orElseThrow().getInternalBom().id();
+		doAnswer(inv -> {
+			List<UUID> ids = inv.getArgument(0);
+			if (ids.contains(twoZeroId)) throw new RelizaException("the merge was handed a CycloneDX 2.0 file: " + ids);
+			return mergeAnswer.answer(inv);
+		}).when(rebomService).mergeAndStoreBoms(anyList(), any(), any());
+
+		UserData admin = admin();
+		ApiKey key = apiKeyService.createObjectApiKey(org.getUuid(), ApiTypeEnum.FREEFORM, org.getUuid(),
+				UUID.randomUUID().toString(), "tpf-322", WU);
+		apiKeyService.setPermissionsOnApiKey(key.getUuid(), null, List.of(new PermissionDto(org.getUuid(),
+				PermissionScope.COMPONENT, w.component(), PermissionType.READ_ONLY, Set.of(), null)), WU);
+		String componentName = getComponentService.getComponentData(w.component()).orElseThrow().getName();
+		Map<String, Object> vars = vars("r", w.release().toString());
+
+		List<Map<String, Object>> userRows = new ArrayList<>();
+		List<String> userLines = walkLines(() -> {
+			userRows.addAll(rowsOf(asUser(admin, VIEW_LEFT_OUT, vars), "releaseTeaPublicationView"));
+			return null;
+		});
+		List<Map<String, Object>> keyRows = new ArrayList<>();
+		List<String> keyLines = walkLines(() -> {
+			keyRows.addAll(rowsOf(asKey(key, VIEW_LEFT_OUT_PROG, vars), "releaseTeaPublicationViewProgrammatic"));
+			return null;
+		});
+
+		Map<String, Object> expected = new LinkedHashMap<>();
+		expected.put("release", w.release().toString());
+		expected.put("componentName", componentName);
+		expected.put("version", stored(w.release()).getVersion());
+		expected.put("artifact", twoZero.toString());
+		expected.put("displayIdentifier", twoZeroName);
+		expected.put("specVersion", "CYCLONEDX_2_0");
+		expected.put("reason", "SPEC_VERSION_NOT_MERGED");
+		expected.put("profiles", List.of(SbomProfileData.DEFAULT_NAME));
+		expected.put("rawFile", "RAW_FILE");
+		assertEquals(List.of(expected), userRows, "the user surface: one row, the 2.0 file");
+		assertEquals(List.of(expected), keyRows, "the key surface: the same row");
+		assertEquals(1, userLines.stream().filter(l -> l.endsWith(LEFT_OUT_LINE_END)).count(), userLines.toString());
+		assertEquals(1, keyLines.stream().filter(l -> l.endsWith(LEFT_OUT_LINE_END)).count(), keyLines.toString());
+		assertEquals(0, mergeInputs.size(), "a preview merges nothing");
+
+		// a query that does not select the field leaves aggregateLeftOut uncalled, on both surfaces
+		List<String> unselected = walkLines(() -> {
+			Map<String, Object> view = data(asUser(admin, VIEW, vars), "releaseTeaPublicationView");
+			assertEquals(w.release().toString(), view.get("release"));
+			Map<String, Object> keyView = data(asKey(key, "query($r: ID!) { releaseTeaPublicationViewProgrammatic("
+					+ "release: $r) { release canPublish } }", vars), "releaseTeaPublicationViewProgrammatic");
+			assertEquals(w.release().toString(), keyView.get("release"));
+			return null;
+		});
+		assertEquals(List.of(), unselected.stream().filter(l -> l.contains("left out") || l.contains("left-out"))
+				.toList(), "aggregateLeftOut ran for a query that does not select it: " + unselected);
+		assertEquals(List.of(), unselected, "no preview walk of any kind ran for a query selecting neither field");
+	}
+
+	@SuppressWarnings("unchecked")
+	private static List<Map<String, Object>> rowsOf(ExecutionResult r, String field) {
+		Map<String, Object> view = data(r, field);
+		return (List<Map<String, Object>>) view.get("leftOutOfAggregate");
 	}
 }

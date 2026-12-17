@@ -36,6 +36,7 @@ import io.reliza.model.Branch;
 import io.reliza.model.BranchData;
 import io.reliza.model.ComponentLock;
 import io.reliza.model.DeclarativeProvenance;
+import io.reliza.model.BranchData.AutoIntegrateInclusion;
 import io.reliza.model.BranchData.AutoIntegrateState;
 import io.reliza.model.BranchData.BranchType;
 import io.reliza.model.BranchData.ChildComponent;
@@ -70,6 +71,12 @@ public class BranchService {
 	@Autowired
 	@Lazy
 	private DependencyPatternService dependencyPatternService;
+
+	/**
+	 * Told after each save of a branch record, from {@link #saveBranch}. Absent in CE, where the call is skipped.
+	 */
+	@Autowired(required = false)
+	private BranchSavedHook branchSavedHook;
 
 	private final BranchRepository repository;
 
@@ -446,7 +453,23 @@ public class BranchService {
 		}
 		b.setRecordData(recordData);
 		b = (Branch) WhoUpdated.injectWhoUpdatedData(b, wu);
-		return repository.save(b);
+		Branch saved = repository.save(b);
+		tellBranchSaved(saved);
+		return saved;
+	}
+
+	/**
+	 * Tells the branch-saved hook, when there is one, of a saved branch, with the component and the organization of
+	 * its record. A failure of the hook is logged with the branch uuid and the save stands.
+	 */
+	private void tellBranchSaved(Branch saved) {
+		if (null == branchSavedHook || null == saved) return;
+		try {
+			BranchData bd = BranchData.branchDataFromDbRecord(saved);
+			branchSavedHook.onBranchSaved(saved.getUuid(), bd.getComponent(), bd.getOrg());
+		} catch (RuntimeException e) {
+			log.error("The branch-saved hook failed for branch {}; the branch is saved", saved.getUuid(), e);
+		}
 	}
 
 	/**
@@ -552,6 +575,9 @@ public class BranchService {
 				//      throw RelizaException with a sensible message
 				// The attach-time guard in InstanceService.validateFeatureSetHelmDependency
 				// covers the common path; this edit-time guard is a follow-up.
+				// A submitted entry without autoIntegrateInclusion keeps the stored value of the same
+				// component, so an older client resending the list does not reset an exclusion.
+				keepStoredAutoIntegrateInclusion(bd.getDependencies(), branchDto.getDependencies());
 				bd.setDependencies(branchDto.getDependencies());
 			}
 			if (null != branchDto.getDependencyPatterns()) {
@@ -610,6 +636,37 @@ public class BranchService {
 			retList.add(bd);
 		}
 		return retList;
+	}
+
+	/**
+	 * The keep-stored rule for {@link ChildComponent#getAutoIntegrateInclusion()} on a write of the
+	 * dependency list: each submitted entry whose value is null takes the stored value of the stored
+	 * entry of the same component (the one with the same branch, else the first). A submitted
+	 * ENABLED or DISABLED is kept as sent; an entry whose component is not on the stored list stays
+	 * null and reads as ENABLED. Sets the value on the submitted entries in place.
+	 */
+	public static void keepStoredAutoIntegrateInclusion (List<ChildComponent> stored, List<ChildComponent> submitted) {
+		if (null == submitted || null == stored || stored.isEmpty()) return;
+		for (ChildComponent cp : submitted) {
+			if (null == cp || null != cp.getAutoIntegrateInclusion()) continue;
+			cp.setAutoIntegrateInclusion(storedAutoIntegrateInclusion(stored, cp.getUuid(), cp.getBranch()));
+		}
+	}
+
+	/**
+	 * The stored value of the entry of a component in a dependency list: the entry with the same
+	 * branch, else the first entry of the component; null when the component has no entry or the
+	 * entry has no value.
+	 */
+	public static AutoIntegrateInclusion storedAutoIntegrateInclusion (List<ChildComponent> stored, UUID component, UUID branch) {
+		if (null == stored || null == component) return null;
+		ChildComponent first = null;
+		for (ChildComponent sc : stored) {
+			if (null == sc || !component.equals(sc.getUuid())) continue;
+			if (Objects.equals(branch, sc.getBranch())) return sc.getAutoIntegrateInclusion();
+			if (null == first) first = sc;
+		}
+		return null == first ? null : first.getAutoIntegrateInclusion();
 	}
 
 	/**

@@ -50,8 +50,10 @@ import io.reliza.ws.oss.TestInitializer;
  * non-deferred ASSEMBLED create queues the real after-commit auto-integrate worker, which reads the
  * dependents when it runs and could integrate the feature set on its own. With no worker ever queued,
  * every product release in these classes is made by the test's own call, so counts are exact.
+ *
+ * <p>Public so a test in another package can use the same rig (TPF-403).
  */
-abstract class AutoIntegrateDryRunTestBase {
+public abstract class AutoIntegrateDryRunTestBase {
 
 	@Autowired protected BranchService branchService;
 	@Autowired protected ComponentService componentService;
@@ -66,8 +68,8 @@ abstract class AutoIntegrateDryRunTestBase {
 
 	/** A component (or product) with its base branch. */
 	protected record Comp(Component component, String name, Branch branch, String branchName) {
-		UUID uuid() { return component.getUuid(); }
-		UUID branchUuid() { return branch.getUuid(); }
+		public UUID uuid() { return component.getUuid(); }
+		public UUID branchUuid() { return branch.getUuid(); }
 	}
 
 	protected Comp component(Organization org, String prefix) throws RelizaException {

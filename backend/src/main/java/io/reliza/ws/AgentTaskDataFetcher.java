@@ -14,6 +14,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.CompletableFuture;
+import java.util.LinkedHashSet;
+import java.util.HashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
@@ -32,6 +36,9 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.web.context.request.ServletWebRequest;
 
 import com.netflix.graphql.dgs.DgsComponent;
+import com.netflix.graphql.dgs.DgsDataLoader;
+import org.dataloader.DataLoader;
+import org.dataloader.BatchLoader;
 import com.netflix.graphql.dgs.DgsData;
 import com.netflix.graphql.dgs.DgsDataFetchingEnvironment;
 import com.netflix.graphql.dgs.InputArgument;
@@ -87,6 +94,7 @@ import io.reliza.service.AgentAuditReadService.AgentTaskRevision;
 import io.reliza.service.AgentBoardService;
 import io.reliza.service.AgentDeliveryService;
 import io.reliza.service.AgentRoutingService;
+import io.reliza.service.AgentSameAgentRuleService;
 import io.reliza.service.AgentIdentityService;
 import io.reliza.service.AgentService;
 import io.reliza.service.AgentSessionService;
@@ -127,6 +135,7 @@ public class AgentTaskDataFetcher {
 	@Autowired private io.reliza.service.BoardPerspectiveService boardPerspectiveService;
 	@Autowired private AgentAuditReadService agentAuditReadService;
 	@Autowired private AgentTaskService agentTaskService;
+	@Autowired private AgentSameAgentRuleService sameAgentRuleService;
 	@Autowired private AgentRoutingService agentRoutingService;
 	@Autowired private AgentSessionService agentSessionService;
 	@Autowired private AgentService agentService;
@@ -191,6 +200,7 @@ public class AgentTaskDataFetcher {
 			Map.entry("agentTasksByUuidProgrammatic", READ),
 			Map.entry("agentTaskRoleConfigsProgrammatic", READ),
 			Map.entry("agentTaskNextProgrammatic", AGENT_VERB),
+			Map.entry("agentTasksBarredProgrammatic", AGENT_VERB),
 			Map.entry("agentTaskAssignProgrammatic", AGENT_VERB),
 			Map.entry("agentTaskSignOffProgrammatic", AGENT_VERB),
 			Map.entry("agentTaskReturnProgrammatic", AGENT_VERB),
@@ -219,6 +229,7 @@ public class AgentTaskDataFetcher {
 			Map.entry("agentTaskCompleteProgrammatic", WRITE),
 			Map.entry("agentTaskCancelProgrammatic", WRITE),
 			Map.entry("agentTaskReopenProgrammatic", WRITE),
+			Map.entry("agentTaskAllowSameAgentProgrammatic", WRITE),
 			Map.entry("agentTaskHoldProgrammatic", SEAT_OR_HOLDER),
 			Map.entry("agentTaskLiftHoldProgrammatic", WRITE),
 			Map.entry("agentTaskConfirmAnswerProgrammatic", WRITE),
@@ -367,7 +378,7 @@ public class AgentTaskDataFetcher {
 	@DgsData(parentType = "Query", field = "agentBoardsProgrammatic")
 	public List<AgentBoardData> agentBoardsProgrammatic(DgsDataFetchingEnvironment dfe) throws RelizaException {
 		ProgKeyContext ctx = authorizeProgrammaticOrg(dfe);
-		List<AgentBoardData> covered = new java.util.ArrayList<>();
+		List<AgentBoardData> covered = new ArrayList<>();
 		for (AgentBoardData bd : agentBoardService.listByOrg(ctx.orgUuid())) {
 			if (covers(ctx, bd)) covered.add(bd);
 		}
@@ -451,7 +462,7 @@ public class AgentTaskDataFetcher {
 			DgsDataFetchingEnvironment dfe) throws RelizaException {
 		ProgKeyContext ctx = authorizeProgrammaticOrg(dfe);
 		AgentData agent = resolveCallingAgent(ctx, sessionUuid);
-		List<AgentBoardData> boards = new java.util.ArrayList<>();
+		List<AgentBoardData> boards = new ArrayList<>();
 		if (boardUuid != null) {
 			boards.add(requireOrgBoard(ctx, boardUuid));
 		} else {
@@ -461,6 +472,27 @@ public class AgentTaskDataFetcher {
 			}
 		}
 		return agentTaskService.next(boards, agent.getUuid(), sessionUuid, roles).orElse(null);
+	}
+
+	/**
+	 * The queued tasks the session's roles would be offered but for the same-agent rule (task TPF-390). Authorized and
+	 * scoped to boards as {@code agentTaskNextProgrammatic}; it writes nothing.
+	 */
+	@DgsData(parentType = "Query", field = "agentTasksBarredProgrammatic")
+	public List<AgentSameAgentRuleService.Notice> agentTasksBarredProgrammatic(
+			@InputArgument("sessionUuid") UUID sessionUuid, @InputArgument("boardUuid") UUID boardUuid,
+			@InputArgument("roles") List<String> roles, DgsDataFetchingEnvironment dfe) throws RelizaException {
+		ProgKeyContext ctx = authorizeProgrammaticOrg(dfe);
+		AgentData agent = resolveCallingAgent(ctx, sessionUuid);
+		List<AgentBoardData> boards = new ArrayList<>();
+		if (boardUuid != null) {
+			boards.add(requireOrgBoard(ctx, boardUuid));
+		} else {
+			for (AgentBoardData bd : agentBoardService.listByOrg(ctx.orgUuid())) {
+				if (covers(ctx, bd)) boards.add(bd);
+			}
+		}
+		return sameAgentRuleService.notices(agentTaskService.barredTasks(boards, agent.getUuid(), sessionUuid, roles));
 	}
 
 	@DgsData(parentType = "Query", field = "agentTaskProgrammatic")
@@ -522,7 +554,7 @@ public class AgentTaskDataFetcher {
 		ProgKeyContext ctx = authorizeProgrammaticOrg(dfe);
 		// Another organization's task is absent, as an unknown one is: the read says nothing about it.
 		// So is one on a board the key does not cover (§4.1): dropped, not refused.
-		List<AgentTaskData> out = new java.util.ArrayList<>();
+		List<AgentTaskData> out = new ArrayList<>();
 		for (AgentTaskData td : agentTaskService.getTasksData(taskUuids)) {
 			if (ctx.orgUuid().equals(td.getOrg()) && coversTask(ctx, td)) {
 				out.add(agentTaskService.forReader(td, ctx.apiKeyUuid()));
@@ -685,7 +717,7 @@ public class AgentTaskDataFetcher {
 		UUID producesComponent = parseUuid(producesComponentRaw, "producesComponent");
 		List<UUID> dependsOn = null;
 		if (dependsOnRaw != null) {
-			dependsOn = new java.util.ArrayList<>();
+			dependsOn = new ArrayList<>();
 			for (String d : dependsOnRaw) dependsOn.add(parseUuid(d, "dependsOn"));
 		}
 		// Presence, not value: left out leaves the task's requirement alone, sent as null clears it.
@@ -827,6 +859,22 @@ public class AgentTaskDataFetcher {
 		return agentTaskService.reopen(taskUuid, role, reason, AgentActor.ofSession(sessionUuid), ctx.wu());
 	}
 
+	/**
+	 * The coordinator seat's decision that the agent of the last sign-off may take the task's role again (task
+	 * TPF-390). Only the session that holds the board's seat; refused when its agent is the barred one.
+	 */
+	@DgsData(parentType = "Mutation", field = "agentTaskAllowSameAgentProgrammatic")
+	public AgentTaskData agentTaskAllowSameAgentProgrammatic(@InputArgument("taskUuid") UUID taskUuid,
+			@InputArgument("sessionUuid") UUID sessionUuid, @InputArgument("reason") String reason,
+			DgsDataFetchingEnvironment dfe) throws RelizaException {
+		ProgKeyContext ctx = authorizeProgrammaticOrg(dfe);
+		AgentTaskData td = requireOrgTask(ctx, taskUuid);
+		AgentBoardData board = requireOrgBoard(ctx, td.getBoard());
+		AgentData seat = requireSeatHolder(ctx, board, sessionUuid);
+		return agentTaskService.allowSameAgent(taskUuid, reason, AgentActor.ofSession(sessionUuid),
+				agentTaskService.seatCaller(seat.getUuid(), ctx.apiKeyUuid()), ctx.wu());
+	}
+
 	// ---------- Programmatic mutations: worker operations ----------
 
 	@DgsData(parentType = "Mutation", field = "agentTaskAssignProgrammatic")
@@ -952,7 +1000,7 @@ public class AgentTaskDataFetcher {
 	public List<AgentBoardData> agentBoardsOfOrg(@InputArgument("orgUuid") UUID orgUuid, DgsDataFetchingEnvironment dfe) throws RelizaException {
 		// Only the boards the person may read (board-permissions.md §4.4): none without a board function.
 		if (!(SecurityContextHolder.getContext().getAuthentication() instanceof JwtAuthenticationToken)) personalKey(dfe, orgUuid);
-		List<AgentBoardData> readable = new java.util.ArrayList<>();
+		List<AgentBoardData> readable = new ArrayList<>();
 		for (AgentBoardData bd : agentBoardService.listByOrg(orgUuid)) {
 			if (personReads(dfe, bd)) readable.add(bd);
 		}
@@ -2236,6 +2284,22 @@ public class AgentTaskDataFetcher {
 		return agentTaskService.reopen(taskUuid, role, reason, jc.actor(), jc.wu());
 	}
 
+	/**
+	 * A person's decision that the agent of the last sign-off may take the task's role again (task TPF-390):
+	 * BOARD_WRITE on the board. With a personal key, refused when the key's owner owns a personal key of the barred
+	 * agent's identity; a browser session is not compared.
+	 */
+	@DgsData(parentType = "Mutation", field = "agentTaskAllowSameAgent")
+	public AgentTaskData agentTaskAllowSameAgent(@InputArgument("taskUuid") UUID taskUuid,
+			@InputArgument("reason") String reason, DgsDataFetchingEnvironment dfe) throws RelizaException {
+		personPreLookup(dfe, PERSON_WRITE);
+		AgentTaskData td = agentTaskService.getTaskData(taskUuid)
+				.orElseThrow(() -> new RelizaException("Task not found: " + taskUuid));
+		PersonContext jc = authorizePersonOnTask(dfe, td, PERSON_WRITE);
+		return agentTaskService.allowSameAgent(taskUuid, reason, jc.actor(),
+				new AgentTaskService.Confirmer(null, null != jc.key() ? jc.user() : null), jc.wu());
+	}
+
 	@DgsData(parentType = "Mutation", field = "agentTaskDecideReviewItems")
 	public AgentTaskData agentTaskDecideReviewItems(@InputArgument("taskUuid") UUID taskUuid,
 			@InputArgument("specification") String specification,
@@ -2796,7 +2860,7 @@ public class AgentTaskDataFetcher {
 
 	private static List<AgentCapability> capabilityList(Object raw) throws RelizaException {
 		if (!(raw instanceof List<?> l)) return null;
-		List<AgentCapability> caps = new java.util.ArrayList<>();
+		List<AgentCapability> caps = new ArrayList<>();
 		for (Object e : l) {
 			try {
 				caps.add(AgentCapability.valueOf(String.valueOf(e)));
@@ -3525,6 +3589,59 @@ public class AgentTaskDataFetcher {
 						b.minutes(), b.message())).toList());
 			}
 			return java.util.concurrent.CompletableFuture.completedFuture(out);
+		}
+	}
+
+	/** The allowance while it stands for the task's role (task TPF-390); an allowance that was used up or fell reads null. */
+	@DgsData(parentType = "AgentTask", field = "sameAgentAllowance")
+	public AgentTaskData.SameAgentAllowance taskSameAgentAllowance(DgsDataFetchingEnvironment dfe) {
+		AgentTaskData td = dfe.getSource();
+		return null == td ? null : td.standingAllowance();
+	}
+
+	/**
+	 * Why a queued task is not being taken (task TPF-390, D11). Only a QUEUED task reaches the loader, which reads,
+	 * per board of the request, the active seats and the tasks in work once, whatever the number of tasks.
+	 */
+	@DgsData(parentType = "AgentTask", field = "notTaken")
+	public CompletionStage<AgentSameAgentRuleService.NotTaken> taskNotTaken(
+			DgsDataFetchingEnvironment dfe) {
+		AgentTaskData td = dfe.getSource();
+		if (null == td || null == td.getBoard() || AgentTaskData.TaskStatus.QUEUED != td.getStatus()) {
+			return CompletableFuture.completedFuture(null);
+		}
+		DataLoader<TaskStaleKey, Optional<AgentSameAgentRuleService.NotTaken>> loader =
+				dfe.getDataLoader("taskNotTakenLoader");
+		return loader.load(new TaskStaleKey(td.getBoard(), td.getUuid())).thenApply(o -> o.orElse(null));
+	}
+
+	/** Its own bean, with its own dependencies: the fetcher it sits in is proxied. */
+	@DgsDataLoader(name = "taskNotTakenLoader")
+	public static class TaskNotTakenBatchLoader implements BatchLoader<TaskStaleKey,
+			Optional<AgentSameAgentRuleService.NotTaken>> {
+		@Autowired private AgentTaskService agentTaskService;
+		@Autowired private AgentBoardService agentBoardService;
+		@Autowired private AgentSameAgentRuleService sameAgentRuleService;
+
+		@Override
+		public CompletionStage<List<Optional<AgentSameAgentRuleService.NotTaken>>> load(
+				List<TaskStaleKey> keys) {
+			ZonedDateTime now = ZonedDateTime.now();
+			Map<UUID, Set<UUID>> byBoard = new LinkedHashMap<>();
+			for (TaskStaleKey k : keys) byBoard.computeIfAbsent(k.board(), b -> new LinkedHashSet<>()).add(k.task());
+			Map<UUID, Optional<AgentSameAgentRuleService.NotTaken>> found = new HashMap<>();
+			byBoard.forEach((boardUuid, taskUuids) -> {
+				AgentBoardData board = agentBoardService.getBoardData(boardUuid).orElse(null);
+				if (null == board) return;
+				AgentSameAgentRuleService.SeatFacts facts = sameAgentRuleService.seatFacts(board, now);
+				for (AgentTaskData td : agentTaskService.listByUuids(taskUuids)) {
+					AgentTaskRoleConfigData rc = agentBoardService.getRoleConfig(boardUuid, td.getRole()).orElse(null);
+					found.put(td.getUuid(), Optional.ofNullable(sameAgentRuleService.notTaken(td, rc, facts, now)));
+				}
+			});
+			List<Optional<AgentSameAgentRuleService.NotTaken>> out = new ArrayList<>(keys.size());
+			for (TaskStaleKey k : keys) out.add(found.getOrDefault(k.task(), Optional.empty()));
+			return CompletableFuture.completedFuture(out);
 		}
 	}
 

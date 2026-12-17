@@ -47,6 +47,7 @@ import io.reliza.common.EnvironmentType;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.model.Branch;
 import io.reliza.model.BranchData;
+import io.reliza.model.BranchData.AutoIntegrateInclusion;
 import io.reliza.model.BranchData.BranchType;
 import io.reliza.model.ComponentData;
 import io.reliza.model.ComponentData.ComponentKind;
@@ -113,6 +114,13 @@ public class SharedReleaseService {
 	@Autowired
 	@Lazy
 	private FindingChangeEventEmitter findingChangeEventEmitter;
+
+	/**
+	 * Told after each stored change of a release's metrics document (TPF-291 3.9): the Pro edition marks the
+	 * instances that deploy or plan the release. Absent in CE, where the call is skipped.
+	 */
+	@Autowired(required = false)
+	private ReleaseMetricsChangeHook releaseMetricsChangeHook;
 
 	public final static Integer DEFAULT_NUM_RELEASES = 300;
 	private final static Integer DEFAULT_NUM_RELEASES_FOR_LATEST_RELEASE = 10;
@@ -188,6 +196,7 @@ public class SharedReleaseService {
 			}
 			String metricsJson = Utils.OM.writeValueAsString(metrics);
 			repository.updateMetrics(r.getUuid(), metricsJson);
+			if (null != releaseMetricsChangeHook) releaseMetricsChangeHook.onReleaseMetricsSaved(r.getUuid());
 		} catch (tools.jackson.core.JacksonException e) {
 			throw new IllegalStateException("Failed to serialize release metrics for release " + r.getUuid(), e);
 		}
@@ -1028,6 +1037,9 @@ public class SharedReleaseService {
 		// JOB releases as non-gating (so a stale deployed job doesn't flap the match).
 		Map<UUID, List<ChildComponent>> componentToDeps = dependencies.stream()
 			.filter(cp -> !cp.getUuid().equals(bd.getComponent()) && (cp.getStatus() == StatusEnum.REQUIRED || cp.getStatus() == StatusEnum.TRANSIENT || cp.getStatus() == StatusEnum.JOB))
+			// An entry excluded from auto-integrate is neither composed nor seen by the REQUIRED
+			// gate below, so a REQUIRED entry set to DISABLED without a release does not block.
+			.filter(cp -> cp.effectiveAutoIntegrateInclusion() != AutoIntegrateInclusion.DISABLED)
 			.collect(Collectors.groupingBy(ChildComponent::getUuid));
 		
 		for (Map.Entry<UUID, List<ChildComponent>> entry : componentToDeps.entrySet()) {

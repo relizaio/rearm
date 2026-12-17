@@ -49,6 +49,8 @@ public enum RearmSpecificationType {
 	DECISION_RECORD,
 	/** Threat model: the assets, trust boundaries and threats the system is designed against, and their mitigations. */
 	THREAT_MODEL,
+	/** System model: the system a threat model is made for -- its components, actors, zones, trust boundaries, data flows and use cases. */
+	SYSTEM_MODEL,
 	/**
 	 * One review round of one task: the review items a reviewer hop produced.
 	 *

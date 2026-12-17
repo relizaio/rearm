@@ -28,6 +28,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.context.request.ServletWebRequest;
@@ -1474,6 +1475,21 @@ public class ReleaseDatafetcher {
 	}
 
 	/**
+	 * A refused auto-create rolls the whole call back. ComponentService.lockResolveAndCreate joins this
+	 * resolver's transaction with rollbackFor = RelizaException, so its refusal (contended lock, two
+	 * carriers found under the lock) marks the transaction rollback-only; addReleaseProgrammatic keeps the
+	 * default rule (PFA-1), under which the checked refusal would be committed and answered as
+	 * UnexpectedRollbackException instead of the refusal. Marking the resolver's own transaction
+	 * rollback-only rolls it back quietly and lets the refusal through, with nothing of the call left.
+	 * The batch resolver rolls back any exception anyway.
+	 */
+	private static void rollBackRefusedAutoCreate() {
+		if (TransactionSynchronizationManager.isActualTransactionActive()) {
+			TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+		}
+	}
+
+	/**
 	 * Authorize a programmatic write to an existing component: an RBAC key by RESOURCE / COMPONENT /
 	 * WRITE on it, any other key by the historic types (COMPONENT, ORGANIZATION_RW). Called for a
 	 * component the first resolution found, and for one the second resolution under the creation
@@ -1611,6 +1627,7 @@ public class ReleaseDatafetcher {
 						ar.getWhoUpdated());
 			} catch (RelizaException e) {
 				ComponentService.logAutoCreateFailed(componentResolution, authOrgUuid, e);
+				rollBackRefusedAutoCreate();
 				throw e;
 			}
 			if (created.outcome() == ComponentService.AutoCreateOutcome.FOUND_EXISTING) {
@@ -2546,15 +2563,18 @@ public class ReleaseDatafetcher {
 	}
 	
 	/**
-	 * The release's metrics as stored, except for a release that is not scanned (task RD4-11): a
-	 * board's document round answers NOT_APPLICABLE with zero counts and no scan dates, so a list
-	 * hides its scan state instead of showing it pending. The component read goes through the
-	 * same batched loader as componentDetails, so a list pays one component query, not one per row.
+	 * The release's metrics as stored, except for a release that is not computed (task RD4-11,
+	 * TPF-307): a board's document round or a DOCUMENT release that pins nothing answers NOT_APPLICABLE
+	 * with zero counts and no scan dates, so a list hides its scan state instead of showing it pending.
+	 * A release that pins is served what it stores, whatever its kind, without a component read. The
+	 * component read goes through the same batched loader as componentDetails, so a list pays one
+	 * component query, not one per row.
 	 */
 	@DgsData(parentType = "Release", field = "metrics")
 	public CompletionStage<DataFetcherResult<ReleaseMetricsDto>> metricsOfRelease(DgsDataFetchingEnvironment dfe) {
 		ReleaseData rd = dfe.getSource();
 		if (rd == null) return CompletableFuture.completedFuture(DataFetcherResult.<ReleaseMetricsDto>newResult().build());
+		if (ComponentKindPolicy.hasPins(rd)) return CompletableFuture.completedFuture(withMetricsContext(rd, rd.getMetrics()));
 		if (null != rd.getDocument()) {
 			return CompletableFuture.completedFuture(withMetricsContext(rd, ComponentKindPolicy.notApplicableMetrics()));
 		}

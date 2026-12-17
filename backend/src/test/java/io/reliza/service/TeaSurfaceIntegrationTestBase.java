@@ -31,7 +31,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
 import org.springframework.core.io.Resource;
 import org.springframework.http.ResponseEntity;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.junit.jupiter.api.BeforeEach;
 
 import io.reliza.common.Utils;
@@ -82,8 +81,6 @@ abstract class TeaSurfaceIntegrationTestBase extends TeaPublicationIntegrationTe
 
 	@Value("${local.server.port}") int port;
 	@Autowired ExternalApiKeyService externalApiKeyService;
-	/** TEA-10: the raw download answers the bytes retained under the row's digest; the parent's field gets the same spy. */
-	@MockitoSpyBean SharedArtifactService sharedArtifactSpy;
 
 	/** TEA-10: every byte array the OCI push stub received, by its sha256; what the raw download stub answers. */
 	final Map<String, byte[]> retained = new ConcurrentHashMap<>();
@@ -307,7 +304,7 @@ abstract class TeaSurfaceIntegrationTestBase extends TeaPublicationIntegrationTe
 		String t = tag();
 		String pubPurl = "pkg:generic/tea6-pub-" + t + "@1.0.0";
 		World pub = componentReleaseWithPurl(org, pubPurl,
-				List.of(new RearmIdentifier(RearmIdentifierType.COMPLIANCE_DOCUMENT, "https://example.com/doc-" + t)));
+				List.of(new RearmIdentifier(RearmIdentifierType.COMPLIANCE_DOCUMENT, "SOC_2_TYPE_II")));
 		saveComponentProfile(pub.component(), TeaPublishing.ENABLED, TeaVisibility.PUBLIC, TeaRawArtifacts.NONE);
 		publish(pub.release(), TeaPublishMode.PUBLISH);
 		String privPurl = "pkg:generic/tea6-priv-" + t + "@1.0.0";

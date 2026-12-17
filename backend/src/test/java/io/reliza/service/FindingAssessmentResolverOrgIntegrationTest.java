@@ -18,7 +18,6 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import io.reliza.model.AnalysisJustification;
 import io.reliza.model.AnalysisScope;
@@ -36,7 +35,6 @@ import io.reliza.model.dto.ReleaseMetricsDto.FindingSourceDto;
  */
 class FindingAssessmentResolverOrgIntegrationTest extends AssessmentIntegrationTestBase {
 
-	@MockitoSpyBean VulnAnalysisService analysisSpy;
 
 	private Organization org2;
 	private UUID foreign;

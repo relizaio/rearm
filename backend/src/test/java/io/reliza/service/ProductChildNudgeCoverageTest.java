@@ -21,13 +21,11 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import io.reliza.model.FlowControl;
 import io.reliza.model.Organization;
 import io.reliza.model.Release;
-import io.reliza.ws.SchedulingConfig;
 
 /**
  * What a product at the backoff cap nudges and what it leaves alone (TPF-68, mutation round, the mutant
@@ -36,7 +34,6 @@ import io.reliza.ws.SchedulingConfig;
  * whose lastScanned is strictly after its last update. Built on the rig of
  * {@link ProductChildNudgeIntegrationTest}; scheduling is off so no tick computes a fixture mid-case.
  */
-@TestPropertySource(properties = SchedulingConfig.SCHEDULING_ENABLED_PROPERTY + "=false")
 public class ProductChildNudgeCoverageTest extends ReleaseScanSelfHealTestBase {
 
 	private static final DateTimeFormatter PG_TIMESTAMPTZ = new DateTimeFormatterBuilder()
@@ -62,7 +59,7 @@ public class ProductChildNudgeCoverageTest extends ReleaseScanSelfHealTestBase {
 		Release p = saveScanPendingRelease(org, parents(children));
 		String lapsed = OffsetDateTime.now(ZoneOffset.UTC).minusMinutes(1).format(PG_TIMESTAMPTZ);
 		p.setFlowControl(new FlowControl(null, null, null, null, null, null, null, null, null, null, lapsed, failures,
-				null, null, null, null, null, null, null, null, null));
+				null, null, null, null, null, null, null, null, null, null, null));
 		return releaseRepository.save(p).getUuid();
 	}
 

@@ -1073,6 +1073,9 @@ public class UserService {
 		String sub = creds.getClaimAsString("sub");
 		String name = creds.getClaimAsString("name");
 		String email = creds.getClaimAsString("email");
+		// The lookup above skips inactive accounts, so a deactivated person would land here and be refused
+		// with "Email already registered" by the creation below; tell them what happened instead
+		if (isDeactivatedAccount(oauthType, sub, email)) throw AccountRefusedException.deactivated();
 		boolean isFirstUser = !repository.findAll().iterator().hasNext();
 		User u;
 		try {
@@ -1084,6 +1087,21 @@ public class UserService {
 			throw seatGate.newAccountRefusal(eventOrg, email, are);
 		}
 		return UserData.dataFromRecord(u);
+	}
+
+	/**
+	 * Whether this sign-in belongs to a deactivated account: an inactive account with this identity, or,
+	 * when none has it, an inactive account that holds this email.
+	 */
+	private boolean isDeactivatedAccount(OauthType oauthType, String sub, String email) {
+		boolean inactiveSub = repository.findAnyUserByOauthIdAndType(oauthType.toString(), sub).stream()
+				.anyMatch(UserService::isInactive);
+		if (inactiveSub || StringUtils.isBlank(email)) return inactiveSub;
+		return repository.findAnyUserByEmail(email).stream().anyMatch(UserService::isInactive);
+	}
+
+	private static boolean isInactive(User u) {
+		return UserData.dataFromRecord(u).getStatus() == UserStatus.INACTIVE;
 	}
 
 	/** The census key a new account would be counted under (its email lower-cased). */

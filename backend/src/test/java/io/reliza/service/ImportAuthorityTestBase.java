@@ -68,11 +68,17 @@ public abstract class ImportAuthorityTestBase {
 			PermissionFunction.FINDING_ANALYSIS_WRITE);
 	protected static final Set<PermissionFunction> NO_FAW = Set.of(PermissionFunction.RESOURCE);
 
+	// The same six spies, under the same names, as ImportAuthorityTestBase, InventoryReconcileRequestTestBase,
+	// ReleaseTriggerVdr{ArtifactAppend,Disclosure,SnapshotIdentity}Test and BranchBulkArchive{Service,Gaps}Test, so
+	// that these classes share one Spring context: its cache key holds every bean override, field name included. An
+	// unstubbed spy runs the real bean.
 	@MockitoSpyBean protected UserService userService;
 	@MockitoSpyBean protected FederatedTrustRuleService federatedTrustRuleService;
+	@MockitoSpyBean protected ArtifactService artifactService;
+	@MockitoSpyBean protected ReleaseService releaseService;
 	@Autowired protected TestInitializer testInitializer;
 	@Autowired protected ComponentService componentService;
-	@Autowired protected BranchService branchService;
+	@MockitoSpyBean protected BranchService branchService;
 	@Autowired protected OssReleaseService ossReleaseService;
 	@Autowired protected ApiKeyService apiKeyService;
 	@Autowired protected ImportAuthorityService importAuthorityService;

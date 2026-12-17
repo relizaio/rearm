@@ -99,6 +99,10 @@ class SbomComponentParseRequeueTest {
 		ReflectionTestUtils.setField(service, "variantService", variantService);
 		ReflectionTestUtils.setField(service, "getDeliverableService", getDeliverableService);
 		ReflectionTestUtils.setField(service, "getSourceCodeEntryService", mock(GetSourceCodeEntryService.class));
+		// The reconcile asks first whether the release's own artifacts are scanned (TPF-307): these are.
+		ComponentKindPolicy componentKindPolicy = mock(ComponentKindPolicy.class);
+		when(componentKindPolicy.isScannableRelease(any(ReleaseData.class))).thenReturn(true);
+		ReflectionTestUtils.setField(service, "componentKindPolicy", componentKindPolicy);
 		ReflectionTestUtils.setField(service, "releaseRepository", mock(ReleaseRepository.class));
 		ReflectionTestUtils.setField(service, "artifactRepository", artifactRepository);
 		ReflectionTestUtils.setField(service, "canonicalContentLocks", canonicalContentLocks);

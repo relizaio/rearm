@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import io.reliza.common.CommonVariables.ArtifactCoverageType;
 import io.reliza.common.Utils;
 import io.reliza.common.Utils.ArtifactBelongsTo;
+import io.reliza.model.ArtifactData.SpecVersion;
 import io.reliza.model.ReleaseData;
 import io.reliza.model.ReleaseRebomData.ReleaseBom;
 import io.reliza.model.Rebom.MissingSbomComponent;
@@ -382,6 +383,58 @@ class ReleaseServiceReconcileMergedSbomTest extends ReleaseServiceMergeTestBase 
 	}
 
 	// ---- ADR-11 (T-22): nested products ----
+
+	// ---- task TPF-322: a BOM file of a spec version the merge does not read ----
+
+	// T-2813: today the regeneration fails on the 2.0 file, logs, and keeps both stale rows; now the file is left
+	// out and both rows are replaced, or, when it was the release's only file, the release's row is dropped and the
+	// product lists it without an SBOM
+	@Test
+	void aRegenerationSucceedsOnceTheFileIsLeftOut() {
+		// R holds a 1.6 SBOM and a 2.0 file, and a stored row; the product above it has a row
+		source = componentRelease(SOURCE, SOURCE_VERSION);
+		BomFile sbom = withBomOfVersion(source, SpecVersion.CYCLONEDX_1_6, "app.cdx.json");
+		withBomOfVersion(source, SpecVersion.CYCLONEDX_2_0, "system.cdx.json");
+		other = withBom(OTHER, "1.0.0", null);
+		storeRow(OTHER, OTHER_FLAT, rowOptions(BomStructureType.FLAT));
+		storeRow(SOURCE, UUID.randomUUID(), rowOptions(BomStructureType.FLAT));
+		storeRow(PRODUCT_RELEASE, UUID.randomUUID(), rowOptions(BomStructureType.FLAT));
+		unwindsTo(other, source);
+		productsAbove(source, product);
+
+		svc.reconcileMergedSbomRoutine(SOURCE, WU);
+
+		assertEquals(1, componentMerges().size(), componentMerges().toString());
+		Merge own = componentMerges().get(0);
+		assertEquals(List.of(sbom.rebomId()), own.bomIds());
+		Merge p = productMergeUnder(BomStructureType.FLAT);
+		assertEquals(List.of(OTHER_FLAT, own.merged()), p.bomIds());
+		assertEquals(List.of(new ReleaseBom(own.merged(), rowOptions(BomStructureType.FLAT))), rows.get(SOURCE));
+		assertEquals(List.of(new ReleaseBom(p.merged(), rowOptions(BomStructureType.FLAT))), rows.get(PRODUCT_RELEASE));
+	}
+
+	// T-2813, second case: R holds only the 2.0 file
+	@Test
+	void aRegenerationSucceedsOnceTheOnlyFileIsLeftOut() {
+		source = componentRelease(SOURCE, SOURCE_VERSION);
+		withBomOfVersion(source, SpecVersion.CYCLONEDX_2_0, "system.cdx.json");
+		other = withBom(OTHER, "1.0.0", null);
+		storeRow(OTHER, OTHER_FLAT, rowOptions(BomStructureType.FLAT));
+		storeRow(SOURCE, UUID.randomUUID(), rowOptions(BomStructureType.FLAT));
+		storeRow(PRODUCT_RELEASE, UUID.randomUUID(), rowOptions(BomStructureType.FLAT));
+		unwindsTo(other, source);
+		productsAbove(source, product);
+
+		svc.reconcileMergedSbomRoutine(SOURCE, WU);
+
+		assertEquals(List.of(), componentMerges());
+		assertTrue(rows.get(SOURCE).isEmpty(), "the release's row is dropped: " + rows.get(SOURCE));
+		Merge p = productMergeUnder(BomStructureType.FLAT);
+		assertEquals(List.of(OTHER_FLAT), p.bomIds());
+		assertEquals(List.of(missing(SOURCE, SOURCE_VERSION, MissingSbomReason.NO_SBOM_ARTIFACT)),
+				p.options().missingSbomComponents());
+		assertEquals(List.of(new ReleaseBom(p.merged(), rowOptions(BomStructureType.FLAT))), rows.get(PRODUCT_RELEASE));
+	}
 
 	/**
 	 * The s15n shape: the inner product holds A and the source release; the outer {@link #product}

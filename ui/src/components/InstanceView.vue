@@ -529,6 +529,7 @@ import { matchedReleaseUuid, shownTargetReleaseUuid, productReleaseRefs, renderP
 import { countText, filterByNamespace, isNamespaceSelected, keptNamespace, namespaceFilterVisible, namespaceOptions } from '@/utils/instanceNamespaceFilter'
 import InstanceNamespaceFilter from '@/components/InstanceNamespaceFilter.vue'
 import { deployedTabView, noneText, OUTSIDE_GROUP_NOTE, GROUP_NOT_DETERMINED_TEXT } from '@/utils/instanceDeployedGroups'
+import { matchTooltipView, MatchRowMark } from '@/utils/instanceMatchTooltip'
 import graphqlClient from '../utils/graphql'
 import graphqlQueries from '@/utils/graphqlQueries'
 import gql from 'graphql-tag'
@@ -767,23 +768,29 @@ const agentDataSenderColumns = SENDER_TABLE_COLUMNS.map((c) => ({ key: c.key, ti
 // Build the body for the bulls-eye Actual-column tooltip. Lists every
 // feature-set dependency with its target version, the actual deployed
 // version on this instance, and a per-component verdict. JOB-status
-// deps are flagged as "drift OK" (excluded from match by design);
-// TRANSIENT deps still get a check or X based on whether they actually
-// match the target (drift is allowed for them too, but seeing the
-// state is useful). REQUIRED deps drive the green/red overall icon
-// already; the per-row breakdown explains why.
+// The match tooltip of a planned product: the header shows the server's
+// stored verdict, the rows say per component what is deployed in the plan's
+// namespace against the target (utils/instanceMatchTooltip decides every
+// text, mark and note; this only draws them as text children).
+const MATCH_MARK_DRAWING: Record<MatchRowMark, { icon: string, color: string }> = {
+    [MatchRowMark.TICK]: { icon: '✓', color: '#2da44e' },
+    [MatchRowMark.CROSS]: { icon: '✗', color: '#cf222e' },
+    [MatchRowMark.WAITING]: { icon: '⏳', color: '#9a6700' },
+    [MatchRowMark.NONE]: { icon: '', color: '#aaa' }
+}
 function buildMatchTooltipBody(row: any) {
     const lines: any[] = []
-    const isMatching = !!row.matchedRelease && !row.notMatchingSince
-    let headerText: string
-    if (isMatching) {
-        headerText = 'Matching'
-    } else if (row.notMatchingSince) {
-        headerText = `Not matching since ${(new Date(row.notMatchingSince)).toLocaleString('en-CA')}`
-    } else {
-        headerText = 'Not matching'
-    }
-    lines.push(h('div', { style: 'font-weight: 600; margin-bottom: 4px;' }, headerText))
+    const view = matchTooltipView({
+        matchedRelease: row.matchedRelease,
+        targetRelease: row.targetRelease,
+        notMatchingSince: row.notMatchingSince,
+        namespace: row.namespace,
+        dependencies: row.featureSetDetails?.dependencies,
+        targetParts: row.targetReleaseDetails?.parentReleases,
+        matchedParts: row.matchedReleaseDetails?.parentReleases,
+        deployed: updatedInstance.value?.releases
+    })
+    lines.push(h('div', { style: 'font-weight: 600; margin-bottom: 4px;' }, view.headerText))
     if (!deployedDetailsLoaded.value) {
         // Deployed release details are deferred; onMatchTooltipShow kicks off
         // the fetch and this body re-renders once the versions are known.
@@ -794,64 +801,26 @@ function buildMatchTooltipBody(row: any) {
             : 'Loading deployed releases...'))
         return lines
     }
-
-    const deps = (row.featureSetDetails && row.featureSetDetails.dependencies) || []
-    const targetParents = (row.targetReleaseDetails && row.targetReleaseDetails.parentReleases) || []
-    const targetByComponent: Record<string, any> = {}
-    targetParents.forEach((p: any) => {
-        const compUuid = p.releaseDetails && p.releaseDetails.componentDetails && p.releaseDetails.componentDetails.uuid
-        if (compUuid) targetByComponent[compUuid] = p.releaseDetails
-    })
-    const actualReleases = (updatedInstance.value && updatedInstance.value.releases) || []
-    const actualByComponent: Record<string, any> = {}
-    actualReleases.forEach((r: any) => {
-        if (r.namespace !== row.namespace) return
-        const rd = r.releaseDetails
-        const compUuid = rd && rd.componentDetails && rd.componentDetails.uuid
-        if (compUuid && !actualByComponent[compUuid]) actualByComponent[compUuid] = rd
-    })
-
-    if (deps.length === 0) {
-        lines.push(h('div', { style: 'font-style: italic; color: #888;' }, '(feature set has no dependencies)'))
-        return lines
+    if (view.emptyListText) {
+        lines.push(h('div', { style: 'font-style: italic; color: #888;' }, view.emptyListText))
     }
-
-    deps.forEach((dep: any) => {
-        if (dep.status === 'IGNORED') return // not in CDX, skip
-        const compUuid = dep.uuid
-        const tgt = targetByComponent[compUuid]
-        const act = actualByComponent[compUuid]
-        const compName = (tgt && tgt.componentDetails && tgt.componentDetails.name)
-            || (act && act.componentDetails && act.componentDetails.name)
-            || compUuid
-        const tgtV = tgt ? tgt.version : '—'
-        const actV = act ? act.version : '—'
-        const versionsMatch = tgt && act && tgt.uuid === act.uuid
-        let icon = '✓'
-        let iconColor = '#2da44e'
-        let note = ''
-        if (dep.status === 'JOB') {
-            icon = versionsMatch ? '✓' : '⏳'
-            iconColor = versionsMatch ? '#2da44e' : '#9a6700'
-            note = versionsMatch ? '' : ' (drift OK — schedule-driven, awaiting next run)'
-        } else if (dep.status === 'TRANSIENT') {
-            icon = versionsMatch || !act ? '✓' : '✗'
-            iconColor = (versionsMatch || !act) ? '#2da44e' : '#cf222e'
-            note = !versionsMatch && act ? ' (drift; TRANSIENT match allows asymmetry only)' : ''
-        } else {
-            icon = versionsMatch ? '✓' : '✗'
-            iconColor = versionsMatch ? '#2da44e' : '#cf222e'
-        }
-        const tag = dep.status && dep.status !== 'REQUIRED'
-            ? h('span', { style: 'margin-left: 6px; padding: 1px 6px; border-radius: 4px; background: #e8f1ff; color: #1f5ad3; font-size: 10px; font-weight: 600;' }, dep.status)
+    view.rows.forEach((matchRow) => {
+        const drawing = MATCH_MARK_DRAWING[matchRow.mark]
+        const pill = matchRow.label
+            ? h('span', { style: matchRow.greyed
+                ? 'margin-left: 6px; padding: 1px 6px; border-radius: 4px; background: #eee; color: #888; font-size: 10px; font-weight: 600;'
+                : 'margin-left: 6px; padding: 1px 6px; border-radius: 4px; background: #e8f1ff; color: #1f5ad3; font-size: 10px; font-weight: 600;' }, matchRow.label)
             : null
         lines.push(h('div', { style: 'display: flex; align-items: center; gap: 8px; line-height: 1.5; white-space: nowrap;' }, [
-            h('span', { style: `color: ${iconColor}; font-weight: 700; min-width: 14px; flex: 0 0 14px;` }, icon),
-            h('span', { style: 'flex: 0 0 auto;' }, compName),
-            tag,
-            h('span', { style: 'color: #aaa; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis;' }, `actual ${actV} / target ${tgtV}${note}`)
+            h('span', { style: `color: ${drawing.color}; font-weight: 700; min-width: 14px; flex: 0 0 14px;` }, drawing.icon),
+            h('span', { style: matchRow.greyed ? 'flex: 0 0 auto; color: #aaa;' : 'flex: 0 0 auto;' }, matchRow.name),
+            pill,
+            h('span', { style: 'color: #aaa; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis;' }, `actual ${matchRow.actual} / target ${matchRow.target}${matchRow.note}`)
         ]))
     })
+    if (view.extraLine) {
+        lines.push(h('div', { style: 'font-style: italic; color: #888; margin-top: 4px;' }, view.extraLine))
+    }
     return lines
 }
 

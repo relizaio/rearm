@@ -39,6 +39,7 @@ import io.reliza.common.Utils;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.model.Branch;
 import io.reliza.model.BranchData;
+import io.reliza.model.BranchData.AutoIntegrateInclusion;
 import io.reliza.model.BranchData.BranchType;
 import io.reliza.model.BranchData.ChildComponent;
 import io.reliza.model.ComponentData;
@@ -473,6 +474,12 @@ public class BranchDataFetcher {
 		return obd;
 	}
 	
+	@DgsData(parentType = "ChildComponent", field = "autoIntegrateInclusion")
+	public AutoIntegrateInclusion autoIntegrateInclusionOfChildComponent(DgsDataFetchingEnvironment dfe) {
+		ChildComponent cp = dfe.getSource();
+		return cp.effectiveAutoIntegrateInclusion();
+	}
+	
 	@DgsData(parentType = "ChildComponent", field = "releaseDetails")
 	public Optional<ReleaseData> releaseOfChildProject(DgsDataFetchingEnvironment dfe) {
 		ChildComponent cp = dfe.getSource();
@@ -525,6 +532,7 @@ public class BranchDataFetcher {
 			
 			// Add isFollowVersion flag
 			dep.put("isFollowVersion", cc.getIsFollowVersion() != null ? cc.getIsFollowVersion() : false);
+			dep.put("autoIntegrateInclusion", cc.effectiveAutoIntegrateInclusion());
 			
 			// Determine source - check if this is from manual dependencies or pattern
 			boolean isManual = bd.getDependencies() != null && 
@@ -658,6 +666,8 @@ public class BranchDataFetcher {
 			dep.put("status", tempPattern.getDefaultStatus());
 			dep.put("source", "PATTERN");
 			dep.put("sourcePattern", tempPattern);
+			// a pattern entry carries no setting of its own and reads as included
+			dep.put("autoIntegrateInclusion", AutoIntegrateInclusion.ENABLED);
 			log.info("Preview pattern: {} - status: {}", tempPattern.getPattern(), tempPattern.getDefaultStatus());
 			result.add(dep);
 		}

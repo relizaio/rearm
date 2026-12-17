@@ -1,6 +1,6 @@
 ---
-rearm_cli_min: 26.11.5
-rearm_cli_recommended: 26.11.5
+rearm_cli_min: 26.12.4
+rearm_cli_recommended: 26.12.4
 last_updated: 2026-11-10
 ---
 

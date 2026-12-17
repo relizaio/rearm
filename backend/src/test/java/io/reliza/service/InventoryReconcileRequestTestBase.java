@@ -67,12 +67,17 @@ abstract class InventoryReconcileRequestTestBase {
 	private static final String MARKER_SQL =
 			"select flow_control->>'sbomReconcileRequestedAt' from rearm.releases where uuid = ?";
 
+	// The same six spies, under the same names, as ImportAuthorityTestBase, InventoryReconcileRequestTestBase,
+	// ReleaseTriggerVdr{ArtifactAppend,Disclosure,SnapshotIdentity}Test and BranchBulkArchive{Service,Gaps}Test, so
+	// that these classes share one Spring context: its cache key holds every bean override, field name included. An
+	// unstubbed spy runs the real bean.
 	@MockitoSpyBean protected UserService userService;
 	@MockitoSpyBean protected ArtifactService artifactService;
 	@MockitoSpyBean protected ReleaseService releaseService;
+	@MockitoSpyBean protected FederatedTrustRuleService federatedTrustRuleService;
 	@Autowired protected TestInitializer testInitializer;
 	@Autowired protected ComponentService componentService;
-	@Autowired protected BranchService branchService;
+	@MockitoSpyBean protected BranchService branchService;
 	@Autowired protected VcsRepositoryService vcsRepositoryService;
 	@Autowired protected SourceCodeEntryService sourceCodeEntryService;
 	@Autowired protected GetSourceCodeEntryService getSourceCodeEntryService;

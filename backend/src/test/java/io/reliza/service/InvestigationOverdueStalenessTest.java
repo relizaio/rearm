@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.ZonedDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -53,7 +54,7 @@ public class InvestigationOverdueStalenessTest extends InvestigationTestBase {
 		overdueAfter(r, 30);
 		assertTrue(agentBoardService.listWatchingStaleness().stream().anyMatch(b -> b.getUuid().equals(r.board().getUuid())),
 				"the rule alone puts the board on the sweep");
-		ZonedDateTime due = ZonedDateTime.now().plusHours(2);
+		ZonedDateTime due = ZonedDateTime.now().plusHours(2).truncatedTo(ChronoUnit.SECONDS);
 		AgentTaskData inv = agentTaskService.commission(board(r), new AgentTaskService.CommissionRequest("researcher",
 				"measure it", "how slow is it", null, List.of(), null, due, null, null, null, null, null), null, PERSON, WU);
 		assertEquals(due.toInstant(), inv.getInvestigation().deadline().toInstant());
@@ -79,7 +80,7 @@ public class InvestigationOverdueStalenessTest extends InvestigationTestBase {
 		Map<String, Object> settings = new LinkedHashMap<>();
 		settings.put("staleness", block);
 		agentBoardService.updateSettingsFromInput(r.board().getUuid(), settings, WU);
-		ZonedDateTime due = ZonedDateTime.now().plusHours(2).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+		ZonedDateTime due = ZonedDateTime.now().plusHours(2).truncatedTo(ChronoUnit.SECONDS);
 		AgentTaskData inv = agentTaskService.commission(board(r), new AgentTaskService.CommissionRequest("researcher",
 				"measure it", "how slow is it", null, List.of(), null, due, null, null, null, null, null), null, PERSON, WU);
 		agentTaskService.assign(inv.getUuid(), board(r), r.researcher().agentUuid(), r.researcher().sessionUuid(), WU);

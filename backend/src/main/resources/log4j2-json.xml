@@ -54,6 +54,12 @@
             <AppenderRef ref="AsyncConsole"/>
         </Logger>
 
+        <!-- HikariCP leak detection: keep the WARN that reports a connection held past
+             leak-detection-threshold, drop the INFO that only says it was returned later -->
+        <Logger name="com.zaxxer.hikari.pool.ProxyLeakTask" level="warn" additivity="false">
+            <AppenderRef ref="AsyncConsole"/>
+        </Logger>
+
         <!-- Root Logger -->
         <Root level="info">
             <AppenderRef ref="AsyncConsole"/>

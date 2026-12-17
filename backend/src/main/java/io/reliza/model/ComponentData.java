@@ -135,7 +135,24 @@ public class ComponentData extends RelizaDataParent implements RelizaObject {
 		 * the component update path refuses changing a kind to or from it. Otherwise a component like
 		 * any other: permissions, releases, lifecycle and the Helm checks, which it falls through.
 		 */
-		BOARD_DOCUMENT;
+		BOARD_DOCUMENT,
+		/**
+		 * A component a person creates to hold documents (a system model, a threat model, any paper kept
+		 * as release artifacts). The artifacts of its releases are not scanned: they are never reconciled
+		 * and never counted. A release of it that pins nothing serves NOT_APPLICABLE metrics; one that
+		 * pins releases is rolled up from them like any release. Chosen when the component is created
+		 * and never changed; a component or a product. What kind of document it is, its SPECIFICATION
+		 * identifier says.
+		 */
+		DOCUMENT;
+
+		/**
+		 * The kinds that hold documents and not software: their own artifacts are not scanned, and the
+		 * kind is fixed when the component is made.
+		 */
+		public boolean holdsDocuments() {
+			return this == DOCUMENT || this == BOARD_DOCUMENT;
+		}
 	}
 
 	/** TPF-100: a list row. kind is carried for the kinds rule and is not a GraphQL field. */

@@ -254,10 +254,11 @@ public class ReleaseScanSelfHealTest extends ReleaseScanSelfHealTestBase {
 				+ "to a confident zero. Without the hold it settles at zero PERMANENTLY (scanIncomplete is "
 				+ "false when nothing is gathered) and emits a phantom RESOLVED cycle -- the residual "
 				+ "carry-forward cannot fix, because there is no replacement artifact to seed.");
-		assertNotNull(after.getFlowControl(), "and it is fenced for retry, not settled");
-		assertEquals(1, after.getFlowControl().metricsComputeFailureCount(),
-				"the hold records an incomplete compute so the release keeps retrying -- it self-heals when "
-				+ "an artifact re-attaches, or surfaces in [METRICS-STALLED] if it never does");
+		assertNotNull(after.getFlowControl(), "it is parked, not settled");
+		assertNull(after.getFlowControl().metricsComputeFailureCount(),
+				"nothing was gathered, so a retry could not change the outcome: the hold parks the release "
+				+ "(MetricsHeldEmptyParkIntegrationTest) instead of fencing it for hourly retries");
+		assertFalse(eligibleByUpdate(r.getUuid()), "parked: out of the finders until the release changes");
 	}
 
 	@Test

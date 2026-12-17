@@ -46,6 +46,23 @@ public interface BranchRepository extends CrudRepository<Branch, UUID> {
 			+ "WHERE uuid = :uuid", nativeQuery = true)
 	int stampDeclarativeProvenance(@Param("uuid") UUID uuid, @Param("provenance") String provenance);
 
+	/** What a release reference shows of a branch (TPF-352): no entity, read past the persistence context. */
+	interface BranchMark {
+		UUID getUuid();
+		String getOrg();
+		String getComponent();
+		String getName();
+		String getType();
+		String getStatus();
+	}
+
+	/**
+	 * The marks of these branches in one statement, whatever their number. {@code uuids} is one comma-separated text
+	 * of branch uuids; an unknown uuid returns no row.
+	 */
+	@Query(value = VariableQueries.FIND_BRANCH_MARKS, nativeQuery = true)
+	List<BranchMark> findBranchMarks(@Param("uuids") String uuids);
+
 	@Query(
 			value = VariableQueries.FIND_ALL_BRANCHES_OF_COMPONENT,
 			nativeQuery = true)

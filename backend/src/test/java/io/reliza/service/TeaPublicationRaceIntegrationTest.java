@@ -20,6 +20,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.AopTestUtils;
@@ -39,6 +40,7 @@ import io.reliza.service.TeaPublicationService.TeaPublishMode;
 import io.reliza.service.TeaPublicationService.TeaPublishOutcome;
 import io.reliza.service.TeaPublicationService.TeaPublishRequest;
 import io.reliza.service.TeaPublicationService.TeaPublishResult;
+import io.reliza.testsupport.Waits;
 
 /**
  * TEA-5, against the test database: concurrent acts on one release are a sequence. Round 2
@@ -89,9 +91,12 @@ public class TeaPublicationRaceIntegrationTest extends TeaPublicationIntegration
 					() -> publish(w.release(), TeaPublishMode.REPUBLISH)));
 			assertTrue(mergeEntered.await(60, TimeUnit.SECONDS), "the re-publish never reached the merge");
 			// another instance: no in-process lock, the lease alone
-			Future<TeaPublicationData> hide = pool.submit(() -> asRequest(w.release(),
-					() -> engine().hideLocked(w.release(), null, WU)));
-			Thread.sleep(1500);
+			AtomicReference<Thread> waiter = new AtomicReference<>();
+			Future<TeaPublicationData> hide = pool.submit(Waits.recordingThread(waiter, () -> asRequest(w.release(),
+					() -> engine().hideLocked(w.release(), null, WU))));
+			// parked in the lease's poll loop: at least one poll found the lease held
+			assertTrue(Waits.parkedIn(waiter::get, TeaPublishLock.class, "acquire", hide::isDone),
+					"the hide must wait for the re-publish on the release's lease");
 			assertFalse(hide.isDone(), "the hide must wait for the re-publish on the release's lease");
 			gate.countDown();
 
@@ -139,9 +144,11 @@ public class TeaPublicationRaceIntegrationTest extends TeaPublicationIntegration
 			Future<TeaPublishResult> first = pool.submit(() -> asRequest(w.release(),
 					() -> engine().publishLocked(request(w, TeaPublishMode.PUBLISH))));
 			assertTrue(mergeEntered.await(60, TimeUnit.SECONDS), "the first publish never reached the merge");
-			Future<TeaPublishResult> second = pool.submit(() -> asRequest(w.release(),
-					() -> engine().publishLocked(request(w, secondMode))));
-			Thread.sleep(1500);
+			AtomicReference<Thread> waiter = new AtomicReference<>();
+			Future<TeaPublishResult> second = pool.submit(Waits.recordingThread(waiter, () -> asRequest(w.release(),
+					() -> engine().publishLocked(request(w, secondMode)))));
+			assertTrue(Waits.parkedIn(waiter::get, TeaPublishLock.class, "acquire", second::isDone),
+					"the second process must wait on the release's lease");
 			assertFalse(second.isDone(), "the second process must wait on the release's lease");
 			gate.countDown();
 
@@ -189,9 +196,11 @@ public class TeaPublicationRaceIntegrationTest extends TeaPublicationIntegration
 			Future<TeaPublishResult> first = pool.submit(() -> asRequest(w.release(),
 					() -> engine().publishLocked(request(w, TeaPublishMode.REPUBLISH))));
 			assertTrue(mergeEntered.await(60, TimeUnit.SECONDS), "the first re-publish never reached the merge");
-			Future<TeaPublishResult> second = pool.submit(() -> asRequest(w.release(),
-					() -> engine().publishLocked(request(w, TeaPublishMode.REPUBLISH))));
-			Thread.sleep(1500);
+			AtomicReference<Thread> waiter = new AtomicReference<>();
+			Future<TeaPublishResult> second = pool.submit(Waits.recordingThread(waiter, () -> asRequest(w.release(),
+					() -> engine().publishLocked(request(w, TeaPublishMode.REPUBLISH)))));
+			assertTrue(Waits.parkedIn(waiter::get, TeaPublishLock.class, "acquire", second::isDone),
+					"the second process must wait on the release's lease");
 			assertFalse(second.isDone(), "the second process must wait on the release's lease");
 			gate.countDown();
 			outcomes.add(first.get(120, TimeUnit.SECONDS).outcome());
@@ -227,8 +236,12 @@ public class TeaPublicationRaceIntegrationTest extends TeaPublicationIntegration
 		try {
 			Future<TeaPublishResult> republish = pool.submit(() -> publish(w.release(), TeaPublishMode.REPUBLISH));
 			assertTrue(mergeEntered.await(60, TimeUnit.SECONDS), "the re-publish never reached the merge");
-			Future<TeaPublicationData> hide = pool.submit(() -> teaPublicationService.hide(w.release(), null, WU));
-			Thread.sleep(300);
+			AtomicReference<Thread> waiter = new AtomicReference<>();
+			Future<TeaPublicationData> hide = pool.submit(Waits.recordingThread(waiter,
+					() -> teaPublicationService.hide(w.release(), null, WU)));
+			// parked on the in-process lock of the release
+			assertTrue(Waits.parkedIn(waiter::get, TeaPublicationService.class, "lockOrRefuse", hide::isDone),
+					"the hide must wait for the re-publish in this process");
 			assertFalse(hide.isDone(), "the hide must wait for the re-publish in this process");
 			gate.countDown();
 

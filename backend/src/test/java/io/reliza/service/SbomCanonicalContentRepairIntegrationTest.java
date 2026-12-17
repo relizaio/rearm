@@ -55,12 +55,16 @@ class SbomCanonicalContentRepairIntegrationTest extends SbomCanonicalContentTest
 
 	/** Runs the job until two calls returned a short page; returns every call's result. */
 	private List<LegacyDigestSweep> runJob() {
+		return runJob(BATCH);
+	}
+
+	private List<LegacyDigestSweep> runJob(int batch) {
 		List<LegacyDigestSweep> calls = new ArrayList<>();
 		int shortPages = 0;
 		for (int i = 0; i < 10_000 && shortPages < 2; i++) {
-			LegacyDigestSweep s = sbomComponentService.sweepLegacyCanonicalDigests(BATCH);
+			LegacyDigestSweep s = sbomComponentService.sweepLegacyCanonicalDigests(batch);
 			calls.add(s);
-			if (s.rowsRead() < BATCH) shortPages++;
+			if (s.rowsRead() < batch) shortPages++;
 		}
 		return calls;
 	}
@@ -231,9 +235,14 @@ class SbomCanonicalContentRepairIntegrationTest extends SbomCanonicalContentTest
 		assertFalse(marked(r));
 	}
 
-	/** Batch: 1200 fresh rows are all stamped, at most 500 per call, with full pages before the end. */
+	/**
+	 * Batch: 120 fresh rows are all stamped, at most 50 per call, with full pages before the end. The page size is the
+	 * sweep's argument (the scheduler passes 500), so a page of 50 over 120 rows is the same shape -- full pages, then a
+	 * short one -- as 500 over 1200 was, at a tenth of the rows.
+	 */
 	@Test
-	void batchOf1200FreshRowsIsStampedInPagesOf500() throws Exception {
+	void batchOf120FreshRowsIsStampedInPagesOf50() throws Exception {
+		int batch = 50;
 		UUID org = newOrg();
 		String shared = purl("shared");
 		Bom template = bom(org, BomFormat.CYCLONEDX, digest("template"), shared);
@@ -241,7 +250,7 @@ class SbomCanonicalContentRepairIntegrationTest extends SbomCanonicalContentTest
 		UUID componentUuid = jdbcTemplate.queryForObject("SELECT sbom_component_uuid FROM rearm.artifact_sbom_components"
 				+ " WHERE canonical_artifact_uuid = ? LIMIT 1", UUID.class, template.uuid());
 		List<UUID> artifacts = new ArrayList<>();
-		for (int i = 0; i < 1200; i++) {
+		for (int i = 0; i < 120; i++) {
 			Bom a = bom(org, BomFormat.CYCLONEDX, digest("batch"), shared);
 			artifacts.add(a.uuid());
 		}
@@ -257,10 +266,10 @@ class SbomCanonicalContentRepairIntegrationTest extends SbomCanonicalContentTest
 		jdbcTemplate.batchUpdate("INSERT INTO rearm.artifact_canonical_map (uuid, org, artifact_uuid,"
 				+ " canonical_artifact_uuid, created_date, content_digest) VALUES (?, ?, ?, ?, now(), NULL)", rows);
 
-		List<LegacyDigestSweep> calls = runJob();
+		List<LegacyDigestSweep> calls = runJob(batch);
 
-		assertTrue(calls.stream().allMatch(s -> s.rowsRead() <= BATCH));
-		assertTrue(calls.subList(0, calls.size() - 1).stream().anyMatch(s -> s.rowsRead() == BATCH), calls.toString());
+		assertTrue(calls.stream().allMatch(s -> s.rowsRead() <= batch));
+		assertTrue(calls.subList(0, calls.size() - 1).stream().anyMatch(s -> s.rowsRead() == batch), calls.toString());
 		Integer unstamped = jdbcTemplate.queryForObject("SELECT count(*) FROM rearm.artifact_canonical_map"
 				+ " WHERE org = ? AND content_digest IS NULL AND artifact_uuid <> ?", Integer.class, org, template.uuid());
 		assertEquals(0, unstamped);

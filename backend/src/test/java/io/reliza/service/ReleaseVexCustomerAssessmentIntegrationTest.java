@@ -21,7 +21,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.Resource;
 import org.springframework.http.ResponseEntity;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import io.reliza.common.Utils;
 import io.reliza.model.AnalysisJustification;
@@ -53,9 +52,6 @@ import tools.jackson.databind.JsonNode;
  */
 class ReleaseVexCustomerAssessmentIntegrationTest extends AssessmentIntegrationTestBase {
 
-	@MockitoSpyBean ReleaseService releaseServiceSpy;
-	@MockitoSpyBean SharedArtifactService sharedArtifactSpy;
-	@MockitoSpyBean SbomUpdateGuard sbomUpdateGuardSpy;
 
 	/** Every pushed byte array, by its lowercase sha256. */
 	private final Map<String, byte[]> retained = new ConcurrentHashMap<>();

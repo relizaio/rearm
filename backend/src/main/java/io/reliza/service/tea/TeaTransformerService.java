@@ -103,12 +103,17 @@ public class TeaTransformerService {
 	 * TEA-boundary filter: keep only identifiers whose type name exists in the
 	 * code-generated {@link TeaIdentifierType} (CPE/TEI/PURL/COMPLIANCE_DOCUMENT);
 	 * ReARM-internal types (UDI, UDI_DI, UDI_PI, SERIAL, LOT) never leave via TEA.
+	 * An identifier whose stored value is outside its type's closed list
+	 * ({@link RearmIdentifier#valueAllowed}, e.g. a COMPLIANCE_DOCUMENT that is not one
+	 * of TEA's compliance-document-type values) is left out the same way, silently.
 	 */
 	public static List<TeaIdentifier> toTeaIdentifiers(List<RearmIdentifier> identifiers) {
 		List<TeaIdentifier> out = new LinkedList<>();
 		if (identifiers == null) return out;
 		for (RearmIdentifier ri : identifiers) {
 			if (ri == null || ri.getIdType() == null || ri.getIdValue() == null) continue;
+			// a stored value outside its type's closed list is not published (TPF-310 D8)
+			if (!RearmIdentifier.valueAllowed(ri.getIdType(), ri.getIdValue())) continue;
 			TeaIdentifierType teaType;
 			try {
 				teaType = TeaIdentifierType.fromValue(ri.getIdType().name());
