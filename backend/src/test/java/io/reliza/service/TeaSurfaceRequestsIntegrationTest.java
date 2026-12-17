@@ -26,6 +26,12 @@ import org.springframework.boot.context.properties.source.MapConfigurationProper
 
 import io.reliza.model.OrganizationData.TeaServing;
 import io.reliza.model.OrganizationData.TeaWellKnownHosting;
+import io.reliza.model.RearmIdentifier;
+import io.reliza.model.RearmIdentifierType;
+import io.reliza.model.TeaProfileData.TeaPublishing;
+import io.reliza.model.TeaProfileData.TeaRawArtifacts;
+import io.reliza.model.TeaProfileData.TeaVisibility;
+import io.reliza.service.TeaPublicationService.TeaPublishMode;
 import io.reliza.ws.RelizaConfigProps;
 import io.reliza.ws.tea.LogEventCapture;
 import io.reliza.ws.tea.TeaErrorAdvice;
@@ -97,6 +103,29 @@ public class TeaSurfaceRequestsIntegrationTest extends TeaHostRoutingIntegration
 		assertEquals(List.of(w.pub().teaComponent().toString()), uuidsOf(compliance));
 		assertTrue(uuidsOf(get(w.base() + "/products?idType=COMPLIANCE_DOCUMENT", w.cover())).isEmpty());
 		assertError(get(w.base() + "/components?idType=SERIAL", null), 400, "INVALID_REQUEST", "idType=SERIAL");
+	}
+
+	// T-2229 (TPF-310 3.7): a stored compliance value outside TEA's list is neither served nor found by
+	@Test
+	@SuppressWarnings("unchecked")
+	void anOffListComplianceValueIsNotServedNorFound() throws Exception {
+		TeaWorld w = world();
+		World stale = componentReleaseWithPurl(org, "pkg:generic/t2229-" + tag() + "@1.0.0",
+				List.of(new RearmIdentifier(RearmIdentifierType.COMPLIANCE_DOCUMENT, "FedRAMP")));
+		saveComponentProfile(stale.component(), TeaPublishing.ENABLED, TeaVisibility.PUBLIC, TeaRawArtifacts.NONE);
+		publish(stale.release(), TeaPublishMode.PUBLISH);
+		Obj o = obj(stale, null);
+
+		HttpResponse<String> byValue = get(w.base() + "/components?idValue=FedRAMP", null);
+		assertEquals(200, byValue.statusCode(), byValue.body());
+		assertTrue(uuidsOf(byValue).isEmpty(), byValue.body());
+		HttpResponse<String> byType = get(w.base() + "/components?idType=COMPLIANCE_DOCUMENT", null);
+		assertEquals(List.of(w.pub().teaComponent().toString()), uuidsOf(byType));
+
+		HttpResponse<String> one = get(w.base() + "/component/" + o.teaComponent(), null);
+		assertEquals(200, one.statusCode(), one.body());
+		List<Map<String, Object>> ids = (List<Map<String, Object>>) json(one).get("identifiers");
+		assertTrue(ids.stream().noneMatch(i -> "COMPLIANCE_DOCUMENT".equals(i.get("idType"))), one.body());
 	}
 
 	// 33 (round 2, T-1): every unmounted TEA path, the removed 0.4.0 base included, answers a body that is

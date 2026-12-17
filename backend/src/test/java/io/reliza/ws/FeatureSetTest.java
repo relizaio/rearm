@@ -6,11 +6,8 @@ package io.reliza.ws;
 
 
 import java.util.Collection;
-import java.util.Set;
-import java.util.UUID;
 
 import org.junit.jupiter.api.Assertions;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -73,25 +70,4 @@ public class FeatureSetTest
 	}
 	
 	
-	@Test
-	@Disabled // TODO switch to dependencies field
-	public void addComponentToFeatureSet() throws RelizaException {
-		Organization org = testInitializer.obtainOrganization();
-		Component prod = componentService.createComponent("testProductForFeaturSet ws ", org.getUuid(), ComponentType.PRODUCT, "semver", "Branch.Micro", null, WhoUpdated.getTestWhoUpdated());
-		Branch fs = branchService.createBranch("testFeatureSet ws", prod.getUuid(),
-				BranchType.REGULAR, WhoUpdated.getTestWhoUpdated());
-		Component proj = componentService.createComponent("test project ws feature set", org.getUuid(), ComponentType.COMPONENT, "semver", "Branch.Micro", null, WhoUpdated.getTestWhoUpdated());
-		
-		Branch br = branchService.createBranch("test branch ws feature set", 
-															proj.getUuid(), BranchType.REGULAR, WhoUpdated.getTestWhoUpdated());
-		
-		Set<UUID> components = Set.of(br.getUuid());
-		// branchService.addComponentsToFeatureSet(fs, components, WhoUpdated.getTestWhoUpdated());
-		
-		// reload feature set and verify that it has same project with branch
-		BranchData fsdLoaded = branchService.getBranchData(fs.getUuid()).get();
-		// Set<UUID> loadedComponents = fsdLoaded.getComponents();
-		// UUID branchUuid = loadedComponents.iterator().next();
-		Assertions.assertEquals(br.getUuid(), fsdLoaded.getComponent());
-	}
 }

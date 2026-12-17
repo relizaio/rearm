@@ -24,6 +24,9 @@ public class AccountRefusedException extends RuntimeException {
 			+ " Ask your ReARM administrator to add you to a ReARM user group or assign you the application role"
 			+ " in your identity provider. Reference: NO-ROLE.";
 
+	public static final String DEACTIVATED_TEXT = "You signed in, but your ReARM account has been deactivated."
+			+ " Ask your ReARM administrator to reactivate it. Reference: DEACTIVATED.";
+
 	/**
 	 * Why an account was refused: an enum constant, whose name is the {@code reason} on the wire. The
 	 * shared reasons are {@link AccountRefusalKind}; an edition's seat gate adds its own enum.
@@ -35,7 +38,9 @@ public class AccountRefusedException extends RuntimeException {
 	/** The reasons shared code refuses an account for. */
 	public enum AccountRefusalKind implements RefusalReason {
 		/** A first SSO sign-in that matched no role, in an organization that refuses accounts without a role. */
-		NO_ROLE
+		NO_ROLE,
+		/** A sign-in to an account an administrator deactivated; reactivation lets it in again. */
+		DEACTIVATED
 	}
 
 	private final RefusalReason reason;
@@ -48,6 +53,11 @@ public class AccountRefusedException extends RuntimeException {
 	/** A first SSO sign-in that matched no role, in an organization that refuses accounts without a role. */
 	public static AccountRefusedException noRole() {
 		return new AccountRefusedException(AccountRefusalKind.NO_ROLE, NO_ROLE_TEXT);
+	}
+
+	/** A sign-in to an account an administrator deactivated. */
+	public static AccountRefusedException deactivated() {
+		return new AccountRefusedException(AccountRefusalKind.DEACTIVATED, DEACTIVATED_TEXT);
 	}
 
 	/** What clients switch on with the reason, never the text: one code for every refused account. */

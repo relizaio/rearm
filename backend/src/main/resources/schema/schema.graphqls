@@ -1113,6 +1113,7 @@ type ChildComponent {
 	branchDetails: Branch
 	releaseDetails: Release
 	isFollowVersion: Boolean
+	autoIntegrateInclusion: AutoIntegrateInclusion!
 }
 
 type DependencyPattern {
@@ -1128,6 +1129,14 @@ enum FallbackToBase {
 	DISABLED
 }
 
+# Whether auto-integrate puts a feature set dependency entry into new product releases.
+# ENABLED: included (the default, also for an entry stored without the setting).
+# DISABLED: left out of new product releases; does not change how instances are matched.
+enum AutoIntegrateInclusion {
+	ENABLED
+	DISABLED
+}
+
 type EffectiveDependency {
 	component: Component!
 	branch: Branch!
@@ -1137,6 +1146,7 @@ type EffectiveDependency {
 	release: ID
 	releaseDetails: Release
 	isFollowVersion: Boolean
+	autoIntegrateInclusion: AutoIntegrateInclusion!
 }
 
 enum DependencySource {
@@ -7047,6 +7057,62 @@ type AgentTaskSignOff {
 	noCode: Boolean
 	"""True when the hop said the design fits one coder pass (sign-off noSplit, task TPF-152); null otherwise."""
 	noSplit: Boolean
+	"""The same-agent allowance this hop was made under (task TPF-390); null otherwise, and null for a blind reader."""
+	sameAgentAllowance: AgentTaskSameAgentAllowance
+}
+
+"""
+The decision that the agent of the task's last sign-off may take the task's role again, past the same-agent
+rule (task TPF-390): one task, one role, one agent, one sign-off.
+"""
+type AgentTaskSameAgentAllowance {
+	role: String
+	roleUuid: ID
+	"""The agent the rule barred."""
+	agent: ID
+	"""The sign-off the allowance is against."""
+	againstSignedOffAt: DateTime
+	grantedBy: AgentActor
+	grantedAt: DateTime
+	reason: String
+}
+
+"""Why a queued task is not being taken (task TPF-390)."""
+enum AgentTaskNotTakenReason {
+	"""The only active seat of the role belongs to the agent the same-agent rule bars from the task."""
+	SAME_AGENT_BARRED
+	"""No seat of the role has polled the board lately."""
+	NO_ACTIVE_SEAT
+}
+
+"""Why a queued task is not being taken, when the board can tell (task TPF-390). It names no agent and no session."""
+type AgentTaskNotTaken {
+	reason: AgentTaskNotTakenReason!
+	role: String!
+	queuedSince: DateTime
+	"""The role requires a distinct agent and the agent of the last sign-off has no allowance."""
+	barStands: Boolean!
+	lastSignOffRole: String
+	lastSignOffAt: DateTime
+	"""When the coordinator was last alerted about the task (same-agent rule)."""
+	alertedAt: DateTime
+	message: String!
+}
+
+enum AgentTaskBarReason { SAME_AGENT_AS_LAST_SIGNOFF }
+
+"""A queued task the polling session's roles would be offered but for the same-agent rule (task TPF-390). No title, agent, session or worker text."""
+type AgentTaskBarredNotice {
+	task: ID!
+	key: String
+	board: ID!
+	role: String!
+	roleUuid: ID
+	reason: AgentTaskBarReason!
+	lastSignOffRole: String
+	lastSignOffAt: DateTime
+	queuedSince: DateTime
+	message: String!
 }
 
 """One document a sign-off reviewed."""
@@ -7116,6 +7182,8 @@ enum AgentStatusTrigger {
 	ANSWER_CONFIRMED
 	"""The coordinator refused an answer marked no change, so it is reviewed as a change (task TPF-171); the task may still wait on the coordinator after it."""
 	ANSWER_REFUSED
+	"""The coordinator seat or a person allowed the agent of the last sign-off to take the queued task's role again (task TPF-390)."""
+	ALLOW_SAME_AGENT
 }
 
 """
@@ -7916,6 +7984,10 @@ type AgentTask {
 	Agents tab does).
 	"""
 	stale: [BoardAgentStaleMark]
+	"""Why this QUEUED task is not being taken, when the board can tell (task TPF-390); null otherwise."""
+	notTaken: AgentTaskNotTaken
+	"""The same-agent allowance while it stands (task TPF-390); null otherwise, and null for a blind reader."""
+	sameAgentAllowance: AgentTaskSameAgentAllowance
 	signOffs: [AgentTaskSignOff]
 	returns: [AgentTaskReturn]
 	"""The design checkpoint the task last reached (task SPLIT-5); null when it never reached one."""

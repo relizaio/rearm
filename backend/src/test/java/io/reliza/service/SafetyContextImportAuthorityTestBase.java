@@ -85,7 +85,6 @@ abstract class SafetyContextImportAuthorityTestBase {
 	@Autowired protected SafetyContextService safetyContextService;
 	@Autowired protected ImportAuthorityService importAuthorityService;
 	@Autowired protected ReleaseService releaseService;
-	@Autowired protected SharedReleaseService sharedReleaseService;
 	@Autowired protected ComponentService componentService;
 	@Autowired protected BranchService branchService;
 	@Autowired protected OssReleaseService ossReleaseService;
@@ -95,6 +94,11 @@ abstract class SafetyContextImportAuthorityTestBase {
 	@MockitoBean protected SbomComponentService sbomComponentService;
 	@MockitoSpyBean protected ArtifactService artifactService;
 	@MockitoSpyBean protected UserService userService;
+	// The same spies, under the same names, in every base with this mock set, so that their classes share one
+	// Spring context (the cache key holds every bean override, field name included):
+	// SafetyContextDataFetcherTestBase, SafetyContextImportAuthorityTestBase, SafetyContextReleaseViewTestBase.
+	// An unstubbed spy runs the real bean.
+	@MockitoSpyBean protected SharedReleaseService sharedReleaseService;
 
 	private boolean wasSealed;
 	private boolean wasLicensed;

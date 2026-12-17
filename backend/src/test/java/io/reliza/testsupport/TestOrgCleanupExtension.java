@@ -24,7 +24,7 @@ import org.junit.jupiter.api.extension.ExtensionContext.Store.CloseableResource;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 
 /**
- * Removes the organizations a test run created, once, after the whole run.
+ * Removes the organizations a test run created, at the end of each launcher run (see below).
  *
  * <p>The suites mint roughly six hundred organizations per full run and never remove them. Over
  * three months that reached 19,911 orgs and 1.16M dependent rows, and the cost was not disk: the
@@ -35,8 +35,13 @@ import org.springframework.test.context.junit.jupiter.SpringExtension;
  *
  * <p>Registered through {@code META-INF/services} with extension auto-detection on, so it runs for
  * every surefire fork without any test having to extend or remember anything. The work hangs off a
- * resource in the ROOT store, which the platform closes once the whole run is over -- not per class,
- * which would delete an organization another class is still using.
+ * resource in the ROOT store, which the platform closes when its launcher run is over. With one fork
+ * (the local default) that is once, at the end. With {@code rearm.test.forkCount} above one, surefire
+ * hands the classes to the forks one at a time and each runs as its own launcher run, so the store
+ * closes after every class: each class reads its own start time and removes the organizations
+ * created since. Classes in one JVM run one after another, so no other class is still using them.
+ * The CI image build passes {@code -Drearm.test.keepOrgs=true}: its databases are thrown away, and
+ * about a thousand passes per run were pure cost there.
  *
  * <h2>What it deletes, and what it will not</h2>
  *

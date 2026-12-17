@@ -36,7 +36,6 @@ import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.web.context.request.ServletWebRequest;
 
 import com.netflix.graphql.dgs.DgsDataFetchingEnvironment;
@@ -117,7 +116,6 @@ import io.reliza.service.VulnAnalysisService;
  */
 abstract class VexImportAuthorityTestBase extends SbomScoreGraphqlTestBase {
 
-	@MockitoSpyBean protected ArtifactService uploads;
 	@Autowired protected ReleaseDatafetcher releaseDatafetcher;
 	@Autowired protected VexStatementProposalDataFetcher proposalDataFetcher;
 	@Autowired protected ApiKeyService apiKeyService;

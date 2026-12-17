@@ -51,6 +51,12 @@ every other wake and on the timeout), so you parse one shape; whatever ends the
 wait, what it reported is kept in `--state` first, so the next wait does not
 report it again.
 
+A worker that is barred from a queued task by the same-agent rule (2.5) is told
+once: the wait prints one line on stderr, and its timeout object, or the watch
+object, carries a `barred` array (each entry as the server describes it, with
+`"new": true` the first time). `barred` is a notice, not work: a wait does not
+end on it, and the object has no `barred` key when nothing is barred.
+
 Each change's `from` and `to` are read from the task's status history: `from`
 is the status the hop end's own row left, `to` is where that transaction left
 the task, through the routing rows the system wrote with it, and `status` is the

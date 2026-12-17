@@ -12,6 +12,7 @@ import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import io.reliza.common.CommonVariables;
@@ -49,6 +50,23 @@ public class BranchData extends RelizaDataParent implements RelizaObject {
 		private UUID release; // this is also optional, if present this would essentially pin release to this UUID on auto-integrate rather than exploring latest or some other logic
 		@JsonProperty
 		private Boolean isFollowVersion;
+		/**
+		 * Whether auto-integrate puts this entry into new product releases. Null (an entry stored
+		 * before the setting existed, or never set) reads as ENABLED; see
+		 * {@link #effectiveAutoIntegrateInclusion()}. Not written when null, so a record changes
+		 * only where somebody set the value.
+		 */
+		@JsonProperty
+		@JsonInclude(JsonInclude.Include.NON_NULL)
+		private AutoIntegrateInclusion autoIntegrateInclusion;
+
+		/**
+		 * The single place of the null rule: an entry without the setting is included.
+		 * Deliberately not named like a bean getter, so Jackson writes no second property.
+		 */
+		public AutoIntegrateInclusion effectiveAutoIntegrateInclusion () {
+			return null == autoIntegrateInclusion ? AutoIntegrateInclusion.ENABLED : autoIntegrateInclusion;
+		}
 	}
 	
 	/**
@@ -79,6 +97,15 @@ public class BranchData extends RelizaDataParent implements RelizaObject {
 	public enum FallbackToBase {
 		ENABLED,   // Fall back to BASE branch if specified branch doesn't exist (default behavior)
 		DISABLED;  // Skip component if specified branch doesn't exist
+	}
+	
+	/**
+	 * Per dependency entry: whether auto-integrate builds new product releases with the entry.
+	 * Does not change how instances are matched; status decides that.
+	 */
+	public enum AutoIntegrateInclusion {
+		ENABLED,   // the entry is composed into new product releases (default, also for null)
+		DISABLED;  // the entry is left out of new product releases
 	}
 	
 	public enum BranchType {

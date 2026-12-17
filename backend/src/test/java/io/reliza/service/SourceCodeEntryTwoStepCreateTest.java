@@ -11,6 +11,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
@@ -46,6 +47,7 @@ class SourceCodeEntryTwoStepCreateTest {
 	private SourceCodeEntryService self;
 	/** What createSourceCodeEntryTx was handed, copied at the call. */
 	private final List<List<SCEArtifact>> createdWith = new ArrayList<>();
+	private final ReleaseMetricsTouchService touches = mock(ReleaseMetricsTouchService.class);
 
 	@BeforeEach
 	void wireMocks() throws Exception {
@@ -58,6 +60,7 @@ class SourceCodeEntryTwoStepCreateTest {
 		ReflectionTestUtils.setField(service, "acollectionService", mock(AcollectionService.class));
 		ReflectionTestUtils.setField(service, "agentService", mock(AgentService.class));
 		ReflectionTestUtils.setField(service, "agentSessionService", mock(AgentSessionService.class));
+		ReflectionTestUtils.setField(service, "releaseMetricsTouchService", touches);
 		self = spy(service);
 		ReflectionTestUtils.setField(service, "self", self);
 		when(getSourceCodeEntryService.belongsTo(any(), any())).thenReturn(true);
@@ -106,6 +109,10 @@ class SourceCodeEntryTwoStepCreateTest {
 		assertEquals(artifacts, SourceCodeEntryData.dataFromRecord(saved.getValue()).getArtifacts(),
 				"the merge in the caller's transaction writes both artifacts");
 		assertEquals(artifacts, dto.getArtifacts(), "the caller's dto keeps its list");
+		for (SCEArtifact a : artifacts) {
+			verify(touches).touchBySceArtifact(a.artifactUuid().toString());
+		}
+		verifyNoMoreInteractions(touches);
 	}
 
 	@Test

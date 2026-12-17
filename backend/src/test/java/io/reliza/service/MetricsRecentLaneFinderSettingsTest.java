@@ -21,7 +21,6 @@ import org.mockito.AdditionalAnswers;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 import org.springframework.test.util.AopTestUtils;
@@ -31,7 +30,6 @@ import jakarta.persistence.EntityManager;
 
 import io.reliza.repositories.ReleaseRepository;
 import io.reliza.ws.App;
-import io.reliza.ws.SchedulingConfig;
 
 /**
  * TPF-138 mutation round: the recent lane's finder runs the way the normal lane's does (design 4.1 and
@@ -41,7 +39,6 @@ import io.reliza.ws.SchedulingConfig;
  */
 @ExtendWith(SpringExtension.class)
 @SpringBootTest(classes = {App.class})
-@TestPropertySource(properties = SchedulingConfig.SCHEDULING_ENABLED_PROPERTY + "=false")
 public class MetricsRecentLaneFinderSettingsTest {
 
 	@Autowired private ReleaseService releaseService;

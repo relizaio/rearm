@@ -58,7 +58,6 @@ import io.reliza.model.ComponentData;
 import io.reliza.model.ComponentLock;
 import io.reliza.model.ComponentData.DeclaredSafetyClass;
 import io.reliza.model.DeclaredSafetyClasses;
-import io.reliza.model.RearmIdentifier;
 import io.reliza.model.SupportTextBounds;
 import io.reliza.model.DeclarativeProvenance;
 import io.reliza.model.ComponentData.DefaultBranchName;
@@ -500,15 +499,35 @@ public class ComponentService {
 	 * can carry wiring needs the check of OssComponentDataFetcher.authorizeAndStampTeaWiring.
 	 */
 	public Component createComponent (CreateComponentDto cpd, WhoUpdated wu) throws RelizaException {
-		refuseDocumentKind(cpd.getKind());
+		refuseBoardDocumentKind(cpd.getKind());
 		return createComponentOfKind(cpd, wu);
 	}
 
-	/** The refusal for BOARD_DOCUMENT on create, before anything is written (task fceb1e57 T-5). */
-	public static void refuseDocumentKind(ComponentKind kind) throws RelizaException {
+	/**
+	 * The refusal for BOARD_DOCUMENT on create, before anything is written (task fceb1e57 T-5). Every
+	 * other kind, DOCUMENT included, may be chosen when a component or a product is created.
+	 */
+	public static void refuseBoardDocumentKind(ComponentKind kind) throws RelizaException {
 		if (ComponentKind.BOARD_DOCUMENT == kind) {
 			throw new RelizaException("Boards set the BOARD_DOCUMENT kind: a component cannot be created with it; "
 					+ "a board creates its own document components when it publishes");
+		}
+	}
+
+	/**
+	 * A kind that holds documents is fixed when the component is made (TPF-307): a change to or from
+	 * BOARD_DOCUMENT or DOCUMENT is refused, before anything is written. No kind asked, or the stored
+	 * one, passes; a component stored without a kind is GENERIC. GENERIC and HELM change freely.
+	 */
+	public static void refuseKindChange(ComponentKind stored, ComponentKind asked) throws RelizaException {
+		ComponentKind current = null == stored ? ComponentKind.GENERIC : stored;
+		if (null == asked || asked == current) return;
+		if (ComponentKind.BOARD_DOCUMENT == asked || ComponentKind.BOARD_DOCUMENT == current) {
+			throw new RelizaException("Boards set the BOARD_DOCUMENT kind: a component's kind cannot be changed to or from it");
+		}
+		if (asked.holdsDocuments() || current.holdsDocuments()) {
+			throw new RelizaException("The DOCUMENT kind is set when a component is created: "
+					+ "a component's kind cannot be changed to or from it");
 		}
 	}
 
@@ -796,12 +815,10 @@ public class ComponentService {
 			cd.setRepoPath(cdto.getRepoPath());
 		}
 		if (null != cdto.getKind()) {
-			// BOARD_DOCUMENT marks a board's document series (board-documents.md D1): only the board that
-			// creates the component sets it, and nothing turns one kind into the other afterwards.
-			if (cdto.getKind() != cd.getKind()
-					&& (ComponentKind.BOARD_DOCUMENT == cdto.getKind() || ComponentKind.BOARD_DOCUMENT == cd.getKind())) {
-				throw new RelizaException("Boards set the BOARD_DOCUMENT kind: a component's kind cannot be changed to or from it");
-			}
+			// BOARD_DOCUMENT marks a board's document series (board-documents.md D1) and DOCUMENT a
+			// person's documents (TPF-307): both are set when the component is made, and nothing turns
+			// one kind into the other afterwards.
+			refuseKindChange(cd.getKind(), cdto.getKind());
 			cd.setKind(cdto.getKind());
 		}
 		if (null != cdto.getAuthentication()) {
@@ -869,10 +886,7 @@ public class ComponentService {
 			}
 			cd.setStatus(cdto.getStatus());
 		}
-		if (null != cdto.getIdentifiers()) {
-			RearmIdentifier.validateVocabulary(cdto.getIdentifiers());
-			cd.setIdentifiers(cdto.getIdentifiers());
-		}
+		if (null != cdto.getIdentifiers()) cd.setIdentifiers(cdto.getIdentifiers());
 		if (null != cdto.getNature()) cd.setNature(cdto.getNature());
 		if (null != cdto.getActionGuards()) cd.setActionGuards(cdto.getActionGuards());
 		if (null != cdto.getDeviceClass()) {

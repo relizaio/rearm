@@ -27,7 +27,6 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.http.HttpHeaders;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockMultipartFile;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.web.context.request.ServletWebRequest;
 
 import com.netflix.graphql.dgs.DgsDataFetchingEnvironment;
@@ -99,7 +98,6 @@ class UploadSupplierNameWiringIntegrationTest extends SbomScoreGraphqlTestBase {
 	private static final String PUBLISHER = "Example Devices Inc.";
 	private static final String SBOM = "{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.6\",\"version\":1,\"components\":[]}";
 
-	@MockitoSpyBean private ArtifactService uploads;
 	@Autowired private ReleaseDatafetcher releaseDatafetcher;
 	@Autowired private DeliverableService deliverableService;
 	@Autowired private GetDeliverableService getDeliverableService;

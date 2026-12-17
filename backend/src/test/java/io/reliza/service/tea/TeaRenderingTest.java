@@ -107,7 +107,7 @@ class TeaRenderingTest {
 		cd.setIdentifiers(new ArrayList<>(List.of(new RearmIdentifier(RearmIdentifierType.CPE, "cpe:2.3:a:x:y:1"),
 				new RearmIdentifier(RearmIdentifierType.TEI, "tei://a.example.com/uuid/" + UUID.randomUUID()),
 				new RearmIdentifier(RearmIdentifierType.PURL, "pkg:generic/y@1"),
-				new RearmIdentifier(RearmIdentifierType.COMPLIANCE_DOCUMENT, "https://example.com/doc"),
+				new RearmIdentifier(RearmIdentifierType.COMPLIANCE_DOCUMENT, "SOC_2_TYPE_II"),
 				new RearmIdentifier(RearmIdentifierType.SERIAL, "SN-1"))));
 		return cd;
 	}
@@ -164,7 +164,7 @@ class TeaRenderingTest {
 		String stamped = "tei://products.example.com/uuid/x";
 		ReleaseData rd = release(prod, List.of(new RearmIdentifier(RearmIdentifierType.TEI, stamped),
 				new RearmIdentifier(RearmIdentifierType.PURL, "pkg:generic/p@1"),
-				new RearmIdentifier(RearmIdentifierType.COMPLIANCE_DOCUMENT, "https://example.com/d")));
+				new RearmIdentifier(RearmIdentifierType.COMPLIANCE_DOCUMENT, "SOC_2_TYPE_II")));
 		TeaPublicationData h = head(rd, prod, stamped);
 		TeaProductRelease r = service.transformProductReleaseToTea(h, rd, prod, List.of());
 		String out = json(r);
@@ -183,6 +183,32 @@ class TeaRenderingTest {
 		TeaProductRelease unstamped = service.transformProductReleaseToTea(head(rd, prod, null), release(prod, List.of()), prod, null);
 		assertTrue(unstamped.getIdentifiers().isEmpty());
 		assertConforms(json(unstamped), "product-release");
+	}
+
+	// T-2211 (TPF-310 D8): a stored value outside its type's closed list is not published
+	@Test
+	void anOffListComplianceValueIsLeftOutOfTeaOutput() {
+		List<TeaIdentifier> out = TeaTransformerService.toTeaIdentifiers(List.of(
+				new RearmIdentifier(RearmIdentifierType.COMPLIANCE_DOCUMENT, "FedRAMP"),
+				new RearmIdentifier(RearmIdentifierType.COMPLIANCE_DOCUMENT, "FEDRAMP"),
+				new RearmIdentifier(RearmIdentifierType.PURL, "pkg:generic/p@1"),
+				new RearmIdentifier(RearmIdentifierType.SERIAL, "s")));
+		assertEquals(List.of("COMPLIANCE_DOCUMENT FEDRAMP", "PURL pkg:generic/p@1"),
+				out.stream().map(i -> i.getIdType().name() + " " + i.getIdValue()).toList());
+
+		ComponentData comp = component(ComponentType.COMPONENT, ORG, true);
+		List<RearmIdentifier> stored = List.of(new RearmIdentifier(RearmIdentifierType.PURL, "pkg:generic/p@1"),
+				new RearmIdentifier(RearmIdentifierType.COMPLIANCE_DOCUMENT, "FedRAMP"));
+		comp.setIdentifiers(new ArrayList<>(stored));
+		TeaComponent c = service.transformComponentToTea(comp);
+		assertEquals(List.of(TeaIdentifierType.PURL), c.getIdentifiers().stream().map(TeaIdentifier::getIdType).toList());
+		assertConforms(json(c), "component");
+
+		ReleaseData rd = release(comp, stored);
+		TeaComponentRelease r = service.transformComponentReleaseToTea(head(rd, comp, null), rd, comp);
+		assertTrue(r.getIdentifiers().stream().noneMatch(i -> TeaIdentifierType.COMPLIANCE_DOCUMENT == i.getIdType()),
+				String.valueOf(r.getIdentifiers()));
+		assertConforms(json(r), "component-release");
 	}
 
 	private DeliverableData deliverable(String notes, String link, DigestRecord... digests) {
@@ -207,7 +233,7 @@ class TeaRenderingTest {
 	@Test
 	void aComponentReleaseCarriesDistributionsFromItsOutboundDeliverables() {
 		ComponentData comp = component(ComponentType.COMPONENT, ORG, true);
-		ReleaseData rd = release(comp, List.of(new RearmIdentifier(RearmIdentifierType.COMPLIANCE_DOCUMENT, "https://example.com/d")));
+		ReleaseData rd = release(comp, List.of(new RearmIdentifier(RearmIdentifierType.COMPLIANCE_DOCUMENT, "SOC_2_TYPE_II")));
 		TeaPublicationData h = head(rd, comp, null);
 		TeaComponentRelease bare = service.transformComponentReleaseToTea(h, rd, comp);
 		String bareJson = json(bare);

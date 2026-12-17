@@ -115,7 +115,6 @@ class ProgrammaticSafetyUploadTimingIntegrationTest extends SbomScoreGraphqlTest
 		  {"refId":"asset-tls","name":"asset-tls","componentRef":"comp-tls","classification":{"safetyIntegrityLevels":[{"scheme":"IEC-62304","level":"B"}]}}]}]}"""
 		.formatted(PUMP, TLS);
 
-	@MockitoSpyBean private ArtifactService uploads;
 	@MockitoSpyBean private SbomComponentService sbomComponentService;
 	@MockitoSpyBean private ImportAuthorityService importAuthorityService;
 	@Autowired private ReleaseDatafetcher releaseDatafetcher;

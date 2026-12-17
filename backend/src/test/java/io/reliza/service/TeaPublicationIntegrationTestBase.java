@@ -75,6 +75,7 @@ import io.reliza.model.ArtifactData;
 import io.reliza.model.ArtifactData.ArtifactType;
 import io.reliza.model.ArtifactData.DigestRecord;
 import io.reliza.model.ArtifactData.DigestScope;
+import io.reliza.model.ArtifactData.SpecVersion;
 import io.reliza.model.ArtifactData.StoredIn;
 import io.reliza.model.Branch;
 import io.reliza.model.ComponentData.ComponentType;
@@ -150,6 +151,7 @@ import jakarta.persistence.EntityManagerFactory;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
+import io.reliza.repositories.SbomOverlayRuleRepository;
 
 /**
  * TEA-5, section 4.8: the fixture every TeaPublicationService database class shares. The engine
@@ -172,6 +174,57 @@ abstract class TeaPublicationIntegrationTestBase {
 	@MockitoBean RebomService rebomService;
 	@MockitoSpyBean ArtifactService artifactService;
 	@MockitoSpyBean UserService userService;
+
+	// The spies of the classes below this base, declared once here so that the classes with the same mocks share
+	// one Spring context (its cache key holds every bean override, field name included). An unstubbed spy runs the
+	// real bean, so a class that neither stubs nor verifies one of them behaves as before. They came from
+	// SubmissionIntegrationTestBase, SubmissionDraftIntegrationTestBase, TeaSurfaceIntegrationTestBase,
+	// TeaEarlierRevisionTestBase, TeaPublicationSafetyContextTestBase, ReleaseSbomRecoveryIntegrationTestBase,
+	// TeaAutoPublishIntegrationTestBase, ReleaseVex(CustomerAssessment)IntegrationTest,
+	// SbomOverlayRuleReconcileIntegrationTest and FindingAssessmentResolverOrgIntegrationTest. Classes that count calls
+	// on a widely used bean with any() keep their own spies (and context): SubmissionKevGateIntegrationTest,
+	// SubmissionAssessmentFingerprintIntegrationTest, TeaOutputEventHopIntegrationTest,
+	// ReleaseSbomJustificationGraphqlIntegrationTest, SubmissionDownloadHttpIntegrationTest,
+	// SubmissionProgrammaticReadIntegrationTest.
+	@MockitoSpyBean SharedArtifactService sharedArtifactSpy;
+	@MockitoSpyBean SyntheticArtifactService syntheticArtifactService;
+	/**
+	 * FDAW-30 3.9: the spies a build suite verifies or stubs, declared here once so no subclass forks the
+	 * context. Confirm and changesSinceBuild recompute through the first; a case stubs the support export
+	 * state on the second, and every other case runs the real methods.
+	 */
+	@MockitoSpyBean SupportInjectionService supportInjectionSpy;
+	/**
+	 * FDAW-30 3.9 (FDAW-53): the Rebuild's dispatch, held by default so a requested job stays REQUESTED
+	 * until a case calls {@code DraftBuildService.build} itself or restores the real call; and the merge a
+	 * build case verifies or hooks.
+	 */
+	@MockitoSpyBean ReleaseService releaseServiceSpy;
+	/**
+	 * FDAW-10 row 4 (security F-15): the release save a Record as sent makes last, so a case can make it fail after the
+	 * superseded head and its release were written; declared here so the draft suites keep one context, and every
+	 * other case runs the real method.
+	 */
+	@MockitoSpyBean OssReleaseService ossReleaseSpy;
+	/**
+	 * FDAW-30 row 9 (FDAW-53): a writer of the component reads every release of it, and a replaces target is a
+	 * release of the draft's component, so the case of a requester who lost READ on the target stubs that one
+	 * answer.
+	 */
+	@MockitoSpyBean AuthorizationService authorizationSpy;
+	/**
+	 * FDAW-31 row 41 (b2): the release SBOM identity, so a case can make FDAW-70's wedged state as
+	 * {@code ReleaseSbomRecoveryIntegrationTest.rowAhead} makes it ({@code recordVersion} throws once). Declared here
+	 * so the draft suites keep one context; every other case runs the real methods.
+	 */
+	@MockitoSpyBean ReleaseSbomService releaseSbomSpy;
+	@MockitoSpyBean SbomComponentService sbomComponentSpy;
+	@MockitoSpyBean SafetyContextService safetyContextSpy;
+	@MockitoSpyBean TeaProfileResolver teaProfileResolver;
+	@MockitoSpyBean SbomUpdateGuard sbomUpdateGuardSpy;
+	@MockitoSpyBean SbomOverlayRuleRepository spiedRuleRepository;
+	@MockitoSpyBean SbomOverlayRuleService spiedRuleService;
+	@MockitoSpyBean VulnAnalysisService analysisSpy;
 	@Autowired DgsQueryExecutor dgsQueryExecutor;
 	@Autowired TestInitializer testInitializer;
 	@Autowired ComponentService componentService;
@@ -596,12 +649,28 @@ abstract class TeaPublicationIntegrationTestBase {
 	}
 
 	UUID seedBom(Organization o, String name) throws Exception {
+		return seedBom(o, name, null, true);
+	}
+
+	/** Task TPF-322 (design 4.1): as {@link #seedBom(Organization, String)}, also storing the spec version {@code v}. */
+	UUID seedBom(Organization o, String name, SpecVersion v) throws Exception {
+		return seedBom(o, name, v, true);
+	}
+
+	/**
+	 * Task TPF-322 (design 4.1): a ReARM-stored BOM row of spec version {@code v} with an internal BOM pointer; with
+	 * {@code retained} false it has no AS_UPLOADED digest, as a file uploaded before raw bytes were retained.
+	 */
+	UUID seedBom(Organization o, String name, SpecVersion v, boolean retained) throws Exception {
 		Artifact a = artifactService.persistArtifact(ArtifactDto.builder().uuid(UUID.randomUUID()).org(o.getUuid())
 				.type(ArtifactType.BOM).displayIdentifier(name).storedIn(StoredIn.REARM).version("1").build(), WU);
 		ArtifactData ad = ArtifactData.dataFromRecord(sharedArtifactService.getArtifact(a.getUuid()).orElseThrow());
 		ad.setInternalBom(new InternalBom(UUID.randomUUID(), ArtifactBelongsTo.RELEASE));
-		ad.setDigestRecords(new LinkedHashSet<>(Set.of(new DigestRecord(DigestAlgorithm.SHA_256,
-				Utils.bytesToHexSha256(name.getBytes(StandardCharsets.UTF_8)), DigestScope.AS_UPLOADED))));
+		ad.setSpecVersion(v);
+		if (retained) {
+			ad.setDigestRecords(new LinkedHashSet<>(Set.of(new DigestRecord(DigestAlgorithm.SHA_256,
+					Utils.bytesToHexSha256(name.getBytes(StandardCharsets.UTF_8)), DigestScope.AS_UPLOADED))));
+		}
 		sharedArtifactService.saveArtifact(sharedArtifactService.getArtifact(a.getUuid()).orElseThrow(), ad, WU);
 		return a.getUuid();
 	}

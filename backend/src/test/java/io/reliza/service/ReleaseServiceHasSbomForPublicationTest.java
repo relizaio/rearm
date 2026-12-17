@@ -16,6 +16,7 @@ import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -34,7 +35,9 @@ import io.reliza.common.Utils;
 import io.reliza.common.Utils.ArtifactBelongsTo;
 import io.reliza.exceptions.MergedSbomUnavailableException;
 import io.reliza.exceptions.MergedSbomUnavailableException.Reason;
+import io.reliza.exceptions.RelizaException;
 import io.reliza.model.ArtifactData;
+import io.reliza.model.ArtifactData.SpecVersion;
 import io.reliza.model.ComponentData;
 import io.reliza.model.ComponentData.ComponentType;
 import io.reliza.model.ExportMetadataChoice;
@@ -83,6 +86,8 @@ class ReleaseServiceHasSbomForPublicationTest {
 	private final Map<UUID, ComponentData> components = new HashMap<>();
 	private final Map<UUID, ArtifactData> artifacts = new HashMap<>();
 	private final Map<UUID, ReleaseData> releases = new HashMap<>();
+	/** Task TPF-322: stored BOM ids of a spec version the merge does not read; the merge refuses them as rebom does. */
+	private final Set<UUID> unreadable = new HashSet<>();
 
 	@BeforeEach
 	void setUp() {
@@ -127,7 +132,10 @@ class ReleaseServiceHasSbomForPublicationTest {
 
 		RebomService rebom = new RebomService("http://rebom.invalid") {
 			@Override
-			public UUID mergeAndStoreBoms(List<UUID> bomIds, RebomOptions rebomOptions, UUID org) {
+			public UUID mergeAndStoreBoms(List<UUID> bomIds, RebomOptions rebomOptions, UUID org) throws RelizaException {
+				if (bomIds.stream().anyMatch(unreadable::contains)) {
+					throw new RelizaException("Error decoding file: invalid specification version");
+				}
 				UUID merged = UUID.randomUUID();
 				merges.add(new MergeCall(List.copyOf(bomIds), rebomOptions, merged));
 				return merged;
@@ -194,6 +202,15 @@ class ReleaseServiceHasSbomForPublicationTest {
 		return releaseSbom(rd, null);
 	}
 
+	/** Task TPF-322: an SBOM artifact on the release's own list with a recorded spec version. */
+	private UUID releaseSbomOfVersion(ReleaseData rd, SpecVersion version) {
+		UUID bomId = releaseSbom(rd);
+		ArtifactData ad = artifacts.get(rd.getArtifacts().get(rd.getArtifacts().size() - 1));
+		ad.setSpecVersion(version);
+		if (SpecVersion.CYCLONEDX_2_0 == version) unreadable.add(bomId);
+		return bomId;
+	}
+
 	private void children(ReleaseData product, ReleaseData... kids) {
 		when(shared.unwindReleaseDependencies(product)).thenReturn(new LinkedHashSet<>(List.of(kids)));
 	}
@@ -227,6 +244,27 @@ class ReleaseServiceHasSbomForPublicationTest {
 		assertTrue(merges.isEmpty(), "hasSbomForPublication must not merge: " + merges);
 		JsonNode doc = svc.generateMergedBomForPublication(rd, request, WU);
 		assertNotNull(doc);
+	}
+
+	// ---- task TPF-322, T-2811 ----
+
+	@Test
+	void aReleaseWithOnlyLeftOutFilesHasNoSbom() throws Exception {
+		// only a 2.0 file: no SBOM, as the merge refuses with NO_SBOM_ARTIFACTS
+		ReleaseData only = release(component("documents", ComponentType.COMPONENT), "1.0.0");
+		releaseSbomOfVersion(only, SpecVersion.CYCLONEDX_2_0);
+		assertNoSbom(only, request(Set.of()));
+		// a product whose only file-bearing child holds only a 2.0 file
+		ReleaseData product = release(component("system", ComponentType.PRODUCT), "2.0.0");
+		ReleaseData bare = release(component("service", ComponentType.COMPONENT), "3.0.0");
+		children(product, only, bare);
+		assertNoSbom(product, request(Set.of()));
+		// a 1.6 file beside the 2.0 file: an SBOM
+		ReleaseData mixed = release(component("firmware", ComponentType.COMPONENT), "4.0.0");
+		UUID sbom = releaseSbomOfVersion(mixed, SpecVersion.CYCLONEDX_1_6);
+		releaseSbomOfVersion(mixed, SpecVersion.CYCLONEDX_2_0);
+		assertHasSbom(mixed, request(Set.of()));
+		assertEquals(List.of(sbom), merges.get(0).ids());
 	}
 
 	// ---- T-886 ----

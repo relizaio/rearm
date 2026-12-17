@@ -49,6 +49,11 @@ useDefaultSecrets: true
 # nginx accepts bodies of this size only on the two upload paths, /api/programmatic/graphql (the CLI
 # and API keys) and /graphql (the UI); every other path accepts 1 MB.
 max_upload_size_in_MB: 50
+# Most multipart parts one upload request may have, for the backend (MAX_UPLOAD_PART_COUNT; needs a
+# backend that reads it, older ones keep Tomcat's default of 50). Each uploaded file is one part, plus
+# two per request (the GraphQL operations and the file map), so a CLI batch with more files than this
+# value minus two is refused with HTTP 413 and a GraphQL error with code PART_COUNT_LIMIT.
+max_upload_part_count: 200
 # Seconds the UI nginx waits for the backend on a programmatic API call (/api/programmatic/...:
 # the CLI and API keys), between two reads or two writes. 600 matches the 10 minutes the rearm
 # CLI waits for a call; every other /api route keeps 90 seconds. A whole number from 1 to 99999:

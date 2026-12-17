@@ -62,6 +62,12 @@ abstract class SafetyContextImportTestBase {
 	@MockitoBean protected SbomComponentService sbomComponentService;
 	@MockitoBean protected ScopeTargetResolver scopeTargetResolver;
 	@MockitoSpyBean protected SharedReleaseService sharedReleaseService;
+	// The same spies, under the same names, in every base with this mock set, so that their classes share one
+	// Spring context (the cache key holds every bean override, field name included):
+	// SafetyContextImportTestBase, SafetyContextReviewTestBase.
+	// An unstubbed spy runs the real bean.
+	@MockitoSpyBean protected UserService userService;
+	@MockitoSpyBean protected AuditService auditService;
 
 	protected UUID org;
 	protected UUID release;

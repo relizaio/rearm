@@ -105,7 +105,7 @@ public class BomLifecycleService {
         );
         
         if (deduplicatedArtifact.isPresent()) {
-            log.info("Found deduplicated artifact {} for digest {}", 
+            log.debug("Found deduplicated artifact {} for digest {}", 
                 deduplicatedArtifact.get().getUuid(), bomDigest);
         }
         

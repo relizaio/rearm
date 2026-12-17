@@ -49,6 +49,7 @@ import io.reliza.exceptions.RelizaException;
 import io.reliza.model.ArtifactData;
 import io.reliza.model.ArtifactData.ArtifactType;
 import io.reliza.model.ArtifactData.BomFormat;
+import io.reliza.model.ArtifactData.SpecVersion;
 import io.reliza.model.Component;
 import io.reliza.model.ComponentData.ComponentType;
 import io.reliza.model.Organization;
@@ -63,6 +64,7 @@ import io.reliza.model.WhoUpdated;
 import io.reliza.model.dto.ArtifactDto;
 import io.reliza.model.dto.ReleaseDto;
 import io.reliza.model.Rebom.InternalBom;
+import io.reliza.service.ArtifactAttachmentGuard;
 import io.reliza.service.ArtifactService;
 import io.reliza.service.BranchService;
 import io.reliza.service.ComponentService;
@@ -116,6 +118,14 @@ abstract class SbomScoreGraphqlTestBase {
 	@MockitoSpyBean protected ReleaseService releaseService;
 	@MockitoSpyBean protected DownloadLogService downloadLogService;
 	@MockitoSpyBean protected SharedArtifactService sharedArtifactService;
+
+	// The spies of the classes below this base, declared once here so that they share one Spring context (its cache
+	// key holds every bean override, field name included). An unstubbed spy runs the real bean, so a class that neither
+	// stubs nor verifies one of them behaves as before. They came from SbomUpdateGuardTestBase,
+	// VexImportAuthorityTestBase, AddArtifactManualRebomOptionsIntegrationTest, UploadSupplierNameWiringIntegrationTest
+	// and ProgrammaticSafetyUploadTimingIntegrationTest.
+	@MockitoSpyBean protected ArtifactAttachmentGuard guard;
+	@MockitoSpyBean protected ArtifactService uploads;
 
 	@Autowired protected DgsQueryExecutor dgsQueryExecutor;
 	@Autowired protected TestInitializer testInitializer;
@@ -186,6 +196,19 @@ abstract class SbomScoreGraphqlTestBase {
 				.displayIdentifier("score5-" + type + "-" + UUID.randomUUID())
 				.internalBom(stored ? new InternalBom(UUID.randomUUID(), ArtifactBelongsTo.RELEASE) : null)
 				.build(), WU).getUuid();
+	}
+
+	/** A stored CycloneDX BOM artifact whose stored spec version is {@code version}, as an upload leaves it (task TPF-322). */
+	protected UUID bomOfVersion(UUID org, SpecVersion version) throws RelizaException {
+		return artifactService.createArtifact(ArtifactDto.builder().org(org).type(ArtifactType.BOM)
+				.bomFormat(BomFormat.CYCLONEDX).specVersion(version)
+				.displayIdentifier("tpf322-" + version + "-" + UUID.randomUUID())
+				.internalBom(new InternalBom(UUID.randomUUID(), ArtifactBelongsTo.RELEASE)).build(), WU).getUuid();
+	}
+
+	/** The rebom id of the stored BOM of {@code artifact}: what a merge's id list holds for it (task TPF-322). */
+	protected UUID internalBomIdOf(UUID artifact) {
+		return artifactService.getArtifactData(artifact).orElseThrow().getInternalBom().id();
 	}
 
 	protected UserData user(Organization org, PermissionScope scope, UUID object, List<PermissionFunction> functions)

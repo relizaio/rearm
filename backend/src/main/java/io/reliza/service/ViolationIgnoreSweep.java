@@ -42,9 +42,21 @@ import io.reliza.model.dto.ReleaseMetricsDto.ViolationType;
  * or not depending on whether it came before the trips, and the visible violation counts, which
  * rules read, changed from sync to sync.
  *
+ * <p>The budget is per match; a pattern that stays just under it on every purl is never retired,
+ * so on its own nothing bounds the sum. A caller that sweeps on a thread others wait for builds
+ * the sweep with a total: the character reads of all its matches together, counted in the unit
+ * of {@link SafeRegex#MATCH_STEP_BUDGET} by a counting view of each purl. Before a pattern is run
+ * against a purl the total is compared; once the reads reach it the sweep is spent, runs no
+ * further match, {@link #ignore} answers false for every purl and {@link #releaseRetired} gives
+ * back everything it holds, whichever pattern ignored it, without checking it again. A spent
+ * sweep thus ignores nothing at all, which keeps the outcome independent of the order of the
+ * purls: an ignore list that fails never hides a violation, it can only show more. One sweep
+ * reads less than its total plus one match budget. The constructor without a total counts the
+ * reads and never compares them: the Dependency-Track fetch, which keeps its behaviour.
+ *
  * @param <T> the violation as the caller reports it
  */
-final class ViolationIgnoreSweep<T> {
+public final class ViolationIgnoreSweep<T> {
 
 	private static final Logger log = LoggerFactory.getLogger(ViolationIgnoreSweep.class);
 
@@ -53,6 +65,9 @@ final class ViolationIgnoreSweep<T> {
 
 	/** Why a purl was not matched at all; a report key apart from the match results. */
 	private enum UnmatchedPurl { TOO_LONG }
+
+	/** The report key of a spent total, apart from the match results and the purl reasons. */
+	private enum SweepTotal { SPENT }
 
 	private record Held<V>(String purl, ViolationType violationType, V violation) {}
 
@@ -77,18 +92,35 @@ final class ViolationIgnoreSweep<T> {
 	private final Map<Evaluation, MatchResult> evaluated = new HashMap<>();
 	/** How many times a pattern was actually run against a purl, for tests. */
 	private int matchRuns;
+	/** The total of character reads of all the matches of this sweep; {@link Long#MAX_VALUE} for none. */
+	private final long totalReadBudget;
+	/** The character reads of all the matches run so far, as the counting view saw them. */
+	private long reads;
+	/** Set once the reads reached the total: from then on nothing is matched and nothing is ignored. */
+	private boolean spent;
 
+	/** A sweep without a total: the reads are counted and never compared (the Dependency-Track fetch). */
 	ViolationIgnoreSweep(IgnoreViolation ignoreViolation, UUID orgUuid) {
+		this(ignoreViolation, orgUuid, Long.MAX_VALUE);
+	}
+
+	/**
+	 * A sweep with a total of {@code totalReadBudget} character reads over all its matches; see the
+	 * class comment for what a spent total does.
+	 */
+	public ViolationIgnoreSweep(IgnoreViolation ignoreViolation, UUID orgUuid, long totalReadBudget) {
 		this.ignoreViolation = ignoreViolation;
 		this.orgUuid = orgUuid;
+		this.totalReadBudget = totalReadBudget;
 	}
 
 	/**
 	 * Whether to leave this violation out for now. A violation left out is held, not dropped:
 	 * should the pattern that ignored it retire later in the fetch, {@link #releaseRetired} gives
-	 * it back.
+	 * it back. Always false once the total is spent.
 	 */
-	boolean ignore(String purl, ViolationType violationType, T violation) {
+	public boolean ignore(String purl, ViolationType violationType, T violation) {
+		if (spent) return false;
 		PatternKey by = matchingPattern(purl, violationType);
 		if (by == null) return false;
 		ignoredBy.computeIfAbsent(by, k -> new ArrayList<>()).add(new Held<>(purl, violationType, violation));
@@ -98,11 +130,12 @@ final class ViolationIgnoreSweep<T> {
 	/**
 	 * After the last page: the violations held back by patterns that have since retired and that
 	 * no live pattern ignores either. Re-checking can retire further patterns, so this runs until
-	 * nothing it holds belongs to a retired one.
+	 * nothing it holds belongs to a retired one. Once the total is spent, every violation the sweep
+	 * still holds, without a check; a second call then returns nothing.
 	 */
-	List<T> releaseRetired() {
+	public List<T> releaseRetired() {
 		List<T> released = new ArrayList<>();
-		boolean changed = true;
+		boolean changed = !spent;
 		while (changed) {
 			changed = false;
 			for (PatternKey key : List.copyOf(retired)) {
@@ -114,7 +147,24 @@ final class ViolationIgnoreSweep<T> {
 				}
 			}
 		}
+		if (spent) {
+			// Spent before or during the re-checks: whatever is still held goes back, live pattern or not.
+			for (List<Held<T>> held : ignoredBy.values()) {
+				for (Held<T> h : held) released.add(h.violation());
+			}
+			ignoredBy.clear();
+		}
 		return released;
+	}
+
+	/** Whether the reads reached the total, so that this sweep ignores nothing. */
+	public boolean totalSpent() {
+		return spent;
+	}
+
+	/** The character reads of all the matches this sweep ran. */
+	public long reads() {
+		return reads;
 	}
 
 	/** Whether the pattern has been given up on for this fetch, for tests. */
@@ -129,7 +179,50 @@ final class ViolationIgnoreSweep<T> {
 
 	private MatchResult run(String pattern, String purl) {
 		matchRuns++;
-		return SafeRegex.matches(pattern, purl);
+		return SafeRegex.matches(pattern, new CountingView(purl));
+	}
+
+	/**
+	 * Whether the total is spent, checked before a pattern is run against a purl. The first time it
+	 * is, the sweep is marked spent and says so, once an hour per organisation and violation type,
+	 * with counts only: no pattern and no purl.
+	 */
+	private boolean spendCheck(ViolationType violationType) {
+		if (spent) return true;
+		if (reads < totalReadBudget) return false;
+		spent = true;
+		if (SafeRegex.shouldReport(ViolationIgnoreSweep.class, SweepTotal.SPENT, orgUuid, violationType)) {
+			log.error("ignoreViolation patterns for {} violations (org {}) spent the read budget of one sweep ({} reads)"
+					+ " after {} matches -- nothing is ignored in this sweep, every violation is reported; simplify the"
+					+ " patterns (logged once an hour)", violationType, orgUuid, totalReadBudget, matchRuns);
+		}
+		return true;
+	}
+
+	/**
+	 * A purl as the matcher reads it, counting each character read into {@link #reads}.
+	 * {@link SafeRegex} reads its input only through its own budgeted wrapper, which calls this
+	 * view's {@code charAt} once for each read it allows, so the count is the reads it budgets.
+	 */
+	private final class CountingView implements CharSequence {
+		private final CharSequence delegate;
+
+		CountingView(CharSequence delegate) {
+			this.delegate = delegate;
+		}
+
+		@Override public int length() { return delegate.length(); }
+
+		@Override public char charAt(int index) {
+			reads++;
+			return delegate.charAt(index);
+		}
+
+		@Override public CharSequence subSequence(int start, int end) {
+			return new CountingView(delegate.subSequence(start, end));
+		}
+
+		@Override public String toString() { return delegate.toString(); }
 	}
 
 	/** The first live pattern for this violation's type that matches its purl, or null. */
@@ -159,7 +252,15 @@ final class ViolationIgnoreSweep<T> {
 			if (pattern == null) continue;
 			PatternKey key = new PatternKey(violationType, pattern);
 			if (retired.contains(key)) continue;
-			switch (evaluated.computeIfAbsent(new Evaluation(pattern, purl), e -> run(pattern, purl))) {
+			Evaluation evaluation = new Evaluation(pattern, purl);
+			MatchResult result = evaluated.get(evaluation);
+			if (null == result) {
+				// A result from the cache runs nothing; only a match to be run is held to the total.
+				if (spendCheck(violationType)) return null;
+				result = run(pattern, purl);
+				evaluated.put(evaluation, result);
+			}
+			switch (result) {
 				case MATCH -> {
 					return key;
 				}

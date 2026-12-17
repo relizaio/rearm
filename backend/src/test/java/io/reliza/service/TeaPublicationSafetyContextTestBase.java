@@ -28,7 +28,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.mockito.stubbing.Answer;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import io.reliza.common.CommonVariables;
 import io.reliza.common.CommonVariables.ProgrammaticType;
@@ -80,9 +79,6 @@ abstract class TeaPublicationSafetyContextTestBase extends TeaPublicationIntegra
 	static final String IEC = "IEC-62304";
 	static final String OTHER_URL = "https://files.example/safe-20/notes.html";
 
-	@MockitoSpyBean SharedArtifactService sharedArtifactSpy;
-	@MockitoSpyBean SbomComponentService sbomComponentSpy;
-	@MockitoSpyBean SafetyContextService safetyContextSpy;
 	@Autowired ArtifactImportRegistry artifactImportRegistry;
 
 	/** The uploader: one actor, so two uploads on one release are one lineage. */

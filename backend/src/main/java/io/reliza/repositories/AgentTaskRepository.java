@@ -3,6 +3,7 @@
 */
 package io.reliza.repositories;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -128,4 +129,32 @@ public interface AgentTaskRepository extends CrudRepository<AgentTask, UUID> {
 			+ "to_jsonb(coalesce(cast(record_data->>'coordinatorEstimateMicros' as bigint), 0) + cast(:delta as bigint))) "
 			+ "WHERE uuid = :uuid", nativeQuery = true)
 	int addCoordinatorEstimate(@Param("uuid") UUID uuid, @Param("delta") long delta);
+
+	/**
+	 * Stamp the time the same-agent alert was posted for a task (task TPF-390), in place: no revision, no
+	 * last_updated_date, no who-updated keys, no audit row (TPF-71 / TPF-105). The WHERE is the guard that lets two
+	 * polls at one moment post one alert: the task must still be QUEUED and its stamp absent or older than
+	 * {@code staleBefore} (epoch seconds).
+	 *
+	 * @return 1 when stamped now, 0 when another poll got there first or the task left the queue
+	 */
+	@Modifying(flushAutomatically = true)
+	@Transactional
+	@Query(value = "UPDATE rearm.agent_tasks SET record_data = jsonb_set(record_data, '{sameAgentAlertedAt}', "
+			+ "to_jsonb(cast(:at as numeric))) WHERE uuid = :uuid AND record_data->>'status' = 'QUEUED' "
+			+ "AND (jsonb_typeof(record_data->'sameAgentAlertedAt') IS DISTINCT FROM 'number' "
+			+ "OR (record_data->>'sameAgentAlertedAt')::numeric < cast(:staleBefore as numeric))", nativeQuery = true)
+	int stampSameAgentAlert(@Param("uuid") UUID uuid, @Param("at") BigDecimal at,
+			@Param("staleBefore") BigDecimal staleBefore);
+
+	/**
+	 * Take back the stamp of {@link #stampSameAgentAlert} when its alert could not be posted (task TPF-390), in place
+	 * and only while the stamp still holds the value the failed call wrote, so the next poll tries again.
+	 */
+	@Modifying(flushAutomatically = true)
+	@Transactional
+	@Query(value = "UPDATE rearm.agent_tasks SET record_data = record_data - 'sameAgentAlertedAt' "
+			+ "WHERE uuid = :uuid AND jsonb_typeof(record_data->'sameAgentAlertedAt') = 'number' "
+			+ "AND (record_data->>'sameAgentAlertedAt')::numeric = cast(:at as numeric)", nativeQuery = true)
+	int clearSameAgentAlert(@Param("uuid") UUID uuid, @Param("at") BigDecimal at);
 }

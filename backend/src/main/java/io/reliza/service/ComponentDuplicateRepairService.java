@@ -89,6 +89,7 @@ public class ComponentDuplicateRepairService {
 	@Autowired private ReleaseService releaseService;
 	@Autowired private OssReleaseService ossReleaseService;
 	@Autowired private OrganizationService organizationService;
+	@Autowired private ReleaseReferenceService releaseReferenceService;
 	@Autowired private PackageRetentionGuard packageRetentionGuard;
 
 	/**
@@ -257,6 +258,10 @@ public class ComponentDuplicateRepairService {
 		for (Component c : componentService.listLiveVcsComponentsOfOrg(orgUuid)) {
 			ComponentData cd = ComponentData.dataFromRecord(c);
 			if (cd.getVcs() == null) continue;
+			// A component of a kind that is not scanned is never folded nor a leader (TPF-307): the
+			// repair moves releases between components, and a release must never change its answer
+			// to whether its own artifacts are scanned.
+			if (!ComponentKindPolicy.isScannable(cd.getKind())) continue;
 			String vcsPathKey = cd.getVcs() + "|" + normalizeRepoPath(cd.getRepoPath());
 			groups.computeIfAbsent(vcsPathKey + "|" + cd.getName(), k -> new ArrayList<>()).add(c);
 		}
@@ -332,6 +337,9 @@ public class ComponentDuplicateRepairService {
 			// component changes only, so it would lock the component before the moved releases
 			// reach the database -- the reverse of every release writer. Flush them first.
 			entityManager.flush();
+			// Every release of a folded member is the leader's now: the release references that follow those
+			// releases name the leader (TPF-306, D15). Not for a member archived without a fold.
+			if (!conflict) releaseReferenceService.componentFolded(orgUuid, dup.getUuid(), leader.getUuid());
 			componentService.archiveComponent(dup.getUuid(), wu);
 			branchesArchived += (int) liveBranches;
 			componentsArchived++;
