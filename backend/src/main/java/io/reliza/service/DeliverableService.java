@@ -351,6 +351,8 @@ public class DeliverableService {
 		dd.setArtifacts(artifacts);
 		Map<String,Object> recordData = Utils.dataToRecord(dd);
 		saveDeliverable(deliverable, recordData, wu);
+		// same reason as addArtifact: the replacement may already be scanned
+		TxUtils.afterCommitOrNow(() -> releaseMetricsTouchService.touchByDeliverableArtifact(artifactUuid.toString()));
 		return true;
 	}
 	

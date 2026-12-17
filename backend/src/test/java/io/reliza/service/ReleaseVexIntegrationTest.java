@@ -41,7 +41,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.Resource;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import io.reliza.common.Utils;
 import io.reliza.common.oss.LicensingConstants;
@@ -108,9 +107,6 @@ class ReleaseVexIntegrationTest extends TeaPublicationIntegrationTestBase {
 	private static final String TOOL_VCS_REF = "ssh://git@github.com/relizaio/rearm.git";
 	private static final String ANALYST_URL = "https://ci:tok@git.internal/fix";
 
-	@MockitoSpyBean ReleaseService releaseServiceSpy;
-	@MockitoSpyBean SharedArtifactService sharedArtifactSpy;
-	@MockitoSpyBean SbomUpdateGuard sbomUpdateGuardSpy;
 	@Autowired ArtifactAttachmentGuard artifactAttachmentGuard;
 	@Autowired ReleaseVexRepository vexRepository;
 	@Autowired ReleaseVexVersionRepository vexVersionRepository;

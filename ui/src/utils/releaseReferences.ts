@@ -33,6 +33,30 @@ export const ReferenceStatus = { ACTIVE: 'ACTIVE', ARCHIVED: 'ARCHIVED' } as con
 export type ReferenceStatusName = typeof ReferenceStatus[keyof typeof ReferenceStatus]
 export const REFERENCE_STATUSES: ReferenceStatusName[] = Object.values(ReferenceStatus)
 
+/** ReleaseReferenceSourceKind of the schema, in declaration order. */
+export const SourceKind = { RELEASE: 'RELEASE', BRANCH: 'BRANCH' } as const
+export type SourceKindName = typeof SourceKind[keyof typeof SourceKind]
+export const SOURCE_KINDS: SourceKindName[] = Object.values(SourceKind)
+
+/** ReleaseReferenceMinLifecycle of the schema, in declaration order. */
+export const MinLifecycle = {
+    DRAFT: 'DRAFT', ASSEMBLED: 'ASSEMBLED', READY_TO_SHIP: 'READY_TO_SHIP', GENERAL_AVAILABILITY: 'GENERAL_AVAILABILITY'
+} as const
+export type MinLifecycleName = typeof MinLifecycle[keyof typeof MinLifecycle]
+export const MIN_LIFECYCLES: MinLifecycleName[] = Object.values(MinLifecycle)
+export const DEFAULT_MIN_LIFECYCLE: MinLifecycleName = MinLifecycle.ASSEMBLED
+export const MIN_LIFECYCLE_OPTIONS = [
+    { label: 'Draft', value: MinLifecycle.DRAFT },
+    { label: 'Assembled', value: MinLifecycle.ASSEMBLED },
+    { label: 'Ready to ship', value: MinLifecycle.READY_TO_SHIP },
+    { label: 'General availability', value: MinLifecycle.GENERAL_AVAILABILITY }
+]
+
+/** ReleaseReferenceSupersession of the schema, in declaration order. */
+export const Supersession = { CURRENT: 'CURRENT', SUPERSEDED: 'SUPERSEDED', NOT_IN_EFFECT: 'NOT_IN_EFFECT' } as const
+export type SupersessionName = typeof Supersession[keyof typeof Supersession]
+export const SUPERSESSIONS: SupersessionName[] = Object.values(Supersession)
+
 /** The value of the schema's Status (Component.status) that the target rules compare with. */
 export const ComponentStatus = { ARCHIVED: 'ARCHIVED' } as const
 
@@ -99,6 +123,7 @@ export interface RefRelease { uuid: string, version?: string | null, lifecycle?:
 export interface RefIdentifier { idType: string, idValue: string }
 export interface RefComponent { uuid: string, name?: string | null, type?: string | null, status?: string | null, documentIdentifiers?: RefIdentifier[] | null }
 export interface RefScope { state: string, tested: number, total: number, noOrder: number, releases: RefRelease[] }
+export interface RefBranch { uuid: string, name?: string | null, type?: string | null, status?: string | null }
 export interface RefLink {
     uuid: string
     org?: string | null
@@ -106,7 +131,13 @@ export interface RefLink {
     status?: string | null
     note?: string | null
     createdDate?: string | null
-    source: RefRelease
+    /** The release that speaks now: of a branch link the release it resolves to, null while there is none. */
+    source: RefRelease | null
+    sourceKind?: string | null
+    sourceBranch?: RefBranch | null
+    minLifecycle?: string | null
+    supersession?: string | null
+    supersededBy?: RefRelease | null
     sourceComponent: RefComponent
     targetComponent: RefComponent
     targetMode: string
@@ -220,7 +251,10 @@ export function componentRoute (component: any, org: unknown) {
 }
 
 export interface ReferenceForm {
+    /** A release form (the References tab of a release) has sourceRelease; a branch form has sourceBranch. */
     sourceRelease: string
+    sourceBranch?: string | null
+    minLifecycle?: string | null
     type: string
     targetComponent: string | null
     mode: string
@@ -229,12 +263,29 @@ export interface ReferenceForm {
     note: string
 }
 
-/** The live RANGE link of the same type to the same target component that a new range replaces, if any. */
-export function replacedLink (form: Pick<ReferenceForm, 'type' | 'targetComponent' | 'mode'>, outgoing: RefLink[] | null | undefined): RefLink | null {
-    if (form.type !== ReferenceType.DESCRIBES || form.mode !== TargetMode.RANGE || !form.targetComponent) return null
+const isBranchLink = (l: RefLink): boolean => l?.sourceKind === SourceKind.BRANCH
+const isLive = (l: RefLink): boolean => l.status == null || l.status === ReferenceStatus.ACTIVE
+
+/**
+ * The live link of the same type to the same target that a new link replaces, if any. A release form
+ * replaces a RANGE link of its own kind (a branch link listed beside it is never named). A branch form
+ * replaces the live RANGE link of its branch to the same component, or the live PIN of its branch to the
+ * same release, so that a new threshold takes the old link's place.
+ */
+export function replacedLink (form: Pick<ReferenceForm, 'type' | 'targetComponent' | 'mode'> & Partial<Pick<ReferenceForm, 'sourceBranch' | 'targetRelease'>>, outgoing: RefLink[] | null | undefined): RefLink | null {
+    if (form.type !== ReferenceType.DESCRIBES || !form.targetComponent) return null
     const list = Array.isArray(outgoing) ? outgoing : []
-    return list.find(l => l.type === form.type && l.targetMode === TargetMode.RANGE
-        && (l.status == null || l.status === ReferenceStatus.ACTIVE) && l.targetComponent?.uuid === form.targetComponent) ?? null
+    if (form.sourceBranch) {
+        return list.find(l => isBranchLink(l) && l.type === form.type && isLive(l)
+            && l.sourceBranch?.uuid === form.sourceBranch
+            && l.targetComponent?.uuid === form.targetComponent
+            && (form.mode === TargetMode.RANGE
+                ? l.targetMode === TargetMode.RANGE
+                : !!form.targetRelease && l.targetMode === TargetMode.PIN && l.targetRelease?.uuid === form.targetRelease)) ?? null
+    }
+    if (form.mode !== TargetMode.RANGE) return null
+    return list.find(l => !isBranchLink(l) && l.type === form.type && l.targetMode === TargetMode.RANGE
+        && isLive(l) && l.targetComponent?.uuid === form.targetComponent) ?? null
 }
 
 /** The mode a form sends: DERIVED_FROM takes a pin only, whatever the form held. */
@@ -244,11 +295,11 @@ export const effectiveMode = (form: Pick<ReferenceForm, 'type' | 'mode'>): strin
 /** The ReleaseReferenceInput the form sends: exactly one of targetRelease and targetRange, the other key absent. */
 export function createInput (form: ReferenceForm, outgoing: RefLink[] | null | undefined): Record<string, string> {
     const mode = effectiveMode(form)
-    const input: Record<string, string> = {
-        sourceRelease: form.sourceRelease,
-        type: form.type,
-        targetComponent: form.targetComponent as string
-    }
+    const input: Record<string, string> = form.sourceBranch
+        ? { sourceBranch: form.sourceBranch, minLifecycle: form.minLifecycle || DEFAULT_MIN_LIFECYCLE }
+        : { sourceRelease: form.sourceRelease }
+    input.type = form.type
+    input.targetComponent = form.targetComponent as string
     if (mode === TargetMode.PIN) input.targetRelease = form.targetRelease as string
     else input.targetRange = (form.targetRange ?? '').trim()
     const note = (form.note ?? '').trim()
@@ -301,6 +352,7 @@ export function replaceNotice (link: RefLink): string {
 
 /** The lines of the archive confirmation of one row; side is which end of the link the release on screen is. */
 export function archiveConfirmLines (link: RefLink, side: LinkSideName): string[] {
+    if (isBranchLink(link)) return branchArchiveConfirmLines(link, side)
     if (link.targetMode !== TargetMode.RANGE) {
         return ['Archive this link?', 'It stays stored as archived and is no longer listed on either release.']
     }
@@ -320,6 +372,35 @@ export function archiveConfirmLines (link: RefLink, side: LinkSideName): string[
         'Archive this range for every release it covers?',
         `${source} ${version} describes ${target} by the range ${range}: every release of ${target} in it${later}.`,
         'Archiving it removes the document from all of them, not only from this release. To change which releases it covers, use Change range on the document\'s release.',
+        'It stays stored as archived.'
+    ]
+}
+
+function branchArchiveConfirmLines (link: RefLink, side: LinkSideName): string[] {
+    const word = branchWord(link.sourceComponent)
+    const by = `the link by which the newest release of ${word} ${plainText(link.sourceBranch?.name)} that has reached ${thresholdLabel(link)}`
+    const target = plainText(link.targetComponent?.name)
+    if (link.targetMode !== TargetMode.RANGE) {
+        const release = plainText(link.targetRelease?.version)
+        return [
+            'Archive this link?',
+            `It is ${by} describes ${target} ${release}. Archiving it ends that for every release of the ${word}.`,
+            'It stays stored as archived and is no longer listed on either side.'
+        ]
+    }
+    const later = link.rangeExtent === RangeExtent.STANDING ? ', later ones included' : ''
+    const range = plainText(link.targetRange)
+    if (side === LinkSide.SOURCE) {
+        return [
+            'Archive this range?',
+            `It is ${by} describes the releases of ${target} in ${range}${later}. Archiving it ends that for every release of the ${word}.`,
+            'It stays stored as archived.'
+        ]
+    }
+    return [
+        'Archive this range for every release it covers?',
+        `The newest release of ${word} ${plainText(link.sourceBranch?.name)} that has reached ${thresholdLabel(link)} describes ${target} by the range ${range}: every release of ${target} in it${later}.`,
+        `Archiving it removes the document from all of them and ends it for every release of the ${word}, not only for this one. To change which releases it covers, use Change on the page of the ${word}.`,
         'It stays stored as archived.'
     ]
 }
@@ -350,3 +431,78 @@ export function clampPage (page: unknown, rowCount: number, pageSize: number): n
     const last = Math.max(1, Math.ceil(Math.max(0, rowCount) / pageSize))
     return Math.min(page, last)
 }
+
+/** "feature set" for a product, "branch" for a component: the word of the page the link comes from. */
+export const branchWord = (component: { type?: string | null } | null | undefined): string =>
+    component?.type === TargetKind.PRODUCT ? 'feature set' : 'branch'
+
+/** The label of the link's own lifecycle; a release link always holds Assembled. */
+export function thresholdLabel (link: Pick<RefLink, 'minLifecycle'> | null | undefined): string {
+    const value = link?.minLifecycle || DEFAULT_MIN_LIFECYCLE
+    return labelOf(MIN_LIFECYCLE_OPTIONS, value)
+}
+
+/** `via feature set X` (`via branch X` on a component) for a link that starts at a branch. */
+export const viaText = (link: RefLink): string =>
+    `via ${branchWord(link.sourceComponent)} ${plainText(link.sourceBranch?.name)}`
+
+/** The title of the kind tag of a branch link: the link's own lifecycle, nothing else. Empty for a release link. */
+export function followsText (link: RefLink): string {
+    if (!isBranchLink(link)) return ''
+    return `Follows the newest release of ${branchWord(link.sourceComponent)} ${plainText(link.sourceBranch?.name)} that has reached ${thresholdLabel(link)}`
+}
+
+/** What a branch link with no resolved release says. */
+export const nothingYetText = (link: RefLink): string => `no release has reached ${thresholdLabel(link)} yet`
+
+/** The text of the mark (empty when there is none). N is the version of supersededBy, or of source. */
+export function supersessionText (link: RefLink): string {
+    if (link.supersession === Supersession.SUPERSEDED) {
+        const n = plainText(link.supersededBy?.version)
+        return n ? `superseded by release ${n}` : 'superseded'
+    }
+    if (link.supersession === Supersession.NOT_IN_EFFECT) {
+        return link.source
+            ? `not in effect for this release: the ${branchWord(link.sourceComponent)} follows release ${plainText(link.source.version)}`
+            : nothingYetText(link)
+    }
+    return ''
+}
+
+/** The title of the mark: the rule of the kind of link it is drawn for (empty when there is no mark). */
+export function supersessionTitle (link: RefLink): string {
+    const superseded = link.supersession === Supersession.SUPERSEDED
+    const notInEffect = link.supersession === Supersession.NOT_IN_EFFECT
+    if (!superseded && !notInEffect) return ''
+    if (!isBranchLink(link)) {
+        return superseded
+            ? `Release ${plainText(link.supersededBy?.version)} is a newer release of the same ${branchWord(link.sourceComponent)} and has reached Assembled. This link stays with its own release.`
+            : ''
+    }
+    const resolved = superseded ? link.supersededBy : link.source
+    return resolved
+        ? `${followsText(link)}: that is release ${plainText(resolved.version)} now.`
+        : `${followsText(link)}: none has yet.`
+}
+
+/** The named route of the page of the branch a link comes from, or null when a uuid is not canonical. */
+export function branchRoute (link: RefLink) {
+    const c = link.sourceComponent
+    if (!isCanonicalUuid(link.sourceBranch?.uuid) || !isCanonicalUuid(c?.uuid) || !isCanonicalUuid(link.org)) return null
+    return {
+        name: c.type === TargetKind.PRODUCT ? 'ProductsOfOrg' : 'ComponentsOfOrg',
+        params: { orguuid: link.org as string, compuuid: c.uuid, branchuuid: link.sourceBranch!.uuid }
+    }
+}
+
+/** The replace notice of the branch form: the link it archives and replaces. */
+export function branchReplaceNotice (link: RefLink): string {
+    const what = link.targetMode === TargetMode.RANGE
+        ? `the range ${plainText(link.targetRange)}`
+        : `release ${plainText(link.targetRelease?.version)}`
+    return `This ${branchWord(link.sourceComponent)} already describes ${plainText(link.targetComponent?.name)} by ${what}, following ${thresholdLabel(link)}. `
+        + 'Saving archives that link and writes the new one in one step.'
+}
+
+/** Whether a link starts at a branch. */
+export const startsAtBranch = isBranchLink

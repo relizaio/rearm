@@ -34,6 +34,11 @@ import io.reliza.model.FlowControl;
  */
 class ProductChildNudgeGaugeTest {
 
+	/** A reason with no BOM to explain, so the line is logged on the calling thread. */
+	private static final ReleaseMetricsComputeService.StallDetail CHILD_DETAIL =
+			ReleaseMetricsComputeService.StallDetail.of(ReleaseMetricsComputeService.StallCause.ofUuids(
+					ReleaseMetricsComputeService.StallReason.CHILD_WITHOUT_FIRST_SCANNED, List.of(UUID.randomUUID())));
+
 	private static FlowControl fcWithFailures(int failureCount) {
 		return ReleaseScanSelfHealTestBase.fcWithFailures(failureCount);
 	}
@@ -78,13 +83,13 @@ class ProductChildNudgeGaugeTest {
 		logger.addAppender(capture);
 		try {
 			marker.set(Instant.now().minusSeconds(7200));
-			ReflectionTestUtils.invokeMethod(fresh, "recordStalledCompute", stalled, 24);
+			ReflectionTestUtils.invokeMethod(fresh, "recordStalledCompute", stalled, 24, CHILD_DETAIL);
 			List<String> first = stallLines(capture);
 			assertEquals(1, first.size(), "one stall line once the window has elapsed: " + first);
 			assertTrue(first.get(0).contains("childNudges=1"), "the nudges are reported: " + first.get(0));
 
 			marker.set(Instant.now().minusSeconds(7200));
-			ReflectionTestUtils.invokeMethod(fresh, "recordStalledCompute", stalled, 25);
+			ReflectionTestUtils.invokeMethod(fresh, "recordStalledCompute", stalled, 25, CHILD_DETAIL);
 			List<String> second = stallLines(capture);
 			assertEquals(2, second.size(), "a second line after the next window: " + second);
 			assertTrue(second.get(1).contains("childNudges=0"), "the counter was reset on emit: " + second.get(1));

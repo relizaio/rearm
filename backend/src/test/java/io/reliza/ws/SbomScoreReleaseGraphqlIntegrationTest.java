@@ -17,6 +17,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -33,16 +34,19 @@ import graphql.ExecutionResult;
 import graphql.GraphQLError;
 import io.reliza.common.CommonVariables.ArtifactCoverageType;
 import io.reliza.common.Utils.ArtifactBelongsTo;
+import io.reliza.exceptions.RelizaException;
 import io.reliza.exceptions.SbomScoreException;
 import io.reliza.exceptions.SbomScoreException.SbomScoreErrorReason;
 import io.reliza.model.ArtifactData.ArtifactType;
 import io.reliza.model.ArtifactData.BomFormat;
+import io.reliza.model.ArtifactData.SpecVersion;
 import io.reliza.model.ComponentData.ComponentType;
 import io.reliza.model.OrganizationData;
 import io.reliza.model.ReleaseData;
 import io.reliza.model.ReleaseRebom;
 import io.reliza.model.SupportInjectionSetting;
 import io.reliza.model.dto.ExportMetadataOptions;
+import io.reliza.service.GetComponentService;
 import io.reliza.service.OrganizationService;
 import io.reliza.service.RebomService.BomMediaType;
 import io.reliza.service.RebomService.BomStructureType;
@@ -60,6 +64,7 @@ class SbomScoreReleaseGraphqlIntegrationTest extends SbomScoreGraphqlTestBase {
 	@Autowired private OrganizationService organizationService;
 	@Autowired private ReleaseRebomService releaseRebomService;
 	@Autowired private SharedReleaseService sharedReleaseService;
+	@Autowired private GetComponentService getComponentService;
 
 	private void verifyNoExportAndNoScore() throws Exception {
 		verify(releaseService, never()).exportReleaseSbom(any(), any(), any(), anyBoolean(), any(), any(), any(), any(),
@@ -289,6 +294,66 @@ class SbomScoreReleaseGraphqlIntegrationTest extends SbomScoreGraphqlTestBase {
 		}
 		assertFalse(score.isEmpty(), "a cold score stores the merged BOM as the export does");
 		assertEquals(exportMinusLog, score, "the score writes exactly what the export writes, less the download log");
+	}
+
+	// T-2815 (task TPF-322, design 3.5, P2): a BOM file of a spec version the merge does not read is left out
+	@Test
+	void aReleaseWithOnlyLeftOutFilesIsNotScorable() throws Exception {
+		Fixture f = fixture();
+		UUID org = f.org().getUuid();
+		UUID oneSix = bomOfVersion(org, SpecVersion.CYCLONEDX_1_6);
+		UUID twoZero = bomOfVersion(org, SpecVersion.CYCLONEDX_2_0);
+		UUID onlyTwoZero = bomOfVersion(org, SpecVersion.CYCLONEDX_2_0);
+		UUID oneSixId = internalBomIdOf(oneSix);
+		UUID twoZeroId = internalBomIdOf(twoZero);
+		UUID onlyTwoZeroId = internalBomIdOf(onlyTwoZero);
+		// a merge handed a left-out file throws, so a missing filter is a failure and never a pass
+		List<List<UUID>> merged = new ArrayList<>();
+		when(rebomService.mergeAndStoreBoms(anyList(), any(), any())).thenAnswer(inv -> {
+			List<UUID> ids = inv.getArgument(0);
+			if (ids.contains(twoZeroId) || ids.contains(onlyTwoZeroId)) {
+				throw new RelizaException("the merge was handed a CycloneDX 2.0 file: " + ids);
+			}
+			merged.add(new ArrayList<>(ids));
+			return UUID.randomUUID();
+		});
+
+		UUID control = release(f.org(), f.component(), List.of());
+		UUID leftOutOnly = release(f.org(), f.component(), List.of(onlyTwoZero));
+		UUID mixed = release(f.org(), f.component(), List.of(oneSix, twoZero));
+
+		// the release with no BOM file at all, and the release with only a 2.0 file, answer alike
+		ExecutionResult noBom = as(f.downloader(), SCORE_RELEASE, withProfiles(releaseVars(control), PROFILES));
+		ExecutionResult onlyLeftOut = as(f.downloader(), SCORE_RELEASE, withProfiles(releaseVars(leftOutOnly), PROFILES));
+		GraphQLError noBomError = onlyError(noBom);
+		GraphQLError leftOutError = onlyError(onlyLeftOut);
+		assertNull(fieldOf(noBom, "releaseSbomScore"));
+		assertNull(fieldOf(onlyLeftOut, "releaseSbomScore"));
+		assertEquals(String.valueOf(noBomError.getErrorType()), String.valueOf(leftOutError.getErrorType()),
+				"the same classification");
+		assertEquals("BAD_REQUEST", String.valueOf(noBomError.getErrorType()));
+		assertEquals(noBomError.getExtensions(), leftOutError.getExtensions(), "the same extensions");
+		assertTrue(noBomError.getMessage().startsWith("No SBOMs found"), noBomError.getMessage());
+		String label = getComponentService.getComponentData(f.component().getUuid()).orElseThrow().getName() + " ";
+		String controlLabel = label + sharedReleaseService.getReleaseData(control).orElseThrow().getVersion()
+				+ " (" + control + ")";
+		String leftOutLabel = label + sharedReleaseService.getReleaseData(leftOutOnly).orElseThrow().getVersion()
+				+ " (" + leftOutOnly + ")";
+		String suffix = "; left out because the merge does not read their spec version: "
+				+ artifactService.getArtifactData(onlyTwoZero).orElseThrow().getDisplayIdentifier()
+				+ " (artifact " + onlyTwoZero + ", CYCLONEDX_2_0)";
+		assertEquals(noBomError.getMessage().replace(controlLabel, leftOutLabel) + suffix, leftOutError.getMessage(),
+				"the message of a release with no BOM file, then the file named");
+		assertTrue(leftOutError.getMessage().contains(onlyTwoZero.toString()), leftOutError.getMessage());
+		assertFalse(noBomError.getMessage().contains("left out"), noBomError.getMessage());
+		verify(rebomService, never()).scoreBom(any(), any());
+		assertEquals(List.of(), merged, "nothing was merged for either release");
+
+		// a 1.6 file and a 2.0 file: scored on the merge of the 1.6 file's id only
+		assertEquals(REPORT, data(as(f.downloader(), SCORE_RELEASE, withProfiles(releaseVars(mixed), PROFILES)),
+				"releaseSbomScore"));
+		assertEquals(List.of(List.of(oneSixId)), merged);
+		verify(rebomService, times(1)).scoreBom(any(), eq(PROFILES));
 	}
 
 	// I-12 (R-24, R-4)

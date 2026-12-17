@@ -48,6 +48,9 @@ const TABLE: [string, any, string, any, boolean][] = [
     // task RD4-12: a person commissions an investigation from the task, which stays shown.
     ['commission', { task, input: { boardUuid: 'b1', role: 'tester', title: 'measure it', fromTask: 't1', returnTo: 'TASK' } },
         'agentTaskCommission', { input: { boardUuid: 'b1', role: 'tester', title: 'measure it', fromTask: 't1', returnTo: 'TASK' } }, true],
+    // task TPF-390 (T-5366): a person allows the agent of the last sign-off past the same-agent rule; the task is reloaded.
+    ['allowSameAgent', { task, reason: 'the operator asked for more testing' }, 'agentTaskAllowSameAgent',
+        { taskUuid: 't1', reason: 'the operator asked for more testing' }, true],
 ]
 
 describe('useAgentTaskActions', () => {
@@ -93,6 +96,22 @@ describe('useAgentTaskActions', () => {
         dispatch.mockResolvedValue({ status: 'COMPLETED' })
         await useAgentTaskActions(after).declareDelivery({ task, unit: 'x', commit: 'abc1234', outcome: 'DELIVERED', note: null })
         expect(success).toHaveBeenCalledWith(expect.objectContaining({ content: 'Delivery declared: task completed' }))
+    })
+
+    // T-5366 (task TPF-390): the allowance names the role on success; a refusal shows the server's message and reloads nothing.
+    it('allows the same agent, or shows the server\'s refusal', async () => {
+        const barred = { uuid: 't1', role: 'tester', notTaken: { role: 'tester', barStands: true } }
+        dispatch.mockResolvedValue({ uuid: 't1', status: 'QUEUED', role: 'tester' })
+        const after = vi.fn(async () => {})
+        await useAgentTaskActions(after).allowSameAgent({ task: barred, reason: 'why' })
+        expect(success).toHaveBeenCalledWith({ content: 'Same agent allowed for tester', duration: 3000 })
+        expect(after).toHaveBeenCalledWith(barred, true)
+        const refusal = 'The same agent is already allowed on TPF-361 for tester (by pavel@example.org, 2026-12-12T14:05:00Z)'
+        dispatch.mockRejectedValue(new Error(refusal))
+        after.mockClear()
+        await useAgentTaskActions(after).allowSameAgent({ task: barred, reason: 'why' })
+        expect(error).toHaveBeenCalledWith({ content: `Could not allow the same agent: ${refusal}`, duration: 8000 })
+        expect(after).not.toHaveBeenCalled()
     })
 
     it('keeps the messages the panel showed', async () => {

@@ -12,6 +12,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -19,14 +20,18 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
+import io.reliza.exceptions.RelizaException;
+import io.reliza.model.ArtifactData.SpecVersion;
 import io.reliza.model.OrganizationData;
 import io.reliza.model.SupportInjectionSetting;
 import io.reliza.service.GetOrganizationService;
+import tools.jackson.databind.JsonNode;
 
 /**
  * {@code releaseSbomExportProgrammatic} (task SCORE-24, design 3.1, tests T-1, T-2 and T-4): the user
@@ -71,6 +76,50 @@ class ReleaseSbomExportProgrammaticIntegrationTest extends ProgrammaticReleaseSb
 			assertEquals("SBOM_EXPORT", log.get("downloadType"), log.toString());
 			assertEquals("RELEASE", log.get("subjectType"), log.toString());
 		}
+	}
+
+	// T-2816 (task TPF-322, design 3.5 and 3.7, P1): a BOM file of a spec version the merge does not read is left out
+	@Test
+	void theExportLeavesATwoZeroFileOut() throws Exception {
+		UUID oneSix = bomOfVersion(w.org().getUuid(), SpecVersion.CYCLONEDX_1_6);
+		UUID twoZero = bomOfVersion(w.org().getUuid(), SpecVersion.CYCLONEDX_2_0);
+		UUID onlyTwoZero = bomOfVersion(w.org().getUuid(), SpecVersion.CYCLONEDX_2_0);
+		Set<UUID> leftOutIds = Set.of(internalBomIdOf(twoZero), internalBomIdOf(onlyTwoZero));
+		// a merge handed a left-out file throws, so a missing filter is a failure and never a pass
+		List<List<UUID>> merged = new ArrayList<>();
+		when(rebomService.mergeAndStoreBoms(anyList(), any(), any())).thenAnswer(inv -> {
+			List<UUID> ids = inv.getArgument(0);
+			if (ids.stream().anyMatch(leftOutIds::contains)) {
+				throw new RelizaException("the merge was handed a CycloneDX 2.0 file: " + ids);
+			}
+			merged.add(new ArrayList<>(ids));
+			return UUID.randomUUID();
+		});
+		Rel mixed = relWith(w.org(), List.of(oneSix, twoZero));
+		Rel leftOutOnly = relWith(w.org(), List.of(onlyTwoZero));
+		Rel noBom = relWith(w.org(), List.of());
+
+		String document = value(gql(basic(w.orgKey()), EXPORT, byUuid(mixed, cliDefaults())), FIELD);
+		assertTrue(document.contains("score17-lib"), document);
+		assertEquals(List.of(List.of(internalBomIdOf(oneSix))), merged, "the merge's ids are the 1.6 file's id only");
+
+		JsonNode control = gql(basic(w.orgKey()), EXPORT, byUuid(noBom, cliDefaults()));
+		JsonNode refused = gql(basic(w.orgKey()), EXPORT, byUuid(leftOutOnly, cliDefaults()));
+		String controlMessage = error(control, FIELD);
+		String message = error(refused, FIELD);
+		assertEquals("BAD_REQUEST", control.get("errors").get(0).get("extensions").get("classification").asText());
+		assertEquals(control.get("errors").get(0).get("extensions"), refused.get("errors").get(0).get("extensions"),
+				"the classification and extensions of a release with no BOM file");
+		String suffix = "; left out because the merge does not read their spec version: "
+				+ artifactService.getArtifactData(onlyTwoZero).orElseThrow().getDisplayIdentifier()
+				+ " (artifact " + onlyTwoZero + ", CYCLONEDX_2_0)";
+		assertTrue(message.startsWith("No SBOMs found"), message);
+		assertTrue(message.endsWith(suffix), message);
+		assertFalse(controlMessage.contains("left out"), controlMessage);
+		assertEquals(controlMessage.replace(noBom.name() + " " + noBom.version() + " (" + noBom.uuid() + ")",
+				leftOutOnly.name() + " " + leftOutOnly.version() + " (" + leftOutOnly.uuid() + ")") + suffix, message,
+				"the message of a release with no BOM file, then the file named");
+		assertEquals(1, merged.size(), "no merge for either refused release");
 	}
 
 	// T-1

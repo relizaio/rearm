@@ -14,7 +14,8 @@
         <template v-if="loaded && loadError === null">
             <section v-for="s in shownSections" :key="s.key" class="references-section" :data-testid="`${s.testid}-section`">
                 <h3 :data-testid="`${s.testid}-heading`">{{ s.title }}</h3>
-                <p v-if="!lists[s.key].length" :data-testid="`${s.testid}-empty`">{{ EMPTY_TEXTS[s.key] }}</p>
+                <p v-if="branchMode" class="references-hint" data-testid="reference-branch-hint">{{ branchHint }}</p>
+                <p v-if="!lists[s.key].length" :data-testid="`${s.testid}-empty`">{{ emptyText(s.key) }}</p>
                 <n-data-table
                     v-else
                     size="small"
@@ -30,7 +31,7 @@
         <n-modal
             :show="formOpen"
             preset="card"
-            :title="formPreset ? 'Change range' : 'Add link'"
+            :title="formPreset ? (branchMode ? 'Change link' : 'Change range') : 'Add link'"
             style="width: 760px"
             data-testid="reference-form-modal"
             @update:show="onModalShow"
@@ -39,7 +40,8 @@
                 v-if="formOpen"
                 :key="formKey"
                 :org-uuid="orgUuid"
-                :source-release="releaseUuid"
+                :source-release="props.releaseUuid ?? ''"
+                :source-branch="props.branchUuid ?? null"
                 :source-component="component"
                 :outgoing="outgoing"
                 :preset="formPreset"
@@ -56,6 +58,10 @@
 // without a remount, so nothing here is loaded once for good: a change of releaseUuid puts back
 // everything that belonged to the previous release and loads again, and an answer is applied only
 // when it belongs to the latest load started (a run number, D16).
+// TPF-378 (TPF-352 child 3): the same panel serves the page of a branch or feature set (branchUuid in
+// place of releaseUuid): one section with the links that start at the branch, each following the
+// newest release that has reached its own lifecycle. The fence, the reset and the watch work on
+// whichever of the two uuids the panel was given.
 import { computed, h, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import type { VNodeChild } from 'vue'
 import { RouterLink } from 'vue-router'
@@ -65,14 +71,17 @@ import graphqlClient from '@/utils/graphql'
 import graphqlQueries from '@/utils/graphqlQueries'
 import ReleaseReferenceForm from '@/components/ReleaseReferenceForm.vue'
 import {
-    COLLAPSED_RELEASES, ComponentStatus, EMPTY_TEXTS, LinkSide, RangeExtent, REFERENCES_PAGE_SIZE, STANDING_TITLE, TargetMode,
-    archiveConfirmLines, clampPage, componentRoute, documentIdentifierTags, isDocumentRelease, plainText,
-    rangeView, refusalOf, releaseRoute, scopeLines, shownReleases, splitReferences,
+    COLLAPSED_RELEASES, ComponentStatus, EMPTY_TEXTS, LinkSide, RangeExtent, REFERENCES_PAGE_SIZE, STANDING_TITLE, Supersession, TargetMode,
+    archiveConfirmLines, branchRoute, branchWord, clampPage, componentRoute, documentIdentifierTags, followsText, isDocumentRelease,
+    nothingYetText, plainText, rangeView, refusalOf, releaseRoute, scopeLines, shownReleases, splitReferences,
+    startsAtBranch, supersessionText, supersessionTitle, thresholdLabel, viaText,
     type LinkSideName, type RefComponent, type RefLink, type RefRelease, type SplitReferences
 } from '@/utils/releaseReferences'
 
 const props = defineProps<{
-    releaseUuid: string
+    /** Exactly one of releaseUuid and branchUuid. */
+    releaseUuid?: string
+    branchUuid?: string
     orgUuid: string
     component: any
     writable: boolean
@@ -105,10 +114,19 @@ const formPreset = ref<any>(null)
 let run = 0
 let unmounted = false
 
+const branchMode = computed(() => !!props.branchUuid)
+/** The uuid the lists belong to: the branch on a branch page, else the release. */
+const subject = () => props.branchUuid || props.releaseUuid || ''
 const documentRelease = computed(() => isDocumentRelease(props.component))
 const canAdd = computed(() => props.writable && documentRelease.value)
-const shownSections = computed(() => SECTIONS.filter(s =>
-    !s.outgoing || documentRelease.value || lists[s.key].length > 0))
+const shownSections = computed(() => branchMode.value
+    ? SECTIONS.filter(s => s.key === 'describes')
+    : SECTIONS.filter(s => !s.outgoing || documentRelease.value || lists[s.key].length > 0))
+const branchHint = computed(() =>
+    `Each link follows the newest release of this ${branchWord(props.component)} that has reached the lifecycle shown on its row.`)
+const emptyText = (key: SectionKey): string => branchMode.value
+    ? `No link follows this ${branchWord(props.component)} yet.`
+    : EMPTY_TEXTS[key]
 const outgoing = computed<RefLink[]>(() => [...lists.describes, ...lists.derivedFrom])
 
 function assignLists (next: SplitReferences): void {
@@ -122,15 +140,20 @@ function assignLists (next: SplitReferences): void {
 
 async function load (): Promise<void> {
     const mine = ++run
-    const releaseUuid = props.releaseUuid
     loading.value = true
     loadError.value = null
     try {
-        const res: any = await graphqlClient.query({
-            query: graphqlQueries.ReleaseReferencesOfReleaseGql,
-            variables: { releaseUuid },
-            fetchPolicy: 'no-cache'
-        })
+        const res: any = await graphqlClient.query(branchMode.value
+            ? {
+                query: graphqlQueries.ReleaseReferencesOfBranchGql,
+                variables: { branchUuid: props.branchUuid },
+                fetchPolicy: 'no-cache'
+            }
+            : {
+                query: graphqlQueries.ReleaseReferencesOfReleaseGql,
+                variables: { releaseUuid: props.releaseUuid },
+                fetchPolicy: 'no-cache'
+            })
         if (mine !== run) return
         assignLists(splitReferences(res?.data))
         loaded.value = true
@@ -157,7 +180,7 @@ function resetForRelease (): void {
     formPreset.value = null
 }
 
-watch(() => props.releaseUuid, (next, previous) => {
+watch(subject, (next, previous) => {
     if (next === previous) return
     resetForRelease()
     void load()
@@ -183,7 +206,7 @@ function onSaved (): void {
 }
 
 async function archive (link: RefLink): Promise<void> {
-    const startedOn = props.releaseUuid
+    const startedOn = subject()
     archivePending.value = true
     archiveError.value = null
     try {
@@ -195,9 +218,9 @@ async function archive (link: RefLink): Promise<void> {
         if (!unmounted) void load()
     } catch (err) {
         // A refusal belongs to the release it was started on; under another release its row is not shown.
-        if (!unmounted && props.releaseUuid === startedOn) archiveError.value = refusalOf(err).text
+        if (!unmounted && subject() === startedOn) archiveError.value = refusalOf(err).text
     } finally {
-        if (!unmounted && props.releaseUuid === startedOn) archivePending.value = false
+        if (!unmounted && subject() === startedOn) archivePending.value = false
     }
 }
 
@@ -285,9 +308,49 @@ function rangeBlock (row: RefLink): VNodeChild[] {
     return out
 }
 
+/** The tag of a link that starts at a branch: names the branch's kind, links to its page, titled with the link's own lifecycle. */
+function kindTag (row: RefLink): VNodeChild {
+    const title = followsText(row)
+    const word = branchWord(row.sourceComponent)
+    const to = branchRoute(row)
+    return to
+        ? h(RouterLink, { to, title, 'data-testid': 'reference-kind-branch' }, () => h(NTag, { size: 'small', type: 'info' }, () => word))
+        : h(NTag, { size: 'small', type: 'info', title, 'data-testid': 'reference-kind-branch' }, () => word)
+}
+
+/** The tag of a link whose branch or feature set is archived: the link still shows, and says where it comes from. */
+function archivedBranchTag (row: RefLink): VNodeChild {
+    return row.sourceBranch?.status === ComponentStatus.ARCHIVED
+        ? h(NTag, { size: 'small', 'data-testid': 'reference-archived-branch' }, () => 'archived')
+        : null
+}
+
+/** The mark of a link that is not this release's, titled with the rule of its own kind. */
+function supersessionMark (row: RefLink): VNodeChild {
+    const text = supersessionText(row)
+    if (!text) return null
+    const content: VNodeChild[] = row.supersession === Supersession.SUPERSEDED && row.supersededBy
+        ? ['superseded by release ', releaseLink(row.supersededBy, 'reference-supersession-release')]
+        : [text]
+    return h(NTag, { size: 'small', type: 'warning', title: supersessionTitle(row), 'data-testid': 'reference-supersession' }, () => content)
+}
+
+/** The lifecycle chosen on a branch link, and the release it stands for now (or what stands in its place). */
+function thresholdParts (row: RefLink): VNodeChild[] {
+    const parts: VNodeChild[] = [h(NTag, { size: 'small', title: followsText(row), 'data-testid': 'reference-threshold' }, () => thresholdLabel(row))]
+    if (row.source) {
+        parts.push(h('span', { 'data-testid': 'reference-resolved' }, [releaseLink(row.source, 'reference-resolved-release'), lifecycleOf(row.source)]))
+    } else {
+        parts.push(h('span', { 'data-testid': 'reference-nothing-yet' }, nothingYetText(row)))
+    }
+    return parts
+}
+
 function mainCell (s: Section, row: RefLink): VNodeChild {
     const parts: VNodeChild[] = []
+    const fromBranch = startsAtBranch(row)
     if (s.key === 'describes') {
+        if (fromBranch && !branchMode.value) parts.push(kindTag(row), archivedBranchTag(row))
         parts.push(componentLink(row.targetComponent, row.org, 'reference-component-link'))
         if (row.targetComponent?.status === ComponentStatus.ARCHIVED) parts.push(h(NTag, { size: 'small', 'data-testid': 'reference-archived-component' }, () => 'archived'))
         if (row.targetMode === TargetMode.RANGE) {
@@ -296,13 +359,25 @@ function mainCell (s: Section, row: RefLink): VNodeChild {
             parts.push(h(NTag, { size: 'small', 'data-testid': 'reference-pin' }, () => 'pin'))
             parts.push(releaseLink(row.targetRelease, 'reference-release-link'), lifecycleOf(row.targetRelease))
         }
+        if (branchMode.value && fromBranch) parts.push(...thresholdParts(row))
+        else parts.push(supersessionMark(row))
     } else if (s.key === 'derivedFrom') {
         parts.push(componentLink(row.targetComponent, row.org, 'reference-component-link'))
         parts.push(releaseLink(row.targetRelease, 'reference-release-link'), lifecycleOf(row.targetRelease))
     } else {
         parts.push(componentLink(row.sourceComponent, row.org, 'reference-component-link'))
         parts.push(...identifierTags(row.sourceComponent))
-        parts.push(releaseLink(row.source, 'reference-release-link'), lifecycleOf(row.source))
+        if (fromBranch) {
+            parts.push(kindTag(row), archivedBranchTag(row))
+            if (row.source) {
+                parts.push(releaseLink(row.source, 'reference-release-link'), lifecycleOf(row.source))
+                parts.push(h('span', { 'data-testid': 'reference-via' }, viaText(row)))
+            } else {
+                parts.push(h('span', { 'data-testid': 'reference-nothing-yet' }, nothingYetText(row)))
+            }
+        } else {
+            parts.push(releaseLink(row.source, 'reference-release-link'), lifecycleOf(row.source))
+        }
         if (s.key === 'describedBy') {
             if (row.targetMode === TargetMode.RANGE) {
                 parts.push(h('span', { 'data-testid': 'reference-by' }, ' by range '))
@@ -311,6 +386,7 @@ function mainCell (s: Section, row: RefLink): VNodeChild {
             } else {
                 parts.push(h('span', { 'data-testid': 'reference-by' }, ' by pin'))
             }
+            if (!fromBranch) parts.push(supersessionMark(row))
         }
     }
     return h('div', { class: 'reference-main', style: MAIN_STYLE }, parts)
@@ -318,7 +394,17 @@ function mainCell (s: Section, row: RefLink): VNodeChild {
 
 function actionsCell (s: Section, row: RefLink): VNodeChild {
     const els: VNodeChild[] = []
-    if (s.key === 'describes' && row.targetMode === TargetMode.RANGE) {
+    if (s.key === 'describes' && branchMode.value) {
+        els.push(h(NButton, {
+            size: 'tiny', disabled: archivePending.value, 'data-testid': 'reference-change',
+            onClick: () => openForm({
+                targetComponent: row.targetComponent,
+                targetRange: row.targetRange ?? '',
+                targetRelease: row.targetMode === TargetMode.PIN ? row.targetRelease ?? null : null,
+                minLifecycle: row.minLifecycle ?? null
+            })
+        }, () => 'Change'))
+    } else if (s.key === 'describes' && row.targetMode === TargetMode.RANGE && !startsAtBranch(row)) {
         els.push(h(NButton, {
             size: 'tiny', disabled: archivePending.value, 'data-testid': 'reference-change-range',
             onClick: () => openForm({ targetComponent: row.targetComponent, targetRange: row.targetRange ?? '' })
@@ -339,7 +425,7 @@ function actionsCell (s: Section, row: RefLink): VNodeChild {
 
 function columnsOf (s: Section): DataTableColumns<RefLink> {
     const columns: DataTableColumns<RefLink> = [
-        { title: 'Release', key: 'main', render: (row: RefLink) => mainCell(s, row) },
+        { title: branchMode.value ? 'Link' : 'Release', key: 'main', render: (row: RefLink) => mainCell(s, row) },
         { title: 'Note', key: 'note', width: NOTE_COLUMN_WIDTH, render: (row: RefLink) => h('span', { 'data-testid': 'reference-note' }, plainText(row.note)) },
         { title: 'Created', key: 'createdDate', width: 170,
             render: (row: RefLink) => row.createdDate ? new Date(row.createdDate).toLocaleString('en-CA') : '' }
@@ -362,5 +448,9 @@ defineExpose({ pages, load })
 }
 .references-section {
     margin-bottom: 20px;
+}
+.references-hint {
+    font-size: 13px;
+    margin: 4px 0 8px;
 }
 </style>

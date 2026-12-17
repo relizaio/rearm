@@ -20,7 +20,6 @@ import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.TestPropertySource;
 
 import io.reliza.common.Utils;
 import io.reliza.exceptions.RelizaException;
@@ -41,7 +40,6 @@ import io.reliza.model.dto.ReleaseMetricsDto.VulnerabilityDto;
 import io.reliza.repositories.MetricsVulnerabilityTestBase;
 import io.reliza.repositories.ReleaseRepository;
 import io.reliza.ws.App;
-import io.reliza.ws.SchedulingConfig;
 
 /**
  * TPF-208 fixtures: releases holding a finding in their stored metrics, product releases that nest
@@ -56,7 +54,6 @@ import io.reliza.ws.SchedulingConfig;
  * back.
  */
 @SpringBootTest(classes = {App.class})
-@TestPropertySource(properties = SchedulingConfig.SCHEDULING_ENABLED_PROPERTY + "=false")
 abstract class TriageRequeueTestBase extends MetricsVulnerabilityTestBase {
 
 	protected static final String PURL = "pkg:npm/tpf208-triage@1.0.0";

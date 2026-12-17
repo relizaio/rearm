@@ -1,8 +1,8 @@
 <!-- orientation section: install-cli · core 2026-11-10 -->
-### 1.2 Install the CLI — `26.11.5` exactly
+### 1.2 Install the CLI — `26.12.4` exactly
 
 The CLI is the only sanctioned programmatic surface (raw HTTP is
-WAF-blocked in many deployments). Use **`26.11.5`**: it is both
+WAF-blocked in many deployments). Use **`26.12.4`**: it is both
 `rearm_cli_min` and `rearm_cli_recommended` in the front-matter, and
 the oldest CLI this doc supports. Older CLIs lack some of what this doc
 relies on: the board verbs (below), the `rearm agent session ...` /
@@ -11,27 +11,27 @@ output, or the feature-set release targeting (`listfeaturesets` release
 fields, `switchfeatureset --release` / `--follow`, §10).
 
 The source of truth for a release is its GitHub release page,
-<https://github.com/relizaio/rearm-cli/releases/tag/26.11.5>, which
+<https://github.com/relizaio/rearm-cli/releases/tag/26.12.4>, which
 links the per-platform zips and the `sha256sums.txt` on the download
-CDN (`https://cdn.rearmhq.com/rearm-download/26.11.5/`). Pick the
+CDN (`https://cdn.rearmhq.com/rearm-download/26.12.4/`). Pick the
 asset for your platform:
 
 | OS      | Arch            | Asset                              |
 |---------|-----------------|------------------------------------|
-| Linux   | x86_64 / amd64  | `rearm-26.11.5-linux-amd64.zip`    |
-| Linux   | aarch64 / arm64 | `rearm-26.11.5-linux-arm64.zip`    |
-| Linux   | arm (32-bit)    | `rearm-26.11.5-linux-arm.zip`      |
-| Linux   | i386            | `rearm-26.11.5-linux-386.zip`      |
-| macOS   | Apple silicon   | `rearm-26.11.5-darwin-arm64.zip`   |
-| macOS   | Intel           | `rearm-26.11.5-darwin-amd64.zip`   |
-| Windows | x86_64          | `rearm-26.11.5-windows-amd64.zip`  |
-| Windows | i386            | `rearm-26.11.5-windows-386.zip`    |
-| FreeBSD | amd64 / i386 / arm | `rearm-26.11.5-freebsd-{amd64,386,arm}.zip` |
-| OpenBSD | amd64 / i386    | `rearm-26.11.5-openbsd-{amd64,386}.zip` |
-| Solaris | amd64           | `rearm-26.11.5-solaris-amd64.zip`  |
+| Linux   | x86_64 / amd64  | `rearm-26.12.4-linux-amd64.zip`    |
+| Linux   | aarch64 / arm64 | `rearm-26.12.4-linux-arm64.zip`    |
+| Linux   | arm (32-bit)    | `rearm-26.12.4-linux-arm.zip`      |
+| Linux   | i386            | `rearm-26.12.4-linux-386.zip`      |
+| macOS   | Apple silicon   | `rearm-26.12.4-darwin-arm64.zip`   |
+| macOS   | Intel           | `rearm-26.12.4-darwin-amd64.zip`   |
+| Windows | x86_64          | `rearm-26.12.4-windows-amd64.zip`  |
+| Windows | i386            | `rearm-26.12.4-windows-386.zip`    |
+| FreeBSD | amd64 / i386 / arm | `rearm-26.12.4-freebsd-{amd64,386,arm}.zip` |
+| OpenBSD | amd64 / i386    | `rearm-26.12.4-openbsd-{amd64,386}.zip` |
+| Solaris | amd64           | `rearm-26.12.4-solaris-amd64.zip`  |
 
 ```bash
-VERSION=26.11.5
+VERSION=26.12.4
 # Linux / macOS: derive the asset name from uname; on Windows pick it from the table.
 OS=$(uname -s | tr '[:upper:]' '[:lower:]')          # linux | darwin | freebsd | openbsd
 ARCH=$(uname -m); case "$ARCH" in x86_64) ARCH=amd64;; aarch64|arm64) ARCH=arm64;; i?86) ARCH=386;; armv*) ARCH=arm;; esac
@@ -44,31 +44,31 @@ sha256sum "${ASSET}"     # macOS: shasum -a 256 "${ASSET}"
 # Compare against the line for your asset in the table below.
 ```
 
-Hashes for `26.11.5` (verbatim from the `sha256sums.txt` linked on the
-GitHub release, `https://cdn.rearmhq.com/rearm-download/26.11.5/sha256sums.txt`):
+Hashes for `26.12.4` (verbatim from the `sha256sums.txt` linked on the
+GitHub release, `https://cdn.rearmhq.com/rearm-download/26.12.4/sha256sums.txt`):
 
 ```
-b09d962cad1b2fa5fc9fc1f70f7315a70a6ca2e660bd01c1dfca46b8f83c8287  rearm-26.11.5-darwin-amd64.zip
-e64c8880ab756edc38084af3394301b7b2ae50f279e5ebdc975031dc16fcd679  rearm-26.11.5-darwin-arm64.zip
-510a6253d980a66e21c59445e9aa8a9bda89279d6dfd967e1bcb1211af269637  rearm-26.11.5-freebsd-386.zip
-6e545729a38422ac8b58a72cec41bd24cec456b5a6b609e129f1b0635ed53ec9  rearm-26.11.5-freebsd-amd64.zip
-d2e6be5e1b90614a365d6823c245eb848af776182cfb2125b3d5fff219e77812  rearm-26.11.5-freebsd-arm.zip
-6f828cb04e6e8750b1b7c3b6a5b7a3087f83ef0e478e05dcdaaaf33ea1ab3ffa  rearm-26.11.5-linux-386.zip
-d5d6fcf764249cfc4eeb1bd8675f7e838a64dda79050e40b560a4322251bd628  rearm-26.11.5-linux-amd64.zip
-647d00be254977959487a2116c1c750432d4517be1dca9409938e0c2e46bd163  rearm-26.11.5-linux-arm.zip
-9b6f2a6c9060376c863d0e85446c5fb37c59b5182385ae9c4f5f4e51c5ebcc81  rearm-26.11.5-linux-arm64.zip
-b5953533abd73d44bb0e2ab5e79e938f94e52e1ea49db5732ad2267d1652394d  rearm-26.11.5-openbsd-386.zip
-0044f40227343da3af7ca1f50e69317c40d352b32af24fc05ee6a866706ec0e6  rearm-26.11.5-openbsd-amd64.zip
-dbe01261005cf229c0ef839fd553bfe73019fa178edab105d687f6c252b41dd5  rearm-26.11.5-solaris-amd64.zip
-f9d2da3fdedb1d4c28e1d3501d4cecf55bea7bd6e6a804f44d3b5f6d50357548  rearm-26.11.5-windows-386.zip
-5c98076b70ec5bdf5304b3ef3261e6dd583e7861065fa89b6a37d801c1eacbe1  rearm-26.11.5-windows-amd64.zip
+da903c468bb9ae9aabc68a9dbafeb97a853f022eb3a38876f7e6680cdd084168  rearm-26.12.4-darwin-amd64.zip
+a5b32bf2f5c8cb0f7c515a849c22e50405d7dfa6a28f7b8b4f12397504b97cea  rearm-26.12.4-darwin-arm64.zip
+ca4ebf64b58bd7151216eff797df00496afbdc89fb3cf891329b78cbda22bf21  rearm-26.12.4-freebsd-386.zip
+c4aae45283dbc9e02b569b7c70fe88a7ab3e277c6b3f35ee005de61b6ddd6826  rearm-26.12.4-freebsd-amd64.zip
+eac5b4ce75e283839e3013cf7dd985835e19e8352f069bbe783c80aac70d5d44  rearm-26.12.4-freebsd-arm.zip
+275f3e745d345e63665f67ab7b006131c7ebaa5327444fc1058ed0045d8afa7f  rearm-26.12.4-linux-386.zip
+abe85799ecb33ac4257f2edc75a72972a5852b9d3875eb596fa8067b27047983  rearm-26.12.4-linux-amd64.zip
+d4cfacda8127dc760e949ece4cabee20b4c0c483b56344e9dd6aaf2c10ec1f8e  rearm-26.12.4-linux-arm.zip
+e0487fb62f490ed6eec423e01551d13e0a411d5552f9a9b32f5180a31eda2eaf  rearm-26.12.4-linux-arm64.zip
+f62db6c2dcd04928ed21e330ca48ce116675cf2b446ec5ec8a89196bfd275f2b  rearm-26.12.4-openbsd-386.zip
+38a6984954648a357acc6ada13e4514b3bc1e17bc8ca8eb0d76b54ace0068d7e  rearm-26.12.4-openbsd-amd64.zip
+ff251a1ba2e7b65bf824e6497df93452591b270eb337df5564769604ff8f7108  rearm-26.12.4-solaris-amd64.zip
+3fb252d67d37454a6160fcada3521db794a66433cabae8d9bc37553f3ac91086  rearm-26.12.4-windows-386.zip
+68c644d2450d7bdcc177b2f581dc2a1061e1c48420abaa4bd637e15fe0b959bb  rearm-26.12.4-windows-amd64.zip
 ```
 
 Container alternative (same release, pinned by digest, from the GitHub
 release page):
 
 ```
-registry.relizahub.com/library/rearm-cli:26.11.5@sha256:7414a3af377f6db6bd258379a674651147d952491a03a7b3eaaaab2ba49ef1b2
+registry.relizahub.com/library/rearm-cli:26.12.4@sha256:a7a0df7dce1f375a8f026e0febc87f30df34f4a602b2c273f19495bd8860f2b6
 ```
 
 If the hash doesn't match, **stop**. Don't run an unverified binary.
@@ -83,7 +83,7 @@ rearm version
 If the version reports older than `rearm_cli_min` (front-matter at
 the top of this doc), stop and ask the operator to bump.
 
-**The board verbs need CLI `26.11.5` or later.** `task verify`, `task
+**The board verbs need CLI `26.12.4` or later.** `task verify`, `task
 push`, `agent git commit` and `agent git merge`, `session open`, `session
 close --final` and `session current`, `task signoff --pr`, the brief's
 `next <TYPE>: <path>` lines and the checks in `doc publish --json`, which

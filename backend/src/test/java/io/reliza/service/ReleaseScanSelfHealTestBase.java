@@ -50,7 +50,7 @@ public abstract class ReleaseScanSelfHealTestBase {
 
 	static FlowControl fcWithFailures(int failureCount) {
 		return new FlowControl(null, null, null, null, null, null, null, null, null, null, null, failureCount,
-				null, null, null, null, null, null, null, null, null);
+				null, null, null, null, null, null, null, null, null, null, null);
 	}
 
 	/**

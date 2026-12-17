@@ -245,20 +245,16 @@ public interface ArtifactRepository extends CrudRepository<Artifact, UUID> {
 	 * production. The sweep now advances a persisted watermark
 	 * (SystemInfoData.unmappedBomSweepWatermark) window by window, so the
 	 * steady-state tick probes only the newest window.
+	 *
+	 * <p>Org-less rows are unhealable by construction (the heal loop requires an org): returning one
+	 * would pin the watermark on a row that can never leave the result set. Artifacts a release of a
+	 * kind that is not scanned holds are left out for the same reason (TPF-307); notScannedKinds is
+	 * ComponentKindPolicy.notScannedKindNames().
 	 */
-	@Query(value = "SELECT a.uuid FROM rearm.artifacts a "
-			+ "WHERE a.record_data->>'type' = 'BOM' "
-			+ "AND (a.record_data->'internalBom'->>'id') IS NOT NULL "
-			// org-less rows are unhealable by construction (the heal loop
-			// requires an org) -- returning one would pin the watermark on a
-			// row that can never leave the result set.
-			+ "AND a.record_data->>'org' IS NOT NULL "
-			+ "AND a.created_date >= :fromTs AND a.created_date < :toTs "
-			+ "AND NOT EXISTS (SELECT 1 FROM rearm.artifact_canonical_map m WHERE m.artifact_uuid = a.uuid) "
-			+ "ORDER BY a.created_date ASC "
-			+ "LIMIT :lim", nativeQuery = true)
+	@Query(value = VariableQueries.FIND_UNMAPPED_BOM_ARTIFACT_UUIDS_IN_WINDOW, nativeQuery = true)
 	List<UUID> findUnmappedBomArtifactUuidsInWindow(@Param("fromTs") ZonedDateTime fromTs,
-			@Param("toTs") ZonedDateTime toTs, @Param("lim") int lim);
+			@Param("toTs") ZonedDateTime toTs, @Param("lim") int lim,
+			@Param("notScannedKinds") String[] notScannedKinds);
 
 	/**
 	 * Watermark bootstrap: the creation date of the oldest BOM artifact.

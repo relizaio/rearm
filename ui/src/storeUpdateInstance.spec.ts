@@ -57,3 +57,23 @@ describe('store action updateInstance (TPF-302)', () => {
         })
     }
 })
+
+describe('store action updateInstance, product namespaces', () => {
+    beforeEach(() => {
+        mutate.mockReset()
+        mutate.mockResolvedValue({ data: { updateInstance: { ...ANSWER } } })
+    })
+
+    it('T-5531 new entries with a blank namespace are sent with default, stored ones as stored', async () => {
+        const entry = (featureSet: string, namespace: any) => ({ featureSet, type: 'T', namespace })
+        const inst = {
+            ...instanceWith(''),
+            productPlans: [entry('s1', null), entry('s2', 'x')],
+            updProducts: [entry('n1', null), entry('n2', ''), entry('n3', '  \t'), entry('n4', 'team-a')]
+        }
+        await store.dispatch('updateInstance', inst)
+        const products = mutate.mock.calls[0][0].variables.inst.products
+        expect(products.map((p: any) => p.featureSet)).toEqual(['s1', 's2', 'n1', 'n2', 'n3', 'n4'])
+        expect(products.map((p: any) => p.namespace)).toEqual([null, 'x', 'default', 'default', 'default', 'team-a'])
+    })
+})

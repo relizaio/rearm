@@ -309,3 +309,52 @@ describe('the group mark of deployed rows (TPF-327)', () => {
         expect(validate(schema, graphqlQueries.InstanceCoreGql).map(e => e.message)).toEqual([])
     })
 })
+
+// TPF-402: the match tooltip names each dependency entry and judges the rows on the parts of the
+// matched release; both selections are in the shared tail of the core and the full document only.
+/** The selection under `path`, read from the one root field of the operation (instance or instancesOfOrganization). */
+function selectionAt (doc: DocumentNode, path: string[]): SelectionSetNode | undefined {
+    let selection: SelectionSetNode | undefined = fieldsOf(operationSelection(doc))[0]?.selectionSet
+    for (const name of path) {
+        const field = fieldsOf(selection).find((f) => f.name.value === name)
+        if (!field) return undefined
+        selection = field.selectionSet
+    }
+    return selection
+}
+
+describe('the match tooltip selections (TPF-402)', () => {
+    const tail: Array<[string, DocumentNode]> = [
+        ['InstanceCoreGql', graphqlQueries.InstanceCoreGql],
+        ['InstanceGql', graphqlQueries.InstanceGql]
+    ]
+
+    it('T-5991 the dependency entries carry the component name in the core and the full document, not in the list document', () => {
+        for (const [name, doc] of tail) {
+            const entries = selectionAt(doc, ['productPlans', 'featureSetDetails', 'dependencies'])
+            expect(namesOf(entries), name).toContain('componentDetails')
+            expect(namesOf(fieldNamed(entries, 'componentDetails').selectionSet), name).toContain('name')
+        }
+        const listEntries = selectionAt(graphqlQueries.InstancesGql, ['productPlans', 'featureSetDetails', 'dependencies'])
+        expect(namesOf(listEntries)).toContain('uuid')
+        expect(namesOf(listEntries)).not.toContain('componentDetails')
+    })
+
+    it('T-6001 the matched release carries its parts in the core and the full document only', () => {
+        for (const [name, doc] of tail) {
+            const matched = selectionAt(doc, ['productActuals', 'matchedReleaseDetails'])
+            expect(namesOf(matched), name).toEqual(expect.arrayContaining(['version', 'parentReleases']))
+            const parts = fieldNamed(matched, 'parentReleases').selectionSet
+            expect(namesOf(parts), name).toEqual(expect.arrayContaining(['release', 'releaseDetails']))
+            const details = fieldNamed(parts, 'releaseDetails').selectionSet
+            expect(namesOf(details), name).toEqual(expect.arrayContaining(['uuid', 'version', 'componentDetails']))
+            expect(namesOf(fieldNamed(details, 'componentDetails').selectionSet), name).toEqual(expect.arrayContaining(['uuid', 'name']))
+        }
+        for (const [name, doc] of [['InstancesGql', graphqlQueries.InstancesGql],
+            ['InstanceReleaseDetailsGql.productReleases', graphqlQueries.InstanceReleaseDetailsGql.productReleases]] as const) {
+            const matched = selectionAt(doc, ['productActuals', 'matchedReleaseDetails'])
+            expect(matched, name).toBeDefined()
+            expect(namesOf(matched), name).not.toContain('parentReleases')
+        }
+    })
+})

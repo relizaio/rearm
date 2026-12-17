@@ -96,6 +96,14 @@ public abstract class TeaProfileGraphqlIntegrationTestBase {
 			+ " assignedHost teaServing teaWellKnownHosting wellKnownUrl } }";
 
 	@MockitoSpyBean protected UserService userService;
+
+	// The spies of the classes below this base, declared once here so that they share one Spring context (its cache
+	// key holds every bean override, field name included). An unstubbed spy runs the real bean, so a class that neither
+	// stubs nor verifies one of them behaves as before. They came from MedicalDeviceSetupIntegrationTestBase and
+	// TeaProfileAutoPublishGraphqlIntegrationTest.
+	@MockitoSpyBean protected SbomProfileService sbomProfileService;
+	@MockitoSpyBean protected GetComponentService getComponentService;
+	@MockitoSpyBean protected TeaProfileService teaProfileService;
 	@Autowired protected DgsQueryExecutor dgsQueryExecutor;
 	@Autowired protected TestInitializer testInitializer;
 	@Autowired protected ComponentService componentService;

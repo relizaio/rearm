@@ -26,10 +26,10 @@ class OrientationInstallCliContractTest {
 
 	/**
 	 * The CLI floor of the whole orientation: rearm_cli_min, rearm_cli_recommended and the board verbs' minimum are all
-	 * this version (operator decision on the 26.11.5 bump; 26.11.3, 26.11.2, 26.10.17 (TPF-111) and 26.10.2 before it). Change
+	 * this version (operator decision on the 26.12.4 bump; 26.11.5, 26.11.3, 26.11.2, 26.10.17 (TPF-111) and 26.10.2 before it). Change
 	 * it here, in core.md's front-matter and in install-cli.md together.
 	 */
-	static final String RD5_CLI_MIN = "26.11.5";
+	static final String RD5_CLI_MIN = "26.12.4";
 
 	/**
 	 * Task RD5-9: the board sections name the RD5 verbs, so install-cli names the CLI they need, and how to tell an

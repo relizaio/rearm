@@ -42,7 +42,6 @@ import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.EnumerablePropertySource;
 import org.springframework.core.env.PropertySource;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 import org.springframework.test.util.AopTestUtils;
@@ -52,7 +51,6 @@ import io.reliza.model.Release;
 import io.reliza.repositories.ReleaseRepository;
 import io.reliza.repositories.ReleaseRepository.MetricsComputeCandidate;
 import io.reliza.ws.App;
-import io.reliza.ws.SchedulingConfig;
 import io.reliza.ws.oss.TestInitializer;
 
 /**
@@ -69,7 +67,6 @@ import io.reliza.ws.oss.TestInitializer;
  */
 @ExtendWith(SpringExtension.class)
 @SpringBootTest(classes = {App.class})
-@TestPropertySource(properties = SchedulingConfig.SCHEDULING_ENABLED_PROPERTY + "=false")
 public class MetricsRecentLaneTickTest {
 
 	@Autowired private ReleaseService releaseService;

@@ -17,7 +17,6 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.mock.web.MockMultipartFile;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import graphql.ExecutionResult;
 import io.reliza.common.CommonVariables.OauthType;
@@ -59,8 +58,6 @@ abstract class SbomUpdateGuardTestBase extends SbomScoreGraphqlTestBase {
 			+ " addArtifactManual(artifactInput: $i) { uuid } }";
 	protected static final String REBOM_REACHED = "rebom reached (test stop)";
 
-	@MockitoSpyBean protected ArtifactAttachmentGuard guard;
-	@MockitoSpyBean protected ArtifactService uploads;
 	@Autowired protected SbomUpdateGuard updateGuard;
 	@Autowired protected SbomWriteAuthorityService authorities;
 	@Autowired protected SharedReleaseService sharedReleaseService;

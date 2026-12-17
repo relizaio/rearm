@@ -174,7 +174,7 @@ class ReleaseSbomRecoveryIntegrationTest extends ReleaseSbomRecoveryIntegrationT
 		v.setArtifact(R);
 		v.setSha256("ee".repeat(32));
 		v.setContentDigest(TeaCollectionAssembler.contentDigest(D2));
-		spy.recordVersion(new VersionWrite(v, false));
+		releaseSbomSpy.recordVersion(new VersionWrite(v, false));
 		head(2);
 		assertEquals(Set.of(1, 2), versions());
 		assertEquals("1", artifactService.getArtifactData(R).orElseThrow().getVersion());

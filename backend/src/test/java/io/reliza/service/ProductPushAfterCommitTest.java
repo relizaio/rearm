@@ -43,6 +43,7 @@ import io.reliza.model.AnalysisScope;
 import io.reliza.model.AnalysisState;
 import io.reliza.model.FlowControl;
 import io.reliza.model.Release;
+import io.reliza.testsupport.CapturedLoggerLevel;
 
 /**
  * TPF-272: the containing-product push and the TPF-68 nudge run after the commit of the compute that
@@ -128,17 +129,20 @@ class ProductPushAfterCommitTest extends ProductPushTestBase {
 	// ---- T-1344: the nudge runs after the product's commit, at most once per child per hour ----
 
 	private CapturingAppender computeLog;
+	private Level computeLevelBefore;
 
 	@BeforeEach
 	void attachAppender() {
 		computeLog = new CapturingAppender();
 		computeLog.start();
 		computeLogger().addAppender(computeLog);
+		computeLevelBefore = CapturedLoggerLevel.atLeast(ReleaseMetricsComputeService.class, Level.INFO);
 	}
 
 	@AfterEach
 	void detachAppender() {
 		computeLogger().removeAppender(computeLog);
+		CapturedLoggerLevel.restore(ReleaseMetricsComputeService.class, computeLevelBefore);
 		computeLog.stop();
 	}
 
@@ -206,7 +210,7 @@ class ProductPushAfterCommitTest extends ProductPushTestBase {
 		Release p = bareRelease(org, "ASSEMBLED", parents);
 		String lapsed = OffsetDateTime.now(ZoneOffset.UTC).minusMinutes(1).format(PG_TIMESTAMPTZ);
 		p.setFlowControl(new FlowControl(null, null, null, null, null, null, null, null, null, null, lapsed, 11,
-				null, null, null, null, null, null, null, null, null));
+				null, null, null, null, null, null, null, null, null, null, null));
 		return releaseRepository.save(p).getUuid();
 	}
 

@@ -38,7 +38,7 @@
                         path="namespace"
                         label="Namespace">
                 <n-input
-                        placeholder="Enter namespace, defaults to 'default' if left blank"
+                        placeholder="Enter namespace"
                         v-model:value="featureSetObj.namespace" />
             </n-form-item>
             <n-form-item
@@ -70,6 +70,7 @@ export default {
 <script lang="ts" setup>
 import { useStore } from 'vuex'
 import { ComputedRef, computed, ref } from 'vue'
+import { isBlankNamespace, namespaceOrDefault, BLANK_NAMESPACE_MESSAGE } from '@/utils/blankNamespace'
 import { FormInst, FormRules, NButton, NForm, NFormItem, NInput, NSelect } from 'naive-ui'
 
 const props = defineProps<{
@@ -94,7 +95,12 @@ const featureSetForm = ref<FormInst | null>(null)
 const rules: FormRules = {
     product: { required: true, message: 'Parent product is required', trigger: ['blur', 'change'] },
     featureSet: { required: true, message: 'Feature set is required', trigger: ['blur', 'change'] },
-    type: { required: true, message: 'Integration type is required', trigger: ['blur', 'change'] }
+    type: { required: true, message: 'Integration type is required', trigger: ['blur', 'change'] },
+    namespace: {
+        trigger: ['blur', 'input'],
+        validator: (_rule: any, value: string | null | undefined) =>
+            isBlankNamespace(value) ? new Error(BLANK_NAMESPACE_MESSAGE) : true
+    }
 }
 
 const products: ComputedRef<any> = computed((): any => {
@@ -151,7 +157,7 @@ const featureSetObj = ref({
     product: props.productUuid ? props.productUuid : '',
     featureSet: '',
     type: '',
-    namespace: props.namespace,
+    namespace: namespaceOrDefault(props.namespace as string | undefined),
     configuration: '',
     alertsEnabled: false
 })
@@ -161,7 +167,7 @@ const onReset = function () {
         product: props.productUuid ? props.productUuid : '',
         featureSet: '',
         type: '',
-        namespace: props.namespace,
+        namespace: namespaceOrDefault(props.namespace as string | undefined),
         configuration: '',
         alertsEnabled: false
     }

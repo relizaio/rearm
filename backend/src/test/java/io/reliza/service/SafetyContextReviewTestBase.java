@@ -90,6 +90,11 @@ abstract class SafetyContextReviewTestBase {
 
 	@MockitoSpyBean UserService userService;
 	@MockitoSpyBean AuditService auditService;
+	// The same spies, under the same names, in every base with this mock set, so that their classes share one
+	// Spring context (the cache key holds every bean override, field name included):
+	// SafetyContextImportTestBase, SafetyContextReviewTestBase.
+	// An unstubbed spy runs the real bean.
+	@MockitoSpyBean SharedReleaseService sharedReleaseService;
 	@MockitoBean SbomComponentService sbomComponentService;
 	@MockitoBean ScopeTargetResolver scopeTargetResolver;
 	@Autowired DgsQueryExecutor dgsQueryExecutor;
@@ -100,7 +105,6 @@ abstract class SafetyContextReviewTestBase {
 	@Autowired ComponentService componentService;
 	@Autowired BranchService branchService;
 	@Autowired OssReleaseService ossReleaseService;
-	@Autowired SharedReleaseService sharedReleaseService;
 	@Autowired AuthorizationService authorizationService;
 	@Autowired LicenseStatus licenseStatus;
 	@Autowired JdbcTemplate jdbc;

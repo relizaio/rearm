@@ -11,6 +11,7 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.DateTimeException;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -298,20 +299,41 @@ public class Utils {
 	public static ZonedDateTime parseGolangDateTime(String dateTimeStr){
 		ZonedDateTime parsedTime = null;
 		try {
-			if (StringUtils.isNotEmpty(dateTimeStr)) {
-				// check if we're dealing with legacy format - TODO: remove
-				// go time comes as - 2021-04-21 14:50:08.90554933 +0000 UTC m=+0.001529412
-				// need to remove m= part
-				if (dateTimeStr.contains(" m=")) {
-					String noMParamDateTimeStrArr = dateTimeStr.split(" m=")[0];
-					DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.n Z z");
-					parsedTime = ZonedDateTime.parse(noMParamDateTimeStrArr, formatter);
-				} else {
-					parsedTime = ZonedDateTime.parse(dateTimeStr);
-				}
-			}
+			parsedTime = parseGolangDateTimeOrThrow(dateTimeStr);
 		} catch (Exception e) {
 			log.warn("Exception when parsing dateTimeStr = " + dateTimeStr, e);
+		}
+		return parsedTime;
+	}
+
+	/**
+	 * {@link #parseGolangDateTime(String)} without its log line: the same value, and null where that
+	 * method returns null. For text a caller sent that is read on every page load, so it is never
+	 * logged (TPF-296).
+	 */
+	public static ZonedDateTime parseGolangDateTimeQuiet(String dateTimeStr) {
+		try {
+			return parseGolangDateTimeOrThrow(dateTimeStr);
+		} catch (DateTimeException e) {
+			// deliberately not logged: the text is the sender's, and the caller reads it on every request
+			return null;
+		}
+	}
+
+	/** The one parsing rule of the two methods above: null for an empty text, throws on unreadable text. */
+	private static ZonedDateTime parseGolangDateTimeOrThrow(String dateTimeStr) {
+		ZonedDateTime parsedTime = null;
+		if (StringUtils.isNotEmpty(dateTimeStr)) {
+			// check if we're dealing with legacy format - TODO: remove
+			// go time comes as - 2021-04-21 14:50:08.90554933 +0000 UTC m=+0.001529412
+			// need to remove m= part
+			if (dateTimeStr.contains(" m=")) {
+				String noMParamDateTimeStrArr = dateTimeStr.split(" m=")[0];
+				DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.n Z z");
+				parsedTime = ZonedDateTime.parse(noMParamDateTimeStrArr, formatter);
+			} else {
+				parsedTime = ZonedDateTime.parse(dateTimeStr);
+			}
 		}
 		return parsedTime;
 	}
@@ -1117,29 +1139,33 @@ public class Utils {
     	return resolvedValue;
     }
     
+    // rearm-cd recognises its own chart in the export by the name it derives from this group (rearm-cd---rearm-cd)
+    // together with the last part of REARM_CD_HELM_NAME (rearm-cd): change neither before a released rearm-cd
+    // knows the new text (TPF-348 3.5.6).
     public static final String REARM_CD_GROUP = "rearm-cd---ReARM CD";
 
     private static final String REARM_CD_PRODUCT_NAME = "ReARM CD";
-    private static final String REARM_CD_PRODUCT_VERSION = "26.10.15";
+    private static final String REARM_CD_PRODUCT_VERSION = "26.12.6";
 
+    // See REARM_CD_GROUP: rearm-cd matches the last part of this address to recognise its own chart.
     public static final String REARM_CD_HELM_NAME = "registry.relizahub.com/library/rearm-cd";
-    public static final String REARM_CD_HELM_DIGEST = "72963a984ae49a27043bf3c14be6f78fb09baebc992fc842b91e8afc9fb35e70";
-    private static final String REARM_CD_HELM_VERSION = "0.4.7";
-    private static final String REARM_CD_HELM_COMMIT = "81ad244adc07548ae0d7cea06c3fa819062a2481";
-    private static final String REARM_CD_HELM_COMMIT_MESSAGE = "chore: bump helm chart version to 0.4.7 [skip ci]";
+    public static final String REARM_CD_HELM_DIGEST = "4c0de877052755b9e83295d0bccc82df949e60d94919729cdfc0c46aaff61e0b";
+    private static final String REARM_CD_HELM_VERSION = "0.6.2";
+    private static final String REARM_CD_HELM_COMMIT = "e4b3b86f5a0bb41d6b5d6d2d59918b9602f180cc";
+    private static final String REARM_CD_HELM_COMMIT_MESSAGE = "chore: bump helm chart version to 0.6.2 [skip ci]";
 
-    public static final String REARM_CD_CONTAINER_DIGEST = "018f292320c30bbb6011e6e074bb154a2feb35f0d3f080034c218cd637540e14";
-    public static final String REARM_CD_CONTAINER_VERSION = "26.10.5";
-    public static final String REARM_CD_CONTAINER_COMMIT = "9255d409585cfa76d45ea14e718cb4c2c556a12e";
-    public static final String REARM_CD_CONTAINER_COMMIT_MESSAGE = "fix(rearm-cd): pass --server-side=true with --force-conflicts (#17)";
+    public static final String REARM_CD_CONTAINER_DIGEST = "8e8d7804023542d130740e276c10ee1858f95e0e40b06333585c6b65a38ea06f";
+    public static final String REARM_CD_CONTAINER_VERSION = "26.12.2";
+    public static final String REARM_CD_CONTAINER_COMMIT = "6e6c89e088ba78e1c4f071c46b1457716cf41c6f";
+    public static final String REARM_CD_CONTAINER_COMMIT_MESSAGE = "chore(rearm-cd): CVE sweep, Go 1.26.12, modules, kubectl v1.36.8 (#49)";
 
     // ReARM Watcher container — sibling to rearm-cd-app under the same ReARM CD product.
     // Was missing from the hard-coded fallback prior to the 26.05.5 BOM update.
     public static final String REARM_WATCHER_CONTAINER_NAME = "registry.relizahub.com/library/rearm-watcher-app";
-    public static final String REARM_WATCHER_CONTAINER_DIGEST = "43e3113e55169bbf8bc602ae9dbb38cc422ad03e637437b884bad95aa8f94006";
-    public static final String REARM_WATCHER_CONTAINER_VERSION = "26.10.1";
-    public static final String REARM_WATCHER_CONTAINER_COMMIT = "391415ebdf5552690b2cbbdc591a49f9ff54e1d1";
-    public static final String REARM_WATCHER_CONTAINER_COMMIT_MESSAGE = "fix(watcher): bump rearm CLI to 26.10.17 and kubectl to 1.36.5 (#15)";
+    public static final String REARM_WATCHER_CONTAINER_DIGEST = "b12e754621d93176fcff1755f7aa39a0cc2ac78ffa61a2e330785adf642bb34b";
+    public static final String REARM_WATCHER_CONTAINER_VERSION = "26.11.3";
+    public static final String REARM_WATCHER_CONTAINER_COMMIT = "eec3528f925b03f8e387698e9ec54b3ee4a6d88a";
+    public static final String REARM_WATCHER_CONTAINER_COMMIT_MESSAGE = "chore(rearm-watcher): CVE sweep, kubectl v1.36.8, ReARM CLI 26.12.4 (#48)";
 
     public static boolean isRearmCdDigest(String digest) {
     	return ("sha256:" + REARM_CD_HELM_DIGEST).equals(digest) || REARM_CD_HELM_DIGEST.equals(digest);
