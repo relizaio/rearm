@@ -247,8 +247,8 @@ postgresql:
   image:
     registry: registry.relizahub.com
     repository: library/rearm-postgres
-    tag: "0.1.7"
-    digest: "sha256:f51a5cfc1027d169ee93f20c22ff441ce720e838ec71119da24e26f967c16b5e"
+    tag: "0.1.8"
+    digest: "sha256:dc0867728a9e431c237b9abe4eebf8704d49b35845e234b43c23fc6547f4f788"
     ## Specify a imagePullPolicy
     ## Defaults to 'Always' if image tag is 'latest', else set to 'IfNotPresent'
     ## ref: https://kubernetes.io/docs/user-guide/images/#pre-pulling-images
