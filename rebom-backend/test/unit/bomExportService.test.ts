@@ -77,6 +77,33 @@ describe('bomToExcel About sheet (FDAW-281)', () => {
     });
 });
 
+describe('license cell (FDAW-315)', () => {
+    const doc = {
+        components: [
+            { name: 'a', licenses: [{ expression: 'MIT OR CC0-1.0' }] },
+            { name: 'b', licenses: [{ license: { id: 'MIT' } }] },
+            { name: 'c', licenses: [{ license: { name: 'Custom' } }, { expression: 'Apache-2.0 WITH LLVM-exception' }] },
+            { name: 'd' }
+        ]
+    };
+    const cells = ['MIT OR CC0-1.0', 'MIT', 'Custom; Apache-2.0 WITH LLVM-exception', ''];
+
+    it('bomToCsv prints an expression entry beside license.id and license.name', () => {
+        const lines = bomToCsv(doc).split('\n').slice(1);
+        expect(lines.map(l => l.split(',').pop())).toEqual(cells);
+    });
+
+    it('bomToExcel SBOM sheet column 6 prints the same four cells', async () => {
+        const wb = await load(await bomToExcel(doc));
+        expect(sbomRows(wb.getWorksheet('SBOM')!).map(r => r[5])).toEqual(cells);
+    });
+
+    it('bomToCsv quotes an expression holding a comma', () => {
+        const csv = bomToCsv({ components: [{ name: 'e', licenses: [{ expression: 'A, B' }] }] });
+        expect(csv.split('\n')[1].endsWith(',"A, B"')).toBe(true);
+    });
+});
+
 describe('bomToCsv of a table projection (FDAW-281)', () => {
     it('equals bomToCsv of the full document it was projected from', () => {
         const members = ['name', 'group', 'version', 'purl', 'author', 'publisher', 'licenses'];
