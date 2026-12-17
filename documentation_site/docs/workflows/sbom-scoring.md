@@ -106,7 +106,7 @@ it.
 
 ### FDA check of a release
 
-A release page's **FDA check** tab runs the `fda` profile on the release SBOM as published: the newest
+A release page's **FDA check** tab runs the `fda-premarket` profile on the release SBOM as published: the newest
 versioned release SBOM of one SBOM profile, the document TEA serves for the release. Publishing the release
 to TEA creates a version; on ReARM Pro, so does rebuilding a regulatory draft. The release's `default`
 profile is checked first, else the first by name; when the release has more than one profile, a selector

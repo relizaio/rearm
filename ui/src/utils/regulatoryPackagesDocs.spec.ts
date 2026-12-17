@@ -270,3 +270,125 @@ describe('documentation: the zip names on the package page and the manifest exam
         }
     })
 })
+
+// FDAW-334: the texts that later tasks made false, made true again (merge gate (c)).
+describe('documentation: texts made true again (FDAW-334)', () => {
+    const docs = '../../../documentation_site/docs/'
+    const read = (rel: string): string => readFileSync(resolve(__dirname, docs + rel), 'utf8')
+    const permissions = read('configure/user-and-user-group-permissions.md')
+    const vex = doc('importing-vex.md')
+    const scoring = doc('sbom-scoring.md')
+    const fdaSupport = doc('fda-validation-support.md')
+    const attestation = doc('sbom-support-attestation.md')
+    const nodes = section(exporting, '### What the nodes ReARM makes carry')
+    const internal = section(exporting, '### Include internal metadata')
+    const flat = (s: string): string => s.replace(/\s+/g, ' ')
+
+    it('(a) the draft card readiness sentence covers rule set 11', () => {
+        const at = page.indexOf('- **Readiness** is checked at each rebuild')
+        expect(at).toBeGreaterThan(-1)
+        const line = page.slice(at, page.indexOf('\n', at))
+        expect(line).toContain('organization-wide assessments confirmed for this release and a vulnerability scan run on an SBOM of each release, which must be fixed')
+        expect(line).toContain('and uncontrolled risks in this release, which are for review')
+    })
+
+    it('(b) the missing-information entry names the registry hashes', () => {
+        const row = page.split('\n').find(l => l.startsWith('| `MISSING_INFORMATION`')) as string
+        expect(row).toContain('hashes ReARM added from a package registry')
+        const para = page.split('\n').find(l => l.startsWith('The "Justification for missing SBOM information"')) as string
+        expect(para).toContain('Hashes added from package registries')
+    })
+
+    it('(c) the export page says what the merge and the export change', () => {
+        expect(exporting).not.toContain('never replaces uploaded data')
+        expect(exporting).not.toContain('with these exceptions')
+        const n = flat(nodes)
+        for (const s of ['Among other things', 'replaces the one the SBOM states', 'fills only an empty one', '[Include internal metadata](#include-internal-metadata)']) {
+            expect(n).toContain(s)
+        }
+        expect(exporting).not.toContain('Build-machine paths in particular are not removed')
+        expect(exporting).not.toContain('leaves those three sections out')
+        expect(flat(exporting)).toContain('Build-machine paths are not all removed')
+        expect(exporting).not.toContain('credentials written into URLs')
+        expect(n).toContain("A token in a URL's query or path")
+        expect(n).toContain('remove secrets from an SBOM before you upload it')
+    })
+
+    it('(d) the internal metadata section names all 20 document records', () => {
+        const names = [
+            'reliza:export:fileComponentsExcluded', 'reliza:export:danglingRefsDropped', 'reliza:sbom:missing',
+            'reliza:export:componentsWithoutSbom', 'reliza:license:dropped', 'reliza:export:foldedRoot',
+            'reliza:export:dependenciesInferred', 'reliza:export:signed', 'reliza:export:unsignedReason',
+            'reliza:export:signatureKeyId', 'reliza:displayedVersion', 'reliza:export:devClassifiedExcluded',
+            'reliza:export:devClassifiedIncluded', 'reliza:export:devComponentsExcluded', 'reliza:export:excludedScopeDropped',
+            'reliza:export:personalDataStripped', 'reliza:export:localPathsStripped', 'reliza:export:credentialsStripped',
+            'reliza:export:orphanComponentsLinked', 'reliza:export:optionalScopeDropped',
+        ]
+        expect(new Set(names).size).toBe(20)
+        for (const name of names) {
+            expect(internal, name).toContain(name)
+        }
+        expect(exporting).not.toContain('no other `reliza:` property remains')
+    })
+
+    it('(e) the VEX import page lists the uncontrolled risk guard and what an exploitable finding needs', () => {
+        const step = flat(vex.slice(vex.indexOf('2. **Resolve verdict**'), vex.indexOf('\n', vex.indexOf('2. **Resolve verdict**'))))
+        expect(step).toContain('same-scope conflict guards; the uncontrolled risk guard')
+        expect(step.indexOf('the uncontrolled risk guard')).toBeLessThan(step.indexOf('a missing severity'))
+        expect(step).toContain('instead of an uncontrolled risk for a release that lists the finding')
+        expect(vex).not.toContain('a change of which analysis answers for a finding)')
+        expect(vex).toContain('a response, recommendation or workaround')
+        expect(vex).toContain('an update plan')
+        expect(vex).toContain('a known exploited (KEV) finding also needs an explanation')
+    })
+
+    it('(f) the lists of package acts name Edit documentation level', () => {
+        expect(permissions).toContain('Change reason, Edit documentation level')
+        expect(page).toContain('Change reason, Edit documentation level')
+        expect(page).toContain('change reason, edit documentation level')
+        expect(permissions).not.toMatch(/change documentation level/i)
+        expect(page).not.toMatch(/change documentation level/i)
+        expect(section(page, '### Submissions in the API')).toContain('`changeDraftReason(draft, expectedRevision, reasonCategory, reasonText)`')
+    })
+
+    it('(g) the FDA check is called fda-premarket', () => {
+        for (const t of [scoring, fdaSupport]) {
+            expect(t).not.toContain('the `fda` profile')
+            expect(t).not.toContain('[`fda` checker rules]')
+        }
+        expect(scoring).toContain('runs the `fda-premarket` profile')
+    })
+
+    it('(h) where DEV components go is one phrasing', () => {
+        const row = exporting.split('\n').find(l => l.startsWith('| **Include components classified Dev**')) as string
+        const bullet = attestation.split('\n').find(l => l.includes('is left out of the release SBOM ReARM merges')) as string
+        for (const t of [row, bullet]) {
+            expect(t).toContain('the SBOM of TEA publications and regulatory packages')
+            expect(t).toContain("also a regulatory package's VDR part")
+        }
+        expect(exporting).not.toContain('regulatory packages always leave them out')
+        expect(attestation).not.toContain('regulatory packages always leave them out')
+    })
+
+    it('(h2) round 4: whatever the request asks, and the failed-read sentence', () => {
+        const row = exporting.split('\n').find(l => l.startsWith('| **Include components classified Dev**')) as string
+        const bullet = attestation.split('\n').find(l => l.includes('is left out of the release SBOM ReARM merges')) as string
+        expect(row).toContain('whatever this switch says')
+        expect(row).toContain('nothing is left out: the export lists these components, records no count, and the server logs an error')
+        expect(bullet).toContain('If ReARM cannot read the classifications, nothing is left out and the server logs an error.')
+        expect(exporting).not.toContain('always out of the SBOM')
+        expect(attestation).not.toContain('always out of the SBOM')
+    })
+
+    it('(h2) the root cyclonedx-taxonomy.md row of devClassifiedExcluded', () => {
+        const file = readFileSync(resolve(__dirname, '../../../cyclonedx-taxonomy.md'), 'utf8')
+        const row = file.split('\n').find(l => l.startsWith('| `reliza:export:devClassifiedExcluded`')) as string
+        expect(row).toBeDefined()
+        expect(row).toContain('the SBOM of TEA publications and FDA packages leaves them out whatever the request asks')
+        expect(row).toContain("also a package's VDR part")
+        expect(row).toContain('nothing is left out, this property is absent and the server logs an error')
+        expect(row).not.toContain('always do')
+        expect(row).not.toContain('always out of')
+        expect(file).not.toContain('TEA publications and FDA packages always do')
+    })
+})

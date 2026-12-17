@@ -3,7 +3,7 @@ import { classifyGraphqlError } from './graphqlDriftFallback'
 import { graphqlErrorEntries, graphqlRefusalText } from './graphqlErrorText'
 
 /**
- * FDAW-197 3.6: the FDA check of a release, the fda profile's readiness check of the newest versioned release SBOM
+ * FDAW-197 3.6: the FDA check of a release, the fda-premarket readiness check of the newest versioned release SBOM
  * of one profile, run on the server now and stored nowhere. Read-only: the rows carry no verb and no items, so the
  * document selects neither.
  */
@@ -53,7 +53,7 @@ export interface ReleaseFdaCheck {
 }
 
 /** The panel's fixed read-only line (3.6). */
-export const FDA_CHECK_READ_ONLY_TEXT = "Read-only: this is the fda profile's check of the release SBOM as"
+export const FDA_CHECK_READ_ONLY_TEXT = "Read-only: this is the fda-premarket check of the release SBOM as"
     + ' published, run now and stored nowhere. Correct the SBOMs uploaded to the release and publish again to change it.'
 
 /** What a backend without the field (a CE backend before the ce-sync) shows instead of failing the page. */

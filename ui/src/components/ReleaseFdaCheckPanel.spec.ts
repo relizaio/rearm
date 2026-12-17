@@ -46,6 +46,8 @@ describe('ReleaseFdaCheckPanel (FDAW-197 3.6)', () => {
         expect(w.find('[data-testid="release-fda-check-headline"]').text()).toContain('Release SBOM version 3 (profile default)')
         expect(w.findAll('[data-testid="release-fda-check-row"]')).toHaveLength(3)
         expect(w.text()).toContain(FDA_CHECK_READ_ONLY_TEXT)
+        expect(FDA_CHECK_READ_ONLY_TEXT).toContain("fda-premarket check")
+        expect(FDA_CHECK_READ_ONLY_TEXT).not.toContain("fda profile")
         const buttons = w.findAll('button')
         expect(buttons).toHaveLength(1)
         expect(buttons[0].attributes('data-testid')).toBe('release-fda-check-rerun')
