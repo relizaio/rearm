@@ -2161,6 +2161,31 @@ class VariableQueries {
 				AND record_data->>'findingType' = :findingType
 			""";
 	
+	// The analyses one enrichment pass can use (VulnAnalysisService.EnrichmentLookup): an org's rows at the
+	// given locations (a json array of strings) whose scope is one of the four the pass walks. An absent scope
+	// is bound as '', which no scopeUuid equals.
+	//
+	// Shaped so that every plan, custom or generic, probes vuln_analysis_org_location_idx once per location:
+	// the LATERAL subquery with OFFSET 0 is not flattened into a join, and the scope test is a CASE, which
+	// the planner cannot turn into an index condition on vuln_analysis_org_scope_scopeuuid_idx. With the
+	// scope pairs as an OR in the WHERE, the generic plan PostgreSQL switches to after five executions of
+	// one prepared statement read every org-wide analysis of the org through that index: 4.7 s per 1000
+	// locations against 180k org-wide analyses, against 10 ms for this shape (PostgreSQL 17).
+	protected static final String FIND_VULN_ANALYSIS_FOR_ENRICHMENT = """
+			SELECT va.* FROM jsonb_array_elements_text(CAST(:locationsJson AS jsonb)) AS l(location)
+				CROSS JOIN LATERAL (
+					SELECT * FROM rearm.vuln_analysis v
+						WHERE v.record_data->>'org' = :orgUuidAsString
+						AND v.record_data->>'location' = l.location
+						OFFSET 0) va
+				WHERE CASE va.record_data->>'scope'
+					WHEN 'RELEASE' THEN va.record_data->>'scopeUuid' = :releaseUuidAsString
+					WHEN 'BRANCH' THEN va.record_data->>'scopeUuid' = :branchUuidAsString
+					WHEN 'COMPONENT' THEN va.record_data->>'scopeUuid' = :componentUuidAsString
+					WHEN 'ORG' THEN va.record_data->>'scopeUuid' = :orgScopeUuidAsString
+					ELSE false END
+			""";
+	
 	protected static final String FIND_VULN_ANALYSIS_BY_ORG_SCOPE_SCOPEUUID = """
 			SELECT * FROM rearm.vuln_analysis
 				WHERE record_data->>'org' = :orgUuidAsString
