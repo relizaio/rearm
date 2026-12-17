@@ -134,7 +134,7 @@ describe('documentation: regulatory package downloads (FDAW-122)', () => {
 
     it('(f) the two pages are ASCII where this task wrote, with LF line ends and no tab', () => {
         for (const h of ['### Downloading a version as one zip', '### The record of review', '### Downloading a draft as a zip',
-            '### Checking a downloaded zip', '### Printing the statement and the summary']) {
+            '### Checking a downloaded zip', '### Printing the statement and the summary', '### The manifest']) {
             // eslint-disable-next-line no-control-regex
             expect(section(page, h), h).toMatch(/^[\x0a\x20-\x7e]+$/)
         }
@@ -216,6 +216,57 @@ describe('documentation: the package page and the organization list (FDAW-24)', 
         const s = section(page, '### The package page and the organization list')
         for (const w of ['signed', 'approved', 'authorized', 'Sign', 'critical', 'Known unacceptable', 'reportable']) {
             expect([w, s.includes(w)]).toEqual([w, false])
+        }
+    })
+})
+
+// FDAW-318 (architecture round 2, case 11): the file table says it names the files as the zip does, and the manifest
+// section shows the version 2 manifest the code writes, the release SBOM REFERENCED under its stored name, no size.
+describe('documentation: the zip names on the package page and the manifest example (FDAW-318)', () => {
+    it('the zip section says the file table names each file as the zip does, with its size', () => {
+        expect(section(page, '### Downloading a version as one zip'))
+            .toContain('names each generated file, and the release SBOM, as the zip names it (without its folder), with its size')
+    })
+
+    it('the manifest example is version 2, its keys in order, the release SBOM referenced with no size', () => {
+        const s = section(page, '### The manifest')
+        expect(s).not.toContain('"manifestVersion": 1')
+        const block = s.match(/```json\n([\s\S]*?)\n```/)
+        expect(block).not.toBeNull()
+        const manifest = JSON.parse(block![1])
+        expect(manifest.manifestVersion).toBe(2)
+        expect(Object.keys(manifest)).toEqual(['manifestVersion', 'submission', 'version', 'kind', 'createdDate', 'createdBy',
+            'reason', 'organization', 'organizationName', 'component', 'componentName', 'componentType', 'release',
+            'releaseVersion', 'releaseIdentifiers', 'settings', 'sbomProfile', 'releaseSbom', 'build', 'confirmations',
+            'checkSummary', 'newVersionReason', 'parts'])
+        const aggregate = manifest.parts.find((p: any) => p.part === 'AGGREGATE_SBOM')
+        expect(aggregate.outcome).toBe('REFERENCED')
+        expect('size' in aggregate).toBe(false)
+        expect(aggregate.fileName).toMatch(/-tea-aggregate\.cdx\.json$/)
+        expect(Object.keys(aggregate)).toEqual(['part', 'requirement', 'outcome', 'artifact', 'artifactVersion', 'fileName',
+            'mediaType', 'digests', 'documentSerial', 'documentVersion'])
+        for (const p of manifest.parts.filter((e: any) => 'size' in e)) expect([p.part, p.outcome]).toEqual([p.part, 'PRODUCED'])
+    })
+
+    // FDAW-318 round 2 (T-1): FDAW-21 merged first, so the example carries METHODS_STATEMENT and OVERLAY_SNAPSHOT too.
+    it('the manifest example lists every part of the parts table in its order, each PRODUCED file with its suffix and media type', () => {
+        const rows = section(page, '## Package kinds and parts').split('\n')
+            .map(l => l.match(/^\| `([A-Z_]+)` \| `[A-Z]+` \| `[A-Z]+` \| ([^|]+) \| ([^|]+) \|/))
+            .filter((m): m is RegExpMatchArray => m !== null)
+            .map(m => ({ part: m[1], suffixes: [...m[2].matchAll(/`([^`]+)`/g)].map(x => x[1]),
+                mediaTypes: [...m[3].matchAll(/`([^`]+)`/g)].map(x => x[1]) }))
+        expect(rows.map(r => r.part)).toEqual(['AGGREGATE_SBOM', 'VDR', 'VEX', 'VULNERABILITY_ASSESSMENT', 'NARRATIVE',
+            'SUPPORT_ADDENDUM', 'MISSING_INFORMATION', 'METHODS_STATEMENT', 'DEVICE_SUPPORT_STATEMENT', 'RAW_ARTIFACTS',
+            'CHECK_REPORT', 'OVERLAY_SNAPSHOT'])
+        const manifest = JSON.parse(section(page, '### The manifest').match(/```json\n([\s\S]*?)\n```/)![1])
+        const order = manifest.parts.map((p: any) => p.part).filter((p: string, i: number, a: string[]) => i === 0 || a[i - 1] !== p)
+        expect(order).toEqual(rows.map(r => r.part))
+        for (const p of manifest.parts.filter((e: any) => e.outcome === 'PRODUCED')) {
+            const row = rows.find(r => r.part === p.part)!
+            expect(row.suffixes.some(x => p.fileName === 'Widget-Pro-1.2.0-rc1-fda-premarket-v1-' + x)).toBe(true)
+            expect(row.mediaTypes).toContain(p.mediaType)
+            expect(Object.keys(p)).toEqual(['part', 'requirement', 'outcome', 'artifact', 'artifactVersion', 'fileName',
+                'mediaType', 'size', 'digests', ...('documentSerial' in p ? ['documentSerial', 'documentVersion'] : [])])
         }
     })
 })

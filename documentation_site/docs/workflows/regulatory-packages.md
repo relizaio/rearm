@@ -258,17 +258,22 @@ The organization's **Submissions** page (left navigation, shown while FDA premar
 
 Every version has a manifest, a JSON document with these fields in this order, a field that is null left out:
 
-- `manifestVersion` (1), `submission`, `version`, `kind`, `createdDate`, `createdBy` (a user uuid, never a name or an e-mail), `reason`;
+- `manifestVersion` (2), `submission`, `version`, `kind`, `createdDate`, `createdBy` (a user uuid, never a name or an e-mail), `reason`;
 - `organization`, `organizationName`, `component`, `componentName`, `componentType`, `release`, `releaseVersion`, `releaseIdentifiers` (`idType:idValue`, in the release's order);
 - `settings` (`row`, `revision`, `source`, `sourceObject`): the package settings row used;
 - `sbomProfile` (`name`, `row`, `revision`, `source`, `sourceObject`): the SBOM profile used, with no `row` and revision 0 for the built-in; `sourceObject` of either is absent for an ORGANIZATION or DEFAULT source;
-- `parts`, a list of entries (`part`, `requirement`, `outcome`, `artifact`, `artifactVersion`, `fileName`, `mediaType`, `size`, `digests` of `alg` and `value`, `skipReason`, `detail`): one entry per `PRODUCED` part, one entry per referenced artifact of a `REFERENCED` `RAW_ARTIFACTS` part (the `part` value repeats), one entry per `SKIPPED` part with no artifact, no size and no digest. `artifactVersion` is a string (`"1"` for a generated document), and `size` an integer on `PRODUCED` entries only.
+- `releaseSbom` (`serial`, `version`, `sha256`, `artifact`): the release SBOM the version pins;
+- `build` (`fingerprint`, `builtAt`, `closure`, `requestedBy`, `requestedByName`, `preview`): the draft build the version was finalized from, with the releases it read (`closure`) and who asked for it; `preview` is `true` when the build was stamped PREVIEW and absent otherwise;
+- `confirmations`, a list of entries (`actor`, `actorName`, `actorEmail`, `capacity`, `confirmedAt`, `statementVersion`): the person who finalized as `AUTHOR`, or, when a second confirmer is required, the person who confirmed as `AUTHOR` and the person who finalized as `SECOND_CONFIRMER`;
+- `checkSummary` (`checkerVersion`, `ruleSetVersion`, `profile`, `ranAt`, `verdict`, `score`, `passed`, `passedWithJustified`, `failed`, `review`, `rows` of `rule`, `severity`, `outcome`, `count` and `justified`, and `releaseSbom`): the readiness check that judged the version, every row in rule order (see [Readiness rules](./readiness-rules));
+- `newVersionReason` (the reason category, for example `FIRST_VERSION`), `replaces` and `replacesVersion` (the submission and the version number a replacement replaces);
+- `parts`, a list of entries (`part`, `requirement`, `outcome`, `artifact`, `artifactVersion`, `fileName`, `mediaType`, `size`, `digests` of `alg` and `value`, `documentSerial`, `documentVersion`, `skipReason`, `detail`): one entry per `PRODUCED` part, one entry for the release SBOM (`AGGREGATE_SBOM`, `REFERENCED`), one entry per referenced artifact of a `REFERENCED` `RAW_ARTIFACTS` part (the `part` value repeats), one entry per `SKIPPED` part with no artifact, no size and no digest. `artifactVersion` is a string (`"1"` for a generated document, the release SBOM's document version for the release SBOM), and `size` an integer on `PRODUCED` entries only: a `REFERENCED` entry keeps the file's stored name in `fileName` and has no `size`. `documentSerial` and `documentVersion` name the document identity of the release SBOM, the VDR and the VEX.
 
-The manifest of version 1 of an `FDA_PREMARKET` submission of a component release, with package settings stored at the organization that include the statement and the raw artifacts:
+The manifest of version 1 of an `FDA_PREMARKET` submission of a component release, with package settings stored at the organization that include the statement and the raw artifacts, finalized without a second confirmer:
 
 ```json
 {
-  "manifestVersion": 1,
+  "manifestVersion": 2,
   "submission": "55555555-5555-4555-8555-555555555555",
   "version": 1,
   "kind": "FDA_PREMARKET",
@@ -289,21 +294,69 @@ The manifest of version 1 of an `FDA_PREMARKET` submission of a component releas
     "source": "ORGANIZATION"
   },
   "sbomProfile": {
-    "name": "default",
+    "name": "fda",
     "revision": 0,
     "source": "DEFAULT"
   },
+  "releaseSbom": {
+    "serial": "55555555-5555-4555-8555-555555555555",
+    "version": 3,
+    "sha256": "<64 hex characters>",
+    "artifact": "55555555-5555-4555-8555-555555555555"
+  },
+  "build": {
+    "fingerprint": "sha256:<64 hex characters>",
+    "builtAt": "2026-10-20T11:40:00Z",
+    "closure": ["55555555-5555-4555-8555-555555555555"],
+    "requestedBy": "55555555-5555-4555-8555-555555555555",
+    "requestedByName": "Dana Example",
+    "preview": true
+  },
+  "confirmations": [
+    {
+      "actor": "55555555-5555-4555-8555-555555555555",
+      "actorName": "Dana Example",
+      "actorEmail": "dana@example.com",
+      "capacity": "AUTHOR",
+      "confirmedAt": "2026-10-20T12:00:00Z",
+      "statementVersion": 1
+    }
+  ],
+  "checkSummary": {
+    "checkerVersion": "<engine name and version>",
+    "ruleSetVersion": "<rule set number>",
+    "profile": "fda-premarket",
+    "ranAt": "2026-10-20T11:40:00Z",
+    "verdict": "<engine verdict>",
+    "score": 90,
+    "passed": 9,
+    "passedWithJustified": 1,
+    "failed": 0,
+    "review": 0,
+    "rows": [
+      {"rule": "SBOM_AUTHOR", "severity": "MUST_FIX", "outcome": "PASS", "count": 1},
+      {"rule": "SBOM_SUPPLIER", "severity": "MUST_FIX", "outcome": "PASS", "count": 214, "justified": 3}
+    ],
+    "releaseSbom": {
+      "serial": "55555555-5555-4555-8555-555555555555",
+      "version": 3,
+      "sha256": "<64 hex characters>",
+      "artifact": "55555555-5555-4555-8555-555555555555"
+    }
+  },
+  "newVersionReason": "FIRST_VERSION",
   "parts": [
     {
       "part": "AGGREGATE_SBOM",
       "requirement": "REQUIRED",
-      "outcome": "PRODUCED",
+      "outcome": "REFERENCED",
       "artifact": "55555555-5555-4555-8555-555555555555",
-      "artifactVersion": "1",
-      "fileName": "Widget-Pro-1.2.0-rc1-fda-premarket-v1-aggregate.cdx.json",
+      "artifactVersion": "3",
+      "fileName": "Widget Pro-1.2.0-rc1-fda-tea-aggregate.cdx.json",
       "mediaType": "application/vnd.cyclonedx+json",
-      "size": 48213,
-      "digests": [{"alg": "SHA-256", "value": "<64 hex characters>"}]
+      "digests": [{"alg": "SHA-256", "value": "<64 hex characters>"}],
+      "documentSerial": "urn:uuid:55555555-5555-4555-8555-555555555555",
+      "documentVersion": 3
     },
     {
       "part": "VDR",
@@ -314,7 +367,9 @@ The manifest of version 1 of an `FDA_PREMARKET` submission of a component releas
       "fileName": "Widget-Pro-1.2.0-rc1-fda-premarket-v1-vdr.cdx.json",
       "mediaType": "application/vnd.cyclonedx+json",
       "size": 9120,
-      "digests": [{"alg": "SHA-256", "value": "<64 hex characters>"}]
+      "digests": [{"alg": "SHA-256", "value": "<64 hex characters>"}],
+      "documentSerial": "urn:uuid:55555555-5555-4555-8555-555555555555",
+      "documentVersion": 1
     },
     {
       "part": "VEX",
@@ -325,6 +380,19 @@ The manifest of version 1 of an `FDA_PREMARKET` submission of a component releas
       "fileName": "Widget-Pro-1.2.0-rc1-fda-premarket-v1-vex-statements.cdx.json",
       "mediaType": "application/vnd.cyclonedx+json",
       "size": 2210,
+      "digests": [{"alg": "SHA-256", "value": "<64 hex characters>"}],
+      "documentSerial": "urn:uuid:55555555-5555-4555-8555-555555555555",
+      "documentVersion": 1
+    },
+    {
+      "part": "VULNERABILITY_ASSESSMENT",
+      "requirement": "REQUIRED",
+      "outcome": "PRODUCED",
+      "artifact": "55555555-5555-4555-8555-555555555555",
+      "artifactVersion": "1",
+      "fileName": "Widget-Pro-1.2.0-rc1-fda-premarket-v1-vulnerability-assessment.html",
+      "mediaType": "text/html; charset=utf-8",
+      "size": 6045,
       "digests": [{"alg": "SHA-256", "value": "<64 hex characters>"}]
     },
     {
@@ -347,6 +415,28 @@ The manifest of version 1 of an `FDA_PREMARKET` submission of a component releas
       "fileName": "Widget-Pro-1.2.0-rc1-fda-premarket-v1-support-addendum.csv",
       "mediaType": "text/csv; charset=utf-8",
       "size": 3306,
+      "digests": [{"alg": "SHA-256", "value": "<64 hex characters>"}]
+    },
+    {
+      "part": "MISSING_INFORMATION",
+      "requirement": "REQUIRED",
+      "outcome": "PRODUCED",
+      "artifact": "55555555-5555-4555-8555-555555555555",
+      "artifactVersion": "1",
+      "fileName": "Widget-Pro-1.2.0-rc1-fda-premarket-v1-missing-information.html",
+      "mediaType": "text/html; charset=utf-8",
+      "size": 2875,
+      "digests": [{"alg": "SHA-256", "value": "<64 hex characters>"}]
+    },
+    {
+      "part": "METHODS_STATEMENT",
+      "requirement": "REQUIRED",
+      "outcome": "PRODUCED",
+      "artifact": "55555555-5555-4555-8555-555555555555",
+      "artifactVersion": "1",
+      "fileName": "Widget-Pro-1.2.0-rc1-fda-premarket-v1-methods-statement.html",
+      "mediaType": "text/html; charset=utf-8",
+      "size": 4120,
       "digests": [{"alg": "SHA-256", "value": "<64 hex characters>"}]
     },
     {
@@ -375,13 +465,35 @@ The manifest of version 1 of an `FDA_PREMARKET` submission of a component releas
       "fileName": "widget-pro-1.2.0-rc1-build-log.txt",
       "mediaType": "text/plain; charset=utf-8",
       "digests": [{"alg": "SHA-256", "value": "<64 hex characters>"}]
+    },
+    {
+      "part": "CHECK_REPORT",
+      "requirement": "REQUIRED",
+      "outcome": "PRODUCED",
+      "artifact": "55555555-5555-4555-8555-555555555555",
+      "artifactVersion": "1",
+      "fileName": "Widget-Pro-1.2.0-rc1-fda-premarket-v1-check-report.json",
+      "mediaType": "application/json",
+      "size": 18342,
+      "digests": [{"alg": "SHA-256", "value": "<64 hex characters>"}]
+    },
+    {
+      "part": "OVERLAY_SNAPSHOT",
+      "requirement": "REQUIRED",
+      "outcome": "PRODUCED",
+      "artifact": "55555555-5555-4555-8555-555555555555",
+      "artifactVersion": "1",
+      "fileName": "Widget-Pro-1.2.0-rc1-fda-premarket-v1-overlay-snapshot.json",
+      "mediaType": "application/json",
+      "size": 5634,
+      "digests": [{"alg": "SHA-256", "value": "<64 hex characters>"}]
     }
   ]
 }
 ```
 
-Every uuid above is a placeholder. `digests[].value` is written as a placeholder here and is 64 lowercase hex characters in a stored manifest; the digest algorithm label is
-`SHA-256`. `detail` is the server's own text and may differ. A part excluded by the package settings appears as `SKIPPED` with `skipReason` `EXCLUDED_BY_SETTINGS` and no `detail`.
+Every uuid above is a placeholder; in a stored manifest the release SBOM entry's `artifact` is the `artifact` of `releaseSbom`, its `artifactVersion` and `documentVersion` are the `version` of `releaseSbom`, and its `documentSerial` is `urn:uuid:` and the `serial` of `releaseSbom`. `digests[].value`, the `sha256` values and the hex of `build.fingerprint` are written as placeholders here and are 64 lowercase hex characters in a stored manifest; the digest algorithm label is
+`SHA-256`. Sizes, names, instants and the check summary's counts and rows are examples: `checkSummary.rows` holds every row of the readiness check, two are shown, and `checkerVersion`, `verdict` and `score` are the checking engine's, copied unchanged. `detail` is the server's own text and may differ. A part excluded by the package settings appears as `SKIPPED` with `skipReason` `EXCLUDED_BY_SETTINGS` and no `detail`. The release SBOM keeps its stored name in the manifest; the zip names it like the generated files (see [Downloading a version as one zip](#downloading-a-version-as-one-zip)).
 
 The manifest is serialized once, stored verbatim with its sha256, and uploaded as its own document. It carries ReARM's own identifiers, never TEA ids (nothing of a submission has one), and `createdBy` as a user uuid, never a name or an e-mail.
 
@@ -399,6 +511,8 @@ The first is for a user, the second for a FREEFORM or USER key. The answer carri
 ### Downloading a version as one zip
 
 On the release page's Regulatory tab every version of a package has **Download zip**. The zip holds the files of that version as they are pinned, each under a name that starts with the component name, the release version, the kind and the version number: the files for the submission under `fda/`, and under `internal/` the manifest (`manifest.json`), its check file (`manifest.sha256`), the files that are for your own records, the record of review as HTML and as JSON, an index of the zip (`zip-index.json`) and `README.txt`, which names every file and says how to check it. The zip of a version is made each time it is asked for; the pinned files in it are byte for byte the stored ones. `README.txt` is stored with the version too, at Finalize (or, for a version made before ReARM stored READMEs, at its first download), so every download of a version carries the same README.
+
+The version's file table on the package page names each generated file, and the release SBOM, as the zip names it (without its folder), with its size. The manifest keeps the release SBOM's stored name in its `fileName` and gives it no `size`, because the package references that file rather than generating it.
 
 ```
 GET <your ReARM URL>/api/manual/v1/submission/<submission uuid>/version/<version number>/zip

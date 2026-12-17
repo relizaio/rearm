@@ -8,7 +8,8 @@ import gql from 'graphql-tag'
 
 const SUBMISSION_REF_GQL = `row revision source sourceObject`
 
-const SUBMISSION_PART_GQL = `part requirement outcome artifact artifactVersion fileName mediaType size sha256 skipReason detail`
+// FDAW-318: zipEntryName and pinnedSize are the zip's name and size of the file (Pro-only, CE-checked by the canary)
+const SUBMISSION_PART_GQL = `part requirement outcome artifact artifactVersion fileName mediaType size sha256 skipReason detail zipEntryName pinnedSize`
 
 const SUBMISSION_VERSION_GQL = `
     submission

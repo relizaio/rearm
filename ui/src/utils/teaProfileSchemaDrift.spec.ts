@@ -398,6 +398,8 @@ const ceHeadsCanary = () => ceServesSubmissions() && ceFieldOf('Submission', 'la
 // FDAW-230: the release's heads read selects the versions' documentation level, which the CE schema gains with the
 // end-of-board CE sync
 const ceReleaseHeadsCanary = () => ceHeadsCanary() && ceFieldOf('SubmissionVersion', 'documentationLevel')
+    // FDAW-318: and the parts' zip entry name and pinned size
+    && ceFieldOf('SubmissionPart', 'zipEntryName') && ceFieldOf('SubmissionPart', 'pinnedSize')
 // FDAW-173: the draft reads select its acts' reason fields, which the CE schema gains with the end-of-board CE sync
 const ceDraftCanary = () => ceFieldOf('DraftBuild', 'diff') && ceFieldOf('SubmissionDraft', 'changesSinceBuild')
     && ceFieldOf('SubmissionAct', 'previousReasonText')
@@ -485,6 +487,8 @@ describe('SBOM profile, package settings and submission documents (TEA-30) and t
         // Round 4 (D8): the head's acts carry the actor, so the cancelled block can say removed user.
         expect(SUBMISSION_DOCS.SubmissionsOfReleaseGql.loc!.source.body).toMatch(/acts \{[^}]*\bactor actorName\b/)
         expect(validate(ceSchema, SUBMISSION_DOCS.SubmissionsOfReleaseGql).length === 0).toBe(SUBMISSION_CANARIES.SubmissionsOfReleaseGql())
+        // FDAW-318: the parts select the zip's name and size of each file
+        expect(SUBMISSION_DOCS.SubmissionsOfReleaseGql.loc!.source.body).toMatch(/parts \{[^}]*\bzipEntryName pinnedSize\b/)
     })
 
     it.runIf(proSchema)('the offered-kinds read validates against the Pro schema, and SubmissionRefusal has KIND_DISABLED', () => {
