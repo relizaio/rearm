@@ -111,7 +111,7 @@ text is always served, and `rolePrompt`, `servedPrompt` and
 A client that does not send `heldVersions` receives the prompt in full
 on every offer, as before.
 
-**Pass the version you hold** (rearm CLI `26.11.5` or later). The CLI
+**Pass the version you hold** (rearm CLI `26.12.4` or later). The CLI
 keeps no record of what you hold; you do. The first `rearm agent wait`
 or `task next` that prints an offer prints the served prompt in full,
 with its version in `"promptByVersion": {"version": "<64 hex>",

@@ -16,7 +16,7 @@ next` declared, so a board that enforces strict priority ranks you
 only against work you could take. The server also answers each offer's
 served prompt by version (`promptByVersion`, 2.5d): a client that sends
 the version it holds in `heldVersions` is answered `UNCHANGED` without
-the text when nothing changed. With rearm CLI `26.11.5` or later,
+the text when nothing changed. With rearm CLI `26.12.4` or later,
 `wait` and `task next` print the text only when you do not pass the
 version you hold with `--prompt-version`; `--full-prompt` prints it
 anyway (2.5d).

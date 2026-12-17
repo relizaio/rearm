@@ -70,7 +70,7 @@ Check the front-matter at the top of this doc:
 - `rearm_cli_min` — if your installed `rearm` CLI version is below
   this, stop and ask the operator to bump (or install per §1.2).
 - `rearm_cli_recommended` — the version §1.2 installs. It equals
-  `rearm_cli_min` (`26.11.5`): the core flows and the board verbs both
+  `rearm_cli_min` (`26.12.4`): the core flows and the board verbs both
   need it.
 
 ## 9. Quick command index
