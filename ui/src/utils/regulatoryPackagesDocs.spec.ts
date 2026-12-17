@@ -369,4 +369,26 @@ describe('documentation: texts made true again (FDAW-334)', () => {
         expect(exporting).not.toContain('regulatory packages always leave them out')
         expect(attestation).not.toContain('regulatory packages always leave them out')
     })
+
+    it('(h2) round 4: whatever the request asks, and the failed-read sentence', () => {
+        const row = exporting.split('\n').find(l => l.startsWith('| **Include components classified Dev**')) as string
+        const bullet = attestation.split('\n').find(l => l.includes('is left out of the release SBOM ReARM merges')) as string
+        expect(row).toContain('whatever this switch says')
+        expect(row).toContain('nothing is left out: the export lists these components, records no count, and the server logs an error')
+        expect(bullet).toContain('If ReARM cannot read the classifications, nothing is left out and the server logs an error.')
+        expect(exporting).not.toContain('always out of the SBOM')
+        expect(attestation).not.toContain('always out of the SBOM')
+    })
+
+    it('(h2) the root cyclonedx-taxonomy.md row of devClassifiedExcluded', () => {
+        const file = readFileSync(resolve(__dirname, '../../../cyclonedx-taxonomy.md'), 'utf8')
+        const row = file.split('\n').find(l => l.startsWith('| `reliza:export:devClassifiedExcluded`')) as string
+        expect(row).toBeDefined()
+        expect(row).toContain('the SBOM of TEA publications and FDA packages leaves them out whatever the request asks')
+        expect(row).toContain("also a package's VDR part")
+        expect(row).toContain('nothing is left out, this property is absent and the server logs an error')
+        expect(row).not.toContain('always do')
+        expect(row).not.toContain('always out of')
+        expect(file).not.toContain('TEA publications and FDA packages always do')
+    })
 })
