@@ -36,7 +36,7 @@ type: application
 
 version: 1.6.3
 
-appVersion: "26.11.59"
+appVersion: "26.12.43"
 
 dependencies:
 - name: postgresql
