@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('./fetchClient', () => ({ fetchWithAuth: vi.fn(), fetchArrayBufferWithAuth: vi.fn() }))
 
-const { artifactDownloadRef, artifactDownloadUrl, downloadFileName, downloadArtifactFile } = await import('./artifactDownload')
+const { artifactDownloadRef, artifactDownloadUrl, artifactFileName, artifactMediaType, downloadFileName, downloadArtifactFile } = await import('./artifactDownload')
 const { fetchWithAuth } = await import('./fetchClient') as any
 
 const U = '0f8fad5b-d9cb-469f-a165-70867728950e'
@@ -82,5 +82,30 @@ describe('downloadArtifactFile', () => {
         fetchWithAuth.mockResolvedValueOnce({ ok: false, status: 404, statusText: 'Not Found', headers: { get: () => null }, arrayBuffer })
         await expect(downloadArtifactFile('/x')).rejects.toThrow('404')
         expect(arrayBuffer).not.toHaveBeenCalled()
+    })
+})
+
+// The download file name, shared by the release page and the release map.
+describe('artifactFileName', () => {
+    const tags = (t: Record<string, string>) => Object.entries(t).map(([key, value]) => ({ key, value }))
+
+    it('names the augmented BOM download as CycloneDX JSON', () => {
+        expect(artifactFileName({ uuid: U, type: 'BOM', bomFormat: 'SPDX' }, false)).toBe(`${U}-BOM-augmented.cdx.json`)
+        expect(artifactFileName({ uuid: U, type: 'BOM' }, false, '3')).toBe(`${U}-BOM-augmented.v3.cdx.json`)
+    })
+
+    it('names a BOM as uploaded by its format and its media type or file name tag', () => {
+        expect(artifactFileName({ uuid: U, type: 'BOM', tags: tags({ mediaType: 'application/json' }) }, true)).toBe(`${U}-BOM.cdx.json`)
+        expect(artifactFileName({ uuid: U, type: 'BOM', bomFormat: 'SPDX', tags: tags({ fileName: 'sbom.spdx.xml' }) }, true)).toBe(`${U}-BOM.spdx.xml`)
+        expect(artifactFileName({ uuid: U, type: 'BOM', specVersion: 'SPDX_2_3' }, true)).toBe(`${U}-BOM.spdx`)
+        expect(artifactFileName({ uuid: U, type: 'BOM' }, true, 2)).toBe(`${U}-BOM.v2.cdx`)
+    })
+
+    it('names other artifacts by uuid and type, and falls back to the file name tag', () => {
+        expect(artifactFileName({ uuid: U, type: 'VEX' }, true)).toBe(`${U}-VEX`)
+        expect(artifactFileName({ uuid: U }, true)).toBe(`${U}-artifact`)
+        expect(artifactFileName({ uuid: U, type: 'null', tags: tags({ fileName: 'x.json' }) }, true)).toBe('x.json')
+        expect(artifactMediaType({ uuid: U, tags: tags({ mediaType: 'text/plain' }) })).toBe('text/plain')
+        expect(artifactMediaType({ uuid: U })).toBeUndefined()
     })
 })
