@@ -48,6 +48,7 @@ describe('Upgrading to the FDA premarket workflow release (FDAW-335)', () => {
     it('3. carries the wire names, refusal texts and enum constants', () => {
         for (const w of ['fdaSbomProfile', 'sbomRecipe', 'fdaProfile', 'recipeStatus', 'MedicalDeviceProfileStatus',
             'MedicalDeviceRecipeStatus', 'ORG_FDA_PROFILE', 'includeDevClassifiedComponents', 'permissions: required',
+            'External (TEA) keys are unchanged: a left-out list still removes their grants.',
             'must be the organization', '.scope: required', 'permissionType', 'UNCONTROLLED_RISK_CONFLICT', 'PERSON_DECISION_REQUIRED',
             'JUSTIFICATION_REQUIRED', 'CHANGE_DRAFT_REASON', 'CHANGE_DRAFT_DOCUMENTATION_LEVEL', 'CLASSIFICATION',
             'METHODS_STATEMENT', 'OVERLAY_SNAPSHOT',
