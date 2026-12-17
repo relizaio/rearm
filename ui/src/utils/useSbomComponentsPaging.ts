@@ -2,6 +2,7 @@ import { ref, type Ref } from 'vue'
 import { loadSbomComponentsPage } from './sbomComponentsQuery'
 import type { DriftFallbackClient } from './graphqlDriftFallback'
 import type { SupportAttestationFilter } from './sbomComponentsQuery'
+import type { SupportGapFilterInput } from './supportGaps'
 
 /**
  * Paging + filtering state for a release's SBOM component list.
@@ -44,6 +45,12 @@ export interface SbomComponentsPaging {
      */
     appliedFilter: Ref<SupportAttestationFilter>
     appliedSearch: Ref<string>
+    /** FDAW-22: the gap group the controls ask for, and the one (with its label) the rows on screen were fetched with. */
+    gap: Ref<SupportGapFilterInput | null>
+    appliedGap: Ref<SupportGapFilterInput | null>
+    appliedGapLabel: Ref<string | null>
+    showGap: (gap: SupportGapFilterInput, attestation: SupportAttestationFilter, label: string) => void
+    clearGap: () => void
     load: (force?: boolean) => Promise<void>
     loadMore: () => Promise<void>
     onFilterChange: () => void
@@ -78,6 +85,10 @@ export function useSbomComponentsPaging (deps: SbomComponentsPagingDeps): SbomCo
     const searchInput = ref('')
     const appliedFilter: Ref<SupportAttestationFilter> = ref('ALL')
     const appliedSearch = ref('')
+    const gap: Ref<SupportGapFilterInput | null> = ref(null)
+    const gapLabel: Ref<string | null> = ref(null)
+    const appliedGap: Ref<SupportGapFilterInput | null> = ref(null)
+    const appliedGapLabel: Ref<string | null> = ref(null)
 
     let cursor: string | null = null
     let seq = 0
@@ -102,9 +113,11 @@ export function useSbomComponentsPaging (deps: SbomComponentsPagingDeps): SbomCo
         loading.value = true
         const reqFilter = filter.value
         const reqSearch = searchInput.value
+        const reqGap = gap.value
+        const reqGapLabel = gapLabel.value
         try {
             const page = await loadSbomComponentsPage(deps.client, releaseUuid, {
-                attestation: reqFilter, search: reqSearch, limit: pageSize
+                attestation: reqFilter, search: reqSearch, limit: pageSize, gap: reqGap
             })
             if (stale(mySeq, releaseUuid)) return
             items.value = page.items
@@ -113,6 +126,8 @@ export function useSbomComponentsPaging (deps: SbomComponentsPagingDeps): SbomCo
             hasMore.value = page.hasMore
             appliedFilter.value = reqFilter
             appliedSearch.value = reqSearch
+            appliedGap.value = reqGap
+            appliedGapLabel.value = reqGapLabel
             loaded.value = true
             failed.value = false
             if (deps.onDataReplaced) deps.onDataReplaced()
@@ -128,6 +143,8 @@ export function useSbomComponentsPaging (deps: SbomComponentsPagingDeps): SbomCo
             loaded.value = true
             appliedFilter.value = reqFilter
             appliedSearch.value = reqSearch
+            appliedGap.value = reqGap
+            appliedGapLabel.value = reqGapLabel
             deps.onError(err?.message || String(err))
         } finally {
             if (!stale(mySeq, releaseUuid)) loading.value = false
@@ -145,7 +162,7 @@ export function useSbomComponentsPaging (deps: SbomComponentsPagingDeps): SbomCo
         try {
             const page = await loadSbomComponentsPage(deps.client, releaseUuid, {
                 attestation: appliedFilter.value, search: appliedSearch.value,
-                limit: pageSize, after
+                limit: pageSize, after, gap: appliedGap.value
             })
             if (stale(mySeq, releaseUuid)) return
             items.value = items.value.concat(page.items)
@@ -177,6 +194,28 @@ export function useSbomComponentsPaging (deps: SbomComponentsPagingDeps): SbomCo
         debounceTimer = setTimeout(() => { debounceTimer = null; reloadFromStart() }, debounceMs)
     }
 
+    /**
+     * FDAW-22 3.6 item 3a: the list under one gap group, in one step and one reload from the start: the search
+     * debounce cancelled and the search box cleared, the attestation filter set (UNATTESTED for a SUPPORT_DATA
+     * missing group, ALL otherwise, so the total is the group's count), the gap and its label set.
+     */
+    function showGap (next: SupportGapFilterInput, attestation: SupportAttestationFilter, label: string): void {
+        cancelDebounce()
+        searchInput.value = ''
+        filter.value = attestation
+        gap.value = next
+        gapLabel.value = label
+        reloadFromStart()
+    }
+
+    /** Drops the gap and reloads from the start; the attestation filter and the search stay as they are. */
+    function clearGap (): void {
+        cancelDebounce()
+        gap.value = null
+        gapLabel.value = null
+        reloadFromStart()
+    }
+
     function cancelDebounce (): void {
         if (debounceTimer) {
             clearTimeout(debounceTimer)
@@ -198,6 +237,11 @@ export function useSbomComponentsPaging (deps: SbomComponentsPagingDeps): SbomCo
         failed.value = false
         appliedFilter.value = filter.value
         appliedSearch.value = searchInput.value
+        // a group belongs to the release it was read on
+        gap.value = null
+        gapLabel.value = null
+        appliedGap.value = null
+        appliedGapLabel.value = null
     }
 
     function dispose (): void {
@@ -210,6 +254,7 @@ export function useSbomComponentsPaging (deps: SbomComponentsPagingDeps): SbomCo
     return {
         items, totalCount, hasMore, loading, loadingMore, loaded, failed,
         filter, searchInput, appliedFilter, appliedSearch,
+        gap, appliedGap, appliedGapLabel, showGap, clearGap,
         load, loadMore, onFilterChange, onSearchInput, reset, dispose
     }
 }

@@ -135,10 +135,13 @@ import {
     ruleFieldOptions, ruleFormOf, ruleFormProblems, ruleValueText, ruleVariables, saveRule, setRuleStatus,
     supportJustificationMissing, type OverlayRule
 } from '@/utils/overlayRules'
+import type { RuleRoutePrefill } from '@/utils/supportGaps'
 
 const props = defineProps<{
     orgUuid: string
     canWriteOrg: boolean
+    // FDAW-22 3.6 item 7: a Make a rule from the Gaps view opens the create form once with this matcher
+    prefill?: RuleRoutePrefill | null
 }>()
 
 const rules = ref<OverlayRule[]>([])
@@ -183,6 +186,22 @@ async function load () {
     }
 }
 watch(() => props.orgUuid, () => load(), { immediate: true })
+
+// Once per prefill, after the rules have loaded and only for a caller with organization write (otherwise ignored).
+// Name and value stay empty: the person names the rule and chooses its value.
+let prefilledFrom = ''
+watch(() => [props.prefill, loaded.value, props.canWriteOrg] as const, () => {
+    const p = props.prefill
+    if (!p || !loaded.value || !props.canWriteOrg) return
+    const key = JSON.stringify(p)
+    if (key === prefilledFrom) return
+    prefilledFrom = key
+    openCreate()
+    form.field = p.field
+    form.matcherForm = p.form
+    form.matcherType = p.type
+    form.matcherNamespace = p.form === 'NAMESPACE' ? p.namespace : ''
+}, { immediate: true })
 
 function openCreate () {
     if (!props.canWriteOrg) return
