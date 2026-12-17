@@ -8,7 +8,8 @@ import gql from 'graphql-tag'
 
 const SUBMISSION_REF_GQL = `row revision source sourceObject`
 
-const SUBMISSION_PART_GQL = `part requirement outcome artifact artifactVersion fileName mediaType size sha256 skipReason detail`
+// FDAW-318: zipEntryName and pinnedSize are the zip's name and size of the file (Pro-only, CE-checked by the canary)
+const SUBMISSION_PART_GQL = `part requirement outcome artifact artifactVersion fileName mediaType size sha256 skipReason detail zipEntryName pinnedSize`
 
 const SUBMISSION_VERSION_GQL = `
     submission
@@ -91,7 +92,8 @@ const DRAFT_JOB_GQL = `state requestedAt requestedBy { actor actorName } started
 
 const DRAFT_DIFF_GQL = `baseline { submission version } added { identity name version } addedCount removed { identity name version } removedCount
     changed { identity name fromVersion toVersion } changedCount supportChanged { key property } supportChangedCount findingsCompared
-    findingsAdded { vulnerabilityId affectedRef } findingsAddedCount findingsRemoved { vulnerabilityId affectedRef } findingsRemovedCount`
+    findingsAdded { vulnerabilityId affectedRef } findingsAddedCount findingsRemoved { vulnerabilityId affectedRef } findingsRemovedCount
+    valuesCompared valuesChanged { key field before after } valuesChangedCount`
 
 const DRAFT_GQL = `uuid org release component kind submission state revision plannedSubmission plannedVersion startedAt
     startedBy { actor actorName } reasonCategory reasonText replaces { submission version } job { ${DRAFT_JOB_GQL} }

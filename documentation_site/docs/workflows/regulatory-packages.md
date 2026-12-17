@@ -42,9 +42,11 @@ The build records whether it was a preview, and the stamp follows that record, n
 | `NARRATIVE` | `REQUIRED` | `INCLUDE` | `cover-summary.html` | `text/html; charset=utf-8` | The cover summary: the release's own, else the organization's template, as print-ready HTML. A version made before this release holds it as `narrative.txt`. |
 | `SUPPORT_ADDENDUM` | `REQUIRED` | `INCLUDE` | `support-addendum.csv` | `text/csv; charset=utf-8` | The software support addendum |
 | `MISSING_INFORMATION` | `REQUIRED` | `INCLUDE` | `missing-information.html` | `text/html; charset=utf-8` | The justification for missing SBOM information: each component of the package SBOM whose end-of-support date or hash is given as a justified unknown, and the reason; for a missing hash, the manufacturer's explanation; and, where ReARM linked components that the SBOM gave no dependency relationship, the node whose dependency structure was not determined. Generated from that SBOM and the hash explanations recorded in ReARM. |
+| `METHODS_STATEMENT` | `REQUIRED` | `INCLUDE` | `methods-statement.html` | `text/html; charset=utf-8` | The SBOM methods statement: the recipe the SBOM was built with, the counts the SBOM records of what the merge and ReARM's export left out or changed, and how the values ReARM added were filled, with bulk entries labelled |
 | `DEVICE_SUPPORT_STATEMENT` | `OPTIONAL` | `EXCLUDE` | `device-support-statement.html` | `text/html; charset=utf-8` | The device software support statement; product releases only |
 | `RAW_ARTIFACTS` | `OPTIONAL` | `EXCLUDE` | no file | - | References to the release's own artifacts of the chosen artifact types |
 | `CHECK_REPORT` | `REQUIRED` | `INCLUDE` | `check-report.json` | `application/json` | The readiness check of the release SBOM the build pinned: the pin, the counts of components without an identifier and of those that may be described as vendored, the dependency links ReARM inferred, and the checking engine's report. For your own records: the zip puts it under `internal/`, not `fda/`. The UI calls it **Check report** |
+| `OVERLAY_SNAPSHOT` | `REQUIRED` | `INCLUDE` | `overlay-snapshot.json` | `application/json` | The value snapshot, in `internal/`: the values ReARM holds for the components of the version's SBOM, of these kinds: level of support, party and lifecycle milestones, justified unknowns, supplier, licence, description and classification set by a person or an organization rule, and hashes from a package registry; each with its source and whether the SBOM carries it. Not in it: the free text of an end-of-support unknown, milestone notes, the origin and the recorded name and version of a vendored component, and the properties ReARM derives from these values. The next version's draft compares with it |
 
 A required part cannot be excluded. A required part that produces nothing refuses the act; an optional one is recorded as `SKIPPED` with its reason: `NOT_APPLICABLE`, `NO_CONTENT` or `EXCLUDED_BY_SETTINGS`.
 
@@ -54,11 +56,11 @@ Every generated file is named `<stem>-<suffix>`, with the stem `<component name>
 
 ## The documents
 
-No part is a PDF: the addendum is CSV, and the statement and the vulnerability assessment summary are HTML, by operator decision, and ReARM renders no PDF. The package page can hand a version's statement or summary to the browser's print dialog (see [Printing the statement and the summary](#printing-the-statement-and-the-summary)); a PDF saved there is made by the browser and is not a part.
+No part is a PDF: the addendum is CSV, and the statement, the vulnerability assessment summary, the cover summary, the justification for missing SBOM information and the SBOM methods statement are HTML, by operator decision, and ReARM renders no PDF. The package page can hand each of these documents of a version to the browser's print dialog (see [Printing the statement and the summary](#printing-the-statement-and-the-summary)); a PDF saved there is made by the browser and is not a part.
 
 ### The support addendum
 
-The file is titled "FDA software support addendum". A header block (the device, the release, the support window, the counts and a note that the SBOM's support properties are worked out from ReARM's records and are not the attestation) comes first, then the ten columns Component, Version, PURL, Level of support, End of support, Justification, Attestation state, Last assessed, Source and Asserted by, with one row per listed component (see below) in a fixed order (display name lower-cased, version, purl, then uuid), so the same data renders the same bytes. An empty release renders its header and the column row. Source says how the level of support was recorded (for example `manual`, with ` (bulk)` when a bulk act wrote it), followed by `; justification` or `; bulk justification` when the end of support is a justified unknown. Attestation state says `attested`, or `attested (bulk entry)` when a bulk act wrote the level or the justified unknown. Asserted by names the user who asserted the level of support, followed by `; justification: ` and a second name when another user justified the unknown. No attestation note or party is in the file. How the levels of support, end-of-support dates, vendored component descriptions and hash justifications are recorded is on the [SBOM Support Attestation](./sbom-support-attestation) page.
+The file is titled "FDA software support addendum". A header block (the device, the release, the support window, the counts and a note that the SBOM's support properties are worked out from ReARM's records and are not the attestation) comes first, then the ten columns Component, Version, PURL, Level of support, End of support, Justification, Attestation state, Last assessed, Source and Asserted by, with one row per listed component (see below) in a fixed order (display name lower-cased, version, purl, then uuid), so the same data renders the same bytes. An empty release renders its header and the column row. Source says how the level of support was recorded (for example `manual`, with ` (bulk)` when a bulk act wrote it, or `rule <name> v<version>` when an organization's support rule wrote it, with the name the rule had then), followed by `; justification` or `; bulk justification` when the end of support is a justified unknown. Attestation state says `attested`, or `attested (bulk entry)` when a bulk act wrote the level or the justified unknown. Asserted by names the user who asserted the level of support, followed by `; justification: ` and a second name when another user justified the unknown. No attestation note or party is in the file. How the levels of support, end-of-support dates, vendored component descriptions and hash justifications are recorded is on the [SBOM Support Attestation](./sbom-support-attestation) page.
 
 The file is RFC 4180 CSV with a UTF-8 byte order mark first (a parser strips U+FEFF) and CRLF line ends; the quoting rule is the one the UI's addendum download uses. A cell whose first character is `=`, `+`, `-`, `@`, TAB or CR gets one apostrophe before it, so a spreadsheet never evaluates it. The server-rendered file also puts one apostrophe before such a character when it follows a `;` or a line break inside a cell, so a bulleted or indented line of a multi-line justification shows `'-` in every reader.
 
@@ -89,6 +91,10 @@ When the draft states an FDA documentation level, the cover summary and the miss
 ### The missing-information justification
 
 The "Justification for missing SBOM information" lists each component of the package SBOM whose end-of-support date or hash is given as a justified unknown, grouped by reason, with counts read the way the readiness check counts them, and the number of components that have a hash. It prints the reason code's text and, for a missing hash, the Explanation entered with the hash justification (never the audit Reason); the free text of an end-of-support justification is not printed. A hash justification with the reason Other and no Explanation, or one whose record changed during the build, refuses the build; so does an Explanation over 512 characters or holding a control character or a URL credential. The reason code `PUBLISHED_HASH_NOT_CAPTURED` ("the package registry publishes a hash for this component; the SBOM of the build did not record it") is the one for a component from npm, PyPI, Maven Central, NuGet, crates.io or another registry that publishes hashes, when the build SBOM did not record the hash. When ReARM linked components that the SBOM gave no dependency relationship under the node that holds them, the document ends with a section "Dependency relationships not determined" that names that node (or, when the SBOM records no node, says the components were linked under the node that holds them) and says its dependency structure was not determined; the package SBOM states the same with a compositions entry, aggregate unknown, and readiness shows the dependency relationships row as a review item.
+
+### The SBOM methods statement
+
+The "SBOM methods statement" says how the package SBOM was made, in three sections. How the SBOM was built names the SBOM recipe and where it is set (ReARM's built-in recipe, or a recipe set for the organization, the product or a perspective, with its revision) and each setting of the recipe that decides how the SBOM is built. What was left out or changed gives the counts the merge and ReARM's export recorded in the SBOM's metadata, each under its property name: development tools, components with scope optional or excluded, file components, personal data, local paths, credentials, dependency entries naming no component, components linked under the root, and component releases without an SBOM; a count that is not in the SBOM says why, or "not recorded". It also counts two records the merge wrote on the components concerned, with how many components carry them: licence expressions the merge dropped in favour of the licence kept (reliza:license:dropped), and uploaded roots it folded into a release's component (reliza:export:foldedRoot). The counts come from those records, not from a count made when the statement is written, and the components left out are not listed. The SBOM's other records, such as its signature records and the version it displays, describe the document and are not listed. Known unknowns and how values were filled counts the components of the SBOM, the levels of support by how they were recorded (one by one, in bulk, by an organization rule, from a supplier's SBOM or enrichment), the justified unknowns (the same counts as the missing-information justification, with those entered in bulk labelled), and the suppliers, licences and descriptions set in ReARM, with each rule that set values by its name and version. It counts only values the SBOM carries: a supplier from an organization rule is not used where the uploaded SBOM names a supplier, and is counted on a line of its own. It ends with how ReARM's values and the uploaded SBOM's are combined: a supplier, licence or description a person entered replaces the uploaded one; a supplier from a rule only fills an empty one; support data and lifecycle milestones replace the uploaded ones; registry hashes are added only where there is no hash.
 
 ### Hashes from package registries
 
@@ -226,7 +232,7 @@ Once a version is sent, the state reads with its dates and number: "Sent to FDA 
 #### Drafting a package in the UI
 
 - **Start draft** asks for a reason: "First version" for a kind without a submission; otherwise a response to an FDA request, a correction or other, with a reason text. An earlier Final or Sent version of another release of the component can be named as the one this version replaces (optional). A kind whose package carries the cover summary asks for the release's own cover summary first: the organization default is shown read-only as a starting point, and the prompt does not continue while the text is the organization default unchanged. The first rebuild is requested at once.
-- **The draft card** shows the draft's state, who started it and why, the rebuild job (requested, running, built or failed, with the failure text), and, once built, the contents (each part with its size, SHA-256 and a download named by the server), the release SBOM version it pins, and what changed against the previous version (components added, removed or with a changed version, support changes, findings). Once the job stands at built, **Download draft zip** gives the draft's files as one zip with a draft mark (see [Downloading a draft as a zip](#downloading-a-draft-as-a-zip)); a file downloaded from the contents table is the stored file, without a draft mark. The page reads a rebuild in progress every 5 seconds for up to 15 minutes, then every 30 seconds.
+- **The draft card** shows the draft's state, who started it and why, the rebuild job (requested, running, built or failed, with the failure text), and, once built, the contents (each part with its size, SHA-256 and a download named by the server), the release SBOM version it pins, and what changed against the previous version (components added, removed or with a changed version, support changes, findings, and value changes: the values ReARM applied to the SBOM that differ from the previous version's value snapshot, such as a supplier, a level of support or its source, a rule version or a milestone; "values not compared" when the previous version has no value snapshot). Once the job stands at built, **Download draft zip** gives the draft's files as one zip with a draft mark (see [Downloading a draft as a zip](#downloading-a-draft-as-a-zip)); a file downloaded from the contents table is the stored file, without a draft mark. The page reads a rebuild in progress every 5 seconds for up to 15 minutes, then every 30 seconds.
 - **Readiness** is checked at each rebuild: the release SBOM the draft pins is checked against the FDA expectations once, and the result is kept with the build as the **Check report** part. The draft card lists one row per check: the ten SBOM checks (SBOM author, SBOM timestamp, supplier name, component name, component version, component hash, unique identifier, dependency relationships, level of support, end-of-support date), vendored code described, the cover summary, every finding assessed and the known exploited (KEV) findings assessed, which must be fixed, and the device support dates, the optional parts left out, known exploited findings that affect the device and support claims that disagree (actively maintained with the end-of-support reason "community project, no support commitment"), which are for review. An SBOM check that the engine passes while no component meets it (it rests on justifications alone, or there is nothing to check) is shown as a review row, not a pass, and a Final version's check summary counts it under review. Confirm and Finalize are refused while a must-fix row is open ("must-fix items open", with each row's text) or while readiness could not be checked for the build (rebuild the draft; a build made before readiness was checked needs one rebuild). Fix the rows, then rebuild the draft: Confirm and Finalize are refused when, after the draft was built, a finding of the release was added or removed or its reported state changed, an assessment of one was saved, a finding became known exploited, or the KEV catalog in use changed or synchronized for the first time. A withdrawn residual risk conclusion counts as missing: an exploitable finding whose conclusion was withdrawn fails the every finding assessed row until a conclusion is recorded again (see [Withdrawing a residual risk conclusion](./auditing-findings#withdrawing-a-residual-risk-conclusion)). A row with a button opens the screen that fixes it; a must-fix row without a button is corrected in the SBOM uploaded to the release or, for a product, to the component release that carries the entry, unless its text names another place. The rows and when each passes are listed in [Readiness rules](./readiness-rules); a Final version's check summary names the rule set that judged it. For the rows that page is the authority: where this paragraph and the list differ, the list is right. The optional-parts row lists each optional part the package does not hold and why: left out by the package settings, or the part's own reason, such as no inventory artifact of the selected types.
 - **The banner** says "Not built yet", "Inputs unchanged", or how many changes there are since the build, with what moved in words (for example "cover summary changed" or "files of a release changed"), never the identifiers behind them.
 - **Greyed buttons** say why on hover: Confirm and Finalize while a rebuild is in progress or the inputs changed since the build ("Rebuild first"), Discard while a rebuild is requested, Finalize for the person who confirmed when a second confirmer is required, below Assembled, or when the package already has the version the draft planned. When Finalize or Confirm is off, the card says why under the buttons.
@@ -252,17 +258,22 @@ The organization's **Submissions** page (left navigation, shown while FDA premar
 
 Every version has a manifest, a JSON document with these fields in this order, a field that is null left out:
 
-- `manifestVersion` (1), `submission`, `version`, `kind`, `createdDate`, `createdBy` (a user uuid, never a name or an e-mail), `reason`;
+- `manifestVersion` (2), `submission`, `version`, `kind`, `createdDate`, `createdBy` (a user uuid, never a name or an e-mail), `reason`;
 - `organization`, `organizationName`, `component`, `componentName`, `componentType`, `release`, `releaseVersion`, `releaseIdentifiers` (`idType:idValue`, in the release's order);
 - `settings` (`row`, `revision`, `source`, `sourceObject`): the package settings row used;
 - `sbomProfile` (`name`, `row`, `revision`, `source`, `sourceObject`): the SBOM profile used, with no `row` and revision 0 for the built-in; `sourceObject` of either is absent for an ORGANIZATION or DEFAULT source;
-- `parts`, a list of entries (`part`, `requirement`, `outcome`, `artifact`, `artifactVersion`, `fileName`, `mediaType`, `size`, `digests` of `alg` and `value`, `skipReason`, `detail`): one entry per `PRODUCED` part, one entry per referenced artifact of a `REFERENCED` `RAW_ARTIFACTS` part (the `part` value repeats), one entry per `SKIPPED` part with no artifact, no size and no digest. `artifactVersion` is a string (`"1"` for a generated document), and `size` an integer on `PRODUCED` entries only.
+- `releaseSbom` (`serial`, `version`, `sha256`, `artifact`): the release SBOM the version pins;
+- `build` (`fingerprint`, `builtAt`, `closure`, `requestedBy`, `requestedByName`, `preview`): the draft build the version was finalized from, with the releases it read (`closure`) and who asked for it; `preview` is `true` when the build was stamped PREVIEW and absent otherwise;
+- `confirmations`, a list of entries (`actor`, `actorName`, `actorEmail`, `capacity`, `confirmedAt`, `statementVersion`): the person who finalized as `AUTHOR`, or, when a second confirmer is required, the person who confirmed as `AUTHOR` and the person who finalized as `SECOND_CONFIRMER`;
+- `checkSummary` (`checkerVersion`, `ruleSetVersion`, `profile`, `ranAt`, `verdict`, `score`, `passed`, `passedWithJustified`, `failed`, `review`, `rows` of `rule`, `severity`, `outcome`, `count` and `justified`, and `releaseSbom`): the readiness check that judged the version, every row in rule order (see [Readiness rules](./readiness-rules));
+- `newVersionReason` (the reason category, for example `FIRST_VERSION`), `replaces` and `replacesVersion` (the submission and the version number a replacement replaces);
+- `parts`, a list of entries (`part`, `requirement`, `outcome`, `artifact`, `artifactVersion`, `fileName`, `mediaType`, `size`, `digests` of `alg` and `value`, `documentSerial`, `documentVersion`, `skipReason`, `detail`): one entry per `PRODUCED` part, one entry for the release SBOM (`AGGREGATE_SBOM`, `REFERENCED`), one entry per referenced artifact of a `REFERENCED` `RAW_ARTIFACTS` part (the `part` value repeats), one entry per `SKIPPED` part with no artifact, no size and no digest. `artifactVersion` is a string (`"1"` for a generated document, the release SBOM's document version for the release SBOM), and `size` an integer on `PRODUCED` entries only: a `REFERENCED` entry keeps the file's stored name in `fileName` and has no `size`. `documentSerial` and `documentVersion` name the document identity of the release SBOM, the VDR and the VEX.
 
-The manifest of version 1 of an `FDA_PREMARKET` submission of a component release, with package settings stored at the organization that include the statement and the raw artifacts:
+The manifest of version 1 of an `FDA_PREMARKET` submission of a component release, with package settings stored at the organization that include the statement and the raw artifacts, finalized without a second confirmer:
 
 ```json
 {
-  "manifestVersion": 1,
+  "manifestVersion": 2,
   "submission": "55555555-5555-4555-8555-555555555555",
   "version": 1,
   "kind": "FDA_PREMARKET",
@@ -283,21 +294,69 @@ The manifest of version 1 of an `FDA_PREMARKET` submission of a component releas
     "source": "ORGANIZATION"
   },
   "sbomProfile": {
-    "name": "default",
+    "name": "fda",
     "revision": 0,
     "source": "DEFAULT"
   },
+  "releaseSbom": {
+    "serial": "55555555-5555-4555-8555-555555555555",
+    "version": 3,
+    "sha256": "<64 hex characters>",
+    "artifact": "55555555-5555-4555-8555-555555555555"
+  },
+  "build": {
+    "fingerprint": "sha256:<64 hex characters>",
+    "builtAt": "2026-10-20T11:40:00Z",
+    "closure": ["55555555-5555-4555-8555-555555555555"],
+    "requestedBy": "55555555-5555-4555-8555-555555555555",
+    "requestedByName": "Dana Example",
+    "preview": true
+  },
+  "confirmations": [
+    {
+      "actor": "55555555-5555-4555-8555-555555555555",
+      "actorName": "Dana Example",
+      "actorEmail": "dana@example.com",
+      "capacity": "AUTHOR",
+      "confirmedAt": "2026-10-20T12:00:00Z",
+      "statementVersion": 1
+    }
+  ],
+  "checkSummary": {
+    "checkerVersion": "<engine name and version>",
+    "ruleSetVersion": "<rule set number>",
+    "profile": "fda-premarket",
+    "ranAt": "2026-10-20T11:40:00Z",
+    "verdict": "<engine verdict>",
+    "score": 90,
+    "passed": 9,
+    "passedWithJustified": 1,
+    "failed": 0,
+    "review": 0,
+    "rows": [
+      {"rule": "SBOM_AUTHOR", "severity": "MUST_FIX", "outcome": "PASS", "count": 1},
+      {"rule": "SBOM_SUPPLIER", "severity": "MUST_FIX", "outcome": "PASS", "count": 214, "justified": 3}
+    ],
+    "releaseSbom": {
+      "serial": "55555555-5555-4555-8555-555555555555",
+      "version": 3,
+      "sha256": "<64 hex characters>",
+      "artifact": "55555555-5555-4555-8555-555555555555"
+    }
+  },
+  "newVersionReason": "FIRST_VERSION",
   "parts": [
     {
       "part": "AGGREGATE_SBOM",
       "requirement": "REQUIRED",
-      "outcome": "PRODUCED",
+      "outcome": "REFERENCED",
       "artifact": "55555555-5555-4555-8555-555555555555",
-      "artifactVersion": "1",
-      "fileName": "Widget-Pro-1.2.0-rc1-fda-premarket-v1-aggregate.cdx.json",
+      "artifactVersion": "3",
+      "fileName": "Widget Pro-1.2.0-rc1-fda-tea-aggregate.cdx.json",
       "mediaType": "application/vnd.cyclonedx+json",
-      "size": 48213,
-      "digests": [{"alg": "SHA-256", "value": "<64 hex characters>"}]
+      "digests": [{"alg": "SHA-256", "value": "<64 hex characters>"}],
+      "documentSerial": "urn:uuid:55555555-5555-4555-8555-555555555555",
+      "documentVersion": 3
     },
     {
       "part": "VDR",
@@ -308,7 +367,9 @@ The manifest of version 1 of an `FDA_PREMARKET` submission of a component releas
       "fileName": "Widget-Pro-1.2.0-rc1-fda-premarket-v1-vdr.cdx.json",
       "mediaType": "application/vnd.cyclonedx+json",
       "size": 9120,
-      "digests": [{"alg": "SHA-256", "value": "<64 hex characters>"}]
+      "digests": [{"alg": "SHA-256", "value": "<64 hex characters>"}],
+      "documentSerial": "urn:uuid:55555555-5555-4555-8555-555555555555",
+      "documentVersion": 1
     },
     {
       "part": "VEX",
@@ -319,6 +380,19 @@ The manifest of version 1 of an `FDA_PREMARKET` submission of a component releas
       "fileName": "Widget-Pro-1.2.0-rc1-fda-premarket-v1-vex-statements.cdx.json",
       "mediaType": "application/vnd.cyclonedx+json",
       "size": 2210,
+      "digests": [{"alg": "SHA-256", "value": "<64 hex characters>"}],
+      "documentSerial": "urn:uuid:55555555-5555-4555-8555-555555555555",
+      "documentVersion": 1
+    },
+    {
+      "part": "VULNERABILITY_ASSESSMENT",
+      "requirement": "REQUIRED",
+      "outcome": "PRODUCED",
+      "artifact": "55555555-5555-4555-8555-555555555555",
+      "artifactVersion": "1",
+      "fileName": "Widget-Pro-1.2.0-rc1-fda-premarket-v1-vulnerability-assessment.html",
+      "mediaType": "text/html; charset=utf-8",
+      "size": 6045,
       "digests": [{"alg": "SHA-256", "value": "<64 hex characters>"}]
     },
     {
@@ -341,6 +415,28 @@ The manifest of version 1 of an `FDA_PREMARKET` submission of a component releas
       "fileName": "Widget-Pro-1.2.0-rc1-fda-premarket-v1-support-addendum.csv",
       "mediaType": "text/csv; charset=utf-8",
       "size": 3306,
+      "digests": [{"alg": "SHA-256", "value": "<64 hex characters>"}]
+    },
+    {
+      "part": "MISSING_INFORMATION",
+      "requirement": "REQUIRED",
+      "outcome": "PRODUCED",
+      "artifact": "55555555-5555-4555-8555-555555555555",
+      "artifactVersion": "1",
+      "fileName": "Widget-Pro-1.2.0-rc1-fda-premarket-v1-missing-information.html",
+      "mediaType": "text/html; charset=utf-8",
+      "size": 2875,
+      "digests": [{"alg": "SHA-256", "value": "<64 hex characters>"}]
+    },
+    {
+      "part": "METHODS_STATEMENT",
+      "requirement": "REQUIRED",
+      "outcome": "PRODUCED",
+      "artifact": "55555555-5555-4555-8555-555555555555",
+      "artifactVersion": "1",
+      "fileName": "Widget-Pro-1.2.0-rc1-fda-premarket-v1-methods-statement.html",
+      "mediaType": "text/html; charset=utf-8",
+      "size": 4120,
       "digests": [{"alg": "SHA-256", "value": "<64 hex characters>"}]
     },
     {
@@ -369,13 +465,35 @@ The manifest of version 1 of an `FDA_PREMARKET` submission of a component releas
       "fileName": "widget-pro-1.2.0-rc1-build-log.txt",
       "mediaType": "text/plain; charset=utf-8",
       "digests": [{"alg": "SHA-256", "value": "<64 hex characters>"}]
+    },
+    {
+      "part": "CHECK_REPORT",
+      "requirement": "REQUIRED",
+      "outcome": "PRODUCED",
+      "artifact": "55555555-5555-4555-8555-555555555555",
+      "artifactVersion": "1",
+      "fileName": "Widget-Pro-1.2.0-rc1-fda-premarket-v1-check-report.json",
+      "mediaType": "application/json",
+      "size": 18342,
+      "digests": [{"alg": "SHA-256", "value": "<64 hex characters>"}]
+    },
+    {
+      "part": "OVERLAY_SNAPSHOT",
+      "requirement": "REQUIRED",
+      "outcome": "PRODUCED",
+      "artifact": "55555555-5555-4555-8555-555555555555",
+      "artifactVersion": "1",
+      "fileName": "Widget-Pro-1.2.0-rc1-fda-premarket-v1-overlay-snapshot.json",
+      "mediaType": "application/json",
+      "size": 5634,
+      "digests": [{"alg": "SHA-256", "value": "<64 hex characters>"}]
     }
   ]
 }
 ```
 
-Every uuid above is a placeholder. `digests[].value` is written as a placeholder here and is 64 lowercase hex characters in a stored manifest; the digest algorithm label is
-`SHA-256`. `detail` is the server's own text and may differ. A part excluded by the package settings appears as `SKIPPED` with `skipReason` `EXCLUDED_BY_SETTINGS` and no `detail`.
+Every uuid above is a placeholder; in a stored manifest the release SBOM entry's `artifact` is the `artifact` of `releaseSbom`, its `artifactVersion` and `documentVersion` are the `version` of `releaseSbom`, and its `documentSerial` is `urn:uuid:` and the `serial` of `releaseSbom`. `digests[].value`, the `sha256` values and the hex of `build.fingerprint` are written as placeholders here and are 64 lowercase hex characters in a stored manifest; the digest algorithm label is
+`SHA-256`. Sizes, names, instants and the check summary's counts and rows are examples: `checkSummary.rows` holds every row of the readiness check, two are shown, and `checkerVersion`, `verdict` and `score` are the checking engine's, copied unchanged. `detail` is the server's own text and may differ. A part excluded by the package settings appears as `SKIPPED` with `skipReason` `EXCLUDED_BY_SETTINGS` and no `detail`. The release SBOM keeps its stored name in the manifest; the zip names it like the generated files (see [Downloading a version as one zip](#downloading-a-version-as-one-zip)).
 
 The manifest is serialized once, stored verbatim with its sha256, and uploaded as its own document. It carries ReARM's own identifiers, never TEA ids (nothing of a submission has one), and `createdBy` as a user uuid, never a name or an e-mail.
 
@@ -393,6 +511,8 @@ The first is for a user, the second for a FREEFORM or USER key. The answer carri
 ### Downloading a version as one zip
 
 On the release page's Regulatory tab every version of a package has **Download zip**. The zip holds the files of that version as they are pinned, each under a name that starts with the component name, the release version, the kind and the version number: the files for the submission under `fda/`, and under `internal/` the manifest (`manifest.json`), its check file (`manifest.sha256`), the files that are for your own records, the record of review as HTML and as JSON, an index of the zip (`zip-index.json`) and `README.txt`, which names every file and says how to check it. The zip of a version is made each time it is asked for; the pinned files in it are byte for byte the stored ones. `README.txt` is stored with the version too, at Finalize (or, for a version made before ReARM stored READMEs, at its first download), so every download of a version carries the same README.
+
+The version's file table on the package page names each generated file, and the release SBOM, as the zip names it (without its folder), with its size. The manifest keeps the release SBOM's stored name in its `fileName` and gives it no `size`, because the package references that file rather than generating it.
 
 ```
 GET <your ReARM URL>/api/manual/v1/submission/<submission uuid>/version/<version number>/zip
@@ -456,7 +576,7 @@ A pass shows that the content of each of those files is the content of a part of
 
 ### Printing the statement and the summary
 
-On a version, the device support statement and the vulnerability assessment summary each have **Print or save as PDF** beside their download. The page fetches the stored document as a download does (the fetch is recorded in the Download Log as a raw artifact download), and hands it to the browser's print dialog, where "Save as PDF" is the browser's own. The document is shown to the browser in a frame that runs no script. A PDF made this way is made by your browser, not by ReARM: it is not a part of the package, it has no sha256 in the manifest, and two browsers can lay it out differently. The stored HTML document stays the record.
+On a version, the device support statement, the vulnerability assessment summary, the cover summary, the justification for missing SBOM information and the SBOM methods statement each have **Print or save as PDF** beside their download. The page fetches the stored document as a download does (the fetch is recorded in the Download Log as a raw artifact download), and hands it to the browser's print dialog, where "Save as PDF" is the browser's own. The document is shown to the browser in a frame that runs no script. A PDF made this way is made by your browser, not by ReARM: it is not a part of the package, it has no sha256 in the manifest, and two browsers can lay it out differently. The stored HTML document stays the record.
 
 The page prints only a document that starts as ReARM writes its generated HTML; for any other file it says "This file is not a document in the form ReARM generates, so this page does not print it. Download the file and open it instead." When the document cannot be fetched, the page says why under the buttons of that version, in the sentences of a download: without the Artifact Download function, "ReARM refused this download. It needs the Artifact Download permission on the component of this release." The draft card has no print button: a draft document is passed on from the draft zip, where it is marked.
 
@@ -468,7 +588,7 @@ The page prints only a document that starts as ReARM writes its generated HTML; 
 | List a release's submissions, read a submission or a version | Read access covering the release: a grant on the release, on its component, on a perspective that contains the component, on a product that pulls the component in, or the organization-wide type |
 | List a product's or component's submissions, preview | Read access covering the component the same way; a release-scoped grant does not suffice |
 | Download a part or the manifest | The Artifact Download function in a grant that covers the release's component: on the component, on a perspective that contains it, on a product that pulls it in, or organization-wide |
-| Download the zip of a version, a draft zip or the record of review; print the statement or the summary | The Artifact Download function in a grant that covers the release's component. The buttons are shown to every member who sees the tab; the server decides |
+| Download the zip of a version, a draft zip or the record of review; print an HTML document of a version | The Artifact Download function in a grant that covers the release's component. The buttons are shown to every member who sees the tab; the server decides |
 
 FREEFORM and USER API keys read through the four programmatic operations below with the same read access, and cannot act on a draft or a submission. EXTERNAL keys (TEA consumer keys) are refused everywhere outside TEA (`401`) and never see a submission. A release, submission, component or artifact of another organization is "not found".
 
@@ -588,6 +708,6 @@ Regulatory packages and submissions are ReARM Pro only; the [edition differences
 
 - **Data-driven package definitions.** The kinds and their part lists are code; adding a kind is a server change, and `FDA_PREMARKET` is the only kind.
 - **Signing.** Every version has a reserved signature slot that is empty today; the digests in the manifest are the only integrity evidence. Signing waits on a server change.
-- **PDF rendering of the addendum, the statement and the summary by ReARM.** Not planned, by operator decision. The package page offers the browser's print dialog for the statement and the summary of a version; see [Printing the statement and the summary](#printing-the-statement-and-the-summary).
+- **PDF rendering of the addendum, the statement and the summary by ReARM.** Not planned, by operator decision. The package page offers the browser's print dialog for the statement, the summary, the cover summary, the justification for missing SBOM information and the SBOM methods statement of a version; see [Printing the statement and the summary](#printing-the-statement-and-the-summary).
 - **Programmatic acts.** The programmatic API has no act on a draft or a submission; a server change.
 - **CLE in a package.** It waits on the CLE 1.0.0 alignment listed under [Not implemented yet](../tea/#not-implemented-yet) on the TEA page.

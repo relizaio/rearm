@@ -10,7 +10,7 @@
 // them. `deviceEos` is a date string or null, never "not declared".
 
 import gql from 'graphql-tag'
-import { loadWithSchemaDriftFallback } from './graphqlDriftFallback'
+import { loadWithSchemaDriftFallback, withoutAdditiveFields } from './graphqlDriftFallback'
 import type { DriftFallbackClient } from './graphqlDriftFallback'
 // PAGE SIZE only. That reuse is uncontroversial: it is one server, one resolver, and the
 // same round-trip economics. The CEILING below is deliberately NOT borrowed -- see it.
@@ -47,7 +47,8 @@ const ADDENDUM_COMPONENT_SELECTION = `
                 assertedByName
                 assessmentSource
                 supportBulkAct
-                endOfSupportUnknown { code bulkAct assertedBy assertedByName }`
+                endOfSupportUnknown { code bulkAct assertedBy assertedByName }
+                supportRule { name version } #additive-field`
 
 export const ADDENDUM_PAGE_QUERY = gql`
     query getAddendumComponentsPage($releaseUuid: ID!, $limit: Int, $after: ID) {
@@ -63,6 +64,13 @@ export const ADDENDUM_PAGE_QUERY = gql`
             hasMore
         }
     }`
+
+/**
+ * FDAW-21 3.4: the page document without the additive fields. A backend whose schema has no
+ * SbomComponent.supportRule (CE before the ce-sync) answers this one; every RULE row then prints
+ * `rule`, as before. The package's server addendum is the record and always names the rule.
+ */
+export const ADDENDUM_PAGE_QUERY_CORE = withoutAdditiveFields(ADDENDUM_PAGE_QUERY)
 
 /**
  * The addendum's release query, in two shapes (decision D7).
@@ -177,6 +185,9 @@ export interface AddendumComponent {
     source: string | null
     /** True when a bulk act wrote the level. */
     bulk: boolean
+    /** FDAW-21: the SUPPORT rule that wrote the level, by name and version; null when none or not served. */
+    ruleName: string | null
+    ruleVersion: number | null
     /** The end-of-support justified unknown's code, when no date can be given. */
     endOfSupportUnknownCode: string | null
     /** True when a bulk act wrote the unknown. */
@@ -379,6 +390,8 @@ export function toAddendumComponent (row: any): AddendumComponent {
         assessedAt: blankToNull(c.assessedAt),
         source: blankToNull(c.assessmentSource),
         bulk: !!c.supportBulkAct,
+        ruleName: blankToNull(c.supportRule?.name),
+        ruleVersion: typeof c.supportRule?.version === 'number' ? c.supportRule.version : null,
         endOfSupportUnknownCode: blankToNull(u?.code),
         endOfSupportUnknownBulk: !!u?.bulkAct,
         assertedByName: blankToNull(c.assertedByName),
@@ -474,12 +487,17 @@ export async function collectAddendumData (
         const seen = new Set<string>()
         let after: string | null = null
         let totalCount = 0
+        // Once a page answered from the core document, later pages ask the core document only.
+        let degraded = false
         for (;;) {
-            const resp: any = await client.query({
-                query: ADDENDUM_PAGE_QUERY,
+            const resp: any = await loadWithSchemaDriftFallback(client, {
+                fullQuery: ADDENDUM_PAGE_QUERY,
+                coreQuery: ADDENDUM_PAGE_QUERY_CORE,
                 variables: { releaseUuid, limit: BULK_WALK_LIMIT, after },
-                fetchPolicy: 'network-only'
+                extractPath: (d: any) => d,
+                skipFull: degraded
             })
+            degraded = degraded || resp.degraded
             const page = resp?.data?.getReleaseSbomComponentsPage
             if (!page) return { ok: false, error: 'The component list could not be loaded. No addendum was generated.' }
             if (!components.length) totalCount = page.totalCount || 0

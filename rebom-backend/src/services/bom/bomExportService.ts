@@ -1,5 +1,20 @@
 import ExcelJS from 'exceljs';
 
+/** The license cell: each entry's license.id, else license.name, else its expression, else a bare string; joined '; '. */
+export function licenseCellOf(licenses: any): string {
+  if (!Array.isArray(licenses)) return '';
+  return licenses
+    .map((license: any) => {
+      if (license && license.license && license.license.id) return license.license.id;
+      if (license && license.license && license.license.name) return license.license.name;
+      if (license && typeof license.expression === 'string') return license.expression;
+      if (typeof license === 'string') return license;
+      return '';
+    })
+    .filter(Boolean)
+    .join('; ');
+}
+
 export async function bomToExcel(bom: any, notes: string[] = []): Promise<string> {
   const fields = [
     'name',
@@ -23,18 +38,7 @@ export async function bomToExcel(bom: any, notes: string[] = []): Promise<string
         b.components.forEach((component: any) => {
           const row = fields.map(field => {
             if (field === 'license') {
-              if (component.licenses && Array.isArray(component.licenses)) {
-                const licenseIds = component.licenses
-                  .map((license: any) => {
-                    if (license.license && license.license.id) return license.license.id;
-                    if (license.license && license.license.name) return license.license.name;
-                    if (typeof license === 'string') return license;
-                    return '';
-                  })
-                  .filter(Boolean);
-                return licenseIds.join('; ');
-              }
-              return '';
+              return licenseCellOf(component.licenses);
             }
             if (field === 'author') {
               const author = component.publisher || component.author || '';
@@ -80,18 +84,7 @@ export function bomToCsv(bom: any): string {
       b.components.forEach((component: any) => {
         const row = fields.map(field => {
           if (field === 'license') {
-            if (component.licenses && Array.isArray(component.licenses)) {
-              const licenseIds = component.licenses
-                .map((license: any) => {
-                  if (license.license && license.license.id) return license.license.id;
-                  if (license.license && license.license.name) return license.license.name;
-                  if (typeof license === 'string') return license;
-                  return '';
-                })
-                .filter(Boolean);
-              return licenseIds.join('; ');
-            }
-            return '';
+            return licenseCellOf(component.licenses);
           }
           if (field === 'author') {
             const author = component.publisher || component.author || '';

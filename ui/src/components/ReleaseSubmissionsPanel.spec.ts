@@ -1797,6 +1797,42 @@ describe('the parts table words (FDAW-214 C-12, C-13)', () => {
     })
 })
 
+// FDAW-318 (architecture round 2, case 9): the parts table names the release SBOM as the zip does, with its size.
+describe('the parts table names each file as the zip does (FDAW-318)', () => {
+    const ZIP_NAME = 'GlucoSense-Hub-1.0.0-fda-premarket-v2-aggregate.cdx.json'
+    beforeEach(() => {
+        query.mockReset()
+        mutate.mockReset()
+        fire.mockReset()
+        const v2 = v(2, { parts: [
+            { part: 'AGGREGATE_SBOM', requirement: 'REQUIRED', outcome: 'REFERENCED', artifact: A1, artifactVersion: '3',
+                fileName: 'GlucoSense Hub-1.0.0-fda-tea-aggregate.cdx.json', mediaType: 'application/vnd.cyclonedx+json',
+                size: null, sha256: 'a'.repeat(64), zipEntryName: 'fda/' + ZIP_NAME, pinnedSize: 48213 },
+        ] })
+        query.mockImplementation(async (opts: any) => {
+            const d = draftReads(opts); if (d) return d
+            switch (operation(opts)) {
+            case 'PackageKinds': return { data: { packageKinds: [{ kind: 'FDA_PREMARKET', parts: [] }] } }
+            case 'SubmissionsOfRelease': return { data: { submissionsOfRelease: [{ ...HEADS[0], versions: [v(1), v2] }] } }
+            default: throw new Error('unexpected query ' + operation(opts))
+            }
+        })
+    })
+
+    it('the aggregate row reads the zip leaf name and the pinned size, and its download is named the same', async () => {
+        const w = await mountPanel()
+        const parts = w.find('[data-testid="submission-parts-FDA_PREMARKET-2"]')
+        expect(parts.exists()).toBe(true)
+        const row = parts.findAll('tbody tr').find((r: any) => r.findAll('td')[0]?.text() === 'Aggregate SBOM')!
+        const cells = row.findAll('td').map((td: any) => td.text())
+        expect(cells).toContain(ZIP_NAME)
+        expect(cells).toContain('48213')
+        expect(row.find('[data-testid="submission-download"]').attributes('aria-label')).toBe('Download ' + ZIP_NAME)
+        expect(parts.text()).not.toContain('tea-aggregate')
+        w.unmount()
+    })
+})
+
 // FDAW-240 C-2, C-3 (FDAW-239 Finding 3): the draft card's row and the head's action row change in place after an act's
 // re-read, without a remount. Under n-space either kept or misplaced buttons, with Vue's duplicate-key warning.
 describe('ReleaseSubmissionsPanel: the action rows after an act, without a remount (FDAW-240)', () => {
