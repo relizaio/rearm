@@ -422,6 +422,192 @@ public final class VersRanges {
 		}
 	}
 
+	/** The longest range text {@link #releaseRange} reads. */
+	static final int MAX_RANGE_LENGTH = 1024;
+
+	/** The most constraints {@link #releaseRange} reads in one range. */
+	static final int MAX_RANGE_CONSTRAINTS = 16;
+
+	/** What every vers string starts with. */
+	private static final String VERS_PREFIX = "vers:";
+
+	/**
+	 * A caller-written vers range over a product's own release versions, read once (TPF-306, design 3.4). Never
+	 * null. The text reaches versatile only after ReARM's own rules: not blank, at most
+	 * {@value #MAX_RANGE_LENGTH} characters of printable ASCII, the prefix {@code vers:} and the scheme's own
+	 * name, at most {@value #MAX_RANGE_CONSTRAINTS} constraints of at most {@value #MAX_VERSION_LENGTH}
+	 * characters. So only the {@code semver} and {@code generic} orderings are reached with caller text, never
+	 * versatile's fallback for an unknown scheme name or the recursive orderings. Then the strict parse; then
+	 * {@code !=} is refused (with it neither the extent nor the releases in scope have one meaning), and under
+	 * {@code generic} every bound must start with plain numbers and every two bounds be ordered by them, the
+	 * class's rule for generic (its quirks are refused, not reproduced).
+	 *
+	 * @param range the text as the caller wrote it
+	 */
+	public static ReleaseRange releaseRange(ReleaseScheme scheme, String range) {
+		try {
+			return readRange(scheme, range);
+		} catch (RuntimeException e) {
+			logFailure("Could not read a release range", scheme == null ? null : scheme.scheme, null, null, e);
+			return ReleaseRange.unreadable(scheme, ReleaseRange.Reading.FAILED);
+		}
+	}
+
+	private static ReleaseRange readRange(ReleaseScheme scheme, String range) {
+		if (StringUtils.isBlank(range)) return ReleaseRange.unreadable(scheme, ReleaseRange.Reading.BLANK);
+		if (range.length() > MAX_RANGE_LENGTH) return ReleaseRange.unreadable(scheme, ReleaseRange.Reading.TOO_LONG);
+		for (int i = 0; i < range.length(); i++) {
+			char c = range.charAt(i);
+			if (c < 0x21 || c > 0x7E) return ReleaseRange.unreadable(scheme, ReleaseRange.Reading.NOT_CANONICAL);
+		}
+		int slash = range.indexOf('/');
+		if (!range.startsWith(VERS_PREFIX) || slash < VERS_PREFIX.length()) {
+			return ReleaseRange.unreadable(scheme, ReleaseRange.Reading.NOT_VERS);
+		}
+		if (!scheme.scheme.equals(range.substring(VERS_PREFIX.length(), slash))) {
+			return ReleaseRange.unreadable(scheme, ReleaseRange.Reading.OTHER_SCHEME);
+		}
+		String[] parts = range.substring(slash + 1).split("\\|", -1);
+		if (parts.length > MAX_RANGE_CONSTRAINTS) return ReleaseRange.unreadable(scheme, ReleaseRange.Reading.TOO_LONG);
+		for (String part : parts) {
+			if (part.length() > MAX_VERSION_LENGTH) return ReleaseRange.unreadable(scheme, ReleaseRange.Reading.TOO_LONG);
+		}
+		Vers vers;
+		try {
+			vers = Vers.parse(range);
+		} catch (VersException e) {
+			return ReleaseRange.unreadable(scheme, ReleaseRange.Reading.NOT_CANONICAL);
+		} catch (IllegalArgumentException e) {
+			// the provider's InvalidVersionException: a bound that is not a version under the scheme
+			return ReleaseRange.unreadable(scheme, ReleaseRange.Reading.BOUND_NOT_A_VERSION);
+		} catch (RuntimeException e) {
+			logFailure("Could not read a release range", scheme.scheme, null, null, e);
+			return ReleaseRange.unreadable(scheme, ReleaseRange.Reading.FAILED);
+		}
+		for (Constraint c : vers.constraints()) {
+			if (Comparator.NOT_EQUAL == c.comparator()) {
+				return ReleaseRange.unreadable(scheme, ReleaseRange.Reading.NOT_EQUAL_CONSTRAINT);
+			}
+		}
+		List<NumericStart> bounds = new ArrayList<>();
+		if (ReleaseScheme.GENERIC == scheme) {
+			for (Constraint c : vers.constraints()) {
+				if (null == c.version()) continue;
+				NumericStart start = NumericStart.of(c.version().toString());
+				if (null == start) return ReleaseRange.unreadable(scheme, ReleaseRange.Reading.BOUNDS_NOT_ORDERED);
+				bounds.add(start);
+			}
+			for (int i = 0; i < bounds.size(); i++) {
+				for (int j = i + 1; j < bounds.size(); j++) {
+					if (!orderedByNumbers(bounds.get(i), bounds.get(j))) {
+						return ReleaseRange.unreadable(scheme, ReleaseRange.Reading.BOUNDS_NOT_ORDERED);
+					}
+				}
+			}
+		}
+		return new ReleaseRange(scheme, ReleaseRange.Reading.READABLE, extentOf(vers), vers, List.copyOf(bounds));
+	}
+
+	/**
+	 * STANDING for the wildcard, or when the last constraint that is not {@code =} is {@code >} or {@code >=}: a
+	 * trailing {@code =} does not close a range ({@code >=1.0|2.0} contains {@code 3.0}). BOUNDED otherwise,
+	 * including a range of {@code =} constraints only.
+	 */
+	private static ReleaseRange.Extent extentOf(Vers vers) {
+		if (vers.isWildcard()) return ReleaseRange.Extent.STANDING;
+		Comparator last = null;
+		for (Constraint c : vers.constraints()) {
+			if (Comparator.WILDCARD == c.comparator()) return ReleaseRange.Extent.STANDING;
+			if (Comparator.EQUAL != c.comparator()) last = c.comparator();
+		}
+		return Comparator.GREATER_THAN == last || Comparator.GREATER_THAN_OR_EQUAL == last
+				? ReleaseRange.Extent.STANDING : ReleaseRange.Extent.BOUNDED;
+	}
+
+	/**
+	 * A vers range over release versions, as {@link #releaseRange} read it. Read {@link #reading()} first: a range
+	 * that is not readable contains nothing.
+	 */
+	public static final class ReleaseRange {
+
+		/** How the text was read; the first rule that failed, or READABLE. */
+		public enum Reading { READABLE, BLANK, TOO_LONG, NOT_VERS, OTHER_SCHEME, NOT_CANONICAL,
+				BOUND_NOT_A_VERSION, NOT_EQUAL_CONSTRAINT, BOUNDS_NOT_ORDERED, FAILED }
+
+		/** STANDING: no upper bound, so every later release above the start joins by itself. */
+		public enum Extent { BOUNDED, STANDING }
+
+		/** Where a release version falls: NO_ORDER when it is not a version the scheme orders. */
+		public enum Membership { INSIDE, OUTSIDE, NO_ORDER }
+
+		private final ReleaseScheme scheme;
+		private final Reading reading;
+		private final Extent extent;
+		private final Vers vers;
+		/** Under {@code generic}, the leading numbers of every bound, computed once. */
+		private final List<NumericStart> bounds;
+
+		private ReleaseRange(ReleaseScheme scheme, Reading reading, Extent extent, Vers vers, List<NumericStart> bounds) {
+			this.scheme = scheme;
+			this.reading = reading;
+			this.extent = extent;
+			this.vers = vers;
+			this.bounds = bounds;
+		}
+
+		private static ReleaseRange unreadable(ReleaseScheme scheme, Reading reading) {
+			return new ReleaseRange(scheme, reading, null, null, List.of());
+		}
+
+		public Reading reading() {
+			return reading;
+		}
+
+		public boolean readable() {
+			return Reading.READABLE == reading;
+		}
+
+		/** Null unless readable. */
+		public Extent extent() {
+			return extent;
+		}
+
+		/** The prefix a range of this scheme starts with, as {@code vers:semver/}; null without a scheme. */
+		public String expectedPrefix() {
+			return null == scheme ? null : VERS_PREFIX + scheme.scheme + "/";
+		}
+
+		/**
+		 * Where a release version falls. Not readable: OUTSIDE, never INSIDE. A version that is null, not one
+		 * under the scheme or longer than {@value VersRanges#MAX_VERSION_LENGTH} characters is NO_ORDER, for every
+		 * range, the wildcard included (versatile's own wildcard contains any text); under {@code generic} so is a
+		 * version whose leading numbers do not order it against every bound. Never throws.
+		 */
+		public Membership test(String releaseVersion) {
+			if (!readable()) return Membership.OUTSIDE;
+			if (null == releaseVersion) return Membership.NO_ORDER;
+			String s = scheme.scheme;
+			try {
+				try {
+					read(s, releaseVersion);
+				} catch (IllegalArgumentException | VersException e) {
+					return Membership.NO_ORDER;
+				}
+				if (ReleaseScheme.GENERIC == scheme) {
+					NumericStart start = NumericStart.of(comparable(s, releaseVersion));
+					if (null == start) return Membership.NO_ORDER;
+					for (NumericStart bound : bounds) {
+						if (!orderedByNumbers(start, bound)) return Membership.NO_ORDER;
+					}
+				}
+				return vers.contains(comparable(s, releaseVersion)) ? Membership.INSIDE : Membership.OUTSIDE;
+			} catch (RuntimeException e) {
+				logFailure("Could not test a release version against a range", s, null, null, e);
+				return Membership.NO_ORDER;
+			}
+		}
+	}
+
 	/**
 	 * A product's release versions in the order of its {@link ReleaseScheme},
 	 * read and sorted once, to name runs of them as vers ranges. Versions that

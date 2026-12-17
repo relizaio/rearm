@@ -30,6 +30,11 @@ public enum RearmIdentifierType {
 	CPE,
 	TEI,
 	PURL,
+	/**
+	 * The component is a compliance document of a well-known kind. Its value is one of TEA 1.0.0's
+	 * {@code compliance-document-type} values, exactly as TEA spells them
+	 * ({@link RearmIdentifier#COMPLIANCE_DOCUMENT_VALUES}); any other value is refused on input.
+	 */
 	COMPLIANCE_DOCUMENT,
 	// ReARM-internal types, never exported to TEA
 	UDI,

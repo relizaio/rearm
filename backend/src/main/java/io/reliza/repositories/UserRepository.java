@@ -62,6 +62,11 @@ public interface UserRepository extends CrudRepository<User, UUID> {
 	Optional<User> findUserByOauthIdAndType(String oauthType, String oauthId);
 
 	@Query(
+			value = VariableQueries.FIND_ANY_USER_BY_OAUTH_ID_AND_TYPE,
+			nativeQuery = true)
+	List<User> findAnyUserByOauthIdAndType(String oauthType, String oauthId);
+
+	@Query(
 			value = VariableQueries.FIND_ALL_USERS_CREATED_AFTER_DATE,
 			nativeQuery = true)
 	List<User> findUsersCreatedAfterDate(String cutOffDate);

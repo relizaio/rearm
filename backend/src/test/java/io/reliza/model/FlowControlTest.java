@@ -25,7 +25,7 @@ import tools.jackson.databind.JsonNode;
 class FlowControlTest {
 
 	private static FlowControl teaAct(UUID trigger) {
-		return new FlowControl(null, null, null, null, null, null, null, null, null, null, null, null,
+		return new FlowControl(null, null, null, null, null, null, null, null, null, null, null, null, null, null,
 				"2026-10-08T04:00:00.123456+00:00", TeaActKind.HIDE, trigger, "hide-on-reject",
 				"Action 'hide-on-reject' fired by rule 'rejected'", "2026-10-08T04:00:01+00:00",
 				"2026-10-08T04:01:01+00:00", 2, null);
@@ -58,17 +58,31 @@ class FlowControlTest {
 
 	@Test
 	void anUnusedFlowWritesNoKey() throws Exception {
-		FlowControl fc = new FlowControl("2026-10-08T04:00:00+00:00", null, null, null, null, null, null, null, null, null, null,
-				null, null, null, null, null, null, null, null, null, null);
+		FlowControl fc = new FlowControl("2026-10-08T04:00:00+00:00", null, null, null, null, null, null, null, null, null, null, null,
+				null, null, null, null, null, null, null, null, null, null, null);
 		String json = Utils.OM.writeValueAsString(fc);
 		assertFalse(json.contains("teaAct"), json);
+	}
+
+	/** TPF-329 T-3224: the claim keys as the claim statement writes them read, and an unused claim writes no key. */
+	@Test
+	void t3224_theMetricsComputeClaimKeysRead() throws Exception {
+		FlowControl fc = Utils.OM.readValue("{\"metricsComputeClaimedUntil\": \"2026-12-08 05:00:00.123456+00\", "
+				+ "\"metricsComputeUnfinishedCount\": 2}", FlowControl.class);
+		assertEquals("2026-12-08 05:00:00.123456+00", fc.metricsComputeClaimedUntil());
+		assertEquals(2, fc.metricsComputeUnfinishedCount());
+		assertNull(fc.metricsComputeFailureCount(), "the failure count is a key of its own");
+		String json = Utils.OM.writeValueAsString(new FlowControl(null, null, null, null, null, null, null, null, null, null,
+				"2026-12-08 05:00:00+00", 3, null, null, null, null, null, null, null, null, null, null, null));
+		assertFalse(json.contains("metricsComputeClaimedUntil"), json);
+		assertFalse(json.contains("metricsComputeUnfinishedCount"), json);
 	}
 
 	/** SAFE-3 REQ-302 (g5): the two pass keys round-trip in the shape the SQL writes. */
 	@Test
 	void theReconcilePassKeysRoundTrip() throws Exception {
 		FlowControl fc = new FlowControl("2026-11-25T10:00:00+00:00", null, null, "2026-11-25T10:01:00.5+00:00",
-				Boolean.TRUE, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+				Boolean.TRUE, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
 		String json = Utils.OM.writeValueAsString(fc);
 		JsonNode node = Utils.OM.readTree(json);
 		assertEquals("2026-11-25T10:01:00.5+00:00", node.get("sbomReconcilePassStartedAt").asText());
@@ -88,13 +102,13 @@ class FlowControlTest {
 	@Test
 	void theNotAnalysableBomCountRoundTrips() throws Exception {
 		FlowControl fc = new FlowControl(null, null, null, null, null, null, null, null, null, null, null, null, null,
-				null, null, null, null, null, null, null, 2);
+				null, null, null, null, null, null, null, null, null, 2);
 		String json = Utils.OM.writeValueAsString(fc);
 		assertEquals("{\"sbomNotAnalysableBomCount\":2}", json);
 		assertEquals(fc, Utils.OM.readValue(json, FlowControl.class));
 
 		FlowControl none = new FlowControl("2026-11-30T10:00:00+00:00", null, null, null, null, null, null, null, null,
-				null, null, null, null, null, null, null, null, null, null, null, null);
+				null, null, null, null, null, null, null, null, null, null, null, null, null, null);
 		assertFalse(Utils.OM.writeValueAsString(none).contains("sbomNotAnalysableBomCount"), "absent when null");
 
 		FlowControl fromSql = Utils.OM.readValue("{\"sbomReconcileRequestedAt\": \"2026-11-30T10:00:00+00:00\", "

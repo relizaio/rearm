@@ -27,13 +27,16 @@ import com.netflix.graphql.dgs.exceptions.DgsEntityNotFoundException;
 import io.reliza.exceptions.ActionRefusedException;
 import io.reliza.exceptions.ArtifactRetainedException;
 import io.reliza.exceptions.ComponentRevisionConflictException;
+import io.reliza.exceptions.IdentifierValueRefusedException;
 import io.reliza.exceptions.IngestedSnapshotException;
 import io.reliza.exceptions.InvalidInputException;
 import io.reliza.exceptions.PackageRetainedException;
 import io.reliza.exceptions.AccountRefusedException;
 import io.reliza.exceptions.RebomResponseTooLargeException;
+import io.reliza.exceptions.ReleaseReferenceRefusedException;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.exceptions.SbomScoreException;
+import io.reliza.exceptions.SealedCertRefusedException;
 import io.reliza.exceptions.SbomUpdateNotPermittedException;
 import io.reliza.exceptions.UpstreamFollowRefusedException;
 import io.reliza.exceptions.UpstreamSourceRefusedException;
@@ -103,6 +106,20 @@ public class GraphQLExceptionHandlers {
      */
     @GraphQlExceptionHandler
     public GraphQLError handleInvalidInput(InvalidInputException ex, DataFetchingEnvironment env) {
+        return at(env)
+                .message(ex.getMessage())
+                .errorType(ErrorClassification.errorClassification("BAD_REQUEST"))
+                .build();
+    }
+
+    /**
+     * An identifier of a constrained type sent with a value outside its closed list, refused by
+     * {@code IdentifierVocabularyInstrumentation} before the field's fetcher runs. The message names
+     * the path, the caller's own value (bounded, printable ASCII) and the public list of allowed
+     * values. A client error, not a fault: no log line, no ref, no extensions.
+     */
+    @GraphQlExceptionHandler
+    public GraphQLError handleIdentifierValueRefused(IdentifierValueRefusedException ex, DataFetchingEnvironment env) {
         return at(env)
                 .message(ex.getMessage())
                 .errorType(ErrorClassification.errorClassification("BAD_REQUEST"))
@@ -197,6 +214,44 @@ public class GraphQLExceptionHandlers {
                 .errorType(ErrorClassification.errorClassification("BAD_REQUEST"))
                 .extensions(Map.of("code", UpstreamSourceRefusedException.ERROR_CODE, "reason", ex.getReason().name()))
                 .build();
+    }
+
+    /**
+     * A sealed secrets certificate was refused (TPF-350): nothing was written. The caller decides on
+     * {@code extensions.reason}; the message is a fixed sentence per reason that repeats nothing the caller sent.
+     * BAD_REQUEST like every other domain refusal; nothing is logged.
+     */
+    @GraphQlExceptionHandler
+    public GraphQLError handleSealedCertRefused(SealedCertRefusedException ex, DataFetchingEnvironment env) {
+        return at(env)
+                .message(ex.getMessage())
+                .errorType(ErrorClassification.errorClassification("BAD_REQUEST"))
+                .extensions(Map.of("code", SealedCertRefusedException.ERROR_CODE, "reason", ex.getReason().name()))
+                .build();
+    }
+
+    /**
+     * A release reference was refused (TPF-306): nothing was written. The caller decides on {@code extensions.reason}
+     * and, for a range that cannot be read, {@code extensions.detail}; the message is a fixed sentence that repeats
+     * nothing the caller sent except the range prefix the component needs. BAD_REQUEST like every other domain
+     * refusal; nothing is logged.
+     */
+    @GraphQlExceptionHandler
+    public GraphQLError handleReleaseReferenceRefused(ReleaseReferenceRefusedException ex, DataFetchingEnvironment env) {
+        return at(env)
+                .message(ex.getMessage())
+                .errorType(ErrorClassification.errorClassification("BAD_REQUEST"))
+                .extensions(releaseReferenceRefusalExtensions(ex))
+                .build();
+    }
+
+    /** The refusal's extensions in a fixed order: code, reason, and the detail when there is one. */
+    static Map<String, Object> releaseReferenceRefusalExtensions(ReleaseReferenceRefusedException ex) {
+        Map<String, Object> extensions = new LinkedHashMap<>();
+        extensions.put("code", ReleaseReferenceRefusedException.ERROR_CODE);
+        extensions.put("reason", ex.getReason().name());
+        if (null != ex.getDetail()) extensions.put("detail", ex.getDetail());
+        return extensions;
     }
 
     /**

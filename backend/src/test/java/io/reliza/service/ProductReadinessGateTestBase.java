@@ -33,7 +33,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import io.reliza.common.Utils;
@@ -44,7 +43,7 @@ import io.reliza.model.dto.ReleaseMetricsDto;
 import io.reliza.model.dto.ReleaseMetricsDto.VulnerabilityDto;
 import io.reliza.model.dto.ReleaseMetricsDto.VulnerabilitySeverity;
 import io.reliza.repositories.MetricsAuditRepository;
-import io.reliza.ws.SchedulingConfig;
+import io.reliza.testsupport.CapturedLoggerLevel;
 
 /**
  * TPF-271 fixtures for {@link ProductReadinessGateIntegrationTest} (the readiness gate of a product
@@ -55,7 +54,6 @@ import io.reliza.ws.SchedulingConfig;
  * change would write. Scheduling is off so no tick computes a fixture behind a test's back; the
  * counters live on the shared bean, so cases assert deltas.
  */
-@TestPropertySource(properties = SchedulingConfig.SCHEDULING_ENABLED_PROPERTY + "=false")
 abstract class ProductReadinessGateTestBase extends ReleaseScanSelfHealTestBase {
 
 	protected static final String NUDGE = "[METRICS-NUDGE]";
@@ -71,17 +69,20 @@ abstract class ProductReadinessGateTestBase extends ReleaseScanSelfHealTestBase 
 	}
 
 	private CapturingAppender computeLog;
+	private Level computeLevelBefore;
 
 	@BeforeEach
 	public void attachAppender() {
 		computeLog = new CapturingAppender();
 		computeLog.start();
 		computeLogger().addAppender(computeLog);
+		computeLevelBefore = CapturedLoggerLevel.atLeast(ReleaseMetricsComputeService.class, Level.INFO);
 	}
 
 	@AfterEach
 	public void detachAppender() {
 		computeLogger().removeAppender(computeLog);
+		CapturedLoggerLevel.restore(ReleaseMetricsComputeService.class, computeLevelBefore);
 		computeLog.stop();
 	}
 
@@ -186,7 +187,7 @@ abstract class ProductReadinessGateTestBase extends ReleaseScanSelfHealTestBase 
 		Release r = reload(release);
 		String lapsed = OffsetDateTime.now(ZoneOffset.UTC).minusMinutes(1).format(PG_TIMESTAMPTZ);
 		r.setFlowControl(new FlowControl(null, null, null, null, null, null, null, null, null, null, lapsed, failures,
-				null, null, null, null, null, null, null, null, null));
+				null, null, null, null, null, null, null, null, null, null, null));
 		releaseRepository.save(r);
 	}
 

@@ -242,7 +242,7 @@ public class DeclarativeConfigService {
 		fields.add("name"); fields.add("type");
 		if (c.getKind() != null) {
 			// Refused before a plan says CREATE: a dry run and the apply give the same answer (T-5).
-			ComponentService.refuseDocumentKind(c.getKind());
+			ComponentService.refuseBoardDocumentKind(c.getKind());
 			b.kind(c.getKind()); fields.add("kind");
 		}
 		if (c.getVersionSchema() != null) { b.versionSchema(c.getVersionSchema()); fields.add("versionSchema"); }
@@ -281,6 +281,9 @@ public class DeclarativeConfigService {
 		// No name (task TEA-7, round 5, T-13): the catalog matched the component by the name it read,
 		// and the funnel writes what the dto carries, so a stale read would rename it back.
 		ComponentDto.ComponentDtoBuilder b = ComponentDto.builder().uuid(cur.getUuid());
+		// Refused before a plan says UPDATE (TPF-307): a kind that holds documents is fixed when the
+		// component is made, so a dry run and the apply give the same answer.
+		ComponentService.refuseKindChange(cur.getKind(), c.getKind());
 		if (differs(c.getKind(), cur.getKind())) { b.kind(c.getKind()); fields.add("kind"); }
 		if (differs(c.getVersionSchema(), cur.getVersionSchema())) { b.versionSchema(c.getVersionSchema()); fields.add("versionSchema"); }
 		if (differs(c.getMarketingVersionSchema(), cur.getMarketingVersionSchema())) { b.marketingVersionSchema(c.getMarketingVersionSchema()); fields.add("marketingVersionSchema"); }
@@ -370,7 +373,6 @@ public class DeclarativeConfigService {
 			c.setVersionType(cd.getVersionType()); c.setFeatureBranchVersioning(cd.getFeatureBranchVersioning());
 			c.setRepoPath(cd.getRepoPath()); c.setNature(cd.getNature()); c.setDeviceClass(cd.getDeviceClass());
 			c.setBranchSuffixMode(cd.getBranchSuffixMode());
-			RearmIdentifier.validateVocabulary(cd.getIdentifiers());
 			c.setIdentifiers(cd.getIdentifiers());
 			c.setProvenance(cd.getDeclarative());
 			if (cd.getVcs() != null) {

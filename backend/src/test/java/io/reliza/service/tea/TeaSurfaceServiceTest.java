@@ -43,10 +43,12 @@ import io.reliza.model.Organization;
 import io.reliza.model.OrganizationData;
 import io.reliza.model.OrganizationData.TeaServing;
 import io.reliza.model.OrganizationData.TeaWellKnownHosting;
+import io.reliza.model.RearmIdentifier;
 import io.reliza.model.RearmIdentifierType;
 import io.reliza.model.ReleaseData;
 import io.reliza.model.TeaProfileData;
 import io.reliza.model.TeaPublicationData;
+import io.reliza.model.tea.TeaComponent;
 import io.reliza.model.tea.TeaIdentifier;
 import io.reliza.model.tea.TeaIdentifierType;
 import io.reliza.model.tea.TeaProduct;
@@ -463,6 +465,24 @@ class TeaSurfaceServiceTest {
 		assertEquals(List.of(pb, pc, pa), TeaSurfaceService.sorted(all, TeaProduct::getName, TeaProduct::getUuid, false), "name then uuid");
 		assertEquals(List.of(pa, pc, pb), TeaSurfaceService.sorted(all, TeaProduct::getName, TeaProduct::getUuid, true), "both reversed");
 		assertEquals(List.of("B", "a"), TeaSurfaceService.sorted(List.of("a", "B"), s -> s, s -> a, false), "codepoint order");
+	}
+
+	// T-2212 (TPF-310 3.7): the filter answers over what is published, which leaves an off-list value out
+	@Test
+	void theIdentifierFilterDoesNotFindAnOffListComplianceValue() {
+		TeaComponent x = new TeaComponent(UUID.randomUUID(), "x", TeaTransformerService.toTeaIdentifiers(List.of(
+				new RearmIdentifier(RearmIdentifierType.PURL, "pkg:generic/x@1"),
+				new RearmIdentifier(RearmIdentifierType.COMPLIANCE_DOCUMENT, "FedRAMP"))));
+		TeaComponent y = new TeaComponent(UUID.randomUUID(), "y", TeaTransformerService.toTeaIdentifiers(List.of(
+				new RearmIdentifier(RearmIdentifierType.PURL, "pkg:generic/y@1"),
+				new RearmIdentifier(RearmIdentifierType.COMPLIANCE_DOCUMENT, "FEDRAMP"))));
+		List<TeaComponent> all = List.of(x, y);
+		assertTrue(TeaSurfaceService.filterByIdentifier(all, TeaComponent::getIdentifiers, null, "FedRAMP").isEmpty());
+		assertEquals(List.of(y), TeaSurfaceService.filterByIdentifier(all, TeaComponent::getIdentifiers, null, "FEDRAMP"));
+		assertEquals(List.of(y), TeaSurfaceService.filterByIdentifier(all, TeaComponent::getIdentifiers,
+				TeaIdentifierType.COMPLIANCE_DOCUMENT, null));
+		assertEquals(List.of(x, y), TeaSurfaceService.filterByIdentifier(all, TeaComponent::getIdentifiers,
+				TeaIdentifierType.PURL, null));
 	}
 
 	// ------------------------------------------------------------------ 16

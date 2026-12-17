@@ -352,7 +352,7 @@ public class EventActivationMapBuilder {
      * {@code RELEASE_LIFECYCLE_CHANGED} the transition is additionally
      * exposed as {@code oldLifecycle} / {@code newLifecycle}.
      * {@code componentKind} (TPF-158) is the component's kind name
-     * ({@code GENERIC}, {@code HELM}, {@code BOARD_DOCUMENT}), the empty
+     * ({@code GENERIC}, {@code HELM}, {@code BOARD_DOCUMENT}, {@code DOCUMENT}), the empty
      * string on a payload written before the kind was stamped; never
      * omitted, so naming it in CEL never raises "no such key".
      */

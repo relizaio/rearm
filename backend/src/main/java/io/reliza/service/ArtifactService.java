@@ -304,7 +304,8 @@ public class ArtifactService {
 	 * {@code SbomComponentService.sweepUnmappedBomArtifacts}.
 	 */
 	public List<UUID> listUnmappedBomArtifactUuidsInWindow (ZonedDateTime fromTs, ZonedDateTime toTs, int lim) {
-		return repository.findUnmappedBomArtifactUuidsInWindow(fromTs, toTs, lim);
+		return repository.findUnmappedBomArtifactUuidsInWindow(fromTs, toTs, lim,
+				ComponentKindPolicy.notScannedKindNames());
 	}
 
 	/** Creation date of the oldest BOM artifact — sweep watermark bootstrap. */
@@ -1123,7 +1124,7 @@ public class ArtifactService {
 		// So: after the parse, before rebom.
 		retainRawUpload(artifactDto, file, uploadedBytes);
 
-		log.info("Starting BOM processing for artifact {}, format: {}", 
+		log.debug("Starting BOM processing for artifact {}, format: {}", 
 			artifactDto.getUuid(), artifactDto.getBomFormat());
 
 		
@@ -1202,7 +1203,7 @@ public class ArtifactService {
 		// version of a copy row clears its mark.
 		artifactDto.setBomCopy(UploadKind.COPY == uploadKind);
 
-		log.info("BOM processing complete for artifact {}, internalBomId: {}",
+		log.debug("BOM processing complete for artifact {}, internalBomId: {}",
 			artifactDto.getUuid(), artifactDto.getInternalBom().id());
 
 		return response;

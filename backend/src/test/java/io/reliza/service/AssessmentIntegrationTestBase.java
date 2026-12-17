@@ -83,7 +83,7 @@ abstract class AssessmentIntegrationTestBase extends TeaPublicationIntegrationTe
 	}
 
 	static FindingSourceDto source(UUID release, AnalysisState state) {
-		return new FindingSourceDto(null, release, null, state, null);
+		return new FindingSourceDto(null, release, null, state, null, null);
 	}
 
 	/** The findings given, stored as the release's metrics. */

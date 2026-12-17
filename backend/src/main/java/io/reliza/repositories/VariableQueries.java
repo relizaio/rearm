@@ -148,6 +148,11 @@ class VariableQueries {
 			+ CommonVariables.OAUTH_ID_FIELD + "' = :oauthId AND (u.record_data->>'"
 			+ CommonVariables.STATUS_FIELD +"'is null OR u.record_data->>'"
 			+ CommonVariables.STATUS_FIELD +"' <> 'INACTIVE')"; //
+
+	/** As FIND_USER_BY_OAUTH_ID_AND_TYPE, inactive accounts included: tells a deactivated account at sign-in. */
+	protected static final String FIND_ANY_USER_BY_OAUTH_ID_AND_TYPE = "select * from rearm.users u where u.record_data->>'"
+			+ CommonVariables.OAUTH_TYPE_FIELD + "' = :oauthType AND u.record_data->>'"
+			+ CommonVariables.OAUTH_ID_FIELD + "' = :oauthId";
 	
 	protected static final String FIND_ALL_USERS_CREATED_AFTER_DATE = "select * from rearm.users u where"
 			+ " u.created_date > cast (:cutOffDate as timestamptz)";
@@ -1146,6 +1151,9 @@ class VariableQueries {
 	// is fenced out until its backoff expires. Without the fence such rows stamp
 	// no lastScanned, keep their old last_updated_date, and permanently occupy
 	// the head of the ASC order -- >= :limit of them starves everything younger.
+	// The metricsComputeClaimedUntil claim (TPF-329) is filtered the same way: it is
+	// written and committed before a compute starts, so a release whose compute ended the
+	// process is not at the head of the next tick after the restart either.
 	// RETIRED: FIND_RELEASES_FOR_METRICS_COMPUTE_BY_ARTIFACT_DIRECT lived here.
 	// It expanded record_data->'artifacts' for EVERY release with artifacts on
 	// every tick -- the same whole-estate shape as the retired BY_SCE /
@@ -1192,26 +1200,84 @@ class VariableQueries {
 	// per-release check (ReleaseRepository#isEligibleForMetricsComputeByUpdate), so the three
 	// cannot drift apart -- and none of them can drift from the index predicate above. The
 	// recent-lane finder (FIND_RELEASES_FOR_METRICS_COMPUTE_RECENT, TPF-138) composes it too.
-	protected static final String METRICS_COMPUTE_BY_UPDATE_ELIGIBLE = """
-		last_updated_date > to_timestamp(coalesce(cast (metrics->>'lastScanned' as float), 0))
+	//
+	// The third condition is the claim of the release metrics tick (TPF-329): a release whose
+	// metrics compute was claimed and has not returned (the process ended during it, or the
+	// claim of another worker or node is still running) is held out of every tick until
+	// metricsComputeClaimedUntil has passed. Like the delay condition it is a filter on the rows
+	// the index returns, never part of the index predicate. It is true when the key is absent or
+	// its instant has passed, exactly as (key IS NULL OR key::timestamptz < now()) is, but it is
+	// spelled as a range that IS NOT TRUE on purpose: the planner has no statistics for the key
+	// and estimates that OR spelling (or a coalesce of the comparison) to keep a third or a half
+	// of the rows, which tips both finders from their ordered partial-index scan with an early
+	// stop to a bitmap scan plus a sort (ReleaseMetricsRecentLanePlanTest). A two-sided range on
+	// an expression without statistics is estimated as narrow, so its IS NOT TRUE keeps almost
+	// every row and the plans stay as they were. The upper bound never excludes a written claim.
+	//
+	// The first line, the pool condition, is its own constant so the held read
+	// (FIND_RELEASES_HELD_BY_METRICS_COMPUTE_CLAIM) composes the same text and cannot drift
+	// either; METRICS_COMPUTE_BY_UPDATE_ELIGIBLE still starts with it on its first line, which
+	// ReleaseMetricsRecentLanePlanTest compares with the V73 and V105 index predicates.
+	//
+	// The fourth condition is the held-empty PARK (ReleaseRepository#recordMetricsHeldEmpty): a leaf
+	// that held its findings with nothing gathered stays out until its last_updated_date moves past
+	// the value the park recorded (a release save), or a touch strips the key. Like the fence it is
+	// NOT part of the V73/V105 index predicate and need not be: the index still holds the parked rows
+	// (they are past their lastScanned), and the finders filter them on the heap rows exactly as they
+	// filter fenced rows today -- the same population, which was fenced hourly before it was parked.
+	// The cast is the one the fence uses: the value is last_updated_date written as timestamptz text,
+	// so an unchanged row compares equal and stays out.
+	//
+	// Spelled as a key-existence test on purpose, not "->> IS NULL OR ...": PostgreSQL has no
+	// statistics for a jsonb path, so it prices "->> IS NULL" at 0.5% and the OR at about a third,
+	// which cut the estimated eligible rows threefold and flipped the BY_UPDATE and RECENT finders
+	// from the ordered partial-index scan with an early stop to a bitmap scan of the whole pending set
+	// plus a sort (ReleaseMetricsRecentLanePlanTest; "NOT (a IS NOT NULL AND ...)" flips them too).
+	// "NOT jsonb_exists(...)" is priced at two thirds, which keeps both index plans. The function, not
+	// the ? operator: Hibernate's native-query parser reads ? as a positional parameter. The coalesce
+	// on the value makes a key holding JSON null read as not parked (nothing writes one) instead of
+	// excluding the row for good.
+	protected static final String METRICS_COMPUTE_POOL =
+		"last_updated_date > to_timestamp(coalesce(cast (metrics->>'lastScanned' as float), 0))";
+
+	protected static final String METRICS_COMPUTE_BY_UPDATE_ELIGIBLE = METRICS_COMPUTE_POOL + "\n" + """
 			   AND (flow_control->>'metricsComputeSkipUntil' IS NULL
 			        OR (flow_control->>'metricsComputeSkipUntil')::timestamptz < now())
+			   AND ((flow_control->>'metricsComputeClaimedUntil')::timestamptz >= now()
+			        AND (flow_control->>'metricsComputeClaimedUntil')::timestamptz <= 'infinity') IS NOT TRUE
+			   AND (NOT jsonb_exists(coalesce(flow_control, '{}'::jsonb), 'metricsHeldEmptyAt')
+			        OR last_updated_date > coalesce((flow_control->>'metricsHeldEmptyAt')::timestamptz,
+			                                        '-infinity'::timestamptz))
 		""";
 
 	// What the metrics tick reads of each release it picks, and nothing else: the uuid (the
 	// compute locks and reloads the row itself), the failure count the poison-pill fence
-	// escalates on (read with the same cast recordMetricsComputeIncomplete writes it with), and
-	// the drain-mode product flag (a non-empty parentReleases array). Selecting the whole row
+	// escalates on (read with the same cast recordMetricsComputeIncomplete writes it with), the
+	// unfinished count its claim is sized on (TPF-329), and the drain-mode product flag (a
+	// non-empty parentReleases array). Selecting the whole row
 	// kept record_data and the metrics jsonb of the whole batch alive for the whole tick. The
 	// aliases are quoted so they match the ReleaseRepository.MetricsComputeCandidate getters.
 	// Single-table statements only: the columns are unqualified.
 	private static final String METRICS_COMPUTE_CANDIDATE_COLUMNS = """
 		uuid AS "uuid",
 		(flow_control->>'metricsComputeFailureCount')::int AS "metricsComputeFailureCount",
+		(flow_control->>'metricsComputeUnfinishedCount')::int AS "metricsComputeUnfinishedCount",
 		CASE WHEN jsonb_typeof(record_data->'parentReleases') = 'array'
 		     THEN jsonb_array_length(record_data->'parentReleases') > 0
 		     ELSE false END AS "product"
 		""";
+
+	// The releases the metrics tick holds after an attempt that did not finish (TPF-329), for its
+	// [METRICS-UNFINISHED] log line: in the pool (the index predicate, so the V73 index serves the
+	// ordered scan) and claimed until a time not yet passed. A held product outside the pool is not
+	// found here; the refused claim reports that one. The instant is rendered as a UTC instant.
+	protected static final String FIND_RELEASES_HELD_BY_METRICS_COMPUTE_CLAIM = "SELECT uuid AS \"uuid\","
+		+ " (flow_control->>'metricsComputeUnfinishedCount')::int AS \"unfinishedCount\","
+		+ " to_char((flow_control->>'metricsComputeClaimedUntil')::timestamptz AT TIME ZONE 'UTC',"
+		+ " 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS \"claimedUntil\""
+		+ " FROM rearm.releases WHERE " + METRICS_COMPUTE_POOL
+		+ " AND (flow_control->>'metricsComputeClaimedUntil')::timestamptz >= now()"
+		+ " ORDER BY last_updated_date ASC LIMIT :limit";
 
 	protected static final String FIND_RELEASES_FOR_METRICS_COMPUTE_BY_UPDATE =
 		"SELECT " + METRICS_COMPUTE_CANDIDATE_COLUMNS + " FROM rearm.releases WHERE " + METRICS_COMPUTE_BY_UPDATE_ELIGIBLE
@@ -1332,6 +1398,37 @@ class VariableQueries {
 	protected static final String FIND_RELEASES_HOLDING_ARTIFACT = """
 		SELECT * FROM rearm.releases
 		WHERE record_data @> jsonb_build_object('artifacts', jsonb_build_array(cast(:artUuidAsString as text)))
+		""";
+
+	/**
+	 * Unmapped-BOM sweep driver (ArtifactRepository.findUnmappedBomArtifactUuidsInWindow). The first part
+	 * is the window's unmapped BOM artifacts, computed once. An artifact a release of a kind that is not
+	 * scanned holds directly is left out (TPF-307), before the limit, so a document's BOM file neither
+	 * pins the watermark nor uses up the limit. The probe of releases is the shape of
+	 * FIND_RELEASES_HOLDING_ARTIFACT, served by the whole-row GIN, and fenced with OFFSET 0 so the
+	 * default estimate of the containment does not invite a join over a scan of the whole table. The
+	 * kinds are a parameter (ComponentKindPolicy.notScannedKindNames()), never a literal here. A
+	 * component without a kind does not match and is scanned.
+	 */
+	protected static final String FIND_UNMAPPED_BOM_ARTIFACT_UUIDS_IN_WINDOW = """
+		WITH unmapped AS MATERIALIZED (
+			SELECT a.uuid, a.created_date FROM rearm.artifacts a
+			WHERE a.record_data->>'type' = 'BOM'
+			  AND (a.record_data->'internalBom'->>'id') IS NOT NULL
+			  AND a.record_data->>'org' IS NOT NULL
+			  AND a.created_date >= :fromTs AND a.created_date < :toTs
+			  AND NOT EXISTS (SELECT 1 FROM rearm.artifact_canonical_map m WHERE m.artifact_uuid = a.uuid)
+		)
+		SELECT u.uuid FROM unmapped u
+		WHERE NOT EXISTS (
+			SELECT 1 FROM (
+				SELECT r.record_data->>'component' AS component FROM rearm.releases r
+				WHERE r.record_data @> jsonb_build_object('artifacts', jsonb_build_array(CAST(u.uuid AS text)))
+				OFFSET 0) holder
+			JOIN rearm.components c ON c.uuid = CAST(holder.component AS uuid)
+			WHERE c.record_data->>'kind' = ANY (CAST(:notScannedKinds AS text[])))
+		ORDER BY u.created_date ASC
+		LIMIT :lim
 		""";
 
 	protected static final String FIND_DELIVERABLES_BY_ARTIFACT = """
@@ -2503,6 +2600,285 @@ class VariableQueries {
 			SELECT * FROM rearm.tea_collections
 				WHERE uuid = :uuid AND record_data->'entries' @> CAST(:needle AS jsonb)
 				ORDER BY version LIMIT 1
+			""";
+
+	// ---- release references (TPF-306, design 3.3) ---------------------------------------------------------------
+	// Every finder that is to use a partial index of V112 writes its predicate as the literal the index has: the
+	// status 'ACTIVE' (ReleaseReferenceStatus.ACTIVE) and the IS NOT NULL of the target key. A bound status
+	// would leave the index unusable.
+
+	/** The links of a source release with one status, newest first ({@code release_references_source_idx}). */
+	protected static final String FIND_RELEASE_REFERENCES_BY_SOURCE = """
+			SELECT * FROM rearm.release_references rr
+				WHERE rr.record_data->>'sourceRelease' = :sourceRelease
+				AND rr.record_data->>'status' = :status
+				AND rr.record_data->>'org' = :org
+				ORDER BY rr.created_date DESC, rr.uuid LIMIT :limit
+			""";
+
+	/**
+	 * The links of a source release with one status whose target component is one of {@code targetComponents}, the
+	 * components the caller may read, newest first ({@code release_references_source_idx}, the array as a filter):
+	 * a hidden target takes no place under the limit (design 3.7 (a)).
+	 */
+	protected static final String FIND_RELEASE_REFERENCES_BY_SOURCE_AMONG_TARGETS = """
+			SELECT * FROM rearm.release_references rr
+				WHERE rr.record_data->>'sourceRelease' = :sourceRelease
+				AND rr.record_data->>'status' = :status
+				AND rr.record_data->>'org' = :org
+				AND rr.record_data->>'targetComponent' = ANY(:targetComponents)
+				ORDER BY rr.created_date DESC, rr.uuid LIMIT :limit
+			""";
+
+	/**
+	 * The links of a source branch with one status, newest first ({@code release_references_source_branch_idx}); the
+	 * literal {@code IS NOT NULL} is the predicate of that partial index (TPF-352).
+	 */
+	protected static final String FIND_RELEASE_REFERENCES_BY_SOURCE_BRANCH = """
+			SELECT * FROM rearm.release_references rr
+				WHERE rr.record_data->>'sourceBranch' = :sourceBranch
+				AND rr.record_data->>'sourceBranch' IS NOT NULL
+				AND rr.record_data->>'status' = :status
+				AND rr.record_data->>'org' = :org
+				ORDER BY rr.created_date DESC, rr.uuid LIMIT :limit
+			""";
+
+	/** The same among the links whose target component is one of {@code targetComponents} (TPF-352). */
+	protected static final String FIND_RELEASE_REFERENCES_BY_SOURCE_BRANCH_AMONG_TARGETS = """
+			SELECT * FROM rearm.release_references rr
+				WHERE rr.record_data->>'sourceBranch' = :sourceBranch
+				AND rr.record_data->>'sourceBranch' IS NOT NULL
+				AND rr.record_data->>'status' = :status
+				AND rr.record_data->>'org' = :org
+				AND rr.record_data->>'targetComponent' = ANY(:targetComponents)
+				ORDER BY rr.created_date DESC, rr.uuid LIMIT :limit
+			""";
+
+	/** The live pins of a target release with one type ({@code release_references_target_release_idx}). */
+	protected static final String FIND_LIVE_RELEASE_REFERENCE_PINS_OF_TARGET = """
+			SELECT * FROM rearm.release_references rr
+				WHERE rr.record_data->>'targetRelease' = :targetRelease
+				AND rr.record_data->>'type' = :type
+				AND rr.record_data->>'status' = 'ACTIVE'
+				AND rr.record_data->>'targetRelease' IS NOT NULL
+				AND rr.record_data->>'org' = :org
+				ORDER BY rr.created_date DESC, rr.uuid LIMIT :limit
+			""";
+
+	/** The live range links of a target component with one type ({@code release_references_target_range_idx}). */
+	protected static final String FIND_LIVE_RELEASE_REFERENCE_RANGES_OF_TARGET_COMPONENT = """
+			SELECT * FROM rearm.release_references rr
+				WHERE rr.record_data->>'targetComponent' = :targetComponent
+				AND rr.record_data->>'type' = :type
+				AND rr.record_data->>'status' = 'ACTIVE'
+				AND rr.record_data->>'targetRange' IS NOT NULL
+				AND rr.record_data->>'org' = :org
+				ORDER BY rr.created_date DESC, rr.uuid LIMIT :limit
+			""";
+
+	/**
+	 * One page of the live links of a target component with one type, pins and ranges, newest first
+	 * ({@code release_references_target_component_idx}).
+	 */
+	protected static final String FIND_LIVE_RELEASE_REFERENCES_OF_TARGET_COMPONENT = """
+			SELECT * FROM rearm.release_references rr
+				WHERE rr.record_data->>'targetComponent' = :targetComponent
+				AND rr.record_data->>'type' = :type
+				AND rr.record_data->>'status' = 'ACTIVE'
+				AND rr.record_data->>'org' = :org
+				ORDER BY rr.created_date DESC, rr.uuid LIMIT :limit OFFSET :offset
+			""";
+
+	/**
+	 * The same page among the links whose source component is one of {@code sourceComponents}, the components the
+	 * caller may read: a hidden source takes no place on a page (design 3.7 (c)).
+	 */
+	protected static final String FIND_LIVE_RELEASE_REFERENCES_OF_TARGET_COMPONENT_AMONG_SOURCES = """
+			SELECT * FROM rearm.release_references rr
+				WHERE rr.record_data->>'targetComponent' = :targetComponent
+				AND rr.record_data->>'type' = :type
+				AND rr.record_data->>'status' = 'ACTIVE'
+				AND rr.record_data->>'org' = :org
+				AND rr.record_data->>'sourceComponent' = ANY(:sourceComponents)
+				ORDER BY rr.created_date DESC, rr.uuid LIMIT :limit OFFSET :offset
+			""";
+
+	/** The live pin of one key, if any ({@code release_references_live_pin_key}). */
+	protected static final String FIND_LIVE_RELEASE_REFERENCE_PIN = """
+			SELECT * FROM rearm.release_references rr
+				WHERE rr.record_data->>'sourceRelease' = :sourceRelease
+				AND rr.record_data->>'type' = :type
+				AND rr.record_data->>'targetRelease' = :targetRelease
+				AND rr.record_data->>'status' = 'ACTIVE'
+				AND rr.record_data->>'targetRelease' IS NOT NULL
+			""";
+
+	/** The live range of one key, if any ({@code release_references_live_range_key}). */
+	protected static final String FIND_LIVE_RELEASE_REFERENCE_RANGE = """
+			SELECT * FROM rearm.release_references rr
+				WHERE rr.record_data->>'sourceRelease' = :sourceRelease
+				AND rr.record_data->>'type' = :type
+				AND rr.record_data->>'targetComponent' = :targetComponent
+				AND rr.record_data->>'status' = 'ACTIVE'
+				AND rr.record_data->>'targetRange' IS NOT NULL
+			""";
+
+	/**
+	 * The live pin of one branch key, if any ({@code release_references_live_branch_pin_key}, TPF-352): the
+	 * predicate repeats the literals of the partial index.
+	 */
+	protected static final String FIND_LIVE_RELEASE_REFERENCE_BRANCH_PIN = """
+			SELECT * FROM rearm.release_references rr
+				WHERE rr.record_data->>'sourceBranch' = :sourceBranch
+				AND rr.record_data->>'type' = :type
+				AND rr.record_data->>'targetRelease' = :targetRelease
+				AND rr.record_data->>'status' = 'ACTIVE'
+				AND rr.record_data->>'targetRelease' IS NOT NULL
+				AND rr.record_data->>'sourceBranch' IS NOT NULL
+			""";
+
+	/** The live range of one branch key, if any ({@code release_references_live_branch_range_key}, TPF-352). */
+	protected static final String FIND_LIVE_RELEASE_REFERENCE_BRANCH_RANGE = """
+			SELECT * FROM rearm.release_references rr
+				WHERE rr.record_data->>'sourceBranch' = :sourceBranch
+				AND rr.record_data->>'type' = :type
+				AND rr.record_data->>'targetComponent' = :targetComponent
+				AND rr.record_data->>'status' = 'ACTIVE'
+				AND rr.record_data->>'targetRange' IS NOT NULL
+				AND rr.record_data->>'sourceBranch' IS NOT NULL
+			""";
+
+	/**
+	 * The live links of a source branch: all of them, and the range links among them (TPF-352,
+	 * {@code release_references_source_branch_idx}). The links of the branch's releases are not counted here.
+	 */
+	protected static final String COUNT_LIVE_RELEASE_REFERENCES_OF_SOURCE_BRANCH = """
+			SELECT count(*) AS "total",
+				count(*) FILTER (WHERE rr.record_data->>'targetRange' IS NOT NULL) AS "ranges"
+				FROM rearm.release_references rr
+				WHERE rr.record_data->>'sourceBranch' = :sourceBranch
+				AND rr.record_data->>'status' = 'ACTIVE'
+				AND rr.record_data->>'sourceBranch' IS NOT NULL
+			""";
+
+	/** The live links of a source release: all of them, and the range links among them. */
+	protected static final String COUNT_LIVE_RELEASE_REFERENCES_OF_SOURCE = """
+			SELECT count(*) AS "total",
+				count(*) FILTER (WHERE rr.record_data->>'targetRange' IS NOT NULL) AS "ranges"
+				FROM rearm.release_references rr
+				WHERE rr.record_data->>'sourceRelease' = :sourceRelease
+				AND rr.record_data->>'status' = 'ACTIVE'
+			""";
+
+	/** The live pins of a target release, every type. */
+	protected static final String COUNT_LIVE_RELEASE_REFERENCE_PINS_OF_TARGET = """
+			SELECT count(*) FROM rearm.release_references rr
+				WHERE rr.record_data->>'targetRelease' = :targetRelease
+				AND rr.record_data->>'status' = 'ACTIVE'
+				AND rr.record_data->>'targetRelease' IS NOT NULL
+			""";
+
+	/** The live range links of a target component with one type. */
+	protected static final String COUNT_LIVE_RELEASE_REFERENCE_RANGES_OF_TARGET_COMPONENT = """
+			SELECT count(*) FROM rearm.release_references rr
+				WHERE rr.record_data->>'targetComponent' = :targetComponent
+				AND rr.record_data->>'type' = :type
+				AND rr.record_data->>'status' = 'ACTIVE'
+				AND rr.record_data->>'targetRange' IS NOT NULL
+			""";
+
+	/**
+	 * The duplicate-component repair (design 3.9, D15): every release link of the organization, any status, whose
+	 * {@code sourceComponent} is the folded member now names the leader. In place: no revision, no audit row. A
+	 * branch link stays on the branch it was written for, and so on that branch's component (TPF-352, D13).
+	 */
+	protected static final String REPOINT_RELEASE_REFERENCE_SOURCE_COMPONENT = """
+			UPDATE rearm.release_references
+				SET record_data = jsonb_set(record_data, '{sourceComponent}', to_jsonb(CAST(:to AS text)))
+				WHERE record_data->>'org' = :org
+				AND record_data->>'sourceComponent' = :from
+				AND record_data->>'sourceRelease' IS NOT NULL
+			""";
+
+	/**
+	 * The branch links of the organization, any status, whose {@code sourceComponent} is the folded member: they
+	 * stay behind on the member's branches (TPF-352, D13), and the repair logs how many.
+	 */
+	protected static final String COUNT_RELEASE_REFERENCE_BRANCH_LINKS_OF_SOURCE_COMPONENT = """
+			SELECT count(*) FROM rearm.release_references
+				WHERE record_data->>'org' = :org
+				AND record_data->>'sourceComponent' = :component
+				AND record_data->>'sourceBranch' IS NOT NULL
+			""";
+
+	/**
+	 * The duplicate-component repair (design 3.9, D15): every pin of the organization, any status, whose
+	 * {@code targetComponent} is the folded member now names the leader. A range is never re-pointed. In place.
+	 */
+	protected static final String REPOINT_RELEASE_REFERENCE_PINNED_TARGET_COMPONENT = """
+			UPDATE rearm.release_references
+				SET record_data = jsonb_set(record_data, '{targetComponent}', to_jsonb(CAST(:to AS text)))
+				WHERE record_data->>'org' = :org
+				AND record_data->>'targetComponent' = :from
+				AND record_data->>'targetRelease' IS NOT NULL
+			""";
+
+	/**
+	 * What a release reference shows of branches (TPF-352): no entity. {@code uuids} is one comma-separated text of
+	 * stored branch uuids.
+	 */
+	protected static final String FIND_BRANCH_MARKS = """
+			SELECT b.uuid AS "uuid", b.record_data->>'org' AS "org", b.record_data->>'component' AS "component",
+				b.record_data->>'name' AS "name", b.record_data->>'type' AS "type",
+				b.record_data->>'status' AS "status"
+				FROM rearm.branches b
+				WHERE b.uuid = ANY(CAST(string_to_array(:uuids, ',') AS uuid[]))
+			""";
+
+	/**
+	 * What a release reference shows of releases (TPF-306): no entity, nothing of metrics or events. {@code uuids}
+	 * is one comma-separated text of stored release uuids.
+	 */
+	protected static final String FIND_RELEASE_MARKS = """
+			SELECT r.uuid AS "uuid", r.record_data->>'org' AS "org", r.record_data->>'component' AS "component",
+				r.record_data->>'version' AS "version", r.record_data->>'lifecycle' AS "lifecycle",
+				r.created_date AS "createdDate", r.record_data->>'branch' AS "branch",
+				r.record_data->>'lineOrder' AS "lineOrder"
+				FROM rearm.releases r
+				WHERE r.uuid = ANY(CAST(string_to_array(:uuids, ',') AS uuid[]))
+			""";
+
+	/**
+	 * For each named branch, each component found on it and each named lifecycle, the newest release (TPF-352, design 3.5 and 3.6): a release
+	 * with a line order before one without, the higher line order first (plain character order), then the later
+	 * creation date, then the uuid. At most one row per branch, component and lifecycle; read through an index on the branch
+	 * key. The lists are one comma-separated text each, bound like those of {@link #FIND_RELEASE_MARKS}.
+	 */
+	protected static final String FIND_NEWEST_RELEASE_MARKS_PER_BRANCH_AND_LIFECYCLE = """
+			SELECT DISTINCT ON (r.record_data->>'branch', r.record_data->>'component', r.record_data->>'lifecycle')
+					r.uuid AS "uuid", r.record_data->>'org' AS "org", r.record_data->>'component' AS "component",
+					r.record_data->>'version' AS "version", r.record_data->>'lifecycle' AS "lifecycle",
+					r.created_date AS "createdDate", r.record_data->>'branch' AS "branch",
+					r.record_data->>'lineOrder' AS "lineOrder"
+				FROM rearm.releases r
+				WHERE r.record_data->>'branch' = ANY(string_to_array(:branches, ','))
+					AND r.record_data->>'lifecycle' = ANY(string_to_array(:lifecycles, ','))
+					AND r.record_data->>'org' = :org
+				ORDER BY r.record_data->>'branch', r.record_data->>'component', r.record_data->>'lifecycle',
+					((r.record_data->>'lineOrder') COLLATE "C") DESC NULLS LAST, r.created_date DESC, r.uuid
+			""";
+
+	/**
+	 * The marks of a component's releases, every branch and lifecycle, newest first, up to {@code limit}: what the
+	 * scope of a range link is tested over (TPF-306, design 3.7 step 4; {@code releases_component_version}).
+	 */
+	protected static final String FIND_RELEASE_MARKS_OF_COMPONENT = """
+			SELECT r.uuid AS "uuid", r.record_data->>'org' AS "org", r.record_data->>'component' AS "component",
+				r.record_data->>'version' AS "version", r.record_data->>'lifecycle' AS "lifecycle",
+				r.created_date AS "createdDate"
+				FROM rearm.releases r
+				WHERE r.record_data->>'component' = :component
+				ORDER BY r.created_date DESC, r.uuid LIMIT :limit
 			""";
 
 	/*

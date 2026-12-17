@@ -8,6 +8,14 @@ server:
   # terminationGracePeriodSeconds so the old replica drains after it has been
   # removed from the Service endpoints, closing the deregistration race.
   shutdown: graceful
+  tomcat:
+    # The most parts one multipart/form-data request may have (Tomcat's own default is 50).
+    # A GraphQL upload has one part per uploaded file plus two (operations and map), so a
+    # CLI batch (addreleases) of N files needs N + 2 parts. Over the limit the request is
+    # refused with a 413 whose GraphQL error has code PART_COUNT_LIMIT. Set with
+    # MAX_UPLOAD_PART_COUNT (Helm value max_upload_part_count); the byte limits are
+    # MAX_UPLOAD_SIZE below.
+    max-part-count: ${MAX_UPLOAD_PART_COUNT:200}
 
 spring:
   task:

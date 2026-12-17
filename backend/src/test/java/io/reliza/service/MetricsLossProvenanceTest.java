@@ -223,12 +223,14 @@ class MetricsLossProvenanceTest {
 		assertEquals(null, window.get(), "no window before the first stalled compute");
 
 		for (int i = 0; i < 500; i++) {
-			ReflectionTestUtils.invokeMethod(fresh, "recordStalledCompute", UUID.randomUUID(), 24 + i);
+			ReflectionTestUtils.invokeMethod(fresh, "recordStalledCompute", UUID.randomUUID(), 24 + i,
+					ReleaseMetricsComputeService.StallDetail.of(ReleaseMetricsComputeService.StallCause.ofUuids(
+							ReleaseMetricsComputeService.StallReason.CHILD_WITHOUT_FIRST_SCANNED, List.of(UUID.randomUUID()))));
 		}
 
 		assertEquals(false, window.get() == null,
 				"the first observation opens the window instead of emitting a one-sample summary");
-		assertEquals(5, ((java.util.Set<?>) ReflectionTestUtils.getField(fresh, "stallSample")).size(),
+		assertEquals(5, ((java.util.Map<?, ?>) ReflectionTestUtils.getField(fresh, "stallSample")).size(),
 				"500 stalled releases must still yield a SAMPLE_LIMIT-sized sample -- the output cannot "
 				+ "scale with the population, or raising this to the only alerting channel would be a bet "
 				+ "on a number nobody has measured");

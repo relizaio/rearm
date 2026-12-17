@@ -123,4 +123,18 @@ class TeaPublicationTeiIdentifierTest extends TeaPublicationServiceTestBase {
 		assertTrue(TeaPublicationService.stageTeiIdentifier(rd, "tei://b.example.com/uuid/x", null));
 		assertEquals(List.of(), rd.getIdentifiers());
 	}
+
+	/**
+	 * T-2214 (TPF-310 D6), a pin: the TEI stamp writes back a stored list that holds a compliance value outside TEA's
+	 * list as it stands. It fails if a vocabulary check is ever put where a stored list is set.
+	 */
+	@Test
+	void stageTeiIdentifierKeepsAStoredOffListValue() {
+		ReleaseData rd = new ReleaseData();
+		rd.setIdentifiers(new ArrayList<>(List.of(new RearmIdentifier(RearmIdentifierType.COMPLIANCE_DOCUMENT, "FedRAMP"))));
+		String tei = "tei://a.example.com/uuid/t2214";
+		assertTrue(TeaPublicationService.stageTeiIdentifier(rd, null, tei));
+		assertEquals(List.of(new RearmIdentifier(RearmIdentifierType.COMPLIANCE_DOCUMENT, "FedRAMP"),
+				new RearmIdentifier(RearmIdentifierType.TEI, tei)), rd.getIdentifiers());
+	}
 }

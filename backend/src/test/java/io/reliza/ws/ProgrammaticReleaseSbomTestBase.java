@@ -31,6 +31,10 @@ import com.netflix.graphql.dgs.DgsQueryExecutor;
 
 import graphql.ExecutionResult;
 import io.reliza.common.Utils;
+import io.reliza.common.Utils.ArtifactBelongsTo;
+import io.reliza.model.ArtifactData.ArtifactType;
+import io.reliza.model.ArtifactData.BomFormat;
+import io.reliza.model.ArtifactData.SpecVersion;
 import io.reliza.model.Component;
 import io.reliza.model.ComponentData.ComponentType;
 import io.reliza.model.Organization;
@@ -42,6 +46,8 @@ import io.reliza.model.UserPermission.PermissionDto;
 import io.reliza.model.UserPermission.PermissionFunction;
 import io.reliza.model.UserPermission.PermissionScope;
 import io.reliza.model.UserPermission.PermissionType;
+import io.reliza.model.Rebom.InternalBom;
+import io.reliza.model.dto.ArtifactDto;
 import io.reliza.model.dto.ReleaseDto;
 import io.reliza.service.OrganizationService;
 import tools.jackson.databind.JsonNode;
@@ -111,6 +117,23 @@ abstract class ProgrammaticReleaseSbomTestBase extends ProgrammaticArtifactDownl
 	}
 
 	private Rel rel(Organization org) throws Exception {
+		return relWith(org, List.of(bom(org.getUuid())));
+	}
+
+	/** A stored CycloneDX BOM artifact of the given stored spec version, as an upload leaves it (task TPF-322). */
+	protected UUID bomOfVersion(UUID org, SpecVersion version) throws Exception {
+		return artifactService.createArtifact(ArtifactDto.builder().org(org).type(ArtifactType.BOM)
+				.bomFormat(BomFormat.CYCLONEDX).specVersion(version).displayIdentifier("tpf322-" + version + "-" + UUID.randomUUID())
+				.internalBom(new InternalBom(UUID.randomUUID(), ArtifactBelongsTo.RELEASE)).build(), WU).getUuid();
+	}
+
+	/** The rebom id of the stored BOM of {@code artifact}: what a merge's id list holds for it (task TPF-322). */
+	protected UUID internalBomIdOf(UUID artifact) {
+		return artifactService.getArtifactData(artifact).orElseThrow().getInternalBom().id();
+	}
+
+	/** A release of a new component of {@code org} carrying exactly {@code artifacts}. */
+	protected Rel relWith(Organization org, List<UUID> artifacts) throws Exception {
 		String name = "score24-" + UUID.randomUUID();
 		Component c = componentService.createComponent(name, org.getUuid(), ComponentType.COMPONENT, "semver",
 				"Branch.Micro", null, WU);
@@ -119,7 +142,7 @@ abstract class ProgrammaticReleaseSbomTestBase extends ProgrammaticArtifactDownl
 		UUID release = ossReleaseService.createRelease(ReleaseDto.builder().component(c.getUuid())
 				.org(org.getUuid()).branch(branch.getUuid()).version(version)
 				.status(ReleaseStatus.ACTIVE).lifecycle(ReleaseLifecycle.ASSEMBLED)
-				.artifacts(new ArrayList<>(List.of(bom(org.getUuid())))).build(), WU).getUuid();
+				.artifacts(new ArrayList<>(artifacts)).build(), WU).getUuid();
 		return new Rel(c, name, release, version);
 	}
 

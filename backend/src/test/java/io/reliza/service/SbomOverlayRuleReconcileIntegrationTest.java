@@ -32,7 +32,6 @@ import org.apache.logging.log4j.core.config.Property;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.CannotAcquireLockException;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import io.reliza.common.Utils.ArtifactBelongsTo;
@@ -52,8 +51,6 @@ import io.reliza.repositories.SbomOverlayRuleRepository;
  */
 class SbomOverlayRuleReconcileIntegrationTest extends SbomOverlayRuleTestBase {
 
-	@MockitoSpyBean SbomOverlayRuleRepository spiedRuleRepository;
-	@MockitoSpyBean SbomOverlayRuleService spiedRuleService;
 
 	/** In-memory appender on SbomComponentService's logger; only the level and the message matter. */
 	private static class CapturingAppender extends AbstractAppender {

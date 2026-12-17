@@ -202,7 +202,7 @@ class FindingAssessmentResolverTest {
 	// ------------------------------------------------------------------ across releases (F-4), resolveOne
 
 	private static FindingSourceDto source(UUID release, AnalysisState state) {
-		return new FindingSourceDto(null, release, null, state, null);
+		return new FindingSourceDto(null, release, null, state, null, null);
 	}
 
 	private static VulnerabilityDto finding(String purl, String id, Set<FindingSourceDto> sources) {

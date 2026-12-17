@@ -19,6 +19,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import io.reliza.common.CommonVariables;
+import io.reliza.common.TxUtils;
 import io.reliza.common.Utils;
 import io.reliza.common.ValidationResult;
 import io.reliza.common.CommonVariables.TableName;
@@ -60,6 +61,10 @@ public class VariantService {
 	@Lazy
 	@Autowired
 	private ComponentLockService componentLockService;
+
+	@Lazy
+	@Autowired
+	private ReleaseMetricsTouchService releaseMetricsTouchService;
 
 	private final VariantRepository repository;
 	
@@ -155,6 +160,13 @@ public class VariantService {
 			// request is already pending.
 			if (vd.getRelease() != null) {
 				sbomComponentService.requestReconcile(vd.getRelease());
+				// The release's gather now reads these deliverables' artifacts, but the release row is not
+				// saved, so re-queue its metrics compute. After commit, as DeliverableService.addArtifact
+				// does: the touch must postdate any compute that ran while this transaction was open.
+				// Without it a release parked with nothing gathered stays parked when the artifacts are
+				// already scanned (a reused artifact) or never scan.
+				UUID release = vd.getRelease();
+				TxUtils.afterCommitOrNow(() -> releaseMetricsTouchService.touchRelease(release));
 			}
 		}
 		return added;

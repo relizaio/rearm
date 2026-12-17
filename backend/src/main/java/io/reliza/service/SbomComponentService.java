@@ -548,6 +548,9 @@ private static int currentReconcileFailureCount(Release r) {
 			return 0;
 		}
 		ReleaseData rd = ord.get();
+		// Not scanned (TPF-307): nothing is mapped, parsed or indexed for a release whose own artifacts
+		// are never scanned. One gate for the drain, a forced call and each release of its cascade.
+		if (!componentKindPolicy.isScannableRelease(rd)) return 0;
 		UUID orgUuid = rd.getOrg();
 		if (orgUuid == null) {
 			throw new IllegalStateException(

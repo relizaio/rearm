@@ -49,7 +49,7 @@ class VulnAnalysisTwinsRuleRowTest extends ProductRollupContributionTestBase {
 	private static final UUID OUTSIDE = UUID.randomUUID();
 
 	private static FindingSourceDto stamped(UUID release, AnalysisState state, ZonedDateTime date) {
-		return new FindingSourceDto(null, release, null, state, date);
+		return new FindingSourceDto(null, release, null, state, date, null);
 	}
 
 	private static Set<FindingSourceDto> setOf(FindingSourceDto... sources) {

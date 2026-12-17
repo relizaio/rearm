@@ -58,6 +58,8 @@ spec:
               value: {{ .Values.projectHost }}
             - name: MAX_UPLOAD_SIZE
               value: {{ .Values.max_upload_size_in_MB }}MB
+            - name: MAX_UPLOAD_PART_COUNT
+              value: {{ .Values.max_upload_part_count | quote }}
             - name: SBOM_RECONCILE_DRAIN_BATCH
               value: {{ .Values.sbom_reconcile_drain_batch | quote }}
               # aws account below is used for secret storage if enabled

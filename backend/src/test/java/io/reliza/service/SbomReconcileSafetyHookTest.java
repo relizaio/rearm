@@ -123,7 +123,7 @@ class SbomReconcileSafetyHookTest {
 		int[][] failuresAndBackoff = { { 0, 30 }, { 3, 240 }, { 8, 3600 } };
 		for (int[] fb : failuresAndBackoff) {
 			row.setFlowControl(new FlowControl("2026-11-30T00:00:00+00:00", null, fb[0], null, null, null, null, null,
-					null, null, null, null, null, null, null, null, null, null, null, null, null));
+					null, null, null, null, null, null, null, null, null, null, null, null, null, null, null));
 			service.processPendingReconciles(10);
 			verify(releaseRepository).recordSbomReconcileFailure(r, fb[1]);
 		}

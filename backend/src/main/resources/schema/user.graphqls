@@ -495,6 +495,8 @@ type Query {
 	# side-by-side a history row against the current state.
 	instance(instanceUuid: ID!, revision: Int, stateType: InstanceStateType): Instance
 	instancesOfOrganization(orgUuid: ID!): [Instance]
+	"One whole findings document of an instance or cluster, with its detail lists. Requires DEVOPS_READ on the instance"
+	instanceMetricsDocument(instanceUuid: ID!, kind: InstanceMetricsKind!): InstanceMetricsDocument
 	"""
 	Where a component or product is deployed, one row per (instance, namespace)
 	occurrence. For a PRODUCT the rows come from the instances' product plans
@@ -843,6 +845,32 @@ type Query {
 	Read-only. `page` is zero-based.
 	"""
 	devicesAtSupportRisk(orgUuid: ID!, clientUuid: ID, siteUuid: ID, page: Int, size: Int): DevicesAtSupportRiskPage
+	"""
+	The release references of a source release with a status, newest first (TPF-306): at most 400 of the links the
+	caller may see, a live one with its scope. Read on the release; a link is served only when the caller reads both
+	of its components. With status ACTIVE the list also holds the live links of the release's branch, each with its
+	supersession for this release.
+	"""
+	releaseReferencesOfSource(releaseUuid: ID!, status: ReleaseReferenceStatus = ACTIVE): [ReleaseReference!]
+	"""
+	The live release references of a type that reach a release (TPF-306): pins on it and, for DESCRIBES, ranges of its
+	component that hold its version. Without scope. Read on the release; a link is served only when the caller reads
+	both of its components. A link that starts at a branch is listed with the release it resolves to now as source,
+	and with source null while no release of the branch has reached its minLifecycle.
+	"""
+	releaseReferencesToRelease(releaseUuid: ID!, type: ReleaseReferenceType!): [ReleaseReference!]
+	"""
+	One page of the live release references of a type that target a component, newest first, each with its scope
+	(TPF-306). Read on the component; a link is served only when the caller reads both of its components. limit 1 to
+	200, offset 0 to 10000; hasMore counts the links the caller may see, and there is no total.
+	"""
+	releaseReferencesToComponent(componentUuid: ID!, type: ReleaseReferenceType!, limit: Int = 50, offset: Int = 0): ReleaseReferencePage
+	"""
+	The release references that start at a branch or feature set, with a status, newest first (TPF-352): at most 400
+	of the links the caller may see, a live one with its scope, its resolved release and its supersession. Read on the
+	branch; a link is served only when the caller reads both of its components.
+	"""
+	releaseReferencesOfSourceBranch(branchUuid: ID!, status: ReleaseReferenceStatus = ACTIVE): [ReleaseReference!]
 }
 
 type Mutation {
@@ -1885,6 +1913,8 @@ type Mutation {
 	the redone hop republishes. A cancel stays final. Org admin.
 	"""
 	agentTaskReopen(taskUuid: ID!, role: String!, reason: String!): AgentTask
+	"""The same decision as agentTaskAllowSameAgentProgrammatic, by a person with write permission on the board (task TPF-390)."""
+	agentTaskAllowSameAgent(taskUuid: ID!, reason: String!): AgentTask!
 	"""Re-run the element checks of a document in its current scope (organization write access); cuts a new BOARD_ELEMENT_CHECK_REPORT round when anything changed."""
 	agentElementCheckRun(releaseUuid: ID!): Release
 	"""
@@ -1893,6 +1923,17 @@ type Mutation {
 	an existing board moves between them.
 	"""
 	agentBoardReseedCoordinatorPrompt(boardUuid: ID!, presetName: String!): AgentBoard
+
+	"""
+	Link a release to a release (a pin) or to a vers range of a component's releases, without changing either
+	release (TPF-306). Write on the source release's component and on the target component. With replaces, the
+	named live link of the same source release, type and target component is archived in the same transaction.
+	A refusal of a rule carries extensions.code RELEASE_REFERENCE_REFUSED and extensions.reason.
+	A DESCRIBES link may name sourceBranch instead of sourceRelease: it then stands for the newest release of that branch that has reached minLifecycle (ASSEMBLED when absent).
+	"""
+	createReleaseReference(input: ReleaseReferenceInput!): ReleaseReference
+	"""Archive a release reference (TPF-306). Write on both of its components; an archived link is answered as it is."""
+	archiveReleaseReference(uuid: ID!): ReleaseReference
 
 }
 
@@ -2276,6 +2317,8 @@ input ChildComponentInput {
 	branch: ID
 	release: ID
 	isFollowVersion: Boolean
+	# Optional. Absent or null keeps the stored value of the stored entry of the same component.
+	autoIntegrateInclusion: AutoIntegrateInclusion
 }
 
 """
@@ -3217,6 +3260,16 @@ type InstanceHistoryPlan {
 	updateType: ProgrammaticType
 	updatedBy: ID
 	changeType: [InstancePlanChangeType]
+}
+
+enum InstanceMetricsKind { ACTUAL PLAN }
+
+"One findings document of an instance or cluster, with its lists"
+type InstanceMetricsDocument {
+	state: InstanceMetricsState!
+	revision: Int!
+	"The whole document. Null while NOT_COMPUTED"
+	metrics: DependencyTrackMetrics
 }
 
 input InstanceInput {
@@ -6811,6 +6864,177 @@ input WebhookUpdateInput {
 	# the slug also changes the public webhook URL -- re-register it on
 	# the GitHub App side at the same time.
 	slug: String
+}
+
+# ---------------------------------------------------------------------------
+# Release references (TPF-306): links between releases that change neither release
+# ---------------------------------------------------------------------------
+
+enum ReleaseReferenceType {
+	"""The source release is a document that describes the target."""
+	DESCRIBES
+	"""The source release was derived from the target release (a pin only)."""
+	DERIVED_FROM
+}
+
+enum ReleaseReferenceStatus {
+	ACTIVE
+	ARCHIVED
+}
+
+"""How a link names its target: one release, or a vers range over the target component's release versions."""
+enum ReleaseReferenceTargetMode {
+	PIN
+	RANGE
+}
+
+"""STANDING: the range has no upper bound (or is *), so every later release above its start joins it by itself."""
+enum ReleaseReferenceRangeExtent {
+	BOUNDED
+	STANDING
+}
+
+enum ReleaseReferenceSourceKind {
+	RELEASE
+	BRANCH
+}
+
+"""
+The lifecycle of a branch link: the link stands for the newest release of its branch that has reached it. A
+release has reached a lifecycle when it is at that lifecycle or at a later one; a cancelled, rejected or pending
+release has reached none.
+"""
+enum ReleaseReferenceMinLifecycle {
+	DRAFT
+	ASSEMBLED
+	READY_TO_SHIP
+	GENERAL_AVAILABILITY
+}
+
+"""
+Whether a live DESCRIBES link has been superseded, for the release in question: in releaseReferencesOfSource the
+release asked for, elsewhere the release the link is served with.
+A release link is CURRENT, or SUPERSEDED once a newer release of its source release's branch has reached ASSEMBLED.
+A branch link is judged by its own minLifecycle. With L the newest release of the branch that has reached it: in
+releaseReferencesOfSource CURRENT on L, SUPERSEDED on a release older than L, NOT_IN_EFFECT on a release newer than
+L and when there is no L; in the other queries CURRENT when there is an L and NOT_IN_EFFECT when there is none.
+"""
+enum ReleaseReferenceSupersession {
+	CURRENT
+	SUPERSEDED
+	NOT_IN_EFFECT
+}
+
+enum ReleaseReferenceScopeState {
+	RESOLVED
+	"""The target component has more releases than are tested; only its newest ones were."""
+	PARTIAL
+	"""The range is written for another version scheme than the target component has now; it reaches nothing."""
+	SCHEME_CHANGED
+	"""The stored range can no longer be read; it reaches nothing."""
+	UNREADABLE
+}
+
+"""A release as a link shows it."""
+type ReleaseReferenceRelease {
+	uuid: ID!
+	version: String
+	lifecycle: ReleaseLifecycleEnum
+	createdDate: DateTime
+}
+
+"""A branch or feature set as a link shows it."""
+type ReleaseReferenceBranch {
+	uuid: ID!
+	name: String
+	type: BranchType
+	status: Status
+}
+
+"""A component or product as a link shows it."""
+type ReleaseReferenceComponent {
+	uuid: ID!
+	name: String
+	type: ComponentType
+	status: Status
+	"""Its SPECIFICATION and COMPLIANCE_DOCUMENT identifiers, as they are now; empty when it has none."""
+	documentIdentifiers: [Identifier!]!
+}
+
+"""The releases a live link reaches now."""
+type ReleaseReferenceScope {
+	state: ReleaseReferenceScopeState!
+	"""How many releases of the target component were tested (1 for a pin)."""
+	tested: Int!
+	"""How many of them the link reaches."""
+	total: Int!
+	"""How many of them have a version with no order under the component's scheme: a range never reaches these, they need a pin."""
+	noOrder: Int!
+	"""The newest of the releases reached, at most 200, newest first."""
+	releases: [ReleaseReferenceRelease!]!
+}
+
+type ReleaseReference {
+	uuid: ID!
+	org: ID!
+	type: ReleaseReferenceType!
+	status: ReleaseReferenceStatus!
+	note: String
+	createdDate: DateTime
+	createdBy: ID
+	archivedDate: DateTime
+	archivedBy: ID
+	"""
+	The release that is the source of the link now: of a release link its source release; of a branch link the
+	release it resolves to, and null while no release of the branch has reached minLifecycle (and on an archived
+	branch link).
+	"""
+	source: ReleaseReferenceRelease
+	sourceKind: ReleaseReferenceSourceKind!
+	"""BRANCH only."""
+	sourceBranch: ReleaseReferenceBranch
+	"""BRANCH only."""
+	minLifecycle: ReleaseReferenceMinLifecycle
+	sourceComponent: ReleaseReferenceComponent!
+	targetComponent: ReleaseReferenceComponent!
+	targetMode: ReleaseReferenceTargetMode!
+	"""PIN only."""
+	targetRelease: ReleaseReferenceRelease
+	"""RANGE only: the vers string as it was written."""
+	targetRange: String
+	"""RANGE only; null when the range cannot be read under the component's current scheme."""
+	rangeExtent: ReleaseReferenceRangeExtent
+	"""Served by releaseReferencesOfSource and releaseReferencesToComponent for a live link; null otherwise."""
+	scope: ReleaseReferenceScope
+	"""Live DESCRIBES links only; null on an archived link and on a DERIVED_FROM link."""
+	supersession: ReleaseReferenceSupersession
+	"""
+	Set exactly when supersession is SUPERSEDED. For a release link: the newest release of its branch that has
+	reached ASSEMBLED. For a branch link: the release it resolves to, the newest that has reached its minLifecycle.
+	"""
+	supersededBy: ReleaseReferenceRelease
+}
+
+"""One page of the live release references that target a component; hasMore counts links the caller may see."""
+type ReleaseReferencePage {
+	references: [ReleaseReference!]!
+	hasMore: Boolean!
+}
+
+input ReleaseReferenceInput {
+	"""Exactly one of sourceRelease and sourceBranch."""
+	sourceRelease: ID
+	sourceBranch: ID
+	"""sourceBranch only; ASSEMBLED when absent."""
+	minLifecycle: ReleaseReferenceMinLifecycle
+	type: ReleaseReferenceType!
+	targetComponent: ID!
+	"""Exactly one of targetRelease and targetRange."""
+	targetRelease: ID
+	targetRange: String
+	note: String
+	"""A live link of the same source release, type and target component to archive in the same transaction."""
+	replaces: ID
 }
 
 "The schemes a manufacturer can declare a safety class in."

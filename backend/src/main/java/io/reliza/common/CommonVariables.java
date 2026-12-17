@@ -393,6 +393,7 @@ public class CommonVariables {
 	public static final String ARGO_ROLLOUTS_POD_TEMPLATE_HASH_LABEL = "rollouts-pod-template-hash";
 	// key of containerStatuses[].state once the container has exited
 	public static final String K8S_CONTAINER_STATE_TERMINATED = "terminated";
+	public static final String K8S_CONTAINER_STATE_WAITING = "waiting";
 	
 	public enum ArtifactCoverageType {
 		DEV,
@@ -586,6 +587,7 @@ public class CommonVariables {
 		PULL_REQUESTS("pull_requests"),
 		RELEASES(CommonVariables.RELEASES_FIELD),
 		RELEASE_REBOMS("release_reboms"),
+		RELEASE_REFERENCES("release_references"),
 		TICKETS(CommonVariables.TICKETS_FIELD),
 		SECRETS("secrets"),
 		SOURCE_CODE_ENTRIES("source_code_entries"),
@@ -678,6 +680,7 @@ public class CommonVariables {
 		COMPLETED,
 		CRASHLOOPBACKOFF,
 		ERROR,
+		ERRIMAGEPULL,
 		IMAGEPULLBACKOFF,
 		OOMKILLED,
 		PENDING,
