@@ -360,6 +360,22 @@ export function artifactPlace (r: MapRelease, holder: MapHolder | null): string 
     return `On deliverable ${holder.name} of ${release}`
 }
 
+/** The label of a box: a long name (a registry path, say) keeps its last two segments; the details card shows it whole. */
+export function holderLabel (h: MapHolder, max = 40): string {
+    if (h.name.length <= max) return h.name
+    const parts = h.name.split('/').filter(Boolean)
+    const tail = parts.slice(-2).join('/')
+    const short = parts.length > 1 && tail.length <= max ? `.../${tail}` : `${h.name.slice(0, max - 3)}...`
+    return short.length < h.name.length ? short : h.name
+}
+
+/** The width of a release card, from its longest label line, so a long component name fits beside the glyph. */
+export function cardWidth (label: string, root = false): number {
+    const longest = Math.max(0, ...label.split('\n').map((l) => l.length))
+    const width = Math.min(300, Math.max(160, Math.round(longest * 6.8) + 56))
+    return root ? width + 20 : width
+}
+
 export function holderId (r: MapRelease, h: MapHolder): string {
     return `${r.uuid}/${h.kind === 'SOURCE_CODE' ? 'sce' : 'dlv'}/${h.uuid}`
 }
@@ -388,19 +404,18 @@ export function mapElements (map: ReleaseMap, opts: MapViewOptions = {}): any[] 
     }
     for (const r of map.releases) {
         const color = GROUP_STYLE[r.group].color
+        const label = releaseLabel(r, productNames)
+        const root = r.uuid === map.root
         nodes.push({
             group: 'nodes',
-            data: {
-                id: r.uuid, kind: 'release', label: releaseLabel(r, productNames), group: r.group, root: r.uuid === map.root,
-                color, icon: glyphUri(r.group, color)
-            }
+            data: { id: r.uuid, kind: 'release', label, group: r.group, root, color, icon: glyphUri(r.group, color), width: cardWidth(label, root) }
         })
         for (const a of r.artifacts) pushArtifact(r, r.uuid, a, null)
         for (const h of holdersShown(map, r, opts)) {
             const id = holderId(r, h)
             nodes.push({
                 group: 'nodes',
-                data: { id, kind: 'holder', release: r.uuid, holder: h.uuid, holderKind: h.kind, label: h.name, color: HOLDER_STYLE[h.kind].color }
+                data: { id, kind: 'holder', release: r.uuid, holder: h.uuid, holderKind: h.kind, label: holderLabel(h), color: HOLDER_STYLE[h.kind].color }
             })
             edges.push({ group: 'edges', data: { id: `has:${id}`, source: r.uuid, target: id, kind: 'HAS' } })
             for (const a of h.artifacts) pushArtifact(r, id, a, h)

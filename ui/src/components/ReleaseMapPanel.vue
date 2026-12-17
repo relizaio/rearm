@@ -118,21 +118,22 @@ const STYLE = [
     {
         selector: 'node[kind = "release"]',
         style: {
-            shape: 'round-rectangle', width: 180, height: 50, 'background-color': '#ffffff', 'border-width': 1.5, 'border-color': 'data(color)',
+            shape: 'round-rectangle', width: 'data(width)', height: 50, 'background-color': '#ffffff', 'border-width': 1.5, 'border-color': 'data(color)',
             'background-width': '20px', 'background-height': '20px', 'background-position-x': '10px', 'background-position-y': '50%',
-            'text-valign': 'center', 'text-halign': 'center', 'text-margin-x': 12, 'text-margin-y': 0, 'text-max-width': '140px',
+            'text-valign': 'center', 'text-halign': 'center', 'text-margin-x': 14, 'text-margin-y': 0, 'text-max-width': '260px',
+            'text-overflow-wrap': 'anywhere',
             'text-background-opacity': 0, 'font-size': 11, 'font-weight': 600, color: '#333333'
         }
     },
     { selector: 'node[kind = "release"][group = "UNAVAILABLE"]', style: { 'border-style': 'dashed', 'background-color': '#f7f7f7' } },
-    { selector: 'node[?root]', style: { width: 200, height: 58, 'background-color': '#e8f0fb', 'border-width': 3, 'font-size': 12 } },
+    { selector: 'node[?root]', style: { height: 58, 'background-color': '#e8f0fb', 'border-width': 3, 'font-size': 12 } },
     { selector: 'node[kind = "artifact"]', style: { width: 24, height: 24, 'font-size': 8, color: '#6b7280' } },
-    // A source code entry or a deliverable: a box holding its artifacts, its name at the top.
+    // A source code entry or a deliverable: a box holding its artifacts, its name above it.
     {
         selector: 'node[kind = "holder"]',
         style: {
             shape: 'round-rectangle', 'background-color': '#fafafa', 'background-image': 'none', 'border-width': 1.5,
-            'border-color': 'data(color)', padding: '12px', 'text-valign': 'top', 'text-halign': 'center', 'text-margin-y': 22,
+            'border-color': 'data(color)', padding: '12px', 'text-valign': 'top', 'text-halign': 'center', 'text-margin-y': -4,
             'font-size': 10, 'font-weight': 600, color: '#333333', 'text-background-opacity': 0, 'text-max-width': '200px'
         }
     },

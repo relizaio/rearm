@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-    DEFAULT_MAP_LAYOUT, HOLDER_ELK_PADDING, MAP_LAYOUT_OPTIONS, MAP_MAX_RELEASES, artifactCategory, artifactPlace, glyphUri,
-    holdersOf, holdersShown, legendOf, loadReleaseMap, mapElements, mapLayoutOptions, mapNodeVariables, releaseGroup, releaseLabel,
+    DEFAULT_MAP_LAYOUT, HOLDER_ELK_PADDING, MAP_LAYOUT_OPTIONS, MAP_MAX_RELEASES, artifactCategory, artifactPlace, cardWidth, glyphUri,
+    holderLabel, holdersOf, holdersShown, legendOf, loadReleaseMap, mapElements, mapLayoutOptions, mapNodeVariables, releaseGroup, releaseLabel,
     type MapNodeAnswer
 } from './releaseMap'
 
@@ -284,6 +284,27 @@ describe('source code entry and deliverable artifacts', () => {
         const holders = mapElements(m).filter((e) => e.data.kind === 'holder').map((e) => e.data.id)
         expect(holders).toEqual([`${P1}/sce/${SCE}`, `${P1}/dlv/${DLV}`])
         expect(mapElements(m).some((e) => e.data.artifact === u(213))).toBe(false)
+    })
+
+    it('shortens a long box label to its last two path segments', () => {
+        const h = (name: string) => ({ kind: 'DELIVERABLE' as const, uuid: DLV, name, artifacts: [] })
+        expect(holderLabel(h('scribe-image'))).toBe('scribe-image')
+        expect(holderLabel(h('registry.example.com/0000-1111-2222-3333-4444/public/mafia-express'))).toBe('.../public/mafia-express')
+        expect(holderLabel(h('x'.repeat(50)))).toBe(`${'x'.repeat(37)}...`)
+        const label = mapElements({ root: P1, releases: [{ uuid: P1, version: '1', componentUuid: null, componentName: 'P', group: 'PRODUCT', artifacts: [], depth: 0,
+            holders: [{ ...h('registry.example.com/0000-1111-2222-3333-4444/public/mafia-express'), artifacts: [{ uuid: u(1), name: 'a', type: 'BOM', category: 'BOM' }] }] }],
+        edges: [], truncated: false, allArtifacts: false }).find((e) => e.data.kind === 'holder').data.label
+        expect(label).toBe('.../public/mafia-express')
+    })
+
+    it('sizes a release card to its longest label line', async () => {
+        expect(cardWidth('Lib\n1.0.0')).toBe(160)
+        expect(cardWidth('card-shuffle-claude-mafia-express\n0.0.3')).toBe(Math.round(33 * 6.8) + 56)
+        expect(cardWidth('x'.repeat(200))).toBe(300)
+        expect(cardWidth('Lib\n1.0.0', true)).toBe(180)
+        const m = await loadReleaseMap(P1, fetcher(ANSWERS))
+        const root = mapElements(m).find((e) => e.data.id === P1)
+        expect(root.data.width).toBe(cardWidth(root.data.label, true))
     })
 
     it('says where an artifact sits', async () => {
