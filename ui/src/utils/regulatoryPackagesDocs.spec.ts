@@ -391,4 +391,13 @@ describe('documentation: texts made true again (FDAW-334)', () => {
         expect(row).not.toContain('always out of')
         expect(file).not.toContain('TEA publications and FDA packages always do')
     })
+
+    it("(h3) FDAW-379: the Gaps view's Dev line", () => {
+        const line = attestation.split('\n').find(l => l.startsWith('Components classified Dev are counted on their own line.')) as string
+        expect(line).toBeDefined()
+        expect(line).toContain('out of the SBOM of TEA publications and FDA packages whatever the request asks')
+        expect(line).toContain("the VDR (also a package's VDR part) and the single-artifact download list them")
+        expect(line).toContain('If ReARM cannot read the classifications, nothing is left out and the server logs an error.')
+        expect(attestation).not.toContain('left out of the FDA package')
+    })
 })

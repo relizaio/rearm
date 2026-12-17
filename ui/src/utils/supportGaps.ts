@@ -199,13 +199,13 @@ export function headline (f: SupportGapFactSummary): string {
 
 /** Appended to the SUPPORT_DATA headline when the dev share is not zero (F-1). */
 export function devClause (d: number): string {
-    return `${d} of them ${verb(d, 'is', 'are')} classified as dev: left out of the FDA package and TEA publications,`
-        + ' and of the release SBOM export unless it includes components classified Dev.'
+    return `${d} of them ${verb(d, 'is', 'are')} classified Dev: out of the SBOM of TEA publications and FDA packages,`
+        + ' and of the release SBOM export unless it includes components classified Dev; the VDR lists them.'
 }
 
 /** The missing section's dev line (F-1). */
 export function devLine (d: number): string {
-    return `classified as dev (left out of the FDA package and TEA, and by default of the release SBOM export): ${d}`
+    return `classified Dev (out of the SBOM of TEA publications and FDA packages, and by default of the release SBOM export): ${d}`
 }
 
 export function withdrawnLine (w: number): string {
@@ -290,7 +290,7 @@ export function chipLabel (fact: SupportGapFact, g: SupportGapGroup): string {
     if (g.kind === 'RULE' || g.kind === 'BULK' || g.kind === 'MANUAL' || g.kind === 'STATED' || g.kind === 'WITHDRAWN') {
         part = basisPrefix(g) + sourceCore(g)
     } else if (g.kind === 'MISSING_DEV') {
-        part = 'none, classified as dev'
+        part = 'none, classified Dev'
     } else if (g.namespaceForm === 'NAMESPACE') {
         part = `none, ${g.type}/${g.namespace}`
     } else if (g.namespaceForm === 'NO_NAMESPACE') {
