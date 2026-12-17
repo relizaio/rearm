@@ -157,9 +157,11 @@ describe('the texts', () => {
     it('the third paragraph is FDAW-280\'s, word for word, and no longer says the CSV and EXCEL exports list it', () => {
         expect(OVERLAY_RULES_INTRO[2]).toBe('A saved rule reaches matching components within about a minute; the list shows'
             + ' "applying" until then. A Dev classification leaves the component out of the release SBOM that ReARM merges:'
-            + ' the SBOM export in CycloneDX JSON, CSV and EXCEL (unless the export asks to include such components), TEA'
-            + ' publications and FDA packages. The vulnerability report (VDR) and the download of a single uploaded SBOM'
-            + ' still list it.')
+            + ' the SBOM export in CycloneDX JSON, CSV and EXCEL (unless the export asks to include such components), and'
+            + ' the SBOM of TEA publications and FDA packages. The vulnerability report (VDR), also an FDA package\'s VDR part,'
+            + ' and the download of a single uploaded SBOM still list it.')
+        expect(OVERLAY_RULES_INTRO[2]).toContain("also an FDA package's VDR part")
+        expect(OVERLAY_RULES_INTRO[2]).toContain('the SBOM of TEA publications and FDA packages')
         expect(OVERLAY_RULES_INTRO[2]).not.toContain('The CSV and EXCEL exports')
     })
 

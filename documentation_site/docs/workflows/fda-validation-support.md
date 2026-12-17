@@ -4,7 +4,7 @@ This page gathers, by link, what ReARM gives a person who validates it as softwa
 
 ## What ReARM gives a validator
 
-- **The FDA checker rules.** [`fda` checker rules](./fda-checker-rules) lists what each check of the checking engine reads and when it passes, under a rule set number given at the head of the page. A check report names that number and the engine that ran.
+- **The FDA checker rules.** [`fda-premarket` checker rules](./fda-checker-rules) lists what each check of the checking engine reads and when it passes, under a rule set number given at the head of the page. A check report names that number and the engine that ran.
 - **The readiness rules.** [Readiness rules](./readiness-rules) lists the rows a draft is checked against, under its own rule set number given at the head of the page. A Final version's check summary names the rule set that judged it.
 - **The regulated output changes record.** [Regulated output changes](./regulated-output-changes) lists ReARM's regulated outputs and records each change to them. Note the number of the last entry when you validate; after an upgrade, read the entries above that number.
 - **The stored check report.** Each Final version keeps the check of the release SBOM it was built from as its **Check report** part, with the engine that made it (see [Package kinds and parts](./regulatory-packages#package-kinds-and-parts)). **Re-run check** runs that check again on the same pinned release SBOM and shows the stored and the fresh report side by side (see [Submissions in the API](./regulatory-packages#submissions-in-the-api)).
@@ -21,4 +21,4 @@ The approval of record lives in the manufacturer's quality system. ReARM's outpu
 ## Not provided
 
 - A golden test corpus.
-- Any statement that ReARM, a package, or a document that passes the checks meets FDA expectations. As the rule pages say, a list of what is checked and when it passes is not a statement that a package or a document which passes meets a regulator's expectations ([Readiness rules](./readiness-rules), [`fda` checker rules](./fda-checker-rules)).
+- Any statement that ReARM, a package, or a document that passes the checks meets FDA expectations. As the rule pages say, a list of what is checked and when it passes is not a statement that a package or a document which passes meets a regulator's expectations ([Readiness rules](./readiness-rules), [`fda-premarket` checker rules](./fda-checker-rules)).

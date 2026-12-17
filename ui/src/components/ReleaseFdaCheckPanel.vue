@@ -46,7 +46,7 @@
 </template>
 
 <script lang="ts" setup>
-// FDAW-197 3.6: the release's FDA check, the fda profile's readiness check of the newest versioned release SBOM,
+// FDAW-197 3.6: the release's FDA check, the fda-premarket readiness check of the newest versioned release SBOM,
 // read-only. The query runs when the tab is first shown and on Check again, never on a poll; a profile select
 // appears when the release has more than one release SBOM profile. No row has a button, link or verb.
 // ReleaseView mounts the panel once (display-directive show:lazy, r2 T-5), so a return to the tab keeps the answer

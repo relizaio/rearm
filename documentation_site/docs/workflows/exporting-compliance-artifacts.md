@@ -56,7 +56,7 @@ Exports the merged SBOM for the release. Options:
 | **Include support metadata** | Whether this export carries the support attestations. See [Per-export metadata options](#per-export-metadata-options) |
 | **Include internal metadata** | Whether this export keeps ReARM's own markers. See [Per-export metadata options](#per-export-metadata-options) |
 | **Leave out file components** | Drops components of type `file` (for example a container image's file inventory, which has no version or supplier) from the exported BOM and from the score. CISA 2026 allows an SBOM to exclude non-code files. The exported file records how many were left out in the metadata property `reliza:export:fileComponentsExcluded`; it applies to every media type. On the API: `releaseSbomExport(excludeFileComponents: true)` |
-| **Include components classified Dev** | Components your organization classified as Dev (on the component in the SBOM editor, or by a CLASSIFICATION rule in Organization Settings, SBOM Rules) are left out of the export in every media type, with their nested components. Turn this on to list them. A JSON export records how many in reliza:export:devClassifiedExcluded (left out) or reliza:export:devClassifiedIncluded (included); an EXCEL export on an About sheet; a CSV export carries no record. The score follows the switch. TEA publications and regulatory packages always leave them out; the VDR and a single artifact's download always list them. On the API: releaseSbomExport(includeDevClassifiedComponents: true); CLI: --includedevclassified |
+| **Include components classified Dev** | Components your organization classified as Dev (on the component in the SBOM editor, or by a CLASSIFICATION rule in Organization Settings, SBOM Rules) are left out of the export in every media type, with their nested components. Turn this on to list them. A JSON export records how many in reliza:export:devClassifiedExcluded (left out) or reliza:export:devClassifiedIncluded (included); an EXCEL export on an About sheet; a CSV export carries no record. The score follows the switch. They are always out of the SBOM of TEA publications and regulatory packages; the VDR (also a regulatory package's VDR part) and a single artifact's download list them. On the API: releaseSbomExport(includeDevClassifiedComponents: true); CLI: --includedevclassified |
 
 When a document is produced for a channel rather than by hand, the same choices (structure, dependency depth, coverage, support and internal metadata) are stored once as a named SBOM profile: the Transparency Exchange API publishes one aggregated SBOM per SBOM profile its TEA publishing settings name (see [SBOM profiles](../tea/#sbom-profiles)), and a [regulatory package](./regulatory-packages)'s SBOM part is generated with the SBOM profile its package settings name.
 
@@ -83,7 +83,26 @@ property and the `compositions` entry are in the CycloneDX JSON only.
 ReARM writes three kinds of node into an export itself: a component release's own node (the root
 of its merged SBOM), a product's root, and the placeholders of component releases without an SBOM
 (see [Component releases without an SBOM](#component-releases-without-an-sbom)). Everything else in
-an export is what was uploaded, and ReARM never replaces uploaded data.
+an export comes from the SBOMs that were uploaded, as the merge combines them, and the merge and the
+export change some of it. Among other things: by default the merge leaves out components with scope
+excluded and components the SBOM generator marked as development tools, removes the personal data,
+local build paths and URL credentials it recognizes, such as maintainer e-mails, absolute source file
+paths and a user name and password written into a URL (`user:password@host`), links top-level
+components that nothing depends on under the root and drops dependency references to nothing in the
+document, and records how many of each in a JSON export (see
+[Include internal metadata](#include-internal-metadata)); a supplier, licence or description a person
+set for a component in ReARM replaces the one the SBOM states, and a supplier an organization rule
+sets fills only an empty one (see [SBOM Support Attestation](./sbom-support-attestation)); with
+support metadata included, a component without a hash can carry hashes ReARM added from a package
+registry (see [Hashes from package registries](./regulatory-packages#hashes-from-package-registries));
+and components classified Dev are left out unless **Include components classified Dev** is on. From a
+URL the merge removes only the part before the host, and only when it holds a password
+(`user:password@`) or the URL is an HTTP one (`http`, `https`, `git+http`, `git+https`), where a user
+name alone is removed too. It looks only in the properties, external references and licence URLs of
+components, the properties, external references and endpoints of services, the URLs of suppliers,
+manufacturers and providers, and the repository, download and VCS URLs of package URLs. A token in a
+URL's query or path, a secret anywhere else (component evidence, for example) and everything in a
+single-artifact download stay: remove secrets from an SBOM before you upload it.
 
 **Supplier.** A node ReARM makes names as supplier the publisher of the release's deliverable when
 one is recorded, else the component's **Supplier**, else the organization for its own (INTERNAL)
@@ -349,15 +368,20 @@ What "ReARM's own markers" means, precisely:
 | `reliza:*` properties outside the support namespaces | Today `reliza:containerSafeVersion`, `reliza:devops:integrationType` and `reliza:rearmImport:*`. Anything ReARM adds later is internal by default |
 | `reliza:export:releaseNode` | rebom's stamp on the node it made for a release. The server reads it to mark the release's own entries (`reliza:support:selfComponent`) before the strip. A copy in an uploaded SBOM never reaches a merged export or a processed download: rebom removes it when the upload is stored. The raw download serves the uploaded document as it was, and no support statement is made on it |
 
-**Not removed: what your SBOM generator wrote.** It is your content, and this setting does not
+**Not removed: what your SBOM generator wrote**, apart from what the merge removes by default (see
+[What the nodes ReARM makes carry](#what-the-nodes-rearm-makes-carry)). It is your content, and this setting does not
 touch it. Component properties (including cdxgen's `SrcFile`, `ResolvedUrl` and similar working
 data, prefixed `internal:` from cdxgen 13), component evidence and cdxgen's npm registry analysis
-are exported as uploaded, in merged release exports and single-artifact downloads alike.
-Formulation, annotations and services also appear in a **single-artifact download**. A **merged
-release export** leaves those three sections out, with either setting: the merge does not
-carry them over from its inputs. Build-machine paths in particular are not
-removed: if an SBOM must not disclose them, remove them before you upload it (for cdxgen, see its
-options for excluding evidence and formulation).
+are exported as uploaded in a single-artifact download. In a merged release export the merge first
+removes the personal data, local paths and URL credentials it recognizes, and counts them; the rest
+is exported as uploaded. Formulation and annotations also appear in a **single-artifact download**. A
+**merged release export** leaves those two sections out, with either setting: the merge does not
+carry them over from its inputs. It carries the inputs' top-level services (in a top-level-only
+export, only those a dependency entry names). Build-machine paths are not all removed: the merge
+recognizes only some properties and references, such as an absolute `SrcFile` path or a `file:`
+reference, and a path elsewhere, in component evidence for example, stays. If an SBOM must not
+disclose them, remove them before you upload it (for cdxgen, see its options for excluding evidence
+and formulation).
 
 **Always kept: `metadata.tools`.** ReARM's own entry (`io.reliza` / `rearm`) names the ReARM
 version that produced the export (the deployment's ReARM version (`REARM_PRODUCT_VERSION`, which
@@ -388,7 +412,20 @@ could not tell a release without an SBOM from one whose SBOM lists nothing.
 one, says whether the file is signed (see [Signing exported SBOMs](./signing-exported-sboms)). It
 is part of the signed content and describes the document you hold, so it stays with either setting.
 
-**With both switches off, no other `reliza:` property remains**, not even the
+**Not removed either: the records of what the merge and the export did.** On the document:
+`reliza:export:danglingRefsDropped` (dependency references to nothing that the merge dropped), the
+merge counts `reliza:export:devComponentsExcluded`, `reliza:export:excludedScopeDropped`,
+`reliza:export:personalDataStripped`, `reliza:export:localPathsStripped`,
+`reliza:export:credentialsStripped`, `reliza:export:orphanComponentsLinked` and
+`reliza:export:optionalScopeDropped`, and `reliza:export:devClassifiedExcluded` and
+`reliza:export:devClassifiedIncluded`, which count the components classified Dev that were left out
+of, or listed in, the document. On nodes: `reliza:export:dependenciesInferred` (on a node, the
+components the merge linked under it), `reliza:export:foldedRoot` (uploaded roots folded into a
+release's own node), `reliza:license:dropped` (licence expressions the merge dropped in favour of
+the licence kept) and the release's displayed version (`reliza:displayedVersion`). They describe the
+document you hold, so they stay with either setting.
+
+**With both switches off, no `reliza:` property remains other than these records**, not even the
 `reliza:support:disclosure` marker, which is withheld when a caller sends
 `includeSupportMetadata: false`. What remains of ReARM is its entry under `metadata.tools` and,
 where rebom recorded one, the top-level `bom` external reference to the document as uploaded

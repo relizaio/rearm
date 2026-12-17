@@ -160,8 +160,9 @@ export const OVERLAY_RULES_INTRO: readonly string[] = [
         + ' rule can fill them.',
     'A saved rule reaches matching components within about a minute; the list shows "applying" until then. A Dev'
         + ' classification leaves the component out of the release SBOM that ReARM merges: the SBOM export in CycloneDX'
-        + ' JSON, CSV and EXCEL (unless the export asks to include such components), TEA publications and FDA packages.'
-        + ' The vulnerability report (VDR) and the download of a single uploaded SBOM still list it.'
+        + ' JSON, CSV and EXCEL (unless the export asks to include such components), and the SBOM of TEA publications and FDA'
+        + ' packages. The vulnerability report (VDR), also an FDA package\'s VDR part, and the download of a single uploaded'
+        + ' SBOM still list it.'
 ]
 
 /** The classification choices, as the overlay editor's select and the rule form offer them. */
