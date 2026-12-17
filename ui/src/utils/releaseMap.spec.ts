@@ -361,6 +361,19 @@ describe('layouts', () => {
         expect(mapElements(m).filter((e) => e.group === 'nodes').some((e) => e.classes)).toBe(false)
     })
 
+    it('ties the artifacts of a box to its release with unseen links in Free only', async () => {
+        const m = await loadReleaseMap(P1, fetcher(WITH_HOLDERS))
+        const ties = (layout: 'LAYERED' | 'FREE') => mapElements(m, { layout }).filter((e) => e.data.kind === 'TIE').map((e) => [e.data.source, e.data.target])
+        expect(ties('LAYERED')).toEqual([])
+        expect(ties('FREE')).toEqual([
+            [P1, `${P1}/sce/${SCE}/${u(210)}`],
+            [P1, `${P1}/dlv/${DLV}/${u(211)}`],
+            [P1, `${P1}/dlv/${DLV}/${u(212)}`]
+        ])
+        const l = mapLayoutOptions('FREE')
+        expect(l.idealEdgeLength({ data: () => 'TIE' })).toBe(l.idealEdgeLength({ data: () => 'HAS' }))
+    })
+
     it('colours the glyph of a release card in its group colour', () => {
         expect(decodeURIComponent(glyphUri('PRODUCT', '#1d4ed8'))).toContain('stroke="#1d4ed8"')
         expect(decodeURIComponent(glyphUri('BOM'))).toContain('stroke="#ffffff"')

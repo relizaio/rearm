@@ -258,8 +258,8 @@ export function mapLayoutOptions (kind: MapLayoutKind): any {
             componentSpacing: 80,
             nodeOverlap: 20,
             nodeRepulsion: (n: any) => n.data('kind') === 'artifact' ? 8000 : 40000,
-            idealEdgeLength: (e: any) => e.data('kind') === 'HAS' ? 50 : 160,
-            edgeElasticity: (e: any) => e.data('kind') === 'HAS' ? 200 : 60,
+            idealEdgeLength: (e: any) => e.data('kind') === 'HAS' || e.data('kind') === 'TIE' ? 50 : 160,
+            edgeElasticity: (e: any) => e.data('kind') === 'HAS' || e.data('kind') === 'TIE' ? 200 : 60,
             gravity: 0.25,
             numIter: 3000
         }
@@ -390,6 +390,7 @@ export function mapElements (map: ReleaseMap, opts: MapViewOptions = {}): any[] 
     const edges: any[] = []
     const productNames = [...new Set(map.releases.filter((r) => r.group === 'PRODUCT').map((r) => r.componentName))]
         .sort((a, b) => b.length - a.length)
+    const taxi = MAP_LAYOUTS[opts.layout ?? DEFAULT_MAP_LAYOUT].taxi
     const pushArtifact = (r: MapRelease, owner: string, a: MapArtifact, holder: MapHolder | null) => {
         const id = `${owner}/${a.uuid}`
         nodes.push({
@@ -418,7 +419,12 @@ export function mapElements (map: ReleaseMap, opts: MapViewOptions = {}): any[] 
                 data: { id, kind: 'holder', release: r.uuid, holder: h.uuid, holderKind: h.kind, label: holderLabel(h), color: HOLDER_STYLE[h.kind].color }
             })
             edges.push({ group: 'edges', data: { id: `has:${id}`, source: r.uuid, target: id, kind: 'HAS' } })
-            for (const a of h.artifacts) pushArtifact(r, id, a, h)
+            for (const a of h.artifacts) {
+                pushArtifact(r, id, a, h)
+                // The force layout does not pull on a link to a box, so in Free an unseen link from the
+                // release to each artifact in the box keeps the box next to its release.
+                if (!taxi) edges.push({ group: 'edges', data: { id: `tie:${id}/${a.uuid}`, source: r.uuid, target: `${id}/${a.uuid}`, kind: 'TIE' } })
+            }
         }
     }
     for (const e of map.edges) {
@@ -428,6 +434,6 @@ export function mapElements (map: ReleaseMap, opts: MapViewOptions = {}): any[] 
             data: { id: `${e.kind}:${e.from}>${e.to}`, source: e.from, target: e.to, kind: e.kind, label: style.label, color: style.color }
         })
     }
-    if (MAP_LAYOUTS[opts.layout ?? DEFAULT_MAP_LAYOUT].taxi) for (const e of edges) e.classes = 'taxi'
+    if (taxi) for (const e of edges) e.classes = 'taxi'
     return [...nodes, ...edges]
 }

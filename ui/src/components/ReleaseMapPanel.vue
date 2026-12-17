@@ -149,6 +149,7 @@ const STYLE = [
     { selector: 'edge[kind = "DESCRIBES"]', style: { width: 3 } },
     { selector: 'edge[kind = "DERIVED_FROM"]', style: { width: 2.5, 'line-style': 'dashed', 'line-dash-pattern': [7, 4] } },
     { selector: 'edge[kind = "HAS"]', style: { width: 1, 'line-color': '#d1d5db', 'target-arrow-shape': 'none', label: '' } },
+    { selector: 'edge[kind = "TIE"]', style: { visibility: 'hidden', events: 'no', label: '' } },
     // Layered: rounded right-angle links, labels kept level.
     { selector: 'edge.taxi', style: { 'curve-style': 'round-taxi', 'taxi-direction': 'horizontal', 'taxi-radius': 8, 'text-rotation': 'none' } }
 ]
