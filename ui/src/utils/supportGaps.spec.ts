@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-    EMPTY_FACT_TEXT, GAP_ORG_WRITE_SENTENCE, SUPPLIER_EACH_NOTE, SUPPLIER_PRECEDENCE, actionsOf, attestationOf,
+    GAP_EMPTY_LIST_TEXT, GAP_ORG_WRITE_SENTENCE, actionsOf, attestationOf,
     bulkPrefillOf, chipLabel, filterOf, headline, loadReleaseSupportGaps, missingLabel, rulePrefillFromQuery,
     rulePrefillOf, ruleRouteOf, sourceLabel, sourceRowText, sourcesTruncationLine, supportFixLanding, truncationLine,
     withdrawnLine, RELEASE_SUPPORT_GAPS_QUERY
@@ -45,13 +45,24 @@ describe('headline', () => {
 
     it('SUPPLIER carries the precedence sentences, also when nothing is filled', () => {
         expect(headline(summary('SUPPLIER', { sources: [bulkGroup({ count: 2 })], filled: 2, missing: 473 })))
-            .toBe('2 of 475 components have a supplier held in ReARM: 2 by bulk. ' + SUPPLIER_PRECEDENCE)
+            .toBe('2 of 475 components have a supplier held in ReARM: 2 by bulk. A supplier entered in ReARM (one by'
+                + ' one or by bulk) replaces the SBOM\'s; a rule\'s supplier is used only where the SBOM names none. The'
+                + ' check on the draft counts the suppliers the SBOM itself names.')
         expect(headline(summary('SUPPLIER', { filled: 0, missing: 475, sources: [] })))
-            .toBe('None of the 475 components has a supplier held in ReARM. ' + SUPPLIER_PRECEDENCE)
+            .toBe('None of the 475 components has a supplier held in ReARM. A supplier entered in ReARM (one by one or'
+                + ' by bulk) replaces the SBOM\'s; a rule\'s supplier is used only where the SBOM names none. The check'
+                + ' on the draft counts the suppliers the SBOM itself names.')
     })
 
     it('an empty release', () => {
-        expect(headline(summary('SUPPLIER', { total: 0, filled: 0, missing: 0 }))).toBe(EMPTY_FACT_TEXT)
+        expect(headline(summary('SUPPLIER', { total: 0, filled: 0, missing: 0 })))
+            .toBe('This release has no components to assess.')
+    })
+
+    // 3.7a (round 3, T-3): the constants' own values, as literals.
+    it('the gap empty list text', () => {
+        expect(GAP_EMPTY_LIST_TEXT).toBe('The group may have changed since the Gaps view loaded; reload the Gaps view'
+            + ' for the current counts.')
     })
 })
 
@@ -119,6 +130,44 @@ describe('chipLabel', () => {
         expect(chipLabel('SUPPLIER', missing(null))).toBe('Supplier held in ReARM: none, not a package URL')
         expect(chipLabel('SUPPLIER', missing('npm', 'NAMESPACE', '@acme'))).toBe('Supplier held in ReARM: none, npm/@acme')
         expect(chipLabel('END_OF_SUPPORT', missing('npm', 'NO_NAMESPACE'))).toBe('End of support: none, npm without a namespace')
+     })
+
+    // Round 3, T-2: an UNKNOWN basis with no reason (always so for WITHDRAWN) never leaves an empty reason.
+    it('a withdrawn group reads dated or justified unknown, never a bare comma', () => {
+        expect(sourceLabel({ kind: 'WITHDRAWN', count: 1, basis: 'DATE' })).toBe('dated, on a withdrawn assessment')
+        expect(sourceLabel({ kind: 'WITHDRAWN', count: 3, basis: 'UNKNOWN' }))
+            .toBe('justified unknown, on a withdrawn assessment')
+        expect(chipLabel('END_OF_SUPPORT', { kind: 'WITHDRAWN', count: 3, basis: 'UNKNOWN' }))
+            .toBe('End of support: justified unknown, on a withdrawn assessment')
+        expect(chipLabel('END_OF_SUPPORT', ruleGroup({ basis: 'UNKNOWN', reason: null })))
+            .toBe('End of support: justified unknown, rule npm maintained v3')
+        expect(sourceLabel(ruleGroup({ basis: 'UNKNOWN', reason: null }))).toMatch(/^justified unknown, rule npm maintained v3/)
+    })
+
+    it('no label of any kind, basis and reason starts with a comma or holds an empty part', () => {
+        const kinds = ['RULE', 'BULK', 'MANUAL', 'STATED', 'WITHDRAWN', 'MISSING_DEV', 'MISSING'] as const
+        const bases = [null, 'DATE', 'UNKNOWN'] as const
+        const reasons = [null, 'COMMUNITY_PROJECT', 'NO_COMMITTED_END_OF_SUPPORT', 'SUPPLIER_PUBLISHES_NO_DATE', 'OTHER']
+        const facts = ['SUPPORT_DATA', 'END_OF_SUPPORT', 'SUPPLIER'] as const
+        let checked = 0
+        for (const kind of kinds) {
+            for (const basis of bases) {
+                for (const reason of reasons) {
+                    const g: any = kind === 'RULE' ? ruleGroup({ basis, reason } as any)
+                        : kind === 'BULK' ? bulkGroup({ basis, reason } as any)
+                            : kind === 'MISSING' ? missing('npm') : { kind, count: 1, basis, reason }
+                    if (kind !== 'MISSING_DEV' && kind !== 'MISSING') {
+                        expect(sourceLabel(g).startsWith(', '), `${kind} ${basis} ${reason}`).toBe(false)
+                    }
+                    for (const fact of facts) {
+                        const chip = chipLabel(fact, g)
+                        expect(chip.includes(': ,'), `${fact} ${kind} ${basis} ${reason}: ${chip}`).toBe(false)
+                        checked++
+                    }
+                }
+            }
+        }
+        expect(checked).toBe(kinds.length * bases.length * reasons.length * facts.length)
     })
 })
 
@@ -174,8 +223,10 @@ describe('actionsOf (3.6 item 4)', () => {
     it('a supplier ecosystem row carries the note and no write', () => {
         const a = actionsOf('SUPPLIER', missing('npm', 'NO_NAMESPACE'), true)
         expect(labels(a)).toEqual(['Show components'])
-        expect(a.note).toBe(SUPPLIER_EACH_NOTE)
-        expect(actionsOf('SUPPLIER', missing('npm'), true).note).toBe(SUPPLIER_EACH_NOTE)
+        const each = 'Each component here needs its own supplier: open the components, or make a rule by name in SBOM'
+            + ' Rules.'
+        expect(a.note).toBe(each)
+        expect(actionsOf('SUPPLIER', missing('npm'), true).note).toBe(each)
     })
 
     it('every write is disabled with the sentence without organization write', () => {

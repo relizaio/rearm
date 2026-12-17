@@ -213,9 +213,15 @@ export function withdrawnLine (w: number): string {
         + ' assessment skips them; edit each one.'
 }
 
+/**
+ * The END_OF_SUPPORT basis prefix of an UNKNOWN group with no reason (3.7, round 3 T-2): always so for WITHDRAWN,
+ * whose rows carry no reason. No prefix is ever empty before its comma.
+ */
+const UNKNOWN_BASIS_TEXT = 'justified unknown'
+
 function basisPrefix (g: SupportGapGroup): string {
     if (g.basis === 'DATE') return 'dated, '
-    if (g.basis === 'UNKNOWN') return `${justifiedUnknownLabel(g.reason)}, `
+    if (g.basis === 'UNKNOWN') return `${justifiedUnknownLabel(g.reason) || UNKNOWN_BASIS_TEXT}, `
     return ''
 }
 

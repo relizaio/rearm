@@ -12,7 +12,7 @@ const query = vi.fn()
 vi.mock('@/utils/graphql', () => ({ default: { query: (...a: any[]) => query(...a) } }))
 
 const { default: Editor } = await import('./SupportGapEditor.vue')
-const { GAP_ORG_WRITE_SENTENCE, SUPPLIER_EACH_NOTE, headline } = await import('@/utils/supportGaps')
+const { GAP_ORG_WRITE_SENTENCE, headline } = await import('@/utils/supportGaps')
 const { missing, summary } = await import('@/utils/supportGapsFixtures')
 
 const source = readFileSync(resolve(__dirname, 'SupportGapEditor.vue'), 'utf8')
@@ -84,13 +84,39 @@ describe('SupportGapEditor', () => {
         query.mockResolvedValue(answer())
         const w = await mountEditor({ initialFact: 'SUPPLIER' })
         expect(testid(w, 'gap-headline-SUPPLIER').exists()).toBe(true)
-        expect(w.findAll('[data-testid="gap-supplier-note"]').map((n: any) => n.text())).toContain(SUPPLIER_EACH_NOTE)
+        expect(w.findAll('[data-testid="gap-supplier-note"]').map((n: any) => n.text())).toContain('Each component'
+            + ' here needs its own supplier: open the components, or make a rule by name in SBOM Rules.')
         await w.setProps({ initialFact: 'END_OF_SUPPORT' })
         await flushPromises()
         expect(testid(w, 'gap-withdrawn-line').text()).toBe('1 component holds an end of support on a withdrawn'
             + ' assessment. A bulk assessment skips them; edit each one.')
         expect(testid(w, 'gap-withdrawn').text()).toContain('dated, on a withdrawn assessment: 1')
         w.unmount()
+    })
+
+    // 3.7a (round 3, T-3 and T-2): the rendered texts, as literals.
+    it('renders each tab heading, Reload, the empty fact and the withdrawn unknown row as their exact texts', async () => {
+        const eos = summary('END_OF_SUPPORT', { withdrawn: 1, withdrawnGroups: [{ kind: 'WITHDRAWN', count: 1,
+            basis: 'UNKNOWN' }] })
+        query.mockResolvedValue(answer([summary('SUPPORT_DATA'), eos, summary('SUPPLIER')]))
+        const w = await mountEditor()
+        expect(testid(w, 'gap-reload').text()).toBe('Reload')
+        expect(testid(w, 'gap-missing-heading-SUPPORT_DATA').text()).toBe('No support assessment')
+        await w.setProps({ initialFact: 'END_OF_SUPPORT' })
+        await flushPromises()
+        expect(testid(w, 'gap-missing-heading-END_OF_SUPPORT').text()).toBe('No end of support')
+        expect(testid(w, 'gap-withdrawn').text()).toContain('justified unknown, on a withdrawn assessment: 1')
+        await w.setProps({ initialFact: 'SUPPLIER' })
+        await flushPromises()
+        expect(testid(w, 'gap-missing-heading-SUPPLIER').text()).toBe('No supplier held in ReARM')
+        w.unmount()
+
+        query.mockResolvedValue(answer([summary('SUPPORT_DATA', { total: 0, filled: 0, missing: 0, sources: [],
+            missingByType: [], missingByNamespace: [] }), summary('END_OF_SUPPORT'), summary('SUPPLIER')]))
+        const empty = await mountEditor()
+        expect(testid(empty, 'gap-headline-SUPPORT_DATA').text()).toBe('This release has no components to assess.')
+        expect(testid(empty, 'gap-missing-heading-SUPPORT_DATA').exists()).toBe(false)
+        empty.unmount()
     })
 
     it('a failed load shows the error and never zeros; Reload reads again', async () => {
