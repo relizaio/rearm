@@ -1,8 +1,11 @@
 // The Map tab of the release page: one picture of a release, what it pins, what describes it, what it
-// is derived from and the artifacts of each. The map is walked out from the release, one hop per
-// round, and stops at MAP_MAX_DEPTH hops or MAP_MAX_RELEASES releases. Besides its own artifacts, a
-// release can show the artifacts of its source code entry and of its outbound deliverables, each in a
-// box of its own: for the opened release always, for the others only with Show all artifacts.
+// is derived from and the artifacts of each. Upstream (what the release pins, what describes it, what
+// it is derived from) is walked out from the release, one hop per round, and stops at MAP_MAX_DEPTH
+// hops or MAP_MAX_RELEASES releases. Downstream (the products that pin the release and the releases
+// derived from it) comes with the release's own answer and is drawn as leaves, grouped by component:
+// the latest release of each and a summary node for the older ones, until a group is expanded.
+// Besides its own artifacts, a release can show the artifacts of its source code entry and of its
+// outbound deliverables, each in a box of its own: the opened release always, another on request.
 import { isCanonicalUuid } from '@/utils/releaseReferences'
 
 export const MAP_MAX_DEPTH = 3
@@ -14,7 +17,16 @@ export type ArtifactCategory = 'BOM' | 'THREAT_MODEL' | 'ATTESTATION' | 'SECURIT
 
 export type HolderKind = 'SOURCE_CODE' | 'DELIVERABLE'
 
-export interface MapArtifact { uuid: string, name: string, type: string, category: ArtifactCategory }
+export interface MapArtifact {
+    uuid: string
+    name: string
+    type: string
+    category: ArtifactCategory
+    /** What the download file name is made of (see artifactFileName). */
+    specVersion?: string | null
+    bomFormat?: string | null
+    tags?: Array<{ key: string, value: string }>
+}
 /** A source code entry or an outbound deliverable of a release, drawn as a box holding its artifacts. */
 export interface MapHolder { kind: HolderKind, uuid: string, name: string, artifacts: MapArtifact[] }
 export interface MapRelease {
@@ -24,18 +36,32 @@ export interface MapRelease {
     componentName: string
     group: ReleaseGroup
     artifacts: MapArtifact[]
-    /** Empty when they were not asked for (a release other than the root without Show all artifacts). */
+    /** Empty when they were not asked for: a release other than the root whose artifacts were not requested. */
     holders: MapHolder[]
     depth: number
+    createdDate?: string | null
+    /** The key of its downstream group, for a release that pins the root or is derived from it. */
+    downstream?: string
 }
 export interface MapEdge { from: string, to: string, kind: MapEdgeKind }
+export type DownstreamKind = 'PINS' | 'DERIVED_FROM'
+/** The releases of one component or product downstream of the root, newest first. */
+export interface DownstreamGroup {
+    key: string
+    kind: DownstreamKind
+    componentUuid: string | null
+    componentName: string
+    group: ReleaseGroup
+    releases: MapRelease[]
+}
 export interface ReleaseMap {
     root: string
+    /** The root and what was walked upstream from it. */
     releases: MapRelease[]
     edges: MapEdge[]
+    /** Whether the upstream walk stopped at a limit. */
     truncated: boolean
-    /** Whether the source code entry and deliverable artifacts were asked for every release, not only the root. */
-    allArtifacts: boolean
+    downstream: DownstreamGroup[]
 }
 
 /** One answer of ReleaseMapNodeGql. */
@@ -45,16 +71,16 @@ export interface MapNodeAnswer {
     describedBy?: any[] | null
     derivedBy?: any[] | null
 }
-/** Fetches one release; withArtifacts asks for its source code entry and deliverable artifacts too. */
-export type FetchMapNode = (releaseUuid: string, root: boolean, withArtifacts: boolean) => Promise<MapNodeAnswer>
+/** Fetches one release; the root's answer also holds its downstream and its source code entry and deliverables. */
+export type FetchMapNode = (releaseUuid: string, root: boolean) => Promise<MapNodeAnswer>
 
 /**
- * The variables of ReleaseMapNodeGql. The source code entry and deliverables of a release are asked
- * only for the root, or for every release with Show all artifacts: the map fetches up to
- * MAP_MAX_RELEASES releases, one query each.
+ * The variables of ReleaseMapNodeGql. The map fetches up to MAP_MAX_RELEASES releases, one query
+ * each, so the downstream lists ($root) and the source code entry and deliverables ($artifacts) are
+ * asked only for the root, or ($artifacts) for a release whose artifacts were requested on the map.
  */
-export function mapNodeVariables (releaseUuid: string, root: boolean, allArtifacts: boolean) {
-    return { releaseUuid, root, artifacts: root || allArtifacts }
+export function mapNodeVariables (releaseUuid: string, root: boolean, artifacts = false) {
+    return { releaseUuid, root, artifacts: root || artifacts }
 }
 
 const DOCUMENT_KINDS = new Set(['DOCUMENT', 'BOARD_DOCUMENT'])
@@ -82,7 +108,9 @@ function artifactsOf (list: any): MapArtifact[] {
         seen.add(a.uuid)
         return true
     }).map((a: any) => ({
-        uuid: a.uuid, name: a.displayIdentifier || a.type || a.uuid, type: a.type ?? '', category: artifactCategory(a.type)
+        uuid: a.uuid, name: a.displayIdentifier || a.type || a.uuid, type: a.type ?? '', category: artifactCategory(a.type),
+        specVersion: a.specVersion ?? null, bomFormat: a.bomFormat ?? null,
+        tags: (Array.isArray(a.tags) ? a.tags : []).filter((t: any) => t?.key).map((t: any) => ({ key: t.key, value: t.value ?? '' }))
     }))
 }
 
@@ -110,7 +138,7 @@ export function holdersOf (r: any): MapHolder[] {
     return holders
 }
 
-function releaseOf (r: any, depth: number): MapRelease {
+export function releaseOf (r: any, depth: number): MapRelease {
     return {
         uuid: r.uuid,
         version: r.version ?? '',
@@ -127,34 +155,85 @@ function unavailableRelease (uuid: string, depth: number): MapRelease {
     return { uuid, version: '', componentUuid: null, componentName: '', group: 'UNAVAILABLE', artifacts: [], holders: [], depth }
 }
 
+function releaseTime (r: MapRelease): number {
+    const t = r.createdDate ? Date.parse(r.createdDate) : NaN
+    return Number.isNaN(t) ? -Infinity : t
+}
+
+/** Newest first by createdDate; the same or no date keeps the order the server gave. */
+function newestFirst<T> (items: T[], dateOf: (t: T) => MapRelease): T[] {
+    const cmp = (a: number, b: number) => a === b ? 0 : (a > b ? -1 : 1)
+    return items.map((t, i) => ({ t, i })).sort((a, b) => cmp(releaseTime(dateOf(a.t)), releaseTime(dateOf(b.t))) || (a.i - b.i)).map((x) => x.t)
+}
+
 /**
- * Walks the map out from root. From every release: the releases it pins, the releases that describe
- * it or are derived from it, and the releases it is derived from. From the root only, also the
- * releases its own links point at (a range through its scope) and the products that pin it. A
- * release that cannot be read stays on the map as unavailable; the root that cannot be read throws.
+ * The downstream of the root, grouped by component: the products that pin it (inProducts) and the
+ * releases derived from it (its DERIVED_FROM links). Each group holds its releases newest first;
+ * groups come newest latest release first.
+ */
+export function downstreamOf (answer: MapNodeAnswer, root: string): DownstreamGroup[] {
+    const groups = new Map<string, DownstreamGroup>()
+    const seen = new Set<string>([root])
+    const add = (kind: DownstreamKind, rel: MapRelease) => {
+        if (!isCanonicalUuid(rel.uuid) || seen.has(rel.uuid)) return
+        seen.add(rel.uuid)
+        const key = `${kind}:${rel.componentUuid ?? rel.uuid}`
+        let g = groups.get(key)
+        if (!g) {
+            g = { key, kind, componentUuid: rel.componentUuid, componentName: rel.componentName, group: rel.group, releases: [] }
+            groups.set(key, g)
+        }
+        g.releases.push({ ...rel, downstream: key })
+    }
+    for (const p of answer.release?.inProducts ?? []) {
+        if (p?.uuid) add('PINS', { ...releaseOf(p, 1), createdDate: p.createdDate ?? null })
+    }
+    for (const l of answer.derivedBy ?? []) {
+        const src = l?.source
+        if (!src?.uuid) continue
+        const c = l.sourceComponent
+        // A link names its component without a kind: one that carries a document identifier is a document.
+        const kind = Array.isArray(c?.documentIdentifiers) && c.documentIdentifiers.length ? 'DOCUMENT' : undefined
+        add('DERIVED_FROM', {
+            uuid: src.uuid, version: src.version ?? '', componentUuid: c?.uuid ?? null, componentName: c?.name ?? '',
+            group: releaseGroup({ type: c?.type, kind }), artifacts: [], holders: [], depth: 1, createdDate: src.createdDate ?? null
+        })
+    }
+    const list = [...groups.values()].map((g) => ({ ...g, releases: newestFirst(g.releases, (r) => r) }))
+    return newestFirst(list, (g) => g.releases[0])
+}
+
+/**
+ * Walks the map upstream from root: from every release the releases it pins, the releases that
+ * describe it and the releases it is derived from; from the root only, also the releases its own
+ * DESCRIBES links point at (a range through its scope). The root's downstream is read from its own
+ * answer and not walked. A release that cannot be read stays on the map as unavailable; the root
+ * that cannot be read throws. Room is kept for the latest release of each downstream group: the walk
+ * stops early by up to half of maxReleases.
  */
 export async function loadReleaseMap (root: string, fetchNode: FetchMapNode,
-    limits: { maxDepth?: number, maxReleases?: number, allArtifacts?: boolean } = {}): Promise<ReleaseMap> {
+    limits: { maxDepth?: number, maxReleases?: number } = {}): Promise<ReleaseMap> {
     const maxDepth = limits.maxDepth ?? MAP_MAX_DEPTH
     const maxReleases = limits.maxReleases ?? MAP_MAX_RELEASES
-    const allArtifacts = limits.allArtifacts ?? false
+    let upstreamCap = maxReleases
     const releases = new Map<string, MapRelease>()
     const queued = new Set<string>([root])
     const candidates: MapEdge[] = []
+    let downstream: DownstreamGroup[] = []
     let truncated = false
     let frontier = [root]
     for (let depth = 0; frontier.length; depth++) {
         const next: string[] = []
         const enqueue = (uuid: unknown) => {
             if (!isCanonicalUuid(uuid) || queued.has(uuid as string)) return
-            if (depth + 1 > maxDepth || queued.size >= maxReleases) {
+            if (depth + 1 > maxDepth || queued.size >= upstreamCap) {
                 truncated = true
                 return
             }
             queued.add(uuid as string)
             next.push(uuid as string)
         }
-        const answers = await Promise.all(frontier.map((uuid) => fetchNode(uuid, uuid === root, uuid === root || allArtifacts).then(
+        const answers = await Promise.all(frontier.map((uuid) => fetchNode(uuid, uuid === root).then(
             (answer) => ({ uuid, answer, error: null as unknown }),
             (error) => ({ uuid, answer: null as MapNodeAnswer | null, error }))))
         for (const { uuid, answer, error } of answers) {
@@ -166,6 +245,10 @@ export async function loadReleaseMap (root: string, fetchNode: FetchMapNode,
             }
             const r = answer.release
             releases.set(uuid, releaseOf({ ...r, uuid }, depth))
+            if (isRoot) {
+                downstream = downstreamOf(answer, root)
+                upstreamCap = maxReleases - Math.min(downstream.length, Math.floor(maxReleases / 2))
+            }
             for (const p of r.parentReleases ?? []) {
                 candidates.push({ from: uuid, to: p?.release, kind: 'PINS' })
                 enqueue(p?.release)
@@ -174,22 +257,12 @@ export async function loadReleaseMap (root: string, fetchNode: FetchMapNode,
                 candidates.push({ from: l?.source?.uuid, to: uuid, kind: 'DESCRIBES' })
                 enqueue(l?.source?.uuid)
             }
-            for (const l of answer.derivedBy ?? []) {
-                candidates.push({ from: l?.source?.uuid, to: uuid, kind: 'DERIVED_FROM' })
-                enqueue(l?.source?.uuid)
-            }
             for (const l of answer.outgoing ?? []) {
                 if (l?.type !== 'DESCRIBES' && l?.type !== 'DERIVED_FROM') continue
                 const targets = l.targetRelease?.uuid ? [l.targetRelease.uuid] : (l.scope?.releases ?? []).map((t: any) => t?.uuid)
                 for (const t of targets) {
                     candidates.push({ from: uuid, to: t, kind: l.type })
                     if (isRoot || l.type === 'DERIVED_FROM') enqueue(t)
-                }
-            }
-            if (isRoot) {
-                for (const p of r.inProducts ?? []) {
-                    candidates.push({ from: p?.uuid, to: uuid, kind: 'PINS' })
-                    enqueue(p?.uuid)
                 }
             }
         }
@@ -202,7 +275,90 @@ export async function loadReleaseMap (root: string, fetchNode: FetchMapNode,
         seen.add(key)
         return true
     })
-    return { root, releases: [...releases.values()], edges, truncated, allArtifacts }
+    // A release walked upstream is drawn there, not again downstream.
+    downstream = downstream.map((g) => ({ ...g, releases: g.releases.filter((r) => !releases.has(r.uuid)) })).filter((g) => g.releases.length)
+    return { root, releases: [...releases.values()], edges, truncated, downstream }
+}
+
+export type DownstreamMode = 'LATEST' | 'ALL'
+export const DEFAULT_DOWNSTREAM: DownstreamMode = 'LATEST'
+/** The Downstream switch of the toolbar. */
+export const DOWNSTREAM_OPTIONS: Array<{ label: string, value: DownstreamMode }> = [
+    { label: 'Latest per product', value: 'LATEST' },
+    { label: 'All', value: 'ALL' }
+]
+
+/** A node standing for the releases of a downstream group that are not drawn. */
+export interface MapSummary { key: string, kind: DownstreamKind, componentName: string, count: number, label: string }
+
+/** What is drawn: the map's releases and links, the downstream releases shown, and the summaries of the rest. */
+export interface MapView {
+    root: string
+    releases: MapRelease[]
+    edges: MapEdge[]
+    summaries: MapSummary[]
+    truncated: boolean
+}
+
+export interface MapViewOptions {
+    layout?: MapLayoutKind
+    downstream?: DownstreamMode
+    /** Downstream groups opened to all their releases. */
+    expanded?: Iterable<string>
+    /** The artifacts fetched on request, by release uuid: drawn with their release. */
+    artifacts?: Map<string, { artifacts: MapArtifact[], holders: MapHolder[] }>
+    maxReleases?: number
+}
+
+/**
+ * What the map draws. Downstream: the latest release of every group first, then the other releases
+ * of the groups that are expanded (or all groups with All), newest first, within maxReleases; what is
+ * left out of a group is one summary node. Requested artifacts replace a release's own.
+ */
+export function mapView (map: ReleaseMap, opts: MapViewOptions = {}): MapView {
+    const all = (opts.downstream ?? DEFAULT_DOWNSTREAM) === 'ALL'
+    const expanded = new Set(opts.expanded ?? [])
+    let left = Math.max(0, (opts.maxReleases ?? MAP_MAX_RELEASES) - map.releases.length)
+    const shown = new Map<string, MapRelease[]>()
+    for (const g of map.downstream) {
+        shown.set(g.key, left > 0 ? [g.releases[0]] : [])
+        if (left > 0) left--
+    }
+    let cut = map.downstream.some((g) => !shown.get(g.key)!.length)
+    for (const g of map.downstream) {
+        if (!all && !expanded.has(g.key)) continue
+        const list = shown.get(g.key)!
+        for (const r of g.releases.slice(list.length)) {
+            if (left <= 0) {
+                cut = true
+                break
+            }
+            list.push(r)
+            left--
+        }
+    }
+    const withArtifacts = (r: MapRelease): MapRelease => {
+        const extra = opts.artifacts?.get(r.uuid)
+        return extra && r.group !== 'UNAVAILABLE' ? { ...r, artifacts: extra.artifacts, holders: extra.holders } : r
+    }
+    const releases = map.releases.map(withArtifacts)
+    const edges = [...map.edges]
+    const summaries: MapSummary[] = []
+    for (const g of map.downstream) {
+        const list = shown.get(g.key)!
+        for (const r of list) {
+            releases.push(withArtifacts(r))
+            edges.push({ from: r.uuid, to: map.root, kind: g.kind })
+        }
+        const count = g.releases.length - list.length
+        if (count > 0) {
+            summaries.push({
+                key: g.key, kind: g.kind, componentName: g.componentName, count,
+                label: list.length ? `+${count} older` : `${count} release${count === 1 ? '' : 's'}`
+            })
+        }
+    }
+    return { root: map.root, releases, edges, summaries, truncated: map.truncated || cut }
 }
 
 export const GROUP_STYLE: Record<ReleaseGroup, { label: string, color: string }> = {
@@ -288,25 +444,22 @@ export function mapLayoutOptions (kind: MapLayoutKind): any {
     }
 }
 
-export interface MapViewOptions { allArtifacts?: boolean, layout?: MapLayoutKind }
+export interface LegendEntry { key: string, label: string, color: string, shape: 'dot' | 'line' | 'dashed' | 'box' | 'pill' }
 
-/** The boxes drawn for a release: always for the root, for the others only with Show all artifacts. */
-export function holdersShown (map: ReleaseMap, r: MapRelease, opts: MapViewOptions = {}): MapHolder[] {
-    return r.uuid === map.root || opts.allArtifacts ? r.holders : []
-}
+// A summary node: a small grey pill, as the PERT tab's blocked tasks.
+export const SUMMARY_STYLE = { label: 'Older releases (tap to show)', color: '#b0b0b0' }
 
-export interface LegendEntry { key: string, label: string, color: string, shape: 'dot' | 'line' | 'dashed' | 'box' }
-
-/** The legend of the map: only what is on it, releases first, then boxes, artifacts and links. */
-export function legendOf (map: ReleaseMap, opts: MapViewOptions = {}): LegendEntry[] {
-    const groups = new Set(map.releases.map((r) => r.group))
-    const shown = map.releases.flatMap((r) => holdersShown(map, r, opts))
+/** The legend of the map: only what is on it, releases first, then summaries, boxes, artifacts and links. */
+export function legendOf (view: MapView): LegendEntry[] {
+    const groups = new Set(view.releases.map((r) => r.group))
+    const shown = view.releases.flatMap((r) => r.holders)
     const holderKinds = new Set(shown.map((h) => h.kind))
-    const categories = new Set([...map.releases.flatMap((r) => r.artifacts), ...shown.flatMap((h) => h.artifacts)].map((a) => a.category))
-    const kinds = new Set(map.edges.map((e) => e.kind))
+    const categories = new Set([...view.releases.flatMap((r) => r.artifacts), ...shown.flatMap((h) => h.artifacts)].map((a) => a.category))
+    const kinds = new Set(view.edges.map((e) => e.kind))
     return [
         ...(Object.keys(GROUP_STYLE) as ReleaseGroup[]).filter((g) => groups.has(g))
             .map((g) => ({ key: `g:${g}`, label: GROUP_STYLE[g].label, color: GROUP_STYLE[g].color, shape: 'dot' as const })),
+        ...(view.summaries.length ? [{ key: 's:SUMMARY', label: SUMMARY_STYLE.label, color: SUMMARY_STYLE.color, shape: 'pill' as const }] : []),
         ...(Object.keys(HOLDER_STYLE) as HolderKind[]).filter((h) => holderKinds.has(h))
             .map((h) => ({ key: `b:${h}`, label: HOLDER_STYLE[h].label, color: HOLDER_STYLE[h].color, shape: 'box' as const })),
         ...(Object.keys(ARTIFACT_STYLE) as ArtifactCategory[]).filter((c) => categories.has(c))
@@ -376,6 +529,10 @@ export function cardWidth (label: string, root = false): number {
     return root ? width + 20 : width
 }
 
+export function summaryId (key: string): string {
+    return `more:${key}`
+}
+
 export function holderId (r: MapRelease, h: MapHolder): string {
     return `${r.uuid}/${h.kind === 'SOURCE_CODE' ? 'sce' : 'dlv'}/${h.uuid}`
 }
@@ -385,7 +542,7 @@ export function holderId (r: MapRelease, h: MapHolder): string {
  * source code entry and each deliverable shown are a compound node (a box) holding their artifacts,
  * linked from their release. With the Layered layout, links are drawn as taxi lines.
  */
-export function mapElements (map: ReleaseMap, opts: MapViewOptions = {}): any[] {
+export function mapElements (map: MapView, opts: MapViewOptions = {}): any[] {
     const nodes: any[] = []
     const edges: any[] = []
     const productNames = [...new Set(map.releases.filter((r) => r.group === 'PRODUCT').map((r) => r.componentName))]
@@ -412,7 +569,7 @@ export function mapElements (map: ReleaseMap, opts: MapViewOptions = {}): any[] 
             data: { id: r.uuid, kind: 'release', label, group: r.group, root, color, icon: glyphUri(r.group, color), width: cardWidth(label, root) }
         })
         for (const a of r.artifacts) pushArtifact(r, r.uuid, a, null)
-        for (const h of holdersShown(map, r, opts)) {
+        for (const h of r.holders) {
             const id = holderId(r, h)
             nodes.push({
                 group: 'nodes',
@@ -433,6 +590,11 @@ export function mapElements (map: ReleaseMap, opts: MapViewOptions = {}): any[] 
             group: 'edges',
             data: { id: `${e.kind}:${e.from}>${e.to}`, source: e.from, target: e.to, kind: e.kind, label: style.label, color: style.color }
         })
+    }
+    for (const sm of map.summaries) {
+        const id = summaryId(sm.key)
+        nodes.push({ group: 'nodes', data: { id, kind: 'summary', summary: sm.key, label: sm.label, color: SUMMARY_STYLE.color } })
+        edges.push({ group: 'edges', data: { id: `MORE:${id}>${map.root}`, source: id, target: map.root, kind: 'MORE' } })
     }
     if (taxi) for (const e of edges) e.classes = 'taxi'
     return [...nodes, ...edges]

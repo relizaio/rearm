@@ -2724,24 +2724,25 @@ query ReleaseReferencesOfRelease($releaseUuid: ID!) {
 }`
 
 // The Map tab of the release page: one release, its artifacts, the releases it pins and its links,
-// fetched once per release the map reaches. The scope of a range and the products that pin the
-// release are asked only of the release the map starts from. The artifacts of the source code entry
-// and of the outbound deliverables are asked when $artifacts is set: for the root, or for every
-// release with the map's Show all artifacts.
+// fetched once per release the map walks upstream. The scope of a range and the downstream of the
+// release (the products that pin it, the releases derived from it, with what grouping them needs)
+// are asked only of the release the map starts from ($root). The artifacts of the source code entry
+// and of the outbound deliverables are asked for the root and for a release whose artifacts were
+// requested on the map ($artifacts).
 const RELEASE_MAP_NODE = gql`
 query ReleaseMapNode($releaseUuid: ID!, $root: Boolean!, $artifacts: Boolean!) {
     release(releaseUuid: $releaseUuid) {
         uuid
         version
         componentDetails { uuid name type kind }
-        artifactDetails { uuid displayIdentifier type }
-        sourceCodeEntryDetails @include(if: $artifacts) { uuid commit artifactDetails { uuid displayIdentifier type } }
+        artifactDetails { uuid displayIdentifier type specVersion bomFormat tags { key value } }
+        sourceCodeEntryDetails @include(if: $artifacts) { uuid commit artifactDetails { uuid displayIdentifier type specVersion bomFormat tags { key value } } }
         variantDetails @include(if: $artifacts) {
             uuid
-            outboundDeliverableDetails { uuid displayIdentifier artifactDetails { uuid displayIdentifier type } }
+            outboundDeliverableDetails { uuid displayIdentifier artifactDetails { uuid displayIdentifier type specVersion bomFormat tags { key value } } }
         }
         parentReleases { release }
-        inProducts @include(if: $root) { uuid }
+        inProducts @include(if: $root) { uuid version createdDate componentDetails { uuid name type kind } }
     }
     outgoing: releaseReferencesOfSource(releaseUuid: $releaseUuid, status: ACTIVE) {
         uuid
@@ -2753,9 +2754,10 @@ query ReleaseMapNode($releaseUuid: ID!, $root: Boolean!, $artifacts: Boolean!) {
         uuid
         source { uuid }
     }
-    derivedBy: releaseReferencesToRelease(releaseUuid: $releaseUuid, type: DERIVED_FROM) {
+    derivedBy: releaseReferencesToRelease(releaseUuid: $releaseUuid, type: DERIVED_FROM) @include(if: $root) {
         uuid
-        source { uuid }
+        source { uuid version createdDate }
+        sourceComponent { uuid name type documentIdentifiers { idType } }
     }
 }`
 
