@@ -43,7 +43,7 @@ describe('SupportGapEditor', () => {
         expect(testid(w, 'gap-headline-SUPPORT_DATA').text()).toBe(headline(FACTS[0]))
         expect(testid(w, 'gap-missing-heading-SUPPORT_DATA').text()).toBe('No support assessment')
         const text = testid(w, 'gap-missing-SUPPORT_DATA').text()
-        expect(text).toContain('classified as dev (left out of the FDA package and TEA, and by default of the release SBOM export): 2')
+        expect(text).toContain('classified Dev (out of the SBOM of TEA publications and FDA packages, and by default of the release SBOM export): 2')
         expect(text).toContain('npm: 40')
         expect(text).toContain('npm/@acme: 30')
         expect(text).toContain('npm, no namespace: 10')

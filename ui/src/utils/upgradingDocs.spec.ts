@@ -94,7 +94,8 @@ describe('Upgrading to the FDA premarket workflow release (FDAW-335)', () => {
             /\btask \d+/i, /\bCE\b/, /converts no data/i, /meet only/i, /INVITE_MAIL_NOT_SENT|CONCLUSION_SCOPE_REFUSAL/,
             /unchanged except as listed here/i, /existing calls that do not use them are unchanged/i,
             /always leave them out/i, /user schema[^.]*\bonly\b/i, /every SBOM export, VDR and VEX/i, /logs nothing/i,
-            /nothing to do by hand/i, /after December 2026/i, /drop (the )?(five )?(new )?tables?/i]) {
+            /nothing to do by hand/i, /after December 2026/i, /drop (the )?(five )?(new )?tables?/i,
+            /licen[cs]e view/i, /\bseats?\b/i, /seat list/i, /managed service/i]) {
             expect(section, String(re)).not.toMatch(re)
         }
         expect(section).toMatch(/^[\x00-\x7F]*$/)
@@ -129,6 +130,16 @@ describe('Upgrading to the FDA premarket workflow release (FDAW-335)', () => {
         for (const w of ['This release adds no permission function, permission scope, permission type or API key type.',
             'an API key cannot call them', 'Finding Analysis Write', 'organization administrator', 'One fallback changed',
             'admit a global administrator and refuse everyone else', 'New queries, mutations and fields are additive.',
-            'Some edge cases are also answered differently, among them']) expect(section, w).toContain(w)
+            'Some edge cases are also answered differently, among them',
+            'One fallback changed: when the stored default organization no longer exists, some installation-wide administration calls that check for an administrator of that organization now admit a global administrator and refuse everyone else; before, they failed with an error for every caller.',
+        ]) expect(section, w).toContain(w)
+        expect(section).not.toContain('the installation-wide administration calls that check')
+    })
+
+    it('12. states which export carries which person-set value (FDAW-379)', () => {
+        const b = bullet('Export contents')
+        expect(b).toContain('merged release SBOM exports in CycloneDX JSON')
+        expect(b).toContain('CSV and Excel exports have no supplier or description column, so of these three only a licence a person set replaces the uploaded one there.')
+        expect(b).not.toContain('JSON, CSV and Excel')
     })
 })

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
     GAP_EMPTY_LIST_TEXT, GAP_ORG_WRITE_SENTENCE, actionsOf, attestationOf,
-    bulkPrefillOf, chipLabel, filterOf, headline, loadReleaseSupportGaps, missingLabel, rulePrefillFromQuery,
+    bulkPrefillOf, chipLabel, devClause, devLine, filterOf, headline, loadReleaseSupportGaps, missingLabel, rulePrefillFromQuery,
     rulePrefillOf, ruleRouteOf, sourceLabel, sourceRowText, sourcesTruncationLine, supportFixLanding, truncationLine,
     withdrawnLine, RELEASE_SUPPORT_GAPS_QUERY
 } from './supportGaps'
@@ -22,16 +22,16 @@ describe('headline', () => {
 
     it('SUPPORT_DATA appends the dev clause when the dev share is not zero', () => {
         expect(headline(summary('SUPPORT_DATA', { missingDev: 7 }))).toBe('412 of 475 components have a support'
-            + ' assessment: 380 by rule, 32 entered one by one. 63 have none. 7 of them are classified as dev: left out of'
-            + ' the FDA package and TEA publications, and of the release SBOM export unless it includes components'
-            + ' classified Dev.')
+            + ' assessment: 380 by rule, 32 entered one by one. 63 have none. 7 of them are classified Dev: out of the SBOM'
+            + ' of TEA publications and FDA packages, and of the release SBOM export unless it includes components'
+            + ' classified Dev; the VDR lists them.')
     })
 
     it('uses the singular for 1', () => {
         expect(headline(summary('SUPPORT_DATA', { total: 2, filled: 1, missing: 1, missingDev: 1,
             sources: [{ kind: 'MANUAL', count: 1 }] }))).toBe('1 of 2 components has a support assessment: 1 entered one'
-            + ' by one. 1 has none. 1 of them is classified as dev: left out of the FDA package and TEA publications, and'
-            + ' of the release SBOM export unless it includes components classified Dev.')
+            + ' by one. 1 has none. 1 of them is classified Dev: out of the SBOM of TEA publications and FDA packages, and'
+            + ' of the release SBOM export unless it includes components classified Dev; the VDR lists them.')
     })
 
     it('END_OF_SUPPORT splits dated and justified unknowns', () => {
@@ -103,8 +103,8 @@ describe('source and missing labels', () => {
         expect(missingLabel(missing(null, 'TYPE', null, 3))).toBe('not a package URL: 3')
         expect(missingLabel(missing('npm', 'NAMESPACE', '@acme', 30))).toBe('npm/@acme: 30')
         expect(missingLabel(missing('npm', 'NO_NAMESPACE', null, 10))).toBe('npm, no namespace: 10')
-        expect(missingLabel({ kind: 'MISSING_DEV', count: 4 })).toBe('classified as dev (left out of the FDA package'
-            + ' and TEA, and by default of the release SBOM export): 4')
+        expect(missingLabel({ kind: 'MISSING_DEV', count: 4 })).toBe('classified Dev (out of the SBOM of TEA publications'
+            + ' and FDA packages, and by default of the release SBOM export): 4')
     })
 
     it('withdrawn and truncation lines', () => {
@@ -125,7 +125,7 @@ describe('chipLabel', () => {
             .toBe('Support assessment: rule r v1')
         expect(chipLabel('END_OF_SUPPORT', { kind: 'WITHDRAWN', count: 1, basis: 'DATE' }))
             .toBe('End of support: dated, on a withdrawn assessment')
-        expect(chipLabel('SUPPORT_DATA', { kind: 'MISSING_DEV', count: 1 })).toBe('Support assessment: none, classified as dev')
+        expect(chipLabel('SUPPORT_DATA', { kind: 'MISSING_DEV', count: 1 })).toBe('Support assessment: none, classified Dev')
         expect(chipLabel('SUPPLIER', missing('npm'))).toBe('Supplier held in ReARM: none, npm')
         expect(chipLabel('SUPPLIER', missing(null))).toBe('Supplier held in ReARM: none, not a package URL')
         expect(chipLabel('SUPPLIER', missing('npm', 'NAMESPACE', '@acme'))).toBe('Supplier held in ReARM: none, npm/@acme')
@@ -296,4 +296,16 @@ describe('loadReleaseSupportGaps', () => {
         const query = vi.fn().mockResolvedValue({ data: { releaseSupportGaps: null } })
         await expect(loadReleaseSupportGaps({ query } as any, 'r')).rejects.toThrow('no support gaps')
     })
+})
+
+// FDAW-379 (B2): the Dev line uses FDAW-334's phrasing; the replaced words cannot come back.
+describe('Dev clause and line wording (FDAW-379)', () => {
+    for (const d of [1, 7]) {
+        it(`holds no replaced phrasing for ${d}`, () => {
+            for (const t of [devClause(d), devLine(d)]) {
+                expect(t).not.toContain('left out of the FDA package')
+                expect(t).not.toContain('classified as dev')
+            }
+        })
+    }
 })
