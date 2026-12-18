@@ -1,0 +1,145 @@
+// FDAW-335 (architecture-4 section 4): the installation page's Upgrading subsection for the FDA premarket workflow
+// release says what the design lists, links resolve, and nothing internal or closed-claim leaks into public text.
+import { describe, expect, it } from 'vitest'
+import { existsSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+
+const DOCS = resolve(__dirname, '../../../documentation_site/docs')
+const page = readFileSync(resolve(DOCS, 'installation/index.md'), 'utf8')
+const HEADING = '### Upgrading to the release with the FDA premarket workflow changes {#fda-premarket-workflow-2026-12}'
+
+const start = page.indexOf(HEADING)
+const rest = page.slice(start + HEADING.length)
+const nextH3 = rest.search(/^### /m)
+const section = start < 0 ? '' : HEADING + (nextH3 < 0 ? rest : rest.slice(0, nextH3))
+
+// A numbered item of the section: from its bold lead to the next top-level numbered item.
+const item = (lead: string): string => {
+    const from = section.indexOf(lead)
+    expect(from, lead).toBeGreaterThan(-1)
+    const after = section.slice(from + lead.length)
+    const next = after.search(/^\d+\. \*\*/m)
+    return section.slice(from, next < 0 ? section.length : from + lead.length + next)
+}
+const bullet = (lead: string): string => {
+    const from = section.indexOf('- ' + lead)
+    expect(from, lead).toBeGreaterThan(-1)
+    const after = section.slice(from + 2)
+    const next = after.search(/^ {3}- /m)
+    return section.slice(from, next < 0 ? section.length : from + 2 + next)
+}
+const slug = (h: string): string => h.toLowerCase().replace(/\{#[^}]*\}/g, '').trim().replace(/[^\w\s-]/g, '').replace(/\s+/g, '-')
+
+describe('Upgrading to the FDA premarket workflow release (FDAW-335)', () => {
+    it('1. sits once inside Upgrading, before the rearm-postgres subsection', () => {
+        expect(page.split(HEADING).length - 1).toBe(1)
+        const upgrading = page.indexOf('\n## Upgrading\n')
+        expect(upgrading).toBeGreaterThan(-1)
+        expect(start).toBeGreaterThan(upgrading)
+        expect(start).toBeLessThan(page.indexOf('### Moving to rearm-postgres 0.1.7'))
+        expect(page.slice(upgrading + '\n## Upgrading\n'.length, start)).not.toMatch(/^## /m)
+    })
+
+    it('2. states the deploy order', () => {
+        expect(section).toContain('Deploy rebom, then the backend, then the UI, or all three at once')
+        expect(section).toContain("Do not run this release's UI against an older backend")
+    })
+
+    it('3. carries the wire names, refusal texts and enum constants', () => {
+        for (const w of ['fdaSbomProfile', 'sbomRecipe', 'fdaProfile', 'recipeStatus', 'MedicalDeviceProfileStatus',
+            'MedicalDeviceRecipeStatus', 'ORG_FDA_PROFILE', 'includeDevClassifiedComponents', 'permissions: required',
+            'External (TEA) keys are unchanged: a left-out list still removes their grants.',
+            'must be the organization', '.scope: required', 'permissionType', 'UNCONTROLLED_RISK_CONFLICT', 'PERSON_DECISION_REQUIRED',
+            'JUSTIFICATION_REQUIRED', 'CHANGE_DRAFT_REASON', 'CHANGE_DRAFT_DOCUMENTATION_LEVEL', 'CLASSIFICATION',
+            'METHODS_STATEMENT', 'OVERLAY_SNAPSHOT',
+            'The invitation was saved, but the email to the invitee could not be confirmed as sent.',
+            'A residual risk conclusion or update plan cannot be recorded on an organization-wide or resource group assessment',
+            'An uncontrolled residual risk needs an out-of-cycle update.',
+            'Valid email address required, such as name@example.com',
+            'User group not found', 'addArtifactProgrammatic', '--allow-import-failure', 'storedIn',
+            "out of the SBOM of TEA publications and FDA packages whatever the request asks; the VDR (also a package's VDR part) and the single-artifact download list them",
+            'If ReARM cannot read the classifications, nothing is left out and the server logs an error.']) {
+            expect(section, w).toContain(w)
+        }
+        expect(section).not.toContain('always out of the SBOM')
+    })
+
+    it('4. words the supplier sweep as the human ruled', () => {
+        const sweep = bullet('Supplier sweep')
+        expect(sweep).toContain('a supplier sweep needs releaseUuid: an organization-wide supplier is set by a SUPPLIER overlay rule (createSbomOverlayRule, or Organization Settings > SBOM Rules)')
+        expect(sweep).toContain('release')
+        expect(sweep).toContain('unchanged')
+        expect(section).not.toMatch(/override/i)
+    })
+
+    it('5. says rule sets 8 to 10 refuse Confirm and Finalize', () => {
+        expect(item('**Open package drafts.**')).toContain('refuse Confirm and Finalize')
+        expect(section).not.toMatch(/advisory/i)
+    })
+
+    it('6. links resolve to a page and a heading', () => {
+        const links = [...section.matchAll(/\]\(\.\.\/workflows\/([\w-]+)#([\w-]+)\)/g)]
+        expect(links.length).toBeGreaterThanOrEqual(2)
+        for (const [, file, anchor] of links) {
+            const path = resolve(DOCS, 'workflows', file + '.md')
+            expect(existsSync(path), file).toBe(true)
+            const heads = readFileSync(path, 'utf8').split('\n').filter(l => /^#{1,6} /.test(l))
+            const ok = heads.some(h => slug(h.replace(/^#+ /, '')) === anchor || h.includes('{#' + anchor + '}'))
+            expect(ok, file + '#' + anchor).toBe(true)
+        }
+    })
+
+    it('7. holds nothing internal and no false closed claim, and is ASCII', () => {
+        for (const re of [/sb1/i, /FDAW-/, /fill at release/i, /V1[01][0-9]/, /OUTOFORDER/i, /flyway_schema_history/,
+            /\btask \d+/i, /\bCE\b/, /converts no data/i, /meet only/i, /INVITE_MAIL_NOT_SENT|CONCLUSION_SCOPE_REFUSAL/,
+            /unchanged except as listed here/i, /existing calls that do not use them are unchanged/i,
+            /always leave them out/i, /user schema[^.]*\bonly\b/i, /every SBOM export, VDR and VEX/i, /logs nothing/i,
+            /nothing to do by hand/i, /after December 2026/i, /drop (the )?(five )?(new )?tables?/i,
+            /licen[cs]e view/i, /\bseats?\b/i, /seat list/i, /managed service/i]) {
+            expect(section, String(re)).not.toMatch(re)
+        }
+        expect(section).toMatch(/^[\x00-\x7F]*$/)
+    })
+
+    it('8. describes the startup re-link', () => {
+        const it3 = item('**Database and first start.**')
+        for (const w of ['Each time a backend process starts', 'can change existing data', 'cannot be switched off',
+            'safe to restart', 'It writes no log line when it starts or ends', 'canonical re-link one-off run failed',
+            'canonical re-link detector:']) expect(it3, w).toContain(w)
+    })
+
+    it('9. gives the rearm-cli exit codes', () => {
+        const vex = bullet('VEX uploads')
+        for (const w of ['exits 0', '3 when one of them imported nothing', '1 when the upload itself failed',
+            'The exit codes are not new']) expect(vex, w).toContain(w)
+    })
+
+    it('10. puts the backup first and states the rollback', () => {
+        const backup = section.indexOf('Before upgrading, take a backup of the ReARM database')
+        expect(backup).toBeGreaterThan(-1)
+        expect(backup).toBeLessThan(section.indexOf('Deploy rebom'))
+        const rb = item('**Rollback.**')
+        for (const w of ['not a supported rollback', 'restore the database backup taken before the upgrade',
+            'loses everything written since the upgrade', 'who concluded and when',
+            'conclusion withdrawals with their reasons', 'edit history', 'never delete them',
+            'lose a Dev or Runtime classification', 'it leaves no component out as Dev', 'until it is classified again',
+            'must be rebuilt again after upgrading again']) expect(rb, w).toContain(w)
+    })
+
+    it('11. states the authorization facts and the edge cases', () => {
+        for (const w of ['This release adds no permission function, permission scope, permission type or API key type.',
+            'an API key cannot call them', 'Finding Analysis Write', 'organization administrator', 'One fallback changed',
+            'admit a global administrator and refuse everyone else', 'New queries, mutations and fields are additive.',
+            'Some edge cases are also answered differently, among them',
+            'One fallback changed: when the stored default organization no longer exists, some installation-wide administration calls that check for an administrator of that organization now admit a global administrator and refuse everyone else; before, they failed with an error for every caller.',
+        ]) expect(section, w).toContain(w)
+        expect(section).not.toContain('the installation-wide administration calls that check')
+    })
+
+    it('12. states which export carries which person-set value (FDAW-379)', () => {
+        const b = bullet('Export contents')
+        expect(b).toContain('merged release SBOM exports in CycloneDX JSON')
+        expect(b).toContain('CSV and Excel exports have no supplier or description column, so of these three only a licence a person set replaces the uploaded one there.')
+        expect(b).not.toContain('JSON, CSV and Excel')
+    })
+})

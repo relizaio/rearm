@@ -38,6 +38,24 @@ export const SELECTOR_SCOPE_OPTIONS: Array<{ label: string, value: BulkSelectorS
     { label: 'Whole organization (across the organization, every product)', value: 'ORGANIZATION' }
 ]
 
+/**
+ * FDAW-278 (FDAW-266 O-2 = B): the supplier sweep selects its components in one release; the supplier it writes is
+ * a person's value on each matched component for the whole organization (every release and export that holds it),
+ * and it replaces the supplier the SBOM states. A standing organization-wide supplier is a SUPPLIER rule, which only
+ * fills where the SBOM states none (FDAW-266 O-1 = C).
+ */
+export const SUPPLIER_SCOPE_OPTIONS: Array<{ label: string, value: BulkSelectorScope }> = [
+    { label: 'This release', value: 'RELEASE' }
+]
+export const SUPPLIER_ORG_SCOPE_TEXT = 'For a supplier across the organization, use a rule: Make it a rule opens'
+    + ' Organization Settings > SBOM Rules. A rule also covers components that arrive later, but its supplier is used'
+    + ' only where the SBOM states none. To replace a supplier the SBOM states, run this sweep in a release that holds'
+    + ' the component, or set it on the component.'
+export const SUPPLIER_SWEEP_EFFECT_TEXT = 'This writes the same supplier to every matching component of this release'
+    + ' that has no supplier entered by a person or a rule; a component that has one is skipped, never replaced. The'
+    + ' supplier is set on the component for the whole organization: it replaces the supplier the SBOM states, in'
+    + ' every release and export that holds the component.'
+
 /** The over-cap line of the confirm stage; the confirm button is disabled beside it. */
 export const SELECTOR_OVER_CAP_TEXT = `Matches more than ${BULK_SELECTOR_CAP} components; narrow the selector`
     + ' by namespace or to this release, or use Shown components'
@@ -93,6 +111,40 @@ export function selectorLabel (choice: BulkSelectorChoice): string {
 export function selectorCountText (matched: number, scope: BulkSelectorScope): string {
     const where = scope === 'RELEASE' ? 'in this release' : 'across the organization'
     return `Matches ${matched} ${matched === 1 ? 'component' : 'components'} ${where}`
+}
+
+/** The count line at zero (FDAW-171 3.4): names the selector, never "Matches 0". */
+export function selectorNoMatchText (choice: BulkSelectorChoice, scope: BulkSelectorScope): string {
+    const what = choice.form === 'NAMESPACE' ? 'namespace' : 'ecosystem'
+    const where = scope === 'RELEASE' ? 'in this release' : 'across the organization'
+    return `No component matches ${what} ${selectorLabel(choice)} ${where}`
+}
+
+/**
+ * A bulk confirm button's label (FDAW-319): no count at zero (the button is disabled then), "1 component" at one,
+ * "<n> components" from two. `verb` is the label's fixed head, e.g. "Assign to", "Attest", "Apply to".
+ */
+export function bulkConfirmLabel (verb: string, count: number | null | undefined): string {
+    const n = count ?? 0
+    if (!(n > 0)) return `${verb} components`
+    return `${verb} ${n} ${n === 1 ? 'component' : 'components'}`
+}
+
+/**
+ * The grey line under a non-zero confirm count (FDAW-171 3.4, F-2): the server counts every non-root match,
+ * so the line says what that number includes and what the sweep does with it.
+ */
+export function selectorSkipNote (half: 'support' | 'supplier', kind: 'LEVEL' | 'END_OF_SUPPORT' = 'LEVEL'): string {
+    if (half === 'supplier') {
+        return 'This count includes components that already have a supplier in ReARM, entered or given by an overlay'
+            + ' rule; the sweep skips them and the result lists them as skipped.'
+    }
+    if (kind === 'END_OF_SUPPORT') {
+        return 'This count includes components that already hold an end-of-support date or reason; the sweep skips'
+            + ' them and the result lists them as skipped.'
+    }
+    return 'This count includes components that already hold a support attestation; the sweep skips them and the'
+        + ' result lists them as skipped.'
 }
 
 export const SUPPORT_BULK_SELECTOR_COUNT = gql`
@@ -197,9 +249,9 @@ export async function submitBySelector (
     return out
 }
 
-// The Supplier half of the bulk dialog (FDAW-15 3.6): a supplier sweep over the same two
-// selector forms, recorded as one SUPPLIER act. It writes an overlay's supplier on the matched
-// rows that hold none and never touches a support row.
+// The Supplier half of the bulk dialog (FDAW-15 3.6, FDAW-278): a supplier sweep over the same two selector forms
+// in one release, recorded as one SUPPLIER act. It writes a person's (MANUAL) supplier, organization-wide and
+// replacing the SBOM's, on the matched rows with no MANUAL or rule supplier, and never touches a support row.
 
 /** The supplier sweep offers the two selector forms only; Shown components has no act kind here. */
 export const SUPPLIER_SELECTOR_FORM_OPTIONS: Array<{ label: string, value: BulkSelectorForm }> =
@@ -207,7 +259,7 @@ export const SUPPLIER_SELECTOR_FORM_OPTIONS: Array<{ label: string, value: BulkS
 
 /** The supplier half's over-cap line: it has no Shown components to point to. */
 export const SUPPLIER_SELECTOR_OVER_CAP_TEXT = `Matches more than ${BULK_SELECTOR_CAP} components; narrow the`
-    + ' selector by namespace or to this release'
+    + ' selector by namespace'
 
 /** By ecosystem, This release: the supplier half has no explicit form to default to. */
 export function emptySupplierSelectorChoice (): BulkSelectorChoice {
@@ -232,6 +284,7 @@ export function validateSupplierSweep (choice: BulkSelectorChoice, input: BulkSu
     const out: string[] = []
     if (!isSelectorForm(choice)) out.push('A supplier sweep runs By ecosystem or By namespace.')
     out.push(...validateSelector(choice))
+    if (choice.scope !== 'RELEASE') out.push(SUPPLIER_ORG_SCOPE_TEXT)
     const supplier = (input.supplier ?? '').trim()
     if (!supplier) out.push('supplier is required')
     else if (supplier.length > SUPPLIER_MAX_LENGTH) out.push(`supplier is longer than ${SUPPLIER_MAX_LENGTH} characters`)
@@ -281,13 +334,16 @@ export async function submitSupplierBySelector (
     const out = newBulkOutcome()
     const invalid = validateSupplierSweep(choice, input)
     if (invalid.length) return { ...out, aborted: true, error: invalid.join(' ') }
+    const releaseUuid = selectorRelease(choice, pageReleaseUuid)
+    // FDAW-278: the server refuses a supplier sweep without a release; never send one.
+    if (!releaseUuid) return { ...out, aborted: true, error: SUPPLIER_ORG_SCOPE_TEXT }
     try {
         const resp = await client.mutate({
             mutation: BULK_SET_SUPPLIER_BY_SELECTOR,
             variables: {
                 orgUuid,
                 selector: selectorInput(choice),
-                releaseUuid: selectorRelease(choice, pageReleaseUuid),
+                releaseUuid,
                 supplier: input.supplier.trim(),
                 reason: (input.reason ?? '').trim() || null
             }

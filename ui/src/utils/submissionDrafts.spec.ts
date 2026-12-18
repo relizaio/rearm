@@ -92,6 +92,36 @@ describe('row 2 (c) draftButtons', () => {
     })
 })
 
+// FDAW-230 T-16: the FDA documentation level of a draft: its text, the mutation's variables, and its moved line
+describe('the documentation level (FDAW-230)', () => {
+    it('reads Not stated for none or a value the page does not know, else the label', () => {
+        expect(D.documentationLevelText(null)).toBe('Not stated')
+        expect(D.documentationLevelText(undefined)).toBe('Not stated')
+        expect(D.documentationLevelText('BASIC')).toBe('Basic')
+        expect(D.documentationLevelText('ENHANCED')).toBe('Enhanced')
+        expect(D.documentationLevelText('MODERATE')).toBe('Not stated')
+        expect(D.documentationLevelText('toString')).toBe('Not stated')
+        expect(D.documentationLevelText(1)).toBe('Not stated')
+    })
+    it('sends the revision the modal read and null for Not stated', () => {
+        expect(D.draftDocumentationLevelVariables(draft(), 4, 'ENHANCED')).toEqual({ draft: 'd1', expectedRevision: 4, documentationLevel: 'ENHANCED' })
+        expect(D.draftDocumentationLevelVariables(draft(), 7, null)).toEqual({ draft: 'd1', expectedRevision: 7, documentationLevel: null })
+        expect(D.draftDocumentationLevelVariables(draft(), 7, undefined)).toEqual({ draft: 'd1', expectedRevision: 7, documentationLevel: null })
+    })
+    it('names a moved doclevel line, after the displayed version', () => {
+        expect(D.draftStaleBanner(draft({ changesSinceBuild: { count: 1, fingerprintEqual: false, movedLines: ['doclevel:' + U1] } })))
+            .toEqual({ kind: 'changed', text: '1 change since this build', labels: ['FDA documentation level changed'] })
+        expect(D.MOVED_LINE_LABELS.findIndex(([p]) => p === 'doclevel'))
+            .toBe(D.MOVED_LINE_LABELS.findIndex(([p]) => p === 'displayed') + 1)
+    })
+    it('the help says what ReARM does with the level and that it does not check it', () => {
+        expect(D.DOCUMENTATION_LEVEL_HELP).toBe("The Documentation Level of FDA's premarket guidance for device software functions (2023), "
+            + 'Basic or Enhanced, as your own risk assessment sets it. ReARM records it and prints it under the title of the cover summary '
+            + 'and the missing-information justification; it does not check it. Changing it needs a rebuild.')
+        expectSwept(D.DOCUMENTATION_LEVEL_HELP)
+    })
+})
+
 describe('row 2 others', () => {
     it('(a) moved lines', () => {
         const lines = ['support:pkg:npm/' + HOSTILE + '@1?a=b', 'disclosure:' + U1, 'artifact:' + U1 + ':' + U1,
@@ -115,13 +145,14 @@ describe('row 2 others', () => {
         expect(D.draftStaleBanner(draft({ changesSinceBuild: { count: 4, fingerprintEqual: true, movedLines: [] } }))).toEqual({ kind: 'unchanged', text: 'Inputs unchanged', labels: [] })
         expect(D.draftStaleBanner(draft({ changesSinceBuild: { count: 3, fingerprintEqual: false, movedLines: ['narrative:' + U1, 'displayed:' + U1] } })))
             .toEqual({ kind: 'changed', text: '3 changes since this build', labels: ['cover summary changed', 'displayed version changed'] })
+        // FDAW-101 P1: one change reads in the singular
         expect(D.draftStaleBanner(draft({ changesSinceBuild: { count: 1, fingerprintEqual: false, movedLines: [] } })))
-            .toEqual({ kind: 'changed', text: '1 changes since this build', labels: [] })
+            .toEqual({ kind: 'changed', text: '1 change since this build', labels: [] })
         // a changed banner with no usable count (0, or not an integer) falls back to 1, never 0 or -1
         expect(D.draftStaleBanner(draft({ changesSinceBuild: { count: 0, fingerprintEqual: false, movedLines: [] } })))
-            .toEqual({ kind: 'changed', text: '1 changes since this build', labels: [] })
+            .toEqual({ kind: 'changed', text: '1 change since this build', labels: [] })
         expect(D.draftStaleBanner(draft({ changesSinceBuild: { count: -1, fingerprintEqual: false, movedLines: [] } })))
-            .toEqual({ kind: 'changed', text: '1 changes since this build', labels: [] })
+            .toEqual({ kind: 'changed', text: '1 change since this build', labels: [] })
         expect(D.draftStaleBanner(draft({ changesSinceBuild: null })).kind).toBe('changed')
     })
     it('(d) poll', () => {
@@ -141,8 +172,8 @@ describe('row 2 others', () => {
             supportChanged: [{ key: 'pkg:npm/c@2', property: 'reliza:support:level' }], supportChangedCount: 1,
             findingsCompared: true, findingsAdded: [{ vulnerabilityId: 'CVE-2026-0001', affectedRef: 'pkg:npm/c@2' }, { vulnerabilityId: 'CVE-2026-0002', affectedRef: null }],
             findingsAddedCount: 2, findingsRemoved: [], findingsRemovedCount: 3 }
-        expect(D.draftDiffSummary(DIFF)).toBe('Compared with version 1: 600 added, 0 removed, 1 with a changed version, 1 support changes, 5 findings changed')
-        expect(D.draftDiffSummary({ ...DIFF, findingsCompared: false })).toBe('Compared with version 1: 600 added, 0 removed, 1 with a changed version, 1 support changes, findings not compared')
+        expect(D.draftDiffSummary(DIFF)).toBe('Compared with version 1: 600 added, 0 removed, 1 with a changed version, 1 support changes, 5 findings changed, values not compared')
+        expect(D.draftDiffSummary({ ...DIFF, findingsCompared: false })).toBe('Compared with version 1: 600 added, 0 removed, 1 with a changed version, 1 support changes, findings not compared, values not compared')
         expect(D.draftDiffSections(DIFF)).toEqual([
             { key: 'added', title: 'Added', count: 600, rows: ['a 1.0', 'pkg:npm/' + HOSTILE + ' 2'], more: 598 },
             { key: 'removed', title: 'Removed', count: 0, rows: [], more: 0 },
@@ -156,6 +187,34 @@ describe('row 2 others', () => {
         expect(D.draftDiffSections({ ...DIFF, removed: [{ identity: 'pkg:npm/r', name: 'r', version: '9' }], removedCount: 0 })[1])
             .toEqual({ key: 'removed', title: 'Removed', count: 0, rows: ['r 9'], more: 0 })
         expect(D.draftDiffSections(null)).toEqual([])
+    })
+    it('(e2) value changes (FDAW-21 3.5)', () => {
+        const BASE = { baseline: { submission: 's0', version: 2 }, added: [], addedCount: 0, removed: [], removedCount: 0,
+            changed: [], changedCount: 0, supportChanged: [], supportChangedCount: 0, findingsCompared: true,
+            findingsAdded: [], findingsAddedCount: 0, findingsRemoved: [], findingsRemovedCount: 0 }
+        const VALUES = { ...BASE, valuesCompared: true, valuesChangedCount: 5, valuesChanged: [
+            { key: 'pkg:npm/n@1', field: 'component', before: null, after: 'applied' },
+            { key: 'pkg:npm/g@1', field: 'component', before: 'applied', after: null },
+            { key: 'pkg:npm/a@1', field: 'supplier', before: null, after: 'Acme [manual]' },
+            { key: 'pkg:npm/a@1', field: 'description', before: null, after: null }] }
+        expect(D.draftDiffSummary(VALUES)).toBe('Compared with version 2: 0 added, 0 removed, 0 with a changed version, 0 support changes, 0 findings changed, 5 value changes')
+        expect(D.draftDiffSummary({ ...BASE, valuesCompared: false })).toMatch(/, values not compared$/)
+        const sections = D.draftDiffSections(VALUES)
+        expect(sections.map(s => s.key)).toEqual(['added', 'removed', 'changed', 'support', 'values', 'findings-added', 'findings-removed'])
+        expect(sections[4]).toEqual({ key: 'values', title: 'Value changes', count: 5, more: 1, rows: [
+            'pkg:npm/n@1: values from ReARM, new in this version',
+            'pkg:npm/g@1: values from ReARM, not in this version',
+            'pkg:npm/a@1: supplier (none to Acme [manual])',
+            'pkg:npm/a@1: description'] })
+        expect(D.draftDiffSections({ ...VALUES, valuesCompared: false }).map(s => s.key)).not.toContain('values')
+    })
+    it('(e3) both draft queries select the three value fields the summary and the section read (FDAW-21 3.5)', async () => {
+        const { print } = await import('graphql')
+        const { default: Q } = await import('./submissionQueries')
+        for (const q of [Q.DraftGql, Q.ReleaseDraftsGql]) {
+            const text = print(q).replace(/\s+/g, ' ')
+            expect(text).toContain('findingsRemovedCount valuesCompared valuesChanged { key field before after } valuesChangedCount }')
+        }
     })
     it('(f) parts', () => {
         expect(D.draftPartRows(draft())).toEqual([
@@ -236,7 +295,8 @@ describe('FDAW-16 row 13: readinessRows and the readiness terms of draftButtons'
 
     it('readinessRows: an organization-wide verb by the two facts', () => {
         expect(one(SUPPLIER, { writable: true, canWriteOrg: false })).toEqual({ rule: 'SBOM_SUPPLIER', text: 'Supplier name: 5 of 10 not met',
-            tag: 'Must fix', count: 5, verb: 'ADD_SUPPLIERS', verbLabel: 'Add suppliers', verbDisabled: true, sentence: ORG_SENTENCE, items: [], itemsTruncated: false })
+            tag: 'Must fix', count: 5, verb: 'ADD_SUPPLIERS', verbLabel: 'Add suppliers', verbDisabled: true, sentence: ORG_SENTENCE, items: [], itemsTruncated: false,
+            itemKeys: [], itemKeysTruncated: false, review: null, noSource: null }) // FDAW-173: the verb button, no link
         const writer = one(SUPPLIER, { writable: true, canWriteOrg: true })
         expect([writer.verb, writer.verbDisabled, writer.sentence]).toEqual(['ADD_SUPPLIERS', false, null])
         const reader = one(SUPPLIER, { writable: false, canWriteOrg: false })
@@ -253,7 +313,7 @@ describe('FDAW-16 row 13: readinessRows and the readiness terms of draftButtons'
         // the verbs and their labels of 3.8, and the three organization-wide ones
         expect(D.READINESS_VERB_LABELS).toEqual({ ADD_SUPPLIERS: 'Add suppliers', ASSESS_SUPPORT: 'Assess support',
             DESCRIBE_VENDORED: 'Describe vendored code', JUSTIFY_HASHES: 'Justify missing hashes', EDIT_COVER_SUMMARY: 'Edit cover summary',
-            ASSESS_FINDINGS: 'Assess findings' })
+            ASSESS_FINDINGS: 'Assess findings', CONFIRM_ORG_ASSESSMENTS: 'Confirm for this release' }) // FDAW-165 3.9
         expect(D.ORG_WIDE_VERBS).toEqual(['ADD_SUPPLIERS', 'ASSESS_SUPPORT', 'DESCRIBE_VENDORED'])
         expect(D.readinessRows(draft({ readiness: null }), { writable: true, canWriteOrg: true })).toEqual([])
     })
@@ -278,6 +338,19 @@ describe('FDAW-16 row 13: readinessRows and the readiness terms of draftButtons'
         expect(b(withRows(DEVICE, PASSED), { secondConfirmer: false })).toBe('on on - - on')
         expect(b(withRows(DEVICE, PASSED), { secondConfirmer: true })).toBe('on on on - -')
     })
+    it('FDAW-227 T-18: an open uncontrolled risks row is a review row: it lists its items and refuses nothing', () => {
+        const UNCONTROLLED = { rule: 'VULN_UNCONTROLLED', severity: 'REVIEW', outcome: 'FAIL', count: 1, justified: null,
+            text: 'Uncontrolled risks in this release: 1 finding assessed as exploitable with the residual risk conclusion'
+                + ' not acceptable (uncontrolled risk)', verb: 'ASSESS_FINDINGS',
+            items: [{ key: 'CVE-2024-0001|pkg:npm/a@1|EXPLOITABLE', label: 'CVE-2024-0001 on pkg:npm/a@1',
+                detail: 'uncontrolled risk, aware since 2026-11-20 (UTC)' }] }
+        expect(D.mustFixOpen(withRows(UNCONTROLLED, PASSED))).toBe(0)
+        const v = one(UNCONTROLLED, { writable: true, canWriteOrg: true, canWriteFindingAnalysis: true })
+        expect(v.tag).toBe('Review')
+        expect(v.items).toEqual(['CVE-2024-0001 on pkg:npm/a@1 (uncontrolled risk, aware since 2026-11-20 (UTC))'])
+        expect(b(withRows(UNCONTROLLED, PASSED), { secondConfirmer: false })).toBe('on on - - on')
+        expect(b(withRows(UNCONTROLLED, PASSED), { secondConfirmer: true })).toBe('on on on - -')
+    })
     it('draftButtons: a build without readiness gives text 9, text 16 awaiting', () => {
         expect(b(draft({ readiness: null }), { secondConfirmer: false })).toBe('on on - - off(' + T9 + ')')
         expect(b(draft({ readiness: null }), { secondConfirmer: true })).toBe('on on off(' + T9 + ') - -')
@@ -289,5 +362,38 @@ describe('FDAW-16 row 13: readinessRows and the readiness terms of draftButtons'
         expect(b({ ...withRows(SUPPLIER), changesSinceBuild: CHANGED }, { secondConfirmer: false })).toBe('on on - - off(' + T16 + ')')
         expect(b({ ...withRows(SUPPLIER), changesSinceBuild: CHANGED }, { secondConfirmer: true })).toBe('on on off(' + T16 + ') - -')
         expect(b(draft({ readiness: null, job: { state: 'NONE' }, build: null }), { secondConfirmer: false })).toBe('on on - - off(' + T16 + ')')
+    })
+})
+
+describe('FDAW-172 U-1: draftBlockedLine, the reason a disabled Finalize or Confirm is off, as text', () => {
+    const SUPPLIER = { rule: 'SBOM_SUPPLIER', severity: 'MUST_FIX', outcome: 'FAIL', count: 5, justified: null,
+        text: 'Supplier name: 5 of 10 not met', verb: 'ADD_SUPPLIERS' }
+    const line = (d: any, o: any) => D.draftBlockedLine(D.draftButtons(d, { writable: true, busy: false, lifecycle: 'ASSEMBLED', ...o }))
+
+    it('Finalize off for an open must-fix row', () => {
+        expect(line(draft({ readiness: { ruleSetVersion: '1', rows: [SUPPLIER] } }), { secondConfirmer: false }))
+            .toBe('Finalize is not available: Fix the must-fix items, then rebuild the draft')
+        expect(D.BLOCKED_LINE_SUFFIX).toBe(' is not available: ')
+    })
+    it('FDAW-224 T-10: Finalize off when the only open row is the SBOM analysis row', () => {
+        const SBOM = { rule: 'VULN_SBOM_NOT_ANALYSED', severity: 'MUST_FIX', outcome: 'FAIL', verb: null }
+        const d = draft({ readiness: { ruleSetVersion: '10', rows: [SBOM] } })
+        expect(D.mustFixOpen(d)).toBe(1)
+        expect(line(d, { secondConfirmer: false })).toBe('Finalize is not available: Fix the must-fix items, then rebuild the draft')
+    })
+    it('Confirm off in EDITING with the second confirmer on and the job not built', () => {
+        expect(line(draft({ job: { state: 'NONE' }, build: null }), { secondConfirmer: true })).toBe('Confirm is not available: ' + T16)
+    })
+    it('Finalize off awaiting confirmation for the same confirmer', () => {
+        expect(line(draft(AWAIT), { secondConfirmer: true, currentUser: 'u1' })).toBe('Finalize is not available: ' + T29)
+        expect(T29).toBe(D.SAME_CONFIRMER_TITLE)
+    })
+    it('no line when busy only, when everything is enabled, or when nothing is shown', () => {
+        expect(line(draft(), { secondConfirmer: false, busy: true })).toBeNull()
+        expect(D.draftButtons(draft(), { writable: true, busy: true, lifecycle: 'ASSEMBLED', secondConfirmer: false }).finalize.disabled).toBe(true)
+        expect(line(draft(), { secondConfirmer: false })).toBeNull()
+        expect(line(draft(), { secondConfirmer: true })).toBeNull()
+        expect(D.draftBlockedLine(D.draftButtons(draft({ readiness: { ruleSetVersion: '1', rows: [SUPPLIER] } }),
+            { writable: false, secondConfirmer: false }))).toBeNull()
     })
 })

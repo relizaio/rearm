@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { ref } from 'vue'
 import { useFileComponentsSwitch } from './useFileComponentsSwitch'
-import { FileSwitchUnsupportedError } from './exportMetadataFallback'
-import { SBOM_EXPORT_CORE, SBOM_EXPORT_WITH_FILE_SWITCH, SBOM_EXPORT_WITH_METADATA_FLAGS } from './releaseSbomExportDocuments'
+import { DevSwitchUnsupportedError, FileSwitchUnsupportedError } from './exportMetadataFallback'
+import { SBOM_EXPORT_CORE, SBOM_EXPORT_WITH_DEV_SWITCH, SBOM_EXPORT_WITH_FILE_SWITCH, SBOM_EXPORT_WITH_METADATA_FLAGS } from './releaseSbomExportDocuments'
 
 /**
  * The Export Release BOM dialog's "Leave out file components" switch (SCORE-11), run: which
@@ -121,5 +121,94 @@ describe('useFileComponentsSwitch: a refusal and a reopening', () => {
 
         expect(sw.excludeFileComponents.value).toBe(false)
         expect(sw.exportFileSwitchAvailable.value).toBe(false)
+    })
+})
+
+/**
+ * FDAW-280 U2: "Include components classified Dev" goes out in its own document, carrying the file
+ * switch as true or null, and a server that cannot take it is never sent another document instead.
+ */
+/** A server without the Dev argument: the Dev document fails validation, every other one passes. */
+const withoutTheDevSwitch = () => server(m => m === SBOM_EXPORT_WITH_DEV_SWITCH
+    ? Promise.reject({ drift: true, message: 'Unknown argument includeDevClassifiedComponents' })
+    : Promise.resolve({ data: { releaseSbomExport: '{}' } }))
+
+function exportWithDev (sw: ReturnType<typeof useFileComponentsSwitch>, s: ReturnType<typeof server>, includeDevClassified: boolean) {
+    return sw.exportReleaseSbom({ run: s.run, baseVariables, fullVariables, isDriftError: drift, includeDevClassified })
+}
+
+describe('useFileComponentsSwitch: the Dev switch (FDAW-280)', () => {
+    it('with the Dev switch on and the file switch off, sends the Dev document once, excludeFileComponents null', async () => {
+        const sw = useFileComponentsSwitch(ref(false))
+        const s = accepting()
+
+        const r = await exportWithDev(sw, s, true)
+
+        expect(s.sent).toEqual([{ mutation: SBOM_EXPORT_WITH_DEV_SWITCH,
+            variables: { ...fullVariables, excludeFileComponents: null, includeDevClassifiedComponents: true } }])
+        expect(r.usedCore).toBe(false)
+    })
+
+    it('with both switches on, sends the Dev document once, excludeFileComponents true', async () => {
+        const sw = useFileComponentsSwitch(ref(false))
+        sw.excludeFileComponents.value = true
+        const s = accepting()
+
+        await exportWithDev(sw, s, true)
+
+        expect(s.sent).toEqual([{ mutation: SBOM_EXPORT_WITH_DEV_SWITCH,
+            variables: { ...fullVariables, excludeFileComponents: true, includeDevClassifiedComponents: true } }])
+    })
+
+    it('with the Dev switch on, a drift refusal throws DevSwitchUnsupportedError and nothing else is sent', async () => {
+        for (const leaveOutFiles of [false, true]) {
+            const sw = useFileComponentsSwitch(ref(false))
+            sw.excludeFileComponents.value = leaveOutFiles
+            const s = withoutTheDevSwitch()
+
+            const err = await exportWithDev(sw, s, true).catch(e => e)
+
+            expect(err, `files ${leaveOutFiles}`).toBeInstanceOf(DevSwitchUnsupportedError)
+            expect(err.rejection).toEqual({ drift: true, message: 'Unknown argument includeDevClassifiedComponents' })
+            expect(s.sent.map(x => x.mutation)).toEqual([SBOM_EXPORT_WITH_DEV_SWITCH])
+        }
+    })
+
+    it('with the Dev switch on and the metadata latch set, throws without sending anything', async () => {
+        const sw = useFileComponentsSwitch(ref(true))
+        const s = accepting()
+
+        const err = await exportWithDev(sw, s, true).catch(e => e)
+
+        expect(err).toBeInstanceOf(DevSwitchUnsupportedError)
+        expect(err.rejection).toBeUndefined()
+        expect(s.sent).toEqual([])
+    })
+
+    it('with the Dev switch on, a failure that is not drift is re-thrown unchanged', async () => {
+        const sw = useFileComponentsSwitch(ref(false))
+        const refusal = { drift: false, message: 'Not authorized' }
+        const s = server(() => Promise.reject(refusal))
+
+        await expect(exportWithDev(sw, s, true)).rejects.toBe(refusal)
+        expect(s.sent.map(x => x.mutation)).toEqual([SBOM_EXPORT_WITH_DEV_SWITCH])
+    })
+
+    it('with the Dev switch off, sends exactly the documents and variables it sends without the input', async () => {
+        for (const leaveOutFiles of [false, true]) {
+            const without = accepting()
+            const withFalse = accepting()
+            const a = useFileComponentsSwitch(ref(false))
+            const b = useFileComponentsSwitch(ref(false))
+            a.excludeFileComponents.value = leaveOutFiles
+            b.excludeFileComponents.value = leaveOutFiles
+
+            await exportWith(a, without)
+            await exportWithDev(b, withFalse, false)
+
+            expect(withFalse.sent).toEqual(without.sent)
+            expect('includeDevClassifiedComponents' in withFalse.sent[0].variables).toBe(false)
+            expect(withFalse.sent[0].mutation).toBe(leaveOutFiles ? SBOM_EXPORT_WITH_FILE_SWITCH : SBOM_EXPORT_WITH_METADATA_FLAGS)
+        }
     })
 })

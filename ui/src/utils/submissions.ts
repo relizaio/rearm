@@ -13,6 +13,23 @@ import { artifactDownloadRef, ArtifactDownloadRef } from './artifactDownload'
 /** One gate, two names: the product and release pages ask this one. */
 export const submissionsAvailable = regulatoryPackagesAvailable
 
+/**
+ * FDAW-24 3.4: the package page, `/release/show/<release>?tab=regulatory&kind=<kind>&version=<n>`: the release page
+ * opened on the Regulatory tab, on one kind's version. A missing kind is left out, and so is a version that is not a
+ * positive integer. Every link to a package goes through it; built from served uuids and integers only.
+ */
+export function packagePageRoute (release: string, kind?: string | null, version?: number | null) {
+    const query: Record<string, string> = { tab: 'regulatory' }
+    if (kind) query.kind = kind
+    if (typeof version === 'number' && Number.isInteger(version) && version > 0) query.version = String(version)
+    return { name: 'ReleaseView', params: { uuid: release }, query }
+}
+
+/** FDAW-256: the package page of a release: its release page opened on the Regulatory tab (packagePageRoute). */
+export function releasePackageRoute (releaseUuid: string) {
+    return packagePageRoute(releaseUuid)
+}
+
 /** Defined in fdaLabels.ts (the release History parses with it) and read here under its old name. */
 export { SUBMISSION_STATE_LABELS }
 
@@ -31,7 +48,17 @@ export const SUBMISSION_ACT_KIND_LABELS: Record<string, string> = {
     WITHDRAW: 'Withdrawn',
     CANCEL: 'Cancelled',
     MIGRATED: 'Migrated',
+    CHANGE_DRAFT_REASON: 'Draft reason changed',
+    CHANGE_DRAFT_DOCUMENTATION_LEVEL: 'Documentation level changed',
 }
+
+/** FDAW-230 3.7: the FDA documentation level a manufacturer states for a draft or version (FdaDocumentationLevel). */
+export const DOCUMENTATION_LEVEL_LABELS: Record<string, string> = {
+    BASIC: 'Basic',
+    ENHANCED: 'Enhanced',
+}
+/** FDAW-230 3.7: the text of a draft or version with no documentation level stated. */
+export const DOCUMENTATION_LEVEL_NOT_STATED = 'Not stated'
 
 /** The reason of a package's first version: offered alone without a head, never over one. */
 export const FIRST_VERSION_REASON = 'FIRST_VERSION'
@@ -106,6 +133,38 @@ export const FDA_SUBMISSION_TYPE_LABELS: Record<string, string> = {
     HDE: 'HDE',
     PRE_SUBMISSION: 'Pre-Submission',
 }
+
+const FDA_510K_HELP = { text: "FDA's page on the Premarket Notification 510(k), with its Special and Abbreviated programs",
+    url: 'https://www.fda.gov/medical-devices/premarket-submissions-selecting-and-preparing-correct-submission/premarket-notification-510k' }
+const FDA_PMA_HELP = { text: "FDA's page on Premarket Approval (PMA)",
+    url: 'https://www.fda.gov/medical-devices/premarket-submissions-selecting-and-preparing-correct-submission/premarket-approval-pma' }
+const FDA_OVERVIEW_HELP = { text: "FDA's overview of premarket submissions",
+    url: 'https://www.fda.gov/medical-devices/how-study-and-market-your-device/premarket-submissions-selecting-and-preparing-correct-submission' }
+
+/**
+ * FDAW-172 3.3: per submission type, a link to FDA's own page and a one-line hint that names the page only; ReARM
+ * makes no statement of its own about a pathway. Keyed like FDA_SUBMISSION_TYPE_LABELS, in the same order.
+ */
+export const FDA_SUBMISSION_TYPE_HELP: Record<string, { text: string, url: string }> = {
+    K510_TRADITIONAL: FDA_510K_HELP,
+    K510_SPECIAL: FDA_510K_HELP,
+    K510_ABBREVIATED: FDA_510K_HELP,
+    DE_NOVO: { text: "FDA's page on the De Novo classification request",
+        url: 'https://www.fda.gov/medical-devices/premarket-submissions-selecting-and-preparing-correct-submission/de-novo-classification-request' },
+    PMA: FDA_PMA_HELP,
+    PMA_SUPPLEMENT: FDA_PMA_HELP,
+    PDP: FDA_OVERVIEW_HELP,
+    HDE: { text: "FDA's page on the Humanitarian Device Exemption",
+        url: 'https://www.fda.gov/medical-devices/premarket-submissions-selecting-and-preparing-correct-submission/humanitarian-device-exemption' },
+    PRE_SUBMISSION: FDA_OVERVIEW_HELP,
+}
+
+/** FDAW-172 3.3: the help line under Record as sent's submission type. */
+export const RECORD_SENT_TYPE_HELP = 'The FDA submission type this version was sent under, as your regulatory team filed it. ReARM records it and does not check it.'
+
+/** FDAW-172 3.3: the labels (and placeholders) of a draft's reason fields, the same in every form that shows them. */
+export const DRAFT_REASON_LABEL = 'Reason'
+export const DRAFT_REASON_TEXT_LABEL = 'Reason text'
 
 /** What a timeline entry on a Sent version records (TimelineEntryKind). */
 export const TIMELINE_ENTRY_KIND_LABELS: Record<string, string> = {
@@ -306,6 +365,23 @@ function timelineDetails (a: any): string {
     case 'WITHDRAW':
     case 'CANCEL':
         return ['v' + (a.version ?? ''), a.reasonText ?? ''].filter(Boolean).join(': ')
+    // FDAW-24 3.6: the draft acts and Finalize
+    case 'START_DRAFT':
+    case 'DISCARD_DRAFT':
+    case 'RETURN_TO_DRAFT':
+    case 'CHANGE_DRAFT_REASON':
+        return a.reasonText ?? ''
+    case 'CONFIRM':
+        // FDAW-306: the Confirm is the first confirmation (AUTHOR); the second one is the Finalize
+        return ''
+    case 'FINALIZE': {
+        // FDAW-306 (FDAW-31 3.4): the Finalize of a different person is the second confirmation
+        const v = a.version != null ? 'v' + a.version : ''
+        if (a.capacity !== 'SECOND_CONFIRMER') return v
+        return v ? v + ' (second confirmation)' : 'second confirmation'
+    }
+    case 'MIGRATED':
+        return a.version != null ? 'v' + a.version : ''
     default:
         return ''
     }
@@ -338,6 +414,58 @@ export function submissionTimelineLines (head: any): SubmissionTimelineLine[] {
         by: a?.cause === 'USER' ? submissionActorText(a?.actorName, a?.actor) : '',
         actor: a?.cause === 'USER' ? (a?.actor ?? null) : null,
     }))
+}
+
+/** FDAW-24 3.6: the suffix of a discarded draft's act on the package Timeline. */
+export const DISCARDED_DRAFT_SUFFIX = ' (discarded draft)'
+/** FDAW-24 3.6: the TEA share line's label (FDAW-25 3.9); it names no person. */
+export const TEA_SHARE_TIMELINE_LABEL = 'Shared with customers (TEA), last published'
+
+/**
+ * The package's whole Timeline (FDAW-24 3.6, F-1): every act of the head (all kinds) and every act of the kind's
+ * discarded drafts, one line per act uuid, by the day rule of submissionTimelineLines, oldest first and stable. An act
+ * of a discarded draft (its draft is one of `discarded`) has its label suffixed; a SUPERSEDED act never follows its
+ * cause to another head (the cause is looked up among these acts only). With the head shown and a TEA publication
+ * date, one last line says when the release was last published to customers, naming no one.
+ */
+export function packageTimelineLines (head: any, discarded: any[] | null | undefined, teaShare?: any): SubmissionTimelineLine[] {
+    const seen = new Set<string>()
+    const acts: any[] = []
+    const add = (a: any) => {
+        if (!a) return
+        if (a.uuid) {
+            if (seen.has(a.uuid)) return
+            seen.add(a.uuid)
+        }
+        acts.push(a)
+    }
+    for (const a of head?.acts ?? []) add(a)
+    for (const d of discarded ?? []) for (const a of d?.acts ?? []) add(a)
+    const discardedDrafts = new Set((discarded ?? []).map((d: any) => d?.draft).filter(Boolean))
+    const byUuid = new Map(acts.filter(a => a?.uuid).map(a => [a.uuid, a]))
+    const ownDay = (a: any): string => submissionDayText(a?.declaredDate)
+    const dayOf = (a: any): string => {
+        const own = ownDay(a)
+        if (own) return own
+        const cause = a?.causedBy ? byUuid.get(a.causedBy) : null
+        if (cause) return ownDay(cause) || (cause.actedAt ? localDayOf(cause.actedAt) : '')
+        return a?.actedAt ? localDayOf(a.actedAt) : ''
+    }
+    const days = new Map(acts.map(a => [a, dayOf(a)]))
+    const lines: SubmissionTimelineLine[] = [...acts]
+        .sort((x, y) => (days.get(x)! < days.get(y)! ? -1 : days.get(x)! > days.get(y)! ? 1 : 0)).map((a, i) => ({
+            key: a?.uuid ?? 'act-' + i,
+            when: ownDay(a) || submissionDateText(a?.actedAt),
+            label: labelOf(SUBMISSION_ACT_KIND_LABELS, a?.kind) + (a?.draft && discardedDrafts.has(a.draft) ? DISCARDED_DRAFT_SUFFIX : ''),
+            details: timelineDetails(a),
+            by: a?.cause === 'USER' ? submissionActorText(a?.actorName, a?.actor) : '',
+            actor: a?.cause === 'USER' ? (a?.actor ?? null) : null,
+        }))
+    const published = teaShare?.publication?.lastPublishedDate
+    if (head && published) {
+        lines.push({ key: 'tea-share', when: submissionDateText(published), label: TEA_SHARE_TIMELINE_LABEL, details: '', by: '', actor: null })
+    }
+    return lines
 }
 
 export const SUBMISSION_FDA_NUMBER_MAX = 32
@@ -405,6 +533,28 @@ export function withdrawSentVariables (head: any, f: WithdrawSentForm): Record<s
 /** What the head offers once Final (FDAW-10 3.7): Record as sent on a FINAL head; the Sent acts while a version is Sent. */
 export function submissionSentActs (head: any): { recordSent: boolean, sentActs: boolean } {
     return { recordSent: head?.state === 'FINAL', sentActs: head?.currentSentVersion != null }
+}
+
+/** FDAW-320: the head's recorded FDA number, trimmed; '' when none. */
+export function recordedFdaNumber (head: any): string {
+    return trimmed(head?.fdaNumber)
+}
+
+/** FDAW-320 3.1: the FDA number Record as sent starts with: the Sent version's, which a blank send keeps (server rule); '' when no version is Sent. */
+export function recordSentNumberOf (head: any): string {
+    return head?.currentSentVersion != null ? recordedFdaNumber(head) : ''
+}
+
+/** FDAW-320 3.1: the line under a prefilled FDA number field; null when nothing is prefilled. */
+export function recordSentNumberHelp (head: any): string | null {
+    const n = recordSentNumberOf(head)
+    if (!n) return null
+    return 'Recorded on v' + head.currentSentVersion + '. Keep it when FDA filed this version under the same number; a blank field also keeps it.'
+}
+
+/** FDAW-320 3.2: the label of the FDA number act: Change once a number is recorded. */
+export function fdaNumberActLabel (head: any): 'Add FDA number' | 'Change FDA number' {
+    return recordedFdaNumber(head) ? 'Change FDA number' : 'Add FDA number'
 }
 
 /** The lifecycles a submission may be created at: ASSEMBLED and above (the server decides again). */
@@ -526,11 +676,14 @@ export function submissionVersionRows (head: any, names: Record<string, string> 
             createdDate: v.createdDate ?? null,
             createdBy: v.createdBy ?? null,
             createdByName: v.createdByName ?? null,
-            reason: v.reason ?? '',
+            // FDAW-101 C11: the version's own reason text, else its reason category's label
+            reason: (typeof v.reason === 'string' && v.reason.trim()) ? v.reason : labelOf(NEW_VERSION_REASON_LABELS, v.newVersionReason),
             settingsLabel: capitalFirst(submissionRefLabel(v.settings, names, typeWord)),
             profileLabel: submissionProfileLabel(v.sbomProfile, names, typeWord),
             partCount: parts.length,
-            producedCount: parts.filter(p => p?.outcome === 'PRODUCED' || p?.outcome === 'REFERENCED').length,
+            // FDAW-24 C11 (F-8): generated means PRODUCED only; referenced files are counted on their own
+            producedCount: parts.filter(p => p?.outcome === 'PRODUCED').length,
+            referencedCount: parts.filter(p => p?.outcome === 'REFERENCED').length,
             skippedCount: parts.filter(p => p?.outcome === 'SKIPPED').length,
             manifestSha256: v.manifestSha256 ?? '',
             manifestSha256Short: teaShortSha(v.manifestSha256),
@@ -539,25 +692,96 @@ export function submissionVersionRows (head: any, names: Record<string, string> 
     })
 }
 
-/** The parts of one version, in manifest order; a SKIPPED part and one with no integer version have no download. */
+/** FDAW-24 C11: the versions table's Parts cell, `<g> generated, <r> referenced, <s> skipped`, a 0 printed too. */
+export function submissionPartsSummary (row: any): string {
+    return (row?.producedCount ?? 0) + ' generated, ' + (row?.referencedCount ?? 0) + ' referenced, '
+        + (row?.skippedCount ?? 0) + ' skipped'
+}
+
+/**
+ * The version switcher's options (FDAW-24 3.4), newest first: `v<n> · <state text>`, and ` (on file with FDA)` on the
+ * head's current Sent version (FDAW-316 3.3).
+ */
+export function submissionVersionOptions (head: any): { label: string, value: number }[] {
+    const versions: any[] = [...(head?.versions ?? [])].filter((v: any) => Number.isInteger(v?.version))
+        .sort((a, b) => b.version - a.version)
+    return versions.map((v: any) => {
+        // a head that lists no state of the version (a legacy head) names the version alone
+        const state = submissionVersionStateText(head, v)
+        return {
+            value: v.version,
+            label: 'v' + v.version + (state ? ' \u00b7 ' + state : '') + (v.version === head?.currentSentVersion ? ' (on file with FDA)' : ''),
+        }
+    })
+}
+
+/**
+ * FDAW-316 3.2: the line under the switcher while an older version is shown, `Showing v<s>. The newest version is
+ * v<n> (<state text>).`, the parentheses left out when the head lists no state of v<n>; null when the shown version
+ * is the newest, or either is missing. The newest is the version at `head.latestVersion` when the head lists it, else
+ * the highest integer version listed.
+ */
+export function submissionNewerVersionText (head: any, shown: number | null | undefined): string | null {
+    if (shown == null) return null
+    const versions: any[] = (head?.versions ?? []).filter((v: any) => Number.isInteger(v?.version))
+    if (!versions.length) return null
+    const newest = versions.find((v: any) => v.version === head?.latestVersion)
+        ?? versions.reduce((a: any, b: any) => (b.version > a.version ? b : a))
+    if (newest.version === shown) return null
+    const state = submissionVersionStateText(head, newest)
+    return 'Showing v' + shown + '. The newest version is v' + newest.version + (state ? ' (' + state + ')' : '') + '.'
+}
+
+/**
+ * The parts of a version split for the package page (FDAW-24 3.7): `files`, every part but RAW_ARTIFACTS, for the
+ * parts table; `attached`, the RAW_ARTIFACTS rows that are not SKIPPED, for Attached documents; and the line shown when
+ * there is none: the skip text of a SKIPPED RAW_ARTIFACTS row, or that the version has none.
+ */
+export function submissionPartGroups (version: any): { files: any[], attached: any[], attachedSkipText: string } {
+    const rows = submissionPartRows(version)
+    const raw = rows.filter(r => r.part === 'RAW_ARTIFACTS')
+    const attached = raw.filter(r => r.outcome !== 'SKIPPED')
+    const skipped = raw.find(r => r.outcome === 'SKIPPED')
+    let attachedSkipText = ''
+    if (!attached.length) {
+        attachedSkipText = skipped ? 'No attached documents: ' + (skipped.skipText || skipped.outcomeLabel)
+            : 'No attached documents in this version'
+    }
+    return { files: rows.filter(r => r.part !== 'RAW_ARTIFACTS'), attached, attachedSkipText }
+}
+
+/** FDAW-318: the leaf of a package zip entry name (after its last '/'), or '' when there is none. */
+export function zipLeafName (entry: string | null | undefined): string {
+    return typeof entry === 'string' ? entry.slice(entry.lastIndexOf('/') + 1) : ''
+}
+
+/**
+ * The parts of one version, in manifest order; a SKIPPED part and one with no integer version have no download.
+ * File name and size are the zip's (`zipEntryName`, `pinnedSize`) for a generated or referenced file, falling back
+ * to the recorded ones; an attached document keeps its stored name.
+ */
 export function submissionPartRows (version: any): any[] {
-    return (version?.parts ?? []).map((p: any) => {
+    return (version?.parts ?? []).map((p: any, index: number) => {
         const skipped = p?.outcome === 'SKIPPED'
         const reason = labelOf(PART_SKIP_REASON_LABELS, p?.skipReason)
+        const attachedDocument = p?.part === 'RAW_ARTIFACTS'
+        const fileName = attachedDocument ? (p.fileName ?? '') : (zipLeafName(p.zipEntryName) || (p.fileName ?? ''))
+        const size = attachedDocument ? (p.size ?? null) : (p.size ?? p.pinnedSize ?? null)
         return {
-            key: p.part,
+            // FDAW-24 3.7: one RAW_ARTIFACTS row per attached document, so the part alone is no key
+            key: p.part + ':' + index,
             part: p.part,
             label: packagePartLabel(p.part),
             requirement: p.requirement ?? '',
             outcome: p.outcome ?? '',
             outcomeLabel: labelOf(SUBMISSION_PART_OUTCOME_LABELS, p.outcome),
-            fileName: p.fileName ?? '',
+            fileName,
             mediaType: p.mediaType ?? '',
-            size: p.size ?? null,
+            size,
             sha256: p.sha256 ?? '',
             sha256Short: teaShortSha(p.sha256),
             skipText: skipped ? [reason, p.detail].filter(Boolean).join(': ') : '',
-            download: skipped ? null : artifactDownloadRef(p.artifact, p.artifactVersion, p.fileName),
+            download: skipped ? null : artifactDownloadRef(p.artifact, p.artifactVersion, fileName),
         }
     })
 }
@@ -608,8 +832,11 @@ export function submissionReasonError (reason: string | null | undefined, requir
     const r = (reason ?? '').trim()
     if (required && !r) return 'A reason is required'
     if (r.length > SUBMISSION_REASON_MAX) return 'At most 2048 characters'
+    // FDAW-173 F-3: the server's rule (SupportTextBounds' multi-line one): C0 but TAB/LF/CR, DEL, C1 and every format
+    // character (\p{Cf}: bidirectional controls, zero-width characters, the byte order mark), on the untrimmed value
+    // because trim() removes U+FEFF and Java's strip() does not. The server stays the authority.
     // eslint-disable-next-line no-control-regex
-    if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(r)) return 'Control characters are not allowed'
+    if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\p{Cf}]/u.test(reason ?? '')) return 'Control characters are not allowed'
     return null
 }
 

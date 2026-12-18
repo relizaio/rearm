@@ -14,6 +14,12 @@ import * as TeaService from './services/tea/teaService';
 import { requireTeaCaller, TeaRequestContext } from './services/tea/teaCallerGate';
 import { internalMessage, TeaOutcome, TeaReason, teaResult, TeaResultBase } from './services/tea/teaOutcome';
 
+function requireBomDocument(bom: any): void {
+	if (bom === null || bom === undefined || typeof bom !== 'object' || Array.isArray(bom)) {
+		throw new GraphQLError('bom must be a CycloneDX document object');
+	}
+}
+
 /**
  * Wrap resolver function with structured error handling
  */
@@ -73,6 +79,11 @@ const resolvers = {
 			const bom = await BomService.findBomObjectById(input.id, input.org);
 			return bomToCsv(bom);
 		},
+		// Render a CycloneDX document ReARM sends (no database read, no org).
+		bomDocumentCsv: async (_:any, input: { bom: any }): Promise<string> => {
+			requireBomDocument(input.bom);
+			return bomToCsv(input.bom);
+		},
 		rawBomIdCsv: async (_:any, input: any): Promise<string> => {
 			const rawBom = await BomService.findRawBomObjectById(input.id, input.org, input.format);
 			return bomToCsv(rawBom);
@@ -94,6 +105,10 @@ const resolvers = {
 		bomByIdExcel: async (_:any, input: any): Promise<string> => {
 			const bom = await BomService.findBomObjectById(input.id, input.org);
 			return await bomToExcel(bom);
+		},
+		bomDocumentExcel: async (_:any, input: { bom: any, notes?: string[] | null }): Promise<string> => {
+			requireBomDocument(input.bom);
+			return await bomToExcel(input.bom, input.notes ?? []);
 		},
 		rawBomIdExcel: async (_:any, input: any): Promise<string> => {
 			const rawBom = await BomService.findRawBomObjectById(input.id, input.org, input.format);

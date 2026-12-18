@@ -85,7 +85,26 @@ describe('the TEA row names SBOM profiles (TEA-30)', () => {
             expect(teaBuiltInDefaults(), f).not.toHaveProperty(f)
         }
         expect(teaBuiltInDefaults().profiles).toEqual(['default'])
-        expect(TEA_FIELD_HELP.profiles).toContain('one aggregated SBOM each, in this order')
+        expect(TEA_FIELD_HELP.profiles).toContain('each one produces one SBOM')
+    })
+
+    it('FDAW-214 C-1 to C-3 (T-1): the publishing, visibility and profiles help reads plain words', () => {
+        expect(TEA_FIELD_HELP.publishing).toBe('Enabled: releases can be published to TEA; nothing is published until '
+            + 'someone publishes it or automatic publishing does. Disabled: nothing can be published, and ReARM stops '
+            + 'serving what is already published under this profile (copies already downloaded, or kept by a shared '
+            + 'cache for up to one day, are not recalled).')
+        expect(TEA_FIELD_HELP.visibility).toBe('A change applies at once to new requests for everything already '
+            + 'published under this profile. A public download already fetched, or kept by a shared cache (for up to '
+            + 'one day), is not recalled.')
+        expect(TEA_FIELD_HELP.profiles).toBe('The SBOM profiles customers get, in this order: each one produces one '
+            + 'SBOM. While publishing is enabled, every name must exist here.')
+        for (const f of ['publishing', 'visibility', 'profiles']) {
+            for (const raw of ['ENABLED', 'DISABLED', 'PRIVATE']) expect(TEA_FIELD_HELP[f], f).not.toContain(raw)
+        }
+        for (const f of ['publishing', 'visibility']) {
+            expect(TEA_FIELD_HELP[f], f).toContain('not recalled')
+            expect(TEA_FIELD_HELP[f], f).not.toContain('hidden')
+        }
     })
 
     it('row 10: the form copies profiles from the stored row, else the parent, else default', () => {

@@ -27,12 +27,6 @@ export const END_OF_SUPPORT_CODES: JustifiedUnknownReason[] =
 export const HASH_CODES: JustifiedUnknownReason[] =
     ['DISTRIBUTION_PUBLISHES_NO_HASH', 'VENDORED_SOURCE_NO_HASH', 'PUBLISHED_HASH_NOT_CAPTURED', 'OTHER']
 
-/** The hash panel's Explanation box: the text FDA reads in the missing-information document (FDAW-159 3.8). */
-export const HASH_EXPLANATION_LABEL = 'Explanation (printed in the FDA package\'s missing-information document; required for Other)'
-
-/** The hash panel's audit reason box: never printed (FDAW-159 3.8). */
-export const HASH_REASON_LABEL = 'Reason for this change (audit only, never printed; required to clear)'
-
 /** The hint under the hash reason select while a code a registry component rarely fits is chosen (FDAW-159 3.8). */
 export const REGISTRY_HINT = 'npm, PyPI, Maven Central and most package registries publish a hash: if the component'
     + ' came from one, choose "Registry publishes a hash; the build SBOM did not record it".'

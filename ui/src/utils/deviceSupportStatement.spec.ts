@@ -16,7 +16,7 @@ function comp (over: Partial<AddendumComponent> = {}): AddendumComponent {
         purl: 'pkg:maven/org.apache/log4j-core@2.14.1', attestationState: 'ATTESTED',
         levelOfSupport: 'actively maintained', levelOfSupportEnum: 'ACTIVELY_MAINTAINED',
         endOfSupportDate: '2029-01-01', justification: null,
-        assessedAt: '2026-09-01T00:00:00Z', source: null, bulk: false, endOfSupportUnknownCode: null, endOfSupportUnknownBulk: false,
+        assessedAt: '2026-09-01T00:00:00Z', source: null, bulk: false, ruleName: null, ruleVersion: null, endOfSupportUnknownCode: null, endOfSupportUnknownBulk: false,
         assertedByName: null, justifiedByName: null, ...over
     }
 }
@@ -71,10 +71,11 @@ describe('statementBlockReason', () => {
     })
 
     // FDAW-78 X4: the path named is the one that exists, as the server's DeviceSupportStatementPartGenerator names it.
+    // FDAW-174 T-7: the texts moved to the Regulatory sub-tab; the server constant reads the same literal.
     it('says where the text is written, by the full Organization Settings path (FDAW-78 X4)', () => {
-        expect(PROSE_SETTINGS_LOCATION).toBe('Organization Settings > Admin Settings > General > Submission and labeling text')
+        expect(PROSE_SETTINGS_LOCATION).toBe('Organization Settings > Admin Settings > Regulatory > Submission and labeling text')
         const msg = statementBlockReason(data({ patchesMayCeaseStatement: null })) as string
-        expect(msg.endsWith('Add the text under Organization Settings > Admin Settings > General > Submission and labeling text.'))
+        expect(msg.endsWith('Add the text under Organization Settings > Admin Settings > Regulatory > Submission and labeling text.'))
             .toBe(true)
         expect(msg).not.toContain('->')
     })

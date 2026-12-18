@@ -310,6 +310,26 @@
                         <n-switch style="margin-left: 5px;" data-testid="export-exclude-file-components"
                             v-model:value="excludeFileComponents" :disabled="!exportFileSwitchAvailable"/>
                     </n-form-item>
+                    <!-- FDAW-280 3.7: like the file switch it shapes which components every media type
+                         lists, and is disabled, not hidden, on a server without it. -->
+                    <n-form-item>
+                        <span style="display: inline-flex; align-items: center;">
+                            Include components classified Dev:
+                            <n-tooltip trigger="hover" style="max-width: 380px;">
+                                <template #trigger>
+                                    <n-icon size="16" style="margin-left: 4px;">
+                                        <QuestionCircle20Regular />
+                                    </n-icon>
+                                </template>
+                                <span v-if="exportDevSwitchAvailable">
+                                    Components your organization classified as Dev, on the component or by an SBOM rule, are left out of the export by default, in every format. Turn this on to list them. A JSON export records how many in reliza:export:devClassifiedExcluded or reliza:export:devClassifiedIncluded, an EXCEL export on its About sheet; a CSV export has no place for it. This is not Ignore Optional Dependencies, which reads what the SBOM generator marked.
+                                </span>
+                                <span v-else>Not available on this server.</span>
+                            </n-tooltip>
+                        </span>
+                        <n-switch style="margin-left: 5px;" data-testid="export-include-dev-classified"
+                            v-model:value="includeDevClassified" :disabled="!exportDevSwitchAvailable"/>
+                    </n-form-item>
                     <n-form-item>
                         <div style="width: 100%;">
                             <div style="display: inline-flex; align-items: center;">
@@ -756,12 +776,8 @@
                                     :value="o.value" :label="o.label" />
                             </n-radio-group>
                         </n-form-item>
-                        <n-space v-if="bulkSelector.form !== 'EXPLICIT'" style="margin-bottom: 12px;">
-                            <n-input v-model:value="bulkSelector.type" size="small" style="width: 220px;"
-                                placeholder="Ecosystem (purl type), e.g. deb" />
-                            <n-input v-if="bulkSelector.form === 'NAMESPACE'" v-model:value="bulkSelector.namespace"
-                                size="small" style="width: 220px;" placeholder="Namespace, e.g. debian" />
-                        </n-space>
+                        <bulk-ecosystem-fields :choice="bulkSelector" :rows="bulkNeedsRows" where="release"
+                            :disabled="bulk.collecting.value || !canWriteOrg" />
                         <n-form-item v-if="bulkSelector.form !== 'EXPLICIT'" label="Scope">
                             <n-radio-group v-model:value="bulkSelector.scope" size="small"
                                 data-testid="bulk-selector-scope">
@@ -769,15 +785,22 @@
                                     :label="o.label" />
                             </n-radio-group>
                         </n-form-item>
+                        <!-- What still needs a support fact in this release, by the kind the form makes (FDAW-171 3.4). -->
+                        <bulk-needs-list :summary="bulkSupportNeeds" :loading="bulkNeedsLoading"
+                            :error="bulkNeedsError" :too-many="bulkNeeds?.tooMany === true"
+                            :other="bulkSupportOtherLine" :note="bulkSupportNeedsNote" />
                         <n-form-item label="Level of support">
-                            <n-select v-model:value="bulkForm.levelOfSupport"
-                                :options="LEVEL_OF_SUPPORT_OPTIONS" placeholder="Not stated" />
+                            <n-select v-model:value="bulkForm.levelOfSupport" clearable
+                                :options="LEVEL_OF_SUPPORT_OPTIONS" placeholder="Choose a level (optional)" />
                         </n-form-item>
-                        <n-form-item label="Who the claim is about">
-                            <n-select v-model:value="bulkForm.party"
-                                :options="PARTY_OPTIONS" placeholder="Unknown" />
+                        <n-form-item :label="SUPPORT_PARTY_LABEL" :feedback="SUPPORT_PARTY_HELP">
+                            <n-select v-model:value="bulkForm.party" clearable
+                                :options="PARTY_OPTIONS" placeholder="Choose (optional)" />
                         </n-form-item>
-                        <n-form-item label="Justification (exported, customer-visible)">
+                        <div data-testid="bulk-text-legend" style="font-size: 12px; color: #8a8a8a; margin-bottom: 8px;">
+                            {{ BULK_TEXT_LEGEND }}</div>
+                        <n-form-item :feedback="SUPPORT_JUSTIFICATION_HELP">
+                            <template #label><bulk-text-label name="Justification" kind="EXPORTED" /></template>
                             <n-input v-model:value="bulkForm.justification" type="textarea"
                                 :rows="3"
                                 placeholder="Must be true of EVERY component in the selection." />
@@ -799,7 +822,10 @@
                                 <n-select v-model:value="bulkForm.endOfSupportUnknownCode"
                                     :options="END_OF_SUPPORT_UNKNOWN_OPTIONS" placeholder="Choose a reason" />
                             </n-form-item>
-                            <n-form-item label="Explanation (required for Other; stays in ReARM)">
+                            <n-form-item :show-require-mark="bulkForm.endOfSupportUnknownCode === 'OTHER'"
+                                :feedback="EOS_UNKNOWN_TEXT_HELP">
+                                <template #label>
+                                    <bulk-text-label name="Explanation (required for Other)" kind="KEPT" /></template>
                                 <n-input v-model:value="bulkForm.endOfSupportUnknownText" type="textarea" :rows="2" />
                             </n-form-item>
                         </template>
@@ -810,13 +836,17 @@
                             drives each component's derived support status and device-risk
                             verdict. Only set it if it is true of all of them.
                         </n-alert>
-                        <n-form-item label="Reason for this sweep (audit only, never exported)">
+                        <n-form-item show-require-mark :feedback="SUPPORT_REASON_HELP">
+                            <template #label><bulk-text-label name="Audit note (required)" kind="AUDIT" /></template>
                             <n-input v-model:value="bulkForm.reason"
                                 placeholder="Why this batch is being written." />
                         </n-form-item>
                     </n-form>
-                    <n-alert v-for="e in bulkErrors" :key="e" type="error" :show-icon="false"
-                        style="margin-top: 8px; font-size: 12px;">{{ e }}</n-alert>
+                    <!-- Errors only after Review (FDAW-171 3.4, item 12); once shown they follow the form live. -->
+                    <template v-if="bulkAttempted">
+                        <n-alert v-for="e in bulkErrors" :key="e" type="error" :show-icon="false"
+                            style="margin-top: 8px; font-size: 12px;">{{ e }}</n-alert>
+                    </template>
                     <n-alert v-if="bulk.error.value" type="error" :show-icon="true"
                         style="margin-top: 8px;">{{ bulk.error.value }}</n-alert>
                 </div>
@@ -828,17 +858,21 @@
                         <div style="font-size: 14px; font-weight: 600;" data-testid="bulk-selector-count">
                             {{ bulkSupplierCountLine }}
                         </div>
+                        <div v-if="bulkSelectorCount && !bulkSelectorCount.overCap && bulkSelectorCount.matched > 0"
+                            style="font-size: 12px; color: #8a8a8a;" data-testid="bulk-selector-skip-note">
+                            {{ selectorSkipNote('supplier') }}
+                        </div>
                         <div style="font-size: 12px; margin-top: 6px;">
                             Selector <strong>{{ bulkSupplierSelector.form === 'TYPE' ? 'ecosystem' : 'namespace' }}
                                 {{ selectorLabel(bulkSupplierSelector) }}</strong>,
-                            {{ bulkSupplierSelector.scope === 'RELEASE' ? 'in this release'
-                                : 'across the organization, every product' }}.
-                            There is no bulk undo.
+                            matched in this release. The supplier applies to those components in every release
+                            that holds them. There is no bulk undo.
                         </div>
                     </n-alert>
-                    <n-alert type="default" :show-icon="false" style="font-size: 12px;">
+                    <n-alert type="default" :show-icon="false" style="font-size: 12px;" data-testid="bulk-supplier-writing">
                         Writing: supplier <strong>"{{ bulkSupplierForm.supplier }}"</strong>
-                        on the matching components that hold none.
+                        on each matching component that has no supplier entered by a person or a rule; it replaces the supplier the SBOM
+                        states.
                         <div style="margin-top: 4px;">
                             Audit reason (not exported):
                             <strong>"{{ bulkSupplierForm.reason || '(none)' }}"</strong>
@@ -852,6 +886,10 @@
                         <div style="font-size: 14px; font-weight: 600;" data-testid="bulk-selector-count">
                             {{ bulkSelectorCountLine }}
                         </div>
+                        <div v-if="bulkSelectorCount && !bulkSelectorCount.overCap && bulkSelectorCount.matched > 0"
+                            style="font-size: 12px; color: #8a8a8a;" data-testid="bulk-selector-skip-note">
+                            {{ selectorSkipNote('support', bulkSupportKind) }}
+                        </div>
                         <div style="font-size: 12px; margin-top: 6px;">
                             Selector <strong>{{ bulkSelector.form === 'TYPE' ? 'ecosystem' : 'namespace' }}
                                 {{ selectorLabel(bulkSelector) }}</strong>,
@@ -864,7 +902,7 @@
                         Writing: level
                         <strong>{{ levelOfSupportLabel(bulkForm.levelOfSupport) }}</strong>;
                         justification <strong>"{{ bulkForm.justification || '(none)' }}"</strong>;
-                        claim is about
+                        whose component
                         <strong>{{ partyLabel(bulkForm.party) }}</strong>
                         <span v-if="bulkForm.endOfSupportMode === 'UNKNOWN'">; end of support not available
                             (<strong>{{ justifiedUnknownLabel(bulkForm.endOfSupportUnknownCode) }}</strong>)</span>
@@ -884,6 +922,8 @@
                         </div>
                         <div style="font-size: 12px; margin-top: 6px;">
                             Filter <strong>{{ bulkAppliedLabel }}</strong><span
+                                v-if="bulkCollected.gap" data-testid="bulk-confirm-gap">, group
+                                <strong>{{ bulkCollected.gapLabel }}</strong></span><span
                                 v-if="bulkCollected.search">, search
                                 <strong>"{{ bulkCollected.search }}"</strong></span>.
                             There is no bulk undo.
@@ -902,7 +942,7 @@
                         Writing: level
                         <strong>{{ levelOfSupportLabel(bulkForm.levelOfSupport) }}</strong>;
                         justification <strong>"{{ bulkForm.justification || '(none)' }}"</strong>;
-                        claim is about
+                        whose component
                         <strong>{{ partyLabel(bulkForm.party) }}</strong>
                         <span v-if="bulkForm.endOfSupportMode === 'UNKNOWN'">; end of support not available
                             (<strong>{{ justifiedUnknownLabel(bulkForm.endOfSupportUnknownCode) }}</strong>)</span>
@@ -934,7 +974,7 @@
                             {{ bulkResult.skippedRoot === 1 ? 'component' : 'components' }}.</span>
                         <span v-if="bulkResult.skippedHasEndOfSupport">
                             {{ bulkResult.skippedHasEndOfSupport }} skipped: already hold an end of support.</span>
-                        <span v-if="bulkResult.skippedHasSupplier"> {{ bulkResult.skippedHasSupplier }} skipped: already hold a supplier.</span>
+                        <span v-if="bulkResult.skippedHasSupplier"> {{ bulkResult.skippedHasSupplier }} skipped: already have a supplier entered by a person or a rule.</span>
                         <span v-if="bulkResult.failed"> {{ bulkResult.failed }} failed.</span>
                         <div v-if="bulkResult.bulkActs.length" style="font-size: 12px; margin-top: 4px;"
                             data-testid="bulk-result-act" :data-bulk-acts="bulkResult.bulkActs.join(',')">
@@ -1007,9 +1047,9 @@
                         data-testid="bulk-supplier-org-write">
                         {{ BULK_SUPPLIER_ORG_WRITE_SENTENCE }}
                     </n-alert>
-                    <n-alert type="warning" :show-icon="true" style="margin-bottom: 12px;">
-                        This writes the same supplier to every matching component that holds none.
-                        A component that already holds a supplier is skipped, never replaced.
+                    <n-alert type="warning" :show-icon="true" style="margin-bottom: 12px;"
+                        data-testid="bulk-supplier-effect">
+                        {{ SUPPLIER_SWEEP_EFFECT_TEXT }}
                     </n-alert>
                     <n-form label-placement="top" :disabled="bulkSupplierCounting || !canWriteOrg">
                         <n-form-item label="Components">
@@ -1019,45 +1059,61 @@
                                     :value="o.value" :label="o.label" />
                             </n-radio-group>
                         </n-form-item>
-                        <n-space style="margin-bottom: 12px;">
-                            <n-input v-model:value="bulkSupplierSelector.type" size="small" style="width: 220px;"
-                                placeholder="Ecosystem (purl type), e.g. deb" />
-                            <n-input v-if="bulkSupplierSelector.form === 'NAMESPACE'"
-                                v-model:value="bulkSupplierSelector.namespace"
-                                size="small" style="width: 220px;" placeholder="Namespace, e.g. debian" />
-                        </n-space>
+                        <bulk-ecosystem-fields :choice="bulkSupplierSelector" :rows="bulkNeedsRows" where="release"
+                            :disabled="bulkSupplierCounting || !canWriteOrg" />
                         <n-form-item label="Scope">
                             <n-radio-group v-model:value="bulkSupplierSelector.scope" size="small">
-                                <n-radio v-for="o in SELECTOR_SCOPE_OPTIONS" :key="o.value" :value="o.value"
+                                <n-radio v-for="o in SUPPLIER_SCOPE_OPTIONS" :key="o.value" :value="o.value"
                                     :label="o.label" />
                             </n-radio-group>
                         </n-form-item>
-                        <n-form-item label="Supplier">
+                        <n-alert type="info" :show-icon="true" style="margin-bottom: 12px;"
+                            data-testid="bulk-supplier-make-rule">
+                            {{ SUPPLIER_ORG_SCOPE_TEXT }}
+                            <router-link
+                                :to="{ name: 'OrgSettings', params: { orguuid: updatedRelease.orgDetails.uuid }, query: { tab: 'sbomRules' } }">
+                                <n-button size="small" data-testid="bulk-supplier-make-rule-link">Make it a rule</n-button>
+                            </router-link>
+                        </n-alert>
+                        <bulk-needs-list :summary="bulkSupplierNeeds" :loading="bulkNeedsLoading"
+                            :error="bulkNeedsError" :too-many="bulkNeeds?.tooMany === true"
+                            :note="bulkSupplierNeedsNote" />
+                        <div data-testid="bulk-text-legend" style="font-size: 12px; color: #8a8a8a; margin-bottom: 8px;">
+                            {{ BULK_TEXT_LEGEND }}</div>
+                        <n-form-item show-require-mark :feedback="SUPPLIER_VALUE_HELP">
+                            <template #label><bulk-text-label name="Supplier" kind="EXPORTED" /></template>
                             <n-input v-model:value="bulkSupplierForm.supplier" :maxlength="SUPPLIER_MAX_LENGTH"
                                 data-testid="bulk-supplier-value" placeholder="The third-party supplier's name" />
                         </n-form-item>
-                        <n-form-item label="Reason for this sweep (audit only, never exported)">
+                        <n-form-item :feedback="SUPPLIER_REASON_HELP">
+                            <template #label><bulk-text-label name="Audit note (optional)" kind="AUDIT" /></template>
                             <n-input v-model:value="bulkSupplierForm.reason" :maxlength="SUPPLIER_REASON_MAX_LENGTH"
                                 placeholder="Why this batch is being written." />
                         </n-form-item>
                     </n-form>
-                    <n-alert v-for="e in bulkSupplierErrors" :key="e" type="error" :show-icon="false"
-                        style="margin-top: 8px; font-size: 12px;">{{ e }}</n-alert>
+                    <template v-if="bulkSupplierAttempted">
+                        <n-alert v-for="e in bulkSupplierErrors" :key="e" type="error" :show-icon="false"
+                            style="margin-top: 8px; font-size: 12px;">{{ e }}</n-alert>
+                    </template>
                     <n-alert v-if="bulk.error.value" type="error" :show-icon="true"
                         style="margin-top: 8px;">{{ bulk.error.value }}</n-alert>
                 </div>
                 <template #footer>
-                    <n-space justify="end">
+                    <!-- A plain flex div, not n-space (FDAW-170): naive-ui 2.45.x NSpace gives every child wrapper the
+                         same key, and Vue's keyed diff then leaves dead buttons behind when two v-if buttons leave
+                         together (Review selection -> Back left a second, dead Review selection). -->
+                    <div class="bulk-modal-footer" data-testid="bulk-footer">
                         <n-button size="small" :disabled="bulk.submitting.value"
                             @click="bulkModalOpen = false">
                             {{ bulkStage === 'done' ? 'Close' : 'Cancel' }}
                         </n-button>
                         <n-button v-if="bulkStage === 'compose' && bulkTab === 'support'" size="small" type="primary"
-                            :disabled="bulkErrors.length > 0 || bulk.collecting.value || !canWriteOrg"
+                            :disabled="bulk.collecting.value || !canWriteOrg"
                             :loading="bulk.collecting.value"
+                            data-testid="bulk-support-review"
                             @click="collectBulkTargets">Review selection</n-button>
                         <n-button v-if="bulkStage === 'compose' && bulkTab === 'supplier'" size="small" type="primary"
-                            :disabled="bulkSupplierErrors.length > 0 || bulkSupplierCounting || !canWriteOrg"
+                            :disabled="bulkSupplierCounting || !canWriteOrg"
                             :loading="bulkSupplierCounting"
                             data-testid="bulk-supplier-review"
                             @click="collectSupplierCount">Review selection</n-button>
@@ -1069,7 +1125,7 @@
                             :loading="bulk.submitting.value"
                             data-testid="bulk-supplier-confirm"
                             @click="runBulkSupplier">
-                            Assign to {{ bulkSelectorCount?.matched ?? 0 }} components</n-button>
+                            {{ bulkConfirmLabel('Assign to', bulkSelectorCount?.matched) }}</n-button>
                         <n-button v-if="bulkStage === 'confirm' && bulkTab !== 'supplier'" size="small" type="error"
                             :disabled="bulk.submitting.value || bulkErrors.length > 0
                                 || (bulkSelector.form === 'EXPLICIT' ? !bulkCollected.ids.length
@@ -1078,13 +1134,13 @@
                             data-testid="bulk-confirm"
                             @click="runBulkAttest">
                             <template v-if="bulkSelector.form === 'EXPLICIT'">
-                                Attest {{ bulkCollected.ids.length }} components</template>
-                            <template v-else>Apply to {{ bulkSelectorCount?.matched ?? 0 }} components</template>
+                                {{ bulkConfirmLabel('Attest', bulkCollected.ids.length) }}</template>
+                            <template v-else>{{ bulkConfirmLabel('Apply to', bulkSelectorCount?.matched) }}</template>
                         </n-button>
                         <n-button v-if="bulkStage === 'confirm' && bulk.submitting.value
                                 && bulkSelector.form === 'EXPLICIT'"
                             size="small" @click="bulk.requestCancel()">Stop after this batch</n-button>
-                    </n-space>
+                    </div>
                 </template>
             </n-modal>
             <n-modal
@@ -1108,11 +1164,11 @@
                              perform -- it emptied the box, sent nothing, and reported
                              success. -->
                         <n-select v-model:value="attestForm.form.levelOfSupport"
-                            :options="LEVEL_OF_SUPPORT_OPTIONS" placeholder="Not stated" />
+                            :options="LEVEL_OF_SUPPORT_OPTIONS" placeholder="Choose a level" />
                     </n-form-item>
-                    <n-form-item label="Who the claim is about">
+                    <n-form-item :label="SUPPORT_PARTY_LABEL" :feedback="SUPPORT_PARTY_HELP">
                         <n-select v-model:value="attestForm.form.party"
-                            :options="PARTY_OPTIONS" placeholder="Unknown" />
+                            :options="PARTY_OPTIONS" placeholder="Choose (optional)" />
                     </n-form-item>
                     <n-form-item label="Justification (basis for the claim -- exported)">
                         <n-input v-model:value="attestForm.form.justification" type="textarea"
@@ -1284,15 +1340,36 @@
                         data-testid="overlay-org-write">
                         {{ overlayAccess.sentence }}
                     </n-alert>
+                    <div style="font-size: 12px; color: #666; margin-bottom: 8px;" data-testid="overlay-precedence">
+                        {{ OVERLAY_PRECEDENCE_SENTENCE }}</div>
                     <n-form label-placement="top" :disabled="overlayAccess.readOnly">
                         <n-form-item label="Third-party supplier">
-                            <n-input v-model:value="overlayForm.supplier" :maxlength="OVERLAY_SUPPLIER_MAX_LENGTH" />
-                            <n-tag v-if="overlayStored?.supplierBulkAct" size="small" style="margin-left: 6px;"
-                                data-testid="overlay-supplier-bulk">bulk</n-tag>
+                            <div style="width: 100%;">
+                                <div style="display: flex; align-items: center;">
+                                    <n-input v-model:value="overlayForm.supplier" :maxlength="OVERLAY_SUPPLIER_MAX_LENGTH" />
+                                    <n-tag v-if="overlayStored?.supplierBulkAct" size="small" style="margin-left: 6px;"
+                                        data-testid="overlay-supplier-bulk">bulk</n-tag>
+                                </div>
+                                <RuleValueLine :rule-overlay="overlayRuleOverlay" field="SUPPLIER"
+                                    :manual="overlayStored?.supplier" />
+                                <DocumentValueLine :values="overlayDocumentValues" field="suppliers" />
+                            </div>
                         </n-form-item>
                         <n-form-item label="Third-party licence (SPDX expression)">
-                            <n-input v-model:value="overlayForm.licence" :maxlength="OVERLAY_LICENCE_MAX_LENGTH"
-                                placeholder="e.g. MIT OR Apache-2.0" />
+                            <div style="width: 100%;">
+                                <n-input v-model:value="overlayForm.licence" :maxlength="OVERLAY_LICENCE_MAX_LENGTH"
+                                    placeholder="e.g. MIT OR Apache-2.0" />
+                                <DocumentValueLine :values="overlayDocumentValues" field="licences" />
+                            </div>
+                        </n-form-item>
+                        <!-- FDAW-61 (3.4): the classification, only when the backend served it (not degraded). -->
+                        <n-form-item v-if="!overlayDegraded" label="Classification" data-testid="overlay-classification">
+                            <div style="width: 100%;">
+                                <n-select v-model:value="overlayForm.classification"
+                                    :options="OVERLAY_CLASSIFICATION_SELECT_OPTIONS" />
+                                <RuleValueLine :rule-overlay="overlayRuleOverlay" field="CLASSIFICATION"
+                                    :manual="overlayStored?.classification" />
+                            </div>
                         </n-form-item>
                         <n-form-item label="Reason (audit only, never exported)">
                             <n-input v-model:value="overlayForm.reason" type="textarea" :rows="2"
@@ -1312,7 +1389,7 @@
                             {{ overlayAccess.readOnly ? 'Close' : 'Cancel' }}</n-button>
                         <n-button v-if="!overlayAccess.readOnly" size="small" type="primary"
                             :disabled="overlayLoading || overlaySaving || overlayErrors.length > 0
-                                || !overlaySendsAnything(overlayForm, overlayStored)"
+                                || !overlaySendsAnything(overlayForm, overlayStored, overlayDegraded)"
                             :loading="overlaySaving"
                             data-testid="overlay-save"
                             @click="saveOverlay">Save</n-button>
@@ -1338,6 +1415,8 @@
                         Identifier: {{ vendoredEditorSeed.identifier }}
                         <div style="font-size: 12px; color: #999;">{{ VENDORED_IDENTIFIER_NOTE }}</div>
                     </div>
+                    <div style="font-size: 12px; color: #666; margin-bottom: 8px;" data-testid="vendored-precedence">
+                        {{ VENDORED_PRECEDENCE_SENTENCE }}</div>
                     <n-form label-placement="top" :disabled="vendoredEditorSeed.readOnly">
                         <n-form-item v-if="!vendoredEditorSeed.readOnly && vendoredCopyOptions.length"
                             :label="VENDORED_COPY_FROM_LABEL">
@@ -1349,14 +1428,23 @@
                             <n-input v-model:value="vendoredForm.origin" :maxlength="VENDORED_LINE_MAX_LENGTH" />
                         </n-form-item>
                         <n-form-item label="Supplier">
-                            <n-input v-model:value="vendoredForm.supplier" :maxlength="VENDORED_LINE_MAX_LENGTH" />
+                            <div style="width: 100%;">
+                                <n-input v-model:value="vendoredForm.supplier" :maxlength="VENDORED_LINE_MAX_LENGTH" />
+                                <DocumentValueLine :values="vendoredEditorSeed.documentValues" field="suppliers" />
+                            </div>
                         </n-form-item>
                         <n-form-item label="Licence (SPDX)">
-                            <n-input v-model:value="vendoredForm.licence" :maxlength="VENDORED_LINE_MAX_LENGTH" />
+                            <div style="width: 100%;">
+                                <n-input v-model:value="vendoredForm.licence" :maxlength="VENDORED_LINE_MAX_LENGTH" />
+                                <DocumentValueLine :values="vendoredEditorSeed.documentValues" field="licences" />
+                            </div>
                         </n-form-item>
                         <n-form-item label="Description">
-                            <n-input v-model:value="vendoredForm.description" type="textarea" :rows="3"
-                                :maxlength="VENDORED_TEXT_MAX_LENGTH" />
+                            <div style="width: 100%;">
+                                <n-input v-model:value="vendoredForm.description" type="textarea" :rows="3"
+                                    :maxlength="VENDORED_TEXT_MAX_LENGTH" />
+                                <DocumentValueLine :values="vendoredEditorSeed.documentValues" field="descriptions" />
+                            </div>
                         </n-form-item>
                         <n-form-item label="Reason (audit only, never exported)">
                             <n-input v-model:value="vendoredForm.reason" :maxlength="VENDORED_TEXT_MAX_LENGTH" />
@@ -1676,7 +1764,7 @@
         </div>
 
         <div class="row" v-if="release && release.orgDetails && updatedRelease && updatedRelease.orgDetails">
-            <n-tabs style="padding-left:0.2%;" type="segment" v-model:value="activeTab" @update:value="handleTabSwitch" animated>
+            <n-tabs style="padding-left:0.2%;" type="segment" v-model:value="activeTab" @update:value="onTabPicked" animated>
                 <n-tab-pane name="components" tab="Components">
                     <!-- A document round (RD2-24): what the round is, where it sits and what it said, in place of
                          the software panels this page hides for it. -->
@@ -2012,6 +2100,7 @@
                             <n-radio-group v-model:value="sbomViewMode" size="small" @update:value="handleSbomViewModeChange">
                                 <n-radio-button value="list" label="List" />
                                 <n-radio-button value="tree" label="Tree" />
+                                <n-radio-button value="gaps" label="Gaps" />
                             </n-radio-group>
                             <n-button
                                 v-if="isWritable && !holdsDocuments(updatedRelease.componentDetails)"
@@ -2038,7 +2127,19 @@
                                 Collapse all
                             </n-button>
                         </n-space>
-                        <div v-if="sbomComponentsLoading && !sbomComponentsLoaded">
+                        <!-- FDAW-22 3.6 item 3a: the group the list is narrowed to, in every view mode until cleared -->
+                        <div v-if="sbomAppliedGapLabel" data-testid="sbom-gap-showing"
+                            style="display: flex; align-items: center; gap: 8px; margin-bottom: 8px;">
+                            <span>Showing: {{ sbomAppliedGapLabel }}</span>
+                            <n-button size="tiny" data-testid="sbom-gap-clear" @click="clearSbomGap">Clear</n-button>
+                        </div>
+                        <div v-if="sbomViewMode === 'gaps'" data-testid="sbom-gaps-view">
+                            <SupportGapEditor v-if="updatedRelease?.uuid" :release-uuid="updatedRelease.uuid"
+                                :can-write-org="canWriteOrg" :initial-fact="sbomGapsFact"
+                                @show-components="onGapShowComponents" @open-bulk="onGapOpenBulk"
+                                @open-rule="onGapOpenRule" />
+                        </div>
+                        <div v-else-if="sbomComponentsLoading && !sbomComponentsLoaded">
                             <n-spin size="medium" />
                             <p>Loading SBOM components...</p>
                         </div>
@@ -2055,7 +2156,10 @@
                                  would report an empty inventory for a release that has one. -->
                             <p v-if="sbomFilterIsActive">
                                 No components match this filter.
-                                <template v-if="sbomAppliedFilter === 'UNATTESTED'">
+                                <!-- FDAW-22: under a gap an empty page means the group emptied, not that every
+                                     component is disclosed -->
+                                <template v-if="sbomAppliedGap">{{ GAP_EMPTY_LIST_TEXT }}</template>
+                                <template v-else-if="sbomAppliedFilter === 'UNATTESTED'">
                                     Every component in this release has a support disclosure.
                                 </template>
                             </p>
@@ -2201,6 +2305,10 @@
                 </n-tab-pane>
                 <n-tab-pane v-if="!isDocumentRound" name="vex" tab="VEX">
                     <n-space vertical>
+                        <div v-if="canImportReleaseVex">
+                            <n-button size="small" type="primary" data-testid="release-import-vex"
+                                @click="showImportReleaseVexModal = true">Import VEX...</n-button>
+                        </div>
                         <h3>VEX Statement Proposals for this Release</h3>
                         <n-text depth="3" style="font-size: 12px;">
                             Showing the latest accept per (scope, finding, component). Earlier accepts collapse into the row's audit trail — click ▶ to expand.
@@ -2213,6 +2321,11 @@
                             :pagination="{ pageSize: 25 }"
                         />
                     </n-space>
+                </n-tab-pane>
+                <!-- FDAW-197 3.6: the fda check of the release SBOM as published, read-only; no edition gate (D-4). Mounted once
+                     when first shown (show:lazy): a return to the tab neither re-runs the check nor drops the profile. -->
+                <n-tab-pane v-if="!isDocumentRound" name="fdaCheck" tab="FDA check" display-directive="show:lazy" data-testid="release-fda-check-tab">
+                    <ReleaseFdaCheckPanel v-if="updatedRelease && updatedRelease.uuid" :release-uuid="updatedRelease.uuid" />
                 </n-tab-pane>
                 <n-tab-pane v-if="!isDocumentRound" name="safety" tab="Safety Context" data-testid="release-safety-context-tab">
                     <template #tab>
@@ -2381,9 +2494,21 @@
                             :org-narrative="orgNarrativeDefault"
                             :tea-view="teaView"
                             :tea-acting="teaActing !== null"
+                            :routed="packageRouted"
+                            :selected-kind="packageSelectedKind"
+                            :selected-version="packageSelectedVersion"
+                            @select-version="packageRoute.selectVersion"
                             @narrative-saved="onSubmissionNarrativeSaved"
                             @share="shareWithCustomers"
-                            @fix="onReadinessFix" />
+                            @fix="onReadinessFix"
+                            ref="submissionsPanel" />
+                        <ConfirmOrgAssessmentsModal
+                            v-if="updatedRelease?.uuid"
+                            v-model:show="showConfirmOrgAssessments"
+                            :release-uuid="updatedRelease.uuid"
+                            :component-name="updatedRelease?.componentDetails?.name"
+                            :release-version="updatedRelease?.version"
+                            @confirmed="onOrgAssessmentsConfirmed" />
                     </div>
                 </n-tab-pane>
                 <n-tab-pane name="meta" tab="Meta">
@@ -2683,8 +2808,18 @@
             :initial-type-filter="currentTypeFilter"
             :initial-kev-only="currentKevOnly"
             :initial-show-suppressed="currentShowSuppressed"
+            :initial-finding-keys="currentFindingKeys"
+            :initial-finding-keys-truncated="currentFindingKeysTruncated"
             :initial-sort-key="currentSortKey"
+            :can-import-vex="canWriteFindingAnalysisHere && isWritable && !currentArtifactDisplayId"
             @refresh-data="handleRefreshVulnerabilityData"
+        />
+        <import-release-vex-modal
+            v-if="releaseUuid"
+            v-model:show="showImportReleaseVexModal"
+            :org="release.orgDetails?.uuid || ''"
+            :release="releaseUuid"
+            @applied="onReleaseVexImported"
         />
         <n-modal
             v-model:show="showUploadArtifactModal"
@@ -2841,6 +2976,8 @@ import SafetyPendingBadge from '@/components/SafetyPendingBadge.vue'
 import SbomScorePanel from '@/components/SbomScorePanel.vue'
 import ArtifactScanStatusPanel from '@/components/ArtifactScanStatusPanel.vue'
 import ReleaseSubmissionsPanel from '@/components/ReleaseSubmissionsPanel.vue'
+import ReleaseFdaCheckPanel from '@/components/ReleaseFdaCheckPanel.vue'
+import ConfirmOrgAssessmentsModal from '@/components/ConfirmOrgAssessmentsModal.vue'
 import ReleaseReferencesPanel from '@/components/ReleaseReferencesPanel.vue'
 import ReleaseMapPanel from '@/components/ReleaseMapPanel.vue'
 import { submissionHistoryText, submissionsAvailable } from '@/utils/submissions'
@@ -2851,6 +2988,7 @@ import { artifactDownloadUrl, artifactFileName, artifactMediaType, downloadArtif
 import gql from 'graphql-tag'
 import graphqlClient from '../utils/graphql'
 import { GET_VEX_PROPOSALS_BY_RELEASE } from '@/graphql/vexImport'
+import ImportReleaseVexModal from './ImportReleaseVexModal.vue'
 import commonFunctions, { SwalData } from '@/utils/commonFunctions'
 import { hasLostStoredBom, artifactBelongsToForRow } from '@/utils/artifactNewVersion'
 import { collectAddendumData } from '@/utils/addendumData'
@@ -2863,11 +3001,13 @@ import { supportExportFormats as supportExportFormatsFor, mediaTypeForBomType } 
 import type { ExportBomType, SupportExportFormat } from '@/utils/exportFormatSelection'
 import { supportMetadataArg } from '@/utils/exportMetadataFallback'
 import { useFileComponentsSwitch } from '@/utils/useFileComponentsSwitch'
-import { SBOM_SCORE_PROFILES, buildReleaseScoreVariables } from '@/utils/sbomScore'
+import { useDevClassifiedSwitch } from '@/utils/useDevClassifiedSwitch'
+import { SBOM_SCORE_PROFILES, buildReleaseScoreVariables, releaseScoreUsesDevSwitch } from '@/utils/sbomScore'
 import { loadArtifactScanStatus, requeueArtifactScanFanOut, scanStatusSupported, notScannableTitle } from '@/utils/artifactScanStatus'
 import { FDA_PROSE_MAX_LENGTH } from '@/utils/fdaProseInput'
 import { formatNarrativeChange } from '@/utils/narrativeHistory'
-import { generatedArtifactRows, belongsToLabel, syntheticArtifactsAvailable, syntheticHistoryText, generatedArtifactDownloadRef, generatedArtifactOrigin } from '@/utils/generatedArtifacts'
+import { generatedArtifactRows, belongsToLabel, syntheticArtifactsAvailable, syntheticHistoryText, generatedArtifactDownloadRef, generatedArtifactOrigin, packagePartsByArtifact, type PackagePartRef } from '@/utils/generatedArtifacts'
+import { usePackageRoute, isRoutedReleaseView, selectedKindOf, selectedVersionOf } from '@/utils/packageRoute'
 import { teaProfilesAvailable, teaSourceLabel } from '@/utils/teaProfile'
 import { teaActLabel, teaActProgress, type TeaAct, teaPublishConfirm, teaHideConfirm, teaPublicUrlText, teaPublishSummary, teaCollectionRows, teaEntryRows,
     teaPublicationBanner, teaPublicationHistoryText, teaConcealedText, teaPublishedWithText, teaActErrorText,
@@ -2883,19 +3023,29 @@ import submissionQueries from '@/utils/submissionQueries'
 import { FDA_PREMARKET_SWITCH_OFF, fdaPremarketSwitchOf, FdaPremarketSwitchState } from '@/utils/fdaPremarketSwitch'
 import { coverageDisplay } from '@/utils/supportCoverageDisplay'
 import type { CoverageDisplay } from '@/utils/supportCoverageDisplay'
-import { useBulkAttest, validateBulkInput, emptyBulkForm, groupNotWritten } from '@/utils/useBulkAttest'
+import { useBulkAttest, validateBulkInput, emptyBulkForm, groupNotWritten, bulkSupportVariables } from '@/utils/useBulkAttest'
 import { hasOrgWrite, orgWriteSentence } from '@/utils/orgWrite'
+import { GAP_EMPTY_LIST_TEXT, attestationOf, chipLabel, ruleRouteOf, supportFixLanding } from '@/utils/supportGaps'
+import type { RulePrefill, SupportGapFact, SupportGapFilterInput, SupportGapGroup } from '@/utils/supportGaps'
+import SupportGapEditor from './SupportGapEditor.vue'
 import { canWriteFindingAnalysis } from '@/utils/assessmentFields'
 import { componentPageWritable } from '@/utils/componentWrite'
 import { SELECTOR_FORM_OPTIONS, SELECTOR_SCOPE_OPTIONS, SELECTOR_OVER_CAP_TEXT, emptySelectorChoice, fetchSelectorCount,
-    isSelectorForm, selectorCountText, selectorLabel, submitBySelector, validateSelector,
-    SUPPLIER_SELECTOR_FORM_OPTIONS, SUPPLIER_SELECTOR_OVER_CAP_TEXT, SUPPLIER_MAX_LENGTH, SUPPLIER_REASON_MAX_LENGTH, emptySupplierSelectorChoice,
-    emptySupplierForm, submitSupplierBySelector, validateSupplierSweep } from '@/utils/bulkSelectorForm'
+    isSelectorForm, selectorCountText, selectorLabel, selectorNoMatchText, selectorSkipNote, submitBySelector, validateSelector,
+    SUPPLIER_SELECTOR_FORM_OPTIONS, SUPPLIER_SELECTOR_OVER_CAP_TEXT, SUPPLIER_SCOPE_OPTIONS, SUPPLIER_ORG_SCOPE_TEXT,
+    SUPPLIER_SWEEP_EFFECT_TEXT, SUPPLIER_MAX_LENGTH, SUPPLIER_REASON_MAX_LENGTH, emptySupplierSelectorChoice,
+    emptySupplierForm, submitSupplierBySelector, validateSupplierSweep, bulkConfirmLabel } from '@/utils/bulkSelectorForm'
 import type { BulkSelectorChoice, BulkSupplierInput, SelectorCount } from '@/utils/bulkSelectorForm'
 import { OVERLAY_LICENCE_MAX_LENGTH, OVERLAY_REASON_MAX_LENGTH, OVERLAY_SUPPLIER_MAX_LENGTH, loadComponentOverlay,
     overlayEditorAccess, overlayFormOf, overlaySendsAnything, overlayVariables, saveComponentOverlay,
     validateOverlay } from '@/utils/overlayInput'
 import type { OverlayForm, StoredOverlay } from '@/utils/overlayInput'
+import { OVERLAY_CLASSIFICATION_OPTIONS } from '@/utils/overlayRules'
+import type { RuleOverlayView } from '@/utils/overlayRules'
+import RuleValueLine from '@/components/RuleValueLine.vue'
+import DocumentValueLine from '@/components/DocumentValueLine.vue'
+import { OVERLAY_PRECEDENCE_SENTENCE, VENDORED_PRECEDENCE_SENTENCE } from '@/utils/documentValues'
+import type { DocumentValues } from '@/utils/documentValues'
 import { VENDORED_COPY_FROM_HINT, VENDORED_COPY_FROM_LABEL, VENDORED_EMPTY_TEXT, VENDORED_IDENTIFIER_NOTE,
     VENDORED_NO_SBOM_NOTE, VENDORED_ORG_WRITE_SENTENCE,
     copyVendoredDescription, describeVendored, describeVendoredVariables, loadUnidentifiedComponents,
@@ -2906,6 +3056,14 @@ import { VENDORED_COPY_FROM_HINT, VENDORED_COPY_FROM_LABEL, VENDORED_EMPTY_TEXT,
 import type { VendoredDescribeForm, VendoredEditorSeed, VendoredRow } from '@/utils/vendoredComponents'
 import { END_OF_SUPPORT_CODES, justifiedUnknownLabel, justifiedUnknownOptions } from '@/utils/justifiedUnknownLabels'
 import MissingHashesPanel from '@/components/MissingHashesPanel.vue'
+import BulkEcosystemFields from '@/components/BulkEcosystemFields.vue'
+import BulkNeedsList from '@/components/BulkNeedsList.vue'
+import BulkTextLabel from '@/components/BulkTextLabel.vue'
+import { NEEDS_ORG_SCOPE_NOTE, NEEDS_SUPPLIER_NOTE, endOfSupportNeedRows, levelNeedRows, loadReleaseNeeds, matchingRows,
+    needsShownNote, needsSummary, otherSupportNeedLine, supplierNeedRows, supportSweepKind } from '@/utils/bulkNeeds'
+import type { ReleaseNeeds, ReleaseNeedsRow, SupportSweepKind } from '@/utils/bulkNeeds'
+import { BULK_TEXT_LEGEND, EOS_UNKNOWN_TEXT_HELP, SUPPLIER_REASON_HELP, SUPPLIER_VALUE_HELP, SUPPORT_JUSTIFICATION_HELP,
+    SUPPORT_PARTY_HELP, SUPPORT_PARTY_LABEL, SUPPORT_REASON_HELP } from '@/utils/bulkTextKinds'
 import type { BulkAttestInput, BulkCollectResult, BulkOutcome, NotWrittenGroup } from '@/utils/useBulkAttest'
 import { useAttestationForm } from '@/utils/useAttestationForm'
 import type { AttestTarget } from '@/utils/useAttestationForm'
@@ -2957,6 +3115,7 @@ import { lifecycleLabel } from '@/utils/lifecycle'
 import UpstreamIngestedMarker from '@/components/upstream/UpstreamIngestedMarker.vue'
 import { isSnapshotArtifact, upstreamSourcesAvailable } from '@/utils/upstream'
 import { PackageURL } from 'packageurl-js'
+import { componentSettingsRoute } from '@/utils/componentPageTab'
 
 const route = useRoute()    
 const router = useRouter()
@@ -3505,6 +3664,11 @@ onMounted(async () => {
     if (hasPendingStatuses()) ensureStatusPolling()
     isLoading.value = false
     loadingBar.finish()
+    // ?tab=vex opens the VEX tab (the "Imported from a VEX" history link, FDAW-175 3.9)
+    if (route.query?.tab === 'vex' && !isDocumentRound.value) {
+        activeTab.value = 'vex'
+        await handleTabSwitch('vex')
+    }
 })
 
 /**
@@ -3692,6 +3856,14 @@ const releaseVexColumns = [
         }
     }
 ]
+// FDAW-175 3.9 (a): the VEX tab's Import VEX opener, for a user who may write finding analyses and edit this release.
+const showImportReleaseVexModal: Ref<boolean> = ref(false)
+const canImportReleaseVex: ComputedRef<boolean> = computed((): boolean => canWriteFindingAnalysisHere.value && isWritable.value)
+async function onReleaseVexImported () {
+    await fetchReleaseVexProposals()
+    await fetchRelease()
+}
+
 async function fetchReleaseVexProposals () {
     if (!release.value?.org || !releaseUuid.value) return
     releaseVexLoading.value = true
@@ -4301,6 +4473,13 @@ const fileComponentsSwitch = useFileComponentsSwitch(exportMetadataArgsUnsupport
 const { excludeFileComponents, exportFileSwitchAvailable, excludeFileComponentsRequested } = fileComponentsSwitch
 
 /**
+ * "Include components classified Dev" (FDAW-280 3.7): the switch, its availability on this server
+ * and its refusal latch, in utils/useDevClassifiedSwitch so a test can run them.
+ */
+const devClassifiedSwitch = useDevClassifiedSwitch(exportMetadataArgsUnsupported)
+const { includeDevClassified, exportDevSwitchAvailable, includeDevClassifiedRequested } = devClassifiedSwitch
+
+/**
  * Whether the two metadata options can change the file the operator is about to get.
  *
  * They are still SENT and still validated for CSV and EXCEL, but rebom renders those two from a
@@ -4327,6 +4506,7 @@ function openExportModal () {
     includeSupportMetadata.value = false
     includeInternalMetadata.value = false
     fileComponentsSwitch.reset()
+    devClassifiedSwitch.reset()
     // A reopened dialog starts without a score: the last one may be of other options.
     releaseSbomScore.reset()
     // Nor a signing line: it describes a file this dialog exported, and none is exported yet.
@@ -5003,6 +5183,41 @@ watch(regulatoryTabShown, (shown) => {
     if (!shown && activeTab.value === 'regulatory') activeTab.value = 'components'
 })
 
+// FDAW-24 3.4 (after FDAW-256): the package URL ?tab=regulatory&kind=<kind>&version=<n>. On the routed page only, the
+// query opens the Regulatory tab once it shows and again on a same-path query change (a back link from Generated
+// artifacts does not remount the view); a tab the user picks writes the query back by replace.
+const packageRoute = usePackageRoute({ route, router, uuidprop: props.uuidprop, regulatoryTabShown, activeTab,
+    open: () => { handleTabSwitch('regulatory') } })
+const packageRouted: ComputedRef<boolean> = computed(() => isRoutedReleaseView(route, props.uuidprop))
+const packageSelectedKind: ComputedRef<string | null> = computed(() => packageRouted.value ? selectedKindOf(route) : null)
+const packageSelectedVersion: ComputedRef<number | null> = computed(() => packageRouted.value ? selectedVersionOf(route) : null)
+
+/** A tab the user picked: the package query follows it, then the tab's own load. */
+async function onTabPicked (tab: string) {
+    packageRoute.followTab(tab)
+    await handleTabSwitch(tab)
+}
+
+// FDAW-24 3.9: which package versions hold which generated artifact, read with the Regulatory tab's kinds (Pro, while
+// the tab shows); a failed read leaves the map empty and the table keeps its tag titles.
+const packagePartsMap: Ref<Map<string, PackagePartRef[]>> = ref(new Map())
+let packagePartsSeq = 0
+async function loadPackageParts () {
+    const seq = ++packagePartsSeq
+    const forRelease = releaseUuid.value
+    packagePartsMap.value = new Map()
+    if (!regulatoryTabShown.value || !forRelease) return
+    try {
+        const resp: any = await graphqlClient.query({ query: submissionQueries.ReleasePackagePartsGql,
+            variables: { release: forRelease }, fetchPolicy: 'no-cache' })
+        if (seq !== packagePartsSeq) return
+        packagePartsMap.value = packagePartsByArtifact(resp?.data?.submissionsOfRelease)
+    } catch (e) {
+        console.warn('Failed to load the package parts of release', e)
+    }
+}
+watch([regulatoryTabShown, releaseUuid], () => { loadPackageParts() })
+
 /**
  * The submission prompt wrote the release's narrative override: refetch, which re-seeds the Support
  * tab's editor from the stored value. A failed refetch leaves the page as it was; the write stands.
@@ -5582,12 +5797,15 @@ const sbomSearchQueryInput = sbomPaging.searchInput
 const sbomAttestationFilter = sbomPaging.filter
 const sbomAppliedFilter = sbomPaging.appliedFilter
 const sbomAppliedSearch = sbomPaging.appliedSearch
+// FDAW-22 3.6 item 3a: the gap group the rows on screen were fetched under, and its label
+const sbomAppliedGap = sbomPaging.appliedGap
+const sbomAppliedGapLabel = sbomPaging.appliedGapLabel
 
 // Labels key off the APPLIED filter, never the control: during the debounce and any
 // in-flight request they differ, and "3 matching" over unfiltered rows is a claim about the
 // data that is not true yet.
 const sbomFilterIsActive: ComputedRef<boolean> = computed(
-    (): boolean => sbomAppliedFilter.value !== 'ALL' || !!sbomAppliedSearch.value)
+    (): boolean => sbomAppliedFilter.value !== 'ALL' || !!sbomAppliedSearch.value || sbomAppliedGap.value !== null)
 
 // Labels say what the filter MEANS for disclosure, not just the enum name: "Not disclosed"
 // is the operator's word for UNATTESTED, and it is the same population the coverage gauge
@@ -5640,10 +5858,13 @@ const bulkForm: BulkAttestInput = reactive(emptyBulkForm())
 interface BulkSelection extends Omit<BulkCollectResult, 'refused'> {
     filter: SupportAttestationFilter
     search: string
+    // FDAW-22: the gap group the walk ran under, and its label for the confirmation
+    gap: SupportGapFilterInput | null
+    gapLabel: string | null
 }
 
 const emptyBulkSelection = (): BulkSelection =>
-    ({ ids: [], backlogTotal: 0, sample: [], labels: {}, filter: 'UNATTESTED', search: '' })
+    ({ ids: [], backlogTotal: 0, sample: [], labels: {}, filter: 'UNATTESTED', search: '', gap: null, gapLabel: null })
 
 const bulkCollected: Ref<BulkSelection> = ref(emptyBulkSelection())
 const bulkResult: Ref<BulkOutcome | null> = ref(null)
@@ -5665,12 +5886,81 @@ const bulkSupplierCounting: Ref<boolean> = ref(false)
 const bulkResultHalf: Ref<'support' | 'supplier'> = ref('support')
 const bulkSupplierCountLine: ComputedRef<string> = computed((): string => bulkSelectorCount.value
     ? (bulkSelectorCount.value.overCap ? SUPPLIER_SELECTOR_OVER_CAP_TEXT
-        : selectorCountText(bulkSelectorCount.value.matched, bulkSupplierSelector.scope))
+        : bulkSelectorCount.value.matched === 0
+            ? selectorNoMatchText(bulkSupplierSelector, bulkSupplierSelector.scope)
+            : selectorCountText(bulkSelectorCount.value.matched, bulkSupplierSelector.scope))
     : '')
 const bulkSelectorCountLine: ComputedRef<string> = computed((): string => bulkSelectorCount.value
     ? (bulkSelectorCount.value.overCap ? SELECTOR_OVER_CAP_TEXT
-        : selectorCountText(bulkSelectorCount.value.matched, bulkSelector.scope))
+        : bulkSelectorCount.value.matched === 0
+            ? selectorNoMatchText(bulkSelector, bulkSelector.scope)
+            : selectorCountText(bulkSelectorCount.value.matched, bulkSelector.scope))
     : '')
+
+// What still needs each fact in this release (FDAW-171 3.4). The rules are in bulkNeeds.ts; this loads and shows.
+const bulkNeeds: Ref<ReleaseNeeds | null> = ref(null)
+const bulkNeedsLoading: Ref<boolean> = ref(false)
+const bulkNeedsError: Ref<string | null> = ref(null)
+/** Errors render only once Review was clicked (item 12); reset at open and on a change of half. */
+const bulkAttempted: Ref<boolean> = ref(false)
+const bulkSupplierAttempted: Ref<boolean> = ref(false)
+/** The rows the ecosystem fields offer from; null while loading, on error or above the cap. */
+const bulkNeedsRows: ComputedRef<ReleaseNeedsRow[] | null> = computed(() =>
+    (bulkNeeds.value && !bulkNeeds.value.tooMany ? bulkNeeds.value.rows : null))
+/** The kind the server will give the support sweep, over the variables the write sends (F-1). */
+const bulkSupportKind: ComputedRef<SupportSweepKind> = computed(() => supportSweepKind(bulkSupportVariables(bulkForm)))
+const bulkLevelNeedRows: ComputedRef<ReleaseNeedsRow[]> = computed(() => (bulkNeedsRows.value && bulkNeeds.value
+    ? levelNeedRows(bulkNeedsRows.value, bulkNeeds.value.unattested) : []))
+const bulkEosNeedRows: ComputedRef<ReleaseNeedsRow[]> = computed(() =>
+    (bulkNeedsRows.value ? endOfSupportNeedRows(bulkNeedsRows.value) : []))
+const bulkSupportNeeds = computed(() => {
+    if (!bulkNeedsRows.value) return null
+    const eos = bulkSupportKind.value === 'END_OF_SUPPORT'
+    const all = eos ? bulkEosNeedRows.value : bulkLevelNeedRows.value
+    return needsSummary(all, matchingRows(all, bulkSelector), eos ? 'endOfSupport' : 'support', bulkSelector)
+})
+const bulkSupportOtherLine: ComputedRef<string | null> = computed(() => (bulkNeedsRows.value
+    ? otherSupportNeedLine(bulkSupportKind.value, bulkLevelNeedRows.value.length, bulkEosNeedRows.value.length)
+    : null))
+const bulkSupportNeedsNote: ComputedRef<string | null> = computed(() => {
+    if (!isSelectorForm(bulkSelector)) return needsShownNote(filterLabel(sbomAppliedFilter.value), sbomAppliedGapLabel.value)
+    return bulkSelector.scope === 'ORGANIZATION' ? NEEDS_ORG_SCOPE_NOTE : null
+})
+const bulkSupplierNeeds = computed(() => {
+    if (!bulkNeedsRows.value) return null
+    const all = supplierNeedRows(bulkNeedsRows.value)
+    return needsSummary(all, matchingRows(all, bulkSupplierSelector), 'supplier', bulkSupplierSelector)
+})
+const bulkSupplierNeedsNote: ComputedRef<string> = computed(() => NEEDS_SUPPLIER_NOTE)
+
+/**
+ * Loads the needs lists. Its own generation counter (F-3): collectBulkTargets and collectSupplierCount bump
+ * bulkGen on every Review, so sharing it would drop a load a Review overtakes. Only a newer refreshBulkNeeds
+ * supersedes a load, and that one owns bulkNeedsLoading from then on.
+ */
+let bulkNeedsGen = 0
+async function refreshBulkNeeds () {
+    const gen = ++bulkNeedsGen
+    bulkNeedsLoading.value = true
+    bulkNeedsError.value = null
+    try {
+        const needs = await loadReleaseNeeds(graphqlClient as any, updatedRelease.value.uuid)
+        if (gen === bulkNeedsGen) bulkNeeds.value = needs
+    } catch (err: any) {
+        if (gen === bulkNeedsGen) {
+            bulkNeeds.value = null
+            bulkNeedsError.value = commonFunctions.parseGraphQLError(err?.message || String(err))
+        }
+    } finally {
+        if (gen === bulkNeedsGen) bulkNeedsLoading.value = false
+    }
+}
+
+// A change of half starts its errors hidden again (item 12).
+watch(bulkTab, () => {
+    bulkAttempted.value = false
+    bulkSupplierAttempted.value = false
+})
 const END_OF_SUPPORT_UNKNOWN_OPTIONS = justifiedUnknownOptions(END_OF_SUPPORT_CODES)
 
 /** Failures grouped by message: 800 identical validation errors are one line, not 800. */
@@ -5733,25 +6023,61 @@ function openBulkAttest (half: 'support' | 'hashes' | 'supplier' = 'support') {
     bulkSupplierCounting.value = false
     bulkSelectorCount.value = null
     bulkTab.value = half
+    bulkAttempted.value = false
+    bulkSupplierAttempted.value = false
     bulkModalOpen.value = true
+    if (updatedRelease.value?.uuid) refreshBulkNeeds()
 }
 
 /**
  * A readiness row's verb from the draft card on the Regulatory tab (FDAW-16 3.8). Each opens the place that
  * fixes it; the write is that place's own, under its own right. The cover summary is the panel's prompt.
  */
-async function onReadinessFix (verb: string) {
+async function onReadinessFix (verb: string, keys: string[] = [], truncated = false, rule = '') {
     if (verb === 'ADD_SUPPLIERS') openBulkAttest('supplier')
-    else if (verb === 'ASSESS_SUPPORT') openBulkAttest('support')
+    // FDAW-22 3.6 item 3b: the level and end-of-support rows open the Gaps view at their fact; the claims row and
+    // any other keep the dialog
+    else if (verb === 'ASSESS_SUPPORT') {
+        const landing = supportFixLanding(rule)
+        if (landing === 'DIALOG') openBulkAttest('support')
+        else {
+            sbomGapsFact.value = landing
+            sbomViewMode.value = 'gaps'
+            await goToSbomComponents()
+        }
+    }
     else if (verb === 'JUSTIFY_HASHES') openBulkAttest('hashes')
     else if (verb === 'DESCRIBE_VENDORED') {
         vendoredExpanded.value = ['unidentified']
         await goToSbomComponents()
     }
-    // FDAW-17 3.3: every finding of the release, the suppressed ones shown, KEV-only off
+    // FDAW-17 3.3: the findings of the release, the suppressed ones shown, KEV-only off; FDAW-169 3.5: only the
+    // findings the row names (its item keys)
     else if (verb === 'ASSESS_FINDINGS' && updatedRelease.value?.uuid) {
-        await viewDetailedVulnerabilitiesForRelease(updatedRelease.value.uuid, '', '', { kevOnly: false, showSuppressed: true })
+        await viewDetailedVulnerabilitiesForRelease(updatedRelease.value.uuid, '', '', { kevOnly: false, showSuppressed: true,
+            findingKeys: keys, findingKeysTruncated: truncated })
     }
+    // FDAW-165 3.9: the organization-wide assessments of this release, each confirmable for it
+    else if (verb === 'CONFIRM_ORG_ASSESSMENTS' && updatedRelease.value?.uuid) {
+        showConfirmOrgAssessments.value = true
+    }
+    // FDAW-173 3.4: the Review links of rows whose source has no verb of its own
+    else if (verb === 'SOURCE_SBOM_COMPONENTS') await goToSbomComponents()
+    else if (verb === 'SOURCE_DEVICE_DATES' || verb === 'SOURCE_PACKAGE_SETTINGS') {
+        const org = updatedRelease.value?.org || updatedRelease.value?.orgDetails?.uuid
+        const component = updatedRelease.value?.componentDetails?.uuid
+        if (org && component) {
+            router.push(componentSettingsRoute(org, component, updatedRelease.value?.componentDetails?.type,
+                verb === 'SOURCE_DEVICE_DATES' ? 'device' : 'regulatory'))
+        }
+    }
+}
+
+/** FDAW-165 3.9: the dialog for row 19, and the panel's draft read again after a confirmation (it now says rebuild). */
+const showConfirmOrgAssessments = ref(false)
+const submissionsPanel = ref<any>(null)
+async function onOrgAssessmentsConfirmed () {
+    await submissionsPanel.value?.read?.()
 }
 
 /**
@@ -5765,6 +6091,9 @@ let bulkGen = 0
 
 async function collectBulkTargets () {
     if (!updatedRelease.value?.uuid) return
+    // Review is enabled on an invalid form so the errors can show (FDAW-171 D-6): show them and stop.
+    bulkAttempted.value = true
+    if (bulkErrors.value.length) return
     // Generation guard, same as attestGen below and for the same reason -- which I had
     // already fixed once in this file and did not carry across. The walk is awaited and the
     // modal stays closable while it runs, so closing and reopening lets a late collect land
@@ -5790,7 +6119,7 @@ async function collectBulkTargets () {
         return
     }
     const res = await bulk.collect(graphqlClient as any, updatedRelease.value.uuid,
-        sbomAppliedFilter.value, sbomAppliedSearch.value)
+        sbomAppliedFilter.value, sbomAppliedSearch.value, sbomAppliedGap.value)
     if (gen !== bulkGen) return
     if (res.refused) return
     // Pinned alongside the ids: the confirmation must describe -- and the write must use --
@@ -5798,7 +6127,8 @@ async function collectBulkTargets () {
     // the operator reads it.
     bulkCollected.value = {
         ids: res.ids, backlogTotal: res.backlogTotal, sample: res.sample, labels: res.labels,
-        filter: sbomAppliedFilter.value, search: sbomAppliedSearch.value
+        filter: sbomAppliedFilter.value, search: sbomAppliedSearch.value,
+        gap: sbomAppliedGap.value, gapLabel: sbomAppliedGapLabel.value
     }
     bulkStage.value = 'confirm'
 }
@@ -5829,6 +6159,7 @@ async function runBulkAttest () {
             { ...bulkForm, assessedAt: bulkAssessedAt.value }, bulkCollected.value.filter)
     }
     bulkStage.value = 'done'
+    refreshBulkNeeds()
     // The gauge and the list both moved. Reported separately from the write, same as the
     // per-component path below: a stale list after 800 successful attestations is not a
     // failed sweep, and a bare red "Error" over "800 attested." leaves the operator unable
@@ -5847,6 +6178,7 @@ async function runBulkAttest () {
  * sweep will send (supportBulkSelectorCount, the support half's query and gate). No walk.
  */
 async function collectSupplierCount () {
+    bulkSupplierAttempted.value = true
     if (!updatedRelease.value?.uuid || bulkSupplierErrors.value.length || !canWriteOrg.value) return
     const gen = ++bulkGen
     bulk.error.value = null
@@ -5879,6 +6211,7 @@ async function runBulkSupplier () {
         bulk.submitting.value = false
     }
     bulkStage.value = 'done'
+    refreshBulkNeeds()
 }
 
 // Per-component attestation form (FDA-Readiness-1 PR5.3).
@@ -6063,6 +6396,12 @@ const overlayRow: Ref<any> = ref(null)
 const overlayLoading: Ref<boolean> = ref(false)
 const overlaySaving: Ref<boolean> = ref(false)
 const overlayStored: Ref<StoredOverlay | null> = ref(null)
+// FDAW-61 (3.2, 3.4): the rule overlay beside the manual one, and whether only the core document was served.
+const overlayRuleOverlay: Ref<RuleOverlayView | null> = ref(null)
+const overlayDegraded: Ref<boolean> = ref(false)
+// FDAW-277 (FDAW-266 3.2.1): what the release's SBOM states for the component, shown beside the supplier and licence.
+const overlayDocumentValues: Ref<DocumentValues | null> = ref(null)
+const OVERLAY_CLASSIFICATION_SELECT_OPTIONS = OVERLAY_CLASSIFICATION_OPTIONS.map((o) => ({ ...o }))
 const overlayForm: OverlayForm = reactive(overlayFormOf(null))
 const overlayAccess = computed(() => overlayEditorAccess(canWriteOrg.value))
 const overlayErrors: ComputedRef<string[]> = computed((): string[] => validateOverlay(overlayForm))
@@ -6072,15 +6411,21 @@ async function openOverlayEditor (row: any) {
     const gen = ++overlayGen
     overlayRow.value = row
     overlayStored.value = null
+    overlayRuleOverlay.value = null
+    overlayDegraded.value = false
+    overlayDocumentValues.value = null
     Object.assign(overlayForm, overlayFormOf(null))
     overlayModalOpen.value = true
     overlayLoading.value = true
     try {
-        const stored = await loadComponentOverlay(graphqlClient as any, updatedRelease.value.uuid,
+        const loaded = await loadComponentOverlay(graphqlClient as any, updatedRelease.value.uuid,
             row.component?.uuid || row.sbomComponentUuid)
         if (gen !== overlayGen) return
-        overlayStored.value = stored
-        Object.assign(overlayForm, overlayFormOf(stored))
+        overlayStored.value = loaded.overlay
+        overlayRuleOverlay.value = loaded.ruleOverlay
+        overlayDegraded.value = loaded.degraded
+        overlayDocumentValues.value = loaded.documentValues
+        Object.assign(overlayForm, overlayFormOf(loaded.overlay))
     } catch (err: any) {
         if (gen !== overlayGen) return
         notify('error', 'Error', commonFunctions.parseGraphQLError(err.message))
@@ -6098,13 +6443,14 @@ function cancelOverlayEditor () {
 
 async function saveOverlay () {
     if (overlaySaving.value || overlayAccess.value.readOnly || overlayErrors.value.length
-        || !overlaySendsAnything(overlayForm, overlayStored.value)) return
+        || !overlaySendsAnything(overlayForm, overlayStored.value, overlayDegraded.value)) return
     overlaySaving.value = true
     const gen = overlayGen
     let saved = false
     try {
         const uuid = overlayRow.value.component?.uuid || overlayRow.value.sbomComponentUuid
-        await saveComponentOverlay(graphqlClient as any, overlayVariables(uuid, overlayForm, overlayStored.value))
+        await saveComponentOverlay(graphqlClient as any,
+            overlayVariables(uuid, overlayForm, overlayStored.value, overlayDegraded.value), overlayDegraded.value)
         // Only the editor this save came from: another row's editor opened meanwhile stays open.
         if (gen === overlayGen) overlayModalOpen.value = false
         saved = true
@@ -6481,7 +6827,31 @@ const sbomComponentsTableFields: DataTableColumns<any> = [
 // Tree view (Dependency-Track-style horizontal tree). Renders from root components
 // outward, lazily expanded per node. Cycles in the dependency graph are detected via
 // an ancestors set passed down through recursion and rendered as a leaf with a marker.
-const sbomViewMode: Ref<'list' | 'tree'> = ref('list')
+const sbomViewMode: Ref<'list' | 'tree' | 'gaps'> = ref('list')
+// FDAW-22: the Gaps view's tab; a readiness row sets it before switching to the view
+const sbomGapsFact: Ref<SupportGapFact> = ref('SUPPORT_DATA')
+
+/** FDAW-22 3.6 item 3a: the List view under one gap group. */
+function onGapShowComponents (fact: SupportGapFact, group: SupportGapGroup, filter: SupportGapFilterInput) {
+    sbomPaging.showGap(filter, attestationOf(fact, group), chipLabel(fact, group))
+    sbomViewMode.value = 'list'
+}
+
+function clearSbomGap () {
+    sbomPaging.clearGap()
+}
+
+/** The bulk dialog's half with the group's selector, so its own count, needs list and confirm texts run as today. */
+function onGapOpenBulk (half: 'support' | 'supplier', selector: { form: 'TYPE' | 'NAMESPACE', type: string, namespace: string }) {
+    openBulkAttest(half)
+    const target = half === 'supplier' ? bulkSupplierSelector : bulkSelector
+    Object.assign(target, { form: selector.form, type: selector.type, namespace: selector.namespace })
+}
+
+function onGapOpenRule (prefill: RulePrefill | null) {
+    const org = updatedRelease.value?.org || updatedRelease.value?.orgDetails?.uuid
+    if (org) router.push(ruleRouteOf(org, prefill))
+}
 const expandedTreeNodes: Ref<Set<string>> = ref(new Set())
 
 const sbomTreeRoots: ComputedRef<any[]> = computed((): any[] => {
@@ -6502,7 +6872,7 @@ const sbomTreeRoots: ComputedRef<any[]> = computed((): any[] => {
     return orphans.length ? orphans : all
 })
 
-async function handleSbomViewModeChange (mode: 'list' | 'tree') {
+async function handleSbomViewModeChange (mode: 'list' | 'tree' | 'gaps') {
     sbomViewMode.value = mode
     if (mode === 'tree') {
         await ensureSbomGraphLoaded()
@@ -6888,6 +7258,9 @@ const currentSeverityFilter: Ref<string> = ref('')
 const currentTypeFilter: Ref<string | string[]> = ref('')
 const currentKevOnly: Ref<boolean> = ref(false)
 const currentShowSuppressed: Ref<boolean> = ref(false)
+// FDAW-169 3.5: the findings a readiness row names; set by both openers on every call, so they never leak
+const currentFindingKeys: Ref<string[]> = ref([])
+const currentFindingKeysTruncated: Ref<boolean> = ref(false)
 const currentSortKey: Ref<FindingSortKey> = ref('severity')
 
 // Release header pills from the read-time risk summary; absent (no pill) when
@@ -6902,7 +7275,8 @@ const cvssPillColor = computed(() => {
 })
 
 async function viewDetailedVulnerabilitiesForRelease(releaseUuid: string, severityFilter: string = '', typeFilter: string | string[] = '',
-    opening: { sortKey?: FindingSortKey, kevOnly?: boolean, showSuppressed?: boolean } = {}) {
+    opening: { sortKey?: FindingSortKey, kevOnly?: boolean, showSuppressed?: boolean, findingKeys?: string[],
+        findingKeysTruncated?: boolean } = {}) {
     loadingVulnerabilities.value = true
     showDetailedVulnerabilitiesModal.value = true
     currentArtifactDisplayId.value = '' // Clear artifact display ID for release view
@@ -6910,6 +7284,8 @@ async function viewDetailedVulnerabilitiesForRelease(releaseUuid: string, severi
     currentTypeFilter.value = typeFilter
     currentKevOnly.value = !!opening.kevOnly
     currentShowSuppressed.value = !!opening.showSuppressed
+    currentFindingKeys.value = opening.findingKeys || []
+    currentFindingKeysTruncated.value = !!opening.findingKeysTruncated
     currentSortKey.value = opening.sortKey || 'severity'
     
     try {
@@ -6941,6 +7317,8 @@ async function viewDetailedVulnerabilities(artifactUuid: string, dependencyTrack
     currentTypeFilter.value = typeFilter
     currentKevOnly.value = false
     currentShowSuppressed.value = false
+    currentFindingKeys.value = []
+    currentFindingKeysTruncated.value = false
     currentSortKey.value = 'severity'
     loadingVulnerabilities.value = true
 
@@ -7506,7 +7884,8 @@ function currentReleaseScoreVariables (): Record<string, any> {
         selectedRebomType: selectedRebomType.value,
         computedExcludeCoverageTypes: computedExcludeCoverageTypes.value,
         exportMetadataArgsUnsupported: exportMetadataArgsUnsupported.value,
-        excludeFileComponents: excludeFileComponentsRequested.value
+        excludeFileComponents: excludeFileComponentsRequested.value,
+        includeDevClassified: includeDevClassifiedRequested.value
     })
 }
 
@@ -7531,9 +7910,11 @@ const exportSigningLine: ComputedRef<string | null> = computed((): string | null
     lastExportSigning.value ? signingLineFor(lastExportSigning.value, lastExportMediaType.value) : null)
 
 async function loadReleaseSbomScore (signal: AbortSignal): Promise<string> {
+    const variables = releaseSbomScore.scoredVariables()
     const resp: any = await graphqlClient.query({
-        query: graphqlQueries.ReleaseSbomScoreGql,
-        variables: releaseSbomScore.scoredVariables(),
+        // FDAW-280: the Dev switch has its own query, so the switch-off form scores on any server.
+        query: releaseScoreUsesDevSwitch(variables) ? graphqlQueries.ReleaseSbomScoreWithDevGql : graphqlQueries.ReleaseSbomScoreGql,
+        variables,
         fetchPolicy: 'no-cache',
         context: { fetchOptions: { signal } }
     })
@@ -7630,7 +8011,8 @@ async function exportReleaseSbom (tldOnly: boolean, ignoreDev: boolean, selected
             run: runSbomExport,
             baseVariables,
             fullVariables,
-            isDriftError: isSchemaDriftError
+            isDriftError: isSchemaDriftError,
+            includeDevClassified: includeDevClassifiedRequested.value
         })
         if (attempt.justDiscovered) {
             // Latched only now that the flagless document has actually WORKED, and said out
@@ -7670,6 +8052,11 @@ async function exportReleaseSbom (tldOnly: boolean, ignoreDev: boolean, selected
         link.click()
         notify('info', 'Processing Download', 'Your artifact is being downloaded...')
     } catch (err: any) {
+        if (devClassifiedSwitch.latchRefusal(err)) {
+            // This server cannot include the Dev components; nothing was exported. Say why.
+            Swal.fire({ titleText: 'Error!', text: err.message, icon: 'error' })
+            return
+        }
         if (fileComponentsSwitch.latchRefusal(err)) {
             // This server cannot leave the files out; nothing was exported. Say why.
             Swal.fire({ titleText: 'Error!', text: err.message, icon: 'error' })
@@ -9225,10 +9612,12 @@ const generatedArtifactsTableFields: DataTableColumns<any> = [
         // what the generator wrote the artifact for: a TEA publication (and its profile) or a regulatory
         // submission (its kind, version and part); blank when the tags name neither
         render: (row: any) => {
-            const o = generatedArtifactOrigin(row)
+            const o = generatedArtifactOrigin(row, packagePartsMap.value, releaseUuid.value)
             if (!o) return ''
+            // FDAW-24 3.9: a package part links to its package page (a same-path link: the query watch opens the tab)
             return h('div', { 'data-testid': 'generated-artifact-origin' }, [
-                h('div', h('strong', o.title)),
+                h('div', h('strong', o.link ? h(RouterLink, { to: o.link, 'data-testid': 'generated-artifact-package-link' },
+                    () => o.title) : o.title)),
                 ...o.details.map(d => h('div', d.label + ': ' + d.value))
             ])
         }
@@ -10188,6 +10577,13 @@ async function handleTabSwitch(tabName: string) {
 </script>
     
 <style scoped lang="scss">
+// FDAW-170: the bulk modal footer; gap 8px 12px is n-space's medium gap (naive-ui 2.45.3), so the spacing is unchanged.
+.bulk-modal-footer {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+}
 // The round page's task, board and verdict keep apart (RD2-24 run 1, T-1): ml-2 was defined nowhere.
 .round-gap { margin-left: 8px; }
 .riskPill {

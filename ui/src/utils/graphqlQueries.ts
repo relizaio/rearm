@@ -1278,6 +1278,21 @@ query releaseSbomScore($release: ID!, $tldOnly: Boolean, $ignoreDev: Boolean, $s
         excludeFileComponents: $excludeFileComponents, profiles: $profiles)
 }`
 
+// FDAW-280 3.7: the release score with "Include components classified Dev", sent only when the
+// switch is on (releaseScoreUsesDevSwitch), so a server without the argument still scores the
+// switch-off form with the query above.
+const RELEASE_SBOM_SCORE_WITH_DEV_GQL = gql`
+query releaseSbomScore($release: ID!, $tldOnly: Boolean, $ignoreDev: Boolean, $structure: BomStructureType,
+    $belongsTo: ArtifactBelongsToEnum, $excludeCoverageTypes: [ArtifactCoverageType],
+    $includeSupportMetadata: Boolean, $includeInternalMetadata: Boolean, $excludeFileComponents: Boolean,
+    $includeDevClassifiedComponents: Boolean, $profiles: [String!]!) {
+    releaseSbomScore(release: $release, tldOnly: $tldOnly, ignoreDev: $ignoreDev, structure: $structure,
+        belongsTo: $belongsTo, excludeCoverageTypes: $excludeCoverageTypes,
+        includeSupportMetadata: $includeSupportMetadata, includeInternalMetadata: $includeInternalMetadata,
+        excludeFileComponents: $excludeFileComponents, includeDevClassifiedComponents: $includeDevClassifiedComponents,
+        profiles: $profiles)
+}`
+
 const ARTIFACT_SBOM_SCORE_GQL = gql`
 query artifactSbomScore($artifact: ID!, $raw: Boolean, $version: Int, $profiles: [String!]!) {
     artifactSbomScore(artifact: $artifact, raw: $raw, version: $version, profiles: $profiles)
@@ -2866,6 +2881,7 @@ export default {
     FeatureSetsUsingComponentGql: FEATURE_SETS_USING_COMPONENT_GQL,
     FeatureSetsUsingBranchGql: FEATURE_SETS_USING_BRANCH_GQL,
     ReleaseSbomScoreGql: RELEASE_SBOM_SCORE_GQL,
+    ReleaseSbomScoreWithDevGql: RELEASE_SBOM_SCORE_WITH_DEV_GQL,
     ArtifactSbomScoreGql: ARTIFACT_SBOM_SCORE_GQL,
     SingleReleaseGqlCore: SINGLE_RELEASE_GQL_CORE,
     SingleReleaseProductGqlCore: SINGLE_RELEASE_PRODUCT_GQL_CORE,

@@ -67,7 +67,7 @@ describe('ReleaseView file components switch wiring', () => {
         const vars = code.match(/function currentReleaseScoreVariables \(\)[\s\S]*?\n\}/)?.[0] || ''
         expect(vars).toMatch(/excludeFileComponents: excludeFileComponentsRequested\.value/)
         const exp = code.match(/async function exportReleaseSbom \([\s\S]*?\n\}/)?.[0] || ''
-        expect(exp).toMatch(/const attempt = await fileComponentsSwitch\.exportReleaseSbom\(\{\s*run: runSbomExport,\s*baseVariables,\s*fullVariables,\s*isDriftError: isSchemaDriftError\s*\}\)/)
+        expect(exp).toMatch(/const attempt = await fileComponentsSwitch\.exportReleaseSbom\(\{\s*run: runSbomExport,\s*baseVariables,\s*fullVariables,\s*isDriftError: isSchemaDriftError,\s*includeDevClassified: includeDevClassifiedRequested\.value\s*\}\)/)
         expect(exp).toMatch(/if \(fileComponentsSwitch\.latchRefusal\(err\)\) \{[\s\S]*?return\s*\}/)
         expect(exp).not.toMatch(/SBOM_EXPORT_|exportWithMetadataFallback/)
     })

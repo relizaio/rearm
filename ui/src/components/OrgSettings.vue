@@ -1042,6 +1042,12 @@
                     </n-modal>
                 </div>
             </n-tab-pane>
+            <!-- FDAW-61: the organisation's SBOM overlay rules. Every member may open it (read-only with the sentence
+                 without organization write); in neither adminOnlyTabs nor proOnlyTabs, CE serves the rule wire. -->
+            <n-tab-pane name="sbomRules" tab="SBOM Rules">
+                <OverlayRulesPanel :org-uuid="orgResolved" :can-write-org="canWriteOrgRules"
+                    :prefill="rulePrefillFromQuery(route.query)" />
+            </n-tab-pane>
             <n-tab-pane name="adminSettings" tab="Admin Settings" v-if="isOrgAdmin">
                 <!-- The organization-wide settings, one sub-tab per area (?adminTab=, like the Audit sub-tabs).
                      SBOM Profiles and Transparency Exchange API show on every edition (CE: the single
@@ -1124,98 +1130,9 @@
                                     <span class="ml-2 text-muted">{{ orgSettings.justificationMandatory ? 'Justification is required when creating finding analysis' : 'Justification is optional when creating finding analysis' }}</span>
                                 </n-form-item>
 
-                                <!-- FDA-Readiness-1 7f. These four are rendered into the generated
-                                     submission and labeling documents. No default text ships: they
-                                     are the manufacturer's own commitments, and words nobody here
-                                     wrote going out over their name is the failure the whole
-                                     feature exists to avoid. -->
-                                <n-divider />
-                                <h6 id="submission-labeling-text" style="display: inline-flex; align-items: center;">
-                                    Submission and labeling text
-                                    <!-- The heading no longer says FDA; the tooltip does. "FDA" on
-                                         the heading made a general-purpose settings section look
-                                         like a regulator-specific one to every operator who is not
-                                         preparing a submission, while the text itself -- support
-                                         commitments and risk statements -- is ordinary product
-                                         labeling. What it is FOR still has to be discoverable, so it
-                                         moved one hover away rather than disappearing. -->
-                                    <n-tooltip trigger="hover" style="max-width: 380px;">
-                                        <template #trigger>
-                                            <n-icon size="14" style="margin-left: 6px; vertical-align: middle; cursor: help; color: #8a8a8a;">
-                                                <QuestionMark />
-                                            </n-icon>
-                                        </template>
-                                        Used in the documents ReARM generates for FDA premarket cybersecurity submissions and device labeling
-                                    </n-tooltip>
-                                </h6>
-                                <p class="text-muted" style="max-width: 760px;">
-                                    Written once here, rendered into every generated document. A
-                                    document whose required text is missing is <strong>not
-                                    generated</strong> rather than generated with the section
-                                    blank &mdash; on a submission a reviewer expects gaps, but on a
-                                    patient-facing statement a silent gap is itself misleading.
-                                    To remove text, clear the box and save &mdash; an emptied field
-                                    is recorded as deliberately blank, and a field you do not touch
-                                    is left exactly as it was.
-                                </p>
-
-                                <n-form-item label="Cover summary template (submission)">
-                                    <div style="display: flex; flex-direction: column; width: 100%;">
-                                        <n-input v-model:value="orgSettings.fdaAssessmentNarrative"
-                                            :disabled="savingOrgSettings" :maxlength="FDA_PROSE_MAX_LENGTH" show-count
-                                            type="textarea" :rows="5" style="max-width: 760px;"
-                                            placeholder="A short summary of the device software in this release and of what its package contains." />
-                                        <span class="text-muted" style="margin-top: 4px; max-width: 760px;">
-                                            The starting text for each release's cover summary: the
-                                            manufacturer's own summary of the release and its package,
-                                            printed unchanged as the package's cover summary document.
-                                            It has no fixed eSTAR slot; use it in a cover letter or to
-                                            introduce the cybersecurity documents. It is not the
-                                            justification for missing information, which ReARM generates
-                                            from the package SBOM. Finalize needs each release's own
-                                            cover summary, different from this template.
-                                        </span>
-                                    </div>
-                                </n-form-item>
-
-                                <n-form-item label="Patches may cease at end of support (labeling)">
-                                    <n-input v-model:value="orgSettings.fdaPatchesMayCeaseStatement"
-                                            :disabled="savingOrgSettings" :maxlength="FDA_PROSE_MAX_LENGTH" show-count
-                                        type="textarea" :rows="3" style="max-width: 760px;"
-                                        placeholder="After end of support, security patches and software updates may no longer be provided." />
-                                </n-form-item>
-
-                                <n-form-item label="Risk-transfer process reference (labeling)">
-                                    <div style="display: flex; flex-direction: column; width: 100%;">
-                                        <n-input v-model:value="orgSettings.fdaRiskTransferProcessRef"
-                                            :disabled="savingOrgSettings" :maxlength="FDA_PROSE_MAX_LENGTH" show-count
-                                            style="max-width: 760px;"
-                                            placeholder="e.g. DHF-PROC-4471 rev C, or a URL to the controlled document" />
-                                        <span class="text-muted" style="margin-top: 4px; max-width: 760px;">
-                                            A <strong>reference</strong>, not the process itself.
-                                            Pasting the process here creates a second, unversioned
-                                            copy that will drift from the controlled original.
-                                        </span>
-                                    </div>
-                                </n-form-item>
-
-                                <n-form-item label="Risk increases over time (labeling)">
-                                    <n-input v-model:value="orgSettings.fdaRiskIncreasesNotice"
-                                            :disabled="savingOrgSettings" :maxlength="FDA_PROSE_MAX_LENGTH" show-count
-                                        type="textarea" :rows="3" style="max-width: 760px;"
-                                        placeholder="Cybersecurity risk to users can be expected to increase after end of support." />
-                                </n-form-item>
-                                <p data-testid="fda-prose-tea-note" class="text-muted" style="max-width: 760px;">{{ FDA_PROSE_TEA_NOTE }}</p>
-
-                                <!-- ITS OWN SECTION, AFTER all three labeling slots.
-                                     It previously sat between slot 2 and slot 3, which read as a
-                                     fourth piece of labeling text and broke the three apart -- an
-                                     operator working down the FDA labeling statements met a switch
-                                     about export behaviour in the middle of them. The three slots are
-                                     prose that ships INSIDE documents; this decides whether a
-                                     document carries attestations at all. Related, not the same kind
-                                     of thing, and the ordering now says so. Reported by an operator
-                                     running the walkthrough, board t20260909-061338-23148. -->
+                                <!-- Support disclosure export decides what every BOM export carries, FDA or
+                                     not, so it stays in General (FDAW-174 3.3.1); the four submission and
+                                     labeling texts it once sat after moved to the Regulatory sub-tab. -->
                                 <!-- Hidden entirely on a backend that does not declare the field --
                                      a CE mirror before the deferred sync. Offering a switch whose
                                      write the server would reject is worse than not offering it. -->
@@ -1462,6 +1379,98 @@
                             <SubmissionSecondConfirmerSetting
                                 :org-uuid="orgResolved"
                                 :is-writable="isOrgAdmin" />
+                            <RegistryHashSetting
+                                :org-uuid="orgResolved"
+                                :is-org-admin="isOrgAdmin" />
+                        </div>
+                        <!-- FDAW-174: the four organization texts have their own titled section on the
+                             Regulatory sub-tab and their own Save; they are no longer part of General. -->
+                        <div class="adminSettingsBlock mt-4" data-testid="org-submission-texts-block">
+                            <!-- FDA-Readiness-1 7f. These four are rendered into the generated
+                                 submission and labeling documents. No default text ships: they
+                                 are the manufacturer's own commitments, and words nobody here
+                                 wrote going out over their name is the failure the whole
+                                 feature exists to avoid. -->
+                            <h5 id="submission-labeling-text" style="display: inline-flex; align-items: center;">
+                                Submission and labeling text
+                                <!-- The heading no longer says FDA; the tooltip does. "FDA" on
+                                     the heading made a general-purpose settings section look
+                                     like a regulator-specific one to every operator who is not
+                                     preparing a submission, while the text itself -- support
+                                     commitments and risk statements -- is ordinary product
+                                     labeling. What it is FOR still has to be discoverable, so it
+                                     moved one hover away rather than disappearing. -->
+                                <n-tooltip trigger="hover" style="max-width: 380px;">
+                                    <template #trigger>
+                                        <n-icon size="14" style="margin-left: 6px; vertical-align: middle; cursor: help; color: #8a8a8a;">
+                                            <QuestionMark />
+                                        </n-icon>
+                                    </template>
+                                    Used in the documents ReARM generates for FDA premarket cybersecurity submissions and device labeling
+                                </n-tooltip>
+                            </h5>
+                            <p class="text-muted" style="max-width: 760px;">
+                                Written once here, rendered into every generated document. A
+                                document whose required text is missing is <strong>not
+                                generated</strong> rather than generated with the section
+                                blank &mdash; on a submission a reviewer expects gaps, but on a
+                                patient-facing statement a silent gap is itself misleading.
+                                To remove text, clear the box and save &mdash; an emptied field
+                                is recorded as deliberately blank, and a field you do not touch
+                                is left exactly as it was.
+                            </p>
+
+                            <n-form>
+                                <n-form-item label="Cover summary template (submission)">
+                                    <div style="display: flex; flex-direction: column; width: 100%;">
+                                        <n-input v-model:value="orgSettings.fdaAssessmentNarrative"
+                                            :disabled="savingOrgSettings" :maxlength="FDA_PROSE_MAX_LENGTH" show-count
+                                            type="textarea" :rows="5" style="max-width: 760px;"
+                                            placeholder="A short summary of the device software in this release and of what its package contains." />
+                                        <span class="text-muted" style="margin-top: 4px; max-width: 760px;">
+                                            The starting text for each release's cover summary: the
+                                            manufacturer's own summary of the release and its package,
+                                            printed unchanged as the package's cover summary document.
+                                            It has no fixed eSTAR slot; use it in a cover letter or to
+                                            introduce the cybersecurity documents. It is not the
+                                            justification for missing information, which ReARM generates
+                                            from the package SBOM. Finalize needs each release's own
+                                            cover summary, different from this template.
+                                        </span>
+                                    </div>
+                                </n-form-item>
+
+                                <n-form-item label="Patches may cease at end of support (labeling)">
+                                    <n-input v-model:value="orgSettings.fdaPatchesMayCeaseStatement"
+                                            :disabled="savingOrgSettings" :maxlength="FDA_PROSE_MAX_LENGTH" show-count
+                                        type="textarea" :rows="3" style="max-width: 760px;"
+                                        placeholder="After end of support, security patches and software updates may no longer be provided." />
+                                </n-form-item>
+
+                                <n-form-item label="Risk-transfer process reference (labeling)">
+                                    <div style="display: flex; flex-direction: column; width: 100%;">
+                                        <n-input v-model:value="orgSettings.fdaRiskTransferProcessRef"
+                                            :disabled="savingOrgSettings" :maxlength="FDA_PROSE_MAX_LENGTH" show-count
+                                            style="max-width: 760px;"
+                                            placeholder="e.g. DHF-PROC-4471 rev C, or a URL to the controlled document" />
+                                        <span class="text-muted" style="margin-top: 4px; max-width: 760px;">
+                                            A <strong>reference</strong>, not the process itself.
+                                            Pasting the process here creates a second, unversioned
+                                            copy that will drift from the controlled original.
+                                        </span>
+                                    </div>
+                                </n-form-item>
+
+                                <n-form-item label="Risk increases over time (labeling)">
+                                    <n-input v-model:value="orgSettings.fdaRiskIncreasesNotice"
+                                            :disabled="savingOrgSettings" :maxlength="FDA_PROSE_MAX_LENGTH" show-count
+                                        type="textarea" :rows="3" style="max-width: 760px;"
+                                        placeholder="Cybersecurity risk to users can be expected to increase after end of support." />
+                                </n-form-item>
+                            </n-form>
+                            <p data-testid="fda-prose-tea-note" class="text-muted" style="max-width: 760px;">{{ FDA_PROSE_TEA_NOTE }}</p>
+                            <n-button type="primary" data-testid="org-submission-texts-save" :loading="savingOrgSettings"
+                                :disabled="!submissionTextsDirty" @click="saveSubmissionTexts">Save texts</n-button>
                         </div>
                     </n-tab-pane>
                     <n-tab-pane name="tea" tab="Transparency Exchange API" v-if="teaProfilesAvailable(myUser.installationType)">
@@ -1549,7 +1558,7 @@
   
 <script lang="ts" setup>
 import { NSpace, NIcon, NCheckbox, NCheckboxGroup, NDropdown, NInput, NModal, NCard, NDataTable, NForm, NInputGroup, NButton, NFormItem, NSelect, NRadioGroup, NRadioButton, NTabs, NTabPane, NTooltip, NotificationType, useNotification, NFlex, NH5, NText, NGrid, NGi, DataTableColumns, NDynamicInput, NSwitch, NInputNumber, NAlert, NRadio, NDivider, NPopconfirm, NTag, NCollapse, NCollapseItem, NEmpty } from 'naive-ui'
-import { ComputedRef, h, ref, Ref, computed, nextTick, onMounted, reactive, watch } from 'vue'
+import { ComputedRef, h, ref, Ref, computed, onBeforeUnmount, onMounted, reactive, watch } from 'vue'
 import type { SelectOption } from 'naive-ui'
 import { useStore } from 'vuex'
 import { useRoute, useRouter, RouterLink } from 'vue-router'
@@ -1557,10 +1566,11 @@ import { Edit as EditIcon, Trash, CirclePlus, Eye, QuestionMark, Search, FolderP
 import { Info20Regular, Power20Regular } from '@vicons/fluent'
 import { Icon } from '@vicons/utils'
 import commonFunctions from '@/utils/commonFunctions'
-import { FDA_PROSE_FIELDS, FDA_PROSE_MAX_LENGTH, FDA_PROSE_TEA_NOTE, proseDiff, proseBaselineFrom } from '@/utils/fdaProseInput'
+import { FDA_PROSE_FIELDS, FDA_PROSE_MAX_LENGTH, FDA_PROSE_TEA_NOTE, proseDiff, proseBaselineFrom, proseDirty, reseedProse } from '@/utils/fdaProseInput'
 import { organizationToCommit, supportInjectionFromSettings } from '@/utils/orgSettingsCommit'
 import { SSO_USERS_WITHOUT_ROLE_OPTIONS, SsoUsersWithoutRole, ssoUsersWithoutRoleInput, ssoUsersWithoutRoleOf } from '@/utils/licenseSeats'
 import { addPerspectiveToComponent } from '@/utils/perspectiveMembership'
+import { inviteFailureText } from '@/utils/inviteUser'
 import { LISTED_COMPONENT_KINDS } from '@/utils/agentDocumentsView'
 import Swal, { SweetAlertOptions } from 'sweetalert2'
 import { Marked } from '@ts-stack/markdown'
@@ -1607,6 +1617,10 @@ import SbomProfileOverrides from './SbomProfileOverrides.vue'
 import PackageSettingsEditor from './PackageSettingsEditor.vue'
 import SubmissionSecondConfirmerSetting from './SubmissionSecondConfirmerSetting.vue'
 import FdaPremarketSwitchSetting from './FdaPremarketSwitchSetting.vue'
+import RegistryHashSetting from './RegistryHashSetting.vue'
+import OverlayRulesPanel from './OverlayRulesPanel.vue'
+import { rulePrefillFromQuery } from '@/utils/supportGaps'
+import { orgRulesWrite } from '@/utils/overlayRules'
 import { useFdaPremarketSwitch } from '@/utils/fdaPremarketSwitch'
 import { regulatoryPackagesAvailable } from '@/utils/packageSettings'
 import { teaConfirmBeforeMembership, teaMembershipDelta, teaProfilesAvailable } from '@/utils/teaProfile'
@@ -1627,7 +1641,8 @@ import { idleCloseHoursOf, IDLE_CLOSE_HOURS_DEFAULT, IDLE_CLOSE_HOURS_MAX, IDLE_
 import { agentDisplayLabel } from '@/utils/agentSessionLabel'
 import { apiKeyLabel, apiKeyLabelOf, cleanLabelText } from '@/utils/apiKeyLabel'
 import { FREEFORM_CREATE_CONFIRM, keyCreatedFollowUp } from '@/utils/apiKeyCreated'
-import { resolveOrgSettingsTab, type ProgrammaticSubTab } from '@/utils/orgSettingsTabs'
+import { adminSubTabRequested, LABELING_TEXT_ANCHOR_ID, resolveOrgSettingsTab, SUBMISSION_TEXTS_HASH, type ProgrammaticSubTab } from '@/utils/orgSettingsTabs'
+import { followAnchor } from '@/utils/anchorFollow'
 import { loadApiKeyGroups } from '@/utils/apiKeyGroupsQuery'
 import { apiKeyGroupsOfKey } from '@/utils/apiKeyGroupInput'
 import { loadCombinedApiKeyOrgPermissions } from '@/utils/apiKeyGroupMembership'
@@ -1981,6 +1996,8 @@ if (route.params.orguuid) {
 } else {
     orgResolved.value = myorg.value.uuid
 }
+// FDAW-61 (3.3, F-2): the SBOM Rules tab's organization write fact, over the refs as declared (orgRulesWrite unwraps).
+const canWriteOrgRules: ComputedRef<boolean> = orgRulesWrite(myUser, orgResolved)
 // FDAW-164: the FDA premarket (preview) switch; the package settings editors show only while it is offered.
 const { fdaSwitch, apply: applyFdaSwitch } = useFdaPremarketSwitch(orgResolved,
     computed(() => myUser.value?.installationType))
@@ -2042,10 +2059,13 @@ function isAdminSubTabAccessible (t: string): boolean {
     if (t === 'sbomProfiles' || t === 'tea') return teaProfilesAvailable(myUser.value?.installationType)
     return true
 }
-function resolveAdminSubTab (t: string | undefined | null): string {
-    return t && isAdminSubTabAccessible(t) ? t : DEFAULT_ADMIN_SUBTAB
+// FDAW-174: an old ?adminTab=general#submission-labeling-text link asks for Regulatory, where the texts now
+// are; accessibility is checked after the mapping, so where Regulatory is hidden it falls back to General.
+function resolveAdminSubTab (t: string | undefined | null, hash?: string | null): string {
+    const wanted = adminSubTabRequested(t, hash)
+    return wanted && isAdminSubTabAccessible(wanted) ? wanted : DEFAULT_ADMIN_SUBTAB
 }
-const adminSubTab = ref(resolveAdminSubTab(route.query.adminTab as string))
+const adminSubTab = ref(resolveAdminSubTab(route.query.adminTab as string, route.hash))
 
 // Keep the tab selection in sync when the URL query changes while OrgSettings
 // stays mounted -- e.g. an in-app "View delivery log" deep-link pushing
@@ -2056,7 +2076,7 @@ const adminSubTab = ref(resolveAdminSubTab(route.query.adminTab as string))
 // doesn't double-load.
 watch(() => [route.query.tab, route.query.auditTab, route.query.policyTab, route.query.adminTab], () => {
     // The admin sub-tab first: switching to Admin Settings loads the data of its sub-tab.
-    const adt = resolveAdminSubTab(route.query.adminTab as string)
+    const adt = resolveAdminSubTab(route.query.adminTab as string, route.hash)
     const adminSubTabChanged = adt !== adminSubTab.value
     if (adminSubTabChanged) adminSubTab.value = adt
     const requested = (route.query.tab as string) || defaultTab
@@ -4241,9 +4261,12 @@ async function saveOrgDefaultView() {
  *
  * proseDiff reads it to tell an untouched field (omit) from an emptied one (send '', a
  * deliberate clear), so it must be refreshed from every write that COMMITS -- see
- * saveOrgSettings, which takes it from the mutation response rather than a follow-up read.
+ * saveSubmissionTexts, which takes it from the mutation response rather than a follow-up read.
+ * Reactive (FDAW-174) so submissionTextsDirty re-evaluates when a save writes it.
  */
-const proseBaseline: Record<string, string> = {}
+const proseBaseline: Record<string, string> = reactive({})
+/** FDAW-174: the Save texts button is enabled only while one of the four texts differs from the baseline. */
+const submissionTextsDirty: ComputedRef<boolean> = computed((): boolean => proseDirty(orgSettings, proseBaseline))
 
 /**
  * The export toggle as a Boolean for n-switch, mapped to the two-member enum on save.
@@ -4312,23 +4335,65 @@ async function loadOrgSettings() {
     supportInjectionBaseline.value = supportInjectionEnabled.value
     ssoUsersWithoutRole.value = ssoUsersWithoutRoleOf(s)
     ssoUsersWithoutRoleBaseline.value = ssoUsersWithoutRole.value
-    const seeded = proseBaselineFrom(s)
+    // FDAW-174: this re-read also runs after a General save; a text typed and not yet saved under
+    // Regulatory keeps its text and baseline, every other text takes the stored value.
+    const reseeded = reseedProse(orgSettings, proseBaseline, s)
     for (const f of FDA_PROSE_FIELDS) {
-        orgSettings[f] = seeded[f]
-        proseBaseline[f] = seeded[f]
+        orgSettings[f] = reseeded.current[f]
+        proseBaseline[f] = reseeded.baseline[f]
     }
     scrollToLabelingTextOnce()
 }
 
 // FDAW-78 3.6 (C5): the Medical device tab links here with this hash; once the settings have loaded,
 // the Submission and labeling text heading is scrolled into view, once per page visit.
+// FDAW-240 (FDAW-239 Finding 2): the Regulatory pane's blocks render above the heading after this, so the
+// heading is followed until the page settles or the user acts (anchorFollow.ts), not scrolled once.
 let labelingTextScrolled = false
+let stopLabelingFollow: (() => void) | null = null
 function scrollToLabelingTextOnce () {
-    if (!labelingTextScrolled && route.hash === '#submission-labeling-text') {
+    if (!labelingTextScrolled && route.hash === SUBMISSION_TEXTS_HASH) {
         labelingTextScrolled = true
-        nextTick(() => document.getElementById('submission-labeling-text')?.scrollIntoView())
+        stopLabelingFollow = followAnchor(LABELING_TEXT_ANCHOR_ID)
     }
 }
+// a route-driven tab change has no pointer event, so it ends the follow here
+watch([currentTab, adminSubTab], () => { stopLabelingFollow?.(); stopLabelingFollow = null })
+onBeforeUnmount(() => { stopLabelingFollow?.(); stopLabelingFollow = null })
+
+/**
+ * The organization settings save, one document for the General save and the Save texts of the
+ * Regulatory sub-tab (FDAW-174), so both select the same fields back.
+ */
+const UPDATE_ORG_SETTINGS = gql`
+        mutation updateOrganizationSettings($orgUuid: ID!, $settings: SettingsInput!) {
+            updateOrganizationSettings(orgUuid: $orgUuid, settings: $settings) {
+                uuid
+                name
+                terminology {
+                    featureSetLabel
+                }
+                ignoreViolation {
+                    licenseViolationRegexIgnore
+                    securityViolationRegexIgnore
+                    operationalViolationRegexIgnore
+                }
+                settings {
+                    justificationMandatory
+                    reviewItemPriorityLevels
+                    agentSessionIdleCloseHours
+                    branchSuffixMode
+                    vexComplianceFramework
+                    sidPurlMode
+                    sidAuthoritySegments
+                    fdaAssessmentNarrative
+                    fdaPatchesMayCeaseStatement
+                    fdaRiskTransferProcessRef
+                    fdaRiskIncreasesNotice
+                    ssoUsersWithoutRole
+                }
+            }
+        }`
 
 async function saveOrgSettings() {
     // Trim first — keeps the input forgiving and the stored shape clean. The server
@@ -4346,35 +4411,7 @@ async function saveOrgSettings() {
     savingOrgSettings.value = true
     try {
         const resp = await graphqlClient.mutate({
-            mutation: gql`
-                mutation updateOrganizationSettings($orgUuid: ID!, $settings: SettingsInput!) {
-                    updateOrganizationSettings(orgUuid: $orgUuid, settings: $settings) {
-                        uuid
-                        name
-                        terminology {
-                            featureSetLabel
-                        }
-                        ignoreViolation {
-                            licenseViolationRegexIgnore
-                            securityViolationRegexIgnore
-                            operationalViolationRegexIgnore
-                        }
-                        settings {
-                            justificationMandatory
-                            reviewItemPriorityLevels
-                            agentSessionIdleCloseHours
-                            branchSuffixMode
-                            vexComplianceFramework
-                            sidPurlMode
-                            sidAuthoritySegments
-                            fdaAssessmentNarrative
-                            fdaPatchesMayCeaseStatement
-                            fdaRiskTransferProcessRef
-                            fdaRiskIncreasesNotice
-                            ssoUsersWithoutRole
-                        }
-                    }
-                }`,
+            mutation: UPDATE_ORG_SETTINGS,
             variables: {
                 orgUuid: orgResolved.value,
                 settings: {
@@ -4387,12 +4424,9 @@ async function saveOrgSettings() {
                     // DISABLED implies "no segments"; sending an empty list lets the server
                     // null them out cleanly per applySidPurlPatch.
                     sidAuthoritySegments: orgSettings.sidPurlMode === 'DISABLED' ? [] : trimmedSegments,
-                    // Diffed, not dumped: untouched fields are omitted so an unrelated
-                    // toggle cannot disturb prose, and a field the user emptied goes as ''
-                    // which the server reads as a deliberate clear.
-                    ...proseDiff(orgSettings, proseBaseline),
-                    // Sent only when actually changed, for the same reason: the mutation is a
-                    // PATCH, and an unchanged field has no business in it.
+                    // Sent only when actually changed: the mutation is a PATCH, and an
+                    // unchanged field has no business in it. The four submission and labeling
+                    // texts are not sent here; they have their own Save (saveSubmissionTexts).
                     ...(supportInjectionSupported.value
                         && supportInjectionEnabled.value !== supportInjectionBaseline.value
                         ? { supportInjection: supportInjectionEnabled.value ? 'ENABLED' : 'DISABLED' }
@@ -4450,11 +4484,6 @@ async function saveOrgSettings() {
             supportInjectionBaseline.value = supportInjectionEnabled.value
             ssoUsersWithoutRole.value = ssoUsersWithoutRoleOf(savedSettings)
             ssoUsersWithoutRoleBaseline.value = ssoUsersWithoutRole.value
-            const refreshed = proseBaselineFrom(savedSettings)
-            for (const f of FDA_PROSE_FIELDS) {
-                orgSettings[f] = refreshed[f]
-                proseBaseline[f] = refreshed[f]
-            }
             notify('success', 'Settings Saved', 'Organization settings updated successfully.')
         } else {
             notify('warning', 'Save Warning', 'Save completed but no response received.')
@@ -4474,6 +4503,43 @@ async function saveOrgSettings() {
     } catch (err: any) {
         notify('warning', 'Refresh Failed',
             'Settings were saved, but reloading them failed. Reload the page to see the stored values.')
+    }
+}
+
+/**
+ * FDAW-174: Save texts on the Regulatory sub-tab sends only the four texts, diffed against the
+ * baseline (untouched omitted, an emptied field sent as '', a deliberate clear). It commits with
+ * supported=false: this save did not send supportInjection, so it must not assert one, and the
+ * General tab's unsaved switch stays out of the store. The baseline comes from the mutation's own
+ * response (see proseBaselineFrom), and there is no re-read, so the General form keeps its edits.
+ */
+async function saveSubmissionTexts() {
+    savingOrgSettings.value = true
+    try {
+        const resp = await graphqlClient.mutate({
+            mutation: UPDATE_ORG_SETTINGS,
+            variables: {
+                orgUuid: orgResolved.value,
+                settings: proseDiff(orgSettings, proseBaseline)
+            },
+            fetchPolicy: 'no-cache'
+        })
+        const result = (resp.data as any)?.updateOrganizationSettings
+        if (result) {
+            store.commit('UPDATE_ORGANIZATION', organizationToCommit(result, false, false, myorg.value))
+            const refreshed = proseBaselineFrom((result as any)?.settings)
+            for (const f of FDA_PROSE_FIELDS) {
+                orgSettings[f] = refreshed[f]
+                proseBaseline[f] = refreshed[f]
+            }
+            notify('success', 'Saved', 'Submission and labeling text saved')
+        } else {
+            notify('warning', 'Save Warning', 'Save completed but no response received.')
+        }
+    } catch (err: any) {
+        notify('error', 'Save Failed', commonFunctions.extractGraphQLErrorMessage(err))
+    } finally {
+        savingOrgSettings.value = false
     }
 }
 
@@ -4739,6 +4805,7 @@ async function genUserRegistryToken(type: string, notes: string) {
 async function inviteUser() {
     processingMode.value = true
     let isError = false
+    let failureText = 'There was an error inviting ' + invitee.value.email
     try {
         const resp = await graphqlClient.mutate({
             mutation: gql`
@@ -4761,10 +4828,12 @@ async function inviteUser() {
     } catch (error: any) {
         console.error(error)
         isError = true
+        // FDAW-259: the server's own text (a named refusal, or Internal server error with its ref)
+        failureText = inviteFailureText(error)
     }
     processingMode.value = false
     if (isError) {
-        notify('error', 'Failed to Invite', 'There was an error inviting ' + invitee.value.email)
+        notify('error', 'Failed to Invite', failureText)
     }
     //    store.dispatch('fetchMyOrganizations')
 }

@@ -51,8 +51,8 @@ import {
 } from '@/utils/medicalDeviceSetup'
 import {
     CREATE_LIFECYCLE_REASON, SUBMISSION_FILTERED_OUT_TEXT, SUBMISSION_STATE_LABELS, canCreateSubmission,
-    labelOf, submissionInStateFilter, submissionLastActWord, submissionOtherRows, submissionReleaseRows, submissionStateTagType,
-    submissionStateText,
+    labelOf, packagePageRoute, submissionInStateFilter, submissionLastActWord, submissionOtherRows, submissionReleaseRows,
+    submissionStateTagType, submissionStateText,
 } from '@/utils/submissions'
 
 const props = withDefaults(defineProps<{
@@ -112,8 +112,10 @@ const otherRows = computed(() => submissionOtherRows(releases.value,
 const rowKey = (r: any) => r.release
 const otherRowKey = (r: any) => r.uuid
 
-function releaseLink (uuid: string, text: string) {
-    return h(RouterLink, { to: { name: 'ReleaseView', params: { uuid } }, 'data-testid': 'submission-release-link' }, () => text)
+// FDAW-256: every link to a release opens its package page (the release page's Regulatory tab); FDAW-24 C1: on the
+// package of a kind (the filtered kind on the release column) and, for another feature set's head, on its latest version.
+function releaseLink (uuid: string, text: string, kind: string | null = null, version: number | null = null) {
+    return h(RouterLink, { to: packagePageRoute(uuid, kind, version), 'data-testid': 'submission-release-link' }, () => text)
 }
 
 function dateText (d: string | null | undefined): string {
@@ -140,26 +142,29 @@ function kindCell (row: any, kind: string) {
         if (!props.isWritable) return h('span', { class: 'text-muted' }, 'No submission')
         if (enabledKinds.value !== null && !enabledKinds.value.includes(kind)) return notSetUpCell(kind)
         if (!canCreateSubmission(row.lifecycle)) return h('span', { class: 'text-muted' }, CREATE_LIFECYCLE_REASON)
-        return h(RouterLink, { to: { name: 'ReleaseView', params: { uuid: row.release } }, 'data-testid': 'submission-draft-link' },
+        return h(RouterLink, { to: packagePageRoute(row.release, kind), 'data-testid': 'submission-draft-link' },
             () => DRAFT_LINK_TEXT)
     }
     return h('div', { 'data-testid': 'submission-cell-' + kind }, [
-        h(NTag, { size: 'small', type: submissionStateTagType(head.state), 'data-testid': 'submission-state' },
-            () => submissionStateText(head)),
-        ' v' + head.latestVersion,
+        h(RouterLink, { to: packagePageRoute(row.release, kind), 'data-testid': 'submission-package-link-' + kind }, () => [
+            h(NTag, { size: 'small', type: submissionStateTagType(head.state), 'data-testid': 'submission-state' },
+                () => submissionStateText(head)),
+            ' v' + head.latestVersion,
+        ]),
         h('div', { class: 'text-muted' }, submissionLastActWord(head) + ' ' + dateText(head.lastActDate)),
     ])
 }
 
 const columns = computed(() => [
-    { key: 'version', title: 'Release', render: (r: any) => releaseLink(r.release, r.version) },
+    { key: 'version', title: 'Release', render: (r: any) => releaseLink(r.release, r.version, kindFilter.value || null) },
     { key: 'lifecycle', title: 'Lifecycle', render: (r: any) => fdaLifecycleLabel(r.lifecycle) },
     { key: 'createdDate', title: 'Created', render: (r: any) => dateText(r.createdDate) },
     ...shownKinds.value.map(k => ({ key: 'kind-' + k, title: packageKindLabel(k), render: (r: any) => kindCell(r, k) })),
 ])
 
 const otherColumns = [
-    { key: 'releaseVersion', title: 'Release', render: (r: any) => releaseLink(r.release, r.releaseVersion || 'release') },
+    { key: 'releaseVersion', title: 'Release', render: (r: any) => releaseLink(r.release, r.releaseVersion || 'release', r.kind,
+        r.latestVersion) },
     { key: 'kind', title: 'Kind', render: (r: any) => packageKindLabel(r.kind) },
     { key: 'state', title: 'State', render: (r: any) => labelOf(SUBMISSION_STATE_LABELS, r.state) },
     { key: 'latestVersion', title: 'Version', render: (r: any) => 'v' + r.latestVersion },

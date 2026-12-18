@@ -2,7 +2,8 @@ import { describe, it, expect, vi } from 'vitest'
 import { BULK_SET_SUPPORT_BY_SELECTOR, SELECTOR_OVER_CAP_TEXT, SUPPORT_BULK_SELECTOR_COUNT, emptySelectorChoice,
     fetchSelectorCount, selectorCountText, selectorInput, selectorRelease, submitBySelector, validateSelector,
     BULK_SET_SUPPLIER_BY_SELECTOR, SUPPLIER_SELECTOR_FORM_OPTIONS, SUPPLIER_SELECTOR_OVER_CAP_TEXT, emptySupplierForm, emptySupplierSelectorChoice,
-    submitSupplierBySelector, validateSupplierSweep }
+    SUPPLIER_SCOPE_OPTIONS, SUPPLIER_ORG_SCOPE_TEXT, SUPPLIER_SWEEP_EFFECT_TEXT,
+    submitSupplierBySelector, validateSupplierSweep, selectorNoMatchText, selectorSkipNote, bulkConfirmLabel }
     from './bulkSelectorForm'
 import type { BulkSelectorChoice } from './bulkSelectorForm'
 import { emptyBulkForm } from './useBulkAttest'
@@ -213,11 +214,36 @@ describe('the supplier sweep', () => {
         expect(out.bulkActs).toEqual(['act-s'])
     })
 
-    it('Whole organization sends a null release', async () => {
-        const { c, mutate } = client({ bulkSetSbomComponentSupplierBySelector: { bulkAct: 'x', matchedCount: 0,
-            results: [] } })
-        await submitSupplierBySelector(c, 'org-1', { ...SUP, scope: 'ORGANIZATION' }, 'rel-1', form)
-        expect((mutate.mock.calls[0] as any)[0].variables.releaseUuid).toBeNull()
+    it('Whole organization is refused before any call with the rule text', async () => {
+        const { c, mutate } = client({})
+        const org = { ...SUP, scope: 'ORGANIZATION' as const }
+        const out = await submitSupplierBySelector(c, 'org-1', org, 'rel-1', form)
+        expect(out.aborted).toBe(true)
+        expect(out.error).toBe(SUPPLIER_ORG_SCOPE_TEXT)
+        expect(mutate).not.toHaveBeenCalled()
+        expect(validateSupplierSweep(org, form)).toContain(SUPPLIER_ORG_SCOPE_TEXT)
+    })
+
+    it('This release without a page release uuid aborts with the rule text and sends nothing', async () => {
+        const { c, mutate } = client({})
+        for (const page of [null, undefined]) {
+            const out = await submitSupplierBySelector(c, 'org-1', SUP, page, form)
+            expect(out.aborted).toBe(true)
+            expect(out.error).toBe(SUPPLIER_ORG_SCOPE_TEXT)
+        }
+        expect(mutate).not.toHaveBeenCalled()
+    })
+
+    it('the supplier half offers This release only, and its texts are the designed ones (F-1, F-2)', () => {
+        expect(SUPPLIER_SCOPE_OPTIONS).toEqual([{ label: 'This release', value: 'RELEASE' }])
+        expect(SUPPLIER_ORG_SCOPE_TEXT).toBe('For a supplier across the organization, use a rule: Make it a rule opens'
+            + ' Organization Settings > SBOM Rules. A rule also covers components that arrive later, but its supplier is used'
+            + ' only where the SBOM states none. To replace a supplier the SBOM states, run this sweep in a release that holds'
+            + ' the component, or set it on the component.')
+        expect(SUPPLIER_SWEEP_EFFECT_TEXT).toBe('This writes the same supplier to every matching component of this release'
+            + ' that has no supplier entered by a person or a rule; a component that has one is skipped, never replaced. The'
+            + ' supplier is set on the component for the whole organization: it replaces the supplier the SBOM states, in'
+            + ' every release and export that holds the component.')
     })
 
     it.each(['', '   '])('a blank supplier %j blocks confirm and sends nothing', async (supplier) => {
@@ -230,7 +256,7 @@ describe('the supplier sweep', () => {
 
     it('the over-cap line points to no Shown components, which this half does not offer', () => {
         expect(SUPPLIER_SELECTOR_OVER_CAP_TEXT).toBe('Matches more than 1000 components; narrow the selector by'
-            + ' namespace or to this release')
+            + ' namespace')
         expect(SUPPLIER_SELECTOR_OVER_CAP_TEXT).not.toContain('Shown components')
     })
 
@@ -239,5 +265,47 @@ describe('the supplier sweep', () => {
         expect(validateSupplierSweep(SUP, { supplier: 'x'.repeat(513), reason: '' }))
             .toContain('supplier is longer than 512 characters')
         expect(validateSupplierSweep(SUP, form)).toEqual([])
+    })
+})
+
+// FDAW-171 T-7: the confirm stage at zero names the selector; above zero a skip note says what the count includes.
+describe('the confirm stage count lines (FDAW-171)', () => {
+    it('bulkConfirmLabel: no count at zero, singular at one (FDAW-319)', () => {
+        expect(bulkConfirmLabel('Assign to', 0)).toBe('Assign to components')
+        expect(bulkConfirmLabel('Assign to', null)).toBe('Assign to components')
+        expect(bulkConfirmLabel('Apply to', undefined)).toBe('Apply to components')
+        expect(bulkConfirmLabel('Attest', 1)).toBe('Attest 1 component')
+        expect(bulkConfirmLabel('Apply to', 1)).toBe('Apply to 1 component')
+        expect(bulkConfirmLabel('Assign to', 2)).toBe('Assign to 2 components')
+        expect(bulkConfirmLabel('Apply to', 1200)).toBe('Apply to 1200 components')
+        for (const l of [bulkConfirmLabel('Assign to', 0), bulkConfirmLabel('Assign to', null), bulkConfirmLabel('Apply to', undefined)]) {
+            expect(l).not.toMatch(/\d/)
+        }
+    })
+
+    const type: BulkSelectorChoice = { form: 'TYPE', type: 'deb', namespace: '', scope: 'RELEASE' }
+    const ns: BulkSelectorChoice = { form: 'NAMESPACE', type: 'deb', namespace: ' debian ', scope: 'RELEASE' }
+
+    it('selectorNoMatchText for TYPE and NAMESPACE in both scopes', () => {
+        expect(selectorNoMatchText(type, 'RELEASE')).toBe('No component matches ecosystem deb in this release')
+        expect(selectorNoMatchText(type, 'ORGANIZATION')).toBe('No component matches ecosystem deb across the organization')
+        expect(selectorNoMatchText(ns, 'RELEASE')).toBe('No component matches namespace deb/debian in this release')
+        expect(selectorNoMatchText(ns, 'ORGANIZATION'))
+            .toBe('No component matches namespace deb/debian across the organization')
+    })
+
+    it('selectorCountText is unchanged above zero', () => {
+        expect(selectorCountText(1, 'RELEASE')).toBe('Matches 1 component in this release')
+        expect(selectorCountText(3, 'ORGANIZATION')).toBe('Matches 3 components across the organization')
+    })
+
+    it('selectorSkipNote: the three exact sentences', () => {
+        expect(selectorSkipNote('support', 'LEVEL')).toBe('This count includes components that already hold a support'
+            + ' attestation; the sweep skips them and the result lists them as skipped.')
+        expect(selectorSkipNote('support', 'END_OF_SUPPORT')).toBe('This count includes components that already hold'
+            + ' an end-of-support date or reason; the sweep skips them and the result lists them as skipped.')
+        expect(selectorSkipNote('supplier')).toBe('This count includes components that already have a supplier'
+            + ' in ReARM, entered or given by an overlay rule; the sweep skips them and the result lists them as'
+            + ' skipped.')
     })
 })

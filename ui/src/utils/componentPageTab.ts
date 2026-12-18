@@ -59,3 +59,16 @@ export function resolveComponentSettingsTab (queryTab: unknown, visibleTabs: str
     const requested = nonEmptyString(queryTab)
     return requested && visibleTabs.includes(requested) ? requested : SETTINGS_DEFAULT_TAB
 }
+
+/** FDAW-173 3.4: the settings panes a readiness row's Review link opens. */
+export type ComponentSettingsPane = 'device' | 'regulatory'
+
+/**
+ * FDAW-173 3.4: the route of the component (or product) page with its settings modal open on {@code pane}, built
+ * only from the release's own organization, component uuid and type and a fixed pane name (TM S-6).
+ */
+export function componentSettingsRoute (org: string, component: string, type: string | null | undefined,
+    pane: ComponentSettingsPane): { path: string, query: Record<string, string> } {
+    return { path: (type === 'PRODUCT' ? '/productsOfOrg/' : '/componentsOfOrg/') + org + '/' + component,
+        query: { componentSettingsView: 'true', componentSettingsTab: pane } }
+}

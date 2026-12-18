@@ -82,11 +82,47 @@ describe('the FDA prose form is wired into OrgSettings', () => {
     // Refreshing it only via the re-read nested in the try meant a failed re-read reported a
     // COMMITTED save as failed AND left the baseline stale, so the operator's next clear was
     // silently omitted while the server kept the text.
+    // FDAW-174 T-12: the texts have their own Save (saveSubmissionTexts), which takes the baseline
+    // from its mutation response and does not re-read; the General save no longer touches them.
     it('refreshes the baseline from the mutation response, not only from a re-read', () => {
-        const save = orgSettings.slice(orgSettings.indexOf('async function saveOrgSettings'))
-        const body = save.slice(0, save.indexOf('\nasync function', 1))
+        const body = functionBody('saveSubmissionTexts')
         expect(body).toMatch(/proseBaselineFrom\(/)
-        expect(body.indexOf('proseBaselineFrom(')).toBeLessThan(body.indexOf('await loadOrgSettings()'))
+        expect(body).not.toContain('loadOrgSettings(')
+    })
+
+    it('the General save no longer sends or refreshes the texts (FDAW-174 T-6, T-12)', () => {
+        const body = functionBody('saveOrgSettings')
+        expect(body).not.toContain('proseBaselineFrom(')
+        expect(body).not.toContain('proseDiff(')
+        expect(body).toContain('mutation: UPDATE_ORG_SETTINGS')
+    })
+
+    it('Save texts sends proseDiff of the four texts and nothing else, through the shared mutation (FDAW-174 T-6)', () => {
+        const body = functionBody('saveSubmissionTexts')
+        expect(body).toContain('mutation: UPDATE_ORG_SETTINGS')
+        expect(body.replace(/\s+/g, ' ')).toContain('variables: { orgUuid: orgResolved.value, settings: proseDiff(orgSettings, proseBaseline) }')
+        expect(orgSettings.match(/const UPDATE_ORG_SETTINGS = gql`/g)).toHaveLength(1)
+        expect(orgSettings.match(/mutation updateOrganizationSettings\(/g)).toHaveLength(1)
+    })
+
+    it('Save texts commits the stored supportInjection, never the General switch (FDAW-174 T-6a, F-1)', () => {
+        const body = functionBody('saveSubmissionTexts')
+        expect(body).toContain('organizationToCommit(result, false, false, myorg.value)')
+        for (const name of ['supportInjectionEnabled', 'supportInjectionBaseline', 'supportInjectionSupported']) {
+            expect(body).not.toContain(name)
+        }
+    })
+
+    it('loadOrgSettings re-seeds a text only when it is not dirty (FDAW-174 T-6)', () => {
+        const body = functionBody('loadOrgSettings')
+        expect(body).toContain('reseedProse(orgSettings, proseBaseline, s)')
+        expect(body).not.toContain('proseBaselineFrom(')
+    })
+
+    it('proseBaseline is reactive and the Save texts button reads proseDirty (FDAW-174 T-6c, F-2)', () => {
+        expect(orgSettings).toMatch(/const proseBaseline\s*:\s*Record<string, string>\s*=\s*reactive\(/)
+        expect(orgSettings).toContain('computed((): boolean => proseDirty(orgSettings, proseBaseline))')
+        expect(orgSettings).toMatch(/const submissionTextsDirty\b/)
     })
 })
 

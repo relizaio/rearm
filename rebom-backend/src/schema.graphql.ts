@@ -12,6 +12,8 @@ const typeDefs = gql`
     bomById(id: ID, org: ID): Object
     rawBomId(id: ID, org: ID, format: BomFormat): Object
     bomByIdCsv(id: ID, org: ID): String
+    bomDocumentCsv(bom: Object!): String
+    bomDocumentExcel(bom: Object!, notes: [String!]): String
     rawBomIdCsv(id: ID, org: ID): String
     bomBySerialNumberAndVersion(serialNumber: ID!, version: Int!, org: ID!, raw: Boolean): Object
     bomMetaBySerialNumber(serialNumber: ID!, org: ID!): [BomMeta]
