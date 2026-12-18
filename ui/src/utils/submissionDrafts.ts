@@ -111,7 +111,7 @@ export function draftStaleBanner (draft: any): StaleBanner {
     const labels = movedLineLabels(c?.movedLines)
     // FDAW-101 P1: one change, two changes
     const counted = count === 1 ? '1 change since this build' : count + ' changes since this build'
-    // FDAW-401 (walk 2 item 8): the count is of saved edits, the list of inputs; say both when they differ
+    // FDAW-401 (walk 2 item 8): the count is of changes, the list of kinds of input; say both when they differ
     const text = labels.length > 0 && labels.length !== count
         ? counted + ', in ' + (labels.length === 1 ? '1 input' : labels.length + ' inputs') + ':' : counted
     return { kind: 'changed', text, labels }
@@ -121,9 +121,11 @@ function staleCount (c: any): number {
     return Number.isInteger(c?.count) && c.count > 0 ? c.count : 1
 }
 
-export const STALE_COUNT_NOTE = 'Each saved edit counts as one change, so one input can carry several: Add suppliers '
-    + 'saves one edit per component. An input that moved without a saved edit, such as a catalog update, is listed but '
-    + 'may not be counted.'
+// FDAW-401 round 4 (F-2): the count is of changes, the list of kinds of input; no per-kind rule
+export const STALE_COUNT_NOTE = 'The count is of changes since the build and the list is of the kinds of input that '
+    + 'differ from it, so the two can differ. One input can carry several changes: Add suppliers counts one per '
+    + 'component. An input can also be listed without being counted, for example a variant\'s outbound deliverables, '
+    + 'or findings after a catalog update.'
 
 /** The note under the banner's list when the count and the number of inputs differ (FDAW-401); null otherwise. */
 export function draftStaleCountNote (draft: any): string | null {

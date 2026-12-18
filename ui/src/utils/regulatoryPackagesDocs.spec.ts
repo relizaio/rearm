@@ -13,6 +13,7 @@ import {
 } from './packageDownloads'
 import { NOT_PRINTABLE, PRINT_BUTTON } from './documentPrint'
 import { DOWNLOAD_TYPE_LABELS } from './downloadLog'
+import { READINESS_STALE_REBUILDING_TAG, READINESS_STALE_FAILED_TAG, STALE_COUNT_NOTE, draftStaleBanner } from './submissionDrafts'
 
 const doc = (f: string): string => readFileSync(resolve(__dirname, '../../../documentation_site/docs/workflows', f), 'utf8')
 const page = doc('regulatory-packages.md')
@@ -399,5 +400,38 @@ describe('documentation: texts made true again (FDAW-334)', () => {
         expect(line).toContain("the VDR (also a package's VDR part) and the single-artifact download list them")
         expect(line).toContain('If ReARM cannot read the classifications, nothing is left out and the server logs an error.')
         expect(attestation).not.toContain('left out of the FDA package')
+    })
+})
+
+describe('documentation: the draft banner bullet (FDAW-401)', () => {
+    const DOCS_TEXT = "The count is of changes since the build and the list is of the kinds of input that differ from it, so they can differ: "
+        + "one input can carry several changes (Add suppliers counts one per component), and an input can be listed without being counted, "
+        + "for example a variant's outbound deliverables, or findings after a catalog update. "
+        + 'The banner then says how many inputs, for example "6 changes since this build, in 2 inputs". '
+        + 'While a rebuild is requested or running, the readiness rows are greyed and each is tagged "Rebuilding"; '
+        + 'after a failed rebuild they are tagged "Not rechecked". '
+        + 'Either way they are of the earlier build and may not show changes made since.'
+    it('the banner bullet explains the count against the list and the stale rows', () => {
+        const bullet = page.split('\n').find(l => l.startsWith('- **The banner** says')) as string
+        expect(bullet).toBeDefined()
+        expect(bullet).toContain('never the identifiers behind them. ' + DOCS_TEXT)
+        expect(bullet).toContain('tagged "' + READINESS_STALE_REBUILDING_TAG + '"')
+        expect(bullet).toContain('tagged "' + READINESS_STALE_FAILED_TAG + '"')
+        const t = draftStaleBanner({ build: { builtAt: '2026-11-13T06:07:08.123Z' },
+            changesSinceBuild: { count: 6, fingerprintEqual: false, movedLines: ['doclevel:x', 'overlay:pkg:npm/a@1'] } }).text
+        expect(t).toBe('6 changes since this build, in 2 inputs:')
+        expect(bullet).toContain('"' + t.slice(0, -1) + '"')
+        for (const f of [
+            'The count is of changes since the build and the list is of the kinds of input that differ from it',
+            'Add suppliers counts one per component',
+            "be listed without being counted, for example a variant's outbound deliverables, or findings after a catalog update",
+        ]) {
+            expect(bullet).toContain(f)
+            expect(STALE_COUNT_NOTE).toContain(f)
+        }
+        for (const x of ['The count is of saved edits', 'Each saved edit counts as one change', 'count once per save', 'however often they were saved']) {
+            expect(page).not.toContain(x)
+        }
+        expect(STALE_COUNT_NOTE).not.toContain('per save')
     })
 })

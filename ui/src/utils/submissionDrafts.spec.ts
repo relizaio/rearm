@@ -428,8 +428,9 @@ describe('FDAW-401 moved line kinds', () => {
 })
 
 describe('FDAW-401 count and list', () => {
-    const NOTE = 'Each saved edit counts as one change, so one input can carry several: Add suppliers saves one edit per component. '
-        + 'An input that moved without a saved edit, such as a catalog update, is listed but may not be counted.'
+    const NOTE = "The count is of changes since the build and the list is of the kinds of input that differ from it, so the two can differ. "
+        + "One input can carry several changes: Add suppliers counts one per component. "
+        + "An input can also be listed without being counted, for example a variant's outbound deliverables, or findings after a catalog update."
     const OV = (n: number) => Array.from({ length: n }, (_, i) => 'overlay:pkg:npm/c' + i + '@1')
     const row = (count: number, movedLines: string[]) => draft({ changesSinceBuild: { count, fingerprintEqual: false, movedLines } })
     it('each row of the texts table', () => {
@@ -442,6 +443,10 @@ describe('FDAW-401 count and list', () => {
             [3, OV(2), '3 changes since this build, in 1 input:', ['manual or rule overlay changed'], NOTE],
             [1, ['doclevel:' + U1, 'overlay:a'], '1 change since this build, in 2 inputs:',
                 ['FDA documentation level changed', 'manual or rule overlay changed'], NOTE],
+            [3, ['doclevel:' + U1, 'overlay:pkg:pypi/a@1'], '3 changes since this build, in 2 inputs:',
+                ['FDA documentation level changed', 'manual or rule overlay changed'], NOTE],
+            [1, ['doclevel:' + U1, 'outbound:' + U1], '1 change since this build, in 2 inputs:',
+                ['outbound deliverables changed', 'FDA documentation level changed'], NOTE],
             [2, [], '2 changes since this build', [], null],
         ]
         for (const [count, lines, text, labels, note] of cases) {
