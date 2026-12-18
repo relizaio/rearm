@@ -109,6 +109,18 @@ describe('ProductSubmissionsPanel', () => {
         w.unmount()
     })
 
+    // FDAW-398 test 11: head line, Created and Last act cells in UTC (fixtures: created 2026-10-01, last act 2026-10-02, other head 2026-09-01)
+    it('FDAW-398: the head line, the Created column and the Last act column read yyyy-MM-dd HH:mm UTC', async () => {
+        const { w } = await mountPanel()
+        const assembled = rowOf(w, '1.0.0')
+        expect(assembled.text()).toContain('Finalized 2026-10-02 00:00 UTC')
+        expect(assembled.findAll('td')[2].text()).toBe('2026-10-01 00:00 UTC')
+        const other = w.find('[data-testid="submissions-other-rows"]')
+        expect(other.text()).toContain('2026-09-01 00:00 UTC')
+        expect(w.text()).not.toMatch(/a\.m\.|p\.m\./)
+        w.unmount()
+    })
+
     it('a CANCELLED head and a FINAL head show their cells with no button and no draft link; the state links to the package (FDAW-32 3.8, FDAW-256)', async () => {
         const { w } = await mountPanel()
         const cell = rowOf(w, '0.8.0').find('[data-testid="submission-cell-FDA_PREMARKET"]')

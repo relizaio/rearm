@@ -584,6 +584,45 @@ describe('the Regulatory card texts (FDAW-10 row 17)', () => {
             expect(localDayOf(Date.now())).toBe('2026-11-15')
             vi.useRealTimers()
         })
+
+        // FDAW-398 test 2: the same instant prints and sorts on its UTC day, never the New York one
+        it('FDAW-398: an instant prints in UTC and has the UTC day, while localDayOf stays local', () => {
+            const text = submissionDateText('2026-11-16T03:30:00Z')
+            expect(text).toBe('2026-11-16 03:30 UTC')
+            expect(text).not.toMatch(/a\.m\.|p\.m\./)
+            expect(submissionsModule.utcDayOf('2026-11-16T03:30:00Z')).toBe('2026-11-16')
+            expect(localDayOf('2026-11-16T03:30:00Z')).toBe('2026-11-15')
+        })
+
+        // FDAW-398 test 4: the sort day follows the printed day
+        describe.each(['packageTimelineLines', 'submissionTimelineLines'])('FDAW-398: %s sorts by the UTC day', (name) => {
+            const build = (acts: any[]): string[] => {
+                const m = submissionsModule as any
+                const lines = name === 'packageTimelineLines' ? m.packageTimelineLines({ acts }, []) : m.submissionTimelineLines({ acts })
+                return lines.map((l: any) => l.key)
+            }
+            const act = (uuid: string, kind: string, actedAt: string, extra: Record<string, any> = {}) =>
+                ({ uuid, kind, cause: 'USER', version: 1, actedAt, ...extra })
+
+            it('an act at 03:30Z on the 16th sorts after a day-15 entry served after it', () => {
+                const FN4 = act('FN4', 'FDA_NUMBER_ADDED', '2026-11-16T03:30:00Z')
+                const TE4 = act('TE4', 'TIMELINE_ENTRY', '2026-11-15T12:00:00Z', { declaredDate: '2026-11-15' })
+                expect(build([FN4, TE4])).toEqual(['TE4', 'FN4'])
+            })
+
+            it('a SYSTEM act still takes its cause\'s declared day', () => {
+                const RS4 = act('RS4', 'RECORD_SENT', '2026-11-16T03:30:00Z', { version: 2, declaredDate: '2026-11-14' })
+                const AM4 = { uuid: 'AM4', kind: 'AMENDED', cause: 'SYSTEM', causedBy: 'RS4', actedAt: '2026-11-16T03:30:00Z' }
+                const FN5 = act('FN5', 'FDA_NUMBER_ADDED', '2026-11-15T12:00:00Z')
+                expect(build([FN5, AM4, RS4])).toEqual(['AM4', 'RS4', 'FN5'])
+            })
+        })
+
+        it('FDAW-398: packageTimelineLines sorts an undated FINALIZE by its UTC day', () => {
+            const FI4 = { uuid: 'FI4', kind: 'FINALIZE', cause: 'USER', version: 1, actedAt: '2026-11-16T03:30:00Z' }
+            const TE4 = { uuid: 'TE4', kind: 'TIMELINE_ENTRY', cause: 'USER', version: 1, actedAt: '2026-11-15T12:00:00Z', declaredDate: '2026-11-15' }
+            expect((submissionsModule as any).packageTimelineLines({ acts: [FI4, TE4] }, []).map((l: any) => l.key)).toEqual(['TE4', 'FI4'])
+        })
     })
 })
 
@@ -782,5 +821,52 @@ describe('FDAW-320: the FDA number prefill and act label', () => {
     it('fdaNumberActLabel is Change once a number is recorded', () => {
         expect(fdaNumberActLabel({ fdaNumber: 'K1' })).toBe('Change FDA number')
         for (const n of [null, '', '   ']) expect(fdaNumberActLabel({ fdaNumber: n })).toBe('Add FDA number')
+    })
+})
+
+describe('FDAW-398: one time format', () => {
+    it('submissionDateText prints what documentInstantText prints', () => {
+        expect(submissionDateText('2026-12-18T10:46:22.123Z')).toBe('2026-12-18 10:46 UTC')
+        expect(submissionDateText('2026-12-18T10:41:59.999Z')).toBe('2026-12-18 10:41 UTC')
+        expect(submissionDateText('2026-11-16T03:30:00+00:00')).toBe('2026-11-16 03:30 UTC')
+        for (const d of [null, undefined, '', 'garbage']) expect(submissionDateText(d as any), String(d)).toBe('')
+    })
+
+    const act = (uuid: string, kind: string, extra: Record<string, any>) => ({ uuid, kind, cause: 'USER', version: 1, ...extra })
+    const RS = act('RS', 'RECORD_SENT', { declaredDate: '2026-12-18', actedAt: '2026-12-18T10:48:05Z' })
+    const TE = act('TE', 'TIMELINE_ENTRY', { declaredDate: '2026-11-15', actedAt: '2026-11-16T03:30:00Z' })
+    const WD = act('WD', 'WITHDRAW', { declaredDate: '2026-11-20' })
+    const FN = act('FN', 'FDA_NUMBER_ADDED', { actedAt: '2026-12-18T10:46:22Z' })
+    const FI = act('FI', 'FINALIZE', { actedAt: '2026-12-18T10:46:22Z' })
+    const head = { acts: [RS, TE, WD, FN, FI] }
+    const whenOf = (lines: any[], key: string) => lines.find(l => l.key === key)?.when
+
+    describe.each(['packageTimelineLines', 'submissionTimelineLines'])('the when of %s', (name) => {
+        const lines = (): any[] => {
+            const m = submissionsModule as any
+            return name === 'packageTimelineLines' ? m.packageTimelineLines(head, []) : m.submissionTimelineLines(head)
+        }
+        it('a dated act reads its declared day, then when it was entered; an undated act its instant', () => {
+            expect(whenOf(lines(), 'RS')).toBe('2026-12-18 (entered 2026-12-18 10:48 UTC)')
+            expect(whenOf(lines(), 'TE')).toBe('2026-11-15 (entered 2026-11-16 03:30 UTC)')
+            expect(whenOf(lines(), 'WD')).toBe('2026-11-20')
+            expect(whenOf(lines(), 'FN')).toBe('2026-12-18 10:46 UTC')
+        })
+    })
+
+    it('packageTimelineLines prints the Finalize line in UTC', () => {
+        expect(whenOf((submissionsModule as any).packageTimelineLines(head, []), 'FI')).toBe('2026-12-18 10:46 UTC')
+    })
+
+    it('submissionTimelineLines builds no Finalize line (not a card kind): 4 lines', () => {
+        const lines = (submissionsModule as any).submissionTimelineLines(head)
+        expect(lines).toHaveLength(4)
+        expect(lines.map((l: any) => l.key)).not.toContain('FI')
+    })
+
+    it('a cancel note reads its instant in UTC', () => {
+        const note = submissionStateNote({ state: 'CANCELLED', acts: [
+            { kind: 'CANCEL', actedAt: '2026-10-03T00:00:00Z', actorName: 'Bob', reasonText: 'newest' }] })
+        expect(note!.lead).toBe('Cancelled on 2026-10-03 00:00 UTC by Bob:')
     })
 })
