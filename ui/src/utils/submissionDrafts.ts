@@ -8,6 +8,7 @@ import { packageKindLabel, packagePartLabel } from './packageSettings'
 import { teaOneLine, teaShortSha } from './teaPublication'
 import { ARTIFACT_UUID, downloadFileName } from './artifactDownload'
 import { orgWriteSentence } from './orgWrite'
+import { countNoun } from './countNoun'
 import {
     CREATE_LIFECYCLE_REASON, DOCUMENTATION_LEVEL_LABELS, DOCUMENTATION_LEVEL_NOT_STATED, FIRST_VERSION_REASON, NEW_VERSION_REASON_LABELS, SUBMISSION_STATE_LABELS, SubmissionConfirm, canCreateSubmission, labelOf,
     submissionActorText, submissionDateText, submissionReasonError, submissionReleaseLabel,
@@ -53,6 +54,19 @@ export const DRAFT_NOT_FOUND = 'Draft not found'
 /** Under the draft's contents table (FDAW-122; FDAW-120 threat model R12): what a file from the table is, and what the zip marks. */
 export const DRAFT_FILES_HINT = 'A file downloaded from this table is the stored file, without a draft mark. The draft zip carries _DRAFT in '
     + 'every file name, and marks each HTML document ReARM generated as a draft in its title and at the top of its page.'
+
+/**
+ * FDAW-403: the line under the contents table naming what the draft zip holds beyond it: the aggregate SBOM the build
+ * pins (a REFERENCED record, not a draft file), attached documents, and the two files made at download.
+ */
+export function draftZipExtrasText (draft: any): string {
+    const v = draft?.build?.releaseSbom?.version
+    const tail = 'any attached document the package references, and internal/README_DRAFT.txt and internal/zip-index_DRAFT.json, '
+        + 'which describe the zip and are not package parts.'
+    return 'The draft zip also holds files this table does not list: '
+        + (Number.isInteger(v) ? 'the aggregate SBOM (release SBOM version ' + v + ', which the build pins and does not store as a draft file), ' : '')
+        + tail
+}
 
 /** Whether the page offers the draft zip: the server makes one only of a draft whose job stands at BUILT (FDAW-120 3.8). */
 export function draftZipOffered (draft: any): boolean {
@@ -170,11 +184,11 @@ export interface ReadinessRowView {
      */
     itemKeys: string[], itemKeysTruncated: boolean,
     /**
-     * FDAW-173 3.4: the quiet Review link to where the row's data is kept, for a writer while the draft is EDITING and
+     * FDAW-173 3.4: the quiet Open link to where the row's data is kept, for a writer while the draft is EDITING and
      * the row shows no verb button; null otherwise, and for a rule this UI does not know.
      */
     review: ReadinessReview | null,
-    /** FDAW-173 F-1: under the same conditions, the line of a rule whose value ReARM sets itself (no Review link). */
+    /** FDAW-173 F-1: under the same conditions, the line of a rule whose value ReARM sets itself (no Open link). */
     noSource: string | null,
 }
 export interface ReadinessReview { source: string, disabled: boolean, title: string }
@@ -201,14 +215,14 @@ export const READINESS_SOURCES: Record<string, string> = {
     VULN_SBOM_NOT_ANALYSED: 'SOURCE_SBOM_COMPONENTS', // FDAW-224 row 20
     VULN_UNCONTROLLED: 'ASSESS_FINDINGS', // FDAW-227 row 21
 }
-/** FDAW-173 F-1: rules whose value ReARM sets itself; no Review link, this line instead. */
+/** FDAW-173 F-1: rules whose value ReARM sets itself; no Open link, this line instead. */
 export const READINESS_NO_SOURCE: Record<string, string> = {
     SBOM_AUTHOR: "Set by ReARM from the organization's name when the release SBOM is pinned; nothing to edit",
     SBOM_TIMESTAMP: 'Set by ReARM when the release SBOM is pinned; nothing to edit',
 }
-export const READINESS_REVIEW_LABEL = 'Review'
+export const READINESS_REVIEW_LABEL = 'Open'
 
-/** FDAW-173 3.4: a row's Review link, by the verbs' permission rule; null when the rule has no known source. */
+/** FDAW-173 3.4: a row's Open link, by the verbs' permission rule; null when the rule has no known source. */
 function readinessReview (r: any, facts: ReadinessFacts): ReadinessReview | null {
     const verb = typeof r?.verb === 'string' && Object.hasOwn(READINESS_VERB_LABELS, r.verb) ? r.verb : null
     const rule = String(r?.rule ?? '')
@@ -351,11 +365,11 @@ export function draftDiffSummary (diff: any): string {
     if (!diff) return DIFF_NO_BASELINE
     const n = (v: any) => (Number.isInteger(v) ? v : 0)
     const findings = diff.findingsCompared === true
-        ? (n(diff.findingsAddedCount) + n(diff.findingsRemovedCount)) + ' findings changed' : 'findings not compared'
+        ? countNoun(n(diff.findingsAddedCount) + n(diff.findingsRemovedCount), 'finding') + ' changed' : 'findings not compared'
     return 'Compared with version ' + n(diff.baseline?.version) + ': ' + n(diff.addedCount) + ' added, ' + n(diff.removedCount)
-        + ' removed, ' + n(diff.changedCount) + ' with a changed version, ' + n(diff.supportChangedCount)
-        + ' support changes, ' + findings
-        + (diff.valuesCompared === true ? ', ' + n(diff.valuesChangedCount) + ' value changes' : ', values not compared')
+        + ' removed, ' + n(diff.changedCount) + ' with a changed version, ' + countNoun(n(diff.supportChangedCount), 'support change')
+        + ', ' + findings
+        + (diff.valuesCompared === true ? ', ' + countNoun(n(diff.valuesChangedCount), 'value change') : ', values not compared')
 }
 
 /** FDAW-21 3.5: one value change of the snapshot comparison, as its row reads. */

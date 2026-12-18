@@ -85,9 +85,10 @@ describe('Page A and the sidebar (FDAW-214 T-21)', () => {
         expect(step3).toContain('Submission and labeling text')
     })
 
-    it('FDAW-295: step 6 gives the Review link rule of the readiness rows, not "every row"', () => {
+    it('FDAW-295: step 6 gives the Open link rule of the readiness rows, not "every row"', () => {
         const step6 = pageA.split('\n## 6. ')[1].split('\n## ')[0]
-        expect(step6).toContain('**Review**')
+        expect(step6).toContain('**Open**')
+        expect(step6).not.toContain('**Review** link')
         expect(step6).not.toContain('every row has')
         expect(step6).toContain('every other row')
         expect(step6).toContain('SBOM author and SBOM timestamp')

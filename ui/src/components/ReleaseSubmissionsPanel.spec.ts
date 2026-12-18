@@ -32,6 +32,8 @@ vi.mock('@/utils/artifactDownload', async (importOriginal) => ({
 const { default: Panel } = await import('./ReleaseSubmissionsPanel.vue')
 const { artifactDownloadUrl } = await import('@/utils/artifactDownload')
 const { expectSwept } = await import('@/utils/__fixtures__/fdaSweep')
+const { REASON_FIXED_START_NOTE } = await import('@/utils/submissions')
+const { NARRATIVE_RELEASE_SCOPE, ORG_NARRATIVE_WHERE_ADMIN } = await import('@/utils/submissionNarrative')
 
 const A1 = '11111111-1111-4111-8111-111111111111'
 const A2 = '22222222-2222-4222-8222-222222222222'
@@ -351,9 +353,10 @@ describe('ReleaseSubmissionsPanel', () => {
 
         it('starts from the organization default when there is no override, and cannot continue on it unchanged', async () => {
             const w = await openCreate({ narrativeOverride: '  ', orgNarrative: 'Org text' })
-            const org = w.find('[data-testid="narrative-org-default"] textarea')
-            expect((org.element as HTMLTextAreaElement).value).toBe('Org text')
-            expect(org.attributes('readonly')).toBeDefined()
+            const org = w.find('[data-testid="narrative-org-default"]')
+            expect(org.element.tagName).toBe('DIV')
+            expect(org.text()).toBe('Org text')
+            expect(w.find('[data-testid="narrative-org-default"] textarea').exists()).toBe(false)
             expect((w.find('[data-testid="narrative-text"] textarea').element as HTMLTextAreaElement).value).toBe('Org text')
             // FDAW-16 3.9 text 14: the default unchanged is not a cover summary of this release.
             expect(w.find('[data-testid="narrative-confirm"]').attributes('disabled')).toBeDefined()
@@ -472,6 +475,57 @@ describe('ReleaseSubmissionsPanel', () => {
             await w.find('[data-testid="draft-start"]').trigger('click')
             await flushPromises()
             expect((w.find('[data-testid="narrative-text"] textarea').element as HTMLTextAreaElement).value).toBe('Own text')
+            w.unmount()
+        })
+
+        // FDAW-403: the organization default is text, and the dialog says what it writes
+        const ORG_UUID = '3bef7cde-2edb-47cb-aa4e-94487c2cdced'
+
+        it('the heading says read-only', async () => {
+            const w = await openCreate({ orgNarrative: 'Org text' })
+            expect(w.find('.narrative-heading').text()).toBe('Organization default (read-only)')
+            w.unmount()
+        })
+
+        it('an org writer gets the settings link in a new tab', async () => {
+            const w = await openCreate({ orgNarrative: 'Org text', canWriteOrg: true, orgUuid: ORG_UUID })
+            const link = w.find('[data-testid="narrative-org-default-link"]')
+            expect(link.attributes('href')).toBe('/orgSettings/' + ORG_UUID + '?tab=adminSettings&adminTab=regulatory#submission-labeling-text')
+            expect(link.attributes('target')).toBe('_blank')
+            expect(link.attributes('rel')).toBe('noopener')
+            expect(w.find('[data-testid="narrative-org-default-where"]').text()).toBe('Change it in Organization Settings > Admin Settings > Regulatory.')
+            w.unmount()
+        })
+
+        it('a member without org write gets the sentence, no link', async () => {
+            const w = await openCreate({ orgNarrative: 'Org text', canWriteOrg: false, orgUuid: ORG_UUID })
+            expect(w.find('[data-testid="narrative-org-default-link"]').exists()).toBe(false)
+            expect(w.find('[data-testid="narrative-org-default-where"]').text()).toBe(ORG_NARRATIVE_WHERE_ADMIN)
+            w.unmount()
+        })
+
+        it('no org default: still says where it is set', async () => {
+            const w = await openCreate({ orgNarrative: '', canWriteOrg: true, orgUuid: ORG_UUID })
+            expect(w.find('[data-testid="narrative-no-org-default"]').exists()).toBe(true)
+            expect(w.find('[data-testid="narrative-org-default-link"]').exists()).toBe(true)
+            w.unmount()
+        })
+
+        it('the release box says what saving writes', async () => {
+            const w = await openCreate({ orgNarrative: 'Org text' })
+            expect(w.find('[data-testid="narrative-release-scope"]').text()).toBe(NARRATIVE_RELEASE_SCOPE)
+            await w.find('[data-testid="narrative-text"] textarea').setValue('Own text')
+            await w.find('[data-testid="narrative-confirm"]').trigger('click')
+            await flushPromises()
+            expect(mutations()).toEqual(['updateReleaseNarrative'])
+            w.unmount()
+        })
+
+        it('the default is text, not markup', async () => {
+            const w = await openCreate({ orgNarrative: '<b>x</b>' })
+            const org = w.find('[data-testid="narrative-org-default"]')
+            expect(org.text()).toBe('<b>x</b>')
+            expect(org.find('b').exists()).toBe(false)
             w.unmount()
         })
     })
@@ -922,10 +976,10 @@ describe('ReleaseSubmissionsPanel: the draft (FDAW-32 row 6)', () => {
         await flushPromises()
         expect(w.find('[data-testid="draft-start-form"]').exists()).toBe(true)
         expect(mutate.mock.calls).toEqual([])
-        const category = selectOf(w, 'draft-reason-category')!
-        expect(category.props('options')).toEqual([{ label: 'First version', value: 'FIRST_VERSION' }])
-        expect(category.props('value')).toBe('FIRST_VERSION')
-        expect(category.props('disabled')).toBe(true)
+        // FDAW-403: no head, nothing to choose: the reason is text with a note, not a greyed select
+        expect(selectOf(w, 'draft-reason-category')).toBeUndefined()
+        expect(w.find('[data-testid="draft-reason-category-value"]').text()).toBe('First version')
+        expect(w.find('[data-testid="draft-reason-category-fixed"]').text()).toBe('First version' + REASON_FIXED_START_NOTE)
         expect(callsOf('SubmissionsOfComponent').map(c => c.variables)).toEqual([{ component: 'c1', kind: 'FDA_PREMARKET', state: null }])
         await button(w, 'draft-start-confirm').trigger('click')
         await flushPromises()

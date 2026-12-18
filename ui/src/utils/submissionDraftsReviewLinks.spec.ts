@@ -125,7 +125,7 @@ describe('FDAW-173 T-12: every readiness rule has a source or says it has none',
         expect(v.tag).toBe('Review')
         expect(v.sentence).toBe(orgWriteSentence('Assess support'))
         expect(v.review).toBeNull()
-        expect(READINESS_REVIEW_LABEL).toBe('Review')
+        expect(READINESS_REVIEW_LABEL).toBe('Open')
     })
 })
 

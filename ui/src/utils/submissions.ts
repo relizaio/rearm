@@ -62,6 +62,9 @@ export const DOCUMENTATION_LEVEL_NOT_STATED = 'Not stated'
 
 /** The reason of a package's first version: offered alone without a head, never over one. */
 export const FIRST_VERSION_REASON = 'FIRST_VERSION'
+// FDAW-403: a reason the form cannot change is shown as text with a note of what the form does
+export const REASON_FIXED_START_NOTE = 'Without an earlier version of this package, this form starts the draft with this reason.'
+export const REASON_FIXED_EDIT_NOTE = "Without an earlier version of this package, this form keeps the draft's reason; only the reason text can change here."
 
 /** Why a next version is drafted (NewVersionReason). */
 export const NEW_VERSION_REASON_LABELS: Record<string, string> = {

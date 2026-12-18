@@ -63,7 +63,7 @@ Components classified Dev are counted on their own line. They are out of the SBO
 
 The supplier tab counts suppliers held in ReARM, not suppliers in the SBOM: ReARM does not record which components the uploaded SBOM names a supplier for. A supplier entered in ReARM, one by one or by the Supplier half, replaces the SBOM's; a rule's supplier is used only where the SBOM names none. The FDA package's supplier name check counts the suppliers the SBOM itself names.
 
-On a draft's readiness, **Assess support** (or **Review**) on the level of support row opens the Gaps view at Support assessment, and on the end-of-support date row at End of support. On the support claims row it opens Bulk support assessment, as before.
+On a draft's readiness, **Assess support** (or **Open**) on the level of support row opens the Gaps view at Support assessment, and on the end-of-support date row at End of support. On the support claims row it opens Bulk support assessment, as before.
 
 ## Supplier and licence of one component
 
