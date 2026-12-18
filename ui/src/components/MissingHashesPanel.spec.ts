@@ -11,7 +11,7 @@ const mutate = vi.fn()
 vi.mock('@/utils/graphql', () => ({ default: { query: (q: any) => query(q), mutate: (m: any) => mutate(m) } }))
 
 const { default: Panel } = await import('./MissingHashesPanel.vue')
-const { NRadioGroup, NSelect, NCheckbox, NAlert, NTooltip } = await import('naive-ui')
+const { NRadioGroup, NSelect, NCheckbox, NAlert, NTooltip, NInput } = await import('naive-ui')
 const { HASH_SELECTOR_SKIP_NOTE } = await import('@/utils/releaseSbomHashJustification')
 const { REGISTRY_LOOKUP_HINT_CLAUSE } = await import('@/utils/bulkNeeds')
 
@@ -289,4 +289,151 @@ describe('MissingHashesPanel draft head (FDAW-394)', () => {
         expect(tid(w, 'missing-hashes-head').exists()).toBe(false)
         expect(tid(w, 'missing-hashes-head-line').text()).toBe('Release SBOM version 2: 4 components without a hash')
     })
+})
+
+// FDAW-396 (design 4 UI-2, walk items 9 and 11): the justified line, the result screen after Justify, Justify more,
+// and the Clear line that names no count.
+describe('MissingHashesPanel after Justify (FDAW-396)', () => {
+    const J = (code = 'DISTRIBUTION_PUBLISHES_NO_HASH') => ({ code, text: null, bulkAct: null })
+    const rowsOf = (justified: string[], prior: Record<string, any> = {}) => COMPONENTS.map(c => ({
+        ...c, justification: justified.includes(c.name) ? (prior[c.name] ?? J()) : null }))
+    /** The list the hashless query answers now; a test moves it to the rows after the write. */
+    let listNow: any[] = []
+
+    function answerList (count = 3) {
+        query.mockImplementation(async (opts: any) => {
+            const op = opts.query.definitions[0].name.value
+            if (op === 'releaseSboms') return { data: { releaseSboms: [HEAD] } }
+            if (op === 'releaseSbomHashlessComponentsWithRegistry') throw new Error('Validation error')
+            if (op === 'releaseSbomHashlessComponents') return { data: { releaseSbomHashlessComponents: listNow } }
+            if (op === 'releaseSbomHashlessSelectorCount') return { data: { releaseSbomHashlessSelectorCount: count } }
+            throw new Error('unexpected ' + op)
+        })
+    }
+    async function mountWith (rows: any[], count = 3) {
+        listNow = rows
+        answerList(count)
+        const w = mount(Panel, { props: { releaseUuid: 'r1' } })
+        await flushPromises()
+        return w
+    }
+    const codeSelect = (w: any) => w.findAllComponents(NSelect).find((s: any) => s.props('placeholder') === 'Choose a reason')
+    async function chooseCode (w: any, code = 'DISTRIBUTION_PUBLISHES_NO_HASH') {
+        codeSelect(w).vm.$emit('update:value', code)
+        await flushPromises()
+    }
+    async function tick (w: any, ...names: string[]) {
+        const boxes = w.findAllComponents(NCheckbox)
+        for (const n of names) boxes[COMPONENTS.findIndex(c => c.name === n)].vm.$emit('update:checked', true)
+        await flushPromises()
+    }
+    /** mutate answers the write with `revision` and moves the list to `after`. */
+    function answerWrite (op: string, revision: number, after: any[], skippedKeys: string[] = [], hashes: any[] = []) {
+        mutate.mockImplementation(async (opts: any) => {
+            expect(opts.mutation.definitions[0].name.value).toBe(op)
+            listNow = after
+            return { data: { [op]: { releaseSbom: 'h1', revision, hashes, skippedKeys } } }
+        })
+    }
+    const doneEvents = (w: any) => (w.emitted('done') ?? []).map((e: any[]) => e[0])
+
+    it('1. Shown, nothing ticked: Justify is disabled', async () => {
+        const w = await mountWith(rowsOf(['d']))
+        await chooseCode(w)
+        expect(tid(w, 'missing-hashes-confirm').attributes('disabled')).toBeDefined()
+        await tick(w, 'a')
+        expect(tid(w, 'missing-hashes-confirm').attributes('disabled')).toBeUndefined()
+    })
+
+    it('2 and 3. Justify shows the result screen; Justify more returns to the form with the code kept', async () => {
+        const w = await mountWith(rowsOf(['d']))
+        await tick(w, 'a', 'b')
+        await chooseCode(w)
+        answerWrite('setReleaseSbomHashJustification', 2, rowsOf(['a', 'b', 'd']))
+        await tid(w, 'missing-hashes-confirm').trigger('click')
+        await flushPromises()
+        expect(tid(w, 'missing-hashes-done').exists()).toBe(true)
+        expect(tid(w, 'missing-hashes-done-counts').text()).toBe('Saved as revision 2: 2 newly justified.')
+        expect(tid(w, 'missing-hashes-done-rebuild').exists()).toBe(true)
+        expect(tid(w, 'missing-hashes-done-state').text())
+            .toBe('3 of 4 components without a hash in this release SBOM are justified.')
+        expect(errorAlerts(w)).toHaveLength(0)
+        expect(w.text()).not.toContain('Select at least one component.')
+        expect(tid(w, 'missing-hashes-confirm').exists()).toBe(false)
+        expect(doneEvents(w)).toEqual([true])
+
+        await tid(w, 'missing-hashes-more').trigger('click')
+        await flushPromises()
+        expect(tid(w, 'missing-hashes-done').exists()).toBe(false)
+        expect(tid(w, 'missing-hashes-confirm').exists()).toBe(true)
+        expect(w.findAllComponents(NCheckbox).some((b: any) => b.props('checked'))).toBe(false)
+        expect(errorAlerts(w)).toHaveLength(0)
+        expect(codeSelect(w).props('value')).toBe('DISTRIBUTION_PUBLISHES_NO_HASH')
+        expect(doneEvents(w)).toEqual([true, false])
+    })
+
+    it('4. ticking a row justified before re-justifies it', async () => {
+        const w = await mountWith(rowsOf(['d']))
+        await tick(w, 'd')
+        await chooseCode(w)
+        answerWrite('setReleaseSbomHashJustification', 2, rowsOf(['d']))
+        await tid(w, 'missing-hashes-confirm').trigger('click')
+        await flushPromises()
+        expect(tid(w, 'missing-hashes-done-counts').text())
+            .toBe('Saved as revision 2: 1 re-justified (the new reason replaces the earlier one).')
+    })
+
+    it('5. a refused write keeps the form and shows the error; done is not emitted', async () => {
+        const w = await mountWith(rowsOf(['d']))
+        await tick(w, 'a')
+        await chooseCode(w)
+        mutate.mockRejectedValue(new Error('component pkg:npm/a@1 has a hash in release SBOM version 2 and cannot be justified'))
+        await tid(w, 'missing-hashes-confirm').trigger('click')
+        await flushPromises()
+        expect(tid(w, 'missing-hashes-done').exists()).toBe(false)
+        expect(errorAlerts(w).map((a: any) => a.text()))
+            .toContain('component pkg:npm/a@1 has a hash in release SBOM version 2 and cannot be justified')
+        expect(w.emitted('done')).toBeUndefined()
+    })
+
+    it('6. a selector sweep names what it added and what it left, and lists the skipped key', async () => {
+        const w = await mountWith(rowsOf(['d']), 3)
+        await chooseForm(w, 'TYPE')
+        await chooseType(w, 'npm')
+        await chooseCode(w)
+        await tid(w, 'missing-hashes-preview').trigger('click')
+        await flushPromises()
+        answerWrite('bulkSetReleaseSbomHashJustificationBySelector', 3, rowsOf(['a', 'b', 'd']), ['pkg:npm/d@1'])
+        await tid(w, 'missing-hashes-confirm').trigger('click')
+        await flushPromises()
+        expect(tid(w, 'missing-hashes-done-counts').text())
+            .toBe('Saved as revision 3: 2 newly justified; 1 already justified, left as they were.')
+        expect(tid(w, 'missing-hashes-done').text()).toContain('pkg:npm/d@1: left as justified')
+    })
+
+    it('7. the form shows how many listed rows are justified', async () => {
+        const w = await mountWith(COMPONENTS)
+        expect(tid(w, 'missing-hashes-justified-state').text())
+            .toBe('1 of 4 components without a hash in this release SBOM is justified.')
+    })
+
+    it('8. Clear: the result line names no count; the justified line reads the reloaded list (round 2, F-3)',
+        async () => {
+            const w = await mountWith(rowsOf(['a', 'b']))
+            expect(tid(w, 'missing-hashes-justified-state').text())
+                .toBe('2 of 4 components without a hash in this release SBOM are justified.')
+            w.findAllComponents(NInput)[1].vm.$emit('update:value', 'gone')
+            await flushPromises()
+            answerWrite('clearReleaseSbomHashJustification', 4, rowsOf(['b']), [], [
+                { key: 'pkg:npm/b@1', ...J() }, { key: 'pkg:generic/acme/device@1.0.0', ...J() }])
+            await w.findAll('[data-testid="missing-hashes-clear"]')[0].trigger('click')
+            await flushPromises()
+            expect(mutate.mock.calls[0][0].variables.keys).toEqual(['pkg:npm/a@1'])
+            const line = tid(w, 'missing-hashes-result').text().trim()
+            expect(line).toBe('Saved as revision 4: justification cleared.')
+            expect(line).not.toMatch(/\d+ justified/)
+            expect(tid(w, 'missing-hashes-justified-state').text())
+                .toBe('1 of 4 components without a hash in this release SBOM is justified.')
+            expect(tid(w, 'missing-hashes-done').exists()).toBe(false)
+        })
 })

@@ -25,6 +25,7 @@ function mountFooter () {
         bulkSelectorCount: ref(null),
         bulkCollected: ref({ ids: [] as string[] }),
         bulkModalOpen: ref(true),
+        bulkHashesDone: ref(false),
         collectBulkTargets: vi.fn(),
         collectSupplierCount: vi.fn(),
         bulkBackToCompose: vi.fn(),
@@ -54,6 +55,8 @@ describe('the bulk footer shows exactly the current stage and tab buttons (FDAW-
             ['support confirm', () => { ctx.bulkStage.value = 'confirm' }, ['Cancel', 'Back', 'Apply to components']],
             ['support back to compose', () => { ctx.bulkStage.value = 'compose' }, COMPOSE],
             ['missing hashes', () => { ctx.bulkTab.value = 'hashes' }, ['Cancel']],
+            ['missing hashes done', () => { ctx.bulkHashesDone.value = true }, ['Close']],
+            ['missing hashes again', () => { ctx.bulkHashesDone.value = false }, ['Cancel']],
             ['supplier again', () => { ctx.bulkTab.value = 'supplier' }, COMPOSE],
             ['support again', () => { ctx.bulkTab.value = 'support' }, COMPOSE],
         ]
