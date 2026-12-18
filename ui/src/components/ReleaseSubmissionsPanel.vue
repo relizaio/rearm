@@ -1222,9 +1222,6 @@ defineExpose({ read })
     font-weight: 600;
     margin-bottom: 4px;
 }
-.narrative-line {
-    margin-top: 8px;
-}
 .narrative-org-default {
     white-space: pre-wrap;
     max-height: 8em;
@@ -1235,6 +1232,9 @@ defineExpose({ read })
 }
 .draft-reason-fixed {
     padding: 4px 0;
+}
+.narrative-line {
+    margin-top: 8px;
 }
 /* FDAW-172 T-1: the Record as sent and Change reason fields, spaced as n-space vertical (medium, 8px) without its item keys */
 .record-sent-fields, .draft-reason-edit-fields {
