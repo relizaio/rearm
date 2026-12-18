@@ -81,9 +81,9 @@ describe('FDAW-219 T-10: the withdrawal of a conclusion', () => {
         expect(historyOf(pro).replace(/\s+/g, ' ')).toContain('conclusionWithdrawal { reason withdrawnBy withdrawnByName }')
     })
 
-    it('the CE fragment does not select it, and the CE schema has no withdrawal mutation', () => {
+    it('the CE fragment does not select it, and the withdrawal mutation validates against the CE schema', () => {
         expect(vulnAnalysisFieldsFragment(false)).not.toContain('conclusionWithdrawal')
-        expect(validate(ceSchema, parse(clearVulnAnalysisConclusionMutation()))).not.toEqual([])
+        expect(validate(ceSchema, parse(clearVulnAnalysisConclusionMutation()))).toEqual([])
     })
 
     it.runIf(proSchema)('the mutation, selecting the Pro fragment, validates against the Pro schema', () => {
@@ -120,9 +120,9 @@ describe.runIf(proSchema)('FDAW-165 3.9: the Confirm for this release documents'
 })
 
 describe('FDAW-165 3.9: the Confirm for this release documents (CE)', () => {
-    it('neither field is in the CE schema, so only Pro sends them', () => {
-        expect(validate(ceSchema, parse(ORG_ASSESSMENTS_TO_CONFIRM_QUERY))).not.toEqual([])
-        expect(validate(ceSchema, parse(CONFIRM_ORG_ASSESSMENTS_MUTATION))).not.toEqual([])
+    it('both validate against the CE schema, which declares them with the shared schema files (only Pro serves them)', () => {
+        expect(validate(ceSchema, parse(ORG_ASSESSMENTS_TO_CONFIRM_QUERY))).toEqual([])
+        expect(validate(ceSchema, parse(CONFIRM_ORG_ASSESSMENTS_MUTATION))).toEqual([])
     })
 })
 
@@ -157,9 +157,9 @@ describe('FDAW-226 T-13: the awareness date', () => {
         }
     })
 
-    it('the CE fragment selects none of it, and the CE schema has no awareness mutation', () => {
+    it('the CE fragment selects none of it, and the awareness mutation validates against the CE schema', () => {
         expect(vulnAnalysisFieldsFragment(false).toLowerCase()).not.toContain('awareness')
-        expect(validate(ceSchema, parse(updateVulnAnalysisAwarenessMutation()))).not.toEqual([])
+        expect(validate(ceSchema, parse(updateVulnAnalysisAwarenessMutation()))).toEqual([])
     })
 
     it('the mutation names its three arguments', () => {
@@ -182,9 +182,9 @@ describe('FDAW-227 3.6: the correction/CAPA reference', () => {
         expect(count(historyOf(pro), 'correctionReference')).toBe(1)
     })
 
-    it('the CE fragment selects none of it, and the CE schema has no such mutation', () => {
+    it('the CE fragment selects none of it, and the mutation validates against the CE schema', () => {
         expect(vulnAnalysisFieldsFragment(false)).not.toContain('correctionReference')
-        expect(validate(ceSchema, parse(updateVulnAnalysisCorrectionReferenceMutation()))).not.toEqual([])
+        expect(validate(ceSchema, parse(updateVulnAnalysisCorrectionReferenceMutation()))).toEqual([])
     })
 
     it('the mutation names its two arguments, the reference nullable', () => {

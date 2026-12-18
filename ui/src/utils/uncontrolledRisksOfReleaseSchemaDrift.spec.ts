@@ -11,7 +11,7 @@ describe('FDAW-227 3.5: the uncontrolledRisksOfRelease document', () => {
     it.runIf(proSchema)('validates against the Pro schema', () => {
         expect(validate(proSchema as GraphQLSchema, parse(UNCONTROLLED_RISKS_OF_RELEASE_QUERY))).toEqual([])
     })
-    it('is not in the CE schema, so only Pro sends it', () => {
-        expect(validate(ceSchema, parse(UNCONTROLLED_RISKS_OF_RELEASE_QUERY))).not.toEqual([])
+    it('validates against the CE schema, which declares it with the shared schema files (only Pro serves it)', () => {
+        expect(validate(ceSchema, parse(UNCONTROLLED_RISKS_OF_RELEASE_QUERY))).toEqual([])
     })
 })
