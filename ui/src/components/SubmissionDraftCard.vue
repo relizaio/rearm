@@ -41,16 +41,22 @@
             <ul v-if="stale.kind === 'changed' && stale.labels.length" data-testid="draft-stale-lines" class="draft-stale-lines">
                 <li v-for="l in stale.labels" :key="l">{{ l }}</li>
             </ul>
+            <div v-if="staleCountNote" data-testid="draft-stale-count-note" class="text-muted draft-stale-count-note">{{ staleCountNote }}</div>
         </n-alert>
         <!-- Readiness (FDAW-16 3.8): the server's rows over this build's stored check, read before any button and
              before the confirmation statement. A verb's button writes nothing here: the card emits fix. -->
         <div v-if="draft.build" data-testid="draft-readiness" class="draft-line">
             <div v-if="!draft.readiness" data-testid="draft-readiness-unchecked">{{ uncheckedText }}</div>
             <template v-else>
-                <div v-for="r in readiness" :key="r.rule" data-testid="draft-readiness-row" class="draft-readiness-row">
-                    <span data-testid="draft-readiness-text">{{ r.text }}</span>
-                    <n-tag v-if="r.tag" size="small" :type="r.tag === READINESS_TAGS.MUST_FIX ? 'error' : 'warning'"
+                <div v-if="staleText" data-testid="draft-readiness-stale" class="text-muted draft-readiness-stale-line">{{ staleText }}</div>
+                <div v-for="r in readiness" :key="r.rule" data-testid="draft-readiness-row"
+                    :class="['draft-readiness-row', { 'draft-readiness-row-stale': staleTag !== null }]">
+                    <span data-testid="draft-readiness-text" class="draft-readiness-text">{{ r.text }}</span>
+                    <n-tag v-if="r.tag" size="small"
+                        :type="staleTag !== null ? 'default' : (r.tag === READINESS_TAGS.MUST_FIX ? 'error' : 'warning')"
                         data-testid="draft-readiness-tag" style="margin-left: 8px;">{{ r.tag }}</n-tag>
+                    <n-tag v-if="staleTag" size="small" data-testid="draft-readiness-stale-tag" :title="staleTagTitle"
+                        style="margin-left: 8px;">{{ staleTag }}</n-tag>
                     <n-button v-if="r.verb" size="tiny" style="margin-left: 8px;" data-testid="draft-readiness-verb"
                         :disabled="r.verbDisabled" @click="emit('fix', r.verb, r.itemKeys, r.itemKeysTruncated, r.rule)">{{ r.verbLabel }}</n-button>
                     <!-- FDAW-173 3.4: a quiet link to where the row's data is kept; F-1: a value ReARM sets itself says so -->
@@ -130,7 +136,8 @@ import { DRAFT_JOB_STATE_LABELS, DRAFT_STATE_LABELS, NEW_VERSION_REASON_LABELS, 
 import {
     DRAFT_FILES_HINT, READINESS_FIX_TEXT, READINESS_ITEMS_TRUNCATED, READINESS_TAGS, READINESS_UNCHECKED, READINESS_UNCHECKED_AWAITING, SETTING_UNREAD, STALE_NOT_BUILT,
     STILL_RUNNING, contentDispositionFileName, draftBlockedLine, draftButtons, draftConfirmationLine, draftDiffSections, draftDiffSummary, draftPartRows,
-    draftStaleBanner, draftZipOffered, mustFixOpen, readinessRows, type DraftPartDownload,
+    draftStaleBanner, draftStaleCountNote, draftZipOffered, mustFixOpen, readinessRows, readinessStaleTag, readinessStaleTagTitle,
+    readinessStaleText, type DraftPartDownload,
 } from '@/utils/submissionDrafts'
 // FDAW-173: the card's edit actions, the reason's history and the readiness rows' Review link
 import { READINESS_REVIEW_LABEL, documentationLevelText, draftEditable, draftReasonChanges } from '@/utils/submissionDrafts'
@@ -202,6 +209,11 @@ const buttons = computed(() => draftButtons(props.draft, { secondConfirmer: prop
 const anyButton = computed(() => Object.values(buttons.value).some(b => b.shown))
 // FDAW-172 3.1: why a shown Finalize or Confirm is off, as text under the buttons (the tooltip stays)
 const blockedLine = computed(() => draftBlockedLine(buttons.value))
+// FDAW-401: the rows of an earlier build while a rebuild runs or failed, and the count note under the banner's list
+const staleText = computed(() => readinessStaleText(props.draft))
+const staleTag = computed(() => readinessStaleTag(props.draft))
+const staleTagTitle = computed(() => readinessStaleTagTitle(props.draft))
+const staleCountNote = computed(() => draftStaleCountNote(props.draft))
 const readiness = computed(() => readinessRows(props.draft, { writable: props.isWritable, canWriteOrg: props.canWriteOrg,
     canWriteFindingAnalysis: props.canWriteFindingAnalysis }))
 // FDAW-173 3.3: Edit reason and Edit cover summary for a writer while Editing; the reason's changes in every state
@@ -275,6 +287,16 @@ async function download (part: DraftPartDownload) {
 }
 .draft-readiness-row {
     margin-top: 2px;
+}
+.draft-readiness-row-stale .draft-readiness-text, .draft-readiness-row-stale .draft-readiness-items {
+    opacity: 0.55;
+}
+.draft-readiness-stale-line {
+    font-style: italic;
+}
+.draft-stale-count-note {
+    margin-top: 4px;
+    font-size: 12px;
 }
 .draft-edit-actions {
     display: flex;
