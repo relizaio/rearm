@@ -14,7 +14,7 @@
                         style="margin-left: 8px;">{{ submissionStateText(headOf(k)) }}</n-tag>
                     <span style="margin-left: 8px;">v{{ headOf(k).latestVersion }}</span>
                     <span class="text-muted" style="margin-left: 8px;">
-                        {{ submissionLastActWord(headOf(k)) }} on {{ dateText(headOf(k).lastActDate) }}
+                        {{ submissionLastActWord(headOf(k)) }} on {{ submissionDateText(headOf(k).lastActDate) }}
                         by <span data-testid="submission-actor" :title="headOf(k).lastActBy ?? ''">{{
                             submissionActorText(headOf(k).lastActByName, headOf(k).lastActBy) }}</span>
                     </span>
@@ -337,7 +337,7 @@ import {
     FDA_SUBMISSION_TYPE_LABELS, FIRST_VERSION_REASON, RECORD_SENT_TYPE_HELP, SUBMISSION_FDA_NUMBER_MAX,
     SUBMISSION_REASON_MAX, TIMELINE_ENTRY_KIND_LABELS, canCreateSubmission, localDayOf, manifestDownloadRef, recordSentProblem,
     recordSentVariables, recordSentNumberOf, recordSentNumberHelp, fdaNumberActLabel, submissionActorText, submissionLastActWord, submissionSentActs, submissionSentLine,
-    submissionStateNote, submissionStateTagType, submissionStateText, packageTimelineLines, submissionVersionRows,
+    submissionStateNote, submissionDateText, submissionStateTagType, submissionStateText, packageTimelineLines, submissionVersionRows,
     submissionVersionOptions, submissionNewerVersionText, submissionPartGroups, submissionPartsSummary,
     submissionVersionStateText, timelineEntryProblem, timelineEntryVariables, withdrawSentProblem, withdrawSentVariables,
     componentTypeWord, type RecordSentForm, type TimelineEntryForm, type WithdrawSentForm,
@@ -781,10 +781,6 @@ function versionRows (kind: string): any[] {
     return submissionVersionRows(headOf(kind), props.names, componentTypeWord(props.componentType))
 }
 
-function dateText (d: string | null | undefined): string {
-    return d ? new Date(d).toLocaleString('en-CA') : ''
-}
-
 async function copy (text: string) {
     try {
         await navigator.clipboard.writeText(text)
@@ -967,7 +963,7 @@ function versionColumns (kind: string) {
             onClick: () => pickVersion(kind, r.version) }, () => 'v' + r.version) },
         { key: 'state', title: 'State', render: (r: any) => h('span', { 'data-testid': 'submission-version-state' },
             submissionVersionStateText(headOf(kind), r.versionObject)) },
-        { key: 'createdDate', title: 'Created', render: (r: any) => dateText(r.createdDate) },
+        { key: 'createdDate', title: 'Created', render: (r: any) => submissionDateText(r.createdDate) },
         { key: 'createdBy', title: 'By', render: (r: any) => r.createdBy
             ? h('span', { 'data-testid': 'submission-actor', title: r.createdBy }, submissionActorText(r.createdByName, r.createdBy))
             : '' },

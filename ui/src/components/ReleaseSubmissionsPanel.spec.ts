@@ -190,7 +190,7 @@ describe('ReleaseSubmissionsPanel', () => {
         const head = w.find('[data-testid="submission-head-TEST_KIND"]')
         expect(head.find('[data-testid="submission-state"]').text()).toBe('Cancelled')
         expect(head.find('.submission-withdrawn').text())
-            .toContain('Cancelled on ' + new Date('2026-10-03T00:00:00Z').toLocaleString('en-CA') + ' by Bob <b>:')
+            .toContain('Cancelled on ' + '2026-10-03 00:00 UTC' + ' by Bob <b>:')
         expect(head.find('.submission-withdrawn').find('b').exists()).toBe(false)
         expect(head.text()).not.toContain('older')
         const reason = head.find('[data-testid="submission-withdraw-reason"]')
@@ -224,7 +224,7 @@ describe('ReleaseSubmissionsPanel', () => {
         })
         const w = await mountPanel()
         const head = w.find('[data-testid="submission-head-TEST_KIND"]')
-        const date = new Date('2026-09-03T00:00:00Z').toLocaleString('en-CA')
+        const date = '2026-09-03 00:00 UTC'
         expect(head.find('[data-testid="submission-state"]').text()).toBe('Cancelled (legacy: withdrawn ' + date + ')')
         expect(head.find('.submission-withdrawn').text()).toContain('Withdrawn on ' + date + ':')
         expect(head.find('[data-testid="submission-withdraw-reason"]').text()).toBe('Old <i>reason</i>')
@@ -1650,9 +1650,9 @@ describe('ReleaseSubmissionsPanel: the Regulatory card (FDAW-10 row 18)', () => 
             .map((l: any) => l.text().replace(/\s+/g, ' '))
         expect(lines.map((l: string) => l.split(' \u00b7 ')[1].split(':')[0])).toEqual(['Recorded as sent', 'Amended', 'Recorded as sent',
             'Timeline entry', 'FDA number added', 'Finalized'])
-        expect(lines[0]).toBe('2026-11-09 \u00b7 Recorded as sent: v2, 510(k) Traditional by Ann')
+        expect(lines[0]).toBe('2026-11-09 (entered 2026-11-14 12:00 UTC) \u00b7 Recorded as sent: v2, 510(k) Traditional by Ann')
         expect(lines[1]).toMatch(/\u00b7 Amended: v1 by v2$/)
-        expect(lines[3]).toBe('2026-11-11 \u00b7 Timeline entry: AI request received: test report by Ann')
+        expect(lines[3]).toBe('2026-11-11 (entered 2026-11-13 12:00 UTC) \u00b7 Timeline entry: AI request received: test report by Ann')
         // the FDA number line: the snapshot name, never the head's live last-actor name
         expect(lines[4]).toMatch(/\u00b7 FDA number added: K263456 by Bo$/)
         expect(lines.join('\n')).not.toContain('Live Name')
@@ -1668,6 +1668,18 @@ describe('ReleaseSubmissionsPanel: the Regulatory card (FDAW-10 row 18)', () => 
         const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
         const lines = w.findAll('[data-testid="submission-timeline-line"]').map((l: any) => l.text())
         expect(lines.map((l: string) => /Response sent|AI request received/.exec(l)![0])).toEqual(['Response sent', 'AI request received'])
+        w.unmount()
+    })
+
+    // FDAW-398 test 10: the head line and the versions table print UTC, never the browser's local time
+    it('FDAW-398: the head line and the Created cell read yyyy-MM-dd HH:mm UTC', async () => {
+        withHeads({ ...FINAL_S1, lastActDate: '2026-12-18T10:46:22Z', lastAct: { kind: 'FINALIZE', actedAt: '2026-12-18T10:46:22Z', actorName: 'Ann' },
+            versions: [v(1, { createdDate: '2026-12-18T10:41:00Z' })], latestVersion: 1 })
+        const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
+        expect(w.find('[data-testid="submission-head-FDA_PREMARKET"]').text().replace(/\s+/g, ' ')).toContain('Finalized on 2026-12-18 10:46 UTC')
+        const table = w.find('[data-testid="submission-versions-FDA_PREMARKET"]')
+        expect(table.text()).toContain('2026-12-18 10:41 UTC')
+        expect(table.text()).not.toMatch(/a\.m\.|p\.m\./)
         w.unmount()
     })
 
@@ -1687,14 +1699,15 @@ describe('ReleaseSubmissionsPanel: the Regulatory card (FDAW-10 row 18)', () => 
             expect(new Date('2026-11-15').getDate()).toBe(14)
         })
 
-        it('the tag reads the declared day; a timeline entry line starts with its day and holds no time', async () => {
+        it('the tag reads the declared day; a timeline entry line starts with its day, then when it was entered in UTC (FDAW-398)', async () => {
             withHeads({ ...SENT_S1, acts: [{ uuid: 't1', kind: 'TIMELINE_ENTRY', cause: 'USER', version: 1, declaredDate: '2026-11-15',
                 actedAt: '2026-11-16T03:30:00Z', actorName: 'Ann', entryKind: 'RESPONSE_SENT' }] })
             const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
             expect(head(w).find('[data-testid="submission-state"]').text()).toBe('Sent to FDA 2026-11-15')
             const line = w.find('[data-testid="submission-timeline-line"]').text()
-            expect(line.startsWith('2026-11-15')).toBe(true)
-            expect(line).not.toMatch(/\d{1,2}:\d{2}/)
+            expect(line.startsWith('2026-11-15 (entered 2026-11-16 03:30 UTC) \u00b7 ')).toBe(true)
+            expect(line).not.toMatch(/a\.m\.|p\.m\./)
+            expect(line).not.toMatch(/\d:\d{2}:\d{2}/)
             w.unmount()
         })
 
