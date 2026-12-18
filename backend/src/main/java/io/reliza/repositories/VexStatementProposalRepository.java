@@ -4,6 +4,7 @@
 
 package io.reliza.repositories;
 
+import java.math.BigDecimal;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -29,6 +30,16 @@ public interface VexStatementProposalRepository extends JpaRepository<VexStateme
 	List<VexStatementProposal> findByOrgAndStatus(
 		@Param("orgUuidAsString") String orgUuidAsString,
 		@Param("status") String status);
+
+	/** FDAW-226 3.2: the earliest receipt (epoch seconds) of a supplier (VENDOR or unclassed) proposal; null for none. */
+	@Query(value = VariableQueries.EARLIEST_SUPPLIER_VEX_PROPOSAL, nativeQuery = true)
+	BigDecimal findEarliestSupplierProposal(@Param("orgUuidAsString") String orgUuidAsString,
+		@Param("findingId") String findingId, @Param("location") String location);
+
+	/** FDAW-226 3.2: the earliest receipt (epoch seconds) of an own (SELF) proposal; null for none. */
+	@Query(value = VariableQueries.EARLIEST_OWN_VEX_PROPOSAL, nativeQuery = true)
+	BigDecimal findEarliestOwnProposal(@Param("orgUuidAsString") String orgUuidAsString,
+		@Param("findingId") String findingId, @Param("location") String location);
 
 	@Query(value = VariableQueries.FIND_VEX_PROPOSAL_BY_ORG, nativeQuery = true)
 	List<VexStatementProposal> findByOrg(@Param("orgUuidAsString") String orgUuidAsString);
@@ -60,8 +71,9 @@ public interface VexStatementProposalRepository extends JpaRepository<VexStateme
 
 	/**
 	 * The proposals of one statement at one target and one location, whatever their status, in uuid
-	 * order: the six-part identity a new proposal supersedes. A null location matches the rows
-	 * whose location is null. Several rows are normal (earlier imports of the same artifact).
+	 * order: the identity a new proposal supersedes. A null location matches the rows
+	 * whose location is null; the finding id likewise (FDAW-211 / FDAW-175 3.5: seven parts). Several rows are
+	 * normal (earlier imports of the same artifact).
 	 */
 	@Query(value = VariableQueries.FIND_VEX_PROPOSAL_DEDUPE_AT_LOCATION, nativeQuery = true)
 	List<VexStatementProposal> findForDedupeAtLocation(
@@ -70,7 +82,8 @@ public interface VexStatementProposalRepository extends JpaRepository<VexStateme
 		@Param("sourceStatementHash") String sourceStatementHash,
 		@Param("scope") String scope,
 		@Param("scopeUuidAsString") String scopeUuidAsString,
-		@Param("location") String location);
+		@Param("location") String location,
+		@Param("findingId") String findingId);
 
 	/**
 	 * How many rows the artifact holds per (statementHash, scope, scopeUuid) for the given hashes,

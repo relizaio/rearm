@@ -8,23 +8,34 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 
 import graphql.ExecutionResult;
 import io.reliza.common.CommonVariables.OauthType;
+import io.reliza.model.AnalysisScope;
 import io.reliza.model.AnalysisState;
+import io.reliza.model.AssessmentFields;
+import io.reliza.model.FindingType;
+import io.reliza.model.LocationType;
 import io.reliza.model.Organization;
+import io.reliza.model.PatchDisposition;
+import io.reliza.model.ResidualRiskAcceptability;
 import io.reliza.model.RiskLevel;
 import io.reliza.model.User;
 import io.reliza.model.UserData;
 import io.reliza.model.UserPermission.PermissionFunction;
 import io.reliza.model.UserPermission.PermissionScope;
 import io.reliza.model.UserPermission.PermissionType;
+import io.reliza.model.VulnAnalysis;
 import io.reliza.model.VulnAnalysisData;
+import io.reliza.model.dto.CreateVulnAnalysisDto;
+import io.reliza.repositories.VulnAnalysisRepository;
 
 /**
  * FDAW-17 / FDAW-73 row 3 (REQ-42): the typed assessment fields through the GraphQL API, with literal
@@ -34,6 +45,8 @@ import io.reliza.model.VulnAnalysisData;
  * {@code GraphQlSchemaEnumSyncTest}, which pairs the three new enums with their schema types by name.
  */
 class VulnAnalysisAssessmentGraphqlIntegrationTest extends AssessmentIntegrationTestBase {
+
+	@Autowired VulnAnalysisRepository vulnAnalysisRepository;
 
 	private static final String FIELDS = "uuid discoveryMethod riskLevel controls { type description } "
 			+ "analysisHistory { state details discoveryMethod riskLevel controls { type description } }";
@@ -225,6 +238,153 @@ class VulnAnalysisAssessmentGraphqlIntegrationTest extends AssessmentIntegration
 		assertEquals(3, storedRecord(UUID.fromString(uuid)).getAnalysisHistory().size());
 	}
 
+	/** FDAW-222 T-7: a conclusion field sent at ORG through the API is refused, with nothing written. */
+	@Test
+	void aConclusionSentAtOrgIsRefusedThroughTheApi() throws Exception {
+		UserData admin = admin();
+		// (a) create
+		Map<String, Object> a = createInput(componentRelease(null).release(), REACHABLE, TWO_CONTROLS);
+		a.put("scope", "ORG");
+		a.put("scopeUuid", org.getUuid().toString());
+		a.put("residualRiskAcceptability", "ACCEPTABLE");
+		assertEquals(AssessmentFields.CONCLUSION_SCOPE_REFUSAL, refusal(asUser(admin, CREATE_RESIDUAL, vars("a", a))));
+		assertTrue(vulnAnalysisService.findByOrgAndFindingId(org.getUuid(), CVE_A).isEmpty());
+		// (b) update of a legacy ORG record holding a conclusion
+		CreateVulnAnalysisDto dto = new CreateVulnAnalysisDto();
+		dto.setOrg(org.getUuid());
+		dto.setLocation(P1);
+		dto.setLocationType(LocationType.PURL);
+		dto.setFindingId(CVE_A);
+		dto.setFindingType(FindingType.VULNERABILITY);
+		dto.setScope(AnalysisScope.ORG);
+		dto.setScopeUuid(org.getUuid());
+		dto.setState(AnalysisState.EXPLOITABLE);
+		dto.setDetails(REACHABLE);
+		dto.setResidualRiskAcceptability(ResidualRiskAcceptability.ACCEPTABLE);
+		dto.setResidualRiskRationale(RATIONALE);
+		String uuid = LegacyOrgConclusion.seed(vulnAnalysisService, vulnAnalysisRepository, dto, WU).getUuid()
+				.toString();
+		int revision = vulnAnalysisRepository.findById(UUID.fromString(uuid)).orElseThrow().getRevision();
+		assertEquals(AssessmentFields.CONCLUSION_SCOPE_REFUSAL,
+				refusal(updateResidual(admin, uuid, "residualRiskRationale", "Changed at ORG.")));
+		VulnAnalysisData unchanged = storedRecord(UUID.fromString(uuid));
+		assertEquals(1, unchanged.getAnalysisHistory().size());
+		assertEquals(RATIONALE, unchanged.getResidualRiskRationale());
+		assertEquals(revision, vulnAnalysisRepository.findById(UUID.fromString(uuid)).orElseThrow().getRevision());
+		// (c) the state alone: applied, the conclusion kept
+		Map<String, Object> kept = data(updateResidual(admin, uuid), "updateVulnAnalysis");
+		assertEquals(2, history(kept).size());
+		assertResidual("ACCEPTABLE", RATIONALE, null, kept);
+		assertResidual("ACCEPTABLE", RATIONALE, null, lastEntry(kept));
+	}
+
+	private static final String PLAN = "residualRiskAcceptability patchDisposition";
+	private static final String PLAN_FIELDS = "uuid " + PLAN + " analysisHistory { state " + PLAN + " }";
+	private static final String CREATE_PLAN = "mutation($a: CreateVulnAnalysisInput!) { createVulnAnalysis("
+			+ "analysis: $a) { " + PLAN_FIELDS + " } }";
+	private static final String UPDATE_PLAN = "mutation($a: UpdateVulnAnalysisInput!) { updateVulnAnalysis("
+			+ "analysis: $a) { " + PLAN_FIELDS + " } }";
+
+	private Map<String, Object> createdWithPlan(UserData user, String acceptability, String plan) throws Exception {
+		Map<String, Object> a = createInput(componentRelease(null).release(), REACHABLE, TWO_CONTROLS);
+		a.put("residualRiskAcceptability", acceptability);
+		if (null != plan) a.put("patchDisposition", plan);
+		return data(asUser(user, CREATE_PLAN, vars("a", a)), "createVulnAnalysis");
+	}
+
+	private ExecutionResult updatePlan(UserData user, String uuid, Object... extra) {
+		Map<String, Object> a = vars("analysisUuid", uuid, "state", "EXPLOITABLE");
+		for (int i = 0; i < extra.length; i += 2) a.put((String) extra[i], extra[i + 1]);
+		return asUser(user, UPDATE_PLAN, vars("a", a));
+	}
+
+	private static void assertPlan(String acceptability, String plan, Map<String, Object> record) {
+		assertEquals(acceptability, record.get("residualRiskAcceptability"), record.toString());
+		assertEquals(plan, record.get("patchDisposition"), record.toString());
+		assertEquals(acceptability, lastEntry(record).get("residualRiskAcceptability"), record.toString());
+		assertEquals(plan, lastEntry(record).get("patchDisposition"), record.toString());
+	}
+
+	/** FDAW-218 T-4: the update plan through the API: forced Out-of-cycle, refused, stored, kept. */
+	@Test
+	void theUpdatePlanIsForcedRefusedStoredAndKept() throws Exception {
+		UserData admin = admin();
+		// Not acceptable with no plan: the record and its entry read Out-of-cycle
+		Map<String, Object> na = createdWithPlan(admin, "NOT_ACCEPTABLE", null);
+		assertPlan("NOT_ACCEPTABLE", "OUT_OF_CYCLE", na);
+		String naUuid = (String) na.get("uuid");
+		// another plan on it: the exact text, nothing written
+		assertEquals("An uncontrolled residual risk needs an out-of-cycle update.",
+				refusal(updatePlan(admin, naUuid, "patchDisposition", "REGULAR_CYCLE")));
+		assertEquals("An uncontrolled residual risk needs an out-of-cycle update.",
+				refusal(updatePlan(admin, naUuid, "residualRiskAcceptability", "NOT_ACCEPTABLE", "patchDisposition",
+						"NOT_NEEDED")));
+		VulnAnalysisData stored = storedRecord(UUID.fromString(naUuid));
+		assertEquals(1, stored.getAnalysisHistory().size());
+		assertEquals(PatchDisposition.OUT_OF_CYCLE, stored.getPatchDisposition());
+		assertEquals(ResidualRiskAcceptability.NOT_ACCEPTABLE, stored.getResidualRiskAcceptability());
+		// a create of Not acceptable with another plan: refused, nothing created
+		org = testInitializer.obtainOrganization();
+		UserData admin2 = admin();
+		Map<String, Object> refusedCreate = createInput(componentRelease(null).release(), REACHABLE, TWO_CONTROLS);
+		refusedCreate.put("residualRiskAcceptability", "NOT_ACCEPTABLE");
+		refusedCreate.put("patchDisposition", "NOT_NEEDED");
+		assertEquals("An uncontrolled residual risk needs an out-of-cycle update.",
+				refusal(asUser(admin2, CREATE_PLAN, vars("a", refusedCreate))));
+		assertEquals(0, vulnAnalysisService.findByOrgAndFindingId(org.getUuid(), CVE_A).size());
+		// Acceptable + No update needed: stored; then Not acceptable without a plan: Out-of-cycle
+		Map<String, Object> ok = createdWithPlan(admin2, "ACCEPTABLE", "NOT_NEEDED");
+		assertPlan("ACCEPTABLE", "NOT_NEEDED", ok);
+		String okUuid = (String) ok.get("uuid");
+		// a state-only update keeps the stored plan
+		Map<String, Object> kept = data(updatePlan(admin2, okUuid), "updateVulnAnalysis");
+		assertEquals(2, history(kept).size());
+		assertPlan("ACCEPTABLE", "NOT_NEEDED", kept);
+		Map<String, Object> forced = data(updatePlan(admin2, okUuid, "residualRiskAcceptability", "NOT_ACCEPTABLE"),
+				"updateVulnAnalysis");
+		assertEquals(3, history(forced).size());
+		assertPlan("NOT_ACCEPTABLE", "OUT_OF_CYCLE", forced);
+		// the schema refuses a value outside the enum, nothing written
+		refusal(updatePlan(admin2, okUuid, "patchDisposition", "SOMETIME"));
+		assertEquals(3, storedRecord(UUID.fromString(okUuid)).getAnalysisHistory().size());
+	}
+
+	/**
+	 * FDAW-218 T-4 (round 2, F-2, server half): a Not acceptable record written before the update plan (no key) moved
+	 * to Acceptable with the Out-of-cycle plan the dialog showed stores that plan on the record and the new entry.
+	 */
+	@Test
+	void aLegacyNotAcceptableRecordMovedToAcceptableKeepsTheShownPlan() throws Exception {
+		UserData admin = admin();
+		String uuid = (String) createdWithPlan(admin, "NOT_ACCEPTABLE", null).get("uuid");
+		VulnAnalysis va = vulnAnalysisRepository.findById(UUID.fromString(uuid)).orElseThrow();
+		Map<String, Object> legacy = new LinkedHashMap<>(va.getRecordData());
+		legacy.remove("patchDisposition");
+		List<Map<String, Object>> entries = new ArrayList<>();
+		for (Object e : (List<?>) legacy.get("analysisHistory")) {
+			@SuppressWarnings("unchecked")
+			Map<String, Object> entry = new LinkedHashMap<>((Map<String, Object>) e);
+			entry.remove("patchDisposition");
+			entries.add(entry);
+		}
+		legacy.put("analysisHistory", entries);
+		va.setRecordData(legacy);
+		vulnAnalysisRepository.save(va);
+		VulnAnalysisData before = storedRecord(UUID.fromString(uuid));
+		assertEquals(null, before.getPatchDisposition());
+		assertEquals(null, before.getAnalysisHistory().get(0).getPatchDisposition());
+		assertFalse(vulnAnalysisRepository.findById(UUID.fromString(uuid)).orElseThrow().getRecordData()
+				.containsKey("patchDisposition"));
+		// a state-only update leaves the plan null (no force without a sent conclusion)
+		assertPlan("NOT_ACCEPTABLE", null, data(updatePlan(admin, uuid), "updateVulnAnalysis"));
+		Map<String, Object> moved = data(updatePlan(admin, uuid, "residualRiskAcceptability", "ACCEPTABLE",
+				"patchDisposition", "OUT_OF_CYCLE"), "updateVulnAnalysis");
+		assertPlan("ACCEPTABLE", "OUT_OF_CYCLE", moved);
+		VulnAnalysisData after = storedRecord(UUID.fromString(uuid));
+		assertEquals(PatchDisposition.OUT_OF_CYCLE, after.getPatchDisposition());
+		assertEquals(3, after.getAnalysisHistory().size());
+	}
+
 	@Test
 	void onlyAWriterOfTheOrganisationChangesTheTypedFields() throws Exception {
 		// (f)
@@ -234,14 +394,21 @@ class VulnAnalysisAssessmentGraphqlIntegrationTest extends AssessmentIntegration
 		UserData member = userOf(org, PermissionType.READ_WRITE, List.of());
 		refusal(update(member, uuid, "riskLevel", "HIGH"));
 		assertEquals(RiskLevel.MEDIUM, storedRecord(record).getRiskLevel());
+		// FDAW-218 T-4: nor the update plan
+		refusal(update(member, uuid, "patchDisposition", "REGULAR_CYCLE"));
+		assertEquals(null, storedRecord(record).getPatchDisposition());
 		UserData otherAdmin = userOf(testInitializer.obtainOrganization(), PermissionType.ADMIN, List.of());
 		refusal(update(otherAdmin, uuid, "riskLevel", "HIGH"));
 		assertEquals(RiskLevel.MEDIUM, storedRecord(record).getRiskLevel());
+		refusal(update(otherAdmin, uuid, "patchDisposition", "REGULAR_CYCLE"));
+		assertEquals(null, storedRecord(record).getPatchDisposition());
 		// the positive control
 		UserData writer = userOf(org, PermissionType.READ_ONLY,
 				List.of(PermissionFunction.FINDING_ANALYSIS_READ, PermissionFunction.FINDING_ANALYSIS_WRITE));
 		Map<String, Object> written = data(update(writer, uuid, "riskLevel", "HIGH"), "updateVulnAnalysis");
 		assertEquals("HIGH", written.get("riskLevel"));
+		data(update(writer, uuid, "patchDisposition", "REGULAR_CYCLE"), "updateVulnAnalysis");
+		assertEquals(PatchDisposition.REGULAR_CYCLE, storedRecord(record).getPatchDisposition());
 		VulnAnalysisData after = storedRecord(record);
 		assertEquals(RiskLevel.HIGH, after.getRiskLevel());
 		assertEquals(AnalysisState.EXPLOITABLE, after.getAnalysisState());

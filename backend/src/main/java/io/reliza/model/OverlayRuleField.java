@@ -4,9 +4,10 @@
 package io.reliza.model;
 
 /**
- * What an overlay rule sets (FDAW-20 3.3); fixed at create. Stored by name. SUPPLIER writes the overlay RULE
- * row; SUPPORT (3.9) writes the component's support row only, never the overlay row.
+ * What an overlay rule sets (FDAW-20 3.3); fixed at create. Stored by name, so the order is free. SUPPLIER and
+ * CLASSIFICATION (3.8) write the overlay RULE row; SUPPORT (3.9) writes the component's support row only, never
+ * the overlay row.
  */
 public enum OverlayRuleField {
-	SUPPLIER, SUPPORT
+	SUPPLIER, CLASSIFICATION, SUPPORT
 }

@@ -4,7 +4,13 @@
 
 package io.reliza.ws;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -33,10 +39,14 @@ import io.reliza.exceptions.SubmissionRefusedException;
 import io.reliza.model.ChangesSinceBuild;
 import io.reliza.model.CheckRerun;
 import io.reliza.model.ComponentData;
+import io.reliza.model.DiscardedDraft;
 import io.reliza.model.FdaDecision;
+import io.reliza.model.FdaDocumentationLevel;
 import io.reliza.model.FdaPremarketSwitch;
 import io.reliza.model.FdaSubmissionType;
 import io.reliza.model.NewVersionReason;
+import io.reliza.model.OrgSubmissionPage;
+import io.reliza.model.OrgSubmissionRow;
 import io.reliza.model.PackageKind;
 import io.reliza.model.ReleaseData;
 import io.reliza.model.ReleaseData.ReleaseUpdateEvent;
@@ -60,6 +70,7 @@ import io.reliza.service.AuthorizationService;
 import io.reliza.service.AuthorizationService.VerifiedProgrammaticKey;
 import io.reliza.service.FdaPremarketGate;
 import io.reliza.service.GetComponentService;
+import io.reliza.service.GetOrganizationService;
 import io.reliza.service.SharedReleaseService;
 import io.reliza.service.SubmissionHook;
 import io.reliza.service.UserService;
@@ -89,6 +100,7 @@ public class SubmissionDataFetcher {
 	@Autowired private AuthorizationService authorizationService;
 	@Autowired private SharedReleaseService sharedReleaseService;
 	@Autowired private GetComponentService getComponentService;
+	@Autowired private GetOrganizationService getOrganizationService;
 
 	@Autowired(required = false)
 	private SubmissionHook hook;
@@ -175,6 +187,72 @@ public class SubmissionDataFetcher {
 		authorizationService.isUserAuthorizedForObjectGraphQL(ud, PermissionFunction.RESOURCE,
 				PermissionScope.COMPONENT, cd.getUuid(), List.of(cd), CallType.READ);
 		return null == hook ? List.of() : hook.listOfComponent(cd.getOrg(), cd.getUuid(), kind, state);
+	}
+
+	static final String ORG_NOT_FOUND = "Organization not found";
+	static final String LIMIT_RANGE = "limit must be between 1 and 200";
+	static final String OFFSET_NEGATIVE = "offset must not be negative";
+	static final int ORG_LIST_MAX_LIMIT = 200;
+
+	/**
+	 * Every package of the organization's releases the caller may read (FDAW-24 3.2, F-24): org membership first
+	 * (a missing organization and one the caller is not in answer the same text), the bounds, then the hook's rows
+	 * filtered by the readable components resolved once, sorted, counted and paged; the names are filled for the
+	 * page rows only. A component the caller cannot read is absent, not refused. Signed-in users only (no key twin).
+	 */
+	@PreAuthorize("isAuthenticated()")
+	@DgsData(parentType = "Query", field = "submissionsOfOrg")
+	public OrgSubmissionPage submissionsOfOrg(@InputArgument("org") UUID org, @InputArgument("kind") PackageKind kind,
+			@InputArgument("limit") Integer limit, @InputArgument("offset") Integer offset) throws RelizaException {
+		return submissionsOfOrg(currentUser(), org, kind, null == limit ? 50 : limit, null == offset ? 0 : offset);
+	}
+
+	OrgSubmissionPage submissionsOfOrg(UserData ud, UUID org, PackageKind kind, int limit, int offset)
+			throws RelizaException {
+		if (null == org || getOrganizationService.getOrganizationData(org).isEmpty()
+				|| (!ud.isGlobalAdmin() && !ud.getOrganizations().contains(org))) {
+			throw new RelizaException(ORG_NOT_FOUND);
+		}
+		if (limit < 1 || limit > ORG_LIST_MAX_LIMIT) throw new RelizaException(LIMIT_RANGE);
+		if (offset < 0) throw new RelizaException(OFFSET_NEGATIVE);
+		if (null == hook) return OrgSubmissionPage.EMPTY;
+		Set<UUID> readable = authorizationService.readableComponentUuids(ud, org);
+		if (null != readable && readable.isEmpty()) return OrgSubmissionPage.EMPTY;
+		List<OrgSubmissionRow> rows = new ArrayList<>(hook.listOfOrg(org, kind).stream()
+				.filter(r -> null == readable || readable.contains(r.component())).toList());
+		rows.sort(ORG_ROW_ORDER);
+		int total = rows.size();
+		List<OrgSubmissionRow> page = offset >= total ? List.of()
+				: rows.subList(offset, Math.min(offset + limit, total));
+		return new OrgSubmissionPage(withNames(page, org), total);
+	}
+
+	/**
+	 * Newest activity first (nulls last), then release, kind name (null last), then the discarded draft's uuid with a
+	 * package row first, so the order never depends on the hook's.
+	 */
+	static final Comparator<OrgSubmissionRow> ORG_ROW_ORDER = Comparator
+			.comparing(OrgSubmissionRow::lastActivity, Comparator.nullsLast(Comparator.reverseOrder()))
+			.thenComparing(OrgSubmissionRow::release, Comparator.nullsLast(Comparator.naturalOrder()))
+			.thenComparing(r -> null == r.kind() ? null : r.kind().name(), Comparator.nullsLast(Comparator.naturalOrder()))
+			.thenComparing(r -> null == r.discarded() ? null : r.discarded().draft(),
+					Comparator.nullsFirst(Comparator.naturalOrder()));
+
+	/** The page rows with their release version and component name and type, from one read of each. */
+	private List<OrgSubmissionRow> withNames(List<OrgSubmissionRow> page, UUID org) {
+		if (page.isEmpty()) return List.of();
+		Map<UUID, ComponentData> components = getComponentService
+				.getListOfComponentData(page.stream().map(OrgSubmissionRow::component).distinct().toList()).stream()
+				.collect(Collectors.toMap(ComponentData::getUuid, Function.identity(), (a, b) -> a));
+		Map<UUID, ReleaseData> releases = sharedReleaseService
+				.getReleaseDataListLight(page.stream().map(OrgSubmissionRow::release).distinct().toList(), org).stream()
+				.collect(Collectors.toMap(ReleaseData::getUuid, Function.identity(), (a, b) -> a));
+		return page.stream().map(r -> {
+			ComponentData cd = components.get(r.component());
+			ReleaseData rd = releases.get(r.release());
+			return r.withNames(null == rd ? null : rd.getVersion(), null == cd ? null : cd.getName(),
+					null == cd ? null : cd.getType());
+		}).toList();
 	}
 
 	@PreAuthorize("isAuthenticated()")
@@ -372,6 +450,42 @@ public class SubmissionDataFetcher {
 	}
 
 	@PreAuthorize("isAuthenticated()")
+	@DgsData(parentType = "Mutation", field = "changeDraftReason")
+	public SubmissionActResult changeDraftReason(@InputArgument("draft") UUID draft,
+			@InputArgument("expectedRevision") Integer expectedRevision,
+			@InputArgument("reasonCategory") NewVersionReason reasonCategory,
+			@InputArgument("reasonText") String reasonText) throws RelizaException {
+		return changeDraftReason(currentUser(), draft, expectedRevision, reasonCategory, reasonText);
+	}
+
+	/** FDAW-173 3.2: as {@link #returnDraftToEditing}: a signed-in user with WRITE on the draft's component, then the hook. */
+	SubmissionActResult changeDraftReason(UserData ud, UUID draft, int expectedRevision, NewVersionReason reasonCategory,
+			String reasonText) throws RelizaException {
+		if (null == hook) throw new SubmissionRefusedException(SubmissionRefusal.EDITION_UNSUPPORTED, null, PRO_ONLY);
+		SubmissionDraftData d = writableDraft(ud, draft);
+		refuseWhileOff(d.getOrg(), d.getRelease());
+		return hook.changeDraftReason(d.getUuid(), expectedRevision, reasonCategory, reasonText,
+				WhoUpdated.getWhoUpdated(ud));
+	}
+
+	@PreAuthorize("isAuthenticated()")
+	@DgsData(parentType = "Mutation", field = "changeDraftDocumentationLevel")
+	public SubmissionActResult changeDraftDocumentationLevel(@InputArgument("draft") UUID draft,
+			@InputArgument("expectedRevision") Integer expectedRevision,
+			@InputArgument("documentationLevel") FdaDocumentationLevel documentationLevel) throws RelizaException {
+		return changeDraftDocumentationLevel(currentUser(), draft, expectedRevision, documentationLevel);
+	}
+
+	/** FDAW-230 3.2: as {@link #changeDraftReason}: a signed-in user with WRITE on the draft's component, then the hook. */
+	SubmissionActResult changeDraftDocumentationLevel(UserData ud, UUID draft, int expectedRevision,
+			FdaDocumentationLevel level) throws RelizaException {
+		if (null == hook) throw new SubmissionRefusedException(SubmissionRefusal.EDITION_UNSUPPORTED, null, PRO_ONLY);
+		SubmissionDraftData d = writableDraft(ud, draft);
+		refuseWhileOff(d.getOrg(), d.getRelease());
+		return hook.changeDraftDocumentationLevel(d.getUuid(), expectedRevision, level, WhoUpdated.getWhoUpdated(ud));
+	}
+
+	@PreAuthorize("isAuthenticated()")
 	@DgsData(parentType = "Mutation", field = "cancelSubmission")
 	public SubmissionActResult cancelSubmission(@InputArgument("submission") UUID submission,
 			@InputArgument("reason") String reason) throws RelizaException {
@@ -531,6 +645,20 @@ public class SubmissionDataFetcher {
 	List<SubmissionDraftData> draftsOf(ReleaseData rd) {
 		if (null == hook || null == rd || !signedInUser()) return List.of();
 		return hook.listDraftsOfRelease(rd.getOrg(), rd.getUuid());
+	}
+
+	/**
+	 * The release's discarded drafts with their acts (FDAW-1 F-4, FDAW-24 3.3), for a signed-in user only, as
+	 * {@link #draftsOf}: a key is told nothing of a draft, and the hook is not asked.
+	 */
+	@DgsData(parentType = "Release", field = "discardedDrafts")
+	public List<DiscardedDraft> discardedDraftsOfReleaseField(DgsDataFetchingEnvironment dfe) {
+		return discardedDraftsOf(dfe.<ReleaseData>getSource());
+	}
+
+	List<DiscardedDraft> discardedDraftsOf(ReleaseData rd) {
+		if (null == hook || null == rd || !signedInUser()) return List.of();
+		return hook.discardedDraftsOfRelease(rd);
 	}
 
 	/** The release's update events; for anyone but a signed-in user, without a draft's own. */

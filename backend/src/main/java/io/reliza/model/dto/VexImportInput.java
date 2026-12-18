@@ -7,6 +7,7 @@ import java.util.UUID;
 
 import io.reliza.model.AnalysisScope;
 import io.reliza.model.ImportMode;
+import io.reliza.model.DiscoveryMethod;
 import io.reliza.model.IssuerClass;
 import io.reliza.model.SourceFormat;
 import lombok.Data;
@@ -43,4 +44,9 @@ public class VexImportInput {
     private ImportMode vexImportMode;
     /** User-supplied override for the derived issuerClass; when non-null, replaces the heuristic. */
     private IssuerClass userIssuerClassOverride;
+    /**
+     * FDAW-211 / FDAW-175 3.3: the discovery method the importing person chose, written on the proposals of a
+     * non-SELF statement (and of a SELF statement that states none); null on the artifact upload and upstream paths.
+     */
+    private DiscoveryMethod discoveryMethod;
 }

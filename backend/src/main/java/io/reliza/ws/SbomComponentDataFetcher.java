@@ -79,6 +79,8 @@ import io.reliza.model.SupportAttestationRequest;
 import io.reliza.model.SupportBulkAct;
 import io.reliza.model.SupportBulkResult;
 import io.reliza.model.SupportBulkSelector;
+import io.reliza.model.SupportGapFilter;
+import io.reliza.model.SupportGaps;
 import io.reliza.model.SupportBulkSelectorForm;
 import io.reliza.model.SupportData;
 import io.reliza.model.SupportMilestoneFact;
@@ -91,19 +93,23 @@ import io.reliza.model.UserData;
 import io.reliza.model.UserPermission.PermissionFunction;
 import io.reliza.model.UserPermission.PermissionScope;
 import io.reliza.model.VulnerabilityRecordData;
+import io.reliza.model.WhoUpdated;
 import io.reliza.model.VulnerabilityRecordData.AffectedRange;
 import io.reliza.model.dto.CveSearchResultDto.ComponentWithBranches;
 import io.reliza.model.dto.ReleaseMetricsDto;
 import io.reliza.model.dto.ReleaseMetricsDto.VulnerabilityDto;
 import io.reliza.repositories.SbomComponentOverlayRepository;
 import io.reliza.service.AuthorizationService;
+import io.reliza.service.ComponentDocumentValues;
 import io.reliza.service.FindingPurlBridge;
 import io.reliza.service.FindingPurlBridge.ComponentIndex;
 import io.reliza.service.FixTargetResolver;
 import io.reliza.service.GetComponentService;
 import io.reliza.service.GetOrganizationService;
+import io.reliza.service.ReleaseService;
 import io.reliza.service.RiskSummaryCalculator;
 import io.reliza.service.SbomComponentService;
+import io.reliza.service.SupportGapService;
 import io.reliza.service.SupportInjectionService;
 import io.reliza.service.SbomComponentService.ComponentPurlToSbom;
 import io.reliza.service.SbomComponentService.SbomComponentSearchQuery;
@@ -148,6 +154,9 @@ public class SbomComponentDataFetcher {
 	private SbomComponentService sbomComponentService;
 
 	@Autowired
+	private SupportGapService supportGapService;
+
+	@Autowired
 	private GetOrganizationService getOrganizationService;
 
 	@Autowired
@@ -158,6 +167,9 @@ public class SbomComponentDataFetcher {
 
 	@Autowired
 	private SbomComponentOverlayRepository sbomComponentOverlayRepository;
+
+	@Autowired
+	private ReleaseService releaseService;
 
 	/**
 	 * Per-request graph state shared across all field resolvers below via DGS
@@ -195,7 +207,50 @@ public class SbomComponentDataFetcher {
 			// The MANUAL overlays of the loaded components by key, one read per response (FDAW-15 3.7).
 			Map<String, SbomComponentOverlay> overlayByKey,
 			// The RULE overlays of the same read (FDAW-20 3.5).
-			Map<String, SbomComponentOverlay> ruleOverlayByKey) {}
+			Map<String, SbomComponentOverlay> ruleOverlayByKey,
+			// The release's merged document's values by row key, read once on first use (FDAW-266 3.2.1).
+			DocumentValuesMemo documentValues) {}
+
+	/** Reads a map of document values once, on first use; the reader fails with what it throws. */
+	@FunctionalInterface
+	interface DocumentValuesReader {
+		Map<String, ComponentDocumentValues> read() throws Exception;
+	}
+
+	/**
+	 * The release's document values for the request (FDAW-266 3.2.1): read on the first {@code documentValues}
+	 * selection and kept, so a query that selects none reads no document and one that selects it on many rows
+	 * reads it once. Null after a failed read, which is logged.
+	 */
+	static final class DocumentValuesMemo {
+
+		private final DocumentValuesReader reader;
+		private boolean read;
+		private Map<String, ComponentDocumentValues> values;
+
+		DocumentValuesMemo(DocumentValuesReader reader) {
+			this.reader = reader;
+		}
+
+		synchronized Map<String, ComponentDocumentValues> get() {
+			if (!read) {
+				read = true;
+				try {
+					values = reader.read();
+				} catch (Exception e) {
+					log.warn("Reading the release document's values failed: {}", e.getMessage(), e);
+					values = null;
+				}
+			}
+			return values;
+		}
+	}
+
+	/** The memo of {@code ord}'s document values, read as {@code caller}; nothing is read until a selection asks. */
+	private DocumentValuesMemo documentValuesOf(Optional<ReleaseData> ord, UserData caller) {
+		return new DocumentValuesMemo(() -> ord.isEmpty() ? Map.of()
+				: releaseService.documentValuesOf(ord.get(), WhoUpdated.getWhoUpdated(caller)));
+	}
 
 	/** The overlay rows of components by key, split by provenance (FDAW-20 3.5). */
 	record OverlayRows(Map<String, SbomComponentOverlay> manual, Map<String, SbomComponentOverlay> rule) {}
@@ -292,8 +347,8 @@ public class SbomComponentDataFetcher {
 	 * downstream field resolvers are O(1) lookups instead of N+1 queries.
 	 */
 	private ReleaseGraphLoad loadReleaseGraph(UUID releaseUuid, UUID orgUuid, DeviceLifecycle deviceLifecycle,
-			List<VulnerabilityDto> releaseFindings) {
-		return loadReleaseGraph(releaseUuid, orgUuid, deviceLifecycle, null, null, releaseFindings);
+			List<VulnerabilityDto> releaseFindings, DocumentValuesMemo documentValues) {
+		return loadReleaseGraph(releaseUuid, orgUuid, deviceLifecycle, null, null, releaseFindings, documentValues);
 	}
 
 	/** The release's vulnerability finding rows, as its stored metrics hold them; empty when none. */
@@ -316,10 +371,12 @@ public class SbomComponentDataFetcher {
 	 * @param preResolved artifact rows the caller already resolved, to avoid resolving the
 	 *        release a second time; null to resolve here.
 	 * @param releaseFindings the release's vulnerability finding rows, for the findings fields
+	 * @param documentValues the release's document values, for the {@code documentValues} field
 	 */
 	private ReleaseGraphLoad loadReleaseGraph(UUID releaseUuid, UUID orgUuid,
 			DeviceLifecycle deviceLifecycle, Set<UUID> restrictTo,
-			List<ArtifactSbomComponent> preResolved, List<VulnerabilityDto> releaseFindings) {
+			List<ArtifactSbomComponent> preResolved, List<VulnerabilityDto> releaseFindings,
+			DocumentValuesMemo documentValues) {
 		List<ReleaseSbomComponent> rows =
 				sbomComponentService.listReleaseSbomComponents(releaseUuid, restrictTo, preResolved);
 
@@ -373,7 +430,7 @@ public class SbomComponentDataFetcher {
 				rowByComponentUuid, componentByUuid, supportByComponentUuid, forwardEdgesBySource, deviceLifecycle,
 				orgUuid, releaseUuid, new ReleaseComponentFindings(rowByComponentUuid, componentByUuid, releaseFindings),
 				asserterNames(supportByComponentUuid.values(), overlays.manual().values()), overlays.manual(),
-				overlays.rule());
+				overlays.rule(), documentValues);
 		List<Map<String, Object>> dtos = rows.stream()
 				.map(SbomComponentDataFetcher::toDto)
 				.toList();
@@ -393,7 +450,8 @@ public class SbomComponentDataFetcher {
 				releaseUuid, Collections.singletonList(ro), CallType.READ);
 
 		UUID orgUuid = ord.map(ReleaseData::getOrg).orElse(null);
-		ReleaseGraphLoad load = loadReleaseGraph(releaseUuid, orgUuid, deviceLifecycleFor(ord), findingsOf(ord));
+		ReleaseGraphLoad load = loadReleaseGraph(releaseUuid, orgUuid, deviceLifecycleFor(ord), findingsOf(ord),
+				documentValuesOf(ord, oud.get()));
 		return DataFetcherResult.<List<Map<String, Object>>>newResult()
 				.data(load.dtos())
 				.localContext(load.ctx())
@@ -422,7 +480,10 @@ public class SbomComponentDataFetcher {
 			@InputArgument("attestation") SupportAttestationFilter attestation,
 			@InputArgument("search") String search,
 			@InputArgument("limit") Integer limit,
-			@InputArgument("after") UUID after) throws RelizaException {
+			@InputArgument("after") UUID after,
+			@InputArgument("gap") Map<String, Object> gap) throws RelizaException {
+		// FDAW-22 3.4: the gap filter's member rule, checked before any read; absent, the page is unchanged
+		SupportGapFilter gapFilter = null == gap ? null : gapFilterOf(gap);
 		JwtAuthenticationToken auth = (JwtAuthenticationToken) SecurityContextHolder.getContext().getAuthentication();
 		var oud = userService.getUserDataByAuth(auth);
 		Optional<ReleaseData> ord = sharedReleaseService.getReleaseData(releaseUuid);
@@ -439,14 +500,14 @@ public class SbomComponentDataFetcher {
 		}
 		SbomComponentPage page = sbomComponentService.listReleaseSbomComponentPage(
 				orgUuid, releaseUuid, attestation, search,
-				null == limit ? DEFAULT_PAGE_LIMIT : limit, after);
+				null == limit ? DEFAULT_PAGE_LIMIT : limit, after, gapFilter);
 
 		// LinkedHashSet, not the list: the restriction is a membership test, but the ORDER
 		// comes from the SQL and has to be reimposed on the merged rows below, which come
 		// back grouped by a map rather than in query order.
 		Set<UUID> pageIds = new LinkedHashSet<>(page.componentUuids());
 		ReleaseGraphLoad load = loadReleaseGraph(releaseUuid, orgUuid, deviceLifecycleFor(ord), pageIds,
-				page.resolvedArtifactRows(), findingsOf(ord));
+				page.resolvedArtifactRows(), findingsOf(ord), documentValuesOf(ord, oud.get()));
 		Map<UUID, Map<String, Object>> dtoByComponent = new HashMap<>();
 		for (Map<String, Object> dto : load.dtos()) {
 			dtoByComponent.put((UUID) dto.get("sbomComponentUuid"), dto);
@@ -461,6 +522,36 @@ public class SbomComponentDataFetcher {
 						page.hasMore()))
 				.localContext(load.ctx())
 				.build();
+	}
+
+	/** A {@code SupportGapFilterInput}, validated with the 3.7 texts (FDAW-22 3.4). */
+	static SupportGapFilter gapFilterOf(Map<String, Object> input) throws RelizaException {
+		try {
+			return SupportGapFilter.validated(input);
+		} catch (IllegalArgumentException e) {
+			throw new RelizaException(e.getMessage());
+		}
+	}
+
+	/**
+	 * The gap editor's read (FDAW-22 3.3, 3.5): per fact, the total, the filled count by source and the missing
+	 * count by ecosystem and namespace. Gated exactly as {@code getReleaseSbomComponentsPage}: RESOURCE READ on
+	 * the RELEASE loaded by uuid, the organisation taken from the loaded release, never from the caller; an
+	 * unknown release is refused as the page refuses it. Nothing is written.
+	 */
+	@PreAuthorize("isAuthenticated()")
+	@DgsData(parentType = "Query", field = "releaseSupportGaps")
+	public SupportGaps releaseSupportGaps(@InputArgument("releaseUuid") UUID releaseUuid) throws RelizaException {
+		JwtAuthenticationToken auth = (JwtAuthenticationToken) SecurityContextHolder.getContext().getAuthentication();
+		var oud = userService.getUserDataByAuth(auth);
+		Optional<ReleaseData> ord = sharedReleaseService.getReleaseData(releaseUuid);
+		RelizaObject ro = ord.isPresent() ? ord.get() : null;
+		authorizationService.isUserAuthorizedForObjectGraphQL(
+				oud.get(), PermissionFunction.RESOURCE, PermissionScope.RELEASE,
+				releaseUuid, Collections.singletonList(ro), CallType.READ);
+		UUID orgUuid = ord.map(ReleaseData::getOrg).orElse(null);
+		if (null == orgUuid) return SupportGapService.emptyGaps(releaseUuid);
+		return supportGapService.summarise(orgUuid, releaseUuid);
 	}
 
 	/** Default page size when the caller does not ask. */
@@ -509,7 +600,8 @@ public class SbomComponentDataFetcher {
 				releaseUuid, Collections.singletonList(ro), CallType.READ);
 
 		UUID orgUuid = ord.map(ReleaseData::getOrg).orElse(null);
-		ReleaseGraphLoad load = loadReleaseGraph(releaseUuid, orgUuid, deviceLifecycleFor(ord), findingsOf(ord));
+		ReleaseGraphLoad load = loadReleaseGraph(releaseUuid, orgUuid, deviceLifecycleFor(ord), findingsOf(ord),
+				documentValuesOf(ord, oud.get()));
 		ReleaseSbomComponent target = load.ctx().rowByComponentUuid().get(sbomComponentUuid);
 		if (target == null) {
 			return DataFetcherResult.<Map<String, Object>>newResult()
@@ -1254,6 +1346,28 @@ public class SbomComponentDataFetcher {
 	}
 
 	/**
+	 * FDAW-266 3.2.1: what the release's own merged document states for this component, before the overlay seam:
+	 * the distinct licences, supplier names and descriptions of the nodes that resolve to its row, as the overlay
+	 * injector resolves them. Gated by the parent query (RELEASE READ on the release) and read from that release's
+	 * document only, once per request. Empty lists when no node resolves to the row or its nodes state none; null
+	 * outside the release component queries, and when the document read failed.
+	 */
+	@DgsData(parentType = "ReleaseSbomComponent", field = "documentValues")
+	public Map<String, Object> getDocumentValues(DgsDataFetchingEnvironment dfe) {
+		UUID componentUuid = extractUuid(dfe.getSource(), "sbomComponentUuid");
+		if (!(dfe.getLocalContext() instanceof ReleaseGraphContext ctx) || componentUuid == null
+				|| ctx.documentValues() == null) {
+			return null;
+		}
+		Map<String, ComponentDocumentValues> byKey = ctx.documentValues().get();
+		if (byKey == null) return null;
+		SbomComponent component = ctx.componentByUuid().get(componentUuid);
+		ComponentDocumentValues values = component == null || component.getCanonicalPurl() == null ? null
+				: byKey.get(component.getCanonicalPurl());
+		return (values == null ? ComponentDocumentValues.NONE : values).toDto();
+	}
+
+	/**
 	 * {@code riskSummary} of this component's findings, as {@code DependencyTrackMetrics}
 	 * has it for the release's. Null outside a release query and when a record read failed.
 	 */
@@ -1482,6 +1596,8 @@ public class SbomComponentDataFetcher {
 		dto.put("assessmentSource", support == null || support.assessmentSource() == null ? null
 				: support.assessmentSource().name());
 		dto.put("supportBulkAct", support == null ? null : support.bulkAct());
+		// FDAW-21 3.4: the SUPPORT rule whose pass wrote the level, with the name it had then (the addendum Source cell).
+		dto.put("supportRule", support == null || support.rule() == null ? null : toRuleRefDto(support.rule()));
 		dto.put("endOfSupportUnknown", support == null ? null
 				: toUnknownDto(support.endOfSupportUnknown(), JustifiedUnknownField.END_OF_SUPPORT, asserterNames));
 		dto.put("justification", support == null ? null : support.justification());
@@ -1532,6 +1648,7 @@ public class SbomComponentDataFetcher {
 		dto.put("assertedByName", null == d.assertedBy() ? null : asserterNames.get(d.assertedBy()));
 		dto.put("assertedAt", d.assertedAt());
 		dto.put("supplierBulkAct", d.supplierBulkAct());
+		dto.put("classification", null == d.classification() ? null : d.classification().name());
 		dto.put("rules", null == d.rules() ? null : d.rules().stream().map(SbomComponentDataFetcher::toRuleRefDto)
 				.toList());
 		return dto;

@@ -22,6 +22,7 @@ import com.netflix.graphql.dgs.InputArgument;
 
 import io.reliza.common.CommonVariables.CallType;
 import io.reliza.common.InputConversion;
+import io.reliza.common.PermissionInputs;
 import io.reliza.common.Utils;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.model.UserPermission.PermissionFunction;
@@ -97,25 +98,27 @@ public class UserGroupDataFetcher {
 		UpdateUserGroupDto userGroupInput = InputConversion.convert(userGroupInputMap, UpdateUserGroupDto.class, "userGroup");
 		UUID groupUuid = userGroupInput.getGroupId();
 
-		Optional<UserGroupData> ugd = userGroupService.getUserGroupData(groupUuid);
-		RelizaObject ro = ugd.isPresent() ? ugd.get() : null;
+		// FDAW-262: a group uuid that names nothing answers like one the caller cannot administer
+		UserGroupData group = UnknownObjectRefusal.requireFound(userGroupService.getUserGroupData(groupUuid), oud.get(),
+				authorizationService, CallType.ADMIN, UnknownObjectRefusal.USER_GROUP_NOT_FOUND, "updateUserGroup", groupUuid);
+		authorizationService.isUserAuthorizedForObjectGraphQL(oud.get(), PermissionFunction.RESOURCE, PermissionScope.ORGANIZATION,
+				group.getOrg(), List.of(group), CallType.ADMIN);
+		PermissionInputs.requireCompleteGroup(userGroupInput.getPermissions(), group.getOrg(), "userGroup.permissions");
 
-		authorizationService.isUserAuthorizedForObjectGraphQL(oud.get(), PermissionFunction.RESOURCE, PermissionScope.ORGANIZATION, ro != null ? ro.getOrg() : null, List.of(ro), CallType.ADMIN);
-
-		validateUsersInOrganization(userGroupInput.getUsers(), ugd.get().getOrg(), groupUuid);
-		validateUsersInOrganization(userGroupInput.getManualUsers(), ugd.get().getOrg(), groupUuid);
+		validateUsersInOrganization(userGroupInput.getUsers(), group.getOrg(), groupUuid);
+		validateUsersInOrganization(userGroupInput.getManualUsers(), group.getOrg(), groupUuid);
 		// Team-member roles / external members are sanitized and validated inside
 		// UserGroupService.updateUserGroupComprehensive, so every caller of that
 		// service method is held to the same invariant, not just this fetcher.
 
 		if (null != userGroupInput.getPermissions()) {
 			for (var p : userGroupInput.getPermissions()) {
-				if (null != p) authorizationService.assertGrantObjectExists(ugd.get().getOrg(), p.getScope(), p.getObjectId());
+				if (null != p) authorizationService.assertGrantObjectExists(group.getOrg(), p.getScope(), p.getObjectId());
 			}
 		}
 
 		var approvals = userGroupInput.getApprovals();
-		OrganizationData od = getOrganizationService.getOrganizationData(ugd.get().getOrg()).get();
+		OrganizationData od = getOrganizationService.getOrganizationData(group.getOrg()).get();
 		
 		if (null != approvals && !approvals.isEmpty()) {
 			if (!Utils.isSanitizedApprovalsSent(approvals, od)) {

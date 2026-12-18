@@ -48,7 +48,8 @@ import io.reliza.service.SbomOverlayRuleService;
 /**
  * FDAW-20 row 14 (REQ-8): the rule verbs gate ORGANIZATION WRITE on the loaded rule's organization and the list
  * ORGANIZATION READ, over the real schema; {@code SbomComponent.overlay} is the MANUAL row and {@code ruleOverlay}
- * the RULE row on the mutation answer and in the release graph alike.
+ * the RULE row on the mutation answer and in the release graph alike. FDAW-20 row 25 (FDAW-59, REQ-9): a
+ * CLASSIFICATION rule over the same verbs and gate.
  */
 class SbomOverlayRuleGraphqlIntegrationTest extends SbomScoreGraphqlTestBase {
 
@@ -160,6 +161,7 @@ class SbomOverlayRuleGraphqlIntegrationTest extends SbomScoreGraphqlTestBase {
 			refused(as(user, CREATE, vars("org", org.toString(), "r", rule("other", "RuleCo"))), GATE);
 			refused(as(user, UPDATE, vars("u", id, "v", 1, "r", rule("kept", "Changed"))), GATE);
 			refused(as(user, STATUS, vars("u", id, "v", 1, "s", "DISABLED")), GATE);
+			refused(as(user, CREATE, vars("org", org.toString(), "r", classificationRule("dev", "DEV"))), GATE);
 		}
 		assertEquals(1, rules(org));
 		assertEquals(1, ruleService.find(UUID.fromString(id)).orElseThrow().getVersion());
@@ -186,6 +188,57 @@ class SbomOverlayRuleGraphqlIntegrationTest extends SbomScoreGraphqlTestBase {
 		refused(as(u.outsider(), UPDATE, vars("u", UUID.randomUUID().toString(), "v", 1, "r", rule("x", "RuleCo"))),
 				"rule not found");
 		refused(as(u.reader(), STATUS, vars("u", UUID.randomUUID().toString(), "v", 1, "s", "DISABLED")), "rule not found");
+	}
+
+	private static final String CLASSIFY = "mutation($org: ID!, $r: SbomOverlayRuleInput!) {"
+			+ " createSbomOverlayRule(orgUuid: $org, rule: $r) { uuid version field classification supplier } }";
+	private static final String RECLASSIFY = "mutation($u: ID!, $v: Int!, $r: SbomOverlayRuleInput!) {"
+			+ " updateSbomOverlayRule(ruleUuid: $u, version: $v, rule: $r) { uuid version classification } }";
+
+	private static Map<String, Object> classificationRule(String name, String classification) {
+		Map<String, Object> r = vars("name", name, "field", "CLASSIFICATION", "matcher", vars("form", "TYPE", "type", "npm"));
+		if (null != classification) r.put("classification", classification);
+		return r;
+	}
+
+	@Test
+	void aClassificationRuleReadsBackAndAValueChangeMovesItsValueDate() throws Exception {
+		Users u = users();
+		UUID org = u.f().org().getUuid();
+		ExecutionResult r = as(u.writer(), CLASSIFY, vars("org", org.toString(), "r", classificationRule("dev-tools", "DEV")));
+		passed(r);
+		Map<?, ?> rule = (Map<?, ?>) fieldOf(r, "createSbomOverlayRule");
+		assertEquals("CLASSIFICATION", rule.get("field"));
+		assertEquals("DEV", rule.get("classification"));
+		assertNull(rule.get("supplier"));
+		UUID id = UUID.fromString((String) rule.get("uuid"));
+		Instant created = ruleService.find(id).orElseThrow().getValueChangedDate().toInstant();
+
+		passed(as(u.writer(), RECLASSIFY, vars("u", id.toString(), "v", 1, "r", classificationRule("dev-renamed", "DEV"))));
+		SbomOverlayRule renamed = ruleService.find(id).orElseThrow();
+		assertEquals(2, renamed.getVersion());
+		assertEquals(created, renamed.getValueChangedDate().toInstant(), "a rename alone moves the version only");
+
+		ExecutionResult changed = as(u.writer(), RECLASSIFY, vars("u", id.toString(), "v", 2, "r",
+				classificationRule("dev-renamed", "RUNTIME")));
+		passed(changed);
+		assertEquals("RUNTIME", ((Map<?, ?>) fieldOf(changed, "updateSbomOverlayRule")).get("classification"));
+		SbomOverlayRule reclassified = ruleService.find(id).orElseThrow();
+		assertEquals(3, reclassified.getVersion());
+		assertTrue(reclassified.getValueChangedDate().toInstant().isAfter(created), "DEV to RUNTIME moves the value date");
+	}
+
+	@Test
+	void aClassificationRuleWithoutAClassificationIsRefusedAndCreatesNothing() throws Exception {
+		Users u = users();
+		UUID org = u.f().org().getUuid();
+		refused(as(u.writer(), CLASSIFY, vars("org", org.toString(), "r", classificationRule("none", null))),
+				"a CLASSIFICATION rule needs a classification");
+		Map<String, Object> withSupplier = classificationRule("both", "DEV");
+		withSupplier.put("supplier", "Acme");
+		refused(as(u.writer(), CLASSIFY, vars("org", org.toString(), "r", withSupplier)),
+				"a CLASSIFICATION rule sets classification and nothing else");
+		assertEquals(0, rules(org));
 	}
 
 	@Test

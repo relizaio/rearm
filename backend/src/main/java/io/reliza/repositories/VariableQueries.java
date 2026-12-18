@@ -1583,6 +1583,35 @@ class VariableQueries {
 				)
 			""";
 
+	// FDAW-226 3.2: the earliest attributedAt (decimal epoch seconds as stored, numeric so nothing is rounded before
+	// Java) of one finding (exact purl and vulnId) in the metrics of a release of the component (the device: every
+	// branch). The GIN on rearm.vuln_ids(metrics) selects the rows, the exact containment filters them (TPF-131).
+	protected static final String EARLIEST_VULN_ATTRIBUTION_IN_COMPONENT = """
+			SELECT min(cast(vuln->>'attributedAt' as numeric)) FROM rearm.releases r,
+				jsonb_array_elements(r.metrics->'vulnerabilityDetails') AS vuln
+				WHERE r.record_data->>'org' = :orgUuidAsString
+				AND r.record_data->>'component' = :componentUuidAsString
+				AND r.metrics IS NOT NULL
+				AND rearm.vuln_ids(r.metrics) @> ARRAY[cast(:findingId as text)]
+				AND r.metrics->'vulnerabilityDetails' @> jsonb_build_array(
+					jsonb_build_object('purl', cast(:location as text), 'vulnId', cast(:findingId as text)))
+				AND vuln->>'purl' = :location AND vuln->>'vulnId' = :findingId
+				AND vuln->>'attributedAt' IS NOT NULL
+			""";
+
+	// FDAW-226 3.2: EARLIEST_VULN_ATTRIBUTION_IN_COMPONENT over every release of the org (ORG and RESOURCE_GROUP records).
+	protected static final String EARLIEST_VULN_ATTRIBUTION_IN_ORG = """
+			SELECT min(cast(vuln->>'attributedAt' as numeric)) FROM rearm.releases r,
+				jsonb_array_elements(r.metrics->'vulnerabilityDetails') AS vuln
+				WHERE r.record_data->>'org' = :orgUuidAsString
+				AND r.metrics IS NOT NULL
+				AND rearm.vuln_ids(r.metrics) @> ARRAY[cast(:findingId as text)]
+				AND r.metrics->'vulnerabilityDetails' @> jsonb_build_array(
+					jsonb_build_object('purl', cast(:location as text), 'vulnId', cast(:findingId as text)))
+				AND vuln->>'purl' = :location AND vuln->>'vulnId' = :findingId
+				AND vuln->>'attributedAt' IS NOT NULL
+			""";
+
 	// TPF-131: FIND_RELEASES_WITH_VULNERABILITY with the branch predicate.
 	protected static final String FIND_RELEASES_WITH_VULNERABILITY_IN_BRANCH = """
 			SELECT uuid FROM rearm.releases
@@ -2288,6 +2317,27 @@ class VariableQueries {
 				LIMIT :limit
 			""";
 
+	// FDAW-226 3.2: the earliest receipt (created_date, as epoch seconds with microseconds) of a VEX statement proposal
+	// of the org about one finding at one location, whatever its state, status and scope, by the stored issuer class
+	// (the class the trust gate decided; userIssuerClassOverride is never read). A proposal stored without a class
+	// counts as a supplier's (VexTrustGate reads null as VENDOR).
+	protected static final String EARLIEST_SUPPLIER_VEX_PROPOSAL = """
+			SELECT extract(epoch FROM min(created_date)) FROM rearm.vex_statement_proposals
+				WHERE record_data->>'org' = :orgUuidAsString
+				AND record_data->>'findingId' = :findingId
+				AND record_data->>'location' = :location
+				AND (record_data->>'issuerClass' IS NULL OR record_data->>'issuerClass' = 'VENDOR')
+			""";
+
+	// FDAW-226 3.2: EARLIEST_SUPPLIER_VEX_PROPOSAL for the organization's own (SELF) statements.
+	protected static final String EARLIEST_OWN_VEX_PROPOSAL = """
+			SELECT extract(epoch FROM min(created_date)) FROM rearm.vex_statement_proposals
+				WHERE record_data->>'org' = :orgUuidAsString
+				AND record_data->>'findingId' = :findingId
+				AND record_data->>'location' = :location
+				AND record_data->>'issuerClass' = 'SELF'
+			""";
+
 	protected static final String FIND_VEX_PROPOSAL_BY_ORG = """
 			SELECT * FROM rearm.vex_statement_proposals
 				WHERE record_data->>'org' = :orgUuidAsString
@@ -2323,6 +2373,7 @@ class VariableQueries {
 				AND record_data->>'scope' = :scope
 				AND record_data->>'scopeUuid' = :scopeUuidAsString
 				AND record_data->>'location' IS NOT DISTINCT FROM CAST(:location AS text)
+				AND record_data->>'findingId' IS NOT DISTINCT FROM CAST(:findingId AS text)
 				ORDER BY uuid
 			""";
 

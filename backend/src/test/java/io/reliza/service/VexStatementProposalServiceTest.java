@@ -31,6 +31,8 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import io.reliza.exceptions.RelizaException;
+import io.reliza.model.AssessmentFields;
+import io.reliza.model.ImportedFrom;
 import io.reliza.model.AnalysisJustification;
 import io.reliza.model.AnalysisScope;
 import io.reliza.model.AnalysisState;
@@ -75,6 +77,7 @@ class VexStatementProposalServiceTest {
         getSourceCodeEntryService = mock(GetSourceCodeEntryService.class);
         variantService = mock(VariantService.class);
         svc = new VexStatementProposalService(repo);
+        svc.getOrganizationService = mock(GetOrganizationService.class);
         svc.auditService = audit;
         svc.vulnAnalysisService = vulnService;
         svc.conditionalPredicate = new ConditionalMitigationPredicate();
@@ -295,7 +298,7 @@ class VexStatementProposalServiceTest {
         VexStatementProposalData d = newProposal();
         VexStatementProposal earlier = row(newProposal(), ProposalStatus.PENDING);
         when(repo.findForDedupeAtLocation(d.getOrg().toString(), d.getSourceArtifact().toString(), "h1",
-                AnalysisScope.RELEASE.name(), d.getScopeUuid().toString(), d.getLocation()))
+                AnalysisScope.RELEASE.name(), d.getScopeUuid().toString(), d.getLocation(), d.getFindingId()))
             .thenReturn(List.of(earlier));
         when(repo.findByIdWriteLocked(earlier.getUuid())).thenReturn(Optional.of(earlier));
         when(repo.findById(any(UUID.class))).thenReturn(Optional.empty());
@@ -330,7 +333,8 @@ class VexStatementProposalServiceTest {
         UUID createdAnalysisUuid = UUID.randomUUID();
         VulnAnalysisData createdAnalysis = mock(VulnAnalysisData.class);
         when(createdAnalysis.getUuid()).thenReturn(createdAnalysisUuid);
-        when(vulnService.createVulnAnalysis(any(CreateVulnAnalysisDto.class), any(WhoUpdated.class)))
+        when(vulnService.createVulnAnalysis(any(CreateVulnAnalysisDto.class), any(WhoUpdated.class),
+                any(ImportedFrom.class)))
             .thenReturn(createdAnalysis);
 
         VexStatementProposalData out = svc.accept(d.getUuid(), WhoUpdated.getTestWhoUpdated());
@@ -338,7 +342,9 @@ class VexStatementProposalServiceTest {
         assertEquals(ProposalStatus.ACCEPTED, out.getStatus());
         assertEquals(createdAnalysisUuid, out.getTargetVulnAnalysis());
         assertNotNull(out.getActedAt());
-        verify(vulnService).createVulnAnalysis(any(CreateVulnAnalysisDto.class), any(WhoUpdated.class));
+        // FDAW-211: the import's create records where the entry came from (the proposal and its artifact).
+        verify(vulnService).createVulnAnalysis(any(CreateVulnAnalysisDto.class), any(WhoUpdated.class),
+            eq(new ImportedFrom(d.getUuid(), d.getSourceArtifact())));
     }
 
     @Test
@@ -374,7 +380,10 @@ class VexStatementProposalServiceTest {
         assertNotNull(out.getMitigationAttestation()); // attestation linked
         assertNull(out.getTargetVulnAnalysis()); // deferred -- VulnAnalysis NOT written yet
         verify(vulnService, never()).createVulnAnalysis(any(), any());
+        verify(vulnService, never()).createVulnAnalysis(any(), any(), any(ImportedFrom.class));
         verify(vulnService, never()).updateAnalysisState(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+        verify(vulnService, never()).updateAnalysisState(any(), any(), any(), any(), any(), any(), any(), any(), any(),
+            any(AssessmentFields.class), any(ImportedFrom.class), any());
     }
 
     @Test
@@ -400,7 +409,10 @@ class VexStatementProposalServiceTest {
         assertEquals(true, ex.getMessage().startsWith("Severity is required"));
         // VulnAnalysis must not have been mutated.
         verify(vulnService, never()).createVulnAnalysis(any(), any());
+        verify(vulnService, never()).createVulnAnalysis(any(), any(), any(ImportedFrom.class));
         verify(vulnService, never()).updateAnalysisState(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+        verify(vulnService, never()).updateAnalysisState(any(), any(), any(), any(), any(), any(), any(), any(), any(),
+            any(AssessmentFields.class), any(ImportedFrom.class), any());
     }
 
     // --- listForRelease: cross-binding VEX collection ------------------------

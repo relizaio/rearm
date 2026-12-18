@@ -38,7 +38,7 @@ public enum SupportBulkOutcome {
 	 */
 	SKIPPED_HAS_END_OF_SUPPORT,
 
-	/** Skipped by a supplier sweep: the component already holds a supplier overlay. */
+	/** Skipped by a supplier sweep: the component already has a supplier, entered or from a rule. */
 	SKIPPED_HAS_SUPPLIER,
 
 	/**

@@ -12,6 +12,7 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 
+import io.reliza.model.ComponentClassification;
 import io.reliza.model.OverlayKind;
 import io.reliza.model.OverlayProvenance;
 import io.reliza.model.OverlayRuleField;
@@ -19,7 +20,10 @@ import io.reliza.model.OverlayRuleRef;
 import io.reliza.model.SbomComponentOverlay;
 import io.reliza.model.SbomComponentOverlayData;
 
-/** FDAW-20 row 10 (REQ-6): manual outranks rule, field by field, and the rows are grouped by provenance. */
+/**
+ * FDAW-20 row 10 (REQ-6): manual outranks rule, field by field, and the rows are grouped by provenance; the C2b
+ * cells (FDAW-59, REQ-9): the classification resolves as the supplier does.
+ */
 class OverlayResolutionTest {
 
 	private static final String KEY = "pkg:npm/x@1";
@@ -68,6 +72,21 @@ class OverlayResolutionTest {
 		assertNull(e.getRecordData().licence());
 	}
 
+	/**
+	 * FDAW-277 (FDAW-266 D-2): the keys whose effective supplier is a MANUAL value, read from the rows; a key whose
+	 * MANUAL row states only a licence resolves the RULE supplier, which is not one of them.
+	 */
+	@Test
+	void theManualSupplierKeysAreTheKeysWhoseManualRowStatesASupplier() {
+		String licenceOnly = "pkg:npm/licence-only@1";
+		String ruleOnly = "pkg:npm/rule-only@1";
+		List<SbomComponentOverlay> rows = List.of(rule(KEY, "RuleCo"), manual(KEY, "Manual", null),
+				manual(licenceOnly, null, "MIT"), rule(licenceOnly, "RuleCo"), rule(ruleOnly, "RuleCo"));
+		assertEquals(java.util.Set.of(KEY), OverlayResolution.manualSupplierKeys(rows));
+		assertEquals("RuleCo", OverlayResolution.effectiveByKey(rows).get(licenceOnly).getRecordData().supplier());
+		assertEquals(java.util.Set.of(), OverlayResolution.manualSupplierKeys(List.of()));
+	}
+
 	@Test
 	void aStoredManualSupplierOutranksTheRule() {
 		assertEquals("Manual", OverlayResolution.effective(manual(KEY, "Manual", null), rule(KEY, "RuleCo"))
@@ -101,6 +120,49 @@ class OverlayResolutionTest {
 		assertEquals(OverlayKind.VENDORED, e.getKind());
 		assertEquals(OverlayProvenance.MANUAL, e.getProvenance());
 		assertEquals(OverlayProvenance.RULE, OverlayResolution.effective(null, rule(KEY, "RuleCo")).getProvenance());
+	}
+
+	private static SbomComponentOverlay classified(SbomComponentOverlay o, ComponentClassification c) {
+		SbomComponentOverlayData d = o.getRecordData();
+		o.setRecordData(new SbomComponentOverlayData(d.supplier(), d.licence(), d.description(), d.origin(), d.name(),
+				d.version(), d.assertedBy(), d.assertedAt(), d.supplierBulkAct(), d.rules(), d.ruleUuids(), c));
+		return o;
+	}
+
+	private static ComponentClassification classificationOf(SbomComponentOverlay manual, SbomComponentOverlay rule) {
+		SbomComponentOverlay e = OverlayResolution.effective(manual, rule);
+		return null == e ? null : e.getRecordData().classification();
+	}
+
+	@Test
+	void aStoredManualClassificationOutranksTheRuleAndANullOneLetsTheRuleThrough() {
+		assertEquals(ComponentClassification.RUNTIME, classificationOf(
+				classified(manual(KEY, null, null), ComponentClassification.RUNTIME),
+				classified(rule(KEY, null), ComponentClassification.DEV)));
+		assertEquals(ComponentClassification.DEV, classificationOf(
+				classified(manual(KEY, null, null), ComponentClassification.DEV),
+				classified(rule(KEY, null), ComponentClassification.RUNTIME)));
+		assertEquals(ComponentClassification.DEV, classificationOf(manual(KEY, "Manual", null),
+				classified(rule(KEY, null), ComponentClassification.DEV)));
+		assertNull(classificationOf(manual(KEY, "Manual", null), rule(KEY, "RuleCo")));
+		assertEquals(ComponentClassification.DEV, classificationOf(null,
+				classified(rule(KEY, null), ComponentClassification.DEV)));
+	}
+
+	@Test
+	void theClassificationResolvesTheSameWithTheRuleRowFirst() {
+		SbomComponentOverlay r = classified(rule(KEY, null), ComponentClassification.DEV);
+		assertEquals(ComponentClassification.RUNTIME, OverlayResolution.effectiveByKey(List.of(r,
+				classified(manual(KEY, null, null), ComponentClassification.RUNTIME))).get(KEY).getRecordData()
+				.classification());
+		assertEquals(ComponentClassification.DEV, OverlayResolution.effectiveByKey(List.of(
+				classified(rule(KEY, null), ComponentClassification.RUNTIME),
+				classified(manual(KEY, null, null), ComponentClassification.DEV))).get(KEY).getRecordData()
+				.classification());
+		assertEquals(ComponentClassification.DEV, OverlayResolution.effectiveByKey(List.of(r,
+				manual(KEY, "Manual", null))).get(KEY).getRecordData().classification());
+		assertNull(OverlayResolution.effectiveByKey(List.of(rule(KEY, "RuleCo"), manual(KEY, "Manual", null))).get(KEY)
+				.getRecordData().classification());
 	}
 
 	@Test

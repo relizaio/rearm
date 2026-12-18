@@ -3,6 +3,8 @@
 */
 package io.reliza.ws;
 
+import java.time.Duration;
+
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import io.reliza.model.SystemInfoData.EncProps;
@@ -48,4 +50,40 @@ public class RelizaConfigProps {
 	 * (FdaPremarketSwitchService). Set by whoever deploys the installation; no API writes it.
 	 */
 	private boolean fdaPremarketAvailable;
+
+	/**
+	 * FDAW-168 3.9 (built as FDAW-207): the instance level of the package registry hash lookups and where they go
+	 * (env RELIZAPROP_REGISTRYHASHES_*, helm registryHashes). Off by default: no request leaves the installation.
+	 * Set by whoever deploys it; no API writes it. Validated at startup by
+	 * {@code io.reliza.service.registryhash.RegistryHashConfig.validate}, which fails the start naming the property.
+	 */
+	private RegistryHashes registryHashes = new RegistryHashes();
+
+	@Data
+	public static class RegistryHashes {
+		public static final String DEFAULT_NPM_URL = "https://registry.npmjs.org";
+		public static final String DEFAULT_PYPI_URL = "https://pypi.org";
+		public static final String DEFAULT_PYPI_FILES_URL = "https://files.pythonhosted.org";
+		public static final String DEFAULT_MAVEN_URL = "https://repo1.maven.org/maven2";
+
+		private boolean enabled = false;
+		private String npmUrl = DEFAULT_NPM_URL;
+		private String pypiUrl = DEFAULT_PYPI_URL;
+		private String pypiFilesUrl = DEFAULT_PYPI_FILES_URL;
+		private String mavenUrl = DEFAULT_MAVEN_URL;
+		/** The file cap, bytes: a larger file ends TOO_LARGE. 128 MiB. */
+		private long maxFileBytes = 134217728L;
+		/** Per registry, per installation. */
+		private int requestsPerSecond = 5;
+		/** At most this many rows per drain. */
+		private int batchSize = 200;
+		/** The scheduler's delay between hand-overs of a drain. */
+		private Duration fetchDelay = Duration.ofMinutes(1);
+		/** One exchange's total deadline (headers and body) for a metadata request. */
+		private Duration metadataDeadline = Duration.ofSeconds(30);
+		/** One exchange's total deadline (headers and body) for a file. */
+		private Duration fileDeadline = Duration.ofMinutes(3);
+		/** No new row is taken once this has passed since the drain started. */
+		private Duration tickBudget = Duration.ofMinutes(2);
+	}
 }

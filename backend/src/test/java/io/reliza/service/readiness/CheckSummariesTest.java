@@ -24,7 +24,7 @@ class CheckSummariesTest {
 
 	static final ReleaseSbomRef PIN = new ReleaseSbomRef(UUID.randomUUID(), 2, "cd".repeat(32), UUID.randomUUID());
 
-	/** A PASS row per required rule (eighteen) in their order; the row of {@code justifiedRule} carries justified 3. */
+	/** A PASS row per required rule (nineteen, FDAW-165) in their order; the row of {@code justifiedRule} carries justified 3. */
 	static ReadinessReport report(String justifiedRule) {
 		List<ReadinessRow> rows = new ArrayList<>();
 		for (RequiredRule r : ReadinessService.REQUIRED_RULES) {
@@ -57,6 +57,6 @@ class CheckSummariesTest {
 	void controlNoJustifiedRow() {
 		CheckSummary s = CheckSummaries.of(ReadinessFixtures.passingCheck(PIN), report(null));
 		assertEquals(List.of(10, 0, 0), List.of(s.passed(), s.passedWithJustified(), s.failed()));
-		assertEquals(18, s.rows().size());
+		assertEquals(21, s.rows().size());
 	}
 }

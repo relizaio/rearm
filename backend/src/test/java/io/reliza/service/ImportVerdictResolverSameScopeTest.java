@@ -27,13 +27,16 @@ import io.reliza.model.VulnAnalysisData;
  */
 class ImportVerdictResolverSameScopeTest {
 
+    /** FDAW-227 3.8: the 6b check of a call whose answer does not matter here. */
+    static final ImportVerdictResolver.UncontrolledRiskCheck NO_SHADOW = () -> false;
+
     private final ImportVerdictResolver r = new ImportVerdictResolver();
     private final UUID componentA = UUID.randomUUID();
 
     @Test
     void selfNotAffectedOverSameScopeExploitableStages() {
         var v = r.resolveWithConflictCheck(IssuerClass.SELF, AnalysisState.NOT_AFFECTED, ImportMode.AUTO_ACCEPT,
-            AnalysisScope.COMPONENT, componentA, List.of(analysis(AnalysisScope.COMPONENT, componentA, AnalysisState.EXPLOITABLE)));
+            AnalysisScope.COMPONENT, componentA, List.of(analysis(AnalysisScope.COMPONENT, componentA, AnalysisState.EXPLOITABLE)), NO_SHADOW);
         assertEquals(TrustAction.STAGE, v.action());
         assertEquals(ImportDemotionReason.SAME_SCOPE_CONFLICT.name(), v.demotionReason());
     }
@@ -41,7 +44,7 @@ class ImportVerdictResolverSameScopeTest {
     @Test
     void selfExploitableOverSameScopeNotAffectedStages() {
         var v = r.resolveWithConflictCheck(IssuerClass.SELF, AnalysisState.EXPLOITABLE, ImportMode.AUTO_ACCEPT,
-            AnalysisScope.COMPONENT, componentA, List.of(analysis(AnalysisScope.COMPONENT, componentA, AnalysisState.NOT_AFFECTED)));
+            AnalysisScope.COMPONENT, componentA, List.of(analysis(AnalysisScope.COMPONENT, componentA, AnalysisState.NOT_AFFECTED)), NO_SHADOW);
         assertEquals(TrustAction.STAGE, v.action());
         assertEquals(ImportDemotionReason.SAME_SCOPE_CONFLICT.name(), v.demotionReason());
     }
@@ -49,7 +52,7 @@ class ImportVerdictResolverSameScopeTest {
     @Test
     void sameSuppressionClassOtherStateStaysAutoAccept() {
         var v = r.resolveWithConflictCheck(IssuerClass.SELF, AnalysisState.FALSE_POSITIVE, ImportMode.AUTO_ACCEPT,
-            AnalysisScope.COMPONENT, componentA, List.of(analysis(AnalysisScope.COMPONENT, componentA, AnalysisState.NOT_AFFECTED)));
+            AnalysisScope.COMPONENT, componentA, List.of(analysis(AnalysisScope.COMPONENT, componentA, AnalysisState.NOT_AFFECTED)), NO_SHADOW);
         assertEquals(TrustAction.AUTO_ACCEPT, v.action());
         assertNull(v.demotionReason());
     }
@@ -58,7 +61,7 @@ class ImportVerdictResolverSameScopeTest {
     void sameScopeOfAnotherObjectStaysAutoAccept() {
         var v = r.resolveWithConflictCheck(IssuerClass.SELF, AnalysisState.NOT_AFFECTED, ImportMode.AUTO_ACCEPT,
             AnalysisScope.COMPONENT, componentA,
-            List.of(analysis(AnalysisScope.COMPONENT, UUID.randomUUID(), AnalysisState.EXPLOITABLE)));
+            List.of(analysis(AnalysisScope.COMPONENT, UUID.randomUUID(), AnalysisState.EXPLOITABLE)), NO_SHADOW);
         assertEquals(TrustAction.AUTO_ACCEPT, v.action());
         assertNull(v.demotionReason());
     }
@@ -68,7 +71,7 @@ class ImportVerdictResolverSameScopeTest {
         var v = r.resolveWithConflictCheck(IssuerClass.SELF, AnalysisState.NOT_AFFECTED, ImportMode.AUTO_ACCEPT,
             AnalysisScope.COMPONENT, componentA, List.of(
                 analysis(AnalysisScope.COMPONENT, componentA, AnalysisState.EXPLOITABLE),
-                analysis(AnalysisScope.ORG, UUID.randomUUID(), AnalysisState.EXPLOITABLE)));
+                analysis(AnalysisScope.ORG, UUID.randomUUID(), AnalysisState.EXPLOITABLE)), NO_SHADOW);
         assertEquals(TrustAction.STAGE, v.action());
         assertEquals(ImportDemotionReason.BROADER_SCOPE_CONFLICT.name(), v.demotionReason());
     }
@@ -76,7 +79,7 @@ class ImportVerdictResolverSameScopeTest {
     @Test
     void aStagedVerdictIsNotReDecided() {
         var v = r.resolveWithConflictCheck(IssuerClass.THIRD_PARTY, AnalysisState.NOT_AFFECTED, ImportMode.AUTO_ACCEPT,
-            AnalysisScope.COMPONENT, componentA, List.of(analysis(AnalysisScope.COMPONENT, componentA, AnalysisState.EXPLOITABLE)));
+            AnalysisScope.COMPONENT, componentA, List.of(analysis(AnalysisScope.COMPONENT, componentA, AnalysisState.EXPLOITABLE)), NO_SHADOW);
         assertEquals(TrustAction.STAGE, v.action());
         assertNull(v.demotionReason(), "the gate staged it; no conflict reason is added");
     }

@@ -28,6 +28,7 @@ import io.reliza.model.KevAssertionData;
 import io.reliza.model.KevSource;
 import io.reliza.model.LocationType;
 import io.reliza.model.Organization;
+import io.reliza.model.PatchDisposition;
 import io.reliza.model.Release;
 import io.reliza.model.ReleaseData;
 import io.reliza.model.ReleaseData.ReleaseLifecycle;
@@ -42,6 +43,7 @@ import io.reliza.model.dto.ReleaseMetricsDto;
 import io.reliza.model.dto.ReleaseMetricsDto.FindingSourceDto;
 import io.reliza.model.dto.ReleaseMetricsDto.VulnerabilityDto;
 import io.reliza.repositories.IntegrationRepository;
+import io.reliza.repositories.VulnAnalysisRepository;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -67,6 +69,7 @@ abstract class AssessmentIntegrationTestBase extends TeaPublicationIntegrationTe
 	static final ZonedDateTime ATTRIBUTED = ZonedDateTime.parse("2020-01-01T00:00:00Z");
 
 	@Autowired VulnAnalysisService vulnAnalysisService;
+	@Autowired VulnAnalysisRepository vulnAnalysisRepository;
 	@Autowired KevAssertionService kevAssertionService;
 	@Autowired IntegrationService integrationService;
 	@Autowired IntegrationRepository integrationRepository;
@@ -138,11 +141,25 @@ abstract class AssessmentIntegrationTestBase extends TeaPublicationIntegrationTe
 				controls, exploitable ? ResidualRiskAcceptability.ACCEPTABLE : null, exploitable ? RESIDUAL : null, null);
 	}
 
-	/** A record with the residual risk conclusion given as it is (FDAW-162): null components are not sent. */
+	/**
+	 * A record with the residual risk conclusion given as it is (FDAW-162): null components are not sent. An
+	 * ACCEPTABLE conclusion also sends the update plan REGULAR_CYCLE (FDAW-223), so the cases written before the
+	 * UPDATE_PLAN gap keep their expectations; a case about the plan calls the overload below.
+	 */
 	VulnAnalysisData record(Organization o, AnalysisScope scope, UUID scopeUuid, String purl, String cve,
 			AnalysisState state, AnalysisJustification justification, String details, List<AnalysisResponse> responses,
 			DiscoveryMethod discovery, RiskLevel risk, List<RiskControl> controls, ResidualRiskAcceptability acceptability,
 			String rationale, String reference) throws RelizaException {
+		return record(o, scope, scopeUuid, purl, cve, state, justification, details, responses, discovery, risk,
+				controls, acceptability, rationale, reference,
+				ResidualRiskAcceptability.ACCEPTABLE == acceptability ? PatchDisposition.REGULAR_CYCLE : null);
+	}
+
+	/** A record with the residual risk conclusion and the update plan given as they are (FDAW-223). */
+	VulnAnalysisData record(Organization o, AnalysisScope scope, UUID scopeUuid, String purl, String cve,
+			AnalysisState state, AnalysisJustification justification, String details, List<AnalysisResponse> responses,
+			DiscoveryMethod discovery, RiskLevel risk, List<RiskControl> controls, ResidualRiskAcceptability acceptability,
+			String rationale, String reference, PatchDisposition plan) throws RelizaException {
 		CreateVulnAnalysisDto dto = new CreateVulnAnalysisDto();
 		dto.setOrg(o.getUuid());
 		dto.setLocation(purl);
@@ -161,7 +178,9 @@ abstract class AssessmentIntegrationTestBase extends TeaPublicationIntegrationTe
 		dto.setResidualRiskAcceptability(acceptability);
 		dto.setResidualRiskRationale(rationale);
 		dto.setRiskFileReference(reference);
-		return vulnAnalysisService.createVulnAnalysis(dto, WU);
+		dto.setPatchDisposition(plan);
+		// FDAW-222: an ORG or RESOURCE_GROUP conclusion is legacy data the service no longer accepts
+		return LegacyOrgConclusion.create(vulnAnalysisService, vulnAnalysisRepository, dto, WU);
 	}
 
 	/** Complete EXPLOITABLE (section 4's literal), with the controls given. */

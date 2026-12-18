@@ -35,6 +35,7 @@ import io.reliza.model.FindingType;
 import io.reliza.model.OrganizationData;
 import io.reliza.model.ReleaseData;
 import io.reliza.model.RelizaObject;
+import io.reliza.model.UserData;
 import io.reliza.model.VulnAnalysisData;
 import io.reliza.model.WhoUpdated;
 import io.reliza.model.dto.CreateVulnAnalysisDto;
@@ -216,10 +217,10 @@ public class VulnAnalysisDataFetcher {
 		// Org-level justificationMandatory: only meaningful when CISA expects a justification
 		// (state == NOT_AFFECTED). For IN_TRIAGE / FALSE_POSITIVE / RESOLVED / EXPLOITABLE the
 		// CISA VEX model has no justification requirement, so the blanket setting is skipped.
-		if (createDto.getState() == AnalysisState.NOT_AFFECTED
-				&& ood.isPresent() && Boolean.TRUE.equals(ood.get().getSettingsWithDefaults().getJustificationMandatory())
-				&& createDto.getJustification() == null) {
-			throw new RelizaException("Justification is required by organization settings for NOT_AFFECTED findings");
+		String justificationProblem = VulnAnalysisService.justificationRequiredProblem(ood.orElse(null),
+				createDto.getState(), createDto.getJustification(), null);
+		if (null != justificationProblem) {
+			throw new RelizaException(justificationProblem);
 		}
 		
 		WhoUpdated wu = WhoUpdated.getWhoUpdated(oud.get());
@@ -232,22 +233,13 @@ public class VulnAnalysisDataFetcher {
 	@PreAuthorize("isAuthenticated()")
 	@DgsData(parentType = "Mutation", field = "updateVulnAnalysis")
 	public VulnAnalysisWebDto updateVulnAnalysis(DgsDataFetchingEnvironment dfe) throws RelizaException {
-		JwtAuthenticationToken auth = (JwtAuthenticationToken) SecurityContextHolder.getContext().getAuthentication();
-		var oud = userService.getUserDataByAuth(auth);
-		
 		Map<String, Object> inputMap = dfe.getArgument("analysis");
 		UpdateVulnAnalysisDto updateDto = InputConversion.convert(inputMap, UpdateVulnAnalysisDto.class, "analysis");
 		
-		// Get existing analysis to check org
-		Optional<VulnAnalysisData> existingAnalysis = vulnAnalysisService.getVulnAnalysisData(updateDto.getAnalysisUuid());
-		if (existingAnalysis.isEmpty()) {
-			throw new AccessDeniedException("VulnAnalysis not found: " + updateDto.getAnalysisUuid());
-		}
-		
-		VulnAnalysisData existing = existingAnalysis.get();
-		Optional<OrganizationData> ood = getOrganizationService.getOrganizationData(existing.getOrg());
-		RelizaObject ro = ood.isPresent() ? ood.get() : null;
-		authorizationService.isUserAuthorizedForObjectGraphQL(oud.get(), PermissionFunction.FINDING_ANALYSIS_WRITE, PermissionScope.ORGANIZATION, existing.getOrg(), List.of(ro), CallType.READ);
+		AuthorizedAnalysis authorized = authorizeAnalysisWrite(updateDto.getAnalysisUuid());
+		UserData user = authorized.user();
+		VulnAnalysisData existing = authorized.existing();
+		Optional<OrganizationData> ood = authorized.org();
 		
 		// Org-level justificationMandatory: only meaningful when the effective state after
 		// this update is NOT_AFFECTED. For other states the CISA VEX model has no
@@ -257,13 +249,13 @@ public class VulnAnalysisDataFetcher {
 		// That is the record's effective current justification — latest history entry may have a
 		// null justification on purpose (partial update that didn't touch justification).
 		AnalysisState effectiveState = updateDto.getState() != null ? updateDto.getState() : existing.getAnalysisState();
-		if (effectiveState == AnalysisState.NOT_AFFECTED
-				&& ood.isPresent() && Boolean.TRUE.equals(ood.get().getSettingsWithDefaults().getJustificationMandatory())
-				&& updateDto.getJustification() == null && existing.getAnalysisJustification() == null) {
-			throw new RelizaException("Justification is required by organization settings for NOT_AFFECTED findings");
+		String justificationProblem = VulnAnalysisService.justificationRequiredProblem(ood.orElse(null),
+				effectiveState, updateDto.getJustification(), existing.getAnalysisJustification());
+		if (null != justificationProblem) {
+			throw new RelizaException(justificationProblem);
 		}
 		
-		WhoUpdated wu = WhoUpdated.getWhoUpdated(oud.get());
+		WhoUpdated wu = WhoUpdated.getWhoUpdated(user);
 		
 		VulnAnalysisData vad = vulnAnalysisService.updateAnalysisState(
 				updateDto.getAnalysisUuid(),
@@ -277,10 +269,86 @@ public class VulnAnalysisDataFetcher {
 				updateDto.getWorkaround(),
 				new AssessmentFields(updateDto.getDiscoveryMethod(), updateDto.getRiskLevel(),
 						updateDto.getControls(), updateDto.getResidualRiskAcceptability(),
-						updateDto.getResidualRiskRationale(), updateDto.getRiskFileReference()),
+						updateDto.getResidualRiskRationale(), updateDto.getRiskFileReference(),
+						updateDto.getPatchDisposition()),
 				wu);
 		
 		return VulnAnalysisWebDto.fromVulnAnalysisData(vad);
+	}
+	
+	/**
+	 * FDAW-219 3.4: withdraws the residual risk conclusion of one analysis with a required reason. Authorised exactly as
+	 * {@link #updateVulnAnalysis} (FINDING_ANALYSIS_WRITE at organisation scope on the record's org, through
+	 * {@link #authorizeAnalysisWrite}); the actor comes from the JWT, never from input. No API-key path.
+	 */
+	@PreAuthorize("isAuthenticated()")
+	@DgsData(parentType = "Mutation", field = "clearVulnAnalysisConclusion")
+	public VulnAnalysisWebDto clearVulnAnalysisConclusion(@InputArgument("analysisUuid") UUID analysisUuid,
+			@InputArgument("reason") String reason) throws RelizaException {
+		AuthorizedAnalysis authorized = authorizeAnalysisWrite(analysisUuid);
+		UserData user = authorized.user();
+		VulnAnalysisData vad = vulnAnalysisService.clearConclusion(analysisUuid, reason, user,
+				WhoUpdated.getWhoUpdated(user));
+		return VulnAnalysisWebDto.fromVulnAnalysisData(vad);
+	}
+	
+	/**
+	 * FDAW-226 3.4: changes the awareness date of one analysis with a required reason. Authorised exactly as
+	 * {@link #updateVulnAnalysis} (through {@link #authorizeAnalysisWrite}); the actor comes from the JWT, never from
+	 * input. No API-key path.
+	 */
+	@PreAuthorize("isAuthenticated()")
+	@DgsData(parentType = "Mutation", field = "updateVulnAnalysisAwareness")
+	public VulnAnalysisWebDto updateVulnAnalysisAwareness(@InputArgument("analysisUuid") UUID analysisUuid,
+			@InputArgument("date") String date, @InputArgument("reason") String reason) throws RelizaException {
+		AuthorizedAnalysis authorized = authorizeAnalysisWrite(analysisUuid);
+		UserData user = authorized.user();
+		VulnAnalysisData vad = vulnAnalysisService.editAwareness(analysisUuid, date, reason, user,
+				WhoUpdated.getWhoUpdated(user));
+		return VulnAnalysisWebDto.fromVulnAnalysisData(vad);
+	}
+	
+	/**
+	 * FDAW-227 3.6: sets or clears (empty or null) the correction/CAPA reference of one analysis. Authorised exactly as
+	 * {@link #updateVulnAnalysis} (through {@link #authorizeAnalysisWrite}); the actor comes from the JWT, never from
+	 * input. No API-key path.
+	 */
+	@PreAuthorize("isAuthenticated()")
+	@DgsData(parentType = "Mutation", field = "updateVulnAnalysisCorrectionReference")
+	public VulnAnalysisWebDto updateVulnAnalysisCorrectionReference(@InputArgument("analysisUuid") UUID analysisUuid,
+			@InputArgument("reference") String reference) throws RelizaException {
+		AuthorizedAnalysis authorized = authorizeAnalysisWrite(analysisUuid);
+		UserData user = authorized.user();
+		VulnAnalysisData vad = vulnAnalysisService.editCorrectionReference(analysisUuid, reference, user,
+				WhoUpdated.getWhoUpdated(user));
+		return VulnAnalysisWebDto.fromVulnAnalysisData(vad);
+	}
+	
+	/** The authenticated user, the record and its organisation, once the write is authorised. */
+	private record AuthorizedAnalysis(UserData user, VulnAnalysisData existing, Optional<OrganizationData> org) {}
+	
+	/**
+	 * The one authorisation of a write to an existing analysis (FDAW-219 3.4), shared by {@link #updateVulnAnalysis},
+	 * {@link #clearVulnAnalysisConclusion}, {@link #updateVulnAnalysisAwareness} (FDAW-226) and
+	 * {@link #updateVulnAnalysisCorrectionReference} (FDAW-227) so they cannot drift:
+	 * the user from the JWT; the record, else "VulnAnalysis not found"; FINDING_ANALYSIS_WRITE at organisation scope on
+	 * the record's org.
+	 */
+	private AuthorizedAnalysis authorizeAnalysisWrite(UUID analysisUuid) throws RelizaException {
+		JwtAuthenticationToken auth = (JwtAuthenticationToken) SecurityContextHolder.getContext().getAuthentication();
+		var oud = userService.getUserDataByAuth(auth);
+		
+		// Get existing analysis to check org
+		Optional<VulnAnalysisData> existingAnalysis = vulnAnalysisService.getVulnAnalysisData(analysisUuid);
+		if (existingAnalysis.isEmpty()) {
+			throw new AccessDeniedException("VulnAnalysis not found: " + analysisUuid);
+		}
+		
+		VulnAnalysisData existing = existingAnalysis.get();
+		Optional<OrganizationData> ood = getOrganizationService.getOrganizationData(existing.getOrg());
+		RelizaObject ro = ood.isPresent() ? ood.get() : null;
+		authorizationService.isUserAuthorizedForObjectGraphQL(oud.get(), PermissionFunction.FINDING_ANALYSIS_WRITE, PermissionScope.ORGANIZATION, existing.getOrg(), List.of(ro), CallType.READ);
+		return new AuthorizedAnalysis(oud.get(), existing, ood);
 	}
 	
 	/** Sub-fields **/

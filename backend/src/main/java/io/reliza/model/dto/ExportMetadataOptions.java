@@ -20,12 +20,22 @@ import io.reliza.model.ExportMetadataChoice;
  *
  * @param supportMetadata the per-component support attestations ({@code reliza:support:*},
  *                        {@code reliza:device:*} and the {@code declarations} block)
+ * <p>The third member (FDAW-280) is not metadata but the same kind of caller choice: whether the
+ * components the organization classified DEV are listed in the release SBOM export. DEFAULT and
+ * EXCLUDE both leave them out; only INCLUDE lists them, and only on the release SBOM export and
+ * its score -- publications force DEFAULT ({@link #withDevClassified}).
+ *
+ * @param supportMetadata the per-component support attestations ({@code reliza:support:*},
+ *                        {@code reliza:device:*} and the {@code declarations} block)
  * @param internalMetadata ReARM's own markers -- the remaining {@code reliza:*} properties and
  *                        the {@code io.reliza} ReARM entry under {@code metadata.tools}
+ * @param devClassifiedComponents whether components the organization classified DEV are listed
+ *                        (INCLUDE) or left out (DEFAULT, EXCLUDE)
  */
 public record ExportMetadataOptions(
 		ExportMetadataChoice supportMetadata,
-		ExportMetadataChoice internalMetadata) {
+		ExportMetadataChoice internalMetadata,
+		ExportMetadataChoice devClassifiedComponents) {
 
 	private static final ExportMetadataOptions SILENT =
 			new ExportMetadataOptions(ExportMetadataChoice.DEFAULT, ExportMetadataChoice.DEFAULT);
@@ -33,6 +43,13 @@ public record ExportMetadataOptions(
 	public ExportMetadataOptions {
 		if (null == supportMetadata) supportMetadata = ExportMetadataChoice.DEFAULT;
 		if (null == internalMetadata) internalMetadata = ExportMetadataChoice.DEFAULT;
+		if (null == devClassifiedComponents) devClassifiedComponents = ExportMetadataChoice.DEFAULT;
+	}
+
+	/** The pre-FDAW-280 form: DEV-classified components at DEFAULT (left out). */
+	public ExportMetadataOptions(ExportMetadataChoice supportMetadata,
+			ExportMetadataChoice internalMetadata) {
+		this(supportMetadata, internalMetadata, ExportMetadataChoice.DEFAULT);
 	}
 
 	/**
@@ -56,6 +73,20 @@ public record ExportMetadataOptions(
 				ExportMetadataChoice.fromCallerInput(includeInternalMetadata));
 	}
 
+	/** The boundary constructor with the FDAW-280 argument: three wire Booleans become one options object. */
+	public static ExportMetadataOptions fromCallerInput(Boolean includeSupportMetadata,
+			Boolean includeInternalMetadata, Boolean includeDevClassifiedComponents) {
+		return new ExportMetadataOptions(
+				ExportMetadataChoice.fromCallerInput(includeSupportMetadata),
+				ExportMetadataChoice.fromCallerInput(includeInternalMetadata),
+				ExportMetadataChoice.fromCallerInput(includeDevClassifiedComponents));
+	}
+
+	/** The same options with the DEV-classified choice replaced; the other two members are kept. */
+	public ExportMetadataOptions withDevClassified(ExportMetadataChoice choice) {
+		return new ExportMetadataOptions(supportMetadata, internalMetadata, choice);
+	}
+
 	/** The caller explicitly asked FOR the support disclosure -- the only case that can be refused. */
 	public boolean supportMetadataRequested() {
 		return ExportMetadataChoice.INCLUDE == supportMetadata;
@@ -69,5 +100,10 @@ public record ExportMetadataOptions(
 	/** The caller explicitly asked for ReARM's own markers to be left out. */
 	public boolean internalMetadataDeclined() {
 		return ExportMetadataChoice.EXCLUDE == internalMetadata;
+	}
+
+	/** The caller explicitly asked for the components the organization classified DEV to be listed. */
+	public boolean devClassifiedIncluded() {
+		return ExportMetadataChoice.INCLUDE == devClassifiedComponents;
 	}
 }

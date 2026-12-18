@@ -44,6 +44,13 @@ public final class TeaLogCapture implements AutoCloseable {
 		// runs log4j2's default configuration (ERROR), the Spring tests io.reliza at INFO
 		logger.addAppender(appender);
 		if (!logger.isEnabled(level)) Configurator.setLevel(logger.getName(), level);
+		// FDAW-312 (design 3.4.1b): the build logs tests at WARN; show that this capture receives events at the level
+		// it opens before any test asserts that a line is absent. The canary is dropped again.
+		String canary = "fdaw312-canary-" + UUID.randomUUID();
+		LogManager.getLogger(source).log(level, canary);
+		if (!events.removeIf(e -> canary.equals(e.getMessage().getFormattedMessage()))) {
+			throw new AssertionError("no " + level + " event reaches the capture on " + source.getName());
+		}
 	}
 
 	public static TeaLogCapture of(Class<?> source) {

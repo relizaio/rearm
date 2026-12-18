@@ -14,6 +14,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -28,11 +30,13 @@ import com.github.packageurl.PackageURL;
 
 import io.reliza.common.Utils;
 import io.reliza.exceptions.RelizaException;
+import io.reliza.model.DevClassifiedMode;
 import io.reliza.model.DeviceLifecycle;
 import io.reliza.model.JustifiedUnknownReason;
 import io.reliza.model.SupportExportState;
 import io.reliza.model.SupportInjectionSetting;
 import io.reliza.model.SbomComponent;
+import io.reliza.model.SbomComponentOverlay;
 import io.reliza.model.SupportData;
 import io.reliza.model.SupportMilestoneFact;
 import io.reliza.model.UserPermission;
@@ -46,6 +50,10 @@ import io.reliza.repositories.SbomComponentSupportRepository.SupportPayloadRow;
 import io.reliza.service.SupportBomInjector.Attester;
 import io.reliza.service.SupportBomInjector.ComponentSupportFacts;
 import io.reliza.service.SupportBomInjector.DeclarationContext;
+import io.reliza.service.registryhash.RegistryHashFacts;
+import io.reliza.service.registryhash.RegistryHashKey;
+import io.reliza.service.registryhash.RegistryHashService;
+import io.reliza.service.registryhash.RegistryHosts;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -73,13 +81,16 @@ public class SupportInjectionService {
 	private final ReleaseSbomJustificationService releaseSbomJustificationService;
 	/** The overlays of {@link #applyOverlays} (FDAW-15 3.4); null in hand-built rigs, where it does nothing. */
 	private final SbomComponentOverlayRepository sbomComponentOverlayRepository;
+	/** The package registry hashes the seam writes (FDAW-168 3.6); null in hand-built rigs, where it writes none. */
+	private final RegistryHashService registryHashService;
 
 	/** For the hand-built unit rigs, which serve no publication's hash justifications. */
 	SupportInjectionService(SbomComponentRepository sbomComponentRepository,
 			SbomComponentSupportRepository sbomComponentSupportRepository,
 			GetOrganizationService getOrganizationService,
 			UserService userService) {
-		this(sbomComponentRepository, sbomComponentSupportRepository, getOrganizationService, userService, null, null);
+		this(sbomComponentRepository, sbomComponentSupportRepository, getOrganizationService, userService, null, null,
+				null);
 	}
 
 	@Autowired
@@ -88,28 +99,156 @@ public class SupportInjectionService {
 			GetOrganizationService getOrganizationService,
 			UserService userService,
 			@Lazy ReleaseSbomJustificationService releaseSbomJustificationService,
-			SbomComponentOverlayRepository sbomComponentOverlayRepository) {
+			SbomComponentOverlayRepository sbomComponentOverlayRepository,
+			@Lazy RegistryHashService registryHashService) {
 		this.sbomComponentRepository = sbomComponentRepository;
 		this.sbomComponentSupportRepository = sbomComponentSupportRepository;
 		this.getOrganizationService = getOrganizationService;
 		this.userService = userService;
 		this.releaseSbomJustificationService = releaseSbomJustificationService;
 		this.sbomComponentOverlayRepository = sbomComponentOverlayRepository;
+		this.registryHashService = registryHashService;
+	}
+
+	/** {@link #applyOverlays(JsonNode, UUID, Consumer)} with no one recording the removed keys. */
+	public OverlayClassificationExclusion.Excluded applyOverlays(JsonNode bom, UUID org) {
+		return applyOverlays(bom, org, keys -> {});
 	}
 
 	/**
-	 * Fills the document's empty standard fields from the overlays and keys its described keyless nodes
-	 * (FDAW-15 3.4), in place. Runs before the sweep and the injection; the seam catches what this throws,
-	 * so on a read failure the document is served without overlays and the sweep and injection run as today.
-	 * Each key's MANUAL and RULE rows are resolved by provenance, manual outranking rule field by field
-	 * (FDAW-20 3.6), never by the order the read returns them in.
+	 * Removes the DEV-classified nodes (FDAW-20 3.8 item 5), then writes the document's standard fields from the
+	 * overlays by the fact precedence of FDAW-266 D-2 (a MANUAL licence, supplier or description replaces the
+	 * document's, a RULE supplier fills an empty one; {@link OverlayBomInjector}) and keys its described keyless
+	 * nodes (FDAW-15 3.4), in place, from ONE overlay read. Runs before
+	 * the sweep and the injection; the seam catches what this throws, so on a read failure the document is served
+	 * with every node and without overlays and the sweep and injection run as today. Each key's MANUAL and RULE rows
+	 * are resolved by provenance, manual outranking rule field by field (FDAW-20 3.6), never by the order the read
+	 * returns them in. {@code classifiedOut} receives the row keys of the nodes to remove after the read-only plan
+	 * and before the document is edited (FDAW-59 3.4, F-1), so a throw in the removal or the fill still leaves them
+	 * recorded; it is not called when there is nothing to read or the read fails.
 	 */
-	public void applyOverlays(JsonNode bom, UUID org) {
-		if (null == sbomComponentOverlayRepository) return;
+	public OverlayClassificationExclusion.Excluded applyOverlays(JsonNode bom, UUID org,
+			Consumer<List<String>> classifiedOut) {
+		return applyOverlays(bom, org, classifiedOut, DevClassifiedMode.LEAVE_OUT);
+	}
+
+	/**
+	 * {@link #applyOverlays(JsonNode, UUID, Consumer)} in a mode (FDAW-280 3.3). LEAVE_OUT is that method. INCLUDE
+	 * keeps every node: {@code classifiedOut} receives an empty list (nothing removed, nothing to record), the
+	 * document records how many nodes are DEV-classified in {@code reliza:export:devClassifiedIncluded}, and the
+	 * overlays fill every node, the DEV ones included. Either mode reads the overlays exactly once.
+	 *
+	 * @return the removed keys and nodes in LEAVE_OUT; {@link OverlayClassificationExclusion.Excluded#NONE}-equal in
+	 *         INCLUDE (the included count is in the document)
+	 */
+	public OverlayClassificationExclusion.Excluded applyOverlays(JsonNode bom, UUID org,
+			Consumer<List<String>> classifiedOut, DevClassifiedMode mode) {
+		Classification c = classify(bom, org);
+		if (null == c) return OverlayClassificationExclusion.Excluded.NONE;
+		OverlayClassificationExclusion.Excluded excluded;
+		if (DevClassifiedMode.INCLUDE == mode) {
+			classifiedOut.accept(List.of());
+			includeClassified(bom, c.plan());
+			excluded = new OverlayClassificationExclusion.Excluded(List.of(), 0);
+		} else {
+			classifiedOut.accept(c.plan().keys());
+			excluded = excludeClassified(bom, c.plan());
+		}
+		fillOverlays(bom, org, c.rowKeyOf(), c.effective(), OverlayResolution.manualSupplierKeys(c.rows()));
+		return excluded;
+	}
+
+	/**
+	 * The classification step alone (FDAW-280 3.4); since FDAW-315 the CSV and EXCEL export use
+	 * {@link #classifyAndFill}. The same ONE overlay read and plan as {@link #applyOverlays}, then the removal (LEAVE_OUT) or the included
+	 * count (INCLUDE). No overlay fill, no consumer.
+	 *
+	 * @return the mode and the nodes left out or counted; {@code (mode, 0)} when there is no overlay repository or
+	 *         the document has no row key
+	 */
+	public OverlayClassificationExclusion.DevClassified classifyOnly(JsonNode bom, UUID org, DevClassifiedMode mode) {
+		Classification c = classify(bom, org);
+		if (null == c) return new OverlayClassificationExclusion.DevClassified(mode, 0);
+		int nodes = DevClassifiedMode.INCLUDE == mode ? includeClassified(bom, c.plan())
+				: excludeClassified(bom, c.plan()).nodes();
+		return new OverlayClassificationExclusion.DevClassified(mode, nodes);
+	}
+
+	/**
+	 * The table step of the CSV and EXCEL media types (FDAW-315): {@link #classifyOnly}'s ONE overlay read, plan and
+	 * removal (LEAVE_OUT) or count (INCLUDE), then the overlay fill on what is left, as {@link #applyOverlays} fills.
+	 * No consumer.
+	 *
+	 * @return the mode and the nodes left out or counted; {@code (mode, 0)} when there is no overlay repository or
+	 *         the document has no row key (nothing is filled then)
+	 */
+	public OverlayClassificationExclusion.DevClassified classifyAndFill(JsonNode bom, UUID org, DevClassifiedMode mode) {
+		Classification c = classify(bom, org);
+		if (null == c) return new OverlayClassificationExclusion.DevClassified(mode, 0);
+		int nodes = DevClassifiedMode.INCLUDE == mode ? includeClassified(bom, c.plan())
+				: excludeClassified(bom, c.plan()).nodes();
+		fillOverlays(bom, org, c.rowKeyOf(), c.effective(), OverlayResolution.manualSupplierKeys(c.rows()));
+		return new OverlayClassificationExclusion.DevClassified(mode, nodes);
+	}
+
+	/** Whether the organization holds an overlay row that can change a table row (FDAW-315); false without a repository. */
+	public boolean mayHaveTableValue(UUID org) {
+		if (null == sbomComponentOverlayRepository) return false;
+		return sbomComponentOverlayRepository.existsTableValueByOrg(org);
+	}
+
+	/**
+	 * Whether the organization has any overlay row classified DEV (FDAW-280 3.3), so a CSV or EXCEL export can skip
+	 * reading the merged document when nothing can be classified out. A separate read from the overlay read of
+	 * {@link #applyOverlays}; false when there is no overlay repository (as {@link #classifyOnly} answers 0 then).
+	 */
+	public boolean mayHaveDevClassified(UUID org) {
+		if (null == sbomComponentOverlayRepository) return false;
+		return sbomComponentOverlayRepository.existsDevClassifiedByOrg(org);
+	}
+
+	/** What one overlay read and the read-only plan give the two modes. */
+	private record Classification(Function<String, String> rowKeyOf, List<SbomComponentOverlay> rows,
+			Map<String, SbomComponentOverlay> effective, OverlayClassificationExclusion.Plan plan) {}
+
+	/** Steps 1-3 and the plan: the ONE overlay read; null when there is no repository or no row key. */
+	private Classification classify(JsonNode bom, UUID org) {
+		if (null == sbomComponentOverlayRepository) return null;
 		Map<String, ComponentSupportFacts> facts = resolveSupportFactsForKeys(SupportBomInjector.collectKeys(bom), org);
-		OverlayBomInjector.Overlaid overlaid = OverlayBomInjector.apply(bom, org, OverlayBomInjector.rowKeyOf(facts),
-				keys -> OverlayResolution.effectiveByKey(sbomComponentOverlayRepository.findByOrgAndCanonicalPurlIn(org,
-						keys)));
+		Function<String, String> rowKeyOf = OverlayBomInjector.rowKeyOf(facts);
+		Set<String> rowKeys = OverlayBomInjector.rowKeysOf(bom, org, rowKeyOf);
+		if (rowKeys.isEmpty()) return null;
+		List<SbomComponentOverlay> rows = sbomComponentOverlayRepository.findByOrgAndCanonicalPurlIn(org, rowKeys);
+		Map<String, SbomComponentOverlay> effective = OverlayResolution.effectiveByKey(rows);
+		OverlayClassificationExclusion.Plan plan = OverlayClassificationExclusion.plan(bom, rowKeyOf, effective);
+		return new Classification(rowKeyOf, rows, effective, plan);
+	}
+
+	/** The INCLUDE step: records the count, edits no node; an instance method so a test can make it throw. */
+	int includeClassified(JsonNode bom, OverlayClassificationExclusion.Plan plan) {
+		int included = OverlayClassificationExclusion.include(bom, plan);
+		if (included > 0) {
+			log.info("Classification included {} nodes of {} development components on request", included,
+					plan.keys().size());
+		}
+		return included;
+	}
+
+	/** The removal step of {@link #applyOverlays}; an instance method so a test can make it throw. */
+	OverlayClassificationExclusion.Excluded excludeClassified(JsonNode bom, OverlayClassificationExclusion.Plan plan) {
+		OverlayClassificationExclusion.Excluded excluded = OverlayClassificationExclusion.remove(bom, plan);
+		if (excluded.nodes() > 0) {
+			log.info("Classification left out {} nodes of {} development components", excluded.nodes(),
+					excluded.keys().size());
+		}
+		return excluded;
+	}
+
+	/** The fill step of {@link #applyOverlays}, on what the removal left; an instance method so a test can make it throw. */
+	void fillOverlays(JsonNode bom, UUID org, Function<String, String> rowKeyOf,
+			Map<String, SbomComponentOverlay> effective, Set<String> manualSupplierKeys) {
+		OverlayBomInjector.Overlaid overlaid = OverlayBomInjector.apply(bom, org, rowKeyOf, keys -> effective,
+				manualSupplierKeys::contains);
 		if (overlaid.fieldsFilled() > 0) {
 			log.info("Overlays filled {} fields and keyed {} vendored nodes of {} visited", overlaid.fieldsFilled(),
 					overlaid.vendoredKeyed(), overlaid.nodesVisited());
@@ -404,8 +543,33 @@ public class SupportInjectionService {
 		// read and a user lookup whose result emitDeclarations would discard. This is the
 		// common case: most orgs attest nothing, and every export they take goes through here.
 		DeclarationContext declarations = orgAttests && !facts.isEmpty() ? declarationContext(orgUuid, facts) : null;
+		// FDAW-168 3.6: inside the seam's try, so a failed cache read takes the strip-and-mark fallback
+		RegistryHashFacts registryHashes = registryHashFactsFor(bom, orgUuid);
 		return SupportBomInjector.inject(bom, facts, LocalDate.now(ZoneOffset.UTC), device, declarations,
-				hashJustificationsByKey);
+				hashJustificationsByKey, registryHashes);
+	}
+
+	/**
+	 * The package registry hashes the seam writes for {@code orgUuid} (FDAW-168 3.6): none unless the instance switch
+	 * and the organization setting are both on; else the FOUND rows of the lookup keys of every node's purl, read in
+	 * one query, with the organization's skip patterns and the installation's hosts, which the injector applies per
+	 * node. The keys are read from the purls alone ({@code RegistryHashKey.ofPurl}), not from rule 1: a node that
+	 * carries a registry hash from an earlier serve loses it in the sweep and must find its fact again here.
+	 */
+	public RegistryHashFacts registryHashFactsFor(JsonNode bom, UUID orgUuid) {
+		if (null == registryHashService || null == orgUuid || !registryHashService.enabledFor(orgUuid)) {
+			return RegistryHashFacts.none();
+		}
+		List<String> patterns = registryHashService.orgSettings(orgUuid).patternsOrEmpty();
+		RegistryHosts hosts = registryHashService.hosts();
+		Set<String> keys = new java.util.LinkedHashSet<>();
+		for (tools.jackson.databind.node.ObjectNode n : RegistryHashKey.nodes(bom)) {
+			JsonNode purl = n.get("purl");
+			if (null != purl && purl.isString()) {
+				RegistryHashKey.ofPurl(purl.asString(), patterns, hosts).ifPresent(k -> keys.add(k.lookupKey()));
+			}
+		}
+		return new RegistryHashFacts(registryHashService.foundFacts(keys), patterns, hosts);
 	}
 
 	/**

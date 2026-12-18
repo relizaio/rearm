@@ -79,7 +79,8 @@ public class KevUnassessedRule implements ReadinessRule {
 		else if (KevCatalogUse.NEVER_SYNCED == use) text = neverSyncedText(ctx.assessment().catalog().get().source());
 		else if (0 < n) {
 			text = (1 == n ? "1 known exploited (KEV) finding has" : n + " known exploited (KEV) findings have")
-					+ " no complete assessment and explanation" + VulnAssessmentRows.purlSuffix(r.kevUnassessed());
+					+ " no complete assessment and explanation" + VulnAssessmentRows.gapCounts(r.kevUnassessed())
+					+ VulnAssessmentRows.purlSuffix(r.kevUnassessed());
 		} else if (0 == r.kevFindings()) text = NO_KEV_TEXT;
 		else if (1 == r.kevFindings()) text = "The 1 known exploited (KEV) finding is assessed and explained";
 		else text = "All " + r.kevFindings() + " known exploited (KEV) findings are assessed and explained";

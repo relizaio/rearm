@@ -120,11 +120,16 @@ extend type Query {
 	SCORE-24). The release is named as for releaseSbomExportProgrammatic, behind the same checks; the
 	other arguments are releaseSbomScore's. A failed score is one error with extensions.code
 	SBOM_SCORE_ERROR and extensions.reason, as releaseSbomScore answers.
+	includeDevClassifiedComponents - omitted or false: components the organization classified DEV (on
+	the component or by an SBOM rule) are left out of the scored document, with their nested components, and it records how many in
+	reliza:export:devClassifiedExcluded. They are out of the SBOM of TEA publications and FDA packages
+	whatever the request asks; the VDR (also a package's VDR part) and the single-artifact download list
+	them. If ReARM cannot read the classifications, nothing is left out and the server logs an error.
 	"""
 	releaseSbomScoreProgrammatic(release: ID, componentId: ID, version: String, tldOnly: Boolean, ignoreDev: Boolean,
 		structure: BomStructureType, belongsTo: ArtifactBelongsToEnum, excludeCoverageTypes: [ArtifactCoverageType],
 		includeSupportMetadata: Boolean, includeInternalMetadata: Boolean, excludeFileComponents: Boolean,
-		profiles: [String!]!): String
+		includeDevClassifiedComponents: Boolean, profiles: [String!]!): String
 	getLatestReleaseProgrammaticCdx(release: GetLatestReleaseInput!): String
 	getLatestReleaseProgrammatic(release: GetLatestReleaseInput!): Release
 	getInstanceRevisionCycloneDxExportProg(instanceUuid: ID, instanceUri: String, revision: Int!, namespace: String, stateType: InstanceStateType): String
@@ -437,11 +442,20 @@ extend type Mutation {
 	of the two forms. Needs ARTIFACT_DOWNLOAD on the release; an unknown version is an error, never an
 	empty document. JSON and CSV come back as text, EXCEL as base64. Writes the merged BOM to the cache
 	on a miss and a download-log row, as the user export does.
+	includeDevClassifiedComponents - omitted or false: components the organization classified DEV (on
+	the component or by an SBOM rule) are left out of every media type, with their nested components; a
+	JSON document records how many in reliza:export:devClassifiedExcluded and an EXCEL workbook on an
+	About sheet; a CSV has no place for it. true: they are listed; a JSON document records how many in
+	reliza:export:devClassifiedIncluded and an EXCEL workbook on an About sheet. They are out of the SBOM
+	of TEA publications and FDA packages whatever the request asks; the VDR (also a package's VDR part)
+	and the single-artifact download list them. If ReARM cannot read the classifications, nothing is left
+	out and the server logs an error.
 	"""
 	releaseSbomExportProgrammatic(release: ID, componentId: ID, version: String, tldOnly: Boolean, ignoreDev: Boolean,
 		structure: BomStructureType, belongsTo: ArtifactBelongsToEnum, mediaType: BomMediaType,
 		excludeCoverageTypes: [ArtifactCoverageType], includeSupportMetadata: Boolean,
-		includeInternalMetadata: Boolean, excludeFileComponents: Boolean): String
+		includeInternalMetadata: Boolean, excludeFileComponents: Boolean,
+		includeDevClassifiedComponents: Boolean): String
 	instData(instance: InstanceDataInput!): Object
 	# Report deployment failures from ReARM CD. Batched, idempotent per
 	# (namespace, deploymentName, fingerprint): a failure repeating on every

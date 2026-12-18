@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -32,7 +33,8 @@ import tools.jackson.databind.node.ObjectNode;
 
 /**
  * FDAW-15 row 4 (REQ-4) and FDAW-98 rows 2 to 4: the overlay injector's key and fill rules and the walk's
- * vendored candidates, over two maps. No Spring, no database.
+ * vendored candidates, over two maps; FDAW-277 (FDAW-266 D-2, O-1 answered C): a MANUAL licence, supplier and
+ * description replace the node's, a RULE supplier fills only an empty one. No Spring, no database.
  */
 class OverlayBomInjectorTest {
 
@@ -42,6 +44,8 @@ class OverlayBomInjectorTest {
 	private final Map<String, SbomComponentOverlay> rows = new LinkedHashMap<>();
 	private final Map<String, String> rowKeys = new HashMap<>();
 	private final List<Set<String>> lookups = new ArrayList<>();
+	/** The row keys whose supplier is a RULE value; every other row's is a MANUAL one. */
+	private final Set<String> ruleSuppliers = new HashSet<>();
 
 	private static SbomComponentOverlay overlay(OverlayKind kind, String supplier, String licence, String description) {
 		SbomComponentOverlay o = new SbomComponentOverlay();
@@ -73,7 +77,7 @@ class OverlayBomInjectorTest {
 				if (rows.containsKey(k)) found.put(k, rows.get(k));
 			});
 			return found;
-		});
+		}, k -> !ruleSuppliers.contains(k));
 	}
 
 	@Test
@@ -95,6 +99,15 @@ class OverlayBomInjectorTest {
 		assertEquals("assigned-1", n.get("bom-ref").asText());
 		assertFalse(bom.toString().contains("reliza:"));
 		assertFalse(bom.toString().contains("origin stays here"));
+	}
+
+	/** FDAW-21 row 31: the node carries a supplier only when its supplier is exactly the name-only object. */
+	@Test
+	void carriesSupplierIsTheNameOnlyObjectExactly() {
+		assertTrue(OverlayBomInjector.carriesSupplier(Utils.OM.readTree("{\"supplier\":{\"name\":\"Acme\"}}"), "Acme"));
+		assertFalse(OverlayBomInjector.carriesSupplier(
+				Utils.OM.readTree("{\"supplier\":{\"name\":\"Acme\",\"url\":[\"x\"]}}"), "Acme"));
+		assertFalse(OverlayBomInjector.carriesSupplier(Utils.OM.readTree("{\"name\":\"a\"}"), "Acme"));
 	}
 
 	@Test
@@ -168,8 +181,13 @@ class OverlayBomInjectorTest {
 		assertEquals(Set.of(encoded, legacy), lookups.get(0));
 	}
 
+	/**
+	 * FDAW-277 (FDAW-266 3.2, option C): a MANUAL value fills an empty field and replaces a stated one, the supplier
+	 * object by one that holds the name only (the uploaded url and contact are dropped), the licences by the one
+	 * stored licence; a node that already states exactly the MANUAL values is left as it is and not counted.
+	 */
 	@Test
-	void aKeyedNodeHasItsEmptyFieldsFilledAndNoUploadedValueReplaced() {
+	void aManualLicenceSupplierAndDescriptionReplaceTheNodesAndFillEmptyOnes() {
 		String key = "pkg:npm/x@1";
 		rows.put(key, overlay(OverlayKind.COMPONENT, "Acme", "MIT", "d"));
 		ObjectNode bom = bom();
@@ -177,22 +195,78 @@ class OverlayBomInjectorTest {
 		empty.putObject("supplier").put("name", " ");
 		empty.putArray("licenses");
 		ObjectNode named = add(bom, "x", "1").put("purl", key).put("description", "uploaded");
+		named.putObject("supplier").put("name", "Uploaded").putArray("url").add("https://uploaded.example");
+		((ObjectNode) named.get("supplier")).putArray("contact").addObject().put("email", "a@uploaded.example");
+		ArrayNode namedLicenses = named.putArray("licenses");
+		namedLicenses.addObject().putObject("license").put("id", "Apache-2.0");
+		namedLicenses.addObject().put("expression", "GPL-2.0-only");
+		ObjectNode urlOnly = add(bom, "x", "1").put("purl", key);
+		urlOnly.putObject("supplier").putArray("url").add("https://uploaded.example");
+		ObjectNode same = add(bom, "x", "1").put("purl", key).put("description", "d");
+		same.putObject("supplier").put("name", "Acme");
+		same.putArray("licenses").addObject().putObject("license").put("id", "MIT");
+		String sameBefore = same.toString();
+
+		assertEquals(new Overlaid(4, 0, 9), apply(bom));
+
+		for (ObjectNode n : List.of(empty, named, urlOnly, same)) {
+			assertEquals("{\"name\":\"Acme\"}", n.get("supplier").toString(), n.toString());
+			assertEquals("[{\"license\":{\"id\":\"MIT\"}}]", n.get("licenses").toString(), n.toString());
+			assertEquals("d", n.get("description").asText(), n.toString());
+			assertEquals(key, n.get("purl").asText());
+		}
+		assertEquals(sameBefore, same.toString());
+		assertFalse(bom.toString().contains("uploaded.example"), bom.toString());
+	}
+
+	/**
+	 * FDAW-277: a RULE supplier stays a gap filler, written only where the node has no supplier name, url or
+	 * contact; beside it a MANUAL licence of the same row still replaces the node's.
+	 */
+	@Test
+	void aRuleSupplierFillsOnlyAnEmptySupplierWhileAManualLicenceBesideItReplaces() {
+		String key = "pkg:npm/y@1";
+		ruleSuppliers.add(key);
+		rows.put(key, overlay(OverlayKind.COMPONENT, "RuleCo", "MIT", null));
+		ObjectNode bom = bom();
+		ObjectNode named = add(bom, "y", "1").put("purl", key);
 		named.putObject("supplier").put("name", "Uploaded");
 		named.putArray("licenses").addObject().putObject("license").put("id", "Apache-2.0");
-		ObjectNode urlOnly = add(bom, "x", "1").put("purl", key).put("description", "uploaded");
+		ObjectNode urlOnly = add(bom, "y", "1").put("purl", key);
 		urlOnly.putObject("supplier").putArray("url").add("https://uploaded.example");
-		urlOnly.putArray("licenses").addObject().put("expression", "GPL-2.0-only");
-		String namedBefore = named.toString();
-		String urlOnlyBefore = urlOnly.toString();
+		ObjectNode empty = add(bom, "y", "1").put("purl", key);
+		String urlOnlySupplier = urlOnly.get("supplier").toString();
 
-		assertEquals(new Overlaid(3, 0, 3), apply(bom));
+		assertEquals(new Overlaid(3, 0, 4), apply(bom));
 
-		assertEquals("Acme", empty.get("supplier").get("name").asText());
-		assertEquals("MIT", empty.get("licenses").get(0).get("license").get("id").asText());
-		assertEquals("d", empty.get("description").asText());
-		assertEquals(key, empty.get("purl").asText());
-		assertEquals(namedBefore, named.toString());
-		assertEquals(urlOnlyBefore, urlOnly.toString());
+		assertEquals("Uploaded", named.get("supplier").get("name").asText());
+		assertEquals(urlOnlySupplier, urlOnly.get("supplier").toString());
+		assertEquals("RuleCo", empty.get("supplier").get("name").asText());
+		for (ObjectNode n : List.of(named, urlOnly, empty)) {
+			assertEquals("MIT", n.get("licenses").get(0).get("license").get("id").asText(), n.toString());
+			assertEquals(1, n.get("licenses").size());
+		}
+	}
+
+	/** FDAW-266 3.2.1: the nodes by the row key the injector looks each one up by, in document order. */
+	@Test
+	void theNodesByRowKeyAreTheNodesTheInjectorLooksUpByThatKey() {
+		String plus = "pkg:deb/debian/libfoo@1.2+dfsg-1";
+		String encoded = "pkg:deb/debian/libfoo@1.2%2Bdfsg-1";
+		rowKeys.put(plus, encoded);
+		ObjectNode bom = bom();
+		ObjectNode a = add(bom, "libfoo", "1.2+dfsg-1").put("purl", plus);
+		ObjectNode keyless = add(bom, "libdosecalc", "2.3");
+		ObjectNode b = add(bom, "libfoo", "1.2+dfsg-1").put("purl", encoded);
+		add(bom, "nameless-sibling", null).remove("name");
+
+		Map<String, List<ObjectNode>> byKey = OverlayBomInjector.nodesByRowKey(bom, ORG,
+				k -> rowKeys.getOrDefault(k, k));
+
+		assertEquals(List.of(encoded, KEY), List.copyOf(byKey.keySet()));
+		assertEquals(2, byKey.get(encoded).size());
+		assertTrue(byKey.get(encoded).get(0) == a && byKey.get(encoded).get(1) == b);
+		assertTrue(byKey.get(KEY).get(0) == keyless);
 	}
 
 	/** FDAW-98 row 3 (c): a keyless marked node is a candidate, so it is visited and keyed (REQ-138). */
@@ -352,15 +426,29 @@ class OverlayBomInjectorTest {
 		assertEquals(Set.of(KEY), lookups.get(0));
 	}
 
+	/**
+	 * FDAW-277: a node uploaded with the export purl is keyed already and reads the vendored row like any keyed
+	 * node, so the description's MANUAL supplier replaces the uploaded one (before option C it kept its own).
+	 */
 	@Test
-	void anUploadedNodeCarryingTheExportPurlKeepsItsOwnSupplier() {
+	void anUploadedNodeCarryingTheExportPurlTakesTheDescriptionsSupplier() {
 		rows.put(KEY, overlay(OverlayKind.VENDORED, "Acme", null, null));
 		ObjectNode bom = bom();
 		ObjectNode n = add(bom, "libdosecalc", "2.3").put("purl", VendoredIdentifier.exportPurl(KEY));
 		n.putObject("supplier").put("name", "Uploaded");
-		String before = n.toString();
-		assertEquals(new Overlaid(1, 0, 0), apply(bom));
-		assertEquals(before, n.toString());
+		assertEquals(new Overlaid(1, 0, 1), apply(bom));
+		assertEquals("{\"name\":\"Acme\"}", n.get("supplier").toString());
+		assertEquals(VendoredIdentifier.exportPurl(KEY), n.get("purl").asText());
 		assertTrue(lookups.get(0).contains(KEY));
+	}
+
+	/** FDAW-277: a vendored node's MANUAL description replaces the description the document states. */
+	@Test
+	void aVendoredNodesDescriptionReplacesTheDocumentsOwn() {
+		rows.put(KEY, overlay(OverlayKind.VENDORED, null, null, "dose calculation"));
+		ObjectNode bom = bom();
+		ObjectNode n = add(bom, "libdosecalc", "2.3").put("description", "uploaded text");
+		assertEquals(new Overlaid(1, 1, 1), apply(bom));
+		assertEquals("dose calculation", n.get("description").asText());
 	}
 }

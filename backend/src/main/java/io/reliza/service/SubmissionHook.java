@@ -13,9 +13,12 @@ import io.reliza.exceptions.SubmissionRefusedException;
 import io.reliza.model.ChangesSinceBuild;
 import io.reliza.model.CheckRerun;
 import io.reliza.model.ComponentData;
+import io.reliza.model.DiscardedDraft;
 import io.reliza.model.FdaDecision;
+import io.reliza.model.FdaDocumentationLevel;
 import io.reliza.model.FdaSubmissionType;
 import io.reliza.model.NewVersionReason;
+import io.reliza.model.OrgSubmissionRow;
 import io.reliza.model.PackageKind;
 import io.reliza.model.ReleaseData;
 import io.reliza.model.SubmissionActData;
@@ -68,6 +71,20 @@ public interface SubmissionHook {
 
 	SubmissionActResult returnDraftToEditing(UUID draft, String reason, WhoUpdated wu)
 			throws SubmissionRefusedException;
+
+	/**
+	 * FDAW-173: replaces the reason category and text of a draft in EDITING at {@code expectedRevision}; one
+	 * CHANGE_DRAFT_REASON act with the previous reason, nothing written when the reason is unchanged.
+	 */
+	SubmissionActResult changeDraftReason(UUID draft, int expectedRevision, NewVersionReason category, String reasonText,
+			WhoUpdated wu) throws SubmissionRefusedException;
+
+	/**
+	 * FDAW-230: sets or clears (null) the FDA documentation level of a draft in EDITING at {@code expectedRevision};
+	 * one CHANGE_DRAFT_DOCUMENTATION_LEVEL act that keeps the earlier level, nothing written when it is unchanged.
+	 */
+	SubmissionActResult changeDraftDocumentationLevel(UUID draft, int expectedRevision, FdaDocumentationLevel level,
+			WhoUpdated wu) throws SubmissionRefusedException;
 
 	/**
 	 * What moved since the draft's build, recomputed from its recorded inputs now (FDAW-30 3.6); the
@@ -164,4 +181,18 @@ public interface SubmissionHook {
 
 	/** The draft's act record, oldest first. */
 	List<SubmissionActData> listActsOfDraft(UUID org, UUID draft);
+
+	/**
+	 * Every package row of the organization (FDAW-24 3.2): one per release and kind holding its head and/or open
+	 * draft, and one per discarded draft, optionally of one kind, unsorted and unfiltered by permission (the fetcher
+	 * filters by readable component, sorts and pages). The name fields are left null.
+	 */
+	default List<OrgSubmissionRow> listOfOrg(UUID org, PackageKind kindOrNull) {
+		return List.of();
+	}
+
+	/** The release's discarded drafts with their act records, oldest first (FDAW-1 F-4, FDAW-24 3.3). */
+	default List<DiscardedDraft> discardedDraftsOfRelease(ReleaseData rd) {
+		return List.of();
+	}
 }

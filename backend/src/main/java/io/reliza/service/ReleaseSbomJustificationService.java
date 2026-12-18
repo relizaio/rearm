@@ -47,6 +47,8 @@ import io.reliza.repositories.ReleaseSbomJustificationRepository;
 import io.reliza.repositories.ReleaseSbomRepository;
 import io.reliza.repositories.ReleaseSbomVersionRepository;
 import io.reliza.service.SupportBomInjector.DocumentNode;
+import io.reliza.service.registryhash.RegistryHashKey;
+import io.reliza.service.registryhash.RegistryHashService;
 import lombok.extern.slf4j.Slf4j;
 import tools.jackson.databind.JsonNode;
 
@@ -79,6 +81,7 @@ public class ReleaseSbomJustificationService {
 	@Autowired private SharedReleaseService sharedReleaseService;
 	@Autowired private GetComponentService getComponentService;
 	@Autowired private AuthorizationService authorizationService;
+	@Autowired private RegistryHashService registryHashService;
 
 	/** Through the proxy, so a selector sweep's write runs in its own transaction before the receipt. */
 	@Autowired @Lazy private ReleaseSbomJustificationService self;
@@ -92,8 +95,12 @@ public class ReleaseSbomJustificationService {
 		public UUID org() { return head.getOrg(); }
 	}
 
-	/** One hashless node of the head's latest version, for the UI (3.8 {@code ReleaseSbomHashlessComponent}). */
-	public record HashlessNode(String key, String name, String version) {}
+	/**
+	 * One hashless node of the head's latest version, for the UI (3.8 {@code ReleaseSbomHashlessComponent}).
+	 * {@code registryKey} (FDAW-168 3.7) is the package registry lookup key of the first node of that component key,
+	 * or null: none of its nodes is eligible, or the registry hash lookups are not on for the head's organization.
+	 */
+	public record HashlessNode(String key, String name, String version, String registryKey) {}
 
 	/** The head's latest version read once: its number, its hashless keys in document order, every key. */
 	public record HashlessKeys(int version, Map<String, HashlessNode> hashless, Set<String> allKeys) {}
@@ -155,9 +162,16 @@ public class ReleaseSbomJustificationService {
 		JsonNode bom = rebomService.findBomByVersion(head.getUuid(), head.getOrg(), version);
 		Map<String, HashlessNode> hashless = new LinkedHashMap<>();
 		Set<String> all = new LinkedHashSet<>();
+		Map<String, String> registryKeys = registryHashService.enabledFor(head.getOrg())
+				? RegistryHashKey.lookupKeysByComponentKey(bom,
+						registryHashService.orgSettings(head.getOrg()).patternsOrEmpty(), registryHashService.hosts())
+				: Map.of();
 		for (DocumentNode n : SupportBomInjector.documentNodes(bom)) {
 			all.add(n.key());
-			if (!n.hashed()) hashless.putIfAbsent(n.key(), new HashlessNode(n.key(), n.name(), n.version()));
+			if (!n.hashed()) {
+				hashless.putIfAbsent(n.key(), new HashlessNode(n.key(), n.name(), n.version(),
+						registryKeys.get(n.key())));
+			}
 		}
 		return new HashlessKeys(version, hashless, all);
 	}

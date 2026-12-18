@@ -2,6 +2,21 @@ backendReplicaCount: 1
 uiReplicaCount: 1
 ociArtifactReplicaCount: 1
 
+# FDA premarket (preview), off by default: true makes the FDA premarket flow available on this installation,
+# so an organization admin can switch it on for their org (every package is then stamped PREVIEW).
+fdaPremarketAvailable: false
+# Package registry hashes, off by default: true lets an organization admin opt in to reading the published
+# hash of each hashless npm, PyPI or Maven component from the registries below, checked against the file. The backend
+# then needs egress to registry.npmjs.org, pypi.org, files.pythonhosted.org and repo1.maven.org, or to internal mirrors
+# that serve the same APIs (npm version documents, the PyPI JSON API, the Maven layout): set their URLs here. Empty
+# URLs keep the public defaults.
+registryHashes:
+  enabled: false
+  npmUrl: ""
+  pypiUrl: ""
+  pypiFilesUrl: ""
+  mavenUrl: ""
+
 use_external_postgres: false
 rearm_postgres_host: ""
 rearm_postgres_database: "postgres"

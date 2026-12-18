@@ -14,8 +14,17 @@ public enum AssessmentGap {
 	EXPLANATION,
 	RISK_LEVEL,
 	CONTROLS,
+	/** FDAW-223 (panel 3 T1a): an Acceptable conclusion whose listed controls are all planned updates. */
+	CONTROLS_NOT_IN_PLACE,
 	RESPONSE,
 	/** FDAW-162: an exploitable finding's residual risk conclusion. */
 	RESIDUAL_RISK_ACCEPTABILITY,
-	RESIDUAL_RISK_RATIONALE
+	RESIDUAL_RISK_RATIONALE,
+	/** FDAW-223 (panel 3 Update plan): an Acceptable conclusion without an update plan. */
+	UPDATE_PLAN,
+	/**
+	 * FDAW-220 (panel 3 T1c): an exploitable finding's residual risk conclusion was recorded before the finding last
+	 * became exploitable; decided over the history, not a dialog requirement.
+	 */
+	CONCLUSION_NOT_RECONFIRMED
 }

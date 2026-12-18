@@ -26,6 +26,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import io.reliza.exceptions.SubmissionRefusedException;
 import io.reliza.model.ComponentData;
 import io.reliza.model.FdaDecision;
+import io.reliza.model.FdaDocumentationLevel;
 import io.reliza.model.FdaPremarketSwitch;
 import io.reliza.model.FdaSubmissionType;
 import io.reliza.model.NewVersionReason;
@@ -118,6 +119,8 @@ class SubmissionDataFetcherFdaPremarketGateTest {
 				() -> fetcher.finalizeDraft(ud, d, 1),
 				() -> fetcher.discardDraft(ud, d, "why"),
 				() -> fetcher.returnDraftToEditing(ud, d, "why"),
+				() -> fetcher.changeDraftReason(ud, d, 1, NewVersionReason.OTHER, "why"),
+				() -> fetcher.changeDraftDocumentationLevel(ud, d, 1, FdaDocumentationLevel.BASIC),
 				() -> fetcher.cancelSubmission(ud, s, "why"),
 				() -> fetcher.recordSubmissionSent(ud, s, 1, "2026-11-14", FdaSubmissionType.K510_TRADITIONAL, null),
 				() -> fetcher.addFdaNumber(ud, s, "K261234", "why"),
@@ -129,7 +132,7 @@ class SubmissionDataFetcherFdaPremarketGateTest {
 	@Test
 	void everyActIsRefusedWithTheGatesTextBeforeTheHook() throws Exception {
 		List<Executable> acts = acts();
-		assertEquals(11, acts.size());
+		assertEquals(13, acts.size());
 		for (Executable act : acts) {
 			SubmissionRefusedException e = assertThrows(SubmissionRefusedException.class, act);
 			assertEquals(SubmissionRefusal.FDA_PREMARKET_OFF, e.reason());
@@ -140,6 +143,10 @@ class SubmissionDataFetcherFdaPremarketGateTest {
 		org.mockito.Mockito.verify(hook, org.mockito.Mockito.never()).startDraft(any(), any(), any(), any(), any(),
 				any(), any());
 		org.mockito.Mockito.verify(hook, org.mockito.Mockito.never()).rebuildDraft(any(), any());
+		org.mockito.Mockito.verify(hook, org.mockito.Mockito.never()).changeDraftReason(any(), org.mockito.ArgumentMatchers.anyInt(),
+				any(), any(), any());
+		org.mockito.Mockito.verify(hook, org.mockito.Mockito.never()).changeDraftDocumentationLevel(any(),
+				org.mockito.ArgumentMatchers.anyInt(), any(), any());
 		org.mockito.Mockito.verify(hook, org.mockito.Mockito.never()).withdrawSubmission(any(), any(), any(), any(),
 				any());
 	}

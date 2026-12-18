@@ -199,7 +199,12 @@ class SchemaParsesTest {
 				Map.entry("supportChanged", "[DraftDiffSupportChange!]!"), Map.entry("supportChangedCount", "Int!"),
 				Map.entry("findingsCompared", "Boolean!"), Map.entry("findingsAdded", "[DraftDiffFinding!]!"),
 				Map.entry("findingsAddedCount", "Int!"), Map.entry("findingsRemoved", "[DraftDiffFinding!]!"),
-				Map.entry("findingsRemovedCount", "Int!")), fieldsOf(shared, "DraftDiff"));
+				Map.entry("findingsRemovedCount", "Int!"), Map.entry("valuesCompared", "Boolean!"),
+				Map.entry("valuesChanged", "[DraftDiffValueChange!]!"), Map.entry("valuesChangedCount", "Int!")),
+				fieldsOf(shared, "DraftDiff"));
+		// FDAW-21: the value change rows
+		assertEquals(Map.of("key", "String!", "field", "String!", "before", "String", "after", "String"),
+				fieldsOf(shared, "DraftDiffValueChange"));
 		assertEquals(Map.of("submission", "ID!", "version", "Int!"), fieldsOf(shared, "DraftDiffBaseline"));
 		assertEquals(Map.of("identity", "String!", "name", "String", "version", "String!"),
 				fieldsOf(shared, "DraftDiffComponent"));

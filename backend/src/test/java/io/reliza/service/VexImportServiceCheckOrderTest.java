@@ -55,6 +55,7 @@ class VexImportServiceCheckOrderTest {
         WhoUpdated wu = WhoUpdated.getAutoWhoUpdated();
 
         VexImportService svc = new VexImportService();
+        svc.getOrganizationService = mock(GetOrganizationService.class);
         CdxVexParser parser = mock(CdxVexParser.class);
         // SELF + NOT_AFFECTED: gate x mode is AUTO_ACCEPT, so the only reasons that can appear
         // come from the conflict guard and/or the credential check.

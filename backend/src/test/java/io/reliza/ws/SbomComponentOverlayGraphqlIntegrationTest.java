@@ -37,13 +37,17 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * FDAW-15 row 8 (REQ-8): who passes the five overlay verbs and the three reads, over the real schema; FDAW-98 row 6:
- * what the list offers on the reduced ReARM Pro reference.
+ * what the list offers on the reduced ReARM Pro reference; FDAW-20 row 16's wire cells (FDAW-59): a classification
+ * rides the same verb and gate.
  */
 class SbomComponentOverlayGraphqlIntegrationTest extends SbomScoreGraphqlTestBase {
 
 	private static final String SET = "mutation($c: ID!, $o: SbomComponentOverlayInput!) {"
 			+ " setSbomComponentOverlay(sbomComponentUuid: $c, overlay: $o) { uuid } }";
-	private static final String BULK = "mutation($org: ID!, $s: SupportBulkSelectorInput!) {"
+	private static final String BULK = "mutation($org: ID!, $s: SupportBulkSelectorInput!, $r: ID!) {"
+			+ " bulkSetSbomComponentSupplierBySelector(orgUuid: $org, selector: $s, releaseUuid: $r, supplier: \"Debian\") { appliedCount } }";
+	/** FDAW-278: the retired organisation-wide form, no releaseUuid. */
+	private static final String BULK_ORG_WIDE = "mutation($org: ID!, $s: SupportBulkSelectorInput!) {"
 			+ " bulkSetSbomComponentSupplierBySelector(orgUuid: $org, selector: $s, supplier: \"Debian\") { appliedCount } }";
 	private static final String DESCRIBE = "mutation($r: ID!, $n: String!, $v: String, $o: SbomComponentOverlayInput!) {"
 			+ " describeVendoredComponent(releaseUuid: $r, name: $n, version: $v, overlay: $o) { key described } }";
@@ -142,11 +146,21 @@ class SbomComponentOverlayGraphqlIntegrationTest extends SbomScoreGraphqlTestBas
 		for (UserData u : List.of(m.reader(), m.componentRead(), m.componentWrite(), m.outsider())) {
 			String[] expected = u == m.outsider() ? GATE_OR_NOT_FOUND : GATE;
 			refused(as(u, SET, vars("c", m.row().getUuid().toString(), "o", supplier("Acme"))), GATE);
-			refused(as(u, BULK, vars("org", org.toString(), "s", selector())), GATE);
+			refused(as(u, SET, vars("c", m.row().getUuid().toString(), "o", Map.of("classification", "DEV"))), GATE);
+			refused(as(u, BULK, vars("org", org.toString(), "s", selector(), "r", release.toString())), GATE);
 			refused(as(u, DESCRIBE, node(release, "libdosecalc", "o", supplier("Acme"))), expected);
 			refused(as(u, REMOVE, node(release, "libdosecalc")), expected);
 			refused(as(u, SUPPORT, node(release, "libdosecalc")), expected);
 		}
+		assertEquals(0, written(org));
+	}
+
+	@Test
+	void theOrganizationWriterIsRefusedAnOrganizationWideSupplierSweepAndNothingIsWritten() throws Exception {
+		Matrix m = matrix();
+		UUID org = m.f().org().getUuid();
+		refused(as(m.writer(), BULK_ORG_WIDE, vars("org", org.toString(), "s", selector())),
+				SbomComponentOverlayDataFetcher.ORG_WIDE_SUPPLIER_SWEEP_REFUSED);
 		assertEquals(0, written(org));
 	}
 
@@ -157,7 +171,7 @@ class SbomComponentOverlayGraphqlIntegrationTest extends SbomScoreGraphqlTestBas
 		UUID org = m.f().org().getUuid();
 		String key = VendoredIdentifier.mint(org, "libdosecalc", "1");
 		passed(as(m.writer(), SET, vars("c", m.row().getUuid().toString(), "o", supplier("Acme"))));
-		passed(as(m.writer(), BULK, vars("org", org.toString(), "s", selector())));
+		passed(as(m.writer(), BULK, vars("org", org.toString(), "s", selector(), "r", release.toString())));
 		ExecutionResult described = as(m.writer(), DESCRIBE, node(release, "libdosecalc", "o", supplier("Acme")));
 		passed(described);
 		Map<?, ?> dto = (Map<?, ?>) fieldOf(described, "describeVendoredComponent");
@@ -167,6 +181,21 @@ class SbomComponentOverlayGraphqlIntegrationTest extends SbomScoreGraphqlTestBas
 		passed(as(m.writer(), REMOVE, node(release, "libdosecalc")));
 		assertEquals(1, jdbcTemplate.queryForObject("SELECT count(*) FROM rearm.sbom_components WHERE org = ? AND"
 				+ " canonical_purl = ?", Long.class, org, key));
+	}
+
+	private static final String CLASSIFY = "mutation($c: ID!, $o: SbomComponentOverlayInput!) {"
+			+ " setSbomComponentOverlay(sbomComponentUuid: $c, overlay: $o) { uuid overlay { classification } } }";
+
+	@Test
+	void theOrganizationWriterClassifiesAComponentAndReadsTheClassificationBack() throws Exception {
+		Matrix m = matrix();
+		ExecutionResult r = as(m.writer(), CLASSIFY, vars("c", m.row().getUuid().toString(), "o",
+				Map.of("classification", "DEV")));
+		passed(r);
+		Map<?, ?> overlay = (Map<?, ?>) ((Map<?, ?>) fieldOf(r, "setSbomComponentOverlay")).get("overlay");
+		assertEquals("DEV", overlay.get("classification"));
+		refused(as(m.writer(), CLASSIFY, vars("c", m.row().getUuid().toString(), "o", Map.of("classification", "dev"))),
+				"classification must be DEV or RUNTIME");
 	}
 
 	@Test

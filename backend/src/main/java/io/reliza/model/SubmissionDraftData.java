@@ -7,6 +7,7 @@ package io.reliza.model;
 import java.time.ZonedDateTime;
 import java.util.Arrays;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
@@ -73,10 +74,22 @@ public class SubmissionDraftData extends RelizaDataParent implements RelizaObjec
 	/** Set by Confirm, cleared by Return to draft and by any Rebuild. */
 	@JsonProperty
 	private HeldConfirmation confirmation;
+	/** FDAW-230: the FDA documentation level as it stands on the draft; null = not stated. */
+	@JsonProperty
+	private FdaDocumentationLevel documentationLevel;
 
 	/** The value a Start or Discard release event names the draft by. */
 	public static String eventLabel(PackageKind kind) {
 		return kind.name() + " draft";
+	}
+
+	/**
+	 * The inverse of {@link #eventLabel} (FDAW-24 3.2): the kind a Start or Discard release event names, empty for
+	 * any text that is not exactly {@code <KIND> draft} with a known kind.
+	 */
+	public static Optional<PackageKind> kindOfEventLabel(String label) {
+		if (null == label) return Optional.empty();
+		return Arrays.stream(PackageKind.values()).filter(k -> eventLabel(k).equals(label)).findFirst();
 	}
 
 	/** Whether the release event is a draft's own: the writer and the key-lane filter share the label. */

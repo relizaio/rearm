@@ -78,6 +78,7 @@ import io.reliza.model.SbomComponentPage;
 import io.reliza.model.SbomComponentSupport;
 import io.reliza.model.SbomComponentSupportAudit;
 import io.reliza.model.SupportAttestationFilter;
+import io.reliza.model.SupportGapFilter;
 import io.reliza.model.JustifiedUnknown;
 import io.reliza.model.JustifiedUnknownField;
 import io.reliza.model.JustifiedUnknownInput;
@@ -111,6 +112,7 @@ import io.reliza.repositories.SbomComponentRepository;
 import io.reliza.repositories.SbomComponentRepository.CanonicalPurlRow;
 import io.reliza.repositories.SbomComponentSupportAuditRepository;
 import io.reliza.repositories.SbomComponentSupportRepository;
+import io.reliza.repositories.SupportGapRepository;
 import io.reliza.repositories.SbomComponentSupportRepository.SupportPayloadRow;
 import io.reliza.service.CanonicalContentPolicy.CanonicalDecision;
 import io.reliza.service.CanonicalContentPolicy.CanonicalOutcome;
@@ -165,6 +167,7 @@ public class SbomComponentService {
 
 	@Autowired private RebomService rebomService;
 	@Autowired private SharedReleaseService sharedReleaseService;
+	@Autowired private SupportGapRepository supportGapRepository;
 	@Autowired private ArtifactService artifactService;
 	@Autowired private SystemInfoService systemInfoService;
 	@Autowired private SharedArtifactService sharedArtifactService;
@@ -190,6 +193,8 @@ public class SbomComponentService {
 	@Autowired private SbomComponentOverlayRepository sbomComponentOverlayRepository;
 	// @Lazy: the rule pass writes overlay rows through SbomComponentOverlayService, which reads this service.
 	@Autowired @Lazy private SbomOverlayRuleService sbomOverlayRuleService;
+	// @Lazy: the re-link (FDAW-275) calls back into this service's support copy write.
+	@Autowired @Lazy private CanonicalRelinkService canonicalRelinkService;
 
 	/**
 	 * Self-injection so {@link #processPendingReconciles(int)} can call the
@@ -2228,6 +2233,18 @@ private static int currentReconcileFailureCount(Release r) {
 	 * useless for asserting on one canonical.
 	 */
 	public void verifyCanonicalForms(List<PendingCanonicalForm> pending) {
+		Set<UUID> repointedOrgs = new LinkedHashSet<>();
+		try {
+			verifyCanonicalForms(pending, repointedOrgs);
+		} finally {
+			// FDAW-266 3.1 item 5: the detector runs after a tick that repointed at least one mapping.
+			if (null != canonicalRelinkService) {
+				for (UUID org : repointedOrgs) canonicalRelinkService.reportStrandedFacts(org);
+			}
+		}
+	}
+
+	private void verifyCanonicalForms(List<PendingCanonicalForm> pending, Set<UUID> repointedOrgs) {
 		for (PendingCanonicalForm p : pending) {
 			if (HeapPressureGuard.checkAndMaybeGc(log, "stale-canonical-qualifier sweep",
 					String.format("before canonical %s; remaining retried next tick.",
@@ -2241,6 +2258,7 @@ private static int currentReconcileFailureCount(Release r) {
 				// buckets' findings, maybe another gate) without moving a bucket date,
 				// so the canonical is requeued for fan-out after the repoint committed.
 				if (repaired > 0) {
+					repointedOrgs.add(p.getOrg());
 					artifactCanonicalMapRepository.requeueFanOutForCanonical(
 							p.getOrg(), p.getCanonicalArtifactUuid());
 				}
@@ -2294,6 +2312,8 @@ private static int currentReconcileFailureCount(Release r) {
 
 		Map<String, UUID> resolved = new HashMap<>();
 		List<ArtifactSbomComponent> dirty = new ArrayList<>();
+		// FDAW-275: the (old row, new row) pairs this repoint met, for the re-link below.
+		Map<List<UUID>, CanonicalRelinkService.RepointPair> pairs = new LinkedHashMap<>();
 		int repaired = 0;
 		for (ArtifactSbomComponent r : rows) {
 			boolean changed = false;
@@ -2312,6 +2332,8 @@ private static int currentReconcileFailureCount(Release r) {
 				// An SBOM maps a component once (artifact_sbom_components_unique). componentUuids holds the
 				// components its rows have or are getting, so a row that would be a second one stays put.
 				if (target != null && !target.equals(r.getSbomComponentUuid()) && componentUuids.add(target)) {
+					pairs.putIfAbsent(List.of(current.getUuid(), target),
+							new CanonicalRelinkService.RepointPair(current, target));
 					r.setSbomComponentUuid(target);
 					changed = true;
 					repaired++;
@@ -2323,6 +2345,13 @@ private static int currentReconcileFailureCount(Release r) {
 			if (changed) dirty.add(r);
 		}
 		if (!dirty.isEmpty()) saveAllChunked(dirty, artifactSbomComponentRepository::saveAll);
+		// FDAW-266 3.1 items 3 to 4a (FDAW-275): carry a person's support and the MANUAL overlay to the new rows in
+		// this transaction, then give the new keys their RULE values once it commits. Null only in a rig that
+		// builds this service by hand.
+		if (!pairs.isEmpty() && null != canonicalRelinkService) {
+			Set<String> newKeys = canonicalRelinkService.relinkRepointedPairs(orgUuid, pairs.values());
+			applyOverlayRulesAfterCommit(orgUuid, newKeys);
+		}
 		return repaired;
 	}
 
@@ -4213,6 +4242,70 @@ private static int currentReconcileFailureCount(Release r) {
 		}
 	}
 
+	/** What {@link #copySupportForRelink} did. */
+	enum RelinkSupportCopyResult { COPIED, TARGET_CHANGED, ORGANISATION_MISMATCH }
+
+	/** The answer of {@link #copySupportForRelink}: the result and, when it wrote, the target row's revision. */
+	record RelinkSupportCopy(RelinkSupportCopyResult result, Integer targetRevision) {}
+
+	/**
+	 * The support copy write of a canonical re-link (FDAW-266 3.1 item 4, built as FDAW-275): server-only, called
+	 * only by {@code CanonicalRelinkService} (the repoint, the re-check and the one-off run) inside their
+	 * transaction; no GraphQL path reaches it. {@code org} is the relink row's organisation.
+	 *
+	 * <p>Writes nothing and answers {@link RelinkSupportCopyResult#ORGANISATION_MISMATCH} (one WARN) when the
+	 * source's, the target's and {@code org} are not all equal, or when the target's support row, read by its unique
+	 * key, is of another organisation. Writes nothing and answers {@link RelinkSupportCopyResult#TARGET_CHANGED}
+	 * when the target's row is not absent ({@code expectedTargetRevision} null) or not at that revision.
+	 * Otherwise stores {@code source.getSupportData()} unchanged on the target's row (asserters, dates, bulk acts and
+	 * the rule ref are the source's; the row's revision is the target row's own), flushes with the conflict
+	 * translation of {@link #applySupport} and writes one support audit row with no asserter and no batch.
+	 *
+	 * <p>It skips the request path's validation: the source is a stored row that was valid when written, and the
+	 * copy restates it on the identity it was about.
+	 */
+	RelinkSupportCopy copySupportForRelink(UUID org, SbomComponentSupport source, SbomComponent target,
+			Integer expectedTargetRevision, String reason) {
+		if (!org.equals(source.getOrg()) || !org.equals(target.getOrg())) {
+			log.warn("canonical re-link: support copy refused, organisation mismatch: source row of org {} on row {},"
+					+ " target row {} of org {}, relink org {}", source.getOrg(), source.getSbomComponentUuid(),
+					target.getUuid(), target.getOrg(), org);
+			return new RelinkSupportCopy(RelinkSupportCopyResult.ORGANISATION_MISMATCH, null);
+		}
+		Optional<SbomComponentSupport> existing = sbomComponentSupportRepository.findBySbomComponentUuid(target.getUuid());
+		if (existing.isPresent() && !org.equals(existing.get().getOrg())) {
+			log.warn("canonical re-link: support row of org {} on row {}, relink org {}", existing.get().getOrg(),
+					target.getUuid(), org);
+			return new RelinkSupportCopy(RelinkSupportCopyResult.ORGANISATION_MISMATCH, null);
+		}
+		boolean asExpected = null == expectedTargetRevision ? existing.isEmpty()
+				: existing.isPresent() && existing.get().getRevision() == expectedTargetRevision;
+		if (!asExpected) return new RelinkSupportCopy(RelinkSupportCopyResult.TARGET_CHANGED, null);
+		SbomComponentSupport row = existing.orElseGet(() -> {
+			SbomComponentSupport fresh = new SbomComponentSupport();
+			fresh.setSbomComponentUuid(target.getUuid());
+			fresh.setOrg(target.getOrg());
+			return fresh;
+		});
+		ZonedDateTime now = ZonedDateTime.now();
+		row.setCanonicalPurl(target.getCanonicalPurl());
+		row.setSupportData(source.getSupportData());
+		row.setLastUpdatedDate(now);
+		SbomComponentSupport saved = sbomComponentSupportRepository.save(row);
+		try {
+			entityManager.flush();
+		} catch (OptimisticLockException ole) {
+			throw new ObjectOptimisticLockingFailureException(SbomComponentSupport.class, target.getUuid(), ole);
+		} catch (PersistenceException pe) {
+			if (isConcurrentFirstAttestation(pe)) {
+				throw new ObjectOptimisticLockingFailureException(SbomComponentSupport.class, target.getUuid(), pe);
+			}
+			throw pe;
+		}
+		writeSupportAudit(saved, null, now, reason, null);
+		return new RelinkSupportCopy(RelinkSupportCopyResult.COPIED, saved.getRevision());
+	}
+
 	/**
 	 * Append the whole after-image to the history table. {@code assertedDate} is the SYSTEM's
 	 * record of when this write happened, deliberately distinct from
@@ -4310,6 +4403,18 @@ private static int currentReconcileFailureCount(Release r) {
 	public SbomComponentPage listReleaseSbomComponentPage(UUID orgUuid, UUID releaseUuid,
 			SupportAttestationFilter attestation, String search, int limit, UUID after)
 			throws RelizaException {
+		return listReleaseSbomComponentPage(orgUuid, releaseUuid, attestation, search, limit, after, null);
+	}
+
+	/**
+	 * {@link #listReleaseSbomComponentPage(UUID, UUID, SupportAttestationFilter, String, int, UUID)} narrowed to
+	 * the members of one gap group (FDAW-22 3.4), ANDed with the attestation filter and the search. Without a gap
+	 * the statements are the page's own, unchanged; with one they read the gap rows of one scan of the release
+	 * ({@link SupportGapRepository#GAP_PAGE_ROWS}, 3.3a), so the page's total is the group's count.
+	 */
+	public SbomComponentPage listReleaseSbomComponentPage(UUID orgUuid, UUID releaseUuid,
+			SupportAttestationFilter attestation, String search, int limit, UUID after, SupportGapFilter gap)
+			throws RelizaException {
 		int lim = Math.min(Math.max(limit, 1), RELEASE_PAGE_MAX_LIMIT);
 		SupportAttestationFilter filter =
 				null == attestation ? SupportAttestationFilter.ALL : attestation;
@@ -4359,6 +4464,25 @@ private static int currentReconcileFailureCount(Release r) {
 				: "%" + search.strip().replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
 
 		String code = sqlCode(filter);
+		if (null != gap) {
+			SupportGapService.PageArgs g = SupportGapService.PageArgs.of(gap);
+			long gapTotal = supportGapRepository.countReleaseComponentGapPage(
+					orgUuid.toString(), ids, searchLike, code,
+					names(LevelOfSupport.values()), names(SupportParty.values()),
+					names(SupportState.values()), names(SupportSource.values()),
+					names(SupportMilestoneType.values()), g.fact(), g.kind(), g.rule(), g.ruleVersion(), g.bulkAct(),
+					g.basis(), g.reason(), g.form(), g.type(), g.namespaceKey(), null, null);
+			List<UUID> gapFetched = supportGapRepository.findReleaseComponentGapPage(
+					orgUuid.toString(), ids, searchLike, code,
+					names(LevelOfSupport.values()), names(SupportParty.values()),
+					names(SupportState.values()), names(SupportSource.values()),
+					names(SupportMilestoneType.values()), g.fact(), g.kind(), g.rule(), g.ruleVersion(), g.bulkAct(),
+					g.basis(), g.reason(), g.form(), g.type(), g.namespaceKey(), afterPurl, after, lim + 1);
+			boolean gapMore = gapFetched.size() > lim;
+			List<UUID> gapPage = gapMore ? List.copyOf(gapFetched.subList(0, lim)) : List.copyOf(gapFetched);
+			UUID gapCursor = gapPage.isEmpty() ? null : gapPage.get(gapPage.size() - 1);
+			return new SbomComponentPage(gapPage, gapTotal, lim, gapCursor, gapMore, artifactRows);
+		}
 		long total = sbomComponentRepository.countReleaseComponentPage(
 				orgUuid.toString(), ids, searchLike, code,
 				names(LevelOfSupport.values()), names(SupportParty.values()),

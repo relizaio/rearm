@@ -32,7 +32,7 @@ public record SupportBulkSelector(SupportBulkSelectorForm form, String type, Str
 	 */
 	public static final String EXPLICIT_RECEIPT_FORM = "EXPLICIT";
 
-	private static final Pattern TYPE_CHARSET = Pattern.compile("^[a-z0-9.+-]{1,64}$");
+	static final Pattern TYPE_CHARSET = Pattern.compile("^[a-z0-9.+-]{1,64}$");
 
 	static final String TYPE_REFUSED = "bulk selector: type must match [a-z0-9.+-]{1,64}";
 	static final String NAMESPACE_REQUIRED = "bulk selector: namespace is required for the NAMESPACE form";
