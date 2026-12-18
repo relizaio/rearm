@@ -16,6 +16,7 @@ const { useSubmissionActs } = await import('./submissionActs')
 const { TEA_ACT_GATEWAY_TEXT } = await import('./teaPublication')
 const { default: Q } = await import('./submissionQueries')
 const D_ = await import('./submissionDrafts')
+const { SUBMISSION_CANCEL_CHANGED_TEXT } = await import('./submissions')
 
 const HOSTILE = '<img src=x onerror="window.__hit=1"><b>b</b>'
 const NAMES = { componentName: 'Pump', releaseVersion: '1.2.0' }
@@ -23,7 +24,7 @@ const NULL_TEXT = "The field at path '/startDraft' was declared as a non null ty
     + 'retrieving data has wrongly returned a null value.  The graphql specification requires that the parent '
     + 'field be set to null, or if that is non nullable that it bubble up null to its parent and so on. The '
     + "non-nullable type is 'SubmissionActResult' within parent type 'Mutation'"
-const TITLES = ['Not done', 'Submission', 'Finalize draft?', 'Confirm draft?', 'Discard draft?', 'Return to draft?', 'Cancel submission?']
+const TITLES = ['Not done', 'Submission', 'Finalize draft?', 'Confirm draft?', 'Discard draft?', 'Return to draft?', 'Cancel v2?']
 const T14 = 'I reviewed the contents and the accepted items and confirm this package is ready for submission.'
 const T15 = 'Tick the statement to continue'
 
@@ -35,7 +36,8 @@ const D = () => ({ uuid: 'd1', org: 'o1', release: 'r1', component: 'c1', kind: 
 const AWAITING = (actorName: string) => ({ ...D(), state: 'AWAITING_CONFIRMATION',
     confirmation: { actor: 'u1', actorName, capacity: 'AUTHOR', confirmedAt: '2026-11-13T06:09:10Z' } })
 const HELD = () => AWAITING('Bo\u202E\nB')
-const HEAD = { uuid: 's1', kind: 'FDA_PREMARKET', latestVersion: 2 }
+const HEAD = { uuid: 's1', release: 'r1', state: 'FINAL', kind: 'FDA_PREMARKET', latestVersion: 2 }
+const FRESH = { data: { submissionsOfRelease: [{ ...HEAD }] } }
 const ACT_ANSWER = { draft: { uuid: 'd9', state: 'EDITING', revision: 1 }, submission: null, version: { version: 2 } }
 
 const rootField = (opts: any) => opts.mutation?.definitions?.[0]?.selectionSet?.selections?.[0]?.name?.value
@@ -155,12 +157,58 @@ describe('useSubmissionActs (FDAW-32 row 4)', () => {
         expect(fire.mock.calls[0][0].cancelButtonText).toBe('Cancel')
     })
 
-    it('(f) cancel calls cancelSubmission, then Cancelled.', async () => {
+    it('(f) cancel re-reads the head, calls cancelSubmission, then names the version', async () => {
+        query.mockResolvedValue(FRESH)
         fire.mockResolvedValueOnce({ isConfirmed: true, value: 'why' })
         await acts().cancel(HEAD, NAMES)
+        expect(query.mock.calls).toEqual([[{ query: Q.SubmissionsOfReleaseGql, variables: { release: 'r1' }, fetchPolicy: 'no-cache' }]])
         expect(mutate.mock.calls).toEqual([[{ mutation: Q.CancelSubmissionGql, variables: { submission: 's1', reason: 'why' } }]])
-        expect(fire.mock.calls[0][0].cancelButtonText).toBe('Keep submission')
-        expect(fire.mock.calls[1][0]).toEqual({ titleText: 'Submission', text: 'Cancelled.', icon: 'success' })
+        expect(fire.mock.calls[0][0].cancelButtonText).toBe('Keep v2')
+        expect(fire.mock.calls[0][0].titleText).toBe('Cancel v2?')
+        expect(fire.mock.calls[0][0].confirmButtonText).toBe('Cancel v2')
+        expect(fire.mock.calls[1][0]).toEqual({ titleText: 'Submission', text: 'v2 cancelled.', icon: 'success' })
+    })
+
+    it('(f2) cancel: the answer cancelled another version', async () => {
+        query.mockResolvedValue(FRESH)
+        mutate.mockResolvedValueOnce({ data: { cancelSubmission: { draft: null,
+            submission: { uuid: 's1', state: 'CANCELLED', latestVersion: 3 }, version: null } } })
+        fire.mockResolvedValueOnce({ isConfirmed: true, value: 'why' })
+        await acts().cancel(HEAD, NAMES)
+        expect(fire.mock.calls[fire.mock.calls.length - 1][0]).toEqual({ titleText: 'Submission',
+            text: 'v3 cancelled, not v2: v3 was finalized after the check.', icon: 'warning' })
+    })
+
+    it('(f3) cancel: the head changed since the page was read, nothing is sent', async () => {
+        const answers: any[][] = [[{ ...HEAD, latestVersion: 3 }], [{ ...HEAD, state: 'SENT' }], [{ ...HEAD, currentSentVersion: 1 }], []]
+        for (const heads of answers) {
+            fire.mockReset()
+            mutate.mockReset()
+            reload.mockReset()
+            query.mockResolvedValue({ data: { submissionsOfRelease: heads } })
+            fire.mockResolvedValueOnce({ isConfirmed: true, value: 'why' })
+            await acts().cancel(HEAD, NAMES)
+            expect(mutate).not.toHaveBeenCalled()
+            expect(fire.mock.calls[fire.mock.calls.length - 1][0]).toEqual({ titleText: 'Not done', text: SUBMISSION_CANCEL_CHANGED_TEXT, icon: 'warning' })
+            expect(fire.mock.calls.some(c => c[0]?.icon === 'success')).toBe(false)
+            expect(reload).toHaveBeenCalledTimes(1)
+        }
+    })
+
+    it('(f4) cancel: a failed re-read sends nothing', async () => {
+        query.mockRejectedValueOnce({ errors: [{ message: 'down' }] })
+        fire.mockResolvedValueOnce({ isConfirmed: true, value: 'why' })
+        await acts().cancel(HEAD, NAMES)
+        expect(mutate).not.toHaveBeenCalled()
+        expect(fire.mock.calls[fire.mock.calls.length - 1][0]).toEqual({ titleText: 'Not done', text: 'down', icon: 'warning' })
+        expect(reload).toHaveBeenCalledTimes(1)
+    })
+
+    it('(f5) cancel dismissed: no read, no mutation', async () => {
+        fire.mockResolvedValueOnce({ isConfirmed: false })
+        await acts().cancel(HEAD, NAMES)
+        expect(query).not.toHaveBeenCalled()
+        expect(mutate).not.toHaveBeenCalled()
     })
 
     it('(g) start sends the form, then the first rebuild; a refused start sends no rebuild; a refused rebuild still answers true', async () => {
@@ -237,6 +285,7 @@ describe('useSubmissionActs (FDAW-32 row 4)', () => {
             ['cancel', a => a.cancel(HEAD, NAMES), { isConfirmed: true, value: 'why' }],
             ['rebuild', a => a.rebuild(D()), null],
         ]
+        query.mockResolvedValue(FRESH)
         for (const [name, run, dialog] of cases) {
             fire.mockReset()
             mutate.mockReset()

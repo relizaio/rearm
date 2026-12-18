@@ -31,6 +31,7 @@ vi.mock('@/utils/artifactDownload', async (importOriginal) => ({
 
 const { default: Panel } = await import('./ReleaseSubmissionsPanel.vue')
 const { artifactDownloadUrl } = await import('@/utils/artifactDownload')
+const { recordSentConsequences, SUBMISSION_CANCEL_CHANGED_TEXT } = await import('@/utils/submissions')
 const { expectSwept } = await import('@/utils/__fixtures__/fdaSweep')
 
 const A1 = '11111111-1111-4111-8111-111111111111'
@@ -202,10 +203,11 @@ describe('ReleaseSubmissionsPanel', () => {
         w.unmount()
     })
 
-    it('offers Cancel on the FINAL head', async () => {
+    it('offers Cancel v2 on the FINAL head', async () => {
         const w = await mountPanel()
         const button = w.find('[data-testid="submission-head-FDA_PREMARKET"]').find('[data-testid="submission-cancel"]')
-        expect(button.text()).toBe('Cancel')
+        expect(button.text()).toBe('Cancel v2')
+        expect(button.attributes('title')).toBe('Marks v2 Cancelled. Nothing is sent to FDA or withdrawn there.')
         w.unmount()
     })
 
@@ -1064,6 +1066,19 @@ describe('ReleaseSubmissionsPanel: the draft (FDAW-32 row 6)', () => {
         w.unmount()
     })
 
+    it('(k2) Cancel: the head changed after the page was read, nothing is sent and the page reloads', async () => {
+        let reads = 0
+        install({ SubmissionsOfRelease: () => ({ data: { submissionsOfRelease: [reads++ === 0 ? FINAL_S1 : { ...FINAL_S1, latestVersion: 3 }] } }) })
+        fire.mockResolvedValue({ isConfirmed: true, value: 'why' })
+        const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
+        await button(w, 'submission-cancel').trigger('click')
+        await flushPromises()
+        expect(mutate.mock.calls).toEqual([])
+        expect(fire.mock.calls[fire.mock.calls.length - 1][0]).toEqual({ titleText: 'Not done', text: SUBMISSION_CANCEL_CHANGED_TEXT, icon: 'warning' })
+        expect(button(w, 'submission-cancel').text()).toBe('Cancel v3')
+        w.unmount()
+    })
+
     it('(l) Finalize sends the revision of the card clicked; Rebuild sends the draft with no dialog', async () => {
         let held: any = D
         install({ ReleaseDrafts: () => DRAFTS(held) })
@@ -1458,8 +1473,17 @@ describe('ReleaseSubmissionsPanel: the Regulatory card (FDAW-10 row 18)', () => 
         await flushPromises()
         expect(w.find('[data-testid="submission-record-sent-form"]').exists()).toBe(true)
         expect(mutate.mock.calls).toEqual([])
+        expect(w.find('[data-testid="record-sent-problem"]').exists()).toBe(false)
+        expect(isDisabled(w, 'record-sent-confirm')).toBe(false)
+        await button(w, 'record-sent-confirm').trigger('click')
+        await flushPromises()
+        expect(mutate.mock.calls).toEqual([])
         expect(w.find('[data-testid="record-sent-problem"]').text()).toBe('A submission type is required')
-        expect(isDisabled(w, 'record-sent-confirm')).toBe(true)
+        expect(button(w, 'record-sent-problem').attributes('role')).toBe('alert')
+        expect(isDisabled(w, 'record-sent-confirm')).toBe(false)
+        await button(w, 'record-sent-confirm').trigger('click')
+        await flushPromises()
+        expect(mutate.mock.calls).toEqual([])
         expect(selectOf(w, 'record-sent-type')!.props('options').map((o: any) => o.value)).toEqual(['K510_TRADITIONAL', 'K510_SPECIAL',
             'K510_ABBREVIATED', 'DE_NOVO', 'PMA', 'PMA_SUPPLEMENT', 'PDP', 'HDE', 'PRE_SUBMISSION'])
         expect(datePicker(w, 'record-sent-date')!.props('valueFormat')).toBe('yyyy-MM-dd')
@@ -1474,6 +1498,50 @@ describe('ReleaseSubmissionsPanel: the Regulatory card (FDAW-10 row 18)', () => 
             { submission: 's1', version: 2, sentDate: '2026-11-14', submissionType: 'DE_NOVO', fdaNumber: null }]])
         expect(w.find('[data-testid="submission-record-sent-form"]').exists()).toBe(false)
         w.unmount()
+    })
+
+    it('FDAW-402: a blur of the type shows the problem line, announced, and sends nothing', async () => {
+        withHeads(FINAL_S1)
+        const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
+        await button(w, 'submission-record-sent').trigger('click')
+        await flushPromises()
+        expect(w.find('[data-testid="record-sent-problem"]').exists()).toBe(false)
+        selectOf(w, 'record-sent-type')!.vm.$emit('blur')
+        await flushPromises()
+        expect(w.find('[data-testid="record-sent-problem"]').text()).toBe('A submission type is required')
+        expect(button(w, 'record-sent-problem').attributes('role')).toBe('alert')
+        expect(mutate.mock.calls).toEqual([])
+        w.unmount()
+    })
+
+    it('FDAW-402: choosing a type shows no problem line and leaves Record as sent enabled', async () => {
+        withHeads(FINAL_S1)
+        const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
+        await button(w, 'submission-record-sent').trigger('click')
+        await flushPromises()
+        selectOf(w, 'record-sent-type')!.vm.$emit('update:value', 'PMA')
+        await flushPromises()
+        expect(w.find('[data-testid="record-sent-problem"]').exists()).toBe(false)
+        expect(isDisabled(w, 'record-sent-confirm')).toBe(false)
+        w.unmount()
+    })
+
+    it('FDAW-402: the What happens block lists the consequences, the Amended line only over a Sent version', async () => {
+        for (const [h, n] of [[FINAL_S1, 4], [FINAL_OVER_SENT, 5]] as [any, number][]) {
+            withHeads(h)
+            const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
+            await button(w, 'submission-record-sent').trigger('click')
+            await flushPromises()
+            const block = w.find('[data-testid="submission-record-sent-what-happens"]')
+            expect(block.exists()).toBe(true)
+            expect(block.text()).toContain('What happens')
+            const lines = block.findAll('[data-testid="submission-record-sent-what-happens-line"]').map((e: any) => e.text())
+            expect(lines).toEqual(recordSentConsequences(h))
+            expect(lines.length).toBe(n)
+            if (n === 5) expect(lines[2]).toBe('v1, Sent now, becomes Amended by v2.')
+            expect(w.find('[data-testid="submission-record-sent-form"]').findAll('[data-testid^="record-sent-what"]')).toEqual([])
+            w.unmount()
+        }
     })
 
     it('FDAW-320: Record as sent over an earlier Sent version starts with its FDA number and a blank clears to null', async () => {
@@ -1720,8 +1788,9 @@ describe('ReleaseSubmissionsPanel: form labels and the submission-type help (FDA
         expect(w.find('[data-testid="record-sent-type-help"]').text()).toBe('The FDA submission type this version was sent under,'
             + ' as your regulatory team filed it. ReARM records it and does not check it.')
         expect(w.find('[data-testid="record-sent-type-link"]').exists()).toBe(false)
-        for (const id of ['record-sent-date', 'record-sent-type', 'record-sent-number', 'record-sent-problem', 'record-sent-cancel',
+        for (const id of ['record-sent-date', 'record-sent-type', 'record-sent-number', 'record-sent-cancel',
             'record-sent-confirm']) expect(w.find(`[data-testid="${id}"]`).exists(), id).toBe(true)
+        expect(w.find('[data-testid="record-sent-problem"]').exists()).toBe(false)
         selectOf(w, 'record-sent-type')!.vm.$emit('update:value', 'K510_SPECIAL')
         await flushPromises()
         const link = w.find('[data-testid="record-sent-type-link"]')
@@ -1747,7 +1816,7 @@ describe('ReleaseSubmissionsPanel: form labels and the submission-type help (FDA
         const fieldIds = ['record-sent-date', 'record-sent-type', 'record-sent-type-help']
         const numberInputs = () => form().findAll('[data-testid="record-sent-number"]').length
         const datePickerOf = (id: string) => w.findAllComponents({ name: 'DatePicker' }).find((c: any) => c.attributes('data-testid') === id)
-        expect(order()).toEqual([...fieldIds, 'record-sent-number', 'record-sent-problem'])
+        expect(order()).toEqual([...fieldIds, 'record-sent-number'])
         const steps: [string, () => unknown, string[]][] = [
             ['type chosen', () => selectOf(w, 'record-sent-type')!.vm.$emit('update:value', 'K510_SPECIAL'),
                 [...fieldIds, 'record-sent-type-link', 'record-sent-number']],

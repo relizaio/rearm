@@ -400,4 +400,19 @@ describe('documentation: texts made true again (FDAW-334)', () => {
         expect(line).toContain('If ReARM cannot read the classifications, nothing is left out and the server logs an error.')
         expect(attestation).not.toContain('left out of the FDA package')
     })
+
+    it('FDAW-402: the docs say what Cancel v<n> and Record as sent do, and that neither can be undone', () => {
+        const s = section(page, '### Drafting, finalizing, sending, cancelling')
+        for (const want of ['**Cancel v<n>**', 'It cannot be undone: the version can no longer be recorded as sent',
+            'turns the Final version `CANCELLED`',
+            'Before it sends, Cancel reads the submission again: if the latest version, its state or the Sent version changed since the page was read',
+            'Other changes, such as a new FDA number or a timeline entry, do not stop it.',
+            'In a rare race, a version finalized between that check and the cancellation is the one cancelled, and the message after Cancel names it.',
+            'Recording as sent cannot be undone']) expect(s, want).toContain(want)
+        expect(s).not.toContain('If the submission changed since the page was read')
+        expect(s).not.toContain('turns that version')
+        const walkthrough = doc('fda-premarket-walkthrough.md')
+        expect(walkthrough).toContain('**Cancel v<n>** (with a reason) turns the Final version Cancelled;')
+        expect(walkthrough).not.toContain('turns that Final version')
+    })
 })
