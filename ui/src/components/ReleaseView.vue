@@ -2984,7 +2984,7 @@ import { submissionHistoryText, submissionsAvailable } from '@/utils/submissions
 import { historyActionColumn, historyScopeColumn } from '@/utils/releaseHistoryRender'
 import VulnerabilityModal from '@/components/VulnerabilityModal.vue'
 import { fetchWithAuth } from '../utils/fetchClient'
-import { artifactDownloadUrl, downloadArtifactBytes, saveBlob } from '@/utils/artifactDownload'
+import { artifactDownloadUrl, artifactFileName, artifactMediaType, downloadArtifactBytes, saveBlob } from '@/utils/artifactDownload'
 import gql from 'graphql-tag'
 import graphqlClient from '../utils/graphql'
 import { GET_VEX_PROPOSALS_BY_RELEASE } from '@/graphql/vexImport'
@@ -7615,45 +7615,9 @@ const downloadArtifact = async (art: any, raw: boolean, version?: string) => {
         // throws here and shows through the catch below, rather than fetching the latest version.
         const url = artifactDownloadUrl(art.uuid, raw, version)
         const downloadResp = await downloadArtifactBytes(url)
-        const artType = art.tags?.find((tag: any) => tag.key === 'mediaType')?.value
-        const fileNameTag = art.tags?.find((tag: any) => tag.key === 'fileName')?.value
-        
-        // Construct filename: {artifact.uuid}-{artifact.type}.v{version}
-        const versionSuffix = version ? `.v${version}` : ''
-        let fileName = `${art.uuid}-${art.type || 'artifact'}${versionSuffix}`
-        let bomPrefix = ''
-        let extension = ''
-        
-        // Determine BOM prefix and extension
-        if (art.type === 'BOM' && !raw) {
-            // Augmented download - always CycloneDX 1.6 JSON
-            fileName = `${art.uuid}-${art.type}-augmented${versionSuffix}`
-            bomPrefix = '.cdx'
-            extension = '.json'
-        } else if (art.type === 'BOM') {
-            // Raw download - check if SPDX or CycloneDX
-            const isSpdx = (art.specVersion && art.specVersion.toUpperCase().includes('SPDX')) || 
-                          (art.bomFormat && art.bomFormat.toUpperCase() === 'SPDX')
-            bomPrefix = isSpdx ? '.spdx' : '.cdx'
-            
-            // Resolve extension from mediaType or fileName tag
-            if (artType === 'application/json') {
-                extension = '.json'
-            } else if (fileNameTag) {
-                const lastDot = fileNameTag.lastIndexOf('.')
-                if (lastDot > 0) {
-                    extension = fileNameTag.substring(lastDot)
-                }
-            }
-        }
-        
-        // Build final filename
-        fileName = fileName + bomPrefix + extension
-        
-        // Fallback to fileName tag if result appears empty or has placeholders
-        if (!fileName || fileName.includes('undefined') || fileName.includes('null')) {
-            fileName = fileNameTag || `${art.uuid}`
-        }
+        // The file name is made in one place, shared with the release map (artifactFileName).
+        const artType = artifactMediaType(art)
+        const fileName = artifactFileName(art, raw, version)
         
         saveBlob(downloadResp, fileName, artType)
     } catch (err) {
