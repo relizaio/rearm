@@ -6,13 +6,8 @@ package io.reliza.ws;
 
 
 import java.util.Collection;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Set;
-import java.util.UUID;
 
 import org.junit.jupiter.api.Assertions;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,7 +29,6 @@ import io.reliza.model.WhoUpdated;
 import io.reliza.model.dto.ReleaseDto;
 import io.reliza.service.BranchService;
 import io.reliza.service.ComponentService;
-import io.reliza.service.ReleaseService;
 import io.reliza.service.SharedReleaseService;
 import io.reliza.service.oss.OssReleaseService;
 import io.reliza.ws.oss.TestInitializer;
@@ -91,31 +85,6 @@ public class BranchTest
 	}
 	
 	@Test
-	@Disabled // TODO - switch to dependencies field test
-	public void addProjectToBranchAsDependency() throws RelizaException {
-		Organization org = testInitializer.obtainOrganization();
-		Component projTarget = ComponentService.createComponent("test project branch add proj target", org.getUuid(), ComponentType.COMPONENT, 
-				"semver", "Branch.Micro", null, WhoUpdated.getTestWhoUpdated());
-
-		Component projSource = ComponentService.createComponent("test project branch add proj source", org.getUuid(), ComponentType.COMPONENT, 
-				"semver", "Branch.Micro", null, WhoUpdated.getTestWhoUpdated());
-		
-		Branch brSource = branchService.createBranch("test branch add proj", 
-												projSource.getUuid(), BranchType.REGULAR, WhoUpdated.getTestWhoUpdated());
-		
-		Set<UUID> components = new LinkedHashSet<>();
-		components.add(brSource.getUuid());
-		Branch brTarget = branchService.getBaseBranchOfComponent(projTarget.getUuid()).get();
-		// branchService.addComponentsToFeatureSet(brTarget, components, WhoUpdated.getTestWhoUpdated());
-		
-		// reload target branch and verify that it has same project with branch
-		BranchData bdLoaded = branchService.getBranchData(brTarget.getUuid()).get();
-		// Set<UUID> loadedComponents = bdLoaded.getComponents();
-		// UUID branchUuid = loadedComponents.iterator().next();
-		Assertions.assertEquals(brSource.getUuid(), bdLoaded.getComponent());
-	}
-	
-	@Test
 	public void testRetrieveLatestBranchRelease() throws RelizaException {
 		Organization org = testInitializer.obtainOrganization();
 		Component prod = ComponentService.createComponent("testProductForLatestRlz", org.getUuid(), 
@@ -139,14 +108,6 @@ public class BranchTest
 
 		ReleaseData latestRd = sharedReleaseService.getReleaseDataOfBranch(org.getUuid(), fs.getUuid(), ReleaseLifecycle.ASSEMBLED).get();
 		Assertions.assertEquals("0.0.7+test.Rlz", latestRd.getVersion());
-	}
-	
-	@Test
-	@Disabled //WIP - using hard-coded values currently, but need to re-do with pre-creating all components
-	public void findBranchByChildProjectBranch() {
-		List<BranchData> bdList = branchService.findFeatureSetDataByChildComponentBranch(UUID.fromString("4cba762e-c08d-4d7a-9c01-6bdbefcf6282"), UUID.fromString("ce77c5be-7641-446c-bc40-0bc51e53e866"),
-				UUID.fromString("d18c04f2-f0b6-4dc0-b419-d2ed4deeee58"));
-		Assertions.assertEquals(UUID.fromString("28c6b0d0-5396-4f17-b3bb-072f52cc3500"), bdList.get(0).getUuid());
 	}
 	
 }

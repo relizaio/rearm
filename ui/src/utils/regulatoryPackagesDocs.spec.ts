@@ -114,8 +114,16 @@ describe('documentation: regulatory package downloads (FDAW-122)', () => {
         expect(page).toContain('ReARM renders no PDF.')
         // FDAW-17 3.10a: the summary prints too
         expect(page).toContain('- **PDF rendering of the addendum, the statement and the summary by ReARM.** Not planned, by operator decision.')
-        expect(page).toContain('| Download the zip of a version, a draft zip or the record of review; print the statement or the summary | The Artifact Download function')
-        expect(page).toContain("each version's zip and record of review to download, its manifest")
+        // FDAW-21 3.6 items 6 to 8: every printable HTML document of a version
+        expect(page).toContain('| Download the zip of a version, a draft zip or the record of review; print an HTML document of a version | The Artifact Download function')
+        expect(page).not.toContain('print the statement or the summary |')
+        expect(page).toContain('The package page offers the browser\'s print dialog for the statement, the summary, the cover summary, the justification for missing SBOM information and the SBOM methods statement of a version')
+        expect(page).toContain('The package page can hand each of these documents of a version to the browser\'s print dialog')
+        // FDAW-21 3.6 items 1 and 2 (F-11, F-12)
+        expect(page).toContain('Not in it: the free text of an end-of-support unknown, milestone notes, the origin and the recorded name and version of a vendored component, and the properties ReARM derives from these values.')
+        expect(page).toContain('licence expressions the merge dropped in favour of the licence kept (reliza:license:dropped), and uploaded roots it folded into a release\'s component (reliza:export:foldedRoot)')
+        // FDAW-24 3.10 (F-6): the sentence names the version switcher now
+        expect(page).toContain('the version switcher (pick a version to see its files, its zip and record of review to download, its manifest')
         const log = section(exporting, '## Download Log')
         expect(log).not.toContain('records SBOM, VDR, and VEX download events')
         expect(log).not.toContain('only records server-side exports from the Release view')
@@ -126,9 +134,270 @@ describe('documentation: regulatory package downloads (FDAW-122)', () => {
 
     it('(f) the two pages are ASCII where this task wrote, with LF line ends and no tab', () => {
         for (const h of ['### Downloading a version as one zip', '### The record of review', '### Downloading a draft as a zip',
-            '### Checking a downloaded zip', '### Printing the statement and the summary']) {
+            '### Checking a downloaded zip', '### Printing the statement and the summary', '### The manifest']) {
             // eslint-disable-next-line no-control-regex
             expect(section(page, h), h).toMatch(/^[\x0a\x20-\x7e]+$/)
         }
+    })
+})
+
+// FDAW-214 R-1 (T-17, design round 2) and R-2 (T-20): the insert-only paragraph word for word, with no trigger, and the
+// switched-off refusal quoting the server's new Settings path.
+describe('documentation: the insert-only paragraph and the switched-off refusal (FDAW-214)', () => {
+    const R1 = 'Package versions and every submission act (on a draft or on a version) are insert-only in ReARM: the application '
+        + "adds them and never updates or deletes one, except the one-time fill of a version's reserved signature slot, which "
+        + "nothing writes today. The application never updates an audit row of a submission; the operator's audit rotation can "
+        + 'move older audit rows out of the live database. The database does not enforce any of this: protecting the database '
+        + "and its backups is the operator's."
+
+    it('R-1: Notifications and audit holds the paragraph word for word, after the History sentence, and no trigger', () => {
+        const s = section(page, '### Notifications and audit')
+        expect(s).toContain('Every act is a History row and an audit record. See [Notifications](../configure/notifications).\n\n'
+            + R1 + '\n')
+        expect(s).not.toContain('Other audit rows')
+        expect(s.toLowerCase()).not.toContain('trigger')
+    })
+
+    it('R-1: What a submission is says a version is never updated or deleted by the application, and names no trigger', () => {
+        const s = section(page, '### What a submission is')
+        expect(s).toContain('never updated or deleted by the application')
+        expect(s.toLowerCase()).not.toContain('trigger')
+    })
+
+    it('R-2: Switching FDA premarket on quotes the refusal with Admin Settings and drops the old parenthesis', () => {
+        const s = section(page, '## Switching FDA premarket on (preview)')
+        expect(s).toContain('"FDA premarket (preview) is switched off for this organization. An organization administrator can '
+            + 'switch it on under Organization Settings > Admin Settings > Regulatory."')
+        expect(s).not.toContain("(The second sentence is the server's")
+        expect(s).not.toContain('switch it on under Organization Settings > Regulatory')
+    })
+})
+
+// FDAW-24 row 18 (3.10, F-6): the package page and the organization list are documented, and the sentences this task
+// made false are gone.
+describe('documentation: the package page and the organization list (FDAW-24)', () => {
+    it('the section is there with the package address, the switcher, Attached documents and the readable-only list', () => {
+        const s = section(page, '### The package page and the organization list')
+        expect(s).toContain('/release/show/<release uuid>?tab=regulatory&kind=FDA_PREMARKET&version=2')
+        expect(s).toContain('**version switcher**')
+        // FDAW-316 3.4: "(current)" is named for what it is, and the page says where it opens and what a Finalize does
+        expect(s).toContain('"(on file with FDA)"')
+        expect(s).toContain('a Finalize moves the page to the version it wrote')
+        expect(s).not.toContain('marked "(current)"')
+        expect(s).toContain('**Attached documents**')
+        expect(s).toContain('"No attached documents in this version"')
+        expect(s).toContain('It lists only packages of components you can read')
+        expect(s).toContain('regulatory submissions are a ReARM Pro feature')
+    })
+
+    it('F-6: no sentence says there is no organization list; the API list names the two new fields; the timeline lists every act', () => {
+        expect(page).not.toContain('There is no organization-level list of submissions')
+        expect(page).not.toContain('An organization-level submission view')
+        const api = section(page, '### Submissions in the API')
+        expect(api).toContain('`submissionsOfOrg(org, kind, limit, offset)`')
+        expect(api).toContain('`Release.discardedDrafts`')
+        expect(page).toContain('the **timeline** lists every act of the package')
+        expect(page).not.toContain('the **timeline** lists its sent, FDA number')
+    })
+
+    it('FDAW-317: the organization list says the sent day and the FDA number name an earlier version', () => {
+        const s = section(page, '### The package page and the organization list')
+        expect(s).toContain('The sent day shows only while a version is sent.')
+        expect(s).toContain('for example "2026-12-16 (v1)" and "K263140 (v1)"')
+        expect(s).toContain('for example "K263140 (v1, withdrawn)"')
+    })
+
+    it('FDAW-306: the timeline sentence says the Finalize line carries the second confirmation', () => {
+        expect(page).toContain('"Finalized: v2 (second confirmation)"')
+        expect(page).toContain('the Confirm line is the first confirmation')
+    })
+
+    it('the new copy uses none of the words FDAW-214 keeps out', () => {
+        const s = section(page, '### The package page and the organization list')
+        for (const w of ['signed', 'approved', 'authorized', 'Sign', 'critical', 'Known unacceptable', 'reportable']) {
+            expect([w, s.includes(w)]).toEqual([w, false])
+        }
+    })
+})
+
+// FDAW-318 (architecture round 2, case 11): the file table says it names the files as the zip does, and the manifest
+// section shows the version 2 manifest the code writes, the release SBOM REFERENCED under its stored name, no size.
+describe('documentation: the zip names on the package page and the manifest example (FDAW-318)', () => {
+    it('the zip section says the file table names each file as the zip does, with its size', () => {
+        expect(section(page, '### Downloading a version as one zip'))
+            .toContain('names each generated file, and the release SBOM, as the zip names it (without its folder), with its size')
+    })
+
+    it('the manifest example is version 2, its keys in order, the release SBOM referenced with no size', () => {
+        const s = section(page, '### The manifest')
+        expect(s).not.toContain('"manifestVersion": 1')
+        const block = s.match(/```json\n([\s\S]*?)\n```/)
+        expect(block).not.toBeNull()
+        const manifest = JSON.parse(block![1])
+        expect(manifest.manifestVersion).toBe(2)
+        expect(Object.keys(manifest)).toEqual(['manifestVersion', 'submission', 'version', 'kind', 'createdDate', 'createdBy',
+            'reason', 'organization', 'organizationName', 'component', 'componentName', 'componentType', 'release',
+            'releaseVersion', 'releaseIdentifiers', 'settings', 'sbomProfile', 'releaseSbom', 'build', 'confirmations',
+            'checkSummary', 'newVersionReason', 'parts'])
+        const aggregate = manifest.parts.find((p: any) => p.part === 'AGGREGATE_SBOM')
+        expect(aggregate.outcome).toBe('REFERENCED')
+        expect('size' in aggregate).toBe(false)
+        expect(aggregate.fileName).toMatch(/-tea-aggregate\.cdx\.json$/)
+        expect(Object.keys(aggregate)).toEqual(['part', 'requirement', 'outcome', 'artifact', 'artifactVersion', 'fileName',
+            'mediaType', 'digests', 'documentSerial', 'documentVersion'])
+        for (const p of manifest.parts.filter((e: any) => 'size' in e)) expect([p.part, p.outcome]).toEqual([p.part, 'PRODUCED'])
+    })
+
+    // FDAW-318 round 2 (T-1): FDAW-21 merged first, so the example carries METHODS_STATEMENT and OVERLAY_SNAPSHOT too.
+    it('the manifest example lists every part of the parts table in its order, each PRODUCED file with its suffix and media type', () => {
+        const rows = section(page, '## Package kinds and parts').split('\n')
+            .map(l => l.match(/^\| `([A-Z_]+)` \| `[A-Z]+` \| `[A-Z]+` \| ([^|]+) \| ([^|]+) \|/))
+            .filter((m): m is RegExpMatchArray => m !== null)
+            .map(m => ({ part: m[1], suffixes: [...m[2].matchAll(/`([^`]+)`/g)].map(x => x[1]),
+                mediaTypes: [...m[3].matchAll(/`([^`]+)`/g)].map(x => x[1]) }))
+        expect(rows.map(r => r.part)).toEqual(['AGGREGATE_SBOM', 'VDR', 'VEX', 'VULNERABILITY_ASSESSMENT', 'NARRATIVE',
+            'SUPPORT_ADDENDUM', 'MISSING_INFORMATION', 'METHODS_STATEMENT', 'DEVICE_SUPPORT_STATEMENT', 'RAW_ARTIFACTS',
+            'CHECK_REPORT', 'OVERLAY_SNAPSHOT'])
+        const manifest = JSON.parse(section(page, '### The manifest').match(/```json\n([\s\S]*?)\n```/)![1])
+        const order = manifest.parts.map((p: any) => p.part).filter((p: string, i: number, a: string[]) => i === 0 || a[i - 1] !== p)
+        expect(order).toEqual(rows.map(r => r.part))
+        for (const p of manifest.parts.filter((e: any) => e.outcome === 'PRODUCED')) {
+            const row = rows.find(r => r.part === p.part)!
+            expect(row.suffixes.some(x => p.fileName === 'Widget-Pro-1.2.0-rc1-fda-premarket-v1-' + x)).toBe(true)
+            expect(row.mediaTypes).toContain(p.mediaType)
+            expect(Object.keys(p)).toEqual(['part', 'requirement', 'outcome', 'artifact', 'artifactVersion', 'fileName',
+                'mediaType', 'size', 'digests', ...('documentSerial' in p ? ['documentSerial', 'documentVersion'] : [])])
+        }
+    })
+})
+
+// FDAW-334: the texts that later tasks made false, made true again (merge gate (c)).
+describe('documentation: texts made true again (FDAW-334)', () => {
+    const docs = '../../../documentation_site/docs/'
+    const read = (rel: string): string => readFileSync(resolve(__dirname, docs + rel), 'utf8')
+    const permissions = read('configure/user-and-user-group-permissions.md')
+    const vex = doc('importing-vex.md')
+    const scoring = doc('sbom-scoring.md')
+    const fdaSupport = doc('fda-validation-support.md')
+    const attestation = doc('sbom-support-attestation.md')
+    const nodes = section(exporting, '### What the nodes ReARM makes carry')
+    const internal = section(exporting, '### Include internal metadata')
+    const flat = (s: string): string => s.replace(/\s+/g, ' ')
+
+    it('(a) the draft card readiness sentence covers rule set 11', () => {
+        const at = page.indexOf('- **Readiness** is checked at each rebuild')
+        expect(at).toBeGreaterThan(-1)
+        const line = page.slice(at, page.indexOf('\n', at))
+        expect(line).toContain('organization-wide assessments confirmed for this release and a vulnerability scan run on an SBOM of each release, which must be fixed')
+        expect(line).toContain('and uncontrolled risks in this release, which are for review')
+    })
+
+    it('(b) the missing-information entry names the registry hashes', () => {
+        const row = page.split('\n').find(l => l.startsWith('| `MISSING_INFORMATION`')) as string
+        expect(row).toContain('hashes ReARM added from a package registry')
+        const para = page.split('\n').find(l => l.startsWith('The "Justification for missing SBOM information"')) as string
+        expect(para).toContain('Hashes added from package registries')
+    })
+
+    it('(c) the export page says what the merge and the export change', () => {
+        expect(exporting).not.toContain('never replaces uploaded data')
+        expect(exporting).not.toContain('with these exceptions')
+        const n = flat(nodes)
+        for (const s of ['Among other things', 'replaces the one the SBOM states', 'fills only an empty one', '[Include internal metadata](#include-internal-metadata)']) {
+            expect(n).toContain(s)
+        }
+        expect(exporting).not.toContain('Build-machine paths in particular are not removed')
+        expect(exporting).not.toContain('leaves those three sections out')
+        expect(flat(exporting)).toContain('Build-machine paths are not all removed')
+        expect(exporting).not.toContain('credentials written into URLs')
+        expect(n).toContain("A token in a URL's query or path")
+        expect(n).toContain('remove secrets from an SBOM before you upload it')
+    })
+
+    it('(d) the internal metadata section names all 20 document records', () => {
+        const names = [
+            'reliza:export:fileComponentsExcluded', 'reliza:export:danglingRefsDropped', 'reliza:sbom:missing',
+            'reliza:export:componentsWithoutSbom', 'reliza:license:dropped', 'reliza:export:foldedRoot',
+            'reliza:export:dependenciesInferred', 'reliza:export:signed', 'reliza:export:unsignedReason',
+            'reliza:export:signatureKeyId', 'reliza:displayedVersion', 'reliza:export:devClassifiedExcluded',
+            'reliza:export:devClassifiedIncluded', 'reliza:export:devComponentsExcluded', 'reliza:export:excludedScopeDropped',
+            'reliza:export:personalDataStripped', 'reliza:export:localPathsStripped', 'reliza:export:credentialsStripped',
+            'reliza:export:orphanComponentsLinked', 'reliza:export:optionalScopeDropped',
+        ]
+        expect(new Set(names).size).toBe(20)
+        for (const name of names) {
+            expect(internal, name).toContain(name)
+        }
+        expect(exporting).not.toContain('no other `reliza:` property remains')
+    })
+
+    it('(e) the VEX import page lists the uncontrolled risk guard and what an exploitable finding needs', () => {
+        const step = flat(vex.slice(vex.indexOf('2. **Resolve verdict**'), vex.indexOf('\n', vex.indexOf('2. **Resolve verdict**'))))
+        expect(step).toContain('same-scope conflict guards; the uncontrolled risk guard')
+        expect(step.indexOf('the uncontrolled risk guard')).toBeLessThan(step.indexOf('a missing severity'))
+        expect(step).toContain('instead of an uncontrolled risk for a release that lists the finding')
+        expect(vex).not.toContain('a change of which analysis answers for a finding)')
+        expect(vex).toContain('a response, recommendation or workaround')
+        expect(vex).toContain('an update plan')
+        expect(vex).toContain('a known exploited (KEV) finding also needs an explanation')
+    })
+
+    it('(f) the lists of package acts name Edit documentation level', () => {
+        expect(permissions).toContain('Change reason, Edit documentation level')
+        expect(page).toContain('Change reason, Edit documentation level')
+        expect(page).toContain('change reason, edit documentation level')
+        expect(permissions).not.toMatch(/change documentation level/i)
+        expect(page).not.toMatch(/change documentation level/i)
+        expect(section(page, '### Submissions in the API')).toContain('`changeDraftReason(draft, expectedRevision, reasonCategory, reasonText)`')
+    })
+
+    it('(g) the FDA check is called fda-premarket', () => {
+        for (const t of [scoring, fdaSupport]) {
+            expect(t).not.toContain('the `fda` profile')
+            expect(t).not.toContain('[`fda` checker rules]')
+        }
+        expect(scoring).toContain('runs the `fda-premarket` profile')
+    })
+
+    it('(h) where DEV components go is one phrasing', () => {
+        const row = exporting.split('\n').find(l => l.startsWith('| **Include components classified Dev**')) as string
+        const bullet = attestation.split('\n').find(l => l.includes('is left out of the release SBOM ReARM merges')) as string
+        for (const t of [row, bullet]) {
+            expect(t).toContain('the SBOM of TEA publications and regulatory packages')
+            expect(t).toContain("also a regulatory package's VDR part")
+        }
+        expect(exporting).not.toContain('regulatory packages always leave them out')
+        expect(attestation).not.toContain('regulatory packages always leave them out')
+    })
+
+    it('(h2) round 4: whatever the request asks, and the failed-read sentence', () => {
+        const row = exporting.split('\n').find(l => l.startsWith('| **Include components classified Dev**')) as string
+        const bullet = attestation.split('\n').find(l => l.includes('is left out of the release SBOM ReARM merges')) as string
+        expect(row).toContain('whatever this switch says')
+        expect(row).toContain('nothing is left out: the export lists these components, records no count, and the server logs an error')
+        expect(bullet).toContain('If ReARM cannot read the classifications, nothing is left out and the server logs an error.')
+        expect(exporting).not.toContain('always out of the SBOM')
+        expect(attestation).not.toContain('always out of the SBOM')
+    })
+
+    it('(h2) the root cyclonedx-taxonomy.md row of devClassifiedExcluded', () => {
+        const file = readFileSync(resolve(__dirname, '../../../cyclonedx-taxonomy.md'), 'utf8')
+        const row = file.split('\n').find(l => l.startsWith('| `reliza:export:devClassifiedExcluded`')) as string
+        expect(row).toBeDefined()
+        expect(row).toContain('the SBOM of TEA publications and FDA packages leaves them out whatever the request asks')
+        expect(row).toContain("also a package's VDR part")
+        expect(row).toContain('nothing is left out, this property is absent and the server logs an error')
+        expect(row).not.toContain('always do')
+        expect(row).not.toContain('always out of')
+        expect(file).not.toContain('TEA publications and FDA packages always do')
+    })
+
+    it("(h3) FDAW-379: the Gaps view's Dev line", () => {
+        const line = attestation.split('\n').find(l => l.startsWith('Components classified Dev are counted on their own line.')) as string
+        expect(line).toBeDefined()
+        expect(line).toContain('out of the SBOM of TEA publications and FDA packages whatever the request asks')
+        expect(line).toContain("the VDR (also a package's VDR part) and the single-artifact download list them")
+        expect(line).toContain('If ReARM cannot read the classifications, nothing is left out and the server logs an error.')
+        expect(attestation).not.toContain('left out of the FDA package')
     })
 })

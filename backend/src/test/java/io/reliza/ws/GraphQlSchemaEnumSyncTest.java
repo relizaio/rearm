@@ -238,6 +238,9 @@ class GraphQlSchemaEnumSyncTest {
 	 * edition and is skipped in the OSS edition.
 	 */
 	private static final Map<String, String> PRO_ONLY_OVERRIDES = Map.ofEntries(
+			// TPF-390: the same-agent rule's enums, nested in the rule's service
+			entry("AgentTaskBarReason", "io.reliza.service.AgentSameAgentRuleService$BarReason"),
+			entry("AgentTaskNotTakenReason", "io.reliza.service.AgentSameAgentRuleService$NotTakenReason"),
 			entry("DeviceWindowSource", "io.reliza.service.saas.DeviceLifecycleResolver$WindowSource"),
 			// Ambiguous: CommonVariables.IntegrateType (FOLLOW/TARGET/NONE) backs MarketingRelease,
 			// which shares this schema enum; the full set lives on the instance plan DTO.

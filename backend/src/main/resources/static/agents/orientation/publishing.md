@@ -111,7 +111,7 @@ documents pinned as its inputs) to `READY_TO_SHIP`, which on a board means
 reviewed; a rejection promotes nothing.
 
 > **CLI version.** `agent doc publish` and the `--outputs` flag need
-> the `26.11.5` pinned in §1.2 (`rearm_cli_min`) or later.
+> the `26.12.4` pinned in §1.2 (`rearm_cli_min`) or later.
 > If either reports an unknown command or flag, do not conclude anything
 > from that alone — check what you have:
 >

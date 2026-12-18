@@ -9,6 +9,7 @@ import { isProEdition } from './editionCapabilities'
 import { artifactDownloadRef, type ArtifactDownloadRef } from './artifactDownload'
 import { packageKindLabel, packagePartLabel } from './packageSettings'
 import { ARTIFACT_TYPE_LABELS, labelOrHumanized } from './fdaLabels'
+import { packagePageRoute } from './submissions'
 
 /**
  * Whether this edition serves generated artifacts. Both do: the CE backend serves
@@ -93,6 +94,31 @@ export interface GeneratedArtifactOrigin {
     title: string
     /** Label and value pairs under the title: the TEA profile, or the submission part. */
     details: Array<{ label: string, value: string }>
+    /** FDAW-24 3.9: the package page of the highest version that holds the artifact, when the package map names it. */
+    link?: ReturnType<typeof packagePageRoute>
+}
+
+/** One package version that holds an artifact as one of its parts (FDAW-24 3.9). */
+export interface PackagePartRef { kind: string, version: number, part: string }
+
+/**
+ * Which package versions hold which artifact (FDAW-24 3.9), from the release's submissionsOfRelease read with each
+ * version's parts: artifact uuid to its (kind, version, part) entries. A part without an artifact is left out.
+ */
+export function packagePartsByArtifact (submissions: any[] | null | undefined): Map<string, PackagePartRef[]> {
+    const out = new Map<string, PackagePartRef[]>()
+    for (const s of submissions ?? []) {
+        for (const v of s?.versions ?? []) {
+            if (!Number.isInteger(v?.version)) continue
+            for (const p of v?.parts ?? []) {
+                if (!p?.artifact || !s?.kind) continue
+                const list = out.get(p.artifact) ?? []
+                list.push({ kind: s.kind, version: v.version, part: p.part })
+                out.set(p.artifact, list)
+            }
+        }
+    }
+    return out
 }
 
 /**
@@ -103,7 +129,23 @@ export interface GeneratedArtifactOrigin {
  *   named as such.
  * Null for an artifact neither wrote.
  */
-export function generatedArtifactOrigin (ad: any): GeneratedArtifactOrigin | null {
+export function generatedArtifactOrigin (ad: any, byArtifact?: Map<string, PackagePartRef[]> | null,
+    release?: string | null): GeneratedArtifactOrigin | null {
+    const held = ad?.uuid && byArtifact ? byArtifact.get(ad.uuid) : undefined
+    if (held && held.length) {
+        // FDAW-24 3.9: '<part> - <kind> package v<n>[, v<m>...]', the versions ascending with the part of the lowest,
+        // linked to the package page of the highest version (the referenced release SBOM included, which has no tags)
+        const kind = held[0].kind
+        const ofKind = held.filter(e => e.kind === kind).sort((a, b) => a.version - b.version)
+        const versions = [...new Set(ofKind.map(e => e.version))]
+        const title = packagePartLabel(ofKind[0].part) + ' - ' + packageKindLabel(kind) + ' package '
+            + versions.map(n => 'v' + n).join(', ')
+        const tagged = generatedArtifactOrigin(ad)
+        const details = tagged ? tagged.details : []
+        const highest = versions[versions.length - 1]
+        const releaseUuid = release ?? ''
+        return { title, details, link: releaseUuid ? packagePageRoute(releaseUuid, kind, highest) : undefined }
+    }
     if (tagValue(ad, 'teaAggregate') === 'true') {
         const profile = tagValue(ad, 'teaProfileName')
         return { title: 'TEA publication', details: profile ? [{ label: 'Profile', value: profile }] : [] }

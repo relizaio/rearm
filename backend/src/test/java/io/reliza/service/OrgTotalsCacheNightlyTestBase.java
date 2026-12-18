@@ -40,7 +40,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import io.reliza.common.AdvisoryLockKey;
@@ -52,8 +51,8 @@ import io.reliza.repositories.OrgTotalsCountRepository;
 import io.reliza.service.OrgTotalsCacheService.NightlyCountSummary;
 import io.reliza.service.oss.OssAnalyticsMetricsService;
 import io.reliza.ws.App;
-import io.reliza.ws.SchedulingConfig;
 import io.reliza.ws.oss.TestInitializer;
+import io.reliza.testsupport.CapturedLoggerLevel;
 
 /**
  * The shared rig of the nightly totals integration tests (TPF-139 architecture round 2, 6.6; store
@@ -62,7 +61,6 @@ import io.reliza.ws.oss.TestInitializer;
  * inserts and the readers of the stored totals cell by cell. The SchedulerIsolationTest idioms.
  */
 @SpringBootTest(classes = {App.class})
-@TestPropertySource(properties = SchedulingConfig.SCHEDULING_ENABLED_PROPERTY + "=false")
 abstract class OrgTotalsCacheNightlyTestBase {
 
 	protected static final List<String> TABLES = List.of("releases", "artifacts", "commits", "deliverables");
@@ -81,6 +79,7 @@ abstract class OrgTotalsCacheNightlyTestBase {
 	/** In-memory appender: the level, the message and the throwable, nothing else. */
 	protected static class CapturingAppender extends AbstractAppender {
 		private final List<LogEvent> events = Collections.synchronizedList(new LinkedList<>());
+		private Level levelBefore;
 		CapturingAppender() { super("capture-" + UUID.randomUUID(), null, null, true, Property.EMPTY_ARRAY); }
 		@Override public void append(LogEvent event) { events.add(event.toImmutable()); }
 	}
@@ -120,11 +119,13 @@ abstract class OrgTotalsCacheNightlyTestBase {
 		CapturingAppender appender = new CapturingAppender();
 		appender.start();
 		((org.apache.logging.log4j.core.Logger) LogManager.getLogger(loggerOwner)).addAppender(appender);
+		appender.levelBefore = CapturedLoggerLevel.atLeast(loggerOwner, Level.INFO);
 		return appender;
 	}
 
 	protected static void detach(Class<?> loggerOwner, CapturingAppender appender) {
 		((org.apache.logging.log4j.core.Logger) LogManager.getLogger(loggerOwner)).removeAppender(appender);
+		CapturedLoggerLevel.restore(loggerOwner, appender.levelBefore);
 		appender.stop();
 	}
 

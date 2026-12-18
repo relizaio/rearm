@@ -88,13 +88,13 @@ describe('the org component and product lists read componentRefs into one cache 
         vi.restoreAllMocks()
     })
 
-    it('row 1: fetchComponents sends ComponentRefs with the software kinds and fills the getters', async () => {
+    it('row 1: fetchComponents sends ComponentRefs with the listed kinds (software and DOCUMENT) and fills the getters', async () => {
         query.mockResolvedValue({ data: { componentRefs: REFS } })
         const rows = await store.dispatch('fetchComponents', 'O')
         expect(query).toHaveBeenCalledTimes(1)
         const c = call(0)
         expect(c.query).toBe(graphqlQueries.ComponentRefsGql)
-        expect(c.variables).toEqual({ orgUuid: 'O', componentType: 'COMPONENT', kinds: ['GENERIC', 'HELM'] })
+        expect(c.variables).toEqual({ orgUuid: 'O', componentType: 'COMPONENT', kinds: ['GENERIC', 'HELM', 'DOCUMENT'] })
         expect('perspective' in c.variables).toBe(false)
         expect(c.fetchPolicy).toBe('cache-first')
         const op = operation(c.query)

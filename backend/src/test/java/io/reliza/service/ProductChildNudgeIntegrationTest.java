@@ -34,13 +34,12 @@ import org.apache.logging.log4j.core.config.Property;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import io.reliza.model.FlowControl;
 import io.reliza.model.Organization;
 import io.reliza.model.Release;
-import io.reliza.ws.SchedulingConfig;
+import io.reliza.testsupport.CapturedLoggerLevel;
 
 /**
  * TPF-68: a product release whose compute ends incomplete because of a child, once its backoff has
@@ -53,7 +52,6 @@ import io.reliza.ws.SchedulingConfig;
  * context as ProductForeignParentMetricsTest). {@code childNudges} lives on the shared Spring bean, so
  * every case asserts a delta, never an absolute.
  */
-@TestPropertySource(properties = SchedulingConfig.SCHEDULING_ENABLED_PROPERTY + "=false")
 public class ProductChildNudgeIntegrationTest extends ReleaseScanSelfHealTestBase {
 
 	private static final double CHILD_FIRST_SCANNED_EPOCH = 1_700_000_000.0;
@@ -67,17 +65,20 @@ public class ProductChildNudgeIntegrationTest extends ReleaseScanSelfHealTestBas
 	}
 
 	private CapturingAppender computeLog;
+	private Level computeLevelBefore;
 
 	@BeforeEach
 	public void attachAppender() {
 		computeLog = new CapturingAppender();
 		computeLog.start();
 		computeLogger().addAppender(computeLog);
+		computeLevelBefore = CapturedLoggerLevel.atLeast(ReleaseMetricsComputeService.class, Level.INFO);
 	}
 
 	@AfterEach
 	public void detachAppender() {
 		computeLogger().removeAppender(computeLog);
+		CapturedLoggerLevel.restore(ReleaseMetricsComputeService.class, computeLevelBefore);
 		computeLog.stop();
 	}
 
@@ -446,7 +447,7 @@ public class ProductChildNudgeIntegrationTest extends ReleaseScanSelfHealTestBas
 		Release p = saveScanPendingRelease(org.getUuid(), parentReleasesOf(child));
 		String lapsed = OffsetDateTime.now(ZoneOffset.UTC).minusMinutes(1).format(PG_TIMESTAMPTZ);
 		p.setFlowControl(new FlowControl(null, null, null, null, null, null, null, null, null, null, lapsed, failures,
-				null, null, null, null, null, null, null, null, null));
+				null, null, null, null, null, null, null, null, null, null, null));
 		return releaseRepository.save(p).getUuid();
 	}
 

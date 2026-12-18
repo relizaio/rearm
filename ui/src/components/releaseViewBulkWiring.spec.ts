@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'fs'
 import { fileURLToPath } from 'url'
 import { escapeRegExp } from '@/utils/specText'
+import { attributeOf, bulkFooter, findElements, textOf } from '@/utils/__fixtures__/bulkFooter'
 
 /**
  * Import and wiring assertions for the bulk sweep, comment-aware.
@@ -280,5 +281,130 @@ describe('the done stage names every entry not written', () => {
 
     it('agrees the headline\'s noun with its count', () => {
         expect(done).toContain("bulkResult.skippedRoot === 1 ? 'component' : 'components'")
+    })
+})
+
+// FDAW-170 (architecture round 2, 3.2, T-3): the footer is a plain flex div, not n-space. naive-ui 2.45.x NSpace wraps
+// every child in a div with the same key, and Vue's keyed diff leaves dead Review selection buttons behind on Back.
+describe('the bulk modal footer holds one primary action at a time (FDAW-170)', () => {
+    const { roots, scopedStyle } = bulkFooter()
+
+    it('has a single root, a div with class bulk-modal-footer', () => {
+        expect(roots).toHaveLength(1)
+        expect(roots[0].tag).toBe('div')
+        expect((attributeOf(roots[0], 'class') || '').split(/\s+/)).toContain('bulk-modal-footer')
+    })
+
+    it('holds no n-space', () => {
+        expect(findElements(roots[0], n => n.tag === 'n-space' || n.tag === 'NSpace')).toHaveLength(0)
+    })
+
+    it('has exactly two Review selection buttons, one per tab, each with its testid', () => {
+        const review = findElements(roots[0], n => n.tag === 'n-button' && textOf(n) === 'Review selection')
+        expect(review.map(n => attributeOf(n, 'data-testid')).sort()).toEqual(['bulk-supplier-review', 'bulk-support-review'])
+    })
+
+    it('keeps n-space medium spacing: .bulk-modal-footer has gap 8px 12px in the scoped style', () => {
+        const css = scopedStyle.replace(/\s+/g, ' ')
+        const rule = css.match(/\.bulk-modal-footer\s*\{([^}]*)\}/)
+        expect(rule, 'no .bulk-modal-footer rule in the scoped style').not.toBeNull()
+        expect(rule![1]).toMatch(/(^|[;\s])gap\s*:\s*8px\s+12px\s*(;|$)/)
+    })
+})
+
+// FDAW-171 T-12: the needs lists, the ecosystem fields, errors after Review and the confirm stage's skip note.
+describe('the bulk dialog says what to fill and for which components (FDAW-171)', () => {
+    const template = source.slice(source.indexOf('<template>'), source.indexOf('<script lang="ts">'))
+    const supportHalf = template.slice(template.indexOf("<div v-if=\"bulkStage === 'compose' && bulkTab === 'support'\">"),
+        template.indexOf('<!-- CONFIRM of the Supplier half'))
+    const supplierHalf = template.slice(template.indexOf("<div v-if=\"bulkStage === 'compose' && bulkTab === 'supplier'\">"),
+        template.indexOf('<template #footer>'))
+
+    it.each([
+        ['BulkEcosystemFields', '@/components/BulkEcosystemFields.vue'],
+        ['BulkNeedsList', '@/components/BulkNeedsList.vue']
+    ])('imports %s', (symbol, module) => {
+        expect(source).toMatch(new RegExp(`import\\s+${symbol}\\s+from\\s+'${escapeRegExp(module)}'`))
+    })
+
+    it('uses both components in the support and the supplier halves', () => {
+        expect(supportHalf.length).toBeGreaterThan(100)
+        expect(supplierHalf.length).toBeGreaterThan(100)
+        for (const half of [supportHalf, supplierHalf]) {
+            expect(half).toContain('<bulk-ecosystem-fields')
+            expect(half).toContain('<bulk-needs-list')
+        }
+    })
+
+    it.each(['placeholder="Ecosystem (purl type)', 'placeholder="Not stated"', 'placeholder="Unknown"',
+        'Who the claim is about'])('no %s remains', (text) => {
+        expect(source).not.toContain(text)
+    })
+
+    it.each([
+        ['collectBulkTargets', 'bulkAttempted', 'bulkErrors'],
+        ['collectSupplierCount', 'bulkSupplierAttempted', 'bulkSupplierErrors']
+    ])('%s sets its attempted flag before the errors return', (fn, flag, errors) => {
+        const body = functionBody(fn)
+        const set = body.indexOf(`${flag}.value = true`)
+        const stop = body.indexOf(`${errors}.value.length`)
+        expect(set).toBeGreaterThan(0)
+        expect(stop).toBeGreaterThan(set)
+    })
+
+    it('renders the error alerts only under the attempted flags', () => {
+        expect(code).toMatch(/<template v-if="bulkAttempted">\s*<n-alert v-for="e in bulkErrors"/)
+        expect(code).toMatch(/<template v-if="bulkSupplierAttempted">\s*<n-alert v-for="e in bulkSupplierErrors"/)
+        expect(code.match(/<n-alert v-for="e in bulkErrors"/g)).toHaveLength(1)
+        expect(code.match(/<n-alert v-for="e in bulkSupplierErrors"/g)).toHaveLength(1)
+    })
+
+    it('openBulkAttest resets both flags and calls refreshBulkNeeds()', () => {
+        const body = functionBody('openBulkAttest')
+        expect(body).toContain('bulkAttempted.value = false')
+        expect(body).toContain('bulkSupplierAttempted.value = false')
+        expect(body).toContain('refreshBulkNeeds()')
+    })
+
+    it('bulkNeedsGen occurs only in refreshBulkNeeds, besides its declaration (F-3)', () => {
+        for (const fn of ['collectBulkTargets', 'collectSupplierCount', 'openBulkAttest', 'runBulkAttest',
+            'runBulkSupplier']) {
+            expect(functionBody(fn), fn).not.toContain('bulkNeedsGen')
+        }
+        const refresh = functionBody('refreshBulkNeeds')
+        const all = code.match(/\bbulkNeedsGen\b/g) ?? []
+        const inRefresh = refresh.match(/\bbulkNeedsGen\b/g) ?? []
+        expect(code).toMatch(/let bulkNeedsGen = 0/)
+        expect(all.length).toBe(inRefresh.length + 1)
+    })
+
+    it('refreshBulkNeeds clears bulkNeedsLoading in a finally guarded by its own generation', () => {
+        const refresh = functionBody('refreshBulkNeeds')
+        expect(refresh).toContain('const gen = ++bulkNeedsGen')
+        expect(refresh).toMatch(/finally \{\s*if \(gen === bulkNeedsGen\) bulkNeedsLoading\.value = false/)
+    })
+
+    it('refreshes the needs when a support or supplier sweep ends', () => {
+        expect(functionBody('runBulkAttest')).toMatch(/bulkStage\.value = 'done'\s*refreshBulkNeeds\(\)/)
+        expect(functionBody('runBulkSupplier')).toMatch(/bulkStage\.value = 'done'\s*refreshBulkNeeds\(\)/)
+    })
+
+    it('the confirm summaries say whose component, never claim is about (round 3, T-12)', () => {
+        expect(template.match(/whose component/g) ?? []).toHaveLength(2)
+        expect(template).not.toContain('claim is about')
+    })
+
+    it('the confirm stage holds bulk-selector-skip-note fed by selectorSkipNote', () => {
+        const notes = code.match(/data-testid="bulk-selector-skip-note">\s*\{\{ selectorSkipNote\(/g) ?? []
+        expect(notes).toHaveLength(2)
+        expect(code).toContain("selectorSkipNote('support', bulkSupportKind)")
+        expect(code).toContain("selectorSkipNote('supplier')")
+    })
+
+    it('the Review buttons are not disabled by the errors; the confirm buttons are', () => {
+        expect(code).toMatch(/:disabled="bulk\.collecting\.value \|\| !canWriteOrg"/)
+        expect(code).toMatch(/:disabled="bulkSupplierCounting \|\| !canWriteOrg"/)
+        expect(code).toMatch(/:disabled="bulk\.submitting\.value \|\| bulkSupplierErrors\.length > 0/)
+        expect(code).toMatch(/:disabled="bulk\.submitting\.value \|\| bulkErrors\.length > 0/)
     })
 })

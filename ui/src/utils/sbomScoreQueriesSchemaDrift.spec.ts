@@ -29,3 +29,30 @@ describe('SBOM score queries vs the schemas', () => {
         expect(doc.definitions[0].operation).toBe('query')
     })
 })
+
+// FDAW-280 U4: the release score with the Dev switch. Pro serves the argument; the CE canary pins
+// graphql 16.14.2's message until CE serves it (CE deferred), then expects none.
+describe('the release score query with the Dev switch (FDAW-280)', () => {
+    const doc: any = graphqlQueries.ReleaseSbomScoreWithDevGql
+    const argumentNames = (d: any): string[] => d.definitions[0].selectionSet.selections[0].arguments.map((a: any) => a.name.value)
+
+    it.runIf(proSchema)('is valid against the Pro schema', () => {
+        expect(validate(proSchema as any, doc).map(e => e.message)).toEqual([])
+    })
+
+    it('is a query whose arguments minus includeDevClassifiedComponents are ReleaseSbomScoreGql\'s', () => {
+        expect(doc.definitions[0].operation).toBe('query')
+        expect(argumentNames(doc)).toContain('includeDevClassifiedComponents')
+        expect(argumentNames(doc).filter(a => a !== 'includeDevClassifiedComponents'))
+            .toEqual(argumentNames(graphqlQueries.ReleaseSbomScoreGql))
+        expect(argumentNames(graphqlQueries.ReleaseSbomScoreGql)).not.toContain('includeDevClassifiedComponents')
+    })
+
+    it('CE canary: rejected for the unknown argument until CE serves it, then valid', () => {
+        const ceServes = Boolean(ceSchema.getQueryType()?.getFields().releaseSbomScore?.args
+            .some(a => a.name === 'includeDevClassifiedComponents'))
+        expect(validate(ceSchema, doc).map(e => e.message)).toEqual(ceServes ? [] : [
+            'Unknown argument "includeDevClassifiedComponents" on field "Query.releaseSbomScore". Did you mean "excludeFileComponents"?'
+        ])
+    })
+})

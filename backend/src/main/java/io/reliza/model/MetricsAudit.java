@@ -26,7 +26,7 @@ public class MetricsAudit implements Serializable {
 	private static final long serialVersionUID = 234735;
 
 	public enum MetricsEntityType {
-		RELEASE, ARTIFACT
+		RELEASE, ARTIFACT, INSTANCE_ACTUAL, INSTANCE_PLAN
 	}
 
 	@Id

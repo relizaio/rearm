@@ -51,6 +51,12 @@ every other wake and on the timeout), so you parse one shape; whatever ends the
 wait, what it reported is kept in `--state` first, so the next wait does not
 report it again.
 
+A worker that is barred from a queued task by the same-agent rule (2.5) is told
+once: the wait prints one line on stderr, and its timeout object, or the watch
+object, carries a `barred` array (each entry as the server describes it, with
+`"new": true` the first time). `barred` is a notice, not work: a wait does not
+end on it, and the object has no `barred` key when nothing is barred.
+
 Each change's `from` and `to` are read from the task's status history: `from`
 is the status the hop end's own row left, `to` is where that transaction left
 the task, through the routing rows the system wrote with it, and `status` is the
@@ -105,7 +111,7 @@ text is always served, and `rolePrompt`, `servedPrompt` and
 A client that does not send `heldVersions` receives the prompt in full
 on every offer, as before.
 
-**Pass the version you hold** (rearm CLI `26.11.5` or later). The CLI
+**Pass the version you hold** (rearm CLI `26.12.4` or later). The CLI
 keeps no record of what you hold; you do. The first `rearm agent wait`
 or `task next` that prints an offer prints the served prompt in full,
 with its version in `"promptByVersion": {"version": "<64 hex>",

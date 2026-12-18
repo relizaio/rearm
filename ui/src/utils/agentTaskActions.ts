@@ -210,6 +210,16 @@ export function useAgentTaskActions (after: AfterAction) {
     }
 
     /**
+     * A person lets the agent of the last sign-off take the task's role again, past the same-agent rule (task
+     * TPF-390). The task stays shown, reloaded: its banner then reads what the server says now.
+     */
+    function allowSameAgent (p: { task: any, reason: string }) {
+        return kept(p.task,
+            () => store.dispatch('agentTaskAllowSameAgent', { taskUuid: p.task.uuid, reason: p.reason }),
+            () => `Same agent allowed for ${p.task.notTaken?.role ?? p.task.role}`, 'Could not allow the same agent')
+    }
+
+    /**
      * A person commissions an investigation from this task (task RD4-12). The page stays on this task: the
      * investigation is a task of its own, and its report comes back here.
      */
@@ -230,6 +240,6 @@ export function useAgentTaskActions (after: AfterAction) {
     return {
         humanReview, humanSignOff, liftHold, answerQuestions, authorizeTask, orderTask,
         completeTask, cancelTask, reopenTask, decideReviewItems, requireReview, setStrength, operatorHold, unassign, setBudget,
-        setWorkLevel, setGroup, setTags, declareDelivery, supersedePr, unlinkPr, commission,
+        setWorkLevel, setGroup, setTags, declareDelivery, supersedePr, unlinkPr, commission, allowSameAgent,
     }
 }

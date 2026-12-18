@@ -12,8 +12,8 @@ vi.mock('pdfmake/build/vfs_fonts', () => ({ default: { vfs: {} } }))
 const { default: Status } = await import('./MedicalDeviceSetupStatus.vue')
 const { expectSwept } = await import('@/utils/__fixtures__/fdaSweep')
 
-const NOT_DONE = { supportExport: 'DISABLED', fdaProfile: null, orgPackageProfile: null }
-const ALL_DONE = { supportExport: 'ENABLED', fdaProfile: 'INCLUDES_SUPPORT', orgPackageProfile: 'fda' }
+const NOT_DONE = { supportExport: 'DISABLED', recipeStatus: null, orgPackageProfile: null }
+const ALL_DONE = { supportExport: 'ENABLED', recipeStatus: 'INCLUDES_SUPPORT', orgPackageProfile: 'fda' }
 const INTRO = 'Save completes the steps below that your role allows. The organization steps need an organization administrator.'
 const MUST_FIX = 'The SBOM profile custom used for FDA premarket packages leaves out support information: include it under'
     + ' Organization Settings > Admin Settings > SBOM Profiles, or choose a profile that includes it'
@@ -35,7 +35,7 @@ describe('MedicalDeviceSetupStatus (FDAW-78 row 16)', () => {
         const w = mountWith({ status: NOT_DONE })
         expect(w.find('[data-testid="device-setup-intro"]').text()).toBe(INTRO)
         expect(w.findAll('[data-testid^="device-setup-line-"]').map((l: any) => l.attributes('data-testid'))).toEqual([
-            'device-setup-line-ORG_SUPPORT_EXPORT', 'device-setup-line-ORG_FDA_PROFILE', 'device-setup-line-ORG_PACKAGE_SETTINGS'])
+            'device-setup-line-ORG_SUPPORT_EXPORT', 'device-setup-line-ORG_RECIPE', 'device-setup-line-ORG_PACKAGE_SETTINGS'])
         expect(lineTexts(w)).toEqual([
             'Not done yet: include support information (level of support, end-of-support dates) in the SBOMs this organization exports',
             'Not done yet: add the FDA recipe for SBOMs (SBOM profile fda)',
@@ -64,7 +64,7 @@ describe('MedicalDeviceSetupStatus (FDAW-78 row 16)', () => {
         const { setupStepLines } = await import('@/utils/medicalDeviceSetup')
         const notes = setupStepLines({ steps: [
             { step: 'ORG_SUPPORT_EXPORT', outcome: 'NOT_AUTHORIZED', text: 'org sentence' },
-            { step: 'ORG_FDA_PROFILE', outcome: 'NOT_AUTHORIZED', text: 'org sentence' }] })
+            { step: 'ORG_PACKAGE_SETTINGS', outcome: 'NOT_AUTHORIZED', text: 'org sentence' }] })
         const w = mountWith({ status: NOT_DONE, stepNotes: notes })
         const still = w.findAll('[data-testid^="device-step-not-done-"]')
         expect(still).toHaveLength(1)
@@ -79,12 +79,12 @@ describe('MedicalDeviceSetupStatus (FDAW-78 row 16)', () => {
             + ' support, risk-transfer process reference, risk increases over time)')
         expect(block.text().replace(/\s+/g, ' ')).toBe('FDA texts: the cover summary template and the three labeling statements'
             + ' (patches may cease at end of support, risk-transfer process reference, risk increases over time) are written once'
-            + ' for the organization, under Organization Settings > Admin Settings > General > Submission and labeling text.'
+            + ' for the organization, under Organization Settings > Admin Settings > Regulatory > Submission and labeling text.'
             + ' An organization administrator edits them.')
         const link = w.findAllComponents(RouterLinkStub).find((l: any) => l.attributes('data-testid') === 'device-fda-texts-link')!
-        expect(link.text()).toBe('Organization Settings > Admin Settings > General > Submission and labeling text')
+        expect(link.text()).toBe('Organization Settings > Admin Settings > Regulatory > Submission and labeling text')
         expect(link.props('to')).toEqual({ name: 'OrgSettings', params: { orguuid: 'org-1' },
-            query: { tab: 'adminSettings', adminTab: 'general' }, hash: '#submission-labeling-text' })
+            query: { tab: 'adminSettings', adminTab: 'regulatory' }, hash: '#submission-labeling-text' })
         expect(mountWith({ status: ALL_DONE, fdaPremarket: 'DISABLED' }).find('[data-testid="device-fda-texts"]').exists()).toBe(false)
     })
 

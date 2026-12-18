@@ -30,6 +30,7 @@ import io.reliza.common.CommonVariables.Removable;
 import io.reliza.common.CommonVariables.TagRecord;
 import io.reliza.model.ReleaseSbomRef;
 import io.reliza.model.ReleaseSbomWriter;
+import io.reliza.testsupport.CapturedLoggerLevel;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -43,6 +44,7 @@ class ReleaseSbomAdoptionIntegrationTest extends ReleaseSbomIntegrationTestBase 
 
 	final List<LogEvent> logs = Collections.synchronizedList(new ArrayList<>());
 	AbstractAppender appender;
+	Level levelBefore;
 
 	@BeforeEach
 	void capture() {
@@ -54,11 +56,13 @@ class ReleaseSbomAdoptionIntegrationTest extends ReleaseSbomIntegrationTestBase 
 		};
 		appender.start();
 		((org.apache.logging.log4j.core.Logger) LogManager.getLogger(ReleaseSbomService.class)).addAppender(appender);
+		levelBefore = CapturedLoggerLevel.atLeast(ReleaseSbomService.class, Level.INFO);
 	}
 
 	@AfterEach
 	void release() {
 		((org.apache.logging.log4j.core.Logger) LogManager.getLogger(ReleaseSbomService.class)).removeAppender(appender);
+		CapturedLoggerLevel.restore(ReleaseSbomService.class, levelBefore);
 		appender.stop();
 	}
 

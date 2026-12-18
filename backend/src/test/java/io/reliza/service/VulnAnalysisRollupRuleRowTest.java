@@ -47,7 +47,7 @@ class VulnAnalysisRollupRuleRowTest extends TriageRequeueTestBase {
 	private static final UUID OUTSIDE = UUID.randomUUID();
 
 	private static FindingSourceDto stamped(UUID release, AnalysisState state, ZonedDateTime date) {
-		return new FindingSourceDto(null, release, null, state, date);
+		return new FindingSourceDto(null, release, null, state, date, null);
 	}
 
 	/** A row with every field set, a leftover state and date from a merge, and the sources as given. */

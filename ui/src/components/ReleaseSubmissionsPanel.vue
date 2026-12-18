@@ -27,7 +27,9 @@
                     </div>
                 </template>
                 <span v-else class="text-muted" style="margin-left: 8px;">No submission</span>
-                <n-space v-if="isWritable" class="submission-actions">
+                <!-- FDAW-240: a plain flex row, not n-space, for the reason of FDAW-172 T-1: its v-if buttons change in place
+                     after Finalize, Discard, Record as sent and Cancel. -->
+                <div v-if="isWritable" class="submission-actions" data-testid="submission-actions">
                     <n-button v-if="!draftOf(k)" size="tiny" data-testid="draft-start" :loading="acts.busy.value"
                         :disabled="acts.busy.value || !canCreate" :title="canCreate ? '' : CREATE_LIFECYCLE_REASON"
                         @click="startDraft(k)">Start draft</n-button>
@@ -37,7 +39,7 @@
                         :disabled="acts.busy.value" @click="acts.cancel(headOf(k), actNames)">Cancel</n-button>
                     <template v-if="submissionSentActs(headOf(k)).sentActs">
                         <n-button size="tiny" data-testid="submission-add-fda-number" :disabled="acts.busy.value"
-                            @click="acts.addFdaNumber(headOf(k))">Add FDA number</n-button>
+                            @click="acts.addFdaNumber(headOf(k))">{{ fdaNumberActLabel(headOf(k)) }}</n-button>
                         <n-button size="tiny" data-testid="submission-add-timeline" :disabled="acts.busy.value"
                             @click="openTimelineForm(k)">Add timeline entry</n-button>
                         <n-dropdown trigger="click" :options="MORE_OPTIONS" :disabled="acts.busy.value" @select="(key: string) => moreSelected(k, key)">
@@ -46,14 +48,16 @@
                     </template>
                     <n-button v-if="shareState(k).shown" size="tiny" data-testid="submission-share"
                         :disabled="shareState(k).disabled" :title="shareState(k).title" @click="share(k)">{{ TEA_SHARE_BUTTON }}</n-button>
-                </n-space>
+                </div>
             </div>
             <!-- The draft of this kind's next version (FDAW-32 3.6): one card per kind, under its head. -->
             <SubmissionDraftCard v-if="draftOf(k)" :draft="draftOf(k)" :second-confirmer="secondConfirmer" :is-writable="isWritable"
                 :can-write-org="canWriteOrg" :can-write-finding-analysis="canWriteFindingAnalysis" :busy="acts.busy.value" :still-running="stillRunning(draftOf(k))" :names="actNames" :current-user="currentUser"
                 :lifecycle="lifecycle" :head="headOf(k)" @rebuild="acts.rebuild(draftOf(k))" @discard="acts.discard(draftOf(k), actNames)"
                 @confirm="acts.confirm(draftOf(k), actNames)" @return="acts.returnToEditing(draftOf(k), actNames)"
-                @finalize="acts.finalize(draftOf(k), actNames, secondConfirmer)" @refresh="read" @fix="(verb: string) => fix(k, verb)" />
+                @finalize="finalizeOf(k)" @refresh="read" @fix="(verb: string, keys?: string[], truncated?: boolean, rule?: string) => fix(k, verb, keys, truncated, rule)"
+                :cover-summary-editable="needsNarrative(k)" @edit-reason="openReasonForm(k)"
+                @edit-documentation-level="openDocumentationLevelForm(k)" />
             <!-- The regulatory story of the head (FDAW-10 3.7): its sent, number, timeline, amend, supersede,
                  withdraw and cancel acts by their day, from the acts' snapshots only. -->
             <div v-if="timelineOf(k).length" class="submission-timeline" :data-testid="'submission-timeline-' + k">
@@ -64,15 +68,26 @@
                         :title="line.actor ?? ''">{{ line.by }}</span></template>
                 </div>
             </div>
-            <!-- The newest version's parts, downloads and manifest in the open, without the chevron
-                 (task FDAW-4, B13): after Finalize the re-read moves it to the new version. -->
-            <div v-if="latestOf(k)" class="submission-latest" :data-testid="'submission-latest-' + k">
-                <div class="submission-latest-heading">Latest: v{{ latestOf(k).version }}</div>
-                <VersionDetail :kind="k" :version="latestOf(k)" />
+            <!-- The selected version's parts, attached documents, downloads and manifest in the open (task FDAW-4, B13;
+                 FDAW-24 3.4): the version switcher picks it, the package URL names it, else the
+                 newest; a Finalize moves it, and the URL, to the new version. -->
+            <div v-if="shownVersionOf(k)" class="submission-latest" :data-testid="'submission-latest-' + k">
+                <div class="submission-version-switch">
+                    <span class="submission-latest-heading">Version</span>
+                    <n-select size="small" class="submission-version-select" :data-testid="'submission-version-select-' + k"
+                        :options="submissionVersionOptions(headOf(k))" :value="shownVersionOf(k).version"
+                        :consistent-menu-width="false" @update:value="(n: number) => pickVersion(k, n)" />
+                </div>
+                <p v-if="submissionNewerVersionText(headOf(k), shownVersionOf(k).version)" class="text-muted"
+                    :data-testid="'submission-newer-version-' + k">
+                    {{ submissionNewerVersionText(headOf(k), shownVersionOf(k).version) }}
+                    <n-button text type="primary" size="tiny" :data-testid="'submission-show-newest-' + k"
+                        @click="pickVersion(k, latestOf(k).version)">Show v{{ latestOf(k).version }}</n-button>
+                </p>
+                <VersionDetail :kind="k" :version="shownVersionOf(k)" />
             </div>
             <n-data-table v-if="headOf(k)" :data-testid="'submission-versions-' + k" :columns="versionColumns(k)"
-                :data="versionRows(k)" :row-key="versionKey" :expanded-row-keys="expanded[k] ?? []"
-                :pagination="false" :bordered="false" size="small" @update:expanded-row-keys="(keys: any) => expanded[k] = keys" />
+                :data="versionRows(k)" :row-key="versionKey" :pagination="false" :bordered="false" size="small" />
         </div>
 
         <!-- The re-run of a version's check (FDAW-16 3.9a): the stored and the fresh engine report side by side. -->
@@ -106,12 +121,71 @@
                 <n-alert v-if="narrativeSaveError" data-testid="narrative-save-error" type="error" :show-icon="true" class="narrative-line">
                     {{ narrativeSaveError }}
                 </n-alert>
+                <!-- FDAW-173 3.3: from the draft card, the release's own text is edited and the draft then needs a Rebuild -->
+                <div v-if="pending.act === 'edit'" data-testid="narrative-edit-rebuild" class="text-muted narrative-line">{{ NARRATIVE_EDIT_REBUILD }}</div>
             </div>
             <template #footer>
                 <n-space justify="end">
                     <n-button data-testid="narrative-cancel" :disabled="narrativeSaving" @click="closePrompt">Cancel</n-button>
                     <n-button data-testid="narrative-confirm" type="primary" :loading="narrativeSaving"
-                        :disabled="Boolean(narrativeProblem) || narrativeSaving" @click="confirmPrompt">Continue</n-button>
+                        :disabled="Boolean(narrativeProblem) || narrativeSaving" @click="confirmPrompt">{{ pending?.act === 'edit' ? 'Save' : 'Continue' }}</n-button>
+                </n-space>
+            </template>
+        </n-modal>
+
+        <!-- Edit documentation level (FDAW-230 3.7): set or clear the draft's FDA documentation level while it is Editing, at
+             the revision read when the modal opened; a refusal stays here with the server's sentence. Plain flex divs, no
+             n-space (FDAW-240: a conditional child of n-space breaks its wrappers). -->
+        <n-modal :show="levelForm !== null" preset="card" title="Edit documentation level" style="max-width: 640px"
+            data-testid="documentation-level-modal" :mask-closable="!acts.busy.value"
+            @update:show="(v: boolean) => { if (!v) closeDocumentationLevelForm() }">
+            <div v-if="levelForm" class="draft-reason-edit-fields" data-testid="documentation-level-form">
+                <n-radio-group data-testid="documentation-level-choice" v-model:value="levelFields.choice" name="documentation-level"
+                    @update:value="levelError = null">
+                    <div class="documentation-level-options">
+                        <n-radio v-for="o in DOCUMENTATION_LEVEL_CHOICES" :key="o.key" :value="o.value" :label="o.label"
+                            :data-testid="'documentation-level-option-' + o.key" />
+                    </div>
+                </n-radio-group>
+                <div data-testid="documentation-level-help" class="text-muted">{{ DOCUMENTATION_LEVEL_HELP }}</div>
+                <n-alert v-if="levelError" data-testid="documentation-level-error" type="error" :show-icon="true">{{ levelError }}</n-alert>
+            </div>
+            <template #footer>
+                <div class="documentation-level-footer">
+                    <n-button data-testid="documentation-level-cancel" :disabled="acts.busy.value" @click="closeDocumentationLevelForm">Cancel</n-button>
+                    <n-button data-testid="documentation-level-save" type="primary" :loading="acts.busy.value"
+                        :disabled="acts.busy.value" @click="confirmDocumentationLevelForm">Save</n-button>
+                </div>
+            </template>
+        </n-modal>
+
+        <!-- Change reason (FDAW-173 3.3): the draft's reason category and text while it is Editing, at the revision read
+             when the modal opened; a refusal stays here with the server's sentence. -->
+        <n-modal :show="reasonForm !== null" preset="card" title="Change reason" style="max-width: 640px" data-testid="draft-reason-modal"
+            :mask-closable="!acts.busy.value" @update:show="(v: boolean) => { if (!v) closeReasonForm() }">
+            <div v-if="reasonForm" data-testid="draft-reason-form">
+                <!-- FDAW-172 3.3 (FDAW-173 merged first): the same labels as the Start draft form. A plain flex column, not
+                     n-space, for the reason of T-1: the problem line and the error alert can change in one update. -->
+                <n-form label-placement="top" :show-feedback="false">
+                    <div class="draft-reason-edit-fields" data-testid="draft-reason-edit-fields">
+                        <n-form-item :label="DRAFT_REASON_LABEL">
+                            <n-select data-testid="draft-reason-edit-category" v-model:value="reasonFields.reasonCategory" :options="reasonFields.reasonOptions"
+                                :disabled="!reasonFields.hasHead" :placeholder="DRAFT_REASON_LABEL" />
+                        </n-form-item>
+                        <n-form-item :label="DRAFT_REASON_TEXT_LABEL">
+                            <n-input data-testid="draft-reason-edit-text" v-model:value="reasonFields.reasonText" type="textarea" :rows="3"
+                                :maxlength="SUBMISSION_REASON_MAX" show-count :placeholder="DRAFT_REASON_TEXT_LABEL" @update:value="reasonError = null" />
+                        </n-form-item>
+                        <div v-if="reasonProblem" data-testid="draft-reason-edit-problem" class="text-muted">{{ reasonProblem }}</div>
+                        <n-alert v-if="reasonError" data-testid="draft-reason-edit-error" type="error" :show-icon="true">{{ reasonError }}</n-alert>
+                    </div>
+                </n-form>
+            </div>
+            <template #footer>
+                <n-space justify="end">
+                    <n-button data-testid="draft-reason-edit-cancel" :disabled="acts.busy.value" @click="closeReasonForm">Cancel</n-button>
+                    <n-button data-testid="draft-reason-edit-save" type="primary" :loading="acts.busy.value"
+                        :disabled="Boolean(reasonProblem) || acts.busy.value" @click="confirmReasonForm">Save</n-button>
                 </n-space>
             </template>
         </n-modal>
@@ -120,16 +194,25 @@
         <n-modal :show="startForm !== null" preset="card" title="Start draft" style="max-width: 640px" data-testid="draft-start-modal"
             :mask-closable="!acts.busy.value" @update:show="(v: boolean) => { if (!v) closeStartForm() }">
             <div v-if="startForm" data-testid="draft-start-form">
-                <n-space vertical>
-                    <n-select data-testid="draft-reason-category" v-model:value="startForm.reasonCategory" :options="startForm.reasonOptions"
-                        :disabled="!startForm.hasHead" placeholder="Reason" />
-                    <n-input data-testid="draft-reason-text" v-model:value="startForm.reasonText" type="textarea" :rows="3"
-                        :maxlength="SUBMISSION_REASON_MAX" show-count placeholder="Reason text" />
-                    <n-select v-if="startForm.replacesOptions !== null" data-testid="draft-replaces" v-model:value="startForm.replaces"
-                        :options="startForm.replacesOptions" clearable placeholder="Replaces (optional)" />
-                    <span v-else-if="startForm.replacesError" data-testid="draft-replaces-error" class="text-muted">{{ REPLACES_UNREAD }}</span>
-                    <div v-if="startProblem" data-testid="draft-start-problem" class="text-muted">{{ startProblem }}</div>
-                </n-space>
+                <!-- FDAW-172 3.3 (ux.md T3): the fields carry labels, not only placeholders -->
+                <n-form label-placement="top" :show-feedback="false">
+                    <div class="draft-start-fields" data-testid="draft-start-fields">
+                        <n-form-item :label="DRAFT_REASON_LABEL">
+                            <n-select data-testid="draft-reason-category" v-model:value="startFields.reasonCategory" :options="startFields.reasonOptions"
+                                :disabled="!startFields.hasHead" :placeholder="DRAFT_REASON_LABEL" />
+                        </n-form-item>
+                        <n-form-item :label="DRAFT_REASON_TEXT_LABEL">
+                            <n-input data-testid="draft-reason-text" v-model:value="startFields.reasonText" type="textarea" :rows="3"
+                                :maxlength="SUBMISSION_REASON_MAX" show-count :placeholder="DRAFT_REASON_TEXT_LABEL" />
+                        </n-form-item>
+                        <n-form-item v-if="startFields.replacesOptions !== null" label="Replaces (optional)">
+                            <n-select data-testid="draft-replaces" v-model:value="startFields.replaces"
+                                :options="startFields.replacesOptions" clearable placeholder="Replaces (optional)" />
+                        </n-form-item>
+                        <span v-else-if="startFields.replacesError" data-testid="draft-replaces-error" class="text-muted">{{ REPLACES_UNREAD }}</span>
+                        <div v-if="startProblem" data-testid="draft-start-problem" class="text-muted">{{ startProblem }}</div>
+                    </div>
+                </n-form>
             </div>
             <template #footer>
                 <n-space justify="end">
@@ -145,15 +228,30 @@
             :mask-closable="!acts.busy.value" @update:show="(v: boolean) => { if (!v) closeSentForms() }">
             <div v-if="recordSentForm" data-testid="submission-record-sent-form">
                 <p class="text-muted">Records v{{ recordSentForm.head?.latestVersion }} as sent to FDA.</p>
-                <n-space vertical>
-                    <n-date-picker data-testid="record-sent-date" v-model:formatted-value="recordSentForm.form.sentDate" type="date"
-                        value-format="yyyy-MM-dd" placeholder="Sent date" />
-                    <n-select data-testid="record-sent-type" v-model:value="recordSentForm.form.submissionType" :options="FDA_TYPE_OPTIONS"
-                        placeholder="Submission type" />
-                    <n-input data-testid="record-sent-number" v-model:value="recordSentForm.form.fdaNumber" :maxlength="SUBMISSION_FDA_NUMBER_MAX"
-                        placeholder="FDA number (optional)" />
-                    <div v-if="recordSentError" data-testid="record-sent-problem" class="text-muted">{{ recordSentError }}</div>
-                </n-space>
+                <!-- FDAW-172 3.3: labelled fields; the type's help line, and a link to FDA's page once a type is chosen.
+                     T-1 (tester run 1): a plain flex column, not n-space: NSpace keys every item wrapper 1, so the link
+                     appearing while the problem line went duplicated the FDA number field. -->
+                <n-form label-placement="top" :show-feedback="false">
+                    <div class="record-sent-fields" data-testid="record-sent-fields">
+                        <n-form-item label="Sent date">
+                            <n-date-picker data-testid="record-sent-date" v-model:formatted-value="sentFields.sentDate" type="date"
+                                value-format="yyyy-MM-dd" placeholder="Sent date" />
+                        </n-form-item>
+                        <n-form-item label="Submission type">
+                            <n-select data-testid="record-sent-type" v-model:value="sentFields.submissionType" :options="FDA_TYPE_OPTIONS"
+                                placeholder="Submission type" />
+                        </n-form-item>
+                        <div data-testid="record-sent-type-help" class="text-muted">{{ RECORD_SENT_TYPE_HELP }}</div>
+                        <a v-if="recordSentTypeHelp" data-testid="record-sent-type-link" :href="recordSentTypeHelp.url" target="_blank"
+                            rel="noopener noreferrer">{{ recordSentTypeHelp.text }}</a>
+                        <n-form-item label="FDA number (optional)">
+                            <n-input data-testid="record-sent-number" v-model:value="sentFields.fdaNumber" :maxlength="SUBMISSION_FDA_NUMBER_MAX"
+                                placeholder="FDA number (optional)" />
+                        </n-form-item>
+                        <div v-if="recordSentNumberHelp(recordSentForm.head)" data-testid="record-sent-number-help" class="text-muted">{{ recordSentNumberHelp(recordSentForm.head) }}</div>
+                        <div v-if="recordSentError" data-testid="record-sent-problem" class="text-muted">{{ recordSentError }}</div>
+                    </div>
+                </n-form>
             </div>
             <template #footer>
                 <n-space justify="end">
@@ -168,7 +266,7 @@
         <n-modal :show="timelineForm !== null" preset="card" title="Add timeline entry" style="max-width: 560px" data-testid="submission-timeline-modal"
             :mask-closable="!acts.busy.value" @update:show="(v: boolean) => { if (!v) closeSentForms() }">
             <div v-if="timelineForm" data-testid="submission-timeline-form">
-                <n-space vertical>
+                <div class="timeline-fields" data-testid="timeline-fields">
                     <n-select data-testid="timeline-kind" v-model:value="timelineForm.form.entryKind" :options="TIMELINE_KIND_OPTIONS"
                         placeholder="Entry" />
                     <n-date-picker data-testid="timeline-date" v-model:formatted-value="timelineForm.form.entryDate" type="date"
@@ -178,7 +276,7 @@
                     <n-input data-testid="timeline-note" v-model:value="timelineForm.form.note" type="textarea" :rows="3"
                         :maxlength="SUBMISSION_REASON_MAX" show-count placeholder="Note (optional)" />
                     <div v-if="timelineError" data-testid="timeline-problem" class="text-muted">{{ timelineError }}</div>
-                </n-space>
+                </div>
             </div>
             <template #footer>
                 <n-space justify="end">
@@ -194,13 +292,13 @@
             :mask-closable="!acts.busy.value" @update:show="(v: boolean) => { if (!v) closeSentForms() }">
             <div v-if="withdrawForm" data-testid="submission-withdraw-form">
                 <p class="text-muted">Withdraws the Sent version v{{ withdrawForm.head?.currentSentVersion }} at FDA.</p>
-                <n-space vertical>
+                <div class="withdraw-fields" data-testid="withdraw-fields">
                     <n-date-picker data-testid="withdraw-date" v-model:formatted-value="withdrawForm.form.withdrawnDate" type="date"
                         value-format="yyyy-MM-dd" placeholder="Withdrawal date" />
                     <n-input data-testid="withdraw-reason" v-model:value="withdrawForm.form.reason" type="textarea" :rows="3"
                         :maxlength="SUBMISSION_REASON_MAX" show-count placeholder="Reason (required)" />
                     <div v-if="withdrawError" data-testid="withdraw-problem" class="text-muted">{{ withdrawError }}</div>
-                </n-space>
+                </div>
             </div>
             <template #footer>
                 <n-space justify="end">
@@ -225,18 +323,22 @@
 // file names and the manifest are text bindings; downloads go through the one URL builder with the
 // record's uuid and integer version (design 3.5.2).
 import { computed, h, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { NAlert, NButton, NDataTable, NDatePicker, NDropdown, NInput, NModal, NSelect, NSpace, NTag, useNotification } from 'naive-ui'
+import {
+    NAlert, NButton, NDataTable, NDatePicker, NDropdown, NForm, NFormItem, NInput, NModal, NRadio, NRadioGroup, NSelect, NSpace, NTag, useNotification,
+} from 'naive-ui'
 import graphqlClient from '@/utils/graphql'
 import profilesQueries from '@/utils/profilesQueries'
 import submissionQueries from '@/utils/submissionQueries'
 import { graphqlErrorEntries, graphqlRefusalText } from '@/utils/graphqlErrorText'
-import { packageKindLabel } from '@/utils/packageSettings'
+import { PACKAGE_PART_HELP, packageKindLabel } from '@/utils/packageSettings'
 import { labelOrHumanized, REQUIREMENT_LABELS } from '@/utils/fdaLabels'
 import {
-    CREATE_LIFECYCLE_REASON, FDA_DECISION_LABELS, FDA_SUBMISSION_TYPE_LABELS, FIRST_VERSION_REASON, SUBMISSION_FDA_NUMBER_MAX,
+    CREATE_LIFECYCLE_REASON, DRAFT_REASON_LABEL, DRAFT_REASON_TEXT_LABEL, FDA_DECISION_LABELS, FDA_SUBMISSION_TYPE_HELP,
+    FDA_SUBMISSION_TYPE_LABELS, FIRST_VERSION_REASON, RECORD_SENT_TYPE_HELP, SUBMISSION_FDA_NUMBER_MAX,
     SUBMISSION_REASON_MAX, TIMELINE_ENTRY_KIND_LABELS, canCreateSubmission, localDayOf, manifestDownloadRef, recordSentProblem,
-    recordSentVariables, submissionActorText, submissionLastActWord, submissionPartRows, submissionSentActs, submissionSentLine,
-    submissionStateNote, submissionStateTagType, submissionStateText, submissionTimelineLines, submissionVersionRows,
+    recordSentVariables, recordSentNumberOf, recordSentNumberHelp, fdaNumberActLabel, submissionActorText, submissionLastActWord, submissionSentActs, submissionSentLine,
+    submissionStateNote, submissionStateTagType, submissionStateText, packageTimelineLines, submissionVersionRows,
+    submissionVersionOptions, submissionNewerVersionText, submissionPartGroups, submissionPartsSummary,
     submissionVersionStateText, timelineEntryProblem, timelineEntryVariables, withdrawSentProblem, withdrawSentVariables,
     componentTypeWord, type RecordSentForm, type TimelineEntryForm, type WithdrawSentForm,
 } from '@/utils/submissions'
@@ -257,6 +359,11 @@ import {
     narrativeInitialText,
 } from '@/utils/submissionNarrative'
 import { RERUN_CHECK_BUTTON, RERUN_CHECK_TITLE, canRerunCheck } from '@/utils/submissionCheckRerun'
+// FDAW-173: Change reason and the cover summary edited from the draft card
+import { NARRATIVE_EDIT_REBUILD, draftReasonEditProblem, type DraftReasonEditForm } from '@/utils/submissionDrafts'
+// FDAW-230: the FDA documentation level edited from the draft card
+import { DOCUMENTATION_LEVEL_HELP, documentationLevelText } from '@/utils/submissionDrafts'
+import { DOCUMENTATION_LEVEL_LABELS, DOCUMENTATION_LEVEL_NOT_STATED } from '@/utils/submissions'
 import SubmissionDraftCard from './SubmissionDraftCard.vue'
 import SubmissionCheckRerunDialog from './SubmissionCheckRerunDialog.vue'
 
@@ -279,6 +386,10 @@ const props = withDefaults(defineProps<{
     teaView?: any
     teaActing?: boolean
     currentUser?: string | null
+    /** FDAW-24 3.4: whether the host is the routed release page, whose URL names the shown kind and version. */
+    routed?: boolean
+    selectedKind?: string | null
+    selectedVersion?: number | null
 }>(), {
     orgUuid: null,
     releaseUuid: null,
@@ -298,10 +409,14 @@ const props = withDefaults(defineProps<{
     teaView: null,
     teaActing: false,
     currentUser: null,
+    routed: false,
+    selectedKind: null,
+    selectedVersion: null,
 })
 
 const emit = defineEmits<{
-    (e: 'narrative-saved', narrative: string): void, (e: 'share', share: TeaShare): void, (e: 'fix', verb: string): void
+    (e: 'narrative-saved', narrative: string): void, (e: 'share', share: TeaShare): void, (e: 'fix', verb: string, keys?: string[], truncated?: boolean, rule?: string): void,
+    (e: 'select-version', kind: string, version: number): void
 }>()
 
 const NOT_DOWNLOADABLE = 'not downloadable: no artifact version recorded'
@@ -311,7 +426,8 @@ const catalogKinds = ref<any[]>([])
 const heads = ref<any[]>([])
 const loaded = ref(false)
 const loadError = ref<string | null>(null)
-const expanded = reactive<Record<string, any[]>>({})
+// FDAW-24 3.4: the version the user picked per kind, until the URL's selection changes.
+const pickedVersion = reactive<Record<string, number>>({})
 const shownManifests = reactive<Record<string, boolean>>({})
 // The package downloads of one version (FDAW-122), by `kind:version`: the request in flight and the last message.
 const packageBusy = reactive<Record<string, string>>({})
@@ -323,11 +439,15 @@ const acts = useSubmissionActs({ client: graphqlClient, reload: () => read() })
 // false when the answer holds this organization, null when the read failed or it is not in the answer (3.6).
 const drafts = ref<any[]>([])
 const secondConfirmer = ref<boolean | null>(null)
+// FDAW-24 3.6: the release's discarded drafts with their acts (F-4), from the drafts read.
+const discardedDrafts = ref<any[]>([])
 
 const kindList = computed((): string[] => {
     const list = props.kinds ? [...props.kinds] : catalogKinds.value.map((k: any) => k.kind)
     for (const hd of heads.value) if (hd?.kind && !list.includes(hd.kind)) list.push(hd.kind)
     for (const d of drafts.value) if (d?.kind && !list.includes(d.kind)) list.push(d.kind)
+    // FDAW-24 3.6: a kind whose only draft was discarded keeps its section, with its Timeline
+    for (const d of discardedDrafts.value) if (d?.kind && !list.includes(d.kind)) list.push(d.kind)
     return list
 })
 const canCreate = computed(() => canCreateSubmission(props.lifecycle))
@@ -368,9 +488,76 @@ function closePrompt () {
  * A readiness row's verb on the draft card (FDAW-16 3.8): Edit cover summary opens this panel's prompt for the
  * act `edit`; every other verb goes to the release page, which opens the dialog that fixes it.
  */
-function fix (kind: string, verb: string) {
+function fix (kind: string, verb: string, keys: string[] = [], truncated = false, rule?: string) {
     if (verb === 'EDIT_COVER_SUMMARY') openPrompt('edit', kind, headOf(kind))
-    else emit('fix', verb)
+    else emit('fix', verb, keys, truncated, rule)
+}
+
+// Change reason (FDAW-173 3.3): seeded with the draft's category and text, holding the revision read when it opened.
+const reasonForm = ref<{ kind: string, draft: any, revision: number, hasHead: boolean,
+    reasonOptions: { label: string, value: string }[], reasonCategory: string | null, reasonText: string } | null>(null)
+// The fields bind through this: a slot may render once more after the form went null (FDAW-172's lesson).
+const DETACHED_REASON = reactive({ kind: '', draft: null as any, revision: 0, hasHead: false,
+    reasonOptions: [] as { label: string, value: string }[], reasonCategory: null as string | null, reasonText: '' })
+const reasonFields = computed(() => reasonForm.value ?? DETACHED_REASON)
+const reasonError = ref<string | null>(null)
+const reasonProblem = computed(() => reasonForm.value
+    ? draftReasonEditProblem(reasonForm.value as DraftReasonEditForm, reasonForm.value.draft) : null)
+
+function openReasonForm (kind: string) {
+    const draft = draftOf(kind)
+    if (!draft) return
+    const hasHead = Boolean(draft.submission ?? headOf(kind))
+    reasonError.value = null
+    reasonForm.value = reactive({ kind, draft, revision: draft.revision, hasHead, reasonOptions: draftReasonOptions(hasHead),
+        reasonCategory: draft.reasonCategory ?? null, reasonText: draft.reasonText ?? '' })
+}
+
+function closeReasonForm () {
+    if (acts.busy.value) return
+    reasonForm.value = null
+}
+
+async function confirmReasonForm () {
+    const f = reasonForm.value
+    if (!f || reasonProblem.value || acts.busy.value) return
+    const r = await acts.changeReason(f.draft, f.revision, f)
+    if (r.ok) {
+        if (reasonForm.value === f) reasonForm.value = null
+    } else if (r.error !== null) reasonError.value = r.error
+}
+
+// Edit documentation level (FDAW-230 3.7): seeded with the draft's level, holding the revision read when it opened.
+// The radio's value for Not stated is the empty string (a radio value cannot be null); Save sends it as null.
+const DOCUMENTATION_LEVEL_CHOICES = [
+    { key: 'none', value: '', label: DOCUMENTATION_LEVEL_NOT_STATED },
+    ...Object.entries(DOCUMENTATION_LEVEL_LABELS).map(([value, label]) => ({ key: value, value, label })),
+]
+const levelForm = ref<{ kind: string, draft: any, revision: number, choice: string } | null>(null)
+const DETACHED_LEVEL = reactive({ kind: '', draft: null as any, revision: 0, choice: '' })
+const levelFields = computed(() => levelForm.value ?? DETACHED_LEVEL)
+const levelError = ref<string | null>(null)
+
+function openDocumentationLevelForm (kind: string) {
+    const draft = draftOf(kind)
+    if (!draft) return
+    levelError.value = null
+    levelForm.value = reactive({ kind, draft, revision: draft.revision,
+        choice: typeof draft.documentationLevel === 'string' ? draft.documentationLevel : '' })
+}
+
+function closeDocumentationLevelForm () {
+    if (acts.busy.value) return
+    levelForm.value = null
+}
+
+async function confirmDocumentationLevelForm () {
+    const f = levelForm.value
+    if (!f || acts.busy.value) return
+    const r = await acts.changeDocumentationLevel(f.draft, f.revision, f.choice || null)
+    if (r.ok) {
+        if (levelForm.value === f) levelForm.value = null
+    } else if (r.error !== null) levelError.value = r.error
 }
 
 /** Start draft: the narrative prompt first for a kind that needs it, then the Start form. */
@@ -385,6 +572,11 @@ const startForm = ref<{
     kind: string, hasHead: boolean, reasonOptions: { label: string, value: string }[], reasonCategory: string | null,
     reasonText: string, replaces: string | null, replacesOptions: { label: string, value: string }[] | null, replacesError: boolean,
 } | null>(null)
+// FDAW-172 3.3: the Start fields' stand-in once the form closed (see sentFields)
+const DETACHED_START = reactive({ kind: '', hasHead: false, reasonOptions: [] as { label: string, value: string }[],
+    reasonCategory: null as string | null, reasonText: '', replaces: null as string | null,
+    replacesOptions: null as { label: string, value: string }[] | null, replacesError: false })
+const startFields = computed(() => startForm.value ?? DETACHED_START)
 const startProblem = computed(() => startForm.value
     ? draftStartProblem(startForm.value.reasonCategory, startForm.value.reasonText) : null)
 
@@ -432,11 +624,20 @@ const recordSentForm = ref<{ head: any, form: RecordSentForm } | null>(null)
 const timelineForm = ref<{ head: any, form: TimelineEntryForm } | null>(null)
 const withdrawForm = ref<{ head: any, form: WithdrawSentForm } | null>(null)
 const recordSentError = computed(() => recordSentForm.value ? recordSentProblem(recordSentForm.value.form) : null)
+// FDAW-172 3.3: the fields sit in n-form-item slots, which may render once more after the form closed; they bind
+// to a detached stand-in then, never to a null form
+const DETACHED_SENT = reactive<RecordSentForm>({ sentDate: null, submissionType: null, fdaNumber: '' })
+const sentFields = computed(() => recordSentForm.value?.form ?? DETACHED_SENT)
+// FDAW-172 3.3: FDA's page for the chosen submission type; none before a type is chosen
+const recordSentTypeHelp = computed(() => {
+    const t = recordSentForm.value?.form.submissionType
+    return t ? (FDA_SUBMISSION_TYPE_HELP[t] ?? null) : null
+})
 const timelineError = computed(() => timelineForm.value ? timelineEntryProblem(timelineForm.value.form) : null)
 const withdrawError = computed(() => withdrawForm.value ? withdrawSentProblem(withdrawForm.value.form) : null)
 
 function openRecordSentForm (kind: string) {
-    recordSentForm.value = reactive({ head: headOf(kind), form: { sentDate: localDayOf(Date.now()), submissionType: null, fdaNumber: '' } })
+    recordSentForm.value = reactive({ head: headOf(kind), form: { sentDate: localDayOf(Date.now()), submissionType: null, fdaNumber: recordSentNumberOf(headOf(kind)) } })
 }
 
 function openTimelineForm (kind: string) {
@@ -476,8 +677,9 @@ async function confirmWithdraw () {
     if (await acts.withdrawSent(withdrawSentVariables(f.head, f.form)) && withdrawForm.value === f) withdrawForm.value = null
 }
 
+/** FDAW-24 3.6: the package's whole Timeline: the head's acts, the kind's discarded drafts' acts, the last TEA share. */
 function timelineOf (kind: string) {
-    return submissionTimelineLines(headOf(kind))
+    return packageTimelineLines(headOf(kind), discardedDrafts.value.filter((d: any) => d?.kind === kind), props.teaView)
 }
 
 /** Writes the release's narrative when the text changes it; false (the error shown) when the write fails. */
@@ -527,6 +729,39 @@ function latestOf (kind: string): any {
     return versions.find((v: any) => v?.version === latest)
         ?? versions.reduce((a: any, b: any) => ((b?.version ?? 0) > (a?.version ?? 0) ? b : a))
 }
+
+/**
+ * The version the package page shows of a kind (FDAW-24 3.4): the user's pick; else the URL's version when the URL
+ * names this kind (or no kind) and the head has that version; else the newest. A version the head lacks falls back.
+ */
+function shownVersionOf (kind: string): any {
+    const versions: any[] = headOf(kind)?.versions ?? []
+    const byNumber = (n: number | null | undefined) => (n == null ? null : versions.find((v: any) => v?.version === n) ?? null)
+    const picked = byNumber(pickedVersion[kind])
+    if (picked) return picked
+    if (props.selectedVersion != null && (props.selectedKind == null || props.selectedKind === kind)) {
+        const named = byNumber(props.selectedVersion)
+        if (named) return named
+    }
+    return latestOf(kind)
+}
+
+/** A version picked in the switcher or the versions table: shown here, and the routed page's URL names it. */
+function pickVersion (kind: string, version: number) {
+    pickedVersion[kind] = version
+    emit('select-version', kind, version)
+}
+
+/** Finalize of a kind's draft; on a written version the page shows it (FDAW-316 3.1), the URL included. */
+async function finalizeOf (kind: string) {
+    const n = await acts.finalize(draftOf(kind), actNames.value, secondConfirmer.value)
+    if (n != null && (headOf(kind)?.versions ?? []).some((v: any) => v?.version === n)) pickVersion(kind, n)
+}
+
+// F-4: a changed URL wins over an earlier pick (a link to another version of the same release shows that version).
+watch(() => [props.selectedKind, props.selectedVersion], () => {
+    for (const k of Object.keys(pickedVersion)) delete pickedVersion[k]
+})
 
 /** Share with customers on the head of a kind (FDAW-39 3.8): shown from Final onward while the release's TEA settings publish. */
 function shareState (kind: string): { shown: boolean, disabled: boolean, title: string } {
@@ -625,8 +860,8 @@ function shaCell (full: string, short: string) {
 }
 
 const partColumnsOf = (key: string) => [
-    { key: 'label', title: 'Part' },
-    { key: 'requirement', title: 'Requirement', render: (r: any) => labelOrHumanized(REQUIREMENT_LABELS, r.requirement) },
+    { key: 'label', title: 'Part', render: (r: any) => h('span', { title: PACKAGE_PART_HELP[r.part] }, r.label) },
+    { key: 'requirement', title: 'Requirement', minWidth: 120, render: (r: any) => labelOrHumanized(REQUIREMENT_LABELS, r.requirement) },
     { key: 'outcome', title: 'Outcome', render: (r: any) => r.outcome === 'SKIPPED'
         ? r.outcomeLabel + (r.skipText ? ': ' + r.skipText : '') : r.outcomeLabel },
     { key: 'fileName', title: 'File name' },
@@ -649,10 +884,27 @@ const partColumnsOf = (key: string) => [
     },
 ]
 
-/** One version's parts, downloads and manifest: the inline newest block and each history row's expansion. */
+/** FDAW-24 3.7: the Attached documents table: not printable parts, so a download without print. */
+const attachedColumns = [
+    { key: 'fileName', title: 'File name' },
+    { key: 'mediaType', title: 'Media type' },
+    { key: 'size', title: 'Size (bytes)', render: (r: any) => r.size != null ? String(r.size) : '' },
+    { key: 'sha256', title: 'SHA-256', render: (r: any) => shaCell(r.sha256, r.sha256Short) },
+    {
+        key: 'download',
+        title: 'Download',
+        render: (r: any) => r.download
+            ? h(NButton, { size: 'tiny', 'data-testid': 'submission-download', title: 'Download ' + r.download.fileName,
+                'aria-label': 'Download ' + r.download.fileName, onClick: () => download(r.download, r.mediaType) }, () => 'Download')
+            : h('span', { class: 'text-muted', title: NOT_DOWNLOADABLE, 'data-testid': 'submission-not-downloadable' }, NOT_DOWNLOADABLE),
+    },
+]
+
+/** One version's parts, attached documents, downloads and manifest: the version block of the package page. */
 function versionDetail (kind: string, v: any) {
     const key = kind + ':' + v?.version
     const manifest = manifestDownloadRef(v)
+    const groups = submissionPartGroups(v)
     const busy = packageBusy[key]
     const packageButton = (what: PackageDownloadKind, testid: string, label: string, first = false) => h(NButton, { size: 'tiny',
         style: first ? '' : 'margin-left: 6px;', 'data-testid': testid, loading: busy === what, disabled: Boolean(busy),
@@ -666,7 +918,13 @@ function versionDetail (kind: string, v: any) {
                 'data-testid': 'submission-package-message' }, () => packageMessage[key]) : null,
         ]),
         h(NDataTable, { 'data-testid': 'submission-parts-' + kind + '-' + v?.version, columns: partColumnsOf(key),
-            data: submissionPartRows(v), rowKey: (r: any) => r.key, size: 'small', pagination: false, bordered: false }),
+            data: groups.files, rowKey: (r: any) => r.key, size: 'small', pagination: false, bordered: false }),
+        // FDAW-24 3.7: the version's attached documents (its RAW_ARTIFACTS rows), on their own
+        h('div', { class: 'submission-latest-heading submission-attached-heading' }, 'Attached documents'),
+        groups.attached.length
+            ? h(NDataTable, { 'data-testid': 'submission-attached-' + kind + '-' + v?.version, columns: attachedColumns,
+                data: groups.attached, rowKey: (r: any) => r.key, size: 'small', pagination: false, bordered: false })
+            : h('div', { class: 'text-muted', 'data-testid': 'submission-attached-none' }, groups.attachedSkipText),
         ...(v?.confirmations ?? []).map((c: any) => h('div', { 'data-testid': 'submission-confirmation', class: 'submission-confirmation' },
             confirmationRecordLine(c))),
         h('div', { class: 'submission-manifest-block' }, [
@@ -704,8 +962,9 @@ const VersionDetail = (p: { kind: string, version: any }) => versionDetail(p.kin
 
 function versionColumns (kind: string) {
     return [
-        { type: 'expand' as const, renderExpand: (row: any) => versionDetail(kind, row.versionObject) },
-        { key: 'version', title: 'Version', render: (r: any) => 'v' + r.version },
+        // FDAW-24 3.4: the switcher replaced the expand column; the Version cell picks that version
+        { key: 'version', title: 'Version', render: (r: any) => h(NButton, { text: true, type: 'primary', 'data-testid': 'submission-version-pick',
+            onClick: () => pickVersion(kind, r.version) }, () => 'v' + r.version) },
         { key: 'state', title: 'State', render: (r: any) => h('span', { 'data-testid': 'submission-version-state' },
             submissionVersionStateText(headOf(kind), r.versionObject)) },
         { key: 'createdDate', title: 'Created', render: (r: any) => dateText(r.createdDate) },
@@ -713,9 +972,11 @@ function versionColumns (kind: string) {
             ? h('span', { 'data-testid': 'submission-actor', title: r.createdBy }, submissionActorText(r.createdByName, r.createdBy))
             : '' },
         { key: 'reason', title: 'Reason', render: (r: any) => h('span', { 'data-testid': 'submission-reason', style: 'white-space: pre-wrap;' }, r.reason) },
+        { key: 'documentationLevel', title: 'Documentation level', render: (r: any) => h('span', { 'data-testid': 'submission-documentation-level' },
+            documentationLevelText(r.versionObject?.documentationLevel)) },
         { key: 'settingsLabel', title: 'Settings' },
         { key: 'profileLabel', title: 'SBOM profile' },
-        { key: 'parts', title: 'Parts', render: (r: any) => r.producedCount + ' generated, ' + r.skippedCount + ' skipped of ' + r.partCount },
+        { key: 'parts', title: 'Parts', render: (r: any) => h('span', { 'data-testid': 'submission-parts-summary' }, submissionPartsSummary(r)) },
         { key: 'manifestSha256', title: 'Manifest sha256', render: (r: any) => shaCell(r.manifestSha256, r.manifestSha256Short) },
         { key: 'check', title: 'Check', render: (r: any) => rerunCell(kind, r) },
     ]
@@ -751,6 +1012,7 @@ async function read () {
         if (k) catalogKinds.value = k.data.packageKinds ?? []
         heads.value = s.data.submissionsOfRelease ?? []
         drafts.value = d?.data?.release?.drafts ?? []
+        discardedDrafts.value = d?.data?.release?.discardedDrafts ?? []
         secondConfirmer.value = settingOf(o)
         loaded.value = true
         const now = Date.now()
@@ -767,6 +1029,7 @@ async function read () {
         if (unmounted) return
         heads.value = []
         drafts.value = []
+        discardedDrafts.value = []
         loadError.value = graphqlRefusalText(err)
     }
 }
@@ -894,8 +1157,13 @@ defineExpose({ read })
 .submission-head {
     margin-bottom: 0.5rem;
 }
+/* FDAW-240: the gap of n-space medium (row 8px, column 12px), without its item wrappers */
 .submission-actions {
     margin-top: 4px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
 }
 .submission-latest {
     margin-bottom: 0.5rem;
@@ -903,6 +1171,23 @@ defineExpose({ read })
 .submission-latest-heading {
     font-weight: 600;
     margin-bottom: 4px;
+}
+/* FDAW-24 3.4: the version switcher's heading row */
+.submission-version-switch {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 4px;
+}
+.submission-version-switch .submission-latest-heading {
+    margin-bottom: 0;
+}
+.submission-version-select {
+    min-width: 220px;
+    max-width: 420px;
+}
+.submission-attached-heading {
+    margin-top: 6px;
 }
 .submission-manifest-block {
     margin-top: 6px;
@@ -925,5 +1210,33 @@ defineExpose({ read })
 }
 .narrative-line {
     margin-top: 8px;
+}
+/* FDAW-172 T-1: the Record as sent and Change reason fields, spaced as n-space vertical (medium, 8px) without its item keys */
+.record-sent-fields, .draft-reason-edit-fields {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+}
+/* FDAW-240: the Start draft, timeline and withdraw fields, as n-space vertical (full-width items, 8px apart) */
+.draft-start-fields, .timeline-fields, .withdraw-fields {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+}
+.record-sent-fields > .n-form-item, .draft-reason-edit-fields > .n-form-item, .draft-reason-edit-fields > .n-alert {
+    align-self: stretch;
+}
+/* FDAW-230: the documentation level choice, one option per line, and the modal's buttons at the end */
+.documentation-level-options {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.documentation-level-footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 12px;
 }
 </style>

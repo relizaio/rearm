@@ -396,6 +396,17 @@ await onCreate()
     grid-gap: 3px;
 }
 
+/*
+ * The instance view is the item of the flexible column of this grid. Left alone, such an item is
+ * never narrower than the narrowest form of what it holds, so on a narrow window a table that keeps
+ * its words whole made the whole view wider than the window, where it was cut off with no way to
+ * scroll. With this the view keeps the width of its column, and a table that does not fit scrolls
+ * sideways in its own block.
+ */
+.instanceDetails {
+    min-width: 0;
+}
+
 .instanceList {
     display: grid;
     grid-template-columns: 1fr 123px;

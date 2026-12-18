@@ -4,16 +4,20 @@
 package io.reliza.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
 
+import java.time.ZonedDateTime;
 import java.util.LinkedHashMap;
+import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -48,6 +52,9 @@ import io.reliza.model.UserPermission.PermissionType;
 import io.reliza.model.WhoUpdated;
 import io.reliza.model.dto.CreateComponentDto;
 import io.reliza.model.dto.ReleaseDto;
+import io.reliza.model.dto.ReleaseMetricsDto;
+import io.reliza.model.dto.ReleaseMetricsDto.VulnerabilityDto;
+import io.reliza.model.dto.ReleaseMetricsDto.VulnerabilitySeverity;
 import io.reliza.service.oss.OssReleaseService;
 import io.reliza.ws.App;
 import io.reliza.ws.oss.TestInitializer;
@@ -75,6 +82,8 @@ public class DocumentReleaseMetricsGraphqlIntegrationTest {
 	@Autowired private SharedReleaseService sharedReleaseService;
 
 	@Autowired private LicenseStatus licenseStatus;
+	@Autowired private DocumentKindFixtures fx;
+	@Autowired private ReleaseService releaseService;
 
 	private boolean wasSealed;
 	private boolean wasLicensed;
@@ -165,5 +174,46 @@ public class DocumentReleaseMetricsGraphqlIntegrationTest {
 		assertNotNull(sm.get("firstScanned"), "and reads its stored scan state");
 		assertEquals(0, sm.get("weaknesses"), "the stored weaknesses count is served");
 		assertEquals(0, sm.get("vulnerabilities"));
+	}
+
+	// T-2115 (TPF-307): NOT_APPLICABLE only for a release that is not computed; a DOCUMENT release that pins
+	// is served what it stores, through the same batched loader.
+	@Test
+	public void aDocumentReleaseThatPinsIsServedItsStoredMetrics() throws RelizaException {
+		Organization o = testInitializer.obtainOrganization();
+		UUID org = o.getUuid();
+		UUID pinless = fx.release(org, fx.documentComponent(org), ReleaseLifecycle.ASSEMBLED);
+		UUID software = fx.release(org, fx.softwareComponent(org, ComponentType.COMPONENT), ReleaseLifecycle.ASSEMBLED);
+		ReleaseMetricsDto stored = new ReleaseMetricsDto();
+		stored.setVulnerabilityDetails(new LinkedList<>(List.of(new VulnerabilityDto("pkg:npm/tpf307-gql@1.0.0",
+				"CVE-2099-" + (100000 + VERSION.incrementAndGet()), VulnerabilitySeverity.HIGH, Set.of(), Set.of(), Set.of(),
+				null, null, ZonedDateTime.now(), null, Set.of(), Set.of(), null, null, false))));
+		ZonedDateTime scanned = ZonedDateTime.now().minusMinutes(5);
+		stored.setFirstScanned(scanned);
+		stored.setLastScanned(scanned);
+		sharedReleaseService.saveReleaseMetrics(sharedReleaseService.getRelease(software).orElseThrow(), stored);
+		releaseService.computeReleaseMetrics(software, false);
+		UUID productOverSoftware = fx.release(org, fx.documentProduct(org), ReleaseLifecycle.ASSEMBLED, software);
+		releaseService.computeReleaseMetrics(productOverSoftware, true);
+		UUID componentOverSoftware = fx.release(org, fx.documentComponent(org), ReleaseLifecycle.ASSEMBLED, software);
+		UUID productOverDocument = fx.release(org, fx.documentProduct(org), ReleaseLifecycle.ASSEMBLED, pinless);
+		releaseService.computeReleaseMetrics(productOverDocument, true);
+
+		Map<String, Map<String, Object>> m = metricsAs(admin(o), o, pinless, software, productOverSoftware,
+				componentOverSoftware, productOverDocument);
+		assertEquals("NOT_APPLICABLE", m.get(pinless.toString()).get("dtrackFetchStatus"));
+		assertNull(m.get(pinless.toString()).get("firstScanned"));
+		assertNotEquals("NOT_APPLICABLE", m.get(software.toString()).get("dtrackFetchStatus"));
+		Map<String, Object> pos = m.get(productOverSoftware.toString());
+		assertNotEquals("NOT_APPLICABLE", pos.get("dtrackFetchStatus"));
+		assertNotNull(pos.get("firstScanned"));
+		assertEquals(1, pos.get("vulnerabilities"));
+		Map<String, Object> cos = m.get(componentOverSoftware.toString());
+		assertNotEquals("NOT_APPLICABLE", cos.get("dtrackFetchStatus"));
+		assertNull(cos.get("firstScanned"), "before its first compute: pending, not zeros with a date");
+		Map<String, Object> pod = m.get(productOverDocument.toString());
+		assertNotEquals("NOT_APPLICABLE", pod.get("dtrackFetchStatus"));
+		assertNotNull(pod.get("firstScanned"), "documents over documents read scanned, as accepted");
+		assertEquals(0, pod.get("vulnerabilities"));
 	}
 }

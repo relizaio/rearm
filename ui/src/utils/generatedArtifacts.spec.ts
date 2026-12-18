@@ -1,7 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
 import { expectSwept } from './__fixtures__/fdaSweep'
 import { belongsToLabel, generatedArtifactRows, isSyntheticArtifact, syntheticArtifactsAvailable, syntheticHistoryText,
-    generatedArtifactDownloadRef, generatedArtifactOrigin } from './generatedArtifacts'
+    generatedArtifactDownloadRef, generatedArtifactOrigin, packagePartsByArtifact } from './generatedArtifacts'
+import { packagePageRoute } from './submissions'
 
 vi.mock('./fetchClient', () => ({ fetchWithAuth: vi.fn(), fetchArrayBufferWithAuth: vi.fn() }))
 
@@ -139,5 +140,47 @@ describe('generated artifact download and submission facts', () => {
     it('answers null for an artifact neither a TEA publication nor a submission wrote', () => {
         expect(generatedArtifactOrigin({ tags: [{ key: 'teaAggregate', value: 'false' }] })).toBeNull()
         expect(generatedArtifactOrigin({})).toBeNull()
+    })
+})
+
+// FDAW-24 row 13 (3.9): which package versions hold an artifact, and the origin that names them with a back link.
+describe('the package back links (FDAW-24 row 13)', () => {
+    const SBOM = 'aaaaaaaa-0000-4000-8000-00000000000a'
+    const NARR = 'bbbbbbbb-0000-4000-8000-00000000000b'
+    const SUBS = [
+        { uuid: 's1', kind: 'FDA_PREMARKET', versions: [
+            { version: 2, parts: [{ part: 'AGGREGATE_SBOM', artifact: SBOM }, { part: 'NARRATIVE', artifact: NARR }] },
+            { version: 1, parts: [{ part: 'AGGREGATE_SBOM', artifact: SBOM }, { part: 'VEX', artifact: null }] },
+            { version: null, parts: [{ part: 'AGGREGATE_SBOM', artifact: SBOM }] },
+        ] },
+    ]
+
+    it('packagePartsByArtifact maps each artifact to its kind, version and part; no artifact and no version are skipped', () => {
+        const map = packagePartsByArtifact(SUBS)
+        expect([...map.keys()].sort()).toEqual([SBOM, NARR].sort())
+        expect(map.get(SBOM)).toEqual([{ kind: 'FDA_PREMARKET', version: 2, part: 'AGGREGATE_SBOM' },
+            { kind: 'FDA_PREMARKET', version: 1, part: 'AGGREGATE_SBOM' }])
+        expect(map.get(NARR)).toEqual([{ kind: 'FDA_PREMARKET', version: 2, part: 'NARRATIVE' }])
+        expect(packagePartsByArtifact(null).size).toBe(0)
+    })
+
+    it('an artifact in one version and in two: the title names the versions ascending, the link the highest', () => {
+        const map = packagePartsByArtifact(SUBS)
+        const tag = (key: string, value: string) => ({ key, value })
+        expect(generatedArtifactOrigin({ uuid: NARR, tags: [tag('submissionKind', 'FDA_PREMARKET'), tag('submissionPart', 'NARRATIVE')] },
+            map, 'r1')).toEqual({ title: 'Cover summary - FDA premarket package v2', details: [{ label: 'Part', value: 'Cover summary' }],
+            link: packagePageRoute('r1', 'FDA_PREMARKET', 2) })
+        // the referenced release SBOM carries no submission tags
+        expect(generatedArtifactOrigin({ uuid: SBOM, tags: [] }, map, 'r1')).toEqual({ title: 'Aggregate SBOM - FDA premarket package v1, v2',
+            details: [], link: packagePageRoute('r1', 'FDA_PREMARKET', 2) })
+    })
+
+    it('without a map entry the answer is the tags\' one, with no link', () => {
+        const tag = (key: string, value: string) => ({ key, value })
+        const ad = { uuid: 'cccccccc-0000-4000-8000-00000000000c', tags: [tag('submissionKind', 'FDA_PREMARKET'), tag('submissionPart', 'NARRATIVE'),
+            tag('submissionVersion', '2')] }
+        expect(generatedArtifactOrigin(ad, packagePartsByArtifact(SUBS), 'r1')).toEqual(generatedArtifactOrigin(ad))
+        expect(generatedArtifactOrigin(ad, new Map(), 'r1')).toEqual({ title: 'FDA premarket submission (v2)',
+            details: [{ label: 'Part', value: 'Cover summary' }] })
     })
 })

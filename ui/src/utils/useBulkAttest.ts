@@ -2,6 +2,7 @@ import { ref, type Ref } from 'vue'
 import gql from 'graphql-tag'
 import { loadSbomComponentsPage } from './sbomComponentsQuery'
 import type { SupportAttestationFilter } from './sbomComponentsQuery'
+import type { SupportGapFilterInput } from './supportGaps'
 import { classifyGraphqlError, isSchemaDriftError } from './graphqlDriftFallback'
 import type { DriftFallbackClient } from './graphqlDriftFallback'
 import type { MutationClient } from './setSbomComponentSupport'
@@ -319,7 +320,9 @@ export function useBulkAttest () {
         client: DriftFallbackClient,
         releaseUuid: string,
         attestation: SupportAttestationFilter,
-        search: string
+        search: string,
+        // FDAW-22: the applied gap group, sent on every page, so the walk visits only that group
+        gap: SupportGapFilterInput | null = null
     ): Promise<BulkCollectResult> {
         collecting.value = true
         error.value = null
@@ -334,7 +337,7 @@ export function useBulkAttest () {
         try {
             for (;;) {
                 const page = await loadSbomComponentsPage(client, releaseUuid, {
-                    attestation, search, limit: BULK_WALK_LIMIT, after
+                    attestation, search, limit: BULK_WALK_LIMIT, after, gap
                 })
                 if (!ids.length) backlogTotal.value = page.totalCount
                 // Refused on the FIRST page when the server already says the set is too big,
@@ -530,7 +533,7 @@ function notWrittenTitle (reason: NotWrittenReason, n: number): string {
         return `${n} skipped: the release's own ${n === 1 ? 'component' : 'components'}`
     case 'SKIPPED_ATTESTED': return `${n} skipped: already attested`
     case 'SKIPPED_HAS_END_OF_SUPPORT': return `${n} skipped: already hold an end of support`
-    case 'SKIPPED_HAS_SUPPLIER': return `${n} skipped: already hold a supplier`
+    case 'SKIPPED_HAS_SUPPLIER': return `${n} skipped: already have a supplier entered by a person or a rule`
     case 'FAILED': return `${n} failed`
     case 'UNKNOWN': return `${n} with a result this version cannot interpret`
     case 'NO_RESULT': return `${n} with no result`
@@ -566,8 +569,8 @@ const NOT_WRITTEN_EXPLANATION: Record<Exclude<NotWrittenReason, 'NO_RESULT'>, st
         + ' attestations were left untouched.',
     SKIPPED_HAS_END_OF_SUPPORT: 'They already hold an end-of-support date or a justified unknown; a'
         + ' sweep never replaces either. Change them one by one in the component editor.',
-    SKIPPED_HAS_SUPPLIER: 'They already hold a supplier; a sweep never replaces one. Change them one by one in'
-        + ' the Supplier and licence editor.',
+    SKIPPED_HAS_SUPPLIER: 'They already have a supplier entered by a person or given by an overlay rule; a'
+        + ' sweep never replaces one of those. Change them one by one in the Supplier and licence editor.',
     FAILED: 'Nothing was written for them. The message beside each entry is the server\'s.',
     UNKNOWN: 'They are counted in none of the totals above. Check them before relying on'
         + ' this sweep.'

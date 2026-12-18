@@ -10,7 +10,7 @@ function comp (over: Partial<AddendumComponent> = {}): AddendumComponent {
         purl: 'pkg:maven/org.apache/log4j-core@2.14.1', attestationState: 'ATTESTED',
         levelOfSupport: 'actively maintained', levelOfSupportEnum: 'ACTIVELY_MAINTAINED',
         endOfSupportDate: '2030-01-01',
-        justification: null, assessedAt: '2026-09-01T00:00:00Z', source: null, bulk: false, endOfSupportUnknownCode: null, endOfSupportUnknownBulk: false,
+        justification: null, assessedAt: '2026-09-01T00:00:00Z', source: null, bulk: false, ruleName: null, ruleVersion: null, endOfSupportUnknownCode: null, endOfSupportUnknownBulk: false,
         assertedByName: null, justifiedByName: null, ...over
     }
 }
@@ -189,6 +189,18 @@ describe('the FDAW-14 columns', () => {
         expect(source({ source: 'MANUAL', ...unknown(false) })).toBe('manual; justification')
         expect(source({ source: 'SUPPLIER' })).toBe('supplier')
         expect(source({ source: 'MANUAL', attestationState: 'WITHDRAWN' })).toBeNull()
+    })
+
+    it('names the rule and its version for a rule-written level (FDAW-21 3.4), else rule', () => {
+        const source = (over: Partial<AddendumComponent>) => addendumRow(comp(over))[at('Source')]
+        expect(source({ source: 'RULE', ruleName: 'npm maintained', ruleVersion: 3 })).toBe('rule npm maintained v3')
+        expect(source({ source: 'RULE', ruleName: 'npm maintained', ruleVersion: 3, bulk: true }))
+            .toBe('rule npm maintained v3 (bulk)')
+        expect(source({ source: 'RULE' })).toBe('rule')
+        expect(source({ source: 'RULE', ruleName: 'npm maintained', ruleVersion: null })).toBe('rule')
+        // only a RULE level names a rule: a manual or supplier level that still carries a rule ref prints its source alone
+        expect(source({ source: 'MANUAL', ruleName: 'npm maintained', ruleVersion: 3 })).toBe('manual')
+        expect(source({ source: 'SUPPLIER', ruleName: 'npm maintained', ruleVersion: 3 })).toBe('supplier')
     })
 
     it('reads the Asserted by grammar, the same five cases as the server', () => {

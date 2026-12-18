@@ -8,7 +8,7 @@
                 <!-- Routing says why and where to (RD2-23): "routing: review items decided; back to designer". -->
                 <span v-if="statusRowWords(c).routing" class="shist__note" data-testid="routing-note">{{ statusRowWords(c).routing }}</span>
                 <template v-else>
-                    <code class="shist__trig">{{ statusRowWords(c).trigger }}</code>
+                    <code class="shist__trig" :title="statusRowWords(c).allowance ?? undefined">{{ statusRowWords(c).trigger }}</code>
                     <span v-if="actorLabel(c.actor)" class="shist__by">by <actor-ref :actor="c.actor" :task="task"/></span>
                     <span v-if="c.note" class="shist__note">“{{ c.note }}”</span>
                 </template>

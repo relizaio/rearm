@@ -84,6 +84,19 @@ describe.runIf(proSchema)('assessment input coerces against the Pro schema', () 
         expect(coerceErrors(schema, 'updateVulnAnalysis', { ...UPDATE, ...maybe }).length).toBeGreaterThan(0)
     })
 
+    it('the update plan coerces against both inputs; a value outside the enum does not (FDAW-218 T-14)', () => {
+        const legacy = { ...emptyAssessmentForm(), residualRiskAcceptability: 'NOT_ACCEPTABLE', patchDisposition: 'OUT_OF_CYCLE' }
+        const moved = assessmentInputOf(legacy, { ...legacy, residualRiskAcceptability: 'ACCEPTABLE' })
+        expect(moved).toEqual({ residualRiskAcceptability: 'ACCEPTABLE', patchDisposition: 'OUT_OF_CYCLE' })
+        for (const plan of ['NOT_NEEDED', 'REGULAR_CYCLE', 'OUT_OF_CYCLE']) {
+            expect(coerceErrors(schema, 'createVulnAnalysis', { ...CREATE, ...moved, patchDisposition: plan })).toEqual([])
+            expect(coerceErrors(schema, 'updateVulnAnalysis', { ...UPDATE, ...moved, patchDisposition: plan })).toEqual([])
+        }
+        const sometime = { patchDisposition: 'SOMETIME' }
+        expect(coerceErrors(schema, 'createVulnAnalysis', { ...CREATE, ...sometime }).length).toBeGreaterThan(0)
+        expect(coerceErrors(schema, 'updateVulnAnalysis', { ...UPDATE, ...sometime }).length).toBeGreaterThan(0)
+    })
+
     it('an emptied controls list coerces (it clears the stored controls)', () => {
         const cleared = assessmentInputOf({ ...emptyAssessmentForm(), controls: [{ type: 'DESIGN', description: 'd' }] }, emptyAssessmentForm())
         expect(cleared).toEqual({ controls: [] })

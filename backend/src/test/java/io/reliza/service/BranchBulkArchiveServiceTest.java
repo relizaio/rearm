@@ -52,10 +52,17 @@ import io.reliza.ws.oss.TestInitializer;
 @SpringBootTest(classes = {App.class})
 public class BranchBulkArchiveServiceTest {
 
+	// The same six spies, under the same names, as ImportAuthorityTestBase, InventoryReconcileRequestTestBase,
+	// ReleaseTriggerVdr{ArtifactAppend,Disclosure,SnapshotIdentity}Test and BranchBulkArchive{Service,Gaps}Test, so
+	// that these classes share one Spring context: its cache key holds every bean override, field name included. An
+	// unstubbed spy runs the real bean.
 	@MockitoSpyBean private BranchService branchService;
 	@Autowired private BranchBulkArchiveService branchBulkArchiveService;
 	@Autowired private ComponentService componentService;
-	@Autowired private UserService userService;
+	@MockitoSpyBean private UserService userService;
+	@MockitoSpyBean private FederatedTrustRuleService federatedTrustRuleService;
+	@MockitoSpyBean private ArtifactService artifactService;
+	@MockitoSpyBean private ReleaseService releaseService;
 	@Autowired private AuditRepository auditRepository;
 	@Autowired private TestInitializer testInitializer;
 	@Autowired private LicenseStatus licenseStatus;

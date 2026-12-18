@@ -1,6 +1,6 @@
 import { computed, ref, type ComputedRef, type Ref } from 'vue'
 import { FileSwitchUnsupportedError, exportWithMetadataFallback, fileSwitchAvailable, type ExportFallbackResult } from './exportMetadataFallback'
-import { SBOM_EXPORT_CORE, SBOM_EXPORT_WITH_FILE_SWITCH, SBOM_EXPORT_WITH_METADATA_FLAGS } from './releaseSbomExportDocuments'
+import { SBOM_EXPORT_CORE, SBOM_EXPORT_WITH_DEV_SWITCH, SBOM_EXPORT_WITH_FILE_SWITCH, SBOM_EXPORT_WITH_METADATA_FLAGS } from './releaseSbomExportDocuments'
 
 /**
  * "Leave out file components" in the Export Release BOM dialog (SCORE-11), out of ReleaseView.vue
@@ -41,6 +41,11 @@ export interface FileSwitchExportInput {
     fullVariables: Record<string, any>
     /** Classifier for "the server rejected the DOCUMENT", normally isSchemaDriftError. */
     isDriftError: (err: any) => boolean
+    /**
+     * "Include components classified Dev" (FDAW-280), as useDevClassifiedSwitch's
+     * includeDevClassifiedRequested: on and available. Absent or false: today's documents.
+     */
+    includeDevClassified?: boolean
 }
 
 /**
@@ -64,14 +69,23 @@ export function useFileComponentsSwitch (metadataArgsUnsupported: Ref<boolean>):
         // The file switch has its own document, sent only when it is on: see
         // releaseSbomExportDocuments for why it is not folded into the metadata one.
         const leaveOutFiles = excludeFileComponentsRequested.value
+        // So has the Dev switch (FDAW-280 D-8); it carries the file switch too, as true or null.
+        const includeDev = input.includeDevClassified === true
         return exportWithMetadataFallback({
-            runFull: () => leaveOutFiles
-                ? run(SBOM_EXPORT_WITH_FILE_SWITCH, { ...fullVariables, excludeFileComponents: true })
-                : run(SBOM_EXPORT_WITH_METADATA_FLAGS, fullVariables),
+            runFull: () => includeDev
+                ? run(SBOM_EXPORT_WITH_DEV_SWITCH, {
+                    ...fullVariables,
+                    excludeFileComponents: leaveOutFiles ? true : null,
+                    includeDevClassifiedComponents: true
+                })
+                : leaveOutFiles
+                    ? run(SBOM_EXPORT_WITH_FILE_SWITCH, { ...fullVariables, excludeFileComponents: true })
+                    : run(SBOM_EXPORT_WITH_METADATA_FLAGS, fullVariables),
             runCore: () => run(SBOM_EXPORT_CORE, baseVariables),
             flagsUnsupported: metadataArgsUnsupported.value,
             isDriftError,
-            excludeFileComponents: leaveOutFiles
+            excludeFileComponents: leaveOutFiles,
+            includeDevClassified: includeDev
         })
     }
 

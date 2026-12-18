@@ -236,4 +236,17 @@ public interface AgentSessionRepository extends CrudRepository<AgentSession, UUI
 	@Query(value = "SELECT * FROM rearm.agent_sessions WHERE jsonb_typeof(record_data->'boardActivity'->:board) = 'object'",
 			nativeQuery = true)
 	List<AgentSession> findWithBoardActivity(@Param("board") String board);
+
+	/**
+	 * The session, the agent and the declared roles of each OPEN session that polled the board at or after
+	 * {@code since}, one JSON object per session and nothing else of the session (task TPF-390): who is staffing a
+	 * role. An empty roles array is a session that takes any role.
+	 */
+	@Query(value = "SELECT jsonb_build_object('session', uuid, 'agent', record_data->>'agent', 'roles', "
+			+ "coalesce(record_data->'boardActivity'->:board->'roles', '[]'::jsonb))::text "
+			+ "FROM rearm.agent_sessions WHERE record_data->>'status' = 'OPEN' "
+			+ "AND jsonb_typeof(record_data->'boardActivity'->:board->'lastPollAt') = 'number' "
+			+ "AND (record_data->'boardActivity'->:board->>'lastPollAt')::numeric >= cast(:since as numeric)",
+			nativeQuery = true)
+	List<String> seatsPolledSince(@Param("board") String board, @Param("since") BigDecimal since);
 }

@@ -96,6 +96,18 @@ public record FlowControl(
         // settled unscanned children the same way (TPF-68).
         String metricsComputeSkipUntil,
         Integer metricsComputeFailureCount,
+        // Metrics-compute claim (TPF-329): the release metrics tick writes and commits these
+        // two keys before it starts a compute (ReleaseRepository.claimMetricsCompute), so the
+        // mark holds when the process ends during the compute (out of memory, a kill, a deploy)
+        // and is read by SQL on every node. While metricsComputeClaimedUntil is in the future
+        // the release is offered to no tick and a second claim is refused.
+        // metricsComputeUnfinishedCount counts the attempts in a row that were claimed and did
+        // not return, the running one included; it sizes the next hold. Kept apart from the
+        // retry delay above on purpose: the metrics pushes drop the delay keys and leave these.
+        // Any return of the compute inside the process removes both (the clear, the incomplete
+        // record, and the tick's own drop after a normal return).
+        String metricsComputeClaimedUntil,
+        Integer metricsComputeUnfinishedCount,
         // TEA act queue (task TEA-7; mirrors the autoIntegrate* keys). Stamped by
         // ReleaseRepository.requestTeaAct when a TEA_PUBLISH or TEA_HIDE output event
         // fires: one pending act per release, a newer request overwriting the kind, the

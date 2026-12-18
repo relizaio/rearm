@@ -8,6 +8,7 @@ import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -18,6 +19,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -30,11 +32,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import io.reliza.common.CommonVariables;
+import io.reliza.common.LogSafe;
 import io.reliza.common.CommonVariables.Removable;
 import io.reliza.common.CommonVariables.StatusEnum;
 import io.reliza.common.CommonVariables.TableName;
 import io.reliza.common.CommonVariables.TagRecord;
-import io.reliza.common.LogSafe;
 import io.reliza.common.Utils;
 import io.reliza.exceptions.MergedSbomUnavailableException;
 import io.reliza.exceptions.RelizaException;
@@ -42,6 +44,7 @@ import io.reliza.exceptions.TeaPublishRefusedException;
 import io.reliza.exceptions.TeaPublishRefusedException.TeaPublishRefusal;
 import io.reliza.model.ArtifactData;
 import io.reliza.model.ArtifactData.ArtifactType;
+import io.reliza.model.ArtifactData.SpecVersion;
 import io.reliza.model.ArtifactData.DigestRecord;
 import io.reliza.model.ArtifactData.DigestScope;
 import io.reliza.model.ArtifactData.StoredIn;
@@ -97,6 +100,7 @@ import io.reliza.repositories.ReleaseRepository;
 import io.reliza.repositories.TeaPublicationRepository;
 import io.reliza.repositories.TeaPublicationRepository.TeaPublicationHeadView;
 import io.reliza.repositories.TeaPublishedCollectionRepository;
+import io.reliza.service.ReleaseService.LeftOutBomFile;
 import io.reliza.service.ReleaseService.PublicationMergeRequest;
 import io.reliza.service.SbomProfileResolver.SbomProfileResolution;
 import io.reliza.service.TeaExtraDocumentHook.TeaExtraDocument;
@@ -287,6 +291,34 @@ public class TeaPublicationService {
 	 * {@code withoutSbom} row, {@code profiles} in profile order.
 	 */
 	public record TeaReleaseWithoutSbom(UUID release, String componentName, String version, List<String> profiles) {}
+
+	// TODO(TPF-322): temporary, until the SBOM merge reads CycloneDX 2.0. With CYCLONEDX_2_0 in
+	// SbomMergeReadability.READABLE_SPEC_VERSIONS no stored BOM is left out for its version; decide
+	// then whether this reason and TeaPublishPreview.leftOutOfAggregate stay.
+	/** Why a BOM file is not part of an aggregated SBOM (task TPF-322); the schema enum of the same name. */
+	public enum TeaAggregateLeftOutReason {
+		/** The SBOM merge does not read the file's spec version. */
+		SPEC_VERSION_NOT_MERGED
+	}
+
+	/** Whether a BOM file left out of the aggregate is published as a raw file (task TPF-322). */
+	public enum TeaLeftOutRawFile {
+		/** A raw file of its release's publication, when this publish publishes that release. */
+		RAW_FILE,
+		/** This publish publishes its release, without this file. */
+		NOT_PUBLISHED,
+		/** This publish does not publish its release. */
+		RELEASE_NOT_IN_THIS_PUBLISH
+	}
+
+	/**
+	 * A BOM file a publish of the release leaves out of the aggregated SBOM (task TPF-322): the preview's
+	 * {@code leftOutOfAggregate} row. {@code profiles} are the SBOM profile names whose aggregate leaves it out, in
+	 * profile order.
+	 */
+	public record TeaAggregateLeftOut(UUID release, String componentName, String version, UUID artifact,
+			String displayIdentifier, SpecVersion specVersion, TeaAggregateLeftOutReason reason, List<String> profiles,
+			TeaLeftOutRawFile rawFile) {}
 
 	/**
 	 * What a publication is right now. {@code concealedBecause} is null unless the state is
@@ -1439,7 +1471,6 @@ public class TeaPublicationService {
 		if (null == profile.getRawArtifacts() || TeaProfileData.TeaRawArtifacts.NONE == profile.getRawArtifacts()) {
 			return out;
 		}
-		boolean nonBom = TeaProfileData.TeaRawArtifacts.NON_BOM == profile.getRawArtifacts();
 		List<UUID> inventory = ctx.rd().getArtifacts();
 		if (null == inventory || inventory.isEmpty()) return out;
 		Map<UUID, ArtifactData> byId = new HashMap<>();
@@ -1455,7 +1486,7 @@ public class TeaPublicationService {
 				log.warn("TEA publication of release {}: inventory artifact {} not found; not published", ctx.label(), id);
 				continue;
 			}
-			if (nonBom && ArtifactType.BOM == ad.getType()) continue;
+			if (!admitsRaw(profile.getRawArtifacts(), ad)) continue;
 			if (withheldFromPublication(ad, withheld)) {
 				leftOut++;
 				continue;
@@ -1497,6 +1528,21 @@ public class TeaPublicationService {
 					+ " re-serve setting says", ctx.label(), leftOut);
 		}
 		return out;
+	}
+
+	// TODO(TPF-322): temporary, until the SBOM merge reads CycloneDX 2.0. Under NON_BOM a BOM file the
+	// merge leaves out (SbomMergeReadability) is published neither in the aggregate nor as a raw file;
+	// only ALL publishes it. By the operator's decision of 2026-12-08 this rule does not read the spec
+	// version. It needs no change once the merge reads 2.0: the file is then part of the aggregate.
+	/**
+	 * Whether {@code rawArtifacts} lets {@code ad} ride along as a raw file, by its artifact type only: NONE or unset
+	 * none, NON_BOM every type but BOM, ALL every one. The one rule {@link #rideAlongs} and the preview's
+	 * {@link #aggregateLeftOut} share (task TPF-322).
+	 */
+	static boolean admitsRaw(TeaRawArtifacts raw, ArtifactData ad) {
+		if (null == raw || TeaRawArtifacts.NONE == raw) return false;
+		if (TeaRawArtifacts.ALL == raw) return true;
+		return ArtifactType.BOM != ad.getType();
 	}
 
 	/**
@@ -2111,9 +2157,10 @@ public class TeaPublicationService {
 					cascade(child, act.publication(), resolved, productRecipes, comment, noSbom, wu, depth + 1, out, b);
 				}
 			} catch (TeaPublishRefusedException e) {
-				// j. a refusal or failure refuses the child; the product publish stands
+				// j. a refusal or failure refuses the child; the product publish stands. The message may name
+				// left-out BOM files by display identifier (task TPF-322), member text: bounded for the log.
 				log.warn("TEA publication of product release {}: component release {} {} ({}) refused: {}",
-						product.label(), name, version, childUuid, e.getMessage());
+						product.label(), name, version, childUuid, LogSafe.text(e.getMessage()));
 				out.add(new TeaChildPublishResult(childUuid, name, version, TeaChildOutcome.REFUSED, e.reason(),
 						e.getMessage(), head.map(TeaPublicationData::getUuid).orElse(null)));
 			} catch (RelizaException | RuntimeException e) {
@@ -2787,7 +2834,7 @@ public class TeaPublicationService {
 		if (ComponentType.PRODUCT == ctx.cd().getType()
 				&& TeaProductComponents.PUBLISH_WITH_PRODUCT == resolved.profile().getProductComponents()) {
 			UUID owner = getPublicationOfRelease(ctx.rd().getUuid()).map(TeaPublicationData::getUuid).orElse(null);
-			walkChildren(ctx, owner, resolved, recipes, 1, out);
+			walkChildren(ctx, owner, resolved, recipes, 1, (child, plan) -> addWithoutSbom(child, plan.recipes(), out));
 		}
 		log.debug("TEA preview of release {}: {} releases without an SBOM", ctx.label(), out.size());
 		return out;
@@ -2795,11 +2842,12 @@ public class TeaPublicationService {
 
 	/**
 	 * The cascade's steps a, b, d and e to g for each child of {@code product}, in list order, without step c (a
-	 * write) and on the stored head instead of a fresh read under a lease; a child that passes is tested per name
-	 * of its cascade recipes, and a nested product is walked with its own publication uuid as the owner.
+	 * write) and on the stored head instead of a fresh read under a lease; a child that passes is handed to
+	 * {@code visitor} with its plan, and a nested product is walked with its own publication uuid as the owner. The
+	 * one walk {@link #releasesWithoutSbom} and {@link #aggregateLeftOut} share (task TPF-322).
 	 */
 	private void walkChildren(ReleaseContext product, UUID owner, TeaResolvedProfile resolved,
-			List<TeaNamedRecipe> productRecipes, int depth, List<TeaReleaseWithoutSbom> out) {
+			List<TeaNamedRecipe> productRecipes, int depth, BiConsumer<ReleaseContext, ChildPlan> visitor) {
 		if (depth > MAX_CASCADE_DEPTH) return;
 		UUID org = product.rd().getOrg();
 		for (ParentRelease pr : product.rd().getParentReleases()) {
@@ -2822,12 +2870,99 @@ public class TeaPublicationService {
 				continue;
 			}
 			if (null != plan.skip()) continue;
-			addWithoutSbom(child, plan.recipes(), out);
+			visitor.accept(child, plan);
 			if (ComponentType.PRODUCT == child.cd().getType()) {
 				walkChildren(child, head.map(TeaPublicationData::getUuid).orElse(null), resolved, productRecipes,
-						depth + 1, out);
+						depth + 1, visitor);
 			}
 		}
+	}
+
+	/**
+	 * The BOM files a publish of {@code release} would leave out of the aggregated SBOM because the merge does not
+	 * read their spec version (task TPF-322): the preview's {@code leftOutOfAggregate}. Read only, as
+	 * {@link #releasesWithoutSbom}: no lock, no lease, no merge, nothing written; a release the act would refuse for
+	 * its load, profile, lifecycle or recipes answers an empty list. The releases looked at are the release and, for
+	 * a product, each release of its closure of the same organization whose component exists; per release and per
+	 * name of the release's recipes, the files the merge under that recipe leaves out, joined by artifact. Whether a
+	 * file is a raw file is the act's own rule ({@link #admitsRaw}, {@link #rideAlong}) under the setting its release
+	 * is published with, the cascade's own walk deciding which children are published. A prediction: the act decides
+	 * under its lease.
+	 */
+	public List<TeaAggregateLeftOut> aggregateLeftOut(UUID release) {
+		ReleaseContext ctx;
+		TeaResolvedProfile resolved;
+		List<TeaNamedRecipe> recipes;
+		try {
+			// the opening of releasesWithoutSbom: the act's steps 1, 3 and 4 and the recipe check
+			ctx = loadRelease(release);
+			TeaResolvedProfile r = teaProfileResolver.resolveForComponent(ctx.cd());
+			resolved = null == r ? CONFLICT_UNKNOWN : r;
+			checkProfile(resolved, ctx);
+			checkLifecycle(ctx, resolved.profile());
+			recipes = recipesFor(ctx, resolved);
+		} catch (TeaPublishRefusedException e) {
+			log.debug("TEA preview of release {}: no left-out files listed, the act would be refused {}", release,
+					e.reason());
+			return List.of();
+		}
+		// the releases this publish publishes, with the raw-file setting each is published under
+		Map<UUID, TeaRawArtifacts> published = new HashMap<>();
+		published.put(ctx.rd().getUuid(), resolved.profile().getRawArtifacts());
+		if (ComponentType.PRODUCT == ctx.cd().getType()
+				&& TeaProductComponents.PUBLISH_WITH_PRODUCT == resolved.profile().getProductComponents()) {
+			UUID owner = getPublicationOfRelease(ctx.rd().getUuid()).map(TeaPublicationData::getUuid).orElse(null);
+			walkChildren(ctx, owner, resolved, recipes, 1, (child, plan) -> published.putIfAbsent(child.rd().getUuid(),
+					plan.knobs().profile().getRawArtifacts()));
+		}
+		List<ReleaseContext> looked = new ArrayList<>();
+		looked.add(ctx);
+		if (ComponentType.PRODUCT == ctx.cd().getType()) {
+			UUID org = ctx.rd().getOrg();
+			for (ReleaseData crd : sharedReleaseService.unwindReleaseDependencies(ctx.rd())) {
+				// a foreign release, or one whose component is missing, is never named
+				if (null == crd || !org.equals(crd.getOrg())) continue;
+				ComponentData ccd = getComponentService.getComponentData(crd.getComponent()).orElse(null);
+				if (null == ccd || !org.equals(ccd.getOrg())) continue;
+				looked.add(new ReleaseContext(crd, ccd));
+			}
+		}
+		Map<UUID, TeaAggregateLeftOut> rows = new LinkedHashMap<>();
+		Map<UUID, List<String>> profilesOf = new HashMap<>();
+		for (ReleaseContext rc : looked) {
+			for (TeaNamedRecipe nr : recipes) {
+				for (LeftOutBomFile f : releaseService.bomFilesLeftOutOfMerge(rc.rd(), mergeRequestOf(nr.recipe()))) {
+					List<String> names = profilesOf.computeIfAbsent(f.artifact(), k -> new ArrayList<>());
+					if (!names.contains(nr.name())) names.add(nr.name());
+					if (!rows.containsKey(f.artifact())) {
+						rows.put(f.artifact(), new TeaAggregateLeftOut(rc.rd().getUuid(), rc.cd().getName(),
+								rc.rd().getVersion(), f.artifact(), f.displayIdentifier(), f.specVersion(),
+								TeaAggregateLeftOutReason.SPEC_VERSION_NOT_MERGED, names,
+								rawFileOf(rc.rd(), f.artifact(), published)));
+					}
+				}
+			}
+		}
+		List<TeaAggregateLeftOut> out = rows.values().stream().map(row -> new TeaAggregateLeftOut(row.release(),
+				row.componentName(), row.version(), row.artifact(), row.displayIdentifier(), row.specVersion(),
+				row.reason(), List.copyOf(profilesOf.get(row.artifact())), row.rawFile())).toList();
+		log.debug("TEA preview of release {}: {} BOM files left out of the aggregate", ctx.label(), out.size());
+		return out;
+	}
+
+	/**
+	 * Whether the left-out file {@code artifact} of {@code rd} rides along (task TPF-322, design 3.7 step 4): not
+	 * in this publish when its release is not in {@code published}; else a raw file when it is release-level, the
+	 * release's setting admits it and the act's own check would publish it.
+	 */
+	private TeaLeftOutRawFile rawFileOf(ReleaseData rd, UUID artifact, Map<UUID, TeaRawArtifacts> published) {
+		if (!published.containsKey(rd.getUuid())) return TeaLeftOutRawFile.RELEASE_NOT_IN_THIS_PUBLISH;
+		if (null == rd.getArtifacts() || !rd.getArtifacts().contains(artifact)) return TeaLeftOutRawFile.NOT_PUBLISHED;
+		ArtifactData ad = artifactService.getArtifactData(artifact).orElse(null);
+		if (null == ad || !admitsRaw(published.get(rd.getUuid()), ad) || null != rideAlong(ad).skip()) {
+			return TeaLeftOutRawFile.NOT_PUBLISHED;
+		}
+		return TeaLeftOutRawFile.RAW_FILE;
 	}
 
 	/** One row for {@code ctx} naming the recipes whose merge would find no SBOM, when there is one. */

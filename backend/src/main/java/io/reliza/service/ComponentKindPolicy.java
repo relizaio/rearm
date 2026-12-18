@@ -3,6 +3,7 @@
 */
 package io.reliza.service;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 
@@ -18,10 +19,13 @@ import io.reliza.repositories.ComponentRepository;
 import io.reliza.repositories.ReleaseRepository;
 
 /**
- * Which releases the vulnerability pipeline works on (task RD4-11). A board's document round carries
- * no SBOM and never will, so a BOARD_DOCUMENT component is not scanned: no SBOM reconcile is queued for its
- * releases, the metrics compute settles them without deriving anything, product rollups leave them
- * out, and {@code Release.metrics} answers {@link DtrackFetchStatus#NOT_APPLICABLE} for them.
+ * Which releases the vulnerability pipeline works on (task RD4-11, TPF-307). A board's document round
+ * and a release of a DOCUMENT component hold documents, not software, so the kinds that hold documents
+ * are not scanned: no SBOM reconcile is queued for their releases and their own artifacts are never
+ * read by the metrics compute. Such a release that pins nothing is settled without deriving anything,
+ * left out of product rollups, and {@code Release.metrics} answers
+ * {@link DtrackFetchStatus#NOT_APPLICABLE} for it. One that pins releases is computed from its pins
+ * like any release ({@link #isComputedRelease}).
  *
  * <p>Decided by kind rather than by "has a BOM": a software release without a BOM yet is
  * legitimately pending, and a document never will be. A release that carries a board document is
@@ -38,9 +42,25 @@ public class ComponentKindPolicy {
 	@Autowired private ReleaseRepository releaseRepository;
 	@Autowired private ComponentRepository componentRepository;
 
-	/** The one predicate: every kind is scanned but BOARD_DOCUMENT. No kind is GENERIC. */
+	/**
+	 * Whether the own artifacts of a release of this kind are scanned: every kind is, but the kinds
+	 * that hold documents (DOCUMENT and BOARD_DOCUMENT). No kind is GENERIC.
+	 */
 	public static boolean isScannable(ComponentKind kind) {
-		return ComponentKind.BOARD_DOCUMENT != kind;
+		return null == kind || !kind.holdsDocuments();
+	}
+
+	/** The stored names of the kinds that are not scanned, for a native statement that must leave them out. */
+	public static String[] notScannedKindNames() {
+		return Arrays.stream(ComponentKind.values())
+				.filter(k -> !isScannable(k))
+				.map(ComponentKind::name)
+				.toArray(String[]::new);
+	}
+
+	/** Whether the release pins releases. One that does is rolled up from them, whatever its kind. */
+	public static boolean hasPins(ReleaseData rd) {
+		return null != rd && null != rd.getParentReleases() && !rd.getParentReleases().isEmpty();
 	}
 
 	/** The same predicate for a component as the API serves it. */
@@ -62,11 +82,24 @@ public class ComponentKindPolicy {
 		return kinds.isEmpty() || isScannable(kindOf(kinds.get(0)));
 	}
 
-	/** For a release already loaded: a board document never is, else its component decides. */
+	/**
+	 * Whether the release's own artifacts are scanned, for a release already loaded: a board document's
+	 * never are, else its component's kind decides. Whether the release is computed is
+	 * {@link #isComputedRelease}.
+	 */
 	public boolean isScannableRelease(ReleaseData rd) {
 		if (null == rd) return true;
 		if (null != rd.getDocument()) return false;
 		return isScannableComponent(rd.getComponent());
+	}
+
+	/**
+	 * Whether the metrics compute derives anything for the release, and whether a release above rolls it
+	 * up and waits for it: it pins releases, or its own artifacts are scanned. False only for a release
+	 * whose own artifacts are not scanned ({@link #isScannableRelease(ReleaseData)}) and that pins nothing.
+	 */
+	public boolean isComputedRelease(ReleaseData rd) {
+		return hasPins(rd) || isScannableRelease(rd);
 	}
 
 	/** For a release known by uuid only (the enqueue and dequeue paths): one primary-key read. */

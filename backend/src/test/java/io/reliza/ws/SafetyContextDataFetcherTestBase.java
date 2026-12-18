@@ -49,6 +49,7 @@ import io.reliza.model.UserPermission.PermissionType;
 import io.reliza.model.WhoUpdated;
 import io.reliza.model.dto.CreateComponentDto;
 import io.reliza.model.dto.ReleaseDto;
+import io.reliza.service.ArtifactService;
 import io.reliza.service.BranchService;
 import io.reliza.service.ComponentService;
 import io.reliza.service.LicenseStatus;
@@ -76,6 +77,11 @@ abstract class SafetyContextDataFetcherTestBase {
 
 	@MockitoSpyBean UserService userService;
 	@MockitoSpyBean SharedReleaseService sharedReleaseService;
+	// The same spies, under the same names, in every base with this mock set, so that their classes share one
+	// Spring context (the cache key holds every bean override, field name included):
+	// SafetyContextDataFetcherTestBase, SafetyContextImportAuthorityTestBase, SafetyContextReleaseViewTestBase.
+	// An unstubbed spy runs the real bean.
+	@MockitoSpyBean ArtifactService artifactService;
 	@MockitoBean SbomComponentService sbomComponentService;
 	@Autowired DgsQueryExecutor dgsQueryExecutor;
 	@Autowired TestInitializer testInitializer;

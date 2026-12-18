@@ -179,6 +179,25 @@ public class AgentTaskData extends RelizaDataParent implements RelizaObject {
 	}
 
 	/**
+	 * The coordinator's or a person's decision that the agent of the task's last sign-off may take the task's role
+	 * again, past the same-agent rule (task TPF-390). One task, one role, one agent, one sign-off: it stands only
+	 * while that sign-off is still the newest agent sign-off of the task.
+	 *
+	 * @param role the role's name when granted
+	 * @param roleUuid the role the allowance is for
+	 * @param agent the barred agent it lets through
+	 * @param againstSignedOffAt the time of the sign-off the allowance is against
+	 * @param grantedBy the seat session or the person who decided
+	 * @param grantedAt when
+	 * @param reason the decider's reason
+	 */
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	public static record SameAgentAllowance(String role, UUID roleUuid, UUID agent, ZonedDateTime againstSignedOffAt,
+			AgentActor grantedBy, ZonedDateTime grantedAt, String reason) implements Serializable {
+		private static final long serialVersionUID = 20261212L;
+	}
+
+	/**
 	 * Append-only "I did the work" record per role hop, stored in
 	 * ReARM. {@code promptVersion} pins the role prompt the agent
 	 * assumed. No mandatory artifact in v1 (policy territory in v2).
@@ -196,8 +215,23 @@ public class AgentTaskData extends RelizaDataParent implements RelizaObject {
 			@JsonInclude(JsonInclude.Include.NON_NULL) UUID answered,
 			@JsonInclude(JsonInclude.Include.NON_NULL) Boolean noCode,
 			@JsonInclude(JsonInclude.Include.NON_EMPTY) Map<String, BaseHead> baseHeads,
-			@JsonInclude(JsonInclude.Include.NON_NULL) Boolean noSplit)
+			@JsonInclude(JsonInclude.Include.NON_NULL) Boolean noSplit,
+			@JsonInclude(JsonInclude.Include.NON_NULL) SameAgentAllowance sameAgentAllowance)
 			implements Serializable {
+
+		/**
+		 * Without the same-agent allowance copy (task TPF-390): every sign-off recorded before it, and every hop
+		 * that was not made under an allowance.
+		 */
+		public SignOff(String role, UUID roleUuid, UUID agent, UUID session, ZonedDateTime assignedAt,
+				ZonedDateTime signedOffAt, SignOffOutcome outcome, String note, String promptVersion,
+				AgentActor reviewedBy, HopUsage usage, List<UUID> outputs, List<UUID> reviewedInputs,
+				List<Promotion> promotions, Boolean noChange, UUID answered, Boolean noCode,
+				Map<String, BaseHead> baseHeads, Boolean noSplit) {
+			this(role, roleUuid, agent, session, assignedAt, signedOffAt, outcome, note, promptVersion,
+					reviewedBy, usage, outputs, reviewedInputs, promotions, noChange, answered, noCode, baseHeads,
+					noSplit, null);
+		}
 
 		/**
 		 * Without the design-checkpoint waiver mark (task TPF-152): every sign-off recorded before it, and
@@ -290,7 +324,7 @@ public class AgentTaskData extends RelizaDataParent implements RelizaObject {
 		public SignOff withUsage(HopUsage filled) {
 			return new SignOff(role, roleUuid, agent, session, assignedAt, signedOffAt, outcome, note,
 					promptVersion, reviewedBy, filled, outputs, reviewedInputs, promotions, noChange, answered, noCode,
-					baseHeads, noSplit);
+					baseHeads, noSplit, sameAgentAllowance);
 		}
 
 		/**
@@ -301,7 +335,7 @@ public class AgentTaskData extends RelizaDataParent implements RelizaObject {
 		public SignOff withAnswered(UUID reviewItems) {
 			return new SignOff(role, roleUuid, agent, session, assignedAt, signedOffAt, outcome, note,
 					promptVersion, reviewedBy, usage, outputs, reviewedInputs, promotions, noChange, reviewItems, noCode,
-					baseHeads, noSplit);
+					baseHeads, noSplit, sameAgentAllowance);
 		}
 
 		/** Whether the hop said its round changes nothing downstream (task RD4-13). */
@@ -327,7 +361,14 @@ public class AgentTaskData extends RelizaDataParent implements RelizaObject {
 			return new SignOff(role, roleUuid, agent, session, assignedAt, signedOffAt, outcome, note,
 					promptVersion, reviewedBy, usage, outputs, reviewedInputs,
 					null == made || made.isEmpty() ? null : List.copyOf(made), noChange, answered, noCode, baseHeads,
-					noSplit);
+					noSplit, sameAgentAllowance);
+		}
+
+		/** The same sign-off carrying the allowance it was made under (task TPF-390). */
+		public SignOff withSameAgentAllowance(SameAgentAllowance allowance) {
+			return new SignOff(role, roleUuid, agent, session, assignedAt, signedOffAt, outcome, note,
+					promptVersion, reviewedBy, usage, outputs, reviewedInputs, promotions, noChange, answered, noCode,
+					baseHeads, noSplit, allowance);
 		}
 	}
 
@@ -658,7 +699,12 @@ public class AgentTaskData extends RelizaDataParent implements RelizaObject {
 		 * The coordinator refused an answer marked no change: it is reviewed as a change (task TPF-171, D6); the task
 		 * may still wait on the coordinator after it.
 		 */
-		ANSWER_REFUSED
+		ANSWER_REFUSED,
+		/**
+		 * The coordinator seat or a person allowed the agent of the last sign-off to take the queued task's role
+		 * again (task TPF-390). A QUEUED to QUEUED row: a decision on the task, with the reason in its note.
+		 */
+		ALLOW_SAME_AGENT
 	}
 
 	/** What a declaration says of a delivery unit (task 18c5c293). */
@@ -1706,6 +1752,20 @@ public class AgentTaskData extends RelizaDataParent implements RelizaObject {
 	@JsonProperty
 	private UUID registeredBySession;
 
+	/**
+	 * The latest same-agent allowance (task TPF-390); null until one is made. It counts only while
+	 * {@link #allowanceStands} says so: a sign-off after the one it is against ends it, so nothing clears it.
+	 */
+	@JsonProperty
+	private SameAgentAllowance sameAgentAllowance;
+
+	/**
+	 * When the alert "every active seat of the role is barred" was last posted for this task (task TPF-390).
+	 * A bookkeeping stamp written in place; it must be declared here so a whole-record save keeps it.
+	 */
+	@JsonProperty
+	private ZonedDateTime sameAgentAlertedAt;
+
 	/** Append-only status transition log, oldest first. */
 	@JsonProperty
 	private List<StatusChange> statusHistory = new ArrayList<>();
@@ -1833,6 +1893,55 @@ public class AgentTaskData extends RelizaDataParent implements RelizaObject {
 			if (signOffs.get(i).reviewedBy() == null) return signOffs.get(i).agent();
 		}
 		return null;
+	}
+
+	/** The newest agent sign-off (one with no reviewer), or null: the same-agent rule's reference point (task TPF-390). */
+	@JsonIgnore
+	public SignOff lastAgentSignOff() {
+		if (signOffs == null || signOffs.isEmpty()) return null;
+		for (int i = signOffs.size() - 1; i >= 0; i--) {
+			if (signOffs.get(i).reviewedBy() == null) return signOffs.get(i);
+		}
+		return null;
+	}
+
+	/**
+	 * Whether an allowance stands for this agent and role: it names the role and the agent, and the sign-off it is
+	 * against is still the newest agent sign-off of the task, made by that agent (task TPF-390, D4).
+	 */
+	public boolean allowanceStands(AgentTaskRoleConfigData rc, UUID agent) {
+		return null != rc && allowanceStands(rc.getUuid(), agent);
+	}
+
+	/** As above, for the role named by its uuid. */
+	public boolean allowanceStands(UUID roleUuid, UUID agent) {
+		SameAgentAllowance a = sameAgentAllowance;
+		if (null == a || null == roleUuid || null == agent) return false;
+		SignOff last = lastAgentSignOff();
+		return null != last && null != a.roleUuid() && a.roleUuid().equals(roleUuid)
+				&& agent.equals(a.agent()) && agent.equals(last.agent())
+				&& null != a.againstSignedOffAt() && null != last.signedOffAt()
+				&& a.againstSignedOffAt().toInstant().equals(last.signedOffAt().toInstant());
+	}
+
+	/**
+	 * The allowance while it stands for the task's own role, else null: what the read field serves (task TPF-390). A
+	 * used-up or fallen allowance stays stored until the next grant, but is not served as standing.
+	 */
+	@JsonIgnore
+	public SameAgentAllowance standingAllowance() {
+		SameAgentAllowance a = sameAgentAllowance;
+		return null != a && allowanceStands(roleUuid, a.agent()) ? a : null;
+	}
+
+	/**
+	 * The same-agent rule (task TPF-390, D1): the role requires a distinct agent, this agent made the newest agent
+	 * sign-off, and no allowance stands for it. The one predicate the offer, the assignment, the notice, the alert and
+	 * the read field all use.
+	 */
+	public boolean barredBySameAgentRule(AgentTaskRoleConfigData rc, UUID agent) {
+		return rc.isRequireDistinctAgent() && null != agent && agent.equals(lastSignOffAgent())
+				&& !allowanceStands(rc, agent);
 	}
 
 	/** Most recent sign-off for a role (case-insensitive), or null — the necessity-check reference point. */

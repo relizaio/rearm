@@ -164,7 +164,17 @@ public enum AdvisoryLockKey {
 	 * 30 second wait; on the release path held to the end of the release transaction. Not a
 	 * scheduler lock. 62: 61 was the highest on every branch.
 	 */
-	COMPONENT_AUTO_CREATE(62);
+	COMPONENT_AUTO_CREATE(62),
+	/**
+	 * The drain of the instance metrics documents (TPF-291 3.11): computes the instances whose stale marker
+	 * offers them, one node at a time; a scheduler lock. 63: 62 was the highest on every branch.
+	 */
+	INSTANCE_METRICS_DRAIN(63),
+	/**
+	 * The daily re-request of every instance that is not archived (TPF-291 3.12); a scheduler lock of its own,
+	 * so a drain tick in progress does not make the day's sweep skip. 64, the next after the drain.
+	 */
+	INSTANCE_METRICS_REREQUEST(64);
 	
 	private int queryVal;
 	

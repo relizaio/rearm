@@ -23,7 +23,8 @@ import tools.jackson.databind.node.ObjectNode;
 
 /**
  * The cost of signing a 50 MB export (SCORE-33 T-13): the largest document rebom's request limit
- * lets through, signed with the real signer. Prints each step's time for the implementation note.
+ * lets through, signed with the real signer. Prints the time of the whole stamp and sign. (The step-by-step timing
+ * on a copy that fed the implementation note signed the document twice and was dropped once the note was written.)
  * Skipped on a JVM with less than 3 GB of heap; run it with {@code -DargLine=-Xmx4g}.
  */
 class SbomExportSigningServiceTimingTest {
@@ -67,20 +68,6 @@ class SbomExportSigningServiceTimingTest {
 		SbomSigningKeyData key = SbomExportSigningFixtures.test1Key();
 		LocalKeySigner signer = SbomExportSigningFixtures.signer();
 
-		// the steps one by one, on a copy, for the note
-		ObjectNode copy = doc.deepCopy();
-		long t0 = System.nanoTime();
-		String serialised = copy.toString();
-		long t1 = System.nanoTime();
-		byte[] canonical = JsfCanonicalizer.canonicalize(serialised);
-		long t2 = System.nanoTime();
-		signer.sign(canonical, key);
-		long t3 = System.nanoTime();
-		String again = copy.toString();
-		long t4 = System.nanoTime();
-		assertEquals(serialised.length(), again.length());
-		assertTrue(serialised.length() >= FIFTY_MEGABYTES, "document is " + serialised.length() + " chars");
-
 		SbomSigningKeyService keys = mock(SbomSigningKeyService.class);
 		when(keys.currentKey(ORG)).thenReturn(Optional.of(key));
 		SbomExportSigningService service = new SbomExportSigningService(keys, signer);
@@ -89,12 +76,10 @@ class SbomExportSigningServiceTimingTest {
 		long s1 = System.nanoTime();
 		long totalMillis = (s1 - s0) / 1_000_000;
 
-		System.out.printf("SCORE-33 T-13 timing: document %,d chars, %,d components, max heap %,d MB%n",
-				emitted.length(), doc.get("components").size(), Runtime.getRuntime().maxMemory() >> 20);
-		System.out.printf("SCORE-33 T-13 timing: toString %d ms, canonicalise %d ms, sign %d ms, emit %d ms;"
-				+ " stampAndSign %d ms%n", (t1 - t0) / 1_000_000, (t2 - t1) / 1_000_000, (t3 - t2) / 1_000_000,
-				(t4 - t3) / 1_000_000, totalMillis);
+		System.out.printf("SCORE-33 T-13 timing: document %,d chars, %,d components, max heap %,d MB; stampAndSign %d ms%n",
+				emitted.length(), doc.get("components").size(), Runtime.getRuntime().maxMemory() >> 20, totalMillis);
 
+		assertTrue(emitted.length() >= FIFTY_MEGABYTES, "document is " + emitted.length() + " chars");
 		assertTrue(totalMillis < BUDGET_MILLIS, "stampAndSign took " + totalMillis + " ms");
 		assertEquals(Outcome.VERIFIED, JsfVerifier.verify(Utils.OM.readTree(emitted),
 				JsfVerifier.keyFromJwk(key.getPublicKeyJwk())));

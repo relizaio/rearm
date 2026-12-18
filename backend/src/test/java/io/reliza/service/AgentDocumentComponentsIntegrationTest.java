@@ -195,6 +195,32 @@ public class AgentDocumentComponentsIntegrationTest extends AgentDocumentCompone
 		assertEquals(legacy, second.getComponent());
 	}
 
+	// T-2150 (TPF-307): a person's DOCUMENT component is never a legacy series; the GENERIC case above is the control
+	@Test
+	public void aDocumentComponentIsNeverAdoptedAsALegacySeries() throws RelizaException {
+		Organization org = testInitializer.obtainOrganization();
+		Component target = newTarget(org);
+		Component documents = componentService.createComponent(CreateComponentDto.builder()
+				.name(component(target.getUuid()).getName() + "-architecture")
+				.organization(org.getUuid())
+				.type(ComponentType.COMPONENT)
+				.kind(ComponentKind.DOCUMENT)
+				.versionSchema("Micro")
+				.featureBranchVersioning("Branch.Micro")
+				.identifiers(List.of(new RearmIdentifier(RearmIdentifierType.SPECIFICATION, ARCH.name())))
+				.build(), WU);
+		compose(target.getUuid(), documents.getUuid(), true);
+		Rig r = legacy(rig(org, target, "Not adopting " + UUID.randomUUID()));
+
+		assertTrue(boardDocumentComponentService.legacyComponentOf(board(r), ARCH).isEmpty());
+		ReleaseData first = publishArchitecture(r);
+		assertNotEquals(documents.getUuid(), first.getComponent(), "the board publishes into a component of its own");
+		assertEquals(ComponentKind.BOARD_DOCUMENT, component(first.getComponent()).getKind());
+		assertEquals(0, jdbcTemplate.queryForObject(
+				"SELECT count(*) FROM rearm.releases WHERE record_data->>'component' = ?", Integer.class,
+				documents.getUuid().toString()), "and the person's DOCUMENT component has no release");
+	}
+
 	@Test
 	public void twoBoardsOnOneTargetEndWithTwoArchitectureComponents() throws RelizaException {
 		Organization org = testInitializer.obtainOrganization();

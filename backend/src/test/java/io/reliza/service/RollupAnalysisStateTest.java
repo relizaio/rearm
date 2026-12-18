@@ -99,12 +99,12 @@ class RollupAnalysisStateTest {
 	private static final UUID OUTSIDE = UUID.randomUUID();
 
 	private static FindingSourceDto stamped(UUID release, AnalysisState state, ZonedDateTime date) {
-		return new FindingSourceDto(null, release, null, state, date);
+		return new FindingSourceDto(null, release, null, state, date, null);
 	}
 
 	/** An artifact of the release being computed: no release on the source. */
 	private static FindingSourceDto own(AnalysisState stateField) {
-		return new FindingSourceDto(UUID.randomUUID(), null, null, stateField, null == stateField ? null : D3);
+		return new FindingSourceDto(UUID.randomUUID(), null, null, stateField, null == stateField ? null : D3, null);
 	}
 
 	private static Set<FindingSourceDto> sources(FindingSourceDto... s) {

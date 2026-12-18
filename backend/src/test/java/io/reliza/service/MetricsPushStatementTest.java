@@ -112,6 +112,44 @@ class MetricsPushStatementTest extends ReleaseScanSelfHealTestBase {
 	}
 
 	/**
+	 * TPF-329 T-3209 (D4): the pushes drop the retry delay and leave the tick's claim, so a scan result or a
+	 * child's change cannot end the hold of a release whose compute ended the process.
+	 */
+	@Test
+	void t3209_thePushesLeaveTheMetricsComputeClaim() {
+		UUID touched = settledRelease();
+		UUID carrying = settledRelease();
+		UUID artifact = UUID.randomUUID();
+		attachArtifact(carrying, artifact);
+		releaseRepository.touchLastScanned(carrying);
+		assertFalse(eligibleByUpdate(carrying), "sanity: settled");
+		for (UUID r : List.of(touched, carrying)) {
+			releaseRepository.recordMetricsComputeIncomplete(r, 3600);
+			// the incomplete record removes a claim (TPF-329), so the died state is written after it
+			ReleaseMetricsClaimTestSupport.writeDiedState(jdbc, r, 2);
+		}
+		String touchedClaim = ReleaseMetricsClaimTestSupport.claimedUntilText(jdbc, touched);
+		String carryingClaim = ReleaseMetricsClaimTestSupport.claimedUntilText(jdbc, carrying);
+
+		releaseRepository.touchForMetricsRecompute(touched);
+		releaseRepository.touchReleasesByScannedArtifactDirect(artifact.toString());
+
+		for (UUID r : List.of(touched, carrying)) {
+			assertTrue(null == jdbc.queryForObject("SELECT flow_control->>'metricsComputeSkipUntil' FROM rearm.releases"
+					+ " WHERE uuid = ?", String.class, r)
+					&& null == ReleaseMetricsClaimTestSupport.failureCount(jdbc, r),
+					"the push ran: delay and failure count are gone");
+			assertEquals(2, ReleaseMetricsClaimTestSupport.unfinishedCount(jdbc, r), "the unfinished count is kept");
+			assertFalse(eligibleByUpdate(r), "the claim still holds the release out of the pool");
+		}
+		assertEquals(touchedClaim, ReleaseMetricsClaimTestSupport.claimedUntilText(jdbc, touched), "the claim is unchanged");
+		assertEquals(carryingClaim, ReleaseMetricsClaimTestSupport.claimedUntilText(jdbc, carrying), "the claim is unchanged");
+		assertTrue(Boolean.TRUE.equals(jdbc.queryForObject("SELECT bool_and(last_updated_date > to_timestamp(coalesce(cast"
+				+ " (metrics->>'lastScanned' as float), 0))) FROM rearm.releases WHERE uuid = ANY(?)", Boolean.class,
+				(Object) new UUID[] {touched, carrying})), "both are back in the pool, held only by the claim");
+	}
+
+	/**
 	 * Runs {@code probe} while thread B holds {@code release} with {@code lockClause} in an open
 	 * transaction, then lets B roll back.
 	 */

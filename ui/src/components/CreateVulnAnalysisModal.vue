@@ -6,6 +6,7 @@
         :show-icon="false"
         style="width: 70%;"
     >
+        <n-alert v-if="scopeNote" type="info" :show-icon="false" style="margin-bottom: 16px;" data-testid="analysis-scope-note">{{ scopeNote }}</n-alert>
         <n-form ref="formRef" :model="formData" :rules="rules" label-placement="left" label-width="180px">
             <n-form-item label="Finding ID" path="findingId">
                 <n-tag type="info" size="medium">
@@ -78,7 +79,19 @@
                 {{ stateGuidance }}
             </n-alert>
 
-            <n-form-item v-if="showJustification" path="justification">
+            <div
+                v-if="assessmentShown && requiredLegend"
+                data-testid="assessment-required-legend"
+                style="margin: -8px 0 16px 180px; font-size: 12px; opacity: 0.85;"
+            >
+                {{ requiredLegend }}
+            </div>
+
+            <n-form-item
+                v-if="showJustification"
+                path="justification"
+                :show-require-mark="(assessmentShown && required.justification) || undefined"
+            >
                 <template #label>
                     <field-label label="Justification" :tip="FIELD_HELP.justification" />
                 </template>
@@ -105,6 +118,7 @@
             <n-form-item
                 v-if="showResponses"
                 path="responses"
+                :show-require-mark="(assessmentShown && required.responses) || undefined"
             >
                 <template #label>
                     <field-label label="Responses" :tip="FIELD_HELP.responses" />
@@ -121,6 +135,7 @@
             <n-form-item
                 v-if="showRecommendation"
                 path="recommendation"
+                :show-require-mark="(assessmentShown && required.recommendation) || undefined"
             >
                 <template #label>
                     <field-label label="Recommendation" :tip="FIELD_HELP.recommendation" />
@@ -133,31 +148,39 @@
                 />
             </n-form-item>
 
-            <n-form-item v-if="showWorkaround" path="workaround">
+            <n-form-item
+                v-if="showWorkaround"
+                path="workaround"
+                :show-require-mark="(assessmentShown && required.workaround) || undefined"
+            >
                 <template #label>
                     <field-label label="Workaround" :tip="FIELD_HELP.workaround" />
                 </template>
                 <n-input
                     v-model:value="formData.workaround"
                     type="textarea"
-                    placeholder="Workaround description (optional)"
+                    :placeholder="assessmentShown && required.workaround ? 'Workaround description' : 'Workaround description (optional)'"
                     :rows="2"
                 />
             </n-form-item>
 
-            <n-form-item path="details">
+            <n-form-item path="details" :show-require-mark="(assessmentShown && required.details) || undefined">
                 <template #label>
                     <field-label label="Details (Impact Statement)" :tip="FIELD_HELP.details" />
                 </template>
                 <n-input
                     v-model:value="formData.details"
                     type="textarea"
-                    :placeholder="(formData.state === AnalysisState.NOT_AFFECTED || formData.state === AnalysisState.FALSE_POSITIVE) ? 'Impact statement (required unless justification provided)' : 'Additional details (optional)'"
+                    :placeholder="(formData.state === AnalysisState.NOT_AFFECTED || formData.state === AnalysisState.FALSE_POSITIVE) ? 'Impact statement (required unless justification provided)' : (assessmentShown && required.details ? 'Additional details' : 'Additional details (optional)')"
                     :rows="3"
                 />
             </n-form-item>
             <template v-if="assessmentShown">
-                <n-form-item v-if="visibleAssessment.discoveryMethod" path="discoveryMethod">
+                <n-form-item
+                    v-if="visibleAssessment.discoveryMethod"
+                    path="discoveryMethod"
+                    :show-require-mark="required.discoveryMethod"
+                >
                     <template #label>
                         <field-label label="Discovery method" :tip="FIELD_HELP.discoveryMethod" />
                     </template>
@@ -169,7 +192,7 @@
                     />
                 </n-form-item>
 
-                <n-form-item v-if="visibleAssessment.riskLevel" path="riskLevel">
+                <n-form-item v-if="visibleAssessment.riskLevel" path="riskLevel" :show-require-mark="required.riskLevel">
                     <template #label>
                         <field-label label="Risk level" :tip="FIELD_HELP.riskLevel" />
                     </template>
@@ -184,6 +207,7 @@
                 <n-form-item
                     v-if="visibleAssessment.controls"
                     path="controls"
+                    :show-require-mark="required.controls"
                     :validation-status="controlsError ? 'error' : undefined"
                     :feedback="controlsError || undefined"
                 >
@@ -198,7 +222,7 @@
                         >
                             <n-select
                                 v-model:value="control.type"
-                                :options="RISK_CONTROL_TYPE_OPTIONS"
+                                :options="controlTypeOptions(control.type)"
                                 placeholder="Kind"
                                 style="width: 200px; flex-shrink: 0;"
                             />
@@ -214,24 +238,49 @@
                         </n-button>
                     </n-space>
                 </n-form-item>
+                <div v-if="visibleAssessment.controls && (controlsNotInPlace || controlsLabelingOnly)" style="margin-bottom: 12px;">
+                    <n-alert v-if="controlsNotInPlace" type="warning" data-testid="controls-not-in-place">
+                        {{ CONTROLS_NOT_IN_PLACE_NOTE }}
+                    </n-alert>
+                    <n-alert v-if="controlsLabelingOnly" type="info" data-testid="labeling-only">
+                        {{ LABELING_ONLY_NOTE }}
+                    </n-alert>
+                </div>
 
-                <template v-if="visibleAssessment.residualRisk">
+                <template v-if="visibleAssessment.residualRisk && conclusionAllowedAtScope(formData.scope)">
                     <n-form-item
                         path="residualRiskAcceptability"
-                        :validation-status="residualRiskWarning ? 'warning' : undefined"
-                        :feedback="residualRiskWarning || undefined"
+                        :show-require-mark="required.residualRiskAcceptability"
                     >
                         <template #label>
-                            <field-label label="Residual risk" :tip="FIELD_HELP.residualRisk" />
+                            <field-label label="Residual risk conclusion" :tip="FIELD_HELP.residualRisk" />
                         </template>
                         <n-select
                             v-model:value="assessmentForm.residualRiskAcceptability"
                             :options="RESIDUAL_RISK_OPTIONS"
                             placeholder="Select acceptable or not acceptable"
+                            @update:value="onAcceptabilityChange"
                         />
                     </n-form-item>
 
-                    <n-form-item path="residualRiskRationale">
+                    <n-form-item path="patchDisposition" :show-require-mark="(assessmentShown && required.patchDisposition) || undefined">
+                        <template #label>
+                            <field-label label="Update plan" :tip="FIELD_HELP.patchDisposition" />
+                        </template>
+                        <div style="width: 100%;">
+                            <n-select
+                                v-model:value="assessmentForm.patchDisposition"
+                                :options="updatePlanOptions(assessmentForm.residualRiskAcceptability)"
+                                :disabled="updatePlanLocked(assessmentForm)"
+                                placeholder="Select how the fix reaches devices"
+                            />
+                            <div v-if="updatePlanNote" data-testid="update-plan-note" style="margin-top: 4px; font-size: 12px; opacity: 0.85;">
+                                {{ updatePlanNote }}
+                            </div>
+                        </div>
+                    </n-form-item>
+
+                    <n-form-item path="residualRiskRationale" :show-require-mark="required.residualRiskRationale">
                         <template #label>
                             <field-label label="Residual risk rationale" :tip="FIELD_HELP.residualRiskRationale" />
                         </template>
@@ -255,8 +304,18 @@
                         />
                     </n-form-item>
                 </template>
+                <div v-if="visibleAssessment.residualRisk && !conclusionAllowedAtScope(formData.scope)" data-testid="conclusion-scope-note">{{ CONCLUSION_SCOPE_NOTE }}</div>
             </template>
         </n-form>
+
+        <n-alert
+            v-if="assessmentShown && missingText"
+            type="warning"
+            data-testid="assessment-missing"
+            :show-icon="false"
+        >
+            {{ missingText }}
+        </n-alert>
 
         <template #action>
             <n-space>
@@ -292,19 +351,36 @@ import {
     MAX_RESIDUAL_RISK_RATIONALE_LENGTH,
     MAX_RISK_FILE_REFERENCE_LENGTH,
     RESIDUAL_RISK_OPTIONS,
-    RISK_CONTROL_TYPE_OPTIONS,
-    RISK_LEVEL_OPTIONS
+    RISK_LEVEL_OPTIONS,
+    UPDATE_PLAN_LOCKED_NOTE,
+    UPDATE_PLAN_NOT_NEEDED_NOTE
 } from '@/constants/vulnAnalysis'
 import {
+    ASSESSMENT_REQUIREMENTS,
     assessmentFieldsAvailable,
     assessmentInputOf,
     emptyAssessmentForm,
-    residualRiskMissing,
+    answersOf,
+    applyUpdatePlanRule,
+    assessmentGapsOf,
+    assessmentMissingText,
+    assessmentRequiredLegend,
+    assessmentSaveNotice,
+    CONCLUSION_SCOPE_NOTE,
+    CONTROLS_NOT_IN_PLACE_NOTE,
+    controlTypeOptions,
+    LABELING_ONLY_NOTE,
+    labelingOnly,
+    requiredAssessmentFields,
     shownAssessmentForm,
+    updatePlanLocked,
+    updatePlanOptions,
     validateControls,
     visibleAssessmentFields,
     type AssessmentForm
 } from '@/utils/assessmentFields'
+import { conclusionAllowedAtScope, defaultCreateScope, withoutConclusionAt } from '@/utils/analysisScope'
+import { fdaPremarketOffered } from '@/utils/fdaPremarketSwitch'
 import { FIELD_HELP, STATE_GUIDANCE } from '@/constants/vulnAnalysisFieldHelp'
 import FieldLabel from './FieldLabel.vue'
 import { findingTypeLabel, locationTypeLabel } from '@/utils/findingAnalysisLabels'
@@ -332,6 +408,8 @@ interface Props {
     artifactViewOnly?: boolean
     // If provided, only these scopes will be available for selection
     availableScopesOnly?: string[]
+    // A note above the form, when not empty: what the offered scopes mean where the dialog was opened
+    scopeNote?: string
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -344,7 +422,8 @@ const props = withDefaults(defineProps<Props>(), {
     releaseVersion: '',
     featureSetLabel: 'Feature Set',
     artifactViewOnly: false,
-    availableScopesOnly: () => []
+    availableScopesOnly: () => [],
+    scopeNote: ''
 })
 
 const emit = defineEmits<{
@@ -471,11 +550,35 @@ const showWorkaround = computed(() => formData.value.state === AnalysisState.EXP
 
 // Typed assessment fields (Pro): shown per state; only what the user changed is sent.
 const assessmentShown = computed(() => assessmentFieldsAvailable(store.getters.myuser?.installationType))
+// A known exploited (KEV) finding needs Details in every state; unknown reads as false (the KEV row stays the authority)
+const knownExploited = computed(() => props.findingRow?.knownExploited === true)
 const visibleAssessment = computed(() => visibleAssessmentFields(formData.value.state))
 const initialAssessment = ref<AssessmentForm>(emptyAssessmentForm())
 const assessmentForm = ref<AssessmentForm>(emptyAssessmentForm())
-// FDAW-162: what the gate would call missing from the residual risk conclusion; a warning, never a block on Save
-const residualRiskWarning = computed(() => residualRiskMissing(formData.value.state, assessmentForm.value))
+// FDAW-231 3.5: regulatory wording only once the organization's FDA premarket switch reads offered; read on each
+// open, neutral until it answers and whenever it cannot be read
+const regulatory = ref(false)
+let regulatorySeq = 0
+watch(() => props.show, async (open) => {
+    const mine = ++regulatorySeq
+    regulatory.value = false
+    if (!open || !assessmentShown.value) return
+    const offered = await fdaPremarketOffered(props.orgUuid, store.getters.myuser?.installationType)
+    if (mine === regulatorySeq) regulatory.value = offered
+}, { immediate: true })
+// FDAW-169: the fields the regulatory package gate asks for in this state (marks and a legend), and what is still
+// missing (an alert, and a warning after Save); a warning, never a block on Save
+const required = computed(() => requiredAssessmentFields(formData.value.state, knownExploited.value,
+    ASSESSMENT_REQUIREMENTS, assessmentForm.value.residualRiskAcceptability))
+const requiredLegend = computed(() => assessmentRequiredLegend(formData.value.state, knownExploited.value,
+    regulatory.value))
+const gaps = computed(() => assessmentGapsOf(formData.value.state, answersOf(formData.value),
+    shownAssessmentForm(initialAssessment.value, assessmentForm.value, formData.value.state), knownExploited.value))
+const missingText = computed(() => assessmentMissingText(gaps.value, regulatory.value))
+// FDAW-223: the planned-update warning (a gap) and the labeling-only prompt (no gap), over the shown form
+const controlsNotInPlace = computed(() => assessmentShown.value && gaps.value.includes('CONTROLS_NOT_IN_PLACE'))
+const controlsLabelingOnly = computed(() => assessmentShown.value && labelingOnly(formData.value.state,
+    shownAssessmentForm(initialAssessment.value, assessmentForm.value, formData.value.state)))
 const controlsError = ref<string | null>(null)
 watch(() => assessmentForm.value.controls, () => { controlsError.value = null }, { deep: true })
 
@@ -487,6 +590,17 @@ const addControl = () => {
 const removeControl = (index: number) => {
     assessmentForm.value.controls.splice(index, 1)
 }
+
+// FDAW-218 3.8: the update plan follows the conclusion (Not acceptable sets and locks Out-of-cycle)
+const onAcceptabilityChange = (value: string | null) => {
+    assessmentForm.value.residualRiskAcceptability = value
+    applyUpdatePlanRule(assessmentForm.value)
+}
+const updatePlanNote = computed(() => {
+    if (updatePlanLocked(assessmentForm.value)) return UPDATE_PLAN_LOCKED_NOTE
+    if (assessmentForm.value.patchDisposition === 'NOT_NEEDED') return UPDATE_PLAN_NOT_NEEDED_NOTE
+    return null
+})
 
 /** The assessment keys to merge into the input, or null when the controls are refused (shown on the form). */
 const assessmentInput = (): Record<string, unknown> | null => {
@@ -548,33 +662,30 @@ const rules = computed<FormRules>(() => {
     return baseRules
 })
 
-// Helper function to set default scope based on available options
+// Helper function to set default scope based on available options (FDAW-222: COMPONENT when component context
+// exists, else RELEASE, else BRANCH, else ORG; a residual risk conclusion is not recorded organization-wide)
 const setDefaultScope = () => {
-    // If availableScopesOnly is provided, use the first available scope
-    if (props.availableScopesOnly && props.availableScopesOnly.length > 0) {
-        const firstAvailableScope = props.availableScopesOnly[0]
-        formData.value.scope = firstAvailableScope
-        
-        // Set the appropriate scopeUuid based on the selected scope
-        switch (firstAvailableScope) {
-        case 'RELEASE':
-            formData.value.scopeUuid = props.releaseUuid
-            break
-        case 'BRANCH':
-            formData.value.scopeUuid = props.branchUuid
-            break
-        case 'COMPONENT':
-            formData.value.scopeUuid = props.componentUuid
-            break
-        case 'ORG':
-        default:
-            formData.value.scopeUuid = props.orgUuid
-            break
-        }
-    } else {
-        // Default to Organization scope
-        formData.value.scope = 'ORG'
+    const offered = props.availableScopesOnly && props.availableScopesOnly.length > 0
+        ? props.availableScopesOnly
+        : scopeOptions.value.map(opt => opt.value)
+    const scope = defaultCreateScope(offered)
+    formData.value.scope = scope
+
+    // Set the appropriate scopeUuid based on the selected scope
+    switch (scope) {
+    case 'RELEASE':
+        formData.value.scopeUuid = props.releaseUuid
+        break
+    case 'BRANCH':
+        formData.value.scopeUuid = props.branchUuid
+        break
+    case 'COMPONENT':
+        formData.value.scopeUuid = props.componentUuid
+        break
+    case 'ORG':
+    default:
         formData.value.scopeUuid = props.orgUuid
+        break
     }
 }
 
@@ -682,7 +793,7 @@ const handleSubmit = async () => {
 
         const assessment = assessmentInput()
         if (!assessment) return
-        Object.assign(input, assessment)
+        Object.assign(input, withoutConclusionAt(formData.value.scope, assessment))
         
         const response = await graphqlClient.mutate({
             mutation: gql`
@@ -709,10 +820,16 @@ const handleSubmit = async () => {
             variables: { analysis: input }
         })
         
-        notification.success({
-            content: 'Vulnerability analysis created successfully',
-            duration: 3000
-        })
+        // FDAW-169: no save is silent about what a regulatory package would still miss
+        const notice = assessmentShown.value ? assessmentSaveNotice(gaps.value, regulatory.value) : null
+        if (notice) {
+            notification.warning({ title: 'Analysis saved', content: notice, duration: 8000 })
+        } else {
+            notification.success({
+                content: 'Vulnerability analysis created successfully',
+                duration: 3000
+            })
+        }
         
         emit('created', response.data.createVulnAnalysis)
         isVisible.value = false

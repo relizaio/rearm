@@ -19,6 +19,28 @@ export const QUESTION_TRACKED_821 = 'Subject to an FDA tracking order (21 CFR 82
 /** FDAW-157: the help line under "Issuing agency" (Medical device tab and Create component). */
 export const ISSUING_AGENCY_HELP =
     'The FDA-accredited UDI issuing agency that assigned the device identifier; GS1 (GTIN) is the usual one.'
+/** FDAW-174: one help line per device field, and FDA's own page for what the field is. */
+export interface FieldHelp { text: string, link: { text: string, url: string } }
+const UDI_BASICS = { text: "FDA's page on UDI basics",
+    url: 'https://www.fda.gov/medical-devices/unique-device-identification-system-udi-system/udi-basics' }
+const GUDID_PAGE = { text: "FDA's page on GUDID",
+    url: 'https://www.fda.gov/medical-devices/unique-device-identification-system-udi-system/global-unique-device-identification-database-gudid' }
+export const DEVICE_FIELD_HELP: Record<'udiBearing' | 'brandName' | 'companyName' | 'gmdnCode', FieldHelp> = {
+    udiBearing: { text: "On for the one component whose releases carry the device's UDI device identifier (UDI-DI); "
+        + 'ReARM reads the device identifier from that release.', link: UDI_BASICS },
+    brandName: { text: 'The Brand Name as you record it in GUDID, kept here as the default for this device; '
+        + 'ReARM does not send it to GUDID.', link: GUDID_PAGE },
+    companyName: { text: 'The Company Name as you record it in GUDID, kept here as the default for this device; '
+        + 'ReARM does not send it to GUDID.', link: GUDID_PAGE },
+    gmdnCode: { text: 'The GMDN code as you record it in GUDID, kept here as the default for this device; '
+        + 'ReARM does not send it to GUDID.', link: GUDID_PAGE }
+}
+/** FDAW-174 (item 3): under question 1 on a COMPONENT. */
+export const COMPONENT_DEVICE_HINT = 'A medical device is usually set up on its product. Make a component a medical '
+    + "device when it is the device's UDI-bearing component or has its own device support dates."
+/** FDAW-174 (item 3): under question 2 on a COMPONENT. */
+export const COMPONENT_FDA_PREMARKET_HINT = 'FDA premarket submissions are usually prepared on the product, '
+    + "from its Submissions tab. Yes here switches them on for this component's own releases only."
 /** The three FDA-accredited issuing agencies (21 CFR 830), shown by their own names; value = stored value. */
 export const ISSUING_AGENCY_OPTIONS = [
     { label: 'GS1', value: 'GS1' }, { label: 'HIBCC', value: 'HIBCC' }, { label: 'ICCBBA', value: 'ICCBBA' }
@@ -212,7 +234,7 @@ export interface MedicalDeviceSetupDraft {
  * The MedicalDeviceSetupInput of the tab's one Save (3.5). The class from the answers; `medicalProfile`
  * whole when a UDI field changed, else null (F-6); under a device class the window part of FDAW-3's rule
  * (`deviceSupportWindow`, or `clearDeviceSupportWindow` on blanked dates), none under NONE; `fdaPremarket`
- * when the FDA half is shown and question 1 is yes, else null (F-8); `fdaSbomProfile` only for a
+ * when the FDA half is shown and question 1 is yes, else null (F-8); `sbomRecipe` only for a
  * "Customized" row. The caller adds `expectedRevision` with `withExpectedRevision`.
  */
 export function medicalDeviceSetupInput (d: MedicalDeviceSetupDraft): Record<string, unknown> {
@@ -225,7 +247,7 @@ export function medicalDeviceSetupInput (d: MedicalDeviceSetupDraft): Record<str
         if (w && 'clearDeviceSupportWindow' in w) input.clearDeviceSupportWindow = w.clearDeviceSupportWindow
     }
     input.fdaPremarket = d.fdaShown && isDevice ? d.fdaPremarket : null
-    input.fdaSbomProfile = input.fdaPremarket && isCustomized(d.productPackage, d.orgPackageProfile)
+    input.sbomRecipe = input.fdaPremarket && isCustomized(d.productPackage, d.orgPackageProfile)
         ? d.productPackage.sbomProfile : null
     return input
 }
@@ -280,9 +302,9 @@ export function setupStatusLines (status: any): SetupStatusLine[] {
         { step: 'ORG_SUPPORT_EXPORT', done: status.supportExport === 'ENABLED',
             text: 'Support information is included in the SBOMs this organization exports',
             todo: 'include support information (level of support, end-of-support dates) in the SBOMs this organization exports' },
-        { step: 'ORG_FDA_PROFILE', done: status.fdaProfile === 'INCLUDES_SUPPORT',
+        { step: 'ORG_RECIPE', done: status.recipeStatus === 'INCLUDES_SUPPORT',
             text: 'The FDA recipe for SBOMs is ready (SBOM profile fda)',
-            todo: status.fdaProfile === 'EXCLUDES_SUPPORT'
+            todo: status.recipeStatus === 'EXCLUDES_SUPPORT'
                 ? 'the FDA recipe for SBOMs (SBOM profile fda) leaves out support information'
                 : 'add the FDA recipe for SBOMs (SBOM profile fda)' },
         { step: 'ORG_PACKAGE_SETTINGS', done: !!p && p !== 'default',
@@ -294,7 +316,7 @@ export function setupStatusLines (status: any): SetupStatusLine[] {
 
 // ---- The documents --------------------------------------------------------------------------------
 
-const STATUS_FIELDS = 'supportExport fdaProfile orgPackageProfile productPackage { mode state enabled sbomProfile parts { part options { selection } } } '
+const STATUS_FIELDS = 'supportExport recipeStatus orgPackageProfile productPackage { mode state enabled sbomProfile parts { part options { selection } } } '
     + 'productState mustFix pending pendingForCaller'
 
 /**

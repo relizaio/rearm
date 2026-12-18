@@ -8,7 +8,8 @@ import gql from 'graphql-tag'
 
 const SUBMISSION_REF_GQL = `row revision source sourceObject`
 
-const SUBMISSION_PART_GQL = `part requirement outcome artifact artifactVersion fileName mediaType size sha256 skipReason detail`
+// FDAW-318: zipEntryName and pinnedSize are the zip's name and size of the file (Pro-only, CE-checked by the canary)
+const SUBMISSION_PART_GQL = `part requirement outcome artifact artifactVersion fileName mediaType size sha256 skipReason detail zipEntryName pinnedSize`
 
 const SUBMISSION_VERSION_GQL = `
     submission
@@ -20,6 +21,8 @@ const SUBMISSION_VERSION_GQL = `
     createdBy
     createdByName
     reason
+    newVersionReason
+    documentationLevel
     settings { ${SUBMISSION_REF_GQL} }
     sbomProfile { name ${SUBMISSION_REF_GQL} }
     parts { ${SUBMISSION_PART_GQL} }
@@ -30,6 +33,11 @@ const SUBMISSION_VERSION_GQL = `
     signature
     checkSummary { checkerVersion ranAt }
 `
+
+// One act of the record as the package Timeline reads it (FDAW-24 3.6): the head's acts and a discarded draft's acts
+// share it, with the act's draft (to mark a discarded draft's acts) and the confirmer's capacity (F-1, F-3).
+const SUBMISSION_ACT_GQL = `uuid kind cause version actedAt actor actorName reasonText causedBy declaredDate submissionType fdaNumber previousFdaNumber
+        entryKind decision byVersion replacedBy { releaseVersion version } draft capacity`
 
 const SUBMISSION_HEAD_GQL = `
     uuid
@@ -54,8 +62,7 @@ const SUBMISSION_HEAD_GQL = `
     fdaNumber
     fdaSubmissionType
     versionStates { version state byVersion sentDate withdrawnDate replacedBy { releaseVersion version } }
-    acts { uuid kind cause version actedAt actor actorName reasonText causedBy declaredDate submissionType fdaNumber previousFdaNumber
-        entryKind decision byVersion replacedBy { releaseVersion version } }
+    acts { ${SUBMISSION_ACT_GQL} }
     settings { ${SUBMISSION_REF_GQL} }
 `
 
@@ -85,18 +92,22 @@ const DRAFT_JOB_GQL = `state requestedAt requestedBy { actor actorName } started
 
 const DRAFT_DIFF_GQL = `baseline { submission version } added { identity name version } addedCount removed { identity name version } removedCount
     changed { identity name fromVersion toVersion } changedCount supportChanged { key property } supportChangedCount findingsCompared
-    findingsAdded { vulnerabilityId affectedRef } findingsAddedCount findingsRemoved { vulnerabilityId affectedRef } findingsRemovedCount`
+    findingsAdded { vulnerabilityId affectedRef } findingsAddedCount findingsRemoved { vulnerabilityId affectedRef } findingsRemovedCount
+    valuesCompared valuesChanged { key field before after } valuesChangedCount`
 
 const DRAFT_GQL = `uuid org release component kind submission state revision plannedSubmission plannedVersion startedAt
     startedBy { actor actorName } reasonCategory reasonText replaces { submission version } job { ${DRAFT_JOB_GQL} }
     build { builtAt requestedBy { actor actorName } releaseSbom { version } parts { part artifact sha256 sizeBytes documentVersion }
         diff { ${DRAFT_DIFF_GQL} } }
     confirmation { actor actorName capacity confirmedAt } changesSinceBuild { count fingerprintEqual movedLines }
-    readiness { rows { rule severity outcome count justified text verb items { key label detail } itemsTruncated } }`
+    readiness { rows { rule severity outcome count justified text verb items { key label detail } itemsTruncated } }
+    acts { uuid kind actedAt actor actorName reasonText reasonCategory previousReasonCategory previousReasonText
+        documentationLevel previousDocumentationLevel }
+    documentationLevel`
 
 const RELEASE_DRAFTS = gql`
 query ReleaseDrafts($releaseID: ID!, $orgID: ID) {
-    release(releaseUuid: $releaseID, orgUuid: $orgID) { uuid drafts { ${DRAFT_GQL} } }
+    release(releaseUuid: $releaseID, orgUuid: $orgID) { uuid drafts { ${DRAFT_GQL} } discardedDrafts { draft kind acts { ${SUBMISSION_ACT_GQL} } } }
 }`
 
 const DRAFT = gql`
@@ -137,6 +148,20 @@ mutation ConfirmDraft($draft: ID!, $expectedRevision: Int!) {
 const RETURN_DRAFT_TO_EDITING = gql`
 mutation ReturnDraftToEditing($draft: ID!, $reason: String!) {
     returnDraftToEditing(draft: $draft, reason: $reason) { ${DRAFT_ACT_RESULT_GQL} }
+}`
+
+// FDAW-173 3.3: the reason category and text of a draft while it is EDITING, at the revision the form read.
+const CHANGE_DRAFT_REASON = gql`
+mutation ChangeDraftReason($draft: ID!, $expectedRevision: Int!, $reasonCategory: NewVersionReason!, $reasonText: String) {
+    changeDraftReason(draft: $draft, expectedRevision: $expectedRevision, reasonCategory: $reasonCategory,
+        reasonText: $reasonText) { ${DRAFT_ACT_RESULT_GQL} }
+}`
+
+// FDAW-230 3.7: set or clear (null) the FDA documentation level of a draft while it is EDITING, at the revision the modal read.
+const CHANGE_DRAFT_DOCUMENTATION_LEVEL = gql`
+mutation ChangeDraftDocumentationLevel($draft: ID!, $expectedRevision: Int!, $documentationLevel: FdaDocumentationLevel) {
+    changeDraftDocumentationLevel(draft: $draft, expectedRevision: $expectedRevision,
+        documentationLevel: $documentationLevel) { ${DRAFT_ACT_RESULT_GQL} }
 }`
 
 const FINALIZE_DRAFT = gql`
@@ -206,6 +231,28 @@ query ComponentRegulatoryPackageKinds($componentUuid: ID!) {
     component(componentUuid: $componentUuid) { uuid regulatoryPackageKinds fdaPremarketSwitch { available on offered previewText } }
 }`
 
+// FDAW-24 3.5: the organization's Submissions list, a page of rows of the releases the caller may read. Pro, user schema.
+const SUBMISSIONS_OF_ORG = gql`
+query SubmissionsOfOrg($org: ID!, $kind: PackageKind, $limit: Int, $offset: Int) {
+    submissionsOfOrg(org: $org, kind: $kind, limit: $limit, offset: $offset) {
+        total
+        rows {
+            release releaseVersion component componentName componentType kind lastActivity
+            head { uuid kind state latestVersion currentSentVersion fdaNumber legacyState
+                versionStates { version state byVersion sentDate withdrawnDate replacedBy { releaseVersion version } }
+                latest { version confirmations { confirmedAt } } }
+            draft { uuid kind state plannedVersion }
+            discarded { draft kind acts { kind actedAt actorName reasonText cause } }
+        }
+    }
+}`
+
+// FDAW-24 3.9: which package versions hold which artifact, for the Generated artifacts back links.
+const RELEASE_PACKAGE_PARTS = gql`
+query ReleasePackageParts($release: ID!) {
+    submissionsOfRelease(release: $release) { uuid kind versions { version parts { part artifact } } }
+}`
+
 export default {
     SubmissionsOfComponentGql: SUBMISSIONS_OF_COMPONENT,
     SubmissionsOfReleaseGql: SUBMISSIONS_OF_RELEASE,
@@ -229,4 +276,8 @@ export default {
     AddFdaNumberGql: ADD_FDA_NUMBER,
     AddTimelineEntryGql: ADD_TIMELINE_ENTRY,
     WithdrawSubmissionGql: WITHDRAW_SUBMISSION,
+    ChangeDraftReasonGql: CHANGE_DRAFT_REASON,
+    ChangeDraftDocumentationLevelGql: CHANGE_DRAFT_DOCUMENTATION_LEVEL,
+    SubmissionsOfOrgGql: SUBMISSIONS_OF_ORG,
+    ReleasePackagePartsGql: RELEASE_PACKAGE_PARTS,
 }

@@ -4,6 +4,7 @@
 package io.reliza.service;
 
 import java.io.IOException;
+import java.io.Serializable;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.time.LocalDateTime;
@@ -29,6 +30,7 @@ import java.util.Optional;
 import java.util.SequencedSet;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -90,6 +92,9 @@ import io.reliza.model.ResolvedFinding;
 import io.reliza.model.RiskControl;
 import io.reliza.model.ArtifactData;
 import io.reliza.model.ArtifactData.ArtifactType;
+import io.reliza.model.ArtifactData.SpecVersion;
+import io.reliza.model.SbomMergeReadability;
+import io.reliza.model.SbomMergeReadability.SbomMergeUse;
 import io.reliza.model.VulnAnalysisData;
 import io.reliza.model.dto.ExportMetadataOptions;
 import io.reliza.model.dto.ReleaseMetricsDto;
@@ -116,6 +121,7 @@ import io.reliza.exceptions.ReleaseGraphCycleException;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.service.ComponentLockService.LockedOperation;
 import io.reliza.model.BranchData;
+import io.reliza.model.BranchData.AutoIntegrateInclusion;
 import io.reliza.model.BranchData.AutoIntegrateState;
 import io.reliza.model.BranchData.ChildComponent;
 import io.reliza.model.ComponentData;
@@ -180,6 +186,7 @@ import io.reliza.service.DeclaredLicenses.DeclaredLicense;
 import io.reliza.model.RearmIdentifier;
 import io.reliza.repositories.ReleaseRepository;
 import io.reliza.repositories.ReleaseRepository.MetricsComputeCandidate;
+import io.reliza.repositories.ReleaseRepository.MetricsComputeHold;
 import io.reliza.repositories.dao.DateCountDao;
 import io.reliza.versioning.VersionType;
 import io.reliza.service.RebomService.BomMediaType;
@@ -364,10 +371,13 @@ public class ReleaseService {
 	 * rows stored under 19 that left optional components out carry no count of them and are rebuilt once;
 	 * 21 = the default merge records on each node the components it linked under it
 	 * (reliza:export:dependenciesInferred) and states that node's dependencies unknown in a compositions
-	 * entry (FDAW-160); rows stored under 20 carry neither and are rebuilt once.
+	 * entry (FDAW-160); rows stored under 20 carry neither and are rebuilt once;
+	 * 22 = a BOM file of a spec version the merge does not read is left out of the inputs (TPF-322);
+	 * rows stored under 21 for a release that holds such a file may be short of files attached after
+	 * it, because their rebuild failed, and are rebuilt once.
 	 * Bump it when a rebom merge change must reach merges already stored.
 	 */
-	public static final int MERGE_VERSION = 21;
+	public static final int MERGE_VERSION = 22;
 			
 	private final ReleaseRepository repository;
 	
@@ -991,21 +1001,49 @@ public class ReleaseService {
 		ReleaseData rd = sharedReleaseService.getReleaseData(releaseUuid).orElseThrow();
 		final RebomOptions mergeOptions = mergeOptionsOf(tldOnly, ignoreDev, excludeFileComponents, belongsTo, structure);
 		Optional<UUID> releaseBomId = matchOrGenerateSingleBomForRelease(rd, mergeOptions, wu, excludeCoverageTypes);
-		return requireMergedBomId(rd, releaseBomId, mergeOptions, excludeCoverageTypes);
+		return requireMergedBomId(rd, releaseBomId, mergeOptions, excludeCoverageTypes, sourcesOf(belongsTo));
 	}
 
 	/**
 	 * The merged bom's id, or the NO_SBOM_ARTIFACTS refusal naming what was looked at: the one tail
-	 * of {@link #getReleaseBomId} and {@link #generateMergedBomForPublication}.
+	 * of {@link #getReleaseBomId} and {@link #generateMergedBomForPublication}. On the failure path
+	 * only, the refusal also names the BOM files the merge left out for their spec version (task
+	 * TPF-322): the release's own and, for a product, those of each release of its closure of the
+	 * same organization, gathered under {@code sources} and the coverage filter of the request.
 	 */
 	private UUID requireMergedBomId(ReleaseData rd, Optional<UUID> releaseBomId, RebomOptions mergeOptions,
-			List<CommonVariables.ArtifactCoverageType> excludeCoverageTypes) throws MergedSbomUnavailableException {
+			List<CommonVariables.ArtifactCoverageType> excludeCoverageTypes, Set<ArtifactBelongsTo> sources)
+			throws MergedSbomUnavailableException {
 		if (releaseBomId.isEmpty()) {
 			ComponentData cd = getComponentService.getComponentData(rd.getComponent()).orElse(null);
 			List<ChildBomOutcome> children = null == cd ? List.of() : describeMissingSboms(rd, cd);
-			throw MergedSbomUnavailableException.noSbomArtifacts(rd, cd, mergeOptions, excludeCoverageTypes, children);
+			List<LeftOutBomFile> leftOut = null == cd ? List.of()
+					: leftOutOfClosure(rd, cd.getType(), sources, excludeCoverageTypes);
+			throw MergedSbomUnavailableException.noSbomArtifacts(rd, cd, mergeOptions, excludeCoverageTypes, children,
+					leftOut);
 		}
 		return releaseBomId.get();
+	}
+
+	/**
+	 * The BOM files left out for their spec version (task TPF-322) of {@code rd} and, for a product, of each
+	 * release of its closure that is of {@code rd}'s organization, distinct by artifact, in that order. A
+	 * release of another organization, or one whose component is missing, adds nothing. Read only.
+	 */
+	private List<LeftOutBomFile> leftOutOfClosure(ReleaseData rd, ComponentType type, Set<ArtifactBelongsTo> sources,
+			List<CommonVariables.ArtifactCoverageType> excludeCoverageTypes) {
+		Map<UUID, LeftOutBomFile> out = new LinkedHashMap<>();
+		gatherOwnBomIds(rd, type, sources, excludeCoverageTypes).leftOut().forEach(f -> out.putIfAbsent(f.artifact(), f));
+		if (ComponentType.PRODUCT == type) {
+			for (ReleaseData child : sharedReleaseService.unwindReleaseDependencies(rd)) {
+				if (!Objects.equals(rd.getOrg(), child.getOrg())) continue;
+				Optional<ComponentType> childType = componentTypeOf(child);
+				if (childType.isEmpty()) continue;
+				gatherOwnBomIds(child, childType.get(), sources, excludeCoverageTypes).leftOut()
+						.forEach(f -> out.putIfAbsent(f.artifact(), f));
+			}
+		}
+		return new ArrayList<>(out.values());
 	}
 
 	/**
@@ -1067,7 +1105,7 @@ public class ReleaseService {
 		// ADR-10); a component child is never forced by it and stays matched from its OMIT row.
 		Optional<UUID> bomId = matchOrGenerateSingleBomForRelease(rd, options, true, rd.getUuid(), wu,
 				request.excludeCoverageTypes(), sourceFilter, ctx);
-		UUID id = requireMergedBomId(rd, bomId, options, request.excludeCoverageTypes());
+		UUID id = requireMergedBomId(rd, bomId, options, request.excludeCoverageTypes(), ps.effective());
 		if (!ctx.omitted.isEmpty()) {
 			// Best effort: a nested product served from its OMIT row adds nothing here (its own
 			// omissions were logged when that row was built); one merged within this publication adds
@@ -1132,6 +1170,19 @@ public class ReleaseService {
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * The BOM files of {@code rd} itself that a publication merge under {@code request} leaves out for their spec
+	 * version (task TPF-322), in gather order, distinct by artifact: the release's own files under the request's
+	 * sources and coverage filter, never a child's. Read only: no merge, no rebom call, no cache row read or written.
+	 * Empty when the release's component is missing.
+	 */
+	public List<LeftOutBomFile> bomFilesLeftOutOfMerge(ReleaseData rd, PublicationMergeRequest request) {
+		Optional<ComponentType> type = componentTypeOf(rd);
+		if (type.isEmpty()) return List.of();
+		return gatherOwnBomIds(rd, type.get(), PublicationSources.of(request).effective(),
+				request.excludeCoverageTypes()).leftOut();
 	}
 
 	private Optional<ComponentType> componentTypeOf(ReleaseData rd) {
@@ -1424,15 +1475,26 @@ public class ReleaseService {
 	 * {@code releaseRootIds} (SCORE-57 ADR-11, SCORE-62 ADR-2), empty when the sources leave the
 	 * RELEASE block out. {@code attached}: the BOM ids of the base variant's outbound deliverables,
 	 * then the SCE block, distinct, in gather order (SCORE-63 ADR-5); never an inbound deliverable's,
-	 * which is in {@code all} only.
+	 * which is in {@code all} only. {@code leftOut}: the BOM files of every block read that the merge
+	 * leaves out for their spec version (task TPF-322), distinct by artifact, in gather order; their ids
+	 * are in none of the three lists.
 	 */
-	record OwnBomIds(List<UUID> all, List<UUID> releaseAttached, List<UUID> attached) {}
+	record OwnBomIds(List<UUID> all, List<UUID> releaseAttached, List<UUID> attached, List<LeftOutBomFile> leftOut) {}
+
+	/**
+	 * A BOM file the merge leaves out because it does not read the file's spec version (task TPF-322): the
+	 * artifact, its display identifier (member text: never logged) and its stored spec version.
+	 */
+	public record LeftOutBomFile(UUID artifact, String displayIdentifier, SpecVersion specVersion)
+			implements Serializable {
+		private static final long serialVersionUID = 1L;
+	}
 
 	/** {@link #collectOwnBomIds}, keeping the RELEASE block apart as well (SCORE-62 ADR-2, ADR-4). */
 	OwnBomIds gatherOwnBomIds(ReleaseData rd, ComponentType type, Set<ArtifactBelongsTo> sources,
 			List<CommonVariables.ArtifactCoverageType> excludeCoverageTypes) {
 		OwnBomArtifacts own = gatherOwnBomArtifacts(rd, type, sources, excludeCoverageTypes);
-		return new OwnBomIds(idsOf(own.all()), idsOf(own.releaseAttached()), idsOf(own.attached()));
+		return new OwnBomIds(idsOf(own.all()), idsOf(own.releaseAttached()), idsOf(own.attached()), own.leftOut());
 	}
 
 	private static List<UUID> idsOf(List<ArtifactData> artifacts) {
@@ -1443,7 +1505,8 @@ public class ReleaseService {
 	 * {@link OwnBomIds} as the artifact rows the ids were read from (FDAW-30 3.5 step 6, F-11): each list
 	 * distinct by internal BOM id, in gather order, exactly as the id lists.
 	 */
-	record OwnBomArtifacts(List<ArtifactData> all, List<ArtifactData> releaseAttached, List<ArtifactData> attached) {}
+	record OwnBomArtifacts(List<ArtifactData> all, List<ArtifactData> releaseAttached, List<ArtifactData> attached,
+			List<LeftOutBomFile> leftOut) {}
 
 	/** The one gather of a release's own SBOM artifacts, which {@link #gatherOwnBomIds} maps to ids. */
 	OwnBomArtifacts gatherOwnBomArtifacts(ReleaseData rd, ComponentType type, Set<ArtifactBelongsTo> sources,
@@ -1453,18 +1516,21 @@ public class ReleaseService {
 		// outbound deliverables of its base variant; never an inbound deliverable's
 		LinkedHashMap<UUID, ArtifactData> attached = new LinkedHashMap<>();
 		List<ArtifactData> releaseAttached = List.of();
+		// TPF-322: one collector for the four reads, so a file read twice (the outbound deliverables are a
+		// subset of the deliverables) is reported once
+		Map<UUID, LeftOutBomFile> leftOut = new LinkedHashMap<>();
 
 		if (type == ComponentType.COMPONENT && sources.contains(ArtifactBelongsTo.DELIVERABLE)) {
 			List<DeliverableData> deliverables = getAllDeliverableDataFromRelease(rd);
 			putAllByBomId(boms, bomArtifactsOf(rd, deliverables.stream()
 					.map(d -> d.getArtifacts())
-					.flatMap(x -> x.stream()), excludeCoverageTypes));
+					.flatMap(x -> x.stream()), excludeCoverageTypes, leftOut));
 			Set<UUID> outbound = Optional.ofNullable(variantService.getBaseVariantForRelease(rd))
 					.map(VariantData::getOutboundDeliverables).orElse(Set.of());
 			putAllByBomId(attached, bomArtifactsOf(rd, deliverables.stream()
 					.filter(d -> outbound.contains(d.getUuid()))
 					.map(d -> d.getArtifacts())
-					.flatMap(x -> x.stream()), excludeCoverageTypes));
+					.flatMap(x -> x.stream()), excludeCoverageTypes, leftOut));
 		}
 
 		if (sources.contains(ArtifactBelongsTo.SCE)) {
@@ -1474,17 +1540,18 @@ public class ReleaseService {
 			if (sceData.isPresent()) {
 				List<ArtifactData> sceArtifacts = bomArtifactsOf(rd, sceData.get().getArtifacts().stream()
 						.filter(scea -> rd.getComponent().equals(scea.componentUuid()))
-						.map(scea -> scea.artifactUuid()), excludeCoverageTypes);
+						.map(scea -> scea.artifactUuid()), excludeCoverageTypes, leftOut);
 				putAllByBomId(boms, sceArtifacts);
 				putAllByBomId(attached, sceArtifacts);
 			}
 		}
 
 		if (sources.contains(ArtifactBelongsTo.RELEASE)) {
-			releaseAttached = bomArtifactsOf(rd, rd.getArtifacts().stream(), excludeCoverageTypes);
+			releaseAttached = bomArtifactsOf(rd, rd.getArtifacts().stream(), excludeCoverageTypes, leftOut);
 			putAllByBomId(boms, releaseAttached);
 		}
-		return new OwnBomArtifacts(new ArrayList<>(boms.values()), releaseAttached, new ArrayList<>(attached.values()));
+		return new OwnBomArtifacts(new ArrayList<>(boms.values()), releaseAttached, new ArrayList<>(attached.values()),
+				new ArrayList<>(leftOut.values()));
 	}
 
 	/** Adds each row under its internal BOM id unless the id is already there: first in gather order wins. */
@@ -1511,19 +1578,44 @@ public class ReleaseService {
 	 * The inventory artifacts with an internal BOM, distinct by that BOM's id. A SYNTHETIC internal BOM
 	 * (a document ReARM generated, which belongs in {@code ReleaseData.syntheticArtifacts} only) is never
 	 * a merge source: should one sit in an inventory list, it is dropped with a WARN rather than merged
-	 * into its own successor.
+	 * into its own successor. A BOM file of a spec version the merge does not read
+	 * ({@link SbomMergeReadability}, task TPF-322) is left out last, after the coverage filter and
+	 * the synthetic rule, and added to {@code leftOut}, keyed by artifact.
 	 */
 	private List<ArtifactData> bomArtifactsOf(ReleaseData rd, Stream<UUID> artifactUuids,
-			List<CommonVariables.ArtifactCoverageType> excludeCoverageTypes) {
+			List<CommonVariables.ArtifactCoverageType> excludeCoverageTypes, Map<UUID, LeftOutBomFile> leftOut) {
 		Set<UUID> ids = new HashSet<>();
 		return artifactUuids
 				.map(a -> artifactService.getArtifactData(a))
 				.filter(art -> art.isPresent() && null != art.get().getInternalBom())
 				.filter(art -> !isSyntheticInInventory(rd, art.get()))
 				.filter(art -> !isArtifactExcludedByCoverageType(art.get(), excludeCoverageTypes))
+				.filter(art -> keptForMerge(art.get(), leftOut))
 				.map(Optional::get)
 				.filter(a -> ids.add(a.getInternalBom().id()))
 				.toList();
+	}
+
+	/**
+	 * Whether the merge reads {@code ad} (task TPF-322): true unless {@link SbomMergeReadability#useOf} says
+	 * LEFT_OUT_SPEC_VERSION, in which case the file is recorded in {@code leftOut} and false is answered.
+	 */
+	private static boolean keptForMerge(ArtifactData ad, Map<UUID, LeftOutBomFile> leftOut) {
+		if (SbomMergeUse.LEFT_OUT_SPEC_VERSION != SbomMergeReadability.useOf(ad)) return true;
+		leftOut.putIfAbsent(ad.getUuid(), new LeftOutBomFile(ad.getUuid(), ad.getDisplayIdentifier(), ad.getSpecVersion()));
+		return false;
+	}
+
+	/**
+	 * One INFO line per generated merge that left BOM files out for their spec version (task TPF-322): the
+	 * release, the count, and per file the artifact uuid and the version constant. No display identifier: it is
+	 * member text.
+	 */
+	private static void logLeftOut(ReleaseData rd, List<LeftOutBomFile> leftOut) {
+		if (leftOut.isEmpty()) return;
+		log.info("merged SBOM of release {}: {} BOM files left out because the merge does not read their spec version: {}",
+				rd.getUuid(), leftOut.size(), leftOut.stream().map(f -> f.artifact() + " " + f.specVersion())
+						.collect(Collectors.joining(", ")));
 	}
 
 	private static boolean isSyntheticInInventory(ReleaseData rd, ArtifactData ad) {
@@ -1559,6 +1651,7 @@ public class ReleaseService {
 				excludeCoverageTypes);
 		List<UUID> bomIds = own.all();
 		log.debug("RGDEBUG: generateComponentReleaseBomForConfig bomIds: {}", bomIds);
+		logLeftOut(rd, own.leftOut());
 		if (bomIds.isEmpty()) return Optional.empty();
 		OrganizationData od = getOrganizationService.getOrganizationData(rd.getOrg()).get();
 		String purl = SidPurlUtils.pickPreferredPurl(rd.getIdentifiers())
@@ -1637,6 +1730,7 @@ public class ReleaseService {
 			OwnBomIds own = gatherOwnBomIds(rd, ComponentType.PRODUCT, effectiveSources(rebomMergeOptions, sourceFilter),
 					excludeCoverageTypes);
 			List<UUID> ownIds = own.all();
+			logLeftOut(rd, own.leftOut());
 			// TODO:
 			// we don't need full unwind here, 
 			// let's say at a level there's a product and a component release then
@@ -2056,10 +2150,17 @@ public class ReleaseService {
 		}
 	}
 
+	/**
+	 * The namespace in the group of an exported component: a null or empty one reads as the default namespace, the rest
+	 * as stored. Shared by the application and the Helm component so that one entry is never exported under two names.
+	 */
+	private static String groupNamespace(String namespace) {
+		return StringUtils.isEmpty(namespace) ? CommonVariables.DEFAULT_NAMESPACE : namespace;
+	}
+
 	public Component parseProductReleaseIntoCycloneDxComponent (ReleaseDataExtended rd) {
 		Component c = new Component();
-		String namespaceForGroup = (StringUtils.isEmpty(rd.namespace())) ? CommonVariables.DEFAULT_NAMESPACE : rd.namespace();
-		c.setGroup(namespaceForGroup + "---" + rd.productName());
+		c.setGroup(groupNamespace(rd.namespace()) + "---" + rd.productName());
 		c.setType(Component.Type.APPLICATION);
 		c.setVersion(rd.releaseData().getVersion());
 		ComponentData pd = getComponentService.getComponentData(rd.releaseData().getComponent()).get();
@@ -2138,7 +2239,7 @@ public class ReleaseService {
 						? Utils.stripContainerTagAndDigest(dd.getDisplayIdentifier())
 						: dd.getDisplayIdentifier();
 				c.setName(emittedName);
-				c.setGroup(rd.namespace() + "---" + rd.productName());
+				c.setGroup(groupNamespace(rd.namespace()) + "---" + rd.productName());
 				c.setType(cycloneComponentType);
 				
 				
@@ -3016,9 +3117,13 @@ public class ReleaseService {
 		// components that were actually integrated. Anything else defaults to
 		// REQUIRED so the new feature set's dep set stays explicit.
 		Map<UUID, ChildComponent> parentByComponent = new HashMap<>();
+		// every source entry, whatever its status: the auto-integrate inclusion setting is carried
+		// from the source entry of the same component onto each entry built below
+		List<ChildComponent> srcDependencies = List.of();
 		if (null != rd.getBranch()) {
 			BranchData srcBd = branchService.getBranchData(rd.getBranch()).orElse(null);
 			if (srcBd != null && srcBd.getDependencies() != null) {
+				srcDependencies = srcBd.getDependencies();
 				for (ChildComponent pc : srcBd.getDependencies()) {
 					if (pc == null || pc.getUuid() == null) continue;
 					if (pc.getStatus() == StatusEnum.IGNORED || pc.getStatus() == StatusEnum.TRANSIENT) {
@@ -3040,6 +3145,7 @@ public class ReleaseService {
 				.release(c.getUuid())
 				.status(status)
 				.uuid(c.getComponent())
+				.autoIntegrateInclusion(BranchService.storedAutoIntegrateInclusion(srcDependencies, c.getComponent(), c.getBranch()))
 				.build());
 			seenComponents.add(c.getComponent());
 		}
@@ -3056,6 +3162,7 @@ public class ReleaseService {
 				.branch(parent.getBranch())
 				.status(StatusEnum.IGNORED)
 				.isFollowVersion(parent.getIsFollowVersion())
+				.autoIntegrateInclusion(parent.getAutoIntegrateInclusion())
 				.build());
 		}
 		BranchDto branchDto = BranchDto.builder()
@@ -3146,8 +3253,14 @@ public class ReleaseService {
 			AutoIntegrateReleaseSource source = AutoIntegrateReleaseSource.NONE;
 			Optional<ReleaseData> chosen = Optional.empty();
 			String note;
+			// IGNORED first, then excluded from auto-integrate, then pinned: a pinned entry set to
+			// DISABLED is not composed (the pin says which release, the setting says whether at all)
+			boolean excluded = false;
 			if (cp.getStatus() == StatusEnum.IGNORED) {
 				note = "ignored";
+			} else if (cp.effectiveAutoIntegrateInclusion() == AutoIntegrateInclusion.DISABLED) {
+				excluded = true;
+				note = AutoIntegrateDependencyRow.EXCLUDED_NOTE;
 			} else if (null != cp.getRelease()) {
 				source = AutoIntegrateReleaseSource.PINNED;
 				chosen = sharedReleaseService.getReleaseData(cp.getRelease());
@@ -3187,7 +3300,8 @@ public class ReleaseService {
 					releasesToMatch.add(rd.getUuid());
 					parents.add(ParentRelease.minimalParentReleaseFactory(rd.getUuid(), null));
 				}
-			} else if (cp.getStatus() == StatusEnum.REQUIRED) {
+			} else if (cp.getStatus() == StatusEnum.REQUIRED && !excluded) {
+				// an excluded REQUIRED entry never blocks: it is not part of the new release
 				blocking = true;
 			}
 			rows.add(new AutoIntegrateDependencyRow(componentRef, branchRef, cp.getStatus(), source, releaseRef, note));
@@ -3357,6 +3471,49 @@ public class ReleaseService {
 	 */
 	static final long METRICS_BACKLOG_PRESSURE_THRESHOLD = 1000;
 
+	/** How many held releases the [METRICS-UNFINISHED] read of a tick lists at most (TPF-329). */
+	static final int METRICS_UNFINISHED_REPORT_LIMIT = 20;
+
+	/** Size above which {@link #reportedMetricsComputeHolds} is emptied (TPF-329). */
+	static final int METRICS_UNFINISHED_REPORTED_MAX = 1000;
+
+	/**
+	 * TPF-329: the [METRICS-UNFINISHED] lines already written in this process, release uuid to the end of
+	 * the hold reported (empty for a refused claim). Keeps the rate of those lines to one per release and
+	 * hold; it is memory of the process on purpose: after a restart each line is written once more, in
+	 * the first tick, when the operator looks for the release that ended the process.
+	 */
+	private final ConcurrentHashMap<UUID, String> reportedMetricsComputeHolds = new ConcurrentHashMap<>();
+
+	private void rememberReportedMetricsComputeHold(UUID release, String claimedUntil) {
+		if (reportedMetricsComputeHolds.size() > METRICS_UNFINISHED_REPORTED_MAX) reportedMetricsComputeHolds.clear();
+		reportedMetricsComputeHolds.put(release, claimedUntil);
+	}
+
+	/**
+	 * TPF-329, line L1: names each release in the pool that the tick holds after an attempt that did not
+	 * finish, once per release and hold. Its own try: a failure of this read costs the line only.
+	 */
+	private void reportReleasesHeldByMetricsComputeClaim() {
+		List<MetricsComputeHold> held;
+		try {
+			held = findForMetricsComputeJitOff(
+					() -> repository.findReleasesHeldByMetricsComputeClaim(METRICS_UNFINISHED_REPORT_LIMIT));
+		} catch (Exception e) {
+			log.error("[compute metrics scheduler]: the read of the releases held after an unfinished metrics compute failed", e);
+			return;
+		}
+		for (MetricsComputeHold h : held) {
+			String claimedUntil = null != h.getClaimedUntil() ? h.getClaimedUntil() : "";
+			if (claimedUntil.equals(reportedMetricsComputeHolds.get(h.getUuid()))) continue;
+			rememberReportedMetricsComputeHold(h.getUuid(), claimedUntil);
+			log.error("[METRICS-UNFINISHED] release {}: an attempt to compute its metrics did not finish ({} in a row);"
+					+ " the process ended or was stopped during it. Not computed again before {}. To compute it now use"
+					+ " the findings recompute of the release (mutation recomputeReleaseFindings)",
+					h.getUuid(), h.getUnfinishedCount(), claimedUntil);
+		}
+	}
+
 	protected void computeMetricsForAllUnprocessedReleases (int limit, int recentLimit, int recentWindowMinutes) {
 		// One eligible-count per tick, shared by the pressure gauge and the
 		// drain-mode gate below (the count is served by the V73 partial index, so
@@ -3385,6 +3542,8 @@ public class ReleaseService {
 				lastMetricsBacklogReport.set(java.time.Instant.now());
 			}
 		}
+
+		reportReleasesHeldByMetricsComputeClaim();
 
 		log.debug("[compute metrics scheduler]: start compute metrics run (limit={})", limit);
 		// The artifact-driven finders compare art.lastScanned against each release's own
@@ -3609,6 +3768,29 @@ public class ReleaseService {
 	private void computeMetricsForReleaseListParallel(List<MetricsComputeCandidate> releaseList,
 			Set<UUID> dedupProcessedReleases) {
 		if (releaseList.isEmpty()) return;
+		// TPF-329: a release whose earlier attempt did not finish is computed alone, after the
+		// shards have returned, on this thread. The workers share one heap: retried together,
+		// the up to three releases in flight at a process end would end together again, and the
+		// bystanders would climb the hold schedule with the release that is the cause.
+		List<MetricsComputeCandidate> fresh = new ArrayList<>(releaseList.size());
+		List<MetricsComputeCandidate> afterUnfinished = new LinkedList<>();
+		for (MetricsComputeCandidate r : releaseList) {
+			if (hasUnfinishedMetricsCompute(r)) afterUnfinished.add(r);
+			else fresh.add(r);
+		}
+		computeMetricsForReleaseListSharded(fresh, dedupProcessedReleases);
+		if (afterUnfinished.isEmpty() || Thread.currentThread().isInterrupted()) return;
+		computeMetricsForReleaseList(afterUnfinished, dedupProcessedReleases);
+	}
+
+	private static boolean hasUnfinishedMetricsCompute(MetricsComputeCandidate r) {
+		Integer unfinished = r.getMetricsComputeUnfinishedCount();
+		return null != unfinished && unfinished > 0;
+	}
+
+	private void computeMetricsForReleaseListSharded(List<MetricsComputeCandidate> releaseList,
+			Set<UUID> dedupProcessedReleases) {
+		if (releaseList.isEmpty()) return;
 		if (releaseList.size() <= metricsComputeWorkers) {
 			computeMetricsForReleaseList(releaseList, dedupProcessedReleases);
 			return;
@@ -3667,6 +3849,10 @@ public class ReleaseService {
 			// Atomic check-and-claim: with the parallel pass the set is shared
 			// across workers, and contains-then-add is a race window.
 			if (!dedupProcessedReleases.add(r.getUuid())) continue;
+			// TPF-329: the claim is written and committed before the compute starts (this loop
+			// runs in no transaction), so it holds when the process ends during the compute and
+			// is read by SQL on every node. No compute runs without a committed claim.
+			if (!claimForMetricsCompute(r)) continue;
 			// Throwable, not Exception. An Error thrown in here used to skip the fence below and
 			// leave the batch entirely, so the same release was re-picked at the head of every
 			// tick for ever -- which is what maxAttempts=2845 on one release was telling us.
@@ -3687,8 +3873,49 @@ public class ReleaseService {
 					log.error("Failed to fence release {} after metrics compute failure",
 							r.getUuid(), fenceEx);
 				}
+			} else {
+				// TPF-329: the compute returned inside the process, so it leaves no claim, whatever
+				// it wrote. Usually its clear or incomplete record already removed it and this
+				// matches no row; it covers the endings that write neither.
+				try {
+					repository.dropMetricsComputeClaim(r.getUuid());
+				} catch (Exception dropEx) {
+					log.error("Failed to drop the metrics compute claim of release {}", r.getUuid(), dropEx);
+				}
 			}
 		}
+	}
+
+	/**
+	 * TPF-329: claim {@code r} for one compute of the tick, sized on its unfinished count. False when the
+	 * claim was refused (an earlier attempt did not finish and its hold has not ended, another worker or
+	 * node holds it, or the release is gone; line L3) or could not be written; the release is then not
+	 * computed in this pass. Line L2 before a retry after an unfinished attempt.
+	 */
+	private boolean claimForMetricsCompute(MetricsComputeCandidate r) {
+		Integer unfinished = r.getMetricsComputeUnfinishedCount();
+		int holdSeconds = ReleaseMetricsComputeService.metricsComputeClaimSecondsAfter(unfinished);
+		int claimed;
+		try {
+			claimed = repository.claimMetricsCompute(r.getUuid(), holdSeconds);
+		} catch (Exception claimEx) {
+			log.error("Failed to claim release {} for its metrics compute; not computed in this pass", r.getUuid(), claimEx);
+			return false;
+		}
+		if (claimed < 1) {
+			if (!reportedMetricsComputeHolds.containsKey(r.getUuid())) {
+				rememberReportedMetricsComputeHold(r.getUuid(), "");
+				log.error("[METRICS-UNFINISHED] release {}: not computed in this pass: an earlier attempt to compute its"
+						+ " metrics did not finish and its hold has not ended, or the release no longer exists", r.getUuid());
+			}
+			return false;
+		}
+		if (null != unfinished && unfinished > 0) {
+			log.error("[METRICS-UNFINISHED] release {}: computing again after {} unfinished attempt(s), on its own;"
+					+ " if this attempt does not finish either, the release is held for {} s", r.getUuid(), unfinished,
+					holdSeconds);
+		}
+		return true;
 	}
 	
 	/**

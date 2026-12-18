@@ -590,3 +590,81 @@ describe('useSbomComponentsPaging failed first page under the new filters (REQ-7
         expect(p.viewFiltersApplied.value).toBe(false)
     })
 })
+
+// FDAW-22 row 15: the gap is tracked like the filter (asked for, then applied when a response lands) and fenced.
+describe('useSbomComponentsPaging gap', () => {
+    const GAP = { fact: 'SUPPORT_DATA' as const, kind: 'MISSING' as const, namespaceForm: 'TYPE' as const, type: 'npm' }
+    const OTHER = { fact: 'SUPPLIER' as const, kind: 'MANUAL' as const }
+
+    it('showGap clears the search, sets the filter and the gap, and reloads with the gap document', async () => {
+        const { client, pending, query } = deferredClient()
+        const p = useSbomComponentsPaging({ client, releaseUuid: () => 'rel-1', onError: vi.fn() })
+        p.searchInput.value = 'log4j'
+        p.showGap(GAP, 'UNATTESTED', 'Support assessment: none, npm')
+        expect(p.searchInput.value).toBe('')
+        expect(p.filter.value).toBe('UNATTESTED')
+        expect(pending[0].vars).toMatchObject({ attestation: 'UNATTESTED', search: null, gap: GAP })
+        expect(query.mock.calls[0][0].query.loc.source.body).toContain('getReleaseSbomComponentsGapPage')
+        expect(p.appliedGapLabel.value).toBeNull()
+        pending[0].resolve(page([row('n1')], 40, 'c1', true))
+        await Promise.resolve(); await Promise.resolve()
+        expect(p.appliedGap.value).toEqual(GAP)
+        expect(p.appliedGapLabel.value).toBe('Support assessment: none, npm')
+
+        p.loadMore()
+        expect(pending[1].vars).toMatchObject({ gap: GAP, after: 'c1' })
+    })
+
+    it('showGap cancels a pending search debounce and loads once', () => {
+        const { client, query } = deferredClient()
+        const p = useSbomComponentsPaging({ client, releaseUuid: () => 'rel-1', onError: vi.fn(), debounceMs: 50 })
+        vi.useFakeTimers()
+        p.searchInput.value = 'log4j'
+        p.onSearchInput()
+        p.showGap(GAP, 'UNATTESTED', 'label')
+        vi.advanceTimersByTime(100)
+        vi.useRealTimers()
+        expect(query).toHaveBeenCalledTimes(1)
+        expect(query.mock.calls[0][0].variables).toMatchObject({ search: null, gap: GAP })
+    })
+
+    it('drops a response under an old gap', async () => {
+        const { client, pending } = deferredClient()
+        const p = useSbomComponentsPaging({ client, releaseUuid: () => 'rel-1', onError: vi.fn() })
+        p.showGap(GAP, 'UNATTESTED', 'old')
+        p.showGap(OTHER, 'ALL', 'new')
+        pending[1].resolve(page([row('m1')], 3, null, false))
+        await Promise.resolve(); await Promise.resolve()
+        pending[0].resolve(page([row('n1')], 40, null, false))
+        await Promise.resolve(); await Promise.resolve()
+        expect(p.items.value.map((r: any) => r.uuid)).toEqual(['m1'])
+        expect(p.appliedGap.value).toEqual(OTHER)
+        expect(p.appliedGapLabel.value).toBe('new')
+    })
+
+    it('clearGap drops the gap and keeps the filter and search; without a gap no gap key is sent', async () => {
+        const { client, pending, query } = deferredClient()
+        const p = useSbomComponentsPaging({ client, releaseUuid: () => 'rel-1', onError: vi.fn() })
+        p.showGap(GAP, 'UNATTESTED', 'label')
+        pending[0].resolve(page([], 0, null, false))
+        await Promise.resolve(); await Promise.resolve()
+        p.clearGap()
+        expect(p.filter.value).toBe('UNATTESTED')
+        expect('gap' in pending[1].vars).toBe(false)
+        expect(query.mock.calls[1][0].query.loc.source.body).not.toContain('gap')
+        pending[1].resolve(page([row('a')], 1, null, false))
+        await Promise.resolve(); await Promise.resolve()
+        expect(p.appliedGap.value).toBeNull()
+        expect(p.appliedGapLabel.value).toBeNull()
+    })
+
+    it('reset drops the gap with the release', () => {
+        const { client } = deferredClient()
+        const p = useSbomComponentsPaging({ client, releaseUuid: () => 'rel-1', onError: vi.fn() })
+        p.showGap(GAP, 'UNATTESTED', 'label')
+        p.reset()
+        expect(p.gap.value).toBeNull()
+        expect(p.appliedGap.value).toBeNull()
+        expect(p.appliedGapLabel.value).toBeNull()
+    })
+})

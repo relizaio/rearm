@@ -5,8 +5,23 @@
             <n-tag size="small" data-testid="draft-state" style="margin-left: 8px;">{{ labelOf(DRAFT_STATE_LABELS, draft.state) }}</n-tag>
         </div>
         <div data-testid="draft-started" class="draft-line">
-            {{ startedText }}<span v-if="draft.reasonText" data-testid="draft-reason" class="draft-reason"> {{ draft.reasonText }}</span>
+            {{ startedText }}{{ draft.reasonText ? ' - ' : '' }}<span v-if="draft.reasonText" data-testid="draft-reason" class="draft-reason">{{ draft.reasonText }}</span>
         </div>
+        <!-- FDAW-230 3.7: the FDA documentation level the draft states, always shown -->
+        <div data-testid="draft-documentation-level" class="draft-line">FDA documentation level: {{ documentationLevelText(draft.documentationLevel) }}</div>
+        <!-- FDAW-173 3.3: the reason and the release's cover summary are edited at their source while Editing -->
+        <div v-if="editable" data-testid="draft-edit-actions" class="draft-line draft-edit-actions">
+            <n-button size="tiny" data-testid="draft-edit-reason" :disabled="busy" @click="emit('edit-reason')">Edit reason</n-button>
+            <n-button size="tiny" data-testid="draft-edit-documentation-level" :disabled="busy"
+                @click="emit('edit-documentation-level')">Edit documentation level</n-button>
+            <n-button v-if="coverSummaryEditable" size="tiny" data-testid="draft-edit-cover-summary" :disabled="busy"
+                @click="emit('fix', 'EDIT_COVER_SUMMARY', [], false)">Edit cover summary</n-button>
+        </div>
+        <details v-if="reasonChanges.length" data-testid="draft-reason-history" class="draft-line">
+            <summary>Reason changed ({{ reasonChanges.length }})</summary>
+            <div v-for="c in reasonChanges" :key="c.key" data-testid="draft-reason-change" class="draft-reason-change">{{
+                c.when }} by {{ c.by }}; was: {{ c.was }}</div>
+        </details>
         <div v-if="draft.replaces" data-testid="draft-replaces-line" class="draft-line">
             Replaces version {{ draft.replaces.version }} of an earlier submission
         </div>
@@ -37,7 +52,13 @@
                     <n-tag v-if="r.tag" size="small" :type="r.tag === READINESS_TAGS.MUST_FIX ? 'error' : 'warning'"
                         data-testid="draft-readiness-tag" style="margin-left: 8px;">{{ r.tag }}</n-tag>
                     <n-button v-if="r.verb" size="tiny" style="margin-left: 8px;" data-testid="draft-readiness-verb"
-                        :disabled="r.verbDisabled" @click="emit('fix', r.verb)">{{ r.verbLabel }}</n-button>
+                        :disabled="r.verbDisabled" @click="emit('fix', r.verb, r.itemKeys, r.itemKeysTruncated, r.rule)">{{ r.verbLabel }}</n-button>
+                    <!-- FDAW-173 3.4: a quiet link to where the row's data is kept; F-1: a value ReARM sets itself says so -->
+                    <n-button v-if="r.review" size="tiny" text type="primary" style="margin-left: 8px;" data-testid="draft-readiness-review"
+                        :disabled="r.review.disabled" :title="r.review.title" :aria-label="READINESS_REVIEW_LABEL + ': ' + r.text"
+                        @click="emit('fix', r.review.source, [], false, r.rule)">{{ READINESS_REVIEW_LABEL }}</n-button>
+                    <span v-else-if="r.noSource" class="text-muted draft-readiness-no-source" data-testid="draft-readiness-no-source">{{
+                        r.noSource }}</span>
                     <div v-if="r.sentence" data-testid="draft-readiness-org-write" class="text-muted draft-readiness-sentence">{{ r.sentence }}</div>
                     <ul v-if="r.items.length" data-testid="draft-readiness-items" class="draft-readiness-items">
                         <li v-for="(i, n) in r.items" :key="n" data-testid="draft-readiness-item">{{ i }}</li>
@@ -63,7 +84,7 @@
             </thead>
             <tbody>
                 <tr v-for="r in partRows" :key="r.key" data-testid="draft-part">
-                    <td>{{ r.label }}</td>
+                    <td :title="PACKAGE_PART_HELP[r.key]">{{ r.label }}</td>
                     <td>{{ r.size != null ? String(r.size) : '' }}</td>
                     <td><span :title="r.sha256">{{ r.sha256Short }}</span></td>
                     <td>
@@ -79,7 +100,10 @@
         </div>
         <n-alert v-if="zipMessage" data-testid="draft-zip-message" type="warning" :show-icon="false" class="draft-line">{{ zipMessage }}</n-alert>
         <div v-if="draft.build?.releaseSbom" data-testid="draft-pin" class="draft-line">Release SBOM version {{ draft.build.releaseSbom.version }}</div>
-        <n-space v-if="anyButton" class="draft-actions">
+        <!-- FDAW-240 (FDAW-239 Finding 3): a plain flex row, not n-space: NSpace re-parents each v-if button into an item
+             wrapper of its own with one shared key, so Confirm (three buttons hidden, two shown in one update) left stale
+             Finalize buttons in the row until a reload. -->
+        <div v-if="anyButton" class="draft-actions" data-testid="draft-actions">
             <n-button v-if="buttons.rebuild.shown" size="tiny" data-testid="draft-rebuild" :disabled="buttons.rebuild.disabled"
                 :title="buttons.rebuild.title" @click="emit('rebuild')">Rebuild</n-button>
             <n-button v-if="buttons.discard.shown" size="tiny" type="error" data-testid="draft-discard" :disabled="buttons.discard.disabled"
@@ -90,7 +114,8 @@
                 :title="buttons.returnToEditing.title" @click="emit('return')">Return to draft</n-button>
             <n-button v-if="buttons.finalize.shown" size="tiny" type="primary" data-testid="draft-finalize" :disabled="buttons.finalize.disabled"
                 :title="buttons.finalize.title" @click="emit('finalize')">Finalize</n-button>
-        </n-space>
+        </div>
+        <div v-if="blockedLine" data-testid="draft-blocked-reason" class="draft-line text-muted">{{ blockedLine }}</div>
     </div>
 </template>
 
@@ -100,15 +125,19 @@
 // the five draft buttons. It emits the acts and never calls the client itself except for a part's download. Every value is a text binding;
 // a moved fingerprint line is shown by its label only.
 import { computed, ref, watch } from 'vue'
-import { NAlert, NButton, NSpace, NTag, useNotification } from 'naive-ui'
+import { NAlert, NButton, NTag, useNotification } from 'naive-ui'
 import { DRAFT_JOB_STATE_LABELS, DRAFT_STATE_LABELS, NEW_VERSION_REASON_LABELS, labelOf, submissionActorText, submissionDateText } from '@/utils/submissions'
 import {
     DRAFT_FILES_HINT, READINESS_FIX_TEXT, READINESS_ITEMS_TRUNCATED, READINESS_TAGS, READINESS_UNCHECKED, READINESS_UNCHECKED_AWAITING, SETTING_UNREAD, STALE_NOT_BUILT,
-    STILL_RUNNING, contentDispositionFileName, draftButtons, draftConfirmationLine, draftDiffSections, draftDiffSummary, draftPartRows,
+    STILL_RUNNING, contentDispositionFileName, draftBlockedLine, draftButtons, draftConfirmationLine, draftDiffSections, draftDiffSummary, draftPartRows,
     draftStaleBanner, draftZipOffered, mustFixOpen, readinessRows, type DraftPartDownload,
 } from '@/utils/submissionDrafts'
+// FDAW-173: the card's edit actions, the reason's history and the readiness rows' Review link
+import { READINESS_REVIEW_LABEL, documentationLevelText, draftEditable, draftReasonChanges } from '@/utils/submissionDrafts'
 import { DOWNLOAD_NOT_ASKED, draftZipUrl, fetchPackageFile, packageFallbackName, saveFile } from '@/utils/packageDownloads'
 import { artifactDownloadUrl, downloadArtifactFile, saveBlob } from '@/utils/artifactDownload'
+// FDAW-214 C-12: the hover of the VDR and VEX part names
+import { PACKAGE_PART_HELP } from '@/utils/packageSettings'
 
 const props = withDefaults(defineProps<{
     draft: any
@@ -122,6 +151,8 @@ const props = withDefaults(defineProps<{
     currentUser?: string | null
     lifecycle?: string | null
     head?: any
+    /** FDAW-173 3.3: the kind carries a cover summary, so the card offers Edit cover summary while Editing. */
+    coverSummaryEditable?: boolean
 }>(), {
     secondConfirmer: null,
     isWritable: false,
@@ -133,11 +164,13 @@ const props = withDefaults(defineProps<{
     currentUser: null,
     lifecycle: null,
     head: null,
+    coverSummaryEditable: false,
 })
 
 const emit = defineEmits<{
     (e: 'rebuild'): void, (e: 'discard'): void, (e: 'confirm'): void, (e: 'return'): void, (e: 'finalize'): void, (e: 'refresh'): void,
-    (e: 'fix', verb: string): void
+    (e: 'fix', verb: string, keys?: string[], truncated?: boolean, rule?: string): void, (e: 'edit-reason'): void,
+    (e: 'edit-documentation-level'): void
 }>()
 
 const notification = useNotification()
@@ -167,8 +200,13 @@ const confirmationLine = computed(() => draftConfirmationLine(props.draft, props
 const buttons = computed(() => draftButtons(props.draft, { secondConfirmer: props.secondConfirmer, writable: props.isWritable,
     busy: props.busy, currentUser: props.currentUser, lifecycle: props.lifecycle, head: props.head }))
 const anyButton = computed(() => Object.values(buttons.value).some(b => b.shown))
+// FDAW-172 3.1: why a shown Finalize or Confirm is off, as text under the buttons (the tooltip stays)
+const blockedLine = computed(() => draftBlockedLine(buttons.value))
 const readiness = computed(() => readinessRows(props.draft, { writable: props.isWritable, canWriteOrg: props.canWriteOrg,
     canWriteFindingAnalysis: props.canWriteFindingAnalysis }))
+// FDAW-173 3.3: Edit reason and Edit cover summary for a writer while Editing; the reason's changes in every state
+const editable = computed(() => draftEditable(props.draft, props.isWritable))
+const reasonChanges = computed(() => draftReasonChanges(props.draft))
 const uncheckedText = computed(() => props.draft?.state === 'AWAITING_CONFIRMATION' ? READINESS_UNCHECKED_AWAITING : READINESS_UNCHECKED)
 
 // The draft zip (FDAW-122): offered at job BUILT, to everyone who sees the card; the server decides who gets it.
@@ -238,6 +276,18 @@ async function download (part: DraftPartDownload) {
 .draft-readiness-row {
     margin-top: 2px;
 }
+.draft-edit-actions {
+    display: flex;
+    gap: 8px;
+}
+.draft-reason-change {
+    margin-left: 1rem;
+    white-space: pre-wrap;
+}
+.draft-readiness-no-source {
+    margin-left: 8px;
+    font-size: 12px;
+}
 .draft-readiness-sentence {
     margin-left: 1rem;
     font-size: 12px;
@@ -259,7 +309,12 @@ async function download (part: DraftPartDownload) {
     padding: 2px 8px;
     text-align: left;
 }
+/* FDAW-240: the gap of n-space medium (row 8px, column 12px), without its item wrappers */
 .draft-actions {
     margin-top: 6px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
 }
 </style>

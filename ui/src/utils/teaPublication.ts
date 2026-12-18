@@ -121,10 +121,12 @@ export interface TeaPublishVariables {
 
 /**
  * Whether the release page asks before a publish of releases without an SBOM (TPF-257): the read of
- * TeaPublishPreview.withoutSbom on the click and the publish documents that carry noSbom. The CE schema
- * has those fields since the CE catch-up (FDAW-194), but the page still sends them on the licensed
- * editions only and keeps the earlier flow on CE, where a release without an SBOM stays refused with
- * the server's message, until this gate is removed by its own UI task.
+ * TeaPublishPreview.withoutSbom on the click and the publish documents that carry noSbom. A schema that
+ * only declares the field is not enough: CE serves them once its backend resolves that field and its
+ * schema validates the three documents, which holds since the CE catch-up (FDAW-194). The page still
+ * sends them on the licensed editions only and keeps the earlier flow on CE, where a release without an
+ * SBOM stays refused with the server's message, until this gate is removed by its own UI task.
+ * teaProfileSchemaDrift.spec.ts checks that CE serves them and that the gate still holds.
  */
 export function teaNoSbomConfirmAvailable (installationType: string | undefined | null): boolean {
     return isProEdition(installationType)
@@ -218,8 +220,8 @@ export function teaPublishConfirm (view: any, names: TeaPublishNames,
             + profileSourceText(view, names?.perspectives || {}) + '.',
     ]
     parts.push(isPublic
-        ? 'Visibility is PUBLIC: anyone who knows the URL can read it without authentication: ' + teaPublicUrlText(view)
-        : 'Visibility: PRIVATE: readable with an external key that covers this ' + kindWord(view) + '.')
+        ? 'Public: anyone who has the link can read it without signing in: ' + teaPublicUrlText(view)
+        : 'Private: only an external key that covers this ' + kindWord(view) + ' can read it.')
     const cascade = cascadePart(view, partial)
     if (cascade) parts.push(cascade.text)
     const listed = withoutSbom || []

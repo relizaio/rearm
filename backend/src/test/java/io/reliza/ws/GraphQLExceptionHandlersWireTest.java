@@ -47,17 +47,21 @@ import io.reliza.exceptions.AccountRefusedException;
 import io.reliza.exceptions.ActionRefusedException;
 import io.reliza.exceptions.ArtifactRetainedException;
 import io.reliza.exceptions.ComponentRevisionConflictException;
+import io.reliza.exceptions.IdentifierValueRefusedException;
 import io.reliza.exceptions.IngestedSnapshotException;
 import io.reliza.exceptions.InvalidInputException;
 import io.reliza.exceptions.PackageRetainedException;
 import io.reliza.exceptions.RebomResponseTooLargeException;
+import io.reliza.exceptions.ReleaseReferenceRefusedException;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.exceptions.SbomScoreException;
 import io.reliza.exceptions.SbomScoreException.SbomScoreErrorReason;
 import io.reliza.exceptions.SbomUpdateNotPermittedException;
+import io.reliza.exceptions.SealedCertRefusedException;
 import io.reliza.exceptions.SubmissionRefusedException;
 import io.reliza.exceptions.UpstreamFollowRefusedException;
 import io.reliza.exceptions.UpstreamSourceRefusedException;
+import io.reliza.model.RearmIdentifierType;
 import io.reliza.model.SubmissionRefusal;
 import io.reliza.service.tea.TeaLogCapture;
 import jakarta.persistence.LockTimeoutException;
@@ -171,6 +175,10 @@ class GraphQLExceptionHandlersWireTest {
 			TypeDescriptor.valueOf(String.class), TypeDescriptor.valueOf(Integer.class), "planted-value",
 			new NumberFormatException("planted number"));
 
+	/** Names the caller's own value, so the answer carries the planted text (the control of the planted search). */
+	private static final IdentifierValueRefusedException IDENTIFIER_REFUSED = new IdentifierValueRefusedException(
+			"identifiers[0].idValue", RearmIdentifierType.CPE, "planted-value");
+
 	static Stream<Case> cases() {
 		Map<String, Object> fault = mapOf("ref", REF, "classification", "DataFetchingException");
 		Map<String, Object> plain = Map.of("classification", "DataFetchingException");
@@ -242,6 +250,21 @@ class GraphQLExceptionHandlersWireTest {
 						new IngestedSnapshotException(IngestedSnapshotException.Reason.VERSION_OWNED_BY_SYNC),
 						"The version of an ingested release is set by its upstream source.",
 						Map.of("code", "INGESTED_SNAPSHOT_REFUSED", "reason", "VERSION_OWNED_BY_SYNC", "classification", "BAD_REQUEST"),
+						List.of()),
+				new Case(26, "handleIdentifierValueRefused", IDENTIFIER_REFUSED, IDENTIFIER_REFUSED.getMessage(), BAD_REQUEST,
+						List.of()),
+				new Case(27, "handleReleaseReferenceRefused",
+						new ReleaseReferenceRefusedException(ReleaseReferenceRefusedException.Reason.RANGE_INVALID,
+								"write one canonical vers range", "BOUND_NOT_A_VERSION"),
+						"write one canonical vers range",
+						mapOf("code", "RELEASE_REFERENCE_REFUSED", "reason", "RANGE_INVALID", "detail", "BOUND_NOT_A_VERSION",
+								"classification", "BAD_REQUEST"),
+						List.of()),
+				new Case(28, "handleSealedCertRefused",
+						new SealedCertRefusedException(SealedCertRefusedException.Reason.DIFFERENT_CERTIFICATE_STORED),
+						SealedCertRefusedException.DIFFERENT_CERTIFICATE_STORED_TEXT,
+						Map.of("code", "SEALED_CERT_REFUSED", "reason", "DIFFERENT_CERTIFICATE_STORED", "classification",
+								"BAD_REQUEST"),
 						List.of()));
 	}
 
@@ -296,7 +319,7 @@ class GraphQLExceptionHandlersWireTest {
 	void theCasesCoverEveryHandlerAndEachTakesTheEnvironment() {
 		List<Method> handlers = Arrays.stream(GraphQLExceptionHandlers.class.getDeclaredMethods())
 				.filter(m -> m.isAnnotationPresent(GraphQlExceptionHandler.class)).toList();
-		assertEquals(23, handlers.size());
+		assertEquals(26, handlers.size());
 		Set<String> named = cases().map(Case::handler).collect(Collectors.toSet());
 		assertEquals(handlers.stream().map(Method::getName).collect(Collectors.toSet()), named);
 		for (Method m : handlers) {

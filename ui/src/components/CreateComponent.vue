@@ -61,6 +61,16 @@
                             v-model:value="customFeatureBranchVersioning"
                             placeholder="Custom Feature Branch Version Schema" />
             </n-form-item>
+            <n-form-item    path="kind"
+                            label="Kind">
+                <n-select
+                            v-model:value="componentKind"
+                            data-testid="component-kind-select"
+                            :options="CREATE_KIND_OPTIONS" />
+                <template #feedback>
+                    {{ CREATE_KIND_HELP }}
+                </template>
+            </n-form-item>
             <n-form-item    path="identifiers"
                             label="Identifiers">
                 <n-dynamic-input v-model:value="component.identifiers" :on-create="onCreateIdentifier">
@@ -75,11 +85,7 @@
                             v-model:value="value.idValue"
                             :options="constants.SpecificationTypes"
                             placeholder="Choose the document this component carries" />
-                        <n-select v-else-if="value.idType === 'COMPLIANCE_DOCUMENT'" style="width: 260px;"
-                            v-model:value="value.idValue"
-                            :options="constants.ComplianceDocumentTypes"
-                            filterable tag
-                            placeholder="Choose or enter a compliance document" />
+                        <compliance-document-select v-else-if="value.idType === 'COMPLIANCE_DOCUMENT'" v-model:value="value.idValue" />
                         <n-input v-else type="text" v-model:value="value.idValue" placeholder="Enter identifier value" />
                     </template>
                 </n-dynamic-input>
@@ -92,6 +98,9 @@
             <n-form-item v-if="myUser.installationType !== 'OSS'" label="Device class">
                 <n-select v-model:value="component.deviceClass"
                     :options="[{label: 'Not a medical device', value: 'NONE'}, {label: 'Medical (untracked)', value: 'MEDICAL_UNTRACKED'}, {label: 'Medical (tracked / 821)', value: 'MEDICAL_TRACKED'}]" />
+                <template v-if="!isProduct" #feedback>
+                    <span data-testid="create-component-device-hint">{{ COMPONENT_DEVICE_HINT }}</span>
+                </template>
             </n-form-item>
             <template v-if="myUser.installationType !== 'OSS' && component.deviceClass !== 'NONE'">
                 <n-form-item label="Issuing agency">
@@ -102,7 +111,10 @@
                 </n-form-item>
                 <n-form-item label="UDI-bearing component">
                     <n-switch v-model:value="component.medicalProfile.udiBearing" />
-                    <span class="hintText">The component whose release carries the UDI-DI (hardware, or SaMD software).</span>
+                    <template #feedback>
+                        <span data-testid="create-udi-bearing-help">{{ DEVICE_FIELD_HELP.udiBearing.text }} <a data-testid="create-udi-bearing-help-link"
+                            :href="DEVICE_FIELD_HELP.udiBearing.link.url" target="_blank" rel="noopener noreferrer">{{ DEVICE_FIELD_HELP.udiBearing.link.text }}</a></span>
+                    </template>
                 </n-form-item>
             </template>
             <n-form-item v-if="myUser.installationType !== 'OSS' && component.deviceClass !== 'NONE'" label="Device identifiers (UDI)">
@@ -198,6 +210,16 @@
                             v-model:value="customMarketingVersion"
                             placeholder="Custom Version Schema" />
             </n-form-item>
+            <n-form-item    path="kind"
+                            label="Kind">
+                <n-select
+                            v-model:value="componentKind"
+                            data-testid="component-kind-select"
+                            :options="CREATE_KIND_OPTIONS" />
+                <template #feedback>
+                    {{ CREATE_KIND_HELP }}
+                </template>
+            </n-form-item>
             <n-form-item    path="identifiers"
                             label="Identifiers">
                 <n-dynamic-input v-model:value="component.identifiers" :on-create="onCreateIdentifier">
@@ -212,11 +234,7 @@
                             v-model:value="value.idValue"
                             :options="constants.SpecificationTypes"
                             placeholder="Choose the document this component carries" />
-                        <n-select v-else-if="value.idType === 'COMPLIANCE_DOCUMENT'" style="width: 260px;"
-                            v-model:value="value.idValue"
-                            :options="constants.ComplianceDocumentTypes"
-                            filterable tag
-                            placeholder="Choose or enter a compliance document" />
+                        <compliance-document-select v-else-if="value.idType === 'COMPLIANCE_DOCUMENT'" v-model:value="value.idValue" />
                         <n-input v-else type="text" v-model:value="value.idValue" placeholder="Enter identifier value" />
                     </template>
                 </n-dynamic-input>
@@ -239,12 +257,14 @@ import { Ref, ref, ComputedRef, computed } from 'vue'
 import { useStore } from 'vuex'
 import { FormInst, NForm, NFormItem, NInput, NButton, NSelect, NSwitch, NDynamicInput, NTabs, NTabPane } from 'naive-ui'
 import { useNotification } from 'naive-ui'
+import ComplianceDocumentSelect from '@/components/ComplianceDocumentSelect.vue'
 import gql from 'graphql-tag'
 import graphqlClient from '@/utils/graphql'
 import CreateVcsRepository from '@/components/CreateVcsRepository.vue'
 import constants from '@/utils/constants'
 import commonFunctions from '@/utils/commonFunctions'
-import { ISSUING_AGENCY_HELP, ISSUING_AGENCY_OPTIONS } from '@/utils/medicalDeviceSetup'
+import { CREATE_KIND_HELP, CREATE_KIND_OPTIONS, DEFAULT_CREATE_KIND, ComponentKindName, withCreateKind } from '@/utils/componentKinds'
+import { COMPONENT_DEVICE_HINT, DEVICE_FIELD_HELP, ISSUING_AGENCY_HELP, ISSUING_AGENCY_OPTIONS } from '@/utils/medicalDeviceSetup'
 
 const props = defineProps<{
     orgProp: string,
@@ -284,6 +304,9 @@ const featureBranchVersionTypes = constants.BranchVersionTypes
 
 const marketingVersionEnabled = ref(false)
 
+// Kept beside the form object: the input carries a kind only when DOCUMENT is chosen (withCreateKind).
+const componentKind = ref<ComponentKindName>(DEFAULT_CREATE_KIND)
+
 
 const toggleMarketingVersion = async function(value: boolean){
     if(value){
@@ -321,7 +344,7 @@ const onSubmitSuccess = async function () {
     const mergedIds = [...(component.value.identifiers || []), ...(udiIdentifiers.value || [])]
         .filter((i: any) => i.idType && i.idValue)
     component.value.identifiers = mergedIds
-    const storeResp = await store.dispatch('createComponent', component.value)
+    const storeResp = await store.dispatch('createComponent', withCreateKind(component.value, componentKind.value))
     emit('componentCreated', storeResp.uuid)
     onReset()
 }
@@ -341,6 +364,7 @@ const onReset = function () {
         identifiers: []
     }
     udiIdentifiers.value = []
+    componentKind.value = DEFAULT_CREATE_KIND
 }
 
 const component = ref<any>({

@@ -4,8 +4,8 @@
 // alone: the job line, the stale banner by label, the five buttons shown, disabled and titled as the page
 // knows, the parts with a download named by the server, the diff, hostile text as text only, the sweep,
 // the still-running line, and the confirmation line by the setting as read. The card never calls the client.
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent, h } from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, h, reactive } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { NNotificationProvider } from 'naive-ui'
 
@@ -47,8 +47,9 @@ const DIFF = { baseline: { submission: 's0', version: 1 },
     removed: [], removedCount: 0, changed: [{ identity: 'pkg:npm/c', name: 'c', fromVersion: '1', toVersion: '2' }], changedCount: 1,
     supportChanged: [{ key: 'pkg:npm/c@2', property: 'reliza:support:level' }], supportChangedCount: 1, findingsCompared: true,
     findingsAdded: [{ vulnerabilityId: 'CVE-2026-0001', affectedRef: 'pkg:npm/c@2' }, { vulnerabilityId: 'CVE-2026-0002', affectedRef: null }],
-    findingsAddedCount: 2, findingsRemoved: [], findingsRemovedCount: 3 }
-const SUMMARY = 'Compared with version 1: 600 added, 0 removed, 1 with a changed version, 1 support changes, 5 findings changed'
+    findingsAddedCount: 2, findingsRemoved: [], findingsRemovedCount: 3,
+    valuesCompared: false, valuesChanged: [], valuesChangedCount: 0 }
+const SUMMARY = 'Compared with version 1: 600 added, 0 removed, 1 with a changed version, 1 support changes, 5 findings changed, values not compared'
 
 const T16 = 'Rebuild first'
 const T27 = 'A rebuild of this draft is in progress; wait for it to finish'
@@ -244,6 +245,29 @@ describe('SubmissionDraftCard (FDAW-32 row 7)', () => {
         w.unmount()
     })
 
+    // FDAW-170 (architecture round 2, 3.1, T-1/T-2): the template compiler drops a whitespace-only first child, so the
+    // separator lives in an interpolation. Read the raw textContent: text() trims and would hide a lost space.
+    it('(f2) the reason category and the reason text are separated by " - " (FDAW-170 T-1)', async () => {
+        const { w } = await mountCard({ draft: with_({ reasonCategory: 'FIRST_VERSION', reasonText: 'some reason' }) })
+        const started = testid(w, 'draft-started').element.textContent as string
+        expect(started).toContain('First version - some reason')
+        expect(started).not.toContain('First versionsome reason')
+        expect(testid(w, 'draft-reason').element.textContent).toBe('some reason')
+        w.unmount()
+    })
+
+    it('(f3) no reason text: no separator and no reason element; a multi-line reason is kept as typed (FDAW-170 T-2)', async () => {
+        let { w } = await mountCard({ draft: with_({ reasonText: null }) })
+        expect(testid(w, 'draft-reason').exists()).toBe(false)
+        const started = testid(w, 'draft-started').element.textContent as string
+        expect(started.endsWith('Correction')).toBe(true)
+        expect(started).not.toContain(' - ')
+        w.unmount();
+        ({ w } = await mountCard({ draft: with_({ reasonText: 'line one\nline two' }) }))
+        expect(testid(w, 'draft-reason').element.textContent).toBe('line one\nline two')
+        w.unmount()
+    })
+
     it('(g) sweep: the card of a changed draft names what moved in words', async () => {
         const { w } = await mountCard({ draft: with_({ reasonCategory: 'FDA_REQUEST_RESPONSE', changesSinceBuild: { count: 3,
             fingerprintEqual: false, movedLines: ['artifact:' + U1 + ':' + U1, 'disclosure:' + U1, 'support:pkg:npm/x@1'] } }) })
@@ -298,6 +322,36 @@ describe('SubmissionDraftCard (FDAW-32 row 7)', () => {
 
 // FDAW-16 architecture round 3, section 4 row 14: the readiness block of the card (3.8), its verbs by the two
 // facts of F-30, text 13 under the rows, and texts 9 and 16 for a build without readiness.
+// FDAW-230 T-18: the documentation level line, always shown, and its edit button for a writer while Editing
+describe('SubmissionDraftCard: the FDA documentation level (FDAW-230)', () => {
+    it('reads Not stated with none and the label with one', async () => {
+        let { w } = await mountCard()
+        expect(testid(w, 'draft-documentation-level').text()).toBe('FDA documentation level: Not stated')
+        w.unmount();
+        ({ w } = await mountCard({ draft: with_({ documentationLevel: 'ENHANCED' }) }))
+        expect(testid(w, 'draft-documentation-level').text()).toBe('FDA documentation level: Enhanced')
+        w.unmount();
+        // awaiting confirmation and a reader: the line stays
+        ({ w } = await mountCard({ draft: with_(AWAIT, { documentationLevel: 'BASIC' }), isWritable: false }))
+        expect(testid(w, 'draft-documentation-level').text()).toBe('FDA documentation level: Basic')
+        w.unmount()
+    })
+
+    it('Edit documentation level shows only for a writer while Editing and emits edit-documentation-level', async () => {
+        let { w, card } = await mountCard()
+        expect(testid(w, 'draft-edit-documentation-level').text()).toBe('Edit documentation level')
+        await testid(w, 'draft-edit-documentation-level').trigger('click')
+        expect(card().emitted('edit-documentation-level')).toEqual([[]])
+        w.unmount();
+        ({ w } = await mountCard({ isWritable: false }))
+        expect(testid(w, 'draft-edit-documentation-level').exists()).toBe(false)
+        w.unmount();
+        ({ w } = await mountCard({ draft: with_(AWAIT) }))
+        expect(testid(w, 'draft-edit-documentation-level').exists()).toBe(false)
+        w.unmount()
+    })
+})
+
 describe('SubmissionDraftCard: readiness (FDAW-16 row 14)', () => {
     const TEXT_13 = 'Fix these items, then rebuild the draft. A must-fix item without a button, or an entry a button does not list, is '
         + 'corrected in the SBOM uploaded to the release, or to the component release that carries the entry, unless its text names another place.'
@@ -313,7 +367,8 @@ describe('SubmissionDraftCard: readiness (FDAW-16 row 14)', () => {
     const THREE = with_({ readiness: { ruleSetVersion: '1', rows: [SUPPLIER, DEVICE, PASSED] } })
     const block = (w: any) => testid(w, 'draft-readiness')
     const rowTexts = (w: any) => block(w).findAll('[data-testid="draft-readiness-text"]').map((e: any) => e.text())
-    const verbs = (w: any) => block(w).findAll('button')
+    // the verb buttons only: FDAW-173 adds a quiet Review link (also a button) to rows that show no verb
+    const verbs = (w: any) => block(w).findAll('button[data-testid="draft-readiness-verb"]')
 
     it('a product-scoped writer: three rows, one button, disabled, with the sentence, and text 13', async () => {
         const { w } = await mountCard({ draft: THREE, isWritable: true, canWriteOrg: false })
@@ -339,7 +394,28 @@ describe('SubmissionDraftCard: readiness (FDAW-16 row 14)', () => {
         expect((verbs(w)[0].element as HTMLButtonElement).disabled).toBe(false)
         expect(block(w).find('[data-testid="draft-readiness-org-write"]').exists()).toBe(false)
         await verbs(w)[0].trigger('click')
-        expect(card().emitted('fix')).toEqual([['ADD_SUPPLIERS']])
+        expect(card().emitted('fix')).toEqual([['ADD_SUPPLIERS', [], false, 'SBOM_SUPPLIER']])
+        w.unmount()
+    })
+    it('FDAW-169 T-10: the Assess findings verb emits fix with the keys of its row and the truncation', async () => {
+        const FINDINGS = { rule: 'VULN_FINDING_UNASSESSED', severity: 'MUST_FIX', outcome: 'FAIL', count: 2, justified: null,
+            text: '2 of 2 findings have no complete assessment: 2 lack a discovery method', verb: 'ASSESS_FINDINGS',
+            items: [{ key: 'CVE-1|pkg:npm/a@1|none', label: 'CVE-1 on pkg:npm/a@1', detail: 'missing: discovery method' },
+                { key: 'CVE-2||none', label: 'CVE-2', detail: 'missing: discovery method' }], itemsTruncated: true }
+        const { w, card } = await mountCard({ draft: with_({ readiness: { ruleSetVersion: '6', rows: [FINDINGS] } }),
+            isWritable: true, canWriteFindingAnalysis: true })
+        expect(verbs(w).length).toBe(1)
+        await verbs(w)[0].trigger('click')
+        expect(card().emitted('fix')).toEqual([['ASSESS_FINDINGS', ['CVE-1|pkg:npm/a@1|none', 'CVE-2||none'], true, 'VULN_FINDING_UNASSESSED']])
+        w.unmount()
+    })
+    it('FDAW-22 15a: a SUPPORT_END_DATE row\'s Assess support emits the rule with the verb', async () => {
+        const EOS = { rule: 'SUPPORT_END_DATE', severity: 'MUST_FIX', outcome: 'FAIL', count: 3, justified: null,
+            text: 'End of support: 3 of 10 not met', verb: 'ASSESS_SUPPORT' }
+        const { w, card } = await mountCard({ draft: with_({ readiness: { ruleSetVersion: '6', rows: [EOS] } }),
+            isWritable: true, canWriteOrg: true })
+        await verbs(w)[0].trigger('click')
+        expect(card().emitted('fix')).toEqual([['ASSESS_SUPPORT', [], false, 'SUPPORT_END_DATE']])
         w.unmount()
     })
     it('a reader: three rows and no button', async () => {
@@ -389,6 +465,125 @@ describe('SubmissionDraftCard: readiness (FDAW-16 row 14)', () => {
         w.unmount();
         ({ w } = await mountCard({ draft: with_({ job: { state: 'NONE' }, build: null, readiness: null }) }))
         expect(testid(w, 'draft-readiness').exists()).toBe(false)
+        w.unmount()
+    })
+})
+
+describe('FDAW-172 U-2: the reason a disabled Finalize is off, as a line under the buttons', () => {
+    const SUPPLIER = { rule: 'SBOM_SUPPLIER', severity: 'MUST_FIX', outcome: 'FAIL', count: 5, justified: null,
+        text: 'Supplier name: 5 of 10 not met', verb: 'ADD_SUPPLIERS' }
+    const T8 = 'Fix the must-fix items, then rebuild the draft'
+
+    it('renders after draft-actions when Finalize is off for a reason; the button keeps its title', async () => {
+        const { w } = await mountCard({ draft: with_({ readiness: { ruleSetVersion: '1', rows: [SUPPLIER] } }) })
+        const line = testid(w, 'draft-blocked-reason')
+        expect(line.exists()).toBe(true)
+        expect(line.text()).toBe('Finalize is not available: ' + T8)
+        expect(line.find('*').exists()).toBe(false)
+        expect(btn(w, 'draft-finalize').disabled).toBe(true)
+        expect(btn(w, 'draft-finalize').getAttribute('title')).toBe(T8)
+        const actions = w.find('.draft-actions').element
+        expect(actions.nextElementSibling).toBe(line.element)
+        w.unmount()
+    })
+    it('is absent when Finalize is enabled, and when it is off only because the card is busy', async () => {
+        let { w } = await mountCard()
+        expect(btn(w, 'draft-finalize').disabled).toBe(false)
+        expect(testid(w, 'draft-blocked-reason').exists()).toBe(false)
+        w.unmount();
+        ({ w } = await mountCard({ busy: true }))
+        expect(btn(w, 'draft-finalize').disabled).toBe(true)
+        expect(testid(w, 'draft-blocked-reason').exists()).toBe(false)
+        w.unmount()
+    })
+})
+
+// FDAW-214 C-12 (T-15): the draft card's part names hover the VDR and VEX expansions; other parts have no title.
+describe('the draft card part help (FDAW-214 C-12)', () => {
+    it('the VDR and VEX rows carry their title, the Aggregate SBOM row none', async () => {
+        const { PACKAGE_PART_HELP } = await import('@/utils/packageSettings')
+        const draft = { ...D, build: { ...D.build, parts: [...D.build.parts,
+            { part: 'VEX', artifact: 'not-a-uuid', sha256: null, sizeBytes: null, documentVersion: null }] } }
+        const { w } = await mountCard({ draft })
+        const rows = testid(w, 'draft-parts').findAll('tbody tr')
+        const cells = rows.map((r: any) => r.findAll('td')[0])
+        expect(cells.map((c: any) => c.text())).toEqual(['Aggregate SBOM', 'VDR', 'VEX'])
+        expect(cells[0].attributes('title')).toBeUndefined()
+        expect(cells[1].attributes('title')).toBe(PACKAGE_PART_HELP.VDR)
+        expect(cells[2].attributes('title')).toBe(PACKAGE_PART_HELP.VEX)
+        w.unmount()
+    })
+})
+
+// FDAW-240 C-1 (FDAW-239 Finding 3): one mounted card whose draft changes in place, as the panel's re-read does after
+// an act. Under n-space the row kept stale Finalize buttons after Confirm until a reload.
+describe('FDAW-240: the action row after an act, in one mounted card', () => {
+    const ROW = '[data-testid="draft-actions"]'
+    const row = (w: any) => w.find(ROW).findAll('button').map((b: any) => b.attributes('data-testid'))
+    const labels = (w: any) => w.find(ROW).findAll('button').map((b: any) => b.text())
+    const duplicateKeyWarnings: string[] = []
+    let warn: any
+
+    // The card's props live in a reactive object the render function reads, so a change reaches the mounted card
+    // without a remount (mountCard's wrapper renders the card inside a provider, where setProps does not reach it).
+    async function mountLive (props: Record<string, any>) {
+        const live = reactive({ draft: D, secondConfirmer: false, isWritable: true, busy: false, stillRunning: false, names: NAMES,
+            currentUser: null as string | null, lifecycle: 'ASSEMBLED', head: null, ...props })
+        const w = mount(defineComponent({ render: () => h(NNotificationProvider, () => h(Card, { ...live })) }), {
+            attachTo: document.body,
+            global: { config: { warnHandler: (msg: string) => { if (msg.includes('Duplicate keys')) duplicateKeyWarnings.push(msg) } } },
+        })
+        await flushPromises()
+        const set = async (draft: any) => {
+            live.draft = draft
+            await flushPromises()
+        }
+        return { w, set }
+    }
+
+    beforeEach(() => {
+        duplicateKeyWarnings.length = 0
+        warn = vi.spyOn(console, 'warn')
+    })
+    afterEach(() => {
+        // (d) across (a) to (c): no duplicate-key warning, whether Vue sends it to the handler or to the console
+        expect(duplicateKeyWarnings).toEqual([])
+        expect(warn.mock.calls.filter((c: any[]) => String(c[0]).includes('Duplicate keys'))).toEqual([])
+        warn.mockRestore()
+    })
+
+    it('(a) second confirmer on, another member: Confirm turns the row into Return to draft, Finalize; and back', async () => {
+        const { w, set } = await mountLive({ secondConfirmer: true, currentUser: 'u2' })
+        expect(row(w)).toEqual(['draft-rebuild', 'draft-discard', 'draft-confirm'])
+        await set({ ...D, ...AWAIT })
+        expect(row(w)).toEqual(['draft-return', 'draft-finalize'])
+        expect(labels(w)).toEqual(['Return to draft', 'Finalize'])
+        expect(w.find(ROW).findAll('button')).toHaveLength(2)
+        expect(btn(w, 'draft-finalize').disabled).toBe(false)
+        await set(D)
+        expect(row(w)).toEqual(['draft-rebuild', 'draft-discard', 'draft-confirm'])
+        w.unmount()
+    })
+
+    it('(b) second confirmer on, the confirmer: the same two buttons, Finalize off with T29', async () => {
+        const { w, set } = await mountLive({ secondConfirmer: true, currentUser: 'u1' })
+        expect(row(w)).toEqual(['draft-rebuild', 'draft-discard', 'draft-confirm'])
+        await set({ ...D, ...AWAIT })
+        expect(row(w)).toEqual(['draft-return', 'draft-finalize'])
+        expect(w.find(ROW).findAll('button')).toHaveLength(2)
+        expect(btn(w, 'draft-finalize').disabled).toBe(true)
+        expect(btn(w, 'draft-finalize').getAttribute('title')).toBe(T29)
+        w.unmount()
+    })
+
+    it('(c) second confirmer off: Rebuild requested and built again keeps Rebuild, Discard, Finalize once each', async () => {
+        const { w, set } = await mountLive({ secondConfirmer: false })
+        const ids = ['draft-rebuild', 'draft-discard', 'draft-finalize']
+        expect(row(w)).toEqual(ids)
+        await set({ ...D, job: { state: 'REQUESTED', attempt: 2 }, build: null })
+        expect(row(w)).toEqual(ids)
+        await set(D)
+        expect(row(w)).toEqual(ids)
         w.unmount()
     })
 })

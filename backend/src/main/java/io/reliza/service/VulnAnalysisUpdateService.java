@@ -39,6 +39,13 @@ public class VulnAnalysisUpdateService {
 	@Lazy
 	@Autowired
 	private ReleaseService releaseService;
+
+	/**
+	 * Told of the analyses of each hand-off before the recompute (TPF-293 3.12): the Pro edition marks the instances
+	 * whose actual document shows a violation such an analysis triages. Absent in CE, where the call is skipped.
+	 */
+	@Autowired(required = false)
+	private VulnAnalysisWrittenHook vulnAnalysisWrittenHook;
 	
 	/**
 	 * Recomputes the metrics an analysis write affects, for every analysis one transaction wrote
@@ -49,12 +56,22 @@ public class VulnAnalysisUpdateService {
 	 * releases, so a target named by several analyses, or twice by one, is computed once. Then every
 	 * artifact is computed, and after all artifacts every release: a release is computed after the
 	 * artifacts that feed it. A finder that fails costs its analysis only, and a compute that fails
-	 * costs its target only; each is logged at ERROR and the batch goes on.
+	 * costs its target only; each is logged at ERROR and the batch goes on. Before the targets, the optional
+	 * {@link VulnAnalysisWrittenHook} is told of the analyses; a failure of it is logged at ERROR and changes nothing
+	 * of the recompute.
 	 *
 	 * <p>Runs {@code @Async}: called through the Spring proxy by the dispatcher.
 	 */
 	@Async
 	public void processVulnAnalysisUpdates(List<VulnAnalysisData> analyses) {
+		if (null != vulnAnalysisWrittenHook) {
+			try {
+				vulnAnalysisWrittenHook.onAnalysesWritten(analyses);
+			} catch (RuntimeException e) {
+				log.error("The analysis-written hook failed for {} analysis write(s); the recompute goes on",
+						analyses.size(), e);
+			}
+		}
 		Set<UUID> artifactUuids = new LinkedHashSet<>();
 		Set<UUID> releaseUuids = new LinkedHashSet<>();
 		for (VulnAnalysisData analysis : analyses) {

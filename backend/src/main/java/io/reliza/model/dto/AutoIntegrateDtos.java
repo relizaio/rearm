@@ -45,6 +45,9 @@ public class AutoIntegrateDtos {
 		/** The one note of a row whose component the caller cannot READ. */
 		public static final String NOT_READABLE_NOTE = "release not shown: you have no read permission on this component";
 
+		/** The fixed note of a row whose entry is excluded from auto-integrate (autoIntegrateInclusion DISABLED). */
+		public static final String EXCLUDED_NOTE = "excluded from auto-integrate";
+
 		/** Release gone, note the fixed sentence; component, branch, status and source kept. */
 		public AutoIntegrateDependencyRow redacted() {
 			return new AutoIntegrateDependencyRow(component, branch, status, source, null, NOT_READABLE_NOTE);

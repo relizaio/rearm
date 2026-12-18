@@ -85,6 +85,8 @@ function sourceCell (c: AddendumComponent): string | null {
     let s = ''
     if (c.source) {
         s += lowerEnum(c.source)
+        // FDAW-21 3.4: a rule-written level names its rule and version, as the server addendum does
+        if (c.source === 'RULE' && c.ruleName && c.ruleVersion != null) s += ` ${c.ruleName} v${c.ruleVersion}`
         if (c.bulk) s += SOURCE_BULK_SUFFIX
     }
     if (c.endOfSupportUnknownCode) s += c.endOfSupportUnknownBulk ? SOURCE_BULK_JUSTIFICATION : SOURCE_JUSTIFICATION
