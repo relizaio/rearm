@@ -117,3 +117,64 @@ describe('bomToCsv of a table projection (FDAW-281)', () => {
         expect(bomToCsv(projection)).toBe(bomToCsv(FIXTURE));
     });
 });
+
+describe('bomToCsv formula prefix (FDAW-383)', () => {
+    const HEADER = 'name,group,version,purl,author,license';
+    const csv = (c: any) => bomToCsv({ components: [c] });
+    const line = (v: string, field = 'name') => csv({ [field]: v }).split('\n')[1];
+
+    it('1: each leader gets one apostrophe in the name column', () => {
+        expect(line('=1+1')).toBe("'=1+1,,,,,");
+        expect(line('+1')).toBe("'+1,,,,,");
+        expect(line('-1')).toBe("'-1,,,,,");
+        expect(line('@SUM(A1)')).toBe("'@SUM(A1),,,,,");
+        expect(line('\t=1')).toBe("'\t=1,,,,,");
+    });
+
+    it('2: a CR leader is prefixed and quoted', () => {
+        expect(csv({ name: '\r=1' })).toBe(HEADER + '\n' + '"\'\r=1",,,,,');
+    });
+
+    it('3: prefix then quote', () => {
+        expect(line('=a,b')).toBe('"\'=a,b",,,,,');
+        expect(line('=HYPERLINK("u")')).toBe('"\'=HYPERLINK(""u"")",,,,,');
+    });
+
+    it('4: a CR inside, not leading, forces quoting', () => {
+        expect(csv({ name: 'x\r=1+1' })).toBe('name,group,version,purl,author,license\n"x\r=1+1",,,,,');
+        expect(csv({ name: 'x\r=HYPERLINK("u")' })).toBe('name,group,version,purl,author,license\n"x\r=HYPERLINK(""u"")",,,,,');
+    });
+
+    it('5: a negative number in the version column is prefixed', () => {
+        expect(csv({ name: 'a', version: '-1' }).split('\n')[1]).toBe("a,,'-1,,,");
+    });
+
+    it('6: a scoped group is prefixed', () => {
+        expect(csv({ name: 'core', group: '@angular' }).split('\n')[1]).toBe("core,'@angular,,,,");
+    });
+
+    it('7: author, licence and purl cells are prefixed', () => {
+        expect(csv({ purl: '=cmd' }).split('\n')[1]).toBe(",,,'=cmd,,");
+        expect(csv({ publisher: '=cmd' }).split('\n')[1]).toBe(",,,,'=cmd,");
+        expect(csv({ licenses: [{ license: { name: '-MIT' } }] }).split('\n')[1]).toBe(",,,,,'-MIT");
+    });
+
+    it('8: values without a leader or CR are unchanged', () => {
+        expect(line('pkg:npm/a@1', 'purl')).toBe(',,,pkg:npm/a@1,,');
+        expect(line('1.2.3', 'version')).toBe(',,1.2.3,,,');
+        expect(line('a=b')).toBe('a=b,,,,,');
+        expect(csv({ name: '' }).split('\n')[1]).toBe(',,,,,');
+        expect(line('a, b')).toBe('"a, b",,,,,');
+        expect(csv({ name: 'a\nb' })).toBe(HEADER + '\n"a\nb",,,,,');
+        expect(csv({ name: 'a' }).split('\n')[0]).toBe('name,group,version,purl,author,license');
+    });
+
+    it('9: Excel export is unchanged', async () => {
+        const wb = await load(await bomToExcel({ components: [{ name: '=1+1', version: '-1' }] }));
+        const sheet = wb.worksheets.find(ws => ws.getCell('A2').value === '=1+1') || wb.worksheets[0];
+        const a2 = sheet.getCell('A2');
+        expect(a2.type).toBe(ExcelJS.ValueType.String);
+        expect(a2.value).toBe('=1+1');
+        expect(sheet.getCell('C2').value).toBe('-1');
+    });
+});

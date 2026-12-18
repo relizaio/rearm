@@ -62,6 +62,9 @@ export async function bomToExcel(bom: any, notes: string[] = []): Promise<string
   return xlsxContent
 }
 
+// CWE-1236: a cell starting with one of these is written with a leading apostrophe (FDAW-383).
+const FORMULA_LEADERS = ['=', '+', '-', '@', '\t', '\r'];
+
 export function bomToCsv(bom: any): string {
 
   const fields = [
@@ -94,11 +97,12 @@ export function bomToCsv(bom: any): string {
         });
         
         const csvRow = row.map(value => {
-          const stringValue = String(value);
-          if (stringValue.includes(',') || stringValue.includes('"') || stringValue.includes('\n')) {
-            return `"${stringValue.replace(/"/g, '""')}"`;
+          const raw = String(value);
+          const cell = raw.length > 0 && FORMULA_LEADERS.includes(raw[0]) ? `'${raw}` : raw;
+          if (/[",\n\r]/.test(cell)) {
+            return `"${cell.replace(/"/g, '""')}"`;
           }
-          return stringValue;
+          return cell;
         }).join(',');
         
         rows.push(csvRow);
