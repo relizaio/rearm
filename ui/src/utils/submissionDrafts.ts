@@ -34,6 +34,12 @@ export const MOVED_LINE_LABELS: [string, string][] = [
     ['merge', 'SBOM merge version changed'],
     ['documents', 'ReARM changed the documents of this package kind'],
     ['disclosure', 'support disclosure setting changed'],
+    // FDAW-401 (walk 2 item 15): the kinds the backend writes that had no label
+    ['preview', 'ReARM changed the preview marking of this package kind'],
+    ['registryHashOrg', 'package registry lookup setting changed'],
+    ['registryHash', 'hashes found in package registries changed'],
+    ['assessments', 'findings or finding assessments changed'],
+    ['analysis', 'vulnerability scan state of a release changed'],
 ]
 export const MOVED_LINE_OTHER = 'another input changed'
 export const STALE_NOT_BUILT = 'Not built yet'
@@ -115,10 +121,31 @@ export function draftStaleBanner (draft: any): StaleBanner {
     if (!draft?.build) return { kind: 'not-built', text: STALE_NOT_BUILT, labels: [] }
     const c = draft.changesSinceBuild
     if (c?.fingerprintEqual === true) return { kind: 'unchanged', text: STALE_UNCHANGED, labels: [] }
-    const count = Number.isInteger(c?.count) && c.count > 0 ? c.count : 1
+    const count = staleCount(c)
+    const labels = movedLineLabels(c?.movedLines)
     // FDAW-101 P1: one change, two changes
-    return { kind: 'changed', text: count === 1 ? '1 change since this build' : count + ' changes since this build',
-        labels: movedLineLabels(c?.movedLines) }
+    const counted = count === 1 ? '1 change since this build' : count + ' changes since this build'
+    // FDAW-401 (walk 2 item 8): the count is of changes, the list of kinds of input; say both when they differ
+    const text = labels.length > 0 && labels.length !== count
+        ? counted + ', in ' + (labels.length === 1 ? '1 input' : labels.length + ' inputs') + ':' : counted
+    return { kind: 'changed', text, labels }
+}
+
+function staleCount (c: any): number {
+    return Number.isInteger(c?.count) && c.count > 0 ? c.count : 1
+}
+
+// FDAW-401 round 4 (F-2): the count is of changes, the list of kinds of input; no per-kind rule
+export const STALE_COUNT_NOTE = 'The count is of changes since the build and the list is of the kinds of input that '
+    + 'differ from it, so the two can differ. One input can carry several changes: Add suppliers counts one per '
+    + 'component. An input can also be listed without being counted, for example a variant\'s outbound deliverables, '
+    + 'or findings after a catalog update.'
+
+/** The note under the banner's list when the count and the number of inputs differ (FDAW-401); null otherwise. */
+export function draftStaleCountNote (draft: any): string | null {
+    const b = draftStaleBanner(draft)
+    if (b.kind !== 'changed' || b.labels.length === 0) return null
+    return staleCount(draft?.changesSinceBuild) !== b.labels.length ? STALE_COUNT_NOTE : null
 }
 
 export interface DraftButton { shown: boolean, disabled: boolean, title: string }
@@ -285,6 +312,50 @@ export function readinessRows (draft: any, facts: ReadinessFacts): ReadinessRowV
                 ? READINESS_NO_SOURCE[String(r?.rule)] : null,
         }
     })
+}
+
+// FDAW-401 (walk 2 item 7): whether the readiness rows on the card are of a build that is being, or failed to be,
+// replaced, or whose inputs changed. Reads the job and the build the card already holds; no new field.
+export type ReadinessStaleness = 'rebuilding' | 'failed' | 'outdated' | null
+
+export function readinessStaleness (draft: any): ReadinessStaleness {
+    if (!draft?.build) return null
+    if (draftJobInFlight(draft)) return 'rebuilding'
+    const job = draft.job ?? {}
+    if (job.state === 'FAILED') return 'failed'
+    if (job.state !== 'BUILT') return null
+    // the job poll saw BUILT, the full read of the new build has not arrived yet: the held build is older than the job
+    const started = Date.parse(job.startedAt ?? '')
+    const built = Date.parse(draft.build.builtAt ?? '')
+    if (Number.isFinite(started) && Number.isFinite(built) && built < started) return 'rebuilding'
+    return draftStaleBanner(draft).kind === 'changed' ? 'outdated' : null
+}
+
+export const READINESS_STALE_REBUILDING_TAG = 'Rebuilding'
+export const READINESS_STALE_FAILED_TAG = 'Not rechecked'
+export const READINESS_STALE_OUTDATED_TEXT = 'Inputs changed since this build: the checks below may not show those changes until the draft is rebuilt.'
+
+/** The line over the readiness rows (FDAW-401), or null when the rows are of the current build. */
+export function readinessStaleText (draft: any): string | null {
+    const when = submissionDateText(draft?.build?.builtAt)
+    switch (readinessStaleness(draft)) {
+    case 'rebuilding': return 'Rebuilding: the checks below are of the build of ' + when
+        + ' and may not show changes made since. They update when the rebuild finishes.'
+    case 'failed': return 'The rebuild failed: the checks below are of the build of ' + when
+        + ' and may not show changes made since. Rebuild the draft to check again.'
+    case 'outdated': return READINESS_STALE_OUTDATED_TEXT
+    default: return null
+    }
+}
+
+/** The grey tag of each row while the rows are of an earlier build (FDAW-401); null otherwise ('outdated' has none). */
+export function readinessStaleTag (draft: any): string | null {
+    const s = readinessStaleness(draft)
+    return s === 'rebuilding' ? READINESS_STALE_REBUILDING_TAG : (s === 'failed' ? READINESS_STALE_FAILED_TAG : null)
+}
+
+export function readinessStaleTagTitle (draft: any): string {
+    return 'Result from the build of ' + submissionDateText(draft?.build?.builtAt)
 }
 
 /** The keys of a row's items, in the row's order (FDAW-169 3.5). */
