@@ -21,9 +21,9 @@ import com.netflix.graphql.dgs.InputArgument;
 
 import io.reliza.common.CommonVariables.CallType;
 import io.reliza.common.InputConversion;
+import io.reliza.common.PermissionInputs;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.model.OrganizationData;
-import io.reliza.model.RelizaObject;
 import io.reliza.model.UserData;
 import io.reliza.model.UserData.OrgUserData;
 import io.reliza.model.UserPermission.PermissionDto;
@@ -35,6 +35,7 @@ import io.reliza.model.dto.ApiKeyDto;
 import io.reliza.service.AuthorizationService;
 import io.reliza.service.GetOrganizationService;
 import io.reliza.service.UserService;
+import io.reliza.ws.UnknownObjectRefusal;
 import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
@@ -77,33 +78,27 @@ public class OssOrganizationDataFetcher {
 	@PreAuthorize("isAuthenticated()")
 	@DgsData(parentType = "Mutation", field = "updateUserPermissions")
 	public OrgUserData updateUserPermissions(DgsDataFetchingEnvironment dfe,
-			@InputArgument("orgUuid") String orgUuidStr,
-			@InputArgument("userUuid") String userUuidStr,
+			@InputArgument("orgUuid") UUID orgUuid,
+			@InputArgument("userUuid") UUID userUuid,
 			@InputArgument("permissionType") PermissionType permissionType,
 			@InputArgument("permissions") List<LinkedHashMap<String, Object>> permissions) throws RelizaException {
 		
 		JwtAuthenticationToken auth = (JwtAuthenticationToken) SecurityContextHolder.getContext().getAuthentication();
 		var oud = userService.getUserDataByAuth(auth);
-		UUID orgUuid = UUID.fromString(orgUuidStr);
-		var odPerm = getOrganizationService.getOrganizationData(orgUuid);
-		RelizaObject roPerm = odPerm.isPresent() ? odPerm.get() : null;
-		authorizationService.isUserAuthorizedForObjectGraphQL(oud.get(), PermissionFunction.RESOURCE, PermissionScope.ORGANIZATION, orgUuid, List.of(roPerm), CallType.ADMIN);
-		
-
-		UUID userUuid = UUID.fromString(userUuidStr);
+		// an org uuid that names nothing answers like one the caller cannot administer
+		OrganizationData od = UnknownObjectRefusal.requireFound(getOrganizationService.getOrganizationData(orgUuid), oud.get(),
+				authorizationService, CallType.ADMIN, UnknownObjectRefusal.ORGANIZATION_NOT_FOUND, "updateUserPermissions", orgUuid);
+		authorizationService.isUserAuthorizedForObjectGraphQL(oud.get(), PermissionFunction.RESOURCE, PermissionScope.ORGANIZATION, orgUuid, List.of(od), CallType.ADMIN);
 
 		if (null == permissions) throw new RelizaException("permissions: required");
 		List<PermissionDto> convertedPermissions = InputConversion.convertEach(permissions, PermissionDto.class, "permissions");
-		WhoUpdated wu = WhoUpdated.getWhoUpdated(oud.get());		
-		OrgUserData retUserData = null;
-		try {
-			authorizationService.assertGrantObjectsExist(orgUuid, convertedPermissions);
-			UserData ud = userService.setUserPermissions(userUuid, orgUuid, Optional.of(permissionType), convertedPermissions, wu);
-			retUserData = UserData.convertUserDataToOrgUserData(ud, orgUuid);
-		} catch (RelizaException re) {
-			throw new RuntimeException(re.getMessage());
-		}
-		return retUserData;
+		PermissionInputs.requireComplete(convertedPermissions, orgUuid, "permissions");
+		authorizationService.assertGrantObjectsExist(orgUuid, convertedPermissions);
+
+		WhoUpdated wu = WhoUpdated.getWhoUpdated(oud.get());
+		// a left-out permissionType keeps the member's current organization-wide level
+		UserData ud = userService.setUserPermissions(userUuid, orgUuid, Optional.ofNullable(permissionType), convertedPermissions, wu);
+		return UserData.convertUserDataToOrgUserData(ud, orgUuid);
 	}
 	
 	@Transactional

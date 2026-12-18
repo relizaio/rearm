@@ -4,6 +4,7 @@
 package io.reliza.service;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -11,6 +12,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 import io.reliza.common.CdxLicenseUtil;
 import io.reliza.common.VendoredIdentifier;
@@ -24,9 +26,12 @@ import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Applies the overlays to a merged document (FDAW-15 3.4), before the support injector. A pure tree edit
- * over the two functions it is given. It keys a described keyless node and fills a standard field only where
- * the node leaves it empty: it never replaces an uploaded value, adds a node, reads or writes a
- * {@code bom-ref}, or writes a {@code reliza:} property. It runs after rebom's one strip pass, so nothing
+ * over the functions it is given. It keys a described keyless node and writes the standard fields by the fact
+ * precedence of FDAW-266 D-2 (O-1 answered C): a person's MANUAL value wins over the document's for the
+ * licence, the supplier and the description, so the node's licences, its supplier object (replaced by one that
+ * holds the name only) and its description are replaced; a RULE supplier stays a gap filler, written only where
+ * the node has no supplier name, url or contact. It never adds a node, reads or writes a {@code bom-ref}, or
+ * writes a {@code reliza:} property. It runs after rebom's one strip pass, so nothing
  * sweeps what it writes: the supplier content rule of {@code SupportTextBounds} keeps the document's
  * {@code reliza:export:personalDataStripped} record true, and this class edits no value.
  */
@@ -64,11 +69,29 @@ public final class OverlayBomInjector {
 		return all.stream().filter(n -> !carriesSbomMissing(n) || VendoredIdentifier.candidate(n)).toList();
 	}
 
-	/** Edits {@code bom} in place. {@code lookup} is called once, with the mapped keys, and answers rows by key. */
-	public static Overlaid apply(JsonNode bom, UUID org, Function<String, String> rowKeyOf,
-			Function<Set<String>, Map<String, SbomComponentOverlay>> lookup) {
-		List<ObjectNode> nodes = overlayNodes(bom);
-		// A list, not a map: two nodes of one name and version are equal JsonNodes, and each is filled.
+	/**
+	 * The row keys of every overlay node, in document order, distinct: a keyed node's {@code rowKeyOf} its key, a
+	 * keyless node's minted vendored key when it has one (FDAW-59 3.4). Exactly the keys {@link #apply} looks up.
+	 */
+	public static Set<String> rowKeysOf(JsonNode bom, UUID org, Function<String, String> rowKeyOf) {
+		Set<String> rowKeys = new LinkedHashSet<>();
+		keyed(overlayNodes(bom), org, rowKeyOf).forEach(k -> rowKeys.add(k.rowKey()));
+		return rowKeys;
+	}
+
+	/**
+	 * The overlay nodes of {@code bom} grouped by the row key {@link #apply} looks each one up by, keys and nodes in
+	 * document order (FDAW-266 3.2.1: the nodes whose values the editors show beside a row's overlay).
+	 */
+	public static Map<String, List<ObjectNode>> nodesByRowKey(JsonNode bom, UUID org, Function<String, String> rowKeyOf) {
+		Map<String, List<ObjectNode>> out = new LinkedHashMap<>();
+		keyed(overlayNodes(bom), org, rowKeyOf).forEach(k -> out.computeIfAbsent(k.rowKey(), x -> new ArrayList<>())
+				.add(k.node()));
+		return out;
+	}
+
+	// A list, not a map: two nodes of one name and version are equal JsonNodes, and each is filled.
+	private static List<Keyed> keyed(List<ObjectNode> nodes, UUID org, Function<String, String> rowKeyOf) {
 		List<Keyed> keyed = new ArrayList<>();
 		for (ObjectNode node : nodes) {
 			String key = SupportBomInjector.componentKey(node);
@@ -76,6 +99,19 @@ public final class OverlayBomInjector {
 					: VendoredIdentifier.ofNode(org, node).map(VendoredIdentifier.Vendored::key).orElse(null);
 			if (null != rowKey) keyed.add(new Keyed(node, rowKey));
 		}
+		return keyed;
+	}
+
+	/**
+	 * Edits {@code bom} in place. {@code lookup} is called once, with the mapped keys, and answers the effective
+	 * rows by key; {@code manualSupplier} says which row keys' effective supplier is a MANUAL value
+	 * ({@link OverlayResolution#manualSupplierKeys}), the others' being a RULE value. {@code fieldsFilled} counts the
+	 * fields the pass changed: a MANUAL value the node already states exactly is not counted.
+	 */
+	public static Overlaid apply(JsonNode bom, UUID org, Function<String, String> rowKeyOf,
+			Function<Set<String>, Map<String, SbomComponentOverlay>> lookup, Predicate<String> manualSupplier) {
+		List<ObjectNode> nodes = overlayNodes(bom);
+		List<Keyed> keyed = keyed(nodes, org, rowKeyOf);
 		if (keyed.isEmpty()) return new Overlaid(nodes.size(), 0, 0);
 		Set<String> rowKeys = new LinkedHashSet<>();
 		keyed.forEach(k -> rowKeys.add(k.rowKey()));
@@ -92,29 +128,51 @@ public final class OverlayBomInjector {
 				node.put("purl", VendoredIdentifier.exportPurl(k.rowKey()));
 				vendoredKeyed++;
 			}
-			fieldsFilled += fill(node, row.getRecordData());
+			fieldsFilled += fill(node, row.getRecordData(), manualSupplier.test(k.rowKey()));
 		}
 		return new Overlaid(nodes.size(), vendoredKeyed, fieldsFilled);
 	}
 
-	private static int fill(ObjectNode node, SbomComponentOverlayData data) {
+	private static int fill(ObjectNode node, SbomComponentOverlayData data, boolean manualSupplier) {
 		int filled = 0;
-		if (null != data.supplier() && supplierEmpty(node.get("supplier"))) {
-			node.putObject("supplier").put("name", data.supplier());
-			filled++;
+		if (null != data.supplier()) {
+			ObjectNode supplier = node.objectNode().put("name", data.supplier());
+			if (manualSupplier) {
+				if (replaced(node, "supplier", supplier)) filled++;
+			} else if (supplierEmpty(node.get("supplier"))) {
+				node.set("supplier", supplier);
+				filled++;
+			}
 		}
-		if (null != data.licence() && licensesEmpty(node.get("licenses"))) {
-			ArrayNode licenses = node.putArray("licenses");
-			Optional<String> id = CdxLicenseUtil.canonicalSpdxId(data.licence());
-			if (id.isPresent()) licenses.addObject().putObject("license").put("id", id.get());
-			else licenses.addObject().put("expression", data.licence());
-			filled++;
-		}
-		if (null != data.description() && descriptionEmpty(node.get("description"))) {
-			node.put("description", data.description());
-			filled++;
-		}
+		// Only a MANUAL row carries a licence or a description (a RULE row never does), so both replace.
+		if (null != data.licence() && replaced(node, "licenses", licensesOf(node, data.licence()))) filled++;
+		if (null != data.description() && replaced(node, "description", node.stringNode(data.description()))) filled++;
 		return filled;
+	}
+
+	/**
+	 * Whether {@code node}'s supplier is exactly the name-only object {@link #apply} writes for {@code supplier}
+	 * (FDAW-21 3.3, F-2): the value snapshot's test of whether the pinned SBOM carries an overlay supplier.
+	 */
+	public static boolean carriesSupplier(JsonNode node, String supplier) {
+		if (null == node || !node.isObject() || null == supplier) return false;
+		return ((ObjectNode) node).objectNode().put("name", supplier).equals(node.get("supplier"));
+	}
+
+	/** The licences array of a stored licence: one listed SPDX id as {@code license.id}, anything else as an expression. */
+	private static ArrayNode licensesOf(ObjectNode node, String licence) {
+		ArrayNode licenses = node.arrayNode();
+		Optional<String> id = CdxLicenseUtil.canonicalSpdxId(licence);
+		if (id.isPresent()) licenses.addObject().putObject("license").put("id", id.get());
+		else licenses.addObject().put("expression", licence);
+		return licenses;
+	}
+
+	/** Sets {@code field} to {@code value} unless the node already holds exactly that; true when it changed. */
+	private static boolean replaced(ObjectNode node, String field, JsonNode value) {
+		if (value.equals(node.get(field))) return false;
+		node.set(field, value);
+		return true;
 	}
 
 	private static boolean absent(JsonNode field) {
@@ -133,15 +191,7 @@ public final class OverlayBomInjector {
 		return absent(field) || (field.isArray() && field.isEmpty());
 	}
 
-	private static boolean licensesEmpty(JsonNode licenses) {
-		return emptyOrAbsent(licenses);
-	}
-
-	private static boolean descriptionEmpty(JsonNode description) {
-		return absent(description) || (description.isTextual() && description.asText().isBlank());
-	}
-
-	private static boolean carriesSbomMissing(JsonNode node) {
+	static boolean carriesSbomMissing(JsonNode node) {
 		JsonNode properties = node.get("properties");
 		if (null == properties || !properties.isArray()) return false;
 		for (JsonNode p : properties) {

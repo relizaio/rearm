@@ -1,0 +1,36 @@
+{
+  "@context" : "https://openvex.dev/ns/v0.2.0",
+  "@id" : "urn:uuid:2b06adf1-752b-3aef-94df-7090ae5423c0",
+  "author" : "Reliza ReARM",
+  "timestamp" : "2026-12-02T22:04:08.473904409Z",
+  "version" : 1,
+  "statements" : [ {
+    "vulnerability" : {
+      "name" : "CVE-2026-41001"
+    },
+    "products" : [ {
+      "@id" : "pkg:generic/acme/fixture-device@3.1.0"
+    } ],
+    "status" : "not_affected",
+    "justification" : "vulnerable_code_not_in_execute_path",
+    "impact_statement" : "The parser is never called with input from the network.\nOnly the build reads it. | Discovery method: Supplier notification | Risk level: Low | Control (Compensating): Network segmentation | Control (Labeling): Stated in the instructions for use | Planned update (not yet in place): Parser update in 2.5.0"
+  }, {
+    "vulnerability" : {
+      "name" : "CVE-2026-41002"
+    },
+    "products" : [ {
+      "@id" : "pkg:generic/acme/fixture-device@3.1.0"
+    } ],
+    "status" : "affected",
+    "action_statement" : "Update to a different revision or release.",
+    "x_rearm_cdx_responses" : [ "UPDATE" ]
+  }, {
+    "vulnerability" : {
+      "name" : "CVE-2026-41003"
+    },
+    "products" : [ {
+      "@id" : "pkg:generic/acme/fixture-device@3.1.0"
+    } ],
+    "status" : "under_investigation"
+  } ]
+}

@@ -56,7 +56,8 @@ public class FindingUnassessedRule implements ReadinessRule {
 					false);
 		}
 		int n = r.unassessed().size();
-		String text = n + " of " + m + " findings have no complete assessment" + VulnAssessmentRows.purlSuffix(r.unassessed());
+		String text = n + " of " + m + " findings have no complete assessment" + VulnAssessmentRows.gapCounts(r.unassessed())
+				+ VulnAssessmentRows.purlSuffix(r.unassessed());
 		return new ReadinessRow(ID, ReadinessSeverity.MUST_FIX, ReadinessOutcome.FAIL, n, null, text,
 				VulnAssessmentRows.verbOf(r.unassessed()), VulnAssessmentRows.itemsOf(r.unassessed(), null),
 				VulnAssessmentRows.truncated(r.unassessed()));

@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import io.reliza.common.VendoredIdentifier;
+import io.reliza.model.ComponentClassification;
 import io.reliza.model.LevelOfSupport;
 import io.reliza.model.OverlayKind;
 import io.reliza.model.OverlayProvenance;
@@ -35,7 +36,8 @@ import io.reliza.repositories.SbomComponentSupportRepository;
 
 /**
  * FDAW-20 rows 6 and 7 (REQ-4): the rule pass writes only RULE rows, each branch of 3.5 item 4 audited once,
- * from the winning ACTIVE rule; the MANUAL row of every key is never touched; revisions never repeat.
+ * from the winning ACTIVE rule; the MANUAL row of every key is never touched; revisions never repeat. Row 7's C2b
+ * cell (FDAW-59, REQ-9): the CLASSIFICATION winner rides the same RULE row beside the SUPPLIER winner.
  */
 class SbomOverlayRulePassIntegrationTest extends SbomOverlayRuleTestBase {
 
@@ -141,6 +143,63 @@ class SbomOverlayRulePassIntegrationTest extends SbomOverlayRuleTestBase {
 		assertEquals("rule pass: no active rule applies", removal.getReason());
 		assertEquals("RuleCo", removal.getRecordData().supplier());
 		assertEquals(2, auditCount(key, OverlayProvenance.RULE));
+		assertEquals(before, manualState(key));
+	}
+
+	// ---- row 7, C2b: the CLASSIFICATION winner ---------------------------------------------------
+
+	private SbomOverlayRule classificationRule(String name, int priority, ComponentClassification c) {
+		return ruleService.create(org.getUuid(), name, OverlayRuleField.CLASSIFICATION, priority, typeMatcher("npm"),
+				OverlayRuleValue.classification(c), random());
+	}
+
+	@Test
+	void theSupplierAndClassificationWinnersShareOneRuleRowAndLeaveItFieldByField() {
+		String key = withManual(key("npm"));
+		ManualState before = manualState(key);
+		SbomOverlayRule a = supplierRule("a", 0, typeMatcher("npm"), "RuleCo");
+		SbomOverlayRule b = classificationRule("b", 0, ComponentClassification.DEV);
+		assertEquals(1, ruleService.applyToKeys(org.getUuid(), List.of(key)), "one row written");
+		SbomComponentOverlay row = ruleRowOf(key);
+		assertEquals("RuleCo", row.getRecordData().supplier());
+		assertEquals(ComponentClassification.DEV, row.getRecordData().classification());
+		assertEquals(List.of(new OverlayRuleRef(OverlayRuleField.SUPPLIER, a.getUuid(), 1, "a"),
+				new OverlayRuleRef(OverlayRuleField.CLASSIFICATION, b.getUuid(), 1, "b")), row.getRecordData().rules());
+		assertEquals(List.of(a.getUuid(), b.getUuid()), row.getRecordData().ruleUuids());
+		assertEquals(1, auditCount(key, OverlayProvenance.RULE));
+		assertEquals("rule pass: SUPPLIER a v1, CLASSIFICATION b v1", lastAudit(key).getReason());
+		assertEquals(before, manualState(key));
+
+		drainUntilApplied(disable(b));
+		row = ruleRowOf(key);
+		assertEquals("RuleCo", row.getRecordData().supplier());
+		assertNull(row.getRecordData().classification());
+		assertEquals(List.of(new OverlayRuleRef(OverlayRuleField.SUPPLIER, a.getUuid(), 1, "a")),
+				row.getRecordData().rules());
+		assertEquals(2, auditCount(key, OverlayProvenance.RULE));
+		assertEquals(before, manualState(key));
+
+		drainUntilApplied(disable(a));
+		assertNull(ruleRowOf(key));
+		assertTrue(lastAudit(key).isRemoved());
+		assertEquals("rule pass: no active rule applies", lastAudit(key).getReason());
+		assertEquals(3, auditCount(key, OverlayProvenance.RULE));
+		assertEquals(before, manualState(key));
+	}
+
+	@Test
+	void twoClassificationRulesOnOneKeyAreDecidedByTheWinnerOrder() {
+		String key = withManual(key("npm"));
+		ManualState before = manualState(key);
+		classificationRule("dev-low", 5, ComponentClassification.DEV);
+		SbomOverlayRule high = classificationRule("runtime-high", 10, ComponentClassification.RUNTIME);
+		pass(key);
+		SbomComponentOverlay row = ruleRowOf(key);
+		assertNull(row.getRecordData().supplier());
+		assertEquals(ComponentClassification.RUNTIME, row.getRecordData().classification());
+		assertEquals(List.of(new OverlayRuleRef(OverlayRuleField.CLASSIFICATION, high.getUuid(), 1, "runtime-high")),
+				row.getRecordData().rules());
+		assertEquals("rule pass: CLASSIFICATION runtime-high v1", lastAudit(key).getReason());
 		assertEquals(before, manualState(key));
 	}
 

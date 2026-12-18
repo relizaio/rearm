@@ -4,6 +4,10 @@
 
 package io.reliza.model.dto;
 
+import io.reliza.model.DiscoveryMethod;
+import io.reliza.model.RiskControl;
+import io.reliza.model.RiskLevel;
+
 import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -47,6 +51,9 @@ public class VexStatementProposalWebDto {
 	private List<AnalysisResponse> responses;
 	private String recommendation;
 	private String workaround;
+	private DiscoveryMethod discoveryMethod;
+	private RiskLevel riskLevel;
+	private List<RiskControl> controls;
 	private ProposalStatus status;
 	private String statusReason;
 	private UUID targetVulnAnalysis;
@@ -96,6 +103,9 @@ public class VexStatementProposalWebDto {
 		w.responses = d.getResponses();
 		w.recommendation = d.getRecommendation();
 		w.workaround = d.getWorkaround();
+		w.discoveryMethod = d.getDiscoveryMethod();
+		w.riskLevel = d.getRiskLevel();
+		w.controls = d.getControls();
 		w.status = d.getStatus();
 		w.statusReason = d.getStatusReason();
 		w.targetVulnAnalysis = d.getTargetVulnAnalysis();

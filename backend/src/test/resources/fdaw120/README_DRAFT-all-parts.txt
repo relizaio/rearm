@@ -23,7 +23,13 @@ not rename it.
       Copy:   as built
 
   fda/Caf--Pump-1.0-fda-premarket-v2_DRAFT-vdr.cdx.json
-      What:   Vulnerability disclosure report (VDR) of the release. CycloneDX JSON.
+      What:   Vulnerability disclosure report (VDR) of the release. CycloneDX JSON. Every
+              vulnerability ReARM found in the release's software components, with the advisory data
+              ReARM holds for it (description, severity ratings, weaknesses, references, affected
+              versions) and ReARM's assessment of it. It answers which known vulnerabilities the
+              software components have, how severe each is, and what is known about each. A
+              vulnerability that an earlier version had and this version no longer has is not
+              listed.
       Copy:   as built
 
   fda/Caf--Pump-1.0-fda-premarket-v2_DRAFT-device-support-statement.html

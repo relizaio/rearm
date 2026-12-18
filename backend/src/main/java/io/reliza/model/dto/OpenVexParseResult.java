@@ -15,5 +15,10 @@ public record OpenVexParseResult(
     List<InvalidStatement> invalid,
     String docError  // null on success; non-null when the document itself is unparseable
 ) {
-    public record InvalidStatement(OpenVexStatement statement, List<String> errors) {}
+    /** One statement that failed validation, with its 0-based position in {@code statements[]} (FDAW-211). */
+    public record InvalidStatement(OpenVexStatement statement, List<String> errors, int index) {
+        public InvalidStatement(OpenVexStatement statement, List<String> errors) {
+            this(statement, errors, statement != null ? statement.index() : 0);
+        }
+    }
 }

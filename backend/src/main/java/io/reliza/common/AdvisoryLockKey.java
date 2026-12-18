@@ -128,6 +128,13 @@ public enum AdvisoryLockKey {
 	 * expired preparations; a scheduler lock. 56, the next number free on main and on every branch.
 	 */
 	UPSTREAM_RUN_DRAIN(56),
+	/**
+	 * The drain of the package registry hash lookups (FDAW-168 3.5, built as FDAW-207): taken on the
+	 * {@code registry-hashes-} executor thread by {@code SchedulingService}, so one drain runs per installation;
+	 * a scheduler lock. 59: main uses 60 and 61 (SAFE), and 59 is free on main and on every branch. Placed here, not
+	 * after 58, so the enum's end stays as other branches append to it.
+	 */
+	REGISTRY_HASH_FETCH(59),
 	/** FDAW-12: per organisation; shared by the six commits that write an act naming a version, exclusive in the doors. */
 	PACKAGE_RETENTION(57),
 	/**

@@ -4,12 +4,16 @@
 
 package io.reliza.service;
 
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -17,6 +21,7 @@ import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.dao.IncorrectResultSizeDataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,7 +36,18 @@ import io.reliza.model.AnalysisResponse;
 import io.reliza.model.AnalysisScope;
 import io.reliza.model.AnalysisState;
 import io.reliza.model.AssessmentFields;
+import io.reliza.model.Awareness;
+import io.reliza.model.AwarenessEdit;
+import io.reliza.model.AwarenessSource;
+import io.reliza.model.ResidualRiskAcceptability;
 import io.reliza.model.BranchData;
+import io.reliza.model.ConcludedBy;
+import io.reliza.model.ConclusionStamps;
+import io.reliza.model.ConclusionWithdrawal;
+import io.reliza.model.CorrectionReference;
+import io.reliza.model.CorrectionReferenceEdit;
+import io.reliza.model.ConfirmedFrom;
+import io.reliza.model.ImportedFrom;
 import io.reliza.model.OrganizationData;
 import io.reliza.model.VexComplianceFramework;
 import io.reliza.model.ComponentData;
@@ -39,6 +55,7 @@ import io.reliza.model.dto.ReleaseMetricsDto.VulnerabilitySeverity;
 import io.reliza.model.FindingType;
 import io.reliza.model.LocationType;
 import io.reliza.model.ReleaseData;
+import io.reliza.model.UserData;
 import io.reliza.model.VulnAnalysis;
 import io.reliza.model.VulnAnalysisData;
 import io.reliza.model.WhoUpdated;
@@ -46,6 +63,8 @@ import io.reliza.model.dto.CreateVulnAnalysisDto;
 import io.reliza.model.dto.ReleaseMetricsDto;
 import io.reliza.model.dto.VexValidationInput;
 import io.reliza.repositories.VulnAnalysisRepository;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
@@ -72,6 +91,31 @@ public class VulnAnalysisService {
 	
 	@Autowired
 	private VulnAnalysisRecomputeDispatcher vulnAnalysisRecomputeDispatcher;
+	
+	/** FDAW-220 3.4: lazy, UserService has a wide dependency graph; the name is read only when a stamp is written. */
+	@Autowired
+	@Lazy
+	private UserService userService;
+
+	@PersistenceContext
+	private EntityManager entityManager;
+	
+	/** FDAW-226 3.2: the computed default of the awareness date, in the write that first makes a record EXPLOITABLE. */
+	@Autowired
+	private AwarenessDefaultService awarenessDefaultService;
+	
+	/** FDAW-226 3.4: the advisory's published date, read only by a person's change of the awareness date. */
+	@Autowired
+	@Lazy
+	private VulnerabilityRecordService vulnerabilityRecordService;
+	
+	/** FDAW-226 3.2: the only clock of the awareness date, the "today" of a person's change. */
+	private Clock clock = Clock.systemUTC();
+	
+	/** Tests only: a fixed clock for the awareness date's "today" (FDAW-226). */
+	void setClock(Clock clock) {
+		this.clock = clock;
+	}
 	
 	/**
 	 * Get VulnAnalysis entity by UUID
@@ -417,6 +461,43 @@ public class VulnAnalysisService {
 		}
 	}
 
+	/** The refusal of {@link #justificationRequiredProblem}, word for word what the finding dialog's save answers. */
+	public static final String JUSTIFICATION_REQUIRED_MESSAGE =
+			"Justification is required by organization settings for NOT_AFFECTED findings";
+	
+	/**
+	 * The org setting {@code justificationMandatory} (FDAW-211 / FDAW-175 3.2 step 7 (b)), in one place for the finding
+	 * dialog's create and update and for the release VEX import: only meaningful when the effective state is
+	 * NOT_AFFECTED (CISA expects a justification there and nowhere else). Refused when the setting is on and neither the
+	 * justification sent nor the one stored ({@code null} on a create) is present.
+	 *
+	 * @return {@link #JUSTIFICATION_REQUIRED_MESSAGE}, or null when the write is allowed
+	 */
+	public static String justificationRequiredProblem(OrganizationData org, AnalysisState state,
+			AnalysisJustification sent, AnalysisJustification stored) {
+		if (AnalysisState.NOT_AFFECTED != state || null == org
+				|| !Boolean.TRUE.equals(org.getSettingsWithDefaults().getJustificationMandatory())) {
+			return null;
+		}
+		return null == sent && null == stored ? JUSTIFICATION_REQUIRED_MESSAGE : null;
+	}
+	
+	/**
+	 * The org's VEX framework check ({@link #validateVexConstraints}) without throwing (FDAW-211 / FDAW-175 3.2 step 7
+	 * (a)): the message the write would be refused with, or null. The values are the post-merge ones the write would
+	 * validate.
+	 */
+	public String vexConstraintProblem(UUID org, AnalysisState state, AnalysisJustification justification,
+			String details, List<AnalysisResponse> responses, String recommendation, String workaround) {
+		try {
+			validateVexConstraints(resolveVexFramework(org), new VexValidationInput(state, justification, details,
+					responses, recommendation, workaround));
+			return null;
+		} catch (RelizaException e) {
+			return e.getMessage();
+		}
+	}
+	
 	/**
 	 * Resolve the active VEX compliance framework for the given organization, defaulting to
 	 * {@link VexComplianceFramework#NONE} when the org or its settings are missing/unset.
@@ -439,18 +520,100 @@ public class VulnAnalysisService {
 	}
 	
 	/**
+	 * The update plan's Out-of-cycle rule (FDAW-218 3.3) against the acceptability stored before this write (null
+	 * on a create): a refusal answers with {@link AssessmentFields#UPDATE_PLAN_OUT_OF_CYCLE} and nothing is written.
+	 */
+	private static AssessmentFields withUpdatePlanRule(AssessmentFields assessment,
+			ResidualRiskAcceptability stored) throws RelizaException {
+		try {
+			return assessment.withUpdatePlanRule(stored);
+		} catch (IllegalArgumentException e) {
+			throw new RelizaException(e.getMessage());
+		}
+	}
+	
+	/**
+	 * The concluder of a write that sends a conclusion (FDAW-220 3.4): {@link ConclusionStamps#personOf} of
+	 * {@code wu}, with a snapshot of the user's name (null when blank or not found); null for a write without a person
+	 * (an API key or automation without an actor).
+	 */
+	private ConcludedBy concluderOf(WhoUpdated wu) {
+		ConcludedBy p = ConclusionStamps.personOf(wu);
+		if (null == p) return null;
+		String name = userService.getUserData(p.user()).map(UserData::getName).filter(StringUtils::isNotBlank)
+				.orElse(null);
+		return new ConcludedBy(p.user(), name);
+	}
+	
+	/**
+	 * FDAW-222 (S0-4): refuses a write that sends any residual risk conclusion field (acceptability, rationale, risk
+	 * file reference, update plan: any non-null component of {@code sent}, a blank text included) when the record's
+	 * scope is ORG or RESOURCE_GROUP. Reads only what the write sends, never what is stored, so a write that sends
+	 * none of them (a state change, the VEX import's three-argument AssessmentFields) is allowed over a stored
+	 * organization-wide conclusion and keeps it (FDAW-216 2d).
+	 *
+	 * @throws RelizaException with {@link AssessmentFields#CONCLUSION_SCOPE_REFUSAL}
+	 */
+	static void refuseConclusionAtBroadScope(AnalysisScope scope, AssessmentFields sent) throws RelizaException {
+		if (AnalysisScope.ORG != scope && AnalysisScope.RESOURCE_GROUP != scope) return;
+		AssessmentFields fields = null == sent ? AssessmentFields.NONE : sent;
+		if (null != fields.residualRiskAcceptability() || null != fields.residualRiskRationale()
+				|| null != fields.riskFileReference() || null != fields.patchDisposition()) {
+			throw new RelizaException(AssessmentFields.CONCLUSION_SCOPE_REFUSAL);
+		}
+	}
+	
+	/**
 	 * Create a new vulnerability analysis
 	 */
 	@Transactional
 	public VulnAnalysisData createVulnAnalysis(CreateVulnAnalysisDto createDto, WhoUpdated wu) throws RelizaException {
+		return createVulnAnalysis(createDto, wu, null, null);
+	}
+	
+	/**
+	 * Create a new vulnerability analysis whose first (only) history entry records the organization-wide entry it was
+	 * confirmed from (FDAW-165 3.1); {@code confirmedFrom} null is the ordinary create. Only the confirm act passes a
+	 * provenance; no GraphQL input carries one. A confirmed entry also keeps the copied severity, so it states word
+	 * for word what the organization-wide entry stated.
+	 */
+	@Transactional
+	public VulnAnalysisData createVulnAnalysis(CreateVulnAnalysisDto createDto, WhoUpdated wu,
+			ConfirmedFrom confirmedFrom) throws RelizaException {
+		return createVulnAnalysis(createDto, wu, confirmedFrom, null);
+	}
+	
+	/**
+	 * Create a new vulnerability analysis whose first (only) history entry records the VEX statement proposal and
+	 * artifact it was imported from (FDAW-211 / FDAW-175 3.4); {@code importedFrom} null is the ordinary create. Only
+	 * {@code VexStatementProposalService.applyToVulnAnalysis} passes a provenance; no GraphQL input carries one.
+	 */
+	@Transactional
+	public VulnAnalysisData createVulnAnalysis(CreateVulnAnalysisDto createDto, WhoUpdated wu,
+			ImportedFrom importedFrom) throws RelizaException {
+		return createVulnAnalysis(createDto, wu, null, importedFrom);
+	}
+	
+	/**
+	 * The one create (FDAW-211 change 3: FDAW-165's {@link ConfirmedFrom} and the import's {@link ImportedFrom} folded
+	 * here), so a check of what a create sends lives in one place. Each provenance is set on the first history entry
+	 * when non-null; the callers pass at most one.
+	 */
+	private VulnAnalysisData createVulnAnalysis(CreateVulnAnalysisDto createDto, WhoUpdated wu,
+			ConfirmedFrom confirmedFrom, ImportedFrom importedFrom) throws RelizaException {
 		
 		// State is required on create (GraphQL schema marks it non-null; enforce defensively).
 		if (createDto.getState() == null) {
 			throw new RelizaException("Analysis state is required when creating a vulnerability analysis");
 		}
-		AssessmentFields assessment = validatedAssessment(new AssessmentFields(createDto.getDiscoveryMethod(),
-				createDto.getRiskLevel(), createDto.getControls(), createDto.getResidualRiskAcceptability(),
-				createDto.getResidualRiskRationale(), createDto.getRiskFileReference()));
+		AssessmentFields sent = new AssessmentFields(
+				createDto.getDiscoveryMethod(), createDto.getRiskLevel(), createDto.getControls(),
+				createDto.getResidualRiskAcceptability(), createDto.getResidualRiskRationale(),
+				createDto.getRiskFileReference(), createDto.getPatchDisposition());
+		// FDAW-222: the scope refusal answers first, whatever else is wrong with the write.
+		refuseConclusionAtBroadScope(createDto.getScope(), sent);
+		AssessmentFields assessment = withUpdatePlanRule(validatedAssessment(sent), null);
+		ConcludedBy concluder = assessment.sendsConclusion() ? concluderOf(wu) : null;
 		// VEX constraint validation dispatched by org-configured framework (see resolveVexFramework).
 		VexComplianceFramework framework = resolveVexFramework(createDto.getOrg());
 		validateVexConstraints(framework, new VexValidationInput(createDto.getState(),
@@ -483,11 +646,28 @@ public class VulnAnalysisService {
 				createDto.getScope(), createDto.getScopeUuid(),
 				hierarchy.release(), hierarchy.branch(), hierarchy.component(),
 				createDto.getState(), createDto.getJustification(), createDto.getDetails(),
-				createDto.getResponses(), createDto.getRecommendation(), createDto.getWorkaround(), assessment, wu);
+				createDto.getResponses(), createDto.getRecommendation(), createDto.getWorkaround(), assessment,
+				concluder, wu);
 		
 		// Set severity if provided
 		if (createDto.getSeverity() != null) {
 			vad.setSeverity(createDto.getSeverity());
+		}
+		if (null != confirmedFrom) {
+			VulnAnalysisData.AnalysisHistory first = vad.getAnalysisHistory().get(0);
+			first.setConfirmedFrom(confirmedFrom);
+			first.setSeverity(createDto.getSeverity());
+		}
+		if (null != importedFrom) {
+			vad.getAnalysisHistory().get(0).setImportedFrom(importedFrom);
+		}
+		// FDAW-226 3.6: a create that is EXPLOITABLE computes the awareness date; a confirm adds the org record's
+		if (Awareness.computesDefault(vad)) {
+			Optional<Awareness.View> orgAwareness = null == confirmedFrom || null == confirmedFrom.analysis()
+					? Optional.empty()
+					: getVulnAnalysisData(confirmedFrom.analysis())
+							.flatMap(o -> Awareness.of(o.getAnalysisHistory()));
+			vad.recordAwareness(awarenessDefaultService.defaultFor(vad, orgAwareness), null);
 		}
 		
 		VulnAnalysis va = new VulnAnalysis();
@@ -500,6 +680,7 @@ public class VulnAnalysisService {
 	/**
 	 * Update an existing vulnerability analysis with a new state (backwards-compatible overload).
 	 */
+	@Transactional
 	public VulnAnalysisData updateAnalysisState(
 			UUID analysisUuid,
 			AnalysisState newState,
@@ -515,6 +696,7 @@ public class VulnAnalysisService {
 	/**
 	 * Update an existing vulnerability analysis with a new state and CISA-VEX fields.
 	 */
+	@Transactional
 	public VulnAnalysisData updateAnalysisState(
 			UUID analysisUuid,
 			AnalysisState newState,
@@ -534,7 +716,13 @@ public class VulnAnalysisService {
 	 * Update an existing vulnerability analysis with a new state, CISA-VEX fields and the typed assessment
 	 * fields (FDAW-17 / FDAW-73 3.2): a null component keeps what is stored, an empty controls list clears
 	 * them. The typed fields are validated before anything is written.
+	 *
+	 * <p>FDAW-219 3.3 (F-3): the record is read under the row lock ({@code findByIdWriteLocked}) inside this
+	 * transaction, so an update that waited for a withdrawal ({@link #clearConclusion}) reads it and appends after it
+	 * instead of saving a stale history over it. Every public overload is {@code @Transactional}, because a shorter
+	 * one reaches this one by a self-call, which does not pass the proxy.
 	 */
+	@Transactional
 	public VulnAnalysisData updateAnalysisState(
 			UUID analysisUuid,
 			AnalysisState newState,
@@ -547,15 +735,46 @@ public class VulnAnalysisService {
 			String workaround,
 			AssessmentFields assessment,
 			WhoUpdated wu) throws RelizaException {
+		return updateAnalysisState(analysisUuid, newState, newJustification, details, findingAliases, severity,
+				responses, recommendation, workaround, assessment, (ImportedFrom) null, wu);
+	}
+	
+	/**
+	 * The innermost update (FDAW-211 change 3): {@link #updateAnalysisState(UUID, AnalysisState, AnalysisJustification,
+	 * String, List, VulnerabilitySeverity, List, String, String, AssessmentFields, WhoUpdated)} with the VEX statement
+	 * proposal and artifact the new history entry was imported from ({@code importedFrom} null: an ordinary update).
+	 * Only {@code VexStatementProposalService.applyToVulnAnalysis} passes a provenance, with the three-argument
+	 * {@link AssessmentFields} (the residual risk conclusion and the update plan are never sent, so what is stored is
+	 * kept).
+	 */
+	@Transactional
+	public VulnAnalysisData updateAnalysisState(
+			UUID analysisUuid,
+			AnalysisState newState,
+			AnalysisJustification newJustification,
+			String details,
+			List<String> findingAliases,
+			VulnerabilitySeverity severity,
+			List<AnalysisResponse> responses,
+			String recommendation,
+			String workaround,
+			AssessmentFields assessment,
+			ImportedFrom importedFrom,
+			WhoUpdated wu) throws RelizaException {
 		AssessmentFields validatedAssessment = validatedAssessment(assessment);
 		
-		Optional<VulnAnalysis> existingAnalysis = vulnAnalysisRepository.findById(analysisUuid);
+		Optional<VulnAnalysis> existingAnalysis = lockedForWrite(analysisUuid);
 		if (existingAnalysis.isEmpty()) {
 			throw new IllegalArgumentException("VulnAnalysis not found: " + analysisUuid);
 		}
 		
 		VulnAnalysis va = existingAnalysis.get();
 		VulnAnalysisData vad = VulnAnalysisData.dataFromRecord(va);
+		// FDAW-222: the stored scope (the update input carries none) against the fields as sent, before blanks are
+		// stripped; a stored organization-wide conclusion is carried forward and never read here.
+		refuseConclusionAtBroadScope(vad.getScope(), assessment);
+		validatedAssessment = withUpdatePlanRule(validatedAssessment, vad.getResidualRiskAcceptability());
+		ConcludedBy concluder = validatedAssessment.sendsConclusion() ? concluderOf(wu) : null;
 		
 		// Partial-update semantics: if caller did not supply a new state, retain the existing one
 		// so the new history entry remains semantically meaningful and top-level state stays stable.
@@ -588,8 +807,158 @@ public class VulnAnalysisService {
 		// workaround) when the corresponding argument is null and mirrors them when non-null —
 		// this covers partial updates uniformly, so no separate setSeverity() call is needed here.
 		vad.addAnalysisHistoryEntry(effectiveState, newJustification, details, severity,
-				responses, recommendation, workaround, validatedAssessment, wu);
+				responses, recommendation, workaround, validatedAssessment, concluder, wu);
+		if (null != importedFrom) {
+			vad.getAnalysisHistory().get(vad.getAnalysisHistory().size() - 1).setImportedFrom(importedFrom);
+		}
+		// FDAW-226 3.6: the write that first makes the record EXPLOITABLE computes the awareness date, once (row lock)
+		if (Awareness.computesDefault(vad)) {
+			vad.recordAwareness(awarenessDefaultService.defaultFor(vad, Optional.empty()), null);
+		}
 		
+		Map<String, Object> recordData = Utils.OM.convertValue(vad, new TypeReference<Map<String, Object>>() {});
+		VulnAnalysis savedVA = saveVulnAnalysis(va, recordData, wu);
+		return VulnAnalysisData.dataFromRecord(savedVA);
+	}
+	
+	/**
+	 * The record under the row lock, as committed (FDAW-211 round 2, T-1). The locking query waits for the lock, but
+	 * when this persistence context already holds the record (the import's match, a proposal accept's read, or a
+	 * data fetcher's read under open-in-view) Hibernate hands back that pre-lock instance and ignores the row it
+	 * selected; an update or withdrawal built on it would save a stale history over a concurrent one. The refresh
+	 * re-reads the row, which this transaction now holds. The VulnerabilityRecordService precedent.
+	 */
+	private Optional<VulnAnalysis> lockedForWrite(UUID analysisUuid) {
+		Optional<VulnAnalysis> locked = vulnAnalysisRepository.findByIdWriteLocked(analysisUuid);
+		locked.ifPresent(entityManager::refresh);
+		return locked;
+	}
+	
+	/**
+	 * Withdraws the residual risk conclusion of one analysis record (FDAW-219 3.3): clears its acceptability,
+	 * rationale, risk file reference and update plan, keeps everything else, and appends one history entry that
+	 * records the reason, the actor's uuid and a snapshot of the actor's name
+	 * ({@link VulnAnalysisData#addConclusionWithdrawalEntry}). The reason is validated before anything is read; the
+	 * record is read under the row lock, so a concurrent update waits and then appends after the withdrawal. Allowed
+	 * in every state and at every scope; the VEX framework, the org's justificationMandatory setting and the update
+	 * plan rule are not consulted, because nothing of the VEX statement changes and nothing is sent.
+	 *
+	 * @throws RelizaException when the reason is refused ({@link ConclusionWithdrawal#validatedReason}) or the record
+	 *         holds no conclusion ({@link ConclusionWithdrawal#NOTHING_TO_WITHDRAW}); nothing is written
+	 * @throws IllegalArgumentException when the record does not exist
+	 */
+	@Transactional
+	public VulnAnalysisData clearConclusion(UUID analysisUuid, String reason, UserData actor, WhoUpdated wu)
+			throws RelizaException {
+		String validReason;
+		try {
+			validReason = ConclusionWithdrawal.validatedReason(reason);
+		} catch (IllegalArgumentException e) {
+			throw new RelizaException(e.getMessage());
+		}
+		Optional<VulnAnalysis> existingAnalysis = lockedForWrite(analysisUuid);
+		if (existingAnalysis.isEmpty()) {
+			throw new IllegalArgumentException("VulnAnalysis not found: " + analysisUuid);
+		}
+		VulnAnalysis va = existingAnalysis.get();
+		VulnAnalysisData vad = VulnAnalysisData.dataFromRecord(va);
+		if (!vad.holdsResidualRiskConclusion()) {
+			throw new RelizaException(ConclusionWithdrawal.NOTHING_TO_WITHDRAW);
+		}
+		String name = actor.getName();
+		vad.addConclusionWithdrawalEntry(new ConclusionWithdrawal(validReason, actor.getUuid(),
+				StringUtils.isBlank(name) ? null : name), wu);
+		Map<String, Object> recordData = Utils.OM.convertValue(vad, new TypeReference<Map<String, Object>>() {});
+		VulnAnalysis savedVA = saveVulnAnalysis(va, recordData, wu);
+		return VulnAnalysisData.dataFromRecord(savedVA);
+	}
+	
+	/**
+	 * Changes the awareness date of one analysis record (FDAW-226 3.4): appends one history entry that restates the
+	 * newest assessment with the new date (the start of that UTC day), its source (ADVISORY_PUBLISHED when it equals
+	 * the advisory's published UTC date, else MANUAL), the reason and the actor ({@link AwarenessEdit}); the residual
+	 * risk conclusion and its FDAW-220 stamp are kept. The reason and the date are validated before anything is read;
+	 * the record is read under the row lock. Allowed in every state and at every scope.
+	 *
+	 * @throws RelizaException when the reason or date is refused ({@link Awareness#validatedReason},
+	 *         {@link Awareness#validatedDate}) or the record has no awareness date
+	 *         ({@link Awareness#NOTHING_TO_EDIT}); nothing is written
+	 * @throws IllegalArgumentException when the record does not exist
+	 */
+	@Transactional
+	public VulnAnalysisData editAwareness(UUID analysisUuid, String date, String reason, UserData actor, WhoUpdated wu)
+			throws RelizaException {
+		String validReason;
+		LocalDate validDate;
+		try {
+			validReason = Awareness.validatedReason(reason);
+			validDate = Awareness.validatedDate(date, LocalDate.now(clock.withZone(ZoneOffset.UTC)));
+		} catch (IllegalArgumentException e) {
+			throw new RelizaException(e.getMessage());
+		}
+		Optional<VulnAnalysis> existingAnalysis = lockedForWrite(analysisUuid);
+		if (existingAnalysis.isEmpty()) {
+			throw new IllegalArgumentException("VulnAnalysis not found: " + analysisUuid);
+		}
+		VulnAnalysis va = existingAnalysis.get();
+		VulnAnalysisData vad = VulnAnalysisData.dataFromRecord(va);
+		if (Awareness.of(vad.getAnalysisHistory()).isEmpty()) {
+			throw new RelizaException(Awareness.NOTHING_TO_EDIT);
+		}
+		AwarenessSource source = AwarenessSource.MANUAL;
+		if (FindingType.VULNERABILITY == vad.getFindingType() && StringUtils.isNotBlank(vad.getFindingId())) {
+			boolean advisory = vulnerabilityRecordService.getByAlias(vad.getOrg(), vad.getFindingId())
+					.map(r -> r.getPublished())
+					.map(p -> p.withZoneSameInstant(ZoneOffset.UTC).toLocalDate().equals(validDate))
+					.orElse(false);
+			if (advisory) source = AwarenessSource.ADVISORY_PUBLISHED;
+		}
+		String name = actor.getName();
+		vad.addAwarenessEntry(new Awareness.Value(Awareness.startOfDay(validDate), source, validReason),
+				new AwarenessEdit(actor.getUuid(), StringUtils.isBlank(name) ? null : name), wu);
+		Map<String, Object> recordData = Utils.OM.convertValue(vad, new TypeReference<Map<String, Object>>() {});
+		VulnAnalysis savedVA = saveVulnAnalysis(va, recordData, wu);
+		return VulnAnalysisData.dataFromRecord(savedVA);
+	}
+	
+	/**
+	 * Sets or clears the correction/CAPA reference of one analysis record (FDAW-227 3.6): appends one history entry
+	 * that restates the newest assessment with the new reference and the actor ({@link CorrectionReferenceEdit}); the
+	 * residual risk conclusion, its FDAW-220 stamp and the awareness value are kept. The value is validated before
+	 * anything is read ({@link CorrectionReference#validated}: null or blank clears); the record is read under the row
+	 * lock. A value is set only on a record whose mirror is EXPLOITABLE with the conclusion NOT_ACCEPTABLE; a stored
+	 * value can be cleared in any state.
+	 *
+	 * @throws RelizaException when the value is refused, when a value is sent for a record that is not an uncontrolled
+	 *         risk ({@link CorrectionReference#ONLY_UNCONTROLLED}) or when it equals the stored one, null included
+	 *         ({@link CorrectionReference#UNCHANGED}); nothing is written
+	 * @throws IllegalArgumentException when the record does not exist
+	 */
+	@Transactional
+	public VulnAnalysisData editCorrectionReference(UUID analysisUuid, String reference, UserData actor,
+			WhoUpdated wu) throws RelizaException {
+		String value;
+		try {
+			value = CorrectionReference.validated(reference);
+		} catch (IllegalArgumentException e) {
+			throw new RelizaException(e.getMessage());
+		}
+		Optional<VulnAnalysis> existingAnalysis = lockedForWrite(analysisUuid);
+		if (existingAnalysis.isEmpty()) {
+			throw new IllegalArgumentException("VulnAnalysis not found: " + analysisUuid);
+		}
+		VulnAnalysis va = existingAnalysis.get();
+		VulnAnalysisData vad = VulnAnalysisData.dataFromRecord(va);
+		if (null != value && !(AnalysisState.EXPLOITABLE == vad.getAnalysisState()
+				&& ResidualRiskAcceptability.NOT_ACCEPTABLE == vad.getResidualRiskAcceptability())) {
+			throw new RelizaException(CorrectionReference.ONLY_UNCONTROLLED);
+		}
+		if (Objects.equals(value, vad.getCorrectionReference())) {
+			throw new RelizaException(CorrectionReference.UNCHANGED);
+		}
+		String name = actor.getName();
+		vad.addCorrectionReferenceEntry(value,
+				new CorrectionReferenceEdit(actor.getUuid(), StringUtils.isBlank(name) ? null : name), wu);
 		Map<String, Object> recordData = Utils.OM.convertValue(vad, new TypeReference<Map<String, Object>>() {});
 		VulnAnalysis savedVA = saveVulnAnalysis(va, recordData, wu);
 		return VulnAnalysisData.dataFromRecord(savedVA);

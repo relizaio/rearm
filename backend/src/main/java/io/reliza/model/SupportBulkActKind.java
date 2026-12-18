@@ -14,6 +14,6 @@ public enum SupportBulkActKind {
 	END_OF_SUPPORT_UNKNOWN,
 	/** Hash justifications on one release SBOM head; justified keys are skipped by a selector sweep. */
 	HASH_JUSTIFICATION,
-	/** A supplier sweep over overlay rows; rows holding a supplier are skipped. */
+	/** A supplier sweep over overlay rows; components that have a supplier, entered or from a rule, are skipped. */
 	SUPPLIER
 }

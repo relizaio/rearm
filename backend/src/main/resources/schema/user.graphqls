@@ -172,12 +172,23 @@ type Query {
 	includeSupportMetadata - omitted: support metadata is included when the organization's support
 	disclosure is ENABLED. true: refused unless ENABLED. false: never included.
 	includeInternalMetadata - omitted or true: ReARM's provenance markers are kept; false: stripped.
+	includeDevClassifiedComponents - omitted or false: components the organization classified DEV (on
+	the component or by an SBOM rule) are left out of the scored document, with their nested components, and it records how many in
+	reliza:export:devClassifiedExcluded. They are out of the SBOM of TEA publications and FDA packages
+	whatever the request asks; the VDR (also a package's VDR part) and the single-artifact download list
+	them. If ReARM cannot read the classifications, nothing is left out and the server logs an error.
 	"""
 	releaseSbomScore(release: ID!, tldOnly: Boolean, ignoreDev: Boolean, structure: BomStructureType,
 		belongsTo: ArtifactBelongsToEnum, excludeCoverageTypes: [ArtifactCoverageType],
 		includeSupportMetadata: Boolean, includeInternalMetadata: Boolean,
-		excludeFileComponents: Boolean,
+		excludeFileComponents: Boolean, includeDevClassifiedComponents: Boolean,
 		profiles: [String!]!): String
+	"""
+	The fda readiness check of the release's newest versioned release SBOM for profileName (omitted: default, else
+	the first by name), run now; writes nothing. Needs ARTIFACT_DOWNLOAD on the release, as releaseSbomScore. An
+	unknown release is refused as one the caller may not read. Engine errors as for releaseSbomScore.
+	"""
+	releaseFdaCheck(release: ID!, profileName: String): ReleaseFdaCheck!
 	"""
 	Readiness score of one SBOM artifact's document as the download serves it with no optional
 	parameter (raw: the uploaded document): the scoring engine's report, verbatim, as a JSON string.
@@ -329,6 +340,10 @@ type Query {
 	getVulnAnalysisByComponent(componentUuid: ID!): [VulnAnalysisWebDto]
 	getVulnAnalysisByBranch(branchUuid: ID!): [VulnAnalysisWebDto]
 	getVulnAnalysisByRelease(releaseUuid: ID!): [VulnAnalysisWebDto]
+	"The organization-wide analyses that answer a finding of the release, as Confirm for this release shows them (FDAW-165)."
+	orgAssessmentsToConfirm(release: ID!): [OrgAssessmentToConfirm!]!
+	"FDAW-227: the findings of the release assessed as exploitable with the residual risk conclusion Not acceptable (uncontrolled risk), as the readiness row reads them."
+	uncontrolledRisksOfRelease(release: ID!): [UncontrolledRisk!]!
 	getVulnAnalysisByLocationAndFinding(org: ID!, location: String!, findingId: String!, findingType: FindingType!): [VulnAnalysisWebDto]
 	getVulnAnalysisByPerspective(perspectiveUuid: ID!): [VulnAnalysisWebDto]
 	getVexStatementProposals(org: ID!, status: ProposalStatus): [VexStatementProposalWebDto]
@@ -419,12 +434,16 @@ type Query {
 	componentSafetyClassesOfRelease(release: ID!): ComponentSafetyClasses!
 	"Whether FDA premarket is offered to the organization (FDAW-164): available on the installation and switched on by the organization (READ on the organization)."
 	fdaPremarketSwitch(org: ID!): FdaPremarketSwitch!
+	"The organization's package registry hash setting (FDAW-168): whether the installation makes the lookups available, whether the organization turned them on, and its skip patterns (READ on the organization)."
+	registryHashSettings(orgUuid: ID!): RegistryHashSettings!
 
 	# Regulatory packages and submissions (task TEA-29, submissions by TEA-35)
 	"The regulatory submissions of a release, every kind (READ on the release)."
 	submissionsOfRelease(release: ID!): [Submission!]!
 	"The regulatory submissions across a component's releases, newest act first, optionally of one kind or state (READ on the component)."
 	submissionsOfComponent(component: ID!, kind: PackageKind, state: SubmissionState): [Submission!]!
+	"Every package of the organization's releases the caller may read: one row per release and kind with its head and/or open draft, and one row per discarded draft, newest activity first. Rows of a component the caller cannot READ are left out before paging (org membership required; signed-in users only)."
+	submissionsOfOrg(org: ID!, kind: PackageKind, limit: Int = 50, offset: Int = 0): OrgSubmissionPage!
 	"A regulatory submission by its uuid; null on an edition without submissions (READ on its release)."
 	submission(uuid: ID!): Submission
 	"One version of a regulatory submission; null when it does not exist (READ on its release)."
@@ -787,7 +806,14 @@ type Query {
 		attestation: SupportAttestationFilter = ALL,
 		search: String,
 		limit: Int,
-		after: ID): ReleaseSbomComponentsPage!
+		after: ID,
+		# FDAW-22: the members of one group of releaseSupportGaps, ANDed with attestation and search; the page's
+		# total is then the group's count. Optional and additive: without it the page is unchanged.
+		gap: SupportGapFilterInput): ReleaseSbomComponentsPage!
+
+	# FDAW-22: the release's three support facts: totals, the filled count by source (each rule and version,
+	# each bulk act, one by one) and the missing count by ecosystem and namespace; RELEASE READ; nothing written.
+	releaseSupportGaps(releaseUuid: ID!): ReleaseSupportGaps!
 
 	# releaseUuid is OPTIONAL and additive: omit it for the org-wide readiness number
 	# (unchanged behaviour), pass it to scope the count to one release's own components.
@@ -903,6 +929,7 @@ type Mutation {
 	inviteUser(invitationProperties: InviteUserInput!): AdminOrganization
 	joinUserToOrganization(secret: String!): User
 	cancelInvite(org: ID!, userEmail: String!): AdminOrganization
+	"Sets a member's permissions in the organization. permissionType is the organization-wide level; left out, the member's current organization-wide level is kept. permissions is required and replaces the member's object-scoped grants; an ORGANIZATION element in it, whose object must be the organization, sets the organization-wide level, functions and approvals."
 	updateUserPermissions(orgUuid: ID!, userUuid: ID!, permissionType: PermissionType, permissions: [PermissionInput]): OrgUserData
 	updateUserName(name: String!): User
 		
@@ -1265,8 +1292,16 @@ type Mutation {
 	A JSON export with support metadata carries `reliza:support:disclosure`,
 	`reliza:support:unidentifiedComponents` and `reliza:support:unassessedComponents` in
 	metadata.properties.
+	includeDevClassifiedComponents - omitted or false: components the organization classified DEV (on
+	the component or by an SBOM rule) are left out of every media type, with their nested components; a
+	JSON document records how many in reliza:export:devClassifiedExcluded and an EXCEL workbook on an
+	About sheet; a CSV has no place for it. true: they are listed; a JSON document records how many in
+	reliza:export:devClassifiedIncluded and an EXCEL workbook on an About sheet. They are out of the SBOM
+	of TEA publications and FDA packages whatever the request asks; the VDR (also a package's VDR part)
+	and the single-artifact download list them. If ReARM cannot read the classifications, nothing is left
+	out and the server logs an error.
 	"""
-	releaseSbomExport(release: ID!, tldOnly: Boolean, ignoreDev: Boolean, structure: BomStructureType, belongsTo: ArtifactBelongsToEnum, mediaType: BomMediaType, excludeCoverageTypes: [ArtifactCoverageType], includeSupportMetadata: Boolean, includeInternalMetadata: Boolean, excludeFileComponents: Boolean): String
+	releaseSbomExport(release: ID!, tldOnly: Boolean, ignoreDev: Boolean, structure: BomStructureType, belongsTo: ArtifactBelongsToEnum, mediaType: BomMediaType, excludeCoverageTypes: [ArtifactCoverageType], includeSupportMetadata: Boolean, includeInternalMetadata: Boolean, excludeFileComponents: Boolean, includeDevClassifiedComponents: Boolean): String
 	releaseVdrExport(release: ID!, includeSuppressed: Boolean, upToDate: DateTime, targetLifecycle: ReleaseLifecycleEnum): String
 	releaseVdrExportWithApproval(release: ID!, includeSuppressed: Boolean, upToDate: DateTime, targetLifecycle: ReleaseLifecycleEnum, targetApproval: String): String
 	"""
@@ -1400,7 +1435,15 @@ type Mutation {
 
 	# Vulnerability Analysis
 	createVulnAnalysis(analysis: CreateVulnAnalysisInput!): VulnAnalysisWebDto
+	"Confirm organization-wide analyses for one release: each becomes a release analysis under the caller's name (FDAW-165)."
+	confirmOrgAssessmentsForRelease(release: ID!, confirmations: [OrgAssessmentConfirmationInput!]!): [VulnAnalysisWebDto!]!
 	updateVulnAnalysis(analysis: UpdateVulnAnalysisInput!): VulnAnalysisWebDto
+	"Withdraws the residual risk conclusion of one analysis (FDAW-219): clears the acceptability, rationale, risk file reference and update plan, keeps everything else, and adds a history entry with the reason. reason: required, at most 2048 characters."
+	clearVulnAnalysisConclusion(analysisUuid: ID!, reason: String!): VulnAnalysisWebDto
+	"Changes the awareness date of one analysis (FDAW-226): date YYYY-MM-DD (UTC), not later than today; reason required, one line, at most 512 characters. Adds a history entry; the residual risk conclusion and its stamp are kept."
+	updateVulnAnalysisAwareness(analysisUuid: ID!, date: String!, reason: String!): VulnAnalysisWebDto
+	"Sets or clears (empty or null) the correction/CAPA reference of one analysis (FDAW-227): one line, at most 512 characters; set only on an exploitable analysis with the residual risk conclusion Not acceptable. Adds a history entry."
+	updateVulnAnalysisCorrectionReference(analysisUuid: ID!, reference: String): VulnAnalysisWebDto
 	acceptVexStatementProposal(uuid: ID!, comment: String): VexStatementProposalWebDto
 	rejectVexStatementProposal(uuid: ID!, reason: String): VexStatementProposalWebDto
 	# Accepting an unmatched or ambiguous proposal needs component; a downgrade needs comment.
@@ -1412,6 +1455,13 @@ type Mutation {
 	# (an identical re-upload stages its levels again) and the pending proposals it replaced restored. Multi-select: kind REVIEWED.
 	rejectSafetyContextProposals(org: ID!, selection: SafetyContextRejectSelection!, reason: String!): SafetyContextBulkRejectResult
 	updateVexStatementProposal(uuid: ID!, updates: VexProposalUpdateInput!): VexStatementProposalWebDto
+	"Parses and matches a VEX against the release's findings, one row per finding (FDAW-211). Writes nothing."
+	previewReleaseVexImport(release: ID!, file: Upload!, scope: AnalysisScope, issuerClass: IssuerClass,
+		discoveryMethod: DiscoveryMethod): ReleaseVexImportPreview
+	"Stores the VEX on the release and applies the selected rows of its preview (FDAW-211)."
+	applyReleaseVexImport(release: ID!, file: Upload!, scope: AnalysisScope!, issuerClass: IssuerClass,
+		discoveryMethod: DiscoveryMethod!, mode: ImportMode!, documentDigest: String!,
+		rows: [ReleaseVexImportRowRef!]!): ReleaseVexImportResult
 	attestMitigation(uuid: ID!, evidence: String!): MitigationAttestationWebDto
 	waiveMitigation(uuid: ID!, reason: String!): MitigationAttestationWebDto
 
@@ -1453,6 +1503,10 @@ type Mutation {
 	declareComponentSafetyClass(component: ID!, declaration: SafetyClassDeclarationInput!): ComponentSafetyClasses!
 	"Switch FDA premarket on or off for the organization (ADMIN on the organization). On is refused while the installation does not make it available."
 	setFdaPremarketSwitch(org: ID!, on: Boolean!): FdaPremarketSwitch!
+	"Turn the package registry hash lookups on or off for the organization and set its skip patterns (ADMIN on the organization). On is refused while the installation does not make them available; at most 100 patterns, each trimmed, not blank, at most 256 characters, with no control or format character."
+	setRegistryHashSettings(orgUuid: ID!, enabled: Boolean!, skipPatterns: [String!]!): RegistryHashSettings!
+	"Queue a package registry lookup for each eligible hashless component of a head's latest version, and re-queue its NOT_FOUND and FAILED lookups (COMPONENT WRITE on the head's release's component; an absent, foreign or unauthorized head reads release SBOM not found). Refused while the lookups are not on for the organization. Answers the hashless list as releaseSbomHashlessComponents does; waits for no fetch."
+	lookUpRegistryHashes(releaseSbom: ID!): [ReleaseSbomHashlessComponent!]!
 	"Remove the package settings of a kind at a scope; answers whether one existed (ADMIN on the scope's object)."
 	deletePackageSettings(org: ID!, scope: SettingsScope!, object: ID, kind: PackageKind!): Boolean!
 	"Start the draft of a release's next version of a kind, with a reason; replaces names the FINAL or SENT version it replaces, of a release of the same component (READ_WRITE on the release's component)."
@@ -1467,6 +1521,10 @@ type Mutation {
 	rebuildDraft(draft: ID!): SubmissionActResult!
 	"Return a draft awaiting confirmation to editing, with a reason; the held confirmation is dropped (READ_WRITE on the component)."
 	returnDraftToEditing(draft: ID!, reason: String!): SubmissionActResult!
+	"Change the reason category and text of a draft while it is editing, under the rules of Start; one Draft reason changed act keeps the earlier reason; expectedRevision refuses when the draft moved (READ_WRITE on the component)."
+	changeDraftReason(draft: ID!, expectedRevision: Int!, reasonCategory: NewVersionReason!, reasonText: String): SubmissionActResult!
+	"Set or clear the FDA documentation level of a draft while it is editing (null clears it); one Documentation level changed act keeps the earlier level; expectedRevision refuses when the draft moved (READ_WRITE on the component)."
+	changeDraftDocumentationLevel(draft: ID!, expectedRevision: Int!, documentationLevel: FdaDocumentationLevel): SubmissionActResult!
 	"Cancel a FINAL version with a reason: a CANCEL act, the version becomes CANCELLED; every version and document is kept; refused NOT_FINAL on any other state (READ_WRITE on the component)."
 	cancelSubmission(submission: ID!, reason: String!): SubmissionActResult!
 	"Record the latest version, which must be FINAL, as sent to FDA on the declared date (READ_WRITE on the component)."
@@ -1800,7 +1858,10 @@ type Mutation {
 	setSbomComponentSupport(sbomComponentUuid: ID!, levelOfSupport: LevelOfSupport, justification: String, assessedAt: String, state: SupportState, endOfGuaranteedSupportDate: String, endOfSupportDate: String, endOfLifeDate: String, supportNotes: String, supportParty: SupportParty, clearMilestones: [SupportMilestoneType!], reason: String, endOfSupportUnknown: JustifiedUnknownInput, clearEndOfSupportUnknown: Boolean): SbomComponent
 	# The manual supplier and licence of a component; ORGANIZATION WRITE on the component's organization.
 	setSbomComponentOverlay(sbomComponentUuid: ID!, overlay: SbomComponentOverlayInput!, reason: String): SbomComponent!
-	# A supplier written on the selector's components that hold none, recorded as one bulk act.
+	# A person's supplier on the selector's components in one release that have no supplier from a person or a rule,
+	# recorded as one bulk act. It is set on each component for the organization (every release that holds it) and
+	# replaces the SBOM's supplier. releaseUuid is required: without it the call is refused; a standing
+	# organization-wide supplier is a SUPPLIER rule, which only fills where the SBOM states none.
 	bulkSetSbomComponentSupplierBySelector(orgUuid: ID!, selector: SupportBulkSelectorInput!, releaseUuid: ID, supplier: String!, reason: String): SbomComponentSupportBulkResponse!
 	# Describes a keyless node of the release's merged document; RELEASE READ, then ORGANIZATION WRITE.
 	# ReARM mints the key from the name and version.
@@ -2124,6 +2185,99 @@ type AnalysisHistoryWebDto {
 	residualRiskAcceptability: ResidualRiskAcceptability
 	residualRiskRationale: String
 	riskFileReference: String
+	patchDisposition: PatchDisposition
+	"The VEX artifact this entry was imported from (FDAW-211); null on an entry not written by a VEX import."
+	importedFromArtifact: ID
+	"The VEX statement proposal this entry was imported from (FDAW-211); null on an entry not written by a VEX import."
+	importedFromProposal: ID
+	conclusionWithdrawal: ConclusionWithdrawal
+	"The stored concluder of this entry's residual risk conclusion (FDAW-220); null before FDAW-220 or without one."
+	concludedBy: ConcludedBy
+	"The stored instant of this entry's residual risk conclusion, RFC 3339 in UTC (FDAW-220); null before FDAW-220 or without one."
+	concludedAt: String
+	"The stored awareness date of this entry, RFC 3339 in UTC (FDAW-226); null before FDAW-226 or before the finding was first recorded as exploitable."
+	awarenessAt: String
+	awarenessSource: AwarenessSource
+	awarenessReason: String
+	"Who changed the awareness date on this entry (FDAW-226); null on every other entry."
+	awarenessEdit: AwarenessEdit
+	"The correction/CAPA reference this entry holds (FDAW-227); null when none is stored."
+	correctionReference: String
+	"Who set or cleared the correction/CAPA reference on this entry (FDAW-227); null on every other entry."
+	correctionReferenceEdit: CorrectionReferenceEdit
+}
+
+"Where an awareness date came from (FDAW-226)."
+enum AwarenessSource {
+	FIRST_ATTRIBUTED
+	SUPPLIER_VEX_RECEIVED
+	OWN_VEX_RECEIVED
+	FIRST_RECORDED
+	ADVISORY_PUBLISHED
+	MANUAL
+	LEGACY_ESTIMATED
+}
+
+"The correction/CAPA reference of an analysis (FDAW-227): the value, and who set it and when (RFC 3339 in UTC)."
+type CorrectionReferenceRecord {
+	reference: String!
+	setByName: String
+	setAt: String!
+}
+
+"Who set or cleared a correction/CAPA reference (FDAW-227): the user and a snapshot of the name at that time."
+type CorrectionReferenceEdit {
+	editedBy: ID
+	editedByName: String
+}
+
+"Who changed an awareness date (FDAW-226): the user and a snapshot of the name at that time."
+type AwarenessEdit {
+	editedBy: ID
+	editedByName: String
+}
+
+"The date the organization became aware of the finding (FDAW-226): computed once when the finding was first recorded as exploitable, or changed by a person with a reason. derived: estimated from the history for a finding recorded as exploitable before ReARM stored the date."
+type AwarenessRecord {
+	at: String!
+	source: AwarenessSource!
+	reason: String
+	derived: Boolean!
+	"The date ReARM first set, before any change by a person; null only when that is unknown."
+	firstSeenAt: String
+	firstSeenSource: AwarenessSource
+	laterThanFirstSeen: Boolean!
+}
+
+"Who recorded or confirmed a residual risk conclusion (FDAW-220): the user and a snapshot of the name at that time."
+type ConcludedBy {
+	user: ID
+	name: String
+}
+
+"Who concluded, as a kind (FDAW-220): a user, an API key, automation, or not known."
+enum ConcluderKind {
+	USER
+	API_KEY
+	AUTOMATED
+	UNKNOWN
+}
+
+"The record of a residual risk conclusion (FDAW-220): who and when, derived from the history for a conclusion recorded before ReARM stored it, and whether it must be confirmed because the finding became exploitable again after it was recorded."
+type ConclusionRecord {
+	"Null when no user concluded (an API key or automation; see concludedByKind)."
+	concludedBy: ConcludedBy
+	concludedByKind: ConcluderKind!
+	concludedAt: String!
+	derived: Boolean!
+	reconfirmationNeeded: Boolean!
+}
+
+"The withdrawal a history entry records (FDAW-219)."
+type ConclusionWithdrawal {
+	reason: String!
+	withdrawnBy: ID
+	withdrawnByName: String
 }
 
 "One risk control of an assessment: its kind and a one-line description."
@@ -2618,6 +2772,41 @@ input CreateApiKeyGroupInput {
 	kind: ApiKeyGroupKind
 }
 
+"An organization-wide analysis that answers a finding of a release, as Confirm for this release shows it (FDAW-165)."
+type OrgAssessmentToConfirm {
+	orgAnalysis: ID!
+	"The createdDate of the entry shown, ISO-8601; send it back unchanged."
+	entryAt: String!
+	vulnId: String!
+	purl: String!
+	state: AnalysisState
+	justification: AnalysisJustification
+	details: String
+	analyst: String!
+	assessedAt: String!
+	"False when the assessment has a gap; such an entry cannot be confirmed."
+	complete: Boolean!
+}
+
+"FDAW-227 3.5: one finding of a release recorded as an uncontrolled risk: the analysis that answers for it, the finding's key and its awareness date at that analysis's entry."
+type UncontrolledRisk {
+	analysis: ID!
+	findingId: String!
+	location: String
+	"The awareness date, RFC 3339 in UTC; null when none can be read."
+	awarenessAt: String
+	awarenessSource: AwarenessSource
+	"True when the awareness date is estimated from the analysis history (FDAW-226)."
+	awarenessDerived: Boolean!
+	"The correction/CAPA reference the analysis stores (FDAW-227 3.6); null when none is stored."
+	correctionReference: String
+}
+
+input OrgAssessmentConfirmationInput {
+	orgAnalysis: ID!
+	entryAt: String!
+}
+
 input CreateVulnAnalysisInput {
 	org: ID!
 	location: String!
@@ -2642,6 +2831,8 @@ input CreateVulnAnalysisInput {
 	residualRiskAcceptability: ResidualRiskAcceptability
 	residualRiskRationale: String
 	riskFileReference: String
+	"Null keeps the stored update plan. With a Not acceptable residual risk conclusion (sent or stored) only OUT_OF_CYCLE is accepted, and a Not acceptable conclusion sent without an update plan stores OUT_OF_CYCLE."
+	patchDisposition: PatchDisposition
 }
 
 """Bounded CVE search response -- components built from the shownReleases newest matches."""
@@ -3670,15 +3861,14 @@ input MedicalDeviceSetupInput {
 	clearDeviceSupportWindow: Boolean
 	"Question 2: whether this product prepares FDA premarket submissions; ENABLED on a product also includes the device support statement unless the product's row already stores a choice for that part; null leaves the product's package settings alone"
 	fdaPremarket: PackageKindState
-	"Customize: the SBOM profile the product's FDA package names; null means the organization's"
-	fdaSbomProfile: String
+	"Customize: the SBOM recipe (an SBOM profile name) the product's FDA package names; null means the organization's"
+	sbomRecipe: String
 	expectedRevision: Int
 }
 
 """The steps of a Medical device setup save, in the order the save takes them."""
 enum MedicalDeviceSetupStep {
 	ORG_SUPPORT_EXPORT
-	ORG_FDA_PROFILE
 	ORG_PACKAGE_SETTINGS
 	PRODUCT_PACKAGE_SETTINGS
 	DEVICE_ANSWERS
@@ -3692,8 +3882,8 @@ enum MedicalDeviceSetupOutcome {
 	NOT_REQUESTED
 }
 
-"""Whether a profile named fda resolves at the organization, and whether it includes support metadata."""
-enum MedicalDeviceProfileStatus {
+"""Whether the package kind's default SBOM recipe resolves at the organization, and whether it includes support metadata."""
+enum MedicalDeviceRecipeStatus {
 	ABSENT
 	INCLUDES_SUPPORT
 	EXCLUDES_SUPPORT
@@ -3708,8 +3898,8 @@ type MedicalDeviceSetupStepResult {
 
 type MedicalDeviceSetupStatus {
 	supportExport: SupportInjectionSetting!
-	"ABSENT: no profile named fda resolves at the organization; else whether it includes support metadata"
-	fdaProfile: MedicalDeviceProfileStatus!
+	"ABSENT: the kind's default SBOM recipe does not resolve at the organization; else whether it includes support metadata"
+	recipeStatus: MedicalDeviceRecipeStatus!
 	"The SBOM profile the organization's FDA_PREMARKET package settings resolve (the built-in default when no row)"
 	orgPackageProfile: String!
 	"The product's own FDA_PREMARKET row, null when it inherits"
@@ -4746,6 +4936,18 @@ type ReleaseSbomComponent {
 	fixTargets: [ComponentFixTargets!]
 	"The vulnerability ids of this component's findings that its latest version (component.latestVersion) fixes: those whose Vulnerability.latestFix is FIXES. Null when the component has no latest version, outside the release component queries, or when a vulnerability record read failed; empty when it fixes none"
 	latestFixes: [String!]
+	"What the release's own merged SBOM states for this component before ReARM's overlays apply: the values of the nodes that resolve to its row. Resolved from the release's document, read once per request: select it for the one component an editor opens, through getReleaseSbomComponentGraph. Gated as the parent query (RELEASE READ). Null outside the release component queries, or when the document read failed"
+	documentValues: ComponentDocumentValues
+}
+
+"The distinct values the nodes of a release's merged SBOM state for one row, in document order; a list is empty when the nodes state none"
+type ComponentDocumentValues {
+	"Each licence as its SPDX id, name or expression, as the node states it"
+	licences: [String!]!
+	"Each supplier's name"
+	suppliers: [String!]!
+	"Each description's text"
+	descriptions: [String!]!
 }
 
 type ReleaseSbomComponentsPage {
@@ -4899,6 +5101,8 @@ type SbomComponent {
 	assessmentSource: SupportSource
 	# The bulk act (SupportBulkAct.uuid) that wrote the level, when a sweep did.
 	supportBulkAct: ID
+	# The SUPPORT rule and version whose pass wrote the level, when a rule did; its name is the one the rule had then.
+	supportRule: OverlayRuleRef
 	# Why no end-of-support date can be given, when that is recorded instead of a date.
 	endOfSupportUnknown: JustifiedUnknown
 	# The manufacturer's stated basis for the claim -- what they checked and what they found.
@@ -5384,6 +5588,130 @@ enum SourceFormat {
 	CDX_VEX
 }
 
+# The release VEX import (FDAW-211 / FDAW-175 3.1). A row is identified by (statementIndex, findingKey): the
+# statement's 0-based position in the document and the finding's analysis key, an opaque string.
+input ReleaseVexImportRowRef { statementIndex: Int!, findingKey: String! }
+
+type ReleaseVexImportPreview {
+	"sha256 hex of the uploaded bytes; apply must send it back."
+	documentDigest: String!
+	format: SourceFormat!
+	statementsTotal: Int!
+	boundExceeded: Boolean!
+	errorMessages: [String!]!
+	rows: [ReleaseVexImportRow!]!
+	unmatched: [ReleaseVexImportUnmatched!]!
+}
+
+type ReleaseVexImportRow {
+	statementIndex: Int!
+	statementHash: String!
+	findingKey: String!
+	findingId: String!
+	findingPurl: String!
+	"The id the statement names; differs from findingId when matched by an alias."
+	statementFindingId: String!
+	"The reference that matched."
+	productRef: String!
+	"The OpenVEX product above a subcomponent."
+	topProduct: String
+	findingSeverity: VulnerabilitySeverity
+	knownExploited: Boolean!
+	"The record that answers for the finding today; null when none."
+	current: ReleaseVexImportCurrent
+	state: AnalysisState!
+	justification: AnalysisJustification
+	"Cut at 2048 characters (detailsTruncated); null when the row is refused for it."
+	details: String
+	detailsTruncated: Boolean!
+	"ReARM's typed assessment summary was taken off the details."
+	detailsSuffixRemoved: Boolean!
+	severity: VulnerabilitySeverity
+	severityFrom: ReleaseVexImportSeveritySource!
+	responses: [AnalysisResponse!]!
+	recommendation: String
+	workaround: String
+	discoveryMethod: DiscoveryMethod
+	discoveryMethodFrom: ReleaseVexImportMethodSource!
+	"From a SELF statement only, else null (keep what is stored)."
+	riskLevel: RiskLevel
+	"From a SELF statement only, else null (keep what is stored)."
+	controls: [RiskControl!]
+	targetScope: AnalysisScope!
+	"For mode AUTO_ACCEPT; AUTO_ACCEPT or STAGE, never REJECT."
+	verdict: TrustAction!
+	"Null, or ImportDemotionReason names joined with ';' (one name today)."
+	demotionReason: String
+	needsAttestation: Boolean!
+	"The check that would refuse this row, else null; null on a superseded row, which is not checked."
+	refusal: String
+	"The statementIndex of the statement that wins this finding key."
+	supersededBy: Int
+	"The narrower record that keeps answering after apply; null on a superseded row."
+	shadowedBy: AnalysisScope
+	"Empty on a superseded row."
+	gaps: [AssessmentGap!]!
+	change: ReleaseVexImportChange!
+	translationNotes: [String!]!
+}
+
+type ReleaseVexImportCurrent {
+	analysis: ID!
+	scope: AnalysisScope!
+	state: AnalysisState!
+	justification: AnalysisJustification
+	discoveryMethod: DiscoveryMethod
+}
+
+type ReleaseVexImportUnmatched {
+	statementIndex: Int!
+	findingId: String
+	reason: ReleaseVexImportUnmatchedReason!
+	message: String
+	references: [ReleaseVexImportUnmatchedRef!]!
+}
+
+type ReleaseVexImportUnmatchedRef {
+	productRef: String
+	topProduct: String
+	reason: ReleaseVexImportRefReason!
+	packageHasOtherFindings: Boolean!
+}
+
+type ReleaseVexImportResult {
+	artifact: ID!
+	"Rows whose analysis was written now."
+	applied: Int!
+	"Rows staged for review."
+	staged: Int!
+	"Rows accepted whose analysis waits for a mitigation attestation."
+	attestationsDeferred: Int!
+	errored: Int!
+	"Rows asked for that apply did not write, with the reason."
+	skipped: [ReleaseVexImportSkip!]!
+	errorMessages: [String!]!
+}
+
+type ReleaseVexImportSkip {
+	statementIndex: Int!
+	findingKey: String!
+	reason: ReleaseVexImportSkipReason!
+	"The refusal text when reason is REFUSED, else null."
+	message: String
+}
+
+enum ReleaseVexImportSeveritySource { STATEMENT ANALYSIS FINDING RECORD NONE }
+enum ReleaseVexImportMethodSource { STATEMENT IMPORT NONE }
+enum ReleaseVexImportChange { NEW CHANGES SAME }
+enum ReleaseVexImportUnmatchedReason { INVALID_STATEMENT NO_ANALYSIS NO_REFERENCE_MATCHED }
+enum ReleaseVexImportRefReason { NO_REFERENCE NO_PRODUCT_PURL BOM_LINK RELEASE_ITSELF OTHER_RELEASE
+	PRODUCT_WITHOUT_VERSION NO_MATCHING_FINDING }
+enum ReleaseVexImportSkipReason { CHANGED_SINCE_PREVIEW REFUSED }
+enum TrustAction { AUTO_ACCEPT STAGE REJECT }
+enum AssessmentGap { NO_PACKAGE_IDENTIFIER NO_ASSESSMENT IN_TRIAGE DISCOVERY_METHOD JUSTIFICATION_OR_EXPLANATION
+	EXPLANATION RISK_LEVEL CONTROLS CONTROLS_NOT_IN_PLACE RESPONSE RESIDUAL_RISK_ACCEPTABILITY RESIDUAL_RISK_RATIONALE
+	UPDATE_PLAN CONCLUSION_NOT_RECONFIRMED }
+
 type SshKey {
 	uuid: ID
 	name: String
@@ -5428,7 +5756,7 @@ enum SupportBulkActKind {
 	END_OF_SUPPORT_UNKNOWN
 	# Hash justifications on one release SBOM head; a justified key is skipped by a selector sweep.
 	HASH_JUSTIFICATION
-	# A supplier sweep over overlay rows; rows holding a supplier are skipped.
+	# A supplier sweep over overlay rows; components that have a supplier, entered or from a rule, are skipped.
 	SUPPLIER
 }
 
@@ -5444,11 +5772,22 @@ enum OverlayProvenance {
 	RULE
 }
 
-# What an overlay rule sets. SUPPORT writes the component's level of support (its support row), never
-# the overlay row.
+# What an overlay rule sets. SUPPLIER and CLASSIFICATION write the overlay RULE row; SUPPORT writes the
+# component's level of support (its support row), never the overlay row.
 enum OverlayRuleField {
 	SUPPLIER
+	CLASSIFICATION
 	SUPPORT
+}
+
+# a component a person or a rule declared a development tool (DEV) or shipped code (RUNTIME); DEV ones are left out of
+# a release SBOM export (every media type) or score unless includeDevClassifiedComponents is true, and out of the SBOM
+# of TEA publications and FDA packages whatever the request asks; the VDR (also a package's VDR part) and the
+# single-artifact download list them; if ReARM cannot read the classifications, nothing is left out and the server
+# logs an error
+enum ComponentClassification {
+	DEV
+	RUNTIME
 }
 
 enum OverlayRuleStatus {
@@ -5466,8 +5805,8 @@ enum OverlayRuleMatcherForm {
 	NAME
 }
 
-# The rule and version a value of a RULE overlay row came from; on an overlay its field is SUPPLIER, never
-# SUPPORT.
+# The rule and version a value of a RULE overlay row came from; on an overlay row's ref its field is SUPPLIER or
+# CLASSIFICATION, never SUPPORT; on a component's supportRule it is always SUPPORT.
 type OverlayRuleRef {
 	field: OverlayRuleField!
 	rule: ID!
@@ -5498,6 +5837,8 @@ type SbomOverlayRule {
 	levelOfSupport: LevelOfSupport
 	justification: String
 	endOfSupportUnknown: JustifiedUnknown
+	# CLASSIFICATION rules only
+	classification: ComponentClassification
 	lastUpdatedBy: ID
 	lastUpdatedByName: String
 	lastUpdatedDate: String
@@ -5520,10 +5861,13 @@ input SbomOverlayRuleInput {
 	levelOfSupport: LevelOfSupport
 	justification: String
 	endOfSupportUnknown: JustifiedUnknownInput
+	# CLASSIFICATION only: required
+	classification: ComponentClassification
 }
 
-# The manual fills of one component key, written into the export only where the uploaded value is
-# empty. origin stays in ReARM and is never exported.
+# The overlay of one component key. A MANUAL row's supplier, licence and description replace the
+# SBOM's in every document ReARM produces; a RULE row's supplier is written only where the SBOM states
+# none (FDAW-266 D-2). origin stays in ReARM and is never exported.
 type SbomComponentOverlay {
 	uuid: ID!
 	kind: OverlayKind!
@@ -5539,6 +5883,8 @@ type SbomComponentOverlay {
 	assertedByName: String
 	assertedAt: String
 	supplierBulkAct: ID
+	# DEV or RUNTIME; DEV components are left out of a release SBOM export or score unless includeDevClassifiedComponents is true, and out of the SBOM of TEA publications and FDA packages whatever the request asks; the VDR (also a package's VDR part) and the single-artifact download list them; if ReARM cannot read the classifications, nothing is left out and the server logs an error
+	classification: ComponentClassification
 	# The rules a RULE row's values came from; null on a MANUAL row.
 	rules: [OverlayRuleRef!]
 }
@@ -5549,6 +5895,8 @@ input SbomComponentOverlayInput {
 	licence: String
 	description: String
 	origin: String
+	# null leaves it, "" clears it, DEV or RUNTIME sets it
+	classification: String
 }
 
 # A keyless node of a release's merged document, one per normalised name and version.
@@ -5564,6 +5912,9 @@ type VendoredComponent {
 	refusal: String
 	overlay: SbomComponentOverlay
 	component: SbomComponent
+	# What the release's merged SBOM states for the nodes that fold to this row, before ReARM's overlays apply.
+	# Filled by releaseUnidentifiedComponents only (RELEASE READ); null in the describeVendoredComponent answer.
+	documentValues: ComponentDocumentValues
 }
 
 enum SupportBulkSelectorForm {
@@ -5610,6 +5961,31 @@ type ReleaseSbomHashlessComponent {
 	name: String
 	version: String
 	justification: JustifiedUnknown
+	# The package registry lookup of this component (FDAW-168).
+	registryHash: RegistryHashLookup!
+}
+
+# The state of a component's package registry hash lookup (FDAW-168 3.7): OFF while the installation or the
+# organization has the lookups off; NOT_APPLICABLE when the component is not looked up; NOT_REQUESTED when no
+# lookup was queued; else the cache's state.
+enum RegistryHashState { NOT_APPLICABLE, OFF, NOT_REQUESTED, PENDING, FOUND, NOT_FOUND, AMBIGUOUS, TOO_LARGE, MISMATCH, FAILED }
+
+# One component's package registry lookup. registry, file and fetchedAt only when FOUND; detail is a fixed
+# sentence per state, never text a registry sent.
+type RegistryHashLookup {
+	state: RegistryHashState!
+	registry: String
+	file: String
+	fetchedAt: String
+	detail: String!
+}
+
+# The package registry hash setting of an organization (FDAW-168 3.7).
+type RegistryHashSettings {
+	# The installation makes the lookups available (a deployment property no API writes).
+	available: Boolean!
+	enabled: Boolean!
+	skipPatterns: [String!]!
 }
 
 type ReleaseSbomJustifications {
@@ -5629,6 +6005,99 @@ type ReleaseSbomHashJustification {
 	assertedBy: ID
 	assertedByName: String
 	assertedAt: String
+}
+
+# FDAW-22 gap editor. The three facts, in the order releaseSupportGaps serves them.
+enum SupportGapFact { SUPPORT_DATA END_OF_SUPPORT SUPPLIER }
+# How a group got (or lacks) its fact: four sources, END_OF_SUPPORT's withdrawn bucket, the dev share, missing.
+enum SupportGapGroupKind { RULE BULK MANUAL STATED WITHDRAWN MISSING_DEV MISSING }
+enum SupportGapBasis { DATE UNKNOWN }
+enum SupportGapNamespaceForm { TYPE NAMESPACE NO_NAMESPACE }
+enum SupportGapRuleState { CURRENT APPLYING OLDER_VERSION DISABLED }
+
+# The rule of a RULE group: its current name (null when it does not resolve), the version the rows were written at.
+type SupportGapRuleRef {
+	uuid: ID!
+	name: String
+	version: Int!
+	state: SupportGapRuleState!
+	# the rule's version now; null when the rule no longer exists
+	currentVersion: Int
+}
+
+# The bulk act of a BULK group. No release, counts or list hash: those describe the act across the organization.
+type SupportGapBulkActRef {
+	uuid: ID!
+	kind: SupportBulkActKind!
+	# EXPLICIT, TYPE or NAMESPACE
+	form: String!
+	# decoded; null for EXPLICIT
+	type: String
+	namespace: String
+	assertedByName: String
+	assertedDate: String
+}
+
+type SupportGapGroup {
+	kind: SupportGapGroupKind!
+	count: Int!
+	# RULE only
+	rule: SupportGapRuleRef
+	# BULK only
+	bulkAct: SupportGapBulkActRef
+	# END_OF_SUPPORT filled and WITHDRAWN groups only
+	basis: SupportGapBasis
+	# basis UNKNOWN only
+	reason: JustifiedUnknownReason
+	# MISSING only
+	namespaceForm: SupportGapNamespaceForm
+	# MISSING only; null = not a package URL
+	type: String
+	# NAMESPACE only, decoded
+	namespace: String
+	# NAMESPACE only, the stored spelling the filter takes back
+	namespaceKey: String
+}
+
+type SupportGapFactSummary {
+	fact: SupportGapFact!
+	total: Int!
+	filled: Int!
+	missing: Int!
+	missingDev: Int!
+	# END_OF_SUPPORT only; 0 otherwise
+	withdrawn: Int!
+	sources: [SupportGapGroup!]!
+	sourcesTruncated: Boolean!
+	sourcesRest: Int!
+	# END_OF_SUPPORT only, by basis; empty otherwise
+	withdrawnGroups: [SupportGapGroup!]!
+	missingByType: [SupportGapGroup!]!
+	missingByTypeTruncated: Boolean!
+	missingByNamespace: [SupportGapGroup!]!
+	missingByNamespaceTruncated: Boolean!
+	missingByNamespaceRest: Int!
+	missingByNamespaceRestGroups: Int!
+}
+
+# In SupportGapFact order.
+type ReleaseSupportGaps {
+	release: ID!
+	facts: [SupportGapFactSummary!]!
+}
+
+# The members of exactly one group: each member is required or refused for the kind, never "any".
+input SupportGapFilterInput {
+	fact: SupportGapFact!
+	kind: SupportGapGroupKind!
+	rule: ID
+	ruleVersion: Int
+	bulkAct: ID
+	basis: SupportGapBasis
+	reason: JustifiedUnknownReason
+	namespaceForm: SupportGapNamespaceForm
+	type: String
+	namespaceKey: String
 }
 
 # The insert-only receipt of one bulk support call.
@@ -5664,7 +6133,7 @@ enum SupportBulkOutcome {
 	# Skipped by an end-of-support sweep: the component already holds an end-of-support date or
 	# justified unknown
 	SKIPPED_HAS_END_OF_SUPPORT
-	# Skipped by a supplier sweep: the component already holds a supplier overlay
+	# Skipped by a supplier sweep: the component already has a supplier, entered or from a rule
 	SKIPPED_HAS_SUPPLIER
 	# This component's write was rejected; `message` says why. The batch continued.
 	FAILED
@@ -6066,6 +6535,8 @@ input UpdateVulnAnalysisInput {
 	residualRiskAcceptability: ResidualRiskAcceptability
 	residualRiskRationale: String
 	riskFileReference: String
+	"Null keeps the stored update plan. With a Not acceptable residual risk conclusion (sent or stored) only OUT_OF_CYCLE is accepted, and a Not acceptable conclusion sent without an update plan stores OUT_OF_CYCLE."
+	patchDisposition: PatchDisposition
 }
 
 type User {
@@ -6274,6 +6745,8 @@ input VexProposalUpdateInput {
 	responses: [AnalysisResponse!]
 	recommendation: String
 	workaround: String
+	"The discovery method the accept writes (FDAW-211); left out keeps the proposal's."
+	discoveryMethod: DiscoveryMethod
 }
 
 type VexStatementProposalWebDto {
@@ -6299,6 +6772,12 @@ type VexStatementProposalWebDto {
 	responses: [AnalysisResponse!]
 	recommendation: String
 	workaround: String
+	"The discovery method the accept writes (FDAW-211); null keeps what is stored."
+	discoveryMethod: DiscoveryMethod
+	"The risk level the accept writes, from a SELF statement only (FDAW-211); null keeps what is stored."
+	riskLevel: RiskLevel
+	"The risk controls the accept writes, from a SELF statement only (FDAW-211); null keeps what is stored."
+	controls: [RiskControl!]
 	status: ProposalStatus!
 	statusReason: String
 	targetVulnAnalysis: ID
@@ -6713,6 +7192,13 @@ type VulnAnalysisWebDto {
 	residualRiskAcceptability: ResidualRiskAcceptability
 	residualRiskRationale: String
 	riskFileReference: String
+	patchDisposition: PatchDisposition
+	"Null when the record holds no residual risk conclusion (FDAW-220)."
+	conclusionRecord: ConclusionRecord
+	"Null when the finding has never been recorded as exploitable (FDAW-226)."
+	awareness: AwarenessRecord
+	"FDAW-227: null when none is stored."
+	correctionReference: CorrectionReferenceRecord
 }
 
 type VulnerabilityAlias {

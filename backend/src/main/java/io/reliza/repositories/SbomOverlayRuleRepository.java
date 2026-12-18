@@ -3,6 +3,7 @@
 */
 package io.reliza.repositories;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -20,6 +21,9 @@ import io.reliza.model.SbomOverlayRule;
 public interface SbomOverlayRuleRepository extends CrudRepository<SbomOverlayRule, UUID> {
 
 	List<SbomOverlayRule> findByOrgAndStatus(UUID org, OverlayRuleStatus status);
+
+	/** The organisation's rules among {@code uuids} (FDAW-22 3.3 item 5): a uuid of another organisation reads nothing. */
+	List<SbomOverlayRule> findByOrgAndUuidIn(UUID org, Collection<UUID> uuids);
 
 	long countByOrgAndStatus(UUID org, OverlayRuleStatus status);
 

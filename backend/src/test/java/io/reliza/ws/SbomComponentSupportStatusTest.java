@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import java.time.LocalDate;
 import java.util.EnumMap;
 import java.util.Map;
+import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 
@@ -64,6 +65,23 @@ class SbomComponentSupportStatusTest {
 
 	/** A date in the past, so a live derivation would unambiguously say END_OF_SUPPORT. */
 	private static final LocalDate PAST_EOS = LocalDate.of(2020, 1, 1);
+
+	/** FDAW-21 row 27: a rule-written level serves its rule as supportRule; a MANUAL row serves null. */
+	@Test
+	void theRuleThatWroteTheLevelIsServed() {
+		UUID ruleId = UUID.randomUUID();
+		SupportData ruled = new SupportData(LevelOfSupport.ACTIVELY_MAINTAINED, SupportState.ATTESTED, null,
+				SupportSource.RULE, ASSESSED_AT, null, null, null, null, null,
+				new io.reliza.model.OverlayRuleRef(io.reliza.model.OverlayRuleField.SUPPORT, ruleId, 4, "npm maintained"));
+		Map<String, Object> expected = new java.util.LinkedHashMap<>();
+		expected.put("field", "SUPPORT");
+		expected.put("rule", ruleId);
+		expected.put("version", 4);
+		expected.put("name", "npm maintained");
+		assertEquals(expected, dto(ruled).get("supportRule"));
+		assertNull(dto(support(SupportState.ATTESTED, PAST_EOS)).get("supportRule"));
+		assertNull(dto(null).get("supportRule"));
+	}
 
 	@Test
 	void anAttestedRowStillDerivesFromItsDates() {

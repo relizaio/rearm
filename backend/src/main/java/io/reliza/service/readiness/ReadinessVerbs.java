@@ -14,6 +14,8 @@ public final class ReadinessVerbs {
 	public static final String EDIT_COVER_SUMMARY = "EDIT_COVER_SUMMARY";
 	/** FDAW-17 3.3 A-8: opens the release's findings with suppressed findings shown. */
 	public static final String ASSESS_FINDINGS = "ASSESS_FINDINGS";
+	/** FDAW-165 3.2: opens Confirm for this release over the organization-wide assessments the release rests on. */
+	public static final String CONFIRM_ORG_ASSESSMENTS = "CONFIRM_ORG_ASSESSMENTS";
 
 	private ReadinessVerbs() {}
 }

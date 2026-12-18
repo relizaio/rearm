@@ -151,6 +151,28 @@ class VexImportAuthorityStagingIntegrationTest extends VexImportAuthorityTestBas
 				(doc, s) -> progUpload(componentFawKey, w, doc, s, null));
 	}
 
+	/**
+	 * FDAW-232 T-4 (R-2): a key whose grant is component A only stages at ORG scope, whether the grant is a
+	 * FREEFORM key's or the component-scoped ceiling of a USER key (owner holding FAW on A only, or an org admin).
+	 */
+	@Test
+	void aComponentFawKeyStagesAtOrgScope() throws Exception {
+		World w = world();
+		ApiKey freeform = freeformKey(w, grant(PermissionScope.COMPONENT, w.a().getUuid(),
+				PermissionFunction.RESOURCE, PermissionFunction.FINDING_ANALYSIS_WRITE));
+		UserData componentOwner = componentFawUser(w);
+		ApiKey ownerKey = userKey(w, componentOwner, grant(PermissionScope.COMPONENT, w.a().getUuid(),
+				PermissionFunction.RESOURCE, PermissionFunction.FINDING_ANALYSIS_WRITE));
+		UserData orgAdmin = user(w, PermissionScope.ORGANIZATION, w.orgUuid(), PermissionType.ADMIN);
+		ApiKey adminKey = userKey(w, orgAdmin, grant(PermissionScope.COMPONENT, w.a().getUuid(),
+				PermissionFunction.RESOURCE, PermissionFunction.FINDING_ANALYSIS_WRITE));
+		assertStages(w, "COMPONENT-FAW FREEFORM key", AnalysisScope.ORG, (doc, s) -> progUpload(freeform, w, doc, s, null));
+		assertStages(w, "USER key, component-FAW ceiling, component-FAW owner", AnalysisScope.ORG,
+				(doc, s) -> progUpload(ownerKey, w, doc, s, null));
+		assertStages(w, "USER key, component-FAW ceiling, org-admin owner", AnalysisScope.ORG,
+				(doc, s) -> progUpload(adminKey, w, doc, s, null));
+	}
+
 	// ---- item 9: Finding Analysis write at the target -----------------------------------------
 
 	@Test

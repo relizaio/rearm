@@ -44,6 +44,27 @@ spec:
               value: http://{{ .Release.Name }}-oci-artifact
             - name: RELIZAPROP_INSTALLATION_TYPE
               value: "OSS"
+            - name: RELIZAPROP_FDA_PREMARKET_AVAILABLE
+              value: {{ .Values.fdaPremarketAvailable | default "false" | quote }}
+            {{- $rh := .Values.registryHashes | default dict }}
+            - name: RELIZAPROP_REGISTRYHASHES_ENABLED
+              value: {{ $rh.enabled | default "false" | quote }}
+            {{- if $rh.npmUrl }}
+            - name: RELIZAPROP_REGISTRYHASHES_NPMURL
+              value: {{ $rh.npmUrl | quote }}
+            {{- end }}
+            {{- if $rh.pypiUrl }}
+            - name: RELIZAPROP_REGISTRYHASHES_PYPIURL
+              value: {{ $rh.pypiUrl | quote }}
+            {{- end }}
+            {{- if $rh.pypiFilesUrl }}
+            - name: RELIZAPROP_REGISTRYHASHES_PYPIFILESURL
+              value: {{ $rh.pypiFilesUrl | quote }}
+            {{- end }}
+            {{- if $rh.mavenUrl }}
+            - name: RELIZAPROP_REGISTRYHASHES_MAVENURL
+              value: {{ $rh.mavenUrl | quote }}
+            {{- end }}
             - name: PG_HOST
               value: {{ if .Values.use_external_postgres }}{{ .Values.rearm_postgres_host }}{{ else }}{{ .Release.Name }}-postgresql{{ end }}
             - name: PG_PORT

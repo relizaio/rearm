@@ -143,6 +143,24 @@ class ReleaseServiceVdrMergedBomDegradeTest {
 		assertEquals(List.of(), errors());
 	}
 
+	/** FDAW-315 row 7: both overlay shapes (supplier name, licence expression) bind into the VDR's component. */
+	@Test
+	void anOverlaidSupplierAndExpressionLicenceBindIntoTheComponent() {
+		JsonNode bom = Utils.OM.readTree("""
+				{"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+				 "components": [{"type": "library", "name": "minimist", "version": "1.2.0",
+				   "purl": "pkg:npm/minimist@1.2.0", "supplier": {"name": "Person Co"},
+				   "licenses": [{"expression": "MIT OR CC0-1.0"}]}]}""");
+
+		Map<String, Component> enriched = serviceWhoseMergedBom(rd -> Optional.of(bom))
+				.mergedBomComponentsByPurl(release());
+
+		Component c = enriched.values().iterator().next();
+		assertEquals("Person Co", c.getSupplier().getName());
+		assertEquals("MIT OR CC0-1.0", c.getLicenses().getExpression().getValue());
+		assertEquals(List.of(), errors());
+	}
+
 	/**
 	 * Task TPF-322, T-2814: the VDR's merged BOM goes through the same gather as every merge, so a BOM file of a spec
 	 * version the merge does not read neither fails nor degrades it. The merge mock refuses such a file's id (design 4.1).

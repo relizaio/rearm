@@ -17,6 +17,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -30,8 +31,10 @@ import org.springframework.transaction.annotation.Transactional;
 import io.reliza.common.AdvisoryLockKey;
 import io.reliza.common.SpdxLicenseExpressions;
 import io.reliza.common.VendoredIdentifier;
+import io.reliza.model.ComponentClassification;
 import io.reliza.model.OverlayKind;
 import io.reliza.model.OverlayProvenance;
+import io.reliza.model.OverlayRuleStatus;
 import io.reliza.model.ReleaseData;
 import io.reliza.model.SbomComponent;
 import io.reliza.model.SbomComponentData;
@@ -39,6 +42,7 @@ import io.reliza.model.SbomComponentOverlay;
 import io.reliza.model.SbomComponentOverlayAudit;
 import io.reliza.model.SbomComponentOverlayData;
 import io.reliza.model.SbomComponentOverlayPatch;
+import io.reliza.model.SbomOverlayRule;
 import io.reliza.model.SupportAttestationRequest;
 import io.reliza.model.SupportBulkActKind;
 import io.reliza.model.SupportBulkOutcome;
@@ -48,6 +52,7 @@ import io.reliza.model.SupportTextBounds;
 import io.reliza.repositories.SbomComponentOverlayAuditRepository;
 import io.reliza.repositories.SbomComponentOverlayRepository;
 import io.reliza.repositories.SbomComponentRepository;
+import io.reliza.repositories.SbomOverlayRuleRepository;
 import io.reliza.service.SbomComponentService.SupportBulkRun;
 import io.reliza.service.SupportBomInjector.ComponentSupportFacts;
 import jakarta.persistence.EntityManager;
@@ -79,6 +84,9 @@ public class SbomComponentOverlayService {
 	static final String DESCRIBE_FIRST = "describe the component before attesting its support";
 	static final String REASON_REQUIRED = "removing a description needs a reason";
 	static final String COMPONENT_NOT_IN_ORG = "component not found in this organization";
+	static final String CLASSIFICATION_INVALID = "classification must be DEV or RUNTIME";
+	static final String ROOT_NOT_CLASSIFIED = "a root component is the release itself and is never classified";
+	static final String VENDORED_NOT_CLASSIFIED = "vendored code is shipped code and is never classified";
 	/** The audit reason of a RULE row the rule pass removes (FDAW-20 3.12). */
 	public static final String RULE_REMOVAL_REASON = "rule pass: no active rule applies";
 	private static final String FAILED_ROW = "could not be written; see server logs for this component";
@@ -88,6 +96,7 @@ public class SbomComponentOverlayService {
 	@Autowired private SbomComponentRepository sbomComponentRepository;
 	@Autowired private SbomComponentService sbomComponentService;
 	@Autowired private SupportBulkActService supportBulkActService;
+	@Autowired private SbomOverlayRuleRepository ruleRepository;
 
 	/** So the sweep reaches {@link #applySupplierIsolated} through the proxy and picks up its REQUIRES_NEW. */
 	@Autowired @Lazy private SbomComponentOverlayService self;
@@ -97,7 +106,8 @@ public class SbomComponentOverlayService {
 
 	/**
 	 * The supplier and licence of an identified component, field by field, or all four on a row already
-	 * described as vendored. Answers the row, null when no row exists and the patch changed nothing.
+	 * described as vendored, and its classification (FDAW-20 3.8), never on a root, a VENDORED row or one of the
+	 * organization's minted keys. Answers the row, null when no row exists and the patch changed nothing.
 	 */
 	@Transactional(rollbackFor = Exception.class)
 	public SbomComponentOverlay setComponentOverlay(UUID sbomComponentUuid, SbomComponentOverlayPatch unbounded,
@@ -106,11 +116,19 @@ public class SbomComponentOverlayService {
 		String reason = boundedReason(unboundedReason);
 		SbomComponent sc = sbomComponentRepository.findById(sbomComponentUuid)
 				.orElseThrow(() -> new IllegalArgumentException(NOT_FOUND));
-		if (SbomComponentData.dataFromRecord(sc).root()) throw new IllegalArgumentException(ROOT_REFUSED);
+		if (SbomComponentData.dataFromRecord(sc).root()) {
+			throw new IllegalArgumentException(null != patch.classification() ? ROOT_NOT_CLASSIFIED : ROOT_REFUSED);
+		}
 		UUID org = sc.getOrg();
 		String key = sc.getCanonicalPurl();
 		lock(org, key);
 		SbomComponentOverlay row = manualRow(org, key).orElse(null);
+		// vendored code is shipped code: a VENDORED row, or a minted key with only a born component row (FDAW-59 F-2,
+		// the rule pass's own eligibility test), never takes a classification
+		if (null != patch.classification() && ((null != row && OverlayKind.VENDORED == row.getKind())
+				|| !mintedKeysOf(org, List.of(key)).isEmpty())) {
+			throw new IllegalArgumentException(VENDORED_NOT_CLASSIFIED);
+		}
 		if ((null != patch.description() || null != patch.origin())
 				&& (null == row || OverlayKind.VENDORED != row.getKind())) {
 			throw new IllegalArgumentException(VENDORED_ONLY);
@@ -121,7 +139,15 @@ public class SbomComponentOverlayService {
 	/**
 	 * The sweep (3.3 item 2): resolved by the B2 selector, refused over the cap before any row is loaded, the
 	 * act minted here, each row decided and written in its own transaction under the per-key lock, one
-	 * receipt. Touches neither {@code sbom_component_support} nor its audit.
+	 * receipt. Skips a component that has a supplier, entered or from a rule: the ACTIVE rules as saved decide,
+	 * applied or not, and no RULE row is read or written. The rules are read once before the loop as a first
+	 * filter and again for each row under its lock, so a rule created or activated during the sweep stops the
+	 * rows after it, and so does a rule edited during the sweep: each read sees the rules as committed, not a
+	 * copy the request's shared persistence context (open-in-view) holds. A row the first read skipped is not
+	 * checked again, so a rule disabled or narrowed during the sweep still skips its rows (the safe direction:
+	 * no supplier is written). Rule create, activate and edit take no
+	 * per-key lock: this narrows the race to the one row being written when the rule commits, it does not close
+	 * it. Touches neither {@code sbom_component_support} nor its audit.
 	 */
 	public SupportBulkRun bulkSetSupplierBySelector(UUID org, SupportBulkSelector selector, UUID releaseUuid,
 			Collection<UUID> releaseComponents, String supplier, String reason, UUID assertedBy) {
@@ -131,8 +157,20 @@ public class SbomComponentOverlayService {
 
 	/** As above; {@code afterResolution} runs between the selector's resolution and the loop, for a test. */
 	SupportBulkRun bulkSetSupplierBySelector(UUID org, SupportBulkSelector selector, UUID releaseUuid,
-			Collection<UUID> releaseComponents, String unboundedSupplier, String unboundedReason, UUID assertedBy,
+			Collection<UUID> releaseComponents, String supplier, String reason, UUID assertedBy,
 			Runnable afterResolution) {
+		return bulkSetSupplierBySelector(org, selector, releaseUuid, releaseComponents, supplier, reason, assertedBy,
+				afterResolution, uuid -> {});
+	}
+
+	/**
+	 * As above; {@code afterRow} runs, with the row's id, after each row that reached
+	 * {@link #applySupplierIsolated} (not after a row outside the organization or one the first rule read
+	 * skipped), for a test.
+	 */
+	SupportBulkRun bulkSetSupplierBySelector(UUID org, SupportBulkSelector selector, UUID releaseUuid,
+			Collection<UUID> releaseComponents, String unboundedSupplier, String unboundedReason, UUID assertedBy,
+			Runnable afterResolution, Consumer<UUID> afterRow) {
 		String supplier = SupportTextBounds.boundedRequiredSupplier(unboundedSupplier);
 		String reason = boundedReason(unboundedReason);
 		List<UUID> ids = sbomComponentService.resolveSupportSelector(org, selector, releaseComponents);
@@ -140,14 +178,22 @@ public class SbomComponentOverlayService {
 			throw new IllegalArgumentException(SbomComponentService.supplierSelectorOverCap(selector, null != releaseUuid));
 		}
 		afterResolution.run();
+		// open-in-view: a rule the request loaded earlier would otherwise answer its old state below
+		entityManager.clear();
 		UUID act = UUID.randomUUID();
 		Map<UUID, SbomComponent> rows = new LinkedHashMap<>();
 		sbomComponentRepository.findAllById(ids).forEach(sc -> rows.put(sc.getUuid(), sc));
+		Set<String> ruleSupplied = ruleSuppliedKeys(org, rows.values().stream().filter(sc -> org.equals(sc.getOrg()))
+				.map(SbomComponent::getCanonicalPurl).toList());
 		List<SupportBulkResult> results = new ArrayList<>(ids.size());
 		for (UUID uuid : ids) {
 			SbomComponent sc = rows.get(uuid);
 			if (null == sc || !org.equals(sc.getOrg())) {
 				results.add(SupportBulkResult.failed(uuid, COMPONENT_NOT_IN_ORG));
+				continue;
+			}
+			if (ruleSupplied.contains(sc.getCanonicalPurl())) {
+				results.add(SupportBulkResult.skipped(uuid, SupportBulkOutcome.SKIPPED_HAS_SUPPLIER));
 				continue;
 			}
 			try {
@@ -163,6 +209,7 @@ public class SbomComponentOverlayService {
 				// The bulk support loop's reason: a failed flush poisons the request's shared context.
 				entityManager.clear();
 			}
+			afterRow.accept(uuid);
 		}
 		int applied = (int) results.stream().filter(r -> SupportBulkOutcome.APPLIED == r.outcome()).count();
 		Map<String, Object> values = new LinkedHashMap<>();
@@ -174,8 +221,29 @@ public class SbomComponentOverlayService {
 	}
 
 	/**
-	 * One row of a sweep. The skip is decided here, under the lock, so a supplier written since the selector
-	 * was resolved is kept; a sweep never overwrites a stored value.
+	 * The keys of {@code keys} an ACTIVE supplier rule supplies, from the rules as saved; nothing is written.
+	 * At most {@link SbomOverlayRuleService#MAX_ACTIVE_RULES} rules are read. They are detached afterwards: under
+	 * open-in-view the sweep's row transactions share the request's persistence context, where a managed rule
+	 * would answer the next read with its old state; the sweep clears that context once before the loop, and the
+	 * detach keeps each later read from meeting the copies an earlier read left.
+	 */
+	private Set<String> ruleSuppliedKeys(UUID org, List<String> keys) {
+		List<SbomOverlayRule> read = ruleRepository.findByOrgAndStatus(org, OverlayRuleStatus.ACTIVE);
+		read.forEach(entityManager::detach);
+		List<SbomOverlayRule> rules = read.stream().sorted(SbomOverlayRuleService.WINNER_ORDER).toList();
+		Set<String> minted = mintedKeysOf(org, keys);
+		return keys.stream().filter(k -> !minted.contains(k)).filter(k -> {
+			SbomComponentOverlayData d = SbomOverlayRuleService.desiredRow(rules, k);
+			return null != d && null != d.supplier();
+		}).collect(Collectors.toSet());
+	}
+
+	/**
+	 * One row of a sweep. The skips are decided here, under the lock: an entered supplier written since the
+	 * selector was resolved is kept, and the ACTIVE rules are read again, so a rule saved since the sweep's first
+	 * read still skips the row. Queries per row: the lock, the MANUAL row, the rules (at most
+	 * {@link SbomOverlayRuleService#MAX_ACTIVE_RULES} rows), and the minted-key lookup only for a key of the
+	 * minted form; then the writes of an applied row.
 	 */
 	@Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
 	public SupportBulkOutcome applySupplierIsolated(String key, UUID org, String supplier, UUID act, UUID assertedBy,
@@ -185,10 +253,11 @@ public class SbomComponentOverlayService {
 		if (null != row && null != row.getRecordData().supplier() && !row.getRecordData().supplier().isBlank()) {
 			return SupportBulkOutcome.SKIPPED_HAS_SUPPLIER;
 		}
+		if (!ruleSuppliedKeys(org, List.of(key)).isEmpty()) return SupportBulkOutcome.SKIPPED_HAS_SUPPLIER;
 		if (null == row) row = newRow(org, key, OverlayKind.COMPONENT, null, null);
 		SbomComponentOverlayData d = row.getRecordData();
 		store(row, new SbomComponentOverlayData(supplier, d.licence(), d.description(), d.origin(), d.name(), d.version(),
-				assertedBy, now(), act), reason, assertedBy, act);
+				assertedBy, now(), act, null, null, d.classification()), reason, assertedBy, act);
 		return SupportBulkOutcome.APPLIED;
 	}
 
@@ -200,6 +269,7 @@ public class SbomComponentOverlayService {
 	@Transactional(rollbackFor = Exception.class)
 	public SbomComponentOverlay describeVendored(ReleaseData rd, String unboundedName, String unboundedVersion,
 			SbomComponentOverlayPatch unbounded, String unboundedReason, UUID assertedBy) {
+		if (null != unbounded.classification()) throw new IllegalArgumentException(VENDORED_NOT_CLASSIFIED);
 		String name = SupportTextBounds.boundedRequiredName(unboundedName);
 		String version = SupportTextBounds.boundedNodeVersion(unboundedVersion);
 		SbomComponentOverlayPatch patch = SupportTextBounds.boundedOverlay(unbounded);
@@ -227,7 +297,8 @@ public class SbomComponentOverlayService {
 
 	/**
 	 * A {@code COMPONENT} row on a minted key becomes the description: a born row outlives a removal, and a supplier
-	 * written on it in between would otherwise leave a key no verb can describe, attest or remove again.
+	 * written on it in between would otherwise leave a key no verb can describe, attest or remove again. A
+	 * classification is not carried (FDAW-59 F-2): no verb could clear it on the VENDORED row.
 	 */
 	private SbomComponentOverlay promoted(SbomComponentOverlay row, String name, String version, String reason,
 			UUID assertedBy) {
@@ -336,6 +407,27 @@ public class SbomComponentOverlayService {
 		}).toList();
 	}
 
+	/** A row key's MANUAL and RULE overlay rows, each null when the key has none (FDAW-21 3.3). */
+	public record Rows(SbomComponentOverlay manual, SbomComponentOverlay rule) {}
+
+	/**
+	 * The MANUAL and RULE rows of {@code rowKeys} in {@code org}, by row key (FDAW-21 3.3): the org-bound read of
+	 * {@link #fingerprintLines}, grouped by provenance, never by position. A key with no row is absent.
+	 */
+	public Map<String, Rows> rowsByKey(UUID org, Collection<String> rowKeys) {
+		Map<String, SbomComponentOverlay> manual = new HashMap<>();
+		Map<String, SbomComponentOverlay> rule = new HashMap<>();
+		if (null != rowKeys && !rowKeys.isEmpty()) {
+			for (SbomComponentOverlay o : overlayRepository.findByOrgAndCanonicalPurlIn(org, Set.copyOf(rowKeys))) {
+				(OverlayProvenance.RULE == o.getProvenance() ? rule : manual).put(o.getCanonicalPurl(), o);
+			}
+		}
+		Map<String, Rows> out = new HashMap<>();
+		for (String k : manual.keySet()) out.put(k, new Rows(manual.get(k), rule.get(k)));
+		for (String k : rule.keySet()) out.putIfAbsent(k, new Rows(null, rule.get(k)));
+		return out;
+	}
+
 	/** The minted keys of the document's still-keyless describable nodes, so a later description is caught. */
 	public List<String> vendoredKeysOf(UUID org, JsonNode pinnedDocument) {
 		Set<String> keys = new LinkedHashSet<>();
@@ -380,7 +472,7 @@ public class SbomComponentOverlayService {
 
 	private static SbomComponentOverlayData withoutAssertedAt(SbomComponentOverlayData d) {
 		return new SbomComponentOverlayData(d.supplier(), d.licence(), d.description(), d.origin(), d.name(), d.version(),
-				d.assertedBy(), null, d.supplierBulkAct(), d.rules(), d.ruleUuids());
+				d.assertedBy(), null, d.supplierBulkAct(), d.rules(), d.ruleUuids(), d.classification());
 	}
 
 	/**
@@ -403,6 +495,55 @@ public class SbomComponentOverlayService {
 		return overlayRepository.findByOrgAndCanonicalPurlAndProvenance(org, key, OverlayProvenance.MANUAL);
 	}
 
+	/** What {@link #copyManualForRelink} did. */
+	public enum RelinkCopyResult { COPIED, TARGET_CHANGED, NO_SOURCE }
+
+	/**
+	 * The answer of {@link #copyManualForRelink}: the result, the old key's MANUAL revision it read (null: no row)
+	 * and the new key's revision after the copy (null: nothing written).
+	 */
+	public record RelinkOverlayCopy(RelinkCopyResult result, Integer sourceRevision, Integer targetRevision) {}
+
+	/** The revision of the org's MANUAL COMPONENT overlay of the key, null when it has none (FDAW-266 3.1 item 4a). */
+	public Integer manualComponentRevision(UUID org, String key) {
+		return manualRow(org, key).filter(r -> OverlayKind.COMPONENT == r.getKind())
+				.map(SbomComponentOverlay::getRevision).orElse(null);
+	}
+
+	/** Whether the org holds a MANUAL overlay of the key, of any kind (FDAW-266 3.1 item 5, the detector). */
+	public boolean hasManualRow(UUID org, String key) {
+		return manualRow(org, key).isPresent();
+	}
+
+	/**
+	 * The overlay copy write of a canonical re-link (FDAW-266 3.1 item 4, built as FDAW-275): server-only, reached
+	 * from {@code CanonicalRelinkService} inside the repoint's transaction and from no GraphQL path. {@code org} is
+	 * the relink row's organisation; both keys are read, locked and written only under it.
+	 *
+	 * <p>Takes the per-key lock of both keys in sorted order, reads the old key's MANUAL row (only kind COMPONENT
+	 * is copied), requires the new key's MANUAL row to be absent ({@code expectedTargetRevision} null) or at that
+	 * revision, and stores the old row's {@link SbomComponentOverlayData} unchanged on the new key's row: asserter,
+	 * assertion time and supplier bulk act are the old row's. The row is created with {@link #newRow} (its revision
+	 * starts at the new key's audit maximum) or is the existing one, and goes through {@link #store}: revision plus
+	 * one and one audit row, with the audit's {@code assertedBy} and {@code bulkAct} null, as the rule pass stores.
+	 * It skips the patch path's validation: the stored row was valid when written.
+	 */
+	@Transactional(rollbackFor = Exception.class)
+	public RelinkOverlayCopy copyManualForRelink(UUID org, String oldKey, String newKey, Integer expectedTargetRevision,
+			String reason) {
+		lockKeys(org, Stream.of(oldKey, newKey).distinct().sorted().toList());
+		Optional<SbomComponentOverlay> source = manualRow(org, oldKey).filter(r -> OverlayKind.COMPONENT == r.getKind());
+		if (source.isEmpty()) return new RelinkOverlayCopy(RelinkCopyResult.NO_SOURCE, null, null);
+		int sourceRevision = source.get().getRevision();
+		Optional<SbomComponentOverlay> target = manualRow(org, newKey);
+		boolean asExpected = null == expectedTargetRevision ? target.isEmpty()
+				: target.isPresent() && target.get().getRevision() == expectedTargetRevision;
+		if (!asExpected) return new RelinkOverlayCopy(RelinkCopyResult.TARGET_CHANGED, sourceRevision, null);
+		SbomComponentOverlay row = target.orElseGet(() -> newRow(org, newKey, OverlayKind.COMPONENT, null, null));
+		SbomComponentOverlay saved = store(row, source.get().getRecordData(), reason, null, null);
+		return new RelinkOverlayCopy(RelinkCopyResult.COPIED, sourceRevision, saved.getRevision());
+	}
+
 	private void lock(UUID org, String key) {
 		overlayRepository.lockKey(AdvisoryLockKey.SBOM_COMPONENT_KEY_WRITE.getQueryVal(), org + "|" + key);
 	}
@@ -416,7 +557,7 @@ public class SbomComponentOverlayService {
 		if (null == p.licence() || p.licence().isEmpty()) return p;
 		try {
 			return new SbomComponentOverlayPatch(p.supplier(), SpdxLicenseExpressions.canonical(p.licence()),
-					p.description(), p.origin());
+					p.description(), p.origin(), p.classification());
 		} catch (IllegalArgumentException e) {
 			throw new IllegalArgumentException("licence invalid: " + e.getMessage());
 		}
@@ -428,6 +569,19 @@ public class SbomComponentOverlayService {
 		return patch.isEmpty() ? null : patch;
 	}
 
+	/**
+	 * The classification patch rule (FDAW-20 3.8): null leaves the stored value, an empty string clears it, {@code DEV}
+	 * or {@code RUNTIME} sets it; anything else, another case included, is refused.
+	 */
+	private static ComponentClassification patchedClassification(ComponentClassification stored, String patch) {
+		if (null == patch) return stored;
+		if (patch.isEmpty()) return null;
+		for (ComponentClassification c : ComponentClassification.values()) {
+			if (c.name().equals(patch)) return c;
+		}
+		throw new IllegalArgumentException(CLASSIFICATION_INVALID);
+	}
+
 	/** A patch that changes no stored field writes nothing: no row, no revision, no audit. */
 	private SbomComponentOverlay write(SbomComponentOverlay existing, UUID org, String key, OverlayKind kindOfNewRow,
 			String name, String version, SbomComponentOverlayPatch patch, String reason, UUID assertedBy) {
@@ -436,15 +590,17 @@ public class SbomComponentOverlayService {
 		String licence = patched(d.licence(), patch.licence());
 		String description = patched(d.description(), patch.description());
 		String origin = patched(d.origin(), patch.origin());
+		ComponentClassification classification = patchedClassification(d.classification(), patch.classification());
 		boolean supplierChanged = !Objects.equals(supplier, d.supplier());
 		if (!supplierChanged && Objects.equals(licence, d.licence()) && Objects.equals(description, d.description())
-				&& Objects.equals(origin, d.origin())) {
+				&& Objects.equals(origin, d.origin()) && classification == d.classification()) {
 			return existing;
 		}
 		SbomComponentOverlay row = null == existing ? newRow(org, key, kindOfNewRow, name, version) : existing;
 		SbomComponentOverlayData stored = row.getRecordData();
 		return store(row, new SbomComponentOverlayData(supplier, licence, description, origin, stored.name(), stored.version(),
-				assertedBy, now(), supplierChanged ? null : d.supplierBulkAct()), reason, assertedBy, null);
+				assertedBy, now(), supplierChanged ? null : d.supplierBulkAct(), null, null, classification), reason,
+				assertedBy, null);
 	}
 
 	/** A created row starts at the audit's largest revision for the key, so a removed key never repeats one (F-3). */

@@ -40,6 +40,7 @@ import io.reliza.model.VulnAnalysisData;
 import io.reliza.model.WhoUpdated;
 import io.reliza.model.dto.VexValidationInput;
 import io.reliza.repositories.VulnAnalysisRepository;
+import jakarta.persistence.EntityManager;
 
 /**
  * Unit tests for the CISA VEX validation rules in {@link VulnAnalysisService}.
@@ -66,6 +67,10 @@ public class VulnAnalysisServiceCisaValidationTest {
 
 	@Mock
 	private GetOrganizationService getOrganizationService;
+
+	/** The locked read refreshes the record it locked (FDAW-211 round 2, T-1); a no-op here. */
+	@Mock
+	private EntityManager entityManager;
 
 	@InjectMocks
 	private VulnAnalysisService service;
@@ -421,8 +426,9 @@ public class VulnAnalysisServiceCisaValidationTest {
 		va.setUuid(vad.getUuid());
 		va.setRecordData(Utils.OM.convertValue(vad, new TypeReference<Map<String, Object>>() {}));
 
-		// findById is called twice: once in updateAnalysisState (outer) and once in saveVulnAnalysis
-		// (revision bump path). Both must return the same entity.
+		// updateAnalysisState reads under the row lock (findByIdWriteLocked, FDAW-219 3.3) and saveVulnAnalysis
+		// reads with findById (revision bump path). Both must return the same entity.
+		lenient().when(vulnAnalysisRepository.findByIdWriteLocked(vad.getUuid())).thenReturn(Optional.of(va));
 		lenient().when(vulnAnalysisRepository.findById(vad.getUuid())).thenReturn(Optional.of(va));
 		// save: echo back the entity after re-reading recordData (dataFromRecord relies on it).
 		lenient().when(vulnAnalysisRepository.save(any(VulnAnalysis.class)))

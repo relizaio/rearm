@@ -55,6 +55,22 @@ class SupportBomInjectorFoldedRootRecordTest {
 				names(stripped.get("metadata").get("component").get("properties")));
 	}
 
+	/** FDAW-21 row 34: nodeRecordsOf counts a folded root on metadata.component and on a nested component. */
+	@Test
+	void nodeRecordsOfCountsTheRootAndNestedComponents() {
+		JsonNode bom = Utils.OM.readTree("{\"metadata\":{\"component\":{\"name\":\"root\",\"properties\":["
+				+ "{\"name\":\"reliza:export:foldedRoot\",\"value\":\"urn:a\"},"
+				+ "{\"name\":\"reliza:export:foldedRoot\",\"value\":\"urn:b\"}]}},\"components\":["
+				+ "{\"name\":\"p\",\"components\":[{\"name\":\"c\",\"properties\":["
+				+ "{\"name\":\"reliza:export:foldedRoot\",\"value\":\"urn:c\"}]}]}]}");
+		assertEquals(new SupportBomInjector.NodeRecords(3, 2),
+				SupportBomInjector.nodeRecordsOf(bom, SupportBomInjector.FOLDED_ROOT_PROPERTY));
+		assertEquals(new SupportBomInjector.NodeRecords(0, 0), SupportBomInjector.nodeRecordsOf(
+				Utils.OM.readTree("{\"components\":[]}"), SupportBomInjector.FOLDED_ROOT_PROPERTY));
+		assertEquals(new SupportBomInjector.NodeRecords(0, 0), SupportBomInjector.nodeRecordsOf(null,
+				SupportBomInjector.FOLDED_ROOT_PROPERTY));
+	}
+
 	@Test
 	void theRecordSurvivesOnAComponent() throws Exception {
 		JsonNode stripped = SupportBomInjector.stripInternalMarkers(Utils.OM.readTree(DOC));

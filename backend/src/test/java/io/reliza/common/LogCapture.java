@@ -45,6 +45,13 @@ public final class LogCapture implements AutoCloseable {
 		appender.start();
 		logger.addAppender(appender);
 		logger.setLevel(level);
+		// FDAW-312 (design 3.4.1b): the build logs tests at WARN; show that this capture receives events at the level
+		// set above before any test asserts that a line is absent. The canary is dropped again.
+		String canary = "fdaw312-canary-" + UUID.randomUUID();
+		LogManager.getLogger(source).log(level, canary);
+		if (!lines.removeIf(l -> canary.equals(l.message()))) {
+			throw new AssertionError("no " + level + " event reaches the capture on " + source.getName());
+		}
 	}
 
 	/** Captures {@code source}'s logger at {@code level} and above. */

@@ -46,6 +46,7 @@ import io.reliza.common.CommonVariables.InstallationType;
 import io.reliza.common.CommonVariables.OauthType;
 import io.reliza.common.CommonVariables.TableName;
 import io.reliza.common.CommonVariables.UserStatus;
+import io.reliza.common.EmailAddresses;
 import io.reliza.common.LogSafe;
 import io.reliza.common.Utils;
 import io.reliza.exceptions.AccountRefusedException;
@@ -122,6 +123,9 @@ public class UserService {
 	static final Duration LAST_LOGIN_STAMP_EVERY = Duration.ofHours(1);
 
 	private static final Logger log = LoggerFactory.getLogger(UserService.class);
+
+	/** setUserPermissions' answer for a user who does not exist or is not in the organization (task FDAW-296). */
+	public static final String USER_NOT_IN_ORGANIZATION = "Cannot set permissions as User is not added to organization.";
 			
 	private final UserRepository repository;
 	
@@ -343,8 +347,9 @@ public class UserService {
 	 * @param permissionType
 	 * @param permissions
 	 * @param wu
-	 * @return updated user data if user is present, otherwise null
-	 * @throws RelizaException 
+	 * @return updated user data
+	 * @throws RelizaException {@link #USER_NOT_IN_ORGANIZATION} when the user does not exist or is not a member of the
+	 *         organization (one answer for both, task FDAW-296)
 	 */
 	@Transactional
 	public UserData setUserPermissions (UUID userUuid, UUID orgUuid,
@@ -354,6 +359,8 @@ public class UserService {
 		UserData ud = null;
 		// locate user in db
 		Optional<User> uOpt = getUser(userUuid);
+		// FDAW-296 (D-5): an unknown user answers like a non-member, so no caller learns whether the uuid exists
+		if (uOpt.isEmpty()) throw new RelizaException(USER_NOT_IN_ORGANIZATION);
 		if (uOpt.isPresent()) {
 			u = uOpt.get();
 			// get user data
@@ -366,7 +373,7 @@ public class UserService {
 				uData.setPermission(orgUuid, PermissionScope.ORGANIZATION, orgUuid, pt, orgWidePermission.get().getApprovals());
 				update = true;
 			} else {
-				throw new RelizaException("Cannot set permissions as User is not added to organization.");
+				throw new RelizaException(USER_NOT_IN_ORGANIZATION);
 			}
 			// resolve individual permissions
 			if (null != permissions) {
@@ -676,6 +683,8 @@ public class UserService {
 	public User parsePostSignupData(UUID userUuid, boolean acceptPolicies, boolean acceptMarketing,
 		String email) throws UnsupportedEncodingException, RelizaException {
 		if (!acceptPolicies) throw new RelizaException(SIGNUP_POLICIES_REQUIRED);
+		// FDAW-262: an entered address longer than any deliverable one is refused before the lock, the DB lookup and the validator
+		if (null != email && email.length() > EmailAddresses.MAX_LENGTH) throw new RelizaException(SIGNUP_EMAIL_INVALID);
 		TransactionTemplate tx = new TransactionTemplate(transactionManager);
 		tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
 		PostSignupWrite w;
@@ -714,7 +723,7 @@ public class UserService {
 		// address gets no mail from this flow
 		boolean mailDue = !(hasStored && ud.isPrimaryEmailVerified());
 		String target = hasStored ? stored : email;
-		if (mailDue && !EmailValidator.getInstance().isValid(target)) {
+		if (mailDue && !EmailAddresses.isAcceptable(target)) {
 			throw new SignupRefusal(hasStored
 					? accountEmailInvalid(stored, getInstallationType(), brandingService.current().values())
 					: new RelizaException(SIGNUP_EMAIL_INVALID));

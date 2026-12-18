@@ -427,6 +427,16 @@ class SbomComponentBulkSupportCapTest {
 	}
 
 	@Test
+	void anOrganizationWideSupplierSweepIsRefusedWithThePointerBeforeAnyRead() {
+		SbomComponentOverlayDataFetcher f = new SbomComponentOverlayDataFetcher();
+		UUID id = UUID.randomUUID();
+		for (Map<String, Object> sel : List.of(selector("TYPE", "deb", null), selector("NAMESPACE", "deb", "debian"))) {
+			assertEquals(SbomComponentOverlayDataFetcher.ORG_WIDE_SUPPLIER_SWEEP_REFUSED,
+					overlayRefusal(() -> f.bulkSetSbomComponentSupplierBySelector(id, sel, null, "Acme", null)).getMessage());
+		}
+	}
+
+	@Test
 	void aSupplierHoldingAnAddressOrACredentialIsRefusedBeforeAuthorisation() {
 		SbomComponentOverlayDataFetcher f = new SbomComponentOverlayDataFetcher();
 		UUID id = UUID.randomUUID();

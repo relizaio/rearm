@@ -222,6 +222,12 @@ class UploadCheckWireContractTest {
 		levelBefore = logger.getLevel();
 		Configurator.setLevel(UploadCheckFilter.class.getName(), Level.DEBUG);
 		logger.addAppender(appender);
+		// FDAW-312 (design 3.4.1b): the build logs tests at WARN; show that this capture receives DEBUG events (the
+		// level set above) before any test asserts that a line is absent. The canary is dropped again.
+		String canary = "fdaw312-canary-" + UUID.randomUUID();
+		LogManager.getLogger(UploadCheckFilter.class).debug(canary);
+		assertTrue(appender.events.removeIf(e -> canary.equals(e.getMessage().getFormattedMessage())),
+				"no DEBUG event reaches the capture on UploadCheckFilter");
 		return appender;
 	}
 

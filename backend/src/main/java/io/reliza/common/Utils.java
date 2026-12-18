@@ -1462,7 +1462,8 @@ public class Utils {
 
 			return builder.build().toString();
 		} catch (MalformedPackageURLException e) {
-			log.warn("Failed to parse PURL for minimization: {}", purl, e);
+			// FDAW-232 3.2.2: a document purl; its refusal is an expected input outcome, so no stack trace.
+			log.warn("Failed to parse PURL for minimization: {} ({})", LogSafe.text(purl), LogSafe.text(e.getMessage()));
 			return null;
 		}
 	}
@@ -1800,7 +1801,8 @@ public class Utils {
 			}
 			return builder.build().toString();
 		} catch (MalformedPackageURLException e) {
-			log.warn("Failed to parse PURL for canonicalization: {}", purl, e);
+			// FDAW-232 3.2.2: a document purl; its refusal is an expected input outcome, so no stack trace.
+			log.warn("Failed to parse PURL for canonicalization: {} ({})", LogSafe.text(purl), LogSafe.text(e.getMessage()));
 			return null;
 		}
 	}

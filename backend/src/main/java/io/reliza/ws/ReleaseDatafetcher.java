@@ -422,7 +422,8 @@ public class ReleaseDatafetcher {
 			@InputArgument("excludeCoverageTypes") List<CommonVariables.ArtifactCoverageType> excludeCoverageTypes,
 			@InputArgument("includeSupportMetadata") Boolean includeSupportMetadata,
 			@InputArgument("includeInternalMetadata") Boolean includeInternalMetadata,
-			@InputArgument("excludeFileComponents") Boolean excludeFileComponentsArg
+			@InputArgument("excludeFileComponents") Boolean excludeFileComponentsArg,
+			@InputArgument("includeDevClassifiedComponents") Boolean includeDevClassifiedComponents
 			) throws RelizaException, JacksonException{
 		JwtAuthenticationToken auth = (JwtAuthenticationToken) SecurityContextHolder.getContext().getAuthentication();
 		var oud = userService.getUserDataByAuth(auth);
@@ -430,7 +431,8 @@ public class ReleaseDatafetcher {
 		// Both arguments absent is the pre-existing contract and must stay byte-identical --
 		// the CLI and every API consumer written before these arguments existed land here.
 		ExportMetadataOptions exportMetadata = ExportMetadataOptions
-				.fromCallerInput(includeSupportMetadata, includeInternalMetadata);
+				.fromCallerInput(includeSupportMetadata, includeInternalMetadata,
+						includeDevClassifiedComponents);
 		// Two states only, null and false meaning the same: nothing but the caller decides.
 		boolean excludeFileComponents = Boolean.TRUE.equals(excludeFileComponentsArg);
 		ReleaseData rd = authorizeReleaseSbomRead(oud.get(), releaseUuid, exportMetadata);
@@ -466,6 +468,7 @@ public class ReleaseDatafetcher {
 				// document it describes.
 				.includeSupportMetadata(exportMetadata.supportMetadata().toCallerInput())
 				.includeInternalMetadata(exportMetadata.internalMetadata().toCallerInput())
+				.includeDevClassifiedComponents(exportMetadata.devClassifiedComponents().toCallerInput())
 				.build();
 		downloadLogService.createDownloadLog(rd.getOrg(), DownloadType.SBOM_EXPORT,
 				DownloadSubjectType.RELEASE, rd.getUuid(), wu, sbomConfig);
@@ -490,12 +493,14 @@ public class ReleaseDatafetcher {
 			@InputArgument("includeSupportMetadata") Boolean includeSupportMetadata,
 			@InputArgument("includeInternalMetadata") Boolean includeInternalMetadata,
 			@InputArgument("excludeFileComponents") Boolean excludeFileComponentsArg,
+			@InputArgument("includeDevClassifiedComponents") Boolean includeDevClassifiedComponents,
 			@InputArgument("profiles") List<String> profiles
 			) throws Exception {
 		JwtAuthenticationToken auth = (JwtAuthenticationToken) SecurityContextHolder.getContext().getAuthentication();
 		var oud = userService.getUserDataByAuth(auth);
 		ExportMetadataOptions exportMetadata = ExportMetadataOptions
-				.fromCallerInput(includeSupportMetadata, includeInternalMetadata);
+				.fromCallerInput(includeSupportMetadata, includeInternalMetadata,
+						includeDevClassifiedComponents);
 		// As for the export: two states only, parsed here.
 		boolean excludeFileComponents = Boolean.TRUE.equals(excludeFileComponentsArg);
 		ReleaseData rd = authorizeReleaseSbomRead(oud.get(), releaseUuid, exportMetadata);
@@ -547,10 +552,12 @@ public class ReleaseDatafetcher {
 			@InputArgument("excludeCoverageTypes") List<CommonVariables.ArtifactCoverageType> excludeCoverageTypes,
 			@InputArgument("includeSupportMetadata") Boolean includeSupportMetadata,
 			@InputArgument("includeInternalMetadata") Boolean includeInternalMetadata,
-			@InputArgument("excludeFileComponents") Boolean excludeFileComponentsArg
+			@InputArgument("excludeFileComponents") Boolean excludeFileComponentsArg,
+			@InputArgument("includeDevClassifiedComponents") Boolean includeDevClassifiedComponents
 			) throws RelizaException, JacksonException {
 		ExportMetadataOptions exportMetadata = ExportMetadataOptions
-				.fromCallerInput(includeSupportMetadata, includeInternalMetadata);
+				.fromCallerInput(includeSupportMetadata, includeInternalMetadata,
+						includeDevClassifiedComponents);
 		boolean excludeFileComponents = Boolean.TRUE.equals(excludeFileComponentsArg);
 		KeyReleaseSbomRead read = authorizeReleaseSbomReadByKey(dfe, releaseUuid, componentReference, version, exportMetadata);
 		return exportReleaseSbomLogged(read.release(), tldOnly, ignoreDev, excludeFileComponents, structure, belongsTo,
@@ -575,10 +582,12 @@ public class ReleaseDatafetcher {
 			@InputArgument("includeSupportMetadata") Boolean includeSupportMetadata,
 			@InputArgument("includeInternalMetadata") Boolean includeInternalMetadata,
 			@InputArgument("excludeFileComponents") Boolean excludeFileComponentsArg,
+			@InputArgument("includeDevClassifiedComponents") Boolean includeDevClassifiedComponents,
 			@InputArgument("profiles") List<String> profiles
 			) throws Exception {
 		ExportMetadataOptions exportMetadata = ExportMetadataOptions
-				.fromCallerInput(includeSupportMetadata, includeInternalMetadata);
+				.fromCallerInput(includeSupportMetadata, includeInternalMetadata,
+						includeDevClassifiedComponents);
 		boolean excludeFileComponents = Boolean.TRUE.equals(excludeFileComponentsArg);
 		KeyReleaseSbomRead read = authorizeReleaseSbomReadByKey(dfe, releaseUuid, componentReference, version, exportMetadata);
 		return sbomScoreService.scoreRelease(read.release(), tldOnly, ignoreDev, excludeFileComponents,
@@ -1928,6 +1937,8 @@ public class ReleaseDatafetcher {
 		if (artifact.get("artifacts") instanceof List<?> nested && !nested.isEmpty()) {
 			throw new RelizaException("artifactInput.artifact.artifacts: nested artifacts are not accepted by addArtifactManual; add each artifact with its own call");
 		}
+		// FDAW-241: a file with no storage named is stored in ReARM, as on the programmatic lane (uploadDtoOf).
+		if (null != multipartFile) ArtifactService.defaultUploadStorage(artifact);
 		ArtifactDto artDto = InputConversion.convert(artifact, ArtifactDto.class, "artifactInput.artifact");
 		artDto.resolveImportAliases();
 		artDto.setOrg(rd.getOrg());
@@ -1959,7 +1970,7 @@ public class ReleaseDatafetcher {
 		}
 		
 		if(StoredIn.EXTERNALLY.equals(artDto.getStoredIn())
-			&& artDto.getDownloadLinks().isEmpty())
+			&& (null == artDto.getDownloadLinks() || artDto.getDownloadLinks().isEmpty()))
 		{
 			validationErrors.add("External Artifacts must specify at least one Download Link");
 		}
@@ -1996,7 +2007,19 @@ public class ReleaseDatafetcher {
 			supplierName = SbomSupplierNames.forUpload(od, cd, null);
 		}
 
-		if (multipartFile != null) {
+		// FDAW-211 3.5 step 3: a new file bound to the release itself is stored with the calls the release VEX
+		// import makes too (ReleaseService.uploadNewReleaseArtifact uploads it and adds it to the release).
+		boolean storedOnRelease = multipartFile != null && null == inputArtifactUuid && !toDeliverable && !toSce;
+		if (storedOnRelease) {
+			artDto.setOrg(rd.getOrg());
+			try {
+				artId = releaseService.uploadNewReleaseArtifact(artDto, multipartFile.getResource(), rd, cd, od,
+						sbomWriteAuthorityService.forUser(oud.get(), rd.getOrg()), wu);
+			} catch (SbomUpdateNotPermittedException e) {
+				sbomUpdateGuard.recordRefusal(rd.getUuid(), cd.getUuid(), e, wu);
+				throw e;
+			}
+		} else if (multipartFile != null) {
 			artDto.setOrg(rd.getOrg());
 			// FDAW-5 (C4a): a new version of a row of this release's own inventory names the release, so
 			// an upload that would replace a row a package version of it pins is refused before it is
@@ -2030,7 +2053,7 @@ public class ReleaseDatafetcher {
 					SCEArtifact sceArt = new SCEArtifact(artId,
 							SourceCodeEntryData.sceArtifactComponentTag(artDto.getType(), cd.getUuid()));
 					sourceCodeEntryService.addArtifact(sceUuid, sceArt, wu);
-				} else { //default case, attach to the release
+				} else if (!storedOnRelease) { //default case, attach to the release
 					releaseService.addArtifact(artId, ord.get().getUuid(),  wu);
 				}
 			}else if(!inputArtifactUuid.equals(artId)) {

@@ -1218,6 +1218,8 @@ type Release {
 	submissions: [Submission!]
 	"The release's drafts, at most one per kind; empty for an API key and on an edition without submissions"
 	drafts: [SubmissionDraft!]!
+	"The release's discarded drafts with their acts, oldest first (F-4); empty for anyone but a signed-in user and on an edition without submissions."
+	discardedDrafts: [DiscardedDraft!]!
 	inboundDeliverables: [ID]
 	inboundDeliverableDetails: [Deliverable]
 	tickets: [ID]
@@ -1554,7 +1556,7 @@ type ImportSummary {
 	overrideOutcome: ImportOverrideOutcome
 }
 
-enum ImportDemotionReason { NO_FINDING_ANALYSIS_WRITE SAME_SCOPE_CONFLICT BROADER_SCOPE_CONFLICT SEVERITY_MISSING SEVERITY_CHANGE }
+enum ImportDemotionReason { NO_FINDING_ANALYSIS_WRITE SAME_SCOPE_CONFLICT BROADER_SCOPE_CONFLICT SEVERITY_MISSING SEVERITY_CHANGE UNCONTROLLED_RISK_CONFLICT PERSON_DECISION_REQUIRED JUSTIFICATION_REQUIRED }
 enum ImportOverrideOutcome { NONE UNCHANGED LOWERED RAISED IGNORED }
 type ImportDemotionCount { reason: ImportDemotionReason! count: Int! }
 
@@ -2230,6 +2232,8 @@ enum PackagePart {
 	CHECK_REPORT
 	VULNERABILITY_ASSESSMENT
 	MISSING_INFORMATION
+	METHODS_STATEMENT
+	OVERLAY_SNAPSHOT
 }
 
 """Whether a package kind requires a part; a REQUIRED part is always included."""
@@ -2294,6 +2298,8 @@ enum SubmissionActKind {
 	WITHDRAW
 	CANCEL
 	MIGRATED
+	CHANGE_DRAFT_REASON
+	CHANGE_DRAFT_DOCUMENTATION_LEVEL
 }
 
 """Why a submission act row exists: a person did it (USER, the only cause that names an actor), it followed another act (SYSTEM), or a data migration wrote it (MIGRATION)."""
@@ -2383,6 +2389,12 @@ type FdaPremarketSwitch {
 	offered: Boolean!
 	"The stamp every package of the kind carries while FDA premarket is a preview; null when it is not one."
 	previewText: String
+}
+
+"""The FDA documentation level a manufacturer states (FDA premarket software guidance, 2023). ReARM records it and does not check it."""
+enum FdaDocumentationLevel {
+	BASIC
+	ENHANCED
 }
 
 """The FDA submission type a version was recorded as sent under."""
@@ -2544,6 +2556,10 @@ type SubmissionPart {
 	documentVersion: Int
 	skipReason: PartSkipReason
 	detail: String
+	"The file's entry name in this version's package zip, folder included, as internal/zip-index.json names it (for example fda/<stem>-aggregate.cdx.json); null for a SKIPPED part or a version whose names cannot be worked out."
+	zipEntryName: String
+	"The byte length of the file the zip carries: the recorded size of a PRODUCED part, the pinned bytes' length for the referenced release SBOM (AGGREGATE_SBOM); null otherwise, or when the pinned bytes cannot be read or do not match the recorded sha256."
+	pinnedSize: Long
 }
 
 """One immutable version of a regulatory submission; manifest is the canonical JSON text manifestSha256 is the sha256 of."""
@@ -2575,6 +2591,8 @@ type SubmissionVersion {
 	build: VersionBuild
 	"Why this version was drafted; null on a version written before Finalize."
 	newVersionReason: NewVersionReason
+	"The FDA documentation level stated for this version at Finalize; null when none was stated or the version was made before it could be."
+	documentationLevel: FdaDocumentationLevel
 	"The version this one replaces, as its draft named it."
 	replaces: ReplacesRef
 	"The counts of the build's diff against its baseline; null without one."
@@ -2644,6 +2662,36 @@ type SubmissionActRef {
 	kind: SubmissionActKind!
 	actedAt: DateTime
 	actorName: String
+}
+
+"""One row of the org Submissions list. A package row holds head and/or draft; a discarded-draft row holds discarded only."""
+type OrgSubmissionRow {
+	release: ID!
+	releaseVersion: String
+	component: ID!
+	componentName: String
+	componentType: ComponentType
+	"Null only on a discarded draft whose kind is not recorded."
+	kind: PackageKind
+	"The newest of: the head's last act, the open draft's last update, the discard."
+	lastActivity: DateTime
+	head: Submission
+	draft: SubmissionDraft
+	discarded: DiscardedDraft
+}
+
+"""A page of the org list; total counts every row the caller may read."""
+type OrgSubmissionPage {
+	rows: [OrgSubmissionRow!]!
+	total: Int!
+}
+
+"""A draft that was discarded: its kind as the release recorded it, and its act record, oldest first."""
+type DiscardedDraft {
+	draft: ID!
+	release: ID!
+	kind: PackageKind
+	acts: [SubmissionAct!]!
 }
 
 """The head of a regulatory submission: one per release and package kind, with its immutable versions."""
@@ -2732,6 +2780,16 @@ type SubmissionAct {
 	decision: FdaDecision
 	byVersion: Int
 	replacedBy: SubmissionReplacedBy
+	"CHANGE_DRAFT_REASON: the new reason category (the new text is reasonText)."
+	reasonCategory: NewVersionReason
+	"CHANGE_DRAFT_REASON: the category the draft held before the change."
+	previousReasonCategory: NewVersionReason
+	"CHANGE_DRAFT_REASON: the text the draft held before the change."
+	previousReasonText: String
+	"CHANGE_DRAFT_DOCUMENTATION_LEVEL: the new level; null when it was cleared."
+	documentationLevel: FdaDocumentationLevel
+	"CHANGE_DRAFT_DOCUMENTATION_LEVEL: the level the draft held before the change."
+	previousDocumentationLevel: FdaDocumentationLevel
 }
 
 """What a submission act did: the head as the act left it (null while a draft has no version yet), the version it wrote (Finalize only; null for every other act), the act row and the draft as committed. A refusal is an error, never data."""
@@ -2853,6 +2911,18 @@ type DraftDiff {
 	findingsAddedCount: Int!
 	findingsRemoved: [DraftDiffFinding!]!
 	findingsRemovedCount: Int!
+	"False when either side has no value snapshot; the list is then empty."
+	valuesCompared: Boolean!
+	valuesChanged: [DraftDiffValueChange!]!
+	valuesChangedCount: Int!
+}
+
+"""A value ReARM applied to the SBOM, or its source, that differs from the baseline version's value snapshot; text fields carry no values; field component means the key's values are new or gone."""
+type DraftDiffValueChange {
+	key: String!
+	field: String!
+	before: String
+	after: String
 }
 
 """The submission version a draft build was compared with."""
@@ -2921,6 +2991,8 @@ type SubmissionDraft {
 	startedBy: DraftActor!
 	reasonCategory: NewVersionReason!
 	reasonText: String
+	"The FDA documentation level stated for this draft; null while none is stated."
+	documentationLevel: FdaDocumentationLevel
 	replaces: ReplacesRef
 	job: DraftJob!
 	build: DraftBuild
@@ -2952,6 +3024,29 @@ type ReadinessRow {
 	verb: String
 	items: [ReadinessItem!]!
 	itemsTruncated: Boolean!
+}
+
+"""The state of a release's FDA check: CHECKED, or why there is nothing to check."""
+enum ReleaseFdaCheckState { CHECKED NO_RELEASE_SBOM UNREADABLE }
+
+"""The fda readiness check of a release's newest versioned release SBOM (the one TEA serves), run now and stored nowhere; the rows are the SBOM-borne readiness rows, read-only (verb always null)."""
+type ReleaseFdaCheck {
+	release: ID!
+	"the release SBOM profile checked; null only when the release has none"
+	profileName: String
+	"every release SBOM profile of the release, by name"
+	profiles: [String!]!
+	state: ReleaseFdaCheckState!
+	"why nothing was checked; null when CHECKED"
+	message: String
+	releaseSbom: ReleaseSbomRef
+	checker: String
+	ranAt: DateTime
+	verdict: String
+	score: Int
+	readiness: ReadinessReport
+	"rows not evaluated on this SBOM, with the reason"
+	notes: [String!]!
 }
 
 """One item a readiness row lists."""
@@ -3679,6 +3774,13 @@ enum ResidualRiskAcceptability {
 	NOT_ACCEPTABLE
 }
 
+"How the fix of an exploitable finding reaches devices in the field (the update plan)."
+enum PatchDisposition {
+	NOT_NEEDED
+	REGULAR_CYCLE
+	OUT_OF_CYCLE
+}
+
 
 # Vulnerability ID types based on OSV schema
 # See: https://ossf.github.io/osv-schema/
@@ -4121,6 +4223,7 @@ input ArtifactInput {
 	inventoryTypes: [InventoryType]
 # Auto-detected from file content when a file is uploaded. Still required for metadata-only BOM artifacts (type: BOM with downloadLinks but no uploaded file), since there is nothing local to inspect. Will be removed once download-link content inference is available.
 	bomFormat: String
+# REARM or EXTERNALLY. With an uploaded file and no storedIn, the file is stored in ReARM (REARM).
 	storedIn: String
 	tags: [TagRecordInput]
 	status: String

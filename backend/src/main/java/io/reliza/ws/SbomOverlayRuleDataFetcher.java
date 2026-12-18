@@ -22,6 +22,7 @@ import com.netflix.graphql.dgs.InputArgument;
 
 import io.reliza.common.CommonVariables.CallType;
 import io.reliza.exceptions.RelizaException;
+import io.reliza.model.ComponentClassification;
 import io.reliza.model.JustifiedUnknownField;
 import io.reliza.model.JustifiedUnknownInput;
 import io.reliza.model.LevelOfSupport;
@@ -128,9 +129,11 @@ public class SbomOverlayRuleDataFetcher {
 		@SuppressWarnings("unchecked")
 		JustifiedUnknownInput unknown = SbomComponentDataFetcher.unknownInput(
 				(Map<String, Object>) in.get("endOfSupportUnknown"));
+		ComponentClassification classification = enumOf(ComponentClassification.class, in.get("classification"),
+				"classification");
 		OverlayRuleValue value = bound(() -> new OverlayRuleValue(text(in, "supplier"), level,
 				text(in, "justification"), null == unknown ? null : unknown.code(),
-				null == unknown ? null : unknown.text()).validatedFor(field));
+				null == unknown ? null : unknown.text(), classification).validatedFor(field));
 		return new RuleInput(name, field, p, matcher, value);
 	}
 
@@ -186,6 +189,7 @@ public class SbomOverlayRuleDataFetcher {
 		dto.put("supplier", v.supplier());
 		dto.put("levelOfSupport", null == v.levelOfSupport() ? null : v.levelOfSupport().name());
 		dto.put("justification", v.justification());
+		dto.put("classification", null == v.classification() ? null : v.classification().name());
 		Map<String, Object> unknown = null;
 		if (null != v.endOfSupportUnknown()) {
 			unknown = new LinkedHashMap<>();

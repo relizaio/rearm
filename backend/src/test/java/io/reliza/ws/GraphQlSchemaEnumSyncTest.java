@@ -347,7 +347,10 @@ class GraphQlSchemaEnumSyncTest {
 	 * the entry is updated or removed. Empty: every drift found when this guard was introduced
 	 * has been decided (AggregationType, OAuthType, Status).
 	 */
-	private static final Map<String, KnownDrift> KNOWN_DRIFT = Map.of();
+	private static final Map<String, KnownDrift> KNOWN_DRIFT = Map.of("RegistryHashState",
+			new KnownDrift(Set.of(), Set.of("NOT_APPLICABLE", "NOT_REQUESTED", "OFF"), "FDAW-168 3.3 and 3.7: the Java enum"
+					+ " is the stored row state; the schema enum adds three states derived per component that no row"
+					+ " holds, and is output only (no argument takes it)"));
 
 	private static Map<String, Set<String>> schemaEnums;
 	private static Map<String, List<Class<?>>> javaEnumsBySimpleName;

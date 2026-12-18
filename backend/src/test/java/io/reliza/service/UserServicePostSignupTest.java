@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -21,6 +22,7 @@ import static org.mockito.Mockito.verify;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -163,6 +165,89 @@ public class UserServicePostSignupTest {
 		RelizaException re = refused(uuid, true, "signup-" + suffix() + "@example.local");
 		assertEquals(UserService.SIGNUP_EMAIL_INVALID, re.getMessage());
 		assertNothingWritten(uuid, before);
+	}
+
+	// FDAW-262 (REQ-390): an entered address over 254 characters is refused before the lock, the lookup and the
+	// validator; the address that gets a mail is judged by EmailAddresses.isAcceptable
+
+	/** FDAW-262 4.1: FDAW-259's hostile value, 100 000 characters the bare validator backtracks on. */
+	private static final String HOSTILE = "@".repeat(100_000) + " ";
+
+	/**
+	 * FDAW-259 3.4's long address (copied from InviteAdminNoticeTest) with the tag as the first local-part
+	 * characters: 64-character local part + @ + b x 63 + . + c x 63 + . + d x n + .com; n = 57 is 254 characters,
+	 * 58 is 255.
+	 */
+	private static String longAddress(String tag, int lastLabel) {
+		return tag + "a".repeat(64 - tag.length()) + "@" + "b".repeat(63) + "." + "c".repeat(63) + "."
+				+ "d".repeat(lastLabel) + ".com";
+	}
+
+	// FDAW-262 4.1 case 1
+	@Test
+	void fdaw262aHostileEnteredValueIsRefusedQuicklyBeforeTheValidator() throws Exception {
+		UUID uuid = user(null, false);
+		Snap before = snap(uuid);
+		RelizaException re = assertTimeoutPreemptively(Duration.ofSeconds(1),
+				() -> refused(uuid, true, HOSTILE));
+		assertEquals(UserService.SIGNUP_EMAIL_INVALID, re.getMessage());
+		assertNothingWritten(uuid, before);
+		verify(emailService, never()).sendEmail(any(), any(), any(), any());
+	}
+
+	// FDAW-262 4.1 case 2
+	@Test
+	void fdaw262anEnteredAddressOverTheCapIsRefused() throws Exception {
+		UUID uuid = user(null, false);
+		String overCap = longAddress(suffix(), 58);
+		assertEquals(255, overCap.length());
+		Snap before = snap(uuid);
+		assertEquals(UserService.SIGNUP_EMAIL_INVALID, refused(uuid, true, overCap).getMessage());
+		assertNothingWritten(uuid, before);
+		verify(emailService, never()).sendEmail(any(), any(), any(), any());
+	}
+
+	// FDAW-262 4.1 case 3. Departure: the account holds the 254-character address, unverified, and the same value is
+	// entered (the cap and EmailAddresses.isAcceptable both judge it). An account with no stored address cannot save
+	// any entered address today: UserData.setEmail meets the null-address entry createUser(.., null, ..) stores and
+	// throws a NullPointerException (pre-existing, not this task's; named in the implementation note).
+	@Test
+	void fdaw262theLongestAcceptedEnteredAddressIsSavedAndMailed() throws Exception {
+		String longest = longAddress(suffix(), 57);
+		assertEquals(254, longest.length());
+		UUID uuid = user(longest, false);
+		User ret = userService.parsePostSignupData(uuid, true, false, longest);
+		assertTrue(policiesAccepted(ret));
+		assertTrue(policiesAccepted(row(uuid)));
+		verify(emailService, times(1)).sendEmail(eq(List.of(longest)), anyString(), anyString(), anyString());
+		verify(emailService, times(1)).sendEmail(any(), any(), any(), any());
+	}
+
+	// FDAW-262 4.1 case 4: before, the mismatch with the stored address answered first
+	@Test
+	void fdaw262aHostileValueBesideAStoredAddressIsInvalidNotMismatch() throws Exception {
+		String stored = "signup-" + suffix() + "@example.com";
+		UUID uuid = user(stored, false);
+		Snap before = snap(uuid);
+		RelizaException re = assertTimeoutPreemptively(Duration.ofSeconds(1),
+				() -> refused(uuid, true, HOSTILE));
+		assertEquals(UserService.SIGNUP_EMAIL_INVALID, re.getMessage());
+		assertNothingWritten(uuid, before);
+		verify(emailService, never()).sendEmail(any(), any(), any(), any());
+	}
+
+	// FDAW-262 4.1 case 5: an unverified stored address of 255 characters is refused by name, not mailed
+	@Test
+	void fdaw262anUnverifiedStoredAddressOverTheCapIsRefusedByName() throws Exception {
+		String stored = longAddress(suffix(), 58);
+		assertEquals(255, stored.length());
+		UUID uuid = user(stored, false);
+		Snap before = snap(uuid);
+		RelizaException re = refused(uuid, true, null);
+		assertEquals(UserService.accountEmailInvalidMessage(stored, userService.getInstallationType(),
+				brandingService.current().values()), re.getMessage());
+		assertNothingWritten(uuid, before);
+		verify(emailService, never()).sendEmail(any(), any(), any(), any());
 	}
 
 	// t4

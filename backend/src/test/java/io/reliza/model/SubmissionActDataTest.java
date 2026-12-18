@@ -103,6 +103,35 @@ class SubmissionActDataTest {
 		}
 	}
 
+	/**
+	 * FDAW-230 T-1: an act written before FDAW-230 reads with no level keys; a CHANGE_DRAFT_DOCUMENTATION_LEVEL act
+	 * round-trips both levels, and a cleared level leaves its key out of the record.
+	 */
+	@Test
+	void theDocumentationLevelKeysReadAsNullOnAnOldActAndRoundTrip() {
+		Map<String, Object> old = Map.of("actorName", "Writer One", "reasonText", "r", "laterKey", "ignored");
+		SubmissionActData o = SubmissionActData.dataFromRecord(old, 0, UUID.randomUUID(), UUID.randomUUID(), null,
+				UUID.randomUUID(), UUID.randomUUID(), null, SubmissionActKind.CHANGE_DRAFT_REASON, UUID.randomUUID(),
+				ActCause.USER, null, AT);
+		assertNull(o.getDocumentationLevel());
+		assertNull(o.getPreviousDocumentationLevel());
+
+		SubmissionActData d = columns(SubmissionActKind.CHANGE_DRAFT_DOCUMENTATION_LEVEL, ActCause.USER);
+		d.setActor(UUID.randomUUID());
+		d.setActorName("Writer One");
+		d.setDocumentationLevel(FdaDocumentationLevel.ENHANCED);
+		d.setPreviousDocumentationLevel(FdaDocumentationLevel.BASIC);
+		Map<String, Object> rec = d.toRecordData();
+		assertEquals(Set.of("actorName", "documentationLevel", "previousDocumentationLevel"), rec.keySet());
+		assertEquals("ENHANCED", rec.get("documentationLevel"));
+		assertEquals(d, read(d));
+
+		d.setDocumentationLevel(null);
+		assertEquals(Set.of("actorName", "previousDocumentationLevel"), d.toRecordData().keySet());
+		assertNull(read(d).getDocumentationLevel());
+		assertEquals(FdaDocumentationLevel.BASIC, read(d).getPreviousDocumentationLevel());
+	}
+
 	/** A record written by V107's SQL (string values, unknown keys) reads through the class. */
 	@Test
 	void aMigrationWrittenRecordReads() {
