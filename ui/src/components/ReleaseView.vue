@@ -751,7 +751,7 @@
                     <n-radio-button value="supplier" label="Supplier" data-testid="bulk-supplier-tab" />
                 </n-radio-group>
                 <div v-if="bulkStage === 'compose' && bulkTab === 'hashes'">
-                    <missing-hashes-panel v-if="updatedRelease?.uuid" :release-uuid="updatedRelease.uuid" />
+                    <missing-hashes-panel v-if="updatedRelease?.uuid" :release-uuid="updatedRelease.uuid" :preferred-head="bulkHashesHead" />
                 </div>
                 <div v-if="bulkStage === 'compose' && bulkTab === 'support'">
                     <n-alert v-if="!canWriteOrg" type="info" :show-icon="true" style="margin-bottom: 12px;"
@@ -5875,6 +5875,7 @@ const bulkAssessedAt: Ref<string> = ref('')
 const bulkSelector: BulkSelectorChoice = reactive(emptySelectorChoice())
 const bulkSelectorCount: Ref<SelectorCount | null> = ref(null)
 const bulkTab: Ref<'support' | 'hashes' | 'supplier'> = ref('support')
+const bulkHashesHead: Ref<string | null> = ref(null)
 /** The Supplier half (FDAW-15 3.6): the two selector forms only, a supplier and a reason. */
 const bulkSupplierSelector: BulkSelectorChoice = reactive(emptySupplierSelectorChoice())
 const bulkSupplierForm: BulkSupplierInput = reactive(emptySupplierForm())
@@ -5999,7 +6000,7 @@ const bulkErrors: ComputedRef<string[]> = computed(
 function bulkBackToCompose () { bulkStage.value = 'compose' }
 
 /** The bulk dialog, on the half a caller names (FDAW-16 3.8: a readiness verb opens it on its own half). */
-function openBulkAttest (half: 'support' | 'hashes' | 'supplier' = 'support') {
+function openBulkAttest (half: 'support' | 'hashes' | 'supplier' = 'support', preferredHead: string | null = null) {
     // Invalidates any walk still running from a previous open.
     bulkGen += 1
     // A refusal from the previous open ("7412 components, more than the 5000 a browser
@@ -6023,6 +6024,7 @@ function openBulkAttest (half: 'support' | 'hashes' | 'supplier' = 'support') {
     bulkSupplierCounting.value = false
     bulkSelectorCount.value = null
     bulkTab.value = half
+    bulkHashesHead.value = preferredHead
     bulkAttempted.value = false
     bulkSupplierAttempted.value = false
     bulkModalOpen.value = true
@@ -6033,7 +6035,7 @@ function openBulkAttest (half: 'support' | 'hashes' | 'supplier' = 'support') {
  * A readiness row's verb from the draft card on the Regulatory tab (FDAW-16 3.8). Each opens the place that
  * fixes it; the write is that place's own, under its own right. The cover summary is the panel's prompt.
  */
-async function onReadinessFix (verb: string, keys: string[] = [], truncated = false, rule = '') {
+async function onReadinessFix (verb: string, keys: string[] = [], truncated = false, rule = '', releaseSbom: string | null = null) {
     if (verb === 'ADD_SUPPLIERS') openBulkAttest('supplier')
     // FDAW-22 3.6 item 3b: the level and end-of-support rows open the Gaps view at their fact; the claims row and
     // any other keep the dialog
@@ -6046,7 +6048,7 @@ async function onReadinessFix (verb: string, keys: string[] = [], truncated = fa
             await goToSbomComponents()
         }
     }
-    else if (verb === 'JUSTIFY_HASHES') openBulkAttest('hashes')
+    else if (verb === 'JUSTIFY_HASHES') openBulkAttest('hashes', releaseSbom)
     else if (verb === 'DESCRIBE_VENDORED') {
         vendoredExpanded.value = ['unidentified']
         await goToSbomComponents()
