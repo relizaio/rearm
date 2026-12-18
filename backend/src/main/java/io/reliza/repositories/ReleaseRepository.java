@@ -3,6 +3,7 @@
 */
 package io.reliza.repositories;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.util.Collection;
@@ -624,6 +625,21 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 			value = VariableQueries.FIND_RELEASES_WITH_VULNERABILITY_IN_COMPONENT,
 			nativeQuery = true)
 	List<UUID> findReleasesWithVulnerabilityInComponent(String orgUuidAsString, String componentUuidAsString, String location, String findingId);
+
+	/** FDAW-226 3.2: the earliest stored attributedAt (epoch seconds) of the finding in a release of the component; null for none. */
+	@Query(
+			value = VariableQueries.EARLIEST_VULN_ATTRIBUTION_IN_COMPONENT,
+			nativeQuery = true)
+	BigDecimal findEarliestVulnAttributionInComponent(@Param("orgUuidAsString") String orgUuidAsString,
+			@Param("componentUuidAsString") String componentUuidAsString, @Param("location") String location,
+			@Param("findingId") String findingId);
+
+	/** FDAW-226 3.2: the earliest stored attributedAt (epoch seconds) of the finding in a release of the org; null for none. */
+	@Query(
+			value = VariableQueries.EARLIEST_VULN_ATTRIBUTION_IN_ORG,
+			nativeQuery = true)
+	BigDecimal findEarliestVulnAttributionInOrg(@Param("orgUuidAsString") String orgUuidAsString,
+			@Param("location") String location, @Param("findingId") String findingId);
 
 	@Query(
 			value = VariableQueries.FIND_RELEASES_WITH_VIOLATION_IN_COMPONENT,

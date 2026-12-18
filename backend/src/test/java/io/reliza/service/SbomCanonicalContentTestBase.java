@@ -90,6 +90,8 @@ import io.reliza.service.RebomService.BomMeta;
 import io.reliza.ws.oss.TestInitializer;
 import io.reliza.service.oss.OssReleaseService;
 import io.reliza.ws.App;
+import io.reliza.testsupport.CapturedLoggerLevel;
+import io.reliza.testsupport.TestMadeMockTracker;
 
 /**
  * Shared rig of the SAFE-12 integration tests (architecture section 4): rebom is mocked and answers
@@ -331,7 +333,9 @@ abstract class SbomCanonicalContentTestBase {
 		sbomComponentService.requestReconcile(release);
 		Object target = AopTestUtils.getUltimateTargetObject(sbomComponentService);
 		Object real = ReflectionTestUtils.getField(target, "releaseRepository");
-		ReleaseRepository restricted = Mockito.mock(ReleaseRepository.class, AdditionalAnswers.delegatesTo(real));
+		// drain runs on actor threads too: hand the mock over so it is released with the context (FDAW-238)
+		ReleaseRepository restricted = TestMadeMockTracker.track(
+				Mockito.mock(ReleaseRepository.class, AdditionalAnswers.delegatesTo(real)));
 		doReturn(List.of(release)).when(restricted).findUuidsOfReleasesPendingSbomReconcile(anyInt());
 		int before = logs.skipCount(release).size();
 		ReflectionTestUtils.setField(target, "releaseRepository", restricted);
@@ -663,6 +667,9 @@ abstract class SbomCanonicalContentTestBase {
 		private final List<LogEvent> events = Collections.synchronizedList(new ArrayList<>());
 		private final Logger logger;
 		private final Level previous;
+		/** FDAW-312: the level {@link CapturedLoggerLevel} raised the logger from, for {@link #close()}. */
+		private Class<?> raisedOwner;
+		private Level raisedFrom;
 
 		private LogCapture(Logger logger) {
 			super("safe-12-capture-" + UUID.randomUUID(), null, null, true, Property.EMPTY_ARRAY);
@@ -676,6 +683,17 @@ abstract class SbomCanonicalContentTestBase {
 			c.start();
 			if (!logger.isEnabled(Level.INFO)) logger.setLevel(Level.INFO);
 			logger.addAppender(c);
+			// FDAW-312 (design 3.4.1b): the canary below showed this capture empty under the build's WARN test
+			// logging (the level above is set before addAppender, which resets it): raise it after the appender.
+			c.raisedOwner = loggerClass;
+			c.raisedFrom = CapturedLoggerLevel.atLeast(loggerClass, Level.INFO);
+			// FDAW-312 (design 3.4.1b): the build logs tests at WARN; show that this capture receives INFO events
+			// (the level set above) before any test asserts that a line is absent. The canary is dropped again.
+			String canary = "fdaw312-canary-" + UUID.randomUUID();
+			LogManager.getLogger(loggerClass).info(canary);
+			if (!c.events.removeIf(e -> canary.equals(e.getMessage().getFormattedMessage()))) {
+				throw new AssertionError("no INFO event reaches the capture on " + loggerClass.getName());
+			}
 			return c;
 		}
 
@@ -714,6 +732,7 @@ abstract class SbomCanonicalContentTestBase {
 		@Override
 		public void close() {
 			logger.removeAppender(this);
+			if (null != raisedOwner) CapturedLoggerLevel.restore(raisedOwner, raisedFrom);
 			logger.setLevel(previous);
 			stop();
 		}

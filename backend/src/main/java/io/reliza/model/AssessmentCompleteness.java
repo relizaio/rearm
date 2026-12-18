@@ -6,13 +6,14 @@ package io.reliza.model;
 
 import java.util.EnumSet;
 import java.util.List;
-import java.util.Set;
-
-import org.apache.commons.lang3.StringUtils;
 
 /**
  * What "assessed" means (FDAW-17 / FDAW-73 3.4): one pure predicate the documents and the readiness rows both
  * call. A finding is completely assessed when its list of gaps is empty.
+ * <p>
+ * The requirements are the rows of AssessmentRequirements; the rearm UI imports them as
+ * ui/src/constants/assessmentRequirements.json, a byte copy of the file AssessmentRequirementsTest pins. Add a gap as a
+ * row there, regenerate the pin, copy it to the UI.
  */
 public final class AssessmentCompleteness {
 
@@ -24,43 +25,40 @@ public final class AssessmentCompleteness {
 	 */
 	public static List<AssessmentGap> gapsOf(AnalysisState effectiveState, VulnAnalysisData.AnalysisHistory entry,
 			boolean kev) {
-		if (null == effectiveState || null == entry) return List.of(AssessmentGap.NO_ASSESSMENT);
-		if (AnalysisState.IN_TRIAGE == effectiveState) return List.of(AssessmentGap.IN_TRIAGE);
-		Set<AssessmentGap> gaps = EnumSet.noneOf(AssessmentGap.class);
-		if (null == entry.getDiscoveryMethod()) gaps.add(AssessmentGap.DISCOVERY_METHOD);
-		boolean noDetails = StringUtils.isBlank(entry.getDetails());
-		switch (effectiveState) {
-			case EXPLOITABLE -> {
-				if (null == entry.getRiskLevel()) gaps.add(AssessmentGap.RISK_LEVEL);
-				if (entry.getControls().isEmpty()) gaps.add(AssessmentGap.CONTROLS);
-				if (entry.getResponses().isEmpty() && StringUtils.isBlank(entry.getRecommendation())
-						&& StringUtils.isBlank(entry.getWorkaround())) {
-					gaps.add(AssessmentGap.RESPONSE);
-				}
-				if (null == entry.getResidualRiskAcceptability()) gaps.add(AssessmentGap.RESIDUAL_RISK_ACCEPTABILITY);
-				if (StringUtils.isBlank(entry.getResidualRiskRationale())) gaps.add(AssessmentGap.RESIDUAL_RISK_RATIONALE);
-			}
-			case NOT_AFFECTED, FALSE_POSITIVE -> {
-				if (null == entry.getJustification() && noDetails) gaps.add(AssessmentGap.JUSTIFICATION_OR_EXPLANATION);
-			}
-			case RESOLVED -> {
-				if (noDetails) gaps.add(AssessmentGap.EXPLANATION);
-			}
-			case IN_TRIAGE -> {
-				// returned above
-			}
+		return AssessmentRequirements.gapsOf(AssessmentRequirements.ROWS, effectiveState, entry, kev);
+	}
+
+	/**
+	 * The gaps of one state and entry judged over the record's history: {@link #gapsOf(AnalysisState,
+	 * VulnAnalysisData.AnalysisHistory, boolean)}, plus {@link AssessmentGap#CONCLUSION_NOT_RECONFIRMED} when
+	 * {@code history} is not null, the effective state is exploitable and the entry's conclusion was recorded before
+	 * the finding last became exploitable ({@link ConclusionStamps#notReconfirmed}, FDAW-220). Use this overload, not
+	 * the three-argument one, wherever a record's history is at hand: the re-confirm gap is decided over the history.
+	 * {@code entry} is the entry the line reads, an element of {@code history} (found by identity).
+	 */
+	public static List<AssessmentGap> gapsOf(AnalysisState effectiveState,
+			List<VulnAnalysisData.AnalysisHistory> history, VulnAnalysisData.AnalysisHistory entry, boolean kev) {
+		List<AssessmentGap> base = gapsOf(effectiveState, entry, kev);
+		if (null == history || AnalysisState.EXPLOITABLE != effectiveState
+				|| !ConclusionStamps.notReconfirmed(history, entry)) {
+			return base;
 		}
-		if (kev && noDetails) gaps.add(AssessmentGap.EXPLANATION);
+		EnumSet<AssessmentGap> gaps = EnumSet.noneOf(AssessmentGap.class);
+		gaps.addAll(base);
+		gaps.add(AssessmentGap.CONCLUSION_NOT_RECONFIRMED);
 		return List.copyOf(gaps);
 	}
 
 	/**
 	 * The gaps of one resolved line: [NO_PACKAGE_IDENTIFIER] alone when the line is not
-	 * {@link ResolvedFinding#identified()}, else {@link #gapsOf(AnalysisState, VulnAnalysisData.AnalysisHistory,
-	 * boolean)} of its effective state and entry.
+	 * {@link ResolvedFinding#identified()}, else {@link #gapsOf(AnalysisState, List,
+	 * VulnAnalysisData.AnalysisHistory, boolean)} of its effective state, its record's history (null without a
+	 * record) and its entry. The three-argument overload (state and entry only, which the dialogs mirror) never has
+	 * the re-confirm gap.
 	 */
 	public static List<AssessmentGap> gapsOf(ResolvedFinding line, boolean kev) {
 		if (!line.identified()) return List.of(AssessmentGap.NO_PACKAGE_IDENTIFIER);
-		return gapsOf(line.effectiveState(), line.entry(), kev);
+		return gapsOf(line.effectiveState(), null == line.record() ? null : line.record().getAnalysisHistory(),
+				line.entry(), kev);
 	}
 }

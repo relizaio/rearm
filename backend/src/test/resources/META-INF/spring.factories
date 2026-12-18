@@ -1,0 +1,8 @@
+# Test-only Spring factories (FDAW-238): release a test context's Mockito inline mocks, the mocks its test
+# classes made, and the executors its beans built and never shut down, when it closes, so contexts evicted
+# from the TestContext cache can be collected. See InlineMockReleaseContextCustomizerFactory and
+# TestMadeMockTracker.
+org.springframework.test.context.ContextCustomizerFactory=\
+io.reliza.testsupport.InlineMockReleaseContextCustomizerFactory
+org.springframework.test.context.TestExecutionListener=\
+io.reliza.testsupport.TestMadeMockTracker

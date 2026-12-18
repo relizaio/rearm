@@ -17,6 +17,7 @@ import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.apache.logging.log4j.Level;
@@ -120,6 +121,13 @@ final class SbomSigningTestKeys {
 				// every level, so an INFO line is seen whatever the test configuration filters; after
 				// addAppender, which rebuilds the logger's configuration and would drop the level
 				logger.setLevel(Level.ALL);
+				// FDAW-312 (design 3.4.1b): the build logs tests at WARN; show that this capture receives TRACE
+				// events (Level.ALL, set above) before any test asserts that a line is absent. The canary is dropped.
+				String canary = "fdaw312-canary-" + UUID.randomUUID();
+				LogManager.getLogger(c).trace(canary);
+				if (!messages.removeIf(m -> canary.equals(m.getValue())) || !lines.removeIf(canary::equals)) {
+					throw new AssertionError("no TRACE event reaches the capture on " + c.getName());
+				}
 			}
 		}
 

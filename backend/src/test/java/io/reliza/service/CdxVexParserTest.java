@@ -110,6 +110,34 @@ class CdxVexParserTest {
         assertEquals("doc parse failed", r.docError().substring(0, 16));
     }
 
+    /** FDAW-232 T-14 (a): the parse error shows the library message, cut at 256 code points. */
+    @Test
+    void docParseFailedShowsTheMessage() {
+        String m = "a\n\u202E" + "m".repeat(297);
+        assertEquals(300, m.codePointCount(0, m.length()));
+        String shownMessage = CdxVexParser.shown(m, "?", 256);
+        assertEquals("doc parse failed: " + shownMessage, CdxVexParser.docParseFailed(new RuntimeException(m)));
+        assertTrue(shownMessage.endsWith("..."));
+        assertEquals(256, shownMessage.substring(0, shownMessage.length() - 3).codePointCount(0,
+            shownMessage.length() - 3));
+        assertEquals("doc parse failed: ?", CdxVexParser.docParseFailed(new RuntimeException((String) null)));
+    }
+
+    /** FDAW-232 T-14 (b): a bare invalid token holding U+202E reaches neither parser's error raw. */
+    @Test
+    void aParseErrorQuotingTheDocumentIsShown() {
+        io.reliza.model.dto.VexParseResult cdx = p.parse(
+            "{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.5\",\"vulnerabilities\":[tru\u202Exyz]}");
+        io.reliza.model.dto.VexParseResult open = new OpenVexParser(new OpenVexStatementValidator())
+            .parse("{\"statements\": tru\u202Exyz}");
+        for (io.reliza.model.dto.VexParseResult r : java.util.List.of(cdx, open)) {
+            assertTrue(r.docError().startsWith("doc parse failed: "), r.docError());
+            assertTrue(r.docError().codePoints().noneMatch(cp -> Character.isISOControl(cp)
+                || Character.getType(cp) == Character.FORMAT), r.docError());
+            assertEquals(java.util.List.of(r.docError()), r.errorMessages());
+        }
+    }
+
     @Test
     void vulnerabilityWithoutAnalysisIsCountedAsSkipped() {
         String doc = """

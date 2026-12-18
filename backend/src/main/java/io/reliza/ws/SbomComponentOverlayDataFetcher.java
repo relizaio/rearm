@@ -42,6 +42,7 @@ import io.reliza.model.UserPermission.PermissionFunction;
 import io.reliza.model.UserPermission.PermissionScope;
 import io.reliza.model.WhoUpdated;
 import io.reliza.service.AuthorizationService;
+import io.reliza.service.ComponentDocumentValues;
 import io.reliza.service.GetOrganizationService;
 import io.reliza.service.ReleaseService;
 import io.reliza.service.SbomComponentOverlayService;
@@ -58,6 +59,10 @@ import tools.jackson.databind.JsonNode;
  */
 @DgsComponent
 public class SbomComponentOverlayDataFetcher {
+
+	/** FDAW-278 (FDAW-266 O-2 = B): an organisation-wide supplier is a SUPPLIER rule, not a sweep. */
+	public static final String ORG_WIDE_SUPPLIER_SWEEP_REFUSED = "a supplier sweep needs releaseUuid: an organization-wide"
+			+ " supplier is set by a SUPPLIER overlay rule (createSbomOverlayRule, or Organization Settings > SBOM Rules)";
 
 	@Autowired private AuthorizationService authorizationService;
 	@Autowired private UserService userService;
@@ -98,6 +103,7 @@ public class SbomComponentOverlayDataFetcher {
 		SupportBulkSelector sel = SbomComponentDataFetcher.selectorOf(selector);
 		String boundedSupplier = bound(() -> SupportTextBounds.boundedRequiredSupplier(supplier));
 		String boundedReason = boundedReason(reason);
+		if (null == releaseUuid) throw new RelizaException(ORG_WIDE_SUPPLIER_SWEEP_REFUSED);
 		SbomComponentDataFetcher.SelectorScope scope = sbomComponentDataFetcher.selectorScope(orgUuid, releaseUuid);
 		SbomComponentService.SupportBulkRun run = bound(() -> overlayService.bulkSetSupplierBySelector(orgUuid, sel,
 				releaseUuid, scope.releaseComponents(), boundedSupplier, boundedReason, scope.caller().getUuid()));
@@ -121,8 +127,9 @@ public class SbomComponentOverlayDataFetcher {
 		SbomComponentOverlay row = bound(() -> overlayService.describeVendored(rd, node.name(), node.version(), patch,
 				boundedReason, caller.getUuid()));
 		String key = VendoredIdentifier.mint(rd.getOrg(), node.name(), node.version());
+		// documentValues null: the answer reads no document (FDAW-266 3.2.1); releaseUnidentifiedComponents fills it
 		return vendoredDto(key, node.name(), node.version(), null, null, row,
-				sbomComponentService.findSbomComponentsByCanonicalPurls(rd.getOrg(), List.of(key)).get(key));
+				sbomComponentService.findSbomComponentsByCanonicalPurls(rd.getOrg(), List.of(key)).get(key), null);
 	}
 
 	@PreAuthorize("isAuthenticated()")
@@ -176,7 +183,11 @@ public class SbomComponentOverlayDataFetcher {
 		return componentDto(uuid);
 	}
 
-	/** Every keyless node of the merged document, folded by normalised name and version (FDAW-6 3.4a). */
+	/**
+	 * Every keyless node of the merged document, folded by normalised name and version (FDAW-6 3.4a), with the
+	 * licences, supplier names and descriptions of every node that folds to the row, in document order and before
+	 * the overlay seam (FDAW-266 3.2.1).
+	 */
 	@PreAuthorize("isAuthenticated()")
 	@DgsData(parentType = "Query", field = "releaseUnidentifiedComponents")
 	public List<Map<String, Object>> releaseUnidentifiedComponents(
@@ -186,6 +197,7 @@ public class SbomComponentOverlayDataFetcher {
 		UUID org = rd.getOrg();
 		Map<String, VendoredIdentifier.Vendored> nodes = new LinkedHashMap<>();
 		Map<String, String> groups = new LinkedHashMap<>();
+		Map<String, ComponentDocumentValues.Collector> values = new LinkedHashMap<>();
 		for (JsonNode node : releaseService.keylessNodesOf(rd, WhoUpdated.getWhoUpdated(caller))) {
 			Optional<VendoredIdentifier.Vendored> v = VendoredIdentifier.ofNode(org, node);
 			if (v.isEmpty()) continue;
@@ -193,6 +205,7 @@ public class SbomComponentOverlayDataFetcher {
 			if (null == nodes.putIfAbsent(fold, v.get()) && null != node.get("group") && node.get("group").isTextual()) {
 				groups.put(fold, node.get("group").asText());
 			}
+			values.computeIfAbsent(fold, f -> new ComponentDocumentValues.Collector()).add(node);
 		}
 		List<String> keys = nodes.values().stream().map(VendoredIdentifier.Vendored::key)
 				.filter(k -> null != k).toList();
@@ -200,7 +213,8 @@ public class SbomComponentOverlayDataFetcher {
 		Map<String, SbomComponent> born = sbomComponentService.findSbomComponentsByCanonicalPurls(org, keys);
 		List<Map<String, Object>> out = new ArrayList<>(nodes.size());
 		nodes.forEach((fold, v) -> out.add(vendoredDto(v.key(), v.name(), v.version(), groups.get(fold), v.refusal(),
-				null == v.key() ? null : overlays.get(v.key()), null == v.key() ? null : born.get(v.key()))));
+				null == v.key() ? null : overlays.get(v.key()), null == v.key() ? null : born.get(v.key()),
+				values.get(fold).values())));
 		return out;
 	}
 
@@ -234,7 +248,7 @@ public class SbomComponentOverlayDataFetcher {
 	}
 
 	private Map<String, Object> vendoredDto(String key, String name, String version, String group, String refusal,
-			SbomComponentOverlay overlay, SbomComponent component) {
+			SbomComponentOverlay overlay, SbomComponent component, ComponentDocumentValues documentValues) {
 		Map<String, Object> dto = new LinkedHashMap<>();
 		dto.put("key", key);
 		dto.put("name", name);
@@ -248,6 +262,7 @@ public class SbomComponentOverlayDataFetcher {
 		dto.put("component", null == component ? null : sbomComponentDataFetcher.componentDtoOf(component,
 				sbomComponentService.findSupportByComponentIds(component.getOrg(), Set.of(component.getUuid()))
 						.get(component.getUuid())));
+		dto.put("documentValues", null == documentValues ? null : documentValues.toDto());
 		return dto;
 	}
 
@@ -282,7 +297,7 @@ public class SbomComponentOverlayDataFetcher {
 	private static SbomComponentOverlayPatch boundedPatch(Map<String, Object> input) throws RelizaException {
 		Map<String, Object> in = null == input ? Map.of() : input;
 		return bound(() -> SupportTextBounds.boundedOverlay(new SbomComponentOverlayPatch(text(in, "supplier"),
-				text(in, "licence"), text(in, "description"), text(in, "origin"))));
+				text(in, "licence"), text(in, "description"), text(in, "origin"), text(in, "classification"))));
 	}
 
 	private static String text(Map<String, Object> input, String field) {

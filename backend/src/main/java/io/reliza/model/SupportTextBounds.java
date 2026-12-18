@@ -15,8 +15,8 @@ import io.reliza.common.UrlCredentials;
  * (C0, DEL, C1) or whose type is {@code Character.FORMAT} (bidirectional controls, zero-width characters,
  * the soft hyphen, the byte order mark, the tag characters), checked by code point; TAB, LF and CR are
  * allowed only where the text is multi-line. The rule began as {@code SubmissionService.normalizedReason}'s
- * (length and nothing below U+0020) and is wider since FDAW-49 (F-19 of FDAW-15), while
- * {@code normalizedReason} keeps its own. The two zero-width joiners U+200C and U+200D are FORMAT and are
+ * (length and nothing below U+0020) and is wider since FDAW-49 (F-19 of FDAW-15); since FDAW-173 (F-3)
+ * {@code normalizedReason} shares it through {@link #holdsControlCharacter} (multi-line). The two zero-width joiners U+200C and U+200D are FORMAT and are
  * refused like the rest, so a word whose spelling needs one (Persian, Urdu, Kurdish, Indic conjuncts) or
  * an emoji joiner sequence is refused too. Checked twice on purpose: in the fetcher as the first step of
  * every verb, before authorisation and before any database access, and again in the service as the
@@ -128,7 +128,7 @@ public final class SupportTextBounds {
 		return new SbomComponentOverlayPatch(boundedSupplier(patch.supplier()),
 				boundedLine(patch.licence(), "licence", MAX_LICENCE_LENGTH),
 				boundedKeepingBlank(patch.description(), "description", MAX_OVERLAY_DESCRIPTION_LENGTH),
-				boundedLine(patch.origin(), "origin", MAX_ORIGIN_LENGTH));
+				boundedLine(patch.origin(), "origin", MAX_ORIGIN_LENGTH), patch.classification());
 	}
 
 	/** The supplier of a sweep, which has nothing to clear: {@link #boundedOverlay}'s rule, and required. */
@@ -273,7 +273,7 @@ public final class SupportTextBounds {
 	 * {@code allowWhitespaceControls}. Iterated by code point, so a FORMAT character outside the BMP (the
 	 * tag characters) is classified rather than seen as two surrogates.
 	 */
-	static boolean holdsControlCharacter(String s, boolean allowWhitespaceControls) {
+	public static boolean holdsControlCharacter(String s, boolean allowWhitespaceControls) {
 		return s.codePoints().anyMatch(cp -> Character.isISOControl(cp)
 				? !(allowWhitespaceControls && (cp == '\t' || cp == '\n' || cp == '\r'))
 				: Character.FORMAT == Character.getType(cp));

@@ -12,6 +12,7 @@ import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import io.reliza.common.LogSafe;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.model.ArtifactData.ArtifactType;
 import io.reliza.model.ReleaseData;
@@ -83,7 +84,7 @@ public class ArtifactImportRegistry {
 			artifactService.saveArtifactImportSummary(artifactUuid, summary, wu);
 		} catch (Exception e) {
 			log.warn("{} import dispatch failed for artifact {} on release {}: {}",
-				artDto.getType(), artifactUuid, rd.getUuid(), e.getMessage());
+				artDto.getType(), artifactUuid, rd.getUuid(), LogSafe.text(e.getMessage()));
 		}
 	}
 }

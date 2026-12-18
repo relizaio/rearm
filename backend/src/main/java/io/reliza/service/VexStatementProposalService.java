@@ -21,10 +21,14 @@ import org.springframework.transaction.annotation.Transactional;
 import io.reliza.common.CommonVariables.TableName;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.model.AnalysisScope;
+import io.reliza.model.AnalysisState;
+import io.reliza.model.OrganizationData;
 import io.reliza.model.ArtifactData;
 import io.reliza.model.ClaimType;
 import io.reliza.model.DeliverableData;
+import io.reliza.model.AssessmentFields;
 import io.reliza.model.ImportCredential;
+import io.reliza.model.ImportedFrom;
 import io.reliza.model.ImportPrincipal;
 import io.reliza.model.MitigationAttestationData;
 import io.reliza.model.ProposalStatus;
@@ -54,6 +58,7 @@ public class VexStatementProposalService {
     @Autowired GetDeliverableService getDeliverableService;
     @Autowired GetSourceCodeEntryService getSourceCodeEntryService;
     @Autowired VariantService variantService;
+    @Autowired GetOrganizationService getOrganizationService;
 
     private final VexStatementProposalRepository repository;
 
@@ -159,13 +164,15 @@ public class VexStatementProposalService {
 
     @Transactional
     public VexStatementProposalData createProposal(VexStatementProposalData data, WhoUpdated wu) throws RelizaException {
-        // Dedupe per (org, artifact, hash, scope, scopeUuid, location): one inbound statement can
+        // Dedupe per (org, artifact, hash, scope, scopeUuid, location, findingId): one inbound statement can
         // resolve to many scope-targets and, at one target, to several locations; each location at
-        // each target has its own supersession lifecycle.
+        // each target has its own supersession lifecycle. The finding id (FDAW-211 / FDAW-175 3.5, F-5) keeps
+        // apart the rows of one statement that the release import writes for a CVE line and an alias line of
+        // one purl; on the upload paths every proposal of one statement carries one finding id.
         requireTarget(data.getScope(), data.getScopeUuid());
         supersedePending(repository.findForDedupeAtLocation(
             data.getOrg().toString(), data.getSourceArtifact().toString(), data.getSourceStatementHash(),
-            data.getScope().name(), data.getScopeUuid().toString(), data.getLocation()), wu);
+            data.getScope().name(), data.getScopeUuid().toString(), data.getLocation(), data.getFindingId()), wu);
 
         VexStatementProposal e = new VexStatementProposal();
         e.setUuid(data.getUuid());
@@ -196,6 +203,12 @@ public class VexStatementProposalService {
             throw new RelizaException("Severity is required before accepting a VEX proposal. "
                 + "Use Modify to set it (CRITICAL, HIGH, MEDIUM, LOW, or UNASSIGNED).");
         }
+        // FDAW-232 3.3: the organization's justification rule and the free-text rule, on every accept (the GraphQL
+        // accept after Modify or not, and the import paths as a backstop), before anything is written.
+        String justificationProblem = justificationProblemAtAccept(d);
+        if (justificationProblem != null) throw new RelizaException(justificationProblem);
+        String textProblem = VexImportService.freeTextProblem(d.getDetails(), d.getRecommendation(), d.getWorkaround());
+        if (textProblem != null) throw new RelizaException(textProblem);
 
         boolean conditional = conditionalPredicate.needsAttestation(
             d.getAnalysisState(), d.getAnalysisJustification(),
@@ -230,6 +243,22 @@ public class VexStatementProposalService {
         d.setAcceptedByCredential(c.uuid());
         if (comment != null && !comment.isBlank()) d.setStatusReason(comment);
         return saveProposal(e, d.toRecordData(), wu);
+    }
+
+    /**
+     * FDAW-232 3.3 step 1: {@code justificationMandatory} for a NOT_AFFECTED proposal without a justification, read
+     * lazily (every other proposal reads nothing): the organization first, then, only when it requires one, the
+     * record at the proposal's exact target, whose stored justification the write would keep. A missing organization
+     * requires nothing.
+     */
+    private String justificationProblemAtAccept(VexStatementProposalData d) {
+        if (d.getAnalysisState() != AnalysisState.NOT_AFFECTED || d.getAnalysisJustification() != null) return null;
+        OrganizationData od = getOrganizationService.getOrganizationData(d.getOrg()).orElse(null);
+        if (od == null || !Boolean.TRUE.equals(od.getSettingsWithDefaults().getJustificationMandatory())) return null;
+        var stored = vulnAnalysisService.findByOrgAndLocationAndFindingIdAndScopeAndType(
+                d.getOrg(), d.getLocation(), d.getFindingId(), d.getScope(), d.getScopeUuid(), d.getFindingType())
+            .map(VulnAnalysisData::getAnalysisJustification).orElse(null);
+        return VulnAnalysisService.justificationRequiredProblem(od, d.getAnalysisState(), null, stored);
     }
 
     /**
@@ -274,6 +303,7 @@ public class VexStatementProposalService {
         if (updates.getResponses() != null) d.setResponses(updates.getResponses());
         if (updates.getRecommendation() != null) d.setRecommendation(updates.getRecommendation());
         if (updates.getWorkaround() != null) d.setWorkaround(updates.getWorkaround());
+        if (updates.getDiscoveryMethod() != null) d.setDiscoveryMethod(updates.getDiscoveryMethod());
         return saveProposal(e, d.toRecordData(), wu);
     }
 
@@ -355,7 +385,15 @@ public class VexStatementProposalService {
         saveProposal(e, d.toRecordData(), wu);
     }
 
+    /**
+     * Writes the proposal's analysis (FDAW-211 / FDAW-175 3.3, 3.4): the discovery method, risk level and controls the
+     * proposal carries (null = keep what is stored on an update), and the entry's {@link ImportedFrom}. The residual
+     * risk conclusion (acceptability, rationale, risk file reference) and the update plan are never sent (FDAW-211
+     * change 1, Panel 4): the create leaves them null and the update passes the three-argument
+     * {@link AssessmentFields}, so an import over a stored conclusion keeps it word for word.
+     */
     private VulnAnalysisData applyToVulnAnalysis(VexStatementProposalData d, WhoUpdated wu) throws RelizaException {
+        ImportedFrom importedFrom = new ImportedFrom(d.getUuid(), d.getSourceArtifact());
         Optional<VulnAnalysisData> existing = vulnAnalysisService.findByOrgAndLocationAndFindingIdAndScopeAndType(
             d.getOrg(), d.getLocation(), d.getFindingId(), d.getScope(), d.getScopeUuid(), d.getFindingType());
         if (existing.isPresent()) {
@@ -363,7 +401,9 @@ public class VexStatementProposalService {
                 existing.get().getUuid(),
                 d.getAnalysisState(), d.getAnalysisJustification(), d.getDetails(),
                 d.getFindingAliases(), d.getSeverity(),
-                d.getResponses(), d.getRecommendation(), d.getWorkaround(), wu);
+                d.getResponses(), d.getRecommendation(), d.getWorkaround(),
+                new AssessmentFields(d.getDiscoveryMethod(), d.getRiskLevel(), d.getControls()),
+                importedFrom, wu);
         }
         CreateVulnAnalysisDto dto = new CreateVulnAnalysisDto();
         dto.setOrg(d.getOrg());
@@ -381,7 +421,10 @@ public class VexStatementProposalService {
         dto.setResponses(d.getResponses());
         dto.setRecommendation(d.getRecommendation());
         dto.setWorkaround(d.getWorkaround());
-        return vulnAnalysisService.createVulnAnalysis(dto, wu);
+        dto.setDiscoveryMethod(d.getDiscoveryMethod());
+        dto.setRiskLevel(d.getRiskLevel());
+        dto.setControls(d.getControls());
+        return vulnAnalysisService.createVulnAnalysis(dto, wu, importedFrom);
     }
 
     private VexStatementProposalData saveProposal(VexStatementProposal e, Map<String, Object> recordData, WhoUpdated wu) {

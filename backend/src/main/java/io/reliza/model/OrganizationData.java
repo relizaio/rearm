@@ -153,6 +153,14 @@ public class OrganizationData extends RelizaDataParent implements RelizaObject {
 		private Boolean fdaPremarketOn;
 
 		/**
+		 * The organization level of the package registry hash lookups (FDAW-168 3.7): absent is off with no skip
+		 * patterns. Written only by {@code OrganizationService.setRegistryHashSettings} (org ADMIN,
+		 * {@code setRegistryHashSettings}); a settings patch never copies it.
+		 */
+		@JsonProperty
+		private RegistryHashOrgSettings registryHashes;
+
+		/**
 		 * SSO users whose groups claim matches no SSO-connected user group and who hold no pending
 		 * invitation (TPF-167, TPF-165 D6). Read from the DEFAULT organization only; null is REFUSE.
 		 * Read through {@link #getSsoUsersWithoutRoleOrDefault()}.

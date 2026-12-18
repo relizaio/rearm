@@ -27,6 +27,7 @@ import io.reliza.model.FindingType;
 import io.reliza.model.KevSource;
 import io.reliza.model.LocationType;
 import io.reliza.model.ReleaseSbomRef;
+import io.reliza.model.PatchDisposition;
 import io.reliza.model.ResolvedFinding;
 import io.reliza.model.ResidualRiskAcceptability;
 import io.reliza.model.RiskControl;
@@ -42,8 +43,11 @@ import io.reliza.service.readiness.rules.FindingUnassessedRule;
 import io.reliza.service.readiness.rules.KevAffectsDeviceRule;
 import io.reliza.service.readiness.rules.KevUnassessedRule;
 import io.reliza.service.readiness.rules.OptionalPartsOffRule;
+import io.reliza.service.readiness.rules.OrgScopedAssessmentRule;
 import io.reliza.service.readiness.rules.SupportClaimConflictRule;
+import io.reliza.service.readiness.rules.UncontrolledRiskRule;
 import io.reliza.service.readiness.rules.VendoredUndescribedRule;
+import io.reliza.service.readiness.rules.VulnSbomNotAnalysedRule;
 
 /**
  * FDAW-16 4.3: the readiness fixtures the unit and integration bases share. {@link #passingCheck} is the check a
@@ -53,19 +57,34 @@ import io.reliza.service.readiness.rules.VendoredUndescribedRule;
 public final class ReadinessFixtures {
 
 	public static final String CHECKER = "rearm-cli 26.10.15";
+	/** The organization, the documented release, a branch and a component of the fixture records (FDAW-165 T-0). */
+	public static final UUID ORG = new UUID(0L, 1L);
+	public static final UUID RELEASE = new UUID(0L, 3L);
+	public static final UUID BRANCH = new UUID(0L, 4L);
+	public static final UUID COMPONENT = new UUID(0L, 5L);
 	public static final ZonedDateTime RAN_AT = ZonedDateTime.of(2026, 11, 14, 9, 0, 0, 0, ZoneOffset.UTC);
 
 	/**
-	 * A literal engine report whose fda profile passes all ten REQUIRED checks and carries the INFO check, in the
+	 * A literal engine report whose FDA scoring profile, under its older key {@code fda} (which CheckReportReader
+	 * still reads beside {@code fda-premarket}), passes all ten REQUIRED checks and carries the INFO check, in the
 	 * shape rebom's scoreBomProbe answers; what the integration bases' scoreBom stub answers by default.
 	 */
 	public static final String PASSING_REPORT = report("READY", 100, null);
 
+	/**
+	 * The FDA_PREMARKET kind's check profile as the readiness tests read with it (FDAW-264 T-2): fda-premarket, formerly
+	 * fda. A literal here, so the readiness tests do not import the saas catalog (D-1); {@code PackageKindCatalogTest}
+	 * pins that the catalog's equals it.
+	 */
+	public static final CheckReportReader.CheckProfile FDA_CHECK =
+			new CheckReportReader.CheckProfile("fda-premarket", List.of("fda"));
+
 	private ReadinessFixtures() {}
 
 	/**
-	 * The fourteen rules of FDAW-16 3.5, the three of FDAW-17 3.5 and the support claim rule of FDAW-161 3.5, as the
-	 * application declares them.
+	 * The fourteen rules of FDAW-16 3.5, the three of FDAW-17 3.5, the support claim rule of FDAW-161 3.5 and the
+	 * organization-wide assessment rule of FDAW-165 3.2, the SBOM analysis rule of FDAW-224 3.4 and the uncontrolled
+	 * risk rule of FDAW-227 3.2, as the application declares them.
 	 */
 	public static List<ReadinessRule> rules() {
 		List<ReadinessRule> rules = new ArrayList<>(EngineCheckRules.TABLE);
@@ -77,6 +96,9 @@ public final class ReadinessFixtures {
 		rules.add(new FindingUnassessedRule());
 		rules.add(new KevAffectsDeviceRule());
 		rules.add(new SupportClaimConflictRule());
+		rules.add(new OrgScopedAssessmentRule());
+		rules.add(new VulnSbomNotAnalysedRule());
+		rules.add(new UncontrolledRiskRule());
 		return rules;
 	}
 
@@ -92,8 +114,9 @@ public final class ReadinessFixtures {
 	/**
 	 * A history entry as FDAW-17 3.5 item 4 writes one: {@code (state, justification, details, responses,
 	 * recommendation, workaround, discovery, risk, controls)}; null responses or controls are none. An exploitable
-	 * entry also carries the residual risk conclusion (FDAW-162: ACCEPTABLE and {@link #RESIDUAL}), so the cases
-	 * written before it keep their decisions; a case about the conclusion sets it on the entry.
+	 * entry also carries the residual risk conclusion (FDAW-162: ACCEPTABLE and {@link #RESIDUAL}) and, since
+	 * FDAW-223, the update plan REGULAR_CYCLE, so the cases written before them keep their decisions; a case about the
+	 * conclusion or the plan sets it on the entry.
 	 */
 	public static VulnAnalysisData.AnalysisHistory entry(AnalysisState state, AnalysisJustification justification,
 			String details, List<AnalysisResponse> responses, String recommendation, String workaround,
@@ -111,6 +134,8 @@ public final class ReadinessFixtures {
 		if (AnalysisState.EXPLOITABLE == state) {
 			e.setResidualRiskAcceptability(ResidualRiskAcceptability.ACCEPTABLE);
 			e.setResidualRiskRationale(RESIDUAL);
+			// FDAW-223: an Acceptable conclusion needs an update plan (UPDATE_PLAN)
+			e.setPatchDisposition(PatchDisposition.REGULAR_CYCLE);
 		}
 		return e;
 	}
@@ -121,16 +146,34 @@ public final class ReadinessFixtures {
 	/**
 	 * One resolved line as FDAW-17 3.5 item 4 builds it: the finding's {@code knownExploited} is {@code kev}, the
 	 * live answer (rule 0); the effective state is the entry's, or {@code groupState} without an entry; the record
-	 * is a literal holding {@code entry} as its only history entry, or null without one. No source.
+	 * is a literal holding {@code entry} as its only history entry, or null without one, recorded for the fixture
+	 * release ({@link #RELEASE}, FDAW-165 T-0). No source.
 	 */
 	public static ResolvedFinding line(String vulnId, String purl, AnalysisState groupState,
 			VulnAnalysisData.AnalysisHistory entry, Boolean kev) {
+		return line(vulnId, purl, groupState, entry, kev, AnalysisScope.RELEASE);
+	}
+
+	/**
+	 * {@link #line(String, String, AnalysisState, VulnAnalysisData.AnalysisHistory, Boolean)} with the record at
+	 * {@code scope}: ORG for the fixture organization, RELEASE for the fixture release, BRANCH and COMPONENT for
+	 * {@link #BRANCH} and {@link #COMPONENT} (FDAW-165 T-0).
+	 */
+	public static ResolvedFinding line(String vulnId, String purl, AnalysisState groupState,
+			VulnAnalysisData.AnalysisHistory entry, Boolean kev, AnalysisScope scope) {
 		VulnerabilityDto finding = new VulnerabilityDto(purl, vulnId, null, Set.of(), Set.of(), Set.of(), groupState,
 				null, null, null, null, null, null, null, kev);
 		VulnAnalysisData record = null;
 		if (null != entry) {
-			record = VulnAnalysisData.createVulnAnalysisData(new UUID(0L, 1L), purl, null, LocationType.PURL, vulnId,
-					List.of(), FindingType.VULNERABILITY, AnalysisScope.ORG, null, null, null, null, entry.getState(), null,
+			UUID scopeUuid = switch (scope) {
+				case ORG -> ORG;
+				case RELEASE -> RELEASE;
+				case BRANCH -> BRANCH;
+				case COMPONENT -> COMPONENT;
+				case RESOURCE_GROUP -> null;
+			};
+			record = VulnAnalysisData.createVulnAnalysisData(ORG, purl, null, LocationType.PURL, vulnId,
+					List.of(), FindingType.VULNERABILITY, scope, scopeUuid, null, null, null, entry.getState(), null,
 					null, null, null, null, WhoUpdated.getWhoUpdated(ProgrammaticType.MANUAL, new UUID(0L, 2L), null));
 			record.setAnalysisHistory(new ArrayList<>(List.of(entry)));
 		}

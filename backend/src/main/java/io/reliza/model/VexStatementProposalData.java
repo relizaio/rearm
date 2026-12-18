@@ -51,6 +51,13 @@ public class VexStatementProposalData extends RelizaDataParent implements Reliza
 	@JsonProperty("responses") private List<AnalysisResponse> responses = new LinkedList<>();
 	@JsonProperty("recommendation") private String recommendation;
 	@JsonProperty("workaround") private String workaround;
+	// FDAW-211 / FDAW-175 3.3: the discovery method, risk level and controls the accept writes (null = keep what is
+	// stored). Set from a SELF statement's reliza:assessment:* properties, else the method the importing person chose and
+	// no risk level or controls. Stored rows written before read null. No residual risk conclusion or update plan field:
+	// an import never sends one (FDAW-211 change 1).
+	@JsonProperty("discoveryMethod") private DiscoveryMethod discoveryMethod;
+	@JsonProperty("riskLevel") private RiskLevel riskLevel;
+	@JsonProperty("controls") private List<RiskControl> controls;
 
 	// Status
 	@JsonProperty("status") private ProposalStatus status = ProposalStatus.PENDING;
@@ -87,6 +94,28 @@ public class VexStatementProposalData extends RelizaDataParent implements Reliza
 			List<AnalysisResponse> responses, String recommendation, String workaround,
 			List<String> translationNotes,
 			IssuerClass issuerClass, ImportMode userImportMode, IssuerClass userIssuerClassOverride) {
+		return createVexStatementProposalData(org, sourceArtifact, sourceFormat, sourceStatementHash,
+				sourceStatementJson, scope, scopeUuid, location, rawLocation, locationType, findingId, findingAliases,
+				findingType, analysisState, analysisJustification, details, severity, responses, recommendation,
+				workaround, translationNotes, issuerClass, userImportMode, userIssuerClassOverride, null, null, null);
+	}
+
+	/**
+	 * As the overload without them, with the discovery method, risk level and controls the accept writes (FDAW-211 /
+	 * FDAW-175 3.3); each null keeps what is stored.
+	 */
+	public static VexStatementProposalData createVexStatementProposalData(
+			UUID org, UUID sourceArtifact, SourceFormat sourceFormat,
+			String sourceStatementHash, String sourceStatementJson,
+			AnalysisScope scope, UUID scopeUuid,
+			String location, String rawLocation, LocationType locationType,
+			String findingId, List<String> findingAliases, FindingType findingType,
+			AnalysisState analysisState, AnalysisJustification analysisJustification,
+			String details, VulnerabilitySeverity severity,
+			List<AnalysisResponse> responses, String recommendation, String workaround,
+			List<String> translationNotes,
+			IssuerClass issuerClass, ImportMode userImportMode, IssuerClass userIssuerClassOverride,
+			DiscoveryMethod discoveryMethod, RiskLevel riskLevel, List<RiskControl> controls) {
 		VexStatementProposalData d = new VexStatementProposalData();
 		d.uuid = UUID.randomUUID();
 		d.org = org;
@@ -113,6 +142,9 @@ public class VexStatementProposalData extends RelizaDataParent implements Reliza
 		d.issuerClass = issuerClass;
 		d.userImportMode = userImportMode;
 		d.userIssuerClassOverride = userIssuerClassOverride;
+		d.discoveryMethod = discoveryMethod;
+		d.riskLevel = riskLevel;
+		d.controls = controls != null ? new LinkedList<>(controls) : null;
 		return d;
 	}
 

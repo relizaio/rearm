@@ -61,6 +61,7 @@ class VexImportPlanReadsTest {
     @BeforeEach
     void setUp() {
         svc = new VexImportService();
+        svc.getOrganizationService = mock(GetOrganizationService.class);
         repository = mock(VexStatementProposalRepository.class);
         svc.proposalRepository = repository;
         svc.matcher = mock(PurlScopeMatcher.class);

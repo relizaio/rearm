@@ -77,6 +77,23 @@ class SupportBomInjectorDroppedLicenseRecordTest {
 		assertEquals(TOP_LEVEL_RECORDS, names(stripped.get("components").get(0).get("properties")));
 	}
 
+	/** FDAW-21 row 34: nodeRecordsOf counts entries and nodes over components, nested components and the root. */
+	@Test
+	void nodeRecordsOfCountsTheEntriesAndTheNodesOverTheInjectorsSurface() {
+		JsonNode bom = Utils.OM.readTree("{\"metadata\":{\"component\":{\"name\":\"root\",\"properties\":["
+				+ "{\"name\":\"reliza:license:dropped\",\"value\":\"GPL-2.0-only\"}]}},\"components\":["
+				+ "{\"name\":\"a\",\"properties\":[{\"name\":\"reliza:license:dropped\",\"value\":\"MIT\"},"
+				+ "{\"name\":\"reliza:license:dropped\",\"value\":\"ISC\"}],\"components\":[{\"name\":\"n\","
+				+ "\"properties\":[{\"name\":\"reliza:license:dropped\",\"value\":\"BSD-2-Clause\"},"
+				+ "{\"name\":\"reliza:license:dropped\",\"value\":1}]}]},{\"name\":\"b\"}]}");
+		assertEquals(new SupportBomInjector.NodeRecords(4, 3),
+				SupportBomInjector.nodeRecordsOf(bom, SupportBomInjector.DROPPED_LICENSE_PROPERTY));
+		assertEquals(new SupportBomInjector.NodeRecords(0, 0), SupportBomInjector.nodeRecordsOf(
+				Utils.OM.readTree("{\"components\":[{\"name\":\"a\"}]}"), SupportBomInjector.DROPPED_LICENSE_PROPERTY));
+		assertEquals(new SupportBomInjector.NodeRecords(0, 0), SupportBomInjector.nodeRecordsOf(
+				Utils.OM.readTree("[1]"), SupportBomInjector.DROPPED_LICENSE_PROPERTY));
+	}
+
 	@Test
 	void theRecordSurvivesOnANestedComponentWhoseOtherInternalMarkerGoes() throws Exception {
 		JsonNode stripped = SupportBomInjector.stripInternalMarkers(Utils.OM.readTree(DOC));

@@ -67,6 +67,7 @@ import io.reliza.exceptions.RelizaException;
 import io.reliza.exceptions.SubmissionRefusedException;
 import io.reliza.model.ComponentData;
 import io.reliza.model.FdaDecision;
+import io.reliza.model.FdaDocumentationLevel;
 import io.reliza.model.FdaSubmissionType;
 import io.reliza.model.NewVersionReason;
 import io.reliza.model.PackageKind;
@@ -233,6 +234,68 @@ class SubmissionDataFetcherTest {
 		verify(hook, never()).cancelSubmission(any(), any(), any(), any());
 		verify(hook, never()).listOfRelease(any(), any());
 		verify(hook, never()).listOfComponent(any(), any(), any(), any());
+	}
+
+	/**
+	 * FDAW-173 T-8: Change reason is a draft act: a caller without WRITE on the draft's component (a read-only member)
+	 * is refused by that check before the hook; a missing draft or one of another organization is "Draft not found".
+	 */
+	@Test
+	void theReasonChangeChecksTheComponentWriteBeforeTheHook() throws Exception {
+		UUID d = draft().getUuid();
+		when(hook.changeDraftReason(any(), anyInt(), any(), any(), any())).thenReturn(null);
+		fetcher.changeDraftReason(ud, d, 3, NewVersionReason.OTHER, "b");
+		verify(auth).isUserAuthorizedForObjectGraphQL(ud, PermissionFunction.RESOURCE, PermissionScope.COMPONENT,
+				cd.getUuid(), List.of(cd), CallType.WRITE);
+		verify(hook).changeDraftReason(eq(d), eq(3), eq(NewVersionReason.OTHER), eq("b"), any());
+
+		clearInvocations(hook);
+		denyEverything();
+		assertThrows(AccessDeniedException.class, () -> fetcher.changeDraftReason(ud, d, 3, NewVersionReason.OTHER, "b"));
+		SubmissionDraftData foreign = draft();
+		foreign.setOrg(FOREIGN_ORG);
+		for (UUID x : List.of(UUID.randomUUID(), foreign.getUuid())) {
+			SubmissionRefusedException e = assertThrows(SubmissionRefusedException.class,
+					() -> fetcher.changeDraftReason(ud, x, 3, NewVersionReason.OTHER, "b"));
+			assertEquals(SubmissionRefusal.DRAFT_NOT_FOUND, e.reason());
+			assertEquals("Draft not found", e.getMessage());
+		}
+		verify(hook, never()).changeDraftReason(any(), anyInt(), any(), any(), any());
+	}
+
+	/** FDAW-230 T-6: as the reason change; the component WRITE check runs before the hook, and nothing else reaches it. */
+	@Test
+	void theDocumentationLevelChangeChecksTheComponentWriteBeforeTheHook() throws Exception {
+		UUID d = draft().getUuid();
+		when(hook.changeDraftDocumentationLevel(any(), anyInt(), any(), any())).thenReturn(null);
+		fetcher.changeDraftDocumentationLevel(ud, d, 3, FdaDocumentationLevel.ENHANCED);
+		InOrder order = inOrder(auth, hook);
+		order.verify(auth).isUserAuthorizedForObjectGraphQL(ud, PermissionFunction.RESOURCE, PermissionScope.COMPONENT,
+				cd.getUuid(), List.of(cd), CallType.WRITE);
+		order.verify(hook).changeDraftDocumentationLevel(eq(d), eq(3), eq(FdaDocumentationLevel.ENHANCED), any());
+		// null clears: it reaches the hook as null
+		fetcher.changeDraftDocumentationLevel(ud, d, 4, null);
+		verify(hook).changeDraftDocumentationLevel(eq(d), eq(4), isNull(), any());
+
+		clearInvocations(hook);
+		denyEverything();
+		assertThrows(AccessDeniedException.class,
+				() -> fetcher.changeDraftDocumentationLevel(ud, d, 3, FdaDocumentationLevel.BASIC));
+		SubmissionDraftData foreign = draft();
+		foreign.setOrg(FOREIGN_ORG);
+		for (UUID x : List.of(UUID.randomUUID(), foreign.getUuid())) {
+			SubmissionRefusedException e = assertThrows(SubmissionRefusedException.class,
+					() -> fetcher.changeDraftDocumentationLevel(ud, x, 3, FdaDocumentationLevel.BASIC));
+			assertEquals(SubmissionRefusal.DRAFT_NOT_FOUND, e.reason());
+			assertEquals("Draft not found", e.getMessage());
+		}
+		verify(hook, never()).changeDraftDocumentationLevel(any(), anyInt(), any(), any());
+
+		ReflectionTestUtils.setField(fetcher, "hook", null);
+		SubmissionRefusedException e = assertThrows(SubmissionRefusedException.class,
+				() -> fetcher.changeDraftDocumentationLevel(ud, d, 3, FdaDocumentationLevel.BASIC));
+		assertEquals(SubmissionRefusal.EDITION_UNSUPPORTED, e.reason());
+		assertEquals("regulatory submissions are a ReARM Pro feature", e.getMessage());
 	}
 
 	@Test
@@ -605,7 +668,9 @@ class SubmissionDataFetcherTest {
 		for (Executable verb : List.<Executable>of(
 				() -> fetcher.discardDraft(ud, draft, "r"), () -> fetcher.confirmDraft(ud, draft, 0),
 				() -> fetcher.finalizeDraft(ud, draft, 0),
-				() -> fetcher.returnDraftToEditing(ud, draft, "r"), () -> fetcher.cancelSubmission(ud, head.getUuid(), "r"))) {
+				() -> fetcher.returnDraftToEditing(ud, draft, "r"),
+				() -> fetcher.changeDraftReason(ud, draft, 0, NewVersionReason.OTHER, "r"),
+				() -> fetcher.cancelSubmission(ud, head.getUuid(), "r"))) {
 			assertEquals(SubmissionRefusal.EDITION_UNSUPPORTED,
 					assertThrows(SubmissionRefusedException.class, verb).reason());
 		}
@@ -664,7 +729,8 @@ class SubmissionDataFetcherTest {
 	@Test
 	void aSignedInUserReadsEveryActAndEveryEvent() {
 		List<SubmissionActData> acts = everyKind();
-		assertEquals(13, acts.size());
+		assertEquals(15, acts.size()); // FDAW-230: CHANGE_DRAFT_DOCUMENTATION_LEVEL
+		assertTrue(acts.stream().anyMatch(a -> SubmissionActKind.CHANGE_DRAFT_REASON == a.getKind()));
 		List<ReleaseUpdateEvent> events = List.of(event(ReleaseUpdateScope.SUBMISSION, null, "FDA_PREMARKET draft"),
 				event(ReleaseUpdateScope.LIFECYCLE, "DRAFT", "ASSEMBLED"));
 		rd.setUpdateEvents(events);
@@ -679,6 +745,8 @@ class SubmissionDataFetcherTest {
 		List<SubmissionActData> kept = acts.stream()
 				.filter(a -> !SubmissionActKind.DRAFT_LANE.contains(a.getKind())).toList();
 		assertEquals(9, kept.size());
+		assertTrue(kept.stream().noneMatch(a -> SubmissionActKind.CHANGE_DRAFT_REASON == a.getKind()
+				|| SubmissionActKind.CHANGE_DRAFT_DOCUMENTATION_LEVEL == a.getKind()));
 		ReleaseUpdateEvent lifecycle = event(ReleaseUpdateScope.LIFECYCLE, "DRAFT", "ASSEMBLED");
 		ReleaseUpdateEvent created = event(ReleaseUpdateScope.SUBMISSION, null, "FDA_PREMARKET v1");
 		ReleaseUpdateEvent cancelled = event(ReleaseUpdateScope.SUBMISSION, "FINAL v1", "CANCELLED");

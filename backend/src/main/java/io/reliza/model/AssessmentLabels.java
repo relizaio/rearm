@@ -36,14 +36,22 @@ public final class AssessmentLabels {
 			case DESIGN -> "Design";
 			case COMPENSATING -> "Compensating";
 			case LABELING -> "Labeling";
-			case PLANNED_UPDATE -> "Planned update";
+			case PLANNED_UPDATE -> "Planned update (not yet in place)";
 		};
 	}
 
 	public static String of(ResidualRiskAcceptability a) {
 		return switch (a) {
-			case ACCEPTABLE -> "Acceptable";
-			case NOT_ACCEPTABLE -> "Not acceptable";
+			case ACCEPTABLE -> "Acceptable (controlled risk)";
+			case NOT_ACCEPTABLE -> "Not acceptable (uncontrolled risk)";
+		};
+	}
+
+	public static String of(PatchDisposition p) {
+		return switch (p) {
+			case NOT_NEEDED -> "No update needed";
+			case REGULAR_CYCLE -> "Regular update cycle";
+			case OUT_OF_CYCLE -> "Out-of-cycle update, as soon as possible";
 		};
 	}
 
@@ -57,9 +65,12 @@ public final class AssessmentLabels {
 			case EXPLANATION -> "explanation";
 			case RISK_LEVEL -> "risk level";
 			case CONTROLS -> "controls";
+			case CONTROLS_NOT_IN_PLACE -> "control in place (a planned update is not one)";
 			case RESPONSE -> "response";
-			case RESIDUAL_RISK_ACCEPTABILITY -> "residual risk acceptability";
+			case RESIDUAL_RISK_ACCEPTABILITY -> "residual risk conclusion";
 			case RESIDUAL_RISK_RATIONALE -> "residual risk rationale";
+			case UPDATE_PLAN -> "update plan";
+			case CONCLUSION_NOT_RECONFIRMED -> "residual risk conclusion confirmed since the finding became exploitable again";
 		};
 	}
 }

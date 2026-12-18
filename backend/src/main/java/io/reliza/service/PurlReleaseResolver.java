@@ -9,6 +9,7 @@ import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import io.reliza.common.LogSafe;
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -26,7 +27,7 @@ public class PurlReleaseResolver {
         if (org == null || productPurl == null) return Set.of();
         UUID componentUuid = sbomComponentService.searchSbomComponentByPurl(productPurl, org);
         if (componentUuid == null) {
-            log.debug("PurlReleaseResolver: no sbom_component found for PURL {} in org {}", productPurl, org);
+            log.debug("PurlReleaseResolver: no sbom_component found for PURL {} in org {}", LogSafe.text(productPurl), org);
             return Set.of();
         }
         return sbomComponentService.findReleaseUuidsBySbomComponents(Set.of(componentUuid), org);

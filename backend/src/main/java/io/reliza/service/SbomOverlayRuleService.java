@@ -291,21 +291,33 @@ public class SbomOverlayRuleService {
 		return null;
 	}
 
-	/** The RULE row the winners of the overlay fields give the key, null when no field has a winner (3.5 item 3). */
+	/**
+	 * The RULE row the winners of the overlay fields give the key, null when no field has a winner (3.5 item 3):
+	 * the SUPPLIER winner and the CLASSIFICATION winner (3.8 item 3) are each the first ACTIVE rule of that field
+	 * in winner order that matches the key; one record carries both, its refs in the order SUPPLIER,
+	 * CLASSIFICATION.
+	 */
 	static SbomComponentOverlayData desiredRow(List<SbomOverlayRule> rulesInWinnerOrder, String key) {
-		SbomOverlayRule supplier = null;
-		for (SbomOverlayRule r : rulesInWinnerOrder) {
-			if (OverlayRuleField.SUPPLIER == r.getField() && r.getMatcher().matchesKey(key)) {
-				supplier = r;
-				break;
-			}
+		SbomOverlayRule supplier = winner(rulesInWinnerOrder, OverlayRuleField.SUPPLIER, key);
+		SbomOverlayRule classification = winner(rulesInWinnerOrder, OverlayRuleField.CLASSIFICATION, key);
+		if (null == supplier && null == classification) return null;
+		List<OverlayRuleRef> refs = new ArrayList<>(2);
+		for (SbomOverlayRule r : new SbomOverlayRule[] { supplier, classification }) {
+			if (null != r) refs.add(new OverlayRuleRef(r.getField(), r.getUuid(), r.getVersion(), r.getName()));
 		}
-		if (null == supplier) return null;
-		List<OverlayRuleRef> refs = List.of(new OverlayRuleRef(OverlayRuleField.SUPPLIER, supplier.getUuid(),
-				supplier.getVersion(), supplier.getName()));
-		return new SbomComponentOverlayData(supplier.getValueSpec().supplier(), null, null, null, null, null, null,
-				Instant.now().truncatedTo(ChronoUnit.MILLIS).toString(), null, refs,
-				refs.stream().map(OverlayRuleRef::rule).toList());
+		return new SbomComponentOverlayData(null == supplier ? null : supplier.getValueSpec().supplier(), null, null,
+				null, null, null, null, Instant.now().truncatedTo(ChronoUnit.MILLIS).toString(), null, List.copyOf(refs),
+				refs.stream().map(OverlayRuleRef::rule).toList(),
+				null == classification ? null : classification.getValueSpec().classification());
+	}
+
+	/** The first ACTIVE rule of {@code field} in winner order that matches the key, or null. */
+	private static SbomOverlayRule winner(List<SbomOverlayRule> rulesInWinnerOrder, OverlayRuleField field,
+			String key) {
+		for (SbomOverlayRule r : rulesInWinnerOrder) {
+			if (field == r.getField() && r.getMatcher().matchesKey(key)) return r;
+		}
+		return null;
 	}
 
 	/** {@code rule pass: <FIELD> <name> v<version>[, ...]} (3.12). */

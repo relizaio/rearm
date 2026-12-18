@@ -27,6 +27,7 @@ class ReadinessGateTest {
 
 	static ReadinessSeverity severityOf(String rule) {
 		return "DEVICE_DATES".equals(rule) || "OPTIONAL_PARTS_OFF".equals(rule) || "VULN_KEV_AFFECTS_DEVICE".equals(rule)
+				|| "VULN_UNCONTROLLED".equals(rule)
 				? ReadinessSeverity.REVIEW
 				: ReadinessSeverity.MUST_FIX;
 	}
@@ -106,6 +107,41 @@ class ReadinessGateTest {
 				"SBOM_SUPPLIER", row("SBOM_SUPPLIER", ReadinessOutcome.FAIL, SUPPLIER_FAIL),
 				"SBOM_TIMESTAMP", row("SBOM_TIMESTAMP", ReadinessOutcome.ERROR, ReadinessService.ERROR_TEXT))))
 				.orElseThrow().refusal());
+	}
+
+	/** FDAW-224 T-3: row 20 FAIL alone refuses MUST_FIX_OPEN; row 20 ERROR refuses READINESS_CHECK_FAILED. */
+	@Test
+	void gTheSbomAnalysisRowRefusesOnItsOwn() {
+		String fail = "1 of 2 releases in this package has no SBOM that ReARM can scan for vulnerabilities, so its"
+				+ " components were not analysed; attach an SBOM whose components carry package URLs to it, then rebuild"
+				+ " the draft";
+		assertEquals(Optional.of(new GateRefusal(SubmissionRefusal.MUST_FIX_OPEN, "1 must-fix item open: " + fail)),
+				gate(report(Map.of("VULN_SBOM_NOT_ANALYSED",
+						row("VULN_SBOM_NOT_ANALYSED", ReadinessOutcome.FAIL, fail)))));
+		assertEquals(Optional.of(new GateRefusal(SubmissionRefusal.READINESS_CHECK_FAILED,
+				failedText("Vulnerability scan ran on an SBOM of each release"))),
+				gate(report(Map.of("VULN_SBOM_NOT_ANALYSED",
+						row("VULN_SBOM_NOT_ANALYSED", ReadinessOutcome.ERROR, ReadinessService.ERROR_TEXT)))));
+	}
+
+	/**
+	 * FDAW-227 T-4: row 21 is a review row: FAIL alone refuses nothing; beside an open must-fix row the refusal lists
+	 * the must-fix row's text only; ERROR refuses READINESS_CHECK_FAILED naming its label.
+	 */
+	@Test
+	void gTheUncontrolledRiskRowIsAReviewRow() {
+		String fail = "1 of 3 findings of this release is assessed as exploitable with the residual risk conclusion Not"
+				+ " acceptable (uncontrolled risk)";
+		ReadinessRow open = row("VULN_UNCONTROLLED", ReadinessOutcome.FAIL, fail);
+		assertEquals(ReadinessSeverity.REVIEW, open.severity());
+		assertEquals(Optional.empty(), gate(report(Map.of("VULN_UNCONTROLLED", open))));
+		assertEquals(Optional.of(new GateRefusal(SubmissionRefusal.MUST_FIX_OPEN, "1 must-fix item open: " + SUPPLIER_FAIL)),
+				gate(report(Map.of("VULN_UNCONTROLLED", open,
+						"SBOM_SUPPLIER", row("SBOM_SUPPLIER", ReadinessOutcome.FAIL, SUPPLIER_FAIL)))));
+		assertEquals(Optional.of(new GateRefusal(SubmissionRefusal.READINESS_CHECK_FAILED,
+				failedText("Uncontrolled risks in this release"))),
+				gate(report(Map.of("VULN_UNCONTROLLED",
+						row("VULN_UNCONTROLLED", ReadinessOutcome.ERROR, ReadinessService.ERROR_TEXT)))));
 	}
 
 	@Test

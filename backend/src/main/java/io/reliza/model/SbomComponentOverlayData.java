@@ -18,18 +18,29 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * {@code assertedAt} (RFC-3339 UTC) are the last write's. {@code supplierBulkAct} is the
  * {@code support_bulk_acts.uuid} when a sweep wrote the supplier. {@code rules} names the rule and version of
  * each value of a RULE row (FDAW-20 3.3), {@code ruleUuids} the same rules flat for the containment query of
- * the drain; both are null on a MANUAL row.
+ * the drain; both are null on a MANUAL row. {@code classification} (FDAW-20 3.8) is DEV or RUNTIME, null when
+ * none was stated (and on every row written before it existed).
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record SbomComponentOverlayData(String supplier, String licence, String description, String origin,
 		String name, String version, UUID assertedBy, String assertedAt, UUID supplierBulkAct,
-		List<OverlayRuleRef> rules, List<UUID> ruleUuids) implements Serializable {
+		List<OverlayRuleRef> rules, List<UUID> ruleUuids, ComponentClassification classification)
+		implements Serializable {
 
-	/** A MANUAL row's record: no rule names its values. */
+	/** A record without a classification. */
+	public SbomComponentOverlayData(String supplier, String licence, String description, String origin, String name,
+			String version, UUID assertedBy, String assertedAt, UUID supplierBulkAct, List<OverlayRuleRef> rules,
+			List<UUID> ruleUuids) {
+		this(supplier, licence, description, origin, name, version, assertedBy, assertedAt, supplierBulkAct, rules,
+				ruleUuids, null);
+	}
+
+	/** A MANUAL row's record: no rule names its values, no classification. */
 	public SbomComponentOverlayData(String supplier, String licence, String description, String origin, String name,
 			String version, UUID assertedBy, String assertedAt, UUID supplierBulkAct) {
-		this(supplier, licence, description, origin, name, version, assertedBy, assertedAt, supplierBulkAct, null, null);
+		this(supplier, licence, description, origin, name, version, assertedBy, assertedAt, supplierBulkAct, null, null,
+				null);
 	}
 
 	public static SbomComponentOverlayData empty() {

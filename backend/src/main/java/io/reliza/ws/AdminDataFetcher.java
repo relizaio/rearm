@@ -5,6 +5,7 @@ package io.reliza.ws;
 
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -21,7 +22,7 @@ import com.netflix.graphql.dgs.InputArgument;
 
 import io.reliza.common.CommonVariables.CallType;
 import io.reliza.exceptions.RelizaException;
-import io.reliza.model.RelizaObject;
+import io.reliza.model.OrganizationData;
 import io.reliza.model.UserData;
 import io.reliza.model.UserPermission.PermissionFunction;
 import io.reliza.model.UserPermission.PermissionScope;
@@ -134,14 +135,7 @@ public class AdminDataFetcher {
 	public UserData inactivateUser(@InputArgument("userUuid") UUID userUuid) throws RelizaException {
 		JwtAuthenticationToken auth = (JwtAuthenticationToken) SecurityContextHolder.getContext().getAuthentication();
 		var oud = userService.getUserDataByAuth(auth);
-		UUID defaultOrg = systemInfoService.getDefaultOrg();
-		if (defaultOrg != null) {
-			var orgo = getOrganizationService.getOrganizationData(defaultOrg);
-			RelizaObject oo = orgo.isPresent() ? orgo.get() : null;
-			authorizationService.isUserAuthorizedForObjectGraphQL(oud.get(), PermissionFunction.RESOURCE, PermissionScope.ORGANIZATION, defaultOrg, List.of(oo), CallType.ADMIN);
-		} else {
-			authorizationService.authorize(oud.get(), CallType.GLOBAL_ADMIN);
-		}
+		authorizeDefaultOrgAdmin(oud.get());
 		WhoUpdated wu = WhoUpdated.getWhoUpdated(oud.get());
 		UserData result = userService.softDeleteUser(userUuid, wu);
 		if (result == null) throw new RuntimeException("User not found");
@@ -154,18 +148,28 @@ public class AdminDataFetcher {
 	public UserData reactivateUser(@InputArgument("userUuid") UUID userUuid) throws RelizaException {
 		JwtAuthenticationToken auth = (JwtAuthenticationToken) SecurityContextHolder.getContext().getAuthentication();
 		var oud = userService.getUserDataByAuth(auth);
-		UUID defaultOrg = systemInfoService.getDefaultOrg();
-		if (defaultOrg != null) {
-			var orgo = getOrganizationService.getOrganizationData(defaultOrg);
-			RelizaObject oo = orgo.isPresent() ? orgo.get() : null;
-			authorizationService.isUserAuthorizedForObjectGraphQL(oud.get(), PermissionFunction.RESOURCE, PermissionScope.ORGANIZATION, defaultOrg, List.of(oo), CallType.ADMIN);
-		} else {
-			authorizationService.authorize(oud.get(), CallType.GLOBAL_ADMIN);
-		}
+		authorizeDefaultOrgAdmin(oud.get());
 		WhoUpdated wu = WhoUpdated.getWhoUpdated(oud.get());
 		UserData result = userService.reactivateUser(userUuid, wu);
 		if (result == null) throw new RuntimeException("User not found");
 		return result;
+	}
+
+	/**
+	 * ADMIN of the stored default organization when it exists, else a global admin (FDAW-386, the gate of
+	 * SaaSDataFetcher.authorizeDefaultOrgAdmin): a stored default organization that no longer exists falls back to the
+	 * gate used when none is set, which is never wider than the gate with the organization present.
+	 */
+	private void authorizeDefaultOrgAdmin(UserData ud) throws RelizaException {
+		UUID defaultOrg = systemInfoService.getDefaultOrg();
+		Optional<OrganizationData> od = null == defaultOrg ? Optional.empty() : getOrganizationService.getOrganizationData(defaultOrg);
+		if (od.isPresent()) {
+			authorizationService.isUserAuthorizedForObjectGraphQL(ud, PermissionFunction.RESOURCE, PermissionScope.ORGANIZATION,
+					defaultOrg, List.of(od.get()), CallType.ADMIN);
+		} else {
+			if (null != defaultOrg) log.warn("Stored default organization {} does not exist; the gate falls back to global admin", defaultOrg);
+			authorizationService.authorize(ud, CallType.GLOBAL_ADMIN);
+		}
 	}
 
 	@PreAuthorize("isAuthenticated()")

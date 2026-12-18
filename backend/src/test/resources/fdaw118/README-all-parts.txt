@@ -20,11 +20,25 @@ differs between template versions: check the template you file with.
       eSTAR:  Cybersecurity section: software bill of materials (SBOM).
 
   fda/Widget-Pro-1.2.0-rc1-fda-premarket-v3-vdr.cdx.json
-      What:   Vulnerability disclosure report (VDR) of the release. CycloneDX JSON.
+      What:   Vulnerability disclosure report (VDR) of the release. CycloneDX JSON. Every
+              vulnerability ReARM found in the release's software components, with the advisory data
+              ReARM holds for it (description, severity ratings, weaknesses, references, affected
+              versions) and ReARM's assessment of it. It answers which known vulnerabilities the
+              software components have, how severe each is, and what is known about each. A
+              vulnerability that an earlier version had and this version no longer has is not
+              listed.
       eSTAR:  Cybersecurity section: vulnerability assessment of the software components.
 
   fda/Widget-Pro-1.2.0-rc1-fda-premarket-v3-openvex.json
-      What:   Vulnerability exploitability statements (VEX) of the release. OpenVEX JSON.
+      What:   Vulnerability exploitability statements (VEX) of the release. OpenVEX JSON. One
+              statement per vulnerability: whether the device is affected, with the justification or
+              action. It answers whether the device is affected by each vulnerability; the advisory
+              data and the severity are in the VDR. For each vulnerability the VDR lists, the
+              statement is the VDR's assessment from the same build. A vulnerability still in triage
+              is left out unless the package settings include it; then it is stated as in triage.
+              The VEX also states as resolved each vulnerability that an earlier version of the
+              device had and this version no longer has, with the version that resolved it; the VDR
+              does not list those.
       eSTAR:  Cybersecurity section: vulnerability assessment of the software components.
 
   fda/Widget-Pro-1.2.0-rc1-fda-premarket-v3-vulnerability-assessment.html
@@ -62,11 +76,27 @@ differs between template versions: check the template you file with.
   fda/Widget-Pro-1.2.0-rc1-fda-premarket-v3-missing-information.html
       What:   Justification for missing SBOM information: each component of the SBOM whose
               end-of-support date or hash is not given, and why; for a hash, the manufacturer's
-              explanation; and, where ReARM linked components that the SBOM gave no dependency
-              relationship, the node whose dependency structure was not determined. HTML,
-              print-ready, generated from the SBOM in this folder and the hash explanations recorded
-              in ReARM.
+              explanation; the hashes ReARM added from a package registry, each with the file, the
+              registry and the date ReARM checked it; and, where ReARM linked components that the
+              SBOM gave no dependency relationship, the node whose dependency structure was not
+              determined. HTML, print-ready, generated from the SBOM in this folder and the hash
+              explanations recorded in ReARM.
       eSTAR:  Cybersecurity section: with the SBOM, as the justification for missing information.
+      Note:   This HTML file is the record, named by its sha256 in internal/manifest.json. A PDF
+              printed from it is a rendering. When its footer has a line "Build fingerprint
+              sha256:... (short form)", that value is the first 23 characters of
+              build.fingerprint in internal/manifest.json. A footer line "Release SBOM
+              urn:cdx:..." gives the serial, version and sha256 of releaseSbom in the same file.
+              A footer line "Package version v..." gives the value of "version" in
+              internal/manifest.json. "State when written: Final" is true of the file when
+              it was stored; later acts (sent, amended, superseded, withdrawn) are in ReARM,
+              not in the file.
+
+  fda/Widget-Pro-1.2.0-rc1-fda-premarket-v3-methods-statement.html
+      What:   SBOM methods statement: the recipe the SBOM was built with, the counts the SBOM
+              records of what the merge and ReARM's export left out or changed, and how the values
+              ReARM added were filled, with bulk entries labelled. HTML, print-ready.
+      eSTAR:  Cybersecurity section: with the SBOM, as the description of how it was produced.
       Note:   This HTML file is the record, named by its sha256 in internal/manifest.json. A PDF
               printed from it is a rendering. When its footer has a line "Build fingerprint
               sha256:... (short form)", that value is the first 23 characters of
@@ -120,26 +150,40 @@ Do not submit these files.
               linked components the SBOM gave no relationship; the checkSummary's verdict and score
               are the engine's, copied unchanged.
 
+  internal/Widget-Pro-1.2.0-rc1-fda-premarket-v3-overlay-snapshot.json
+      What:   Value snapshot. JSON: the values ReARM holds for the components of this version's
+              SBOM, of these kinds: level of support, party and lifecycle milestones; justified
+              unknowns of end of support and of hashes; supplier, licence, description and
+              classification set in ReARM by a person or an organization rule; hashes from a package
+              registry. Each value has its source, the rule and version that set it, the bulk act
+              and the asserter, and whether the SBOM carries it. Not in it: the free text of an
+              end-of-support unknown, the notes of a milestone, the origin and the name and version
+              recorded for a vendored component, and the support status and other properties ReARM
+              derives from these values. The next version's draft compares the values the SBOM
+              carries with this one.
+
   internal/Widget-Pro-1.2.0-rc1-fda-premarket-v3-cle.json
       What:   Lifecycle events of the release (CLE). JSON.
 
   internal/manifest.json
       What:   The record of this package version.
 
-3. Files written at download (folder internal/)
------------------------------------------------
+3. Files the manifest does not name (folder internal/)
+------------------------------------------------------
 
-ReARM wrote these files when the zip was downloaded. internal/manifest.json does not name them.
+internal/manifest.json does not name these files, and the line of section 5 does not check them.
+ReARM wrote each of them when the zip was downloaded, except this file: ReARM stored it with the
+package version, and every download of this version carries the same bytes.
 Do not submit these files.
 
   internal/README.txt
-      What:   This file.
+      What:   This file. Stored with the package version: the same bytes in every download.
 
   internal/manifest.sha256
       What:   The sha256 of internal/manifest.json as ReARM recorded it, for sha256sum -c.
 
   internal/zip-index.json
-      What:   List of every file of this zip: name, sha256 (its own excepted), pinned or rendered.
+      What:   Every file of this zip: name, sha256 (its own excepted), pinned, stored or rendered.
 
 4. Not produced by ReARM
 ------------------------
@@ -170,7 +214,7 @@ sha256 is the one in internal/manifest.sha256. If the first line is anything els
 has failed, whatever is printed after it.
 
 Then one line is printed for each file of sections 1 and 2 other than internal/manifest.json
-(14 in this zip): "OK" and the file's name when the sha256 of the file is the sha256 of a part
+(16 in this zip): "OK" and the file's name when the sha256 of the file is the sha256 of a part
 in internal/manifest.json, "FAILED" and the name when it is not.
 
 On its own, the line shows only that the files in this folder agree with the manifest in this

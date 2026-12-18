@@ -197,4 +197,39 @@ class ReadinessRulesTest {
 		assertEquals(optional(ReadinessOutcome.PASS, 0, "Optional parts: Pass"), row14(ComponentType.PRODUCT, 0));
 		assertEquals(optional(ReadinessOutcome.PASS, 0, "Optional parts: Pass"), row14(ComponentType.COMPONENT, 2));
 	}
+
+	static final List<ReadinessItem> OFF_ITEMS = List.of(
+			new ReadinessItem("DEVICE_SUPPORT_STATEMENT", "Device support statement", "excluded by the package settings"),
+			new ReadinessItem("RAW_ARTIFACTS", "Raw artifacts", "no inventory artifact of the selected types"));
+
+	static ReadinessRow row14(ComponentType type, List<ReadinessItem> items) {
+		return evaluated(new OptionalPartsOffRule(), new ReadinessContext(new ReleaseData(), component(type), null,
+				ReadinessFixtures.passingCheck(null), items.size(), ReadinessFixtures.noFindings(null), List.of(),
+				items));
+	}
+
+	/** FDAW-172 T-2: the FAIL row lists the context's items, uncut; the PASS and COMPONENT rows list none. */
+	@Test
+	void row14ListsTheOptionalPartsOff() {
+		assertEquals(new ReadinessRow("OPTIONAL_PARTS_OFF", ReadinessSeverity.REVIEW, ReadinessOutcome.FAIL, 2, null,
+				"2 optional parts are not in this package", null, OFF_ITEMS, false),
+				row14(ComponentType.PRODUCT, OFF_ITEMS));
+		assertEquals(optional(ReadinessOutcome.PASS, 0, "Optional parts: Pass"),
+				row14(ComponentType.COMPONENT, OFF_ITEMS));
+		// the 6-argument context still gives the old row, with no items
+		assertEquals(List.of(), row14(ComponentType.PRODUCT, 2).items());
+		assertEquals(false, row14(ComponentType.PRODUCT, OFF_ITEMS).itemsTruncated());
+	}
+
+	@Test
+	void contextItemsNullReadAsNoneAndAreCopied() {
+		ReadinessContext ctx = new ReadinessContext(new ReleaseData(), component(ComponentType.PRODUCT), null,
+				ReadinessFixtures.passingCheck(null), 0, ReadinessFixtures.noFindings(null), List.of(), null);
+		assertEquals(List.of(), ctx.optionalPartsOffItems());
+		List<ReadinessItem> items = new java.util.ArrayList<>(OFF_ITEMS);
+		ReadinessContext copied = new ReadinessContext(new ReleaseData(), component(ComponentType.PRODUCT), null,
+				ReadinessFixtures.passingCheck(null), 2, ReadinessFixtures.noFindings(null), List.of(), items);
+		items.clear();
+		assertEquals(OFF_ITEMS, copied.optionalPartsOffItems());
+	}
 }

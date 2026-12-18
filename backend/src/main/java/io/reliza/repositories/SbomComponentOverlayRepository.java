@@ -74,4 +74,18 @@ public interface SbomComponentOverlayRepository extends CrudRepository<SbomCompo
 			""",
 		nativeQuery = true)
 	Integer lockKey(@Param("lockNamespace") int lockNamespace, @Param("orgAndKey") String orgAndKey);
+
+	/** Whether any overlay row of the organization, of either provenance, carries classification DEV (FDAW-280 3.4). */
+	@Query(value = "SELECT EXISTS (SELECT 1 FROM rearm.sbom_component_overlays WHERE org = :org"
+			+ " AND record_data->>'classification' = 'DEV')", nativeQuery = true)
+	boolean existsDevClassifiedByOrg(@Param("org") UUID org);
+
+	/**
+	 * Whether any overlay row of the organization can change a CSV or EXCEL row (FDAW-315): a row holding a licence
+	 * (only a MANUAL row does) or a VENDORED row (it keys a keyless node's purl). Supplier and description are not
+	 * table columns.
+	 */
+	@Query(value = "SELECT EXISTS (SELECT 1 FROM rearm.sbom_component_overlays WHERE org = :org"
+			+ " AND (record_data->>'licence' IS NOT NULL OR kind = 'VENDORED'))", nativeQuery = true)
+	boolean existsTableValueByOrg(@Param("org") UUID org);
 }

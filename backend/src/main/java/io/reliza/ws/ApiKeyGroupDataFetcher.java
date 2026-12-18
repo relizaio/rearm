@@ -23,6 +23,7 @@ import com.netflix.graphql.dgs.DgsDataFetchingEnvironment;
 import io.reliza.common.CommonVariables.ApiKeyGroupKind;
 import io.reliza.common.CommonVariables.CallType;
 import io.reliza.common.InputConversion;
+import io.reliza.common.PermissionInputs;
 import io.reliza.common.Utils;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.model.ApiKey;
@@ -186,6 +187,8 @@ public class ApiKeyGroupDataFetcher {
 		Map<String, Object> input = dfe.getArgument("apiKeyGroup");
 		UpdateApiKeyGroupDto dto = InputConversion.convert(input, UpdateApiKeyGroupDto.class, "apiKeyGroup");
 		ApiKeyGroupData akgd = authorizedGroup(ud, dto.getGroupId());
+		// FDAW-296 (D-8): the ORGANIZATION object rule only; a null element is still skipped below
+		PermissionInputs.requireOrganizationObject(dto.getPermissions(), akgd.getOrg(), "apiKeyGroup.permissions");
 
 		if (null != dto.getPermissions()) {
 			for (var p : dto.getPermissions()) {

@@ -30,7 +30,7 @@ public class OpenVexStatementValidator {
     public OpenVexValidationResult validate(OpenVexStatement s) {
         String status = s.status();
         if (status == null || !STATUSES.contains(status)) {
-            return OpenVexValidationResult.fail("status must be one of " + STATUSES + " (was: " + status + ")");
+            return OpenVexValidationResult.fail("status must be one of " + STATUSES + " (was: " + CdxVexParser.shown(status, "null") + ")");
         }
 
         boolean hasJust   = s.justification() != null && !s.justification().isBlank();
@@ -38,7 +38,7 @@ public class OpenVexStatementValidator {
         boolean hasAction = s.actionStatement() != null && !s.actionStatement().isBlank();
 
         if (hasJust && !JUSTIFICATIONS.contains(s.justification())) {
-            return OpenVexValidationResult.fail("justification not a known enum: " + s.justification());
+            return OpenVexValidationResult.fail("justification not a known enum: " + CdxVexParser.shown(s.justification(), "null"));
         }
 
         return switch (status) {

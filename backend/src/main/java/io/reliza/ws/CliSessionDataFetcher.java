@@ -29,6 +29,7 @@ import io.reliza.model.UserData;
 import io.reliza.model.UserPermission.PermissionDto;
 import io.reliza.model.UserPermission.PermissionType;
 import io.reliza.common.InputConversion;
+import io.reliza.common.PermissionInputs;
 import io.reliza.common.Utils;
 import io.reliza.model.UserPermission.PermissionFunction;
 import io.reliza.model.UserPermission.PermissionScope;
@@ -88,6 +89,7 @@ public class CliSessionDataFetcher {
 		// follow share one transaction, so a rejected set never leaves an approved session with a useless key.
 		List<PermissionDto> requested = permissions == null ? List.of()
 				: InputConversion.convertEach(permissions, PermissionDto.class, "permissions");
+		PermissionInputs.requireComplete(requested, orgUuid, "permissions");
 		authorizationService.assertGrantObjectsExist(orgUuid, requested);
 		for (PermissionDto pd : requested) {
 			if (pd.approvals() != null && !pd.approvals().isEmpty() && !Utils.isSanitizedApprovalsSent(pd.approvals(), od.get()))

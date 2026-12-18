@@ -3,6 +3,7 @@
 */
 package io.reliza.repositories;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -23,6 +24,9 @@ public interface SupportBulkActRepository extends Repository<SupportBulkAct, UUI
 	SupportBulkAct save(SupportBulkAct act);
 
 	Optional<SupportBulkAct> findById(UUID uuid);
+
+	/** The organisation's acts among {@code uuids} (FDAW-22 3.3 item 6): a uuid of another organisation reads nothing. */
+	List<SupportBulkAct> findByOrgAndUuidIn(UUID org, Collection<UUID> uuids);
 
 	/** The newest receipts of an org, served by {@code support_bulk_acts_org (org, asserted_date)}. */
 	@Query(value = "SELECT * FROM rearm.support_bulk_acts WHERE org = CAST(:orgUuidAsString AS uuid)"

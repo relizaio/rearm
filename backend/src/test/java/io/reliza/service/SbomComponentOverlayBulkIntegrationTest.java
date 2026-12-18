@@ -15,24 +15,45 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.orm.jpa.support.OpenEntityManagerInViewInterceptor;
+import org.springframework.web.context.request.ServletWebRequest;
 
+import io.reliza.common.VendoredIdentifier;
+import io.reliza.model.ComponentClassification;
 import io.reliza.model.LevelOfSupport;
+import io.reliza.model.OverlayProvenance;
+import io.reliza.model.OverlayRuleField;
+import io.reliza.model.OverlayRuleStatus;
+import io.reliza.model.OverlayRuleValue;
+import io.reliza.model.ReleaseData;
 import io.reliza.model.SbomComponent;
+import io.reliza.model.SbomComponentOverlay;
 import io.reliza.model.SbomComponentOverlayAudit;
+import io.reliza.model.SbomOverlayRule;
 import io.reliza.model.SupportAttestationRequest;
 import io.reliza.model.SupportBulkOutcome;
 import io.reliza.model.SupportBulkResult;
 import io.reliza.model.SupportBulkSelector;
 import io.reliza.model.SupportBulkSelectorForm;
 import io.reliza.service.SbomComponentService.SupportBulkRun;
+import jakarta.persistence.EntityManagerFactory;
 
 /** FDAW-15 row 7 (REQ-7): the supplier sweep, its skip, its one receipt, and what it never touches. */
-class SbomComponentOverlayBulkIntegrationTest extends SbomComponentOverlayTestBase {
+class SbomComponentOverlayBulkIntegrationTest extends SbomOverlayRuleTestBase {
 
 	private static final SupportBulkSelector DEBIAN =
 			SupportBulkSelector.validated(SupportBulkSelectorForm.NAMESPACE, "deb", "debian");
+	private static final SupportBulkSelector NPM = SupportBulkSelector.validated(SupportBulkSelectorForm.TYPE, "npm", null);
+	private static final String ACME = "npm/%40acme";
+
+	@Autowired private EntityManagerFactory emf;
 
 	private SupportBulkRun sweep(SupportBulkSelector selector, UUID release, Set<UUID> scope, String supplier)
 			throws Exception {
@@ -164,5 +185,237 @@ class SbomComponentOverlayBulkIntegrationTest extends SbomComponentOverlayTestBa
 		assertEquals("supplier is required", assertThrows(IllegalArgumentException.class,
 				() -> new SbomComponentOverlayService().bulkSetSupplierBySelector(random(), DEBIAN, null, null, " ", null,
 						random())).getMessage());
+	}
+
+	private SbomComponent component(String key) {
+		return components(org, null, List.of(key), false).get(0);
+	}
+
+	private String effectiveSupplier(String key) {
+		return overlayService.effectiveOverlaysFor(org.getUuid(), List.of(key)).get(key).getRecordData().supplier();
+	}
+
+	private SbomOverlayRule acmeRule(String supplier) {
+		return supplierRule("acme", 0, namespaceMatcher("npm", "@acme"), supplier);
+	}
+
+	@Test
+	void aComponentWithAnAppliedRulesSupplierIsSkippedAndTheOthersAreWritten() throws Exception {
+		SbomComponent acme = component(key(ACME));
+		SbomComponent other = component(key("npm"));
+		acmeRule("Acme Inc");
+		pass(acme.getCanonicalPurl(), other.getCanonicalPurl());
+
+		SupportBulkRun run = sweep(NPM, null, null, "Npm Co");
+
+		assertEquals(Map.of(acme.getUuid(), SupportBulkOutcome.SKIPPED_HAS_SUPPLIER, other.getUuid(),
+				SupportBulkOutcome.APPLIED), outcomes(run));
+		assertEquals(2, run.matchedCount(), "the skipped component still counts as matched");
+		assertFalse(hasOverlay(acme.getCanonicalPurl()));
+		assertEquals("Acme Inc", effectiveSupplier(acme.getCanonicalPurl()));
+		assertEquals("Npm Co", effectiveSupplier(other.getCanonicalPurl()));
+		Map<String, Object> act = jdbc.queryForMap("SELECT matched_count, applied_count FROM rearm.support_bulk_acts"
+				+ " WHERE uuid = ?", run.bulkAct());
+		assertEquals(2, act.get("matched_count"));
+		assertEquals(1, act.get("applied_count"));
+	}
+
+	@Test
+	void aSweepLimitedToOneReleaseSkipsAComponentARuleSupplies() throws Exception {
+		UUID release = componentReleaseIn(org, null).release();
+		List<SbomComponent> in = components(org, release, List.of(key(ACME), key("npm")), false);
+		acmeRule("Acme Inc");
+
+		SupportBulkRun run = sweep(NPM, release, Set.of(in.get(0).getUuid(), in.get(1).getUuid()), "Npm Co");
+
+		assertEquals(Map.of(in.get(0).getUuid(), SupportBulkOutcome.SKIPPED_HAS_SUPPLIER, in.get(1).getUuid(),
+				SupportBulkOutcome.APPLIED), outcomes(run));
+		assertFalse(hasOverlay(in.get(0).getCanonicalPurl()));
+		assertEquals("Npm Co", effectiveSupplier(in.get(1).getCanonicalPurl()));
+	}
+
+	@Test
+	void aRuleOfAnotherOrganizationDoesNotSkip() throws Exception {
+		SbomComponent acme = component(key(ACME));
+		ruleService.create(testInitializer.obtainOrganization().getUuid(), "acme", OverlayRuleField.SUPPLIER, 0,
+				namespaceMatcher("npm", "@acme"), new OverlayRuleValue("Elsewhere Inc"), random());
+
+		assertEquals(SupportBulkOutcome.APPLIED, outcomes(sweep(NPM, null, null, "Npm Co")).get(acme.getUuid()));
+		assertEquals("Npm Co", effectiveSupplier(acme.getCanonicalPurl()));
+	}
+
+	@Test
+	void aRuleSavedButNeverAppliedIsRespected() throws Exception {
+		SbomComponent acme = component(key(ACME));
+		acmeRule("Acme Inc");
+		assertEquals(SupportBulkOutcome.SKIPPED_HAS_SUPPLIER, outcomes(sweep(NPM, null, null, "Npm Co")).get(acme.getUuid()));
+		assertNull(ruleRowOf(acme.getCanonicalPurl()), "the sweep runs no rule pass");
+		assertFalse(hasOverlay(acme.getCanonicalPurl()));
+	}
+
+	@Test
+	void aDisabledRuleIsIgnoredBeforeItsRemovalIsApplied() throws Exception {
+		SbomComponent acme = component(key(ACME));
+		SbomOverlayRule rule = acmeRule("Acme Inc");
+		pass(acme.getCanonicalPurl());
+		ruleService.setStatus(rule.getUuid(), reloaded(rule).getVersion(), OverlayRuleStatus.DISABLED, random());
+		assertEquals("Acme Inc", ruleRowOf(acme.getCanonicalPurl()).getRecordData().supplier());
+		assertEquals(SupportBulkOutcome.APPLIED, outcomes(sweep(NPM, null, null, "Npm Co")).get(acme.getUuid()));
+		assertEquals("Npm Co", effectiveSupplier(acme.getCanonicalPurl()));
+	}
+
+	@Test
+	void aClassificationRuleDoesNotSkip() throws Exception {
+		SbomComponent sc = component(key("npm"));
+		ruleService.create(org.getUuid(), "npm-dev", OverlayRuleField.CLASSIFICATION, 0, typeMatcher("npm"),
+				OverlayRuleValue.classification(ComponentClassification.DEV), random());
+		pass(sc.getCanonicalPurl());
+		assertEquals(SupportBulkOutcome.APPLIED, outcomes(sweep(NPM, null, null, "Npm Co")).get(sc.getUuid()));
+	}
+
+	@Test
+	void aGenericRuleDoesNotSkipAMintedVendoredKey() throws Exception {
+		ReleaseData rd = releaseOfOrg();
+		String name = "libvendored-" + random();
+		overlayService.describeVendored(rd, name, "1", description("in-house"), null, random());
+		UUID born = overlayService.saveVendoredSupport(rd, name, "1", new SupportAttestationRequest(
+				LevelOfSupport.ACTIVELY_MAINTAINED, null, null, null, null, null, null, null, null, Set.of(), null), random());
+		supplierRule("generic-all", 0, typeMatcher("generic"), "RuleCo");
+		SupportBulkRun run = sweep(SupportBulkSelector.validated(SupportBulkSelectorForm.TYPE, "generic", null), null, null,
+				"In House");
+		assertEquals(SupportBulkOutcome.APPLIED, outcomes(run).get(born));
+		assertEquals("In House", overlayOf(VendoredIdentifier.mint(org.getUuid(), name, "1")).getRecordData().supplier());
+	}
+
+	@Test
+	void anEditOfOneComponentStillOutranksTheRuleAndClearingItRestoresTheRules() throws Exception {
+		SbomComponent acme = component(key(ACME));
+		String key = acme.getCanonicalPurl();
+		acmeRule("Acme Inc");
+		pass(key);
+		overlayService.setComponentOverlay(acme.getUuid(), supplier("Hand"), null, random());
+		assertEquals("Hand", effectiveSupplier(key));
+		overlayService.setComponentOverlay(acme.getUuid(), supplier(""), null, random());
+		assertEquals("Acme Inc", effectiveSupplier(key));
+		assertEquals(SupportBulkOutcome.SKIPPED_HAS_SUPPLIER, outcomes(sweep(NPM, null, null, "Npm Co")).get(acme.getUuid()));
+		assertEquals("Acme Inc", effectiveSupplier(key));
+	}
+
+	@Test
+	void anEditedRuleNotYetAppliedLeavesTheRuleRowToTheDrain() throws Exception {
+		SbomComponent acme = component(key(ACME));
+		String key = acme.getCanonicalPurl();
+		SbomOverlayRule rule = acmeRule("Old");
+		drainUntilApplied(rule);
+		ruleService.update(rule.getUuid(), reloaded(rule).getVersion(), "acme", OverlayRuleField.SUPPLIER, 0,
+				namespaceMatcher("npm", "@acme"), new OverlayRuleValue("New"), random());
+		SbomComponentOverlay before = ruleRowOf(key);
+		long audits = auditCount(key, OverlayProvenance.RULE);
+
+		assertEquals(SupportBulkOutcome.SKIPPED_HAS_SUPPLIER, outcomes(sweep(NPM, null, null, "Npm Co")).get(acme.getUuid()));
+
+		SbomComponentOverlay after = ruleRowOf(key);
+		assertEquals(before.getRevision(), after.getRevision());
+		assertEquals("Old", after.getRecordData().supplier());
+		assertEquals(audits, auditCount(key, OverlayProvenance.RULE));
+		drainUntilApplied(rule);
+		assertEquals("New", ruleRowOf(key).getRecordData().supplier());
+	}
+
+	/** Open-in-view: the request loaded the rule before another request changed its matcher. */
+	@Test
+	void aRuleTheRequestLoadedEarlierIsReadAgain() throws Exception {
+		SbomComponent acme = component(key(ACME));
+		SbomOverlayRule rule = supplierRule("moved", 0, typeMatcher("pypi"), "Acme Inc");
+		UUID writer = admin().getUuid();
+		ExecutorService other = Executors.newSingleThreadExecutor();
+		OpenEntityManagerInViewInterceptor view = new OpenEntityManagerInViewInterceptor();
+		view.setEntityManagerFactory(emf);
+		ServletWebRequest web = new ServletWebRequest(new MockHttpServletRequest());
+		view.preHandle(web);
+		try {
+			assertEquals("pypi", reloaded(rule).getMatcher().type());
+			SupportBulkRun run = overlayService.bulkSetSupplierBySelector(org.getUuid(), NPM, null, null, "Npm Co", null,
+					writer, () -> {
+						try {
+							other.submit(() -> ruleService.update(rule.getUuid(), reloaded(rule).getVersion(), "moved",
+									OverlayRuleField.SUPPLIER, 0, namespaceMatcher("npm", "@acme"), new OverlayRuleValue("Acme Inc"), writer))
+									.get(30, TimeUnit.SECONDS);
+						} catch (Exception e) {
+							throw new AssertionError(e);
+						}
+					});
+			assertEquals(SupportBulkOutcome.SKIPPED_HAS_SUPPLIER, outcomes(run).get(acme.getUuid()));
+		} finally {
+			view.afterCompletion(web, null);
+			other.shutdownNow();
+		}
+	}
+
+	@Test
+	void aRuleSavedBetweenTwoRowsOfOneSweepSkipsTheLaterRow() throws Exception {
+		SbomComponent one = component(key("npm/%40one"));
+		SbomComponent two = component(key("npm/%40two"));
+		UUID writer = admin().getUuid();
+		List<UUID> decided = new ArrayList<>();
+		ExecutorService other = Executors.newSingleThreadExecutor();
+		try {
+			SupportBulkRun run = overlayService.bulkSetSupplierBySelector(org.getUuid(), NPM, null, null, "Npm Co", null,
+					writer, () -> {}, uuid -> {
+						if (!decided.isEmpty()) return;
+						decided.add(uuid);
+						String namespace = one.getUuid().equals(uuid) ? "@two" : "@one";
+						try {
+							other.submit(() -> ruleService.create(org.getUuid(), "late", OverlayRuleField.SUPPLIER, 0,
+									namespaceMatcher("npm", namespace), new OverlayRuleValue("Late Inc"), writer))
+									.get(30, TimeUnit.SECONDS);
+						} catch (Exception e) {
+							throw new AssertionError(e);
+						}
+					});
+			UUID first = decided.get(0);
+			UUID later = one.getUuid().equals(first) ? two.getUuid() : one.getUuid();
+			assertEquals(Map.of(first, SupportBulkOutcome.APPLIED, later, SupportBulkOutcome.SKIPPED_HAS_SUPPLIER),
+					outcomes(run));
+			assertFalse(hasOverlay((one.getUuid().equals(later) ? one : two).getCanonicalPurl()));
+		} finally {
+			other.shutdownNow();
+		}
+	}
+
+	@Test
+	void aRuleEditedBetweenTwoRowsOfOneSweepUnderOpenInViewSkipsTheLaterRow() throws Exception {
+		SbomComponent one = component(key("npm/%40one"));
+		SbomComponent two = component(key("npm/%40two"));
+		SbomOverlayRule rule = supplierRule("widened", 0, typeMatcher("pypi"), "Late Inc");
+		UUID writer = admin().getUuid();
+		List<UUID> decided = new ArrayList<>();
+		ExecutorService other = Executors.newSingleThreadExecutor();
+		OpenEntityManagerInViewInterceptor view = new OpenEntityManagerInViewInterceptor();
+		view.setEntityManagerFactory(emf);
+		ServletWebRequest web = new ServletWebRequest(new MockHttpServletRequest());
+		view.preHandle(web);
+		try {
+			SupportBulkRun run = overlayService.bulkSetSupplierBySelector(org.getUuid(), NPM, null, null, "Npm Co", null,
+					writer, () -> {}, uuid -> {
+						if (!decided.isEmpty()) return;
+						decided.add(uuid);
+						String namespace = one.getUuid().equals(uuid) ? "@two" : "@one";
+						try {
+							other.submit(() -> ruleService.update(rule.getUuid(), reloaded(rule).getVersion(), "widened",
+									OverlayRuleField.SUPPLIER, 0, namespaceMatcher("npm", namespace), new OverlayRuleValue("Late Inc"), writer))
+									.get(30, TimeUnit.SECONDS);
+						} catch (Exception e) {
+							throw new AssertionError(e);
+						}
+					});
+			UUID first = decided.get(0);
+			UUID later = one.getUuid().equals(first) ? two.getUuid() : one.getUuid();
+			assertEquals(Map.of(first, SupportBulkOutcome.APPLIED, later, SupportBulkOutcome.SKIPPED_HAS_SUPPLIER),
+					outcomes(run));
+		} finally {
+			view.afterCompletion(web, null);
+			other.shutdownNow();
+		}
 	}
 }
