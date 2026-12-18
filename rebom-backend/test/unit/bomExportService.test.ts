@@ -153,7 +153,8 @@ describe('bomToCsv formula prefix (FDAW-383)', () => {
         expect(csv({ name: 'core', group: '@angular' }).split('\n')[1]).toBe("core,'@angular,,,,");
     });
 
-    it('7: author and licence cells are prefixed', () => {
+    it('7: author, licence and purl cells are prefixed', () => {
+        expect(csv({ purl: '=cmd' }).split('\n')[1]).toBe(",,,'=cmd,,");
         expect(csv({ publisher: '=cmd' }).split('\n')[1]).toBe(",,,,'=cmd,");
         expect(csv({ licenses: [{ license: { name: '-MIT' } }] }).split('\n')[1]).toBe(",,,,,'-MIT");
     });
