@@ -142,4 +142,10 @@ describe('Upgrading to the FDA premarket workflow release (FDAW-335)', () => {
         expect(b).toContain('CSV and Excel exports have no supplier or description column, so of these three only a licence a person set replaces the uploaded one there.')
         expect(b).not.toContain('JSON, CSV and Excel')
     })
+
+    it('13. names the CSV formula prefix under Export contents, in the words of the export page (FDAW-390)', () => {
+        const rule = "In a CSV export, a cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is written with a leading `'`, so a spreadsheet does not read it as a formula (a scoped group such as `@angular` is written `'@angular`, a version such as `-1` is written `'-1`), and a cell that holds a carriage return is quoted; the header row and Excel exports are unchanged."
+        expect(bullet('Export contents')).toContain(rule)
+        expect(readFileSync(resolve(DOCS, 'workflows/exporting-compliance-artifacts.md'), 'utf8')).toContain(rule)
+    })
 })
