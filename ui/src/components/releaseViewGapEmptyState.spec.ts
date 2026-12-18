@@ -28,7 +28,7 @@ function render (gap: object | null, filter: string): string {
     const w = mount(defineComponent({
         template: '<div>' + emptyStateMarkup() + '</div>',
         setup: () => ({ sbomFilterIsActive: ref(true), sbomAppliedGap: ref(gap), sbomAppliedFilter: ref(filter),
-            GAP_EMPTY_LIST_TEXT }),
+            sbomPaging: { viewFiltersApplied: ref(false) }, GAP_EMPTY_LIST_TEXT }),
     }))
     const text = w.text().replace(/\s+/g, ' ').trim()
     w.unmount()

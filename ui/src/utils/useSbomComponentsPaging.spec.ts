@@ -1,6 +1,8 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { useSbomComponentsPaging } from './useSbomComponentsPaging'
-import { SBOM_COMPONENTS_PAGE_QUERY, SBOM_COMPONENTS_PAGE_QUERY_FULL, resetSbomTableLatchForTests } from './sbomComponentsQuery'
+import {
+    SBOM_COMPONENTS_GAP_PAGE_QUERY, SBOM_COMPONENTS_PAGE_QUERY, SBOM_COMPONENTS_PAGE_QUERY_FULL, resetSbomTableLatchForTests
+} from './sbomComponentsQuery'
 import { SAFETY_FILTER_REFUSED_TEXT } from './sbomComponentColumns'
 
 beforeEach(() => { resetSbomTableLatchForTests() })
@@ -607,7 +609,7 @@ describe('useSbomComponentsPaging gap', () => {
         expect(query.mock.calls[0][0].query.loc.source.body).toContain('getReleaseSbomComponentsGapPage')
         expect(p.appliedGapLabel.value).toBeNull()
         pending[0].resolve(page([row('n1')], 40, 'c1', true))
-        await Promise.resolve(); await Promise.resolve()
+        await flush()
         expect(p.appliedGap.value).toEqual(GAP)
         expect(p.appliedGapLabel.value).toBe('Support assessment: none, npm')
 
@@ -634,9 +636,9 @@ describe('useSbomComponentsPaging gap', () => {
         p.showGap(GAP, 'UNATTESTED', 'old')
         p.showGap(OTHER, 'ALL', 'new')
         pending[1].resolve(page([row('m1')], 3, null, false))
-        await Promise.resolve(); await Promise.resolve()
+        await flush()
         pending[0].resolve(page([row('n1')], 40, null, false))
-        await Promise.resolve(); await Promise.resolve()
+        await flush()
         expect(p.items.value.map((r: any) => r.uuid)).toEqual(['m1'])
         expect(p.appliedGap.value).toEqual(OTHER)
         expect(p.appliedGapLabel.value).toBe('new')
@@ -647,15 +649,50 @@ describe('useSbomComponentsPaging gap', () => {
         const p = useSbomComponentsPaging({ client, releaseUuid: () => 'rel-1', onError: vi.fn() })
         p.showGap(GAP, 'UNATTESTED', 'label')
         pending[0].resolve(page([], 0, null, false))
-        await Promise.resolve(); await Promise.resolve()
+        await flush()
         p.clearGap()
         expect(p.filter.value).toBe('UNATTESTED')
         expect('gap' in pending[1].vars).toBe(false)
         expect(query.mock.calls[1][0].query.loc.source.body).not.toContain('gap')
         pending[1].resolve(page([row('a')], 1, null, false))
-        await Promise.resolve(); await Promise.resolve()
+        await flush()
         expect(p.appliedGap.value).toBeNull()
         expect(p.appliedGapLabel.value).toBeNull()
+    })
+
+    // SAFE-89 f1: a gap page is served in CORE shape by the gap document, whatever the findings and safety
+    // controls say; clearing the gap goes back to the FULL table document.
+    it('a gap page sends neither findings nor safety, is CORE-shaped, and clearGap loads FULL again', async () => {
+        const { client, pending } = deferredClient()
+        const p = useSbomComponentsPaging({ client, releaseUuid: () => 'rel-1', onError: vi.fn() })
+        p.findingsFilter.value = 'ANY'
+        p.safetyFilter.value = 'DECLARED'
+        p.showGap(GAP, 'UNATTESTED', 'label')
+        expect(pending[0].doc).toBe(SBOM_COMPONENTS_GAP_PAGE_QUERY)
+        expect(pending[0].vars).toMatchObject({ gap: GAP })
+        expect('findings' in pending[0].vars).toBe(false)
+        expect('safety' in pending[0].vars).toBe(false)
+        pending[0].resolve(page([row('n1')], 40, 'c1', true))
+        await flush()
+        expect(p.extended.value).toBe(false)
+        expect(p.safetyReadable.value).toBe(false)
+        expect(p.findingsFilter.value).toBe('ALL')
+        expect(p.safetyFilter.value).toBe('ALL')
+        expect(p.appliedFindings.value).toBe('ALL')
+        expect(p.appliedSafety.value).toBe('ALL')
+
+        p.loadMore()
+        expect(pending[1].doc).toBe(SBOM_COMPONENTS_GAP_PAGE_QUERY)
+        expect(pending[1].vars).toMatchObject({ gap: GAP, after: 'c1' })
+        pending[1].resolve(page([row('n2')], 40, null, false))
+        await flush()
+        expect(p.items.value.map((r: any) => r.uuid)).toEqual(['n1', 'n2'])
+
+        p.clearGap()
+        await flush()
+        expect(pending[2].doc).toBe(SBOM_COMPONENTS_PAGE_QUERY_FULL)
+        expect(pending[2].vars).toMatchObject({ findings: 'ALL', safety: 'ALL' })
+        expect('gap' in pending[2].vars).toBe(false)
     })
 
     it('reset drops the gap with the release', () => {
