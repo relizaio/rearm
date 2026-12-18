@@ -124,6 +124,71 @@ describe('visibleAssessmentFields', () => {
     })
 })
 
+describe('FDAW-400: a typed field the state hides', () => {
+    // the parity table of ShownAssessmentFieldsTest (rearm-saas, 4.1): state, discovery method, risk level and controls
+    it.each([
+        [null, false, false],
+        ['IN_TRIAGE', false, false],
+        ['EXPLOITABLE', true, true],
+        ['NOT_AFFECTED', true, false],
+        ['FALSE_POSITIVE', true, false],
+        ['RESOLVED', true, true]
+    ])('%s: discovery method %s, risk level and controls %s', (state, discovery, risk) => {
+        const v = visibleAssessmentFields(state)
+        expect([v.discoveryMethod, v.riskLevel, v.controls]).toEqual([discovery, risk, risk])
+    })
+
+    const w17 = {
+        discoveryMethod: 'SBOM_ANALYSIS',
+        riskLevel: 'MEDIUM',
+        controls: [
+            { type: 'PLANNED_UPDATE', description: 'Upgrade axios to 0.21.2' },
+            { type: 'DESIGN', description: 'Input length is limited' }
+        ],
+        residualRiskAcceptability: 'ACCEPTABLE',
+        patchDisposition: 'REGULAR_CYCLE',
+        residualRiskRationale: 'Fixed in the next release.',
+        riskFileReference: 'SRMR-014'
+    }
+    const risk = [
+        'Risk level: Medium',
+        'Risk control: Planned update (not yet in place): Upgrade axios to 0.21.2',
+        'Risk control: Design: Input length is limited'
+    ]
+    const conclusion = [
+        'Residual risk conclusion: Acceptable (controlled risk)',
+        'Update plan: Regular update cycle',
+        'Residual risk rationale: Fixed in the next release.',
+        'Risk file reference: SRMR-014'
+    ]
+
+    it('NOT_AFFECTED lists the discovery method only', () => {
+        expect(assessmentSummaryLines({ ...w17, state: 'NOT_AFFECTED' })).toEqual(['Discovery method: SBOM analysis'])
+    })
+
+    it('IN_TRIAGE lists none', () => {
+        expect(assessmentSummaryLines({ ...w17, state: 'IN_TRIAGE' })).toEqual([])
+    })
+
+    it('RESOLVED lists the discovery method, the risk level and the controls, no residual risk line', () => {
+        expect(assessmentSummaryLines({ ...w17, state: 'RESOLVED' }))
+            .toEqual(['Discovery method: SBOM analysis', ...risk])
+    })
+
+    it('EXPLOITABLE with a conclusion lists every line, as before', () => {
+        expect(assessmentSummaryLines({ ...w17, state: 'EXPLOITABLE' }))
+            .toEqual(['Discovery method: SBOM analysis', ...risk, ...conclusion])
+    })
+
+    it('a NOT_AFFECTED entry keeps its withdrawal line first', () => {
+        expect(assessmentSummaryLines({
+            ...w17,
+            state: 'NOT_AFFECTED',
+            conclusionWithdrawal: { reason: 'wrong scope', withdrawnBy: 'u-1', withdrawnByName: 'Ana' }
+        })).toEqual(['Residual risk conclusion withdrawn by Ana: wrong scope', 'Discovery method: SBOM analysis'])
+    })
+})
+
 describe('assessmentInputOf', () => {
     const stored = form({
         discoveryMethod: 'SBOM_ANALYSIS',

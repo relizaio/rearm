@@ -874,7 +874,8 @@ const labelOf = (options: Array<{ label: string, value: string }>, value: string
  * user">` or `Correction/CAPA reference cleared by <name, else "a user">`; then
  * `Discovery method: <label>`, `Risk level: <label>`, one `Risk control: <kind>: <description>` per control, then
  * `Residual risk conclusion: <label>`, `Update plan: <label>` (the effective plan), `Residual risk rationale: <text>`
- * and `Risk file reference: <text>` when present.
+ * and `Risk file reference: <text>` when present. A typed field the entry's state hides (visibleAssessmentFields) is
+ * not listed (FDAW-400).
  */
 export function assessmentSummaryLines (entry: any): string[] {
     const lines: string[] = []
@@ -894,11 +895,18 @@ export function assessmentSummaryLines (entry: any): string[] {
             ? `Correction/CAPA reference set to ${entry.correctionReference} by ${name}`
             : `Correction/CAPA reference cleared by ${name}`)
     }
-    if (entry?.discoveryMethod) lines.push(`Discovery method: ${labelOf(DISCOVERY_METHOD_OPTIONS, entry.discoveryMethod)}`)
-    if (entry?.riskLevel) lines.push(`Risk level: ${labelOf(RISK_LEVEL_OPTIONS, entry.riskLevel)}`)
-    for (const c of entry?.controls || []) {
+    // FDAW-400: with a state, only the fields the dialog shows for it; without one, every field as before
+    const shown: VisibleAssessmentFields = typeof entry?.state === 'string' && entry.state
+        ? visibleAssessmentFields(entry.state)
+        : { discoveryMethod: true, riskLevel: true, controls: true, residualRisk: true }
+    if (shown.discoveryMethod && entry?.discoveryMethod) {
+        lines.push(`Discovery method: ${labelOf(DISCOVERY_METHOD_OPTIONS, entry.discoveryMethod)}`)
+    }
+    if (shown.riskLevel && entry?.riskLevel) lines.push(`Risk level: ${labelOf(RISK_LEVEL_OPTIONS, entry.riskLevel)}`)
+    for (const c of shown.controls ? entry?.controls || [] : []) {
         lines.push(`Risk control: ${labelOf(RISK_CONTROL_TYPE_OPTIONS, c?.type)}: ${c?.description || ''}`)
     }
+    if (!shown.residualRisk) return lines
     if (entry?.residualRiskAcceptability) {
         lines.push(`Residual risk conclusion: ${labelOf(RESIDUAL_RISK_OPTIONS, entry.residualRiskAcceptability)}`)
     }
