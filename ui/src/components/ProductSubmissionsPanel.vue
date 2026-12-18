@@ -52,7 +52,7 @@ import {
 import {
     CREATE_LIFECYCLE_REASON, SUBMISSION_FILTERED_OUT_TEXT, SUBMISSION_STATE_LABELS, canCreateSubmission,
     labelOf, packagePageRoute, submissionInStateFilter, submissionLastActWord, submissionOtherRows, submissionReleaseRows,
-    submissionStateTagType, submissionStateText,
+    submissionDateText, submissionStateTagType, submissionStateText,
 } from '@/utils/submissions'
 
 const props = withDefaults(defineProps<{
@@ -118,10 +118,6 @@ function releaseLink (uuid: string, text: string, kind: string | null = null, ve
     return h(RouterLink, { to: packagePageRoute(uuid, kind, version), 'data-testid': 'submission-release-link' }, () => text)
 }
 
-function dateText (d: string | null | undefined): string {
-    return d ? new Date(d).toLocaleString('en-CA') : ''
-}
-
 function notSetUpCell (kind: string) {
     const children: any[] = [submissionsNotSetUpCell(packageKindLabel(kind)) + ' ',
         h(RouterLink, { to: setupRoute.value, 'data-testid': 'submission-setup-link' },
@@ -151,14 +147,14 @@ function kindCell (row: any, kind: string) {
                 () => submissionStateText(head)),
             ' v' + head.latestVersion,
         ]),
-        h('div', { class: 'text-muted' }, submissionLastActWord(head) + ' ' + dateText(head.lastActDate)),
+        h('div', { class: 'text-muted' }, submissionLastActWord(head) + ' ' + submissionDateText(head.lastActDate)),
     ])
 }
 
 const columns = computed(() => [
     { key: 'version', title: 'Release', render: (r: any) => releaseLink(r.release, r.version, kindFilter.value || null) },
     { key: 'lifecycle', title: 'Lifecycle', render: (r: any) => fdaLifecycleLabel(r.lifecycle) },
-    { key: 'createdDate', title: 'Created', render: (r: any) => dateText(r.createdDate) },
+    { key: 'createdDate', title: 'Created', render: (r: any) => submissionDateText(r.createdDate) },
     ...shownKinds.value.map(k => ({ key: 'kind-' + k, title: packageKindLabel(k), render: (r: any) => kindCell(r, k) })),
 ])
 
@@ -168,7 +164,7 @@ const otherColumns = [
     { key: 'kind', title: 'Kind', render: (r: any) => packageKindLabel(r.kind) },
     { key: 'state', title: 'State', render: (r: any) => labelOf(SUBMISSION_STATE_LABELS, r.state) },
     { key: 'latestVersion', title: 'Version', render: (r: any) => 'v' + r.latestVersion },
-    { key: 'lastActDate', title: 'Last act', render: (r: any) => dateText(r.lastActDate) },
+    { key: 'lastActDate', title: 'Last act', render: (r: any) => submissionDateText(r.lastActDate) },
 ]
 
 // The product's switched-on kinds; a failed read leaves them unknown (today's cells: Create offered).
