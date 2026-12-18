@@ -6,7 +6,7 @@
 
 import { regulatoryPackagesAvailable, packageKindLabel, packagePartLabel, packageSourceLabel } from './packageSettings'
 import { teaActErrorText, teaOneLine, teaShortSha } from './teaPublication'
-import { humanizeEnum, SUBMISSION_STATE_LABELS, submissionHistoryShape } from './fdaLabels'
+import { documentInstantText, humanizeEnum, SUBMISSION_STATE_LABELS, submissionHistoryShape } from './fdaLabels'
 import { SBOM_DEFAULT_NAME } from './sbomProfile'
 import { artifactDownloadRef, ArtifactDownloadRef } from './artifactDownload'
 
@@ -104,9 +104,9 @@ export function labelOf (table: Record<string, string>, value: string | null | u
     return table[value] || humanizeEnum(value)
 }
 
-/** A date as the submission panels show it; empty for none. */
+/** An instant as the regulatory pages show it: `yyyy-MM-dd HH:mm UTC`, as the documents print it (FDAW-398); '' for none or unreadable. */
 export function submissionDateText (d: string | null | undefined): string {
-    return d ? new Date(d).toLocaleString('en-CA') : ''
+    return documentInstantText(d)
 }
 
 /** The head line's word for the last act (FDAW-32 3.3): from lastAct.kind; `Last act` for a head stored before Finalize. */
@@ -193,6 +193,11 @@ export function localDayOf (instant: number | string | Date): string {
     const d = new Date(instant)
     const pad = (n: number) => String(n).padStart(2, '0')
     return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+}
+
+/** The UTC day of an instant, `yyyy-MM-dd`, as submissionDateText prints it (FDAW-398); '' when unreadable. */
+export function utcDayOf (instant: string | null | undefined): string {
+    return submissionDateText(instant).slice(0, 10)
 }
 
 /** The head's versionStates entry of version n, or null. */
@@ -387,10 +392,18 @@ function timelineDetails (a: any): string {
     }
 }
 
+/** FDAW-398: a timeline line's `when`: a dated act's declared day with the instant it was entered, else the act's instant. */
+function timelineWhen (a: any): string {
+    const day = submissionDayText(a?.declaredDate)
+    if (!day) return submissionDateText(a?.actedAt)
+    const entered = submissionDateText(a?.actedAt)
+    return entered ? day + ' (entered ' + entered + ')' : day
+}
+
 /**
  * The card's timeline (FDAW-10 3.7, functional F-10): the head's acts of SUBMISSION_TIMELINE_KINDS, one line
  * each, by the act's day, oldest first, ties in the served order (a stable sort). The day of an act is its
- * declaredDate; for a SYSTEM act caused by an act in the list, that act's day; else the local day of actedAt.
+ * declaredDate; for a SYSTEM act caused by an act in the list, that act's day; else the UTC day of actedAt (FDAW-398).
  * A dated act prints its declared day, an undated one its actedAt; a USER act names its actor from the
  * act's snapshot, a SYSTEM act no one.
  */
@@ -402,13 +415,13 @@ export function submissionTimelineLines (head: any): SubmissionTimelineLine[] {
         const own = ownDay(a)
         if (own) return own
         const cause = a?.causedBy ? byUuid.get(a.causedBy) : null
-        if (cause) return ownDay(cause) || (cause.actedAt ? localDayOf(cause.actedAt) : '')
-        return a?.actedAt ? localDayOf(a.actedAt) : ''
+        if (cause) return ownDay(cause) || (cause.actedAt ? utcDayOf(cause.actedAt) : '')
+        return a?.actedAt ? utcDayOf(a.actedAt) : ''
     }
     const days = new Map(acts.map(a => [a, dayOf(a)]))
     return [...acts].sort((x, y) => (days.get(x)! < days.get(y)! ? -1 : days.get(x)! > days.get(y)! ? 1 : 0)).map((a, i) => ({
         key: a?.uuid ?? String(i),
-        when: ownDay(a) || submissionDateText(a?.actedAt),
+        when: timelineWhen(a),
         label: labelOf(SUBMISSION_ACT_KIND_LABELS, a?.kind),
         details: timelineDetails(a),
         by: a?.cause === 'USER' ? submissionActorText(a?.actorName, a?.actor) : '',
@@ -448,14 +461,14 @@ export function packageTimelineLines (head: any, discarded: any[] | null | undef
         const own = ownDay(a)
         if (own) return own
         const cause = a?.causedBy ? byUuid.get(a.causedBy) : null
-        if (cause) return ownDay(cause) || (cause.actedAt ? localDayOf(cause.actedAt) : '')
-        return a?.actedAt ? localDayOf(a.actedAt) : ''
+        if (cause) return ownDay(cause) || (cause.actedAt ? utcDayOf(cause.actedAt) : '')
+        return a?.actedAt ? utcDayOf(a.actedAt) : ''
     }
     const days = new Map(acts.map(a => [a, dayOf(a)]))
     const lines: SubmissionTimelineLine[] = [...acts]
         .sort((x, y) => (days.get(x)! < days.get(y)! ? -1 : days.get(x)! > days.get(y)! ? 1 : 0)).map((a, i) => ({
             key: a?.uuid ?? 'act-' + i,
-            when: ownDay(a) || submissionDateText(a?.actedAt),
+            when: timelineWhen(a),
             label: labelOf(SUBMISSION_ACT_KIND_LABELS, a?.kind) + (a?.draft && discardedDrafts.has(a.draft) ? DISCARDED_DRAFT_SUFFIX : ''),
             details: timelineDetails(a),
             by: a?.cause === 'USER' ? submissionActorText(a?.actorName, a?.actor) : '',
