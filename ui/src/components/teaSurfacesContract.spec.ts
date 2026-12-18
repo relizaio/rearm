@@ -492,7 +492,7 @@ describe('TEA surfaces contract', () => {
         expect(rv.split('/api/manual/v1/artifact/')).toHaveLength(2)
         const line = rv.split('\n').find(l => l.includes('/api/manual/v1/artifact/'))!
         expect(line).toContain("fetchWithAuth('/api/manual/v1/artifact/upload'")
-        expect(rv).toContain("import { artifactDownloadUrl, downloadArtifactBytes, saveBlob } from '@/utils/artifactDownload'")
+        expect(rv).toContain("import { artifactDownloadUrl, artifactFileName, artifactMediaType, downloadArtifactBytes, saveBlob } from '@/utils/artifactDownload'")
         const ad = src('../utils/artifactDownload.ts')
         expect(ad.split('/api/manual/v1/artifact/')).toHaveLength(2)
         expect(ad.split('?version=')).toHaveLength(2)

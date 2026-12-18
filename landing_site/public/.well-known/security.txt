@@ -1,0 +1,6 @@
+Contact: mailto:security@reliza.io
+Contact: https://github.com/relizaio/rearm/security/advisories/new
+Policy: https://github.com/relizaio/rearm/security/policy
+Preferred-Languages: en
+Canonical: https://rearmhq.com/.well-known/security.txt
+Expires: 2027-12-01T00:00:00Z
