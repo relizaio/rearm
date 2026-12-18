@@ -132,7 +132,7 @@ describe('FDAW-173 T-15: Change reason and the Review links in the panel', () =>
         const links = w.findAll('[data-testid="draft-readiness-review"]')
         await links[0].trigger('click')
         await flushPromises()
-        expect(w.findComponent(Panel).emitted('fix')).toEqual([['SOURCE_SBOM_COMPONENTS', [], false, 'SBOM_COMPONENT_NAME']])
+        expect(w.findComponent(Panel).emitted('fix')).toEqual([['SOURCE_SBOM_COMPONENTS', [], false, 'SBOM_COMPONENT_NAME', null]])
         w.unmount()
     })
 
