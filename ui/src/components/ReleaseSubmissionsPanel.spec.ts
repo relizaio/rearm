@@ -893,7 +893,8 @@ describe('ReleaseSubmissionsPanel: the draft (FDAW-32 row 6)', () => {
     it('(a) reads the drafts and the setting with no-cache; a failed drafts read is the load error, a failed setting read is not', async () => {
         install({ SubmissionsOfRelease: { data: { submissionsOfRelease: [FINAL_S1] } } })
         const w = await mountPanel()
-        expect(opsOf(query.mock.calls).sort()).toEqual(['OrgSecondConfirmer', 'PackageKinds', 'ReleaseDrafts', 'SubmissionsOfRelease'])
+        expect(opsOf(query.mock.calls).sort()).toEqual(['DraftActivityOfRelease', 'OrgSecondConfirmer', 'PackageKinds', 'ReleaseDrafts',
+            'SubmissionsOfRelease'])
         expect(callsOf('ReleaseDrafts')[0].variables).toEqual({ releaseID: 'r1', orgID: 'o1' })
         expect(query.mock.calls.every(c => c[0].fetchPolicy === 'no-cache')).toBe(true)
         w.unmount()
@@ -1859,6 +1860,95 @@ describe('ReleaseSubmissionsPanel: the Regulatory card (FDAW-10 row 18)', () => 
 
 // FDAW-172 U-5 (3.3, ux.md T3): the Record as sent and Start draft fields carry labels, Record as sent shows the
 // type's help line, and once a type is chosen a link to FDA's page that opens in a new tab without an opener.
+// FDAW-399 4.2 (j): the fixed note under the Timeline heading and the "While drafting" line of option (a)
+describe('ReleaseSubmissionsPanel: the Timeline note and the While drafting line (FDAW-399)', () => {
+    // the 3.6 texts, written out
+    const NOTE = 'The timeline lists the acts on this package, those of discarded drafts included. The record of review of each '
+        + 'version lists the acts of that version and of the draft it was finalized from, not those of discarded drafts. '
+        + 'Suppliers, hash justifications and finding assessments saved while drafting are in the documents of the version.'
+    const ACTIVITY_NOTE = ' A "While drafting" line is not part of the record of review. It counts these kinds of work saved '
+        + 'while that draft was open: supplier sweeps, supplier, licence and description edits, support entries, hash '
+        + 'justifications, hashes found in package registries, finding assessment changes, organization-wide assessments '
+        + 'confirmed for this release, release content changes, edits of the cover summary, the displayed version, the device '
+        + 'support dates, the organization FDA statements, the package settings and the SBOM profile, changes of the support '
+        + 'disclosure and package registry lookup settings, and builds. Other changes, such as a variant\'s outbound '
+        + 'deliverables, new BOMs of deliverables or source code entries, settings that no longer apply, or scan results, are '
+        + 'not counted here. While a draft is open, the banner on its card lists the inputs that changed since its last build.'
+    const DV1 = 'dd000000-0000-4000-8000-0000000003a1'
+    const ACTS = [
+        { uuid: 'x1', kind: 'START_DRAFT', cause: 'USER', version: 1, actedAt: '2026-12-18T10:12:00Z', actor: 'u1', actorName: 'Ann',
+            draft: DV1, reasonText: 'first' },
+        { uuid: 'x2', kind: 'FINALIZE', cause: 'USER', version: 1, actedAt: '2026-12-18T10:46:00Z', actor: 'u1', actorName: 'Ann',
+            draft: DV1 }]
+    const HEAD = { ...FINAL_S1, latestVersion: 1, versions: [v(1)], acts: ACTS }
+    const ACTIVITY = { draft: DV1, kind: 'FDA_PREMARKET', version: 1, from: '2026-12-18T10:12:00Z', to: '2026-12-18T10:46:00Z',
+        supplierSweeps: 1, supplierSweepComponents: 5, componentEdits: 0, supportEntries: 0, hashJustifications: 7,
+        registryHashesFound: 0, assessmentChanges: 1, confirmations: 29, releaseEdits: 0, coverSummaryEdits: 1,
+        displayedVersionEdits: 0, deviceSupportEdits: 0, orgStatementEdits: 0, packageSettingsEdits: 0, sbomProfileEdits: 0,
+        disclosureChanges: 0, registryLookupChanges: 0, builds: 4 }
+    const note = (w: any) => w.find('[data-testid="submission-timeline-FDA_PREMARKET"] [data-testid="submission-timeline-note"]')
+
+    beforeEach(() => {
+        resetMocks()
+    })
+
+    it('the note under the heading; the activity sentences only with a While drafting line', async () => {
+        install({ SubmissionsOfRelease: { data: { submissionsOfRelease: [HEAD] } },
+            DraftActivityOfRelease: { data: { draftActivityOfRelease: [] } } })
+        const plain = await mountPanel({ kinds: ['FDA_PREMARKET'] })
+        expect(note(plain).text()).toBe(NOTE)
+        expect(plain.find('[data-testid="submission-timeline-activity"]').exists()).toBe(false)
+        plain.unmount()
+
+        install({ SubmissionsOfRelease: { data: { submissionsOfRelease: [HEAD] } },
+            DraftActivityOfRelease: { data: { draftActivityOfRelease: [ACTIVITY] } } })
+        const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
+        expect(note(w).text()).toBe(NOTE + ACTIVITY_NOTE)
+        for (const gone of ['Two changes', 'only two', 'lists only']) expect(note(w).text()).not.toContain(gone)
+        w.unmount()
+    })
+
+    it('the activity read is its own no-cache request for the release; the line has its testid and class, just before Finalized', async () => {
+        install({ SubmissionsOfRelease: { data: { submissionsOfRelease: [HEAD] } },
+            DraftActivityOfRelease: { data: { draftActivityOfRelease: [ACTIVITY] } } })
+        const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
+        const calls = callsOf('DraftActivityOfRelease')
+        expect(calls.length).toBe(1)
+        expect(calls[0].variables).toEqual({ release: 'r1' })
+        expect(calls[0].fetchPolicy).toBe('no-cache')
+        const block = w.find('[data-testid="submission-timeline-FDA_PREMARKET"]')
+        const line = block.find('[data-testid="submission-timeline-activity"]')
+        expect(line.classes()).toContain('submission-timeline-activity')
+        expect(line.text().replace(/\s+/g, ' ')).toBe('2026-12-18 10:12 UTC to 2026-12-18 10:46 UTC · While drafting v1: 1 supplier '
+            + 'sweep (5 components), 7 hash justifications, 1 finding assessment change, 29 organization-wide assessments confirmed '
+            + 'for this release, 1 cover summary edit, 4 builds')
+        const order = block.findAll('.submission-timeline-line').map((l: any) => l.attributes('data-testid'))
+        expect(order).toEqual(['submission-timeline-line', 'submission-timeline-activity', 'submission-timeline-line'])
+        w.unmount()
+    })
+
+    it('a failed activity read leaves the Timeline as it was and the panel without an error', async () => {
+        install({ SubmissionsOfRelease: { data: { submissionsOfRelease: [HEAD] } },
+            DraftActivityOfRelease: new Error('Validation error: FieldUndefined draftActivityOfRelease') })
+        const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
+        expect(w.find('[data-testid="submissions-load-error"]').exists()).toBe(false)
+        const lines = w.findAll('[data-testid="submission-timeline-FDA_PREMARKET"] .submission-timeline-line')
+        expect(lines.map((l: any) => l.attributes('data-testid'))).toEqual(['submission-timeline-line', 'submission-timeline-line'])
+        expect(note(w).text()).toBe(NOTE)
+        w.unmount()
+    })
+
+    it('a kind with only an open first draft and an activity shows no Timeline block', async () => {
+        const open = { ...D, uuid: DV1, submission: null, plannedVersion: 1 }
+        install({ SubmissionsOfRelease: { data: { submissionsOfRelease: [] } }, ReleaseDrafts: DRAFTS(open),
+            DraftActivityOfRelease: { data: { draftActivityOfRelease: [{ ...ACTIVITY, to: null }] } } })
+        const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
+        expect(w.find('[data-testid="submission-timeline-FDA_PREMARKET"]').exists()).toBe(false)
+        expect(w.find('[data-testid="submission-timeline-activity"]').exists()).toBe(false)
+        w.unmount()
+    })
+})
+
 describe('ReleaseSubmissionsPanel: form labels and the submission-type help (FDAW-172 U-5)', () => {
     const labels = (w: any, formId: string) => w.find(`[data-testid="${formId}"]`).findAll('.n-form-item-label')
         .map((l: any) => l.text().trim())

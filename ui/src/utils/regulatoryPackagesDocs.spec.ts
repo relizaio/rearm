@@ -12,6 +12,7 @@ import {
     draftZipUrl, packageDownloadProblem, packageZipUrl, recordOfReviewUrl,
 } from './packageDownloads'
 import { NOT_PRINTABLE, PRINT_BUTTON } from './documentPrint'
+import { bannedWordsIn } from './bannedWords'
 import { DOWNLOAD_TYPE_LABELS } from './downloadLog'
 import { READINESS_STALE_REBUILDING_TAG, READINESS_STALE_FAILED_TAG, STALE_COUNT_NOTE, draftStaleBanner } from './submissionDrafts'
 
@@ -459,5 +460,41 @@ describe('documentation: the draft banner bullet (FDAW-401)', () => {
             expect(page).not.toContain(x)
         }
         expect(STALE_COUNT_NOTE).not.toContain('per save')
+    })
+})
+
+// FDAW-399 4.2 (l): the timeline paragraph names the counted kinds of the "While drafting" line, says other changes are
+// not counted with examples, points to the open draft's banner, and claims no list of uncounted changes is whole.
+describe('documentation: the While drafting line (FDAW-399)', () => {
+    const SENTENCES = 'Under each draft that became a version after this change, and under the open draft once the package has a '
+        + 'version, one "While drafting" line counts these kinds of work saved while the draft was open: supplier sweeps, '
+        + 'supplier, licence and description edits, support entries, hash justifications, hashes found in package registries, '
+        + 'finding assessment changes, organization-wide assessments confirmed for the release, release content changes, edits '
+        + 'of the cover summary, the displayed version, the device support dates, the organization FDA statements, the package '
+        + 'settings and the SBOM profile, changes of the support disclosure and package registry lookup settings, and builds. '
+        + "Other changes, such as a variant's outbound deliverables, new BOMs of deliverables or source code entries, settings "
+        + 'that no longer apply, or scan results, are not counted here; while a draft is open, the banner on its card (above) '
+        + 'lists the inputs that changed since its last build. The line names no one and is not part of the record of review, '
+        + 'which lists the acts of its version and of the draft it was finalized from; what the work recorded is in the '
+        + "version's documents."
+    const paragraph = page.split('\n').find(l => l.startsWith('The **timeline** lists every act of the package')) as string
+
+    it('the timeline paragraph holds the new sentences word for word, after its first sentence', () => {
+        expect(paragraph).toBeDefined()
+        expect(paragraph).toContain('so a draft that never became a version still leaves its trace. ' + SENTENCES
+            + ' When the organization requires a second confirmer')
+        expect(bannedWordsIn(SENTENCES)).toEqual([])
+    })
+
+    it('no round 3 wording is left, and the cover summary is among the counted kinds', () => {
+        for (const x of ['Two changes keep no date', 'only two', 'cover summary is not counted', 'cover summary edits are not counted']) {
+            expect(page).not.toContain(x)
+        }
+        expect(paragraph).toContain('edits of the cover summary')
+    })
+
+    it('the API list names draftActivityOfRelease after submissionsOfOrg', () => {
+        expect(page).toContain('`submissionsOfOrg(org, kind, limit, offset)` (the organization list; only packages of components the '
+            + 'caller can read, filtered before paging), `draftActivityOfRelease(release)`, ')
     })
 })

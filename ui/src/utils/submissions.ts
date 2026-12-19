@@ -369,6 +369,8 @@ export interface SubmissionTimelineLine {
     details: string
     by: string
     actor: string | null
+    /** FDAW-399 3.7: a "While drafting" line (not an act; not part of the record of review). */
+    activity?: boolean
 }
 
 /** The details of one timeline act: type and number, old and new number, entry kind, decision, note, replacement, reason. */
@@ -455,6 +457,68 @@ export function submissionTimelineLines (head: any): SubmissionTimelineLine[] {
 export const DISCARDED_DRAFT_SUFFIX = ' (discarded draft)'
 /** FDAW-24 3.6: the TEA share line's label (FDAW-25 3.9); it names no person. */
 export const TEA_SHARE_TIMELINE_LABEL = 'Shared with customers (TEA), last published'
+/** FDAW-399: the fixed note under the Timeline heading. */
+export const TIMELINE_NOTE = 'The timeline lists the acts on this package, those of discarded drafts included. The '
+    + 'record of review of each version lists the acts of that version and of the draft it was finalized from, not '
+    + 'those of discarded drafts. Suppliers, hash justifications and finding assessments saved while drafting are in '
+    + 'the documents of the version.'
+/** FDAW-399, option (a): appended to the note when a "While drafting" line is shown. */
+export const TIMELINE_ACTIVITY_NOTE = ' A "While drafting" line is not part of the record of review. It counts these '
+    + 'kinds of work saved while that draft was open: supplier sweeps, supplier, licence and description edits, '
+    + 'support entries, hash justifications, hashes found in package registries, finding assessment changes, '
+    + 'organization-wide assessments confirmed for this release, release content changes, edits of the cover '
+    + 'summary, the displayed version, the device support dates, the organization FDA statements, the package '
+    + 'settings and the SBOM profile, changes of the support disclosure and package registry lookup settings, and '
+    + 'builds. Other changes, such as a variant\'s outbound deliverables, new BOMs of deliverables or source code '
+    + 'entries, settings that no longer apply, or scan results, are not counted here. While a draft is open, the '
+    + 'banner on its card lists the inputs that changed since its last build.'
+/** FDAW-399 3.7: the label of a draft's activity line, before its version. */
+export const DRAFT_ACTIVITY_LABEL = 'While drafting v'
+
+/** A count of the activity, 0 when the field is missing (an older server) or not a number. */
+function activityCount (a: any, field: string): number {
+    const n = a?.[field]
+    return typeof n === 'number' && Number.isFinite(n) ? n : 0
+}
+
+function counted (n: number, one: string, many: string): string {
+    return n === 1 ? '1 ' + one : n + ' ' + many
+}
+
+/** FDAW-399 3.7: the activity groups, in order: field, text for 1, text for n. */
+const DRAFT_ACTIVITY_GROUPS: [string, string, string][] = [
+    ['componentEdits', 'supplier, licence or description edit', 'supplier, licence or description edits'],
+    ['supportEntries', 'support entry', 'support entries'],
+    ['hashJustifications', 'hash justification', 'hash justifications'],
+    ['registryHashesFound', 'hash found in package registries', 'hashes found in package registries'],
+    ['assessmentChanges', 'finding assessment change', 'finding assessment changes'],
+    ['confirmations', 'organization-wide assessment confirmed for this release', 'organization-wide assessments confirmed for this release'],
+    ['releaseEdits', 'release content change', 'release content changes'],
+    ['coverSummaryEdits', 'cover summary edit', 'cover summary edits'],
+    ['displayedVersionEdits', 'displayed version edit', 'displayed version edits'],
+    ['deviceSupportEdits', 'device support dates edit', 'device support dates edits'],
+    ['orgStatementEdits', 'organization FDA statements edit', 'organization FDA statements edits'],
+    ['packageSettingsEdits', 'package settings edit', 'package settings edits'],
+    ['sbomProfileEdits', 'SBOM profile edit', 'SBOM profile edits'],
+    ['disclosureChanges', 'support disclosure setting change', 'support disclosure setting changes'],
+    ['registryLookupChanges', 'package registry lookup setting change', 'package registry lookup setting changes'],
+    ['builds', 'build', 'builds'],
+]
+
+/** FDAW-399 3.7: the details of a draft's activity line: its non-zero groups in order, joined by ', '; '' when none. */
+export function draftActivityDetails (a: any): string {
+    const parts: string[] = []
+    const sweeps = activityCount(a, 'supplierSweeps')
+    if (sweeps > 0) {
+        const m = activityCount(a, 'supplierSweepComponents')
+        parts.push(counted(sweeps, 'supplier sweep', 'supplier sweeps') + ' (' + m + (m === 1 ? ' component)' : ' components)'))
+    }
+    for (const [field, one, many] of DRAFT_ACTIVITY_GROUPS) {
+        const n = activityCount(a, field)
+        if (n > 0) parts.push(counted(n, one, many))
+    }
+    return parts.join(', ')
+}
 
 /**
  * The package's whole Timeline (FDAW-24 3.6, F-1): every act of the head (all kinds) and every act of the kind's
@@ -463,7 +527,8 @@ export const TEA_SHARE_TIMELINE_LABEL = 'Shared with customers (TEA), last publi
  * cause to another head (the cause is looked up among these acts only). With the head shown and a TEA publication
  * date, one last line says when the release was last published to customers, naming no one.
  */
-export function packageTimelineLines (head: any, discarded: any[] | null | undefined, teaShare?: any): SubmissionTimelineLine[] {
+export function packageTimelineLines (head: any, discarded: any[] | null | undefined, teaShare?: any,
+    activities?: any[] | null): SubmissionTimelineLine[] {
     const seen = new Set<string>()
     const acts: any[] = []
     const add = (a: any) => {
@@ -487,15 +552,45 @@ export function packageTimelineLines (head: any, discarded: any[] | null | undef
         return a?.actedAt ? utcDayOf(a.actedAt) : ''
     }
     const days = new Map(acts.map(a => [a, dayOf(a)]))
-    const lines: SubmissionTimelineLine[] = [...acts]
-        .sort((x, y) => (days.get(x)! < days.get(y)! ? -1 : days.get(x)! > days.get(y)! ? 1 : 0)).map((a, i) => ({
-            key: a?.uuid ?? 'act-' + i,
-            when: timelineWhen(a),
-            label: labelOf(SUBMISSION_ACT_KIND_LABELS, a?.kind) + (a?.draft && discardedDrafts.has(a.draft) ? DISCARDED_DRAFT_SUFFIX : ''),
-            details: timelineDetails(a),
-            by: a?.cause === 'USER' ? submissionActorText(a?.actorName, a?.actor) : '',
-            actor: a?.cause === 'USER' ? (a?.actor ?? null) : null,
-        }))
+    const sorted = [...acts].sort((x, y) => (days.get(x)! < days.get(y)! ? -1 : days.get(x)! > days.get(y)! ? 1 : 0))
+    const lines: SubmissionTimelineLine[] = sorted.map((a, i) => ({
+        key: a?.uuid ?? 'act-' + i,
+        when: timelineWhen(a),
+        label: labelOf(SUBMISSION_ACT_KIND_LABELS, a?.kind) + (a?.draft && discardedDrafts.has(a.draft) ? DISCARDED_DRAFT_SUFFIX : ''),
+        details: timelineDetails(a),
+        by: a?.cause === 'USER' ? submissionActorText(a?.actorName, a?.actor) : '',
+        actor: a?.cause === 'USER' ? (a?.actor ?? null) : null,
+    }))
+    // FDAW-399 3.7: one "While drafting" line per draft's activity, only with a head; the day sort is not re-run
+    if (head) {
+        const sources: any[] = [...sorted]
+        for (const activity of activities ?? []) {
+            const details = draftActivityDetails(activity)
+            if (!activity || !details) continue
+            let at = -1
+            if (activity.to) {
+                at = sources.findIndex(a => a?.kind === 'FINALIZE' && a?.draft && a.draft === activity.draft)
+            } else {
+                for (let i = sources.length - 1; i >= 0; i--) {
+                    if (sources[i]?.draft && sources[i].draft === activity.draft) {
+                        at = i + 1
+                        break
+                    }
+                }
+            }
+            if (at < 0) at = lines.length
+            lines.splice(at, 0, {
+                key: 'activity-' + activity.draft,
+                when: timelineWhen({ actedAt: activity.from }) + ' to ' + (activity.to ? timelineWhen({ actedAt: activity.to }) : 'now'),
+                label: DRAFT_ACTIVITY_LABEL + (activity.version ?? ''),
+                details,
+                by: '',
+                actor: null,
+                activity: true,
+            })
+            sources.splice(at, 0, null)
+        }
+    }
     const published = teaShare?.publication?.lastPublishedDate
     if (head && published) {
         lines.push({ key: 'tea-share', when: submissionDateText(published), label: TEA_SHARE_TIMELINE_LABEL, details: '', by: '', actor: null })
