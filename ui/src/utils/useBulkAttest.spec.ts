@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
     useBulkAttest, validateBulkInput, groupNotWritten, classifyBulkOutcome, bulkSupportVariables, emptyBulkForm,
-    BULK_BATCH_SIZE, BULK_WALK_LIMIT, BULK_MAX_IDS, SAMPLE_SIZE, newBulkOutcome, tallyBulkResponse
+    attestedSliceIds, BULK_BATCH_SIZE, BULK_WALK_LIMIT, BULK_MAX_IDS, SAMPLE_SIZE, newBulkOutcome, tallyBulkResponse
 } from './useBulkAttest'
 import type { BulkLabel, BulkOutcome } from './useBulkAttest'
 
@@ -264,6 +264,86 @@ describe('the walk refuses anything it cannot vouch for', () => {
         const b = useBulkAttest()
         await b.collect(client, 'rel-1', 'UNATTESTED', 'log4j')
         expect(query.mock.calls[0][0].variables.search).toBe('log4j')
+    })
+})
+
+// FDAW-377: the walk records, per id, the three facts the server decides a sweep on.
+describe('the walk records what a sweep will do to each row', () => {
+    const comp = (id: string, extra: Record<string, unknown> = {}) =>
+        ({ sbomComponentUuid: id, component: { uuid: id, name: `n-${id}`, version: '1', ...extra } })
+    const pageOf = (items: any[], hasMore = false, endCursor: string | null = null) => ({
+        data: { getReleaseSbomComponentsPage: { items, totalCount: items.length, endCursor, hasMore } }
+    })
+    const walkRows = [
+        comp('w', { attestationState: 'WITHDRAWN', endOfSupportDate: '2027-03-31' }),
+        comp('a', { attestationState: 'ATTESTED', endOfSupportUnknown: { code: 'COMMUNITY_PROJECT' } }),
+        comp('n')
+    ]
+
+    it('under ALL, walks the ATTESTED slice of the same search and gap', async () => {
+        const query = vi.fn(async (opts: any) => (opts.variables.attestation === 'ATTESTED'
+            // the slice may name a withdrawn id (never in the server's SKIPPED_ATTESTED set): it stays not attested
+            ? pageOf([comp('a'), comp('w')]) : pageOf(walkRows)))
+        const gap = { fact: 'SUPPORT_DATA' as const, kind: 'MISSING' as const, namespaceForm: 'TYPE' as const, type: 'npm' }
+        const res = await useBulkAttest().collect({ query } as any, 'rel-1', 'ALL', 'log4j', gap)
+        expect(query).toHaveBeenCalledTimes(2)
+        const second = (query.mock.calls as any[])[1][0].variables
+        expect(second.attestation).toBe('ATTESTED')
+        expect(second.search).toBe('log4j')
+        expect(second.gap).toEqual(gap)
+        expect(second.releaseUuid).toBe('rel-1')
+        expect(res.refused).toBe(false)
+        expect(res.walked).toEqual({
+            w: { eos: 'DATE', withdrawn: true, attested: false },
+            a: { eos: 'UNKNOWN', withdrawn: false, attested: true },
+            n: { eos: null, withdrawn: false, attested: false }
+        })
+    })
+
+    it('under UNATTESTED, one walk and nothing attested; under ATTESTED, one walk and all attested', async () => {
+        const un = vi.fn(async () => pageOf([comp('n'), comp('m')]))
+        const r1 = await useBulkAttest().collect({ query: un } as any, 'rel-1', 'UNATTESTED', '')
+        expect(un).toHaveBeenCalledTimes(1)
+        expect(Object.values(r1.walked).map(r => r.attested)).toEqual([false, false])
+        const at = vi.fn(async () => pageOf([comp('n'), comp('m')]))
+        const r2 = await useBulkAttest().collect({ query: at } as any, 'rel-1', 'ATTESTED', '')
+        expect(at).toHaveBeenCalledTimes(1)
+        expect(Object.values(r2.walked).map(r => r.attested)).toEqual([true, true])
+    })
+
+    it('a failing ATTESTED slice refuses the collect', async () => {
+        const b = useBulkAttest()
+        const thrown = await b.collect({ query: vi.fn(async (opts: any) => {
+            if (opts.variables.attestation === 'ATTESTED') throw new Error('slice down')
+            return pageOf(walkRows)
+        }) } as any, 'rel-1', 'ALL', '')
+        expect(thrown).toMatchObject({ refused: true, ids: [], walked: {} })
+        expect(b.error.value).toBe('slice down')
+        const stuck = useBulkAttest()
+        const res = await stuck.collect({ query: vi.fn(async (opts: any) => (opts.variables.attestation === 'ATTESTED'
+            ? pageOf([], true, 'cur') : pageOf(walkRows))) } as any, 'rel-1', 'ALL', '')
+        expect(res).toMatchObject({ refused: true, ids: [], walked: {} })
+        expect(stuck.error.value).toContain('empty page while reporting more results')
+    })
+
+    it('the ATTESTED slice stops after the page cap', async () => {
+        let k = 0
+        const query = vi.fn(async () => pageOf([comp(`p${k++}`)], true, `cur${k}`))
+        await expect(attestedSliceIds({ query } as any, 'rel-1', '', null)).rejects.toThrow('did not end')
+        expect(query).toHaveBeenCalledTimes(Math.ceil(BULK_MAX_IDS / BULK_WALK_LIMIT) + 1)
+    })
+
+    it('every refused walk returns no walked rows', async () => {
+        const big = await useBulkAttest().collect({ query: vi.fn(async () => ({ data: { getReleaseSbomComponentsPage: {
+            items: [comp('x')], totalCount: BULK_MAX_IDS + 1, endCursor: 'c', hasMore: true } } })) } as any,
+        'rel-1', 'UNATTESTED', '')
+        expect(big).toMatchObject({ refused: true, walked: {} })
+        const thrown = await useBulkAttest().collect({ query: vi.fn(async () => { throw new Error('down') }) } as any,
+            'rel-1', 'ALL', '')
+        expect(thrown).toMatchObject({ refused: true, walked: {} })
+        const empty = await useBulkAttest().collect({ query: vi.fn(async () => pageOf([], true, 'c')) } as any,
+            'rel-1', 'UNATTESTED', '')
+        expect(empty).toMatchObject({ refused: true, walked: {} })
     })
 })
 

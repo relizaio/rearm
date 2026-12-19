@@ -104,6 +104,51 @@ describe('the bulk sweep is wired into ReleaseView', () => {
             .not.toContain('{{ sbomAppliedFilter }}')
     })
 
+    /** FDAW-377: the element carrying a testid, from its opening tag to its first closing tag. */
+    function elementWith (testid: string): string {
+        const at = source.indexOf(`data-testid="${testid}"`)
+        if (at < 0) throw new Error(`no ${testid} in ReleaseView.vue`)
+        const open = source.lastIndexOf('<', at)
+        const tag = /^<([\w-]+)/.exec(source.slice(open))![1]
+        return source.slice(open, source.indexOf(`</${tag}>`, at) + tag.length + 3)
+    }
+
+    it('FDAW-377: the confirm shows the skip and withdrawn forecast lines', () => {
+        const skips = elementWith('bulk-confirm-skips')
+        expect(skips).toMatch(/v-if="bulkConfirmSkips"/)
+        expect(skips).toContain('{{ bulkConfirmSkips }}')
+        const withdrawn = elementWith('bulk-confirm-withdrawn')
+        expect(withdrawn).toMatch(/v-if="bulkConfirmWithdrawn"/)
+        expect(withdrawn).toContain('{{ bulkConfirmWithdrawn }}')
+        expect(code).toMatch(/const bulkConfirmSkips = computed\(\(\) => bulkConfirmSkipLine\(/)
+        expect(code).toMatch(/const bulkConfirmWithdrawn = computed\(\(\) => bulkConfirmWithdrawnLine\(/)
+    })
+
+    it('FDAW-377: the count line forecasts by sweep kind', () => {
+        const count = elementWith('bulk-confirm-count')
+        expect(count).toMatch(/<template v-if="bulkSupportKind === 'END_OF_SUPPORT'">\{\{ bulkEosCountLine \}\}<\/template>/)
+        expect(count).toMatch(/<template v-else>\{\{ bulkForecast\.write \}\} of \{\{ bulkCollected\.backlogTotal \}\}/)
+        expect(count).toContain('components will be attested.')
+        expect(count, 'the count is the forecast, not the ids sent').not.toContain('bulkCollected.ids.length')
+        expect(code).toMatch(/const bulkForecast: ComputedRef<SweepForecast> = computed\(\(\) => forecastSweep\(/)
+    })
+
+    it('FDAW-377: the result names attested skips and revived withdrawn rows', () => {
+        const span = source.slice(source.lastIndexOf('<span', source.indexOf('data-testid="bulk-result-skipped-attested"')),
+            source.indexOf('</span>', source.indexOf('data-testid="bulk-result-skipped-attested"')))
+        expect(span).toContain('!bulkResult.concurrentWriteDetected')
+        expect(span).toContain("{{ ' ' }}{{ bulkResult.skippedAttested }} skipped: already attested.")
+        const act = source.indexOf('data-testid="bulk-result-act"')
+        const withdrawn = source.indexOf('data-testid="bulk-result-withdrawn"')
+        expect(act).toBeGreaterThan(0)
+        expect(withdrawn, 'the withdrawn line follows the bulk-act line').toBeGreaterThan(act)
+        expect(elementWith('bulk-result-withdrawn')).toContain('{{ bulkResultWithdrawn }}')
+    })
+
+    it('FDAW-377: the walked facts are pinned onto the selection', () => {
+        expect(functionBody('collectBulkTargets')).toContain('walked: res.walked')
+    })
+
     /**
      * concurrentWriteDetected is only sound when sweptFilter is the filter the walk ran
      * under. Passing the live ref instead can both suppress a genuine colleague race and
