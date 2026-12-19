@@ -1773,7 +1773,7 @@
         </div>
 
         <div class="row" v-if="release && release.orgDetails && updatedRelease && updatedRelease.orgDetails">
-            <n-tabs style="padding-left:0.2%;" type="line" show-scroll-button v-model:value="activeTab" @update:value="onTabPicked" animated>
+            <n-tabs ref="pageTabsRef" style="padding-left:0.2%;" type="line" show-scroll-button v-model:value="activeTab" @update:value="onTabPicked" animated>
                 <n-tab-pane name="components" tab="Components">
                     <!-- A document round (RD2-24): what the round is, where it sits and what it said, in place of
                          the software panels this page hides for it. -->
@@ -3086,6 +3086,8 @@ import { useReleaseSupportCoverage } from '@/utils/useReleaseSupportCoverage'
 import { useReleaseDeclaredLicense } from '@/utils/useReleaseDeclaredLicense'
 import { loadReleaseTagKeyOptions } from '@/utils/releaseTagKeyOptions'
 import { useReleaseDisplayedVersion } from '@/utils/useReleaseDisplayedVersion'
+import { useTabsActiveInView } from '@/utils/useTabsActiveInView'
+import type { TabsScrollInst } from '@/utils/useTabsActiveInView'
 import { DISPLAYED_VERSION_CLEAR, DISPLAYED_VERSION_CLEARED, DISPLAYED_VERSION_HINT, DISPLAYED_VERSION_INTRO,
     DISPLAYED_VERSION_MAX_LENGTH, DISPLAYED_VERSION_PLACEHOLDER, DISPLAYED_VERSION_SAVE, DISPLAYED_VERSION_SAVED,
     DISPLAYED_VERSION_SHIPPED_NOTE, displayedVersionHistoryText, isShippedOrLater } from '@/utils/displayedVersion'
@@ -4137,6 +4139,15 @@ function handleBomSubTabSwitch (subTab: string) {
  * landing tab is unchanged.
  */
 const activeTab: Ref<string> = ref('components')
+
+/**
+ * The page strip itself (FDAW-362 round 3): naive scrolls a chosen tab into view once, against the strip as it is
+ * on that tick, and a deep link (?tab=vex, the package route's Regulatory) lands while the strip is still 0 px wide
+ * or still gaining its tabs, labels and scroll buttons. This asks naive again as the strip settles, until a person
+ * moves it.
+ */
+const pageTabsRef: Ref<TabsScrollInst | null> = ref(null)
+useTabsActiveInView(pageTabsRef, activeTab)
 
 /**
  * From the Support tab's coverage number to the rows behind it.
