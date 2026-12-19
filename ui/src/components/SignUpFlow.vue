@@ -101,6 +101,7 @@ import gql from 'graphql-tag'
 import graphqlClient from '../utils/graphql'
 import commonFunctions from '../utils/commonFunctions'
 import { brandingState, applySignUpBackground } from '../utils/branding'
+import { hiddenCharacterTextAnyLength } from '@/utils/emailAddresses'
 
 const notification = useNotification()
 const store = useStore()
@@ -169,6 +170,8 @@ const postSignupFormRules: FormRules = {
             if (!re.test(value)) {
                 return new Error('Valid email is required to proceed.')
             }
+            const hidden = hiddenCharacterTextAnyLength(value)
+            if (hidden) return new Error(hidden)
             return true
         }
     }

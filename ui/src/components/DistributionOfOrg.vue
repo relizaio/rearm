@@ -260,6 +260,7 @@ import { CirclePlus, InfoCircle, Edit as EditIcon, Archive as ArchiveIcon,
 import gql from 'graphql-tag'
 import graphqlClient from '../utils/graphql'
 import commonFunctions from '@/utils/commonFunctions'
+import { hiddenCharacterTextAnyLength, visibleAddress } from '@/utils/emailAddresses'
 import { termsFor, DISTRIBUTION_DOMAIN_OPTIONS } from '@/utils/distributionTerms'
 import { applyShipmentWindowToInput, deviceWindowWarningsOf,
     effectiveWindowLabel as buildEffectiveWindowLabel } from '@/utils/componentDeviceWindow'
@@ -476,7 +477,7 @@ const deviceForm = reactive<any>({ identifiers: [], notes: '' })
 const notify = (type: NotificationType, title: string, content: string) =>
     notification[type]({ content, meta: title, duration: 3500, keepAliveOnHover: true })
 
-const formatContact = (c: any) => [c?.address, c?.phone, c?.email].filter(Boolean).join(' · ')
+const formatContact = (c: any) => [c?.address, c?.phone, visibleAddress(c?.email)].filter(Boolean).join(' · ')
 const summarizeIds = (ids: any[]) => (ids || []).map(i => `${i.idType}:${i.idValue}`).join(', ')
 const shortUuid = (u: string) => u ? u.substring(0, 8) : ''
 const onCreateBatchId = () => ({ idType: 'LOT', idValue: '' })
@@ -794,6 +795,9 @@ function openClientModal (c?: any) {
 }
 async function saveClient () {
     if (!clientForm.name) { notify('warning', 'Missing', 'Client name is required'); return }
+    // FDAW-360: pre-check; the server stays authoritative
+    const hiddenContact = hiddenCharacterTextAnyLength(clientForm.contact?.email)
+    if (hiddenContact) { notify('warning', 'Invalid contact email', `Contact email: ${hiddenContact}`); return }
     const input: any = { org: orguuid.value, name: clientForm.name, domain: clientForm.domain, notes: clientForm.notes, contact: clientForm.contact }
     const creating = !clientForm.uuid
     if (!creating) input.uuid = clientForm.uuid
@@ -819,6 +823,9 @@ function openSiteModal (s?: any) {
 }
 async function saveSite () {
     if (!siteForm.name) { notify('warning', 'Missing', 'Site name is required'); return }
+    // FDAW-360: pre-check; the server stays authoritative
+    const hiddenContact = hiddenCharacterTextAnyLength(siteForm.contact?.email)
+    if (hiddenContact) { notify('warning', 'Invalid contact email', `Contact email: ${hiddenContact}`); return }
     const input: any = { org: orguuid.value, client: selectedClientUuid.value, name: siteForm.name, notes: siteForm.notes, contact: siteForm.contact }
     if (siteForm.uuid) input.uuid = siteForm.uuid
     await graphqlClient.mutate({ mutation: gql`mutation upsertSite($input: SiteInput!) { upsertSite(input: $input) { uuid } }`, variables: { input } })
