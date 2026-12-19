@@ -14,7 +14,7 @@ Levels are **declared, not verified**. ReARM records who declared a level, on wh
 
 Safety Context is not a risk-management or classification tool, and it does not replace the safety classification rationale in your own records. ReARM is not a qualified or certified tool under any of these standards.
 
-Levels show on the release page, in the **Safety Context** tab.
+Levels show on the release page, tab **BOM Components**, sub-tab **Safety Context**.
 
 ## The document: CycloneDX 2.0 {#the-document}
 
@@ -436,7 +436,7 @@ A comment is required to accept a Lower or Not comparable level. For an unmatche
 
 Reject needs a reason. Accept and reject comments are at most 2000 characters. A decided proposal cannot be decided again. If the current level changes while the dialog is open, the accept is refused: `The current level changed since you opened this proposal; review it again`.
 
-The release page shows the number of pending proposals uploaded to the release beside the **Safety Context** tab label ("&lt;n&gt; pending"), with a second tag for those lower than the current level ("&lt;n&gt; downgrades"). Hover it for the full counts. It needs Finding Analysis read on the release.
+The release page shows the number of pending proposals uploaded to the release beside the **BOM Components** tab label, the tab that holds the **Safety Context** sub-tab ("&lt;n&gt; pending"), with a second tag for those lower than the current level ("&lt;n&gt; downgrades"). Hover it for the full counts. It needs Finding Analysis read on the release.
 
 In the proposal lists, hover or tap the Change value (NEW, UNCHANGED, UPGRADE, DOWNGRADE, UNCOMPARABLE) for what it means (UPGRADE is Raised), the PENDING status for "waiting for a reviewer; it does not count until accepted", and the icon beside **Why** for what staged means. A tapped or clicked help text stays open until you tap or click it again, tap or click elsewhere, or press Escape.
 

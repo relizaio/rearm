@@ -9,6 +9,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { readFileSync } from 'fs'
 import { resolve } from 'path'
 import { withoutComments } from '@/utils/specText'
+import { BomSubTab, bomSubTabFromQuery } from '@/utils/releaseTabs'
 
 vi.mock('@/utils/graphql', () => ({ default: { query: vi.fn(), mutate: vi.fn() } }))
 vi.mock('vuex', () => ({ useStore: () => ({ getters: { myorg: { uuid: 'o1' }, myuser: {} }, dispatch: vi.fn() }) }))
@@ -107,9 +108,9 @@ function source (file: string): string {
 const modalBinding = (code: string) => code.match(/<vulnerability-modal\b[\s\S]*?\/>/)?.[0] || ''
 
 describe('the hosts (T-11)', () => {
-    it('ReleaseView: the VEX tab button opens the dialog with the release, for a writer of finding analyses', () => {
+    it('ReleaseView: the VEX sub-tab button opens the dialog with the release, for a writer of finding analyses', () => {
         const code = source('./ReleaseView.vue')
-        const tab = code.match(/<n-tab-pane v-if="!isDocumentRound" name="vex"[\s\S]*?<\/n-tab-pane>/)?.[0] || ''
+        const tab = code.match(/<n-tab-pane name="vexSub"[\s\S]*?<\/n-tab-pane>/)?.[0] || ''
         expect(tab).toMatch(/<div v-if="canImportReleaseVex">\s*<n-button[^>]*data-testid="release-import-vex"[\s\S]*?@click="showImportReleaseVexModal = true">Import VEX\.\.\.<\/n-button>/)
         expect(code).toMatch(/const canImportReleaseVex: ComputedRef<boolean> = computed\(\(\): boolean => canWriteFindingAnalysisHere\.value && isWritable\.value\)/)
         const dialog = code.match(/<import-release-vex-modal[\s\S]*?\/>/)?.[0] || ''
@@ -127,8 +128,12 @@ describe('the hosts (T-11)', () => {
         expect(binding).toContain('@refresh-data="handleRefreshVulnerabilityData"')
     })
 
-    it('ReleaseView: ?tab=vex opens the VEX tab', () => {
-        expect(source('./ReleaseView.vue')).toMatch(/if \(route\.query\?\.tab === 'vex' && !isDocumentRound\.value\) \{\s*activeTab\.value = 'vex'\s*await handleTabSwitch\('vex'\)/)
+    it('ReleaseView: ?tab=vex opens BOM Components on the VEX sub-tab (SAFE-74)', () => {
+        const code = source('./ReleaseView.vue')
+        expect(code).toMatch(/async function openLinkedSubTab \(\) \{\s*const linkedSubTab = bomSubTabFromQuery\(route, props\.uuidprop\)\s*if \(!linkedSubTab \|\| isDocumentRound\.value\) return\s*bomSubTab\.value = linkedSubTab\s*activeTab\.value = BOM_COMPONENTS_TAB\s*await handleTabSwitch\(BOM_COMPONENTS_TAB\)\s*\}/)
+        expect(code).toMatch(/await fetchRelease\(\)[\s\S]*?await openLinkedSubTab\(\)\s*\}\)/)
+        expect(code).not.toContain("activeTab.value = 'vex'")
+        expect(bomSubTabFromQuery({ name: 'ReleaseView', query: { tab: 'vex' } })).toBe(BomSubTab.VEX)
     })
 
     it('BranchView passes it from canWriteFindingAnalysis and handles refresh-data', () => {
