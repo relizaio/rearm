@@ -26,7 +26,7 @@ On the release page, tab **Regulatory**, click **Start draft**, give a reason, a
 
 ## 6. Work the readiness rows
 
-The draft card lists the readiness rows. Each must-fix row stops Confirm and Finalize until it passes; a row that shows a button opens the screen that fixes it, and every other row, passing or not, has a **Review** link to where its data is kept while the draft is Editing. The SBOM author and SBOM timestamp rows have no link: ReARM sets both, and the row says so. Rebuild the draft after each fix. What to fix, by row:
+The draft card lists the readiness rows. Each must-fix row stops Confirm and Finalize until it passes; a row that shows a button opens the screen that fixes it, and every other row, passing or not, has an **Open** link to where its data is kept while the draft is Editing. The SBOM author and SBOM timestamp rows have no link: ReARM sets both, and the row says so. Rebuild the draft after each fix. What to fix, by row:
 
 - Suppliers, hashes, levels of support and end-of-support dates: the release page's **Bulk assessment** dialog, or one component at a time. See [Filling gaps in bulk](./regulatory-packages#filling-gaps-in-bulk) and [SBOM Support Attestation](./sbom-support-attestation).
 - Vendored code without an identifier: describe it. See [Vendored components](./sbom-support-attestation#vendored-components).

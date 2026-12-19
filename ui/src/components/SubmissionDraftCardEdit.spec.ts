@@ -83,8 +83,8 @@ describe('FDAW-173 T-14: the draft card while Editing', () => {
         const { w, card } = await mountCard()
         const rows = all(w, 'draft-readiness-row')
         const link = rows[0].find('[data-testid="draft-readiness-review"]')
-        expect(link.text()).toBe('Review')
-        expect(link.attributes('aria-label')).toBe('Review: ' + PASSED_SUPPORT.text)
+        expect(link.text()).toBe('Open')
+        expect(link.attributes('aria-label')).toBe('Open: ' + PASSED_SUPPORT.text)
         await link.trigger('click')
         // FDAW-22: the rule goes up with the verb, so the release page lands the support row on its fact
         expect(card().emitted('fix')).toEqual([['ASSESS_SUPPORT', [], false, 'SUPPORT_LEVEL']])
@@ -136,6 +136,19 @@ describe('FDAW-173 T-14: the draft card while Editing', () => {
         const { w } = await mountCard()
         expect(testid(w, 'draft-started').text()).toContain(': Correction - fix')
         expect(testid(w, 'draft-reason').text()).toBe('fix')
+        w.unmount()
+    })
+
+    it('an open REVIEW row without a verb shows the Review tag and one Open link', async () => {
+        const rel = { rule: 'SBOM_RELATIONSHIP', severity: 'REVIEW', outcome: 'FAIL', count: 1, justified: null,
+            text: 'Dependency relationships are missing', verb: null }
+        const { w } = await mountCard({ draft: with_({ readiness: { ruleSetVersion: '6', rows: [rel] } }) })
+        const row = all(w, 'draft-readiness-row')[0]
+        expect(row.find('[data-testid="draft-readiness-tag"]').text()).toBe('Review')
+        expect(row.find('[data-testid="draft-readiness-review"]').text()).toBe('Open')
+        expect(row.find('[data-testid="draft-readiness-verb"]').exists()).toBe(false)
+        const reviews = row.findAll('*').filter((e: any) => e.text() === 'Review' && e.element.children.length === 0)
+        expect(reviews.length).toBe(1)
         w.unmount()
     })
 })
