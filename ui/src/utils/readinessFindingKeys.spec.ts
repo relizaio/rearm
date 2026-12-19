@@ -36,7 +36,12 @@ describe('findingKeyMatches', () => {
         const rows = [row('CVE-1', 'pkg:npm/a@1'), row('CVE-2', null)]
         expect(unmatchedFindingKeys(rows, ['CVE-1|pkg:npm/a@1|none', 'CVE-2||none', 'CVE-3||none'])).toBe(1)
         expect(findingKeysLine(2, 0, false)).toBe('Showing the 2 findings the readiness row names.')
-        expect(findingKeysLine(3, 1, false)).toBe('Showing the 3 findings the readiness row names. 1 of them are not in this list.')
+        expect(findingKeysLine(3, 1, false)).toBe('Showing the 3 findings the readiness row names. 1 of them is not in this list.')
+        expect(findingKeysLine(1, 0, false)).toBe('Showing the 1 finding the readiness row names.')
+        expect(findingKeysLine(1, 1, false)).toBe('Showing the 1 finding the readiness row names. It is not in this list.')
+        expect(findingKeysLine(3, 2, false)).toBe('Showing the 3 findings the readiness row names. 2 of them are not in this list.')
+        expect(findingKeysLine(2, 1, true)).toBe('Showing the 2 findings the readiness row names. The row lists the first 100; fix these and rebuild to see the rest.'
+            + ' 1 of them is not in this list.')
         expect(findingKeysLine(100, 0, true)).toBe('Showing the 100 findings the readiness row names. The row lists the first 100;'
             + ' fix these and rebuild to see the rest.')
     })

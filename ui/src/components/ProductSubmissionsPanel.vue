@@ -19,7 +19,7 @@
                 canConfigure ? '' : ' ' + ADMIN_DOES_THIS }}
         </p>
         <p v-else-if="!loadFailed && loaded && !heads.length" data-testid="submissions-none" class="text-muted">
-            No submission yet; start a draft on a release that is Assembled or later
+            {{ PRODUCT_SUBMISSIONS_NONE }}
         </p>
         <n-data-table data-testid="submissions-release-rows" :columns="columns" :data="rows" :row-key="rowKey"
             :pagination="false" :bordered="false" size="small" />
@@ -127,7 +127,8 @@ function notSetUpCell (kind: string) {
 }
 
 /** A release with no version of a kind: its draft is started on the release page (FDAW-32 3.8). */
-const DRAFT_LINK_TEXT = 'Draft on the release page'
+const PRODUCT_SUBMISSIONS_NONE = 'No version written yet. A draft is started and kept on its release page (Assembled or later); the release shows its version here once Finalize writes it.'
+const DRAFT_LINK_TEXT = 'Start or open a draft on the release page'
 
 function kindCell (row: any, kind: string) {
     const head = row.byKind[kind]
