@@ -148,7 +148,7 @@ function kindCell (row: any, kind: string) {
                 () => submissionStateText(head)),
             ' v' + head.latestVersion,
         ]),
-        h('div', { class: 'text-muted' }, submissionLastActWord(head) + ' ' + submissionDateText(head.lastActDate)),
+        h('div', { class: 'text-muted' }, submissionLastActWord(head) + ' on ' + submissionDateText(head.lastActDate)),
     ])
 }
 
