@@ -1,0 +1,169 @@
+{
+  "bomFormat" : "CycloneDX",
+  "specVersion" : "1.6",
+  "serialNumber" : "urn:uuid:a416fd7d-e887-30d5-ae58-806d71c1ce75",
+  "version" : 1,
+  "metadata" : {
+    "timestamp" : "2026-12-02T22:04:08Z",
+    "tools" : {
+      "components" : [ {
+        "type" : "application",
+        "supplier" : {
+          "name" : "Reliza Incorporated",
+          "url" : [ "https://reliza.io", "https://rearmhq.com" ],
+          "contact" : [ {
+            "name" : "Reliza Incorporated",
+            "email" : "info@reliza.io"
+          } ]
+        },
+        "authors" : [ {
+          "name" : "Reliza Incorporated",
+          "email" : "info@reliza.io"
+        } ],
+        "group" : "io.reliza",
+        "name" : "ReARM",
+        "description" : "Release Governance Platform",
+        "externalReferences" : [ {
+          "type" : "website",
+          "url" : "https://rearmhq.com"
+        }, {
+          "type" : "vcs",
+          "url" : "ssh://git@github.com/relizaio/rearm.git"
+        }, {
+          "type" : "documentation",
+          "url" : "https://docs.rearmhq.com"
+        } ]
+      }, {
+        "type" : "application",
+        "supplier" : {
+          "name" : "Reliza Incorporated",
+          "url" : [ "https://reliza.io", "https://rearmhq.com" ],
+          "contact" : [ {
+            "name" : "Reliza Incorporated",
+            "email" : "info@reliza.io"
+          } ]
+        },
+        "authors" : [ {
+          "name" : "Reliza Incorporated",
+          "email" : "info@reliza.io"
+        } ],
+        "group" : "io.reliza",
+        "name" : "rearm-backend",
+        "description" : "ReARM backend (this server)",
+        "externalReferences" : [ {
+          "type" : "website",
+          "url" : "https://rearmhq.com"
+        }, {
+          "type" : "vcs",
+          "url" : "ssh://git@github.com/relizaio/rearm.git"
+        }, {
+          "type" : "documentation",
+          "url" : "https://docs.rearmhq.com"
+        } ]
+      } ]
+    },
+    "component" : {
+      "type" : "application",
+      "supplier" : {
+        "name" : "testOrg_e2bac8f8-3582-41e1-9c32-6ca601563936"
+      },
+      "name" : "safe5-a-4e8a9b5a-a66a-4aae-b230-d2603d196b10",
+      "version" : "3.1.0",
+      "purl" : "pkg:generic/acme/fixture-device@3.1.0"
+    },
+    "properties" : [ {
+      "name" : "VDR_ANALYSIS_STATE",
+      "value" : "NOT_ANALYSED"
+    }, {
+      "name" : "VDR_ANALYSIS_REASON",
+      "value" : "NO_SBOM"
+    }, {
+      "name" : "VDR_KEV_CATALOG_SOURCE",
+      "value" : "CISA"
+    }, {
+      "name" : "VEX_DOCUMENT",
+      "value" : "true"
+    } ]
+  },
+  "components" : [ {
+    "type" : "library",
+    "bom-ref" : "pkg:npm/fixture-widget@2.4.1",
+    "name" : "fixture-widget",
+    "purl" : "pkg:npm/fixture-widget@2.4.1"
+  } ],
+  "vulnerabilities" : [ {
+    "id" : "CVE-2026-41001",
+    "source" : {
+      "name" : "NVD",
+      "url" : "https://nvd.nist.gov/vuln/detail/CVE-2026-41001"
+    },
+    "ratings" : [ {
+      "severity" : "high",
+      "method" : "other",
+      "justification" : "Severity set in this organization's assessment of the finding; not a CVSS rating. No CVSS score is available in ReARM for this vulnerability."
+    } ],
+    "analysis" : {
+      "state" : "not_affected",
+      "justification" : "code_not_reachable",
+      "detail" : "The parser is never called with input from the network. Only the build reads it. | Discovery method: Supplier notification | Risk level: Low | Control (Compensating): Network segmentation | Control (Labeling): Stated in the instructions for use | Planned update (not yet in place): Parser update in 2.5.0"
+    },
+    "affects" : [ {
+      "ref" : "pkg:npm/fixture-widget@2.4.1"
+    } ],
+    "properties" : [ {
+      "name" : "reliza:assessment:suppressed",
+      "value" : "true"
+    }, {
+      "name" : "reliza:assessment:discoveryMethod",
+      "value" : "SUPPLIER_NOTIFICATION"
+    }, {
+      "name" : "reliza:assessment:riskLevel",
+      "value" : "LOW"
+    }, {
+      "name" : "reliza:assessment:control",
+      "value" : "COMPENSATING: Network segmentation"
+    }, {
+      "name" : "reliza:assessment:control",
+      "value" : "LABELING: Stated in the instructions for use"
+    }, {
+      "name" : "reliza:assessment:control",
+      "value" : "PLANNED_UPDATE: Parser update in 2.5.0"
+    } ]
+  }, {
+    "id" : "CVE-2026-41002",
+    "source" : {
+      "name" : "NVD",
+      "url" : "https://nvd.nist.gov/vuln/detail/CVE-2026-41002"
+    },
+    "ratings" : [ {
+      "severity" : "critical",
+      "method" : "other",
+      "justification" : "Severity set in this organization's assessment of the finding; not a CVSS rating. No CVSS score is available in ReARM for this vulnerability."
+    } ],
+    "analysis" : {
+      "state" : "exploitable",
+      "response" : [ "update" ],
+      "detail" : "Reachable from the service port."
+    },
+    "affects" : [ {
+      "ref" : "pkg:npm/fixture-widget@2.4.1"
+    } ]
+  }, {
+    "id" : "CVE-2026-41003",
+    "source" : {
+      "name" : "NVD",
+      "url" : "https://nvd.nist.gov/vuln/detail/CVE-2026-41003"
+    },
+    "ratings" : [ {
+      "severity" : "medium",
+      "method" : "other",
+      "justification" : "Severity as reported by the scan or import that found the finding; not a CVSS rating. No CVSS score is available in ReARM for this vulnerability."
+    } ],
+    "analysis" : {
+      "state" : "in_triage"
+    },
+    "affects" : [ {
+      "ref" : "pkg:npm/fixture-widget@2.4.1"
+    } ]
+  } ]
+}

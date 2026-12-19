@@ -8,6 +8,14 @@ server:
   # terminationGracePeriodSeconds so the old replica drains after it has been
   # removed from the Service endpoints, closing the deregistration race.
   shutdown: graceful
+  tomcat:
+    # The most parts one multipart/form-data request may have (Tomcat's own default is 50).
+    # A GraphQL upload has one part per uploaded file plus two (operations and map), so a
+    # CLI batch (addreleases) of N files needs N + 2 parts. Over the limit the request is
+    # refused with a 413 whose GraphQL error has code PART_COUNT_LIMIT. Set with
+    # MAX_UPLOAD_PART_COUNT (Helm value max_upload_part_count); the byte limits are
+    # MAX_UPLOAD_SIZE below.
+    max-part-count: ${MAX_UPLOAD_PART_COUNT:200}
 
 spring:
   task:
@@ -174,6 +182,24 @@ relizaprops:
   # before the mapper is live rejects every token.
   jwtValidateAudience: ${JWT_VALIDATE_AUDIENCE:false}
   jwtAudience: ${JWT_AUDIENCE:rearm-backend}
+  # FDA premarket (preview): the instance level of the switch. false (the default) means no organization is
+  # offered the FDA premarket flow, whatever its admins do: the acts, the Prepare view, an ENABLED FDA_PREMARKET
+  # package setting, the FDA steps of the medical device setup and the TEA device support statement are refused
+  # or withheld. true lets an organization admin switch it on for their org (Organization Settings > Regulatory).
+  # Only whoever deploys the installation sets it; no API writes it.
+  fdaPremarketAvailable: ${RELIZAPROP_FDA_PREMARKET_AVAILABLE:false}
+  # Package registry hashes: off by default, so no request leaves the installation. When true, an organization
+  # admin may opt in, and ReARM reads the published hash of each hashless npm, PyPI or Maven component from these
+  # registries (or the internal mirrors named here, which must serve the same APIs) and checks it against the
+  # file. Each URL must be https (http only for a host other than the public defaults), with no user info, query
+  # or fragment, and a plain path (no ., .. or empty segment, no %2E, %2F, %5C, %25, %3B or ;); the start fails
+  # naming the property otherwise. Only whoever deploys the installation sets them; no API writes them.
+  registryHashes:
+    enabled: ${RELIZAPROP_REGISTRYHASHES_ENABLED:false}
+    npmUrl: ${RELIZAPROP_REGISTRYHASHES_NPMURL:https://registry.npmjs.org}
+    pypiUrl: ${RELIZAPROP_REGISTRYHASHES_PYPIURL:https://pypi.org}
+    pypiFilesUrl: ${RELIZAPROP_REGISTRYHASHES_PYPIFILESURL:https://files.pythonhosted.org}
+    mavenUrl: ${RELIZAPROP_REGISTRYHASHES_MAVENURL:https://repo1.maven.org/maven2}
   protocol: ${PROJECT_PROTOCOL:http}
   baseuri: ${PROJECT_PROTOCOL:http}://${PROJECT_HOST:localhost:3000}
   rebom:

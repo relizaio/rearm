@@ -51,6 +51,33 @@ export function proseDiff (current: FdaProseState, baseline: FdaProseState): Rec
     return out
 }
 
+/** FDAW-174: whether any of the four texts differs from the baseline (the Save texts button). */
+export function proseDirty (current: FdaProseState, baseline: FdaProseState): boolean {
+    return Object.keys(proseDiff(current, baseline)).length > 0
+}
+
+/**
+ * FDAW-174: the four texts after a re-read of the stored settings (loadOrgSettings, run again after a
+ * General save). A field the user has typed into and not saved (dirty against its baseline) keeps both its
+ * text and its baseline, so saving another section never drops it; every other field takes the stored text.
+ */
+export function reseedProse (current: FdaProseState, baseline: FdaProseState,
+    stored: FdaProseState | null | undefined): { current: Record<FdaProseField, string>, baseline: Record<FdaProseField, string> } {
+    const seeded = proseBaselineFrom(stored)
+    const dirty = proseDiff(current, baseline)
+    const out = { current: {} as Record<FdaProseField, string>, baseline: {} as Record<FdaProseField, string> }
+    for (const f of FDA_PROSE_FIELDS) {
+        if (f in dirty) {
+            out.current[f] = current[f] || ''
+            out.baseline[f] = baseline[f] || ''
+        } else {
+            out.current[f] = seeded[f]
+            out.baseline[f] = seeded[f]
+        }
+    }
+    return out
+}
+
 /**
  * The baseline to hold AFTER a save, taken from the mutation's OWN response rather than a
  * follow-up read.

@@ -196,6 +196,25 @@ public class DocumentComponentScanSkipIntegrationTest {
 				"a software release without a BOM still settles scanned through the no-BOM anchor");
 	}
 
+	/** TPF-329 T-3216: the settle of a document release (TPF-307) removes the tick's claim with the delay. */
+	@Test
+	public void aDocumentReleaseSettleRemovesTheMetricsComputeClaim() throws RelizaException {
+		Organization org = testInitializer.obtainOrganization();
+		UUID doc = release(org, documentComponent(org), ReleaseLifecycle.ASSEMBLED, null);
+		assertEquals(1, releaseRepository.claimMetricsCompute(doc, 600));
+		assertEquals(1, row(doc).getFlowControl().metricsComputeUnfinishedCount(), "sanity: claimed");
+
+		assertFalse(releaseMetricsComputeService.computeReleaseMetricsOnRescan(row(doc).getUuid()));
+
+		FlowControl fc = row(doc).getFlowControl();
+		assertTrue(null == fc || (null == fc.metricsComputeClaimedUntil() && null == fc.metricsComputeUnfinishedCount()),
+				"no claim key");
+		assertTrue(null == fc || (null == fc.metricsComputeSkipUntil() && null == fc.metricsComputeFailureCount()),
+				"no delay");
+		assertNull(jdbcTemplate.queryForObject("SELECT flow_control->>'metricsComputeClaimedUntil' FROM rearm.releases"
+				+ " WHERE uuid = ?", String.class, doc), "and none in the committed row");
+	}
+
 	@Test
 	public void aProductOfDocumentsIsNotHeldPendingByThem() throws RelizaException {
 		Organization org = testInitializer.obtainOrganization();

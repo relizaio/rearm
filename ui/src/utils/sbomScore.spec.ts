@@ -18,6 +18,7 @@ import {
     orderChecks,
     parseSbomScoreReport,
     rawReportFileName,
+    releaseScoreUsesDevSwitch,
     summaryLine,
     type ReleaseScoreForm,
 } from './sbomScore'
@@ -221,6 +222,7 @@ describe('buildReleaseScoreVariables', () => {
         computedExcludeCoverageTypes: [],
         exportMetadataArgsUnsupported: true,
         excludeFileComponents: false,
+        includeDevClassified: false,
     }
 
     // T-6
@@ -292,6 +294,28 @@ describe('buildReleaseScoreVariables', () => {
             expect('includeSupportMetadata' in v).toBe(false)
             expect('includeInternalMetadata' in v).toBe(false)
         }
+    })
+
+    // FDAW-280 U4: the Dev switch adds its key only when on; the key picks the query.
+    it('adds includeDevClassifiedComponents true only when the form asks, the key absent otherwise', () => {
+        for (const exportMetadataArgsUnsupported of [false, true]) {
+            for (const excludeFileComponents of [false, true]) {
+                const off = buildReleaseScoreVariables({ ...defaults, exportMetadataArgsUnsupported, excludeFileComponents })
+                const on = buildReleaseScoreVariables({ ...defaults, exportMetadataArgsUnsupported, excludeFileComponents, includeDevClassified: true })
+                const label = `metadata unsupported ${exportMetadataArgsUnsupported}, files ${excludeFileComponents}`
+                expect('includeDevClassifiedComponents' in off, label).toBe(false)
+                expect(on.includeDevClassifiedComponents, label).toBe(true)
+                const { includeDevClassifiedComponents: _dev, ...rest } = on
+                expect(rest, label).toEqual(off)
+            }
+        }
+    })
+
+    it('releaseScoreUsesDevSwitch is true exactly when the key is present', () => {
+        expect(releaseScoreUsesDevSwitch(buildReleaseScoreVariables(defaults))).toBe(false)
+        expect(releaseScoreUsesDevSwitch(buildReleaseScoreVariables({ ...defaults, includeDevClassified: true }))).toBe(true)
+        expect(releaseScoreUsesDevSwitch({ includeDevClassifiedComponents: null })).toBe(true)
+        expect(releaseScoreUsesDevSwitch({})).toBe(false)
     })
 
     it('returns a fresh profiles array each time', () => {

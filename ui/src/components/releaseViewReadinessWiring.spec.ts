@@ -38,15 +38,35 @@ describe('the readiness verbs are wired into ReleaseView (FDAW-16 3.8)', () => {
     it('each verb opens its place: the bulk dialog on its half, or the vendored table', () => {
         const body = functionBody('onReadinessFix')
         expect(body).toMatch(/verb === 'ADD_SUPPLIERS'\) openBulkAttest\('supplier'\)/)
-        expect(body).toMatch(/verb === 'ASSESS_SUPPORT'\) openBulkAttest\('support'\)/)
+        // FDAW-22 3.6 item 3b: the support verb lands per rule; the claims row and any other keep the dialog
+        expect(body).toMatch(/verb === 'ASSESS_SUPPORT'\) \{\s*const landing = supportFixLanding\(rule\)\s*if \(landing === 'DIALOG'\) openBulkAttest\('support'\)/)
+        expect(body).toMatch(/sbomGapsFact\.value = landing\s*sbomViewMode\.value = 'gaps'\s*await goToSbomComponents\(\)/)
         expect(body).toMatch(/verb === 'JUSTIFY_HASHES'\) openBulkAttest\('hashes'\)/)
         expect(body).toMatch(/verb === 'DESCRIBE_VENDORED'\) \{\s*vendoredExpanded\.value = \['unidentified'\]\s*await goToSbomComponents\(\)/)
         expect(body).not.toContain('EDIT_COVER_SUMMARY')
     })
 
+    it('FDAW-22: ASSESS_SUPPORT stays an organization-wide verb, and the Gaps view is a view mode', () => {
+        const drafts = readFileSync(fileURLToPath(new URL('../utils/submissionDrafts.ts', import.meta.url)), 'utf8')
+        expect(drafts).toMatch(/export const ORG_WIDE_VERBS = \[[^\]]*'ASSESS_SUPPORT'/)
+        expect(code).toMatch(/<n-radio-button value="list" label="List" \/>\s*<n-radio-button value="tree" label="Tree" \/>\s*<n-radio-button value="gaps" label="Gaps" \/>/)
+    })
+
+    it('FDAW-173 T-16: the Review links without a verb of their own open the SBOM components or the settings pane', () => {
+        const body = functionBody('onReadinessFix')
+        expect(body).toMatch(/verb === 'SOURCE_SBOM_COMPONENTS'\) await goToSbomComponents\(\)/)
+        expect(body).toMatch(/verb === 'SOURCE_DEVICE_DATES' \|\| verb === 'SOURCE_PACKAGE_SETTINGS'\) \{/)
+        expect(body).toMatch(/router\.push\(componentSettingsRoute\(org, component, updatedRelease\.value\?\.componentDetails\?\.type,\s*verb === 'SOURCE_DEVICE_DATES' \? 'device' : 'regulatory'\)\)/)
+        expect(body).toMatch(/const component = updatedRelease\.value\?\.componentDetails\?\.uuid/)
+        expect(body).not.toContain('SOURCE_RELEASE_ARTIFACTS')
+        expect(code).toMatch(/import \{ componentSettingsRoute \} from '@\/utils\/componentPageTab'/)
+    })
+
     it('Assess findings opens every finding of the release, suppressed shown and KEV-only off (FDAW-17 3.3)', () => {
         const body = functionBody('onReadinessFix')
-        expect(body).toMatch(/verb === 'ASSESS_FINDINGS' && updatedRelease\.value\?\.uuid\) \{\s*await viewDetailedVulnerabilitiesForRelease\(updatedRelease\.value\.uuid, '', '', \{ kevOnly: false, showSuppressed: true \}\)/)
+        expect(body).toMatch(/verb === 'ASSESS_FINDINGS' && updatedRelease\.value\?\.uuid\) \{\s*await viewDetailedVulnerabilitiesForRelease\(updatedRelease\.value\.uuid, '', '', \{ kevOnly: false, showSuppressed: true,\s*findingKeys: keys, findingKeysTruncated: truncated \}\)/)
+        // FDAW-169 3.5: the row's item keys and their truncation come with the verb
+        expect(body).toMatch(/^async function onReadinessFix \(verb: string, keys: string\[\] = \[\], truncated = false, rule = ''\)/)
         const opener = code.slice(code.indexOf('async function viewDetailedVulnerabilitiesForRelease('),
             code.indexOf('async function viewDetailedVulnerabilities('))
         expect(opener).toContain('currentShowSuppressed.value = !!opening.showSuppressed')
@@ -54,6 +74,36 @@ describe('the readiness verbs are wired into ReleaseView (FDAW-16 3.8)', () => {
         const artifactOpener = code.slice(code.indexOf('async function viewDetailedVulnerabilities('))
         expect(artifactOpener.slice(0, artifactOpener.indexOf('\n}'))).toContain('currentShowSuppressed.value = false')
         expect(code).toMatch(/<vulnerability-modal[\s\S]*?:initial-show-suppressed="currentShowSuppressed"[\s\S]*?\/>/)
+    })
+
+    it('FDAW-169 T-11: both openers set the finding keys on every call, and the modal gets them', () => {
+        const opener = code.slice(code.indexOf('async function viewDetailedVulnerabilitiesForRelease('),
+            code.indexOf('async function viewDetailedVulnerabilities('))
+        expect(opener).toContain('currentFindingKeys.value = opening.findingKeys || []')
+        expect(opener).toContain('currentFindingKeysTruncated.value = !!opening.findingKeysTruncated')
+        expect(opener).toMatch(/findingKeys\?: string\[\],\s*findingKeysTruncated\?: boolean/)
+        const artifactOpener = code.slice(code.indexOf('async function viewDetailedVulnerabilities('))
+        const artifactBody = artifactOpener.slice(0, artifactOpener.indexOf('\n}'))
+        expect(artifactBody).toContain('currentFindingKeys.value = []')
+        expect(artifactBody).toContain('currentFindingKeysTruncated.value = false')
+        expect(code).toMatch(/const currentFindingKeys: Ref<string\[\]> = ref\(\[\]\)/)
+        expect(code).toMatch(/const currentFindingKeysTruncated: Ref<boolean> = ref\(false\)/)
+        const modal = code.slice(code.indexOf('<vulnerability-modal'), code.indexOf('/>', code.indexOf('<vulnerability-modal')))
+        expect(modal).toContain(':initial-finding-keys="currentFindingKeys"')
+        expect(modal).toContain(':initial-finding-keys-truncated="currentFindingKeysTruncated"')
+    })
+
+    it('Confirm for this release opens the dialog for the release; a confirmation reads the draft again (FDAW-165 3.9)', () => {
+        const body = functionBody('onReadinessFix')
+        expect(body).toMatch(/verb === 'CONFIRM_ORG_ASSESSMENTS' && updatedRelease\.value\?\.uuid\) \{\s*showConfirmOrgAssessments\.value = true/)
+        const tag = code.slice(code.indexOf('<ConfirmOrgAssessmentsModal'), code.indexOf('/>', code.indexOf('<ConfirmOrgAssessmentsModal')))
+        expect(tag).toMatch(/v-model:show="showConfirmOrgAssessments"/)
+        expect(tag).toMatch(/:release-uuid="updatedRelease\.uuid"/)
+        expect(tag).toMatch(/:component-name="updatedRelease\?\.componentDetails\?\.name"/)
+        expect(tag).toMatch(/:release-version="updatedRelease\?\.version"/)
+        expect(tag).toMatch(/@confirmed="onOrgAssessmentsConfirmed"/)
+        expect(panelTag()).toMatch(/ref="submissionsPanel"/)
+        expect(functionBody('onOrgAssessmentsConfirmed')).toContain('await submissionsPanel.value?.read?.()')
     })
 
     it('the panel gets the Finding Analysis Write fact, not organization write (FDAW-17 3.10)', () => {

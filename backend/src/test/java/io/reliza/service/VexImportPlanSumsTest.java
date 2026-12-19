@@ -106,6 +106,7 @@ class VexImportPlanSumsTest {
         logger.setLevel(Level.WARN);
         logger.addAppender(logs);
         svc = new VexImportService();
+        svc.getOrganizationService = mock(GetOrganizationService.class);
         repository = mock(VexStatementProposalRepository.class);
         svc.proposalRepository = repository;
         matcher = mock(PurlScopeMatcher.class);

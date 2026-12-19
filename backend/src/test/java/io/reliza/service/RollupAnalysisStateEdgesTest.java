@@ -47,12 +47,12 @@ class RollupAnalysisStateEdgesTest {
 	private static final UUID OUTSIDE = UUID.randomUUID();
 
 	private static FindingSourceDto stamped(UUID release, AnalysisState state, ZonedDateTime date) {
-		return new FindingSourceDto(null, release, null, state, date);
+		return new FindingSourceDto(null, release, null, state, date, null);
 	}
 
 	/** An artifact of the release being computed: no release on the source. */
 	private static FindingSourceDto own(AnalysisState stateField, ZonedDateTime date) {
-		return new FindingSourceDto(UUID.randomUUID(), null, null, stateField, date);
+		return new FindingSourceDto(UUID.randomUUID(), null, null, stateField, date, null);
 	}
 
 	private static List<Set<FindingSourceDto>> everyOrder(List<FindingSourceDto> in) {

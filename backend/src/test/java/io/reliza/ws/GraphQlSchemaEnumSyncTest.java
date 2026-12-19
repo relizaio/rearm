@@ -238,6 +238,9 @@ class GraphQlSchemaEnumSyncTest {
 	 * edition and is skipped in the OSS edition.
 	 */
 	private static final Map<String, String> PRO_ONLY_OVERRIDES = Map.ofEntries(
+			// TPF-390: the same-agent rule's enums, nested in the rule's service
+			entry("AgentTaskBarReason", "io.reliza.service.AgentSameAgentRuleService$BarReason"),
+			entry("AgentTaskNotTakenReason", "io.reliza.service.AgentSameAgentRuleService$NotTakenReason"),
 			entry("DeviceWindowSource", "io.reliza.service.saas.DeviceLifecycleResolver$WindowSource"),
 			// Ambiguous: CommonVariables.IntegrateType (FOLLOW/TARGET/NONE) backs MarketingRelease,
 			// which shares this schema enum; the full set lives on the instance plan DTO.
@@ -344,7 +347,10 @@ class GraphQlSchemaEnumSyncTest {
 	 * the entry is updated or removed. Empty: every drift found when this guard was introduced
 	 * has been decided (AggregationType, OAuthType, Status).
 	 */
-	private static final Map<String, KnownDrift> KNOWN_DRIFT = Map.of();
+	private static final Map<String, KnownDrift> KNOWN_DRIFT = Map.of("RegistryHashState",
+			new KnownDrift(Set.of(), Set.of("NOT_APPLICABLE", "NOT_REQUESTED", "OFF"), "FDAW-168 3.3 and 3.7: the Java enum"
+					+ " is the stored row state; the schema enum adds three states derived per component that no row"
+					+ " holds, and is output only (no argument takes it)"));
 
 	private static Map<String, Set<String>> schemaEnums;
 	private static Map<String, List<Class<?>>> javaEnumsBySimpleName;

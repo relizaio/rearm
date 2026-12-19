@@ -179,11 +179,15 @@ export const GUARD_SAMPLES: GuardSample[] = [
         action: 'RELEASE_PROMOTION',
     },
     {
-        label: 'Nothing promotes with an open critical or known-exploited finding',
-        cel: 'release.criticalVulns == 0 && release.kevCount == 0',
-        help: 'About this release rather than its dependencies. Findings come from scans, so at'
-            + ' creation time — before anything has been scanned — the counts are 0 and this passes'
-            + ' vacuously; it bites on the promotions that follow.',
+        label: 'Nothing reaches Ready to Ship or Shipped with an open critical or known-exploited finding',
+        cel: 'action.targetLifecycle in ["READY_TO_SHIP", "GENERAL_AVAILABILITY"] ? release.firstScanned == true && release.criticalVulns == 0 && release.kevCount == 0 : true',
+        help: 'About this release rather than its dependencies. Findings come from scans, and until a release'
+            + ' has had its first scan every counter reads 0, so the guard asks for release.firstScanned as'
+            + ' well: a release nothing has scanned yet is refused, not passed on empty counters. It governs'
+            + ' only the moves to Ready to Ship and to Shipped, because a guard on every move is also checked'
+            + ' when a release is created, and a new release has never been scanned. A release of a Document'
+            + ' component that has no dependencies is never scanned, so this guard never lets it reach Ready'
+            + ' to Ship.',
         action: 'RELEASE_PROMOTION',
     },
 ]

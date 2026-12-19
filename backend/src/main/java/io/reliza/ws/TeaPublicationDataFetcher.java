@@ -47,6 +47,7 @@ import io.reliza.service.TeaPublicationService.TeaExposureState;
 import io.reliza.service.TeaPublicationService.TeaPreviewChild;
 import io.reliza.service.TeaPublicationService.TeaNoSbomPolicy;
 import io.reliza.service.TeaPublicationService.TeaPublishMode;
+import io.reliza.service.TeaPublicationService.TeaAggregateLeftOut;
 import io.reliza.service.TeaPublicationService.TeaPublishPreview;
 import io.reliza.service.TeaPublicationService.TeaPublishRequest;
 import io.reliza.service.TeaPublicationService.TeaPublishResult;
@@ -194,6 +195,17 @@ public class TeaPublicationDataFetcher {
 	public List<TeaReleaseWithoutSbom> previewWithoutSbom(DgsDataFetchingEnvironment dfe) {
 		TeaPublishPreview p = dfe.getSource();
 		return null == p || null == p.release() ? List.of() : teaPublicationService.releasesWithoutSbom(p.release());
+	}
+
+	/**
+	 * The preview's BOM files left out of the aggregate for their spec version (task TPF-322, design 3.7), resolved
+	 * only when a query selects the field, like {@link #previewWithoutSbom}: it walks the release's closure. The
+	 * parent query authorized the caller for the release; the walk names only files of releases of its organization.
+	 */
+	@DgsData(parentType = "TeaPublishPreview", field = "leftOutOfAggregate")
+	public List<TeaAggregateLeftOut> previewLeftOutOfAggregate(DgsDataFetchingEnvironment dfe) {
+		TeaPublishPreview p = dfe.getSource();
+		return null == p || null == p.release() ? List.of() : teaPublicationService.aggregateLeftOut(p.release());
 	}
 
 	/** The spec string of a frozen checksum's type ({@code SHA-256}); the schema field stays a String. */

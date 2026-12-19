@@ -91,8 +91,8 @@ class ProductRollupNestedAndCatchUpTest extends ProductRollupContributionTestBas
 		analyse(t.org(), AnalysisScope.RELEASE, t.b(), t.x(), AnalysisState.FALSE_POSITIVE);
 		ZonedDateTime ofB = rowOf(t.b(), t.x()).analysisDate();
 		Set<FindingSourceDto> sources = new LinkedHashSet<>(List.of(
-				new FindingSourceDto(null, t.a(), null, null, null),
-				new FindingSourceDto(null, t.b(), null, AnalysisState.FALSE_POSITIVE, ofB)));
+				new FindingSourceDto(null, t.a(), null, null, null, null),
+				new FindingSourceDto(null, t.b(), null, AnalysisState.FALSE_POSITIVE, ofB, null)));
 		storeRow(t.p(), withStateAndSources(rowOf(t.p(), t.x()), AnalysisState.FALSE_POSITIVE, ofB, sources));
 		assertState(t.p(), t.x(), AnalysisState.FALSE_POSITIVE);
 		long revisions = auditRevisions(t.p());

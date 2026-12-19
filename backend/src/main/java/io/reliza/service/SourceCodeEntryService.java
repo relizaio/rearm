@@ -315,6 +315,14 @@ public class SourceCodeEntryService {
 		}
 		Map<String,Object> recordData = Utils.dataToRecord(sced);
 		SourceCodeEntry mergedSce = saveSourceCodeEntry(sce, recordData, wu);
+		// See addArtifact: the artifacts this merge added move the rollup of every release already on
+		// this entry (and of its component) without saving those release rows, so re-queue them after
+		// commit. Without it a release parked with nothing gathered (a repoint to this entry before its
+		// artifacts landed) waits for the artifacts' scan, and stays parked when they never scan.
+		List<UUID> mergedIn = addedArtifactUuids(existingSceData, sced);
+		if (!mergedIn.isEmpty()) {
+			TxUtils.afterCommitOrNow(() -> mergedIn.forEach(a -> releaseMetricsTouchService.touchBySceArtifact(a.toString())));
+		}
 		// Mirror createSourceCodeEntry's post-save reverse-index update so
 		// the session's commit list picks up a merge-resolved attribution
 		// just like a fresh-create one would. Deferred to after this tx
@@ -325,6 +333,15 @@ public class SourceCodeEntryService {
 			scheduleRecordCommit(mergeResolvedSession, mergedSce.getUuid(), wu);
 		}
 		return Optional.of(mergedSce);
+	}
+
+	/** The artifact uuids {@code after} carries that {@code before} did not, in {@code after}'s order. */
+	private static List<UUID> addedArtifactUuids(SourceCodeEntryData before, SourceCodeEntryData after) {
+		if (null == after.getArtifacts() || after.getArtifacts().isEmpty()) return List.of();
+		Set<UUID> had = null == before.getArtifacts() ? Set.of() : before.getArtifacts().stream()
+				.map(SCEArtifact::artifactUuid).collect(Collectors.toSet());
+		return after.getArtifacts().stream().map(SCEArtifact::artifactUuid)
+				.filter(a -> null != a && !had.contains(a)).distinct().toList();
 	}
 
 	/**
@@ -761,6 +778,8 @@ public class SourceCodeEntryService {
 		sced.setArtifacts(artifacts);
 		Map<String,Object> recordData = Utils.dataToRecord(sced);
 		saveSourceCodeEntry(sce, recordData, wu);
+		// same reason as addArtifact: the replacement may already be scanned
+		TxUtils.afterCommitOrNow(() -> releaseMetricsTouchService.touchBySceArtifact(art.artifactUuid().toString()));
 		return true;
 	}
 	

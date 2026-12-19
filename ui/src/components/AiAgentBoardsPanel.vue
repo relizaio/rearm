@@ -291,7 +291,7 @@
                 @authorize="authorizeTask" @order="orderTask"
                 @complete="completeTask" @cancel="cancelTask" @decide="decideReviewItems"
                 @set-strength="setStrength" @operator-hold="operatorHold" @set-budget="setBudget" @set-work-level="setWorkLevel"
-                @unassign="unassign"
+                @unassign="unassign" @allow-same-agent="allowSameAgent"
                 @set-group="setGroup" @set-tags="setTags" @declare-delivery="declareDelivery"
                 :can-reopen="canReopen" @reopen="reopenTask"/>
 
@@ -1450,7 +1450,7 @@ async function reseedCoordinator (presetName: string) {
 const {
     humanReview, humanSignOff, liftHold, authorizeTask, orderTask,
     completeTask, cancelTask, reopenTask, decideReviewItems, requireReview, setStrength, operatorHold, setBudget, setWorkLevel,
-    setGroup, setTags, declareDelivery, unassign,
+    setGroup, setTags, declareDelivery, unassign, allowSameAgent,
 } = useAgentTaskActions(async (t: any, keepOpen: boolean) => {
     if (!keepOpen) closeTask()
     await refreshBoardContent()

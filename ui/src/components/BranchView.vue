@@ -42,6 +42,9 @@
                 <n-icon @click="showFeatureSetParticipationModal = true" class="clickable" :title="'Feature Sets Including This ' + words.branchFirstUpper" size="24" style="margin-left: 4px;">
                     <Eye />
                 </n-icon>
+                <n-icon v-if="isDocumentRelease(branchData.componentDetails)" @click="showReleaseReferencesModal = true" class="clickable" :title="'Links Of This ' + words.branchFirstUpper" size="24" style="margin-left: 4px;">
+                    <Link />
+                </n-icon>
             </div>
         </div>
         <n-modal
@@ -103,6 +106,19 @@
                 :branchUuid="branchData.uuid"
                 :branchName="branchData.name"
                 :componentName="branchData.componentDetails.name"
+            />
+        </n-modal>
+        <n-modal
+            v-model:show="showReleaseReferencesModal"
+            preset="dialog"
+            :show-icon="false"
+            style="width: 90%"
+        >
+            <release-references-panel
+                :branch-uuid="branchData.uuid"
+                :org-uuid="branchData.org"
+                :component="branchData.componentDetails"
+                :writable="isWritable"
             />
         </n-modal>
         <n-modal
@@ -436,6 +452,7 @@
             :artifact-view-only="false"
             :initial-severity-filter="currentSeverityFilter"
             :initial-type-filter="currentTypeFilter"
+            :can-import-vex="canImportVexHere"
             @refresh-data="handleRefreshVulnerabilityData"
         />
     </div>
@@ -457,13 +474,15 @@ import ReleaseView from './ReleaseView.vue'
 import SideBySide from './SideBySide.vue'
 import LinkVcs from './LinkVcs.vue'
 import FeatureSetParticipation from './FeatureSetParticipation.vue'
+import ReleaseReferencesPanel from './ReleaseReferencesPanel.vue'
+import { isDocumentRelease } from '@/utils/releaseReferences'
 import AutoIntegratePreviewPanel from './AutoIntegratePreviewPanel.vue'
 import commonFunctions from '../utils/commonFunctions'
 import { componentPageWritable } from '@/utils/componentWrite'
 import gql from 'graphql-tag'
 import graphqlClient from '../utils/graphql'
 import graphqlQueries from '../utils/graphqlQueries'
-import { Edit, Eye, X, QuestionMark, CirclePlus, Tool, ArrowForward, LayoutColumns, Filter, Copy, Trash, Check, TrendingUp, Package, Refresh, Lock, LockOpen, ListSearch } from '@vicons/tabler'
+import { Edit, Eye, X, QuestionMark, CirclePlus, Tool, ArrowForward, LayoutColumns, Filter, Copy, Trash, Check, TrendingUp, Package, Refresh, Lock, LockOpen, ListSearch, Link } from '@vicons/tabler'
 import constants from '@/utils/constants'
 import { ReleaseVulnerabilityService } from '@/utils/releaseVulnerabilityService'
 import VulnerabilityModal from '@/components/VulnerabilityModal.vue'
@@ -472,7 +491,9 @@ import { renderVulnerabilityCells, renderViolationCells } from '@/utils/releaseS
 import Swal from 'sweetalert2'
 import { splitDocumentDependencies } from '@/utils/agentDocumentsView'
 import { SwalData } from '@/utils/commonFunctions'
+import { canWriteFindingAnalysis } from '@/utils/assessmentFields'
 import { useAutoIntegratePreview, triggerNotice } from '@/utils/autoIntegratePreview'
+import { AutoIntegrateInclusion, INCLUSION_COLUMN_TITLE, INCLUSION_HELP_TEXT, INCLUSION_OPTIONS, InclusionCellKind, effectiveInclusion, inclusionCell, manualEntryOf } from '@/utils/autoIntegrateInclusion'
 
 async function loadEnvironmentTypes (org: string) {
     let etypesResponse = await graphqlClient.query({
@@ -529,6 +550,7 @@ const showAddComponentModal: Ref<boolean> = ref(false)
 const showEditComponentModal: Ref<boolean> = ref(false)
 const showCreateReleaseModal: Ref<boolean> = ref(false)
 const showFeatureSetParticipationModal: Ref<boolean> = ref(false)
+const showReleaseReferencesModal: Ref<boolean> = ref(false)
 const showPatternPreviewModal: Ref<boolean> = ref(false)
 const patternPreviewData: Ref<any[]> = ref([])
 const selectNewVcsRepo = ref(false)
@@ -594,6 +616,9 @@ const releaseBranchLock = async () => {
 }
 
 const isWritable : ComputedRef<boolean> = computed((): boolean => componentPageWritable(myUser?.permissions?.permissions, orguuid, myPerspective.value, branchData.value?.component))
+// FDAW-175 3.9 (b): the findings list's Import VEX opener, for a user who may write finding analyses and edit here.
+const canImportVexHere: ComputedRef<boolean> = computed((): boolean =>
+    canWriteFindingAnalysis(Object.values(myUser?.permissions?.permissions || {}), currentReleaseOrgUuid.value) && isWritable.value)
 
 const showReleaseModal: Ref<boolean> = ref(false)
 const showReleaseUuid: Ref<string> = ref('')
@@ -1033,6 +1058,7 @@ const editingStatus: Ref<string> = ref('')
 const editingBranch: Ref<string> = ref('')
 const editingRelease: Ref<string> = ref('')
 const editingFollowVersion: Ref<boolean> = ref(false)
+const editingAutoIntegrateInclusion: Ref<AutoIntegrateInclusion> = ref(AutoIntegrateInclusion.ENABLED)
 const componentBranches: Ref<any[]> = ref([])
 const branchReleases: Ref<any[]> = ref([])
 const dependenciesMarkedForDeletion: Ref<Set<string>> = ref(new Set())
@@ -1125,8 +1151,8 @@ const addedComponent = function (component: any) {
             return
         }
         
-        // Stage the new dependency instead of immediately saving
-        modifiedBranch.value.dependencies.push(component)
+        // Stage the new dependency instead of immediately saving; it is sent with an explicit yes
+        modifiedBranch.value.dependencies.push({ ...component, autoIntegrateInclusion: AutoIntegrateInclusion.ENABLED })
         
         // Mark as newly added for visual indication
         newlyAddedDependencies.value.add(component.uuid)
@@ -1175,6 +1201,7 @@ const addedComponent = function (component: any) {
             release: component.release || null,
             releaseDetails: releaseDetails,
             isFollowVersion: component.isFollowVersion || false,
+            autoIntegrateInclusion: AutoIntegrateInclusion.ENABLED,
             source: 'MANUAL'
         })
         
@@ -1666,6 +1693,39 @@ const effectiveDepTableFields: DataTableColumns<any> = [
         }
     },
     {
+        title: () => h('span', {
+            style: {
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px'
+            }
+        }, [
+            INCLUSION_COLUMN_TITLE,
+            h(NTooltip, { trigger: 'hover' }, {
+                trigger: () => h(NIcon, { size: 16, style: { cursor: 'help' } }, { default: () => h(QuestionMark) }),
+                default: () => h('div', { style: { maxWidth: '400px' } }, INCLUSION_HELP_TEXT)
+            })
+        ]),
+        key: 'autoIntegrateInclusion',
+        render: (row: any) => {
+            const cell = inclusionCell(row.autoIntegrateInclusion, editingRow.value === row.component?.uuid)
+            if (cell.kind === InclusionCellKind.SELECT) {
+                return h(NSelectComponent, {
+                    value: editingAutoIntegrateInclusion.value,
+                    'onUpdate:value': (value: AutoIntegrateInclusion) => {
+                        editingAutoIntegrateInclusion.value = value
+                    },
+                    options: INCLUSION_OPTIONS.map((o) => ({ label: o.label, value: o.value })),
+                    size: 'small'
+                })
+            }
+            if (cell.kind === InclusionCellKind.TAG) {
+                return h(NTag, { type: 'warning', size: 'small', title: cell.title }, () => cell.label)
+            }
+            return cell.label
+        }
+    },
+    {
         title: 'Source',
         key: 'source',
         render: (row: any) => {
@@ -1780,6 +1840,7 @@ const startEdit = async function(row: any) {
     editingBranch.value = row.branch?.uuid || ''
     editingRelease.value = row.releaseDetails?.uuid || row.release?.uuid || ''
     editingFollowVersion.value = row.isFollowVersion || false
+    editingAutoIntegrateInclusion.value = effectiveInclusion(row.autoIntegrateInclusion)
     
     // Fetch branches for this component
     if (row.component?.uuid) {
@@ -1798,6 +1859,7 @@ const cancelEdit = function() {
     editingBranch.value = ''
     editingRelease.value = ''
     editingFollowVersion.value = false
+    editingAutoIntegrateInclusion.value = AutoIntegrateInclusion.ENABLED
     componentBranches.value = []
     branchReleases.value = []
 }
@@ -1828,13 +1890,14 @@ const applyEditSilent = function(row: any) {
         }
     }
     
-    const manualDep: any = {
+    const manualDep: any = manualEntryOf({
         uuid: row.component.uuid,
         branch: editingBranch.value || row.branch?.uuid,
         status: editingStatus.value,
         release: editingRelease.value || null,
-        isFollowVersion: editingFollowVersion.value
-    }
+        isFollowVersion: editingFollowVersion.value,
+        autoIntegrateInclusion: editingAutoIntegrateInclusion.value
+    })
     
     if (existingIndex >= 0) {
         // Update existing manual dependency
@@ -1852,6 +1915,7 @@ const applyEditSilent = function(row: any) {
         // Update the effective dependency with the new values
         modifiedBranch.value.effectiveDependencies[effectiveDepIndex].status = editingStatus.value
         modifiedBranch.value.effectiveDependencies[effectiveDepIndex].isFollowVersion = editingFollowVersion.value
+        modifiedBranch.value.effectiveDependencies[effectiveDepIndex].autoIntegrateInclusion = editingAutoIntegrateInclusion.value
         
         // Update branch reference if changed
         if (editingBranch.value && editingBranch.value !== row.branch?.uuid) {
@@ -1888,6 +1952,7 @@ const applyEdit = function(row: any) {
     editingBranch.value = ''
     editingRelease.value = ''
     editingFollowVersion.value = false
+    editingAutoIntegrateInclusion.value = AutoIntegrateInclusion.ENABLED
     componentBranches.value = []
     branchReleases.value = []
 }

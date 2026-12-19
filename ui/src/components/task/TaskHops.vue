@@ -13,6 +13,14 @@
                     <n-tag v-if="e.rec.reviewedBy" size="tiny" :bordered="false" type="info">human</n-tag>
                     <!-- The architect's sign-off said the design fits one coder pass (task TPF-153): the server's noSplit. -->
                     <n-tag v-if="e.rec.noSplit" size="tiny" :bordered="false" type="warning" data-testid="hop-no-split">--no-split</n-tag>
+                    <!-- Made by the agent of the sign-off before, under an allowance past the same-agent rule (task TPF-390). -->
+                    <n-tooltip v-if="allowanceBadge(e.rec)" trigger="hover">
+                        <template #trigger>
+                            <n-tag size="tiny" :bordered="false" type="warning" data-testid="hop-same-agent"
+                                   :title="allowanceBadge(e.rec)?.detail">{{ allowanceBadge(e.rec)?.label }}</n-tag>
+                        </template>
+                        <span data-testid="hop-same-agent-detail">{{ allowanceBadge(e.rec)?.detail }}</span>
+                    </n-tooltip>
                     <!-- The session that worked the hop, role first and linked (RD2-11); a person's verdict by name. -->
                     <span class="hist__agent"><actor-ref v-if="e.rec.reviewedBy" :actor="e.rec.reviewedBy"/><session-ref
                         v-else-if="e.rec.session" :session="sessionOf(e.rec.session, e.rec.agent, agentDir, e.rec.role)"/><template
@@ -136,6 +144,7 @@ import { checkpointWaiver, childCount, proposedChildTitle, roleAhead, splitReque
 import { carriedDesignLine } from '@/utils/agentCarriedDesign'
 import { enumWord, outcomeWord } from '@/utils/agentWords'
 import { reviewedChips } from '@/utils/agentReviewed'
+import { allowanceBadge } from '@/utils/agentSameAgent'
 
 const props = defineProps<{ task: any, agentNames: Record<string, string>, agentDir?: Record<string, AgentName> }>()
 

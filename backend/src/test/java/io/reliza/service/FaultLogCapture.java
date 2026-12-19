@@ -60,6 +60,13 @@ final class FaultLogCapture implements AutoCloseable {
 			levelsBefore.put(c.getName(), logger.getLevel());
 			Configurator.setLevel(c.getName(), Level.ALL);
 			logger.addAppender(appender);
+			// FDAW-312 (design 3.4.1b): the build logs tests at WARN; show that this capture receives TRACE events
+			// (Level.ALL, set above) before any test asserts that a line is absent. The canary is dropped again.
+			String canary = "fdaw312-canary-" + UUID.randomUUID();
+			LogManager.getLogger(c).trace(canary);
+			if (!events.removeIf(e -> canary.equals(e.getMessage().getFormattedMessage()))) {
+				throw new AssertionError("no TRACE event reaches the capture on " + c.getName());
+			}
 		}
 	}
 

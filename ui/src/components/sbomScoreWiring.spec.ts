@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { readFileSync } from 'fs'
 import { fileURLToPath } from 'url'
 import { parse as parseSfc } from '@vue/compiler-sfc'
-import { buildReleaseScoreVariables } from '@/utils/sbomScore'
+import { buildReleaseScoreVariables, releaseScoreUsesDevSwitch } from '@/utils/sbomScore'
 
 // commonFunctions pulls in the Apollo client and Keycloak; buildReleaseScoreVariables needs none of it.
 vi.mock('@/utils/commonFunctions', () => ({ default: {} }))
@@ -32,7 +32,7 @@ const importBlock = (code.match(/^import\s[^;]*?\sfrom\s+'[^']+'/gms) || []).joi
 
 describe('ReleaseView SBOM score wiring', () => {
     it('imports what it uses', () => {
-        for (const name of ['SbomScorePanel', 'buildReleaseScoreVariables', 'SBOM_SCORE_PROFILES', 'ReportAnalytics', 'useReleaseSbomScore']) {
+        for (const name of ['SbomScorePanel', 'buildReleaseScoreVariables', 'SBOM_SCORE_PROFILES', 'ReportAnalytics', 'useReleaseSbomScore', 'releaseScoreUsesDevSwitch']) {
             expect(importBlock).toMatch(new RegExp(`\\b${name}\\b`))
         }
     })
@@ -92,7 +92,8 @@ describe('ReleaseView SBOM score wiring', () => {
         expect(block).toMatch(/v-if="releaseSbomScoreOptionsChanged"[^>]*>\s*Options changed; check again/)
         expect(block).toMatch(/<sbom-score-panel\s+:key="sbomScoreRun"\s+v-model:pending="sbomScorePending"\s+:load="loadReleaseSbomScore"/)
         const load = code.match(/async function loadReleaseSbomScore[\s\S]*?\n\}/)?.[0] || ''
-        expect(load).toMatch(/variables: releaseSbomScore\.scoredVariables\(\)/)
+        expect(load).toMatch(/const variables = releaseSbomScore\.scoredVariables\(\)\n/)
+        expect(load).toMatch(/\n        variables,\n/)
     })
 
     // T-14 (SCORE-21, SCORE-12 ADR-3): the Score click's variables, built from ReleaseView's own
@@ -106,24 +107,42 @@ describe('ReleaseView SBOM score wiring', () => {
         const formFrom = new Function('refs', `with (refs) { return (${literal}) }`) as (refs: object) => any
         for (const orgSupportInjectionEnabled of [false, true]) {
             for (const excludeFileComponentsRequested of [false, true]) {
+              for (const includeDevClassifiedRequested of [false, true]) {
                 const refs = {
                     updatedRelease: { value: { uuid: 'r-1' } }, tldOnly: { value: false }, ignoreDev: { value: false },
                     selectedBomStructureType: { value: 'FLAT' }, selectedRebomType: { value: '' },
                     computedExcludeCoverageTypes: { value: [] }, exportMetadataArgsUnsupported: { value: false },
                     excludeFileComponentsRequested: { value: excludeFileComponentsRequested },
+                    includeDevClassifiedRequested: { value: includeDevClassifiedRequested },
                     includeSupportMetadata: { value: true }, includeInternalMetadata: { value: true },
                     orgSupportInjectionEnabled: { value: orgSupportInjectionEnabled }
                 }
                 const v = buildReleaseScoreVariables(formFrom(refs))
-                const label = `org ${orgSupportInjectionEnabled}, file switch ${excludeFileComponentsRequested}`
+                const label = `org ${orgSupportInjectionEnabled}, file switch ${excludeFileComponentsRequested}, dev switch ${includeDevClassifiedRequested}`
                 expect(v.release, label).toBe('r-1')
                 expect('includeSupportMetadata' in v, label).toBe(true)
                 expect(v.includeSupportMetadata, label).toBeNull()
                 expect('includeInternalMetadata' in v, label).toBe(true)
                 expect(v.includeInternalMetadata, label).toBeNull()
                 expect(v.excludeFileComponents, label).toBe(excludeFileComponentsRequested ? true : null)
+                // FDAW-280 U4: the Dev switch reaches the score as the export sends it.
+                expect('includeDevClassifiedComponents' in v, label).toBe(includeDevClassifiedRequested)
+                if (includeDevClassifiedRequested) expect(v.includeDevClassifiedComponents, label).toBe(true)
+              }
             }
         }
+    })
+
+    // FDAW-280 U4: the wiring pin. The query follows releaseScoreUsesDevSwitch over the very
+    // variables it sends, so a switch-off score is the old query on any server.
+    it('chooses ReleaseSbomScoreWithDevGql through releaseScoreUsesDevSwitch, else ReleaseSbomScoreGql', () => {
+        const load = code.match(/async function loadReleaseSbomScore \(signal: AbortSignal\)[\s\S]*?\n\}/)?.[0] || ''
+        expect(load).toMatch(/query: releaseScoreUsesDevSwitch\(variables\) \? graphqlQueries\.ReleaseSbomScoreWithDevGql : graphqlQueries\.ReleaseSbomScoreGql,/)
+        const fn = code.match(/function currentReleaseScoreVariables \(\): Record<string, any> \{[\s\S]*?\n\}/)?.[0] || ''
+        expect(fn).toMatch(/includeDevClassified: includeDevClassifiedRequested\.value/)
+        expect(releaseScoreUsesDevSwitch(buildReleaseScoreVariables({ release: 'r', tldOnly: false, ignoreDev: false,
+            selectedBomStructureType: 'FLAT', selectedRebomType: '', computedExcludeCoverageTypes: [],
+            exportMetadataArgsUnsupported: false, excludeFileComponents: false, includeDevClassified: true }))).toBe(true)
     })
 
     it('keeps the export score mounted across a BOM type switch: hidden by v-show, not under a type v-if (D-10)', () => {

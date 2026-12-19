@@ -101,9 +101,15 @@ public class ReleaseMetricsDto implements Cloneable {
 		UNASSIGNED
 	}
 
-	public static record FindingSourceDto (UUID artifact, UUID release, UUID variant, AnalysisState analysisState, ZonedDateTime analysisDate) {
+	/**
+	 * One source of a finding row. {@code instance} is the instance on which the finding was observed: null in
+	 * every document of a release or an artifact, and left out of the JSON when null, so a stored source
+	 * without the key reads with a null instance. A call that copies a source copies its instance.
+	 */
+	public static record FindingSourceDto (UUID artifact, UUID release, UUID variant, AnalysisState analysisState, ZonedDateTime analysisDate,
+			@JsonInclude(JsonInclude.Include.NON_NULL) UUID instance) {
 		public FindingSourceDto(UUID artifact, UUID release, UUID variant) {
-			this(artifact, release, variant, null, null);
+			this(artifact, release, variant, null, null, null);
 		}
 	}
 	
@@ -765,17 +771,17 @@ public class ReleaseMetricsDto implements Cloneable {
 					for (FindingSourceDto existingSource : vuln.sources()) {
 						// If source is missing release UUID, enrich it with analysis state
 						if (existingSource.release() == null) {
-							updatedSources.add(new FindingSourceDto(existingSource.artifact(), releaseUuid, existingSource.variant(), vuln.analysisState(), vuln.analysisDate()));
+							updatedSources.add(new FindingSourceDto(existingSource.artifact(), releaseUuid, existingSource.variant(), vuln.analysisState(), vuln.analysisDate(), existingSource.instance()));
 						} 
 						// If source has different release UUID, keep original and add new one with analysis state
 						else if (!releaseUuid.equals(existingSource.release())) {
 							updatedSources.add(existingSource);
-							updatedSources.add(new FindingSourceDto(null, releaseUuid, null, vuln.analysisState(), vuln.analysisDate()));
+							updatedSources.add(new FindingSourceDto(null, releaseUuid, null, vuln.analysisState(), vuln.analysisDate(), null));
 						}
 						// If source already has matching release UUID, update with analysis state if not set
 						else {
 							if (existingSource.analysisState() == null && vuln.analysisState() != null) {
-								updatedSources.add(new FindingSourceDto(existingSource.artifact(), existingSource.release(), existingSource.variant(), vuln.analysisState(), vuln.analysisDate()));
+								updatedSources.add(new FindingSourceDto(existingSource.artifact(), existingSource.release(), existingSource.variant(), vuln.analysisState(), vuln.analysisDate(), existingSource.instance()));
 							} else {
 								updatedSources.add(existingSource);
 							}
@@ -783,7 +789,7 @@ public class ReleaseMetricsDto implements Cloneable {
 					}
 				} else {
 					// Sources is null or empty - add a new source with release UUID and analysis state
-					updatedSources.add(new FindingSourceDto(null, releaseUuid, null, vuln.analysisState(), vuln.analysisDate()));
+					updatedSources.add(new FindingSourceDto(null, releaseUuid, null, vuln.analysisState(), vuln.analysisDate(), null));
 				}
 				
 				VulnerabilityDto enrichedVuln = new VulnerabilityDto(
@@ -814,17 +820,17 @@ public class ReleaseMetricsDto implements Cloneable {
 					for (FindingSourceDto existingSource : violation.sources()) {
 						// If source is missing release UUID, enrich it with analysis state
 						if (existingSource.release() == null) {
-							updatedSources.add(new FindingSourceDto(existingSource.artifact(), releaseUuid, existingSource.variant(), violation.analysisState(), violation.analysisDate()));
+							updatedSources.add(new FindingSourceDto(existingSource.artifact(), releaseUuid, existingSource.variant(), violation.analysisState(), violation.analysisDate(), existingSource.instance()));
 						} 
 						// If source has different release UUID, keep original and add new one with analysis state
 						else if (!releaseUuid.equals(existingSource.release())) {
 							updatedSources.add(existingSource);
-							updatedSources.add(new FindingSourceDto(null, releaseUuid, null, violation.analysisState(), violation.analysisDate()));
+							updatedSources.add(new FindingSourceDto(null, releaseUuid, null, violation.analysisState(), violation.analysisDate(), null));
 						}
 						// If source already has matching release UUID, update with analysis state if not set
 						else {
 							if (existingSource.analysisState() == null && violation.analysisState() != null) {
-								updatedSources.add(new FindingSourceDto(existingSource.artifact(), existingSource.release(), existingSource.variant(), violation.analysisState(), violation.analysisDate()));
+								updatedSources.add(new FindingSourceDto(existingSource.artifact(), existingSource.release(), existingSource.variant(), violation.analysisState(), violation.analysisDate(), existingSource.instance()));
 							} else {
 								updatedSources.add(existingSource);
 							}
@@ -832,7 +838,7 @@ public class ReleaseMetricsDto implements Cloneable {
 					}
 				} else {
 					// Sources is null or empty - add a new source with release UUID and analysis state
-					updatedSources.add(new FindingSourceDto(null, releaseUuid, null, violation.analysisState(), violation.analysisDate()));
+					updatedSources.add(new FindingSourceDto(null, releaseUuid, null, violation.analysisState(), violation.analysisDate(), null));
 				}
 				
 				ViolationDto enrichedViolation = new ViolationDto(
@@ -859,17 +865,17 @@ public class ReleaseMetricsDto implements Cloneable {
 					for (FindingSourceDto existingSource : weakness.sources()) {
 						// If source is missing release UUID, enrich it with analysis state
 						if (existingSource.release() == null) {
-							updatedSources.add(new FindingSourceDto(existingSource.artifact(), releaseUuid, existingSource.variant(), weakness.analysisState(), weakness.analysisDate()));
+							updatedSources.add(new FindingSourceDto(existingSource.artifact(), releaseUuid, existingSource.variant(), weakness.analysisState(), weakness.analysisDate(), existingSource.instance()));
 						} 
 						// If source has different release UUID, keep original and add new one with analysis state
 						else if (!releaseUuid.equals(existingSource.release())) {
 							updatedSources.add(existingSource);
-							updatedSources.add(new FindingSourceDto(null, releaseUuid, null, weakness.analysisState(), weakness.analysisDate()));
+							updatedSources.add(new FindingSourceDto(null, releaseUuid, null, weakness.analysisState(), weakness.analysisDate(), null));
 						}
 						// If source already has matching release UUID, update with analysis state if not set
 						else {
 							if (existingSource.analysisState() == null && weakness.analysisState() != null) {
-								updatedSources.add(new FindingSourceDto(existingSource.artifact(), existingSource.release(), existingSource.variant(), weakness.analysisState(), weakness.analysisDate()));
+								updatedSources.add(new FindingSourceDto(existingSource.artifact(), existingSource.release(), existingSource.variant(), weakness.analysisState(), weakness.analysisDate(), existingSource.instance()));
 							} else {
 								updatedSources.add(existingSource);
 							}
@@ -877,7 +883,7 @@ public class ReleaseMetricsDto implements Cloneable {
 					}
 				} else {
 					// Sources is null or empty - add a new source with release UUID and analysis state
-					updatedSources.add(new FindingSourceDto(null, releaseUuid, null, weakness.analysisState(), weakness.analysisDate()));
+					updatedSources.add(new FindingSourceDto(null, releaseUuid, null, weakness.analysisState(), weakness.analysisDate(), null));
 				}
 				
 				WeaknessDto enrichedWeakness = new WeaknessDto(

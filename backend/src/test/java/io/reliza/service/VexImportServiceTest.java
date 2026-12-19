@@ -58,6 +58,7 @@ class VexImportServiceTest {
     @BeforeEach
     void setUp() {
         svc = new VexImportService();
+        svc.getOrganizationService = mock(GetOrganizationService.class);
         recordService = mock(VulnerabilityRecordService.class);
         svc.vulnerabilityRecordService = recordService;
         svc.proposalRepository = mock(VexStatementProposalRepository.class);

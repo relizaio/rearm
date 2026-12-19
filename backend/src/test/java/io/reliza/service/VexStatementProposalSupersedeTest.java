@@ -201,7 +201,7 @@ class VexStatementProposalSupersedeTest {
 
         assertTrue(e1.getMessage().contains("scope"));
         assertTrue(e2.getMessage().contains("scope"));
-        verify(repo, never()).findForDedupeAtLocation(any(), any(), any(), any(), any(), any());
+        verify(repo, never()).findForDedupeAtLocation(any(), any(), any(), any(), any(), any(), any());
         verify(repo, never()).save(any(VexStatementProposal.class));
     }
 
@@ -215,7 +215,10 @@ class VexStatementProposalSupersedeTest {
         verify(repo, never()).findForDedupe(any(), any(), any(), any(), any());
     }
 
-    /** createProposal's finder gets every part of the key from the data, the location included, even a null one. */
+    /**
+     * createProposal's finder gets every part of the key from the data, the location included, even a null one, and
+     * the finding id (FDAW-211 / FDAW-175 3.5).
+     */
     @Test
     void createProposalReadsWithEveryPartOfItsKey() throws Exception {
         VexStatementProposalData d = proposal(ORG, ARTIFACT, TARGET, null);
@@ -223,7 +226,7 @@ class VexStatementProposalSupersedeTest {
         svc.createProposal(d, WhoUpdated.getTestWhoUpdated());
 
         verify(repo).findForDedupeAtLocation(ORG.toString(), ARTIFACT.toString(), "h1",
-            AnalysisScope.RELEASE.name(), TARGET.toString(), null);
+            AnalysisScope.RELEASE.name(), TARGET.toString(), null, "CVE-2026-1");
         verify(repo, never()).findForDedupe(any(), any(), any(), any(), any());
         assertEquals(List.of(d.getUuid()), saved().stream().map(VexStatementProposal::getUuid).toList());
     }

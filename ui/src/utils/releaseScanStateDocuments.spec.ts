@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { parse, print, validate, type DocumentNode, type GraphQLSchema } from 'graphql'
+import { Kind, parse, print, validate, type DocumentNode, type FieldNode, type GraphQLSchema, type OperationDefinitionNode, type SelectionSetNode } from 'graphql'
 import { ceSchema, proSchema } from './schemaDriftSupport'
 import { BOM_SCAN_FIELD_MARKER, stripAdditiveFields } from './graphqlDriftFallback'
 
@@ -190,6 +190,37 @@ const WITHOUT_BOM_SCAN_TIER: Array<[string, DocumentNode]> = [
     ['UPDATE_RELEASE_LIFECYCLE_GQL', hoisted.UPDATE_RELEASE_LIFECYCLE_GQL],
     ['REEVALUATE_RELEASE_TRIGGERS_GQL', hoisted.REEVALUATE_RELEASE_TRIGGERS_GQL]
 ]
+
+// TPF-308 (T-2615): the release page decides a document's own files by the component's kind, so the two
+// single-release documents select it on the release and, in the product document, on the child rows at both levels.
+describe('the release documents select the component kind (TPF-308)', () => {
+    /** The field names selected at a path of fields below the operation's root field. */
+    function selectedAt (doc: DocumentNode, path: string[]): string[] {
+        const op = doc.definitions.find((d) => d.kind === Kind.OPERATION_DEFINITION) as OperationDefinitionNode
+        let set: SelectionSetNode | undefined = (op.selectionSet.selections[0] as FieldNode).selectionSet
+        for (const name of path) {
+            const field = set?.selections.find((s) => s.kind === Kind.FIELD && s.name.value === name) as FieldNode | undefined
+            expect(field, path.join('.')).toBeTruthy()
+            set = field!.selectionSet
+        }
+        return (set?.selections ?? []).filter((s) => s.kind === Kind.FIELD).map((s) => (s as FieldNode).name.value)
+    }
+    const CHILD = ['parentReleases', 'releaseDetails']
+
+    it('the single-release document selects kind on the release component', () => {
+        expect(selectedAt(graphqlQueries.SingleReleaseGql, ['componentDetails'])).toContain('kind')
+    })
+    it('the product document selects kind on the release component and on the child rows at both levels', () => {
+        const doc = graphqlQueries.SingleReleaseProductGql
+        expect(selectedAt(doc, ['componentDetails'])).toContain('kind')
+        expect(selectedAt(doc, [...CHILD, 'componentDetails'])).toContain('kind')
+        expect(selectedAt(doc, [...CHILD, ...CHILD, 'componentDetails'])).toContain('kind')
+    })
+    it('both documents are still valid against this repository\'s schema', () => {
+        expect(errorsAgainst(ceSchema, graphqlQueries.SingleReleaseGql)).toEqual([])
+        expect(errorsAgainst(ceSchema, graphqlQueries.SingleReleaseProductGql)).toEqual([])
+    })
+})
 
 describe('documents with the release BOM scan tally, the second tier (TPF-133)', () => {
     it('(a) the two line constants select the four served fields on one tagged line', () => {

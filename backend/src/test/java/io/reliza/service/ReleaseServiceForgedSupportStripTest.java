@@ -8,17 +8,32 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+
+import java.util.ArrayList;
+import java.util.Arrays;
 
 import java.util.Map;
 import java.util.Optional;
 
 
+import io.reliza.model.ComponentClassification;
+import io.reliza.model.DevClassifiedMode;
+import io.reliza.model.Rebom.RebomOptions;
+import io.reliza.model.ReleaseData;
 import io.reliza.model.LevelOfSupport;
 import io.reliza.model.OrganizationData;
+import io.reliza.model.OverlayKind;
+import io.reliza.model.OverlayProvenance;
 import io.reliza.model.SbomComponent;
+import io.reliza.model.SbomComponentOverlay;
+import io.reliza.model.SbomComponentOverlayData;
 import io.reliza.model.SupportData;
 import io.reliza.model.SupportInjectionSetting;
 import io.reliza.model.SupportParty;
@@ -27,6 +42,7 @@ import io.reliza.model.SupportState;
 import io.reliza.repositories.SbomComponentOverlayRepository;
 import io.reliza.repositories.SbomComponentRepository;
 import io.reliza.repositories.SbomComponentSupportRepository;
+import io.reliza.service.ReleaseService.MergeContext;
 import io.reliza.service.SupportBomInjector.ComponentSupportFacts;
 
 
@@ -44,6 +60,7 @@ import io.reliza.model.dto.ExportMetadataOptions;
 import io.reliza.service.RebomService.BomMediaType;
 import io.reliza.service.RebomService.BomStructureType;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ArrayNode;
 
 /**
  * The merged release SBOM is the device-level document a manufacturer attaches to a
@@ -142,6 +159,15 @@ class ReleaseServiceForgedSupportStripTest {
 			@Override
 			String displayedVersionOf(UUID r, UUID o) {
 				return null;
+			}
+
+			// The publication's way in (FDAW-280 S4): the merge is substituted as for the export.
+			@Override
+			Optional<UUID> matchOrGenerateSingleBomForRelease(ReleaseData rd, RebomOptions rebomMergeOptions,
+					Boolean forced, UUID componentFilter, WhoUpdated wu,
+					List<CommonVariables.ArtifactCoverageType> excludeCoverageTypes,
+					java.util.Set<ArtifactBelongsTo> sourceFilter, MergeContext ctx) {
+				return Optional.of(BOM_ID);
 			}
 		};
 		RebomService rebom = new RebomService("http://rebom.invalid") {
@@ -381,6 +407,277 @@ class ReleaseServiceForgedSupportStripTest {
 		assertTrue(served.contains("derived-non-attested-current-state"), "the injection did not run: " + served);
 	}
 
+	// ---- FDAW-20 row 26 (FDAW-59, REQ-10): the classification drop shares the one overlay read, and a throw in any
+	// step leaves the build recording no fewer keys than the served bytes omit
+
+	private static final String FORGED_KEY = "pkg:maven/ex/libforged@1.0.0";
+
+	/** A working overlay read answering a DEV RULE row for {@link #FORGED_KEY}. */
+	private static SbomComponentOverlayRepository devRuleRow() {
+		SbomComponentOverlay row = new SbomComponentOverlay();
+		row.setOrg(UUID.randomUUID());
+		row.setCanonicalPurl(FORGED_KEY);
+		row.setKind(OverlayKind.COMPONENT);
+		row.setProvenance(OverlayProvenance.RULE);
+		row.setRecordData(new SbomComponentOverlayData("RuleCo", null, null, null, null, null, null, null, null, null, null,
+				ComponentClassification.DEV));
+		SbomComponentOverlayRepository overlays = mock(SbomComponentOverlayRepository.class);
+		when(overlays.findByOrgAndCanonicalPurlIn(any(), any())).thenReturn(List.of(row));
+		return overlays;
+	}
+
+	/** The injection rig's service with {@code overlays} and its injector replaced by a spy of the real one. */
+	private SupportInjectionService spiedInjector(ReleaseService svc, SbomComponentOverlayRepository overlays) {
+		Object injector = ReflectionTestUtils.getField(svc, "supportInjectionService");
+		ReflectionTestUtils.setField(injector, "sbomComponentOverlayRepository", overlays);
+		SupportInjectionService spy = spy((SupportInjectionService) injector);
+		ReflectionTestUtils.setField(svc, "supportInjectionService", spy);
+		return spy;
+	}
+
+	// ---- FDAW-315 (REQ-420 to REQ-422): the VDR's merged bom takes the overlays, every node kept, never injected
+
+	/** An overlay row for {@code key}: kind COMPONENT, provenance as given. */
+	private static SbomComponentOverlay overlayRow(String key, OverlayProvenance provenance,
+			SbomComponentOverlayData data) {
+		SbomComponentOverlay row = new SbomComponentOverlay();
+		row.setOrg(UUID.randomUUID());
+		row.setCanonicalPurl(key);
+		row.setKind(OverlayKind.COMPONENT);
+		row.setProvenance(provenance);
+		row.setRecordData(data);
+		return row;
+	}
+
+	/** A working overlay read answering {@code rows}. */
+	private static SbomComponentOverlayRepository overlayRows(SbomComponentOverlay... rows) {
+		SbomComponentOverlayRepository overlays = mock(SbomComponentOverlayRepository.class);
+		when(overlays.findByOrgAndCanonicalPurlIn(any(), any())).thenReturn(List.of(rows));
+		return overlays;
+	}
+
+	private static final String PLAIN_KEY = "pkg:maven/ex/libplain@2.0.0";
+
+	/**
+	 * FORGED_MERGED_BOM with libforged stating an upstream supplier, licence and description, and a second component
+	 * libplain that states no supplier.
+	 */
+	private static final String PLAIN_UPSTREAM_BOM = FORGED_MERGED_BOM.replace(
+			"\"name\": \"libforged\", \"purl\": \"pkg:maven/ex/libforged@1.0.0\",",
+			"\"name\": \"libforged\", \"purl\": \"pkg:maven/ex/libforged@1.0.0\","
+					+ " \"supplier\": {\"name\": \"Upstream Inc\", \"url\": [\"https://up.example\"]},"
+					+ " \"licenses\": [{\"license\": {\"id\": \"MIT\"}}], \"description\": \"upstream\",")
+			.replace("\"components\": [\n",
+					"\"components\": [\n    {\"name\": \"libplain\", \"purl\": \"" + PLAIN_KEY + "\"},\n");
+
+	/** The VDR's merged bom of the injection rig over {@link #PLAIN_UPSTREAM_BOM} with {@code overlays}. */
+	private JsonNode vdrBomWith(SbomComponentOverlayRepository overlays) throws Exception {
+		assertTrue(PLAIN_UPSTREAM_BOM.contains("Upstream Inc") && PLAIN_UPSTREAM_BOM.contains("libplain"),
+				"the fixture's replacements did not take: " + PLAIN_UPSTREAM_BOM);
+		ReleaseService svc = serviceServingWithInjection(PLAIN_UPSTREAM_BOM, SupportInjectionSetting.ENABLED,
+				FORGED_KEY);
+		spiedInjector(svc, overlays);
+		return svc.mergedBomForVdr(UUID.randomUUID(), UUID.randomUUID(), WhoUpdated.getAutoWhoUpdated())
+				.orElseThrow();
+	}
+
+	/** The component node named {@code name}, or null. */
+	private static JsonNode node(JsonNode bom, String name) {
+		for (JsonNode c : bom.get("components")) {
+			if (name.equals(c.path("name").asString())) return c;
+		}
+		return null;
+	}
+
+	/** The forged document with a forged {@code devClassifiedExcluded} copy on the component. */
+	private static JsonNode forgedWithACount() {
+		JsonNode bom = Utils.OM.readTree(FORGED_MERGED_BOM);
+		((ArrayNode) bom.get("components").get(0).get("properties")).addObject()
+				.put("name", SupportBomInjector.DEV_CLASSIFIED_EXCLUDED_PROPERTY).put("value", "9");
+		return bom;
+	}
+
+	private static void sweptAndInjected(String served) {
+		assertFalse(served.contains("vendor says so"), "the sweep did not run: " + served);
+		assertFalse(served.contains("forged-marker"), "the sweep did not run: " + served);
+		assertTrue(served.contains("derived-non-attested-current-state"), "the injection did not run: " + served);
+	}
+
+	@Test
+	void aDevRuleRowDropsTheNodeFromTheOneOverlayRead() throws Exception {
+		ReleaseService svc = serviceServingWithInjection(FORGED_MERGED_BOM, SupportInjectionSetting.ENABLED, FORGED_KEY);
+		SbomComponentOverlayRepository overlays = devRuleRow();
+		ReflectionTestUtils.setField(ReflectionTestUtils.getField(svc, "supportInjectionService"),
+				"sbomComponentOverlayRepository", overlays);
+
+		String served = svc.exportReleaseSbom(UUID.randomUUID(), false, false, null, BomStructureType.FLAT,
+				BomMediaType.JSON, UUID.randomUUID(), WhoUpdated.getAutoWhoUpdated(), null);
+
+		verify(overlays, times(1)).findByOrgAndCanonicalPurlIn(any(), any());
+		assertFalse(served.contains("libforged"), served);
+		assertTrue(served.contains(SupportBomInjector.DEV_CLASSIFIED_EXCLUDED_PROPERTY), served);
+	}
+
+	@Test
+	void aFailedReadCallsNoConsumerAndServesEveryNodeSweptAndInjected() throws Exception {
+		ReleaseService svc = serviceServingWithInjection(FORGED_MERGED_BOM, SupportInjectionSetting.ENABLED, FORGED_KEY);
+		SbomComponentOverlayRepository overlays = mock(SbomComponentOverlayRepository.class);
+		when(overlays.findByOrgAndCanonicalPurlIn(any(), any())).thenThrow(new RuntimeException("overlay read down"));
+		spiedInjector(svc, overlays);
+		List<List<String>> consumed = new ArrayList<>();
+
+		String served = svc.applyExportMetadata(forgedWithACount(), UUID.randomUUID(), UUID.randomUUID(),
+				ExportMetadataOptions.callerSilent(), null, consumed::add).toString();
+
+		assertEquals(List.of(), consumed);
+		assertTrue(served.contains("libforged"), served);
+		assertFalse(served.contains("RuleCo"), served);
+		assertFalse(served.contains(SupportBomInjector.DEV_CLASSIFIED_EXCLUDED_PROPERTY), served);
+		sweptAndInjected(served);
+	}
+
+	/**
+	 * FDAW-280 3.3, TM 3: when the overlay read fails, neither include() nor remove() runs, so the egress strip
+	 * ({@code stripMergeCountCopies}) is the only thing that removes a forged {@code devClassifiedIncluded} copy on a
+	 * component, in either mode.
+	 */
+	@Test
+	void aFailedReadStillStripsAForgedIncludedCopyInEitherMode() throws Exception {
+		for (Boolean include : Arrays.asList(null, true)) {
+			ReleaseService svc = serviceServingWithInjection(FORGED_MERGED_BOM, SupportInjectionSetting.ENABLED,
+					FORGED_KEY);
+			SbomComponentOverlayRepository overlays = mock(SbomComponentOverlayRepository.class);
+			when(overlays.findByOrgAndCanonicalPurlIn(any(), any())).thenThrow(new RuntimeException("overlay read down"));
+			spiedInjector(svc, overlays);
+			JsonNode forged = Utils.OM.readTree(FORGED_MERGED_BOM);
+			((ArrayNode) forged.get("components").get(0).get("properties")).addObject()
+					.put("name", SupportBomInjector.DEV_CLASSIFIED_INCLUDED_PROPERTY).put("value", "9");
+
+			String served = svc.applyExportMetadata(forged, UUID.randomUUID(), UUID.randomUUID(),
+					ExportMetadataOptions.fromCallerInput(null, null, include), null, l -> {}).toString();
+
+			assertTrue(served.contains("libforged"), "include " + include + ": " + served);
+			assertFalse(served.contains(SupportBomInjector.DEV_CLASSIFIED_INCLUDED_PROPERTY),
+					"include " + include + ": " + served);
+			sweptAndInjected(served);
+		}
+	}
+
+	/**
+	 * FDAW-280 3.3: {@code devClassifiedIncluded} is a document record ({@code DOCUMENT_RECORD_PROPERTIES}), so an
+	 * include export that declines ReARM's internal markers still says in metadata.properties what it included.
+	 */
+	@Test
+	void anIncludeExportWithoutInternalMetadataKeepsTheIncludedRecord() throws Exception {
+		ReleaseService svc = serviceServingWithInjection(FORGED_MERGED_BOM, SupportInjectionSetting.ENABLED, FORGED_KEY);
+		spiedInjector(svc, devRuleRow());
+		JsonNode doc = Utils.OM.readTree(FORGED_MERGED_BOM);
+		((ArrayNode) doc.get("components").get(0).get("properties")).addObject()
+				.put("name", "reliza:containerSafeVersion").put("value", "1.0.0");
+
+		String served = svc.applyExportMetadata(doc, UUID.randomUUID(), UUID.randomUUID(),
+				ExportMetadataOptions.fromCallerInput(null, false, true), null, l -> {}).toString();
+
+		assertFalse(served.contains("reliza:containerSafeVersion"), "the internal strip did not run: " + served);
+		assertTrue(served.contains("libforged"), served);
+		assertEquals("1", metaProperty(served, SupportBomInjector.DEV_CLASSIFIED_INCLUDED_PROPERTY), served);
+	}
+
+	@Test
+	void aFailedFillAfterTheDropLeavesTheRemovedKeyRecorded() throws Exception {
+		ReleaseService svc = serviceServingWithInjection(FORGED_MERGED_BOM, SupportInjectionSetting.ENABLED, FORGED_KEY);
+		SupportInjectionService spy = spiedInjector(svc, devRuleRow());
+		doThrow(new RuntimeException("fill down")).when(spy).fillOverlays(any(), any(), any(), any(), any());
+		List<List<String>> consumed = new ArrayList<>();
+
+		String served = svc.applyExportMetadata(Utils.OM.readTree(FORGED_MERGED_BOM), UUID.randomUUID(),
+				UUID.randomUUID(), ExportMetadataOptions.callerSilent(), null, consumed::add).toString();
+
+		assertEquals(List.of(List.of(FORGED_KEY)), consumed);
+		assertFalse(served.contains("libforged"), served);
+		assertTrue(served.contains(SupportBomInjector.DEV_CLASSIFIED_EXCLUDED_PROPERTY), served);
+		sweptAndInjected(served);
+	}
+
+	@Test
+	void aFailedRemovalLeavesThePlannedKeyRecordedAndServesTheNode() throws Exception {
+		ReleaseService svc = serviceServingWithInjection(FORGED_MERGED_BOM, SupportInjectionSetting.ENABLED, FORGED_KEY);
+		SupportInjectionService spy = spiedInjector(svc, devRuleRow());
+		doThrow(new RuntimeException("removal down")).when(spy).excludeClassified(any(), any());
+		List<List<String>> consumed = new ArrayList<>();
+
+		String served = svc.applyExportMetadata(Utils.OM.readTree(FORGED_MERGED_BOM), UUID.randomUUID(),
+				UUID.randomUUID(), ExportMetadataOptions.callerSilent(), null, consumed::add).toString();
+
+		assertEquals(List.of(List.of(FORGED_KEY)), consumed);
+		assertTrue(served.contains("libforged"), served);
+		sweptAndInjected(served);
+	}
+
+	// ---- FDAW-280 S4 and S3 (read once): a publication always leaves DEV out; the include mode keeps the one read
+
+	@Test
+	void aPublicationLeavesTheDevNodeOutEvenWhenItsRequestAsksToIncludeIt() throws Exception {
+		ReleaseService svc = serviceServingWithInjection(FORGED_MERGED_BOM, SupportInjectionSetting.ENABLED, FORGED_KEY);
+		SbomComponentOverlayRepository overlays = devRuleRow();
+		ReflectionTestUtils.setField(ReflectionTestUtils.getField(svc, "supportInjectionService"),
+				"sbomComponentOverlayRepository", overlays);
+		ReleaseData rd = mock(ReleaseData.class);
+		when(rd.getOrg()).thenReturn(UUID.randomUUID());
+		when(rd.getUuid()).thenReturn(UUID.randomUUID());
+		List<List<String>> consumed = new ArrayList<>();
+
+		String served = svc.generateMergedBomForPublication(rd, new ReleaseService.PublicationMergeRequest(
+				java.util.Set.of(), false, false, BomStructureType.FLAT, null,
+				ExportMetadataOptions.fromCallerInput(null, null, true), null), WhoUpdated.getAutoWhoUpdated(),
+				consumed::add).toString();
+
+		assertFalse(served.contains("libforged"), served);
+		assertTrue(served.contains(SupportBomInjector.DEV_CLASSIFIED_EXCLUDED_PROPERTY), served);
+		assertFalse(served.contains(SupportBomInjector.DEV_CLASSIFIED_INCLUDED_PROPERTY), served);
+		assertEquals(List.of(List.of(FORGED_KEY)), consumed);
+		verify(overlays, times(1)).findByOrgAndCanonicalPurlIn(any(), any());
+	}
+
+	@Test
+	void theIncludeModeKeepsAndFillsTheDevNodeFromTheOneOverlayRead() throws Exception {
+		ReleaseService svc = serviceServingWithInjection(FORGED_MERGED_BOM, SupportInjectionSetting.ENABLED, FORGED_KEY);
+		SbomComponentOverlayRepository overlays = devRuleRow();
+		spiedInjector(svc, overlays);
+		List<List<String>> consumed = new ArrayList<>();
+
+		String served = svc.applyExportMetadata(Utils.OM.readTree(FORGED_MERGED_BOM), UUID.randomUUID(),
+				UUID.randomUUID(), ExportMetadataOptions.fromCallerInput(null, null, true), null, consumed::add)
+				.toString();
+
+		verify(overlays, times(1)).findByOrgAndCanonicalPurlIn(any(), any());
+		assertEquals(List.of(List.of()), consumed);
+		assertTrue(served.contains("libforged"), served);
+		assertTrue(served.contains("RuleCo"), "the DEV node's empty supplier is filled: " + served);
+		assertEquals("1", metaProperty(served, SupportBomInjector.DEV_CLASSIFIED_INCLUDED_PROPERTY), served);
+		assertFalse(served.contains(SupportBomInjector.DEV_CLASSIFIED_EXCLUDED_PROPERTY), served);
+		sweptAndInjected(served);
+	}
+
+	@Test
+	void classifyOnlyReadsTheOverlaysOnceInEachModeAndFillsNothing() throws Exception {
+		for (DevClassifiedMode mode : DevClassifiedMode.values()) {
+			ReleaseService svc = serviceServingWithInjection(FORGED_MERGED_BOM, SupportInjectionSetting.ENABLED,
+					FORGED_KEY);
+			SbomComponentOverlayRepository overlays = devRuleRow();
+			SupportInjectionService spy = spiedInjector(svc, overlays);
+			JsonNode doc = Utils.OM.readTree(FORGED_MERGED_BOM);
+
+			OverlayClassificationExclusion.DevClassified d = spy.classifyOnly(doc, UUID.randomUUID(), mode);
+
+			verify(overlays, times(1)).findByOrgAndCanonicalPurlIn(any(), any());
+			verify(spy, never()).fillOverlays(any(), any(), any(), any(), any());
+			assertEquals(new OverlayClassificationExclusion.DevClassified(mode, 1), d);
+			assertFalse(doc.toString().contains("RuleCo"), mode + ": " + doc);
+			assertEquals(DevClassifiedMode.INCLUDE == mode, doc.toString().contains("libforged"), mode + ": " + doc);
+		}
+	}
+
 	@Test
 	void forgedSupportPropertiesDoNotSurviveTheMergedExport() throws Exception {
 		String served = serviceServing(FORGED_MERGED_BOM).exportReleaseSbom(
@@ -479,12 +776,19 @@ class ReleaseServiceForgedSupportStripTest {
 	@Test
 	void theVdrReadsTheSameMergedBomWhateverTheInjectionSetting() throws Exception {
 		String purl = "pkg:maven/ex/libforged@1.0.0";
-		String enabled = serviceServingWithInjection(BOM_WITH_SOURCE_MILESTONE,
-				SupportInjectionSetting.ENABLED, purl)
+		// FDAW-315 row 6: a MANUAL licence overlay on both rigs changes nothing of the comparison
+		ReleaseService enabledRig = serviceServingWithInjection(BOM_WITH_SOURCE_MILESTONE,
+				SupportInjectionSetting.ENABLED, purl);
+		spiedInjector(enabledRig, overlayRows(overlayRow(FORGED_KEY, OverlayProvenance.MANUAL,
+				new SbomComponentOverlayData(null, "Apache-2.0", null, null, null, null, null, null, null))));
+		ReleaseService disabledRig = serviceServingWithInjection(BOM_WITH_SOURCE_MILESTONE,
+				SupportInjectionSetting.DISABLED, purl);
+		spiedInjector(disabledRig, overlayRows(overlayRow(FORGED_KEY, OverlayProvenance.MANUAL,
+				new SbomComponentOverlayData(null, "Apache-2.0", null, null, null, null, null, null, null))));
+		String enabled = enabledRig
 				.mergedBomForVdr(UUID.randomUUID(), UUID.randomUUID(), WhoUpdated.getAutoWhoUpdated())
 				.orElseThrow().toString();
-		String disabled = serviceServingWithInjection(BOM_WITH_SOURCE_MILESTONE,
-				SupportInjectionSetting.DISABLED, purl)
+		String disabled = disabledRig
 				.mergedBomForVdr(UUID.randomUUID(), UUID.randomUUID(), WhoUpdated.getAutoWhoUpdated())
 				.orElseThrow().toString();
 		assertEquals(disabled, enabled,
@@ -496,6 +800,8 @@ class ReleaseServiceForgedSupportStripTest {
 		assertFalse(enabled.contains("actively maintained"),
 				"the forged property survived into the VDR: " + enabled);
 		assertTrue(enabled.contains("provenance-stripped-no-disclosure"), enabled);
+		assertTrue(enabled.contains("\"Apache-2.0\"") && disabled.contains("\"Apache-2.0\""),
+				"the overlay licence is missing from a VDR: " + enabled);
 	}
 
 	/** FDAW-74 row 4: a displayed version an upload carries on a component is swept from the VDR's merged bom. */
@@ -509,6 +815,75 @@ class ReleaseServiceForgedSupportStripTest {
 				.orElseThrow().toString();
 		assertFalse(vdr.contains("reliza:displayedVersion"), vdr);
 		assertTrue(vdr.contains("some:other:property"), vdr);
+	}
+
+	/** FDAW-315 row 1: a MANUAL supplier, licence and description replace the uploaded ones in the VDR's bom. */
+	@Test
+	void theVdrsMergedBomTakesTheManualOverlayValues() throws Exception {
+		SbomComponentOverlayRepository overlays = overlayRows(overlayRow(FORGED_KEY, OverlayProvenance.MANUAL,
+				new SbomComponentOverlayData("Person Co", "MIT OR CC0-1.0", "person text", null, null, null, null,
+						null, null)));
+		JsonNode vdr = vdrBomWith(overlays);
+		JsonNode forged = node(vdr, "libforged");
+		assertEquals(Utils.OM.readTree("{\"name\":\"Person Co\"}"), forged.get("supplier"), vdr.toString());
+		assertEquals(Utils.OM.readTree("[{\"expression\":\"MIT OR CC0-1.0\"}]"), forged.get("licenses"),
+				vdr.toString());
+		assertEquals("person text", forged.path("description").asString(), vdr.toString());
+		String served = vdr.toString();
+		assertFalse(served.contains("vendor says so"), "the sweep did not run: " + served);
+		assertFalse(served.contains("forged-marker"), "the sweep did not run: " + served);
+		assertFalse(served.contains("derived-non-attested-current-state"), "the VDR was injected: " + served);
+		verify(overlays, times(1)).findByOrgAndCanonicalPurlIn(any(), any());
+	}
+
+	/** FDAW-315 row 2: a MANUAL licence alone replaces the licence; supplier and description stay as uploaded. */
+	@Test
+	void aManualLicenceAloneLeavesTheUploadedSupplierAndDescription() throws Exception {
+		JsonNode vdr = vdrBomWith(overlayRows(overlayRow(FORGED_KEY, OverlayProvenance.MANUAL,
+				new SbomComponentOverlayData(null, "Apache-2.0", null, null, null, null, null, null, null))));
+		JsonNode forged = node(vdr, "libforged");
+		assertEquals(Utils.OM.readTree("[{\"license\":{\"id\":\"Apache-2.0\"}}]"), forged.get("licenses"),
+				vdr.toString());
+		assertEquals(Utils.OM.readTree("{\"name\":\"Upstream Inc\",\"url\":[\"https://up.example\"]}"),
+				forged.get("supplier"), vdr.toString());
+		assertEquals("upstream", forged.path("description").asString(), vdr.toString());
+	}
+
+	/** FDAW-315 row 3: a RULE supplier fills only a node that states none. */
+	@Test
+	void aRuleSupplierFillsOnlyTheNodeWithoutOne() throws Exception {
+		SbomComponentOverlayData d = new SbomComponentOverlayData("RuleCo", null, null, null, null, null, null, null,
+				null, null, null);
+		JsonNode vdr = vdrBomWith(overlayRows(overlayRow(FORGED_KEY, OverlayProvenance.RULE, d),
+				overlayRow(PLAIN_KEY, OverlayProvenance.RULE, d)));
+		assertEquals("Upstream Inc", node(vdr, "libforged").path("supplier").path("name").asString(), vdr.toString());
+		assertEquals(Utils.OM.readTree("{\"name\":\"RuleCo\"}"), node(vdr, "libplain").get("supplier"),
+				vdr.toString());
+	}
+
+	/** FDAW-315 row 4: the VDR keeps a DEV-classified node (INCLUDE), filled by the fill rule. */
+	@Test
+	void theVdrKeepsADevClassifiedNode() throws Exception {
+		SbomComponentOverlayRepository overlays = devRuleRow();
+		JsonNode vdr = vdrBomWith(overlays);
+		assertTrue(null != node(vdr, "libforged"), "the DEV-classified node left the VDR: " + vdr);
+		assertEquals("Upstream Inc", node(vdr, "libforged").path("supplier").path("name").asString(), vdr.toString());
+		assertTrue(null != node(vdr, "libplain"), vdr.toString());
+		verify(overlays, times(1)).findByOrgAndCanonicalPurlIn(any(), any());
+	}
+
+	/** FDAW-315 row 5: a failed overlay read serves the VDR's bom swept and marked, without the overlays. */
+	@Test
+	void aFailedOverlayReadServesTheVdrsBomWithoutOverlays() throws Exception {
+		SbomComponentOverlayRepository overlays = mock(SbomComponentOverlayRepository.class);
+		when(overlays.findByOrgAndCanonicalPurlIn(any(), any())).thenThrow(new RuntimeException("overlay read down"));
+		JsonNode vdr = vdrBomWith(overlays);
+		String served = vdr.toString();
+		assertFalse(served.contains("vendor says so"), "the sweep did not run: " + served);
+		assertTrue(served.contains("provenance-stripped-no-disclosure"), served);
+		assertEquals("Upstream Inc", node(vdr, "libforged").path("supplier").path("name").asString(), served);
+		assertEquals("MIT", node(vdr, "libforged").get("licenses").get(0).path("license").path("id").asString(),
+				served);
 	}
 
 	/**

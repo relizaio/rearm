@@ -16,6 +16,8 @@ Component refers to software or hardware that is being developed or used by an o
 
 Developers and Engineers usually think in terms of Components when discussing what they are currently working on.
 
+A component can also hold documents instead of software, such as a system model or a threat model: see [Threat Models and System Models](../workflows/threat-models#document-components) (ReARM Pro).
+
 ## Branch
 Branch is a part of the *Component* and, for software, usually has same meaning as a branch in a version control system branch (i.e., Git).
 

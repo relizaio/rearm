@@ -177,6 +177,9 @@ export interface ReleaseScoreForm {
     // "Leave out file components" (SCORE-11), as the export would send it: false when the switch
     // is off or not available on this server.
     excludeFileComponents: boolean
+    // "Include components classified Dev" (FDAW-280), as the export would send it: false when the
+    // switch is off or not available on this server.
+    includeDevClassified: boolean
 }
 
 /**
@@ -199,11 +202,19 @@ export function buildReleaseScoreVariables (form: ReleaseScoreForm): Record<stri
         excludeFileComponents: form.excludeFileComponents ? true : null,
         profiles: [...SBOM_SCORE_PROFILES]
     }
+    // Only when on, and then the key decides the query (releaseScoreUsesDevSwitch): a server
+    // without the argument keeps scoring the switch-off form.
+    if (form.includeDevClassified) variables.includeDevClassifiedComponents = true
     if (!form.exportMetadataArgsUnsupported) {
         variables.includeSupportMetadata = null
         variables.includeInternalMetadata = null
     }
     return variables
+}
+
+/** Whether these score variables need ReleaseSbomScoreWithDevGql: they carry the Dev switch. */
+export function releaseScoreUsesDevSwitch (variables: Record<string, any>): boolean {
+    return 'includeDevClassifiedComponents' in variables
 }
 
 export type SbomScoreErrorKind = SbomScoreReason | 'NOT_AUTHORIZED' | 'NOT_AVAILABLE' | 'PARSE' | 'OTHER'

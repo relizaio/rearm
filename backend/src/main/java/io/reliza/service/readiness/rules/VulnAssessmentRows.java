@@ -4,7 +4,9 @@
 
 package io.reliza.service.readiness.rules;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
@@ -47,6 +49,11 @@ final class VulnAssessmentRows {
 				null == detail ? "missing: " + gapLabels(i.gaps()) : detail)).toList();
 	}
 
+	/** The items of one list as {@link #itemsOf(List, String)}, with a detail per item (FDAW-165 3.2). */
+	static List<ReadinessItem> itemsWithDetail(List<Item> list, Function<Item, String> detail) {
+		return list.stream().limit(MAX_ITEMS).map(i -> new ReadinessItem(keyOf(i), labelOf(i), detail.apply(i))).toList();
+	}
+
 	static boolean truncated(List<Item> list) {
 		return list.size() > MAX_ITEMS;
 	}
@@ -66,9 +73,62 @@ final class VulnAssessmentRows {
 		return gaps.stream().map(AssessmentLabels::of).collect(Collectors.joining(", "));
 	}
 
-	/** ASSESS_FINDINGS when an entry of the whole list is a finding the findings editor reaches, else null. */
+	/** The verb of the whole list: the first non-null {@link #verbOf(AssessmentGap)} over its gaps, in list order. */
 	static String verbOf(List<Item> list) {
-		return list.stream().anyMatch(i -> !NO_PURL.equals(i.gaps())) ? ReadinessVerbs.ASSESS_FINDINGS : null;
+		return list.stream().flatMap(i -> i.gaps().stream()).map(VulnAssessmentRows::verbOf)
+				.filter(v -> null != v).findFirst().orElse(null);
+	}
+
+	/**
+	 * The verb of one gap (FDAW-231 3.2): null for the package identifier, which ReARM cannot assess (the purl suffix
+	 * says what to do), else ASSESS_FINDINGS. Exhaustive: a new gap chooses its verb to compile.
+	 */
+	static String verbOf(AssessmentGap g) {
+		return switch (g) {
+			case NO_PACKAGE_IDENTIFIER -> null;
+			case NO_ASSESSMENT, IN_TRIAGE, DISCOVERY_METHOD, JUSTIFICATION_OR_EXPLANATION, EXPLANATION, RISK_LEVEL,
+					CONTROLS, CONTROLS_NOT_IN_PLACE, RESPONSE, RESIDUAL_RISK_ACCEPTABILITY, RESIDUAL_RISK_RATIONALE,
+					UPDATE_PLAN, CONCLUSION_NOT_RECONFIRMED ->
+					ReadinessVerbs.ASSESS_FINDINGS;
+		};
+	}
+
+	/**
+	 * The count part of a must-fix FAIL text (FDAW-169 3.4): "" when no entry of the whole list has a gap but the
+	 * package identifier, else ": " + one part per gap, in {@link AssessmentGap} order, joined with ", ". Each part
+	 * counts the entries of the whole list (not only the first {@link #MAX_ITEMS}) whose gaps contain it; the
+	 * package identifier is counted by {@link #purlSuffix(List)}.
+	 */
+	static String gapCounts(List<Item> list) {
+		List<String> parts = new ArrayList<>();
+		for (AssessmentGap g : AssessmentGap.values()) {
+			if (AssessmentGap.NO_PACKAGE_IDENTIFIER == g) continue;
+			long k = list.stream().filter(i -> i.gaps().contains(g)).count();
+			if (0 < k) parts.add(k + " " + countWords(g, 1 == k));
+		}
+		return parts.isEmpty() ? "" : ": " + String.join(", ", parts);
+	}
+
+	/** The words after the count of one gap, singular for one entry; not {@link AssessmentLabels}, which documents print. */
+	static String countWords(AssessmentGap g, boolean one) {
+		return switch (g) {
+			case NO_ASSESSMENT -> one ? "has no assessment" : "have no assessment";
+			case IN_TRIAGE -> one ? "is in triage" : "are in triage";
+			case DISCOVERY_METHOD -> (one ? "lacks" : "lack") + " a discovery method";
+			case JUSTIFICATION_OR_EXPLANATION -> (one ? "lacks" : "lack") + " a justification or explanation";
+			case EXPLANATION -> (one ? "lacks" : "lack") + " an explanation";
+			case RISK_LEVEL -> (one ? "lacks" : "lack") + " a risk level";
+			case CONTROLS -> (one ? "lacks" : "lack") + " a risk control";
+			case CONTROLS_NOT_IN_PLACE -> (one ? "lacks" : "lack")
+					+ " a risk control in place (a planned update is not one)";
+			case RESPONSE -> (one ? "lacks" : "lack") + " a response, recommendation or workaround";
+			case RESIDUAL_RISK_ACCEPTABILITY -> (one ? "lacks" : "lack") + " a residual risk conclusion";
+			case RESIDUAL_RISK_RATIONALE -> (one ? "lacks" : "lack") + " a residual risk rationale";
+			case UPDATE_PLAN -> (one ? "lacks" : "lack") + " an update plan";
+			case CONCLUSION_NOT_RECONFIRMED -> (one ? "carries" : "carry")
+					+ " a residual risk conclusion from before it became exploitable again";
+			case NO_PACKAGE_IDENTIFIER -> throw new IllegalArgumentException("counted by purlSuffix");
+		};
 	}
 
 	/** The suffix of a must-fix FAIL text: empty when no entry of the whole list lacks a package identifier. */

@@ -8,7 +8,7 @@ Attesting, bulk attesting, vendored component descriptions, overlay rules and ha
 
 ## Where it is
 
-Everything below is on the release page, tab **BOM Components**, sub-tab **SBOM Components**, in the List view. Above the list a gauge shows how many components of the release have a support disclosure, and whether the organization's support disclosure export is on. The **Support** column shows each component's state. The filter beside the search box shows **All components**, **Support disclosed** or **Not disclosed**.
+Everything below is on the release page, tab **BOM Components**, sub-tab **SBOM Components**, in the List view, except [The Gaps view](#the-gaps-view), which is the third view beside List and Tree. Above the list a gauge shows how many components of the release have a support disclosure, and whether the organization's support disclosure export is on. The **Support** column shows each component's state. The filter beside the search box shows **All components**, **Support disclosed** or **Not disclosed**. While a group opened from the Gaps view is shown, a **Showing:** line above the list names it, and **Clear** returns to the whole list.
 
 The **Findings** column counts the component's open findings in the release per severity, adds `KEV <n>` and `<n> suppressed` when they apply, reads `none` when the component has no findings, and opens the component's page, which lists them. Two more filters narrow the list: `Findings: all`, `With findings` (at least one finding, suppressed ones included) or `Without findings`, and, for readers with Finding Analysis read on the release, `Safety: all`, `Safety level declared` or `No safety level declared` (see [On the SBOM components list](./safety-context#sbom-list)). All filters and the search apply together, and the count under the list (`Showing <shown> of <total> matching`) is the number of matching components; changing a filter starts the list again from its first page. The Findings column and the two filters show only when the server provides them; a ReARM Community Edition server that does not yet do so shows the list without them.
 
@@ -45,27 +45,39 @@ Two buttons above the list open **Bulk support assessment**:
 
 Otherwise the line "Set the findings and safety filters to all to use bulk actions." shows in their place. The dialog's **Shown components** walk is unchanged: it follows the support filter and the search.
 
-Both need write access on the release's component, and show only in the List view.
+Both need write access on the release's component, and show only in the List view. While a group from the Gaps view is shown, they cover only that group's components, and the confirmation names the group.
 
 The dialog has three halves: **Support**, **Missing hashes** (see [Hash justifications](#hash-justifications)) and **Supplier**. In the Support half:
 
-- **Components**: **Shown components** (the components the current filter shows), **By ecosystem** (a purl type, for example `npm`) or **By namespace** (a purl type and namespace).
+- **Components**: **Shown components** (the components the current filter, search and Gaps group show), **By ecosystem** (a purl type, for example `npm`) or **By namespace** (a purl type and namespace).
 - **Scope**, for the two selector forms: **This release**, or **Whole organization (across the organization, every product)**.
 - The same fields as for one component, with **Reason for this sweep (audit only, never exported)**.
 
 **Review selection** counts what matches; the confirm button then reads **Attest N components** or **Apply to N components**. A selector that matches more than 1000 components is refused: narrow it by namespace or to this release, or use Shown components. Components that are already attested are skipped, not rewritten. **There is no bulk undo**: correcting a sweep means withdrawing each component on its own, and a withdrawn claim stays on the record. With **Shown components**, **Stop after this batch** stops a running sweep; the selector forms offer no stop. Running the same sweep again is safe.
 
-The **Supplier** half writes one supplier to every matching component that holds none, by ecosystem or namespace, with **Assign to N components**.
+The **Supplier** half writes one supplier, by ecosystem or namespace, to every matching component of this release that has no supplier entered by a person or a rule, with **Assign to N components**. It offers **This release** only, and the release only selects the components: the supplier is set on each component for the whole organization, so it shows in every release and export that holds that component, and it replaces a supplier the SBOM states. The API refuses a supplier sweep without `releaseUuid`. For a supplier across the organization use an overlay rule: **Make it a rule** opens Organization Settings, tab SBOM Rules. A rule's supplier is used only where the SBOM states none, so it does not do what an organization-wide sweep did: to replace a supplier the SBOM states, run the sweep in a release that holds the component, or set it on the component (**Supplier and licence**).
+
+## The Gaps view
+
+**Gaps**, beside List and Tree, shows for the release how three facts were filled and what is still missing: **Support assessment**, **End of support** and **Supplier held in ReARM**. Each tab starts with a line such as "412 of 475 components have a support assessment: 380 by rule, 32 entered one by one. 63 have none." Below it, one row for each way the values were filled (each rule and version, with its state; each bulk assessment, with what it selected, its date and who ran it; entered one by one; for end of support, also from the supplier's SBOM or enrichment), and the components still missing the fact, grouped by ecosystem (purl type) and by namespace. A namespace list longer than 100 rows is cut, with a line that says how many components are left; show their ecosystem to page through them.
+
+Components classified Dev are counted on their own line. They are out of the SBOM of TEA publications and FDA packages whatever the request asks, and out of the release SBOM export unless that export includes components classified Dev; the VDR (also a package's VDR part) and the single-artifact download list them. If ReARM cannot read the classifications, nothing is left out and the server logs an error.
+
+**Show components** opens the List view with only that group's components, clears the search, and sets the filter to **Not disclosed** for a group without a support assessment (so **Attest all shown** covers exactly the group) and to **All components** otherwise. **Bulk assessment** and **Set supplier for this release** open Bulk support assessment with the group's ecosystem or namespace filled in. **Make a rule** opens Organization Settings, tab SBOM Rules, with a new rule's matcher filled in. These three need organization write; Show components needs only read access to the release.
+
+The supplier tab counts suppliers held in ReARM, not suppliers in the SBOM: ReARM does not record which components the uploaded SBOM names a supplier for. A supplier entered in ReARM, one by one or by the Supplier half, replaces the SBOM's; a rule's supplier is used only where the SBOM names none. The FDA package's supplier name check counts the suppliers the SBOM itself names.
+
+On a draft's readiness, **Assess support** (or **Review**) on the level of support row opens the Gaps view at Support assessment, and on the end-of-support date row at End of support. On the support claims row it opens Bulk support assessment, as before.
 
 ## Supplier and licence of one component
 
-**Supplier and licence** in the Actions column fills a component's **Third-party supplier** and **Third-party licence (SPDX expression)** where the uploaded SBOM left them empty. ReARM stores them as an overlay and writes them into an export only into fields the uploaded SBOM left empty. The **Reason (audit only, never exported)** is not exported.
+**Supplier and licence** in the Actions column sets a component's **Third-party supplier** and **Third-party licence (SPDX expression)**. ReARM stores them as an overlay. A supplier or licence you save replaces the uploaded or enriched SBOM's value in every document ReARM produces: the merged SBOM export (JSON, CSV and Excel), the vulnerability report (VDR), TEA and the FDA package. CSV and Excel have no supplier column, so there only the licence column shows your value. The supplier is written with its name only; a url or contact the SBOM gave for another supplier is dropped. A supplier written by the **Supplier** half of **Bulk support assessment** counts as yours. A supplier that comes from an overlay rule is used only where the SBOM states no supplier. Below each field, **In this release's SBOM** shows what the release's own merged SBOM states for the component before your value applies, or "none". The raw SBOM download stays as uploaded, and Dependency-Track keeps reading the uploaded licence. The **Reason (audit only, never exported)** is not exported.
 
 ## Vendored components
 
 Below the list, **Software components without an identifier** lists the software nodes of the release's merged SBOM that have no purl or other identifier, for example source code copied into the product. Files, data, cryptographic assets, models and devices are not listed. Each row shows the name, the version and its state: not described, described, or described, assessed.
 
-- **Describe** opens a dialog titled "Describe" with the node's name and version. ReARM mints the identifier from the name and version (`pkg:generic/vendored/<name>@<version>`; the exported purl adds `?vendored=true`). Fill **Origin**, **Supplier**, **Licence (SPDX)** and **Description**, with a **Reason (audit only, never exported)**. **Copy from** copies the fields of an earlier version of the same name. From then on the export writes the node with that identifier and description.
+- **Describe** opens a dialog titled "Describe" with the node's name and version. ReARM mints the identifier from the name and version (`pkg:generic/vendored/<name>@<version>`; the exported purl adds `?vendored=true`). Fill **Origin**, **Supplier**, **Licence (SPDX)** and **Description**, with a **Reason (audit only, never exported)**. **Copy from** copies the fields of an earlier version of the same name. From then on the export writes the node with that identifier and description; a supplier, licence or description you save replaces the one the SBOM states. Below each of the three, **In this release's SBOM** shows what the SBOM states for the node.
 - **Attest**, once the node is described, opens **Record support attestation (vendored component)**, the same form as for one component.
 - **Remove description** makes the node unidentified again at the next export. It needs a reason. The node's support attestation is kept, and comes back if the node is described again.
 
@@ -73,12 +85,13 @@ A node whose name or version ReARM cannot use offers Describe disabled, with the
 
 ## Overlay rules
 
-An overlay rule writes a value to every component that matches it, now and when a later SBOM brings a new match. Rules have no screen yet: they are served by the user GraphQL API.
+An overlay rule writes a value to every component that matches it, now and when a later SBOM brings a new match. Rules are managed in Organization Settings, tab SBOM Rules (organization write; readers see them read-only), and through the user GraphQL API.
 
 - `createSbomOverlayRule(orgUuid, rule)`, `updateSbomOverlayRule(ruleUuid, version, rule)` and `setSbomOverlayRuleStatus(ruleUuid, version, status)` (`ACTIVE` or `DISABLED`) need organization write; `sbomOverlayRules(orgUuid)` lists them with organization read. A rule is never deleted, only disabled.
-- A rule's `field` is `SUPPLIER` (it sets `supplier`) or `SUPPORT` (it sets `levelOfSupport`, with `justification` required for `NO_LONGER_MAINTAINED` and `ABANDONED`, and an optional `endOfSupportUnknown`). The field cannot change after the rule is created.
+- A rule's `field` is `SUPPLIER` (it sets `supplier`), `CLASSIFICATION` (it sets `classification`, `DEV` or `RUNTIME`) or `SUPPORT` (it sets `levelOfSupport`, with `justification` required for `NO_LONGER_MAINTAINED` and `ABANDONED`, and an optional `endOfSupportUnknown`). The field cannot change after the rule is created.
 - The `matcher` selects components by exact equality on the stored purl, every version: `TYPE` (the purl type), `NAMESPACE` (type and namespace) or `NAME` (type, optional namespace, and name). When rules disagree, the higher `priority` wins, then the more specific matcher.
-- A rule is applied to matching components within about a minute. A supplier that a person entered outranks a rule's, field by field. A support rule never overwrites an attestation a person recorded: it writes only components whose support row it owns.
+- A rule is applied to matching components within about a minute. Use a SUPPLIER rule for a supplier across the organization; its supplier fills only components whose SBOM states none. The supplier sweep selects components in one release and writes a person's supplier on each of them for the whole organization, replacing the SBOM's. A supplier that a person entered outranks a rule's, field by field. The **Supplier** half of **Bulk support assessment** skips components that have a supplier from a rule. A support rule never overwrites an attestation a person recorded: it writes only components whose support row it owns.
+- A component classified DEV, by a person on the component or by a CLASSIFICATION rule, is left out of the release SBOM ReARM merges: the SBOM export in every media type unless the export includes such components (Include components classified Dev), and the SBOM of TEA publications and regulatory packages. The VDR, also a regulatory package's VDR part, and a single artifact's download still list it. If ReARM cannot read the classifications, nothing is left out and the server logs an error. A classification a person enters outranks a rule's.
 
 ## Hash justifications
 

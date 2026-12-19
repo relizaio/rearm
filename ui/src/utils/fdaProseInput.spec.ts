@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { proseDiff, proseBaselineFrom, FDA_PROSE_FIELDS } from './fdaProseInput'
+import { computed, reactive } from 'vue'
+import { proseDiff, proseBaselineFrom, proseDirty, reseedProse, FDA_PROSE_FIELDS } from './fdaProseInput'
 
 describe('proseDiff', () => {
     const empty = { fdaAssessmentNarrative: '', fdaPatchesMayCeaseStatement: '',
@@ -85,5 +86,71 @@ describe('proseBaselineFrom', () => {
         const resp = { fdaAssessmentNarrative: 'saved text' }
         const baseline = proseBaselineFrom(resp)
         expect(proseDiff(baseline, baseline)).toEqual({})
+    })
+})
+
+// FDAW-174 T-6c (F-2): the Save texts button reads proseDirty over the form and a REACTIVE baseline.
+describe('proseDirty (FDAW-174 T-6c)', () => {
+    const seed = { fdaAssessmentNarrative: 'n', fdaPatchesMayCeaseStatement: 'p', fdaRiskTransferProcessRef: 'r',
+        fdaRiskIncreasesNotice: 'i' }
+    it('equal -> false; one field changed -> true; a cleared field -> true', () => {
+        expect(proseDirty({ ...seed }, { ...seed })).toBe(false)
+        expect(proseDirty({ ...seed, fdaRiskTransferProcessRef: 'r2' }, { ...seed })).toBe(true)
+        expect(proseDirty({ ...seed, fdaRiskIncreasesNotice: '' }, { ...seed })).toBe(true)
+    })
+
+    it('as a computed over two reactive objects it is false again after a save that echoes the typed text', () => {
+        const current = reactive({ ...seed })
+        const baseline = reactive({ ...seed })
+        const dirty = computed(() => proseDirty(current, baseline))
+        expect(dirty.value).toBe(false)
+        current.fdaPatchesMayCeaseStatement = 'typed'
+        expect(dirty.value).toBe(true)
+        // the save's response echoes the text: both the form and the baseline take it
+        current.fdaPatchesMayCeaseStatement = 'typed'
+        baseline.fdaPatchesMayCeaseStatement = 'typed'
+        expect(dirty.value).toBe(false)
+    })
+
+    it('a plain (non-reactive) baseline would leave it stale: the case above fails without reactive()', () => {
+        const current = reactive({ ...seed })
+        const plain: Record<string, string> = { ...seed }
+        const dirty = computed(() => proseDirty(current, plain))
+        current.fdaPatchesMayCeaseStatement = 'typed'
+        expect(dirty.value).toBe(true)
+        plain.fdaPatchesMayCeaseStatement = 'typed'
+        expect(dirty.value).toBe(true)
+    })
+})
+
+// FDAW-174 T-6: loadOrgSettings, re-run after a General save, keeps unsaved text typed under Regulatory.
+describe('reseedProse (FDAW-174 T-6)', () => {
+    const base = { fdaAssessmentNarrative: 'n', fdaPatchesMayCeaseStatement: 'p', fdaRiskTransferProcessRef: 'r',
+        fdaRiskIncreasesNotice: 'i' }
+    const stored = { fdaAssessmentNarrative: 'N2', fdaPatchesMayCeaseStatement: 'P2', fdaRiskTransferProcessRef: 'R2',
+        fdaRiskIncreasesNotice: 'I2' }
+    it('a dirty field keeps its text and baseline; a clean field takes the stored text', () => {
+        const out = reseedProse({ ...base, fdaRiskTransferProcessRef: 'typed' }, base, stored)
+        expect(out.current.fdaRiskTransferProcessRef).toBe('typed')
+        expect(out.baseline.fdaRiskTransferProcessRef).toBe('r')
+        expect(out.current.fdaAssessmentNarrative).toBe('N2')
+        expect(out.baseline.fdaAssessmentNarrative).toBe('N2')
+        expect(out.current.fdaRiskIncreasesNotice).toBe('I2')
+    })
+
+    it('a cleared field (baseline text, current empty) is kept as dirty', () => {
+        const out = reseedProse({ ...base, fdaRiskIncreasesNotice: '' }, base, stored)
+        expect(out.current.fdaRiskIncreasesNotice).toBe('')
+        expect(out.baseline.fdaRiskIncreasesNotice).toBe('i')
+        expect(proseDiff(out.current, out.baseline)).toEqual({ fdaRiskIncreasesNotice: '' })
+    })
+
+    it('a first load (empty form, empty baseline) seeds every field from the stored settings, absent ones as empty', () => {
+        const out = reseedProse({}, {}, { fdaAssessmentNarrative: 'N2' })
+        for (const f of FDA_PROSE_FIELDS) {
+            expect(out.current[f]).toBe(f === 'fdaAssessmentNarrative' ? 'N2' : '')
+            expect(out.baseline[f]).toBe(out.current[f])
+        }
+        expect(reseedProse({}, {}, null).current.fdaAssessmentNarrative).toBe('')
     })
 })

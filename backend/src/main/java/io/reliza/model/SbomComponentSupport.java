@@ -26,9 +26,10 @@ import jakarta.persistence.Version;
  * {@code sweepStaleCanonicalQualifiers} against {@code CANONICAL_FORM_VERSION},
  * so keying a regulatory record on it would convert a detectable dangling uuid
  * into an attestation that silently stops matching its component -- the failure
- * mode that cannot be allowed here. {@link #getCanonicalPurl()} is kept on the
- * row as a recovery hint for a re-link pass that IS NOT YET WRITTEN; no code
- * reads it today, and it must not be treated as an identity.
+ * mode that cannot be allowed here. {@link #getCanonicalPurl()} is the row's
+ * component canonical at its last write; the overlay rule pass looks rows up by it,
+ * and it must not be treated as an identity. The canonical repoint carries a person's
+ * row to the new row itself ({@code CanonicalRelinkService}, FDAW-275).
  *
  * <p>There is deliberately NO {@code schemaVersion}: payload evolution is by additive
  * JSONB fields only. The {@code *Data} classes that carry one pair it with a read guard
@@ -36,7 +37,8 @@ import jakarta.persistence.Version;
  * that is declared but never read tells the next person to reshape the payload that
  * versioning is handled when it is not.
  *
- * <p>Written only through {@code SbomComponentService.applySupport}. The BOM
+ * <p>Written only through {@code SbomComponentService.applySupport} and, for a canonical
+ * re-link, {@code SbomComponentService.copySupportForRelink} (FDAW-275). The BOM
  * reconcile path never touches this table, so a reconcile cannot clobber an
  * attestation -- the two are physically separate rows.
  */

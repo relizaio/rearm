@@ -22,14 +22,17 @@ import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import io.reliza.common.LogSafe;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.model.AnalysisScope;
 import io.reliza.model.AnalysisState;
 import io.reliza.model.AssessmentSnapshot;
 import io.reliza.model.BranchData;
 import io.reliza.model.FindingType;
+import io.reliza.model.LocationType;
 import io.reliza.model.ReleaseData;
 import io.reliza.model.ResolvedFinding;
+import io.reliza.model.UncontrolledRisks;
 import io.reliza.model.VulnAnalysisData;
 import io.reliza.model.dto.ReleaseMetricsDto;
 import io.reliza.model.dto.ReleaseMetricsDto.FindingSourceDto;
@@ -123,10 +126,19 @@ public class FindingAssessmentResolver {
 
 	/** The eligible records of the documented release by analysis key (rule 3). A failed read throws (rule 8). */
 	public Map<String, Candidates> candidatesByKey(ReleaseData self) throws RelizaException {
+		return candidatesAt(placeOf(self));
+	}
+
+	/** The release's place (FDAW-227 3.8): its org, uuid, branch and the branch's component. A failed read throws. */
+	private Place placeOf(ReleaseData self) throws RelizaException {
 		BranchData branch = branchService.getBranchData(self.getBranch()).orElseThrow(
 				() -> new RelizaException("Branch not found for release: " + self.getBranch()));
-		List<VulnAnalysisData> rows = vulnAnalysisService.findAllVulnAnalysisAffectingRelease(self.getUuid());
-		return candidatesOf(rows, self.getOrg(), self.getUuid(), self.getBranch(), branch.getComponent());
+		return new Place(self.getOrg(), self.getUuid(), self.getBranch(), branch.getComponent());
+	}
+
+	private Map<String, Candidates> candidatesAt(Place place) throws RelizaException {
+		List<VulnAnalysisData> rows = vulnAnalysisService.findAllVulnAnalysisAffectingRelease(place.release());
+		return candidatesOf(rows, place.org(), place.release(), place.branch(), place.component());
 	}
 
 	/**
@@ -137,6 +149,13 @@ public class FindingAssessmentResolver {
 	public Map<UUID, Map<String, Candidates>> sourceCandidates(ReleaseData self, Collection<UUID> sourceReleases)
 			throws RelizaException {
 		Map<UUID, Map<String, Candidates>> out = new HashMap<>();
+		readSources(self, sourceReleases, out, new HashMap<>());
+		return out;
+	}
+
+	/** {@link #sourceCandidates}, also filling each kept source's place (FDAW-227 3.8 6b). */
+	private void readSources(ReleaseData self, Collection<UUID> sourceReleases, Map<UUID, Map<String, Candidates>> out,
+			Map<UUID, Place> places) throws RelizaException {
 		for (UUID s : new LinkedHashSet<>(sourceReleases)) {
 			if (null == s || s.equals(self.getUuid())) continue;
 			Optional<ReleaseData> source = sharedReleaseService.getReleaseData(s, self.getOrg());
@@ -145,9 +164,10 @@ public class FindingAssessmentResolver {
 						s, self.getUuid());
 				continue;
 			}
-			out.put(s, candidatesByKey(source.get()));
+			Place place = placeOf(source.get());
+			places.put(s, place);
+			out.put(s, candidatesAt(place));
 		}
-		return out;
 	}
 
 	/** Per key, narrow when present, else org: the one record that answers for this release alone. */
@@ -191,7 +211,7 @@ public class FindingAssessmentResolver {
 	}
 
 	/** 1 RELEASE, 2 BRANCH, 3 COMPONENT when the record's scopeUuid is this release's; 0 when not eligible. */
-	private static int rankOf(VulnAnalysisData r, UUID release, UUID branch, UUID component) {
+	static int rankOf(VulnAnalysisData r, UUID release, UUID branch, UUID component) {
 		if (null == r.getScope() || null == r.getScopeUuid()) return 0;
 		return switch (r.getScope()) {
 			case RELEASE -> r.getScopeUuid().equals(release) ? 1 : 0;
@@ -231,7 +251,7 @@ public class FindingAssessmentResolver {
 	}
 
 	/** Rules 2 and 4: the first record present in the walk, or null. */
-	private static VulnAnalysisData recordOf(VulnerabilityDto finding, UUID self, List<FindingSourceDto> sources,
+	static VulnAnalysisData recordOf(VulnerabilityDto finding, UUID self, List<FindingSourceDto> sources,
 			Map<String, Candidates> selfCandidates, Map<UUID, Map<String, Candidates>> bySourceRelease) {
 		if (StringUtils.isBlank(finding.purl())
 				|| StringUtils.isBlank(finding.vulnId())) {
@@ -253,6 +273,177 @@ public class FindingAssessmentResolver {
 			if (null != c && null != c.narrow()) return c.narrow();
 		}
 		return null == own ? null : own.org();
+	}
+
+	/**
+	 * The record that will answer for a line once {@code target} is written at its own scope (FDAW-211 / FDAW-175
+	 * 3.2 step 7, F-7): rule 4's walk ({@link #recordOf}) over {@link #withTarget} of the release's candidates
+	 * (FDAW-227 3.8 moved the slot rule there). The release VEX import's preview reads it to tell whether a narrower
+	 * record keeps answering. {@code target} must carry the finding's key, scope and scope uuid.
+	 */
+	static VulnAnalysisData answeringRecordAfter(VulnerabilityDto finding, Place self, List<FindingSourceDto> sources,
+			Map<String, Candidates> selfCandidates, Map<UUID, Map<String, Candidates>> bySourceRelease,
+			VulnAnalysisData target) {
+		String key = ReleaseService.computeAnalysisKey(finding.purl(), finding.vulnId());
+		return recordOf(finding, self.release(), sources, withTarget(selfCandidates, key, target, self),
+				bySourceRelease);
+	}
+
+	/** A release's place: what {@link #rankOf} needs (FDAW-227 3.8). */
+	public record Place(UUID org, UUID release, UUID branch, UUID component) {}
+
+	/** At most this many releases a 6b target covers (its branch's or component's releases); past it, 6b answers true. */
+	public static final int MAX_SHADOW_COVERED = 500;
+
+	/** At most this many releases 6b checks (covered releases listing the finding, and their products); past it, true. */
+	public static final int MAX_SHADOW_PROBES = 200;
+
+	/**
+	 * The candidates with {@code target} written at its slot for {@code place} (FDAW-227 3.8, pure): an ORG target of
+	 * place's org takes the ORG slot; a narrow target eligible for place ({@link #rankOf} above 0) takes the narrow
+	 * slot when it is narrower than, or at the slot of, the held narrow record; otherwise the map is returned
+	 * unchanged. A copy; the argument is not changed.
+	 */
+	static Map<String, Candidates> withTarget(Map<String, Candidates> candidates, String key, VulnAnalysisData target,
+			Place place) {
+		Map<String, Candidates> out = new HashMap<>(candidates);
+		Candidates own = candidates.get(key);
+		VulnAnalysisData narrow = null == own ? null : own.narrow();
+		VulnAnalysisData org = null == own ? null : own.org();
+		if (AnalysisScope.ORG == target.getScope()) {
+			if (null == place.org() || !place.org().equals(target.getOrg())) return out;
+			org = target;
+		} else {
+			if (0 == rankOf(target, place.release(), place.branch(), place.component())) return out;
+			if (null != narrow && scopeRank(target.getScope()) > scopeRank(narrow.getScope())) return out;
+			narrow = target;
+		}
+		out.put(key, new Candidates(narrow, org));
+		return out;
+	}
+
+	/**
+	 * FDAW-227 3.8 6b for one finding of one release, pure: true when a line of the finding is an uncontrolled risk
+	 * now ({@link UncontrolledRisks#isUncontrolled} over {@link #resolveOne}'s line) and {@code target} would answer
+	 * that line once written at its slot ({@link #recordOf} over {@link #withTarget} of the release's candidates and
+	 * of each kept source's). False for a target that {@link UncontrolledRisks#isUncontrolledRecord} holds for (it
+	 * would keep the line an uncontrolled risk). FDAW-250 round 1 (T-2): the state alone no longer decides; an
+	 * EXPLOITABLE target without NOT_ACCEPTABLE is checked like any other.
+	 */
+	static boolean hidesUncontrolled(VulnerabilityDto finding, Place self, Map<String, Candidates> selfCandidates,
+			Map<UUID, Place> sourcePlaces, Map<UUID, Map<String, Candidates>> bySourceRelease, VulnAnalysisData target) {
+		if (UncontrolledRisks.isUncontrolledRecord(target)) return false;
+		if (StringUtils.isBlank(finding.purl()) || StringUtils.isBlank(finding.vulnId())) return false;
+		String key = ReleaseService.computeAnalysisKey(finding.purl(), finding.vulnId());
+		Map<String, Candidates> selfWith = withTarget(selfCandidates, key, target, self);
+		Map<UUID, Map<String, Candidates>> bySourceWith = new HashMap<>();
+		for (Map.Entry<UUID, Map<String, Candidates>> e : bySourceRelease.entrySet()) {
+			Place p = null == sourcePlaces ? null : sourcePlaces.get(e.getKey());
+			bySourceWith.put(e.getKey(), null == p ? e.getValue() : withTarget(e.getValue(), key, target, p));
+		}
+		for (ResolvedFinding line : resolveOne(finding, self.release(), selfCandidates, bySourceRelease, null)) {
+			if (!UncontrolledRisks.isUncontrolled(line)) continue;
+			if (target == recordOf(finding, self.release(), line.sources(), selfWith, bySourceWith)) return true;
+		}
+		return false;
+	}
+
+	/**
+	 * FDAW-227 3.8 6b for an import: whether writing a record in {@code state} at ({@code scope}, {@code scopeUuid})
+	 * for the key would hide an uncontrolled risk of any release of {@code org} that lists the finding now. Steps 1
+	 * and 2 are {@link UncontrolledRisks#uncontrolledElsewhere} (no read when it answers false). Fails closed (true)
+	 * on a read failure or past {@link #MAX_SHADOW_COVERED} / {@link #MAX_SHADOW_PROBES}.
+	 */
+	public boolean wouldHideUncontrolledRisk(UUID org, String location, String findingId, AnalysisScope scope,
+			UUID scopeUuid, AnalysisState state, List<VulnAnalysisData> keyRows) {
+		if (!UncontrolledRisks.uncontrolledElsewhere(org, scope, scopeUuid, state, keyRows)) return false;
+		String key = ReleaseService.computeAnalysisKey(location, findingId);
+		UUID reading = scopeUuid;
+		try {
+			List<ReleaseData> covered;
+			switch (scope) {
+				case RELEASE -> {
+					Optional<ReleaseData> rd = sharedReleaseService.getReleaseData(scopeUuid);
+					if (rd.isEmpty()) return true;
+					covered = List.of(rd.get());
+				}
+				case BRANCH -> covered = sharedReleaseService.listReleaseDataOfBranch(scopeUuid, MAX_SHADOW_COVERED + 1,
+						false);
+				case COMPONENT -> covered = sharedReleaseService.listReleaseDatasOfComponent(scopeUuid,
+						MAX_SHADOW_COVERED + 1, 0);
+				default -> {
+					return false;
+				}
+			}
+			if (covered.size() > MAX_SHADOW_COVERED) return true;
+			Map<UUID, ReleaseData> toCheck = new LinkedHashMap<>();
+			for (ReleaseData rd : covered) {
+				if (org.equals(rd.getOrg()) && listsKey(rd, key)) toCheck.put(rd.getUuid(), rd);
+			}
+			if (toCheck.size() > MAX_SHADOW_PROBES) return true;
+			Set<UUID> visited = new java.util.HashSet<>();
+			for (ReleaseData rd : List.copyOf(toCheck.values())) {
+				reading = rd.getUuid();
+				for (ReleaseData product : sharedReleaseService.locateAllProductsOfRelease(rd, visited, org)) {
+					if (org.equals(product.getOrg()) && listsKey(product, key)) {
+						toCheck.putIfAbsent(product.getUuid(), product);
+						if (toCheck.size() > MAX_SHADOW_PROBES) return true;
+					}
+				}
+			}
+			VulnAnalysisData target = VulnAnalysisData.createVulnAnalysisData(org, location, null, LocationType.PURL,
+					findingId, null, FindingType.VULNERABILITY, scope, scopeUuid, null, null, null, state, null, null,
+					null);
+			// FDAW-250 round 1 (T-2): the conclusion the write would leave on the record (kept, or none on a create)
+			target.setResidualRiskAcceptability(UncontrolledRisks.conclusionAt(org, scope, scopeUuid, keyRows));
+			for (ReleaseData rd : toCheck.values()) {
+				reading = rd.getUuid();
+				List<VulnerabilityDto> findings = rd.getMetrics().getVulnerabilityDetails().stream()
+						.filter(f -> keyOf(f).equals(key)).toList();
+				Set<UUID> sources = new LinkedHashSet<>();
+				for (VulnerabilityDto f : findings) {
+					if (null != f.sources()) f.sources().forEach(src -> sources.add(src.release()));
+				}
+				Place self = placeOf(rd);
+				Map<String, Candidates> selfCandidates = candidatesAt(self);
+				Map<UUID, Map<String, Candidates>> bySource = new HashMap<>();
+				Map<UUID, Place> places = new HashMap<>();
+				readSources(rd, sources, bySource, places);
+				for (VulnerabilityDto f : findings) {
+					if (hidesUncontrolled(f, self, selfCandidates, places, bySource, target)) return true;
+				}
+			}
+			return false;
+		} catch (RelizaException | RuntimeException e) {
+			// FDAW-250 round 2 (security F-2): document values only through LogSafe.text, never a throwable
+			log.warn("Uncontrolled risk check of {} could not read release {}; the statement is staged: {}",
+					LogSafe.text(key), reading, LogSafe.text(e.getMessage()));
+			return true;
+		}
+	}
+
+	/** Whether the release's stored findings hold the key. */
+	private static boolean listsKey(ReleaseData rd, String key) {
+		ReleaseMetricsDto metrics = rd.getMetrics();
+		if (null == metrics || null == metrics.getVulnerabilityDetails()) return false;
+		return metrics.getVulnerabilityDetails().stream().anyMatch(f -> keyOf(f).equals(key));
+	}
+
+	/** The analysis key of a finding, or "" for one without a purl or an id (rule 2). */
+	private static String keyOf(VulnerabilityDto f) {
+		if (null == f || StringUtils.isBlank(f.purl()) || StringUtils.isBlank(f.vulnId())) return "";
+		return ReleaseService.computeAnalysisKey(f.purl(), f.vulnId());
+	}
+
+	/** RELEASE 1, BRANCH 2, COMPONENT 3, anything else after them. */
+	private static int scopeRank(AnalysisScope scope) {
+		if (null == scope) return 4;
+		return switch (scope) {
+			case RELEASE -> 1;
+			case BRANCH -> 2;
+			case COMPONENT -> 3;
+			case ORG, RESOURCE_GROUP -> 4;
+		};
 	}
 
 	/** Rule 6: the state the VDR prints in analysis.state, or null when it prints no state. */

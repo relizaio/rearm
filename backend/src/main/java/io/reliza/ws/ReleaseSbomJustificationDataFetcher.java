@@ -45,6 +45,9 @@ import io.reliza.service.ReleaseSbomJustificationService.WriteResult;
 import io.reliza.service.SbomComponentService;
 import io.reliza.service.SharedReleaseService;
 import io.reliza.service.UserService;
+import io.reliza.service.registryhash.RegistryHashKey;
+import io.reliza.service.registryhash.RegistryHashService;
+import io.reliza.service.registryhash.RegistryHashTexts;
 
 /**
  * Hash justifications per release SBOM identity head (FDAW-14 3.3, 3.8). Every verb runs in the fixed
@@ -69,6 +72,9 @@ public class ReleaseSbomJustificationDataFetcher {
 
 	@Autowired
 	private UserService userService;
+
+	@Autowired
+	private RegistryHashService registryHashService;
 
 	// ------------------------------------------------------------------ mutations
 
@@ -128,6 +134,27 @@ public class ReleaseSbomJustificationDataFetcher {
 		return toJustificationsDto(r.row(), r.skippedKeys());
 	}
 
+	/**
+	 * FDAW-168 3.7: queues the eligible hashless nodes of the head's latest version for a package registry lookup
+	 * and re-queues their NOT_FOUND and FAILED rows; FOUND, AMBIGUOUS, TOO_LARGE and MISMATCH stay as they are.
+	 * COMPONENT WRITE on the head ({@code writableHead}); refused while either switch is off. Waits for no fetch.
+	 */
+	@PreAuthorize("isAuthenticated()")
+	@DgsData(parentType = "Mutation", field = "lookUpRegistryHashes")
+	public List<Map<String, Object>> lookUpRegistryHashes(@InputArgument("releaseSbom") UUID releaseSbom)
+			throws RelizaException {
+		Head head = releaseSbomJustificationService.writableHead(releaseSbom, caller());
+		if (!registryHashService.enabledFor(head.org())) throw new RelizaException(RegistryHashTexts.NOT_AVAILABLE);
+		HashlessKeys doc = releaseSbomJustificationService.hashlessKeys(head.head());
+		List<RegistryHashKey> keys = new ArrayList<>();
+		doc.hashless().values().forEach(n -> {
+			if (null != n.registryKey()) RegistryHashKey.parse(n.registryKey()).ifPresent(keys::add);
+		});
+		registryHashService.enqueue(keys);
+		registryHashService.requeue(keys.stream().map(RegistryHashKey::lookupKey).toList());
+		return hashlessDtos(head, doc);
+	}
+
 	// ------------------------------------------------------------------ queries
 
 	/** The identity heads of a release (A1), RELEASE READ, each with its latest version's hashless count. */
@@ -159,8 +186,19 @@ public class ReleaseSbomJustificationDataFetcher {
 			throws RelizaException {
 		Head head = releaseSbomJustificationService.readableHead(releaseSbom, caller());
 		HashlessKeys doc = releaseSbomJustificationService.hashlessKeys(head.head());
+		return hashlessDtos(head, doc);
+	}
+
+	/**
+	 * The hashless components of {@code doc} as {@code ReleaseSbomHashlessComponent}s, each with its justification
+	 * and (FDAW-168) its package registry lookup; also the answer of {@code lookUpRegistryHashes}.
+	 */
+	List<Map<String, Object>> hashlessDtos(Head head, HashlessKeys doc) {
 		Map<String, JustifiedUnknown> hashes = releaseSbomJustificationService.current(head).getRecordData().hashes();
 		Map<UUID, String> names = names(hashes.values());
+		Map<String, String> registryKeys = new LinkedHashMap<>();
+		doc.hashless().values().forEach(n -> registryKeys.put(n.key(), n.registryKey()));
+		Map<String, Map<String, Object>> lookups = registryHashService.lookups(head.org(), registryKeys);
 		List<Map<String, Object>> out = new ArrayList<>();
 		doc.hashless().values().forEach(n -> {
 			Map<String, Object> dto = new LinkedHashMap<>();
@@ -169,6 +207,7 @@ public class ReleaseSbomJustificationDataFetcher {
 			dto.put("version", n.version());
 			dto.put("justification", SbomComponentDataFetcher.toUnknownDto(hashes.get(n.key()),
 					JustifiedUnknownField.HASH, names));
+			dto.put("registryHash", lookups.get(n.key()));
 			out.add(dto);
 		});
 		return out;

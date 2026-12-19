@@ -93,7 +93,9 @@ describe('the pages that show their own error leave a seat refusal to the dialog
         const { fileURLToPath } = await import('node:url')
         const client = readFileSync(fileURLToPath(new URL('./graphql.ts', import.meta.url)), 'utf8')
         expect(client).toMatch(/const seatRefusalLink = new ErrorLink\(onSeatRefusalError\)/)
-        expect(client).toMatch(/link: {2}headerMiddleware\.concat\(seatRefusalLink\)\.concat\(uploadLink\)/)
+        // FDAW-176: the auth links (token refresh, HTTP 401 -> session dialog) come first; the seat
+        // refusal handler still sits right before the HTTP link.
+        expect(client).toMatch(/link: authHeaderLink\.concat\(sessionExpiryLink\)\.concat\(seatRefusalLink\)\.concat\(uploadLink\)/)
     })
 })
 

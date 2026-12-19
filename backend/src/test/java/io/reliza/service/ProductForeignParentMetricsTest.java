@@ -34,7 +34,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 
 import io.reliza.common.Utils;
@@ -46,7 +45,6 @@ import io.reliza.model.dto.ReleaseMetricsDto.VulnerabilitySeverity;
 import io.reliza.repositories.ReleaseRepository;
 import io.reliza.repositories.ReleaseRepository.MetricsComputeCandidate;
 import io.reliza.ws.App;
-import io.reliza.ws.SchedulingConfig;
 import io.reliza.ws.oss.TestInitializer;
 
 /**
@@ -63,7 +61,6 @@ import io.reliza.ws.oss.TestInitializer;
  */
 @ExtendWith(SpringExtension.class)
 @SpringBootTest(classes = {App.class})
-@TestPropertySource(properties = SchedulingConfig.SCHEDULING_ENABLED_PROPERTY + "=false")
 public class ProductForeignParentMetricsTest {
 
 	@Autowired private ReleaseRepository releaseRepository;

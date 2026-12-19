@@ -35,6 +35,7 @@ import io.reliza.model.DisplayedVersion;
 import io.reliza.model.DeviceSupportRisk;
 import io.reliza.model.JustifiedUnknown;
 import io.reliza.model.JustifiedUnknownReason;
+import io.reliza.model.RegistryHashData;
 import io.reliza.model.SbomComponent;
 import io.reliza.model.SupportData;
 import io.reliza.model.SupportMilestoneFact;
@@ -43,6 +44,7 @@ import io.reliza.model.SupportParty;
 import io.reliza.model.SupportSource;
 import io.reliza.model.SupportState;
 import io.reliza.model.SupportStatus;
+import io.reliza.service.registryhash.RegistryHashFacts;
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -170,6 +172,23 @@ public final class SupportBomInjector {
 	/** See {@link #PROP_JUSTIFIED_END_OF_SUPPORT}: the hash's justification, same rules. */
 	public static final String PROP_JUSTIFIED_HASH = "reliza:support:justifiedUnknown:hash";
 	/**
+	 * FDAW-168 3.6 (built as FDAW-208): on a node whose {@code hashes} ReARM added from a package registry, the value
+	 * {@link #HASH_ORIGIN_PACKAGE_REGISTRY}: every entry of the node's {@code hashes} was added by ReARM and was not in
+	 * the SBOM the build produced. A node carrying it loses its {@code hashes} with the mark in every sweep
+	 * ({@link #stripReservedEverywhere}), so a registry hash never leaves without its mark.
+	 */
+	public static final String PROP_HASH_ORIGIN = "reliza:support:hashOrigin";
+	/** The value of {@link #PROP_HASH_ORIGIN}. */
+	public static final String HASH_ORIGIN_PACKAGE_REGISTRY = "PACKAGE_REGISTRY";
+	/** Beside {@link #PROP_HASH_ORIGIN}: {@code npm}, {@code pypi} or {@code maven-central}. */
+	public static final String PROP_HASH_REGISTRY = "reliza:support:hashRegistry";
+	/** Beside {@link #PROP_HASH_ORIGIN}, only when a configured mirror served the file: {@code true}. No URL is written. */
+	public static final String PROP_HASH_MIRROR = "reliza:support:hashMirror";
+	/** Beside {@link #PROP_HASH_ORIGIN}: the name of the file the hashes are of. */
+	public static final String PROP_HASH_FILE = "reliza:support:hashFile";
+	/** Beside {@link #PROP_HASH_ORIGIN}: when ReARM downloaded and checked the file, RFC 3339 UTC. */
+	public static final String PROP_HASH_FETCHED_AT = "reliza:support:hashFetchedAt";
+	/**
 	 * How many component nodes of a disclosed document carry {@link #PROP_SELF} (SCORE-58
 	 * ADR-8). Same stamping rule as {@link #PROP_UNIDENTIFIED}; a self node is in neither other
 	 * count.
@@ -223,13 +242,13 @@ public final class SupportBomInjector {
 	 * many (SCORE-11, design ADR-5): written at merge time into {@code metadata.properties} when
 	 * the export asked for {@code excludeFileComponents}.
 	 */
-	static final String FILE_COMPONENTS_EXCLUDED_PROPERTY = "reliza:export:fileComponentsExcluded";
+	public static final String FILE_COMPONENTS_EXCLUDED_PROPERTY = "reliza:export:fileComponentsExcluded";
 	/**
 	 * rebom's record on a merged release BOM that dependency references resolving to no
 	 * component or service were dropped from it, and how many (SCORE-14, design ADR-3): written
 	 * at merge time into {@code metadata.properties}, only when something was dropped.
 	 */
-	static final String DANGLING_REFS_DROPPED_PROPERTY = "reliza:export:danglingRefsDropped";
+	public static final String DANGLING_REFS_DROPPED_PROPERTY = "reliza:export:danglingRefsDropped";
 	/**
 	 * rebom's marker on a component of a merged product BOM that stands for a component release
 	 * ReARM holds no SBOM for (SCORE-15, design ADR-3): its value says why, and the document's
@@ -242,13 +261,13 @@ public final class SupportBomInjector {
 	 * ADR-1): one entry per distinct dropped expression, the value the expression as the input
 	 * listed it.
 	 */
-	static final String DROPPED_LICENSE_PROPERTY = "reliza:license:dropped";
+	public static final String DROPPED_LICENSE_PROPERTY = "reliza:license:dropped";
 	/**
 	 * rebom's record on the root of a merged release BOM of an uploaded root that described the
 	 * release itself and was folded into it (SCORE-57, design ADR-5): one entry per folded root,
 	 * the value that root's bom-ref.
 	 */
-	static final String FOLDED_ROOT_PROPERTY = "reliza:export:foldedRoot";
+	public static final String FOLDED_ROOT_PROPERTY = "reliza:export:foldedRoot";
 	/**
 	 * rebom's record on the root of a merged release BOM whose merge made top-level components that no
 	 * dependency entry named direct dependencies of that root: their number, as a decimal string (FDAW-160
@@ -271,22 +290,22 @@ public final class SupportBomInjector {
 	 * {@link #SBOM_MISSING_PROPERTY} (SCORE-15, design ADR-3): written at merge time into
 	 * {@code metadata.properties}, only when there is one.
 	 */
-	static final String COMPONENTS_WITHOUT_SBOM_PROPERTY = "reliza:export:componentsWithoutSbom";
+	public static final String COMPONENTS_WITHOUT_SBOM_PROPERTY = "reliza:export:componentsWithoutSbom";
 	/**
 	 * rebom's records on every merged release and product BOM of what the default merge left out,
 	 * removed or added (FDAW-6, design 3.3): written by its last pass into {@code metadata.properties},
 	 * always, {@code "0"} included, each this merge's count plus what its inputs recorded. Components
 	 * the generator marked as development, test or build tools that were left out.
 	 */
-	static final String DEV_COMPONENTS_EXCLUDED_PROPERTY = "reliza:export:devComponentsExcluded";
+	public static final String DEV_COMPONENTS_EXCLUDED_PROPERTY = "reliza:export:devComponentsExcluded";
 	/** See {@link #DEV_COMPONENTS_EXCLUDED_PROPERTY}: components with {@code scope: excluded} that were left out. */
-	static final String EXCLUDED_SCOPE_DROPPED_PROPERTY = "reliza:export:excludedScopeDropped";
+	public static final String EXCLUDED_SCOPE_DROPPED_PROPERTY = "reliza:export:excludedScopeDropped";
 	/** See {@link #DEV_COMPONENTS_EXCLUDED_PROPERTY}: personal-data properties and fields (maintainer e-mails, npm handles) removed or edited. */
-	static final String PERSONAL_DATA_STRIPPED_PROPERTY = "reliza:export:personalDataStripped";
+	public static final String PERSONAL_DATA_STRIPPED_PROPERTY = "reliza:export:personalDataStripped";
 	/** See {@link #DEV_COMPONENTS_EXCLUDED_PROPERTY}: local build paths and {@code file:} references removed. */
-	static final String LOCAL_PATHS_STRIPPED_PROPERTY = "reliza:export:localPathsStripped";
+	public static final String LOCAL_PATHS_STRIPPED_PROPERTY = "reliza:export:localPathsStripped";
 	/** See {@link #DEV_COMPONENTS_EXCLUDED_PROPERTY}: URL fields whose credential userinfo was removed. */
-	static final String CREDENTIALS_STRIPPED_PROPERTY = "reliza:export:credentialsStripped";
+	public static final String CREDENTIALS_STRIPPED_PROPERTY = "reliza:export:credentialsStripped";
 	/** See {@link #DEV_COMPONENTS_EXCLUDED_PROPERTY}: top-level components in no dependency entry, linked under the root. */
 	public static final String ORPHAN_COMPONENTS_LINKED_PROPERTY = "reliza:export:orphanComponentsLinked";
 	/**
@@ -294,7 +313,7 @@ public final class SupportBomInjector {
 	 * nested components) that a profile with componentScope RUNTIME_ONLY left out (FDAW-19); written
 	 * only by a merge that ran that pass.
 	 */
-	static final String OPTIONAL_SCOPE_DROPPED_PROPERTY = "reliza:export:optionalScopeDropped";
+	public static final String OPTIONAL_SCOPE_DROPPED_PROPERTY = "reliza:export:optionalScopeDropped";
 	/**
 	 * The seven records of {@link #DEV_COMPONENTS_EXCLUDED_PROPERTY}, in the order rebom writes them,
 	 * {@link #OPTIONAL_SCOPE_DROPPED_PROPERTY} last (FDAW-19). A merge writes the record of a pass only
@@ -303,6 +322,24 @@ public final class SupportBomInjector {
 	static final List<String> MERGE_COUNT_PROPERTIES = List.of(DEV_COMPONENTS_EXCLUDED_PROPERTY,
 			EXCLUDED_SCOPE_DROPPED_PROPERTY, PERSONAL_DATA_STRIPPED_PROPERTY, LOCAL_PATHS_STRIPPED_PROPERTY,
 			CREDENTIALS_STRIPPED_PROPERTY, ORPHAN_COMPONENTS_LINKED_PROPERTY, OPTIONAL_SCOPE_DROPPED_PROPERTY);
+	/**
+	 * ReARM's record, written at the export seam into {@code metadata.properties} by
+	 * {@link OverlayClassificationExclusion} (FDAW-20 3.8 item 5), of how many nodes (with their nested components)
+	 * were left out because the organization classified them as development tools; absent when none was. A
+	 * document record ({@link #DOCUMENT_RECORD_PROPERTIES}), and removed from every node but
+	 * {@code metadata.properties} on every egress ({@link #stripMergeCountCopies}); not one of rebom's
+	 * {@link #MERGE_COUNT_PROPERTIES}.
+	 */
+	public static final String DEV_CLASSIFIED_EXCLUDED_PROPERTY = "reliza:export:devClassifiedExcluded";
+	/**
+	 * ReARM's record, written at the export seam into {@code metadata.properties} by
+	 * {@link OverlayClassificationExclusion#include} (FDAW-280 3.3) when the release SBOM export asked to list the
+	 * components the organization classified as development tools: how many nodes (with their nested components) the
+	 * document lists although DEV; absent when none. Never beside {@link #DEV_CLASSIFIED_EXCLUDED_PROPERTY}. A document
+	 * record ({@link #DOCUMENT_RECORD_PROPERTIES}), and removed from every node but {@code metadata.properties} on every
+	 * egress ({@link #stripMergeCountCopies}).
+	 */
+	public static final String DEV_CLASSIFIED_INCLUDED_PROPERTY = "reliza:export:devClassifiedIncluded";
 	/**
 	 * ReARM's statement, inside the signed payload of a merged JSON export, that the served
 	 * document carries a root signature ({@code "true"}) or not ({@code "false"}); written last on
@@ -381,7 +418,7 @@ public final class SupportBomInjector {
 			FILE_COMPONENTS_EXCLUDED_PROPERTY, DANGLING_REFS_DROPPED_PROPERTY, SBOM_MISSING_PROPERTY,
 			COMPONENTS_WITHOUT_SBOM_PROPERTY, DROPPED_LICENSE_PROPERTY, FOLDED_ROOT_PROPERTY,
 			DEPENDENCIES_INFERRED_PROPERTY, SIGNED_PROPERTY, UNSIGNED_REASON_PROPERTY, SIGNATURE_KEY_ID_PROPERTY,
-			DisplayedVersion.PROPERTY),
+			DisplayedVersion.PROPERTY, DEV_CLASSIFIED_EXCLUDED_PROPERTY, DEV_CLASSIFIED_INCLUDED_PROPERTY),
 			MERGE_COUNT_PROPERTIES.stream())
 			.collect(Collectors.toUnmodifiableSet());
 	/**
@@ -693,11 +730,28 @@ public final class SupportBomInjector {
 	public static JsonNode inject(JsonNode bom, Map<String, ComponentSupportFacts> factsByKey, LocalDate asOf,
 			DeviceLifecycle device, DeclarationContext declarationContext,
 			Map<String, JustifiedUnknownReason> hashJustificationsByKey) {
+		return inject(bom, factsByKey, asOf, device, declarationContext, hashJustificationsByKey,
+				RegistryHashFacts.none());
+	}
+
+	/**
+	 * As above, additionally writing a package registry hash (FDAW-168 3.6, built as FDAW-208) on every node of
+	 * {@code components[]} at any depth and of the root's children that is hashless after the sweep, is not the
+	 * organization's own entry ({@link #PROP_SELF}) and whose {@code RegistryHashKey.of} key, with the facts' skip
+	 * patterns and hosts, has a FOUND fact: {@code hashes} = the fact's entries, then {@link #PROP_HASH_ORIGIN},
+	 * {@link #PROP_HASH_REGISTRY}, {@link #PROP_HASH_MIRROR} (only through a mirror), {@link #PROP_HASH_FILE} and
+	 * {@link #PROP_HASH_FETCHED_AT}. Such a node then has a hash, so no {@link #PROP_JUSTIFIED_HASH} is written on it.
+	 * {@code metadata.component} itself never gets one. An empty {@code registryHashes} writes nothing.
+	 */
+	public static JsonNode inject(JsonNode bom, Map<String, ComponentSupportFacts> factsByKey, LocalDate asOf,
+			DeviceLifecycle device, DeclarationContext declarationContext,
+			Map<String, JustifiedUnknownReason> hashJustificationsByKey, RegistryHashFacts registryHashes) {
 		if (bom == null || !bom.isObject() || factsByKey == null) {
 			return bom;
 		}
 		Map<String, JustifiedUnknownReason> hashCodes =
 				null == hashJustificationsByKey ? Map.of() : hashJustificationsByKey;
+		RegistryHashFacts registry = null == registryHashes ? RegistryHashFacts.none() : registryHashes;
 		// reliza:support:* and reliza:device:* are server-owned namespaces. Strip EVERY occurrence
 		// anywhere in the tree BEFORE we write our own -- not just the component array but pedigree,
 		// services, metadata.tools.components, vulnerabilities, etc. -- so an uploader cannot spoof
@@ -708,7 +762,7 @@ public final class SupportBomInjector {
 		stripInboundDeclarations((ObjectNode) bom);
 		stripInboundSignature((ObjectNode) bom);
 		stripAssignedBomRefs(bom);
-		injectInto(bom.get("components"), factsByKey, asOf, device, hashCodes);
+		injectInto(bom.get("components"), factsByKey, asOf, device, hashCodes, registry);
 		// metadata.component is the root self-component (injected too if matched). The
 		// document-level disclosure marker is ALWAYS stamped so the download is labelled
 		// non-attested current-state -- creating metadata if the BOM somehow lacks it.
@@ -718,8 +772,9 @@ public final class SupportBomInjector {
 			metaObj = (ObjectNode) metadata;
 			JsonNode root = metaObj.get("component");
 			if (root != null && root.isObject()) {
-				applyToComponent((ObjectNode) root, factsByKey, asOf, device, hashCodes);
-				injectInto(root.get("components"), factsByKey, asOf, device, hashCodes);
+				// the root is the release itself: never a registry hash (FDAW-168 3.6 step 1)
+				applyToComponent((ObjectNode) root, factsByKey, asOf, device, hashCodes, RegistryHashFacts.none());
+				injectInto(root.get("components"), factsByKey, asOf, device, hashCodes, registry);
 			}
 		} else {
 			metaObj = ((ObjectNode) bom).putObject("metadata");
@@ -839,14 +894,18 @@ public final class SupportBomInjector {
 	}
 
 	/**
-	 * Remove every copy of the seven {@link #MERGE_COUNT_PROPERTIES} from every node but the document's
-	 * own {@code metadata.properties} (FDAW-6 T17): rebom writes them there and nowhere else, so a copy on
+	 * Remove every copy of the seven {@link #MERGE_COUNT_PROPERTIES}, of
+	 * {@link #DEV_CLASSIFIED_EXCLUDED_PROPERTY} (FDAW-20 3.8) and of {@link #DEV_CLASSIFIED_INCLUDED_PROPERTY}
+	 * (FDAW-280) from every node but the document's
+	 * own {@code metadata.properties} (FDAW-6 T17): rebom (or the seam) writes them there and nowhere else, so a copy on
 	 * a component, a service, the root or a tool arrived in an uploaded document and would otherwise be
 	 * served as a record of the merge. Not in {@link #isReservedNamespace}: that sweep runs document wide
 	 * and would take rebom's own records with it.
 	 */
 	private static void stripMergeCountCopies(JsonNode bom) {
-		Set<String> names = Set.copyOf(MERGE_COUNT_PROPERTIES);
+		Set<String> names = Stream.concat(MERGE_COUNT_PROPERTIES.stream(),
+				Stream.of(DEV_CLASSIFIED_EXCLUDED_PROPERTY, DEV_CLASSIFIED_INCLUDED_PROPERTY))
+				.collect(Collectors.toUnmodifiableSet());
 		for (Map.Entry<String, JsonNode> field : bom.properties()) {
 			if (!"metadata".equals(field.getKey())) {
 				stripPropertiesNamedEverywhere(field.getValue(), names);
@@ -1210,6 +1269,43 @@ public final class SupportBomInjector {
 	 * {@link #inject} walks, so Layer A and Layer B cannot end up describing different sets
 	 * of components.
 	 */
+	/**
+	 * The component nodes of {@code bom} the injector walks (FDAW-21 3.3): {@code components} with their nested
+	 * components, then {@code metadata.component} and its nested components; empty for a bom that is not an object.
+	 */
+	public static List<ObjectNode> componentNodesOf(JsonNode bom) {
+		return null == bom || !bom.isObject() ? List.of() : collectComponentNodes((ObjectNode) bom);
+	}
+
+	/** How many entries of a node record a document holds, and on how many nodes (FDAW-21 3.2 rows 12 and 13). */
+	public record NodeRecords(int entries, int nodes) {}
+
+	/**
+	 * The entries of the node record {@code property} over the nodes {@link #componentNodesOf} walks (FDAW-21 3.2,
+	 * F-12): {@code entries} counts the {@code properties} entries named {@code property} whose value is a string, and
+	 * {@code nodes} the nodes that hold at least one. A bom that is not an object reads (0, 0).
+	 */
+	public static NodeRecords nodeRecordsOf(JsonNode bom, String property) {
+		int entries = 0;
+		int nodes = 0;
+		for (ObjectNode node : componentNodesOf(bom)) {
+			JsonNode props = node.get("properties");
+			if (null == props || !props.isArray()) continue;
+			int here = 0;
+			for (JsonNode p : props) {
+				JsonNode name = p.get("name");
+				JsonNode value = p.get("value");
+				if (null != name && name.isTextual() && property.equals(name.asText()) && null != value
+						&& value.isTextual()) {
+					here++;
+				}
+			}
+			entries += here;
+			if (here > 0) nodes++;
+		}
+		return new NodeRecords(entries, nodes);
+	}
+
 	private static List<ObjectNode> collectComponentNodes(ObjectNode bom) {
 		List<ObjectNode> out = new ArrayList<>();
 		collectComponentNodes(bom.get("components"), out);
@@ -1254,7 +1350,29 @@ public final class SupportBomInjector {
 	 * just on the primary component surface.
 	 */
 	private static void stripReservedEverywhere(JsonNode node) {
+		stripRegistryHashesEverywhere(node);
 		stripPropertiesEverywhere(node, SupportBomInjector::isReservedNamespace);
+	}
+
+	/**
+	 * FDAW-168 3.6, re-serving: before the property sweep, every node whose {@code properties} hold
+	 * {@link #PROP_HASH_ORIGIN} = {@link #HASH_ORIGIN_PACKAGE_REGISTRY} loses its {@code hashes} (removed, not
+	 * emptied), so the sweep that takes the mark never leaves a registry hash that would read as the build's. No
+	 * database read: every branch that sweeps (inject, {@link #stripOnly}, {@link #stripSilently}) does it. An
+	 * uploader who writes the mark on a node of their own loses that node's hashes: they wrote ReARM's statement that
+	 * the hashes were not in the SBOM the build produced, and dropping them is the conservative reading. Any object
+	 * node of the tree, not only the component surface, as the sweep itself.
+	 */
+	private static void stripRegistryHashesEverywhere(JsonNode node) {
+		if (node == null) {
+			return;
+		}
+		if (node.isObject() && carriesProperty((ObjectNode) node, PROP_HASH_ORIGIN, HASH_ORIGIN_PACKAGE_REGISTRY)) {
+			((ObjectNode) node).remove("hashes");
+		}
+		for (JsonNode child : node) {
+			stripRegistryHashesEverywhere(child);
+		}
 	}
 
 	/**
@@ -1415,6 +1533,8 @@ public final class SupportBomInjector {
 	 * from a fixed column list (name, version, purl, license, author) that carries no properties
 	 * and no metadata, so there is nothing of ours in them to remove. See
 	 * {@code ReleaseService.exportReleaseSbom} for the same boundary stated from the other side.
+	 * Since FDAW-280 they do pass the classification step of the seam (components the organization
+	 * classified DEV are left out unless the export asks to include them), and nothing else of it.
 	 */
 	public static JsonNode stripInternalMarkers(JsonNode bom) {
 		if (bom == null || !bom.isObject()) {
@@ -1434,15 +1554,15 @@ public final class SupportBomInjector {
 	}
 
 	private static void injectInto(JsonNode components, Map<String, ComponentSupportFacts> factsByKey, LocalDate asOf,
-			DeviceLifecycle device, Map<String, JustifiedUnknownReason> hashCodes) {
+			DeviceLifecycle device, Map<String, JustifiedUnknownReason> hashCodes, RegistryHashFacts registry) {
 		if (components == null || !components.isArray()) {
 			return;
 		}
 		for (JsonNode c : components) {
 			if (c.isObject()) {
-				applyToComponent((ObjectNode) c, factsByKey, asOf, device, hashCodes);
+				applyToComponent((ObjectNode) c, factsByKey, asOf, device, hashCodes, registry);
 			}
-			injectInto(c.get("components"), factsByKey, asOf, device, hashCodes);
+			injectInto(c.get("components"), factsByKey, asOf, device, hashCodes, registry);
 		}
 	}
 
@@ -1451,6 +1571,14 @@ public final class SupportBomInjector {
 	 * nothing. Shared with {@link #stampComponentCounts} so the unassessed count and the
 	 * properties on the components cannot disagree.
 	 */
+	/**
+	 * Whether {@link #applyToComponent} writes a support attestation for these facts (FDAW-21 3.3): false for no row
+	 * and for a WITHDRAWN one.
+	 */
+	public static boolean emits(ComponentSupportFacts facts) {
+		return emittableSupport(facts) != null;
+	}
+
 	private static SupportData emittableSupport(ComponentSupportFacts facts) {
 		if (facts == null || facts.support() == null) {
 			return null;
@@ -1509,7 +1637,7 @@ public final class SupportBomInjector {
 		return carriesReleaseNodeStamp(component);
 	}
 
-	private static boolean carriesReleaseNodeStamp(ObjectNode component) {
+	static boolean carriesReleaseNodeStamp(ObjectNode component) {
 		return carriesProperty(component, RELEASE_NODE_PROPERTY, "true");
 	}
 
@@ -1531,15 +1659,22 @@ public final class SupportBomInjector {
 	}
 
 	private static void applyToComponent(ObjectNode component, Map<String, ComponentSupportFacts> factsByKey, LocalDate asOf,
-			DeviceLifecycle device, Map<String, JustifiedUnknownReason> hashCodes) {
+			DeviceLifecycle device, Map<String, JustifiedUnknownReason> hashCodes, RegistryHashFacts registry) {
 		// reliza:support:* was already stripped tree-wide by stripReservedEverywhere; here we
 		// only (re)write on a component we actually attest.
 		String key = componentKey(component);
 		ComponentSupportFacts facts = key == null ? null : factsByKey.get(key);
 		// Before the early return: an own entry is marked whether or not anyone attested it
 		// (SCORE-58 ADR-4); an operator's statement on it is still written below (ADR-2).
-		if (selfComponent(component, key, facts)) {
+		boolean self = selfComponent(component, key, facts);
+		if (self) {
 			addProperty(properties(component), PROP_SELF, "true");
+		}
+		// FDAW-168 3.6: a package registry hash, after the own-entry mark and before the hash justification, only on a
+		// node that is not the organization's own and has no hash (the sweep removed every earlier registry hash with
+		// its mark); the justification below then sees a hash and writes nothing
+		if (!self && !hasHash(component)) {
+			registry.factFor(component).ifPresent(fact -> applyRegistryHash(component, fact));
 		}
 		// Also before the early return: a hash justification belongs to the release SBOM head, not to a
 		// support row, so a node no one attested can carry one. Only where the fact is absent: a node
@@ -1638,6 +1773,24 @@ public final class SupportBomInjector {
 			addProperty(props, PROP_DEVICE_SUPPORT_RISK, deviceSupportRisk.name());
 		}
 		// notes is internal-only and is DELIBERATELY never emitted, for any milestone.
+	}
+
+	/**
+	 * Writes {@code fact} on a hashless node (FDAW-168 3.6): {@code hashes} = a new array of the fact's entries, in its
+	 * order, then the provenance properties. The mirror's URL is never written.
+	 */
+	private static void applyRegistryHash(ObjectNode component, RegistryHashFacts.Fact fact) {
+		ArrayNode hashes = component.arrayNode();
+		for (RegistryHashData.Hash h : fact.hashes()) {
+			hashes.addObject().put("alg", h.alg()).put("content", h.content());
+		}
+		component.set("hashes", hashes);
+		ArrayNode props = properties(component);
+		addProperty(props, PROP_HASH_ORIGIN, HASH_ORIGIN_PACKAGE_REGISTRY);
+		addProperty(props, PROP_HASH_REGISTRY, fact.registry());
+		if (fact.mirror()) addProperty(props, PROP_HASH_MIRROR, "true");
+		addProperty(props, PROP_HASH_FILE, fact.file());
+		addProperty(props, PROP_HASH_FETCHED_AT, fact.fetchedAt());
 	}
 
 	/** Whether a node carries at least one hash: a {@code hashes} array that is present and not empty. */

@@ -8,6 +8,7 @@ import type { MutationClient } from './setSbomComponentSupport'
 import type { BulkSelectorChoice } from './bulkSelectorForm'
 import { selectorInput, validateSelector } from './bulkSelectorForm'
 import { validateJustifiedUnknown } from './justifiedUnknownLabels'
+import type { RegistryHashLookup } from './registryHashLabels'
 
 /** Shown, and nothing else, when the release has no release SBOM identity yet. */
 export const NO_IDENTITY_SENTENCE = 'No release SBOM identity exists for this release yet: publish it to TEA'
@@ -20,6 +21,8 @@ export interface HashlessComponent {
     name: string | null
     version: string | null
     justification: { code: string, text: string | null, bulkAct: string | null } | null
+    /** The package registry lookup (FDAW-168); absent when the backend does not serve it (the CE mirror lags). */
+    registryHash?: RegistryHashLookup | null
 }
 
 export interface HashJustificationResult {
@@ -41,6 +44,31 @@ export const RELEASE_SBOM_HASHLESS_QUERY = gql`
             name
             version
             justification { code text bulkAct }
+        }
+    }`
+
+const REGISTRY_HASH_SELECTION = `
+            registryHash { state registry file fetchedAt detail }`
+
+/** The hashless list with each row's package registry lookup (FDAW-168 3.7; Pro). */
+export const RELEASE_SBOM_HASHLESS_REGISTRY_QUERY = gql`
+    query releaseSbomHashlessComponentsWithRegistry($releaseSbom: ID!) {
+        releaseSbomHashlessComponents(releaseSbom: $releaseSbom) {
+            key
+            name
+            version
+            justification { code text bulkAct }${REGISTRY_HASH_SELECTION}
+        }
+    }`
+
+/** Queue the package registry lookups of a head's hashless components (FDAW-168 3.7); answers the list. */
+export const LOOK_UP_REGISTRY_HASHES = gql`
+    mutation lookUpRegistryHashes($releaseSbom: ID!) {
+        lookUpRegistryHashes(releaseSbom: $releaseSbom) {
+            key
+            name
+            version
+            justification { code text bulkAct }${REGISTRY_HASH_SELECTION}
         }
     }`
 
@@ -79,9 +107,27 @@ export const BULK_HASH_JUSTIFICATION_BY_SELECTOR = gql`
 
 type QueryClient = { query (opts: any): Promise<{ data?: any }> }
 
-/** The select label of a head: profile name, version n, how many nodes lack a hash. */
+/**
+ * The select label of a head, shown only when there are two or more (FDAW-171 3.5, D-4): the profile name is
+ * there only to tell two heads apart.
+ */
 export function headLabel (h: ReleaseSbomHead): string {
-    return `${h.profileName}, version ${h.latestVersion}, ${h.hashlessCount} without a hash`
+    return `SBOM profile ${h.profileName}: version ${h.latestVersion}, ${h.hashlessCount} without a hash`
+}
+
+/** The one line that replaces the select when the release has one head; no profile name. */
+export function singleHeadLine (h: ReleaseSbomHead): string {
+    return `Release SBOM version ${h.latestVersion}: ${h.hashlessCount} ${h.hashlessCount === 1 ? 'component' : 'components'}`
+        + ' without a hash'
+}
+
+/** The grey line under a non-zero Count matches (FDAW-171 3.5, F-2). */
+export const HASH_SELECTOR_SKIP_NOTE = 'This count includes components that already have a justification; Justify'
+    + ' keeps theirs and writes the others.'
+
+/** Count matches at zero (FDAW-171 3.5). */
+export function hashNoMatchText (label: string): string {
+    return `No component without a hash matches ${label} in this release SBOM.`
 }
 
 /** `left as justified` entries of a result: the keys a sweep did not replace. */
@@ -94,10 +140,29 @@ export async function loadReleaseSbomHeads (client: QueryClient, releaseUuid: st
     return (resp.data as any)?.releaseSboms ?? []
 }
 
+/**
+ * The hashless list, with each row's registry lookup where the backend serves it. A backend without the field (the
+ * CE mirror until its sync) refuses the whole document, so the list is then read without it and no row has a lookup.
+ */
 export async function loadHashlessComponents (client: QueryClient, releaseSbom: string): Promise<HashlessComponent[]> {
+    try {
+        const resp = await client.query({ query: RELEASE_SBOM_HASHLESS_REGISTRY_QUERY, variables: { releaseSbom },
+            fetchPolicy: 'no-cache' })
+        const rows = (resp.data as any)?.releaseSbomHashlessComponents
+        if (Array.isArray(rows)) return rows
+    } catch {
+        // fall through to the list without the lookup
+    }
     const resp = await client.query({ query: RELEASE_SBOM_HASHLESS_QUERY, variables: { releaseSbom },
         fetchPolicy: 'no-cache' })
     return (resp.data as any)?.releaseSbomHashlessComponents ?? []
+}
+
+/** Ask for the package registry lookups of a head (COMPONENT WRITE); waits for no fetch. */
+export async function lookUpRegistryHashes (client: MutationClient, releaseSbom: string): Promise<HashlessComponent[]> {
+    const resp = await client.mutate({ mutation: LOOK_UP_REGISTRY_HASHES, variables: { releaseSbom },
+        fetchPolicy: 'no-cache' })
+    return (resp.data as any)?.lookUpRegistryHashes ?? []
 }
 
 export async function countHashlessBySelector (client: QueryClient, releaseSbom: string,

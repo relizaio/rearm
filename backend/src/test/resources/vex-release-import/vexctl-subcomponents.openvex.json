@@ -1,0 +1,64 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://openvex.dev/docs/public/vex-fixture-subcomponents",
+  "author": "Example Images Security Team",
+  "timestamp": "2026-10-01T08:00:00Z",
+  "version": 3,
+  "statements": [
+    {
+      "vulnerability": {
+        "name": "CVE-2026-51001",
+        "aliases": ["GHSA-aaaa-bbbb-cccc"]
+      },
+      "timestamp": "2026-10-02T09:00:00Z",
+      "products": [
+        {
+          "@id": "pkg:oci/fixture-image@sha256%3A0d1c3f6a5b2e4d7c8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e?repository_url=registry.example.com/images",
+          "subcomponents": [
+            { "@id": "pkg:npm/fixture-left-pad@1.3.0" },
+            { "@id": "pkg:npm/fixture-minimist@1.2.5" }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-51002"
+      },
+      "products": [
+        {
+          "@id": "https://example.com/products/fixture-parser/4.0.2",
+          "identifiers": {
+            "purl": "pkg:maven/com.example/fixture-parser@4.0.2"
+          }
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-51003"
+      },
+      "timestamp": "2026-10-05T12:00:00Z",
+      "products": [
+        { "@id": "pkg:npm/fixture-left-pad@1.3.0" }
+      ],
+      "status": "affected",
+      "action_statement": "Update to 1.3.1"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-51003"
+      },
+      "timestamp": "2026-10-03T12:00:00Z",
+      "products": [
+        { "@id": "pkg:npm/fixture-left-pad@1.3.0" }
+      ],
+      "status": "not_affected",
+      "justification": "inline_mitigations_already_exist"
+    }
+  ]
+}

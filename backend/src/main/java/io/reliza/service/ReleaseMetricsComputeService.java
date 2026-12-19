@@ -11,6 +11,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -18,6 +19,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
@@ -26,18 +28,28 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 
 import io.reliza.common.TxUtils;
 import io.reliza.common.Utils;
 import io.reliza.model.AnalysisScope;
 import io.reliza.model.ArtifactData;
 import io.reliza.model.ArtifactData.ArtifactType;
+import io.reliza.model.ArtifactScanState;
 import io.reliza.model.FlowControl;
 import io.reliza.model.NoMatchableComponentsReason;
 import io.reliza.model.ParentRelease;
@@ -88,6 +100,21 @@ public class ReleaseMetricsComputeService {
 	/** Diagnostics only: re-derives which artifacts the SCE contributed, which the union erases. */
 	@Autowired
 	private GetSourceCodeEntryService getSourceCodeEntryService;
+
+	/**
+	 * Diagnostics only: the read-only scan-status explainer behind the [METRICS-STALLED] blocker= field.
+	 * Lazy: the synthetic pipeline reaches the release services, and this is read once per stall window.
+	 */
+	@Autowired
+	@Lazy
+	private SyntheticSbomService syntheticSbomService;
+
+	/** Diagnostics only: the bounded read-only transaction of the [METRICS-STALLED] blocker explain. */
+	@Autowired
+	private PlatformTransactionManager transactionManager;
+
+	@PersistenceContext
+	private EntityManager entityManager;
 
 	/** Bounds the uuid samples carried by the diagnostic lines. Matches RepairTally.SAMPLE_LIMIT. */
 	private static final int SAMPLE_LIMIT = 5;
@@ -179,9 +206,11 @@ public class ReleaseMetricsComputeService {
 		Release r = lockedRelease.get();
 		ZonedDateTime lastScanned = ZonedDateTime.now();
 		var rd = ReleaseData.dataFromRecord(r);
-		if (!componentKindPolicy.isScannableRelease(rd)) {
-			settleNotScannable(r, rd);
-			return false;
+		// TPF-307: a release whose own artifacts are not scanned is computed only from its pins. One that
+		// pins nothing is not computed at all.
+		boolean ownArtifactsScanned = componentKindPolicy.isScannableRelease(rd);
+		if (!ownArtifactsScanned && !ComponentKindPolicy.hasPins(rd)) {
+			return settleNotComputed(r, rd);
 		}
 		var originalMetrics = null != rd.getMetrics() ? rd.getMetrics().clone() : null;
 		if (null == originalMetrics || null == originalMetrics.getLastScanned() || lastScanned.isAfter(originalMetrics.getLastScanned())) {
@@ -191,14 +220,17 @@ public class ReleaseMetricsComputeService {
 			// backoff cap, nudges its settled unscanned children (TPF-68), exactly as an incomplete compute.
 			List<ReleaseData> scannedChildren = scannableChildrenOf(rd);
 			if (isScannableLifecycle(rd.getLifecycle()) && hasChildWithoutFirstScanned(scannedChildren)) {
-				fenceIncompleteCompute(r);
+				fenceIncompleteCompute(r, () -> StallDetail.of(StallCause.ofUuids(
+						StallReason.CHILD_WITHOUT_FIRST_SCANNED, childrenWithoutFirstScanned(scannedChildren))));
 				if (isAtMetricsComputeBackoffCap(r.getFlowControl())) {
 					nudgeSettledUnscannedChildren(rd, scannedChildren);
 				}
 				return false;
 			}
 			ReleaseMetricsDto rmd = new ReleaseMetricsDto();
-			var allReleaseArts = artifactGatherService.gatherReleaseArtifacts(rd);
+			// TPF-307: the own artifacts of a release of a kind that is not scanned are not read. A file that is
+			// never scanned would otherwise hold the release, and every release above it, pending for ever.
+			Set<UUID> allReleaseArts = ownArtifactsScanned ? artifactGatherService.gatherReleaseArtifacts(rd) : Set.of();
 			final ZonedDateTime[] releaseFirstScanned = { null };
 			// TPF-129: every resolved artifact, for the BOM tally after the loop.
 			final List<ArtifactData> resolvedArts = new ArrayList<>();
@@ -218,6 +250,8 @@ public class ReleaseMetricsComputeService {
 			final int[] artsResolved = { 0 };
 			final int[] artsFindings = { 0 };
 			final List<UUID> artsUnresolved = new ArrayList<>();
+			// [METRICS-STALLED] details: the unscanned scan-input BOMs, in gather order. Memory only, no query.
+			final List<UUID> unscannedBoms = new ArrayList<>();
 			allReleaseArts.forEach(aid -> {
 				var ad = artifactService.getArtifactData(aid);
 				if (ad.isEmpty() && artsUnresolved.size() < SAMPLE_LIMIT) {
@@ -245,6 +279,7 @@ public class ReleaseMetricsComputeService {
 					// A not-scannable BOM (TPF-125) never blocks firstScanned: no scan will come.
 					if (isScanInput(artifactData) && artFs == null) {
 						anyBomUnscanned[0] = true;
+						unscannedBoms.add(aid);
 					}
 					if (artFs != null && (releaseFirstScanned[0] == null || artFs.isAfter(releaseFirstScanned[0]))) {
 						releaseFirstScanned[0] = artFs;
@@ -269,9 +304,19 @@ public class ReleaseMetricsComputeService {
 			//
 			// Left to the normal path either shape re-derives to a confident ZERO and emits a phantom
 			// all-RESOLVED cycle -- the emit_disagreed alert. Instead HOLD the last-known findings by not
-			// overwriting them, and fence for retry. It self-heals the moment a scan lands (gathered
-			// contributes findings, this branch no longer fires), and surfaces in [METRICS-STALLED] if it
-			// never does.
+			// overwriting them. What happens next depends on the shape:
+			//   * gathered>=1 (the swap): fence for retry. It self-heals the moment the BOM's scan lands
+			//     (gathered contributes findings, this branch no longer fires), and surfaces in
+			//     [METRICS-STALLED] if it never does -- that line is what catches a BOM that never reaches
+			//     scanning.
+			//   * gathered=0: PARK (2026-12-09). A retry gathers nothing again, so retrying hourly forever
+			//     could never change the outcome. Only a change to the release can: an artifact attached to
+			//     it or a repoint to another SCE (a release save, which moves last_updated_date), or an
+			//     artifact landing or scanning on its SCE or on a deliverable of its variants (a touch,
+			//     which strips the park). Each re-queues the release by itself, so the park records the
+			//     last_updated_date it read and the finders skip the row until it moves
+			//     (ReleaseRepository.recordMetricsHeldEmpty). One [METRICS-HELD-EMPTY] line per park, no
+			//     fence, no [METRICS-STALLED] entry.
 			//
 			// UNION-SAFE by construction, which is what sank the earlier in-compute guards ("additions must
 			// never wait; only losses may"): the trigger is artsFindings==0 -- NO gathered artifact carries
@@ -284,16 +329,27 @@ public class ReleaseMetricsComputeService {
 			// LEAF only -- a PRODUCT derives from its children (the rollup below), not its own artifacts.
 			// Children that are not scanned (a board's document rounds, task RD4-11) are no input:
 			// a product composed of them alone is a leaf here, like one with no children.
-			// The list is the one the readiness gate (TPF-271) read above.
+			// The list is the one the readiness gate (TPF-271) read above. A release whose own artifacts are
+			// never read (TPF-307) has no artifact input to wait for, so it is never held.
 			boolean hasChildRels = !scannedChildren.isEmpty();
-			if (!hasChildRels
+			if (ownArtifactsScanned
+					&& !hasChildRels
 					&& isScannableLifecycle(rd.getLifecycle())
 					&& countFindings(originalMetrics) > 0
 					&& artsFindings[0] == 0
 					&& (allReleaseArts.isEmpty() || anyBomUnscanned[0])) {
 				// Hold: return WITHOUT writing, so the persisted findings stay put -- no zero, no phantom
-				// emit, no settle -- and fence for retry exactly like a scan-incomplete release.
-				fenceIncompleteCompute(r);
+				// emit, no settle.
+				if (allReleaseArts.isEmpty()) {
+					// Park: nothing gathered, so a retry cannot help; wait for the release to change.
+					repository.recordMetricsHeldEmpty(r.getUuid());
+					log.error("[METRICS-HELD-EMPTY] release {} had findings but gathers no artifacts; findings "
+							+ "held, compute parked until the release changes", r.getUuid());
+					return false;
+				}
+				// The swap: fence for retry exactly like a scan-incomplete release.
+				fenceIncompleteCompute(r, () -> StallDetail.of(
+						StallCause.heldEmptyGather(allReleaseArts.size(), unscannedBoms)));
 				return false;
 			}
 			ReleaseMetricsDto rolledUp = rollUpProductReleaseMetrics(rd, scannedChildren);
@@ -430,7 +486,17 @@ public class ReleaseMetricsComputeService {
 			// e.g. when the push that should have followed its scan was missed. Read on the same
 			// pre-increment flow_control fenceIncompleteCompute reads.
 			if (scanIncomplete) {
-				fenceIncompleteCompute(r);
+				fenceIncompleteCompute(r, () -> {
+					List<StallCause> causes = new ArrayList<>(2);
+					if (anyBomUnscanned[0]) causes.add(StallCause.ofUuids(StallReason.BOM_UNSCANNED, unscannedBoms));
+					// Defensive since TPF-271: the readiness gate above returns before this point while a
+					// child lacks firstScanned, so this cause is not expected to occur.
+					if (childrenIncomplete) {
+						causes.add(StallCause.ofUuids(StallReason.CHILDREN_INCOMPLETE,
+								childrenWithoutFirstScanned(scannedChildren)));
+					}
+					return new StallDetail(causes);
+				});
 				if (childrenIncomplete && isAtMetricsComputeBackoffCap(r.getFlowControl())) {
 					nudgeSettledUnscannedChildren(rd, scannedChildren);
 				}
@@ -607,10 +673,27 @@ public class ReleaseMetricsComputeService {
 	private static final Duration STALL_GAUGE_INTERVAL = Duration.ofHours(1);
 	private final AtomicLong stallObservations = new AtomicLong();
 	private final AtomicInteger stallMaxAttempts = new AtomicInteger();
-	private final Set<UUID> stallSample = ConcurrentHashMap.newKeySet();
+	// Insertion-ordered: the first SAMPLE_LIMIT releases recorded in the window, each with the reason of
+	// its latest observation. Guarded by its own monitor: the metrics workers and the scheduler threads
+	// all record into it.
+	private final Map<UUID, StallDetail> stallSample = new LinkedHashMap<>();
 	private final AtomicReference<Instant> lastStallReport = new AtomicReference<>();
 	// Children re-queued by a product at the backoff cap (TPF-68), reported and reset on the stall line.
 	private final AtomicLong childNudges = new AtomicLong();
+	/** UUIDs listed per cause on the stall line; the rest are counted as (+N more). */
+	static final int STALL_DETAIL_UUID_LIMIT = 3;
+	/** Bound of every statement of one blocker explain, a SET LOCAL statement_timeout text. */
+	static final String STALL_EXPLAIN_STATEMENT_TIMEOUT = "5s";
+	/** Wall-clock bound of all blocker explains of one window; an explain not done by then reads UNAVAILABLE. */
+	static final Duration STALL_EXPLAIN_BUDGET = Duration.ofSeconds(20);
+	/** The blocker= value of an explain that failed, timed out, or did not run. */
+	static final String STALL_BLOCKER_UNAVAILABLE = "UNAVAILABLE";
+	// Not final, so a test can shorten the budget and put its own Executors in. The report executor
+	// takes the line of a window that needs explains off the compute thread (one window at a time); the
+	// explain executor runs the explains themselves so the report can stop waiting on one at the budget.
+	private Duration stallExplainBudget = STALL_EXPLAIN_BUDGET;
+	private Executor stallReportExecutor = daemonExecutor("metrics-stall-report-", 1);
+	private Executor stallExplainExecutor = daemonExecutor("metrics-stall-explain-", SAMPLE_LIMIT);
 
 	// TPF-272: the pushes whose product row was locked at the hand-off. Two daemon threads, as the
 	// metrics workers are (ReleaseService.computeMetricsForReleaseListParallel); at most
@@ -639,18 +722,13 @@ public class ReleaseMetricsComputeService {
 	private final Map<UUID, Instant> recentChildNudges = new ConcurrentHashMap<>();
 
 	/**
-	 * Count one stalled compute and emit the aggregate when the window elapses.
-	 *
-	 * <p>{@code stalledComputes} counts OBSERVATIONS, not distinct releases, and is named for what it
-	 * is. With the backoff capped at an hour a stuck release is recomputed roughly once per hour, so
-	 * over an hour-long window the two are close -- but a release whose fence keeps being cleared (every
-	 * containing product is touched on each child metrics change) is counted more than once, so treat it
-	 * as an upper bound on the population and read {@code sample} for identities.
-	 */
-	/**
-	 * Fence a release that cannot finish its compute yet -- an unscanned BOM / incomplete child, or a
-	 * held empty gather (ALL_ARTIFACTS_GONE) -- out of the metrics finders for an escalating interval,
-	 * and surface the aggregate once it has been stuck past the threshold.
+	 * Fence a release that cannot finish its compute yet -- a child without firstScanned (the TPF-271
+	 * readiness gate), a held gather whose BOM is still unscanned (the swap shape of the release-level
+	 * hold), or an unscanned BOM / incomplete child -- out of the metrics finders for an escalating
+	 * interval, and surface the aggregate once it has been stuck past the threshold. The held gather
+	 * with NOTHING gathered (ALL_ARTIFACTS_GONE) is not fenced here since 2026-12-09: a retry cannot
+	 * change it, so it is parked instead (ReleaseRepository.recordMetricsHeldEmpty) and never reaches
+	 * the stall line.
 	 *
 	 * <p>The fence itself is by-design silent (waiting on an external event is normal), but a release
 	 * incomplete for ~a day of hourly retries is stuck on something that will not arrive by itself -- a
@@ -660,26 +738,57 @@ public class ReleaseMetricsComputeService {
 	 * volume is the size of the stalled population -- the very thing nobody knows and this line exists to
 	 * measure. An aggregate answers "how many are stuck?" at one line per window whatever the answer is.
 	 *
-	 * <p>Shared by the scan-incomplete path and the empty-gather hold so the two cannot drift; the
+	 * <p>Shared by the three fence sites so they cannot drift; each passes why it fences, built only
+	 * once the release is past the threshold (from facts the compute already holds: no query). The
 	 * attempt count is read AFTER recording the increment (the DB update does not mutate the in-memory
 	 * entity), matching the previous inline behaviour.
 	 */
-	private void fenceIncompleteCompute(Release r) {
+	private void fenceIncompleteCompute(Release r, Supplier<StallDetail> why) {
 		repository.recordMetricsComputeIncomplete(r.getUuid(),
 				nextMetricsComputeBackoffSeconds(r.getFlowControl()));
 		FlowControl fc = r.getFlowControl();
 		int attempts = (fc != null && fc.metricsComputeFailureCount() != null)
 				? fc.metricsComputeFailureCount() : 0;
 		if (attempts >= STALL_ATTEMPTS_THRESHOLD) {
-			recordStalledCompute(r.getUuid(), attempts);
+			recordStalledCompute(r.getUuid(), attempts, why.get());
 		}
 	}
 
-	private void recordStalledCompute(UUID releaseUuid, int attempts) {
+	/**
+	 * Count one stalled compute and emit the aggregate when the window elapses.
+	 *
+	 * <p>{@code stalledComputes} counts OBSERVATIONS, not distinct releases, and is named for what it
+	 * is. With the backoff capped at an hour a stuck release is recomputed roughly once per hour, so
+	 * over an hour-long window the two are close -- but a release whose fence keeps being cleared (every
+	 * containing product is touched on each child metrics change) is counted more than once, so treat it
+	 * as an upper bound on the population and read {@code sample} for identities.
+	 *
+	 * <p>The line, ONE per window at ERROR; the fields before {@code sample} are unchanged:
+	 * <pre>
+	 * [METRICS-STALLED] windowSec=N stalledComputes=N maxAttempts=N childNudges=N sample=[ENTRY; ENTRY; ...]
+	 * ENTRY = releaseUuid CAUSE [CAUSE] [blocker=STATE]
+	 * CAUSE = REASON [gathered=N] [children|boms=[uuid,uuid,uuid]] [(+N more)]
+	 * </pre>
+	 * REASON is a {@link StallReason} name; at most {@link #STALL_DETAIL_UUID_LIMIT} uuids are listed per
+	 * cause and {@code (+N more)} counts the rest; {@code gathered} (HELD_EMPTY_GATHER only) is the number
+	 * of artifacts the gather returned, always 1 or more since a hold with nothing gathered is parked
+	 * instead of fenced (it logs [METRICS-HELD-EMPTY] once per park and is never sampled here).
+	 * {@code blocker} is present when a cause names a BOM (BOM_UNSCANNED,
+	 * HELD_EMPTY_GATHER with BOMs): the {@link ArtifactScanState} of the first BOM listed, as the scan-status
+	 * explainer reads it at emit time, or UNAVAILABLE. Only uuids, enum names and counts: no user text.
+	 * Example:
+	 * <pre>
+	 * sample=[96caad0e-... BOM_UNSCANNED boms=[d333...] blocker=BLOCKED_ON_COVERAGE; 1f0e... CHILD_WITHOUT_FIRST_SCANNED children=[a1..,b2..,c3..] (+2 more); 77ab... HELD_EMPTY_GATHER gathered=1 boms=[e44f...] blocker=UNMAPPED]
+	 * </pre>
+	 */
+	private void recordStalledCompute(UUID releaseUuid, int attempts, StallDetail detail) {
 		stallObservations.incrementAndGet();
 		stallMaxAttempts.accumulateAndGet(attempts, Math::max);
-		if (stallSample.size() < SAMPLE_LIMIT) {
-			stallSample.add(releaseUuid);
+		synchronized (stallSample) {
+			// A release already sampled keeps its place and takes its latest reason.
+			if (stallSample.containsKey(releaseUuid) || stallSample.size() < SAMPLE_LIMIT) {
+				stallSample.put(releaseUuid, detail);
+			}
 		}
 		Instant last = lastStallReport.get();
 		Instant now = Instant.now();
@@ -689,12 +798,218 @@ public class ReleaseMetricsComputeService {
 			return;
 		}
 		if (last.isBefore(now.minus(STALL_GAUGE_INTERVAL)) && lastStallReport.compareAndSet(last, now)) {
-			List<UUID> sample = List.copyOf(stallSample);
-			stallSample.clear();
-			log.error("[METRICS-STALLED] windowSec={} stalledComputes={} maxAttempts={} childNudges={} sample={}",
-					Duration.between(last, now).toSeconds(), stallObservations.getAndSet(0),
-					stallMaxAttempts.getAndSet(0), childNudges.getAndSet(0), sample);
+			Map<UUID, StallDetail> sample;
+			synchronized (stallSample) {
+				sample = new LinkedHashMap<>(stallSample);
+				stallSample.clear();
+			}
+			emitStallLine(new StallWindow(Duration.between(last, now).toSeconds(), stallObservations.getAndSet(0),
+					stallMaxAttempts.getAndSet(0), childNudges.getAndSet(0), sample));
 		}
+	}
+
+	/** One closed stall window: the counters as they were reset, and the sample. */
+	private record StallWindow(long windowSec, long stalledComputes, int maxAttempts, long childNudges,
+			Map<UUID, StallDetail> sample) {}
+
+	/**
+	 * Log the window's line. A window with no BOM to explain logs here, on the caller's thread. One with
+	 * BOMs to explain hands the line to the report executor, so the explains never run on the compute
+	 * path (which holds the release's row lock); if a report is still running, this one logs at once with
+	 * every blocker UNAVAILABLE.
+	 */
+	private void emitStallLine(StallWindow w) {
+		if (w.sample().values().stream().noneMatch(d -> null != d.explainBom())) {
+			logStallLine(w, Map.of());
+			return;
+		}
+		try {
+			stallReportExecutor.execute(() -> {
+				Map<UUID, String> blockers = Map.of();
+				try {
+					blockers = explainStallBlockers(w.sample());
+				} catch (RuntimeException e) {
+					log.warn("[METRICS-STALLED] blocker explain failed; the line reports blocker=UNAVAILABLE", e);
+				}
+				logStallLine(w, blockers);
+			});
+		} catch (RejectedExecutionException e) {
+			logStallLine(w, Map.of());
+		}
+	}
+
+	private void logStallLine(StallWindow w, Map<UUID, String> blockers) {
+		log.error("[METRICS-STALLED] windowSec={} stalledComputes={} maxAttempts={} childNudges={} sample={}",
+				w.windowSec(), w.stalledComputes(), w.maxAttempts(), w.childNudges(),
+				renderStallSample(w.sample(), blockers));
+	}
+
+	/**
+	 * The blocker of each sampled BOM to explain, keyed by the BOM: the explain's ArtifactScanState name, or
+	 * UNAVAILABLE when it threw, found no artifact, was rejected, or did not finish within what is left of
+	 * {@code stallExplainBudget}. At most SAMPLE_LIMIT explains (one per sampled release), once per window.
+	 */
+	Map<UUID, String> explainStallBlockers(Map<UUID, StallDetail> sample) {
+		Map<UUID, String> out = new LinkedHashMap<>();
+		long deadline = System.nanoTime() + stallExplainBudget.toNanos();
+		for (StallDetail d : sample.values()) {
+			UUID bom = d.explainBom();
+			if (null == bom || out.containsKey(bom)) continue;
+			String blocker = STALL_BLOCKER_UNAVAILABLE;
+			long remaining = deadline - System.nanoTime();
+			if (remaining > 0) {
+				CompletableFuture<ArtifactScanState> f = null;
+				try {
+					f = CompletableFuture.supplyAsync(() -> explainStallBlocker(bom), stallExplainExecutor);
+					ArtifactScanState state = f.get(remaining, TimeUnit.NANOSECONDS);
+					if (null != state) blocker = state.name();
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+					out.put(bom, blocker);
+					break;
+				} catch (Exception e) {
+					if (null != f) f.cancel(true);
+					log.warn("[METRICS-STALLED] blocker of BOM {} unavailable: {}", bom, e.toString());
+				}
+			}
+			out.put(bom, blocker);
+		}
+		return out;
+	}
+
+	/**
+	 * The scan state of one BOM by the read-only explainer the UI's artifactScanStatus uses
+	 * (SyntheticSbomService.explainArtifactScanStatus), in its own read-only transaction with every
+	 * statement bounded by STALL_EXPLAIN_STATEMENT_TIMEOUT. Its reads are the map row by artifact uuid, the
+	 * org's buckets, the canonical's component rows by (org, canonical) and the components by primary key,
+	 * all indexed; the bound is for the org whose buckets are large. Null when the artifact is gone.
+	 */
+	ArtifactScanState explainStallBlocker(UUID bomUuid) {
+		TransactionTemplate tx = new TransactionTemplate(transactionManager);
+		tx.setReadOnly(true);
+		tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+		return tx.execute(status -> {
+			entityManager.createNativeQuery("SET LOCAL statement_timeout = '"
+					+ STALL_EXPLAIN_STATEMENT_TIMEOUT + "'").executeUpdate();
+			Optional<ArtifactData> ad = artifactService.getArtifactData(bomUuid);
+			return ad.isEmpty() ? null : syntheticSbomService.explainArtifactScanStatus(ad.get()).state();
+		});
+	}
+
+	/** The sample as the stall line prints it (see recordStalledCompute for the format). */
+	static String renderStallSample(Map<UUID, StallDetail> sample, Map<UUID, String> blockers) {
+		return sample.entrySet().stream()
+				.map(e -> e.getKey() + " " + e.getValue().render(blockers))
+				.collect(Collectors.joining("; ", "[", "]"));
+	}
+
+	/** What the uuids a stall cause lists are. */
+	enum StallSubject {
+		CHILDREN("children"),
+		BOMS("boms");
+
+		private final String key;
+
+		StallSubject(String key) {
+			this.key = key;
+		}
+	}
+
+	/** Why a release is in the [METRICS-STALLED] sample: the fence site that recorded it. */
+	enum StallReason {
+		/** TPF-271 readiness gate: a scanned child of this product has no firstScanned. */
+		CHILD_WITHOUT_FIRST_SCANNED(StallSubject.CHILDREN),
+		/**
+		 * The release-level hold, swap shape: a leaf that had findings gathers artifacts that carry none
+		 * while a BOM of them is unscanned. The hold with nothing gathered is parked, not fenced, so it
+		 * never reaches the stall line (2026-12-09); the name is kept so the line's vocabulary is stable.
+		 */
+		HELD_EMPTY_GATHER(StallSubject.BOMS),
+		/** Scan incomplete: a scan-input BOM of the release has no firstScanned. */
+		BOM_UNSCANNED(StallSubject.BOMS),
+		/** Scan incomplete: the child rollup has no firstScanned. Defensive since the TPF-271 gate. */
+		CHILDREN_INCOMPLETE(StallSubject.CHILDREN);
+
+		private final StallSubject subject;
+
+		StallReason(StallSubject subject) {
+			this.subject = subject;
+		}
+	}
+
+	/**
+	 * One reason a release is stuck: the first STALL_DETAIL_UUID_LIMIT uuids of what it waits on, how many
+	 * there are, and, for HELD_EMPTY_GATHER only, how many artifacts the gather returned (null otherwise).
+	 */
+	record StallCause(StallReason reason, List<UUID> uuids, int total, Integer gathered) {
+
+		static StallCause ofUuids(StallReason reason, List<UUID> all) {
+			return new StallCause(reason, capped(all), all.size(), null);
+		}
+
+		static StallCause heldEmptyGather(int gathered, List<UUID> unscannedBoms) {
+			return new StallCause(StallReason.HELD_EMPTY_GATHER, capped(unscannedBoms), unscannedBoms.size(), gathered);
+		}
+
+		private static List<UUID> capped(List<UUID> all) {
+			return List.copyOf(all.subList(0, Math.min(all.size(), STALL_DETAIL_UUID_LIMIT)));
+		}
+
+		String render() {
+			StringBuilder sb = new StringBuilder(reason.name());
+			if (null != gathered) sb.append(" gathered=").append(gathered);
+			if (!uuids.isEmpty()) {
+				sb.append(' ').append(reason.subject.key).append("=[")
+						.append(uuids.stream().map(UUID::toString).collect(Collectors.joining(","))).append(']');
+			}
+			if (total > uuids.size()) sb.append(" (+").append(total - uuids.size()).append(" more)");
+			return sb.toString();
+		}
+	}
+
+	/** Why one sampled release is stuck: its causes, in the order the fence site found them. */
+	record StallDetail(List<StallCause> causes) {
+
+		StallDetail {
+			causes = List.copyOf(causes);
+		}
+
+		static StallDetail of(StallCause cause) {
+			return new StallDetail(List.of(cause));
+		}
+
+		/** The first BOM a cause lists, the one the blocker explain reads; null when no cause lists a BOM. */
+		UUID explainBom() {
+			for (StallCause c : causes) {
+				if (StallSubject.BOMS == c.reason().subject && !c.uuids().isEmpty()) return c.uuids().get(0);
+			}
+			return null;
+		}
+
+		String render(Map<UUID, String> blockers) {
+			String out = causes.stream().map(StallCause::render).collect(Collectors.joining(" "));
+			UUID bom = explainBom();
+			return null == bom ? out : out + " blocker=" + blockers.getOrDefault(bom, STALL_BLOCKER_UNAVAILABLE);
+		}
+	}
+
+	/** The uuids of the children on the list with no metrics or no firstScanned, the rollup's own test. */
+	static List<UUID> childrenWithoutFirstScanned(List<ReleaseData> scannedChildren) {
+		List<UUID> out = new ArrayList<>();
+		for (ReleaseData child : scannedChildren) {
+			if (null == child.getMetrics() || null == child.getMetrics().getFirstScanned()) out.add(child.getUuid());
+		}
+		return out;
+	}
+
+	private static Executor daemonExecutor(String namePrefix, int queueCapacity) {
+		return new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(queueCapacity),
+				runnable -> {
+					Thread t = new Thread(runnable);
+					t.setName(namePrefix + t.threadId());
+					t.setDaemon(true);
+					return t;
+				});
 	}
 
 	/**
@@ -1022,8 +1337,8 @@ public class ReleaseMetricsComputeService {
 		}
 		r = lockedRelease.get();
 		var rd = ReleaseData.dataFromRecord(r);
-		// A release that is not scanned has nothing to triage (task RD4-11).
-		if (!componentKindPolicy.isScannableRelease(rd)) return false;
+		// A release that is not computed has nothing to triage (task RD4-11); one that pins is (TPF-307).
+		if (!componentKindPolicy.isComputedRelease(rd)) return false;
 		if (null != rd.getMetrics()) {
 			ReleaseMetricsDto originalMetrics = rd.getMetrics();
 			ReleaseMetricsDto clonedMetrics = originalMetrics.clone();
@@ -1213,6 +1528,25 @@ public class ReleaseMetricsComputeService {
 				METRICS_BACKOFF_MAX_SECONDS);
 	}
 
+	// Hold of the release metrics tick's claim (TPF-329) for an attempt that did not finish:
+	// the process ended during the compute, so the existing schedule (free attempts, an hourly
+	// cap) would mean a restart per tick at first and 24 a day for ever. No free attempt: the
+	// first hold must outlast the restart; it doubles per further unfinished attempt up to a day.
+	// 600, 1200, 2400, ... 76800, then 86400: 8 claims in the first day, one a day after.
+	static final int METRICS_CLAIM_BASE_SECONDS = 600;
+	static final int METRICS_CLAIM_MAX_SECONDS = 86_400;
+
+	/**
+	 * The hold to claim a release with, from its unfinished count before this attempt
+	 * ({@code flow_control.metricsComputeUnfinishedCount}, null when unset): what the release waits
+	 * if this attempt does not finish either. Package visible for the tick in
+	 * {@code ReleaseService.computeMetricsForReleaseList}.
+	 */
+	static int metricsComputeClaimSecondsAfter(Integer metricsComputeUnfinishedCount) {
+		int unfinished = null != metricsComputeUnfinishedCount ? Math.max(0, metricsComputeUnfinishedCount) : 0;
+		return Math.min(METRICS_CLAIM_BASE_SECONDS << Math.min(unfinished, 8), METRICS_CLAIM_MAX_SECONDS);
+	}
+
 	/**
 	 * True once the fence computed for this flow_control is the hourly cap: from the 12th incomplete
 	 * attempt on (a pre-increment failure count of 11 with the current constants). Defined through
@@ -1357,9 +1691,11 @@ public class ReleaseMetricsComputeService {
 	}
 
 	/**
-	 * The release's child releases that are scanned, in order. A child that is not (a board's
-	 * document round, task RD4-11) never gets a firstScanned, so counting it would hold every
-	 * product composed of one in "Scan pending" for ever.
+	 * The release's child releases that are computed, in order (ComponentKindPolicy.isComputedRelease).
+	 * A child that is not (a board's document round, task RD4-11, or a DOCUMENT release that pins
+	 * nothing, TPF-307) never gets a firstScanned, so counting it would hold every product composed of
+	 * one in "Scan pending" for ever; and nothing scanned is below it. A child of a kind that is not
+	 * scanned that pins releases is rolled up and waited for like any child.
 	 *
 	 * A child that does not resolve in the product's organization (another org's release on a
 	 * legacy row, or a deleted one; task TPF-6) is left out of the rollup and named in one WARN,
@@ -1383,7 +1719,7 @@ public class ReleaseMetricsComputeService {
 				skipped.add(childUuid);
 				continue;
 			}
-			if (componentKindPolicy.isScannableRelease(child.get())) out.add(child.get());
+			if (componentKindPolicy.isComputedRelease(child.get())) out.add(child.get());
 		}
 		if (!skipped.isEmpty()) {
 			log.warn("Product release {} of org {}: {} of {} parent release(s) not found in this organization, left out of the metrics rollup: {}",
@@ -1406,19 +1742,31 @@ public class ReleaseMetricsComputeService {
 	}
 
 	/**
-	 * Settle a release that is not scanned (task RD4-11) without deriving anything for it: no
-	 * findings, no firstScanned, no metrics revision or audit row, no notification and no push to
-	 * containing products. Only the finder's watermark moves -- lastScanned, and only when the
-	 * release is in the BY_UPDATE pool -- because the pool is "last_updated_date is past
-	 * lastScanned", so without it the release would be re-picked every tick for ever. Any backoff
-	 * fence is dropped with it: this is the dequeue drop for the metrics queue.
+	 * Settle a release that is not computed (task RD4-11; TPF-307: its own artifacts are not scanned
+	 * and it pins nothing). It stores nothing derived. If its stored metrics hold a first scan or a
+	 * finding (it pinned releases and no longer does, or the row is from before the kind rule), they
+	 * are replaced by empty ones, as a metrics change like any other: revision, audit row,
+	 * finding-change events, and a push to the releases that pin it; answers true. Otherwise nothing
+	 * is derived and nothing is pushed: only the finder's watermark moves -- lastScanned, and only
+	 * when the release is in the BY_UPDATE pool -- because the pool is "last_updated_date is past
+	 * lastScanned", so without it the release would be re-picked every tick for ever; answers false.
+	 * Any backoff fence is dropped either way: this is the dequeue drop for the metrics queue.
 	 */
-	private void settleNotScannable(Release r, ReleaseData rd) {
+	private boolean settleNotComputed(Release r, ReleaseData rd) {
 		repository.clearMetricsComputeBackoff(r.getUuid());
-		ZonedDateTime watermark = null == rd.getMetrics() ? null : rd.getMetrics().getLastScanned();
+		ReleaseMetricsDto stored = rd.getMetrics();
+		if (null != stored && (null != stored.getFirstScanned() || countFindings(stored) > 0)) {
+			ReleaseMetricsDto empty = new ReleaseMetricsDto();
+			empty.setLastScanned(ZonedDateTime.now());
+			sharedReleaseService.saveReleaseMetrics(r, empty);
+			markContainingProductsStale(rd);
+			return true;
+		}
+		ZonedDateTime watermark = null == stored ? null : stored.getLastScanned();
 		if (null == watermark || null == r.getLastUpdatedDate() || r.getLastUpdatedDate().isAfter(watermark)) {
 			sharedReleaseService.touchReleaseLastScanned(r.getUuid());
 		}
+		return false;
 	}
 
 	private ReleaseMetricsDto rollUpProductReleaseMetrics(ReleaseData rd, List<ReleaseData> children) {

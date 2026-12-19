@@ -112,6 +112,9 @@ final class ReleaseSbomStoreFixture {
 		ReflectionTestUtils.setField(s, "getComponentService", getComponentService);
 		ReflectionTestUtils.setField(s, "rebomService", rebomService);
 		ReflectionTestUtils.setField(s, "self", s);
+		// FDAW-168: the registry hash switches are off, as on an installation that never turned them on
+		ReflectionTestUtils.setField(s, "registryHashService",
+				org.mockito.Mockito.mock(io.reliza.service.registryhash.RegistryHashService.class));
 		return s;
 	}
 }

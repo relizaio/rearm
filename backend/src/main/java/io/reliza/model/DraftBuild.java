@@ -22,7 +22,11 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
  * whole; record only, not on the wire, null on a build made before Finalize (which refuses it, text 5).
  * {@code check} is the readiness check read from the build's CHECK_REPORT part (FDAW-16 3.3), record only, not on
  * the wire, null on a build made before it. The canonical form is the only one that takes it: no form passes the
- * check on silently.
+ * check on silently. {@code registryPurls} (FDAW-168 3.12, built as FDAW-208) are the purls of the pinned document's
+ * nodes a package registry hash line may name, in document order and distinct; record only, not on the wire, null on a
+ * build made before it ({@code @JsonIgnoreProperties} reads such JSON). {@code classifiedOutKeys} (FDAW-20 3.8 item 6,
+ * built as FDAW-59) are the row keys of the nodes the export seam left out of the pinned document as DEV-classified,
+ * read by the fingerprint's overlay lines; record only, not on the wire, null on a build made before it.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record DraftBuild(ZonedDateTime builtAt, DraftActor requestedBy, String inputsFingerprint,
@@ -31,7 +35,58 @@ public record DraftBuild(ZonedDateTime builtAt, DraftActor requestedBy, String i
 		List<DraftPart> parts, SbomProfileRef sbomProfile, PackageSettingsRef settings,
 		List<String> vendoredKeys, DraftDiff diff, List<SubmissionPartRecord> partRecords,
 		SubmissionSettingsRef settingsRef, SubmissionProfileRef profileRef, BuildCheck check,
-		Boolean preview) implements Serializable {
+		Boolean preview, List<String> registryPurls, List<String> classifiedOutKeys) implements Serializable {
+
+	/** The canonical form before FDAW-208: {@code registryPurls} and {@code classifiedOutKeys} null. */
+	public DraftBuild(ZonedDateTime builtAt, DraftActor requestedBy, String inputsFingerprint,
+			List<String> fingerprintLines, List<UUID> closure, List<String> componentKeys,
+			List<DraftComponentRef> componentRefs, ReleaseSbomRef releaseSbom, boolean releaseSbomNeedsBind,
+			List<DraftPart> parts, SbomProfileRef sbomProfile, PackageSettingsRef settings,
+			List<String> vendoredKeys, DraftDiff diff, List<SubmissionPartRecord> partRecords,
+			SubmissionSettingsRef settingsRef, SubmissionProfileRef profileRef, BuildCheck check,
+			Boolean preview) {
+		this(builtAt, requestedBy, inputsFingerprint, fingerprintLines, closure, componentKeys, componentRefs,
+				releaseSbom, releaseSbomNeedsBind, parts, sbomProfile, settings, vendoredKeys, diff, partRecords,
+				settingsRef, profileRef, check, preview, null, null);
+	}
+
+	/** The canonical form before FDAW-59: {@code classifiedOutKeys} null. */
+	public DraftBuild(ZonedDateTime builtAt, DraftActor requestedBy, String inputsFingerprint,
+			List<String> fingerprintLines, List<UUID> closure, List<String> componentKeys,
+			List<DraftComponentRef> componentRefs, ReleaseSbomRef releaseSbom, boolean releaseSbomNeedsBind,
+			List<DraftPart> parts, SbomProfileRef sbomProfile, PackageSettingsRef settings,
+			List<String> vendoredKeys, DraftDiff diff, List<SubmissionPartRecord> partRecords,
+			SubmissionSettingsRef settingsRef, SubmissionProfileRef profileRef, BuildCheck check,
+			Boolean preview, List<String> registryPurls) {
+		this(builtAt, requestedBy, inputsFingerprint, fingerprintLines, closure, componentKeys, componentRefs,
+				releaseSbom, releaseSbomNeedsBind, parts, sbomProfile, settings, vendoredKeys, diff, partRecords,
+				settingsRef, profileRef, check, preview, registryPurls, null);
+	}
+
+	/** A build without a diff, with the registry purls (FDAW-168 3.12): the lines lambda's and the unsealed record. */
+	public DraftBuild(ZonedDateTime builtAt, DraftActor requestedBy, String inputsFingerprint,
+			List<String> fingerprintLines, List<UUID> closure, List<String> componentKeys,
+			List<DraftComponentRef> componentRefs, ReleaseSbomRef releaseSbom, boolean releaseSbomNeedsBind,
+			List<DraftPart> parts, SbomProfileRef sbomProfile, PackageSettingsRef settings,
+			List<String> vendoredKeys, List<String> registryPurls) {
+		this(builtAt, requestedBy, inputsFingerprint, fingerprintLines, closure, componentKeys, componentRefs,
+				releaseSbom, releaseSbomNeedsBind, parts, sbomProfile, settings, vendoredKeys, null, null, null, null, null,
+				null, registryPurls, null);
+	}
+
+	/**
+	 * A build without a diff, with the registry purls and the keys the seam classified out (FDAW-59 3.5): the lines
+	 * lambda's and the unsealed record.
+	 */
+	public DraftBuild(ZonedDateTime builtAt, DraftActor requestedBy, String inputsFingerprint,
+			List<String> fingerprintLines, List<UUID> closure, List<String> componentKeys,
+			List<DraftComponentRef> componentRefs, ReleaseSbomRef releaseSbom, boolean releaseSbomNeedsBind,
+			List<DraftPart> parts, SbomProfileRef sbomProfile, PackageSettingsRef settings,
+			List<String> vendoredKeys, List<String> registryPurls, List<String> classifiedOutKeys) {
+		this(builtAt, requestedBy, inputsFingerprint, fingerprintLines, closure, componentKeys, componentRefs,
+				releaseSbom, releaseSbomNeedsBind, parts, sbomProfile, settings, vendoredKeys, null, null, null, null, null,
+				null, registryPurls, classifiedOutKeys);
+	}
 
 	/** A build without Finalize's records (FDAW-54's shape): the three null, no check and no preview flag. */
 	public DraftBuild(ZonedDateTime builtAt, DraftActor requestedBy, String inputsFingerprint,
@@ -41,7 +96,7 @@ public record DraftBuild(ZonedDateTime builtAt, DraftActor requestedBy, String i
 			List<String> vendoredKeys, DraftDiff diff) {
 		this(builtAt, requestedBy, inputsFingerprint, fingerprintLines, closure, componentKeys, componentRefs,
 				releaseSbom, releaseSbomNeedsBind, parts, sbomProfile, settings, vendoredKeys, diff, null, null, null, null,
-				null);
+				null, null, null);
 	}
 
 	/** Whether the build carries what Finalize writes a version from (FDAW-31 3.4). */
@@ -57,6 +112,6 @@ public record DraftBuild(ZonedDateTime builtAt, DraftActor requestedBy, String i
 			List<DraftPart> parts, SbomProfileRef sbomProfile, PackageSettingsRef settings,
 			List<String> vendoredKeys) {
 		this(builtAt, requestedBy, inputsFingerprint, fingerprintLines, closure, componentKeys, componentRefs,
-				releaseSbom, releaseSbomNeedsBind, parts, sbomProfile, settings, vendoredKeys, null);
+				releaseSbom, releaseSbomNeedsBind, parts, sbomProfile, settings, vendoredKeys, (DraftDiff) null);
 	}
 }

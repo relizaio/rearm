@@ -90,6 +90,9 @@ class ReleaseMetricsRecentLanePlanTest {
 		literals.put("recentWindowMinutes", "60");
 		literals.put("limit", "51");
 		literals.put("uuid", "'" + one + "'::uuid");
+		// TPF-329: the held read's to_char pattern (HH24:MI:SS) is a quoted literal, not two parameters
+		literals.put("MI", ":MI");
+		literals.put("SS", ":SS");
 	}
 
 	@AfterAll
@@ -157,6 +160,58 @@ class ReleaseMetricsRecentLanePlanTest {
 	void thePerReleaseCheckTakesThePrimaryKey() {
 		String p = plan(VariableQueries.IS_RELEASE_ELIGIBLE_FOR_METRICS_COMPUTE_BY_UPDATE, false);
 		assertTrue(p.contains("\"releases_pkey\""), p);
+	}
+
+	/**
+	 * TPF-329 T-3223: with the claim condition (architecture round 2, 3.6) the by-update finder still reads
+	 * V73's index in order, with the claim among its filters, and stops at the limit.
+	 */
+	@Test
+	void t3223_theByUpdateFinderStillTakesThePendingIndexWithTheClaimCondition() {
+		String p = plan(VariableQueries.FIND_RELEASES_FOR_METRICS_COMPUTE_BY_UPDATE, true);
+		List<JsonNode> nodes = nodes(p);
+		List<JsonNode> readers = readersOfReleases(nodes);
+		assertEquals(1, readers.size(), p);
+		assertEquals("Index Scan", readers.get(0).get("Node Type").asString(), p);
+		assertEquals(PENDING_IDX, readers.get(0).get("Index Name").asString(), p);
+		assertTrue(readers.get(0).get("Filter").asString().contains("metricsComputeClaimedUntil"), p);
+		assertNoSort(nodes, p);
+	}
+
+	/** TPF-329 T-3223: the recent finder still reads V105's index forward under a limit; its filter names the claim. */
+	@Test
+	void t3223_theRecentFinderFiltersTheClaimOnTheRecentIndex() {
+		String p = plan(VariableQueries.FIND_RELEASES_FOR_METRICS_COMPUTE_RECENT, true);
+		List<JsonNode> nodes = nodes(p);
+		assertEquals("Limit", nodes.get(0).get("Node Type").asString(), p);
+		JsonNode scan = readersOfReleases(nodes).get(0);
+		assertEquals("Index Scan", scan.get("Node Type").asString(), p);
+		assertEquals(RECENT_IDX, scan.get("Index Name").asString(), p);
+		assertEquals("Forward", scan.get("Scan Direction").asString(), p);
+		assertTrue(scan.get("Filter").asString().contains("metricsComputeClaimedUntil"), p);
+		assertNoSort(nodes, p);
+	}
+
+	/** TPF-329 T-3223: the held read takes one of the two partial indexes and never a sequential scan. */
+	@Test
+	void t3223_theHeldReadTakesAPartialIndex() {
+		String p = plan(VariableQueries.FIND_RELEASES_HELD_BY_METRICS_COMPUTE_CLAIM, true);
+		boolean partial = false;
+		for (JsonNode n : nodes(p)) {
+			String type = n.get("Node Type").asString();
+			if ("Seq Scan".equals(type) && n.has("Relation Name") && "releases".equals(n.get("Relation Name").asString())) {
+				fail("Seq Scan on releases: " + p);
+			}
+			if (Set.of("Index Scan", "Index Only Scan", "Bitmap Index Scan").contains(type)) {
+				assertTrue(Set.of(PENDING_IDX, RECENT_IDX).contains(n.get("Index Name").asString()), p);
+				partial = true;
+			}
+		}
+		assertTrue(partial, p);
+		assertTrue(VariableQueries.FIND_RELEASES_HELD_BY_METRICS_COMPUTE_CLAIM.contains(" WHERE "
+				+ VariableQueries.METRICS_COMPUTE_POOL + " AND "), "the held read composes the pool condition");
+		assertTrue(VariableQueries.METRICS_COMPUTE_BY_UPDATE_ELIGIBLE.startsWith(VariableQueries.METRICS_COMPUTE_POOL + "\n"),
+				"the eligibility constant starts with the pool condition on its own line");
 	}
 
 	/** Row 6.3.5: the migration applied once (the test database is migrated from empty by the build). */

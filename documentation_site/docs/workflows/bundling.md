@@ -31,6 +31,7 @@ All dependencies (pattern-matched and manual) appear in the *Dependencies* table
 - **Edit** any dependency to change branch, release, status, or follow version
 - **Pin releases** to specific versions for controlled integration
 - **Set Follow Version** on one dependency to track its version for the Product (only one allowed)
+- **Set Include in Auto-Integrate** to *No* to keep a dependency on the list while new Product releases are created without it
 - **Delete** manual dependencies or change their status to IGNORED
 
 ### Dependency Status
@@ -38,6 +39,17 @@ All dependencies (pattern-matched and manual) appear in the *Dependencies* table
 - *Required* - Component is a part of auto-integrate and will also be used for strict matching. This means that ReARM will only recognize this Product if the Component is present.
 - *Transient* - Component is a part of auto-integrate but will only be used for matching to Product if it is present at the instance. So if the component is not present on the instance, but all other components are present, ReARM will consider this Product as matching.
 - *Ignored* - Component will not be part of auto-integrate, nor of matching. ReARM will completely ignore it if encounters.
+
+### Include in Auto-Integrate
+Every dependency has an *Include in Auto-Integrate* setting, *Yes* by default. It is separate from the status: the status decides how the dependency is matched on instances, and *Include in Auto-Integrate* decides whether new Product releases are built with it.
+
+Set it to *No* to keep a dependency on the list while auto-integrate creates new Product releases without it. Existing Product releases are not changed. To change the setting, click Edit in the Actions column of the dependency, choose *Yes* or *No*, confirm and save the changes.
+
+- A Dependency Pattern has no such setting: pattern-matched dependencies are included. Editing a pattern-matched dependency creates a manual entry for it, and the manual entry carries the setting.
+- An *Ignored* dependency is never part of auto-integrate, whatever the setting says.
+- A *Required* dependency that is set to *No* does not hold auto-integrate back when it has no release.
+- A pinned release is not used while the setting is *No*.
+- Right after a *Transient* dependency is set to *No*, a manual trigger may answer that a matching Product release already exists. The first Product release without the dependency is created with the next release of another dependency.
 
 
 ### Pattern and Manual Dependency Precedence

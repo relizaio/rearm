@@ -4,6 +4,7 @@
 package io.reliza.service;
 
 import java.io.IOException;
+import java.io.Serializable;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.time.LocalDateTime;
@@ -23,12 +24,15 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.SequencedSet;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -55,6 +59,7 @@ import org.cyclonedx.model.vulnerability.Vulnerability.Version.Status;
 import org.cyclonedx.parsers.JsonParser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.io.Resource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
@@ -71,6 +76,7 @@ import jakarta.persistence.PersistenceContext;
 
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
 import com.github.packageurl.MalformedPackageURLException;
 import com.github.packageurl.PackageURL;
 
@@ -88,8 +94,16 @@ import io.reliza.model.AssessmentDisclosure;
 import io.reliza.model.AssessmentLabels;
 import io.reliza.model.ResolvedFinding;
 import io.reliza.model.RiskControl;
+import io.reliza.model.RiskControlType;
+import io.reliza.model.RiskLevel;
+import io.reliza.model.DevClassifiedMode;
+import io.reliza.model.DiscoveryMethod;
+import io.reliza.model.ExportMetadataChoice;
 import io.reliza.model.ArtifactData;
 import io.reliza.model.ArtifactData.ArtifactType;
+import io.reliza.model.ArtifactData.SpecVersion;
+import io.reliza.model.SbomMergeReadability;
+import io.reliza.model.SbomMergeReadability.SbomMergeUse;
 import io.reliza.model.VulnAnalysisData;
 import io.reliza.model.dto.ExportMetadataOptions;
 import io.reliza.model.dto.ReleaseMetricsDto;
@@ -116,6 +130,7 @@ import io.reliza.exceptions.ReleaseGraphCycleException;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.service.ComponentLockService.LockedOperation;
 import io.reliza.model.BranchData;
+import io.reliza.model.BranchData.AutoIntegrateInclusion;
 import io.reliza.model.BranchData.AutoIntegrateState;
 import io.reliza.model.BranchData.ChildComponent;
 import io.reliza.model.ComponentData;
@@ -177,9 +192,11 @@ import io.reliza.model.Rebom.MissingSbomReason;
 import io.reliza.model.Rebom.RebomOptions;
 import io.reliza.model.Rebom.ReleaseNodeFacts;
 import io.reliza.service.DeclaredLicenses.DeclaredLicense;
+import io.reliza.service.SupportBomInjector.ComponentSupportFacts;
 import io.reliza.model.RearmIdentifier;
 import io.reliza.repositories.ReleaseRepository;
 import io.reliza.repositories.ReleaseRepository.MetricsComputeCandidate;
+import io.reliza.repositories.ReleaseRepository.MetricsComputeHold;
 import io.reliza.repositories.dao.DateCountDao;
 import io.reliza.versioning.VersionType;
 import io.reliza.service.RebomService.BomMediaType;
@@ -364,10 +381,13 @@ public class ReleaseService {
 	 * rows stored under 19 that left optional components out carry no count of them and are rebuilt once;
 	 * 21 = the default merge records on each node the components it linked under it
 	 * (reliza:export:dependenciesInferred) and states that node's dependencies unknown in a compositions
-	 * entry (FDAW-160); rows stored under 20 carry neither and are rebuilt once.
+	 * entry (FDAW-160); rows stored under 20 carry neither and are rebuilt once;
+	 * 22 = a BOM file of a spec version the merge does not read is left out of the inputs (TPF-322);
+	 * rows stored under 21 for a release that holds such a file may be short of files attached after
+	 * it, because their rebuild failed, and are rebuilt once.
 	 * Bump it when a rebom merge change must reach merges already stored.
 	 */
-	public static final int MERGE_VERSION = 21;
+	public static final int MERGE_VERSION = 22;
 			
 	private final ReleaseRepository repository;
 	
@@ -991,21 +1011,49 @@ public class ReleaseService {
 		ReleaseData rd = sharedReleaseService.getReleaseData(releaseUuid).orElseThrow();
 		final RebomOptions mergeOptions = mergeOptionsOf(tldOnly, ignoreDev, excludeFileComponents, belongsTo, structure);
 		Optional<UUID> releaseBomId = matchOrGenerateSingleBomForRelease(rd, mergeOptions, wu, excludeCoverageTypes);
-		return requireMergedBomId(rd, releaseBomId, mergeOptions, excludeCoverageTypes);
+		return requireMergedBomId(rd, releaseBomId, mergeOptions, excludeCoverageTypes, sourcesOf(belongsTo));
 	}
 
 	/**
 	 * The merged bom's id, or the NO_SBOM_ARTIFACTS refusal naming what was looked at: the one tail
-	 * of {@link #getReleaseBomId} and {@link #generateMergedBomForPublication}.
+	 * of {@link #getReleaseBomId} and {@link #generateMergedBomForPublication}. On the failure path
+	 * only, the refusal also names the BOM files the merge left out for their spec version (task
+	 * TPF-322): the release's own and, for a product, those of each release of its closure of the
+	 * same organization, gathered under {@code sources} and the coverage filter of the request.
 	 */
 	private UUID requireMergedBomId(ReleaseData rd, Optional<UUID> releaseBomId, RebomOptions mergeOptions,
-			List<CommonVariables.ArtifactCoverageType> excludeCoverageTypes) throws MergedSbomUnavailableException {
+			List<CommonVariables.ArtifactCoverageType> excludeCoverageTypes, Set<ArtifactBelongsTo> sources)
+			throws MergedSbomUnavailableException {
 		if (releaseBomId.isEmpty()) {
 			ComponentData cd = getComponentService.getComponentData(rd.getComponent()).orElse(null);
 			List<ChildBomOutcome> children = null == cd ? List.of() : describeMissingSboms(rd, cd);
-			throw MergedSbomUnavailableException.noSbomArtifacts(rd, cd, mergeOptions, excludeCoverageTypes, children);
+			List<LeftOutBomFile> leftOut = null == cd ? List.of()
+					: leftOutOfClosure(rd, cd.getType(), sources, excludeCoverageTypes);
+			throw MergedSbomUnavailableException.noSbomArtifacts(rd, cd, mergeOptions, excludeCoverageTypes, children,
+					leftOut);
 		}
 		return releaseBomId.get();
+	}
+
+	/**
+	 * The BOM files left out for their spec version (task TPF-322) of {@code rd} and, for a product, of each
+	 * release of its closure that is of {@code rd}'s organization, distinct by artifact, in that order. A
+	 * release of another organization, or one whose component is missing, adds nothing. Read only.
+	 */
+	private List<LeftOutBomFile> leftOutOfClosure(ReleaseData rd, ComponentType type, Set<ArtifactBelongsTo> sources,
+			List<CommonVariables.ArtifactCoverageType> excludeCoverageTypes) {
+		Map<UUID, LeftOutBomFile> out = new LinkedHashMap<>();
+		gatherOwnBomIds(rd, type, sources, excludeCoverageTypes).leftOut().forEach(f -> out.putIfAbsent(f.artifact(), f));
+		if (ComponentType.PRODUCT == type) {
+			for (ReleaseData child : sharedReleaseService.unwindReleaseDependencies(rd)) {
+				if (!Objects.equals(rd.getOrg(), child.getOrg())) continue;
+				Optional<ComponentType> childType = componentTypeOf(child);
+				if (childType.isEmpty()) continue;
+				gatherOwnBomIds(child, childType.get(), sources, excludeCoverageTypes).leftOut()
+						.forEach(f -> out.putIfAbsent(f.artifact(), f));
+			}
+		}
+		return new ArrayList<>(out.values());
 	}
 
 	/**
@@ -1053,6 +1101,16 @@ public class ReleaseService {
 	 */
 	public JsonNode generateMergedBomForPublication(ReleaseData rd, PublicationMergeRequest request, WhoUpdated wu)
 			throws RelizaException {
+		return generateMergedBomForPublication(rd, request, wu, keys -> {});
+	}
+
+	/**
+	 * {@link #generateMergedBomForPublication(ReleaseData, PublicationMergeRequest, WhoUpdated)}, with
+	 * {@code classifiedOut} receiving the row keys of the nodes the seam's classification step removes (FDAW-20 3.8
+	 * item 6): an FDA draft build records them.
+	 */
+	public JsonNode generateMergedBomForPublication(ReleaseData rd, PublicationMergeRequest request, WhoUpdated wu,
+			Consumer<List<String>> classifiedOut) throws RelizaException {
 		supportInjectionService.assertExportMetadataRequestable(rd.getOrg(), request.exportMetadata());
 		PublicationSources ps = PublicationSources.of(request);
 		ArtifactBelongsTo single = ps.single();
@@ -1067,7 +1125,7 @@ public class ReleaseService {
 		// ADR-10); a component child is never forced by it and stays matched from its OMIT row.
 		Optional<UUID> bomId = matchOrGenerateSingleBomForRelease(rd, options, true, rd.getUuid(), wu,
 				request.excludeCoverageTypes(), sourceFilter, ctx);
-		UUID id = requireMergedBomId(rd, bomId, options, request.excludeCoverageTypes());
+		UUID id = requireMergedBomId(rd, bomId, options, request.excludeCoverageTypes(), ps.effective());
 		if (!ctx.omitted.isEmpty()) {
 			// Best effort: a nested product served from its OMIT row adds nothing here (its own
 			// omissions were logged when that row was built); one merged within this publication adds
@@ -1087,9 +1145,16 @@ public class ReleaseService {
 			throw new RelizaException("Reading the merged SBOM " + id + " failed: " + e.getMessage());
 		}
 		if (null == document) throw new RelizaException("Merged SBOM " + id + " of release " + rd.getUuid() + " not found");
+		// A publication asks the seam to leave the DEV-classified components out, whatever its request carries
+		// (FDAW-280 3.1 D-3): the include option belongs to the release SBOM export only, and the FDA build's
+		// classifiedOutKeys assume the drop. On a failed overlay read the seam serves them and logs an error, and
+		// classifiedOut is not called, so the keys stay empty.
+		ExportMetadataOptions publicationMetadata = null == request.exportMetadata() ? null
+				: request.exportMetadata().withDevClassified(ExportMetadataChoice.DEFAULT);
 		// The displayed version after the whole seam (FDAW-74 3.3), from the object the caller holds
 		return SupportBomInjector.stampDisplayedVersion(
-				applyExportMetadata(document, rd.getOrg(), rd.getUuid(), request.exportMetadata(), request.profileName()),
+				applyExportMetadata(document, rd.getOrg(), rd.getUuid(), publicationMetadata, request.profileName(),
+						classifiedOut),
 				rd.getDisplayedVersion());
 	}
 
@@ -1132,6 +1197,19 @@ public class ReleaseService {
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * The BOM files of {@code rd} itself that a publication merge under {@code request} leaves out for their spec
+	 * version (task TPF-322), in gather order, distinct by artifact: the release's own files under the request's
+	 * sources and coverage filter, never a child's. Read only: no merge, no rebom call, no cache row read or written.
+	 * Empty when the release's component is missing.
+	 */
+	public List<LeftOutBomFile> bomFilesLeftOutOfMerge(ReleaseData rd, PublicationMergeRequest request) {
+		Optional<ComponentType> type = componentTypeOf(rd);
+		if (type.isEmpty()) return List.of();
+		return gatherOwnBomIds(rd, type.get(), PublicationSources.of(request).effective(),
+				request.excludeCoverageTypes()).leftOut();
 	}
 
 	private Optional<ComponentType> componentTypeOf(ReleaseData rd) {
@@ -1198,10 +1276,24 @@ public class ReleaseService {
 	 */
 	JsonNode applyExportMetadata(JsonNode mergedBom, UUID org, UUID releaseUuid, ExportMetadataOptions exportMetadata,
 			String profileName) {
-		// The overlays first (FDAW-15 3.4): so the support injector below reads a described node by its key.
-		// On a read failure the document is served without overlays; the sweep and injection run as today.
+		return applyExportMetadata(mergedBom, org, releaseUuid, exportMetadata, profileName, keys -> {});
+	}
+
+	/**
+	 * As above; {@code classifiedOut} receives the row keys of the DEV-classified nodes the seam removes, before
+	 * the document is edited (FDAW-59 3.4), and is not called when the overlay read fails. The DEV-classified nodes
+	 * are left out unless {@code exportMetadata} asks to include them (FDAW-280 3.3; null options leave them out);
+	 * when included, {@code classifiedOut} receives an empty list.
+	 */
+	JsonNode applyExportMetadata(JsonNode mergedBom, UUID org, UUID releaseUuid, ExportMetadataOptions exportMetadata,
+			String profileName, Consumer<List<String>> classifiedOut) {
+		// The classification drop and the overlays first (FDAW-20 3.8, FDAW-15 3.4): so the support injector below
+		// reads a described node by its key and never a removed one. On a read failure the document is served with
+		// every node and without overlays; the sweep and injection run as today.
+		DevClassifiedMode devMode = null != exportMetadata && exportMetadata.devClassifiedIncluded()
+				? DevClassifiedMode.INCLUDE : DevClassifiedMode.LEAVE_OUT;
 		try {
-			supportInjectionService.applyOverlays(mergedBom, org);
+			supportInjectionService.applyOverlays(mergedBom, org, classifiedOut, devMode);
 		} catch (Exception overlayEx) {
 			log.error("Overlays failed for release {}; serving without them: {}", releaseUuid,
 					overlayEx.getMessage(), overlayEx);
@@ -1220,12 +1312,15 @@ public class ReleaseService {
 		//
 		// This is the JSON export's gate and ONLY the JSON export's -- and, since task TEA-5, the
 		// TEA publication's, which must freeze exactly what this export serves. The VDR reads the merged
-		// bom through mergedBomForVdr, which sweeps and never injects (see there for why it
+		// bom through mergedBomForVdr, which applies the overlays, sweeps and never injects (see there for why it
 		// cannot share this path). The CSV and EXCEL media types of this same export do not
 		// pass through here at all: rebom renders them from a fixed column list that carries
 		// no component properties, so nothing forged reaches them today -- but that is
 		// rebom's behaviour, not a control applied here; SupportBomInjector's class javadoc
-		// records the boundary.
+		// records the boundary. Since FDAW-280 they pass the classification step, and since FDAW-315
+		// the overlay fill (renderTable, SupportInjectionService.classifyAndFill)
+		// (exportReleaseSbom's renderTable: DEV-classified components left out unless the
+		// export asks to include them), and nothing else of this seam.
 		//
 		// This closes t20260826-172851-10180 for this egress. Until now the merged export
 		// stripped but never injected, so an org at full attestation coverage exported a
@@ -1276,11 +1371,32 @@ public class ReleaseService {
 	 * RELEASE READ on {@code rd} first.
 	 */
 	public List<JsonNode> keylessNodesOf(ReleaseData rd, WhoUpdated wu) throws RelizaException {
-		Optional<UUID> releaseBomId = findReleaseBomId(rd.getUuid(), wu);
-		if (releaseBomId.isEmpty()) return List.of();
-		JsonNode document = rebomService.findBomByIdJson(releaseBomId.get(), rd.getOrg());
+		JsonNode document = overlayFreeDocumentOf(rd, wu);
+		if (null == document) return List.of();
 		return OverlayBomInjector.overlayNodes(document).stream().map(n -> (JsonNode) n)
 				.filter(VendoredIdentifier::candidate).toList();
+	}
+
+	/**
+	 * FDAW-266 3.2.1: what the release's merged document states per row key, before the overlay seam, for the
+	 * component editor's "In this release's SBOM" line: the same document as {@link #keylessNodesOf}, its nodes
+	 * resolved to row keys as the overlay injector resolves them ({@code resolveSupportFactsForKeys},
+	 * {@link OverlayBomInjector#rowKeyOf}). Empty for a release without an SBOM. The caller gates RELEASE READ
+	 * on {@code rd} first.
+	 */
+	public Map<String, ComponentDocumentValues> documentValuesOf(ReleaseData rd, WhoUpdated wu) throws RelizaException {
+		JsonNode document = overlayFreeDocumentOf(rd, wu);
+		if (null == document) return Map.of();
+		Map<String, ComponentSupportFacts> facts = supportInjectionService.resolveSupportFactsForKeys(
+				SupportBomInjector.collectKeys(document), rd.getOrg());
+		return ComponentDocumentValues.byRowKey(document, rd.getOrg(), OverlayBomInjector.rowKeyOf(facts));
+	}
+
+	/** The default export's merged document as rebom assembled it, no overlay applied; null without an SBOM. */
+	private JsonNode overlayFreeDocumentOf(ReleaseData rd, WhoUpdated wu) throws RelizaException {
+		Optional<UUID> releaseBomId = findReleaseBomId(rd.getUuid(), wu);
+		if (releaseBomId.isEmpty()) return null;
+		return rebomService.findBomByIdJson(releaseBomId.get(), rd.getOrg());
 	}
 
 	/**
@@ -1297,8 +1413,9 @@ public class ReleaseService {
 	}
 
 	/**
-	 * The merged bom as the VDR reads it: swept of the reserved namespaces and marked, NEVER
-	 * injected, whatever the org's export-injection setting says.
+	 * The merged bom as the VDR reads it: the overlays applied, every node kept (FDAW-315), swept
+	 * of the reserved namespaces and marked, NEVER injected, whatever the org's export-injection
+	 * setting says.
 	 *
 	 * <p>THE VDR IS NOT ONE OF THE GATED EGRESSES. Until this seam existed it read the merged
 	 * bom through the export's gate and then ran the sweep to undo the injection -- and the
@@ -1318,11 +1435,25 @@ public class ReleaseService {
 	 * <p>Empty when nothing in the release's closure carries an SBOM: the VDR then lists
 	 * minimal components, an ordinary answer rather than an error. A failed component release
 	 * still throws MergedSbomUnavailableException (CHILD_MERGE_FAILED).
+	 *
+	 * <p>The overlays are applied as the export applies them (a MANUAL supplier, licence or
+	 * description replaces the uploaded value, a RULE supplier fills only an empty one), in
+	 * DevClassifiedMode.INCLUDE because the VDR lists DEV-classified components (FDAW-280). They
+	 * write no lifecycle key and no reliza: property, so the reason above for not injecting still
+	 * holds. A failed overlay read serves the document without them, as the export does.
 	 */
 	Optional<JsonNode> mergedBomForVdr(UUID releaseUuid, UUID org, WhoUpdated wu) throws RelizaException, JacksonException {
 		Optional<UUID> releaseBomId = findReleaseBomId(releaseUuid, wu);
 		if (releaseBomId.isEmpty()) return Optional.empty();
 		JsonNode mergedBom = rebomService.findBomByIdJson(releaseBomId.get(), org);
+		// FDAW-315: the overlays as the export applies them, every node kept (the VDR lists DEV-classified components,
+		// FDAW-280); never the support injection (see above)
+		try {
+			supportInjectionService.applyOverlays(mergedBom, org, keys -> {}, DevClassifiedMode.INCLUDE);
+		} catch (Exception overlayEx) {
+			log.error("Overlays failed for the VDR of release {}; serving without them: {}", releaseUuid,
+					overlayEx.getMessage(), overlayEx);
+		}
 		supportInjectionService.stripForgedProvenanceAndMark(mergedBom);
 		// swept, never stamped: a copy on a component would pass into the VDR's and the VEX's clones (FDAW-74 3.3)
 		SupportBomInjector.stampDisplayedVersion(mergedBom, null);
@@ -1357,6 +1488,12 @@ public class ReleaseService {
 	 * whatever the encoding, and answering it differently per media type would be the more
 	 * surprising behaviour. If rebom ever grows a properties-aware renderer, the flags have to
 	 * be threaded into it there; SupportBomInjector's class javadoc records that boundary too.
+	 *
+	 * <p>The third member, the DEV-classified choice (FDAW-280), reaches every media type: CSV and
+	 * EXCEL pass the classification step of the seam and, since FDAW-315, its overlay fill, and nothing
+	 * else of it (no sweep, no injection) ({@link #renderTable}),
+	 * so components the organization classified DEV are left out unless the caller asks to
+	 * include them, and an EXCEL workbook says which on an About sheet.
 	 */
 	public String exportReleaseSbom(UUID releaseUuid, Boolean tldOnly, Boolean ignoreDev, boolean excludeFileComponents, ArtifactBelongsTo belongsTo, BomStructureType structure, BomMediaType mediaType, UUID org, WhoUpdated wu, List<CommonVariables.ArtifactCoverageType> excludeCoverageTypes, ExportMetadataOptions exportMetadata) throws RelizaException, JacksonException{
 		String mergedBom = "";
@@ -1372,13 +1509,81 @@ public class ReleaseService {
 			// can reach them. That is a property of rebom's renderer, not a control applied
 			// here -- a properties column added there reopens the hole with no change on
 			// this side. Closing it for real needs a payload-based renderer in rebom.
+			// Since FDAW-280 the classification step runs (renderTable): DEV-classified
+			// components are left out unless the export asks to include them; since FDAW-315 the
+			// overlay fill runs with it, so the licence column states an overlay licence as the JSON
+			// export does.
 			UUID releaseBomId = getReleaseBomId(releaseUuid, tldOnly, ignoreDev, excludeFileComponents, belongsTo, structure, wu, excludeCoverageTypes);
-			mergedBom = rebomService.findBomByIdCsv(releaseBomId, org);
+			mergedBom = renderTable(mediaType, releaseBomId, org, releaseUuid, exportMetadata);
 		} else if (mediaType == BomMediaType.EXCEL) {
 			UUID releaseBomId = getReleaseBomId(releaseUuid, tldOnly, ignoreDev, excludeFileComponents, belongsTo, structure, wu, excludeCoverageTypes);
-			mergedBom = rebomService.findBomByIdExcel(releaseBomId, org);
+			mergedBom = renderTable(mediaType, releaseBomId, org, releaseUuid, exportMetadata);
 		}
 		return mergedBom;
+	}
+
+	/**
+	 * CSV and EXCEL through the classification step and the overlay fill (FDAW-280 3.4, FDAW-315). The merged JSON
+	 * is read only when the step can change the file: when the organization holds an overlay row with a licence or a
+	 * VENDORED row, or a row classified DEV unless the export is a CSV that includes the DEV components. The document
+	 * is then classified and filled, and only when the table or workbook changes (the projection differs, CSV nodes
+	 * left out, EXCEL any DEV count) is the projection sent to rebom's document renderers; every other case makes
+	 * today's id call. A failed step serves today's file (every component, the uploaded licences).
+	 */
+	private String renderTable(BomMediaType mediaType, UUID releaseBomId, UUID org, UUID releaseUuid,
+			ExportMetadataOptions exportMetadata) throws JacksonException {
+		boolean csv = mediaType == BomMediaType.CSV;
+		DevClassifiedMode mode = null != exportMetadata && exportMetadata.devClassifiedIncluded()
+				? DevClassifiedMode.INCLUDE : DevClassifiedMode.LEAVE_OUT;
+		boolean read = mayHaveTableValue(org, releaseUuid)
+				|| (!(csv && DevClassifiedMode.INCLUDE == mode) && mayHaveDevClassified(org, releaseUuid));
+		if (read) {
+			JsonNode doc = rebomService.findBomByIdJson(releaseBomId, org);
+			if (null != doc && doc.isObject()) {
+				ObjectNode uploaded = TableProjection.of(doc);
+				OverlayClassificationExclusion.DevClassified d = null;
+				try {
+					d = supportInjectionService.classifyAndFill(doc, org, mode);
+				} catch (Exception tableEx) {
+					log.error("Classification or overlays failed for the {} export of release {}; serving every "
+							+ "component as uploaded: {}", mediaType, releaseUuid, tableEx.getMessage(), tableEx);
+				}
+				if (null != d) {
+					ObjectNode projected = TableProjection.of(doc);
+					boolean overlaid = !projected.equals(uploaded);
+					if (csv && (overlaid || (DevClassifiedMode.LEAVE_OUT == mode && d.nodes() > 0))) {
+						return rebomService.renderCsv(projected);
+					}
+					if (!csv && (overlaid || d.nodes() > 0)) {
+						return rebomService.renderExcel(projected,
+								d.nodes() > 0 ? List.of(DevClassifiedNote.of(d)) : List.of());
+					}
+				}
+			}
+		}
+		return csv ? rebomService.findBomByIdCsv(releaseBomId, org) : rebomService.findBomByIdExcel(releaseBomId, org);
+	}
+
+	/** The table-value check of renderTable; a failure takes the read path (as mayHaveDevClassified). */
+	private boolean mayHaveTableValue(UUID org, UUID releaseUuid) {
+		try {
+			return supportInjectionService.mayHaveTableValue(org);
+		} catch (Exception existsEx) {
+			log.warn("Overlay value check failed for release {}; reading the merged SBOM: {}", releaseUuid,
+					existsEx.getMessage());
+			return true;
+		}
+	}
+
+	/** The existence check of renderTable; a failure takes the read-and-plan path (FDAW-280 3.4 step 1b). */
+	private boolean mayHaveDevClassified(UUID org, UUID releaseUuid) {
+		try {
+			return supportInjectionService.mayHaveDevClassified(org);
+		} catch (Exception existsEx) {
+			log.warn("DEV classification check failed for release {}; reading the merged SBOM: {}", releaseUuid,
+					existsEx.getMessage());
+			return true;
+		}
 	}
 	
 	private boolean isArtifactExcludedByCoverageType(ArtifactData ad, List<CommonVariables.ArtifactCoverageType> excludeCoverageTypes) {
@@ -1424,15 +1629,26 @@ public class ReleaseService {
 	 * {@code releaseRootIds} (SCORE-57 ADR-11, SCORE-62 ADR-2), empty when the sources leave the
 	 * RELEASE block out. {@code attached}: the BOM ids of the base variant's outbound deliverables,
 	 * then the SCE block, distinct, in gather order (SCORE-63 ADR-5); never an inbound deliverable's,
-	 * which is in {@code all} only.
+	 * which is in {@code all} only. {@code leftOut}: the BOM files of every block read that the merge
+	 * leaves out for their spec version (task TPF-322), distinct by artifact, in gather order; their ids
+	 * are in none of the three lists.
 	 */
-	record OwnBomIds(List<UUID> all, List<UUID> releaseAttached, List<UUID> attached) {}
+	record OwnBomIds(List<UUID> all, List<UUID> releaseAttached, List<UUID> attached, List<LeftOutBomFile> leftOut) {}
+
+	/**
+	 * A BOM file the merge leaves out because it does not read the file's spec version (task TPF-322): the
+	 * artifact, its display identifier (member text: never logged) and its stored spec version.
+	 */
+	public record LeftOutBomFile(UUID artifact, String displayIdentifier, SpecVersion specVersion)
+			implements Serializable {
+		private static final long serialVersionUID = 1L;
+	}
 
 	/** {@link #collectOwnBomIds}, keeping the RELEASE block apart as well (SCORE-62 ADR-2, ADR-4). */
 	OwnBomIds gatherOwnBomIds(ReleaseData rd, ComponentType type, Set<ArtifactBelongsTo> sources,
 			List<CommonVariables.ArtifactCoverageType> excludeCoverageTypes) {
 		OwnBomArtifacts own = gatherOwnBomArtifacts(rd, type, sources, excludeCoverageTypes);
-		return new OwnBomIds(idsOf(own.all()), idsOf(own.releaseAttached()), idsOf(own.attached()));
+		return new OwnBomIds(idsOf(own.all()), idsOf(own.releaseAttached()), idsOf(own.attached()), own.leftOut());
 	}
 
 	private static List<UUID> idsOf(List<ArtifactData> artifacts) {
@@ -1443,7 +1659,8 @@ public class ReleaseService {
 	 * {@link OwnBomIds} as the artifact rows the ids were read from (FDAW-30 3.5 step 6, F-11): each list
 	 * distinct by internal BOM id, in gather order, exactly as the id lists.
 	 */
-	record OwnBomArtifacts(List<ArtifactData> all, List<ArtifactData> releaseAttached, List<ArtifactData> attached) {}
+	record OwnBomArtifacts(List<ArtifactData> all, List<ArtifactData> releaseAttached, List<ArtifactData> attached,
+			List<LeftOutBomFile> leftOut) {}
 
 	/** The one gather of a release's own SBOM artifacts, which {@link #gatherOwnBomIds} maps to ids. */
 	OwnBomArtifacts gatherOwnBomArtifacts(ReleaseData rd, ComponentType type, Set<ArtifactBelongsTo> sources,
@@ -1453,18 +1670,21 @@ public class ReleaseService {
 		// outbound deliverables of its base variant; never an inbound deliverable's
 		LinkedHashMap<UUID, ArtifactData> attached = new LinkedHashMap<>();
 		List<ArtifactData> releaseAttached = List.of();
+		// TPF-322: one collector for the four reads, so a file read twice (the outbound deliverables are a
+		// subset of the deliverables) is reported once
+		Map<UUID, LeftOutBomFile> leftOut = new LinkedHashMap<>();
 
 		if (type == ComponentType.COMPONENT && sources.contains(ArtifactBelongsTo.DELIVERABLE)) {
 			List<DeliverableData> deliverables = getAllDeliverableDataFromRelease(rd);
 			putAllByBomId(boms, bomArtifactsOf(rd, deliverables.stream()
 					.map(d -> d.getArtifacts())
-					.flatMap(x -> x.stream()), excludeCoverageTypes));
+					.flatMap(x -> x.stream()), excludeCoverageTypes, leftOut));
 			Set<UUID> outbound = Optional.ofNullable(variantService.getBaseVariantForRelease(rd))
 					.map(VariantData::getOutboundDeliverables).orElse(Set.of());
 			putAllByBomId(attached, bomArtifactsOf(rd, deliverables.stream()
 					.filter(d -> outbound.contains(d.getUuid()))
 					.map(d -> d.getArtifacts())
-					.flatMap(x -> x.stream()), excludeCoverageTypes));
+					.flatMap(x -> x.stream()), excludeCoverageTypes, leftOut));
 		}
 
 		if (sources.contains(ArtifactBelongsTo.SCE)) {
@@ -1474,17 +1694,18 @@ public class ReleaseService {
 			if (sceData.isPresent()) {
 				List<ArtifactData> sceArtifacts = bomArtifactsOf(rd, sceData.get().getArtifacts().stream()
 						.filter(scea -> rd.getComponent().equals(scea.componentUuid()))
-						.map(scea -> scea.artifactUuid()), excludeCoverageTypes);
+						.map(scea -> scea.artifactUuid()), excludeCoverageTypes, leftOut);
 				putAllByBomId(boms, sceArtifacts);
 				putAllByBomId(attached, sceArtifacts);
 			}
 		}
 
 		if (sources.contains(ArtifactBelongsTo.RELEASE)) {
-			releaseAttached = bomArtifactsOf(rd, rd.getArtifacts().stream(), excludeCoverageTypes);
+			releaseAttached = bomArtifactsOf(rd, rd.getArtifacts().stream(), excludeCoverageTypes, leftOut);
 			putAllByBomId(boms, releaseAttached);
 		}
-		return new OwnBomArtifacts(new ArrayList<>(boms.values()), releaseAttached, new ArrayList<>(attached.values()));
+		return new OwnBomArtifacts(new ArrayList<>(boms.values()), releaseAttached, new ArrayList<>(attached.values()),
+				new ArrayList<>(leftOut.values()));
 	}
 
 	/** Adds each row under its internal BOM id unless the id is already there: first in gather order wins. */
@@ -1511,19 +1732,44 @@ public class ReleaseService {
 	 * The inventory artifacts with an internal BOM, distinct by that BOM's id. A SYNTHETIC internal BOM
 	 * (a document ReARM generated, which belongs in {@code ReleaseData.syntheticArtifacts} only) is never
 	 * a merge source: should one sit in an inventory list, it is dropped with a WARN rather than merged
-	 * into its own successor.
+	 * into its own successor. A BOM file of a spec version the merge does not read
+	 * ({@link SbomMergeReadability}, task TPF-322) is left out last, after the coverage filter and
+	 * the synthetic rule, and added to {@code leftOut}, keyed by artifact.
 	 */
 	private List<ArtifactData> bomArtifactsOf(ReleaseData rd, Stream<UUID> artifactUuids,
-			List<CommonVariables.ArtifactCoverageType> excludeCoverageTypes) {
+			List<CommonVariables.ArtifactCoverageType> excludeCoverageTypes, Map<UUID, LeftOutBomFile> leftOut) {
 		Set<UUID> ids = new HashSet<>();
 		return artifactUuids
 				.map(a -> artifactService.getArtifactData(a))
 				.filter(art -> art.isPresent() && null != art.get().getInternalBom())
 				.filter(art -> !isSyntheticInInventory(rd, art.get()))
 				.filter(art -> !isArtifactExcludedByCoverageType(art.get(), excludeCoverageTypes))
+				.filter(art -> keptForMerge(art.get(), leftOut))
 				.map(Optional::get)
 				.filter(a -> ids.add(a.getInternalBom().id()))
 				.toList();
+	}
+
+	/**
+	 * Whether the merge reads {@code ad} (task TPF-322): true unless {@link SbomMergeReadability#useOf} says
+	 * LEFT_OUT_SPEC_VERSION, in which case the file is recorded in {@code leftOut} and false is answered.
+	 */
+	private static boolean keptForMerge(ArtifactData ad, Map<UUID, LeftOutBomFile> leftOut) {
+		if (SbomMergeUse.LEFT_OUT_SPEC_VERSION != SbomMergeReadability.useOf(ad)) return true;
+		leftOut.putIfAbsent(ad.getUuid(), new LeftOutBomFile(ad.getUuid(), ad.getDisplayIdentifier(), ad.getSpecVersion()));
+		return false;
+	}
+
+	/**
+	 * One INFO line per generated merge that left BOM files out for their spec version (task TPF-322): the
+	 * release, the count, and per file the artifact uuid and the version constant. No display identifier: it is
+	 * member text.
+	 */
+	private static void logLeftOut(ReleaseData rd, List<LeftOutBomFile> leftOut) {
+		if (leftOut.isEmpty()) return;
+		log.info("merged SBOM of release {}: {} BOM files left out because the merge does not read their spec version: {}",
+				rd.getUuid(), leftOut.size(), leftOut.stream().map(f -> f.artifact() + " " + f.specVersion())
+						.collect(Collectors.joining(", ")));
 	}
 
 	private static boolean isSyntheticInInventory(ReleaseData rd, ArtifactData ad) {
@@ -1559,6 +1805,7 @@ public class ReleaseService {
 				excludeCoverageTypes);
 		List<UUID> bomIds = own.all();
 		log.debug("RGDEBUG: generateComponentReleaseBomForConfig bomIds: {}", bomIds);
+		logLeftOut(rd, own.leftOut());
 		if (bomIds.isEmpty()) return Optional.empty();
 		OrganizationData od = getOrganizationService.getOrganizationData(rd.getOrg()).get();
 		String purl = SidPurlUtils.pickPreferredPurl(rd.getIdentifiers())
@@ -1637,6 +1884,7 @@ public class ReleaseService {
 			OwnBomIds own = gatherOwnBomIds(rd, ComponentType.PRODUCT, effectiveSources(rebomMergeOptions, sourceFilter),
 					excludeCoverageTypes);
 			List<UUID> ownIds = own.all();
+			logLeftOut(rd, own.leftOut());
 			// TODO:
 			// we don't need full unwind here, 
 			// let's say at a level there's a product and a component release then
@@ -2056,10 +2304,17 @@ public class ReleaseService {
 		}
 	}
 
+	/**
+	 * The namespace in the group of an exported component: a null or empty one reads as the default namespace, the rest
+	 * as stored. Shared by the application and the Helm component so that one entry is never exported under two names.
+	 */
+	private static String groupNamespace(String namespace) {
+		return StringUtils.isEmpty(namespace) ? CommonVariables.DEFAULT_NAMESPACE : namespace;
+	}
+
 	public Component parseProductReleaseIntoCycloneDxComponent (ReleaseDataExtended rd) {
 		Component c = new Component();
-		String namespaceForGroup = (StringUtils.isEmpty(rd.namespace())) ? CommonVariables.DEFAULT_NAMESPACE : rd.namespace();
-		c.setGroup(namespaceForGroup + "---" + rd.productName());
+		c.setGroup(groupNamespace(rd.namespace()) + "---" + rd.productName());
 		c.setType(Component.Type.APPLICATION);
 		c.setVersion(rd.releaseData().getVersion());
 		ComponentData pd = getComponentService.getComponentData(rd.releaseData().getComponent()).get();
@@ -2138,7 +2393,7 @@ public class ReleaseService {
 						? Utils.stripContainerTagAndDigest(dd.getDisplayIdentifier())
 						: dd.getDisplayIdentifier();
 				c.setName(emittedName);
-				c.setGroup(rd.namespace() + "---" + rd.productName());
+				c.setGroup(groupNamespace(rd.namespace()) + "---" + rd.productName());
 				c.setType(cycloneComponentType);
 				
 				
@@ -2273,6 +2528,25 @@ public class ReleaseService {
 						rd.getUuid(), e.getMessage(), e);
 			}
 		});
+	}
+	
+	/**
+	 * Stores an uploaded file as a new artifact bound to the release itself (FDAW-211 / FDAW-175 3.5 step 3): the
+	 * upload a release-bound {@code addArtifactManual} makes (the release's preferred purl, its supplier, no hash)
+	 * and the artifact added to the release. Shared by that upload and the release VEX import's apply; neither runs
+	 * the import registry's dispatch here.
+	 *
+	 * @return the new artifact's uuid
+	 */
+	@Transactional
+	public UUID uploadNewReleaseArtifact(ArtifactDto artDto, Resource resource, ReleaseData rd, ComponentData cd,
+			OrganizationData od, SbomWriteAuthority authority, WhoUpdated wu) throws RelizaException {
+		String purl = SidPurlUtils.pickPreferredPurl(rd.getIdentifiers()).map(RearmIdentifier::getIdValue).orElse(null);
+		UUID artId = artifactService.uploadArtifact(artDto, resource, new RebomOptions(cd.getName(), od.getName(),
+				rd.getVersion(), ArtifactBelongsTo.RELEASE, null, artDto.getStripBom(), purl)
+				.withSupplierName(SbomSupplierNames.forUpload(od, cd, null)), authority, wu, null);
+		addArtifact(artId, rd.getUuid(), wu);
+		return artId;
 	}
 	
 	@Transactional
@@ -3016,9 +3290,13 @@ public class ReleaseService {
 		// components that were actually integrated. Anything else defaults to
 		// REQUIRED so the new feature set's dep set stays explicit.
 		Map<UUID, ChildComponent> parentByComponent = new HashMap<>();
+		// every source entry, whatever its status: the auto-integrate inclusion setting is carried
+		// from the source entry of the same component onto each entry built below
+		List<ChildComponent> srcDependencies = List.of();
 		if (null != rd.getBranch()) {
 			BranchData srcBd = branchService.getBranchData(rd.getBranch()).orElse(null);
 			if (srcBd != null && srcBd.getDependencies() != null) {
+				srcDependencies = srcBd.getDependencies();
 				for (ChildComponent pc : srcBd.getDependencies()) {
 					if (pc == null || pc.getUuid() == null) continue;
 					if (pc.getStatus() == StatusEnum.IGNORED || pc.getStatus() == StatusEnum.TRANSIENT) {
@@ -3040,6 +3318,7 @@ public class ReleaseService {
 				.release(c.getUuid())
 				.status(status)
 				.uuid(c.getComponent())
+				.autoIntegrateInclusion(BranchService.storedAutoIntegrateInclusion(srcDependencies, c.getComponent(), c.getBranch()))
 				.build());
 			seenComponents.add(c.getComponent());
 		}
@@ -3056,6 +3335,7 @@ public class ReleaseService {
 				.branch(parent.getBranch())
 				.status(StatusEnum.IGNORED)
 				.isFollowVersion(parent.getIsFollowVersion())
+				.autoIntegrateInclusion(parent.getAutoIntegrateInclusion())
 				.build());
 		}
 		BranchDto branchDto = BranchDto.builder()
@@ -3146,8 +3426,14 @@ public class ReleaseService {
 			AutoIntegrateReleaseSource source = AutoIntegrateReleaseSource.NONE;
 			Optional<ReleaseData> chosen = Optional.empty();
 			String note;
+			// IGNORED first, then excluded from auto-integrate, then pinned: a pinned entry set to
+			// DISABLED is not composed (the pin says which release, the setting says whether at all)
+			boolean excluded = false;
 			if (cp.getStatus() == StatusEnum.IGNORED) {
 				note = "ignored";
+			} else if (cp.effectiveAutoIntegrateInclusion() == AutoIntegrateInclusion.DISABLED) {
+				excluded = true;
+				note = AutoIntegrateDependencyRow.EXCLUDED_NOTE;
 			} else if (null != cp.getRelease()) {
 				source = AutoIntegrateReleaseSource.PINNED;
 				chosen = sharedReleaseService.getReleaseData(cp.getRelease());
@@ -3187,7 +3473,8 @@ public class ReleaseService {
 					releasesToMatch.add(rd.getUuid());
 					parents.add(ParentRelease.minimalParentReleaseFactory(rd.getUuid(), null));
 				}
-			} else if (cp.getStatus() == StatusEnum.REQUIRED) {
+			} else if (cp.getStatus() == StatusEnum.REQUIRED && !excluded) {
+				// an excluded REQUIRED entry never blocks: it is not part of the new release
 				blocking = true;
 			}
 			rows.add(new AutoIntegrateDependencyRow(componentRef, branchRef, cp.getStatus(), source, releaseRef, note));
@@ -3357,6 +3644,49 @@ public class ReleaseService {
 	 */
 	static final long METRICS_BACKLOG_PRESSURE_THRESHOLD = 1000;
 
+	/** How many held releases the [METRICS-UNFINISHED] read of a tick lists at most (TPF-329). */
+	static final int METRICS_UNFINISHED_REPORT_LIMIT = 20;
+
+	/** Size above which {@link #reportedMetricsComputeHolds} is emptied (TPF-329). */
+	static final int METRICS_UNFINISHED_REPORTED_MAX = 1000;
+
+	/**
+	 * TPF-329: the [METRICS-UNFINISHED] lines already written in this process, release uuid to the end of
+	 * the hold reported (empty for a refused claim). Keeps the rate of those lines to one per release and
+	 * hold; it is memory of the process on purpose: after a restart each line is written once more, in
+	 * the first tick, when the operator looks for the release that ended the process.
+	 */
+	private final ConcurrentHashMap<UUID, String> reportedMetricsComputeHolds = new ConcurrentHashMap<>();
+
+	private void rememberReportedMetricsComputeHold(UUID release, String claimedUntil) {
+		if (reportedMetricsComputeHolds.size() > METRICS_UNFINISHED_REPORTED_MAX) reportedMetricsComputeHolds.clear();
+		reportedMetricsComputeHolds.put(release, claimedUntil);
+	}
+
+	/**
+	 * TPF-329, line L1: names each release in the pool that the tick holds after an attempt that did not
+	 * finish, once per release and hold. Its own try: a failure of this read costs the line only.
+	 */
+	private void reportReleasesHeldByMetricsComputeClaim() {
+		List<MetricsComputeHold> held;
+		try {
+			held = findForMetricsComputeJitOff(
+					() -> repository.findReleasesHeldByMetricsComputeClaim(METRICS_UNFINISHED_REPORT_LIMIT));
+		} catch (Exception e) {
+			log.error("[compute metrics scheduler]: the read of the releases held after an unfinished metrics compute failed", e);
+			return;
+		}
+		for (MetricsComputeHold h : held) {
+			String claimedUntil = null != h.getClaimedUntil() ? h.getClaimedUntil() : "";
+			if (claimedUntil.equals(reportedMetricsComputeHolds.get(h.getUuid()))) continue;
+			rememberReportedMetricsComputeHold(h.getUuid(), claimedUntil);
+			log.error("[METRICS-UNFINISHED] release {}: an attempt to compute its metrics did not finish ({} in a row);"
+					+ " the process ended or was stopped during it. Not computed again before {}. To compute it now use"
+					+ " the findings recompute of the release (mutation recomputeReleaseFindings)",
+					h.getUuid(), h.getUnfinishedCount(), claimedUntil);
+		}
+	}
+
 	protected void computeMetricsForAllUnprocessedReleases (int limit, int recentLimit, int recentWindowMinutes) {
 		// One eligible-count per tick, shared by the pressure gauge and the
 		// drain-mode gate below (the count is served by the V73 partial index, so
@@ -3385,6 +3715,8 @@ public class ReleaseService {
 				lastMetricsBacklogReport.set(java.time.Instant.now());
 			}
 		}
+
+		reportReleasesHeldByMetricsComputeClaim();
 
 		log.debug("[compute metrics scheduler]: start compute metrics run (limit={})", limit);
 		// The artifact-driven finders compare art.lastScanned against each release's own
@@ -3609,6 +3941,29 @@ public class ReleaseService {
 	private void computeMetricsForReleaseListParallel(List<MetricsComputeCandidate> releaseList,
 			Set<UUID> dedupProcessedReleases) {
 		if (releaseList.isEmpty()) return;
+		// TPF-329: a release whose earlier attempt did not finish is computed alone, after the
+		// shards have returned, on this thread. The workers share one heap: retried together,
+		// the up to three releases in flight at a process end would end together again, and the
+		// bystanders would climb the hold schedule with the release that is the cause.
+		List<MetricsComputeCandidate> fresh = new ArrayList<>(releaseList.size());
+		List<MetricsComputeCandidate> afterUnfinished = new LinkedList<>();
+		for (MetricsComputeCandidate r : releaseList) {
+			if (hasUnfinishedMetricsCompute(r)) afterUnfinished.add(r);
+			else fresh.add(r);
+		}
+		computeMetricsForReleaseListSharded(fresh, dedupProcessedReleases);
+		if (afterUnfinished.isEmpty() || Thread.currentThread().isInterrupted()) return;
+		computeMetricsForReleaseList(afterUnfinished, dedupProcessedReleases);
+	}
+
+	private static boolean hasUnfinishedMetricsCompute(MetricsComputeCandidate r) {
+		Integer unfinished = r.getMetricsComputeUnfinishedCount();
+		return null != unfinished && unfinished > 0;
+	}
+
+	private void computeMetricsForReleaseListSharded(List<MetricsComputeCandidate> releaseList,
+			Set<UUID> dedupProcessedReleases) {
+		if (releaseList.isEmpty()) return;
 		if (releaseList.size() <= metricsComputeWorkers) {
 			computeMetricsForReleaseList(releaseList, dedupProcessedReleases);
 			return;
@@ -3667,6 +4022,10 @@ public class ReleaseService {
 			// Atomic check-and-claim: with the parallel pass the set is shared
 			// across workers, and contains-then-add is a race window.
 			if (!dedupProcessedReleases.add(r.getUuid())) continue;
+			// TPF-329: the claim is written and committed before the compute starts (this loop
+			// runs in no transaction), so it holds when the process ends during the compute and
+			// is read by SQL on every node. No compute runs without a committed claim.
+			if (!claimForMetricsCompute(r)) continue;
 			// Throwable, not Exception. An Error thrown in here used to skip the fence below and
 			// leave the batch entirely, so the same release was re-picked at the head of every
 			// tick for ever -- which is what maxAttempts=2845 on one release was telling us.
@@ -3687,8 +4046,49 @@ public class ReleaseService {
 					log.error("Failed to fence release {} after metrics compute failure",
 							r.getUuid(), fenceEx);
 				}
+			} else {
+				// TPF-329: the compute returned inside the process, so it leaves no claim, whatever
+				// it wrote. Usually its clear or incomplete record already removed it and this
+				// matches no row; it covers the endings that write neither.
+				try {
+					repository.dropMetricsComputeClaim(r.getUuid());
+				} catch (Exception dropEx) {
+					log.error("Failed to drop the metrics compute claim of release {}", r.getUuid(), dropEx);
+				}
 			}
 		}
+	}
+
+	/**
+	 * TPF-329: claim {@code r} for one compute of the tick, sized on its unfinished count. False when the
+	 * claim was refused (an earlier attempt did not finish and its hold has not ended, another worker or
+	 * node holds it, or the release is gone; line L3) or could not be written; the release is then not
+	 * computed in this pass. Line L2 before a retry after an unfinished attempt.
+	 */
+	private boolean claimForMetricsCompute(MetricsComputeCandidate r) {
+		Integer unfinished = r.getMetricsComputeUnfinishedCount();
+		int holdSeconds = ReleaseMetricsComputeService.metricsComputeClaimSecondsAfter(unfinished);
+		int claimed;
+		try {
+			claimed = repository.claimMetricsCompute(r.getUuid(), holdSeconds);
+		} catch (Exception claimEx) {
+			log.error("Failed to claim release {} for its metrics compute; not computed in this pass", r.getUuid(), claimEx);
+			return false;
+		}
+		if (claimed < 1) {
+			if (!reportedMetricsComputeHolds.containsKey(r.getUuid())) {
+				rememberReportedMetricsComputeHold(r.getUuid(), "");
+				log.error("[METRICS-UNFINISHED] release {}: not computed in this pass: an earlier attempt to compute its"
+						+ " metrics did not finish and its hold has not ended, or the release no longer exists", r.getUuid());
+			}
+			return false;
+		}
+		if (null != unfinished && unfinished > 0) {
+			log.error("[METRICS-UNFINISHED] release {}: computing again after {} unfinished attempt(s), on its own;"
+					+ " if this attempt does not finish either, the release is held for {} s", r.getUuid(), unfinished,
+					holdSeconds);
+		}
+		return true;
 	}
 	
 	/**
@@ -4238,9 +4638,11 @@ public class ReleaseService {
 	}
 
 	/**
-	 * Populate the source + per-finding rating on a CycloneDX Vulnerability.
+	 * Populate the source on a CycloneDX Vulnerability. It sets no ratings: the
+	 * caller sets them once, from {@link VulnerabilityRatings#cdxRatings}, after
+	 * the record and the analysis entry are known (FDAW-166 3.2).
 	 * The richer enrichment fields (description, cwes, references,
-	 * published/updated, deeper CVSS) come from
+	 * published/updated) come from
 	 * {@link VulnerabilityRecordData} and are applied separately by
 	 * {@link #applyVulnerabilityEnrichmentFromRecord} so VEX exports use
 	 * the canonical, deduped multi-source record rather than the
@@ -4251,12 +4653,17 @@ public class ReleaseService {
 	 */
 	static void setVulnerabilityCommonFields(Vulnerability vuln, VulnerabilityDto vulnDto) {
 		vuln.setSource(vulnerabilitySourceOf(vulnDto.vulnId()));
+	}
 
-		if (vulnDto.severity() != null) {
-			Rating rating = new Rating();
-			rating.setSeverity(mapVdrSeverity(vulnDto.severity()));
-			vuln.setRatings(List.of(rating));
-		}
+	/**
+	 * The ratings of a CycloneDX vulnerability (FDAW-166 3.2): the finding's own rating, which says whether the
+	 * entry's assessment set it, then the CVSS ratings of the org's record. Left unset when there are none.
+	 */
+	static void setVulnerabilityRatings(Vulnerability vuln, VulnerabilityDto vulnDto,
+			VulnAnalysisData.AnalysisHistory entry, VulnerabilityRecordData record) {
+		List<Rating> ratings = VulnerabilityRatings.cdxRatings(VulnerabilityRatings.findingSeverityOf(vulnDto, entry),
+				VulnerabilityRatings.cvssOf(record));
+		if (!ratings.isEmpty()) vuln.setRatings(ratings);
 	}
 
 	/**
@@ -4312,6 +4719,14 @@ public class ReleaseService {
 	}
 
 	/**
+	 * The org's vulnerability records of {@code findings}, keyed as {@link #recordFor} reads them (FDAW-166 3.3): read
+	 * by {@code org} only, so no other organization's record reaches a document of this org.
+	 */
+	public Map<String, VulnerabilityRecordData> vulnerabilityRecordsFor(UUID org, List<VulnerabilityDto> findings) {
+		return resolveVulnerabilityEnrichment(org, findings);
+	}
+
+	/**
 	 * Pre-resolve canonical {@link VulnerabilityRecordData} for every
 	 * vuln id (and known aliases) referenced by the release's finding
 	 * list. One batched read by org + primary id, then a second alias
@@ -4343,16 +4758,15 @@ public class ReleaseService {
 	}
 
 	/**
-	 * Look up the pre-resolved enrichment for a single finding. Tries the
+	 * Look up the pre-resolved record for a single finding. Tries the
 	 * primary id first (the common case) then the known aliases on the
 	 * finding's DTO. Returns null when nothing matches — caller degrades
 	 * gracefully.
 	 */
-	private static VulnerabilityRecordData resolveEnrichment(
-			Map<String, VulnerabilityRecordData> map,
-			String primaryId,
-			java.util.Set<? extends io.reliza.model.dto.ReleaseMetricsDto.VulnerabilityAliasDto> aliases) {
-		if (map == null) return null;
+	public static VulnerabilityRecordData recordFor(Map<String, VulnerabilityRecordData> map, VulnerabilityDto finding) {
+		if (map == null || finding == null) return null;
+		String primaryId = finding.vulnId();
+		java.util.Set<? extends io.reliza.model.dto.ReleaseMetricsDto.VulnerabilityAliasDto> aliases = finding.aliases();
 		if (primaryId != null) {
 			VulnerabilityRecordData hit = map.get(primaryId);
 			if (hit != null) return hit;
@@ -4500,10 +4914,10 @@ public class ReleaseService {
 			v.setBomRef(UUID.randomUUID().toString());
 			v.setId(id);
 
-			// Source + per-finding rating from the source DTO.
+			// Source from the source DTO.
 			setVulnerabilityCommonFields(v, f.vulnerability());
-			applyVulnerabilityEnrichmentFromRecord(v,
-					resolveEnrichment(enrichmentByPrimaryId, f.vulnerability().vulnId(), f.vulnerability().aliases()));
+			VulnerabilityRecordData record = recordFor(enrichmentByPrimaryId, f.vulnerability());
+			applyVulnerabilityEnrichmentFromRecord(v, record);
 
 			// Analysis: state = RESOLVED, with optional enrichment from a pre-resolved AnalysisHistory entry.
 			Vulnerability.Analysis a = new Vulnerability.Analysis();
@@ -4511,6 +4925,8 @@ public class ReleaseService {
 			ZonedDateTime issuedAt = f.resolvingReleaseCreatedDate();
 			VulnAnalysisData.AnalysisHistory enrichment = resolvedHistoryByKey.get(computeAnalysisKey(
 					f.vulnerability().purl(), f.vulnerability().vulnId()));
+			// ratings: the finding's own (assessed when the resolved entry sets a severity) and the record's CVSS
+			setVulnerabilityRatings(v, f.vulnerability(), enrichment, record);
 			if (enrichment != null) {
 				if (enrichment.getDetails() != null && !enrichment.getDetails().isBlank()) {
 					a.setDetail(enrichment.getDetails());
@@ -4857,7 +5273,8 @@ public class ReleaseService {
 	}
 	
 	/**
-	 * The merged SBOM's components by minimized purl, for the VDR's component enrichment; empty
+	 * The merged SBOM's components by minimized purl, for the VDR's component enrichment, with the
+	 * overlays applied (FDAW-315); empty
 	 * when the release has no SBOM or the merged bom cannot be read, and the VDR then lists
 	 * minimal components. Package-private so ReleaseServiceVdrMergedBomDegradeTest can drive it.
 	 */
@@ -5097,13 +5514,15 @@ public class ReleaseService {
 		// Set vulnerability ID
 		vuln.setId(vulnDto.vulnId());
 
-		// Source + per-finding rating from the source DTO.
+		// Source from the source DTO.
 		setVulnerabilityCommonFields(vuln, vulnDto);
 		// Description / cwes / advisories / alias references / published / updated come from the
 		// canonical vulnerability_records row pre-resolved on vdrContext.
-		VulnerabilityRecordData record = resolveEnrichment(vdrContext.enrichmentByPrimaryId(), vulnDto.vulnId(),
-				vulnDto.aliases());
+		VulnerabilityRecordData record = recordFor(vdrContext.enrichmentByPrimaryId(), vulnDto);
 		applyVulnerabilityEnrichmentFromRecord(vuln, record);
+		// Ratings: the finding's own (assessed when the line's entry sets a severity) and the record's CVSS
+		// (FDAW-166 3.2); the one place this entry's ratings are written.
+		setVulnerabilityRatings(vuln, vulnDto, line.entry(), record);
 
 		// Build affects list - include both PURL and release bom-refs
 		List<Vulnerability.Affect> affects = new ArrayList<>();
@@ -5193,12 +5612,6 @@ public class ReleaseService {
 					if (StringUtils.isNotBlank(targetHistory.getWorkaround())) {
 						vuln.setWorkaround(targetHistory.getWorkaround());
 					}
-					// Override severity if analysis history changed it
-					if (targetHistory.getSeverity() != null) {
-						Rating rating = new Rating();
-						rating.setSeverity(mapVdrSeverity(targetHistory.getSeverity()));
-						vuln.setRatings(List.of(rating));
-					}
 				} else {
 					// Fallback if history is empty but we have top-level fields (legacy data)
 					if (analysisData.getAnalysisState() != null && (cutOffDate == null || analysisData.getCreatedDate() == null || !analysisData.getCreatedDate().isAfter(cutOffDate))) {
@@ -5269,20 +5682,40 @@ public class ReleaseService {
 	 * details are stripped before the first separator.
 	 */
 	static String assessmentDetail(String details, VulnAnalysisData.AnalysisHistory entry) {
-		List<String> items = new ArrayList<>();
-		if (null != entry.getDiscoveryMethod()) {
-			items.add("Discovery method: " + AssessmentLabels.of(entry.getDiscoveryMethod()));
-		}
-		if (null != entry.getRiskLevel()) items.add("Risk level: " + AssessmentLabels.of(entry.getRiskLevel()));
-		for (RiskControl c : entry.getControls()) {
-			items.add("Control (" + AssessmentLabels.of(c.type()) + "): " + c.description());
-		}
-		if (items.isEmpty()) return details;
-		String typed = String.join(ASSESSMENT_ITEM_SEPARATOR, items);
+		String typed = assessmentDetailSuffix(entry.getDiscoveryMethod(), entry.getRiskLevel(), entry.getControls());
+		if (null == typed) return details;
 		return StringUtils.isBlank(details) ? typed : details.strip() + ASSESSMENT_ITEM_SEPARATOR + typed;
 	}
 
-	static String computeAnalysisKey(String purl, String vulnId) {
+	/**
+	 * The typed suffix {@link #assessmentDetail} appends (FDAW-211 / FDAW-175 3.3): one item per typed field that is
+	 * set (discovery method, risk level, one per control in the given order; a planned update is printed as not yet in
+	 * place, not as a control, FDAW-221), each item from {@link AssessmentDetailTexts}, joined with
+	 * {@link #ASSESSMENT_ITEM_SEPARATOR}; null when none is set. The VEX import parser rebuilds it from a statement's
+	 * {@code reliza:assessment:*} properties to take it off the details again, so the two cannot drift.
+	 */
+	public static String assessmentDetailSuffix(DiscoveryMethod method, RiskLevel riskLevel, List<RiskControl> controls) {
+		List<String> items = new ArrayList<>();
+		if (null != method) {
+			items.add(String.format(Locale.ROOT, AssessmentDetailTexts.DISCOVERY_METHOD_ITEM, AssessmentLabels.of(method)));
+		}
+		if (null != riskLevel) {
+			items.add(String.format(Locale.ROOT, AssessmentDetailTexts.RISK_LEVEL_ITEM, AssessmentLabels.of(riskLevel)));
+		}
+		if (null != controls) {
+			for (RiskControl c : controls) {
+				items.add(RiskControlType.PLANNED_UPDATE == c.type()
+						? String.format(Locale.ROOT, AssessmentDetailTexts.PLANNED_UPDATE_ITEM, c.description())
+						: String.format(Locale.ROOT, AssessmentDetailTexts.CONTROL_ITEM, AssessmentLabels.of(c.type()),
+								c.description()));
+			}
+		}
+		if (items.isEmpty()) return null;
+		return String.join(ASSESSMENT_ITEM_SEPARATOR, items);
+	}
+
+	/** The analysis key of a purl and a finding id, as the resolver keys records (FDAW-165 reads it too). */
+	public static String computeAnalysisKey(String purl, String vulnId) {
 		return Utils.purlIdentity(purl) + "|" + vulnId;
 	}
 	
@@ -5348,7 +5781,7 @@ public class ReleaseService {
 	/**
 	 * Map internal severity to CycloneDX severity
 	 */
-	private static org.cyclonedx.model.vulnerability.Vulnerability.Rating.Severity mapVdrSeverity(VulnerabilitySeverity severity) {
+	static org.cyclonedx.model.vulnerability.Vulnerability.Rating.Severity mapVdrSeverity(VulnerabilitySeverity severity) {
 		return switch (severity) {
 			case CRITICAL -> org.cyclonedx.model.vulnerability.Vulnerability.Rating.Severity.CRITICAL;
 			case HIGH -> org.cyclonedx.model.vulnerability.Vulnerability.Rating.Severity.HIGH;

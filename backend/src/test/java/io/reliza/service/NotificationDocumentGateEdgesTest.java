@@ -26,7 +26,9 @@ class NotificationDocumentGateEdgesTest {
     void aKindThatIsNotTheExactNameIsNotADocument() {
         assertTrue(NotificationFanOutService.isBoardDocumentRelease(
                 ReleaseShapedEvents.event(NotificationEventType.RELEASE_CREATED, "BOARD_DOCUMENT")));
-        for (String near : new String[] {"board_document", "BOARD_DOCUMENTS", "BOARD_DOCUMEN", "BOARD", " BOARD_DOCUMENT", ""}) {
+        for (String near : new String[] {"board_document", "BOARD_DOCUMENTS", "BOARD_DOCUMEN", "BOARD", " BOARD_DOCUMENT", "",
+                // T-2105 (TPF-307): a person's document component is not a board's; the gate stays board-only
+                "DOCUMENT"}) {
             assertFalse(NotificationFanOutService.isBoardDocumentRelease(
                     ReleaseShapedEvents.event(NotificationEventType.RELEASE_CREATED, near)), "'" + near + "'");
         }

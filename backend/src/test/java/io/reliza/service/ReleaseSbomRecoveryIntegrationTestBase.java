@@ -22,7 +22,6 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.Resource;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import io.reliza.common.CommonVariables;
@@ -45,7 +44,6 @@ import tools.jackson.databind.JsonNode;
  */
 abstract class ReleaseSbomRecoveryIntegrationTestBase extends ReleaseSbomIntegrationTestBase {
 
-	@MockitoSpyBean ReleaseSbomService spy;
 	@Autowired PlatformTransactionManager transactionManager;
 
 	record Kept(String tag, byte[] bytes) {}
@@ -171,7 +169,7 @@ abstract class ReleaseSbomRecoveryIntegrationTestBase extends ReleaseSbomIntegra
 	}
 
 	void failRecordOnce() throws Exception {
-		doThrow(new RelizaException("injected")).doCallRealMethod().when(spy).recordVersion(any());
+		doThrow(new RelizaException("injected")).doCallRealMethod().when(releaseSbomSpy).recordVersion(any());
 	}
 
 	static boolean causedBy(Throwable t, String message) {

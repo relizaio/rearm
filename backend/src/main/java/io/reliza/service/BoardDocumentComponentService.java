@@ -120,6 +120,9 @@ public class BoardDocumentComponentService {
 			ComponentData cd = ocd.get();
 			List<RearmSpecificationType> specs = specificationsOf(cd);
 			if (specs.isEmpty()) continue;
+			// A person's DOCUMENT component is never a legacy series: the kind is newer than the
+			// document map, and a board must not publish into it (TPF-307).
+			if (ComponentKind.DOCUMENT == cd.getKind()) continue;
 			if (!adoptsLegacy && ComponentKind.BOARD_DOCUMENT != cd.getKind()) continue;
 			if (null == othersOwn) othersOwn = recordedByOtherBoards(board);
 			if (othersOwn.contains(cc.getUuid())) continue;

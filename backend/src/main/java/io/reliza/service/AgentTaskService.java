@@ -25,6 +25,8 @@ import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import org.springframework.transaction.annotation.Transactional;
 
 import io.reliza.common.CommonVariables;
@@ -101,6 +103,9 @@ public class AgentTaskService {
 
 	@Autowired private AgentTaskInputService agentTaskInputService;
 
+	@PersistenceContext
+	private EntityManager entityManager;
+
 	/** Reads a PR no CI reported here from its tracker (task RD3-20); absent in CE. */
 	@Autowired(required = false) private PullRequestTrackerHook pullRequestTrackerHook;
 
@@ -158,6 +163,10 @@ public class AgentTaskService {
 
 	@Autowired @Lazy
 	private AgentIdentityService agentIdentityService;
+
+	// Lazy: the rule's service reads this one for the board's tasks (task TPF-390).
+	@Autowired @Lazy
+	private AgentSameAgentRuleService sameAgentRuleService;
 
 	@Autowired @Lazy
 	private ApiKeyService apiKeyService;
@@ -2917,6 +2926,85 @@ public class AgentTaskService {
 		return saved;
 	}
 
+	/**
+	 * Allow the agent of the task's last sign-off to take the queued task's role again, past the same-agent rule (task
+	 * TPF-390, D2 to D5). Under the task lock, on the task as it is now; each refusal writes nothing. The caller is the
+	 * coordinator seat's agent, or a person (no agent, and a key owner only for a personal key that is not a browser
+	 * session); it is refused when it is the agent the rule bars, or runs as the same agent identity, or owns a personal
+	 * key of that identity.
+	 */
+	@Transactional(rollbackFor = RelizaException.class)
+	public AgentTaskData allowSameAgent(UUID taskUuid, String reason, AgentActor actor, Confirmer caller, WhoUpdated wu)
+			throws RelizaException {
+		AgentTaskData td = lockedTask(taskUuid);
+		if (TaskStatus.QUEUED != td.getStatus()) {
+			throw new RelizaException("The same-agent rule is lifted on a QUEUED task; " + td.keyOrUuid() + " is "
+					+ td.getStatus());
+		}
+		AgentTaskRoleConfigData rc = agentBoardService.getRoleConfig(td.getBoard(), td.getRole()).orElse(null);
+		if (null == rc || !rc.isActive() || rc.getKind() != AgentTaskRoleConfigData.RoleKind.AGENTIC
+				|| !rc.isRequireDistinctAgent()) {
+			throw new RelizaException("Role " + td.getRole() + " does not require a distinct agent: there is nothing to allow");
+		}
+		SignOff last = td.lastAgentSignOff();
+		if (null == last) throw new RelizaException(td.keyOrUuid() + " has no agent sign-off yet: no agent is barred");
+		UUID barredAgent = last.agent();
+		if (td.allowanceStands(rc, barredAgent)) {
+			AgentTaskData.SameAgentAllowance standing = td.getSameAgentAllowance();
+			throw new RelizaException("The same agent is already allowed on " + td.keyOrUuid() + " for " + rc.getName()
+					+ " (by " + (null == standing.grantedBy() ? "someone" : actorWords(standing.grantedBy())) + ", "
+					+ AgentSameAgentRuleService.words(standing.grantedAt()) + ")");
+		}
+		String why = checkedNote(reason);
+		if (null == why) throw new RelizaException("A same-agent allowance needs a reason: say why the agent may work the task again");
+		if (grantsItself(caller, barredAgent)) {
+			throw new RelizaException("The same-agent rule cannot be lifted by the agent it bars: this seat runs under the"
+					+ " same agent or agent identity as the agent that made the last sign-off. A person with write access"
+					+ " to the board can allow it on the task page.");
+		}
+		ZonedDateTime now = ZonedDateTime.now();
+		td.setSameAgentAllowance(new AgentTaskData.SameAgentAllowance(rc.getName(), rc.getUuid(), barredAgent,
+				last.signedOffAt(), actor, now, why));
+		String signedAt = AgentSameAgentRuleService.words(last.signedOffAt());
+		td.transitionStatus(TaskStatus.QUEUED, StatusTrigger.ALLOW_SAME_AGENT, actor,
+				rc.getName() + ", same agent as the sign-off of " + signedAt + ": " + why);
+		BoardEffects effects = new BoardEffects(td.getBoard());
+		effects.info(td.keyOrUuid() + ": the agent of the last sign-off (" + last.role() + ", " + signedAt
+				+ ") is allowed to take " + rc.getName() + " again, by " + actorWords(actor) + ": " + why);
+		AgentTaskData saved = saveData(td, wu);
+		boardEffectsApplier.applyAfterCommit(effects, wu);
+		return saved;
+	}
+
+	/**
+	 * The coordinator seat's caller for {@link #allowSameAgent}: its agent, and the owner of its key when that is a
+	 * personal (USER) key (task TPF-390). A key that is not personal has no owner to compare.
+	 */
+	public Confirmer seatCaller(UUID seatAgent, UUID apiKeyUuid) {
+		UUID owner = null == apiKeyUuid ? null : apiKeyService.getApiKey(apiKeyUuid)
+				.filter(k -> ApiKey.ApiTypeEnum.USER == k.getObjectType()).map(ApiKey::getObjectUuid).orElse(null);
+		return new Confirmer(seatAgent, owner);
+	}
+
+	/** Whether the caller is the agent the rule bars, runs as its identity, or owns a personal key of that identity. */
+	private boolean grantsItself(Confirmer caller, UUID barredAgent) {
+		if (null == caller) return false;
+		if (null != caller.agent()) {
+			if (caller.agent().equals(barredAgent)) return true;
+			UUID callerIdentity = agentService.getAgentData(caller.agent()).map(AgentData::getAgentIdentity).orElse(null);
+			UUID barredIdentity = agentService.getAgentData(barredAgent).map(AgentData::getAgentIdentity).orElse(null);
+			if (null != callerIdentity && callerIdentity.equals(barredIdentity)) return true;
+		}
+		return null != caller.keyOwner() && answererKeyOwners(barredAgent).contains(caller.keyOwner());
+	}
+
+	/** The actor in a sentence: its name, else the first eight characters of its uuid, else "someone". */
+	private static String actorWords(AgentActor actor) {
+		if (null == actor) return "someone";
+		if (StringUtils.isNotBlank(actor.name())) return actor.name();
+		return null != actor.uuid() ? String.valueOf(actor.uuid()).substring(0, 8) : "someone";
+	}
+
 	/** Bind the tracker ref of a draft split child once its issue exists. */
 	@Transactional(rollbackFor = RelizaException.class)
 	public AgentTaskData bindExternalRef(UUID taskUuid, AgentBoardData board, String externalRef,
@@ -2990,8 +3078,24 @@ public class AgentTaskService {
 	 */
 	private Optional<WorkerAssignment> next(List<AgentBoardData> boards, UUID agentUuid, UUID sessionUuid,
 			List<String> roles, boolean park) {
+		return next(boards, agentUuid, sessionUuid, roles, park, ZonedDateTime.now());
+	}
+
+	/**
+	 * The poll at a given time (task TPF-390): {@code now} is the clock of the same-agent alert, so a test drives it as
+	 * the staleness tests drive {@code sweepBoard}. A real poll.
+	 */
+	Optional<WorkerAssignment> next(List<AgentBoardData> boards, UUID agentUuid, UUID sessionUuid,
+			List<String> roles, ZonedDateTime now) {
+		return next(boards, agentUuid, sessionUuid, roles, true, now);
+	}
+
+	Optional<WorkerAssignment> next(List<AgentBoardData> boards, UUID agentUuid, UUID sessionUuid,
+			List<String> roles, boolean park, ZonedDateTime now) {
 		DeclaredRoles declared = DeclaredRoles.of(roles);
 		List<AgentTaskData> overBudget = new ArrayList<>();
+		// the tasks this poll skipped at the same-agent rule, for the alert after the loop (task TPF-390, D8)
+		List<AgentSameAgentRuleService.Barred> barred = new ArrayList<>();
 		Optional<WorkerAssignment> found = Optional.empty();
 		// the boards this poll asked for work (task RD3-4): the staleness sweep reads who is staffing a role
 		List<UUID> polled = new ArrayList<>();
@@ -2999,12 +3103,8 @@ public class AgentTaskService {
 			if (board.isPaused() || board.getStatus() != AgentBoardData.BoardStatus.ACTIVE) continue;
 			if (agentBoardService.isSeatHolder(board, sessionUuid)) continue;
 			polled.add(board.getUuid());
-			List<AgentTaskData> queued = listByBoard(board.getUuid(), TaskStatus.QUEUED.name());
-			if (queued.isEmpty()) continue;
-			List<AgentTaskData> assigned = listByBoard(board.getUuid(), TaskStatus.ASSIGNED.name());
-			long agentWip = assigned.stream().filter(t -> t.getAssignment() != null
-					&& agentUuid.equals(t.getAssignment().agent())).count();
-			if (agentWip >= board.getPerAgentWipLimit()) continue;
+			BoardWalk walk = walkOf(board, agentUuid);
+			if (null == walk) continue;
 			// Eligibility first, then preference. Everything in this loop decides whether an
 			// agent MAY take a task; the ordering afterwards decides which of the tasks it may
 			// take it is offered. Nothing below can override anything here, which is what keeps
@@ -3014,24 +3114,13 @@ public class AgentTaskService {
 			StrengthOf strengthOf = new StrengthOf(sessionUuid);
 			List<Candidate> eligible = new ArrayList<>();
 			AgentBudgetService.BoardSpend spend = null;
-			// The board's tasks, read once per board and only when a queued task sits in a group that waits
-			// on another (task-groups-and-tags.md D4): the group gate needs them, nothing else here does.
-			List<AgentTaskData> boardTasks = board.getGroups() != null
-					&& board.getGroups().stream().anyMatch(g -> !g.dependsOn().isEmpty())
-					? listByBoard(board.getUuid(), null) : List.of();
-			for (AgentTaskData td : queued) {
-				if (!dependenciesMet(td)) continue;
-				if (!groupDependenciesMet(td, board, boardTasks)) continue;
-				AgentTaskRoleConfigData rc = agentBoardService.getRoleConfig(board.getUuid(), td.getRole()).orElse(null);
-				if (rc == null || !rc.isActive()) continue;
-				if (rc.getKind() == AgentTaskRoleConfigData.RoleKind.HUMAN) continue;
-				if (!declared.admits(rc)) continue;
-				if (rc.getWipLimit() != null && rc.getWipLimit() > 0) {
-					long roleWip = assigned.stream().filter(t -> t.getAssignment() != null
-							&& rc.getName().equals(t.getAssignment().role())).count();
-					if (roleWip >= rc.getWipLimit()) continue;
+			for (AgentTaskData td : walk.queued()) {
+				AgentTaskRoleConfigData rc = roleBeforeRule(td, board, declared, walk);
+				if (null == rc) continue;
+				if (td.barredBySameAgentRule(rc, agentUuid)) {
+					if (park) barred.add(new AgentSameAgentRuleService.Barred(board, td, rc));
+					continue;
 				}
-				if (rc.isRequireDistinctAgent() && agentUuid.equals(td.lastSignOffAgent())) continue;
 				Double strength = strengthOf.forRole(rc);
 				if (!admitsStrength(td, rc, strength)) continue;
 				// what the work reads must exist at the stated maturity before it is offered
@@ -3070,7 +3159,76 @@ public class AgentTaskService {
 				log.error("Could not park over-budget task {}", td.getUuid(), e);
 			}
 		}
+		// The coordinator is told when the barred seat is the only one that could take a task (task TPF-390, D8).
+		if (!barred.isEmpty()) sameAgentRuleService.alertBarred(barred, now);
 		return found;
+	}
+
+	/** What the offer reads of one board before it looks at a task: the queued tasks, those in work and the board's tasks. */
+	private record BoardWalk(List<AgentTaskData> queued, List<AgentTaskData> assigned, AgentBoardData board,
+			List<AgentTaskData> boardTasks) {}
+
+	/**
+	 * The board's tasks the offer walks for this agent, or null when there is nothing to walk: nothing queued, or the
+	 * agent is at the board's per-agent WIP limit. The one place the offer and the notice share (task TPF-390).
+	 */
+	private BoardWalk walkOf(AgentBoardData board, UUID agentUuid) {
+		List<AgentTaskData> queued = listByBoard(board.getUuid(), TaskStatus.QUEUED.name());
+		if (queued.isEmpty()) return null;
+		List<AgentTaskData> assigned = listByBoard(board.getUuid(), TaskStatus.ASSIGNED.name());
+		long agentWip = assigned.stream().filter(t -> t.getAssignment() != null
+				&& agentUuid.equals(t.getAssignment().agent())).count();
+		if (agentWip >= board.getPerAgentWipLimit()) return null;
+		// The board's tasks, read once per board and only when a queued task sits in a group that waits
+		// on another (task-groups-and-tags.md D4): the group gate needs them, nothing else here does.
+		List<AgentTaskData> boardTasks = board.getGroups() != null
+				&& board.getGroups().stream().anyMatch(g -> !g.dependsOn().isEmpty())
+				? listByBoard(board.getUuid(), null) : List.of();
+		return new BoardWalk(queued, assigned, board, boardTasks);
+	}
+
+	/**
+	 * The task's role when the task passes every check of the offer that comes before the same-agent rule: its
+	 * dependencies, its group, a configured active AGENT role the agent declared, the role's WIP limit. Null when it
+	 * fails one (task TPF-390: the notice names exactly the tasks that fail the rule and nothing before it).
+	 */
+	private AgentTaskRoleConfigData roleBeforeRule(AgentTaskData td, AgentBoardData board, DeclaredRoles declared,
+			BoardWalk walk) {
+		if (!dependenciesMet(td)) return null;
+		if (!groupDependenciesMet(td, board, walk.boardTasks())) return null;
+		AgentTaskRoleConfigData rc = agentBoardService.getRoleConfig(board.getUuid(), td.getRole()).orElse(null);
+		if (rc == null || !rc.isActive()) return null;
+		if (rc.getKind() == AgentTaskRoleConfigData.RoleKind.HUMAN) return null;
+		if (!declared.admits(rc)) return null;
+		if (rc.getWipLimit() != null && rc.getWipLimit() > 0) {
+			long roleWip = walk.assigned().stream().filter(t -> t.getAssignment() != null
+					&& rc.getName().equals(t.getAssignment().role())).count();
+			if (roleWip >= rc.getWipLimit()) return null;
+		}
+		return rc;
+	}
+
+	/**
+	 * The queued tasks of these boards that the session's roles would be offered but for the same-agent rule (task
+	 * TPF-390). A read: it parks nothing, stamps no poll and posts nothing. Boards the session holds the seat of get none.
+	 */
+	public List<AgentSameAgentRuleService.Barred> barredTasks(List<AgentBoardData> boards, UUID agentUuid,
+			UUID sessionUuid, List<String> roles) {
+		DeclaredRoles declared = DeclaredRoles.of(roles);
+		List<AgentSameAgentRuleService.Barred> out = new ArrayList<>();
+		for (AgentBoardData board : boards) {
+			if (board.isPaused() || board.getStatus() != AgentBoardData.BoardStatus.ACTIVE) continue;
+			if (agentBoardService.isSeatHolder(board, sessionUuid)) continue;
+			BoardWalk walk = walkOf(board, agentUuid);
+			if (null == walk) continue;
+			for (AgentTaskData td : walk.queued()) {
+				AgentTaskRoleConfigData rc = roleBeforeRule(td, board, declared, walk);
+				if (null != rc && td.barredBySameAgentRule(rc, agentUuid)) {
+					out.add(new AgentSameAgentRuleService.Barred(board, td, rc));
+				}
+			}
+		}
+		return out;
 	}
 
 	private static AgentBoardData boardOf(List<AgentBoardData> boards, UUID boardUuid) {
@@ -3127,9 +3285,14 @@ public class AgentTaskService {
 			throw new RelizaException("Task " + taskUuid + " is for role " + rc.getName()
 					+ ", which is not among the roles this agent declared: " + declared.describe());
 		}
-		if (rc.isRequireDistinctAgent() && agentUuid.equals(td.lastSignOffAgent())) {
+		if (td.barredBySameAgentRule(rc, agentUuid)) {
+			AgentTaskData.SignOff last = td.lastAgentSignOff();
 			throw new RelizaException("Role " + rc.getName()
-					+ " requires a distinct agent from the last sign-off (separation of duties)");
+					+ " requires a distinct agent from the last sign-off (separation of duties): this agent made the"
+					+ " last sign-off on " + td.keyOrUuid() + " (" + last.role() + ", "
+					+ AgentSameAgentRuleService.words(last.signedOffAt()) + "). The coordinator seat or a person with"
+					+ " write access to the board can allow it: rearm agent task allow-same-agent " + td.keyOrUuid()
+					+ " --session <coordinator session> --reason '<why>'");
 		}
 		// The poll only offers a task a session's model is fit for, but assign is callable
 		// directly, and its contract is to re-check every constraint the poll applies. Without
@@ -3196,6 +3359,15 @@ public class AgentTaskService {
 		return new WorkerAssignment(rc.isBlindReview() ? redactForBlindRole(saved) : saved, rc.getName(), rc.getUuid(),
 				agentBoardService.servedPromptFor(board, rc.getPrompt()), pv, bound,
 				rc.getHopBudgetMicros());
+	}
+
+	/**
+	 * The allowance this hop stands under: the signing agent is the agent of the newest agent sign-off and an
+	 * allowance stands for it in the assignment's role. Null otherwise.
+	 */
+	private AgentTaskData.SameAgentAllowance allowanceUsedBy(AgentTaskData td, TaskAssignment a) {
+		AgentTaskRoleConfigData rc = agentBoardService.getRoleConfig(td.getBoard(), a.role()).orElse(null);
+		return null != rc && td.allowanceStands(rc, a.agent()) ? td.getSameAgentAllowance() : null;
 	}
 
 	/**
@@ -3346,10 +3518,14 @@ public class AgentTaskService {
 		// What a reviewer's hop reviewed, recorded while the assignment still says: a gated hop's
 		// acceptance comes after the assignment is gone, and must promote the same documents (T-3).
 		List<UUID> reviewed = reviewedDocuments(td, a);
+		// A hop made under a same-agent allowance carries a copy of it (task TPF-390, 3.7); appending this sign-off
+		// ends the allowance, since it is no longer against the newest one.
+		AgentTaskData.SameAgentAllowance underAllowance = allowanceUsedBy(td, a);
 		td.addSignOff(new SignOff(a.role(), a.roleUuid(), a.agent(), a.session(), a.assignedAt(),
 				ZonedDateTime.now(), outcome, note, a.promptVersion(), null, usage, declared,
 				reviewed.isEmpty() ? null : reviewed, null, Boolean.TRUE.equals(noChange) ? Boolean.TRUE : null, null,
-				Boolean.TRUE.equals(noCode) ? Boolean.TRUE : null, a.baseHeads(), waives ? Boolean.TRUE : null));
+				Boolean.TRUE.equals(noCode) ? Boolean.TRUE : null, a.baseHeads(), waives ? Boolean.TRUE : null,
+				underAllowance));
 		// The waiver names one design round (W3): the flag rewrites it; a pass declaring a new round without it clears it.
 		if (null != waivedRound) {
 			td.setDesignCheckpointWaiver(new DesignCheckpointWaiver(sessionUuid, a.agent(), a.role(), a.roleUuid(),
@@ -3860,6 +4036,8 @@ public class AgentTaskService {
 					so.outcome(), null, so.promptVersion(), so.reviewedBy(), so.usage(), so.outputs()));
 		}
 		td.setSignOffs(signOffs);
+		// The allowance names the barred agent, like the copy on a sign-off, which the short constructor above dropped (TPF-390).
+		td.setSameAgentAllowance(null);
 		List<TaskReturn> returns = new ArrayList<>();
 		for (TaskReturn tr : td.getReturns()) {
 			returns.add(new TaskReturn(tr.role(), tr.roleUuid(), null, null, tr.reason(), null, tr.returnedAt(),
@@ -4935,6 +5113,10 @@ public class AgentTaskService {
 	AgentTaskData lockedTask(UUID taskUuid) throws RelizaException {
 		AgentTask t = repository.findByIdWriteLocked(taskUuid)
 				.orElseThrow(() -> new RelizaException("Task not found: " + taskUuid));
+		// The lock statement does not discard a copy already in the persistence context (the request loaded it before
+		// the lock, open-in-view): read the row as it is now, so a writer that waited sees the one that won (TPF-391 F-1).
+		entityManager.flush();
+		entityManager.refresh(t);
 		return AgentTaskData.dataFromRecord(t);
 	}
 

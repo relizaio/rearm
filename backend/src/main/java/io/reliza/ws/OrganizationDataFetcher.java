@@ -33,6 +33,7 @@ import io.reliza.common.CommonVariables.InstallationType;
 import io.reliza.common.CommonVariables.UserStatus;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.common.InputConversion;
+import io.reliza.common.PermissionInputs;
 import io.reliza.common.Utils;
 import io.reliza.model.UserPermission.PermissionDto;
 import io.reliza.model.UserPermission.PermissionFunction;
@@ -463,6 +464,7 @@ public class OrganizationDataFetcher {
 		}
 		List<PermissionDto> convertedPermissions = permissions == null ? List.of()
 				: InputConversion.convertEach(permissions, PermissionDto.class, "permissions");
+		PermissionInputs.requireComplete(convertedPermissions, orgUuid, "permissions");
 		authorizationService.assertGrantObjectsExist(orgUuid, convertedPermissions);
 		for (PermissionDto p : convertedPermissions) {
 			if (null != p.approvals() && !p.approvals().isEmpty() && !Utils.isSanitizedApprovalsSent(p.approvals(), od.get())) {
@@ -772,7 +774,10 @@ public class OrganizationDataFetcher {
 		boolean holderMayEdit = oakd.isPresent() && oakd.get().getStatus() == ApiKeyData.ApiKeyStatus.REQUESTED; // the requester shapes the proposal; admins own it once approved
 		WhoUpdated wu = authorizeKeyOwnerOr(apiKeyUuid, CallType.ADMIN, holderMayEdit);
 		OrganizationData od = getOrganizationService.getOrganizationData(oakd.get().getOrg()).get();
+		// FDAW-296: the list replaces every grant of the key, so a left-out list is refused, not read as empty
+		if (null == permissions) throw new RelizaException("permissions: required");
 		List<PermissionDto> convertedPermissions = InputConversion.convertEach(permissions, PermissionDto.class, "permissions");
+		PermissionInputs.requireComplete(convertedPermissions, od.getUuid(), "permissions");
 		authorizationService.assertGrantObjectsExist(od.getUuid(), convertedPermissions);
 		for (PermissionDto p : convertedPermissions) {
 			if (null != p.approvals() && !p.approvals().isEmpty()) {

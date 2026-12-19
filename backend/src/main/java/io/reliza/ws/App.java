@@ -619,6 +619,23 @@ public class App {
 	}
 
 	/**
+	 * The package registry hash drain (FDAW-168 3.5): one thread, no queue, discarding on overflow, so a tick
+	 * that hands over a drain while one runs is dropped and at most one drain runs per pod. Not the shared
+	 * 3-thread scheduling pool: a slow registry never holds it.
+	 */
+	@Bean(name = "registryHashExecutor")
+	public TaskExecutor registryHashExecutor() {
+		ThreadPoolTaskExecutor ex = new ThreadPoolTaskExecutor();
+		ex.setCorePoolSize(1);
+		ex.setMaxPoolSize(1);
+		ex.setQueueCapacity(0);
+		ex.setThreadNamePrefix("registry-hashes-");
+		ex.setRejectedExecutionHandler(new ThreadPoolExecutor.DiscardPolicy());
+		ex.initialize();
+		return ex;
+	}
+
+	/**
 	 * The draft Rebuild pool (task FDAW-30 3.5): one build at a time, a second only once fifty dispatches
 	 * wait, since a build merges and runs three generators. Discarding on overflow is safe: the request is
 	 * durable on the draft row and the per-minute drain dispatches it again.

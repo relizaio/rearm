@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -33,6 +34,7 @@ import io.reliza.model.OrganizationData;
 import io.reliza.model.SupportExportState;
 import io.reliza.model.RelizaObject;
 import io.reliza.model.SupportAttestationFilter;
+import io.reliza.model.SupportGaps;
 import io.reliza.model.UserData;
 import io.reliza.repositories.SbomComponentOverlayRepository;
 import io.reliza.service.AuthorizationService;
@@ -167,7 +169,7 @@ class SbomComponentDataFetcherAuthzNullSafetyTest {
 		when(sharedReleaseService.getReleaseData(releaseUuid)).thenReturn(Optional.empty());
 
 		assertDoesNotThrow(() -> fetcher.getReleaseSbomComponentsPage(
-				releaseUuid, SupportAttestationFilter.ALL, null, 50, null));
+				releaseUuid, SupportAttestationFilter.ALL, null, 50, null, null));
 		assertReachedAuthzWithNullScope();
 	}
 
@@ -178,9 +180,32 @@ class SbomComponentDataFetcherAuthzNullSafetyTest {
 		denyAuthz();
 
 		assertThrows(AccessDeniedException.class, () -> fetcher.getReleaseSbomComponentsPage(
-				releaseUuid, SupportAttestationFilter.ALL, null, 50, null),
+				releaseUuid, SupportAttestationFilter.ALL, null, 50, null, null),
 				"a nonexistent release must deny like a forbidden one, or the difference"
 						+ " between the two answers is a release-existence oracle");
+	}
+
+	/** FDAW-22 row 11: the gap read reaches the gate with a null scope element, as the page does. */
+	@Test
+	void supportGapsUnresolvedReleaseReachesAuthzWithoutNpe() throws Exception {
+		UUID releaseUuid = UUID.randomUUID();
+		when(sharedReleaseService.getReleaseData(releaseUuid)).thenReturn(Optional.empty());
+
+		SupportGaps gaps = assertDoesNotThrow(() -> fetcher.releaseSupportGaps(releaseUuid));
+		assertReachedAuthzWithNullScope();
+		assertEquals(3, gaps.facts().size(), "a null-org release that passed the gate reads every fact as zero");
+		assertTrue(gaps.facts().stream().allMatch(f -> 0 == f.total()));
+	}
+
+	/** FDAW-22 row 11: an unknown release is refused by the gap read as the page refuses it. */
+	@Test
+	void supportGapsDenialPropagatesAsAccessDeniedNotServiceError() throws Exception {
+		UUID releaseUuid = UUID.randomUUID();
+		when(sharedReleaseService.getReleaseData(releaseUuid)).thenReturn(Optional.empty());
+		denyAuthz();
+
+		assertThrows(AccessDeniedException.class, () -> fetcher.releaseSupportGaps(releaseUuid),
+				"a nonexistent release must deny like a forbidden one");
 	}
 
 	@Test

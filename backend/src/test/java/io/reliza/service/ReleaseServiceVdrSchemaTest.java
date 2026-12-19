@@ -36,6 +36,8 @@ import io.reliza.model.VdrAnalysisState;
 import io.reliza.model.VdrMetadataProperty;
 import io.reliza.model.VdrSnapshotType;
 import io.reliza.model.VulnerabilityRecordData;
+import io.reliza.model.VulnerabilityRecordData.UpstreamSource;
+import io.reliza.model.VulnerabilityRecordData.VulnScoreType;
 import io.reliza.model.dto.ReleaseMetricsDto.VulnerabilityDto;
 import io.reliza.model.dto.ReleaseMetricsDto.VulnerabilitySeverity;
 import io.reliza.service.kev.KevCatalogStateService.KevCatalogState;
@@ -384,9 +386,13 @@ public class ReleaseServiceVdrSchemaTest {
 		Vulnerability v = new Vulnerability();
 		v.setBomRef(UUID.randomUUID().toString());
 		v.setId(vulnId);
-		ReleaseService.setVulnerabilityCommonFields(v, new VulnerabilityDto(purl, vulnId, VulnerabilitySeverity.HIGH,
-				Set.of(), Set.of(), Set.of(), null, null, null, null, null, null, null, null, null));
+		VulnerabilityDto finding = new VulnerabilityDto(purl, vulnId, VulnerabilitySeverity.HIGH,
+				Set.of(), Set.of(), Set.of(), null, null, null, null, null, null, null, null, null);
+		ReleaseService.setVulnerabilityCommonFields(v, finding);
 		ReleaseService.applyVulnerabilityEnrichmentFromRecord(v, record);
+		// the ratings as buildVdrVulnerabilityEntry sets them (FDAW-166 T-4): setVulnerabilityCommonFields sets none
+		v.setRatings(VulnerabilityRatings.cdxRatings(VulnerabilityRatings.findingSeverityOf(finding, null),
+				VulnerabilityRatings.cvssOf(record)));
 		Vulnerability.Affect affect = new Vulnerability.Affect();
 		affect.setRef(purl);
 		affect.setVersions(ReleaseService.affectedVersions(purl, ReleaseServiceVdrAffectedVersionsTest.rangesOf(
@@ -418,6 +424,38 @@ public class ReleaseServiceVdrSchemaTest {
 		assertSchemaValid(bom);
 	}
 
+	/**
+	 * FDAW-166 T-4: the finding's rating and one CVSS rating of each kind (v4, v3.1, an unstated v3 without a vector,
+	 * v2 computed from its vector) validate against the CycloneDX 1.6 schema, with the method values the spec names.
+	 */
+	@Test
+	void everyKindOfRating_isSchemaValid() throws Exception {
+		Bom bom = enrichedVdr();
+		Vulnerability cve = bom.getVulnerabilities().get(0);
+		cve.setRatings(VulnerabilityRatings.cdxRatings(
+				new VulnerabilityRatings.FindingSeverity(VulnerabilitySeverity.HIGH, false), List.of(
+						VulnerabilityRatingsTest.cvss(VulnScoreType.CVSS_V4, "4.0", Vulnerability.Rating.Method.CVSSV4,
+								"9.3", Vulnerability.Rating.Severity.CRITICAL, VulnerabilityRatingsTest.V4,
+								UpstreamSource.GITHUB, "GitHub Advisory", "https://github.com/advisories/GHSA-cph5-m8f7-6c5x",
+								false),
+						VulnerabilityRatingsTest.cvss(VulnScoreType.CVSS_V3, "3.1", Vulnerability.Rating.Method.CVSSV31,
+								"7.5", Vulnerability.Rating.Severity.HIGH, VulnerabilityRatingsTest.V31, UpstreamSource.NVD,
+								"NVD", "https://nvd.nist.gov/vuln/detail/CVE-2021-23369", false),
+						VulnerabilityRatingsTest.cvss(VulnScoreType.CVSS_V3, VulnerabilityRatings.VERSION_3_UNSTATED,
+								Vulnerability.Rating.Method.OTHER, "7.5", Vulnerability.Rating.Severity.HIGH, null,
+								UpstreamSource.VULNDB, "VulnDB", null, false),
+						VulnerabilityRatingsTest.cvss(VulnScoreType.CVSS_V2, "2.0", Vulnerability.Rating.Method.CVSSV2,
+								"5.0", Vulnerability.Rating.Severity.MEDIUM, VulnerabilityRatingsTest.V2, UpstreamSource.OSV,
+								"OSV", "https://osv.dev/vulnerability/PYSEC-2024-1", true))));
+		assertEquals(5, cve.getRatings().size(), "the finding's rating and four CVSS ratings");
+		assertSchemaValid(bom);
+		tools.jackson.databind.JsonNode json = Utils.OM.readTree(
+				BomGeneratorFactory.createJson(Version.VERSION_16, bom).toJsonString());
+		List<String> methods = new java.util.ArrayList<>();
+		json.path("vulnerabilities").get(0).path("ratings").forEach(r -> methods.add(r.path("method").asString()));
+		assertEquals(List.of("other", "CVSSv4", "CVSSv31", "other", "CVSSv2"), methods);
+	}
+
 	@Test
 	void enrichedCdxVex_isSchemaValid() throws Exception {
 		// the CycloneDX VEX is the VDR transformed in place: same advisories and references
@@ -426,9 +464,17 @@ public class ReleaseServiceVdrSchemaTest {
 		analysis.setState(Vulnerability.Analysis.State.NOT_AFFECTED);
 		analysis.setJustification(Vulnerability.Analysis.Justification.CODE_NOT_REACHABLE);
 		bom.getVulnerabilities().forEach(v -> v.setAnalysis(analysis));
+		String componentsBefore = Utils.CDX_OM.writeValueAsString(bom.getComponents());
+		List<String> descriptionsBefore = bom.getVulnerabilities().stream().map(Vulnerability::getDescription).toList();
 		ReleaseService.transformVdrBomToCdxVex(bom, FIXED_RELEASE, Boolean.FALSE, null, null, null, Boolean.FALSE);
 		assertEquals(2, bom.getVulnerabilities().size());
 		assertFalse(bom.getVulnerabilities().get(1).getAdvisories().isEmpty());
+		// FDAW-167 T-9: the release VEX export keeps the full form; only the FDA package part is statement-only
+		assertTrue(descriptionsBefore.stream().anyMatch(d -> null != d), "an enriched finding has a description");
+		assertEquals(descriptionsBefore, bom.getVulnerabilities().stream().map(Vulnerability::getDescription).toList());
+		assertFalse(bom.getComponents().isEmpty());
+		assertEquals(componentsBefore, Utils.CDX_OM.writeValueAsString(bom.getComponents()),
+				"the components keep their full fields");
 		assertSchemaValid(bom);
 	}
 

@@ -8,6 +8,7 @@
     >
         <n-spin :show="loading">
             <n-space vertical>
+                <n-alert v-if="scopeNote" type="info" :show-icon="false" data-testid="analysis-scope-note">{{ scopeNote }}</n-alert>
                 <n-data-table
                     :columns="columns"
                     :data="analysisRecords"
@@ -24,6 +25,7 @@
     <update-vuln-analysis-modal
         v-model:show="showUpdateAnalysisModal"
         :analysis-record="selectedAnalysisRecord"
+        :known-exploited="knownExploited"
         @updated="onAnalysisUpdated"
     />
     
@@ -40,6 +42,7 @@
         :release-version="releaseVersion"
         :artifact-view-only="artifactViewOnly"
         :available-scopes-only="availableScopes"
+        :scope-note="scopeNote"
         @created="onAnalysisCreated"
     />
 </template>
@@ -52,7 +55,7 @@ export default {
 
 <script lang="ts" setup>
 import { ref, computed, watch, h } from 'vue'
-import { NModal, NSpin, NDataTable, NTag, NSpace, NButton, NIcon, NTooltip, useNotification, DataTableColumns, NA } from 'naive-ui'
+import { NAlert, NModal, NSpin, NDataTable, NTag, NSpace, NButton, NIcon, NTooltip, useNotification, DataTableColumns, NA } from 'naive-ui'
 import { RouterLink } from 'vue-router'
 import gql from 'graphql-tag'
 import graphqlClient from '@/utils/graphql'
@@ -64,6 +67,7 @@ import { Info20Regular } from '@vicons/fluent'
 import commonFunctions from '@/utils/commonFunctions'
 import { assessmentFieldsAvailable, assessmentSummaryLines, canWriteFindingAnalysis } from '@/utils/assessmentFields'
 import { vulnAnalysisFieldsFragment } from '@/utils/vulnAnalysisQueries'
+import { IMPORTED_FROM_VEX_TEXT, releaseVexTabRoute } from '@/utils/releaseVexImport'
 import { analysisJustificationLabel, analysisResponseLabel, analysisScopeLabel, analysisStateLabel, findingTypeLabel, locationTypeLabel } from '@/utils/findingAnalysisLabels'
 
 interface Props {
@@ -82,6 +86,10 @@ interface Props {
     branchName?: string
     releaseVersion?: string
     artifactViewOnly?: boolean
+    // FDAW-169: the finding is known exploited (KEV); passed to both analysis dialogs, unknown reads as false
+    knownExploited?: boolean
+    // A note above the records, when not empty, also shown in the create dialog this one opens
+    scopeNote?: string
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -94,7 +102,9 @@ const props = withDefaults(defineProps<Props>(), {
     componentType: '',
     branchName: '',
     releaseVersion: '',
-    artifactViewOnly: false
+    artifactViewOnly: false,
+    scopeNote: '',
+    knownExploited: false
 })
 
 const emit = defineEmits<{
@@ -178,7 +188,8 @@ const findingRowData = computed(() => {
         purl: props.location,
         location: props.location,
         aliases: props.findingAliases,
-        severity: props.severity
+        severity: props.severity,
+        knownExploited: props.knownExploited
     }
 })
 
@@ -383,10 +394,20 @@ const columns: DataTableColumns<any> = [
                         default: () => tooltipContent
                     })
                     
+                    const parts = [tag, dateSpan, infoIcon]
+                    if (history.importedFromArtifact) {
+                        const to = releaseVexTabRoute(props.releaseUuid || row.releaseDetails?.uuid)
+                        parts.push(to
+                            ? h(RouterLink, { to, style: 'margin-left: 6px;', 'data-testid': 'history-imported-from-vex' },
+                                { default: () => IMPORTED_FROM_VEX_TEXT })
+                            : h('span', { style: 'margin-left: 6px;', 'data-testid': 'history-imported-from-vex' },
+                                IMPORTED_FROM_VEX_TEXT))
+                    }
+
                     return h('div', { 
                         key: index, 
                         style: 'display: flex; align-items: center; font-size: 12px;' 
-                    }, [tag, dateSpan, infoIcon])
+                    }, parts)
                 })
             })
         }

@@ -24,6 +24,7 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,11 +36,17 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import io.reliza.common.Utils;
 import io.reliza.model.ArtifactData;
+import io.reliza.model.ComponentClassification;
 import io.reliza.model.OrganizationData;
+import io.reliza.model.OverlayKind;
+import io.reliza.model.OverlayProvenance;
+import io.reliza.model.SbomComponentOverlay;
+import io.reliza.model.SbomComponentOverlayData;
 import io.reliza.model.SbomSigningKeyData;
 import io.reliza.model.SbomSigningKeyData.SbomSigningKeyStatus;
 import io.reliza.model.SupportInjectionSetting;
 import io.reliza.model.dto.ExportMetadataOptions;
+import io.reliza.repositories.SbomComponentOverlayRepository;
 import io.reliza.service.JsfVerifier;
 import io.reliza.service.JsfVerifier.Outcome;
 import io.reliza.service.OrganizationService;
@@ -65,10 +72,13 @@ class ReleaseSbomSigningGraphqlIntegrationTest extends SbomScoreGraphqlTestBase 
 	private static final String XLSX_BASE64 = Base64.getEncoder().encodeToString(new byte[] {'P', 'K', 3, 4});
 	private static final String EXPORT_MEDIA = "mutation($r: ID!, $m: BomMediaType) {"
 			+ " releaseSbomExport(release: $r, mediaType: $m) }";
+	private static final String EXPORT_MEDIA_DEV = "mutation($r: ID!, $m: BomMediaType, $dc: Boolean) {"
+			+ " releaseSbomExport(release: $r, mediaType: $m, includeDevClassifiedComponents: $dc) }";
 
 	@MockitoSpyBean private SbomSigner sbomSigner;
 	@Autowired private SbomSigningKeyService sbomSigningKeyService;
 	@Autowired private OrganizationService organizationService;
+	@Autowired private SbomComponentOverlayRepository overlayRepository;
 
 	private final List<SbomSigningKeyData> generated = new ArrayList<>();
 
@@ -178,6 +188,36 @@ class ReleaseSbomSigningGraphqlIntegrationTest extends SbomScoreGraphqlTestBase 
 		jwks.put("keys", sbomSigningKeyService.publicKeys(f.org().getUuid()));
 		Files.writeString(Path.of(dir, "export.cdx.json"), signedExport, StandardCharsets.UTF_8);
 		Files.writeString(Path.of(dir, "org.jwks.json"), Utils.OM.writeValueAsString(jwks), StandardCharsets.UTF_8);
+	}
+
+	// FDAW-280 S9: the include mode runs before the signature, so the served bytes verify
+	@Test
+	void anExportThatIncludesDevClassifiedComponentsIsSignedOverTheServedBytes() throws Exception {
+		Fixture f = fixture();
+		SbomSigningKeyData k = generate(f);
+		String devPurl = "pkg:npm/fdaw280-signed-" + UUID.randomUUID().toString().substring(0, 8) + "@1.0.0";
+		SbomComponentOverlay row = new SbomComponentOverlay();
+		row.setOrg(f.org().getUuid());
+		row.setCanonicalPurl(devPurl);
+		row.setKind(OverlayKind.COMPONENT);
+		row.setProvenance(OverlayProvenance.RULE);
+		row.setRecordData(new SbomComponentOverlayData(null, null, null, null, null, null, null, null, null, null, null,
+				ComponentClassification.DEV));
+		overlayRepository.save(row);
+		String doc = DOC_WITH_MARKER.replace("\"components\":[", "\"components\":[{\"type\":\"library\","
+				+ "\"name\":\"fdaw280-dev\",\"version\":\"1.0.0\",\"purl\":\"" + devPurl + "\"},");
+		when(rebomService.findBomByIdJson(any(), any())).thenAnswer(inv -> Utils.OM.readTree(doc));
+
+		Map<String, Object> vars = new LinkedHashMap<>(Map.of("r", f.release().toString(), "m", "JSON", "dc", true));
+		String included = data(as(f.downloader(), EXPORT_MEDIA_DEV, vars), "releaseSbomExport");
+
+		assertTrue(included.contains(devPurl), included);
+		assertEquals("1", metadataProperty(included, "reliza:export:devClassifiedIncluded"), included);
+		assertSignedBy(k, included, "include");
+		String leftOut = export(f);
+		assertFalse(leftOut.contains(devPurl), leftOut);
+		assertEquals("1", metadataProperty(leftOut, "reliza:export:devClassifiedExcluded"), leftOut);
+		assertSignedBy(k, leftOut, "default");
 	}
 
 	@Test

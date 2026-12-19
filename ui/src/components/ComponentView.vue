@@ -323,7 +323,11 @@
                                             <label for="componentKind">Component Kind</label>
                                             <n-input type="text" value="Document" readonly/>
                                         </div>
-                                        <div class="versionSchemaBlock" v-if="updatedComponent && componentData && (componentData.type === 'COMPONENT') && supportsComponentKind && !isDocument">
+                                        <div class="versionSchemaBlock" data-testid="component-kind-document" v-if="updatedComponent && componentData && componentData.kind === 'DOCUMENT'">
+                                            <label for="componentKind">Component Kind</label>
+                                            <n-input type="text" value="Document" readonly/>
+                                        </div>
+                                        <div class="versionSchemaBlock" v-if="updatedComponent && componentData && (componentData.type === 'COMPONENT') && supportsComponentKind && !isDocument && componentData.kind !== 'DOCUMENT'">
                                             <label  id="componentKindLabel" for="componentKind">Component Kind</label>
                                             <n-select v-if="isWritable" v-on:update:value="updateComponentKind" :options="[{label: 'Generic', value: 'GENERIC'}, {label: 'Helm', value: 'HELM'}]" v-model:value="updatedComponent.kind" clearable />
                                             <n-input v-if="!isWritable" type="text" :value="updatedComponent.kind" readonly/>
@@ -378,11 +382,7 @@
                                                         v-model:value="value.idValue"
                                                         :options="constants.SpecificationTypes"
                                                         placeholder="Choose the document this component carries" />
-                                                    <n-select v-else-if="value.idType === 'COMPLIANCE_DOCUMENT'" style="width: 260px;"
-                                                        v-model:value="value.idValue"
-                                                        :options="constants.ComplianceDocumentTypes"
-                                                        filterable tag
-                                                        placeholder="Choose or enter a compliance document" />
+                                                    <compliance-document-select v-else-if="value.idType === 'COMPLIANCE_DOCUMENT'" v-model:value="value.idValue" />
                                                     <n-input v-else type="text" minlength="100" v-model:value="value.idValue" />
                                                 </template>
                                             </n-dynamic-input>
@@ -626,6 +626,8 @@
                                                 <n-radio :value="true" label="Yes" />
                                                 <n-radio :value="false" label="No" />
                                             </n-radio-group>
+                                            <div v-if="componentData?.type === 'COMPONENT'" class="text-muted" data-testid="device-component-hint"
+                                                style="font-size: 12px; max-width: 720px; margin-top: 6px;">{{ COMPONENT_DEVICE_HINT }}</div>
                                             <div v-if="isDeviceComponent" style="margin-top: 8px;">
                                                 <n-checkbox data-testid="device-tracked-821" :checked="deviceClassEdit === 'MEDICAL_TRACKED'"
                                                     @update:checked="setTracked" :disabled="!isWritable || savingDevice">
@@ -659,21 +661,25 @@
                                                     <span class="text-muted" style="font-size: 12px; width: 140px;">UDI-bearing component</span>
                                                     <n-switch v-model:value="deviceProfile.udiBearing" :disabled="!isWritable || savingDevice" />
                                                 </n-space>
+                                                <div class="text-muted" data-testid="device-udi-bearing-help" style="font-size: 12px; margin-top: -4px;">{{ DEVICE_FIELD_HELP.udiBearing.text }} <a data-testid="device-udi-bearing-help-link" :href="DEVICE_FIELD_HELP.udiBearing.link.url" target="_blank" rel="noopener noreferrer">{{ DEVICE_FIELD_HELP.udiBearing.link.text }}</a></div>
                                                 <n-space align="center">
                                                     <span class="text-muted" style="font-size: 12px; width: 140px;">Brand name</span>
                                                     <n-input v-model:value="deviceProfile.brandName" :maxlength="512" style="width: 360px;"
                                                         :disabled="!isWritable || savingDevice" />
                                                 </n-space>
+                                                <div class="text-muted" data-testid="device-brand-name-help" style="font-size: 12px; margin-top: -4px;">{{ DEVICE_FIELD_HELP.brandName.text }} <a data-testid="device-brand-name-help-link" :href="DEVICE_FIELD_HELP.brandName.link.url" target="_blank" rel="noopener noreferrer">{{ DEVICE_FIELD_HELP.brandName.link.text }}</a></div>
                                                 <n-space align="center">
                                                     <span class="text-muted" style="font-size: 12px; width: 140px;">Company name</span>
                                                     <n-input v-model:value="deviceProfile.companyName" :maxlength="512" style="width: 360px;"
                                                         :disabled="!isWritable || savingDevice" />
                                                 </n-space>
+                                                <div class="text-muted" data-testid="device-company-name-help" style="font-size: 12px; margin-top: -4px;">{{ DEVICE_FIELD_HELP.companyName.text }} <a data-testid="device-company-name-help-link" :href="DEVICE_FIELD_HELP.companyName.link.url" target="_blank" rel="noopener noreferrer">{{ DEVICE_FIELD_HELP.companyName.link.text }}</a></div>
                                                 <n-space align="center">
                                                     <span class="text-muted" style="font-size: 12px; width: 140px;">GMDN code</span>
                                                     <n-input v-model:value="deviceProfile.gmdnCode" :maxlength="512" style="width: 360px;"
                                                         :disabled="!isWritable || savingDevice" />
                                                 </n-space>
+                                                <div class="text-muted" data-testid="device-gmdn-code-help" style="font-size: 12px; margin-top: -4px;">{{ DEVICE_FIELD_HELP.gmdnCode.text }} <a data-testid="device-gmdn-code-help-link" :href="DEVICE_FIELD_HELP.gmdnCode.link.url" target="_blank" rel="noopener noreferrer">{{ DEVICE_FIELD_HELP.gmdnCode.link.text }}</a></div>
                                             </n-space>
                                         </div>
 
@@ -689,9 +695,8 @@
                                                 subscription SaMD, end of life is the date you stop
                                                 offering it to new customers.
                                                 <span style="display:block; margin-top:6px;">
-                                                    This is the DEVICE's window, inherited by every
-                                                    release of this product. A release's own end-of-support
-                                                    date is release lifecycle and is set on the release.
+                                                    These dates apply to every release of this product,
+                                                    unless a release sets its own end of support.
                                                 </span>
                                             </n-alert>
                                             <n-space align="end" style="margin-bottom: 8px;">
@@ -732,6 +737,8 @@
                                                 <n-radio value="ENABLED" label="Yes" />
                                                 <n-radio value="DISABLED" label="No" />
                                             </n-radio-group>
+                                            <div v-if="componentData?.type === 'COMPONENT'" class="text-muted" data-testid="device-component-fda-hint"
+                                                style="font-size: 12px; max-width: 720px; margin-top: 6px;">{{ COMPONENT_FDA_PREMARKET_HINT }}</div>
                                             <div v-if="fdaPremarketEdit === 'ENABLED'" data-testid="device-fda-defaults"
                                                 class="text-muted" style="font-size: 12px; margin-top: 6px;">
                                                 <template v-if="fdaCustomized">
@@ -1470,6 +1477,10 @@
                 <document-component-panel v-if="isDocument" :component="componentData" :org-uuid="componentData?.org"
                                           :base-branch-uuid="baseBranchUuid"/>
                 <div class="componentDetails" v-if="!isDocument">
+                    <!-- FDAW-256: an organization administrator learns where the organization's switch turns Submissions on. -->
+                    <div v-if="submissionsSwitchOffHint" class="text-muted" data-testid="submissions-switch-off-hint"
+                         style="font-size: 12px; margin-bottom: 6px;">{{ SUBMISSIONS_SWITCH_OFF_HINT_LEAD }}<router-link
+                         data-testid="submissions-switch-off-hint-link" :to="orgRegulatoryRoute">{{ SUBMISSIONS_SWITCH_OFF_HINT_LINK }}</router-link>{{ SUBMISSIONS_SWITCH_OFF_HINT_TAIL }}</div>
                     <n-tabs v-if="componentData" v-model:value="selectedTab" type="segment" @update:value="handleTabChange" animated>
                         <n-tab-pane name="latest" tab="Latest">
                             <latest-releases-of-component
@@ -1546,6 +1557,7 @@ import LatestReleasesOfComponent from './LatestReleasesOfComponent.vue'
 import FindingsOverTimeChart from './FindingsOverTimeChart.vue'
 import DeployedToWidget from './DeployedToWidget.vue'
 import DocumentComponentPanel from './DocumentComponentPanel.vue'
+import ComplianceDocumentSelect from './ComplianceDocumentSelect.vue'
 import UpstreamIngestedMarker from './upstream/UpstreamIngestedMarker.vue'
 import { upstreamSourcesAvailable } from '@/utils/upstream'
 import { isDocumentComponent } from '@/utils/agentDocumentsView'
@@ -1580,7 +1592,8 @@ import ProductSubmissionsPanel from './ProductSubmissionsPanel.vue'
 import { regulatoryPackagesAvailable } from '@/utils/packageSettings'
 import { submissionsAvailable } from '@/utils/submissions'
 import submissionQueries from '@/utils/submissionQueries'
-import { FDA_PREMARKET_SWITCH_OFF, fdaPremarketSwitchOf, FdaPremarketSwitchState } from '@/utils/fdaPremarketSwitch'
+import { FDA_PREMARKET_SWITCH_OFF, fdaPremarketSwitchOf, FdaPremarketSwitchState, submissionsSwitchOffHintShown,
+    SUBMISSIONS_SWITCH_OFF_HINT_LEAD, SUBMISSIONS_SWITCH_OFF_HINT_LINK, SUBMISSIONS_SWITCH_OFF_HINT_TAIL } from '@/utils/fdaPremarketSwitch'
 import { teaConfirmBeforeMembership, teaMembershipDelta, teaPublicBanner, teaProfilesAvailable } from '@/utils/teaProfile'
 import { loadTeaDocument } from '@/utils/teaDocuments'
 import { outputEventTypeLabel, outputEventTypeOptionsForEdition, teaConfirmBeforeAutoPublish, TeaEditorView, teaPublicBadgeTitle,
@@ -1591,7 +1604,7 @@ import { loadComponentForForm, useComponentRevision, withExpectedRevision } from
 import graphqlQueries from '../utils/graphqlQueries'
 import { loadComponentDeviceWindow, deviceSaveInput, type DeviceWindowWarning } from '@/utils/componentDeviceWindow'
 import {
-    ISSUING_AGENCY_HELP, ISSUING_AGENCY_OPTIONS, MEDICAL_DEVICE_SAVED, QUESTION_FDA_PREMARKET, QUESTION_TRACKED_821, SET_UP_MEDICAL_DEVICE, completeSetupOffered,
+    COMPONENT_DEVICE_HINT, COMPONENT_FDA_PREMARKET_HINT, DEVICE_FIELD_HELP, ISSUING_AGENCY_HELP, ISSUING_AGENCY_OPTIONS, MEDICAL_DEVICE_SAVED, QUESTION_FDA_PREMARKET, QUESTION_TRACKED_821, SET_UP_MEDICAL_DEVICE, completeSetupOffered,
     deviceClassFromAnswers, deviceProfileDiffers, deviceProfileFormOf, deviceStepWritten, fdaCustomizedLine,
     fdaDefaultsLine, fdaPremarketBaseline, fdaStillOnLine, isCustomized, loadMedicalDeviceSetupStatus,
     medicalDeviceSetupInput, questionIsMedical, setupStepLines, EMPTY_DEVICE_PROFILE,
@@ -2183,6 +2196,12 @@ const myPerspective: ComputedRef<string> = computed((): string => store.getters.
 const supportsComponentKind : boolean = myUser?.installationType !== 'OSS'
 
 const isAdmin : boolean = commonFunctions.isAdmin(orguuid.value, myUser)
+
+// FDAW-256: the hint above the tabs while the organization's switch hides Submissions (administrators only).
+const submissionsSwitchOffHint: ComputedRef<boolean> = computed(() => submissionsSwitchOffHintShown(fdaSwitch.value,
+    { isProduct: componentData.value?.type === 'PRODUCT', isOrgAdmin: isAdmin, installationType: myUser.installationType }))
+const orgRegulatoryRoute = computed(() => ({ name: 'OrgSettings', params: { orguuid: orguuid.value },
+    query: { tab: 'adminSettings', adminTab: 'regulatory' } }))
 const isWritable : ComputedRef<boolean> = computed((): boolean => componentPageWritable(myUser?.permissions?.permissions, orguuid.value, myPerspective.value, componentUuid))
 
 // Org-wide READ_ONLY or above gates the "Effective policy:" deep-link

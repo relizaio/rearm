@@ -8,22 +8,22 @@
         </div>
         <div v-else>
             <n-form label-placement="top" :disabled="saving">
-                <n-form-item label="Release SBOM">
+                <!-- One head: one line, no profile name; two or more: the select tells them apart (3.5, D-4). -->
+                <n-form-item v-if="heads.length > 1" label="Release SBOM">
                     <n-select v-model:value="headUuid" :options="headOptions" data-testid="missing-hashes-head"
                         @update:value="loadComponents" />
                 </n-form-item>
+                <div v-else data-testid="missing-hashes-head-line" style="font-size: 13px; margin-bottom: 12px;">
+                    {{ singleHeadLine(heads[0]) }}
+                </div>
                 <n-form-item label="Components">
                     <n-radio-group v-model:value="choice.form" size="small" data-testid="missing-hashes-selector">
                         <n-radio-button v-for="o in SELECTOR_FORM_OPTIONS" :key="o.value" :value="o.value"
                             :label="o.value === 'EXPLICIT' ? 'Shown' : o.label" />
                     </n-radio-group>
                 </n-form-item>
-                <n-space v-if="choice.form !== 'EXPLICIT'" style="margin-bottom: 12px;">
-                    <n-input v-model:value="choice.type" placeholder="Ecosystem (purl type), e.g. deb"
-                        size="small" style="width: 220px;" />
-                    <n-input v-if="choice.form === 'NAMESPACE'" v-model:value="choice.namespace"
-                        placeholder="Namespace, e.g. debian" size="small" style="width: 220px;" />
-                </n-space>
+                <bulk-ecosystem-fields :choice="choice" :rows="componentRows" where="releaseSbom" :disabled="saving" />
+                <bulk-needs-list :summary="needs" />
                 <div v-if="choice.form === 'EXPLICIT'" style="max-height: 240px; overflow-y: auto; margin-bottom: 12px;">
                     <n-button size="small" text type="primary" data-testid="missing-hashes-select-all"
                         @click="selectAllShown">Select all shown</n-button>
@@ -38,27 +38,58 @@
                             <n-button size="tiny" text type="error" style="margin-left: 6px;"
                                 data-testid="missing-hashes-clear" @click="clearOne(c.key)">Clear</n-button>
                         </span>
+                        <!-- The package registry lookup of the row (FDAW-168 3.11): label and the server's sentence. -->
+                        <div v-if="registryHashText(c.registryHash)" data-testid="missing-hashes-registry-state"
+                            style="color: #8a8a8a; margin-left: 24px;">{{ registryHashText(c.registryHash) }}</div>
                     </div>
                 </div>
-                <n-form-item label="Why the hash cannot be given">
+                <n-alert v-if="hashHint" type="info" :show-icon="false" style="margin-bottom: 12px; font-size: 12px;"
+                    data-testid="missing-hashes-ecosystem-hint">{{ hashHint }}</n-alert>
+                <!-- Package registry lookups (FDAW-168 3.11): shown only when the backend serves the rows' lookup. -->
+                <div v-if="registryView.shown" data-testid="missing-hashes-registry" style="margin-bottom: 12px;">
+                    <n-tooltip :disabled="!registryView.off" trigger="hover">
+                        <template #trigger>
+                            <span>
+                                <n-button size="small" data-testid="missing-hashes-registry-lookup"
+                                    :disabled="registryView.off || lookingUp || saving" :loading="lookingUp"
+                                    @click="lookUp">{{ REGISTRY_LOOKUP_BUTTON }}</n-button>
+                            </span>
+                        </template>
+                        <span data-testid="missing-hashes-registry-off">{{ registryView.offDetail }}</span>
+                    </n-tooltip>
+                    <div v-if="registryView.anyFound" data-testid="missing-hashes-registry-rebuild"
+                        style="font-size: 12px; margin-top: 6px;">{{ REGISTRY_REBUILD_LINE }}</div>
+                </div>
+                <n-form-item label="Why the hash cannot be given" show-require-mark>
                     <n-select v-model:value="input.code" :options="justifiedUnknownOptions(HASH_CODES)"
                         placeholder="Choose a reason" />
                 </n-form-item>
                 <div v-if="showsRegistryHint(input.code)" data-testid="missing-hashes-registry-hint"
                     style="font-size: 12px; margin: -12px 0 12px;">{{ REGISTRY_HINT }}</div>
-                <n-form-item :label="HASH_EXPLANATION_LABEL">
+                <div data-testid="bulk-text-legend" style="font-size: 12px; color: #8a8a8a; margin-bottom: 8px;">
+                    {{ BULK_TEXT_LEGEND }}</div>
+                <n-form-item :show-require-mark="input.code === 'OTHER'" :feedback="HASH_EXPLANATION_HELP">
+                    <template #label><bulk-text-label name="Explanation (required for Other)" kind="EXPORTED" /></template>
                     <n-input v-model:value="input.text" type="textarea" :rows="2" />
                 </n-form-item>
-                <n-form-item :label="HASH_REASON_LABEL">
+                <n-form-item :feedback="HASH_REASON_HELP">
+                    <template #label><bulk-text-label name="Audit note (required to clear)" kind="AUDIT" /></template>
                     <n-input v-model:value="input.reason" />
                 </n-form-item>
             </n-form>
-            <n-alert v-for="e in errors" :key="e" type="error" :show-icon="false"
-                style="margin-top: 4px; font-size: 12px;">{{ e }}</n-alert>
+            <!-- Errors only once Justify or Count matches was clicked (3.5, item 12); then they follow the form. -->
+            <template v-if="attempted">
+                <n-alert v-for="e in errors" :key="e" type="error" :show-icon="false"
+                    style="margin-top: 4px; font-size: 12px;">{{ e }}</n-alert>
+            </template>
             <div v-if="choice.form !== 'EXPLICIT' && previewCount !== null" data-testid="missing-hashes-count"
                 style="font-size: 12px; margin-top: 6px;">
-                Matches {{ previewCount }} {{ previewCount === 1 ? 'component' : 'components' }} without a hash
-                in this release SBOM.
+                <template v-if="previewCount === 0">{{ hashNoMatchText(selectorLabel(choice)) }}</template>
+                <template v-else>
+                    Matches {{ previewCount }} {{ previewCount === 1 ? 'component' : 'components' }} without a hash
+                    in this release SBOM.
+                    <div data-testid="missing-hashes-skip-note" style="color: #8a8a8a;">{{ HASH_SELECTOR_SKIP_NOTE }}</div>
+                </template>
             </div>
             <n-alert v-if="writeError" type="error" :show-icon="false" style="margin-top: 8px;">{{ writeError }}</n-alert>
             <div v-if="result" data-testid="missing-hashes-result" style="font-size: 12px; margin-top: 8px;">
@@ -68,10 +99,10 @@
                 </ul>
             </div>
             <n-space justify="end" style="margin-top: 12px;">
-                <n-button v-if="choice.form !== 'EXPLICIT'" size="small" :disabled="errors.length > 0 || saving"
+                <n-button v-if="choice.form !== 'EXPLICIT'" size="small" :disabled="selectorErrors.length > 0 || saving"
                     data-testid="missing-hashes-preview" @click="preview">Count matches</n-button>
                 <n-button size="small" type="primary" data-testid="missing-hashes-confirm"
-                    :disabled="errors.length > 0 || saving || (choice.form !== 'EXPLICIT' && previewCount === null)"
+                    :disabled="saving || (choice.form !== 'EXPLICIT' && previewCount === null)"
                     :loading="saving" @click="submit">Justify</n-button>
             </n-space>
         </div>
@@ -85,15 +116,24 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import type { Ref } from 'vue'
 import { NAlert, NButton, NCheckbox, NForm, NFormItem, NInput, NRadioButton, NRadioGroup, NSelect, NSpace, NSpin,
-    NTag } from 'naive-ui'
+    NTag, NTooltip } from 'naive-ui'
 import graphqlClient from '../utils/graphql'
-import { SELECTOR_FORM_OPTIONS, emptySelectorChoice } from '@/utils/bulkSelectorForm'
+import { SELECTOR_FORM_OPTIONS, emptySelectorChoice, selectorLabel, validateSelector } from '@/utils/bulkSelectorForm'
 import type { BulkSelectorChoice } from '@/utils/bulkSelectorForm'
-import { HASH_CODES, HASH_EXPLANATION_LABEL, HASH_REASON_LABEL, REGISTRY_HINT, justifiedUnknownLabel,
-    justifiedUnknownOptions, showsRegistryHint } from '@/utils/justifiedUnknownLabels'
-import { NO_IDENTITY_SENTENCE, clearHashJustification, countHashlessBySelector, headLabel, loadHashlessComponents,
-    loadReleaseSbomHeads, skippedKeysText, submitHashJustification, validateHashJustification }
-    from '@/utils/releaseSbomHashJustification'
+import { HASH_CODES, REGISTRY_HINT, justifiedUnknownLabel, justifiedUnknownOptions, showsRegistryHint }
+    from '@/utils/justifiedUnknownLabels'
+import { HASH_SELECTOR_SKIP_NOTE, NO_IDENTITY_SENTENCE, clearHashJustification, countHashlessBySelector,
+    hashNoMatchText, headLabel, loadHashlessComponents, loadReleaseSbomHeads, lookUpRegistryHashes, singleHeadLine,
+    skippedKeysText, submitHashJustification, validateHashJustification } from '@/utils/releaseSbomHashJustification'
+import { REGISTRY_LOOKUP_BUTTON, REGISTRY_REBUILD_LINE, registryHashText, registryLookupView }
+    from '@/utils/registryHashLabels'
+import { graphqlRefusalText } from '@/utils/graphqlErrorText'
+import { ecosystemHashHint, hashPublishingCounts, matchingRows, needsSummary, purlParts } from '@/utils/bulkNeeds'
+import type { NeedsRow } from '@/utils/bulkNeeds'
+import { BULK_TEXT_LEGEND, HASH_EXPLANATION_HELP, HASH_REASON_HELP } from '@/utils/bulkTextKinds'
+import BulkEcosystemFields from './BulkEcosystemFields.vue'
+import BulkNeedsList from './BulkNeedsList.vue'
+import BulkTextLabel from './BulkTextLabel.vue'
 import type { HashJustificationInput, HashJustificationResult, HashlessComponent, ReleaseSbomHead }
     from '@/utils/releaseSbomHashJustification'
 
@@ -109,11 +149,36 @@ const saving = ref(false)
 const writeError: Ref<string | null> = ref(null)
 const result: Ref<HashJustificationResult | null> = ref(null)
 const previewCount: Ref<number | null> = ref(null)
+const lookingUp = ref(false)
 const choice: BulkSelectorChoice = reactive(emptySelectorChoice())
 const input: HashJustificationInput = reactive({ code: null, text: '', reason: '' })
 
 const headOptions = computed(() => heads.value.map(h => ({ label: headLabel(h), value: h.uuid })))
 const errors = computed(() => validateHashJustification(choice, checked.value, input))
+/** Count matches is held back only by the selector itself, not by a missing code (3.5). */
+const selectorErrors = computed(() => validateSelector(choice))
+/** Errors render once Justify or Count matches was clicked (item 12). */
+const attempted = ref(false)
+
+/** The hashless rows as needs rows: their purl key read for type and namespace (3.5). */
+const componentRows = computed((): NeedsRow[] => components.value.map(c => {
+    const parts = purlParts(c.key)
+    return { key: c.key, name: c.name || c.key, version: c.version || '', type: parts?.type ?? null,
+        namespace: parts?.namespace ?? null }
+}))
+const unjustifiedRows = computed((): NeedsRow[] => componentRows.value.filter((_r, i) =>
+    !components.value[i].justification))
+const needs = computed(() => needsSummary(unjustifiedRows.value, matchingRows(unjustifiedRows.value, choice), 'hashes',
+    choice))
+/** The rows' package registry lookups: whether to offer the button, its OFF state and the rebuild line. */
+const registryView = computed(() => registryLookupView(components.value))
+/** The rows the write would reach: the checked ones (Shown) or the unjustified matches (selector). */
+const hashHint = computed((): string | null => {
+    const selection = choice.form === 'EXPLICIT'
+        ? componentRows.value.filter(r => checked.value.includes(r.key))
+        : matchingRows(unjustifiedRows.value, choice)
+    return ecosystemHashHint(hashPublishingCounts(selection), registryView.value.shown && !registryView.value.off)
+})
 
 // A preview counted for another selector is not this selector's count.
 watch(() => [choice.form, choice.type, choice.namespace, headUuid.value], () => { previewCount.value = null })
@@ -150,7 +215,8 @@ function toggle (key: string, on: boolean) {
 function selectAllShown () { checked.value = components.value.map(c => c.key) }
 
 async function preview () {
-    if (!headUuid.value) return
+    attempted.value = true
+    if (!headUuid.value || selectorErrors.value.length) return
     writeError.value = null
     try {
         previewCount.value = await countHashlessBySelector(graphqlClient as any, headUuid.value, choice)
@@ -160,6 +226,7 @@ async function preview () {
 }
 
 async function submit () {
+    attempted.value = true
     if (!headUuid.value || errors.value.length) return
     saving.value = true
     writeError.value = null
@@ -170,6 +237,21 @@ async function submit () {
         writeError.value = err?.message || String(err)
     } finally {
         saving.value = false
+    }
+}
+
+/** Queue the lookups, then read the list again (FDAW-168 3.11); the lookup itself runs later on the server. */
+async function lookUp () {
+    if (!headUuid.value || registryView.value.off) return
+    lookingUp.value = true
+    writeError.value = null
+    try {
+        await lookUpRegistryHashes(graphqlClient as any, headUuid.value)
+        await loadComponents()
+    } catch (err: any) {
+        writeError.value = graphqlRefusalText(err)
+    } finally {
+        lookingUp.value = false
     }
 }
 

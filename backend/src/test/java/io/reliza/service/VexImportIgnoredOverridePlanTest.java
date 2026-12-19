@@ -64,6 +64,7 @@ class VexImportIgnoredOverridePlanTest {
     @BeforeEach
     void setUp() throws Exception {
         svc = new VexImportService();
+        svc.getOrganizationService = mock(GetOrganizationService.class);
         CdxVexParser parser = mock(CdxVexParser.class);
         CdxVexStatement stmt = new CdxVexStatement("CVE-2099-0003400", List.of(),
             List.of("pkg:npm/safe34-a@1.0.0", "pkg:npm/safe34-b@1.0.0", "pkg:npm/safe34-c@1.0.0"),

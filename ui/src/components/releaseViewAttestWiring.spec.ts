@@ -286,6 +286,69 @@ describe('the overlay UI is wired into ReleaseView', () => {
     })
 })
 
+/** FDAW-61 row 24 (REQ-13, ARCHITECTURE r3 3.4, 3.4.1, F-3): the classification and the rule value lines. */
+describe('the overlay editor\'s classification and rule value lines are wired into ReleaseView', () => {
+    const block = (): string => {
+        const start = code.indexOf('data-testid="overlay-editor"')
+        return code.slice(start, code.indexOf('</n-modal>', start))
+    }
+
+    it('imports RuleValueLine and the classification options', () => {
+        expect(source).toMatch(/import RuleValueLine from '@\/components\/RuleValueLine\.vue'/)
+        expect(source).toMatch(/import\s+\{[^}]*\bOVERLAY_CLASSIFICATION_OPTIONS\b[^}]*\}\s+from\s+'@\/utils\/overlayRules'/)
+        expect(code).toMatch(/const OVERLAY_CLASSIFICATION_SELECT_OPTIONS = OVERLAY_CLASSIFICATION_OPTIONS\.map\(/)
+    })
+
+    it('renders exactly two rule value lines in the overlay modal, one per field, beside the stored MANUAL value', () => {
+        const b = block()
+        const tags = b.match(/<RuleValueLine[^>]*\/>/g) ?? []
+        expect(tags).toHaveLength(2)
+        expect(tags[0]).toContain('field="SUPPLIER"')
+        expect(tags[0]).toContain(':manual="overlayStored?.supplier"')
+        expect(tags[0]).toContain(':rule-overlay="overlayRuleOverlay"')
+        expect(tags[1]).toContain('field="CLASSIFICATION"')
+        expect(tags[1]).toContain(':manual="overlayStored?.classification"')
+        expect(tags[1]).toContain(':rule-overlay="overlayRuleOverlay"')
+        const outside = tags.reduce((rest, t) => rest.replace(t, ''), b)
+        expect(outside).not.toMatch(/ruleOverlay|overlayRuleOverlay/i)
+        expect(code.match(/<RuleValueLine\b/g)).toHaveLength(2)
+    })
+
+    it('shows the Classification form item in the modal only when the read was not degraded', () => {
+        const b = block()
+        const item = b.slice(b.lastIndexOf('<n-form-item', b.indexOf('data-testid="overlay-classification"')))
+        expect(item).toMatch(/^<n-form-item v-if="!overlayDegraded" label="Classification"/)
+        const select = item.slice(item.indexOf('<n-select'), item.indexOf('/>', item.indexOf('<n-select')))
+        expect(select).toContain('v-model:value="overlayForm.classification"')
+        expect(select).toContain(':options="OVERLAY_CLASSIFICATION_SELECT_OPTIONS"')
+        expect(select).not.toMatch(/render-label|render-option|renderLabel|renderOption/)
+        expect(b.indexOf('data-testid="overlay-classification"')).toBeGreaterThan(b.indexOf('Third-party licence'))
+    })
+
+    it('keeps the read\'s degraded flag and rule overlay, and sends by it', () => {
+        const open = anyFunctionBody('openOverlayEditor')
+        expect(open).toMatch(/overlayRuleOverlay\.value = null/)
+        expect(open).toMatch(/overlayDegraded\.value = false/)
+        expect(open).toMatch(/overlayStored\.value = loaded\.overlay/)
+        expect(open).toMatch(/overlayRuleOverlay\.value = loaded\.ruleOverlay/)
+        expect(open).toMatch(/overlayDegraded\.value = loaded\.degraded/)
+        const save = anyFunctionBody('saveOverlay')
+        expect(save).toMatch(/overlayVariables\(uuid, overlayForm, overlayStored\.value, overlayDegraded\.value\), overlayDegraded\.value\)/)
+        expect(save).toMatch(/overlaySendsAnything\(overlayForm, overlayStored\.value, overlayDegraded\.value\)/)
+    })
+
+    it('holds no markup binding, and a refused save reaches notify as a string', () => {
+        expect(code).not.toMatch(/\bv-html\b/)
+        expect(code).not.toMatch(/\binnerHTML\b/)
+        const start = code.indexOf('const notify = async function')
+        const notifyBody = code.slice(start, code.indexOf('\n}', start))
+        expect(notifyBody).toMatch(/content: content/)
+        expect(notifyBody).not.toMatch(/\bh\(/)
+        expect(anyFunctionBody('saveOverlay'))
+            .toContain("notify('error', 'Not saved', commonFunctions.parseGraphQLError(err.message))")
+    })
+})
+
 /** FDAW-15 row 16 (REQ-15) and FDAW-51 3.3.3: the Supplier half of the bulk dialog. */
 describe('the Supplier half is wired into ReleaseView', () => {
     it('is the third button of the bulk-half group', () => {
@@ -320,11 +383,62 @@ describe('the Supplier half is wired into ReleaseView', () => {
         expect(anyFunctionBody('runBulkSupplier')).not.toMatch(/bulk\.submit\(|bulk\.collect\(/)
     })
 
+    it('offers This release only, and points to a SUPPLIER rule with the effect text (FDAW-278)', () => {
+        const start = source.indexOf("bulkStage === 'compose' && bulkTab === 'supplier'")
+        const half = source.slice(start, start + 6000)
+        expect(half).toContain('v-for="o in SUPPLIER_SCOPE_OPTIONS"')
+        expect(half).not.toContain('SELECTOR_SCOPE_OPTIONS"')
+        const rule = half.slice(half.indexOf('data-testid="bulk-supplier-make-rule"'))
+        expect(rule.slice(0, 200)).toContain('SUPPLIER_ORG_SCOPE_TEXT')
+        expect(rule).toMatch(/<router-link\s+:to="\{ name: 'OrgSettings'[^"]*tab: 'sbomRules'/)
+        expect(rule).toContain('data-testid="bulk-supplier-make-rule-link"')
+        const effect = half.slice(half.indexOf('data-testid="bulk-supplier-effect"'))
+        expect(effect.slice(0, 120)).toContain('SUPPLIER_SWEEP_EFFECT_TEXT')
+        expect(half).not.toContain('that holds none.')
+    })
+
+    it('the confirm Writing box and the Supplier field help say what the sweep writes (FDAW-278 T-1, U-11, U-12)', () => {
+        const stage = source.slice(source.indexOf("bulkStage === 'confirm' && bulkTab === 'supplier'"))
+        const box = stage.slice(stage.indexOf('data-testid="bulk-supplier-writing"'), stage.indexOf('data-testid="bulk-supplier-writing"') + 600)
+            .replace(/\s+/g, ' ')
+        expect(box).toContain('on each matching component that has no supplier entered by a person or a rule;'
+            + ' it replaces the supplier the SBOM states.')
+        const start = source.indexOf("bulkStage === 'compose' && bulkTab === 'supplier'")
+        expect(source.slice(start, start + 6000)).toContain(':feedback="SUPPLIER_VALUE_HELP"')
+    })
+
+    it('no Supplier-half source keeps the retired hold-none wording (FDAW-278 T-1)', () => {
+        const dir = fileURLToPath(new URL('..', import.meta.url))
+        const files = [
+            fileURLToPath(new URL('./ReleaseView.vue', import.meta.url)),
+            dir + 'utils/bulkTextKinds.ts',
+            dir + 'utils/bulkSelectorForm.ts',
+            dir + 'utils/useBulkAttest.ts'
+        ]
+        for (const f of files) {
+            const text = readFileSync(f, 'utf8')
+            for (const phrase of ['hold none', 'holds none', 'names no supplier', 'hold a supplier']) {
+                expect(text, f + ' contains "' + phrase + '"').not.toContain(phrase)
+            }
+        }
+    })
+
+    it('the confirm sentence says where the write lands, and the note no longer has an organization branch', () => {
+        const stage = source.slice(source.indexOf("bulkStage === 'confirm' && bulkTab === 'supplier'"))
+        const sentence = stage.slice(0, 1500)
+        expect(sentence).not.toContain('across the organization, every product')
+        expect(sentence).toContain('in every release')
+        expect(sentence).toContain('that holds them')
+        const note = code.slice(code.indexOf('const bulkSupplierNeedsNote'), code.indexOf('const bulkSupplierNeedsNote') + 200)
+        expect(note).toContain('NEEDS_SUPPLIER_NOTE')
+        expect(note).not.toContain('NEEDS_ORG_SCOPE_NOTE')
+    })
+
     it('the result stage renders skippedHasSupplier and says assigned a supplier for the supplier half', () => {
         const counts = elementAt('bulk-result-counts', 300)
         expect(counts).toContain("bulkResultHalf === 'supplier' ? 'assigned a supplier' : 'attested'")
         expect(source).toContain('<span v-if="bulkResult.skippedHasSupplier"> {{ bulkResult.skippedHasSupplier }}'
-            + ' skipped: already hold a supplier.</span>')
+            + ' skipped: already have a supplier entered by a person or a rule.</span>')
         expect(anyFunctionBody('runBulkSupplier')).toMatch(/bulkResultHalf\.value = 'supplier'/)
         expect(anyFunctionBody('runBulkAttest')).toMatch(/bulkResultHalf\.value = 'support'/)
     })

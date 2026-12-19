@@ -8,6 +8,7 @@ import java.time.Duration;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
@@ -15,6 +16,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import tools.jackson.databind.JsonNode;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -534,12 +536,36 @@ public class AgentSessionService {
 
 	/** The roles each OPEN session declared when it last polled the board since {@code since}; empty means any role. */
 	public List<List<String>> rolesPolledSince(UUID board, ZonedDateTime since) {
-		List<List<String>> out = new java.util.ArrayList<>();
+		List<List<String>> out = new ArrayList<>();
 		for (String json : repository.rolesPolledSince(board.toString(), epochSecondsOf(since))) {
 			try {
 				out.add(Utils.OM.readValue(json, new tools.jackson.core.type.TypeReference<List<String>>() {}));
 			} catch (Exception e) {
 				log.error("Unreadable roles on a board poll of board {}", board, e);
+			}
+		}
+		return out;
+	}
+
+	/** One OPEN session that polled a board lately: its uuid, its agent and the roles it declared (empty: any). */
+	public record PolledSeat(UUID session, UUID agent, List<String> roles) {}
+
+	/**
+	 * The OPEN sessions that polled the board at or after {@code since}, with their agents and declared roles and
+	 * nothing else of the session (task TPF-390). A read: it writes nothing.
+	 */
+	public List<PolledSeat> seatsPolledSince(UUID board, ZonedDateTime since) {
+		List<PolledSeat> out = new ArrayList<>();
+		for (String json : repository.seatsPolledSince(board.toString(), epochSecondsOf(since))) {
+			try {
+				JsonNode n = Utils.OM.readTree(json);
+				List<String> roles = new ArrayList<>();
+				n.path("roles").forEach(r -> roles.add(r.asString()));
+				String agent = n.path("agent").asString(null);
+				out.add(new PolledSeat(UUID.fromString(n.path("session").asString()),
+						null == agent ? null : UUID.fromString(agent), roles));
+			} catch (Exception e) {
+				log.error("Unreadable seat on a board poll of board {}", board, e);
 			}
 		}
 		return out;

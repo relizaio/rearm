@@ -1,0 +1,120 @@
+---
+// Patch & Proof: the ReARM cartoon series. One entry per episode in
+// `episodes`, newest first; each embeds the episode's YouTube Short.
+import Base from '../layouts/Base.astro';
+import CtaBand from '../components/CtaBand.astro';
+
+type Episode = {
+  num: number; title: string; youtubeId: string; runtime: string;
+  summary: string; takeaways: { text: string; href?: string; linkText?: string }[];
+};
+
+const episodes: Episode[] = [
+  {
+    num: 1,
+    title: 'Zero-Day, Zero Clue',
+    youtubeId: 'jZYPv4uyq7A',
+    runtime: '55 seconds, sound on',
+    summary: 'A zero-day drops, and the first question is always the same: are we affected? Patch cannot find which releases ship the vulnerable component. The customer wants an SBOM, the auditor is at the door, and the EU Cyber Resilience Act 24-hour clock is ticking. Proof tracks her releases in ReARM, so she has the answer in seconds and the SBOMs are already on their way.',
+    takeaways: [
+      { text: 'Search every release by SBOM component to see where a vulnerable dependency ships, including releases built long ago.' },
+      { text: 'Keep the SBOM of each release stored with it, ready to send to a customer the moment they ask.', href: '/product/sbom-xbom-management/', linkText: 'SBOM/XBOM Management' },
+      { text: 'Have the evidence for an EU CRA early warning before the 24 hours run out.', href: '/use-cases/eu-cra/', linkText: 'EU CRA Compliance' },
+    ],
+  },
+];
+---
+
+<Base
+  title="Patch & Proof - a cartoon series by ReARM"
+  active="patch-and-proof"
+  description="Patch & Proof is a short cartoon series about two engineers facing the same software supply chain problems. Patch built fast. Proof built right, with ReARM."
+>
+  <section class="pp-hero">
+    <div class="container">
+      <div class="eyebrow">CARTOON SERIES</div>
+      <h1>Patch &amp; Proof</h1>
+      <p class="pp-sub">Two engineers. The same zero-days, audits and customer questions. Very different days.</p>
+      <div class="pp-cast">
+        <div class="pp-who pp-who--patch">
+          <div class="pp-name">Patch</div>
+          <p>Builds fast, then scrambles whenever something unexpected happens, not knowing what is actually inside a release.</p>
+        </div>
+        <div class="pp-who pp-who--proof">
+          <div class="pp-name">Proof</div>
+          <p>Builds right. Every release is tracked in ReARM, so the answer, and the evidence behind it, is already there.</p>
+        </div>
+      </div>
+      <p class="pp-ask">Each episode runs under a minute.</p>
+    </div>
+  </section>
+
+  <div class="pp-episodes">
+    <div class="container">
+      {episodes.map((e) => (
+        <section id={`episode-${e.num}`} class="pp-ep">
+          <div class="pp-video">
+            <iframe
+              src={`https://www.youtube.com/embed/${e.youtubeId}`}
+              title={`Patch & Proof Episode ${e.num}: ${e.title}`}
+              loading="lazy"
+              frameborder="0"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+              allowfullscreen
+            ></iframe>
+          </div>
+          <div class="pp-text">
+            <div class="eyebrow eyebrow--muted">EPISODE {e.num} · {e.runtime.toUpperCase()}</div>
+            <h2>{e.title}</h2>
+            <p class="pp-summary">{e.summary}</p>
+            <h3>What Proof had that Patch did not</h3>
+            <ul>
+              {e.takeaways.map((t) => (
+                <li>
+                  {t.text}
+                  {t.href && <> See <a href={t.href}>{t.linkText}</a>.</>}
+                </li>
+              ))}
+            </ul>
+            <a class="pp-yt" href={`https://www.youtube.com/shorts/${e.youtubeId}`} target="_blank" rel="noopener noreferrer">Watch on YouTube</a>
+          </div>
+        </section>
+      ))}
+      <p class="pp-more">More episodes are on the way.</p>
+    </div>
+  </div>
+
+  <CtaBand title="Be a Proof." publicDemo={true} />
+</Base>
+
+<style>
+  .pp-hero { padding: 64px 0 40px; }
+  .pp-hero h1 { font-size: 45px; font-weight: 700; letter-spacing: -0.02em; margin: 16px 0 16px; }
+  .pp-sub { font-size: 18px; font-weight: 600; color: var(--navy); max-width: 760px; }
+  .pp-cast { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; max-width: 900px; margin-top: 28px; }
+  .pp-who { border: 1px solid var(--border-card); padding: 18px 20px; background: var(--surface-faint); }
+  .pp-who--patch { border-top: 3px solid var(--border-dim); }
+  .pp-who--proof { border-top: 3px solid var(--orange-1); }
+  .pp-name { font-weight: 700; font-size: 17px; color: var(--navy); margin-bottom: 6px; }
+  .pp-who p { font-size: 14.5px; line-height: 1.65; color: var(--body-2); }
+  .pp-ask { margin-top: 22px; font-size: 14.5px; color: var(--muted-1); }
+
+  .pp-episodes { border-top: 1px solid var(--border-rule); padding: 52px 0 64px; }
+  .pp-ep { display: grid; grid-template-columns: 340px 1fr; gap: 44px; align-items: start; scroll-margin-top: 84px; }
+  .pp-video { position: relative; width: 100%; aspect-ratio: 9 / 16; background: var(--navy); }
+  .pp-video iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+  .pp-text h2 { font-size: 27px; font-weight: 700; letter-spacing: -0.02em; margin: 10px 0 14px; }
+  .pp-summary { font-size: 15.5px; line-height: 1.7; color: var(--body-2); max-width: 720px; }
+  .pp-text h3 { font-size: 16px; font-weight: 700; color: var(--navy); margin: 26px 0 10px; }
+  .pp-text ul { margin: 0; padding-left: 20px; max-width: 720px; }
+  .pp-text li { font-size: 14.5px; line-height: 1.65; color: var(--body-2); margin-bottom: 8px; }
+  .pp-yt { display: inline-block; margin-top: 14px; font-weight: 600; font-size: 14.5px; }
+  .pp-more { margin-top: 40px; font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.05em; color: var(--muted-2); }
+
+  @media (max-width: 800px) {
+    .pp-hero h1 { font-size: 27px; }
+    .pp-cast { grid-template-columns: 1fr; }
+    .pp-ep { grid-template-columns: 1fr; gap: 24px; }
+    .pp-video { max-width: 340px; }
+  }
+</style>

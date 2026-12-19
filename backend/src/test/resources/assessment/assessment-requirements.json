@@ -1,0 +1,114 @@
+{
+  "version" : 2,
+  "fields" : [ "DISCOVERY_METHOD", "JUSTIFICATION", "DETAILS", "RISK_LEVEL", "CONTROLS", "RESPONSES", "RECOMMENDATION", "WORKAROUND", "RESIDUAL_RISK_ACCEPTABILITY", "RESIDUAL_RISK_RATIONALE", "PATCH_DISPOSITION", "CONTROLS_IN_PLACE" ],
+  "gaps" : [ {
+    "gap" : "NO_PACKAGE_IDENTIFIER",
+    "label" : "package identifier"
+  }, {
+    "gap" : "NO_ASSESSMENT",
+    "label" : "no assessment"
+  }, {
+    "gap" : "IN_TRIAGE",
+    "label" : "in triage"
+  }, {
+    "gap" : "DISCOVERY_METHOD",
+    "label" : "discovery method"
+  }, {
+    "gap" : "JUSTIFICATION_OR_EXPLANATION",
+    "label" : "justification or explanation"
+  }, {
+    "gap" : "EXPLANATION",
+    "label" : "explanation"
+  }, {
+    "gap" : "RISK_LEVEL",
+    "label" : "risk level"
+  }, {
+    "gap" : "CONTROLS",
+    "label" : "controls"
+  }, {
+    "gap" : "CONTROLS_NOT_IN_PLACE",
+    "label" : "control in place (a planned update is not one)"
+  }, {
+    "gap" : "RESPONSE",
+    "label" : "response"
+  }, {
+    "gap" : "RESIDUAL_RISK_ACCEPTABILITY",
+    "label" : "residual risk conclusion"
+  }, {
+    "gap" : "RESIDUAL_RISK_RATIONALE",
+    "label" : "residual risk rationale"
+  }, {
+    "gap" : "UPDATE_PLAN",
+    "label" : "update plan"
+  }, {
+    "gap" : "CONCLUSION_NOT_RECONFIRMED",
+    "label" : "residual risk conclusion confirmed since the finding became exploitable again"
+  } ],
+  "requirements" : [ {
+    "gap" : "DISCOVERY_METHOD",
+    "states" : [ "EXPLOITABLE", "FALSE_POSITIVE", "NOT_AFFECTED", "RESOLVED" ],
+    "kevOnly" : false,
+    "conclusion" : null,
+    "anyOf" : [ "DISCOVERY_METHOD" ]
+  }, {
+    "gap" : "JUSTIFICATION_OR_EXPLANATION",
+    "states" : [ "FALSE_POSITIVE", "NOT_AFFECTED" ],
+    "kevOnly" : false,
+    "conclusion" : null,
+    "anyOf" : [ "JUSTIFICATION", "DETAILS" ]
+  }, {
+    "gap" : "EXPLANATION",
+    "states" : [ "RESOLVED" ],
+    "kevOnly" : false,
+    "conclusion" : null,
+    "anyOf" : [ "DETAILS" ]
+  }, {
+    "gap" : "EXPLANATION",
+    "states" : [ "EXPLOITABLE", "FALSE_POSITIVE", "NOT_AFFECTED", "RESOLVED" ],
+    "kevOnly" : true,
+    "conclusion" : null,
+    "anyOf" : [ "DETAILS" ]
+  }, {
+    "gap" : "RISK_LEVEL",
+    "states" : [ "EXPLOITABLE" ],
+    "kevOnly" : false,
+    "conclusion" : null,
+    "anyOf" : [ "RISK_LEVEL" ]
+  }, {
+    "gap" : "CONTROLS",
+    "states" : [ "EXPLOITABLE" ],
+    "kevOnly" : false,
+    "conclusion" : null,
+    "anyOf" : [ "CONTROLS" ]
+  }, {
+    "gap" : "CONTROLS_NOT_IN_PLACE",
+    "states" : [ "EXPLOITABLE" ],
+    "kevOnly" : false,
+    "conclusion" : "ACCEPTABLE",
+    "anyOf" : [ "CONTROLS_IN_PLACE" ]
+  }, {
+    "gap" : "RESPONSE",
+    "states" : [ "EXPLOITABLE" ],
+    "kevOnly" : false,
+    "conclusion" : null,
+    "anyOf" : [ "RESPONSES", "RECOMMENDATION", "WORKAROUND" ]
+  }, {
+    "gap" : "RESIDUAL_RISK_ACCEPTABILITY",
+    "states" : [ "EXPLOITABLE" ],
+    "kevOnly" : false,
+    "conclusion" : null,
+    "anyOf" : [ "RESIDUAL_RISK_ACCEPTABILITY" ]
+  }, {
+    "gap" : "RESIDUAL_RISK_RATIONALE",
+    "states" : [ "EXPLOITABLE" ],
+    "kevOnly" : false,
+    "conclusion" : null,
+    "anyOf" : [ "RESIDUAL_RISK_RATIONALE" ]
+  }, {
+    "gap" : "UPDATE_PLAN",
+    "states" : [ "EXPLOITABLE" ],
+    "kevOnly" : false,
+    "conclusion" : "ACCEPTABLE",
+    "anyOf" : [ "PATCH_DISPOSITION" ]
+  } ]
+}

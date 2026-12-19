@@ -39,8 +39,8 @@ describe('isCustomized with the statement the setup writes (FDAW-81)', () => {
 
     it('medicalDeviceSetupInput: a default-named row the setup wrote keeps following the organization name', () => {
         const written = { mode: 'OVERRIDE', state: 'ENABLED', sbomProfile: 'default', parts: [S('INCLUDE')] }
-        expect(medicalDeviceSetupInput(draft(written)).fdaSbomProfile).toBeNull()
-        expect(medicalDeviceSetupInput(draft({ ...written, parts: [S('INCLUDE'), VEX('EXCLUDE')] })).fdaSbomProfile)
+        expect(medicalDeviceSetupInput(draft(written)).sbomRecipe).toBeNull()
+        expect(medicalDeviceSetupInput(draft({ ...written, parts: [S('INCLUDE'), VEX('EXCLUDE')] })).sbomRecipe)
             .toBe('default')
     })
 })

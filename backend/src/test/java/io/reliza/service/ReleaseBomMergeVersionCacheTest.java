@@ -198,14 +198,17 @@ class ReleaseBomMergeVersionCacheTest {
 		assertTrue(source.contains("\t * 21 = the default merge records on each node the components it linked under it"),
 				"the javadoc line of 21");
 		assertTrue(source.contains("(reliza:export:dependenciesInferred)"), "the javadoc names the record");
-		assertTrue(source.contains("entry (FDAW-160); rows stored under 20 carry neither and are rebuilt once."),
+		assertTrue(source.contains("entry (FDAW-160); rows stored under 20 carry neither and are rebuilt once;"),
 				"the javadoc names the task");
 	}
 
 	@Test
-	void theMergeVersionIsTwentyOne() {
-		assertEquals(21, ReleaseService.MERGE_VERSION,
-				"21 = the default merge records on each node the components it linked under it"
+	void theMergeVersionIsTwentyTwo() {
+		assertEquals(22, ReleaseService.MERGE_VERSION,
+				"22 = a BOM file of a spec version the merge does not read is left out of the inputs (TPF-322); rows"
+				+ " stored under 21 for a release that holds such a file may be short of files attached after it, because"
+				+ " their rebuild failed, and are rebuilt once,"
+				+ " after 21 = the default merge records on each node the components it linked under it"
 				+ " (reliza:export:dependenciesInferred) and states that node's dependencies unknown in a compositions"
 				+ " entry (FDAW-160); rows stored under 20 carry neither and are rebuilt once,"
 				+ " after 20 = the merge takes the profile's knobs (FDAW-19): scope: optional components leave under componentScope"

@@ -109,6 +109,12 @@ class VulnAnalysisRecomputeDispatcherSeamsTest {
 		loggerLevel = dispatcherLog.getLevel();
 		dispatcherLog.setLevel(Level.ALL);
 		dispatcherLog.addAppender(logged);
+		// FDAW-312 (design 3.4.1b): the build logs tests at WARN; show that this capture receives TRACE events
+		// (Level.ALL, set above) before any test asserts that a line is absent. The canary is dropped again.
+		String canary = "fdaw312-canary-" + UUID.randomUUID();
+		LogManager.getLogger(VulnAnalysisRecomputeDispatcher.class).trace(canary);
+		assertTrue(logged.list.removeIf(e -> canary.equals(e.getMessage().getFormattedMessage())),
+				"no TRACE event reaches the capture on VulnAnalysisRecomputeDispatcher");
 	}
 
 	@AfterEach

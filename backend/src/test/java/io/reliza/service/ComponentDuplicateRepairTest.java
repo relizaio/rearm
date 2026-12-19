@@ -25,6 +25,7 @@ import io.reliza.model.Branch;
 import io.reliza.model.BranchData;
 import io.reliza.model.Component;
 import io.reliza.model.ComponentData;
+import io.reliza.model.ComponentData.ComponentKind;
 import io.reliza.model.ComponentData.ComponentType;
 import io.reliza.model.Organization;
 import io.reliza.model.ReleaseData;
@@ -83,10 +84,15 @@ public class ComponentDuplicateRepairTest {
 	}
 
 	private UUID compWithPath(Fx fx, String name, String repoPath) throws RelizaException {
+		return compOfKind(fx, name, repoPath, null);
+	}
+
+	private UUID compOfKind(Fx fx, String name, String repoPath, ComponentKind kind) throws RelizaException {
 		CreateComponentDto dto = CreateComponentDto.builder()
 				.organization(fx.org().getUuid())
 				.name(name)
 				.type(ComponentType.COMPONENT)
+				.kind(kind)
 				.vcs(fx.vcsUuid())
 				.repoPath(repoPath)
 				.versionSchema("semver")
@@ -400,6 +406,43 @@ public class ComponentDuplicateRepairTest {
 		var after = repairService.countDuplicates(fx.org().getUuid());
 		assertEquals(0, after.groups());
 		assertEquals(0, after.excessComponents());
+	}
+
+	/**
+	 * T-2154 (TPF-307): a component of a kind that is not scanned is neither leader nor folded, and the
+	 * software duplicates beside it are still repaired; in either order of age.
+	 */
+	@Test
+	public void aDocumentComponentIsNeverInADuplicateGroup() throws Exception {
+		Fx fx = fx();
+		UUID document = compOfKind(fx, "app", REPO_PATH, ComponentKind.DOCUMENT);
+		UUID older = comp(fx, "app");
+		UUID younger = comp(fx, "app");
+		release(fx, document, "main", "1.0.0");
+		release(fx, older, "main", "2.0.0");
+		release(fx, younger, "main", "3.0.0");
+
+		var count = repairService.countDuplicates(fx.org().getUuid());
+		assertEquals(1, count.groups());
+		assertEquals(1, count.excessComponents());
+		repairService.repairOrganization(fx.org().getUuid(), WU);
+		assertEquals(StatusEnum.ACTIVE, componentStatus(document));
+		assertEquals(Set.of("1.0.0"), versionsOf(document));
+		assertEquals(StatusEnum.ACTIVE, componentStatus(older));
+		assertEquals(Set.of("2.0.0", "3.0.0"), versionsOf(older));
+		assertEquals(StatusEnum.ARCHIVED, componentStatus(younger));
+
+		Fx other = fx();
+		UUID software = comp(other, "app");
+		UUID youngerDocument = compOfKind(other, "app", REPO_PATH, ComponentKind.DOCUMENT);
+		release(other, software, "main", "1.0.0");
+		release(other, youngerDocument, "main", "2.0.0");
+		RepairSummary s = repairService.repairOrganization(other.org().getUuid(), WU);
+		assertEquals(0, s.groupsExamined());
+		assertEquals(StatusEnum.ACTIVE, componentStatus(software));
+		assertEquals(StatusEnum.ACTIVE, componentStatus(youngerDocument));
+		assertEquals(Set.of("1.0.0"), versionsOf(software));
+		assertEquals(Set.of("2.0.0"), versionsOf(youngerDocument));
 	}
 
 	/** PRODUCT-type components are outside the sweep entirely. */

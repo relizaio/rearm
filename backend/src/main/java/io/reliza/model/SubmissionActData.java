@@ -148,6 +148,21 @@ public class SubmissionActData {
 	private UUID withdrawnBy;
 	@JsonProperty
 	private String withdrawReason;
+	/** CHANGE_DRAFT_REASON (FDAW-173): the new category; the new text is {@code reasonText}. */
+	@JsonProperty
+	private NewVersionReason reasonCategory;
+	/** CHANGE_DRAFT_REASON: the category the draft held before the change. */
+	@JsonProperty
+	private NewVersionReason previousReasonCategory;
+	/** CHANGE_DRAFT_REASON: the text the draft held before the change; null when it had none. */
+	@JsonProperty
+	private String previousReasonText;
+	/** CHANGE_DRAFT_DOCUMENTATION_LEVEL (FDAW-230): the new level; null when it was cleared. */
+	@JsonProperty
+	private FdaDocumentationLevel documentationLevel;
+	/** CHANGE_DRAFT_DOCUMENTATION_LEVEL (FDAW-230): the level before the change; null when none was stated. */
+	@JsonProperty
+	private FdaDocumentationLevel previousDocumentationLevel;
 
 	/** The JSONB record: the record keys whose value is not null. */
 	public Map<String, Object> toRecordData() {

@@ -375,12 +375,13 @@ describe('ReleaseView, OrgSettings and App: Share with customers and the partial
 
     it('OrgSettings has the TEA note after the third labeling text, bound to FDA_PROSE_TEA_NOTE, which equals its literal', async () => {
         const os = read('./OrgSettings.vue')
+        const block = os.indexOf('data-testid="org-submission-texts-block"')
         const input = os.indexOf('v-model:value="orgSettings.fdaRiskIncreasesNotice"')
         const note = os.indexOf('data-testid="fda-prose-tea-note"')
-        const nextComment = os.indexOf('<!-- ITS OWN SECTION', input)
-        expect(input).toBeGreaterThan(0)
+        expect(block).toBeGreaterThan(0)
+        expect(input).toBeGreaterThan(block)
         expect(note).toBeGreaterThan(input)
-        expect(note).toBeLessThan(nextComment)
+        expect(note).toBeLessThan(os.indexOf('data-testid="org-submission-texts-save"', block))
         expect(os.slice(note, os.indexOf('\n', note))).toContain('{{ FDA_PROSE_TEA_NOTE }}')
         const { FDA_PROSE_TEA_NOTE } = await import('@/utils/fdaProseInput')
         expect(FDA_PROSE_TEA_NOTE).toBe('These three labeling texts are published in the device support statement on TEA, to '

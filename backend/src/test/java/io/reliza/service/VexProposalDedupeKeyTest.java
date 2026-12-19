@@ -95,7 +95,7 @@ public class VexProposalDedupeKeyTest extends VexProposalImportTestBase {
 
 	private List<VexStatementProposal> six(Key k, String hash, AnalysisScope scope, UUID target, String location) {
 		return proposalRepository.findForDedupeAtLocation(k.org().toString(), k.artifact().toString(), hash,
-				scope.name(), target.toString(), location);
+				scope.name(), target.toString(), location, "CVE-2026-1");
 	}
 
 	/** Seeds a row at every part of the key that differs by one, all at the location "L1". */

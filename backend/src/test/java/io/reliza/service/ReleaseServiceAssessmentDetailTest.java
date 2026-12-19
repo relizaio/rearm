@@ -17,7 +17,10 @@ import org.junit.jupiter.api.Test;
 
 import io.reliza.common.Utils;
 import io.reliza.model.AnalysisState;
+import io.reliza.model.AssessmentLabels;
 import io.reliza.model.DiscoveryMethod;
+import io.reliza.model.PatchDisposition;
+import io.reliza.model.ResidualRiskAcceptability;
 import io.reliza.model.RiskControl;
 import io.reliza.model.RiskControlType;
 import io.reliza.model.RiskLevel;
@@ -86,6 +89,49 @@ class ReleaseServiceAssessmentDetailTest {
 		// (f), (g)
 		assertEquals("x | Risk level: High", detail(entry(" x \n", null, RiskLevel.HIGH)));
 		assertEquals("a\n\nb | Risk level: High", detail(entry("a\n\nb", null, RiskLevel.HIGH)));
+	}
+
+	@Test
+	void aPlannedUpdatePrintsAsNotYetInPlaceAndTheConclusionIsNotPrinted() {
+		// FDAW-218 T-6, FDAW-221 T-1 (a): a planned update is no control in place; the conclusion and the plan are not printed
+		VulnAnalysisData.AnalysisHistory e = entry("x", null, null,
+				new RiskControl(RiskControlType.PLANNED_UPDATE, "Upgrade in 2.1"));
+		e.setResidualRiskAcceptability(ResidualRiskAcceptability.ACCEPTABLE);
+		e.setPatchDisposition(PatchDisposition.OUT_OF_CYCLE);
+		assertEquals("x | Planned update (not yet in place): Upgrade in 2.1", detail(e));
+	}
+
+	@Test
+	void onlyThePlannedUpdateLosesControlAndTheStoredOrderIsKept() {
+		// FDAW-221 T-1 (b)
+		assertEquals("x | Control (Design): Port closed | Planned update (not yet in place): Upgrade in 2.1"
+				+ " | Control (Labeling): Stated in the instructions for use",
+				detail(entry("x", null, null, new RiskControl(RiskControlType.DESIGN, "Port closed"),
+						new RiskControl(RiskControlType.PLANNED_UPDATE, "Upgrade in 2.1"),
+						new RiskControl(RiskControlType.LABELING, "Stated in the instructions for use"))));
+	}
+
+	@Test
+	void thePlannedUpdateItemRepeatsTheDecidedLabel() {
+		// FDAW-221 T-1 (c): the item and FDAW-218's label cannot drift apart
+		assertEquals(AssessmentLabels.of(RiskControlType.PLANNED_UPDATE) + ": %s", AssessmentDetailTexts.PLANNED_UPDATE_ITEM);
+	}
+
+	@Test
+	void aPercentInADescriptionIsPrintedAsItIs() {
+		// FDAW-221 T-1 (d): the description is a format argument, never the format
+		assertEquals("x | Planned update (not yet in place): 100% in %s %n | Control (Design): %d%%",
+				detail(entry("x", null, null, new RiskControl(RiskControlType.PLANNED_UPDATE, "100% in %s %n"),
+						new RiskControl(RiskControlType.DESIGN, "%d%%"))));
+	}
+
+	@Test
+	void withNoTypedFieldThereIsNoSuffix() {
+		// FDAW-221 T-1 (e)
+		assertNull(ReleaseService.assessmentDetailSuffix(null, null, List.of()));
+		assertNull(ReleaseService.assessmentDetailSuffix(null, null, null));
+		String details = "unchanged";
+		assertSame(details, detail(entry(details, null, null)));
 	}
 
 	// ------------------------------------------------------------------ row 2: what the serialiser serves

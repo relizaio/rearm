@@ -44,6 +44,7 @@ import io.reliza.exceptions.RelizaException;
 import io.reliza.model.ArtifactData;
 import io.reliza.model.Branch;
 import io.reliza.model.BranchData;
+import io.reliza.model.BranchData.AutoIntegrateInclusion;
 import io.reliza.model.BranchData.AutoIntegrateState;
 import io.reliza.model.BranchData.BranchType;
 import io.reliza.model.BranchData.ChildComponent;
@@ -1354,8 +1355,9 @@ public class OssReleaseService {
 	 * @return true if should proceed, false otherwise
 	 */
 	private boolean shouldProceedWithAutoIntegrate(BranchData featureSet, ReleaseData triggeringRelease, ChildComponent matchingDependency) {
-		// Check if dependency is IGNORED or pinned to a specific release
-		if (StatusEnum.IGNORED == matchingDependency.getStatus() || matchingDependency.getRelease() != null) {
+		// Check if dependency is IGNORED, pinned to a specific release, or excluded from auto-integrate
+		if (StatusEnum.IGNORED == matchingDependency.getStatus() || matchingDependency.getRelease() != null
+				|| AutoIntegrateInclusion.DISABLED == matchingDependency.effectiveAutoIntegrateInclusion()) {
 			return false;
 		}
 		

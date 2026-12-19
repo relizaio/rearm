@@ -737,9 +737,9 @@ describe('the supplier sweep outcome', () => {
         const groups = groupNotWritten([], out, {})
         expect(groups).toHaveLength(1)
         expect(groups[0].reason).toBe('SKIPPED_HAS_SUPPLIER')
-        expect(groups[0].title).toBe('1 skipped: already hold a supplier')
-        expect(groups[0].explanation).toBe('They already hold a supplier; a sweep never replaces one. Change them'
-            + ' one by one in the Supplier and licence editor.')
+        expect(groups[0].title).toBe('1 skipped: already have a supplier entered by a person or a rule')
+        expect(groups[0].explanation).toBe('They already have a supplier entered by a person or given by an overlay rule; a'
+            + ' sweep never replaces one of those. Change them one by one in the Supplier and licence editor.')
         expect(groups[0].entries.map(e => e.uuid)).toEqual(['b'])
         expect(groups.map(g => g.reason)).not.toContain('UNKNOWN')
     })
@@ -750,5 +750,22 @@ describe('the supplier sweep outcome', () => {
             res('c', 'SKIPPED_HAS_END_OF_SUPPORT')] })
         expect(groupNotWritten([], out, {}).map(g => g.reason))
             .toEqual(['SKIPPED_HAS_END_OF_SUPPORT', 'SKIPPED_HAS_SUPPLIER', 'FAILED'])
+    })
+})
+
+// FDAW-22 row 15: a walk under a gap group sends the gap on every page.
+describe('collecting under a gap', () => {
+    it('passes the gap to every page', async () => {
+        const { client, query } = scripted([{ items: ids(500), hasMore: true }, { items: ids(3, 'd'), hasMore: false }])
+        const gap = { fact: 'SUPPORT_DATA' as const, kind: 'MISSING' as const, namespaceForm: 'TYPE' as const, type: 'npm' }
+        await useBulkAttest().collect(client, 'rel-1', 'UNATTESTED', '', gap)
+        expect(query).toHaveBeenCalledTimes(2)
+        for (const call of query.mock.calls as any[]) expect(call[0].variables.gap).toEqual(gap)
+    })
+
+    it('sends no gap key without one', async () => {
+        const { client, query } = scripted([{ items: ids(1), hasMore: false }])
+        await useBulkAttest().collect(client, 'rel-1', 'UNATTESTED', '')
+        expect('gap' in (query.mock.calls as any[])[0][0].variables).toBe(false)
     })
 })

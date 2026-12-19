@@ -9,8 +9,8 @@ import { teaOneLine, teaShortSha } from './teaPublication'
 import { ARTIFACT_UUID, downloadFileName } from './artifactDownload'
 import { orgWriteSentence } from './orgWrite'
 import {
-    CREATE_LIFECYCLE_REASON, FIRST_VERSION_REASON, NEW_VERSION_REASON_LABELS, SUBMISSION_STATE_LABELS, SubmissionConfirm, canCreateSubmission, labelOf,
-    submissionActorText, submissionReasonError, submissionReleaseLabel,
+    CREATE_LIFECYCLE_REASON, DOCUMENTATION_LEVEL_LABELS, DOCUMENTATION_LEVEL_NOT_STATED, FIRST_VERSION_REASON, NEW_VERSION_REASON_LABELS, SUBMISSION_STATE_LABELS, SubmissionConfirm, canCreateSubmission, labelOf,
+    submissionActorText, submissionDateText, submissionReasonError, submissionReleaseLabel,
 } from './submissions'
 
 /** The labels of a moved fingerprint line, by its first word (the text before the first `:`), in this order. */
@@ -25,6 +25,7 @@ export const MOVED_LINE_LABELS: [string, string][] = [
     ['prose', 'organization FDA statements changed'],
     ['narrative', 'cover summary changed'],
     ['displayed', 'displayed version changed'],
+    ['doclevel', 'FDA documentation level changed'],
     ['device', 'device support dates changed'],
     ['support', 'support data of a component changed'],
     ['overlay', 'manual or rule overlay changed'],
@@ -101,7 +102,9 @@ export function draftStaleBanner (draft: any): StaleBanner {
     const c = draft.changesSinceBuild
     if (c?.fingerprintEqual === true) return { kind: 'unchanged', text: STALE_UNCHANGED, labels: [] }
     const count = Number.isInteger(c?.count) && c.count > 0 ? c.count : 1
-    return { kind: 'changed', text: count + ' changes since this build', labels: movedLineLabels(c?.movedLines) }
+    // FDAW-101 P1: one change, two changes
+    return { kind: 'changed', text: count === 1 ? '1 change since this build' : count + ' changes since this build',
+        labels: movedLineLabels(c?.movedLines) }
 }
 
 export interface DraftButton { shown: boolean, disabled: boolean, title: string }
@@ -142,11 +145,15 @@ export const READINESS_VERB_LABELS: Record<string, string> = {
     JUSTIFY_HASHES: 'Justify missing hashes',
     EDIT_COVER_SUMMARY: 'Edit cover summary',
     ASSESS_FINDINGS: 'Assess findings',
+    CONFIRM_ORG_ASSESSMENTS: 'Confirm for this release',
 }
 /** The verbs that write organization-wide data: their button needs organization write (F-30). */
 export const ORG_WIDE_VERBS = ['ADD_SUPPLIERS', 'ASSESS_SUPPORT', 'DESCRIBE_VENDORED']
-/** FDAW-17 3.10: the verb that opens the findings needs the Finding Analysis Write permission, not organization write. */
-export const FINDING_ANALYSIS_VERBS = ['ASSESS_FINDINGS']
+/**
+ * FDAW-17 3.10: the verbs that write finding analyses need the Finding Analysis Write permission, not organization
+ * write; FDAW-165 3.9 adds the confirmation of organization-wide assessments for the release.
+ */
+export const FINDING_ANALYSIS_VERBS = ['ASSESS_FINDINGS', 'CONFIRM_ORG_ASSESSMENTS']
 export const FINDING_ANALYSIS_WRITE_SENTENCE = 'Assessing findings needs the Finding Analysis Write permission on the organization; '
     + 'an organization administrator grants it.'
 export const READINESS_TAGS: Record<string, string> = { MUST_FIX: 'Must fix', REVIEW: 'Review' }
@@ -157,6 +164,63 @@ export interface ReadinessRowView {
     verb: string | null, verbLabel: string | null, verbDisabled: boolean, sentence: string | null,
     /** FDAW-161 3.8: the items an open REVIEW row lists, `label (detail)`; none otherwise. */
     items: string[], itemsTruncated: boolean,
+    /**
+     * FDAW-169 3.5: the keys of the items of an open row whose verb writes finding analyses, so the verb opens only
+     * those findings; [] otherwise. itemKeysTruncated: the row lists only the first 100.
+     */
+    itemKeys: string[], itemKeysTruncated: boolean,
+    /**
+     * FDAW-173 3.4: the quiet Review link to where the row's data is kept, for a writer while the draft is EDITING and
+     * the row shows no verb button; null otherwise, and for a rule this UI does not know.
+     */
+    review: ReadinessReview | null,
+    /** FDAW-173 F-1: under the same conditions, the line of a rule whose value ReARM sets itself (no Review link). */
+    noSource: string | null,
+}
+export interface ReadinessReview { source: string, disabled: boolean, title: string }
+
+/** FDAW-173: where each readiness rule's data is kept (ReadinessService.REQUIRED_RULES ids). */
+export const READINESS_SOURCES: Record<string, string> = {
+    SBOM_SUPPLIER: 'ADD_SUPPLIERS',
+    SBOM_COMPONENT_NAME: 'SOURCE_SBOM_COMPONENTS',
+    SBOM_VERSION: 'SOURCE_SBOM_COMPONENTS',
+    SBOM_HASH: 'JUSTIFY_HASHES',
+    SBOM_IDENTIFIER: 'DESCRIBE_VENDORED',
+    SBOM_RELATIONSHIP: 'SOURCE_SBOM_COMPONENTS',
+    SUPPORT_LEVEL: 'ASSESS_SUPPORT',
+    SUPPORT_END_DATE: 'ASSESS_SUPPORT',
+    SUPPORT_CLAIM_CONFLICT: 'ASSESS_SUPPORT',
+    VENDORED_UNDESCRIBED: 'DESCRIBE_VENDORED',
+    COVER_SUMMARY: 'EDIT_COVER_SUMMARY',
+    DEVICE_DATES: 'SOURCE_DEVICE_DATES',
+    OPTIONAL_PARTS_OFF: 'SOURCE_PACKAGE_SETTINGS',
+    VULN_KEV_UNASSESSED: 'ASSESS_FINDINGS',
+    VULN_FINDING_UNASSESSED: 'ASSESS_FINDINGS',
+    VULN_KEV_AFFECTS_DEVICE: 'ASSESS_FINDINGS',
+    VULN_ORG_SCOPED_UNCONFIRMED: 'ASSESS_FINDINGS', // FDAW-165 row 19
+    VULN_SBOM_NOT_ANALYSED: 'SOURCE_SBOM_COMPONENTS', // FDAW-224 row 20
+    VULN_UNCONTROLLED: 'ASSESS_FINDINGS', // FDAW-227 row 21
+}
+/** FDAW-173 F-1: rules whose value ReARM sets itself; no Review link, this line instead. */
+export const READINESS_NO_SOURCE: Record<string, string> = {
+    SBOM_AUTHOR: "Set by ReARM from the organization's name when the release SBOM is pinned; nothing to edit",
+    SBOM_TIMESTAMP: 'Set by ReARM when the release SBOM is pinned; nothing to edit',
+}
+export const READINESS_REVIEW_LABEL = 'Review'
+
+/** FDAW-173 3.4: a row's Review link, by the verbs' permission rule; null when the rule has no known source. */
+function readinessReview (r: any, facts: ReadinessFacts): ReadinessReview | null {
+    const verb = typeof r?.verb === 'string' && Object.hasOwn(READINESS_VERB_LABELS, r.verb) ? r.verb : null
+    const rule = String(r?.rule ?? '')
+    const source = verb ?? (Object.hasOwn(READINESS_SOURCES, rule) ? READINESS_SOURCES[rule] : null)
+    if (!source) return null
+    if (ORG_WIDE_VERBS.includes(source) && !facts?.canWriteOrg) {
+        return { source, disabled: true, title: orgWriteSentence(READINESS_VERB_LABELS[source]) }
+    }
+    if (FINDING_ANALYSIS_VERBS.includes(source) && !facts?.canWriteFindingAnalysis) {
+        return { source, disabled: true, title: FINDING_ANALYSIS_WRITE_SENTENCE }
+    }
+    return { source, disabled: false, title: '' }
 }
 
 function readinessRowList (draft: any): any[] {
@@ -179,6 +243,7 @@ export function mustFixOpen (draft: any): number {
  * for a writer without the Finding Analysis Write permission (FDAW-17 3.10).
  */
 export function readinessRows (draft: any, facts: ReadinessFacts): ReadinessRowView[] {
+    const linkable = Boolean(facts?.writable) && draft?.state === 'EDITING'
     return readinessRowList(draft).map(r => {
         const open = r?.outcome !== 'PASS'
         const review = open && r?.severity === 'REVIEW'
@@ -197,8 +262,21 @@ export function readinessRows (draft: any, facts: ReadinessFacts): ReadinessRowV
             sentence: !disabled ? null : findings ? FINDING_ANALYSIS_WRITE_SENTENCE : orgWriteSentence(label as string),
             items: review ? reviewItems(r) : [],
             itemsTruncated: review && r?.itemsTruncated === true,
+            itemKeys: open && FINDING_ANALYSIS_VERBS.includes(r?.verb) ? itemKeysOf(r) : [],
+            itemKeysTruncated: open && FINDING_ANALYSIS_VERBS.includes(r?.verb) && r?.itemsTruncated === true,
+            // FDAW-173 3.4: every row, passing or not, links to its source while Editing, unless its verb button shows
+            review: linkable && label === null && !Object.hasOwn(READINESS_NO_SOURCE, String(r?.rule ?? ''))
+                ? readinessReview(r, facts) : null,
+            noSource: linkable && label === null && Object.hasOwn(READINESS_NO_SOURCE, String(r?.rule ?? ''))
+                ? READINESS_NO_SOURCE[String(r?.rule)] : null,
         }
     })
+}
+
+/** The keys of a row's items, in the row's order (FDAW-169 3.5). */
+function itemKeysOf (r: any): string[] {
+    if (!Array.isArray(r?.items)) return []
+    return r.items.filter((i: any) => i && typeof i.key === 'string' && i.key).map((i: any) => i.key as string)
 }
 
 /** The items of a row as the card lists them: the label, with the detail in parentheses when there is one. */
@@ -246,6 +324,21 @@ export function draftButtons (draft: any, o: DraftButtonFacts): DraftButtons {
     return all
 }
 
+export const BLOCKED_LINE_SUFFIX = ' is not available: '
+
+/**
+ * FDAW-172 3.1: the reason a shown, disabled Finalize (else Confirm) is off, as one text line for the card; a
+ * browser often shows no tooltip on a disabled button. Null when neither is off for a reason: a button disabled
+ * only because the card is busy has an empty title and gives no line.
+ */
+export function draftBlockedLine (b: DraftButtons): string | null {
+    const named: Array<[string, DraftButton | undefined]> = [['Finalize', b?.finalize], ['Confirm', b?.confirm]]
+    for (const [name, button] of named) {
+        if (button?.shown && button.disabled && button.title !== '') return name + BLOCKED_LINE_SUFFIX + button.title
+    }
+    return null
+}
+
 export function draftPollDelay (draft: any, fastPollsDone: number): number {
     return draftJobInFlight(draft) && fastPollsDone < DRAFT_POLL_FAST_MAX ? DRAFT_POLL_FAST_MS : DRAFT_POLL_SLOW_MS
 }
@@ -262,6 +355,21 @@ export function draftDiffSummary (diff: any): string {
     return 'Compared with version ' + n(diff.baseline?.version) + ': ' + n(diff.addedCount) + ' added, ' + n(diff.removedCount)
         + ' removed, ' + n(diff.changedCount) + ' with a changed version, ' + n(diff.supportChangedCount)
         + ' support changes, ' + findings
+        + (diff.valuesCompared === true ? ', ' + n(diff.valuesChangedCount) + ' value changes' : ', values not compared')
+}
+
+/** FDAW-21 3.5: one value change of the snapshot comparison, as its row reads. */
+export function valueChangeRow (c: any): string {
+    const key = String(c?.key ?? '')
+    const field = String(c?.field ?? '')
+    const before = c?.before ?? null
+    const after = c?.after ?? null
+    if (field === 'component' && before === null && after === 'applied') return key + ': values from ReARM, new in this version'
+    if (field === 'component' && before === 'applied' && after === null) return key + ': values from ReARM, not in this version'
+    if (before !== null || after !== null) {
+        return key + ': ' + field + ' (' + (before ?? 'none') + ' to ' + (after ?? 'none') + ')'
+    }
+    return key + ': ' + field
 }
 
 export interface DiffSection { key: string, title: string, count: number, rows: string[], more: number }
@@ -282,6 +390,9 @@ export function draftDiffSections (diff: any): DiffSection[] {
         section('support', 'Support changes', diff.supportChangedCount,
             list(diff.supportChanged).map(c => String(c?.key ?? '') + ': ' + String(c?.property ?? ''))),
     ]
+    if (diff.valuesCompared === true) {
+        out.push(section('values', 'Value changes', diff.valuesChangedCount, list(diff.valuesChanged).map(valueChangeRow)))
+    }
     if (diff.findingsCompared === true) {
         const finding = (f: any) => String(f?.vulnerabilityId ?? '') + (f?.affectedRef ? ' in ' + String(f.affectedRef) : '')
         out.push(section('findings-added', 'Findings added', diff.findingsAddedCount, list(diff.findingsAdded).map(finding)))
@@ -314,6 +425,67 @@ export function draftReasonOptions (hasHead: boolean): { label: string, value: s
     return Object.entries(NEW_VERSION_REASON_LABELS)
         .filter(([value]) => (value === FIRST_VERSION_REASON) !== hasHead)
         .map(([value, label]) => ({ label, value }))
+}
+
+/** FDAW-173 3.3: the reason and the cover summary are edited from the card only by a writer while the draft is EDITING. */
+export function draftEditable (draft: any, writable: boolean | null | undefined): boolean {
+    return Boolean(writable) && draft?.state === 'EDITING'
+}
+
+export interface DraftReasonChange { key: string, when: string, by: string, actor: string | null, was: string }
+
+/** FDAW-173 3.3: the draft's Change reason acts, oldest first, each with the reason it replaced. */
+export function draftReasonChanges (draft: any): DraftReasonChange[] {
+    const acts: any[] = Array.isArray(draft?.acts) ? draft.acts : []
+    return acts.filter(a => a?.kind === 'CHANGE_DRAFT_REASON')
+        .map((a, i) => ({ a, i }))
+        .sort((x, y) => (String(x.a.actedAt ?? '').localeCompare(String(y.a.actedAt ?? ''))) || (x.i - y.i))
+        .map(({ a, i }) => ({
+            key: String(a.uuid ?? i),
+            when: submissionDateText(a.actedAt),
+            by: submissionActorText(a.actorName, a.actor),
+            actor: a.actor ?? null,
+            was: labelOf(NEW_VERSION_REASON_LABELS, a.previousReasonCategory)
+                + (a.previousReasonText ? ' - ' + a.previousReasonText : ''),
+        }))
+}
+
+export const REASON_UNCHANGED = 'Change the reason or the text to save'
+/** FDAW-173 3.3: the narrative prompt's line when it was opened from the draft card (act `edit`). */
+export const NARRATIVE_EDIT_REBUILD = "Saving changes the release's cover summary; the draft then shows it changed and needs a Rebuild."
+
+export interface DraftReasonEditForm { reasonCategory: string | null, reasonText: string | null }
+
+/** FDAW-173 3.3: why the Change reason form cannot be saved yet; null when it can. */
+export function draftReasonEditProblem (form: DraftReasonEditForm, draft: any): string | null {
+    const p = draftStartProblem(form?.reasonCategory, form?.reasonText)
+    if (p) return p
+    const text = (form?.reasonText ?? '').trim()
+    if (form?.reasonCategory === draft?.reasonCategory && text === (draft?.reasonText ?? '')) return REASON_UNCHANGED
+    return null
+}
+
+/** FDAW-173 3.3: the variables of changeDraftReason, with the revision the form read when it opened. */
+export function draftReasonEditVariables (draft: any, revision: number, form: DraftReasonEditForm) {
+    const text = (form?.reasonText ?? '').trim()
+    return { draft: draft?.uuid, expectedRevision: revision, reasonCategory: form?.reasonCategory, reasonText: text || null }
+}
+
+/** FDAW-230 3.7: under the Edit documentation level choice. */
+export const DOCUMENTATION_LEVEL_HELP = 'The Documentation Level of FDA\'s premarket guidance for device software functions (2023), '
+    + 'Basic or Enhanced, as your own risk assessment sets it. ReARM records it and prints it under the title of the cover summary '
+    + 'and the missing-information justification; it does not check it. Changing it needs a rebuild.'
+
+/** FDAW-230 3.7: a stated documentation level's label; Not stated for null or a value this page does not know. */
+export function documentationLevelText (level: unknown): string {
+    return typeof level === 'string' && Object.prototype.hasOwnProperty.call(DOCUMENTATION_LEVEL_LABELS, level)
+        ? DOCUMENTATION_LEVEL_LABELS[level]
+        : DOCUMENTATION_LEVEL_NOT_STATED
+}
+
+/** FDAW-230 3.7: the variables of changeDraftDocumentationLevel, with the revision the modal read when it opened; null clears. */
+export function draftDocumentationLevelVariables (draft: any, revision: number, level: string | null | undefined) {
+    return { draft: draft?.uuid, expectedRevision: revision, documentationLevel: level ?? null }
 }
 
 export function draftStartProblem (category: string | null | undefined, text: string | null | undefined): string | null {

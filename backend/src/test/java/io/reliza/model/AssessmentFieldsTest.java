@@ -4,8 +4,10 @@
 package io.reliza.model;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.ArrayList;
@@ -138,7 +140,86 @@ class AssessmentFieldsTest {
 		assertNull(three.residualRiskAcceptability());
 		assertNull(three.residualRiskRationale());
 		assertNull(three.riskFileReference());
+		assertNull(three.patchDisposition());
+		// FDAW-218 T-1: the six-argument constructor leaves the update plan null too; NONE is seven nulls
+		AssessmentFields six = new AssessmentFields(null, null, null, ResidualRiskAcceptability.ACCEPTABLE, "r", "f");
+		assertNull(six.patchDisposition());
+		assertEquals(new AssessmentFields(null, null, null, ResidualRiskAcceptability.ACCEPTABLE, "r", "f", null), six);
+		assertEquals(new AssessmentFields(null, null, null, null, null, null, null), AssessmentFields.NONE);
 		assertEquals(new AssessmentFields(null, null, null, null, null, null), AssessmentFields.NONE);
+		// validated() keeps the update plan as sent
+		for (PatchDisposition p : PatchDisposition.values()) {
+			assertEquals(p, new AssessmentFields(null, null, null, null, null, null, p).validated().patchDisposition());
+		}
+		assertNull(AssessmentFields.NONE.validated().patchDisposition());
+	}
+
+	private static AssessmentFields plan(ResidualRiskAcceptability sent, PatchDisposition plan) {
+		return new AssessmentFields(DiscoveryMethod.SBOM_ANALYSIS, RiskLevel.HIGH, List.of(), sent, "why", "ref", plan);
+	}
+
+	/** FDAW-218 T-2: the Out-of-cycle rule, (sent acceptability, sent plan, stored acceptability) to the result. */
+	@Test
+	void theUpdatePlanRuleForcesAndRefuses() {
+		ResidualRiskAcceptability na = ResidualRiskAcceptability.NOT_ACCEPTABLE;
+		ResidualRiskAcceptability ok = ResidualRiskAcceptability.ACCEPTABLE;
+		// a sent Not acceptable without a plan stores Out-of-cycle, over any stored conclusion
+		for (ResidualRiskAcceptability stored : Arrays.asList(null, ok, na)) {
+			AssessmentFields forced = plan(na, null).withUpdatePlanRule(stored);
+			assertEquals(PatchDisposition.OUT_OF_CYCLE, forced.patchDisposition());
+			assertEquals(plan(na, PatchDisposition.OUT_OF_CYCLE), forced, "only the plan changes");
+			// Not acceptable with Out-of-cycle sent: unchanged
+			AssessmentFields same = plan(na, PatchDisposition.OUT_OF_CYCLE);
+			assertSame(same, same.withUpdatePlanRule(stored));
+			// Not acceptable with another plan: refused, with the text the caller shows
+			for (PatchDisposition other : List.of(PatchDisposition.REGULAR_CYCLE, PatchDisposition.NOT_NEEDED)) {
+				assertEquals("An uncontrolled residual risk needs an out-of-cycle update.",
+						assertThrows(IllegalArgumentException.class, () -> plan(na, other).withUpdatePlanRule(stored))
+								.getMessage());
+			}
+		}
+		assertEquals("An uncontrolled residual risk needs an out-of-cycle update.", AssessmentFields.UPDATE_PLAN_OUT_OF_CYCLE);
+		// no conclusion sent over a stored Not acceptable: another plan is refused, no plan stays null (no force)
+		for (PatchDisposition other : List.of(PatchDisposition.REGULAR_CYCLE, PatchDisposition.NOT_NEEDED)) {
+			assertEquals(AssessmentFields.UPDATE_PLAN_OUT_OF_CYCLE,
+					assertThrows(IllegalArgumentException.class, () -> plan(null, other).withUpdatePlanRule(na)).getMessage());
+		}
+		AssessmentFields stateOnly = plan(null, null);
+		assertSame(stateOnly, stateOnly.withUpdatePlanRule(na));
+		assertNull(stateOnly.withUpdatePlanRule(na).patchDisposition());
+		assertSame(AssessmentFields.NONE, AssessmentFields.NONE.withUpdatePlanRule(na));
+		AssessmentFields imported = new AssessmentFields(DiscoveryMethod.SBOM_ANALYSIS, RiskLevel.LOW, List.of());
+		assertSame(imported, imported.withUpdatePlanRule(na), "the import's three fields never set the plan");
+		AssessmentFields keepOutOfCycle = plan(null, PatchDisposition.OUT_OF_CYCLE);
+		assertSame(keepOutOfCycle, keepOutOfCycle.withUpdatePlanRule(na));
+		// Acceptable sent allows any plan, also over a stored Not acceptable
+		for (PatchDisposition any : PatchDisposition.values()) {
+			for (ResidualRiskAcceptability stored : Arrays.asList(null, ok, na)) {
+				AssessmentFields f = plan(ok, any);
+				assertSame(f, f.withUpdatePlanRule(stored));
+			}
+		}
+		AssessmentFields acceptableNoPlan = plan(ok, null);
+		assertSame(acceptableNoPlan, acceptableNoPlan.withUpdatePlanRule(null));
+		assertSame(acceptableNoPlan, acceptableNoPlan.withUpdatePlanRule(na));
+		// No update needed without any conclusion yet: accepted (the Acceptable-only offer is a UI rule)
+		AssessmentFields notNeeded = plan(null, PatchDisposition.NOT_NEEDED);
+		assertSame(notNeeded, notNeeded.withUpdatePlanRule(null));
+		assertSame(notNeeded, notNeeded.withUpdatePlanRule(ok));
+	}
+
+	/** FDAW-218 T-2: the effective plan over acceptability (null, ACCEPTABLE, NOT_ACCEPTABLE) x stored (null, each). */
+	@Test
+	void theEffectivePlanReadsNotAcceptableAsOutOfCycle() {
+		List<PatchDisposition> stored = Arrays.asList(null, PatchDisposition.NOT_NEEDED, PatchDisposition.REGULAR_CYCLE,
+				PatchDisposition.OUT_OF_CYCLE);
+		for (PatchDisposition p : stored) {
+			assertEquals(p, PatchDisposition.effective(null, p));
+			assertEquals(p, PatchDisposition.effective(ResidualRiskAcceptability.ACCEPTABLE, p));
+			assertEquals(PatchDisposition.OUT_OF_CYCLE, PatchDisposition.effective(ResidualRiskAcceptability.NOT_ACCEPTABLE, p));
+		}
+		assertEquals(List.of(PatchDisposition.NOT_NEEDED, PatchDisposition.REGULAR_CYCLE, PatchDisposition.OUT_OF_CYCLE),
+				List.of(PatchDisposition.values()));
 	}
 
 	@Test
@@ -155,15 +236,26 @@ class AssessmentFieldsTest {
 		assertEquals("Design", AssessmentLabels.of(RiskControlType.DESIGN));
 		assertEquals("Compensating", AssessmentLabels.of(RiskControlType.COMPENSATING));
 		assertEquals("Labeling", AssessmentLabels.of(RiskControlType.LABELING));
-		assertEquals("Planned update", AssessmentLabels.of(RiskControlType.PLANNED_UPDATE));
+		// FDAW-218 T-1: a stored planned update is shown as not yet in place
+		assertEquals("Planned update (not yet in place)", AssessmentLabels.of(RiskControlType.PLANNED_UPDATE));
 		assertEquals(List.of("package identifier", "no assessment", "in triage", "discovery method",
-				"justification or explanation", "explanation", "risk level", "controls", "response",
-				"residual risk acceptability", "residual risk rationale"),
+				"justification or explanation", "explanation", "risk level", "controls",
+				"control in place (a planned update is not one)", "response", "residual risk conclusion",
+				"residual risk rationale", "update plan",
+				"residual risk conclusion confirmed since the finding became exploitable again"),
 				Arrays.stream(AssessmentGap.values()).map(AssessmentLabels::of).toList());
-		// FDAW-162 T-4
-		assertEquals("Acceptable", AssessmentLabels.of(ResidualRiskAcceptability.ACCEPTABLE));
-		assertEquals("Not acceptable", AssessmentLabels.of(ResidualRiskAcceptability.NOT_ACCEPTABLE));
-		assertEquals("residual risk acceptability", AssessmentLabels.of(AssessmentGap.RESIDUAL_RISK_ACCEPTABILITY));
+		// FDAW-162 T-4, FDAW-218 T-1: the decided labels of the residual risk conclusion and the update plan
+		assertEquals("Acceptable (controlled risk)", AssessmentLabels.of(ResidualRiskAcceptability.ACCEPTABLE));
+		assertEquals("Not acceptable (uncontrolled risk)", AssessmentLabels.of(ResidualRiskAcceptability.NOT_ACCEPTABLE));
+		assertEquals("No update needed", AssessmentLabels.of(PatchDisposition.NOT_NEEDED));
+		assertEquals("Regular update cycle", AssessmentLabels.of(PatchDisposition.REGULAR_CYCLE));
+		assertEquals("Out-of-cycle update, as soon as possible", AssessmentLabels.of(PatchDisposition.OUT_OF_CYCLE));
+		assertEquals("residual risk conclusion", AssessmentLabels.of(AssessmentGap.RESIDUAL_RISK_ACCEPTABILITY));
 		assertEquals("residual risk rationale", AssessmentLabels.of(AssessmentGap.RESIDUAL_RISK_RATIONALE));
+		// FDAW-223 T-3: the two gaps of an Acceptable conclusion; every gap has a label
+		assertEquals("control in place (a planned update is not one)",
+				AssessmentLabels.of(AssessmentGap.CONTROLS_NOT_IN_PLACE));
+		assertEquals("update plan", AssessmentLabels.of(AssessmentGap.UPDATE_PLAN));
+		for (AssessmentGap g : AssessmentGap.values()) assertFalse(AssessmentLabels.of(g).isBlank(), g.name());
 	}
 }

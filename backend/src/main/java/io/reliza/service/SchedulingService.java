@@ -16,6 +16,8 @@ import jakarta.annotation.PostConstruct;
 import javax.sql.DataSource;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.core.task.TaskExecutor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -24,6 +26,8 @@ import io.reliza.common.AdvisoryLockKey;
 import io.reliza.common.SchedulerGuard;
 import io.reliza.service.kev.KevCatalogSyncService;
 import io.reliza.service.oss.OssAnalyticsMetricsService;
+import io.reliza.service.registryhash.RegistryHashFetcher;
+import io.reliza.service.registryhash.RegistryHashService;
 import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
@@ -112,6 +116,9 @@ public class SchedulingService {
 
     @Autowired
     SbomComponentService sbomComponentService;
+
+    @Autowired
+    CanonicalRelinkService canonicalRelinkService;
 
     @Autowired
     SafetyContextRecheckService safetyContextRecheckService;
@@ -341,6 +348,15 @@ public class SchedulingService {
 						log.error("sweepStaleCanonicalQualifiers failed", e);
 					}
 
+					// FDAW-266 3.1 item 6 (FDAW-275): once per process, re-link the support and MANUAL
+					// overlays a repoint stranded before the re-link existed. Idempotent; steady state
+					// reads the orphaned rows once and writes nothing.
+					try {
+						canonicalRelinkService.runOneOffRelinkOnce();
+					} catch (Exception e) {
+						log.error("canonical re-link one-off run failed", e);
+					}
+
 					// SAFE-12 repair job: resolve the artifact_canonical_map rows written before
 					// V109 (no content digest) through the reconcile's own resolution, 500 per tick:
 					// a fresh row is stamped, a row whose artifact was re-uploaded in place moves to
@@ -477,6 +493,51 @@ public class SchedulingService {
                 }
             }
         });
+    }
+
+    @Autowired
+    RegistryHashService registryHashService;
+
+    @Autowired
+    RegistryHashFetcher registryHashFetcher;
+
+    @Autowired
+    @Qualifier("registryHashExecutor")
+    TaskExecutor registryHashExecutor;
+
+    /**
+     * The package registry hash tick (FDAW-168 3.5): when the instance switch is on, it only hands one drain to the
+     * single {@code registry-hashes-} thread and returns; while a drain runs the hand-over is discarded.
+     */
+    @Scheduled(initialDelayString = "PT1M", fixedDelayString = "${relizaprops.registryHashes.fetchDelay:PT1M}")
+    public void handOverRegistryHashDrain () {
+        SchedulerGuard.runIsolated("handOverRegistryHashDrain", () -> {
+            if (registryHashService.instanceOn()) {
+                registryHashExecutor.execute(this::drainRegistryHashes);
+            }
+        });
+    }
+
+    /**
+     * One drain of the registry hash queue, on the calling thread: the advisory lock {@code REGISTRY_HASH_FETCH(59)}
+     * taken with a try-lock (another pod holding it ends the drain), released in a finally on the same thread.
+     *
+     * @return how many rows were looked up and written back; -1 when another holder had the lock
+     */
+    public int drainRegistryHashes () {
+        int[] taken = {-1};
+        SchedulerGuard.runIsolated("drainRegistryHashes", () -> {
+            Boolean lock = getLock(AdvisoryLockKey.REGISTRY_HASH_FETCH);
+            if (lock) {
+                try {
+                    taken[0] = registryHashFetcher.drain(
+                            java.time.Instant.now().plus(registryHashService.config().getTickBudget()));
+                } finally {
+                    releaseLock(AdvisoryLockKey.REGISTRY_HASH_FETCH);
+                }
+            }
+        });
+        return taken[0];
     }
 
     @Scheduled(cron="1 0 0 * * *") // once daily at 00:00:01 (1 second past midnight)

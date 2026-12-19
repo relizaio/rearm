@@ -43,6 +43,7 @@ import org.springframework.security.crypto.argon2.Argon2PasswordEncoder;
 import org.springframework.security.crypto.keygen.KeyGenerators;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -57,6 +58,7 @@ import io.reliza.common.CommonVariables.StatusEnum;
 import io.reliza.common.CommonVariables.TableName;
 import io.reliza.common.CommonVariables.UserStatus;
 import io.reliza.common.EditedListValidation;
+import io.reliza.common.EmailAddresses;
 import io.reliza.common.SafeRegex;
 import io.reliza.common.SidPurlUtils;
 import io.reliza.common.TxUtils;
@@ -69,6 +71,7 @@ import io.reliza.model.OrgTotalsTable;
 import io.reliza.model.FdaProse;
 import io.reliza.model.SupportInjectionSetting;
 import io.reliza.model.OrganizationData;
+import io.reliza.model.RegistryHashOrgSettings;
 import io.reliza.model.OrganizationData.InvitedObject;
 import io.reliza.model.OrganizationData.TeaServing;
 import io.reliza.model.OrganizationData.TeaWellKnownHosting;
@@ -622,26 +625,75 @@ public class OrganizationService {
 	}
 	
 	/**
+	 * The refusal when the invitation committed but the email to the invitee was not confirmed as sent
+	 * (FDAW-262, REQ-394); tests compare against it.
+	 */
+	public static final String INVITE_MAIL_NOT_SENT = "The invitation was saved, but the email to the invitee could not be confirmed as sent. "
+			+ "The pending invitation stays usable until it expires: check the email settings and send the invitation again, or cancel it.";
+
+	/** What the committed write of inviteUserToOrganization hands to the sends after commit (FDAW-262). */
+	private record InviteWrite (OrganizationData od, String orgName, String urlSafeKey, List<String> adminEmails) {}
+
+	/**
 	 * Adds email to the list of invitees for organization
 	 * Email must be pre-validated before passing to this method
-	 * Then sends actual email to invitee with full secret
-	 * @param od - OrganizationData, not null
+	 * Then sends actual email to invitee with full secret.
+	 * FDAW-262: the invitation is written in its own REQUIRES_NEW transaction and mailed only after it has
+	 * committed; when the invitee mail cannot be built or is not confirmed as sent the call answers
+	 * INVITE_MAIL_NOT_SENT with the invitation kept pending, and the admin notice is best effort.
+	 * Must not be called while holding the seat lock (LicenseSeatService: a REQUIRES_NEW transaction opened
+	 * while the lock is held must never reach beginSeatChange).
+	 * @param org - organization uuid
 	 * @param userEmail
 	 * @param type - PermissionType
 	 * @param wu - WhoUpdated
 	 * @return modified OrganizationData with new invitee or updated previous invitee record
+	 * @throws RelizaException INVITE_MAIL_NOT_SENT when the invitation is saved but its email is not confirmed as sent
 	 */
-	@Transactional
-	public OrganizationData inviteUserToOrganization (UUID org, String userEmail, PermissionType type, WhoUpdated wu) {
+	public OrganizationData inviteUserToOrganization (UUID org, String userEmail, PermissionType type, WhoUpdated wu) throws RelizaException {
+		TransactionTemplate tx = new TransactionTemplate(transactionManager);
+		tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+		InviteWrite w = tx.execute(status -> writeInvitation(org, userEmail, type, wu));
+		// part B, after the commit: every step that can throw is inside the invitee try (failure: named refusal)
+		// or the notice try (failure: WARN, the call succeeds); no log line carries an address or the secret
+		BrandingPreset branding = null;
+		boolean sent;
+		try {
+			branding = brandingService.current().values();
+			EmailText invite = BrandedEmailText.invite(branding, relizaConfigProps.getBaseuri(), w.orgName(), w.urlSafeKey());
+			sent = emailService.sendEmail(List.of(userEmail), invite.subject(), "text/html", invite.body());
+		} catch (RuntimeException e) {
+			log.error("Invitation email for org {} could not be built or sent: {}", w.od().getUuid(), e.getClass().getName());
+			sent = false;
+		}
+		if (!sent) {
+			log.error("Invitation for org {} saved, email to the invitee not confirmed as sent; the invitation stays pending", w.od().getUuid());
+			throw new RelizaException(INVITE_MAIL_NOT_SENT);
+		}
+		// FDAW-259: the admin notice is a courtesy copy; FDAW-262: best effort, never fails the invitation
+		if (!w.adminEmails().isEmpty()) {
+			try {
+				EmailText notice = BrandedEmailText.adminInviteNotice(branding, w.orgName(), wu.getLastUpdatedBy(), type);
+				if (!emailService.sendEmail(w.adminEmails(), notice.subject(), "text/html", notice.body())) {
+					log.warn("Invitation admin notice for org {} not confirmed as sent", w.od().getUuid());
+				}
+			} catch (RuntimeException e) {
+				log.warn("Invitation admin notice for org {} could not be built or sent: {}", w.od().getUuid(), e.getClass().getName());
+			}
+		}
+		return w.od();
+	}
+
+	/** Part A of inviteUserToOrganization, inside its REQUIRES_NEW transaction: the seat check, the write and the admin addresses; no mail. */
+	private InviteWrite writeInvitation (UUID org, String userEmail, PermissionType type, WhoUpdated wu) {
 		// license seats (TPF-167, P8): the lock first, then the invitee judged as max(current, type) before the
 		// org row UPDATE; outside the catch-all below so the refusal reaches the inviting admin as it is.
 		// An invitation reserves no seat: the join judges again.
 		SeatGate.Change seats = seatGate.beginSeatChange();
 		seatGate.assertWouldFit(seats, null == userEmail ? null : userEmail.toLowerCase(Locale.ROOT), type);
 		// we generate secret first, then store hash in the database
-		OrganizationData od = null;
 		try {
-			od = getOrganizationService.getOrganizationData(org).get();
+			OrganizationData od = getOrganizationService.getOrganizationData(org).get();
 
 			StringBuilder keyBuilder = new StringBuilder();
 			for (int i=0; i<2; i++) {
@@ -656,19 +708,20 @@ public class OrganizationService {
 			String secret = encoder.encode(urlSafeKey);
 			od.addInvitee(secret, type, userEmail, wu.getLastUpdatedBy());
 			Organization o = saveOrganization(getOrganizationService.getOrganization(od.getUuid()).get(), Utils.dataToRecord(od), wu);
-			String orgName = od.getName();
-			BrandingPreset branding = brandingService.current().values();
-			EmailText invite = BrandedEmailText.invite(branding, relizaConfigProps.getBaseuri(), orgName, urlSafeKey);
-			emailService.sendEmail(List.of(userEmail), invite.subject(), "text/html", invite.body());
-			EmailText adminNotice = BrandedEmailText.adminInviteNotice(branding, orgName, wu.getLastUpdatedBy(), type);
-			var adminEmails = userService.listOrgAdminUsersDataByOrg(od.getUuid()).stream().map(admin -> admin.getEmail()).toList();
-			emailService.sendEmail(adminEmails, adminNotice.subject(), "text/html", adminNotice.body());
-			od = OrganizationData.orgDataFromDbRecord(o);
+			// FDAW-259: an admin address the check refuses is skipped (count only in the log, never an address),
+			// and an empty list is not sent
+			List<String> allAdminEmails = userService.listOrgAdminUsersDataByOrg(od.getUuid()).stream()
+					.map(admin -> admin.getEmail()).toList();
+			List<String> adminEmails = allAdminEmails.stream().filter(EmailAddresses::isAcceptable).toList();
+			if (adminEmails.size() < allAdminEmails.size()) {
+				log.warn("Invitation admin notice for org {}: {} admin address(es) skipped, not a valid email address",
+						od.getUuid(), allAdminEmails.size() - adminEmails.size());
+			}
+			return new InviteWrite(OrganizationData.orgDataFromDbRecord(o), od.getName(), urlSafeKey, adminEmails);
 		} catch (Exception e) {
 			log.error("Exception when inviting user to organization", e);
 			throw new RuntimeException("could not invite user to organization");
 		}
-		return od;
 	}
 	
 	@Transactional
@@ -870,6 +923,33 @@ public class OrganizationService {
 			TxUtils.afterCommitOrNow(() -> log.info("FDA_PREMARKET_ON changed for org {}: {} -> {} by user {}",
 					orgUuid, wasOn, on, wu.getLastUpdatedBy()));
 		}
+		return OrganizationData.orgDataFromDbRecord(savedOrg);
+	}
+
+	/**
+	 * Writes the organization's package registry hash setting (FDAW-168 3.7): the plain read-modify-save of
+	 * {@link #setFdaPremarketOn}, the transition logged after the commit with the actor's uuid only. The instance
+	 * switch and the patterns are checked by the caller ({@code RegistryHashService.setSettings}).
+	 *
+	 * @return the updated organization
+	 */
+	@Transactional
+	public OrganizationData setRegistryHashSettings(@NonNull UUID orgUuid, @NonNull RegistryHashOrgSettings value,
+			@NonNull WhoUpdated wu) throws RelizaException {
+		OrganizationData od = getOrganizationService.getOrganizationData(orgUuid)
+				.orElseThrow(() -> new RelizaException("Organization not found: " + orgUuid));
+		OrganizationData.Settings settings = null == od.getSettings() ? new OrganizationData.Settings()
+				: od.getSettings();
+		boolean wasOn = null != settings.getRegistryHashes() && settings.getRegistryHashes().isOn();
+		settings.setRegistryHashes(value);
+		od.setSettings(settings);
+		Organization org = getOrganizationService.getOrganization(orgUuid)
+				.orElseThrow(() -> new RelizaException("Organization not found: " + orgUuid));
+		Organization savedOrg = saveOrganization(org, Utils.dataToRecord(od), wu);
+		boolean on = value.isOn();
+		int patterns = value.patternsOrEmpty().size();
+		TxUtils.afterCommitOrNow(() -> log.info("REGISTRY_HASHES changed for org {}: {} -> {}, {} skip patterns, by user {}",
+				orgUuid, wasOn, on, patterns, wu.getLastUpdatedBy()));
 		return OrganizationData.orgDataFromDbRecord(savedOrg);
 	}
 

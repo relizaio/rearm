@@ -24,7 +24,7 @@ import io.reliza.model.JustifiedUnknownReason;
 /**
  * FDAW-13 T-12: the reason codes of the two justified-unknown rows in cyclonedx-taxonomy.md are
  * exactly {@link JustifiedUnknownReason}'s names, in the enum's order, so the published list and
- * the enum ReARM writes from cannot drift. The CLI's fda profile matches these names exactly, so
+ * the enum ReARM writes from cannot drift. The CLI's fda-premarket profile matches these names exactly, so
  * the order of the seven is fixed here too (FDAW-1 D5; FDAW-159 adds
  * PUBLISHED_HASH_NOT_CAPTURED before OTHER).
  */

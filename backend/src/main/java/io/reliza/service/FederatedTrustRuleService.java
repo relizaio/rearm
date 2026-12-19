@@ -26,6 +26,7 @@ import org.springframework.transaction.annotation.Transactional;
 import io.reliza.common.CommonVariables.FederatedContext;
 import io.reliza.common.EditedListValidation;
 import io.reliza.common.LogSafe;
+import io.reliza.common.PermissionInputs;
 import io.reliza.common.Utils;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.model.ApiKey;
@@ -121,9 +122,13 @@ public class FederatedTrustRuleService {
 			if (bound.getObjectType() != ApiTypeEnum.FREEFORM || !r.getOrg().equals(bound.getOrg()))
 				throw new RelizaException("A rule can only bind a Free Form key of the same organization");
 		} else {
+			int i = 0;
 			for (StaticPermission sp : grant.getPermissions()) {
 				if (sp.getScope() == null || sp.getObject() == null || sp.getType() == null)
 					throw new RelizaException("Each extra permission needs scope, object and type");
+				// FDAW-296 (D-8): an ORGANIZATION static permission is evaluated org-wide, so it must name the organization
+				PermissionInputs.requireOrganizationObject(sp.getScope(), sp.getObject(), r.getOrg(), "grant.permissions[" + i + "].object");
+				i++;
 			}
 		}
 		r.setName(name.trim());

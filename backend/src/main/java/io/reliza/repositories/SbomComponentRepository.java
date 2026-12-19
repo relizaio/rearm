@@ -45,6 +45,26 @@ public interface SbomComponentRepository extends CrudRepository<SbomComponent, U
 	List<SbomComponent> findCandidatesByOrgNameVersion(
 			@Param("org") UUID org, @Param("name") String name, @Param("version") String version);
 
+	/**
+	 * The canonical re-link's detector and one-off run (FDAW-266 3.1 items 5 and 6, built as FDAW-275): the rows of
+	 * the org with this name, in any letter case, and version, that a mapping of the same org references. The name
+	 * is compared without case because the pairs these reads look for differ in case; the caller keeps only rows
+	 * whose folded coordinates equal the old row's. A detector heuristic, never an identity. Unindexed jsonb probe,
+	 * bounded by the org and by the orphaned rows the caller walks.
+	 */
+	@Query(value = """
+			SELECT sc.* FROM rearm.sbom_components sc
+			WHERE sc.org = :org
+			  AND lower(sc.record_data->>'name') = lower(:name)
+			  AND ((:version IS NULL AND sc.record_data->>'version' IS NULL)
+			       OR sc.record_data->>'version' = :version)
+			  AND EXISTS (SELECT 1 FROM rearm.artifact_sbom_components a
+			              WHERE a.org = :org AND a.sbom_component_uuid = sc.uuid)
+			LIMIT 50
+			""", nativeQuery = true)
+	List<SbomComponent> findMappedCandidatesByOrgFoldedNameVersion(
+			@Param("org") UUID org, @Param("name") String name, @Param("version") String version);
+
 	@Query(
 		value = "SELECT * FROM rearm.sbom_components WHERE org = CAST(:orgUuidAsString AS uuid) AND canonical_purl IN (:canonicalPurls)",
 		nativeQuery = true)
@@ -257,10 +277,11 @@ public interface SbomComponentRepository extends CrudRepository<SbomComponent, U
 	 * keyed on its uuid. That is a stay of execution and NOT a repair. The row became
 	 * orphaned because the canonical sweeper repointed its mappings elsewhere, so
 	 * pinning it converts a detectable orphan into permanent debris -- present in no
-	 * UI and no export, and now immortal. {@code sbom_component_support.canonical_purl}
-	 * is stored so a re-link pass can reunite the attestation with the live component,
-	 * but THAT PASS IS NOT WRITTEN YET. Until it is, this clause trades a silent
-	 * data-loss bug for a visible leak, which is the right way round but is not done.
+	 * UI and no export, and now immortal. The canonical repoint now carries a person's
+	 * support to the new row ({@code CanonicalRelinkService}, FDAW-275, recorded in
+	 * {@code sbom_component_relinks}), and its detector counts what is still stranded.
+	 * The clause stays until that re-link has run on a sandbox with support and overlays
+	 * present (FDAW-266 R-1); removing it is a later decision with its own review.
 	 *
 	 * <p>Known cosmetic residue: parents jsonb edges on OTHER rows may hold this
 	 * row's uuid (display-only; the #340 sweep rewrites stale edges as it goes).
@@ -349,6 +370,43 @@ public interface SbomComponentRepository extends CrudRepository<SbomComponent, U
 			@Param("type") String type, @Param("namespace") String namespace,
 			@Param("versionless") String versionless, @Param("after") String after, @Param("lim") int lim);
 
+	/** The page's FROM: the first of the three parts of {@link #RELEASE_PAGE_WHERE} (FDAW-22 3.3a). */
+	String RELEASE_PAGE_FROM = "FROM rearm.sbom_components sc\n";
+
+	/**
+	 * The release's non-root components of the organization: the second part of {@link #RELEASE_PAGE_WHERE}, and the
+	 * population the gap read ({@code SupportGapRepository.GAP_BASE}) scans once (FDAW-22 3.3a).
+	 */
+	String RELEASE_PAGE_POPULATION = """
+			WHERE sc.org = CAST(:orgUuidAsString AS uuid)
+			AND sc.uuid = ANY(CAST(string_to_array(:componentUuids, ',') AS uuid[]))
+			"""
+			+ SbomComponentSupportRepository.NON_ROOT_CLAUSE;
+
+	/**
+	 * The page's search and attestation conditions over {@code sc}: the third part of {@link #RELEASE_PAGE_WHERE},
+	 * which the gap page reads inside its one scan (FDAW-22 3.3a). The EXISTS declare their own alias {@code s}.
+	 */
+	String RELEASE_PAGE_FILTERS = """
+			AND (CAST(:searchLike AS text) IS NULL
+			OR sc.canonical_purl ILIKE CAST(:searchLike AS text) ESCAPE '!')
+			"""
+			// Assembled with explicit concatenation rather than inside the text block: a
+			// text-block seam would put a newline INSIDE the quoted SQL literal, and
+			// 'ALL\n' never equals 'ALL'. That failure is silent -- every branch false,
+			// zero rows, no error.
+			+ "AND (CAST(:attestation AS text) = '" + SupportAttestationFilter.CODE_ALL + "'\n"
+			+ "OR (CAST(:attestation AS text) = '" + SupportAttestationFilter.CODE_ATTESTED
+			+ "' AND EXISTS (\n"
+			+ "SELECT 1 FROM rearm.sbom_component_support s WHERE s.sbom_component_uuid = sc.uuid\n"
+			+ SbomComponentSupportRepository.ATTESTED_PAYLOAD_PREDICATE
+			+ "))\n"
+			+ "OR (CAST(:attestation AS text) = '" + SupportAttestationFilter.CODE_UNATTESTED
+			+ "' AND NOT EXISTS (\n"
+			+ "SELECT 1 FROM rearm.sbom_component_support s WHERE s.sbom_component_uuid = sc.uuid\n"
+			+ SbomComponentSupportRepository.ATTESTED_PAYLOAD_PREDICATE
+			+ ")))\n";
+
 	/**
 	 * Shared WHERE body for the release component page and its count.
 	 *
@@ -370,31 +428,7 @@ public interface SbomComponentRepository extends CrudRepository<SbomComponent, U
 	 * unwind can reach thousands of components and the Postgres JDBC protocol caps a
 	 * statement at 65,535 bound parameters. Safe as text -- the values are UUIDs.
 	 */
-	String RELEASE_PAGE_WHERE = """
-			FROM rearm.sbom_components sc
-			WHERE sc.org = CAST(:orgUuidAsString AS uuid)
-			AND sc.uuid = ANY(CAST(string_to_array(:componentUuids, ',') AS uuid[]))
-			"""
-			+ SbomComponentSupportRepository.NON_ROOT_CLAUSE
-			+ """
-			AND (CAST(:searchLike AS text) IS NULL
-			OR sc.canonical_purl ILIKE CAST(:searchLike AS text) ESCAPE '!')
-			"""
-			// Assembled with explicit concatenation rather than inside the text block: a
-			// text-block seam would put a newline INSIDE the quoted SQL literal, and
-			// 'ALL\n' never equals 'ALL'. That failure is silent -- every branch false,
-			// zero rows, no error.
-			+ "AND (CAST(:attestation AS text) = '" + SupportAttestationFilter.CODE_ALL + "'\n"
-			+ "OR (CAST(:attestation AS text) = '" + SupportAttestationFilter.CODE_ATTESTED
-			+ "' AND EXISTS (\n"
-			+ "SELECT 1 FROM rearm.sbom_component_support s WHERE s.sbom_component_uuid = sc.uuid\n"
-			+ SbomComponentSupportRepository.ATTESTED_PAYLOAD_PREDICATE
-			+ "))\n"
-			+ "OR (CAST(:attestation AS text) = '" + SupportAttestationFilter.CODE_UNATTESTED
-			+ "' AND NOT EXISTS (\n"
-			+ "SELECT 1 FROM rearm.sbom_component_support s WHERE s.sbom_component_uuid = sc.uuid\n"
-			+ SbomComponentSupportRepository.ATTESTED_PAYLOAD_PREDICATE
-			+ ")))\n";
+	String RELEASE_PAGE_WHERE = RELEASE_PAGE_FROM + RELEASE_PAGE_POPULATION + RELEASE_PAGE_FILTERS;
 
 	/**
 	 * The keyset cursor clause. Deliberately NOT part of {@link #RELEASE_PAGE_WHERE}: the

@@ -25,6 +25,7 @@ import { NDataTable, NSpin, NEmpty, NTag, DataTableColumns } from 'naive-ui'
 import { RouterLink } from 'vue-router'
 import graphqlClient from '../utils/graphql'
 import graphqlQueries from '../utils/graphqlQueries'
+import { PARTICIPATION_EXCLUDED_TAG, participationExcluded } from '../utils/autoIntegrateInclusion'
 
 const props = defineProps<{
     mode: 'component' | 'branch'
@@ -129,11 +130,18 @@ const columns: DataTableColumns<any> = [
     {
         title: 'Requirement Type',
         key: 'status',
-        render: (row: any) => h(
-            NTag,
-            { type: statusTagType(row.status), size: 'small' },
-            { default: () => row.status || 'UNKNOWN' }
-        )
+        render: (row: any) => {
+            const statusTag = h(
+                NTag,
+                { type: statusTagType(row.status), size: 'small' },
+                { default: () => row.status || 'UNKNOWN' }
+            )
+            if (!row.excluded) return statusTag
+            return h('span', { style: { display: 'inline-flex', gap: '4px', alignItems: 'center' } }, [
+                statusTag,
+                h(NTag, { type: 'warning', size: 'small' }, { default: () => PARTICIPATION_EXCLUDED_TAG })
+            ])
+        }
     }
 ]
 
@@ -165,7 +173,10 @@ async function load () {
                 componentName: fs.componentDetails?.name || '',
                 branchUuid: fs.uuid,
                 branchName: fs.name,
-                status: status || 'UNKNOWN'
+                status: status || 'UNKNOWN',
+                excluded: props.mode === 'component'
+                    ? participationExcluded(fs, { componentUuid: props.componentUuid })
+                    : participationExcluded(fs, { branchUuid: props.branchUuid })
             }
         })
     } finally {

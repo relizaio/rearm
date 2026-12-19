@@ -3,6 +3,8 @@
 */
 package io.reliza.repositories;
 
+import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.util.Collection;
 import java.util.List;
@@ -370,7 +372,20 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 	interface MetricsComputeCandidate {
 		UUID getUuid();
 		Integer getMetricsComputeFailureCount();
+		/** {@code flow_control.metricsComputeUnfinishedCount} (TPF-329), null when unset. */
+		Integer getMetricsComputeUnfinishedCount();
 		Boolean getProduct();
+	}
+
+	/**
+	 * A release the metrics tick holds after an attempt that did not finish (TPF-329), for the
+	 * [METRICS-UNFINISHED] log line: its uuid, its unfinished count and the end of its hold as a
+	 * UTC instant text ({@code ...Z}).
+	 */
+	interface MetricsComputeHold {
+		UUID getUuid();
+		Integer getUnfinishedCount();
+		String getClaimedUntil();
 	}
 
 	/**
@@ -400,6 +415,51 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 			  AND jsonb_typeof(r.record_data->'document') = 'object'
 			""", nativeQuery = true)
 	List<DocumentMark> findDocumentMarks(@Param("uuids") String uuids);
+
+	/**
+	 * What a release reference shows of a release (TPF-306, design 3.3): no entity, nothing of metrics or events.
+	 * {@code lifecycle} is the stored name; {@code org} and {@code component} are uuid texts.
+	 */
+	interface ReleaseMark {
+		UUID getUuid();
+		String getOrg();
+		String getComponent();
+		String getVersion();
+		String getLifecycle();
+		Instant getCreatedDate();
+	}
+
+	/**
+	 * A release mark with the branch the release is in and its line order (TPF-352, design 3.6): what "the newest
+	 * release of a branch that has reached a lifecycle" is decided from. Both are null when the release has none.
+	 */
+	interface BranchReleaseMark extends ReleaseMark {
+		String getBranch();
+		String getLineOrder();
+	}
+
+	/**
+	 * The marks of these releases in one statement, whatever their number. {@code uuids} is one comma-separated
+	 * text of stored release uuids, never request text; an unknown uuid returns no row.
+	 */
+	@Query(value = VariableQueries.FIND_RELEASE_MARKS, nativeQuery = true)
+	List<BranchReleaseMark> findReleaseMarks(@Param("uuids") String uuids);
+
+	/**
+	 * For each named branch, each component found on it and each named lifecycle, the newest release of {@code org}:
+	 * at most one row per branch, component and lifecycle (TPF-352, design 3.5 and 3.6). {@code branches} is one comma-separated text of stored branch
+	 * uuids and {@code lifecycles} one of lifecycle names, never request text.
+	 */
+	@Query(value = VariableQueries.FIND_NEWEST_RELEASE_MARKS_PER_BRANCH_AND_LIFECYCLE, nativeQuery = true)
+	List<BranchReleaseMark> findNewestReleaseMarksPerBranchAndLifecycle(@Param("branches") String branches,
+			@Param("lifecycles") String lifecycles, @Param("org") String org);
+
+	/**
+	 * The marks of one component's releases, any branch and lifecycle, newest first, at most {@code limit}: the
+	 * releases the scope of a range link is tested over (TPF-306, design 3.7).
+	 */
+	@Query(value = VariableQueries.FIND_RELEASE_MARKS_OF_COMPONENT, nativeQuery = true)
+	List<ReleaseMark> findReleaseMarksOfComponent(@Param("component") String component, @Param("limit") int limit);
 
 	/** The BY_UPDATE metrics finder: the oldest {@code limit} eligible releases, as candidates (no entity). */
 	@Query(
@@ -437,10 +497,21 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 	boolean isEligibleForMetricsComputeByUpdate(UUID uuid);
 
 	/**
+	 * TPF-329: the releases in the metrics pool that the tick holds after an attempt that did not
+	 * finish (a claim not yet passed), oldest-touched first, at most {@code limit}. Read once per tick
+	 * by ReleaseService for its [METRICS-UNFINISHED] line, nothing else. Served by the V73 partial
+	 * index; a held release outside the pool is not listed.
+	 */
+	@Query(value = VariableQueries.FIND_RELEASES_HELD_BY_METRICS_COMPUTE_CLAIM, nativeQuery = true)
+	List<MetricsComputeHold> findReleasesHeldByMetricsComputeClaim(@Param("limit") int limit);
+
+	/**
 	 * TPF-68: of the given releases, those a stuck product may nudge: no firstScanned, not fenced,
 	 * and SETTLED (outside the BY_UPDATE pool: last_updated_date at or before metrics.lastScanned).
 	 * The pool and fence conditions are the negation of METRICS_COMPUTE_BY_UPDATE_ELIGIBLE's first
-	 * conjunct and its second conjunct verbatim; keep them spelled as there.
+	 * conjunct and its second conjunct verbatim; keep them spelled as there. Its third conjunct (the
+	 * held-empty park) is deliberately absent: a parked row is past its lastScanned, so it is never
+	 * settled, and the nudge's touch would un-park it anyway.
 	 */
 	@Query(value = "SELECT uuid FROM rearm.releases "
 			+ "WHERE uuid IN (:uuids) "
@@ -554,6 +625,21 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 			value = VariableQueries.FIND_RELEASES_WITH_VULNERABILITY_IN_COMPONENT,
 			nativeQuery = true)
 	List<UUID> findReleasesWithVulnerabilityInComponent(String orgUuidAsString, String componentUuidAsString, String location, String findingId);
+
+	/** FDAW-226 3.2: the earliest stored attributedAt (epoch seconds) of the finding in a release of the component; null for none. */
+	@Query(
+			value = VariableQueries.EARLIEST_VULN_ATTRIBUTION_IN_COMPONENT,
+			nativeQuery = true)
+	BigDecimal findEarliestVulnAttributionInComponent(@Param("orgUuidAsString") String orgUuidAsString,
+			@Param("componentUuidAsString") String componentUuidAsString, @Param("location") String location,
+			@Param("findingId") String findingId);
+
+	/** FDAW-226 3.2: the earliest stored attributedAt (epoch seconds) of the finding in a release of the org; null for none. */
+	@Query(
+			value = VariableQueries.EARLIEST_VULN_ATTRIBUTION_IN_ORG,
+			nativeQuery = true)
+	BigDecimal findEarliestVulnAttributionInOrg(@Param("orgUuidAsString") String orgUuidAsString,
+			@Param("location") String location, @Param("findingId") String findingId);
 
 	@Query(
 			value = VariableQueries.FIND_RELEASES_WITH_VIOLATION_IN_COMPONENT,
@@ -871,12 +957,21 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 	 * lastScanned) -- the fence only spaces retries, so a release waiting on an
 	 * unscanned BOM / child doesn't occupy one of the per-tick finder slots
 	 * every minute and starve younger rows behind it in the ORDER BY.
+	 *
+	 * <p>The attempt returned, so the tick's claim (TPF-329) is removed with it:
+	 * {@code metricsComputeClaimedUntil} and {@code metricsComputeUnfinishedCount} are
+	 * dropped in the same statement. So is the held-empty park ({@code metricsHeldEmptyAt},
+	 * {@link #recordMetricsHeldEmpty}): a fenced row is not parked. A release save leaves the key,
+	 * so a parked release that was saved and then fenced would otherwise carry a stale park value
+	 * below its last_updated_date, which excludes nothing but misreports the row's state.
+	 * In-place, no revision and no audit row.
 	 */
 	@Transactional
 	@Modifying
 	@Query(value = "UPDATE rearm.releases "
 			+ "SET flow_control = jsonb_set("
-			+ "    jsonb_set(coalesce(flow_control, '{}'::jsonb), "
+			+ "    jsonb_set(coalesce(flow_control, '{}'::jsonb) - 'metricsComputeClaimedUntil' - 'metricsComputeUnfinishedCount' "
+			+ "              - 'metricsHeldEmptyAt', "
 			+ "              '{metricsComputeFailureCount}', "
 			+ "              to_jsonb(coalesce((flow_control->>'metricsComputeFailureCount')::int, 0) + 1), "
 			+ "              true), "
@@ -887,24 +982,109 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 	void recordMetricsComputeIncomplete(@Param("uuid") UUID uuid, @Param("skipSeconds") int skipSeconds);
 
 	/**
+	 * Park a release whose compute held its findings with NOTHING gathered (the RELEASE-LEVEL HOLD,
+	 * gathered=0; ReleaseMetricsComputeService.computeReleaseMetricsOnRescan). Retrying it cannot change
+	 * the outcome: only a change to the release can, and every such change re-queues it by itself (a
+	 * release save moves last_updated_date; an SCE or deliverable attach and every scan push runs a
+	 * touch, which strips this key). So instead of the escalating fence, record
+	 * {@code metricsHeldEmptyAt} = the release's CURRENT last_updated_date -- the dirty marker the
+	 * compute just read under the row lock -- and drop the fence and its failure count. The BY_UPDATE
+	 * eligibility (VariableQueries.METRICS_COMPUTE_BY_UPDATE_ELIGIBLE) skips the row until
+	 * last_updated_date is later than the recorded value.
+	 *
+	 * <p>The value is last_updated_date rendered as text and read back with {@code ::timestamptz},
+	 * the spelling metricsComputeSkipUntil uses: timestamptz text carries the offset and microseconds,
+	 * so the round trip is exact and an unchanged row compares equal, never later. Not modelled in
+	 * {@link io.reliza.model.FlowControl} on purpose: a whole-record write of flow_control (none exists
+	 * today; @DynamicUpdate writes the column only when the in-memory value changed) could then only
+	 * DROP the key, which un-parks the release for one compute, never restore a stale one.
+	 *
+	 * <p>Bookkeeping: an in-place native update of {@code flow_control}; writes no revision and no
+	 * audit row, and leaves last_updated_date alone.
+	 */
+	@Transactional
+	@Modifying
+	@Query(value = "UPDATE rearm.releases "
+			+ "SET flow_control = jsonb_set("
+			+ "    coalesce(flow_control, '{}'::jsonb) - 'metricsComputeSkipUntil' - 'metricsComputeFailureCount', "
+			+ "    '{metricsHeldEmptyAt}', "
+			+ "    to_jsonb(last_updated_date::text), "
+			+ "    true) "
+			+ "WHERE uuid = :uuid", nativeQuery = true)
+	void recordMetricsHeldEmpty(@Param("uuid") UUID uuid);
+
+	/**
 	 * Drop the metrics-compute backoff fence. Called when a compute finishes
 	 * complete (fresh start for any future wait) and when a release is settled
 	 * as not scannable. Containing products are not cleared here: a child's
 	 * metrics change re-queues them with {@link #touchForMetricsRecompute}
 	 * (ReleaseMetricsComputeService.markContainingProductsStale), which drops
 	 * the fence too, and a product at the backoff cap re-queues its settled
-	 * unscanned children the same way (TPF-68). The WHERE guard makes the
-	 * common no-fence case a no-op.
+	 * unscanned children the same way (TPF-68). The tick's claim (TPF-329,
+	 * {@code metricsComputeClaimedUntil} and {@code metricsComputeUnfinishedCount})
+	 * is dropped with it: the compute returned. Also drops the held-empty park
+	 * ({@link #recordMetricsHeldEmpty}): a complete compute ends any wait. The
+	 * WHERE guard makes the common case without a fence, a claim or a park a
+	 * no-op. In-place, no revision and no audit row.
 	 */
 	@Transactional
 	@Modifying
 	@Query(value = "UPDATE rearm.releases "
 			+ "SET flow_control = NULLIF("
-			+ "    flow_control - 'metricsComputeSkipUntil' - 'metricsComputeFailureCount', "
+			+ "    flow_control - 'metricsComputeSkipUntil' - 'metricsComputeFailureCount' "
+			+ "                 - 'metricsComputeClaimedUntil' - 'metricsComputeUnfinishedCount' "
+			+ "                 - 'metricsHeldEmptyAt', "
 			+ "    '{}'::jsonb) "
 			+ "WHERE uuid = :uuid "
-			+ "AND flow_control->>'metricsComputeSkipUntil' IS NOT NULL", nativeQuery = true)
+			+ "AND (flow_control->>'metricsComputeSkipUntil' IS NOT NULL "
+			+ "     OR flow_control->>'metricsComputeClaimedUntil' IS NOT NULL "
+			+ "     OR flow_control->>'metricsHeldEmptyAt' IS NOT NULL)", nativeQuery = true)
 	void clearMetricsComputeBackoff(@Param("uuid") UUID uuid);
+
+	/**
+	 * TPF-329: claim a release for one metrics compute of the tick, before the compute starts. Adds one to
+	 * {@code flow_control.metricsComputeUnfinishedCount} and sets {@code metricsComputeClaimedUntil} to
+	 * {@code now() + holdSeconds}, only when no claim on the row is still running. Its own transaction, so
+	 * the claim is committed on return, before the compute's transaction begins, and holds if the process
+	 * ends during the compute. Two claims of one release wait for the row; the second re-evaluates the
+	 * condition on the committed row and updates nothing. Called only by the release metrics tick
+	 * (ReleaseService.computeMetricsForReleaseList). In-place, no revision and no audit row; the pushes
+	 * leave both keys.
+	 *
+	 * @return 1 when claimed, 0 when an earlier claim still holds the release or the release is gone
+	 */
+	@Transactional
+	@Modifying
+	@Query(value = "UPDATE rearm.releases "
+			+ "SET flow_control = jsonb_set("
+			+ "    jsonb_set(coalesce(flow_control, '{}'::jsonb), "
+			+ "              '{metricsComputeUnfinishedCount}', "
+			+ "              to_jsonb(coalesce((flow_control->>'metricsComputeUnfinishedCount')::int, 0) + 1), "
+			+ "              true), "
+			+ "    '{metricsComputeClaimedUntil}', "
+			+ "    to_jsonb((now() + (:holdSeconds || ' seconds')::interval)::text), "
+			+ "    true) "
+			+ "WHERE uuid = :uuid "
+			+ "AND (flow_control->>'metricsComputeClaimedUntil' IS NULL "
+			+ "     OR (flow_control->>'metricsComputeClaimedUntil')::timestamptz < now())", nativeQuery = true)
+	int claimMetricsCompute(@Param("uuid") UUID uuid, @Param("holdSeconds") int holdSeconds);
+
+	/**
+	 * TPF-329: drop the tick's claim after its compute returned inside the process, whatever it did. In the
+	 * usual case the compute has already removed it (through {@link #clearMetricsComputeBackoff} or
+	 * {@link #recordMetricsComputeIncomplete}) and this matches no row; it covers the endings that write
+	 * neither. Leaves the failure count and the delay alone. Called only by the release metrics tick.
+	 * In-place, no revision and no audit row.
+	 *
+	 * @return 1 when a claim was dropped, 0 otherwise
+	 */
+	@Transactional
+	@Modifying
+	@Query(value = "UPDATE rearm.releases "
+			+ "SET flow_control = NULLIF(flow_control - 'metricsComputeClaimedUntil' - 'metricsComputeUnfinishedCount', '{}'::jsonb) "
+			+ "WHERE uuid = :uuid "
+			+ "AND flow_control->>'metricsComputeClaimedUntil' IS NOT NULL", nativeQuery = true)
+	int dropMetricsComputeClaim(@Param("uuid") UUID uuid);
 
 	/**
 	 * Turn JIT off for the rest of the caller's transaction; SET LOCAL reverts at commit, so the
@@ -925,7 +1105,8 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 	/**
 	 * Force a release back into the {@code BY_UPDATE} metrics finder pool:
 	 * bump {@code last_updated_date} past {@code metrics.lastScanned} and drop
-	 * any compute fence in the same statement. Used to propagate a CHILD
+	 * any compute fence and held-empty park ({@link #recordMetricsHeldEmpty}) in
+	 * the same statement. Used to propagate a CHILD
 	 * release's metrics change to its containing PRODUCT releases -- a settled
 	 * product (lastScanned stamped, row untouched since) is invisible to every
 	 * finder, so without this touch its aggregate freezes at whatever its
@@ -942,14 +1123,19 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 	@Query(value = "UPDATE rearm.releases "
 			+ "SET last_updated_date = clock_timestamp(), "
 			+ "    flow_control = NULLIF("
-			+ "    coalesce(flow_control, '{}'::jsonb) - 'metricsComputeSkipUntil' - 'metricsComputeFailureCount', "
+			+ "    coalesce(flow_control, '{}'::jsonb) - 'metricsComputeSkipUntil' - 'metricsComputeFailureCount' - 'metricsHeldEmptyAt', "
 			+ "    '{}'::jsonb) "
 			+ "WHERE uuid = :uuid "
 			// No-op guard (all four touches): a row already past its lastScanned with no
 			// fence is queued for BY_UPDATE regardless; rewriting it again per scan event
-			// is pure write amplification (row churn + partial-index churn).
+			// is pure write amplification (row churn + partial-index churn). A PARKED row
+			// (metricsHeldEmptyAt, see recordMetricsHeldEmpty) is past its lastScanned and
+			// unfenced too, but is NOT queued: the finder skips it until last_updated_date
+			// moves. So the guard must let it through, or the wakeup this touch carries is
+			// lost; the strip above then un-parks it whatever the timestamps say.
 			+ "AND (last_updated_date <= to_timestamp(coalesce(cast (metrics->>'lastScanned' as float), 0)) "
-			+ "     OR flow_control->>'metricsComputeSkipUntil' IS NOT NULL)", nativeQuery = true)
+			+ "     OR flow_control->>'metricsComputeSkipUntil' IS NOT NULL "
+			+ "     OR flow_control->>'metricsHeldEmptyAt' IS NOT NULL)", nativeQuery = true)
 	void touchForMetricsRecompute(@Param("uuid") UUID uuid);
 
 	/**
@@ -1015,7 +1201,7 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 	@Query(value = "UPDATE rearm.releases r "
 			+ "SET last_updated_date = now(), "
 			+ "    flow_control = NULLIF("
-			+ "    coalesce(flow_control, '{}'::jsonb) - 'metricsComputeSkipUntil' - 'metricsComputeFailureCount', "
+			+ "    coalesce(flow_control, '{}'::jsonb) - 'metricsComputeSkipUntil' - 'metricsComputeFailureCount' - 'metricsHeldEmptyAt', "
 			+ "    '{}'::jsonb) "
 			+ "WHERE uuid IN ("
 			+ "    SELECT DISTINCT (var.record_data->>'release')::uuid "
@@ -1024,7 +1210,8 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 			+ "      ON var.record_data->'outboundDeliverables' @> to_jsonb(del.uuid::text) "
 			+ "    WHERE del.record_data->'artifacts' @> to_jsonb(cast(:artifactUuidAsString as text))) "
 			+ "AND (last_updated_date <= to_timestamp(coalesce(cast (metrics->>'lastScanned' as float), 0)) "
-			+ "     OR flow_control->>'metricsComputeSkipUntil' IS NOT NULL) "
+			+ "     OR flow_control->>'metricsComputeSkipUntil' IS NOT NULL "
+			+ "     OR flow_control->>'metricsHeldEmptyAt' IS NOT NULL) "
 			+ "AND " + VariableQueries.METRICS_PUSH_ELIGIBLE,
 			nativeQuery = true)
 	void touchReleasesByScannedDeliverableArtifact(@Param("artifactUuidAsString") String artifactUuidAsString);
@@ -1052,7 +1239,7 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 	@Query(value = "UPDATE rearm.releases r "
 			+ "SET last_updated_date = now(), "
 			+ "    flow_control = NULLIF("
-			+ "    coalesce(flow_control, '{}'::jsonb) - 'metricsComputeSkipUntil' - 'metricsComputeFailureCount', "
+			+ "    coalesce(flow_control, '{}'::jsonb) - 'metricsComputeSkipUntil' - 'metricsComputeFailureCount' - 'metricsHeldEmptyAt', "
 			+ "    '{}'::jsonb) "
 			+ "WHERE uuid IN ("
 			+ "    SELECT sr.uuid "
@@ -1066,7 +1253,8 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 			+ "              jsonb_build_object('artifactUuid', cast(:artifactUuidAsString as text))) "
 			+ "      AND art->>'artifactUuid' = cast(:artifactUuidAsString as text)) "
 			+ "AND (last_updated_date <= to_timestamp(coalesce(cast (metrics->>'lastScanned' as float), 0)) "
-			+ "     OR flow_control->>'metricsComputeSkipUntil' IS NOT NULL) "
+			+ "     OR flow_control->>'metricsComputeSkipUntil' IS NOT NULL "
+			+ "     OR flow_control->>'metricsHeldEmptyAt' IS NOT NULL) "
 			+ "AND " + VariableQueries.METRICS_PUSH_ELIGIBLE,
 			nativeQuery = true)
 	void touchReleasesByScannedSceArtifact(@Param("artifactUuidAsString") String artifactUuidAsString);
@@ -1087,12 +1275,13 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 	@Query(value = "UPDATE rearm.releases r "
 			+ "SET last_updated_date = now(), "
 			+ "    flow_control = NULLIF("
-			+ "    coalesce(flow_control, '{}'::jsonb) - 'metricsComputeSkipUntil' - 'metricsComputeFailureCount', "
+			+ "    coalesce(flow_control, '{}'::jsonb) - 'metricsComputeSkipUntil' - 'metricsComputeFailureCount' - 'metricsHeldEmptyAt', "
 			+ "    '{}'::jsonb) "
 			+ "WHERE record_data @> jsonb_build_object("
 			+ "          'artifacts', jsonb_build_array(cast(:artifactUuidAsString as text))) "
 			+ "AND (last_updated_date <= to_timestamp(coalesce(cast (metrics->>'lastScanned' as float), 0)) "
-			+ "     OR flow_control->>'metricsComputeSkipUntil' IS NOT NULL) "
+			+ "     OR flow_control->>'metricsComputeSkipUntil' IS NOT NULL "
+			+ "     OR flow_control->>'metricsHeldEmptyAt' IS NOT NULL) "
 			+ "AND " + VariableQueries.METRICS_PUSH_ELIGIBLE,
 			nativeQuery = true)
 	void touchReleasesByScannedArtifactDirect(@Param("artifactUuidAsString") String artifactUuidAsString);

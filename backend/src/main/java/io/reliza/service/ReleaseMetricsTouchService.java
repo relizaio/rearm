@@ -45,6 +45,18 @@ public class ReleaseMetricsTouchService {
 	}
 
 	/**
+	 * Re-queue one release after a commit that changed what its gather reads without saving the release
+	 * row: new outbound deliverables on one of its variants. Guarded like every touch (a dirty, unfenced,
+	 * not parked row is left alone), and it un-parks a release whose hold gathered nothing
+	 * (ReleaseRepository.recordMetricsHeldEmpty), which nothing else would wake when the deliverables'
+	 * artifacts are already scanned or never scan.
+	 */
+	@Transactional(propagation = Propagation.REQUIRES_NEW)
+	public void touchRelease(UUID release) {
+		releaseRepository.touchForMetricsRecompute(release);
+	}
+
+	/**
 	 * TPF-272: the products a release's metrics change re-queues (the statement the push used inside
 	 * the compute before), in ascending uuid order. Read after the release's commit, so a product
 	 * created while that compute was open is found too.

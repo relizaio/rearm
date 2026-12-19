@@ -3,6 +3,7 @@
 import gql from 'graphql-tag'
 import { sendWithLatchedFallback, withoutAdditiveFields } from './graphqlDriftFallback'
 import type { DriftFallbackClient, LatchedFallbackLatch } from './graphqlDriftFallback'
+import type { SupportGapFilterInput } from './supportGaps'
 
 /**
  * Which slice of a release's non-root components to load.
@@ -117,6 +118,37 @@ export const SBOM_COMPONENTS_PAGE_QUERY_FULL = gql`
 export const SBOM_COMPONENTS_PAGE_QUERY = withoutAdditiveFields(SBOM_COMPONENTS_PAGE_QUERY_FULL)
 
 /** The unpaged query, used by callers that genuinely want the whole release at once. */
+// FDAW-22 3.6 item 5 (F-4): the page narrowed to one group of releaseSupportGaps. A Pro-only document of its own,
+// because the CE schema has neither SupportGapFilterInput nor the gap argument while the ce-sync is deferred, and a
+// variable definition and an argument cannot be stripped as an #additive-field line. It is the page document with
+// three differences only (the operation name, the $gap variable line, the gap argument line), and it interpolates
+// the same SBOM_COMPONENT_FIELDS; sbomComponentsSchemaDrift.spec.ts pins the two against each other.
+export const SBOM_COMPONENTS_GAP_PAGE_QUERY = gql`
+    query getReleaseSbomComponentsGapPage(
+        $releaseUuid: ID!
+        $attestation: SupportAttestationFilter
+        $search: String
+        $limit: Int
+        $after: ID
+        $gap: SupportGapFilterInput!
+    ) {
+        getReleaseSbomComponentsPage(
+            releaseUuid: $releaseUuid
+            attestation: $attestation
+            search: $search
+            limit: $limit
+            after: $after
+            gap: $gap
+        ) {
+            items {${SBOM_COMPONENT_FIELDS}
+            }
+            totalCount
+            limit
+            endCursor
+            hasMore
+        }
+    }`
+
 export const SBOM_COMPONENTS_QUERY = gql`
     query getReleaseSbomComponentsList($releaseUuid: ID!) {
         getReleaseSbomComponents(releaseUuid: $releaseUuid) {${SBOM_COMPONENT_FIELDS}
@@ -156,21 +188,27 @@ export async function loadSbomComponentsPage (
         attestation?: SupportAttestationFilter,
         search?: string,
         limit?: number,
-        after?: string | null
+        after?: string | null,
+        gap?: SupportGapFilterInput | null
     } = {}
 ): Promise<SbomComponentsPage> {
+    const variables: Record<string, unknown> = {
+        releaseUuid,
+        attestation: opts.attestation || 'ALL',
+        // Empty string is not a search. Sending one would ask the server to match a
+        // literal empty substring, which is every row -- harmless but it makes the
+        // request look like a filtered one in logs and in the cache key.
+        search: opts.search && opts.search.trim() ? opts.search.trim() : null,
+        limit: opts.limit || 50,
+        after: opts.after || null
+    }
+    // FDAW-22: without a gap, exactly today's document and variables (no gap key), so the CE-checked page is
+    // unchanged; with one, the Pro-only gap document. No retry without the gap: that would show the whole release
+    // under a group's Showing line.
+    if (opts.gap) variables.gap = opts.gap
     const resp = await client.query({
-        query: SBOM_COMPONENTS_PAGE_QUERY,
-        variables: {
-            releaseUuid,
-            attestation: opts.attestation || 'ALL',
-            // Empty string is not a search. Sending one would ask the server to match a
-            // literal empty substring, which is every row -- harmless but it makes the
-            // request look like a filtered one in logs and in the cache key.
-            search: opts.search && opts.search.trim() ? opts.search.trim() : null,
-            limit: opts.limit || 50,
-            after: opts.after || null
-        },
+        query: opts.gap ? SBOM_COMPONENTS_GAP_PAGE_QUERY : SBOM_COMPONENTS_PAGE_QUERY,
+        variables,
         fetchPolicy: 'network-only'
     })
     const page = (resp.data as any)?.getReleaseSbomComponentsPage

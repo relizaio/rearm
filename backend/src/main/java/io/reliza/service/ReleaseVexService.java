@@ -338,6 +338,30 @@ public class ReleaseVexService {
 		return TeaCollectionAssembler.contentDigest(copy);
 	}
 
+	/** The members of an OpenVEX document and of each of its statements that a rebuild rewrites (FDAW-276). */
+	private static final List<String> OPENVEX_VOLATILE_MEMBERS = List.of("@id", "version", "timestamp", "last_updated");
+
+	/**
+	 * The digest of an OpenVEX document (FDAW-276, FDAW-266 3.3 item 2), the rule of {@link #vexContentDigest} for
+	 * that form: a copy without the document's {@code @id}, {@code version}, {@code timestamp} and
+	 * {@code last_updated}, without each statement's {@code timestamp} and {@code last_updated}, every array sorted
+	 * as {@link #vexContentDigest} sorts them, then {@link TeaCollectionAssembler#contentDigest}. Every other member
+	 * stays: the context, the author, each statement's vulnerability, products, status, justification, impact and
+	 * action statements and the {@code x_rearm_} members.
+	 */
+	public static String openVexContentDigest(JsonNode document) {
+		JsonNode copy = document.deepCopy();
+		if (copy instanceof ObjectNode on) on.remove(OPENVEX_VOLATILE_MEMBERS);
+		for (JsonNode statement : elements(copy.get("statements"))) {
+			if (statement instanceof ObjectNode on) {
+				on.remove("timestamp");
+				on.remove("last_updated");
+			}
+		}
+		sortArrays(copy);
+		return TeaCollectionAssembler.contentDigest(copy);
+	}
+
 	/**
 	 * Every array under {@code node}, inner arrays first, sorted by the bytes of each element written with
 	 * properties sorted. Duplicates stay, so a list holding an element twice never equals one holding it once.

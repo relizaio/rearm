@@ -57,8 +57,14 @@ abstract class ReleaseSbomIntegrationTestBase extends TeaPublicationIntegrationT
 	}
 
 	EnsureOutcome ensure(UUID release, JsonNode document, ReleaseSbomWriter writer) throws Exception {
+		return ensure(release, PROFILE, document, writer);
+	}
+
+	/** As {@link #ensure(UUID, JsonNode, ReleaseSbomWriter)} on the head named {@code profileName} (FDAW-197). */
+	EnsureOutcome ensure(UUID release, String profileName, JsonNode document, ReleaseSbomWriter writer)
+			throws Exception {
 		try (TeaPublishLock.Lease lease = teaPublishLock.acquire(release, Duration.ofSeconds(10))) {
-			return releaseSbomService.ensureVersion(stored(release), PROFILE, document, lease, writer, WU);
+			return releaseSbomService.ensureVersion(stored(release), profileName, document, lease, writer, WU);
 		}
 	}
 

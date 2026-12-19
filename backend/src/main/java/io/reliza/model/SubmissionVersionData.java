@@ -92,6 +92,21 @@ public class SubmissionVersionData {
 	@JsonProperty
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	private CheckSummary checkSummary;
+	/**
+	 * FDAW-220 3.7 (item 21): the residual risk conclusions of the version's exploitable findings as Finalize recorded
+	 * them, from the reading its readiness gate judged; null on every version written before FDAW-220 (no section in
+	 * the record of review), a list (possibly empty) on every version Finalize writes since.
+	 */
+	@JsonProperty
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	private List<VersionConclusion> conclusions;
+	/**
+	 * FDAW-230: the draft's FDA documentation level at Finalize; null when none was stated or on a version written
+	 * before FDAW-230.
+	 */
+	@JsonProperty
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	private FdaDocumentationLevel documentationLevel;
 
 	/** The submission (head) this version belongs to: the wire name of {@code uuid}. */
 	@JsonIgnore

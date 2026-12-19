@@ -42,8 +42,9 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * FDAW-20 row 11 (REQ-6), through the export seam ({@code applyExportMetadata}): manual outranks rule field
- * by field whatever order the two rows were written in, an uploaded value outranks both, and a RULE row never
- * keys a keyless node. A class of its own beside {@code SupportInjectionServiceIntegrationTest}, with its
+ * by field whatever order the two rows were written in, an uploaded value outranks a RULE row (a MANUAL row
+ * outranks it since FDAW-277, {@code OverlayFactPrecedenceExportIntegrationTest}), and a RULE row never keys a
+ * keyless node. A class of its own beside {@code SupportInjectionServiceIntegrationTest}, with its
  * {@code bareRow} and {@code exported} rig.
  */
 @ExtendWith(SpringExtension.class)
@@ -122,7 +123,7 @@ class SupportInjectionRuleOverlayIntegrationTest {
 		assertEquals("Manual", supplierOf(c.get(2)), "a first-row-wins lookup keeps the older RULE row here");
 		assertEquals("RuleCo", supplierOf(c.get(3)), served.toString());
 		assertEquals("MIT", c.get(3).get("licenses").get(0).get("license").get("id").asText(), served.toString());
-		assertEquals("Uploaded", supplierOf(c.get(4)), "an uploaded value outranks both rows");
+		assertEquals("Uploaded", supplierOf(c.get(4)), "an uploaded value outranks a RULE row");
 	}
 
 	/**

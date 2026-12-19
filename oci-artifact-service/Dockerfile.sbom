@@ -1,4 +1,4 @@
-FROM ghcr.io/cyclonedx/cdxgen:v12.3.3@sha256:9696cf075974cca979da8c11d20211e0097585382be4ea617a2a23b364798eaa AS sbom-stage
+FROM ghcr.io/cyclonedx/cdxgen:v12.6.0@sha256:0417ba8ca67bd49d37ba25208bb71076e0324f99f97036064216d8d1d6b6bdd0 AS sbom-stage
 ARG VERSION
 USER root
 RUN mkdir /sbom && chown cyclonedx:cyclonedx /sbom

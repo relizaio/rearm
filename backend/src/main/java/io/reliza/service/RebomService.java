@@ -510,6 +510,41 @@ public class RebomService {
         return br.toString();
     }
 
+    /**
+     * Renders a CSV from a document ReARM sends (FDAW-280 3.4), with rebom's {@code bomToCsv} as
+     * {@link #findBomByIdCsv} renders a stored one; {@code projection} is a {@link TableProjection}.
+     */
+    public String renderCsv(JsonNode projection) {
+        String query = """
+            query bomDocumentCsv($bom: Object!) {
+                bomDocumentCsv(bom: $bom)
+            }
+        """;
+        Map<String, Object> variables = new HashMap<>();
+        variables.put("bom", Utils.OM.convertValue(projection, new TypeReference<Map<String, Object>>() {}));
+        Map<String, Object> response = executeGraphQLQuery(query, variables).block();
+        var br = response.get("bomDocumentCsv");
+        return br.toString();
+    }
+
+    /**
+     * Renders an EXCEL workbook (base64) from a document ReARM sends (FDAW-280 3.4), with rebom's
+     * {@code bomToExcel}; each of {@code notes} is one row of an About sheet.
+     */
+    public String renderExcel(JsonNode projection, List<String> notes) {
+        String query = """
+            query bomDocumentExcel($bom: Object!, $notes: [String!]) {
+                bomDocumentExcel(bom: $bom, notes: $notes)
+            }
+        """;
+        Map<String, Object> variables = new HashMap<>();
+        variables.put("bom", Utils.OM.convertValue(projection, new TypeReference<Map<String, Object>>() {}));
+        variables.put("notes", notes);
+        Map<String, Object> response = executeGraphQLQuery(query, variables).block();
+        var br = response.get("bomDocumentExcel");
+        return br.toString();
+    }
+
     public JsonNode findRawBomById(UUID bomSerialNumber, UUID org) throws JacksonException{
         return findRawBomById(bomSerialNumber, org, null);
     }

@@ -132,14 +132,18 @@ export const TEA_TEI_OPTIONS: Option[] = [
 ]
 
 export const TEA_FIELD_HELP: Record<string, string> = {
-    publishing: 'DISABLED conceals every release resolving to this profile and blocks new publishes.',
-    visibility: 'Resolved at request time: switching it changes who can read what is already published.',
+    publishing: 'Enabled: releases can be published to TEA; nothing is published until someone publishes it or '
+        + 'automatic publishing does. Disabled: nothing can be published, and ReARM stops serving what is already '
+        + 'published under this profile (copies already downloaded, or kept by a shared cache for up to one day, are '
+        + 'not recalled).',
+    visibility: 'A change applies at once to new requests for everything already published under this profile. A '
+        + 'public download already fetched, or kept by a shared cache (for up to one day), is not recalled.',
     rawArtifacts: 'Which existing release artifacts ride along with a publication. A VDR snapshot stored by a release action never does, whatever is chosen here.',
     productComponents: 'For a product: whether its component releases are published with it.',
     minimumLifecycle: 'The lifecycle a release must have reached before it can be published.',
     tei: 'Stamps a TEI onto the release identifiers at publish.',
-    profiles: 'The SBOM profiles this scope publishes, one aggregated SBOM each, in this order; every name must '
-        + 'resolve at this scope while publishing is ENABLED.',
+    profiles: 'The SBOM profiles customers get, in this order: each one produces one SBOM. While publishing is '
+        + 'enabled, every name must exist here.',
     autoPublish: 'When on, a release is published on TEA when it reaches Shipped and published again each time it '
         + 'changes after that. When off, publishing is left to the Publish button and to approval-policy actions. '
         + 'Turning it on needs the Publish Externally (TEA) permission.',

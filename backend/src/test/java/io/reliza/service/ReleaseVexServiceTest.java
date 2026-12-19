@@ -175,6 +175,11 @@ class ReleaseVexServiceTest {
 		logs.start();
 		previousLevel = logger().getLevel();
 		Configurator.setLevel(ReleaseVexService.class, Level.INFO);
+		// FDAW-312 (design 3.4.1b): the build logs tests at WARN; show that this capture receives INFO events (the
+		// level set above) before any test asserts that a line is absent. The canary is dropped again.
+		String canary = "fdaw312-canary-" + UUID.randomUUID();
+		LogManager.getLogger(ReleaseVexService.class).info(canary);
+		assertTrue(logs.lines.removeIf(l -> l.equals("INFO " + canary)), "no INFO event reaches the capture");
 	}
 
 	@AfterEach

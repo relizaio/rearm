@@ -42,7 +42,6 @@ import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.EnumerablePropertySource;
 import org.springframework.core.env.PropertySource;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 import org.springframework.test.util.AopTestUtils;
@@ -52,7 +51,6 @@ import io.reliza.model.Release;
 import io.reliza.repositories.ReleaseRepository;
 import io.reliza.repositories.ReleaseRepository.MetricsComputeCandidate;
 import io.reliza.ws.App;
-import io.reliza.ws.SchedulingConfig;
 import io.reliza.ws.oss.TestInitializer;
 
 /**
@@ -63,13 +61,21 @@ import io.reliza.ws.oss.TestInitializer;
  *
  * <p>The shared test database holds eligible leftovers of other classes. Own recent rows are created
  * 59 minutes ago plus g seconds (older-created than any leftover younger than 59 minutes), own
- * normal-lane rows are touched more than two hours ago ({@link #touchedLongAgo}), and every row
+ * normal-lane rows are touched at a fixed floor in 1971 ({@link #touchedLongAgo}, FDAW-308),
+ * older-touched than any leftover a run of any length leaves, and every row
  * asserts, before the tick, the finder memberships it relies on with a message naming the leftovers
  * as the cause (F-1), so a displaced fixture fails on its precondition rather than on the property.
+ * Row 6.2.5 follows the 59-minute rule too (FDAW-234): at 30 minutes, 51 or more eligible rows of
+ * other orgs created earlier inside the window pushed F out of the recent lane, and
+ * {@link #aFencedRecentReleaseWaitsForItsFenceBehindAnotherOrgsRecentRows} pins it with 60 such rows.
+ * The precondition messages count every eligible row of other orgs inside the window, and how many of
+ * them were created more than 58 minutes ago. FDAW-308 pins the floor the same way with 102 eligible
+ * rows of another org touched three hours ago, as a suite run over two hours leaves them
+ * ({@link #aRecentReleaseIsAttemptedBeforeTheNormalLaneBehindAnotherOrgsOldTouchedRows},
+ * {@link #underDrainModeARecentProductComputesAndAnOldProductIsDeferredBehindAnotherOrgsOldTouchedRows}).
  */
 @ExtendWith(SpringExtension.class)
 @SpringBootTest(classes = {App.class})
-@TestPropertySource(properties = SchedulingConfig.SCHEDULING_ENABLED_PROPERTY + "=false")
 public class MetricsRecentLaneTickTest {
 
 	@Autowired private ReleaseService releaseService;
@@ -84,8 +90,17 @@ public class MetricsRecentLaneTickTest {
 	private static final int LIMIT = 102;
 	private static final int RECENT_LIMIT = SchedulingService.METRICS_RECENT_BATCH_LIMIT;
 	private static final int WINDOW = SchedulingService.METRICS_RECENT_WINDOW_MINUTES;
+	/**
+	 * FDAW-308: the own normal-lane rows are touched around this fixed instant, not relative to now, so no leftover of a
+	 * suite run of any length is older-touched. It must stay later than every lastScanned the class stamps
+	 * (to_timestamp(0) for seeded rows, to_timestamp(PAST_EPOCH) = 1970-01-01 00:16:40Z for recentRelease rows), or the
+	 * rows stop being eligible.
+	 */
+	private static final String TOUCHED_FLOOR = "1971-01-01 00:00:00+00";
 
 	private UUID org;
+	/** Random org uuids a case seeded rows for; tearDown deletes their rows. */
+	private final List<UUID> otherOrgs = new ArrayList<>();
 	private final List<UUID> attempted = new LinkedList<>();
 	private Object releaseServiceTarget;
 	private Object realRepository;
@@ -100,6 +115,7 @@ public class MetricsRecentLaneTickTest {
 	void setUp() {
 		org = testInitializer.obtainOrganization().getUuid();
 		synchronized (attempted) { attempted.clear(); }
+		otherOrgs.clear();
 		doAnswer(inv -> {
 			UUID r = inv.getArgument(0);
 			synchronized (attempted) { attempted.add(r); }
@@ -114,11 +130,30 @@ public class MetricsRecentLaneTickTest {
 		ReflectionTestUtils.setField(releaseServiceTarget, "repository", realRepository);
 		Mockito.reset(releaseMetricsComputeService);
 		jdbc.update("DELETE FROM rearm.releases WHERE record_data->>'org' = ?", org.toString());
+		for (UUID other : otherOrgs) {
+			jdbc.update("DELETE FROM rearm.releases WHERE record_data->>'org' = ?", other.toString());
+		}
 	}
 
 	/** Row 6.2.1: a release created now computes in the tick while 102+ older touched rows are pending. */
 	@Test
 	void aRecentReleaseIsAttemptedBeforeTheNormalLane() {
+		recentReleaseIsAttemptedBeforeTheNormalLane();
+	}
+
+	/**
+	 * Row 6.2.1 behind 102 eligible rows of another org touched three hours ago, as a suite run over two hours leaves
+	 * them (FDAW-308): the blockers, touched at the floor, still lead the normal lane.
+	 */
+	@Test
+	void aRecentReleaseIsAttemptedBeforeTheNormalLaneBehindAnotherOrgsOldTouchedRows() {
+		UUID other = UUID.randomUUID();
+		otherOrgs.add(other);
+		seedEligibleReleases(other, LIMIT, "3 hours", "3 hours", false);
+		recentReleaseIsAttemptedBeforeTheNormalLane();
+	}
+
+	private void recentReleaseIsAttemptedBeforeTheNormalLane() {
 		List<UUID> blockers = seedEligibleReleases(org, 102, "3 hours", "2 hours", false);
 		touchedLongAgo(blockers);
 		UUID r = recentRelease(org, "59 minutes", "59 minutes", false);
@@ -181,7 +216,7 @@ public class MetricsRecentLaneTickTest {
 	@Test
 	void aRowListedByBothLanesIsAttemptedOnce() {
 		UUID x = recentRelease(org, "59 minutes", "59 minutes", false);
-		jdbc.update("UPDATE rearm.releases SET last_updated_date = now() - interval '10 days' WHERE uuid = ?", x);
+		touchedLongAgo(List.of(x));
 		assertTrue(recent().contains(x), recentLeftovers("X is not in the recent lane"));
 		assertTrue(byUpdate().contains(x), normalLeftovers("X is not in the normal lane's " + LIMIT));
 
@@ -194,10 +229,28 @@ public class MetricsRecentLaneTickTest {
 	/** Row 6.2.4: a recent product computes, not deferred, under drain mode; an old product is deferred. */
 	@Test
 	void underDrainModeARecentProductComputesAndAnOldProductIsDeferred() {
-		// F-3: the storm is touched two hours ago plus g seconds (younger-touched than P and Q, older than
-		// any leftover a suite run under two hours leaves), and a precondition asserts an own storm row in
-		// the normal lane, so "a component was attempted" is about this row's own components.
+		recentProductComputesAndOldProductIsDeferredUnderDrainMode();
+	}
+
+	/**
+	 * Row 6.2.4 behind 102 eligible rows of another org touched three hours ago, as a suite run over two hours leaves
+	 * them (FDAW-308): P and Q, touched before the floor, and the storm, touched just after it, still lead the normal
+	 * lane.
+	 */
+	@Test
+	void underDrainModeARecentProductComputesAndAnOldProductIsDeferredBehindAnotherOrgsOldTouchedRows() {
+		UUID other = UUID.randomUUID();
+		otherOrgs.add(other);
+		seedEligibleReleases(other, LIMIT, "3 hours", "3 hours", false);
+		recentProductComputesAndOldProductIsDeferredUnderDrainMode();
+	}
+
+	private void recentProductComputesAndOldProductIsDeferredUnderDrainMode() {
+		// F-3: the storm is touched just after the floor ({@link #touchedJustAfterFloor}, FDAW-308): younger-touched
+		// than P and Q, older-touched than any leftover a run of any length leaves; and a precondition asserts an own
+		// storm row in the normal lane, so "a component was attempted" is about this row's own components.
 		List<UUID> storm = seedEligibleReleases(org, 1001, "3 hours", "2 hours", false);
+		touchedJustAfterFloor(storm);
 		UUID p = recentRelease(org, "59 minutes", "59 minutes", true);
 		UUID q = recentRelease(org, "5 hours", "5 hours", true);
 		touchedLongAgo(List.of(q, p));
@@ -236,7 +289,24 @@ public class MetricsRecentLaneTickTest {
 	/** Row 6.2.5: a fenced recent release is not attempted; after the fence it is. */
 	@Test
 	void aFencedRecentReleaseWaitsForItsFence() {
-		UUID f = recentRelease(org, "30 minutes", "30 minutes", false);
+		fencedRecentReleaseWaitsForItsFence();
+	}
+
+	/**
+	 * Row 6.2.5 behind 60 eligible rows of another org created 45 minutes ago, more than the recent
+	 * lane's cap (FDAW-234): F, created 59 minutes ago, is older-created than all of them, so they do
+	 * not push it out of the lane.
+	 */
+	@Test
+	void aFencedRecentReleaseWaitsForItsFenceBehindAnotherOrgsRecentRows() {
+		UUID other = UUID.randomUUID();
+		otherOrgs.add(other);
+		seedEligibleReleases(other, 60, "45 minutes", "45 minutes", false);
+		fencedRecentReleaseWaitsForItsFence();
+	}
+
+	private void fencedRecentReleaseWaitsForItsFence() {
+		UUID f = recentRelease(org, "59 minutes", "59 minutes", false);
 		releaseRepository.recordMetricsComputeIncomplete(f, 3600);
 		tick();
 		assertFalse(attemptedSnapshot().contains(f), "a fenced release is in neither lane");
@@ -318,20 +388,31 @@ public class MetricsRecentLaneTickTest {
 
 	private String normalLeftovers(String what) {
 		Long old = jdbc.queryForObject("SELECT count(*) FROM rearm.releases WHERE record_data->>'org' <> ?"
-				+ " AND last_updated_date < now() - interval '2 hours'"
+				+ " AND last_updated_date < ?::timestamptz + interval '1001 seconds'"
 				+ " AND last_updated_date > to_timestamp(coalesce(cast (metrics->>'lastScanned' as float), 0))",
-				Long.class, org.toString());
-		return "precondition: " + what + "; the shared test database holds leftover eligible rows touched more than"
-				+ " two hours ago (count = " + old + ")";
+				Long.class, org.toString(), TOUCHED_FLOOR);
+		return "precondition: " + what + "; the shared test database holds leftover eligible rows of other orgs touched"
+				+ " before " + TOUCHED_FLOOR + " + 1001 seconds (count = " + old + ")";
 	}
 
+	/**
+	 * The recent finder's predicate (VariableQueries' METRICS_COMPUTE_BY_UPDATE_ELIGIBLE, fence clause
+	 * included, and the window; spelled out because those constants are protected in another package),
+	 * over other orgs' rows only.
+	 */
 	private String recentLeftovers(String what) {
-		Long early = jdbc.queryForObject("SELECT count(*) FROM rearm.releases WHERE record_data->>'org' <> ?"
-				+ " AND created_date > now() - interval '60 minutes' AND created_date < now() - interval '58 minutes'"
-				+ " AND last_updated_date > to_timestamp(coalesce(cast (metrics->>'lastScanned' as float), 0))",
-				Long.class, org.toString());
-		return "precondition: " + what + "; the shared test database holds leftover eligible rows created between"
-				+ " 58 and 60 minutes ago (count = " + early + ")";
+		Map<String, Object> counts = jdbc.queryForMap("SELECT count(*) AS in_window,"
+				+ " count(*) FILTER (WHERE created_date < now() - interval '58 minutes') AS early"
+				+ " FROM rearm.releases WHERE record_data->>'org' <> ?"
+				+ " AND created_date > now() - (? || ' minutes')::interval"
+				+ " AND last_updated_date > to_timestamp(coalesce(cast (metrics->>'lastScanned' as float), 0))"
+				+ " AND (flow_control->>'metricsComputeSkipUntil' IS NULL"
+				+ " OR (flow_control->>'metricsComputeSkipUntil')::timestamptz < now())",
+				org.toString(), WINDOW);
+		return "precondition: " + what + "; the shared test database holds " + counts.get("in_window")
+				+ " eligible rows of other orgs created inside the " + WINDOW + "-minute recent window, "
+				+ counts.get("early") + " of them more than 58 minutes ago; the lane lists the " + RECENT_LIMIT
+				+ " oldest-created";
 	}
 
 	private static boolean containsAny(List<UUID> in, List<UUID> any) {
@@ -352,14 +433,21 @@ public class MetricsRecentLaneTickTest {
 	}
 
 	/**
-	 * Sets last_updated_date of the given rows to two hours ago minus their 1-based position in seconds:
-	 * older-touched than any leftover a suite run of under two hours leaves, distinct and in a known
-	 * order (the first row the youngest of them).
+	 * Sets last_updated_date of the given rows to TOUCHED_FLOOR minus their 1-based position in seconds: older-touched
+	 * than any leftover a suite run of any length leaves (FDAW-308), distinct and in a known order (the first row the
+	 * youngest of them).
 	 */
 	private void touchedLongAgo(List<UUID> uuids) {
-		jdbc.update("UPDATE rearm.releases r SET last_updated_date = now() - interval '2 hours' - (t.ord || ' seconds')::interval"
+		jdbc.update("UPDATE rearm.releases r SET last_updated_date = ?::timestamptz - (t.ord || ' seconds')::interval"
 				+ " FROM unnest(?::uuid[]) WITH ORDINALITY AS t(id, ord) WHERE r.uuid = t.id",
-				(Object) uuids.toArray(new UUID[0]));
+				TOUCHED_FLOOR, (Object) uuids.toArray(new UUID[0]));
+	}
+
+	/** Sets last_updated_date of the given rows to TOUCHED_FLOOR plus their 1-based position in seconds (FDAW-308). */
+	private void touchedJustAfterFloor(List<UUID> uuids) {
+		jdbc.update("UPDATE rearm.releases r SET last_updated_date = ?::timestamptz + (t.ord || ' seconds')::interval"
+				+ " FROM unnest(?::uuid[]) WITH ORDINALITY AS t(id, ord) WHERE r.uuid = t.id",
+				TOUCHED_FLOOR, (Object) uuids.toArray(new UUID[0]));
 	}
 
 	/** n eligible releases of the org in one statement, oldest-created first (see the finder test's twin). */

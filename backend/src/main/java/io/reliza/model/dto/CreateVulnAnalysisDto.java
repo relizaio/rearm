@@ -17,6 +17,7 @@ import io.reliza.model.DiscoveryMethod;
 import io.reliza.model.FindingType;
 import io.reliza.model.LocationType;
 import io.reliza.model.RiskControl;
+import io.reliza.model.PatchDisposition;
 import io.reliza.model.ResidualRiskAcceptability;
 import io.reliza.model.RiskLevel;
 import io.reliza.model.dto.ReleaseMetricsDto.VulnerabilitySeverity;
@@ -91,4 +92,11 @@ public class CreateVulnAnalysisDto {
 	/** FDAW-162: null when not sent (keep what is stored); an empty text clears it. */
 	@JsonProperty("riskFileReference")
 	private String riskFileReference;
+	
+	/**
+	 * FDAW-218: the update plan, null when not sent (keep what is stored); cannot be cleared. With a Not
+	 * acceptable conclusion only OUT_OF_CYCLE is accepted.
+	 */
+	@JsonProperty("patchDisposition")
+	private PatchDisposition patchDisposition;
 }

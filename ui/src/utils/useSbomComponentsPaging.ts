@@ -1,7 +1,11 @@
 import { computed, ref, type ComputedRef, type Ref } from 'vue'
-import { loadSbomComponentsTablePage } from './sbomComponentsQuery'
+import { loadSbomComponentsPage, loadSbomComponentsTablePage } from './sbomComponentsQuery'
 import type { DriftFallbackClient } from './graphqlDriftFallback'
-import type { SbomFindingsFilter, SbomSafetyFilter, SupportAttestationFilter } from './sbomComponentsQuery'
+import type {
+    SbomComponentsPage, SbomComponentsTablePage,
+    SbomFindingsFilter, SbomSafetyFilter, SupportAttestationFilter
+} from './sbomComponentsQuery'
+import type { SupportGapFilterInput } from './supportGaps'
 import { graphqlRefusalText } from './graphqlErrorText'
 import { NOT_AUTHORIZED } from './upstream'
 import { SAFETY_FILTER_REFUSED_TEXT } from './sbomComponentColumns'
@@ -72,6 +76,12 @@ export interface SbomComponentsPaging {
     safetyIncompleteReasons: Ref<string[]>
     /** a findings or safety filter is applied to the rows on screen */
     viewFiltersApplied: ComputedRef<boolean>
+    /** FDAW-22: the gap group the controls ask for, and the one (with its label) the rows on screen were fetched with. */
+    gap: Ref<SupportGapFilterInput | null>
+    appliedGap: Ref<SupportGapFilterInput | null>
+    appliedGapLabel: Ref<string | null>
+    showGap: (gap: SupportGapFilterInput, attestation: SupportAttestationFilter, label: string) => void
+    clearGap: () => void
     load: (force?: boolean) => Promise<void>
     loadMore: () => Promise<void>
     onFilterChange: () => void
@@ -114,6 +124,10 @@ export function useSbomComponentsPaging (deps: SbomComponentsPagingDeps): SbomCo
     const safetyReadable = ref(false)
     const safetyIncompleteReasons: Ref<string[]> = ref([])
     const viewFiltersApplied = computed(() => appliedFindings.value !== 'ALL' || appliedSafety.value !== 'ALL')
+    const gap: Ref<SupportGapFilterInput | null> = ref(null)
+    const gapLabel: Ref<string | null> = ref(null)
+    const appliedGap: Ref<SupportGapFilterInput | null> = ref(null)
+    const appliedGapLabel: Ref<string | null> = ref(null)
 
     let cursor: string | null = null
     let seq = 0
@@ -140,13 +154,21 @@ export function useSbomComponentsPaging (deps: SbomComponentsPagingDeps): SbomCo
         loadingMore.value = false
         const reqFilter = filter.value
         const reqSearch = searchInput.value
-        const reqFindings = findingsFilter.value
-        const reqSafety = safetyFilter.value
+        const reqGap = gap.value
+        const reqGapLabel = gapLabel.value
+        // FDAW-22 x SAFE-71: a gap page is served in CORE shape by the gap document, so neither the findings
+        // nor the safety filter is sent with it; without a gap the table loader serves FULL or CORE.
+        const reqFindings: SbomFindingsFilter = reqGap ? 'ALL' : findingsFilter.value
+        const reqSafety: SbomSafetyFilter = reqGap ? 'ALL' : safetyFilter.value
         try {
-            const page = await loadSbomComponentsTablePage(deps.client, releaseUuid, {
-                attestation: reqFilter, search: reqSearch, limit: pageSize,
-                findings: reqFindings, safety: reqSafety
-            })
+            const page = reqGap
+                ? coreShaped(await loadSbomComponentsPage(deps.client, releaseUuid, {
+                    attestation: reqFilter, search: reqSearch, limit: pageSize, gap: reqGap
+                }))
+                : await loadSbomComponentsTablePage(deps.client, releaseUuid, {
+                    attestation: reqFilter, search: reqSearch, limit: pageSize,
+                    findings: reqFindings, safety: reqSafety
+                })
             if (stale(mySeq, releaseUuid)) return
             items.value = page.items
             totalCount.value = page.totalCount
@@ -167,6 +189,8 @@ export function useSbomComponentsPaging (deps: SbomComponentsPagingDeps): SbomCo
                 appliedFindings.value = 'ALL'
                 appliedSafety.value = 'ALL'
             }
+            appliedGap.value = reqGap
+            appliedGapLabel.value = reqGapLabel
             loaded.value = true
             failed.value = false
             if (deps.onDataReplaced) deps.onDataReplaced()
@@ -188,6 +212,8 @@ export function useSbomComponentsPaging (deps: SbomComponentsPagingDeps): SbomCo
             appliedSearch.value = reqSearch
             appliedFindings.value = reqFindings
             appliedSafety.value = reqSafety
+            appliedGap.value = reqGap
+            appliedGapLabel.value = reqGapLabel
             deps.onError(errorText(err))
         } finally {
             if (!stale(mySeq, releaseUuid)) loading.value = false
@@ -204,10 +230,15 @@ export function useSbomComponentsPaging (deps: SbomComponentsPagingDeps): SbomCo
         loadingMore.value = true
         const reqSafety = appliedSafety.value
         try {
-            const page = await loadSbomComponentsTablePage(deps.client, releaseUuid, {
-                attestation: appliedFilter.value, search: appliedSearch.value,
-                limit: pageSize, after, findings: appliedFindings.value, safety: reqSafety
-            })
+            const page = appliedGap.value
+                ? coreShaped(await loadSbomComponentsPage(deps.client, releaseUuid, {
+                    attestation: appliedFilter.value, search: appliedSearch.value,
+                    limit: pageSize, after, gap: appliedGap.value
+                }))
+                : await loadSbomComponentsTablePage(deps.client, releaseUuid, {
+                    attestation: appliedFilter.value, search: appliedSearch.value,
+                    limit: pageSize, after, findings: appliedFindings.value, safety: reqSafety
+                })
             if (stale(mySeq, releaseUuid)) return
             if (page.extended !== extended.value || page.safetyReadable !== safetyReadable.value) {
                 // Rule 4: rows of another shape (the session fell back to CORE, or the reader lost
@@ -235,6 +266,11 @@ export function useSbomComponentsPaging (deps: SbomComponentsPagingDeps): SbomCo
 
     function errorText (err: any): string {
         return graphqlRefusalText(err) || String(err)
+    }
+
+    /** A gap page as the table sees it: CORE-shaped, with no findings or safety fields and no safety reasons. */
+    function coreShaped (page: SbomComponentsPage): SbomComponentsTablePage {
+        return { ...page, extended: false, safetyReadable: false, safetyIncompleteReasons: [] }
     }
 
     /** The server's uniform refusal of a safety filter the reader may not use (SAFE-71 d8). */
@@ -267,6 +303,28 @@ export function useSbomComponentsPaging (deps: SbomComponentsPagingDeps): SbomCo
         debounceTimer = setTimeout(() => { debounceTimer = null; reloadFromStart() }, debounceMs)
     }
 
+    /**
+     * FDAW-22 3.6 item 3a: the list under one gap group, in one step and one reload from the start: the search
+     * debounce cancelled and the search box cleared, the attestation filter set (UNATTESTED for a SUPPORT_DATA
+     * missing group, ALL otherwise, so the total is the group's count), the gap and its label set.
+     */
+    function showGap (next: SupportGapFilterInput, attestation: SupportAttestationFilter, label: string): void {
+        cancelDebounce()
+        searchInput.value = ''
+        filter.value = attestation
+        gap.value = next
+        gapLabel.value = label
+        reloadFromStart()
+    }
+
+    /** Drops the gap and reloads from the start; the attestation filter and the search stay as they are. */
+    function clearGap (): void {
+        cancelDebounce()
+        gap.value = null
+        gapLabel.value = null
+        reloadFromStart()
+    }
+
     function cancelDebounce (): void {
         if (debounceTimer) {
             clearTimeout(debounceTimer)
@@ -295,6 +353,11 @@ export function useSbomComponentsPaging (deps: SbomComponentsPagingDeps): SbomCo
         appliedFindings.value = findingsFilter.value
         safetyReadable.value = false
         safetyIncompleteReasons.value = []
+        // a group belongs to the release it was read on
+        gap.value = null
+        gapLabel.value = null
+        appliedGap.value = null
+        appliedGapLabel.value = null
     }
 
     function dispose (): void {
@@ -309,6 +372,7 @@ export function useSbomComponentsPaging (deps: SbomComponentsPagingDeps): SbomCo
         filter, searchInput, appliedFilter, appliedSearch,
         findingsFilter, safetyFilter, appliedFindings, appliedSafety,
         extended, safetyReadable, safetyIncompleteReasons, viewFiltersApplied,
+        gap, appliedGap, appliedGapLabel, showGap, clearGap,
         load, loadMore, onFilterChange, onSearchInput, reset, dispose
     }
 }

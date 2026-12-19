@@ -304,7 +304,8 @@ public class ArtifactService {
 	 * {@code SbomComponentService.sweepUnmappedBomArtifacts}.
 	 */
 	public List<UUID> listUnmappedBomArtifactUuidsInWindow (ZonedDateTime fromTs, ZonedDateTime toTs, int lim) {
-		return repository.findUnmappedBomArtifactUuidsInWindow(fromTs, toTs, lim);
+		return repository.findUnmappedBomArtifactUuidsInWindow(fromTs, toTs, lim,
+				ComponentKindPolicy.notScannedKindNames());
 	}
 
 	/** Creation date of the oldest BOM artifact — sweep watermark bootstrap. */
@@ -376,6 +377,10 @@ public class ArtifactService {
 			}
 		}
 	}
+
+	/** FDAW-241: the text of the refusal of an upload whose dto names no storage. */
+	static final String UPLOAD_WITHOUT_STORAGE_REFUSAL =
+			"An uploaded artifact must name its storage: storedIn REARM or EXTERNALLY.";
 
 	/** FDAW-97: the text of {@link #rejectStorageChangeOfStoredBytes}. */
 	static final String STORAGE_CHANGE_REFUSAL = "A new version of an artifact stored in ReARM must also be stored in ReARM; "
@@ -769,6 +774,14 @@ public class ArtifactService {
 		}
 	}
 
+	/** FDAW-241: an upload that names no storage is stored in ReARM (absent, null or empty storedIn). */
+	public static void defaultUploadStorage(Map<String, Object> artMap) {
+		Object storedIn = artMap.get("storedIn");
+		if (null == storedIn || (storedIn instanceof String s && StringUtils.isEmpty(s))) {
+			artMap.put("storedIn", StoredIn.REARM.name());
+		}
+	}
+
 	/**
 	 * The DTO an upload-list entry becomes: file, its transfer marker and nested artifacts aside, stored in ReARM unless
 	 * it says otherwise, deprecated import aliases resolved into the generic import fields.
@@ -778,9 +791,7 @@ public class ArtifactService {
 		dtoMap.remove("artifacts");
 		dtoMap.remove(CommonVariables.ARTIFACT_FILE_FIELD);
 		dtoMap.remove(CommonVariables.FILE_COMPRESSION_FIELD);
-		if (!dtoMap.containsKey("storedIn") || StringUtils.isEmpty((String) dtoMap.get("storedIn"))) {
-			dtoMap.put("storedIn", StoredIn.REARM.name());
-		}
+		defaultUploadStorage(dtoMap);
 		ArtifactDto dto = Utils.OM.convertValue(dtoMap, ArtifactDto.class);
 		dto.resolveImportAliases();
 		return dto;
@@ -849,6 +860,8 @@ public class ArtifactService {
 			refuseUnknownStoredType(existingAd);
 		}
 		rejectStorageChangeOfStoredBytes(artifactDto, existingAd);
+		// FDAW-241: after the FDAW-97 refusal on purpose, so a dto with no storage over stored bytes keeps that answer.
+		if (null == artifactDto.getStoredIn()) throw new RelizaException(UPLOAD_WITHOUT_STORAGE_REFUSAL);
 		if (null == artifactDto.getUuid()) artifactDto.setUuid(UUID.randomUUID());
 
 		ArtifactFormatResolution formatResolution = resolveArtifactFormat(file, artifactDto.getType());
@@ -865,7 +878,7 @@ public class ArtifactService {
 		
 		validateBomSpecVersion(artifactDto);
 
-		if(artifactDto.getStoredIn().equals(StoredIn.REARM)){
+		if (StoredIn.REARM == artifactDto.getStoredIn()) {
 			if(isRebomStoreable(artifactDto)){
 				artifactUploadResponse = storeArtifactOnRebom(artifactDto, file, existingAd, rebomOptions, authority,
 						replacingOn);
@@ -1123,7 +1136,7 @@ public class ArtifactService {
 		// So: after the parse, before rebom.
 		retainRawUpload(artifactDto, file, uploadedBytes);
 
-		log.info("Starting BOM processing for artifact {}, format: {}", 
+		log.debug("Starting BOM processing for artifact {}, format: {}", 
 			artifactDto.getUuid(), artifactDto.getBomFormat());
 
 		
@@ -1202,7 +1215,7 @@ public class ArtifactService {
 		// version of a copy row clears its mark.
 		artifactDto.setBomCopy(UploadKind.COPY == uploadKind);
 
-		log.info("BOM processing complete for artifact {}, internalBomId: {}",
+		log.debug("BOM processing complete for artifact {}, internalBomId: {}",
 			artifactDto.getUuid(), artifactDto.getInternalBom().id());
 
 		return response;

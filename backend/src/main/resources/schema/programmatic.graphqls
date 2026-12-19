@@ -120,17 +120,22 @@ extend type Query {
 	SCORE-24). The release is named as for releaseSbomExportProgrammatic, behind the same checks; the
 	other arguments are releaseSbomScore's. A failed score is one error with extensions.code
 	SBOM_SCORE_ERROR and extensions.reason, as releaseSbomScore answers.
+	includeDevClassifiedComponents - omitted or false: components the organization classified DEV (on
+	the component or by an SBOM rule) are left out of the scored document, with their nested components, and it records how many in
+	reliza:export:devClassifiedExcluded. They are out of the SBOM of TEA publications and FDA packages
+	whatever the request asks; the VDR (also a package's VDR part) and the single-artifact download list
+	them. If ReARM cannot read the classifications, nothing is left out and the server logs an error.
 	"""
 	releaseSbomScoreProgrammatic(release: ID, componentId: ID, version: String, tldOnly: Boolean, ignoreDev: Boolean,
 		structure: BomStructureType, belongsTo: ArtifactBelongsToEnum, excludeCoverageTypes: [ArtifactCoverageType],
 		includeSupportMetadata: Boolean, includeInternalMetadata: Boolean, excludeFileComponents: Boolean,
-		profiles: [String!]!): String
+		includeDevClassifiedComponents: Boolean, profiles: [String!]!): String
 	getLatestReleaseProgrammaticCdx(release: GetLatestReleaseInput!): String
 	getLatestReleaseProgrammatic(release: GetLatestReleaseInput!): Release
 	getInstanceRevisionCycloneDxExportProg(instanceUuid: ID, instanceUri: String, revision: Int!, namespace: String, stateType: InstanceStateType): String
 	isInstanceHasSealedSecretCert(instanceUuid: ID, instanceUri: String): Boolean
 	getInstancePropSecrets(instanceUuid: ID, instanceUri: String, namespace: String!, revision: Int!, properties: [String], secrets: [String], product: ID, productSpecificProps: Boolean): PropSecrets
-	deliverableDownloadSecrets(instanceUuid: ID, instanceUri: String, deliverableDigest: String!, namespace: String, releaseNs: String): ComponentAuthentication
+	deliverableDownloadSecrets(instanceUuid: ID, instanceUri: String, deliverableDigest: String!, namespace: String, releaseNs: String): DeliverableDownloadSecrets
 	# Per-product feature-set inventory of an instance plan, scoped to a
 	# namespace. FREEFORM-only; requires DEVOPS_READ on the instance (or
 	# its parent cluster). namespace is required for STANDALONE_INSTANCE
@@ -205,6 +210,8 @@ extend type Query {
 	Pass the same roles to agentTaskAssignProgrammatic.
 	"""
 	agentTaskNextProgrammatic(sessionUuid: ID!, boardUuid: ID, roles: [String!]): AgentTaskAssignment
+	"""Queued tasks the calling session's roles would be offered but for the same-agent rule (task TPF-390). Read-only; at most 20, oldest queued first."""
+	agentTasksBarredProgrammatic(sessionUuid: ID!, boardUuid: ID, roles: [String!]): [AgentTaskBarredNotice!]!
 	"""Agent-key auth: read one task."""
 	agentTaskProgrammatic(taskUuid: ID!): AgentTask
 	"""
@@ -435,16 +442,32 @@ extend type Mutation {
 	of the two forms. Needs ARTIFACT_DOWNLOAD on the release; an unknown version is an error, never an
 	empty document. JSON and CSV come back as text, EXCEL as base64. Writes the merged BOM to the cache
 	on a miss and a download-log row, as the user export does.
+	includeDevClassifiedComponents - omitted or false: components the organization classified DEV (on
+	the component or by an SBOM rule) are left out of every media type, with their nested components; a
+	JSON document records how many in reliza:export:devClassifiedExcluded and an EXCEL workbook on an
+	About sheet; a CSV has no place for it. true: they are listed; a JSON document records how many in
+	reliza:export:devClassifiedIncluded and an EXCEL workbook on an About sheet. They are out of the SBOM
+	of TEA publications and FDA packages whatever the request asks; the VDR (also a package's VDR part)
+	and the single-artifact download list them. If ReARM cannot read the classifications, nothing is left
+	out and the server logs an error.
 	"""
 	releaseSbomExportProgrammatic(release: ID, componentId: ID, version: String, tldOnly: Boolean, ignoreDev: Boolean,
 		structure: BomStructureType, belongsTo: ArtifactBelongsToEnum, mediaType: BomMediaType,
 		excludeCoverageTypes: [ArtifactCoverageType], includeSupportMetadata: Boolean,
-		includeInternalMetadata: Boolean, excludeFileComponents: Boolean): String
+		includeInternalMetadata: Boolean, excludeFileComponents: Boolean,
+		includeDevClassifiedComponents: Boolean): String
 	instData(instance: InstanceDataInput!): Object
 	# Report deployment failures from ReARM CD. Batched, idempotent per
 	# (namespace, deploymentName, fingerprint): a failure repeating on every
 	# reconcile updates one row's lastSeen/occurrenceCount rather than inserting.
 	instanceDeploymentEventsProgrammatic(events: [InstanceDeploymentEventInput!]!): Object
+	# Register the sealed secrets certificate of the key's own instance or
+	# cluster. true means ReARM holds exactly this certificate: stored by this
+	# call, or it was stored already. A refusal is an error with
+	# extensions.code SEALED_CERT_REFUSED and extensions.reason
+	# DIFFERENT_CERTIFICATE_STORED (a different certificate is stored; a user
+	# who may change the instance replaces it on the instance page) or
+	# NOT_A_CERTIFICATE. false is not answered.
 	setInstanceSealedSecretCert(sealedCert: String!): Boolean
 	# Switch a deployed product on the instance plan from its current
 	# feature set to a different one (the new feature set must belong to
@@ -683,6 +706,8 @@ extend type Mutation {
 	and on a paused board; a round the budget does not cover holds for an operator.
 	"""
 	agentTaskReopenProgrammatic(taskUuid: ID!, sessionUuid: ID!, role: String!, reason: String!): AgentTask
+	"""Allow the agent of the last sign-off to take the task's role again (task TPF-390). Coordinator seat only."""
+	agentTaskAllowSameAgentProgrammatic(taskUuid: ID!, sessionUuid: ID!, reason: String!): AgentTask!
 	# Worker operations: bind the task to the calling session
 	# (QUEUED -> ASSIGNED; all constraints re-checked atomically),
 	# sign off the hop (-> AWAITING_COORDINATOR), or return the task
@@ -1238,6 +1263,19 @@ input DeliverableArtifactInput {
 	deliverable: ID!
 	variant: ID
 	artifacts: [ArtifactInput]!
+}
+
+"""
+The answer of deliverableDownloadSecrets. login and password are sealed for the cluster of the
+calling instance; type is NOCREDS, CREDS or ECR. registryHost is the host, with the port when the
+address names one, in lower case, of the address of the deliverable these credentials were resolved
+from. It is null when the answer carries no credentials and when that address names no host.
+"""
+type DeliverableDownloadSecrets {
+	login: String
+	password: String
+	type: String
+	registryHost: String
 }
 
 input DependencyPatternSpecInput {

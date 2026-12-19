@@ -46,6 +46,7 @@
                             <task-history :task="task"/>
                         </div>
                         <div class="tpage__side tsecs">
+                            <task-not-taken :task="task" :can-operate="canReopen" @allow-same-agent="allowSameAgent"/>
                             <task-header :task="task" :tasks="tasks" :roles="roles" :priority-levels="priorityLevels"
                                          :can-operate="canReopen" :board="board"
                                          @human-review="humanReview" @human-signoff="humanSignOff"
@@ -100,6 +101,7 @@ import TaskOpenQuestions from './task/TaskOpenQuestions.vue'
 import TaskPullRequests from './task/TaskPullRequests.vue'
 import TaskQuestions from './task/TaskQuestions.vue'
 import TaskStale from './task/TaskStale.vue'
+import TaskNotTaken from './task/TaskNotTaken.vue'
 import TaskAnsweredQuestions from './task/TaskAnsweredQuestions.vue'
 import TaskTitle from './task/TaskTitle.vue'
 import TaskUsage from './task/TaskUsage.vue'
@@ -199,7 +201,7 @@ watch(taskUuid, () => {
 const {
     humanReview, humanSignOff, liftHold, answerQuestions, authorizeTask, orderTask,
     completeTask, cancelTask, reopenTask, decideReviewItems, requireReview, setStrength, operatorHold, setBudget, setWorkLevel,
-    setGroup, setTags, declareDelivery, unassign, supersedePr, unlinkPr, commission,
+    setGroup, setTags, declareDelivery, unassign, supersedePr, unlinkPr, commission, allowSameAgent,
 } = useAgentTaskActions(async () => { await load() })
 
 // A review item's element chip opens the element under its document (elements.md §8).

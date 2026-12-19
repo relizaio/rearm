@@ -40,6 +40,27 @@ class ImportSummaryTest {
         assertEquals(ImportOverrideOutcome.IGNORED, s.getOverrideOutcome());
     }
 
+    /** FDAW-232 T-2: the new reason is counted beside an old one; a map of old names reads as before. */
+    @Test
+    void justificationRequiredIsCountedAndOldNamesReadUnchanged() {
+        Map<String, Integer> reasons = new LinkedHashMap<>();
+        reasons.put("NO_FINDING_ANALYSIS_WRITE;JUSTIFICATION_REQUIRED", 2);
+        reasons.put("SEVERITY_MISSING", 1);
+        assertEquals(List.of(
+            new ImportDemotionCount(ImportDemotionReason.NO_FINDING_ANALYSIS_WRITE, 2),
+            new ImportDemotionCount(ImportDemotionReason.SEVERITY_MISSING, 1),
+            new ImportDemotionCount(ImportDemotionReason.JUSTIFICATION_REQUIRED, 2)),
+            ImportSummary.demotionCounts(reasons));
+
+        Map<String, Integer> old = new LinkedHashMap<>();
+        old.put("NO_FINDING_ANALYSIS_WRITE", 2);
+        old.put("SEVERITY_MISSING", 1);
+        assertEquals(List.of(
+            new ImportDemotionCount(ImportDemotionReason.NO_FINDING_ANALYSIS_WRITE, 2),
+            new ImportDemotionCount(ImportDemotionReason.SEVERITY_MISSING, 1)),
+            ImportSummary.demotionCounts(old));
+    }
+
     @Test
     void unknownReasonsAreSkippedAndNothingDemotedIsEmpty() {
         VexImportResult r = new VexImportResult();

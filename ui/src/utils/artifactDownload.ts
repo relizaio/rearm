@@ -78,3 +78,56 @@ export function saveBlob (bytes: ArrayBuffer, fileName: string, mediaType?: stri
     link.click()
 }
 
+
+/** What an artifact's download file name is made of: its uuid, type, BOM format and tags. */
+export interface ArtifactNaming {
+    uuid: string
+    type?: string | null
+    specVersion?: string | null
+    bomFormat?: string | null
+    tags?: Array<{ key?: string | null, value?: string | null } | null> | null
+}
+
+function tagOf (art: ArtifactNaming, key: string): string | undefined {
+    return art.tags?.find((t) => t?.key === key)?.value ?? undefined
+}
+
+/** The media type recorded on the artifact (its mediaType tag), if any. */
+export function artifactMediaType (art: ArtifactNaming): string | undefined {
+    return tagOf(art, 'mediaType')
+}
+
+/**
+ * The file name of an artifact download: {uuid}-{type}[.v{version}]. A BOM's augmented download is
+ * always CycloneDX 1.6 JSON: {uuid}-BOM-augmented[.v{version}].cdx.json. A BOM as uploaded gets
+ * .spdx or .cdx and the extension of its media type or of its fileName tag. A name that comes out
+ * with a placeholder falls back to the fileName tag, then to the uuid.
+ */
+export function artifactFileName (art: ArtifactNaming, raw: boolean, version?: number | string | null): string {
+    const artType = artifactMediaType(art)
+    const fileNameTag = tagOf(art, 'fileName')
+    const versionSuffix = version !== null && version !== undefined && version !== '' ? `.v${version}` : ''
+    let fileName = `${art.uuid}-${art.type || 'artifact'}${versionSuffix}`
+    let bomPrefix = ''
+    let extension = ''
+    if (art.type === 'BOM' && !raw) {
+        fileName = `${art.uuid}-${art.type}-augmented${versionSuffix}`
+        bomPrefix = '.cdx'
+        extension = '.json'
+    } else if (art.type === 'BOM') {
+        const isSpdx = (art.specVersion && art.specVersion.toUpperCase().includes('SPDX')) ||
+            (art.bomFormat && art.bomFormat.toUpperCase() === 'SPDX')
+        bomPrefix = isSpdx ? '.spdx' : '.cdx'
+        if (artType === 'application/json') {
+            extension = '.json'
+        } else if (fileNameTag) {
+            const lastDot = fileNameTag.lastIndexOf('.')
+            if (lastDot > 0) extension = fileNameTag.substring(lastDot)
+        }
+    }
+    fileName = fileName + bomPrefix + extension
+    if (!fileName || fileName.includes('undefined') || fileName.includes('null')) {
+        fileName = fileNameTag || `${art.uuid}`
+    }
+    return fileName
+}

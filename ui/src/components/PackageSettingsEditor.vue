@@ -11,7 +11,8 @@
             <n-form label-placement="left" label-width="210" :disabled="!isWritable" size="small">
                 <n-form-item label-for="package-kind">
                     <template #label><FieldLabel label="Package kind" :tip="PACKAGE_FIELD_HELP.kind" /></template>
-                    <n-select data-testid="package-kind" :value="kind" :options="kindOptions" :filterable="false"
+                    <span v-if="kindOptions.length === 1" data-testid="package-kind-text">{{ kindOptions[0].label }}</span>
+                    <n-select v-else data-testid="package-kind" :value="kind" :options="kindOptions" :filterable="false"
                         :disabled="false" @update:value="selectKind" />
                 </n-form-item>
 
@@ -306,7 +307,7 @@ async function save () {
         await load()
     } catch (err: any) {
         console.error(err)
-        Swal.fire({ title: 'Error!', text: graphqlRefusalText(err), icon: 'error' })
+        Swal.fire({ title: 'Not done', text: graphqlRefusalText(err), icon: 'warning' })
     } finally {
         saving.value = false
     }
@@ -329,7 +330,7 @@ async function remove (askedToInherit = false) {
         await load()
     } catch (err: any) {
         console.error(err)
-        Swal.fire({ title: 'Error!', text: graphqlRefusalText(err), icon: 'error' })
+        Swal.fire({ title: 'Not done', text: graphqlRefusalText(err), icon: 'warning' })
     }
 }
 

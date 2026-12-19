@@ -91,6 +91,9 @@ public class DownloadLogData extends RelizaDataParent implements RelizaObject {
 		// reconstructing what a submitted document contained needs to be able to tell apart.
 		private Boolean includeSupportMetadata;
 		private Boolean includeInternalMetadata;
+		// SBOM_EXPORT: whether the caller asked to include the components the organization classified DEV
+		// (FDAW-280 3.2); null when omitted. A database audit trace only: not on the GraphQL DownloadConfig type.
+		private Boolean includeDevClassifiedComponents;
 
 		// TEA_DOWNLOAD (written by the TEA surface, part 5): the printed EXTERNAL key id that read, null
 		// for an anonymous read; the publication, the collection version, the TEA artifact id and its

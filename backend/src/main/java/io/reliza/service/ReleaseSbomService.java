@@ -50,6 +50,8 @@ import io.reliza.model.dto.ArtifactDto;
 import io.reliza.repositories.ReleaseSbomRepository;
 import io.reliza.repositories.ReleaseSbomVersionRepository;
 import io.reliza.service.TeaPublicationService.NamedBytes;
+import io.reliza.service.registryhash.RegistryHashKey;
+import io.reliza.service.registryhash.RegistryHashService;
 import lombok.extern.slf4j.Slf4j;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -74,6 +76,7 @@ public class ReleaseSbomService {
 	@Autowired private GetOrganizationService getOrganizationService;
 	@Autowired private GetComponentService getComponentService;
 	@Autowired private RebomService rebomService;
+	@Autowired private RegistryHashService registryHashService;
 
 	/** FDAW-85: the refusal of a call made inside a transaction; a fixed sentence, served by the TEA route. */
 	static final String IN_TRANSACTION_TEXT = "the release SBOM cannot be stored inside an open transaction";
@@ -147,6 +150,7 @@ public class ReleaseSbomService {
 								+ ": its artifact " + pin.artifact() + " is missing"));
 				stampTeaTags(stored, writer, profileName, wu);
 			}
+			enqueueRegistryLookups(rd, document);
 			return new EnsureOutcome(pin, false, needsBind(rd, pin.artifact()));
 		}
 
@@ -219,13 +223,39 @@ public class ReleaseSbomService {
 
 		// 7. the pin
 		ReleaseSbomRef pin = v.toRef();
+		enqueueRegistryLookups(rd, document);
 		return new EnsureOutcome(pin, true, needsBind(rd, pin.artifact()));
+	}
+
+	/**
+	 * FDAW-168 3.4: once the call has its pin, the eligible hashless nodes of {@code document} are queued for a
+	 * package registry lookup when both switches are on for the release's organization (in the queue's own
+	 * transaction). Never fails the caller or changes its outcome: any runtime failure is one WARN line.
+	 */
+	private void enqueueRegistryLookups(ReleaseData rd, JsonNode document) {
+		int eligible = 0;
+		try {
+			List<RegistryHashKey> keys = registryHashService.eligibleKeys(rd.getOrg(), document);
+			eligible = keys.size();
+			if (!keys.isEmpty()) registryHashService.enqueue(keys);
+		} catch (RuntimeException e) {
+			log.warn("release {}: queueing {} registry hash lookups failed: {}", rd.getUuid(), eligible,
+					e.getMessage());
+		}
 	}
 
 	/** The newest pin of (release, profile name), or empty. No caller gate: B3 gates the release first. */
 	public Optional<ReleaseSbomRef> latestPin(UUID release, String profileName) {
 		return releaseSbomRepository.findByReleaseAndProfileName(release, profileName)
 				.flatMap(h -> releaseSbomVersionRepository.latest(h.getUuid())).map(v -> v.toData().toRef());
+	}
+
+	/**
+	 * The profile names of the release's release SBOM heads, ordered by name (FDAW-197 D-2). No caller gate: the
+	 * caller gates the release first.
+	 */
+	public List<String> profileNames(UUID release) {
+		return releaseSbomRepository.listByRelease(release).stream().map(ReleaseSbom::getProfileName).toList();
 	}
 
 	/** The pin of one stored version, or empty. No caller gate: B3 gates the release first. */
