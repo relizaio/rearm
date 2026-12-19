@@ -35,7 +35,8 @@ const SUBMISSION_VERSION_GQL = `
 `
 
 // One act of the record as the package Timeline reads it (FDAW-24 3.6): the head's acts and a discarded draft's acts
-// share it, with the act's draft (to mark a discarded draft's acts) and the confirmer's capacity (F-1, F-3).
+// share it, with the act's draft (to mark a discarded draft's acts) and its capacity, which the Timeline reads on
+// FINALIZE only, to mark the second confirmation (FDAW-306 D-3; a CONFIRM act's capacity gives no detail).
 const SUBMISSION_ACT_GQL = `uuid kind cause version actedAt actor actorName reasonText causedBy declaredDate submissionType fdaNumber previousFdaNumber
         entryKind decision byVersion replacedBy { releaseVersion version } draft capacity`
 
