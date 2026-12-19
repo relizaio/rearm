@@ -317,12 +317,14 @@ describe('the walk records what a sweep will do to each row', () => {
             if (opts.variables.attestation === 'ATTESTED') throw new Error('slice down')
             return pageOf(walkRows)
         }) } as any, 'rel-1', 'ALL', '')
-        expect(thrown).toMatchObject({ refused: true, ids: [], walked: {} })
+        expect(thrown).toMatchObject({ refused: true, ids: [] })
+        expect(thrown.walked, 'a refused walk carries no walked rows').toStrictEqual({})
         expect(b.error.value).toBe('slice down')
         const stuck = useBulkAttest()
         const res = await stuck.collect({ query: vi.fn(async (opts: any) => (opts.variables.attestation === 'ATTESTED'
             ? pageOf([], true, 'cur') : pageOf(walkRows))) } as any, 'rel-1', 'ALL', '')
-        expect(res).toMatchObject({ refused: true, ids: [], walked: {} })
+        expect(res).toMatchObject({ refused: true, ids: [] })
+        expect(res.walked, 'a refused walk carries no walked rows').toStrictEqual({})
         expect(stuck.error.value).toContain('empty page while reporting more results')
     })
 
@@ -337,13 +339,16 @@ describe('the walk records what a sweep will do to each row', () => {
         const big = await useBulkAttest().collect({ query: vi.fn(async () => ({ data: { getReleaseSbomComponentsPage: {
             items: [comp('x')], totalCount: BULK_MAX_IDS + 1, endCursor: 'c', hasMore: true } } })) } as any,
         'rel-1', 'UNATTESTED', '')
-        expect(big).toMatchObject({ refused: true, walked: {} })
+        expect(big).toMatchObject({ refused: true })
+        expect(big.walked, 'a refused walk carries no walked rows').toStrictEqual({})
         const thrown = await useBulkAttest().collect({ query: vi.fn(async () => { throw new Error('down') }) } as any,
             'rel-1', 'ALL', '')
-        expect(thrown).toMatchObject({ refused: true, walked: {} })
+        expect(thrown).toMatchObject({ refused: true })
+        expect(thrown.walked, 'a refused walk carries no walked rows').toStrictEqual({})
         const empty = await useBulkAttest().collect({ query: vi.fn(async () => pageOf([], true, 'c')) } as any,
             'rel-1', 'UNATTESTED', '')
-        expect(empty).toMatchObject({ refused: true, walked: {} })
+        expect(empty).toMatchObject({ refused: true })
+        expect(empty.walked, 'a refused walk carries no walked rows').toStrictEqual({})
     })
 })
 
