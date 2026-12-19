@@ -433,7 +433,7 @@ const props = withDefaults(defineProps<{
 })
 
 const emit = defineEmits<{
-    (e: 'narrative-saved', narrative: string): void, (e: 'share', share: TeaShare): void, (e: 'fix', verb: string, keys?: string[], truncated?: boolean, rule?: string): void,
+    (e: 'narrative-saved', narrative: string): void, (e: 'share', share: TeaShare): void, (e: 'fix', verb: string, keys?: string[], truncated?: boolean, rule?: string, releaseSbom?: string | null): void,
     (e: 'select-version', kind: string, version: number): void
 }>()
 
@@ -508,7 +508,7 @@ function closePrompt () {
  */
 function fix (kind: string, verb: string, keys: string[] = [], truncated = false, rule?: string) {
     if (verb === 'EDIT_COVER_SUMMARY') openPrompt('edit', kind, headOf(kind))
-    else emit('fix', verb, keys, truncated, rule)
+    else emit('fix', verb, keys, truncated, rule, draftOf(kind)?.build?.releaseSbom?.serial ?? null)
 }
 
 // Change reason (FDAW-173 3.3): seeded with the draft's category and text, holding the revision read when it opened.

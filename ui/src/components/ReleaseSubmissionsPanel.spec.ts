@@ -1245,21 +1245,46 @@ describe('ReleaseSubmissionsPanel: the readiness verbs (FDAW-16 row 21, 3.8)', (
         expect((supplier!.element as HTMLButtonElement).disabled).toBe(false)
         await supplier!.trigger('click')
         await flushPromises()
-        expect(w.findComponent(Panel).emitted('fix')).toEqual([['ADD_SUPPLIERS', [], false, 'SBOM_SUPPLIER']])
+        expect(w.findComponent(Panel).emitted('fix')).toEqual([['ADD_SUPPLIERS', [], false, 'SBOM_SUPPLIER', null]])
         // FDAW-169 T-10: the keys and the truncation the card sends come up with the verb
         w.findComponent({ name: 'SubmissionDraftCard' }).vm.$emit('fix', 'ASSESS_FINDINGS', ['CVE-1|pkg:npm/a@1|none'], true)
         await flushPromises()
-        expect(w.findComponent(Panel).emitted('fix')?.[1]).toEqual(['ASSESS_FINDINGS', ['CVE-1|pkg:npm/a@1|none'], true, undefined])
+        expect(w.findComponent(Panel).emitted('fix')?.[1]).toEqual(['ASSESS_FINDINGS', ['CVE-1|pkg:npm/a@1|none'], true, undefined, null])
         // FDAW-22 3.6 item 3b: the card's rule goes up with the verb
         w.findComponent({ name: 'SubmissionDraftCard' }).vm.$emit('fix', 'ASSESS_SUPPORT', [], false, 'SUPPORT_END_DATE')
         await flushPromises()
-        expect(w.findComponent(Panel).emitted('fix')?.[2]).toEqual(['ASSESS_SUPPORT', [], false, 'SUPPORT_END_DATE'])
+        expect(w.findComponent(Panel).emitted('fix')?.[2]).toEqual(['ASSESS_SUPPORT', [], false, 'SUPPORT_END_DATE', null])
         expect(w.find('[data-testid="narrative-form"]').exists()).toBe(false)
         w.unmount()
         const product = await mountPanel({ kinds: ['FDA_PREMARKET'], orgNarrative: 'Org text' })
         const off = product.findAll('[data-testid="draft-readiness-verb"]').find((b: any) => b.text() === 'Add suppliers')
         expect((off!.element as HTMLButtonElement).disabled).toBe(true)
         product.unmount()
+    })
+
+    it('Justify missing hashes sends the head the draft builds up with the verb; no build sends null (FDAW-394)', async () => {
+        const HASH = { rule: 'SBOM_HASH', severity: 'MUST_FIX', outcome: 'FAIL', count: 6, justified: null,
+            text: 'Component hash: 6 of 6 not met', verb: 'JUSTIFY_HASHES' }
+        install({ ReleaseDrafts: DRAFTS({ ...withRows(HASH), build: { ...D.build, releaseSbom: { serial: 'h-fda', version: 3 } } }) })
+        const w = await mountPanel({ kinds: ['FDA_PREMARKET'], orgNarrative: 'Org text', canWriteOrg: true })
+        const hashes = w.findAll('[data-testid="draft-readiness-verb"]').find((b: any) => b.text() === 'Justify missing hashes')
+        await hashes!.trigger('click')
+        await flushPromises()
+        expect(w.findComponent(Panel).emitted('fix')).toEqual([['JUSTIFY_HASHES', [], false, 'SBOM_HASH', 'h-fda']])
+        w.unmount()
+        install({ ReleaseDrafts: DRAFTS({ ...withRows(HASH), build: null }) })
+        const bare = await mountPanel({ kinds: ['FDA_PREMARKET'], orgNarrative: 'Org text', canWriteOrg: true })
+        bare.findComponent({ name: 'SubmissionDraftCard' }).vm.$emit('fix', 'JUSTIFY_HASHES', [], false, 'SBOM_HASH')
+        await flushPromises()
+        expect(bare.findComponent(Panel).emitted('fix')).toEqual([['JUSTIFY_HASHES', [], false, 'SBOM_HASH', null]])
+        bare.unmount()
+    })
+
+    it('both draft documents ask for the serial of the pinned head (FDAW-394)', async () => {
+        const { print } = await import('graphql')
+        for (const q of [submissionQueries.DraftGql, submissionQueries.ReleaseDraftsGql]) {
+            expect(print(q).replace(/\s+/g, ' ')).toContain('releaseSbom { serial version }')
+        }
     })
 })
 

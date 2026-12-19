@@ -137,7 +137,7 @@ import BulkTextLabel from './BulkTextLabel.vue'
 import type { HashJustificationInput, HashJustificationResult, HashlessComponent, ReleaseSbomHead }
     from '@/utils/releaseSbomHashJustification'
 
-const props = defineProps<{ releaseUuid: string }>()
+const props = defineProps<{ releaseUuid: string, preferredHead?: string | null }>()
 
 const heads: Ref<ReleaseSbomHead[]> = ref([])
 const headUuid: Ref<string | null> = ref(null)
@@ -153,7 +153,7 @@ const lookingUp = ref(false)
 const choice: BulkSelectorChoice = reactive(emptySelectorChoice())
 const input: HashJustificationInput = reactive({ code: null, text: '', reason: '' })
 
-const headOptions = computed(() => heads.value.map(h => ({ label: headLabel(h), value: h.uuid })))
+const headOptions = computed(() => heads.value.map(h => ({ label: headLabel(h, h.uuid === props.preferredHead), value: h.uuid })))
 const errors = computed(() => validateHashJustification(choice, checked.value, input))
 /** Count matches is held back only by the selector itself, not by a missing code (3.5). */
 const selectorErrors = computed(() => validateSelector(choice))
@@ -187,7 +187,7 @@ onMounted(async () => {
     try {
         heads.value = await loadReleaseSbomHeads(graphqlClient as any, props.releaseUuid)
         if (heads.value.length) {
-            headUuid.value = heads.value[0].uuid
+            headUuid.value = heads.value.find(h => h.uuid === props.preferredHead)?.uuid ?? heads.value[0].uuid
             await loadComponents()
         }
     } catch (err: any) {

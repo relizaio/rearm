@@ -43,9 +43,9 @@ function answer (heads: any[], count = 3) {
         throw new Error('unexpected ' + op)
     })
 }
-async function open (heads: any[] = [HEAD], count = 3) {
+async function open (heads: any[] = [HEAD], count = 3, preferredHead?: string | null) {
     answer(heads, count)
-    const w = mount(Panel, { props: { releaseUuid: 'r1' } })
+    const w = mount(Panel, { props: { releaseUuid: 'r1', preferredHead } })
     await flushPromises()
     return w
 }
@@ -256,4 +256,37 @@ describe('MissingHashesPanel package registry lookups (FDAW-168 T-14)', () => {
             w = await open()
             expect(tid(w, 'missing-hashes-registry-rebuild').text()).toBe('Rebuild the draft to add the hashes found')
         })
+})
+
+describe('MissingHashesPanel draft head (FDAW-394)', () => {
+    const headSelect = (w: any) => w.findAllComponents(NSelect).find((s: any) => s.attributes('data-testid') === 'missing-hashes-head')
+    const labels = (w: any) => headSelect(w).props('options').map((o: any) => o.label)
+
+    it('opens on the head the draft builds and marks it; the lists are asked for that head', async () => {
+        const w = await open([HEAD, HEAD2], 3, 'h2')
+        expect(headSelect(w).props('value')).toBe('h2')
+        expect(labels(w)).toEqual(['SBOM profile fda: version 2, 4 without a hash',
+            'SBOM profile other: version 1, 1 without a hash (the draft uses this one)'])
+        const asked = query.mock.calls.map(c => c[0]).filter((o: any) => o.query.definitions[0].name.value.startsWith('releaseSbomHashlessComponents'))
+        expect(asked.length).toBeGreaterThan(0)
+        for (const o of asked) expect(o.variables.releaseSbom).toBe('h2')
+    })
+
+    it('no preferred head: the first head, no suffix', async () => {
+        const w = await open([HEAD, HEAD2])
+        expect(headSelect(w).props('value')).toBe('h1')
+        expect(labels(w).join('|')).not.toContain('(the draft uses this one)')
+    })
+
+    it('a preferred head that is not in the list falls back to the first', async () => {
+        const w = await open([HEAD, HEAD2], 3, 'nope')
+        expect(headSelect(w).props('value')).toBe('h1')
+        expect(labels(w).join('|')).not.toContain('(the draft uses this one)')
+    })
+
+    it('one head: the single line, no select, no suffix', async () => {
+        const w = await open([HEAD], 3, 'h1')
+        expect(tid(w, 'missing-hashes-head').exists()).toBe(false)
+        expect(tid(w, 'missing-hashes-head-line').text()).toBe('Release SBOM version 2: 4 components without a hash')
+    })
 })

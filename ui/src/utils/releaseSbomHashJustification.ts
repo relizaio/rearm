@@ -107,12 +107,15 @@ export const BULK_HASH_JUSTIFICATION_BY_SELECTOR = gql`
 
 type QueryClient = { query (opts: any): Promise<{ data?: any }> }
 
+/** Appended to the label of the head the draft builds, only with two or more heads (FDAW-394 3.4). */
+export const DRAFT_HEAD_SUFFIX = ' (the draft uses this one)'
+
 /**
  * The select label of a head, shown only when there are two or more (FDAW-171 3.5, D-4): the profile name is
  * there only to tell two heads apart.
  */
-export function headLabel (h: ReleaseSbomHead): string {
-    return `SBOM profile ${h.profileName}: version ${h.latestVersion}, ${h.hashlessCount} without a hash`
+export function headLabel (h: ReleaseSbomHead, preferred = false): string {
+    return `SBOM profile ${h.profileName}: version ${h.latestVersion}, ${h.hashlessCount} without a hash` + (preferred ? DRAFT_HEAD_SUFFIX : '')
 }
 
 /** The one line that replaces the select when the release has one head; no profile name. */
