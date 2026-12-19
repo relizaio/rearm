@@ -1,0 +1,212 @@
+// @vitest-environment happy-dom
+//
+// FDAW-362 round 3: useTabsActiveInView asks naive to scroll the active tab into view again once the strip's scroll box
+// has a width, and again while the box or the row of tabs still changes, until a person moves the strip. happy-dom
+// lays nothing out and its ResizeObserver never reports, so the observer is a fake driven by hand with the widths of
+// FDAW-412 report-1 (box 0 -> 731 -> 663 at 800 px, row 1637 / 1676).
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, h, nextTick, shallowRef } from 'vue'
+import { flushPromises, mount } from '@vue/test-utils'
+import { NTabPane, NTabs } from 'naive-ui'
+import { TABS_USER_SCROLL_EVENTS, useTabsActiveInView } from './useTabsActiveInView'
+import type { TabsScrollInst } from './useTabsActiveInView'
+
+type Entry = { target: Element, contentRect: { width: number } }
+
+class FakeResizeObserver {
+    static all: FakeResizeObserver[] = []
+    observed: Element[] = []
+    disconnected = false
+    constructor (private readonly cb: (entries: Entry[]) => void) {
+        FakeResizeObserver.all.push(this)
+    }
+    observe (el: Element) { this.observed.push(el) }
+    unobserve () {}
+    disconnect () { this.disconnected = true }
+    report (target: Element, width: number) { this.cb([{ target, contentRect: { width } }]) }
+}
+
+/** The parts of naive 2.45.3's line strip the composable reads: root > nav > scroll wrapper > box > content > row > tab. */
+function strip () {
+    const root = document.createElement('div')
+    root.className = 'n-tabs'
+    root.innerHTML = '<div class="n-tabs-nav"><div class="n-tabs-nav-scroll-wrapper"><div class="v-x-scroll">'
+        + '<div class="n-tabs-nav-scroll-content"><div class="n-tabs-wrapper">'
+        + '<div class="n-tabs-tab" data-name="components">Components</div>'
+        + '</div></div></div></div></div><div class="n-tabs-pane-wrapper"><input class="pane-input"></div>'
+    document.body.appendChild(root)
+    return {
+        root,
+        box: root.querySelector('.v-x-scroll') as Element,
+        row: root.querySelector('.n-tabs-wrapper') as Element,
+        tab: root.querySelector('.n-tabs-tab') as Element,
+        paneInput: root.querySelector('.pane-input') as Element,
+    }
+}
+
+function host () {
+    const tabs = shallowRef<TabsScrollInst | null>(null)
+    const value = shallowRef('components')
+    const w = mount(defineComponent({
+        setup () {
+            useTabsActiveInView(tabs, value)
+            return () => h('div')
+        },
+    }))
+    return { tabs, value, w }
+}
+
+async function attached () {
+    const t = host()
+    const s = strip()
+    const scrollToCurrentTab = vi.fn()
+    t.tabs.value = { $el: s.root, scrollToCurrentTab }
+    await nextTick()
+    const ro = FakeResizeObserver.all.find(o => o.observed.includes(s.box)) as FakeResizeObserver
+    return { ...t, ...s, scrollToCurrentTab, ro }
+}
+
+describe('useTabsActiveInView (FDAW-362 round 3)', () => {
+    beforeEach(() => {
+        FakeResizeObserver.all = []
+        vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    })
+    afterEach(() => {
+        vi.unstubAllGlobals()
+        document.body.innerHTML = ''
+    })
+
+    it('observes the scroll box and the row of tabs of the strip it is given, and scrolls nothing yet', async () => {
+        const t = await attached()
+        expect(t.ro).toBeDefined()
+        expect(t.ro.observed).toEqual([t.box, t.row])
+        expect(t.scrollToCurrentTab).not.toHaveBeenCalled()
+        t.w.unmount()
+    })
+
+    it('waits while the box is 0 px wide (a row report alone does nothing), then scrolls on its first width', async () => {
+        const t = await attached()
+        t.value.value = 'regulatory'
+        await nextTick()
+        t.ro.report(t.box, 0)
+        t.ro.report(t.row, 1676)
+        expect(t.scrollToCurrentTab).not.toHaveBeenCalled()
+        t.ro.report(t.box, 663)
+        expect(t.scrollToCurrentTab).toHaveBeenCalledTimes(1)
+        t.w.unmount()
+    })
+
+    it('scrolls again when the box narrows for the scroll buttons and when the row of tabs grows', async () => {
+        const t = await attached()
+        t.value.value = 'vex'
+        await nextTick()
+        t.ro.report(t.box, 731)
+        expect(t.scrollToCurrentTab).toHaveBeenCalledTimes(1)
+        t.ro.report(t.box, 663)
+        expect(t.scrollToCurrentTab).toHaveBeenCalledTimes(2)
+        t.ro.report(t.row, 1637)
+        expect(t.scrollToCurrentTab).toHaveBeenCalledTimes(3)
+        t.w.unmount()
+    })
+
+    for (const type of TABS_USER_SCROLL_EVENTS) {
+        it(`a ${type} in the strip stops it until the next value change`, async () => {
+            const t = await attached()
+            t.ro.report(t.box, 663)
+            expect(t.scrollToCurrentTab).toHaveBeenCalledTimes(1)
+            t.tab.dispatchEvent(new Event(type, { bubbles: true }))
+            t.ro.report(t.box, 595)
+            t.ro.report(t.row, 1700)
+            expect(t.scrollToCurrentTab).toHaveBeenCalledTimes(1)
+            t.value.value = 'vex'
+            await nextTick()
+            t.ro.report(t.box, 663)
+            expect(t.scrollToCurrentTab).toHaveBeenCalledTimes(2)
+            t.w.unmount()
+        })
+    }
+
+    it('input in a pane, outside the strip\'s nav, does not stop it', async () => {
+        const t = await attached()
+        t.paneInput.dispatchEvent(new Event('keydown', { bubbles: true }))
+        t.paneInput.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+        t.ro.report(t.box, 663)
+        expect(t.scrollToCurrentTab).toHaveBeenCalledTimes(1)
+        t.w.unmount()
+    })
+
+    it('lets go of a strip that is replaced, removed or unmounted', async () => {
+        const t = await attached()
+        const s2 = strip()
+        const second = vi.fn()
+        t.tabs.value = { $el: s2.root, scrollToCurrentTab: second }
+        await nextTick()
+        expect(t.ro.disconnected).toBe(true)
+        const ro2 = FakeResizeObserver.all.find(o => o.observed.includes(s2.box)) as FakeResizeObserver
+        expect(ro2.observed).toEqual([s2.box, s2.row])
+        ro2.report(s2.box, 663)
+        expect(second).toHaveBeenCalledTimes(1)
+        expect(t.scrollToCurrentTab).not.toHaveBeenCalled()
+        t.tabs.value = null
+        await nextTick()
+        expect(ro2.disconnected).toBe(true)
+        t.tabs.value = { $el: strip().root, scrollToCurrentTab: vi.fn() }
+        await nextTick()
+        const ro3 = FakeResizeObserver.all[FakeResizeObserver.all.length - 1]
+        expect(ro3.disconnected).toBe(false)
+        t.w.unmount()
+        expect(ro3.disconnected).toBe(true)
+    })
+
+    it('does nothing for an element that is not a line strip, or without a ResizeObserver', async () => {
+        const a = host()
+        const segmentLike = document.createElement('div')
+        segmentLike.innerHTML = '<div class="n-tabs-nav"><div class="n-tabs-rail"></div></div>'
+        a.tabs.value = { $el: segmentLike, scrollToCurrentTab: vi.fn() }
+        await nextTick()
+        expect(FakeResizeObserver.all).toHaveLength(0)
+        a.w.unmount()
+
+        vi.stubGlobal('ResizeObserver', undefined)
+        const b = host()
+        b.tabs.value = { $el: strip().root, scrollToCurrentTab: vi.fn() }
+        await nextTick()
+        expect(FakeResizeObserver.all).toHaveLength(0)
+        b.w.unmount()
+    })
+
+    it('naive 2.45.3\'s line strip has what it reads: scrollToCurrentTab, the scroll box and the row of tabs', async () => {
+        // A callback ref hands the composable a thin wrapper over the real instance, so the test counts the calls and
+        // each call still runs naive's own scrollToCurrentTab (a no-op here: happy-dom's rects are all 0).
+        const tabs = shallowRef<TabsScrollInst | null>(null)
+        let naive: any = null
+        let calls = 0
+        const setTabs = (inst: any) => {
+            naive = inst
+            tabs.value = inst ? { $el: inst.$el, scrollToCurrentTab: () => { calls++; inst.scrollToCurrentTab() } } : null
+        }
+        const w = mount(defineComponent({
+            setup () {
+                useTabsActiveInView(tabs, shallowRef('b'))
+                return () => h(NTabs, { ref: setTabs, type: 'line', showScrollButton: true, value: 'b' }, () => [
+                    h(NTabPane, { name: 'a', tab: 'A' }, () => h('div', 'A')),
+                    h(NTabPane, { name: 'b', tab: 'B' }, () => h('div', 'B')),
+                ])
+            },
+        }), { attachTo: document.body })
+        await flushPromises()
+        try {
+            expect(typeof naive.scrollToCurrentTab).toBe('function')
+            const box = (naive.$el as Element).querySelector('.n-tabs-nav .n-tabs-nav-scroll-wrapper .v-x-scroll')
+            const row = box?.querySelector('.n-tabs-wrapper')
+            expect(box).not.toBeNull()
+            expect(row?.querySelectorAll('.n-tabs-tab[data-name]')).toHaveLength(2)
+            const ro = FakeResizeObserver.all.find(o => o.observed.includes(box as Element)) as FakeResizeObserver
+            expect(ro.observed).toEqual([box, row])
+            ro.report(box as Element, 663)
+            expect(calls).toBe(1)
+        } finally {
+            w.unmount()
+        }
+    })
+})
