@@ -330,7 +330,7 @@ export const BULK_SET_SUPPLIER_BY_SELECTOR = gql`
 
 /**
  * One supplier sweep: one call, no walk, no batching, the same tally as the support sweeps
- * (SKIPPED_HAS_SUPPLIER for a row that already holds a supplier).
+ * (SKIPPED_HAS_SUPPLIER for a row with a supplier entered by a person or given by an overlay rule).
  */
 export async function submitSupplierBySelector (
     client: MutationClient,
