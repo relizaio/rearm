@@ -634,7 +634,7 @@ export function recordSentShownProblem (f: RecordSentForm | null | undefined, sh
 
 export const RECORD_SENT_WHAT_HAPPENS_HEADING = 'What happens'
 
-/** FDAW-402 (from SubmissionService.commitRecordSent and the archive rule): what Record as sent changes, one line per entry. */
+/** FDAW-402 (from the Pro backend's record-as-sent commit and the archive rule): what Record as sent changes, one line per entry. */
 export function recordSentConsequences (head: any): string[] {
     const n = head?.latestVersion ?? ''
     const m = head?.currentSentVersion
