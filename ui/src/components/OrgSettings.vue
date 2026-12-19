@@ -523,7 +523,7 @@
                     >
                         <template #header>
                             <div style="display: flex; align-items: center; gap: 8px;">
-                                <span>User Permissions for {{ selectedUser.email }}</span>
+                                <span>User Permissions for {{ visibleAddress(selectedUser.email) }}</span>
                                 <n-tooltip trigger="hover">
                                     <template #trigger>
                                         <n-icon size="18" style="cursor: help;">
@@ -1571,6 +1571,7 @@ import { organizationToCommit, supportInjectionFromSettings } from '@/utils/orgS
 import { SSO_USERS_WITHOUT_ROLE_OPTIONS, SsoUsersWithoutRole, ssoUsersWithoutRoleInput, ssoUsersWithoutRoleOf } from '@/utils/licenseSeats'
 import { addPerspectiveToComponent } from '@/utils/perspectiveMembership'
 import { inviteFailureText } from '@/utils/inviteUser'
+import { hiddenCharacterTextAnyLength, visibleAddress } from '@/utils/emailAddresses'
 import { LISTED_COMPONENT_KINDS } from '@/utils/agentDocumentsView'
 import Swal, { SweetAlertOptions } from 'sweetalert2'
 import { Marked } from '@ts-stack/markdown'
@@ -3426,7 +3427,8 @@ const userEmailColumn =
     {
         key: 'email',
         title: 'Email',
-        sortOrder: ''
+        sortOrder: '',
+        render: (row: any) => visibleAddress(row.email)
     }
 const userEmailColumnReactive = reactive(userEmailColumn)
 
@@ -3450,7 +3452,7 @@ const userFields = [
                 ? combinedPermissionLines(combinedPerms, permissionNames()).join('\n')
                 : 'No combined permissions'
             
-            const tooltipContent = `Combined Permissions for the User ${row.email}:\n\n${permissionLines}`
+            const tooltipContent = `Combined Permissions for the User ${visibleAddress(row.email)}:\n\n${permissionLines}`
             
             return h('div', { style: 'display: flex; align-items: center; gap: 8px;' }, [
                 h('span', permissionText),
@@ -3512,7 +3514,8 @@ const inactiveUserUuidColumn = uuidCopyColumn({ what: 'User UUID', testid: 'inac
 const inactiveUserFields = [
     {
         key: 'email',
-        title: 'Email'
+        title: 'Email',
+        render: (row: any) => visibleAddress(row.email)
     },
     {
         key: 'name',
@@ -3543,7 +3546,8 @@ const invitees: Ref<any[]> = ref([])
 const inviteeFields = [
     {
         key: 'email',
-        title: 'Email'
+        title: 'Email',
+        render: (row: any) => visibleAddress(row.email)
     },
     {
         key: 'type',
@@ -4806,6 +4810,15 @@ async function inviteUser() {
     processingMode.value = true
     let isError = false
     let failureText = 'There was an error inviting ' + invitee.value.email
+    // FDAW-360: pre-check; the server stays authoritative
+    const hidden = hiddenCharacterTextAnyLength(invitee.value.email)
+    if (hidden) {
+        isError = true
+        failureText = hidden
+        processingMode.value = false
+        notify('error', 'Failed to Invite', failureText)
+        return
+    }
     try {
         const resp = await graphqlClient.mutate({
             mutation: gql`

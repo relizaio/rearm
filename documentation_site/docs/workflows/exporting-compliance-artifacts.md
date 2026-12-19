@@ -48,7 +48,7 @@ Exports the merged SBOM for the release. Options:
 | Option | Description |
 |---|---|
 | **SBOM Configuration** | Which merged SBOM variant to export (`SBOM`, `TEST`, `BUILD_TIME`, etc.) |
-| **Structure** | `FLAT` or `NESTED` (CycloneDX hierarchy) |
+| **Structure** | `FLAT` or `HIERARCHICAL`. In a JSON export with `FLAT` (the default), every component is listed at the top level of `components`: a component that an SBOM nested inside another is listed right after it, and the `dependencies` graph names it under the component that held it. The release's own parts stay under the release in `metadata.component`. `HIERARCHICAL` lists each SBOM's components under that SBOM's root. A CSV or Excel export does not list nested components. |
 | **Top-level only** | Strip transitive dependencies, keep direct dependencies only |
 | **Ignore Dev** | Exclude development dependencies |
 | **Exclude coverage types** | Exclude artifacts tagged as Dev, Test, or Build-Time coverage |
