@@ -7,8 +7,8 @@
 <script setup lang="ts">
 // The admin banner of an instance over its license (task TPF-168, TPF-165 D10): shown above the
 // routed page when the license reports accounts outside the limit. The query runs only for a user
-// who may read the license (a global administrator or an organization ADMIN); any refusal or
-// failure shows nothing and logs nothing, since a non-default-org admin is refused by design.
+// who may read the license (a global administrator or an organization ADMIN); the server answers null
+// to an admin of another organization (FDAW-368); a failure shows nothing and logs nothing.
 import { computed, onMounted, ref, type Ref } from 'vue'
 import { NAlert } from 'naive-ui'
 import { useStore } from 'vuex'
@@ -27,7 +27,7 @@ onMounted(async () => {
             fetchPolicy: 'no-cache',
             errorPolicy: 'all'
         })
-        license.value = resp?.data?.license ?? null
+        license.value = resp?.data?.licenseBanner ?? null
     } catch {
         license.value = null
     }

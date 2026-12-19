@@ -2,12 +2,13 @@
 //
 // TPF-168 U4 (TPF-165 4.2, D10): the admin banner of an instance over its license, mounted by
 // AppWrapper above the routed page. Exact text from the license counts; nothing for zero accounts
-// outside the limit; for a user refused by the license gate, no banner and no console error; no
-// query at all for a user who is neither a global administrator nor an organization ADMIN.
+// outside the limit; for a user refused by the license gate (FDAW-368: the server answers
+// licenseBanner null), no banner and no console error; no query at all for a user who is neither a global administrator nor an organization ADMIN.
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { print } from 'graphql'
 
 const query = vi.fn()
 vi.mock('@/utils/graphql', () => ({ default: { query: (...a: any[]) => query(...a), mutate: vi.fn() } }))
@@ -57,7 +58,7 @@ describe('the over-license admin banner', () => {
     })
 
     it('shows the exact text for an admin when accounts are outside the limit', async () => {
-        query.mockResolvedValue({ data: { license: structuredClone(OVER) } })
+        query.mockResolvedValue({ data: { licenseBanner: structuredClone(OVER) } })
         const w = await mountAs(GLOBAL_ADMIN)
         expect(banner(w).exists()).toBe(true)
         expect(banner(w).text()).toBe(BANNER)
@@ -68,7 +69,7 @@ describe('the over-license admin banner', () => {
     })
 
     it('singular for a count of one, and the support sentence', async () => {
-        query.mockResolvedValue({ data: { license: { maxReadUsers: 1, maxWriteUsers: 232,
+        query.mockResolvedValue({ data: { licenseBanner: { maxReadUsers: 1, maxWriteUsers: 232,
             globalUserCounts: { readUsers: 1, writeUsers: 233, outsideLimit: 1 } } } })
         const w = await mountAs(GLOBAL_ADMIN)
         expect(banner(w).text()).toBe('This instance is over its license: 234 total users of 233, 233 write users of 232. '
@@ -76,22 +77,36 @@ describe('the over-license admin banner', () => {
     })
 
     it('an organization ADMIN asks too', async () => {
-        query.mockResolvedValue({ data: { license: structuredClone(OVER) } })
+        query.mockResolvedValue({ data: { licenseBanner: structuredClone(OVER) } })
         const w = await mountAs(ORG_ADMIN)
         expect(banner(w).text()).toBe(BANNER)
     })
 
     it('no banner when nobody is outside the limit', async () => {
-        query.mockResolvedValue({ data: { license: structuredClone(FITS) } })
+        query.mockResolvedValue({ data: { licenseBanner: structuredClone(FITS) } })
         const w = await mountAs(GLOBAL_ADMIN)
         expect(query).toHaveBeenCalledTimes(1)
         expect(banner(w).exists()).toBe(false)
     })
 
-    it('no banner and no console error when the license query answers Not authorized', async () => {
-        query.mockResolvedValue({ data: { license: null }, error: { errors: [{ message: 'Not authorized' }] } })
+    it('an admin of another organization: the server answers null, no banner, no console error', async () => {
+        query.mockResolvedValue({ data: { licenseBanner: null } })
         const w = await mountAs(ORG_ADMIN)
+        expect(query).toHaveBeenCalledTimes(1)
         expect(banner(w).exists()).toBe(false)
+    })
+
+    it('an older backend without the field: a validation error shows nothing', async () => {
+        query.mockResolvedValue({ data: undefined, error: { errors: [{ message: "Validation error (FieldUndefined@[licenseBanner]) : Field 'licenseBanner' in type 'Query' is undefined" }] } })
+        const w = await mountAs(GLOBAL_ADMIN)
+        expect(banner(w).exists()).toBe(false)
+    })
+
+    it('the document asks licenseBanner, not license', () => {
+        const doc = print(LICENSE_BANNER_QUERY).replace(/\s+/g, ' ')
+        expect(doc).toContain('licenseBanner {')
+        expect(doc).toContain('globalUserCounts { writeUsers readUsers outsideLimit }')
+        expect(doc).not.toMatch(/\blicense \{/)
     })
 
     it('no banner and no console error when the query throws', async () => {
@@ -110,14 +125,14 @@ describe('the over-license admin banner', () => {
     // is counted WRITE but admitted, so the backend leaves them out of outsideLimit. The banner prints
     // the fields as given: no UI-side arithmetic on writeUsers or outsideLimit.
     it('U8 (i) the administrator and an ordinary user beyond the limit: the banner with the backend numbers', async () => {
-        query.mockResolvedValue({ data: { license: structuredClone(U8_OVER_I) } })
+        query.mockResolvedValue({ data: { licenseBanner: structuredClone(U8_OVER_I) } })
         const w = await mountAs(GLOBAL_ADMIN)
         expect(banner(w).text()).toBe(U8_BANNER_I)
         expect(overLicenseBannerText(U8_OVER_I)).toBe(U8_BANNER_I)
     })
 
     it('U8 (ii) the administrator the only one beyond the limit: outsideLimit 0, no banner', async () => {
-        query.mockResolvedValue({ data: { license: structuredClone(U8_OVER_II) } })
+        query.mockResolvedValue({ data: { licenseBanner: structuredClone(U8_OVER_II) } })
         const w = await mountAs(GLOBAL_ADMIN)
         expect(query).toHaveBeenCalledTimes(1)
         expect(overLicenseBannerText(U8_OVER_II)).toBeNull()
