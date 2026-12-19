@@ -1764,7 +1764,7 @@
         </div>
 
         <div class="row" v-if="release && release.orgDetails && updatedRelease && updatedRelease.orgDetails">
-            <n-tabs style="padding-left:0.2%;" type="segment" v-model:value="activeTab" @update:value="onTabPicked" animated>
+            <n-tabs style="padding-left:0.2%;" type="line" show-scroll-button v-model:value="activeTab" @update:value="onTabPicked" animated>
                 <n-tab-pane name="components" tab="Components">
                     <!-- A document round (RD2-24): what the round is, where it sits and what it said, in place of
                          the software panels this page hides for it. -->
