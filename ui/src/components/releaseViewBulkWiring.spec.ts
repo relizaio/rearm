@@ -408,3 +408,26 @@ describe('the bulk dialog says what to fill and for which components (FDAW-171)'
         expect(code).toMatch(/:disabled="bulk\.submitting\.value \|\| bulkErrors\.length > 0/)
     })
 })
+
+// FDAW-396 (design 4 UI-4): the dialog title follows the half; the Missing hashes result screen turns the footer
+// into Close until the dialog opens again or the half changes.
+describe('the bulk dialog title and the Missing hashes result screen (FDAW-396)', () => {
+    it('binds the modal title to bulkModalTitle, never the static support title', () => {
+        expect(source).toContain(':title="bulkModalTitle"')
+        expect(source).not.toContain('title="Bulk support assessment"')
+        expect(code).toContain('bulkDialogTitle(bulkTab.value)')
+    })
+
+    it('listens to the panel\'s done event', () => {
+        const tag = source.match(/<missing-hashes-panel\b[^>]*\/>/)?.[0] ?? ''
+        expect(tag).toContain('@done="onHashesDone"')
+    })
+
+    it('openBulkAttest and the half watch reset bulkHashesDone', () => {
+        expect(functionBody('openBulkAttest')).toContain('bulkHashesDone.value = false')
+        const start = code.indexOf('watch(bulkTab')
+        expect(start, 'no watch(bulkTab in ReleaseView.vue').toBeGreaterThan(-1)
+        const body = code.slice(start, code.indexOf('\n})', start))
+        expect(body).toContain('bulkHashesDone.value = false')
+    })
+})

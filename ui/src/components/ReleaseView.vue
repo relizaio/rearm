@@ -740,7 +740,7 @@
                 :mask-closable="!bulk.submitting.value"
                 :closable="!bulk.submitting.value"
                 :close-on-esc="!bulk.submitting.value"
-                title="Bulk support assessment">
+                :title="bulkModalTitle">
                 <!-- COMPOSE: the support half (ORGANIZATION WRITE) and the Missing hashes half
                      (COMPONENT WRITE, FDAW-14 3.9) -->
                 <!-- A radio row rather than n-tabs: the page's own tab set is the first n-tabs. -->
@@ -751,7 +751,7 @@
                     <n-radio-button value="supplier" label="Supplier" data-testid="bulk-supplier-tab" />
                 </n-radio-group>
                 <div v-if="bulkStage === 'compose' && bulkTab === 'hashes'">
-                    <missing-hashes-panel v-if="updatedRelease?.uuid" :release-uuid="updatedRelease.uuid" :preferred-head="bulkHashesHead" />
+                    <missing-hashes-panel v-if="updatedRelease?.uuid" :release-uuid="updatedRelease.uuid" :preferred-head="bulkHashesHead" @done="onHashesDone" />
                 </div>
                 <div v-if="bulkStage === 'compose' && bulkTab === 'support'">
                     <n-alert v-if="!canWriteOrg" type="info" :show-icon="true" style="margin-bottom: 12px;"
@@ -1105,7 +1105,7 @@
                     <div class="bulk-modal-footer" data-testid="bulk-footer">
                         <n-button size="small" :disabled="bulk.submitting.value"
                             @click="bulkModalOpen = false">
-                            {{ bulkStage === 'done' ? 'Close' : 'Cancel' }}
+                            {{ bulkStage === 'done' || (bulkTab === 'hashes' && bulkHashesDone) ? 'Close' : 'Cancel' }}
                         </n-button>
                         <n-button v-if="bulkStage === 'compose' && bulkTab === 'support'" size="small" type="primary"
                             :disabled="bulk.collecting.value || !canWriteOrg"
@@ -3034,7 +3034,7 @@ import { SELECTOR_FORM_OPTIONS, SELECTOR_SCOPE_OPTIONS, SELECTOR_OVER_CAP_TEXT, 
     isSelectorForm, selectorCountText, selectorLabel, selectorNoMatchText, selectorSkipNote, submitBySelector, validateSelector,
     SUPPLIER_SELECTOR_FORM_OPTIONS, SUPPLIER_SELECTOR_OVER_CAP_TEXT, SUPPLIER_SCOPE_OPTIONS, SUPPLIER_ORG_SCOPE_TEXT,
     SUPPLIER_SWEEP_EFFECT_TEXT, SUPPLIER_MAX_LENGTH, SUPPLIER_REASON_MAX_LENGTH, emptySupplierSelectorChoice,
-    emptySupplierForm, submitSupplierBySelector, validateSupplierSweep, bulkConfirmLabel } from '@/utils/bulkSelectorForm'
+    emptySupplierForm, submitSupplierBySelector, validateSupplierSweep, bulkConfirmLabel, bulkDialogTitle } from '@/utils/bulkSelectorForm'
 import type { BulkSelectorChoice, BulkSupplierInput, SelectorCount } from '@/utils/bulkSelectorForm'
 import { OVERLAY_LICENCE_MAX_LENGTH, OVERLAY_REASON_MAX_LENGTH, OVERLAY_SUPPLIER_MAX_LENGTH, loadComponentOverlay,
     overlayEditorAccess, overlayFormOf, overlaySendsAnything, overlayVariables, saveComponentOverlay,
@@ -5876,6 +5876,11 @@ const bulkSelector: BulkSelectorChoice = reactive(emptySelectorChoice())
 const bulkSelectorCount: Ref<SelectorCount | null> = ref(null)
 const bulkTab: Ref<'support' | 'hashes' | 'supplier'> = ref('support')
 const bulkHashesHead: Ref<string | null> = ref(null)
+/** The dialog's title follows its half (FDAW-396 walk item 10). */
+const bulkModalTitle = computed(() => bulkDialogTitle(bulkTab.value))
+/** The Missing hashes half shows its result screen: the footer reads Close (FDAW-396 walk item 11). */
+const bulkHashesDone = ref(false)
+function onHashesDone (finished: boolean) { bulkHashesDone.value = finished }
 /** The Supplier half (FDAW-15 3.6): the two selector forms only, a supplier and a reason. */
 const bulkSupplierSelector: BulkSelectorChoice = reactive(emptySupplierSelectorChoice())
 const bulkSupplierForm: BulkSupplierInput = reactive(emptySupplierForm())
@@ -5961,6 +5966,8 @@ async function refreshBulkNeeds () {
 watch(bulkTab, () => {
     bulkAttempted.value = false
     bulkSupplierAttempted.value = false
+    // switching half remounts the Missing hashes panel on its form (FDAW-396)
+    bulkHashesDone.value = false
 })
 const END_OF_SUPPORT_UNKNOWN_OPTIONS = justifiedUnknownOptions(END_OF_SUPPORT_CODES)
 
@@ -6024,6 +6031,7 @@ function openBulkAttest (half: 'support' | 'hashes' | 'supplier' = 'support', pr
     bulkSupplierCounting.value = false
     bulkSelectorCount.value = null
     bulkTab.value = half
+    bulkHashesDone.value = false
     bulkHashesHead.value = preferredHead
     bulkAttempted.value = false
     bulkSupplierAttempted.value = false

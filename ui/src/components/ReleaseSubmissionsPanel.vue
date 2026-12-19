@@ -36,7 +36,7 @@
                     <n-button v-if="submissionSentActs(headOf(k)).recordSent" size="tiny" type="primary" data-testid="submission-record-sent"
                         :disabled="acts.busy.value" @click="openRecordSentForm(k)">Record as sent</n-button>
                     <n-button v-if="headOf(k)?.state === 'FINAL'" size="tiny" type="error" data-testid="submission-cancel"
-                        :disabled="acts.busy.value" @click="acts.cancel(headOf(k), actNames)">Cancel</n-button>
+                        :title="submissionCancelHint(headOf(k))" :disabled="acts.busy.value" @click="acts.cancel(headOf(k), actNames)">{{ submissionCancelLabel(headOf(k)) }}</n-button>
                     <template v-if="submissionSentActs(headOf(k)).sentActs">
                         <n-button size="tiny" data-testid="submission-add-fda-number" :disabled="acts.busy.value"
                             @click="acts.addFdaNumber(headOf(k))">{{ fdaNumberActLabel(headOf(k)) }}</n-button>
@@ -249,29 +249,34 @@
                     <div class="record-sent-fields" data-testid="record-sent-fields">
                         <n-form-item label="Sent date">
                             <n-date-picker data-testid="record-sent-date" v-model:formatted-value="sentFields.sentDate" type="date"
-                                value-format="yyyy-MM-dd" placeholder="Sent date" />
+                                value-format="yyyy-MM-dd" placeholder="Sent date" @update:formatted-value="recordSentShown = true" />
                         </n-form-item>
                         <n-form-item label="Submission type">
                             <n-select data-testid="record-sent-type" v-model:value="sentFields.submissionType" :options="FDA_TYPE_OPTIONS"
-                                placeholder="Submission type" />
+                                placeholder="Submission type" @update:value="recordSentShown = true" @blur="recordSentShown = true" />
                         </n-form-item>
                         <div data-testid="record-sent-type-help" class="text-muted">{{ RECORD_SENT_TYPE_HELP }}</div>
                         <a v-if="recordSentTypeHelp" data-testid="record-sent-type-link" :href="recordSentTypeHelp.url" target="_blank"
                             rel="noopener noreferrer">{{ recordSentTypeHelp.text }}</a>
                         <n-form-item label="FDA number (optional)">
                             <n-input data-testid="record-sent-number" v-model:value="sentFields.fdaNumber" :maxlength="SUBMISSION_FDA_NUMBER_MAX"
-                                placeholder="FDA number (optional)" />
+                                placeholder="FDA number (optional)" @update:value="recordSentShown = true" />
                         </n-form-item>
                         <div v-if="recordSentNumberHelp(recordSentForm.head)" data-testid="record-sent-number-help" class="text-muted">{{ recordSentNumberHelp(recordSentForm.head) }}</div>
-                        <div v-if="recordSentError" data-testid="record-sent-problem" class="text-muted">{{ recordSentError }}</div>
+                        <div v-if="recordSentShownError" data-testid="record-sent-problem" class="text-muted" role="alert">{{ recordSentShownError }}</div>
                     </div>
                 </n-form>
+                <div data-testid="submission-record-sent-what-happens" class="record-sent-what-happens">
+                    <div class="narrative-heading">{{ RECORD_SENT_WHAT_HAPPENS_HEADING }}</div>
+                    <div v-for="(line, i) in recordSentConsequences(recordSentForm.head)" :key="i"
+                        data-testid="submission-record-sent-what-happens-line" class="text-muted">{{ line }}</div>
+                </div>
             </div>
             <template #footer>
                 <n-space justify="end">
                     <n-button data-testid="record-sent-cancel" :disabled="acts.busy.value" @click="closeSentForms">Cancel</n-button>
                     <n-button data-testid="record-sent-confirm" type="primary" :loading="acts.busy.value"
-                        :disabled="Boolean(recordSentError) || acts.busy.value" @click="confirmRecordSent">Record as sent</n-button>
+                        :disabled="acts.busy.value" @click="confirmRecordSent">Record as sent</n-button>
                 </n-space>
             </template>
         </n-modal>
@@ -350,6 +355,7 @@ import {
     CREATE_LIFECYCLE_REASON, DRAFT_REASON_LABEL, DRAFT_REASON_TEXT_LABEL, FDA_DECISION_LABELS, FDA_SUBMISSION_TYPE_HELP,
     FDA_SUBMISSION_TYPE_LABELS, FIRST_VERSION_REASON, RECORD_SENT_TYPE_HELP, SUBMISSION_FDA_NUMBER_MAX,
     SUBMISSION_REASON_MAX, TIMELINE_ENTRY_KIND_LABELS, canCreateSubmission, localDayOf, manifestDownloadRef, recordSentProblem,
+    RECORD_SENT_WHAT_HAPPENS_HEADING, recordSentConsequences, recordSentShownProblem, submissionCancelHint, submissionCancelLabel,
     recordSentVariables, recordSentNumberOf, recordSentNumberHelp, fdaNumberActLabel, submissionActorText, submissionLastActWord, submissionSentActs, submissionSentLine,
     submissionStateNote, submissionDateText, submissionStateTagType, submissionStateText, packageTimelineLines, submissionVersionRows,
     submissionVersionOptions, submissionNewerVersionText, submissionPartGroups, submissionPartsSummary,
@@ -642,6 +648,9 @@ const recordSentForm = ref<{ head: any, form: RecordSentForm } | null>(null)
 const timelineForm = ref<{ head: any, form: TimelineEntryForm } | null>(null)
 const withdrawForm = ref<{ head: any, form: WithdrawSentForm } | null>(null)
 const recordSentError = computed(() => recordSentForm.value ? recordSentProblem(recordSentForm.value.form) : null)
+// FDAW-402: the problem line shows after a field change, a blur of the type or a press of Record as sent, not on open
+const recordSentShown = ref(false)
+const recordSentShownError = computed(() => recordSentForm.value ? recordSentShownProblem(recordSentForm.value.form, recordSentShown.value) : null)
 // FDAW-172 3.3: the fields sit in n-form-item slots, which may render once more after the form closed; they bind
 // to a detached stand-in then, never to a null form
 const DETACHED_SENT = reactive<RecordSentForm>({ sentDate: null, submissionType: null, fdaNumber: '' })
@@ -655,6 +664,7 @@ const timelineError = computed(() => timelineForm.value ? timelineEntryProblem(t
 const withdrawError = computed(() => withdrawForm.value ? withdrawSentProblem(withdrawForm.value.form) : null)
 
 function openRecordSentForm (kind: string) {
+    recordSentShown.value = false
     recordSentForm.value = reactive({ head: headOf(kind), form: { sentDate: localDayOf(Date.now()), submissionType: null, fdaNumber: recordSentNumberOf(headOf(kind)) } })
 }
 
@@ -672,6 +682,7 @@ function moreSelected (kind: string, key: string) {
 
 function closeSentForms () {
     if (acts.busy.value) return
+    recordSentShown.value = false
     recordSentForm.value = null
     timelineForm.value = null
     withdrawForm.value = null
@@ -679,6 +690,7 @@ function closeSentForms () {
 
 async function confirmRecordSent () {
     const f = recordSentForm.value
+    recordSentShown.value = true
     if (!f || recordSentError.value || acts.busy.value) return
     if (await acts.recordSent(recordSentVariables(f.head, f.form)) && recordSentForm.value === f) recordSentForm.value = null
 }
@@ -1236,6 +1248,7 @@ defineExpose({ read })
 .narrative-line {
     margin-top: 8px;
 }
+.record-sent-what-happens { margin-top: 12px; }
 /* FDAW-172 T-1: the Record as sent and Change reason fields, spaced as n-space vertical (medium, 8px) without its item keys */
 .record-sent-fields, .draft-reason-edit-fields {
     display: flex;

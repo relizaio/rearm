@@ -513,6 +513,29 @@ export function recordSentProblem (f: RecordSentForm | null | undefined): string
     return fdaNumberError(f.fdaNumber, false)
 }
 
+/** FDAW-402: the Record as sent problem the form shows; null until a field was changed or Record was pressed. */
+export function recordSentShownProblem (f: RecordSentForm | null | undefined, shown: boolean): string | null {
+    return shown ? recordSentProblem(f) : null
+}
+
+export const RECORD_SENT_WHAT_HAPPENS_HEADING = 'What happens'
+
+/** FDAW-402 (from SubmissionService.commitRecordSent and the archive rule): what Record as sent changes, one line per entry. */
+export function recordSentConsequences (head: any): string[] {
+    const n = head?.latestVersion ?? ''
+    const m = head?.currentSentVersion
+    const lines = [
+        'v' + n + ' is marked Sent to FDA with this sent date and submission type, and with the FDA number if one is given. '
+            + 'Its files do not change: they were fixed when v' + n + ' was finalized.',
+        'This cannot be undone. v' + n + ' can no longer be cancelled, and its sent date and submission type cannot be changed. '
+            + 'Afterwards you can add or change the FDA number, add timeline entries, and record a withdrawal at FDA (More > Withdraw).',
+    ]
+    if (typeof m === 'number' && m !== head?.latestVersion) lines.push('v' + m + ', Sent now, becomes Amended by v' + n + '.')
+    lines.push('If v' + n + ' replaces a Sent version of another release, that version becomes Superseded.',
+        'The record of review of each version this changes will list the new act, so a zip of that version downloaded before then no longer counts for archiving.')
+    return lines
+}
+
 /** The Record as sent variables: the version shown (the head's latestVersion as read), a blank number as null. */
 export function recordSentVariables (head: any, f: RecordSentForm): Record<string, any> {
     return { submission: head?.uuid, version: head?.latestVersion, sentDate: f.sentDate, submissionType: f.submissionType,
@@ -831,13 +854,51 @@ export function submissionReleaseLabel (n: SubmissionNames | null | undefined): 
 }
 
 export function submissionCancelConfirm (head: any, n: SubmissionNames): SubmissionConfirm {
+    const v = head?.latestVersion ?? ''
+    const m = head?.currentSentVersion
     return {
-        titleText: 'Cancel submission?',
-        text: 'Cancels the ' + packageKindLabel(head?.kind) + ' submission of ' + submissionReleaseLabel(n) + ' at v'
-            + (head?.latestVersion ?? '') + '. Every version and document is kept; the version is marked cancelled, '
-            + 'and a new draft writes the next version.',
-        confirmButtonText: 'Cancel submission',
+        titleText: 'Cancel v' + v + '?',
+        text: 'Marks v' + v + ' of the ' + packageKindLabel(head?.kind) + ' submission of ' + submissionReleaseLabel(n)
+            + ' as Cancelled. Nothing is sent to FDA or withdrawn there, and no version or file is deleted. This cannot be '
+            + 'undone: v' + v + ' can no longer be recorded as sent; a draft finalized as v' + (Number(head?.latestVersion) + 1)
+            + ' can be sent instead. The record of review of v' + v + ' will list the cancellation, so a zip of v' + v
+            + ' downloaded before then no longer counts for archiving.'
+            + (typeof m === 'number' && m !== head?.latestVersion ? ' v' + m + ' stays Sent to FDA.' : ''),
+        confirmButtonText: 'Cancel v' + v,
     }
+}
+
+/** FDAW-402: the label of the red button on a Final head; it names the version the act cancels. */
+export function submissionCancelLabel (head: any): string {
+    return 'Cancel v' + (head?.latestVersion ?? '')
+}
+
+/** FDAW-402: the tooltip of the Cancel button. */
+export function submissionCancelHint (head: any): string {
+    return 'Marks v' + (head?.latestVersion ?? '') + ' Cancelled. Nothing is sent to FDA or withdrawn there.'
+}
+
+/** FDAW-402: the dialog's keep button. */
+export function submissionCancelKeepText (head: any): string {
+    return 'Keep v' + (head?.latestVersion ?? '')
+}
+
+export const SUBMISSION_CANCEL_CHANGED_TEXT = 'Nothing was cancelled: this submission changed since the page was read. Review it again.'
+
+/** FDAW-402 F-1: the head as re-read still shows what the Cancel dialog named: FINAL, same latest and Sent version. */
+export function submissionCancelStillNamed (shown: any, fresh: any): boolean {
+    return Boolean(shown && fresh) && fresh.uuid === shown.uuid && fresh.state === 'FINAL'
+        && fresh.latestVersion === shown.latestVersion
+        && (fresh.currentSentVersion ?? null) === (shown.currentSentVersion ?? null)
+}
+
+/** FDAW-402 F-1: the dialog after Cancel, from the server's answer; a warning when it cancelled another version. */
+export function submissionCancelledDialog (head: any, result: any): { titleText: string, text: string, icon: 'success' | 'warning' } {
+    const shown = head?.latestVersion
+    const done = result?.submission?.latestVersion ?? shown
+    if (done === shown) return { titleText: 'Submission', text: 'v' + (done ?? '') + ' cancelled.', icon: 'success' }
+    return { titleText: 'Submission', text: 'v' + done + ' cancelled, not v' + (shown ?? '') + ': v' + done
+        + ' was finalized after the check.', icon: 'warning' }
 }
 
 export const SUBMISSION_REASON_MAX = 2048

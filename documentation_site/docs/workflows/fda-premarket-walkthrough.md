@@ -47,7 +47,7 @@ On the version, **Download zip** gives the package as one zip. Its `internal/REA
 
 ## 9. Record as sent, and after
 
-**Record as sent** records the version you sent, with the sent date, the submission type and, if you have it, the FDA number; **Add FDA number** adds the number later. **Add timeline entry** records an AI request, a response sent or FDA's decision. To answer a request with a new version, start a new draft with the reason for it. **Cancel** (with a reason) turns a Final version Cancelled, and **More** > **Withdraw** records a withdrawal at FDA. See [Drafting, finalizing, sending, cancelling](./regulatory-packages#drafting-finalizing-sending-cancelling) and [Where they appear](./regulatory-packages#where-they-appear).
+**Record as sent** records the version you sent, with the sent date, the submission type and, if you have it, the FDA number; **Add FDA number** adds the number later. **Add timeline entry** records an AI request, a response sent or FDA's decision. To answer a request with a new version, start a new draft with the reason for it. **Cancel v&lt;n&gt;** (with a reason) turns the Final version Cancelled; it records nothing at FDA and cannot be undone. **More** > **Withdraw** records a withdrawal of the Sent version at FDA. Record as sent cannot be undone either; its form says what changes. See [Drafting, finalizing, sending, cancelling](./regulatory-packages#drafting-finalizing-sending-cancelling) and [Where they appear](./regulatory-packages#where-they-appear).
 
 ## 10. Share with customers on TEA
 

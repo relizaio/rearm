@@ -12,7 +12,7 @@ Everything below is on the release page, tab **BOM Components**, sub-tab **SBOM 
 
 An attestation belongs to the component (its canonical purl) in the organization, not to one release: it shows on every release that holds the component. So writing one needs organization write access (READ_WRITE or ADMIN on the organization). The controls show to anyone with write access on the release's component, and with component write but without organization write:
 
-- **Attest all shown**, the **Support** and **Supplier** halves of **Bulk support assessment**, and the vendored components' **Describe**, **Attest** and **Remove description** are disabled, with a sentence that says the action "changes organization-wide data and needs organization write access, which an organization administrator grants in Organization Settings > Users";
+- **Attest all shown**, the **Support** and **Supplier** halves of the bulk dialog, and the vendored components' **Describe**, **Attest** and **Remove description** are disabled, with a sentence that says the action "changes organization-wide data and needs organization write access, which an organization administrator grants in Organization Settings > Users";
 - **Supplier and licence** opens read-only, with the same sentence;
 - **Attest** on a component is not disabled: the form opens, and **Save** is refused by the server.
 
@@ -36,14 +36,14 @@ Support information reaches an exported SBOM only while **Support disclosure exp
 
 ## Attest many components
 
-Two buttons above the list open **Bulk support assessment**:
+Two buttons above the list open the bulk dialog:
 
 - **Attest all shown**, shown while the filter is **Not disclosed**;
 - **Bulk assessment**, always.
 
 Both need write access on the release's component, and show only in the List view. While a group from the Gaps view is shown, they cover only that group's components, and the confirmation names the group.
 
-The dialog has three halves: **Support**, **Missing hashes** (see [Hash justifications](#hash-justifications)) and **Supplier**. In the Support half:
+The dialog has three halves: **Support**, **Missing hashes** (see [Hash justifications](#hash-justifications)) and **Supplier**. Its title follows the half: **Bulk support assessment**, **Justify missing hashes** or **Assign suppliers**. In the Support half:
 
 - **Components**: **Shown components** (the components the current filter, search and Gaps group show), **By ecosystem** (a purl type, for example `npm`) or **By namespace** (a purl type and namespace).
 - **Scope**, for the two selector forms: **This release**, or **Whole organization (across the organization, every product)**.
@@ -59,15 +59,15 @@ The **Supplier** half writes one supplier, by ecosystem or namespace, to every m
 
 Components classified Dev are counted on their own line. They are out of the SBOM of TEA publications and FDA packages whatever the request asks, and out of the release SBOM export unless that export includes components classified Dev; the VDR (also a package's VDR part) and the single-artifact download list them. If ReARM cannot read the classifications, nothing is left out and the server logs an error.
 
-**Show components** opens the List view with only that group's components, clears the search, and sets the filter to **Not disclosed** for a group without a support assessment (so **Attest all shown** covers exactly the group) and to **All components** otherwise. **Bulk assessment** and **Set supplier for this release** open Bulk support assessment with the group's ecosystem or namespace filled in. **Make a rule** opens Organization Settings, tab SBOM Rules, with a new rule's matcher filled in. These three need organization write; Show components needs only read access to the release.
+**Show components** opens the List view with only that group's components, clears the search, and sets the filter to **Not disclosed** for a group without a support assessment (so **Attest all shown** covers exactly the group) and to **All components** otherwise. **Bulk assessment** and **Set supplier for this release** open the bulk dialog with the group's ecosystem or namespace filled in. **Make a rule** opens Organization Settings, tab SBOM Rules, with a new rule's matcher filled in. These three need organization write; Show components needs only read access to the release.
 
 The supplier tab counts suppliers held in ReARM, not suppliers in the SBOM: ReARM does not record which components the uploaded SBOM names a supplier for. A supplier entered in ReARM, one by one or by the Supplier half, replaces the SBOM's; a rule's supplier is used only where the SBOM names none. The FDA package's supplier name check counts the suppliers the SBOM itself names.
 
-On a draft's readiness, **Assess support** (or **Open**) on the level of support row opens the Gaps view at Support assessment, and on the end-of-support date row at End of support. On the support claims row it opens Bulk support assessment, as before.
+On a draft's readiness, **Assess support** (or **Open**) on the level of support row opens the Gaps view at Support assessment, and on the end-of-support date row at End of support. On the support claims row it opens the bulk dialog on its Support half, as before.
 
 ## Supplier and licence of one component
 
-**Supplier and licence** in the Actions column sets a component's **Third-party supplier** and **Third-party licence (SPDX expression)**. ReARM stores them as an overlay. A supplier or licence you save replaces the uploaded or enriched SBOM's value in every document ReARM produces: the merged SBOM export (JSON, CSV and Excel), the vulnerability report (VDR), TEA and the FDA package. CSV and Excel have no supplier column, so there only the licence column shows your value. The supplier is written with its name only; a url or contact the SBOM gave for another supplier is dropped. A supplier written by the **Supplier** half of **Bulk support assessment** counts as yours. A supplier that comes from an overlay rule is used only where the SBOM states no supplier. Below each field, **In this release's SBOM** shows what the release's own merged SBOM states for the component before your value applies, or "none". The raw SBOM download stays as uploaded, and Dependency-Track keeps reading the uploaded licence. The **Reason (audit only, never exported)** is not exported.
+**Supplier and licence** in the Actions column sets a component's **Third-party supplier** and **Third-party licence (SPDX expression)**. ReARM stores them as an overlay. A supplier or licence you save replaces the uploaded or enriched SBOM's value in every document ReARM produces: the merged SBOM export (JSON, CSV and Excel), the vulnerability report (VDR), TEA and the FDA package. CSV and Excel have no supplier column, so there only the licence column shows your value. The supplier is written with its name only; a url or contact the SBOM gave for another supplier is dropped. A supplier written by the **Supplier** half of the bulk dialog counts as yours. A supplier that comes from an overlay rule is used only where the SBOM states no supplier. Below each field, **In this release's SBOM** shows what the release's own merged SBOM states for the component before your value applies, or "none". The raw SBOM download stays as uploaded, and Dependency-Track keeps reading the uploaded licence. The **Reason (audit only, never exported)** is not exported.
 
 ## Vendored components
 
@@ -86,12 +86,12 @@ An overlay rule writes a value to every component that matches it, now and when 
 - `createSbomOverlayRule(orgUuid, rule)`, `updateSbomOverlayRule(ruleUuid, version, rule)` and `setSbomOverlayRuleStatus(ruleUuid, version, status)` (`ACTIVE` or `DISABLED`) need organization write; `sbomOverlayRules(orgUuid)` lists them with organization read. A rule is never deleted, only disabled.
 - A rule's `field` is `SUPPLIER` (it sets `supplier`), `CLASSIFICATION` (it sets `classification`, `DEV` or `RUNTIME`) or `SUPPORT` (it sets `levelOfSupport`, with `justification` required for `NO_LONGER_MAINTAINED` and `ABANDONED`, and an optional `endOfSupportUnknown`). The field cannot change after the rule is created.
 - The `matcher` selects components by exact equality on the stored purl, every version: `TYPE` (the purl type), `NAMESPACE` (type and namespace) or `NAME` (type, optional namespace, and name). When rules disagree, the higher `priority` wins, then the more specific matcher.
-- A rule is applied to matching components within about a minute. Use a SUPPLIER rule for a supplier across the organization; its supplier fills only components whose SBOM states none. The supplier sweep selects components in one release and writes a person's supplier on each of them for the whole organization, replacing the SBOM's. A supplier that a person entered outranks a rule's, field by field. The **Supplier** half of **Bulk support assessment** skips components that have a supplier from a rule. A support rule never overwrites an attestation a person recorded: it writes only components whose support row it owns.
+- A rule is applied to matching components within about a minute. Use a SUPPLIER rule for a supplier across the organization; its supplier fills only components whose SBOM states none. The supplier sweep selects components in one release and writes a person's supplier on each of them for the whole organization, replacing the SBOM's. A supplier that a person entered outranks a rule's, field by field. The **Supplier** half of the bulk dialog skips components that have a supplier from a rule. A support rule never overwrites an attestation a person recorded: it writes only components whose support row it owns.
 - A component classified DEV, by a person on the component or by a CLASSIFICATION rule, is left out of the release SBOM ReARM merges: the SBOM export in every media type unless the export includes such components (Include components classified Dev), and the SBOM of TEA publications and regulatory packages. The VDR, also a regulatory package's VDR part, and a single artifact's download still list it. If ReARM cannot read the classifications, nothing is left out and the server logs an error. A classification a person enters outranks a rule's.
 
 ## Hash justifications
 
-Some components of an SBOM have no hash. A hash justification records why. The **Missing hashes** half of **Bulk support assessment** writes them. It is offered to anyone with write access on the release's component; organization write is not needed.
+Some components of an SBOM have no hash. A hash justification records why. The **Missing hashes** half of the bulk dialog, titled **Justify missing hashes**, writes them. It lists the components of the release SBOM as the Component Hash check counts them: the release itself (the SBOM's `metadata.component`) is not listed. It is offered to anyone with write access on the release's component; organization write is not needed.
 
 - **Release SBOM**: the release SBOM to justify.
 - **Components**: **Shown** (tick components in the list, or **Select all shown**), **By ecosystem** or **By namespace**.
@@ -99,4 +99,4 @@ Some components of an SBOM have no hash. A hash justification records why. The *
 - **Explanation (printed in the FDA package's missing-information document; required for Other)**.
 - **Reason for this change (audit only, never printed; required to clear)**.
 
-**Count matches** shows how many components without a hash match; **Justify** records the justification. **Clear** beside a justified component removes it, with a reason. With support disclosure export on, an SBOM export of the release writes the reason code as the property `reliza:support:justifiedUnknown:hash` on each such component. The [FDA checker rules](./fda-checker-rules) accept that property for the Component Hash check, and in ReARM Pro the [missing-information justification](./regulatory-packages#the-missing-information-justification) of an FDA premarket package prints the Explanation.
+**Count matches** shows how many components without a hash match; **Justify** records the justification and shows what it wrote and how many of the components without a hash are now justified; **Justify more** goes back to the form. **Clear** beside a justified component removes it, with a reason. With support disclosure export on, an SBOM export of the release writes the reason code as the property `reliza:support:justifiedUnknown:hash` on each such component. The [FDA checker rules](./fda-checker-rules) accept that property for the Component Hash check, and in ReARM Pro the [missing-information justification](./regulatory-packages#the-missing-information-justification) of an FDA premarket package prints the Explanation.
