@@ -31,7 +31,7 @@ vi.mock('@/utils/artifactDownload', async (importOriginal) => ({
 
 const { default: Panel } = await import('./ReleaseSubmissionsPanel.vue')
 const { artifactDownloadUrl } = await import('@/utils/artifactDownload')
-const { recordSentConsequences, SUBMISSION_CANCEL_CHANGED_TEXT } = await import('@/utils/submissions')
+const { recordSentConsequences, submissionDateText, SUBMISSION_CANCEL_CHANGED_TEXT } = await import('@/utils/submissions')
 const { expectSwept } = await import('@/utils/__fixtures__/fdaSweep')
 const { REASON_FIXED_START_NOTE } = await import('@/utils/submissions')
 const { NARRATIVE_RELEASE_SCOPE, ORG_NARRATIVE_WHERE_ADMIN } = await import('@/utils/submissionNarrative')
@@ -1101,6 +1101,17 @@ describe('ReleaseSubmissionsPanel: the draft (FDAW-32 row 6)', () => {
         const old = await mountPanel({ kinds: ['FDA_PREMARKET'] })
         expect(old.find('[data-testid="submission-head-FDA_PREMARKET"]').text()).toContain('Last act on')
         old.unmount()
+    })
+
+    it('(j2) FDAW-367: the head line names the version of a last act that is not the latest', async () => {
+        install({ SubmissionsOfRelease: { data: { submissionsOfRelease: [{ ...FINAL_S1,
+            latestVersion: 2, lastAct: { kind: 'WITHDRAW', actedAt: '2026-12-18T10:46:22.123Z', actorName: 'Ann' }, lastActDate: '2026-12-18T10:46:22.123Z', lastActByName: 'Ann',
+            acts: [ { kind: 'RECORD_SENT', cause: 'USER', version: 1, actedAt: '2026-11-15T09:00:00Z' }, { kind: 'FINALIZE', cause: 'USER', version: 2, actedAt: '2026-12-01T09:00:00Z' }, { kind: 'WITHDRAW', cause: 'USER', version: 1, actedAt: '2026-12-18T10:46:22.123Z' } ] }] } } })
+        const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
+        const text = w.find('[data-testid="submission-head-FDA_PREMARKET"]').text()
+        expect(text).toContain('Withdrawn (v1) on ' + submissionDateText('2026-12-18T10:46:22.123Z'))
+        expect(text).not.toContain('v2 Withdrawn')
+        w.unmount()
     })
 
     it('(k) Cancel sends cancelSubmission with the reason; dismissed, nothing', async () => {

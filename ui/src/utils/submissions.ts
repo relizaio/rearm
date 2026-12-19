@@ -112,10 +112,29 @@ export function submissionDateText (d: string | null | undefined): string {
     return documentInstantText(d)
 }
 
-/** The head line's word for the last act (FDAW-32 3.3): from lastAct.kind; `Last act` for a head stored before Finalize. */
+/**
+ * The version of the head's last act (FDAW-367): the newest act of head.acts with lastAct's kind, cause USER and the
+ * same instant, compared in milliseconds; null when lastAct has no readable instant or no act matches.
+ */
+function lastActVersion (head: any): number | null {
+    const last = head?.lastAct
+    const at = Date.parse(last?.actedAt ?? '')
+    if (!last?.kind || Number.isNaN(at)) return null
+    const acts = (head?.acts ?? []).filter((a: any) => a?.kind === last.kind && a?.cause === 'USER'
+        && Date.parse(a?.actedAt ?? '') === at)
+    const a = acts.length ? acts[acts.length - 1] : null
+    return Number.isInteger(a?.version) ? a.version : null
+}
+
+/**
+ * The head line's word for the last act (FDAW-32 3.3): from lastAct.kind; `Last act` for a head stored before Finalize.
+ * FDAW-367: an act on a version other than latestVersion names it, `Withdrawn (v1)`.
+ */
 export function submissionLastActWord (head: any): string {
     const kind = head?.lastAct?.kind
-    return kind ? labelOf(SUBMISSION_ACT_KIND_LABELS, kind) : 'Last act'
+    if (!kind) return 'Last act'
+    const v = lastActVersion(head)
+    return labelOf(SUBMISSION_ACT_KIND_LABELS, kind) + (v != null && v !== head?.latestVersion ? ' (v' + v + ')' : '')
 }
 
 /** The head's newest version: `latest` when read, else the entry of `versions` at latestVersion. */
