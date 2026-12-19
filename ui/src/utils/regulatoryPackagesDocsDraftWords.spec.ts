@@ -11,6 +11,8 @@ describe('the draft words in the docs (FDAW-403)', () => {
         for (const t of ['Start or open a draft on the release page', 'No version written yet', 'an **Open** link', 'have no Open link',
             'internal/zip-index_DRAFT.json']) expect(page, t).toContain(t)
         for (const t of ['"Draft on the release page"', 'a **Review** link']) expect(page, t).not.toContain(t)
+        // Design 3.7, the zip note's docs half (tester T-1, round 2): the contents list vs the draft zip
+        expect(page).toContain('The contents list the files the draft built; the aggregate SBOM it pins and any attached document it references are in the draft zip, not in this list.')
     })
     it('sbom-support-attestation.md', () => {
         const page = doc('sbom-support-attestation.md')
