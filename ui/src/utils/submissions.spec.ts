@@ -755,6 +755,22 @@ describe('the package page (FDAW-24 row 10)', () => {
             expect(detail({ ...CONFIRM, capacity: 'SECOND_CONFIRMER' })).toBe('')
         })
 
+        it('FDAW-366: a MIGRATED act reads its version as the detail, names no one even with an actor on the row, and never reads a capacity', () => {
+            const mig = { uuid: 'm1', kind: 'MIGRATED', cause: 'MIGRATION', version: 3, actedAt: '2026-11-06T10:00:00Z',
+                actor: 'u1', actorName: 'Ann' }
+            const [line] = M.packageTimelineLines({ acts: [mig] }, [])
+            expect(line.label).toBe('Migrated')
+            expect(line.details).toBe('v3')
+            expect(line.by).toBe('')
+            expect(line.actor).toBeNull()
+            // positive control: the same row as a USER act names Ann, so the two lines above pin the cause rule
+            const [asUser] = M.packageTimelineLines({ acts: [{ ...mig, cause: 'USER' }] }, [])
+            expect(asUser.by).toBe('Ann')
+            expect(asUser.actor).toBe('u1')
+            expect(asUser.details).toBe('v3')
+            expect(M.packageTimelineLines({ acts: [{ ...mig, version: null }] }, [])[0].details).toBe('')
+            expect(M.packageTimelineLines({ acts: [{ ...mig, capacity: 'SECOND_CONFIRMER' }] }, [])[0].details).toBe('v3')
+        })
         it('a discarded first draft (no head) gives its lines with the suffix; a first confirmation has no detail', () => {
             const lines = M.packageTimelineLines(null, [{ draft: D_GONE, kind: 'FDA_PREMARKET',
                 acts: [START, { ...CONFIRM, capacity: 'AUTHOR' }, DISCARD] }])
