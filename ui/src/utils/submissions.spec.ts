@@ -13,7 +13,9 @@ const {
     submissionActorText, submissionProfileLabel, submissionInStateFilter,
     SUBMISSION_FILTERED_OUT_TEXT, submissionRefLabel, submissionWrittenText, CREATE_LIFECYCLE_REASON,
     SUBMISSION_ACT_KIND_LABELS, DOCUMENTATION_LEVEL_LABELS, DOCUMENTATION_LEVEL_NOT_STATED, NEW_VERSION_REASON_LABELS, DRAFT_STATE_LABELS, DRAFT_JOB_STATE_LABELS,
-    submissionLastActWord, submissionCancelConfirm, submissionReleaseLabel, releasePackageRoute,
+    submissionLastActWord, submissionCancelConfirm, submissionCancelLabel, submissionCancelHint, submissionCancelKeepText,
+    SUBMISSION_CANCEL_CHANGED_TEXT, submissionCancelStillNamed, submissionCancelledDialog, recordSentShownProblem,
+    recordSentConsequences, RECORD_SENT_WHAT_HAPPENS_HEADING, submissionReleaseLabel, releasePackageRoute,
     recordSentNumberOf, recordSentNumberHelp, fdaNumberActLabel, zipLeafName,
 } = await import('./submissions')
 const submissionsModule = await import('./submissions')
@@ -445,11 +447,17 @@ describe('the draft flow words (FDAW-32 row 3)', () => {
     })
 
     it('(d) submissionCancelConfirm and submissionReleaseLabel, names on one line', () => {
-        expect(submissionCancelConfirm({ kind: 'FDA_PREMARKET', latestVersion: 2 }, NAMES)).toEqual({ titleText: 'Cancel submission?',
-            text: 'Cancels the FDA premarket submission of Pump 1.2.0 at v2. Every version and document is kept; the version is '
-                + 'marked cancelled, and a new draft writes the next version.', confirmButtonText: 'Cancel submission' })
-        expect(submissionCancelConfirm({ kind: 'FDA_PREMARKET', latestVersion: 2 }, BAD).text)
-            .toMatch(/^Cancels the FDA premarket submission of Pu mp 1\.2\.0 at v2\./)
+        const base = 'Marks v2 of the FDA premarket submission of Pump 1.2.0 as Cancelled. Nothing is sent to FDA or withdrawn there, '
+            + 'and no version or file is deleted. This cannot be undone: v2 can no longer be recorded as sent; a draft finalized '
+            + 'as v3 can be sent instead. The record of review of v2 will list the cancellation, so a zip of v2 downloaded '
+            + 'before then no longer counts for archiving.'
+        const head = { kind: 'FDA_PREMARKET', latestVersion: 2 }
+        expect(submissionCancelConfirm(head, NAMES)).toEqual({ titleText: 'Cancel v2?', text: base, confirmButtonText: 'Cancel v2' })
+        expect(submissionCancelConfirm({ ...head, currentSentVersion: 1 }, NAMES).text).toBe(base + ' v1 stays Sent to FDA.')
+        expect(submissionCancelConfirm({ ...head, currentSentVersion: 2 }, NAMES).text).toBe(base)
+        expect(submissionCancelConfirm(head, BAD).text)
+            .toMatch(/^Marks v2 of the FDA premarket submission of Pu mp 1\.2\.0 as Cancelled\./)
+        expect(submissionCancelConfirm(head, NAMES).text).not.toContain('every version and document is kept')
         expect(submissionReleaseLabel({ componentName: null, releaseVersion: '1.2.0' })).toBe('1.2.0')
     })
 
@@ -868,5 +876,60 @@ describe('FDAW-398: one time format', () => {
         const note = submissionStateNote({ state: 'CANCELLED', acts: [
             { kind: 'CANCEL', actedAt: '2026-10-03T00:00:00Z', actorName: 'Bob', reasonText: 'newest' }] })
         expect(note!.lead).toBe('Cancelled on 2026-10-03 00:00 UTC by Bob:')
+    })
+})
+
+describe('FDAW-402', () => {
+    it('the Cancel label, hint, keep text and changed text', () => {
+        expect(submissionCancelLabel({ latestVersion: 2 })).toBe('Cancel v2')
+        expect(submissionCancelHint({ latestVersion: 2 })).toBe('Marks v2 Cancelled. Nothing is sent to FDA or withdrawn there.')
+        expect(submissionCancelKeepText({ latestVersion: 2 })).toBe('Keep v2')
+        expect(SUBMISSION_CANCEL_CHANGED_TEXT).toBe('Nothing was cancelled: this submission changed since the page was read. Review it again.')
+    })
+
+    it('recordSentShownProblem holds the problem back until shown', () => {
+        const f = { sentDate: '2026-11-14', submissionType: null, fdaNumber: '' }
+        expect(recordSentShownProblem(f, false)).toBeNull()
+        expect(recordSentShownProblem(f, true)).toBe('A submission type is required')
+        expect(recordSentShownProblem({ ...f, submissionType: 'PMA' } as any, true)).toBeNull()
+    })
+
+    it('(c) recordSentConsequences', () => {
+        const l1 = 'v2 is marked Sent to FDA with this sent date and submission type, and with the FDA number if one is given. '
+            + 'Its files do not change: they were fixed when v2 was finalized.'
+        const l2 = 'This cannot be undone. v2 can no longer be cancelled, and its sent date and submission type cannot be changed. '
+            + 'Afterwards you can add or change the FDA number, add timeline entries, and record a withdrawal at FDA (More > Withdraw).'
+        const l3 = 'v1, Sent now, becomes Amended by v2.'
+        const l4 = 'If v2 replaces a Sent version of another release, that version becomes Superseded.'
+        const l5 = 'The record of review of each version this changes will list the new act, so a zip of that version downloaded '
+            + 'before then no longer counts for archiving.'
+        expect(recordSentConsequences({ latestVersion: 2 })).toEqual([l1, l2, l4, l5])
+        expect(recordSentConsequences({ latestVersion: 2, currentSentVersion: 1 })).toEqual([l1, l2, l3, l4, l5])
+        expect(recordSentConsequences({ latestVersion: 2, currentSentVersion: 2 })).toEqual([l1, l2, l4, l5])
+        for (const h of [{ latestVersion: 2 }, { latestVersion: 2, currentSentVersion: 1 }]) {
+            for (const l of recordSentConsequences(h)) expect(l).not.toContain('documents do not change')
+        }
+        expect(RECORD_SENT_WHAT_HAPPENS_HEADING).toBe('What happens')
+    })
+
+    it('(d) submissionCancelStillNamed', () => {
+        const SHOWN = { uuid: 's1', state: 'FINAL', latestVersion: 2, currentSentVersion: 1 }
+        expect(submissionCancelStillNamed(SHOWN, { ...SHOWN })).toBe(true)
+        expect(submissionCancelStillNamed({ uuid: 's1', state: 'FINAL', latestVersion: 2 },
+            { uuid: 's1', state: 'FINAL', latestVersion: 2, currentSentVersion: null })).toBe(true)
+        expect(submissionCancelStillNamed({ uuid: 's1', state: 'FINAL', latestVersion: 2, currentSentVersion: null },
+            { uuid: 's1', state: 'FINAL', latestVersion: 2 })).toBe(true)
+        for (const change of [{ latestVersion: 3 }, { state: 'SENT' }, { state: 'CANCELLED' }, { currentSentVersion: null }, { uuid: 's2' }]) {
+            expect(submissionCancelStillNamed(SHOWN, { ...SHOWN, ...change }), JSON.stringify(change)).toBe(false)
+        }
+        expect(submissionCancelStillNamed(SHOWN, undefined)).toBe(false)
+    })
+
+    it('(e) submissionCancelledDialog', () => {
+        const ok = { titleText: 'Submission', text: 'v2 cancelled.', icon: 'success' }
+        expect(submissionCancelledDialog({ latestVersion: 2 }, { submission: { latestVersion: 2 } })).toEqual(ok)
+        expect(submissionCancelledDialog({ latestVersion: 2 }, {})).toEqual(ok)
+        expect(submissionCancelledDialog({ latestVersion: 2 }, { submission: { latestVersion: 3 } })).toEqual({ titleText: 'Submission',
+            text: 'v3 cancelled, not v2: v3 was finalized after the check.', icon: 'warning' })
     })
 })
