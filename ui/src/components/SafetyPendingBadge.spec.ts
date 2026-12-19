@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 //
-// The pending badge beside the release's "Safety Context" tab label: pending and downgrade counts of
+// The pending badge beside the release's "BOM Components" tab label: pending and downgrade counts of
 // the release summary, nothing for a reader without Finding Analysis read or on any error.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'

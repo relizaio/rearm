@@ -22,7 +22,7 @@ import { NTag, NTooltip } from 'naive-ui'
 import graphqlClient from '@/utils/graphql'
 import { GET_SAFETY_RELEASE_SUMMARY, pendingBadge } from '@/graphql/safetyContext'
 
-// Pending safety proposals of a release, beside the Safety Context tab label. Shows nothing while
+// Pending safety proposals of a release, beside the BOM Components tab label. Shows nothing while
 // loading, on an error, or for a caller without Finding Analysis read on the release.
 const props = defineProps<{ orgUuid: string, releaseUuid: string, refreshKey?: number }>()
 
