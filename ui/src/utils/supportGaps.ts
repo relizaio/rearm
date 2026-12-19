@@ -209,8 +209,12 @@ export function devLine (d: number): string {
 }
 
 export function withdrawnLine (w: number): string {
+    const it = w === 1 ? 'it' : 'them'
     return `${n(w, 'component holds', 'components hold')} an end of support on a withdrawn assessment. A bulk`
-        + ' assessment skips them; edit each one.'
+        + ` assessment that records only a justified unknown skips ${it}. Any other bulk assessment attests ${it} again`
+        + ` as a whole: what ${w === 1 ? 'it' : 'they'} held becomes current again, except what the assessment gives,`
+        + ` and one that gives a justified unknown fails on ${w === 1 ? 'it if it holds' : 'each that holds'} a date.`
+        + ` To change ${w === 1 ? 'it' : 'one'} alone, edit it.`
 }
 
 /**
