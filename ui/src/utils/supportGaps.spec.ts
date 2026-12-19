@@ -108,8 +108,14 @@ describe('source and missing labels', () => {
     })
 
     it('withdrawn and truncation lines', () => {
-        expect(withdrawnLine(2)).toBe('2 components hold an end of support on a withdrawn assessment. A bulk'
-            + ' assessment skips them; edit each one.')
+        expect(withdrawnLine(2)).toBe('2 components hold an end of support on a withdrawn assessment. A bulk assessment that records'
+            + ' only a justified unknown skips them. Any other bulk assessment attests them again as a whole:'
+            + ' what they held becomes current again, except what the assessment gives, and one that gives a'
+            + ' justified unknown fails on each that holds a date. To change one alone, edit it.')
+        expect(withdrawnLine(1)).toBe('1 component holds an end of support on a withdrawn assessment. A bulk assessment that records'
+            + ' only a justified unknown skips it. Any other bulk assessment attests it again as a whole: what'
+            + ' it held becomes current again, except what the assessment gives, and one that gives a justified'
+            + ' unknown fails on it if it holds a date. To change it alone, edit it.')
         expect(truncationLine(summary('SUPPORT_DATA'))).toBeNull()
         expect(truncationLine(summary('SUPPORT_DATA', { missingByNamespaceTruncated: true, missingByNamespaceRest: 41,
             missingByNamespaceRestGroups: 9 }))).toBe('and 41 more components in 9 more namespaces; show an ecosystem'
