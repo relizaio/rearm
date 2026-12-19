@@ -134,7 +134,7 @@ describe('the release tab regroup (SAFE-74)', () => {
         expect(outerTag).toContain('type="segment"')
         const css = scopedStyle.replace(/\s+/g, ' ')
         expect(css).toContain('.release-tabs > :deep(.n-tabs-nav) { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; }')
-        expect(css).toContain('.release-tabs > :deep(.n-tabs-nav > .n-tabs-rail) { flex: 0 0 auto; width: max-content; min-width: 100%; }')
+        expect(css).toContain('.release-tabs > :deep(.n-tabs-nav > .n-tabs-rail) { flex: 0 0 auto; width: max-content; min-width: 100%; box-sizing: border-box; }')
         expect(script).toContain("watch(activeTab, (tab) => revealTabInStrip(releaseTabsRef.value?.$el, tab), { flush: 'post' })")
         expect(source).not.toContain('scrollIntoView')
     })

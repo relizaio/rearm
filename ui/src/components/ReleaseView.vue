@@ -10634,7 +10634,8 @@ async function handleTabSwitch(tabName: string) {
     
 <style scoped lang="scss">
 // SAFE-74 d7: a segment n-tabs has no scroll container of its own; the outer strip scrolls sideways in its nav when
-// its tabs are wider than the page, and fills the width as before when they fit.
+// its tabs are wider than the page, and fills the width as before when they fit. The rail has 3px side padding in
+// naive's content box, so border-box keeps min-width: 100% inside the nav (else it overflows by 6px).
 .release-tabs > :deep(.n-tabs-nav) {
     overflow-x: auto;
     overflow-y: hidden;
@@ -10644,6 +10645,7 @@ async function handleTabSwitch(tabName: string) {
     flex: 0 0 auto;
     width: max-content;
     min-width: 100%;
+    box-sizing: border-box;
 }
 // FDAW-170: the bulk modal footer; gap 8px 12px is n-space's medium gap (naive-ui 2.45.3), so the spacing is unchanged.
 .bulk-modal-footer {
