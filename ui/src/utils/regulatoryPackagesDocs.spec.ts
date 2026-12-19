@@ -420,6 +420,14 @@ describe('documentation: texts made true again (FDAW-334)', () => {
         expect(walkthrough).not.toContain('turns that Final version')
         expect(walkthrough).not.toContain('Cancel v<n>')
     })
+
+    it('FDAW-367: the product tab line says the last act names its version, placeholders escaped', () => {
+        const s = section(page, '### Where they appear')
+        expect(s).toContain('The last act reads "&lt;act&gt; on &lt;time&gt;" on this tab and "&lt;act&gt; on &lt;time&gt; by &lt;name&gt;" on the release page')
+        expect(s).toContain('for example "Withdrawn (v1) on 2026-12-18 10:46 UTC" next to v2 when v1 was withdrawn while v2 is Final.')
+        // VitePress compiles markdown as a Vue template: a raw <act> is an unclosed element and breaks docs:build
+        for (const raw of ['<act>', '<time>', '<name>']) expect(s, raw).not.toContain(raw)
+    })
 })
 
 describe('documentation: the draft banner bullet (FDAW-401)', () => {

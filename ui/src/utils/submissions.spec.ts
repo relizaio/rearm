@@ -446,6 +446,34 @@ describe('the draft flow words (FDAW-32 row 3)', () => {
         expect(submissionLastActWord({ lastAct: { kind: 'SOMETHING_NEW' } })).toBe('Something new')
     })
 
+    it('(c2) FDAW-367: the last act names its version when it is not the latest', () => {
+        const T = '2026-12-18T10:46:22.123Z'
+        const acts = (kind: string, extra: any = {}) => [
+            { kind: 'RECORD_SENT', cause: 'USER', version: 1, actedAt: '2026-11-15T09:00:00Z' },
+            { kind: 'FINALIZE', cause: 'USER', version: 2, actedAt: '2026-12-01T09:00:00Z' },
+            { kind, cause: 'USER', version: 1, actedAt: T, ...extra }]
+        const head = (kind: string, extra: any = {}, over: any = {}) =>
+            ({ latestVersion: 2, lastAct: { kind, actedAt: T }, acts: acts(kind, extra), ...over })
+        expect(submissionLastActWord(head('WITHDRAW'))).toBe('Withdrawn (v1)')
+        expect(submissionLastActWord(head('FDA_NUMBER_ADDED'))).toBe('FDA number added (v1)')
+        expect(submissionLastActWord(head('TIMELINE_ENTRY'))).toBe('Timeline entry (v1)')
+        // an act on the latest version names none
+        expect(submissionLastActWord({ ...head('FINALIZE'), lastAct: { kind: 'FINALIZE', actedAt: '2026-12-01T09:00:00Z' } })).toBe('Finalized')
+        // microseconds on the act against milliseconds on lastAct still match
+        expect(submissionLastActWord(head('WITHDRAW', { actedAt: '2026-12-18T10:46:22.123456Z' }))).toBe('Withdrawn (v1)')
+        // no match: other instant, no acts, SYSTEM cause, null version
+        expect(submissionLastActWord(head('WITHDRAW', { actedAt: '2026-12-18T10:46:23Z' }))).toBe('Withdrawn')
+        expect(submissionLastActWord(head('WITHDRAW', {}, { acts: undefined }))).toBe('Withdrawn')
+        expect(submissionLastActWord(head('WITHDRAW', { cause: 'SYSTEM' }))).toBe('Withdrawn')
+        expect(submissionLastActWord(head('WITHDRAW', { version: null }))).toBe('Withdrawn')
+        // two acts at the same instant: the newest in served order wins
+        expect(submissionLastActWord({ latestVersion: 4, lastAct: { kind: 'WITHDRAW', actedAt: T }, acts: [
+            { kind: 'WITHDRAW', cause: 'USER', version: 1, actedAt: T },
+            { kind: 'WITHDRAW', cause: 'USER', version: 3, actedAt: T }] })).toBe('Withdrawn (v3)')
+        // an unreadable instant
+        expect(submissionLastActWord(head('WITHDRAW', {}, { lastAct: { kind: 'WITHDRAW', actedAt: 'garbage' } }))).toBe('Withdrawn')
+    })
+
     it('(d) submissionCancelConfirm and submissionReleaseLabel, names on one line', () => {
         const base = 'Marks v2 of the FDA premarket submission of Pump 1.2.0 as Cancelled. Nothing is sent to FDA or withdrawn there, '
             + 'and no version or file is deleted. This cannot be undone: v2 can no longer be recorded as sent; a draft finalized '
@@ -755,6 +783,22 @@ describe('the package page (FDAW-24 row 10)', () => {
             expect(detail({ ...CONFIRM, capacity: 'SECOND_CONFIRMER' })).toBe('')
         })
 
+        it('FDAW-366: a MIGRATED act reads its version as the detail, names no one even with an actor on the row, and never reads a capacity', () => {
+            const mig = { uuid: 'm1', kind: 'MIGRATED', cause: 'MIGRATION', version: 3, actedAt: '2026-11-06T10:00:00Z',
+                actor: 'u1', actorName: 'Ann' }
+            const [line] = M.packageTimelineLines({ acts: [mig] }, [])
+            expect(line.label).toBe('Migrated')
+            expect(line.details).toBe('v3')
+            expect(line.by).toBe('')
+            expect(line.actor).toBeNull()
+            // positive control: the same row as a USER act names Ann, so the two lines above pin the cause rule
+            const [asUser] = M.packageTimelineLines({ acts: [{ ...mig, cause: 'USER' }] }, [])
+            expect(asUser.by).toBe('Ann')
+            expect(asUser.actor).toBe('u1')
+            expect(asUser.details).toBe('v3')
+            expect(M.packageTimelineLines({ acts: [{ ...mig, version: null }] }, [])[0].details).toBe('')
+            expect(M.packageTimelineLines({ acts: [{ ...mig, capacity: 'SECOND_CONFIRMER' }] }, [])[0].details).toBe('v3')
+        })
         it('a discarded first draft (no head) gives its lines with the suffix; a first confirmation has no detail', () => {
             const lines = M.packageTimelineLines(null, [{ draft: D_GONE, kind: 'FDA_PREMARKET',
                 acts: [START, { ...CONFIRM, capacity: 'AUTHOR' }, DISCARD] }])
