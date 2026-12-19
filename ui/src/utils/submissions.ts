@@ -25,11 +25,6 @@ export function packagePageRoute (release: string, kind?: string | null, version
     return { name: 'ReleaseView', params: { uuid: release }, query }
 }
 
-/** FDAW-256: the package page of a release: its release page opened on the Regulatory tab (packagePageRoute). */
-export function releasePackageRoute (releaseUuid: string) {
-    return packagePageRoute(releaseUuid)
-}
-
 /** Defined in fdaLabels.ts (the release History parses with it) and read here under its old name. */
 export { SUBMISSION_STATE_LABELS }
 

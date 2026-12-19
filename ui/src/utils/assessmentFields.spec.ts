@@ -37,15 +37,12 @@ import {
     ASSESSMENT_GAP_LABELS,
     ASSESSMENT_IN_TRIAGE_NOTE,
     ASSESSMENT_IN_TRIAGE_NOTE_NEUTRAL,
-    ASSESSMENT_KEV_NOTE,
     ASSESSMENT_MISSING_PREFIX,
     ASSESSMENT_MISSING_PREFIX_NEUTRAL,
-    ASSESSMENT_PAIR_NOTE,
     ASSESSMENT_REQUIRED_LEGEND,
     ASSESSMENT_REQUIRED_LEGEND_NEUTRAL,
     ASSESSMENT_REQUIREMENTS,
     type AssessmentRequirementTable,
-    ASSESSMENT_RESPONSE_NOTE,
     assessmentGapsOf,
     assessmentMissingText,
     assessmentRequiredLegend,
@@ -60,6 +57,11 @@ import {
     visibleAssessmentFields,
     type AssessmentForm
 } from './assessmentFields'
+
+// the legend sentences the requirement table builds (FDAW-169 texts, FDAW-231 derivation)
+const ASSESSMENT_PAIR_NOTE = ' For Justification and Details, one of the two is enough.'
+const ASSESSMENT_RESPONSE_NOTE = ' For Responses, Recommendation and Workaround, one of the three is enough.'
+const ASSESSMENT_KEV_NOTE = ' A known exploited finding needs Details in every state but In triage.'
 
 /** FDAW-17c (FDAW-73 row 15): the triage editor's typed assessment fields, pure. */
 
@@ -385,7 +387,7 @@ describe('the gate mirror (FDAW-169 T-2)', () => {
         }
     })
 
-    it('the choice and KEV sentences the table builds are the FDAW-169 constants', () => {
+    it('the choice and KEV sentences the table builds are the FDAW-169 texts', () => {
         expect(assessmentRequiredLegend('NOT_AFFECTED', false, true)).toBe(BASE + ASSESSMENT_PAIR_NOTE)
         expect(assessmentRequiredLegend('EXPLOITABLE', false, true)).toBe(BASE + ASSESSMENT_RESPONSE_NOTE)
         expect(assessmentRequiredLegend('RESOLVED', true, true)).toBe(BASE + ASSESSMENT_KEV_NOTE)
@@ -394,9 +396,6 @@ describe('the gate mirror (FDAW-169 T-2)', () => {
     it('the legend texts', () => {
         expect(ASSESSMENT_REQUIRED_LEGEND).toBe('Fields marked * are needed before a regulatory package can be confirmed or finalized.'
             + ' Save is not blocked.')
-        expect(ASSESSMENT_PAIR_NOTE).toBe(' For Justification and Details, one of the two is enough.')
-        expect(ASSESSMENT_RESPONSE_NOTE).toBe(' For Responses, Recommendation and Workaround, one of the three is enough.')
-        expect(ASSESSMENT_KEV_NOTE).toBe(' A known exploited finding needs Details in every state but In triage.')
         expect(ASSESSMENT_IN_TRIAGE_NOTE).toBe('A finding in triage is not assessed for a regulatory package.')
         expect(ASSESSMENT_REQUIRED_LEGEND_NEUTRAL).toBe('Fields marked * complete the assessment. Save is not blocked.')
         expect(ASSESSMENT_MISSING_PREFIX_NEUTRAL).toBe('Still missing for a complete assessment: ')
