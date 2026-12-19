@@ -13,7 +13,9 @@ const {
     submissionActorText, submissionProfileLabel, submissionInStateFilter,
     SUBMISSION_FILTERED_OUT_TEXT, submissionRefLabel, submissionWrittenText, CREATE_LIFECYCLE_REASON,
     SUBMISSION_ACT_KIND_LABELS, DOCUMENTATION_LEVEL_LABELS, DOCUMENTATION_LEVEL_NOT_STATED, NEW_VERSION_REASON_LABELS, DRAFT_STATE_LABELS, DRAFT_JOB_STATE_LABELS,
-    submissionLastActWord, submissionCancelConfirm, submissionReleaseLabel, releasePackageRoute,
+    submissionLastActWord, submissionCancelConfirm, submissionCancelLabel, submissionCancelHint, submissionCancelKeepText,
+    SUBMISSION_CANCEL_CHANGED_TEXT, submissionCancelStillNamed, submissionCancelledDialog, recordSentShownProblem,
+    recordSentConsequences, RECORD_SENT_WHAT_HAPPENS_HEADING, submissionReleaseLabel, releasePackageRoute,
     recordSentNumberOf, recordSentNumberHelp, fdaNumberActLabel, zipLeafName,
 } = await import('./submissions')
 const submissionsModule = await import('./submissions')
@@ -444,12 +446,46 @@ describe('the draft flow words (FDAW-32 row 3)', () => {
         expect(submissionLastActWord({ lastAct: { kind: 'SOMETHING_NEW' } })).toBe('Something new')
     })
 
+    it('(c2) FDAW-367: the last act names its version when it is not the latest', () => {
+        const T = '2026-12-18T10:46:22.123Z'
+        const acts = (kind: string, extra: any = {}) => [
+            { kind: 'RECORD_SENT', cause: 'USER', version: 1, actedAt: '2026-11-15T09:00:00Z' },
+            { kind: 'FINALIZE', cause: 'USER', version: 2, actedAt: '2026-12-01T09:00:00Z' },
+            { kind, cause: 'USER', version: 1, actedAt: T, ...extra }]
+        const head = (kind: string, extra: any = {}, over: any = {}) =>
+            ({ latestVersion: 2, lastAct: { kind, actedAt: T }, acts: acts(kind, extra), ...over })
+        expect(submissionLastActWord(head('WITHDRAW'))).toBe('Withdrawn (v1)')
+        expect(submissionLastActWord(head('FDA_NUMBER_ADDED'))).toBe('FDA number added (v1)')
+        expect(submissionLastActWord(head('TIMELINE_ENTRY'))).toBe('Timeline entry (v1)')
+        // an act on the latest version names none
+        expect(submissionLastActWord({ ...head('FINALIZE'), lastAct: { kind: 'FINALIZE', actedAt: '2026-12-01T09:00:00Z' } })).toBe('Finalized')
+        // microseconds on the act against milliseconds on lastAct still match
+        expect(submissionLastActWord(head('WITHDRAW', { actedAt: '2026-12-18T10:46:22.123456Z' }))).toBe('Withdrawn (v1)')
+        // no match: other instant, no acts, SYSTEM cause, null version
+        expect(submissionLastActWord(head('WITHDRAW', { actedAt: '2026-12-18T10:46:23Z' }))).toBe('Withdrawn')
+        expect(submissionLastActWord(head('WITHDRAW', {}, { acts: undefined }))).toBe('Withdrawn')
+        expect(submissionLastActWord(head('WITHDRAW', { cause: 'SYSTEM' }))).toBe('Withdrawn')
+        expect(submissionLastActWord(head('WITHDRAW', { version: null }))).toBe('Withdrawn')
+        // two acts at the same instant: the newest in served order wins
+        expect(submissionLastActWord({ latestVersion: 4, lastAct: { kind: 'WITHDRAW', actedAt: T }, acts: [
+            { kind: 'WITHDRAW', cause: 'USER', version: 1, actedAt: T },
+            { kind: 'WITHDRAW', cause: 'USER', version: 3, actedAt: T }] })).toBe('Withdrawn (v3)')
+        // an unreadable instant
+        expect(submissionLastActWord(head('WITHDRAW', {}, { lastAct: { kind: 'WITHDRAW', actedAt: 'garbage' } }))).toBe('Withdrawn')
+    })
+
     it('(d) submissionCancelConfirm and submissionReleaseLabel, names on one line', () => {
-        expect(submissionCancelConfirm({ kind: 'FDA_PREMARKET', latestVersion: 2 }, NAMES)).toEqual({ titleText: 'Cancel submission?',
-            text: 'Cancels the FDA premarket submission of Pump 1.2.0 at v2. Every version and document is kept; the version is '
-                + 'marked cancelled, and a new draft writes the next version.', confirmButtonText: 'Cancel submission' })
-        expect(submissionCancelConfirm({ kind: 'FDA_PREMARKET', latestVersion: 2 }, BAD).text)
-            .toMatch(/^Cancels the FDA premarket submission of Pu mp 1\.2\.0 at v2\./)
+        const base = 'Marks v2 of the FDA premarket submission of Pump 1.2.0 as Cancelled. Nothing is sent to FDA or withdrawn there, '
+            + 'and no version or file is deleted. This cannot be undone: v2 can no longer be recorded as sent; a draft finalized '
+            + 'as v3 can be sent instead. The record of review of v2 will list the cancellation, so a zip of v2 downloaded '
+            + 'before then no longer counts for archiving.'
+        const head = { kind: 'FDA_PREMARKET', latestVersion: 2 }
+        expect(submissionCancelConfirm(head, NAMES)).toEqual({ titleText: 'Cancel v2?', text: base, confirmButtonText: 'Cancel v2' })
+        expect(submissionCancelConfirm({ ...head, currentSentVersion: 1 }, NAMES).text).toBe(base + ' v1 stays Sent to FDA.')
+        expect(submissionCancelConfirm({ ...head, currentSentVersion: 2 }, NAMES).text).toBe(base)
+        expect(submissionCancelConfirm(head, BAD).text)
+            .toMatch(/^Marks v2 of the FDA premarket submission of Pu mp 1\.2\.0 as Cancelled\./)
+        expect(submissionCancelConfirm(head, NAMES).text).not.toContain('every version and document is kept')
         expect(submissionReleaseLabel({ componentName: null, releaseVersion: '1.2.0' })).toBe('1.2.0')
     })
 
@@ -583,6 +619,45 @@ describe('the Regulatory card texts (FDAW-10 row 17)', () => {
             vi.setSystemTime(new Date('2026-11-16T03:30:00Z'))
             expect(localDayOf(Date.now())).toBe('2026-11-15')
             vi.useRealTimers()
+        })
+
+        // FDAW-398 test 2: the same instant prints and sorts on its UTC day, never the New York one
+        it('FDAW-398: an instant prints in UTC and has the UTC day, while localDayOf stays local', () => {
+            const text = submissionDateText('2026-11-16T03:30:00Z')
+            expect(text).toBe('2026-11-16 03:30 UTC')
+            expect(text).not.toMatch(/a\.m\.|p\.m\./)
+            expect(submissionsModule.utcDayOf('2026-11-16T03:30:00Z')).toBe('2026-11-16')
+            expect(localDayOf('2026-11-16T03:30:00Z')).toBe('2026-11-15')
+        })
+
+        // FDAW-398 test 4: the sort day follows the printed day
+        describe.each(['packageTimelineLines', 'submissionTimelineLines'])('FDAW-398: %s sorts by the UTC day', (name) => {
+            const build = (acts: any[]): string[] => {
+                const m = submissionsModule as any
+                const lines = name === 'packageTimelineLines' ? m.packageTimelineLines({ acts }, []) : m.submissionTimelineLines({ acts })
+                return lines.map((l: any) => l.key)
+            }
+            const act = (uuid: string, kind: string, actedAt: string, extra: Record<string, any> = {}) =>
+                ({ uuid, kind, cause: 'USER', version: 1, actedAt, ...extra })
+
+            it('an act at 03:30Z on the 16th sorts after a day-15 entry served after it', () => {
+                const FN4 = act('FN4', 'FDA_NUMBER_ADDED', '2026-11-16T03:30:00Z')
+                const TE4 = act('TE4', 'TIMELINE_ENTRY', '2026-11-15T12:00:00Z', { declaredDate: '2026-11-15' })
+                expect(build([FN4, TE4])).toEqual(['TE4', 'FN4'])
+            })
+
+            it('a SYSTEM act still takes its cause\'s declared day', () => {
+                const RS4 = act('RS4', 'RECORD_SENT', '2026-11-16T03:30:00Z', { version: 2, declaredDate: '2026-11-14' })
+                const AM4 = { uuid: 'AM4', kind: 'AMENDED', cause: 'SYSTEM', causedBy: 'RS4', actedAt: '2026-11-16T03:30:00Z' }
+                const FN5 = act('FN5', 'FDA_NUMBER_ADDED', '2026-11-15T12:00:00Z')
+                expect(build([FN5, AM4, RS4])).toEqual(['AM4', 'RS4', 'FN5'])
+            })
+        })
+
+        it('FDAW-398: packageTimelineLines sorts an undated FINALIZE by its UTC day', () => {
+            const FI4 = { uuid: 'FI4', kind: 'FINALIZE', cause: 'USER', version: 1, actedAt: '2026-11-16T03:30:00Z' }
+            const TE4 = { uuid: 'TE4', kind: 'TIMELINE_ENTRY', cause: 'USER', version: 1, actedAt: '2026-11-15T12:00:00Z', declaredDate: '2026-11-15' }
+            expect((submissionsModule as any).packageTimelineLines({ acts: [FI4, TE4] }, []).map((l: any) => l.key)).toEqual(['TE4', 'FI4'])
         })
     })
 })
@@ -782,5 +857,107 @@ describe('FDAW-320: the FDA number prefill and act label', () => {
     it('fdaNumberActLabel is Change once a number is recorded', () => {
         expect(fdaNumberActLabel({ fdaNumber: 'K1' })).toBe('Change FDA number')
         for (const n of [null, '', '   ']) expect(fdaNumberActLabel({ fdaNumber: n })).toBe('Add FDA number')
+    })
+})
+
+describe('FDAW-398: one time format', () => {
+    it('submissionDateText prints what documentInstantText prints', () => {
+        expect(submissionDateText('2026-12-18T10:46:22.123Z')).toBe('2026-12-18 10:46 UTC')
+        expect(submissionDateText('2026-12-18T10:41:59.999Z')).toBe('2026-12-18 10:41 UTC')
+        expect(submissionDateText('2026-11-16T03:30:00+00:00')).toBe('2026-11-16 03:30 UTC')
+        for (const d of [null, undefined, '', 'garbage']) expect(submissionDateText(d as any), String(d)).toBe('')
+    })
+
+    const act = (uuid: string, kind: string, extra: Record<string, any>) => ({ uuid, kind, cause: 'USER', version: 1, ...extra })
+    const RS = act('RS', 'RECORD_SENT', { declaredDate: '2026-12-18', actedAt: '2026-12-18T10:48:05Z' })
+    const TE = act('TE', 'TIMELINE_ENTRY', { declaredDate: '2026-11-15', actedAt: '2026-11-16T03:30:00Z' })
+    const WD = act('WD', 'WITHDRAW', { declaredDate: '2026-11-20' })
+    const FN = act('FN', 'FDA_NUMBER_ADDED', { actedAt: '2026-12-18T10:46:22Z' })
+    const FI = act('FI', 'FINALIZE', { actedAt: '2026-12-18T10:46:22Z' })
+    const head = { acts: [RS, TE, WD, FN, FI] }
+    const whenOf = (lines: any[], key: string) => lines.find(l => l.key === key)?.when
+
+    describe.each(['packageTimelineLines', 'submissionTimelineLines'])('the when of %s', (name) => {
+        const lines = (): any[] => {
+            const m = submissionsModule as any
+            return name === 'packageTimelineLines' ? m.packageTimelineLines(head, []) : m.submissionTimelineLines(head)
+        }
+        it('a dated act reads its declared day, then when it was entered; an undated act its instant', () => {
+            expect(whenOf(lines(), 'RS')).toBe('2026-12-18 (entered 2026-12-18 10:48 UTC)')
+            expect(whenOf(lines(), 'TE')).toBe('2026-11-15 (entered 2026-11-16 03:30 UTC)')
+            expect(whenOf(lines(), 'WD')).toBe('2026-11-20')
+            expect(whenOf(lines(), 'FN')).toBe('2026-12-18 10:46 UTC')
+        })
+    })
+
+    it('packageTimelineLines prints the Finalize line in UTC', () => {
+        expect(whenOf((submissionsModule as any).packageTimelineLines(head, []), 'FI')).toBe('2026-12-18 10:46 UTC')
+    })
+
+    it('submissionTimelineLines builds no Finalize line (not a card kind): 4 lines', () => {
+        const lines = (submissionsModule as any).submissionTimelineLines(head)
+        expect(lines).toHaveLength(4)
+        expect(lines.map((l: any) => l.key)).not.toContain('FI')
+    })
+
+    it('a cancel note reads its instant in UTC', () => {
+        const note = submissionStateNote({ state: 'CANCELLED', acts: [
+            { kind: 'CANCEL', actedAt: '2026-10-03T00:00:00Z', actorName: 'Bob', reasonText: 'newest' }] })
+        expect(note!.lead).toBe('Cancelled on 2026-10-03 00:00 UTC by Bob:')
+    })
+})
+
+describe('FDAW-402', () => {
+    it('the Cancel label, hint, keep text and changed text', () => {
+        expect(submissionCancelLabel({ latestVersion: 2 })).toBe('Cancel v2')
+        expect(submissionCancelHint({ latestVersion: 2 })).toBe('Marks v2 Cancelled. Nothing is sent to FDA or withdrawn there.')
+        expect(submissionCancelKeepText({ latestVersion: 2 })).toBe('Keep v2')
+        expect(SUBMISSION_CANCEL_CHANGED_TEXT).toBe('Nothing was cancelled: this submission changed since the page was read. Review it again.')
+    })
+
+    it('recordSentShownProblem holds the problem back until shown', () => {
+        const f = { sentDate: '2026-11-14', submissionType: null, fdaNumber: '' }
+        expect(recordSentShownProblem(f, false)).toBeNull()
+        expect(recordSentShownProblem(f, true)).toBe('A submission type is required')
+        expect(recordSentShownProblem({ ...f, submissionType: 'PMA' } as any, true)).toBeNull()
+    })
+
+    it('(c) recordSentConsequences', () => {
+        const l1 = 'v2 is marked Sent to FDA with this sent date and submission type, and with the FDA number if one is given. '
+            + 'Its files do not change: they were fixed when v2 was finalized.'
+        const l2 = 'This cannot be undone. v2 can no longer be cancelled, and its sent date and submission type cannot be changed. '
+            + 'Afterwards you can add or change the FDA number, add timeline entries, and record a withdrawal at FDA (More > Withdraw).'
+        const l3 = 'v1, Sent now, becomes Amended by v2.'
+        const l4 = 'If v2 replaces a Sent version of another release, that version becomes Superseded.'
+        const l5 = 'The record of review of each version this changes will list the new act, so a zip of that version downloaded '
+            + 'before then no longer counts for archiving.'
+        expect(recordSentConsequences({ latestVersion: 2 })).toEqual([l1, l2, l4, l5])
+        expect(recordSentConsequences({ latestVersion: 2, currentSentVersion: 1 })).toEqual([l1, l2, l3, l4, l5])
+        expect(recordSentConsequences({ latestVersion: 2, currentSentVersion: 2 })).toEqual([l1, l2, l4, l5])
+        for (const h of [{ latestVersion: 2 }, { latestVersion: 2, currentSentVersion: 1 }]) {
+            for (const l of recordSentConsequences(h)) expect(l).not.toContain('documents do not change')
+        }
+        expect(RECORD_SENT_WHAT_HAPPENS_HEADING).toBe('What happens')
+    })
+
+    it('(d) submissionCancelStillNamed', () => {
+        const SHOWN = { uuid: 's1', state: 'FINAL', latestVersion: 2, currentSentVersion: 1 }
+        expect(submissionCancelStillNamed(SHOWN, { ...SHOWN })).toBe(true)
+        expect(submissionCancelStillNamed({ uuid: 's1', state: 'FINAL', latestVersion: 2 },
+            { uuid: 's1', state: 'FINAL', latestVersion: 2, currentSentVersion: null })).toBe(true)
+        expect(submissionCancelStillNamed({ uuid: 's1', state: 'FINAL', latestVersion: 2, currentSentVersion: null },
+            { uuid: 's1', state: 'FINAL', latestVersion: 2 })).toBe(true)
+        for (const change of [{ latestVersion: 3 }, { state: 'SENT' }, { state: 'CANCELLED' }, { currentSentVersion: null }, { uuid: 's2' }]) {
+            expect(submissionCancelStillNamed(SHOWN, { ...SHOWN, ...change }), JSON.stringify(change)).toBe(false)
+        }
+        expect(submissionCancelStillNamed(SHOWN, undefined)).toBe(false)
+    })
+
+    it('(e) submissionCancelledDialog', () => {
+        const ok = { titleText: 'Submission', text: 'v2 cancelled.', icon: 'success' }
+        expect(submissionCancelledDialog({ latestVersion: 2 }, { submission: { latestVersion: 2 } })).toEqual(ok)
+        expect(submissionCancelledDialog({ latestVersion: 2 }, {})).toEqual(ok)
+        expect(submissionCancelledDialog({ latestVersion: 2 }, { submission: { latestVersion: 3 } })).toEqual({ titleText: 'Submission',
+            text: 'v3 cancelled, not v2: v3 was finalized after the check.', icon: 'warning' })
     })
 })

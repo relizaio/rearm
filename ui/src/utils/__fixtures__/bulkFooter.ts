@@ -22,6 +22,10 @@ export function findElements (root: any, pred: (n: any) => boolean): any[] {
 export const attributeOf = (n: any, name: string): string | undefined => (n.props || []).find((p: any) =>
     p.type === ATTRIBUTE && p.name === name)?.value?.content
 
+/** The expression of a `:name` binding, or undefined. */
+export const boundAttributeOf = (n: any, name: string): string | undefined => (n.props || []).find((p: any) =>
+    p.type === DIRECTIVE && p.name === 'bind' && p.arg?.content === name)?.exp?.content
+
 /** The source text a node holds: plain text of its text children and those of its descendants, trimmed. */
 export const textOf = (n: any): string => {
     const parts: string[] = []
@@ -43,11 +47,11 @@ export function bulkFooter () {
     const { descriptor } = parseSfc(source)
     const ast: any = descriptor.template?.ast
     if (!ast) throw new Error('ReleaseView.vue has no template')
-    const modals = findElements(ast, n => n.tag === 'n-modal' && attributeOf(n, 'title') === 'Bulk support assessment')
-    if (modals.length !== 1) throw new Error('expected one Bulk support assessment modal, found ' + modals.length)
+    const modals = findElements(ast, n => n.tag === 'n-modal' && boundAttributeOf(n, 'title') === 'bulkModalTitle')
+    if (modals.length !== 1) throw new Error('expected one bulk dialog modal, found ' + modals.length)
     const footer = (modals[0].children || []).find((c: any) => c.type === ELEMENT && c.tag === 'template'
         && (c.props || []).some((p: any) => p.type === DIRECTIVE && p.name === 'slot' && p.arg?.content === 'footer'))
-    if (!footer) throw new Error('the Bulk support assessment modal has no #footer template')
+    if (!footer) throw new Error('the bulk dialog modal has no #footer template')
     const roots = footer.children.filter((c: any) => c.type === ELEMENT)
     if (!roots.length) throw new Error('the bulk footer is empty')
     const inner = source.slice(roots[0].loc.start.offset, roots[roots.length - 1].loc.end.offset)

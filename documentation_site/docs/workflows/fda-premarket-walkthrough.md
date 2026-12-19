@@ -26,7 +26,7 @@ On the release page, tab **Regulatory**, click **Start draft**, give a reason, a
 
 ## 6. Work the readiness rows
 
-The draft card lists the readiness rows. Each must-fix row stops Confirm and Finalize until it passes; a row that shows a button opens the screen that fixes it, and every other row, passing or not, has a **Review** link to where its data is kept while the draft is Editing. The SBOM author and SBOM timestamp rows have no link: ReARM sets both, and the row says so. Rebuild the draft after each fix. What to fix, by row:
+The draft card lists the readiness rows. Each must-fix row stops Confirm and Finalize until it passes; a row that shows a button opens the screen that fixes it, and every other row, passing or not, has an **Open** link to where its data is kept while the draft is Editing. The SBOM author and SBOM timestamp rows have no link: ReARM sets both, and the row says so. Rebuild the draft after each fix. What to fix, by row:
 
 - Suppliers, hashes, levels of support and end-of-support dates: the release page's **Bulk assessment** dialog, or one component at a time. See [Filling gaps in bulk](./regulatory-packages#filling-gaps-in-bulk) and [SBOM Support Attestation](./sbom-support-attestation).
 - Vendored code without an identifier: describe it. See [Vendored components](./sbom-support-attestation#vendored-components).
@@ -47,7 +47,7 @@ On the version, **Download zip** gives the package as one zip. Its `internal/REA
 
 ## 9. Record as sent, and after
 
-**Record as sent** records the version you sent, with the sent date, the submission type and, if you have it, the FDA number; **Add FDA number** adds the number later. **Add timeline entry** records an AI request, a response sent or FDA's decision. To answer a request with a new version, start a new draft with the reason for it. **Cancel** (with a reason) turns a Final version Cancelled, and **More** > **Withdraw** records a withdrawal at FDA. See [Drafting, finalizing, sending, cancelling](./regulatory-packages#drafting-finalizing-sending-cancelling) and [Where they appear](./regulatory-packages#where-they-appear).
+**Record as sent** records the version you sent, with the sent date, the submission type and, if you have it, the FDA number; **Add FDA number** adds the number later. **Add timeline entry** records an AI request, a response sent or FDA's decision. To answer a request with a new version, start a new draft with the reason for it. **Cancel v&lt;n&gt;** (with a reason) turns the Final version Cancelled; it records nothing at FDA and cannot be undone. **More** > **Withdraw** records a withdrawal of the Sent version at FDA. Record as sent cannot be undone either; its form says what changes. See [Drafting, finalizing, sending, cancelling](./regulatory-packages#drafting-finalizing-sending-cancelling) and [Where they appear](./regulatory-packages#where-they-appear).
 
 ## 10. Share with customers on TEA
 

@@ -3,7 +3,8 @@ import { BULK_SET_SUPPORT_BY_SELECTOR, SELECTOR_OVER_CAP_TEXT, SUPPORT_BULK_SELE
     fetchSelectorCount, selectorCountText, selectorInput, selectorRelease, submitBySelector, validateSelector,
     BULK_SET_SUPPLIER_BY_SELECTOR, SUPPLIER_SELECTOR_FORM_OPTIONS, SUPPLIER_SELECTOR_OVER_CAP_TEXT, emptySupplierForm, emptySupplierSelectorChoice,
     SUPPLIER_SCOPE_OPTIONS, SUPPLIER_ORG_SCOPE_TEXT, SUPPLIER_SWEEP_EFFECT_TEXT,
-    submitSupplierBySelector, validateSupplierSweep, selectorNoMatchText, selectorSkipNote, bulkConfirmLabel }
+    submitSupplierBySelector, validateSupplierSweep, selectorNoMatchText, selectorSkipNote, bulkConfirmLabel,
+    BULK_DIALOG_TITLES, bulkDialogTitle }
     from './bulkSelectorForm'
 import type { BulkSelectorChoice } from './bulkSelectorForm'
 import { emptyBulkForm } from './useBulkAttest'
@@ -307,5 +308,19 @@ describe('the confirm stage count lines (FDAW-171)', () => {
         expect(selectorSkipNote('supplier')).toBe('This count includes components that already have a supplier'
             + ' in ReARM, entered or given by an overlay rule; the sweep skips them and the result lists them as'
             + ' skipped.')
+    })
+})
+
+// FDAW-396 (design 4 UI-3, walk item 10): the bulk dialog's title follows its half.
+describe('bulk dialog title (FDAW-396)', () => {
+    it('BULK_DIALOG_TITLES is the 3.4 table and bulkDialogTitle returns each', () => {
+        expect(BULK_DIALOG_TITLES).toEqual({
+            support: 'Bulk support assessment',
+            hashes: 'Justify missing hashes',
+            supplier: 'Assign suppliers',
+        })
+        expect(bulkDialogTitle('support')).toBe('Bulk support assessment')
+        expect(bulkDialogTitle('hashes')).toBe('Justify missing hashes')
+        expect(bulkDialogTitle('supplier')).toBe('Assign suppliers')
     })
 })

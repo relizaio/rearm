@@ -13,6 +13,7 @@ import {
 } from './packageDownloads'
 import { NOT_PRINTABLE, PRINT_BUTTON } from './documentPrint'
 import { DOWNLOAD_TYPE_LABELS } from './downloadLog'
+import { READINESS_STALE_REBUILDING_TAG, READINESS_STALE_FAILED_TAG, STALE_COUNT_NOTE, draftStaleBanner } from './submissionDrafts'
 
 const doc = (f: string): string => readFileSync(resolve(__dirname, '../../../documentation_site/docs/workflows', f), 'utf8')
 const page = doc('regulatory-packages.md')
@@ -399,5 +400,64 @@ describe('documentation: texts made true again (FDAW-334)', () => {
         expect(line).toContain("the VDR (also a package's VDR part) and the single-artifact download list them")
         expect(line).toContain('If ReARM cannot read the classifications, nothing is left out and the server logs an error.')
         expect(attestation).not.toContain('left out of the FDA package')
+    })
+
+    it('FDAW-402: the docs say what Cancel v<n> and Record as sent do, and that neither can be undone', () => {
+        const s = section(page, '### Drafting, finalizing, sending, cancelling')
+        for (const want of ['**Cancel v&lt;n&gt;**', 'It cannot be undone: the version can no longer be recorded as sent',
+            'turns the Final version `CANCELLED`',
+            'Before it sends, Cancel reads the submission again: if the latest version, its state or the Sent version changed since the page was read',
+            'Other changes, such as a new FDA number or a timeline entry, do not stop it.',
+            'In a rare race, a version finalized between that check and the cancellation is the one cancelled, and the message after Cancel names it.',
+            'Recording as sent cannot be undone']) expect(s, want).toContain(want)
+        expect(s).not.toContain('If the submission changed since the page was read')
+        expect(s).not.toContain('turns that version')
+        // VitePress compiles markdown as a Vue template: a raw <n> is an unclosed element and breaks docs:build
+        expect(s).not.toContain('Cancel v<n>')
+        const walkthrough = doc('fda-premarket-walkthrough.md')
+        expect(walkthrough).toContain('**Cancel v&lt;n&gt;** (with a reason) turns the Final version Cancelled;')
+        expect(walkthrough).not.toContain('turns that Final version')
+        expect(walkthrough).not.toContain('Cancel v<n>')
+    })
+
+    it('FDAW-367: the product tab line says the last act names its version, placeholders escaped', () => {
+        const s = section(page, '### Where they appear')
+        expect(s).toContain('The last act reads "&lt;act&gt; on &lt;time&gt;" on this tab and "&lt;act&gt; on &lt;time&gt; by &lt;name&gt;" on the release page')
+        expect(s).toContain('for example "Withdrawn (v1) on 2026-12-18 10:46 UTC" next to v2 when v1 was withdrawn while v2 is Final.')
+        // VitePress compiles markdown as a Vue template: a raw <act> is an unclosed element and breaks docs:build
+        for (const raw of ['<act>', '<time>', '<name>']) expect(s, raw).not.toContain(raw)
+    })
+})
+
+describe('documentation: the draft banner bullet (FDAW-401)', () => {
+    const DOCS_TEXT = "The count is of changes since the build and the list is of the kinds of input that differ from it, so they can differ: "
+        + "one input can carry several changes (Add suppliers counts one per component), and an input can be listed without being counted, "
+        + "for example a variant's outbound deliverables, or findings after a catalog update. "
+        + 'The banner then says how many inputs, for example "6 changes since this build, in 2 inputs". '
+        + 'While a rebuild is requested or running, the readiness rows are greyed and each is tagged "Rebuilding"; '
+        + 'after a failed rebuild they are tagged "Not rechecked". '
+        + 'Either way they are of the earlier build and may not show changes made since.'
+    it('the banner bullet explains the count against the list and the stale rows', () => {
+        const bullet = page.split('\n').find(l => l.startsWith('- **The banner** says')) as string
+        expect(bullet).toBeDefined()
+        expect(bullet).toContain('never the identifiers behind them. ' + DOCS_TEXT)
+        expect(bullet).toContain('tagged "' + READINESS_STALE_REBUILDING_TAG + '"')
+        expect(bullet).toContain('tagged "' + READINESS_STALE_FAILED_TAG + '"')
+        const t = draftStaleBanner({ build: { builtAt: '2026-11-13T06:07:08.123Z' },
+            changesSinceBuild: { count: 6, fingerprintEqual: false, movedLines: ['doclevel:x', 'overlay:pkg:npm/a@1'] } }).text
+        expect(t).toBe('6 changes since this build, in 2 inputs:')
+        expect(bullet).toContain('"' + t.slice(0, -1) + '"')
+        for (const f of [
+            'The count is of changes since the build and the list is of the kinds of input that differ from it',
+            'Add suppliers counts one per component',
+            "be listed without being counted, for example a variant's outbound deliverables, or findings after a catalog update",
+        ]) {
+            expect(bullet).toContain(f)
+            expect(STALE_COUNT_NOTE).toContain(f)
+        }
+        for (const x of ['The count is of saved edits', 'Each saved edit counts as one change', 'count once per save', 'however often they were saved']) {
+            expect(page).not.toContain(x)
+        }
+        expect(STALE_COUNT_NOTE).not.toContain('per save')
     })
 })

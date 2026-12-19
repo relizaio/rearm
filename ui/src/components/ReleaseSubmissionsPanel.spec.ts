@@ -31,7 +31,10 @@ vi.mock('@/utils/artifactDownload', async (importOriginal) => ({
 
 const { default: Panel } = await import('./ReleaseSubmissionsPanel.vue')
 const { artifactDownloadUrl } = await import('@/utils/artifactDownload')
+const { recordSentConsequences, submissionDateText, SUBMISSION_CANCEL_CHANGED_TEXT } = await import('@/utils/submissions')
 const { expectSwept } = await import('@/utils/__fixtures__/fdaSweep')
+const { REASON_FIXED_START_NOTE } = await import('@/utils/submissions')
+const { NARRATIVE_RELEASE_SCOPE, ORG_NARRATIVE_WHERE_ADMIN } = await import('@/utils/submissionNarrative')
 
 const A1 = '11111111-1111-4111-8111-111111111111'
 const A2 = '22222222-2222-4222-8222-222222222222'
@@ -190,7 +193,7 @@ describe('ReleaseSubmissionsPanel', () => {
         const head = w.find('[data-testid="submission-head-TEST_KIND"]')
         expect(head.find('[data-testid="submission-state"]').text()).toBe('Cancelled')
         expect(head.find('.submission-withdrawn').text())
-            .toContain('Cancelled on ' + new Date('2026-10-03T00:00:00Z').toLocaleString('en-CA') + ' by Bob <b>:')
+            .toContain('Cancelled on ' + '2026-10-03 00:00 UTC' + ' by Bob <b>:')
         expect(head.find('.submission-withdrawn').find('b').exists()).toBe(false)
         expect(head.text()).not.toContain('older')
         const reason = head.find('[data-testid="submission-withdraw-reason"]')
@@ -202,10 +205,11 @@ describe('ReleaseSubmissionsPanel', () => {
         w.unmount()
     })
 
-    it('offers Cancel on the FINAL head', async () => {
+    it('offers Cancel v2 on the FINAL head', async () => {
         const w = await mountPanel()
         const button = w.find('[data-testid="submission-head-FDA_PREMARKET"]').find('[data-testid="submission-cancel"]')
-        expect(button.text()).toBe('Cancel')
+        expect(button.text()).toBe('Cancel v2')
+        expect(button.attributes('title')).toBe('Marks v2 Cancelled. Nothing is sent to FDA or withdrawn there.')
         w.unmount()
     })
 
@@ -224,7 +228,7 @@ describe('ReleaseSubmissionsPanel', () => {
         })
         const w = await mountPanel()
         const head = w.find('[data-testid="submission-head-TEST_KIND"]')
-        const date = new Date('2026-09-03T00:00:00Z').toLocaleString('en-CA')
+        const date = '2026-09-03 00:00 UTC'
         expect(head.find('[data-testid="submission-state"]').text()).toBe('Cancelled (legacy: withdrawn ' + date + ')')
         expect(head.find('.submission-withdrawn').text()).toContain('Withdrawn on ' + date + ':')
         expect(head.find('[data-testid="submission-withdraw-reason"]').text()).toBe('Old <i>reason</i>')
@@ -351,9 +355,10 @@ describe('ReleaseSubmissionsPanel', () => {
 
         it('starts from the organization default when there is no override, and cannot continue on it unchanged', async () => {
             const w = await openCreate({ narrativeOverride: '  ', orgNarrative: 'Org text' })
-            const org = w.find('[data-testid="narrative-org-default"] textarea')
-            expect((org.element as HTMLTextAreaElement).value).toBe('Org text')
-            expect(org.attributes('readonly')).toBeDefined()
+            const org = w.find('[data-testid="narrative-org-default"]')
+            expect(org.element.tagName).toBe('DIV')
+            expect(org.text()).toBe('Org text')
+            expect(w.find('[data-testid="narrative-org-default"] textarea').exists()).toBe(false)
             expect((w.find('[data-testid="narrative-text"] textarea').element as HTMLTextAreaElement).value).toBe('Org text')
             // FDAW-16 3.9 text 14: the default unchanged is not a cover summary of this release.
             expect(w.find('[data-testid="narrative-confirm"]').attributes('disabled')).toBeDefined()
@@ -472,6 +477,57 @@ describe('ReleaseSubmissionsPanel', () => {
             await w.find('[data-testid="draft-start"]').trigger('click')
             await flushPromises()
             expect((w.find('[data-testid="narrative-text"] textarea').element as HTMLTextAreaElement).value).toBe('Own text')
+            w.unmount()
+        })
+
+        // FDAW-403: the organization default is text, and the dialog says what it writes
+        const ORG_UUID = '3bef7cde-2edb-47cb-aa4e-94487c2cdced'
+
+        it('the heading says read-only', async () => {
+            const w = await openCreate({ orgNarrative: 'Org text' })
+            expect(w.find('.narrative-heading').text()).toBe('Organization default (read-only)')
+            w.unmount()
+        })
+
+        it('an org writer gets the settings link in a new tab', async () => {
+            const w = await openCreate({ orgNarrative: 'Org text', canWriteOrg: true, orgUuid: ORG_UUID })
+            const link = w.find('[data-testid="narrative-org-default-link"]')
+            expect(link.attributes('href')).toBe('/orgSettings/' + ORG_UUID + '?tab=adminSettings&adminTab=regulatory#submission-labeling-text')
+            expect(link.attributes('target')).toBe('_blank')
+            expect(link.attributes('rel')).toBe('noopener')
+            expect(w.find('[data-testid="narrative-org-default-where"]').text()).toBe('Change it in Organization Settings > Admin Settings > Regulatory.')
+            w.unmount()
+        })
+
+        it('a member without org write gets the sentence, no link', async () => {
+            const w = await openCreate({ orgNarrative: 'Org text', canWriteOrg: false, orgUuid: ORG_UUID })
+            expect(w.find('[data-testid="narrative-org-default-link"]').exists()).toBe(false)
+            expect(w.find('[data-testid="narrative-org-default-where"]').text()).toBe(ORG_NARRATIVE_WHERE_ADMIN)
+            w.unmount()
+        })
+
+        it('no org default: still says where it is set', async () => {
+            const w = await openCreate({ orgNarrative: '', canWriteOrg: true, orgUuid: ORG_UUID })
+            expect(w.find('[data-testid="narrative-no-org-default"]').exists()).toBe(true)
+            expect(w.find('[data-testid="narrative-org-default-link"]').exists()).toBe(true)
+            w.unmount()
+        })
+
+        it('the release box says what saving writes', async () => {
+            const w = await openCreate({ orgNarrative: 'Org text' })
+            expect(w.find('[data-testid="narrative-release-scope"]').text()).toBe(NARRATIVE_RELEASE_SCOPE)
+            await w.find('[data-testid="narrative-text"] textarea').setValue('Own text')
+            await w.find('[data-testid="narrative-confirm"]').trigger('click')
+            await flushPromises()
+            expect(mutations()).toEqual(['updateReleaseNarrative'])
+            w.unmount()
+        })
+
+        it('the default is text, not markup', async () => {
+            const w = await openCreate({ orgNarrative: '<b>x</b>' })
+            const org = w.find('[data-testid="narrative-org-default"]')
+            expect(org.text()).toBe('<b>x</b>')
+            expect(org.find('b').exists()).toBe(false)
             w.unmount()
         })
     })
@@ -922,10 +978,10 @@ describe('ReleaseSubmissionsPanel: the draft (FDAW-32 row 6)', () => {
         await flushPromises()
         expect(w.find('[data-testid="draft-start-form"]').exists()).toBe(true)
         expect(mutate.mock.calls).toEqual([])
-        const category = selectOf(w, 'draft-reason-category')!
-        expect(category.props('options')).toEqual([{ label: 'First version', value: 'FIRST_VERSION' }])
-        expect(category.props('value')).toBe('FIRST_VERSION')
-        expect(category.props('disabled')).toBe(true)
+        // FDAW-403: no head, nothing to choose: the reason is text with a note, not a greyed select
+        expect(selectOf(w, 'draft-reason-category')).toBeUndefined()
+        expect(w.find('[data-testid="draft-reason-category-value"]').text()).toBe('First version')
+        expect(w.find('[data-testid="draft-reason-category-fixed"]').text()).toBe('First version' + REASON_FIXED_START_NOTE)
         expect(callsOf('SubmissionsOfComponent').map(c => c.variables)).toEqual([{ component: 'c1', kind: 'FDA_PREMARKET', state: null }])
         await button(w, 'draft-start-confirm').trigger('click')
         await flushPromises()
@@ -1047,6 +1103,17 @@ describe('ReleaseSubmissionsPanel: the draft (FDAW-32 row 6)', () => {
         old.unmount()
     })
 
+    it('(j2) FDAW-367: the head line names the version of a last act that is not the latest', async () => {
+        install({ SubmissionsOfRelease: { data: { submissionsOfRelease: [{ ...FINAL_S1,
+            latestVersion: 2, lastAct: { kind: 'WITHDRAW', actedAt: '2026-12-18T10:46:22.123Z', actorName: 'Ann' }, lastActDate: '2026-12-18T10:46:22.123Z', lastActByName: 'Ann',
+            acts: [ { kind: 'RECORD_SENT', cause: 'USER', version: 1, actedAt: '2026-11-15T09:00:00Z' }, { kind: 'FINALIZE', cause: 'USER', version: 2, actedAt: '2026-12-01T09:00:00Z' }, { kind: 'WITHDRAW', cause: 'USER', version: 1, actedAt: '2026-12-18T10:46:22.123Z' } ] }] } } })
+        const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
+        const text = w.find('[data-testid="submission-head-FDA_PREMARKET"]').text()
+        expect(text).toContain('Withdrawn (v1) on ' + submissionDateText('2026-12-18T10:46:22.123Z'))
+        expect(text).not.toContain('v2 Withdrawn')
+        w.unmount()
+    })
+
     it('(k) Cancel sends cancelSubmission with the reason; dismissed, nothing', async () => {
         install({ SubmissionsOfRelease: { data: { submissionsOfRelease: [FINAL_S1] } } })
         fire.mockResolvedValue({ isConfirmed: true, value: 'why' })
@@ -1061,6 +1128,19 @@ describe('ReleaseSubmissionsPanel: the draft (FDAW-32 row 6)', () => {
         await button(w, 'submission-cancel').trigger('click')
         await flushPromises()
         expect(mutate.mock.calls).toEqual([])
+        w.unmount()
+    })
+
+    it('(k2) Cancel: the head changed after the page was read, nothing is sent and the page reloads', async () => {
+        let reads = 0
+        install({ SubmissionsOfRelease: () => ({ data: { submissionsOfRelease: [reads++ === 0 ? FINAL_S1 : { ...FINAL_S1, latestVersion: 3 }] } }) })
+        fire.mockResolvedValue({ isConfirmed: true, value: 'why' })
+        const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
+        await button(w, 'submission-cancel').trigger('click')
+        await flushPromises()
+        expect(mutate.mock.calls).toEqual([])
+        expect(fire.mock.calls[fire.mock.calls.length - 1][0]).toEqual({ titleText: 'Not done', text: SUBMISSION_CANCEL_CHANGED_TEXT, icon: 'warning' })
+        expect(button(w, 'submission-cancel').text()).toBe('Cancel v3')
         w.unmount()
     })
 
@@ -1191,21 +1271,46 @@ describe('ReleaseSubmissionsPanel: the readiness verbs (FDAW-16 row 21, 3.8)', (
         expect((supplier!.element as HTMLButtonElement).disabled).toBe(false)
         await supplier!.trigger('click')
         await flushPromises()
-        expect(w.findComponent(Panel).emitted('fix')).toEqual([['ADD_SUPPLIERS', [], false, 'SBOM_SUPPLIER']])
+        expect(w.findComponent(Panel).emitted('fix')).toEqual([['ADD_SUPPLIERS', [], false, 'SBOM_SUPPLIER', null]])
         // FDAW-169 T-10: the keys and the truncation the card sends come up with the verb
         w.findComponent({ name: 'SubmissionDraftCard' }).vm.$emit('fix', 'ASSESS_FINDINGS', ['CVE-1|pkg:npm/a@1|none'], true)
         await flushPromises()
-        expect(w.findComponent(Panel).emitted('fix')?.[1]).toEqual(['ASSESS_FINDINGS', ['CVE-1|pkg:npm/a@1|none'], true, undefined])
+        expect(w.findComponent(Panel).emitted('fix')?.[1]).toEqual(['ASSESS_FINDINGS', ['CVE-1|pkg:npm/a@1|none'], true, undefined, null])
         // FDAW-22 3.6 item 3b: the card's rule goes up with the verb
         w.findComponent({ name: 'SubmissionDraftCard' }).vm.$emit('fix', 'ASSESS_SUPPORT', [], false, 'SUPPORT_END_DATE')
         await flushPromises()
-        expect(w.findComponent(Panel).emitted('fix')?.[2]).toEqual(['ASSESS_SUPPORT', [], false, 'SUPPORT_END_DATE'])
+        expect(w.findComponent(Panel).emitted('fix')?.[2]).toEqual(['ASSESS_SUPPORT', [], false, 'SUPPORT_END_DATE', null])
         expect(w.find('[data-testid="narrative-form"]').exists()).toBe(false)
         w.unmount()
         const product = await mountPanel({ kinds: ['FDA_PREMARKET'], orgNarrative: 'Org text' })
         const off = product.findAll('[data-testid="draft-readiness-verb"]').find((b: any) => b.text() === 'Add suppliers')
         expect((off!.element as HTMLButtonElement).disabled).toBe(true)
         product.unmount()
+    })
+
+    it('Justify missing hashes sends the head the draft builds up with the verb; no build sends null (FDAW-394)', async () => {
+        const HASH = { rule: 'SBOM_HASH', severity: 'MUST_FIX', outcome: 'FAIL', count: 6, justified: null,
+            text: 'Component hash: 6 of 6 not met', verb: 'JUSTIFY_HASHES' }
+        install({ ReleaseDrafts: DRAFTS({ ...withRows(HASH), build: { ...D.build, releaseSbom: { serial: 'h-fda', version: 3 } } }) })
+        const w = await mountPanel({ kinds: ['FDA_PREMARKET'], orgNarrative: 'Org text', canWriteOrg: true })
+        const hashes = w.findAll('[data-testid="draft-readiness-verb"]').find((b: any) => b.text() === 'Justify missing hashes')
+        await hashes!.trigger('click')
+        await flushPromises()
+        expect(w.findComponent(Panel).emitted('fix')).toEqual([['JUSTIFY_HASHES', [], false, 'SBOM_HASH', 'h-fda']])
+        w.unmount()
+        install({ ReleaseDrafts: DRAFTS({ ...withRows(HASH), build: null }) })
+        const bare = await mountPanel({ kinds: ['FDA_PREMARKET'], orgNarrative: 'Org text', canWriteOrg: true })
+        bare.findComponent({ name: 'SubmissionDraftCard' }).vm.$emit('fix', 'JUSTIFY_HASHES', [], false, 'SBOM_HASH')
+        await flushPromises()
+        expect(bare.findComponent(Panel).emitted('fix')).toEqual([['JUSTIFY_HASHES', [], false, 'SBOM_HASH', null]])
+        bare.unmount()
+    })
+
+    it('both draft documents ask for the serial of the pinned head (FDAW-394)', async () => {
+        const { print } = await import('graphql')
+        for (const q of [submissionQueries.DraftGql, submissionQueries.ReleaseDraftsGql]) {
+            expect(print(q).replace(/\s+/g, ' ')).toContain('releaseSbom { serial version }')
+        }
     })
 })
 
@@ -1458,8 +1563,17 @@ describe('ReleaseSubmissionsPanel: the Regulatory card (FDAW-10 row 18)', () => 
         await flushPromises()
         expect(w.find('[data-testid="submission-record-sent-form"]').exists()).toBe(true)
         expect(mutate.mock.calls).toEqual([])
+        expect(w.find('[data-testid="record-sent-problem"]').exists()).toBe(false)
+        expect(isDisabled(w, 'record-sent-confirm')).toBe(false)
+        await button(w, 'record-sent-confirm').trigger('click')
+        await flushPromises()
+        expect(mutate.mock.calls).toEqual([])
         expect(w.find('[data-testid="record-sent-problem"]').text()).toBe('A submission type is required')
-        expect(isDisabled(w, 'record-sent-confirm')).toBe(true)
+        expect(button(w, 'record-sent-problem').attributes('role')).toBe('alert')
+        expect(isDisabled(w, 'record-sent-confirm')).toBe(false)
+        await button(w, 'record-sent-confirm').trigger('click')
+        await flushPromises()
+        expect(mutate.mock.calls).toEqual([])
         expect(selectOf(w, 'record-sent-type')!.props('options').map((o: any) => o.value)).toEqual(['K510_TRADITIONAL', 'K510_SPECIAL',
             'K510_ABBREVIATED', 'DE_NOVO', 'PMA', 'PMA_SUPPLEMENT', 'PDP', 'HDE', 'PRE_SUBMISSION'])
         expect(datePicker(w, 'record-sent-date')!.props('valueFormat')).toBe('yyyy-MM-dd')
@@ -1474,6 +1588,50 @@ describe('ReleaseSubmissionsPanel: the Regulatory card (FDAW-10 row 18)', () => 
             { submission: 's1', version: 2, sentDate: '2026-11-14', submissionType: 'DE_NOVO', fdaNumber: null }]])
         expect(w.find('[data-testid="submission-record-sent-form"]').exists()).toBe(false)
         w.unmount()
+    })
+
+    it('FDAW-402: a blur of the type shows the problem line, announced, and sends nothing', async () => {
+        withHeads(FINAL_S1)
+        const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
+        await button(w, 'submission-record-sent').trigger('click')
+        await flushPromises()
+        expect(w.find('[data-testid="record-sent-problem"]').exists()).toBe(false)
+        selectOf(w, 'record-sent-type')!.vm.$emit('blur')
+        await flushPromises()
+        expect(w.find('[data-testid="record-sent-problem"]').text()).toBe('A submission type is required')
+        expect(button(w, 'record-sent-problem').attributes('role')).toBe('alert')
+        expect(mutate.mock.calls).toEqual([])
+        w.unmount()
+    })
+
+    it('FDAW-402: choosing a type shows no problem line and leaves Record as sent enabled', async () => {
+        withHeads(FINAL_S1)
+        const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
+        await button(w, 'submission-record-sent').trigger('click')
+        await flushPromises()
+        selectOf(w, 'record-sent-type')!.vm.$emit('update:value', 'PMA')
+        await flushPromises()
+        expect(w.find('[data-testid="record-sent-problem"]').exists()).toBe(false)
+        expect(isDisabled(w, 'record-sent-confirm')).toBe(false)
+        w.unmount()
+    })
+
+    it('FDAW-402: the What happens block lists the consequences, the Amended line only over a Sent version', async () => {
+        for (const [h, n] of [[FINAL_S1, 4], [FINAL_OVER_SENT, 5]] as [any, number][]) {
+            withHeads(h)
+            const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
+            await button(w, 'submission-record-sent').trigger('click')
+            await flushPromises()
+            const block = w.find('[data-testid="submission-record-sent-what-happens"]')
+            expect(block.exists()).toBe(true)
+            expect(block.text()).toContain('What happens')
+            const lines = block.findAll('[data-testid="submission-record-sent-what-happens-line"]').map((e: any) => e.text())
+            expect(lines).toEqual(recordSentConsequences(h))
+            expect(lines.length).toBe(n)
+            if (n === 5) expect(lines[2]).toBe('v1, Sent now, becomes Amended by v2.')
+            expect(w.find('[data-testid="submission-record-sent-form"]').findAll('[data-testid^="record-sent-what"]')).toEqual([])
+            w.unmount()
+        }
     })
 
     it('FDAW-320: Record as sent over an earlier Sent version starts with its FDA number and a blank clears to null', async () => {
@@ -1625,9 +1783,9 @@ describe('ReleaseSubmissionsPanel: the Regulatory card (FDAW-10 row 18)', () => 
             .map((l: any) => l.text().replace(/\s+/g, ' '))
         expect(lines.map((l: string) => l.split(' \u00b7 ')[1].split(':')[0])).toEqual(['Recorded as sent', 'Amended', 'Recorded as sent',
             'Timeline entry', 'FDA number added', 'Finalized'])
-        expect(lines[0]).toBe('2026-11-09 \u00b7 Recorded as sent: v2, 510(k) Traditional by Ann')
+        expect(lines[0]).toBe('2026-11-09 (entered 2026-11-14 12:00 UTC) \u00b7 Recorded as sent: v2, 510(k) Traditional by Ann')
         expect(lines[1]).toMatch(/\u00b7 Amended: v1 by v2$/)
-        expect(lines[3]).toBe('2026-11-11 \u00b7 Timeline entry: AI request received: test report by Ann')
+        expect(lines[3]).toBe('2026-11-11 (entered 2026-11-13 12:00 UTC) \u00b7 Timeline entry: AI request received: test report by Ann')
         // the FDA number line: the snapshot name, never the head's live last-actor name
         expect(lines[4]).toMatch(/\u00b7 FDA number added: K263456 by Bo$/)
         expect(lines.join('\n')).not.toContain('Live Name')
@@ -1643,6 +1801,18 @@ describe('ReleaseSubmissionsPanel: the Regulatory card (FDAW-10 row 18)', () => 
         const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
         const lines = w.findAll('[data-testid="submission-timeline-line"]').map((l: any) => l.text())
         expect(lines.map((l: string) => /Response sent|AI request received/.exec(l)![0])).toEqual(['Response sent', 'AI request received'])
+        w.unmount()
+    })
+
+    // FDAW-398 test 10: the head line and the versions table print UTC, never the browser's local time
+    it('FDAW-398: the head line and the Created cell read yyyy-MM-dd HH:mm UTC', async () => {
+        withHeads({ ...FINAL_S1, lastActDate: '2026-12-18T10:46:22Z', lastAct: { kind: 'FINALIZE', actedAt: '2026-12-18T10:46:22Z', actorName: 'Ann' },
+            versions: [v(1, { createdDate: '2026-12-18T10:41:00Z' })], latestVersion: 1 })
+        const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
+        expect(w.find('[data-testid="submission-head-FDA_PREMARKET"]').text().replace(/\s+/g, ' ')).toContain('Finalized on 2026-12-18 10:46 UTC')
+        const table = w.find('[data-testid="submission-versions-FDA_PREMARKET"]')
+        expect(table.text()).toContain('2026-12-18 10:41 UTC')
+        expect(table.text()).not.toMatch(/a\.m\.|p\.m\./)
         w.unmount()
     })
 
@@ -1662,14 +1832,15 @@ describe('ReleaseSubmissionsPanel: the Regulatory card (FDAW-10 row 18)', () => 
             expect(new Date('2026-11-15').getDate()).toBe(14)
         })
 
-        it('the tag reads the declared day; a timeline entry line starts with its day and holds no time', async () => {
+        it('the tag reads the declared day; a timeline entry line starts with its day, then when it was entered in UTC (FDAW-398)', async () => {
             withHeads({ ...SENT_S1, acts: [{ uuid: 't1', kind: 'TIMELINE_ENTRY', cause: 'USER', version: 1, declaredDate: '2026-11-15',
                 actedAt: '2026-11-16T03:30:00Z', actorName: 'Ann', entryKind: 'RESPONSE_SENT' }] })
             const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
             expect(head(w).find('[data-testid="submission-state"]').text()).toBe('Sent to FDA 2026-11-15')
             const line = w.find('[data-testid="submission-timeline-line"]').text()
-            expect(line.startsWith('2026-11-15')).toBe(true)
-            expect(line).not.toMatch(/\d{1,2}:\d{2}/)
+            expect(line.startsWith('2026-11-15 (entered 2026-11-16 03:30 UTC) \u00b7 ')).toBe(true)
+            expect(line).not.toMatch(/a\.m\.|p\.m\./)
+            expect(line).not.toMatch(/\d:\d{2}:\d{2}/)
             w.unmount()
         })
 
@@ -1707,8 +1878,9 @@ describe('ReleaseSubmissionsPanel: form labels and the submission-type help (FDA
         expect(w.find('[data-testid="record-sent-type-help"]').text()).toBe('The FDA submission type this version was sent under,'
             + ' as your regulatory team filed it. ReARM records it and does not check it.')
         expect(w.find('[data-testid="record-sent-type-link"]').exists()).toBe(false)
-        for (const id of ['record-sent-date', 'record-sent-type', 'record-sent-number', 'record-sent-problem', 'record-sent-cancel',
+        for (const id of ['record-sent-date', 'record-sent-type', 'record-sent-number', 'record-sent-cancel',
             'record-sent-confirm']) expect(w.find(`[data-testid="${id}"]`).exists(), id).toBe(true)
+        expect(w.find('[data-testid="record-sent-problem"]').exists()).toBe(false)
         selectOf(w, 'record-sent-type')!.vm.$emit('update:value', 'K510_SPECIAL')
         await flushPromises()
         const link = w.find('[data-testid="record-sent-type-link"]')
@@ -1734,7 +1906,7 @@ describe('ReleaseSubmissionsPanel: form labels and the submission-type help (FDA
         const fieldIds = ['record-sent-date', 'record-sent-type', 'record-sent-type-help']
         const numberInputs = () => form().findAll('[data-testid="record-sent-number"]').length
         const datePickerOf = (id: string) => w.findAllComponents({ name: 'DatePicker' }).find((c: any) => c.attributes('data-testid') === id)
-        expect(order()).toEqual([...fieldIds, 'record-sent-number', 'record-sent-problem'])
+        expect(order()).toEqual([...fieldIds, 'record-sent-number'])
         const steps: [string, () => unknown, string[]][] = [
             ['type chosen', () => selectOf(w, 'record-sent-type')!.vm.$emit('update:value', 'K510_SPECIAL'),
                 [...fieldIds, 'record-sent-type-link', 'record-sent-number']],

@@ -6,7 +6,7 @@
 
 import { regulatoryPackagesAvailable, packageKindLabel, packagePartLabel, packageSourceLabel } from './packageSettings'
 import { teaActErrorText, teaOneLine, teaShortSha } from './teaPublication'
-import { humanizeEnum, SUBMISSION_STATE_LABELS, submissionHistoryShape } from './fdaLabels'
+import { documentInstantText, humanizeEnum, SUBMISSION_STATE_LABELS, submissionHistoryShape } from './fdaLabels'
 import { SBOM_DEFAULT_NAME } from './sbomProfile'
 import { artifactDownloadRef, ArtifactDownloadRef } from './artifactDownload'
 
@@ -62,6 +62,9 @@ export const DOCUMENTATION_LEVEL_NOT_STATED = 'Not stated'
 
 /** The reason of a package's first version: offered alone without a head, never over one. */
 export const FIRST_VERSION_REASON = 'FIRST_VERSION'
+// FDAW-403: a reason the form cannot change is shown as text with a note of what the form does
+export const REASON_FIXED_START_NOTE = 'Without an earlier version of this package, this form starts the draft with this reason.'
+export const REASON_FIXED_EDIT_NOTE = "Without an earlier version of this package, this form keeps the draft's reason; only the reason text can change here."
 
 /** Why a next version is drafted (NewVersionReason). */
 export const NEW_VERSION_REASON_LABELS: Record<string, string> = {
@@ -104,15 +107,34 @@ export function labelOf (table: Record<string, string>, value: string | null | u
     return table[value] || humanizeEnum(value)
 }
 
-/** A date as the submission panels show it; empty for none. */
+/** An instant as the regulatory pages show it: `yyyy-MM-dd HH:mm UTC`, as the documents print it (FDAW-398); '' for none or unreadable. */
 export function submissionDateText (d: string | null | undefined): string {
-    return d ? new Date(d).toLocaleString('en-CA') : ''
+    return documentInstantText(d)
 }
 
-/** The head line's word for the last act (FDAW-32 3.3): from lastAct.kind; `Last act` for a head stored before Finalize. */
+/**
+ * The version of the head's last act (FDAW-367): the newest act of head.acts with lastAct's kind, cause USER and the
+ * same instant, compared in milliseconds; null when lastAct has no readable instant or no act matches.
+ */
+function lastActVersion (head: any): number | null {
+    const last = head?.lastAct
+    const at = Date.parse(last?.actedAt ?? '')
+    if (!last?.kind || Number.isNaN(at)) return null
+    const acts = (head?.acts ?? []).filter((a: any) => a?.kind === last.kind && a?.cause === 'USER'
+        && Date.parse(a?.actedAt ?? '') === at)
+    const a = acts.length ? acts[acts.length - 1] : null
+    return Number.isInteger(a?.version) ? a.version : null
+}
+
+/**
+ * The head line's word for the last act (FDAW-32 3.3): from lastAct.kind; `Last act` for a head stored before Finalize.
+ * FDAW-367: an act on a version other than latestVersion names it, `Withdrawn (v1)`.
+ */
 export function submissionLastActWord (head: any): string {
     const kind = head?.lastAct?.kind
-    return kind ? labelOf(SUBMISSION_ACT_KIND_LABELS, kind) : 'Last act'
+    if (!kind) return 'Last act'
+    const v = lastActVersion(head)
+    return labelOf(SUBMISSION_ACT_KIND_LABELS, kind) + (v != null && v !== head?.latestVersion ? ' (v' + v + ')' : '')
 }
 
 /** The head's newest version: `latest` when read, else the entry of `versions` at latestVersion. */
@@ -193,6 +215,11 @@ export function localDayOf (instant: number | string | Date): string {
     const d = new Date(instant)
     const pad = (n: number) => String(n).padStart(2, '0')
     return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+}
+
+/** The UTC day of an instant, `yyyy-MM-dd`, as submissionDateText prints it (FDAW-398); '' when unreadable. */
+export function utcDayOf (instant: string | null | undefined): string {
+    return submissionDateText(instant).slice(0, 10)
 }
 
 /** The head's versionStates entry of version n, or null. */
@@ -387,10 +414,18 @@ function timelineDetails (a: any): string {
     }
 }
 
+/** FDAW-398: a timeline line's `when`: a dated act's declared day with the instant it was entered, else the act's instant. */
+function timelineWhen (a: any): string {
+    const day = submissionDayText(a?.declaredDate)
+    if (!day) return submissionDateText(a?.actedAt)
+    const entered = submissionDateText(a?.actedAt)
+    return entered ? day + ' (entered ' + entered + ')' : day
+}
+
 /**
  * The card's timeline (FDAW-10 3.7, functional F-10): the head's acts of SUBMISSION_TIMELINE_KINDS, one line
  * each, by the act's day, oldest first, ties in the served order (a stable sort). The day of an act is its
- * declaredDate; for a SYSTEM act caused by an act in the list, that act's day; else the local day of actedAt.
+ * declaredDate; for a SYSTEM act caused by an act in the list, that act's day; else the UTC day of actedAt (FDAW-398).
  * A dated act prints its declared day, an undated one its actedAt; a USER act names its actor from the
  * act's snapshot, a SYSTEM act no one.
  */
@@ -402,13 +437,13 @@ export function submissionTimelineLines (head: any): SubmissionTimelineLine[] {
         const own = ownDay(a)
         if (own) return own
         const cause = a?.causedBy ? byUuid.get(a.causedBy) : null
-        if (cause) return ownDay(cause) || (cause.actedAt ? localDayOf(cause.actedAt) : '')
-        return a?.actedAt ? localDayOf(a.actedAt) : ''
+        if (cause) return ownDay(cause) || (cause.actedAt ? utcDayOf(cause.actedAt) : '')
+        return a?.actedAt ? utcDayOf(a.actedAt) : ''
     }
     const days = new Map(acts.map(a => [a, dayOf(a)]))
     return [...acts].sort((x, y) => (days.get(x)! < days.get(y)! ? -1 : days.get(x)! > days.get(y)! ? 1 : 0)).map((a, i) => ({
         key: a?.uuid ?? String(i),
-        when: ownDay(a) || submissionDateText(a?.actedAt),
+        when: timelineWhen(a),
         label: labelOf(SUBMISSION_ACT_KIND_LABELS, a?.kind),
         details: timelineDetails(a),
         by: a?.cause === 'USER' ? submissionActorText(a?.actorName, a?.actor) : '',
@@ -448,14 +483,14 @@ export function packageTimelineLines (head: any, discarded: any[] | null | undef
         const own = ownDay(a)
         if (own) return own
         const cause = a?.causedBy ? byUuid.get(a.causedBy) : null
-        if (cause) return ownDay(cause) || (cause.actedAt ? localDayOf(cause.actedAt) : '')
-        return a?.actedAt ? localDayOf(a.actedAt) : ''
+        if (cause) return ownDay(cause) || (cause.actedAt ? utcDayOf(cause.actedAt) : '')
+        return a?.actedAt ? utcDayOf(a.actedAt) : ''
     }
     const days = new Map(acts.map(a => [a, dayOf(a)]))
     const lines: SubmissionTimelineLine[] = [...acts]
         .sort((x, y) => (days.get(x)! < days.get(y)! ? -1 : days.get(x)! > days.get(y)! ? 1 : 0)).map((a, i) => ({
             key: a?.uuid ?? 'act-' + i,
-            when: ownDay(a) || submissionDateText(a?.actedAt),
+            when: timelineWhen(a),
             label: labelOf(SUBMISSION_ACT_KIND_LABELS, a?.kind) + (a?.draft && discardedDrafts.has(a.draft) ? DISCARDED_DRAFT_SUFFIX : ''),
             details: timelineDetails(a),
             by: a?.cause === 'USER' ? submissionActorText(a?.actorName, a?.actor) : '',
@@ -495,6 +530,29 @@ export function recordSentProblem (f: RecordSentForm | null | undefined): string
     if (!f.sentDate) return 'A sent date is required'
     if (!f.submissionType) return 'A submission type is required'
     return fdaNumberError(f.fdaNumber, false)
+}
+
+/** FDAW-402: the Record as sent problem the form shows; null until a field was changed or Record was pressed. */
+export function recordSentShownProblem (f: RecordSentForm | null | undefined, shown: boolean): string | null {
+    return shown ? recordSentProblem(f) : null
+}
+
+export const RECORD_SENT_WHAT_HAPPENS_HEADING = 'What happens'
+
+/** FDAW-402 (from SubmissionService.commitRecordSent and the archive rule): what Record as sent changes, one line per entry. */
+export function recordSentConsequences (head: any): string[] {
+    const n = head?.latestVersion ?? ''
+    const m = head?.currentSentVersion
+    const lines = [
+        'v' + n + ' is marked Sent to FDA with this sent date and submission type, and with the FDA number if one is given. '
+            + 'Its files do not change: they were fixed when v' + n + ' was finalized.',
+        'This cannot be undone. v' + n + ' can no longer be cancelled, and its sent date and submission type cannot be changed. '
+            + 'Afterwards you can add or change the FDA number, add timeline entries, and record a withdrawal at FDA (More > Withdraw).',
+    ]
+    if (typeof m === 'number' && m !== head?.latestVersion) lines.push('v' + m + ', Sent now, becomes Amended by v' + n + '.')
+    lines.push('If v' + n + ' replaces a Sent version of another release, that version becomes Superseded.',
+        'The record of review of each version this changes will list the new act, so a zip of that version downloaded before then no longer counts for archiving.')
+    return lines
 }
 
 /** The Record as sent variables: the version shown (the head's latestVersion as read), a blank number as null. */
@@ -815,13 +873,51 @@ export function submissionReleaseLabel (n: SubmissionNames | null | undefined): 
 }
 
 export function submissionCancelConfirm (head: any, n: SubmissionNames): SubmissionConfirm {
+    const v = head?.latestVersion ?? ''
+    const m = head?.currentSentVersion
     return {
-        titleText: 'Cancel submission?',
-        text: 'Cancels the ' + packageKindLabel(head?.kind) + ' submission of ' + submissionReleaseLabel(n) + ' at v'
-            + (head?.latestVersion ?? '') + '. Every version and document is kept; the version is marked cancelled, '
-            + 'and a new draft writes the next version.',
-        confirmButtonText: 'Cancel submission',
+        titleText: 'Cancel v' + v + '?',
+        text: 'Marks v' + v + ' of the ' + packageKindLabel(head?.kind) + ' submission of ' + submissionReleaseLabel(n)
+            + ' as Cancelled. Nothing is sent to FDA or withdrawn there, and no version or file is deleted. This cannot be '
+            + 'undone: v' + v + ' can no longer be recorded as sent; a draft finalized as v' + (Number(head?.latestVersion) + 1)
+            + ' can be sent instead. The record of review of v' + v + ' will list the cancellation, so a zip of v' + v
+            + ' downloaded before then no longer counts for archiving.'
+            + (typeof m === 'number' && m !== head?.latestVersion ? ' v' + m + ' stays Sent to FDA.' : ''),
+        confirmButtonText: 'Cancel v' + v,
     }
+}
+
+/** FDAW-402: the label of the red button on a Final head; it names the version the act cancels. */
+export function submissionCancelLabel (head: any): string {
+    return 'Cancel v' + (head?.latestVersion ?? '')
+}
+
+/** FDAW-402: the tooltip of the Cancel button. */
+export function submissionCancelHint (head: any): string {
+    return 'Marks v' + (head?.latestVersion ?? '') + ' Cancelled. Nothing is sent to FDA or withdrawn there.'
+}
+
+/** FDAW-402: the dialog's keep button. */
+export function submissionCancelKeepText (head: any): string {
+    return 'Keep v' + (head?.latestVersion ?? '')
+}
+
+export const SUBMISSION_CANCEL_CHANGED_TEXT = 'Nothing was cancelled: this submission changed since the page was read. Review it again.'
+
+/** FDAW-402 F-1: the head as re-read still shows what the Cancel dialog named: FINAL, same latest and Sent version. */
+export function submissionCancelStillNamed (shown: any, fresh: any): boolean {
+    return Boolean(shown && fresh) && fresh.uuid === shown.uuid && fresh.state === 'FINAL'
+        && fresh.latestVersion === shown.latestVersion
+        && (fresh.currentSentVersion ?? null) === (shown.currentSentVersion ?? null)
+}
+
+/** FDAW-402 F-1: the dialog after Cancel, from the server's answer; a warning when it cancelled another version. */
+export function submissionCancelledDialog (head: any, result: any): { titleText: string, text: string, icon: 'success' | 'warning' } {
+    const shown = head?.latestVersion
+    const done = result?.submission?.latestVersion ?? shown
+    if (done === shown) return { titleText: 'Submission', text: 'v' + (done ?? '') + ' cancelled.', icon: 'success' }
+    return { titleText: 'Submission', text: 'v' + done + ' cancelled, not v' + (shown ?? '') + ': v' + done
+        + ' was finalized after the check.', icon: 'warning' }
 }
 
 export const SUBMISSION_REASON_MAX = 2048

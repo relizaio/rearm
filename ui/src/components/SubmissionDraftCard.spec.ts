@@ -49,7 +49,7 @@ const DIFF = { baseline: { submission: 's0', version: 1 },
     findingsAdded: [{ vulnerabilityId: 'CVE-2026-0001', affectedRef: 'pkg:npm/c@2' }, { vulnerabilityId: 'CVE-2026-0002', affectedRef: null }],
     findingsAddedCount: 2, findingsRemoved: [], findingsRemovedCount: 3,
     valuesCompared: false, valuesChanged: [], valuesChangedCount: 0 }
-const SUMMARY = 'Compared with version 1: 600 added, 0 removed, 1 with a changed version, 1 support changes, 5 findings changed, values not compared'
+const SUMMARY = 'Compared with version 1: 600 added, 0 removed, 1 with a changed version, 1 support change, 5 findings changed, values not compared'
 
 const T16 = 'Rebuild first'
 const T27 = 'A rebuild of this draft is in progress; wait for it to finish'

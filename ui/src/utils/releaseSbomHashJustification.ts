@@ -107,12 +107,15 @@ export const BULK_HASH_JUSTIFICATION_BY_SELECTOR = gql`
 
 type QueryClient = { query (opts: any): Promise<{ data?: any }> }
 
+/** Appended to the label of the head the draft builds, only with two or more heads (FDAW-394 3.4). */
+export const DRAFT_HEAD_SUFFIX = ' (the draft uses this one)'
+
 /**
  * The select label of a head, shown only when there are two or more (FDAW-171 3.5, D-4): the profile name is
  * there only to tell two heads apart.
  */
-export function headLabel (h: ReleaseSbomHead): string {
-    return `SBOM profile ${h.profileName}: version ${h.latestVersion}, ${h.hashlessCount} without a hash`
+export function headLabel (h: ReleaseSbomHead, preferred = false): string {
+    return `SBOM profile ${h.profileName}: version ${h.latestVersion}, ${h.hashlessCount} without a hash` + (preferred ? DRAFT_HEAD_SUFFIX : '')
 }
 
 /** The one line that replaces the select when the release has one head; no profile name. */
@@ -133,6 +136,62 @@ export function hashNoMatchText (label: string): string {
 /** `left as justified` entries of a result: the keys a sweep did not replace. */
 export function skippedKeysText (r: HashJustificationResult | null): string[] {
     return (r?.skippedKeys ?? []).map(k => `${k}: left as justified`)
+}
+
+/** How many listed hashless components are justified (FDAW-396); null when none is, or nothing is listed. */
+export function justifiedStateText (rows: HashlessComponent[]): string | null {
+    const n = rows.length
+    const j = rows.filter(r => !!r.justification).length
+    if (n === 0 || j === 0) return null
+    if (j === n) return 'Every component without a hash in this release SBOM is justified.'
+    return `${j} of ${n} ${n === 1 ? 'component' : 'components'} without a hash in this release SBOM`
+        + ` ${j === 1 ? 'is' : 'are'} justified.`
+}
+
+/** What one Justify did, from the rows before and after it (FDAW-396). */
+export interface HashWriteSummary { revision: number, added: number, replaced: number, left: number }
+
+/**
+ * Shown (explicit): every ticked key was written; the ones justified before were re-justified. A selector
+ * sweep never rewrites a justified key: what it added is what is justified after and was not before, and
+ * what it left is the server's skippedKeys.
+ */
+export function hashWriteSummary (explicit: boolean, ticked: string[], before: HashlessComponent[],
+    after: HashlessComponent[], r: HashJustificationResult): HashWriteSummary {
+    const was = new Set(before.filter(c => !!c.justification).map(c => c.key))
+    if (explicit) {
+        const keys = [...new Set(ticked)]
+        const replaced = keys.filter(k => was.has(k)).length
+        return { revision: r.revision, added: keys.length - replaced, replaced, left: 0 }
+    }
+    const added = after.filter(c => !!c.justification && !was.has(c.key)).length
+    return { revision: r.revision, added, replaced: 0, left: r.skippedKeys.length }
+}
+
+/** The result screen's first line after a Justify (FDAW-396). */
+export function hashWriteDoneText (s: HashWriteSummary): string {
+    if (s.added + s.replaced === 0) {
+        return s.left > 0
+            ? `Nothing was written: ${s.left} already justified, left as they were.`
+            : 'Nothing was written: no component without a hash matched.'
+    }
+    const parts: string[] = []
+    if (s.added) parts.push(`${s.added} newly justified`)
+    if (s.replaced) parts.push(`${s.replaced} re-justified (the new reason replaces the earlier one)`)
+    if (s.left) parts.push(`${s.left} already justified, left as they were`)
+    return `Saved as revision ${s.revision}: ${parts.join('; ')}.`
+}
+
+/** Under the result: the draft reads justifications at its build (FDAW-396). */
+export const HASH_DONE_REBUILD_LINE = 'A package draft built before this write counts these justifications after its'
+    + ' next Rebuild.'
+
+/**
+ * The line after a Clear (FDAW-396 round 2). It names no count: the result's hashes are the whole stored row,
+ * release keys justified before FDAW-396 included, so the count is the justified line above the list.
+ */
+export function hashClearDoneText (revision: number): string {
+    return `Saved as revision ${revision}: justification cleared.`
 }
 
 export async function loadReleaseSbomHeads (client: QueryClient, releaseUuid: string): Promise<ReleaseSbomHead[]> {

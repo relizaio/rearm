@@ -19,7 +19,7 @@
                 canConfigure ? '' : ' ' + ADMIN_DOES_THIS }}
         </p>
         <p v-else-if="!loadFailed && loaded && !heads.length" data-testid="submissions-none" class="text-muted">
-            No submission yet; start a draft on a release that is Assembled or later
+            {{ PRODUCT_SUBMISSIONS_NONE }}
         </p>
         <n-data-table data-testid="submissions-release-rows" :columns="columns" :data="rows" :row-key="rowKey"
             :pagination="false" :bordered="false" size="small" />
@@ -52,7 +52,7 @@ import {
 import {
     CREATE_LIFECYCLE_REASON, SUBMISSION_FILTERED_OUT_TEXT, SUBMISSION_STATE_LABELS, canCreateSubmission,
     labelOf, packagePageRoute, submissionInStateFilter, submissionLastActWord, submissionOtherRows, submissionReleaseRows,
-    submissionStateTagType, submissionStateText,
+    submissionDateText, submissionStateTagType, submissionStateText,
 } from '@/utils/submissions'
 
 const props = withDefaults(defineProps<{
@@ -118,10 +118,6 @@ function releaseLink (uuid: string, text: string, kind: string | null = null, ve
     return h(RouterLink, { to: packagePageRoute(uuid, kind, version), 'data-testid': 'submission-release-link' }, () => text)
 }
 
-function dateText (d: string | null | undefined): string {
-    return d ? new Date(d).toLocaleString('en-CA') : ''
-}
-
 function notSetUpCell (kind: string) {
     const children: any[] = [submissionsNotSetUpCell(packageKindLabel(kind)) + ' ',
         h(RouterLink, { to: setupRoute.value, 'data-testid': 'submission-setup-link' },
@@ -131,7 +127,8 @@ function notSetUpCell (kind: string) {
 }
 
 /** A release with no version of a kind: its draft is started on the release page (FDAW-32 3.8). */
-const DRAFT_LINK_TEXT = 'Draft on the release page'
+const PRODUCT_SUBMISSIONS_NONE = 'No version written yet. A draft is started and kept on its release page (Assembled or later); the release shows its version here once Finalize writes it.'
+const DRAFT_LINK_TEXT = 'Start or open a draft on the release page'
 
 function kindCell (row: any, kind: string) {
     const head = row.byKind[kind]
@@ -151,14 +148,14 @@ function kindCell (row: any, kind: string) {
                 () => submissionStateText(head)),
             ' v' + head.latestVersion,
         ]),
-        h('div', { class: 'text-muted' }, submissionLastActWord(head) + ' ' + dateText(head.lastActDate)),
+        h('div', { class: 'text-muted' }, submissionLastActWord(head) + ' on ' + submissionDateText(head.lastActDate)),
     ])
 }
 
 const columns = computed(() => [
     { key: 'version', title: 'Release', render: (r: any) => releaseLink(r.release, r.version, kindFilter.value || null) },
     { key: 'lifecycle', title: 'Lifecycle', render: (r: any) => fdaLifecycleLabel(r.lifecycle) },
-    { key: 'createdDate', title: 'Created', render: (r: any) => dateText(r.createdDate) },
+    { key: 'createdDate', title: 'Created', render: (r: any) => submissionDateText(r.createdDate) },
     ...shownKinds.value.map(k => ({ key: 'kind-' + k, title: packageKindLabel(k), render: (r: any) => kindCell(r, k) })),
 ])
 
@@ -168,7 +165,7 @@ const otherColumns = [
     { key: 'kind', title: 'Kind', render: (r: any) => packageKindLabel(r.kind) },
     { key: 'state', title: 'State', render: (r: any) => labelOf(SUBMISSION_STATE_LABELS, r.state) },
     { key: 'latestVersion', title: 'Version', render: (r: any) => 'v' + r.latestVersion },
-    { key: 'lastActDate', title: 'Last act', render: (r: any) => dateText(r.lastActDate) },
+    { key: 'lastActDate', title: 'Last act', render: (r: any) => submissionDateText(r.lastActDate) },
 ]
 
 // The product's switched-on kinds; a failed read leaves them unknown (today's cells: Create offered).

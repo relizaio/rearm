@@ -109,6 +109,18 @@ describe('ProductSubmissionsPanel', () => {
         w.unmount()
     })
 
+    // FDAW-398 test 11: head line, Created and Last act cells in UTC (fixtures: created 2026-10-01, last act 2026-10-02, other head 2026-09-01)
+    it('FDAW-398: the head line, the Created column and the Last act column read yyyy-MM-dd HH:mm UTC', async () => {
+        const { w } = await mountPanel()
+        const assembled = rowOf(w, '1.0.0')
+        expect(assembled.text()).toContain('Finalized on 2026-10-02 00:00 UTC')
+        expect(assembled.findAll('td')[2].text()).toBe('2026-10-01 00:00 UTC')
+        const other = w.find('[data-testid="submissions-other-rows"]')
+        expect(other.text()).toContain('2026-09-01 00:00 UTC')
+        expect(w.text()).not.toMatch(/a\.m\.|p\.m\./)
+        w.unmount()
+    })
+
     it('a CANCELLED head and a FINAL head show their cells with no button and no draft link; the state links to the package (FDAW-32 3.8, FDAW-256)', async () => {
         const { w } = await mountPanel()
         const cell = rowOf(w, '0.8.0').find('[data-testid="submission-cell-FDA_PREMARKET"]')
@@ -318,7 +330,7 @@ describe('ProductSubmissionsPanel: state filter (FDAW-63)', () => {
         const empty = await mountPanel()
         await filterBy(empty.w, 'CANCELLED')
         expect(empty.w.find('[data-testid="submissions-none"]').text())
-            .toBe('No submission yet; start a draft on a release that is Assembled or later')
+            .toBe('No version written yet. A draft is started and kept on its release page (Assembled or later); the release shows its version here once Finalize writes it.')
         expect(rowOf(empty.w, '1.1.0').findAll('td')[3].text()).toBe('The release must be Assembled or later')
         empty.w.unmount()
     })
@@ -523,7 +535,7 @@ describe('ProductSubmissionsPanel in words (FDAW-78 row 15)', () => {
         heads = []
         const { w } = await mountPanel()
         expect(w.find('[data-testid="submissions-none"]').text())
-            .toBe('No submission yet; start a draft on a release that is Assembled or later')
+            .toBe('No version written yet. A draft is started and kept on its release page (Assembled or later); the release shows its version here once Finalize writes it.')
         const rows = w.findAll('[data-testid="submissions-release-rows"] tbody tr')
         expect(rows.map((r: any) => r.findAll('td')[1].text())).toEqual(['Assembled', 'Shipped', 'Draft', 'Sunset review'])
         expect(rowOf(w, '2.0.0').findAll('td')[3].text()).toBe('The release must be Assembled or later')
@@ -600,7 +612,7 @@ describe('ProductSubmissionsPanel offers no act (FDAW-32 row 9)', () => {
         serve(LIFE_RELEASES, [])
         let { w } = await mountPanel()
         const link = rowOf(w, '4.0.0').findComponent(RouterLinkStub)
-        expect(rowOf(w, '4.0.0').find('[data-testid="submission-draft-link"]').text()).toBe('Draft on the release page')
+        expect(rowOf(w, '4.0.0').find('[data-testid="submission-draft-link"]').text()).toBe('Start or open a draft on the release page')
         expect(link.props('to')).toEqual({ name: 'ReleaseView', params: { uuid: 'l1' }, query: { tab: 'regulatory' } })
         const draft = rowOf(w, '2.0.0')
         expect(draft.findAll('td')[3].text()).toBe('The release must be Assembled or later')
@@ -656,11 +668,22 @@ describe('ProductSubmissionsPanel offers no act (FDAW-32 row 9)', () => {
         w.unmount()
     })
 
+    it('(e2) FDAW-367: the last act cell names the version of an act that is not the latest, with " on "', async () => {
+        serve(RELEASES, [{ ...HEADS[0],
+            latestVersion: 2, lastAct: { kind: 'WITHDRAW', actedAt: '2026-12-18T10:46:22.123Z', actorName: 'Ann' }, lastActDate: '2026-12-18T10:46:22.123Z',
+            acts: [ { kind: 'RECORD_SENT', cause: 'USER', version: 1, actedAt: '2026-11-15T09:00:00Z' }, { kind: 'FINALIZE', cause: 'USER', version: 2, actedAt: '2026-12-01T09:00:00Z' }, { kind: 'WITHDRAW', cause: 'USER', version: 1, actedAt: '2026-12-18T10:46:22.123Z' } ] }])
+        const { w } = await mountPanel()
+        const cell = rowOf(w, '1.0.0').find('[data-testid="submission-cell-FDA_PREMARKET"]')
+        expect(cell.text()).toContain('Withdrawn (v1) on 2026-12-18 10:46 UTC')
+        expect(cell.text()).not.toContain('v2 Withdrawn')
+        w.unmount()
+    })
+
     it('(f) with no head at all the empty line says to start a draft', async () => {
         serve(RELEASES, [])
         const { w } = await mountPanel()
         expect(w.find('[data-testid="submissions-none"]').text())
-            .toBe('No submission yet; start a draft on a release that is Assembled or later')
+            .toBe('No version written yet. A draft is started and kept on its release page (Assembled or later); the release shows its version here once Finalize writes it.')
         w.unmount()
     })
 
