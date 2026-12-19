@@ -113,7 +113,7 @@ export interface BulkOutcome {
     skippedRoot: number
     /** A justified-unknown sweep reached a component that already holds an end of support (FDAW-14). */
     skippedHasEndOfSupport: number
-    /** A supplier sweep reached a component that already holds a supplier (FDAW-15). */
+    /** A supplier sweep reached a component with a supplier entered by a person or given by an overlay rule (FDAW-15). */
     skippedHasSupplier: number
     failed: number
     /** What the selector matched (selector form); the ids sent (explicit form). */
