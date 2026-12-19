@@ -31,8 +31,10 @@ vi.mock('@/utils/artifactDownload', async (importOriginal) => ({
 
 const { default: Panel } = await import('./ReleaseSubmissionsPanel.vue')
 const { artifactDownloadUrl } = await import('@/utils/artifactDownload')
-const { recordSentConsequences, SUBMISSION_CANCEL_CHANGED_TEXT } = await import('@/utils/submissions')
+const { recordSentConsequences, submissionDateText, SUBMISSION_CANCEL_CHANGED_TEXT } = await import('@/utils/submissions')
 const { expectSwept } = await import('@/utils/__fixtures__/fdaSweep')
+const { REASON_FIXED_START_NOTE } = await import('@/utils/submissions')
+const { NARRATIVE_RELEASE_SCOPE, ORG_NARRATIVE_WHERE_ADMIN } = await import('@/utils/submissionNarrative')
 
 const A1 = '11111111-1111-4111-8111-111111111111'
 const A2 = '22222222-2222-4222-8222-222222222222'
@@ -353,9 +355,10 @@ describe('ReleaseSubmissionsPanel', () => {
 
         it('starts from the organization default when there is no override, and cannot continue on it unchanged', async () => {
             const w = await openCreate({ narrativeOverride: '  ', orgNarrative: 'Org text' })
-            const org = w.find('[data-testid="narrative-org-default"] textarea')
-            expect((org.element as HTMLTextAreaElement).value).toBe('Org text')
-            expect(org.attributes('readonly')).toBeDefined()
+            const org = w.find('[data-testid="narrative-org-default"]')
+            expect(org.element.tagName).toBe('DIV')
+            expect(org.text()).toBe('Org text')
+            expect(w.find('[data-testid="narrative-org-default"] textarea').exists()).toBe(false)
             expect((w.find('[data-testid="narrative-text"] textarea').element as HTMLTextAreaElement).value).toBe('Org text')
             // FDAW-16 3.9 text 14: the default unchanged is not a cover summary of this release.
             expect(w.find('[data-testid="narrative-confirm"]').attributes('disabled')).toBeDefined()
@@ -474,6 +477,57 @@ describe('ReleaseSubmissionsPanel', () => {
             await w.find('[data-testid="draft-start"]').trigger('click')
             await flushPromises()
             expect((w.find('[data-testid="narrative-text"] textarea').element as HTMLTextAreaElement).value).toBe('Own text')
+            w.unmount()
+        })
+
+        // FDAW-403: the organization default is text, and the dialog says what it writes
+        const ORG_UUID = '3bef7cde-2edb-47cb-aa4e-94487c2cdced'
+
+        it('the heading says read-only', async () => {
+            const w = await openCreate({ orgNarrative: 'Org text' })
+            expect(w.find('.narrative-heading').text()).toBe('Organization default (read-only)')
+            w.unmount()
+        })
+
+        it('an org writer gets the settings link in a new tab', async () => {
+            const w = await openCreate({ orgNarrative: 'Org text', canWriteOrg: true, orgUuid: ORG_UUID })
+            const link = w.find('[data-testid="narrative-org-default-link"]')
+            expect(link.attributes('href')).toBe('/orgSettings/' + ORG_UUID + '?tab=adminSettings&adminTab=regulatory#submission-labeling-text')
+            expect(link.attributes('target')).toBe('_blank')
+            expect(link.attributes('rel')).toBe('noopener')
+            expect(w.find('[data-testid="narrative-org-default-where"]').text()).toBe('Change it in Organization Settings > Admin Settings > Regulatory.')
+            w.unmount()
+        })
+
+        it('a member without org write gets the sentence, no link', async () => {
+            const w = await openCreate({ orgNarrative: 'Org text', canWriteOrg: false, orgUuid: ORG_UUID })
+            expect(w.find('[data-testid="narrative-org-default-link"]').exists()).toBe(false)
+            expect(w.find('[data-testid="narrative-org-default-where"]').text()).toBe(ORG_NARRATIVE_WHERE_ADMIN)
+            w.unmount()
+        })
+
+        it('no org default: still says where it is set', async () => {
+            const w = await openCreate({ orgNarrative: '', canWriteOrg: true, orgUuid: ORG_UUID })
+            expect(w.find('[data-testid="narrative-no-org-default"]').exists()).toBe(true)
+            expect(w.find('[data-testid="narrative-org-default-link"]').exists()).toBe(true)
+            w.unmount()
+        })
+
+        it('the release box says what saving writes', async () => {
+            const w = await openCreate({ orgNarrative: 'Org text' })
+            expect(w.find('[data-testid="narrative-release-scope"]').text()).toBe(NARRATIVE_RELEASE_SCOPE)
+            await w.find('[data-testid="narrative-text"] textarea').setValue('Own text')
+            await w.find('[data-testid="narrative-confirm"]').trigger('click')
+            await flushPromises()
+            expect(mutations()).toEqual(['updateReleaseNarrative'])
+            w.unmount()
+        })
+
+        it('the default is text, not markup', async () => {
+            const w = await openCreate({ orgNarrative: '<b>x</b>' })
+            const org = w.find('[data-testid="narrative-org-default"]')
+            expect(org.text()).toBe('<b>x</b>')
+            expect(org.find('b').exists()).toBe(false)
             w.unmount()
         })
     })
@@ -839,7 +893,8 @@ describe('ReleaseSubmissionsPanel: the draft (FDAW-32 row 6)', () => {
     it('(a) reads the drafts and the setting with no-cache; a failed drafts read is the load error, a failed setting read is not', async () => {
         install({ SubmissionsOfRelease: { data: { submissionsOfRelease: [FINAL_S1] } } })
         const w = await mountPanel()
-        expect(opsOf(query.mock.calls).sort()).toEqual(['OrgSecondConfirmer', 'PackageKinds', 'ReleaseDrafts', 'SubmissionsOfRelease'])
+        expect(opsOf(query.mock.calls).sort()).toEqual(['DraftActivityOfRelease', 'OrgSecondConfirmer', 'PackageKinds', 'ReleaseDrafts',
+            'SubmissionsOfRelease'])
         expect(callsOf('ReleaseDrafts')[0].variables).toEqual({ releaseID: 'r1', orgID: 'o1' })
         expect(query.mock.calls.every(c => c[0].fetchPolicy === 'no-cache')).toBe(true)
         w.unmount()
@@ -924,10 +979,10 @@ describe('ReleaseSubmissionsPanel: the draft (FDAW-32 row 6)', () => {
         await flushPromises()
         expect(w.find('[data-testid="draft-start-form"]').exists()).toBe(true)
         expect(mutate.mock.calls).toEqual([])
-        const category = selectOf(w, 'draft-reason-category')!
-        expect(category.props('options')).toEqual([{ label: 'First version', value: 'FIRST_VERSION' }])
-        expect(category.props('value')).toBe('FIRST_VERSION')
-        expect(category.props('disabled')).toBe(true)
+        // FDAW-403: no head, nothing to choose: the reason is text with a note, not a greyed select
+        expect(selectOf(w, 'draft-reason-category')).toBeUndefined()
+        expect(w.find('[data-testid="draft-reason-category-value"]').text()).toBe('First version')
+        expect(w.find('[data-testid="draft-reason-category-fixed"]').text()).toBe('First version' + REASON_FIXED_START_NOTE)
         expect(callsOf('SubmissionsOfComponent').map(c => c.variables)).toEqual([{ component: 'c1', kind: 'FDA_PREMARKET', state: null }])
         await button(w, 'draft-start-confirm').trigger('click')
         await flushPromises()
@@ -1047,6 +1102,17 @@ describe('ReleaseSubmissionsPanel: the draft (FDAW-32 row 6)', () => {
         const old = await mountPanel({ kinds: ['FDA_PREMARKET'] })
         expect(old.find('[data-testid="submission-head-FDA_PREMARKET"]').text()).toContain('Last act on')
         old.unmount()
+    })
+
+    it('(j2) FDAW-367: the head line names the version of a last act that is not the latest', async () => {
+        install({ SubmissionsOfRelease: { data: { submissionsOfRelease: [{ ...FINAL_S1,
+            latestVersion: 2, lastAct: { kind: 'WITHDRAW', actedAt: '2026-12-18T10:46:22.123Z', actorName: 'Ann' }, lastActDate: '2026-12-18T10:46:22.123Z', lastActByName: 'Ann',
+            acts: [ { kind: 'RECORD_SENT', cause: 'USER', version: 1, actedAt: '2026-11-15T09:00:00Z' }, { kind: 'FINALIZE', cause: 'USER', version: 2, actedAt: '2026-12-01T09:00:00Z' }, { kind: 'WITHDRAW', cause: 'USER', version: 1, actedAt: '2026-12-18T10:46:22.123Z' } ] }] } } })
+        const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
+        const text = w.find('[data-testid="submission-head-FDA_PREMARKET"]').text()
+        expect(text).toContain('Withdrawn (v1) on ' + submissionDateText('2026-12-18T10:46:22.123Z'))
+        expect(text).not.toContain('v2 Withdrawn')
+        w.unmount()
     })
 
     it('(k) Cancel sends cancelSubmission with the reason; dismissed, nothing', async () => {
@@ -1794,6 +1860,95 @@ describe('ReleaseSubmissionsPanel: the Regulatory card (FDAW-10 row 18)', () => 
 
 // FDAW-172 U-5 (3.3, ux.md T3): the Record as sent and Start draft fields carry labels, Record as sent shows the
 // type's help line, and once a type is chosen a link to FDA's page that opens in a new tab without an opener.
+// FDAW-399 4.2 (j): the fixed note under the Timeline heading and the "While drafting" line of option (a)
+describe('ReleaseSubmissionsPanel: the Timeline note and the While drafting line (FDAW-399)', () => {
+    // the 3.6 texts, written out
+    const NOTE = 'The timeline lists the acts on this package, those of discarded drafts included. The record of review of each '
+        + 'version lists the acts of that version and of the draft it was finalized from, not those of discarded drafts. '
+        + 'Suppliers, hash justifications and finding assessments saved while drafting are in the documents of the version.'
+    const ACTIVITY_NOTE = ' A "While drafting" line is not part of the record of review. It counts these kinds of work saved '
+        + 'while that draft was open: supplier sweeps, supplier, licence and description edits, support entries, hash '
+        + 'justifications, hashes found in package registries, finding assessment changes, organization-wide assessments '
+        + 'confirmed for this release, release content changes, edits of the cover summary, the displayed version, the device '
+        + 'support dates, the organization FDA statements, the package settings and the SBOM profile, changes of the support '
+        + 'disclosure and package registry lookup settings, and builds. Other changes, such as a variant\'s outbound '
+        + 'deliverables, new BOMs of deliverables or source code entries, settings that no longer apply, or scan results, are '
+        + 'not counted here. While a draft is open, the banner on its card lists the inputs that changed since its last build.'
+    const DV1 = 'dd000000-0000-4000-8000-0000000003a1'
+    const ACTS = [
+        { uuid: 'x1', kind: 'START_DRAFT', cause: 'USER', version: 1, actedAt: '2026-12-18T10:12:00Z', actor: 'u1', actorName: 'Ann',
+            draft: DV1, reasonText: 'first' },
+        { uuid: 'x2', kind: 'FINALIZE', cause: 'USER', version: 1, actedAt: '2026-12-18T10:46:00Z', actor: 'u1', actorName: 'Ann',
+            draft: DV1 }]
+    const HEAD = { ...FINAL_S1, latestVersion: 1, versions: [v(1)], acts: ACTS }
+    const ACTIVITY = { draft: DV1, kind: 'FDA_PREMARKET', version: 1, from: '2026-12-18T10:12:00Z', to: '2026-12-18T10:46:00Z',
+        supplierSweeps: 1, supplierSweepComponents: 5, componentEdits: 0, supportEntries: 0, hashJustifications: 7,
+        registryHashesFound: 0, assessmentChanges: 1, confirmations: 29, releaseEdits: 0, coverSummaryEdits: 1,
+        displayedVersionEdits: 0, deviceSupportEdits: 0, orgStatementEdits: 0, packageSettingsEdits: 0, sbomProfileEdits: 0,
+        disclosureChanges: 0, registryLookupChanges: 0, builds: 4 }
+    const note = (w: any) => w.find('[data-testid="submission-timeline-FDA_PREMARKET"] [data-testid="submission-timeline-note"]')
+
+    beforeEach(() => {
+        resetMocks()
+    })
+
+    it('the note under the heading; the activity sentences only with a While drafting line', async () => {
+        install({ SubmissionsOfRelease: { data: { submissionsOfRelease: [HEAD] } },
+            DraftActivityOfRelease: { data: { draftActivityOfRelease: [] } } })
+        const plain = await mountPanel({ kinds: ['FDA_PREMARKET'] })
+        expect(note(plain).text()).toBe(NOTE)
+        expect(plain.find('[data-testid="submission-timeline-activity"]').exists()).toBe(false)
+        plain.unmount()
+
+        install({ SubmissionsOfRelease: { data: { submissionsOfRelease: [HEAD] } },
+            DraftActivityOfRelease: { data: { draftActivityOfRelease: [ACTIVITY] } } })
+        const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
+        expect(note(w).text()).toBe(NOTE + ACTIVITY_NOTE)
+        for (const gone of ['Two changes', 'only two', 'lists only']) expect(note(w).text()).not.toContain(gone)
+        w.unmount()
+    })
+
+    it('the activity read is its own no-cache request for the release; the line has its testid and class, just before Finalized', async () => {
+        install({ SubmissionsOfRelease: { data: { submissionsOfRelease: [HEAD] } },
+            DraftActivityOfRelease: { data: { draftActivityOfRelease: [ACTIVITY] } } })
+        const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
+        const calls = callsOf('DraftActivityOfRelease')
+        expect(calls.length).toBe(1)
+        expect(calls[0].variables).toEqual({ release: 'r1' })
+        expect(calls[0].fetchPolicy).toBe('no-cache')
+        const block = w.find('[data-testid="submission-timeline-FDA_PREMARKET"]')
+        const line = block.find('[data-testid="submission-timeline-activity"]')
+        expect(line.classes()).toContain('submission-timeline-activity')
+        expect(line.text().replace(/\s+/g, ' ')).toBe('2026-12-18 10:12 UTC to 2026-12-18 10:46 UTC · While drafting v1: 1 supplier '
+            + 'sweep (5 components), 7 hash justifications, 1 finding assessment change, 29 organization-wide assessments confirmed '
+            + 'for this release, 1 cover summary edit, 4 builds')
+        const order = block.findAll('.submission-timeline-line').map((l: any) => l.attributes('data-testid'))
+        expect(order).toEqual(['submission-timeline-line', 'submission-timeline-activity', 'submission-timeline-line'])
+        w.unmount()
+    })
+
+    it('a failed activity read leaves the Timeline as it was and the panel without an error', async () => {
+        install({ SubmissionsOfRelease: { data: { submissionsOfRelease: [HEAD] } },
+            DraftActivityOfRelease: new Error('Validation error: FieldUndefined draftActivityOfRelease') })
+        const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
+        expect(w.find('[data-testid="submissions-load-error"]').exists()).toBe(false)
+        const lines = w.findAll('[data-testid="submission-timeline-FDA_PREMARKET"] .submission-timeline-line')
+        expect(lines.map((l: any) => l.attributes('data-testid'))).toEqual(['submission-timeline-line', 'submission-timeline-line'])
+        expect(note(w).text()).toBe(NOTE)
+        w.unmount()
+    })
+
+    it('a kind with only an open first draft and an activity shows no Timeline block', async () => {
+        const open = { ...D, uuid: DV1, submission: null, plannedVersion: 1 }
+        install({ SubmissionsOfRelease: { data: { submissionsOfRelease: [] } }, ReleaseDrafts: DRAFTS(open),
+            DraftActivityOfRelease: { data: { draftActivityOfRelease: [{ ...ACTIVITY, to: null }] } } })
+        const w = await mountPanel({ kinds: ['FDA_PREMARKET'] })
+        expect(w.find('[data-testid="submission-timeline-FDA_PREMARKET"]').exists()).toBe(false)
+        expect(w.find('[data-testid="submission-timeline-activity"]').exists()).toBe(false)
+        w.unmount()
+    })
+})
+
 describe('ReleaseSubmissionsPanel: form labels and the submission-type help (FDAW-172 U-5)', () => {
     const labels = (w: any, formId: string) => w.find(`[data-testid="${formId}"]`).findAll('.n-form-item-label')
         .map((l: any) => l.text().trim())

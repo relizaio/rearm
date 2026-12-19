@@ -13,6 +13,21 @@ export const NO_ORG_NARRATIVE = 'No organization default is set'
 /** Why the prompt cannot continue on the organization default unchanged (FDAW-16 3.9 text 14). */
 export const NARRATIVE_IS_ORG_DEFAULT = "Write this release's own cover summary; the organization default is only a starting point"
 
+// FDAW-403: the organization default is shown as read-only text, with where it is changed
+export const ORG_NARRATIVE_HEADING = 'Organization default (read-only)'
+export const ORG_NARRATIVE_WHERE_LEAD = 'Change it in '
+export const ORG_NARRATIVE_WHERE_LINK = 'Organization Settings > Admin Settings > Regulatory'
+export const ORG_NARRATIVE_WHERE_ADMIN = 'An organization administrator changes it in Organization Settings > Admin Settings > Regulatory.'
+export const NARRATIVE_RELEASE_SCOPE = "Saving writes this release's cover summary only; the organization default does not change."
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** The Organization Settings page where the default is changed, or null unless the organization is a uuid. */
+export function orgNarrativeSettingsHref (org: string | null | undefined): string | null {
+    return typeof org === 'string' && UUID_RE.test(org)
+        ? '/orgSettings/' + org + '?tab=adminSettings&adminTab=regulatory#submission-labeling-text' : null
+}
+
 /** The per-release narrative write, shared by the release page's Support tab and the submission prompt. */
 export const UPDATE_RELEASE_NARRATIVE_GQL = gql`
     mutation updateReleaseNarrative($release: ReleaseInput!) {

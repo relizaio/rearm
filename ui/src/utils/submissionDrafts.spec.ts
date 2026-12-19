@@ -174,8 +174,8 @@ describe('row 2 others', () => {
             supportChanged: [{ key: 'pkg:npm/c@2', property: 'reliza:support:level' }], supportChangedCount: 1,
             findingsCompared: true, findingsAdded: [{ vulnerabilityId: 'CVE-2026-0001', affectedRef: 'pkg:npm/c@2' }, { vulnerabilityId: 'CVE-2026-0002', affectedRef: null }],
             findingsAddedCount: 2, findingsRemoved: [], findingsRemovedCount: 3 }
-        expect(D.draftDiffSummary(DIFF)).toBe('Compared with version 1: 600 added, 0 removed, 1 with a changed version, 1 support changes, 5 findings changed, values not compared')
-        expect(D.draftDiffSummary({ ...DIFF, findingsCompared: false })).toBe('Compared with version 1: 600 added, 0 removed, 1 with a changed version, 1 support changes, findings not compared, values not compared')
+        expect(D.draftDiffSummary(DIFF)).toBe('Compared with version 1: 600 added, 0 removed, 1 with a changed version, 1 support change, 5 findings changed, values not compared')
+        expect(D.draftDiffSummary({ ...DIFF, findingsCompared: false })).toBe('Compared with version 1: 600 added, 0 removed, 1 with a changed version, 1 support change, findings not compared, values not compared')
         expect(D.draftDiffSections(DIFF)).toEqual([
             { key: 'added', title: 'Added', count: 600, rows: ['a 1.0', 'pkg:npm/' + HOSTILE + ' 2'], more: 598 },
             { key: 'removed', title: 'Removed', count: 0, rows: [], more: 0 },
@@ -201,6 +201,7 @@ describe('row 2 others', () => {
             { key: 'pkg:npm/a@1', field: 'description', before: null, after: null }] }
         expect(D.draftDiffSummary(VALUES)).toBe('Compared with version 2: 0 added, 0 removed, 0 with a changed version, 0 support changes, 0 findings changed, 5 value changes')
         expect(D.draftDiffSummary({ ...BASE, valuesCompared: false })).toMatch(/, values not compared$/)
+        expect(D.draftDiffSummary({ ...VALUES, supportChangedCount: 1, findingsAddedCount: 1, valuesChangedCount: 1 })).toBe('Compared with version 2: 0 added, 0 removed, 0 with a changed version, 1 support change, 1 finding changed, 1 value change')
         const sections = D.draftDiffSections(VALUES)
         expect(sections.map(s => s.key)).toEqual(['added', 'removed', 'changed', 'support', 'values', 'findings-added', 'findings-removed'])
         expect(sections[4]).toEqual({ key: 'values', title: 'Value changes', count: 5, more: 1, rows: [

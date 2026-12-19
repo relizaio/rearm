@@ -417,7 +417,7 @@ describe('the Supplier half is wired into ReleaseView', () => {
         ]
         for (const f of files) {
             const text = readFileSync(f, 'utf8')
-            for (const phrase of ['hold none', 'holds none', 'names no supplier', 'hold a supplier']) {
+            for (const phrase of ['hold none', 'holds none', 'names no supplier', 'hold a supplier', 'holds a supplier']) {
                 expect(text, f + ' contains "' + phrase + '"').not.toContain(phrase)
             }
         }
@@ -437,7 +437,7 @@ describe('the Supplier half is wired into ReleaseView', () => {
     it('the result stage renders skippedHasSupplier and says assigned a supplier for the supplier half', () => {
         const counts = elementAt('bulk-result-counts', 300)
         expect(counts).toContain("bulkResultHalf === 'supplier' ? 'assigned a supplier' : 'attested'")
-        expect(source).toContain('<span v-if="bulkResult.skippedHasSupplier"> {{ bulkResult.skippedHasSupplier }}'
+        expect(source).toContain('<span v-if="bulkResult.skippedHasSupplier">{{ \' \' }}{{ bulkResult.skippedHasSupplier }}'
             + ' skipped: already have a supplier entered by a person or a rule.</span>')
         expect(anyFunctionBody('runBulkSupplier')).toMatch(/bulkResultHalf\.value = 'supplier'/)
         expect(anyFunctionBody('runBulkAttest')).toMatch(/bulkResultHalf\.value = 'support'/)

@@ -970,12 +970,12 @@
                         <span data-testid="bulk-result-counts">{{ bulkResult.matched }} matched,
                             {{ bulkResult.applied }} {{ bulkResultHalf === 'supplier' ? 'assigned a supplier' : 'attested' }}.</span>
                         <span v-if="bulkResult.skippedRoot">
-                            {{ bulkResult.skippedRoot }} skipped as the release's own
+                            {{ ' ' }}{{ bulkResult.skippedRoot }} skipped as the release's own
                             {{ bulkResult.skippedRoot === 1 ? 'component' : 'components' }}.</span>
                         <span v-if="bulkResult.skippedHasEndOfSupport">
-                            {{ bulkResult.skippedHasEndOfSupport }} skipped: already hold an end of support.</span>
-                        <span v-if="bulkResult.skippedHasSupplier"> {{ bulkResult.skippedHasSupplier }} skipped: already have a supplier entered by a person or a rule.</span>
-                        <span v-if="bulkResult.failed"> {{ bulkResult.failed }} failed.</span>
+                            {{ ' ' }}{{ bulkResult.skippedHasEndOfSupport }} skipped: already hold an end of support.</span>
+                        <span v-if="bulkResult.skippedHasSupplier">{{ ' ' }}{{ bulkResult.skippedHasSupplier }} skipped: already have a supplier entered by a person or a rule.</span>
+                        <span v-if="bulkResult.failed">{{ ' ' }}{{ bulkResult.failed }} failed.</span>
                         <div v-if="bulkResult.bulkActs.length" style="font-size: 12px; margin-top: 4px;"
                             data-testid="bulk-result-act" :data-bulk-acts="bulkResult.bulkActs.join(',')">
                             {{ bulkResult.bulkActs.length > 1 ? `Recorded as ${bulkResult.bulkActs.length} bulk changes.` : 'Recorded as one bulk change.' }}
@@ -1764,7 +1764,7 @@
         </div>
 
         <div class="row" v-if="release && release.orgDetails && updatedRelease && updatedRelease.orgDetails">
-            <n-tabs style="padding-left:0.2%;" type="segment" v-model:value="activeTab" @update:value="onTabPicked" animated>
+            <n-tabs style="padding-left:0.2%;" type="line" show-scroll-button v-model:value="activeTab" @update:value="onTabPicked" animated>
                 <n-tab-pane name="components" tab="Components">
                     <!-- A document round (RD2-24): what the round is, where it sits and what it said, in place of
                          the software panels this page hides for it. -->

@@ -3,6 +3,8 @@
  * a filter on the findings list. Pure: no store, no GraphQL.
  */
 
+import { countNoun } from './countNoun'
+
 export interface FindingKey { vulnId: string, purl: string }
 
 /**
@@ -32,7 +34,11 @@ export function unmatchedFindingKeys (rows: any[], keys: string[]): number {
 
 /** The line above the filtered findings list. */
 export function findingKeysLine (keys: number, unmatched: number, truncated: boolean): string {
-    return `Showing the ${keys} findings the readiness row names.`
+    return `Showing the ${countNoun(keys, 'finding')} the readiness row names.`
         + (truncated ? ' The row lists the first 100; fix these and rebuild to see the rest.' : '')
-        + (unmatched > 0 ? ` ${unmatched} of them are not in this list.` : '')
+        + (unmatched > 0 ? ' ' + unmatchedText(keys, unmatched) : '')
+}
+function unmatchedText (keys: number, unmatched: number): string {
+    if (keys === 1) return 'It is not in this list.'
+    return unmatched === 1 ? '1 of them is not in this list.' : unmatched + ' of them are not in this list.'
 }
