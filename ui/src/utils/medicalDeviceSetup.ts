@@ -10,7 +10,7 @@ import { packageStateOf } from './packageSettings'
  * The Medical device tab (FDAW-18, B5): two questions and one Save. Question 1 (with the 21 CFR 821
  * checkbox) is the component's deviceClass; question 2 is the product's FDA_PREMARKET package
  * settings switch. One `setUpMedicalDevice` writes the device answers and, each at its own gate, the
- * organization's export switch, its `fda` SBOM profile and package settings and the product's row;
+ * organization's export switch and FDA premarket package settings, and the product's row;
  * the server says which steps landed. The UI holds no ADMIN read, so it never decides who may do
  * what: it offers Save to every writer and renders the steps the server reports.
  */
