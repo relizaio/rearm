@@ -810,6 +810,109 @@ describe('the package page (FDAW-24 row 10)', () => {
     })
 })
 
+// FDAW-399 4.2 (i): the "While drafting" line of option (a)
+describe('FDAW-399: packageTimelineLines with the draft activity', () => {
+    const M = submissionsModule as any
+    const DV1 = 'dd000000-0000-4000-8000-000000000391'
+    const DV2 = 'dd000000-0000-4000-8000-000000000392'
+    const act = (uuid: string, kind: string, actedAt: string, draft: string, extra: Record<string, any> = {}) =>
+        ({ uuid, kind, cause: 'USER', version: 1, actedAt, actor: 'u1', actorName: 'Ann', draft, ...extra })
+    const S1 = act('s1', 'START_DRAFT', '2026-12-18T10:12:00Z', DV1, { reasonText: 'first' })
+    const L1 = act('l1', 'CHANGE_DRAFT_DOCUMENTATION_LEVEL', '2026-12-18T10:20:00Z', DV1)
+    const F1 = act('f1', 'FINALIZE', '2026-12-18T10:46:00Z', DV1)
+    const S2 = act('s2', 'START_DRAFT', '2026-12-19T09:00:00Z', DV2, { version: 2, reasonText: 'v2' })
+    const R2 = act('r2', 'CHANGE_DRAFT_REASON', '2026-12-19T09:30:00Z', DV2, { version: 2, reasonText: 'why' })
+    const head = { acts: [S1, L1, F1, S2, R2] }
+    const ZERO = { supplierSweeps: 0, supplierSweepComponents: 0, componentEdits: 0, supportEntries: 0, hashJustifications: 0,
+        registryHashesFound: 0, assessmentChanges: 0, confirmations: 0, releaseEdits: 0, coverSummaryEdits: 0,
+        displayedVersionEdits: 0, deviceSupportEdits: 0, orgStatementEdits: 0, packageSettingsEdits: 0, sbomProfileEdits: 0,
+        disclosureChanges: 0, registryLookupChanges: 0, builds: 0 }
+    const done = (extra: Record<string, any> = {}) => ({ ...ZERO, draft: DV1, kind: 'FDA_PREMARKET', version: 1,
+        from: '2026-12-18T10:12:00Z', to: '2026-12-18T10:46:00Z', ...extra })
+    const open = (extra: Record<string, any> = {}) => ({ ...ZERO, draft: DV2, kind: 'FDA_PREMARKET', version: 2,
+        from: '2026-12-19T09:00:00Z', to: null, ...extra })
+    const keys = (lines: any[]) => lines.map((l: any) => l.key)
+    const details = (a: any) => M.draftActivityDetails(a)
+
+    it('a finalized draft\'s line sits right before its Finalized line; an open one right after its draft\'s last act', () => {
+        const lines = M.packageTimelineLines(head, [], null, [done({ builds: 4 }), open({ coverSummaryEdits: 1, builds: 1 })])
+        expect(keys(lines)).toEqual(['s1', 'l1', 'activity-' + DV1, 'f1', 's2', 'r2', 'activity-' + DV2])
+        const [finalized, current] = lines.filter((l: any) => l.activity)
+        expect(finalized).toEqual({ key: 'activity-' + DV1, when: '2026-12-18 10:12 UTC to 2026-12-18 10:46 UTC',
+            label: 'While drafting v1', details: '4 builds', by: '', actor: null, activity: true })
+        expect(current.when).toBe('2026-12-19 09:00 UTC to now')
+        expect(current.label).toBe('While drafting v2')
+        expect(current.details).toBe('1 cover summary edit, 1 build')
+    })
+
+    it('an activity whose draft has no act here comes before the TEA share line, else last', () => {
+        const stray = done({ draft: 'dd000000-0000-4000-8000-0000000003ff', builds: 1 })
+        const tea = { publication: { lastPublishedDate: '2026-12-20T00:00:00Z' } }
+        expect(keys(M.packageTimelineLines(head, [], tea, [stray])).slice(-2)).toEqual(['activity-' + stray.draft, 'tea-share'])
+        expect(keys(M.packageTimelineLines(head, [], null, [stray])).slice(-1)).toEqual(['activity-' + stray.draft])
+    })
+
+    it('every group in order, for 1 and for 2 (5 components and 1 component)', () => {
+        const ones = details({ supplierSweeps: 1, supplierSweepComponents: 1, componentEdits: 1, supportEntries: 1,
+            hashJustifications: 1, registryHashesFound: 1, assessmentChanges: 1, confirmations: 1, releaseEdits: 1,
+            coverSummaryEdits: 1, displayedVersionEdits: 1, deviceSupportEdits: 1, orgStatementEdits: 1, packageSettingsEdits: 1,
+            sbomProfileEdits: 1, disclosureChanges: 1, registryLookupChanges: 1, builds: 1 })
+        expect(ones.split(', ')).toEqual(['1 supplier sweep (1 component)', '1 supplier', 'licence or description edit',
+            '1 support entry', '1 hash justification', '1 hash found in package registries', '1 finding assessment change',
+            '1 organization-wide assessment confirmed for this release', '1 release content change', '1 cover summary edit',
+            '1 displayed version edit', '1 device support dates edit', '1 organization FDA statements edit',
+            '1 package settings edit', '1 SBOM profile edit', '1 support disclosure setting change',
+            '1 package registry lookup setting change', '1 build'])
+        const twos = details({ supplierSweeps: 2, supplierSweepComponents: 5, componentEdits: 2, supportEntries: 2,
+            hashJustifications: 2, registryHashesFound: 2, assessmentChanges: 2, confirmations: 2, releaseEdits: 2,
+            coverSummaryEdits: 2, displayedVersionEdits: 2, deviceSupportEdits: 2, orgStatementEdits: 2, packageSettingsEdits: 2,
+            sbomProfileEdits: 2, disclosureChanges: 2, registryLookupChanges: 2, builds: 2 })
+        expect(twos).toBe('2 supplier sweeps (5 components), 2 supplier, licence or description edits, 2 support entries, '
+            + '2 hash justifications, 2 hashes found in package registries, 2 finding assessment changes, '
+            + '2 organization-wide assessments confirmed for this release, 2 release content changes, 2 cover summary edits, '
+            + '2 displayed version edits, 2 device support dates edits, 2 organization FDA statements edits, '
+            + '2 package settings edits, 2 SBOM profile edits, 2 support disclosure setting changes, '
+            + '2 package registry lookup setting changes, 2 builds')
+        expect(details({ supplierSweeps: 1, supplierSweepComponents: 5 })).toBe('1 supplier sweep (5 components)')
+        expect(details({ supplierSweeps: 2, supplierSweepComponents: 1 })).toBe('2 supplier sweeps (1 component)')
+    })
+
+    it('no line when every count is 0; builds null is no group; a missing field is no group and no undefined or NaN', () => {
+        expect(keys(M.packageTimelineLines(head, [], null, [done()]))).toEqual(['s1', 'l1', 'f1', 's2', 'r2'])
+        expect(keys(M.packageTimelineLines(head, [], null, [done({ builds: null })]))).toEqual(['s1', 'l1', 'f1', 's2', 'r2'])
+        expect(details(done({ builds: null, hashJustifications: 3 }))).toBe('3 hash justifications')
+        const partial = { draft: DV1, version: 1, from: '2026-12-18T10:12:00Z', to: '2026-12-18T10:46:00Z', confirmations: 2 }
+        const text = details(partial)
+        expect(text).toBe('2 organization-wide assessments confirmed for this release')
+        expect(text).not.toMatch(/undefined|NaN/)
+        expect(details({ supplierSweeps: 1 })).toBe('1 supplier sweep (0 components)')
+    })
+
+    it('no head: an activity never makes a Timeline; a discarded draft keeps only its own lines', () => {
+        expect(M.packageTimelineLines(null, [], null, [open({ builds: 2 })])).toEqual([])
+        const gone = 'dd000000-0000-4000-8000-0000000003dd'
+        const discarded = [{ draft: gone, kind: 'FDA_PREMARKET', acts: [act('g1', 'START_DRAFT', '2026-12-17T10:00:00Z', gone),
+            act('g2', 'DISCARD_DRAFT', '2026-12-17T11:00:00Z', gone)] }]
+        expect(keys(M.packageTimelineLines(null, discarded, null, [open({ builds: 2 })]))).toEqual(['g1', 'g2'])
+    })
+
+    it('without the fourth argument the lines are today\'s', () => {
+        const before = M.packageTimelineLines(head, [])
+        expect(M.packageTimelineLines(head, [], undefined, [])).toEqual(before)
+        expect(M.packageTimelineLines(head, [], undefined, null)).toEqual(before)
+        expect(before.some((l: any) => 'activity' in l)).toBe(false)
+    })
+
+    it('walk item 19 reads as the design says', () => {
+        const lines = M.packageTimelineLines(head, [], null, [done({ supplierSweeps: 1, supplierSweepComponents: 5,
+            hashJustifications: 7, assessmentChanges: 1, confirmations: 29, coverSummaryEdits: 1, builds: 4 })])
+        const line = lines.find((l: any) => l.activity)
+        expect(line.when + ' · ' + line.label + ': ' + line.details).toBe('2026-12-18 10:12 UTC to 2026-12-18 10:46 UTC · '
+            + 'While drafting v1: 1 supplier sweep (5 components), 7 hash justifications, 1 finding assessment change, 29 '
+            + 'organization-wide assessments confirmed for this release, 1 cover summary edit, 4 builds')
+    })
+})
+
 describe('FDAW-320: the FDA number prefill and act label', () => {
     it('recordSentNumberOf prefills the Sent version number only while a version is Sent', () => {
         expect(recordSentNumberOf({ currentSentVersion: 1, fdaNumber: ' K263140 ' })).toBe('K263140')

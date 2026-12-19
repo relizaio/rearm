@@ -62,7 +62,10 @@
                  withdraw and cancel acts by their day, from the acts' snapshots only. -->
             <div v-if="timelineOf(k).length" class="submission-timeline" :data-testid="'submission-timeline-' + k">
                 <div class="submission-latest-heading">Timeline</div>
-                <div v-for="line in timelineOf(k)" :key="line.key" data-testid="submission-timeline-line" class="submission-timeline-line">
+                <p class="text-muted" data-testid="submission-timeline-note">{{ timelineNoteOf(k) }}</p>
+                <div v-for="line in timelineOf(k)" :key="line.key" class="submission-timeline-line"
+                    :class="{ 'submission-timeline-activity': line.activity }"
+                    :data-testid="line.activity ? 'submission-timeline-activity' : 'submission-timeline-line'">
                     {{ line.when }} &middot; {{ line.label }}<template v-if="line.details">: <span style="white-space: pre-wrap;">{{
                         line.details }}</span></template><template v-if="line.by"> by <span data-testid="submission-actor"
                         :title="line.actor ?? ''">{{ line.by }}</span></template>
@@ -358,6 +361,7 @@ import {
     RECORD_SENT_WHAT_HAPPENS_HEADING, recordSentConsequences, recordSentShownProblem, submissionCancelHint, submissionCancelLabel,
     recordSentVariables, recordSentNumberOf, recordSentNumberHelp, fdaNumberActLabel, submissionActorText, submissionLastActWord, submissionSentActs, submissionSentLine,
     submissionStateNote, submissionDateText, submissionStateTagType, submissionStateText, packageTimelineLines, submissionVersionRows,
+    TIMELINE_NOTE, TIMELINE_ACTIVITY_NOTE, submissionsAvailable,
     submissionVersionOptions, submissionNewerVersionText, submissionPartGroups, submissionPartsSummary,
     submissionVersionStateText, timelineEntryProblem, timelineEntryVariables, withdrawSentProblem, withdrawSentVariables,
     componentTypeWord, type RecordSentForm, type TimelineEntryForm, type WithdrawSentForm,
@@ -465,6 +469,8 @@ const drafts = ref<any[]>([])
 const secondConfirmer = ref<boolean | null>(null)
 // FDAW-24 3.6: the release's discarded drafts with their acts (F-4), from the drafts read.
 const discardedDrafts = ref<any[]>([])
+/** FDAW-399 3.7: the draft activity of the release, read on its own; [] when the read fails or is not offered. */
+const activities = ref<any[]>([])
 
 const kindList = computed((): string[] => {
     const list = props.kinds ? [...props.kinds] : catalogKinds.value.map((k: any) => k.kind)
@@ -709,7 +715,13 @@ async function confirmWithdraw () {
 
 /** FDAW-24 3.6: the package's whole Timeline: the head's acts, the kind's discarded drafts' acts, the last TEA share. */
 function timelineOf (kind: string) {
-    return packageTimelineLines(headOf(kind), discardedDrafts.value.filter((d: any) => d?.kind === kind), props.teaView)
+    return packageTimelineLines(headOf(kind), discardedDrafts.value.filter((d: any) => d?.kind === kind), props.teaView,
+        activities.value.filter((a: any) => a?.kind === kind))
+}
+
+/** FDAW-399 3.6: the note under the Timeline heading; the activity sentences only with a "While drafting" line. */
+function timelineNoteOf (kind: string): string {
+    return TIMELINE_NOTE + (timelineOf(kind).some(line => line.activity) ? TIMELINE_ACTIVITY_NOTE : '')
 }
 
 /** Writes the release's narrative when the text changes it; false (the error shown) when the write fails. */
@@ -1050,13 +1062,36 @@ async function read () {
         }
         settingReadAt = now
         schedulePoll()
+        void readActivities()
     } catch (err: any) {
         console.error(err)
         if (unmounted) return
         heads.value = []
         drafts.value = []
         discardedDrafts.value = []
+        activities.value = []
         loadError.value = graphqlRefusalText(err)
+    }
+}
+
+/**
+ * FDAW-399 3.7: the draft activity of the release, its own request after the release read, on a page read only (never
+ * from the poll). Any failure (a CE schema, a refusal) leaves no activity and never fails the panel.
+ */
+async function readActivities () {
+    if (!props.releaseUuid || !submissionsAvailable(props.installationType)) {
+        activities.value = []
+        return
+    }
+    try {
+        const r: any = await graphqlClient.query({ query: submissionQueries.DraftActivityOfReleaseGql,
+            variables: { release: props.releaseUuid }, fetchPolicy: 'no-cache' })
+        if (unmounted) return
+        activities.value = r?.data?.draftActivityOfRelease ?? []
+    } catch (err: any) {
+        console.error(err)
+        if (unmounted) return
+        activities.value = []
     }
 }
 
@@ -1229,6 +1264,10 @@ defineExpose({ read })
 }
 .submission-timeline {
     margin-bottom: 0.5rem;
+}
+/* FDAW-399 3.7: a "While drafting" line is counts, not an act: muted */
+.submission-timeline-activity {
+    color: var(--n-text-color-3, #8a8a8a);
 }
 .narrative-heading {
     font-weight: 600;
