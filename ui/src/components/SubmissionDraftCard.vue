@@ -101,6 +101,7 @@
             </tbody>
         </table>
         <div v-if="draft.build" data-testid="draft-files-hint" class="draft-line text-muted">{{ DRAFT_FILES_HINT }}</div>
+        <div v-if="zipOffered" data-testid="draft-zip-extras" class="draft-line text-muted">{{ zipExtras }}</div>
         <div v-if="zipOffered" data-testid="draft-zip" class="draft-line">
             <n-button size="tiny" data-testid="draft-zip-download" :loading="zipBusy" :disabled="zipBusy" @click="downloadZip">Download draft zip</n-button>
         </div>
@@ -139,12 +140,14 @@ import {
     draftStaleBanner, draftStaleCountNote, draftZipOffered, mustFixOpen, readinessRows, readinessStaleTag, readinessStaleTagTitle,
     readinessStaleText, type DraftPartDownload,
 } from '@/utils/submissionDrafts'
-// FDAW-173: the card's edit actions, the reason's history and the readiness rows' Review link
+// FDAW-173: the card's edit actions, the reason's history and the readiness rows' Open link
 import { READINESS_REVIEW_LABEL, documentationLevelText, draftEditable, draftReasonChanges } from '@/utils/submissionDrafts'
 import { DOWNLOAD_NOT_ASKED, draftZipUrl, fetchPackageFile, packageFallbackName, saveFile } from '@/utils/packageDownloads'
 import { artifactDownloadUrl, downloadArtifactFile, saveBlob } from '@/utils/artifactDownload'
-// FDAW-214 C-12: the hover of the VDR and VEX part names
+// FDAW-214 C-12: the hover of the VDR, VEX and Value snapshot part names
 import { PACKAGE_PART_HELP } from '@/utils/packageSettings'
+// FDAW-403: the line under the contents table naming what the draft zip adds
+import { draftZipExtrasText } from '@/utils/submissionDrafts'
 
 const props = withDefaults(defineProps<{
     draft: any
@@ -223,6 +226,7 @@ const uncheckedText = computed(() => props.draft?.state === 'AWAITING_CONFIRMATI
 
 // The draft zip (FDAW-122): offered at job BUILT, to everyone who sees the card; the server decides who gets it.
 const zipOffered = computed(() => draftZipOffered(props.draft))
+const zipExtras = computed(() => draftZipExtrasText(props.draft))
 const zipBusy = ref(false)
 const zipMessage = ref('')
 // The message is about one draft. It stays when the panel reads that draft again (a 409 asks for that read at

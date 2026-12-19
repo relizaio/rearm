@@ -21,6 +21,7 @@ vi.mock('@/utils/packageDownloads', async (importOriginal) => ({
 
 const { default: Card } = await import('./SubmissionDraftCard.vue')
 const { expectSwept } = await import('@/utils/__fixtures__/fdaSweep')
+const { draftZipExtrasText } = await import('@/utils/submissionDrafts')
 const realDownloads = await vi.importActual<typeof import('@/utils/packageDownloads')>('@/utils/packageDownloads')
 
 const DRAFT = '22222222-2222-4222-8222-222222222222'
@@ -79,7 +80,12 @@ describe('SubmissionDraftCard: the draft zip (FDAW-122 row 6)', () => {
         const { w } = await mountCard()
         expect(testid(w, 'draft-zip-download').text()).toBe('Download draft zip')
         expect(testid(w, 'draft-files-hint').text()).toBe(HINT)
-        expectSwept(testid(w, 'draft-card').text())
+        // FDAW-403: the extras line names the zip's two internal files, which the enum sweep would read as an enum;
+        // sweep the card without the line, then the line without the two names
+        const card = testid(w, 'draft-card').element.cloneNode(true) as HTMLElement
+        card.querySelector('[data-testid="draft-zip-extras"]')!.remove()
+        expectSwept(card.textContent ?? '')
+        expectSwept(testid(w, 'draft-zip-extras').text().replace('internal/README_DRAFT.txt', '').replace('internal/zip-index_DRAFT.json', ''))
         // no print on a draft: the stored statement of a draft has no mark (FDAW-120 R12)
         expect(testid(w, 'draft-part-download').exists()).toBe(true)
         expect(testid(w, 'submission-print').exists()).toBe(false)
@@ -215,5 +221,18 @@ describe('SubmissionDraftCard: the draft zip (FDAW-122 row 6)', () => {
         expect(card().emitted('refresh')).toBeUndefined()
         expect((testid(w, 'draft-zip-download').element as HTMLButtonElement).disabled).toBe(false)
         w.unmount()
+    })
+
+    it('(f) the extras line shows with the zip and names the internal files', async () => {
+        const { w } = await mountCard()
+        const text = testid(w, 'draft-zip-extras').text()
+        expect(text).toBe(draftZipExtrasText(D))
+        expect(text).toContain('release SBOM version 3')
+        expect(text).toContain('internal/README_DRAFT.txt')
+        expect(text).toContain('internal/zip-index_DRAFT.json')
+        w.unmount()
+        const { w: w2 } = await mountCard({ draft: with_({ job: { state: 'REQUESTED', attempt: 1 } }) })
+        expect(testid(w2, 'draft-zip-extras').exists()).toBe(false)
+        w2.unmount()
     })
 })
