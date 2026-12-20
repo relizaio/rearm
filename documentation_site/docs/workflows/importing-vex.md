@@ -60,7 +60,7 @@ A less trusted class than the upload's own always applies, so the default Vendor
 
 ## Importing a VEX into a release's findings {#importing-a-vex-into-a-releases-findings}
 
-An uploaded VEX artifact is applied at once. To see first what a VEX would change for each finding of one release, and to pick the entries to apply, use **Import VEX...**. It is on the release page's **VEX** tab, and in the findings list of a release opened from the release page or from a branch (the list the **Assess findings** step of a regulatory package opens). The button shows to users who hold Finding Analysis write in the organization and may edit the release; the server checks again: the preview needs Finding Analysis read on the release, and applying needs write on the release and Finding Analysis write at the chosen scope (see [Who can make an import take effect](#who-can-make-an-import-take-effect)).
+An uploaded VEX artifact is applied at once. To see first what a VEX would change for each finding of one release, and to pick the entries to apply, use **Import VEX...**. It is on the release page's **VEX** tab (under **BOM Components**), and in the findings list of a release opened from the release page or from a branch (the list the **Assess findings** step of a regulatory package opens). The button shows to users who hold Finding Analysis write in the organization and may edit the release; the server checks again: the preview needs Finding Analysis read on the release, and applying needs write on the release and Finding Analysis write at the chosen scope (see [Who can make an import take effect](#who-can-make-an-import-take-effect)).
 
 The dialog reads CycloneDX JSON VEX and OpenVEX JSON, up to 10 MB. CycloneDX XML is refused.
 
@@ -130,7 +130,7 @@ Statements that don't match any release in your inventory are reported as `unmat
 
 A statement whose details, recommendation or workaround is longer than 20 000 characters, or holds a control or invisible formatting character (tab and line breaks are fine), is not imported: nothing is stored for it, not even a staged proposal. The upload summary counts it as errored and lists `<id>: The VEX <field> ...`, with the id as the summary shows every id (control and invisible formatting characters as `?`, cut after 64 characters with `...`). The other statements of the document are imported. Fix the document and upload it again. The same rule applies to the [release import](#importing-a-vex-into-a-releases-findings) and to the supplier importer.
 
-The VEX Proposals inbox lives as a tab on the **Finding Analysis** page (left nav -> **Finding Analysis** -> **VEX Statement Proposals** tab) and shows every staged proposal across the org. Per-release proposals also appear in the **VEX** tab on the release page; click the eye icon to review one - it opens in a new browser tab so you can keep the queue open while triaging.
+The VEX Proposals inbox lives as a tab on the **Finding Analysis** page (left nav -> **Finding Analysis** -> **VEX Statement Proposals** tab) and shows every staged proposal across the org. Per-release proposals also appear in the **VEX** sub-tab of **BOM Components** on the release page; click the eye icon to review one - it opens in a new browser tab so you can keep the queue open while triaging.
 
 ## Who can make an import take effect {#who-can-make-an-import-take-effect}
 

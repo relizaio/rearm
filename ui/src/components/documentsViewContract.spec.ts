@@ -84,7 +84,7 @@ describe('documents view contract', () => {
         expect(rv).toContain("v-if=\"updatedRelease.componentDetails.type === 'COMPONENT' && !isHardware && !isDocumentRound\"")
         expect(rv).toContain('<n-tab-pane v-if="!isDocumentRound" name="bomComponents" tab="BOM Components">')
         expect(rv).toContain("<div class=\"container\" v-if=\"updatedRelease.componentDetails.type === 'COMPONENT' && !isDocumentRound\">")
-        expect(rv).toContain('<n-tab-pane v-if="!isDocumentRound" name="vex" tab="VEX">')
+        expect(rv).toContain('<n-tab-pane name="vexSub" tab="VEX">')
         expect(rv).toContain("roundTask.value = await store.dispatch('fetchDocumentRoundTask', task)")
     })
 

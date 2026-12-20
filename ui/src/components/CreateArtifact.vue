@@ -527,7 +527,7 @@ function showSafetyOutcome(release: any, displayId: string) {
         .filter((a: any) => a?.type === 'SAFETY_CONTEXT' && a?.displayIdentifier === displayId)
         .map((a: any) => a?.importSummary).find((x: any) => x)
     if (!s) {
-        Swal.fire({ icon: 'success', title: 'Safety context uploaded', text: 'Open the Safety Context tab on this release to review.' })
+        Swal.fire({ icon: 'success', title: 'Safety context uploaded', text: 'Open BOM Components > Safety Context on this release to review.' })
         return
     }
     const parts = [`${s.statementsTotal ?? 0} safety level${s.statementsTotal === 1 ? '' : 's'}:`,
@@ -539,7 +539,7 @@ function showSafetyOutcome(release: any, displayId: string) {
         icon: s.statementsErrored ? 'warning' : 'success',
         title: 'Safety context processed',
         text: outcomeText(`${parts.join(' ')} ${messages} Levels are the issuer's declaration; ReARM does not verify them. `
-            + 'Open the Safety Context tab on this release to review.', s)
+            + 'Open BOM Components > Safety Context on this release to review.', s)
     })
 }
 
@@ -558,7 +558,7 @@ function showVexOutcome(release: any, displayId: string) {
         // truthful -- processing is already done, direct the user to the tab.
         Swal.fire({
             icon: 'success', title: 'VEX uploaded',
-            text: 'Open the VEX tab on this release (or the org-wide VEX Proposals inbox) to review proposals.',
+            text: 'Open BOM Components > VEX on this release (or the org-wide VEX Proposals inbox) to review proposals.',
             timer: 6000, showConfirmButton: true,
         })
         return
@@ -614,7 +614,7 @@ function showVexOutcome(release: any, displayId: string) {
     const reasons = importOutcomeLines(s)
     Swal.fire({
         icon: 'success', title: 'VEX processed',
-        text: outcomeText(`${total} statement${total === 1 ? '' : 's'}${breakdown}. Open the VEX tab to review.${deferredHint}${suffix}`, s),
+        text: outcomeText(`${total} statement${total === 1 ? '' : 's'}${breakdown}. Open BOM Components > VEX to review.${deferredHint}${suffix}`, s),
         // A dialog that explains why statements were staged stays until it is closed.
         timer: reasons.length ? undefined : (deferred > 0 ? 10000 : 7000), showConfirmButton: true,
     })

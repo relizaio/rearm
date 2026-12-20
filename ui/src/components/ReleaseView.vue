@@ -1764,7 +1764,7 @@
         </div>
 
         <div class="row" v-if="release && release.orgDetails && updatedRelease && updatedRelease.orgDetails">
-            <n-tabs style="padding-left:0.2%;" type="segment" v-model:value="activeTab" @update:value="onTabPicked" animated>
+            <n-tabs ref="releaseTabsRef" class="release-tabs" style="padding-left:0.2%;" type="segment" v-model:value="activeTab" @update:value="onTabPicked" animated>
                 <n-tab-pane name="components" tab="Components">
                     <!-- A document round (RD2-24): what the round is, where it sits and what it said, in place of
                          the software panels this page hides for it. -->
@@ -2026,6 +2026,11 @@
                     </div>
                 </n-tab-pane>
                 <n-tab-pane v-if="!isDocumentRound" name="bomComponents" tab="BOM Components">
+                    <template #tab>
+                        BOM Components
+                        <safety-pending-badge v-if="release && release.org" :org-uuid="release.org" :release-uuid="releaseUuid"
+                            :refresh-key="safetyRefreshKey" />
+                    </template>
                     <n-tabs type="line" v-model:value="bomSubTab" @update:value="handleBomSubTabSwitch" animated>
                         <n-tab-pane name="sbomSub" :tab="`SBOM Components${sbomFilteredTotal ? ' \u00b7 ' + sbomFilteredTotal : ''}`">
                     <div class="container">
@@ -2297,6 +2302,29 @@
                             <div v-else-if="hbomTreeRoots.length === 0"><p>No hardware tree to display.</p></div>
                             <div v-else class="sbom-tree-container"><HbomTreeView /></div>
                         </n-tab-pane>
+                        <n-tab-pane name="vexSub" tab="VEX">
+                            <n-space vertical>
+                                <div v-if="canImportReleaseVex">
+                                    <n-button size="small" type="primary" data-testid="release-import-vex"
+                                        @click="showImportReleaseVexModal = true">Import VEX...</n-button>
+                                </div>
+                                <h3>VEX Statement Proposals for this Release</h3>
+                                <n-text depth="3" style="font-size: 12px;">
+                                    Showing the latest accept per (scope, finding, component). Earlier accepts collapse into the row's audit trail — click ▶ to expand.
+                                </n-text>
+                                <n-data-table
+                                    :columns="releaseVexColumns"
+                                    :data="releaseVexGrouped"
+                                    :loading="releaseVexLoading"
+                                    :row-key="(row: any) => row.uuid"
+                                    :pagination="{ pageSize: 25 }"
+                                />
+                            </n-space>
+                        </n-tab-pane>
+                        <n-tab-pane name="safetySub" tab="Safety Context" data-testid="release-safety-context-tab">
+                            <release-safety-context v-if="release && release.org" :org-uuid="release.org" :release-uuid="releaseUuid"
+                                @changed="safetyRefreshKey++" />
+                        </n-tab-pane>
                     </n-tabs>
                 </n-tab-pane>
                 <n-tab-pane name="compare" tab="Compare">
@@ -2333,38 +2361,10 @@
                     <h3>Approval History</h3>
                     <n-data-table :columns="approvalHistoryFields" :data="approvalHistoryEvents" class="table-hover" />
                 </n-tab-pane>
-                <n-tab-pane v-if="!isDocumentRound" name="vex" tab="VEX">
-                    <n-space vertical>
-                        <div v-if="canImportReleaseVex">
-                            <n-button size="small" type="primary" data-testid="release-import-vex"
-                                @click="showImportReleaseVexModal = true">Import VEX...</n-button>
-                        </div>
-                        <h3>VEX Statement Proposals for this Release</h3>
-                        <n-text depth="3" style="font-size: 12px;">
-                            Showing the latest accept per (scope, finding, component). Earlier accepts collapse into the row's audit trail — click ▶ to expand.
-                        </n-text>
-                        <n-data-table
-                            :columns="releaseVexColumns"
-                            :data="releaseVexGrouped"
-                            :loading="releaseVexLoading"
-                            :row-key="(row: any) => row.uuid"
-                            :pagination="{ pageSize: 25 }"
-                        />
-                    </n-space>
-                </n-tab-pane>
                 <!-- FDAW-197 3.6: the fda check of the release SBOM as published, read-only; no edition gate (D-4). Mounted once
                      when first shown (show:lazy): a return to the tab neither re-runs the check nor drops the profile. -->
                 <n-tab-pane v-if="!isDocumentRound" name="fdaCheck" tab="FDA check" display-directive="show:lazy" data-testid="release-fda-check-tab">
                     <ReleaseFdaCheckPanel v-if="updatedRelease && updatedRelease.uuid" :release-uuid="updatedRelease.uuid" />
-                </n-tab-pane>
-                <n-tab-pane v-if="!isDocumentRound" name="safety" tab="Safety Context" data-testid="release-safety-context-tab">
-                    <template #tab>
-                        Safety Context
-                        <safety-pending-badge v-if="release && release.org" :org-uuid="release.org" :release-uuid="releaseUuid"
-                            :refresh-key="safetyRefreshKey" />
-                    </template>
-                    <release-safety-context v-if="release && release.org" :org-uuid="release.org" :release-uuid="releaseUuid"
-                        @changed="safetyRefreshKey++" />
                 </n-tab-pane>
                 <!-- SUPPORT: everything this release ASSERTS about support, in one place.
                      Until now these controls were scattered down the Components tab, between
@@ -3038,6 +3038,7 @@ import { FDA_PROSE_MAX_LENGTH } from '@/utils/fdaProseInput'
 import { formatNarrativeChange } from '@/utils/narrativeHistory'
 import { generatedArtifactRows, belongsToLabel, syntheticArtifactsAvailable, syntheticHistoryText, generatedArtifactDownloadRef, generatedArtifactOrigin, packagePartsByArtifact, type PackagePartRef } from '@/utils/generatedArtifacts'
 import { usePackageRoute, isRoutedReleaseView, selectedKindOf, selectedVersionOf } from '@/utils/packageRoute'
+import { BOM_COMPONENTS_TAB, BomSubTab, bomSubTabFromQuery, defaultBomSubTab, revealTabInStrip } from '@/utils/releaseTabs'
 import { teaProfilesAvailable, teaSourceLabel } from '@/utils/teaProfile'
 import { teaActLabel, teaActProgress, type TeaAct, teaPublishConfirm, teaHideConfirm, teaPublicUrlText, teaPublishSummary, teaCollectionRows, teaEntryRows,
     teaPublicationBanner, teaPublicationHistoryText, teaConcealedText, teaPublishedWithText, teaActErrorText,
@@ -3696,12 +3697,19 @@ onMounted(async () => {
     if (hasPendingStatuses()) ensureStatusPolling()
     isLoading.value = false
     loadingBar.finish()
-    // ?tab=vex opens the VEX tab (the "Imported from a VEX" history link, FDAW-175 3.9)
-    if (route.query?.tab === 'vex' && !isDocumentRound.value) {
-        activeTab.value = 'vex'
-        await handleTabSwitch('vex')
-    }
+    await openLinkedSubTab()
 })
+
+// ?tab=vex (the "Imported from a VEX" history link, FDAW-175 3.9) and ?tab=safety open their BOM Components sub-tab (SAFE-74)
+async function openLinkedSubTab () {
+    const linkedSubTab = bomSubTabFromQuery(route, props.uuidprop)
+    if (!linkedSubTab || isDocumentRound.value) return
+    bomSubTab.value = linkedSubTab
+    activeTab.value = BOM_COMPONENTS_TAB
+    await handleTabSwitch(BOM_COMPONENTS_TAB)
+}
+// a same-path link (the findings dialog's "Imported from a VEX") changes only the query: the view is not remounted
+watch(() => route.query?.tab, () => { if (!isLoading.value) openLinkedSubTab() })
 
 /**
  * A bulk sweep writes a regulatory claim across thousands of components in batches, with no
@@ -3937,7 +3945,9 @@ const isComponent: Ref<boolean> = ref(true)
 const isHardware: Ref<boolean> = ref(false)
 const hbomComponents: Ref<any[]> = ref([])
 const hbomLoaded: Ref<boolean> = ref(false)
-const bomSubTab: Ref<string> = ref('sbomSub')
+const bomSubTab: Ref<string> = ref(BomSubTab.SBOM)
+// The release the sub-tab was last defaulted for: a refetch of the same release keeps the open sub-tab (SAFE-74 d6).
+let bomSubTabReleaseUuid: string | null = null
 const hbomFilter = ref('')
 const filteredHbom = computed(() => {
     const f = hbomFilter.value.toLowerCase()
@@ -4141,13 +4151,14 @@ async function fetchHbomComponents (releaseUuid: string, forceRefresh: boolean =
         hbomLoaded.value = true
     } catch (e) { /* ignore */ }
 }
-// Lazy-load whichever BOM sub-tab (SBOM / HBOM) the user opens.
+// Lazy-load whichever BOM sub-tab (SBOM / HBOM / VEX) the user opens; Safety Context loads on mount.
 function handleBomSubTabSwitch (subTab: string) {
-    if (subTab === 'sbomSub') {
+    if (subTab === BomSubTab.SBOM) {
         loadSbomComponents()
         loadVendoredPanel()
     }
-    else if (subTab === 'hbomSub') fetchHbomComponents(updatedRelease.value.uuid)
+    else if (subTab === BomSubTab.HBOM) fetchHbomComponents(updatedRelease.value.uuid)
+    else if (subTab === BomSubTab.VEX) fetchReleaseVexProposals()
 }
 
 /**
@@ -4158,6 +4169,9 @@ function handleBomSubTabSwitch (subTab: string) {
  * landing tab is unchanged.
  */
 const activeTab: Ref<string> = ref('components')
+// The outer strip scrolls inside its own nav at narrow width; keep the active tab in its view (SAFE-74 d8).
+const releaseTabsRef = ref<any>(null)
+watch(activeTab, (tab) => revealTabInStrip(releaseTabsRef.value?.$el, tab), { flush: 'post' })
 
 /**
  * From the Support tab's coverage number to the rows behind it.
@@ -4176,9 +4190,9 @@ async function goToSbomComponents () {
     // no "Attest all shown" and no per-row attest -- all of those are on the SBOM list. Routing
     // a hardware product release there would answer "12 of 300 components are disclosed" with a
     // table that cannot attest anything, which is worse than not offering the link.
-    bomSubTab.value = 'sbomSub'
-    activeTab.value = 'bomComponents'
-    await handleTabSwitch('bomComponents')
+    bomSubTab.value = BomSubTab.SBOM
+    activeTab.value = BOM_COMPONENTS_TAB
+    await handleTabSwitch(BOM_COMPONENTS_TAB)
 }
 const isLoading: Ref<boolean> = ref(true)
 const isProductRelease: Ref<boolean> = ref(false)
@@ -4283,8 +4297,12 @@ async function fetchRelease () {
     isHardware.value = updatedRelease.value.hardware != null
         ? !!updatedRelease.value.hardware
         : (updatedRelease.value.componentDetails.nature === 'HARDWARE')
-    // Hardware releases default the BOM Components view to the HBOM sub-tab.
-    bomSubTab.value = isHardware.value ? 'hbomSub' : 'sbomSub'
+    // Hardware releases default the BOM Components view to the HBOM sub-tab; a refetch of the same release keeps the
+    // open sub-tab (an Import VEX, an approval or a status poll must not move the reader off VEX or Safety Context).
+    if (bomSubTabReleaseUuid !== updatedRelease.value.uuid) {
+        bomSubTab.value = defaultBomSubTab(isHardware.value)
+        bomSubTabReleaseUuid = updatedRelease.value.uuid
+    }
     if (isHardware.value) fetchHbomComponents(updatedRelease.value.uuid)
     const orgTerminology = myorg.value?.terminology
     const resolvedWords = commonFunctions.resolveWords(isComponent.value, orgTerminology)
@@ -7991,7 +8009,7 @@ async function loadArtifactSbomScore (signal: AbortSignal): Promise<string> {
 const showScanStatusModal: Ref<boolean> = ref(false)
 const scanStatusArtifact: Ref<any> = ref(null)
 const scanStatusRun: Ref<number> = ref(0)
-// Bumped when the Safety Context tab changes a proposal, so the tab's pending badge reloads.
+// Bumped when the Safety Context sub-tab changes a proposal, so the pending badge on the BOM Components tab reloads.
 const safetyRefreshKey: Ref<number> = ref(0)
 
 function openScanStatusModal (artifact: any) {
@@ -10603,8 +10621,6 @@ async function handleTabSwitch(tabName: string) {
         handleBomSubTabSwitch(bomSubTab.value)
     } else if (tabName === "partOfProducts") {
         await fetchInProducts()
-    } else if (tabName === "vex") {
-        await fetchReleaseVexProposals()
     } else if (tabName === "support") {
         // The gauge is release-scoped and is otherwise only fetched when the SBOM list loads,
         // so a Support tab opened first would render an empty alert forever. Loading it here
@@ -10617,6 +10633,20 @@ async function handleTabSwitch(tabName: string) {
 </script>
     
 <style scoped lang="scss">
+// SAFE-74 d7: a segment n-tabs has no scroll container of its own; the outer strip scrolls sideways in its nav when
+// its tabs are wider than the page, and fills the width as before when they fit. The rail has 3px side padding in
+// naive's content box, so border-box keeps min-width: 100% inside the nav (else it overflows by 6px).
+.release-tabs > :deep(.n-tabs-nav) {
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+}
+.release-tabs > :deep(.n-tabs-nav > .n-tabs-rail) {
+    flex: 0 0 auto;
+    width: max-content;
+    min-width: 100%;
+    box-sizing: border-box;
+}
 // FDAW-170: the bulk modal footer; gap 8px 12px is n-space's medium gap (naive-ui 2.45.3), so the spacing is unchanged.
 .bulk-modal-footer {
     display: flex;
