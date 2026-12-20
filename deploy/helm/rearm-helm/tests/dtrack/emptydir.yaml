@@ -1,0 +1,7 @@
+# IDT-2 render checks: file storage on an emptyDir.
+dependencyTrack:
+  fileStorage:
+    type: emptyDir
+  instances:
+    - name: default
+      enabled: true

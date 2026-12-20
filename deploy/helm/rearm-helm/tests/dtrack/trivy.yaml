@@ -1,0 +1,7 @@
+# IDT-2 render checks: the Trivy Secret passed to the backend.
+dependencyTrack:
+  trivy:
+    existingSecret: my-trivy
+  instances:
+    - name: default
+      enabled: true

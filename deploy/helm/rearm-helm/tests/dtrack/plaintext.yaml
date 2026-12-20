@@ -1,0 +1,9 @@
+# IDT-2 render checks: plaintext mode. Test values only, never used anywhere.
+dependencyTrack:
+  create_secret_in_chart: plaintext
+  instances:
+    - name: default
+      enabled: true
+      secrets:
+        pgpassword: "test-only-pg-password"
+        kek: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="

@@ -1,0 +1,9 @@
+# IDT-2 render checks: sealed mode. The ciphertexts are placeholders.
+dependencyTrack:
+  create_secret_in_chart: sealed
+  instances:
+    - name: default
+      enabled: true
+      secrets:
+        pgpassword: "AgBtestOnlyCiphertextForThePassword"
+        kek: "AgBtestOnlyCiphertextForTheKek"

@@ -1,0 +1,7 @@
+# IDT-2 render checks: two independent instances.
+dependencyTrack:
+  instances:
+    - name: default
+      enabled: true
+    - name: second
+      enabled: true

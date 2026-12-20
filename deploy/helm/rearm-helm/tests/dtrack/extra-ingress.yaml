@@ -1,0 +1,16 @@
+# IDT-2 render checks: one extra ingress rule on each policy.
+dependencyTrack:
+  networkPolicy:
+    api:
+      extraIngress:
+        - from:
+            - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } }
+          ports: [ { port: 8080, protocol: TCP } ]
+    postgres:
+      extraIngress:
+        - from:
+            - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: dba } }
+          ports: [ { port: 5432, protocol: TCP } ]
+  instances:
+    - name: default
+      enabled: true

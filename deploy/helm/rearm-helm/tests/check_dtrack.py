@@ -1,0 +1,448 @@
+#!/usr/bin/env python3
+"""IDT-2: checks the internal Dependency-Track resources of a rendered chart.
+
+Usage: helm template ... | check_dtrack.py EXPECTED_INSTANCES [FILE] [options]
+
+EXPECTED_INSTANCES is the comma-separated list of the instance names the
+render must hold, in list order; empty ('') for none. FILE is helm template
+output (stdin when absent).
+
+With no instance: no resource whose name contains -dtrack- and no backend
+env name that starts with RELIZAPROP_INTERNAL_DTRACK.
+
+Per expected instance N (release R read from the backend Deployment):
+- the resources of the design (Deployment and Service R-dtrack-N-api, claim
+  R-dtrack-N-files with --files pvc, StatefulSet and Service
+  R-dtrack-N-postgres, the two Secrets per --mode, NetworkPolicies
+  R-dtrack-N-api and R-dtrack-N-postgres), each with the chart labels;
+- the API Service is ClusterIP with the one port 8080; no Ingress,
+  IngressRoute or HTTPRoute mentions a -dtrack- name;
+- the API pod: env (the ten variables in order, credentials as ${file::}
+  references, telemetry "false"), probes, security context, service account
+  token off, Recreate with 1 replica, the non-root wait-for-postgres init
+  container, secret volumes and mounts, /data per --files;
+- the PostgreSQL pod: POSTGRES_PASSWORD from R-dtrack-N-db, its volume;
+- every image of the two pods is pinned by digest;
+- the Secrets per --mode (generated: keep annotation, 32-character password,
+  a kek of 32 bytes; plaintext and sealed: the values of --secrets-from;
+  none: nothing rendered while the pods reference both names);
+- the backend container: exactly one RELIZAPROP_INTERNAL_DTRACK_INSTANCES
+  with the expected name=url pairs, the Trivy references per --trivy, no
+  repeated env name, no reference to the instance Secrets; no TRIVY env on
+  the Dependency-Track pods;
+- the policies: ingress-only, each selects exactly its own pod template; the
+  API policy's first rule admits only pod-selector peers matching the
+  backend pod template and no other, on 8080 only; the postgres policy's
+  first rule only the API pod template of the same instance, on 5432; no
+  rule names port 9000; further rules only with --extra-ingress;
+  with --np-off no NetworkPolicy but the Dependency-Track ones.
+
+Prints OK or the failures; exit 1 on any failure. Needs PyYAML.
+"""
+import argparse
+import base64
+import sys
+import yaml
+
+ap = argparse.ArgumentParser()
+ap.add_argument('instances')
+ap.add_argument('file', nargs='?')
+ap.add_argument('--mode', default='generated', choices=['generated', 'plaintext', 'sealed', 'none'])
+ap.add_argument('--scope', default='namespace-wide', choices=['namespace-wide', 'cluster-wide', 'strict'])
+ap.add_argument('--files', default='pvc', choices=['pvc', 'emptyDir'])
+ap.add_argument('--trivy', default='', help='expected trivy.existingSecret (empty: no Trivy variable)')
+ap.add_argument('--secrets-from', default='', help='values file holding the instances secrets (plaintext, sealed)')
+ap.add_argument('--np-off', action='store_true', help='rendered with networkPolicy.enabled=false')
+ap.add_argument('--extra-ingress', type=int, default=0, help='number of extraIngress rules expected on each policy')
+args = ap.parse_args()
+
+expected = [n for n in args.instances.split(',') if n]
+src = open(args.file) if args.file else sys.stdin
+docs = [d for d in yaml.safe_load_all(src) if isinstance(d, dict)]
+
+failures = 0
+
+
+def fail(msg):
+    global failures
+    failures += 1
+    print('FAIL', msg)
+
+
+def find(kind, name):
+    hit = [d for d in docs if d.get('kind') == kind and d['metadata']['name'] == name]
+    return hit[0] if len(hit) == 1 else None
+
+
+def pod_templates():
+    out = []
+    for d in docs:
+        kind = d.get('kind')
+        tpl = None
+        if kind in ('Deployment', 'StatefulSet', 'DaemonSet', 'Job'):
+            tpl = d['spec']['template']
+        elif kind == 'CronJob':
+            tpl = d['spec']['jobTemplate']['spec']['template']
+        if tpl:
+            out.append(('%s/%s' % (kind, d['metadata']['name']), (tpl.get('metadata') or {}).get('labels') or {}))
+    return out
+
+
+def match(sel, labels):
+    if set(sel.keys()) - {'matchLabels'}:
+        return False
+    ml = sel.get('matchLabels') or {}
+    return bool(ml) and all(labels.get(k) == v for k, v in ml.items())
+
+
+def env_of(container):
+    return container.get('env') or []
+
+
+backends = [d for d in docs if d.get('kind') == 'Deployment' and d['metadata']['name'].endswith('-backend')
+            and not d['metadata']['name'].endswith('-rebom-backend')]
+if len(backends) != 1:
+    fail('expected one backend Deployment, found %d' % len(backends))
+    print('FAILED: %d' % failures)
+    sys.exit(1)
+backend = backends[0]
+release = backend['metadata']['name'][:-len('-backend')]
+backend_pod = backend['spec']['template']['spec']
+backend_c = backend_pod['containers'][0]
+backend_env = env_of(backend_c)
+backend_names = [e.get('name') for e in backend_env]
+repeated = sorted({n for n in backend_names if backend_names.count(n) > 1})
+if repeated:
+    fail('backend: env names repeated: %s' % repeated)
+dt_env = [e for e in backend_env if str(e.get('name', '')).startswith('RELIZAPROP_INTERNAL_DTRACK')]
+pods = pod_templates()
+pols = [d for d in docs if d.get('kind') == 'NetworkPolicy']
+
+if not expected:
+    names = sorted('%s/%s' % (d.get('kind'), d['metadata']['name']) for d in docs
+                   if '-dtrack-' in str(d.get('metadata', {}).get('name', '')))
+    if names:
+        fail('no instance expected, found %s' % names)
+    if dt_env:
+        fail('no instance expected, backend has %s' % [e['name'] for e in dt_env])
+    print('OK (no instance)' if not failures else 'FAILED: %d' % failures)
+    sys.exit(1 if failures else 0)
+
+# --- backend contract (REQ-208)
+pairs = ','.join('%s=http://%s-dtrack-%s-api:8080' % (n, release, n) for n in expected)
+inst_env = [e for e in backend_env if e.get('name') == 'RELIZAPROP_INTERNAL_DTRACK_INSTANCES']
+if len(inst_env) != 1:
+    fail('backend: %d RELIZAPROP_INTERNAL_DTRACK_INSTANCES entries, expected 1' % len(inst_env))
+elif inst_env[0] != {'name': 'RELIZAPROP_INTERNAL_DTRACK_INSTANCES', 'value': pairs}:
+    fail('backend: RELIZAPROP_INTERNAL_DTRACK_INSTANCES is %r, expected value %r' % (inst_env[0], pairs))
+trivy_env = [e for e in backend_env if 'TRIVY' in str(e.get('name', ''))]
+if args.trivy:
+    for var, key in (('RELIZAPROP_INTERNAL_DTRACK_TRIVY_URL', 'url'), ('RELIZAPROP_INTERNAL_DTRACK_TRIVY_TOKEN', 'token')):
+        hit = [e for e in trivy_env if e.get('name') == var]
+        want = {'name': var, 'valueFrom': {'secretKeyRef': {'name': args.trivy, 'key': key}}}
+        if hit != [want]:
+            fail('backend: %s is %s, expected exactly [%s] (a required secretKeyRef, no value)' % (var, hit, want))
+    if len(trivy_env) != 2:
+        fail('backend: %d TRIVY variables, expected 2' % len(trivy_env))
+elif trivy_env:
+    fail('backend: unexpected Trivy variables %s' % [e.get('name') for e in trivy_env])
+if set(e.get('name') for e in dt_env) - {'RELIZAPROP_INTERNAL_DTRACK_INSTANCES', 'RELIZAPROP_INTERNAL_DTRACK_TRIVY_URL',
+                                          'RELIZAPROP_INTERNAL_DTRACK_TRIVY_TOKEN'}:
+    fail('backend: unknown RELIZAPROP_INTERNAL_DTRACK variables %s' % [e.get('name') for e in dt_env])
+backend_text = yaml.safe_dump(backend)
+for n in expected:
+    for s in ('db', 'kek'):
+        if '%s-dtrack-%s-%s' % (release, n, s) in backend_text:
+            fail('backend Deployment references Secret %s-dtrack-%s-%s' % (release, n, s))
+
+# --- no route from outside (REQ-200, 3.2)
+for d in docs:
+    if d.get('kind') in ('Ingress', 'IngressRoute', 'HTTPRoute') and '-dtrack-' in yaml.safe_dump(d):
+        fail('%s/%s names or targets a -dtrack- resource' % (d['kind'], d['metadata']['name']))
+expected_names = {'%s-dtrack-%s' % (release, n) for n in expected}
+for d in docs:
+    nm = str(d['metadata'].get('name', ''))
+    if '-dtrack-' in nm and not any(nm.startswith(b + '-') for b in expected_names):
+        fail('%s/%s belongs to no expected instance' % (d.get('kind'), nm))
+
+
+def labels_ok(d):
+    lab = d['metadata'].get('labels') or {}
+    for k in ('helm.sh/chart', 'app.kubernetes.io/instance', 'app.kubernetes.io/managed-by'):
+        if k not in lab:
+            fail('%s/%s: label %s missing (rearm.labels)' % (d['kind'], d['metadata']['name'], k))
+
+
+secret_values = {}
+if args.secrets_from:
+    with open(args.secrets_from) as f:
+        vals = yaml.safe_load(f)
+    for e in vals['dependencyTrack']['instances']:
+        secret_values[e['name']] = e.get('secrets') or {}
+
+FILE_ENV = [
+    ('DT_DATASOURCE_URL', None),
+    ('DT_DATASOURCE_USERNAME', '${file::/etc/dt/secrets/db/username}'),
+    ('DT_DATASOURCE_PASSWORD', '${file::/etc/dt/secrets/db/password}'),
+    ('DT_SECRET_MANAGEMENT_PROVIDER', 'database'),
+    ('DT_SECRET_MANAGEMENT_DATABASE_KEK', '${file::/etc/dt/secrets/sm/database/kek/kek}'),
+    ('DT_FILE_STORAGE_PROVIDER', 'local'),
+    ('DT_FILE_STORAGE_LOCAL_DIRECTORY', '/data'),
+    ('DT_MANAGEMENT_PORT', '9000'),
+    ('DT_METRICS_ENABLED', 'false'),
+    ('DT_TELEMETRY_SUBMISSION_DEFAULT_ENABLED', 'false'),
+]
+
+for n in expected:
+    base = '%s-dtrack-%s' % (release, n)
+    api_labels = None
+    pg_labels = None
+    # --- resources (3.2)
+    want = [('Deployment', base + '-api'), ('Service', base + '-api'), ('StatefulSet', base + '-postgres'),
+            ('Service', base + '-postgres'), ('NetworkPolicy', base + '-api'), ('NetworkPolicy', base + '-postgres')]
+    if args.files == 'pvc':
+        want.append(('PersistentVolumeClaim', base + '-files'))
+    if args.mode in ('generated', 'plaintext'):
+        want += [('Secret', base + '-db'), ('Secret', base + '-kek')]
+    elif args.mode == 'sealed':
+        want += [('SealedSecret', base + '-db'), ('SealedSecret', base + '-kek')]
+    for kind, name in want:
+        d = find(kind, name)
+        if d is None:
+            fail('%s/%s missing or rendered more than once' % (kind, name))
+        else:
+            labels_ok(d)
+    have = sorted((d['kind'], d['metadata']['name']) for d in docs if d['metadata']['name'].startswith(base + '-'))
+    if have != sorted(want):
+        fail('%s: resources %s, expected %s' % (n, have, sorted(want)))
+
+    # --- API Service
+    svc = find('Service', base + '-api')
+    if svc:
+        spec = svc['spec']
+        if spec.get('type') != 'ClusterIP':
+            fail('%s: Service type %s, expected ClusterIP' % (svc['metadata']['name'], spec.get('type')))
+        ports = spec.get('ports') or []
+        if len(ports) != 1 or ports[0].get('port') != 8080 or ports[0].get('targetPort') not in ('web', 8080):
+            fail('%s: ports %s, expected exactly 8080 to web' % (svc['metadata']['name'], ports))
+
+    # --- API Deployment (REQ-202, REQ-205, REQ-207)
+    dep = find('Deployment', base + '-api')
+    if dep:
+        spec = dep['spec']
+        if spec.get('replicas') != 1 or (spec.get('strategy') or {}).get('type') != 'Recreate':
+            fail('%s: replicas %s strategy %s, expected 1 and Recreate' % (base, spec.get('replicas'), spec.get('strategy')))
+        api_labels = spec['template']['metadata']['labels']
+        want_l = {'name': 'rearm-dtrack-api', 'dtrack-instance': n, 'app.kubernetes.io/instance': release}
+        if any(api_labels.get(k) != v for k, v in want_l.items()) or spec['selector']['matchLabels'] != api_labels:
+            fail('%s: pod labels %s / selector %s' % (base, api_labels, spec['selector']['matchLabels']))
+        pod = spec['template']['spec']
+        if pod.get('automountServiceAccountToken') is not False:
+            fail('%s: automountServiceAccountToken is not false' % base)
+        if pod.get('enableServiceLinks') is not False:
+            fail('%s: enableServiceLinks is not false' % base)
+        if (pod.get('securityContext') or {}).get('fsGroup') != 1000:
+            fail('%s: pod fsGroup is not 1000' % base)
+        if 'serviceAccountName' in pod:
+            fail('%s: sets a serviceAccountName' % base)
+        inits = pod.get('initContainers') or []
+        if [c.get('name') for c in inits] != ['wait-for-postgres']:
+            fail('%s: init containers %s, expected [wait-for-postgres]' % (base, [c.get('name') for c in inits]))
+        else:
+            sc = inits[0].get('securityContext') or {}
+            if sc.get('runAsNonRoot') is not True or sc.get('runAsUser') != 65534 or sc.get('readOnlyRootFilesystem') is not True \
+                    or sc.get('allowPrivilegeEscalation') is not False or (sc.get('capabilities') or {}).get('drop') != ['ALL']:
+                fail('%s: wait-for-postgres security context %s' % (base, sc))
+            if '%s-postgres 5432' % base not in ' '.join(inits[0].get('command') or []):
+                fail('%s: wait-for-postgres does not wait for %s-postgres 5432' % (base, base))
+        cs = pod.get('containers') or []
+        if [c.get('name') for c in cs] != ['api-server']:
+            fail('%s: containers %s, expected [api-server]' % (base, [c.get('name') for c in cs]))
+        for c in inits + cs:
+            if '@sha256:' not in str(c.get('image')):
+                fail('%s: image %s of %s is not pinned by digest' % (base, c.get('image'), c.get('name')))
+            for e in env_of(c):
+                if 'TRIVY' in str(e.get('name')):
+                    fail('%s: container %s has %s' % (base, c.get('name'), e.get('name')))
+        if cs:
+            c = cs[0]
+            ports = {p.get('name'): p.get('containerPort') for p in c.get('ports') or []}
+            if ports != {'web': 8080, 'management': 9000}:
+                fail('%s: ports %s' % (base, ports))
+            env = env_of(c)
+            head = env[:len(FILE_ENV)]
+            for i, (var, val) in enumerate(FILE_ENV):
+                if val is None:
+                    val = 'jdbc:postgresql://%s-postgres:5432/postgres?reWriteBatchedInserts=true' % base
+                if i >= len(head) or head[i] != {'name': var, 'value': val}:
+                    fail('%s: env[%d] is %s, expected %s=%r' % (base, i, head[i] if i < len(head) else None, var, val))
+            for e in env:
+                if e.get('name') in ('DT_DATASOURCE_USERNAME', 'DT_DATASOURCE_PASSWORD', 'DT_SECRET_MANAGEMENT_DATABASE_KEK'):
+                    if not str(e.get('value', '')).startswith('${file::') or 'valueFrom' in e:
+                        fail('%s: %s is not a ${file::} reference' % (base, e.get('name')))
+            sc = c.get('securityContext') or {}
+            want_sc = {'allowPrivilegeEscalation': False, 'runAsNonRoot': True, 'readOnlyRootFilesystem': True}
+            if any(sc.get(k) is not v for k, v in want_sc.items()) or (sc.get('capabilities') or {}).get('drop') != ['ALL'] \
+                    or (sc.get('seccompProfile') or {}).get('type') != 'RuntimeDefault':
+                fail('%s: api-server security context %s' % (base, sc))
+            probes = {'startupProbe': '/health/started', 'livenessProbe': '/health/live', 'readinessProbe': '/health/ready'}
+            for k, path in probes.items():
+                g = (c.get(k) or {}).get('httpGet') or {}
+                if g.get('path') != path or g.get('port') != 'management':
+                    fail('%s: %s is %s, expected GET %s on management' % (base, k, c.get(k), path))
+            mounts = {m['mountPath']: m for m in c.get('volumeMounts') or []}
+            vols = {v['name']: v for v in pod.get('volumes') or []}
+            for path, vol, secret in (('/etc/dt/secrets/db', None, base + '-db'),
+                                      ('/etc/dt/secrets/sm/database/kek', None, base + '-kek')):
+                m = mounts.get(path)
+                v = vols.get(m['name']) if m else None
+                if not m or m.get('readOnly') is not True or not v or (v.get('secret') or {}).get('secretName') != secret \
+                        or (v.get('secret') or {}).get('defaultMode') != 0o444:
+                    fail('%s: %s is not Secret %s mounted read-only with mode 0444' % (base, path, secret))
+            m = mounts.get('/tmp')
+            if not m or 'emptyDir' not in vols.get(m['name'], {}):
+                fail('%s: /tmp is not an emptyDir' % base)
+            m = mounts.get('/data')
+            v = vols.get(m['name'], {}) if m else {}
+            if args.files == 'pvc':
+                if (v.get('persistentVolumeClaim') or {}).get('claimName') != base + '-files':
+                    fail('%s: /data is %s, expected claim %s-files' % (base, v, base))
+            elif 'emptyDir' not in v:
+                fail('%s: /data is %s, expected an emptyDir' % (base, v))
+
+    # --- PostgreSQL (REQ-203)
+    sts = find('StatefulSet', base + '-postgres')
+    if sts:
+        spec = sts['spec']
+        pg_labels = spec['template']['metadata']['labels']
+        want_l = {'name': 'rearm-dtrack-postgres', 'dtrack-instance': n, 'app.kubernetes.io/instance': release}
+        if any(pg_labels.get(k) != v for k, v in want_l.items()) or spec['selector']['matchLabels'] != pg_labels:
+            fail('%s-postgres: pod labels %s' % (base, pg_labels))
+        if spec.get('replicas') != 1:
+            fail('%s-postgres: replicas %s' % (base, spec.get('replicas')))
+        cs = spec['template']['spec']['containers']
+        for c in cs:
+            if '@sha256:' not in str(c.get('image')):
+                fail('%s-postgres: image %s is not pinned by digest' % (base, c.get('image')))
+            for e in env_of(c):
+                if 'TRIVY' in str(e.get('name')):
+                    fail('%s-postgres: container %s has %s' % (base, c.get('name'), e.get('name')))
+        pw = [e for e in env_of(cs[0]) if e.get('name') == 'POSTGRES_PASSWORD']
+        if pw != [{'name': 'POSTGRES_PASSWORD', 'valueFrom': {'secretKeyRef': {'name': base + '-db', 'key': 'password'}}}]:
+            fail('%s-postgres: POSTGRES_PASSWORD is %s' % (base, pw))
+        vct = [t['metadata']['name'] for t in spec.get('volumeClaimTemplates') or []]
+        mounts = {m['mountPath']: m for m in cs[0].get('volumeMounts') or []}
+        m = mounts.get('/relizaio/postgresql')
+        if vct != ['postgres-data'] or not m or m.get('name') != 'postgres-data' or m.get('subPath') != 'postgres':
+            fail('%s-postgres: data volume %s / %s' % (base, vct, m))
+    psvc = find('Service', base + '-postgres')
+    if psvc and ((psvc['spec'].get('type') or 'ClusterIP') != 'ClusterIP' or [p.get('port') for p in psvc['spec'].get('ports') or []] != [5432]):
+        fail('%s-postgres: Service %s' % (base, psvc['spec']))
+
+    # --- Secrets (REQ-204)
+    if args.mode in ('generated', 'plaintext'):
+        db, kek = find('Secret', base + '-db'), find('Secret', base + '-kek')
+        if db and kek:
+            dd, kd = db.get('data') or {}, kek.get('data') or {}
+            if sorted(dd) != ['password', 'username'] or sorted(kd) != ['kek']:
+                fail('%s: Secret keys %s / %s' % (base, sorted(dd), sorted(kd)))
+            else:
+                user = base64.b64decode(dd['username']).decode()
+                pw = base64.b64decode(dd['password']).decode()
+                kv = base64.b64decode(kd['kek']).decode()
+                if user != 'postgres':
+                    fail('%s: username %r' % (base, user))
+                keep = [(s.get('metadata', {}).get('annotations') or {}).get('helm.sh/resource-policy') for s in (db, kek)]
+                if args.mode == 'generated':
+                    if keep != ['keep', 'keep']:
+                        fail('%s: resource-policy %s, expected keep on both' % (base, keep))
+                    if len(pw) != 32:
+                        fail('%s: generated password has %d characters, expected 32' % (base, len(pw)))
+                    try:
+                        if len(base64.b64decode(kv, validate=True)) != 32:
+                            fail('%s: kek does not decode to 32 bytes' % base)
+                    except Exception:
+                        fail('%s: kek is not base64' % base)
+                else:
+                    if keep != [None, None]:
+                        fail('%s: plaintext Secrets carry resource-policy %s' % (base, keep))
+                    sv = secret_values.get(n, {})
+                    if pw != str(sv.get('pgpassword')) or kv != str(sv.get('kek')):
+                        fail('%s: plaintext values differ from --secrets-from' % base)
+    elif args.mode == 'sealed':
+        for s, key in (('db', 'password'), ('kek', 'kek')):
+            d = find('SealedSecret', '%s-%s' % (base, s))
+            if not d:
+                continue
+            ann = d['metadata'].get('annotations') or {}
+            want_ann = {} if args.scope == 'strict' else {'sealedsecrets.bitnami.com/%s' % args.scope: 'true'}
+            if ann != want_ann:
+                fail('%s-%s: annotations %s, expected %s' % (base, s, ann, want_ann))
+            sv = secret_values.get(n, {})
+            want_v = str(sv.get('pgpassword' if s == 'db' else 'kek'))
+            if d['spec'].get('encryptedData') != {key: want_v}:
+                fail('%s-%s: encryptedData %s' % (base, s, d['spec'].get('encryptedData')))
+            if s == 'db' and ((d['spec'].get('template') or {}).get('data') or {}) != {'username': 'postgres'}:
+                fail('%s-db: template.data %s, expected username postgres' % (base, d['spec'].get('template')))
+        for s in ('db', 'kek'):
+            if find('Secret', '%s-%s' % (base, s)):
+                fail('%s-%s: a Secret is rendered in sealed mode' % (base, s))
+    else:
+        for s in ('db', 'kek'):
+            for kind in ('Secret', 'SealedSecret'):
+                if find(kind, '%s-%s' % (base, s)):
+                    fail('%s/%s-%s rendered in none mode' % (kind, base, s))
+    text = yaml.safe_dump(dep) + yaml.safe_dump(sts) if dep and sts else ''
+    for s in ('db', 'kek'):
+        if 'secretName: %s-%s' % (base, s) not in text and 'name: %s-%s' % (base, s) not in text:
+            fail('%s: the pods do not reference Secret %s-%s' % (base, base, s))
+
+    # --- NetworkPolicies (REQ-209, REQ-210)
+    backend_labels = backend['spec']['template']['metadata']['labels']
+    for which, own_labels, peer_labels, port in (('api', api_labels, backend_labels, 8080),
+                                                 ('postgres', pg_labels, api_labels, 5432)):
+        p = find('NetworkPolicy', '%s-%s' % (base, which))
+        if not p or own_labels is None or peer_labels is None:
+            continue
+        pname, spec = p['metadata']['name'], p['spec']
+        if spec.get('policyTypes') != ['Ingress'] or 'egress' in spec:
+            fail('%s: policyTypes %s, expected [Ingress] only' % (pname, spec.get('policyTypes')))
+        sel = [k for k, l in pods if match(spec['podSelector'], l)]
+        own = [k for k, l in pods if l == own_labels]
+        if sel != own or len(sel) != 1:
+            fail('%s: selects %s, expected exactly %s' % (pname, sel, own))
+        rules = spec.get('ingress') or []
+        if len(rules) != 1 + args.extra_ingress:
+            fail('%s: %d ingress rules, expected %d' % (pname, len(rules), 1 + args.extra_ingress))
+        if not rules:
+            continue
+        r0 = rules[0]
+        if r0.get('ports') != [{'port': port, 'protocol': 'TCP'}]:
+            fail('%s: first rule ports %s, expected only %d/TCP' % (pname, r0.get('ports'), port))
+        peers = r0.get('from') or []
+        if not peers:
+            fail('%s: first rule has no from' % pname)
+        for peer in peers:
+            if set(peer.keys()) != {'podSelector'} or not (peer['podSelector'].get('matchLabels')):
+                fail('%s: peer %s is not a non-empty podSelector alone' % (pname, peer))
+                continue
+            hit = [k for k, l in pods if match(peer['podSelector'], l)]
+            want_hit = [k for k, l in pods if l == peer_labels]
+            if hit != want_hit or len(hit) != 1:
+                fail('%s: peer matches %s, expected exactly %s' % (pname, hit, want_hit))
+        for r in rules:
+            for pp in r.get('ports') or []:
+                if pp.get('port') in (9000, 'management'):
+                    fail('%s: a rule names the management port' % pname)
+        for r in rules[1:]:
+            if not r.get('from'):
+                fail('%s: an extra rule has no from' % pname)
+
+if args.np_off:
+    dt_pols = {'%s-dtrack-%s-%s' % (release, n, w) for n in expected for w in ('api', 'postgres')}
+    other = sorted(p['metadata']['name'] for p in pols if p['metadata']['name'] not in dt_pols)
+    if other:
+        fail('networkPolicy.enabled=false, yet other NetworkPolicies are rendered: %s' % other)
+
+print('OK (%s)' % ', '.join(expected) if not failures else 'FAILED: %d' % failures)
+sys.exit(1 if failures else 0)
