@@ -139,6 +139,16 @@ describe('the release tab regroup (SAFE-74)', () => {
         expect(source).not.toContain('scrollIntoView')
     })
 
+    it('w9: a reveal waiting for the strip layout is dropped before unmount (SAFE-93)', () => {
+        expect(script).toContain('onBeforeUnmount(() => cancelStripReveal(releaseTabsRef.value?.$el))')
+        const rtImport = /import \{([^}]*)\} from '@\/utils\/releaseTabs'/.exec(script)
+        expect(rtImport).not.toBeNull()
+        expect(rtImport![1].split(',').map(n => n.trim())).toContain('cancelStripReveal')
+        expect(script).toMatch(/import \{[^}]*\bonBeforeUnmount\b[^}]*\} from 'vue'/)
+        expect(script).toContain("watch(activeTab, (tab) => revealTabInStrip(releaseTabsRef.value?.$el, tab), { flush: 'post' })")
+        expect(source).not.toContain('scrollIntoView')
+    })
+
     it('w8: the upload results and the docs name the moved tabs', () => {
         const ca = read('./CreateArtifact.vue')
         expect(ca).toContain('Open BOM Components > Safety Context on this release to review.')
