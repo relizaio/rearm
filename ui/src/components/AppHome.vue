@@ -71,7 +71,7 @@
                         <h3>Search Releases</h3>
                         <div class="searchUnit artifactSearch">
                             <n-tabs
-                            type="segment"
+                            type="line" show-scroll-button
                             default-value="searchreleasesbytext"
                             size="medium"
                             animated

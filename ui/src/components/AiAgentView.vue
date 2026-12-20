@@ -65,7 +65,7 @@
             </div>
         </div>
 
-        <n-tabs type="segment" v-model:value="tab" animated>
+        <n-tabs type="line" show-scroll-button v-model:value="tab" animated>
             <n-tab-pane name="open" :tab="`Open sessions · ${openSessions.length}`">
                 <SessionTable :rows="openSessions" :on-open="openSession"/>
             </n-tab-pane>

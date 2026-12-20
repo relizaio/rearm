@@ -68,7 +68,7 @@ describe('TEA surfaces contract', () => {
         const admin = os.indexOf('<n-tab-pane name="adminSettings" tab="Admin Settings" v-if="isOrgAdmin">')
         const audit = os.indexOf('<n-tab-pane name="audit"')
         const group = os.slice(admin, audit)
-        expect(group).toContain('<n-tabs type="segment" :value="adminSubTab" @update:value="handleAdminSubTabSwitch"')
+        expect(group).toContain('<n-tabs ref="adminTabsRef" type="line" show-scroll-button :value="adminSubTab" @update:value="handleAdminSubTabSwitch"')
         const lines = [
             '<n-tab-pane name="general" tab="General">',
             '<n-tab-pane name="terminology" tab="Terminology">',

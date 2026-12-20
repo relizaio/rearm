@@ -62,7 +62,7 @@
                 <div v-if="selectedSite.contact" class="contactLine">{{ formatContact(selectedSite.contact) }}</div>
                 <h4>{{ terms.shipments }} <span class="subtle">({{ terms.installedBase }})</span></h4>
                 <n-icon v-if="isWritable" @click="openShipModal()" class="icons clickable" :title="terms.shipAction" size="22"><CirclePlus /></n-icon>
-                <n-tabs v-if="showHardwareTab || showSamdTab" v-model:value="shipmentTab" type="segment" size="small" animated data-testid="shipment-tabs">
+                <n-tabs ref="shipmentTabsRef" v-if="showHardwareTab || showSamdTab" v-model:value="shipmentTab" type="line" show-scroll-button size="small" animated data-testid="shipment-tabs">
                     <n-tab-pane v-if="showHardwareTab" name="hardware" :tab="`Hardware (${hardwareShipments.length})`">
                         <n-data-table :columns="shipmentColumns" :data="hardwareShipments" :row-class-name="shipmentRowClass" :row-props="shipmentRowProps" size="small" />
                     </n-tab-pane>
@@ -255,6 +255,8 @@ import { ref, Ref, computed, ComputedRef, reactive, h, onMounted, watch } from '
 import { useStore } from 'vuex'
 import { useRoute, useRouter } from 'vue-router'
 import { NTabPane, NTabs, NDataTable, NModal, NForm, NFormItem, NInput, NInputNumber, NSelect, NButton, NIcon, NTag, NSpace, NDivider, NDynamicInput, NTooltip, NPopconfirm, NDatePicker, useNotification, NotificationType, NCheckbox, NAlert } from 'naive-ui'
+import { useTabsActiveInView } from '@/utils/useTabsActiveInView'
+import type { TabsScrollInst } from '@/utils/useTabsActiveInView'
 import { CirclePlus, InfoCircle, Edit as EditIcon, Archive as ArchiveIcon,
     FileCertificate as StatementIcon, Loader as PendingIcon } from '@vicons/tabler'
 import gql from 'graphql-tag'
@@ -439,6 +441,9 @@ const pickShipmentTab = () => {
     shipmentTab.value = visible.find(t => counts[t] > 0) || visible[0]
 }
 watch([showHardwareTab, showSamdTab], () => { if (!['hardware', 'samd', 'software'].includes(shipmentTab.value) || (shipmentTab.value === 'hardware' && !showHardwareTab.value) || (shipmentTab.value === 'samd' && !showSamdTab.value)) pickShipmentTab() })
+// FDAW-409: the tab is picked after the counts load, while the strip may still be taking its width (FDAW-362 round 3).
+const shipmentTabsRef = ref<TabsScrollInst | null>(null)
+useTabsActiveInView(shipmentTabsRef, shipmentTab)
 const siteDevices: Ref<any[]> = ref([])
 const siteDeviceOptions = computed(() => siteDevices.value.map((d: any) => ({ label: summarizeIds(d.identifiers) || shortUuid(d.uuid), value: d.uuid })))
 async function loadSiteDevices (siteUuid: string) {

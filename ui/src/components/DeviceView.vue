@@ -54,7 +54,7 @@
             </n-space>
         </n-card>
 
-        <n-tabs v-if="device" type="segment" animated style="margin-top: 10px;">
+        <n-tabs v-if="device" type="line" show-scroll-button animated style="margin-top: 10px;">
             <n-tab-pane name="software" tab="Software (SBOM)">
                 <n-space vertical size="small">
                     <div v-if="observed">

@@ -155,7 +155,7 @@
             <div v-if="boardLoading" class="board__loading" data-testid="board-loading">
                 <n-spin size="small"/><span>Loading board…</span>
             </div>
-            <n-tabs v-else type="segment" size="small" class="viewtabs"
+            <n-tabs ref="boardViewTabsRef" v-else type="line" show-scroll-button size="small" class="viewtabs"
                     :value="boardView" @update:value="setBoardView">
             <n-tab-pane name="kanban" tab="Kanban">
             <!-- Grouping and the level filter (RD2-1), kept in the URL (?groupBy=level&level=2). The
@@ -1035,6 +1035,8 @@ import type { ComputedRef } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useStore } from 'vuex'
 import { NAlert, NButton, NCard, NCheckbox, NCollapse, NCollapseItem, NDataTable, NDynamicTags, NIcon, NInput, NInputNumber, NModal, NRadioButton, NRadioGroup, NSelect, NSpace, NSpin, NTabPane, NTabs, NTag, NTooltip, DataTableColumns, useNotification, NText } from 'naive-ui'
+import { useTabsActiveInView } from '@/utils/useTabsActiveInView'
+import type { TabsScrollInst } from '@/utils/useTabsActiveInView'
 import { QuestionCircle20Regular } from '@vicons/fluent'
 import AiAgentTaskPertView from '@/components/AiAgentTaskPertView.vue'
 import AiAgentTaskTimelineView from '@/components/AiAgentTaskTimelineView.vue'
@@ -1111,6 +1113,9 @@ const router = useRouter()
 const BOARD_VIEWS = ['kanban', 'pert', 'timeline', 'table', 'groups']
 const boardView = ref<string>(
     BOARD_VIEWS.includes(route.query.view as string) ? (route.query.view as string) : 'kanban')
+// FDAW-409: ?view= picks the view before the strip has its final width; keep that tab in view (FDAW-362 round 3).
+const boardViewTabsRef = ref<TabsScrollInst | null>(null)
+useTabsActiveInView(boardViewTabsRef, boardView)
 
 function syncQuery () {
     const q: Record<string, string> = withStaleQuery(withGroupQuery(withLevelQuery({ ...(route.query as Record<string, string>), tab: 'boards' },

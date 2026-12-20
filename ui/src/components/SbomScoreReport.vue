@@ -8,7 +8,7 @@
             <n-text depth="3" class="sbom-score-engine">{{ report.engine.name }} {{ report.engine.version }}</n-text>
         </div>
         <div v-if="signatureLine" class="sbom-score-signature" data-testid="sbom-score-signature">{{ signatureLine }}</div>
-        <n-tabs v-model:value="activeProfile" type="segment" data-testid="sbom-score-tabs">
+        <n-tabs v-model:value="activeProfile" type="line" show-scroll-button data-testid="sbom-score-tabs">
             <n-tab-pane v-for="profile in report.profiles" :key="profile.key" :name="profile.key" :tab="profile.title">
                 <div class="sbom-score-profile" :data-testid="`sbom-score-profile-${profile.key}`">
                     <div class="sbom-score-verdict-line">

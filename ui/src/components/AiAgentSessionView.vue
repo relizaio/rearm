@@ -48,7 +48,7 @@
         </div>
         <h3>{{ session.title || '(untitled)' }}</h3>
 
-        <n-tabs type="segment" v-model:value="tab" animated>
+        <n-tabs type="line" show-scroll-button v-model:value="tab" animated>
             <n-tab-pane name="overview" tab="Overview">
                 <n-card size="small" title="Usage" style="margin-bottom: 14px;">
                     <agent-usage-summary
