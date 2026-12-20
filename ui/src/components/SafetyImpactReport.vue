@@ -12,6 +12,7 @@
             <n-alert type="info" :show-icon="false" class="wrap" data-testid="impact-record-note">{{ report.recordNote || RECORD_NOTE }}</n-alert>
             <div>
                 <n-button size="small" :loading="downloading" data-testid="impact-download" @click="downloadJson">{{ DOWNLOAD_JSON_TEXT }}</n-button>
+                <div class="wrap impact-note" data-testid="impact-download-logged">{{ DOWNLOAD_LOGGED_TEXT }}</div>
             </div>
             <n-alert v-if="downloadError" type="error" :show-icon="false" class="wrap" data-testid="impact-download-error">{{ downloadError }}</n-alert>
 
@@ -37,7 +38,9 @@
                         <tbody>
                             <tr v-for="(p, i) in parts" :key="'p' + i" data-testid="impact-part-row">
                                 <td v-if="productView">{{ partRelease(p) }}</td>
-                                <td>{{ p.purl }}</td>
+                                <td data-testid="impact-part-package">
+                                    <div v-for="(line, li) in partPackageLines(p)" :key="'pl' + li" data-testid="impact-part-package-line">{{ line }}</div>
+                                </td>
                                 <td>{{ p.schemeKey }}</td>
                                 <td>{{ p.level }}<template v-if="p.carried"> (carried)</template></td>
                                 <td>{{ p.declarerText }}</td>
@@ -98,6 +101,110 @@
                     <div v-if="unchangedLine" data-testid="impact-unchanged">{{ unchangedLine }}</div>
                 </template>
             </section>
+
+            <h3>{{ FINDINGS_TITLE }}</h3>
+            <section data-testid="impact-section-3">
+                <div v-if="findingsNotRead" class="wrap" data-testid="impact-findings-not-read">{{ FINDINGS_NOT_READ_TEXT }}</div>
+                <template v-else>
+                    <div v-if="hiddenFindingsLine" class="wrap" data-testid="impact-hidden-findings">{{ hiddenFindingsLine }}</div>
+                    <div v-if="!findings.rowsTotal" class="wrap" data-testid="impact-no-findings">{{ NO_FINDINGS_TEXT }}</div>
+                    <template v-else>
+                        <n-table size="small" class="impact-table" data-testid="impact-findings">
+                            <thead>
+                                <tr>
+                                    <th>Finding</th>
+                                    <th>Package</th>
+                                    <th>Severity</th>
+                                    <th>Analysis</th>
+                                    <th>Levels</th>
+                                </tr>
+                            </thead>
+                            <tbody v-for="(g, gi) in findingGroupList" :key="'fg' + gi" data-testid="impact-finding-group">
+                                <tr>
+                                    <th colspan="5" data-testid="impact-finding-group-title">{{ g.groupText }}</th>
+                                </tr>
+                                <tr v-for="(r, ri) in g.rows" :key="'f' + ri" data-testid="impact-finding-row">
+                                    <td data-testid="impact-finding-id">
+                                        {{ r.vulnId }}
+                                        <n-tag v-if="r.knownExploited" type="error" size="small" :bordered="false" data-testid="impact-kev">KEV</n-tag>
+                                    </td>
+                                    <td>{{ r.purl }}</td>
+                                    <td>{{ r.severity }}</td>
+                                    <td data-testid="impact-finding-analysis">
+                                        <div v-for="(line, li) in analysisLines(r)" :key="'al' + li" data-testid="impact-analysis-line">{{ line }}</div>
+                                    </td>
+                                    <td data-testid="impact-finding-levels">
+                                        <div v-for="(line, li) in levelLines(r)" :key="'ll' + li" data-testid="impact-level-line">{{ line }}</div>
+                                        <div v-if="r.supplierDeclaredOnly" class="impact-note" data-testid="impact-supplier-only">{{ SUPPLIER_DECLARED_ONLY_TEXT }}</div>
+                                        <div v-if="levelsTruncatedText(r)" class="impact-note" data-testid="impact-levels-truncated">{{ levelsTruncatedText(r) }}</div>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </n-table>
+                        <div v-if="findingsTruncatedLine" class="wrap" data-testid="impact-findings-truncated">{{ findingsTruncatedLine }}</div>
+                    </template>
+                </template>
+            </section>
+
+            <h3>{{ DECISIONS_TITLE }}</h3>
+            <section data-testid="impact-section-4">
+                <div v-if="decisionsNotRead" class="wrap" data-testid="impact-decisions-not-read">{{ FINDINGS_NOT_READ_TEXT }}</div>
+                <template v-else-if="decisionRows.length">
+                    <n-table size="small" class="impact-table" data-testid="impact-decisions">
+                        <thead>
+                            <tr>
+                                <th>Finding</th>
+                                <th>Package</th>
+                                <th>Status</th>
+                                <th>Conclusion</th>
+                                <th>Concluded</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr v-for="(d, di) in decisionRows" :key="'d' + di" data-testid="impact-decision-row">
+                                <td data-testid="impact-decision-finding">
+                                    <div>{{ d.vulnId }}</div>
+                                    <div v-if="sourceStateLine(d)" data-testid="impact-decision-source-state">{{ sourceStateLine(d) }}</div>
+                                </td>
+                                <td>{{ d.purl }}</td>
+                                <td data-testid="impact-decision-status">{{ d.statusText }}</td>
+                                <td data-testid="impact-decision-conclusion">
+                                    <div v-for="(line, li) in conclusionLines(d)" :key="'cl' + li">{{ line }}</div>
+                                </td>
+                                <td data-testid="impact-decision-concluded">
+                                    <div v-for="(line, li) in concludedLines(d)" :key="'dl' + li" data-testid="impact-concluded-line">{{ line }}</div>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </n-table>
+                    <div v-if="decisionsTruncatedLine" class="wrap" data-testid="impact-decisions-truncated">{{ decisionsTruncatedLine }}</div>
+                </template>
+                <h4>{{ PENDING_LEVELS_TITLE }}</h4>
+                <div v-if="!pendingLevels.length" class="wrap" data-testid="impact-no-pending-levels">{{ NO_PENDING_LEVELS_TEXT }}</div>
+                <template v-else>
+                    <n-table size="small" class="impact-table" data-testid="impact-pending-levels">
+                        <thead>
+                            <tr>
+                                <th>Package</th>
+                                <th>Scheme</th>
+                                <th>Level</th>
+                                <th>Declared by</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr v-for="(p, pi) in pendingLevels" :key="'pd' + pi" data-testid="impact-pending-level-row">
+                                <td>
+                                    <div v-for="(line, li) in partPackageLines(p)" :key="'pp' + li" data-testid="impact-pending-package-line">{{ line }}</div>
+                                </td>
+                                <td>{{ p.schemeKey }}</td>
+                                <td>{{ p.level }}</td>
+                                <td>{{ p.declarerText }}</td>
+                            </tr>
+                        </tbody>
+                    </n-table>
+                    <div v-if="pendingTruncatedLine" class="wrap" data-testid="impact-pending-truncated">{{ pendingTruncatedLine }}</div>
+                </template>
+            </section>
         </n-space>
     </div>
 </template>
@@ -110,18 +217,21 @@ export default {
 <script lang="ts" setup>
 import { computed, ref, watch } from 'vue'
 import { useStore } from 'vuex'
-import { NAlert, NButton, NSpace, NSpin, NTable } from 'naive-ui'
+import { NAlert, NButton, NSpace, NSpin, NTable, NTag } from 'naive-ui'
 import graphqlClient from '@/utils/graphql'
 import { graphqlRefusalText } from '@/utils/graphqlErrorText'
 import { isUuid } from '@/utils/upstream'
 import { summaryLine } from '@/utils/safetyContextView'
 import { GET_SAFETY_IMPACT_REPORT, GET_SAFETY_IMPACT_REPORT_JSON } from '@/graphql/safetyImpactReport'
 import {
-    BASELINE_LIVE_TEXT, CHANGES_TITLE, DECIDED_AFTER_BASELINE_FLAG, DEVICE_PICTURE_TITLE, DOWNLOAD_JSON_TEXT,
-    MANUFACTURER_NOT_VISIBLE, NO_CHANGES_TEXT, NO_LEVELS_TEXT, NOT_AVAILABLE_TEXT, PENDING_TEXT, RECORD_NOTE, TITLE,
-    UNCHANGED_TEXT, baselineSentence, baselineTimeLine, changeGroups, entriesTruncatedText, entryLine, fileName, fill,
-    manufacturerClassLine, notComparedText, packageLines, pictureBanners as pictureBannersOf, safetyImpactReportAvailable,
-    showComparison, showDecidedAfterFlag, truncatedText
+    BASELINE_LIVE_TEXT, CHANGES_TITLE, DECIDED_AFTER_BASELINE_FLAG, DECISIONS_TITLE, DEVICE_PICTURE_TITLE,
+    DOWNLOAD_JSON_TEXT, DOWNLOAD_LOGGED_TEXT, FINDINGS_NOT_READ_TEXT, FINDINGS_TITLE, MANUFACTURER_NOT_VISIBLE,
+    NO_CHANGES_TEXT, NO_FINDINGS_TEXT, NO_LEVELS_TEXT, NO_PENDING_LEVELS_TEXT, NOT_AVAILABLE_TEXT, PENDING_LEVELS_TITLE,
+    PENDING_TEXT, RECORD_NOTE, SUPPLIER_DECLARED_ONLY_TEXT, TITLE, UNCHANGED_TEXT, analysisLines, baselineSentence,
+    baselineTimeLine, changeGroups, concludedLines, conclusionLines, entriesTruncatedText, entryLine, fileName, fill,
+    findingGroups, hiddenFindingsText, levelLines, levelsTruncatedText, manufacturerClassLine, notComparedText,
+    packageLines, partPackageLines, pictureBanners as pictureBannersOf, safetyImpactReportAvailable, showComparison,
+    showDecidedAfterFlag, sourceStateLine, truncatedText
 } from '@/utils/safetyImpactReport'
 
 const props = defineProps<{ releaseUuid: string, orgUuid?: string }>()
@@ -216,6 +326,17 @@ const notComparedLine = computed(() => notComparedText(changes.value))
 const groups = computed(() => changeGroups(changes.value.rows))
 const rowsTruncatedLine = computed(() => truncatedText((changes.value.rows ?? []).length, changes.value.rowsTotal, changes.value.rowsTruncated))
 const unchangedLine = computed(() => typeof changes.value.unchangedCount === 'number' ? fill(UNCHANGED_TEXT, { n: changes.value.unchangedCount }) : null)
+const findings = computed<any>(() => report.value?.findings ?? {})
+const decisions = computed<any>(() => report.value?.decisions ?? {})
+const findingsNotRead = computed(() => findings.value.status === 'NOT_READ')
+const decisionsNotRead = computed(() => decisions.value.status === 'NOT_READ')
+const findingGroupList = computed(() => findingGroups(findings.value.rows))
+const hiddenFindingsLine = computed(() => hiddenFindingsText(findings.value))
+const findingsTruncatedLine = computed(() => truncatedText((findings.value.rows ?? []).length, findings.value.rowsTotal, findings.value.rowsTruncated))
+const decisionRows = computed<any[]>(() => decisions.value.rows ?? [])
+const decisionsTruncatedLine = computed(() => truncatedText(decisionRows.value.length, decisions.value.rowsTotal, decisions.value.rowsTruncated))
+const pendingLevels = computed<any[]>(() => decisions.value.pendingLevels ?? [])
+const pendingTruncatedLine = computed(() => truncatedText(pendingLevels.value.length, decisions.value.pendingLevelsTotal, decisions.value.pendingLevelsTruncated))
 const releaseLine = computed(() => {
     const r = report.value?.release ?? {}
     return `Release ${r.componentName ?? ''} ${r.version ?? ''}`.trim()

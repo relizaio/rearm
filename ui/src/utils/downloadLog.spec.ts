@@ -14,6 +14,7 @@ describe('downloadLog (FDAW-122)', () => {
         expect(downloadTypeLabel('PACKAGE_ZIP_DOWNLOAD')).toBe('Package Zip Download')
         expect(downloadTypeLabel('RECORD_OF_REVIEW_EXPORT')).toBe('Record of Review Export')
         expect(downloadTypeLabel('DRAFT_ZIP_DOWNLOAD')).toBe('Draft Zip Download')
+        expect(downloadTypeLabel('SAFETY_IMPACT_REPORT_EXPORT')).toBe('Safety Impact Report Export')
         expect(downloadTypeLabel('VEX_EXPORT')).toBe('VEX Export')
         expect(downloadTypeLabel('CLE_EXPORT')).toBe('CLE Export')
         expect(downloadTypeLabel('SBOM_EXPORT')).toBe('SBOM Export')
