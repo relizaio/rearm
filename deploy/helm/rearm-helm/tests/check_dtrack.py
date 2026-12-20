@@ -21,11 +21,14 @@ Per expected instance N (release R read from the backend Deployment):
   references, telemetry "false"), probes, security context, service account
   token off, Recreate with 1 replica, the non-root wait-for-postgres init
   container, secret volumes and mounts, /data per --files;
-- the PostgreSQL pod: POSTGRES_PASSWORD from R-dtrack-N-db, its volume;
+- the PostgreSQL pod: POSTGRES_PASSWORD from R-dtrack-N-db, its volume, the
+  volumeClaimTemplate in the form the API server stores it;
 - every image of the two pods is pinned by digest;
 - the Secrets per --mode (generated: keep annotation, 32-character password,
   a kek of 32 bytes; plaintext and sealed: the values of --secrets-from;
   none: nothing rendered while the pods reference both names);
+- no rendered document carries a value: for a Trivy variable, and only the
+  backend container names one;
 - the backend container: exactly one RELIZAPROP_INTERNAL_DTRACK_INSTANCES
   with the expected name=url pairs, the Trivy references per --trivy, no
   repeated env name, no reference to the instance Secrets; no TRIVY env on
@@ -34,7 +37,9 @@ Per expected instance N (release R read from the backend Deployment):
   API policy's first rule admits only pod-selector peers matching the
   backend pod template and no other, on 8080 only; the postgres policy's
   first rule only the API pod template of the same instance, on 5432; no
-  rule names port 9000; further rules only with --extra-ingress;
+  rule names port 9000; the rules after the first are exactly the
+  networkPolicy.<api|postgres>.extraIngress of the values file given with
+  --extra-ingress (none without it);
   with --np-off no NetworkPolicy but the Dependency-Track ones.
 
 Prints OK or the failures; exit 1 on any failure. Needs PyYAML.
@@ -53,7 +58,7 @@ ap.add_argument('--files', default='pvc', choices=['pvc', 'emptyDir'])
 ap.add_argument('--trivy', default='', help='expected trivy.existingSecret (empty: no Trivy variable)')
 ap.add_argument('--secrets-from', default='', help='values file holding the instances secrets (plaintext, sealed)')
 ap.add_argument('--np-off', action='store_true', help='rendered with networkPolicy.enabled=false')
-ap.add_argument('--extra-ingress', type=int, default=0, help='number of extraIngress rules expected on each policy')
+ap.add_argument('--extra-ingress', default='', help='values file whose dependencyTrack.networkPolicy.*.extraIngress the policies must append')
 args = ap.parse_args()
 
 expected = [n for n in args.instances.split(',') if n]
@@ -146,6 +151,30 @@ if args.trivy:
         fail('backend: %d TRIVY variables, expected 2' % len(trivy_env))
 elif trivy_env:
     fail('backend: unexpected Trivy variables %s' % [e.get('name') for e in trivy_env])
+
+
+def walk(node, path):
+    if isinstance(node, dict):
+        yield node, path
+        for k, v in node.items():
+            yield from walk(v, path + [str(k)])
+    elif isinstance(node, list):
+        for i, v in enumerate(node):
+            yield from walk(v, path + [str(i)])
+
+
+# R-5: no rendered document anywhere carries a value: for a Trivy variable,
+# and none but the backend container names one at all.
+backend_ids = {id(e) for e in backend_env}
+for d in docs:
+    for node, path in walk(d, []):
+        nm = node.get('name')
+        if isinstance(nm, str) and 'TRIVY' in nm and ('value' in node or 'valueFrom' in node):
+            where = '%s/%s %s' % (d.get('kind'), d['metadata'].get('name'), '.'.join(path))
+            if 'value' in node:
+                fail('%s: %s has a value:' % (where, nm))
+            if id(node) not in backend_ids:
+                fail('%s: %s outside the backend container' % (where, nm))
 if set(e.get('name') for e in dt_env) - {'RELIZAPROP_INTERNAL_DTRACK_INSTANCES', 'RELIZAPROP_INTERNAL_DTRACK_TRIVY_URL',
                                           'RELIZAPROP_INTERNAL_DTRACK_TRIVY_TOKEN'}:
     fail('backend: unknown RELIZAPROP_INTERNAL_DTRACK variables %s' % [e.get('name') for e in dt_env])
@@ -172,6 +201,11 @@ def labels_ok(d):
         if k not in lab:
             fail('%s/%s: label %s missing (rearm.labels)' % (d['kind'], d['metadata']['name'], k))
 
+
+extra_np = {}
+if args.extra_ingress:
+    with open(args.extra_ingress) as f:
+        extra_np = ((yaml.safe_load(f) or {}).get('dependencyTrack') or {}).get('networkPolicy') or {}
 
 secret_values = {}
 if args.secrets_from:
@@ -335,6 +369,11 @@ for n in expected:
         m = mounts.get('/relizaio/postgresql')
         if vct != ['postgres-data'] or not m or m.get('name') != 'postgres-data' or m.get('subPath') != 'postgres':
             fail('%s-postgres: data volume %s / %s' % (base, vct, m))
+        # T-1: the template in the form the API server stores it (server-side apply compares the atomic list).
+        for t in spec.get('volumeClaimTemplates') or []:
+            if t.get('apiVersion') != 'v1' or t.get('kind') != 'PersistentVolumeClaim' \
+                    or (t.get('spec') or {}).get('volumeMode') != 'Filesystem' or t.get('status') != {'phase': 'Pending'}:
+                fail('%s-postgres: volumeClaimTemplate %s is not in its stored form' % (base, t))
     psvc = find('Service', base + '-postgres')
     if psvc and ((psvc['spec'].get('type') or 'ClusterIP') != 'ClusterIP' or [p.get('port') for p in psvc['spec'].get('ports') or []] != [5432]):
         fail('%s-postgres: Service %s' % (base, psvc['spec']))
@@ -412,8 +451,11 @@ for n in expected:
         if sel != own or len(sel) != 1:
             fail('%s: selects %s, expected exactly %s' % (pname, sel, own))
         rules = spec.get('ingress') or []
-        if len(rules) != 1 + args.extra_ingress:
-            fail('%s: %d ingress rules, expected %d' % (pname, len(rules), 1 + args.extra_ingress))
+        want_extra = ((extra_np.get(which) or {}).get('extraIngress') or [])
+        if len(rules) != 1 + len(want_extra):
+            fail('%s: %d ingress rules, expected %d' % (pname, len(rules), 1 + len(want_extra)))
+        elif rules[1:] != want_extra:
+            fail('%s: rules after the backend rule are %s, expected the values file\'s %s' % (pname, rules[1:], want_extra))
         if not rules:
             continue
         r0 = rules[0]

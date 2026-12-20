@@ -611,11 +611,15 @@ dependencyTrack:
   # Enabling an instance on an existing release rolls the backend once (its
   # environment changes). The first start of the API server runs every
   # database migration and takes several minutes.
-  # Seen with Helm 4: when the instance was added by an upgrade (enabled on
-  # an existing release, or enabled again after being disabled), the first
-  # later change of one of its values fails with a conflict against helm;
-  # run that upgrade once with `helm upgrade --force-conflicts`. A field
-  # changed that way changes cleanly afterwards.
+  # Helm 4 (not Helm 3): when an upgrade creates the instance (enabled on an
+  # existing release, or enabled again after being disabled), every later
+  # upgrade that changes one of its fields fails with `conflict with "helm"`
+  # until that field has been applied once with `helm upgrade
+  # --force-conflicts`: the next upgrade to a new chart version (its labels
+  # change) and the first change of each dependencyTrack value. An upgrade
+  # that changes nothing of the instance passes. A deploy tool that neither
+  # forces nor retries stops at that failed upgrade. An install that enables
+  # the instance from the start is not affected.
   # Disabling an instance or uninstalling keeps its database volume claim
   # and, in generated mode, its two Secrets; README.md says how to reset an
   # instance.

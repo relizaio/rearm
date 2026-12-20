@@ -20,6 +20,7 @@ import argparse
 import base64
 import os
 import re
+import atexit
 import shutil
 import subprocess
 import sys
@@ -114,44 +115,45 @@ def f(name):
 git_top = subprocess.run(['git', 'rev-parse', '--show-toplevel'], cwd=CHART, capture_output=True, text=True).stdout.strip()
 prefix = os.path.relpath(CHART, git_top)
 tmp = tempfile.mkdtemp(prefix='dtrack-base-')
-try:
-    arch = subprocess.run('git archive %s %s | tar -x -C %s' % (args.base, prefix, tmp), shell=True, cwd=git_top,
-                          capture_output=True, text=True)
-    base_chart = os.path.join(tmp, prefix)
-    if arch.returncode != 0 or not os.path.isdir(base_chart):
-        result('R-1', False, 'cannot extract %s at %s: %s' % (prefix, args.base, arch.stderr.strip()))
-    else:
-        inputs = [('default values', [])]
-        inputs.append(('tests/egress/knobs.yaml', ['-f', os.path.join(TESTS, 'egress', 'knobs.yaml')]))
-        if os.path.exists(os.path.join(CHART, 'values-demo.yaml')):
-            inputs.append(('values-demo.yaml', ['-f', os.path.join(CHART, 'values-demo.yaml')]))
-        for label, extra in inputs:
-            rc1, before, e1 = template(extra, base_chart)
-            rc2, after, e2 = template(extra)
-            if rc1 or rc2:
-                result('R-1 %s' % label, False, 'render failed: %s %s' % (e1.strip(), e2.strip()))
-                continue
-            _, nb = script('normalize_render.py', [], before)
-            _, na = script('normalize_render.py', [], after)
-            result('R-1 %s: normalized base and head renders identical' % label, nb == na,
-                   '' if nb == na else 'first difference near: %s' % next(
-                       (b + ' | ' + a for b, a in zip(nb.splitlines(), na.splitlines()) if b != a), 'length'))
-            rc, msg = script('check_dtrack.py', [''], after)
-            result('R-1 %s: no -dtrack- resource, no RELIZAPROP_INTERNAL_DTRACK variable' % label, rc == 0, msg)
-            nt_b, _, _ = notes(extra, base_chart)
-            nt_a, _, _ = notes(extra)
-            result('R-1 %s: NOTES.txt identical to the base' % label, nt_b is not None and nt_b == nt_a)
-        # Control: two head renders without the normalizer differ only in the generated values.
-        _, r1, _ = template([])
-        _, r2, _ = template([])
-        diff = [(a, b) for a, b in zip(r1.splitlines(), r2.splitlines()) if a != b]
-        allowed = re.compile(r'^\s+(systemSecret|token|checksum/rebom-tea-caller):')
-        odd = [a for a, b in diff if not allowed.match(a)]
-        keys = sorted({a.strip().split(':')[0] for a, b in diff})
-        result('R-1 control: two head renders differ only in %s (%d lines)' % (keys, len(diff)),
-               not odd and len(r1.splitlines()) == len(r2.splitlines()), '; '.join(odd[:3]))
-finally:
-    shutil.rmtree(tmp, ignore_errors=True)
+atexit.register(shutil.rmtree, tmp, True)
+base_chart = None
+arch = subprocess.run('git archive %s %s | tar -x -C %s' % (args.base, prefix, tmp), shell=True, cwd=git_top,
+                      capture_output=True, text=True)
+base_chart = os.path.join(tmp, prefix)
+if arch.returncode != 0 or not os.path.isdir(base_chart):
+    result('R-1', False, 'cannot extract %s at %s: %s' % (prefix, args.base, arch.stderr.strip()))
+    base_chart = None
+else:
+    inputs = [('default values', [])]
+    inputs.append(('tests/egress/knobs.yaml', ['-f', os.path.join(TESTS, 'egress', 'knobs.yaml')]))
+    inputs.append(('networkPolicy.enabled=false', ['--set', 'networkPolicy.enabled=false']))
+    if os.path.exists(os.path.join(CHART, 'values-demo.yaml')):
+        inputs.append(('values-demo.yaml', ['-f', os.path.join(CHART, 'values-demo.yaml')]))
+    for label, extra in inputs:
+        rc1, before, e1 = template(extra, base_chart)
+        rc2, after, e2 = template(extra)
+        if rc1 or rc2:
+            result('R-1 %s' % label, False, 'render failed: %s %s' % (e1.strip(), e2.strip()))
+            continue
+        _, nb = script('normalize_render.py', [], before)
+        _, na = script('normalize_render.py', [], after)
+        result('R-1 %s: normalized base and head renders identical' % label, nb == na,
+               '' if nb == na else 'first difference near: %s' % next(
+                   (b + ' | ' + a for b, a in zip(nb.splitlines(), na.splitlines()) if b != a), 'length'))
+        rc, msg = script('check_dtrack.py', [''], after)
+        result('R-1 %s: no -dtrack- resource, no RELIZAPROP_INTERNAL_DTRACK variable' % label, rc == 0, msg)
+        nt_b, _, _ = notes(extra, base_chart)
+        nt_a, _, _ = notes(extra)
+        result('R-1 %s: NOTES.txt identical to the base' % label, nt_b is not None and nt_b == nt_a)
+    # Control: two head renders without the normalizer differ only in the generated values.
+    _, r1, _ = template([])
+    _, r2, _ = template([])
+    diff = [(a, b) for a, b in zip(r1.splitlines(), r2.splitlines()) if a != b]
+    allowed = re.compile(r'^\s+(systemSecret|token|checksum/rebom-tea-caller):')
+    odd = [a for a, b in diff if not allowed.match(a)]
+    keys = sorted({a.strip().split(':')[0] for a, b in diff})
+    result('R-1 control: two head renders differ only in %s (%d lines)' % (keys, len(diff)),
+           not odd and len(r1.splitlines()) == len(r2.splitlines()), '; '.join(odd[:3]))
 
 # ---------------------------------------------------------------- R-2, R-5, R-6, R-7
 one = check('R-2/R-5/R-6/R-7 one.yaml', 'default', f('one.yaml'))
@@ -164,10 +166,14 @@ for vf in ('one.yaml', 'two.yaml'):
     rc, out, err = template(f(vf))
     rc2, msg = script('check_networkpolicy.py', [], out)
     result('R-6 check_networkpolicy.py on %s' % vf, rc == 0 and rc2 == 0, '' if rc2 == 0 else msg)
-check('R-6 extra-ingress.yaml', 'default', f('extra-ingress.yaml'), ['--extra-ingress', '1'])
+check('R-6 extra-ingress.yaml', 'default', f('extra-ingress.yaml'),
+      ['--extra-ingress', os.path.join(TESTS, 'dtrack', 'extra-ingress.yaml')])
 refused('R-6 extraIngress rule without from is refused',
         f('one.yaml') + ['--set-json', 'dependencyTrack.networkPolicy.api.extraIngress=[{"ports":[{"port":8080}]}]'],
-        ['extraIngress[0] has no from'])
+        ['networkPolicy.api.extraIngress[0] has no from'])
+refused('R-6 postgres extraIngress rule without from is refused',
+        f('one.yaml') + ['--set-json', 'dependencyTrack.networkPolicy.postgres.extraIngress=[{"ports":[{"port":5432}]}]'],
+        ['networkPolicy.postgres.extraIngress[0] has no from'])
 check('R-7 emptydir.yaml', 'default', f('emptydir.yaml'), ['--files', 'emptyDir'])
 refused('R-7 fileStorage.type bogus is refused', f('one.yaml') + ['--set', 'dependencyTrack.fileStorage.type=bogus'],
         ['fileStorage.type "bogus"'])
@@ -220,28 +226,34 @@ for label, text in (('README.md', open(os.path.join(CHART, 'README.md')).read())
     result('R-10 %s quotes the opt-in command' % label, OPT_IN_CMD in text)
 
 # ---------------------------------------------------------------- R-11
-OFF_TODAY = ('NetworkPolicies are OFF (networkPolicy.enabled=false): every chart pod accepts connections from\n'
-             'any pod in the cluster.\n')
-SWITCH_TODAY = 'To switch every policy off, set\nthat and networkPolicy.enabled=false together.'
-nt, _, err = notes(['--set', 'networkPolicy.enabled=false'])
-result('R-11 (a) OFF sentence is today\'s, no Dependency-Track line',
-       nt is not None and OFF_TODAY in nt and 'Dependency-Track' not in nt, err.strip()[:200])
-nt, out, err = notes(['--set', 'networkPolicy.enabled=false', '--set', OPT_IN])
-want = ('NetworkPolicies are OFF (networkPolicy.enabled=false): every chart pod accepts connections from\n'
-        'any pod in the cluster, except the internal Dependency-Track pods: their policies\n'
-        '(rel-dtrack-default-api, rel-dtrack-default-postgres) are always rendered.')
+# The sentences of today are read from the NOTES of the branch base, rendered with the same command.
+knobs = ['-f', os.path.join(TESTS, 'egress', 'knobs.yaml')]
+np_off = ['--set', 'networkPolicy.enabled=false']
+base_off = notes(np_off, base_chart)[0] if base_chart else None
+base_knobs = notes(knobs, base_chart)[0] if base_chart else None
+m = re.search(r'NetworkPolicies are OFF .*?cluster\.\n', base_off or '', re.S)
+OFF_TODAY = m.group(0) if m else None
+m = re.search(r'To switch every policy off, set.*?together\.', base_knobs or '', re.S)
+SWITCH_TODAY = m.group(0) if m else None
+result('R-11 base sentences found in the base NOTES', bool(OFF_TODAY and SWITCH_TODAY))
+nt, _, err = notes(np_off)
+result('R-11 (a) NOTES identical to the base, OFF sentence today\'s, no Dependency-Track line',
+       nt is not None and base_off is not None and nt == base_off and bool(OFF_TODAY) and OFF_TODAY in nt
+       and 'Dependency-Track' not in nt, err.strip()[:200])
+nt, out, err = notes(np_off + ['--set', OPT_IN])
+want = ((OFF_TODAY or '')[:-len('.\n')] + ', except the internal Dependency-Track pods: their policies\n'
+        '(rel-dtrack-default-api, rel-dtrack-default-postgres) are always rendered.') if OFF_TODAY else None
 manifest = out[:out.find('\nNOTES:\n')] if out else ''
 pols = sorted(d['metadata']['name'] for d in yaml.safe_load_all(manifest.split('\nMANIFEST:\n', 1)[-1])
               if isinstance(d, dict) and d.get('kind') == 'NetworkPolicy') if nt is not None else []
 result('R-11 (b) OFF sentence names the exception; exactly the two policies rendered',
-       nt is not None and want in nt and pols == ['rel-dtrack-default-api', 'rel-dtrack-default-postgres'], str(pols))
-knobs = ['-f', os.path.join(TESTS, 'egress', 'knobs.yaml')]
+       nt is not None and bool(want) and want in nt and pols == ['rel-dtrack-default-api', 'rel-dtrack-default-postgres'], str(pols))
 nt, _, _ = notes(knobs)
-result('R-11 (c) switch sentence is today\'s without the opt-in',
-       nt is not None and SWITCH_TODAY + '\n' in nt and 'Dependency-Track' not in nt)
+result('R-11 (c) NOTES identical to the base without the opt-in, switch sentence today\'s',
+       nt is not None and nt == base_knobs and bool(SWITCH_TODAY) and SWITCH_TODAY + '\n' in nt and 'Dependency-Track' not in nt)
 nt, _, _ = notes(knobs + ['--set', OPT_IN])
 result('R-11 (c) switch sentence carries the second sentence with the opt-in',
-       nt is not None and (SWITCH_TODAY + ' The policies of the internal Dependency-Track pods stay: they\nhave no switch.') in nt)
+       nt is not None and bool(SWITCH_TODAY) and ((SWITCH_TODAY or '') + ' The policies of the internal Dependency-Track pods stay: they\nhave no switch.') in nt)
 nt, out, _ = notes(['--set', OPT_IN])
 para = nt[nt.find('Internal Dependency-Track'):] if nt else ''
 secret_vals = []

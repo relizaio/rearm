@@ -278,8 +278,15 @@ spec:
         - name: dshm
           emptyDir:
             medium: Memory
+  # Rendered in the form the API server stores (apiVersion, kind, volumeMode,
+  # status), field for field. volumeClaimTemplates is an atomic list: with
+  # Helm 4's server-side apply, a rendered value that differs from the stored
+  # one conflicts on every later upgrade of a StatefulSet that an upgrade
+  # created (an instance enabled on an existing release), whatever changed.
   volumeClaimTemplates:
-    - metadata:
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
         name: postgres-data
       spec:
         accessModes: [ "ReadWriteOnce" ]
@@ -289,6 +296,9 @@ spec:
         resources:
           requests:
             storage: {{ $pg.storage }}
+        volumeMode: Filesystem
+      status:
+        phase: Pending
 ---
 apiVersion: v1
 kind: Service
