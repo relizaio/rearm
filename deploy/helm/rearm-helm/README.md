@@ -54,6 +54,8 @@ The chart renders Kubernetes NetworkPolicies from the `networkPolicy` block of `
 - **Ingress policies, on by default** (`networkPolicy.enabled`): every chart pod accepts connections only from the pods that need it. See the comment above `networkPolicy` in `values.yaml`.
 - **One egress policy, for the rebom backend pod, off by default** (`networkPolicy.rebomBackend.egress.enabled`): described below. No other pod's outbound traffic is restricted.
 
+The two policies of an enabled internal Dependency-Track instance (dependencyTrack.instances) are rendered regardless of this switch (`networkPolicy.enabled`) and have none of their own (see "Internal Dependency-Track").
+
 NetworkPolicies are enforced only by a CNI that implements them (Calico, Cilium, Antrea, kube-router as in k3s, and others). A cluster without one accepts the objects and silently ignores them, so `kubectl get networkpolicy` listing a policy proves nothing: run the checks.
 
 ### Egress policy of the rebom pod
@@ -269,3 +271,70 @@ Check a running install:
 ```bash
 kubectl -n <ns> logs deploy/<r>-rebom-backend | grep 'child environment passthrough'
 ```
+
+## Internal Dependency-Track
+
+The chart can run Dependency-Track 5 (the API server only: no frontend, no ingress) next to ReARM, with its own PostgreSQL, reachable only by the ReARM backend. It is off by default: an installation that does not enable an instance renders exactly what it rendered before, and external Dependency-Track integrations are not affected either way. Templates: `templates/dependency-track.yaml`, `templates/dependency-track-secrets.yaml`, helpers in `templates/_dependency-track.tpl`; values: the `dependencyTrack` block of `values.yaml`.
+
+**Before you enable one.** Until the ReARM backend manages this instance (a later ReARM release; this chart only runs it), the instance keeps Dependency-Track's default admin account. Only its NetworkPolicy protects it, and a NetworkPolicy does not shut out the node the pod runs on or hostNetwork pods on that node. Do not enable an instance before then on a cluster whose CNI does not enforce NetworkPolicy. Until then the backend does not use the instance at all.
+
+**Opting in.** Helm replaces the `dependencyTrack.instances` list with yours instead of merging it, so write the entry in full, on the command line:
+
+```bash
+helm upgrade --install <r> . -n <ns> --set dependencyTrack.instances[0].name=default,dependencyTrack.instances[0].enabled=true
+```
+
+or in a values file:
+
+```yaml
+dependencyTrack:
+  instances:
+    - name: default
+      enabled: true
+```
+
+`--set dependencyTrack.instances[0].enabled=true` alone gives an entry without a name, and the render stops with a message that gives the full form. For the same reason a list that adds a second instance must repeat the first: an entry you leave out is an instance removed. `name` (1 to 20 characters of `a-z`, `0-9` and `-`) names every resource of the instance and is its identity for the backend: do not change it once the instance holds data.
+
+**What an enabled instance runs** (`<r>` the release, `<n>` the instance name):
+
+| Resource | Name |
+|---|---|
+| Deployment (1 replica, `Recreate`) and ClusterIP Service on port 8080 | `<r>-dtrack-<n>-api` |
+| StatefulSet and ClusterIP Service on port 5432 (image `rearm-postgres`) | `<r>-dtrack-<n>-postgres` |
+| Secrets: database credentials, key-encryption key | `<r>-dtrack-<n>-db`, `<r>-dtrack-<n>-kek` |
+| File storage claim (`fileStorage.type: pvc`, the default) | `<r>-dtrack-<n>-files` |
+| NetworkPolicies | `<r>-dtrack-<n>-api`, `<r>-dtrack-<n>-postgres` |
+
+The backend gets `RELIZAPROP_INTERNAL_DTRACK_INSTANCES` (`<n>=http://<r>-dtrack-<n>-api:8080`, comma-separated for several instances) and nothing else of the instance: no database credential and no key. Dependency-Track runs its database migrations at start; the first start takes several minutes (the startup probe allows 30). Usage telemetry starts switched off (`apiServer.telemetry`). Size the API server by the upstream recommendation, about 2 GB of memory and 4 cores (at least 1 GB and 2 cores), and its database with 4 GB or more (`apiServer.resources`, `postgres.resources`).
+
+**Network.** Policy `<r>-dtrack-<n>-api` admits only the ReARM backend pods, on 8080; policy `<r>-dtrack-<n>-postgres` admits only the API pod of the same instance, on 5432. Both are rendered whatever `networkPolicy.enabled` says and have no switch of their own. `dependencyTrack.networkPolicy.api.extraIngress` and `.postgres.extraIngress` append rules; each needs a `from`. No Service exposes the management port (9000) and no Ingress is rendered. Outbound traffic of the pods is not restricted: Dependency-Track fetches vulnerability data and package metadata. Check that the policy is enforced once the API pod is Ready:
+
+```bash
+kubectl -n <ns> run dt-probe --rm -i --restart=Never --image=docker.io/library/busybox:1.37 -- nc -z -w 5 <r>-dtrack-<n>-api 8080; echo exit=$?
+kubectl -n <ns> exec deploy/<r>-backend -- wget -q -O - http://<r>-dtrack-<n>-api:8080/api/version; echo " exit=$?"
+```
+
+The first must print `exit=1` (a plain pod is refused) and the second a version and `exit=0` (the backend is admitted, so the refusal is the policy's). `exit=0` for the first means the policy is not enforced.
+
+**Secrets.** `dependencyTrack.create_secret_in_chart` governs both Secrets of every instance: `generated` (the default) creates random values on first install and reuses them on every upgrade; `plaintext` takes `secrets.pgpassword` and `secrets.kek` of the entry (generate the KEK with `openssl rand -base64 32`); `sealed` takes kubeseal ciphertext in the same keys; `none` renders neither, and you provide `<r>-dtrack-<n>-db` (keys `username`, `password`) and `<r>-dtrack-<n>-kek` (key `kek`). `generated` relies on `lookup`, which finds nothing under `helm template` and in render-then-apply pipelines such as Argo CD: there every render mints new values and breaks the instance, so use `sealed`, `none` or `plaintext`.
+
+**File storage.** Dependency-Track keeps uploaded BOMs under `/data` while it processes them: a claim by default, or `fileStorage.type: emptyDir`, which loses the files of BOMs not yet processed at every restart. For S3, set `fileStorage.type: emptyDir` and pass `DT_FILE_STORAGE_PROVIDER=s3` and the `DT_FILE_STORAGE_S3_*` variables in `apiServer.extraEnv` (not tested by this chart).
+
+**Trivy.** `dependencyTrack.trivy.existingSecret` names a Secret you create with the URL and token of the Trivy server (keys `trivy.urlKey`, `trivy.tokenKey`). The chart passes them to the backend only, as required references (a wrong name stops the new backend pod with `CreateContainerConfigError` while the old one keeps serving), and never reads or prints the values. The backend reads them at start: after changing the Secret, run `kubectl -n <ns> rollout restart deploy/<r>-backend`.
+
+**Upgrading, disabling, resetting.**
+
+- An upgrade that does not enable an instance changes nothing.
+- Enabling an instance on an existing release adds the resources above and rolls the backend once (its environment changes). Seen with Helm 4: when the instance was added by an upgrade (enabled on an existing release, or enabled again after being disabled), the first later change of one of its values (`apiServer.resources`, say) fails with `conflict with "helm"`; run that upgrade once with `--force-conflicts`. A field changed that way changes cleanly afterwards.
+- Disabling an instance, or uninstalling, deletes its workloads, Services, policies and file storage claim. Its database volume claim `postgres-data-<r>-dtrack-<n>-postgres-0` stays, and in `generated` mode so do both Secrets: enabling the instance again finds the same database with the same credentials.
+- The instance is disposable: ReARM holds the source data. To reset one, disable it, then delete its claim and Secrets and enable it again:
+
+  ```bash
+  kubectl -n <ns> delete pvc postgres-data-<r>-dtrack-<n>-postgres-0
+  kubectl -n <ns> delete secret <r>-dtrack-<n>-db
+  kubectl -n <ns> delete secret <r>-dtrack-<n>-kek
+  ```
+
+- A newer Dependency-Track is a new pin in `dependencyTrack.images.apiServer`; its migrations run at start. Going back to an older Dependency-Track across a migration is not supported: reset the instance instead.
+
+**Render checks.** From this directory, `python3 tests/run_dtrack_checks.py` runs every check (`tests/check_dtrack.py` and `tests/normalize_render.py` over `helm template` output with the values files in `tests/dtrack/`), including the comparison with the integration branch (`--base <ref>`).

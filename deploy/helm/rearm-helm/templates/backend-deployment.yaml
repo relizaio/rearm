@@ -126,6 +126,7 @@ spec:
                   name: reliza-props
                   key: encryption-salt-old
 {{- end }}
+{{- with (include "rearm.dtrack.backendEnv" .) }}{{ . | nindent 12 }}{{- end }}
             - name: LOG_FORMAT_TYPE
               value: {{ .Values.backend.logFormatType }}
             - name: ENABLE_DTRACK_CLEANUP_SCHEDULER

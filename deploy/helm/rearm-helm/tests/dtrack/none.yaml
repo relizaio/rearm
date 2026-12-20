@@ -1,0 +1,6 @@
+# IDT-2 render checks: none mode (the operator provides both Secrets).
+dependencyTrack:
+  create_secret_in_chart: none
+  instances:
+    - name: default
+      enabled: true

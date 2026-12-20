@@ -1,0 +1,51 @@
+# Internal Dependency-Track (opt-in): a Dependency-Track 5 API server (no
+# frontend) with its own PostgreSQL, reachable only by the ReARM backend.
+# Layer it on:
+#   docker compose -f docker-compose.yml -f docker-compose.dtrack.yml up -d
+# or list both files in COMPOSE_FILE in .env. Needs DTRACK_PG_PASS in .env
+# (no default). See README.md, "Internal Dependency-Track".
+#
+# Until the ReARM backend manages this instance (a later ReARM release;
+# this file only runs it), the instance keeps Dependency-Track's default
+# admin account, and only the compose networks protect it: do not use the
+# overlay before then on a host other users can log in to.
+#
+# No port is published. dtrack-api holds the backend and the API server
+# only; dtrack-db holds the API server and its database only and is
+# internal (no outbound access). The API server reaches the internet through
+# dtrack-api. With no KEK configured, Dependency-Track creates its own keyset
+# under its data directory, on the dtrack-data volume.
+services:
+  rearm-core:
+    environment:
+     - RELIZAPROP_INTERNAL_DTRACK_INSTANCES=default=http://dtrack-apiserver:8080
+     - RELIZAPROP_INTERNAL_DTRACK_TRIVY_URL=${DTRACK_TRIVY_URL:-}
+     - RELIZAPROP_INTERNAL_DTRACK_TRIVY_TOKEN=${DTRACK_TRIVY_TOKEN:-}
+    # A service that names any network leaves the implicit default one, so
+    # default is listed.
+    networks: [default, dtrack-api]
+  dtrack-apiserver:
+    image: docker.io/dependencytrack/apiserver:5.2.3@sha256:d676e488cd25b4d4fc20c0354521ae0a647778da2c8bb81482b8959c32474535
+    environment:
+     - DT_DATASOURCE_URL=jdbc:postgresql://dtrack-postgres:5432/postgres?reWriteBatchedInserts=true
+     - DT_DATASOURCE_USERNAME=postgres
+     - DT_DATASOURCE_PASSWORD=${DTRACK_PG_PASS:?set DTRACK_PG_PASS in .env}
+     - DT_TELEMETRY_SUBMISSION_DEFAULT_ENABLED=false
+    volumes: [ "dtrack-data:/data" ]
+    networks: [dtrack-api, dtrack-db]
+    depends_on: { dtrack-postgres: { condition: service_healthy } }
+    deploy: { replicas: 1, restart_policy: { condition: on-failure } }
+  dtrack-postgres:
+    image: registry.relizahub.com/library/rearm-postgres:0.1.8@sha256:dc0867728a9e431c237b9abe4eebf8704d49b35845e234b43c23fc6547f4f788
+    environment:
+     - POSTGRES_PASSWORD=${DTRACK_PG_PASS:?set DTRACK_PG_PASS in .env}
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U postgres"], interval: 5s, timeout: 3s, retries: 30 }
+    volumes: [ "dtrack-postgres-data:/relizaio/postgresql" ]
+    networks: [dtrack-db]
+    deploy: { replicas: 1, restart_policy: { condition: on-failure } }
+networks:
+  dtrack-api: {}
+  dtrack-db: { internal: true }
+volumes:
+  dtrack-data: { driver: local }
+  dtrack-postgres-data: { driver: local }

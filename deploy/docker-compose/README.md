@@ -217,3 +217,29 @@ use `.env`.
   CLI it runs, which refuses loopback, link-local and unspecified addresses,
   a fixed list of cloud metadata addresses, and the addresses of the
   container it runs in.
+
+## Internal Dependency-Track
+
+`docker-compose.dtrack.yml` is an opt-in overlay that runs Dependency-Track 5 (the API server only, no frontend) with its own PostgreSQL next to ReARM, for the ReARM backend to use. Without the overlay the stack is unchanged, and external Dependency-Track integrations work as before either way.
+
+**Before you use it.** Until the ReARM backend manages this instance (a later ReARM release; this overlay only runs it), the instance keeps Dependency-Track's default admin account, and only the compose networks protect it: do not use the overlay before then on a host other users can log in to. Until then the backend does nothing with the instance.
+
+Set `DTRACK_PG_PASS` in `.env` (required, no default; see `.env.example`), then:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dtrack.yml up -d
+```
+
+or list both files in `COMPOSE_FILE` in `.env` (separated by `:`) to make it the default for this checkout.
+
+- **Who can reach it.** No port is published. The API server shares the network `dtrack-api` with the backend only, so the UI and every other service cannot connect to it; its database sits on the internal network `dtrack-db` with the API server only. A process on the Docker host itself can still reach the containers' bridge addresses.
+- **First start** runs every database migration and takes several minutes. With no key-encryption key configured, Dependency-Track creates its own keyset on the `dtrack-data` volume, with its file storage.
+- **Trivy.** `DTRACK_TRIVY_URL` and `DTRACK_TRIVY_TOKEN` in `.env` are passed to the backend only (blank when unset).
+- **Reset.** The instance is disposable: ReARM holds the source data. Stop the stack with the overlay and remove the two volumes (compose prefixes them with the project name, by default the directory name):
+
+  ```bash
+  docker compose -f docker-compose.yml -f docker-compose.dtrack.yml down
+  docker volume rm <project>_dtrack-data <project>_dtrack-postgres-data
+  ```
+
+- **Check.** `python3 tests/check_dtrack_overlay.py` checks the merged configuration (networks, published ports, pins).
