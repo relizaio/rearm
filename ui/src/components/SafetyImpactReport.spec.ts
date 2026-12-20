@@ -3,7 +3,7 @@
 // SAFE-77 u2, u3 (SAFE-73 architecture 3.6; REQ-7310, REQ-7314, REQ-7315): the Safety impact report page. No
 // request until the edition is known to be Pro and the org is a uuid; sections 1 and 2 from the record, values as
 // text only; the comparison, "No changes" and the unchanged count only against a visible baseline; the JSON
-// download.
+// download. SAFE-78 u10, u11 (REQ-7810): sections 3 and 4, the parts' asset and blueprint lines, the download note.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { nextTick, reactive } from 'vue'
@@ -464,5 +464,195 @@ describe('SAFE-77 r2 u2 change table (REQ-7702, REQ-7703, REQ-7704)', () => {
         expect(packageCellLines(row)).toEqual(['pkg:generic/acme/pump', `Asset: ${HOSTILE}`, `Blueprint: ${HOSTILE}`])
         expect(w.find('img').exists()).toBe(false)
         expect(w.html()).not.toContain('<img')
+    })
+})
+
+function finding (over: any = {}) {
+    return {
+        vulnId: 'CVE-2026-0001', purl: 'pkg:generic/acme/pump@1.1.0', severity: 'HIGH', severityAssessed: false,
+        knownExploited: false, analysisState: 'EXPLOITABLE', sourceState: null, justification: null,
+        group: 'NEEDS_SAFETY_IMPACT_REVIEW', groupText: T.GROUP_TEXTS.NEEDS_SAFETY_IMPACT_REVIEW,
+        levels: [{ schemeKey: 'IEC-62304', level: 'Class B', levelRank: 2, declarer: 'SUPPLIER_DECLARED', declarerText: T.SUPPLIER_DECLARED }],
+        levelsTotal: 1, levelsTruncated: false, supplierDeclaredOnly: false, ...over
+    }
+}
+
+function decision (over: any = {}) {
+    return {
+        vulnId: 'CVE-2026-0001', purl: 'pkg:generic/acme/pump@1.1.0', analysisState: 'EXPLOITABLE', sourceState: null,
+        group: 'NEEDS_SAFETY_IMPACT_REVIEW', status: 'CONCLUDED', statusText: T.STATUS_TEXTS.CONCLUDED,
+        conclusion: 'ACCEPTABLE', conclusionText: 'Acceptable (controlled risk)', updatePlan: 'REGULAR_CYCLE',
+        updatePlanText: 'Regular update cycle', concludedByKind: 'USER', concludedByName: 'Dana Analyst',
+        concludedByText: 'Dana Analyst', concludedAt: '2026-11-10T09:00:00.000000Z', conclusionDerived: false,
+        reconfirmationNeeded: false, awarenessAt: '2026-11-01T08:00:00.000000Z', awarenessSource: 'FIRST_ATTRIBUTED',
+        recordScope: 'COMPONENT', ...over
+    }
+}
+
+function pendingLevel (over: any = {}) {
+    return {
+        purl: 'pkg:generic/acme/pump@1.1.0', schemeKey: 'IEC-62304', blueprintRefId: 'bp-p', assetRefId: 'pump-p',
+        level: 'Class A', levelRank: 0, declarer: 'SUPPLIER_DECLARED', declarerText: T.SUPPLIER_DECLARED,
+        levelChange: 'DOWNGRADE', ...over
+    }
+}
+
+function sections34 (rows: any[], decisionRows: any[], pending: any[] = [], findingsOver: any = {}, decisionsOver: any = {}) {
+    return {
+        findings: { status: 'READ', rows, rowsTotal: rows.length, rowsTruncated: false, hiddenFindingCount: 0, ...findingsOver },
+        decisions: {
+            status: 'READ', rows: decisionRows, rowsTotal: decisionRows.length, rowsTruncated: false, pendingLevels: pending,
+            pendingLevelsTotal: pending.length, pendingLevelsTruncated: false, ...decisionsOver
+        }
+    }
+}
+
+describe('SAFE-78 u10 section 3', () => {
+    beforeEach(() => { query.mockReset(); getters.myuser = SAAS; getters.myorg = null })
+
+    it('groups in server order with their texts; KEV mark; analysis labels; the source state line', async () => {
+        const rows = [
+            finding({ knownExploited: true }),
+            finding({ vulnId: 'CVE-2026-0002', analysisState: 'NOT_AFFECTED', justification: 'PROTECTED_AT_PERIMETER', sourceState: 'IN_TRIAGE' }),
+            finding({ vulnId: 'CVE-2026-0003', analysisState: 'IN_TRIAGE', group: 'INVESTIGATE_FIRST', groupText: T.GROUP_TEXTS.INVESTIGATE_FIRST }),
+            finding({ vulnId: 'CVE-2026-0004', analysisState: 'RESOLVED', group: 'CONTEXT', groupText: T.GROUP_TEXTS.CONTEXT, severity: 'LOW' })
+        ]
+        answer(report(sections34(rows, [])))
+        const w = await page()
+        const s3 = w.find('[data-testid="impact-section-3"]')
+        expect(w.findAll('h3').map(h => h.text())).toContain(T.FINDINGS_TITLE)
+        expect(s3.findAll('[data-testid="impact-finding-group-title"]').map(t => t.text()))
+            .toEqual(['Needs a safety impact review', 'Investigate first', 'Context'])
+        expect(s3.find('[data-testid="impact-findings"]').findAll('thead th').map(th => th.text()))
+            .toEqual(['Finding', 'Package', 'Severity', 'Analysis', 'Levels'])
+        const r = s3.findAll('[data-testid="impact-finding-row"]')
+        expect(r.map(x => x.find('td').text())).toEqual(['CVE-2026-0001 KEV', 'CVE-2026-0002', 'CVE-2026-0003', 'CVE-2026-0004'])
+        expect(r[0].find('[data-testid="impact-kev"]').exists()).toBe(true)
+        expect(r[1].find('[data-testid="impact-kev"]').exists()).toBe(false)
+        expect(r[0].findAll('[data-testid="impact-analysis-line"]').map(x => x.text())).toEqual(['Exploitable'])
+        expect(r[1].findAll('[data-testid="impact-analysis-line"]').map(x => x.text()))
+            .toEqual(['Not Affected', 'Protected at Perimeter', 'Source analysis: In Triage'])
+        expect(r[3].findAll('td')[2].text()).toBe('LOW')
+        expect(r[0].findAll('[data-testid="impact-level-line"]').map(x => x.text())).toEqual([`IEC-62304: Class B, ${T.SUPPLIER_DECLARED}`])
+        expect(s3.find('[data-testid="impact-no-findings"]').exists()).toBe(false)
+        expect(s3.find('[data-testid="impact-hidden-findings"]').exists()).toBe(false)
+        expect(s3.find('[data-testid="impact-findings-not-read"]').exists()).toBe(false)
+    })
+
+    it('the supplier-only text and the levels truncated line', async () => {
+        answer(report(sections34([finding({ supplierDeclaredOnly: true, levelsTotal: 21, levelsTruncated: true })], [])))
+        const w = await page()
+        const row = w.find('[data-testid="impact-finding-row"]')
+        expect(row.find('[data-testid="impact-supplier-only"]').text()).toBe(T.SUPPLIER_DECLARED_ONLY_TEXT)
+        expect(row.find('[data-testid="impact-levels-truncated"]').text()).toBe('Showing the first 1 of 21; download the JSON for the same list.')
+    })
+
+    it('hidden findings text, and NO_FINDINGS_TEXT when nothing is listed', async () => {
+        answer(report(sections34([], [], [], { hiddenFindingCount: 3 })))
+        const w = await page()
+        const s3 = w.find('[data-testid="impact-section-3"]')
+        expect(s3.find('[data-testid="impact-hidden-findings"]').text())
+            .toBe('3 findings on these parts are not listed: their analysis is recorded on a release you cannot read')
+        expect(s3.find('[data-testid="impact-no-findings"]').text()).toBe(T.NO_FINDINGS_TEXT)
+        expect(s3.find('[data-testid="impact-findings"]').exists()).toBe(false)
+    })
+
+    it('NOT_READ shows FINDINGS_NOT_READ_TEXT and never "No findings"; the pending levels are still listed', async () => {
+        answer(report({
+            findings: { status: 'NOT_READ', rows: [], rowsTotal: null, rowsTruncated: null, hiddenFindingCount: null },
+            decisions: { status: 'NOT_READ', rows: [], rowsTotal: null, rowsTruncated: null, pendingLevels: [pendingLevel()], pendingLevelsTotal: 1, pendingLevelsTruncated: false }
+        }))
+        const w = await page()
+        const s3 = w.find('[data-testid="impact-section-3"]')
+        expect(s3.find('[data-testid="impact-findings-not-read"]').text()).toBe(T.FINDINGS_NOT_READ_TEXT)
+        expect(s3.text()).not.toContain(T.NO_FINDINGS_TEXT)
+        const s4 = w.find('[data-testid="impact-section-4"]')
+        expect(s4.find('[data-testid="impact-decisions-not-read"]').text()).toBe(T.FINDINGS_NOT_READ_TEXT)
+        expect(s4.findAll('[data-testid="impact-pending-level-row"]')).toHaveLength(1)
+    })
+
+    it('the findings truncated line', async () => {
+        answer(report(sections34([finding()], [], [], { rowsTotal: 2001, rowsTruncated: true })))
+        const w = await page()
+        expect(w.find('[data-testid="impact-findings-truncated"]').text()).toBe('Showing the first 1 of 2001; download the JSON for the same list.')
+    })
+})
+
+describe('SAFE-78 u10 section 4', () => {
+    beforeEach(() => { query.mockReset(); getters.myuser = SAAS; getters.myorg = null })
+
+    it('status, conclusion, concluded line, awareness and scope lines; the source state line', async () => {
+        const rows = [
+            decision({ vulnId: 'CVE-2026-0006', status: 'NO_CONCLUSION', statusText: T.STATUS_TEXTS.NO_CONCLUSION, conclusion: null, conclusionText: null, updatePlan: null, updatePlanText: null, concludedByKind: null, concludedByName: null, concludedByText: null, concludedAt: null, conclusionDerived: null, awarenessAt: null, awarenessSource: null, recordScope: null }),
+            decision(),
+            decision({ vulnId: 'CVE-2026-0005', concludedByName: null, concludedByText: T.CONCLUDER_TEXTS.USER, conclusionDerived: true, sourceState: 'NOT_AFFECTED' })
+        ]
+        answer(report(sections34([], rows)))
+        const w = await page()
+        const s4 = w.find('[data-testid="impact-section-4"]')
+        expect(w.findAll('h3').map(h => h.text())).toContain(T.DECISIONS_TITLE)
+        expect(s4.find('[data-testid="impact-decisions"]').findAll('thead th').map(th => th.text()))
+            .toEqual(['Finding', 'Package', 'Status', 'Conclusion', 'Concluded'])
+        const r = s4.findAll('[data-testid="impact-decision-row"]')
+        expect(r.map(x => x.find('[data-testid="impact-decision-status"]').text()))
+            .toEqual([T.STATUS_TEXTS.NO_CONCLUSION, T.STATUS_TEXTS.CONCLUDED, T.STATUS_TEXTS.CONCLUDED])
+        expect(r[0].findAll('[data-testid="impact-concluded-line"]')).toHaveLength(0)
+        expect(r[1].find('[data-testid="impact-decision-conclusion"]').findAll('div').map(x => x.text()))
+            .toEqual(['Acceptable (controlled risk)', 'Regular update cycle'])
+        expect(r[1].findAll('[data-testid="impact-concluded-line"]').map(x => x.text())).toEqual([
+            'Concluded by Dana Analyst, 2026-11-10T09:00:00.000000Z',
+            'Awareness date: 2026-11-01T08:00:00.000000Z',
+            'Recorded at component level'
+        ])
+        expect(r[2].findAll('[data-testid="impact-concluded-line"]')[0].text())
+            .toBe('Concluded by a user (name not recorded), 2026-11-10T09:00:00.000000Z (derived from history)')
+        expect(r[2].find('[data-testid="impact-decision-source-state"]').text()).toBe('Source analysis: Not Affected')
+        expect(r[1].find('[data-testid="impact-decision-source-state"]').exists()).toBe(false)
+    })
+
+    it('pending levels with their asset and blueprint lines; NO_PENDING_LEVELS_TEXT when none', async () => {
+        answer(report(sections34([], [], [pendingLevel()], {}, { pendingLevelsTotal: 3, pendingLevelsTruncated: true })))
+        const w = await page()
+        const s4 = w.find('[data-testid="impact-section-4"]')
+        expect(s4.find('h4').text()).toBe(T.PENDING_LEVELS_TITLE)
+        const row = s4.find('[data-testid="impact-pending-level-row"]')
+        expect(row.findAll('[data-testid="impact-pending-package-line"]').map(x => x.text()))
+            .toEqual(['pkg:generic/acme/pump@1.1.0', 'Asset: pump-p', 'Blueprint: bp-p'])
+        expect(row.findAll('td').slice(1).map(td => td.text())).toEqual(['IEC-62304', 'Class A', T.SUPPLIER_DECLARED])
+        expect(s4.find('[data-testid="impact-pending-truncated"]').text()).toBe('Showing the first 1 of 3; download the JSON for the same list.')
+        answer(report(sections34([], [], [])))
+        const w2 = await page()
+        expect(w2.find('[data-testid="impact-no-pending-levels"]').text()).toBe(T.NO_PENDING_LEVELS_TEXT)
+    })
+
+    it('markup in a concluder name and a purl renders as literal text (T6)', async () => {
+        const purl = `pkg:generic/acme/${HOSTILE}@1`
+        answer(report(sections34([finding({ purl })], [decision({ purl, concludedByName: HOSTILE, concludedByText: HOSTILE })])))
+        const w = await page()
+        expect(w.find('img').exists()).toBe(false)
+        expect(w.find('[data-testid="impact-finding-row"]').text()).toContain(purl)
+        const row = w.find('[data-testid="impact-decision-row"]')
+        expect(row.text()).toContain(purl)
+        expect(row.find('[data-testid="impact-concluded-line"]').text()).toContain(HOSTILE)
+        expect(w.html()).not.toContain('<img src=x')
+    })
+})
+
+describe('SAFE-78 u11 parts and the download note', () => {
+    beforeEach(() => { query.mockReset(); getters.myuser = SAAS; getters.myorg = null })
+
+    it('the Package cell shows the purl, then the asset and blueprint lines', async () => {
+        answer(report({}, { parts: [part({ assetRefId: 'asset-a', blueprintRefId: 'bp-1' }), part({ assetRefId: null, blueprintRefId: null })] }))
+        const w = await page()
+        const rows = w.findAll('[data-testid="impact-part-row"]')
+        expect(rows[0].findAll('[data-testid="impact-part-package-line"]').map(x => x.text()))
+            .toEqual(['pkg:generic/acme/pump@1.1.0', 'Asset: asset-a', 'Blueprint: bp-1'])
+        expect(rows[1].findAll('[data-testid="impact-part-package-line"]').map(x => x.text())).toEqual(['pkg:generic/acme/pump@1.1.0'])
+    })
+
+    it('DOWNLOAD_LOGGED_TEXT under the Download JSON button', async () => {
+        answer(report())
+        const w = await page()
+        expect(w.find('[data-testid="impact-download-logged"]').text()).toBe(T.DOWNLOAD_LOGGED_TEXT)
     })
 })

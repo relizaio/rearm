@@ -1,5 +1,6 @@
 // SAFE-77 u1 (SAFE-73 architecture 3.5, 3.6; REQ-7313, REQ-7314, REQ-7315): the fixed texts of the Safety impact
-// report page, its edition gate and the pure helpers it renders with.
+// report page, its edition gate and the pure helpers it renders with. SAFE-78 u12 (REQ-7810, REQ-7313): the texts and
+// helpers of sections 3 and 4.
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
@@ -23,8 +24,9 @@ describe('SAFE-77 u1 texts', () => {
     it('holds the exact texts of 3.5', () => {
         expect(M.TITLE).toBe('Safety impact report')
         expect(M.RECORD_NOTE).toBe('Record of review prepared in ReARM. It lists the safety levels this release declares, what'
-            + ' changed since its baseline and, later, the findings on parts with a declared level. It draws no conclusion: the'
-            + ' decision of record is in your risk management file.')
+            + ' changed since its baseline, the findings on parts with a declared level and the decisions recorded on them, with'
+            + ' the names of the people who recorded them. It draws no conclusion: the decision of record is in your risk'
+            + ' management file.')
         expect(M.SUPPLIER_DECLARED).toBe('Supplier-declared level (unverified)')
         expect(M.SELF_DECLARED).toBe('Self-declared level (imported, unverified)')
         expect(M.BASELINE_NOT_VISIBLE).toBe('The baseline release is not visible to you, so changes are not shown')
@@ -277,3 +279,96 @@ describe('SAFE-77 r2 u1 docs section (F-1, REQ-7705)', () => {
         }
     })
 })
+
+describe('SAFE-78 u12 texts and helpers of sections 3 and 4', () => {
+    it('holds the exact texts of 3.7, each in ALL_TEXTS', () => {
+        const exact: Record<string, string> = {
+            FINDINGS_TITLE: 'Findings on parts with a declared level',
+            DECISIONS_TITLE: 'Open decisions',
+            PENDING_LEVELS_TITLE: 'Safety levels waiting for review',
+            SUPPLIER_DECLARED_ONLY_TEXT: 'Levels on this part are supplier-declared only (unverified)',
+            CONCLUDED_LINE: 'Concluded by {who}, {at}',
+            DERIVED_SUFFIX: ' (derived from history)',
+            SOURCE_STATE_LINE: 'Source analysis: {state}',
+            AWARENESS_LINE: 'Awareness date: {at}',
+            RECORD_SCOPE_LINE: 'Recorded at {scope} level',
+            HIDDEN_FINDINGS_TEXT: '{n} findings on these parts are not listed: their analysis is recorded on a release you cannot read',
+            NO_FINDINGS_TEXT: 'No findings on parts with a declared level.',
+            FINDINGS_NOT_READ_TEXT: 'The findings of this release could not be read, so none are listed.',
+            NO_PENDING_LEVELS_TEXT: 'No safety levels are waiting for review.',
+            DOWNLOAD_LOGGED_TEXT: 'Each download is recorded in the organization\'s download log.'
+        }
+        for (const [k, v] of Object.entries(exact)) {
+            expect((M as any)[k], k).toBe(v)
+            expect(ALL_TEXTS).toContain(v)
+        }
+        expect(M.GROUP_TEXTS).toEqual({
+            NEEDS_SAFETY_IMPACT_REVIEW: 'Needs a safety impact review',
+            INVESTIGATE_FIRST: 'Investigate first',
+            CONTEXT: 'Context'
+        })
+        expect(M.STATUS_TEXTS).toEqual({
+            NO_CONCLUSION: 'No residual risk conclusion recorded',
+            RECONFIRMATION_NEEDED: 'Conclusion recorded before the finding last became exploitable: to be confirmed again',
+            CONCLUDED: 'Conclusion recorded'
+        })
+        expect(M.CONCLUDER_TEXTS).toEqual({
+            USER: 'a user (name not recorded)',
+            API_KEY: 'an API key',
+            AUTOMATED: 'automation',
+            UNKNOWN: 'an unknown user'
+        })
+        for (const v of [...Object.values(M.GROUP_TEXTS), ...Object.values(M.STATUS_TEXTS), ...Object.values(M.CONCLUDER_TEXTS)]) {
+            expect(ALL_TEXTS).toContain(v)
+        }
+    })
+
+    it('analysis labels come from the UI options, the enum name when unknown', () => {
+        expect(M.analysisStateLabel('NOT_AFFECTED')).toBe('Not Affected')
+        expect(M.analysisStateLabel('SOMETHING_NEW')).toBe('SOMETHING_NEW')
+        expect(M.analysisStateLabel(null)).toBe('')
+        expect(M.justificationLabel('PROTECTED_BY_COMPILER')).toBe('Protected by Compiler')
+        expect(M.justificationLabel('NEW_ONE')).toBe('NEW_ONE')
+        expect(M.analysisLines({ analysisState: 'IN_TRIAGE', justification: null, sourceState: 'EXPLOITABLE' }))
+            .toEqual(['In Triage', 'Source analysis: Exploitable'])
+        expect(M.sourceStateLine({ sourceState: null })).toBeNull()
+    })
+
+    it('finding groups follow the server order of the rows', () => {
+        const g = M.findingGroups([{ groupText: 'A', id: 1 }, { groupText: 'A', id: 2 }, { groupText: 'B', id: 3 }])
+        expect(g.map(x => [x.groupText, x.rows.map((r: any) => r.id)])).toEqual([['A', [1, 2]], ['B', [3]]])
+        expect(M.findingGroups(null)).toEqual([])
+    })
+
+    it('level lines, the levels truncated line and the hidden findings line', () => {
+        expect(M.levelLines({ levels: [{ schemeKey: 'IEC-62304', level: 'Class C', declarerText: 'x' }] })).toEqual(['IEC-62304: Class C, x'])
+        expect(M.levelsTruncatedText({ levels: [{}], levelsTotal: 5, levelsTruncated: true }))
+            .toBe('Showing the first 1 of 5; download the JSON for the same list.')
+        expect(M.levelsTruncatedText({ levels: [{}], levelsTotal: 1, levelsTruncated: false })).toBeNull()
+        expect(M.hiddenFindingsText({ hiddenFindingCount: 2 }))
+            .toBe('2 findings on these parts are not listed: their analysis is recorded on a release you cannot read')
+        expect(M.hiddenFindingsText({ hiddenFindingCount: 0 })).toBeNull()
+        expect(M.hiddenFindingsText({ hiddenFindingCount: null })).toBeNull()
+    })
+
+    it('concluded, awareness and scope lines', () => {
+        expect(M.concludedLine({ concludedByText: 'Dana', concludedAt: '2026-11-10T09:00:00.000000Z', conclusionDerived: false }))
+            .toBe('Concluded by Dana, 2026-11-10T09:00:00.000000Z')
+        expect(M.concludedLine({ concludedByText: 'an API key', concludedAt: 't', conclusionDerived: true }))
+            .toBe('Concluded by an API key, t (derived from history)')
+        expect(M.concludedLine({ concludedByText: null })).toBeNull()
+        expect(M.awarenessLine({ awarenessAt: 'a' })).toBe('Awareness date: a')
+        expect(M.awarenessLine({ awarenessAt: null })).toBeNull()
+        expect(M.recordScopeLine({ recordScope: 'ORG' })).toBe('Recorded at org level')
+        expect(M.recordScopeLine({ recordScope: null })).toBeNull()
+        expect(M.conclusionLines({ conclusionText: 'Acceptable (controlled risk)', updatePlanText: null })).toEqual(['Acceptable (controlled risk)'])
+        expect(M.concludedLines({ concludedByText: null, awarenessAt: null, recordScope: 'RELEASE' })).toEqual(['Recorded at release level'])
+    })
+
+    it('partPackageLines starts with the purl, then asset and blueprint when set', () => {
+        expect(M.partPackageLines({ purl: 'pkg:x/y@1', packageKey: 'pkg:x/y', assetRefId: 'a', blueprintRefId: 'b' }))
+            .toEqual(['pkg:x/y@1', 'Asset: a', 'Blueprint: b'])
+        expect(M.partPackageLines({ purl: 'pkg:x/y@1', assetRefId: '', blueprintRefId: null })).toEqual(['pkg:x/y@1'])
+    })
+})
+
