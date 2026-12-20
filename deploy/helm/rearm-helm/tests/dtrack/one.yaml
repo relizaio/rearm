@@ -1,0 +1,5 @@
+# IDT-2 render checks (tests/check_dtrack.py): the default instance enabled.
+dependencyTrack:
+  instances:
+    - name: default
+      enabled: true

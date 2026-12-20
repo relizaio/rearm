@@ -1,0 +1,365 @@
+{{- /*
+Internal Dependency-Track: the workloads, Services, file storage claim and
+NetworkPolicies of every enabled entry of dependencyTrack.instances (helpers
+and the full description in templates/_dependency-track.tpl; Secrets in
+templates/dependency-track-secrets.yaml). Renders nothing without an
+enabled entry.
+
+The two NetworkPolicies are rendered whenever their instance is, whatever
+networkPolicy.enabled says, and have no switch of their own: until the ReARM
+backend manages the instance it keeps Dependency-Track's default admin
+account, and the API policy is what keeps every pod but the backend away
+from it. They carry policyTypes Ingress alone. Port 9000 (management,
+health) is in no rule: the kubelet's probes come from the node, which a
+NetworkPolicy does not shut out.
+*/ -}}
+{{- $dt := .Values.dependencyTrack | default dict }}
+{{- $images := $dt.images | default dict }}
+{{- $np := $dt.networkPolicy | default dict }}
+{{- range $inst := (include "rearm.dtrack.instances" . | fromJson).instances }}
+{{- $n := $inst.name }}
+{{- $base := printf "%s-dtrack-%s" $.Release.Name $n }}
+{{- $api := $inst.apiServer }}
+{{- $pg := $inst.postgres }}
+{{- $fs := $inst.fileStorage }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $base }}-api
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "rearm.labels" $ | nindent 4 }}
+spec:
+  replicas: 1
+  # The file storage claim is ReadWriteOnce: a rolling update would start the
+  # new pod while the old one still holds it.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "rearm.dtrack.podLabels" (dict "ctx" $ "name" $n "role" "api") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "rearm.dtrack.podLabels" (dict "ctx" $ "name" $n "role" "api") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: {{ $api.terminationGracePeriodSeconds }}
+      securityContext:
+        fsGroup: 1000
+    {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+    {{- end }}
+      initContainers:
+        # The API server neither retries a failed database pool start nor
+        # exits when it fails, so a pod that races its database on a fresh
+        # install hangs until the startup budget lapses. Unbounded: a bounded
+        # wait that fails only restarts the same pod.
+        - name: wait-for-postgres
+          image: {{ $images.wait | quote }}
+          imagePullPolicy: {{ $images.pullPolicy | default "IfNotPresent" }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          command:
+            - sh
+            - -c
+            - until nc -z -w 2 {{ $base }}-postgres 5432; do sleep 1; done
+      containers:
+        - name: api-server
+          image: {{ $images.apiServer | quote }}
+          imagePullPolicy: {{ $images.pullPolicy | default "IfNotPresent" }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            seccompProfile:
+              type: RuntimeDefault
+          ports:
+            - name: web
+              containerPort: 8080
+              protocol: TCP
+            - name: management
+              containerPort: 9000
+              protocol: TCP
+          env:
+            - name: DT_DATASOURCE_URL
+              value: "jdbc:postgresql://{{ $base }}-postgres:5432/postgres?reWriteBatchedInserts=true"
+            # Credentials and the key-encryption key are read from the mounted
+            # Secret files, so their values appear in no environment listing.
+            - name: DT_DATASOURCE_USERNAME
+              value: "${file::/etc/dt/secrets/db/username}"
+            - name: DT_DATASOURCE_PASSWORD
+              value: "${file::/etc/dt/secrets/db/password}"
+            - name: DT_SECRET_MANAGEMENT_PROVIDER
+              value: "database"
+            - name: DT_SECRET_MANAGEMENT_DATABASE_KEK
+              value: "${file::/etc/dt/secrets/sm/database/kek/kek}"
+            - name: DT_FILE_STORAGE_PROVIDER
+              value: "local"
+            - name: DT_FILE_STORAGE_LOCAL_DIRECTORY
+              value: "/data"
+            - name: DT_MANAGEMENT_PORT
+              value: "9000"
+            - name: DT_METRICS_ENABLED
+              value: "false"
+            - name: DT_TELEMETRY_SUBMISSION_DEFAULT_ENABLED
+              value: {{ $api.telemetry | toString | quote }}
+            {{- with $api.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with $api.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          startupProbe:
+            httpGet:
+              path: /health/started
+              port: management
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: {{ $api.startupFailureThreshold }}
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: management
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: management
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: db-credentials
+              mountPath: /etc/dt/secrets/db
+              readOnly: true
+            - name: kek
+              mountPath: /etc/dt/secrets/sm/database/kek
+              readOnly: true
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: db-credentials
+          secret:
+            secretName: {{ $base }}-db
+            defaultMode: 0444
+            items:
+              - key: username
+                path: username
+              - key: password
+                path: password
+        - name: kek
+          secret:
+            secretName: {{ $base }}-kek
+            defaultMode: 0444
+            items:
+              - key: kek
+                path: kek
+        - name: data
+          {{- if eq $fs.type "pvc" }}
+          persistentVolumeClaim:
+            claimName: {{ $base }}-files
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $base }}-api
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "rearm.labels" $ | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "rearm.dtrack.podLabels" (dict "ctx" $ "name" $n "role" "api") | nindent 4 }}
+  ports:
+    - name: web
+      protocol: TCP
+      port: 8080
+      targetPort: web
+{{- if eq $fs.type "pvc" }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $base }}-files
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "rearm.labels" $ | nindent 4 }}
+spec:
+  accessModes: [ "ReadWriteOnce" ]
+  {{- with $fs.storageClassName }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $fs.size }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $base }}-postgres
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "rearm.labels" $ | nindent 4 }}
+spec:
+  replicas: 1
+  serviceName: {{ $base }}-postgres
+  selector:
+    matchLabels:
+      {{- include "rearm.dtrack.podLabels" (dict "ctx" $ "name" $n "role" "postgres") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "rearm.dtrack.podLabels" (dict "ctx" $ "name" $n "role" "postgres") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+    {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+    {{- end }}
+      containers:
+        - name: postgres
+          image: {{ $images.postgres | quote }}
+          imagePullPolicy: {{ $images.pullPolicy | default "IfNotPresent" }}
+          env:
+            # Applied only when the image initializes an empty data
+            # directory: the Secret must keep its value for as long as the
+            # volume lives (helm.sh/resource-policy: keep in generated mode).
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $base }}-db
+                  key: password
+          ports:
+            - name: postgres
+              containerPort: 5432
+              protocol: TCP
+          {{- with $pg.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: postgres-data
+              mountPath: /relizaio/postgresql
+              subPath: postgres
+            - name: dshm
+              mountPath: /dev/shm
+      volumes:
+        - name: dshm
+          emptyDir:
+            medium: Memory
+  # Rendered in the form the API server stores (apiVersion, kind, volumeMode,
+  # status), field for field. volumeClaimTemplates is an atomic list: with
+  # Helm 4's server-side apply, a rendered value that differs from the stored
+  # one conflicts on every later upgrade of a StatefulSet that an upgrade
+  # created (an instance enabled on an existing release), whatever changed.
+  volumeClaimTemplates:
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: postgres-data
+      spec:
+        accessModes: [ "ReadWriteOnce" ]
+        {{- with $pg.storageClassName }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $pg.storage }}
+        volumeMode: Filesystem
+      status:
+        phase: Pending
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $base }}-postgres
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "rearm.labels" $ | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "rearm.dtrack.podLabels" (dict "ctx" $ "name" $n "role" "postgres") | nindent 4 }}
+  ports:
+    - name: postgres
+      protocol: TCP
+      port: 5432
+      targetPort: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $base }}-api
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "rearm.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "rearm.dtrack.podLabels" (dict "ctx" $ "name" $n "role" "api") | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        {{- include "rearm.networkPolicy.peer" (dict "ctx" $ "labels" (dict "name" "rearm-backend-pod")) | nindent 8 }}
+      ports:
+        - port: 8080
+          protocol: TCP
+    {{- with ($np.api | default dict).extraIngress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $base }}-postgres
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "rearm.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "rearm.dtrack.podLabels" (dict "ctx" $ "name" $n "role" "postgres") | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        {{- include "rearm.networkPolicy.peer" (dict "ctx" $ "labels" (dict "name" "rearm-dtrack-api" "dtrack-instance" $n)) | nindent 8 }}
+      ports:
+        - port: 5432
+          protocol: TCP
+    {{- with ($np.postgres | default dict).extraIngress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}

@@ -1,0 +1,308 @@
+#!/usr/bin/env python3
+"""IDT-2: runs the render checks R-1 to R-11 of the internal Dependency-Track.
+
+Usage (from the chart directory):
+  python3 tests/run_dtrack_checks.py [--base REF] [--other OTHER_CHART_DIR]
+
+--base   the git ref of the integration branch the chart is compared with
+         for R-1 and R-11 (default: origin/2026-12-internal-dependency-track).
+--other  the same chart of the other edition (a checkout of the other
+         repository); with it R-8 also compares the files that must be
+         byte-identical, the dependencyTrack values block and the compose
+         overlay.
+
+Every check prints PASS or FAIL with its id; exit 1 on any failure. Needs
+helm (v3.13 or later, for --set-json), git, PyYAML and the scripts next to
+this one. Renders with release rel and namespace ns; nothing is installed
+(helm install --dry-run=client only reads NOTES.txt).
+"""
+import argparse
+import base64
+import os
+import re
+import atexit
+import shutil
+import subprocess
+import sys
+import tempfile
+
+import yaml
+
+ap = argparse.ArgumentParser()
+ap.add_argument('--base', default='origin/2026-12-internal-dependency-track')
+ap.add_argument('--other', default='')
+args = ap.parse_args()
+
+CHART = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+TESTS = os.path.join(CHART, 'tests')
+OPT_IN = 'dependencyTrack.instances[0].name=default,dependencyTrack.instances[0].enabled=true'
+OPT_IN_CMD = '--set ' + OPT_IN
+WARNING_WORDS = ('default admin account', 'NetworkPolicy', 'hostNetwork')
+IDENTICAL = ['templates/_dependency-track.tpl', 'templates/dependency-track.yaml',
+             'templates/dependency-track-secrets.yaml', 'tests/check_dtrack.py', 'tests/normalize_render.py',
+             'tests/run_dtrack_checks.py']
+
+failures = []
+
+
+def result(rid, ok, detail=''):
+    print('%s %s%s' % ('PASS' if ok else 'FAIL', rid, (': ' + detail) if detail else ''))
+    if not ok:
+        failures.append(rid)
+
+
+def helm(argv, chart=CHART):
+    p = subprocess.run(['helm'] + argv, cwd=chart, capture_output=True, text=True)
+    return p.returncode, p.stdout, p.stderr
+
+
+def template(extra, chart=CHART, release='rel'):
+    return helm(['template', release, '.', '-n', 'ns'] + extra, chart)
+
+
+def notes(extra, chart=CHART):
+    rc, out, err = helm(['install', 'rel', '.', '-n', 'ns', '--dry-run=client'] + extra, chart)
+    if rc != 0:
+        return None, out, err
+    i = out.find('\nNOTES:\n')
+    return (out[i + len('\nNOTES:\n'):] if i >= 0 else ''), out, err
+
+
+def script(name, argv, stdin):
+    p = subprocess.run([sys.executable, os.path.join(TESTS, name)] + argv, input=stdin, capture_output=True,
+                       text=True, cwd=CHART)
+    return p.returncode, (p.stdout + p.stderr).strip()
+
+
+def check(rid, instances, extra, opts=()):
+    rc, out, err = template(extra)
+    if rc != 0:
+        result(rid, False, 'render failed: %s' % err.strip()[:300])
+        return out
+    rc, msg = script('check_dtrack.py', [instances] + list(opts), out)
+    result(rid, rc == 0, msg.splitlines()[-1] if rc == 0 else msg)
+    return out
+
+
+def refused(rid, extra, must=(), release='rel'):
+    rc, out, err = template(extra, release=release)
+    missing = [m for m in must if m not in err]
+    ok = rc != 0 and not missing and 'nil pointer' not in err
+    lines = [ln for ln in err.strip().splitlines() if 'rror' in ln] or err.strip().splitlines() or ['render did not fail']
+    result(rid, ok, lines[0][-300:])
+    if missing:
+        print('     message lacks: %s' % missing)
+
+
+def values_comment():
+    text = open(os.path.join(CHART, 'values.yaml')).read()
+    i = text.find('\ndependencyTrack:\n')
+    j = text.find('\n  images:', i)
+    return text[i:j]
+
+
+def readme_section():
+    text = open(os.path.join(CHART, 'README.md')).read()
+    m = re.search(r'^## Internal Dependency-Track\n(.*?)(?=^## |\Z)', text, re.S | re.M)
+    return m.group(1) if m else ''
+
+
+def f(name):
+    return ['-f', os.path.join(TESTS, 'dtrack', name)]
+
+
+# ---------------------------------------------------------------- R-1
+git_top = subprocess.run(['git', 'rev-parse', '--show-toplevel'], cwd=CHART, capture_output=True, text=True).stdout.strip()
+prefix = os.path.relpath(CHART, git_top)
+tmp = tempfile.mkdtemp(prefix='dtrack-base-')
+atexit.register(shutil.rmtree, tmp, True)
+base_chart = None
+arch = subprocess.run('git archive %s %s | tar -x -C %s' % (args.base, prefix, tmp), shell=True, cwd=git_top,
+                      capture_output=True, text=True)
+base_chart = os.path.join(tmp, prefix)
+if arch.returncode != 0 or not os.path.isdir(base_chart):
+    result('R-1', False, 'cannot extract %s at %s: %s' % (prefix, args.base, arch.stderr.strip()))
+    base_chart = None
+else:
+    inputs = [('default values', [])]
+    inputs.append(('tests/egress/knobs.yaml', ['-f', os.path.join(TESTS, 'egress', 'knobs.yaml')]))
+    inputs.append(('networkPolicy.enabled=false', ['--set', 'networkPolicy.enabled=false']))
+    if os.path.exists(os.path.join(CHART, 'values-demo.yaml')):
+        inputs.append(('values-demo.yaml', ['-f', os.path.join(CHART, 'values-demo.yaml')]))
+    for label, extra in inputs:
+        rc1, before, e1 = template(extra, base_chart)
+        rc2, after, e2 = template(extra)
+        if rc1 or rc2:
+            result('R-1 %s' % label, False, 'render failed: %s %s' % (e1.strip(), e2.strip()))
+            continue
+        _, nb = script('normalize_render.py', [], before)
+        _, na = script('normalize_render.py', [], after)
+        result('R-1 %s: normalized base and head renders identical' % label, nb == na,
+               '' if nb == na else 'first difference near: %s' % next(
+                   (b + ' | ' + a for b, a in zip(nb.splitlines(), na.splitlines()) if b != a), 'length'))
+        rc, msg = script('check_dtrack.py', [''], after)
+        result('R-1 %s: no -dtrack- resource, no RELIZAPROP_INTERNAL_DTRACK variable' % label, rc == 0, msg)
+        nt_b, _, _ = notes(extra, base_chart)
+        nt_a, _, _ = notes(extra)
+        result('R-1 %s: NOTES.txt identical to the base' % label, nt_b is not None and nt_b == nt_a)
+    # Control: two head renders without the normalizer differ only in the generated values.
+    _, r1, _ = template([])
+    _, r2, _ = template([])
+    diff = [(a, b) for a, b in zip(r1.splitlines(), r2.splitlines()) if a != b]
+    allowed = re.compile(r'^\s+(systemSecret|token|checksum/rebom-tea-caller):')
+    odd = [a for a, b in diff if not allowed.match(a)]
+    keys = sorted({a.strip().split(':')[0] for a, b in diff})
+    result('R-1 control: two head renders differ only in %s (%d lines)' % (keys, len(diff)),
+           not odd and len(r1.splitlines()) == len(r2.splitlines()), '; '.join(odd[:3]))
+
+# ---------------------------------------------------------------- R-2, R-5, R-6, R-7
+one = check('R-2/R-5/R-6/R-7 one.yaml', 'default', f('one.yaml'))
+check('R-5/R-6 two.yaml', 'default,second', f('two.yaml'))
+check('R-5 trivy.yaml', 'default', f('trivy.yaml'), ['--trivy', 'my-trivy'])
+check('R-5 trivy.existingSecret without an instance', '', ['--set', 'dependencyTrack.trivy.existingSecret=my-trivy'])
+check('R-6 one.yaml with networkPolicy.enabled=false', 'default', f('one.yaml') + ['--set', 'networkPolicy.enabled=false'],
+      ['--np-off'])
+for vf in ('one.yaml', 'two.yaml'):
+    rc, out, err = template(f(vf))
+    rc2, msg = script('check_networkpolicy.py', [], out)
+    result('R-6 check_networkpolicy.py on %s' % vf, rc == 0 and rc2 == 0, '' if rc2 == 0 else msg)
+check('R-6 extra-ingress.yaml', 'default', f('extra-ingress.yaml'),
+      ['--extra-ingress', os.path.join(TESTS, 'dtrack', 'extra-ingress.yaml')])
+refused('R-6 extraIngress rule without from is refused',
+        f('one.yaml') + ['--set-json', 'dependencyTrack.networkPolicy.api.extraIngress=[{"ports":[{"port":8080}]}]'],
+        ['networkPolicy.api.extraIngress[0] has no from'])
+refused('R-6 postgres extraIngress rule without from is refused',
+        f('one.yaml') + ['--set-json', 'dependencyTrack.networkPolicy.postgres.extraIngress=[{"ports":[{"port":5432}]}]'],
+        ['networkPolicy.postgres.extraIngress[0] has no from'])
+check('R-7 emptydir.yaml', 'default', f('emptydir.yaml'), ['--files', 'emptyDir'])
+refused('R-7 fileStorage.type bogus is refused', f('one.yaml') + ['--set', 'dependencyTrack.fileStorage.type=bogus'],
+        ['fileStorage.type "bogus"'])
+
+# ---------------------------------------------------------------- R-3
+check('R-3 plaintext.yaml', 'default', f('plaintext.yaml'),
+      ['--mode', 'plaintext', '--secrets-from', os.path.join(TESTS, 'dtrack', 'plaintext.yaml')])
+check('R-3 sealed.yaml', 'default', f('sealed.yaml'),
+      ['--mode', 'sealed', '--secrets-from', os.path.join(TESTS, 'dtrack', 'sealed.yaml')])
+check('R-3 none.yaml', 'default', f('none.yaml'), ['--mode', 'none'])
+refused('R-3 plaintext with an empty secrets.kek is refused',
+        f('plaintext.yaml') + ['--set', 'dependencyTrack.instances[0].secrets.kek='],
+        ['dependencyTrack.instances "default"', 'requires secrets.kek'])
+refused('R-3 sealed with an empty secrets.pgpassword is refused',
+        f('sealed.yaml') + ['--set', 'dependencyTrack.instances[0].secrets.pgpassword='],
+        ['dependencyTrack.instances "default"', 'requires secrets.pgpassword'])
+refused('R-3 mode bogus is refused', f('one.yaml') + ['--set', 'dependencyTrack.create_secret_in_chart=bogus'],
+        ['create_secret_in_chart "bogus"', 'generated, plaintext, sealed or none'])
+
+# ---------------------------------------------------------------- R-4
+refused('R-4 two entries named default', f('one.yaml') + ['--set', 'dependencyTrack.instances[1].name=default'],
+        ['dependencyTrack.instances[1]', 'unique'])
+refused('R-4 name Bad_Name', ['--set', 'dependencyTrack.instances[0].name=Bad_Name,dependencyTrack.instances[0].enabled=true'],
+        ['dependencyTrack.instances[0]', 'Bad_Name'])
+refused('R-4 name of 21 characters', ['--set', 'dependencyTrack.instances[0].name=%s,dependencyTrack.instances[0].enabled=true' % ('a' * 21)],
+        ['dependencyTrack.instances[0]', 'a' * 21])
+refused('R-4 release name too long for the StatefulSet', f('one.yaml'), ['dependencyTrack.instances[0]', 'more than 52'],
+        release='r' * 29)
+
+# ---------------------------------------------------------------- R-9
+for label, extra in (('default values', []), ('one.yaml', f('one.yaml'))):
+    rc, out, err = helm(['lint', '.'] + extra)
+    result('R-9 helm lint %s' % label, rc == 0, '' if rc == 0 else (out + err).strip()[-300:])
+
+# ---------------------------------------------------------------- R-10
+rc, out, err = template(['--set', OPT_IN])
+if rc != 0:
+    result('R-10 (a) opt-in on the command line', False, err.strip())
+else:
+    rc2, msg = script('check_dtrack.py', ['default'], out)
+    result('R-10 (a) opt-in on the command line', rc2 == 0, msg.splitlines()[-1] if rc2 == 0 else msg)
+refused('R-10 (b) enabled=true alone is refused', ['--set', 'dependencyTrack.instances[0].enabled=true'],
+        ['has no name', '--set dependencyTrack.instances[0].name=default,dependencyTrack.instances[0].enabled=true'])
+refused('R-10 (c) plaintext without secrets', ['--set', OPT_IN, '--set', 'dependencyTrack.create_secret_in_chart=plaintext'],
+        ['dependencyTrack.instances "default"', 'requires secrets.'])
+refused('R-10 (d) sealed without secrets', ['--set', OPT_IN, '--set', 'dependencyTrack.create_secret_in_chart=sealed'],
+        ['dependencyTrack.instances "default"', 'requires secrets.'])
+check('R-10 (e) second entry without enabled', 'default', ['--set', OPT_IN + ',dependencyTrack.instances[1].name=second'])
+for label, text in (('README.md', open(os.path.join(CHART, 'README.md')).read()), ('values.yaml', values_comment())):
+    result('R-10 %s quotes the opt-in command' % label, OPT_IN_CMD in text)
+
+# ---------------------------------------------------------------- R-11
+# The sentences of today are read from the NOTES of the branch base, rendered with the same command.
+knobs = ['-f', os.path.join(TESTS, 'egress', 'knobs.yaml')]
+np_off = ['--set', 'networkPolicy.enabled=false']
+base_off = notes(np_off, base_chart)[0] if base_chart else None
+base_knobs = notes(knobs, base_chart)[0] if base_chart else None
+m = re.search(r'NetworkPolicies are OFF .*?cluster\.\n', base_off or '', re.S)
+OFF_TODAY = m.group(0) if m else None
+m = re.search(r'To switch every policy off, set.*?together\.', base_knobs or '', re.S)
+SWITCH_TODAY = m.group(0) if m else None
+result('R-11 base sentences found in the base NOTES', bool(OFF_TODAY and SWITCH_TODAY))
+nt, _, err = notes(np_off)
+result('R-11 (a) NOTES identical to the base, OFF sentence today\'s, no Dependency-Track line',
+       nt is not None and base_off is not None and nt == base_off and bool(OFF_TODAY) and OFF_TODAY in nt
+       and 'Dependency-Track' not in nt, err.strip()[:200])
+nt, out, err = notes(np_off + ['--set', OPT_IN])
+want = ((OFF_TODAY or '')[:-len('.\n')] + ', except the internal Dependency-Track pods: their policies\n'
+        '(rel-dtrack-default-api, rel-dtrack-default-postgres) are always rendered.') if OFF_TODAY else None
+manifest = out[:out.find('\nNOTES:\n')] if out else ''
+pols = sorted(d['metadata']['name'] for d in yaml.safe_load_all(manifest.split('\nMANIFEST:\n', 1)[-1])
+              if isinstance(d, dict) and d.get('kind') == 'NetworkPolicy') if nt is not None else []
+result('R-11 (b) OFF sentence names the exception; exactly the two policies rendered',
+       nt is not None and bool(want) and want in nt and pols == ['rel-dtrack-default-api', 'rel-dtrack-default-postgres'], str(pols))
+nt, _, _ = notes(knobs)
+result('R-11 (c) NOTES identical to the base without the opt-in, switch sentence today\'s',
+       nt is not None and nt == base_knobs and bool(SWITCH_TODAY) and SWITCH_TODAY + '\n' in nt and 'Dependency-Track' not in nt)
+nt, _, _ = notes(knobs + ['--set', OPT_IN])
+result('R-11 (c) switch sentence carries the second sentence with the opt-in',
+       nt is not None and bool(SWITCH_TODAY) and ((SWITCH_TODAY or '') + ' The policies of the internal Dependency-Track pods stay: they\nhave no switch.') in nt)
+nt, out, _ = notes(['--set', OPT_IN])
+para = nt[nt.find('Internal Dependency-Track'):] if nt else ''
+secret_vals = []
+for d in yaml.safe_load_all(out.split('\nMANIFEST:\n', 1)[-1].split('\nNOTES:\n')[0] if out else ''):
+    if isinstance(d, dict) and d.get('kind') == 'Secret' and '-dtrack-' in d['metadata']['name']:
+        for k, v in (d.get('data') or {}).items():
+            if k == 'username':
+                continue
+            secret_vals += [v, base64.b64decode(v).decode()]
+leak = [v for v in secret_vals if v and v in (nt or '')]
+result('R-11 (d) NOTES paragraph printed with the warning',
+       bool(para) and all(w in para for w in WARNING_WORDS), 'missing: %s' % [w for w in WARNING_WORDS if w not in para])
+result('R-11 (d) NOTES holds no Secret value (%d values searched)' % len(secret_vals), bool(secret_vals) and not leak)
+for label, text in (('README section', readme_section()), ('values comment', values_comment())):
+    result('R-11 (d) %s carries the warning' % label, all(w in text for w in WARNING_WORDS),
+           'missing: %s' % [w for w in WARNING_WORDS if w not in text])
+
+# ---------------------------------------------------------------- R-8
+changed = subprocess.run(['git', 'diff', '--name-only', args.base, '--', '.'], cwd=git_top, capture_output=True,
+                         text=True).stdout.split()
+untracked = subprocess.run(['git', 'ls-files', '--others', '--exclude-standard'], cwd=git_top, capture_output=True,
+                           text=True).stdout.split()
+non_ascii = []
+for p in sorted(set(changed + untracked)):
+    fp = os.path.join(git_top, p)
+    if os.path.isfile(fp) and not p.endswith(('.tgz', '.png')) and any(b > 127 for b in open(fp, 'rb').read()):
+        non_ascii.append(p)
+result('R-8 plain ASCII in every new or changed file (%d files)' % len(set(changed + untracked)), not non_ascii,
+       ', '.join(non_ascii))
+if args.other:
+    other = os.path.abspath(args.other)
+    diff = [p for p in IDENTICAL + sorted('tests/dtrack/' + x for x in os.listdir(os.path.join(TESTS, 'dtrack')))
+            if not os.path.exists(os.path.join(other, p)) or open(os.path.join(CHART, p), 'rb').read() != open(os.path.join(other, p), 'rb').read()]
+    result('R-8 identical files in both charts', not diff, ', '.join(diff))
+
+    def block(path):
+        t = open(path).read()
+        i = t.find('\n# Internal Dependency-Track (templates/dependency-track.yaml')
+        return t[i:] if i >= 0 else None
+    b1, b2 = block(os.path.join(CHART, 'values.yaml')), block(os.path.join(other, 'values.yaml'))
+    result('R-8 identical dependencyTrack values block', b1 is not None and b1 == b2)
+
+    def overlay(chart):
+        top = subprocess.run(['git', 'rev-parse', '--show-toplevel'], cwd=chart, capture_output=True, text=True).stdout.strip()
+        p = os.path.join(top, 'deploy', 'docker-compose', 'docker-compose.dtrack.yml')
+        return open(p, 'rb').read() if os.path.exists(p) else None
+    o1, o2 = overlay(CHART), overlay(other)
+    result('R-8 identical docker-compose.dtrack.yml', o1 is not None and o1 == o2)
+
+print('\n%s: %d failed%s' % ('FAILED' if failures else 'ALL PASSED', len(failures),
+                            (': ' + ', '.join(failures)) if failures else ''))
+sys.exit(1 if failures else 0)

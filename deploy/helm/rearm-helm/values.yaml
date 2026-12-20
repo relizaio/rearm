@@ -359,6 +359,9 @@ rebom:
 # in ingressController.extraFrom; a NodePort or LoadBalancer backend Service
 # needs an ipBlock rule in backend.extraIngress. To keep the previous
 # behaviour: enabled: false.
+# The two policies of an enabled internal Dependency-Track instance
+# (dependencyTrack.instances) are rendered regardless of this switch and have
+# none of their own.
 networkPolicy:
   enabled: true
   # The pods allowed to reach the UI (port 80). Set any of namespaceSelector,
@@ -579,3 +582,128 @@ networkPolicy:
     enabled: true
     allowFromNamespace: false
     extraIngress: []
+
+# Internal Dependency-Track (templates/dependency-track.yaml, README.md
+# "Internal Dependency-Track"): a Dependency-Track 5 API server (no frontend,
+# no ingress) with its own PostgreSQL, reachable only by the ReARM backend.
+# Off by default; an installation that does not enable an instance renders
+# nothing of it. External Dependency-Track integrations are not affected.
+dependencyTrack:
+  # One entry per internal Dependency-Track. Off by default.
+  # BEFORE YOU ENABLE ONE: until the ReARM backend manages the instance (a
+  # later ReARM release; this chart only runs it), the instance keeps
+  # Dependency-Track's default admin account, and only the NetworkPolicy of
+  # the instance protects it. Do not enable an instance before then on a
+  # cluster whose CNI does not enforce NetworkPolicy. The node the pod runs
+  # on, and hostNetwork pods on it, are not shut out by a NetworkPolicy.
+  # To opt in, write the entry in full: name and enabled. Helm REPLACES this
+  # list with yours, it does not merge: --set
+  # dependencyTrack.instances[0].enabled=true alone gives an entry without a
+  # name and stops the render. Use
+  #   --set dependencyTrack.instances[0].name=default,dependencyTrack.instances[0].enabled=true
+  # or the same two keys in a values file. For the same reason a list that
+  # adds a second instance must repeat the first: an entry you leave out is
+  # an instance removed.
+  # name is the only required key: 1 to 20 characters of a-z, 0-9 and -.
+  # It names every resource of the instance (<release>-dtrack-<name>-...)
+  # and is the instance's identity for the backend. Do not change it once
+  # the instance holds data: a renamed instance is a new, empty one.
+  # Enabling an instance on an existing release rolls the backend once (its
+  # environment changes). The first start of the API server runs every
+  # database migration and takes several minutes.
+  # Helm 4 (not Helm 3): when an upgrade creates the instance (enabled on an
+  # existing release, or enabled again after being disabled), every later
+  # upgrade that changes one of its fields fails with `conflict with "helm"`
+  # until that field has been applied once with `helm upgrade
+  # --force-conflicts`: the next upgrade to a new chart version (its labels
+  # change) and the first change of each dependencyTrack value. An upgrade
+  # that changes nothing of the instance passes. A deploy tool that neither
+  # forces nor retries stops at that failed upgrade. An install that enables
+  # the instance from the start is not affected.
+  # Disabling an instance or uninstalling keeps its database volume claim
+  # and, in generated mode, its two Secrets; README.md says how to reset an
+  # instance.
+  instances:
+    - name: default
+      enabled: false
+      # plaintext mode: raw values; sealed mode: kubeseal ciphertext. Unused in generated and none modes,
+      # and the whole key may be left out there.
+      secrets:
+        pgpassword: ""
+        kek: ""
+      # Optional per-instance overrides of apiServer, postgres and fileStorage below (same keys).
+  # Every image is pinned by digest (tag@sha256 form).
+  images:
+    apiServer: docker.io/dependencytrack/apiserver:5.2.3@sha256:d676e488cd25b4d4fc20c0354521ae0a647778da2c8bb81482b8959c32474535
+    postgres: registry.relizahub.com/library/rearm-postgres:0.1.8@sha256:dc0867728a9e431c237b9abe4eebf8704d49b35845e234b43c23fc6547f4f788
+    # The init container that waits for the database (busybox nc).
+    wait: docker.io/library/busybox:1.37@sha256:9532d8c39891ca2ecde4d30d7710e01fb739c87a8b9299685c63704296b16028
+    pullPolicy: IfNotPresent
+  # One mode for both Secrets of every instance, <release>-dtrack-<name>-db
+  # (username, password) and <release>-dtrack-<name>-kek (kek):
+  #   generated - random values on first install, reused on every upgrade
+  #               (lookup); both Secrets carry helm.sh/resource-policy: keep
+  #               and survive helm uninstall, because the database volume
+  #               does too. CAVEAT: lookup finds nothing under helm template
+  #               and in render-then-apply pipelines (Argo CD), so there every
+  #               render mints new values and breaks the instance: use
+  #               sealed, none or plaintext.
+  #   plaintext - secrets.pgpassword and secrets.kek of each entry, verbatim
+  #               (kek: openssl rand -base64 32). The values end up in the
+  #               release's values.
+  #   sealed    - SealedSecrets from kubeseal ciphertext in the same keys
+  #               (sealed-secrets controller v0.17 or later).
+  #   none      - the chart creates neither; provide both with these names
+  #               and keys.
+  create_secret_in_chart: generated   # generated, plaintext, sealed, none
+  sealed_secrets_scope: namespace-wide # namespace-wide, cluster-wide, strict
+  apiServer:
+    # Upstream recommends about 2 GB of memory and 4 cores for the API
+    # server (at least 1 GB and 2 cores) and 4 GB or more for its database.
+    # The JVM sizes its heap from the memory limit (80 percent).
+    resources:
+      requests: { cpu: "500m", memory: 2Gi }
+      limits: { memory: 2Gi }
+    # Dependency-Track submits usage telemetry by default; the chart starts
+    # it switched off. Read only when the database is first seeded: changing
+    # it later does nothing to an existing instance.
+    telemetry: false
+    startupFailureThreshold: 60       # x 30 s = 30 min: first start runs every database migration
+    terminationGracePeriodSeconds: 120
+    # Extra env entries of the API server, appended after the chart's (a
+    # later entry wins), e.g. DT_FILE_STORAGE_PROVIDER=s3 and the
+    # DT_FILE_STORAGE_S3_* variables with fileStorage.type: emptyDir.
+    extraEnv: []
+  postgres:
+    storage: 10Gi
+    storageClassName: ""
+    resources:
+      requests: { cpu: "100m", memory: 1Gi }
+      limits: { memory: 4Gi }
+  # Where the API server keeps uploaded BOMs while it processes them (/data):
+  #   pvc      - a ReadWriteOnce claim <release>-dtrack-<name>-files, deleted
+  #              with the instance;
+  #   emptyDir - lost at every pod restart (files of BOMs not yet processed
+  #              are lost with it).
+  fileStorage:
+    type: pvc                         # pvc, emptyDir
+    size: 5Gi
+    storageClassName: ""
+  # Ingress rules appended to the two policies of each instance (the API
+  # admits the ReARM backend pods on 8080, the database the API pod of the
+  # same instance on 5432). Each rule needs a non-empty from. These policies
+  # are rendered whatever networkPolicy.enabled says.
+  networkPolicy:
+    api:
+      extraIngress: []
+    postgres:
+      extraIngress: []
+  # An existing Secret with the URL and token of the Trivy server the
+  # instances use. The chart never creates or reads it: it passes the two
+  # keys to the ReARM backend (only when an instance is enabled), which
+  # configures the instances. The backend reads them at start: after
+  # changing the Secret, kubectl rollout restart the backend.
+  trivy:
+    existingSecret: ""
+    urlKey: url
+    tokenKey: token

@@ -1,3 +1,4 @@
+{{- $dtInst := (include "rearm.dtrack.instances" . | fromJson).instances -}}
 Thank you for installing {{ .Chart.Name }}.
 
 Your release is named {{ .Release.Name }}.
@@ -89,9 +90,45 @@ If rebom cannot resolve names or reach its database, an internal TEA server or i
 endpoint after this, see the comment on networkPolicy.rebomBackend.egress in values.yaml, or roll
 back with --set networkPolicy.rebomBackend.egress.enabled=false. To switch every policy off, set
 that and networkPolicy.enabled=false together.
+{{- if $dtInst }} The policies of the internal Dependency-Track pods stay: they
+have no switch.
+{{- end }}
 {{- end }}
 {{- else }}
 
 NetworkPolicies are OFF (networkPolicy.enabled=false): every chart pod accepts connections from
+{{- if $dtInst }}
+any pod in the cluster, except the internal Dependency-Track pods: their policies
+({{ include "rearm.dtrack.policyNames" . }}) are always rendered.
+{{- else }}
 any pod in the cluster.
+{{- end }}
+{{- end }}
+{{- if $dtInst }}
+{{- $dtMode := toString ((.Values.dependencyTrack | default dict).create_secret_in_chart | default "") }}
+
+Internal Dependency-Track (dependencyTrack.instances), API server only, no ingress:
+{{- range $dtInst }}
+  instance {{ .name }}: {{ include "rearm.dtrack.apiUrl" (dict "ctx" $ "name" .name) }}
+    Secrets {{ $.Release.Name }}-dtrack-{{ .name }}-db and {{ $.Release.Name }}-dtrack-{{ .name }}-kek
+    database volume claim postgres-data-{{ $.Release.Name }}-dtrack-{{ .name }}-postgres-0
+{{- end }}
+WARNING: Until the ReARM backend manages these instances (a later ReARM release; this chart only
+runs them), each instance keeps Dependency-Track's default admin account. Only its NetworkPolicy
+protects it, and a NetworkPolicy does not shut out the node the pod runs on or hostNetwork pods
+on that node. Do not enable an instance before then on a cluster whose CNI does not enforce
+NetworkPolicy.
+The API is reachable from the ReARM backend pods only, and that holds only on a CNI that
+enforces NetworkPolicy. Check it once the API pod is Ready (first start: several minutes):
+{{- with (first $dtInst) }}
+  kubectl -n {{ $.Release.Namespace }} run dt-probe --rm -i --restart=Never --image={{ ($.Values.dependencyTrack.images | default dict).wait }} -- nc -z -w 5 {{ $.Release.Name }}-dtrack-{{ .name }}-api 8080; echo exit=$?
+  kubectl -n {{ $.Release.Namespace }} exec deploy/{{ $.Release.Name }}-backend -- wget -q -O - {{ include "rearm.dtrack.apiUrl" (dict "ctx" $ "name" .name) }}/api/version; echo " exit=$?"
+{{- end }}
+  expected: exit=1 for the first (a plain pod is refused), exit=0 and a version for the second
+  (the backend is admitted). exit=0 for the first means the policy is not enforced.
+{{- if eq $dtMode "generated" }}
+The Secrets and the database volume claims above are kept when an instance is disabled and
+when the release is uninstalled; README.md ("Internal Dependency-Track") says how to reset an
+instance.
+{{- end }}
 {{- end }}
