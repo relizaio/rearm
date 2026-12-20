@@ -52,16 +52,64 @@ export function stripScrollDelta (container: Span, target: Span): number {
     return target.right - container.right
 }
 
-/**
- * Scrolls the tab strip under `tabsRoot` (a rendered naive n-tabs) so the tab named `name` is fully visible. Only the
- * nav's own scrollLeft changes. Does nothing when the root, its nav or the tab is missing.
- */
-export function revealTabInStrip (tabsRoot: Element | null | undefined, name: string): void {
-    if (!tabsRoot || typeof tabsRoot.querySelectorAll !== 'function') return
-    const nav = Array.from(tabsRoot.children).find(child => child.classList.contains('n-tabs-nav')) as HTMLElement | undefined
-    if (!nav) return
+interface PendingReveal { observer: ResizeObserver, name: string }
+
+/** SAFE-93: the reveal waiting for a strip nav that had no layout when it was asked, one per nav. */
+const pendingReveals = new WeakMap<Element, PendingReveal>()
+
+function stripNav (tabsRoot: Element | null | undefined): HTMLElement | undefined {
+    if (!tabsRoot || typeof tabsRoot.querySelectorAll !== 'function') return undefined
+    return Array.from(tabsRoot.children).find(child => child.classList.contains('n-tabs-nav')) as HTMLElement | undefined
+}
+
+function dropPendingReveal (nav: Element): void {
+    const pending = pendingReveals.get(nav)
+    if (!pending) return
+    pending.observer.disconnect()
+    pendingReveals.delete(nav)
+}
+
+function revealInLaidOutNav (nav: HTMLElement, name: string): void {
     const tab = Array.from(nav.querySelectorAll('.n-tabs-tab')).find(el => el.getAttribute('data-name') === name)
     if (!tab) return
     const delta = stripScrollDelta(nav.getBoundingClientRect(), tab.getBoundingClientRect())
     if (delta !== 0) nav.scrollLeft += delta
+}
+
+/**
+ * Scrolls the tab strip under `tabsRoot` (a rendered naive n-tabs) so the tab named `name` is fully visible. Only the
+ * nav's own scrollLeft changes. Does nothing when the root, its nav or the tab is missing.
+ *
+ * SAFE-93: when the nav has no layout yet (zero width, e.g. the page body is still hidden while it loads), the reveal
+ * waits for the nav's first non-zero size through one ResizeObserver per nav, for the tab asked last. A reveal made
+ * with layout drops any waiting one. Without a ResizeObserver global it does nothing.
+ */
+export function revealTabInStrip (tabsRoot: Element | null | undefined, name: string): void {
+    const nav = stripNav(tabsRoot)
+    if (!nav) return
+    if (nav.getBoundingClientRect().width === 0) {
+        const pending = pendingReveals.get(nav)
+        if (pending) {
+            pending.name = name
+            return
+        }
+        if (typeof globalThis.ResizeObserver !== 'function') return
+        const observer = new ResizeObserver(() => {
+            const waiting = pendingReveals.get(nav)
+            if (waiting?.observer !== observer || nav.getBoundingClientRect().width === 0) return
+            dropPendingReveal(nav)
+            revealInLaidOutNav(nav, waiting.name)
+        })
+        pendingReveals.set(nav, { observer, name })
+        observer.observe(nav)
+        return
+    }
+    dropPendingReveal(nav)
+    revealInLaidOutNav(nav, name)
+}
+
+/** SAFE-93: drops the reveal waiting for the strip under `tabsRoot`, if any (call before the strip unmounts). */
+export function cancelStripReveal (tabsRoot: Element | null | undefined): void {
+    const nav = stripNav(tabsRoot)
+    if (nav) dropPendingReveal(nav)
 }
