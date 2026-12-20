@@ -13,13 +13,18 @@ If you do not have one yet, we publish a [Dependency-Track 5 Helm chart](/integr
 2. Open `Access Management`->`Teams` in the next menu.
 3. Create new Team called ReARM.
 4. Click on ReARM Team and on `Plus` icon in the `API Keys` section. This will create an API Key - note this key.
-5. Click on the `Plus` icon in the `Permissions` section and select following permissions:
-- BOM_UPLOAD
-- PORTFOLIO_MANAGEMENT
-- PROJECT_CREATION_UPLOAD
-- VIEW_POLICY_VIOLATION
-- VIEW_PORTFOLIO
-- VIEW_VULNERABILITY
+5. Click on the `Plus` icon in the `Permissions` section and select the five permissions below. The set is the same on Dependency-Track 4 and Dependency-Track 5.
+
+| Permission | ReARM uses it to | Without it |
+|---|---|---|
+| `BOM_UPLOAD` | upload SBOMs for analysis | SBOM uploads are refused, so nothing is analysed |
+| `PORTFOLIO_MANAGEMENT` | create the Dependency-Track project before each upload, and delete projects it no longer needs | SBOM uploads fail at project creation, and projects ReARM has retired stay in Dependency-Track |
+| `VIEW_PORTFOLIO` | look up existing projects and components, and read vulnerability details and latest component versions | uploads to an existing project fail and component search fails; on Dependency-Track 4, vulnerabilities are not read at all |
+| `VIEW_VULNERABILITY` | read vulnerability findings, and detect findings that change after the first scan | vulnerabilities do not reach ReARM; on Dependency-Track 4, a project's first findings still arrive, but findings that appear later (for example new advisories against components already scanned) are not picked up |
+| `VIEW_POLICY_VIOLATION` | read policy violations | policy violations do not reach ReARM |
+
+Dependency-Track answers `403 Forbidden` to a call the key has no permission for. `PROJECT_CREATION_UPLOAD`, which earlier versions of this page listed, is not needed: ReARM creates the project itself before it uploads. A key that already has it keeps working.
+
 6. Note that Dependency-Track would use configured Violation Policies and Vulnerability Scan Settings - refer to [Dependency-Track documentation](https://docs.dependencytrack.org/) to configure those for your needs.
 7. On Dependency-Track 5, turn on alias synchronization (`aliasSyncEnabled`) in the settings of the OSV vulnerability source, and check it is on (the default) for GitHub Advisories if you enable that source. If OSV has already mirrored, run one full re-mirror: turn incremental mirroring off for one run, then back on.
 
