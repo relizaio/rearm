@@ -3038,7 +3038,7 @@ import { FDA_PROSE_MAX_LENGTH } from '@/utils/fdaProseInput'
 import { formatNarrativeChange } from '@/utils/narrativeHistory'
 import { generatedArtifactRows, belongsToLabel, syntheticArtifactsAvailable, syntheticHistoryText, generatedArtifactDownloadRef, generatedArtifactOrigin, packagePartsByArtifact, type PackagePartRef } from '@/utils/generatedArtifacts'
 import { usePackageRoute, isRoutedReleaseView, selectedKindOf, selectedVersionOf } from '@/utils/packageRoute'
-import { BOM_COMPONENTS_TAB, BomSubTab, bomSubTabFromQuery, defaultBomSubTab, revealTabInStrip } from '@/utils/releaseTabs'
+import { BOM_COMPONENTS_TAB, BomSubTab, bomSubTabFromQuery, cancelStripReveal, defaultBomSubTab, revealTabInStrip } from '@/utils/releaseTabs'
 import { teaProfilesAvailable, teaSourceLabel } from '@/utils/teaProfile'
 import { teaActLabel, teaActProgress, type TeaAct, teaPublishConfirm, teaHideConfirm, teaPublicUrlText, teaPublishSummary, teaCollectionRows, teaEntryRows,
     teaPublicationBanner, teaPublicationHistoryText, teaConcealedText, teaPublishedWithText, teaActErrorText,
@@ -3129,7 +3129,7 @@ import { DEVICE_RISK_DETAIL, DEVICE_RISK_LABEL, isDeviceRiskFlagged } from '@/ut
 import { renderSupportCell } from '@/utils/supportCellRender'
 import { NAlert, NBadge, NProgress, NCheckbox, NButton, NCard, NCheckboxGroup, NDataTable, NDropdown, NForm, NFormItem, NRadio, NRadioGroup, NRadioButton, NSelect, NSpin, NSpace, NTabPane, NTabs, NTag, NText, NTooltip, NUpload, NIcon, NGrid, NGridItem as NGi, NInputGroup, NInput, NSwitch, NDatePicker, useNotification, useLoadingBar, NotificationType, DataTableColumns, NModal, NDynamicInput, NDescriptions, NDescriptionsItem, NCollapse, NCollapseItem } from 'naive-ui'
 import Swal from 'sweetalert2'
-import { ComputedRef, Ref, computed, h, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { ComputedRef, Ref, computed, h, onBeforeUnmount, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import type { Component } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useStore } from 'vuex'
@@ -4172,6 +4172,8 @@ const activeTab: Ref<string> = ref('components')
 // The outer strip scrolls inside its own nav at narrow width; keep the active tab in its view (SAFE-74 d8).
 const releaseTabsRef = ref<any>(null)
 watch(activeTab, (tab) => revealTabInStrip(releaseTabsRef.value?.$el, tab), { flush: 'post' })
+// A reveal may wait for the strip's first layout (SAFE-93); drop it while the ref still holds the strip.
+onBeforeUnmount(() => cancelStripReveal(releaseTabsRef.value?.$el))
 
 /**
  * From the Support tab's coverage number to the rows behind it.
