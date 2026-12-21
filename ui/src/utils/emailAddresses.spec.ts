@@ -22,8 +22,8 @@ const CLASSES: Record<string, number[]> = {
         0xE0100, 0xE01EF, 0xE0FFF, 0x2065, 0xFFF8, 0xE0002, 0xE0080],
     privateUse: [0xE000, 0xF8FF, 0xF0000, 0x10FFFD]
 }
-const PAD_255 = 'o‮' + 'o'.repeat(62) + '@' + 'd'.repeat(63) + '.' + 'd'.repeat(63) + '.' + 'd'.repeat(58) + '.com'
-const PAD_318 = 'o‮' + 'o'.repeat(62) + '@' + 'd'.repeat(63) + '.' + 'd'.repeat(63) + '.' + 'd'.repeat(63) + '.' + 'd'.repeat(57) + '.com'
+const PAD_255 = 'o\u202E' + 'o'.repeat(62) + '@' + 'd'.repeat(63) + '.' + 'd'.repeat(63) + '.' + 'd'.repeat(58) + '.com'
+const PAD_318 = 'o\u202E' + 'o'.repeat(62) + '@' + 'd'.repeat(63) + '.' + 'd'.repeat(63) + '.' + 'd'.repeat(63) + '.' + 'd'.repeat(57) + '.com'
 
 describe('emailAddresses hidden code points', () => {
     // 4.6 case 24
@@ -45,14 +45,14 @@ describe('emailAddresses hidden code points', () => {
 
     // 4.6 case 25
     it('gives the literal the server pins', () => {
-        expect(hiddenCharacterTextAnyLength('a‮b@example.com')).toBe(
+        expect(hiddenCharacterTextAnyLength('a\u202Eb@example.com')).toBe(
             'The email address contains an invisible, space or text-direction character (U+202E at code point 2); type the address again without it')
     })
 
     // 4.6 case 26
     it('names a lone surrogate and counts a pair as one code point', () => {
         expect(hiddenCharacterTextAnyLength('a\uD800b@example.com')).toBe(`${HIDDEN_CHARACTER} (U+D800 at code point 2)${TAIL}`)
-        expect(hiddenCharacterTextAnyLength('\u{1F600}​@example.com')).toBe(`${HIDDEN_CHARACTER} (U+200B at code point 2)${TAIL}`)
+        expect(hiddenCharacterTextAnyLength('\u{1F600}\u200B@example.com')).toBe(`${HIDDEN_CHARACTER} (U+200B at code point 2)${TAIL}`)
     })
 
     // 4.6 case 27 and 43
@@ -60,18 +60,18 @@ describe('emailAddresses hidden code points', () => {
         expect(hiddenCharacterTextAnyLength(null)).toBeNull()
         expect(hiddenCharacterTextAnyLength(undefined)).toBeNull()
         expect(hiddenCharacterTextAnyLength('')).toBeNull()
-        expect(hiddenCharacterTextAnyLength('a'.repeat(299) + '‮')).toBe(`${HIDDEN_CHARACTER} (U+202E at code point 300)${TAIL}`)
+        expect(hiddenCharacterTextAnyLength('a'.repeat(299) + '\u202E')).toBe(`${HIDDEN_CHARACTER} (U+202E at code point 300)${TAIL}`)
     })
 
     // 4.6 case 28 and 43
     it('visibleAddress marks every hidden code point and leaves the rest', () => {
-        expect(visibleAddress('ad‮moc.elpmaxe@x.example')).toBe('ad[U+202E]moc.elpmaxe@x.example')
+        expect(visibleAddress('ad\u202Emoc.elpmaxe@x.example')).toBe('ad[U+202E]moc.elpmaxe@x.example')
         expect(visibleAddress('a\u{E0041}b')).toBe('a[U+E0041]b')
         expect(visibleAddress('name@example.com')).toBe('name@example.com')
         expect(visibleAddress(null)).toBe('')
         expect(visibleAddress(undefined)).toBe('')
         expect(visibleAddress('a\uD800b')).toBe('a[U+D800]b')
-        expect(visibleAddress('a⁥b')).toBe('a[U+2065]b')
+        expect(visibleAddress('a\u2065b')).toBe('a[U+2065]b')
     })
 
     // 4.6 case 41
