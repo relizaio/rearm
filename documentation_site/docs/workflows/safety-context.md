@@ -391,7 +391,39 @@ The **Safety impact report** (ReARM Pro) is a page per release that says what th
 
 **Open decisions.** The fourth section has one row per finding of the third section. "Open decisions" lists the decisions still open: those that need a safety impact review and have no residual risk conclusion first, then those whose conclusion was recorded before the finding last became exploitable and must be confirmed again; without any it reads "No open decisions." Recorded conclusions are listed after them under "Conclusions recorded". Each row gives the residual risk conclusion and its update plan, who concluded and when, the awareness date, and the level (release, branch, component or organization) the analysis was recorded at. Who concluded is the name ReARM stored with the conclusion when it was recorded; ReARM does not look it up, so a conclusion recorded before names were stored shows "a user (name not recorded)", and an API key or automation is named as such. Free text of the analysis (details, rationale, controls, references) is not in the report. The section then lists the levels uploaded on the release that are waiting for review.
 
-Each table lists at most 2000 rows, each side of a change and each finding at most 20 levels or entries, those that differ from the other side first for a change; the page says when a list is cut. **Download JSON** saves the same report as `safety-impact-report-<release uuid>.json` (format `rearm-safety-impact-report`, version 2). It holds what the page shows you and nothing more; it names the people who recorded residual risk conclusions, and each download is recorded in the organization's download log.
+Each table lists at most 2000 rows, each side of a change and each finding at most 20 levels or entries, those that differ from the other side first for a change; the page says when a list is cut. **Download JSON** saves the same report as `safety-impact-report-<release uuid>.json` (format `rearm-safety-impact-report`, version 2; see [The JSON download](#safety-impact-report-json)). It holds what the page shows you and nothing more; it names the people who recorded residual risk conclusions, and each download is recorded in the organization's download log.
+
+### The JSON download {#safety-impact-report-json}
+
+The file is one JSON object. Its first two keys are `format` (always `rearm-safety-impact-report`) and `formatVersion` (a number, now 2). The other keys are:
+
+| Key | What it holds |
+|---|---|
+| `release` | The release the report is about: its uuid, version, component name, whether it is a product release, and when it was created. |
+| `generatedAt` | When the report was computed. |
+| `recordNote` | The note that says what kind of record the report is, as the page shows it. |
+| `devicePicture` | Section 1: your class, the levels the parts declare, and how complete that picture is. |
+| `changes` | Section 2: the baseline and the changes since it. |
+| `findings` | Section 3: the findings on parts with a declared level. |
+| `decisions` | Section 4: the decisions on those findings, and the levels waiting for review. |
+
+**Absent values.** Every key is always written. A value that does not apply is `null`; its key is never left out. A count is `null`, not 0, when nothing was counted, for example when there is no baseline, when you cannot read it, or when the findings could not be read.
+
+**Times.** These seven values are times, each a UTC instant as text, ending in `Z`, with up to nine fraction digits:
+
+- `generatedAt`
+- `release.createdAt`
+- `devicePicture.manufacturerClasses[].declaredAt`
+- `changes.baselineRelease.createdAt`
+- `changes.baselineInstant`
+- `decisions.rows[].concludedAt`
+- `decisions.rows[].awarenessAt`
+
+**Listed values and cut lists.** A key that takes one of a fixed list of values, such as `analysisState` or `declarer`, has that list in the schema. The `...Text` keys beside such keys carry the words the page shows. Where a list can be cut, `...Total` gives the full number and `...Truncated` says whether it was cut; the limits are in the paragraph above this section.
+
+**Schema.** The JSON Schema (draft 2020-12) of version 2 is at [https://docs.rearmhq.com/schemas/rearm-safety-impact-report-2.schema.json](https://docs.rearmhq.com/schemas/rearm-safety-impact-report-2.schema.json). The schema is closed: a key or a listed value it does not name is not version 2. It describes keys and the form of values; it does not hold the words of the text keys or what the report of a given release contains.
+
+**Format versions.** A format version names one fixed set of keys, value forms and listed values. Once a ReARM release has written a format version, that version never changes: a change to a key, to the form of a value or to a listed value gets a new `formatVersion` and a new schema file, and the schema of every earlier version stays published at its address, unchanged. Check `format` and `formatVersion` before you read a file, and refuse a version you do not know.
 
 ## Lower levels and downgrades {#downgrades}
 

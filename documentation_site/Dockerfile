@@ -11,9 +11,12 @@ COPY ./ .
 RUN node ci/trust-gate/trust-gate.mjs
 RUN echo "918b6977c2c02c18ac35217d111433150c2788143bbb51239025a2eb902820eb  docs/workflows/readiness-rules.md" > /tmp/readiness-rules.sha256 && sha256sum -c /tmp/readiness-rules.sha256
 RUN echo "21bb73a5c71c6ba1ab1fb2c49e70817c6f5b82f682794f8b3ee802de6e38c9f9  docs/workflows/regulated-output-changes.md" > /tmp/regulated-output-changes.sha256 && sha256sum -c /tmp/regulated-output-changes.sha256
+RUN echo "b20a3ad370650ee8b7ad5ef51cdc66cad55fc14527345a66b6f6dac017caef4a  docs/public/schemas/rearm-safety-impact-report-2.schema.json" > /tmp/safety-impact-report-2.schema.sha256 && sha256sum -c /tmp/safety-impact-report-2.schema.sha256
+RUN test "$(ls docs/public/schemas | tr '\n' ' ')" = "rearm-safety-impact-report-2.schema.json "
 RUN node --test ci/regulated-outputs/regulated-outputs.test.mjs
 RUN node ci/regulated-outputs/regulated-outputs.mjs pages
 RUN npm run docs:build
+RUN cmp docs/public/schemas/rearm-safety-impact-report-2.schema.json docs/.vitepress/dist/schemas/rearm-safety-impact-report-2.schema.json
 RUN echo "33567b9a8b2a7ff0875352d0204c5061bb5cb51c3f53259f83635a134eb02b70  docs/workflows/fda-checker-rules.md" > /tmp/rules.sha256 && sha256sum -c /tmp/rules.sha256
 RUN test ! -e ci/regulated-outputs/regulated-outputs.mjs || node --input-type=module -e "import { PAGES, NOT_COMPARED } from './ci/regulated-outputs/regulated-outputs.mjs'; if (PAGES['fda-checker-rules'] !== 'docs/workflows/fda-checker-rules.md' || Object.hasOwn(NOT_COMPARED, 'fda-checker-rules')) { console.error('docs/workflows/fda-checker-rules.md is in this documentation: ci/regulated-outputs/regulated-outputs.mjs must map fda-checker-rules to it in PAGES and leave it out of NOT_COMPARED (FDAW-125)'); process.exit(1) }"
 

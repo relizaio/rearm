@@ -1,0 +1,503 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docs.rearmhq.com/schemas/rearm-safety-impact-report-2.schema.json",
+  "type": "object",
+  "properties": {
+    "format": {"const": "rearm-safety-impact-report"},
+    "formatVersion": {"const": 2},
+    "release": {"anyOf": [{"$ref": "#/$defs/ReleaseRef"}, {"type": "null"}]},
+    "generatedAt": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"
+    },
+    "recordNote": {"type": ["string", "null"]},
+    "devicePicture": {"anyOf": [{"$ref": "#/$defs/DevicePicture"}, {"type": "null"}]},
+    "changes": {"anyOf": [{"$ref": "#/$defs/Changes"}, {"type": "null"}]},
+    "findings": {"anyOf": [{"$ref": "#/$defs/Findings"}, {"type": "null"}]},
+    "decisions": {"anyOf": [{"$ref": "#/$defs/Decisions"}, {"type": "null"}]}
+  },
+  "required": [
+    "format",
+    "formatVersion",
+    "release",
+    "generatedAt",
+    "recordNote",
+    "devicePicture",
+    "changes",
+    "findings",
+    "decisions"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "ReleaseRef": {
+      "type": "object",
+      "properties": {
+        "uuid": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "version": {"type": ["string", "null"]},
+        "componentName": {"type": ["string", "null"]},
+        "productView": {"type": "boolean"},
+        "createdAt": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"
+        }
+      },
+      "required": ["uuid", "version", "componentName", "productView", "createdAt"],
+      "additionalProperties": false
+    },
+    "DevicePicture": {
+      "type": "object",
+      "properties": {
+        "manufacturerClassVisible": {"type": "boolean"},
+        "manufacturerClasses": {"type": ["array", "null"], "items": {"$ref": "#/$defs/ManufacturerClass"}},
+        "summary": {"type": ["array", "null"], "items": {"$ref": "#/$defs/LevelSummary"}},
+        "parts": {"type": ["array", "null"], "items": {"$ref": "#/$defs/Part"}},
+        "partsTotal": {"type": "integer"},
+        "partsTruncated": {"type": "boolean"},
+        "pendingLevelCount": {"type": "integer"},
+        "complete": {"type": "boolean"},
+        "incompleteReasons": {"type": ["array", "null"], "items": {"$ref": "#/$defs/SafetyViewIncompleteReason"}},
+        "constituentReleaseCount": {"type": "integer"},
+        "evaluatedReleaseCount": {"type": "integer"},
+        "hiddenReleaseCount": {"type": "integer"},
+        "hiddenLevelCount": {"type": "integer"},
+        "inventoryComponentCount": {"type": ["integer", "null"]},
+        "undeclaredComponentCount": {"type": ["integer", "null"]},
+        "selfComponentCount": {"type": ["integer", "null"]},
+        "selfUndeclaredComponentCount": {"type": ["integer", "null"]}
+      },
+      "required": [
+        "manufacturerClassVisible",
+        "manufacturerClasses",
+        "summary",
+        "parts",
+        "partsTotal",
+        "partsTruncated",
+        "pendingLevelCount",
+        "complete",
+        "incompleteReasons",
+        "constituentReleaseCount",
+        "evaluatedReleaseCount",
+        "hiddenReleaseCount",
+        "hiddenLevelCount",
+        "inventoryComponentCount",
+        "undeclaredComponentCount",
+        "selfComponentCount",
+        "selfUndeclaredComponentCount"
+      ],
+      "additionalProperties": false
+    },
+    "ManufacturerClass": {
+      "type": "object",
+      "properties": {
+        "scheme": {"type": ["string", "null"]},
+        "level": {"type": ["string", "null"]},
+        "declaredAt": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"
+        }
+      },
+      "required": ["scheme", "level", "declaredAt"],
+      "additionalProperties": false
+    },
+    "LevelSummary": {
+      "type": "object",
+      "properties": {
+        "schemeKey": {"type": ["string", "null"]},
+        "level": {"type": ["string", "null"]},
+        "levelRank": {"type": ["integer", "null"]},
+        "releaseCount": {"type": "integer"},
+        "recordCount": {"type": "integer"},
+        "fromCarriedOnly": {"type": "boolean"},
+        "unrankedLevels": {"type": ["array", "null"], "items": {"type": "string"}},
+        "fromOwnEntryOnly": {"type": "boolean"}
+      },
+      "required": [
+        "schemeKey",
+        "level",
+        "levelRank",
+        "releaseCount",
+        "recordCount",
+        "fromCarriedOnly",
+        "unrankedLevels",
+        "fromOwnEntryOnly"
+      ],
+      "additionalProperties": false
+    },
+    "Part": {
+      "type": "object",
+      "properties": {
+        "packageKey": {"type": ["string", "null"]},
+        "purl": {"type": ["string", "null"]},
+        "schemeKey": {"type": ["string", "null"]},
+        "blueprintRefId": {"type": ["string", "null"]},
+        "assetRefId": {"type": ["string", "null"]},
+        "level": {"type": ["string", "null"]},
+        "levelRank": {"type": ["integer", "null"]},
+        "carried": {"type": "boolean"},
+        "declarer": {"anyOf": [{"$ref": "#/$defs/SafetyImpactDeclarer"}, {"type": "null"}]},
+        "declarerText": {"type": ["string", "null"]},
+        "release": {"anyOf": [{"$ref": "#/$defs/PartRelease"}, {"type": "null"}]}
+      },
+      "required": [
+        "packageKey",
+        "purl",
+        "schemeKey",
+        "blueprintRefId",
+        "assetRefId",
+        "level",
+        "levelRank",
+        "carried",
+        "declarer",
+        "declarerText",
+        "release"
+      ],
+      "additionalProperties": false
+    },
+    "SafetyImpactDeclarer": {"enum": ["SELF_DECLARED", "SUPPLIER_DECLARED"]},
+    "PartRelease": {
+      "type": "object",
+      "properties": {
+        "uuid": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "version": {"type": ["string", "null"]},
+        "componentName": {"type": ["string", "null"]}
+      },
+      "required": ["uuid", "version", "componentName"],
+      "additionalProperties": false
+    },
+    "SafetyViewIncompleteReason": {
+      "enum": ["HIDDEN_RELEASES", "CONSTITUENT_CAP", "INVENTORY_PENDING", "INVENTORY_NOT_ANALYSABLE", "READ_CAP"]
+    },
+    "Changes": {
+      "type": "object",
+      "properties": {
+        "baselineKind": {"anyOf": [{"$ref": "#/$defs/SafetyImpactBaselineKind"}, {"type": "null"}]},
+        "baselineVisibility": {"anyOf": [{"$ref": "#/$defs/SafetyImpactBaselineVisibility"}, {"type": "null"}]},
+        "noBaselineReason": {"anyOf": [{"$ref": "#/$defs/SafetyImpactNoBaselineReason"}, {"type": "null"}]},
+        "baselineRelease": {"anyOf": [{"$ref": "#/$defs/BaselineRelease"}, {"type": "null"}]},
+        "baselinePackageVersion": {"type": ["integer", "null"]},
+        "baselineInstant": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"
+        },
+        "baselineInstantSource": {"anyOf": [{"$ref": "#/$defs/SafetyImpactBaselineInstantSource"}, {"type": "null"}]},
+        "baselineComplete": {"type": ["boolean", "null"]},
+        "baselineIncompleteReasons": {
+          "type": ["array", "null"],
+          "items": {"$ref": "#/$defs/SafetyViewIncompleteReason"}
+        },
+        "changesComplete": {"type": ["boolean", "null"]},
+        "comparedComponentCount": {"type": ["integer", "null"]},
+        "notComparedComponentCount": {"type": ["integer", "null"]},
+        "notComparedReasons": {"type": ["array", "null"], "items": {"$ref": "#/$defs/SafetyViewIncompleteReason"}},
+        "rows": {"type": ["array", "null"], "items": {"$ref": "#/$defs/ChangeRow"}},
+        "rowsTotal": {"type": ["integer", "null"]},
+        "rowsTruncated": {"type": ["boolean", "null"]},
+        "unchangedCount": {"type": ["integer", "null"]}
+      },
+      "required": [
+        "baselineKind",
+        "baselineVisibility",
+        "noBaselineReason",
+        "baselineRelease",
+        "baselinePackageVersion",
+        "baselineInstant",
+        "baselineInstantSource",
+        "baselineComplete",
+        "baselineIncompleteReasons",
+        "changesComplete",
+        "comparedComponentCount",
+        "notComparedComponentCount",
+        "notComparedReasons",
+        "rows",
+        "rowsTotal",
+        "rowsTruncated",
+        "unchangedCount"
+      ],
+      "additionalProperties": false
+    },
+    "SafetyImpactBaselineKind": {"enum": ["FDA_PACKAGE", "PREVIOUS_RELEASE", "NONE"]},
+    "SafetyImpactBaselineVisibility": {"enum": ["VISIBLE", "NOT_VISIBLE", "NONE"]},
+    "SafetyImpactNoBaselineReason": {"enum": ["NO_EARLIER_RELEASE", "RELEASE_CANCELLED"]},
+    "BaselineRelease": {
+      "type": "object",
+      "properties": {
+        "uuid": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "version": {"type": ["string", "null"]},
+        "createdAt": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"
+        }
+      },
+      "required": ["uuid", "version", "createdAt"],
+      "additionalProperties": false
+    },
+    "SafetyImpactBaselineInstantSource": {"enum": ["PACKAGE_FINALIZED", "RELEASE_CREATED"]},
+    "ChangeRow": {
+      "type": "object",
+      "properties": {
+        "componentName": {"type": ["string", "null"]},
+        "packageKey": {"type": ["string", "null"]},
+        "schemeKey": {"type": ["string", "null"]},
+        "blueprintRefId": {"type": ["string", "null"]},
+        "assetRefId": {"type": ["string", "null"]},
+        "change": {"anyOf": [{"$ref": "#/$defs/SafetyImpactChange"}, {"type": "null"}]},
+        "changeText": {"type": ["string", "null"]},
+        "decidedAfterBaseline": {"type": "boolean"},
+        "before": {"anyOf": [{"$ref": "#/$defs/Side"}, {"type": "null"}]},
+        "after": {"anyOf": [{"$ref": "#/$defs/Side"}, {"type": "null"}]}
+      },
+      "required": [
+        "componentName",
+        "packageKey",
+        "schemeKey",
+        "blueprintRefId",
+        "assetRefId",
+        "change",
+        "changeText",
+        "decidedAfterBaseline",
+        "before",
+        "after"
+      ],
+      "additionalProperties": false
+    },
+    "SafetyImpactChange": {
+      "enum": [
+        "REMOVED",
+        "LOWERED",
+        "LEVEL_CHANGED",
+        "DECIDED_AFTER_BASELINE",
+        "RAISED",
+        "ADDED",
+        "DECLARER_CHANGED",
+        "PACKAGE_VERSION_CHANGED"
+      ]
+    },
+    "Side": {
+      "type": "object",
+      "properties": {
+        "entries": {"type": ["array", "null"], "items": {"$ref": "#/$defs/Entry"}},
+        "entriesTotal": {"type": "integer"},
+        "entriesTruncated": {"type": "boolean"}
+      },
+      "required": ["entries", "entriesTotal", "entriesTruncated"],
+      "additionalProperties": false
+    },
+    "Entry": {
+      "type": "object",
+      "properties": {
+        "purl": {"type": ["string", "null"]},
+        "level": {"type": ["string", "null"]},
+        "levelRank": {"type": ["integer", "null"]},
+        "declarer": {"anyOf": [{"$ref": "#/$defs/SafetyImpactDeclarer"}, {"type": "null"}]},
+        "declarerText": {"type": ["string", "null"]}
+      },
+      "required": ["purl", "level", "levelRank", "declarer", "declarerText"],
+      "additionalProperties": false
+    },
+    "Findings": {
+      "type": "object",
+      "properties": {
+        "status": {"anyOf": [{"$ref": "#/$defs/SafetyImpactReadStatus"}, {"type": "null"}]},
+        "rows": {"type": ["array", "null"], "items": {"$ref": "#/$defs/Finding"}},
+        "rowsTotal": {"type": ["integer", "null"]},
+        "rowsTruncated": {"type": ["boolean", "null"]},
+        "hiddenFindingCount": {"type": ["integer", "null"]}
+      },
+      "required": ["status", "rows", "rowsTotal", "rowsTruncated", "hiddenFindingCount"],
+      "additionalProperties": false
+    },
+    "SafetyImpactReadStatus": {"enum": ["READ", "NOT_READ"]},
+    "Finding": {
+      "type": "object",
+      "properties": {
+        "vulnId": {"type": ["string", "null"]},
+        "purl": {"type": ["string", "null"]},
+        "severity": {"anyOf": [{"$ref": "#/$defs/VulnerabilitySeverity"}, {"type": "null"}]},
+        "severityAssessed": {"type": ["boolean", "null"]},
+        "knownExploited": {"type": "boolean"},
+        "analysisState": {"anyOf": [{"$ref": "#/$defs/AnalysisState"}, {"type": "null"}]},
+        "sourceState": {"anyOf": [{"$ref": "#/$defs/AnalysisState"}, {"type": "null"}]},
+        "justification": {"anyOf": [{"$ref": "#/$defs/AnalysisJustification"}, {"type": "null"}]},
+        "group": {"anyOf": [{"$ref": "#/$defs/SafetyImpactFindingGroup"}, {"type": "null"}]},
+        "groupText": {"type": ["string", "null"]},
+        "levels": {"type": ["array", "null"], "items": {"$ref": "#/$defs/FindingLevel"}},
+        "levelsTotal": {"type": "integer"},
+        "levelsTruncated": {"type": "boolean"},
+        "supplierDeclaredOnly": {"type": "boolean"}
+      },
+      "required": [
+        "vulnId",
+        "purl",
+        "severity",
+        "severityAssessed",
+        "knownExploited",
+        "analysisState",
+        "sourceState",
+        "justification",
+        "group",
+        "groupText",
+        "levels",
+        "levelsTotal",
+        "levelsTruncated",
+        "supplierDeclaredOnly"
+      ],
+      "additionalProperties": false
+    },
+    "VulnerabilitySeverity": {"enum": ["CRITICAL", "HIGH", "MEDIUM", "LOW", "UNASSIGNED"]},
+    "AnalysisState": {"enum": ["EXPLOITABLE", "IN_TRIAGE", "FALSE_POSITIVE", "NOT_AFFECTED", "RESOLVED"]},
+    "AnalysisJustification": {
+      "enum": [
+        "CODE_NOT_PRESENT",
+        "CODE_NOT_REACHABLE",
+        "REQUIRES_CONFIGURATION",
+        "REQUIRES_DEPENDENCY",
+        "REQUIRES_ENVIRONMENT",
+        "PROTECTED_BY_COMPILER",
+        "PROTECTED_AT_RUNTIME",
+        "PROTECTED_AT_PERIMETER",
+        "PROTECTED_BY_MITIGATING_CONTROL"
+      ]
+    },
+    "SafetyImpactFindingGroup": {"enum": ["NEEDS_SAFETY_IMPACT_REVIEW", "INVESTIGATE_FIRST", "CONTEXT"]},
+    "FindingLevel": {
+      "type": "object",
+      "properties": {
+        "schemeKey": {"type": ["string", "null"]},
+        "level": {"type": ["string", "null"]},
+        "levelRank": {"type": ["integer", "null"]},
+        "declarer": {"anyOf": [{"$ref": "#/$defs/SafetyImpactDeclarer"}, {"type": "null"}]},
+        "declarerText": {"type": ["string", "null"]}
+      },
+      "required": ["schemeKey", "level", "levelRank", "declarer", "declarerText"],
+      "additionalProperties": false
+    },
+    "Decisions": {
+      "type": "object",
+      "properties": {
+        "status": {"anyOf": [{"$ref": "#/$defs/SafetyImpactReadStatus"}, {"type": "null"}]},
+        "rows": {"type": ["array", "null"], "items": {"$ref": "#/$defs/Decision"}},
+        "rowsTotal": {"type": ["integer", "null"]},
+        "rowsTruncated": {"type": ["boolean", "null"]},
+        "pendingLevels": {"type": ["array", "null"], "items": {"$ref": "#/$defs/PendingLevel"}},
+        "pendingLevelsTotal": {"type": "integer"},
+        "pendingLevelsTruncated": {"type": "boolean"}
+      },
+      "required": [
+        "status",
+        "rows",
+        "rowsTotal",
+        "rowsTruncated",
+        "pendingLevels",
+        "pendingLevelsTotal",
+        "pendingLevelsTruncated"
+      ],
+      "additionalProperties": false
+    },
+    "Decision": {
+      "type": "object",
+      "properties": {
+        "vulnId": {"type": ["string", "null"]},
+        "purl": {"type": ["string", "null"]},
+        "analysisState": {"anyOf": [{"$ref": "#/$defs/AnalysisState"}, {"type": "null"}]},
+        "sourceState": {"anyOf": [{"$ref": "#/$defs/AnalysisState"}, {"type": "null"}]},
+        "group": {"anyOf": [{"$ref": "#/$defs/SafetyImpactFindingGroup"}, {"type": "null"}]},
+        "status": {"anyOf": [{"$ref": "#/$defs/SafetyImpactDecisionStatus"}, {"type": "null"}]},
+        "statusText": {"type": ["string", "null"]},
+        "conclusion": {"anyOf": [{"$ref": "#/$defs/ResidualRiskAcceptability"}, {"type": "null"}]},
+        "conclusionText": {"type": ["string", "null"]},
+        "updatePlan": {"anyOf": [{"$ref": "#/$defs/PatchDisposition"}, {"type": "null"}]},
+        "updatePlanText": {"type": ["string", "null"]},
+        "concludedByKind": {"anyOf": [{"$ref": "#/$defs/ConcluderKind"}, {"type": "null"}]},
+        "concludedByName": {"type": ["string", "null"]},
+        "concludedByText": {"type": ["string", "null"]},
+        "concludedAt": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"
+        },
+        "conclusionDerived": {"type": ["boolean", "null"]},
+        "reconfirmationNeeded": {"type": "boolean"},
+        "awarenessAt": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$"
+        },
+        "awarenessSource": {"anyOf": [{"$ref": "#/$defs/AwarenessSource"}, {"type": "null"}]},
+        "recordScope": {"anyOf": [{"$ref": "#/$defs/AnalysisScope"}, {"type": "null"}]}
+      },
+      "required": [
+        "vulnId",
+        "purl",
+        "analysisState",
+        "sourceState",
+        "group",
+        "status",
+        "statusText",
+        "conclusion",
+        "conclusionText",
+        "updatePlan",
+        "updatePlanText",
+        "concludedByKind",
+        "concludedByName",
+        "concludedByText",
+        "concludedAt",
+        "conclusionDerived",
+        "reconfirmationNeeded",
+        "awarenessAt",
+        "awarenessSource",
+        "recordScope"
+      ],
+      "additionalProperties": false
+    },
+    "SafetyImpactDecisionStatus": {"enum": ["NO_CONCLUSION", "RECONFIRMATION_NEEDED", "CONCLUDED"]},
+    "ResidualRiskAcceptability": {"enum": ["ACCEPTABLE", "NOT_ACCEPTABLE"]},
+    "PatchDisposition": {"enum": ["NOT_NEEDED", "REGULAR_CYCLE", "OUT_OF_CYCLE"]},
+    "ConcluderKind": {"enum": ["USER", "API_KEY", "AUTOMATED", "UNKNOWN"]},
+    "AwarenessSource": {
+      "enum": [
+        "FIRST_ATTRIBUTED",
+        "SUPPLIER_VEX_RECEIVED",
+        "OWN_VEX_RECEIVED",
+        "FIRST_RECORDED",
+        "ADVISORY_PUBLISHED",
+        "MANUAL",
+        "LEGACY_ESTIMATED"
+      ]
+    },
+    "AnalysisScope": {"enum": ["ORG", "RESOURCE_GROUP", "COMPONENT", "BRANCH", "RELEASE"]},
+    "PendingLevel": {
+      "type": "object",
+      "properties": {
+        "purl": {"type": ["string", "null"]},
+        "schemeKey": {"type": ["string", "null"]},
+        "blueprintRefId": {"type": ["string", "null"]},
+        "assetRefId": {"type": ["string", "null"]},
+        "level": {"type": ["string", "null"]},
+        "levelRank": {"type": ["integer", "null"]},
+        "declarer": {"anyOf": [{"$ref": "#/$defs/SafetyImpactDeclarer"}, {"type": "null"}]},
+        "declarerText": {"type": ["string", "null"]},
+        "levelChange": {"anyOf": [{"$ref": "#/$defs/LevelChange"}, {"type": "null"}]}
+      },
+      "required": [
+        "purl",
+        "schemeKey",
+        "blueprintRefId",
+        "assetRefId",
+        "level",
+        "levelRank",
+        "declarer",
+        "declarerText",
+        "levelChange"
+      ],
+      "additionalProperties": false
+    },
+    "LevelChange": {"enum": ["NEW", "UNCHANGED", "UPGRADE", "DOWNGRADE", "UNCOMPARABLE"]}
+  }
+}
