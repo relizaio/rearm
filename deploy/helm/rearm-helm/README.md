@@ -299,11 +299,13 @@ dependencyTrack:
 
 | Resource | Name |
 |---|---|
-| Deployment (1 replica, `Recreate`) and ClusterIP Service on port 8080 | `<r>-dtrack-<n>-api` |
+| Deployment (1 replica, `Recreate`) and headless Service on port 8080 (headless so that the ReARM backend sees the pod's own address) | `<r>-dtrack-<n>-api` |
 | StatefulSet and ClusterIP Service on port 5432 (image `rearm-postgres`) | `<r>-dtrack-<n>-postgres` |
 | Secrets: database credentials, key-encryption key | `<r>-dtrack-<n>-db`, `<r>-dtrack-<n>-kek` |
 | File storage claim (`fileStorage.type: pvc`, the default) | `<r>-dtrack-<n>-files` |
 | NetworkPolicies | `<r>-dtrack-<n>-api`, `<r>-dtrack-<n>-postgres` |
+
+The API Service is headless on purpose: the ReARM backend refuses external Dependency-Track integrations that point at an internal instance, and it can only do that for the pod's own address if the instance URL resolves to it. If you give the backend an instance URL by other means, it must resolve to the API server itself.
 
 The backend gets `RELIZAPROP_INTERNAL_DTRACK_INSTANCES` (`<n>=http://<r>-dtrack-<n>-api:8080`, comma-separated for several instances) and nothing else of the instance: no database credential and no key. Dependency-Track runs its database migrations at start; the first start takes several minutes (the startup probe allows 30). Usage telemetry starts switched off (`apiServer.telemetry`). Size the API server by the upstream recommendation, about 2 GB of memory and 4 cores (at least 1 GB and 2 cores), and its database with 4 GB or more (`apiServer.resources`, `postgres.resources`).
 

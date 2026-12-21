@@ -15,7 +15,9 @@ Per expected instance N (release R read from the backend Deployment):
   R-dtrack-N-files with --files pvc, StatefulSet and Service
   R-dtrack-N-postgres, the two Secrets per --mode, NetworkPolicies
   R-dtrack-N-api and R-dtrack-N-postgres), each with the chart labels;
-- the API Service is ClusterIP with the one port 8080; no Ingress,
+- the API Service is headless (type ClusterIP, clusterIP None,
+  publishNotReadyAddresses true) with the one port 8080 (IDT-3 C-1); the
+  PostgreSQL Service is not headless; no Ingress,
   IngressRoute or HTTPRoute mentions a -dtrack- name;
 - the API pod: env (the ten variables in order, credentials as ${file::}
   references, telemetry "false"), probes, security context, service account
@@ -256,6 +258,10 @@ for n in expected:
         spec = svc['spec']
         if spec.get('type') != 'ClusterIP':
             fail('%s: Service type %s, expected ClusterIP' % (svc['metadata']['name'], spec.get('type')))
+        # IDT-3 REQ-397 / C-1: headless, so the instance name resolves to the pod's own address
+        if spec.get('clusterIP') != 'None' or spec.get('publishNotReadyAddresses') is not True:
+            fail("%s: clusterIP %r publishNotReadyAddresses %r, expected clusterIP 'None' and publishNotReadyAddresses true (headless)"
+                 % (svc['metadata']['name'], spec.get('clusterIP'), spec.get('publishNotReadyAddresses')))
         ports = spec.get('ports') or []
         if len(ports) != 1 or ports[0].get('port') != 8080 or ports[0].get('targetPort') not in ('web', 8080):
             fail('%s: ports %s, expected exactly 8080 to web' % (svc['metadata']['name'], ports))
@@ -375,7 +381,8 @@ for n in expected:
                     or (t.get('spec') or {}).get('volumeMode') != 'Filesystem' or t.get('status') != {'phase': 'Pending'}:
                 fail('%s-postgres: volumeClaimTemplate %s is not in its stored form' % (base, t))
     psvc = find('Service', base + '-postgres')
-    if psvc and ((psvc['spec'].get('type') or 'ClusterIP') != 'ClusterIP' or [p.get('port') for p in psvc['spec'].get('ports') or []] != [5432]):
+    if psvc and ((psvc['spec'].get('type') or 'ClusterIP') != 'ClusterIP' or [p.get('port') for p in psvc['spec'].get('ports') or []] != [5432]
+                 or 'clusterIP' in psvc['spec'] or 'publishNotReadyAddresses' in psvc['spec']):
         fail('%s-postgres: Service %s' % (base, psvc['spec']))
 
     # --- Secrets (REQ-204)
