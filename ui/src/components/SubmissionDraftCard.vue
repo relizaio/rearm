@@ -43,6 +43,7 @@
             </ul>
             <div v-if="staleCountNote" data-testid="draft-stale-count-note" class="text-muted draft-stale-count-note">{{ staleCountNote }}</div>
         </n-alert>
+        <n-alert v-if="classificationWarning" data-testid="draft-classification-unavailable" type="warning" :show-icon="false" class="draft-line">{{ classificationWarning }}</n-alert>
         <!-- Readiness (FDAW-16 3.8): the server's rows over this build's stored check, read before any button and
              before the confirmation statement. A verb's button writes nothing here: the card emits fix. -->
         <div v-if="draft.build" data-testid="draft-readiness" class="draft-line">
@@ -141,7 +142,7 @@ import {
     readinessStaleText, type DraftPartDownload,
 } from '@/utils/submissionDrafts'
 // FDAW-173: the card's edit actions, the reason's history and the readiness rows' Open link
-import { READINESS_REVIEW_LABEL, documentationLevelText, draftEditable, draftReasonChanges } from '@/utils/submissionDrafts'
+import { READINESS_REVIEW_LABEL, documentationLevelText, draftClassificationWarning, draftEditable, draftReasonChanges } from '@/utils/submissionDrafts'
 import { DOWNLOAD_NOT_ASKED, draftZipUrl, fetchPackageFile, packageFallbackName, saveFile } from '@/utils/packageDownloads'
 import { artifactDownloadUrl, downloadArtifactFile, saveBlob } from '@/utils/artifactDownload'
 // FDAW-214 C-12: the hover of the VDR, VEX and Value snapshot part names
@@ -203,6 +204,7 @@ const jobText = computed(() => {
 })
 
 const stale = computed(() => draftStaleBanner(props.draft))
+const classificationWarning = computed(() => draftClassificationWarning(props.draft))
 const staleType = computed(() => stale.value.kind === 'changed' ? 'warning' : (stale.value.kind === 'unchanged' ? 'success' : 'default'))
 const diffSections = computed(() => draftDiffSections(props.draft?.build?.diff))
 const partRows = computed(() => draftPartRows(props.draft))

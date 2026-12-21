@@ -117,6 +117,15 @@ export function movedLineLabels (movedLines: unknown): string[] {
 
 export interface StaleBanner { kind: 'not-built' | 'unchanged' | 'changed', text: string, labels: string[] }
 
+const CLASSIFICATION_WARNING = "ReARM could not read or apply your organization's component classifications when it made this build. Its SBOM also lists any component classified Dev, and has none of the suppliers, licences and descriptions set in ReARM. "
+
+/** The warning of a build made without the component classifications (FDAW-385 3.4), which Finalize refuses; null otherwise. */
+export function draftClassificationWarning (draft: any): string | null {
+    if (draft?.build?.classificationUnavailable !== true) return null
+    return CLASSIFICATION_WARNING + (draft.state === 'AWAITING_CONFIRMATION' ? 'Return the draft to editing and rebuild it' : 'Rebuild the draft')
+        + ': it cannot be finalized until a rebuild can read and apply them.'
+}
+
 export function draftStaleBanner (draft: any): StaleBanner {
     if (!draft?.build) return { kind: 'not-built', text: STALE_NOT_BUILT, labels: [] }
     const c = draft.changesSinceBuild
@@ -157,6 +166,7 @@ export interface DraftButtonFacts {
 export const REBUILD_FIRST_TITLE = 'Rebuild first'
 export const REBUILD_IN_PROGRESS_TITLE = 'A rebuild of this draft is in progress; wait for it to finish'
 export const RETURN_AND_REBUILD_TITLE = 'Return the draft to editing and rebuild; the inputs changed since this build'
+export const RETURN_AND_REBUILD_CLASSIFICATION_TITLE = 'Return the draft to editing and rebuild; the component classifications could not be read or applied for this build'
 export const SAME_CONFIRMER_TITLE = 'The second confirmation must come from a different person than the first; ask another member to finalize'
 
 /** The plan a Finalize would be refused for: the package already has the planned version. Null without a head. */
@@ -394,7 +404,10 @@ export function draftButtons (draft: any, o: DraftButtonFacts): DraftButtons {
     const button = (reason: string | null): DraftButton => ({ shown: true, disabled: busy || reason !== null, title: reason ?? '' })
     const buildReason = inFlight ? REBUILD_IN_PROGRESS_TITLE : (built ? null : REBUILD_FIRST_TITLE)
     const sameConfirmer = awaiting && on && Boolean(o.currentUser) && draft.confirmation?.actor === o.currentUser
+    const classificationReason = draft.build?.classificationUnavailable === true
+        ? (awaiting ? RETURN_AND_REBUILD_CLASSIFICATION_TITLE : REBUILD_FIRST_TITLE) : null
     const finalizeReason = buildReason
+        ?? classificationReason
         ?? (sameConfirmer ? SAME_CONFIRMER_TITLE : null)
         ?? (canCreateSubmission(o.lifecycle) ? null : CREATE_LIFECYCLE_REASON)
         ?? draftPlanProblem(draft, o.head)

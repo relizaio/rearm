@@ -19,6 +19,13 @@ import { READINESS_STALE_REBUILDING_TAG, READINESS_STALE_FAILED_TAG, STALE_COUNT
 const doc = (f: string): string => readFileSync(resolve(__dirname, '../../../documentation_site/docs/workflows', f), 'utf8')
 const page = doc('regulatory-packages.md')
 const exporting = doc('exporting-compliance-artifacts.md')
+// FDAW-385 3.6: S1, the one sentence about a failed classification step, and E1, the export page's row
+const FAILED_STEP = 'If ReARM cannot read or apply the classifications, nothing is left out and the server logs an error: a JSON export that was not asked to include these components '
+    + 'then carries the property reliza:export:devClassificationUnavailable (one that was asked to include them carries no such record), '
+    + 'a TEA publication is refused, and an FDA package draft built that way cannot be finalized until a rebuild can read and apply them.'
+const FAILED_STEP_EXPORT = "If ReARM cannot read or apply your organization's classifications, nothing is left out and the server logs an error: the export lists these components, and the suppliers, licences and descriptions set in ReARM can be missing from it."
+    + " With this switch off, the file says so: a JSON export carries the property reliza:export:devClassificationUnavailable and records no count, and an EXCEL export has a line on its About sheet; a CSV export and the score carry no record."
+    + " With this switch on, no export says so, although the same values can be missing."
 const section = (text: string, heading: string): string => {
     const from = text.indexOf('\n' + heading + '\n')
     expect(from, heading).toBeGreaterThan(-1)
@@ -316,7 +323,7 @@ describe('documentation: texts made true again (FDAW-334)', () => {
         expect(n).toContain('remove secrets from an SBOM before you upload it')
     })
 
-    it('(d) the internal metadata section names all 20 document records', () => {
+    it('(d) the internal metadata section names all 21 document records', () => {
         const names = [
             'reliza:export:fileComponentsExcluded', 'reliza:export:danglingRefsDropped', 'reliza:sbom:missing',
             'reliza:export:componentsWithoutSbom', 'reliza:license:dropped', 'reliza:export:foldedRoot',
@@ -325,8 +332,9 @@ describe('documentation: texts made true again (FDAW-334)', () => {
             'reliza:export:devClassifiedIncluded', 'reliza:export:devComponentsExcluded', 'reliza:export:excludedScopeDropped',
             'reliza:export:personalDataStripped', 'reliza:export:localPathsStripped', 'reliza:export:credentialsStripped',
             'reliza:export:orphanComponentsLinked', 'reliza:export:optionalScopeDropped',
+            'reliza:export:devClassificationUnavailable',
         ]
-        expect(new Set(names).size).toBe(20)
+        expect(new Set(names).size).toBe(21)
         for (const name of names) {
             expect(internal, name).toContain(name)
         }
@@ -376,8 +384,8 @@ describe('documentation: texts made true again (FDAW-334)', () => {
         const row = exporting.split('\n').find(l => l.startsWith('| **Include components classified Dev**')) as string
         const bullet = attestation.split('\n').find(l => l.includes('is left out of the release SBOM ReARM merges')) as string
         expect(row).toContain('whatever this switch says')
-        expect(row).toContain('nothing is left out: the export lists these components, records no count, and the server logs an error')
-        expect(bullet).toContain('If ReARM cannot read the classifications, nothing is left out and the server logs an error.')
+        expect(row).toContain(FAILED_STEP_EXPORT)
+        expect(bullet).toContain(FAILED_STEP)
         expect(exporting).not.toContain('always out of the SBOM')
         expect(attestation).not.toContain('always out of the SBOM')
     })
@@ -388,7 +396,7 @@ describe('documentation: texts made true again (FDAW-334)', () => {
         expect(row).toBeDefined()
         expect(row).toContain('the SBOM of TEA publications and FDA packages leaves them out whatever the request asks')
         expect(row).toContain("also a package's VDR part")
-        expect(row).toContain('nothing is left out, this property is absent and the server logs an error')
+        expect(row).toContain('If ReARM cannot read or apply the classifications, nothing is left out, this property is absent and the server logs an error; devClassificationUnavailable is then written, unless the export asked to include these components.')
         expect(row).not.toContain('always do')
         expect(row).not.toContain('always out of')
         expect(file).not.toContain('TEA publications and FDA packages always do')
@@ -399,8 +407,30 @@ describe('documentation: texts made true again (FDAW-334)', () => {
         expect(line).toBeDefined()
         expect(line).toContain('out of the SBOM of TEA publications and FDA packages whatever the request asks')
         expect(line).toContain("the VDR (also a package's VDR part) and the single-artifact download list them")
-        expect(line).toContain('If ReARM cannot read the classifications, nothing is left out and the server logs an error.')
+        expect(line).toContain(FAILED_STEP)
         expect(attestation).not.toContain('left out of the FDA package')
+    })
+
+    it('FDAW-385: the taxonomy rows of devClassifiedIncluded and devClassificationUnavailable', () => {
+        const rows = readFileSync(resolve(__dirname, '../../../cyclonedx-taxonomy.md'), 'utf8').split('\n')
+        const included = rows.findIndex(l => l.startsWith('| `reliza:export:devClassifiedIncluded`'))
+        expect(rows[included]).toContain('absent when none is, or when ReARM cannot read the classifications')
+        const row = rows[included + 1]
+        expect(row.startsWith('| `reliza:export:devClassificationUnavailable` | Written by ReARM into metadata.properties, value true')).toBe(true)
+        expect(row).toContain('for a release SBOM that was not asked to include components classified as development tools')
+        expect(row).toContain('Not written when the export asked to include such components, although that export can lack the same values')
+        expect(row).toContain('A copy in an uploaded SBOM is not carried into a release SBOM')
+    })
+
+    it('FDAW-385: the draft card, the refusals and the TEA gates say what a failed classification step does', () => {
+        expect(page).toContain('- **A build without the component classifications** shows a warning on the card.')
+        expect(page).toContain('The warning does not turn Confirm off; Finalize is refused. Rebuild the draft, after returning it to editing when it awaits confirmation. A rebuild made while the cause lasts is marked again.')
+        expect(page).toContain('Finalize while the build was made without the component classifications')
+        expect(page).toContain('"values not compared" when the previous version or this build has no value snapshot, when this version of ReARM does not read the previous version\'s, or when ReARM could not read or apply the component classifications for this build')
+        const rebuildFirst = page.split('\n').find(l => l.startsWith('| `REBUILD_FIRST` |')) as string
+        expect(rebuildFirst).toContain('Rebuild first: ReARM could not read or apply the component classifications when it made this build, so its SBOM can list components classified Dev.')
+        const tea = readFileSync(resolve(__dirname, '../../../documentation_site/docs/tea/index.md'), 'utf8')
+        expect(section(tea, '### Gates')).toContain("- ReARM cannot read or apply the organization's component classifications, so the aggregated SBOM could list components classified Dev (`GENERATION_FAILED`): nothing is published; publish again, and if it fails again contact your ReARM administrator.")
     })
 
     it('FDAW-402: the docs say what Cancel v<n> and Record as sent do, and that neither can be undone', () => {
