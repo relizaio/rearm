@@ -114,7 +114,7 @@ With This organization, an entry that states a discovery method, a risk level or
 
 ### Who applied it
 
-Every assessment the import writes names the person who applied it (or who later accepted the staged proposal) in its history, and the history entry reads **Imported from a VEX**, with a link to the release's VEX tab. The proposal keeps the entry's original statement, and the release keeps the file as a VEX artifact.
+Every assessment the import writes names the person who applied it (or who later accepted the staged proposal) in its history, and the history entry reads **Imported from a VEX**, with a link to the **VEX** sub-tab of **BOM Components** on the release page. The proposal keeps the entry's original statement, and the release keeps the file as a VEX artifact.
 
 ## What happens after upload
 
@@ -206,7 +206,7 @@ While an attestation is `PENDING`, the originating proposal shows a yellow "defe
 
 ## Reviewing a staged proposal
 
-Open the VEX Proposals inbox or click into a proposal from the per-release VEX tab. The review pane shows:
+Open the VEX Proposals inbox or click into a proposal from the **VEX** sub-tab of **BOM Components** on the release page. The review pane shows:
 
 - **The original VEX statement** - verbatim JSON from the source document. Locked - preserved forever for audit and round-trip.
 - **The proposed ReARM analysis** - what fields would be written if you accept (with translation notes when OpenVEX vocabulary was expanded to a less-specific CDX form). **Editable** via the **Modify** button.

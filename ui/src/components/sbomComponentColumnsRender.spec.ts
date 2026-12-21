@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
 import { sbomExtraColumns, renderFindingsCell, renderSafetyCell } from './sbomComponentColumnsRender'
-import { SAFETY_COLUMN_HELP, SAFETY_NOT_COUNTED_HELP } from '@/utils/sbomComponentColumns'
+import { SAFETY_COLUMN_HELP, SAFETY_NOT_COUNTED_HELP, SAFETY_UNDECLARED_WITH_LEVELS_HELP } from '@/utils/sbomComponentColumns'
 import { HELP_LEAVE_SETTLE_MS, helpShownByText } from './safetyHelpTapEvents'
 
 const href = () => '/release/rel-1/sbom-component/sc-1'
@@ -108,8 +108,10 @@ describe('the Safety cell (REQ-7108, REQ-7110)', () => {
     it('null safety, DECLARED, UNDECLARED and NOT_COUNTED', () => {
         expect(lines(mountNode(() => renderSafetyCell({ safety: null })))).toEqual(['-'])
         expect(lines(mountNode(() => renderSafetyCell({ safety: { state: 'DECLARED', levels, pending: false } }))))
-            .toEqual(['IEC62304: C (VENDOR)', 'IEC62304: B (SELF)'])
+            .toEqual(['IEC62304: C (Vendor)', 'IEC62304: B (Self)'])
         expect(lines(mountNode(() => renderSafetyCell({ safety: { state: 'UNDECLARED', levels, pending: false } }))))
+            .toEqual(['undeclared', 'IEC62304: C (Vendor)', 'IEC62304: B (Self)'])
+        expect(lines(mountNode(() => renderSafetyCell({ safety: { state: 'UNDECLARED', levels: [], pending: false } }))))
             .toEqual(['undeclared'])
         expect(lines(mountNode(() => renderSafetyCell({ safety: { state: 'NOT_COUNTED', levels, pending: false } }))))
             .toEqual(['-'])
@@ -142,6 +144,17 @@ describe('the Safety cell (REQ-7108, REQ-7110)', () => {
         expect(helpShownByText(SAFETY_NOT_COUNTED_HELP)).toBe(false)
     })
 
+    it('only the word undeclared carries the help of the levels under it (REQ-9812)', async () => {
+        const w = mountNode(() => renderSafetyCell({ safety: { state: 'UNDECLARED', levels, pending: false } }))
+        await new Promise(r => setTimeout(r, 0))
+        vi.useFakeTimers()
+        const triggers = w.findAll('[data-testid="safety-help-trigger"]')
+        expect(triggers.map((t: any) => t.text())).toEqual(['undeclared'])
+        click(triggers[0].element)
+        await vi.advanceTimersByTimeAsync(50)
+        expect(helpShownByText(SAFETY_UNDECLARED_WITH_LEVELS_HELP)).toBe(true)
+    })
+
     it('the Safety title help shows on click', async () => {
         const col = sbomExtraColumns({ extended: true, safetyReadable: true, findingsHref: href })[1] as any
         const w = mountNode(() => col.title())
@@ -161,7 +174,7 @@ describe('server text renders as text (REQ-7112)', () => {
     it('in schemeKey and level', () => {
         const w = mountNode(() => renderSafetyCell({ safety: { state: 'DECLARED', pending: false,
             levels: [{ schemeKey: evil, level: evil, levelRank: 1, issuerClass: 'VENDOR' }] } }))
-        expect(w.text()).toContain(`${evil}: ${evil} (VENDOR)`)
+        expect(w.text()).toContain(`${evil}: ${evil} (Vendor)`)
         expect(w.find('img').exists()).toBe(false)
         expect(document.querySelector('img')).toBeNull()
     })

@@ -221,7 +221,7 @@ describe('SafetyClassComparison help on a tap (SAFE-82 p3, p5)', () => {
             vi.useFakeTimers()
             await tap(classSpan(), leaveAfter)
             expect(await sampleShown(() => helpShown(DETAIL)
-                && document.querySelector(`[data-testid="${DETAIL}"]`)!.textContent === 'recorded by Jane Roe on 2026-12-01',
+                && document.querySelector(`[data-testid="${DETAIL}"]`)!.textContent === 'recorded by Jane Roe on 2026-12-01 10:00 UTC',
             300, 3000, 100)).toEqual(Array(28).fill(true))
             w.unmount()
             vi.useRealTimers()

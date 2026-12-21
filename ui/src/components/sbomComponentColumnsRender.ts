@@ -51,10 +51,13 @@ export function renderFindingsCell (row: any, findingsHref: (row: any) => string
 
 export function renderSafetyCell (row: any): VNodeChild {
     const cell = safetyCellOf(row?.safety)
-    const lines: VNodeChild[] = cell.lines.map(line => {
-        if (cell.help) {
+    const lines: VNodeChild[] = cell.lines.map((line, i) => {
+        // The help explains the state, which the first line names; the levels under it stay plain lines.
+        if (cell.help && i === 0) {
             return h('div', { style: WRAP_STYLE }, [h(SafetyHelpTip, null, {
-                trigger: () => h('span', { 'data-testid': 'sbom-safety-not-counted' }, line),
+                trigger: () => h('span', {
+                    'data-testid': cell.kind === 'NOT_COUNTED' ? 'sbom-safety-not-counted' : 'sbom-safety-undeclared'
+                }, line),
                 default: () => cell.help
             })])
         }

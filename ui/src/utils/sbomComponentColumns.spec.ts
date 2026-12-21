@@ -7,8 +7,10 @@ import * as columns from './sbomComponentColumns'
 import {
     BULK_NEEDS_ALL_TEXT, FINDINGS_FILTER_OPTIONS, SAFETY_FILTER_OPTIONS, SAFETY_INCOMPLETE_PHRASES,
     SAFETY_INCOMPLETE_PREFIX, SAFETY_NOT_COUNTED_HELP, SAFETY_PENDING_TEXT, SAFETY_UNDECLARED_TEXT,
+    SAFETY_UNDECLARED_WITH_LEVELS_HELP,
     findingsCellOf, safetyCellOf, safetyIncompleteText, sbomComponentGraphRoute
 } from './sbomComponentColumns'
+import { INCOMPLETE_REASONS } from './safetyContextView'
 import { enumValuesOf, proSchema } from './schemaDriftSupport'
 
 const BANNED = /\b(approved|signed|certified|critical|authorized)\b/i
@@ -17,6 +19,8 @@ describe('SBOM list column strings (REQ-7109)', () => {
     it('every constant equals its text', () => {
         expect(columns.FINDINGS_COLUMN_TITLE).toBe('Findings')
         expect(columns.SAFETY_COLUMN_TITLE).toBe('Safety')
+        expect(SAFETY_UNDECLARED_WITH_LEVELS_HELP).toBe('No level of its own in at least one release the Safety Context tab '
+            + 'counts; the levels listed are declared in the other releases that hold it.')
         expect(columns.FINDINGS_NONE_TEXT).toBe('none')
         expect(columns.FINDINGS_LINK_TITLE).toBe('Open this component\'s findings')
         expect(columns.KEV_TITLE).toBe('CISA Known Exploited Vulnerability')
@@ -57,7 +61,7 @@ describe('SBOM list column strings (REQ-7109)', () => {
     it.runIf(proSchema)('the option values and reasons are the Pro schema enums', () => {
         expect(FINDINGS_FILTER_OPTIONS.map(o => o.value)).toEqual(enumValuesOf(proSchema!, 'SbomFindingsFilter'))
         expect(SAFETY_FILTER_OPTIONS.map(o => o.value)).toEqual(enumValuesOf(proSchema!, 'SbomSafetyFilter'))
-        expect(SAFETY_INCOMPLETE_PHRASES.map(([r]) => r)).toEqual(enumValuesOf(proSchema!, 'SafetyViewIncompleteReason'))
+        expect(Object.keys(SAFETY_INCOMPLETE_PHRASES)).toEqual(enumValuesOf(proSchema!, 'SafetyViewIncompleteReason'))
     })
 
     it('no exported string, option label or phrase holds a banned word', () => {
@@ -66,7 +70,7 @@ describe('SBOM list column strings (REQ-7109)', () => {
             if (typeof v === 'string') texts.push(v)
         }
         texts.push(...FINDINGS_FILTER_OPTIONS.map(o => o.label), ...SAFETY_FILTER_OPTIONS.map(o => o.label))
-        texts.push(...SAFETY_INCOMPLETE_PHRASES.map(([, p]) => p))
+        texts.push(...Object.values(SAFETY_INCOMPLETE_PHRASES))
         texts.push(columns.findingsCountTitle(1, 'LOW'), columns.kevText(1), columns.suppressedText(1))
         expect(texts.length).toBeGreaterThan(20)
         for (const t of texts) expect(t).not.toMatch(BANNED)
@@ -124,7 +128,7 @@ describe('safetyCellOf (REQ-7108)', () => {
 
     it('DECLARED lists its levels sorted, each line once', () => {
         expect(safetyCellOf({ state: 'DECLARED', levels, pending: false }).lines).toEqual([
-            'ASIL: A (VENDOR)', 'ASIL: QM (VENDOR)', 'IEC62304: C (VENDOR)', 'IEC62304: B (SELF)'
+            'ASIL: A (Vendor)', 'ASIL: QM (Vendor)', 'IEC62304: C (Vendor)', 'IEC62304: B (Self)'
         ])
     })
 
@@ -136,9 +140,21 @@ describe('safetyCellOf (REQ-7108)', () => {
         expect(safetyCellOf({ state: 'DECLARED', levels: [], pending: false }).lines).toEqual(['-'])
     })
 
-    it('UNDECLARED reads undeclared, not its levels', () => {
-        expect(safetyCellOf({ state: 'UNDECLARED', levels, pending: false }))
-            .toEqual({ kind: 'UNDECLARED', lines: ['undeclared'], pending: false, help: null })
+    it('UNDECLARED reads undeclared, then the levels other releases declare, with a help (REQ-9812)', () => {
+        const two = [levels[0], levels[1], levels[4]]
+        expect(safetyCellOf({ state: 'UNDECLARED', levels: two, pending: false })).toEqual({
+            kind: 'UNDECLARED', lines: ['undeclared', 'IEC62304: C (Vendor)', 'IEC62304: B (Self)'], pending: false,
+            help: SAFETY_UNDECLARED_WITH_LEVELS_HELP
+        })
+        for (const none of [[], null, undefined]) {
+            expect(safetyCellOf({ state: 'UNDECLARED', levels: none, pending: false }))
+                .toEqual({ kind: 'UNDECLARED', lines: ['undeclared'], pending: false, help: null })
+        }
+    })
+
+    it('the issuer class of a level line reads as its label (REQ-9806)', () => {
+        expect(columns.safetyLevelLine({ schemeKey: 'IEC-62304', level: 'Class C', issuerClass: 'SELF' })).toBe('IEC-62304: Class C (Self)')
+        expect(columns.safetyLevelLine({ schemeKey: 'IEC-62304', level: 'Class C', issuerClass: null })).toBe('IEC-62304: Class C')
     })
 
     it.each(['DECLARED', 'UNDECLARED', 'NOT_COUNTED'])('pending shows in %s', (state) => {
@@ -157,6 +173,10 @@ describe('safetyIncompleteText', () => {
         expect(safetyIncompleteText([])).toBeNull()
     })
 
+    it('one phrase per reason the tab knows (REQ-9811)', () => {
+        expect(Object.keys(SAFETY_INCOMPLETE_PHRASES)).toEqual([...INCOMPLETE_REASONS])
+    })
+
     it('one reason', () => {
         expect(safetyIncompleteText(['INVENTORY_PENDING'])).toBe('Safety levels may be incomplete: an SBOM is still being processed.')
     })
@@ -172,7 +192,7 @@ describe('safetyIncompleteText', () => {
         expect(safetyIncompleteText(['SOMETHING_NEW'])).toBeNull()
         expect(safetyIncompleteText(['SOMETHING_NEW', 'READ_CAP'])).toBe(
             'Safety levels may be incomplete: some releases have more levels than can be listed.')
-        const all = safetyIncompleteText(SAFETY_INCOMPLETE_PHRASES.map(([r]) => r)) as string
+        const all = safetyIncompleteText(Object.keys(SAFETY_INCOMPLETE_PHRASES)) as string
         expect(all).not.toMatch(/Safety Context/)
     })
 })
@@ -220,8 +240,9 @@ describe('docs of the SBOM list columns (REQ-7113)', () => {
         expect(s).toContain(SAFETY_UNDECLARED_TEXT)
         expect(s).toContain(SAFETY_PENDING_TEXT)
         expect(s).toContain(SAFETY_NOT_COUNTED_HELP)
+        expect(s).toContain(SAFETY_UNDECLARED_WITH_LEVELS_HELP)
         expect(s).toContain(SAFETY_INCOMPLETE_PREFIX.trimEnd())
-        for (const [, p] of SAFETY_INCOMPLETE_PHRASES) expect(s).toContain(p)
+        for (const p of Object.values(SAFETY_INCOMPLETE_PHRASES)) expect(s).toContain(p)
         expect(safety).not.toContain('The Safety Context tab gives the details')
     })
 

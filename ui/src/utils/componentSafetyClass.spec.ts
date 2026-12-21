@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as M from './componentSafetyClass'
+import { ALSO_CANNOT_BE_RANKED_TEXT, CANNOT_BE_RANKED_TEXT } from './safetyContextView'
 import {
     CLASS_COLUMN_PARTS, CLASS_COLUMN_SCHEME, CLASS_COLUMN_YOURS, CLASS_NONE, COMPARISON_BUTTON, COMPARISON_NOTE, GAP_LINE,
     LIVE_CLASS_TEXT, PARTS_INCOMPLETE_SUFFIX, PARTS_NONE, PARTS_NOT_LOADED, PARTS_OWN_ENTRY_SUFFIX,
@@ -10,7 +11,7 @@ import {
 // on a release's Safety tab (c1, c2, c4-c6; SAFE-69 y1-y12 for the comparison table).
 
 const JANE = { scheme: 'IEC-62304', level: 'Class C', declaredByName: 'Jane Roe', declaredAt: '2026-12-01T10:00:00.000Z' }
-const JANE_DETAIL = 'recorded by Jane Roe on 2026-12-01'
+const JANE_DETAIL = 'recorded by Jane Roe on 2026-12-01 10:00 UTC'
 const EXAMPLE_SUMMARY = [
     { schemeKey: 'IEC-62304', level: 'Class B', releaseCount: 2 },
     { schemeKey: 'IEC-61508', level: 'SIL 2', releaseCount: 1 }
@@ -229,5 +230,17 @@ describe('c6 loadComponentSafetyClasses', () => {
         expect(await loadComponentSafetyClasses(client, 'c1')).toEqual({ supported: true, data })
         expect(opts.variables).toEqual({ component: 'c1' })
         expect(opts.fetchPolicy).toBe('no-cache')
+    })
+})
+
+describe('shared wording and time form (REQ-9809, REQ-9814)', () => {
+    it('dateOf prints the instant to the minute in UTC', () => {
+        expect(M.dateOf('2026-11-28T18:34:18Z')).toBe('2026-11-28 18:34 UTC')
+        for (const v of [null, undefined, '', 'soon']) expect(M.dateOf(v)).toBe(M.DATE_UNKNOWN)
+    })
+
+    it('the comparison and the summary card share the wording of unranked levels', () => {
+        expect(M.PARTS_CANNOT_BE_RANKED).toBe(CANNOT_BE_RANKED_TEXT)
+        expect(M.PARTS_ALSO_CANNOT_BE_RANKED).toBe(ALSO_CANNOT_BE_RANKED_TEXT)
     })
 })

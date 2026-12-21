@@ -545,7 +545,7 @@ function showSafetyOutcome(release: any, displayId: string) {
 
 // Report the VEX import outcome. VEX import is synchronous, so the counts are
 // final by the time the mutation returns -- if nothing matched the release's
-// SBOM inventory, say so instead of pointing the user at an empty VEX tab.
+// SBOM inventory, say so instead of pointing the user at an empty VEX sub-tab.
 function showVexOutcome(release: any, displayId: string) {
     const artifacts = release?.artifactDetails ?? []
     const vexArtifact = artifacts
@@ -587,7 +587,7 @@ function showVexOutcome(release: any, displayId: string) {
     }
 
     if (matched === 0) {
-        const parts = [`${total} VEX statement${total === 1 ? '' : 's'} uploaded, but none produced a proposal, so nothing was added to the VEX tab.`]
+        const parts = [`${total} VEX statement${total === 1 ? '' : 's'} uploaded, but none produced a proposal, so nothing was added to the VEX sub-tab of BOM Components.`]
         if (unmatched > 0) parts.push(`${unmatched} unmatched: the VEX product PURLs / versions do not correspond to any component in this release's SBOM -- check that the VEX targets the same PURLs (including version) that appear in the SBOM.`)
         if (errored > 0) parts.push(`${errored} could not be processed.`)
         if (details) parts.push(details)

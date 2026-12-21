@@ -7,6 +7,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { nextTick, reactive } from 'vue'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { parse as parseSfc } from '@vue/compiler-sfc'
 
 const query = vi.fn()
 vi.mock('@/utils/graphql', () => ({ default: { query: (...a: any[]) => query(...a) } }))
@@ -18,6 +21,7 @@ enableAutoUnmount(afterEach)
 
 const { default: Page } = await import('./SafetyImpactReport.vue')
 const T = await import('@/utils/safetyImpactReport')
+const S = await import('@/utils/__fixtures__/safetyImpactReport/serverTexts')
 
 const ORG = '11111111-2222-4333-8444-555555555555'
 const STORE_ORG = '99999999-2222-4333-8444-555555555555'
@@ -29,7 +33,7 @@ function docName (doc: any): string {
 }
 
 function entry (over: any = {}) {
-    return { purl: 'pkg:generic/acme/pump@1.1.0', level: 'Class B', levelRank: 2, declarer: 'SUPPLIER_DECLARED', declarerText: T.SUPPLIER_DECLARED, ...over }
+    return { purl: 'pkg:generic/acme/pump@1.1.0', level: 'Class B', levelRank: 2, declarer: 'SUPPLIER_DECLARED', declarerText: S.SUPPLIER_DECLARED, ...over }
 }
 
 function side (entries: any[], over: any = {}) {
@@ -39,7 +43,7 @@ function side (entries: any[], over: any = {}) {
 function changeRow (over: any = {}) {
     return {
         componentName: 'pump', packageKey: 'pkg:generic/acme/pump', schemeKey: 'IEC-62304', blueprintRefId: null, assetRefId: null,
-        change: 'LOWERED', changeText: T.CHANGE_TEXTS.LOWERED, decidedAfterBaseline: false,
+        change: 'LOWERED', changeText: S.CHANGE_TEXTS.LOWERED, decidedAfterBaseline: false,
         before: side([entry({ level: 'Class C', levelRank: 3 })]), after: side([entry()]), ...over
     }
 }
@@ -67,7 +71,7 @@ function nullCounts (over: any) {
 function part (over: any = {}) {
     return {
         packageKey: 'pkg:generic/acme/pump', purl: 'pkg:generic/acme/pump@1.1.0', schemeKey: 'IEC-62304', level: 'Class B',
-        levelRank: 2, carried: false, declarer: 'SUPPLIER_DECLARED', declarerText: T.SUPPLIER_DECLARED,
+        levelRank: 2, carried: false, declarer: 'SUPPLIER_DECLARED', declarerText: S.SUPPLIER_DECLARED,
         release: { uuid: REL, version: '1.1.0', componentName: 'pump' }, ...over
     }
 }
@@ -101,6 +105,12 @@ async function page (orgUuid: string = ORG) {
     const w = mount(Page, { props: { releaseUuid: REL, orgUuid } })
     await flushPromises()
     return w
+}
+
+/** Each entry of a side cell: its level line and its purl line. */
+function entryTexts (cell: any): string[][] {
+    return cell.findAll('[data-testid="impact-entry"]').map((e: any) =>
+        [e.find('[data-testid="impact-entry-level"]').text(), e.find('[data-testid="impact-entry-purl"]').text()])
 }
 
 function reportCalls () {
@@ -179,21 +189,25 @@ describe('SAFE-77 u2 sections', () => {
         expect(w.find('h2').text()).toBe(T.TITLE)
         expect(w.find('[data-testid="impact-release-line"]').text()).toBe('Release acme-pump 1.1.0')
         expect(w.find('[data-testid="impact-record-note"]').text()).toBe(T.RECORD_NOTE)
-        expect(w.find('[data-testid="impact-manufacturer-class"]').text()).toBe('IEC_62304: C, declared 2026-10-01T00:00:00Z')
+        expect(w.find('[data-testid="impact-manufacturer-class"]').text()).toBe('IEC_62304: C, declared 2026-10-01 00:00 UTC')
         expect(w.find('[data-testid="impact-manufacturer-not-visible"]').exists()).toBe(false)
         expect(w.find('[data-testid="impact-summary-line"]').text()).toBe('IEC-62304: Class B')
         expect(w.find('[data-testid="impact-pending"]').text()).toBe('2 levels uploaded on this release are pending review and are not counted')
         const partRow = w.find('[data-testid="impact-part-row"]')
-        expect(partRow.findAll('td').map(td => td.text())).toEqual(['pkg:generic/acme/pump@1.1.0', 'IEC-62304', 'Class B', T.SUPPLIER_DECLARED])
+        expect(partRow.findAll('td').map(td => td.text())).toEqual(['pkg:generic/acme/pump@1.1.0', 'IEC-62304', 'Class B', S.SUPPLIER_DECLARED])
         expect(w.find('[data-testid="impact-parts"]').findAll('th').map(th => th.text())).toEqual(['Package', 'Scheme', 'Level', 'Declared by'])
         expect(w.find('[data-testid="impact-no-levels"]').exists()).toBe(false)
         expect(w.find('[data-testid="impact-baseline-sentence"]').text()).toBe('Compared with release 1.0.0, the previous release on this branch')
-        expect(w.find('[data-testid="impact-baseline-time"]').text()).toBe('Baseline time: when release 1.0.0 was created, 2026-11-01T10:00:00Z')
+        expect(w.find('[data-testid="impact-baseline-time"]').text()).toBe('Baseline time: when release 1.0.0 was created, 2026-11-01 10:00 UTC')
         expect(w.find('[data-testid="impact-baseline-live"]').text()).toBe(T.BASELINE_LIVE_TEXT)
         expect(w.find('[data-testid="impact-change-group-title"]').text()).toBe('Level lowered')
         const row = w.find('[data-testid="impact-change-row"]')
-        expect(row.find('[data-testid="impact-side-before"]').text()).toBe(`Class C (${T.SUPPLIER_DECLARED}) pkg:generic/acme/pump@1.1.0`)
-        expect(row.find('[data-testid="impact-side-after"]').text()).toBe(`Class B (${T.SUPPLIER_DECLARED}) pkg:generic/acme/pump@1.1.0`)
+        expect(entryTexts(row.find('[data-testid="impact-side-before"]'))).toEqual([[`Class C, ${S.SUPPLIER_DECLARED}`, 'pkg:generic/acme/pump@1.1.0']])
+        expect(entryTexts(row.find('[data-testid="impact-side-after"]'))).toEqual([[`Class B, ${S.SUPPLIER_DECLARED}`, 'pkg:generic/acme/pump@1.1.0']])
+        // REQ-9803: the declarer text has its own parentheses, so the entry adds none around it.
+        for (const id of ['impact-side-before', 'impact-side-after']) {
+            expect(row.find(`[data-testid="${id}"]`).text()).not.toMatch(/\(\(|\)\)/)
+        }
         expect(w.find('[data-testid="impact-unchanged"]').text()).toBe('4 levels unchanged')
         expect(w.find('[data-testid="impact-no-changes"]').exists()).toBe(false)
         expect(w.find('[data-testid="impact-not-compared"]').exists()).toBe(false)
@@ -293,18 +307,18 @@ describe('SAFE-77 u2 sections', () => {
         expect(afterCell.find('[data-testid="impact-entries-truncated"]').text())
             .toBe('Showing 2 of 3 entries on this side, those that differ from the other side first; the change is computed over all of them.')
         expect(row.find('[data-testid="impact-side-before"]').find('[data-testid="impact-entries-truncated"]').exists()).toBe(false)
-        expect(afterCell.findAll('[data-testid="impact-entry"]').map(e => e.text())).toEqual([
-            `Class A (${T.SUPPLIER_DECLARED}) pkg:generic/z@2`,
-            `Class C (${T.SUPPLIER_DECLARED}) pkg:generic/a@1`
+        expect(entryTexts(afterCell)).toEqual([
+            [`Class A, ${S.SUPPLIER_DECLARED}`, 'pkg:generic/z@2'],
+            [`Class C, ${S.SUPPLIER_DECLARED}`, 'pkg:generic/a@1']
         ])
     })
 
     it('groups follow the server order of the rows', async () => {
         answer(report({}, {}, visibleChanges({
             rows: [
-                changeRow({ change: 'REMOVED', changeText: T.CHANGE_TEXTS.REMOVED, after: null }),
-                changeRow({ change: 'LOWERED', changeText: T.CHANGE_TEXTS.LOWERED }),
-                changeRow({ change: 'ADDED', changeText: T.CHANGE_TEXTS.ADDED, before: null, decidedAfterBaseline: false })
+                changeRow({ change: 'REMOVED', changeText: S.CHANGE_TEXTS.REMOVED, after: null }),
+                changeRow({ change: 'LOWERED', changeText: S.CHANGE_TEXTS.LOWERED }),
+                changeRow({ change: 'ADDED', changeText: S.CHANGE_TEXTS.ADDED, before: null, decidedAfterBaseline: false })
             ],
             rowsTotal: 3
         })))
@@ -433,9 +447,9 @@ describe('SAFE-77 r2 u2 change table (REQ-7702, REQ-7703, REQ-7704)', () => {
     it('the flag only on other change rows with decidedAfterBaseline, as plain text in the Package cell, no tag', async () => {
         answer(report({}, {}, visibleChanges({
             rows: [
-                changeRow({ change: 'DECIDED_AFTER_BASELINE', changeText: T.CHANGE_TEXTS.DECIDED_AFTER_BASELINE, decidedAfterBaseline: true }),
-                changeRow({ change: 'ADDED', changeText: T.CHANGE_TEXTS.ADDED, before: null, decidedAfterBaseline: true }),
-                changeRow({ change: 'LOWERED', changeText: T.CHANGE_TEXTS.LOWERED, decidedAfterBaseline: true, assetRefId: 'A1' })
+                changeRow({ change: 'DECIDED_AFTER_BASELINE', changeText: S.CHANGE_TEXTS.DECIDED_AFTER_BASELINE, decidedAfterBaseline: true }),
+                changeRow({ change: 'ADDED', changeText: S.CHANGE_TEXTS.ADDED, before: null, decidedAfterBaseline: true }),
+                changeRow({ change: 'LOWERED', changeText: S.CHANGE_TEXTS.LOWERED, decidedAfterBaseline: true, assetRefId: 'A1' })
             ],
             rowsTotal: 3
         })))
@@ -471,8 +485,8 @@ function finding (over: any = {}) {
     return {
         vulnId: 'CVE-2026-0001', purl: 'pkg:generic/acme/pump@1.1.0', severity: 'HIGH', severityAssessed: false,
         knownExploited: false, analysisState: 'EXPLOITABLE', sourceState: null, justification: null,
-        group: 'NEEDS_SAFETY_IMPACT_REVIEW', groupText: T.GROUP_TEXTS.NEEDS_SAFETY_IMPACT_REVIEW,
-        levels: [{ schemeKey: 'IEC-62304', level: 'Class B', levelRank: 2, declarer: 'SUPPLIER_DECLARED', declarerText: T.SUPPLIER_DECLARED }],
+        group: 'NEEDS_SAFETY_IMPACT_REVIEW', groupText: S.GROUP_TEXTS.NEEDS_SAFETY_IMPACT_REVIEW,
+        levels: [{ schemeKey: 'IEC-62304', level: 'Class B', levelRank: 2, declarer: 'SUPPLIER_DECLARED', declarerText: S.SUPPLIER_DECLARED }],
         levelsTotal: 1, levelsTruncated: false, supplierDeclaredOnly: false, ...over
     }
 }
@@ -480,7 +494,7 @@ function finding (over: any = {}) {
 function decision (over: any = {}) {
     return {
         vulnId: 'CVE-2026-0001', purl: 'pkg:generic/acme/pump@1.1.0', analysisState: 'EXPLOITABLE', sourceState: null,
-        group: 'NEEDS_SAFETY_IMPACT_REVIEW', status: 'CONCLUDED', statusText: T.STATUS_TEXTS.CONCLUDED,
+        group: 'NEEDS_SAFETY_IMPACT_REVIEW', status: 'CONCLUDED', statusText: S.STATUS_TEXTS.CONCLUDED,
         conclusion: 'ACCEPTABLE', conclusionText: 'Acceptable (controlled risk)', updatePlan: 'REGULAR_CYCLE',
         updatePlanText: 'Regular update cycle', concludedByKind: 'USER', concludedByName: 'Dana Analyst',
         concludedByText: 'Dana Analyst', concludedAt: '2026-11-10T09:00:00.000000Z', conclusionDerived: false,
@@ -492,7 +506,7 @@ function decision (over: any = {}) {
 function pendingLevel (over: any = {}) {
     return {
         purl: 'pkg:generic/acme/pump@1.1.0', schemeKey: 'IEC-62304', blueprintRefId: 'bp-p', assetRefId: 'pump-p',
-        level: 'Class A', levelRank: 0, declarer: 'SUPPLIER_DECLARED', declarerText: T.SUPPLIER_DECLARED,
+        level: 'Class A', levelRank: 0, declarer: 'SUPPLIER_DECLARED', declarerText: S.SUPPLIER_DECLARED,
         levelChange: 'DOWNGRADE', ...over
     }
 }
@@ -514,8 +528,8 @@ describe('SAFE-78 u10 section 3', () => {
         const rows = [
             finding({ knownExploited: true }),
             finding({ vulnId: 'CVE-2026-0002', analysisState: 'NOT_AFFECTED', justification: 'PROTECTED_AT_PERIMETER', sourceState: 'IN_TRIAGE' }),
-            finding({ vulnId: 'CVE-2026-0003', analysisState: 'IN_TRIAGE', group: 'INVESTIGATE_FIRST', groupText: T.GROUP_TEXTS.INVESTIGATE_FIRST }),
-            finding({ vulnId: 'CVE-2026-0004', analysisState: 'RESOLVED', group: 'CONTEXT', groupText: T.GROUP_TEXTS.CONTEXT, severity: 'LOW' })
+            finding({ vulnId: 'CVE-2026-0003', analysisState: 'IN_TRIAGE', group: 'INVESTIGATE_FIRST', groupText: S.GROUP_TEXTS.INVESTIGATE_FIRST }),
+            finding({ vulnId: 'CVE-2026-0004', analysisState: 'RESOLVED', group: 'CONTEXT', groupText: S.GROUP_TEXTS.CONTEXT, severity: 'LOW' })
         ]
         answer(report(sections34(rows, [])))
         const w = await page()
@@ -533,7 +547,7 @@ describe('SAFE-78 u10 section 3', () => {
         expect(r[1].findAll('[data-testid="impact-analysis-line"]').map(x => x.text()))
             .toEqual(['Not Affected', 'Protected at Perimeter', 'Source analysis: In Triage'])
         expect(r[3].findAll('td')[2].text()).toBe('LOW')
-        expect(r[0].findAll('[data-testid="impact-level-line"]').map(x => x.text())).toEqual([`IEC-62304: Class B, ${T.SUPPLIER_DECLARED}`])
+        expect(r[0].findAll('[data-testid="impact-level-line"]').map(x => x.text())).toEqual([`IEC-62304: Class B, ${S.SUPPLIER_DECLARED}`])
         expect(s3.find('[data-testid="impact-no-findings"]').exists()).toBe(false)
         expect(s3.find('[data-testid="impact-hidden-findings"]').exists()).toBe(false)
         expect(s3.find('[data-testid="impact-findings-not-read"]').exists()).toBe(false)
@@ -583,9 +597,9 @@ describe('SAFE-78 u10 section 4', () => {
 
     it('status, conclusion, concluded line, awareness and scope lines; the source state line', async () => {
         const rows = [
-            decision({ vulnId: 'CVE-2026-0006', status: 'NO_CONCLUSION', statusText: T.STATUS_TEXTS.NO_CONCLUSION, conclusion: null, conclusionText: null, updatePlan: null, updatePlanText: null, concludedByKind: null, concludedByName: null, concludedByText: null, concludedAt: null, conclusionDerived: null, awarenessAt: null, awarenessSource: null, recordScope: null }),
+            decision({ vulnId: 'CVE-2026-0006', status: 'NO_CONCLUSION', statusText: S.STATUS_TEXTS.NO_CONCLUSION, conclusion: null, conclusionText: null, updatePlan: null, updatePlanText: null, concludedByKind: null, concludedByName: null, concludedByText: null, concludedAt: null, conclusionDerived: null, awarenessAt: null, awarenessSource: null, recordScope: null }),
             decision(),
-            decision({ vulnId: 'CVE-2026-0005', concludedByName: null, concludedByText: T.CONCLUDER_TEXTS.USER, conclusionDerived: true, sourceState: 'NOT_AFFECTED' })
+            decision({ vulnId: 'CVE-2026-0005', concludedByName: null, concludedByText: S.CONCLUDER_TEXTS.USER, conclusionDerived: true, sourceState: 'NOT_AFFECTED' })
         ]
         answer(report(sections34([], rows)))
         const w = await page()
@@ -595,17 +609,17 @@ describe('SAFE-78 u10 section 4', () => {
             .toEqual(['Finding', 'Package', 'Status', 'Conclusion', 'Concluded'])
         const r = s4.findAll('[data-testid="impact-decision-row"]')
         expect(r.map(x => x.find('[data-testid="impact-decision-status"]').text()))
-            .toEqual([T.STATUS_TEXTS.NO_CONCLUSION, T.STATUS_TEXTS.CONCLUDED, T.STATUS_TEXTS.CONCLUDED])
+            .toEqual([S.STATUS_TEXTS.NO_CONCLUSION, S.STATUS_TEXTS.CONCLUDED, S.STATUS_TEXTS.CONCLUDED])
         expect(r[0].findAll('[data-testid="impact-concluded-line"]')).toHaveLength(0)
         expect(r[1].find('[data-testid="impact-decision-conclusion"]').findAll('div').map(x => x.text()))
             .toEqual(['Acceptable (controlled risk)', 'Regular update cycle'])
         expect(r[1].findAll('[data-testid="impact-concluded-line"]').map(x => x.text())).toEqual([
-            'Concluded by Dana Analyst, 2026-11-10T09:00:00.000000Z',
-            'Awareness date: 2026-11-01T08:00:00.000000Z',
+            'Concluded by Dana Analyst, 2026-11-10 09:00 UTC',
+            'Awareness date: 2026-11-01 08:00 UTC',
             'Recorded at component level'
         ])
         expect(r[2].findAll('[data-testid="impact-concluded-line"]')[0].text())
-            .toBe('Concluded by a user (name not recorded), 2026-11-10T09:00:00.000000Z (derived from history)')
+            .toBe('Concluded by a user (name not recorded), 2026-11-10 09:00 UTC (derived from history)')
         expect(r[2].find('[data-testid="impact-decision-source-state"]').text()).toBe('Source analysis: Not Affected')
         expect(r[1].find('[data-testid="impact-decision-source-state"]').exists()).toBe(false)
     })
@@ -618,7 +632,7 @@ describe('SAFE-78 u10 section 4', () => {
         const row = s4.find('[data-testid="impact-pending-level-row"]')
         expect(row.findAll('[data-testid="impact-pending-package-line"]').map(x => x.text()))
             .toEqual(['pkg:generic/acme/pump@1.1.0', 'Asset: pump-p', 'Blueprint: bp-p'])
-        expect(row.findAll('td').slice(1).map(td => td.text())).toEqual(['IEC-62304', 'Class A', T.SUPPLIER_DECLARED])
+        expect(row.findAll('td').slice(1).map(td => td.text())).toEqual(['IEC-62304', 'Class A', S.SUPPLIER_DECLARED])
         expect(s4.find('[data-testid="impact-pending-truncated"]').text()).toBe('Showing the first 1 of 3; download the JSON for the same list.')
         answer(report(sections34([], [], [])))
         const w2 = await page()
@@ -654,5 +668,101 @@ describe('SAFE-78 u11 parts and the download note', () => {
         answer(report())
         const w = await page()
         expect(w.find('[data-testid="impact-download-logged"]').text()).toBe(T.DOWNLOAD_LOGGED_TEXT)
+    })
+})
+
+describe('labels, section 4 grouping and scrolling (REQ-9802, REQ-9804, REQ-9805)', () => {
+    beforeEach(() => { query.mockReset(); getters.myuser = SAAS; getters.myorg = null })
+
+    const OPEN = decision({ vulnId: 'CVE-2026-0010', status: 'NO_CONCLUSION', statusText: S.STATUS_TEXTS.NO_CONCLUSION })
+    const RECONFIRM = decision({ vulnId: 'CVE-2026-0011', status: 'RECONFIRMATION_NEEDED', statusText: S.STATUS_TEXTS.RECONFIRMATION_NEEDED })
+    const DONE = decision({ vulnId: 'CVE-2026-0012' })
+
+    /** The test ids of section n's elements, in document order. */
+    const order = (w: any, n: number): string[] => w.find(`[data-testid="impact-section-${n}"]`).findAll('[data-testid]')
+        .map((e: any) => e.attributes('data-testid'))
+    const vulns = (w: any, table: string): string[] => w.find(`[data-testid="${table}"]`)
+        .findAll('[data-testid="impact-decision-finding"]').map((e: any) => e.text())
+
+    it('each group of the device picture has its label above its first line', async () => {
+        answer(report())
+        const w = await page()
+        expect(w.find('[data-testid="impact-label-yours"]').text()).toBe('Your class')
+        expect(w.find('[data-testid="impact-label-parts"]').text()).toBe('Parts declare (most stringent)')
+        expect(order(w, 1).slice(0, 4)).toEqual(['impact-label-yours', 'impact-manufacturer-class', 'impact-label-parts', 'impact-summary-line'])
+    })
+
+    it('a class that is not visible keeps its label; an empty group has none', async () => {
+        answer(report({}, { manufacturerClassVisible: false, manufacturerClasses: null, summary: [] }))
+        const w = await page()
+        expect(order(w, 1).slice(0, 2)).toEqual(['impact-label-yours', 'impact-manufacturer-not-visible'])
+        expect(w.find('[data-testid="impact-label-parts"]').exists()).toBe(false)
+        answer(report({}, { manufacturerClasses: [] }))
+        expect((await page()).find('[data-testid="impact-label-yours"]').exists()).toBe(false)
+    })
+
+    it('open rows under "Open decisions", concluded ones under their own heading', async () => {
+        answer(report(sections34([], [OPEN, RECONFIRM, DONE])))
+        const w = await page()
+        expect(vulns(w, 'impact-decisions')).toEqual(['CVE-2026-0010', 'CVE-2026-0011'])
+        expect(vulns(w, 'impact-decisions-concluded')).toEqual(['CVE-2026-0012'])
+        expect(w.findAll('[data-testid="impact-section-4"] h4').map(h => h.text())).toEqual(['Conclusions recorded', T.PENDING_LEVELS_TITLE])
+        const ids = order(w, 4)
+        expect(ids.indexOf('impact-decisions')).toBeLessThan(ids.indexOf('impact-concluded-title'))
+        expect(ids.indexOf('impact-concluded-title')).toBeLessThan(ids.indexOf('impact-decisions-concluded'))
+        expect(w.find('[data-testid="impact-no-open-decisions"]').exists()).toBe(false)
+    })
+
+    it('only concluded rows: "No open decisions." and the concluded table', async () => {
+        answer(report(sections34([], [DONE])))
+        const w = await page()
+        expect(w.find('[data-testid="impact-no-open-decisions"]').text()).toBe('No open decisions.')
+        expect(w.find('[data-testid="impact-decisions"]').exists()).toBe(false)
+        expect(vulns(w, 'impact-decisions-concluded')).toEqual(['CVE-2026-0012'])
+    })
+
+    it('no concluded rows: no heading and no concluded table', async () => {
+        answer(report(sections34([], [OPEN])))
+        const w = await page()
+        expect(vulns(w, 'impact-decisions')).toEqual(['CVE-2026-0010'])
+        expect(w.find('[data-testid="impact-concluded-title"]').exists()).toBe(false)
+        expect(w.find('[data-testid="impact-decisions-concluded"]').exists()).toBe(false)
+    })
+
+    it('a cut list has one line, after the last decision table; NOT_READ shows neither table nor "No open decisions."', async () => {
+        answer(report(sections34([], [OPEN, DONE], [], {}, { rowsTotal: 2500, rowsTruncated: true })))
+        const w = await page()
+        const ids = order(w, 4)
+        expect(ids.filter(i => i === 'impact-decisions-truncated')).toHaveLength(1)
+        expect(ids.indexOf('impact-decisions-truncated')).toBeGreaterThan(ids.indexOf('impact-decisions-concluded'))
+        expect(w.find('[data-testid="impact-decisions-truncated"]').text()).toBe('Showing the first 2 of 2500; download the JSON for the same list.')
+        answer(report(sections34([], [], [], {}, { status: 'NOT_READ' })))
+        const w2 = await page()
+        expect(w2.find('[data-testid="impact-decisions-not-read"]').exists()).toBe(true)
+        expect(w2.find('[data-testid="impact-no-open-decisions"]').exists()).toBe(false)
+    })
+
+    it('every table sits in a scrolling wrapper', async () => {
+        answer(report(sections34([finding()], [OPEN, DONE], [pendingLevel()])))
+        const w = await page()
+        for (const id of ['impact-parts', 'impact-changes', 'impact-findings', 'impact-decisions', 'impact-decisions-concluded',
+            'impact-pending-levels']) {
+            expect(w.find(`[data-testid="${id}"]`).element.parentElement!.classList.contains('impact-scroll'), id).toBe(true)
+        }
+        expect(w.findAll('table')).toHaveLength(6)
+    })
+
+    it('the wrapper scrolls and the table keeps a readable width', () => {
+        const sfc = parseSfc(readFileSync(resolve(process.cwd(), 'src/components/SafetyImpactReport.vue'), 'utf8'))
+        const style = document.createElement('style')
+        style.textContent = sfc.descriptor.styles[0].content
+        const box = document.createElement('div')
+        box.innerHTML = '<div class="impact-scroll"><table class="impact-table"></table></div>'
+        document.head.append(style)
+        document.body.append(box)
+        expect(getComputedStyle(box.firstElementChild!).overflowX).toBe('auto')
+        expect(getComputedStyle(box.querySelector('table')!).minWidth).toBe('560px')
+        style.remove()
+        box.remove()
     })
 })
