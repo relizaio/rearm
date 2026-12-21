@@ -5,8 +5,10 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import * as M from './safetyImpactReport'
+import * as S from './__fixtures__/safetyImpactReport/serverTexts'
+import { INCOMPLETE_REASONS } from './safetyContextView'
 import {
-    ALL_TEXTS, BASELINE_NONE, BASELINE_NONE_CANCELLED, BASELINE_NOT_VISIBLE, CHANGE_TEXTS, ENTRIES_TRUNCATED_TEXT,
+    ALL_TEXTS, BASELINE_NONE, BASELINE_NONE_CANCELLED, BASELINE_NOT_VISIBLE, ENTRIES_TRUNCATED_TEXT,
     DECIDED_AFTER_BASELINE_FLAG, INVENTORY_NOT_ANALYSABLE_PRODUCT_BANNER, INVENTORY_PENDING_BANNER,
     baselineSentence, baselineTimeLine, changeGroups, entriesTruncatedText, entryLine, fileName, notComparedText,
     packageLines, pictureBanners, safetyImpactReportAvailable, showComparison, showDecidedAfterFlag, truncatedText
@@ -27,8 +29,8 @@ describe('SAFE-77 u1 texts', () => {
             + ' changed since its baseline, the findings on parts with a declared level and the decisions recorded on them, with'
             + ' the names of the people who recorded them. It draws no conclusion: the decision of record is in your risk'
             + ' management file.')
-        expect(M.SUPPLIER_DECLARED).toBe('Supplier-declared level (unverified)')
-        expect(M.SELF_DECLARED).toBe('Self-declared level (imported, unverified)')
+        expect(S.SUPPLIER_DECLARED).toBe('Supplier-declared level (unverified)')
+        expect(S.SELF_DECLARED).toBe('Self-declared level (imported, unverified)')
         expect(M.BASELINE_NOT_VISIBLE).toBe('The baseline release is not visible to you, so changes are not shown')
         expect(M.BASELINE_LIVE_TEXT).toBe('Both releases are resolved with the levels recorded today and their inventories as'
             + ' they are today, not as they stood at the baseline. A level the baseline release shows that was recorded after'
@@ -45,7 +47,7 @@ describe('SAFE-77 u1 texts', () => {
         expect(M.MANUFACTURER_NOT_VISIBLE).toBe('Your manufacturer safety class is not shown: you need read access to the component.')
         expect(M.NOT_COMPARED_TEXT).toBe('{n} components were not compared, because on one side they are hidden from you, not'
             + ' evaluated or not fully read: {reasons}')
-        expect(CHANGE_TEXTS).toEqual({
+        expect(S.CHANGE_TEXTS).toEqual({
             ADDED: 'Level added',
             REMOVED: 'Level removed',
             RAISED: 'Level raised',
@@ -60,7 +62,7 @@ describe('SAFE-77 u1 texts', () => {
 
     it('no fixed string holds a banned word (REQ-7313)', () => {
         const banned = /\b(approved|signed|certified|critical)\b|safety[ -]relevant/i
-        const strings = [...ALL_TEXTS, ...Object.values(M).filter(v => typeof v === 'string') as string[]]
+        const strings = [...ALL_TEXTS, ...S.SERVER_TEXTS, ...Object.values(M).filter(v => typeof v === 'string') as string[]]
         expect(strings.length).toBeGreaterThan(30)
         for (const s of strings) expect(s).not.toMatch(banned)
         // The check itself catches each word.
@@ -94,8 +96,8 @@ describe('SAFE-77 u1 baseline sentence, time line and comparison', () => {
     it('baselineTimeLine for both sources and the unknown case', () => {
         expect(baselineTimeLine(visible({ baselineKind: 'FDA_PACKAGE', baselinePackageVersion: 2, baselineInstant: '2026-10-02T08:00:00Z',
             baselineInstantSource: 'PACKAGE_FINALIZED' })))
-            .toBe('Baseline time: when FDA package version 2 was finalized, 2026-10-02T08:00:00Z')
-        expect(baselineTimeLine(visible())).toBe('Baseline time: when release 1.2.0 was created, 2026-11-01T10:00:00Z')
+            .toBe('Baseline time: when FDA package version 2 was finalized, 2026-10-02 08:00 UTC')
+        expect(baselineTimeLine(visible())).toBe('Baseline time: when release 1.2.0 was created, 2026-11-01 10:00 UTC')
         expect(baselineTimeLine(visible({ baselineInstant: null, baselineInstantSource: null })))
             .toBe('Baseline time unknown: every compared level is listed')
     })
@@ -139,7 +141,7 @@ describe('SAFE-77 u1 edition gate, file name, groups and lines', () => {
 
     it('entry, truncation lines', () => {
         expect(entryLine({ purl: 'pkg:generic/a@1', level: 'Class B', declarerText: 'Supplier-declared level (unverified)' }))
-            .toBe('Class B (Supplier-declared level (unverified)) pkg:generic/a@1')
+            .toBe('Class B, Supplier-declared level (unverified)')
         expect(truncatedText(2000, 2500, true)).toBe('Showing the first 2000 of 2500; download the JSON for the same list.')
         expect(truncatedText(3, 3, false)).toBeNull()
         expect(entriesTruncatedText({ entries: [{}, {}], entriesTotal: 3, entriesTruncated: true }))
@@ -266,7 +268,7 @@ describe('SAFE-77 r2 u1 docs section (F-1, REQ-7705)', () => {
 
     it('quotes the same-level change text and the flag exactly', () => {
         const s = section()
-        expect(s).toContain(`"${CHANGE_TEXTS.DECIDED_AFTER_BASELINE}"`)
+        expect(s).toContain(`"${S.CHANGE_TEXTS.DECIDED_AFTER_BASELINE}"`)
         expect(s).toContain(`"${DECIDED_AFTER_BASELINE_FLAG}"`)
     })
 
@@ -285,6 +287,8 @@ describe('SAFE-78 u12 texts and helpers of sections 3 and 4', () => {
         const exact: Record<string, string> = {
             FINDINGS_TITLE: 'Findings on parts with a declared level',
             DECISIONS_TITLE: 'Open decisions',
+            CONCLUDED_DECISIONS_TITLE: 'Conclusions recorded',
+            NO_OPEN_DECISIONS_TEXT: 'No open decisions.',
             PENDING_LEVELS_TITLE: 'Safety levels waiting for review',
             SUPPLIER_DECLARED_ONLY_TEXT: 'Levels on this part are supplier-declared only (unverified)',
             CONCLUDED_LINE: 'Concluded by {who}, {at}',
@@ -302,24 +306,24 @@ describe('SAFE-78 u12 texts and helpers of sections 3 and 4', () => {
             expect((M as any)[k], k).toBe(v)
             expect(ALL_TEXTS).toContain(v)
         }
-        expect(M.GROUP_TEXTS).toEqual({
+        expect(S.GROUP_TEXTS).toEqual({
             NEEDS_SAFETY_IMPACT_REVIEW: 'Needs a safety impact review',
             INVESTIGATE_FIRST: 'Investigate first',
             CONTEXT: 'Context'
         })
-        expect(M.STATUS_TEXTS).toEqual({
+        expect(S.STATUS_TEXTS).toEqual({
             NO_CONCLUSION: 'No residual risk conclusion recorded',
             RECONFIRMATION_NEEDED: 'Conclusion recorded before the finding last became exploitable: to be confirmed again',
             CONCLUDED: 'Conclusion recorded'
         })
-        expect(M.CONCLUDER_TEXTS).toEqual({
+        expect(S.CONCLUDER_TEXTS).toEqual({
             USER: 'a user (name not recorded)',
             API_KEY: 'an API key',
             AUTOMATED: 'automation',
             UNKNOWN: 'an unknown user'
         })
-        for (const v of [...Object.values(M.GROUP_TEXTS), ...Object.values(M.STATUS_TEXTS), ...Object.values(M.CONCLUDER_TEXTS)]) {
-            expect(ALL_TEXTS).toContain(v)
+        for (const v of [...Object.values(S.GROUP_TEXTS), ...Object.values(S.STATUS_TEXTS), ...Object.values(S.CONCLUDER_TEXTS)]) {
+            expect(S.SERVER_TEXTS).toContain(v)
         }
     })
 
@@ -353,7 +357,7 @@ describe('SAFE-78 u12 texts and helpers of sections 3 and 4', () => {
 
     it('concluded, awareness and scope lines', () => {
         expect(M.concludedLine({ concludedByText: 'Dana', concludedAt: '2026-11-10T09:00:00.000000Z', conclusionDerived: false }))
-            .toBe('Concluded by Dana, 2026-11-10T09:00:00.000000Z')
+            .toBe('Concluded by Dana, 2026-11-10 09:00 UTC')
         expect(M.concludedLine({ concludedByText: 'an API key', concludedAt: 't', conclusionDerived: true }))
             .toBe('Concluded by an API key, t (derived from history)')
         expect(M.concludedLine({ concludedByText: null })).toBeNull()
@@ -372,3 +376,45 @@ describe('SAFE-78 u12 texts and helpers of sections 3 and 4', () => {
     })
 })
 
+describe('one time form (REQ-9801)', () => {
+    it('every line with an instant prints it to the minute in UTC', () => {
+        expect(M.manufacturerClassLine({ scheme: 'IEC_62304', level: 'C', declaredAt: '2026-11-28T18:34:18.383629Z' }))
+            .toBe('IEC_62304: C, declared 2026-11-28 18:34 UTC')
+        expect(M.awarenessLine({ awarenessAt: '2026-11-28T18:34:18.383629Z' })).toBe('Awareness date: 2026-11-28 18:34 UTC')
+        expect(M.concludedLine({ concludedByText: 'Dana', concludedAt: '2026-11-28T18:34:18.383629Z', conclusionDerived: true }))
+            .toBe('Concluded by Dana, 2026-11-28 18:34 UTC (derived from history)')
+    })
+
+    it('a value that is not an instant is printed as it is', () => {
+        expect(M.manufacturerClassLine({ scheme: 'X', level: 'C', declaredAt: 'soon' })).toBe('X: C, declared soon')
+        expect(M.concludedLine({ concludedByText: 'Dana', concludedAt: 'soon' })).toBe('Concluded by Dana, soon')
+        expect(M.awarenessLine({ awarenessAt: 'soon' })).toBe('Awareness date: soon')
+        expect(baselineTimeLine(visible({ baselineInstant: 'soon' }))).toBe('Baseline time: when release 1.2.0 was created, soon')
+        expect(baselineTimeLine(visible({ baselineInstant: 'soon', baselineInstantSource: 'PACKAGE_FINALIZED', baselinePackageVersion: 2 })))
+            .toBe('Baseline time: when FDA package version 2 was finalized, soon')
+    })
+})
+
+describe('decision parts, reasons and the server texts (REQ-9804, REQ-9811, REQ-9813)', () => {
+    it('decisionParts keeps the server order in each part', () => {
+        const rows = [{ id: 1, status: 'NO_CONCLUSION' }, { id: 2, status: 'CONCLUDED' }, { id: 3, status: 'RECONFIRMATION_NEEDED' },
+            { id: 4, status: 'CONCLUDED' }]
+        expect(M.decisionParts(rows)).toEqual({ open: [rows[0], rows[2]], concluded: [rows[1], rows[3]] })
+        expect(M.decisionParts(null)).toEqual({ open: [], concluded: [] })
+    })
+
+    it('one phrase per reason the tab knows', () => {
+        expect(Object.keys(M.NOT_COMPARED_REASON_TEXTS)).toEqual([...INCOMPLETE_REASONS])
+    })
+
+    it('the page module holds none of the texts the server sends', () => {
+        for (const name of ['SUPPLIER_DECLARED', 'SELF_DECLARED', 'CHANGE_TEXTS', 'GROUP_TEXTS', 'STATUS_TEXTS', 'CONCLUDER_TEXTS']) {
+            expect(name in M, name).toBe(false)
+            expect(name in S, name).toBe(true)
+        }
+    })
+
+    it('the word check covers the labels of the device picture', () => {
+        for (const t of ['Your class', 'Parts declare (most stringent)']) expect(ALL_TEXTS).toContain(t)
+    })
+})

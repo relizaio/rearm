@@ -7,6 +7,8 @@ import {
     undeclaredCountText
 } from './safetyContextView'
 
+const CARRIED = '; levels carried from a previous package version are not counted'
+
 function V (m: any, n: any, self: any, selfUndeclared: any, over: any = {}) {
     const v: any = { productView: false, inventoryComponentCount: m, undeclaredComponentCount: n, incompleteReasons: [], ...over }
     if (self !== undefined) v.selfComponentCount = self
@@ -16,44 +18,44 @@ function V (m: any, n: any, self: any, selfUndeclared: any, over: any = {}) {
 
 describe('selfCountLabel through undeclaredCountText (SAFE-69 d3)', () => {
     it('x1 one own entry among the undeclared, not a product', () => {
-        expect(undeclaredCountText(V(4, 3, 1, 1))).toBe('3 of 4 components declare no safety level (incl. this release)')
+        expect(undeclaredCountText(V(4, 3, 1, 1))).toBe('3 of 4 components declare no safety level of their own (incl. this release)' + CARRIED)
         expect(selfCountLabel(V(4, 3, 1, 1))).toBe(' (incl. this release)')
     })
 
     it('x1b the worked example 3.3.0: its own entry declares a level, so no label', () => {
-        expect(undeclaredCountText(V(2, 1, 1, 0))).toBe('1 of 2 components declares no safety level')
+        expect(undeclaredCountText(V(2, 1, 1, 0))).toBe('1 of 2 components declares no safety level of its own' + CARRIED)
         expect(undeclaredCountText(V(2, 1, 1, 0, { incompleteReasons: ['INVENTORY_NOT_ANALYSABLE'] })))
-            .toBe('1 of 2 components declares no safety level; ' + NOT_ANALYSABLE_COUNT_QUALIFIER)
+            .toBe('1 of 2 components declares no safety level of its own' + CARRIED + '; ' + NOT_ANALYSABLE_COUNT_QUALIFIER)
     })
 
     it('x2 every own entry among the undeclared: two for this release, one and three for component releases', () => {
-        expect(undeclaredCountText(V(10, 5, 2, 2))).toBe('5 of 10 components declare no safety level (incl. 2 entries for this release)')
+        expect(undeclaredCountText(V(10, 5, 2, 2))).toBe('5 of 10 components declare no safety level of their own (incl. 2 entries for this release)' + CARRIED)
         expect(undeclaredCountText(V(10, 5, 1, 1, { productView: true })))
-            .toBe('5 of 10 components declare no safety level (incl. 1 entry for a component release)')
+            .toBe('5 of 10 components declare no safety level of their own (incl. 1 entry for a component release)' + CARRIED)
         expect(undeclaredCountText(V(10, 5, 3, 3, { productView: true })))
-            .toBe('5 of 10 components declare no safety level (incl. 3 entries for component releases)')
+            .toBe('5 of 10 components declare no safety level of their own (incl. 3 entries for component releases)' + CARRIED)
     })
 
     it('x2b some own entries among the undeclared; none of them gives no label', () => {
         expect(undeclaredCountText(V(10, 5, 2, 1)))
-            .toBe('5 of 10 components declare no safety level (incl. 1 of the 2 entries for this release)')
+            .toBe('5 of 10 components declare no safety level of their own (incl. 1 of the 2 entries for this release)' + CARRIED)
         expect(undeclaredCountText(V(10, 5, 3, 1, { productView: true })))
-            .toBe('5 of 10 components declare no safety level (incl. 1 of the 3 entries for component releases)')
+            .toBe('5 of 10 components declare no safety level of their own (incl. 1 of the 3 entries for component releases)' + CARRIED)
         expect(undeclaredCountText(V(10, 5, 3, 2, { productView: true })))
-            .toBe('5 of 10 components declare no safety level (incl. 2 of the 3 entries for component releases)')
-        expect(undeclaredCountText(V(10, 5, 2, 0))).toBe('5 of 10 components declare no safety level')
-        expect(undeclaredCountText(V(10, 5, 1, 0, { productView: true }))).toBe('5 of 10 components declare no safety level')
-        expect(undeclaredCountText(V(10, 5, 3, 0, { productView: true }))).toBe('5 of 10 components declare no safety level')
+            .toBe('5 of 10 components declare no safety level of their own (incl. 2 of the 3 entries for component releases)' + CARRIED)
+        expect(undeclaredCountText(V(10, 5, 2, 0))).toBe('5 of 10 components declare no safety level of their own' + CARRIED)
+        expect(undeclaredCountText(V(10, 5, 1, 0, { productView: true }))).toBe('5 of 10 components declare no safety level of their own' + CARRIED)
+        expect(undeclaredCountText(V(10, 5, 3, 0, { productView: true }))).toBe('5 of 10 components declare no safety level of their own' + CARRIED)
     })
 
     it('x3 the label comes before the not-analysable qualifier', () => {
         expect(undeclaredCountText(V(10, 5, 2, 2, { productView: true, incompleteReasons: ['INVENTORY_NOT_ANALYSABLE'] })))
-            .toBe('5 of 10 components declare no safety level (incl. 2 entries for component releases); packages listed only'
+            .toBe('5 of 10 components declare no safety level of their own (incl. 2 entries for component releases)' + CARRIED + '; packages listed only'
                 + ' in a BOM document that could not be analysed are not counted')
     })
 
     it('x4 no label for a self count that is 0, missing or not a finite number', () => {
-        const base = '3 of 4 components declare no safety level'
+        const base = '3 of 4 components declare no safety level of their own' + CARRIED
         for (const self of [0, null, undefined, NaN, Infinity, '1', -1]) {
             expect(undeclaredCountText(V(4, 3, self, 1)), String(self)).toBe(base)
         }
@@ -61,16 +63,16 @@ describe('selfCountLabel through undeclaredCountText (SAFE-69 d3)', () => {
 
     it('x5 no line without packages; one of one with the label', () => {
         expect(undeclaredCountText(V(0, 0, 1, 1))).toBeNull()
-        expect(undeclaredCountText(V(1, 1, 1, 1))).toBe('1 of 1 component declares no safety level (incl. this release)')
+        expect(undeclaredCountText(V(1, 1, 1, 1))).toBe('1 of 1 component declares no safety level of its own (incl. this release)' + CARRIED)
     })
 
     it('x10 no label for an undeclared self count that is missing, not a number or out of range', () => {
-        const base = '3 of 4 components declare no safety level'
+        const base = '3 of 4 components declare no safety level of their own' + CARRIED
         for (const u of [null, undefined, NaN, '1', -1, 2]) {
             expect(undeclaredCountText(V(4, 3, 1, u)), String(u)).toBe(base)
         }
-        expect(undeclaredCountText(V(3, 0, 1, 1))).toBe('0 of 3 components declare no safety level')
-        expect(undeclaredCountText(V(1, 1, 2, 1))).toBe('1 of 1 component declares no safety level')
+        expect(undeclaredCountText(V(3, 0, 1, 1))).toBe('0 of 3 components declare no safety level of their own')
+        expect(undeclaredCountText(V(1, 1, 2, 1))).toBe('1 of 1 component declares no safety level of its own' + CARRIED)
     })
 })
 

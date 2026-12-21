@@ -1,9 +1,12 @@
 // The Safety impact report page (ReARM Pro): its fixed texts, the
 // edition gate of the page and of the link on the Safety tab, and the pure helpers the page renders
-// with. The backend holds the same texts; the report lists and groups, it never
-// concludes.
+// with. The texts of the rows themselves (who declared a level, the change, group and status texts) come
+// with the report. The report lists and groups, it never concludes.
 import { isProEdition } from './editionCapabilities'
-import { shownBanners } from './safetyContextView'
+import { CLASS_COLUMN_PARTS, CLASS_COLUMN_YOURS } from './componentSafetyClass'
+import { documentInstantText } from '@/utils/fdaLabels'
+import { INCOMPLETE_REASONS, shownBanners } from './safetyContextView'
+import type { IncompleteReason } from './safetyContextView'
 import { ANALYSIS_JUSTIFICATION_OPTIONS, ANALYSIS_STATE_OPTIONS } from '@/constants/vulnAnalysis'
 
 export const TITLE = 'Safety impact report'
@@ -11,8 +14,6 @@ export const RECORD_NOTE = 'Record of review prepared in ReARM. It lists the saf
     + ' changed since its baseline, the findings on parts with a declared level and the decisions recorded on them, with'
     + ' the names of the people who recorded them. It draws no conclusion: the decision of record is in your risk'
     + ' management file.'
-export const SUPPLIER_DECLARED = 'Supplier-declared level (unverified)'
-export const SELF_DECLARED = 'Self-declared level (imported, unverified)'
 export const BASELINE_FDA_PACKAGE = 'Compared with release {version}, the latest earlier release with a finalized FDA'
     + ' package (version {n})'
 export const BASELINE_PREVIOUS = 'Compared with release {version}, the previous release on this branch'
@@ -27,19 +28,6 @@ export const BASELINE_LIVE_TEXT = 'Both releases are resolved with the levels re
 export const BASELINE_INSTANT_PACKAGE = 'Baseline time: when FDA package version {n} was finalized, {instant}'
 export const BASELINE_INSTANT_RELEASE = 'Baseline time: when release {version} was created, {instant}'
 export const BASELINE_INSTANT_UNKNOWN = 'Baseline time unknown: every compared level is listed'
-
-/** The fixed text of each change, as the server sends it in changeText. */
-export const CHANGE_TEXTS: Record<string, string> = {
-    ADDED: 'Level added',
-    REMOVED: 'Level removed',
-    RAISED: 'Level raised',
-    LOWERED: 'Level lowered',
-    LEVEL_CHANGED: 'Level changed (not comparable by rank)',
-    DECLARER_CHANGED: 'Declared by a different issuer',
-    PACKAGE_VERSION_CHANGED: 'Other package version, same level',
-    DECIDED_AFTER_BASELINE: 'Same level on both sides, but the baseline release\'s level was recorded after the'
-        + ' baseline: the level at the baseline is not known'
-}
 
 export const DECIDED_AFTER_BASELINE_FLAG = 'Baseline level recorded after the baseline'
 /** The asset and blueprint lines of a change row's Package cell, when the row's ref is set. */
@@ -77,29 +65,12 @@ export const DOWNLOAD_LOGGED_TEXT = 'Each download is recorded in the organizati
 /** Sections 3 and 4: the findings on parts with a declared level and the decisions recorded on them. */
 export const FINDINGS_TITLE = 'Findings on parts with a declared level'
 export const DECISIONS_TITLE = 'Open decisions'
+export const CONCLUDED_DECISIONS_TITLE = 'Conclusions recorded'
+export const NO_OPEN_DECISIONS_TEXT = 'No open decisions.'
 export const PENDING_LEVELS_TITLE = 'Safety levels waiting for review'
-/** The fixed text of each finding group, as the server sends it in groupText. A sort, never a conclusion. */
-export const GROUP_TEXTS: Record<string, string> = {
-    NEEDS_SAFETY_IMPACT_REVIEW: 'Needs a safety impact review',
-    INVESTIGATE_FIRST: 'Investigate first',
-    CONTEXT: 'Context'
-}
 export const SUPPLIER_DECLARED_ONLY_TEXT = 'Levels on this part are supplier-declared only (unverified)'
-/** The fixed text of each decision status, as the server sends it in statusText. */
-export const STATUS_TEXTS: Record<string, string> = {
-    NO_CONCLUSION: 'No residual risk conclusion recorded',
-    RECONFIRMATION_NEEDED: 'Conclusion recorded before the finding last became exploitable: to be confirmed again',
-    CONCLUDED: 'Conclusion recorded'
-}
 export const CONCLUDED_LINE = 'Concluded by {who}, {at}'
 export const DERIVED_SUFFIX = ' (derived from history)'
-/** Who concluded, when no name is stored, as the server sends it in concludedByText. */
-export const CONCLUDER_TEXTS: Record<string, string> = {
-    USER: 'a user (name not recorded)',
-    API_KEY: 'an API key',
-    AUTOMATED: 'automation',
-    UNKNOWN: 'an unknown user'
-}
 export const SOURCE_STATE_LINE = 'Source analysis: {state}'
 export const AWARENESS_LINE = 'Awareness date: {at}'
 export const RECORD_SCOPE_LINE = 'Recorded at {scope} level'
@@ -139,8 +110,8 @@ export function baselineSentence (changes: any): string {
 
 /** The baseline time line; only rendered when the baseline was compared. */
 export function baselineTimeLine (changes: any): string {
-    const instant = changes?.baselineInstant
-    if (!instant) return BASELINE_INSTANT_UNKNOWN
+    if (!changes?.baselineInstant) return BASELINE_INSTANT_UNKNOWN
+    const instant = documentInstantText(changes.baselineInstant, true)
     if (changes?.baselineInstantSource === 'PACKAGE_FINALIZED') {
         return fill(BASELINE_INSTANT_PACKAGE, { n: changes?.baselinePackageVersion, instant })
     }
@@ -168,9 +139,9 @@ export function changeGroups (rows: any[] | null | undefined): { changeText: str
     return groups
 }
 
-/** One entry of a change row's side: "level (declarer) purl". */
+/** The first line of an entry of a change row's side: "level, who declared it"; its purl is on its own line. */
 export function entryLine (e: any): string {
-    return `${e?.level ?? ''} (${e?.declarerText ?? ''}) ${e?.purl ?? ''}`
+    return `${e?.level ?? ''}, ${e?.declarerText ?? ''}`
 }
 
 /** The truncation line under a capped table, or null when nothing was cut. */
@@ -186,7 +157,7 @@ export function entriesTruncatedText (side: any): string | null {
 
 /** One line per current manufacturer class: "<scheme>: <level>, declared <declaredAt>". */
 export function manufacturerClassLine (c: any): string {
-    return c?.declaredAt ? `${c.scheme}: ${c.level}, declared ${c.declaredAt}` : `${c?.scheme}: ${c?.level}`
+    return c?.declaredAt ? `${c.scheme}: ${c.level}, declared ${documentInstantText(c.declaredAt, true)}` : `${c?.scheme}: ${c?.level}`
 }
 
 /**
@@ -280,16 +251,23 @@ export function hiddenFindingsText (findings: any): string | null {
     return typeof n === 'number' && n > 0 ? fill(HIDDEN_FINDINGS_TEXT, { n }) : null
 }
 
+/** The decision rows of section 4: those still open (no conclusion, or to be confirmed again) and those concluded, each
+ *  in the server order. */
+export function decisionParts (rows: any[] | null | undefined): { open: any[], concluded: any[] } {
+    const all = rows || []
+    return { open: all.filter(r => r?.status !== 'CONCLUDED'), concluded: all.filter(r => r?.status === 'CONCLUDED') }
+}
+
 /** "Concluded by {who}, {at}", with the derived suffix when the stamp was derived; null without a conclusion. */
 export function concludedLine (decision: any): string | null {
     if (!decision?.concludedByText) return null
-    const line = fill(CONCLUDED_LINE, { who: decision.concludedByText, at: decision.concludedAt })
+    const line = fill(CONCLUDED_LINE, { who: decision.concludedByText, at: documentInstantText(decision.concludedAt, true) })
     return decision.conclusionDerived === true ? line + DERIVED_SUFFIX : line
 }
 
 /** The awareness date line, or null when the decision has none. */
 export function awarenessLine (decision: any): string | null {
-    return decision?.awarenessAt ? fill(AWARENESS_LINE, { at: decision.awarenessAt }) : null
+    return decision?.awarenessAt ? fill(AWARENESS_LINE, { at: documentInstantText(decision.awarenessAt, true) }) : null
 }
 
 /** The record scope line, the scope lower-cased, or null without a record. */
@@ -317,34 +295,32 @@ export function showDecidedAfterFlag (row: any): boolean {
     return row?.decidedAfterBaseline === true && row?.change !== 'ADDED' && row?.change !== 'DECIDED_AFTER_BASELINE'
 }
 
-/** One phrase per reason a component was not compared, in the enum order of the reasons. */
-export const NOT_COMPARED_REASON_TEXTS: Record<string, string> = {
+/** One phrase per reason a component was not compared; the line lists them in the order of INCOMPLETE_REASONS. */
+export const NOT_COMPARED_REASON_TEXTS: Record<IncompleteReason, string> = {
     HIDDEN_RELEASES: 'a component release is not visible to you',
     CONSTITUENT_CAP: 'a release was not evaluated (more releases than are evaluated per view)',
     INVENTORY_PENDING: 'the SBOM of a release is still being processed',
     INVENTORY_NOT_ANALYSABLE: 'the SBOM of a release includes a BOM document that could not be analysed',
     READ_CAP: 'a release has more levels than can be listed'
 }
-const NOT_COMPARED_REASON_ORDER = ['HIDDEN_RELEASES', 'CONSTITUENT_CAP', 'INVENTORY_PENDING', 'INVENTORY_NOT_ANALYSABLE', 'READ_CAP']
 
 /** The not-compared line, or null when the comparison is complete or not shown. */
 export function notComparedText (changes: any): string | null {
     if (!showComparison(changes) || changes?.changesComplete !== false) return null
     const listed: string[] = changes?.notComparedReasons || []
-    const reasons = NOT_COMPARED_REASON_ORDER.filter(r => listed.includes(r)).map(r => NOT_COMPARED_REASON_TEXTS[r])
+    const reasons = INCOMPLETE_REASONS.filter(r => listed.includes(r)).map(r => NOT_COMPARED_REASON_TEXTS[r])
     return fill(NOT_COMPARED_TEXT, { n: changes?.notComparedComponentCount ?? 0, reasons: reasons.join('; ') })
 }
 
 /** Every fixed string of this module, for the word check of the report's texts. */
 export const ALL_TEXTS: string[] = [
-    TITLE, RECORD_NOTE, SUPPLIER_DECLARED, SELF_DECLARED, BASELINE_FDA_PACKAGE, BASELINE_PREVIOUS, BASELINE_NONE,
+    TITLE, RECORD_NOTE, BASELINE_FDA_PACKAGE, BASELINE_PREVIOUS, BASELINE_NONE,
     BASELINE_NONE_CANCELLED, BASELINE_NOT_VISIBLE, BASELINE_LIVE_TEXT, BASELINE_INSTANT_PACKAGE, BASELINE_INSTANT_RELEASE,
-    BASELINE_INSTANT_UNKNOWN, ...Object.values(CHANGE_TEXTS), DECIDED_AFTER_BASELINE_FLAG, NOT_COMPARED_TEXT,
+    BASELINE_INSTANT_UNKNOWN, DECIDED_AFTER_BASELINE_FLAG, NOT_COMPARED_TEXT,
     NO_CHANGES_TEXT, UNCHANGED_TEXT, NO_LEVELS_TEXT, NOT_AVAILABLE_TEXT, PENDING_TEXT, TRUNCATED_TEXT,
-    ENTRIES_TRUNCATED_TEXT, MANUFACTURER_NOT_VISIBLE, DEVICE_PICTURE_TITLE, CHANGES_TITLE, DOWNLOAD_JSON_TEXT,
+    ENTRIES_TRUNCATED_TEXT, MANUFACTURER_NOT_VISIBLE, CLASS_COLUMN_YOURS, CLASS_COLUMN_PARTS, DEVICE_PICTURE_TITLE, CHANGES_TITLE, DOWNLOAD_JSON_TEXT,
     ...Object.values(NOT_COMPARED_REASON_TEXTS), ASSET_LINE, BLUEPRINT_LINE, INVENTORY_PENDING_BANNER,
-    INVENTORY_NOT_ANALYSABLE_PRODUCT_BANNER, DOWNLOAD_LOGGED_TEXT, FINDINGS_TITLE, DECISIONS_TITLE, PENDING_LEVELS_TITLE,
-    ...Object.values(GROUP_TEXTS), SUPPLIER_DECLARED_ONLY_TEXT, ...Object.values(STATUS_TEXTS), CONCLUDED_LINE,
-    DERIVED_SUFFIX, ...Object.values(CONCLUDER_TEXTS), SOURCE_STATE_LINE, AWARENESS_LINE, RECORD_SCOPE_LINE,
+    INVENTORY_NOT_ANALYSABLE_PRODUCT_BANNER, DOWNLOAD_LOGGED_TEXT, FINDINGS_TITLE, DECISIONS_TITLE, CONCLUDED_DECISIONS_TITLE,
+    NO_OPEN_DECISIONS_TEXT, PENDING_LEVELS_TITLE, SUPPLIER_DECLARED_ONLY_TEXT, CONCLUDED_LINE, DERIVED_SUFFIX, SOURCE_STATE_LINE, AWARENESS_LINE, RECORD_SCOPE_LINE,
     HIDDEN_FINDINGS_TEXT, NO_FINDINGS_TEXT, FINDINGS_NOT_READ_TEXT, NO_PENDING_LEVELS_TEXT
 ]

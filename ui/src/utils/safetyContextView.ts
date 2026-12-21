@@ -3,6 +3,7 @@
 // server withheld (sourceRedacted). Every string is plain text; the component renders it as text.
 
 import { GATE_RULE_LABELS } from '@/graphql/safetyContext'
+import { documentInstantText } from '@/utils/fdaLabels'
 
 /** The server's completeness reasons, in the order the banners are shown. */
 export const INCOMPLETE_REASONS = ['HIDDEN_RELEASES', 'CONSTITUENT_CAP', 'INVENTORY_PENDING', 'INVENTORY_NOT_ANALYSABLE', 'READ_CAP'] as const
@@ -65,6 +66,20 @@ export const OWN_RELEASE_TEXT = 'This release'
 export const UNRANKED_SCHEME_TEXT = 'unranked scheme'
 // The stored key of a custom scheme: "CUSTOM:" plus its name, as the safety context import writes it.
 export const CUSTOM_SCHEME_PREFIX = 'CUSTOM:'
+/** The wording of levels that have no rank in their scheme: alone, and after a ranked level. */
+export const CANNOT_BE_RANKED_TEXT = 'cannot be ranked'
+export const ALSO_CANNOT_BE_RANKED_TEXT = '; also cannot be ranked: '
+
+/** Mirrors the backend IssuerClass. */
+export type IssuerClass = 'SELF' | 'VENDOR' | 'THIRD_PARTY'
+/** The label of each issuer class, as the docs name them. */
+export const ISSUER_CLASS_LABELS: Record<IssuerClass, string> = { SELF: 'Self', VENDOR: 'Vendor', THIRD_PARTY: 'Third party' }
+
+/** The label of an issuer class; a value this UI does not know is shown as it is, a missing one as ''. */
+export function issuerClassLabel (v: string | null | undefined): string {
+    if (v == null) return ''
+    return Object.prototype.hasOwnProperty.call(ISSUER_CLASS_LABELS, v) ? ISSUER_CLASS_LABELS[v as IssuerClass] : v
+}
 
 /** One line of the summary card for one SafetyLevelSummary entry. On a release that is not a product
  *  (productView false) the ranked form leaves out the release count, which is always 1 there. */
@@ -75,13 +90,13 @@ export function summaryLine (s: any, productView: boolean = true): string {
             ? `${s.schemeKey}: ${UNRANKED_SCHEME_TEXT} (${unranked.join(', ')})`
             : `${s.schemeKey}: ${UNRANKED_SCHEME_TEXT}`
     }
-    if (s?.level == null) return `${s?.schemeKey}: cannot be ranked (${unranked.join(', ')})`
+    if (s?.level == null) return `${s?.schemeKey}: ${CANNOT_BE_RANKED_TEXT} (${unranked.join(', ')})`
     const n = s.releaseCount ?? 0
     let line = productView === false
         ? `${s.schemeKey}: ${s.level}`
         : `${s.schemeKey}: ${s.level} (${n} ${n === 1 ? 'release' : 'releases'})`
     if (s.fromCarriedOnly) line += ' - carried from a previous package version'
-    if (unranked.length) line += `; also cannot be ranked: ${unranked.join(', ')}`
+    if (unranked.length) line += ALSO_CANNOT_BE_RANKED_TEXT + unranked.join(', ')
     return line
 }
 
@@ -137,36 +152,41 @@ export function shownBanners (v: any): { reason: IncompleteReason, text: string 
     return v.productView === true ? all : all.filter(b => b.reason === 'INVENTORY_NOT_ANALYSABLE')
 }
 
-const LIVE_VIEW_PREFIX = 'Live view, recomputed on every read; not part of finalized packages; levels accepted after'
+const LIVE_VIEW_PREFIX = 'Live view, recomputed on every read, not a snapshot: levels accepted after this release was created'
+const LIVE_VIEW_SUFFIX = ' are included. Not part of finalized packages.'
 
-/** The note under the info box: the tab is recomputed on every read. The date is the UTC calendar date of the
- *  release's creation instant; a missing or unparseable value gives a fixed text, never the raw value. */
+/** The note under the info box: the tab is recomputed on every read. The time is the release's creation instant, in
+ *  UTC to the minute; with a missing or unparseable value the text names no time, never the raw value. */
 export function liveViewText (createdAt: string | null | undefined): string {
-    const t = createdAt ? new Date(createdAt) : null
-    if (t && !Number.isNaN(t.getTime())) return `${LIVE_VIEW_PREFIX} ${t.toISOString().slice(0, 10)} are included.`
-    return `${LIVE_VIEW_PREFIX} this release was created are included.`
+    const at = documentInstantText(createdAt)
+    return LIVE_VIEW_PREFIX + (at ? ` (${at})` : '') + LIVE_VIEW_SUFFIX
 }
 
+/** Follows the count when some packages are counted: a carried level is listed in the table but is not the package's own. */
+export const CARRIED_COUNT_QUALIFIER = 'levels carried from a previous package version are not counted'
 export const NOT_ANALYSABLE_COUNT_QUALIFIER = 'packages listed only in a BOM document that could not be analysed are not counted'
 
 function isCount (x: unknown): x is number {
     return typeof x === 'number' && Number.isFinite(x)
 }
 
-/** The count line after the banners: how many of the view's packages declare no safety level. Null (no line) unless
- *  the server sent both counts and at least one package; the server sends null counts when they cannot be decided. */
+/** The count line after the banners: how many of the view's packages declare no safety level of their own. Null (no
+ *  line) unless the server sent both counts and at least one package; the server sends null counts when they cannot be
+ *  decided. */
 export function undeclaredCountText (v: any): string | null {
     const m = v?.inventoryComponentCount
     const n = v?.undeclaredComponentCount
     if (!isCount(m) || !isCount(n) || m <= 0) return null
-    let text = `${n} of ${m} ${m === 1 ? 'component' : 'components'} ${n === 1 ? 'declares' : 'declare'} no safety level`
+    let text = `${n} of ${m} ${m === 1 ? 'component' : 'components'} ${n === 1
+        ? 'declares no safety level of its own' : 'declare no safety level of their own'}`
     text += selfCountLabel(v)
+    if (n > 0) text += '; ' + CARRIED_COUNT_QUALIFIER
     if ((v.incompleteReasons || []).includes('INVENTORY_NOT_ANALYSABLE')) text += '; ' + NOT_ANALYSABLE_COUNT_QUALIFIER
     return text
 }
 
 /**
- * The label after "no safety level" naming the release's own SBOM entries among the n undeclared packages
+ * The label after "no safety level of their own" naming the release's own SBOM entries among the n undeclared packages
  * (k = selfComponentCount, u = selfUndeclaredComponentCount). Empty when no own entry is among the n (u = 0), and
  * whenever a count is missing, not a finite number or out of range: a label is left out rather than wrong.
  */
@@ -232,8 +252,8 @@ export function acceptedDetail (r: any): string {
 
 /** The "Issuer" tooltip of a level raised by an override. */
 export function issuerOverrideTooltip (r: any): string {
-    if (r.sourceRedacted) return `Raised from ${r.issuerClassDerived} by an override (not visible to you)`
-    return `Raised from ${r.issuerClassDerived} by ${r.overrideActorName || 'an override'}`
+    if (r.sourceRedacted) return `Raised from ${issuerClassLabel(r.issuerClassDerived)} by an override (not visible to you)`
+    return `Raised from ${issuerClassLabel(r.issuerClassDerived)} by ${r.overrideActorName || 'an override'}`
 }
 
 /** A table row's key: one record can be listed under several constituents and, carried, for several purls. */

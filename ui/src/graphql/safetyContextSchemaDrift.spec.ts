@@ -9,8 +9,8 @@ import { withoutAdditiveFields } from '../utils/graphqlDriftFallback'
  * scripts/validate-graphql.mjs skips it (it cannot resolve `${` from source text; see
  * utils/sbomComponentsSchemaDrift.spec.ts). This is its static validation.
  *
- * Not validated against the CE schema: the CE backend copy lacks the SAFE-56 package counts and the
- * SAFE-69 self counts and own-entry flag until the CE sync copies them over.
+ * Not validated against the CE schema: the CE backend copy lacks the SAFE-69 self counts and own-entry
+ * flag until the CE sync copies them over.
  */
 function errorsAgainst (schema: GraphQLSchema, doc: any): string[] {
     return validate(schema, parse(doc.loc.source.body)).map(e => e.message)

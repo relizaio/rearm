@@ -1153,3 +1153,42 @@ describe('SAFE-72 rejected on another version (v1-v7)', () => {
         expect(w.findComponent(NDataTable).props('scrollX')).toBe(1500)
     })
 })
+
+describe('issuer labels, times and button names (REQ-9806, REQ-9809, REQ-9810)', () => {
+    beforeEach(() => { query.mockReset(); mutate.mockReset(); setWidth(1280) })
+    afterEach(() => { restoreWidth() })
+
+    const cell = (w: any, key: string) => w.findAll(`[data-col-key="${key}"]`)[1]
+
+    it('the Issuer column and the review pane read the labels', async () => {
+        const raised = row({ elevatedByOverride: true, issuerClassEffective: 'VENDOR', issuerClassDerived: 'SELF', overrideActorName: 'Sam Poe' })
+        const w = await mounted([raised])
+        expect(cell(w, 'issuerClassEffective').text()).toBe('Vendor')
+        const pane = (await openAccept(w)).text()
+        expect(pane).toContain('Vendor')
+        expect(pane).toContain('(raised from Self by Sam Poe)')
+        expect(pane).not.toMatch(/VENDOR|SELF/)
+        w.unmount()
+    })
+
+    it('Acted prints the time in UTC, to the minute, or a dash', async () => {
+        const props = { orgUuid: 'org-1', releaseUuid: 'rel-1' }
+        const w = await mounted([row({ proposalStatus: 'ACCEPTED', actedAt: '2026-12-21T08:49:08Z' })], { props })
+        expect(cell(w, 'actedAt').text()).toBe('2026-12-21 08:49 UTC')
+        w.unmount()
+        const w2 = await mounted([row({})], { props })
+        expect(cell(w2, 'actedAt').text()).toBe('-')
+        w2.unmount()
+    })
+
+    it.each(['THIRD_PARTY_STAGE', 'INTRA_ASSET_CONFLICT'])('every action of a pending row (%s) has its title as accessible name', async (gateRule) => {
+        const w = await mounted([row({ gateRule, sourceArtifact: 'art-1', sourceDocumentHash: 'h' })])
+        const buttons = cell(w, 'actions').findAll('button')
+        expect(buttons).toHaveLength(4)
+        for (const b of buttons) {
+            expect(b.attributes('aria-label')).toBeTruthy()
+            expect(b.attributes('aria-label')).toBe(b.attributes('title'))
+        }
+        w.unmount()
+    })
+})

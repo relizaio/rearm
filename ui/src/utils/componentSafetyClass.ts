@@ -1,5 +1,6 @@
 import { isSchemaDriftError, type DriftFallbackClient } from './graphqlDriftFallback'
-import { CUSTOM_SCHEME_PREFIX, UNRANKED_SCHEME_TEXT } from './safetyContextView'
+import { documentInstantText } from './fdaLabels'
+import { ALSO_CANNOT_BE_RANKED_TEXT, CANNOT_BE_RANKED_TEXT, CUSTOM_SCHEME_PREFIX, UNRANKED_SCHEME_TEXT } from './safetyContextView'
 import { COMPONENT_SAFETY_CLASSES } from '../graphql/componentSafetyClass'
 
 /**
@@ -34,8 +35,8 @@ export const PARTS_NONE = 'none accepted; pending levels are not counted'
 export const PARTS_INCOMPLETE_SUFFIX = ' (incomplete: may be higher)'
 export const PARTS_NOT_LOADED = 'not loaded'
 export const PARTS_CARRIED_SUFFIX = ', carried from a previous package version'
-export const PARTS_CANNOT_BE_RANKED = 'cannot be ranked'
-export const PARTS_ALSO_CANNOT_BE_RANKED = '; also cannot be ranked: '
+export const PARTS_CANNOT_BE_RANKED = CANNOT_BE_RANKED_TEXT
+export const PARTS_ALSO_CANNOT_BE_RANKED = ALSO_CANNOT_BE_RANKED_TEXT
 export const PARTS_OWN_ENTRY_SUFFIX = '; for this release itself, not a part'
 
 /** The schemes a class can be declared in, as the select offers them (label, enum value). */
@@ -62,10 +63,9 @@ export function levelOptions (scheme: string | null | undefined): string[] {
     return levels ? [...levels] : []
 }
 
-/** The day of a server instant (UTC, YYYY-MM-DD), or "date unknown". */
+/** A server instant as "yyyy-MM-dd HH:mm UTC", or "date unknown". */
 export function dateOf (s: string | null | undefined): string {
-    const d = new Date(s as any)
-    return s != null && !Number.isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : DATE_UNKNOWN
+    return documentInstantText(s) || DATE_UNKNOWN
 }
 
 /**

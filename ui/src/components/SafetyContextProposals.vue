@@ -73,8 +73,8 @@
                     </n-descriptions-item>
                     <n-descriptions-item label="Why it was staged">{{ stagedReason(current) }}</n-descriptions-item>
                     <n-descriptions-item label="Issuer">
-                        {{ current.issuerClassEffective }}
-                        <span v-if="current.elevatedByOverride"> (raised from {{ current.issuerClassDerived }} by {{ current.overrideActorName || 'an override' }})</span>
+                        {{ issuerClassLabel(current.issuerClassEffective) }}
+                        <span v-if="current.elevatedByOverride"> (raised from {{ issuerClassLabel(current.issuerClassDerived) }} by {{ current.overrideActorName || 'an override' }})</span>
                     </n-descriptions-item>
                     <n-descriptions-item label="Component match">{{ current.matchStatus }}</n-descriptions-item>
                     <n-descriptions-item v-if="current.docSerialNumber" label="Document">
@@ -176,7 +176,10 @@ import Swal from 'sweetalert2'
 import graphqlClient from '@/utils/graphql'
 import commonFunctions from '@/utils/commonFunctions'
 import { graphqlRefusalText } from '@/utils/graphqlErrorText'
-import { LEVEL_CHANGE_HELP, PENDING_HELP, REJECTED_OTHER_VERSION_HELP, WHY_HELP, columnsScrollX } from '@/utils/safetyContextView'
+import { documentInstantText } from '@/utils/fdaLabels'
+import {
+    LEVEL_CHANGE_HELP, PENDING_HELP, REJECTED_OTHER_VERSION_HELP, WHY_HELP, columnsScrollX, issuerClassLabel
+} from '@/utils/safetyContextView'
 import { loadWithSchemaDriftFallback, withoutAdditiveFields } from '@/utils/graphqlDriftFallback'
 import {
     ACCEPT_SAFETY_PROPOSAL, BASELINE_CHANGED_TEXT, COMPARED_WITH_LABELS, DECLARED_NOT_VERIFIED,
@@ -485,7 +488,7 @@ async function doBulkReject () {
 
 // ---- table --------------------------------------------------------------------------------
 function iconButton (title: string, icon: any, type: any, onClick: () => void, disabled = false) {
-    return h(NButton, { size: 'small', type, title, disabled, onClick, style: 'margin-right: 4px;' },
+    return h(NButton, { size: 'small', type, title, 'aria-label': title, disabled, onClick, style: 'margin-right: 4px;' },
         { default: () => h(NIcon, null, { default: () => h(icon) }) })
 }
 
@@ -563,7 +566,7 @@ const columns = computed(() => {
                     : text
             }
         },
-        { title: 'Issuer', key: 'issuerClassEffective', width: 110 }
+        { title: 'Issuer', key: 'issuerClassEffective', width: 110, render: (r: any) => issuerClassLabel(r.issuerClassEffective) }
     ]
     if (!props.releaseUuid) {
         cols.splice(1, 0, {
@@ -602,7 +605,7 @@ const columns = computed(() => {
             title: 'Acted',
             key: 'actedAt',
             width: 120,
-            render: (r: any) => r.actedAt ? new Date(r.actedAt).toLocaleString() : '-'
+            render: (r: any) => documentInstantText(r.actedAt) || '-'
         })
     }
     cols.push({

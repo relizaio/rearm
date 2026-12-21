@@ -81,11 +81,12 @@ import { NAlert, NButton, NCard, NCheckbox, NDataTable, NIcon, NPopover, NSpace,
 import { Code } from '@vicons/tabler'
 import graphqlClient from '@/utils/graphql'
 import { graphqlRefusalText } from '@/utils/graphqlErrorText'
+import { documentInstantText } from '@/utils/fdaLabels'
 import { TITLE as IMPACT_REPORT_TITLE, safetyImpactReportAvailable } from '@/utils/safetyImpactReport'
 import { DECLARED_NOT_VERIFIED, GET_SAFETY_RELEASE_SUMMARY, GET_SAFETY_RELEASE_VIEW, scopeLabel } from '@/graphql/safetyContext'
 import {
     REDACTED_SOURCE_TEXT, SUMMARY_TITLE, UNRANKED_SCHEME_TEXT, acceptedDetail, acceptedWho, columnsScrollX,
-    distinctActiveLevels, emptySummaryText, issuerOverrideTooltip, liveViewText, releaseCellText, rowKey, rulesSentences,
+    distinctActiveLevels, emptySummaryText, issuerClassLabel, issuerOverrideTooltip, liveViewText, releaseCellText, rowKey, rulesSentences,
     showingText, shownBanners, summaryLine, undeclaredCountText
 } from '@/utils/safetyContextView'
 import { renderComponentCell } from './safetyComponentCell'
@@ -273,7 +274,7 @@ const baseColumns = [
         key: 'acceptedVia',
         width: 140,
         render: (r: any) => {
-            const text = `${acceptedWho(r)}${r.acceptedAt ? ', ' + new Date(r.acceptedAt).toLocaleString() : ''}`
+            const text = `${acceptedWho(r)}${r.acceptedAt ? ', ' + documentInstantText(r.acceptedAt) : ''}`
             const detail = acceptedDetail(r)
             return detail ? h(SafetyHelpTip, null, { trigger: () => h('span', {}, text), default: () => detail }) : text
         }
@@ -284,10 +285,10 @@ const baseColumns = [
         width: 110,
         render: (r: any) => r.elevatedByOverride
             ? h(SafetyHelpTip, null, {
-                trigger: () => h('span', {}, `${r.issuerClassEffective} *`),
+                trigger: () => h('span', {}, `${issuerClassLabel(r.issuerClassEffective)} *`),
                 default: () => issuerOverrideTooltip(r)
             })
-            : r.issuerClassEffective
+            : issuerClassLabel(r.issuerClassEffective)
     },
     {
         title: 'Source',
@@ -297,7 +298,7 @@ const baseColumns = [
         render: (r: any) => h('span', {}, [
             r.sourceDeleted && !r.sourceRedacted ? h(NTag, { size: 'small', round: true, style: 'margin-right: 4px;' }, () => 'source archived') : null,
             h(NButton, {
-                size: 'small', title: 'View the imported asset',
+                size: 'small', title: 'View the imported asset', 'aria-label': 'View the imported asset',
                 onClick: () => { sourceUuid.value = r.uuid; sourceOpen.value = true }
             }, { default: () => h(NIcon, null, { default: () => h(Code) }) })
         ])

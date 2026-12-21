@@ -10,6 +10,8 @@ import { NCheckbox, NDataTable, NTooltip } from 'naive-ui'
 import { acceptedDetail, columnsScrollX, issuerOverrideTooltip, rulesSentences } from '@/utils/safetyContextView'
 import { HELP_CONTENT_STYLE } from './safetyHelpStyle'
 
+const CARRIED_NOT_COUNTED = '; levels carried from a previous package version are not counted'
+
 const query = vi.fn()
 vi.mock('@/utils/graphql', () => ({ default: { query } }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ params: {} }), RouterLink: { props: ['to'], template: '<a :href="to"><slot/></a>' } }))
@@ -654,13 +656,13 @@ describe('SAFE-69 count label and summary card states', () => {
     it('w3 the count line names the release itself only when its own entry is among the undeclared', async () => {
         const own = await withView({ inventoryComponentCount: 4, undeclaredComponentCount: 3, selfComponentCount: 1,
             selfUndeclaredComponentCount: 1 })
-        expect(countLine(own)).toBe('3 of 4 components declare no safety level (incl. this release)')
+        expect(countLine(own)).toBe('3 of 4 components declare no safety level of their own (incl. this release)' + CARRIED_NOT_COUNTED)
         const product = await withView({ productView: true, inventoryComponentCount: 4, undeclaredComponentCount: 3,
             selfComponentCount: 1, selfUndeclaredComponentCount: 1 })
-        expect(countLine(product)).toBe('3 of 4 components declare no safety level (incl. 1 entry for a component release)')
+        expect(countLine(product)).toBe('3 of 4 components declare no safety level of their own (incl. 1 entry for a component release)' + CARRIED_NOT_COUNTED)
         const declared = await withView({ inventoryComponentCount: 2, undeclaredComponentCount: 1, selfComponentCount: 1,
             selfUndeclaredComponentCount: 0 })
-        expect(countLine(declared)).toBe('1 of 2 components declares no safety level')
+        expect(countLine(declared)).toBe('1 of 2 components declares no safety level of its own' + CARRIED_NOT_COUNTED)
     })
 
     it('w3b the view query asks for the self counts and the own-entry flag', async () => {
@@ -774,9 +776,10 @@ describe('ReleaseSafetyContext count line, live-view note, unranked scheme', () 
     const comparison = { name: 'SafetyClassComparison', props: ['releaseUuid', 'view'], template: '<div data-testid="safety-class-comparison-stub"></div>' }
     const stubs = { NTooltip: tooltip, Tooltip: tooltip, SafetyContextProposals: true, SafetyContextSourceModal: true,
         SafetyClassComparison: comparison }
-    const LIVE = 'Live view, recomputed on every read; not part of finalized packages; levels accepted after'
-    const FALLBACK = `${LIVE} this release was created are included.`
-    const COUNT = '4 of 12 components declare no safety level'
+    const LIVE = 'Live view, recomputed on every read, not a snapshot: levels accepted after this release was created'
+    const SUFFIX = ' are included. Not part of finalized packages.'
+    const FALLBACK = LIVE + SUFFIX
+    const COUNT = '4 of 12 components declare no safety level of their own' + CARRIED_NOT_COUNTED
     const QUALIFIED = `${COUNT}; packages listed only in a BOM document that could not be analysed are not counted`
 
     beforeEach(() => { query.mockReset() })
@@ -847,7 +850,7 @@ describe('ReleaseSafetyContext count line, live-view note, unranked scheme', () 
 
     it('c3 the live-view note comes right after the not-verified box, once the view has loaded', async () => {
         const w = await withView([row({})], { releaseCreatedAt: '2026-03-04T10:00:00Z' })
-        expect(w.find('[data-testid="safety-live-view"]').text()).toBe(`${LIVE} 2026-03-04 are included.`)
+        expect(w.find('[data-testid="safety-live-view"]').text()).toBe(`${LIVE} (2026-03-04 10:00 UTC)${SUFFIX}`)
         expect(testidsAfterNotVerified(w)[0]).toBe('safety-live-view')
 
         const p = await withView([row({})], { productView: true, releaseCreatedAt: '2026-03-04T10:00:00Z' })
@@ -1017,7 +1020,7 @@ describe('ReleaseSafetyContext help on a tap (SAFE-82 p4, p5, p6)', () => {
             'declared for pkg:generic/acme/pump@1.0.0; no level declared yet for pkg:generic/acme/pump@1.1.0')
         expect(acceptedDetail(ACCEPTED)).toContain('checked against the supplier letter')
         await expectOpenAfterTap([ACCEPTED], () => innerSpan('acceptedVia'), acceptedDetail(ACCEPTED))
-        expect(issuerOverrideTooltip(OVERRIDE)).toBe('Raised from THIRD_PARTY by Sam Poe')
+        expect(issuerOverrideTooltip(OVERRIDE)).toBe('Raised from Third party by Sam Poe')
         await expectOpenAfterTap([OVERRIDE], () => innerSpan('issuerClassEffective'), issuerOverrideTooltip(OVERRIDE))
     })
 
@@ -1044,6 +1047,36 @@ describe('ReleaseSafetyContext help on a tap (SAFE-82 p4, p5, p6)', () => {
         expect(content.getAttribute('style')).toBe(HELP_CONTENT_STYLE)
         expect(content.getAttribute('style')).toContain('max-height: min(50vh, 320px)')
         expect(content.getAttribute('style')).toContain('overflow-y: auto')
+        w.unmount()
+    })
+})
+
+describe('issuer labels, times and button names (REQ-9806, REQ-9809, REQ-9810)', () => {
+    beforeEach(() => { query.mockReset(); setWidth(1280) })
+    afterEach(() => { restoreWidth() })
+
+    // [0] is the header cell.
+    const cells = (w: any, key: string) => w.findAll(`[data-col-key="${key}"]`).slice(1)
+
+    it('the Issuer cell reads the label; a raised one is starred and says from what', async () => {
+        const w = await mounted([row({ uuid: 'a', issuerClassEffective: 'SELF' }), row({ uuid: 'b', issuerClassEffective: 'VENDOR',
+            elevatedByOverride: true, issuerClassDerived: 'SELF', overrideActorName: 'Sam Poe' })])
+        const issuer = cells(w, 'issuerClassEffective')
+        expect(issuer[0].text()).toBe('Self')
+        expect(issuer[1].text()).toContain('Vendor *')
+        expect(issuer[1].text()).toContain('Raised from Self by Sam Poe')
+        w.unmount()
+    })
+
+    it('the Accepted cell prints the time in UTC, to the minute', async () => {
+        const w = await mounted([row({ acceptedVia: 'MANUAL', acceptedByName: 'Jane Roe', acceptedAt: '2026-12-21T08:49:08Z' })])
+        expect(cells(w, 'acceptedVia')[0].text()).toContain('Jane Roe, 2026-12-21 08:49 UTC')
+        w.unmount()
+    })
+
+    it('the Source button has an accessible name', async () => {
+        const w = await mounted([row({})])
+        expect(cells(w, 'sourceArtifact')[0].find('button').attributes('aria-label')).toBe('View the imported asset')
         w.unmount()
     })
 })

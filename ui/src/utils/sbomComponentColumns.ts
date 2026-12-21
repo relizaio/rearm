@@ -5,6 +5,8 @@
 import { isSuppressedAnalysisState } from '@/constants/vulnAnalysis'
 import { ROW_SEVERITIES, severityBucketOf } from './findingUtils'
 import type { RowSeverity } from './findingUtils'
+import { INCOMPLETE_REASONS, issuerClassLabel } from './safetyContextView'
+import type { IncompleteReason } from './safetyContextView'
 import type { SbomFindingsFilter, SbomSafetyFilter } from './sbomComponentsQuery'
 
 export const FINDINGS_COLUMN_TITLE = 'Findings'
@@ -17,6 +19,8 @@ export const SAFETY_UNDECLARED_TEXT = 'undeclared'
 export const SAFETY_PENDING_TEXT = 'level pending review'
 export const SAFETY_NOT_COUNTED_HELP = 'Not counted on the Safety Context tab: the package is only in releases you cannot read, '
     + 'in releases beyond those evaluated or in product releases, or a release that holds it has more levels than can be listed.'
+export const SAFETY_UNDECLARED_WITH_LEVELS_HELP = 'No level of its own in at least one release the Safety Context tab counts; '
+    + 'the levels listed are declared in the other releases that hold it.'
 export const SAFETY_COLUMN_HELP = 'Accepted levels of the package from the Safety Context tab, declared by their issuer and not '
     + 'verified by ReARM. "undeclared": a release that holds the package has no level of its own for it. "-": the tab does not '
     + 'count the package.'
@@ -39,23 +43,22 @@ export const SAFETY_FILTER_OPTIONS: Array<{ label: string, value: SbomSafetyFilt
     { label: 'No safety level declared', value: 'UNDECLARED' }
 ]
 
-/** Mirrors the backend SafetyViewIncompleteReason, in its declaration order. */
-export type SafetyIncompleteReason =
-    'HIDDEN_RELEASES' | 'CONSTITUENT_CAP' | 'INVENTORY_PENDING' | 'INVENTORY_NOT_ANALYSABLE' | 'READ_CAP'
+/** The reasons the tab knows (INCOMPLETE_REASONS). */
+export type SafetyIncompleteReason = IncompleteReason
 
-/** The phrase of each reason, in the enum's order (the order the line lists them in). */
-export const SAFETY_INCOMPLETE_PHRASES: Array<[SafetyIncompleteReason, string]> = [
-    ['HIDDEN_RELEASES', 'some component releases are not visible to you'],
-    ['CONSTITUENT_CAP', 'not every component release was evaluated'],
-    ['INVENTORY_PENDING', 'an SBOM is still being processed'],
-    ['INVENTORY_NOT_ANALYSABLE', 'a BOM document could not be analysed'],
-    ['READ_CAP', 'some releases have more levels than can be listed']
-]
+/** The phrase of each reason; the line lists them in the order of INCOMPLETE_REASONS. */
+export const SAFETY_INCOMPLETE_PHRASES: Record<IncompleteReason, string> = {
+    HIDDEN_RELEASES: 'some component releases are not visible to you',
+    CONSTITUENT_CAP: 'not every component release was evaluated',
+    INVENTORY_PENDING: 'an SBOM is still being processed',
+    INVENTORY_NOT_ANALYSABLE: 'a BOM document could not be analysed',
+    READ_CAP: 'some releases have more levels than can be listed'
+}
 
 /** The line under the toolbar for the page's reasons, or null when no known reason is listed. */
 export function safetyIncompleteText (reasons: string[] | null | undefined): string | null {
     if (!Array.isArray(reasons) || reasons.length === 0) return null
-    const phrases = SAFETY_INCOMPLETE_PHRASES.filter(([r]) => reasons.includes(r)).map(([, p]) => p)
+    const phrases = INCOMPLETE_REASONS.filter(r => reasons.includes(r)).map(r => SAFETY_INCOMPLETE_PHRASES[r])
     return phrases.length ? SAFETY_INCOMPLETE_PREFIX + phrases.join('; ') + '.' : null
 }
 
@@ -128,7 +131,7 @@ function filled (v: string | null | undefined): v is string {
 export function safetyLevelLine (l: SafetyLevel): string {
     const scheme = filled(l.schemeKey) ? l.schemeKey : UNKNOWN_SCHEME_TEXT
     const level = filled(l.level) ? l.level : UNKNOWN_LEVEL_TEXT
-    return filled(l.issuerClass) ? `${scheme}: ${level} (${l.issuerClass})` : `${scheme}: ${level}`
+    return filled(l.issuerClass) ? `${scheme}: ${level} (${issuerClassLabel(l.issuerClass)})` : `${scheme}: ${level}`
 }
 
 function compareText (a: string | null | undefined, b: string | null | undefined): number {
@@ -151,13 +154,15 @@ function compareLevels (a: SafetyLevel, b: SafetyLevel): number {
     return compareText(a.issuerClass, b.issuerClass)
 }
 
-function declaredLines (levels: SafetyLevel[]): string[] {
+/** One line per distinct level, in the order of compareLevels. */
+function levelLines (levels: any): string[] {
+    if (!Array.isArray(levels)) return []
     const lines: string[] = []
-    for (const l of [...levels].sort(compareLevels)) {
+    for (const l of ([...levels] as SafetyLevel[]).sort(compareLevels)) {
         const line = safetyLevelLine(l)
         if (!lines.includes(line)) lines.push(line)
     }
-    return lines.length ? lines : [SAFETY_NOT_SHOWN_TEXT]
+    return lines
 }
 
 /** The Safety cell of a row, by the package's state (the backend's rendering contract). */
@@ -167,13 +172,19 @@ export function safetyCellOf (safety: any): SafetyCell {
     }
     const pending = safety.pending === true
     const state = safety.state as SafetyPackageState
+    const levels = levelLines(safety.levels)
     switch (state) {
         case 'NOT_COUNTED':
             return { kind: 'NOT_COUNTED', lines: [SAFETY_NOT_SHOWN_TEXT], pending, help: SAFETY_NOT_COUNTED_HELP }
         case 'DECLARED':
-            return { kind: 'DECLARED', lines: declaredLines(Array.isArray(safety.levels) ? safety.levels : []), pending, help: null }
+            return { kind: 'DECLARED', lines: levels.length ? levels : [SAFETY_NOT_SHOWN_TEXT], pending, help: null }
         case 'UNDECLARED':
-            return { kind: 'UNDECLARED', lines: [SAFETY_UNDECLARED_TEXT], pending, help: null }
+            return {
+                kind: 'UNDECLARED',
+                lines: [SAFETY_UNDECLARED_TEXT, ...levels],
+                pending,
+                help: levels.length ? SAFETY_UNDECLARED_WITH_LEVELS_HELP : null
+            }
         default: {
             const unknown: never = state
             // A state this UI does not know shows nothing it cannot explain.
