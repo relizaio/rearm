@@ -197,6 +197,8 @@ metadata:
     {{- include "rearm.labels" $ | nindent 4 }}
 spec:
   type: ClusterIP
+  clusterIP: None
+  publishNotReadyAddresses: true
   selector:
     {{- include "rearm.dtrack.podLabels" (dict "ctx" $ "name" $n "role" "api") | nindent 4 }}
   ports:
