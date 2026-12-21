@@ -1,11 +1,12 @@
 import { isSchemaDriftError, type DriftFallbackClient } from './graphqlDriftFallback'
-import { summaryLine } from './safetyContextView'
+import { CUSTOM_SCHEME_PREFIX, UNRANKED_SCHEME_TEXT } from './safetyContextView'
 import { COMPONENT_SAFETY_CLASSES } from '../graphql/componentSafetyClass'
 
 /**
  * The manufacturer-assigned safety class of a component or product: the settings pane's texts and
  * the advisory comparison on a release's Safety tab. The comparison draws no conclusion: it puts the
- * manufacturer's class and the most stringent accepted supplier level of each scheme side by side.
+ * manufacturer's class and the most stringent accepted supplier level of each scheme side by side, one
+ * row per scheme.
  */
 
 export const PANE_TITLE = 'Safety class (manufacturer-assigned)'
@@ -18,15 +19,24 @@ export const UNKNOWN_USER = 'unknown user'
 export const DATE_UNKNOWN = 'date unknown'
 
 export const LIVE_CLASS_TEXT = 'The current class of the component or product this release belongs to, read now: it was not recorded with this release and is not part of finalized packages or exports.'
-export const MANUFACTURER_PREFIX = 'Manufacturer-assigned: '
-export const SUPPLIER_PREFIX = 'Most stringent accepted supplier-declared, '
-export const NOT_COMPARABLE_SUFFIX = '; not comparable: no manufacturer-assigned class in this scheme'
-export const INCOMPLETE_SUFFIX = '; incomplete: the most stringent level of this release may be higher than shown'
-export const NO_SUPPLIER_LEVEL_TEXT = 'No accepted supplier-declared level applies to this release; levels still pending review are not counted.'
-export const NO_SUPPLIER_LEVEL_INCOMPLETE_TEXT = 'No accepted supplier-declared level is shown, but the safety levels of this release are incomplete: some may not be shown. Levels still pending review are not counted.'
-export const SUPPLIER_NOT_LOADED_TEXT = 'Supplier-declared levels are not shown here: the safety levels of this release are not loaded.'
-export const SUPPLIER_PRODUCT_ONLY_TEXT = 'Supplier-declared levels are summarised on product releases only; the levels of this release are in the table on this tab.'
 export const COMPARISON_NOTE = 'Shown side by side only: ReARM draws no conclusion from these values, and levels of different schemes are not comparable. Supplier levels still pending review are not counted.'
+
+/** The comparison table's column titles, the line under it and its rules button. */
+export const CLASS_COLUMN_SCHEME = 'Scheme'
+export const CLASS_COLUMN_YOURS = 'Your class'
+export const CLASS_COLUMN_PARTS = 'Parts declare (most stringent)'
+export const GAP_LINE = 'ReARM shows the gap; your risk file decides.'
+export const COMPARISON_BUTTON = 'About this comparison'
+
+/** The comparison's cell texts. */
+export const CLASS_NONE = 'none declared'
+export const PARTS_NONE = 'none accepted; pending levels are not counted'
+export const PARTS_INCOMPLETE_SUFFIX = ' (incomplete: may be higher)'
+export const PARTS_NOT_LOADED = 'not loaded'
+export const PARTS_CARRIED_SUFFIX = ', carried from a previous package version'
+export const PARTS_CANNOT_BE_RANKED = 'cannot be ranked'
+export const PARTS_ALSO_CANNOT_BE_RANKED = '; also cannot be ranked: '
+export const PARTS_OWN_ENTRY_SUFFIX = '; for this release itself, not a part'
 
 /** The schemes a class can be declared in, as the select offers them (label, enum value). */
 export const SCHEME_OPTIONS: { label: string, value: string }[] = [
@@ -79,37 +89,64 @@ export async function loadComponentSafetyClasses (
     }
 }
 
-function manufacturerLine (c: any): string {
-    return `${MANUFACTURER_PREFIX}${c?.level} (${c?.scheme}), recorded by ${c?.declaredByName || UNKNOWN_USER} on ${dateOf(c?.declaredAt)}`
+/** The tooltip of a class cell: who recorded the class and when. */
+function recordedText (c: any): string {
+    return `recorded by ${c?.declaredByName || UNKNOWN_USER} on ${dateOf(c?.declaredAt)}`
+}
+
+/** The "Parts declare" cell of one summary entry, before the incomplete suffix; none when there is no entry. */
+function partsText (s: any): string {
+    if (!s) return PARTS_NONE
+    const unranked: string[] = s.unrankedLevels || []
+    let text: string
+    if (s.level == null && String(s.schemeKey).startsWith(CUSTOM_SCHEME_PREFIX)) {
+        text = unranked.length ? `${UNRANKED_SCHEME_TEXT} (${unranked.join(', ')})` : UNRANKED_SCHEME_TEXT
+    } else if (s.level == null) {
+        text = `${PARTS_CANNOT_BE_RANKED} (${unranked.join(', ')})`
+    } else {
+        text = String(s.level)
+        if (s.fromCarriedOnly) text += PARTS_CARRIED_SUFFIX
+        if (unranked.length) text += PARTS_ALSO_CANNOT_BE_RANKED + unranked.join(', ')
+    }
+    if (s.fromOwnEntryOnly === true) text += PARTS_OWN_ENTRY_SUFFIX
+    return text
+}
+
+export interface ComparisonRow {
+    scheme: string
+    yours: string
+    yoursDetail: string | null
+    parts: string
 }
 
 /**
- * The comparison's lines: one per manufacturer-assigned class, then the supplier part. No verdict:
- * the supplier lines repeat the tab's summary (`summaryLine`), marked not comparable when the
- * manufacturer has no class in that scheme and incomplete whenever the view is not known complete.
+ * The comparison's rows, one per scheme: the manufacturer-assigned classes in the order given, then the summary's
+ * schemes that no class names, in summary order. No verdict: "Your class" is the class or "none declared"; "Parts
+ * declare" is the most stringent accepted supplier level of the scheme (the tab's summary), marked when it comes only
+ * from the release's own SBOM entry and incomplete whenever the view is not known complete; "not loaded" when the
+ * view is not loaded.
  */
-export function comparisonLines (current: any[] | null | undefined, view: any): string[] {
+export function comparisonRows (current: any[] | null | undefined, view: any): ComparisonRow[] {
     const classes = current || []
-    const lines = classes.map(manufacturerLine)
-    if (view == null) {
-        lines.push(SUPPLIER_NOT_LOADED_TEXT)
-        return lines
-    }
-    if (view.productView !== true) {
-        lines.push(SUPPLIER_PRODUCT_ONLY_TEXT)
-        return lines
-    }
-    const incomplete = view.complete !== true || (view.incompleteReasons || []).length > 0
-    const summary: any[] = view.summary || []
-    if (!summary.length) {
-        lines.push(incomplete ? NO_SUPPLIER_LEVEL_INCOMPLETE_TEXT : NO_SUPPLIER_LEVEL_TEXT)
-        return lines
-    }
-    for (const s of summary) {
-        let line = `${SUPPLIER_PREFIX}${summaryLine(s)}`
-        if (!classes.some((c: any) => c?.scheme === s?.schemeKey)) line += NOT_COMPARABLE_SUFFIX
-        if (incomplete) line += INCOMPLETE_SUFFIX
-        lines.push(line)
-    }
-    return lines
+    const summary: any[] = view?.summary || []
+    const incomplete = view != null && (view.complete !== true || (view.incompleteReasons || []).length > 0)
+    const schemes: string[] = []
+    for (const c of classes) if (!schemes.includes(c?.scheme)) schemes.push(c?.scheme)
+    for (const s of summary) if (!schemes.includes(s?.schemeKey)) schemes.push(s?.schemeKey)
+    return schemes.map((scheme) => {
+        const c = classes.find((x: any) => x?.scheme === scheme)
+        let parts: string
+        if (view == null) {
+            parts = PARTS_NOT_LOADED
+        } else {
+            parts = partsText(summary.find((s: any) => s?.schemeKey === scheme))
+            if (incomplete) parts += PARTS_INCOMPLETE_SUFFIX
+        }
+        return {
+            scheme: String(scheme),
+            yours: c ? String(c.level) : CLASS_NONE,
+            yoursDetail: c ? recordedText(c) : null,
+            parts
+        }
+    })
 }

@@ -33,7 +33,7 @@
             data-testid="safety-context-proposals"
         />
         <n-text depth="3" style="font-size: 12px; display: block; margin-top: 4px;">
-            * Hover the reason for details: a conflicting declaration, an issuer raised or ignored override.
+            * Hover or tap the reason for details: a conflicting declaration, an issuer raised or ignored override.
         </n-text>
         <n-text v-if="truncated" type="warning" style="font-size: 12px;">
             Showing the first {{ PAGE_LIMIT }} proposals; act on these to see the rest.
@@ -89,6 +89,10 @@
                 </n-alert>
                 <n-alert v-if="levelChangeMoved" type="warning" :show-icon="false" data-testid="safety-level-change-moved">
                     When it was uploaded this level compared as {{ current.levelChange }}; against the current level it is now {{ ctx.levelChange }}.
+                </n-alert>
+                <n-alert v-if="rejectedOnOtherVersionText(current)" type="warning" :show-icon="false" class="safety-wrap"
+                    data-testid="safety-accept-rejected-other-version">
+                    {{ rejectedOnOtherVersionText(current) }}
                 </n-alert>
                 <n-alert v-if="current.conflictFlag" type="warning" :show-icon="false">
                     Another declaration for this component and scheme disagrees with this one.
@@ -166,23 +170,25 @@ export default {
 <script lang="ts" setup>
 import { computed, h, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
-import { NAlert, NButton, NDataTable, NDescriptions, NDescriptionsItem, NFormItem, NIcon, NInput, NModal, NRadioButton, NRadioGroup, NSelect, NSpace, NTag, NText, NTooltip } from 'naive-ui'
-import { ArrowBackUp, Check, Code, X } from '@vicons/tabler'
+import { NAlert, NButton, NDataTable, NDescriptions, NDescriptionsItem, NFormItem, NIcon, NInput, NModal, NRadioButton, NRadioGroup, NSelect, NSpace, NTag, NText } from 'naive-ui'
+import { ArrowBackUp, Check, Code, InfoCircle, X } from '@vicons/tabler'
 import Swal from 'sweetalert2'
 import graphqlClient from '@/utils/graphql'
 import commonFunctions from '@/utils/commonFunctions'
 import { graphqlRefusalText } from '@/utils/graphqlErrorText'
-import { columnsScrollX } from '@/utils/safetyContextView'
+import { LEVEL_CHANGE_HELP, PENDING_HELP, REJECTED_OTHER_VERSION_HELP, WHY_HELP, columnsScrollX } from '@/utils/safetyContextView'
+import { loadWithSchemaDriftFallback, withoutAdditiveFields } from '@/utils/graphqlDriftFallback'
 import {
     ACCEPT_SAFETY_PROPOSAL, BASELINE_CHANGED_TEXT, COMPARED_WITH_LABELS, DECLARED_NOT_VERIFIED,
     GET_RELEASE_SBOM_COMPONENT_CHOICES, GET_SAFETY_DECISION_CONTEXT, GET_SAFETY_PROPOSALS, GET_SAFETY_PROPOSALS_BY_RELEASE,
     MAX_BULK_REJECT, MAX_BULK_REJECT_TEXT, REJECT_SAFETY_PROPOSAL, REJECT_SAFETY_PROPOSALS, baselineAcceptedText,
     bulkRejectDocumentText, bulkRejectResultLines, bulkRejectSelectionText, notPendingStatus, proposalStatusText,
-    scopeLabel, sourceReleaseHref, sourceReleaseLabel, stagedReason
+    rejectedOnOtherVersionText, scopeLabel, sourceReleaseHref, sourceReleaseLabel, stagedReason
 } from '@/graphql/safetyContext'
 import SafetyContextSourceModal from './SafetyContextSourceModal.vue'
 import { renderComponentCell } from './safetyComponentCell'
-import { layoutColumns, useTableLayout } from './safetyTableLayout'
+import { COMPONENT_WIDTH_WIDE, layoutColumns, useTableLayout } from './safetyTableLayout'
+import SafetyHelpTip from './SafetyHelpTip.vue'
 
 const props = defineProps<{
     orgUuid?: string
@@ -200,6 +206,8 @@ const loading = ref(false)
 const loadError = ref<string | null>(null)
 const PAGE_LIMIT = 500
 const truncated = computed(() => proposals.value.length >= PAGE_LIMIT)
+const PROPOSALS_CORE = withoutAdditiveFields(GET_SAFETY_PROPOSALS)
+const PROPOSALS_BY_RELEASE_CORE = withoutAdditiveFields(GET_SAFETY_PROPOSALS_BY_RELEASE)
 // Only the latest request may write the list: a slow earlier response must not overwrite a newer tab.
 let requestSeq = 0
 
@@ -208,23 +216,28 @@ async function fetchProposals () {
     const seq = ++requestSeq
     loading.value = true
     try {
+        // SAFE-72: a backend without the note's field serves the core document; the rows show without notes.
         if (props.releaseUuid) {
-            const r = await graphqlClient.query({
-                query: GET_SAFETY_PROPOSALS_BY_RELEASE,
+            const r = await loadWithSchemaDriftFallback(graphqlClient, {
+                fullQuery: GET_SAFETY_PROPOSALS_BY_RELEASE,
+                coreQuery: PROPOSALS_BY_RELEASE_CORE,
                 variables: { org: org.value, release: props.releaseUuid, limit: PAGE_LIMIT },
+                extractPath: (d: any) => d?.getSafetyContextProposalsByRelease,
                 fetchPolicy: 'network-only'
             })
             if (seq === requestSeq) {
-                proposals.value = (r.data as any)?.getSafetyContextProposalsByRelease ?? []
+                proposals.value = r.data ?? []
                 loadError.value = null
             }
         } else {
-            const r = await graphqlClient.query({
-                query: GET_SAFETY_PROPOSALS,
+            const r = await loadWithSchemaDriftFallback(graphqlClient, {
+                fullQuery: GET_SAFETY_PROPOSALS,
+                coreQuery: PROPOSALS_CORE,
                 variables: { org: org.value, status: statusFilter.value, limit: PAGE_LIMIT },
+                extractPath: (d: any) => d?.getSafetyContextProposals,
                 fetchPolicy: 'network-only'
             })
-            if (seq === requestSeq) proposals.value = (r.data as any)?.getSafetyContextProposals ?? []
+            if (seq === requestSeq) proposals.value = r.data ?? []
         }
         if (seq === requestSeq) checked.value = []
     } catch (err: any) {
@@ -479,29 +492,61 @@ function iconButton (title: string, icon: any, type: any, onClick: () => void, d
 const layout = useTableLayout()
 const columns = computed(() => {
     const cols: any[] = [
-        { title: 'Component', key: 'componentPurl', width: 260, render: (r: any) => renderComponentCell(r.componentPurl) },
+        { title: 'Component', key: 'componentPurl', width: COMPONENT_WIDTH_WIDE, render: (r: any) => renderComponentCell(r.componentPurl) },
         { title: 'Asset', key: 'assetRefId', width: 110, ellipsis: { tooltip: true } },
         {
             title: 'Level',
             key: 'levelRaw',
             width: 120,
-            render: (r: any) => h('span', {}, [
-                h('strong', {}, r.levelNormalized || r.levelRaw),
-                h('span', { class: 'text-muted' }, ` (${r.schemeKey})`)
-            ])
+            render: (r: any) => {
+                const level = h('span', {}, [
+                    h('strong', {}, r.levelNormalized || r.levelRaw),
+                    h('span', { class: 'text-muted' }, ` (${r.schemeKey})`)
+                ])
+                const hint = rejectedOnOtherVersionText(r)
+                if (!hint) return level
+                // SAFE-72: inline style, not the scoped safety-wrap class (the data table renders this cell).
+                return [level, h('div', { 'data-testid': 'safety-rejected-other-version',
+                    style: 'font-size: 12px; margin-top: 2px; white-space: normal; word-break: break-word;' }, [
+                    hint, ' ',
+                    h(SafetyHelpTip, null, {
+                        trigger: () => h(NIcon, { size: 14, 'data-testid': 'safety-rejected-other-version-help',
+                            'aria-label': 'About this note', style: 'vertical-align: middle; cursor: help;' },
+                        { default: () => h(InfoCircle) }),
+                        default: () => h('span', { 'data-testid': 'safety-rejected-other-version-help-text' },
+                            REJECTED_OTHER_VERSION_HELP)
+                    })
+                ])]
+            }
         },
         {
             title: 'Change',
             key: 'levelChange',
             width: 140,
-            render: (r: any) => r.levelChange
-                ? h(NTag, { size: 'small', round: true,
+            render: (r: any) => {
+                if (!r.levelChange) return '-'
+                const tag = () => h(NTag, { size: 'small', round: true,
                     type: r.levelChange === 'DOWNGRADE' ? 'error' : r.levelChange === 'UNCOMPARABLE' ? 'warning' : 'default' },
                 () => r.levelChange)
-                : '-'
+                const help = Object.prototype.hasOwnProperty.call(LEVEL_CHANGE_HELP, r.levelChange)
+                    ? LEVEL_CHANGE_HELP[r.levelChange] : null
+                return help
+                    ? h(SafetyHelpTip, null, {
+                        trigger: tag,
+                        default: () => h('span', { 'data-testid': 'safety-change-help' }, help)
+                    })
+                    : tag()
+            }
         },
         {
-            title: 'Why',
+            title: () => h('span', {}, [
+                'Why ',
+                h(SafetyHelpTip, null, {
+                    trigger: () => h(NIcon, { size: 14, 'data-testid': 'safety-why-help', 'aria-label': 'About Why',
+                        style: 'vertical-align: middle; cursor: help;' }, { default: () => h(InfoCircle) }),
+                    default: () => h('span', { 'data-testid': 'safety-why-help-text' }, WHY_HELP)
+                })
+            ]),
             key: 'gateRule',
             width: 140,
             render: (r: any) => {
@@ -514,7 +559,7 @@ const columns = computed(() => {
                 }
                 const text = stagedReason(r)
                 return flags.length
-                    ? h(NTooltip, { trigger: 'hover' }, { trigger: () => h('span', {}, `${text} *`), default: () => flags.join('; ') })
+                    ? h(SafetyHelpTip, null, { trigger: () => h('span', {}, `${text} *`), default: () => flags.join('; ') })
                     : text
             }
         },
@@ -541,9 +586,17 @@ const columns = computed(() => {
             title: 'Status',
             key: 'proposalStatus',
             width: 190,
-            render: (r: any) => h(NTag, { size: 'small', round: true,
-                type: r.proposalStatus === 'ACCEPTED' ? 'success' : r.proposalStatus === 'PENDING' ? 'warning'
-                    : r.proposalStatus === 'REJECTED' ? 'error' : 'default' }, () => proposalStatusText(r))
+            render: (r: any) => {
+                const tag = () => h(NTag, { size: 'small', round: true,
+                    type: r.proposalStatus === 'ACCEPTED' ? 'success' : r.proposalStatus === 'PENDING' ? 'warning'
+                        : r.proposalStatus === 'REJECTED' ? 'error' : 'default' }, () => proposalStatusText(r))
+                return r.proposalStatus === 'PENDING'
+                    ? h(SafetyHelpTip, null, {
+                        trigger: tag,
+                        default: () => h('span', { 'data-testid': 'safety-pending-help' }, PENDING_HELP)
+                    })
+                    : tag()
+            }
         })
         cols.push({
             title: 'Acted',

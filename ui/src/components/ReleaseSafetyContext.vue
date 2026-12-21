@@ -11,19 +11,34 @@
     </n-alert>
     <n-space v-else key="tab" vertical>
         <h3>Safety integrity levels</h3>
+        <div v-if="impactReportLink" key="impact-report-link">
+            <router-link :to="impactReportLink" data-testid="safety-impact-report-link">{{ IMPACT_REPORT_TITLE }}</router-link>
+        </div>
         <n-alert type="info" :show-icon="false" data-testid="safety-context-not-verified">
             <span data-testid="safety-context-not-verified-text">{{ DECLARED_NOT_VERIFIED }}</span>
-            <n-button text type="primary" size="small" style="margin-left: 8px;" data-testid="safety-context-rules-button"
-                :aria-expanded="rulesOpen ? 'true' : 'false'" :aria-controls="rulesId"
-                @click="rulesOpen = !rulesOpen">How levels apply</n-button>
-            <div v-show="rulesOpen" :id="rulesId" data-testid="safety-context-rules" style="margin-top: 6px;">
-                <p v-for="(s, i) in rulesSentences(productView)" :key="i" style="margin: 0 0 6px 0;">{{ s }}</p>
-            </div>
+            <n-popover v-if="layout === 'WIDE'" v-model:show="rulesOpen" trigger="click" placement="bottom-start" :style="RULES_POPOVER_STYLE">
+                <template #trigger>
+                    <n-button text type="primary" size="small" style="margin-left: 8px;" data-testid="safety-context-rules-button"
+                        :aria-expanded="rulesOpen ? 'true' : 'false'" :aria-controls="rulesId">How levels apply</n-button>
+                </template>
+                <div :id="rulesId" data-testid="safety-context-rules">
+                    <p v-for="(s, i) in rulesSentences(productView)" :key="i" style="margin: 0 0 6px 0;">{{ s }}</p>
+                </div>
+            </n-popover>
+            <!-- Narrow window: the rules open inline in the box, so they wrap inside the page (SAFE-69 F-2). -->
+            <template v-else>
+                <n-button text type="primary" size="small" style="margin-left: 8px;" data-testid="safety-context-rules-button"
+                    :aria-expanded="rulesOpen ? 'true' : 'false'" :aria-controls="rulesId"
+                    @click="rulesOpen = !rulesOpen">How levels apply</n-button>
+                <div v-if="rulesOpen" :id="rulesId" data-testid="safety-context-rules" style="margin-top: 6px;">
+                    <p v-for="(s, i) in rulesSentences(productView)" :key="i" style="margin: 0 0 6px 0;">{{ s }}</p>
+                </div>
+            </template>
         </n-alert>
         <n-alert v-if="view" key="live-view" type="info" :show-icon="false" data-testid="safety-live-view">{{ liveViewText(view.releaseCreatedAt) }}</n-alert>
-        <n-card v-if="productView" key="summary" size="small" :title="SUMMARY_TITLE" data-testid="safety-context-summary">
-            <div v-if="!summary.length" data-testid="safety-summary-empty">{{ emptySummaryText(complete) }}</div>
-            <div v-for="s in summary" :key="s.schemeKey" data-testid="safety-summary-line">{{ summaryLine(s) }}</div>
+        <n-card v-if="view && !recordsError" key="summary" size="small" :title="SUMMARY_TITLE" data-testid="safety-context-summary">
+            <div v-if="!summary.length" data-testid="safety-summary-empty">{{ emptySummaryText(complete, productView) }}</div>
+            <div v-for="s in summary" :key="s.schemeKey" data-testid="safety-summary-line">{{ summaryLine(s, productView) }}</div>
         </n-card>
         <n-space v-if="viewBanners.length" key="banners" vertical data-testid="safety-context-banners">
             <n-alert v-for="b in viewBanners" :key="b.reason" type="warning" :data-testid="`safety-banner-${b.reason}`">
@@ -61,10 +76,12 @@ export default {
 <script lang="ts" setup>
 import { computed, h, onMounted, ref, useId, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { NAlert, NButton, NCard, NCheckbox, NDataTable, NIcon, NSpace, NSpin, NTag, NTooltip } from 'naive-ui'
+import { useStore } from 'vuex'
+import { NAlert, NButton, NCard, NCheckbox, NDataTable, NIcon, NPopover, NSpace, NSpin, NTag } from 'naive-ui'
 import { Code } from '@vicons/tabler'
 import graphqlClient from '@/utils/graphql'
 import { graphqlRefusalText } from '@/utils/graphqlErrorText'
+import { TITLE as IMPACT_REPORT_TITLE, safetyImpactReportAvailable } from '@/utils/safetyImpactReport'
 import { DECLARED_NOT_VERIFIED, GET_SAFETY_RELEASE_SUMMARY, GET_SAFETY_RELEASE_VIEW, scopeLabel } from '@/graphql/safetyContext'
 import {
     REDACTED_SOURCE_TEXT, SUMMARY_TITLE, UNRANKED_SCHEME_TEXT, acceptedDetail, acceptedWho, columnsScrollX,
@@ -72,13 +89,16 @@ import {
     showingText, shownBanners, summaryLine, undeclaredCountText
 } from '@/utils/safetyContextView'
 import { renderComponentCell } from './safetyComponentCell'
-import { layoutColumns, useTableLayout } from './safetyTableLayout'
+import { COMPONENT_WIDTH_WIDE, layoutColumns, useTableLayout } from './safetyTableLayout'
+import { RULES_POPOVER_STYLE } from './safetyHelpStyle'
 import SafetyContextProposals from './SafetyContextProposals.vue'
 import SafetyContextSourceModal from './SafetyContextSourceModal.vue'
 import SafetyClassComparison from './SafetyClassComparison.vue'
+import SafetyHelpTip from './SafetyHelpTip.vue'
 
 const props = defineProps<{ orgUuid: string, releaseUuid: string }>()
 const emit = defineEmits(['changed'])
+const store = useStore()
 
 const view = ref<any>(null)
 const records = computed<any[]>(() => view.value?.rows ?? [])
@@ -93,7 +113,8 @@ const loading = ref(false)
 const includeSuperseded = ref(false)
 const sourceOpen = ref(false)
 const sourceUuid = ref<string | null>(null)
-// The info box rules, shown on demand under its one line; closed on every mount.
+// The info box rules, shown on demand in a popover beside its one line (inline below it on a narrow window);
+// closed on every mount.
 const rulesOpen = ref(false)
 const rulesId = useId()
 
@@ -105,6 +126,11 @@ const summaryLoading = ref(true)
 const summaryError = ref<string | null>(null)
 const canRead = ref(false)
 let summarySeq = 0
+
+// The Safety impact report (ReARM Pro): linked only where the edition has it and the caller may read the tab.
+const impactReportLink = computed(() => canRead.value && safetyImpactReportAvailable(store.getters.myuser?.installationType)
+    ? { name: 'SafetyImpactReport', params: { releaseUuid: props.releaseUuid }, query: { org: props.orgUuid } }
+    : null)
 
 async function fetchSummary () {
     if (!props.orgUuid || !props.releaseUuid) return
@@ -185,7 +211,7 @@ const releaseColumn = {
 }
 
 const baseColumns = [
-    { title: 'Component', key: 'componentPurl', width: 260, render: (r: any) => renderComponentCell(r.componentPurl) },
+    { title: 'Component', key: 'componentPurl', width: COMPONENT_WIDTH_WIDE, render: (r: any) => renderComponentCell(r.componentPurl) },
     { title: 'Asset', key: 'assetRefId', width: 110, ellipsis: { tooltip: true } },
     { title: 'Scheme', key: 'schemeKey', width: 100, ellipsis: { tooltip: true } },
     {
@@ -226,7 +252,7 @@ const baseColumns = [
                 parts.push(' ', h(NTag, { size: 'small', round: true, 'data-testid': 'safety-unranked-scheme' }, () => UNRANKED_SCHEME_TEXT))
             }
             if (r.carried) {
-                parts.push(' ', h(NTooltip, { trigger: 'hover' }, {
+                parts.push(' ', h(SafetyHelpTip, null, {
                     trigger: () => h(NTag, { size: 'small', round: true, type: 'info', 'data-testid': 'safety-carried' },
                         () => `carried from ${purlVersion(r.componentPurl)}`),
                     default: () => `declared for ${r.componentPurl}; no level declared yet for ${r.shownForPurl}`
@@ -249,7 +275,7 @@ const baseColumns = [
         render: (r: any) => {
             const text = `${acceptedWho(r)}${r.acceptedAt ? ', ' + new Date(r.acceptedAt).toLocaleString() : ''}`
             const detail = acceptedDetail(r)
-            return detail ? h(NTooltip, { trigger: 'hover' }, { trigger: () => h('span', {}, text), default: () => detail }) : text
+            return detail ? h(SafetyHelpTip, null, { trigger: () => h('span', {}, text), default: () => detail }) : text
         }
     },
     {
@@ -257,7 +283,7 @@ const baseColumns = [
         key: 'issuerClassEffective',
         width: 110,
         render: (r: any) => r.elevatedByOverride
-            ? h(NTooltip, { trigger: 'hover' }, {
+            ? h(SafetyHelpTip, null, {
                 trigger: () => h('span', {}, `${r.issuerClassEffective} *`),
                 default: () => issuerOverrideTooltip(r)
             })

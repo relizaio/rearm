@@ -54,7 +54,7 @@ describe('the Gaps view in ReleaseView (FDAW-22)', () => {
 
     it('a gap makes the filter active, and its empty page never claims every component is disclosed', () => {
         expect(code).toMatch(/sbomAppliedFilter\.value !== 'ALL' \|\| !!sbomAppliedSearch\.value \|\| sbomAppliedGap\.value !== null/)
-        expect(code).toMatch(/<template v-if="sbomAppliedGap">\{\{ GAP_EMPTY_LIST_TEXT \}\}<\/template>\s*<template v-else-if="sbomAppliedFilter === 'UNATTESTED'">\s*Every component in this release has a support disclosure\./)
+        expect(code).toMatch(/<template v-if="sbomAppliedGap">\{\{ GAP_EMPTY_LIST_TEXT \}\}<\/template>\s*<template v-else-if="sbomAppliedFilter === 'UNATTESTED' && !sbomPaging\.viewFiltersApplied\.value">\s*Every component in this release has a support disclosure\./)
     })
 
     it('the bulk walk runs under the applied gap and pins it with its label', () => {

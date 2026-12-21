@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
-import { NDataTable } from 'naive-ui'
+import { NDataTable, NTooltip } from 'naive-ui'
 import { columnsScrollX } from '@/utils/safetyContextView'
 
 const query = vi.fn()
@@ -17,6 +17,7 @@ vi.mock('@/utils/graphql', () => ({ default: { query, mutate } }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ params: { orguuid: 'org-1' } }), RouterLink: { props: ['to'], template: '<a :href="to"><slot/></a>' } }))
 vi.mock('sweetalert2', () => ({ default: { fire: vi.fn() } }))
 const { default: Swal } = await import('sweetalert2')
+const { helpShown, helpShownByText, sampleShown, tap } = await import('./safetyHelpTapEvents')
 const { default: Proposals } = await import('./SafetyContextProposals.vue')
 
 // Modals teleport; render them in place when shown.
@@ -118,7 +119,7 @@ describe('SAFE-37 layout', () => {
 
     const PURL = 'pkg:generic/acme/acme-pump-firmware@1.1.0'
     const WIDTHS: Record<string, number> = {
-        componentPurl: 260, releaseUuid: 120, assetRefId: 110, levelRaw: 120, levelChange: 140, gateRule: 140,
+        componentPurl: 360, releaseUuid: 120, assetRefId: 110, levelRaw: 120, levelChange: 140, gateRule: 140,
         issuerClassEffective: 110, proposalStatus: 190, actedAt: 120, actions: 170
     }
 
@@ -151,21 +152,22 @@ describe('SAFE-37 layout', () => {
         for (const c of actionCells) expect(c.classes()).toContain('n-data-table-td--fixed-right')
     }
 
-    it('t6 release mode: Component cell, widths, pinned Actions, scroll-x 1400', async () => {
+    // SAFE-69 p1: the Component column is 360 px wide (was 260), so each scroll-x grew by 100.
+    it('t6 release mode: Component cell, widths, pinned Actions, scroll-x 1500', async () => {
         const w = await mounted([row({ componentPurl: PURL })], { props: { orgUuid: 'org-1', releaseUuid: 'rel-1' } })
         expect(w.findComponent(NDataTable).props('columns')[0].type).toBe('selection')
         checkLayout(w, ['componentPurl', 'assetRefId', 'levelRaw', 'levelChange', 'gateRule', 'issuerClassEffective',
-            'proposalStatus', 'actedAt', 'actions'], 1400)
+            'proposalStatus', 'actedAt', 'actions'], 1500)
     })
 
-    it('t6 inbox PENDING: Component cell, widths, pinned Actions, scroll-x 1210', async () => {
+    it('t6 inbox PENDING: Component cell, widths, pinned Actions, scroll-x 1310', async () => {
         const w = await mounted([row({ componentPurl: PURL })])
         expect(w.findComponent(NDataTable).props('columns')[0].type).toBe('selection')
         checkLayout(w, ['componentPurl', 'releaseUuid', 'assetRefId', 'levelRaw', 'levelChange', 'gateRule',
-            'issuerClassEffective', 'actions'], 1210)
+            'issuerClassEffective', 'actions'], 1310)
     })
 
-    it('t6 inbox ACCEPTED: Component cell, widths, pinned Actions, scroll-x 1480', async () => {
+    it('t6 inbox ACCEPTED: Component cell, widths, pinned Actions, scroll-x 1580', async () => {
         const w = await mounted([row({ componentPurl: PURL })])
         query.mockResolvedValueOnce({ data: { getSafetyContextProposals: [row({ componentPurl: PURL, proposalStatus: 'ACCEPTED' })] } })
         const accepted = w.findAll('input[type="radio"]').find((i: any) => i.attributes('value') === 'ACCEPTED')!
@@ -173,7 +175,7 @@ describe('SAFE-37 layout', () => {
         await flushPromises()
         expect(w.findComponent(NDataTable).props('columns').some((c: any) => c.type === 'selection')).toBe(false)
         checkLayout(w, ['componentPurl', 'releaseUuid', 'assetRefId', 'levelRaw', 'levelChange', 'gateRule',
-            'issuerClassEffective', 'proposalStatus', 'actedAt', 'actions'], 1480)
+            'issuerClassEffective', 'proposalStatus', 'actedAt', 'actions'], 1580)
     })
 })
 
@@ -220,8 +222,8 @@ describe('SAFE-40 phone width', () => {
 
     function expectWidePending (w: any) {
         const cols = columns(w)
-        expect(table(w).props('scrollX')).toBe(1210)
-        expect(cols.find((c: any) => c.key === 'componentPurl').width).toBe(260)
+        expect(table(w).props('scrollX')).toBe(1310)
+        expect(cols.find((c: any) => c.key === 'componentPurl').width).toBe(360)
         expect(cols[cols.length - 1].key).toBe('actions')
         expect(cols[cols.length - 1].fixed).toBe('right')
         const actions = w.findAll('td[data-col-key="actions"]')
@@ -284,6 +286,69 @@ describe('SAFE-40 phone width', () => {
         setWidth(1280)
         await nextTick()
         expectWidePending(w)
+    })
+})
+
+describe('SAFE-69 proposal help (p2-p5)', () => {
+    beforeEach(() => { query.mockReset(); mutate.mockReset(); vi.mocked(Swal.fire).mockClear(); setWidth(1280) })
+    afterEach(() => { restoreWidth() })
+
+    const RELEASE = { props: { orgUuid: 'org-1', releaseUuid: 'rel-1' } }
+    const changeHelp = (w: any) => w.findAll('td[data-col-key="levelChange"]')
+        .map((c: any) => c.find('[data-testid="safety-change-help"]'))
+
+    it('p2 the Change tag carries the help of its value; an unknown value or none has no help', async () => {
+        const w = await mounted([
+            row({ uuid: 'a', levelChange: 'UPGRADE' }), row({ uuid: 'b', levelChange: 'DOWNGRADE' }),
+            row({ uuid: 'c', levelChange: 'SIDEWAYS' }), row({ uuid: 'd', levelChange: null })
+        ], RELEASE)
+        const help = changeHelp(w)
+        expect(help.length).toBe(4)
+        expect(help[0].text()).toBe('Raised: higher than the current level.')
+        expect(help[1].text()).toBe('Lower than the current level: always staged for review; accepting it needs a comment.')
+        expect(help[2].exists()).toBe(false)
+        expect(help[3].exists()).toBe(false)
+        const tags = w.findAll('td[data-col-key="levelChange"]').map((c: any) => c.find('.n-tag'))
+        expect(tags.slice(0, 3).map((t: any) => t.text())).toEqual(['UPGRADE', 'DOWNGRADE', 'SIDEWAYS'])
+        expect(w.findAll('td[data-col-key="levelChange"]')[3].text()).toBe('-')
+    })
+
+    it('p3 a PENDING status carries the pending help; an ACCEPTED one does not', async () => {
+        const w = await mounted([row({ uuid: 'a', proposalStatus: 'PENDING' }), row({ uuid: 'b', proposalStatus: 'ACCEPTED' })],
+            RELEASE)
+        const cells = w.findAll('td[data-col-key="proposalStatus"]')
+        expect(cells[0].find('[data-testid="safety-pending-help"]').text()).toBe('Pending: waiting for a reviewer to accept'
+            + ' or reject it. It does not count on the Safety Context tab until it is accepted.')
+        expect(cells[0].find('.n-tag').text()).toBe('PENDING')
+        expect(cells[1].find('[data-testid="safety-pending-help"]').exists()).toBe(false)
+        expect(cells[1].find('.n-tag').text()).toBe('ACCEPTED')
+    })
+
+    it('p4 the Why header has an info icon with the help', async () => {
+        const w = await mounted([row({})], RELEASE)
+        const header = w.find('th[data-col-key="gateRule"]')
+        expect(header.text()).toContain('Why')
+        expect(header.find('[data-testid="safety-why-help"]').exists()).toBe(true)
+        expect(header.find('[data-testid="safety-why-help-text"]').text()).toBe('Why the level was staged for review (held'
+            + ' until a reviewer accepts or rejects it) or accepted automatically. "Staged by the upload\'s import mode"'
+            + ' means the upload asked for every level to be reviewed.')
+    })
+
+    // SAFE-69 F-1: each help tooltip has the bounded width (safetyHelpStyle.spec.ts h2 checks the bound keeps the
+    // box inside the window), so a long help wraps instead of running off the screen.
+    it('p5 every help tooltip (Change of each value, PENDING, Why) is bounded in width', async () => {
+        const changes = ['NEW', 'UNCHANGED', 'UPGRADE', 'DOWNGRADE', 'UNCOMPARABLE']
+        const w = await mounted([
+            ...changes.map((c, i) => row({ uuid: `c${i}`, levelChange: c, proposalStatus: 'ACCEPTED' })),
+            row({ uuid: 'p', levelChange: null, proposalStatus: 'PENDING' })
+        ], RELEASE)
+        const styleOf = (testid: string) => w.findAllComponents(tooltip)
+            .filter((t: any) => t.find(`[data-testid="${testid}"]`).exists())
+            .map((t: any) => t.attributes('style'))
+        const bounded = 'max-width: min(420px, calc(50vw - 16px)); box-sizing: border-box;'
+        expect(styleOf('safety-change-help')).toEqual(changes.map(() => bounded))
+        expect(styleOf('safety-pending-help')).toEqual([bounded])
+        expect(styleOf('safety-why-help-text')).toEqual([bounded])
     })
 })
 
@@ -722,7 +787,7 @@ describe('SafetyContextProposals Release column, status and hostile values', () 
             row({ uuid: 'c', proposalStatus: 'PENDING', rejectKind: null }),
             row({ uuid: 'd', proposalStatus: 'ACCEPTED', rejectKind: null })
         ], { props: { orgUuid: 'org-1', releaseUuid: 'rel-1' } })
-        const cells = w.findAll('[data-col-key="proposalStatus"]').slice(1).map((c: any) => c.text())
+        const cells = w.findAll('[data-col-key="proposalStatus"]').slice(1).map((c: any) => c.find('.n-tag').text())
         expect(cells).toEqual(['REJECTED (upload undone)', 'REJECTED', 'PENDING', 'ACCEPTED'])
     })
 
@@ -790,5 +855,301 @@ describe('SafetyContextProposals not-analysable BOM note (w4)', () => {
     it('keeps the import-mode text on a staged row carrying the note', async () => {
         const w = await mounted([row({ gateRule: 'SELF_AUTO', notes: ['USER_MODE_STAGE', NOTE], issuerClassEffective: 'SELF' })])
         expect(whyCell(w).text()).toContain("Staged by the upload's import mode")
+    })
+})
+
+// SAFE-82 (F-1 of SAFE-81 report-2): on a phone a tap sends click and then a compatibility mouseleave 20-140 ms
+// later; naive-ui's hover trigger closed the help at once. These mount the real NTooltip and tap the same inner
+// element before and after the fix (the click bubbles to the help's trigger wrapper).
+describe('SAFE-82 proposal help on a tap (p1, p2, p5, p7)', () => {
+    beforeEach(() => {
+        query.mockReset(); mutate.mockReset(); vi.mocked(Swal.fire).mockClear()
+        document.body.innerHTML = ''
+        setWidth(375)
+    })
+    afterEach(() => {
+        vi.useRealTimers()
+        restoreWidth()
+        document.body.innerHTML = ''
+    })
+
+    const RELEASE = { orgUuid: 'org-1', releaseUuid: 'rel-1' }
+    const PENDING_UPGRADE = row({ levelChange: 'UPGRADE', proposalStatus: 'PENDING' })
+    const CONFLICT = row({ conflictFlag: true })
+
+    // As mounted() above, but with the real NTooltip, attached to the document.
+    async function mountedReal (rows: any[]) {
+        query.mockImplementation(({ query: doc }: any) => docName(doc) === 'GetSafetyContextProposalsByRelease'
+            ? Promise.resolve({ data: { getSafetyContextProposalsByRelease: rows } })
+            : Promise.reject(new Error('unexpected query ' + docName(doc))))
+        const w = mount(Proposals, {
+            props: RELEASE,
+            attachTo: document.body,
+            global: { stubs: { NModal: modal, Modal: modal, SafetyContextSourceModal: true } }
+        })
+        await flushPromises()
+        return w
+    }
+
+    // Taps the trigger on a fresh mount, the mouseleave 20 ms and 139 ms later, and samples from 300 ms to 3 s.
+    async function expectOpenAfterTap (rows: any[], trigger: () => Element, shown: () => boolean) {
+        for (const leaveAfter of [20, 139]) {
+            document.body.innerHTML = ''
+            const w = await mountedReal(rows)
+            vi.useFakeTimers()
+            await tap(trigger(), leaveAfter)
+            expect(await sampleShown(shown, 300, 3000, 100)).toEqual(Array(28).fill(true))
+            w.unmount()
+            vi.useRealTimers()
+        }
+    }
+
+    const q = (selector: string) => document.querySelector(selector)!
+    const reasonSpan = () => Array.from(document.querySelectorAll('td[data-col-key="gateRule"] span'))
+        .find(e => !e.querySelector('span') && (e.textContent ?? '').endsWith(' *'))!
+
+    it('p1 a tap on the UPGRADE tag, the PENDING tag and the Why icon keeps their help open', async () => {
+        await expectOpenAfterTap([PENDING_UPGRADE], () => q('td[data-col-key="levelChange"] .n-tag'),
+            () => helpShown('safety-change-help') && q('[data-testid="safety-change-help"]').textContent
+                === 'Raised: higher than the current level.')
+        await expectOpenAfterTap([PENDING_UPGRADE], () => q('td[data-col-key="proposalStatus"] .n-tag'),
+            () => helpShown('safety-pending-help') && (q('[data-testid="safety-pending-help"]').textContent ?? '')
+                .startsWith('Pending: waiting for a reviewer to accept or reject it.'))
+        await expectOpenAfterTap([PENDING_UPGRADE], () => q('[data-testid="safety-why-help"]'),
+            () => helpShown('safety-why-help-text') && (q('[data-testid="safety-why-help-text"]').textContent ?? '')
+                .startsWith('Why the level was staged for review'))
+    })
+
+    it('p2 a tap on a flagged reason keeps its details open', async () => {
+        await expectOpenAfterTap([CONFLICT], reasonSpan, () => helpShownByText('conflicts with another declaration'))
+    })
+
+    it('p5 every help trigger sits in a help wrapper with a manual tooltip', async () => {
+        const w = await mountedReal([PENDING_UPGRADE, row({ uuid: 'p2', conflictFlag: true, levelChange: 'DOWNGRADE' })])
+        const inner = [
+            ...Array.from(document.querySelectorAll('td[data-col-key="levelChange"] .n-tag')),
+            ...Array.from(document.querySelectorAll('td[data-col-key="proposalStatus"] .n-tag')),
+            q('[data-testid="safety-why-help"]'),
+            reasonSpan()
+        ]
+        expect(inner.length).toBe(6)
+        for (const e of inner) expect(e.closest('[data-testid="safety-help-trigger"]')).not.toBeNull()
+        // The data table's own ellipsis tooltips (cut text) are a different mechanism, left as they are.
+        const tooltips = w.findAllComponents(NTooltip).filter((t: any) => t.vm.$parent?.$options?.name !== 'Ellipsis')
+        expect(tooltips.length).toBe(6)
+        expect(document.querySelectorAll('[data-testid="safety-help-trigger"]').length).toBe(6)
+        expect(tooltips.map((t: any) => t.props('trigger'))).toEqual(tooltips.map(() => 'manual'))
+        w.unmount()
+    })
+
+    it('p7 the note under the table says hover or tap', async () => {
+        const w = await mountedReal([CONFLICT])
+        const NOTE = '* Hover or tap the reason for details: a conflicting declaration, an issuer raised or ignored override.'
+        const notes = Array.from(document.querySelectorAll('*'))
+            .filter(e => !e.children.length && (e.textContent ?? '').includes('the reason for details'))
+        expect(notes.map(e => (e.textContent ?? '').trim())).toEqual([NOTE])
+        expect(document.body.textContent).not.toContain('Hover the reason')
+        w.unmount()
+    })
+})
+
+// SAFE-72 (architecture round 4, 4.4 v1-v7): the note on a proposal whose level a reviewer rejected on an
+// earlier version of the same package, in the Level cell and in the accept dialog, and the drift fallback
+// of the two list documents.
+describe('SAFE-72 rejected on another version (v1-v7)', () => {
+    beforeEach(() => {
+        query.mockReset(); mutate.mockReset(); mutate.mockResolvedValue({ data: {} }); vi.mocked(Swal.fire).mockClear()
+        setWidth(1280)
+    })
+    afterEach(() => {
+        vi.useRealTimers()
+        restoreWidth()
+        document.body.innerHTML = ''
+    })
+
+    const RELEASE = { props: { orgUuid: 'org-1', releaseUuid: 'rel-1' } }
+    const hint = (n: number) => ({ version: '3.2.0', level: 'Class C', otherVersionCount: n })
+    const S1 = 'Level Class C was rejected on version 3.2.0.'
+    const S2 = 'Level Class C was rejected on version 3.2.0 and 1 other version.'
+    const S3 = 'Level Class C was rejected on version 3.2.0 and 3 other versions.'
+    const S4 = 'A reviewer rejected this level for an earlier version of the same package, and that rejection still'
+        + ' holds there. It does not change how this version is decided: each package version is reviewed on its own.'
+        + ' Only rejections you can read are counted.'
+    const NOTE = '[data-testid="safety-rejected-other-version"]'
+
+    const levelCells = (w: any) => w.findAll('td[data-col-key="levelRaw"]')
+    // The note's own text: its direct text nodes, without the help tip beside it.
+    const ownText = (el: Element) => Array.from(el.childNodes).filter(n => n.nodeType === 3)
+        .map(n => n.textContent).join('')
+
+    function validationError (field = 'rejectedOnOtherVersion'): any {
+        const message = `Validation error of type FieldUndefined: Field '${field}' is undefined`
+        return Object.assign(new Error(message), { errors: [{ message, extensions: { classification: 'ValidationError' } }] })
+    }
+
+    const bodyOf = (doc: any): string => doc?.loc?.source?.body ?? ''
+
+    // The list documents as a backend without the field answers them: the full one is refused as schema
+    // drift, the core one serves the rows.
+    function driftBackend (rows: any[]) {
+        query.mockImplementation(({ query: doc }: any) => {
+            const name = docName(doc)
+            if (name !== 'GetSafetyContextProposals' && name !== 'GetSafetyContextProposalsByRelease') {
+                return Promise.reject(new Error('unexpected query ' + name))
+            }
+            if (bodyOf(doc).includes('rejectedOnOtherVersion')) return Promise.reject(validationError())
+            return Promise.resolve({ data: name === 'GetSafetyContextProposals'
+                ? { getSafetyContextProposals: rows } : { getSafetyContextProposalsByRelease: rows } })
+        })
+    }
+
+    function mountWith (props: any) {
+        return mount(Proposals, {
+            props,
+            global: { stubs: { NModal: modal, Modal: modal, NTooltip: tooltip, Tooltip: tooltip, SafetyContextSourceModal: true } }
+        })
+    }
+
+    it('v1 the Level cell shows s1, s2 or s3 by the count of other versions, exactly', async () => {
+        const w = await mounted([
+            row({ uuid: 'a', rejectedOnOtherVersion: hint(0) }),
+            row({ uuid: 'b', rejectedOnOtherVersion: hint(1) }),
+            row({ uuid: 'c', rejectedOnOtherVersion: hint(3) })
+        ], RELEASE)
+        const notes = levelCells(w).map((c: any) => c.find(NOTE))
+        expect(notes.length).toBe(3)
+        expect(notes.map((n: any) => ownText(n.element))).toEqual([S1 + ' ', S2 + ' ', S3 + ' '])
+        expect(notes.map((n: any) => n.element.tagName)).toEqual(['DIV', 'DIV', 'DIV'])
+        // The level itself is unchanged before the note.
+        expect(levelCells(w)[0].find('strong').text()).toBe('Class C')
+    })
+
+    it('v2 a row whose field is null or absent has no note', async () => {
+        const absent = row({ uuid: 'b' })
+        delete (absent as any).rejectedOnOtherVersion
+        const w = await mounted([row({ uuid: 'a', rejectedOnOtherVersion: null }), absent], RELEASE)
+        expect(levelCells(w).length).toBe(2)
+        expect(w.find(NOTE).exists()).toBe(false)
+        expect(w.find('[data-testid="safety-rejected-other-version-help"]').exists()).toBe(false)
+        expect(levelCells(w).map((c: any) => c.text())).toEqual(['Class C (IEC-62304)', 'Class C (IEC-62304)'])
+    })
+
+    it('v3 the help icon is labelled "About this note" and opens s4 on a click', async () => {
+        document.body.innerHTML = ''
+        setWidth(375)
+        query.mockImplementation(({ query: doc }: any) => docName(doc) === 'GetSafetyContextProposalsByRelease'
+            ? Promise.resolve({ data: { getSafetyContextProposalsByRelease: [row({ rejectedOnOtherVersion: hint(0) })] } })
+            : Promise.reject(new Error('unexpected query ' + docName(doc))))
+        const w = mount(Proposals, {
+            props: RELEASE.props,
+            attachTo: document.body,
+            global: { stubs: { NModal: modal, Modal: modal, SafetyContextSourceModal: true } }
+        })
+        await flushPromises()
+        const icon = document.querySelector('[data-testid="safety-rejected-other-version-help"]')!
+        expect(icon).not.toBeNull()
+        expect(icon.getAttribute('aria-label')).toBe('About this note')
+        expect(icon.closest('[data-testid="safety-help-trigger"]')).not.toBeNull()
+        expect(helpShown('safety-rejected-other-version-help-text')).toBe(false)
+        vi.useFakeTimers()
+        icon.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }))
+        const open = () => helpShown('safety-rejected-other-version-help-text')
+            && document.querySelector('[data-testid="safety-rejected-other-version-help-text"]')!.textContent === S4
+        expect(await sampleShown(open, 300, 1000, 100)).toEqual(Array(8).fill(true))
+        w.unmount()
+    })
+
+    it('v4 the accept dialog shows s1; the Accept button and comment rule are as without the field', async () => {
+        for (const levelChange of ['UPGRADE', 'DOWNGRADE']) {
+            const states: any[] = []
+            for (const over of [{ rejectedOnOtherVersion: hint(0) }, {}]) {
+                query.mockReset()
+                const w = await mounted([row(over)], { ctx: context({ levelChange }) })
+                const m = await openAccept(w)
+                const alert = m.find('[data-testid="safety-accept-rejected-other-version"]')
+                if ('rejectedOnOtherVersion' in over) expect(alert.text()).toBe(S1)
+                else expect(alert.exists()).toBe(false)
+                states.push({
+                    disabled: modalButton(m, 'Accept').attributes('disabled') !== undefined,
+                    commentLabel: m.findAll('label').map((l: any) => l.text()).find((t: string) => t.startsWith('Comment'))
+                })
+                w.unmount()
+            }
+            expect(states[0]).toEqual(states[1])
+            expect(states[0].disabled).toBe(levelChange === 'DOWNGRADE')
+        }
+    })
+
+    it('v5 a backend without the field: rows render without notes, no error; a transport error still shows', async () => {
+        const rows = [row({ uuid: 'a' }), row({ uuid: 'b', componentPurl: 'pkg:generic/acme/other@2.0.0' })]
+        driftBackend(rows)
+        const inbox = mountWith({})
+        await flushPromises()
+        expect(inbox.text()).toContain('pkg:generic/acme/other@2.0.0')
+        expect(levelCells(inbox).length).toBe(2)
+        expect(inbox.find(NOTE).exists()).toBe(false)
+        expect(Swal.fire).not.toHaveBeenCalled()
+        inbox.unmount()
+
+        driftBackend(rows)
+        const release = mountWith(RELEASE.props)
+        await flushPromises()
+        expect(levelCells(release).length).toBe(2)
+        expect(release.find(NOTE).exists()).toBe(false)
+        expect(release.find('[data-testid="safety-proposals-load-error"]').exists()).toBe(false)
+        expect(Swal.fire).not.toHaveBeenCalled()
+        release.unmount()
+
+        query.mockReset()
+        query.mockRejectedValue(new Error('Failed to fetch'))
+        const failedRelease = mountWith(RELEASE.props)
+        await flushPromises()
+        expect(failedRelease.find('[data-testid="safety-proposals-load-error"]').text())
+            .toContain('Could not load the proposals of this release:')
+        expect(query).toHaveBeenCalledTimes(1)
+        expect(Swal.fire).not.toHaveBeenCalled()
+        failedRelease.unmount()
+
+        query.mockReset()
+        query.mockRejectedValue(new Error('Failed to fetch'))
+        const failedInbox = mountWith({})
+        await flushPromises()
+        expect(query).toHaveBeenCalledTimes(1)
+        expect(Swal.fire).toHaveBeenCalledTimes(1)
+        expect(vi.mocked(Swal.fire).mock.calls[0][0]).toMatchObject({ titleText: 'Error!', icon: 'error' })
+        failedInbox.unmount()
+    })
+
+    it('v6 the core document sent after the refusal has no rejectedOnOtherVersion; the full one has it', async () => {
+        for (const [props, name] of [[{}, 'GetSafetyContextProposals'], [RELEASE.props, 'GetSafetyContextProposalsByRelease']] as const) {
+            query.mockReset()
+            driftBackend([row({})])
+            const w = mountWith(props)
+            await flushPromises()
+            const calls = callsOf(query, name)
+            expect(calls.length).toBe(2)
+            expect(bodyOf(calls[0].query)).toContain('rejectedOnOtherVersion { version level otherVersionCount }')
+            expect(bodyOf(calls[1].query)).not.toContain('rejectedOnOtherVersion')
+            expect(bodyOf(calls[1].query)).toContain('levelNormalized')
+            expect(calls[1].variables).toEqual(calls[0].variables)
+            expect(calls.map((c: any) => c.fetchPolicy)).toEqual(['network-only', 'network-only'])
+            w.unmount()
+        }
+    })
+
+    it('v7 the note wraps (no nowrap) and the Level column stays 120 wide, scroll-x unchanged', async () => {
+        const w = await mounted([row({ rejectedOnOtherVersion: hint(3) })], RELEASE)
+        const note = w.find(NOTE)
+        const style = note.attributes('style') ?? ''
+        expect(style).toContain('white-space: normal')
+        expect(style).toContain('word-break: break-word')
+        expect(style).not.toContain('nowrap')
+        for (let e: Element | null = note.element; e && e.tagName !== 'TD'; e = e.parentElement) {
+            expect(e.getAttribute('style') ?? '').not.toContain('nowrap')
+        }
+        expect(note.find('.n-tag').exists()).toBe(false)
+        const cols: any[] = w.findComponent(NDataTable).props('columns')
+        expect(cols.find((c: any) => c.key === 'levelRaw').width).toBe(120)
+        expect(w.findComponent(NDataTable).props('scrollX')).toBe(1500)
     })
 })
