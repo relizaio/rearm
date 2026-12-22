@@ -4,6 +4,7 @@
 // has a width, and again while the box or the row of tabs still changes, until a person moves the strip. happy-dom
 // lays nothing out and its ResizeObserver never reports, so the observer is a fake driven by hand with the widths of
 // FDAW-412 report-1 (box 0 -> 731 -> 663 at 800 px, row 1637 / 1676).
+// FDAW-423: on the same resizes it also asks naive to re-place the line bar (syncBarPosition), armed or not.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, nextTick, shallowRef } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -60,10 +61,11 @@ async function attached () {
     const t = host()
     const s = strip()
     const scrollToCurrentTab = vi.fn()
-    t.tabs.value = { $el: s.root, scrollToCurrentTab }
+    const syncBarPosition = vi.fn()
+    t.tabs.value = { $el: s.root, scrollToCurrentTab, syncBarPosition }
     await nextTick()
     const ro = FakeResizeObserver.all.find(o => o.observed.includes(s.box)) as FakeResizeObserver
-    return { ...t, ...s, scrollToCurrentTab, ro }
+    return { ...t, ...s, scrollToCurrentTab, syncBarPosition, ro }
 }
 
 describe('useTabsActiveInView (FDAW-362 round 3)', () => {
@@ -205,6 +207,86 @@ describe('useTabsActiveInView (FDAW-362 round 3)', () => {
             expect(ro.observed).toEqual([box, row])
             ro.report(box as Element, 663)
             expect(calls).toBe(1)
+        } finally {
+            w.unmount()
+        }
+    })
+
+    it('FDAW-423: re-places the line bar on every box or row resize once the box has a width', async () => {
+        const t = await attached()
+        t.ro.report(t.box, 0)
+        t.ro.report(t.row, 1676)
+        expect(t.syncBarPosition).not.toHaveBeenCalled()
+        t.ro.report(t.box, 663)
+        expect(t.syncBarPosition).toHaveBeenCalledTimes(1)
+        t.ro.report(t.row, 1739)
+        expect(t.syncBarPosition).toHaveBeenCalledTimes(2)
+        t.ro.report(t.box, 653)
+        expect(t.syncBarPosition).toHaveBeenCalledTimes(3)
+        t.w.unmount()
+    })
+
+    for (const type of TABS_USER_SCROLL_EVENTS) {
+        it(`FDAW-423: after a ${type} in the strip the bar still follows a tab that joins before it, without a scroll`, async () => {
+            const t = await attached()
+            t.ro.report(t.box, 663)
+            expect(t.scrollToCurrentTab).toHaveBeenCalledTimes(1)
+            expect(t.syncBarPosition).toHaveBeenCalledTimes(1)
+            t.tab.dispatchEvent(new Event(type, { bubbles: true }))
+            t.ro.report(t.row, 1739)
+            expect(t.syncBarPosition).toHaveBeenCalledTimes(2)
+            expect(t.scrollToCurrentTab).toHaveBeenCalledTimes(1)
+            t.w.unmount()
+        })
+    }
+
+    it('FDAW-423: a strip whose instance has no syncBarPosition still scrolls', async () => {
+        const t = host()
+        const s = strip()
+        const scrollToCurrentTab = vi.fn()
+        t.tabs.value = { $el: s.root, scrollToCurrentTab }
+        await nextTick()
+        const ro = FakeResizeObserver.all.find(o => o.observed.includes(s.box)) as FakeResizeObserver
+        expect(() => ro.report(s.box, 663)).not.toThrow()
+        expect(scrollToCurrentTab).toHaveBeenCalledTimes(1)
+        t.w.unmount()
+    })
+
+    it('FDAW-423: naive 2.45.3\'s real syncBarPosition copies the active tab\'s offsetLeft into the bar inside the row when the row reports', async () => {
+        // The composable gets the real instance, so naive's own syncBarPosition writes the bar. happy-dom has no layout,
+        // so the Regulatory tab's offsets are defined by hand: 1466 px before Support joins, 1529 px after (FDAW-421, 800 px).
+        const tabs = shallowRef<TabsScrollInst | null>(null)
+        const setTabs = (inst: any) => { tabs.value = inst }
+        const w = mount(defineComponent({
+            setup () {
+                useTabsActiveInView(tabs, shallowRef('regulatory'))
+                return () => h(NTabs, { ref: setTabs, type: 'line', showScrollButton: true, value: 'regulatory' }, () => [
+                    h(NTabPane, { name: 'tea', tab: 'TEA' }, () => h('div', 'T')),
+                    h(NTabPane, { name: 'regulatory', tab: 'Regulatory' }, () => h('div', 'R')),
+                ])
+            },
+        }), { attachTo: document.body })
+        await flushPromises()
+        try {
+            expect(typeof (tabs.value as any).syncBarPosition).toBe('function')
+            const box = ((tabs.value as any).$el as Element).querySelector('.n-tabs-nav .n-tabs-nav-scroll-wrapper .v-x-scroll') as Element
+            const row = box.querySelector('.n-tabs-wrapper') as Element
+            const tab = row.querySelector('.n-tabs-tab[data-name="regulatory"]') as HTMLElement
+            const bar = row.querySelector('.n-tabs-bar') as HTMLElement
+            expect(tab).not.toBeNull()
+            expect(bar).not.toBeNull()
+            let left = 1466
+            Object.defineProperty(tab, 'offsetLeft', { configurable: true, get: () => left })
+            Object.defineProperty(tab, 'offsetWidth', { configurable: true, get: () => 76 })
+            const ro = FakeResizeObserver.all.find(o => o.observed.includes(box)) as FakeResizeObserver
+            ro.report(box, 663)
+            expect(bar.style.left).toBe('1466px')
+            expect(bar.style.maxWidth).toBe('76px')
+            box.dispatchEvent(new Event('wheel', { bubbles: true }))
+            left = 1529
+            expect(bar.style.left).toBe('1466px')
+            ro.report(row, 1739)
+            expect(bar.style.left).toBe('1529px')
         } finally {
             w.unmount()
         }
