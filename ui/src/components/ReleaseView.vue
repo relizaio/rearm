@@ -1585,8 +1585,8 @@
                 </div>
             </n-modal>
             <div v-if="release && release.componentDetails">
-                <n-grid :cols="7">
-                    <n-gi span="4">
+                <n-grid :cols="7" responsive="screen" item-responsive>
+                    <n-gi span="7 s:4">
                         <h3 style="color: #537985; display: inline;">                  
                             <router-link
                                 style="text-decoration: none; color: rgb(39 179 223);"
@@ -1713,7 +1713,7 @@
                             </template>
                         </template>
                     </n-gi>
-                    <n-gi v-if="!isDocumentRound" span="2">
+                    <n-gi v-if="!isDocumentRound" span="7 s:2">
                         <span
                             v-if="showsScanBadge(releaseScanStatus)"
                             :title="releaseScanStatus.title"
@@ -1743,7 +1743,7 @@
                             </Icon>
                         </n-space>
                     </n-gi>
-                    <n-gi span="1">
+                    <n-gi span="7 s:1">
                         <span class="lifecycle" style="float: right; margin-right: 80px;">
                             <n-tag
                                 v-if="updatedRelease.sbomReconcilePending"

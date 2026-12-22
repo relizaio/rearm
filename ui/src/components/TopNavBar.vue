@@ -264,4 +264,19 @@ body {
     padding-left: 7%;
 }
 
+// FDAW-411: below 640 px (naive's `s` screen breakpoint, as the release header uses) the six-column grid is wider
+// than the window and its right end is cut. Wrap the same items as a flex row instead; 640 px and up is unchanged.
+@media (max-width: 639px) {
+    .topNavBar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-start;
+        column-gap: 16px;
+        padding-bottom: 8px;
+    }
+    .horizontalNavIcons {
+        flex: 0 0 145px;
+    }
+}
+
 </style>
