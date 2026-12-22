@@ -267,6 +267,7 @@ A publish is refused, with the reason, when:
 - the release lifecycle is below ASSEMBLED, or below the minimum lifecycle of the TEA publishing settings;
 - the component resolves to no single TEA publishing settings row (a conflict between perspectives), or the row has publishing DISABLED, or one of its named SBOM profiles does not resolve at the component (`PROFILE_NOT_FOUND`) or resolves to a conflict (`PROFILE_CONFLICT`): refused before anything is generated, naming the SBOM profile;
 - the release or its component is archived, or the release has no SBOM to aggregate. A component release of a product that has no SBOM of its own is left out of the product's TEA aggregate and reported in the publish summary as having no SBOM; ReARM's own exports of the product's SBOM keep a placeholder for it;
+- ReARM cannot read or apply the organization's component classifications, so the aggregated SBOM could list components classified Dev (`GENERATION_FAILED`): nothing is published; publish again, and if it fails again contact your ReARM administrator.
 - the caller lacks the Publish Externally (TEA) permission on the release's component. Users and RBAC (FREEFORM or USER) API keys can hold it; organization admins have it implicitly;
 - another publish or hide of the same release is still running, on this or another ReARM instance, after 30 seconds of waiting (five minutes for automatic publication); the act can simply be repeated once it has finished.
 

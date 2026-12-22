@@ -409,6 +409,8 @@ const ceDraftCanary = () => ceFieldOf('DraftBuild', 'diff') && ceFieldOf('Submis
     && ceFieldOf('Release', 'discardedDrafts')
     // FDAW-372: and the diff's summary value changes count
     && ceFieldOf('DraftDiff', 'summaryValuesChangedCount')
+    // FDAW-385: and the build's mark that the component classifications could not be read or applied
+    && ceFieldOf('DraftBuild', 'classificationUnavailable')
 const SUBMISSION_CANARIES: Record<string, () => boolean> = {
     SubmissionsOfComponentGql: ceHeadsCanary,
     SubmissionsOfReleaseGql: ceReleaseHeadsCanary,
