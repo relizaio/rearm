@@ -43,8 +43,8 @@
                             <span title="Operational Policy Violations" class="circle" :style="{ background: constants.ViolationColors.OPERATIONAL, cursor: 'pointer' }" @click="viewDetailedVulnerabilitiesForRelease(marketingRelease.devReleasePointer, '', 'Violation')">{{ marketingRelease.devReleaseDetails.metrics.policyViolationsOperationalTotal }}</span>
                         </n-space>
                     </n-gi>
-                    <n-gi span="7 s:1">
-                        <span class="lifecycle" style="float: right; margin-right: 80px;">
+                    <n-gi span="7 s:7 l:1">
+                        <span class="lifecycle" style="float: right; margin-right: 40px;">
                             <span v-if="isWritable">
                                 <n-dropdown v-if="updatedMarketingRelease.lifecycle" trigger="hover" :options="marketingReleaseLifecyclesOptions" @select="modifyMarketingReleaseLifecycle">
                                     <n-tag type="success">{{ marketingReleaseLifecyclesOptions.find((lo: any) => lo.key === updatedMarketingRelease.lifecycle)?.label }}</n-tag>
@@ -726,7 +726,8 @@ function addTag () {
     padding-top: 15px;
     padding-bottom: 15px;
     display: flex;
-    flex-wrap: nowrap;
+    // FDAW-433: a row that is too narrow for its label and control puts the control on the next line
+    flex-wrap: wrap;
     align-items: center;
     gap: 12px;
     
@@ -763,7 +764,7 @@ function addTag () {
         min-width: 200px;
     }
     span {
-        flex: 1;
+        flex: 1 1 auto;
     }
     .versionIcon {
         flex-shrink: 0;

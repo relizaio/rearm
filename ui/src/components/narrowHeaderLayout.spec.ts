@@ -48,9 +48,15 @@ describe('release page header and top bar at narrow widths (FDAW-411)', () => {
         expect(g.slice(0, g.indexOf('>') + 1)).toBe('<n-grid :cols="7" responsive="screen" item-responsive>')
     })
 
-    it.each(HEADERS)('%s: its three cells take the full row below 640 px and 4, 2 and 1 of 7 from 640 px up', (file) => {
+    // FDAW-433: the marketing dialog's lifecycle cell takes its own row from 640 px to 1279 px, so its tag cannot cover the circles
+    const SPANS: Record<string, string[]> = {
+        './ReleaseView.vue': ['7 s:4', '7 s:2', '7 s:1'],
+        './MarketingReleaseView.vue': ['7 s:4', '7 s:2', '7 s:7 l:1'],
+    }
+
+    it.each(HEADERS)('%s: its three cells take the full row below 640 px, and the spans of SPANS from 640 px up', (file) => {
         const spans = [...headerGrid(file).matchAll(/<n-gi\b[^>]*\sspan="([^"]*)"/g)].map(m => m[1])
-        expect(spans).toEqual(['7 s:4', '7 s:2', '7 s:1'])
+        expect(spans).toEqual(SPANS[file])
     })
 
     it('from 640 px up the top bar is the same grid, and nothing outside the narrow block makes it flex', () => {
