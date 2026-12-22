@@ -127,7 +127,7 @@ describe('visibleAssessmentFields', () => {
 })
 
 describe('FDAW-400: a typed field the state hides', () => {
-    // the parity table of ShownAssessmentFieldsTest (rearm-saas, 4.1): state, discovery method, risk level and controls
+    // the parity table of the backend's ShownAssessmentFieldsTest (4.1): state, discovery method, risk level and controls
     it.each([
         [null, false, false],
         ['IN_TRIAGE', false, false],
@@ -289,7 +289,7 @@ describe('the gate mirror (FDAW-169 T-2)', () => {
         residualRiskRationale: RATIONALE, patchDisposition: 'REGULAR_CYCLE', ...over
     })
 
-    // The parity case table: the same cases, numbered the same, as AssessmentCompletenessTest (rearm-saas)
+    // The parity case table: the same cases, numbered the same, as the backend's AssessmentCompletenessTest
     // theParityCaseTableMatchesTheUiMirror. Change both.
     const cases: Array<[number, string | null, AnalysisAnswers, AssessmentForm, boolean, AssessmentGapCode[]]> = [
         [1, null, A(), form(), false, ['NO_ASSESSMENT']],
@@ -494,7 +494,7 @@ describe('a control in place and an update plan with an Acceptable conclusion (F
         patchDisposition: plan
     })
     const P = 'PLANNED_UPDATE'
-    // the same cases, lettered the same, as AssessmentCompletenessTest (rearm-saas)
+    // the same cases, lettered the same, as the backend's AssessmentCompletenessTest
     // anAcceptableConclusionNeedsAControlInPlaceAndAnUpdatePlan
     const cases: Array<[string, AssessmentForm, AssessmentGapCode[]]> = [
         ['(a)', ex('ACCEPTABLE', 'REGULAR_CYCLE', P), ['CONTROLS_NOT_IN_PLACE']],
