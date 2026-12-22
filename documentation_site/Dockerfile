@@ -10,7 +10,7 @@ COPY ./ .
 # Trust-store probe: the node that ran npm ci refuses the compromised chains.
 RUN node ci/trust-gate/trust-gate.mjs
 RUN echo "918b6977c2c02c18ac35217d111433150c2788143bbb51239025a2eb902820eb  docs/workflows/readiness-rules.md" > /tmp/readiness-rules.sha256 && sha256sum -c /tmp/readiness-rules.sha256
-RUN echo "c4be5ce565e4b0e9f1a46b9ebfb14853292bac21419a6b9f8d28972cf73a1bfc  docs/workflows/regulated-output-changes.md" > /tmp/regulated-output-changes.sha256 && sha256sum -c /tmp/regulated-output-changes.sha256
+RUN echo "723a9bc452e89aa20265214ef11a37a1e936e2ff4fa60891cd99d050260a87b1  docs/workflows/regulated-output-changes.md" > /tmp/regulated-output-changes.sha256 && sha256sum -c /tmp/regulated-output-changes.sha256
 RUN node --test ci/regulated-outputs/regulated-outputs.test.mjs
 RUN node ci/regulated-outputs/regulated-outputs.mjs pages
 RUN npm run docs:build

@@ -65,7 +65,7 @@ export function emptyAssessmentForm (): AssessmentForm {
     }
 }
 
-/** PatchDisposition.effective (rearm-saas): OUT_OF_CYCLE for a Not acceptable conclusion, else the stored plan. */
+/** The backend's PatchDisposition.effective: OUT_OF_CYCLE for a Not acceptable conclusion, else the stored plan. */
 export function effectivePatchDisposition (acceptability: string | null | undefined,
     stored: string | null | undefined): string | null {
     return acceptability === 'NOT_ACCEPTABLE' ? 'OUT_OF_CYCLE' : (stored || null)
@@ -512,13 +512,6 @@ export const CORRECTION_REFERENCE_TEXT = 'Where your organization tracks the cor
     + ' example a CAPA number. It is shown with the day count and does not end it.'
 export const MAX_CORRECTION_REFERENCE_LENGTH = 512
 
-/** A correction/CAPA reference shape: the record's `{ reference, setByName, setAt }` (VulnAnalysisWebDto). */
-export interface CorrectionReferenceRecord {
-    reference: string
-    setByName?: string | null
-    setAt: string
-}
-
 /**
  * The stored correction/CAPA reference of a record, else null: the record's `correctionReference.reference`, or the
  * plain string of a release view's UncontrolledRisk (FDAW-227 3.5).
@@ -574,7 +567,7 @@ export const ASSESSMENT_MISSING_PREFIX_NEUTRAL = 'Still missing for a complete a
 
 /**
  * The requirement table (FDAW-231 3.3): ui/src/constants/assessmentRequirements.json is a byte copy of the file
- * rearm-saas generates from AssessmentRequirements and pins in AssessmentRequirementsTest; never edit it by hand.
+ * the backend generates from AssessmentRequirements and pins in AssessmentRequirementsTest; never edit it by hand.
  */
 export interface AssessmentRequirement {
     gap: string, states: string[], kevOnly: boolean,
@@ -664,7 +657,7 @@ const itemOf = (field: string) => (ASSESSMENT_FIELD_ITEMS as Record<string, { ke
     label: string } | undefined>)[field]
 
 /**
- * Field.presentIn (rearm-saas) on a dialog's values: the same presence tests. The form holds the effective update
+ * The backend's Field.presentIn on a dialog's values: the same presence tests. The form holds the effective update
  * plan (assessmentFormOf). A field id this UI does not know is absent, so its gap stays listed.
  */
 function fieldPresent (field: string, answers: AnalysisAnswers, form: AssessmentForm): boolean {
@@ -700,7 +693,7 @@ function applicableRows (state: string, knownExploited: boolean, table: Assessme
 }
 
 /**
- * AssessmentCompleteness.gapsOf (rearm-saas) for one dialog's values, in the table's gap order; [] = the gate accepts
+ * The backend's AssessmentCompleteness.gapsOf for one dialog's values, in the table's gap order; [] = the gate accepts
  * it. Both sides evaluate the same table (AssessmentRequirements.ROWS). Pass the shownAssessmentForm, so a value typed
  * under a hidden state does not count.
  */
@@ -789,9 +782,6 @@ export const ASSESSMENT_REQUIRED_LEGEND = 'Fields marked * are needed before a r
     + ' finalized. Save is not blocked.'
 /** FDAW-231 3.5: the legend while FDA premarket is not offered to the organization. */
 export const ASSESSMENT_REQUIRED_LEGEND_NEUTRAL = 'Fields marked * complete the assessment. Save is not blocked.'
-export const ASSESSMENT_PAIR_NOTE = ' For Justification and Details, one of the two is enough.'
-export const ASSESSMENT_RESPONSE_NOTE = ' For Responses, Recommendation and Workaround, one of the three is enough.'
-export const ASSESSMENT_KEV_NOTE = ' A known exploited finding needs Details in every state but In triage.'
 export const ASSESSMENT_IN_TRIAGE_NOTE = 'A finding in triage is not assessed for a regulatory package.'
 /** FDAW-231 3.5: the in-triage note while FDA premarket is not offered to the organization. */
 export const ASSESSMENT_IN_TRIAGE_NOTE_NEUTRAL = 'A finding in triage is not yet assessed.'

@@ -23,7 +23,7 @@ const NOT_MARKED = 'draft file fda/Pump-1.2.0-fda-premarket-v2_DRAFT-device-supp
 const PINNED = 'pinned file fda/Pump-1.2.0-fda-premarket-v2-vdr.cdx.json does not match its recorded sha256'
 // every 409 text the server has at rearm-saas 715bf899: PackageZipLayout :92, :95, :105, PinnedArtifactBytes :29;
 // DraftZipContents :44-52, :164, :169, :172, :181 with the six reasons of DraftMark.Refusal :73-78;
-// FDAW-397 (rearm-saas 859e2d58f) added the seventh, FOOTER_TAGS (DraftMark.java :97)
+// FDAW-397 added the seventh, FOOTER_TAGS, in the Pro backend
 const FINAL_TEXTS = ['pinned file fda/Pump-1.2.0-fda-premarket-v2-sbom.cdx.json has no recorded sha256', PINNED,
     'the manifest does not match its recorded sha256', 'a pinned file could not be read from the artifact store']
 const ADVICE = '. ReARM marks only the HTML it generates and never delivers such a file of a draft unmarked. Rebuild the draft and download again;'

@@ -2,8 +2,8 @@
     <div>
         <div class="row">
             <div v-if="marketingRelease && marketingRelease.orgDetails">
-                <n-grid :cols="7">
-                    <n-gi span="4">
+                <n-grid :cols="7" responsive="screen" item-responsive>
+                    <n-gi span="7 s:4">
                         <h3 style="color: #537985; display: inline;">                  
                             <router-link
                                 style="text-decoration: none; color: rgb(39 179 223);"
@@ -30,7 +30,7 @@
                             <Icon class="clickable" style="margin-left:10px;" size="16" title="Permanent Link"><Link/></Icon>
                         </router-link -->
                     </n-gi>
-                    <n-gi span="2">
+                    <n-gi span="7 s:2">
                         <n-space :size="1" v-if="marketingRelease.devReleasePointer && marketingRelease.devReleaseDetails && marketingRelease.devReleaseDetails.metrics && marketingRelease.devReleaseDetails.metrics.lastScanned">
                             <span title="Critical Severity Vulnerabilities" class="circle" :style="{ background: constants.VulnerabilityColors.CRITICAL, cursor: 'pointer' }" @click="viewDetailedVulnerabilitiesForRelease(marketingRelease.devReleasePointer, 'CRITICAL', ['Vulnerability', 'Weakness'])">{{ marketingRelease.devReleaseDetails.metrics.critical }}</span>
                             <span title="High Severity Vulnerabilities" class="circle" :style="{ background: constants.VulnerabilityColors.HIGH, cursor: 'pointer' }" @click="viewDetailedVulnerabilitiesForRelease(marketingRelease.devReleasePointer, 'HIGH', ['Vulnerability', 'Weakness'])">{{ marketingRelease.devReleaseDetails.metrics.high }}</span>
@@ -43,7 +43,7 @@
                             <span title="Operational Policy Violations" class="circle" :style="{ background: constants.ViolationColors.OPERATIONAL, cursor: 'pointer' }" @click="viewDetailedVulnerabilitiesForRelease(marketingRelease.devReleasePointer, '', 'Violation')">{{ marketingRelease.devReleaseDetails.metrics.policyViolationsOperationalTotal }}</span>
                         </n-space>
                     </n-gi>
-                    <n-gi span="1">
+                    <n-gi span="7 s:1">
                         <span class="lifecycle" style="float: right; margin-right: 80px;">
                             <span v-if="isWritable">
                                 <n-dropdown v-if="updatedMarketingRelease.lifecycle" trigger="hover" :options="marketingReleaseLifecyclesOptions" @select="modifyMarketingReleaseLifecycle">

@@ -27,6 +27,19 @@ export type BomDto = {
     version: string
 }
 
+/**
+ * FDAW-369 3.1: one component a merge left out, as rebom stores it in the merge row's meta: each a
+ * non-empty string field of the node, well-formed (a lone surrogate or U+0000 became U+FFFD), group,
+ * name and version at most 256 UTF-16 code units, the purl credential-free and at most 1024 (else absent).
+ */
+export type RemovedComponent = { group?: string, name?: string, version?: string, purl?: string }
+
+/** FDAW-369 3.1: the components one record counts, distinct and sorted; truncated when more were left out than listed. */
+export type RemovedNames = { components: RemovedComponent[], truncated: boolean }
+
+/** FDAW-369 3.1: BomMeta.removedComponents, one entry per record, in the order of the three properties. */
+export type RemovedComponentList = { property: string, components: RemovedComponent[], truncated: boolean }
+
 export type BomMetaDto = {
     uuid: string,
     name: string,
@@ -52,7 +65,8 @@ export type BomMetaDto = {
     enrichmentStatus?: EnrichmentStatus,
     enrichmentTimestamp?: string,
     enrichmentError?: string,
-    enrichments?: EnrichmentRun[]
+    enrichments?: EnrichmentRun[],
+    removedComponents?: RemovedComponentList[] | null
 }
 
 export type BomInput = {
@@ -232,6 +246,10 @@ export type RebomOptions = {
     // listed inputs. Read by a product merge above to reserve a nested product's keys (ADR-4, ADR-5).
     nestedProductSerials?: string[],
     listedRootKeys?: string[],
+    // Store-side, merge rows only (FDAW-369 3.1), under the same rule as the two above: the names of the
+    // components the merge left out, by the record that counts them (DEV_COMPONENTS_EXCLUDED_PROPERTY,
+    // EXCLUDED_SCOPE_DROPPED_PROPERTY, OPTIONAL_SCOPE_DROPPED_PROPERTY). Never written into the document.
+    removedComponents?: Record<string, RemovedNames>,
     // Deduplication metadata
     isDuplicate?: boolean,
     duplicateOf?: string,  // UUID of the original BOM if this is a duplicate

@@ -498,3 +498,26 @@ describe('documentation: the While drafting line (FDAW-399)', () => {
             + 'caller can read, filtered before paging), `draftActivityOfRelease(release)`, ')
     })
 })
+
+// FDAW-369 T-12: the page says the methods statement names the components left out beside each count.
+describe('FDAW-369: the SBOM methods statement names the components left out', () => {
+    it('FDAW-369: the methods statement says it names the components left out', () => {
+        const s = section(page, '### The SBOM methods statement')
+        expect(s).toContain('the statement names the components left out, each once as name and version, at most 500 to a line'
+            + ' and fewer when their names are long')
+        expect(s).toContain('says "names not recorded"')
+        expect(s).toContain('a line that has more ends "and more not listed"')
+        expect(s).not.toContain('and the components left out are not listed')
+    })
+})
+
+// FDAW-370 3.4: the page says the methods statement names the findings on the development tools left out, and makes no
+// claim about the device.
+describe('FDAW-370: the methods statement names the findings on development tools left out', () => {
+    it('FDAW-370: the methods statement names each development tool left out with a finding', () => {
+        const s = section(page, '### The SBOM methods statement')
+        expect(s).toContain('names each one on which the release\'s vulnerability analysis reported a finding')
+        expect(s).toContain('It does not say whether such a component is in the device')
+        expect(s).not.toContain('not in the shipped device')
+    })
+})
