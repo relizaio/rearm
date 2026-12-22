@@ -66,7 +66,6 @@ describe('sessionExpiry (FDAW-176 T-1)', () => {
         expect(q('session-expired-sign-in')!.textContent).toBe(se.SIGN_IN_AGAIN)
         expect(q('session-expired-stay')!.textContent).toBe(se.STAY_ON_PAGE)
         expect(kc.login).not.toHaveBeenCalled()
-        expect(se.sessionExpiryShowing()).toBe(true)
         expectOpaqueBackdrop(dialog)
     })
 

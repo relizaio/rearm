@@ -20,7 +20,7 @@ vi.mock('@/utils/fetchClient', () => ({ fetchWithAuth: vi.fn(), fetchArrayBuffer
 
 const { default: Panel } = await import('./ProductSubmissionsPanel.vue')
 const { expectSwept, UUID_RE } = await import('@/utils/__fixtures__/fdaSweep')
-const { releasePackageRoute, packagePageRoute } = await import('@/utils/submissions')
+const { packagePageRoute } = await import('@/utils/submissions')
 
 const operation = (opts: any) => (opts.query ?? opts.mutation)?.definitions?.[0]?.name?.value
 const calls = (name: string) => query.mock.calls.filter(c => operation(c[0]) === name)
@@ -754,7 +754,7 @@ describe('ProductSubmissionsPanel: rows open the package (FDAW-256)', () => {
         expect(packageLink(row).exists()).toBe(true)
         expect(w.find('[data-testid="submission-draft-link"]').exists()).toBe(false)
         const tos = w.findAllComponents(RouterLinkStub).map((l: any) => l.props('to'))
-        expect(tos).toContainEqual(releasePackageRoute('r1'))
+        expect(tos).toContainEqual(packagePageRoute('r1'))
         w.unmount()
     })
 
