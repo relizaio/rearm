@@ -1,5 +1,5 @@
 # ReARM
-> ReARM is a release governance platform from Reliza. It shows what each software release contains, its current security posture, and whether it is cleared to ship under the organization's policies, while keeping the evidence behind every decision and a record of what actually shipped. It is available as an open source, self-hosted Community Edition (CE) and as managed ReARM Pro plans.
+> ReARM is a release and SBOM governance platform from Reliza. It shows what each software release contains, its current security posture, and whether it is cleared to ship under the organization's policies, while keeping the evidence behind every decision and a record of what actually shipped. It is available as an open source, self-hosted Community Edition (CE) and as managed ReARM Pro plans.
 ReARM sits above SBOM and vulnerability tools. It ingests SBOMs, xBOMs (CycloneDX, SPDX, VEX and more) and scanner findings, rolls them up from component to product level, and checks every release against encoded policies and approvals. It is built for organizations managing hundreds of products, thousands of components and 100,000+ SBOMs.
 ReARM supports compliance work under the EU Cyber Resilience Act (CRA), NIS2, DORA, US Executive Orders 14028 and 14144, FDA Section 524B, and RBI/SEBI guidelines, and supports the OWASP Transparency Exchange API (TEA).
 ## Product
