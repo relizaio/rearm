@@ -28,20 +28,10 @@ function importLine (module: string): string {
 }
 
 describe('ReleaseView reads the not-scannable marker (TPF-127)', () => {
-    it('(a) the pill says No scannable components after the failure branches and before Scan done', () => {
+    it('(a) the pill is what dtrackPillOf says, with its test id', () => {
         const pill = fn('renderDtrackPill')
-        expect(pill).not.toBe('')
-        const marker = pill.indexOf('m.notScannable')
-        expect(marker).toBeGreaterThan(pill.indexOf("dtrackFetchStatus === 'FAILED'"))
-        expect(marker).toBeLessThan(pill.indexOf('if (m.firstScanned)'))
-        const branch = pill.slice(marker, pill.indexOf('if (m.firstScanned)'))
-        expect(branch).toContain("'data-testid': 'artifact-not-scannable'")
-        expect(branch).toContain("type: 'default'")
-        expect(branch).toContain('notScannableTitle(m.notScannable)')
-        expect(branch).toContain("'No scannable components'")
-        for (const label of ["'Scan done'", "'Scan pending'", "'Scanning", "'Scan failed'", "'Release rejected'", "'DTrack: not configured'"]) {
-            expect(pill).toContain(label)
-        }
+        expect(pill).toContain('dtrackPillOf(row, dtrackConfigured.value, updatedRelease.value?.lifecycle)')
+        expect(pill).toContain("'data-testid': pill.testId")
     })
 
     it('(b) the circles are gated off for a marked artifact', () => {
@@ -56,17 +46,9 @@ describe('ReleaseView reads the not-scannable marker (TPF-127)', () => {
         expect(count(facts, 'notScannableTitle(row.metrics.notScannable)')).toBe(1)
     })
 
-    it('(d) the page stops polling on a marked BOM', () => {
-        expect(fn('hasPendingStatuses')).toContain('!a.metrics?.notScannable')
-    })
-
     it('(e) the title helper is imported beside the TPF-122 names', () => {
         const line = importLine('@/utils/artifactScanStatus')
         for (const name of ['notScannableTitle', 'loadArtifactScanStatus', 'scanStatusSupported']) expect(line).toContain(name)
-    })
-
-    it('(f) the pill test id occurs once', () => {
-        expect(count(script, "'artifact-not-scannable'")).toBe(1)
     })
 
     it('(g) no new v-html: the file count stays the one TPF-122 pins', () => {
@@ -87,7 +69,7 @@ describe('ReleaseView reads the not-scannable marker (TPF-127)', () => {
 
     it('(j) the status import line names scanBadgeBackground beside the existing names', () => {
         const line = importLine('@/utils/releaseScanStatus')
-        for (const name of ['scanBadgeBackground', 'getReleaseScanStatus', 'collectArtifactsForStatus', 'showsScanBadge']) expect(line).toContain(name)
+        for (const name of ['scanBadgeBackground', 'getReleaseScanStatus', 'dtrackPillOf', 'hasPendingStatuses', 'showsScanBadge']) expect(line).toContain(name)
     })
 
     it('(k) no badge yellow is left in the file', () => {

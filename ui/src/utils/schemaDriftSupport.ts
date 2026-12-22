@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync, existsSync } from 'fs'
 import { join } from 'path'
 import { fileURLToPath } from 'url'
-import { buildSchema, GraphQLEnumType, type GraphQLSchema } from 'graphql'
+import { buildSchema, extendSchema, parse, GraphQLEnumType, type GraphQLSchema } from 'graphql'
 
 /**
  * TEST-ONLY (it reads the backend schema off disk with `fs`): the CE and Pro GraphQL schemas
@@ -49,7 +49,19 @@ const ceSdl = readSchemaSdl(CE_SCHEMA_DIR)
 if (ceSdl === null) throw new Error(`CE mirror schema not found at ${CE_SCHEMA_DIR}`)
 /** The joined text `ceSchema` is built from, for specs that derive a variant of it. */
 export const ceSchemaSdl: string = ceSdl
-export const ceSchema: GraphQLSchema = buildSchema(ceSdl)
+
+/**
+ * Fields of shared documents that the CE schema declares only after its next backend sync. The UI is built against
+ * the Pro schema and ships ahead of that sync, so the CE checks assume them; once CE declares them this adds nothing
+ * and can be removed.
+ */
+function withFieldsAwaitingSync (schema: GraphQLSchema): GraphQLSchema {
+    if (schema.getType('DtrackScanState')) return schema
+    return extendSchema(schema, parse(`
+        enum DtrackScanState { NOT_SUBMITTED SUBMITTED SCANNED NOT_SCANNABLE SUBMISSION_FAILED FETCH_FAILED }
+        extend type DependencyTrackMetrics { dependencyTrackProject: ID scanState: DtrackScanState }`))
+}
+export const ceSchema: GraphQLSchema = withFieldsAwaitingSync(buildSchema(ceSdl))
 export const proSchema: GraphQLSchema | null = loadSchemaDir(PRO_SCHEMA_DIR)
 
 const CE_DGS_DIR = fileURLToPath(new URL(

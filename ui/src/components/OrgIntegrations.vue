@@ -143,15 +143,37 @@
                                     </div>
                                 </template>
 
+                                <!-- the internal Dependency-Track: ReARM manages it, so there is nothing to delete here -->
+                                <template v-else-if="card.id === 'DEPENDENCYTRACK' && dtrackStatus?.mode === 'INTERNAL'">
+                                    <div class="instance-row" data-testid="dtrack-internal">
+                                        <div class="instance-status"><span class="ddot" :class="dtrackUsable ? 'ok' : 'off'" /></div>
+                                        <div class="instance-body">
+                                            <div v-if="dtrackUsable" class="instance-name instance-name-wrap">
+                                                Internal Dependency-Track (managed by ReARM)
+                                                <n-tag v-if="dtrackStatus.dtrackRelease" size="small" :bordered="false" type="info">{{ dtrackStatus.dtrackRelease }}</n-tag>
+                                            </div>
+                                            <div v-else class="instance-name instance-name-wrap">Internal Dependency-Track is not ready. Scanning starts when it is.</div>
+                                        </div>
+                                        <div v-if="dtrackUsable && isOrgAdmin" class="instance-actions">
+                                            <n-icon class="instance-icon" size="20" title="Synchronize D-Track Projects" @click="syncDtrackProjects"><Refresh /></n-icon>
+                                            <n-icon class="instance-icon" size="20" title="Force re-upload all data to D-Track (re-submits every project and re-analyses — heavy)" @click="forceReuploadDtrack"><CloudUpload /></n-icon>
+                                        </div>
+                                    </div>
+                                    <button class="add-another" @click="openAddForCard(card)" data-testid="dtrack-use-external">
+                                        <n-icon size="14"><CirclePlus /></n-icon>
+                                        <span>Use an external Dependency-Track instead</span>
+                                    </button>
+                                </template>
+
                                 <!-- single-instance kinds (Slack/Teams/DT/BEAR) -->
                                 <template v-else-if="!card.multiInstance">
                                     <div class="instance-row">
-                                        <div class="instance-status"><span class="ddot ok" /></div>
+                                        <div class="instance-status"><span class="ddot" :class="isCardWorking(card) ? 'ok' : 'off'" /></div>
                                         <div class="instance-body">
                                             <div class="instance-name">
                                                 {{ singleInstanceLabel(card) }}
-                                                <n-tag v-if="card.id === 'DEPENDENCYTRACK' && dtrackVersion" size="small" :bordered="false" :type="dtrackVersion === 'V5' ? 'info' : 'default'" style="margin-left: 6px;">
-                                                    {{ dtrackVersion === 'V5' ? 'v5' : 'v4' }}
+                                                <n-tag v-if="card.id === 'DEPENDENCYTRACK' && dtrackStatus?.version" size="small" :bordered="false" :type="dtrackStatus.version === 'V5' ? 'info' : 'default'" style="margin-left: 6px;">
+                                                    {{ dtrackStatus.version === 'V5' ? 'v5' : 'v4' }}
                                                 </n-tag>
                                             </div>
                                             <div v-if="card.id === 'BEAR' && bearIntegration?.uri" class="instance-meta">
@@ -176,6 +198,14 @@
                                             ><Trash /></n-icon>
                                         </div>
                                     </div>
+                                    <template v-if="card.id === 'DEPENDENCYTRACK'">
+                                        <div v-if="dtrackStatus?.state === 'REFUSED'" class="instance-disabled-reason" data-testid="dtrack-refused">
+                                            This Dependency-Track URL is not allowed. Scanning is stopped until the integration is replaced.
+                                        </div>
+                                        <div v-if="dtrackStatus?.internalState" class="muted-12" data-testid="dtrack-internal-available">
+                                            This installation also runs an internal Dependency-Track. It is used when no external integration is set.
+                                        </div>
+                                    </template>
                                 </template>
 
                                 <!-- multi-instance CI kinds (GitHub/GitLab/Jenkins/ADO) -->
@@ -554,8 +584,8 @@
                     <n-form-item label="Dependency-Track API Server URI">
                         <n-input v-model:value="createIntegrationObject.uri" required placeholder="Enter Dependency-Track API Server URI" />
                     </n-form-item>
-                    <n-form-item label="Dependency-Track Frontend URI">
-                        <n-input v-model:value="createIntegrationObject.frontendUri" required placeholder="Enter Dependency-Track Frontend URI" />
+                    <n-form-item label="Dependency-Track Frontend URI (optional)">
+                        <n-input v-model:value="createIntegrationObject.frontendUri" placeholder="Enter Dependency-Track Frontend URI" />
                     </n-form-item>
                     <n-form-item label="API Key">
                         <n-input type="password" v-model:value="createIntegrationObject.secret" required placeholder="Enter Dependency-Track API Key" />
@@ -876,6 +906,7 @@ import graphqlClient from '../utils/graphql'
 import commonFunctions from '../utils/commonFunctions'
 import { extractError, isConflictError, webhookAuthOptions } from '../utils/notificationsCommon'
 import { loadWithSchemaDriftFallback } from '../utils/graphqlDriftFallback'
+import { DEPENDENCY_TRACK_STATUS_QUERY, deleteDtrackText, type DependencyTrackStatus } from '../utils/internalDtrack'
 import WebhooksOfOrg from './WebhooksOfOrg.vue'
 import OrgGlobalPrValidationRules from './OrgGlobalPrValidationRules.vue'
 import SubscriptionsOfOrg from './SubscriptionsOfOrg.vue'
@@ -1203,6 +1234,7 @@ function isCardConfigured(card: CardConfig): boolean {
     if (card.id === 'BEAR') return !!(bearIntegration.value && bearIntegration.value.configured)
     if (isChannelCard(card)) return channelRowsForCard(card).length > 0
     if (card.multiInstance) return ciInstancesForCard(card).length > 0
+    if (card.id === 'DEPENDENCYTRACK' && dtrackStatus.value) return dtrackStatus.value.mode !== 'NONE'
     return configuredIntegrations.value.includes(card.id)
 }
 
@@ -1216,6 +1248,7 @@ function ciInstancesForCard(card: CardConfig): any[] {
 function cardStatusLabel(card: CardConfig): string {
     if (cardLockedByEdition(card)) return 'Pro'
     if (!isCardConfigured(card)) return 'Available'
+    if (!isCardWorking(card)) return dtrackStatus.value?.state === 'REFUSED' ? 'Stopped' : 'Not ready'
     if (isChannelCard(card)) {
         const n = channelRowsForCard(card).length
         return n > 1 ? `${n} active` : 'Active'
@@ -1228,7 +1261,13 @@ function cardStatusLabel(card: CardConfig): string {
 }
 
 function cardStatusClass(card: CardConfig): string {
-    return isCardConfigured(card) ? 'pill-success' : 'pill-neutral'
+    return isCardWorking(card) ? 'pill-success' : 'pill-neutral'
+}
+
+// Configured and in use: Dependency-Track can be set up for the organization without being usable (an internal
+// instance that is not ready, an external URL that is not allowed).
+function isCardWorking(card: CardConfig): boolean {
+    return isCardConfigured(card) && (card.id !== 'DEPENDENCYTRACK' || dtrackUsable.value)
 }
 
 // Display name for a card kind, sourced from CARDS so user-facing copy
@@ -1256,7 +1295,7 @@ const catalogActiveCount = computed(() => {
     for (const c of CARDS) {
         if (isChannelCard(c)) n += channelRowsForCard(c).length
         else if (c.multiInstance) n += ciInstancesForCard(c).length
-        else if (isCardConfigured(c)) n += 1
+        else if (isCardWorking(c)) n += 1
     }
     return n
 })
@@ -1385,7 +1424,7 @@ async function onAddBaseIntegration(type: string) {
                 mutation createIntegration($integration: IntegrationInput!) {
                     createIntegration(integration: $integration) { uuid }
                 }`,
-            variables: { integration: createIntegrationObject.value }
+            variables: { integration: { ...createIntegrationObject.value, frontendUri: createIntegrationObject.value.frontendUri.trim() || null } }
         })
         if (resp.data?.createIntegration?.uuid) await loadConfiguredIntegrations(false)
         notify('success', 'Integration Added', `${kindLabel(type) || type} integration added.`)
@@ -1581,9 +1620,15 @@ async function onDeleteCiInstance(inst: any) {
 }
 
 async function onDeleteBaseInstance(card: CardConfig) {
+    let text = 'This will remove the integration configuration.'
+    if (card.id === 'DEPENDENCYTRACK') {
+        // read again: the internal instance may have changed since the page was opened
+        await loadDtrackStatus()
+        text = deleteDtrackText(dtrackStatus.value)
+    }
     const result = await Swal.fire({
         titleText: `Delete ${card.name} integration?`,
-        text: 'This will remove the integration configuration.',
+        text,
         icon: 'warning',
         showCancelButton: true,
         confirmButtonText: 'Yes, delete'
@@ -2404,6 +2449,7 @@ async function forceReuploadDtrack() {
 // ---- Data loaders ----------------------------------------------------------
 async function loadConfiguredIntegrations(useCache: boolean) {
     const cachePolicy: FetchPolicy = useCache ? 'cache-first' : 'network-only'
+    await loadDtrackStatus()
     try {
         const resp = await graphqlClient.query({
             query: gql`
@@ -2416,35 +2462,27 @@ async function loadConfiguredIntegrations(useCache: boolean) {
         if (resp.data?.configuredBaseIntegrations) {
             configuredIntegrations.value = resp.data.configuredBaseIntegrations
         }
-        if (configuredIntegrations.value.includes('DEPENDENCYTRACK')) {
-            await loadDtrackVersion(cachePolicy)
-        } else {
-            dtrackVersion.value = null
-        }
     } catch (err) {
         console.error(err)
     }
 }
 
-// Detected Dependency-Track generation ("V4"/"V5") for the version badge on
-// the Dependency-Track card. Auto-detected server-side from the instance's
-// /api/version at integration-create time.
-const dtrackVersion: Ref<string | null> = ref(null)
+// How the organization is routed to Dependency-Track; undefined while it could not be read, and the card then
+// shows what configuredBaseIntegrations says. Never served from the cache: an instance becomes ready on its own.
+const dtrackStatus: Ref<DependencyTrackStatus | undefined> = ref()
+const dtrackUsable = computed(() => !dtrackStatus.value || dtrackStatus.value.state === 'READY')
 
-async function loadDtrackVersion(cachePolicy: FetchPolicy) {
+async function loadDtrackStatus() {
     try {
-        const resp = await graphqlClient.query({
-            query: gql`
-                query dependencyTrackVersion($org: ID!) {
-                    dependencyTrackVersion(org: $org)
-                }`,
+        const resp = await graphqlClient.query<{ dependencyTrackStatus: DependencyTrackStatus }>({
+            query: DEPENDENCY_TRACK_STATUS_QUERY,
             variables: { org: orguuid.value },
-            fetchPolicy: cachePolicy
+            fetchPolicy: 'network-only'
         })
-        dtrackVersion.value = resp.data?.dependencyTrackVersion ?? null
+        dtrackStatus.value = resp.data?.dependencyTrackStatus
     } catch (err) {
-        // Older backends without the query: leave the badge off rather than error.
-        dtrackVersion.value = null
+        console.error(err)
+        dtrackStatus.value = undefined
     }
 }
 
@@ -2746,6 +2784,7 @@ watch(() => props.orguuid, async () => {
     color: var(--ink);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+.instance-name-wrap { white-space: normal; }
 .instance-meta {
     font-size: 11.5px; color: var(--muted);
     margin-top: 2px;

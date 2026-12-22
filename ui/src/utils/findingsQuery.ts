@@ -139,25 +139,25 @@ const releaseForFindings = (optionalFields: string, metricsFields = '') => `
     org
     artifactDetails {
         uuid
-        metrics { dependencyTrackFullUri }
+        metrics { dependencyTrackFullUri dependencyTrackProject scanState }
     }
     sourceCodeEntryDetails {
         artifactDetails {
             uuid
-            metrics { dependencyTrackFullUri }
+            metrics { dependencyTrackFullUri dependencyTrackProject scanState }
         }
     }
     inboundDeliverableDetails {
         artifactDetails {
             uuid
-            metrics { dependencyTrackFullUri }
+            metrics { dependencyTrackFullUri dependencyTrackProject scanState }
         }
     }
     variantDetails {
         outboundDeliverableDetails {
             artifactDetails {
                 uuid
-                metrics { dependencyTrackFullUri }
+                metrics { dependencyTrackFullUri dependencyTrackProject scanState }
             }
         }
     }

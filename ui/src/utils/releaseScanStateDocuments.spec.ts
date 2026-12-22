@@ -113,7 +113,7 @@ describe('release documents with the artifact scan state, and their core twins (
             expect(line.endsWith(MARKER)).toBe(true)
             expect(line).not.toContain('\n')
         }
-        expect(queries.CHILD_RELEASE_SCAN_INPUTS_LINE.startsWith('artifactDetails { type componentUuid enrichmentStatus metrics { dependencyTrackFullUri dtrackSubmissionFailed firstScanned')).toBe(true)
+        expect(queries.CHILD_RELEASE_SCAN_INPUTS_LINE.startsWith('artifactDetails { type componentUuid enrichmentStatus metrics { dependencyTrackFullUri dependencyTrackProject scanState dtrackSubmissionFailed firstScanned')).toBe(true)
         expect(queries.CHILD_RELEASE_SCE_SCAN_INPUTS_LINE.startsWith('sourceCodeEntryDetails { uuid artifactDetails {')).toBe(true)
         expect(queries.CHILD_RELEASE_DELIVERABLE_SCAN_INPUTS_LINE.startsWith('variantDetails { uuid outboundDeliverableDetails { uuid artifactDetails {')).toBe(true)
 

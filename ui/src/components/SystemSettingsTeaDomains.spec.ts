@@ -62,6 +62,7 @@ function answers (user: any, rows: any[] = ROWS, orgs: any[] = [BETA, ACME, HOST
         switch (operation(opts)) {
         case 'user': return { data: { user: structuredClone(user) } }
         case 'getSystemInfoIsSet': return { data: { getSystemInfoIsSet: { emailDetailsSet: false, defaultOrg: null, defaultOrgDetails: null } } }
+        case 'internalDependencyTrackInstances': return { data: { internalDependencyTrackInstances: [] } }
         case 'getLicense': return { data: { license: null } }
         case 'TeaHostAssignments': return hostsAnswer ? hostsAnswer() : { data: { teaHostAssignments: structuredClone(rows) } }
         case 'AllOrganizations': return { data: { allOrganizations: structuredClone(orgs) } }

@@ -8,7 +8,7 @@ vi.mock('./graphql', () => ({ default: { query: vi.fn() } }))
 import {
     collectArtifactsForStatus, getReleaseScanStatus, isScanNotApplicable, showsScanBadge,
     hasCompleteScanInputs, releaseBomScanState, scanBadgeBackground, ownNotScannableNote, NOT_SCANNABLE_GREY,
-    ownFileNotScanned
+    ownFileNotScanned, dtrackPillOf, hasPendingStatuses
 } from './releaseScanStatus'
 import { notScannableTitle, notScannableReleaseTitle, reasonLabel } from './artifactScanStatus'
 import { BOM_SCAN_STATES } from './celConditionBuilder'
@@ -17,10 +17,10 @@ import { fileURLToPath } from 'node:url'
 
 /** A minimal unscanned BOM artifact — the shape isBomDtrackPending flags. */
 function pendingBom (componentUuid?: string) {
-    return { type: 'BOM', componentUuid, metrics: {} }
+    return { type: 'BOM', componentUuid, metrics: { scanState: 'NOT_SUBMITTED' } }
 }
 function scannedBom (componentUuid?: string) {
-    return { type: 'BOM', componentUuid, metrics: { firstScanned: '2026-07-12T21:52:12Z' } }
+    return { type: 'BOM', componentUuid, metrics: { scanState: 'SCANNED', firstScanned: '2026-07-12T21:52:12Z' } }
 }
 
 const OWN_COMPONENT = 'aaaaaaaa-0000-0000-0000-000000000001'
@@ -149,8 +149,7 @@ describe('ownFileNotScanned (TPF-308, R2 for one file)', () => {
     const NO_FACTS = [
         { type: 'BOM' },
         { type: 'BOM', metrics: {} },
-        { type: 'BOM', enrichmentStatus: 'PENDING', metrics: { firstScanned: null, lastScanned: null, dependencyTrackFullUri: null,
-            dtrackSubmissionFailed: false, notScannable: null, dtrackFetchStatus: null } }
+        { type: 'BOM', enrichmentStatus: 'PENDING', metrics: { scanState: 'NOT_SUBMITTED', firstScanned: null, lastScanned: null } }
     ]
     // T-2619
     it('marks a BOM without any scan fact of a component that holds documents', () => {
@@ -173,12 +172,12 @@ describe('ownFileNotScanned (TPF-308, R2 for one file)', () => {
     })
     it('keeps the server\'s statement for a file another release had scanned: each scan fact alone unmarks it', () => {
         const facts: any[] = [
-            { firstScanned: '2026-12-01T00:00:00Z' },
-            { lastScanned: '2026-12-01T00:00:00Z' },
-            { dependencyTrackFullUri: 'https://dtrack.example/projects/p' },
-            { dtrackSubmissionFailed: true },
-            { notScannable: { reason: 'ONLY_ROOT', at: '2026-12-01T00:00:00Z', components: 1, root: 1, terminal: 0, unmatchable: 0 } },
-            { dtrackFetchStatus: 'FAILED' }
+            { scanState: 'SCANNED' },
+            { scanState: 'SUBMITTED' },
+            { scanState: 'SUBMISSION_FAILED' },
+            { scanState: 'NOT_SCANNABLE' },
+            { scanState: 'FETCH_FAILED' },
+            { scanState: 'NOT_SUBMITTED', lastScanned: '2026-12-01T00:00:00Z' }
         ]
         for (const m of facts) {
             expect(ownFileNotScanned({ type: 'BOM', metrics: m }, { kind: 'DOCUMENT' }), JSON.stringify(m)).toBe(false)
@@ -190,7 +189,7 @@ describe('ownFileNotScanned (TPF-308, R2 for one file)', () => {
 
 const M1 = { reason: 'ONLY_ROOT', at: '2026-10-29T08:00:00Z', components: 1, root: 1, terminal: 0, unmatchable: 0 }
 const M2 = { reason: 'NO_COMPONENTS', at: '2026-10-29T08:00:00Z', components: 0, root: 0, terminal: 0, unmatchable: 0 }
-const markedBom = (marker: any = M1, componentUuid?: string) => ({ type: 'BOM', componentUuid, metrics: { notScannable: marker } })
+const markedBom = (marker: any = M1, componentUuid?: string) => ({ type: 'BOM', componentUuid, metrics: { scanState: 'NOT_SCANNABLE', notScannable: marker } })
 const ANCHORED = { firstScanned: '2026-10-29T08:00:00Z', lastScanned: '2026-10-29T08:00:00Z', critical: 0 }
 /** The full single-release document's shape: own, SCE and deliverable artifacts selected. */
 function full (own: any[], extra: any = {}) {
@@ -352,5 +351,83 @@ describe('the BOM scan state names have one source (TPF-133)', () => {
     it.each([...BOM_SCAN_STATES])('a served %s is read as the server state', (state) => {
         const served = { metrics: { bomScan: { state, scannableBoms: 0, notScannableBoms: 0, reasons: [] } } }
         expect(releaseBomScanState(served)).toMatchObject({ state, source: 'server' })
+    })
+})
+
+// --- scanState (DependencyTrackMetrics.scanState): what each value shows, without a Dependency-Track URL anywhere ---
+
+const AT = '2026-12-01T00:00:00Z'
+const bom = (metrics: any, extra: any = {}) => ({ type: 'BOM', enrichmentStatus: 'COMPLETED', metrics, ...extra })
+
+describe('dtrackPillOf: one pill per scanState', () => {
+    it.each([
+        ['SUBMISSION_FAILED', { dtrackSubmissionFailureReason: 'too large' }, 'error', 'Scan failed', 'DependencyTrack submission failed: too large'],
+        ['FETCH_FAILED', { dtrackFetchFailureReason: 'timeout' }, 'error', 'Scan fetch failed', 'DependencyTrack fetch failed: timeout'],
+        ['NOT_SCANNABLE', { notScannable: M1 }, 'default', 'No scannable components', notScannableTitle(M1)],
+        ['SCANNED', { firstScanned: AT }, 'success', 'Scan done', 'Dependency-Track scan complete'],
+        ['SUBMITTED', {}, 'warning', 'Scanning…', 'Submitted to Dependency-Track, awaiting scan results'],
+        ['NOT_SUBMITTED', {}, 'warning', 'Scan pending', 'Awaiting Dependency-Track submission']
+    ])('%s', (scanState, facts, type, label, title) => {
+        expect(dtrackPillOf(bom({ scanState, ...facts }), true, 'ASSEMBLED')).toMatchObject({ type, label, title })
+    })
+
+    it('names stale data and the next retry of a failed refresh', () => {
+        const pill = dtrackPillOf(bom({ scanState: 'FETCH_FAILED', firstScanned: AT, lastScanned: AT, dtrackFetchSkipUntil: AT }), true)
+        expect(pill.label).toBe('Scan refresh failed')
+        expect(pill.title).toContain('next retry at')
+        expect(pill.title).toContain('showing stale data from')
+    })
+
+    it('says that a rejected release is not scanned, only where nothing was submitted', () => {
+        expect(dtrackPillOf(bom({ scanState: 'NOT_SUBMITTED' }), true, 'REJECTED').label).toBe('Release rejected')
+        expect(dtrackPillOf(bom({ scanState: 'SCANNED' }), true, 'REJECTED').label).toBe('Scan done')
+    })
+
+    it('is pending without metrics, and not configured for an organization without Dependency-Track', () => {
+        expect(dtrackPillOf(bom(null), true).label).toBe('Scan pending')
+        expect(dtrackPillOf(bom({ scanState: 'SCANNED' }), false).label).toBe('DTrack: not configured')
+    })
+})
+
+describe('getReleaseScanStatus by scanState', () => {
+    const kindOf = (scanState: string) => getReleaseScanStatus({ metrics: { firstScanned: AT }, artifactDetails: [bom({ scanState })] }, true).kind
+    it.each([
+        ['NOT_SUBMITTED', 'dtrack-pending'],
+        ['SUBMITTED', 'ready'],
+        ['SCANNED', 'ready'],
+        ['NOT_SCANNABLE', 'ready'],
+        ['SUBMISSION_FAILED', 'ready'],
+        ['FETCH_FAILED', 'ready']
+    ])('%s on a scanned release reads %s', (scanState, kind) => {
+        expect(kindOf(scanState)).toBe(kind)
+    })
+})
+
+describe('hasPendingStatuses', () => {
+    const pending = (artifact: any, componentDetails: any = { kind: 'GENERIC' }, configured = true) =>
+        hasPendingStatuses({ componentDetails, artifactDetails: [artifact] }, configured)
+
+    it.each([
+        ['NOT_SUBMITTED', true], ['SUBMITTED', true], ['SCANNED', false],
+        ['NOT_SCANNABLE', false], ['SUBMISSION_FAILED', false], ['FETCH_FAILED', false]
+    ])('%s: %s', (scanState, expected) => {
+        expect(pending(bom({ scanState }))).toBe(expected)
+    })
+
+    it('waits on a BOM without metrics, on enrichment and on the SBOM reconcile', () => {
+        expect(pending(bom(null))).toBe(true)
+        expect(pending(bom({ scanState: 'SCANNED' }, { enrichmentStatus: 'PENDING' }))).toBe(true)
+        expect(hasPendingStatuses({ sbomReconcilePending: true, artifactDetails: [] }, true)).toBe(true)
+    })
+
+    it('does not wait on Dependency-Track where none is configured, nor for a file that is no BOM', () => {
+        expect(pending(bom({ scanState: 'NOT_SUBMITTED' }), undefined, false)).toBe(false)
+        expect(pending({ type: 'VEX', metrics: { scanState: 'NOT_SUBMITTED' } })).toBe(false)
+    })
+
+    it('waits on the enrichment of a document\'s own file only', () => {
+        const own = bom({ scanState: 'NOT_SUBMITTED' })
+        expect(pending(own, { kind: 'DOCUMENT' })).toBe(false)
+        expect(pending({ ...own, enrichmentStatus: 'PENDING' }, { kind: 'DOCUMENT' })).toBe(true)
     })
 })
