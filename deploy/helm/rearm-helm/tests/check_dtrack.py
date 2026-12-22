@@ -15,10 +15,11 @@ Per expected instance N (release R read from the backend Deployment):
   R-dtrack-N-files with --files pvc, StatefulSet and Service
   R-dtrack-N-postgres, the two Secrets per --mode, NetworkPolicies
   R-dtrack-N-api and R-dtrack-N-postgres), each with the chart labels;
-- the API Service is headless (type ClusterIP, clusterIP None,
-  publishNotReadyAddresses true) with the one port 8080 (IDT-3 C-1); the
-  PostgreSQL Service is not headless; no Ingress,
-  IngressRoute or HTTPRoute mentions a -dtrack- name;
+- the API Service and the PostgreSQL Service are of type ClusterIP and
+  not headless (no clusterIP and no publishNotReadyAddresses field, so the
+  cluster assigns each a cluster IP; check C-1), the API Service with the
+  one port 8080; no Ingress, IngressRoute or HTTPRoute mentions a -dtrack-
+  name;
 - the API pod: env (the ten variables in order, credentials as ${file::}
   references, telemetry "false"), probes, security context, service account
   token off, Recreate with 1 replica, the non-root wait-for-postgres init
@@ -258,9 +259,10 @@ for n in expected:
         spec = svc['spec']
         if spec.get('type') != 'ClusterIP':
             fail('%s: Service type %s, expected ClusterIP' % (svc['metadata']['name'], spec.get('type')))
-        # IDT-3 REQ-397 / C-1: headless, so the instance name resolves to the pod's own address
-        if spec.get('clusterIP') != 'None' or spec.get('publishNotReadyAddresses') is not True:
-            fail("%s: clusterIP %r publishNotReadyAddresses %r, expected clusterIP 'None' and publishNotReadyAddresses true (headless)"
+        # C-1: a Service with a cluster IP of its own, which the cluster assigns: not headless, and
+        # no address published before the pod is ready
+        if 'clusterIP' in spec or 'publishNotReadyAddresses' in spec:
+            fail('%s: clusterIP %r publishNotReadyAddresses %r, expected neither field (a Service with a cluster IP)'
                  % (svc['metadata']['name'], spec.get('clusterIP'), spec.get('publishNotReadyAddresses')))
         ports = spec.get('ports') or []
         if len(ports) != 1 or ports[0].get('port') != 8080 or ports[0].get('targetPort') not in ('web', 8080):
