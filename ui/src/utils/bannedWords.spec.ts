@@ -1,6 +1,6 @@
 // FDAW-214 T-18 (design 3.3): the banned-words check over the assessment, package and FDA copy of the UI, and over
-// the FDA documentation pages. The rule and both lists are in ./bannedWords; the server's half is rearm-saas
-// AssessmentCopyBannedWordsTest. Copy a later task adds to a scanned module, template or page is checked here as soon
+// the FDA documentation pages. The rule and both lists are in ./bannedWords; the server's half is the Pro
+// backend's test of the same lists. Copy a later task adds to a scanned module, template or page is checked here as soon
 // as it merges; a new exemption is a person's decision (design 3.3.4; the fifth row is the operator's 214-EXEMPT),
 // never a coder's own edit of this spec.
 import { describe, expect, it, vi } from 'vitest'
@@ -102,6 +102,29 @@ function r1Paragraph (): string {
 async function allModuleStrings (): Promise<[string, string][]> {
     const out: [string, string][] = []
     for (const [path, load] of MODULES) out.push(...exportedStrings(path, await load()))
+    out.push(...await legendStrings())
+    return out
+}
+
+const LEGEND_AT = 'ui/src/utils/assessmentFields.ts assessmentRequiredLegend'
+
+/**
+ * FDAW-355: every legend line assessmentRequiredLegend builds, for each analysis state with known exploited and
+ * regulatory each way. Its choice and known exploited sentences are template literals, not exported strings, so
+ * the module walker does not reach them.
+ */
+async function legendStrings (): Promise<[string, string][]> {
+    const { assessmentRequiredLegend } = await import('./assessmentFields')
+    const { AnalysisState } = await import('@/constants/vulnAnalysis')
+    const out: [string, string][] = []
+    for (const state of Object.values(AnalysisState)) {
+        for (const kev of [false, true]) {
+            for (const regulatory of [false, true]) {
+                const text = assessmentRequiredLegend(state, kev, regulatory)
+                if (text) out.push([LEGEND_AT + '(' + state + ', ' + kev + ', ' + regulatory + ')', text])
+            }
+        }
+    }
     return out
 }
 
@@ -207,5 +230,15 @@ describe('the walkers are not vacuous (FDAW-214 T-18 g)', () => {
         const texts = templateTexts('<template><n-button title="Sign">x</n-button></template>')
         expect(texts.map(([at, t]) => [at, t, bannedWordsIn(t)]).filter(([, , w]) => (w as string[]).length))
             .toEqual([['n-button title line 1', 'Sign', ['Sign']]])
+    })
+
+    it('the legend source reaches the choice and known exploited sentences (FDAW-355)', async () => {
+        const texts = (await legendStrings()).map(([, t]) => t)
+        expect(texts.length).toBe(20)
+        for (const s of [' For Justification and Details, one of the two is enough.',
+            ' For Responses, Recommendation and Workaround, one of the three is enough.',
+            ' A known exploited finding needs Details in every state but In triage.']) {
+            expect(texts.some(t => t.includes(s)), s).toBe(true)
+        }
     })
 })

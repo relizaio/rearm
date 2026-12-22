@@ -3,11 +3,14 @@ import type { Ref, WatchSource } from 'vue'
 
 /**
  * What useTabsActiveInView needs of a naive-ui NTabs instance: its root element and its exposed
- * scrollToCurrentTab (naive-ui 2.45.3 TabsInst; es/tabs/src/Tabs.mjs 549-556, interface.d.ts 36).
+ * scrollToCurrentTab and syncBarPosition (naive-ui 2.45.3 TabsInst; es/tabs/src/Tabs.mjs 549-556,
+ * interface.d.ts 35-36). A real NTabs instance has both; syncBarPosition is optional so a hand-made
+ * wrapper (the specs' fakes) may leave it out.
  */
 export interface TabsScrollInst {
     $el?: unknown
     scrollToCurrentTab: () => void
+    syncBarPosition?: () => void
 }
 
 /** A person moving the strip. After one of these, a late width change no longer scrolls the strip. */
@@ -28,6 +31,10 @@ export const TABS_USER_SCROLL_EVENTS = ['wheel', 'pointerdown', 'touchstart', 'k
  * box is wider than 0. naive scrolls only by the overflow, so this is a no-op while the tab is in
  * view. Armed on mount and on every value change; disarmed by the first wheel, pointer, touch or
  * key event in the strip's nav, so a person's own scrolling is never undone.
+ *
+ * FDAW-423: on the same resizes it also asks naive to re-place the line bar under the current tab
+ * (syncBarPosition), armed or not, because naive does not follow a tab that joins or grows before
+ * the active one (FDAW-421 Finding 1).
  */
 export function useTabsActiveInView (tabs: Ref<TabsScrollInst | null>, value?: WatchSource<unknown>) {
     let armed = true
@@ -40,7 +47,13 @@ export function useTabsActiveInView (tabs: Ref<TabsScrollInst | null>, value?: W
     }
 
     function settle () {
-        if (armed && boxWidth > 0) tabs.value?.scrollToCurrentTab()
+        const inst = tabs.value
+        if (!inst || boxWidth <= 0) return
+        // FDAW-423: naive writes the line bar's left from the active tab's offsetLeft only on a value change and on the
+        // strip's first width (Tabs.mjs 125-131, 395-406), so a tab that joins or grows before it later leaves the bar
+        // behind. Re-place it on every box or row resize, armed or not: it never scrolls anything.
+        inst.syncBarPosition?.()
+        if (armed) inst.scrollToCurrentTab()
     }
 
     function detach () {

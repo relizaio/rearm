@@ -1,5 +1,5 @@
 /**
- * FDAW-169 3.5: the item keys of a readiness row (`<vulnId>|<purl>|<group>`, rearm-saas VulnAssessmentRows.keyOf) as
+ * FDAW-169 3.5: the item keys of a readiness row (`<vulnId>|<purl>|<group>`, the backend's VulnAssessmentRows.keyOf) as
  * a filter on the findings list. Pure: no store, no GraphQL.
  */
 

@@ -1,7 +1,7 @@
 /**
  * FDAW-360: every code point no new e-mail address may carry, as sorted inclusive ranges (Unicode 17.0: Cc, Cf, Zl, Zp,
  * Zs except U+0020, Co, Cs and Default_Ignorable_Code_Point, assigned or not). A verbatim copy of the server's
- * EmailAddresses.HIDDEN_RANGES (rearm-saas); both test suites pin the same count and SHA-256. Change both together.
+ * EmailAddresses.HIDDEN_RANGES; both test suites pin the same count and SHA-256. Change both together.
  */
 export const HIDDEN_RANGES: ReadonlyArray<readonly [number, number]> = [
     [0x0000, 0x001F], [0x007F, 0x00A0], [0x00AD, 0x00AD], [0x034F, 0x034F], [0x0600, 0x0605], [0x061C, 0x061C],

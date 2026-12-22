@@ -194,29 +194,32 @@ describe('row 2 others', () => {
         const BASE = { baseline: { submission: 's0', version: 2 }, added: [], addedCount: 0, removed: [], removedCount: 0,
             changed: [], changedCount: 0, supportChanged: [], supportChangedCount: 0, findingsCompared: true,
             findingsAdded: [], findingsAddedCount: 0, findingsRemoved: [], findingsRemovedCount: 0 }
-        const VALUES = { ...BASE, valuesCompared: true, valuesChangedCount: 5, valuesChanged: [
+        const VALUES = { ...BASE, valuesCompared: true, valuesChangedCount: 5, summaryValuesChangedCount: 1, valuesChanged: [
             { key: 'pkg:npm/n@1', field: 'component', before: null, after: 'applied' },
             { key: 'pkg:npm/g@1', field: 'component', before: 'applied', after: null },
             { key: 'pkg:npm/a@1', field: 'supplier', before: null, after: 'Acme [manual]' },
             { key: 'pkg:npm/a@1', field: 'description', before: null, after: null }] }
-        expect(D.draftDiffSummary(VALUES)).toBe('Compared with version 2: 0 added, 0 removed, 0 with a changed version, 0 support changes, 0 findings changed, 5 value changes')
+        expect(D.draftDiffSummary(VALUES)).toBe('Compared with version 2: 0 added, 0 removed, 0 with a changed version, 0 support changes, 0 findings changed, 1 value change')
         expect(D.draftDiffSummary({ ...BASE, valuesCompared: false })).toMatch(/, values not compared$/)
-        expect(D.draftDiffSummary({ ...VALUES, supportChangedCount: 1, findingsAddedCount: 1, valuesChangedCount: 1 })).toBe('Compared with version 2: 0 added, 0 removed, 0 with a changed version, 1 support change, 1 finding changed, 1 value change')
+        expect(D.draftDiffSummary({ ...VALUES, supportChangedCount: 1, findingsAddedCount: 1, valuesChangedCount: 1, summaryValuesChangedCount: 2 })).toBe('Compared with version 2: 0 added, 0 removed, 0 with a changed version, 1 support change, 1 finding changed, 2 value changes')
+        // FDAW-372: a build made before ReARM counted value changes
+        expect(D.draftDiffSummary({ ...VALUES, summaryValuesChangedCount: undefined })).toBe('Compared with version 2: 0 added, 0 removed, 0 with a changed version, 0 support changes, 0 findings changed, value changes not counted (rebuild to count them)')
+        expect(D.draftDiffSummary({ ...VALUES, summaryValuesChangedCount: null })).toMatch(/, value changes not counted \(rebuild to count them\)$/)
         const sections = D.draftDiffSections(VALUES)
         expect(sections.map(s => s.key)).toEqual(['added', 'removed', 'changed', 'support', 'values', 'findings-added', 'findings-removed'])
-        expect(sections[4]).toEqual({ key: 'values', title: 'Value changes', count: 5, more: 1, rows: [
+        expect(sections[4]).toEqual({ key: 'values', title: 'Values from ReARM', count: 5, more: 1, rows: [
             'pkg:npm/n@1: values from ReARM, new in this version',
             'pkg:npm/g@1: values from ReARM, not in this version',
             'pkg:npm/a@1: supplier (none to Acme [manual])',
             'pkg:npm/a@1: description'] })
         expect(D.draftDiffSections({ ...VALUES, valuesCompared: false }).map(s => s.key)).not.toContain('values')
     })
-    it('(e3) both draft queries select the three value fields the summary and the section read (FDAW-21 3.5)', async () => {
+    it('(e3) both draft queries select the four value fields the summary and the section read (FDAW-21 3.5, FDAW-372)', async () => {
         const { print } = await import('graphql')
         const { default: Q } = await import('./submissionQueries')
         for (const q of [Q.DraftGql, Q.ReleaseDraftsGql]) {
             const text = print(q).replace(/\s+/g, ' ')
-            expect(text).toContain('findingsRemovedCount valuesCompared valuesChanged { key field before after } valuesChangedCount }')
+            expect(text).toContain('findingsRemovedCount valuesCompared valuesChanged { key field before after } valuesChangedCount summaryValuesChangedCount }')
         }
     })
     it('(f) parts', () => {

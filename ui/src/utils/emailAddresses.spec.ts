@@ -4,7 +4,7 @@ import * as emailAddresses from './emailAddresses'
 import { HIDDEN_CHARACTER, HIDDEN_RANGES, hiddenCharacterTextAnyLength, isHidden, visibleAddress } from './emailAddresses'
 
 /**
- * FDAW-360 architecture-3.md 4.6: the UI's copy of the server's hidden-code-point rule (EmailAddresses in rearm-saas,
+ * FDAW-360 architecture-3.md 4.6: the UI's copy of the server's hidden-code-point rule (the backend's EmailAddresses,
  * EmailAddressesTest). The range table is a verbatim copy; both suites pin the same count and SHA-256.
  */
 const TAIL = '; type the address again without it'

@@ -25,11 +25,6 @@ export function packagePageRoute (release: string, kind?: string | null, version
     return { name: 'ReleaseView', params: { uuid: release }, query }
 }
 
-/** FDAW-256: the package page of a release: its release page opened on the Regulatory tab (packagePageRoute). */
-export function releasePackageRoute (releaseUuid: string) {
-    return packagePageRoute(releaseUuid)
-}
-
 /** Defined in fdaLabels.ts (the release History parses with it) and read here under its old name. */
 export { SUBMISSION_STATE_LABELS }
 
@@ -634,7 +629,7 @@ export function recordSentShownProblem (f: RecordSentForm | null | undefined, sh
 
 export const RECORD_SENT_WHAT_HAPPENS_HEADING = 'What happens'
 
-/** FDAW-402 (from SubmissionService.commitRecordSent and the archive rule): what Record as sent changes, one line per entry. */
+/** FDAW-402 (from the Pro backend's record-as-sent commit and the archive rule): what Record as sent changes, one line per entry. */
 export function recordSentConsequences (head: any): string[] {
     const n = head?.latestVersion ?? ''
     const m = head?.currentSentVersion

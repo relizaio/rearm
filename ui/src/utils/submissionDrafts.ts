@@ -453,7 +453,9 @@ export function draftDiffSummary (diff: any): string {
     return 'Compared with version ' + n(diff.baseline?.version) + ': ' + n(diff.addedCount) + ' added, ' + n(diff.removedCount)
         + ' removed, ' + n(diff.changedCount) + ' with a changed version, ' + countNoun(n(diff.supportChangedCount), 'support change')
         + ', ' + findings
-        + (diff.valuesCompared === true ? ', ' + countNoun(n(diff.valuesChangedCount), 'value change') : ', values not compared')
+        + (diff.valuesCompared !== true ? ', values not compared'
+            : Number.isInteger(diff.summaryValuesChangedCount) ? ', ' + countNoun(diff.summaryValuesChangedCount, 'value change')
+                : ', value changes not counted (rebuild to count them)')
 }
 
 /** FDAW-21 3.5: one value change of the snapshot comparison, as its row reads. */
@@ -489,7 +491,7 @@ export function draftDiffSections (diff: any): DiffSection[] {
             list(diff.supportChanged).map(c => String(c?.key ?? '') + ': ' + String(c?.property ?? ''))),
     ]
     if (diff.valuesCompared === true) {
-        out.push(section('values', 'Value changes', diff.valuesChangedCount, list(diff.valuesChanged).map(valueChangeRow)))
+        out.push(section('values', 'Values from ReARM', diff.valuesChangedCount, list(diff.valuesChanged).map(valueChangeRow)))
     }
     if (diff.findingsCompared === true) {
         const finding = (f: any) => String(f?.vulnerabilityId ?? '') + (f?.affectedRef ? ' in ' + String(f.affectedRef) : '')
