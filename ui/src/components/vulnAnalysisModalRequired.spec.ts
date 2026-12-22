@@ -27,6 +27,10 @@ const { default: Update } = await import('./UpdateVulnAnalysisModal.vue')
 const { default: FieldLabel } = await import('./FieldLabel.vue')
 const { NFormItem, NSelect, NInput } = await import('naive-ui')
 const A = await import('@/utils/assessmentFields')
+// the legend sentences the requirement table builds (FDAW-169 texts, FDAW-231 derivation)
+const ASSESSMENT_PAIR_NOTE = ' For Justification and Details, one of the two is enough.'
+const ASSESSMENT_RESPONSE_NOTE = ' For Responses, Recommendation and Workaround, one of the three is enough.'
+const ASSESSMENT_KEV_NOTE = ' A known exploited finding needs Details in every state but In triage.'
 const { FDA_PREMARKET_SWITCH_QUERY } = await import('@/utils/fdaPremarketSwitch')
 const OFFERED = { data: { fdaPremarketSwitch: { available: true, on: true, offered: true, previewText: 'p' } } }
 const NOT_OFFERED = { data: { fdaPremarketSwitch: { available: true, on: false, offered: false, previewText: null } } }
@@ -96,7 +100,7 @@ describe.each(['create', 'update'] as Kind[])('%s dialog: required marks (FDAW-1
         await state(w, 'EXPLOITABLE')
         expect(marked(w).sort()).toEqual([...EIGHT].sort())
         expect(marked(w)).not.toContain('Details (Impact Statement)')
-        expect(legend(w).text()).toBe(A.ASSESSMENT_REQUIRED_LEGEND + A.ASSESSMENT_RESPONSE_NOTE)
+        expect(legend(w).text()).toBe(A.ASSESSMENT_REQUIRED_LEGEND + ASSESSMENT_RESPONSE_NOTE)
         // 3.3: Workaround is marked, so its placeholder drops (optional)
         expect(placeholderOf(w, 'Workaround')).toBe('Workaround description')
         w.unmount()
@@ -116,7 +120,7 @@ describe.each(['create', 'update'] as Kind[])('%s dialog: required marks (FDAW-1
         const w = await open(kind)
         await state(w, 'NOT_AFFECTED')
         expect(marked(w).sort()).toEqual(['Details (Impact Statement)', 'Discovery method', 'Justification'])
-        expect(legend(w).text()).toBe(A.ASSESSMENT_REQUIRED_LEGEND + A.ASSESSMENT_PAIR_NOTE)
+        expect(legend(w).text()).toBe(A.ASSESSMENT_REQUIRED_LEGEND + ASSESSMENT_PAIR_NOTE)
         w.unmount()
     })
 
@@ -124,7 +128,7 @@ describe.each(['create', 'update'] as Kind[])('%s dialog: required marks (FDAW-1
         const w = await open(kind, true)
         await state(w, 'NOT_AFFECTED')
         expect(marked(w).sort()).toEqual(['Details (Impact Statement)', 'Discovery method'])
-        expect(legend(w).text()).toBe(A.ASSESSMENT_REQUIRED_LEGEND + A.ASSESSMENT_KEV_NOTE)
+        expect(legend(w).text()).toBe(A.ASSESSMENT_REQUIRED_LEGEND + ASSESSMENT_KEV_NOTE)
         w.unmount()
     })
 
@@ -306,7 +310,7 @@ describe.each(['create', 'update'] as Kind[])('%s dialog: wording follows the FD
         await state(w, 'EXPLOITABLE')
         expect(marked(w).sort()).toEqual([...EIGHT].sort())
         expect(legend(w).text().startsWith('Fields marked * complete the assessment.')).toBe(true)
-        expect(legend(w).text()).toBe(A.ASSESSMENT_REQUIRED_LEGEND_NEUTRAL + A.ASSESSMENT_RESPONSE_NOTE)
+        expect(legend(w).text()).toBe(A.ASSESSMENT_REQUIRED_LEGEND_NEUTRAL + ASSESSMENT_RESPONSE_NOTE)
         expect(alert(w).text()).toBe(NEUTRAL + EXPLOITABLE_GAPS)
         await save(w, kind)
         expect(mutate).toHaveBeenCalledTimes(1)
