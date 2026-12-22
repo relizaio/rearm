@@ -27,12 +27,12 @@ export REGISTRY_HOST=<HOST>
 | `SERVER_IDLE_TIMEOUT_SECONDS` | `0` | How long an idle kept-alive connection stays open, 0 to 3600. `0` means no limit |
 | `CONTENT_API_MODE` | `off` | Which content routes exist: `off`, `read` or `read-write`. See [Content routes](#content-routes-optional) |
 | `CONTENT_API_MAX_PAGE_SIZE` | `1000` | Largest page of a tag list, 1 to 10000 |
-| `CONTENT_API_REGISTRY_TIMEOUT_SECONDS` | `30` | Time limit of one registry call that moves no file, 1 to 3600 |
-| `CONTENT_API_IDLE_TIMEOUT_SECONDS` | `60` | Longest time a caller may take nothing of an answer, 1 to 3600 |
-| `CONTENT_API_MAX_BLOB_BYTES` | `8589934592` | Largest file, 1 to 9007199254740992. Checked at start, no route uses it yet |
-| `CONTENT_API_MAX_MANIFEST_BYTES` | `4194304` | Largest manifest, 1 to 4194304. Checked at start, no route uses it yet |
-| `CONTENT_API_MAX_STREAMS` | `16` | File transfers open at one time, 1 to 1024. Checked at start, no route uses it yet |
-| `CONTENT_API_STREAM_TIMEOUT_SECONDS` | `3600` | Time limit of one file transfer, 1 to 86400. Checked at start, no route uses it yet |
+| `CONTENT_API_REGISTRY_TIMEOUT_SECONDS` | `30` | Time limit of one registry call that moves no file, and of the wait until the registry begins to send a file, 1 to 3600 |
+| `CONTENT_API_IDLE_TIMEOUT_SECONDS` | `60` | Longest time a caller may take nothing of an answer, and a registry may send nothing in the middle of a file, 1 to 3600 |
+| `CONTENT_API_MAX_BLOB_BYTES` | `8589934592` | Largest file sent to the service, 1 to 9007199254740992. Checked at start, no route uses it yet; reading has no size limit |
+| `CONTENT_API_MAX_MANIFEST_BYTES` | `4194304` | Largest manifest, 1 to 4194304 |
+| `CONTENT_API_MAX_STREAMS` | `16` | File transfers open at one time, 1 to 1024. A further one gets `busy` |
+| `CONTENT_API_STREAM_TIMEOUT_SECONDS` | `3600` | Time limit of one file transfer, 1 to 86400 |
 
 A value of these settings (from `PUSH_PULL_ROUTES` down) that is not allowed stops the service at start. The `CONTENT_API_*` limits are read only when `CONTENT_API_MODE` is not `off`.
 
@@ -72,7 +72,7 @@ Routes under `/v1` for callers that work with the content of a repository direct
 | `CONTENT_API_MODE` | Routes |
 |---|---|
 | unset or `off` | none |
-| `read` | `GET /v1/tags` |
+| `read` | `GET /v1/tags`, `GET` and `HEAD` of `/v1/manifest`, `GET` and `HEAD` of `/v1/blob` |
 | `read-write` | the same as `read` in this version |
 
 The service does not check who calls it. What an instance can do is what its registry login can do, for everyone who can reach the instance. The routes delete nothing.
@@ -93,11 +93,50 @@ curl 'http://localhost:8083/v1/tags?repo=example/files&n=2'
 | `n` | Page size, 1 to `CONTENT_API_MAX_PAGE_SIZE`. Default 100, or `CONTENT_API_MAX_PAGE_SIZE` if that is smaller |
 | `last` | List the tags after this one |
 
-`next` is there when more tags may follow: send its value as `last` to get the next page. Tags come in the order of the registry; the service does not sort them. The registry must honour `last` on tag lists. When its page holds the very tag given as `last`, the answer is `registry_response_invalid`, since following `next` would never end. The request must have no body, and its query string at most 2048 bytes.
+`next` is there when more tags may follow: send its value as `last` to get the next page. Tags come in the order of the registry; the service does not sort them. The registry must honour `last` on tag lists. When its page holds the very tag given as `last`, the answer is `registry_response_invalid`, since following `next` would never end.
+
+No route described here takes a request body, and a query string has at most 2048 bytes.
+
+#### Read a manifest
+
+```bash
+curl 'http://localhost:8083/v1/manifest?repo=example/files&ref=v1'
+```
+
+| Parameter | Description |
+|---|---|
+| `repo` | Repository name, required |
+| `ref` | Tag or sha256 digest, required |
+
+The answer is the manifest byte for byte as it is stored. `Content-Type` is its media type, `Docker-Content-Digest` its digest and `Content-Length` its size. The service has checked size and digest before it sends the first byte. A manifest larger than `CONTENT_API_MAX_MANIFEST_BYTES` is not returned; the answer is `registry_response_invalid`.
+
+`HEAD` with the same parameters gives the same three headers without the manifest, which is the way to look up what a tag names. For a tag it needs a registry that sends the header `Docker-Content-Digest`.
+
+At most 32 manifests are read at one time. A further `GET` gets `busy`.
+
+#### Read a file
+
+```bash
+curl --fail -o data.tar.gz 'http://localhost:8083/v1/blob?repo=example/files&digest=sha256:<64 hexadecimal digits>'
+```
+
+| Parameter | Description |
+|---|---|
+| `repo` | Repository name, required |
+| `digest` | sha256 digest of the file, as a manifest names it, required |
+
+The answer is the file byte for byte as it is stored: it is not decompressed, and no file name is given. `Content-Type` is always `application/octet-stream`. A `Range` header is ignored; the answer is the whole file with status 200.
+
+The file passes through as a stream, with no copy on disk, so the service checks the digest while it sends. It holds back the last part (at most 1 MiB) until all bytes have come and have the right digest. When something goes wrong after the headers were sent, the status is 200 already, and the answer just ends: it is shorter than its `Content-Length`, and the connection is closed. The cause is in the log of the service. Therefore:
+
+- **A body shorter than `Content-Length` is a failure.** Discard what arrived. HTTP clients report this as an error, `curl` with exit code 18.
+- **Check the digest of what you received** before you use it.
+
+`HEAD` with the same parameters gives the same headers without the file, or 404 when the file is not stored in that repository. It does not read the file, so it does not check the digest.
 
 #### Errors
 
-An error answer has the code in the header `X-Error-Code` and in a JSON body. `detail`, when present, names the part of the request that was refused:
+An error answer has the code in the header `X-Error-Code` and in a JSON body. The answer to a `HEAD` has the header only. `detail`, when present, names the part of the request that was refused:
 
 ```json
 {"error":{"code":"invalid_parameter","message":"A part of the request is missing or not valid.","detail":"n"}}

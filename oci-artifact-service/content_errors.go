@@ -285,34 +285,63 @@ func statesBody(r *http.Request) bool {
 	return r.ContentLength != 0
 }
 
-// writeJSON writes a whole answer under a write deadline, so a caller that
-// takes nothing cannot hold the handler. The flush makes the last bytes leave
-// while the deadline stands; the deadline is then cleared, so a connection
-// that is kept open does not carry it into its next request.
+// writeJSON writes a whole answer in JSON.
 func (a *contentAPI) writeJSON(c *gin.Context, status int, answer any) error {
 	body, err := json.Marshal(answer)
 	if err != nil {
 		return err
 	}
-	// The controller works on the writer below that of gin, whose own Flush
-	// drops the error. A writer without deadlines (a recorder in a test)
-	// returns http.ErrNotSupported, which changes nothing here.
-	var below http.ResponseWriter = c.Writer
-	if wrapper, ok := below.(interface{ Unwrap() http.ResponseWriter }); ok {
-		below = wrapper.Unwrap()
-	}
-	controller := http.NewResponseController(below)
-	_ = controller.SetWriteDeadline(time.Now().Add(a.limits.idleTimeout))
-	defer func() { _ = controller.SetWriteDeadline(time.Time{}) }()
+	return a.writeWhole(c, status, "application/json", int64(len(body)), body)
+}
 
-	c.Header("Content-Type", "application/json")
-	c.Header("Content-Length", strconv.Itoa(len(body)))
+// writeWhole writes a whole answer under one write deadline, so a caller that
+// takes nothing cannot hold the handler. The flush makes the last bytes leave
+// while the deadline stands; the deadline is then cleared, so a connection
+// that is kept open does not carry it into its next request. The length is
+// given apart from the body, since the answer to a HEAD has a length only.
+func (a *contentAPI) writeWhole(c *gin.Context, status int, mediaType string, length int64, body []byte) error {
+	caller := newCallerConnection(c, a.limits.idleTimeout)
+	caller.extendDeadline()
+	defer caller.clearDeadline()
+
+	c.Header("Content-Type", mediaType)
+	c.Header("Content-Length", strconv.FormatInt(length, 10))
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Status(status)
 	if _, err := c.Writer.Write(body); err != nil {
 		return err
 	}
-	if err := controller.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+	return caller.flush()
+}
+
+// callerConnection sets the write deadline of the connection to the caller.
+type callerConnection struct {
+	controller *http.ResponseController
+	idle       time.Duration
+}
+
+// newCallerConnection works on the writer below that of gin, whose own Flush
+// drops the error. A writer without deadlines (a recorder in a test) returns
+// http.ErrNotSupported, which changes nothing here.
+func newCallerConnection(c *gin.Context, idle time.Duration) callerConnection {
+	var below http.ResponseWriter = c.Writer
+	if wrapper, ok := below.(interface{ Unwrap() http.ResponseWriter }); ok {
+		below = wrapper.Unwrap()
+	}
+	return callerConnection{http.NewResponseController(below), idle}
+}
+
+// extendDeadline gives the caller the idle time from now for the next write.
+func (w callerConnection) extendDeadline() {
+	_ = w.controller.SetWriteDeadline(time.Now().Add(w.idle))
+}
+
+func (w callerConnection) clearDeadline() {
+	_ = w.controller.SetWriteDeadline(time.Time{})
+}
+
+func (w callerConnection) flush() error {
+	if err := w.controller.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
 		return err
 	}
 	return nil
@@ -321,15 +350,22 @@ func (a *contentAPI) writeJSON(c *gin.Context, status int, answer any) error {
 // writeAnswer writes a successful answer and logs when the caller did not
 // take it.
 func (a *contentAPI) writeAnswer(c *gin.Context, status int, answer any) {
-	err := a.writeJSON(c, status, answer)
-	if err == nil {
-		return
+	logCallerFailure(c, a.writeJSON(c, status, answer))
+}
+
+// logCallerFailure logs a failed write of an answer; nil logs nothing.
+func logCallerFailure(c *gin.Context, err error) {
+	if err != nil {
+		logFailure(c, apiFailure{code: callerFailureCode(err), err: err})
 	}
-	code := codeClientClosed
+}
+
+// callerFailureCode gives the code for a failed write to the caller.
+func callerFailureCode(err error) apiErrorCode {
 	if errors.Is(err, os.ErrDeadlineExceeded) {
-		code = codeClientTimeout
+		return codeClientTimeout
 	}
-	logFailure(c, apiFailure{code: code, err: err})
+	return codeClientClosed
 }
 
 // maxLoggedErrorBytes cuts the text of an error in the log.

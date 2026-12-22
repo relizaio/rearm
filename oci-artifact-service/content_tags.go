@@ -19,7 +19,17 @@ const (
 
 // contentAPI holds what the handlers of the content routes share.
 type contentAPI struct {
-	limits contentLimits
+	limits        contentLimits
+	streams       slots // file transfers in work
+	manifestCalls slots // manifest reads in work
+}
+
+func newContentAPI(limits contentLimits) *contentAPI {
+	return &contentAPI{
+		limits:        limits,
+		streams:       make(slots, limits.maxStreams),
+		manifestCalls: make(slots, maxManifestCalls),
+	}
 }
 
 type tagListAnswer struct {
@@ -66,13 +76,19 @@ func (a *contentAPI) listTags(c *gin.Context) {
 
 	page, code, err := a.fetchTagPage(c.Request.Context(), repo, size, last)
 	if err != nil {
-		if code == codeRegistryDenied {
-			invalidateOrasClient(repo)
-		}
-		a.writeError(c, apiFailure{code: code, err: err})
+		a.writeRegistryError(c, repo, code, err)
 		return
 	}
 	a.writeAnswer(c, http.StatusOK, tagListAnswer{Tags: page.tags, Next: page.next})
+}
+
+// writeRegistryError answers a failed registry call. A cached client whose
+// login was denied is dropped, so that the next call builds it again.
+func (a *contentAPI) writeRegistryError(c *gin.Context, repo string, code apiErrorCode, err error) {
+	if code == codeRegistryDenied {
+		invalidateOrasClient(repo)
+	}
+	a.writeError(c, apiFailure{code: code, err: err})
 }
 
 // parseContentQuery checks what the reading routes have in common: no request
