@@ -3,7 +3,7 @@ import { BomDto, BomRecord, RebomOptions, BomInput, BomStructure } from '../../t
 import type { BomOrigin } from './bomAddService';
 import { BomStorageError } from '../../types/errors';
 import { findBomObjectWithMetaById } from './bomCrudService';
-import { extractTldFromBom, dropExcludedAndDevComponents, assignMissingBomRefs, stripPurlCredentials, stripPersonalDataAndLocalPaths, linkOrphanComponents, recordMergeCounts, inheritedCountOf, MergeCounts, DEV_COMPONENTS_EXCLUDED_PROPERTY, EXCLUDED_SCOPE_DROPPED_PROPERTY, OPTIONAL_SCOPE_DROPPED_PROPERTY, PERSONAL_DATA_STRIPPED_PROPERTY, LOCAL_PATHS_STRIPPED_PROPERTY, CREDENTIALS_STRIPPED_PROPERTY, ORPHAN_COMPONENTS_LINKED_PROPERTY, FILE_COMPONENTS_EXCLUDED_PROPERTY, extractFileFilteredBom, dedupeBomRefs, foldReleaseRoots, listedReleaseInputs, carryServices, dropDanglingRefs, placeholderBomObjects, declareUnknownCompositions, declareInferredCompositions, fillReleaseNode, fillAttachedRoots, markReleaseNode, linkUnfoldedRoots, establishPurl, rekeyUnlistedInputs, mergeRootKeyRecords, MergeRowMeta, recordRekeyedNodes, attachRebomToolToBom, normalizeLicensesInBom, settleLicenseFolds, logListedLicenseDrops, recordListedLicenseDrops } from './bomProcessingService';
+import { extractTldFromBom, dropExcludedAndDevComponents, assignMissingBomRefs, stripPurlCredentials, stripPersonalDataAndLocalPaths, linkOrphanComponents, recordMergeCounts, recordRemovedNames, RemovedComponent, RemovedNames, inheritedCountOf, MergeCounts, DEV_COMPONENTS_EXCLUDED_PROPERTY, EXCLUDED_SCOPE_DROPPED_PROPERTY, OPTIONAL_SCOPE_DROPPED_PROPERTY, PERSONAL_DATA_STRIPPED_PROPERTY, LOCAL_PATHS_STRIPPED_PROPERTY, CREDENTIALS_STRIPPED_PROPERTY, ORPHAN_COMPONENTS_LINKED_PROPERTY, FILE_COMPONENTS_EXCLUDED_PROPERTY, extractFileFilteredBom, dedupeBomRefs, foldReleaseRoots, listedReleaseInputs, carryServices, dropDanglingRefs, placeholderBomObjects, declareUnknownCompositions, declareInferredCompositions, fillReleaseNode, fillAttachedRoots, markReleaseNode, linkUnfoldedRoots, establishPurl, rekeyUnlistedInputs, mergeRootKeyRecords, MergeRowMeta, recordRekeyedNodes, attachRebomToolToBom, normalizeLicensesInBom, settleLicenseFolds, logListedLicenseDrops, recordListedLicenseDrops } from './bomProcessingService';
 import { mergeToolsFromInputs, mergeLifecyclesFromInputs } from './bomToolsMerge';
 import validateBom from '../../validateBom';
 import { createTmpFiles, deleteTmpFiles, shellExec } from '../../utils';
@@ -14,13 +14,15 @@ export async function mergeBoms(ids: string[], rebomOptions: RebomOptions, org: 
 }
 
 /**
- * mergeBoms, returning beside the merged document the two records the merge row stores
+ * mergeBoms, returning beside the merged document the records the merge row stores
  * (SCORE-69 ADR-3): the recorded serials of the unlisted inputs that were product rows, and the
- * root keys of the listed inputs, both computed from the original inputs and their row meta.
+ * root keys of the listed inputs, both computed from the original inputs and their row meta; and the
+ * names of the components the merge left out, by record (FDAW-369 3.1), never written into the document.
  */
-export async function mergeBomsWithInputRecord(ids: string[], rebomOptions: RebomOptions, org: string): Promise<{ bom: any, nestedProductSerials: string[], listedRootKeys: string[] }> {
+export async function mergeBomsWithInputRecord(ids: string[], rebomOptions: RebomOptions, org: string): Promise<{ bom: any, nestedProductSerials: string[], listedRootKeys: string[], removedComponents?: Record<string, RemovedNames> }> {
   try {
     let mergedBom = null
+    let removedComponents: Record<string, RemovedNames> | undefined
     // FDAW-19 3.2: only exactly true skips a pass; null, undefined and false all run it.
     const ignoreDev = rebomOptions.ignoreDev || false
     const keepExcludedScope = rebomOptions.keepExcludedScope === true
@@ -125,8 +127,14 @@ export async function mergeBomsWithInputRecord(ids: string[], rebomOptions: Rebo
         ...(ignoreDev ? { [OPTIONAL_SCOPE_DROPPED_PROPERTY]: inputCounts.optionalExcluded } : {})
       }
       mergedBom = recordMergeCounts(mergedBom, counts, bomObjs, rowMeta)
+      // FDAW-369 3.1: the names of what the three removal records count, for the row's meta. The document is not changed.
+      removedComponents = recordRemovedNames(counts, {
+        [DEV_COMPONENTS_EXCLUDED_PROPERTY]: inputCounts.removed.dev,
+        [EXCLUDED_SCOPE_DROPPED_PROPERTY]: inputCounts.removed.excluded,
+        [OPTIONAL_SCOPE_DROPPED_PROPERTY]: inputCounts.removed.optional
+      }, bomObjs, rowMeta)
     }
-    return { bom: mergedBom, ...records }
+    return { bom: mergedBom, ...records, ...(removedComponents !== undefined ? { removedComponents } : {}) }
   } catch (e) {
     logger.error({ err: e }, "Error During merge")
     throw e
@@ -137,10 +145,11 @@ export async function mergeAndStoreBoms(ids: string[], rebomOptions: RebomOption
   try {
     logger.info({ bomIds: ids, serialNumber: rebomOptions.serialNumber, org }, "Starting BOM merge and store operation")
     
-    const { bom: mergedBom, nestedProductSerials, listedRootKeys } = await mergeBomsWithInputRecord(ids, rebomOptions, org)
-    // Store-side records on the row's meta, like mergeVersion (SCORE-69 ADR-3).
+    const { bom: mergedBom, nestedProductSerials, listedRootKeys, removedComponents } = await mergeBomsWithInputRecord(ids, rebomOptions, org)
+    // Store-side records on the row's meta, like mergeVersion (SCORE-69 ADR-3, FDAW-369 3.1).
     rebomOptions.nestedProductSerials = nestedProductSerials
     rebomOptions.listedRootKeys = listedRootKeys
+    if (removedComponents !== undefined) rebomOptions.removedComponents = removedComponents
     logger.debug({ componentCount: mergedBom?.components?.length || 0 }, "BOM merge completed")
     
     const bomInput: BomInput = {
@@ -164,7 +173,11 @@ export async function mergeAndStoreBoms(ids: string[], rebomOptions: RebomOption
 
 
 /** What the per-input passes of findBomsForMerge removed or edited, summed over the inputs (FDAW-6). */
-export type InputPassCounts = { devExcluded: number, excludedScopeDropped: number, optionalExcluded: number, credentials: number }
+export type InputPassCounts = {
+  devExcluded: number, excludedScopeDropped: number, optionalExcluded: number, credentials: number,
+  // FDAW-369 3.1: the components the dev and excluded-scope filter left out, per rule, every input's appended.
+  removed: { excluded: RemovedComponent[], dev: RemovedComponent[], optional: RemovedComponent[] }
+}
 
 /**
  * The per-input passes, in order: the top-level-only extract, the dev and excluded-scope filter
@@ -181,6 +194,9 @@ export function prepareMergeInput(bom: any, tldOnly: boolean, ignoreDev: boolean
   counts.devExcluded += dev.devExcluded
   counts.excludedScopeDropped += dev.excludedScopeDropped
   counts.optionalExcluded += dev.optionalExcluded
+  counts.removed.excluded.push(...dev.removed.excluded)
+  counts.removed.dev.push(...dev.removed.dev)
+  counts.removed.optional.push(...dev.removed.optional)
   const purls = stripPurlCredentials(dev.bom)
   counts.credentials += purls.credentials
   return assignMissingBomRefs(purls.bom)
@@ -193,7 +209,7 @@ async function findBomsForMerge(ids: string[], tldOnly: boolean, ignoreDev: bool
   const rowMeta: (MergeRowMeta | undefined)[] = rows.map(row => row?.meta)
   let bomRecords = rows.map(row => row?.bom)
   let bomObjs: any[] = []
-  const inputCounts: InputPassCounts = { devExcluded: 0, excludedScopeDropped: 0, optionalExcluded: 0, credentials: 0 }
+  const inputCounts: InputPassCounts = { devExcluded: 0, excludedScopeDropped: 0, optionalExcluded: 0, credentials: 0, removed: { excluded: [], dev: [], optional: [] } }
   logger.info(`bomrecords found # ${bomRecords.length}`)
   if (bomRecords && bomRecords.length) {
     bomObjs = bomRecords.map(bomRecord => prepareMergeInput(bomRecord, tldOnly, ignoreDev, keepExcludedScope, inputCounts));

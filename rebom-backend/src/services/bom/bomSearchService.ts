@@ -2,7 +2,7 @@ import { logger } from '../../logger';
 import { BomSearch, BomDto, BomMetaDto, RebomOptions, SearchObject, BomRecord } from '../../types';
 import { BomNotFoundError } from '../../types/errors';
 import { fetchProcessedBomWithRetry } from '../oci';
-import { augmentBomWithComponentContext, attachRebomToolToBom } from './bomProcessingService';
+import { augmentBomWithComponentContext, attachRebomToolToBom, removedComponentListsOf } from './bomProcessingService';
 import { runQuery } from '../../utils';
 import { BomMapper } from './bomMapper';
 import * as BomRepository from '../../bomRepository';
@@ -32,9 +32,9 @@ export async function bomMetadataById(id: string, org: string): Promise<BomMetaD
     return null;
   }
   
-  // Return the first match's metadata
+  // Return the first match's metadata, with the names a merge row keeps of what it left out (FDAW-369 3.1)
   const bomRecord = bomResults[0];
-  return BomMapper.toMetaDto(bomRecord);
+  return { ...BomMapper.toMetaDto(bomRecord), removedComponents: removedComponentListsOf(bomRecord.meta) };
 }
 
 export async function findBomByMeta(bomMeta: RebomOptions): Promise<BomDto[]> {

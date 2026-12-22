@@ -36,6 +36,7 @@ import {
     isRearmToolEntry
 } from '../../src/services/bom/bomProcessingService';
 import { TEST_ORG_UUID, createTestRebomOptions, generateSerialNumber } from '../helpers';
+import { REMOVED_NAME_PROPERTIES } from '../../src/services/bom/bomProcessingService';
 
 /**
  * FDAW-6 T8, T9 (architecture 3.1 to 3.3): the default merge of the GlucoView web input drops the
@@ -298,4 +299,110 @@ describe('default merge: dev tools, excluded scope, personal data, paths and cre
                 .toStrictEqual([{ name: FILE_COMPONENTS_EXCLUDED_PROPERTY, value: '1' }]);
         });
     });
+    describe('the names of the components left out (FDAW-369 T-3, T-4)', () => {
+        const EMOJI = String.fromCodePoint(0x1F600);
+        const LONE_HIGH = String.fromCharCode(0xD83D);
+        const FFFD = String.fromCharCode(0xFFFD);
+        const DEV_MARK = [{ name: DEV, value: 'true' }];
+        const LONG_EXCLUDED = 'a'.repeat(255) + EMOJI;
+        const names = (record: any) => record.components.map((c: any) => (c.group ? c.group + '/' : '') + c.name + ' ' + c.version);
+        const exportNames = (bom: any) => (bom.metadata.properties || []).map((p: any) => p.name).filter((n: string) => n.startsWith('reliza:export:')).sort();
+        const hasKeyAnywhere = (value: any, key: string): boolean => Array.isArray(value)
+            ? value.some(v => hasKeyAnywhere(v, key))
+            : !!value && typeof value === 'object' && (Object.prototype.hasOwnProperty.call(value, key) || Object.values(value).some(v => hasKeyAnywhere(v, key)));
+
+        /** The optional-runtime input with a dev tool, a second dev tool whose name holds a lone high surrogate, and the long excluded name. */
+        function namedInput(): any {
+            const bom = fixture(OPTIONAL_RUNTIME);
+            bom.components.push(
+                { type: 'library', name: 'dev-tool', version: '7.0.0', purl: 'pkg:npm/dev-tool@7.0.0', 'bom-ref': 'pkg:npm/dev-tool@7.0.0', properties: DEV_MARK },
+                { type: 'library', name: 'odd' + LONE_HIGH + 'name', version: '8.0.0', 'bom-ref': 'odd-name', properties: DEV_MARK },
+                { type: 'library', name: LONG_EXCLUDED, version: '9.0.0', scope: 'excluded', 'bom-ref': 'long-excluded' }
+            );
+            return bom;
+        }
+
+        it('T-3: a release merge records dev and excluded names in its row, never in the document', async () => {
+            const { row, bom } = await mergeRow([await upload(namedInput())]);
+            const stored = await findBomObjectWithMetaById(row.uuid, TEST_ORG_UUID);
+            const record = stored.meta.removedComponents;
+            expect(Object.keys(record).sort()).toStrictEqual([DEV_COMPONENTS_EXCLUDED_PROPERTY, EXCLUDED_SCOPE_DROPPED_PROPERTY].sort());
+            expect(names(record[DEV_COMPONENTS_EXCLUDED_PROPERTY])).toStrictEqual(['dev-tool 7.0.0', 'odd' + FFFD + 'name 8.0.0']);
+            expect(names(record[EXCLUDED_SCOPE_DROPPED_PROPERTY])).toStrictEqual(['a'.repeat(255) + ' 9.0.0', 'excluded-typings 4.0.0']);
+            expect(record[EXCLUDED_SCOPE_DROPPED_PROPERTY].components[0].name).toHaveLength(255);
+            expect(record[DEV_COMPONENTS_EXCLUDED_PROPERTY].truncated).toBe(false);
+            expect(record[DEV_COMPONENTS_EXCLUDED_PROPERTY].components).toHaveLength(Number(record_(bom, DEV_COMPONENTS_EXCLUDED_PROPERTY)));
+
+            const dto = await BomService.bomMetadataById(row.uuid, TEST_ORG_UUID);
+            expect(dto!.removedComponents!.map(l => l.property)).toStrictEqual([DEV_COMPONENTS_EXCLUDED_PROPERTY, EXCLUDED_SCOPE_DROPPED_PROPERTY]);
+            expect(dto!.removedComponents![0].components).toStrictEqual(record[DEV_COMPONENTS_EXCLUDED_PROPERTY].components);
+
+            const document: any = await BomService.findBomObjectById(row.uuid, TEST_ORG_UUID);
+            expect(hasKeyAnywhere(document, 'removedComponents')).toBe(false);
+            expect(exportNames(document)).toStrictEqual([...SIX_RECORDS].sort());
+        });
+
+        it('T-3: optional names only under ignoreDev; no excluded record under keepExcludedScope', async () => {
+            const id = await upload(namedInput());
+            const ignoreDev = await mergeRow([id], { ignoreDev: true });
+            const optional = ignoreDev.row.meta.removedComponents[OPTIONAL_SCOPE_DROPPED_PROPERTY];
+            expect(names(optional)).toStrictEqual(['optional-plugin 3.0.0', 'optional-plugin-core 3.0.0']);
+            expect(Object.keys(ignoreDev.row.meta.removedComponents)).toHaveLength(3);
+            expect(exportNames(ignoreDev.bom)).toStrictEqual([...MERGE_COUNT_PROPERTIES].filter(n => n !== FILE_COMPONENTS_EXCLUDED_PROPERTY).sort());
+            const dto = await BomService.bomMetadataById(ignoreDev.row.uuid, TEST_ORG_UUID);
+            expect(dto!.removedComponents!.map(l => l.property)).toStrictEqual([...REMOVED_NAME_PROPERTIES]);
+
+            const byDefault = await mergeRow([id]);
+            expect(byDefault.row.meta.removedComponents).not.toHaveProperty(OPTIONAL_SCOPE_DROPPED_PROPERTY);
+
+            const keep = await mergeRow([id], { keepExcludedScope: true });
+            expect(keep.row.meta.removedComponents).not.toHaveProperty(EXCLUDED_SCOPE_DROPPED_PROPERTY);
+            expect(keep.row.meta.removedComponents).toHaveProperty(DEV_COMPONENTS_EXCLUDED_PROPERTY);
+        });
+
+        it('T-4: a product merge unites its rows names, is truncated by an older row, and ignores an upload', async () => {
+            const first = fixture(OPTIONAL_RUNTIME);
+            const second = fixture(OPTIONAL_RUNTIME);
+            second.metadata.component = { ...second.metadata.component, name: 'second-runtime', purl: 'pkg:generic/Acme/second-runtime@1.0.0', 'bom-ref': 'pkg:generic/Acme/second-runtime@1.0.0' };
+            second.components.push({ type: 'library', name: 'other-excluded', version: '1.0.0', scope: 'excluded', 'bom-ref': 'pkg:npm/other-excluded@1.0.0' });
+            const one = await mergeRow([await upload(first)], { name: 'row-one' });
+            const two = await mergeRow([await upload(second)], { name: 'row-two' });
+
+            const product = await mergeRow([one.row.uuid, two.row.uuid], { name: 'product', rootComponentMergeMode: 'PRESERVE_UNDER_NEW_ROOT' });
+            const united = product.row.meta.removedComponents[EXCLUDED_SCOPE_DROPPED_PROPERTY];
+            expect(names(united)).toStrictEqual(['excluded-typings 4.0.0', 'other-excluded 1.0.0']);
+            expect(united.truncated).toBe(false);
+
+            // An older merge row: its document counts what it left out, its meta has no list.
+            const older = await mergeRow([await upload(fixture(OPTIONAL_RUNTIME))], { name: 'row-older' });
+            await pool.query("UPDATE rebom.boms SET meta = meta - 'removedComponents' WHERE uuid = $1", [older.row.uuid]);
+            expect(Number(record_(older.bom, EXCLUDED_SCOPE_DROPPED_PROPERTY))).toBeGreaterThan(0);
+
+            // An upload carrying a forged list in its options: the store drops it, and it adds nothing.
+            const forgedBom = fixture(OPTIONAL_RUNTIME);
+            forgedBom.metadata.component = { ...forgedBom.metadata.component, name: 'forged-runtime', purl: 'pkg:generic/Acme/forged-runtime@1.0.0', 'bom-ref': 'pkg:generic/Acme/forged-runtime@1.0.0' };
+            forgedBom.components = forgedBom.components.filter((c: any) => c.scope !== 'excluded');
+            const forged = await BomService.addBom({
+                bomInput: {
+                    format: 'CYCLONEDX' as const,
+                    bom: forgedBom,
+                    org: TEST_ORG_UUID,
+                    rebomOptions: { ...createTestRebomOptions({ serialNumber: forgedBom.serialNumber, name: 'forged-runtime' }),
+                        removedComponents: { [EXCLUDED_SCOPE_DROPPED_PROPERTY]: { components: [{ name: 'forged', version: '6.6.6' }], truncated: false } } }
+                }
+            });
+            createdUuids.push(forged.uuid);
+            expect((await findBomObjectWithMetaById(forged.uuid, TEST_ORG_UUID)).meta).not.toHaveProperty('removedComponents');
+
+            const wider = await mergeRow([one.row.uuid, two.row.uuid, older.row.uuid, forged.uuid], { name: 'product-wider', rootComponentMergeMode: 'PRESERVE_UNDER_NEW_ROOT' });
+            const record = wider.row.meta.removedComponents[EXCLUDED_SCOPE_DROPPED_PROPERTY];
+            expect(names(record)).toStrictEqual(['excluded-typings 4.0.0', 'other-excluded 1.0.0']);
+            expect(record.truncated).toBe(true);
+            expect(JSON.stringify(wider.row.meta.removedComponents)).not.toContain('forged');
+        });
+    });
+
+    function record_(bom: any, name: string): string | undefined {
+        return (bom.metadata.properties || []).find((p: any) => p.name === name)?.value;
+    }
 });
