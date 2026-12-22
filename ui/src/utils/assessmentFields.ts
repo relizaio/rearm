@@ -512,13 +512,6 @@ export const CORRECTION_REFERENCE_TEXT = 'Where your organization tracks the cor
     + ' example a CAPA number. It is shown with the day count and does not end it.'
 export const MAX_CORRECTION_REFERENCE_LENGTH = 512
 
-/** A correction/CAPA reference shape: the record's `{ reference, setByName, setAt }` (VulnAnalysisWebDto). */
-export interface CorrectionReferenceRecord {
-    reference: string
-    setByName?: string | null
-    setAt: string
-}
-
 /**
  * The stored correction/CAPA reference of a record, else null: the record's `correctionReference.reference`, or the
  * plain string of a release view's UncontrolledRisk (FDAW-227 3.5).
@@ -789,9 +782,6 @@ export const ASSESSMENT_REQUIRED_LEGEND = 'Fields marked * are needed before a r
     + ' finalized. Save is not blocked.'
 /** FDAW-231 3.5: the legend while FDA premarket is not offered to the organization. */
 export const ASSESSMENT_REQUIRED_LEGEND_NEUTRAL = 'Fields marked * complete the assessment. Save is not blocked.'
-export const ASSESSMENT_PAIR_NOTE = ' For Justification and Details, one of the two is enough.'
-export const ASSESSMENT_RESPONSE_NOTE = ' For Responses, Recommendation and Workaround, one of the three is enough.'
-export const ASSESSMENT_KEV_NOTE = ' A known exploited finding needs Details in every state but In triage.'
 export const ASSESSMENT_IN_TRIAGE_NOTE = 'A finding in triage is not assessed for a regulatory package.'
 /** FDAW-231 3.5: the in-triage note while FDA premarket is not offered to the organization. */
 export const ASSESSMENT_IN_TRIAGE_NOTE_NEUTRAL = 'A finding in triage is not yet assessed.'
