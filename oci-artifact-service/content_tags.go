@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 
 	"github.com/gin-gonic/gin"
 	"oras.land/oras-go/v2/errdef"
@@ -119,6 +120,13 @@ func (a *contentAPI) fetchTagPage(parent context.Context, repo string, size int,
 	more := errors.Is(err, errdef.ErrTooManyPages)
 	if err != nil && !more {
 		return tagPage{}, mapRegistryError(registryRead, nil, state, err), err
+	}
+	// A page after last never holds last itself. A registry that ignores last
+	// gives the same tags each time, and a caller that follows next would never
+	// come to an end. The whole page counts, not what is left of it below.
+	if last != "" && slices.Contains(page.tags, last) {
+		return tagPage{}, codeRegistryResponseInvalid,
+			errors.New("the registry ignored last: its page holds the tag it should start after")
 	}
 	// Not every registry keeps to the page size it was asked for.
 	if len(page.tags) > size {

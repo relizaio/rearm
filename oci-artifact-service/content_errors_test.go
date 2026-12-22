@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -81,13 +80,7 @@ func TestErrorCodeTable(t *testing.T) {
 
 func TestMapRegistryError(t *testing.T) {
 	refused := func() error {
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		address := listener.Addr().String()
-		listener.Close()
-		_, err = http.Get("http://" + address)
+		_, err := http.Get("http://" + closedAddress)
 		if err == nil {
 			t.Fatal("the closed port answered")
 		}

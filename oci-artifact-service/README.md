@@ -93,7 +93,7 @@ curl 'http://localhost:8083/v1/tags?repo=example/files&n=2'
 | `n` | Page size, 1 to `CONTENT_API_MAX_PAGE_SIZE`. Default 100, or `CONTENT_API_MAX_PAGE_SIZE` if that is smaller |
 | `last` | List the tags after this one |
 
-`next` is there when more tags may follow: send its value as `last` to get the next page. Tags come in the order of the registry; the service does not sort them. The request must have no body, and its query string at most 2048 bytes.
+`next` is there when more tags may follow: send its value as `last` to get the next page. Tags come in the order of the registry; the service does not sort them. The registry must honour `last` on tag lists. When its page holds the very tag given as `last`, the answer is `registry_response_invalid`, since following `next` would never end. The request must have no body, and its query string at most 2048 bytes.
 
 #### Errors
 

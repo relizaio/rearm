@@ -36,6 +36,7 @@ type memoryRegistry struct {
 	login          *registryLogin // ask for this basic login
 	refuseWrites   bool           // answer 403 to every write
 	ignorePageSize bool           // return all tags whatever n says
+	ignoreLast     bool           // start with the first tag whatever last says
 	tagOrder       []string       // return these tags, in this order
 }
 
@@ -325,7 +326,7 @@ func (r *memoryRegistry) serveTags(w http.ResponseWriter, req *http.Request, rep
 		}
 		sort.Strings(tags)
 	}
-	if last := req.URL.Query().Get("last"); last != "" {
+	if last := req.URL.Query().Get("last"); last != "" && !r.ignoreLast {
 		tags = slices.DeleteFunc(slices.Clone(tags), func(tag string) bool { return tag <= last })
 	}
 	n, _ := strconv.Atoi(req.URL.Query().Get("n"))

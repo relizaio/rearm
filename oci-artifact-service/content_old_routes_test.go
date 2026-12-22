@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"testing"
 )
 
@@ -24,6 +25,28 @@ func pushForm(t *testing.T, repo, tag string, content []byte) (contentType strin
 	part.Write(content)
 	form.Close()
 	return form.FormDataContentType(), body
+}
+
+// withoutRunValues takes out of an answer what differs between two runs that are
+// otherwise the same: the time a pulled file was written, and the address of
+// the registry, which one old error text names. Date is left out by send.
+func withoutRunValues(t *testing.T, step string, answer *serviceAnswer, registryHost string) {
+	t.Helper()
+	modified := answer.header.Get("Last-Modified")
+	if file := answer.header.Get("Content-Disposition") != ""; file != (modified != "") {
+		t.Errorf("%s: an answer with a file: %t, Last-Modified = %q", step, file, modified)
+	}
+	if modified != "" {
+		if _, err := http.ParseTime(modified); err != nil {
+			t.Errorf("%s: Last-Modified: %v", step, err)
+		}
+		answer.header.Del("Last-Modified")
+	}
+	if got, want := answer.header.Get("Content-Length"), strconv.Itoa(len(answer.body)); got != want {
+		t.Errorf("%s: Content-Length = %q, want %s", step, got, want)
+	}
+	answer.body = bytes.ReplaceAll(answer.body, []byte(registryHost), []byte("registry"))
+	answer.header.Set("Content-Length", strconv.Itoa(len(answer.body)))
 }
 
 // The answers of the old routes, and what they ask of the registry, do not
@@ -69,8 +92,7 @@ func TestOldRoutesAnswerTheSameInEveryMode(t *testing.T) {
 			if answer.status != step.status {
 				t.Errorf("%s: status %d, want %d: %s", step.name, answer.status, step.status, answer.body)
 			}
-			// One old error text names the registry, whose port changes.
-			answer.body = bytes.ReplaceAll(answer.body, []byte(registry.host), []byte("registry"))
+			withoutRunValues(t, step.name, &answer, registry.host)
 			got = append(got, exchange{answer, sortedRecord(registry)})
 		}
 		if !bytes.Equal(got[2].answer.body, content) {

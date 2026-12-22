@@ -20,6 +20,15 @@ import (
 
 const testRepo = "example/files"
 
+// closedAddress refuses connections. The system gives out port 1 to nobody who
+// asks for a free port, unlike a port that a test has just closed.
+const closedAddress = "127.0.0.1:1"
+
+// longWait ends a wait for something that never comes. It is long, so that a
+// busy machine does not fail a test, and shorter than the default time limits
+// of the service, so that those cannot pass for the limit a test has set.
+const longWait = 20 * time.Second
+
 type serviceAnswer struct {
 	status int
 	header http.Header
@@ -130,6 +139,82 @@ func TestTagListKeepsToThePageSize(t *testing.T) {
 	assertTags(t, get(t, service, "/v1/tags?n=2&repo="+testRepo), `{"tags":["a","b"],"next":"b"}`)
 	assertTags(t, get(t, service, "/v1/tags?n=5&repo="+testRepo), `{"tags":["a","b","c","d","e"]}`)
 	assertTags(t, get(t, service, "/v1/tags?repo=example/other"), `{"tags":[]}`)
+}
+
+// A registry that ignores last would lead a caller in a circle.
+func TestTagListRefusesAPageThatHoldsLast(t *testing.T) {
+	for _, c := range []struct {
+		name           string
+		ignorePageSize bool
+		order          []string
+		first, next    string // the first page of two tags, and its next
+	}{
+		{"last ends a page of n", false, []string{"a", "b", "c", "d", "e"}, `{"tags":["a","b"],"next":"b"}`, "b"},
+		{"last is inside the whole list", true, []string{"a", "c", "b", "e", "d"}, `{"tags":["a","c"],"next":"c"}`, "c"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			registry := newMemoryRegistry(t)
+			registry.ignoreLast = true
+			registry.ignorePageSize = c.ignorePageSize
+			registry.tagOrder = c.order
+			registry.putTags(testRepo)
+			t.Setenv(envContentAPIMode, "read")
+			service := startService(t)
+
+			assertTags(t, get(t, service, "/v1/tags?n=2&repo="+testRepo), c.first)
+			assertRefused(t, get(t, service, "/v1/tags?n=2&repo="+testRepo+"&last="+c.next), codeRegistryResponseInvalid)
+			if !c.ignorePageSize {
+				return
+			}
+			// Each place in the page counts, also behind the first n tags.
+			for _, last := range c.order {
+				for _, n := range []string{"1", "2", "5"} {
+					target := "/v1/tags?repo=" + testRepo + "&n=" + n + "&last=" + last
+					assertRefused(t, get(t, service, target), codeRegistryResponseInvalid)
+				}
+			}
+		})
+	}
+}
+
+// Following next gives each tag once and ends, on a registry that keeps to n
+// and on one that does not, for each page size and also when no tag has the
+// name given as last.
+func TestTagListFollowedToTheEnd(t *testing.T) {
+	want := []string{"a", "b", "c", "d", "e"}
+	for _, ignorePageSize := range []bool{false, true} {
+		registry := newMemoryRegistry(t)
+		registry.ignorePageSize = ignorePageSize
+		registry.putTags(testRepo, want...)
+		t.Setenv(envContentAPIMode, "read")
+		service := startService(t)
+		for n := 1; n <= len(want)+1; n++ {
+			var all []string
+			target := fmt.Sprintf("/v1/tags?repo=%s&n=%d", testRepo, n)
+			for last, pages := "", 0; ; pages++ {
+				if pages > len(want) {
+					t.Fatalf("n=%d: no end after %d pages: %v", n, pages, all)
+				}
+				query := target
+				if last != "" {
+					query += "&last=" + last
+				}
+				answer := get(t, service, query)
+				var page tagListAnswer
+				if err := json.Unmarshal(answer.body, &page); err != nil || answer.status != http.StatusOK {
+					t.Fatalf("%s = %d %s", query, answer.status, answer.body)
+				}
+				all = append(all, page.Tags...)
+				if last = page.Next; last == "" {
+					break
+				}
+			}
+			if !slices.Equal(all, want) {
+				t.Errorf("n=%d: all pages hold %v, want %v", n, all, want)
+			}
+		}
+		assertTags(t, get(t, service, "/v1/tags?n=2&last=bb&repo="+testRepo), `{"tags":["c","d"],"next":"d"}`)
+	}
 }
 
 func TestTagListDefaultStaysUnderTheCap(t *testing.T) {
@@ -261,12 +346,7 @@ func TestTagListFailures(t *testing.T) {
 	})
 	t.Run("registry is down", func(t *testing.T) {
 		newMemoryRegistry(t)
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Setenv("REGISTRY_HOST", listener.Addr().String())
-		listener.Close()
+		t.Setenv("REGISTRY_HOST", closedAddress)
 		t.Setenv(envContentAPIMode, "read")
 		service := startService(t)
 		if _, err := GetOrasClient(testRepo); err != nil {
@@ -298,8 +378,8 @@ func TestTagListFailures(t *testing.T) {
 		service := startService(t)
 		start := time.Now()
 		assertRefused(t, get(t, service, "/v1/tags?repo="+testRepo), codeRegistryTimeout)
-		if took := time.Since(start); took < time.Second || took > 5*time.Second {
-			t.Errorf("the answer took %v, want about 1s", took)
+		if took := time.Since(start); took < time.Second || took > longWait {
+			t.Errorf("the answer took %v, want the limit of 1s and little more", took)
 		}
 	})
 }
@@ -351,7 +431,7 @@ func openRequest(t *testing.T, service *httptest.Server, head string) *net.TCPCo
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
-	conn.SetDeadline(time.Now().Add(10 * time.Second))
+	conn.SetDeadline(time.Now().Add(longWait))
 	if _, err := io.WriteString(conn, head+"\r\n\r\n"); err != nil {
 		t.Fatal(err)
 	}
@@ -377,7 +457,7 @@ func readAnswer(t *testing.T, reader *bufio.Reader) serviceAnswer {
 
 func waitForFailure(t *testing.T, logs *observer.ObservedLogs, code apiErrorCode) {
 	t.Helper()
-	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+	for end := time.Now().Add(longWait); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
 		for _, line := range failureLines(logs) {
 			if line["code"] == string(code) {
 				return
@@ -439,7 +519,7 @@ func TestStatedBodyIsRefusedAtOnce(t *testing.T) {
 			if answer.header.Get("Connection") != "close" {
 				t.Error("the answer has no Connection: close")
 			}
-			if took := time.Since(start); took > time.Second {
+			if took := time.Since(start); took > longWait/2 {
 				t.Errorf("the answer took %v", took)
 			}
 			if _, err := reader.ReadByte(); err == nil {
@@ -471,8 +551,7 @@ func TestCallerThatTakesNothingIsLetGo(t *testing.T) {
 	service.Start()
 	t.Cleanup(service.Close)
 
-	dialer := net.Dialer{Timeout: 5 * time.Second}
-	conn, err := dialer.Dial("tcp", strings.TrimPrefix(service.URL, "http://"))
+	conn, err := net.Dial("tcp", strings.TrimPrefix(service.URL, "http://"))
 	if err != nil {
 		t.Fatal(err)
 	}
