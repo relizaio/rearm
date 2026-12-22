@@ -242,6 +242,6 @@ or list both files in `COMPOSE_FILE` in `.env` (separated by `:`) to make it the
   docker volume rm <project>_dtrack-data <project>_dtrack-postgres-data
   ```
 
-  Then start the stack with the overlay again. ReARM notices the new instance within about ten minutes and sets it up again by itself; until then the new instance accepts the default admin account. If System Settings shows the instance as refused (`QUARANTINED`) afterwards, press Reset there.
+  Then start the stack with the overlay again. ReARM notices the new instance within about ten minutes and sets it up again by itself; until then the new instance accepts the default admin account. Then look at System Settings, as a global administrator, at `/sysSettings` on your ReARM address: if it shows the instance as refused (`QUARANTINED`), press Reset there.
 
 - **Check.** `python3 tests/check_dtrack_overlay.py` checks the merged configuration (networks, published ports, pins).

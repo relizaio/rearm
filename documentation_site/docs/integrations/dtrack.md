@@ -73,7 +73,7 @@ ReARM connects to the instance within about a minute of the instance answering. 
 2. checks that the instance is new: no other users, teams or API keys, no projects, no policies, and nothing else that differs from a fresh installation;
 3. creates its own API key and stores it encrypted.
 
-After that, the instance is `READY`, and nobody can log in to it. Dependency-Track's user interface is not installed: its results are shown in ReARM. Global administrators see the state of the instance in System Settings (the `Global Admin Settings` icon in the top bar), under `Internal Dependency-Track`.
+After that, the instance is `READY`, and nobody can log in to it. Dependency-Track's user interface is not installed: its results are shown in ReARM. Global administrators see the state of the instance in System Settings, under `Internal Dependency-Track`. To open System Settings, add `/sysSettings` to your ReARM address, for example `https://rearm.example.com/sysSettings`.
 
 ### Who uses it
 Every organization of the installation that has no external Dependency-Track integration uses the instance named `default` as soon as it is ready. All of them share that instance and its configuration; ReARM keeps their projects apart and shows each organization only its own results. An instance with another name is set up, but no organization uses it.
@@ -83,7 +83,7 @@ On the Integrations page of such an organization, the Dependency-Track card read
 ### Using an external Dependency-Track instead
 An organization administrator clicks `Use an external Dependency-Track instead` on the Dependency-Track card and fills in the form as described in [ReARM Part](#rearm-part). The organization's SBOM data is then uploaded to the external instance, and the organization no longer uses the internal one.
 
-**Deleting the external integration moves the organization back.** Scanning does not stop: the organization uses the internal instance again, and its SBOM data is uploaded there. Projects on the external Dependency-Track are not removed. A single organization cannot turn scanning off while the installation runs an internal instance.
+**Deleting the external integration moves the organization back.** Scanning does not stop: the organization uses the internal instance again, and its SBOM data is uploaded there. Projects on the external Dependency-Track are not removed. Findings the external instance reported can disappear from the organization's releases, because the internal instance does not find everything: see [What it finds, and what it misses](#what-it-finds-and-what-it-misses). A single organization cannot turn scanning off while the installation runs an internal instance.
 
 ReARM refuses an external integration whose URL points at an internal instance, with the message `This Dependency-Track URL is not allowed.`
 
@@ -93,7 +93,7 @@ ReARM uses an internal instance only if it was new at first contact, and only as
 To reset an instance:
 
 1. Delete its database as described in the README you installed it with (the `Upgrading, disabling, resetting` part of the chart README, or `Reset` in the Compose README). No ReARM data is lost.
-2. If System Settings shows the instance as `QUARANTINED`, press `Reset` there. Press it only after the database is deleted: an instance that still has its old database is refused again.
+2. If System Settings (`/sysSettings`) shows the instance as `QUARANTINED`, press `Reset` there. Press it only after the database is deleted: an instance that still has its old database is refused again.
 3. An instance that was `READY` before needs no click: ReARM notices the new database within about ten minutes and sets the instance up again.
 
 ReARM then uploads the SBOM data of every organization that uses the instance again. The new instance downloads the NVD again as well, so the note on the first minutes above applies.

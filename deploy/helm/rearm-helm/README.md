@@ -330,7 +330,14 @@ The first must print `exit=1` (a plain pod is refused) and the second a version 
 - Enabling an instance on an existing release adds the resources above and rolls the backend once (its environment changes).
 - **Helm 4 and an instance created by an upgrade.** With Helm 4 (server-side apply; Helm 3 is not affected), when an upgrade creates the instance (enabled on an existing release, or enabled again after being disabled), Helm records its resources under an update instead of an apply. Every later upgrade that changes one of their fields then fails with `conflict occurred while applying object ... conflict with "helm"` until that field has been applied once with `--force-conflicts`. In practice: the next upgrade to a new chart version fails once (the chart and version labels of every instance resource change), and so does the first change of each `dependencyTrack` value (`apiServer.resources`, say). Run the failed upgrade again with `helm upgrade --force-conflicts ...`; a field applied that way changes cleanly afterwards. An upgrade that changes nothing of the instance passes, and an install that enables the instance from the start is not affected. A deploy tool that neither passes `--force-conflicts` nor retries stops at the failed upgrade until one forced deploy is made.
 - Disabling an instance, or uninstalling, deletes its workloads, Services, policies and file storage claim. Its database volume claim `postgres-data-<r>-dtrack-<n>-postgres-0` stays, and in `generated` mode so do both Secrets: enabling the instance again finds the same database with the same credentials.
-- The instance is disposable: ReARM holds the source data. To reset one, disable it, then delete its claim and Secrets and enable it again:
+- The instance is disposable: ReARM holds the source data. To reset one, first disable it. Pass the values files you deploy with, and wait until its database pod is gone:
+
+  ```bash
+  helm upgrade <r> . -n <ns> -f <your values>.yaml --set dependencyTrack.instances[0].name=<n>,dependencyTrack.instances[0].enabled=false
+  kubectl -n <ns> wait --for=delete pod/<r>-dtrack-<n>-postgres-0 --timeout=5m
+  ```
+
+  `[0]` is the first entry of the list; use the index of the entry that has the name `<n>`. If the second command times out, the instance is still enabled: do not go on, because its claim cannot be deleted while the pod runs. Then delete the claim and the Secrets:
 
   ```bash
   kubectl -n <ns> delete pvc postgres-data-<r>-dtrack-<n>-postgres-0
@@ -338,7 +345,7 @@ The first must print `exit=1` (a plain pod is refused) and the second a version 
   kubectl -n <ns> delete secret <r>-dtrack-<n>-kek
   ```
 
-  ReARM notices the new instance within about ten minutes and sets it up again by itself; until then the new instance accepts the default admin account. If System Settings shows the instance as refused (`QUARANTINED`) afterwards, press Reset there.
+  Enable the instance again with the same upgrade and `enabled=true`. ReARM notices the new instance within about ten minutes and sets it up again by itself; until then the new instance accepts the default admin account. Then look at System Settings, as a global administrator, at `/sysSettings` on your ReARM address: if it shows the instance as refused (`QUARANTINED`), press Reset there.
 
 - A newer Dependency-Track is a new pin in `dependencyTrack.images.apiServer`; its migrations run at start. Going back to an older Dependency-Track across a migration is not supported: reset the instance instead.
 
