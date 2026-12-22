@@ -430,4 +430,25 @@ describe('hasPendingStatuses', () => {
         expect(pending(own, { kind: 'DOCUMENT' })).toBe(false)
         expect(pending({ ...own, enrichmentStatus: 'PENDING' }, { kind: 'DOCUMENT' })).toBe(true)
     })
+
+    describe('once every BOM is done', () => {
+        const scanned = scannedBom()
+        const release = (o: any = {}) => ({ componentDetails: { kind: 'GENERIC', type: 'COMPONENT' }, lifecycle: 'DRAFT', metrics: { firstScanned: null }, artifactDetails: [scanned], ...o })
+
+        it('waits until the release itself is computed', () => {
+            expect(hasPendingStatuses(release(), true)).toBe(true)
+            expect(hasPendingStatuses(release({ artifactDetails: [scanned, bom({ scanState: 'NOT_SCANNABLE' })] }), true)).toBe(true)
+            expect(hasPendingStatuses(release({ metrics: { firstScanned: '2026-07-12T21:53:00Z' } }), true)).toBe(false)
+        })
+
+        it.each([
+            ['a BOM that failed', { artifactDetails: [scanned, bom({ scanState: 'SUBMISSION_FAILED' })] }],
+            ['no BOM', { artifactDetails: [] }],
+            ['a rejected release', { lifecycle: 'REJECTED' }],
+            ['a product', { componentDetails: { kind: 'GENERIC', type: 'PRODUCT' } }],
+            ['a release that is not scanned', { metrics: { firstScanned: null, dtrackFetchStatus: 'NOT_APPLICABLE' } }]
+        ])('does not wait for %s', (_name, o) => {
+            expect(hasPendingStatuses(release(o), true)).toBe(false)
+        })
+    })
 })

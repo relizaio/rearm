@@ -292,16 +292,31 @@ export function ownFileNotScanned (artifact: any, component: { kind?: string | n
  * Whether the release page keeps polling: the SBOM reconcile, an artifact's enrichment, or a scan that
  * Dependency-Track has not finished. The three failure states are not waited on. Same component-scoped
  * artifact set as the badge, so the poll never waits on another component's source code artifact, and a
- * document's own file is waited on for its enrichment only, since it is never submitted (R2).
+ * document's own file is waited on for its enrichment only, since it is never submitted (R2). Once the
+ * last BOM is scanned, the release's own metrics follow a little later and are waited on too.
  */
 export function hasPendingStatuses (release: any, dtrackConfigured: boolean): boolean {
-    if (release?.sbomReconcilePending) return true
+    if (release?.sbomReconcilePending || awaitsReleaseMetrics(release)) return true
     return collectArtifactsForStatus(release).some((a: any) => {
         if (!a) return false
         if (a.enrichmentStatus === 'PENDING') return true
         if (a.type !== 'BOM' || !dtrackConfigured || ownFileNotScanned(a, release?.componentDetails)) return false
         return !a.metrics || a.metrics.scanState === 'NOT_SUBMITTED' || a.metrics.scanState === 'SUBMITTED'
     })
+}
+
+/**
+ * Whether every BOM of a component release is done and the server has yet to compute the release from
+ * them: without this wait the page would keep the "Scan pending" badge beside finished artifacts. Never
+ * true for a release the server will not complete: one with a failed or unscanned BOM, a rejected one, or
+ * a product, whose metrics also wait for its children.
+ */
+function awaitsReleaseMetrics (release: any): boolean {
+    if (!release?.metrics || release.metrics.firstScanned || release.lifecycle === 'REJECTED') return false
+    if (release.componentDetails?.type === 'PRODUCT' || isScanNotApplicable(release)) return false
+    const boms = collectArtifactsForStatus(release).filter((a) => a?.type === 'BOM' && !ownFileNotScanned(a, release.componentDetails))
+    return boms.some((a) => a.metrics?.firstScanned)
+        && boms.every((a) => a.metrics?.firstScanned || dtrackScanStateOf(a) === 'NOT_SCANNABLE')
 }
 
 /** The Dependency-Track pill of an artifact row. */
