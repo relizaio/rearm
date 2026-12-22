@@ -1,6 +1,6 @@
 // FDAW-214 T-18 (design 3.3): the banned-words check over the assessment, package and FDA copy of the UI, and over
-// the FDA documentation pages. The rule and both lists are in ./bannedWords; the server's half is rearm-saas
-// AssessmentCopyBannedWordsTest. Copy a later task adds to a scanned module, template or page is checked here as soon
+// the FDA documentation pages. The rule and both lists are in ./bannedWords; the server's half is the Pro
+// backend's test of the same lists. Copy a later task adds to a scanned module, template or page is checked here as soon
 // as it merges; a new exemption is a person's decision (design 3.3.4; the fifth row is the operator's 214-EXEMPT),
 // never a coder's own edit of this spec.
 import { describe, expect, it, vi } from 'vitest'
