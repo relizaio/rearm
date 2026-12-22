@@ -407,6 +407,8 @@ const ceDraftCanary = () => ceFieldOf('DraftBuild', 'diff') && ceFieldOf('Submis
     && ceFieldOf('SubmissionDraft', 'documentationLevel') && ceFieldOf('SubmissionAct', 'previousDocumentationLevel')
     // FDAW-24: and the release's discarded drafts
     && ceFieldOf('Release', 'discardedDrafts')
+    // FDAW-372: and the diff's summary value changes count
+    && ceFieldOf('DraftDiff', 'summaryValuesChangedCount')
 const SUBMISSION_CANARIES: Record<string, () => boolean> = {
     SubmissionsOfComponentGql: ceHeadsCanary,
     SubmissionsOfReleaseGql: ceReleaseHeadsCanary,
