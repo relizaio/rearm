@@ -27,10 +27,26 @@ func main() {
 			"validated for grammar only, namespace containment is DISABLED. Set the " +
 			"env var to restrict pushes/pulls to a single registry namespace.")
 	}
-	r := newRouter()
+	settings, err := loadServiceSettings()
+	if err != nil {
+		sugar.Fatalw("Invalid setting", "error", err)
+	}
+	sugar.Infow("Content routes", "mode", string(settings.mode))
+	server := newServer(settings, newRouter())
 	sugar.Info("Server starting on port 8083")
-	if err := r.Run(":8083"); err != nil {
+	if err := server.ListenAndServe(); err != nil {
 		sugar.Fatalw("Server stopped", "error", err)
+	}
+}
+
+// newServer builds the server around the router. With the settings at their
+// defaults it has no time limits.
+func newServer(settings serviceSettings, router *gin.Engine) *http.Server {
+	return &http.Server{
+		Addr:              ":8083",
+		Handler:           router.Handler(),
+		ReadHeaderTimeout: settings.readHeaderTimeout,
+		IdleTimeout:       settings.idleTimeout,
 	}
 }
 
@@ -52,9 +68,24 @@ func newRouter() *gin.Engine {
 	r.Use(gin.Recovery())
 	setGinConfigurations(r)
 
-	r.POST("/push", uploadFile)
-	r.GET("/pull", downloadFile)
+	// main ends the process on a bad setting before it comes here. If there is
+	// one all the same, none of the optional routes is added.
+	settings, err := loadServiceSettings()
+	if err != nil {
+		getLogger().Errorw("Invalid setting; content routes are off", "error", err)
+		settings = serviceSettings{mode: contentAPIOff, pushPull: pushPullOn}
+	}
+
+	if settings.pushPull == pushPullOn {
+		r.POST("/push", uploadFile)
+		r.GET("/pull", downloadFile)
+	}
 	r.GET("/health", healthCheck)
+
+	if settings.mode != contentAPIOff {
+		api := &contentAPI{limits: settings.limits}
+		r.GET("/v1/tags", api.listTags)
+	}
 	return r
 }
 
