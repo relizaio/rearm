@@ -1,5 +1,6 @@
 import { logger } from '../../logger';
-import { RebomOptions, RootComponentMergeMode, HIERARCHICHAL, BomStructure, normalizeBomStructure, EnrichmentStatus, BomRecord, MissingSbomComponent, BomHash, ReleaseNodeFacts, ArtifactBelongsTo, normalizeArtifactBelongsTo } from '../../types';
+import { RebomOptions, RootComponentMergeMode, HIERARCHICHAL, BomStructure, normalizeBomStructure, EnrichmentStatus, BomRecord, MissingSbomComponent, BomHash, ReleaseNodeFacts, ArtifactBelongsTo, normalizeArtifactBelongsTo, RemovedComponent, RemovedNames, RemovedComponentList } from '../../types';
+export type { RemovedComponent, RemovedNames } from '../../types';
 import { BomValidationError, BomStorageError, OciStorageError, BomConversionError } from '../../types/errors';
 import { PackageURL } from 'packageurl-js';
 import { createTempFile, deleteTempFile, shellExec, runQuery } from '../../utils';
@@ -128,7 +129,9 @@ export type DevExclusionResult = {
   bom: any,
   devExcluded: number,
   excludedScopeDropped: number,
-  optionalExcluded: number
+  optionalExcluded: number,
+  // FDAW-369 3.1: one entry for every node counted, under the same rule, so each list is as long as its count.
+  removed: { excluded: RemovedComponent[], dev: RemovedComponent[], optional: RemovedComponent[] }
 }
 
 type DevDropRule = 'excluded' | 'dev' | 'optional'
@@ -162,9 +165,10 @@ function subtreeOf(component: any): any[] {
  */
 export function dropExcludedAndDevComponents(bom: any, opts: { dropOptional: boolean, dropExcluded?: boolean }): DevExclusionResult {
   const dropExcluded = opts.dropExcluded ?? true
-  const none = { bom, devExcluded: 0, excludedScopeDropped: 0, optionalExcluded: 0 }
+  const none = { bom, devExcluded: 0, excludedScopeDropped: 0, optionalExcluded: 0, removed: { excluded: [], dev: [], optional: [] } }
   if (!bom || typeof bom !== 'object' || !Array.isArray(bom.components)) return none
   const counts: Record<DevDropRule, number> = { excluded: 0, dev: 0, optional: 0 }
+  const removed: Record<DevDropRule, RemovedComponent[]> = { excluded: [], dev: [], optional: [] }
   const dropped = new Set<string>()
   const filter = (components: any[]): any[] => {
     let changed = false
@@ -175,6 +179,7 @@ export function dropExcludedAndDevComponents(bom: any, opts: { dropOptional: boo
         changed = true
         for (const node of subtreeOf(component)) {
           counts[rule]++
+          removed[rule].push(removedComponentOf(node))
           const ref = bomRefOf(node)
           if (ref) dropped.add(ref)
         }
@@ -214,7 +219,22 @@ export function dropExcludedAndDevComponents(bom: any, opts: { dropOptional: boo
   }
   const total = counts.excluded + counts.dev + counts.optional
   logger.info(`Dev and excluded-scope filter: ${total} components left out (excluded scope ${counts.excluded}, dev ${counts.dev}, optional ${counts.optional})`)
-  return { bom: out, devExcluded: counts.dev, excludedScopeDropped: counts.excluded, optionalExcluded: counts.optional }
+  return { bom: out, devExcluded: counts.dev, excludedScopeDropped: counts.excluded, optionalExcluded: counts.optional, removed }
+}
+
+/**
+ * FDAW-369 3.1: the name fields of a node left out, as the input gave them: each non-empty string of
+ * group, name, version and purl; the purl without a credential userinfo (stripPurlQualifierCredentials,
+ * the rule stripPurlCredentials applies to kept nodes). Cleaned and cut later, in settleRemoved.
+ */
+function removedComponentOf(node: any): RemovedComponent {
+  const out: RemovedComponent = {}
+  for (const key of ['group', 'name', 'version'] as const) {
+    const value = node?.[key]
+    if (typeof value === 'string' && value !== '') out[key] = value
+  }
+  if (typeof node?.purl === 'string' && node.purl !== '') out.purl = stripPurlQualifierCredentials(node.purl)
+  return out
 }
 
 /** The filter of the `ignoreDev` knob: dev, excluded and optional components left out (FDAW-6 3.1). */
@@ -1257,7 +1277,7 @@ export function listedReleaseInputs(ids: string[], inputs: any[], releaseRootIds
  * mode tell the row's kind; `serialNumber` is the row's recorded serial (the CLI's, stored once,
  * never the served copy's); the two records are the row's own merge's (ADR-3).
  */
-export type MergeRowMeta = Pick<RebomOptions, 'mod' | 'rootComponentMergeMode' | 'serialNumber' | 'nestedProductSerials' | 'listedRootKeys'>
+export type MergeRowMeta = Pick<RebomOptions, 'mod' | 'rootComponentMergeMode' | 'serialNumber' | 'nestedProductSerials' | 'listedRootKeys' | 'removedComponents'>
 
 /**
  * SCORE-69 ADR-1: a product row is a row rebom stored from its own merge (`mod` `rebom`, written
@@ -2863,6 +2883,152 @@ export function recordMergeCounts(bom: any, counts: MergeCounts, inputs: any[], 
   }
   metadata.properties = properties
   return { ...bom, metadata }
+}
+
+// ---------------------------------------------------------------------------------------------
+// FDAW-369 3.1: the names of the components a merge left out, kept in the merge row's meta, never in
+// the document.
+// ---------------------------------------------------------------------------------------------
+
+/** At most this many components per record. */
+export const REMOVED_NAMES_CAP = 500
+/** Group, name and version: at most this many UTF-16 code units, cut on a code point boundary (F-11). */
+export const REMOVED_FIELD_CAP = 256
+/** A purl longer than this many UTF-16 code units is left out, not cut. */
+export const REMOVED_PURL_CAP = 1024
+/** At most this many UTF-8 bytes of serialized entries (JSON.stringify of each, plus one) per record. */
+export const REMOVED_BYTES_CAP = 131072
+
+/** The records whose components are named, in the order BomMeta.removedComponents serves them. */
+export const REMOVED_NAME_PROPERTIES = [
+  DEV_COMPONENTS_EXCLUDED_PROPERTY,
+  EXCLUDED_SCOPE_DROPPED_PROPERTY,
+  OPTIONAL_SCOPE_DROPPED_PROPERTY
+] as const
+
+/**
+ * FDAW-369 F-11, F-12: every lone surrogate and every U+0000 becomes U+FFFD, one code unit for one, so
+ * the length does not change; a high surrogate followed by a low one is kept. Written out because the
+ * es2021 lib of tsconfig.json declares no such string method (F-12); the same rule as
+ * ExclusionNames.RemovedComponent.wellFormed in rearm-saas.
+ */
+export function wellFormedField(s: string): string {
+  let out = ''
+  let from = 0
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i)
+    if (c >= 0xD800 && c <= 0xDBFF && i + 1 < s.length) {
+      const d = s.charCodeAt(i + 1)
+      if (d >= 0xDC00 && d <= 0xDFFF) { i++; continue }
+    }
+    if (c === 0 || (c >= 0xD800 && c <= 0xDFFF)) {
+      out += s.slice(from, i) + '\uFFFD'
+      from = i + 1
+    }
+  }
+  return from === 0 ? s : out + s.slice(from)
+}
+
+/** FDAW-369 F-11: wellFormedField, then at most REMOVED_FIELD_CAP code units, one fewer when a pair would be split. */
+export function cutField(s: string): string {
+  const w = wellFormedField(s)
+  if (w.length <= REMOVED_FIELD_CAP) return w
+  const c = w.charCodeAt(REMOVED_FIELD_CAP - 1)
+  return w.slice(0, c >= 0xD800 && c <= 0xDBFF ? REMOVED_FIELD_CAP - 1 : REMOVED_FIELD_CAP)
+}
+
+/** The sort and distinct key of an entry, after the cuts: [group/]name version, as rearm-saas prints it. */
+export function removedText(c: RemovedComponent): string {
+  return (c.group ? c.group + '/' : '') + (c.name ?? '(no name)') + ' ' + (c.version ?? '(no version)')
+}
+
+/** One entry cleaned and cut: group, name and version through cutField, the purl well-formed and left out past the cap. */
+function settledComponent(c: any): RemovedComponent {
+  const out: RemovedComponent = {}
+  for (const key of ['group', 'name', 'version'] as const) {
+    const value = c?.[key]
+    if (typeof value === 'string' && value !== '') out[key] = cutField(value)
+  }
+  if (typeof c?.purl === 'string' && c.purl !== '') {
+    const purl = wellFormedField(c.purl)
+    if (purl.length <= REMOVED_PURL_CAP) out.purl = purl
+  }
+  return out
+}
+
+/**
+ * FDAW-369 3.1: the lists concatenated, each entry cleaned and cut, the first of each distinct
+ * (removedText, purl) kept, sorted by removedText then purl (UTF-16 code unit order, as Java's
+ * String.compareTo), then kept in that order while fewer than REMOVED_NAMES_CAP are kept and the
+ * running total of the entries' UTF-8 JSON bytes plus one each stays within REMOVED_BYTES_CAP; it stops
+ * at the first entry that does not fit. truncated: an entry was left out by a cap, or inheritedIncomplete.
+ */
+export function settleRemoved(lists: RemovedComponent[][], inheritedIncomplete: boolean): RemovedNames {
+  const distinct = new Map<string, { text: string, purl: string, entry: RemovedComponent }>()
+  for (const list of Array.isArray(lists) ? lists : []) {
+    for (const raw of Array.isArray(list) ? list : []) {
+      const entry = settledComponent(raw)
+      const text = removedText(entry)
+      const purl = entry.purl ?? ''
+      // A cleaned field holds no U+0000, so it separates the two parts of the key.
+      const key = text + '\u0000' + purl
+      if (!distinct.has(key)) distinct.set(key, { text, purl, entry })
+    }
+  }
+  const sorted = Array.from(distinct.values()).sort((a, b) =>
+    a.text < b.text ? -1 : a.text > b.text ? 1 : a.purl < b.purl ? -1 : a.purl > b.purl ? 1 : 0)
+  const components: RemovedComponent[] = []
+  let bytes = 0
+  for (const { entry } of sorted) {
+    if (components.length >= REMOVED_NAMES_CAP) break
+    const size = Buffer.byteLength(JSON.stringify(entry), 'utf8') + 1
+    if (bytes + size > REMOVED_BYTES_CAP) break
+    bytes += size
+    components.push(entry)
+  }
+  return { components, truncated: components.length < sorted.length || inheritedIncomplete === true }
+}
+
+/**
+ * FDAW-369 3.1: the names record of a merge row, for each of REMOVED_NAME_PROPERTIES present in
+ * `counts` (the presence rule of recordMergeCounts): this merge's own list plus the property's list in
+ * the meta of every input that is a rebom merge output (isRebomMergeOutput), settled. Inherited
+ * incomplete when such an input counts the property above 0 and has no list for it, or a truncated one.
+ * An input that is no merge output adds nothing: an upload's document or meta is never read as a list.
+ * `rowMeta` is aligned with `inputs` by index; placeholders past its end have no meta.
+ */
+export function recordRemovedNames(counts: MergeCounts, own: Record<string, RemovedComponent[]>, inputs: any[],
+  rowMeta: ReadonlyArray<MergeRowMeta | undefined>): Record<string, RemovedNames> {
+  const out: Record<string, RemovedNames> = {}
+  const inputList = Array.isArray(inputs) ? inputs : []
+  const metaList = Array.isArray(rowMeta) ? rowMeta : []
+  for (const property of REMOVED_NAME_PROPERTIES) {
+    if (counts[property] === undefined) continue
+    const lists: RemovedComponent[][] = [Array.isArray(own?.[property]) ? own[property] : []]
+    let inheritedIncomplete = false
+    for (let i = 0; i < inputList.length; i++) {
+      const meta = metaList[i]
+      if (!isRebomMergeOutput(meta)) continue
+      const record: any = meta?.removedComponents?.[property]
+      if (record && typeof record === 'object' && Array.isArray(record.components)) {
+        lists.push(record.components)
+        if (record.truncated === true) inheritedIncomplete = true
+      } else if (countOf(inputList[i], property) > 0) {
+        inheritedIncomplete = true
+      }
+    }
+    out[property] = settleRemoved(lists, inheritedIncomplete)
+  }
+  return out
+}
+
+/** FDAW-369 3.1: BomMeta.removedComponents of a row's meta, in the order of REMOVED_NAME_PROPERTIES; null when it has none. */
+export function removedComponentListsOf(meta: any): RemovedComponentList[] | null {
+  const record = meta?.removedComponents
+  if (!record || typeof record !== 'object') return null
+  return REMOVED_NAME_PROPERTIES
+    .filter(property => record[property] && typeof record[property] === 'object' && Array.isArray(record[property].components))
+    .map(property => ({ property, components: record[property].components, truncated: record[property].truncated === true }))
 }
 
 export function establishPurl(origPurl: string | undefined, rebomOverride: RebomOptions): string {

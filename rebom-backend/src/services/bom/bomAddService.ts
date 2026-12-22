@@ -307,6 +307,7 @@ async function addCycloneDxBom(bomInput: BomInput, origin: BomOrigin, lineagePol
   if (origin !== 'MERGE') {
     delete rebomOptions.nestedProductSerials;
     delete rebomOptions.listedRootKeys;
+    delete rebomOptions.removedComponents;
   }
 
   // Step 3: Set enrichment status and optionally augment with component context
@@ -596,6 +597,7 @@ async function addSpdxBom(bomInput: BomInput, lineagePolicy: LineagePolicy): Pro
     mergedOptions.mod = UPLOAD_MOD;
     delete mergedOptions.nestedProductSerials;
     delete mergedOptions.listedRootKeys;
+    delete mergedOptions.removedComponents;
     
     let serialNumber: string;
     if (existingSerialNumber) {
