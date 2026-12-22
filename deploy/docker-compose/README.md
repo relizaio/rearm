@@ -222,7 +222,7 @@ use `.env`.
 
 `docker-compose.dtrack.yml` is an opt-in overlay that runs Dependency-Track 5 (the API server only, no frontend) with its own PostgreSQL next to ReARM, for the ReARM backend to use. Without the overlay the stack is unchanged, and external Dependency-Track integrations work as before either way.
 
-**Before you use it.** Until the ReARM backend manages this instance (a later ReARM release; this overlay only runs it), the instance keeps Dependency-Track's default admin account, and only the compose networks protect it: do not use the overlay before then on a host other users can log in to. Until then the backend does nothing with the instance.
+**Before you use it.** The ReARM backend takes over Dependency-Track's default admin account of the instance within about a minute of the instance answering: it replaces the password with a random one that it does not keep, creates its own API key, and refuses to use an instance that is not new. Until it has done so, the instance accepts the default admin account, and only the compose networks protect it. Start the overlay together with the backend of this compose file, and do not use it on a host other users can log in to. Once the instance is ready, organizations that have no external Dependency-Track integration use the instance named `default`; see the [Dependency-Track page](https://docs.rearmhq.com/integrations/dtrack#internal-dependency-track) of the documentation.
 
 Set `DTRACK_PG_PASS` in `.env` (required, no default; see `.env.example`), then:
 
@@ -241,5 +241,7 @@ or list both files in `COMPOSE_FILE` in `.env` (separated by `:`) to make it the
   docker compose -f docker-compose.yml -f docker-compose.dtrack.yml down
   docker volume rm <project>_dtrack-data <project>_dtrack-postgres-data
   ```
+
+  Then start the stack with the overlay again. ReARM notices the new instance within about ten minutes and sets it up again by itself; until then the new instance accepts the default admin account. If System Settings shows the instance as refused (`QUARANTINED`) afterwards, press Reset there.
 
 - **Check.** `python3 tests/check_dtrack_overlay.py` checks the merged configuration (networks, published ports, pins).

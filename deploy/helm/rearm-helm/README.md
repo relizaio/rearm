@@ -276,7 +276,7 @@ kubectl -n <ns> logs deploy/<r>-rebom-backend | grep 'child environment passthro
 
 The chart can run Dependency-Track 5 (the API server only: no frontend, no ingress) next to ReARM, with its own PostgreSQL, reachable only by the ReARM backend. It is off by default: an installation that does not enable an instance renders exactly what it rendered before, and external Dependency-Track integrations are not affected either way. Templates: `templates/dependency-track.yaml`, `templates/dependency-track-secrets.yaml`, helpers in `templates/_dependency-track.tpl`; values: the `dependencyTrack` block of `values.yaml`.
 
-**Before you enable one.** Until the ReARM backend manages this instance (a later ReARM release; this chart only runs it), the instance keeps Dependency-Track's default admin account. Only its NetworkPolicy protects it, and a NetworkPolicy does not shut out the node the pod runs on or hostNetwork pods on that node. Do not enable an instance before then on a cluster whose CNI does not enforce NetworkPolicy. Until then the backend does not use the instance at all.
+**Before you enable one.** The ReARM backend takes over Dependency-Track's default admin account of an instance within about a minute of the instance answering: it replaces the password with a random one that it does not keep, creates its own API key, and refuses to use an instance that is not new. Until it has done so, the instance accepts the default admin account. That is the first minutes of every new instance, and for as long as the backend is not running or is a version older than the one this chart installs. Only the instance's NetworkPolicy protects it then, and a NetworkPolicy does not shut out the node the pod runs on or hostNetwork pods on that node. Do not enable an instance on a cluster whose CNI does not enforce NetworkPolicy. Once the instance is ready, organizations that have no external Dependency-Track integration use the instance named `default`; see the [Dependency-Track page](https://docs.rearmhq.com/integrations/dtrack#internal-dependency-track) of the documentation.
 
 **Opting in.** Helm replaces the `dependencyTrack.instances` list with yours instead of merging it, so write the entry in full, on the command line:
 
@@ -337,6 +337,8 @@ The first must print `exit=1` (a plain pod is refused) and the second a version 
   kubectl -n <ns> delete secret <r>-dtrack-<n>-db
   kubectl -n <ns> delete secret <r>-dtrack-<n>-kek
   ```
+
+  ReARM notices the new instance within about ten minutes and sets it up again by itself; until then the new instance accepts the default admin account. If System Settings shows the instance as refused (`QUARANTINED`) afterwards, press Reset there.
 
 - A newer Dependency-Track is a new pin in `dependencyTrack.images.apiServer`; its migrations run at start. Going back to an older Dependency-Track across a migration is not supported: reset the instance instead.
 

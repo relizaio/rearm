@@ -5,10 +5,13 @@
 # or list both files in COMPOSE_FILE in .env. Needs DTRACK_PG_PASS in .env
 # (no default). See README.md, "Internal Dependency-Track".
 #
-# Until the ReARM backend manages this instance (a later ReARM release;
-# this file only runs it), the instance keeps Dependency-Track's default
-# admin account, and only the compose networks protect it: do not use the
-# overlay before then on a host other users can log in to.
+# The ReARM backend takes over Dependency-Track's default admin account of
+# the instance within about a minute of the instance answering: it replaces
+# the password with a random one that it does not keep, creates its own API
+# key, and refuses to use an instance that is not new. Until it has done so,
+# the instance accepts the default admin account, and only the compose
+# networks protect it. Start the overlay together with the backend of this
+# compose file, and do not use it on a host other users can log in to.
 #
 # No port is published. dtrack-api holds the backend and the API server
 # only; dtrack-db holds the API server and its database only and is
