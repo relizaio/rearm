@@ -1,6 +1,6 @@
 // FDAW-214 3.3 (panel 4; panel 3 section 4 "Banned words"): the words no assessment, package or record-of-review
 // copy may hold, and the exemptions a person decided. Only specs import this module (bannedWords.spec.ts); the
-// server's twin is rearm-saas AssessmentCopyBannedWordsTest, and a change to either list is made in both.
+// server's twin is the Pro backend's test of the same lists, and a change to either list is made in both.
 
 /** Words no assessment, package or record-of-review copy may hold (panel 4; panel 3 section 4). */
 export const BANNED_WORDS: readonly string[] = ['signed', 'approved', 'authorized', 'Sign', 'critical',

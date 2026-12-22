@@ -15,7 +15,7 @@ const {
     SUBMISSION_ACT_KIND_LABELS, DOCUMENTATION_LEVEL_LABELS, DOCUMENTATION_LEVEL_NOT_STATED, NEW_VERSION_REASON_LABELS, DRAFT_STATE_LABELS, DRAFT_JOB_STATE_LABELS,
     submissionLastActWord, submissionCancelConfirm, submissionCancelLabel, submissionCancelHint, submissionCancelKeepText,
     SUBMISSION_CANCEL_CHANGED_TEXT, submissionCancelStillNamed, submissionCancelledDialog, recordSentShownProblem,
-    recordSentConsequences, RECORD_SENT_WHAT_HAPPENS_HEADING, submissionReleaseLabel, releasePackageRoute,
+    recordSentConsequences, RECORD_SENT_WHAT_HAPPENS_HEADING, submissionReleaseLabel,
     recordSentNumberOf, recordSentNumberHelp, fdaNumberActLabel, zipLeafName,
 } = await import('./submissions')
 const submissionsModule = await import('./submissions')
@@ -688,12 +688,6 @@ describe('FDAW-172 U-4: FDA_SUBMISSION_TYPE_HELP', () => {
     })
 })
 
-describe('FDAW-256 T-1: releasePackageRoute', () => {
-    it('is the release page opened on its Regulatory tab (the package page)', () => {
-        expect(releasePackageRoute('r1')).toEqual({ name: 'ReleaseView', params: { uuid: 'r1' }, query: { tab: 'regulatory' } })
-    })
-})
-
 // FDAW-24 row 10: the package URL, the version switcher's options, the whole Timeline, the parts split and the C11
 // counts and reason.
 describe('the package page (FDAW-24 row 10)', () => {
@@ -707,7 +701,6 @@ describe('the package page (FDAW-24 row 10)', () => {
             expect([v, M.packagePageRoute('r1', 'FDA_PREMARKET', v).query]).toEqual([v, { tab: 'regulatory', kind: 'FDA_PREMARKET' }])
         }
         expect(M.packagePageRoute('r1', null, 2).query).toEqual({ tab: 'regulatory', version: '2' })
-        expect(releasePackageRoute('r1')).toEqual(M.packagePageRoute('r1'))
     })
 
     it('submissionVersionOptions: newest first, the state of each version, the current Sent version marked', () => {
