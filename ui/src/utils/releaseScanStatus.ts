@@ -1,7 +1,8 @@
 import gql from 'graphql-tag'
 import graphqlClient from './graphql'
 import { holdsDocuments, isDocumentComponent } from './agentDocumentsView'
-import { notScannableReleaseTitle, notScannableCountLabel, type ArtifactNotScannable } from './artifactScanStatus'
+import { notScannableReleaseTitle, notScannableCountLabel, notScannableTitle, type ArtifactNotScannable } from './artifactScanStatus'
+import { dtrackScanStateOf } from './dtrackScanState'
 import { BOM_SCAN_STATES, type BomScanState } from './celConditionBuilder'
 
 /**
@@ -111,7 +112,7 @@ export function releaseBomScanState (release: any): ReleaseBomScan | null {
  *
  *  enrichment-pending  any BOM artifact still being enriched in rebom
  *  dtrack-pending      DTrack is configured but at least one BOM artifact
- *                      hasn't been submitted yet (no project UUID, no failure)
+ *                      hasn't been submitted yet (scanState NOT_SUBMITTED)
  *  scan-pending        no firstScanned on the release yet — initial scan has
  *                      not completed across all scannable inputs (artifacts +
  *                      child releases for products). Catches PENDING-lifecycle
@@ -283,26 +284,85 @@ export function collectArtifactsForStatus (release: any): any[] {
 export function ownFileNotScanned (artifact: any, component: { kind?: string | null } | null | undefined): boolean {
     if (!holdsDocuments(component)) return false
     if (!artifact || artifact.type !== 'BOM') return false
-    const m = artifact.metrics || {}
-    if (m.firstScanned || m.lastScanned || m.dependencyTrackFullUri) return false
-    if (m.dtrackSubmissionFailed === true) return false
-    if (m.notScannable) return false
-    if (m.dtrackFetchStatus === 'FAILED') return false
-    return true
+    // lastScanned alone: a row last polled before firstScanned existed, whose scanState does not say it was scanned
+    return dtrackScanStateOf(artifact) === 'NOT_SUBMITTED' && !artifact.metrics?.lastScanned
 }
 
+/**
+ * Whether the release page keeps polling: the SBOM reconcile, an artifact's enrichment, or a scan that
+ * Dependency-Track has not finished. The three failure states are not waited on. Same component-scoped
+ * artifact set as the badge, so the poll never waits on another component's source code artifact, and a
+ * document's own file is waited on for its enrichment only, since it is never submitted (R2). Once the
+ * last BOM is scanned, the release's own metrics follow a little later and are waited on too.
+ */
+export function hasPendingStatuses (release: any, dtrackConfigured: boolean): boolean {
+    if (release?.sbomReconcilePending || awaitsReleaseMetrics(release)) return true
+    return collectArtifactsForStatus(release).some((a: any) => {
+        if (!a) return false
+        if (a.enrichmentStatus === 'PENDING') return true
+        if (a.type !== 'BOM' || !dtrackConfigured || ownFileNotScanned(a, release?.componentDetails)) return false
+        return !a.metrics || a.metrics.scanState === 'NOT_SUBMITTED' || a.metrics.scanState === 'SUBMITTED'
+    })
+}
+
+/**
+ * Whether every BOM of a component release is done and the server has yet to compute the release from
+ * them: without this wait the page would keep the "Scan pending" badge beside finished artifacts. Never
+ * true for a release the server will not complete: one with a failed or unscanned BOM, a rejected one, or
+ * a product, whose metrics also wait for its children.
+ */
+function awaitsReleaseMetrics (release: any): boolean {
+    if (!release?.metrics || release.metrics.firstScanned || release.lifecycle === 'REJECTED') return false
+    if (release.componentDetails?.type === 'PRODUCT' || isScanNotApplicable(release)) return false
+    const boms = collectArtifactsForStatus(release).filter((a) => a?.type === 'BOM' && !ownFileNotScanned(a, release.componentDetails))
+    return boms.some((a) => a.metrics?.firstScanned)
+        && boms.every((a) => a.metrics?.firstScanned || dtrackScanStateOf(a) === 'NOT_SCANNABLE')
+}
+
+/** The Dependency-Track pill of an artifact row. */
+export interface DtrackPill {
+    type: 'default' | 'success' | 'warning' | 'error'
+    label: string
+    title: string
+    testId?: string
+}
+
+/** What the Dependency-Track pill of an artifact says, by its scanState. */
+export function dtrackPillOf (artifact: any, dtrackConfigured: boolean, releaseLifecycle?: string): DtrackPill {
+    if (!dtrackConfigured) {
+        return { type: 'default', label: 'DTrack: not configured', title: 'Dependency-Track integration is not configured for this organization' }
+    }
+    const m = artifact?.metrics || {}
+    switch (dtrackScanStateOf(artifact)) {
+    case 'SUBMISSION_FAILED': {
+        const reason = m.dtrackSubmissionFailureReason ? `: ${m.dtrackSubmissionFailureReason}` : ''
+        return { type: 'error', label: 'Scan failed', title: `DependencyTrack submission failed${reason}` }
+    }
+    // The BOM was submitted but the backend could not read the vulnerabilities back. With firstScanned set the
+    // artifact still shows a previous scan's numbers: say that they are stale.
+    case 'FETCH_FAILED': {
+        const date = (d: string) => new Date(d).toLocaleString('en-Ca', { hour12: false })
+        const reason = m.dtrackFetchFailureReason ? `: ${m.dtrackFetchFailureReason}` : ''
+        const retryAt = m.dtrackFetchSkipUntil ? ` — next retry at ${date(m.dtrackFetchSkipUntil)}` : ''
+        const stale = m.lastScanned ? ` (showing stale data from ${date(m.lastScanned)})` : ''
+        return { type: 'error', label: m.firstScanned ? 'Scan refresh failed' : 'Scan fetch failed', title: `DependencyTrack fetch failed${reason}${retryAt}${stale}` }
+    }
+    case 'NOT_SCANNABLE':
+        return { type: 'default', label: 'No scannable components', title: notScannableTitle(m.notScannable), testId: 'artifact-not-scannable' }
+    case 'SCANNED':
+        return { type: 'success', label: 'Scan done', title: 'Dependency-Track scan complete' }
+    case 'SUBMITTED':
+        return { type: 'warning', label: 'Scanning…', title: 'Submitted to Dependency-Track, awaiting scan results' }
+    default:
+        // A rejected release's artifacts are never submitted, so a pending pill would wait forever.
+        if (releaseLifecycle === 'REJECTED') {
+            return { type: 'error', label: 'Release rejected', title: 'Release was rejected — the scan will not run for this release' }
+        }
+        return { type: 'warning', label: 'Scan pending', title: 'Awaiting Dependency-Track submission' }
+    }
+}
+
+/** Whether a BOM still awaits its submission; one that was scanned, failed or has nothing to scan does not. */
 function isBomDtrackPending (a: any): boolean {
-    if (!a || a.type !== 'BOM') return false
-    const m = a.metrics || {}
-    if (m.dtrackSubmissionFailed) return false
-    if (m.dependencyTrackFullUri) return false
-    // A BOM the fan-out marked not scannable (metrics.notScannable, TPF-127) is not awaiting submission:
-    // nothing will be submitted. The release-level kind decides next (releaseBomScanState); a list row
-    // says what it holds beside its circles (ownNotScannableNote).
-    if (m.notScannable) return false
-    // Synthetic-DTrack artifacts are scanned via a shared bucket project and so
-    // never carry their own dependencyTrackFullUri; once firstScanned is set the
-    // artifact has been scanned and is no longer awaiting submission.
-    if (m.firstScanned) return false
-    return true
+    return a?.type === 'BOM' && dtrackScanStateOf(a) === 'NOT_SUBMITTED'
 }

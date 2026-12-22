@@ -224,7 +224,7 @@ describe('release scan cells over a served BOM scan tally (TPF-133)', () => {
     it('(f) a Latest-tab row with one marked own BOM: served ALL_NOT_SCANNABLE gives the grey badge, no note; SOME_NOT_SCANNABLE five circles and the note', () => {
         const latestRow = (bomScan: any) => ({ uuid: 'r1', lifecycle: 'ASSEMBLED', componentDetails: { type: 'COMPONENT', kind: 'GENERIC' },
             metrics: { ...ANCHORED, bomScan },
-            artifactDetails: [{ type: 'BOM', enrichmentStatus: 'COMPLETED', metrics: { dtrackSubmissionFailed: false, dependencyTrackFullUri: null, firstScanned: null, notScannable: m } }] })
+            artifactDetails: [{ type: 'BOM', enrichmentStatus: 'COMPLETED', metrics: { dtrackSubmissionFailed: false, dependencyTrackFullUri: null, firstScanned: null, scanState: 'NOT_SCANNABLE', notScannable: m } }] })
         const all = cellsOf(latestRow({ ...SERVED_ALL, notScannableBoms: 1, reasons: ['ONLY_ROOT'] }))
         expect(all.vuln).toHaveLength(1)
         expect((all.vuln[0] as any).type).toBe('span')

@@ -116,15 +116,9 @@ describe('ReleaseView for a release of a DOCUMENT component (TPF-308)', () => {
     })
 
     // T-2621
-    it('the status poll does not wait on a marked file, and still waits on its enrichment', () => {
-        const poll = fn('hasPendingStatuses')
-        const dtrackArm = poll.split('\n').find((l) => l.includes("a.type === 'BOM' && dtrackConfigured.value")) || ''
-        expect(dtrackArm).toContain('!ownFileNotScanned(a, release.value?.componentDetails)')
-        expect(dtrackArm).toContain('!a.metrics?.notScannable')
-        const enrichment = poll.indexOf("if (a.enrichmentStatus === 'PENDING') return true")
-        expect(enrichment).toBeGreaterThan(-1)
-        expect(enrichment).toBeLessThan(poll.indexOf("a.type === 'BOM' && dtrackConfigured.value"))
-        expect(poll.split('\n').find((l) => l.includes("a.enrichmentStatus === 'PENDING'"))).not.toContain('ownFileNotScanned')
+    it('the status poll asks the shared predicate, whose spec covers a marked file and its enrichment', () => {
+        expect(fn('ensureStatusPolling')).toContain('if (!hasPendingStatuses(release.value, dtrackConfigured.value)) {')
+        expect(importLine('@/utils/releaseScanStatus')).toMatch(/\bhasPendingStatuses\b/)
         expect(importLine('@/utils/releaseScanStatus')).toMatch(/\bownFileNotScanned\b/)
     })
 })

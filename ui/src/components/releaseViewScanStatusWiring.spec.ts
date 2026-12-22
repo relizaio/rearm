@@ -128,11 +128,7 @@ describe('ReleaseView scan status wiring (row 21)', () => {
         expect(fn('openScanStatusModal')).not.toContain('userPermission')
     })
 
-    it('(f) the DTrack pill keeps its labels; Trigger Enrichment stays once in the Actions column and out of the panel', () => {
-        const pill = code.match(/function renderDtrackPill \(row: any\): any \{[\s\S]*?\n\}/)?.[0] || ''
-        for (const label of ["'DTrack: not configured'", "'Scan failed'", "'Scan done'", "'Scanning", "'Release rejected'", "'Scan pending'"]) {
-            expect(pill, label).toContain(label)
-        }
+    it('(f) Trigger Enrichment stays once in the Actions column and out of the panel', () => {
         expect(count(script, "title: 'Trigger Enrichment'")).toBe(1)
         expect(panelSource).not.toContain('Trigger Enrichment')
         expect(panelSource).not.toContain('mutate')

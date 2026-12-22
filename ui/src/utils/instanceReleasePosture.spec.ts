@@ -81,13 +81,13 @@ function fullRelease (overrides: { lifecycle?: string, componentType?: string, m
         componentDetails: { uuid: 'comp-1', name: 'api', type: overrides.componentType ?? 'COMPONENT', kind: 'GENERIC' },
         sourceCodeEntryDetails: { uuid: 'sce-1', commit: 'abc123', vcsRepository: { uri: 'example.com/acme/api' },
             artifactDetails: [{ uuid: 'sce-art', type: 'BOM', componentUuid: 'comp-1', enrichmentStatus: 'COMPLETED',
-                metrics: { dtrackSubmissionFailed: false, dependencyTrackFullUri: 'https://dtrack.example/p/2', firstScanned: SCANNED_AT, notScannable: null } }] },
+                metrics: { dtrackSubmissionFailed: false, dependencyTrackFullUri: 'https://dtrack.example/p/2', firstScanned: SCANNED_AT, scanState: 'SCANNED', notScannable: null } }] },
         variantDetails: [],
         metrics: overrides.metrics === undefined
             ? { dtrackFetchStatus: 'COMPLETED', firstScanned: SCANNED_AT, lastScanned: SCANNED_AT, ...COUNTS, bomScan: null }
             : overrides.metrics,
         artifactDetails: overrides.artifacts ?? [{ uuid: 'art-1', type: 'BOM', enrichmentStatus: 'COMPLETED',
-            metrics: { dtrackSubmissionFailed: false, dependencyTrackFullUri: 'https://dtrack.example/p/1', firstScanned: SCANNED_AT, notScannable: null } }]
+            metrics: { dtrackSubmissionFailed: false, dependencyTrackFullUri: 'https://dtrack.example/p/1', firstScanned: SCANNED_AT, scanState: 'SCANNED', notScannable: null } }]
     }
 }
 const scannedMetrics = (extra: any = {}) => ({ dtrackFetchStatus: 'COMPLETED', firstScanned: SCANNED_AT, lastScanned: SCANNED_AT, ...COUNTS, bomScan: null, ...extra })
@@ -98,10 +98,10 @@ const FIXTURES: Array<[string, any]> = [
     ['never scanned (no metrics)', fullRelease({ metrics: null })],
     ['firstScanned null', fullRelease({ metrics: scannedMetrics({ firstScanned: null, lastScanned: null }) })],
     ['an own BOM still enriching', fullRelease({ artifacts: [{ uuid: 'a', type: 'BOM', enrichmentStatus: 'PENDING',
-        metrics: { dtrackSubmissionFailed: false, dependencyTrackFullUri: null, firstScanned: null, notScannable: null } }] })],
+        metrics: { dtrackSubmissionFailed: false, dependencyTrackFullUri: null, firstScanned: null, scanState: 'NOT_SUBMITTED', notScannable: null } }] })],
     ['an own BOM not yet submitted to Dependency-Track', fullRelease({ metrics: scannedMetrics({ firstScanned: null, lastScanned: null }),
         artifacts: [{ uuid: 'a', type: 'BOM', enrichmentStatus: 'COMPLETED',
-            metrics: { dtrackSubmissionFailed: false, dependencyTrackFullUri: null, firstScanned: null, notScannable: null } }] })],
+            metrics: { dtrackSubmissionFailed: false, dependencyTrackFullUri: null, firstScanned: null, scanState: 'NOT_SUBMITTED', notScannable: null } }] })],
     ['rejected and unscanned', fullRelease({ lifecycle: 'REJECTED', metrics: scannedMetrics({ firstScanned: null, lastScanned: null }) })],
     ['served ALL_NOT_SCANNABLE on a component', fullRelease({ metrics: scannedMetrics({ bomScan: ALL_NOT_SCANNABLE }) })],
     ['served ALL_NOT_SCANNABLE on a product', fullRelease({ componentType: 'PRODUCT', metrics: scannedMetrics({ bomScan: ALL_NOT_SCANNABLE }) })],

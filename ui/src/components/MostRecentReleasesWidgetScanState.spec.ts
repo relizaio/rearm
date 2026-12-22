@@ -80,11 +80,11 @@ describe('MostRecentReleasesWidget not-scannable state (TPF-127)', () => {
         policyViolationsSecurityTotal: 0, policyViolationsOperationalTotal: 0 }
     const ANCHORED = { firstScanned: '2026-10-29T08:00:00Z', lastScanned: '2026-10-29T08:00:00Z', ...ZERO }
     const markedBom = (m: any = M1) => ({ uuid: 'a-m', type: 'BOM', tags: [], enrichmentStatus: 'COMPLETED',
-        metrics: { dependencyTrackFullUri: null, dtrackSubmissionFailed: false, firstScanned: null, notScannable: m } })
+        metrics: { dependencyTrackFullUri: null, dtrackSubmissionFailed: false, firstScanned: null, scanState: 'NOT_SCANNABLE', notScannable: m } })
     const scannedBom = { uuid: 'a-s', type: 'BOM', tags: [], enrichmentStatus: 'COMPLETED',
-        metrics: { dependencyTrackFullUri: null, dtrackSubmissionFailed: false, firstScanned: '2026-10-29T08:00:00Z', notScannable: null } }
+        metrics: { dependencyTrackFullUri: null, dtrackSubmissionFailed: false, firstScanned: '2026-10-29T08:00:00Z', scanState: 'SCANNED', notScannable: null } }
     const unsubmittedBom = { uuid: 'a-u', type: 'BOM', tags: [], enrichmentStatus: 'COMPLETED',
-        metrics: { dependencyTrackFullUri: null, dtrackSubmissionFailed: false, firstScanned: null, notScannable: null } }
+        metrics: { dependencyTrackFullUri: null, dtrackSubmissionFailed: false, firstScanned: null, scanState: 'NOT_SUBMITTED', notScannable: null } }
     // The ReleasesByDateRangeGql shape: own artifacts with type, an SCE without artifacts, no variantDetails.
     const row = (uuid: string, artifactDetails: any[], metrics: any = ANCHORED, type = 'COMPONENT') => ({
         uuid, version: uuid, lifecycle: 'ASSEMBLED', createdDate: '2026-10-29T08:00:00Z',

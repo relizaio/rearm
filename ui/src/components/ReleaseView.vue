@@ -3107,7 +3107,8 @@ import { DownloadLink} from '@/utils/commonTypes'
 import { ReleaseVulnerabilityService } from '@/utils/releaseVulnerabilityService'
 import type { FindingSortKey } from '@/utils/metrics'
 import { cvssBandOf, cvssPillOf, epssPillOf } from '@/utils/vulnScoreDisplay'
-import { getReleaseScanStatus, isDtrackConfiguredForOrg, collectArtifactsForStatus, ownFileNotScanned, showsScanBadge, scanBadgeBackground, type ReleaseScanStatus } from '@/utils/releaseScanStatus'
+import { getReleaseScanStatus, isDtrackConfiguredForOrg, ownFileNotScanned, hasPendingStatuses, dtrackPillOf, showsScanBadge, scanBadgeBackground, type ReleaseScanStatus } from '@/utils/releaseScanStatus'
+import { dtrackProjectOf } from '@/utils/dtrackScanState'
 import { resolveApprovalRoles } from '@/utils/approvalRoles'
 import { isLockedByOwnVote, isVotingClosed, myVotes, othersVoteCounts, VOTING_CLOSED_TITLE } from '@/utils/approvalMatrix'
 import { exportFindingsToPdf } from '@/utils/pdfExport'
@@ -3661,7 +3662,7 @@ onMounted(async () => {
     void releaseDisplayedVersionState.load(updatedRelease.value.uuid, updatedRelease.value.org || updatedRelease.value.orgDetails?.uuid)
     await fetchReleaseKeys()
     await loadDtrackConfigured()
-    if (hasPendingStatuses()) ensureStatusPolling()
+    if (hasPendingStatuses(release.value, dtrackConfigured.value)) ensureStatusPolling()
     isLoading.value = false
     loadingBar.finish()
     // ?tab=vex opens the VEX tab (the "Imported from a VEX" history link, FDAW-175 3.9)
@@ -6994,7 +6995,7 @@ let statusPollHandle: ReturnType<typeof setInterval> | null = null
 function ensureStatusPolling () {
     if (statusPollHandle) return
     statusPollHandle = setInterval(async () => {
-        if (!hasPendingStatuses()) {
+        if (!hasPendingStatuses(release.value, dtrackConfigured.value)) {
             stopStatusPolling()
             return
         }
@@ -7011,22 +7012,8 @@ function stopStatusPolling () {
         statusPollHandle = null
     }
 }
-function hasPendingStatuses (): boolean {
-    if (release.value?.sbomReconcilePending) return true
-    // Same component-scoped artifact set as the badge — polling must not
-    // spin forever on another component's SCE artifact that this release
-    // neither displays nor waits on.
-    const allArtifacts: any[] = collectArtifactsForStatus(release.value)
-    return allArtifacts.some((a: any) => {
-        if (!a) return false
-        if (a.enrichmentStatus === 'PENDING') return true
-        // A document's own file is never submitted, so it is not waited on (R2); its enrichment still is, above.
-        if (a.type === 'BOM' && dtrackConfigured.value && !a.metrics?.dependencyTrackFullUri && !a.metrics?.dtrackSubmissionFailed && !a.metrics?.notScannable && !ownFileNotScanned(a, release.value?.componentDetails)) return true
-        return false
-    })
-}
 watch(release, () => {
-    if (hasPendingStatuses()) {
+    if (hasPendingStatuses(release.value, dtrackConfigured.value)) {
         ensureStatusPolling()
     } else {
         stopStatusPolling()
@@ -7307,11 +7294,11 @@ async function viewDetailedVulnerabilitiesForRelease(releaseUuid: string, severi
     }
 }
 
-async function viewDetailedVulnerabilities(artifactUuid: string, dependencyTrackProject: string, severityFilter: string = '', typeFilter: string | string[] = '') {
+async function viewDetailedVulnerabilities(artifactUuid: string, dependencyTrackProject: string | null, severityFilter: string = '', typeFilter: string | string[] = '') {
     // Scan all artifacts from the current release context and filter by uuid
     currentReleaseArtifacts.value = artifacts.value.filter((a: any) => a?.uuid === artifactUuid)
     showDetailedVulnerabilitiesModal.value = true
-    currentDtrackProjectUuids.value = [dependencyTrackProject]
+    currentDtrackProjectUuids.value = dependencyTrackProject ? [dependencyTrackProject] : []
     currentReleaseOrgUuid.value = release.value.org
     currentSeverityFilter.value = severityFilter
     currentTypeFilter.value = typeFilter
@@ -7493,26 +7480,6 @@ const underlyingReleaseArtifacts: ComputedRef<any> = computed((): any => {
     }
     
     return underlyingArtifacts
-})
-
-const hasKnownDependencyTrackIntegration: ComputedRef<boolean> = computed((): boolean => {
-    return artifacts.value.some((artifact: any) => artifact.metrics && artifact.metrics.dependencyTrackFullUri)
-})
-
-const dtrackProjectUuids: ComputedRef<string[]> = computed((): string[] => {
-    const projectUuids: string[] = []
-    artifacts.value.forEach((artifact: any) => {
-        if (artifact.metrics && artifact.metrics.dependencyTrackFullUri) {
-            const parts = artifact.metrics.dependencyTrackFullUri.split('/projects/')
-            if (parts.length > 1) {
-                const projectUuid = parts[parts.length - 1]
-                if (projectUuid && !projectUuids.includes(projectUuid)) {
-                    projectUuids.push(projectUuid)
-                }
-            }
-        }
-    })
-    return projectUuids
 })
 
 const outboundDeliverables: ComputedRef<any> = computed((): any => {
@@ -9401,7 +9368,7 @@ function renderArtifactVulnerabilitiesColumn (row: any) {
     // "scan complete, no findings" instead of "scan not yet complete".
     // A not-scannable marker (TPF-127) also gates them off: such an artifact has no findings because nothing was scanned.
     if (row.metrics && row.metrics.firstScanned && !row.metrics.notScannable) {
-        const dependencyTrackProject = row.metrics.dependencyTrackFullUri ? row.metrics.dependencyTrackFullUri.split('/').pop() : undefined
+        const dependencyTrackProject = dtrackProjectOf(row)
         const criticalEl = h('div', {title: 'Criticial Severity Vulnerabilities', class: 'circle', style: `background: ${constants.VulnerabilityColors.CRITICAL}; cursor: pointer;`, onClick: () => viewDetailedVulnerabilities(row.uuid, dependencyTrackProject, 'CRITICAL', ['Vulnerability', 'Weakness'])}, row.metrics.critical)
         const highEl = h('div', {title: 'High Severity Vulnerabilities', class: 'circle', style: `background: ${constants.VulnerabilityColors.HIGH}; cursor: pointer;`, onClick: () => viewDetailedVulnerabilities(row.uuid, dependencyTrackProject, 'HIGH', ['Vulnerability', 'Weakness'])}, row.metrics.high)
         const medEl = h('div', {title: 'Medium Severity Vulnerabilities', class: 'circle', style: `background: ${constants.VulnerabilityColors.MEDIUM}; cursor: pointer;`, onClick: () => viewDetailedVulnerabilities(row.uuid, dependencyTrackProject, 'MEDIUM', ['Vulnerability', 'Weakness'])}, row.metrics.medium)
@@ -9417,7 +9384,7 @@ function renderArtifactViolationsColumn (row: any) {
     let els: any[] = []
     // Same gate as renderArtifactVulnerabilitiesColumn — see comment there.
     if (row.metrics && row.metrics.firstScanned && !row.metrics.notScannable) {
-        const dependencyTrackProject = row.metrics.dependencyTrackFullUri ? row.metrics.dependencyTrackFullUri.split('/').pop() : undefined
+        const dependencyTrackProject = dtrackProjectOf(row)
         const licenseEl = h('div', {title: 'Licensing Policy Violations', class: 'circle', style: `background: ${constants.ViolationColors.LICENSE}; cursor: pointer;`, onClick: () => viewDetailedVulnerabilities(row.uuid, dependencyTrackProject, '', 'Violation')}, row.metrics.policyViolationsLicenseTotal)
         const securityEl = h('div', {title: 'Security Policy Violations', class: 'circle', style: `background: ${constants.ViolationColors.SECURITY}; cursor: pointer;`, onClick: () => viewDetailedVulnerabilities(row.uuid, dependencyTrackProject, '', 'Violation')}, row.metrics.policyViolationsSecurityTotal)
         const operationalEl = h('div', {title: 'Operational Policy Violations', class: 'circle', style: `background: ${constants.ViolationColors.OPERATIONAL}; cursor: pointer;`, onClick: () => viewDetailedVulnerabilities(row.uuid, dependencyTrackProject, '', 'Violation')}, row.metrics.policyViolationsOperationalTotal)
@@ -9505,49 +9472,8 @@ function renderChildScanStatusBadge (status: ReleaseScanStatus): any {
 }
 
 function renderDtrackPill (row: any): any {
-    if (!dtrackConfigured.value) {
-        return h(NTag, {
-            type: 'default',
-            size: 'small',
-            round: true,
-            title: 'Dependency-Track integration is not configured for this organization'
-        }, () => 'DTrack: not configured')
-    }
-    const m = row?.metrics || {}
-    if (m.dtrackSubmissionFailed) {
-        const reason = m.dtrackSubmissionFailureReason ? `: ${m.dtrackSubmissionFailureReason}` : ''
-        return h(NTag, { type: 'error', size: 'small', round: true, title: `DependencyTrack submission failed${reason}` }, () => 'Scan failed')
-    }
-    // Fetch-side failure: BOM was successfully submitted (we have a DT project) but
-    // the backend couldn't read vulnerabilities back. If firstScanned exists, the
-    // artifact still has a previous good scan's data — make it explicit that the
-    // numbers below are stale, not authoritative.
-    if (m.dtrackFetchStatus === 'FAILED') {
-        const reason = m.dtrackFetchFailureReason ? `: ${m.dtrackFetchFailureReason}` : ''
-        const retryAt = m.dtrackFetchSkipUntil
-            ? ` — next retry at ${new Date(m.dtrackFetchSkipUntil).toLocaleString('en-Ca', { hour12: false })}`
-            : ''
-        const stale = m.lastScanned
-            ? ` (showing stale data from ${new Date(m.lastScanned).toLocaleString('en-Ca', { hour12: false })})`
-            : ''
-        const label = m.firstScanned ? 'Scan refresh failed' : 'Scan fetch failed'
-        return h(NTag, { type: 'error', size: 'small', round: true, title: `DependencyTrack fetch failed${reason}${retryAt}${stale}` }, () => label)
-    }
-    if (m.notScannable) {
-        return h(NTag, { type: 'default', size: 'small', round: true, title: notScannableTitle(m.notScannable), 'data-testid': 'artifact-not-scannable' }, () => 'No scannable components')
-    }
-    if (m.firstScanned) {
-        return h(NTag, { type: 'success', size: 'small', round: true, title: 'Dependency-Track scan complete' }, () => 'Scan done')
-    }
-    if (m.dependencyTrackFullUri) {
-        return h(NTag, { type: 'warning', size: 'small', round: true, title: 'Submitted to Dependency-Track, awaiting scan results' }, () => 'Scanning…')
-    }
-    // A rejected release's artifacts are never submitted — a "pending" pill
-    // would wait forever, so say what actually happened.
-    if (updatedRelease.value?.lifecycle === 'REJECTED') {
-        return h(NTag, { type: 'error', size: 'small', round: true, title: 'Release was rejected — the scan will not run for this release' }, () => 'Release rejected')
-    }
-    return h(NTag, { type: 'warning', size: 'small', round: true, title: 'Awaiting Dependency-Track submission' }, () => 'Scan pending')
+    const pill = dtrackPillOf(row, dtrackConfigured.value, updatedRelease.value?.lifecycle)
+    return h(NTag, { type: pill.type, size: 'small', round: true, title: pill.title, 'data-testid': pill.testId }, () => pill.label)
 }
 
 /**

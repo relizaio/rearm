@@ -107,6 +107,7 @@
                     </n-form>
                 </n-modal>
             </div>
+            <InternalDtrackInstances />
             <TeaDomainAssignments v-if="myUser && myUser.installationType !== 'OSS'" />
             <div class="finalizeAllReleasesBlock">
                 <h4 class="mt-4">Finalize All Releases: </h4>
@@ -130,6 +131,7 @@ import gql from 'graphql-tag'
 import graphqlClient from '../utils/graphql'
 import graphqlQueries from '@/utils/graphqlQueries'
 import TeaDomainAssignments from './TeaDomainAssignments.vue'
+import InternalDtrackInstances from './InternalDtrackInstances.vue'
 import LicenseSeatUsers from './LicenseSeatUsers.vue'
 
 
