@@ -1,16 +1,30 @@
 ---
 // Patch & Proof: the ReARM cartoon series. One entry per episode in
 // `episodes`, newest first; each embeds the episode's YouTube Short.
+// A special has no `num`.
 import Base from '../layouts/Base.astro';
 import CtaBand from '../components/CtaBand.astro';
 
 type Episode = {
-  num: number; title: string; youtubeId: string; runtime: string;
+  id: string; num?: number; title: string; youtubeId: string; runtime: string;
   summary: string; takeaways: { text: string; href?: string; linkText?: string }[];
 };
 
 const episodes: Episode[] = [
   {
+    id: 'holiday-special',
+    title: 'Holiday Special',
+    youtubeId: 'QUD_oonAPKo',
+    runtime: '47 seconds, sound on',
+    summary: "This year, Santa checks every gift against the list. Patch wrapped his in a hurry and sealed it with plasters, and he has no idea what is in the box. The CVE frog does. Proof's gift comes with an SBOM, so Santa knows exactly what he is loading into the sleigh.",
+    takeaways: [
+      { text: 'Ship every release with its SBOM, so whoever receives it knows what is inside.', href: '/product/sbom-xbom-management/', linkText: 'SBOM/XBOM Management' },
+      { text: 'See the known vulnerabilities in a release before it goes out, not after it is unwrapped.', href: '/product/findings-aggregation/', linkText: 'Findings Aggregation' },
+      { text: 'Check each release against your own list of rules before it ships.', href: '/product/release-policies/', linkText: 'Release Policies' },
+    ],
+  },
+  {
+    id: 'episode-1',
     num: 1,
     title: 'Zero-Day, Zero Clue',
     youtubeId: 'jZYPv4uyq7A',
@@ -52,11 +66,11 @@ const episodes: Episode[] = [
   <div class="pp-episodes">
     <div class="container">
       {episodes.map((e) => (
-        <section id={`episode-${e.num}`} class="pp-ep">
+        <section id={e.id} class="pp-ep">
           <div class="pp-video">
             <iframe
               src={`https://www.youtube.com/embed/${e.youtubeId}`}
-              title={`Patch & Proof Episode ${e.num}: ${e.title}`}
+              title={e.num ? `Patch & Proof Episode ${e.num}: ${e.title}` : `Patch & Proof ${e.title}`}
               loading="lazy"
               frameborder="0"
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
@@ -64,7 +78,7 @@ const episodes: Episode[] = [
             ></iframe>
           </div>
           <div class="pp-text">
-            <div class="eyebrow eyebrow--muted">EPISODE {e.num} · {e.runtime.toUpperCase()}</div>
+            <div class="eyebrow eyebrow--muted">{e.num ? `EPISODE ${e.num}` : 'SPECIAL'} · {e.runtime.toUpperCase()}</div>
             <h2>{e.title}</h2>
             <p class="pp-summary">{e.summary}</p>
             <h3>What Proof had that Patch did not</h3>
@@ -101,6 +115,7 @@ const episodes: Episode[] = [
 
   .pp-episodes { border-top: 1px solid var(--border-rule); padding: 52px 0 64px; }
   .pp-ep { display: grid; grid-template-columns: 340px 1fr; gap: 44px; align-items: start; scroll-margin-top: 84px; }
+  .pp-ep + .pp-ep { margin-top: 56px; }
   .pp-video { position: relative; width: 100%; aspect-ratio: 9 / 16; background: var(--navy); }
   .pp-video iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
   .pp-text h2 { font-size: 27px; font-weight: 700; letter-spacing: -0.02em; margin: 10px 0 14px; }
