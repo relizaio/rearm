@@ -113,11 +113,14 @@ Internal Dependency-Track (dependencyTrack.instances), API server only, no ingre
     Secrets {{ $.Release.Name }}-dtrack-{{ .name }}-db and {{ $.Release.Name }}-dtrack-{{ .name }}-kek
     database volume claim postgres-data-{{ $.Release.Name }}-dtrack-{{ .name }}-postgres-0
 {{- end }}
-WARNING: Until the ReARM backend manages these instances (a later ReARM release; this chart only
-runs them), each instance keeps Dependency-Track's default admin account. Only its NetworkPolicy
-protects it, and a NetworkPolicy does not shut out the node the pod runs on or hostNetwork pods
-on that node. Do not enable an instance before then on a cluster whose CNI does not enforce
-NetworkPolicy.
+WARNING: The ReARM backend takes over Dependency-Track's default admin account of each instance
+within about a minute of the instance answering: it replaces the password with a random one that
+it does not keep, creates its own API key, and refuses to use an instance that is not new. Until
+it has done so, the instance accepts the default admin account. That is the first minutes of
+every new instance, and for as long as the backend is not running or is a version older than the
+one this chart installs. Only the instance's NetworkPolicy protects it then, and a NetworkPolicy
+does not shut out the node the pod runs on or hostNetwork pods on that node. Do not enable an
+instance on a cluster whose CNI does not enforce NetworkPolicy.
 The API is reachable from the ReARM backend pods only, and that holds only on a CNI that
 enforces NetworkPolicy. Check it once the API pod is Ready (first start: several minutes):
 {{- with (first $dtInst) }}

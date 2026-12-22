@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""IDT-2: runs the render checks R-1 to R-11 of the internal Dependency-Track.
+"""IDT-2: runs the render checks R-1 to R-12 of the internal Dependency-Track.
 
 Usage (from the chart directory):
   python3 tests/run_dtrack_checks.py [--base REF] [--other OTHER_CHART_DIR]
@@ -270,6 +270,24 @@ result('R-11 (d) NOTES holds no Secret value (%d values searched)' % len(secret_
 for label, text in (('README section', readme_section()), ('values comment', values_comment())):
     result('R-11 (d) %s carries the warning' % label, all(w in text for w in WARNING_WORDS),
            'missing: %s' % [w for w in WARNING_WORDS if w not in text])
+
+# ---------------------------------------------------------------- R-12
+# The disabling command of the README's reset step, run after values that enable the instance: with an instance still
+# running, the next command of the step (kubectl delete pvc) hangs.
+m = re.search(r'helm upgrade <r> \. -n <ns> -f <your values>\.yaml --set (\S+enabled=false)\n', readme_section())
+result('R-12 the README reset step quotes the disabling command', bool(m))
+if m:
+    disable = ['--set', m.group(1).replace('<n>', 'default')]
+    for values, kept in (('one.yaml', ''), ('two.yaml', 'second')):
+        rid = 'R-12 the disabling command after %s leaves %s' % (values, kept or 'no instance')
+        extra = ['-f', os.path.join(TESTS, 'dtrack', values)] + disable
+        if kept:
+            check(rid, kept, extra)
+            continue
+        rc, out, err = template(extra)
+        left = [d['metadata']['name'] for d in yaml.safe_load_all(out)
+                if isinstance(d, dict) and '-dtrack-' in d['metadata']['name']] if rc == 0 else [err.strip()[:300]]
+        result(rid, not left, str(left))
 
 # ---------------------------------------------------------------- R-8
 changed = subprocess.run(['git', 'diff', '--name-only', args.base, '--', '.'], cwd=git_top, capture_output=True,

@@ -6,12 +6,12 @@ templates/dependency-track-secrets.yaml). Renders nothing without an
 enabled entry.
 
 The two NetworkPolicies are rendered whenever their instance is, whatever
-networkPolicy.enabled says, and have no switch of their own: until the ReARM
-backend manages the instance it keeps Dependency-Track's default admin
-account, and the API policy is what keeps every pod but the backend away
-from it. They carry policyTypes Ingress alone. Port 9000 (management,
-health) is in no rule: the kubelet's probes come from the node, which a
-NetworkPolicy does not shut out.
+networkPolicy.enabled says, and have no switch of their own: a new instance
+accepts Dependency-Track's default admin account until the ReARM backend has
+taken it over, and before and after that the API policy is what keeps every
+pod but the backend away from the API. They carry policyTypes Ingress alone.
+Port 9000 (management, health) is in no rule: the kubelet's probes come from
+the node, which a NetworkPolicy does not shut out.
 */ -}}
 {{- $dt := .Values.dependencyTrack | default dict }}
 {{- $images := $dt.images | default dict }}

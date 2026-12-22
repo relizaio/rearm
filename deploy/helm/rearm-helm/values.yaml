@@ -590,12 +590,17 @@ networkPolicy:
 # nothing of it. External Dependency-Track integrations are not affected.
 dependencyTrack:
   # One entry per internal Dependency-Track. Off by default.
-  # BEFORE YOU ENABLE ONE: until the ReARM backend manages the instance (a
-  # later ReARM release; this chart only runs it), the instance keeps
-  # Dependency-Track's default admin account, and only the NetworkPolicy of
-  # the instance protects it. Do not enable an instance before then on a
-  # cluster whose CNI does not enforce NetworkPolicy. The node the pod runs
-  # on, and hostNetwork pods on it, are not shut out by a NetworkPolicy.
+  # BEFORE YOU ENABLE ONE: the ReARM backend takes over Dependency-Track's
+  # default admin account of an instance within about a minute of the
+  # instance answering: it replaces the password with a random one that it
+  # does not keep, creates its own API key, and refuses to use an instance
+  # that is not new. Until it has done so, the instance accepts the default
+  # admin account. That is the first minutes of every new instance, and for
+  # as long as the backend is not running or is a version older than the one
+  # this chart installs. Only the instance's NetworkPolicy protects it then,
+  # and a NetworkPolicy does not shut out the node the pod runs on or
+  # hostNetwork pods on that node. Do not enable an instance on a cluster
+  # whose CNI does not enforce NetworkPolicy.
   # To opt in, write the entry in full: name and enabled. Helm REPLACES this
   # list with yours, it does not merge: --set
   # dependencyTrack.instances[0].enabled=true alone gives an entry without a
