@@ -144,4 +144,28 @@ describe('page tab strips scroll instead of clipping (FDAW-409)', () => {
         expect(util).toContain('export interface TabsScrollInst {')
         expect(util).toContain('export function useTabsActiveInView (tabs: Ref<TabsScrollInst | null>, value?: WatchSource<unknown>)')
     })
+
+    // Round 3 (tester T-1): the scroll box is the strip less its two 34 px scroll buttons, so a tab wider than that can
+    // never be fully in view. These four containers are changed so every tab fits its box at 800 and 420 px (design 3.1).
+    it.each([
+        ['AppHome.vue', '<n-grid x-gap="24" cols="2 1:1 560:2" :data-view="dashView" data-testid="dashboard-grid">'],
+        ['ComponentView.vue', '<n-grid x-gap="8" cols="10 1:1 560:10">'],
+    ])('%s: the grid around the strip drops to one column below 560 px of its own width', (file, tag) => {
+        expect(code(file).split(tag)).toHaveLength(2)
+    })
+
+    it('DistributionOfOrg.vue lets its third column shrink and stacks the three columns below 900 px', () => {
+        const src = code('DistributionOfOrg.vue')
+        const style = src.slice(src.indexOf('<style'))
+        expect(style).toContain('.distWrapper { display: grid; grid-template-columns: 270px 300px minmax(0, 1fr); grid-gap: 8px; }')
+        expect(style).toMatch(/@media \(max-width: 899px\) \{\s*\.distWrapper \{ grid-template-columns: minmax\(0, 1fr\); \}/)
+    })
+
+    it('SbomScoreReport.vue wraps a profile title that is wider than the scroll box', () => {
+        const src = code('SbomScoreReport.vue')
+        expect(src).toContain('<template #tab><span class="sbom-score-tab-label">{{ profile.title }}</span></template>')
+        const style = src.slice(src.indexOf('<style'))
+        expect(style).toMatch(/\.sbom-score-report \{\s*container-type: inline-size;\s*\}/)
+        expect(style).toMatch(/\.sbom-score-tab-label \{\s*display: inline-block;\s*white-space: normal;\s*max-width: calc\(100cqw - 72px\);\s*\}/)
+    })
 })

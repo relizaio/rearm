@@ -1113,8 +1113,13 @@ onMounted(async () => {
 </script>
 
 <style scoped lang="scss">
-.distWrapper { display: grid; grid-template-columns: 270px 300px 1fr; grid-gap: 8px; }
+.distWrapper { display: grid; grid-template-columns: 270px 300px minmax(0, 1fr); grid-gap: 8px; }
 .distColumn { border-right: 1px solid #edf2f3; padding-right: 8px; }
+// FDAW-409: below 900 px the three columns stack, so the shipments tabs keep a scroll box wider than a tab.
+@media (max-width: 899px) {
+    .distWrapper { grid-template-columns: minmax(0, 1fr); }
+    .distColumn { border-right: none; padding-right: 0; }
+}
 .contactLine { font-size: 12px; color: #666; margin-bottom: 4px; }
 .placeholder { color: #999; padding-top: 24px; font-style: italic; }
 .subtle { color: #999; font-size: 12px; }

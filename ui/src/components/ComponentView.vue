@@ -1,6 +1,6 @@
 <template>
     <div class="componentOuterWrapper">
-        <n-grid x-gap="8" cols="10">
+        <n-grid x-gap="8" cols="10 1:1 560:10"> <!-- FDAW-409: one column below 560 px of grid width, so the page tabs are not squeezed into 3 of 10. -->
             <!-- DevOps view (header View dropdown) swaps the two charts for the
                  "Deployed to" table; Security keeps the charts. -->
             <!-- A board's document series (task 36d0549e) shows no software charts; its panel sits below the

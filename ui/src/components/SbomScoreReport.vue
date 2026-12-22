@@ -9,7 +9,7 @@
         </div>
         <div v-if="signatureLine" class="sbom-score-signature" data-testid="sbom-score-signature">{{ signatureLine }}</div>
         <n-tabs v-model:value="activeProfile" type="line" show-scroll-button data-testid="sbom-score-tabs">
-            <n-tab-pane v-for="profile in report.profiles" :key="profile.key" :name="profile.key" :tab="profile.title">
+            <n-tab-pane v-for="profile in report.profiles" :key="profile.key" :name="profile.key" :tab="profile.title"><template #tab><span class="sbom-score-tab-label">{{ profile.title }}</span></template>
                 <div class="sbom-score-profile" :data-testid="`sbom-score-profile-${profile.key}`">
                     <div class="sbom-score-verdict-line">
                         <n-tag :type="verdictTagType(profile.verdict)" data-testid="sbom-score-verdict">{{ verdictText(profile.verdict) }}</n-tag>
@@ -214,6 +214,15 @@ const columns: DataTableColumns<SbomScoreCheck> = [
 </script>
 
 <style scoped>
+/* FDAW-409: a profile title wider than the tab strip's scroll box wraps instead of running past it. */
+.sbom-score-report {
+    container-type: inline-size;
+}
+.sbom-score-tab-label {
+    display: inline-block;
+    white-space: normal;
+    max-width: calc(100cqw - 72px);
+}
 .sbom-score-header {
     display: flex;
     justify-content: space-between;
