@@ -61,3 +61,38 @@ func validateRepo(repo string) (string, error) {
 	}
 	return repo, nil
 }
+
+// Patterns for the content routes. A value that matches one of them holds no
+// control character, space or quote, starts with none of ".", "-" and "/", and
+// holds no slash but the one of a media type. So it cannot leave its place in a
+// registry address, a header or a log line.
+var (
+	tagRe       = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127}$`)
+	digestRe    = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
+	mediaTypeRe = regexp.MustCompile(
+		`^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}$`)
+)
+
+// validateTag checks a tag against the grammar of the distribution spec.
+func validateTag(tag string) error {
+	if !tagRe.MatchString(tag) {
+		return errors.New("not a valid tag")
+	}
+	return nil
+}
+
+// validateDigest accepts sha256 digests only, in lower case.
+func validateDigest(digest string) error {
+	if !digestRe.MatchString(digest) {
+		return errors.New("not a valid sha256 digest")
+	}
+	return nil
+}
+
+// validateMediaType accepts a bare media type, without parameters.
+func validateMediaType(mediaType string) error {
+	if !mediaTypeRe.MatchString(mediaType) {
+		return errors.New("not a valid media type")
+	}
+	return nil
+}

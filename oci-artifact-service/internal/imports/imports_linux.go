@@ -18,6 +18,7 @@ import (
 	_ "oras.land/oras-go/v2/content/file"
 	_ "oras.land/oras-go/v2/registry/remote"
 	_ "oras.land/oras-go/v2/registry/remote/auth"
+	_ "oras.land/oras-go/v2/registry/remote/errcode"
 	_ "oras.land/oras-go/v2/registry/remote/retry"
 	_ "os"
 	_ "path/filepath"

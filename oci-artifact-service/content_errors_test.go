@@ -1,0 +1,244 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+	"go.uber.org/zap/zaptest/observer"
+	"oras.land/oras-go/v2/errdef"
+	"oras.land/oras-go/v2/registry/remote/errcode"
+)
+
+// observeLog collects the log lines of the service until the test ends. Call
+// it before the service is started, so that the service stops first.
+func observeLog(t *testing.T) *observer.ObservedLogs {
+	t.Helper()
+	core, logs := observer.New(zapcore.DebugLevel)
+	old := sugar
+	sugar = zap.New(core).Sugar()
+	t.Cleanup(func() { sugar = old })
+	return logs
+}
+
+// failureLines returns the lines the content routes wrote for failed calls.
+func failureLines(logs *observer.ObservedLogs) []map[string]any {
+	var lines []map[string]any
+	for _, entry := range logs.FilterMessage("Content route failed").All() {
+		lines = append(lines, entry.ContextMap())
+	}
+	return lines
+}
+
+func registryAnswer(status int, codes ...string) error {
+	answer := &errcode.ErrorResponse{
+		Method: http.MethodGet, URL: &url.URL{Scheme: "http", Host: "registry"}, StatusCode: status,
+	}
+	for _, code := range codes {
+		answer.Errors = append(answer.Errors, errcode.Error{Code: code, Message: "words"})
+	}
+	return fmt.Errorf("call failed: %w", answer)
+}
+
+func TestErrorCodeTable(t *testing.T) {
+	want := map[apiErrorCode]struct {
+		status     int
+		retryAfter int
+	}{
+		"invalid_repo": {400, 0}, "invalid_tag": {400, 0}, "invalid_digest": {400, 0},
+		"invalid_reference": {400, 0}, "invalid_parameter": {400, 0}, "invalid_manifest": {400, 0},
+		"digest_mismatch": {400, 0}, "size_mismatch": {400, 0}, "blob_unknown": {400, 0},
+		"not_found": {404, 0}, "tag_exists": {409, 0}, "tag_changed": {409, 0},
+		"length_required": {411, 0}, "too_large": {413, 0}, "unsupported_media_type": {415, 0},
+		"client_timeout": {408, 0}, "client_closed": {400, 0}, "busy": {503, 1},
+		"registry_denied": {403, 0}, "registry_refused": {502, 0}, "registry_unsupported": {501, 0},
+		"registry_busy": {503, 5}, "registry_unavailable": {502, 0}, "registry_timeout": {504, 0},
+		"registry_response_invalid": {502, 0}, "internal": {500, 0},
+	}
+	for code, row := range apiErrors {
+		if row.message == "" {
+			t.Errorf("%s has no message", code)
+		}
+		if got := want[code]; got.status != row.status || got.retryAfter != row.retryAfter {
+			t.Errorf("%s = %d, retry after %d; want %d, %d", code, row.status, row.retryAfter, got.status, got.retryAfter)
+		}
+	}
+	if len(apiErrors) != len(want) {
+		t.Errorf("%d codes, want %d", len(apiErrors), len(want))
+	}
+}
+
+func TestMapRegistryError(t *testing.T) {
+	refused := func() error {
+		_, err := http.Get("http://" + closedAddress)
+		if err == nil {
+			t.Fatal("the closed port answered")
+		}
+		return err
+	}()
+	running := contextState{}
+	ended := func(cause error) contextState {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		cancel(cause)
+		return stateOf(ctx)
+	}
+	// A context under a wider one that has ended carries its cause.
+	inner := func(cause error) contextState {
+		wide, cancel := context.WithCancelCause(context.Background())
+		ctx, stop := context.WithTimeoutCause(wide, time.Hour, errRegistryLimit)
+		defer stop()
+		cancel(cause)
+		return stateOf(ctx)
+	}
+	other := errors.New("plain")
+
+	cases := []struct {
+		name  string
+		op    registryOperation
+		body  error
+		state contextState
+		err   error
+		want  apiErrorCode
+	}{
+		{"client idle, context ended", registryWrite, errClientIdle, ended(nil), context.Canceled, codeClientTimeout},
+		{"short body, context ended", registryWrite, errBodyTooShort, ended(nil), context.Canceled, codeSizeMismatch},
+		{"wrong digest, context ended", registryWrite, errBodyDigest, ended(nil), context.Canceled, codeDigestMismatch},
+		{"client idle before a time limit", registryWrite, errClientIdle, ended(errStreamLimit), context.Canceled, codeClientTimeout},
+		{"other body failure, client gone", registryWrite, other, ended(nil), context.Canceled, codeClientClosed},
+		{"client idle in the error", registryWrite, nil, running, fmt.Errorf("x: %w", errClientIdle), codeClientTimeout},
+		{"short body in the error", registryWrite, nil, running, fmt.Errorf("x: %w", errBodyTooShort), codeSizeMismatch},
+		{"wrong digest in the error", registryWrite, nil, running, fmt.Errorf("x: %w", errBodyDigest), codeDigestMismatch},
+		{"registry idle", registryRead, nil, ended(errRegistryIdle), context.Canceled, codeRegistryTimeout},
+		{"registry limit", registryRead, nil, ended(errRegistryLimit), context.DeadlineExceeded, codeRegistryTimeout},
+		{"stream limit", registryRead, nil, ended(errStreamLimit), context.DeadlineExceeded, codeRegistryTimeout},
+		{"stream limit of the wider context", registryRead, nil, inner(errStreamLimit), context.Canceled, codeRegistryTimeout},
+		{"client gone", registryRead, nil, ended(nil), context.Canceled, codeClientClosed},
+		{"client gone, wider context", registryRead, nil, inner(nil), context.Canceled, codeClientClosed},
+		{"client gone, another error", registryRead, nil, ended(nil), refused, codeClientClosed},
+		{"own error", registryRead, nil, running, fmt.Errorf("x: %w", &serviceError{other}), codeInternal},
+		{"own error that holds another", registryRead, nil, running, &serviceError{errdef.ErrNotFound}, codeInternal},
+		{"not found", registryRead, nil, running, fmt.Errorf("x: %w", errdef.ErrNotFound), codeNotFound},
+		{"over the size, write", registryWrite, nil, running, fmt.Errorf("x: %w", errdef.ErrSizeExceedsLimit), codeTooLarge},
+		{"over the size, read", registryRead, nil, running, fmt.Errorf("x: %w", errdef.ErrSizeExceedsLimit), codeRegistryResponseInvalid},
+		{"401", registryRead, nil, running, registryAnswer(401, "UNAUTHORIZED"), codeRegistryDenied},
+		{"403", registryRead, nil, running, registryAnswer(403, "DENIED"), codeRegistryDenied},
+		{"404", registryRead, nil, running, registryAnswer(404, "NAME_UNKNOWN"), codeNotFound},
+		{"400 digest", registryWrite, nil, running, registryAnswer(400, "DIGEST_INVALID"), codeDigestMismatch},
+		{"400 blob", registryWrite, nil, running, registryAnswer(400, "BLOB_UNKNOWN"), codeBlobUnknown},
+		{"400 manifest blob", registryWrite, nil, running, registryAnswer(400, "MANIFEST_BLOB_UNKNOWN"), codeBlobUnknown},
+		{"400 unsupported", registryWrite, nil, running, registryAnswer(400, "UNSUPPORTED"), codeRegistryUnsupported},
+		{"400 other", registryWrite, nil, running, registryAnswer(400, "NAME_INVALID"), codeRegistryRefused},
+		{"400 without a code", registryWrite, nil, running, registryAnswer(400), codeRegistryRefused},
+		{"400 first code counts", registryWrite, nil, running, registryAnswer(400, "NAME_INVALID", "UNSUPPORTED"), codeRegistryRefused},
+		{"405", registryWrite, nil, running, registryAnswer(405), codeRegistryUnsupported},
+		{"413", registryWrite, nil, running, registryAnswer(413), codeTooLarge},
+		{"429", registryRead, nil, running, registryAnswer(429), codeRegistryBusy},
+		{"418", registryRead, nil, running, registryAnswer(418), codeRegistryRefused},
+		{"499", registryRead, nil, running, registryAnswer(499), codeRegistryRefused},
+		{"500", registryRead, nil, running, registryAnswer(500), codeRegistryUnavailable},
+		{"503", registryRead, nil, running, registryAnswer(503), codeRegistryUnavailable},
+		{"202 in place of 200", registryRead, nil, running, registryAnswer(202), codeRegistryResponseInvalid},
+		{"connection refused", registryRead, nil, running, refused, codeRegistryUnavailable},
+		{"plain error", registryRead, nil, running, other, codeRegistryResponseInvalid},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := mapRegistryError(c.op, c.body, c.state, c.err); got != c.want {
+				t.Errorf("code = %s, want %s", got, c.want)
+			}
+		})
+	}
+}
+
+func TestErrorAnswerCarriesDetailAndRetryAfter(t *testing.T) {
+	logs := observeLog(t)
+	api := &contentAPI{limits: contentLimits{idleTimeout: time.Second}}
+	router := gin.New()
+	router.GET("/busy", func(c *gin.Context) { api.writeError(c, apiFailure{code: codeBusy}) })
+	router.GET("/registry-busy", func(c *gin.Context) {
+		api.writeError(c, apiFailure{code: codeRegistryBusy, err: registryAnswer(429, "TOOMANYREQUESTS")})
+	})
+	router.GET("/detail", func(c *gin.Context) {
+		api.writeError(c, apiFailure{code: codeInvalidManifest, detail: "layers[3].size"})
+	})
+	router.GET("/unknown", func(c *gin.Context) { api.writeError(c, apiFailure{code: "no_such_code", detail: "x"}) })
+	for _, c := range []struct {
+		path       string
+		code       apiErrorCode
+		retryAfter string
+		detail     string
+	}{
+		{"/busy", codeBusy, "1", ""},
+		{"/registry-busy", codeRegistryBusy, "5", ""},
+		{"/detail", codeInvalidManifest, "", "layers[3].size"},
+		{"/unknown", codeInternal, "", ""},
+	} {
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, c.path, nil))
+		detail := assertErrorAnswer(t, recorder.Result().StatusCode, recorder.Header(), recorder.Body.Bytes(), c.code)
+		if detail != c.detail {
+			t.Errorf("%s: detail = %q, want %q", c.path, detail, c.detail)
+		}
+		if got := recorder.Header().Get("Retry-After"); got != c.retryAfter {
+			t.Errorf("%s: Retry-After = %q, want %q", c.path, got, c.retryAfter)
+		}
+	}
+	if line := failureLines(logs)[1]; line["registry_code"] != "TOOMANYREQUESTS" || line["registry_status"] != int64(429) {
+		t.Errorf("log line = %v", line)
+	}
+}
+
+// assertErrorAnswer checks the form of an error answer and returns its detail.
+func assertErrorAnswer(t *testing.T, status int, header http.Header, body []byte, code apiErrorCode) string {
+	t.Helper()
+	row := apiErrors[code]
+	if status != row.status {
+		t.Errorf("status = %d, want %d for %s", status, row.status, code)
+	}
+	for name, want := range map[string]string{
+		"Content-Type": "application/json", "X-Content-Type-Options": "nosniff", "X-Error-Code": string(code),
+	} {
+		if got := header.Get(name); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+	var outer map[string]map[string]string
+	if err := json.Unmarshal(body, &outer); err != nil {
+		t.Fatalf("body %q: %v", body, err)
+	}
+	inner, ok := outer["error"]
+	if !ok || len(outer) != 1 {
+		t.Fatalf("body %s does not hold the member error only", body)
+	}
+	if inner["code"] != string(code) || inner["message"] != row.message {
+		t.Errorf("error = %v, want code %s and message %q", inner, code, row.message)
+	}
+	for name := range inner {
+		if name != "code" && name != "message" && name != "detail" {
+			t.Errorf("unexpected member %q", name)
+		}
+	}
+	return inner["detail"]
+}
+
+func TestLoggedErrorTextIsOneCutLine(t *testing.T) {
+	if got := loggableText("a\r\nb\x00c\x1f\x7f d"); got != "a  b c   d" {
+		t.Errorf("text = %q", got)
+	}
+	if got := loggableText(strings.Repeat("x", 512)); len(got) != 512 {
+		t.Errorf("a text of 512 bytes has %d", len(got))
+	}
+	if got := loggableText(strings.Repeat("x", 513)); len(got) != 512 {
+		t.Errorf("a text of 513 bytes has %d", len(got))
+	}
+}
