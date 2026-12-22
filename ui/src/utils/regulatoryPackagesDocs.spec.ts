@@ -540,3 +540,14 @@ describe('FDAW-369: the SBOM methods statement names the components left out', (
         expect(s).not.toContain('and the components left out are not listed')
     })
 })
+
+// FDAW-370 3.4: the page says the methods statement names the findings on the development tools left out, and makes no
+// claim about the device.
+describe('FDAW-370: the methods statement names the findings on development tools left out', () => {
+    it('FDAW-370: the methods statement names each development tool left out with a finding', () => {
+        const s = section(page, '### The SBOM methods statement')
+        expect(s).toContain('names each one on which the release\'s vulnerability analysis reported a finding')
+        expect(s).toContain('It does not say whether such a component is in the device')
+        expect(s).not.toContain('not in the shipped device')
+    })
+})
