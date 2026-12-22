@@ -83,8 +83,12 @@ func newRouter() *gin.Engine {
 	r.GET("/health", healthCheck)
 
 	if settings.mode != contentAPIOff {
-		api := &contentAPI{limits: settings.limits}
+		api := newContentAPI(settings.limits)
 		r.GET("/v1/tags", api.listTags)
+		r.GET("/v1/manifest", api.readManifest)
+		r.HEAD("/v1/manifest", api.lookUpManifest)
+		r.GET("/v1/blob", api.readFile)
+		r.HEAD("/v1/blob", api.lookUpFile)
 	}
 	return r
 }

@@ -36,9 +36,11 @@ type serviceAnswer struct {
 }
 
 // startService runs the service with the settings of the environment. Cached
-// clients of other tests are dropped, since they point at other registries.
+// clients of other tests are dropped, since they point at other registries. The
+// log is set up before the first request, as main does it.
 func startService(t *testing.T) *httptest.Server {
 	t.Helper()
+	getLogger()
 	for _, repo := range []string{testRepo, "example/other"} {
 		invalidateOrasClient(repo)
 	}
@@ -530,6 +532,35 @@ func TestStatedBodyIsRefusedAtOnce(t *testing.T) {
 	}
 }
 
+// startServiceSmall is startService with small send buffers, so that a caller
+// that reads nothing is noticed after a few bytes.
+func startServiceSmall(t *testing.T) *httptest.Server {
+	t.Helper()
+	getLogger()
+	invalidateOrasClient(testRepo)
+	service := httptest.NewUnstartedServer(newRouter())
+	service.Config.ConnState = func(conn net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			conn.(*net.TCPConn).SetWriteBuffer(4096)
+		}
+	}
+	service.Start()
+	t.Cleanup(service.Close)
+	return service
+}
+
+// dialSmall opens a connection with a small receive buffer.
+func dialSmall(t *testing.T, service *httptest.Server) net.Conn {
+	t.Helper()
+	conn, err := net.Dial("tcp", strings.TrimPrefix(service.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	conn.(*net.TCPConn).SetReadBuffer(4096)
+	return conn
+}
+
 func TestCallerThatTakesNothingIsLetGo(t *testing.T) {
 	logs := observeLog(t)
 	registry := newMemoryRegistry(t)
@@ -541,22 +572,7 @@ func TestCallerThatTakesNothingIsLetGo(t *testing.T) {
 	t.Setenv(envContentAPIMode, "read")
 	t.Setenv(envContentMaxPageSize, "10000")
 	t.Setenv(envContentIdleTimeout, "1")
-	invalidateOrasClient(testRepo)
-	service := httptest.NewUnstartedServer(newRouter())
-	service.Config.ConnState = func(conn net.Conn, state http.ConnState) {
-		if state == http.StateNew {
-			conn.(*net.TCPConn).SetWriteBuffer(4096)
-		}
-	}
-	service.Start()
-	t.Cleanup(service.Close)
-
-	conn, err := net.Dial("tcp", strings.TrimPrefix(service.URL, "http://"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	conn.(*net.TCPConn).SetReadBuffer(4096)
+	conn := dialSmall(t, startServiceSmall(t))
 	start := time.Now()
 	io.WriteString(conn, "GET /v1/tags?n=10000&repo=example/files HTTP/1.1\r\nHost: service\r\n\r\n")
 	waitForFailure(t, logs, codeClientTimeout)

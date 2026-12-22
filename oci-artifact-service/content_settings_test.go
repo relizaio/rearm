@@ -16,7 +16,9 @@ var contentSettingNames = []string{
 	envContentRegistryTimeout, envContentIdleTimeout, envContentStreamTimeout,
 }
 
-var readingRoutes = []string{"GET /v1/tags"}
+var readingRoutes = []string{
+	"GET /v1/tags", "GET /v1/manifest", "HEAD /v1/manifest", "GET /v1/blob", "HEAD /v1/blob",
+}
 
 func assertRoutes(t *testing.T, want ...string) {
 	t.Helper()

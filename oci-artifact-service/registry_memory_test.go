@@ -145,6 +145,54 @@ func (r *memoryRegistry) putTags(repo string, tags ...string) {
 	}
 }
 
+// putFile and putManifest store content under its digest and return that.
+func (r *memoryRegistry) putFile(repo string, content []byte) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.addRepository(repo)
+	digest := digestOf(content)
+	r.files[repo][digest] = content
+	return digest
+}
+
+func (r *memoryRegistry) putManifest(repo, tag, mediaType string, body []byte) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.addRepository(repo)
+	return r.storeManifest(repo, tag, mediaType, body)
+}
+
+// serveNext makes the next matching GET get content under the given digest.
+// The registry writes it without its lock, so the caller may take its time.
+func (r *memoryRegistry) serveNext(pathPart, mediaType, digest string, content []byte) {
+	r.addRule(&registryRule{method: http.MethodGet, pathPart: pathPart, handle: func(w http.ResponseWriter, req *http.Request) {
+		serveContent(w, req, mediaType, digest, content)
+	}})
+}
+
+// pauseNext makes the next read of the file get its first bytes and then wait
+// until release is called or the service gives the request up. After release
+// the registry sends the rest. arrived is closed when the first bytes are sent.
+func (r *memoryRegistry) pauseNext(t *testing.T, content []byte, first int) (arrived <-chan struct{}, release func()) {
+	t.Helper()
+	there, done := make(chan struct{}), make(chan struct{})
+	release = sync.OnceFunc(func() { close(done) })
+	t.Cleanup(release)
+	r.addRule(&registryRule{method: http.MethodGet, pathPart: "/blobs/", handle: func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(len(content)))
+		w.Header().Set("Docker-Content-Digest", digestOf(content))
+		w.Write(content[:first])
+		w.(http.Flusher).Flush()
+		close(there)
+		select {
+		case <-done:
+			w.Write(content[first:])
+		case <-req.Context().Done():
+		}
+	}})
+	return there, release
+}
+
 // addRepository and storeManifest are called with the lock held.
 func (r *memoryRegistry) addRepository(repo string) {
 	if r.files[repo] == nil {
