@@ -88,8 +88,10 @@ describe('SupportGapEditor', () => {
             + ' here needs its own supplier: open the components, or make a rule by name in SBOM Rules.')
         await w.setProps({ initialFact: 'END_OF_SUPPORT' })
         await flushPromises()
-        expect(testid(w, 'gap-withdrawn-line').text()).toBe('1 component holds an end of support on a withdrawn'
-            + ' assessment. A bulk assessment skips them; edit each one.')
+        expect(testid(w, 'gap-withdrawn-line').text()).toBe('1 component holds an end of support on a withdrawn assessment. A bulk assessment that records'
+            + ' only a justified unknown skips it. Any other bulk assessment attests it again as a whole: what'
+            + ' it held becomes current again, except what the assessment gives, and one that gives a justified'
+            + ' unknown fails on it if it holds a date. To change it alone, edit it.')
         expect(testid(w, 'gap-withdrawn').text()).toContain('dated, on a withdrawn assessment: 1')
         w.unmount()
     })

@@ -916,9 +916,16 @@
                 </div>
                 <div v-else-if="bulkStage === 'confirm'">
                     <n-alert type="warning" :show-icon="true" style="margin-bottom: 12px;">
-                        <div style="font-size: 14px; font-weight: 600;">
-                            {{ bulkCollected.ids.length }} of {{ bulkCollected.backlogTotal }}
-                            components will be attested.
+                        <div style="font-size: 14px; font-weight: 600;" data-testid="bulk-confirm-count">
+                            <template v-if="bulkSupportKind === 'END_OF_SUPPORT'">{{ bulkEosCountLine }}</template>
+                            <template v-else>{{ bulkForecast.write }} of {{ bulkCollected.backlogTotal }}
+                                components will be attested.</template>
+                        </div>
+                        <div v-if="bulkConfirmSkips" style="font-size: 12px; margin-top: 6px;" data-testid="bulk-confirm-skips">
+                            {{ bulkConfirmSkips }}
+                        </div>
+                        <div v-if="bulkConfirmWithdrawn" style="font-size: 12px; margin-top: 6px;" data-testid="bulk-confirm-withdrawn">
+                            {{ bulkConfirmWithdrawn }}
                         </div>
                         <div style="font-size: 12px; margin-top: 6px;">
                             Filter <strong>{{ bulkAppliedLabel }}</strong><span
@@ -972,6 +979,7 @@
                         <span v-if="bulkResult.skippedRoot">
                             {{ ' ' }}{{ bulkResult.skippedRoot }} skipped as the release's own
                             {{ bulkResult.skippedRoot === 1 ? 'component' : 'components' }}.</span>
+                        <span v-if="bulkResult.skippedAttested && !bulkResult.concurrentWriteDetected" data-testid="bulk-result-skipped-attested">{{ ' ' }}{{ bulkResult.skippedAttested }} skipped: already attested.</span>
                         <span v-if="bulkResult.skippedHasEndOfSupport">
                             {{ ' ' }}{{ bulkResult.skippedHasEndOfSupport }} skipped: already hold an end of support.</span>
                         <span v-if="bulkResult.skippedHasSupplier">{{ ' ' }}{{ bulkResult.skippedHasSupplier }} skipped: already have a supplier entered by a person or a rule.</span>
@@ -980,6 +988,7 @@
                             data-testid="bulk-result-act" :data-bulk-acts="bulkResult.bulkActs.join(',')">
                             {{ bulkResult.bulkActs.length > 1 ? `Recorded as ${bulkResult.bulkActs.length} bulk changes.` : 'Recorded as one bulk change.' }}
                         </div>
+                        <div v-if="bulkResultWithdrawn" style="font-size: 12px; margin-top: 4px;" data-testid="bulk-result-withdrawn">{{ bulkResultWithdrawn }}</div>
                     </n-alert>
                     <!-- Not hidden: on a fresh UNATTESTED walk this should be zero, so a
                          non-zero count means a colleague attested one of these between the
@@ -1764,7 +1773,7 @@
         </div>
 
         <div class="row" v-if="release && release.orgDetails && updatedRelease && updatedRelease.orgDetails">
-            <n-tabs style="padding-left:0.2%;" type="line" show-scroll-button v-model:value="activeTab" @update:value="onTabPicked" animated>
+            <n-tabs ref="pageTabsRef" style="padding-left:0.2%;" type="line" show-scroll-button v-model:value="activeTab" @update:value="onTabPicked" animated>
                 <n-tab-pane name="components" tab="Components">
                     <!-- A document round (RD2-24): what the round is, where it sits and what it said, in place of
                          the software panels this page hides for it. -->
@@ -3065,6 +3074,8 @@ import type { ReleaseNeeds, ReleaseNeedsRow, SupportSweepKind } from '@/utils/bu
 import { BULK_TEXT_LEGEND, EOS_UNKNOWN_TEXT_HELP, SUPPLIER_REASON_HELP, SUPPLIER_VALUE_HELP, SUPPORT_JUSTIFICATION_HELP,
     SUPPORT_PARTY_HELP, SUPPORT_PARTY_LABEL, SUPPORT_REASON_HELP } from '@/utils/bulkTextKinds'
 import type { BulkAttestInput, BulkCollectResult, BulkOutcome, NotWrittenGroup } from '@/utils/useBulkAttest'
+import { forecastSweep, eosSweepCountLine, bulkConfirmSkipLine, bulkConfirmWithdrawnLine, bulkResultWithdrawnLine } from '@/utils/bulkSweepForecast'
+import type { SweepForecast } from '@/utils/bulkSweepForecast'
 import { useAttestationForm } from '@/utils/useAttestationForm'
 import type { AttestTarget } from '@/utils/useAttestationForm'
 import type { LevelOfSupport, SupportMilestoneType, SupportParty } from '@/utils/supportAttestationInput'
@@ -3075,6 +3086,8 @@ import { useReleaseSupportCoverage } from '@/utils/useReleaseSupportCoverage'
 import { useReleaseDeclaredLicense } from '@/utils/useReleaseDeclaredLicense'
 import { loadReleaseTagKeyOptions } from '@/utils/releaseTagKeyOptions'
 import { useReleaseDisplayedVersion } from '@/utils/useReleaseDisplayedVersion'
+import { useTabsActiveInView } from '@/utils/useTabsActiveInView'
+import type { TabsScrollInst } from '@/utils/useTabsActiveInView'
 import { DISPLAYED_VERSION_CLEAR, DISPLAYED_VERSION_CLEARED, DISPLAYED_VERSION_HINT, DISPLAYED_VERSION_INTRO,
     DISPLAYED_VERSION_MAX_LENGTH, DISPLAYED_VERSION_PLACEHOLDER, DISPLAYED_VERSION_SAVE, DISPLAYED_VERSION_SAVED,
     DISPLAYED_VERSION_SHIPPED_NOTE, displayedVersionHistoryText, isShippedOrLater } from '@/utils/displayedVersion'
@@ -4126,6 +4139,15 @@ function handleBomSubTabSwitch (subTab: string) {
  * landing tab is unchanged.
  */
 const activeTab: Ref<string> = ref('components')
+
+/**
+ * The page strip itself (FDAW-362 round 3): naive scrolls a chosen tab into view once, against the strip as it is
+ * on that tick, and a deep link (?tab=vex, the package route's Regulatory) lands while the strip is still 0 px wide
+ * or still gaining its tabs, labels and scroll buttons. This asks naive again as the strip settles, until a person
+ * moves it.
+ */
+const pageTabsRef: Ref<TabsScrollInst | null> = ref(null)
+useTabsActiveInView(pageTabsRef, activeTab)
 
 /**
  * From the Support tab's coverage number to the rows behind it.
@@ -5864,7 +5886,7 @@ interface BulkSelection extends Omit<BulkCollectResult, 'refused'> {
 }
 
 const emptyBulkSelection = (): BulkSelection =>
-    ({ ids: [], backlogTotal: 0, sample: [], labels: {}, filter: 'UNATTESTED', search: '', gap: null, gapLabel: null })
+    ({ ids: [], backlogTotal: 0, sample: [], labels: {}, walked: {}, filter: 'UNATTESTED', search: '', gap: null, gapLabel: null })
 
 const bulkCollected: Ref<BulkSelection> = ref(emptyBulkSelection())
 const bulkResult: Ref<BulkOutcome | null> = ref(null)
@@ -5915,6 +5937,14 @@ const bulkNeedsRows: ComputedRef<ReleaseNeedsRow[] | null> = computed(() =>
     (bulkNeeds.value && !bulkNeeds.value.tooMany ? bulkNeeds.value.rows : null))
 /** The kind the server will give the support sweep, over the variables the write sends (F-1). */
 const bulkSupportKind: ComputedRef<SupportSweepKind> = computed(() => supportSweepKind(bulkSupportVariables(bulkForm)))
+// FDAW-377: what the explicit sweep will do to each walked row (3.4)
+const bulkForecast: ComputedRef<SweepForecast> = computed(() => forecastSweep(bulkSupportKind.value, bulkForm,
+    bulkCollected.value.ids, bulkCollected.value.walked))
+const bulkEosCountLine = computed(() => eosSweepCountLine(bulkForecast.value, bulkCollected.value.backlogTotal))
+const bulkConfirmSkips = computed(() => bulkConfirmSkipLine(bulkSupportKind.value, bulkForecast.value))
+const bulkConfirmWithdrawn = computed(() => bulkConfirmWithdrawnLine(bulkSupportKind.value, bulkForm, bulkForecast.value))
+const bulkResultWithdrawn = computed(() => (bulkResult.value && bulkResultHalf.value === 'support'
+    ? bulkResultWithdrawnLine(bulkResult.value.results, bulkCollected.value.walked) : null))
 const bulkLevelNeedRows: ComputedRef<ReleaseNeedsRow[]> = computed(() => (bulkNeedsRows.value && bulkNeeds.value
     ? levelNeedRows(bulkNeedsRows.value, bulkNeeds.value.unattested) : []))
 const bulkEosNeedRows: ComputedRef<ReleaseNeedsRow[]> = computed(() =>
@@ -6136,7 +6166,7 @@ async function collectBulkTargets () {
     // the filter the walk actually ran under, not whatever the list is showing by the time
     // the operator reads it.
     bulkCollected.value = {
-        ids: res.ids, backlogTotal: res.backlogTotal, sample: res.sample, labels: res.labels,
+        ids: res.ids, backlogTotal: res.backlogTotal, sample: res.sample, labels: res.labels, walked: res.walked,
         filter: sbomAppliedFilter.value, search: sbomAppliedSearch.value,
         gap: sbomAppliedGap.value, gapLabel: sbomAppliedGapLabel.value
     }

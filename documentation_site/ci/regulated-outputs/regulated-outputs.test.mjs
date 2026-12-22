@@ -93,6 +93,8 @@ test('a the page of this documentation is a record the check reads', () => {
     const real = parseRecord(readFileSync(RECORD, 'utf8'))
     assert.equal(real.entries.length, real.last)
     assert.equal(real.entries[0].title, 'First record')
+    // FDAW-426: RO-1 is the entry release 26.12.45 carries, byte for byte; an entry a release carries is never edited
+    assert.equal(sha256(real.entries[0].block), '2cc70a940c4769251e347a2396795c03cddf28379d5ade61a47018476265e127')
     // every row of the identifier table is read: counted here without the module's reader, so a row another task adds
     // counts too (round 5; round 4 asserted 25)
     const lines = readFileSync(RECORD, 'utf8').split('\n')
