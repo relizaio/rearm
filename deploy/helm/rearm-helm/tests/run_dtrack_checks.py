@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""IDT-2: runs the render checks R-1 to R-12 of the internal Dependency-Track.
+"""IDT-2: runs the render checks R-1 to R-29 of the internal Dependency-Track.
 
 Usage (from the chart directory):
   python3 tests/run_dtrack_checks.py [--base REF] [--other OTHER_CHART_DIR]
 
 --base   the git ref of the integration branch the chart is compared with
-         for R-1 and R-11 (default: origin/2026-12-internal-dependency-track).
+         for R-1, R-11, R-20 and R-21 (default: origin/2026-12-internal-dependency-track).
 --other  the same chart of the other edition (a checkout of the other
          repository); with it R-8 also compares the files that must be
          byte-identical, the dependencyTrack values block and the compose
@@ -18,6 +18,7 @@ this one. Renders with release rel and namespace ns; nothing is installed
 """
 import argparse
 import base64
+import json
 import os
 import re
 import atexit
@@ -39,7 +40,7 @@ OPT_IN = 'dependencyTrack.instances[0].name=default,dependencyTrack.instances[0]
 OPT_IN_CMD = '--set ' + OPT_IN
 WARNING_WORDS = ('default admin account', 'NetworkPolicy', 'hostNetwork')
 IDENTICAL = ['templates/_dependency-track.tpl', 'templates/dependency-track.yaml',
-             'templates/dependency-track-secrets.yaml', 'tests/check_dtrack.py', 'tests/normalize_render.py',
+             'templates/dependency-track-secrets.yaml', 'templates/networkpolicy.yaml', 'tests/check_dtrack.py', 'tests/normalize_render.py',
              'tests/run_dtrack_checks.py']
 
 failures = []
@@ -107,6 +108,32 @@ def readme_section():
     return m.group(1) if m else ''
 
 
+def np_values_comment():
+    text = open(os.path.join(CHART, 'values.yaml')).read()
+    i = text.find('\n  fileStorage:\n', text.find('\ndependencyTrack:\n'))
+    return text[i:text.find('\n  networkPolicy:\n', i)]
+
+
+def same_as_base(rid, extra, with_notes=False):
+    """Base and head renders, normalized, are byte-identical (NOTES.txt too, as rendered)."""
+    if not base_chart:
+        result(rid, False, 'no base chart')
+        return
+    rc1, before, e1 = template(extra, base_chart)
+    rc2, after, e2 = template(extra)
+    if rc1 or rc2:
+        result(rid, False, 'render failed: %s %s' % (e1.strip()[:300], e2.strip()[:300]))
+        return
+    _, nb = script('normalize_render.py', [], before)
+    _, na = script('normalize_render.py', [], after)
+    result(rid, bool(nb) and nb == na, '' if nb == na else 'first difference near: %s' % next(
+        (b + ' | ' + a for b, a in zip(nb.splitlines(), na.splitlines()) if b != a), 'length'))
+    if with_notes:
+        nt_b, _, _ = notes(extra, base_chart)
+        nt_a, _, _ = notes(extra)
+        result(rid + ', NOTES.txt', nt_b is not None and nt_b == nt_a)
+
+
 def f(name):
     return ['-f', os.path.join(TESTS, 'dtrack', name)]
 
@@ -141,7 +168,7 @@ else:
                '' if nb == na else 'first difference near: %s' % next(
                    (b + ' | ' + a for b, a in zip(nb.splitlines(), na.splitlines()) if b != a), 'length'))
         rc, msg = script('check_dtrack.py', [''], after)
-        result('R-1 %s: no -dtrack- resource, no RELIZAPROP_INTERNAL_DTRACK variable' % label, rc == 0, msg)
+        result('R-1 %s: no -dtrack- resource (R-20 (a): no egress policy either), no RELIZAPROP_INTERNAL_DTRACK variable' % label, rc == 0, msg)
         nt_b, _, _ = notes(extra, base_chart)
         nt_a, _, _ = notes(extra)
         result('R-1 %s: NOTES.txt identical to the base' % label, nt_b is not None and nt_b == nt_a)
@@ -156,7 +183,7 @@ else:
            not odd and len(r1.splitlines()) == len(r2.splitlines()), '; '.join(odd[:3]))
 
 # ---------------------------------------------------------------- R-2, R-5, R-6, R-7
-one = check('R-2/R-5/R-6/R-7 one.yaml', 'default', f('one.yaml'))
+one = check('R-2/R-5/R-6/R-7 one.yaml (R-20 (a): no egress policy)', 'default', f('one.yaml'))
 check('R-5/R-6 two.yaml', 'default,second', f('two.yaml'))
 check('R-5 trivy.yaml', 'default', f('trivy.yaml'), ['--trivy', 'my-trivy'])
 check('R-5 trivy.existingSecret without an instance', '', ['--set', 'dependencyTrack.trivy.existingSecret=my-trivy'])
@@ -204,7 +231,7 @@ refused('R-4 release name too long for the StatefulSet', f('one.yaml'), ['depend
         release='r' * 29)
 
 # ---------------------------------------------------------------- R-9
-for label, extra in (('default values', []), ('one.yaml', f('one.yaml'))):
+for label, extra in (('default values', []), ('one.yaml', f('one.yaml')), ('egress.yaml', f('egress.yaml'))):
     rc, out, err = helm(['lint', '.'] + extra)
     result('R-9 helm lint %s' % label, rc == 0, '' if rc == 0 else (out + err).strip()[-300:])
 
@@ -253,7 +280,7 @@ result('R-11 (c) NOTES identical to the base without the opt-in, switch sentence
        nt is not None and nt == base_knobs and bool(SWITCH_TODAY) and SWITCH_TODAY + '\n' in nt and 'Dependency-Track' not in nt)
 nt, _, _ = notes(knobs + ['--set', OPT_IN])
 result('R-11 (c) switch sentence carries the second sentence with the opt-in',
-       nt is not None and bool(SWITCH_TODAY) and ((SWITCH_TODAY or '') + ' The policies of the internal Dependency-Track pods stay: they\nhave no switch.') in nt)
+       nt is not None and bool(SWITCH_TODAY) and ((SWITCH_TODAY or '') + ' The ingress policies of the internal Dependency-Track pods stay:\nthey have no switch.') in nt)
 nt, out, _ = notes(['--set', OPT_IN])
 para = nt[nt.find('Internal Dependency-Track'):] if nt else ''
 secret_vals = []
@@ -288,6 +315,119 @@ if m:
         left = [d['metadata']['name'] for d in yaml.safe_load_all(out)
                 if isinstance(d, dict) and '-dtrack-' in d['metadata']['name']] if rc == 0 else [err.strip()[:300]]
         result(rid, not left, str(left))
+
+# ---------------------------------------------------------------- R-20
+# Outbound traffic: nothing is rendered without the switch, and an absent or null block reads as off.
+NP = 'dependencyTrack.networkPolicy.'
+EG = NP + 'api.egress.'
+ALL4 = {'ipBlock': {'cidr': '0.0.0.0/0'}}
+ALL6 = {'ipBlock': {'cidr': '::/0'}}
+HTTPS = [{'port': 443, 'protocol': 'TCP'}]
+ON = ['--set', EG + 'enabled=true']
+
+
+def js(key, value):
+    return ['--set-json', '%s=%s' % (NP + key, json.dumps(value))]
+
+
+def egress_file(name):
+    return ['--egress', os.path.join(TESTS, 'dtrack', name)]
+
+
+def np_check(rid, extra):
+    rc, out, err = template(extra)
+    rc2, msg = script('check_networkpolicy.py', [], out) if rc == 0 else (1, err.strip()[:300])
+    result(rid, rc2 == 0, '' if rc2 == 0 else msg)
+    return out
+
+
+def egress_names(out):
+    return sorted(d['metadata']['name'] for d in yaml.safe_load_all(out)
+                  if isinstance(d, dict) and d.get('kind') == 'NetworkPolicy' and d['metadata']['name'].endswith('-egress'))
+
+
+same_as_base('R-20 (b) plaintext.yaml: base and head identical', f('plaintext.yaml'), with_notes=True)
+check('R-20 (c) the switch without an instance', '', ON)
+for key in ('dependencyTrack.networkPolicy', NP + 'api', NP + 'api.egress'):
+    check('R-20 (d) %s=null' % key, 'default', f('one.yaml') + ['--set', key + '=null'])
+check('R-20 (d) postgres.egress=null with the switch on', 'default',
+      f('egress-min.yaml') + ['--set', NP + 'postgres.egress=null'], egress_file('egress-min.yaml'))
+
+# ---------------------------------------------------------------- R-21
+# The rebom policy, whose rule pieces are shared, renders what the base renders (R-1 has knobs.yaml).
+for name in ('extra.yaml', 'external-postgres.yaml', 'nat64.yaml', 'no-public.yaml', 'leftover.yaml'):
+    same_as_base('R-21 tests/egress/%s: base and head identical' % name, ['-f', os.path.join(TESTS, 'egress', name)])
+refused('R-21 tests/egress/no-to.yaml is refused', ['-f', os.path.join(TESTS, 'egress', 'no-to.yaml')],
+        ['networkPolicy.rebomBackend.egress.extraEgress[0] has no "to"'])
+
+# ---------------------------------------------------------------- R-22 to R-25
+for rid, name, instances, opts in (('R-22', 'egress-min.yaml', 'default', []),
+                                   ('R-23', 'egress.yaml', 'default,second', ['--trivy', 'my-trivy']),
+                                   ('R-24', 'egress-knobs.yaml', 'default', [])):
+    check('%s %s' % (rid, name), instances, f(name), opts + egress_file(name))
+    np_check('%s check_networkpolicy.py on %s' % (rid, name), f(name))
+check('R-25 egress-min.yaml with networkPolicy.enabled=false', 'default',
+      f('egress-min.yaml') + ['--set', 'networkPolicy.enabled=false'], ['--np-off'] + egress_file('egress-min.yaml'))
+
+# ---------------------------------------------------------------- R-26
+MIN = f('egress-min.yaml')
+no_to = [{'ports': [{'port': 443}]}]
+every4 = [{'to': [ALL4], 'ports': HTTPS}]
+refused('R-26 a Trivy Secret without a rule', f('trivy.yaml') + ON, ['trivy.existingSecret', 'extraEgress'])
+refused('R-26 api rule without to', MIN + js('api.egress.extraEgress', no_to), ['api.egress.extraEgress[0] has no "to"'])
+refused('R-26 postgres rule without to', MIN + js('postgres.egress.extraEgress', no_to),
+        ['postgres.egress.extraEgress[0] has no "to"'])
+refused('R-26 enabled is a string', f('one.yaml') + ['--set-string', EG + 'enabled=yes'], ['must be true or false'])
+refused('R-26 ipFamilies IPv5', MIN + ['--set', EG + 'public.ipFamilies={IPv5}'],
+        [EG + 'public.ipFamilies', 'is not IPv4 or IPv6'])
+refused('R-26 extraExcept fd00::/8', MIN + ['--set', EG + 'public.extraExcept={fd00::/8}'],
+        [EG + 'public.extraExcept', 'outside 2000::/3'])
+refused('R-26 api.egress is a string', f('one.yaml') + ['--set', NP + 'api.egress=on'], ['api.egress must be a map'])
+refused('R-26 api.egress is false', f('one.yaml') + ['--set', NP + 'api.egress=false'], ['api.egress must be a map'])
+refused('R-26 postgres.egress is a string', MIN + ['--set', NP + 'postgres.egress=on'], ['postgres.egress must be a map'])
+refused('R-26 api rule for 0.0.0.0/0', MIN + js('api.egress.extraEgress', every4),
+        ['api.egress.extraEgress[0] names 0.0.0.0/0 without except', 'public.ports'])
+refused('R-26 api rule whose second peer is ::/0',
+        MIN + js('api.egress.extraEgress', [{'to': [{'ipBlock': {'cidr': '10.0.0.1/32'}}, ALL6], 'ports': HTTPS}]),
+        ['names ::/0 without except'])
+refused('R-26 postgres rule for 0.0.0.0/0', MIN + js('postgres.egress.extraEgress', every4),
+        ['postgres.egress.extraEgress[0] names 0.0.0.0/0'])
+refused('R-26 a Trivy Secret with a rule for 0.0.0.0/0', f('trivy.yaml') + ON + js('api.egress.extraEgress', every4),
+        ['api.egress.extraEgress[0] names 0.0.0.0/0 without except'])
+ten = ['0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '168.63.129.16/32', '169.254.0.0/16', '172.16.0.0/12', '192.0.0.0/24',
+       '192.168.0.0/16', '198.18.0.0/15', '240.0.0.0/4']
+np_check('R-26 0.0.0.0/0 with except renders', MIN + js('api.egress.extraEgress', [
+    {'to': [{'ipBlock': {'cidr': '0.0.0.0/0', 'except': ten}}], 'ports': [{'port': 8443, 'protocol': 'TCP'}]}]))
+out = np_check('R-26 a Trivy Secret with a /32 rule renders', f('trivy.yaml') + ON + js('api.egress.extraEgress', [
+    {'to': [{'ipBlock': {'cidr': '203.0.113.10/32'}}], 'ports': HTTPS}]))
+names = egress_names(out)
+result('R-26 a Trivy Secret with a /32 rule has the two egress policies',
+       names == ['rel-dtrack-default-api-egress', 'rel-dtrack-default-postgres-egress'], str(names))
+
+# ---------------------------------------------------------------- R-27
+check('R-27 trivy.yaml, a rule without to, switch off', 'default', f('trivy.yaml') + js('api.egress.extraEgress', no_to),
+      ['--trivy', 'my-trivy'])
+check('R-27 one.yaml, a rule for 0.0.0.0/0, switch off', 'default', f('one.yaml') + js('api.egress.extraEgress', every4))
+
+# ---------------------------------------------------------------- R-28
+SENTENCE = '(dependencyTrack.networkPolicy.api.egress.enabled)'
+nt, _, err = notes(f('egress.yaml'))
+i = (nt or '').find(SENTENCE)
+result('R-28 NOTES says that outbound traffic is restricted', i >= 0 and 'CNI' in nt[i:i + 600], err.strip()[:200])
+nt, _, err = notes(f('one.yaml'))
+result('R-28 NOTES does not say so with the switch off', nt is not None and SENTENCE not in nt, err.strip()[:200])
+
+# ---------------------------------------------------------------- R-29
+HOSTS = ('nvd.nist.gov storage.googleapis.com api.github.com epss.empiricalsecurity.com www.cisa.gov '
+         'raw.githubusercontent.com repo1.maven.org packages.atlassian.com repository.jboss.org repo.clojars.org '
+         'maven.google.com registry.npmjs.org pypi.org api.nuget.org rubygems.org proxy.golang.org index.crates.io '
+         'repo.packagist.org hex.pm github.com hackage.haskell.org fastapi.metacpan.org channels.nixos.org').split()
+words = [EG + 'enabled', 'DT_OUTBOUND_ALLOWED_DESTINATIONS', '-postgres-egress', '`dns.to`', '`0.0.0.0/0`'] + ['`%s`' % h for h in HOSTS]
+lacks = [w for w in words if w not in readme_section()]
+result('R-29 README section holds the switch, the limits and the %d hosts' % len(HOSTS), len(HOSTS) == 23 and not lacks,
+       'missing: %s' % lacks if lacks else '')
+lacks = [w for w in ('api.egress', 'BEFORE YOU ENABLE IT', '0.0.0.0/0') if w not in np_values_comment()]
+result('R-29 values comment', not lacks, 'missing: %s' % lacks if lacks else '')
 
 # ---------------------------------------------------------------- R-8
 changed = subprocess.run(['git', 'diff', '--name-only', args.base, '--', '.'], cwd=git_top, capture_output=True,

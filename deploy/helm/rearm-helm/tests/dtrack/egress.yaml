@@ -1,0 +1,20 @@
+# Render checks: outbound traffic restricted, two instances and a Trivy server in the cluster (the README's example).
+dependencyTrack:
+  trivy:
+    existingSecret: my-trivy
+  networkPolicy:
+    api:
+      egress:
+        enabled: true
+        public:
+          ports: [443]
+        extraEgress:
+          - to:
+              - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: trivy } }
+                podSelector: { matchLabels: { app.kubernetes.io/name: trivy } }
+            ports: [ { port: 4954, protocol: TCP } ]
+  instances:
+    - name: default
+      enabled: true
+    - name: second
+      enabled: true

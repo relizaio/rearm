@@ -232,7 +232,7 @@ docker compose -f docker-compose.yml -f docker-compose.dtrack.yml up -d
 
 or list both files in `COMPOSE_FILE` in `.env` (separated by `:`) to make it the default for this checkout.
 
-- **Who can reach it.** No port is published. The API server shares the network `dtrack-api` with the backend only, so the UI and every other service cannot connect to it; its database sits on the internal network `dtrack-db` with the API server only. A process on the Docker host itself can still reach the containers' bridge addresses.
+- **Who can reach it.** No port is published. The API server shares the network `dtrack-api` with the backend only, so the UI and every other service cannot connect to it; its database sits on the internal network `dtrack-db` with the API server only. A process on the Docker host itself can still reach the containers' bridge addresses. Outbound connections of the API server are not restricted here: Docker Compose has no equivalent of the Helm chart's opt-in egress policies (`dependencyTrack.networkPolicy.api.egress`); the database is on an internal network and has no outbound access.
 - **First start** runs every database migration and takes several minutes. With no key-encryption key configured, Dependency-Track creates its own keyset on the `dtrack-data` volume, with its file storage.
 - **Trivy.** `DTRACK_TRIVY_URL` and `DTRACK_TRIVY_TOKEN` in `.env` are passed to the backend only (blank when unset).
 - **Reset.** The instance is disposable: ReARM holds the source data. Stop the stack with the overlay and remove the two volumes (compose prefixes them with the project name, by default the directory name):

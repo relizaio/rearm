@@ -3,9 +3,13 @@ Ingress NetworkPolicies (TPF-90): every chart pod is reachable only from the
 pods that need it, on the port it listens on. They carry policyTypes Ingress
 alone, so they restrict nothing a pod may connect to.
 
-Egress (TPF-179): ONE opt-in policy, <release>-rebom-backend-egress, for the
-rebom backend pod only (networkPolicy.rebomBackend.egress.enabled, default
-false; off renders nothing). It carries policyTypes Egress alone and allows
+Egress (TPF-179): opt-in policies for two kinds of pod, the rebom backend pod
+(<release>-rebom-backend-egress, rendered here with
+networkPolicy.rebomBackend.egress.enabled) and the two pods of an internal
+Dependency-Track instance (rendered in templates/dependency-track.yaml with
+dependencyTrack.networkPolicy.api.egress.enabled, from the shared rule pieces
+defined below); both default to false, and off renders nothing. The rebom
+pod's policy carries policyTypes Egress alone and allows
 DNS, the chart's rebom postgres and artifact service pods (by pod selector,
 on the pod's port: a Service is matched after translation to its pod) and
 public IPv4 addresses. Everything else is refused by not being allowed:
@@ -17,8 +21,9 @@ and link-local included). IPv6 is not in the default because a cluster's and
 a network's own IPv6 ranges are usually global unicast, inside 2000::/3: the
 operator who turns it on lists them in public.extraExcept. The outbound
 traffic of every other pod (DNS, GitHub, OSV, Dependency-Track, registries,
-SMTP, webhooks, external postgres, S3) stays unrestricted. Loopback never
-leaves the pod, so no NetworkPolicy sees it.
+SMTP, webhooks, external postgres, S3) stays unrestricted, apart from the pods
+of an internal Dependency-Track instance with its egress policies on. Loopback
+never leaves the pod, so no NetworkPolicy sees it.
 
 Pods are selected by the labels their workloads already carry in
 spec.selector (immutable, so they are the stable identity of the pod); no
@@ -133,6 +138,108 @@ in any namespace when the chart renders its Traefik IngressRoutes; else empty
 {{- end }}
 {{- with $svc.extraIngress }}
 {{ toYaml . }}
+{{- end }}
+{{- end -}}
+
+{{- /*
+Pieces of an egress policy, shared by the rebom pod's policy below and by the
+API pod's of an internal Dependency-Track instance
+(templates/dependency-track.yaml). Arguments: eg (an egress block with the
+keys dns, public and extraEgress of networkPolicy.rebomBackend.egress), and
+for egressCheck path (the block's values path, for the messages).
+*/ -}}
+
+{{- /* Fails the render on a public.ipFamilies, public.extraExcept or extraEgress entry that is not valid. Prints nothing. */ -}}
+{{- define "rearm.networkPolicy.egressCheck" -}}
+{{- $path := .path -}}
+{{- $pub := .eg.public | default dict -}}
+{{- $families := ternary $pub.ipFamilies (list "IPv4") (hasKey $pub "ipFamilies") | default list -}}
+{{- range $families -}}
+{{- if not (has . (list "IPv4" "IPv6")) -}}
+{{- fail (printf "%s.public.ipFamilies: %q is not IPv4 or IPv6." $path (toString .)) -}}
+{{- end -}}
+{{- end -}}
+{{- range $pub.extraExcept -}}
+{{- if and (contains ":" (toString .)) (not (regexMatch "^[23][0-9a-fA-F]{3}:" (toString .))) -}}
+{{- fail (printf "%s.public.extraExcept: %s is outside 2000::/3, the only IPv6 block the public rule allows, so it is already refused: remove it." $path (toString .)) -}}
+{{- end -}}
+{{- end -}}
+{{- range $i, $rule := .eg.extraEgress -}}
+{{- if not (and (kindIs "map" $rule) $rule.to) -}}
+{{- fail (printf "%s.extraEgress[%d] has no \"to\": a rule without peers allows every destination, private ranges included. Name the peers (ipBlock, podSelector or namespaceSelector)." $path $i) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "rearm.networkPolicy.egressDnsRule" -}}
+{{- $dns := .eg.dns | default dict -}}
+# DNS. No "to" (the default) is every destination on these ports.
+- ports:
+    {{- range ($dns.ports | default (list 53)) }}
+    - port: {{ . }}
+      protocol: UDP
+    - port: {{ . }}
+      protocol: TCP
+    {{- end }}
+  {{- with $dns.to }}
+  to:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end -}}
+
+{{- /* Empty when public.ipFamilies is an empty list. */ -}}
+{{- define "rearm.networkPolicy.egressPublicRule" -}}
+{{- $pub := .eg.public | default dict -}}
+{{- $families := ternary $pub.ipFamilies (list "IPv4") (hasKey $pub "ipFamilies") | default list -}}
+{{- $except4 := list -}}
+{{- $except6 := list -}}
+{{- range $pub.extraExcept -}}
+{{- if contains ":" (toString .) -}}
+{{- $except6 = append $except6 (toString .) -}}
+{{- else -}}
+{{- $except4 = append $except4 (toString .) -}}
+{{- end -}}
+{{- end -}}
+{{- if $families -}}
+# Public addresses.
+- to:
+    {{- if has "IPv4" $families }}
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+          - 0.0.0.0/8
+          - 10.0.0.0/8
+          - 100.64.0.0/10
+          - 168.63.129.16/32
+          - 169.254.0.0/16
+          - 172.16.0.0/12
+          - 192.0.0.0/24
+          - 192.168.0.0/16
+          - 198.18.0.0/15
+          - 240.0.0.0/4
+          {{- range $except4 }}
+          - {{ . | quote }}
+          {{- end }}
+    {{- end }}
+    {{- if has "IPv6" $families }}
+    - ipBlock:
+        cidr: "2000::/3"
+        except:
+          - "2001::/32"
+          - "2001:db8::/32"
+          - "2002::/16"
+          - "3fff::/20"
+          {{- range $except6 }}
+          - {{ . | quote }}
+          {{- end }}
+    {{- end }}
+  {{- with $pub.ports }}
+  ports:
+    {{- range . }}
+    - port: {{ . }}
+      protocol: TCP
+    {{- end }}
+  {{- end }}
 {{- end }}
 {{- end -}}
 
@@ -319,31 +426,7 @@ spec:
     {{- include "rearm.networkPolicy.extra" (dict "np" $np "key" "rebomBackend" "ports" (list 4000)) | nindent 4 }}
 {{- end }}
 {{- if $eg.enabled }}
-{{- $dns := $eg.dns | default dict }}
-{{- $pub := $eg.public | default dict }}
-{{- $families := ternary $pub.ipFamilies (list "IPv4") (hasKey $pub "ipFamilies") | default list }}
-{{- range $families }}
-{{- if not (has . (list "IPv4" "IPv6")) }}
-{{- fail (printf "networkPolicy.rebomBackend.egress.public.ipFamilies: %q is not IPv4 or IPv6." (toString .)) }}
-{{- end }}
-{{- end }}
-{{- $except4 := list }}
-{{- $except6 := list }}
-{{- range $pub.extraExcept }}
-{{- if contains ":" (toString .) }}
-{{- if not (regexMatch "^[23][0-9a-fA-F]{3}:" (toString .)) }}
-{{- fail (printf "networkPolicy.rebomBackend.egress.public.extraExcept: %s is outside 2000::/3, the only IPv6 block the public rule allows, so it is already refused: remove it." (toString .)) }}
-{{- end }}
-{{- $except6 = append $except6 (toString .) }}
-{{- else }}
-{{- $except4 = append $except4 (toString .) }}
-{{- end }}
-{{- end }}
-{{- range $i, $rule := $eg.extraEgress }}
-{{- if not (and (kindIs "map" $rule) $rule.to) }}
-{{- fail (printf "networkPolicy.rebomBackend.egress.extraEgress[%d] has no \"to\": a rule without peers allows every destination, private ranges included. Name the peers (ipBlock, podSelector or namespaceSelector)." $i) }}
-{{- end }}
-{{- end }}
+{{- include "rearm.networkPolicy.egressCheck" (dict "eg" $eg "path" "networkPolicy.rebomBackend.egress") }}
 {{- if and .Values.use_external_postgres (not $eg.extraEgress) }}
 {{- fail "networkPolicy.rebomBackend.egress.enabled with use_external_postgres: the chart cannot name the external rebom database (rebom_postgres_host), so the policy would cut rebom off from it unless its address is public. Add a rule for it to networkPolicy.rebomBackend.egress.extraEgress, for example: - to: [{ipBlock: {cidr: 10.20.0.15/32}}] with ports: [{port: 5432, protocol: TCP}] (the flyway init container always dials 5432; add rebom_postgres_port if it differs)." }}
 {{- end }}
@@ -365,18 +448,7 @@ spec:
   policyTypes:
     - Egress
   egress:
-    # DNS. No "to" (the default) is every destination on these ports.
-    - ports:
-        {{- range ($dns.ports | default (list 53)) }}
-        - port: {{ . }}
-          protocol: UDP
-        - port: {{ . }}
-          protocol: TCP
-        {{- end }}
-      {{- with $dns.to }}
-      to:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
+    {{- include "rearm.networkPolicy.egressDnsRule" (dict "eg" $eg) | nindent 4 }}
     {{- if not .Values.use_external_postgres }}
     # The chart's rebom postgres pod (main container and flyway init container).
     - to:
@@ -393,46 +465,8 @@ spec:
         - port: 8083
           protocol: TCP
     {{- end }}
-    {{- if $families }}
-    # Public addresses.
-    - to:
-        {{- if has "IPv4" $families }}
-        - ipBlock:
-            cidr: 0.0.0.0/0
-            except:
-              - 0.0.0.0/8
-              - 10.0.0.0/8
-              - 100.64.0.0/10
-              - 168.63.129.16/32
-              - 169.254.0.0/16
-              - 172.16.0.0/12
-              - 192.0.0.0/24
-              - 192.168.0.0/16
-              - 198.18.0.0/15
-              - 240.0.0.0/4
-              {{- range $except4 }}
-              - {{ . | quote }}
-              {{- end }}
-        {{- end }}
-        {{- if has "IPv6" $families }}
-        - ipBlock:
-            cidr: "2000::/3"
-            except:
-              - "2001::/32"
-              - "2001:db8::/32"
-              - "2002::/16"
-              - "3fff::/20"
-              {{- range $except6 }}
-              - {{ . | quote }}
-              {{- end }}
-        {{- end }}
-      {{- with $pub.ports }}
-      ports:
-        {{- range . }}
-        - port: {{ . }}
-          protocol: TCP
-        {{- end }}
-      {{- end }}
+    {{- with include "rearm.networkPolicy.egressPublicRule" (dict "eg" $eg) }}
+    {{- . | nindent 4 }}
     {{- end }}
     {{- with $eg.extraEgress }}
     # networkPolicy.rebomBackend.egress.extraEgress

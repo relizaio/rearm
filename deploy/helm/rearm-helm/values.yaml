@@ -340,8 +340,10 @@ rebom:
 # Ingress NetworkPolicies (templates/networkpolicy.yaml): every chart pod is
 # reachable only from the pods that need it. Outbound traffic (DNS, GitHub,
 # OSV, Dependency-Track, registries, SMTP, webhooks, external postgres, S3)
-# is not restricted, with one opt-in exception: the egress policy of the
-# rebom pod (rebomBackend.egress below). The policies are enforced only by a CNI
+# is not restricted, with two opt-in exceptions: the egress policy of the
+# rebom pod (rebomBackend.egress below) and the egress policies of an internal
+# Dependency-Track instance (dependencyTrack.networkPolicy.api.egress). The
+# policies are enforced only by a CNI
 # that implements NetworkPolicy (Calico, Cilium, Antrea, kube-router...);
 # a cluster without one accepts them and silently ignores them, so a green
 # `kubectl get networkpolicy` is not proof of isolation: run the negative
@@ -359,7 +361,7 @@ rebom:
 # in ingressController.extraFrom; a NodePort or LoadBalancer backend Service
 # needs an ipBlock rule in backend.extraIngress. To keep the previous
 # behaviour: enabled: false.
-# The two policies of an enabled internal Dependency-Track instance
+# The two ingress policies of an enabled internal Dependency-Track instance
 # (dependencyTrack.instances) are rendered regardless of this switch and have
 # none of their own.
 networkPolicy:
@@ -698,11 +700,45 @@ dependencyTrack:
   # admits the ReARM backend pods on 8080, the database the API pod of the
   # same instance on 5432). Each rule needs a non-empty from. These policies
   # are rendered whatever networkPolicy.enabled says.
+  # api.egress is opt-in, default off: nothing is rendered and the pods may
+  # connect wherever the cluster lets them. With api.egress.enabled: true
+  # every enabled instance gets two more policies, also rendered whatever
+  # networkPolicy.enabled says. The API pod may then connect only to DNS, the
+  # database pod of its own instance (5432), public addresses and the rules
+  # of api.egress.extraEgress; the database pod may open no connection at
+  # all, apart from the rules of postgres.egress.extraEgress. dns, public and
+  # extraEgress are the keys of networkPolicy.rebomBackend.egress above, with
+  # the same meaning and defaults: read the comment there for the refused
+  # ranges, IPv6, what a NetworkPolicy does not do and how to check that it is
+  # enforced. One setting for all instances.
+  # BEFORE YOU ENABLE IT, add a rule to api.egress.extraEgress for each of
+  # these that applies:
+  #   - the Trivy server of dependencyTrack.trivy (the chart refuses to
+  #     render with that Secret set and no extraEgress rule at all);
+  #   - an HTTP proxy or S3 storage set in apiServer.extraEnv;
+  #   - any other destination on a private or in-cluster address.
+  # A rule names the port the pod listens on, not the Service's. Never write
+  # 0.0.0.0/0 or ::/0 in extraEgress: it opens the private ranges and the
+  # metadata address, and the chart refuses it without except. README.md
+  # ("Internal Dependency-Track", "Outbound traffic") lists the public hosts
+  # Dependency-Track contacts and its own allow list of host names.
   networkPolicy:
     api:
       extraIngress: []
+      egress:
+        enabled: false
+        dns:
+          to: []
+          ports: [53]
+        public:
+          ipFamilies: [IPv4]
+          ports: []
+          extraExcept: []
+        extraEgress: []
     postgres:
       extraIngress: []
+      egress:
+        extraEgress: []
   # An existing Secret with the URL and token of the Trivy server the
   # instances use. The chart never creates or reads it: it passes the two
   # keys to the ReARM backend (only when an instance is enabled), which

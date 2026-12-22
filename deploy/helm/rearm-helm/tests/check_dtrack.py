@@ -43,6 +43,12 @@ Per expected instance N (release R read from the backend Deployment):
   rule names port 9000; the rules after the first are exactly the
   networkPolicy.<api|postgres>.extraIngress of the values file given with
   --extra-ingress (none without it);
+  without --egress no egress policy; with --egress VALUES_FILE also
+  R-dtrack-N-api-egress and R-dtrack-N-postgres-egress, policyTypes Egress
+  only, each selecting exactly its own pod: the API one with, in order, the
+  DNS rule, the database pod of the same instance on 5432, the public rule
+  and the api.egress.extraEgress of that file, the database one with exactly
+  its postgres.egress.extraEgress;
   with --np-off no NetworkPolicy but the Dependency-Track ones.
 
 Prints OK or the failures; exit 1 on any failure. Needs PyYAML.
@@ -62,6 +68,7 @@ ap.add_argument('--trivy', default='', help='expected trivy.existingSecret (empt
 ap.add_argument('--secrets-from', default='', help='values file holding the instances secrets (plaintext, sealed)')
 ap.add_argument('--np-off', action='store_true', help='rendered with networkPolicy.enabled=false')
 ap.add_argument('--extra-ingress', default='', help='values file whose dependencyTrack.networkPolicy.*.extraIngress the policies must append')
+ap.add_argument('--egress', default='', help='values file whose dependencyTrack.networkPolicy.*.egress the egress policies must render')
 args = ap.parse_args()
 
 expected = [n for n in args.instances.split(',') if n]
@@ -210,6 +217,11 @@ if args.extra_ingress:
     with open(args.extra_ingress) as f:
         extra_np = ((yaml.safe_load(f) or {}).get('dependencyTrack') or {}).get('networkPolicy') or {}
 
+egress_np = {}
+if args.egress:
+    with open(args.egress) as f:
+        egress_np = ((yaml.safe_load(f) or {}).get('dependencyTrack') or {}).get('networkPolicy') or {}
+
 secret_values = {}
 if args.secrets_from:
     with open(args.secrets_from) as f:
@@ -237,6 +249,8 @@ for n in expected:
     # --- resources (3.2)
     want = [('Deployment', base + '-api'), ('Service', base + '-api'), ('StatefulSet', base + '-postgres'),
             ('Service', base + '-postgres'), ('NetworkPolicy', base + '-api'), ('NetworkPolicy', base + '-postgres')]
+    if args.egress:
+        want += [('NetworkPolicy', base + '-api-egress'), ('NetworkPolicy', base + '-postgres-egress')]
     if args.files == 'pvc':
         want.append(('PersistentVolumeClaim', base + '-files'))
     if args.mode in ('generated', 'plaintext'):
@@ -489,8 +503,66 @@ for n in expected:
             if not r.get('from'):
                 fail('%s: an extra rule has no from' % pname)
 
+    # --- egress policies, only with the switch on
+    for which, own_labels in (('api', api_labels), ('postgres', pg_labels)) if args.egress else ():
+        p = find('NetworkPolicy', '%s-%s-egress' % (base, which))
+        if not p or own_labels is None or pg_labels is None:
+            continue
+        pname, spec = p['metadata']['name'], p['spec']
+        eg = (egress_np.get(which) or {}).get('egress') or {}
+        if spec.get('policyTypes') != ['Egress'] or 'ingress' in spec:
+            fail('%s: policyTypes %s, expected [Egress] only' % (pname, spec.get('policyTypes')))
+        sel = [k for k, l in pods if match(spec['podSelector'], l)]
+        own = [k for k, l in pods if l == own_labels]
+        if sel != own or len(sel) != 1:
+            fail('%s: selects %s, expected exactly %s' % (pname, sel, own))
+        rules = spec.get('egress')
+        if not isinstance(rules, list):
+            fail('%s: egress is %r, expected a list' % (pname, rules))
+            continue
+        want_extra = eg.get('extraEgress') or []
+        if which == 'postgres':
+            if rules != want_extra:
+                fail('%s: rules %s, expected exactly the values file\'s %s' % (pname, rules, want_extra))
+            continue
+        dns, pub = eg.get('dns') or {}, eg.get('public') or {}
+        families = pub['ipFamilies'] or [] if 'ipFamilies' in pub else ['IPv4']
+        fixed = 3 if families else 2
+        if len(rules) != fixed + len(want_extra) or rules[fixed:] != want_extra:
+            fail('%s: %d rules, expected DNS, database%s and then the values file\'s %s; the rules are %s' % (
+                pname, len(rules), ', public' if families else '', want_extra, rules))
+            continue
+        want_dns = {'ports': [{'port': n_, 'protocol': pr} for n_ in dns.get('ports') or [53] for pr in ('UDP', 'TCP')]}
+        if dns.get('to'):
+            want_dns['to'] = dns['to']
+        if rules[0] != want_dns:
+            fail('%s: DNS rule %s, expected %s' % (pname, rules[0], want_dns))
+        peers = rules[1].get('to') or []
+        if rules[1].get('ports') != [{'port': 5432, 'protocol': 'TCP'}] or len(peers) != 1 or set(peers[0]) != {'podSelector'}:
+            fail('%s: database rule %s, expected one podSelector peer on 5432/TCP' % (pname, rules[1]))
+        else:
+            hit = [k for k, l in pods if match(peers[0]['podSelector'], l)]
+            want_hit = [k for k, l in pods if l == pg_labels]
+            if hit != want_hit or len(hit) != 1:
+                fail('%s: database peer matches %s, expected exactly %s' % (pname, hit, want_hit))
+        if families:
+            blocks = [q.get('ipBlock') or {} for q in rules[2].get('to') or []]
+            want_cidrs = [c for f_, c in (('IPv4', '0.0.0.0/0'), ('IPv6', '2000::/3')) if f_ in families]
+            if [b.get('cidr') for b in blocks] != want_cidrs:
+                fail('%s: public blocks %s, expected %s' % (pname, [b.get('cidr') for b in blocks], want_cidrs))
+            for b in blocks:
+                six = ':' in str(b.get('cidr'))
+                missing = [x for x in pub.get('extraExcept') or [] if (':' in x) == six and x not in (b.get('except') or [])]
+                if missing:
+                    fail('%s: public block %s lacks the extraExcept entries %s' % (pname, b.get('cidr'), missing))
+            want_ports = [{'port': n_, 'protocol': 'TCP'} for n_ in pub.get('ports') or []] or None
+            if rules[2].get('ports') != want_ports or ('ports' in rules[2]) != bool(want_ports):
+                fail('%s: public rule ports %s, expected %s' % (pname, rules[2].get('ports'), want_ports))
+
 if args.np_off:
     dt_pols = {'%s-dtrack-%s-%s' % (release, n, w) for n in expected for w in ('api', 'postgres')}
+    if args.egress:
+        dt_pols |= {p + '-egress' for p in dt_pols}
     other = sorted(p['metadata']['name'] for p in pols if p['metadata']['name'] not in dt_pols)
     if other:
         fail('networkPolicy.enabled=false, yet other NetworkPolicies are rendered: %s' % other)

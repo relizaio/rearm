@@ -90,8 +90,8 @@ If rebom cannot resolve names or reach its database, an internal TEA server or i
 endpoint after this, see the comment on networkPolicy.rebomBackend.egress in values.yaml, or roll
 back with --set networkPolicy.rebomBackend.egress.enabled=false. To switch every policy off, set
 that and networkPolicy.enabled=false together.
-{{- if $dtInst }} The policies of the internal Dependency-Track pods stay: they
-have no switch.
+{{- if $dtInst }} The ingress policies of the internal Dependency-Track pods stay:
+they have no switch.
 {{- end }}
 {{- end }}
 {{- else }}
@@ -129,6 +129,14 @@ enforces NetworkPolicy. Check it once the API pod is Ready (first start: several
 {{- end }}
   expected: exit=1 for the first (a plain pod is refused), exit=0 and a version for the second
   (the backend is admitted). exit=0 for the first means the policy is not enforced.
+{{- if (((.Values.dependencyTrack.networkPolicy | default dict).api | default dict).egress | default dict).enabled }}
+Outbound traffic of the internal Dependency-Track pods is restricted
+(dependencyTrack.networkPolicy.api.egress.enabled): the API pods may connect only to DNS, their
+own database, public addresses and the rules of extraEgress, the database pods to nothing but
+the rules of postgres.egress.extraEgress. This holds only on a CNI that enforces NetworkPolicy.
+README.md ("Internal Dependency-Track", "Outbound traffic") says what must stay reachable and how
+to check it.
+{{- end }}
 {{- if eq $dtMode "generated" }}
 The Secrets and the database volume claims above are kept when an instance is disabled and
 when the release is uninstalled; README.md ("Internal Dependency-Track") says how to reset an

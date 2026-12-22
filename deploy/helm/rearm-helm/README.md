@@ -52,9 +52,9 @@ Render check: `helm template rearm . -n rearm | python3 tests/check_rebom_log_le
 The chart renders Kubernetes NetworkPolicies from the `networkPolicy` block of `values.yaml` (template `templates/networkpolicy.yaml`).
 
 - **Ingress policies, on by default** (`networkPolicy.enabled`): every chart pod accepts connections only from the pods that need it. See the comment above `networkPolicy` in `values.yaml`.
-- **One egress policy, for the rebom backend pod, off by default** (`networkPolicy.rebomBackend.egress.enabled`): described below. No other pod's outbound traffic is restricted.
+- **One egress policy, for the rebom backend pod, off by default** (`networkPolicy.rebomBackend.egress.enabled`): described below. The pods of an internal Dependency-Track instance have egress policies of their own, also off by default ("Internal Dependency-Track", "Outbound traffic"). No other pod's outbound traffic is restricted.
 
-The two policies of an enabled internal Dependency-Track instance (dependencyTrack.instances) are rendered regardless of this switch (`networkPolicy.enabled`) and have none of their own (see "Internal Dependency-Track").
+The two ingress policies of an enabled internal Dependency-Track instance (dependencyTrack.instances) are rendered regardless of this switch (`networkPolicy.enabled`) and have none of their own (see "Internal Dependency-Track").
 
 NetworkPolicies are enforced only by a CNI that implements them (Calico, Cilium, Antrea, kube-router as in k3s, and others). A cluster without one accepts the objects and silently ignores them, so `kubectl get networkpolicy` listing a policy proves nothing: run the checks.
 
@@ -303,13 +303,13 @@ dependencyTrack:
 | StatefulSet and ClusterIP Service on port 5432 (image `rearm-postgres`) | `<r>-dtrack-<n>-postgres` |
 | Secrets: database credentials, key-encryption key | `<r>-dtrack-<n>-db`, `<r>-dtrack-<n>-kek` |
 | File storage claim (`fileStorage.type: pvc`, the default) | `<r>-dtrack-<n>-files` |
-| NetworkPolicies | `<r>-dtrack-<n>-api`, `<r>-dtrack-<n>-postgres` |
+| NetworkPolicies | `<r>-dtrack-<n>-api`, `<r>-dtrack-<n>-postgres`; with `networkPolicy.api.egress.enabled` also `<r>-dtrack-<n>-api-egress`, `<r>-dtrack-<n>-postgres-egress` |
 
 The ReARM backend refuses an external Dependency-Track integration whose URL names the API Service of an instance or resolves to the address of that Service. It does not know the address of the pod behind the Service and does not refuse a URL that names it: a request sent there carries the API key the organization entered, never the key ReARM uses for the instance. Keep the instance reachable by the ReARM backend only.
 
 The backend gets `RELIZAPROP_INTERNAL_DTRACK_INSTANCES` (`<n>=http://<r>-dtrack-<n>-api:8080`, comma-separated for several instances) and nothing else of the instance: no database credential and no key. Dependency-Track runs its database migrations at start; the first start takes several minutes (the startup probe allows 30). Usage telemetry starts switched off (`apiServer.telemetry`). Size the API server by the upstream recommendation, about 2 GB of memory and 4 cores (at least 1 GB and 2 cores), and its database with 4 GB or more (`apiServer.resources`, `postgres.resources`).
 
-**Network.** Policy `<r>-dtrack-<n>-api` admits only the ReARM backend pods, on 8080; policy `<r>-dtrack-<n>-postgres` admits only the API pod of the same instance, on 5432. Both are rendered whatever `networkPolicy.enabled` says and have no switch of their own. `dependencyTrack.networkPolicy.api.extraIngress` and `.postgres.extraIngress` append rules; each needs a `from`. No Service exposes the management port (9000) and no Ingress is rendered. Outbound traffic of the pods is not restricted: Dependency-Track fetches vulnerability data and package metadata. Check that the policy is enforced once the API pod is Ready:
+**Network.** Policy `<r>-dtrack-<n>-api` admits only the ReARM backend pods, on 8080; policy `<r>-dtrack-<n>-postgres` admits only the API pod of the same instance, on 5432. Both ingress policies are rendered whatever `networkPolicy.enabled` says and have no switch of their own. `dependencyTrack.networkPolicy.api.extraIngress` and `.postgres.extraIngress` append rules; each needs a `from`. No Service exposes the management port (9000) and no Ingress is rendered. Outbound traffic of the pods is not restricted unless you turn the egress policies on ("Outbound traffic" below). Check that the policy is enforced once the API pod is Ready:
 
 ```bash
 kubectl -n <ns> run dt-probe --rm -i --restart=Never --image=docker.io/library/busybox:1.37 -- nc -z -w 5 <r>-dtrack-<n>-api 8080; echo exit=$?
@@ -317,6 +317,74 @@ kubectl -n <ns> exec deploy/<r>-backend -- wget -q -O - http://<r>-dtrack-<n>-ap
 ```
 
 The first must print `exit=1` (a plain pod is refused) and the second a version and `exit=0` (the backend is admitted, so the refusal is the policy's). `exit=0` for the first means the policy is not enforced.
+
+**Outbound traffic.** By default no egress policy is rendered for an instance: its pods may connect wherever the cluster lets them, and an upgrade changes nothing about that.
+
+`dependencyTrack.networkPolicy.api.egress.enabled: true` renders two more policies per instance, whatever `networkPolicy.enabled` says. `<r>-dtrack-<n>-api-egress` lets the API pod connect only to DNS, the database pod of its own instance on 5432, public IPv4 addresses and the rules of `api.egress.extraEgress`. `<r>-dtrack-<n>-postgres-egress` lets the database pod open no connection at all, apart from the rules of `postgres.egress.extraEgress`. The database pod is included because the API pod holds the database's superuser credentials, and a superuser can run programs in the database pod: left open, it would be a way around the restriction. It is one setting for all instances. No pod restarts when you turn it on or off.
+
+The keys `dns`, `public` and `extraEgress` are those of the rebom pod's policy. "Egress policy of the rebom pod" above describes the refused ranges, IPv6, cluster ranges that are not private (`public.extraExcept`), what a NetworkPolicy does not do, and how to check that the CNI enforces it. Run that check with `deploy/<r>-dtrack-<n>-api` in place of `deploy/<r>-rebom-backend` and `<r>-dtrack-<n>-postgres` in place of `<r>-rebom-postgres`.
+
+```yaml
+dependencyTrack:
+  trivy:
+    existingSecret: my-trivy
+  networkPolicy:
+    api:
+      egress:
+        enabled: true
+        public:
+          ports: [443]
+        extraEgress:
+          - to:                                             # the Trivy server, here in the namespace trivy
+              - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: trivy } }
+                podSelector: { matchLabels: { app.kubernetes.io/name: trivy } }
+            ports: [ { port: 4954, protocol: TCP } ]
+  instances:
+    - name: default
+      enabled: true
+```
+
+The Trivy rule names the port the pod listens on, not the port of the Service in front of it.
+
+*Before you turn it on*, add a rule to `api.egress.extraEgress` for each of these that applies:
+
+- The Trivy server. The render is refused with `dependencyTrack.trivy.existingSecret` set and no rule at all, because the chart cannot read the server's address from the Secret.
+  - On a private or in-cluster address the server needs its rule.
+  - On a public address it is already reached through the public rule, provided `public.ports` is empty or holds the server's port and `public.ipFamilies` holds its address family. Its rule is then needed for that check alone: one current address of the server as a `/32` (IPv6: `/128`) with its port is enough, and it does no harm when the address changes later.
+- An HTTP proxy (`DT_HTTP_PROXY_HOST`, `DT_HTTP_PROXY_PORT`) or S3 storage set in `apiServer.extraEnv`.
+- Any other destination on a private or in-cluster address.
+
+Never write `0.0.0.0/0` or `::/0` in `extraEgress`: it opens the private ranges and the metadata address to the pod. The chart refuses it without `except`.
+
+*What the API server contacts* on public addresses, on port 443, depending on how it is configured. The public rule covers every host here that has a public IPv4 address:
+
+| Host | For |
+|---|---|
+| `nvd.nist.gov` | vulnerabilities, NVD |
+| `storage.googleapis.com` | vulnerabilities, OSV |
+| `api.github.com` | vulnerabilities, GitHub advisories |
+| `epss.empiricalsecurity.com` | exploit prediction scores (EPSS) |
+| `www.cisa.gov` | exploited vulnerabilities, CISA |
+| `raw.githubusercontent.com` | exploited vulnerabilities, ENISA |
+| `repo1.maven.org`, `packages.atlassian.com`, `repository.jboss.org`, `repo.clojars.org`, `maven.google.com`, `registry.npmjs.org`, `pypi.org`, `api.nuget.org`, `rubygems.org`, `proxy.golang.org`, `index.crates.io`, `repo.packagist.org`, `hex.pm`, `github.com`, `hackage.haskell.org`, `fastapi.metacpan.org`, `channels.nixos.org` | package registries, for the latest version of a component |
+| your Trivy server, if it has a public address | the Trivy analyzer |
+
+The list holds the addresses Dependency-Track is configured with. A host may redirect to another, and those are not listed: for example `packages.atlassian.com` to `maven.artifacts.atlassian.com`, `maven.google.com` to `dl.google.com` and `channels.nixos.org` to `releases.nixos.org`. For an allow list of exact host names it is a start and not complete. A missing registry host costs latest-version information only.
+
+*The limits.*
+
+- A NetworkPolicy knows addresses and not host names. The hosts above sit on content delivery networks whose addresses change, so the policy cannot be narrowed to them: it keeps the pods away from private and in-cluster addresses, not from the public internet.
+- It works only on a CNI that enforces NetworkPolicy.
+- Other policies that select the same pods add to it.
+- On a cluster whose nodes have public addresses the public rule reaches the nodes, and with them the Kubernetes API, until you list those addresses in `public.extraExcept`.
+- `public.ipFamilies: []` switches the public rule off, and nothing else does: `public: false` leaves it on.
+- Connections that were open before the policy was turned on may stay open, depending on the CNI. After an incident, delete the pods as well.
+
+*Restricting host names.* Dependency-Track has an allow list of its own, `DT_OUTBOUND_ALLOWED_DESTINATIONS` in `dependencyTrack.apiServer.extraEnv`. Its default, `external,private`, allows public and private addresses and refuses loopback and link-local ones. Replace it with host names (the table above is a start) and the Trivy server's, and Dependency-Track's own requests are restricted to them. Through an HTTP proxy it checks address literals only.
+
+If a proxy is to filter host names, three settings belong together: a rule for the proxy in `api.egress.extraEgress`, `public.ipFamilies: []`, and `dns.to` naming the DNS servers of the cluster. Without the third, port 53 stays open to every address, the internet included, and the proxy never sees that traffic. The comment on `dns.to` in `values.yaml` has the selector and the NodeLocal DNS address. Dependency-Track then sends its requests to the Trivy server through the proxy too, unless `DT_HTTP_PROXY_EXCLUSIONS` names it. A Trivy server it reaches through the proxy needs no rule of its own, since the proxy's rule satisfies the check; such a rule would be a way past the proxy.
+
+*If something stops after you turn it on.* The API pod stays in its init container when names do not resolve or the database is not reached: look at `dns.ports` (OpenShift: `[5353]`) and `dns.to`. A refused destination shows in the API server's log (`kubectl -n <ns> logs deploy/<r>-dtrack-<n>-api`) as a connect timeout, or as an immediate refusal on some CNIs. ReARM does not report it. To go back: `enabled: false`.
 
 **Secrets.** `dependencyTrack.create_secret_in_chart` governs both Secrets of every instance: `generated` (the default) creates random values on first install and reuses them on every upgrade; `plaintext` takes `secrets.pgpassword` and `secrets.kek` of the entry (generate the KEK with `openssl rand -base64 32`); `sealed` takes kubeseal ciphertext in the same keys; `none` renders neither, and you provide `<r>-dtrack-<n>-db` (keys `username`, `password`) and `<r>-dtrack-<n>-kek` (key `kek`). `generated` relies on `lookup`, which finds nothing under `helm template` and in render-then-apply pipelines such as Argo CD: there every render mints new values and breaks the instance, so use `sealed`, `none` or `plaintext`.
 
