@@ -53,9 +53,9 @@ func TestReadModeAddsTheReadingRoutes(t *testing.T) {
 	assertRoutes(t, append(append([]string{}, wantRoutes...), readingRoutes...)...)
 }
 
-func TestReadWriteModeHasTheReadingRoutes(t *testing.T) {
+func TestReadWriteModeHasTheReadingRoutesAndTheUpload(t *testing.T) {
 	t.Setenv(envContentAPIMode, "read-write")
-	assertRoutes(t, append(append([]string{}, wantRoutes...), readingRoutes...)...)
+	assertRoutes(t, append(append([]string{"PUT /v1/blob"}, wantRoutes...), readingRoutes...)...)
 }
 
 func TestBadModeIsASettingsErrorAndAddsNoRoute(t *testing.T) {

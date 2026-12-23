@@ -27,11 +27,11 @@ export REGISTRY_HOST=<HOST>
 | `SERVER_IDLE_TIMEOUT_SECONDS` | `0` | How long an idle kept-alive connection stays open, 0 to 3600. `0` means no limit |
 | `CONTENT_API_MODE` | `off` | Which content routes exist: `off`, `read` or `read-write`. See [Content routes](#content-routes-optional) |
 | `CONTENT_API_MAX_PAGE_SIZE` | `1000` | Largest page of a tag list, 1 to 10000 |
-| `CONTENT_API_REGISTRY_TIMEOUT_SECONDS` | `30` | Time limit of one registry call that moves no file, and of the wait until the registry begins to send a file, 1 to 3600 |
-| `CONTENT_API_IDLE_TIMEOUT_SECONDS` | `60` | Longest time a caller may take nothing of an answer, and a registry may send nothing in the middle of a file, 1 to 3600 |
-| `CONTENT_API_MAX_BLOB_BYTES` | `8589934592` | Largest file sent to the service, 1 to 9007199254740992. Checked at start, no route uses it yet; reading has no size limit |
+| `CONTENT_API_REGISTRY_TIMEOUT_SECONDS` | `30` | Time limit of one registry call that moves no file, of the wait until the registry begins to send or take a file, and of its answer after the last byte of a file it takes, 1 to 3600 |
+| `CONTENT_API_IDLE_TIMEOUT_SECONDS` | `60` | Longest time a caller may take nothing of an answer or send nothing of a file, and a registry may send or take nothing in the middle of a file, 1 to 3600 |
+| `CONTENT_API_MAX_BLOB_BYTES` | `8589934592` | Largest file a caller may store with `PUT /v1/blob`, 1 to 9007199254740992. Reading has no size limit |
 | `CONTENT_API_MAX_MANIFEST_BYTES` | `4194304` | Largest manifest, 1 to 4194304 |
-| `CONTENT_API_MAX_STREAMS` | `16` | File transfers open at one time, 1 to 1024. A further one gets `busy` |
+| `CONTENT_API_MAX_STREAMS` | `16` | File transfers open at one time, reads and uploads together, 1 to 1024. A further one gets `busy` |
 | `CONTENT_API_STREAM_TIMEOUT_SECONDS` | `3600` | Time limit of one file transfer, 1 to 86400 |
 
 A value of these settings (from `PUSH_PULL_ROUTES` down) that is not allowed stops the service at start. The `CONTENT_API_*` limits are read only when `CONTENT_API_MODE` is not `off`.
@@ -73,7 +73,7 @@ Routes under `/v1` for callers that work with the content of a repository direct
 |---|---|
 | unset or `off` | none |
 | `read` | `GET /v1/tags`, `GET` and `HEAD` of `/v1/manifest`, `GET` and `HEAD` of `/v1/blob` |
-| `read-write` | the same as `read` in this version |
+| `read-write` | those of `read`, and `PUT /v1/blob` |
 
 The service does not check who calls it. What an instance can do is what its registry login can do, for everyone who can reach the instance. The routes delete nothing.
 
@@ -95,7 +95,7 @@ curl 'http://localhost:8083/v1/tags?repo=example/files&n=2'
 
 `next` is there when more tags may follow: send its value as `last` to get the next page. Tags come in the order of the registry; the service does not sort them. The registry must honour `last` on tag lists. When its page holds the very tag given as `last`, the answer is `registry_response_invalid`, since following `next` would never end.
 
-No route described here takes a request body, and a query string has at most 2048 bytes.
+`PUT /v1/blob` is the one route here that takes a request body. A query string has at most 2048 bytes.
 
 #### Read a manifest
 
@@ -133,6 +133,31 @@ The file passes through as a stream, with no copy on disk, so the service checks
 - **Check the digest of what you received** before you use it.
 
 `HEAD` with the same parameters gives the same headers without the file, or 404 when the file is not stored in that repository. It does not read the file, so it does not check the digest.
+
+#### Store a file
+
+```bash
+curl --fail-with-body -T data.tar.gz 'http://localhost:8083/v1/blob?repo=example/files&digest=sha256:<64 hexadecimal digits>'
+```
+
+```json
+{"digest":"sha256:<64 hexadecimal digits>","size":1048576}
+```
+
+| Parameter | Description |
+|---|---|
+| `repo` | Repository name, required |
+| `digest` | sha256 digest of the file, required |
+
+The request body is the file. It is stored byte for byte as it is sent, under the given digest: it is not compressed, and `Content-Type` is ignored. The request must state its `Content-Length`, which may be zero; a body in chunks gets `length_required`. A file larger than `CONTENT_API_MAX_BLOB_BYTES` gets `too_large` before its body is read.
+
+The file passes through as a stream, with no copy on disk. The service holds the last bytes back until it has checked the digest of the whole file, so a file with another digest is not stored. Therefore:
+
+- **The file is stored when the answer is 201.** After any other answer, or a connection that closes without one, take it as not stored. It may be stored all the same when the failure came after its last byte. Sending it again does no harm: a file that is stored already gets the same 201.
+- **There is no upload in parts and no resuming.** A broken upload is sent again from its start; the service does not repeat it.
+- **Refusals can come early.** The service may answer and close the connection before it has read the body. A caller that goes on sending may then see a broken connection in place of the answer. The header `Expect: 100-continue`, which `curl` sends with a large file, lets the caller hear of a refusal before it sends anything.
+
+To save sending a file that is there already, ask with `HEAD` first. A broken upload can leave an unfinished one at the registry, which stays until the registry's own clean-up. The registry may also remove a file that no manifest names.
 
 #### Errors
 

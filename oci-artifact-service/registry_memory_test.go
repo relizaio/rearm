@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 
 	"oras.land/oras-go/v2/registry/remote/errcode"
 )
@@ -38,6 +40,8 @@ type memoryRegistry struct {
 	ignorePageSize bool           // return all tags whatever n says
 	ignoreLast     bool           // start with the first tag whatever last says
 	tagOrder       []string       // return these tags, in this order
+	skipDigest     bool           // store an upload under the digest it names, right or wrong
+	location       string         // where to send an upload, in place of the usual path
 }
 
 type memoryManifest struct {
@@ -63,6 +67,7 @@ type registryRequest struct {
 type registryRule struct {
 	method   string
 	pathPart string
+	digest   string // of the query, empty for any
 	handle   http.HandlerFunc
 	goOn     bool
 }
@@ -120,12 +125,19 @@ func (r *memoryRegistry) takeRule(req *http.Request) *registryRule {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for i, rule := range r.rules {
-		if rule.method == req.Method && strings.Contains(req.URL.Path, rule.pathPart) {
+		if rule.method == req.Method && strings.Contains(req.URL.Path, rule.pathPart) &&
+			(rule.digest == "" || rule.digest == req.URL.Query().Get("digest")) {
 			r.rules = slices.Delete(r.rules, i, i+1)
 			return rule
 		}
 	}
 	return nil
+}
+
+func (r *memoryRegistry) rulesLeft() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.rules)
 }
 
 func (r *memoryRegistry) recorded() []registryRequest {
@@ -191,6 +203,92 @@ func (r *memoryRegistry) pauseNext(t *testing.T, content []byte, first int) (arr
 		}
 	}})
 	return there, release
+}
+
+// takeNext makes the next upload be read for the given number of bytes, or to
+// its end when that is negative, and then handed to then. arrived is closed
+// before that. then writes the answer. The registry takes what else the service
+// sends: a connection closed with bytes unread can lose the answer on its way.
+func (r *memoryRegistry) takeNext(count int64, then http.HandlerFunc) (arrived <-chan struct{}) {
+	there := make(chan struct{})
+	r.addRule(&registryRule{method: http.MethodPut, pathPart: "/blobs/uploads/", handle: func(w http.ResponseWriter, req *http.Request) {
+		if count < 0 {
+			count = req.ContentLength
+		}
+		if _, err := io.CopyN(io.Discard, req.Body, count); err != nil {
+			return
+		}
+		close(there)
+		connection := http.NewResponseController(w)
+		_ = connection.EnableFullDuplex()
+		then(w, req)
+		if count < req.ContentLength {
+			_ = connection.Flush()
+			io.Copy(io.Discard, req.Body)
+		}
+	}})
+	return there
+}
+
+// waitAtEnd makes the next upload of the content wait when the registry has its last byte,
+// until release is called or the service gives the request up. The registry
+// then stores the file and answers.
+func (r *memoryRegistry) waitAtEnd(t *testing.T, content []byte) (arrived <-chan struct{}, release func()) {
+	t.Helper()
+	there, done := make(chan struct{}), make(chan struct{})
+	release = sync.OnceFunc(func() { close(done) })
+	t.Cleanup(release)
+	r.addRule(&registryRule{method: http.MethodPut, pathPart: "/blobs/uploads/", digest: digestOf(content), goOn: true, handle: func(_ http.ResponseWriter, req *http.Request) {
+		body, err := io.ReadAll(req.Body)
+		if err != nil {
+			req.Body = io.NopCloser(iotest.ErrReader(err))
+			return
+		}
+		req.Body = io.NopCloser(bytes.NewReader(body))
+		close(there)
+		select {
+		case <-done:
+		case <-req.Context().Done():
+			req.Body = io.NopCloser(iotest.ErrReader(req.Context().Err()))
+		}
+	}})
+	return there, release
+}
+
+// tellNext closes arrived when the given number of bytes of the next upload is
+// at the registry, and changes nothing else.
+func (r *memoryRegistry) tellNext(count int64) (arrived <-chan struct{}) {
+	there := make(chan struct{})
+	r.addRule(&registryRule{method: http.MethodPut, pathPart: "/blobs/uploads/", goOn: true, handle: func(_ http.ResponseWriter, req *http.Request) {
+		req.Body = &tellingBody{ReadCloser: req.Body, left: count, there: there}
+	}})
+	return there
+}
+
+type tellingBody struct {
+	io.ReadCloser
+	left  int64
+	there chan struct{}
+}
+
+func (b *tellingBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if b.left > 0 && b.left <= int64(n) {
+		close(b.there)
+	}
+	b.left -= int64(n)
+	return n, err
+}
+
+// storedFiles counts the files of all repositories.
+func (r *memoryRegistry) storedFiles() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	count := 0
+	for _, files := range r.files {
+		count += len(files)
+	}
+	return count
 }
 
 // addRepository and storeManifest are called with the lock held.
@@ -297,11 +395,15 @@ func (r *memoryRegistry) serveUpload(w http.ResponseWriter, req *http.Request, r
 	switch req.Method {
 	case http.MethodPost:
 		r.addRepository(repo)
-		w.Header().Set("Location", "/v2/"+repo+"/blobs/uploads/session")
+		location := "/v2/" + repo + "/blobs/uploads/session"
+		if r.location != "" {
+			location = r.location
+		}
+		w.Header().Set("Location", location)
 		w.WriteHeader(http.StatusAccepted)
 	case http.MethodPut:
 		digest := req.URL.Query().Get("digest")
-		if digest != digestOf(body) {
+		if digest != digestOf(body) && !r.skipDigest {
 			registryFailure(w, http.StatusBadRequest, errcode.ErrorCodeDigestInvalid)
 			return
 		}

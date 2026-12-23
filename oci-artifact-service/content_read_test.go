@@ -1179,3 +1179,24 @@ func TestManyReadsAtOnce(t *testing.T) {
 	}
 	all.Wait()
 }
+
+// A registry may send a read on to a store, with a signature in the address.
+func TestSignedAddressStaysOutOfTheLog(t *testing.T) {
+	logs := observeLog(t)
+	registry := newMemoryRegistry(t)
+	registry.addRule(&registryRule{method: http.MethodGet, pathPart: "/blobs/", handle: func(w http.ResponseWriter, req *http.Request) {
+		http.Redirect(w, req, "http://"+closedAddress+"/hidden-words?X-Signature=hidden-words", http.StatusTemporaryRedirect)
+	}})
+	t.Setenv(envContentAPIMode, "read")
+	t.Setenv(envContentRegistryTimeout, "1")
+	answer := get(t, startService(t), fileTarget(digestOf(nil)))
+	if answer.status != http.StatusBadGateway && answer.status != http.StatusGatewayTimeout {
+		t.Errorf("status = %d", answer.status)
+	}
+	waitForHandlers(t)
+	for _, line := range failureLines(logs) {
+		if text := fmt.Sprint(line); strings.Contains(text, "hidden-words") || !strings.Contains(text, closedAddress) {
+			t.Errorf("log line = %s, want the host of the store and no more of its address", text)
+		}
+	}
+}

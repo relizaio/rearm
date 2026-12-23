@@ -9,6 +9,7 @@ import (
 	"hash"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -67,12 +68,17 @@ func manifestQuery(r *http.Request) (repo, ref string, failure *apiFailure) {
 	return repo, ref, nil
 }
 
-// fileQuery checks the parameters repo and digest of the file routes.
+// fileQuery checks a request that reads a file.
 func fileQuery(r *http.Request) (repo, digest string, failure *apiFailure) {
 	query, failure := parseContentQuery(r, "repo", "digest")
 	if failure != nil {
 		return "", "", failure
 	}
+	return fileParameters(query)
+}
+
+// fileParameters checks the parameters repo and digest of the file routes.
+func fileParameters(query url.Values) (repo, digest string, failure *apiFailure) {
 	repo, err := validateRepo(query.Get("repo"))
 	if err != nil {
 		return "", "", &apiFailure{code: codeInvalidRepo, detail: "repo", err: err}
