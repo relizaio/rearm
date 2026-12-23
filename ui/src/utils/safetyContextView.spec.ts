@@ -285,14 +285,13 @@ describe('undeclaredCountText (v1)', () => {
 })
 
 describe('liveViewText (v2)', () => {
-    const FALLBACK = 'Live view, recomputed on every read; not part of finalized packages; levels accepted after this release'
-        + ' was created are included.'
+    // FDAW-228: a Final FDA premarket package keeps the view of its build
+    const LIVE = 'Live view, recomputed on every read; a Final FDA premarket package keeps the view of its build in internal/safety-view.json; levels accepted after'
+    const FALLBACK = LIVE + ' this release was created are included.'
 
     it('names the UTC calendar date of the creation instant', () => {
-        expect(view.liveViewText('2026-03-04T23:30:00Z')).toBe('Live view, recomputed on every read; not part of finalized'
-            + ' packages; levels accepted after 2026-03-04 are included.')
-        expect(view.liveViewText('2026-03-04T23:30:00-05:00')).toBe('Live view, recomputed on every read; not part of'
-            + ' finalized packages; levels accepted after 2026-03-05 are included.')
+        expect(view.liveViewText('2026-03-04T23:30:00Z')).toBe(LIVE + ' 2026-03-04 are included.')
+        expect(view.liveViewText('2026-03-04T23:30:00-05:00')).toBe(LIVE + ' 2026-03-05 are included.')
     })
 
     it('falls back to a fixed text when the instant is absent or does not parse', () => {

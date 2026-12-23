@@ -314,9 +314,11 @@ The upload's own issuer class is only ever Self or Vendor (see [Uploading](#uplo
 
 ### Live view {#live-view}
 
-The **Safety Context** tab of every release shows, under the box "Declared by the issuer; not verified by ReARM.", the note `Live view, recomputed on every read; not part of finalized packages; levels accepted after <date> are included.` `<date>` is the day the release was created, in UTC (`YYYY-MM-DD`). When the release has no creation time, the note ends `levels accepted after this release was created are included.`
+The **Safety Context** tab of every release shows, under the box "Declared by the issuer; not verified by ReARM.", the note `Live view, recomputed on every read; a Final FDA premarket package keeps the view of its build in internal/safety-view.json; levels accepted after <date> are included.` `<date>` is the day the release was created, in UTC (`YYYY-MM-DD`). When the release has no creation time, the note ends `levels accepted after this release was created are included.`
 
 The tab works out its levels each time it is read, from the levels accepted so far: a level accepted after the release was created shows on it, and a level superseded since then no longer does (unless **Show superseded levels** is on). It is not a record of the levels at the time of the release.
+
+A Final FDA premarket package is: its `internal/` folder holds `safety-view.json`, the view as it stood when the version was built and finalized, worked out for the whole organization (see [Regulatory packages](./regulatory-packages)). A version finalized before ReARM wrote that file has none.
 
 ### Packages without a level {#undeclared-count}
 
