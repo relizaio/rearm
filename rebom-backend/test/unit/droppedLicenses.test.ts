@@ -137,12 +137,12 @@ describe('logListedLicenseDrops returns the drops it logs, with the expressions 
 
     it('a root with ids and a listing with an expression: one drop keyed by the root purl, naming the expression', () => {
         expect(logListedLicenseDrops([rooted('one', L()), rooted('two', undefined, [listedOne(X2())])]))
-            .toStrictEqual([{ key: ONE, bomRef: ONE, kept: L(), dropped: X2(), expressions: ['BSD-3-Clause OR MIT'] }]);
+            .toStrictEqual([{ key: ONE, path: [ONE], bomRef: ONE, kept: L(), dropped: X2(), expressions: ['BSD-3-Clause OR MIT'] }]);
     });
 
     it('a listing with NOASSERTION: the line is still logged, the drop names no expression', () => {
         expect(logListedLicenseDrops([rooted('one', L()), rooted('two', undefined, [listedOne(N())])]))
-            .toStrictEqual([{ key: ONE, bomRef: ONE, kept: L(), dropped: N(), expressions: [] }]);
+            .toStrictEqual([{ key: ONE, path: [ONE], bomRef: ONE, kept: L(), dropped: N(), expressions: [] }]);
         expect(info.mock.calls).toStrictEqual([[{ bomRef: ONE, kept: L(), dropped: N() }, LISTED_DROP]]);
     });
 
@@ -155,6 +155,7 @@ describe('logListedLicenseDrops returns the drops it logs, with the expressions 
 
         expect(drops).toStrictEqual([{
             key: ONE,
+            path: [ONE],
             bomRef: ONE,
             kept: [{ license: { id: 'MIT' } }, { license: { id: 'Apache-2.0' } }, { license: { name: 'Custom' } }],
             dropped: X2(),

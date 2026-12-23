@@ -227,7 +227,9 @@ export async function mergeBomObjects(bomObjects: any[], rebomOptions: RebomOpti
     // merge-boms folds by purl or bom-ref under FLAT (any structure but HIERARCHICAL) and, from
     // rearm-cli 26.10.15, prints bounded `merge-boms:` lines on stderr (every same-key root fold, a
     // licence loss, a dropped keyless root, hash and property mismatches); its stderr is logged at
-    // info (SCORE-68 ADR-4), and a failed merge still logs its exit code at error. rebom still predicts the drops from the inputs (SCORE-40 ADR-8)
+    // info (SCORE-68 ADR-4), and a failed merge still logs its exit code at error. From rearm-cli 26.12.7 a fold carries the
+    // folded duplicate's nested components into the survivor, at every depth, with its own dependency entry (FDAW-428).
+    // rebom still predicts the drops from the inputs (SCORE-40 ADR-8), at every depth,
     // to record them on the merged node (SCORE-44 ADR-2), and logs its own line beside the CLI's.
     const drops = rebomOptions.structure !== BomStructure.HIERARCHICAL ? logListedLicenseDrops(bomObjects) : []
     bomPaths = await createTmpFiles(bomObjects)
