@@ -3,7 +3,8 @@
 // FDAW-409: the page tab sets that clipped at 800 and 420 px are line tab sets with scroll buttons, as the release
 // page's is (FDAW-362, releaseViewTabStrip.spec.ts). Pinned on each view's source, then on naive's rendering of a line
 // tab set at the two sizes these strips use. Round 2: the strips whose tab a link or the page's load can pick take
-// FDAW-362 round 3's useTabsActiveInView, and the strips that open on their first tab do not.
+// FDAW-362 round 3's useTabsActiveInView, and the strips that open on their first tab do not. Round 4: so do the three
+// strips whose labels or tabs arrive after the strip has its width (the composable re-derives naive's scroll buttons).
 import { describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, nextTick, ref } from 'vue'
 import { mount } from '@vue/test-utils'
@@ -24,7 +25,7 @@ const STRIPS: Array<[string, string]> = [
     ['AiAgentView.vue', 'v-model:value="tab"'],
     ['AiAgentBoardsPanel.vue', ':value="boardView"'],
     ['ChangelogView.vue', 'v-model:value="activeTab"'],
-    ['DeviceView.vue', '<n-tabs v-if="device"'],
+    ['DeviceView.vue', 'v-if="device" type="line"'],
     ['DistributionOfOrg.vue', 'v-model:value="shipmentTab"'],
     ['FindingAnalysisPage.vue', '@update:value="onTabChange"'],
     ['SbomScoreReport.vue', 'data-testid="sbom-score-tabs"'],
@@ -46,12 +47,16 @@ const WIRED: Array<[string, string, string, string]> = [
     ['AiAgentBoardsPanel.vue', ':value="boardView"', 'boardViewTabsRef', 'boardView'],
     ['DistributionOfOrg.vue', 'v-model:value="shipmentTab"', 'shipmentTabsRef', 'shipmentTab'],
     ['FindingAnalysisPage.vue', '@update:value="onTabChange"', 'findingTabsRef', 'activeTab'],
+    // Round 4 (tester T-2): counts and tabs that arrive after the strip has its width; naive shows no buttons for them.
+    ['AiAgentSessionView.vue', 'v-model:value="tab"', 'sessionTabsRef', 'tab'],
+    ['AiAgentView.vue', 'v-model:value="tab"', 'agentTabsRef', 'tab'],
+    ['DeviceView.vue', 'v-if="device" type="line"', 'deviceTabsRef', 'device'],
 ]
 
 const WIRED_FILES = [...new Set(WIRED.map(([file]) => file))]
 
 /** The strips that open on their first tab and that nothing picks during load (design 3.6): no ref, no composable. */
-const NOT_WIRED = ['AppHome.vue', 'AiAgentSessionView.vue', 'AiAgentView.vue', 'ChangelogView.vue', 'DeviceView.vue', 'SbomScoreReport.vue']
+const NOT_WIRED = ['AppHome.vue', 'ChangelogView.vue', 'SbomScoreReport.vue']
 
 const IMPORTS = "import { useTabsActiveInView } from '@/utils/useTabsActiveInView'\n"
     + "import type { TabsScrollInst } from '@/utils/useTabsActiveInView'"
@@ -159,6 +164,13 @@ describe('page tab strips scroll instead of clipping (FDAW-409)', () => {
         const style = src.slice(src.indexOf('<style'))
         expect(style).toContain('.distWrapper { display: grid; grid-template-columns: 270px 300px minmax(0, 1fr); grid-gap: 8px; }')
         expect(style).toMatch(/@media \(max-width: 899px\) \{\s*\.distWrapper \{ grid-template-columns: minmax\(0, 1fr\); \}/)
+    })
+
+    // Round 4 (tester T-4): a linked site is loaded by onMounted, not by the site watch, so it must pick the tab too.
+    it('DistributionOfOrg.vue picks the shipments tab with content after a linked site\'s shipments load on mount', () => {
+        const src = code('DistributionOfOrg.vue')
+        const mounted = src.slice(src.lastIndexOf('onMounted(async () => {'))
+        expect(mounted).toContain('if (selectedSiteUuid.value) { await loadShipments(selectedSiteUuid.value); pickShipmentTab() }')
     })
 
     it('SbomScoreReport.vue wraps a profile title that is wider than the scroll box', () => {

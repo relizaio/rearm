@@ -1108,7 +1108,7 @@ onMounted(async () => {
     loadFleetRisk(1)
     await loadClients()
     if (selectedClientUuid.value) await loadSites(selectedClientUuid.value)
-    if (selectedSiteUuid.value) await loadShipments(selectedSiteUuid.value)
+    if (selectedSiteUuid.value) { await loadShipments(selectedSiteUuid.value); pickShipmentTab() } // FDAW-409 r4: a linked site opens on the tab with shipments
 })
 </script>
 
