@@ -1,0 +1,6 @@
+# Render checks: an instance that listens on every address family the pod has.
+dependencyTrack:
+  ipFamily: any
+  instances:
+    - name: default
+      enabled: true

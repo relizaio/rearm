@@ -129,6 +129,21 @@ enforces NetworkPolicy. Check it once the API pod is Ready (first start: several
 {{- end }}
   expected: exit=1 for the first (a plain pod is refused), exit=0 and a version for the second
   (the backend is admitted). exit=0 for the first means the policy is not enforced.
+{{- if eq (include "rearm.dtrack.ipFamily" .) "IPv4" }}
+The API server and the database of each instance use IPv4 only (dependencyTrack.ipFamily). On a
+cluster whose Services or pods have IPv6 addresses only or first, set it to any, or the API pod
+stays in Init:0/1. Check what the API server listens on:
+{{- with (first $dtInst) }}
+  kubectl -n {{ $.Release.Namespace }} exec deploy/{{ $.Release.Name }}-dtrack-{{ .name }}-api -- netstat -ltn
+{{- end }}
+  expected: 0.0.0.0:8080 and 0.0.0.0:9000. A line with :::8080 or :::9000 means that it also
+  listens on IPv6.
+{{- else }}
+The instances listen on every address family the pods have (dependencyTrack.ipFamily: any). On
+some network plugins IPv6 link-local traffic between pods of a node passes the NetworkPolicies: a
+pod on the same node can then reach the API, also while the default admin account is still valid,
+and the exit=1 above does not show it. See README.md, "Internal Dependency-Track".
+{{- end }}
 {{- if (((.Values.dependencyTrack.networkPolicy | default dict).api | default dict).egress | default dict).enabled }}
 Outbound traffic of the internal Dependency-Track pods is restricted
 (dependencyTrack.networkPolicy.api.egress.enabled): the API pods may connect only to DNS, their

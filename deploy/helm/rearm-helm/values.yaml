@@ -664,6 +664,22 @@ dependencyTrack:
   #               and keys.
   create_secret_in_chart: generated   # generated, plaintext, sealed, none
   sealed_secrets_scope: namespace-wide # namespace-wide, cluster-wide, strict
+  # The address families of every instance, API server and database together:
+  #   IPv4 - both listen on IPv4 addresses only, and the API server connects
+  #          out over IPv4 only. Every pod also has an IPv6 link-local address
+  #          that Kubernetes does not list, and on some network plugins IPv6
+  #          link-local traffic between pods of a node passes every
+  #          NetworkPolicy, those of an instance included.
+  #   any  - both use every address family the pod has. Set it on a cluster
+  #          whose Services or pods have IPv6 addresses only, or first: with
+  #          IPv4 the API pod stays in Init:0/1 there, because its init
+  #          container cannot reach the database, and the instance never
+  #          becomes ready.
+  # With IPv4 the chart owns -Djava.net.preferIPv4Stack=true: it appends the
+  # flag to an EXTRA_JAVA_OPTIONS entry of apiServer.extraEnv, which must be
+  # a plain value, and refuses any extraEnv value that names the property.
+  # Changing ipFamily restarts both pods of every instance once.
+  ipFamily: IPv4                      # IPv4, any
   apiServer:
     # Upstream recommends about 2 GB of memory and 4 cores for the API
     # server (at least 1 GB and 2 cores) and 4 GB or more for its database.
@@ -680,6 +696,7 @@ dependencyTrack:
     # Extra env entries of the API server, appended after the chart's (a
     # later entry wins), e.g. DT_FILE_STORAGE_PROVIDER=s3 and the
     # DT_FILE_STORAGE_S3_* variables with fileStorage.type: emptyDir.
+    # EXTRA_JAVA_OPTIONS: see ipFamily.
     extraEnv: []
   postgres:
     storage: 10Gi
