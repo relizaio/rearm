@@ -48,7 +48,7 @@ Exports the merged SBOM for the release. Options:
 | Option | Description |
 |---|---|
 | **SBOM Configuration** | Which merged SBOM variant to export (`SBOM`, `TEST`, `BUILD_TIME`, etc.) |
-| **Structure** | `FLAT` or `HIERARCHICAL`. In a JSON export with `FLAT` (the default), every component is listed at the top level of `components`: a component that an SBOM nested inside another is listed right after it, and the `dependencies` graph names it under the component that held it. The release's own parts stay under the release in `metadata.component`. `HIERARCHICAL` lists each SBOM's components under that SBOM's root. A CSV or Excel export does not list nested components. |
+| **Structure** | `FLAT` or `HIERARCHICAL`. With `FLAT` (the default), every component is listed at the top level of `components`: a component that an SBOM nested inside another is listed right after it, the `dependencies` graph names it under the component that held it, and that component's property `reliza:export:containmentDependsOn` lists the names ReARM added to the graph this way (see [Flat structure and the links ReARM adds](#flat-structure-and-the-links-rearm-adds)). The aggregate SBOM on TEA and the SBOM of a regulatory package follow the same rule. The release's own parts stay under the release in `metadata.component`. `HIERARCHICAL` lists each SBOM's components under that SBOM's root (see the same section for a component two SBOMs list). A CSV or Excel export lists every component at every depth, whatever the structure, with a seventh column `contained in` (see [CSV and Excel columns](#csv-and-excel-columns)). When two SBOMs list the same component, the components nested only in the copy that is folded away are not carried over. |
 | **Top-level only** | Strip transitive dependencies, keep direct dependencies only |
 | **Ignore Dev** | Exclude development dependencies |
 | **Exclude coverage types** | Exclude artifacts tagged as Dev, Test, or Build-Time coverage |
@@ -63,6 +63,24 @@ In a CSV export, a cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage
 When a document is produced for a channel rather than by hand, the same choices (structure, dependency depth, coverage, support and internal metadata) are stored once as a named SBOM profile: the Transparency Exchange API publishes one aggregated SBOM per SBOM profile its TEA publishing settings name (see [SBOM profiles](../tea/#sbom-profiles)), and a [regulatory package](./regulatory-packages)'s SBOM part is generated with the SBOM profile its package settings name.
 
 Click **Export** to download the file.
+
+### Flat structure and the links ReARM adds
+
+With `FLAT`, ReARM moves each nested component to the top level and, where the uploaded graph did not already say so, adds its `bom-ref` to the `dependsOn` of the component that held it. CycloneDX allows no properties on a dependency entry, so the added names are recorded on the holding component, in the property `reliza:export:containmentDependsOn`. Its value is a JSON array of strings, one per added `bom-ref`, in the order they were added, for example `["pkg:npm/b@2.0.0","my component, \"v2\""]` (that is the property's value after the SBOM's own JSON is read). To read it, parse the value as JSON; compare each string exactly, character for character, with the values in `dependsOn`. A `dependsOn` value of that component that the array does not hold came from the uploaded SBOMs or from the merge (see `reliza:export:dependenciesInferred`). A value that does not parse as an array of strings is not a ReARM record. A component ReARM added nothing under has no such property, and a hierarchical export, TEA aggregate or package SBOM never has one.
+
+ReARM writes this property only in the SBOMs it makes with structure `FLAT`: the JSON export, the aggregate SBOM it publishes on TEA and the SBOM of a regulatory package. Before it makes them, it removes every copy an uploaded SBOM carries, whatever the structure and the export options. So a copy is ReARM's wherever you get one of these documents: from the export, from TEA, inside the package zip, or from the download of the stored aggregate or package SBOM, processed or raw. The processed download of an SBOM uploaded to a release removes the property as well. The raw download of an uploaded SBOM serves the file as it was uploaded (see [The raw download is never affected](#the-raw-download-is-never-affected)), and a raw artifact published on TEA beside the aggregate is the supplier's file, so a copy in either of those came from the supplier and is not ReARM's record. An aggregate SBOM or a package SBOM that ReARM made before it wrote this property was made without that removal, so a copy in it came from an uploaded SBOM.
+
+Under `HIERARCHICAL`, a component that two SBOMs list with the same `bom-ref` is shown once, under the root of the SBOM ReARM merges first; the order is not a setting. A component they list with different `bom-ref`s is shown under each SBOM's root. Choose `FLAT` when every component must be found at the top level.
+
+### CSV and Excel columns
+
+A CSV or Excel export has seven columns: `name`, `group`, `version`, `purl`, `author`, `license`, `contained in`. It has one row per component at every depth, in document order (each component, then the components it holds), and lists each component once: a nested copy of a component that is already listed (by its `bom-ref`) adds no row. The release's own parts in `metadata.component` are not rows.
+
+The `contained in` cell names the components that hold the row's component, and is empty only for a component at the top level. Each holder is named by its `purl`; without one, by its `name`, followed by `@` and its `version` when it has one; without a name, by its `bom-ref`; and otherwise `(unnamed)`. Each of these is used only when it is a non-empty text. When a component is nested under several holders, the first is its own holder, then the holders of its later copies, each named once. In each name, a `\` is written `\\` and then a `;` is written `\;`; the names are then joined with `; ` (a semicolon and one space). In a CSV export, the rules for every cell then apply to the whole cell (the leading `'` and the quoting above).
+
+To read the cell back, undo the CSV quoting and the leading `'` as for any cell, then read it from left to right: a `\` followed by any character gives that character; a `;` without a `\` before it ends a name, and the one space after it is skipped; the end of the cell ends the last name. Examples: holders `pkg:npm/a@1` and `pkg:npm/b@2` give `pkg:npm/a@1; pkg:npm/b@2`; one holder named `x;y` with version `1` gives `x\;y@1`; one holder named `c:\tmp` gives `c:\\tmp`; one holder named `x\` gives `x\\`.
+
+Several holders are joined with `; `. As for every cell, a spreadsheet that splits a CSV on `;` gives a holder after the first one no leading `'`, so a holder name that starts with `=` can then be read as a formula: open the file through the text import with the comma delimiter.
 
 ### Component releases without an SBOM
 
@@ -423,7 +441,8 @@ merge counts `reliza:export:devComponentsExcluded`, `reliza:export:excludedScope
 `reliza:export:devClassifiedIncluded`, which count the components classified Dev that were left out
 of, or listed in, the document, and `reliza:export:devClassificationUnavailable`, which says that
 ReARM could not read or apply those classifications for it. On nodes: `reliza:export:dependenciesInferred` (on a node, the
-components the merge linked under it), `reliza:export:foldedRoot` (uploaded roots folded into a
+components the merge linked under it), `reliza:export:containmentDependsOn` (on a component, the dependencies the
+flat structure added under it, see [Flat structure and the links ReARM adds](#flat-structure-and-the-links-rearm-adds)), `reliza:export:foldedRoot` (uploaded roots folded into a
 release's own node), `reliza:license:dropped` (licence expressions the merge dropped in favour of
 the licence kept) and the release's displayed version (`reliza:displayedVersion`). They describe the
 document you hold, so they stay with either setting.
