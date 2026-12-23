@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 //
 // System Settings, Internal Dependency-Track: hidden without an instance, what a quarantined or failing instance
-// says, which actions it offers, and how long the page keeps reading.
+// says, which actions it offers, how long the page keeps
+// reading, and where the license policy stands.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 
@@ -27,7 +28,12 @@ const INSTRUCTION = 'Reset the instance as described in the deployment guide (th
 const RESET_TEXT = 'ReARM forgets its credentials for this instance and bootstraps it again. Unless the instance\'s database was '
     + 'deleted first, the instance will be refused.'
 
+// A backend without the license policy: every test but the ones about the policy block runs against it.
+const NO_SUCH_FIELD = Object.assign(new Error('Validation error (FieldUndefined@[internalDtrackLicensePolicy]) : Field '
+    + '\'internalDtrackLicensePolicy\' in type \'Query\' is undefined'), { errors: [{ message: 'Validation error', extensions: { classification: 'ValidationError' } }] })
+
 let served: any
+let servePolicy: () => any
 const mounted: VueWrapper[] = []
 async function mountSection (instances: any) {
     served = instances
@@ -37,15 +43,18 @@ async function mountSection (instances: any) {
     return w
 }
 const byId = (w: VueWrapper, id: string) => w.find(`[data-testid="${id}"]`)
+const listReads = () => query.mock.calls.filter(c => c[0].query.definitions[0].name.value === 'internalDependencyTrackInstances').length
 const sent = () => mutate.mock.calls.map(c => [c[0].mutation.definitions[0].name.value, c[0].variables])
 
 beforeEach(() => {
     vi.useFakeTimers()
+    servePolicy = () => { throw NO_SUCH_FIELD }
     query.mockImplementation(async (o: any) => {
         if (o.query.definitions[0].name.value === 'internalDependencyTrackInstances') {
             if (served instanceof Error) throw served
             return { data: { internalDependencyTrackInstances: served } }
         }
+        if (o.query.definitions[0].name.value === 'internalDtrackLicensePolicy') return servePolicy()
         return { data: { getSystemInfoIsSet: {}, license: null } }
     })
     mutate.mockResolvedValue({ data: {} })
@@ -168,16 +177,16 @@ describe('reading again', () => {
         ['an action is pending', { ...READY, requestedAction: 'RETRY' }]
     ])('every 10 seconds while %s, and no longer', async (_name, instance) => {
         await mountSection([READY, { ...instance, name: 'second' }])
-        expect(query).toHaveBeenCalledTimes(1)
+        expect(listReads()).toBe(1)
         await vi.advanceTimersByTimeAsync(9_999)
-        expect(query).toHaveBeenCalledTimes(1)
+        expect(listReads()).toBe(1)
         await vi.advanceTimersByTimeAsync(1)
-        expect(query).toHaveBeenCalledTimes(2)
+        expect(listReads()).toBe(2)
         served = [READY]
         await vi.advanceTimersByTimeAsync(10_000)
-        expect(query).toHaveBeenCalledTimes(3)
+        expect(listReads()).toBe(3)
         await vi.advanceTimersByTimeAsync(60_000)
-        expect(query).toHaveBeenCalledTimes(3)
+        expect(listReads()).toBe(3)
     })
 
     it('keeps the rows and keeps reading when one read fails', async () => {
@@ -196,6 +205,45 @@ describe('reading again', () => {
         const w = await mountSection([{ ...READY, state: 'PENDING' }])
         w.unmount()
         await vi.advanceTimersByTimeAsync(30_000)
-        expect(query).toHaveBeenCalledTimes(1)
+        expect(listReads()).toBe(1)
+    })
+})
+
+describe('the license policy of an instance', () => {
+    const POLICY = { instanceName: 'default', revision: null, policy: null, lastError: null, attempts: 0, nextAttemptAt: null, leftoverLicenses: 0 }
+
+    it('UI-17: a backend without the schema shows the list as before, no policy block and no error', async () => {
+        const w = await mountSection([READY])
+        expect(byId(w, 'internal-dtrack-default').text()).toContain('READY')
+        expect(w.findAll('button').map(b => b.text())).toEqual(['Re-analyze', 'Reset'])
+        expect(w.text()).not.toContain('License policy')
+        expect(w.find('.text-danger').exists()).toBe(false)
+        expect(console.error).not.toHaveBeenCalled()
+        expect(fire).not.toHaveBeenCalled()
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(query).toHaveBeenCalledTimes(2)
+    })
+
+    it('is asked for by name and shown for each configured instance only', async () => {
+        servePolicy = () => ({ data: { internalDtrackLicensePolicy: POLICY } })
+        const w = await mountSection([READY, { ...QUARANTINED, name: 'gone', configPresence: 'ABSENT', uri: null }])
+        expect(byId(w, 'internal-dtrack-default').text()).toContain('License policy')
+        expect(byId(w, 'internal-dtrack-gone').text()).not.toContain('License policy')
+        const asked = query.mock.calls.map(c => c[0].variables).filter(Boolean)
+        expect(asked).toEqual([{ name: 'default' }])
+    })
+
+    it('is read again when the state of the instance changes', async () => {
+        const policy = (syncState: string) => ({ data: { internalDtrackLicensePolicy: { ...POLICY, revision: 0,
+            policy: { status: 'ACTIVE', unlistedLicenses: 'IGNORE', entries: [], syncState, appliedAt: null } } } })
+        servePolicy = () => policy('IN_EFFECT')
+        const w = await mountSection([READY])
+        expect(byId(w, 'license-policy-state').text()).toContain('IN_EFFECT')
+        fire.mockResolvedValue({ isConfirmed: true })
+        served = [{ ...READY, state: 'PENDING' }]
+        servePolicy = () => policy('INSTANCE_NOT_READY')
+        await byId(w, 'reset').trigger('click')
+        await flushPromises()
+        expect(byId(w, 'license-policy-state').text()).toContain('INSTANCE_NOT_READY')
     })
 })

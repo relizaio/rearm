@@ -153,6 +153,14 @@
                                                 <n-tag v-if="dtrackStatus.dtrackRelease" size="small" :bordered="false" type="info">{{ dtrackStatus.dtrackRelease }}</n-tag>
                                             </div>
                                             <div v-else class="instance-name instance-name-wrap">Internal Dependency-Track is not ready. Scanning starts when it is.</div>
+                                            <div v-if="licensePolicy !== undefined" class="muted-12" data-testid="dtrack-license-policy">
+                                                {{ policySummary(licensePolicy) }}
+                                                <template v-if="licensePolicy?.status === 'ACTIVE'">
+                                                    {{ syncStateText(licensePolicy) }}
+                                                    <n-button text type="primary" size="tiny" data-testid="view-license-policy" @click="showLicensePolicy = true">View</n-button>
+                                                    <LicensePolicyView v-model:show="showLicensePolicy" :policy="licensePolicy" />
+                                                </template>
+                                            </div>
                                         </div>
                                         <div v-if="dtrackUsable && isOrgAdmin" class="instance-actions">
                                             <n-icon class="instance-icon" size="20" title="Synchronize D-Track Projects" @click="syncDtrackProjects"><Refresh /></n-icon>
@@ -907,6 +915,8 @@ import commonFunctions from '../utils/commonFunctions'
 import { extractError, isConflictError, webhookAuthOptions } from '../utils/notificationsCommon'
 import { loadWithSchemaDriftFallback } from '../utils/graphqlDriftFallback'
 import { DEPENDENCY_TRACK_STATUS_QUERY, deleteDtrackText, type DependencyTrackStatus } from '../utils/internalDtrack'
+import { DEPENDENCY_TRACK_LICENSE_POLICY_QUERY, policySummary, syncStateText, type LicensePolicy } from '../utils/licensePolicy'
+import LicensePolicyView from './LicensePolicyView.vue'
 import WebhooksOfOrg from './WebhooksOfOrg.vue'
 import OrgGlobalPrValidationRules from './OrgGlobalPrValidationRules.vue'
 import SubscriptionsOfOrg from './SubscriptionsOfOrg.vue'
@@ -2450,6 +2460,7 @@ async function forceReuploadDtrack() {
 async function loadConfiguredIntegrations(useCache: boolean) {
     const cachePolicy: FetchPolicy = useCache ? 'cache-first' : 'network-only'
     await loadDtrackStatus()
+    void loadLicensePolicy()
     try {
         const resp = await graphqlClient.query({
             query: gql`
@@ -2483,6 +2494,27 @@ async function loadDtrackStatus() {
     } catch (err) {
         console.error(err)
         dtrackStatus.value = undefined
+    }
+}
+
+// The license policy of the internal Dependency-Track that serves the organization: null when none is set, undefined
+// while it is not known. A backend that does not have it yet refuses the query, and the card then says nothing.
+const licensePolicy: Ref<LicensePolicy | null | undefined> = ref()
+const showLicensePolicy = ref(false)
+
+async function loadLicensePolicy() {
+    licensePolicy.value = undefined
+    if (dtrackStatus.value?.mode !== 'INTERNAL') return
+    const org = orguuid.value
+    try {
+        const resp = await graphqlClient.query<{ dependencyTrackLicensePolicy: LicensePolicy | null }>({
+            query: DEPENDENCY_TRACK_LICENSE_POLICY_QUERY,
+            variables: { org },
+            fetchPolicy: 'network-only'
+        })
+        if (org === orguuid.value) licensePolicy.value = resp.data?.dependencyTrackLicensePolicy
+    } catch (err) {
+        console.error(err)
     }
 }
 

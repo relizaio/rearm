@@ -5,6 +5,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 
+// A virtual list draws only the rows that fit its height, and nothing has a height here.
+vi.hoisted(() => {
+    globalThis.ResizeObserver = class {
+        constructor (private readonly changed: (entries: any[]) => void) {}
+        observe (target: Element) { this.changed([{ target, contentRect: { height: target.classList.contains('v-vl') ? 400 : 40, width: 600 } }]) }
+        unobserve () { /* nothing is kept */ }
+        disconnect () { /* nothing is kept */ }
+    } as any
+})
+
 const query = vi.fn()
 const mutate = vi.fn()
 const fire = vi.fn()
@@ -37,6 +47,7 @@ const DELETE = '[title="Delete Dependency-Track integration"]'
 const operation = (o: any) => (o.query ?? o.mutation).definitions[0].name.value
 const mutationsSent = () => mutate.mock.calls.map(c => operation(c[0]))
 let status: any
+let policy: any
 
 const mounted: VueWrapper[] = []
 async function mountCard (served: any, props: Record<string, any> = {}) {
@@ -52,11 +63,15 @@ async function mountCard (served: any, props: Record<string, any> = {}) {
 }
 
 beforeEach(() => {
+    policy = null
     query.mockImplementation(async (o: any) => {
         switch (operation(o)) {
         case 'dependencyTrackStatus':
             if (status instanceof Error) throw status
             return { data: { dependencyTrackStatus: status } }
+        case 'dependencyTrackLicensePolicy':
+            if (policy instanceof Error) throw policy
+            return { data: { dependencyTrackLicensePolicy: policy } }
         case 'configuredBaseIntegrations':
             return { data: { configuredBaseIntegrations: status?.mode === 'NONE' ? [] : ['DEPENDENCYTRACK'] } }
         default: return { data: {} }
@@ -126,6 +141,81 @@ describe('the Dependency-Track card by routing answer', () => {
         expect(card().text()).toContain(USE_EXTERNAL)
         expect(card().find('.pill').text()).toBe('Not ready')
         for (const icon of [SYNC, REUPLOAD, DELETE]) expect(card().find(icon).exists()).toBe(false)
+    })
+})
+
+describe('the license policy line of the internal instance (UI-15)', () => {
+    const LINE = '[data-testid="dtrack-license-policy"]'
+    const VIEW = '[data-testid="view-license-policy"]'
+    const ACTIVE = { status: 'ACTIVE', unlistedLicenses: 'IGNORE', syncState: 'IN_EFFECT', appliedAt: null, entries: [
+        { kind: 'SPDX', value: 'GPL-3.0-only', disposition: 'DENIED' },
+        { kind: 'NAME', value: '<img src=x onerror=alert(1)>', disposition: 'DENIED' },
+        { kind: 'SPDX', value: 'MIT', disposition: 'ALLOWED' }] }
+    const policyReads = () => query.mock.calls.filter(c => operation(c[0]) === 'dependencyTrackLicensePolicy').map(c => c[0].variables)
+    async function line (served: any) {
+        policy = served
+        return (await mountCard(INTERNAL)).card().find(LINE)
+    }
+
+    it.each([
+        ['none stored', null, 'License policy: none. License violations are not reported.'],
+        ['INACTIVE', { ...ACTIVE, status: 'INACTIVE' }, 'License policy: not enforced.']
+    ])('%s: one sentence and nothing to view', async (_name, served, text) => {
+        const l = await line(served)
+        expect(l.text()).toBe(text)
+        expect(l.find(VIEW).exists()).toBe(false)
+        expect(policyReads()).toEqual([{ org: ORG }])
+    })
+
+    it.each([
+        ['IGNORE, in effect', {}, 'License policy: 2 denied, 1 allowed. In effect. View'],
+        ['FLAG, pending', { unlistedLicenses: 'FLAG', syncState: 'PENDING' },
+            'License policy: 2 denied, 1 allowed, everything else is reported. Saved. It is applied within a minute. View']
+    ])('ACTIVE, %s: the counts, the state and View', async (_name, change, text) => {
+        expect((await line({ ...ACTIVE, ...change })).text().replace(/\s+/g, ' ')).toBe(text)
+    })
+
+    it('is shown to a member who may change nothing, and while the instance is not ready', async () => {
+        policy = { ...ACTIVE, syncState: 'INSTANCE_NOT_READY' }
+        const { card } = await mountCard(INTERNAL_NOT_READY, { isOrgAdmin: false, isWritable: false })
+        expect(card().find(LINE).text()).toContain('The internal Dependency-Track is not ready. The policy is applied when it is.')
+    })
+
+    it('UI-15, UI-16: View lists rule and entries as text, with no control that edits', async () => {
+        const l = await line({ ...ACTIVE, unlistedLicenses: 'FLAG' })
+        await l.find(VIEW).trigger('click')
+        await flushPromises()
+        const modal = document.body.querySelector('[data-testid="license-policy-view"]')!
+        for (const text of ['GPL-3.0-only', '<img src=x onerror=alert(1)>', 'MIT', 'Denied', 'Allowed',
+            'Licenses that are not on the list, and components without license information, are reported as violations.',
+            'The license policy is set by the administrators of this ReARM installation. To accept a violation for a release, a branch, a '
+            + 'component or the organization, use its analysis; to ignore packages by name, use the violation ignore patterns in the organization settings.']) {
+            expect(modal.textContent).toContain(text)
+        }
+        expect(modal.querySelector('img')).toBeNull()
+        expect(modal.querySelectorAll('button, .n-select, .n-radio, textarea')).toHaveLength(0)
+        expect([...modal.querySelectorAll('input')].map(i => i.placeholder)).toEqual(['Filter licenses'])
+        expect(mutate).not.toHaveBeenCalled()
+    })
+
+    it.each([['EXTERNAL', EXTERNAL], ['EXTERNAL beside an internal instance', { ...EXTERNAL, internalState: 'READY' }], ['no Dependency-Track', NONE],
+        ['a status that cannot be read', new Error('down')]])(
+        '%s: not asked for and not shown', async (_name, served) => {
+            policy = ACTIVE
+            const { card } = await mountCard(served)
+            expect(policyReads()).toEqual([])
+            expect(card().find(LINE).exists()).toBe(false)
+        })
+
+    it('UI-17: a refused query, as by a backend without the schema, shows no line, no error and the card as before', async () => {
+        policy = Object.assign(new Error('Validation error'), { errors: [{ message: 'Validation error', extensions: { classification: 'ValidationError' } }] })
+        const { card } = await mountCard(INTERNAL)
+        expect(policyReads()).toHaveLength(1)
+        expect(card().find(LINE).exists()).toBe(false)
+        expect(card().text()).toContain('Internal Dependency-Track (managed by ReARM)')
+        expect(card().find(SYNC).exists()).toBe(true)
+        expect(notify).not.toHaveBeenCalled()
+        expect(fire).not.toHaveBeenCalled()
     })
 })
 
