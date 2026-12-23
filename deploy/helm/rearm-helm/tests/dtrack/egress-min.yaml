@@ -1,0 +1,9 @@
+# Render checks: the egress switch alone.
+dependencyTrack:
+  networkPolicy:
+    api:
+      egress:
+        enabled: true
+  instances:
+    - name: default
+      enabled: true

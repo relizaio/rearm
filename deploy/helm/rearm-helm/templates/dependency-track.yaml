@@ -5,17 +5,27 @@ and the full description in templates/_dependency-track.tpl; Secrets in
 templates/dependency-track-secrets.yaml). Renders nothing without an
 enabled entry.
 
-The two NetworkPolicies are rendered whenever their instance is, whatever
+The two ingress NetworkPolicies are rendered whenever their instance is, whatever
 networkPolicy.enabled says, and have no switch of their own: a new instance
 accepts Dependency-Track's default admin account until the ReARM backend has
 taken it over, and before and after that the API policy is what keeps every
 pod but the backend away from the API. They carry policyTypes Ingress alone.
 Port 9000 (management, health) is in no rule: the kubelet's probes come from
 the node, which a NetworkPolicy does not shut out.
+
+With dependencyTrack.networkPolicy.api.egress.enabled (default false) each
+instance gets two more policies, which carry policyTypes Egress alone. The API
+pod may then connect only to DNS, its own database pod, public addresses and
+the rules of api.egress.extraEgress; the database pod, which opens no
+connection of its own and whose superuser the API pod can act as, only to the
+rules of postgres.egress.extraEgress. The backend's calls and the kubelet's
+probes are connections into the pods, so no egress rule names them.
 */ -}}
 {{- $dt := .Values.dependencyTrack | default dict }}
 {{- $images := $dt.images | default dict }}
 {{- $np := $dt.networkPolicy | default dict }}
+{{- $eg := ($np.api | default dict).egress | default dict }}
+{{- $pgEg := ($np.postgres | default dict).egress | default dict }}
 {{- range $inst := (include "rearm.dtrack.instances" . | fromJson).instances }}
 {{- $n := $inst.name }}
 {{- $base := printf "%s-dtrack-%s" $.Release.Name $n }}
@@ -362,4 +372,55 @@ spec:
     {{- with ($np.postgres | default dict).extraIngress }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
+{{- if $eg.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $base }}-api-egress
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "rearm.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "rearm.dtrack.podLabels" (dict "ctx" $ "name" $n "role" "api") | nindent 6 }}
+  policyTypes:
+    - Egress
+  egress:
+    {{- include "rearm.networkPolicy.egressDnsRule" (dict "eg" $eg) | nindent 4 }}
+    # The instance's own database pod (main container and init container).
+    - to:
+        {{- include "rearm.networkPolicy.peer" (dict "ctx" $ "labels" (dict "name" "rearm-dtrack-postgres" "dtrack-instance" $n)) | nindent 8 }}
+      ports:
+        - port: 5432
+          protocol: TCP
+    {{- with include "rearm.networkPolicy.egressPublicRule" (dict "eg" $eg) }}
+    {{- . | nindent 4 }}
+    {{- end }}
+    {{- with $eg.extraEgress }}
+    # dependencyTrack.networkPolicy.api.egress.extraEgress
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $base }}-postgres-egress
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "rearm.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "rearm.dtrack.podLabels" (dict "ctx" $ "name" $n "role" "postgres") | nindent 6 }}
+  policyTypes:
+    - Egress
+  {{- with $pgEg.extraEgress }}
+  egress:
+    {{- toYaml . | nindent 4 }}
+  {{- else }}
+  egress: []
+  {{- end }}
+{{- end }}
 {{- end }}

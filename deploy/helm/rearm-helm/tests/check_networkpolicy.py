@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """TPF-90, TPF-179: checks a rendered chart (helm template output, file argument or stdin).
 
-Every NetworkPolicy is ingress-only, except <release>-rebom-backend-egress,
-which is egress-only (TPF-179): an ipBlock of it that admits a public
+Every NetworkPolicy is ingress-only, except those whose name ends in -egress
+(the rebom pod's and the internal Dependency-Track pods'), which are
+egress-only (TPF-179): an ipBlock of one that admits a public
 sample address admits none of the non-public samples below, and every rule
 names peers or ports. Each podSelector selects exactly one pod
 template (the namespace default-deny and the Pro backups policy excepted: the
@@ -71,7 +72,7 @@ def fail(msg):
 print('policies: %d: %s' % (len(pols), ', '.join(p['metadata']['name'] for p in pols)))
 for p in pols:
     name, spec = p['metadata']['name'], p['spec']
-    egress = name.endswith('-rebom-backend-egress')
+    egress = name.endswith('-egress')
     want = ['Egress'] if egress else ['Ingress']
     if spec.get('policyTypes') != want:
         fail('%s: policyTypes %s, expected %s' % (name, spec.get('policyTypes'), want))

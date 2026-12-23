@@ -1,0 +1,26 @@
+# Render checks: every key of the two egress blocks set.
+dependencyTrack:
+  networkPolicy:
+    api:
+      egress:
+        enabled: true
+        dns:
+          to:
+            - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+              podSelector: { matchLabels: { k8s-app: kube-dns } }
+          ports: [53, 5353]
+        public:
+          ipFamilies: [IPv4, IPv6]
+          ports: [443]
+          extraExcept: [ 11.0.0.0/8, "2001:db8:42::/48" ]
+        extraEgress:
+          - to: [ { ipBlock: { cidr: 10.20.0.15/32 } } ]
+            ports: [ { port: 443, protocol: TCP } ]
+    postgres:
+      egress:
+        extraEgress:
+          - to: [ { ipBlock: { cidr: 10.20.0.16/32 } } ]
+            ports: [ { port: 9000, protocol: TCP } ]
+  instances:
+    - name: default
+      enabled: true

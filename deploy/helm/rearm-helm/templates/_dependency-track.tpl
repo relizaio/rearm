@@ -5,7 +5,8 @@ Each enabled entry of dependencyTrack.instances runs one Dependency-Track 5
 API server (no frontend, no ingress) with its own PostgreSQL, two Secrets
 (database credentials and the key-encryption key), a file storage volume and
 two ingress NetworkPolicies: the API admits only the ReARM backend pods on
-8080, the database only the API pod of the same instance on 5432. The
+8080, the database only the API pod of the same instance on 5432; and, when
+networkPolicy.api.egress.enabled says so, two egress NetworkPolicies. The
 templates are templates/dependency-track.yaml and
 templates/dependency-track-secrets.yaml; the backend learns the instances
 through rearm.dtrack.backendEnv, included in templates/backend-deployment.yaml.
@@ -26,7 +27,8 @@ dependencyTrack.instances, in list order, each a dict with name, secrets and
 apiServer, postgres and fileStorage merged over the dependencyTrack defaults.
 Validates every entry (enabled or not: a name, unique, of the right form)
 and, for the enabled ones, the release-dependent name length, the file
-storage type, the secret mode and its values and the extraIngress rules.
+storage type, the secret mode and its values, the extraIngress rules and the
+egress blocks.
 Fails the render with a message naming the entry otherwise.
 Call: (include "rearm.dtrack.instances" . | fromJson).instances
 */ -}}
@@ -127,6 +129,39 @@ Call: (include "rearm.dtrack.instances" . | fromJson).instances
 {{- if or (not (kindIs "map" $r)) (not (and (kindIs "map" $r) $r.from)) -}}
 {{- fail (printf "dependencyTrack.networkPolicy.%s.extraIngress[%d] has no from: a rule without peers admits every source. Name the pods, namespaces or address blocks it is for." $k $j) -}}
 {{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $egPath := "dependencyTrack.networkPolicy.api.egress" -}}
+{{- $egRaw := ($np.api | default dict).egress -}}
+{{- if not (or (kindIs "invalid" $egRaw) (kindIs "map" $egRaw)) -}}
+{{- fail (printf "%s must be a map (enabled, dns, public, extraEgress)" $egPath) -}}
+{{- end -}}
+{{- $eg := $egRaw | default dict -}}
+{{- if not (or (kindIs "invalid" $eg.enabled) (kindIs "bool" $eg.enabled)) -}}
+{{- fail (printf "%s.enabled must be true or false, not %q" $egPath (toString $eg.enabled)) -}}
+{{- end -}}
+{{- if $eg.enabled -}}
+{{- include "rearm.networkPolicy.egressCheck" (dict "eg" $eg "path" $egPath) -}}
+{{- $pgPath := "dependencyTrack.networkPolicy.postgres.egress" -}}
+{{- $pgRaw := ($np.postgres | default dict).egress -}}
+{{- if not (or (kindIs "invalid" $pgRaw) (kindIs "map" $pgRaw)) -}}
+{{- fail (printf "%s must be a map (extraEgress)" $pgPath) -}}
+{{- end -}}
+{{- $pgRules := ($pgRaw | default dict).extraEgress -}}
+{{- include "rearm.networkPolicy.egressCheck" (dict "eg" (dict "extraEgress" $pgRules) "path" $pgPath) -}}
+{{- range $k, $rules := dict "api" $eg.extraEgress "postgres" $pgRules -}}
+{{- range $i, $rule := $rules -}}
+{{- range $peer := $rule.to -}}
+{{- $block := ternary $peer dict (kindIs "map" $peer) | dig "ipBlock" dict | default dict -}}
+{{- if and (kindIs "map" $block) (has (toString $block.cidr) (list "0.0.0.0/0" "::/0")) (not $block.except) -}}
+{{- $hint := ternary " Public addresses are already allowed by the public rule (public.ipFamilies, public.ports): see README.md, \"Outbound traffic\"." "" (eq $k "api") -}}
+{{- fail (printf "dependencyTrack.networkPolicy.%s.egress.extraEgress[%d] names %s without except: that is every address, private ranges and the cloud metadata address included, and it undoes the policy. Name the addresses the rule is for.%s" $k $i (toString $block.cidr) $hint) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if and ($dt.trivy | default dict).existingSecret (not $eg.extraEgress) -}}
+{{- fail (printf "%s.enabled with dependencyTrack.trivy.existingSecret: the chart cannot read the Trivy URL from the Secret, so the policy would cut the instances off from a Trivy server on a private or in-cluster address, and findings that only Trivy reports would stop without an error in ReARM. Add a rule for the Trivy server to %s.extraEgress, for example: - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: trivy}}, podSelector: {matchLabels: {app.kubernetes.io/name: trivy}}}] with ports: [{port: 4954, protocol: TCP}] (the port the pod listens on, not the Service's), or - to: [{ipBlock: {cidr: 10.20.0.15/32}}] with ports: [{port: 443, protocol: TCP}]. A server on a public address is already reachable through the public rule, provided public.ports is empty or holds its port and public.ipFamilies holds its address family; the rule is then needed for this check alone, and one current address of the server as a /32 (IPv6: /128) with its port is enough, also when that address changes later. Never write 0.0.0.0/0 or ::/0 in extraEgress." $egPath $egPath) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
