@@ -3,6 +3,7 @@
 // server withheld (sourceRedacted). Every string is plain text; the component renders it as text.
 
 import { GATE_RULE_LABELS } from '@/graphql/safetyContext'
+import { documentInstantText } from '@/utils/fdaLabels'
 
 /** The server's completeness reasons, in the order the banners are shown. */
 export const INCOMPLETE_REASONS = ['HIDDEN_RELEASES', 'CONSTITUENT_CAP', 'INVENTORY_PENDING', 'INVENTORY_NOT_ANALYSABLE', 'READ_CAP'] as const
@@ -65,25 +66,48 @@ export const OWN_RELEASE_TEXT = 'This release'
 export const UNRANKED_SCHEME_TEXT = 'unranked scheme'
 // The stored key of a custom scheme: "CUSTOM:" plus its name, as the safety context import writes it.
 export const CUSTOM_SCHEME_PREFIX = 'CUSTOM:'
+/** The wording of levels that have no rank in their scheme: alone, and after a ranked level. */
+export const CANNOT_BE_RANKED_TEXT = 'cannot be ranked'
+export const ALSO_CANNOT_BE_RANKED_TEXT = '; also cannot be ranked: '
 
-/** One line of the summary card for one SafetyLevelSummary entry. */
-export function summaryLine (s: any): string {
+/** Mirrors the backend IssuerClass. */
+export type IssuerClass = 'SELF' | 'VENDOR' | 'THIRD_PARTY'
+/** The label of each issuer class, as the docs name them. */
+export const ISSUER_CLASS_LABELS: Record<IssuerClass, string> = { SELF: 'Self', VENDOR: 'Vendor', THIRD_PARTY: 'Third party' }
+
+/** The label of an issuer class; a value this UI does not know is shown as it is, a missing one as ''. */
+export function issuerClassLabel (v: string | null | undefined): string {
+    if (v == null) return ''
+    return Object.prototype.hasOwnProperty.call(ISSUER_CLASS_LABELS, v) ? ISSUER_CLASS_LABELS[v as IssuerClass] : v
+}
+
+/** One line of the summary card for one SafetyLevelSummary entry. On a release that is not a product
+ *  (productView false) the ranked form leaves out the release count, which is always 1 there. */
+export function summaryLine (s: any, productView: boolean = true): string {
     const unranked: string[] = s?.unrankedLevels || []
     if (s?.level == null && String(s?.schemeKey).startsWith(CUSTOM_SCHEME_PREFIX)) {
         return unranked.length
             ? `${s.schemeKey}: ${UNRANKED_SCHEME_TEXT} (${unranked.join(', ')})`
             : `${s.schemeKey}: ${UNRANKED_SCHEME_TEXT}`
     }
-    if (s?.level == null) return `${s?.schemeKey}: cannot be ranked (${unranked.join(', ')})`
+    if (s?.level == null) return `${s?.schemeKey}: ${CANNOT_BE_RANKED_TEXT} (${unranked.join(', ')})`
     const n = s.releaseCount ?? 0
-    let line = `${s.schemeKey}: ${s.level} (${n} ${n === 1 ? 'release' : 'releases'})`
+    let line = productView === false
+        ? `${s.schemeKey}: ${s.level}`
+        : `${s.schemeKey}: ${s.level} (${n} ${n === 1 ? 'release' : 'releases'})`
     if (s.fromCarriedOnly) line += ' - carried from a previous package version'
-    if (unranked.length) line += `; also cannot be ranked: ${unranked.join(', ')}`
+    if (unranked.length) line += ALSO_CANNOT_BE_RANKED_TEXT + unranked.join(', ')
     return line
 }
 
-/** The summary card's text when the summary is empty. */
-export function emptySummaryText (complete: boolean): string {
+/** The summary card's text when the summary is empty; a release that is not a product (productView false) has
+ *  its own texts. */
+export function emptySummaryText (complete: boolean, productView: boolean = true): string {
+    if (productView === false) {
+        return complete
+            ? 'No safety integrity levels apply to this release.'
+            : 'No safety integrity levels are shown, but the levels of this release are incomplete: some may be missing.'
+    }
     return complete
         ? 'No safety integrity levels apply to this product release or its component releases.'
         : 'No safety integrity levels are visible to you.'
@@ -128,32 +152,79 @@ export function shownBanners (v: any): { reason: IncompleteReason, text: string 
     return v.productView === true ? all : all.filter(b => b.reason === 'INVENTORY_NOT_ANALYSABLE')
 }
 
-const LIVE_VIEW_PREFIX = 'Live view, recomputed on every read; a Final FDA premarket package keeps the view of its build in internal/safety-view.json; levels accepted after'
+const LIVE_VIEW_PREFIX = 'Live view, recomputed on every read, not a snapshot: levels accepted after this release was created'
+const LIVE_VIEW_SUFFIX = ' are included. A Final FDA premarket package keeps the view of its build in internal/safety-view.json.'
 
-/** The note under the info box: the tab is recomputed on every read. The date is the UTC calendar date of the
- *  release's creation instant; a missing or unparseable value gives a fixed text, never the raw value. */
+/** The note under the info box: the tab is recomputed on every read. The time is the release's creation instant, in
+ *  UTC to the minute; with a missing or unparseable value the text names no time, never the raw value. */
 export function liveViewText (createdAt: string | null | undefined): string {
-    const t = createdAt ? new Date(createdAt) : null
-    if (t && !Number.isNaN(t.getTime())) return `${LIVE_VIEW_PREFIX} ${t.toISOString().slice(0, 10)} are included.`
-    return `${LIVE_VIEW_PREFIX} this release was created are included.`
+    const at = documentInstantText(createdAt)
+    return LIVE_VIEW_PREFIX + (at ? ` (${at})` : '') + LIVE_VIEW_SUFFIX
 }
 
+/** Follows the count when some packages are counted: a carried level is listed in the table but is not the package's own. */
+export const CARRIED_COUNT_QUALIFIER = 'levels carried from a previous package version are not counted'
 export const NOT_ANALYSABLE_COUNT_QUALIFIER = 'packages listed only in a BOM document that could not be analysed are not counted'
 
 function isCount (x: unknown): x is number {
     return typeof x === 'number' && Number.isFinite(x)
 }
 
-/** The count line after the banners: how many of the view's packages declare no safety level. Null (no line) unless
- *  the server sent both counts and at least one package; the server sends null counts when they cannot be decided. */
+/** The count line after the banners: how many of the view's packages declare no safety level of their own. Null (no
+ *  line) unless the server sent both counts and at least one package; the server sends null counts when they cannot be
+ *  decided. */
 export function undeclaredCountText (v: any): string | null {
     const m = v?.inventoryComponentCount
     const n = v?.undeclaredComponentCount
     if (!isCount(m) || !isCount(n) || m <= 0) return null
-    let text = `${n} of ${m} ${m === 1 ? 'component' : 'components'} ${n === 1 ? 'declares' : 'declare'} no safety level`
+    let text = `${n} of ${m} ${m === 1 ? 'component' : 'components'} ${n === 1
+        ? 'declares no safety level of its own' : 'declare no safety level of their own'}`
+    text += selfCountLabel(v)
+    if (n > 0) text += '; ' + CARRIED_COUNT_QUALIFIER
     if ((v.incompleteReasons || []).includes('INVENTORY_NOT_ANALYSABLE')) text += '; ' + NOT_ANALYSABLE_COUNT_QUALIFIER
     return text
 }
+
+/**
+ * The label after "no safety level of their own" naming the release's own SBOM entries among the n undeclared packages
+ * (k = selfComponentCount, u = selfUndeclaredComponentCount). Empty when no own entry is among the n (u = 0), and
+ * whenever a count is missing, not a finite number or out of range: a label is left out rather than wrong.
+ */
+export function selfCountLabel (v: any): string {
+    const m = v?.inventoryComponentCount
+    const n = v?.undeclaredComponentCount
+    const k = v?.selfComponentCount
+    const u = v?.selfUndeclaredComponentCount
+    if (!isCount(m) || !isCount(n) || !isCount(k) || !isCount(u)) return ''
+    if (k <= 0 || u <= 0 || u > k || u > n || k > m) return ''
+    const product = v.productView === true
+    if (k === 1) return product ? ' (incl. 1 entry for a component release)' : ' (incl. this release)'
+    const whose = product ? 'component releases' : 'this release'
+    return u === k ? ` (incl. ${k} entries for ${whose})` : ` (incl. ${u} of the ${k} entries for ${whose})`
+}
+
+/** The help of each proposal Change value, shown on hover or tap; the tag keeps the raw value. */
+export const LEVEL_CHANGE_HELP: Record<string, string> = {
+    NEW: 'New: no current level of this package was found to compare with.',
+    UNCHANGED: 'Unchanged: the same level as the current one.',
+    UPGRADE: 'Raised: higher than the current level.',
+    DOWNGRADE: 'Lower than the current level: always staged for review; accepting it needs a comment.',
+    UNCOMPARABLE: 'Not comparable with the current level (a custom scheme, unrecognised level text or an ASIL'
+        + ' decomposition): always staged for review; accepting it needs a comment.'
+}
+
+/** The help of a PENDING proposal status, shown on hover or tap. */
+export const PENDING_HELP = 'Pending: waiting for a reviewer to accept or reject it. It does not count on the Safety'
+    + ' Context tab until it is accepted.'
+
+/** The help beside the proposals' Why column title. */
+export const WHY_HELP = 'Why the level was staged for review (held until a reviewer accepts or rejects it) or accepted'
+    + ' automatically. "Staged by the upload\'s import mode" means the upload asked for every level to be reviewed.'
+
+/** SAFE-72: the help beside the note that a level was rejected on an earlier version of the same package. */
+export const REJECTED_OTHER_VERSION_HELP = 'A reviewer rejected this level for an earlier version of the same package,'
+    + ' and that rejection still holds there. It does not change how this version is decided: each package version is'
+    + ' reviewed on its own. Only rejections you can read are counted.'
 
 /** The line under the table when the server holds more rows than it sent; null otherwise. */
 export function showingText (received: number, totalRows: number | null | undefined): string | null {
@@ -181,8 +252,8 @@ export function acceptedDetail (r: any): string {
 
 /** The "Issuer" tooltip of a level raised by an override. */
 export function issuerOverrideTooltip (r: any): string {
-    if (r.sourceRedacted) return `Raised from ${r.issuerClassDerived} by an override (not visible to you)`
-    return `Raised from ${r.issuerClassDerived} by ${r.overrideActorName || 'an override'}`
+    if (r.sourceRedacted) return `Raised from ${issuerClassLabel(r.issuerClassDerived)} by an override (not visible to you)`
+    return `Raised from ${issuerClassLabel(r.issuerClassDerived)} by ${r.overrideActorName || 'an override'}`
 }
 
 /** A table row's key: one record can be listed under several constituents and, carried, for several purls. */

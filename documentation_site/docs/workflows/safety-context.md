@@ -5,7 +5,7 @@ ReARM imports the safety integrity levels that a manufacturer, a supplier or an 
 For the same import rules applied to vulnerability statements, see [Importing VEX](./importing-vex).
 
 ::: tip Available in both ReARM Community Edition and ReARM Pro
-Safety Context works the same in both editions: the upload, the import rules, the review, the release and product views and the TEA rule. Perspectives are ReARM Pro only, so on CE a Finding Analysis write grant through a perspective does not apply.
+Safety Context works the same in both editions: the upload, the import rules, the review, the release and product views and the TEA rule. Two parts are ReARM Pro only: the [Safety impact report](#safety-impact-report), and perspectives, so on CE a Finding Analysis write grant through a perspective does not apply.
 :::
 
 ## What it is and what it is not {#what-it-is}
@@ -14,7 +14,7 @@ Levels are **declared, not verified**. ReARM records who declared a level, on wh
 
 Safety Context is not a risk-management or classification tool, and it does not replace the safety classification rationale in your own records. ReARM is not a qualified or certified tool under any of these standards.
 
-Levels show on the release page, in the **Safety Context** tab.
+Levels show on the release page, tab **BOM Components**, sub-tab **Safety Context**.
 
 ## The document: CycloneDX 2.0 {#the-document}
 
@@ -312,9 +312,11 @@ The upload's own issuer class is only ever Self or Vendor (see [Uploading](#uplo
 - **Show superseded levels** lists the levels that an accepted later level replaced at the same scope target.
 - A level whose source release the reader cannot read shows the level and why it applies, but not where it came from: the source reads "uploaded on a release not visible to you" and the acceptor "reviewer (not visible to you)". The uploader, override and decision details are withheld too.
 
+A card, **Most stringent level per scheme**, gives the highest ranked level of each scheme among the levels the tab shows. On a product release it also gives the number of releases at that level; on any other release it gives the level alone (`<scheme>: <level>`). Levels of that scheme that cannot be ranked follow it (`; also cannot be ranked: <levels>`). A predefined scheme with no ranked level reads `<scheme>: cannot be ranked (<levels>)`, and a custom scheme `CUSTOM:<name>: unranked scheme (<levels>)`. With no level the card reads "No safety integrity levels apply to this release." on a release that is not a product, or "No safety integrity levels are shown, but the levels of this release are incomplete: some may be missing." when the levels of the release are incomplete.
+
 ### Live view {#live-view}
 
-The **Safety Context** tab of every release shows, under the box "Declared by the issuer; not verified by ReARM.", the note `Live view, recomputed on every read; a Final FDA premarket package keeps the view of its build in internal/safety-view.json; levels accepted after <date> are included.` `<date>` is the day the release was created, in UTC (`YYYY-MM-DD`). When the release has no creation time, the note ends `levels accepted after this release was created are included.`
+The **Safety Context** tab of every release shows, under the one-line box "Declared by the issuer; not verified by ReARM." (its **How levels apply** button lists the rules), the note `Live view, recomputed on every read, not a snapshot: levels accepted after this release was created (<time>) are included. A Final FDA premarket package keeps the view of its build in internal/safety-view.json.` The time is the release's creation time in UTC, to the minute (`yyyy-MM-dd HH:mm UTC`), as every time on the tab. When the release has no creation time, the note leaves it out: `levels accepted after this release was created are included.`
 
 The tab works out its levels each time it is read, from the levels accepted so far: a level accepted after the release was created shows on it, and a level superseded since then no longer does (unless **Show superseded levels** is on). It is not a record of the levels at the time of the release.
 
@@ -322,17 +324,34 @@ A Final FDA premarket package is: its `internal/` folder holds `safety-view.json
 
 ### Packages without a level {#undeclared-count}
 
-Under the banners, the tab gives the number of packages with no accepted level of their own: `<n> of <m> components declare no safety level` (`component` and `declares` when the number is 1).
+Under the banners, the tab gives the number of packages with no accepted level of their own: `<n> of <m> components declare no safety level of their own; levels carried from a previous package version are not counted` (`component`, and `declares no safety level of its own`, when the number is 1; when `<n>` is 0 the part after the semicolon is left out). The count includes the release's own entry in its SBOM (the main component of the SBOM, not a package it contains). When that entry declares no level, the line says so before the semicolon: `(incl. this release)`. When two BOMs of the release name different main components it reads `(incl. <k> entries for this release)`, or `(incl. <u> of the <k> entries for this release)` when only some of them declare no level. On a product release the same forms name entries for component releases, for example `(incl. 1 entry for a component release)`. When the release's own entry declares a level, the line has no label; the entry is still counted, its level is listed as a row of the tab, and it shows in the card when it is the most stringent of its scheme. An SBOM whose main component is not clear, because several components are flagged as such and none is reached by the others' dependency edges, adds no label; the entry is still counted.
 
 - `<m>` counts the distinct packages, by purl, in the analysed SBOM of the release. On a product release it counts the packages of the component releases the view evaluates and you can read; the product release's own SBOM, and that of a nested product release, is not counted. A package in several component releases counts once.
 - `<n>` counts those with no accepted level of their own on any scheme. A package whose levels on the release are all carried from another version counts as declaring none; a package with a level of its own on one scheme counts as declaring one, even if its other levels are carried. On a product release, a package without a level of its own in any one of the component releases that contain it counts as declaring none.
 - Only accepted levels count. A level still pending review, or rejected, does not: a package whose supplier's level waits for review counts as declaring none ([What it is and what it is not](#what-it-is), [Reviewing staged levels](#inbox)).
-- When a BOM document of a release in the view could not be analysed, the line reads `<n> of <m> components declare no safety level; packages listed only in a BOM document that could not be analysed are not counted` ([A partly analysed SBOM](#partly-analysed-sbom)).
+- When a BOM document of a release in the view could not be analysed, the line reads `<n> of <m> components declare no safety level of their own (incl. this release); levels carried from a previous package version are not counted; packages listed only in a BOM document that could not be analysed are not counted` (the label only when it applies, in the forms given above) ([A partly analysed SBOM](#partly-analysed-sbom)).
 - There is no line when the counted releases list no package, when the view has more levels than can be listed, or while the SBOM of a counted release is still being processed. On a release that is not a product release no banner says so in those last two cases; the line shows once processing has finished, or once the release has fewer levels than the listing limit. Component releases you cannot read, and releases beyond the number evaluated per view, are not counted; the banners say so ([The product (device) view](#product-view)).
+
+### On the SBOM components list {#sbom-list}
+
+The **Safety** column of the release's **SBOM Components** list (tab **BOM Components**, List view) shows, per package:
+
+- `<scheme>: <level> (<issuer>)` for each accepted level of its own that the Safety Context tab shows, where `<issuer>` is Self, Vendor or Third party; carried levels are not listed;
+- `undeclared` when a release the tab counts holds the package and has no accepted level of its own for it (the rule of [Packages without a level](#undeclared-count)), followed by the levels other counting releases declare for the package, with a help text saying so: "No level of its own in at least one release the Safety Context tab counts; the levels listed are declared in the other releases that hold it.";
+- `-` when the tab does not count the package. Its help reads: "Not counted on the Safety Context tab: the package is only in releases you cannot read, in releases beyond those evaluated or in product releases, or a release that holds it has more levels than can be listed.";
+- `level pending review` under any of them when a level for the package waits for review.
+
+The filter `Safety level declared` lists the packages that every counting release declares, and `No safety level declared` those shown as `undeclared`; a package shown as `-` is listed only under `Safety: all`.
+
+The line `Safety levels may be incomplete: <reasons>.` shows above the list when some levels may be missing. Its reasons are: `some component releases are not visible to you`, `not every component release was evaluated`, `an SBOM is still being processed`, `a BOM document could not be analysed` and `some releases have more levels than can be listed`.
+
+Readers without Finding Analysis read on the release see no Safety column, no safety filter and no such line.
+
+The list leaves out the SBOM main components (the release's own entry and, on a product release, the entries for its component releases) and any package flagged as a main component in another release; the count of [Packages without a level](#undeclared-count) includes all of them. Levels are declared by their issuer and not verified by ReARM.
 
 ### The product (device) view {#product-view}
 
-The **Safety Context** tab of a product release lists the levels that apply to the product release and to each component release it contains. Each component release is resolved the way its own Safety Context tab resolves it, and a **Release** column names the release each row applies to. A card, **Most stringent level per scheme**, gives the highest ranked level of each scheme and the number of releases at that level; levels of that scheme that cannot be ranked follow it (`; also cannot be ranked: <levels>`). A predefined scheme with no ranked level reads `<scheme>: cannot be ranked (<levels>)`, and a custom scheme `CUSTOM:<name>: unranked scheme (<levels>)`.
+The **Safety Context** tab of a product release lists the levels that apply to the product release and to each component release it contains. Each component release is resolved the way its own Safety Context tab resolves it, and a **Release** column names the release each row applies to. The card (see [Which level a release shows](#which-level-a-release-shows)) gives the number of releases at each scheme's level.
 
 The warnings give counts of releases, not their names:
 
@@ -350,6 +369,63 @@ When a BOM document of the release could not be analysed, the release's analysed
 - the Safety Context tab shows the banner "The SBOM of this release includes a BOM document that could not be analysed; levels for packages listed only in it are not shown. The most stringent level of this release may be higher than shown.";
 - a level whose package is not in the analysed SBOM is staged with the reason "Component not found in the analysed SBOM; a BOM document on this release could not be analysed", and is checked again when the SBOM is next processed ([Unmatched levels](#unmatched-levels));
 - in the release's findings, with **Group by Component** on, a package that the analysed SBOM does not list carries the tag "not in analysed SBOM".
+
+## Safety impact report {#safety-impact-report}
+
+The **Safety impact report** (ReARM Pro) is a page per release that says what the release declares about safety levels, what changed since an earlier release, which findings are on parts with a declared level and what has been decided about them. Open it with the **Safety impact report** link under the heading of the release's **Safety Context** tab; the link shows when you can read the tab. The page is a record of review: it lists and groups levels, and it draws no conclusion. The decision of record stays in your risk management file. Times on the page read `yyyy-MM-dd HH:mm UTC`; the downloaded JSON keeps the full UTC instants.
+
+**Device picture.** The first section shows:
+
+- under **Your class**, the current manufacturer safety class of the release's component per scheme, with the time it was declared, when you can read the component; otherwise "Your manufacturer safety class is not shown: you need read access to the component.";
+- under **Parts declare (most stringent)**, the same most stringent level per scheme, and then the same warnings, as the Safety Context tab ([The product (device) view](#product-view));
+- the number of levels uploaded on the release that are still pending review; they are not counted in section 1, which gives only their number; section 4 lists them under Safety levels waiting for review;
+- one row per level the tab shows, with its package (and the asset or blueprint the level was declared for, when set), scheme, level and who declared it. Levels are shown as declared, never as checked by ReARM: "Supplier-declared level (unverified)" for a Vendor or Third party issuer, "Self-declared level (imported, unverified)" for a Self issuer.
+
+**Changes since the baseline.** The second section compares the release with a baseline. The baseline is the latest earlier release of the same component that has a finalized FDA premarket package, on any branch. Without one, it is the previous release on the same branch; cancelled releases are skipped. A cancelled release is compared only with an earlier release that has a finalized FDA premarket package; without one it has no baseline. A release with no such package and no earlier release on its branch has no baseline either. In both cases the section says so. When you cannot read the baseline release, the section says only that it is not visible to you.
+
+- Changes are listed by kind: level removed, lowered, changed (not comparable by rank), raised or added, declared by a different issuer, another package version with the same level, or "Same level on both sides, but the baseline release's level was recorded after the baseline: the level at the baseline is not known". Each row shows the levels on each side it has (an added level has no baseline side, a removed level no current side), and names the asset or blueprint when the level was declared for one. A side lists each level as "level, who declared it", with the package version on its own line under it. Levels with no change are counted, not listed. "No changes" and the count of unchanged levels appear only when a baseline was compared.
+- The report is computed when you open it. Both releases are resolved with the levels recorded today and their inventories as they are today, not as they stood at the baseline. The baseline time is when the package version was finalized, or else when the baseline release was created.
+- A level the baseline release shows that was recorded after the baseline time is never counted as unchanged. When the level is the same on both sides, the row is listed under the last kind above; only such a row is.
+- A row whose level changed keeps its change (for example lowered) even when the baseline release's level was recorded after the baseline; it then carries the note "Baseline level recorded after the baseline". An added row has no baseline side and never carries it.
+- A component whose release is hidden from you, not evaluated, or not fully read on either side is not compared. The section gives the number of such components and the reasons.
+
+**Findings on parts with a declared level.** The third section lists the findings of the release whose package is exactly a package the first section shows (same version; a level carried from another version counts). Each row gives the finding, its package, severity, analysis state and justification, the source analysis state when the finding is split by it, and the levels of that package. Rows are grouped as "Needs a safety impact review" (exploitable, or not affected because of a protection), "Investigate first" (in triage or not analysed) and "Context" (everything else). The groups are a sort to help you start a review; they draw no conclusion. A finding whose analysis is recorded on a component release you cannot read is not listed; the section gives only their number. When the findings of the release cannot be read, the section says so and lists none.
+
+**Open decisions.** The fourth section has one row per finding of the third section. "Open decisions" lists the decisions still open: those that need a safety impact review and have no residual risk conclusion first, then those whose conclusion was recorded before the finding last became exploitable and must be confirmed again; without any it reads "No open decisions." Recorded conclusions are listed after them under "Conclusions recorded". Each row gives the residual risk conclusion and its update plan, who concluded and when, the awareness date, and the level (release, branch, component or organization) the analysis was recorded at. Who concluded is the name ReARM stored with the conclusion when it was recorded; ReARM does not look it up, so a conclusion recorded before names were stored shows "a user (name not recorded)", and an API key or automation is named as such. Free text of the analysis (details, rationale, controls, references) is not in the report. The section then lists the levels uploaded on the release that are waiting for review.
+
+Each table lists at most 2000 rows, each side of a change and each finding at most 20 levels or entries, those that differ from the other side first for a change; the page says when a list is cut. **Download JSON** saves the same report as `safety-impact-report-<release uuid>.json` (format `rearm-safety-impact-report`, version 2; see [The JSON download](#safety-impact-report-json)). It holds what the page shows you and nothing more; it names the people who recorded residual risk conclusions, and each download is recorded in the organization's download log.
+
+### The JSON download {#safety-impact-report-json}
+
+The file is one JSON object. Its first two keys are `format` (always `rearm-safety-impact-report`) and `formatVersion` (a number, now 2). The other keys are:
+
+| Key | What it holds |
+|---|---|
+| `release` | The release the report is about: its uuid, version, component name, whether it is a product release, and when it was created. |
+| `generatedAt` | When the report was computed. |
+| `recordNote` | The note that says what kind of record the report is, as the page shows it. |
+| `devicePicture` | Section 1: your class, the levels the parts declare, and how complete that picture is. |
+| `changes` | Section 2: the baseline and the changes since it. |
+| `findings` | Section 3: the findings on parts with a declared level. |
+| `decisions` | Section 4: the decisions on those findings, and the levels waiting for review. |
+
+**Absent values.** Every key is always written. A value that does not apply is `null`; its key is never left out. A count is `null`, not 0, when nothing was counted, for example when there is no baseline, when you cannot read it, or when the findings could not be read.
+
+**Times.** These seven values are times, each a UTC instant as text, ending in `Z`, with up to nine fraction digits:
+
+- `generatedAt`
+- `release.createdAt`
+- `devicePicture.manufacturerClasses[].declaredAt`
+- `changes.baselineRelease.createdAt`
+- `changes.baselineInstant`
+- `decisions.rows[].concludedAt`
+- `decisions.rows[].awarenessAt`
+
+**Listed values and cut lists.** A key that takes one of a fixed list of values, such as `analysisState` or `declarer`, has that list in the schema. The `...Text` keys beside such keys carry the words the page shows. Where a list can be cut, `...Total` gives the full number and `...Truncated` says whether it was cut; the limits are in the paragraph above this section.
+
+**Schema.** The JSON Schema (draft 2020-12) of version 2 is at [https://docs.rearmhq.com/schemas/rearm-safety-impact-report-2.schema.json](https://docs.rearmhq.com/schemas/rearm-safety-impact-report-2.schema.json). The schema is closed: a key or a listed value it does not name is not version 2. It describes keys and the form of values; it does not hold the words of the text keys or what the report of a given release contains.
+
+**Format versions.** A format version names one fixed set of keys, value forms and listed values. Once a ReARM release has written a format version, that version never changes: a change to a key, to the form of a value or to a listed value gets a new `formatVersion` and a new schema file, and the schema of every earlier version stays published at its address, unchanged. Check `format` and `formatVersion` before you read a file, and refuse a version you do not know.
 
 ## Lower levels and downgrades {#downgrades}
 
@@ -398,7 +474,11 @@ A comment is required to accept a Lower or Not comparable level. For an unmatche
 
 Reject needs a reason. Accept and reject comments are at most 2000 characters. A decided proposal cannot be decided again. If the current level changes while the dialog is open, the accept is refused: `The current level changed since you opened this proposal; review it again`.
 
-The release page shows the number of pending proposals uploaded to the release beside the **Safety Context** tab label ("&lt;n&gt; pending"), with a second tag for those lower than the current level ("&lt;n&gt; downgrades"). Hover it for the full counts. It needs Finding Analysis read on the release.
+The release page shows the number of pending proposals uploaded to the release beside the **BOM Components** tab label, the tab that holds the **Safety Context** sub-tab ("&lt;n&gt; pending"), with a second tag for those lower than the current level ("&lt;n&gt; downgrades"). Hover it for the full counts. It needs Finding Analysis read on the release.
+
+In the proposal lists, hover or tap the Change value (NEW, UNCHANGED, UPGRADE, DOWNGRADE, UNCOMPARABLE) for what it means (UPGRADE is Raised), the PENDING status for "waiting for a reviewer; it does not count until accepted", and the icon beside **Why** for what staged means. A tapped or clicked help text stays open until you tap or click it again, tap or click elsewhere, or press Escape.
+
+A pending or accepted proposal shows "Level &lt;level&gt; was rejected on version &lt;version&gt;." under its level and in the accept dialog when a reviewer rejected the same level and scheme for an earlier version of the same package and that rejection still holds there ([Uploading the same document again](#re-uploading)); with more such versions it ends "and 1 other version." or "and &lt;n&gt; other versions.". Earlier means earlier in the version order of the package type (for example Maven 3.2.0 before 3.10.0); versions that cannot be ordered, later versions, and the same version with other qualifiers are not shown. A version with an epoch shows it before a colon (for example 1:7.50.3-1.fc25), and the epoch is compared first. Only rejections at a scope target where you have Finding Analysis read, uploaded on a release you can read, are counted. It is a note only: each package version is still staged or accepted by its own rules.
 
 ### Rejecting several levels, and undoing an upload {#bulk-reject}
 
@@ -523,7 +603,7 @@ Once an installation holds SAFETY_CONTEXT artifacts, do not roll it back to a Re
 - **Reviewing.** Accept is one level at a time; reject can take a selection or a whole upload ([Rejecting several levels, and undoing an upload](#bulk-reject)). A release holds at most 10000 pending proposals.
 - **No withdrawal.** An accepted level cannot be withdrawn; it can only be replaced by a later accepted level. Undoing an upload leaves the levels it accepted automatically in force.
 - **Custom schemes have no order.** A different level of a custom scheme is always "not comparable" and is staged. Its levels are tagged `unranked scheme` and are never the most stringent level.
-- **No export or API review.** Levels cannot be exported, and no API key can read or decide them; accept and reject are UI actions of a signed-in user.
+- **No export or API review.** Levels cannot be exported, except as part of the [Safety impact report](#safety-impact-report) JSON download, and no API key can read or decide them; accept and reject are UI actions of a logged-in user.
 - **Resource group scope.** A Resource group scope is not supported.
 
 ## Worked example: IEC 62304 {#worked-example-iec-62304}

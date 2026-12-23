@@ -93,4 +93,9 @@ describe('the release page tab strip scrolls instead of clipping (FDAW-362)', ()
         expect(code).toContain('const pageTabsRef: Ref<TabsScrollInst | null> = ref(null)\nuseTabsActiveInView(pageTabsRef, activeTab)')
         expect(code.match(/useTabsActiveInView\(/g)).toHaveLength(1)
     })
+
+    // FDAW-447: carried from main's SAFE-74 w7/w9 (d8), which went with the person's answer A to D-1.
+    it('the page never calls scrollIntoView: it would also move the page\'s layout container (SAFE-74 d8)', () => {
+        expect(source).not.toContain('scrollIntoView')
+    })
 })

@@ -12,7 +12,7 @@
 [![Discord](https://img.shields.io/discord/757425726143201370.svg?color=%237289da&label=Discord&logo=discord&logoColor=%237289da)](https://discord.gg/UTxjBf9juQ)
 [![LinkedIn](https://img.shields.io/badge/LinkedIn-blue.svg?logo=LinkedIn)](https://www.linkedin.com/company/relizaio/)
 
-# ReARM - Release Governance Platform - Community Edition
+# ReARM - Release and SBOM Governance Platform - Community Edition
 
 #### ReARM CE governs  releases at agentic speed. It tells you what each product is made of, its security posture and stores and manages per-release SBOMs, HBOMs, xBOMs, SAST / DAST scan results, Digital Signatures, Attestations, and other Security Artifacts and Metadata.
 
@@ -25,7 +25,7 @@ https://github.com/user-attachments/assets/a315c5b2-7116-4b4a-bb4b-28e77d3ae9b3
 - Demo for SecTor 2025 Arsenal: [https://www.youtube.com/watch?v=PNGxlvV-EsM](https://www.youtube.com/watch?v=PNGxlvV-EsM) (23 minutes)
 
 ## About
-ReARM is an abbreviation for "Reliza's Artifact and Release Management". It is a Release Governance Platform to manage lifecycle for product and component releases and organize release metadata, including SBOMs, xBOMs, other security artifacts, vulnerability, weakness, policy and license violation data. See [here](https://rearmhq.com/comparisons/) how ReARM compares with other tools
+ReARM is an abbreviation for "Reliza's Artifact and Release Management". It is a Release and SBOM Governance Platform to manage lifecycle for product and component releases and organize release metadata, including SBOMs, xBOMs, other security artifacts, vulnerability, weakness, policy and license violation data. See [here](https://rearmhq.com/comparisons/) how ReARM compares with other tools
 
 ReARM may use any OCI-compatible storage. 
 

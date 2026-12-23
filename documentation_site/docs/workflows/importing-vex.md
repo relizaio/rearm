@@ -60,7 +60,7 @@ A less trusted class than the upload's own always applies, so the default Vendor
 
 ## Importing a VEX into a release's findings {#importing-a-vex-into-a-releases-findings}
 
-An uploaded VEX artifact is applied at once. To see first what a VEX would change for each finding of one release, and to pick the entries to apply, use **Import VEX...**. It is on the release page's **VEX** tab, and in the findings list of a release opened from the release page or from a branch (the list the **Assess findings** step of a regulatory package opens). The button shows to users who hold Finding Analysis write in the organization and may edit the release; the server checks again: the preview needs Finding Analysis read on the release, and applying needs write on the release and Finding Analysis write at the chosen scope (see [Who can make an import take effect](#who-can-make-an-import-take-effect)).
+An uploaded VEX artifact is applied at once. To see first what a VEX would change for each finding of one release, and to pick the entries to apply, use **Import VEX...**. It is on the release page's **VEX** tab (under **BOM Components**), and in the findings list of a release opened from the release page or from a branch (the list the **Assess findings** step of a regulatory package opens). The button shows to users who hold Finding Analysis write in the organization and may edit the release; the server checks again: the preview needs Finding Analysis read on the release, and applying needs write on the release and Finding Analysis write at the chosen scope (see [Who can make an import take effect](#who-can-make-an-import-take-effect)).
 
 The dialog reads CycloneDX JSON VEX and OpenVEX JSON, up to 10 MB. CycloneDX XML is refused.
 
@@ -114,7 +114,7 @@ With This organization, an entry that states a discovery method, a risk level or
 
 ### Who applied it
 
-Every assessment the import writes names the person who applied it (or who later accepted the staged proposal) in its history, and the history entry reads **Imported from a VEX**, with a link to the release's VEX tab. The proposal keeps the entry's original statement, and the release keeps the file as a VEX artifact.
+Every assessment the import writes names the person who applied it (or who later accepted the staged proposal) in its history, and the history entry reads **Imported from a VEX**, with a link to the **VEX** sub-tab of **BOM Components** on the release page. The proposal keeps the entry's original statement, and the release keeps the file as a VEX artifact.
 
 ## What happens after upload
 
@@ -130,7 +130,7 @@ Statements that don't match any release in your inventory are reported as `unmat
 
 A statement whose details, recommendation or workaround is longer than 20 000 characters, or holds a control or invisible formatting character (tab and line breaks are fine), is not imported: nothing is stored for it, not even a staged proposal. The upload summary counts it as errored and lists `<id>: The VEX <field> ...`, with the id as the summary shows every id (control and invisible formatting characters as `?`, cut after 64 characters with `...`). The other statements of the document are imported. Fix the document and upload it again. The same rule applies to the [release import](#importing-a-vex-into-a-releases-findings) and to the supplier importer.
 
-The VEX Proposals inbox lives as a tab on the **Finding Analysis** page (left nav -> **Finding Analysis** -> **VEX Statement Proposals** tab) and shows every staged proposal across the org. Per-release proposals also appear in the **VEX** tab on the release page; click the eye icon to review one - it opens in a new browser tab so you can keep the queue open while triaging.
+The VEX Proposals inbox lives as a tab on the **Finding Analysis** page (left nav -> **Finding Analysis** -> **VEX Statement Proposals** tab) and shows every staged proposal across the org. Per-release proposals also appear in the **VEX** sub-tab of **BOM Components** on the release page; click the eye icon to review one - it opens in a new browser tab so you can keep the queue open while triaging.
 
 ## Who can make an import take effect {#who-can-make-an-import-take-effect}
 
@@ -206,7 +206,7 @@ While an attestation is `PENDING`, the originating proposal shows a yellow "defe
 
 ## Reviewing a staged proposal
 
-Open the VEX Proposals inbox or click into a proposal from the per-release VEX tab. The review pane shows:
+Open the VEX Proposals inbox or click into a proposal from the **VEX** sub-tab of **BOM Components** on the release page. The review pane shows:
 
 - **The original VEX statement** - verbatim JSON from the source document. Locked - preserved forever for audit and round-trip.
 - **The proposed ReARM analysis** - what fields would be written if you accept (with translation notes when OpenVEX vocabulary was expanded to a less-specific CDX form). **Editable** via the **Modify** button.

@@ -128,6 +128,14 @@ describe('CreateArtifact import settings', () => {
         expect(text).not.toContain('staged:')
     })
 
+    it('names the VEX sub-tab when no statement produced a proposal (REQ-9815)', async () => {
+        const w = await mounted('VEX')
+        mutate.mockResolvedValue(summaryResult('VEX', { ...SUMMARY, proposalsCreated: 0, proposalsAutoAccepted: 0, statementsUnmatched: 3 }))
+        await submit(w)
+        expect(lastDialogText()).toContain('3 VEX statements uploaded, but none produced a proposal, so nothing was added to the VEX'
+            + ' sub-tab of BOM Components.')
+    })
+
     it('both import documents select demotions and the override outcome', () => {
         for (const doc of [ADD_ARTIFACT_WITH_IMPORT_SUMMARY, UPDATE_ARTIFACT_WITH_IMPORT_SUMMARY]) {
             const text = print(doc)

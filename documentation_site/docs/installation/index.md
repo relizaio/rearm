@@ -238,6 +238,10 @@ Before you upgrade an installation of 26.10.52 or earlier, or one that ran a bui
 
 Before you upgrade ReARM Pro to the release that introduces components of kind Document, read [Breaking change: compliance document values](../workflows/threat-models#breaking-change-compliance-document-values): the value of a Compliance document identifier must then be one of 21 listed values, and stored values are not converted.
 
+### Upgrading to the release with the Safety impact report {#safety-impact-report-2026-12}
+
+This applies to installations upgrading to the release that first carries the Safety impact report. There are no steps to take by hand and no database migration. Deploy the backend before the UI, or both together. In ReARM Pro, a release now has a [Safety impact report](../workflows/safety-context#safety-impact-report); each JSON download of it is recorded in the Download Log. Do not roll back below this release once such a download has been made: an older version cannot show the Download Log of that organization.
+
 ### Upgrading to the release with the FDA premarket workflow changes {#fda-premarket-workflow-2026-12}
 
 This applies to ReARM Pro installations upgrading to the release that first carries the FDA premarket workflow changes. Work through these steps in order.

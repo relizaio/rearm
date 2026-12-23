@@ -706,9 +706,9 @@ Violations and Weaknesses are not included in the BOV — the spec covers only v
 
 ## Download Log
 
-The **Download Log** (accessible under **Organization Settings → Download Log**, visible to org admins only) records downloads and exports in your organization: artifact downloads, SBOM, VDR, VEX and CLE exports, reads through TEA, and, of a regulatory package, zip downloads of a version, draft zip downloads and record-of-review exports. Each entry shows:
+The **Download Log** (accessible under **Organization Settings → Download Log**, visible to org admins only) records downloads and exports in your organization: artifact downloads, SBOM, VDR, VEX and CLE exports, reads through TEA, and, of a regulatory package, zip downloads of a version, draft zip downloads and record-of-review exports, and JSON downloads of a [Safety impact report](./safety-context#safety-impact-report). Each entry shows:
 
-- **Download type**, shown by its label: Artifact Download, Raw Artifact Download, SBOM Export, VDR Export, VEX Export, CLE Export, TEA Download, and in ReARM Pro Package Zip Download, Draft Zip Download and Record of Review Export
+- **Download type**, shown by its label: Artifact Download, Raw Artifact Download, SBOM Export, VDR Export, VEX Export, CLE Export, TEA Download, and in ReARM Pro Package Zip Download, Draft Zip Download, Record of Review Export and Safety Impact Report Export
 - **Metadata options** -- the two per-export flags exactly as the caller sent them. An omitted
   argument is recorded as absent rather than as `false`, so an auditor reconstructing what a
   submitted document contained can tell "the default applied" from "the caller asked for less"
