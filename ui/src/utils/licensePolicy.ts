@@ -74,14 +74,19 @@ export const KIND_TEXT: Record<LicenseEntryKind, string> = { SPDX: 'SPDX id', NA
 /** The rule for licenses that are not on the list, as a choice of the editor and as a statement. */
 export const UNLISTED_CHOICE: Record<UnlistedLicenseHandling, string> = { IGNORE: 'Ignore them', FLAG: 'Report them as violations' }
 export const UNLISTED_RULE: Record<UnlistedLicenseHandling, string> = {
-    IGNORE: 'Licenses that are not on the list are ignored.',
+    IGNORE: 'Licenses that are not on the list, and components without license information, are ignored.',
     FLAG: 'Licenses that are not on the list, and components without license information, are reported as violations.'
 }
 
 export const NO_POLICY_TEXT = 'No license policy. Dependency-Track reports no license violations.'
-export const UNLISTED_HINT = 'Also reports every component that has no license information.'
+export const IGNORE_HINT = 'Also ignores every component that has no license information.'
+export const FLAG_HINT = 'Also reports every component that has no license information.'
+export const ONE_VIOLATION_HINT = 'A component with a denied license is reported as one violation, not two.'
 export const NAME_HINT = 'For a license without an SPDX id. Enter the name exactly as the violation shows it.'
 export const DENIED_WINS_HINT = 'If a name and an SPDX entry mean the same license and one of them is denied, the license is denied.'
+export const EXCEPTION_HINT = 'An entry for a license does not cover the same license with an exception, such as '
+    + 'GPL-2.0-only WITH Classpath-exception-2.0.'
+export const EXCEPTION_ADVICE = 'Add the whole expression as a name.'
 export const CONFIRM_TEXT = 'This changes the license violations of every organization that uses this Dependency-Track. '
     + 'Releases can start to fail rules that read the number of license violations. Under \'Report them as violations\', '
     + 'components without license information are reported too.'

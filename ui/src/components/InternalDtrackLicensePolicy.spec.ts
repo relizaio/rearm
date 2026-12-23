@@ -171,6 +171,23 @@ describe('the editor (UI-11)', () => {
         expect(byId(e.w, 'license-policy-state').text()).toContain('PENDING')
     })
 
+    it('says how licenses are judged, and an expression with an exception can be added as a name', async () => {
+        const e = await openEditor(stored({ entries: [] }))
+        const text = inModal('license-policy-editor').text().replace(/\s+/g, ' ')
+        for (const said of [
+            'Ignore themAlso ignores every component that has no license information.',
+            'Report them as violationsAlso reports every component that has no license information.',
+            'A component with a denied license is reported as one violation, not two.',
+            'For a license without an SPDX id. Enter the name exactly as the violation shows it.',
+            'If a name and an SPDX entry mean the same license and one of them is denied, the license is denied.',
+            'An entry for a license does not cover the same license with an exception, such as GPL-2.0-only WITH Classpath-exception-2.0. '
+                + 'Add the whole expression as a name.'
+        ]) expect(text).toContain(said)
+        await e.name('GPL-2.0-only WITH Classpath-exception-2.0')
+        await e.press('add-name')
+        expect(e.rows()).toEqual([{ kind: 'NAME', value: 'GPL-2.0-only WITH Classpath-exception-2.0', disposition: 'DENIED' }])
+    })
+
     it('a first policy starts not enforced and is saved with no revision', async () => {
         const e = await openEditor(EMPTY)
         await e.press('save')

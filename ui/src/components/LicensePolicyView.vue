@@ -3,6 +3,7 @@
         <div data-testid="license-policy-view">
             <p>{{ MEMBER_HINT }}</p>
             <p>{{ UNLISTED_RULE[policy.unlistedLicenses] ?? policy.unlistedLicenses }}</p>
+            <p>{{ EXCEPTION_HINT }}</p>
             <LicensePolicyEntries :entries="policy.entries" />
         </div>
     </n-modal>
@@ -12,7 +13,7 @@
 // The license policy that applies to an organization, for its members: read only.
 import { NModal } from 'naive-ui'
 import LicensePolicyEntries from './LicensePolicyEntries.vue'
-import { MEMBER_HINT, UNLISTED_RULE, type LicensePolicy } from '@/utils/licensePolicy'
+import { EXCEPTION_HINT, MEMBER_HINT, UNLISTED_RULE, type LicensePolicy } from '@/utils/licensePolicy'
 
 defineProps<{ show: boolean, policy: LicensePolicy }>()
 const emit = defineEmits<{ (e: 'update:show', show: boolean): void }>()

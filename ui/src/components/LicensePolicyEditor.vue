@@ -13,12 +13,16 @@
             <div>
                 <strong>Licenses that are not on the list</strong>
                 <n-radio-group v-model:value="draft.unlistedLicenses" class="choice" data-testid="policy-unlisted">
-                    <div><n-radio value="IGNORE">{{ UNLISTED_CHOICE.IGNORE }}</n-radio></div>
+                    <div>
+                        <n-radio value="IGNORE">{{ UNLISTED_CHOICE.IGNORE }}</n-radio>
+                        <span class="text-muted hint">{{ IGNORE_HINT }}</span>
+                    </div>
                     <div>
                         <n-radio value="FLAG">{{ UNLISTED_CHOICE.FLAG }}</n-radio>
-                        <span class="text-muted hint">{{ UNLISTED_HINT }}</span>
+                        <span class="text-muted hint">{{ FLAG_HINT }}</span>
                     </div>
                 </n-radio-group>
+                <div class="text-muted hint">{{ ONE_VIOLATION_HINT }}</div>
             </div>
             <div>
                 <strong>Add license</strong>
@@ -41,6 +45,7 @@
                 <div v-if="nameListed" class="text-danger hint" data-testid="name-listed">This name is already on the list.</div>
                 <div class="text-muted hint">{{ NAME_HINT }}</div>
                 <div class="text-muted hint">{{ DENIED_WINS_HINT }}</div>
+                <div class="text-muted hint">{{ EXCEPTION_HINT }} {{ EXCEPTION_ADVICE }}</div>
             </div>
             <LicensePolicyEntries :entries="draft.entries" editable @dispose="dispose" @remove="remove" />
             <n-alert v-if="saveError" type="error" :show-icon="false" data-testid="save-error">{{ saveError }}</n-alert>
@@ -64,8 +69,9 @@ import graphqlClient from '@/utils/graphql'
 import { graphqlRefusalText } from '@/utils/graphqlErrorText'
 import LicensePolicyEntries from './LicensePolicyEntries.vue'
 import {
-    CONFIRM_TEXT, DENIED_WINS_HINT, DISPOSITION_TEXT, MAX_LICENSE_NAME_LENGTH, NAME_HINT, SAVE_INTERNAL_DTRACK_LICENSE_POLICY,
-    SPDX_LICENSE_CATALOGUE_QUERY, UNLISTED_CHOICE, UNLISTED_HINT, needsConfirmation,
+    CONFIRM_TEXT, DENIED_WINS_HINT, DISPOSITION_TEXT, EXCEPTION_ADVICE, EXCEPTION_HINT, FLAG_HINT, IGNORE_HINT,
+    MAX_LICENSE_NAME_LENGTH, NAME_HINT, ONE_VIOLATION_HINT, SAVE_INTERNAL_DTRACK_LICENSE_POLICY, SPDX_LICENSE_CATALOGUE_QUERY,
+    UNLISTED_CHOICE, needsConfirmation,
     type InternalDtrackLicensePolicy, type LicenseDisposition, type LicenseEntryKind, type LicensePolicyContent, type LicensePolicyEntry
 } from '@/utils/licensePolicy'
 

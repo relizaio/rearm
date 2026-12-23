@@ -188,14 +188,23 @@ describe('the license policy line of the internal instance (UI-15)', () => {
         const modal = document.body.querySelector('[data-testid="license-policy-view"]')!
         for (const text of ['GPL-3.0-only', '<img src=x onerror=alert(1)>', 'MIT', 'Denied', 'Allowed',
             'Licenses that are not on the list, and components without license information, are reported as violations.',
+            'An entry for a license does not cover the same license with an exception, such as GPL-2.0-only WITH Classpath-exception-2.0.',
             'The license policy is set by the administrators of this ReARM installation. To accept a violation for a release, a branch, a '
             + 'component or the organization, use its analysis; to ignore packages by name, use the violation ignore patterns in the organization settings.']) {
             expect(modal.textContent).toContain(text)
         }
+        expect(modal.textContent).not.toContain('Add the whole expression')
         expect(modal.querySelector('img')).toBeNull()
         expect(modal.querySelectorAll('button, .n-select, .n-radio, textarea')).toHaveLength(0)
         expect([...modal.querySelectorAll('input')].map(i => i.placeholder)).toEqual(['Filter licenses'])
         expect(mutate).not.toHaveBeenCalled()
+    })
+
+    it('View states the rule of a policy that ignores what is not listed', async () => {
+        await (await line(ACTIVE)).find(VIEW).trigger('click')
+        await flushPromises()
+        expect(document.body.querySelector('[data-testid="license-policy-view"]')!.textContent)
+            .toContain('Licenses that are not on the list, and components without license information, are ignored.')
     })
 
     it.each([['EXTERNAL', EXTERNAL], ['EXTERNAL beside an internal instance', { ...EXTERNAL, internalState: 'READY' }], ['no Dependency-Track', NONE],
