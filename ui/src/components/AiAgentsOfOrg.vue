@@ -15,7 +15,7 @@
 
         <n-spin v-if="loading" size="small"/>
 
-        <n-tabs type="line" animated :value="activeTab" @update:value="setActiveTab">
+        <n-tabs type="line" animated :value="activeTab" @update:value="setActiveTab" v-tabs-a11y>
         <n-tab-pane name="agents" tab="Agents">
         <n-space vertical :size="20">
             <!-- KPI row (cross-cutting dashboard metrics) -->
@@ -181,6 +181,7 @@ import { computed, h, onMounted, ref } from 'vue'
 import { useStore } from 'vuex'
 import { useRoute, useRouter } from 'vue-router'
 import { NButton, NCard, NDataTable, NIcon, NInput, NModal, NSpace, NSpin, NTabPane, NTabs, NTag, NTooltip, DataTableColumns, useNotification } from 'naive-ui'
+import { vTabsA11y } from '@/utils/tabsA11y'
 import { Info20Regular } from '@vicons/fluent'
 import { Edit as EditIcon } from '@vicons/tabler'
 import AiAgentBoardsPanel from '@/components/AiAgentBoardsPanel.vue'

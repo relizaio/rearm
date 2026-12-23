@@ -156,7 +156,7 @@
                 <n-spin size="small"/><span>Loading board…</span>
             </div>
             <n-tabs ref="boardViewTabsRef" v-else type="line" show-scroll-button size="small" class="viewtabs"
-                    :value="boardView" @update:value="setBoardView">
+                    :value="boardView" @update:value="setBoardView" v-tabs-a11y>
             <n-tab-pane name="kanban" tab="Kanban">
             <!-- Grouping and the level filter (RD2-1), kept in the URL (?groupBy=level&level=2). The
                  grouping is generic: RD2-2 adds "group" to GROUPINGS, not a second toggle. -->
@@ -1037,6 +1037,7 @@ import { useStore } from 'vuex'
 import { NAlert, NButton, NCard, NCheckbox, NCollapse, NCollapseItem, NDataTable, NDynamicTags, NIcon, NInput, NInputNumber, NModal, NRadioButton, NRadioGroup, NSelect, NSpace, NSpin, NTabPane, NTabs, NTag, NTooltip, DataTableColumns, useNotification, NText } from 'naive-ui'
 import { useTabsActiveInView } from '@/utils/useTabsActiveInView'
 import type { TabsScrollInst } from '@/utils/useTabsActiveInView'
+import { vTabsA11y } from '@/utils/tabsA11y'
 import { QuestionCircle20Regular } from '@vicons/fluent'
 import AiAgentTaskPertView from '@/components/AiAgentTaskPertView.vue'
 import AiAgentTaskTimelineView from '@/components/AiAgentTaskTimelineView.vue'

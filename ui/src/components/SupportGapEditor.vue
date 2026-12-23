@@ -7,7 +7,7 @@
             {{ loadErrorText(error) }}
         </n-alert>
         <n-spin :show="loading">
-            <n-tabs v-if="gaps && !error" v-model:value="tab" type="line" data-testid="gap-tabs">
+            <n-tabs v-if="gaps && !error" v-model:value="tab" type="line" data-testid="gap-tabs" v-tabs-a11y>
                 <n-tab-pane v-for="f in gaps.facts" :key="f.fact" :name="f.fact" :tab="TAB_NAMES[f.fact]">
                     <p class="gap-block" :data-testid="'gap-headline-' + f.fact">{{ headline(f) }}</p>
                     <template v-if="f.total > 0">
@@ -47,6 +47,7 @@
 // the bulk dialog or the SBOM Rules tab, which write under their own rights and texts.
 import { h, ref, watch } from 'vue'
 import { NAlert, NButton, NDataTable, NSpin, NTabPane, NTabs } from 'naive-ui'
+import { vTabsA11y } from '@/utils/tabsA11y'
 import type { DataTableColumns } from 'naive-ui'
 import graphqlClient from '../utils/graphql'
 import commonFunctions from '@/utils/commonFunctions'

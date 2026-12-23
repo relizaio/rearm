@@ -87,7 +87,7 @@ describe('the release page tab strip scrolls instead of clipping (FDAW-362)', ()
 
     it('the page strip keeps a deep-linked tab in view once it has its width (round 3)', () => {
         expect(pageTabsTag()).toMatch(/^<n-tabs ref="pageTabsRef"\s/)
-        expect(pageTabsTag()).toMatch(/@update:value="onTabPicked" animated>$/)
+        expect(pageTabsTag()).toMatch(/@update:value="onTabPicked" animated v-tabs-a11y>$/)
         expect(code).toContain("import { useTabsActiveInView } from '@/utils/useTabsActiveInView'")
         expect(code).toContain("import type { TabsScrollInst } from '@/utils/useTabsActiveInView'")
         expect(code).toContain('const pageTabsRef: Ref<TabsScrollInst | null> = ref(null)\nuseTabsActiveInView(pageTabsRef, activeTab)')

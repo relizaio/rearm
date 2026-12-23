@@ -62,7 +62,7 @@
                 <div v-if="selectedSite.contact" class="contactLine">{{ formatContact(selectedSite.contact) }}</div>
                 <h4>{{ terms.shipments }} <span class="subtle">({{ terms.installedBase }})</span></h4>
                 <n-icon v-if="isWritable" @click="openShipModal()" class="icons clickable" :title="terms.shipAction" size="22"><CirclePlus /></n-icon>
-                <n-tabs ref="shipmentTabsRef" v-if="showHardwareTab || showSamdTab" v-model:value="shipmentTab" type="line" show-scroll-button size="small" animated data-testid="shipment-tabs">
+                <n-tabs ref="shipmentTabsRef" v-if="showHardwareTab || showSamdTab" v-model:value="shipmentTab" type="line" show-scroll-button size="small" animated data-testid="shipment-tabs" v-tabs-a11y>
                     <n-tab-pane v-if="showHardwareTab" name="hardware" :tab="`Hardware (${hardwareShipments.length})`">
                         <n-data-table :columns="shipmentColumns" :data="hardwareShipments" :row-class-name="shipmentRowClass" :row-props="shipmentRowProps" size="small" />
                     </n-tab-pane>
@@ -257,6 +257,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { NTabPane, NTabs, NDataTable, NModal, NForm, NFormItem, NInput, NInputNumber, NSelect, NButton, NIcon, NTag, NSpace, NDivider, NDynamicInput, NTooltip, NPopconfirm, NDatePicker, useNotification, NotificationType, NCheckbox, NAlert } from 'naive-ui'
 import { useTabsActiveInView } from '@/utils/useTabsActiveInView'
 import type { TabsScrollInst } from '@/utils/useTabsActiveInView'
+import { vTabsA11y } from '@/utils/tabsA11y'
 import { CirclePlus, InfoCircle, Edit as EditIcon, Archive as ArchiveIcon,
     FileCertificate as StatementIcon, Loader as PendingIcon } from '@vicons/tabler'
 import gql from 'graphql-tag'

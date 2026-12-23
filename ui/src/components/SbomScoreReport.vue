@@ -8,7 +8,7 @@
             <n-text depth="3" class="sbom-score-engine">{{ report.engine.name }} {{ report.engine.version }}</n-text>
         </div>
         <div v-if="signatureLine" class="sbom-score-signature" data-testid="sbom-score-signature">{{ signatureLine }}</div>
-        <n-tabs v-model:value="activeProfile" type="line" show-scroll-button data-testid="sbom-score-tabs">
+        <n-tabs v-model:value="activeProfile" type="line" show-scroll-button data-testid="sbom-score-tabs" v-tabs-a11y>
             <n-tab-pane v-for="profile in report.profiles" :key="profile.key" :name="profile.key" :tab="profile.title"><template #tab><span class="sbom-score-tab-label">{{ profile.title }}</span></template>
                 <div class="sbom-score-profile" :data-testid="`sbom-score-profile-${profile.key}`">
                     <div class="sbom-score-verdict-line">
@@ -59,6 +59,7 @@
 import { computed, h, ref, watch } from 'vue'
 import type { DataTableColumns } from 'naive-ui'
 import { NCollapse, NCollapseItem, NDataTable, NTabPane, NTabs, NTag, NText } from 'naive-ui'
+import { vTabsA11y } from '@/utils/tabsA11y'
 import { orderChecks, summaryLine } from '@/utils/sbomScore'
 import { scoreSignatureLine } from '@/utils/sbomSigning'
 import type { SbomScoreCheck, SbomScoreReport, SbomScoreStatus, SbomScoreVerdict } from '@/utils/sbomScore'

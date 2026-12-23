@@ -65,7 +65,7 @@
             </div>
         </div>
 
-        <n-tabs ref="agentTabsRef" type="line" show-scroll-button v-model:value="tab" animated>
+        <n-tabs ref="agentTabsRef" type="line" show-scroll-button v-model:value="tab" animated v-tabs-a11y>
             <n-tab-pane name="open" :tab="`Open sessions · ${openSessions.length}`">
                 <SessionTable :rows="openSessions" :on-open="openSession"/>
             </n-tab-pane>
@@ -208,6 +208,7 @@ import { computed, h, onMounted, ref } from 'vue'
 import { useStore } from 'vuex'
 import { useRoute, useRouter } from 'vue-router'
 import { NBreadcrumb, NBreadcrumbItem, NTabs, NTabPane, NTag, NDataTable, NSpin, NDescriptions, NDescriptionsItem, NButton, NIcon, NInput, NTooltip, DataTableColumns, useNotification } from 'naive-ui'
+import { vTabsA11y } from '@/utils/tabsA11y'
 import { useTabsActiveInView } from '@/utils/useTabsActiveInView'
 import type { TabsScrollInst } from '@/utils/useTabsActiveInView'
 import { Info20Regular } from '@vicons/fluent'

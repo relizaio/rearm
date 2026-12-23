@@ -60,7 +60,7 @@
         </div>
        
         <div class="row" v-if="marketingRelease && marketingRelease.orgDetails && updatedMarketingRelease && updatedMarketingRelease.orgDetails">
-            <n-tabs style="padding-left:2%;" type="segment" @update:value="handleTabChange" animated>
+            <n-tabs style="padding-left:2%;" type="segment" @update:value="handleTabChange" animated v-tabs-a11y>
                 <n-tab-pane name="integration" tab="Integration">
                     <div class="container" v-if="updatedMarketingRelease.type !== 'PLACEHOLDER'">
                         <div class="versionSchemaBlock">
@@ -211,6 +211,7 @@ import { Box, CirclePlus, ClipboardCheck, Download, Edit, FileInvoice, GitCompar
 import { Icon } from '@vicons/utils'
 import type { SelectOption } from 'naive-ui'
 import { NButton, NCard, NCheckbox, NCheckboxGroup, NDataTable, DataTableColumns, NDropdown, NForm, NFormItem, NGi, NGrid, NIcon, NInput, NInputGroup, NModal, NRadioButton, NRadioGroup, NSelect, NSpin, NSwitch, NTabPane, NTabs, NTag, NTooltip, NotificationType, useNotification, NSpace } from 'naive-ui'
+import { vTabsA11y } from '@/utils/tabsA11y'
 import Swal, { SweetAlertOptions } from 'sweetalert2'
 import { SwalData } from '@/utils/commonFunctions'
 import { ComputedRef, Ref, computed, h, onMounted, ref } from 'vue'

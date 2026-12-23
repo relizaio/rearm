@@ -201,6 +201,7 @@
                                     pane-style="padding-left: 4px; padding-right: 4px; box-sizing: border-box;"
                                     v-model:value="componentSettingsTab"
                                     @update:value="handleTabSwitch"
+                                    v-tabs-a11y
                                 >
                                     <n-tab-pane name="Core Settings">
                                         <div class="componentNameBlock" v-if="updatedComponent && componentData">
@@ -1481,7 +1482,7 @@
                     <div v-if="submissionsSwitchOffHint" class="text-muted" data-testid="submissions-switch-off-hint"
                          style="font-size: 12px; margin-bottom: 6px;">{{ SUBMISSIONS_SWITCH_OFF_HINT_LEAD }}<router-link
                          data-testid="submissions-switch-off-hint-link" :to="orgRegulatoryRoute">{{ SUBMISSIONS_SWITCH_OFF_HINT_LINK }}</router-link>{{ SUBMISSIONS_SWITCH_OFF_HINT_TAIL }}</div>
-                    <n-tabs ref="componentTabsRef" v-if="componentData" v-model:value="selectedTab" type="line" show-scroll-button @update:value="handleTabChange" animated>
+                    <n-tabs ref="componentTabsRef" v-if="componentData" v-model:value="selectedTab" type="line" show-scroll-button @update:value="handleTabChange" animated v-tabs-a11y>
                         <n-tab-pane name="latest" tab="Latest">
                             <latest-releases-of-component
                                 :componentUuid="componentUuid"
@@ -1549,6 +1550,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { NAlert, NDatePicker, NIcon, NModal, NTabs, NTabPane, NForm, NFormItem, NInput, NInputNumber, NButton, NSelect, NSpace, NRadio, NRadioGroup, NDataTable, NotificationType, useNotification, NCheckbox, NCheckboxGroup, NSwitch, NTag, NText, NTooltip, DataTableColumns, NDynamicInput, NGrid, NGi, FormInst, FormRules } from 'naive-ui'
 import { useTabsActiveInView } from '@/utils/useTabsActiveInView'
 import type { TabsScrollInst } from '@/utils/useTabsActiveInView'
+import { vTabsA11y } from '@/utils/tabsA11y'
 import commonFunctions from '../utils/commonFunctions'
 import { componentPageWritable } from '../utils/componentWrite'
 import { retentionRefusal } from '../utils/packageRetention'

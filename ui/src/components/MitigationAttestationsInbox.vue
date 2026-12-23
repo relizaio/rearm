@@ -1,6 +1,6 @@
 <template>
     <n-card title="Mitigation Attestations">
-        <n-tabs v-model:value="statusFilter" type="segment" animated>
+        <n-tabs v-model:value="statusFilter" type="segment" animated v-tabs-a11y>
             <n-tab-pane name="PENDING" tab="Pending" />
             <n-tab-pane name="ATTESTED" tab="Attested" />
             <n-tab-pane name="WAIVED" tab="Waived" />
@@ -25,6 +25,7 @@ export default {
 import { computed, h, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { NButton, NCard, NDataTable, NIcon, NTabs, NTabPane, NTag } from 'naive-ui'
+import { vTabsA11y } from '@/utils/tabsA11y'
 import { Eye } from '@vicons/tabler'
 import graphqlClient from '@/utils/graphql'
 import { useOrgUsersIndex } from '@/utils/userLookup'

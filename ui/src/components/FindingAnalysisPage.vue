@@ -1,6 +1,6 @@
 <template>
     <div class="finding-analysis-page">
-        <n-tabs ref="findingTabsRef" v-model:value="activeTab" type="line" show-scroll-button animated @update:value="onTabChange">
+        <n-tabs ref="findingTabsRef" v-model:value="activeTab" type="line" show-scroll-button animated @update:value="onTabChange" v-tabs-a11y>
             <n-tab-pane name="findings" tab="Finding Analysis">
                 <vulnerability-analysis />
             </n-tab-pane>
@@ -31,6 +31,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { NCard, NTabs, NTabPane } from 'naive-ui'
 import { useTabsActiveInView } from '@/utils/useTabsActiveInView'
 import type { TabsScrollInst } from '@/utils/useTabsActiveInView'
+import { vTabsA11y } from '@/utils/tabsA11y'
 import VulnerabilityAnalysis from './VulnerabilityAnalysis.vue'
 import VexProposalsInbox from './VexProposalsInbox.vue'
 import MitigationAttestationsInbox from './MitigationAttestationsInbox.vue'
