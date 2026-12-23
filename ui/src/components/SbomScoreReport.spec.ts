@@ -333,3 +333,13 @@ describe('SbomScoreReport words (FDAW-214 C-5)', () => {
         w.unmount()
     })
 })
+
+describe('SbomScoreReport tab labels (FDAW-409 round 3, tester T-1)', () => {
+    // A title wider than the strip's scroll box wraps: it sits in its own label, not as the tab's bare text.
+    it('puts each profile title in its tab as the wrapping label', () => {
+        const w = mountReport('two-profiles')
+        const labels = w.findAll('.n-tabs-tab[data-name] .sbom-score-tab-label')
+        expect(labels.map(l => l.text())).toEqual(['CISA Minimum Elements for an SBOM (2026)', 'FDA Premarket SBOM (2026)'])
+        w.unmount()
+    })
+})

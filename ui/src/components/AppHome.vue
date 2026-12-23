@@ -15,7 +15,7 @@
                  swaps the security widgets for the instance status roll-up. The
                  view is chosen from the header (View dropdown) and lives in the
                  store, so the component page follows the same choice. -->
-            <n-grid x-gap="24" cols="2" :data-view="dashView" data-testid="dashboard-grid">
+            <n-grid x-gap="24" cols="2 1:1 560:2" :data-view="dashView" data-testid="dashboard-grid"> <!-- FDAW-409: one column below 560 px of grid width, so the Search Releases tabs fit their scroll box. -->
                 <n-gi v-if="dashView === 'devops'" span="2">
                     <instance-status-widget
                         :org-uuid="myorg?.uuid || ''"
@@ -71,7 +71,7 @@
                         <h3>Search Releases</h3>
                         <div class="searchUnit artifactSearch">
                             <n-tabs
-                            type="segment"
+                            type="line" show-scroll-button
                             default-value="searchreleasesbytext"
                             size="medium"
                             animated
