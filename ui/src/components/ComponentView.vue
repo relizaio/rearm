@@ -1,6 +1,6 @@
 <template>
     <div class="componentOuterWrapper">
-        <n-grid x-gap="8" cols="10">
+        <n-grid x-gap="8" cols="10 1:1 560:10"> <!-- FDAW-409: one column below 560 px of grid width, so the page tabs are not squeezed into 3 of 10. -->
             <!-- DevOps view (header View dropdown) swaps the two charts for the
                  "Deployed to" table; Security keeps the charts. -->
             <!-- A board's document series (task 36d0549e) shows no software charts; its panel sits below the
@@ -193,8 +193,8 @@
                                 <ComponentRevisionConflict v-if="revisionConflict" :conflict="revisionConflict.info" :users="users"
                                     :can-force="isWritable" :when="commonFunctions.dateDisplay" :component-word="words.component"
                                     @reload="reloadComponentForm" @force="forceSave" />
-                                <n-tabs
-                                    type="segment"
+                                <n-tabs ref="settingsTabsRef"
+                                    type="line" show-scroll-button
                                     size="medium"
                                     animated
                                     style="margin: 0 -4px"
@@ -1481,7 +1481,7 @@
                     <div v-if="submissionsSwitchOffHint" class="text-muted" data-testid="submissions-switch-off-hint"
                          style="font-size: 12px; margin-bottom: 6px;">{{ SUBMISSIONS_SWITCH_OFF_HINT_LEAD }}<router-link
                          data-testid="submissions-switch-off-hint-link" :to="orgRegulatoryRoute">{{ SUBMISSIONS_SWITCH_OFF_HINT_LINK }}</router-link>{{ SUBMISSIONS_SWITCH_OFF_HINT_TAIL }}</div>
-                    <n-tabs v-if="componentData" v-model:value="selectedTab" type="segment" @update:value="handleTabChange" animated>
+                    <n-tabs ref="componentTabsRef" v-if="componentData" v-model:value="selectedTab" type="line" show-scroll-button @update:value="handleTabChange" animated>
                         <n-tab-pane name="latest" tab="Latest">
                             <latest-releases-of-component
                                 :componentUuid="componentUuid"
@@ -1547,6 +1547,8 @@ import type { Component } from 'vue'
 import { useStore } from 'vuex'
 import { useRoute, useRouter } from 'vue-router'
 import { NAlert, NDatePicker, NIcon, NModal, NTabs, NTabPane, NForm, NFormItem, NInput, NInputNumber, NButton, NSelect, NSpace, NRadio, NRadioGroup, NDataTable, NotificationType, useNotification, NCheckbox, NCheckboxGroup, NSwitch, NTag, NText, NTooltip, DataTableColumns, NDynamicInput, NGrid, NGi, FormInst, FormRules } from 'naive-ui'
+import { useTabsActiveInView } from '@/utils/useTabsActiveInView'
+import type { TabsScrollInst } from '@/utils/useTabsActiveInView'
 import commonFunctions from '../utils/commonFunctions'
 import { componentPageWritable } from '../utils/componentWrite'
 import { retentionRefusal } from '../utils/packageRetention'
@@ -2391,6 +2393,13 @@ const selectedTab: Ref<string> = ref(resolveComponentPageTab({
 const latestRefreshToken = ref(0)
 // The Latest and Submissions tabs take the page's width: no branch pane beside them (TEA-30).
 const wideTab = computed(() => selectedTab.value === 'latest' || selectedTab.value === 'submissions')
+
+// FDAW-409: the settings modal's strip and the page strip keep a deep-linked or late tab in view once they have their
+// final width (FDAW-362 round 3). The modal's value source also reads its show flag, so each opening arms it again.
+const settingsTabsRef = ref<TabsScrollInst | null>(null)
+useTabsActiveInView(settingsTabsRef, () => [showComponentSettingsModal.value, componentSettingsTab.value])
+const componentTabsRef = ref<TabsScrollInst | null>(null)
+useTabsActiveInView(componentTabsRef, selectedTab)
 const branchCollapseState: Ref<any> = ref({})
 const selectedPullRequest: Ref<string> = routePrnumber !== '' ? ref(branchRouteId + '-pr-' + routePrnumber) : ref('')
 branchCollapseState.value['branchCollapse' + branchRouteId] = true

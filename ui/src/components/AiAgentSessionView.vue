@@ -48,7 +48,7 @@
         </div>
         <h3>{{ session.title || '(untitled)' }}</h3>
 
-        <n-tabs type="segment" v-model:value="tab" animated>
+        <n-tabs ref="sessionTabsRef" type="line" show-scroll-button v-model:value="tab" animated>
             <n-tab-pane name="overview" tab="Overview">
                 <n-card size="small" title="Usage" style="margin-bottom: 14px;">
                     <agent-usage-summary
@@ -229,6 +229,8 @@ import { computed, h, onMounted, ref } from 'vue'
 import { useStore } from 'vuex'
 import { useRoute, useRouter } from 'vue-router'
 import { NAlert, NBreadcrumb, NBreadcrumbItem, NTabs, NTabPane, NTag, NDataTable, NSpin, NDescriptions, NDescriptionsItem, NButton, NModal, NPopconfirm, NSpace, NTooltip, NCard, DataTableColumns, useNotification } from 'naive-ui'
+import { useTabsActiveInView } from '@/utils/useTabsActiveInView'
+import type { TabsScrollInst } from '@/utils/useTabsActiveInView'
 import { canForceClose, forceCloseNeedsBoards } from '@/utils/agentTaskAdmin'
 import { sessionLoadErrorText } from '@/utils/agentAccessMessages'
 import { closeAttribution, forceCloseReason, idleWarningText, isIdleWarned } from '@/utils/agentSessionIdle'
@@ -267,6 +269,9 @@ const agent = ref<any>(null)
 const commitRows = ref<any[]>([])
 const artifactRows = ref<any[]>([])
 const tab = ref<string>('overview')
+// FDAW-409 round 4: the counts in the labels arrive after the strip has its width (commits are hydrated one by one).
+const sessionTabsRef = ref<TabsScrollInst | null>(null)
+useTabsActiveInView(sessionTabsRef, tab)
 const showFullPolicyHistory = ref<boolean>(false)
 
 const metaLabelStyle = { width: '180px' }

@@ -755,7 +755,7 @@ describe('the board load: spinner', () => {
         const spin = template.indexOf('<div v-if="boardLoading" class="board__loading" data-testid="board-loading">')
         expect(spin).toBeGreaterThan(-1)
         expect(template.slice(spin, template.indexOf('</div>', spin))).toContain('<n-spin size="small"/><span>Loading board…</span>')
-        const tabs = template.indexOf('<n-tabs v-else type="segment"')
+        const tabs = template.indexOf('<n-tabs ref="boardViewTabsRef" v-else type="line" show-scroll-button')
         expect(tabs).toBeGreaterThan(spin)
         const hint = template.indexOf('data-testid="empty-board"')
         expect(hint).toBeGreaterThan(tabs)

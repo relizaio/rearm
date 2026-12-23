@@ -1,8 +1,8 @@
 <template>
     <div>
         <h4>Organization Settings</h4>
-        <!-- Segmented pill look to match the Integrations sub-tabs. -->
-        <n-tabs type="segment" :value="currentTab" @update:value="handleTabSwitch" size="medium" animated style="margin-bottom: 16px;">
+        <!-- Line tabs with scroll buttons: the strip scrolls instead of clipping on narrow windows (FDAW-409). -->
+        <n-tabs ref="orgTabsRef" type="line" show-scroll-button :value="currentTab" @update:value="handleTabSwitch" size="medium" animated style="margin-bottom: 16px;">
             <n-tab-pane name="integrations" tab="Integrations" v-if="isOrgAdmin">
                 <OrgIntegrations
                     :orguuid="orgResolved"
@@ -20,7 +20,7 @@
                             Populate Default Approval Setup
                         </n-button>
                     </n-space>
-                    <n-tabs type="segment" :value="policySubTab" @update:value="handlePolicySubTabSwitch" size="medium" animated style="margin-bottom: 16px;">
+                    <n-tabs ref="policyTabsRef" type="line" show-scroll-button :value="policySubTab" @update:value="handlePolicySubTabSwitch" size="medium" animated style="margin-bottom: 16px;">
                     <n-tab-pane name="approvalPoliciesInner" tab="Approval Policies">
                     <h4>Approval Policies:
                         <Icon v-if="isWritable" class="clickable addIcon" size="25" title="Create Approval Policy" @click="showCreateApprovalPolicy = true">
@@ -705,7 +705,7 @@
             </n-tab-pane>
 
             <n-tab-pane name="programmaticAccess" tab="Programmatic Access" v-if="isOrgAdmin">
-                <n-tabs type="segment" v-model:value="programmaticSubTab" size="medium" animated style="margin-bottom: 16px;">
+                <n-tabs ref="programmaticTabsRef" type="line" show-scroll-button v-model:value="programmaticSubTab" size="medium" animated style="margin-bottom: 16px;">
                     <n-tab-pane name="freeFormKeys" tab="Free Form Keys">
                         <n-input v-model:value="freeFormKeysSearch" clearable class="mt-4" style="max-width: 460px"
                                  placeholder="Search keys by uuid, API id, declared name or notes" data-testid="keys-search-freeFormKeys" />
@@ -1052,7 +1052,7 @@
                 <!-- The organization-wide settings, one sub-tab per area (?adminTab=, like the Audit sub-tabs).
                      SBOM Profiles and Transparency Exchange API show on every edition (CE: the single
                      `default` SBOM profile); Regulatory is Pro only. -->
-                <n-tabs type="segment" :value="adminSubTab" @update:value="handleAdminSubTabSwitch" size="medium" animated style="margin-bottom: 16px;">
+                <n-tabs ref="adminTabsRef" type="line" show-scroll-button :value="adminSubTab" @update:value="handleAdminSubTabSwitch" size="medium" animated style="margin-bottom: 16px;">
                     <n-tab-pane name="general" tab="General">
                         <div class="adminSettingsBlock mt-4">
                             <h5>Violation Ignore Regexes</h5>
@@ -1558,6 +1558,8 @@
   
 <script lang="ts" setup>
 import { NSpace, NIcon, NCheckbox, NCheckboxGroup, NDropdown, NInput, NModal, NCard, NDataTable, NForm, NInputGroup, NButton, NFormItem, NSelect, NRadioGroup, NRadioButton, NTabs, NTabPane, NTooltip, NotificationType, useNotification, NFlex, NH5, NText, NGrid, NGi, DataTableColumns, NDynamicInput, NSwitch, NInputNumber, NAlert, NRadio, NDivider, NPopconfirm, NTag, NCollapse, NCollapseItem, NEmpty } from 'naive-ui'
+import { useTabsActiveInView } from '@/utils/useTabsActiveInView'
+import type { TabsScrollInst } from '@/utils/useTabsActiveInView'
 import { ComputedRef, h, ref, Ref, computed, onBeforeUnmount, onMounted, reactive, watch } from 'vue'
 import type { SelectOption } from 'naive-ui'
 import { useStore } from 'vuex'
@@ -2095,6 +2097,17 @@ watch(() => [route.query.tab, route.query.auditTab, route.query.policyTab, route
     const pt = (route.query.policyTab as string) || DEFAULT_POLICY_SUBTAB
     if (pt !== policySubTab.value) policySubTab.value = pt
 })
+
+// FDAW-409: the four strips keep a deep-linked or late tab in view once they have their final width (FDAW-362 round 3).
+// A sub-strip's value source also reads currentTab, so it is armed again each time its pane is shown again.
+const orgTabsRef = ref<TabsScrollInst | null>(null)
+useTabsActiveInView(orgTabsRef, currentTab)
+const policyTabsRef = ref<TabsScrollInst | null>(null)
+useTabsActiveInView(policyTabsRef, () => [currentTab.value, policySubTab.value])
+const programmaticTabsRef = ref<TabsScrollInst | null>(null)
+useTabsActiveInView(programmaticTabsRef, () => [currentTab.value, programmaticSubTab.value])
+const adminTabsRef = ref<TabsScrollInst | null>(null)
+useTabsActiveInView(adminTabsRef, () => [currentTab.value, adminSubTab.value])
 
 const approvalRoleFields: any[] = [
     {

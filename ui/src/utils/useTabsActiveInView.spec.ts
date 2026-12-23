@@ -5,6 +5,8 @@
 // lays nothing out and its ResizeObserver never reports, so the observer is a fake driven by hand with the widths of
 // FDAW-412 report-1 (box 0 -> 731 -> 663 at 800 px, row 1637 / 1676).
 // FDAW-423: on the same resizes it also asks naive to re-place the line bar (syncBarPosition), armed or not.
+// FDAW-409 round 4: on the same resizes it fires a scroll event on the box, so naive re-derives its scroll buttons (T-2),
+// and it settles again when a transition or animation of an element that holds the strip ends or is cancelled (T-3).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, nextTick, shallowRef } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -290,5 +292,104 @@ describe('useTabsActiveInView (FDAW-362 round 3)', () => {
         } finally {
             w.unmount()
         }
+    })
+
+    it('FDAW-409 r4 (T-2): fires a scroll event on the box on every box or row resize once the box has a width, armed or not', async () => {
+        const t = await attached()
+        const scrolls = vi.fn()
+        t.box.addEventListener('scroll', scrolls)
+        t.ro.report(t.box, 0)
+        t.ro.report(t.row, 212)
+        expect(scrolls).not.toHaveBeenCalled()
+        t.ro.report(t.box, 170)
+        expect(scrolls).toHaveBeenCalledTimes(1)
+        t.ro.report(t.row, 290)
+        expect(scrolls).toHaveBeenCalledTimes(2)
+        t.tab.dispatchEvent(new Event('wheel', { bubbles: true }))
+        t.ro.report(t.row, 300)
+        expect(scrolls).toHaveBeenCalledTimes(3)
+        expect(t.scrollToCurrentTab).toHaveBeenCalledTimes(2)
+        t.w.unmount()
+    })
+
+    it('FDAW-409 r4 (T-2): naive 2.45.3 shows its two scroll buttons when a tab joins after the strip has its width', async () => {
+        // The product page strip (tester run 2): Latest and Feature Sets fit the 170 px root, then Submissions joins and the
+        // row is 290 px. happy-dom has no layout, so the box's widths are defined by hand; naive reads them in its own
+        // scroll handler (Tabs.mjs 478-512) and renders its buttons only while isOverflow is true.
+        const tabs = shallowRef<TabsScrollInst | null>(null)
+        const setTabs = (inst: any) => { tabs.value = inst }
+        const offered = shallowRef(false)
+        const w = mount(defineComponent({
+            setup () {
+                useTabsActiveInView(tabs, shallowRef('branches'))
+                return () => h(NTabs, { ref: setTabs, type: 'line', showScrollButton: true, value: 'branches' }, () => [
+                    h(NTabPane, { name: 'latest', tab: 'Latest' }, () => h('div', 'L')),
+                    h(NTabPane, { name: 'branches', tab: 'Feature Sets' }, () => h('div', 'B')),
+                    ...(offered.value ? [h(NTabPane, { name: 'submissions', tab: 'Submissions' }, () => h('div', 'S'))] : []),
+                ])
+            },
+        }), { attachTo: document.body })
+        await flushPromises()
+        try {
+            const root = (tabs.value as any).$el as Element
+            const box = root.querySelector('.n-tabs-nav .n-tabs-nav-scroll-wrapper .v-x-scroll') as HTMLElement
+            const row = box.querySelector('.n-tabs-wrapper') as Element
+            let scrollWidth = 170
+            Object.defineProperty(box, 'offsetWidth', { configurable: true, get: () => 170 })
+            Object.defineProperty(box, 'scrollWidth', { configurable: true, get: () => scrollWidth })
+            const ro = FakeResizeObserver.all.find(o => o.observed.includes(box)) as FakeResizeObserver
+            ro.report(box, 170)
+            await nextTick()
+            expect(root.querySelectorAll('.n-tabs-scroll-button')).toHaveLength(0)
+            offered.value = true
+            scrollWidth = 290
+            await flushPromises()
+            ro.report(row, 290)
+            // naive's handleScroll is lodash's throttle of 64 ms: a second scroll inside the window runs on its trailing edge
+            await new Promise((resolve) => setTimeout(resolve, 100))
+            await flushPromises()
+            expect(root.querySelectorAll('.n-tabs-scroll-button')).toHaveLength(2)
+        } finally {
+            w.unmount()
+        }
+    })
+
+    for (const type of ['transitionend', 'transitioncancel', 'animationend', 'animationcancel']) {
+        it(`FDAW-409 r4 (T-3): a ${type} on an element that holds the strip settles it again`, async () => {
+            const t = await attached()
+            const modal = document.createElement('div')
+            document.body.appendChild(modal)
+            modal.appendChild(t.root)
+            t.ro.report(t.box, 596)
+            expect(t.scrollToCurrentTab).toHaveBeenCalledTimes(1)
+            modal.dispatchEvent(new Event(type, { bubbles: true }))
+            expect(t.scrollToCurrentTab).toHaveBeenCalledTimes(2)
+            expect(t.syncBarPosition).toHaveBeenCalledTimes(2)
+            // inside the strip (a tab's own colour transition) or beside it (the modal's mask): nothing
+            t.tab.dispatchEvent(new Event(type, { bubbles: true }))
+            const mask = document.createElement('div')
+            document.body.appendChild(mask)
+            mask.dispatchEvent(new Event(type, { bubbles: true }))
+            expect(t.scrollToCurrentTab).toHaveBeenCalledTimes(2)
+            t.w.unmount()
+            modal.dispatchEvent(new Event(type, { bubbles: true }))
+            expect(t.scrollToCurrentTab).toHaveBeenCalledTimes(2)
+        })
+    }
+
+    it('FDAW-409 r4 (T-3): before the box has a width, or after a person moved the strip, a transition end does not scroll', async () => {
+        const t = await attached()
+        const modal = document.createElement('div')
+        document.body.appendChild(modal)
+        modal.appendChild(t.root)
+        modal.dispatchEvent(new Event('transitionend', { bubbles: true }))
+        expect(t.scrollToCurrentTab).not.toHaveBeenCalled()
+        t.ro.report(t.box, 254)
+        expect(t.scrollToCurrentTab).toHaveBeenCalledTimes(1)
+        t.tab.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+        modal.dispatchEvent(new Event('transitionend', { bubbles: true }))
+        expect(t.scrollToCurrentTab).toHaveBeenCalledTimes(1)
+        expect(t.syncBarPosition).toHaveBeenCalledTimes(2)
+        t.w.unmount()
     })
 })
