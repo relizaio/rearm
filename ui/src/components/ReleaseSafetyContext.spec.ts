@@ -620,7 +620,7 @@ describe('ReleaseSafetyContext count line, live-view note, unranked scheme', () 
     const comparison = { name: 'SafetyClassComparison', props: ['releaseUuid', 'view'], template: '<div data-testid="safety-class-comparison-stub"></div>' }
     const stubs = { NTooltip: tooltip, Tooltip: tooltip, SafetyContextProposals: true, SafetyContextSourceModal: true,
         SafetyClassComparison: comparison }
-    const LIVE = 'Live view, recomputed on every read; not part of finalized packages; levels accepted after'
+    const LIVE = 'Live view, recomputed on every read; a Final FDA premarket package keeps the view of its build in internal/safety-view.json; levels accepted after' // FDAW-228
     const FALLBACK = `${LIVE} this release was created are included.`
     const COUNT = '4 of 12 components declare no safety level'
     const QUALIFIED = `${COUNT}; packages listed only in a BOM document that could not be analysed are not counted`

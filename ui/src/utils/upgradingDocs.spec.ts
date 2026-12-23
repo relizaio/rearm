@@ -51,7 +51,7 @@ describe('Upgrading to the FDA premarket workflow release (FDAW-335)', () => {
             'External (TEA) keys are unchanged: a left-out list still removes their grants.',
             'must be the organization', '.scope: required', 'permissionType', 'UNCONTROLLED_RISK_CONFLICT', 'PERSON_DECISION_REQUIRED',
             'JUSTIFICATION_REQUIRED', 'CHANGE_DRAFT_REASON', 'CHANGE_DRAFT_DOCUMENTATION_LEVEL', 'CLASSIFICATION',
-            'METHODS_STATEMENT', 'OVERLAY_SNAPSHOT',
+            'METHODS_STATEMENT', 'OVERLAY_SNAPSHOT', 'SAFETY_VIEW',
             'The invitation was saved, but the email to the invitee could not be confirmed as sent.',
             'A residual risk conclusion or update plan cannot be recorded on an organization-wide or resource group assessment',
             'An uncontrolled residual risk needs an out-of-cycle update.',

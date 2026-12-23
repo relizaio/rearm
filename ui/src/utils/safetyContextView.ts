@@ -128,7 +128,7 @@ export function shownBanners (v: any): { reason: IncompleteReason, text: string 
     return v.productView === true ? all : all.filter(b => b.reason === 'INVENTORY_NOT_ANALYSABLE')
 }
 
-const LIVE_VIEW_PREFIX = 'Live view, recomputed on every read; not part of finalized packages; levels accepted after'
+const LIVE_VIEW_PREFIX = 'Live view, recomputed on every read; a Final FDA premarket package keeps the view of its build in internal/safety-view.json; levels accepted after'
 
 /** The note under the info box: the tab is recomputed on every read. The date is the UTC calendar date of the
  *  release's creation instant; a missing or unparseable value gives a fixed text, never the raw value. */
