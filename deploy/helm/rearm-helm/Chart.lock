@@ -1,6 +1,6 @@
 dependencies:
 - name: postgresql
   repository: oci://registry.relizahub.com/library
-  version: 0.1.3
-digest: sha256:7bc47badd6289de8d69a79b66135887aa776f6985b3f13ad4ac0faf39238e8b4
-generated: "2026-12-17T19:51:49.785293789Z"
+  version: 0.1.4
+digest: sha256:6206ffaca7ff67bb23a9ff214fbf6b5b6aad247d2bf196122a3490cae66f46d2
+generated: "2026-12-23T20:01:00.547033186Z"
