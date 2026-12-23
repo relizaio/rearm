@@ -99,4 +99,4 @@ To reset an instance:
 ReARM then uploads the SBOM data of every organization that uses the instance again. The new instance downloads the NVD again as well, so the note on the first minutes above applies.
 
 ### Other ways to deploy an instance
-The URL ReARM is given for an internal instance must resolve to the Dependency-Track API server itself (in Kubernetes: a headless Service, as the chart creates), because ReARM uses that address to refuse external integrations that point at the instance.
+ReARM refuses an external integration whose URL has the host name of an internal instance's URL, or resolves to an address that host name resolves to. It does not know other addresses that lead to the same API server (in Kubernetes: the pod behind the Service) and does not refuse them, so keep the instance reachable by the ReARM backend only.
