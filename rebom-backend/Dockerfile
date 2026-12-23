@@ -36,8 +36,11 @@ ARG TARGETOS
 # USAGE and `--api-root is required`. Since TPF-255 and TPF-263 the BEAR enrich commands require the
 # URI (no default); rebom always passes --bearUri, so enrichment is unchanged. merge-boms and score
 # behave as in rearm-cli 26.10.15 apart from the profile's new name, so the "rearm-cli 26.10.15"
-# behaviour notes in src/ and test/ still hold.
-ARG REARM_CLI_VERSION=26.12.4
+# behaviour notes in src/ and test/ still hold. From 26.12.7 merge-boms carries the nested components of a
+# folded duplicate, with its own dependency entry (FDAW-428); the merge of the two carry fixtures
+# (test/fixtures/merge/engine-check-carry-a.cdx.json and engine-check-carry-b.cdx.json) must keep the nested
+# component pkg:npm/n1@1, or the build fails.
+ARG REARM_CLI_VERSION=26.12.7
 
 # October 2026 eMudhra CA compromise: the fixed Alpine bundle, and Node on it (--use-openssl-ca)
 # until FIXED_NODE is set in ci/trust-gate/trust-gate.mjs.
@@ -69,6 +72,8 @@ COPY tools.${TARGETARCH}.sha256 /tmp/tools.sha256
 COPY test/fixtures/score/full.self.cdx.json /tmp/engine-check.cdx.json
 COPY test/fixtures/merge/engine-check-a.cdx.json /tmp/engine-check-a.cdx.json
 COPY test/fixtures/merge/engine-check-b.cdx.json /tmp/engine-check-b.cdx.json
+COPY test/fixtures/merge/engine-check-carry-a.cdx.json /tmp/engine-check-carry-a.cdx.json
+COPY test/fixtures/merge/engine-check-carry-b.cdx.json /tmp/engine-check-carry-b.cdx.json
 COPY test/fixtures/score/full.justified.cdx.json /tmp/engine-check-justified.cdx.json
 RUN wget https://d7ge14utcyki8.cloudfront.net/rearm-download/${REARM_CLI_VERSION}/rearm-${REARM_CLI_VERSION}-linux-${TARGETARCH}.zip && \
     if [ "$TARGETARCH" = "amd64" ]; then \
@@ -95,13 +100,15 @@ RUN wget https://d7ge14utcyki8.cloudfront.net/rearm-download/${REARM_CLI_VERSION
     rearm bomutils merge-boms --name engine-check --version 1.0.0 --input-files /tmp/engine-check-a.cdx.json --input-files /tmp/engine-check-b.cdx.json --outfile /tmp/engine-check-merged.json 2> /tmp/engine-check-merge.err && \
     test -s /tmp/engine-check-merged.json && \
     grep -q 'folds into root' /tmp/engine-check-merge.err && \
+    rearm bomutils merge-boms --name engine-check --version 1.0.0 --input-files /tmp/engine-check-carry-a.cdx.json --input-files /tmp/engine-check-carry-b.cdx.json --outfile /tmp/engine-check-carry.json && \
+    grep -q '"pkg:npm/n1@1"' /tmp/engine-check-carry.json && \
     (rearm tea machine > /dev/null 2> /tmp/tea-machine.err; test $? -eq 2) && \
     grep -q '"formatVersion":1,"kind":"TEA_ERROR"' /tmp/tea-machine.err && \
     (rearm tea machine products > /dev/null 2> /tmp/tea-products.err; test $? -eq 2) && \
     grep -q '"reason":"USAGE"' /tmp/tea-products.err && grep -q -- '--api-root is required' /tmp/tea-products.err && \
     (rearm tea machine components > /dev/null 2> /tmp/tea-components.err; test $? -eq 2) && \
     grep -q '"reason":"USAGE"' /tmp/tea-components.err && grep -q -- '--api-root is required' /tmp/tea-components.err && \
-    rm -f /tmp/engine-check.cdx.json /tmp/engine-check.json /tmp/engine-check-a.cdx.json /tmp/engine-check-b.cdx.json /tmp/engine-check-merged.json /tmp/engine-check-merge.err /tmp/engine-check-justified.cdx.json /tmp/engine-check-justified.json /tmp/tea-machine.err /tmp/tea-products.err /tmp/tea-components.err
+    rm -f /tmp/engine-check.cdx.json /tmp/engine-check.json /tmp/engine-check-a.cdx.json /tmp/engine-check-b.cdx.json /tmp/engine-check-merged.json /tmp/engine-check-merge.err /tmp/engine-check-carry-a.cdx.json /tmp/engine-check-carry-b.cdx.json /tmp/engine-check-carry.json /tmp/engine-check-justified.cdx.json /tmp/engine-check-justified.json /tmp/tea-machine.err /tmp/tea-products.err /tmp/tea-components.err
 
 # cyclonedx-cli has no musl build for arm64 (v0.32.0 publishes cyclonedx-linux-musl-x64 and
 # cyclonedx-linux-musl-arm only); the arm64 pin is the glibc build and needs gcompat on alpine

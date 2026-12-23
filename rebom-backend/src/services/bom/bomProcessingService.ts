@@ -792,7 +792,8 @@ function affectedVersionKey(v: any): string {
 /**
  * Folds the components that share one bom-ref into its first occurrence (SCORE-13).
  * CycloneDX requires bom-refs to be unique; merge-boms reads only the top level of its
- * inputs, so a component an input repeats inside its own subtree (and the nesting a
+ * inputs, and carries a folded duplicate's nested components into the survivor (rearm-cli
+ * 26.12.7, FDAW-428), so a component an input repeats inside its own subtree (and the nesting a
  * HIERARCHICAL merge builds) reaches the merged document twice. Rules:
  * - the key is the bom-ref string exactly (SCORE-13 ADR-2); components without one are not touched;
  * - walk and survivor as in dedupeComponentTree (SCORE-13 ADR-3), fields as in mergeDuplicateInto
@@ -3644,12 +3645,15 @@ export function settleLicenseFolds(bom: any): number {
 }
 
 /**
- * One fold logListedLicenseDrops logged (SCORE-44 ADR-2): the survivor's merge-boms key and bom-ref,
- * the lists the line names, and the listed expressions the fold loses (droppedLicenseExpressions
- * over the normalised lists; may be empty, for a dropped NOASSERTION the line still reports).
+ * One fold logListedLicenseDrops logged (SCORE-44 ADR-2), at every depth (FDAW-428): the survivor's
+ * merge-boms key and bom-ref, the lists the line names, and the listed expressions the fold loses
+ * (droppedLicenseExpressions over the normalised lists; may be empty, for a dropped NOASSERTION the
+ * line still reports). `path` holds the merge-boms keys from the top-level node down to the node the
+ * fold is on; `key` is its last entry, and a top-level drop has `path = [key]`.
  */
 export interface ListedLicenseDrop {
   key: string
+  path: string[]
   bomRef: any
   kept: any[]
   dropped: any[]
@@ -3696,9 +3700,10 @@ function isMergeBomsExpression(entry: any): boolean {
  * holds an entry whose mergeBomsLicenseKey the survivor's lacks (ids included) the line is logged and
  * the drop pushed; (4) otherwise the union by mergeBomsLicenseKey, the folded list's new keyed
  * entries appended in its order, nothing logged. Never writes to the inputs: a changed list is a new
- * array on the tracked survivor.
+ * array on the tracked survivor. `path` is the survivor's place (ListedLicenseDrop.path), at every
+ * depth (FDAW-428).
  */
-function trackMergeBomsFold(survivor: { bomRef: any, licenses: any }, folded: { bomRef: any, licenses: any }, key: string, drops: ListedLicenseDrop[]): void {
+function trackMergeBomsFold(survivor: { bomRef: any, licenses: any }, folded: { bomRef: any, licenses: any }, path: string[], drops: ListedLicenseDrop[]): void {
   const listed = folded.licenses
   if (!Array.isArray(listed) || listed.length === 0) return
   if (!Array.isArray(survivor.licenses) || survivor.licenses.length === 0) {
@@ -3710,7 +3715,8 @@ function trackMergeBomsFold(survivor: { bomRef: any, licenses: any }, folded: { 
     if (losesLicenseEntryBy(kept, listed, mergeBomsLicenseKey)) {
       logger.info({ bomRef: survivor.bomRef, kept, dropped: listed }, 'merge-boms will drop the listed expression: the survivor licenses stand')
       drops.push({
-        key,
+        key: path[path.length - 1],
+        path,
         bomRef: survivor.bomRef,
         kept,
         dropped: listed,
@@ -3730,30 +3736,95 @@ function trackMergeBomsFold(survivor: { bomRef: any, licenses: any }, folded: { 
 }
 
 /**
- * SCORE-40 ADR-8, re-aligned by SCORE-68 ADR-3: logs, from the inputs alone and before rearm-cli
- * merge-boms runs under FLAT, the listed licences the CLI will drop, replaying rearm-cli 26.10.15
- * (SCORE-67 ADR-1 to ADR-3). The CLI keys every input's `metadata.component` in input order by purl
- * else bom-ref (a keyless root is dropped); the first root of a key survives and a later root of the
- * key folds into it. Then every input's top-level `components[]` in input order: a new key is placed,
- * a taken key folds into the holder, which survives; a keyless component is skipped. Each fold applies
- * the licence rule of trackMergeBomsFold: an absent or `[]` list on the folded side changes nothing,
- * an absent or `[]` survivor takes the folded list whole, an expression on either side keeps the
- * survivor's list whole, otherwise the union by licence key (id or name with acknowledgement and
- * licence bom-ref). One info line per fold beside an expression that loses an entry by that key (ids
- * included; SCORE-40 ADR-9: nothing is lost when every entry is already kept), with the survivor's
- * bom-ref, its licences as the CLI holds them at that fold, and the folded list. The CLI prints its
- * own `merge-boms:` line for the same loss; this one is kept because the record on the merged node
- * (recordListedLicenseDrops, SCORE-44 ADR-2) needs the prediction. Reads the inputs only and returns
- * one ListedLicenseDrop per line logged.
+ * A node as logListedLicenseDrops tracks it through the folds (FDAW-428): its bom-ref and licences as
+ * merge-boms holds them, and its nested components, read from the input on first use
+ * (`children` undefined until then) and rebuilt by every carrying fold into the node.
+ */
+interface TrackedNode {
+  bomRef: any
+  licenses: any
+  nested: any[] | undefined
+  children: Map<string, TrackedNode> | undefined
+}
+
+function trackedNodeOf(component: any): TrackedNode {
+  return {
+    bomRef: component?.['bom-ref'],
+    licenses: component?.licenses,
+    nested: Array.isArray(component?.components) ? component.components : undefined,
+    children: undefined
+  }
+}
+
+/**
+ * The nested entries of a tracked node in the order merge-boms reads them, each with its key; a
+ * keyless entry (neither purl nor bom-ref) is left out, since it never folds and no path names it.
+ */
+function trackedChildrenOf(node: TrackedNode): [string, TrackedNode][] {
+  if (node.children) return [...node.children.entries()]
+  const out: [string, TrackedNode][] = []
+  for (const component of node.nested ?? []) {
+    if (!component || typeof component !== 'object') continue
+    const key = mergeBomsKey(component)
+    if (key !== '') out.push([key, trackedNodeOf(component)])
+  }
+  return out
+}
+
+/**
+ * SCORE-40 ADR-8, re-aligned by SCORE-68 ADR-3 and, for nested components, by FDAW-428: logs, from
+ * the inputs alone and before rearm-cli merge-boms runs under FLAT, the listed licences the CLI will
+ * drop, at every depth, replaying rearm-cli 26.12.7 (SCORE-67 ADR-1 to ADR-3; FDAW-428 3.1, the
+ * carry). The CLI keys every input's `metadata.component` in input order by purl else bom-ref (a
+ * keyless root is dropped); the first root of a key survives and a later root of the key folds into
+ * it. Then every input's top-level `components[]` in input order: a new key is placed, a taken key
+ * folds into the holder, which survives; a keyless component is skipped. Each fold applies the licence
+ * rule of trackMergeBomsFold: an absent or `[]` list on the folded side changes nothing, an absent or
+ * `[]` survivor takes the folded list whole, an expression on either side keeps the survivor's list
+ * whole, otherwise the union by licence key (id or name with acknowledgement and licence bom-ref).
+ * A fold whose folded node holds nested components carries them (rearm-cli `foldInto`): the
+ * survivor's nested list is rebuilt as `unionChildren` builds it, the survivor's entries then the
+ * folded node's, the first of a key kept and a later one of the key folded into it by the same rule,
+ * at every depth; a fold whose folded node holds none leaves the survivor's nested list as it is. A
+ * carrying or nested fold gives a survivor without a bom-ref the folded node's. One info line per
+ * fold beside an expression that loses an entry by that key (ids included; SCORE-40 ADR-9: nothing is
+ * lost when every entry is already kept), with the survivor's bom-ref, its licences as the CLI holds
+ * them at that fold, and the folded list. The CLI prints its own `merge-boms:` line for the same
+ * loss; this one is kept because the record on the merged node (recordListedLicenseDrops, SCORE-44
+ * ADR-2) needs the prediction. Walks with an explicit work list, in the CLI's order, never by
+ * recursion (uploaded trees may be deep). Reads the inputs only and returns one ListedLicenseDrop per
+ * line logged, with the path of its node.
  */
 export function logListedLicenseDrops(bomObjects: any[]): ListedLicenseDrop[] {
   const drops: ListedLicenseDrop[] = []
   if (!Array.isArray(bomObjects)) return drops
-  const survivors = new Map<string, { bomRef: any, licenses: any }>()
+  type Fold = { survivor: TrackedNode, folded: TrackedNode, path: string[], nested: boolean }
+  // pending folds, the next one last: a fold's own nested folds run before the folds after it, as in the CLI
+  const work: Fold[] = []
+  const run = (first: Fold) => {
+    work.push(first)
+    while (work.length > 0) {
+      const { survivor, folded, path, nested } = work.pop()!
+      trackMergeBomsFold(survivor, folded, path, drops)
+      const carrying = Array.isArray(folded.nested) && folded.nested.length > 0
+      if ((carrying || nested) && !isNonEmptyString(survivor.bomRef) && isNonEmptyString(folded.bomRef)) survivor.bomRef = folded.bomRef
+      if (!carrying) continue
+      const united = new Map<string, TrackedNode>()
+      const next: Fold[] = []
+      for (const [key, child] of [...trackedChildrenOf(survivor), ...trackedChildrenOf(folded)]) {
+        const kept = united.get(key)
+        if (kept) next.push({ survivor: kept, folded: child, path: [...path, key], nested: true })
+        else united.set(key, child)
+      }
+      survivor.children = united
+      for (let i = next.length - 1; i >= 0; i--) work.push(next[i])
+    }
+  }
+  const survivors = new Map<string, TrackedNode>()
   const place = (key: string, component: any) => {
-    const entry = { bomRef: component['bom-ref'], licenses: component.licenses }
+    const entry = trackedNodeOf(component)
     const survivor = survivors.get(key)
-    if (survivor) trackMergeBomsFold(survivor, entry, key, drops)
+    if (survivor) run({ survivor, folded: entry, path: [key], nested: false })
     else survivors.set(key, entry)
   }
   for (const bom of bomObjects) {
@@ -3773,20 +3844,27 @@ export function logListedLicenseDrops(bomObjects: any[]): ListedLicenseDrop[] {
 
 /**
  * SCORE-44 ADR-2 site 3: records on the merged document the listed expressions merge-boms dropped,
- * as logListedLicenseDrops predicted them from the inputs. merge-boms writes every FLAT survivor as
- * a top-level component, so each drop's node is the first top-level component of its key (never
- * `metadata.component`, which the CLI writes fresh, nor a nested copy of the key). Only the
- * expressions the node's served `licenses` lacks by key are recorded, so a CLI that kept one leaves
- * no record; a key no top-level component carries records nothing. Returns the number of
- * properties added.
+ * as logListedLicenseDrops predicted them from the inputs, at every depth (FDAW-428). merge-boms
+ * writes every FLAT survivor as a top-level component, so each drop's node is found by its `path`:
+ * the first top-level component of `path[0]` (never `metadata.component`, which the CLI writes
+ * fresh, nor a nested copy of the key), then within its `components` the first of `path[1]`, and so
+ * on (a drop without a path is read as `[key]`). Only the expressions the node's served `licenses`
+ * lacks by key are recorded, so a CLI that kept one leaves no record; a path that does not resolve
+ * logs one info line and records nothing. Returns the number of properties added.
  */
 export function recordListedLicenseDrops(bom: any, drops: ListedLicenseDrop[]): number {
   if (!Array.isArray(drops) || drops.length === 0) return 0
-  const top: any[] = Array.isArray(bom?.components) ? bom.components : []
   let count = 0
   for (const drop of drops) {
     if (drop.expressions.length === 0) continue
-    const node = top.find((component: any) => component && typeof component === 'object' && mergeBomsKey(component) === drop.key)
+    const path = Array.isArray(drop.path) && drop.path.length > 0 ? drop.path : [drop.key]
+    let node: any = undefined
+    let level: any[] = Array.isArray(bom?.components) ? bom.components : []
+    for (const key of path) {
+      node = level.find((component: any) => component && typeof component === 'object' && mergeBomsKey(component) === key)
+      if (!node) break
+      level = Array.isArray(node.components) ? node.components : []
+    }
     if (!node) {
       logger.info({ key: drop.key, expressions: drop.expressions }, 'merge-boms left no top-level component of the key: the dropped licence expression is not recorded')
       continue
