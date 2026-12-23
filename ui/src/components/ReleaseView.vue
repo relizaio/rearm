@@ -2035,6 +2035,11 @@
                     </div>
                 </n-tab-pane>
                 <n-tab-pane v-if="!isDocumentRound" name="bomComponents" tab="BOM Components">
+                    <template #tab>
+                        BOM Components
+                        <safety-pending-badge v-if="release && release.org" :org-uuid="release.org" :release-uuid="releaseUuid"
+                            :refresh-key="safetyRefreshKey" />
+                    </template>
                     <n-tabs type="line" v-model:value="bomSubTab" @update:value="handleBomSubTabSwitch" animated v-tabs-a11y>
                         <n-tab-pane name="sbomSub" :tab="`SBOM Components${sbomFilteredTotal ? ' \u00b7 ' + sbomFilteredTotal : ''}`">
                     <div class="container">
@@ -2084,9 +2089,29 @@
                                 style="width: 260px;"
                                 :options="sbomAttestationFilterOptions"
                             />
+                            <n-select
+                                v-if="sbomViewMode === 'list' && sbomPaging.extended.value"
+                                v-model:value="sbomPaging.findingsFilter.value"
+                                @update:value="onSbomFilterChange"
+                                data-testid="sbom-findings-filter"
+                                aria-label="Findings filter"
+                                size="small"
+                                style="width: 180px;"
+                                :options="FINDINGS_FILTER_OPTIONS"
+                            />
+                            <n-select
+                                v-if="sbomViewMode === 'list' && sbomPaging.safetyReadable.value"
+                                v-model:value="sbomPaging.safetyFilter.value"
+                                @update:value="onSbomFilterChange"
+                                data-testid="sbom-safety-filter"
+                                aria-label="Safety filter"
+                                size="small"
+                                style="width: 200px;"
+                                :options="SAFETY_FILTER_OPTIONS"
+                            />
                             <n-button
                                 v-if="sbomViewMode === 'list' && isWritable
-                                    && sbomAppliedFilter === 'UNATTESTED'"
+                                    && sbomAppliedFilter === 'UNATTESTED' && !sbomPaging.viewFiltersApplied.value"
                                 size="small" type="primary" ghost
                                 :disabled="!canWriteOrg"
                                 :title="canWriteOrg ? '' : ATTEST_ALL_ORG_WRITE_SENTENCE"
@@ -2096,15 +2121,25 @@
                             <!-- Under isWritable, not canWriteOrg: its Missing hashes half is
                                  COMPONENT WRITE (F-32). The support half gates itself. -->
                             <n-button
-                                v-if="sbomViewMode === 'list' && isWritable"
+                                v-if="sbomViewMode === 'list' && isWritable && !sbomPaging.viewFiltersApplied.value"
                                 size="small" ghost data-testid="bulk-assessment"
                                 @click="openBulkAttest()">
                                 Bulk assessment
                             </n-button>
                             <div v-if="sbomViewMode === 'list' && isWritable && sbomAppliedFilter === 'UNATTESTED'
-                                    && !canWriteOrg"
+                                    && !canWriteOrg && !sbomPaging.viewFiltersApplied.value"
                                 data-testid="attest-all-org-write" style="flex-basis: 100%; font-size: 12px;">
                                 {{ ATTEST_ALL_ORG_WRITE_SENTENCE }}
+                            </div>
+                            <div v-if="sbomViewMode === 'list' && isWritable && sbomPaging.viewFiltersApplied.value"
+                                data-testid="sbom-bulk-needs-all" style="flex-basis: 100%; font-size: 12px;">
+                                {{ BULK_NEEDS_ALL_TEXT }}
+                            </div>
+                            <div v-if="sbomViewMode === 'list' && sbomPaging.safetyReadable.value
+                                    && safetyIncompleteText(sbomPaging.safetyIncompleteReasons.value) !== null"
+                                data-testid="sbom-safety-incomplete"
+                                style="flex-basis: 100%; font-size: 12px; white-space: normal; overflow-wrap: anywhere;">
+                                {{ safetyIncompleteText(sbomPaging.safetyIncompleteReasons.value) }}
                             </div>
                             <n-radio-group v-model:value="sbomViewMode" size="small" @update:value="handleSbomViewModeChange">
                                 <n-radio-button value="list" label="List" />
@@ -2168,7 +2203,7 @@
                                 <!-- FDAW-22: under a gap an empty page means the group emptied, not that every
                                      component is disclosed -->
                                 <template v-if="sbomAppliedGap">{{ GAP_EMPTY_LIST_TEXT }}</template>
-                                <template v-else-if="sbomAppliedFilter === 'UNATTESTED'">
+                                <template v-else-if="sbomAppliedFilter === 'UNATTESTED' && !sbomPaging.viewFiltersApplied.value">
                                     Every component in this release has a support disclosure.
                                 </template>
                             </p>
@@ -2276,6 +2311,29 @@
                             <div v-else-if="hbomTreeRoots.length === 0"><p>No hardware tree to display.</p></div>
                             <div v-else class="sbom-tree-container"><HbomTreeView /></div>
                         </n-tab-pane>
+                        <n-tab-pane name="vexSub" tab="VEX">
+                            <n-space vertical>
+                                <div v-if="canImportReleaseVex">
+                                    <n-button size="small" type="primary" data-testid="release-import-vex"
+                                        @click="showImportReleaseVexModal = true">Import VEX...</n-button>
+                                </div>
+                                <h3>VEX Statement Proposals for this Release</h3>
+                                <n-text depth="3" style="font-size: 12px;">
+                                    Showing the latest accept per (scope, finding, component). Earlier accepts collapse into the row's audit trail — click ▶ to expand.
+                                </n-text>
+                                <n-data-table
+                                    :columns="releaseVexColumns"
+                                    :data="releaseVexGrouped"
+                                    :loading="releaseVexLoading"
+                                    :row-key="(row: any) => row.uuid"
+                                    :pagination="{ pageSize: 25 }"
+                                />
+                            </n-space>
+                        </n-tab-pane>
+                        <n-tab-pane name="safetySub" tab="Safety Context" data-testid="release-safety-context-tab">
+                            <release-safety-context v-if="release && release.org" :org-uuid="release.org" :release-uuid="releaseUuid"
+                                @changed="safetyRefreshKey++" />
+                        </n-tab-pane>
                     </n-tabs>
                 </n-tab-pane>
                 <n-tab-pane name="compare" tab="Compare">
@@ -2312,38 +2370,10 @@
                     <h3>Approval History</h3>
                     <n-data-table :columns="approvalHistoryFields" :data="approvalHistoryEvents" class="table-hover" />
                 </n-tab-pane>
-                <n-tab-pane v-if="!isDocumentRound" name="vex" tab="VEX">
-                    <n-space vertical>
-                        <div v-if="canImportReleaseVex">
-                            <n-button size="small" type="primary" data-testid="release-import-vex"
-                                @click="showImportReleaseVexModal = true">Import VEX...</n-button>
-                        </div>
-                        <h3>VEX Statement Proposals for this Release</h3>
-                        <n-text depth="3" style="font-size: 12px;">
-                            Showing the latest accept per (scope, finding, component). Earlier accepts collapse into the row's audit trail — click ▶ to expand.
-                        </n-text>
-                        <n-data-table
-                            :columns="releaseVexColumns"
-                            :data="releaseVexGrouped"
-                            :loading="releaseVexLoading"
-                            :row-key="(row: any) => row.uuid"
-                            :pagination="{ pageSize: 25 }"
-                        />
-                    </n-space>
-                </n-tab-pane>
                 <!-- FDAW-197 3.6: the fda check of the release SBOM as published, read-only; no edition gate (D-4). Mounted once
                      when first shown (show:lazy): a return to the tab neither re-runs the check nor drops the profile. -->
                 <n-tab-pane v-if="!isDocumentRound" name="fdaCheck" tab="FDA check" display-directive="show:lazy" data-testid="release-fda-check-tab">
                     <ReleaseFdaCheckPanel v-if="updatedRelease && updatedRelease.uuid" :release-uuid="updatedRelease.uuid" />
-                </n-tab-pane>
-                <n-tab-pane v-if="!isDocumentRound" name="safety" tab="Safety Context" data-testid="release-safety-context-tab">
-                    <template #tab>
-                        Safety Context
-                        <safety-pending-badge v-if="release && release.org" :org-uuid="release.org" :release-uuid="releaseUuid"
-                            :refresh-key="safetyRefreshKey" />
-                    </template>
-                    <release-safety-context v-if="release && release.org" :org-uuid="release.org" :release-uuid="releaseUuid"
-                        @changed="safetyRefreshKey++" />
                 </n-tab-pane>
                 <!-- SUPPORT: everything this release ASSERTS about support, in one place.
                      Until now these controls were scattered down the Components tab, between
@@ -3017,6 +3047,7 @@ import { FDA_PROSE_MAX_LENGTH } from '@/utils/fdaProseInput'
 import { formatNarrativeChange } from '@/utils/narrativeHistory'
 import { generatedArtifactRows, belongsToLabel, syntheticArtifactsAvailable, syntheticHistoryText, generatedArtifactDownloadRef, generatedArtifactOrigin, packagePartsByArtifact, type PackagePartRef } from '@/utils/generatedArtifacts'
 import { usePackageRoute, isRoutedReleaseView, selectedKindOf, selectedVersionOf } from '@/utils/packageRoute'
+import { BOM_COMPONENTS_TAB, BomSubTab, bomSubTabFromQuery, defaultBomSubTab } from '@/utils/releaseTabs'
 import { teaProfilesAvailable, teaSourceLabel } from '@/utils/teaProfile'
 import { teaActLabel, teaActProgress, type TeaAct, teaPublishConfirm, teaHideConfirm, teaPublicUrlText, teaPublishSummary, teaCollectionRows, teaEntryRows,
     teaPublicationBanner, teaPublicationHistoryText, teaConcealedText, teaPublishedWithText, teaActErrorText,
@@ -3099,6 +3130,8 @@ import { useReleaseSbomScore } from '@/utils/useReleaseSbomScore'
 import { exportSigningLine as signingLineFor, signatureStatus } from '@/utils/sbomSigning'
 import type { ExportMediaType, SignedStatus } from '@/utils/sbomSigning'
 import type { SupportAttestationFilter } from '@/utils/sbomComponentsQuery'
+import { BULK_NEEDS_ALL_TEXT, FINDINGS_FILTER_OPTIONS, SAFETY_FILTER_OPTIONS, safetyIncompleteText, sbomComponentGraphRoute } from '@/utils/sbomComponentColumns'
+import { sbomExtraColumns } from './sbomComponentColumnsRender'
 import { GlobeAdd24Regular, Info24Regular, Edit24Regular } from '@vicons/fluent'
 import { Bell, Check, CirclePlus, ClipboardCheck, Copy, Download, Edit, Eye, EyeOff, GitCompare, Link, ReportAnalytics, Stethoscope, Tag, Trash, Refresh, WorldUpload, X } from '@vicons/tabler'
 import { Icon } from '@vicons/utils'
@@ -3678,12 +3711,19 @@ onMounted(async () => {
     if (hasPendingStatuses()) ensureStatusPolling()
     isLoading.value = false
     loadingBar.finish()
-    // ?tab=vex opens the VEX tab (the "Imported from a VEX" history link, FDAW-175 3.9)
-    if (route.query?.tab === 'vex' && !isDocumentRound.value) {
-        activeTab.value = 'vex'
-        await handleTabSwitch('vex')
-    }
+    await openLinkedSubTab()
 })
+
+// ?tab=vex (the "Imported from a VEX" history link, FDAW-175 3.9) and ?tab=safety open their BOM Components sub-tab (SAFE-74)
+async function openLinkedSubTab () {
+    const linkedSubTab = bomSubTabFromQuery(route, props.uuidprop)
+    if (!linkedSubTab || isDocumentRound.value) return
+    bomSubTab.value = linkedSubTab
+    activeTab.value = BOM_COMPONENTS_TAB
+    await handleTabSwitch(BOM_COMPONENTS_TAB)
+}
+// a same-path link (the findings dialog's "Imported from a VEX") changes only the query: the view is not remounted
+watch(() => route.query?.tab, () => { if (!isLoading.value) openLinkedSubTab() })
 
 /**
  * A bulk sweep writes a regulatory claim across thousands of components in batches, with no
@@ -3919,7 +3959,9 @@ const isComponent: Ref<boolean> = ref(true)
 const isHardware: Ref<boolean> = ref(false)
 const hbomComponents: Ref<any[]> = ref([])
 const hbomLoaded: Ref<boolean> = ref(false)
-const bomSubTab: Ref<string> = ref('sbomSub')
+const bomSubTab: Ref<string> = ref(BomSubTab.SBOM)
+// The release the sub-tab was last defaulted for: a refetch of the same release keeps the open sub-tab (SAFE-74 d6).
+let bomSubTabReleaseUuid: string | null = null
 const hbomFilter = ref('')
 const filteredHbom = computed(() => {
     const f = hbomFilter.value.toLowerCase()
@@ -4123,13 +4165,14 @@ async function fetchHbomComponents (releaseUuid: string, forceRefresh: boolean =
         hbomLoaded.value = true
     } catch (e) { /* ignore */ }
 }
-// Lazy-load whichever BOM sub-tab (SBOM / HBOM) the user opens.
+// Lazy-load whichever BOM sub-tab (SBOM / HBOM / VEX) the user opens; Safety Context loads on mount.
 function handleBomSubTabSwitch (subTab: string) {
-    if (subTab === 'sbomSub') {
+    if (subTab === BomSubTab.SBOM) {
         loadSbomComponents()
         loadVendoredPanel()
     }
-    else if (subTab === 'hbomSub') fetchHbomComponents(updatedRelease.value.uuid)
+    else if (subTab === BomSubTab.HBOM) fetchHbomComponents(updatedRelease.value.uuid)
+    else if (subTab === BomSubTab.VEX) fetchReleaseVexProposals()
 }
 
 /**
@@ -4167,9 +4210,9 @@ async function goToSbomComponents () {
     // no "Attest all shown" and no per-row attest -- all of those are on the SBOM list. Routing
     // a hardware product release there would answer "12 of 300 components are disclosed" with a
     // table that cannot attest anything, which is worse than not offering the link.
-    bomSubTab.value = 'sbomSub'
-    activeTab.value = 'bomComponents'
-    await handleTabSwitch('bomComponents')
+    bomSubTab.value = BomSubTab.SBOM
+    activeTab.value = BOM_COMPONENTS_TAB
+    await handleTabSwitch(BOM_COMPONENTS_TAB)
 }
 const isLoading: Ref<boolean> = ref(true)
 const isProductRelease: Ref<boolean> = ref(false)
@@ -4274,8 +4317,12 @@ async function fetchRelease () {
     isHardware.value = updatedRelease.value.hardware != null
         ? !!updatedRelease.value.hardware
         : (updatedRelease.value.componentDetails.nature === 'HARDWARE')
-    // Hardware releases default the BOM Components view to the HBOM sub-tab.
-    bomSubTab.value = isHardware.value ? 'hbomSub' : 'sbomSub'
+    // Hardware releases default the BOM Components view to the HBOM sub-tab; a refetch of the same release keeps the
+    // open sub-tab (an Import VEX, an approval or a status poll must not move the reader off VEX or Safety Context).
+    if (bomSubTabReleaseUuid !== updatedRelease.value.uuid) {
+        bomSubTab.value = defaultBomSubTab(isHardware.value)
+        bomSubTabReleaseUuid = updatedRelease.value.uuid
+    }
     if (isHardware.value) fetchHbomComponents(updatedRelease.value.uuid)
     const orgTerminology = myorg.value?.terminology
     const resolvedWords = commonFunctions.resolveWords(isComponent.value, orgTerminology)
@@ -5828,7 +5875,7 @@ const sbomAppliedGapLabel = sbomPaging.appliedGapLabel
 // in-flight request they differ, and "3 matching" over unfiltered rows is a claim about the
 // data that is not true yet.
 const sbomFilterIsActive: ComputedRef<boolean> = computed(
-    (): boolean => sbomAppliedFilter.value !== 'ALL' || !!sbomAppliedSearch.value || sbomAppliedGap.value !== null)
+    (): boolean => sbomAppliedFilter.value !== 'ALL' || !!sbomAppliedSearch.value || sbomAppliedGap.value !== null || sbomPaging.viewFiltersApplied.value)
 
 // Labels say what the filter MEANS for disclosure, not just the enum name: "Not disclosed"
 // is the operator's word for UNATTESTED, and it is the same population the coverage gauge
@@ -6775,7 +6822,14 @@ function deviceRiskBadge (c: any): any {
     })
 }
 
-const sbomComponentsTableFields: DataTableColumns<any> = [
+// The Findings and Safety columns (SAFE-71) follow Support; their rules and cells are in
+// utils/sbomComponentColumns.ts and sbomComponentColumnsRender.ts.
+function findingsHref (row: any): string | null {
+    const loc = sbomComponentGraphRoute(updatedRelease.value?.uuid, row)
+    return loc ? router.resolve(loc).href : null
+}
+
+const sbomComponentsTableFields: ComputedRef<DataTableColumns<any>> = computed((): DataTableColumns<any> => [
     {
         key: 'name',
         title: 'Name',
@@ -6820,6 +6874,7 @@ const sbomComponentsTableFields: DataTableColumns<any> = [
             return renderSupportCell(c, deviceRiskBadge(c))
         }
     },
+    ...sbomExtraColumns({ extended: sbomPaging.extended.value, safetyReadable: sbomPaging.safetyReadable.value, findingsHref }),
     {
         key: 'artifacts',
         title: 'Artifacts',
@@ -6863,7 +6918,7 @@ const sbomComponentsTableFields: DataTableColumns<any> = [
             return h('div', { style: 'display: flex; gap: 6px;' }, els)
         }
     }
-]
+])
 
 // Tree view (Dependency-Track-style horizontal tree). Renders from root components
 // outward, lazily expanded per node. Cycles in the dependency graph are detected via
@@ -7992,7 +8047,7 @@ async function loadArtifactSbomScore (signal: AbortSignal): Promise<string> {
 const showScanStatusModal: Ref<boolean> = ref(false)
 const scanStatusArtifact: Ref<any> = ref(null)
 const scanStatusRun: Ref<number> = ref(0)
-// Bumped when the Safety Context tab changes a proposal, so the tab's pending badge reloads.
+// Bumped when the Safety Context sub-tab changes a proposal, so the pending badge on the BOM Components tab reloads.
 const safetyRefreshKey: Ref<number> = ref(0)
 
 function openScanStatusModal (artifact: any) {
@@ -10604,8 +10659,6 @@ async function handleTabSwitch(tabName: string) {
         handleBomSubTabSwitch(bomSubTab.value)
     } else if (tabName === "partOfProducts") {
         await fetchInProducts()
-    } else if (tabName === "vex") {
-        await fetchReleaseVexProposals()
     } else if (tabName === "support") {
         // The gauge is release-scoped and is otherwise only fetched when the SBOM list loads,
         // so a Support tab opened first would render an empty alert forever. Loading it here

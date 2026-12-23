@@ -5,7 +5,7 @@ titleTemplate: false
 
 hero:
   name: ReARM Documentation
-  tagline: Release Governance Platform for the Agentic Era
+  tagline: Release and SBOM Governance Platform for the Agentic Era
   actions:
     - text: Get Started →
       link: /get-started/

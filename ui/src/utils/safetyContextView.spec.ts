@@ -8,6 +8,8 @@ import {
 } from './safetyContextView'
 import * as view from './safetyContextView'
 
+const CARRIED = '; levels carried from a previous package version are not counted'
+
 describe('summaryLine (v1)', () => {
     it('names the level and one release in the singular', () => {
         expect(summaryLine({ schemeKey: 'IEC-62304', level: 'Class C', levelRank: 3, releaseCount: 1, unrankedLevels: [] }))
@@ -157,11 +159,11 @@ describe('withheld source cells (v2)', () => {
 
     it('"Issuer" tooltip of an elevated level', () => {
         expect(issuerOverrideTooltip({ issuerClassDerived: 'THIRD_PARTY', sourceRedacted: true }))
-            .toBe('Raised from THIRD_PARTY by an override (not visible to you)')
+            .toBe('Raised from Third party by an override (not visible to you)')
         expect(issuerOverrideTooltip({ issuerClassDerived: 'THIRD_PARTY', sourceRedacted: false, overrideActorName: 'Bo' }))
-            .toBe('Raised from THIRD_PARTY by Bo')
+            .toBe('Raised from Third party by Bo')
         expect(issuerOverrideTooltip({ issuerClassDerived: 'THIRD_PARTY', sourceRedacted: false }))
-            .toBe('Raised from THIRD_PARTY by an override')
+            .toBe('Raised from Third party by an override')
     })
 })
 
@@ -253,11 +255,11 @@ describe('undeclaredCountText (v1)', () => {
     const c = (m: any, n: any, over: any = {}) => view.undeclaredCountText({ inventoryComponentCount: m, undeclaredComponentCount: n, ...over })
 
     it('singular and plural forms', () => {
-        expect(c(12, 4)).toBe('4 of 12 components declare no safety level')
-        expect(c(12, 1)).toBe('1 of 12 components declares no safety level')
-        expect(c(12, 0)).toBe('0 of 12 components declare no safety level')
-        expect(c(1, 1)).toBe('1 of 1 component declares no safety level')
-        expect(c(1, 0)).toBe('0 of 1 component declare no safety level')
+        expect(c(12, 4)).toBe('4 of 12 components declare no safety level of their own' + CARRIED)
+        expect(c(12, 1)).toBe('1 of 12 components declares no safety level of its own' + CARRIED)
+        expect(c(12, 0)).toBe('0 of 12 components declare no safety level of their own')
+        expect(c(1, 1)).toBe('1 of 1 component declares no safety level of its own' + CARRIED)
+        expect(c(1, 0)).toBe('0 of 1 component declare no safety level of their own')
     })
 
     it('no line for 0 of 0, null counts or absent fields', () => {
@@ -273,12 +275,12 @@ describe('undeclaredCountText (v1)', () => {
         const na = { incompleteReasons: ['INVENTORY_NOT_ANALYSABLE'] }
         expect(view.NOT_ANALYSABLE_COUNT_QUALIFIER)
             .toBe('packages listed only in a BOM document that could not be analysed are not counted')
-        expect(c(12, 4, na)).toBe('4 of 12 components declare no safety level; packages listed only in a BOM document'
+        expect(c(12, 4, na)).toBe('4 of 12 components declare no safety level of their own' + CARRIED + '; packages listed only in a BOM document'
             + ' that could not be analysed are not counted')
-        expect(c(1, 1, na)).toBe('1 of 1 component declares no safety level; packages listed only in a BOM document'
+        expect(c(1, 1, na)).toBe('1 of 1 component declares no safety level of its own' + CARRIED + '; packages listed only in a BOM document'
             + ' that could not be analysed are not counted')
         expect(c(12, 4, { incompleteReasons: ['HIDDEN_RELEASES', 'CONSTITUENT_CAP', 'INVENTORY_PENDING', 'READ_CAP'] }))
-            .toBe('4 of 12 components declare no safety level')
+            .toBe('4 of 12 components declare no safety level of their own' + CARRIED)
         expect(c(0, 0, na)).toBeNull()
         expect(c(null, null, na)).toBeNull()
     })
@@ -286,12 +288,14 @@ describe('undeclaredCountText (v1)', () => {
 
 describe('liveViewText (v2)', () => {
     // FDAW-228: a Final FDA premarket package keeps the view of its build
-    const LIVE = 'Live view, recomputed on every read; a Final FDA premarket package keeps the view of its build in internal/safety-view.json; levels accepted after'
-    const FALLBACK = LIVE + ' this release was created are included.'
+    const FALLBACK = 'Live view, recomputed on every read, not a snapshot: levels accepted after this release was created'
+        + ' are included. A Final FDA premarket package keeps the view of its build in internal/safety-view.json.'
 
-    it('names the UTC calendar date of the creation instant', () => {
-        expect(view.liveViewText('2026-03-04T23:30:00Z')).toBe(LIVE + ' 2026-03-04 are included.')
-        expect(view.liveViewText('2026-03-04T23:30:00-05:00')).toBe(LIVE + ' 2026-03-05 are included.')
+    it('names the creation instant in UTC, to the minute', () => {
+        expect(view.liveViewText('2026-12-21T08:49:08.123Z')).toBe('Live view, recomputed on every read, not a snapshot: levels'
+            + ' accepted after this release was created (2026-12-21 08:49 UTC) are included. A Final FDA premarket package keeps'
+            + ' the view of its build in internal/safety-view.json.')
+        expect(view.liveViewText('2026-03-04T23:30:00-05:00')).toContain(' was created (2026-03-05 04:30 UTC) are included.')
     })
 
     it('falls back to a fixed text when the instant is absent or does not parse', () => {
@@ -316,5 +320,31 @@ describe('summaryLine of a custom scheme (v3)', () => {
             .toBe('acme-internal: cannot be ranked (Gold)')
         expect(summaryLine({ schemeKey: 'CUSTOM:acme', level: 'Gold', releaseCount: 1, unrankedLevels: [] }))
             .toBe('CUSTOM:acme: Gold (1 release)')
+    })
+})
+
+describe('issuer labels and count wording (REQ-9806, REQ-9807, REQ-9813)', () => {
+    it('issuerClassLabel maps the three classes and keeps an unknown value', () => {
+        expect(Object.keys(view.ISSUER_CLASS_LABELS)).toEqual(['SELF', 'VENDOR', 'THIRD_PARTY'])
+        expect(['SELF', 'VENDOR', 'THIRD_PARTY'].map(view.issuerClassLabel)).toEqual(['Self', 'Vendor', 'Third party'])
+        for (const v of ['MANUFACTURER', 'toString']) expect(view.issuerClassLabel(v)).toBe(v)
+        for (const v of [null, undefined]) expect(view.issuerClassLabel(v)).toBe('')
+    })
+
+    it('the count line says whose levels and what is not counted', () => {
+        const line = (over: any) => view.undeclaredCountText({ inventoryComponentCount: 3, undeclaredComponentCount: 2,
+            selfComponentCount: 1, selfUndeclaredComponentCount: 1, productView: false, ...over })
+        expect(line({})).toBe('2 of 3 components declare no safety level of their own (incl. this release); levels carried from a'
+            + ' previous package version are not counted')
+        expect(line({ undeclaredComponentCount: 0, incompleteReasons: ['INVENTORY_NOT_ANALYSABLE'] }))
+            .toBe('0 of 3 components declare no safety level of their own; ' + view.NOT_ANALYSABLE_COUNT_QUALIFIER)
+    })
+
+    it('no new text holds a banned word', () => {
+        const banned = /\b(approved|signed|certified|critical|authorized)\b|safety[ -]relevant/i
+        for (const t of [view.CARRIED_COUNT_QUALIFIER, view.liveViewText(null), view.liveViewText('2026-12-21T08:49:08Z'),
+            view.CANNOT_BE_RANKED_TEXT, view.ALSO_CANNOT_BE_RANKED_TEXT, ...Object.values(view.ISSUER_CLASS_LABELS)]) {
+            expect(t).not.toMatch(banned)
+        }
     })
 })

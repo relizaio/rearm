@@ -527,7 +527,7 @@ function showSafetyOutcome(release: any, displayId: string) {
         .filter((a: any) => a?.type === 'SAFETY_CONTEXT' && a?.displayIdentifier === displayId)
         .map((a: any) => a?.importSummary).find((x: any) => x)
     if (!s) {
-        Swal.fire({ icon: 'success', title: 'Safety context uploaded', text: 'Open the Safety Context tab on this release to review.' })
+        Swal.fire({ icon: 'success', title: 'Safety context uploaded', text: 'Open BOM Components > Safety Context on this release to review.' })
         return
     }
     const parts = [`${s.statementsTotal ?? 0} safety level${s.statementsTotal === 1 ? '' : 's'}:`,
@@ -539,13 +539,13 @@ function showSafetyOutcome(release: any, displayId: string) {
         icon: s.statementsErrored ? 'warning' : 'success',
         title: 'Safety context processed',
         text: outcomeText(`${parts.join(' ')} ${messages} Levels are the issuer's declaration; ReARM does not verify them. `
-            + 'Open the Safety Context tab on this release to review.', s)
+            + 'Open BOM Components > Safety Context on this release to review.', s)
     })
 }
 
 // Report the VEX import outcome. VEX import is synchronous, so the counts are
 // final by the time the mutation returns -- if nothing matched the release's
-// SBOM inventory, say so instead of pointing the user at an empty VEX tab.
+// SBOM inventory, say so instead of pointing the user at an empty VEX sub-tab.
 function showVexOutcome(release: any, displayId: string) {
     const artifacts = release?.artifactDetails ?? []
     const vexArtifact = artifacts
@@ -558,7 +558,7 @@ function showVexOutcome(release: any, displayId: string) {
         // truthful -- processing is already done, direct the user to the tab.
         Swal.fire({
             icon: 'success', title: 'VEX uploaded',
-            text: 'Open the VEX tab on this release (or the org-wide VEX Proposals inbox) to review proposals.',
+            text: 'Open BOM Components > VEX on this release (or the org-wide VEX Proposals inbox) to review proposals.',
             timer: 6000, showConfirmButton: true,
         })
         return
@@ -587,7 +587,7 @@ function showVexOutcome(release: any, displayId: string) {
     }
 
     if (matched === 0) {
-        const parts = [`${total} VEX statement${total === 1 ? '' : 's'} uploaded, but none produced a proposal, so nothing was added to the VEX tab.`]
+        const parts = [`${total} VEX statement${total === 1 ? '' : 's'} uploaded, but none produced a proposal, so nothing was added to the VEX sub-tab of BOM Components.`]
         if (unmatched > 0) parts.push(`${unmatched} unmatched: the VEX product PURLs / versions do not correspond to any component in this release's SBOM -- check that the VEX targets the same PURLs (including version) that appear in the SBOM.`)
         if (errored > 0) parts.push(`${errored} could not be processed.`)
         if (details) parts.push(details)
@@ -614,7 +614,7 @@ function showVexOutcome(release: any, displayId: string) {
     const reasons = importOutcomeLines(s)
     Swal.fire({
         icon: 'success', title: 'VEX processed',
-        text: outcomeText(`${total} statement${total === 1 ? '' : 's'}${breakdown}. Open the VEX tab to review.${deferredHint}${suffix}`, s),
+        text: outcomeText(`${total} statement${total === 1 ? '' : 's'}${breakdown}. Open BOM Components > VEX to review.${deferredHint}${suffix}`, s),
         // A dialog that explains why statements were staged stays until it is closed.
         timer: reasons.length ? undefined : (deferred > 0 ? 10000 : 7000), showConfirmButton: true,
     })
