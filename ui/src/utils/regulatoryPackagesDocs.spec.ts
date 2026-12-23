@@ -323,7 +323,7 @@ describe('documentation: texts made true again (FDAW-334)', () => {
         expect(n).toContain('remove secrets from an SBOM before you upload it')
     })
 
-    it('(d) the internal metadata section names all 21 document records', () => {
+    it('(d) the internal metadata section names all 22 document records', () => {
         const names = [
             'reliza:export:fileComponentsExcluded', 'reliza:export:danglingRefsDropped', 'reliza:sbom:missing',
             'reliza:export:componentsWithoutSbom', 'reliza:license:dropped', 'reliza:export:foldedRoot',
@@ -332,9 +332,9 @@ describe('documentation: texts made true again (FDAW-334)', () => {
             'reliza:export:devClassifiedIncluded', 'reliza:export:devComponentsExcluded', 'reliza:export:excludedScopeDropped',
             'reliza:export:personalDataStripped', 'reliza:export:localPathsStripped', 'reliza:export:credentialsStripped',
             'reliza:export:orphanComponentsLinked', 'reliza:export:optionalScopeDropped',
-            'reliza:export:devClassificationUnavailable',
+            'reliza:export:devClassificationUnavailable', 'reliza:export:containmentDependsOn',
         ]
-        expect(new Set(names).size).toBe(21)
+        expect(new Set(names).size).toBe(22)
         for (const name of names) {
             expect(internal, name).toContain(name)
         }
