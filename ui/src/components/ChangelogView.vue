@@ -84,7 +84,7 @@
             </n-button>
         </div>
         
-        <n-tabs v-if="changelog" v-model:value="activeTab" type="line" show-scroll-button animated style="margin-top: 4px;">
+        <n-tabs v-if="changelog" v-model:value="activeTab" type="line" show-scroll-button animated style="margin-top: 4px;" v-tabs-a11y>
             <!-- Code / Component Changes tab -->
             <n-tab-pane name="code" :tab="codeTabLabel">
                 <SeverityFilter v-model:selectedSeverity="selectedSeverity" />
@@ -320,6 +320,7 @@ export default {
 <script lang="ts" setup>
 import { Ref, ref, watch, computed } from 'vue'
 import { NTabs, NTabPane, NButton, useNotification, NTag } from 'naive-ui'
+import { vTabsA11y } from '@/utils/tabsA11y'
 import { useStore } from 'vuex'
 import {
     FindingChangesDisplay,

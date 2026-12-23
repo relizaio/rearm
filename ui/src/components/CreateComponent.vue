@@ -1,7 +1,7 @@
 <template>
     <div class="createComponentGlobal">
         <div v-if="!props.isHideTitle">Create {{ componentProductWords.componentFirstUpper }}</div>
-        <n-tabs v-if="!isProduct" type="segment" animated>
+        <n-tabs v-if="!isProduct" type="segment" animated v-tabs-a11y>
             <n-tab-pane name="create" :tab="'Create ' + componentProductWords.componentFirstUpper">
         <n-form
             ref="createComponentForm"
@@ -256,6 +256,7 @@ export default {
 import { Ref, ref, ComputedRef, computed } from 'vue'
 import { useStore } from 'vuex'
 import { FormInst, NForm, NFormItem, NInput, NButton, NSelect, NSwitch, NDynamicInput, NTabs, NTabPane } from 'naive-ui'
+import { vTabsA11y } from '@/utils/tabsA11y'
 import { useNotification } from 'naive-ui'
 import ComplianceDocumentSelect from '@/components/ComplianceDocumentSelect.vue'
 import gql from 'graphql-tag'

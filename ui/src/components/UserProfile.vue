@@ -1,7 +1,7 @@
 <template>
     <div class="home">
         <h2>User Profile</h2>
-        <n-tabs type="segment" v-model:value="profileTab" size="medium" animated style="margin-bottom: 16px;">
+        <n-tabs type="segment" v-model:value="profileTab" size="medium" animated style="margin-bottom: 16px;" v-tabs-a11y>
         <n-tab-pane name="profile" tab="Profile">
 
         <div v-if="myUser" class="nameBlock mt-4">
@@ -128,6 +128,7 @@
 <script lang="ts" setup>
 // @ is an alias to /src
 import { NIcon, NCheckbox, NInput, NModal, NDataTable, NForm, NFormItem, NInputGroup, NButton, NotificationType, useNotification, NUpload, NTabs, NTabPane, NSpace, NSelect } from 'naive-ui'
+import { vTabsA11y } from '@/utils/tabsA11y'
 import { ComputedRef, h, ref, Ref, computed, onMounted, watch } from 'vue'
 import { useStore } from 'vuex'
 import { useRoute, useRouter } from 'vue-router'

@@ -7,6 +7,7 @@
             animated
             style="margin: 0 -4px"
             pane-style="padding-left: 4px; padding-right: 4px; box-sizing: border-box;"
+            v-tabs-a11y
         >
             <n-tab-pane name="createmanual" tab="Manual">
                 <n-form
@@ -121,6 +122,7 @@ export default {
 import { ref, Ref } from 'vue'
 import { useStore } from 'vuex'
 import { FormInst, NForm, NFormItem, NInput, NInputNumber, NButton, NSelect, NTabs, NTabPane, NSlider } from 'naive-ui'
+import { vTabsA11y } from '@/utils/tabsA11y'
 import CreateRelease from '@/components/CreateRelease.vue'
 import ReleaseEl from '@/components/ReleaseEl.vue'
 import commonFunctions from '@/utils/commonFunctions'

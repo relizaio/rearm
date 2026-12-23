@@ -1773,7 +1773,7 @@
         </div>
 
         <div class="row" v-if="release && release.orgDetails && updatedRelease && updatedRelease.orgDetails">
-            <n-tabs ref="pageTabsRef" style="padding-left:0.2%;" type="line" show-scroll-button v-model:value="activeTab" @update:value="onTabPicked" animated>
+            <n-tabs ref="pageTabsRef" style="padding-left:0.2%;" type="line" show-scroll-button v-model:value="activeTab" @update:value="onTabPicked" animated v-tabs-a11y>
                 <n-tab-pane name="components" tab="Components">
                     <!-- A document round (RD2-24): what the round is, where it sits and what it said, in place of
                          the software panels this page hides for it. -->
@@ -2035,7 +2035,7 @@
                     </div>
                 </n-tab-pane>
                 <n-tab-pane v-if="!isDocumentRound" name="bomComponents" tab="BOM Components">
-                    <n-tabs type="line" v-model:value="bomSubTab" @update:value="handleBomSubTabSwitch" animated>
+                    <n-tabs type="line" v-model:value="bomSubTab" @update:value="handleBomSubTabSwitch" animated v-tabs-a11y>
                         <n-tab-pane name="sbomSub" :tab="`SBOM Components${sbomFilteredTotal ? ' \u00b7 ' + sbomFilteredTotal : ''}`">
                     <div class="container">
                         <!-- Release-scoped disclosure gauge. Rendered ABOVE the list and
@@ -3108,6 +3108,7 @@ import type { SelectOption } from 'naive-ui'
 import { DEVICE_RISK_DETAIL, DEVICE_RISK_LABEL, isDeviceRiskFlagged } from '@/utils/supportStatusTag'
 import { renderSupportCell } from '@/utils/supportCellRender'
 import { NAlert, NBadge, NProgress, NCheckbox, NButton, NCard, NCheckboxGroup, NDataTable, NDropdown, NForm, NFormItem, NRadio, NRadioGroup, NRadioButton, NSelect, NSpin, NSpace, NTabPane, NTabs, NTag, NText, NTooltip, NUpload, NIcon, NGrid, NGridItem as NGi, NInputGroup, NInput, NSwitch, NDatePicker, useNotification, useLoadingBar, NotificationType, DataTableColumns, NModal, NDynamicInput, NDescriptions, NDescriptionsItem, NCollapse, NCollapseItem } from 'naive-ui'
+import { vTabsA11y } from '@/utils/tabsA11y'
 import Swal from 'sweetalert2'
 import { ComputedRef, Ref, computed, h, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import type { Component } from 'vue'

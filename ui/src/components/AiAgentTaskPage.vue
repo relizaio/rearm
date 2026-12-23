@@ -27,7 +27,7 @@
             <!-- The task in its first tab; its revisions in their own, read only once that tab opens
                  (show:lazy mounts the pane on its first show and keeps it; keyed by the task, so
                  another task's page starts unread). -->
-            <n-tabs v-model:value="tab" type="line" class="ttabs" data-testid="task-tabs">
+            <n-tabs v-model:value="tab" type="line" class="ttabs" data-testid="task-tabs" v-tabs-a11y>
                 <n-tab-pane name="task" tab="Task">
                     <!-- Two columns above 1200px: the record on the left (what was found, asked, produced
                          and done), the person's controls and the task's place on the board on the right.
@@ -84,6 +84,7 @@ import { computed, provide, ref, watch } from 'vue'
 import { useStore } from 'vuex'
 import { useRoute, useRouter } from 'vue-router'
 import { NAlert, NBreadcrumb, NBreadcrumbItem, NButton, NIcon, NSpin, NTabPane, NTabs, NTooltip } from 'naive-ui'
+import { vTabsA11y } from '@/utils/tabsA11y'
 import { Download } from '@vicons/tabler'
 import TaskActions from './task/TaskActions.vue'
 import TaskAssignment from './task/TaskAssignment.vue'

@@ -2,7 +2,7 @@
     <div>
         <h4>Organization Settings</h4>
         <!-- Line tabs with scroll buttons: the strip scrolls instead of clipping on narrow windows (FDAW-409). -->
-        <n-tabs ref="orgTabsRef" type="line" show-scroll-button :value="currentTab" @update:value="handleTabSwitch" size="medium" animated style="margin-bottom: 16px;">
+        <n-tabs ref="orgTabsRef" type="line" show-scroll-button :value="currentTab" @update:value="handleTabSwitch" size="medium" animated style="margin-bottom: 16px;" v-tabs-a11y>
             <n-tab-pane name="integrations" tab="Integrations" v-if="isOrgAdmin">
                 <OrgIntegrations
                     :orguuid="orgResolved"
@@ -20,7 +20,7 @@
                             Populate Default Approval Setup
                         </n-button>
                     </n-space>
-                    <n-tabs ref="policyTabsRef" type="line" show-scroll-button :value="policySubTab" @update:value="handlePolicySubTabSwitch" size="medium" animated style="margin-bottom: 16px;">
+                    <n-tabs ref="policyTabsRef" type="line" show-scroll-button :value="policySubTab" @update:value="handlePolicySubTabSwitch" size="medium" animated style="margin-bottom: 16px;" v-tabs-a11y>
                     <n-tab-pane name="approvalPoliciesInner" tab="Approval Policies">
                     <h4>Approval Policies:
                         <Icon v-if="isWritable" class="clickable addIcon" size="25" title="Create Approval Policy" @click="showCreateApprovalPolicy = true">
@@ -534,7 +534,7 @@
                                 </n-tooltip>
                             </div>
                         </template>
-                        <n-tabs type="line" v-model:value="userModalTab" data-testid="user-modal-tabs">
+                        <n-tabs type="line" v-model:value="userModalTab" data-testid="user-modal-tabs" v-tabs-a11y>
                             <n-tab-pane name="permissions" tab="Permissions">
                                 <div style="height: 650px; overflow-y: auto; padding-right: 8px;">
                                     <ScopedPermissions
@@ -705,7 +705,7 @@
             </n-tab-pane>
 
             <n-tab-pane name="programmaticAccess" tab="Programmatic Access" v-if="isOrgAdmin">
-                <n-tabs ref="programmaticTabsRef" type="line" show-scroll-button v-model:value="programmaticSubTab" size="medium" animated style="margin-bottom: 16px;">
+                <n-tabs ref="programmaticTabsRef" type="line" show-scroll-button v-model:value="programmaticSubTab" size="medium" animated style="margin-bottom: 16px;" v-tabs-a11y>
                     <n-tab-pane name="freeFormKeys" tab="Free Form Keys">
                         <n-input v-model:value="freeFormKeysSearch" clearable class="mt-4" style="max-width: 460px"
                                  placeholder="Search keys by uuid, API id, declared name or notes" data-testid="keys-search-freeFormKeys" />
@@ -1052,7 +1052,7 @@
                 <!-- The organization-wide settings, one sub-tab per area (?adminTab=, like the Audit sub-tabs).
                      SBOM Profiles and Transparency Exchange API show on every edition (CE: the single
                      `default` SBOM profile); Regulatory is Pro only. -->
-                <n-tabs ref="adminTabsRef" type="line" show-scroll-button :value="adminSubTab" @update:value="handleAdminSubTabSwitch" size="medium" animated style="margin-bottom: 16px;">
+                <n-tabs ref="adminTabsRef" type="line" show-scroll-button :value="adminSubTab" @update:value="handleAdminSubTabSwitch" size="medium" animated style="margin-bottom: 16px;" v-tabs-a11y>
                     <n-tab-pane name="general" tab="General">
                         <div class="adminSettingsBlock mt-4">
                             <h5>Violation Ignore Regexes</h5>
@@ -1484,7 +1484,7 @@
                 </n-tabs>
             </n-tab-pane>
             <n-tab-pane name="audit" tab="Audit" v-if="isOrgAdmin">
-                <n-tabs type="segment" :value="auditSubTab" @update:value="handleAuditSubTabSwitch" size="medium" animated style="margin-bottom: 16px;">
+                <n-tabs type="segment" :value="auditSubTab" @update:value="handleAuditSubTabSwitch" size="medium" animated style="margin-bottom: 16px;" v-tabs-a11y>
                     <n-tab-pane name="downloadLog" tab="Download Log">
                         <DownloadLogView />
                     </n-tab-pane>
@@ -1560,6 +1560,7 @@
 import { NSpace, NIcon, NCheckbox, NCheckboxGroup, NDropdown, NInput, NModal, NCard, NDataTable, NForm, NInputGroup, NButton, NFormItem, NSelect, NRadioGroup, NRadioButton, NTabs, NTabPane, NTooltip, NotificationType, useNotification, NFlex, NH5, NText, NGrid, NGi, DataTableColumns, NDynamicInput, NSwitch, NInputNumber, NAlert, NRadio, NDivider, NPopconfirm, NTag, NCollapse, NCollapseItem, NEmpty } from 'naive-ui'
 import { useTabsActiveInView } from '@/utils/useTabsActiveInView'
 import type { TabsScrollInst } from '@/utils/useTabsActiveInView'
+import { vTabsA11y } from '@/utils/tabsA11y'
 import { ComputedRef, h, ref, Ref, computed, onBeforeUnmount, onMounted, reactive, watch } from 'vue'
 import type { SelectOption } from 'naive-ui'
 import { useStore } from 'vuex'

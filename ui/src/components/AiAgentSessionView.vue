@@ -48,7 +48,7 @@
         </div>
         <h3>{{ session.title || '(untitled)' }}</h3>
 
-        <n-tabs ref="sessionTabsRef" type="line" show-scroll-button v-model:value="tab" animated>
+        <n-tabs ref="sessionTabsRef" type="line" show-scroll-button v-model:value="tab" animated v-tabs-a11y>
             <n-tab-pane name="overview" tab="Overview">
                 <n-card size="small" title="Usage" style="margin-bottom: 14px;">
                     <agent-usage-summary
@@ -229,6 +229,7 @@ import { computed, h, onMounted, ref } from 'vue'
 import { useStore } from 'vuex'
 import { useRoute, useRouter } from 'vue-router'
 import { NAlert, NBreadcrumb, NBreadcrumbItem, NTabs, NTabPane, NTag, NDataTable, NSpin, NDescriptions, NDescriptionsItem, NButton, NModal, NPopconfirm, NSpace, NTooltip, NCard, DataTableColumns, useNotification } from 'naive-ui'
+import { vTabsA11y } from '@/utils/tabsA11y'
 import { useTabsActiveInView } from '@/utils/useTabsActiveInView'
 import type { TabsScrollInst } from '@/utils/useTabsActiveInView'
 import { canForceClose, forceCloseNeedsBoards } from '@/utils/agentTaskAdmin'

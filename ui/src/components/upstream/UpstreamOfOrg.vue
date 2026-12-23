@@ -3,7 +3,7 @@
         <div v-if="!available" data-testid="upstream-not-available">{{ notAvailableSentence }}</div>
         <template v-else>
             <h4>Upstream</h4>
-            <n-tabs type="line" :value="activeTab" @update:value="onTab">
+            <n-tabs type="line" :value="activeTab" @update:value="onTab" v-tabs-a11y>
                 <n-tab-pane name="follows" tab="Follows">
                     <n-space justify="space-between" align="center" class="upstream-follows-head">
                         <n-space align="center">
@@ -50,6 +50,7 @@ import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useStore } from 'vuex'
 import { NButton, NSelect, NSpace, NSpin, NTabPane, NTabs } from 'naive-ui'
+import { vTabsA11y } from '@/utils/tabsA11y'
 import graphqlClient from '@/utils/graphql'
 import commonFunctions from '@/utils/commonFunctions'
 import { isForbidden, isUuid, refusalOf, upstreamSourcesAvailable } from '@/utils/upstream'

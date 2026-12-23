@@ -54,7 +54,7 @@
             </n-space>
         </n-card>
 
-        <n-tabs ref="deviceTabsRef" v-if="device" type="line" show-scroll-button animated style="margin-top: 10px;">
+        <n-tabs ref="deviceTabsRef" v-if="device" type="line" show-scroll-button animated style="margin-top: 10px;" v-tabs-a11y>
             <n-tab-pane name="software" tab="Software (SBOM)">
                 <n-space vertical size="small">
                     <div v-if="observed">
@@ -169,6 +169,7 @@ import { ref, Ref, computed, reactive, h, onMounted } from 'vue'
 import { useStore } from 'vuex'
 import { useRoute, useRouter } from 'vue-router'
 import { NButton, NCard, NDataTable, NDatePicker, NDynamicInput, NForm, NFormItem, NIcon, NInput, NModal, NPopconfirm, NSelect, NSpace, NSwitch, NTabPane, NTabs, NTag, NTooltip, useNotification, NotificationType } from 'naive-ui'
+import { vTabsA11y } from '@/utils/tabsA11y'
 import { useTabsActiveInView } from '@/utils/useTabsActiveInView'
 import type { TabsScrollInst } from '@/utils/useTabsActiveInView'
 import { Copy, InfoCircle } from '@vicons/tabler'
