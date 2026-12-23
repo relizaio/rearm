@@ -35,6 +35,7 @@
                 <n-button v-if="i.state === 'READY'" size="small" :disabled="busy" data-testid="reanalyze" @click="reanalyze(i)">Re-analyze</n-button>
                 <n-button size="small" type="warning" :disabled="busy" data-testid="reset" @click="reset(i)">Reset</n-button>
             </n-space>
+            <InternalDtrackLicensePolicy v-if="i.configPresence === 'CONFIGURED'" :name="i.name" :instance-state="i.state" />
         </div>
     </div>
 </template>
@@ -46,6 +47,7 @@ import { NAlert, NButton, NSpace, NTag } from 'naive-ui'
 import Swal from 'sweetalert2'
 import commonFunctions from '@/utils/commonFunctions'
 import graphqlClient from '@/utils/graphql'
+import InternalDtrackLicensePolicy from './InternalDtrackLicensePolicy.vue'
 import {
     INTERNAL_DTRACK_INSTANCES_QUERY, QUARANTINE_INSTRUCTION, REQUEST_INTERNAL_DTRACK_ACTION, REQUEST_INTERNAL_DTRACK_REANALYSIS,
     RESET_WARNING, failureReasonText, findingText, isInstanceSettling, isReanalysisPending,
