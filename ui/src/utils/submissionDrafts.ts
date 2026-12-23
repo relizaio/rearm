@@ -40,7 +40,7 @@ export const MOVED_LINE_LABELS: [string, string][] = [
     ['registryHash', 'hashes found in package registries changed'],
     ['assessments', 'findings or finding assessments changed'],
     ['analysis', 'vulnerability scan state of a release changed'],
-    ['safety', 'safety levels changed'],
+    ['safety', 'safety levels or the safety impact report changed'],
 ]
 export const MOVED_LINE_OTHER = 'another input changed'
 export const STALE_NOT_BUILT = 'Not built yet'

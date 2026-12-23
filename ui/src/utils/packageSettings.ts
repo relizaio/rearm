@@ -78,6 +78,7 @@ export const PACKAGE_PART_LABELS: Record<string, string> = {
     METHODS_STATEMENT: 'Methods statement',
     OVERLAY_SNAPSHOT: 'Value snapshot',
     SAFETY_VIEW: 'Safety view',
+    SAFETY_IMPACT_REPORT: 'Safety impact report',
 }
 
 /** FDAW-214 C-12: the hover of a part name that needs one: an acronym, or a name that differs from its file name. A part without an entry gets no title. */
@@ -86,6 +87,7 @@ export const PACKAGE_PART_HELP: Record<string, string> = {
     VEX: 'Vulnerability Exploitability eXchange: for each vulnerability, whether it affects the device',
     OVERLAY_SNAPSHOT: 'The values ReARM held for the components of the SBOM when the package was built; in the zip, the file ending overlay-snapshot.json under internal/',
     SAFETY_VIEW: 'The safety levels of the release and the releases it is made of, as the Safety Context tab worked them out when the package was built; in the zip, the file ending safety-view.json under internal/',
+    SAFETY_IMPACT_REPORT: 'The Safety impact report of the release as ReARM worked it out when the package was built, for the organization; in the zip, the file ending safety-impact-report.json under internal/',
 }
 
 /** Defined in fdaLabels.ts (the release History parses with it) and read here under its old name. */

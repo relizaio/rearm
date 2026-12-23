@@ -266,7 +266,7 @@ describe('documentation: the zip names on the package page and the manifest exam
                 mediaTypes: [...m[3].matchAll(/`([^`]+)`/g)].map(x => x[1]) }))
         expect(rows.map(r => r.part)).toEqual(['AGGREGATE_SBOM', 'VDR', 'VEX', 'VULNERABILITY_ASSESSMENT', 'NARRATIVE',
             'SUPPORT_ADDENDUM', 'MISSING_INFORMATION', 'METHODS_STATEMENT', 'DEVICE_SUPPORT_STATEMENT', 'RAW_ARTIFACTS',
-            'CHECK_REPORT', 'OVERLAY_SNAPSHOT', 'SAFETY_VIEW']) // FDAW-228: the safety view last
+            'CHECK_REPORT', 'OVERLAY_SNAPSHOT', 'SAFETY_VIEW', 'SAFETY_IMPACT_REPORT']) // FDAW-228: the safety view; FDAW-267: the Safety impact report last
         const manifest = JSON.parse(section(page, '### The manifest').match(/```json\n([\s\S]*?)\n```/)![1])
         const order = manifest.parts.map((p: any) => p.part).filter((p: string, i: number, a: string[]) => i === 0 || a[i - 1] !== p)
         expect(order).toEqual(rows.map(r => r.part))

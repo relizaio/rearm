@@ -419,7 +419,7 @@ describe('FDAW-401 moved line kinds', () => {
             ['registryHash:npm/a@1', 'hashes found in package registries changed'],
             ['assessments:' + U1, 'findings or finding assessments changed'],
             ['analysis:' + U1, 'vulnerability scan state of a release changed'],
-            ['safety:x', 'safety levels changed'],
+            ['safety:x', 'safety levels or the safety impact report changed'],
         ]
         for (const [line, label] of cases) expect(D.movedLineLabels([line])).toEqual([label])
     })

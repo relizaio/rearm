@@ -48,6 +48,7 @@ The build records whether it was a preview, and the stamp follows that record, n
 | `CHECK_REPORT` | `REQUIRED` | `INCLUDE` | `check-report.json` | `application/json` | The readiness check of the release SBOM the build pinned: the pin, the counts of components without an identifier and of those that may be described as vendored, the dependency links ReARM inferred, and the checking engine's report. For your own records: the zip puts it under `internal/`, not `fda/`. The UI calls it **Check report** |
 | `OVERLAY_SNAPSHOT` | `REQUIRED` | `INCLUDE` | `overlay-snapshot.json` | `application/json` | The value snapshot, in `internal/`: the values ReARM holds for the components of the version's SBOM, of these kinds: level of support, party and lifecycle milestones, justified unknowns, supplier, licence, description and classification set by a person or an organization rule, and hashes from a package registry; each with its source and whether the SBOM carries it. Not in it: the free text of an end-of-support unknown, milestone notes, the origin and the recorded name and version of a vendored component, and the properties ReARM derives from these values. The next version's draft compares with it |
 | `SAFETY_VIEW` | `REQUIRED` | `INCLUDE` | `safety-view.json` | `application/json` | The safety view, in `internal/`: the safety levels of the release and of the releases it is made of, with their scheme, asset, scope and package, as the release's Safety Context tab works them out when the package is built, built for the organization and not for one reader, with the most stringent level per scheme and the counts. Not in it: who uploaded, accepted or overrode a level, their comments, the source documents, superseded levels and the manufacturer-assigned safety class. A Final version's file is the view at its Finalize: a level accepted after the build makes the draft read as changed (Rebuild first) |
+| `SAFETY_IMPACT_REPORT` | `REQUIRED` | `INCLUDE` | `safety-impact-report.json` | `application/json` | The Safety impact report, in `internal/`: the report of the release as its [Safety impact report](./safety-context#safety-impact-report) page works it out when the package is built, in its own JSON format, built for the organization and not for one reader: levels, changes since the baseline, findings on parts with a declared level and the decisions on them, with the names of the people who recorded them. Package URLs in it carry no credentials: a user name or password in their repository_url, download_url or vcs_url is removed, as in the TEA VEX, and a package URL cut to fit keeps no qualifiers. Not in it: the manufacturer-assigned safety class, who uploaded or accepted a level, comments and the source documents. It is a record for reading: ReARM does not compare later reports with it. A Final version's file is the report at its Finalize: a change after the build makes the draft read as changed (Rebuild first) |
 
 A required part cannot be excluded. A required part that produces nothing refuses the act; an optional one is recorded as `SKIPPED` with its reason: `NOT_APPLICABLE`, `NO_CONTENT` or `EXCLUDED_BY_SETTINGS`.
 
@@ -501,6 +502,17 @@ The manifest of version 1 of an `FDA_PREMARKET` submission of a component releas
       "fileName": "Widget-Pro-1.2.0-rc1-fda-premarket-v1-safety-view.json",
       "mediaType": "application/json",
       "size": 2210,
+      "digests": [{"alg": "SHA-256", "value": "<64 hex characters>"}]
+    },
+    {
+      "part": "SAFETY_IMPACT_REPORT",
+      "requirement": "REQUIRED",
+      "outcome": "PRODUCED",
+      "artifact": "66666666-6666-4666-8666-666666666666",
+      "artifactVersion": "1",
+      "fileName": "Widget-Pro-1.2.0-rc1-fda-premarket-v1-safety-impact-report.json",
+      "mediaType": "application/json",
+      "size": 6120,
       "digests": [{"alg": "SHA-256", "value": "<64 hex characters>"}]
     }
   ]
