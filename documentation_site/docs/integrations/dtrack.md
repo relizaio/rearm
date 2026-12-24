@@ -95,7 +95,7 @@ The policy has three parts:
 - **Licenses that are not on the list**: `Ignore them` or `Report them as violations`. To enforce a policy with `Report them as violations`, at least one license must be allowed.
 
 ::: warning Enforcing a policy changes the numbers of existing releases
-License violation counts rise for every organization that uses the instance, and releases can start to fail rules that read the number of license violations. Changelogs can list the violations as newly appeared. ReARM sends no notification about them. With `Report them as violations`, components without license information are reported too; if your SBOMs have little license data, that can be most components.
+License violation counts rise for every organization that uses the instance, and releases can start to fail rules that read the number of license violations. Changelogs can list the violations as newly appeared. There is no notification for a new violation itself, but a rule that reads the number can send an email or start its other actions. With `Report them as violations`, components without license information are reported too; if your SBOMs have little license data, that can be most components.
 :::
 
 #### How licenses are judged
@@ -121,7 +121,7 @@ What follows from this:
 
 ::: warning No violation does not mean no denied license
 - **Several separate licenses.** If an SBOM gives a component several separate licenses instead of one expression, Dependency-Track judges only the one it picks. For example, a component with the three licenses `MIT`, `BSD-2-Clause` and `GPL-2.0-only` got no violation although `GPL-2.0-only` was denied.
-- **Components that are not checked.** ReARM does not send a component to Dependency-Track if it has neither a purl nor a CPE, or if its purl starts with `pkg:generic/` and it has no CPE. If [license enrichment](/integrations/bear) is set up, a component whose enrichment ended without a result is not sent either. Such a component never gets a license violation, whatever its license.
+- **Components that are not checked.** ReARM does not send a component to Dependency-Track if it has neither a purl nor a CPE, or if its purl starts with `pkg:generic/` and it has no CPE. If [license enrichment](/integrations/bear) is set up, a component is sent only after ReARM has read its enriched SBOM, even if the enrichment found no license for it. A component that ReARM could not match to the enriched SBOM, or whose enriched SBOM it could not read, is not sent. A component that is not sent never gets a license violation, whatever its license.
 :::
 
 #### Licenses without an SPDX id
