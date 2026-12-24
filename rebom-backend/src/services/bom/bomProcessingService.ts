@@ -2606,11 +2606,17 @@ export function stripPersonalDataAndLocalPaths(bom: any, rules: StripRules = { p
 }
 
 /**
- * S10 on one purl-shaped string (FDAW-6 review F-12): string surgery on the encoded value of each
- * `repository_url`, `download_url` and `vcs_url` qualifier only. The value is decoded with
- * decodeURIComponent (a `+` stays a `+`) for the test; when it carries a credential userinfo, the
- * userinfo's bytes, from after `://` (raw or `%3A%2F%2F`) up to and including the last `@` (raw or
- * `%40`) before the authority ends, are cut from the encoded value. Every other byte is kept.
+ * S10 on one purl-shaped string (FDAW-6 review F-12, widened by FDAW-512 3.1): the name is kept, but the
+ * rule now covers every part of the value, in five steps: (1) split at the first `#` into the head and the
+ * subpath (`#` included), and the head at its first `?` into the base and the query; (2) the base through
+ * stripUrlCredentials; (3) the query split on `&`, each pair first, for a `repository_url`, `download_url`
+ * or `vcs_url` key, by string surgery on its encoded value (decoded with decodeURIComponent, a `+` staying
+ * a `+`, for the test; when it carries a credential userinfo, the userinfo's bytes, from after `://` (raw
+ * or `%3A%2F%2F`) up to and including the last `@` (raw or `%40`) before the authority ends, are cut from
+ * the encoded value), then every pair through stripUrlCredentials; (4) the subpath through
+ * stripUrlCredentials; (5) the parts joined again. Each qualifier is read on its own, so a URL never runs
+ * across the `&` between two qualifiers. Every other byte is kept; the string itself when nothing changed.
+ * MUST stay in sync with stripPurl in ReARM's UrlCredentials.java.
  */
 export function stripPurlQualifierCredentials(purl: string): string {
   if (typeof purl !== 'string') return purl
@@ -2618,38 +2624,47 @@ export function stripPurlQualifierCredentials(purl: string): string {
   const head = hashAt < 0 ? purl : purl.slice(0, hashAt)
   const subpath = hashAt < 0 ? '' : purl.slice(hashAt)
   const queryAt = head.indexOf('?')
-  if (queryAt < 0) return purl
+  const base = queryAt < 0 ? head : head.slice(0, queryAt)
+  const strippedBase = stripUrlCredentials(base)
+  const strippedSubpath = stripUrlCredentials(subpath)
+  let changed = strippedBase !== base || strippedSubpath !== subpath
+  if (queryAt < 0) return changed ? `${strippedBase}${strippedSubpath}` : purl
   const pairs = head.slice(queryAt + 1).split('&')
-  let changed = false
   const edited = pairs.map((pair) => {
-    const eq = pair.indexOf('=')
-    if (eq < 0) return pair
-    const key = pair.slice(0, eq)
-    if (!URL_PURL_QUALIFIERS.has(key.toLowerCase())) return pair
-    const encoded = pair.slice(eq + 1)
-    let decoded: string
-    try { decoded = decodeURIComponent(encoded) } catch { decoded = encoded }
-    const m = new RegExp(`^${CREDENTIAL_URL_PATTERN.source}`).exec(decoded)
-    if (!m) {
-      const next = stripSchemelessQualifier(key, encoded, decoded, pair)
-      if (next !== pair) changed = true
-      return next
-    }
-    if (credentialUserinfo(m[1], m[2]) === undefined) return pair
-    const sep = /:\/\/|%3A%2F%2F/i.exec(encoded)
-    if (!sep) return pair
-    const authStart = sep.index + sep[0].length
-    const endMatch = /\/|%2F|\?|%3F|#|%23/i.exec(encoded.slice(authStart))
-    const authEnd = endMatch ? authStart + endMatch.index : encoded.length
-    const authority = encoded.slice(authStart, authEnd)
-    let cut = -1
-    for (const m2 of authority.matchAll(/@|%40/gi)) cut = m2.index! + m2[0].length
-    if (cut < 0) return pair
-    changed = true
-    return `${key}=${encoded.slice(0, authStart)}${encoded.slice(authStart + cut)}`
+    const next = stripUrlCredentials(stripQualifierPair(pair))
+    if (next !== pair) changed = true
+    return next
   })
   if (!changed) return purl
-  return `${head.slice(0, queryAt)}?${edited.join('&')}${subpath}`
+  return `${strippedBase}?${edited.join('&')}${strippedSubpath}`
+}
+
+/**
+ * One `key=value` pair of a purl with the credential of a `repository_url`, `download_url` or `vcs_url`
+ * value cut (step 3 of stripPurlQualifierCredentials); the pair itself otherwise. MUST stay in sync with
+ * stripQualifier in ReARM's UrlCredentials.java.
+ */
+function stripQualifierPair(pair: string): string {
+  const eq = pair.indexOf('=')
+  if (eq < 0) return pair
+  const key = pair.slice(0, eq)
+  if (!URL_PURL_QUALIFIERS.has(key.toLowerCase())) return pair
+  const encoded = pair.slice(eq + 1)
+  let decoded: string
+  try { decoded = decodeURIComponent(encoded) } catch { decoded = encoded }
+  const m = new RegExp(`^${CREDENTIAL_URL_PATTERN.source}`).exec(decoded)
+  if (!m) return stripSchemelessQualifier(key, encoded, decoded, pair)
+  if (credentialUserinfo(m[1], m[2]) === undefined) return pair
+  const sep = /:\/\/|%3A%2F%2F/i.exec(encoded)
+  if (!sep) return pair
+  const authStart = sep.index + sep[0].length
+  const endMatch = /\/|%2F|\?|%3F|#|%23/i.exec(encoded.slice(authStart))
+  const authEnd = endMatch ? authStart + endMatch.index : encoded.length
+  const authority = encoded.slice(authStart, authEnd)
+  let cut = -1
+  for (const m2 of authority.matchAll(/@|%40/gi)) cut = m2.index! + m2[0].length
+  if (cut < 0) return pair
+  return `${key}=${encoded.slice(0, authStart)}${encoded.slice(authStart + cut)}`
 }
 
 /**
@@ -2688,8 +2703,8 @@ export type PurlCredentialResult = {
  * S10 on purls, per input (FDAW-6 review F-13): before the engine, the rekey and every pass that finds
  * an input's root by its bom-ref, so the inputs those passes read carry the same bom-ref as the
  * merged node. Every node at any depth, `metadata.component` included: the `purl` and a purl-shaped
- * (`pkg:`) `bom-ref` lose a credential userinfo in their three URL qualifiers
- * (stripPurlQualifierCredentials); a renamed bom-ref is re-pointed everywhere in the input
+ * (`pkg:`) `bom-ref` lose a credential userinfo in every part, the three URL qualifiers also by their
+ * own rule (stripPurlQualifierCredentials, FDAW-512); a renamed bom-ref is re-pointed everywhere in the input
  * (renameReferences). One count per node edited. Pure: the input itself when nothing changed.
  */
 export function stripPurlCredentials(bom: any): PurlCredentialResult {
@@ -2742,9 +2757,9 @@ export type IngestStripResult = {
  * FDAW-472 3.2.2, FDAW-508 3.2: the credential strip of every ingest path (CycloneDX and SPDX uploads,
  * both reprocess functions, both probes): stripPurlCredentials, then S10 over the URL fields
  * (stripPersonalDataAndLocalPaths with personal data and local paths off: only S10 runs), then S10 on
- * every other text value (stripUrlCredentialsInEveryText), then the fold of the duplicates the strip
- * made (foldStripTwins). `removed` is the sum of the three credential counts; each pass counts only what
- * the passes before it left. Pure: the input itself when nothing changed.
+ * every other text value (stripUrlCredentialsInEveryText; a `pkg:` value by the package-URL rule, every
+ * part, FDAW-512), then the fold of the duplicates the strip made (foldStripTwins). `removed` is the sum
+ * of the three credential counts; each pass counts only what the passes before it left. Pure: the input itself when nothing changed.
  */
 export function stripCredentialsForIngest(bom: any): IngestStripResult {
   const purls = stripPurlCredentials(bom)
@@ -2771,10 +2786,11 @@ export type EveryTextStripResult = {
 
 /**
  * FDAW-508 3.2: S10 on every string value of a document, at any depth (object keys are never edited).
- * A value that starts with `pkg:` goes through the purl qualifier rule (stripPurlQualifierCredentials:
- * only its repository_url, download_url and vcs_url lose a login); every other value through the
- * scheme-URL rule (stripUrlCredentials). Each string is edited by a pure function of itself, so a
- * bom-ref and every reference to it get the same text with no rename map. One count per text value
+ * A value that starts with `pkg:` goes through the package-URL rule, every part (stripPurlQualifierCredentials,
+ * FDAW-512 3.1: the part before `?`, each qualifier and the subpath, the three URL qualifiers also by their
+ * own rule); every other value through the scheme-URL rule (stripUrlCredentials). Each string is edited
+ * by a pure function of itself, so a bom-ref and every reference to it get the same text with no rename
+ * map. One count per text value
  * edited; `produced` holds each edited value. Copy on change: an unchanged subtree is the same instance,
  * and a document with nothing to strip is returned as the input itself. Logs the count only.
  */
