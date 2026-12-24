@@ -1,0 +1,23 @@
+{
+  "specFormat": "CycloneDX",
+  "specVersion": "2.0",
+  "serialNumber": "urn:uuid:5d1c7a3e-2b4f-4c6a-9e8d-1f2a3b4c5d6e",
+  "version": 1,
+  "definitions": {
+    "components": [
+      { "refId": "comp-pump", "type": "firmware", "name": "acme-pump-firmware", "version": "3.2.0",
+        "identifiers": [ { "identities": [ { "scheme": "purl", "value": "pkg:generic/acme/acme-pump-firmware@9.9.9" } ] } ] },
+      { "refId": "comp-tls", "type": "library", "name": "globex-tls", "version": "1.4.2",
+        "identifiers": [ { "identities": [ { "scheme": "purl", "value": "pkg:maven/com.globex/globex-tls@1.4.2" } ] } ] }
+    ]
+  },
+  "blueprints": [
+    { "refId": "bp-pump", "name": "Infusion pump deployment", "modelTypes": [ "deployment" ],
+      "assets": [
+        { "refId": "asset-therapy", "name": "Therapy delivery path", "componentRef": "comp-pump",
+          "classification": { "safetyIntegrityLevels": [ { "scheme": "IEC-62304", "level": "Class C" } ] } },
+        { "refId": "asset-tls", "name": "Telemetry link", "componentRef": "comp-tls",
+          "classification": { "safetyIntegrityLevels": [ { "scheme": "IEC-61508", "level": "SIL 2" } ] } }
+      ] }
+  ]
+}

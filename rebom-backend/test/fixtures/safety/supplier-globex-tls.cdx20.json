@@ -1,0 +1,50 @@
+{
+ "specFormat": "CycloneDX",
+ "specVersion": "2.0",
+ "serialNumber": "urn:uuid:9106e000-0000-4000-8000-0000000000a1",
+ "version": 1,
+ "definitions": {
+  "components": [
+   {
+    "refId": "comp-tls",
+    "type": "library",
+    "name": "globex-tls",
+    "version": "1.4.2",
+    "identifiers": [
+     {
+      "identities": [
+       {
+        "scheme": "purl",
+        "value": "pkg:maven/com.globex/globex-tls@1.4.2"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "blueprints": [
+  {
+   "refId": "bp-globex",
+   "name": "Globex Corp. supplier safety statement for globex-tls 1.4.2",
+   "modelTypes": [
+    "deployment"
+   ],
+   "assets": [
+    {
+     "refId": "asset-globex-tls",
+     "name": "globex-tls crypto library",
+     "componentRef": "comp-tls",
+     "classification": {
+      "safetyIntegrityLevels": [
+       {
+        "scheme": "IEC-62304",
+        "level": "Class B"
+       }
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}
