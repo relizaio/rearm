@@ -39,6 +39,7 @@ vi.mock('../../src/services/oci', async (importOriginal) => ({
 
 import { stripStoredCredentials, strippedMeta, CredentialSweepDeps } from '../../src/services/bom/credentialSweepService';
 import { ingestDocumentOf, spdxIngestDocumentOf } from '../../src/services/bom/bomAddService';
+import { stripCredentialsForIngest } from '../../src/services/bom/bomProcessingService';
 
 function upload(serial: string, purl = CRED): any {
     return {
@@ -189,6 +190,48 @@ describe('credential sweep of stored copies (FDAW-472 3.4 step 1)', () => {
         const r = await stripStoredCredentials('org-1', false, d);
         expect(r.changed).toBe(1);
         expect(updates[0].meta.bomDigest).toBe(spdxIngestDocumentOf(upload('urn:uuid:00000000-0000-4000-8000-000000000006')).bomDigest);
+    });
+
+    it('a login only in a place FDAW-508 strips at upload is found and removed, with strip-made twins folded', async () => {
+        // FDAW-508 (RO-18): the sweep strips through stripCredentialsForIngest, so a stored copy is cleaned as a new
+        // upload is: the SBOM's own external references, metadata supplier and manufacturer URLs and a component's
+        // pedigree commit URL, none of which the purl and URL-field passes of RO-17 read.
+        const login = `https://ci:${SECRET}@git.example.com`;
+        const twin = 'pkg:npm/right-pad@1.0.0?repository_url=https://registry.example.com/npm';
+        const twinCred = `pkg:npm/right-pad@1.0.0?repository_url=https://ci:${SECRET}@registry.example.com/npm`;
+        const copy: any = {
+            bomFormat: 'CycloneDX', specVersion: '1.6', serialNumber: 'urn:uuid:00000000-0000-4000-8000-000000000007', version: 1,
+            externalReferences: [{ type: 'vcs', url: `${login}/acme/app` }],
+            metadata: {
+                component: { type: 'application', name: 'app', version: '1.0.0', 'bom-ref': 'app' },
+                supplier: { name: 'acme', url: [`${login}/supplier`] },
+                manufacturer: { name: 'acme', url: [`${login}/manufacturer`] }
+            },
+            components: [
+                { type: 'library', name: 'left-pad', version: '1.3.0', 'bom-ref': 'lp', purl: 'pkg:npm/left-pad@1.3.0',
+                    pedigree: { commits: [{ uid: 'abc', url: `${login}/left-pad/commit/abc` }] } },
+                { type: 'library', name: 'right-pad', version: '1.0.0', 'bom-ref': twin, purl: twin },
+                { type: 'library', name: 'right-pad', version: '1.0.0', 'bom-ref': twinCred, purl: twinCred }
+            ]
+        };
+        const r1 = row('b-5', copy.serialNumber, 1);
+        store.set('b-5', copy);
+        store.set('b-5-raw', upload(copy.serialNumber, 'pkg:npm/left-pad@1.3.0'));
+        const { d, pushes } = deps([r1], store);
+        const dry = await stripStoredCredentials('org-1', true, deps([r1], store).d);
+        expect(dry.changed).toBe(1);
+        const r = await stripStoredCredentials('org-1', false, d);
+        expect(r.changed).toBe(1);
+        const pushed = pushes[0].doc;
+        expect(JSON.stringify(pushed)).not.toContain(SECRET);
+        const expected = stripCredentialsForIngest(JSON.parse(JSON.stringify(copy))).bom;
+        expect({ ...pushed, serialNumber: expected.serialNumber }).toEqual(expected);
+        expect(pushed.externalReferences[0].url).toBe('https://git.example.com/acme/app');
+        expect(pushed.metadata.supplier.url).toEqual(['https://git.example.com/supplier']);
+        expect(pushed.components[0].pedigree.commits[0].url).toBe('https://git.example.com/left-pad/commit/abc');
+        expect(pushed.components.filter((c: any) => c.name === 'right-pad').length).toBe(1);
+        const again = deps([r1], store);
+        expect((await stripStoredCredentials('org-1', false, again.d)).changed).toBe(0);
     });
 
     it('strippedMeta strips purl, listedRootKeys and removedComponents and keeps the instance when clean', () => {

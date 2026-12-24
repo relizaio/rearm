@@ -4,7 +4,11 @@
  * the stripStoredCredentials mutation, never by a person.
  *
  * For each bom row of the org whose current processed copy, meta purl, or a pkg: string under meta
- * listedRootKeys or removedComponents S10 changes:
+ * listedRootKeys or removedComponents S10 changes. The copy is read and stripped by stripCredentialsForIngest,
+ * the strip of every upload (FDAW-508: the purl strip, the URL fields, every other text value and the fold of
+ * strip-made twins), so a stored copy is cleaned exactly as a new upload is, and a later widening of that
+ * function widens the sweep with no change here. The meta values are package URLs only, so they go through
+ * the purl qualifier rule, which is what the whole-document pass applies to a pkg: value:
  * - the new bomDigest is the ingest digest of the row's retained upload (F-8): the raw copy for a
  *   CycloneDX row, the retained SPDX file converted for an SPDX row, run through ingestDocumentOf or
  *   spdxIngestDocumentOf, so it is the digest an upload of that file gets today, with or without the
