@@ -64,7 +64,7 @@ Check that the components in your SBOMs carry a `cpe`. If they do not, or if you
   kubectl -n <ns> logs deploy/<r>-dtrack-default-api | grep "Completed mirror"
   ```
 
-- **Policies.** The instance has no policies, so it reports no policy violations.
+- **Policies.** The instance has no policy until a global administrator sets a [license policy](#license-policy) in System Settings. Until then it reports no license violations. It reports no security or operational policy violations.
 
 ### What ReARM does on first contact
 ReARM connects to the instance within about a minute of the instance answering. It then:
@@ -79,6 +79,90 @@ After that, the instance is `READY`, and nobody can log in to it. Dependency-Tra
 Every organization of the installation that has no external Dependency-Track integration uses the instance named `default` as soon as it is ready. All of them share that instance and its configuration; ReARM keeps their projects apart and shows each organization only its own results. An instance with another name is set up, but no organization uses it.
 
 On the Integrations page of such an organization, the Dependency-Track card reads `Internal Dependency-Track (managed by ReARM)`.
+
+### License policy
+A license policy says which licenses are allowed and which are denied. A component that breaks it gets a license violation, which ReARM shows and counts like any other [license violation](/workflows/license-compliance). Without a policy the instance reports none.
+
+An instance has one license policy, and it applies to every organization that uses the instance. An organization cannot have its own; it can [accept or ignore violations](#accepting-or-ignoring-a-violation) for itself.
+
+- **Who edits it.** Global administrators, in System Settings (`/sysSettings`), with `Edit` under `License policy`.
+- **Who reads it.** Organization administrators see a one-line summary on the Dependency-Track card of their organization's Integrations page. While the policy is enforced, the card also says whether it is in effect, and `View` opens the whole list.
+
+The policy has three parts:
+
+- **Enforcement**: `Enforced` or `Not enforced`. A policy that is not enforced is stored but reports nothing.
+- **The list**: each license on it is `Allowed` or `Denied`. A license is added by its SPDX id, or [by name](#licenses-without-an-spdx-id) if it has none.
+- **Licenses that are not on the list**: `Ignore them` or `Report them as violations`. To enforce a policy with `Report them as violations`, at least one license must be allowed.
+
+::: warning Enforcing a policy changes the numbers of existing releases
+License violation counts rise for every organization that uses the instance, and releases can start to fail rules that read the number of license violations. With `Report them as violations`, components without license information are reported too; if your SBOMs have little license data, that can be most components.
+:::
+
+#### How licenses are judged
+In this example `MIT` and `Apache-2.0` are allowed, and `GPL-2.0-only` and `GPL-3.0-only` are denied. The last two columns are the two choices for licenses that are not on the list.
+
+| License of the component | `Ignore them` | `Report them as violations` |
+|---|---|---|
+| `MIT` or `Apache-2.0` | no violation | no violation |
+| `GPL-3.0-only` | violation | violation |
+| `MIT OR GPL-3.0-only` | no violation: `MIT` can be chosen | no violation |
+| `Apache-2.0 OR LGPL-2.1-or-later` | no violation | no violation: `Apache-2.0` can be chosen |
+| `Apache-2.0 AND GPL-2.0-only` | violation | violation |
+| `GPL-2.0-only WITH Classpath-exception-2.0` | no violation | violation |
+| `OpenSSL`, an SPDX license that is not on the list | no violation | violation |
+| a license name without an SPDX id that is not on the list | no violation | violation |
+| no license information | no violation | violation |
+
+What follows from this:
+
+- **Unknown licenses.** With `Ignore them`, a component without license information, or with a license that is not on the list, is never reported. With `Report them as violations` it always is, and there is no setting to leave out components without license information. Such a violation shows the license `undetected`.
+- **Exceptions.** An entry for a license does not cover the same license with an exception, such as `GPL-2.0-only WITH Classpath-exception-2.0`. Add the whole expression as a name.
+- **One violation per component.** A component with a denied license is reported as one violation, not two, although it breaks both rules under `Report them as violations`.
+
+::: warning No violation does not mean no denied license
+- **Several separate licenses.** If an SBOM gives a component several separate licenses instead of one expression, Dependency-Track judges only the one it picks. For example, a component with the three licenses `MIT`, `BSD-2-Clause` and `GPL-2.0-only` got no violation although `GPL-2.0-only` was denied.
+- **Components that are not checked.** ReARM does not send a component to Dependency-Track if it has neither a purl nor a CPE, or if its purl starts with `pkg:generic/` and it has no CPE. Such a component never gets a license violation, whatever its license.
+:::
+
+#### Licenses without an SPDX id
+`Add license by name` is for a license without an SPDX id. Enter the name exactly as the violation shows it, including upper and lower case. An SPDX id is refused there: add it as an SPDX entry.
+
+- A name that Dependency-Track knows as the name of a license means that license: `MIT License` means `MIT`.
+- If a name and an SPDX entry mean the same license and one of them is denied, the license is denied.
+- A name that was removed from the list can stay known to Dependency-Track as a license, because components use it. It is then treated like any other license that is not on the list. System Settings shows how many such names there are. After more than 50 names are removed at once, that number can include names that no component uses: ReARM removes at most 50 with each change of the policy. They have no effect on the results.
+
+#### How long the list can be
+Dependency-Track limits the length of the list, separately for the allowed and the denied licenses. Each of these fits on one side:
+
+- all 699 SPDX licenses the editor offers, and 45 names of 40 characters;
+- 625 names of 40 characters;
+- 256 names of 255 characters, the longest name allowed.
+
+A longer list is refused when you save it, and the stored policy stays as it was.
+
+#### After you save
+ReARM applies the policy within about a minute and then has Dependency-Track check every component again. No new SBOM upload is needed. System Settings shows the state:
+
+| State | Meaning |
+|---|---|
+| `INSTANCE_NOT_READY` | The instance is not ready. The policy is applied when it is. |
+| `PENDING` | The policy is saved and not applied yet. |
+| `FAILED` | The policy could not be applied yet. ReARM keeps trying; System Settings shows the reason. If the reason is the list itself, change the list. |
+| `REEVALUATING` | The policy is applied and components are being checked again. Violations shown may be out of date. |
+| `IN_EFFECT` | The policy is in effect. The counts on releases can take a few more minutes to follow. |
+
+- **Violations are kept in the meantime.** While a policy is being applied or cannot be applied, license violations already found stay, also those the new policy no longer reports. They are replaced when the components have been checked with the new policy. A component that is scanned for the first time in the meantime can show no license violation until then.
+- **Turning it off.** With `Not enforced`, ReARM removes the policy from the instance, and the license violations go away after the components have been checked again.
+- **ReARM keeps the instance in line.** While a policy is enforced, ReARM compares the instance with it every hour, repairs what was changed, and deletes every policy it did not create. After the instance is reset and set up again, ReARM puts the policy back by itself.
+
+#### Accepting or ignoring a violation
+The policy is the same for every organization on the instance. For itself, an organization can:
+
+- **Accept a violation** with a [finding analysis](/workflows/auditing-findings#auditing-triaging-findings-creating-an-analysis) for a release, a branch, a component or the whole organization. In the state False Positive, Not Affected or Resolved the violation stays in the list of findings as closed and is no longer counted. The analysis is for one version of a package and covers its license violation whatever the license is; a new version of the package is a new violation.
+- **Ignore packages** with the [violation ignore patterns](/workflows/auditing-findings#violation-ignore-patterns) in the organization settings. A pattern is compared with the purl of the component, not with its license. An ignored violation is neither shown nor counted, from the next time ReARM reads the results from Dependency-Track.
+
+#### Organizations with an external Dependency-Track
+The license policy does not apply to them. ReARM writes no policy to an external Dependency-Track; set the policies there, as described in [License Compliance](/workflows/license-compliance#guide-to-setting-up-license-policies-in-dependency-track).
 
 ### Using an external Dependency-Track instead
 An organization administrator clicks `Use an external Dependency-Track instead` on the Dependency-Track card and fills in the form as described in [ReARM Part](#rearm-part). The organization's SBOM data is then uploaded to the external instance, and the organization no longer uses the internal one.

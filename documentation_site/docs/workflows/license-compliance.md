@@ -14,6 +14,8 @@ Reporting licensing violations relies on accurate license information from the S
 ## Setting Up License Policy in Dependency-Track
 License compliance enforcement in ReARM currently relies on Dependency-Track's Policy Compliance feature. Dependency-Track evaluates uploaded SBOMs against configured policies and reports any violations back to ReARM. In the future, ReARM may support other sources of license violation data.
 
+If your organization uses the [internal Dependency-Track](../integrations/dtrack#internal-dependency-track) that ReARM manages, the policy is set in ReARM: see [License policy](../integrations/dtrack#license-policy). The guide below is for an external Dependency-Track.
+
 ### How Dependency-Track Policy Compliance Works
 
 Dependency-Track allows you to define policies that specify which licenses are permitted, restricted, or forbidden in your projects. When a SBOM is analyzed, each component's license is evaluated against applicable policies. Violations are generated for any component whose license does not comply.
