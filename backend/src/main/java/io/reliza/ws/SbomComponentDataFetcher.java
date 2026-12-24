@@ -31,6 +31,9 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import org.dataloader.DataLoader;
@@ -70,10 +73,13 @@ import io.reliza.model.ReleaseBranchScope;
 import io.reliza.model.ReleaseData;
 import io.reliza.model.ReleaseSbomComponent;
 import io.reliza.model.RelizaObject;
+import io.reliza.model.SafetyPackageState;
 import io.reliza.model.SbomComponent;
 import io.reliza.model.SbomComponentOverlay;
 import io.reliza.model.SbomComponentOverlayData;
 import io.reliza.model.SbomComponentPage;
+import io.reliza.model.SbomFindingsFilter;
+import io.reliza.model.SbomSafetyFilter;
 import io.reliza.model.SupportAttestationFilter;
 import io.reliza.model.SupportAttestationRequest;
 import io.reliza.model.SupportBulkAct;
@@ -106,6 +112,10 @@ import io.reliza.service.FindingPurlBridge.ComponentIndex;
 import io.reliza.service.FixTargetResolver;
 import io.reliza.service.GetComponentService;
 import io.reliza.service.GetOrganizationService;
+import io.reliza.service.ReleasePurlSafetyLevels;
+import io.reliza.service.ReleasePurlSafetyLevels.Level;
+import io.reliza.service.ReleasePurlSafetyLevels.RowSafety;
+import io.reliza.service.ReleasePurlSafetyReader;
 import io.reliza.service.ReleaseService;
 import io.reliza.service.RiskSummaryCalculator;
 import io.reliza.service.SbomComponentService;
@@ -169,6 +179,9 @@ public class SbomComponentDataFetcher {
 	private SbomComponentOverlayRepository sbomComponentOverlayRepository;
 
 	@Autowired
+	private ReleasePurlSafetyReader releasePurlSafetyReader;
+
+	@Autowired
 	private ReleaseService releaseService;
 
 	/**
@@ -200,7 +213,7 @@ public class SbomComponentDataFetcher {
 			// The release and its org, for the findings fields' own context (MetricsContext).
 			UUID org,
 			UUID releaseUuid,
-			// The release's findings by component, for the findings fields.
+			// The release's findings by component, for the findings fields: facts.findings().
 			ReleaseComponentFindings findings,
 			// Display names of the support and overlay asserters, resolved once per distinct user (FDAW-14 3.7).
 			Map<UUID, String> asserterNames,
@@ -208,6 +221,8 @@ public class SbomComponentDataFetcher {
 			Map<String, SbomComponentOverlay> overlayByKey,
 			// The RULE overlays of the same read (FDAW-20 3.5).
 			Map<String, SbomComponentOverlay> ruleOverlayByKey,
+			// The request's findings grouping and safety memo, shared with the page's row predicate (SAFE-70 3.5).
+			RowFacts facts,
 			// The release's merged document's values by row key, read once on first use (FDAW-266 3.2.1).
 			DocumentValuesMemo documentValues) {}
 
@@ -256,26 +271,37 @@ public class SbomComponentDataFetcher {
 	record OverlayRows(Map<String, SbomComponentOverlay> manual, Map<String, SbomComponentOverlay> rule) {}
 
 	/**
-	 * The release's vulnerability findings by the component of the loaded rows each one's
-	 * purl names (see {@link FindingPurlBridge}). Indexed and grouped on first use, then
-	 * kept for the request: most SBOM queries select no findings field and pay nothing, and
-	 * a page that does pays one pass over the release's findings, not one per row. Only the
-	 * loaded rows are indexed, so on a paged load a finding of an off-page component lands
-	 * nowhere, which is what the page asks for.
+	 * The release's vulnerability findings by component (see {@link FindingPurlBridge}), indexed over the
+	 * components the source names. Indexed and grouped on first use, then kept for the request: most SBOM
+	 * queries select no findings field and pay nothing, and a page that does pays one pass over the
+	 * release's findings, not one per row. The unpaged and graph queries index their loaded rows (the whole
+	 * release); the page query indexes every component of the release, so a row's findings on a page equal
+	 * its findings on the unpaged query, and the findings filter reads the same grouping (SAFE-70 d9).
 	 */
 	static final class ReleaseComponentFindings {
 
-		private final Map<UUID, ReleaseSbomComponent> rows;
-		private final Map<UUID, SbomComponent> components;
+		private final Supplier<Map<UUID, String>> canonicalByComponent;
 		private final List<VulnerabilityDto> releaseFindings;
 		private ComponentIndex index;
 		private Map<UUID, List<VulnerabilityDto>> byComponent;
 
-		ReleaseComponentFindings(Map<UUID, ReleaseSbomComponent> rows, Map<UUID, SbomComponent> components,
+		ReleaseComponentFindings(Supplier<Map<UUID, String>> canonicalByComponent,
 				List<VulnerabilityDto> releaseFindings) {
-			this.rows = rows;
-			this.components = components;
+			this.canonicalByComponent = canonicalByComponent;
 			this.releaseFindings = releaseFindings == null ? List.of() : releaseFindings;
+		}
+
+		/** Over the loaded rows: each row's component and its canonical purl. */
+		static ReleaseComponentFindings ofLoadedRows(Map<UUID, ReleaseSbomComponent> rows,
+				Map<UUID, SbomComponent> components, List<VulnerabilityDto> releaseFindings) {
+			return new ReleaseComponentFindings(() -> {
+				Map<UUID, String> canonicalByRow = new HashMap<>(rows.size() * 2);
+				for (UUID id : rows.keySet()) {
+					SbomComponent sc = components.get(id);
+					if (sc != null && sc.getCanonicalPurl() != null) canonicalByRow.put(id, sc.getCanonicalPurl());
+				}
+				return canonicalByRow;
+			}, releaseFindings);
 		}
 
 		synchronized List<VulnerabilityDto> of(UUID component) {
@@ -289,15 +315,124 @@ public class SbomComponentDataFetcher {
 
 		private ComponentIndex index() {
 			if (index == null) {
-				Map<UUID, String> canonicalByRow = new HashMap<>(rows.size() * 2);
-				for (UUID id : rows.keySet()) {
-					SbomComponent sc = components.get(id);
-					if (sc != null && sc.getCanonicalPurl() != null) canonicalByRow.put(id, sc.getCanonicalPurl());
-				}
-				index = ComponentIndex.of(canonicalByRow);
+				Map<UUID, String> canonical = new HashMap<>();
+				canonicalByComponent.get().forEach((id, purl) -> {
+					if (id != null && purl != null) canonical.put(id, purl);
+				});
+				index = ComponentIndex.of(canonical);
 			}
 			return index;
 		}
+	}
+
+	/** A value computed at most once, on first use. */
+	static final class Memo<T> implements Supplier<T> {
+
+		private final Supplier<T> source;
+		private boolean loaded;
+		private T value;
+
+		Memo(Supplier<T> source) {
+			this.source = source;
+		}
+
+		@Override
+		public synchronized T get() {
+			if (!loaded) {
+				value = source.get();
+				loaded = true;
+			}
+			return value;
+		}
+	}
+
+	/**
+	 * The per-request facts of a release component query that the row fields and the page's row predicate
+	 * share (SAFE-70 3.5): the findings grouping and the safety memo. The memo runs at most once: it is
+	 * REDACTED when the caller may not read the release's safety data, else LOADED with the release's
+	 * {@link ReleasePurlSafetyLevels}; nothing is read before the first use (d10).
+	 */
+	static final class RowFacts {
+
+		enum SafetyMemo { NOT_LOADED, REDACTED, LOADED }
+
+		private final List<VulnerabilityDto> releaseFindings;
+		// The whole release's components and canonical purls, read once; null outside the page query.
+		private final Supplier<Map<UUID, String>> wholeRelease;
+		// Null when the caller may not read the release's safety data.
+		private final Supplier<ReleasePurlSafetyLevels> safetySource;
+		private ReleaseComponentFindings findings;
+		private SafetyMemo safetyMemo = SafetyMemo.NOT_LOADED;
+		private ReleasePurlSafetyLevels safety;
+
+		RowFacts(List<VulnerabilityDto> releaseFindings, Supplier<Map<UUID, String>> wholeRelease,
+				Supplier<ReleasePurlSafetyLevels> safetySource) {
+			this.releaseFindings = releaseFindings;
+			this.wholeRelease = wholeRelease;
+			this.safetySource = safetySource;
+			if (wholeRelease != null) this.findings = new ReleaseComponentFindings(wholeRelease, releaseFindings);
+		}
+
+		/** Indexes the loaded rows for the findings fields, unless the facts index the whole release. */
+		synchronized void indexLoadedRows(Map<UUID, ReleaseSbomComponent> rows, Map<UUID, SbomComponent> components) {
+			if (findings == null) findings = ReleaseComponentFindings.ofLoadedRows(rows, components, releaseFindings);
+		}
+
+		synchronized ReleaseComponentFindings findings() {
+			if (findings == null) findings = new ReleaseComponentFindings(Map::of, releaseFindings);
+			return findings;
+		}
+
+		/** The release's safety index, or null when the caller may not read its safety data. */
+		synchronized ReleasePurlSafetyLevels safety() {
+			if (safetyMemo == SafetyMemo.NOT_LOADED) {
+				safety = safetySource.get();
+				safetyMemo = safety == null ? SafetyMemo.REDACTED : SafetyMemo.LOADED;
+			}
+			return safetyMemo == SafetyMemo.LOADED ? safety : null;
+		}
+
+		/**
+		 * The row safety of component {@code id}, by {@code loaded}'s canonical purl, or, when the row is not
+		 * loaded (the page's predicate runs before the page is), by the whole release's canonical purl of
+		 * {@code id}. Null when the caller may not read the release's safety data.
+		 */
+		RowSafety forComponent(UUID id, SbomComponent loaded) {
+			ReleasePurlSafetyLevels levels = safety();
+			if (levels == null) return null;
+			String purl;
+			if (loaded != null) {
+				purl = loaded.getCanonicalPurl();
+			} else {
+				purl = wholeRelease == null ? null : wholeRelease.get().get(id);
+			}
+			return levels.forPurl(purl);
+		}
+	}
+
+	/**
+	 * The page's row predicate (SAFE-70 d7): null when both filters keep every row (null means ALL); else a
+	 * test that keeps a row when its findings and its safety state pass, each by a switch with no default.
+	 * The findings and the state of a row are read only for a filter that needs them.
+	 */
+	static Predicate<UUID> rowPredicate(SbomFindingsFilter findings, SbomSafetyFilter safety,
+			Predicate<UUID> hasFindings, Function<UUID, SafetyPackageState> stateOf) {
+		SbomFindingsFilter f = null == findings ? SbomFindingsFilter.ALL : findings;
+		SbomSafetyFilter sf = null == safety ? SbomSafetyFilter.ALL : safety;
+		if (f == SbomFindingsFilter.ALL && sf == SbomSafetyFilter.ALL) return null;
+		return id -> {
+			boolean byFindings = switch (f) {
+				case ALL -> true;
+				case ANY -> hasFindings.test(id);
+				case NONE -> !hasFindings.test(id);
+			};
+			if (!byFindings) return false;
+			return switch (sf) {
+				case ALL -> true;
+				case DECLARED -> stateOf.apply(id) == SafetyPackageState.DECLARED;
+				case UNDECLARED -> stateOf.apply(id) == SafetyPackageState.UNDECLARED;
+			};
+		};
 	}
 
 	private static final Comparator<Map<String, Object>> EDGE_SORTER = (a, b) -> {
@@ -347,8 +482,35 @@ public class SbomComponentDataFetcher {
 	 * downstream field resolvers are O(1) lookups instead of N+1 queries.
 	 */
 	private ReleaseGraphLoad loadReleaseGraph(UUID releaseUuid, UUID orgUuid, DeviceLifecycle deviceLifecycle,
-			List<VulnerabilityDto> releaseFindings, DocumentValuesMemo documentValues) {
-		return loadReleaseGraph(releaseUuid, orgUuid, deviceLifecycle, null, null, releaseFindings, documentValues);
+			RowFacts facts, DocumentValuesMemo documentValues) {
+		return loadReleaseGraph(releaseUuid, orgUuid, deviceLifecycle, null, null, facts, documentValues);
+	}
+
+	/**
+	 * The request's {@link RowFacts}. The safety memo, on first use, checks Finding Analysis read on the release
+	 * without throwing (the Safety tab's gate, SAFE-70 d6) unless {@code safetyAuthorized} says the request
+	 * already passed it, and then reads the release's safety index with the caller's Finding Analysis
+	 * readability; it is redacted for a caller without that read and for a release that does not resolve.
+	 *
+	 * @param wholeRelease index the findings over the whole release (the page query, d9) rather than the
+	 *        loaded rows
+	 */
+	private RowFacts rowFacts(UserData oud, Optional<ReleaseData> ord, boolean wholeRelease, boolean safetyAuthorized) {
+		Supplier<Map<UUID, String>> whole = wholeRelease && ord.isPresent()
+				? new Memo<>(() -> sbomComponentService.resolveReleaseComponentPurls(ord.get().getUuid())
+						.canonicalByComponent())
+				: null;
+		Supplier<ReleasePurlSafetyLevels> safety = () -> {
+			if (ord.isEmpty() || null == ord.get().getOrg()) return null;
+			ReleaseData rd = ord.get();
+			boolean may = safetyAuthorized || authorizationService.isUserAuthorizedForObject(oud,
+					PermissionFunction.FINDING_ANALYSIS_READ, PermissionScope.RELEASE, rd.getUuid(),
+					List.of((RelizaObject) rd), CallType.READ);
+			if (!may) return null;
+			return releasePurlSafetyReader.read(rd.getOrg(), rd,
+					authorizationService.releaseReadability(oud, rd.getOrg(), PermissionFunction.FINDING_ANALYSIS_READ));
+		};
+		return new RowFacts(findingsOf(ord), whole, safety);
 	}
 
 	/** The release's vulnerability finding rows, as its stored metrics hold them; empty when none. */
@@ -370,12 +532,13 @@ public class SbomComponentDataFetcher {
 	 *        to select those fields.
 	 * @param preResolved artifact rows the caller already resolved, to avoid resolving the
 	 *        release a second time; null to resolve here.
-	 * @param releaseFindings the release's vulnerability finding rows, for the findings fields
+	 * @param facts the request's findings grouping and safety memo; indexes the loaded rows for the findings
+	 *        fields unless it already indexes the whole release
 	 * @param documentValues the release's document values, for the {@code documentValues} field
 	 */
 	private ReleaseGraphLoad loadReleaseGraph(UUID releaseUuid, UUID orgUuid,
 			DeviceLifecycle deviceLifecycle, Set<UUID> restrictTo,
-			List<ArtifactSbomComponent> preResolved, List<VulnerabilityDto> releaseFindings,
+			List<ArtifactSbomComponent> preResolved, RowFacts facts,
 			DocumentValuesMemo documentValues) {
 		List<ReleaseSbomComponent> rows =
 				sbomComponentService.listReleaseSbomComponents(releaseUuid, restrictTo, preResolved);
@@ -426,11 +589,12 @@ public class SbomComponentDataFetcher {
 		}
 
 		OverlayRows overlays = overlaysOf(orgUuid, componentByUuid.values());
+		facts.indexLoadedRows(rowByComponentUuid, componentByUuid);
 		ReleaseGraphContext ctx = new ReleaseGraphContext(
 				rowByComponentUuid, componentByUuid, supportByComponentUuid, forwardEdgesBySource, deviceLifecycle,
-				orgUuid, releaseUuid, new ReleaseComponentFindings(rowByComponentUuid, componentByUuid, releaseFindings),
+				orgUuid, releaseUuid, facts.findings(),
 				asserterNames(supportByComponentUuid.values(), overlays.manual().values()), overlays.manual(),
-				overlays.rule(), documentValues);
+				overlays.rule(), facts, documentValues);
 		List<Map<String, Object>> dtos = rows.stream()
 				.map(SbomComponentDataFetcher::toDto)
 				.toList();
@@ -450,8 +614,8 @@ public class SbomComponentDataFetcher {
 				releaseUuid, Collections.singletonList(ro), CallType.READ);
 
 		UUID orgUuid = ord.map(ReleaseData::getOrg).orElse(null);
-		ReleaseGraphLoad load = loadReleaseGraph(releaseUuid, orgUuid, deviceLifecycleFor(ord), findingsOf(ord),
-				documentValuesOf(ord, oud.get()));
+		ReleaseGraphLoad load = loadReleaseGraph(releaseUuid, orgUuid, deviceLifecycleFor(ord),
+				rowFacts(oud.get(), ord, false, false), documentValuesOf(ord, oud.get()));
 		return DataFetcherResult.<List<Map<String, Object>>>newResult()
 				.data(load.dtos())
 				.localContext(load.ctx())
@@ -481,6 +645,8 @@ public class SbomComponentDataFetcher {
 			@InputArgument("search") String search,
 			@InputArgument("limit") Integer limit,
 			@InputArgument("after") UUID after,
+			@InputArgument("findings") SbomFindingsFilter findings,
+			@InputArgument("safety") SbomSafetyFilter safety,
 			@InputArgument("gap") Map<String, Object> gap) throws RelizaException {
 		// FDAW-22 3.4: the gap filter's member rule, checked before any read; absent, the page is unchanged
 		SupportGapFilter gapFilter = null == gap ? null : gapFilterOf(gap);
@@ -491,6 +657,14 @@ public class SbomComponentDataFetcher {
 		authorizationService.isUserAuthorizedForObjectGraphQL(
 				oud.get(), PermissionFunction.RESOURCE, PermissionScope.RELEASE,
 				releaseUuid, Collections.singletonList(ro), CallType.READ);
+		// SAFE-70 d6: a safety filter says which rows declare a level, so it needs the Safety tab's own gate,
+		// refused uniformly before any page data is read.
+		boolean safetyFiltered = null != safety && SbomSafetyFilter.ALL != safety;
+		if (safetyFiltered) {
+			authorizationService.isUserAuthorizedForObjectGraphQL(
+					oud.get(), PermissionFunction.FINDING_ANALYSIS_READ, PermissionScope.RELEASE,
+					releaseUuid, Collections.singletonList(ro), CallType.READ);
+		}
 
 		UUID orgUuid = ord.map(ReleaseData::getOrg).orElse(null);
 		if (null == orgUuid) {
@@ -498,16 +672,23 @@ public class SbomComponentDataFetcher {
 					.data(pageDto(List.of(), 0L, DEFAULT_PAGE_LIMIT, null, false))
 					.build();
 		}
+		RowFacts facts = rowFacts(oud.get(), ord, true, safetyFiltered);
+		Predicate<UUID> keep = rowPredicate(findings, safety,
+				id -> !facts.findings().of(id).isEmpty(),
+				id -> {
+					RowSafety rs = facts.forComponent(id, null);
+					return null == rs ? null : rs.state();
+				});
 		SbomComponentPage page = sbomComponentService.listReleaseSbomComponentPage(
 				orgUuid, releaseUuid, attestation, search,
-				null == limit ? DEFAULT_PAGE_LIMIT : limit, after, gapFilter);
+				null == limit ? DEFAULT_PAGE_LIMIT : limit, after, gapFilter, keep);
 
 		// LinkedHashSet, not the list: the restriction is a membership test, but the ORDER
 		// comes from the SQL and has to be reimposed on the merged rows below, which come
 		// back grouped by a map rather than in query order.
 		Set<UUID> pageIds = new LinkedHashSet<>(page.componentUuids());
 		ReleaseGraphLoad load = loadReleaseGraph(releaseUuid, orgUuid, deviceLifecycleFor(ord), pageIds,
-				page.resolvedArtifactRows(), findingsOf(ord), documentValuesOf(ord, oud.get()));
+				page.resolvedArtifactRows(), facts, documentValuesOf(ord, oud.get()));
 		Map<UUID, Map<String, Object>> dtoByComponent = new HashMap<>();
 		for (Map<String, Object> dto : load.dtos()) {
 			dtoByComponent.put((UUID) dto.get("sbomComponentUuid"), dto);
@@ -600,8 +781,8 @@ public class SbomComponentDataFetcher {
 				releaseUuid, Collections.singletonList(ro), CallType.READ);
 
 		UUID orgUuid = ord.map(ReleaseData::getOrg).orElse(null);
-		ReleaseGraphLoad load = loadReleaseGraph(releaseUuid, orgUuid, deviceLifecycleFor(ord), findingsOf(ord),
-				documentValuesOf(ord, oud.get()));
+		ReleaseGraphLoad load = loadReleaseGraph(releaseUuid, orgUuid, deviceLifecycleFor(ord),
+				rowFacts(oud.get(), ord, false, false), documentValuesOf(ord, oud.get()));
 		ReleaseSbomComponent target = load.ctx().rowByComponentUuid().get(sbomComponentUuid);
 		if (target == null) {
 			return DataFetcherResult.<Map<String, Object>>newResult()
@@ -1343,6 +1524,47 @@ public class SbomComponentDataFetcher {
 				.data(ctx.findings().of(componentUuid))
 				.localContext(MetricsContext.ofComponent(ctx.org(), ctx.releaseUuid(), match))
 				.build();
+	}
+
+	/**
+	 * The row's safety (SAFE-70 d1, d2): its package's state, levels and pending marker from the request's
+	 * safety memo. Null outside a release component query, and on every row for a caller without Finding
+	 * Analysis read on the release (d6), whatever the row holds.
+	 */
+	@DgsData(parentType = "ReleaseSbomComponent", field = "safety")
+	public Map<String, Object> getSafety(DgsDataFetchingEnvironment dfe) {
+		UUID componentUuid = extractUuid(dfe.getSource(), "sbomComponentUuid");
+		if (!(dfe.getLocalContext() instanceof ReleaseGraphContext ctx) || componentUuid == null || ctx.facts() == null) {
+			return null;
+		}
+		RowSafety rs = ctx.facts().forComponent(componentUuid, ctx.componentByUuid().get(componentUuid));
+		if (null == rs) return null;
+		List<Map<String, Object>> levels = new ArrayList<>(rs.levels().size());
+		for (Level l : rs.levels()) {
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("schemeKey", l.schemeKey());
+			m.put("level", l.level());
+			m.put("levelRank", l.levelRank());
+			m.put("issuerClass", null == l.issuerClass() ? null : l.issuerClass().name());
+			levels.add(m);
+		}
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("state", rs.state().name());
+		out.put("levels", levels);
+		out.put("pending", rs.pending());
+		return out;
+	}
+
+	/**
+	 * Why the page's row safety may leave out levels: the view's incomplete reasons (SAFE-70 3.2). Null without a
+	 * release context and for a caller without Finding Analysis read on the release.
+	 */
+	@DgsData(parentType = "ReleaseSbomComponentsPage", field = "safetyIncompleteReasons")
+	public List<String> getSafetyIncompleteReasons(DgsDataFetchingEnvironment dfe) {
+		if (!(dfe.getLocalContext() instanceof ReleaseGraphContext ctx) || ctx.facts() == null) return null;
+		ReleasePurlSafetyLevels levels = ctx.facts().safety();
+		if (null == levels) return null;
+		return levels.incompleteReasons().stream().map(Enum::name).toList();
 	}
 
 	/**

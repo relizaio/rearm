@@ -513,9 +513,9 @@ public class ReleaseDatafetcher {
 	 * The checks in front of the merged release BOM, shared by the export and the score so the two
 	 * cannot drift: ARTIFACT_DOWNLOAD on the release, then the per-export metadata flags.
 	 *
-	 * <p>An unknown release is refused like one the caller may not read: the authorization sees no
-	 * object and answers {@code Not authorized}. The list is built null-tolerant on purpose;
-	 * {@code List.of(null)} threw before the check and surfaced as an internal error.
+	 * <p>An unknown release is refused like one the caller may not read ({@code Not authorized});
+	 * only a global administrator reads {@code Release not found} (FDAW-344,
+	 * {@link UnknownObjectRefusal#requireReadableRelease}).
 	 *
 	 * <p>The flags are refused BEFORE the merge runs, and never silently downgraded to a stripped
 	 * document: a caller who named the support disclosure and received an export without it cannot
@@ -523,13 +523,9 @@ public class ReleaseDatafetcher {
 	 */
 	private ReleaseData authorizeReleaseSbomRead(UserData ud, UUID releaseUuid, ExportMetadataOptions exportMetadata)
 			throws RelizaException {
-		ReleaseData rd = null == releaseUuid ? null : sharedReleaseService.getReleaseData(releaseUuid).orElse(null);
-		authorizationService.isUserAuthorizedForObjectGraphQL(ud, PermissionFunction.ARTIFACT_DOWNLOAD,
-				PermissionScope.RELEASE, releaseUuid, Collections.singletonList(rd), CallType.READ);
-		if (null == rd) {
-			// Only a global administrator gets here for a release that does not exist.
-			throw new RelizaException("Release not found");
-		}
+		ReleaseData rd = UnknownObjectRefusal.requireReadableRelease(null == releaseUuid ? Optional.<ReleaseData>empty()
+				: sharedReleaseService.getReleaseData(releaseUuid), ud, authorizationService,
+				PermissionFunction.ARTIFACT_DOWNLOAD);
 		supportInjectionService.assertExportMetadataRequestable(rd.getOrg(), exportMetadata);
 		return rd;
 	}

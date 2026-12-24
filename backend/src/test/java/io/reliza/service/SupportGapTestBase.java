@@ -5,6 +5,7 @@ package io.reliza.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import io.reliza.model.JustifiedUnknownReason;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -90,7 +91,7 @@ abstract class SupportGapTestBase extends SupportRuleTestBase {
 	}
 
 	/** A row whose only content is an END_OF_SUPPORT justified unknown. */
-	static SupportData unknownOnly(io.reliza.model.JustifiedUnknownReason code, UUID bulkAct, UUID assertedBy) {
+	static SupportData unknownOnly(JustifiedUnknownReason code, UUID bulkAct, UUID assertedBy) {
 		Map<JustifiedUnknownField, JustifiedUnknown> u = new EnumMap<>(JustifiedUnknownField.class);
 		u.put(JustifiedUnknownField.END_OF_SUPPORT, new JustifiedUnknown(code, null, bulkAct, assertedBy, now()));
 		return new SupportData(null, SupportState.ATTESTED, null, null, now(), assertedBy, null, Map.of(), u, bulkAct);

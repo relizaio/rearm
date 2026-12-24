@@ -13,6 +13,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.verifyNoInteractions;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -30,6 +31,7 @@ import io.reliza.common.Utils;
 import io.reliza.model.dto.ExportMetadataOptions;
 import io.reliza.model.JustifiedUnknownReason;
 import io.reliza.model.Organization;
+import io.reliza.model.ReleaseSbomWriter;
 import io.reliza.model.OrganizationData;
 import io.reliza.model.SupportBulkSelector;
 import io.reliza.model.SupportBulkSelectorForm;
@@ -330,6 +332,33 @@ class ReleaseSbomJustificationGraphqlIntegrationTest extends ReleaseSbomJustific
 						selector("TYPE", "deb", null), "c", "DISTRIBUTION_PUBLISHES_NO_HASH"))));
 		assertEquals(0, count("release_sbom_justification_audit", "release_sbom = ?", head));
 		assertEquals(0, count("support_bulk_acts", "release_sbom = ?", head));
+	}
+
+	// ------------------------------------------------------------------ FDAW-396: the release itself
+
+	@Test
+	void theReleaseItselfIsNeitherCountedListedSweptNorJustified() throws Exception {
+		World w = componentRelease(null);
+		String root = ReleaseSbomJustificationSubjectIntegrationTest.ROOT;
+		UUID head;
+		try (TeaPublishLock.Lease lease = teaPublishLock.acquire(w.release(), Duration.ofSeconds(10))) {
+			head = releaseSbomService.ensureVersion(stored(w.release()), PROFILE,
+					ReleaseSbomJustificationSubjectIntegrationTest.subjectOnlyDoc(), lease,
+					ReleaseSbomWriter.pkg(null), WU).pin().serial();
+		}
+		UserData writer = userOf(org, PermissionScope.COMPONENT, w.component(), PermissionType.READ_WRITE);
+
+		List<Map<String, Object>> heads = data(asUser(writer, HEADS, vars("r", w.release().toString())), "releaseSboms");
+		assertEquals(2, heads.get(0).get("hashlessCount"));
+		List<Map<String, Object>> hashless = data(asUser(writer, HASHLESS, vars("h", head.toString())),
+				"releaseSbomHashlessComponents");
+		assertEquals(2, hashless.size());
+		assertTrue(hashless.stream().noneMatch(n -> keyOf(root).equals(n.get("key"))), hashless.toString());
+		assertEquals(0, (Integer) data(asUser(writer, COUNT, vars("h", head.toString(), "s",
+				selector("TYPE", "generic", null))), "releaseSbomHashlessSelectorCount"));
+		assertEquals(ReleaseSbomJustificationSubjectIntegrationTest.releaseItself(keyOf(root), 1),
+				error(asUser(writer, SET, setVars(head, List.of(keyOf(root)), "DISTRIBUTION_PUBLISHES_NO_HASH", null,
+						null))));
 	}
 
 	// ------------------------------------------------------------------ row 4: the publication seam

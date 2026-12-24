@@ -168,6 +168,33 @@ Do not submit these files.
               derives from these values. The next version's draft compares the values the SBOM
               carries with this one.
 
+  internal/Widget-Pro-1.2.0-rc1-fda-premarket-v3-safety-view.json
+      What:   Safety view. JSON: the safety levels of this release and of the releases it is made
+              of, as the release's Safety Context tab works them out, when the package was built:
+              the levels shown, with their scheme, asset, scope and package, whether each is carried
+              from another version, how and when it was accepted, the most stringent level per
+              scheme and the counts of the view. It is built for the organization, not for one
+              reader, so it holds the levels of every release of the organization in the product,
+              whoever may read them in ReARM. Not in it: who uploaded, accepted or overrode a level,
+              their comments and notes, the documents the levels came from, superseded levels, and
+              the safety class the manufacturer assigned.
+
+  internal/Widget-Pro-1.2.0-rc1-fda-premarket-v3-safety-impact-report.json
+      What:   Safety impact report. JSON, in the format named in the file
+              (rearm-safety-impact-report, with its formatVersion): the report the release's Safety
+              impact report page shows, as ReARM worked it out when the package was built: the
+              safety levels the release and the releases it is made of declare, what changed since
+              its baseline release, the findings on parts with a declared level and the decisions
+              recorded on them, with the names of the people who recorded them as ReARM stored them.
+              It is built for the organization, not for one reader, so it holds what every release
+              of the organization in the product shows, whoever may read it in ReARM. Lists are cut
+              as on the page; the file says where. Package URLs in it carry no credentials: a user
+              name or password in their repository_url, download_url or vcs_url is removed, as in
+              the TEA VEX, and a package URL cut to fit keeps no qualifiers. Not in it: the safety
+              class the manufacturer assigned (manufacturerClassVisible is false in this file), who
+              uploaded or accepted a level, comments and reasons, and the documents the levels came
+              from. It is a record for reading: ReARM does not compare later reports with it.
+
   internal/Widget-Pro-1.2.0-rc1-fda-premarket-v3-cle.json
       What:   Lifecycle events of the release (CLE). JSON.
 
@@ -220,7 +247,7 @@ sha256 is the one in internal/manifest.sha256. If the first line is anything els
 has failed, whatever is printed after it.
 
 Then one line is printed for each file of sections 1 and 2 other than internal/manifest.json
-(16 in this zip): "OK" and the file's name when the sha256 of the file is the sha256 of a part
+(18 in this zip): "OK" and the file's name when the sha256 of the file is the sha256 of a part
 in internal/manifest.json, "FAILED" and the name when it is not.
 
 On its own, the line shows only that the files in this folder agree with the manifest in this

@@ -13,6 +13,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -22,7 +23,9 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.core.task.TaskExecutor;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import io.reliza.exceptions.ActionRefusedException;
@@ -38,6 +41,7 @@ import io.reliza.model.ReleaseData.ReleaseUpdateScope;
 import io.reliza.model.WhoUpdated;
 import io.reliza.model.dto.CreateComponentDto;
 import io.reliza.model.dto.ReleaseDto;
+import io.reliza.service.AutoIntegrateQuiescence;
 import io.reliza.service.BranchService;
 import io.reliza.service.ComponentLockService;
 import io.reliza.service.ComponentService;
@@ -63,6 +67,8 @@ class ReleaseDeclaredLicenseOverrideTest {
 	@Autowired private ComponentLockService componentLockService;
 	@Autowired private TestInitializer testInitializer;
 	@MockitoSpyBean private ReleaseService releaseService;
+	/** FDAW-380: the pool of the after-commit auto-integrate hop the fixture's release queues. */
+	@Autowired @Qualifier("autoIntegrateExecutor") TaskExecutor autoIntegratePool;
 
 	private static final WhoUpdated WU = WhoUpdated.getTestWhoUpdated();
 
@@ -74,6 +80,8 @@ class ReleaseDeclaredLicenseOverrideTest {
 
 	@BeforeEach
 	void recordTheReconcile() {
+		// FDAW-380: the previous case's auto-integrate hop calls the releaseService spy on its own thread
+		AutoIntegrateQuiescence.await(autoIntegratePool, Duration.ofSeconds(60), "the previous case");
 		reconciles.clear();
 		doAnswer(inv -> {
 			// the routine takes the release uuid after the commit (TEA-14 decision 2)

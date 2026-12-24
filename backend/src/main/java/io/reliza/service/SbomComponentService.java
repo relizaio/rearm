@@ -26,6 +26,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import org.hibernate.JDBCException;
@@ -105,6 +106,7 @@ import io.reliza.repositories.ArtifactCanonicalMapRepository;
 import io.reliza.repositories.ArtifactCanonicalMapRepository.PendingCanonicalForm;
 import io.reliza.repositories.ArtifactRepository;
 import io.reliza.repositories.ArtifactSbomComponentRepository;
+import io.reliza.repositories.ArtifactSbomComponentRepository.RootCandidateRow;
 import io.reliza.repositories.ReleaseArtifactIndexRepository;
 import io.reliza.repositories.ReleaseRepository;
 import io.reliza.repositories.SbomComponentOverlayRepository;
@@ -187,6 +189,7 @@ public class SbomComponentService {
 	@Autowired @Lazy private SafetyContextRecheckService safetyContextRecheckService;
 	@Autowired private ReleaseRepository releaseRepository;
 	@Autowired private ComponentKindPolicy componentKindPolicy;
+	@Autowired private ReleaseReconcileLock releaseReconcileLock;
 	@Autowired private CanonicalContentLocks canonicalContentLocks;
 	@Autowired private ArtifactRepository artifactRepository;
 	@Autowired private SupportBulkActService supportBulkActService;
@@ -439,57 +442,219 @@ public class SbomComponentService {
 					return;
 				}
 			}
-			try {
-				if (dropIfNotScannable(releaseUuid)) {
-					processed++;
+			// FDAW-448 3.3.1 item 3: a pass of this release running elsewhere (a draft build's catch-up) keeps it for
+			// the next tick: no failure is recorded and it is not counted
+			try (ReleaseReconcileLock.Lease lease = releaseReconcileLock.tryAcquire(releaseUuid)) {
+				if (lease == null) {
+					log.debug("SBOM reconcile of release {} is running elsewhere; left for the next tick", releaseUuid);
 					continue;
 				}
-				// SAFE-3 REQ-302: stamp the pass before it reads the release, so a request made
-				// from here on is recorded and keeps the marker at the clear below.
-				releaseRepository.stampSbomReconcilePassStarted(releaseUuid);
-				int skippedArts = self.reconcileReleaseSbomComponents(releaseUuid);
-				if (skippedArts > 0) {
-					// Incomplete pass: keep the queue marker and back off on
-					// the same schedule as a thrown failure. Clearing the
-					// marker here would permanently exclude the skipped
-					// artifact(s) from mapping/bucketing/scanning.
-					int nextSkipAttempt = releaseRepository.findById(releaseUuid)
-							.map(SbomComponentService::currentReconcileFailureCount)
-							.orElse(0) + 1;
-					int skipBackoff = Math.min(BASE_BACKOFF_SECONDS << Math.min(nextSkipAttempt - 1, 7),
-							MAX_BACKOFF_SECONDS);
-					releaseRepository.recordSbomReconcileFailure(releaseUuid, skipBackoff);
-					log.warn("SBOM reconcile of release {} skipped {} BOM artifact(s) (attempt {}); retrying in {}s",
-							releaseUuid, skippedArts, nextSkipAttempt, skipBackoff);
-					processed++;
-					continue;
-				}
-				if (releaseRepository.clearSbomReconcileRequested(releaseUuid) == 1) {
-					// The release's full inventory is now rebuilt - the natural
-					// "all BOMs reconciled" moment. Run the post-reconcile pipeline:
-					// refresh the acollection snapshot, recompute the changelog cache,
-					// and fire the once-per-release notification. Best-effort; won't
-					// disturb the drain.
-					postReconcileBomDiff(releaseUuid);
-					runSafetyHook(releaseUuid);
-				} else {
-					// SAFE-3 REQ-302: a request arrived during the pass; keep the marker
-					// (and its FIFO position) so the next tick re-runs the pass.
-					releaseRepository.requeueSbomReconcile(releaseUuid);
-					log.debug("SBOM reconcile of release {} re-requested during the pass; re-queued", releaseUuid);
-				}
-				processed++;
-			} catch (Exception e) {
-				int nextAttempt = releaseRepository.findById(releaseUuid)
-						.map(SbomComponentService::currentReconcileFailureCount)
-						.orElse(0) + 1;
-				int backoff = Math.min(BASE_BACKOFF_SECONDS << Math.min(nextAttempt - 1, 7),
-						MAX_BACKOFF_SECONDS);
-				releaseRepository.recordSbomReconcileFailure(releaseUuid, backoff);
-				log.error("SBOM reconcile failed for release {} (attempt {}, retry in {}s): {}",
-						releaseUuid, nextAttempt, backoff, e.getMessage(), e);
+				PassOutcome outcome = runQueuedPass(releaseUuid);
+				if (outcome != PassOutcome.FAILED) processed++;
 			}
 		}
+	}
+
+	/** What one queued pass of the drain did (FDAW-448 3.3.1 item 3). */
+	enum PassOutcome { DROPPED, CLEARED, REQUEUED, SKIPPED, FAILED }
+
+	/**
+	 * The drain's per-release step (FDAW-448 3.3.1 item 3, extracted unchanged in effect): drop the marker of a release
+	 * that is not scanned; else stamp the pass, reconcile, and back off on a skip, clear and run the hooks, or requeue
+	 * when a request arrived during the pass. An exception is logged and counted as a failure, never thrown. The caller
+	 * holds the release's {@link ReleaseReconcileLock}.
+	 */
+	PassOutcome runQueuedPass(UUID releaseUuid) {
+		try {
+			if (dropIfNotScannable(releaseUuid)) {
+				return PassOutcome.DROPPED;
+			}
+			// SAFE-3 REQ-302: stamp the pass before it reads the release, so a request made
+			// from here on is recorded and keeps the marker at the clear below.
+			releaseRepository.stampSbomReconcilePassStarted(releaseUuid);
+			int skippedArts = self.reconcileReleaseSbomComponents(releaseUuid);
+			if (skippedArts > 0) {
+				// Incomplete pass: keep the queue marker and back off on
+				// the same schedule as a thrown failure. Clearing the
+				// marker here would permanently exclude the skipped
+				// artifact(s) from mapping/bucketing/scanning.
+				int nextSkipAttempt = releaseRepository.findById(releaseUuid)
+						.map(SbomComponentService::currentReconcileFailureCount)
+						.orElse(0) + 1;
+				int skipBackoff = Math.min(BASE_BACKOFF_SECONDS << Math.min(nextSkipAttempt - 1, 7),
+						MAX_BACKOFF_SECONDS);
+				releaseRepository.recordSbomReconcileFailure(releaseUuid, skipBackoff);
+				log.warn("SBOM reconcile of release {} skipped {} BOM artifact(s) (attempt {}); retrying in {}s",
+						releaseUuid, skippedArts, nextSkipAttempt, skipBackoff);
+				return PassOutcome.SKIPPED;
+			}
+			if (releaseRepository.clearSbomReconcileRequested(releaseUuid) == 1) {
+				// The release's full inventory is now rebuilt - the natural
+				// "all BOMs reconciled" moment. Run the post-reconcile pipeline:
+				// refresh the acollection snapshot, recompute the changelog cache,
+				// and fire the once-per-release notification. Best-effort; won't
+				// disturb the drain.
+				postReconcileBomDiff(releaseUuid);
+				runSafetyHook(releaseUuid);
+				return PassOutcome.CLEARED;
+			}
+			// SAFE-3 REQ-302: a request arrived during the pass; keep the marker
+			// (and its FIFO position) so the next tick re-runs the pass.
+			releaseRepository.requeueSbomReconcile(releaseUuid);
+			log.debug("SBOM reconcile of release {} re-requested during the pass; re-queued", releaseUuid);
+			return PassOutcome.REQUEUED;
+		} catch (Exception e) {
+			int nextAttempt = releaseRepository.findById(releaseUuid)
+					.map(SbomComponentService::currentReconcileFailureCount)
+					.orElse(0) + 1;
+			int backoff = Math.min(BASE_BACKOFF_SECONDS << Math.min(nextAttempt - 1, 7),
+					MAX_BACKOFF_SECONDS);
+			releaseRepository.recordSbomReconcileFailure(releaseUuid, backoff);
+			log.error("SBOM reconcile failed for release {} (attempt {}, retry in {}s): {}",
+					releaseUuid, nextAttempt, backoff, e.getMessage(), e);
+			return PassOutcome.FAILED;
+		}
+	}
+
+	/** What {@link #settleIfIndexCurrent} did (FDAW-448 3.3.1 item 4). */
+	public enum SettleOutcome {
+		NOT_QUEUED, BACKED_OFF, LOCKED, NOT_CURRENT, DROPPED, CLEARED, REQUEUED, SKIPPED, FAILED;
+
+		/** The release no longer has a queued reconcile because of this call or before it. */
+		public boolean settled() {
+			return this == NOT_QUEUED || this == DROPPED || this == CLEARED;
+		}
+	}
+
+	/**
+	 * FDAW-448 3.3.1 item 4: runs the drain's own step for a queued release now, only where the stored index already
+	 * equals what that step would write ({@link #indexCurrent}); everywhere else writes nothing. Under the release's
+	 * {@link ReleaseReconcileLock}, taken before the check, so no drain pass runs between the check and the pass. Never
+	 * throws.
+	 */
+	public SettleOutcome settleIfIndexCurrent(UUID release) {
+		Optional<Release> row;
+		try {
+			row = releaseRepository.findById(release);
+		} catch (Exception e) {
+			log.warn("SBOM settle of release {}: the release could not be read; not settled", release, e);
+			return SettleOutcome.NOT_CURRENT;
+		}
+		FlowControl fc = row.map(Release::getFlowControl).orElse(null);
+		if (fc == null || fc.sbomReconcileRequestedAt() == null) return SettleOutcome.NOT_QUEUED;
+		if (backedOff(fc.sbomReconcileSkipUntil())) return SettleOutcome.BACKED_OFF;
+		try (ReleaseReconcileLock.Lease lease = releaseReconcileLock.tryAcquire(release)) {
+			if (lease == null) return SettleOutcome.LOCKED;
+			try {
+				if (!componentKindPolicy.isScannableRelease(release)) {
+					return fromPass(runQueuedPass(release));
+				}
+				Optional<ReleaseData> ord = sharedReleaseService.getReleaseData(release);
+				if (ord.isEmpty()) return SettleOutcome.NOT_QUEUED;
+				if (!indexCurrent(ord.get())) return SettleOutcome.NOT_CURRENT;
+			} catch (Exception e) {
+				log.warn("SBOM settle of release {}: the index check failed; not settled", release, e);
+				return SettleOutcome.NOT_CURRENT;
+			}
+			return fromPass(runQueuedPass(release));
+		}
+	}
+
+	private static SettleOutcome fromPass(PassOutcome p) {
+		return switch (p) {
+			case DROPPED -> SettleOutcome.DROPPED;
+			case CLEARED -> SettleOutcome.CLEARED;
+			case REQUEUED -> SettleOutcome.REQUEUED;
+			case SKIPPED -> SettleOutcome.SKIPPED;
+			case FAILED -> SettleOutcome.FAILED;
+		};
+	}
+
+	/** Whether a stored {@code sbomReconcileSkipUntil} is after now; an unreadable value counts as backed off. */
+	static boolean backedOff(String skipUntil) {
+		if (skipUntil == null || skipUntil.isBlank()) return false;
+		try {
+			return java.time.OffsetDateTime.parse(skipUntil).toInstant().isAfter(Instant.now());
+		} catch (java.time.format.DateTimeParseException e) {
+			return true;
+		}
+	}
+
+	/**
+	 * FDAW-448 3.3.1 item 1: the releases whose inventory a release's view reads: the release, then, when its
+	 * component is a PRODUCT, every release of its unwind, in that order ({@link #resolveReleaseArtifacts} builds its
+	 * set from it).
+	 */
+	public List<ReleaseData> inventorySourceReleases(ReleaseData rd) {
+		List<ReleaseData> out = new ArrayList<>();
+		out.add(rd);
+		boolean isProduct = getComponentService.getComponentData(rd.getComponent())
+				.map(cd -> cd.getType() == ComponentType.PRODUCT)
+				.orElse(false);
+		if (isProduct) out.addAll(sharedReleaseService.unwindReleaseDependencies(rd));
+		return out;
+	}
+
+	/**
+	 * FDAW-448 3.3.1 item 2: whether a pass of {@link #reconcileReleaseSbomComponents} over the release as stored would
+	 * write the index rows and not-analysable count it already has, without calling rebom. Reads only; writes nothing.
+	 * Mirrors the pass's collection, roles and resolution (O5 for a single REARM digest, O1 without one); any shape the
+	 * pass would skip, move, parse or ask rebom about answers false. A change to the pass or to
+	 * {@link #resolveCanonicalForContent} must be made here too.
+	 */
+	public boolean indexCurrent(ReleaseData rd) {
+		UUID org = rd.getOrg();
+		if (org == null) return false;
+		Set<UUID> predicted = new HashSet<>();
+		int notAnalysable = 0;
+		for (UUID artifactUuid : collectBomArtifactUuids(rd)) {
+			Optional<ArtifactData> oad = artifactService.getArtifactData(artifactUuid);
+			if (oad.isEmpty()) return false;
+			ArtifactData ad = oad.get();
+			switch (reconcileRole(ad)) {
+				case NOT_INVENTORY -> {
+					if (ad.getType() == ArtifactData.ArtifactType.BOM
+							&& ad.getStoredIn() == ArtifactData.StoredIn.REARM) {
+						notAnalysable++;
+					}
+					continue;
+				}
+				case RETRY -> {
+					return false;
+				}
+				case SYNTHETIC_LISTED -> {
+					continue;
+				}
+				case INVENTORY -> {
+					// resolved below
+				}
+			}
+			RearmDigest loaded = CanonicalContentPolicy.rearmDigest(ad.getDigestRecords());
+			switch (loaded.state()) {
+				case SINGLE -> {
+					Optional<ArtifactCanonicalMapRepository.CanonicalRow> row =
+							artifactCanonicalMapRepository.findRowByArtifact(org, artifactUuid);
+					if (row.isEmpty() || !loaded.digest().equals(row.get().getContentDigest())) return false;
+					predicted.add(row.get().getCanonicalArtifactUuid());
+				}
+				case NONE -> {
+					Optional<ArtifactCanonicalMap> existing = artifactCanonicalMapRepository.findByArtifactUuid(artifactUuid);
+					if (existing.isEmpty()) return false;
+					UUID canonical = existing.get().getCanonicalArtifactUuid();
+					if (!artifactSbomComponentRepository.existsByCanonicalArtifactUuid(canonical)) return false;
+					predicted.add(canonical);
+				}
+				default -> {
+					return false;
+				}
+			}
+		}
+		Set<UUID> stored = new HashSet<>();
+		for (ReleaseArtifactIndex idx : releaseArtifactIndexRepository.findByOrgAndReleaseUuidIn(org,
+				List.of(rd.getUuid()))) {
+			stored.add(idx.getCanonicalArtifactUuid());
+		}
+		return predicted.equals(stored) && notAnalysable == notAnalysableBomCountOf(rd);
 	}
 
 private static int currentReconcileFailureCount(Release r) {
@@ -545,6 +710,8 @@ private static int currentReconcileFailureCount(Release r) {
 	 *   fs-BOM never scanned, its release stuck in metrics-compute
 	 *   retries for 11 days, and every release sharing the commit showed
 	 *   a forever-pending DTrack badge).
+	 *
+	 * <p>{@link #indexCurrent} mirrors this; change both (FDAW-448).
 	 */
 	public int reconcileReleaseSbomComponents(UUID releaseUuid) {
 		Optional<ReleaseData> ord = sharedReleaseService.getReleaseData(releaseUuid);
@@ -1692,6 +1859,8 @@ private static int currentReconcileFailureCount(Release r) {
 	 *
 	 * @param requestingRelease the release whose pass called, excluded from the move's requests;
 	 *        null from the sweeps
+	 *
+	 * <p>{@link #indexCurrent} mirrors this; change both (FDAW-448).
 	 */
 	public CanonicalResolution resolveCanonicalForContent(ArtifactData ad, UUID org, UUID requestingRelease) {
 		ArtifactData current = ad;
@@ -2777,7 +2946,7 @@ private static int currentReconcileFailureCount(Release r) {
 		return keys;
 	}
 
-	private static boolean hasInEdgeFromOther(ArtifactSbomComponent r) {
+	static boolean hasInEdgeFromOther(ArtifactSbomComponent r) {
 		List<Map<String, Object>> parents = r.getParents();
 		if (parents == null || parents.isEmpty()) return false;
 		String self = String.valueOf(r.getSbomComponentUuid());
@@ -2843,10 +3012,20 @@ private static int currentReconcileFailureCount(Release r) {
 	 *        reconcile pass of the release and, for a PRODUCT, of each release of its dependency
 	 *        unwind read them (SAFE-36); while above 0 the components are only those of the
 	 *        analysed BOMs
+	 * @param canonicalArtifacts the canonical artifacts the release resolved to (for a PRODUCT, those of
+	 *        its whole dependency unwind), so a caller need not resolve them again (SAFE-69 F-4)
 	 */
 	public record ReleaseComponentPurls(UUID org, Map<UUID, String> canonicalByComponent,
-			Map<UUID, LatestVersion> latestByComponent, boolean reconcilePending, int notAnalysableBomCount) {
-		static final ReleaseComponentPurls NONE = new ReleaseComponentPurls(null, Map.of(), Map.of(), false, 0);
+			Map<UUID, LatestVersion> latestByComponent, boolean reconcilePending, int notAnalysableBomCount,
+			Set<UUID> canonicalArtifacts) {
+		static final ReleaseComponentPurls NONE = new ReleaseComponentPurls(null, Map.of(), Map.of(), false, 0,
+				Set.of());
+
+		/** Without canonical artifacts: {@link #canonicalArtifacts} is empty. */
+		public ReleaseComponentPurls(UUID org, Map<UUID, String> canonicalByComponent,
+				Map<UUID, LatestVersion> latestByComponent, boolean reconcilePending, int notAnalysableBomCount) {
+			this(org, canonicalByComponent, latestByComponent, reconcilePending, notAnalysableBomCount, Set.of());
+		}
 	}
 
 	/**
@@ -2877,7 +3056,40 @@ private static int currentReconcileFailureCount(Release r) {
 			}
 		}
 		return new ReleaseComponentPurls(artifacts.org(), canonicalByComponent, latestByComponent,
-				artifacts.reconcilePending(), artifacts.notAnalysableBomCount());
+				artifacts.reconcilePending(), artifacts.notAnalysableBomCount(), artifacts.canonicalArtifacts());
+	}
+
+	/**
+	 * The canonical purls, as stored (a {@code pkg:} or {@code cpe:} value, version included), of the
+	 * release's own SBOM main components (SAFE-69 d2): per canonical artifact of
+	 * {@code canonicalArtifacts}, its one row whose component is flagged root and that has no in-edge
+	 * from another component of that artifact ({@link #hasInEdgeFromOther}); an artifact with zero or
+	 * several such rows adds nothing, as in {@link #rootSelfKeys}. The device view calls it for each
+	 * visible counting release that is not a product, with the artifacts its {@code appliedFor} already
+	 * resolved; it resolves nothing again. A null org or an empty set gives an empty set without a query.
+	 */
+	public Set<String> ownRootCanonicalPurls(UUID org, Set<UUID> canonicalArtifacts) {
+		if (org == null || canonicalArtifacts == null || canonicalArtifacts.isEmpty()) return Set.of();
+		return singleRootPurls(artifactSbomComponentRepository.findRootCandidatesByOrgAndCanonicalArtifactUuidIn(
+				org.toString(), joinUuids(canonicalArtifacts)));
+	}
+
+	/**
+	 * The canonical purl of each canonical artifact that has exactly one root candidate, when that purl
+	 * is non-null and non-blank (SAFE-69 d2).
+	 */
+	static Set<String> singleRootPurls(List<RootCandidateRow> rows) {
+		Map<UUID, List<RootCandidateRow>> byArtifact = new LinkedHashMap<>();
+		for (RootCandidateRow row : rows) {
+			byArtifact.computeIfAbsent(row.getCanonicalArtifactUuid(), k -> new ArrayList<>()).add(row);
+		}
+		Set<String> out = new LinkedHashSet<>();
+		for (List<RootCandidateRow> candidates : byArtifact.values()) {
+			if (candidates.size() != 1) continue;
+			String purl = candidates.get(0).getCanonicalPurl();
+			if (purl != null && !purl.isBlank()) out.add(purl);
+		}
+		return out;
 	}
 
 	/**
@@ -2891,20 +3103,14 @@ private static int currentReconcileFailureCount(Release r) {
 		UUID orgUuid = rd.getOrg();
 		if (orgUuid == null) return new ReleaseArtifacts(null, Set.of(), false, 0);
 
-		boolean isProduct = getComponentService.getComponentData(rd.getComponent())
-				.map(cd -> cd.getType() == ComponentType.PRODUCT)
-				.orElse(false);
-
+		// FDAW-448: the same set, in the same order, as inventorySourceReleases (the walk of a build's catch-up)
 		Set<UUID> sourceReleaseUuids = new LinkedHashSet<>();
-		sourceReleaseUuids.add(rd.getUuid());
-		boolean reconcilePending = Boolean.TRUE.equals(rd.getSbomReconcilePending());
-		int notAnalysableBomCount = notAnalysableBomCountOf(rd);
-		if (isProduct) {
-			for (ReleaseData dep : sharedReleaseService.unwindReleaseDependencies(rd)) {
-				sourceReleaseUuids.add(dep.getUuid());
-				reconcilePending |= Boolean.TRUE.equals(dep.getSbomReconcilePending());
-				notAnalysableBomCount += notAnalysableBomCountOf(dep);
-			}
+		boolean reconcilePending = false;
+		int notAnalysableBomCount = 0;
+		for (ReleaseData src : inventorySourceReleases(rd)) {
+			sourceReleaseUuids.add(src.getUuid());
+			reconcilePending |= Boolean.TRUE.equals(src.getSbomReconcilePending());
+			notAnalysableBomCount += notAnalysableBomCountOf(src);
 		}
 
 		// Resolve the union of canonical artifacts referenced by the release
@@ -4403,7 +4609,7 @@ private static int currentReconcileFailureCount(Release r) {
 	public SbomComponentPage listReleaseSbomComponentPage(UUID orgUuid, UUID releaseUuid,
 			SupportAttestationFilter attestation, String search, int limit, UUID after)
 			throws RelizaException {
-		return listReleaseSbomComponentPage(orgUuid, releaseUuid, attestation, search, limit, after, null);
+		return listReleaseSbomComponentPage(orgUuid, releaseUuid, attestation, search, limit, after, null, null);
 	}
 
 	/**
@@ -4415,6 +4621,20 @@ private static int currentReconcileFailureCount(Release r) {
 	public SbomComponentPage listReleaseSbomComponentPage(UUID orgUuid, UUID releaseUuid,
 			SupportAttestationFilter attestation, String search, int limit, UUID after, SupportGapFilter gap)
 			throws RelizaException {
+		return listReleaseSbomComponentPage(orgUuid, releaseUuid, attestation, search, limit, after, gap, null);
+	}
+
+	/**
+	 * The page with both narrowings. {@code keep} removes component ids before the ids are joined; then
+	 * {@code gap}, if set, reads its group's rows over the kept ids, so a gap page lists and counts only the
+	 * group's members that {@code keep} keeps. A null of either leaves that narrowing out.
+	 *
+	 * @param gap the gap group to narrow to; null for no gap narrowing
+	 * @param keep the rows to keep, by component id; null keeps every row
+	 */
+	public SbomComponentPage listReleaseSbomComponentPage(UUID orgUuid, UUID releaseUuid,
+			SupportAttestationFilter attestation, String search, int limit, UUID after, SupportGapFilter gap,
+			Predicate<UUID> keep) throws RelizaException {
 		int lim = Math.min(Math.max(limit, 1), RELEASE_PAGE_MAX_LIMIT);
 		SupportAttestationFilter filter =
 				null == attestation ? SupportAttestationFilter.ALL : attestation;
@@ -4455,6 +4675,11 @@ private static int currentReconcileFailureCount(Release r) {
 		Set<UUID> componentUuids = new LinkedHashSet<>();
 		for (ArtifactSbomComponent r : artifactRows) componentUuids.add(r.getSbomComponentUuid());
 		if (componentUuids.isEmpty()) return SbomComponentPage.empty(lim);
+		if (null != keep) {
+			componentUuids.removeIf(id -> !keep.test(id));
+			// the resolved rows still go back, so the caller does not resolve the release again
+			if (componentUuids.isEmpty()) return new SbomComponentPage(List.of(), 0, lim, null, false, artifactRows);
+		}
 		String ids = joinUuids(componentUuids);
 
 		// Wrapped here rather than at the wire so the caller never has to know the match is a

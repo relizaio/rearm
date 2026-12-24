@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -52,6 +53,7 @@ import io.reliza.service.JsfVerifier.Outcome;
 import io.reliza.service.OrganizationService;
 import io.reliza.service.SbomSigner;
 import io.reliza.service.SbomSigningKeyService;
+import io.reliza.service.SupportInjectionService;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -76,6 +78,7 @@ class ReleaseSbomSigningGraphqlIntegrationTest extends SbomScoreGraphqlTestBase 
 			+ " releaseSbomExport(release: $r, mediaType: $m, includeDevClassifiedComponents: $dc) }";
 
 	@MockitoSpyBean private SbomSigner sbomSigner;
+	@MockitoSpyBean private SupportInjectionService supportInjectionSpy;
 	@Autowired private SbomSigningKeyService sbomSigningKeyService;
 	@Autowired private OrganizationService organizationService;
 	@Autowired private SbomComponentOverlayRepository overlayRepository;
@@ -218,6 +221,30 @@ class ReleaseSbomSigningGraphqlIntegrationTest extends SbomScoreGraphqlTestBase 
 		assertFalse(leftOut.contains(devPurl), leftOut);
 		assertEquals("1", metadataProperty(leftOut, "reliza:export:devClassifiedExcluded"), leftOut);
 		assertSignedBy(k, leftOut, "default");
+	}
+
+	/**
+	 * FDAW-385 I8, I9: an export made while the component classifications cannot be read carries the mark inside the
+	 * signed payload, so it cannot be taken out unseen; the score of the same document answers, with no error.
+	 */
+	@Test
+	void anExportAndAScoreWithoutTheClassificationsAreServedMarkedAndSigned() throws Exception {
+		Fixture f = fixture();
+		SbomSigningKeyData k = generate(f);
+		// The seam calls the overload with the names consumer (FDAW-369)
+		doThrow(new RuntimeException("overlay read down")).when(supportInjectionSpy).applyOverlays(any(), any(), any(),
+				any(), any());
+		String mark = "reliza:export:devClassificationUnavailable";
+
+		String exported = export(f);
+		assertEquals("true", metadataProperty(exported, mark), exported);
+		assertSignedBy(k, exported, "export");
+		String cut = exported.replace(mark, "example:other");
+		assertFalse(Outcome.VERIFIED == JsfVerifier.verify(cut, publicKeyOf(k)), "the signature covers the mark");
+
+		String scored = scored(f);
+		assertEquals("true", metadataProperty(scored, mark), scored);
+		assertEquals(exported, scored);
 	}
 
 	@Test

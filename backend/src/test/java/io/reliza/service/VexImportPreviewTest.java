@@ -19,6 +19,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import io.reliza.model.AssessmentCompleteness;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -469,7 +470,7 @@ class VexImportPreviewTest {
     void theWinnerAndTheSupersededRowShareOneUncontrolledRiskWalk() throws Exception {
         line(P, "CVE-2026-1");
         VulnAnalysisData org = record(AnalysisScope.ORG, ORG, P, "CVE-2026-1", AnalysisState.EXPLOITABLE);
-        org.setResidualRiskAcceptability(io.reliza.model.ResidualRiskAcceptability.NOT_ACCEPTABLE);
+        org.setResidualRiskAcceptability(ResidualRiskAcceptability.NOT_ACCEPTABLE);
         own(P, "CVE-2026-1", null, org);
         when(resolver.wouldHideUncontrolledRisk(any(), any(), any(), any(), any(), any(), any())).thenReturn(true);
         String it = "{\"state\":\"in_triage\"}";
@@ -1012,7 +1013,7 @@ class VexImportPreviewTest {
     private static final class AssessmentCompletenessGapsOf {
         static List<AssessmentGap> of(VulnAnalysisData record) {
             VulnAnalysisData.AnalysisHistory e = record.getAnalysisHistory().get(record.getAnalysisHistory().size() - 1);
-            return io.reliza.model.AssessmentCompleteness.gapsOf(e.getState(), e, false);
+            return AssessmentCompleteness.gapsOf(e.getState(), e, false);
         }
     }
 

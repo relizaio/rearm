@@ -67,7 +67,7 @@ class ReleaseReferenceReadStepsTest {
 	private static final UUID COMPONENT = UUID.fromString("00000000-0000-0000-0000-0000000000b1");
 	private static final UUID BRANCH = UUID.fromString("00000000-0000-0000-0000-0000000000d1");
 
-	private static final String NO_RELEASE = "release reference: the release is missing";
+	private static final String NO_RELEASE = UnknownObjectRefusal.RELEASE_NOT_FOUND;
 	private static final String NO_RELEASE_OR_COMPONENT = "release reference: the release or its component is missing";
 	private static final String RELEASE_ORGS = "release reference: the release and its component are of different organizations";
 	private static final String NO_COMPONENT = "release reference: the component is missing";
@@ -279,6 +279,24 @@ class ReleaseReferenceReadStepsTest {
 		assertEquals(NO_RELEASE, refused(() -> ofSource(args())));
 		when(release.getOrg()).thenReturn(null);
 		assertEquals(NO_RELEASE, refused(() -> ofSource(args("releaseUuid", RELEASE.toString()))));
+		assertEquals(List.of(), authorizations);
+		assertEquals(List.of(), served);
+	}
+
+	/**
+	 * FDAW-344 4(c): a global administrator reads BAD_REQUEST Release not found for an unknown release, and for a
+	 * release without an organization too (the filter before the helper: ofSource needs the organization).
+	 */
+	@Test
+	void aGlobalAdministratorReadsReleaseNotFoundForAMissingReleaseOrOneWithoutAnOrganization() {
+		when(user.isGlobalAdmin()).thenReturn(true);
+		RelizaException unknown = assertThrows(RelizaException.class,
+				() -> ofSource(args("releaseUuid", UUID.randomUUID().toString())));
+		assertEquals("Release not found", unknown.getMessage());
+		when(release.getOrg()).thenReturn(null);
+		RelizaException noOrg = assertThrows(RelizaException.class,
+				() -> ofSource(args("releaseUuid", RELEASE.toString())));
+		assertEquals("Release not found", noOrg.getMessage());
 		assertEquals(List.of(), authorizations);
 		assertEquals(List.of(), served);
 	}

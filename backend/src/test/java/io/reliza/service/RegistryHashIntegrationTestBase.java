@@ -3,6 +3,7 @@
 */
 package io.reliza.service;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -57,7 +58,7 @@ abstract class RegistryHashIntegrationTestBase extends ReleaseSbomJustificationT
 	}
 
 	List<Map<String, Object>> cacheRows(String... suffixes) {
-		String[] keys = java.util.Arrays.stream(suffixes).map(this::lookupKey).toArray(String[]::new);
+		String[] keys = Arrays.stream(suffixes).map(this::lookupKey).toArray(String[]::new);
 		return jdbc.queryForList("SELECT lookup_key, ecosystem, state, attempts, next_attempt_at <= now() AS due"
 				+ " FROM rearm.registry_hashes WHERE lookup_key = ANY(?) ORDER BY lookup_key", (Object) keys);
 	}

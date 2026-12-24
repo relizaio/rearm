@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 import java.util.List;
+import java.util.Set;
 
 import org.cyclonedx.Version;
 import org.cyclonedx.generators.BomGeneratorFactory;
@@ -21,10 +22,12 @@ import io.reliza.model.AssessmentLabels;
 import io.reliza.model.DiscoveryMethod;
 import io.reliza.model.PatchDisposition;
 import io.reliza.model.ResidualRiskAcceptability;
+import io.reliza.model.ResolvedFinding;
 import io.reliza.model.RiskControl;
 import io.reliza.model.RiskControlType;
 import io.reliza.model.RiskLevel;
 import io.reliza.model.VulnAnalysisData;
+import io.reliza.model.dto.ReleaseMetricsDto.VulnerabilityDto;
 
 /**
  * FDAW-138 rows 1 and 2 (REQ-354; replaces the Detail part of FDAW-73 row 7): the composed
@@ -47,7 +50,7 @@ class ReleaseServiceAssessmentDetailTest {
 	}
 
 	private static String detail(VulnAnalysisData.AnalysisHistory e) {
-		return ReleaseService.assessmentDetail(e.getDetails(), e);
+		return ReleaseService.assessmentDetail(e.getDetails(), e.getState(), e);
 	}
 
 	// ------------------------------------------------------------------ row 1: the composed string
@@ -132,6 +135,75 @@ class ReleaseServiceAssessmentDetailTest {
 		assertNull(ReleaseService.assessmentDetailSuffix(null, null, null));
 		String details = "unchanged";
 		assertSame(details, detail(entry(details, null, null)));
+	}
+
+	// ------------------------------------------------------------------ FDAW-400 4.3: a field the state hides
+
+	private static final String W17_DETAILS = "The parser is never called.";
+
+	/** An entry in {@code state} holding all three typed fields (the W17 line of FDAW-400 3.4). */
+	private static VulnAnalysisData.AnalysisHistory w17(AnalysisState state, String details) {
+		VulnAnalysisData.AnalysisHistory e = new VulnAnalysisData.AnalysisHistory(state, null, details, null, null);
+		e.setDiscoveryMethod(DiscoveryMethod.SBOM_ANALYSIS);
+		e.setRiskLevel(RiskLevel.MEDIUM);
+		e.setControls(List.of(new RiskControl(RiskControlType.PLANNED_UPDATE, "Upgrade axios to 0.21.2"),
+				new RiskControl(RiskControlType.DESIGN, "Input length is limited")));
+		return e;
+	}
+
+	private static ResolvedFinding line(VulnAnalysisData.AnalysisHistory e) {
+		VulnerabilityDto f = new VulnerabilityDto("pkg:npm/axios@0.21.1", "CVE-2021-3749", null, Set.of(), Set.of(),
+				Set.of(), null, null, null, null, null, null, null, null, false);
+		return new ResolvedFinding(f, e.getState(), List.of(), null, e, e.getState());
+	}
+
+	private static List<String> props(ResolvedFinding line, boolean full) {
+		return ReleaseService.assessmentProperties(line, full).stream().map(p -> p.getName() + "=" + p.getValue())
+				.toList();
+	}
+
+	@Test
+	void aNotAffectedEntryPrintsOnlyItsDiscoveryMethod() {
+		assertEquals("The parser is never called. | Discovery method: SBOM analysis",
+				detail(w17(AnalysisState.NOT_AFFECTED, W17_DETAILS)));
+	}
+
+	@Test
+	void anInTriageEntryPrintsNoTypedItem() {
+		assertEquals("x", detail(w17(AnalysisState.IN_TRIAGE, "x")));
+	}
+
+	@Test
+	void aFalsePositiveEntryPrintsOnlyItsDiscoveryMethod() {
+		assertEquals("x | Discovery method: SBOM analysis", detail(w17(AnalysisState.FALSE_POSITIVE, "x")));
+	}
+
+	@Test
+	void aResolvedEntryPrintsAllThreeItems() {
+		assertEquals("x | Discovery method: SBOM analysis | Risk level: Medium"
+				+ " | Planned update (not yet in place): Upgrade axios to 0.21.2 | Control (Design): Input length is limited",
+				detail(w17(AnalysisState.RESOLVED, "x")));
+	}
+
+	@Test
+	void theW17LineCarriesOnlyTheSuppressedMarkerAndTheDiscoveryMethod() {
+		assertEquals(List.of("reliza:assessment:suppressed=true", "reliza:assessment:discoveryMethod=SBOM_ANALYSIS"),
+				props(line(w17(AnalysisState.NOT_AFFECTED, W17_DETAILS)), true));
+	}
+
+	@Test
+	void anExploitableLineWithTheSameValuesKeepsEveryProperty() {
+		assertEquals(List.of("reliza:assessment:discoveryMethod=SBOM_ANALYSIS", "reliza:assessment:riskLevel=MEDIUM",
+				"reliza:assessment:control=PLANNED_UPDATE: Upgrade axios to 0.21.2",
+				"reliza:assessment:control=DESIGN: Input length is limited"),
+				props(line(w17(AnalysisState.EXPLOITABLE, W17_DETAILS)), true));
+	}
+
+	@Test
+	void withoutFullDisclosureOnlyTheMarkersArePrinted() {
+		assertEquals(List.of("reliza:assessment:suppressed=true"),
+				props(line(w17(AnalysisState.NOT_AFFECTED, W17_DETAILS)), false));
+		assertEquals(List.of(), props(line(w17(AnalysisState.EXPLOITABLE, W17_DETAILS)), false));
 	}
 
 	// ------------------------------------------------------------------ row 2: what the serialiser serves

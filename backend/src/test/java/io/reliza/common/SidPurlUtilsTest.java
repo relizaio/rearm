@@ -39,7 +39,7 @@ public class SidPurlUtilsTest {
 
 		@Test
 		void singleSegmentDomainForm_accepted() {
-			assertTrue(SidPurlUtils.validateAuthoritySegments(List.of("reliza.io")).valid());
+			assertTrue(SidPurlUtils.validateAuthoritySegments(List.of("example.org")).valid());
 		}
 
 		@Test
@@ -91,8 +91,8 @@ public class SidPurlUtilsTest {
 		@Test
 		void leadingTrailingWhitespace_rejected() {
 			// Reject rather than silently trim — list-equality on segments must stay well-defined.
-			assertFalse(SidPurlUtils.validateAuthoritySegments(List.of(" reliza.io")).valid());
-			assertFalse(SidPurlUtils.validateAuthoritySegments(List.of("reliza.io ")).valid());
+			assertFalse(SidPurlUtils.validateAuthoritySegments(List.of(" example.org")).valid());
+			assertFalse(SidPurlUtils.validateAuthoritySegments(List.of("example.org ")).valid());
 			assertFalse(SidPurlUtils.validateAuthoritySegments(List.of("acme.com", " Robotics")).valid());
 		}
 
@@ -148,8 +148,8 @@ public class SidPurlUtilsTest {
 		@Test
 		void componentNameWithSpace_percentEncoded() throws RelizaException {
 			String purl = SidPurlUtils.buildSidPurl(
-					List.of("reliza.io"), "ReARM Backend", "25.04.5", null, null);
-			assertEquals("pkg:sid/reliza.io/ReARM%20Backend@25.04.5", purl);
+					List.of("example.org"), "ReARM Backend", "25.04.5", null, null);
+			assertEquals("pkg:sid/example.org/ReARM%20Backend@25.04.5", purl);
 		}
 
 		@Test

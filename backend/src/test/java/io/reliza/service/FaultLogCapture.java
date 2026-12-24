@@ -4,6 +4,7 @@
 package io.reliza.service;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -54,18 +55,23 @@ final class FaultLogCapture implements AutoCloseable {
 	};
 
 	FaultLogCapture(Class<?>... loggers) {
+		this(Arrays.stream(loggers).map(Class::getName).toArray(String[]::new));
+	}
+
+	/** FDAW-364: a logger that is not a class's, e.g. Hibernate's "org.hibernate.orm.jdbc.error". */
+	FaultLogCapture(String... loggerNames) {
 		appender.start();
-		for (Class<?> c : loggers) {
-			Logger logger = (Logger) LogManager.getLogger(c);
-			levelsBefore.put(c.getName(), logger.getLevel());
-			Configurator.setLevel(c.getName(), Level.ALL);
+		for (String name : loggerNames) {
+			Logger logger = (Logger) LogManager.getLogger(name);
+			levelsBefore.put(name, logger.getLevel());
+			Configurator.setLevel(name, Level.ALL);
 			logger.addAppender(appender);
 			// FDAW-312 (design 3.4.1b): the build logs tests at WARN; show that this capture receives TRACE events
 			// (Level.ALL, set above) before any test asserts that a line is absent. The canary is dropped again.
 			String canary = "fdaw312-canary-" + UUID.randomUUID();
-			LogManager.getLogger(c).trace(canary);
+			LogManager.getLogger(name).trace(canary);
 			if (!events.removeIf(e -> canary.equals(e.getMessage().getFormattedMessage()))) {
-				throw new AssertionError("no TRACE event reaches the capture on " + c.getName());
+				throw new AssertionError("no TRACE event reaches the capture on " + name);
 			}
 		}
 	}

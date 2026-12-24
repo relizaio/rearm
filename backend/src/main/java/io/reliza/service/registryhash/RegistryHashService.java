@@ -11,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 import jakarta.annotation.PostConstruct;
@@ -24,9 +25,11 @@ import org.springframework.transaction.annotation.Transactional;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.model.OrganizationData;
 import io.reliza.model.RegistryHash;
+import io.reliza.model.RegistryHashLookupState;
 import io.reliza.model.RegistryHashOrgSettings;
 import io.reliza.model.RegistryHashState;
 import io.reliza.model.WhoUpdated;
+import io.reliza.model.dto.WireInstants;
 import io.reliza.repositories.RegistryHashRepository;
 import io.reliza.service.GetOrganizationService;
 import io.reliza.service.OrganizationService;
@@ -205,20 +208,20 @@ public class RegistryHashService {
 		Map<String, Map<String, Object>> out = new LinkedHashMap<>();
 		boolean on = enabledFor(org);
 		Map<String, RegistryHash> rows = on ? rows(registryKeyByComponentKey.values().stream()
-				.filter(java.util.Objects::nonNull).toList()) : Map.of();
+				.filter(Objects::nonNull).toList()) : Map.of();
 		registryKeyByComponentKey.forEach((componentKey, registryKey) -> {
-			String state;
+			RegistryHashLookupState state;
 			RegistryHash row = null;
-			if (!on) state = RegistryHashTexts.OFF;
-			else if (null == registryKey) state = RegistryHashTexts.NOT_APPLICABLE;
-			else if (null == (row = rows.get(registryKey))) state = RegistryHashTexts.NOT_REQUESTED;
-			else state = row.getState().name();
+			if (!on) state = RegistryHashLookupState.OFF;
+			else if (null == registryKey) state = RegistryHashLookupState.NOT_APPLICABLE;
+			else if (null == (row = rows.get(registryKey))) state = RegistryHashLookupState.NOT_REQUESTED;
+			else state = RegistryHashLookupState.of(row.getState());
 			Map<String, Object> dto = new LinkedHashMap<>();
 			dto.put("state", state);
 			boolean found = null != row && RegistryHashState.FOUND == row.getState() && null != row.getRecordData();
 			dto.put("registry", found ? row.getRecordData().registry() : null);
 			dto.put("file", found ? row.getRecordData().file() : null);
-			dto.put("fetchedAt", found ? row.getRecordData().fetchedAt() : null);
+			dto.put("fetchedAt", found ? WireInstants.utc(row.getRecordData().fetchedAt()) : null);
 			dto.put("detail", RegistryHashTexts.detail(state));
 			out.put(componentKey, dto);
 		});
@@ -313,16 +316,26 @@ public class RegistryHashService {
 		if (!enabledFor(org)) return List.of();
 		List<String> lines = new ArrayList<>();
 		lines.add(ORG_LINE_PREFIX + org + "=on");
-		if (null == registryPurls || registryPurls.isEmpty()) return lines;
+		foundFactsOf(org, registryPurls).forEach((key, fact) -> lines.add(HASH_LINE_PREFIX + key + "=" + fact.file()
+				+ "|" + fact.fetchedAt()));
+		return lines;
+	}
+
+	/**
+	 * The FOUND facts by lookup key of a draft build's {@code registryPurls}, exactly as {@link #fingerprintLines}
+	 * derives its {@code registryHash:} lines (FDAW-399 3.4): empty unless both switches are on for {@code org} and
+	 * there is a purl; else each purl's key with the organization's skip patterns read now and the registry hosts,
+	 * distinct, and the FOUND rows of those keys. Read-only, one query, inside the caller's transaction.
+	 */
+	public Map<String, RegistryHashFacts.Fact> foundFactsOf(UUID org, List<String> registryPurls) {
+		if (!enabledFor(org) || null == registryPurls || registryPurls.isEmpty()) return Map.of();
 		List<String> patterns = orgSettings(org).patternsOrEmpty();
 		RegistryHosts hosts = hosts();
 		LinkedHashSet<String> keys = new LinkedHashSet<>();
 		for (String purl : registryPurls) {
 			RegistryHashKey.ofPurl(purl, patterns, hosts).ifPresent(k -> keys.add(k.lookupKey()));
 		}
-		foundFacts(keys).forEach((key, fact) -> lines.add(HASH_LINE_PREFIX + key + "=" + fact.file() + "|"
-				+ fact.fetchedAt()));
-		return lines;
+		return foundFacts(keys);
 	}
 
 	private static boolean carries(ObjectNode node, String name, String value) {

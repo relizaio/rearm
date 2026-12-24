@@ -107,6 +107,13 @@ public class SubmissionVersionData {
 	@JsonProperty
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	private FdaDocumentationLevel documentationLevel;
+	/**
+	 * FDAW-399 3.3: the work saved while the draft was open, counted at Finalize; null on a version finalized before
+	 * FDAW-399, or when the count failed. Never read by the manifest, the README, any part or the record of review.
+	 */
+	@JsonProperty
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	private DraftActivity draftActivity;
 
 	/** The submission (head) this version belongs to: the wire name of {@code uuid}. */
 	@JsonIgnore

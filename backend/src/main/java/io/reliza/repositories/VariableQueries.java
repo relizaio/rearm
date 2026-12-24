@@ -3033,10 +3033,57 @@ class VariableQueries {
 			AND record_data->>'acceptedVia' = :manual
 			""";
 
+	/**
+	 * REJECTED proposals of one org whose package base is one of {@code :bases} (a jsonb array of
+	 * strings), other than the undo of an upload, with the level, the place, {@code actedAt}, the
+	 * upload release, the reject kind, whether an actor is set and the purl (SAFE-72: the hint of a
+	 * rejection on another version). Reads the (org, status) range of
+	 * {@code safety_context_proposals_org_status_idx}; the package base filters those rows.
+	 */
+	protected static final String FIND_SAFETY_CONTEXT_PROPOSAL_REJECTIONS_FOR_PACKAGE_BASES = "SELECT "
+			+ SAFETY_CONTEXT_HOLD_LEVEL_COLUMNS + """
+			record_data->>'actedAt' AS "decidedAt", record_data->>'releaseUuid' AS "releaseUuid",
+			record_data->>'rejectKind' AS "rejectKind", (record_data->>'actedBy') IS NOT NULL AS "hasActor",
+			record_data->>'componentPurl' AS "componentPurl"
+			FROM rearm.safety_context_proposals r
+			WHERE record_data->>'org' = :org
+			AND record_data->>'status' = 'REJECTED'
+			AND COALESCE(record_data->>'rejectKind', '') <> :undoneKind
+			AND\s""" + VariableQueries.SAFETY_CONTEXT_PACKAGE_BASE + """
+			 IN (SELECT jsonb_array_elements_text(CAST(:bases AS jsonb)))
+			""";
+
+	/**
+	 * Records of one org accepted by a reviewer ({@code acceptedVia} {@code :manual}), ACTIVE or
+	 * SUPERSEDED, whose package base is one of {@code :bases} (a jsonb array of strings), with the
+	 * level, the place, {@code acceptedAt} and the purl (SAFE-72: whether a rejection on another
+	 * version still holds there).
+	 */
+	protected static final String FIND_SAFETY_CONTEXT_RECORD_MANUAL_ACCEPTANCES_FOR_PACKAGE_BASES = "SELECT "
+			+ SAFETY_CONTEXT_HOLD_LEVEL_COLUMNS + """
+			record_data->>'acceptedAt' AS "decidedAt", record_data->>'componentPurl' AS "componentPurl"
+			FROM rearm.safety_context_records r
+			WHERE record_data->>'org' = :org
+			AND record_data->>'acceptedVia' = :manual
+			AND\s""" + VariableQueries.SAFETY_CONTEXT_PACKAGE_BASE + """
+			 IN (SELECT jsonb_array_elements_text(CAST(:bases AS jsonb)))
+			""";
+
 	protected static final String COUNT_SAFETY_CONTEXT_PROPOSALS_PENDING_BY_ORG_AND_RELEASE = """
 			SELECT count(*) FROM rearm.safety_context_proposals
 				WHERE record_data->>'org' = :org AND record_data->>'releaseUuid' = :release
 				AND record_data->>'status' = 'PENDING'
+			""";
+
+	/**
+	 * The distinct component purls of the PENDING proposals uploaded on any of {@code :releases} (comma-joined
+	 * uuids, at most the view cap), on the org/release index (SAFE-70 d5).
+	 */
+	protected static final String FIND_SAFETY_CONTEXT_PROPOSAL_PENDING_PURLS_BY_ORG_AND_RELEASES = """
+			SELECT DISTINCT record_data->>'componentPurl' FROM rearm.safety_context_proposals
+				WHERE record_data->>'org' = :org
+				AND record_data->>'releaseUuid' = ANY(string_to_array(:releases, ','))
+				AND record_data->>'status' = :pending
 			""";
 
 	/** Pending counts of one release for its summary (SAFE-8 REQ-810), on the org/release index. */
@@ -3082,6 +3129,17 @@ class VariableQueries {
 			SELECT * FROM rearm.safety_context_proposals
 				WHERE record_data->>'org' = :org AND record_data->>'releaseUuid' = :release
 				ORDER BY created_date DESC LIMIT :limit OFFSET :offset
+			""";
+
+	/**
+	 * The newest PENDING proposals uploaded on one release, at most :limit (SAFE-78 3.3), on the org/release
+	 * index: the predicate of COUNT_SAFETY_CONTEXT_PROPOSALS_PENDING_SUMMARY_BY_ORG_AND_RELEASE.
+	 */
+	protected static final String FIND_SAFETY_CONTEXT_PENDING_PROPOSALS_BY_ORG_AND_RELEASE = """
+			SELECT * FROM rearm.safety_context_proposals
+				WHERE record_data->>'org' = :org AND record_data->>'releaseUuid' = :release
+				AND record_data->>'status' = 'PENDING'
+				ORDER BY created_date DESC LIMIT :limit
 			""";
 
 	protected static final String FIND_SAFETY_CONTEXT_PROPOSALS_BY_ORG_AND_ARTIFACT = """

@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 
@@ -92,8 +93,9 @@ abstract class SafetyContextReleaseViewTestBase {
 	static final String VIEW = "query($o: ID!, $r: ID!, $l: Int) { getSafetyContextReleaseView(org: $o, release: $r, limit: $l) "
 		+ "{ release productView totalRows constituentReleaseCount evaluatedReleaseCount hiddenReleaseCount hiddenLevelCount "
 		+ "pendingInventoryReleaseCount notAnalysableInventoryReleaseCount complete incompleteReasons "
-		+ "inventoryComponentCount undeclaredComponentCount releaseCreatedAt "
-		+ "summary { schemeKey level levelRank releaseCount recordCount fromCarriedOnly unrankedLevels } rows " + ENTRY + " } }";
+		+ "inventoryComponentCount undeclaredComponentCount selfComponentCount selfUndeclaredComponentCount releaseCreatedAt "
+		+ "summary { schemeKey level levelRank releaseCount recordCount fromCarriedOnly unrankedLevels fromOwnEntryOnly } "
+		+ "rows " + ENTRY + " } }";
 	static final String RECORDS = "query($o: ID!, $r: ID!, $l: Int) { getSafetyContextRecordsByRelease(org: $o, release: $r, "
 		+ "limit: $l) " + ENTRY + " }";
 
@@ -183,6 +185,27 @@ abstract class SafetyContextReleaseViewTestBase {
 
 	void inventory(ReleaseData rd, String... purls) {
 		inventory(rd, false, purls);
+	}
+
+	/**
+	 * Mocks the inventory of {@code rd} with one canonical artifact of its own, and
+	 * {@link SbomComponentService#ownRootCanonicalPurls} for that artifact: {@code root}, or nothing when
+	 * null (SAFE-69). Returns the artifact set.
+	 */
+	Set<UUID> inventoryWithRoot(ReleaseData rd, boolean reconcilePending, String root, String... purls) {
+		Map<UUID, String> inv = new LinkedHashMap<>();
+		for (String p : purls) inv.put(UUID.randomUUID(), p);
+		Set<UUID> artifacts = Set.of(UUID.randomUUID());
+		when(sbomComponentService.resolveReleaseComponentPurls(rd.getUuid()))
+			.thenReturn(new SbomComponentService.ReleaseComponentPurls(org.getUuid(), inv, Map.of(), reconcilePending,
+				0, artifacts));
+		when(sbomComponentService.ownRootCanonicalPurls(org.getUuid(), artifacts))
+			.thenReturn(root == null ? Set.of() : Set.of(root));
+		return artifacts;
+	}
+
+	Set<UUID> inventoryWithRoot(ReleaseData rd, String root, String... purls) {
+		return inventoryWithRoot(rd, false, root, purls);
 	}
 
 	/** An ACTIVE IEC-62304 record accepted by hand by {@link #acceptor}, uploaded on {@code on}. */

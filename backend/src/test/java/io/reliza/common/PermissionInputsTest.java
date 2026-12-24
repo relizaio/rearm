@@ -123,31 +123,6 @@ class PermissionInputsTest {
 				list(perm(PermissionScope.ORGANIZATION, other, PermissionType.ADMIN), null), org, "permissions"));
 	}
 
-	// ---------- requireNoNullElement ----------
-
-	@Test
-	void requireNoNullElement_nullEmptyAndFullListsPass() {
-		assertDoesNotThrow(() -> PermissionInputs.requireNoNullElement(null, "userGroup.permissions"));
-		assertDoesNotThrow(() -> PermissionInputs.requireNoNullElement(List.of(), "userGroup.permissions"));
-		assertDoesNotThrow(() -> PermissionInputs.requireNoNullElement(List.of("a", "b"), "userGroup.permissions"));
-	}
-
-	@Test
-	void requireNoNullElement_namesTheFirstNull() {
-		refused("userGroup.permissions[1]: required",
-				() -> PermissionInputs.requireNoNullElement(list("x", null, null), "userGroup.permissions"));
-	}
-
-	@Test
-	void requireNoNullElement_answersTheSameTextAsRequireComplete() {
-		RelizaException plain = assertThrows(RelizaException.class,
-				() -> PermissionInputs.requireNoNullElement(list((Object) null), "permissions"));
-		RelizaException complete = assertThrows(RelizaException.class,
-				() -> PermissionInputs.requireComplete(list((PermissionDto) null), org, "permissions"));
-		assertEquals("permissions[0]: required", plain.getMessage());
-		assertEquals(plain.getMessage(), complete.getMessage());
-	}
-
 	// ---------- requireCompleteGroup ----------
 
 	@Test
@@ -169,13 +144,10 @@ class PermissionInputsTest {
 	}
 
 	@Test
-	void requireCompleteGroup_aNullElementIsRequiredWithRequireNoNullElementsText() {
+	void requireCompleteGroup_aNullElementIsRequired() {
 		List<UserGroupPermissionDto> l = list(group(PermissionScope.PERSPECTIVE, object, PermissionType.READ_ONLY), null);
 		refused("userGroup.permissions[1]: required",
 				() -> PermissionInputs.requireCompleteGroup(l, org, "userGroup.permissions"));
-		RelizaException plain = assertThrows(RelizaException.class,
-				() -> PermissionInputs.requireNoNullElement(l, "userGroup.permissions"));
-		assertEquals("userGroup.permissions[1]: required", plain.getMessage());
 	}
 
 	@Test

@@ -7,6 +7,7 @@ package io.reliza.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
+import io.reliza.common.Utils;
 import org.junit.jupiter.api.Test;
 
 import io.reliza.model.dto.CdxVexParseResult;
@@ -22,7 +23,7 @@ class CdxVexParserFindingRatingTest {
 	private final CdxVexParser p = new CdxVexParser();
 
 	private static String json(String s) {
-		return io.reliza.common.Utils.OM.writeValueAsString(s);
+		return Utils.OM.writeValueAsString(s);
 	}
 
 	private VulnerabilitySeverity severityOf(String ratings) {

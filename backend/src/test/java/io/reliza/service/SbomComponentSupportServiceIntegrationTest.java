@@ -1601,8 +1601,9 @@ public class SbomComponentSupportServiceIntegrationTest {
 		UUID attester = UUID.randomUUID();
 		SbomComponent sc = newComponent(orgUuid, "pkg:maven/org.example/bulkwithdrawn@1.0.0");
 
+		LocalDate eos = LocalDate.now().plusYears(1);
 		sbomComponentService.setSbomComponentSupport(sc.getUuid(),
-				dates(null, LocalDate.now().plusYears(1), null, "initial"), attester);
+				dates(null, eos, null, "initial"), attester);
 		sbomComponentService.setSbomComponentSupport(sc.getUuid(),
 				new SupportAttestationRequest(null, SupportState.WITHDRAWN, null,
 						"asserted against the wrong component", null, null, null, null, null,
@@ -1625,6 +1626,10 @@ public class SbomComponentSupportServiceIntegrationTest {
 				"so bulk must be able to re-attest it -- row-existence is the wrong test");
 		assertEquals(1, sbomComponentService.getSupportCoverage(orgUuid).attested(),
 				"and the sweep closes exactly the gap the gauge showed");
+		SupportData after = supportOf(sc.getUuid());
+		assertEquals(SupportState.ATTESTED, after.state(), "the sweep re-attests the whole row (FDAW-377)");
+		assertEquals(eos, after.milestoneDate(SupportMilestoneType.END_OF_SUPPORT),
+				"and the withdrawn end of support is current again, as it was entered (FDAW-377)");
 	}
 
 	/**
@@ -2339,6 +2344,8 @@ public class SbomComponentSupportServiceIntegrationTest {
 		SupportData after = supportOf(sc.getUuid());
 		assertEquals(SupportState.ATTESTED, after.state());
 		assertNotNull(after.endOfSupportUnknown());
+		assertEquals(LevelOfSupport.ACTIVELY_MAINTAINED, after.levelOfSupport(),
+				"the withdrawn level is current again beside the new unknown (FDAW-377)");
 		assertEquals("re-assessed", auditOf(sc.getUuid()).get(0).getReason());
 	}
 

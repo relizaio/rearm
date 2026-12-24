@@ -365,6 +365,11 @@ public class TeaPublicationService {
 	/** One SBOM profile name of a publish and the recipe it resolved to (task TEA-28). */
 	record TeaNamedRecipe(String name, SbomProfileData recipe) {}
 
+	/** Why a document whose component classifications could not be read or applied is not published (FDAW-385 3.5). */
+	static final String CLASSIFICATION_UNAVAILABLE_TEXT = "ReARM could not read or apply the organization's component "
+			+ "classifications, so the SBOM could list components classified Dev; publish again, and if it fails again contact "
+			+ "your ReARM administrator";
+
 	/** The media type of the generated CycloneDX JSON aggregate. */
 	static final String CYCLONEDX_JSON_MEDIA_TYPE = "application/vnd.cyclonedx+json";
 	static final String OCTET_STREAM = "application/octet-stream";
@@ -1155,8 +1160,9 @@ public class TeaPublicationService {
 
 	private JsonNode generate(ReleaseContext ctx, PublicationMergeRequest mr, WhoUpdated wu)
 			throws TeaPublishRefusedException {
+		JsonNode document;
 		try {
-			return releaseService.generateMergedBomForPublication(ctx.rd(), mr, wu);
+			document = releaseService.generateMergedBomForPublication(ctx.rd(), mr, wu);
 		} catch (MergedSbomUnavailableException e) {
 			TeaPublishRefusal r = switch (e.reason()) {
 				case NO_SBOM_ARTIFACTS -> TeaPublishRefusal.NO_SBOM_ARTIFACTS;
@@ -1168,6 +1174,13 @@ public class TeaPublicationService {
 			throw new TeaPublishRefusedException(TeaPublishRefusal.GENERATION_FAILED, ctx.rd().getUuid(),
 					"Release " + ctx.label() + ": generating the TEA aggregate failed: " + e.getMessage());
 		}
+		// FDAW-385 3.5: a marked document could list components classified Dev; nothing is uploaded yet, the seam has
+		// logged the cause, and the next publish generates anew
+		if (OverlayClassificationExclusion.isUnavailable(document)) {
+			throw new TeaPublishRefusedException(TeaPublishRefusal.GENERATION_FAILED, ctx.rd().getUuid(),
+					"Release " + ctx.label() + ": generating the TEA aggregate failed: " + CLASSIFICATION_UNAVAILABLE_TEXT);
+		}
+		return document;
 	}
 
 	/**

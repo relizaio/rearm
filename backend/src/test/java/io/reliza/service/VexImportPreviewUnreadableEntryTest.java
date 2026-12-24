@@ -18,6 +18,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -98,7 +99,7 @@ class VexImportPreviewUnreadableEntryTest {
 
     private void finding(String id) {
         VulnerabilityDto f = new VulnerabilityDto(P, id, VulnerabilitySeverity.HIGH, new LinkedHashSet<>(),
-            new LinkedHashSet<>(), java.util.Set.of(), null, null, null, null, null, null, null, null, null);
+            new LinkedHashSet<>(), Set.of(), null, null, null, null, null, null, null, null, null);
         lines.add(new ResolvedFinding(f, null, List.of(), null, null, null));
     }
 

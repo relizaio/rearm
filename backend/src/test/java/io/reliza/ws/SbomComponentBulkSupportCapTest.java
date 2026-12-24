@@ -47,6 +47,7 @@ import io.reliza.model.LevelOfSupport;
 import io.reliza.model.OrganizationData;
 import io.reliza.model.ReleaseData;
 import io.reliza.model.UserData;
+import io.reliza.model.UserPermission.PermissionFunction;
 import io.reliza.model.UserPermission.PermissionScope;
 import io.reliza.repositories.SbomComponentOverlayRepository;
 import io.reliza.repositories.SbomComponentRepository;
@@ -461,6 +462,8 @@ class SbomComponentBulkSupportCapTest {
 		ReflectionTestUtils.setField(f, "overlayService", service);
 		UUID release = UUID.randomUUID();
 		ReleaseData rd = mock(ReleaseData.class);
+		when(rd.getOrg()).thenReturn(UUID.randomUUID());
+		when(rd.getUuid()).thenReturn(release);
 		when(users.getUserDataByAuth(any())).thenReturn(Optional.of(mock(UserData.class)));
 		when(releases.getReleaseData(release)).thenReturn(Optional.of(rd));
 		doThrow(new AccessDeniedException("forbidden")).when(auth).isUserAuthorizedForObjectGraphQL(any(), any(),
@@ -469,8 +472,12 @@ class SbomComponentBulkSupportCapTest {
 		context.setAuthentication(mock(JwtAuthenticationToken.class));
 		SecurityContextHolder.setContext(context);
 		try {
-			assertThrows(AccessDeniedException.class, () -> f.describeVendoredComponent(release, "x", null, Map.of("supplier", "Acme"), null));
+			AccessDeniedException refused = assertThrows(AccessDeniedException.class,
+					() -> f.describeVendoredComponent(release, "x", null, Map.of("supplier", "Acme"), null));
+			assertEquals("forbidden", refused.getMessage());
 			verify(releases).getReleaseData(release);
+			verify(auth).isUserAuthorizedForObjectGraphQL(any(), eq(PermissionFunction.RESOURCE),
+					eq(PermissionScope.RELEASE), eq(release), any(), eq(CallType.READ));
 			verifyNoInteractions(service);
 		} finally {
 			SecurityContextHolder.clearContext();

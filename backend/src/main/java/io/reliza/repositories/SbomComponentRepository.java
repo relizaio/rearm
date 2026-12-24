@@ -49,13 +49,16 @@ public interface SbomComponentRepository extends CrudRepository<SbomComponent, U
 	 * The canonical re-link's detector and one-off run (FDAW-266 3.1 items 5 and 6, built as FDAW-275): the rows of
 	 * the org with this name, in any letter case, and version, that a mapping of the same org references. The name
 	 * is compared without case because the pairs these reads look for differ in case; the caller keeps only rows
-	 * whose folded coordinates equal the old row's. A detector heuristic, never an identity. Unindexed jsonb probe,
-	 * bounded by the org and by the orphaned rows the caller walks.
+	 * whose folded coordinates equal the old row's. A detector heuristic, never an identity. Served by
+	 * sbom_components_org_lower_name_idx (V116), a partial index: keep lower(sc.record_data->>'name') and the
+	 * octet_length condition as the index spells them, or the planner cannot use it. A component whose name is
+	 * over 512 bytes is not in the index and is not offered.
 	 */
 	@Query(value = """
 			SELECT sc.* FROM rearm.sbom_components sc
 			WHERE sc.org = :org
 			  AND lower(sc.record_data->>'name') = lower(:name)
+			  AND octet_length(sc.record_data->>'name') <= 512
 			  AND ((:version IS NULL AND sc.record_data->>'version' IS NULL)
 			       OR sc.record_data->>'version' = :version)
 			  AND EXISTS (SELECT 1 FROM rearm.artifact_sbom_components a

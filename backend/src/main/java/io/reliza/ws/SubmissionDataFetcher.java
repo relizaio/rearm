@@ -14,8 +14,11 @@ import java.util.stream.Collectors;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 
 import org.apache.commons.lang3.StringUtils;
+import org.dataloader.DataLoader;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -189,14 +192,14 @@ public class SubmissionDataFetcher {
 		return null == hook ? List.of() : hook.listOfComponent(cd.getOrg(), cd.getUuid(), kind, state);
 	}
 
-	static final String ORG_NOT_FOUND = "Organization not found";
 	static final String LIMIT_RANGE = "limit must be between 1 and 200";
 	static final String OFFSET_NEGATIVE = "offset must not be negative";
 	static final int ORG_LIST_MAX_LIMIT = 200;
 
 	/**
-	 * Every package of the organization's releases the caller may read (FDAW-24 3.2, F-24): org membership first
-	 * (a missing organization and one the caller is not in answer the same text), the bounds, then the hook's rows
+	 * Every package of the organization's releases the caller may read (FDAW-24 3.2, F-24): FDAW-262's
+	 * unknown-organization rule, the system check, then org membership (a non-admin reads "Not authorized" for a
+	 * missing organization and for one it is not in; FDAW-347), the bounds, then the hook's rows
 	 * filtered by the readable components resolved once, sorted, counted and paged; the names are filled for the
 	 * page rows only. A component the caller cannot read is absent, not refused. Signed-in users only (no key twin).
 	 */
@@ -209,9 +212,13 @@ public class SubmissionDataFetcher {
 
 	OrgSubmissionPage submissionsOfOrg(UserData ud, UUID org, PackageKind kind, int limit, int offset)
 			throws RelizaException {
-		if (null == org || getOrganizationService.getOrganizationData(org).isEmpty()
-				|| (!ud.isGlobalAdmin() && !ud.getOrganizations().contains(org))) {
-			throw new RelizaException(ORG_NOT_FOUND);
+		// FDAW-347: FDAW-262's rule for an unknown organization, then the system, then membership: a non-admin reads
+		// "Not authorized" for a missing and a foreign organization alike (FDAW-24 F-24)
+		UnknownObjectRefusal.requireFound(null == org ? Optional.empty() : getOrganizationService.getOrganizationData(org),
+				ud, authorizationService, CallType.READ, UnknownObjectRefusal.ORGANIZATION_NOT_FOUND, "submissionsOfOrg", org);
+		authorizationService.validateSystemOperational(CallType.READ);
+		if (!ud.isGlobalAdmin() && !ud.getOrganizations().contains(org)) {
+			throw new AccessDeniedException("submissionsOfOrg: " + org + " not a member");
 		}
 		if (limit < 1 || limit > ORG_LIST_MAX_LIMIT) throw new RelizaException(LIMIT_RANGE);
 		if (offset < 0) throw new RelizaException(OFFSET_NEGATIVE);
@@ -760,13 +767,18 @@ public class SubmissionDataFetcher {
 	}
 
 	@DgsData(parentType = "Submission", field = "latest")
-	public SubmissionVersionData latest(DgsDataFetchingEnvironment dfe) {
-		return latestOf(dfe.<SubmissionData>getSource());
+	public CompletionStage<SubmissionVersionData> latest(DgsDataFetchingEnvironment dfe) {
+		SubmissionLatestDataLoader.Key key = latestKeyOf(dfe.<SubmissionData>getSource());
+		if (null == key) return CompletableFuture.completedFuture(null);
+		DataLoader<SubmissionLatestDataLoader.Key, SubmissionVersionData> loader =
+				dfe.getDataLoader(SubmissionLatestDataLoader.NAME);
+		return loader.load(key);
 	}
 
-	SubmissionVersionData latestOf(SubmissionData s) {
+	/** The head's latest-version key, null when there is nothing to read (no hook, no head, no version yet). */
+	SubmissionLatestDataLoader.Key latestKeyOf(SubmissionData s) {
 		if (null == hook || null == s || s.getLatestVersion() < 1) return null;
-		return hook.getVersion(s.getOrg(), s.getUuid(), s.getLatestVersion()).orElse(null);
+		return new SubmissionLatestDataLoader.Key(s.getOrg(), s.getUuid(), s.getLatestVersion());
 	}
 
 	@DgsData(parentType = "Submission", field = "releaseVersion")

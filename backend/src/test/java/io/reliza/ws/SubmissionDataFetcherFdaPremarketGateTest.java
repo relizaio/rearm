@@ -20,6 +20,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -140,14 +142,14 @@ class SubmissionDataFetcherFdaPremarketGateTest {
 			assertEquals(rd.getUuid(), e.release());
 		}
 		// the hook was asked only for the objects (getDraft, getSubmission), never for an act
-		org.mockito.Mockito.verify(hook, org.mockito.Mockito.never()).startDraft(any(), any(), any(), any(), any(),
+		Mockito.verify(hook, Mockito.never()).startDraft(any(), any(), any(), any(), any(),
 				any(), any());
-		org.mockito.Mockito.verify(hook, org.mockito.Mockito.never()).rebuildDraft(any(), any());
-		org.mockito.Mockito.verify(hook, org.mockito.Mockito.never()).changeDraftReason(any(), org.mockito.ArgumentMatchers.anyInt(),
+		Mockito.verify(hook, Mockito.never()).rebuildDraft(any(), any());
+		Mockito.verify(hook, Mockito.never()).changeDraftReason(any(), ArgumentMatchers.anyInt(),
 				any(), any(), any());
-		org.mockito.Mockito.verify(hook, org.mockito.Mockito.never()).changeDraftDocumentationLevel(any(),
-				org.mockito.ArgumentMatchers.anyInt(), any(), any());
-		org.mockito.Mockito.verify(hook, org.mockito.Mockito.never()).withdrawSubmission(any(), any(), any(), any(),
+		Mockito.verify(hook, Mockito.never()).changeDraftDocumentationLevel(any(),
+				ArgumentMatchers.anyInt(), any(), any());
+		Mockito.verify(hook, Mockito.never()).withdrawSubmission(any(), any(), any(), any(),
 				any());
 	}
 
@@ -157,7 +159,7 @@ class SubmissionDataFetcherFdaPremarketGateTest {
 		assertFalse(p.canSubmit());
 		assertEquals(SubmissionRefusal.FDA_PREMARKET_OFF, p.refusal());
 		assertEquals(OFF, p.message());
-		org.mockito.Mockito.verify(hook, org.mockito.Mockito.never()).preview(any(), any());
+		Mockito.verify(hook, Mockito.never()).preview(any(), any());
 	}
 
 	@Test

@@ -6,6 +6,7 @@ package io.reliza.service;
 import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -102,8 +103,12 @@ public class ReleaseSbomJustificationService {
 	 */
 	public record HashlessNode(String key, String name, String version, String registryKey) {}
 
-	/** The head's latest version read once: its number, its hashless keys in document order, every key. */
-	public record HashlessKeys(int version, Map<String, HashlessNode> hashless, Set<String> allKeys) {}
+	/**
+	 * The head's latest version read once: its number, its hashless keys in document order, every key, and the
+	 * keys found only under {@code metadata.component} (the release itself, FDAW-396), in document order.
+	 */
+	public record HashlessKeys(int version, Map<String, HashlessNode> hashless, Set<String> allKeys,
+			Set<String> subjectKeys) {}
 
 	/** What a write did: the head's row after it, the keys written and the keys a sweep left as they were. */
 	public record WriteResult(ReleaseSbomJustification row, List<String> setKeys, List<String> skippedKeys,
@@ -153,27 +158,34 @@ public class ReleaseSbomJustificationService {
 	/**
 	 * The head's latest version document read once (the read FDAW-7 uses for the BOM-Link index), its
 	 * component nodes walked at every depth as the injector walks them; a key is hashless when one of its
-	 * nodes has no hash. No version yet: version 0 and nothing to justify.
+	 * nodes has no hash. No version yet: version 0 and nothing to justify. Keys found only under
+	 * {@code metadata.component} (the release itself) are not hashless keys: the Component hash check and the
+	 * missing-information document do not count them (FDAW-396).
 	 */
 	public HashlessKeys hashlessKeys(ReleaseSbom head) {
 		Optional<ReleaseSbomVersion> latest = releaseSbomVersionRepository.latest(head.getUuid());
-		if (latest.isEmpty()) return new HashlessKeys(0, Map.of(), Set.of());
+		if (latest.isEmpty()) return new HashlessKeys(0, Map.of(), Set.of(), Set.of());
 		int version = latest.get().getVersion();
 		JsonNode bom = rebomService.findBomByVersion(head.getUuid(), head.getOrg(), version);
 		Map<String, HashlessNode> hashless = new LinkedHashMap<>();
 		Set<String> all = new LinkedHashSet<>();
+		Set<String> componentKeys = new HashSet<>();
 		Map<String, String> registryKeys = registryHashService.enabledFor(head.getOrg())
 				? RegistryHashKey.lookupKeysByComponentKey(bom,
 						registryHashService.orgSettings(head.getOrg()).patternsOrEmpty(), registryHashService.hosts())
 				: Map.of();
 		for (DocumentNode n : SupportBomInjector.documentNodes(bom)) {
 			all.add(n.key());
+			if (n.subject()) continue;
+			componentKeys.add(n.key());
 			if (!n.hashed()) {
 				hashless.putIfAbsent(n.key(), new HashlessNode(n.key(), n.name(), n.version(),
 						registryKeys.get(n.key())));
 			}
 		}
-		return new HashlessKeys(version, hashless, all);
+		Set<String> subjectKeys = new LinkedHashSet<>(all);
+		subjectKeys.removeAll(componentKeys);
+		return new HashlessKeys(version, hashless, all, subjectKeys);
 	}
 
 	/** The hashless keys of {@code keys} matched against the selector by decoded purl fields (3.4, hash half). */
@@ -312,11 +324,18 @@ public class ReleaseSbomJustificationService {
 		return r;
 	}
 
-	/** The first key that has a hash or is not in the latest version is refused, named (3.11). */
+	/**
+	 * The first key that has a hash, is not in the latest version or is the release itself (FDAW-396) is
+	 * refused, named (3.11).
+	 */
 	private static void requireHashless(HashlessKeys doc, List<String> keys) {
 		for (String key : keys) {
 			if (!doc.allKeys().contains(key)) {
 				throw new IllegalArgumentException("component " + key + " is not in release SBOM version " + doc.version());
+			}
+			if (doc.subjectKeys().contains(key)) {
+				throw new IllegalArgumentException("component " + key + " is the release itself in release SBOM version "
+						+ doc.version() + "; the Component hash check does not count it, so it is not justified here");
 			}
 			if (!doc.hashless().containsKey(key)) {
 				throw new IllegalArgumentException("component " + key + " has a hash in release SBOM version "

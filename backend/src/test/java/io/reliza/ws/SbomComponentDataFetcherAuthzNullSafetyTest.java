@@ -9,13 +9,17 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Field;
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -33,11 +37,15 @@ import java.util.Set;
 import io.reliza.model.OrganizationData;
 import io.reliza.model.SupportExportState;
 import io.reliza.model.RelizaObject;
+import io.reliza.model.SbomSafetyFilter;
 import io.reliza.model.SupportAttestationFilter;
 import io.reliza.model.SupportGaps;
 import io.reliza.model.UserData;
+import io.reliza.model.UserPermission.PermissionFunction;
+import io.reliza.model.UserPermission.PermissionScope;
 import io.reliza.repositories.SbomComponentOverlayRepository;
 import io.reliza.service.AuthorizationService;
+import io.reliza.common.CommonVariables.CallType;
 import io.reliza.service.DeviceLifecycleHook;
 import io.reliza.service.GetComponentService;
 import io.reliza.service.GetOrganizationService;
@@ -127,6 +135,22 @@ class SbomComponentDataFetcherAuthzNullSafetyTest {
 				"unresolved release must surface as a null scope element, not NPE on List.of(null)");
 	}
 
+	/** {@link #assertReachedAuthzWithNullScope()} for one READ check of {@code release} per function, in this order. */
+	private void assertReachedAuthzWithNullScope(UUID release, PermissionFunction... functions) throws Exception {
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<Collection<RelizaObject>> rosCaptor =
+				ArgumentCaptor.forClass(Collection.class);
+		ArgumentCaptor<PermissionFunction> functionCaptor = ArgumentCaptor.forClass(PermissionFunction.class);
+		verify(authorizationService, times(functions.length)).isUserAuthorizedForObjectGraphQL(
+				any(), functionCaptor.capture(), eq(PermissionScope.RELEASE), eq(release), rosCaptor.capture(),
+				eq(CallType.READ));
+		assertEquals(List.of(functions), functionCaptor.getAllValues(), "the gates, in order");
+		for (Collection<RelizaObject> ros : rosCaptor.getAllValues()) {
+			assertEquals(1, ros.size(), "authz should receive a single-element scope collection");
+			assertNull(ros.iterator().next(), "unresolved release must surface as a null scope element");
+		}
+	}
+
 	private void denyAuthz() throws Exception {
 		doThrow(new AccessDeniedException("Forbidden"))
 				.when(authorizationService).isUserAuthorizedForObjectGraphQL(
@@ -169,7 +193,7 @@ class SbomComponentDataFetcherAuthzNullSafetyTest {
 		when(sharedReleaseService.getReleaseData(releaseUuid)).thenReturn(Optional.empty());
 
 		assertDoesNotThrow(() -> fetcher.getReleaseSbomComponentsPage(
-				releaseUuid, SupportAttestationFilter.ALL, null, 50, null, null));
+				releaseUuid, SupportAttestationFilter.ALL, null, 50, null, null, null, null));
 		assertReachedAuthzWithNullScope();
 	}
 
@@ -180,9 +204,38 @@ class SbomComponentDataFetcherAuthzNullSafetyTest {
 		denyAuthz();
 
 		assertThrows(AccessDeniedException.class, () -> fetcher.getReleaseSbomComponentsPage(
-				releaseUuid, SupportAttestationFilter.ALL, null, 50, null, null),
+				releaseUuid, SupportAttestationFilter.ALL, null, 50, null, null, null, null),
 				"a nonexistent release must deny like a forbidden one, or the difference"
 						+ " between the two answers is a release-existence oracle");
+	}
+
+	/** SAFE-97 F6: a safety filter adds the Finding Analysis gate, reached with a null scope element too. */
+	@Test
+	void pagedQuerySafetyFilterUnresolvedReleaseReachesBothGatesWithoutNpe() throws Exception {
+		UUID releaseUuid = UUID.randomUUID();
+		when(sharedReleaseService.getReleaseData(releaseUuid)).thenReturn(Optional.empty());
+
+		Map<String, Object> page = assertDoesNotThrow(() -> fetcher.getReleaseSbomComponentsPage(
+				releaseUuid, SupportAttestationFilter.ALL, null, 50, null, null, SbomSafetyFilter.DECLARED, null)).getData();
+		assertReachedAuthzWithNullScope(releaseUuid, PermissionFunction.RESOURCE, PermissionFunction.FINDING_ANALYSIS_READ);
+		assertEquals(List.of(), page.get("items"));
+		assertEquals(0, page.get("totalCount"));
+		verifyNoInteractions(sbomComponentService);
+	}
+
+	/** SAFE-97 F6: with a safety filter, a missing release is refused at the Finding Analysis gate as a forbidden one. */
+	@Test
+	void pagedQuerySafetyFilterDenialAtFindingAnalysisReadPropagates() throws Exception {
+		UUID releaseUuid = UUID.randomUUID();
+		when(sharedReleaseService.getReleaseData(releaseUuid)).thenReturn(Optional.empty());
+		doThrow(new AccessDeniedException("Forbidden"))
+				.when(authorizationService).isUserAuthorizedForObjectGraphQL(
+						any(), eq(PermissionFunction.FINDING_ANALYSIS_READ), any(), any(), any(), any());
+
+		assertThrows(AccessDeniedException.class, () -> fetcher.getReleaseSbomComponentsPage(
+				releaseUuid, SupportAttestationFilter.ALL, null, 50, null, null, SbomSafetyFilter.DECLARED, null));
+		assertReachedAuthzWithNullScope(releaseUuid, PermissionFunction.RESOURCE, PermissionFunction.FINDING_ANALYSIS_READ);
+		verifyNoInteractions(sbomComponentService);
 	}
 
 	/** FDAW-22 row 11: the gap read reaches the gate with a null scope element, as the page does. */

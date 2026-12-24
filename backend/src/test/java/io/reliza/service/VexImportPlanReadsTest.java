@@ -14,11 +14,16 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -216,5 +221,42 @@ class VexImportPlanReadsTest {
             VexImportService.class.getDeclaredField("maxProposalChars").getAnnotation(Value.class).value());
         assertEquals("${relizaprops.vexImport.maxDedupeReadChars:16000000000}",
             VexImportService.class.getDeclaredField("maxDedupeReadChars").getAnnotation(Value.class).value());
+        assertEquals(5000L, VexImportService.DEFAULT_MAX_PROPOSALS);
+        assertEquals("${relizaprops.vexImport.maxProposals:5000}", VexImportService.MAX_PROPOSALS_PROPERTY);
+    }
+
+    /**
+     * Drift guard: both readers' placeholders and both field initialisers resolve to the shared constants. It does
+     * not see a literal copy of equal value; theMaxProposalsDefaultHasNoLiteralCopy does.
+     */
+    @Test
+    void bothMaxProposalsReadersResolveToTheSharedDefault() throws NoSuchFieldException {
+        assertEquals(VexImportService.MAX_PROPOSALS_PROPERTY,
+            VexImportService.class.getDeclaredField("maxProposals").getAnnotation(Value.class).value());
+        assertEquals(VexImportService.MAX_PROPOSALS_PROPERTY,
+            CdxVexParser.class.getDeclaredField("maxFallbackEntries").getAnnotation(Value.class).value());
+        assertEquals(VexImportService.DEFAULT_MAX_PROPOSALS,
+            ReflectionTestUtils.getField(new VexImportService(), "maxProposals"));
+        assertEquals(VexImportService.DEFAULT_MAX_PROPOSALS,
+            ReflectionTestUtils.getField(new CdxVexParser(), "maxFallbackEntries"));
+    }
+
+    /**
+     * Copy check, by source scan: the placeholder string and the 5000 literal each occur once, in VexImportService's
+     * constants, and never in CdxVexParser. Catches a literal copy of equal value, which the drift guard cannot see.
+     */
+    @Test
+    void theMaxProposalsDefaultHasNoLiteralCopy() throws IOException {
+        String service = Files.readString(Path.of("src/main/java/io/reliza/service/VexImportService.java"),
+            StandardCharsets.UTF_8);
+        String parser = Files.readString(Path.of("src/main/java/io/reliza/service/CdxVexParser.java"),
+            StandardCharsets.UTF_8);
+        Pattern placeholder = Pattern.compile(Pattern.quote("\"${relizaprops.vexImport.maxProposals:"));
+        Pattern literal = Pattern.compile("(?<![\\w.])5_?000[lL]?(?![\\w.])");
+        assertEquals(1, placeholder.matcher(service).results().count());
+        assertEquals(0, placeholder.matcher(parser).results().count());
+        assertEquals(1, literal.matcher(service).results().count());
+        assertEquals(0, literal.matcher(parser).results().count());
+        assertTrue(service.contains("static final long DEFAULT_MAX_PROPOSALS = 5000L;"));
     }
 }

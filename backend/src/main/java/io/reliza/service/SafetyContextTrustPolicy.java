@@ -253,7 +253,7 @@ public final class SafetyContextTrustPolicy {
 	}
 
 	/** {@link #levelChange} of {@code decided} against {@code candidate} is UNCHANGED. */
-	private static boolean sameLevel(LevelDecision decided, SafetyContextData candidate) {
+	static boolean sameLevel(LevelDecision decided, SafetyContextData candidate) {
 		return levelChange(true, decided.levelRank(), label(decided.levelNormalized(), decided.levelRaw()),
 			candidate.getLevelRank(), label(candidate.getLevelNormalized(), candidate.getLevelRaw())) == LevelChange.UNCHANGED;
 	}

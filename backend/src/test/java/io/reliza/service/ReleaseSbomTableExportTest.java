@@ -24,9 +24,11 @@ import java.util.UUID;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.Logger;
 import org.apache.logging.log4j.core.appender.AbstractAppender;
 import org.apache.logging.log4j.core.config.Property;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -124,7 +126,7 @@ class ReleaseSbomTableExportTest {
 		ReflectionTestUtils.setField(svc, "supportInjectionService", injector);
 		logs = new CapturingAppender();
 		logs.start();
-		org.apache.logging.log4j.core.Logger logger = releaseServiceLogger();
+		Logger logger = releaseServiceLogger();
 		logger.addAppender(logs);
 		// After the appender: adding it rebuilds the logger's config at the configured level. The WARN of the
 		// existence check must reach the capture whatever level the configuration sets.
@@ -132,8 +134,8 @@ class ReleaseSbomTableExportTest {
 		logger.setLevel(Level.ALL);
 	}
 
-	private static org.apache.logging.log4j.core.Logger releaseServiceLogger() {
-		return (org.apache.logging.log4j.core.Logger) LogManager.getLogger(ReleaseService.class);
+	private static Logger releaseServiceLogger() {
+		return (Logger) LogManager.getLogger(ReleaseService.class);
 	}
 
 	@AfterEach
@@ -265,14 +267,23 @@ class ReleaseSbomTableExportTest {
 		verify(rebom, never()).renderExcel(any(), anyList());
 	}
 
+	/**
+	 * FDAW-385 3.2: CSV, and EXCEL that includes the DEV components, take the by-id path; EXCEL that leaves them out
+	 * renders every row as uploaded with the one note that says the classifications were not applied.
+	 */
 	@Test
-	void aFailedOverlayReadTakesTheIdPathAndLogsAnError() throws Exception {
+	void aFailedOverlayReadServesEveryRowAndTheDefaultExcelSaysSo() throws Exception {
 		when(overlays.findByOrgAndCanonicalPurlIn(any(), any())).thenThrow(new RuntimeException("overlay read down"));
 		assertEquals("csv-by-id", export(BomMediaType.CSV, null));
-		assertEquals("xlsx-by-id", export(BomMediaType.EXCEL, null));
+		assertEquals("xlsx-rendered", export(BomMediaType.EXCEL, null));
 		assertEquals("xlsx-by-id", export(BomMediaType.EXCEL, true));
 		verify(rebom, never()).renderCsv(any());
-		verify(rebom, never()).renderExcel(any(), anyList());
+		ArgumentCaptor<JsonNode> sent = ArgumentCaptor.forClass(JsonNode.class);
+		verify(rebom, times(1)).renderExcel(sent.capture(), eq(List.of("ReARM could not read or apply your organization's "
+				+ "component classifications when it made this export: components classified as Dev, if there are any, are "
+				+ "listed")));
+		assertEquals(projection("jest", "react", "lodash"), sent.getValue());
+		verify(rebom, times(1)).findBomByIdExcel(BOM_ID, ORG);
 		assertEquals(3, at(Level.ERROR).size(), at(Level.ERROR).toString());
 		assertTrue(at(Level.ERROR).get(0).getMessage().getFormattedMessage().contains(RELEASE.toString()));
 	}
@@ -340,13 +351,15 @@ class ReleaseSbomTableExportTest {
 
 	@Test
 	void aFailedExistenceCheckWarnsAndStillLeavesTheDevNodeOut() throws Exception {
-		when(overlays.existsDevClassifiedByOrg(ORG)).thenThrow(new RuntimeException("exists down"));
+		RuntimeException down = new RuntimeException("exists down");
+		when(overlays.existsDevClassifiedByOrg(ORG)).thenThrow(down);
 		assertEquals("csv-rendered", export(BomMediaType.CSV, null));
 		ArgumentCaptor<JsonNode> sent = ArgumentCaptor.forClass(JsonNode.class);
 		verify(rebom).renderCsv(sent.capture());
 		assertEquals(projection("react", "lodash"), sent.getValue());
 		assertEquals(1, at(Level.WARN).size(), at(Level.WARN).toString());
 		assertTrue(at(Level.WARN).get(0).getMessage().getFormattedMessage().contains(RELEASE.toString()));
+		Assertions.assertSame(down, at(Level.WARN).get(0).getThrown());
 	}
 
 	// ---- FDAW-315 (REQ-423, REQ-424): the table export states the overlay licence, read only when a row can change
@@ -450,6 +463,31 @@ class ReleaseSbomTableExportTest {
 		}
 		verify(rebom, never()).renderCsv(any());
 		verify(rebom, never()).renderExcel(any(), anyList());
+	}
+
+	/**
+	 * FDAW-416 T-8: on the projection path the nested tree reaches rebom with each bom-ref, so its renderers list every
+	 * component with its holder; with nothing classified or overlaid the id call is made as today.
+	 */
+	@Test
+	void theProjectionCarriesTheNestedTreeWithItsBomRefs() throws Exception {
+		licenceRow("pkg:npm/lodash@4.0.0", "MIT OR CC0-1.0", false);
+		assertEquals("csv-rendered", export(BomMediaType.CSV, null));
+		assertEquals("xlsx-rendered", export(BomMediaType.EXCEL, null));
+		JsonNode expected = Utils.OM.readTree("""
+				{"components":[
+				  {"name":"jest","version":"29.0.0","purl":"pkg:npm/jest@29.0.0","bom-ref":"jest",
+				   "components":[{"name":"jest-a","purl":"pkg:npm/jest-a@1.0.0"},{"name":"jest-b","purl":"pkg:npm/jest-b@1.0.0"}]},
+				  {"name":"react","version":"18.0.0","purl":"pkg:npm/react@18.0.0","bom-ref":"react",
+				   "licenses":[{"license":{"id":"MIT"}}]},
+				  {"name":"lodash","version":"4.0.0","purl":"pkg:npm/lodash@4.0.0","bom-ref":"lodash",
+				   "licenses":[{"expression":"MIT OR CC0-1.0"}]}]}""");
+		verify(rebom, times(1)).renderCsv(eq(expected));
+		verify(rebom, times(1)).renderExcel(eq(expected), eq(List.of()));
+		when(overlays.existsTableValueByOrg(ORG)).thenReturn(false);
+		when(overlays.existsDevClassifiedByOrg(ORG)).thenReturn(false);
+		assertEquals("csv-by-id", export(BomMediaType.CSV, null));
+		assertEquals("xlsx-by-id", export(BomMediaType.EXCEL, null));
 	}
 
 	@Test

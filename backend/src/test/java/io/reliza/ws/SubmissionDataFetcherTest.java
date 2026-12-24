@@ -436,8 +436,8 @@ class SubmissionDataFetcherTest {
 		verify(hook).listOfRelease(ORG, rd.getUuid());
 		fetcher.versionsOf(head);
 		verify(hook).listVersions(ORG, head.getUuid());
-		fetcher.latestOf(head);
-		verify(hook).getVersion(ORG, head.getUuid(), 2);
+		assertEquals(new SubmissionLatestDataLoader.Key(ORG, head.getUuid(), 2), fetcher.latestKeyOf(head));
+		verify(hook, never()).getVersion(any(), any(), anyInt());
 		assertEquals("1.2.0", fetcher.releaseVersionOf(head));
 		cd.setType(ComponentData.ComponentType.PRODUCT);
 		when(hook.regulatoryKindsOfComponent(cd)).thenReturn(List.of(PackageKind.FDA_PREMARKET));
@@ -446,7 +446,8 @@ class SubmissionDataFetcherTest {
 		SubmissionData empty = new SubmissionData();
 		empty.setUuid(UUID.randomUUID());
 		empty.setOrg(ORG);
-		assertNull(fetcher.latestOf(empty), "no version yet");
+		assertNull(fetcher.latestKeyOf(empty), "no version yet");
+		assertNull(fetcher.latestKeyOf(null));
 		verify(hook, never()).getVersion(ORG, empty.getUuid(), 0);
 		verifyNoInteractions(auth);
 	}
@@ -646,7 +647,7 @@ class SubmissionDataFetcherTest {
 		ReflectionTestUtils.setField(fetcher, "hook", null);
 		assertEquals(List.of(), fetcher.submissionsOf(rd));
 		assertEquals(List.of(), fetcher.versionsOf(head));
-		assertNull(fetcher.latestOf(head));
+		assertNull(fetcher.latestKeyOf(head));
 		assertNull(fetcher.releaseVersionOf(head));
 		assertEquals(List.of(), fetcher.versionStatesOf(head));
 		assertEquals(List.of(), fetcher.actsOf(head));

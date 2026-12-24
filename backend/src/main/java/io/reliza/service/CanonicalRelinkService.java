@@ -52,13 +52,14 @@ import lombok.extern.slf4j.Slf4j;
  * {@code sbom_component_relinks}.
  *
  * <p>Organisation binding (3.1 item 3a): a pair is admitted only when the old row, the new row and the repoint
- * share one organisation, the relink organisation; every read here filters it, except support rows, which are read
- * by their unique key ({@code findBySbomComponentUuid}) and then compared: a row of another organisation is never
- * copied, written over, returned or recorded, and ends the pair's support decision as
- * {@link RelinkSupportOutcome#ORG_MISMATCH_NOT_COPIED}.
+ * share one organisation, the relink organisation; every read here filters it, except reads by key (component rows
+ * by uuid, support rows by {@code findBySbomComponentUuid}), whose organisation is compared after the read: a row of
+ * another organisation is never copied, written over, returned or recorded, and a support row of another
+ * organisation ends the pair's support decision as {@link RelinkSupportOutcome#ORG_MISMATCH_NOT_COPIED}.
  *
- * <p>Splits (a qualifier change, or a case-only pair whose old row has several targets) are held, not copied:
- * option B of the parked decision 3.1a. Rule-owned support is never copied; the rule pass writes the new keys.
+ * <p>Support on a split (a qualifier change, or a case-only pair whose old row has several targets) is held, not
+ * copied: option B of the parked decision 3.1a. The MANUAL overlay is copied for every admitted pair, splits included
+ * (item 4). Rule-owned support is never copied; the rule pass writes the new keys.
  *
  * <p>Server-only: no GraphQL path reaches anything here.
  */

@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.reliza.service.readiness.ReadinessRule;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -32,7 +33,7 @@ import io.reliza.service.readiness.rules.OrgScopedAssessmentRule;
  */
 class ReleaseVexImportReadinessIntegrationTest extends ReleaseVexImportTestBase {
 
-	private ReadinessRow row(io.reliza.service.readiness.ReadinessRule rule, World w) throws Exception {
+	private ReadinessRow row(ReadinessRule rule, World w) throws Exception {
 		AssessmentSnapshot s = new AssessmentSnapshot(w.release(),
 				findingAssessmentResolver.resolve(rd(w.release()), null), Optional.of(ReadinessFixtures.USABLE_CATALOG));
 		assertEquals(1, s.findings().size());

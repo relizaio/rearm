@@ -3,11 +3,13 @@
 */
 package io.reliza.service.registryhash;
 
+import java.io.IOException;
 import java.net.ProxySelector;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -51,16 +53,16 @@ public class RegistryHttp {
 	}
 
 	/** A metadata GET: the body kept up to {@link #METADATA_CAP}. */
-	public Answer metadata(URI uri, Duration deadline) throws Deadline, java.io.IOException, InterruptedException {
+	public Answer metadata(URI uri, Duration deadline) throws Deadline, IOException, InterruptedException {
 		return send(uri, deadline, false, METADATA_CAP);
 	}
 
 	/** A file GET: the body digested up to {@code cap}. Any status other than 200 keeps no more than the metadata cap. */
-	public Answer file(URI uri, Duration deadline, long cap) throws Deadline, java.io.IOException, InterruptedException {
+	public Answer file(URI uri, Duration deadline, long cap) throws Deadline, IOException, InterruptedException {
 		return send(uri, deadline, true, cap);
 	}
 
-	private Answer send(URI uri, Duration deadline, boolean file, long cap) throws Deadline, java.io.IOException,
+	private Answer send(URI uri, Duration deadline, boolean file, long cap) throws Deadline, IOException,
 			InterruptedException {
 		long start = System.nanoTime();
 		HttpRequest req = HttpRequest.newBuilder(uri).GET().timeout(deadline).header("User-Agent", USER_AGENT).build();
@@ -80,10 +82,10 @@ public class RegistryHttp {
 			throw e;
 		} catch (ExecutionException e) {
 			Throwable cause = null == e.getCause() ? e : e.getCause();
-			if (cause instanceof java.net.http.HttpTimeoutException) {
+			if (cause instanceof HttpTimeoutException) {
 				throw new Deadline((file ? "fileDeadline " : "metadataDeadline ") + deadline);
 			}
-			throw cause instanceof java.io.IOException io ? io : new java.io.IOException(cause.getMessage(), cause);
+			throw cause instanceof IOException io ? io : new IOException(cause.getMessage(), cause);
 		}
 	}
 }

@@ -51,4 +51,13 @@ public interface SbomComponentSupportAuditRepository extends Repository<SbomComp
 			+ " and a.assertedDate > :after")
 	long countSince(@Param("org") UUID org, @Param("components") Collection<UUID> components,
 			@Param("after") ZonedDateTime after);
+
+	/**
+	 * FDAW-399 3.4: the query of {@link #countSince} with an upper bound: the rows written after {@code after} and
+	 * up to {@code upTo}. The caller passes no empty collection.
+	 */
+	@Query("select count(a) from SbomComponentSupportAudit a where a.org = :org and a.sbomComponentUuid in :components"
+			+ " and a.assertedDate > :after and a.assertedDate <= :upTo")
+	long countBetween(@Param("org") UUID org, @Param("components") Collection<UUID> components,
+			@Param("after") ZonedDateTime after, @Param("upTo") ZonedDateTime upTo);
 }

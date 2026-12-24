@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.reliza.model.OverlayKind;
 import java.time.ZonedDateTime;
 import java.util.EnumMap;
 import java.util.List;
@@ -245,7 +246,7 @@ public class CanonicalRelinkCopyIntegrationTest extends CanonicalRelinkTestBase 
 		SbomComponentOverlay overlay = new SbomComponentOverlay();
 		overlay.setOrg(o);
 		overlay.setCanonicalPurl(LOWER);
-		overlay.setKind(io.reliza.model.OverlayKind.COMPONENT);
+		overlay.setKind(OverlayKind.COMPONENT);
 		overlay.setRevision(7);
 		overlay.setRecordData(overlayData);
 		overlayRepository.save(overlay);

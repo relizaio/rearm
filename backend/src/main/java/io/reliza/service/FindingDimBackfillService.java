@@ -233,7 +233,12 @@ public class FindingDimBackfillService {
 			+ "analysis_state, created_date) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
 			+ "ON CONFLICT (first_release_uuid, to_metrics_revision, change_kind, finding_dim) DO NOTHING";
 
-	private static final String DIM_INSERT_SQL =
+	/**
+	 * The ONE write of rearm.finding_dim. Insert-only: ON CONFLICT (org, dim_hash) DO NOTHING, never DO UPDATE -- the
+	 * first mint of an (org, dim_hash) wins and its non-key payload (aliases, the representative variant) is fixed
+	 * thereafter; a KEY change is a different hash and a new row. Package-private for FindingDimInsertOnlyTest.
+	 */
+	static final String DIM_INSERT_SQL =
 			"INSERT INTO rearm.finding_dim (uuid, org, dim_hash, key_version, finding_kind, finding_key, purl, "
 			+ "vuln_id, cwe_id, rule_id, location, violation_type, aliases) "
 			+ "VALUES (?,?,?,?,?,?,?,?,?,?,?,?, CAST(? AS jsonb)) ON CONFLICT (org, dim_hash) DO NOTHING";

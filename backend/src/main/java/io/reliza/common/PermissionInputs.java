@@ -40,16 +40,6 @@ public final class PermissionInputs {
 		}
 	}
 
-	/** Refuses a null element of a list input whose elements the schema leaves nullable (task FDAW-296). */
-	public static void requireNoNullElement(Collection<?> elements, String path) throws RelizaException {
-		if (null == elements) return;
-		int i = 0;
-		for (Object e : elements) {
-			if (null == e) throw requiredElement(path, i);
-			i++;
-		}
-	}
-
 	/** Refuses an element of a [UserGroupPermissionInput] list that a group grant cannot be made from (task FDAW-296). */
 	public static void requireCompleteGroup(Collection<UserGroupPermissionDto> permissions, UUID org, String path) throws RelizaException {
 		if (null == permissions) return;

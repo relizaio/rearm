@@ -79,8 +79,32 @@ public interface SafetyContextProposalRepository extends JpaRepository<SafetyCon
 	List<SafetyContextRejectionRow> findRejectionsForHoldKey(@Param("org") String org,
 		@Param("componentPurl") String componentPurl, @Param("undoneKind") String undoneKind);
 
+	/** A REJECTED proposal of a package base (SAFE-72): a {@link SafetyContextRejectionRow} with its purl. */
+	interface SafetyContextVersionRejectionRow extends SafetyContextRejectionRow {
+		String getComponentPurl();
+	}
+
+	/** A MANUAL record of a package base (SAFE-72): a {@link SafetyContextLevelDecisionRow} with its purl. */
+	interface SafetyContextVersionDecisionRow extends SafetyContextLevelDecisionRow {
+		String getComponentPurl();
+	}
+
+	/**
+	 * See {@link VariableQueries#FIND_SAFETY_CONTEXT_PROPOSAL_REJECTIONS_FOR_PACKAGE_BASES}: REJECTED proposals of
+	 * {@code org} whose package base is in {@code bases} (a jsonb array of strings) and whose rejectKind is not
+	 * {@code undoneKind}, any version, scheme, asset, scope target and lineage.
+	 */
+	@Query(value = VariableQueries.FIND_SAFETY_CONTEXT_PROPOSAL_REJECTIONS_FOR_PACKAGE_BASES, nativeQuery = true)
+	List<SafetyContextVersionRejectionRow> findRejectionsForPackageBases(@Param("org") String org,
+		@Param("bases") String bases, @Param("undoneKind") String undoneKind);
+
 	@Query(value = VariableQueries.COUNT_SAFETY_CONTEXT_PROPOSALS_PENDING_BY_ORG_AND_RELEASE, nativeQuery = true)
 	long countPendingByOrgAndRelease(@Param("org") String org, @Param("release") String release);
+
+	/** See {@link VariableQueries#FIND_SAFETY_CONTEXT_PROPOSAL_PENDING_PURLS_BY_ORG_AND_RELEASES}. */
+	@Query(value = VariableQueries.FIND_SAFETY_CONTEXT_PROPOSAL_PENDING_PURLS_BY_ORG_AND_RELEASES, nativeQuery = true)
+	List<String> findPendingComponentPurlsByOrgAndReleaseIn(@Param("org") String org, @Param("releases") String releases,
+			@Param("pending") String pending);
 
 	/** The four pending counts of a release's summary. */
 	interface PendingSummary {
@@ -110,6 +134,11 @@ public interface SafetyContextProposalRepository extends JpaRepository<SafetyCon
 	@Query(value = VariableQueries.FIND_SAFETY_CONTEXT_PROPOSALS_BY_ORG_AND_RELEASE, nativeQuery = true)
 	List<SafetyContextProposal> findByOrgAndRelease(@Param("org") String org, @Param("release") String release,
 		@Param("limit") int limit, @Param("offset") int offset);
+
+	/** The newest PENDING proposals uploaded on {@code release}, at most {@code limit} (SAFE-78 3.3). */
+	@Query(value = VariableQueries.FIND_SAFETY_CONTEXT_PENDING_PROPOSALS_BY_ORG_AND_RELEASE, nativeQuery = true)
+	List<SafetyContextProposal> findPendingByOrgAndRelease(@Param("org") String org, @Param("release") String release,
+		@Param("limit") int limit);
 
 	@Query(value = VariableQueries.FIND_SAFETY_CONTEXT_PROPOSALS_BY_ORG_AND_ARTIFACT, nativeQuery = true)
 	List<SafetyContextProposal> findByOrgAndSourceArtifact(@Param("org") String org, @Param("artifact") String artifact,
