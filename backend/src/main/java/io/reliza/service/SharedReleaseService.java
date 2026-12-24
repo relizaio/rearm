@@ -64,6 +64,7 @@ import io.reliza.model.VcsRepositoryData;
 import io.reliza.model.BranchData.ChildComponent;
 import io.reliza.model.ReleaseData.ReleaseDateComparator;
 import io.reliza.model.ReleaseData.ReleaseLifecycle;
+import io.reliza.model.ReleaseData.ReleaseUpdateScope;
 import io.reliza.model.ReleaseData.ReleaseVersionComparator;
 import io.reliza.model.dto.CveSearchResultDto;
 import io.reliza.model.MetricsAudit;
@@ -493,6 +494,18 @@ public class SharedReleaseService {
 				.map(ReleaseData::fromLite)
 				.filter(rd -> org == null || org.equals(rd.getOrg()))
 				.collect(Collectors.toCollection(LinkedList::new));
+	}
+
+	/** FDAW-343: the first SUBMISSION event label of each draft on these releases of org, in one statement. */
+	public List<ReleaseRepository.DraftEventLabel> draftEventLabels(UUID org, Collection<UUID> releases,
+			Collection<UUID> drafts) {
+		if (null == org || null == releases || releases.isEmpty() || null == drafts || drafts.isEmpty()) return List.of();
+		return repository.findDraftEventLabels(org.toString(), joined(releases), joined(drafts),
+				ReleaseUpdateScope.SUBMISSION.name());
+	}
+
+	private static String joined(Collection<UUID> uuids) {
+		return uuids.stream().map(UUID::toString).collect(Collectors.joining(","));
 	}
 
 	/**

@@ -955,6 +955,16 @@ public final class VersRanges {
 				.filter(Objects::nonNull);
 	}
 
+	/**
+	 * The version of {@code purl} as {@link #place} reads it: decoded and trimmed, with an rpm or deb
+	 * epoch qualifier folded in as {@code <epoch>:<version>} when the version holds no colon. Null when
+	 * the purl does not parse or has no version.
+	 */
+	public static String versionOf(String purl) {
+		PackageURL p = Utils.parsePurlOrNull(purl);
+		return p == null ? null : versionOf(p);
+	}
+
 	/** The version of a package URL, with an rpm or deb epoch qualifier folded in; null when it has none. */
 	private static String versionOf(PackageURL p) {
 		String version = StringUtils.trimToNull(p.getVersion());

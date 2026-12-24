@@ -49,7 +49,7 @@ public class UserTest
 	 * someone clears the table by hand. It only takes one interrupted run to get there.
 	 */
 	private static String uniqueEmail(String prefix) {
-		return prefix + "-" + UUID.randomUUID() + "@reliza.io";
+		return prefix + "-" + UUID.randomUUID() + "@example.com";
 	}
 
 	/**

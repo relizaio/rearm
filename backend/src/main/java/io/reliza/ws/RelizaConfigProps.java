@@ -55,7 +55,8 @@ public class RelizaConfigProps {
 	 * FDAW-168 3.9 (built as FDAW-207): the instance level of the package registry hash lookups and where they go
 	 * (env RELIZAPROP_REGISTRYHASHES_*, helm registryHashes). Off by default: no request leaves the installation.
 	 * Set by whoever deploys it; no API writes it. Validated at startup by
-	 * {@code io.reliza.service.registryhash.RegistryHashConfig.validate}, which fails the start naming the property.
+	 * {@code io.reliza.service.registryhash.RegistryHashService.validateAtStartup} (through {@code RegistryBases.of}),
+	 * which fails the start naming the property.
 	 */
 	private RegistryHashes registryHashes = new RegistryHashes();
 

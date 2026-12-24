@@ -112,7 +112,7 @@ public class ReleaseFdaCheckService {
 			bytes = releaseSbomChecks.pinnedBytes(pin, rd.getOrg());
 		} catch (PinnedBytesException e) {
 			log.error("FDA check of release {}: the release SBOM artifact {} v{} could not be read as pinned: {}",
-					rd.getUuid(), pin.artifact(), pin.version(), e.getMessage());
+					rd.getUuid(), pin.artifact(), pin.version(), e.getMessage(), e);
 			return notChecked(rd, head, profiles, ReleaseFdaCheckState.UNREADABLE);
 		}
 
@@ -132,7 +132,8 @@ public class ReleaseFdaCheckService {
 					Instant.now().toString());
 			check = CheckReportReader.read(CHECK_PROFILE, Utils.OM.writeValueAsBytes(body));
 		} catch (IllegalArgumentException e) {
-			log.error("FDA check of release {}: the engine's report cannot be read: {}", rd.getUuid(), e.getMessage());
+			log.error("FDA check of release {}: the engine's report cannot be read: {}", rd.getUuid(), e.getMessage(),
+					e);
 			throw new RelizaException(REPORT_UNREADABLE_TEXT);
 		}
 

@@ -6,8 +6,11 @@ package io.reliza.ws;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
+import io.reliza.model.OverlayRuleField;
+import io.reliza.model.OverlayRuleRef;
 import java.time.LocalDate;
 import java.util.EnumMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 
@@ -72,8 +75,8 @@ class SbomComponentSupportStatusTest {
 		UUID ruleId = UUID.randomUUID();
 		SupportData ruled = new SupportData(LevelOfSupport.ACTIVELY_MAINTAINED, SupportState.ATTESTED, null,
 				SupportSource.RULE, ASSESSED_AT, null, null, null, null, null,
-				new io.reliza.model.OverlayRuleRef(io.reliza.model.OverlayRuleField.SUPPORT, ruleId, 4, "npm maintained"));
-		Map<String, Object> expected = new java.util.LinkedHashMap<>();
+				new OverlayRuleRef(OverlayRuleField.SUPPORT, ruleId, 4, "npm maintained"));
+		Map<String, Object> expected = new LinkedHashMap<>();
 		expected.put("field", "SUPPORT");
 		expected.put("rule", ruleId);
 		expected.put("version", 4);

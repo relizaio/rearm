@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 
 import org.junit.jupiter.api.Test;
@@ -131,6 +132,44 @@ class OverlayClassificationExclusionTest {
 		assertEquals("3", count(bom));
 	}
 
+	// ---- FDAW-369 T-6: the names of the DEV-classified nodes the drop will remove ----
+
+	@Test
+	void namesOfListsEveryNodeOfThePlannedSubtreesSorted() {
+		ObjectNode bom = bom();
+		ObjectNode top = ((ArrayNode) bom.get("components")).addObject().put("type", "library").put("name", "top")
+				.put("version", "2.0").put("purl", "pkg:npm/top@2.0").put("bom-ref", "pkg:npm/top@2.0");
+		((ArrayNode) top.putArray("components")).addObject().put("type", "library").put("name", "x");
+		((ArrayNode) top.get("components")).addObject().put("type", "library").put("group", "g").put("name", "n")
+				.put("version", "1.0");
+		add(bom, "pkg:npm/react@18.0.0");
+		classify("pkg:npm/top@2.0", ComponentClassification.DEV);
+
+		ExclusionNames.NameList names = OverlayClassificationExclusion.namesOf(
+				OverlayClassificationExclusion.plan(bom, rowKeyOf(), effective));
+
+		assertEquals(List.of("g/n 1.0", "top 2.0", "x (no version)"),
+				names.components().stream().map(ExclusionNames.RemovedComponent::text).toList());
+		assertEquals("pkg:npm/top@2.0", names.components().get(1).purl());
+		assertFalse(names.truncated());
+		assertEquals(4, purls(bom).size(), "read only: nothing was removed");
+	}
+
+	@Test
+	void namesOfKeepsFiveHundredOfSixHundredAndIsTruncated() {
+		ObjectNode bom = bom();
+		ObjectNode top = add(bom, "pkg:npm/big@1.0.0");
+		for (int i = 0; i < 599; i++) nested(top, "pkg:npm/n" + String.format("%03d", i) + "@1.0.0");
+		classify("pkg:npm/big@1.0.0", ComponentClassification.DEV);
+
+		ExclusionNames.NameList names = OverlayClassificationExclusion.namesOf(
+				OverlayClassificationExclusion.plan(bom, rowKeyOf(), effective));
+
+		assertEquals(ExclusionNames.NAMES_CAP, names.components().size());
+		assertTrue(names.truncated());
+		assertEquals(0, OverlayClassificationExclusion.namesOf(Plan.NONE).components().size());
+	}
+
 	@Test
 	void theRemovedRefsLeaveTheDependencyGraphAndOtherRefsStay() {
 		ObjectNode bom = bom();
@@ -247,7 +286,7 @@ class OverlayClassificationExclusionTest {
 		property((ObjectNode) bom.get("metadata"), PROPERTY, "9");
 		classify("pkg:npm/react@18.0.0", ComponentClassification.RUNTIME);
 		ObjectNode expected = bom.deepCopy();
-		SupportBomInjector.stripPropertiesNamedEverywhere(expected, java.util.Set.of(PROPERTY));
+		SupportBomInjector.stripPropertiesNamedEverywhere(expected, Set.of(PROPERTY));
 
 		Excluded e = drop(bom);
 
@@ -355,7 +394,7 @@ class OverlayClassificationExclusionTest {
 		property((ObjectNode) bom.get("metadata"), PROPERTY, "9");
 		classify("pkg:npm/react@18.0.0", ComponentClassification.RUNTIME);
 		ObjectNode expected = bom.deepCopy();
-		SupportBomInjector.stripPropertiesNamedEverywhere(expected, java.util.Set.of(PROPERTY, INCLUDED));
+		SupportBomInjector.stripPropertiesNamedEverywhere(expected, Set.of(PROPERTY, INCLUDED));
 
 		assertEquals(0, include(bom));
 

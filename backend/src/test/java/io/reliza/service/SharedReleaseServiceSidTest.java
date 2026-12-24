@@ -82,7 +82,7 @@ public class SharedReleaseServiceSidTest {
 		// Component has a maven PURL on it that would normally carry over — confirm it doesn't.
 		cd.setIdentifiers(new LinkedList<>(List.of(
 				teaPurl("pkg:maven/io.reliza/rearm-backend"))));
-		OrganizationData org = orgEnabledStrict("reliza.io");
+		OrganizationData org = orgEnabledStrict("example.org");
 
 		List<RearmIdentifier> caller = List.of(teaCpe("cpe:2.3:a:reliza:rearm:25.04.5"));
 		var result = service.buildReleaseIdentifiers(cd, org, "25.04.5", null, caller);
@@ -91,7 +91,7 @@ public class SharedReleaseServiceSidTest {
 		assertEquals(2, ids.size(), "expected caller CPE + platform sid PURL only — no carryover maven PURL");
 		assertTrue(ids.stream().anyMatch(t -> t.getIdType() == RearmIdentifierType.CPE),
 				"caller CPE preserved");
-		assertTrue(ids.stream().anyMatch(t -> "pkg:sid/reliza.io/ReARM%20Backend@25.04.5".equals(t.getIdValue())),
+		assertTrue(ids.stream().anyMatch(t -> "pkg:sid/example.org/ReARM%20Backend@25.04.5".equals(t.getIdValue())),
 				"platform sid PURL appended");
 		assertTrue(ids.stream().noneMatch(t -> t.getIdValue() != null && t.getIdValue().startsWith("pkg:maven/")),
 				"carryover suppressed when callerProvided is non-empty");
@@ -126,7 +126,7 @@ public class SharedReleaseServiceSidTest {
 		ComponentData cd = component(BelongsToOrganization.EXTERNAL, "Flyway");
 		cd.setIdentifiers(new LinkedList<>(List.of(
 				teaPurl("pkg:sid/flywaydb.org/flyway"))));
-		OrganizationData org = orgEnabledStrict("reliza.io");
+		OrganizationData org = orgEnabledStrict("example.org");
 
 		var result = service.buildReleaseIdentifiers(cd, org, "9.22.0", null, null);
 
@@ -142,12 +142,12 @@ public class SharedReleaseServiceSidTest {
 	void buildReleaseIdentifiers_externalComponent_noPlatformSidEvenUnderStrict() throws RelizaException {
 		// EXTERNAL hard ceiling under STRICT — no platform sid appended at all.
 		ComponentData cd = component(BelongsToOrganization.EXTERNAL, "Flyway");
-		OrganizationData org = orgEnabledStrict("reliza.io");
+		OrganizationData org = orgEnabledStrict("example.org");
 
 		var result = service.buildReleaseIdentifiers(cd, org, "9.22.0", null, null);
 
 		assertTrue(result.identifiers().stream()
-				.noneMatch(t -> t.getIdValue() != null && t.getIdValue().startsWith("pkg:sid/reliza.io/")),
+				.noneMatch(t -> t.getIdValue() != null && t.getIdValue().startsWith("pkg:sid/example.org/")),
 				"platform must not stamp its own authority on EXTERNAL components");
 	}
 
@@ -158,20 +158,20 @@ public class SharedReleaseServiceSidTest {
 		// Component renamed after release creation; orchestrator must use the existing
 		// snapshot, not the current cd.getName().
 		ComponentData cd = component(BelongsToOrganization.INTERNAL, "RenamedNow");
-		OrganizationData org = orgEnabledStrict("reliza.io");
+		OrganizationData org = orgEnabledStrict("example.org");
 
 		var result = service.buildReleaseIdentifiers(cd, org, "1.0", "OriginalName", null);
 
 		assertEquals("OriginalName", result.sidComponentNameSnapshot());
 		assertTrue(result.identifiers().stream()
-				.anyMatch(t -> "pkg:sid/reliza.io/OriginalName@1.0".equals(t.getIdValue())),
+				.anyMatch(t -> "pkg:sid/example.org/OriginalName@1.0".equals(t.getIdValue())),
 				"sid PURL must be built from the snapshot, not the current name");
 	}
 
 	@Test
 	void buildReleaseIdentifiers_freshSnapshot_capturedFromComponentName() throws RelizaException {
 		ComponentData cd = component(BelongsToOrganization.INTERNAL, "ReARM Backend");
-		OrganizationData org = orgEnabledStrict("reliza.io");
+		OrganizationData org = orgEnabledStrict("example.org");
 
 		var result = service.buildReleaseIdentifiers(cd, org, "25.04.5", null, null);
 
@@ -183,7 +183,7 @@ public class SharedReleaseServiceSidTest {
 		// Existing snapshot must be carried through unchanged when the resolver currently
 		// returns disabled (e.g. component flipped to EXTERNAL after a previous emission).
 		ComponentData cd = component(BelongsToOrganization.EXTERNAL, "Flipped");
-		OrganizationData org = orgEnabledStrict("reliza.io");
+		OrganizationData org = orgEnabledStrict("example.org");
 
 		var result = service.buildReleaseIdentifiers(cd, org, "1.0", "OldSnapshot", null);
 

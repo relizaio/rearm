@@ -13,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.LinkedHashSet;
@@ -74,6 +75,7 @@ class VulnAnalysisAwarenessIntegrationTest extends AssessmentIntegrationTestBase
 	private static final ZonedDateTime NOV_1 = ZonedDateTime.parse("2026-11-01T00:00:00Z");
 	private static final ZonedDateTime SEP_15 = ZonedDateTime.parse("2026-09-15T00:00:00Z");
 	private static final String OCT_1_AT = "2026-10-01T00:00:00.000000Z";
+	private static final OffsetDateTime OCT_1_WIRE = OffsetDateTime.of(2026, 10, 1, 0, 0, 0, 0, ZoneOffset.UTC);
 	private static final String SEP_15_AT = "2026-09-15T00:00:00.000000Z";
 	private static final String REASON = "Supplier email of 2026-08-01";
 
@@ -191,9 +193,9 @@ class VulnAnalysisAwarenessIntegrationTest extends AssessmentIntegrationTestBase
 		assertEquals(AwarenessSource.FIRST_ATTRIBUTED, first.getAwarenessSource());
 		assertNull(first.getAwarenessEdit());
 		VulnAnalysisWebDto.AwarenessRecord rec = VulnAnalysisWebDto.fromVulnAnalysisData(v).getAwareness();
-		assertEquals(OCT_1_AT, rec.at());
+		assertEquals(OCT_1_WIRE, rec.at());
 		assertFalse(rec.derived());
-		assertEquals(OCT_1_AT, rec.firstSeenAt());
+		assertEquals(OCT_1_WIRE, rec.firstSeenAt());
 		assertFalse(rec.laterThanFirstSeen());
 	}
 
@@ -427,7 +429,7 @@ class VulnAnalysisAwarenessIntegrationTest extends AssessmentIntegrationTestBase
 		VulnAnalysisWebDto.AwarenessRecord rec = VulnAnalysisWebDto.fromVulnAnalysisData(read(v.getUuid()))
 				.getAwareness();
 		assertTrue(rec.laterThanFirstSeen());
-		assertEquals(OCT_1_AT, rec.firstSeenAt());
+		assertEquals(OCT_1_WIRE, rec.firstSeenAt());
 		assertEquals(AwarenessSource.FIRST_ATTRIBUTED, rec.firstSeenSource());
 	}
 

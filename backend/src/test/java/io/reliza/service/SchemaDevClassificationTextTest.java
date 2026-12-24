@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -23,6 +24,13 @@ class SchemaDevClassificationTextTest {
 
 	private static final String OUT_OF_SBOM = "out of the SBOM of TEA publications and FDA packages";
 	private static final String VDR_PART = "also a package's VDR part";
+
+	/** S1 of FDAW-385 (ARCHITECTURE round 5, 3.6), from its second word: a comment starts the sentence in lower case. */
+	private static final String FAILED_STEP = "f ReARM cannot read or apply the classifications, nothing is left out and "
+			+ "the server logs an error: a JSON export that was not asked to include these components then carries the "
+			+ "property reliza:export:devClassificationUnavailable (one that was asked to include them carries no such "
+			+ "record), a TEA publication is refused, and an FDA package draft built that way cannot be finalized until a "
+			+ "rebuild can read and apply them";
 
 	private static String collapsed(Path p) throws Exception {
 		return Files.readString(p).replaceAll("\\s+", " ");
@@ -95,7 +103,7 @@ class SchemaDevClassificationTextTest {
 
 	/** The # comment lines right above enum ComponentClassification, joined. */
 	private static String enumComment() throws Exception {
-		java.util.List<String> lines = Files.readAllLines(USER);
+		List<String> lines = Files.readAllLines(USER);
 		int at = lines.indexOf("enum ComponentClassification {");
 		assertTrue(at > 0, "enum ComponentClassification not found");
 		StringBuilder sb = new StringBuilder();
@@ -113,7 +121,7 @@ class SchemaDevClassificationTextTest {
 		assertTrue(c.contains("unless includeDevClassifiedComponents is true"), c);
 		assertTrue(c.contains("out of the SBOM of TEA publications and FDA packages whatever the request asks"), c);
 		assertTrue(c.contains(VDR_PART), c);
-		assertTrue(c.contains("nothing is left out and the server logs an error"), c);
+		assertTrue(c.contains(FAILED_STEP), c);
 		assertFalse(c.contains("always"), c);
 	}
 
@@ -132,7 +140,7 @@ class SchemaDevClassificationTextTest {
 				blockBefore(PROGRAMMATIC, "releaseSbomExportProgrammatic") };
 		for (String b : blocks) {
 			assertTrue(b.contains("out of the SBOM of TEA publications and FDA packages whatever the request asks"), b);
-			assertTrue(b.contains("nothing is left out and the server logs an error"), b);
+			assertTrue(b.contains(FAILED_STEP), b);
 		}
 	}
 
@@ -149,9 +157,39 @@ class SchemaDevClassificationTextTest {
 		assertTrue(row != null, "the devClassifiedExcluded row is missing");
 		assertTrue(row.contains("the SBOM of TEA publications and FDA packages leaves them out whatever the request asks"));
 		assertTrue(row.contains("also a package's VDR part"));
-		assertTrue(row.contains("nothing is left out, this property is absent and the server logs an error"));
+		assertTrue(row.contains("If ReARM cannot read or apply the classifications, nothing is left out, this property is "
+				+ "absent and the server logs an error; devClassificationUnavailable is then written, unless the export "
+				+ "asked to include these components"));
 		assertFalse(row.contains("always do"));
 		assertFalse(row.contains("always out of"));
 		assertFalse(file.contains("TEA publications and FDA packages always do"));
+	}
+
+	/** FDAW-385: the devClassifiedIncluded row, and the new row right after it. */
+	@Test
+	void taxonomyRowsOfTheFailedStep() throws Exception {
+		List<String> rows = Files.readAllLines(TAXONOMY);
+		int included = -1;
+		for (int i = 0; i < rows.size(); i++) {
+			if (rows.get(i).startsWith("| `reliza:export:devClassifiedIncluded`")) included = i;
+		}
+		assertTrue(included >= 0, "the devClassifiedIncluded row is missing");
+		assertTrue(rows.get(included).contains("absent when none is, or when ReARM cannot read the classifications"));
+		String row = rows.get(included + 1);
+		assertTrue(row.startsWith("| `reliza:export:devClassificationUnavailable` | Written by ReARM into "
+				+ "metadata.properties, value true, when it could not read or apply"), row);
+		assertTrue(row.contains("Not written when the export asked to include such components"), row);
+		assertTrue(row.contains("A copy in an uploaded SBOM is not carried into a release SBOM"), row);
+	}
+
+	/** FDAW-385 (F-10): the three reasons a draft's values are not compared, and the field of a marked build. */
+	@Test
+	void theDraftFieldsNameTheFailedStep() throws Exception {
+		String schema = collapsed(Paths.get("src/main/resources/schema/schema.graphqls"));
+		assertTrue(schema.contains("\"False when either side has no value snapshot, when this version of ReARM does not read "
+				+ "the baseline's, or when the component classifications could not be read or applied for this build; the "
+				+ "list is then empty.\" valuesCompared: Boolean!"));
+		assertTrue(schema.contains("Finalize is refused until a rebuild can read and apply them. Null otherwise, also on a "
+				+ "build made before ReARM recorded this.\" classificationUnavailable: Boolean }"));
 	}
 }

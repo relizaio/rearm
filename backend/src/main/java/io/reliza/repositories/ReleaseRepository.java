@@ -416,6 +416,37 @@ public interface ReleaseRepository extends CrudRepository<Release, UUID> {
 			""", nativeQuery = true)
 	List<DocumentMark> findDocumentMarks(@Param("uuids") String uuids);
 
+	/** The label of a draft's first SUBMISSION update event on its release (FDAW-343): no entity, no metrics. */
+	interface DraftEventLabel {
+		UUID getRelease();
+		UUID getDraft();
+		String getLabel();
+	}
+
+	/**
+	 * For each (release, draft) of these releases of {@code org}, the first update event of scope {@code scope}
+	 * whose objectId is one of {@code drafts}, in stored order: its oldValue when set, else its newValue
+	 * (SubmissionService.discarded). {@code releases} and {@code drafts} are comma-joined uuids of stored rows,
+	 * never request text; {@code org} and {@code scope} are passed, not written in the SQL. A release of another
+	 * org, an unknown uuid and an update_events that is not an array return no row.
+	 */
+	@Query(value = """
+			SELECT DISTINCT ON (r.uuid, e.ev->>'objectId')
+			       r.uuid AS "release",
+			       CAST(e.ev->>'objectId' AS uuid) AS "draft",
+			       COALESCE(e.ev->>'oldValue', e.ev->>'newValue') AS "label"
+			FROM rearm.releases r
+			CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(r.update_events) = 'array'
+			       THEN r.update_events ELSE CAST('[]' AS jsonb) END) WITH ORDINALITY AS e(ev, n)
+			WHERE r.uuid = ANY(CAST(string_to_array(:releases, ',') AS uuid[]))
+			  AND r.record_data->>'org' = :org
+			  AND e.ev->>'rus' = :scope
+			  AND e.ev->>'objectId' = ANY(string_to_array(:drafts, ','))
+			ORDER BY r.uuid, e.ev->>'objectId', e.n
+			""", nativeQuery = true)
+	List<DraftEventLabel> findDraftEventLabels(@Param("org") String org, @Param("releases") String releases,
+			@Param("drafts") String drafts, @Param("scope") String scope);
+
 	/**
 	 * What a release reference shows of a release (TPF-306, design 3.3): no entity, nothing of metrics or events.
 	 * {@code lifecycle} is the stored name; {@code org} and {@code component} are uuid texts.

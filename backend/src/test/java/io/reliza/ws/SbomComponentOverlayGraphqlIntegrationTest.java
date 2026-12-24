@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import graphql.ExecutionResult;
+import io.reliza.common.CommonVariables;
 import io.reliza.common.Utils;
 import io.reliza.common.VendoredIdentifier;
 import io.reliza.model.Organization;
@@ -136,7 +137,6 @@ class SbomComponentOverlayGraphqlIntegrationTest extends SbomScoreGraphqlTestBas
 	}
 
 	private static final String[] GATE = {"Not authorized"};
-	private static final String[] GATE_OR_NOT_FOUND = {"Not authorized", "release not found"};
 
 	@Test
 	void everyVerbIsRefusedBelowOrganizationWriteAndWritesNothing() throws Exception {
@@ -144,13 +144,12 @@ class SbomComponentOverlayGraphqlIntegrationTest extends SbomScoreGraphqlTestBas
 		UUID release = m.f().release();
 		UUID org = m.f().org().getUuid();
 		for (UserData u : List.of(m.reader(), m.componentRead(), m.componentWrite(), m.outsider())) {
-			String[] expected = u == m.outsider() ? GATE_OR_NOT_FOUND : GATE;
 			refused(as(u, SET, vars("c", m.row().getUuid().toString(), "o", supplier("Acme"))), GATE);
 			refused(as(u, SET, vars("c", m.row().getUuid().toString(), "o", Map.of("classification", "DEV"))), GATE);
 			refused(as(u, BULK, vars("org", org.toString(), "s", selector(), "r", release.toString())), GATE);
-			refused(as(u, DESCRIBE, node(release, "libdosecalc", "o", supplier("Acme"))), expected);
-			refused(as(u, REMOVE, node(release, "libdosecalc")), expected);
-			refused(as(u, SUPPORT, node(release, "libdosecalc")), expected);
+			refused(as(u, DESCRIBE, node(release, "libdosecalc", "o", supplier("Acme"))), GATE);
+			refused(as(u, REMOVE, node(release, "libdosecalc")), GATE);
+			refused(as(u, SUPPORT, node(release, "libdosecalc")), GATE);
 		}
 		assertEquals(0, written(org));
 	}
@@ -228,8 +227,34 @@ class SbomComponentOverlayGraphqlIntegrationTest extends SbomScoreGraphqlTestBas
 		assertEquals(VendoredIdentifier.mint(org, "libdosecalc", "1"),
 				data(as(m.componentRead(), IDENTIFIER, node(release, "libdosecalc")), "vendoredIdentifier"));
 		assertEquals(0, written(org));
-		refused(as(m.outsider(), UNIDENTIFIED, vars("r", release.toString())), GATE_OR_NOT_FOUND);
-		refused(as(m.outsider(), IDENTIFIER, node(release, "libdosecalc")), GATE_OR_NOT_FOUND);
+		refused(as(m.outsider(), UNIDENTIFIED, vars("r", release.toString())), GATE);
+		refused(as(m.outsider(), IDENTIFIER, node(release, "libdosecalc")), GATE);
+	}
+
+	/**
+	 * FDAW-344 4(d): an unknown release uuid gets the outsider the same refusal as an existing release of another
+	 * organization (no existence oracle), and nothing is written; a global administrator reads Release not found.
+	 */
+	@Test
+	void anUnknownReleaseIsRefusedLikeAForeignOneAndOnlyAGlobalAdministratorReadsReleaseNotFound() throws Exception {
+		Matrix m = matrix();
+		UUID release = m.f().release();
+		UUID org = m.f().org().getUuid();
+		UUID unknown = UUID.randomUUID();
+		for (UUID r : List.of(release, unknown)) {
+			refused(as(m.outsider(), UNIDENTIFIED, vars("r", r.toString())), GATE);
+			refused(as(m.outsider(), DESCRIBE, node(r, "libdosecalc", "o", supplier("Acme"))), GATE);
+		}
+		assertEquals(0, written(org));
+
+		UserData global = m.outsider();
+		jdbcTemplate.update("UPDATE rearm.users SET record_data = jsonb_set(record_data, '{"
+				+ CommonVariables.GLOBAL_ADMIN_FIELD + "}', 'true'::jsonb) WHERE uuid = ?", global.getUuid());
+		UserData admin = userService.getUserData(global.getUuid()).orElseThrow();
+		assertTrue(admin.isGlobalAdmin());
+		refused(as(admin, UNIDENTIFIED, vars("r", unknown.toString())), "Release not found");
+		refused(as(admin, DESCRIBE, node(unknown, "libdosecalc", "o", supplier("Acme"))), "Release not found");
+		assertEquals(0, written(org));
 	}
 
 	private static final String UNIDENTIFIED_WITH_GROUP = "query($r: ID!) { releaseUnidentifiedComponents(releaseUuid: $r)"
@@ -334,7 +359,7 @@ class SbomComponentOverlayGraphqlIntegrationTest extends SbomScoreGraphqlTestBas
 				"vendoredDescriptionsByName"));
 		refused(as(m.componentRead(), BY_NAME, vars), GATE);
 		refused(as(m.componentWrite(), BY_NAME, vars), GATE);
-		refused(as(m.outsider(), BY_NAME, vars), GATE_OR_NOT_FOUND);
+		refused(as(m.outsider(), BY_NAME, vars), GATE);
 	}
 
 	@Test

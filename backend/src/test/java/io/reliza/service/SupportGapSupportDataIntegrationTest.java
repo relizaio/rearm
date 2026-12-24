@@ -6,6 +6,9 @@ package io.reliza.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
+import io.reliza.model.JustifiedUnknownReason;
+import io.reliza.model.SupportGapBasis;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -108,7 +111,7 @@ class SupportGapSupportDataIntegrationTest extends SupportGapTestBase {
 				"npm 3, then the keys that are not purls");
 		assertEquals("npm", s.missingByType().get(0).type());
 		assertNull(s.missingByType().get(1).type());
-		assertEquals(java.util.Arrays.asList("%40scope", null), s.missingByNamespace().stream().map(SupportGapGroup::namespaceKey)
+		assertEquals(Arrays.asList("%40scope", null), s.missingByNamespace().stream().map(SupportGapGroup::namespaceKey)
 				.toList(), "count descending: @scope 2, npm without a namespace 1");
 		assertEquals("@scope", s.missingByNamespace().get(0).namespace());
 		assertEquals(SupportGapNamespaceForm.NO_NAMESPACE, s.missingByNamespace().get(1).namespaceForm());
@@ -158,12 +161,12 @@ class SupportGapSupportDataIntegrationTest extends SupportGapTestBase {
 		String k = key("gem");
 		UUID c = releaseOf(release, k).get(k);
 		SbomOverlayRule rule = supportRule("gems eos", typeMatcher("gem"), withUnknown(LevelOfSupport.ACTIVELY_MAINTAINED,
-				io.reliza.model.JustifiedUnknownReason.NO_COMMITTED_END_OF_SUPPORT, "none committed"));
+				JustifiedUnknownReason.NO_COMMITTED_END_OF_SUPPORT, "none committed"));
 		drainUntilApplied(rule);
 		SupportGapFactSummary e = fact(gaps(release), SupportGapFact.END_OF_SUPPORT);
 		SupportGapGroup g = only(e.sources(), SupportGapGroupKind.RULE);
-		assertEquals(io.reliza.model.SupportGapBasis.UNKNOWN, g.basis());
-		assertEquals(io.reliza.model.JustifiedUnknownReason.NO_COMMITTED_END_OF_SUPPORT, g.reason());
+		assertEquals(SupportGapBasis.UNKNOWN, g.basis());
+		assertEquals(JustifiedUnknownReason.NO_COMMITTED_END_OF_SUPPORT, g.reason());
 		assertEquals(List.of(c), walk(release, filter("fact", "END_OF_SUPPORT", "kind", "RULE",
 				"rule", rule.getUuid().toString(), "ruleVersion", 1, "basis", "UNKNOWN", "reason", "NO_COMMITTED_END_OF_SUPPORT")));
 		assertEquals(List.of(), walk(release, filter("fact", "END_OF_SUPPORT", "kind", "STATED",

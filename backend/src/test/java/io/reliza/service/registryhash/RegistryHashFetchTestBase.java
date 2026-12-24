@@ -5,6 +5,7 @@ package io.reliza.service.registryhash;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -122,7 +123,7 @@ abstract class RegistryHashFetchTestBase {
 	}
 
 	static Instant at(Object timestamptz) {
-		if (timestamptz instanceof java.sql.Timestamp t) return t.toInstant();
+		if (timestamptz instanceof Timestamp t) return t.toInstant();
 		if (timestamptz instanceof OffsetDateTime o) return o.toInstant();
 		throw new AssertionError(String.valueOf(timestamptz));
 	}

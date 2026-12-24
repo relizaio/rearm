@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,12 +44,12 @@ class SupportGapShapeFixtureIntegrationTest extends SupportGapTestBase {
 	/** {@code n} copies of {@code size}. */
 	static int[] times(int n, int size) {
 		int[] out = new int[n];
-		java.util.Arrays.fill(out, size);
+		Arrays.fill(out, size);
 		return out;
 	}
 
 	static int[] concat(int[]... parts) {
-		return java.util.Arrays.stream(parts).flatMapToInt(java.util.Arrays::stream).toArray();
+		return Arrays.stream(parts).flatMapToInt(Arrays::stream).toArray();
 	}
 
 	static List<String> keysOf(List<TypeShape> shape) {

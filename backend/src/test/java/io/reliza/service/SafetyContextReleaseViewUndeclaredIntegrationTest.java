@@ -8,10 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.anyBoolean;
-import static org.mockito.ArgumentMatchers.argThat;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.reset;
 
 import java.util.List;
@@ -32,7 +28,6 @@ import io.reliza.model.User;
 import io.reliza.model.UserData;
 import io.reliza.model.UserPermission.PermissionFunction;
 import io.reliza.model.UserPermission.PermissionScope;
-import io.reliza.service.SafetyContextService.ReleaseLevels;
 
 /**
  * SAFE-56 b1 to b9, b12 to b14: the release view's package counts ({@code inventoryComponentCount},
@@ -193,11 +188,7 @@ class SafetyContextReleaseViewUndeclaredIntegrationTest extends SafetyContextRel
 	@Test
 	void b6ReadCapNullsBothCounts() throws Exception {
 		Device d = device();
-		doAnswer(inv -> {
-			ReleaseLevels real = (ReleaseLevels) inv.callRealMethod();
-			return new ReleaseLevels(real.levels(), true, real.inventoryPending(), 0, real.inventorySbomPurls());
-		}).when(spiedSafetyContextService).appliedFor(eq(org.getUuid()),
-			argThat(n -> n != null && d.a.getUuid().equals(n.getUuid())), anyBoolean());
+		ReadCapStub.readCapAt(spiedSafetyContextService, org.getUuid(), d.a.getUuid());
 		UserData reader = orgReader();
 		for (ReleaseData r : List.of(d.p, d.a)) {
 			Map<String, Object> v = view(reader, r);

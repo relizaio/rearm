@@ -60,6 +60,7 @@ class ReleaseVexCustomerAssessmentIntegrationTest extends AssessmentIntegrationT
 
 	@BeforeEach
 	void aVexThatSucceeds() throws Exception {
+		awaitAutoIntegrateQuiet();
 		doAnswer(inv -> {
 			byte[] bytes = inv.<Resource>getArgument(0).getContentAsByteArray();
 			String sha = Utils.bytesToHexSha256(bytes);

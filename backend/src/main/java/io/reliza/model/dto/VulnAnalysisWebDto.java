@@ -4,6 +4,7 @@
 
 package io.reliza.model.dto;
 
+import java.time.OffsetDateTime;
 import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -101,11 +102,11 @@ public class VulnAnalysisWebDto {
 		
 		/** FDAW-220: the stored instant of this entry's conclusion (RFC 3339); null before FDAW-220 or without one. */
 		@JsonProperty("concludedAt")
-		private String concludedAt;
+		private OffsetDateTime concludedAt;
 		
 		/** FDAW-226: the stored awareness date of this entry (RFC 3339, UTC); null before FDAW-226 or before EXPLOITABLE. */
 		@JsonProperty("awarenessAt")
-		private String awarenessAt;
+		private OffsetDateTime awarenessAt;
 		
 		/** FDAW-226: where the stored awareness date came from. */
 		@JsonProperty("awarenessSource")
@@ -148,8 +149,8 @@ public class VulnAnalysisWebDto {
 			}
 			dto.setConclusionWithdrawal(history.getConclusionWithdrawal());
 			dto.setConcludedBy(history.getConcludedBy());
-			dto.setConcludedAt(history.getConcludedAt());
-			dto.setAwarenessAt(history.getAwarenessAt());
+			dto.setConcludedAt(WireInstants.utc(history.getConcludedAt()));
+			dto.setAwarenessAt(WireInstants.utc(history.getAwarenessAt()));
 			dto.setAwarenessSource(history.getAwarenessSource());
 			dto.setAwarenessReason(history.getAwarenessReason());
 			dto.setAwarenessEdit(history.getAwarenessEdit());
@@ -164,7 +165,7 @@ public class VulnAnalysisWebDto {
 	 * see {@code concludedByKind}) and when, whether it was derived from the history, and whether it must be confirmed
 	 * because the finding became exploitable again after it was recorded.
 	 */
-	public record ConclusionRecord(ConcludedBy concludedBy, ConcluderKind concludedByKind, String concludedAt,
+	public record ConclusionRecord(ConcludedBy concludedBy, ConcluderKind concludedByKind, OffsetDateTime concludedAt,
 			boolean derived, boolean reconfirmationNeeded) {
 
 		/** The record of the newest entry of {@code vad}; null when it holds no residual risk conclusion. */
@@ -175,18 +176,21 @@ public class VulnAnalysisWebDto {
 			Optional<ConclusionStamps.Stamp> stamp = ConclusionStamps.stampOf(history, last);
 			if (stamp.isEmpty()) return null;
 			ConclusionStamps.Stamp s = stamp.get();
+			// concludedAt is non-null in the schema: a stored stamp that is not an instant gives no record
+			OffsetDateTime at = WireInstants.utc(s.at());
+			if (null == at) return null;
 			ConcludedBy by = null == s.by() || null == s.by().user() ? null : s.by();
-			return new ConclusionRecord(by, ConclusionStamps.kindOf(s), s.at(), s.derived(),
+			return new ConclusionRecord(by, ConclusionStamps.kindOf(s), at, s.derived(),
 					ConclusionStamps.notReconfirmed(history, last));
 		}
 	}
 	
 	/**
 	 * FDAW-227 3.6: the correction/CAPA reference of the record: the mirror's value, with the name and the instant
-	 * ({@link ConclusionStamps#format} of its createdDate) of the newest entry whose {@code correctionReferenceEdit} is
-	 * not null.
+	 * (its createdDate) of the newest entry whose {@code correctionReferenceEdit} is not null. {@code setAt} is null
+	 * when the entry has no date.
 	 */
-	public record CorrectionReferenceRecord(String reference, String setByName, String setAt) {
+	public record CorrectionReferenceRecord(String reference, String setByName, OffsetDateTime setAt) {
 		/** The record of {@code vad}; null when it holds no reference. */
 		public static CorrectionReferenceRecord of(VulnAnalysisData vad) {
 			String reference = vad.getCorrectionReference();
@@ -196,15 +200,13 @@ public class VulnAnalysisWebDto {
 				VulnAnalysisData.AnalysisHistory e = history.get(i);
 				CorrectionReferenceEdit edit = e.getCorrectionReferenceEdit();
 				if (null != edit) {
-					return new CorrectionReferenceRecord(reference, edit.editedByName(), atOf(e));
+					return new CorrectionReferenceRecord(reference, edit.editedByName(),
+							WireInstants.utc(e.getCreatedDate()));
 				}
 			}
-			// only addCorrectionReferenceEntry sets the value, so an edit entry exists; setAt is non-null in the schema
+			// only addCorrectionReferenceEntry sets the value, so an edit entry exists
 			return new CorrectionReferenceRecord(reference, null,
-					history.isEmpty() ? "" : atOf(history.get(history.size() - 1)));
-		}
-		private static String atOf(VulnAnalysisData.AnalysisHistory e) {
-			return null == e.getCreatedDate() ? "" : ConclusionStamps.format(e.getCreatedDate());
+					history.isEmpty() ? null : WireInstants.utc(history.get(history.size() - 1).getCreatedDate()));
 		}
 	}
 	/**
@@ -212,14 +214,19 @@ public class VulnAnalysisWebDto {
 	 * history (a finding recorded as exploitable before ReARM stored the date), the value ReARM first set and whether
 	 * the current value's UTC date is later than it.
 	 */
-	public record AwarenessRecord(String at, AwarenessSource source, String reason, boolean derived,
-			String firstSeenAt, AwarenessSource firstSeenSource, boolean laterThanFirstSeen) {
+	public record AwarenessRecord(OffsetDateTime at, AwarenessSource source, String reason, boolean derived,
+			OffsetDateTime firstSeenAt, AwarenessSource firstSeenSource, boolean laterThanFirstSeen) {
 		/** The record of {@code vad}; null when the finding has never been recorded as exploitable. */
 		public static AwarenessRecord of(VulnAnalysisData vad) {
-			return Awareness.of(vad.getAnalysisHistory()).map(v -> new AwarenessRecord(v.current().at(),
-					v.current().source(), v.current().reason(), v.derived(),
-					null == v.firstSeen() ? null : v.firstSeen().at(),
-					null == v.firstSeen() ? null : v.firstSeen().source(), v.laterThanFirstSeen())).orElse(null);
+			return Awareness.of(vad.getAnalysisHistory()).map(AwarenessRecord::of).orElse(null);
+		}
+		/** Null when the current value is not an instant: {@code at} is non-null in the schema. */
+		private static AwarenessRecord of(Awareness.View v) {
+			OffsetDateTime at = WireInstants.utc(v.current().at());
+			if (null == at) return null;
+			return new AwarenessRecord(at, v.current().source(), v.current().reason(), v.derived(),
+					null == v.firstSeen() ? null : WireInstants.utc(v.firstSeen().at()),
+					null == v.firstSeen() ? null : v.firstSeen().source(), v.laterThanFirstSeen());
 		}
 	}
 	

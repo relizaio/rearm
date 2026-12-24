@@ -3,11 +3,13 @@
 */
 package io.reliza.service.registryhash;
 
+import io.reliza.model.RegistryHashData;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 
 import io.reliza.model.RegistryHashState;
@@ -58,16 +60,16 @@ abstract class LookupTestBase {
 	}
 
 	static void found(LookupOutcome o, byte[] file, String fileName) {
-		org.junit.jupiter.api.Assertions.assertEquals(RegistryHashState.FOUND, o.state(), o.why());
-		org.junit.jupiter.api.Assertions.assertEquals(List.of(
-				new io.reliza.model.RegistryHashData.Hash("SHA-256", RegistryStub.hex("SHA-256", file)),
-				new io.reliza.model.RegistryHashData.Hash("SHA-512", RegistryStub.hex("SHA-512", file))), o.hashes());
-		org.junit.jupiter.api.Assertions.assertEquals(fileName, o.file());
+		Assertions.assertEquals(RegistryHashState.FOUND, o.state(), o.why());
+		Assertions.assertEquals(List.of(
+				new RegistryHashData.Hash("SHA-256", RegistryStub.hex("SHA-256", file)),
+				new RegistryHashData.Hash("SHA-512", RegistryStub.hex("SHA-512", file))), o.hashes());
+		Assertions.assertEquals(fileName, o.file());
 	}
 
 	static void state(RegistryHashState expected, LookupOutcome o) {
-		org.junit.jupiter.api.Assertions.assertEquals(expected, o.state(), o.why());
-		if (RegistryHashState.FOUND != expected) org.junit.jupiter.api.Assertions.assertNull(o.hashes());
+		Assertions.assertEquals(expected, o.state(), o.why());
+		if (RegistryHashState.FOUND != expected) Assertions.assertNull(o.hashes());
 	}
 
 	Duration elapsedSince(long startNanos) {

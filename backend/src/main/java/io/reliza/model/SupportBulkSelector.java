@@ -70,14 +70,24 @@ public record SupportBulkSelector(SupportBulkSelectorForm form, String type, Str
 		}
 	}
 
+	/**
+	 * The DECODED namespace of a stored canonical one ({@code %40babel} to {@code @babel}), as the purl parser reads it,
+	 * the inverse of {@link #canonicalNamespace}: null for null; the stored spelling when it does not parse. A raw
+	 * {@code +} is escaped first so it reads as itself, never as a space; only the namespace is escaped, so a type
+	 * holding {@code +} still parses. The one decoder of the selector, the rule matcher and the gap groups.
+	 */
+	public static String decodedNamespace(String type, String storedNamespace) {
+		if (null == storedNamespace) return null;
+		try {
+			return new PackageURL("pkg:" + type + "/" + storedNamespace.replace("+", "%2B") + "/x").getNamespace();
+		} catch (MalformedPackageURLException | RuntimeException e) {
+			return storedNamespace;
+		}
+	}
+
 	/** The DECODED namespace, for the comparison against parsed hash keys (3.4, hash half). */
 	public String decodedNamespace() {
-		if (null == namespace) return null;
-		try {
-			return new PackageURL("pkg:" + type + "/" + namespace + "/x").getNamespace();
-		} catch (MalformedPackageURLException e) {
-			return namespace;
-		}
+		return decodedNamespace(type, namespace);
 	}
 
 	/** Whether a parsed purl's decoded type and namespace equal this selector's (3.4, hash half). */

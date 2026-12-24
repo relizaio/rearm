@@ -16,6 +16,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -25,6 +26,8 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.core.task.TaskExecutor;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -44,6 +47,7 @@ import io.reliza.model.UserPermission.PermissionType;
 import io.reliza.repositories.ArtifactSbomComponentRepository;
 import io.reliza.repositories.ReleaseArtifactIndexRepository;
 import io.reliza.repositories.SbomComponentRepository;
+import io.reliza.service.AutoIntegrateQuiescence;
 import io.reliza.service.SbomComponentOverlayService;
 
 /**
@@ -72,6 +76,8 @@ class ComponentDocumentValuesGraphqlIntegrationTest extends SbomScoreGraphqlTest
 	@Autowired private PlatformTransactionManager transactionManager;
 	@Autowired private SbomComponentOverlayService overlayService;
 	@Autowired private SbomComponentDataFetcher sbomComponentDataFetcher;
+	/** FDAW-380: the pool of the after-commit auto-integrate hop the fixture's release queues. */
+	@Autowired @Qualifier("autoIntegrateExecutor") TaskExecutor autoIntegratePool;
 
 	private UserData userWith(Organization org, PermissionScope scope, UUID object, PermissionType type) throws Exception {
 		UserData u = user(org, PermissionScope.ORGANIZATION, org.getUuid(), List.of());
@@ -183,6 +189,8 @@ class ComponentDocumentValuesGraphqlIntegrationTest extends SbomScoreGraphqlTest
 		Fixture f = fixture();
 		SbomComponent row = mapped(f, "pkg:npm/dv-fail-" + UUID.randomUUID().toString().substring(0, 8) + "@1");
 		UserData reader = userWith(f.org(), PermissionScope.ORGANIZATION, f.org().getUuid(), PermissionType.READ_ONLY);
+		// FDAW-380: the fixture's hop calls the releaseService spy on its own thread
+		AutoIntegrateQuiescence.await(autoIntegratePool, Duration.ofSeconds(60), "fixture");
 		doThrow(new RuntimeException("rebom down")).when(releaseService).documentValuesOf(any(), any());
 		try {
 			ExecutionResult graph = as(reader, GRAPH, vars("r", f.release().toString(), "c", row.getUuid().toString()));

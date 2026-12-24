@@ -57,11 +57,14 @@ class SupportExportStateTest {
 	 * it is confirmed; it serves no BOM. {@code DraftBuildService} (FDAW-30 3.5, the Rebuild's
 	 * disclosure gate) REFUSES a build while the switch is not ENABLED and passes its reading to that
 	 * line; the merge it then runs still goes through the seam, so it decides nothing an export carries.
+	 * {@code DraftActivityService} (FDAW-399 3.4) COUNTS how often the setting changed in a draft's
+	 * window, from the organization's audit snapshots; it serves no BOM.
 	 */
 	private static final List<Path> REPORTERS = List.of(
 			Path.of("src/main/java/io/reliza/ws/SbomComponentDataFetcher.java"),
 			Path.of("src/main/java/io/reliza/service/saas/DraftFingerprintService.java"),
-			Path.of("src/main/java/io/reliza/service/saas/DraftBuildService.java"));
+			Path.of("src/main/java/io/reliza/service/saas/DraftBuildService.java"),
+			Path.of("src/main/java/io/reliza/service/saas/DraftActivityService.java"));
 
 	/**
 	 * The ONE class allowed to decide whether an export carries support facts.

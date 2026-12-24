@@ -32,7 +32,8 @@ public class InsertOnlyRecordsTest {
 	@ValueSource(classes = {ReleaseSbomVersionRepository.class, ReleaseVexVersionRepository.class,
 			ReleaseSbomJustificationAuditRepository.class, SbomComponentOverlayAuditRepository.class,
 			SbomComponentSupportAuditRepository.class, SupportBulkActRepository.class,
-			PackageVexVersionRepository.class})
+			PackageVexVersionRepository.class, TeaPublishedCollectionRepository.class,
+			FindingDimRepository.class})
 	void theRepositoryInsertsAndReadsAndTheEntityIsImmutable(Class<?> repository) {
 		assertInsertOnly(repository);
 		Class<?> entity = GenericTypeResolver.resolveTypeArguments(repository, Repository.class)[0];

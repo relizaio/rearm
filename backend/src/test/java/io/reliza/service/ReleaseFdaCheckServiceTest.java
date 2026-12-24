@@ -19,14 +19,17 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
+import io.reliza.exceptions.PinnedBytesException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.apache.logging.log4j.Level;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.ResponseEntity;
@@ -228,7 +231,14 @@ class ReleaseFdaCheckServiceTest {
 		heads("default");
 		ReleaseSbomRef pin = pinned("default", fixture());
 		when(artifactService.getArtifactDataByVersion(pin.artifact(), pin.version())).thenReturn(Optional.empty());
-		assertUnreadable();
+		try (FaultLogCapture capture = new FaultLogCapture(ReleaseFdaCheckService.class)) {
+			assertUnreadable();
+			var errors = capture.events().stream().filter(ev -> ev.getLevel() == Level.ERROR
+					&& ev.getMessage().getFormattedMessage().contains("could not be read as pinned")).toList();
+			assertEquals(1, errors.size(), errors.toString());
+			assertTrue(errors.get(0).getThrown() instanceof PinnedBytesException,
+					String.valueOf(errors.get(0).getThrown()));
+		}
 	}
 
 	@Test
@@ -282,8 +292,15 @@ class ReleaseFdaCheckServiceTest {
 
 	@Test
 	void eANonJsonReportIsTextR() throws Exception {
-		RelizaException e = assertThrows(RelizaException.class, () -> checkFixture(fixture(), "not json"));
-		assertEquals(ReleaseFdaCheckService.REPORT_UNREADABLE_TEXT, e.getMessage());
+		try (FaultLogCapture capture = new FaultLogCapture(ReleaseFdaCheckService.class)) {
+			RelizaException e = assertThrows(RelizaException.class, () -> checkFixture(fixture(), "not json"));
+			assertEquals(ReleaseFdaCheckService.REPORT_UNREADABLE_TEXT, e.getMessage());
+			var errors = capture.events().stream().filter(ev -> ev.getLevel() == Level.ERROR
+					&& ev.getMessage().getFormattedMessage().contains("the engine's report cannot be read")).toList();
+			assertEquals(1, errors.size(), errors.toString());
+			assertTrue(errors.get(0).getThrown() instanceof IllegalArgumentException,
+					String.valueOf(errors.get(0).getThrown()));
+		}
 		RelizaException array = assertThrows(RelizaException.class, () -> checkFixture(fixture(), "[1,2]"));
 		assertEquals(ReleaseFdaCheckService.REPORT_UNREADABLE_TEXT, array.getMessage());
 	}
@@ -401,7 +418,7 @@ class ReleaseFdaCheckServiceTest {
 	void jWithoutInferredLinksTheRelationshipRowIsTheRulesOwn() throws Exception {
 		String report = ReadinessFixtures.report("READY", 100, null);
 		List<String> documents = List.of(withOrphanCountZero(), fixture());
-		List<Integer> links = java.util.Arrays.asList(0, null);
+		List<Integer> links = Arrays.asList(0, null);
 		for (int k = 0; k < documents.size(); k++) {
 			String document = documents.get(k);
 			assertEquals(links.get(k), contextOf(document, report).check().inferredDependencyLinks());

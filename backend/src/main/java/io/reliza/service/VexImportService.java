@@ -113,16 +113,27 @@ import lombok.extern.slf4j.Slf4j;
  * Orchestrates the VEX import pipeline:
  *   parse (format-specific) -> match (PURL->releases->scope-targets) -> resolve verdict -> commit.
  *
- * Two public entry points:
+ * Four public entry points:
  *   <ul>
  *     <li>{@link #dispatch} - the {@link ArtifactImportHandler} entry, called through
- *         {@link ArtifactImportRegistry} by both upload paths after a VEX artifact has been
+ *         {@link ArtifactImportRegistry} by both artifact upload paths after a VEX artifact has been
  *         persisted; performs the B1 precondition guard, takes the issuer class from the
  *         upload's origin, decides the override and applies the uploading credential's
  *         authority (SAFE-1 REQ-102, REQ-103), then runs the pipeline.</li>
  *     <li>{@link #importPipeline} - pipeline entry for system importers that carry no
- *         credential (the supplier importer); it applies no credential check. Upload paths
- *         must go through {@link #dispatch}.</li>
+ *         credential (the supplier importer); it applies no credential check. Every artifact
+ *         upload must reach {@link #dispatch} through
+ *         {@code ArtifactImportRegistry.dispatchAndRecord}, as both upload paths do today: the
+ *         manual one ({@code addArtifactManual}) and the programmatic one
+ *         ({@code addArtifactProgrammatic}), for release, deliverable and source code entry
+ *         artifacts alike. {@link #applyToRelease} is the one exception (below).</li>
+ *     <li>{@link #preview} - the release VEX import preview (FDAW-211): parses and matches the
+ *         file against the release's findings and writes nothing; the caller authorizes.</li>
+ *     <li>{@link #applyToRelease} - the release VEX import apply (FDAW-211): stores the VEX on
+ *         the release as a new artifact and applies the selected rows in one transaction; the
+ *         caller authorizes before the file is read. It does not go through {@link #dispatch}:
+ *         it matches the file itself and applies only the rows picked in the preview, where
+ *         dispatch would run every statement of the file through the pipeline again.</li>
  *   </ul>
  *
  * Pipeline shape:
@@ -163,9 +174,19 @@ public class VexImportService implements ArtifactImportHandler {
     /** A group opens when its candidates plus the rows the artifact holds at its target reach this. */
     static final long OPENED_GROUP_ROWS = 3L;
 
+    /**
+     * The default of the maxProposals property, stated once: this bean's limit and the entry-by-entry
+     * fallback bound of {@link CdxVexParser} both read it.
+     */
+    static final long DEFAULT_MAX_PROPOSALS = 5000L;
+
+    /** The placeholder of the maxProposals property with its default; a compile-time constant. */
+    static final String MAX_PROPOSALS_PROPERTY =
+        "${relizaprops.vexImport.maxProposals:" + DEFAULT_MAX_PROPOSALS + "}";
+
     /** Proposals of the opened statements one import may make. */
-    @Value("${relizaprops.vexImport.maxProposals:5000}")
-    private long maxProposals = 5000L;
+    @Value(MAX_PROPOSALS_PROPERTY)
+    private long maxProposals = DEFAULT_MAX_PROPOSALS;
 
     /** Characters of statement text the proposals of the opened statements may store in one import. */
     @Value("${relizaprops.vexImport.maxProposalChars:16000000}")
@@ -676,7 +697,7 @@ public class VexImportService implements ArtifactImportHandler {
     private static AnalysisJustification storedJustification(List<VulnAnalysisData> existingRows, MatchCandidate mc) {
         if (existingRows == null) return null;
         for (VulnAnalysisData row : existingRows) {
-            if (row.getScope() == mc.scope() && java.util.Objects.equals(row.getScopeUuid(), mc.scopeUuid())) {
+            if (row.getScope() == mc.scope() && Objects.equals(row.getScopeUuid(), mc.scopeUuid())) {
                 return row.getAnalysisJustification();
             }
         }
@@ -846,8 +867,20 @@ public class VexImportService implements ArtifactImportHandler {
     static final String DIGEST_MISMATCH_MESSAGE = "The file differs from the one previewed; preview it again";
     static final String NO_ROWS_MESSAGE = "Select at least one row to apply";
     static final String TOO_MANY_ROWS_MESSAGE = "More rows were selected than one import takes";
-    static final String MODE_MESSAGE = "Mode must be AUTO_ACCEPT or STAGE";
-    static final String RESOURCE_GROUP_MESSAGE = "A VEX cannot be imported at the resource group scope";
+    public static final String MODE_MESSAGE = "Mode must be AUTO_ACCEPT or STAGE";
+    public static final String RESOURCE_GROUP_MESSAGE = "A VEX cannot be imported at the resource group scope";
+
+    /** The release import's mode (3.1): AUTO_ACCEPT or STAGE, never REJECT; a missing mode is refused too. */
+    public static void requireReleaseImportMode(ImportMode mode) throws RelizaException {
+        if (mode != ImportMode.AUTO_ACCEPT && mode != ImportMode.STAGE) throw new RelizaException(MODE_MESSAGE);
+    }
+
+    /** The release import's scope (3.1): null is RELEASE; RESOURCE_GROUP refused. */
+    public static AnalysisScope releaseImportScope(AnalysisScope scope) throws RelizaException {
+        AnalysisScope s = scope != null ? scope : AnalysisScope.RELEASE;
+        if (s == AnalysisScope.RESOURCE_GROUP) throw new RelizaException(RESOURCE_GROUP_MESSAGE);
+        return s;
+    }
 
     /** The largest file the release import reads (3.6); refused before parsing. */
     @Value("${relizaprops.vexImport.maxReleaseImportBytes:10485760}")
@@ -1031,7 +1064,7 @@ public class VexImportService implements ArtifactImportHandler {
         }
         if (rows == null || rows.isEmpty()) throw new RelizaException(NO_ROWS_MESSAGE);
         if (rows.size() > maxProposals) throw new RelizaException(TOO_MANY_ROWS_MESSAGE);
-        if (mode != ImportMode.AUTO_ACCEPT && mode != ImportMode.STAGE) throw new RelizaException(MODE_MESSAGE);
+        requireReleaseImportMode(mode);
         ImportIssuerPolicy.IssuerDecision decision = releaseImportIssuer(issuerClass);
         IssuerClass effective = decision.effective();
         ReleaseTarget target = releaseTarget(rd, scope);
@@ -1140,8 +1173,7 @@ public class VexImportService implements ArtifactImportHandler {
 
     /** The scope's object, derived from the release (3.1); RESOURCE_GROUP refused; null scope is RELEASE. */
     static ReleaseTarget releaseTarget(ReleaseData rd, AnalysisScope scope) throws RelizaException {
-        AnalysisScope s = scope != null ? scope : AnalysisScope.RELEASE;
-        if (s == AnalysisScope.RESOURCE_GROUP) throw new RelizaException(RESOURCE_GROUP_MESSAGE);
+        AnalysisScope s = releaseImportScope(scope);
         return new ReleaseTarget(rd, s, ImportTarget.of(s, rd).scopeUuid());
     }
 

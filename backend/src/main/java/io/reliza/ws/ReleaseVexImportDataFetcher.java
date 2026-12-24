@@ -6,7 +6,6 @@ package io.reliza.ws;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -30,7 +29,6 @@ import io.reliza.model.DiscoveryMethod;
 import io.reliza.model.ImportMode;
 import io.reliza.model.IssuerClass;
 import io.reliza.model.ReleaseData;
-import io.reliza.model.RelizaObject;
 import io.reliza.model.UserData;
 import io.reliza.model.UserPermission.PermissionFunction;
 import io.reliza.model.UserPermission.PermissionScope;
@@ -56,7 +54,6 @@ import io.reliza.service.VexImportService;
 @DgsComponent
 public class ReleaseVexImportDataFetcher {
 
-	static final String RELEASE_NOT_FOUND = "Release not found";
 	static final String NO_FINDING_ANALYSIS_WRITE =
 			"Applying a VEX needs Finding Analysis write at the chosen scope";
 
@@ -82,7 +79,7 @@ public class ReleaseVexImportDataFetcher {
 	@DgsData(parentType = "Mutation", field = "previewReleaseVexImport")
 	public ReleaseVexImportPreview previewReleaseVexImport(DgsDataFetchingEnvironment dfe) throws RelizaException {
 		UserData oud = currentUser();
-		ReleaseData rd = readableRelease(oud, dfe.getArgument("release"));
+		ReleaseData rd = releaseOfArgument(oud, dfe.getArgument("release"));
 		authorizationService.isUserAuthorizedForObjectGraphQL(oud, PermissionFunction.FINDING_ANALYSIS_READ,
 				PermissionScope.RELEASE, rd.getUuid(), List.of(rd), CallType.READ);
 		AnalysisScope scope = enumArgument(dfe, "scope", AnalysisScope.class);
@@ -95,21 +92,17 @@ public class ReleaseVexImportDataFetcher {
 	@DgsData(parentType = "Mutation", field = "applyReleaseVexImport")
 	public ReleaseVexImportResult applyReleaseVexImport(DgsDataFetchingEnvironment dfe) throws RelizaException {
 		UserData oud = currentUser();
-		ReleaseData rd = readableRelease(oud, dfe.getArgument("release"));
+		ReleaseData rd = releaseOfArgument(oud, dfe.getArgument("release"));
 		// It stores an artifact on the release: the gate of addArtifactManual.
 		authorizationService.isUserAuthorizedForObjectGraphQL(oud, PermissionFunction.RESOURCE,
 				PermissionScope.RELEASE, rd.getUuid(), List.of(rd), CallType.WRITE);
 		AnalysisScope scope = enumArgument(dfe, "scope", AnalysisScope.class);
 		ImportMode mode = enumArgument(dfe, "mode", ImportMode.class);
-		if (mode != ImportMode.AUTO_ACCEPT && mode != ImportMode.STAGE) {
-			throw new RelizaException("Mode must be AUTO_ACCEPT or STAGE");
-		}
-		if (scope == null || scope == AnalysisScope.RESOURCE_GROUP) {
-			throw new RelizaException("A VEX cannot be imported at the resource group scope");
-		}
+		VexImportService.requireReleaseImportMode(mode);
+		AnalysisScope s = VexImportService.releaseImportScope(scope);
 		// FDAW-211 change 5 item 3: SAFE-1's authority, the rule a manual accept of the resulting proposal meets.
 		ImportAuthority authority = importAuthorityService.forUser(oud, rd.getOrg());
-		if (!authority.holdsFindingAnalysisWrite(ImportTarget.of(scope, rd))) {
+		if (!authority.holdsFindingAnalysisWrite(ImportTarget.of(s, rd))) {
 			throw new AccessDeniedException(NO_FINDING_ANALYSIS_WRITE);
 		}
 		IssuerClass issuerClass = enumArgument(dfe, "issuerClass", IssuerClass.class);
@@ -118,7 +111,7 @@ public class ReleaseVexImportDataFetcher {
 		List<ReleaseVexImportRowRef> rows = rowRefs(dfe.getArgument("rows"));
 		MultipartFile file = dfe.getArgument("file");
 		byte[] content = fileBytes(dfe);
-		return vexImportService.applyToRelease(rd, content, file != null ? file.getOriginalFilename() : null, scope,
+		return vexImportService.applyToRelease(rd, content, file != null ? file.getOriginalFilename() : null, s,
 				issuerClass, method, mode, digest, rows, authority,
 				sbomWriteAuthorityService.forUser(oud, rd.getOrg()), WhoUpdated.getWhoUpdated(oud));
 	}
@@ -129,24 +122,19 @@ public class ReleaseVexImportDataFetcher {
 	}
 
 	/**
-	 * The release, read with its own organization; a missing release, or one the user cannot read at all (another
-	 * organization's), reads "not found".
+	 * The release, read with its own organization (FDAW-344: UnknownObjectRefusal.requireReadableRelease); a missing
+	 * or malformed release id is refused like one the user cannot read.
 	 */
-	private ReleaseData readableRelease(UserData oud, Object releaseArgument) {
+	private ReleaseData releaseOfArgument(UserData oud, Object releaseArgument) throws RelizaException {
 		UUID release;
 		try {
 			release = releaseArgument instanceof UUID u ? u : UUID.fromString(String.valueOf(releaseArgument));
 		} catch (IllegalArgumentException e) {
-			throw new AccessDeniedException(RELEASE_NOT_FOUND);
+			return UnknownObjectRefusal.requireReadableRelease(Optional.empty(), oud, authorizationService,
+					PermissionFunction.RESOURCE);
 		}
-		Optional<ReleaseData> ord = sharedReleaseService.getReleaseData(release);
-		if (ord.isEmpty()) throw new AccessDeniedException(RELEASE_NOT_FOUND);
-		List<RelizaObject> ros = Collections.singletonList(ord.get());
-		if (!authorizationService.isUserAuthorizedForObject(oud, PermissionFunction.RESOURCE, PermissionScope.RELEASE,
-				release, ros, CallType.READ)) {
-			throw new AccessDeniedException(RELEASE_NOT_FOUND);
-		}
-		return ord.get();
+		return UnknownObjectRefusal.requireReadableRelease(sharedReleaseService.getReleaseData(release), oud,
+				authorizationService, PermissionFunction.RESOURCE);
 	}
 
 	/** The file's bytes; one over the release import's limit is refused by its size before it is read. */

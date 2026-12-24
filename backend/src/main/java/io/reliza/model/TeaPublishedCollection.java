@@ -13,11 +13,9 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.IdClass;
-import jakarta.persistence.PostLoad;
-import jakarta.persistence.PostPersist;
 import jakarta.persistence.Table;
-import jakarta.persistence.Transient;
 
+import org.hibernate.annotations.Immutable;
 import org.hibernate.annotations.Type;
 import org.springframework.data.domain.Persistable;
 
@@ -26,12 +24,14 @@ import io.hypersistence.utils.hibernate.type.json.JsonBinaryType;
 /**
  * One immutable TEA collection version of a publication (task TEA-5). {@link #getUuid()} is the
  * publication uuid, which is what every reader means by the collection's uuid. Never updated:
- * {@link #isNew()} answers true until the row is persisted or loaded, so a save always inserts
- * and a second save of the same (uuid, version) fails on the primary key instead of merging.
+ * the entity is {@code @Immutable}, its repository has no update or delete, and {@link #isNew()}
+ * is always true, so a save always inserts and a second save of the same (uuid, version) fails
+ * on the primary key.
  * The class is named for what it is, not {@code TeaCollection}: that is the generated 0.4.0 wire
  * class in {@code model/tea}.
  */
 @Entity
+@Immutable
 @IdClass(TeaPublishedCollectionId.class)
 @Table(schema = ModelProperties.DB_SCHEMA, name = "tea_collections")
 public class TeaPublishedCollection implements Serializable, Persistable<TeaPublishedCollectionId> {
@@ -72,23 +72,19 @@ public class TeaPublishedCollection implements Serializable, Persistable<TeaPubl
 	@Column
 	private String signature;
 
-	@Transient
-	private transient boolean fresh = true;
-
-	@PostLoad
-	@PostPersist
-	void markStored() {
-		this.fresh = false;
-	}
-
 	@Override
 	public TeaPublishedCollectionId getId() {
 		return new TeaPublishedCollectionId(uuid, version);
 	}
 
+	/**
+	 * Always true: every save is a persist, an INSERT, so a second write of a stored (uuid, version) fails on
+	 * {@code tea_collections_pk} instead of becoming a merge, which {@code @Immutable} would silently ignore. Pinned by
+	 * {@code TeaPublishedCollectionInsertOnlyIntegrationTest}.
+	 */
 	@Override
 	public boolean isNew() {
-		return fresh;
+		return true;
 	}
 
 	public UUID getUuid() {

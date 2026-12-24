@@ -190,7 +190,6 @@ class SupportGapPlanShapeIntegrationTest extends SupportGapTestBase {
 
 	/** (a) one read of the release per execution and (b) the time bound, for every plan measured. */
 	private static void assertOneScanWithinBound(List<Measured> all) {
-		System.out.println("FDAW-22 row 19 plans: " + all);
 		for (Measured r : all) {
 			assertEquals(1, r.loops(), "sbom_components read more than once: " + r);
 			assertTrue(r.ms() <= BOUND_MS, "over " + BOUND_MS + " ms: " + r);
@@ -255,7 +254,6 @@ class SupportGapPlanShapeIntegrationTest extends SupportGapTestBase {
 				assertEquals(first.componentUuids(), p.componentUuids());
 			}
 		});
-		System.out.println("FDAW-22 row 19 service calls (ms): " + times);
 		assertOneScanWithinBound(all);
 	}
 

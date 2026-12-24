@@ -13,6 +13,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -131,7 +132,7 @@ class VexImportPipelineNoCredentialTest {
 		SupplierRig(CdxVexStatement... statements) throws Exception {
 			svc.getOrganizationService = orgs;
 			CdxVexParser parser = mock(CdxVexParser.class);
-			List<VexParseEntry> entries = new java.util.ArrayList<>();
+			List<VexParseEntry> entries = new ArrayList<>();
 			for (CdxVexStatement s : statements) entries.add(new VexParseEntry(s, List.of()));
 			when(parser.parse(any())).thenReturn(new VexParseResult(entries, null, 0, List.of()));
 			svc.cdxVexParser = parser;

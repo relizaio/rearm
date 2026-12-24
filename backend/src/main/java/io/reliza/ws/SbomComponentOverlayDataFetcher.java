@@ -122,7 +122,8 @@ public class SbomComponentOverlayDataFetcher {
 		SbomComponentOverlayPatch patch = boundedPatch(overlay);
 		String boundedReason = boundedReason(reason);
 		UserData caller = caller();
-		ReleaseData rd = readableRelease(caller, releaseUuid);
+		ReleaseData rd = UnknownObjectRefusal.requireReadableRelease(sharedReleaseService.getReleaseData(releaseUuid),
+				caller, authorizationService, PermissionFunction.RESOURCE);
 		requireOrgWrite(caller, rd.getOrg());
 		SbomComponentOverlay row = bound(() -> overlayService.describeVendored(rd, node.name(), node.version(), patch,
 				boundedReason, caller.getUuid()));
@@ -142,7 +143,8 @@ public class SbomComponentOverlayDataFetcher {
 		NodeName node = boundedNode(name, version);
 		String boundedReason = bound(() -> SbomComponentOverlayService.requiredRemovalReason(reason));
 		UserData caller = caller();
-		ReleaseData rd = readableRelease(caller, releaseUuid);
+		ReleaseData rd = UnknownObjectRefusal.requireReadableRelease(sharedReleaseService.getReleaseData(releaseUuid),
+				caller, authorizationService, PermissionFunction.RESOURCE);
 		requireOrgWrite(caller, rd.getOrg());
 		refused(() -> overlayService.removeVendoredDescription(rd, node.name(), node.version(), boundedReason,
 				caller.getUuid()));
@@ -177,7 +179,8 @@ public class SbomComponentOverlayDataFetcher {
 				supportNotes, null == clearMilestones ? null : Set.copyOf(clearMilestones), reason,
 				SbomComponentDataFetcher.unknownInput(endOfSupportUnknown), Boolean.TRUE.equals(clearEndOfSupportUnknown)));
 		UserData caller = caller();
-		ReleaseData rd = readableRelease(caller, releaseUuid);
+		ReleaseData rd = UnknownObjectRefusal.requireReadableRelease(sharedReleaseService.getReleaseData(releaseUuid),
+				caller, authorizationService, PermissionFunction.RESOURCE);
 		requireOrgWrite(caller, rd.getOrg());
 		UUID uuid = bound(() -> overlayService.saveVendoredSupport(rd, node.name(), node.version(), request, caller.getUuid()));
 		return componentDto(uuid);
@@ -193,7 +196,8 @@ public class SbomComponentOverlayDataFetcher {
 	public List<Map<String, Object>> releaseUnidentifiedComponents(
 			@InputArgument("releaseUuid") UUID releaseUuid) throws RelizaException {
 		UserData caller = caller();
-		ReleaseData rd = readableRelease(caller, releaseUuid);
+		ReleaseData rd = UnknownObjectRefusal.requireReadableRelease(sharedReleaseService.getReleaseData(releaseUuid),
+				caller, authorizationService, PermissionFunction.RESOURCE);
 		UUID org = rd.getOrg();
 		Map<String, VendoredIdentifier.Vendored> nodes = new LinkedHashMap<>();
 		Map<String, String> groups = new LinkedHashMap<>();
@@ -225,7 +229,8 @@ public class SbomComponentOverlayDataFetcher {
 			@InputArgument("name") String name,
 			@InputArgument("version") String version) throws RelizaException {
 		NodeName node = boundedNode(name, version);
-		ReleaseData rd = readableRelease(caller(), releaseUuid);
+		ReleaseData rd = UnknownObjectRefusal.requireReadableRelease(sharedReleaseService.getReleaseData(releaseUuid),
+				caller(), authorizationService, PermissionFunction.RESOURCE);
 		return VendoredIdentifier.mint(rd.getOrg(), node.name(), node.version());
 	}
 
@@ -240,7 +245,8 @@ public class SbomComponentOverlayDataFetcher {
 			@InputArgument("name") String name) throws RelizaException {
 		String bounded = bound(() -> SupportTextBounds.boundedRequiredName(name));
 		UserData caller = caller();
-		ReleaseData rd = readableRelease(caller, releaseUuid);
+		ReleaseData rd = UnknownObjectRefusal.requireReadableRelease(sharedReleaseService.getReleaseData(releaseUuid),
+				caller, authorizationService, PermissionFunction.RESOURCE);
 		requireOrgWrite(caller, rd.getOrg());
 		List<SbomComponentOverlay> rows = overlayService.vendoredDescriptionsByName(rd.getOrg(), bounded);
 		Map<UUID, String> names = sbomComponentDataFetcher.overlayAsserterNames(rows);
@@ -277,14 +283,6 @@ public class SbomComponentOverlayDataFetcher {
 	private UserData caller() {
 		JwtAuthenticationToken auth = (JwtAuthenticationToken) SecurityContextHolder.getContext().getAuthentication();
 		return userService.getUserDataByAuth(auth).orElseThrow();
-	}
-
-	private ReleaseData readableRelease(UserData caller, UUID releaseUuid) throws RelizaException {
-		ReleaseData rd = sharedReleaseService.getReleaseData(releaseUuid)
-				.orElseThrow(() -> new RelizaException("release not found"));
-		authorizationService.isUserAuthorizedForObjectGraphQL(caller, PermissionFunction.RESOURCE,
-				PermissionScope.RELEASE, releaseUuid, List.of(rd), CallType.READ);
-		return rd;
 	}
 
 	private void requireOrgWrite(UserData caller, UUID orgUuid) throws RelizaException {

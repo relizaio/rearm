@@ -10,7 +10,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.reliza.model.AnalysisJustification;
 import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -102,6 +105,12 @@ class VulnAnalysisConclusionRecordGraphqlIntegrationTest extends AssessmentInteg
 		return h.get(h.size() - 1);
 	}
 
+	/** The wire text of a stored instant: UTC, milliseconds, truncated (FDAW-356 3.3). */
+	private static String wireMs(String stored) {
+		return DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSSX").withZone(ZoneOffset.UTC)
+				.format(Instant.parse(stored));
+	}
+
 	/** (a) a conclusion sent by the signed-in user: stamped with the user's uuid and name, stored on the entry. */
 	@Test
 	void aConclusionSentByAUserIsStampedWithThatUser() throws Exception {
@@ -116,7 +125,10 @@ class VulnAnalysisConclusionRecordGraphqlIntegrationTest extends AssessmentInteg
 		assertEquals("USER", c.get("concludedByKind"));
 		String at = (String) c.get("concludedAt");
 		assertNotNull(Instant.parse(at));
-		assertTrue(at.matches("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{6}Z"), at);
+		assertTrue(at.matches("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z"), at);
+		List<VulnAnalysisData.AnalysisHistory> hs = vulnAnalysisService.getVulnAnalysisData(UUID.fromString(uuid))
+				.orElseThrow().getAnalysisHistory();
+		assertEquals(wireMs(hs.get(hs.size() - 1).getConcludedAt()), at);
 		assertEquals(false, c.get("derived"));
 		assertEquals(false, c.get("reconfirmationNeeded"));
 		Map<String, Object> last = lastEntry(read(admin, P1));
@@ -261,7 +273,7 @@ class VulnAnalysisConclusionRecordGraphqlIntegrationTest extends AssessmentInteg
 		// the confirm box: NOT_AFFECTED, then EXPLOITABLE sending the same acceptability
 		WhoUpdated wu = WhoUpdated.getWhoUpdated(ProgrammaticType.MANUAL, admin.getUuid(), "10.0.0.1");
 		vulnAnalysisService.updateAnalysisState(one, AnalysisState.NOT_AFFECTED,
-				io.reliza.model.AnalysisJustification.CODE_NOT_REACHABLE, null, null, null, null, null, null,
+				AnalysisJustification.CODE_NOT_REACHABLE, null, null, null, null, null, null,
 				AssessmentFields.NONE, wu);
 		vulnAnalysisService.updateAnalysisState(one, AnalysisState.EXPLOITABLE, null, null, null, null, null, null,
 				null, new AssessmentFields(null, null, null, ResidualRiskAcceptability.ACCEPTABLE, null, null), wu);

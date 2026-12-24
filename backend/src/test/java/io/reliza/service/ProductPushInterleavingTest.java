@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 
+import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -18,6 +19,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.core.task.TaskExecutor;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 /**
@@ -34,6 +38,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 class ProductPushInterleavingTest extends ProductPushTestBase {
 
 	@MockitoSpyBean private SharedReleaseService spiedReleaseService;
+	/** FDAW-380: the pool of the after-commit auto-integrate hop the fixture's release queues. */
+	@Autowired @Qualifier("autoIntegrateExecutor") TaskExecutor autoIntegratePool;
 
 	/** The push executor's blocking lock statement waiting on a lock; the SKIP LOCKED try never waits. */
 	private static final String WAITING_PUSH = "SELECT count(*) FROM pg_stat_activity "
@@ -54,6 +60,8 @@ class ProductPushInterleavingTest extends ProductPushTestBase {
 		CountDownLatch productGo = new CountDownLatch(1);
 		AtomicReference<Thread> productThread = new AtomicReference<>();
 		AtomicBoolean paused = new AtomicBoolean();
+		// FDAW-380: the fixture's hops call spiedReleaseService.getReleaseData on their own thread
+		AutoIntegrateQuiescence.await(autoIntegratePool, Duration.ofSeconds(60), "fixtureF");
 		doAnswer(inv -> {
 			Object result = inv.callRealMethod();
 			if (Thread.currentThread() == productThread.get() && f.c1().equals(inv.getArgument(0))

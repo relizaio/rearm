@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -82,9 +83,9 @@ class OverlayResolutionTest {
 		String ruleOnly = "pkg:npm/rule-only@1";
 		List<SbomComponentOverlay> rows = List.of(rule(KEY, "RuleCo"), manual(KEY, "Manual", null),
 				manual(licenceOnly, null, "MIT"), rule(licenceOnly, "RuleCo"), rule(ruleOnly, "RuleCo"));
-		assertEquals(java.util.Set.of(KEY), OverlayResolution.manualSupplierKeys(rows));
+		assertEquals(Set.of(KEY), OverlayResolution.manualSupplierKeys(rows));
 		assertEquals("RuleCo", OverlayResolution.effectiveByKey(rows).get(licenceOnly).getRecordData().supplier());
-		assertEquals(java.util.Set.of(), OverlayResolution.manualSupplierKeys(List.of()));
+		assertEquals(Set.of(), OverlayResolution.manualSupplierKeys(List.of()));
 	}
 
 	@Test

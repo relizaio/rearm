@@ -117,7 +117,7 @@ public class ReleaseVexService {
 	record CustomerVex(JsonNode document, int withoutStatement, int withoutResponse) {}
 
 	/** A document without URL credentials: the fields edited and components dropped, and the BOM-Link affects dropped. */
-	record StrippedVex(JsonNode document, int credentials, int bomLinksDropped) {}
+	public record StrippedVex(JsonNode document, int credentials, int bomLinksDropped) {}
 
 	/**
 	 * The VEX version of (release, profile name) that describes {@code describes}: the document is
@@ -433,11 +433,20 @@ public class ReleaseVexService {
 	 * applies the map to every reference site; a {@code pkg:} ref the map does not know is stripped on its
 	 * own terms, and a BOM-Link whose fragment names a credentialed {@code bom-ref} of the pinned SBOM cannot
 	 * be rewritten, so its affect is dropped. Pass 3 takes every other string value at any depth, the
-	 * write-time check for what S10 never saw. {@code vex} itself when there is nothing to strip.
+	 * write-time check for what S10 never saw. {@code vex} itself when there is nothing to strip. TEA VEX: no kept link.
 	 */
-	static StrippedVex stripCredentials(JsonNode vex) {
+	public static StrippedVex stripCredentials(JsonNode vex) {
+		return stripCredentials(vex, Set.of());
+	}
+
+	/**
+	 * FDAW-462: the same three passes; a string value equal to an element of {@code keptLinks} is never edited or
+	 * dropped (the package VDR and VEX keep the device BOM-Link exactly as the package SBOM's root is written). Exact
+	 * string equality only: any other BOM-Link whose fragment names a credentialed bom-ref is dropped as before.
+	 */
+	public static StrippedVex stripCredentials(JsonNode vex, Set<String> keptLinks) {
 		JsonNode copy = vex.deepCopy();
-		Walk w = new Walk();
+		Walk w = new Walk(null == keptLinks ? Set.of() : keptLinks);
 		w.values(copy);
 		w.collapseComponents(copy);
 		w.references(copy);
@@ -456,8 +465,14 @@ public class ReleaseVexService {
 		private final Set<String> renamedRefs = new HashSet<>();
 		/** The reference lists pass 2 walked, by identity: pass 3 leaves their strings to the rename map. */
 		private final Set<JsonNode> referenceLists = Collections.newSetFromMap(new IdentityHashMap<>());
+		/** FDAW-462: the strings passes 2 and 3 never edit or drop. */
+		private final Set<String> keptLinks;
 		private int credentials;
 		private int bomLinksDropped;
+
+		private Walk(Set<String> keptLinks) {
+			this.keptLinks = keptLinks;
+		}
 
 		/** Pass 1. */
 		private void values(JsonNode vex) {
@@ -556,7 +571,8 @@ public class ReleaseVexService {
 			for (JsonNode a : affects) {
 				String ref = textOf(a.get("ref"));
 				if (null != ref && ref.startsWith("urn:cdx:") && ref.indexOf('#') >= 0
-						&& UrlCredentials.carriesCredential(BomLinkIndex.decodeFragment(ref.substring(ref.indexOf('#') + 1)))) {
+						&& UrlCredentials.carriesCredential(BomLinkIndex.decodeFragment(ref.substring(ref.indexOf('#') + 1)))
+						&& !keptLinks.contains(ref)) {
 					bomLinksDropped++;
 					continue;
 				}
@@ -640,7 +656,7 @@ public class ReleaseVexService {
 					for (String member : List.copyOf(on.propertyNames())) {
 						if (!on.get(member).isString()) {
 							stack.push(on.get(member));
-						} else if (!REFERENCE_MEMBERS.contains(member)) {
+						} else if (!REFERENCE_MEMBERS.contains(member) && !keptLinks.contains(on.get(member).asString())) {
 							edit(on, member, Walk::withoutCredential, false);
 						}
 					}
@@ -650,6 +666,7 @@ public class ReleaseVexService {
 							stack.push(an.get(i));
 						} else if (!referenceLists.contains(an)) {
 							String old = an.get(i).asString();
+							if (keptLinks.contains(old)) continue;
 							String next = withoutCredential(old);
 							if (next.equals(old)) continue;
 							an.set(i, an.stringNode(next));

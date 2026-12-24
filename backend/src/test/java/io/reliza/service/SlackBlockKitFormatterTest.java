@@ -556,7 +556,7 @@ class SlackBlockKitFormatterTest {
     void instanceDeploymentChangedRendersSummaryLinksAndColor() {
         UUID relUuid = UUID.randomUUID();
         InstanceDeploymentChangedPayload p = new InstanceDeploymentChangedPayload(
-                new InstanceRef(UUID.randomUUID(), "test.relizahub.com", "test", "PRODUCTION", "STANDALONE_INSTANCE"),
+                new InstanceRef(UUID.randomUUID(), "test.example.net", "test", "PRODUCTION", "STANDALONE_INSTANCE"),
                 4, 5,
                 List.of(
                         new InstanceDeploymentItem(ComponentType.PRODUCT, "Reliza", "reliza",
@@ -575,7 +575,7 @@ class SlackBlockKitFormatterTest {
         assertNotNull(blocks);
         String allText = allBlockText(blocks);
         assertTrue(allText.contains("Event for the instance"), "legacy-style title");
-        assertTrue(allText.contains("test.relizahub.com"), "instance named");
+        assertTrue(allText.contains("test.example.net"), "instance named");
         assertTrue(allText.contains("Product:") && allText.contains("Reliza"), "PRODUCT renders as Product");
         assertTrue(allText.contains("Component:") && allText.contains("Reliza Hub Back-end"), "COMPONENT renders as Component");
         assertTrue(allText.contains("converged") && allText.contains("undeployed"), "summary counts present");
@@ -593,7 +593,7 @@ class SlackBlockKitFormatterTest {
     @Test
     void instanceDeploymentFailedRendersErrorHeaderReasonAndRedColor() {
         InstanceDeploymentChangedPayload p = new InstanceDeploymentChangedPayload(
-                new InstanceRef(UUID.randomUUID(), "test.relizahub.com", "test", "PRODUCTION", "STANDALONE_INSTANCE"),
+                new InstanceRef(UUID.randomUUID(), "test.example.net", "test", "PRODUCTION", "STANDALONE_INSTANCE"),
                 4, 5,
                 List.of(new InstanceDeploymentItem(ComponentType.COMPONENT, "REEF-backend", "reliza",
                         UpdateStatus.ERROR, null, null, "CrashLoopBackOff", UUID.randomUUID(), null)),

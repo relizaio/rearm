@@ -19,6 +19,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import io.reliza.common.CommonVariables.TableName;
+import io.reliza.common.LogSafe;
 import io.reliza.common.Utils;
 import io.reliza.exceptions.RelizaException;
 import io.reliza.model.Committer;
@@ -139,8 +140,8 @@ public class CommitterService {
 		for (String emailToClaim : claimed) {
 			Optional<CommitterData> conflict = findEmailOwner(seed.getOrg(), emailToClaim);
 			if (conflict.isPresent() && !conflict.get().getUuid().equals(entity.getUuid())) {
-				throw new IllegalArgumentException("Email '" + emailToClaim
-						+ "' is already claimed by committer " + conflict.get().getUuid());
+				throw new IllegalArgumentException("Email " + LogSafe.address(emailToClaim)
+						+ " is already claimed by committer " + conflict.get().getUuid());
 			}
 		}
 
@@ -149,8 +150,8 @@ public class CommitterService {
 			Committer saved = save(entity, recordData, wu);
 			return CommitterData.dataFromRecord(saved);
 		} catch (DataIntegrityViolationException e) {
-			log.info("Concurrent Committer upsert race for (org={}, email='{}')",
-					seed.getOrg(), seed.getEmail());
+			log.info("Concurrent Committer upsert race for (org={}, email={})",
+					seed.getOrg(), LogSafe.address(seed.getEmail()));
 			return repository.findByOrgAndEmail(seed.getOrg().toString(), seed.getEmail())
 					.map(CommitterData::dataFromRecord)
 					.orElseThrow(() -> new RelizaException("Committer upsert race detected"));

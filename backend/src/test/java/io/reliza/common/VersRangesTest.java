@@ -303,6 +303,19 @@ class VersRangesTest {
 		assertEquals(Placement.Position.OUTSIDE, place("pkg:rpm/redhat/openssl@1:1.1.1k-13.el8_9?epoch=1", ranges).position());
 	}
 
+	/** SAFE-72 u25: versionOf(String) reads the version as place does, an rpm or deb epoch qualifier folded in. */
+	@Test
+	void versionOfFoldsAnEpochQualifierAsPlaceDoes() {
+		assertEquals("1:7.50.3-1.fc25", VersRanges.versionOf("pkg:rpm/fedora/curl@7.50.3-1.fc25?epoch=1"));
+		assertEquals("1:7.50.3-1.fc25", VersRanges.versionOf("pkg:rpm/fedora/curl@1%3A7.50.3-1.fc25?epoch=1"));
+		assertEquals("1:7.50.3-1", VersRanges.versionOf("pkg:deb/debian/curl@7.50.3-1?epoch=1"));
+		assertEquals("7.60.0-1.fc25", VersRanges.versionOf("pkg:rpm/fedora/curl@7.60.0-1.fc25?distro=fedora-25"));
+		assertEquals("3.3.0", VersRanges.versionOf("pkg:maven/acme/pump@3.3.0?epoch=1"));
+		assertNull(VersRanges.versionOf("pkg:maven/acme/pump"));
+		assertNull(VersRanges.versionOf("not-a-purl"));
+		assertNull(VersRanges.versionOf(null));
+	}
+
 	@Test
 	void aVersionThatCannotBePlacedIsUnplaceable() {
 		assertEquals(Placement.of(Placement.Position.UNPLACEABLE), place("pkg:npm/a@latest", django()));
@@ -572,6 +585,8 @@ class VersRangesTest {
 		assertEquals(Optional.empty(), VersRanges.ascending("pkg:golang/example.com/a@v1", List.of("v1.0.99999999999999999999", "v1.0.1")));
 		assertEquals(Optional.empty(), VersRanges.ascending("not a purl", List.of("1.0")));
 		assertEquals(Optional.empty(), VersRanges.ascending("pkg:npm/a@1.0.0", Arrays.asList("1.0.0", null)));
+		// a null versions list, not a null element within one
+		assertEquals(Optional.empty(), VersRanges.ascending("pkg:npm/a@1.0.0", null));
 	}
 
 	@Test
