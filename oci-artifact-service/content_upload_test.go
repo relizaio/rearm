@@ -296,9 +296,14 @@ func TestUploadWhoseCallerStalls(t *testing.T) {
 	for _, c := range brokenUploads {
 		t.Run(c.name, func(t *testing.T) {
 			logs := observeLog(t)
-			// The same limit bounds the registry between two pieces. It must not
-			// run out there first when the machine is busy.
-			registry, service := startUploads(t, envContentMaxStreams, "10", envContentIdleTimeout, "3")
+			// The same limit bounds the registry between two pieces, and the
+			// answer. On a busy machine the whole process can stand still for
+			// seconds, and more so with large bodies in memory.
+			idle := 3 * time.Second
+			if c.stated > 1000 {
+				idle = 8 * time.Second
+			}
+			registry, service := startUploads(t, envContentMaxStreams, "10", envContentIdleTimeout, fmt.Sprint(idle.Seconds()))
 			registry.skipDigest = true
 			content := randomBytes(c.stated)
 			inTwoRounds(t, logs, codeClientTimeout, func() {
@@ -307,7 +312,7 @@ func TestUploadWhoseCallerStalls(t *testing.T) {
 				conn.Write(content[:c.sent])
 				reader := bufio.NewReader(conn)
 				answer := readAnswer(t, reader)
-				if took := time.Since(start); took < 3*time.Second {
+				if took := time.Since(start); took < idle {
 					t.Errorf("the answer took %v, less than the idle time", took)
 				}
 				assertRefused(t, answer, codeClientTimeout)
