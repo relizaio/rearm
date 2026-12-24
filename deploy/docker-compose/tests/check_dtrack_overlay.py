@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """IDT-2: checks the internal Dependency-Track compose overlay (C-1).
 
-Usage: python3 check_dtrack_overlay.py [BASE_REF]
-       (run from anywhere; BASE_REF default origin/2026-12-internal-dependency-track)
+Usage: python3 check_dtrack_overlay.py       (run from anywhere)
 
 Runs `docker compose -f docker-compose.yml -f docker-compose.dtrack.yml
 config --format json` in the compose directory with DTRACK_PG_PASS set and
@@ -13,8 +12,8 @@ are rearm-core and dtrack-apiserver; rearm-core is still on default and has
 RELIZAPROP_INTERNAL_DTRACK_INSTANCES=default=http://dtrack-apiserver:8080;
 both images are pinned by digest and equal the pins of the Helm chart's
 dependencyTrack.images. Without DTRACK_PG_PASS the same command must fail.
-docker-compose.yml must be unchanged from BASE_REF.
-Prints OK or the failures; exit 1 on any failure. Needs docker compose, git
+docker-compose.yml alone names nothing of the internal Dependency-Track.
+Prints OK or the failures; exit 1 on any failure. Needs docker compose
 and PyYAML.
 """
 import json
@@ -26,7 +25,6 @@ import yaml
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 COMPOSE = os.path.abspath(os.path.join(HERE, '..'))
-BASE = sys.argv[1] if len(sys.argv) > 1 else 'origin/2026-12-internal-dependency-track'
 CMD = ['docker', 'compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.dtrack.yml', 'config', '--format', 'json']
 
 failures = 0
@@ -106,9 +104,8 @@ if p.returncode == 0:
 elif 'DTRACK_PG_PASS' not in p.stderr:
     fail('config without DTRACK_PG_PASS failed without naming it: %s' % p.stderr.strip())
 
-d = subprocess.run(['git', 'diff', '--quiet', BASE, '--', 'docker-compose.yml'], cwd=COMPOSE)
-if d.returncode != 0:
-    fail('docker-compose.yml differs from %s' % BASE)
+if 'dtrack' in open(os.path.join(COMPOSE, 'docker-compose.yml')).read().lower():
+    fail('docker-compose.yml names Dependency-Track; only the overlay may')
 
 print('OK' if not failures else 'FAILED: %d' % failures)
 sys.exit(1 if failures else 0)

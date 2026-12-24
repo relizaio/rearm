@@ -10,6 +10,10 @@ To learn more about the release, try:
 
 Get the application secret:
    echo $(kubectl get secret --namespace {{ .Release.Namespace }} system-secret -o jsonpath="{.data.systemSecret}" | base64 --decode)
+{{- if eq (include "rearm.listenAddress" .) "any" }}
+
+global.listenAddress is any: the pods listen on every address they have.
+{{- end }}
 {{- if .Values.networkPolicy.enabled }}
 
 {{- $icSet := include "rearm.networkPolicy.effectiveIngressController" (dict "np" .Values.networkPolicy "ctx" .) }}

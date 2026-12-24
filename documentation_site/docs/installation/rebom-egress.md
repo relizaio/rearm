@@ -25,6 +25,8 @@ The policy is one NetworkPolicy named `<release>-rebom-backend-egress`. It selec
 
 "Public" means every IPv4 address except `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `168.63.129.16/32`, `169.254.0.0/16`, `172.16.0.0/12`, `192.0.0.0/24`, `192.168.0.0/16`, `198.18.0.0/15` and `240.0.0.0/4`. So, on every port that no rule opens, the policy refuses private ranges, carrier-grade NAT, link-local addresses (the cloud metadata address `169.254.169.254` among them) and the other pods of the cluster. The exception: while `dns.to` is empty, the DNS rule opens port 53 on all of these (see [What it does not cover](#what-it-does-not-cover)).
 
+On some network plugins it is not applied to IPv6 link-local traffic (`fe80::/10`) between pods on one node, even on a cluster whose pods have IPv4 addresses only (seen on k3s with kube-router). Kubernetes does not list these addresses, so the check below does not probe them. The section "Listen addresses" of the [chart README](https://github.com/relizaio/rearm/blob/main/deploy/helm/rearm-helm/README.md#listen-addresses) says which addresses the pods of the chart listen on.
+
 IPv6: with the default `public.ipFamilies: [IPv4]` the public rule allows no IPv6 address. An IPv6 address is then reachable only through the other rules: on port 53 while `dns.to` is empty, the chart's two pods where the cluster gives them IPv6 addresses, and what you add in `extraEgress`. Adding `IPv6` to `public.ipFamilies` needs your own IPv6 ranges listed in `public.extraExcept` first, because IPv6 has no private ranges the chart could refuse for you. The section "IPv6" of the [chart README](https://github.com/relizaio/rearm/blob/main/deploy/helm/rearm-helm/README.md) says how.
 
 The keys, all under `networkPolicy.rebomBackend.egress`:

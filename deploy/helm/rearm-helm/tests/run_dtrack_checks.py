@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""IDT-2: runs the render checks R-1 to R-33 of the internal Dependency-Track.
+"""IDT-2: runs the render checks R-1 to R-33 of the internal Dependency-Track,
+and R-34 to R-41 of the listen addresses (global.listenAddress).
 
 Usage (from the chart directory):
   python3 tests/run_dtrack_checks.py [--base REF] [--other OTHER_CHART_DIR]
 
 --base   the git ref of the integration branch the chart is compared with
-         for R-1, R-11, R-20 and R-21 (default: origin/2026-12-internal-dependency-track).
+         for R-1, R-11, R-20, R-21 and R-36 (default: origin/2026-12-internal-dependency-track).
 --other  the same chart of the other edition (a checkout of the other
          repository); with it R-8 also compares the files that must be
          byte-identical, the dependencyTrack values block and the compose
@@ -29,6 +30,9 @@ import tempfile
 
 import yaml
 
+sys.dont_write_bytecode = True  # no __pycache__ in the chart directory
+from check_listen_address import AS_BEFORE, REF  # noqa: E402
+
 ap = argparse.ArgumentParser()
 ap.add_argument('--base', default='origin/2026-12-internal-dependency-track')
 ap.add_argument('--other', default='')
@@ -41,7 +45,7 @@ OPT_IN_CMD = '--set ' + OPT_IN
 WARNING_WORDS = ('default admin account', 'NetworkPolicy', 'hostNetwork')
 IDENTICAL = ['templates/_dependency-track.tpl', 'templates/dependency-track.yaml',
              'templates/dependency-track-secrets.yaml', 'templates/networkpolicy.yaml', 'tests/check_dtrack.py', 'tests/normalize_render.py',
-             'tests/run_dtrack_checks.py']
+             'tests/run_dtrack_checks.py', 'tests/check_listen_address.py', 'templates/_listen-address.tpl']
 
 failures = []
 
@@ -120,13 +124,17 @@ def family_values_comment():
     return text[i:text.find('\n  apiServer:\n', i)]
 
 
-def same_as_base(rid, extra, with_notes=False):
-    """Base and head renders, normalized, are byte-identical (NOTES.txt too, as rendered)."""
+def same_as_base(rid, extra, with_notes=False, flags=AS_BEFORE):
+    """Base and head renders, normalized, are byte-identical (NOTES.txt too, as rendered).
+
+    Both manifests are rendered with AS_BEFORE, whether or not the base knows its settings: the comparison says that
+    the change under test alters nothing beside the default of global.listenAddress. A change that alters another
+    default gives its own opt-out to both. NOTES.txt gets no flag."""
     if not base_chart:
         result(rid, False, 'no base chart')
         return
-    rc1, before, e1 = template(extra, base_chart)
-    rc2, after, e2 = template(extra)
+    rc1, before, e1 = template(extra + flags, base_chart)
+    rc2, after, e2 = template(extra + flags)
     if rc1 or rc2:
         result(rid, False, 'render failed: %s %s' % (e1.strip()[:300], e2.strip()[:300]))
         return
@@ -163,8 +171,8 @@ else:
     if os.path.exists(os.path.join(CHART, 'values-demo.yaml')):
         inputs.append(('values-demo.yaml', ['-f', os.path.join(CHART, 'values-demo.yaml')]))
     for label, extra in inputs:
-        rc1, before, e1 = template(extra, base_chart)
-        rc2, after, e2 = template(extra)
+        rc1, before, e1 = template(extra + AS_BEFORE, base_chart)
+        rc2, after, e2 = template(extra + AS_BEFORE)
         if rc1 or rc2:
             result('R-1 %s' % label, False, 'render failed: %s %s' % (e1.strip(), e2.strip()))
             continue
@@ -178,6 +186,12 @@ else:
         nt_b, _, _ = notes(extra, base_chart)
         nt_a, _, _ = notes(extra)
         result('R-1 %s: NOTES.txt identical to the base' % label, nt_b is not None and nt_b == nt_a)
+    # The default form, which AS_BEFORE leaves out: compared once the base has the setting.
+    base_values = yaml.safe_load(open(os.path.join(base_chart, 'values.yaml')))
+    if 'listenAddress' in (base_values.get('global') or {}):
+        same_as_base('R-1 default values, global.listenAddress as the charts set it: base and head identical', [], flags=[])
+    else:
+        print('SKIP R-1 default values, global.listenAddress as the charts set it: the base has no global.listenAddress')
     # Control: two head renders without the normalizer differ only in the generated values.
     _, r1, _ = template([])
     _, r2, _ = template([])
@@ -530,6 +544,192 @@ for label, text, words in (
         ('values comment', family_values_comment(), ('ipFamily', 'IPv4', 'any', 'link-local', 'Init:0/1'))):
     lacks = [w for w in words if w not in text]
     result('R-33 %s' % label, not lacks, 'missing: %s' % lacks if lacks else '')
+
+# ---------------------------------------------------------------- R-34
+LISTEN = 'global.listenAddress'
+LIST = 'postgresql.primary.extraEnvVars'
+CHART_VALUES = yaml.safe_load(open(os.path.join(CHART, 'values.yaml')))
+
+
+def listens(rid, extra, setting='podIP', opts=()):
+    rc, out, err = template(extra)
+    rc2, msg = script('check_listen_address.py', [setting] + list(opts), out) if rc == 0 else (1, err.strip()[:300])
+    result(rid, rc2 == 0, msg)
+    return out
+
+
+listens('R-34 default values', [])
+
+# ---------------------------------------------------------------- R-35
+listens('R-35 keycloak.strict_host=true', ['--set', 'keycloak.strict_host=true'])
+listens('R-35 keycloak.strict_host=false', ['--set', 'keycloak.strict_host=false'])
+if 'spawned' in open(os.path.join(CHART, 'templates', 'keycloak.yaml')).read():
+    listens('R-35 keycloak.spawned=true', ['--set', 'keycloak.strict_host=false,keycloak.spawned=true'])
+
+# ---------------------------------------------------------------- R-36
+EVERY = ['--set', LISTEN + '=any']
+NOTES_ANY = 'global.listenAddress is any: the pods listen on every address they have.'
+listens('R-36 any', EVERY, 'any')
+listens('R-36 any, the main database with an empty list', AS_BEFORE, 'any', ['--main-list', 'empty'])
+listens('R-36 any, keycloak.strict_host=true', EVERY + ['--set', 'keycloak.strict_host=true'], 'any')
+same_as_base('R-36 any and an empty list: base and head identical', [])
+nt, _, err = notes(EVERY)
+result('R-36 NOTES says that the setting is any', nt is not None and NOTES_ANY + '\n' in nt, err.strip()[:200])
+nt, _, err = notes([])
+result('R-36 NOTES does not say so by default', nt is not None and LISTEN not in nt, err.strip()[:200])
+
+# ---------------------------------------------------------------- R-37
+for value, how in (('IPv4', '--set'), ('podip', '--set'), ('PodIP', '--set'), ('', '--set-string'), ('true', '--set'), ('5', '--set')):
+    refused('R-37 %r is refused' % value, [how, '%s=%s' % (LISTEN, value)],
+            ['global.listenAddress "%s" is not valid: use podIP (the pods listen on their own pod address only) or any '
+             '(they listen on every address they have).' % value])
+listens('R-37 null reads as podIP', ['--set', LISTEN + '=null'])
+listens('R-37 no global block reads as podIP', ['--set', 'global=null'])
+
+# ---------------------------------------------------------------- R-38
+FIX = ("Copy the two entries of this chart's values.yaml (REARM_POD_IP, then POSTGRESQL_EXTRA_FLAGS) into your values and add "
+       'your own flags to that value, or set global.listenAddress: any.')
+POD = CHART_VALUES['postgresql']['primary']['extraEnvVars'][0]
+FLAGS = CHART_VALUES['postgresql']['primary']['extraEnvVars'][1]
+SET = '-c listen_addresses=127.0.0.1,' + REF
+OWN = {'name': 'TZ', 'value': 'UTC'}
+MESSAGES = {
+    '1': (LIST + ' is empty while global.listenAddress is podIP, so the main database would listen on every address.',
+          '--reuse-values does not get it (use --reset-then-reuse-values, which needs Helm 3.14 or later, or -f', FIX),
+    '2': (LIST + " replaces the chart's list and has no POSTGRESQL_EXTRA_FLAGS entry, so the main database would listen on every "
+          'address while global.listenAddress is podIP.', FIX),
+    '3': ('(POSTGRESQL_EXTRA_FLAGS) must set listen_addresses exactly once and on its first line, as ' + SET
+          + ', while global.listenAddress is podIP.', FIX),
+    '4': (' uses %s, and no entry REARM_POD_IP comes before it: Kubernetes fills the reference in only from an earlier entry, and '
+          'without it the main database listens on 127.0.0.1 alone.' % REF, 'or remove the reference.'),
+    '5': ('(POSTGRESQL_EXTRA_FLAGS) has no plain value (valueFrom, or not a string), so the chart cannot see which addresses the '
+          'main database listens on.', FIX),
+    '6': ('(REARM_POD_IP) must take its value from fieldRef status.podIP.', FIX),
+    '6, REARM_POD_IP twice': (LIST + ' names REARM_POD_IP twice.', FIX),
+    '6, POSTGRESQL_EXTRA_FLAGS twice': (LIST + ' names POSTGRESQL_EXTRA_FLAGS twice.', FIX),
+    'no list': (LIST + ' must be a list while global.listenAddress is podIP.', FIX),
+}
+
+
+def own_flags(value):
+    return dict(FLAGS, value=value)
+
+
+# (state, the list, the message with podIP or None, the message with any or None)
+STATES = [
+    ('U0 the list of the chart', None, None, None),
+    ('U1 an own list without the two entries', [OWN], '2', None),
+    ('U2 the two entries and one more', [POD, FLAGS, OWN], None, None),
+    ('U2b an own flag added to the value', [POD, own_flags(FLAGS['value'] + ' -c work_mem=8MB')], None, None),
+    ('U2c the value ends with a line break', [POD, own_flags(SET + '\n')], None, None),
+    ('U2d an own flag before the address', [POD, own_flags('-c work_mem=8MB ' + SET)], None, None),
+    ('U3 every address', [POD, own_flags('-c listen_addresses=*')], '3', None),
+    ('U3b the flags before REARM_POD_IP', [FLAGS, POD], '4', '4'),
+    ('U3c the flags without REARM_POD_IP', [FLAGS], '4', '4'),
+    ('U3d one more address', [POD, own_flags(SET + ',0.0.0.0')], '3', None),
+    ('U3e own flags without listen_addresses', [POD, own_flags('-c work_mem=8MB')], '3', None),
+    ('U3f the setting on a second line', [POD, own_flags('-c work_mem=8MB\n' + SET)], '3', None),
+    ('U3g a second listen_addresses on a second line', [POD, own_flags(SET + '\n-c listen_addresses=*')], '3', None),
+    ('U3h a second setting as listen-addresses', [POD, own_flags(SET + ' --listen-addresses=*')], '3', None),
+    ('U3i a second setting as -h', [POD, own_flags(SET + ' -h *')], '3', None),
+    ('U3j a second setting as -i', [POD, own_flags(SET + ' -i')], '3', None),
+    ('U4 the flags from a reference', [POD, {'name': FLAGS['name'], 'valueFrom': FROM}], '5', None),
+    ('U4b REARM_POD_IP as a plain value', [{'name': 'REARM_POD_IP', 'value': '10.1.2.3'}, FLAGS], '6', None),
+    ('U4c the flags as a number', [POD, own_flags(5)], '5', None),
+    ('U5 an empty list', [], '1', None),
+    ('U6 REARM_POD_IP twice', [POD, POD, FLAGS], '6, REARM_POD_IP twice', None),
+    ('U6b the flags twice', [POD, FLAGS, FLAGS], '6, POSTGRESQL_EXTRA_FLAGS twice', None),
+    ('U7 a string', 'x', 'no list', None),
+]
+for state, entries, with_pod_ip, with_any in STATES:
+    chosen = [] if entries is None else ['--set-json', '%s=%s' % (LIST, json.dumps(entries))]
+    for setting, number in (('podIP', with_pod_ip), ('any', with_any)):
+        rid = 'R-38 %s, %s' % (state, setting)
+        extra = chosen + ['--set', '%s=%s' % (LISTEN, setting)]
+        if number:
+            refused('%s: message %s' % (rid, number), extra, MESSAGES[number])
+            continue
+        if not isinstance(entries, list) and entries is not None:
+            continue  # any: the subchart's own error; the chart checks nothing
+        rc, out, err = template(extra)
+        db = [d for d in yaml.safe_load_all(out) if isinstance(d, dict) and d.get('kind') == 'StatefulSet'
+              and d['metadata']['name'] == 'rel-postgresql'] if rc == 0 else []
+        env = db[0]['spec']['template']['spec']['containers'][0]['env'] if db else []
+        # The chart's value is a template: SET with podIP, empty with any.
+        want = [dict(e, value=e['value'].replace(FLAGS['value'], SET if setting == 'podIP' else '')) if 'value' in e
+                and isinstance(e['value'], str) else e for e in ([POD, FLAGS] if entries is None else entries)]
+        have = env[len(env) - len(want):] if want else [e for e in env if e['name'] in (POD['name'], FLAGS['name'])]
+        # A block value may lose its last line break in the subchart's YAML.
+        same = [dict(e, value=str(e['value']).rstrip('\n')) if 'value' in e else e for e in have] \
+            == [dict(e, value=str(e['value']).rstrip('\n')) if 'value' in e else e for e in want]
+        result(rid + ': renders as written', bool(db) and same, '' if same else (err.strip()[:300] or str(have)))
+off = ['--set', 'postgresql.enabled=false']
+listens('R-38 postgresql.enabled=false with U1: nothing is checked', off + ['--set-json', '%s=%s' % (LIST, json.dumps([OWN]))],
+        opts=['--absent', 'main-database'])
+refused('R-38 postgresql.enabled=true with U1: message 2', ['--set', 'postgresql.enabled=true', '--set-json',
+                                                           '%s=%s' % (LIST, json.dumps([OWN]))], MESSAGES['2'])
+
+# ---------------------------------------------------------------- R-39
+listens('R-39 use_external_postgres=true', ['--set', 'use_external_postgres=true'],
+        opts=['--absent', 'keycloak-database,rebom-database'])
+listens('R-39 keycloak.enabled=false', ['--set', 'keycloak.enabled=false'], opts=['--absent', 'keycloak,keycloak-database'])
+listens('R-39 ociArtifactService.enabled=false', ['--set', 'ociArtifactService.enabled=false'], opts=['--absent', 'artifact-service'])
+out = listens('R-39 the bundled registry', ['--set', 'ociArtifactService.bundledRegistry.enabled=true'])
+maps = [d for d in yaml.safe_load_all(out) if isinstance(d, dict) and d.get('kind') == 'ConfigMap' and '-zot' in d['metadata']['name']]
+result('R-39 the address of the bundled registry is as before',
+       len(maps) == 1 and '"address": "0.0.0.0"' in ' '.join(maps[0]['data'].values()))
+listens('R-39 one.yaml', f('one.yaml'))
+listens('R-39 one.yaml with ipFamily=any', f('one.yaml') + ANY)
+
+# ---------------------------------------------------------------- R-40
+# That no container has an env name twice is checked in every render above.
+readme = open(os.path.join(CHART, 'README.md')).read()
+result('R-40 README, "Network policies", names the two settings',
+       'By default the backend, Keycloak and the databases listen on their pod address only (`global.listenAddress`), and the '
+       'internal Dependency-Track pods on IPv4 only (`dependencyTrack.ipFamily`); the other pods of this chart may listen on every '
+       'address.' in readme and 'rebom, the artifact service and the bundled registry listen on every address' not in readme)
+m = re.search(r'^## Listen addresses\n(.*?)(?=^## )', readme, re.S | re.M)
+section = m.group(1) if m else ''
+lacks = [w for w in ('global.listenAddress', 'podIP', '`any`', 'port-forward', 'LISTEN_HOST', '--reuse-values',
+                     '`--reset-then-reuse-values` (Helm 3.14 or later)', LIST) if w not in section]
+result('R-40 README section "Listen addresses"', not lacks, 'missing: %s' % lacks if lacks else '')
+lines = [ln[:80] for ln in readme.replace(section, '').splitlines() if 'Upgrading' in ln and '--reuse-values' in ln]
+result('R-40 no other "Upgrading" point of the README names --reuse-values', bool(section) and not lines, str(lines) if lines else '')
+text = open(os.path.join(CHART, 'values.yaml')).read()
+i = text.find('\nglobal:\n')
+comment = text[i:text.find('\n  listenAddress: podIP', i)]
+lacks = [w for w in ('podIP', 'any', 'dependencyTrack.ipFamily') if w not in comment]
+result('R-40 values comment', i >= 0 and not lacks, 'missing: %s' % lacks if lacks else '')
+
+
+# ---------------------------------------------------------------- R-41
+# Every container of the chart, with every optional part on: each "enabled" that is false in values.yaml, so a part
+# added later is on here too, and the options that have another name or live in the subchart.
+def switched_on(block):
+    out = {}
+    for key, value in block.items():
+        if key == 'enabled' and value in (False, 'false'):
+            out[key] = True
+        elif isinstance(value, dict) and switched_on(value):
+            out[key] = switched_on(value)
+    return out
+
+
+on = switched_on(CHART_VALUES)
+everything = os.path.join(tmp, 'everything.yaml')
+yaml.safe_dump(on, open(everything, 'w'))
+every_part = ['-f', everything] + f('egress.yaml') + ['--set', 'postgresql.metrics.enabled=true,postgresql.architecture=replication']
+listens('R-41 every optional part on: each container has a listen address or a reason', every_part, opts=['--used-exceptions'])
+listens('R-41 the same with any', every_part + EVERY, 'any', ['--used-exceptions'])
+rc, out, err = template(every_part)
+docs = [d for d in yaml.safe_load_all(out) if isinstance(d, dict)] if rc == 0 else []
+ui = [d for d in docs if d['kind'] == 'Deployment' and d['metadata']['name'] == 'rel-ui']
+if ui:
+    ui[0]['spec']['template']['spec']['containers'].append({'name': 'added-later'})
+    docs.append({'kind': 'DaemonSet', 'metadata': {'name': 'rel-new'}, 'spec': {'template': {'spec': {'containers': [{'name': 'c'}]}}}})
+rc, msg = script('check_listen_address.py', ['podIP'], yaml.safe_dump_all(docs))
+result('R-41 control: an unknown container and an unknown workload fail by name',
+       rc != 0 and 'rel-ui, container added-later' in msg and 'rel-new, container c' in msg and len(msg.splitlines()) == 2, msg if rc == 0 else '')
 
 # ---------------------------------------------------------------- R-8
 changed = subprocess.run(['git', 'diff', '--name-only', args.base, '--', '.'], cwd=git_top, capture_output=True,

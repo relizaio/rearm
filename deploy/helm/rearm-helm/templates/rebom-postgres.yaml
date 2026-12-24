@@ -60,6 +60,7 @@ spec:
         - name: postgres-container
           image: {{ .Values.image.postgresImage }}
           env:
+{{- with (include "rearm.listenAddress.postgresEnv" .) }}{{ . | nindent 10 }}{{- end }}
           - name: POSTGRES_PASSWORD
             valueFrom:
               secretKeyRef:

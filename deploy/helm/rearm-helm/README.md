@@ -58,7 +58,7 @@ The two ingress policies of an enabled internal Dependency-Track instance (depen
 
 NetworkPolicies are enforced only by a CNI that implements them (Calico, Cilium, Antrea, kube-router as in k3s, and others). A cluster without one accepts the objects and silently ignores them, so `kubectl get networkpolicy` listing a policy proves nothing: run the checks.
 
-On some network plugins IPv6 link-local traffic (`fe80::/10`) between pods on one node passes every NetworkPolicy, ingress policies included, even where pods have IPv4 addresses only (seen on k3s with kube-router). The internal Dependency-Track pods do not listen on IPv6 by default (`dependencyTrack.ipFamily`); the other pods of this chart may.
+On some network plugins IPv6 link-local traffic (`fe80::/10`) between pods on one node passes every NetworkPolicy, ingress policies included, even where pods have IPv4 addresses only (seen on k3s with kube-router). By default the backend, Keycloak and the databases listen on their pod address only (`global.listenAddress`), and the internal Dependency-Track pods on IPv4 only (`dependencyTrack.ipFamily`); the other pods of this chart may listen on every address.
 
 ### Egress policy of the rebom pod
 
@@ -230,6 +230,21 @@ To turn it off: `networkPolicy.rebomBackend.egress.enabled: false`. No pod resta
 
 **Upgrading.** An upgrade to a chart version that has this policy changes nothing: it is off until you set `networkPolicy.rebomBackend.egress.enabled: true`. It needs `networkPolicy.enabled: true`; the chart refuses to render with the egress policy on and `networkPolicy.enabled` off, so to switch every policy off set both to `false`.
 
+## Listen addresses
+
+`global.listenAddress` sets which addresses the pods listen on.
+
+- `podIP` (default): the backend, Keycloak and the three databases listen on the address Kubernetes reports for their pod, of whatever family it is; the databases also on 127.0.0.1. rebom and the artifact service do the same from the rebom-backend and artifact service images that read `LISTEN_HOST`; an older image listens on every address. Keycloak runs with a local cache (`--cache=local`), as fits its one replica. Services, probes and the calls between the pods of the release use the pod address and work unchanged. `kubectl port-forward` to these pods does not connect, and nothing inside them answers on 127.0.0.1, the databases excepted; the Keycloak admin CLI inside the pod must name the pod address (`http://$REARM_POD_IP:9080/kauth`, with brackets around an IPv6 address).
+- `any`: they listen on every address the pod has, and Keycloak starts as before. Use it when something must reach one of these pods on 127.0.0.1 or on a second address of a cluster with two address families.
+
+The main database gets its setting through `postgresql.primary.extraEnvVars`. If you set that list yourself, keep the two entries of this chart's values.yaml in it, `REARM_POD_IP` first; add your own flags to the value of `POSTGRESQL_EXTRA_FLAGS`, on its one line.
+
+**Upgrading.** An upgrade with your values file (`-f`) gets the default and restarts the backend, Keycloak, the databases, rebom and the artifact service once. An upgrade with `--reuse-values` from a chart version without this key does not get the list and stops with a message that says so: use `--reset-then-reuse-values` (Helm 3.14 or later) or your values file. `helm get values <r> -n <ns> -o yaml` prints the values set on a release, passwords included.
+
+The key does not change the UI, the bundled registry, the internal Dependency-Track, or the subchart's metrics exporter and read replicas if you turn them on. The UI listens on IPv4 only, so a cluster whose Services have IPv6 addresses only or first cannot reach it yet. To see what a pod listens on, run `ss -ltn` in its network namespace from the node; rebom and the artifact service also log it at start (`listening on <address>:<port>`) when their image reads `LISTEN_HOST`.
+
+Render check: `helm template rearm . -n rearm | python3 tests/check_listen_address.py podIP` (or `any` with `--set global.listenAddress=any`).
+
 ## NODE_ENV of the rebom pod
 
 The rebom container runs with `NODE_ENV` from `rebom.backend.nodeEnv`, which is `production` by default.
@@ -239,7 +254,7 @@ The rebom container runs with `NODE_ENV` from `rebom.backend.nodeEnv`, which is 
 - **`development` is for debugging only.** It turns introspection, the sandbox landing page and the stack traces in error responses back on. Set it for the time of the debugging and remove it afterwards.
 - **The log level is not set by this value**, but by `rebom.backend.logLevel`.
 - **The chart value takes precedence over a `NODE_ENV` in the secret of `rebom.backend.rebomPropsSecretName`.** An install that kept `NODE_ENV=development` there runs on `production` after the upgrade; set `rebom.backend.nodeEnv: development` instead.
-- **Upgrading.** An upgrade with an old values file, or with `--reuse-values`, gets `production` with no change to the values; the rebom pod restarts once because its template changed. The init container `rebom-backend-init` only copies the migrations and gets no `NODE_ENV`.
+- **Upgrading.** An upgrade with an old values file gets `production` with no change to the values; the rebom pod restarts once because its template changed. The init container `rebom-backend-init` only copies the migrations and gets no `NODE_ENV`.
 
 Check the value of a running install:
 
@@ -267,7 +282,7 @@ rebom starts other programs for part of its work: the rearm CLI (merge, enrichme
 - **One log line at start** says what rebom took: `child environment passthrough`, with the accepted names, the refused names, the accepted names that the enrichment run does not get (`withheldFromEnrichment`) and the number of malformed entries. It is a warning when a name was refused or an entry was malformed, and it never holds a value. With a rebom log level above info the line is written only when it is a warning.
 - **TEA.** The runs that fetch from TEA servers have their own, shorter list and never get the extra names.
 - **Empty list.** An empty or missing value renders no variable. A `REBOM_CHILD_ENV_PASSTHROUGH` (names separated by commas) in the secret of `rebom.backend.rebomPropsSecretName` is then honoured; a chart value that is not empty takes precedence over it.
-- **Upgrading.** An upgrade with an old values file, or with `--reuse-values`, renders nothing new, and the rebom pod is not restarted by this value. The change comes with the rebom-backend image: from the image that has it, a variable you set on the rebom pod for one of the tools (a Go or .NET run time setting, `TZ`, a locale variable other than `LANG` and `LC_ALL`) no longer reaches the tool until its name is listed here, and a Go setting no longer reaches the enrichment run at all. `REARM_` variables and a rearm configuration file in the home directory are no longer read by the CLI, and that cannot be turned back. An image from before the change ignores this value and passes its whole environment to the tools.
+- **Upgrading.** An upgrade with an old values file renders nothing new for this value, and the rebom pod is not restarted by this value. The change comes with the rebom-backend image: from the image that has it, a variable you set on the rebom pod for one of the tools (a Go or .NET run time setting, `TZ`, a locale variable other than `LANG` and `LC_ALL`) no longer reaches the tool until its name is listed here, and a Go setting no longer reaches the enrichment run at all. `REARM_` variables and a rearm configuration file in the home directory are no longer read by the CLI, and that cannot be turned back. An image from before the change ignores this value and passes its whole environment to the tools.
 
 Check a running install:
 
@@ -277,7 +292,7 @@ kubectl -n <ns> logs deploy/<r>-rebom-backend | grep 'child environment passthro
 
 ## Internal Dependency-Track
 
-The chart can run Dependency-Track 5 (the API server only: no frontend, no ingress) next to ReARM, with its own PostgreSQL, reachable only by the ReARM backend. It is off by default: an installation that does not enable an instance renders exactly what it rendered before, and external Dependency-Track integrations are not affected either way. Templates: `templates/dependency-track.yaml`, `templates/dependency-track-secrets.yaml`, helpers in `templates/_dependency-track.tpl`; values: the `dependencyTrack` block of `values.yaml`.
+The chart can run Dependency-Track 5 (the API server only: no frontend, no ingress) next to ReARM, with its own PostgreSQL, reachable only by the ReARM backend. It is off by default: an installation that does not enable an instance renders no Dependency-Track resource, and external Dependency-Track integrations are not affected either way. Templates: `templates/dependency-track.yaml`, `templates/dependency-track-secrets.yaml`, helpers in `templates/_dependency-track.tpl`; values: the `dependencyTrack` block of `values.yaml`.
 
 **Before you enable one.** The ReARM backend takes over Dependency-Track's default admin account of an instance within about a minute of the instance answering: it replaces the password with a random one that it does not keep, creates its own API key, and refuses to use an instance that is not new. Until it has done so, the instance accepts the default admin account. That is the first minutes of every new instance, and for as long as the backend is not running or is a version older than the one this chart installs. Only the instance's NetworkPolicy protects it then, and a NetworkPolicy does not shut out the node the pod runs on or hostNetwork pods on that node. Do not enable an instance on a cluster whose CNI does not enforce NetworkPolicy. Once the instance is ready, organizations that have no external Dependency-Track integration use the instance named `default`; see the [Dependency-Track page](https://docs.rearmhq.com/integrations/dtrack#internal-dependency-track) of the documentation.
 
@@ -411,7 +426,7 @@ If a proxy is to filter host names, three settings belong together: a rule for t
 
 **Upgrading, disabling, resetting.**
 
-- An upgrade that does not enable an instance changes nothing.
+- An upgrade that does not enable an instance renders no Dependency-Track resource.
 - Enabling an instance on an existing release adds the resources above and rolls the backend once (its environment changes).
 - **Helm 4 and an instance created by an upgrade.** With Helm 4 (server-side apply; Helm 3 is not affected), when an upgrade creates the instance (enabled on an existing release, or enabled again after being disabled), Helm records its resources under an update instead of an apply. Every later upgrade that changes one of their fields then fails with `conflict occurred while applying object ... conflict with "helm"` until that field has been applied once with `--force-conflicts`. In practice: the next upgrade to a new chart version fails once (the chart and version labels of every instance resource change), and so does the first change of each `dependencyTrack` value (`apiServer.resources`, say). Run the failed upgrade again with `helm upgrade --force-conflicts ...`; a field applied that way changes cleanly afterwards. An upgrade that changes nothing of the instance passes, and an install that enables the instance from the start is not affected. A deploy tool that neither passes `--force-conflicts` nor retries stops at the failed upgrade until one forced deploy is made.
 - Disabling an instance, or uninstalling, deletes its workloads, Services, policies and file storage claim. Its database volume claim `postgres-data-<r>-dtrack-<n>-postgres-0` stays, and in `generated` mode so do both Secrets: enabling the instance again finds the same database with the same credentials.
