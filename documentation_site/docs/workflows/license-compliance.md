@@ -66,11 +66,9 @@ Enter Java-compatible regex patterns. A pattern is compared with the [PURL](http
 
 A few characters must be written differently in a pattern than ReARM shows them in the findings. A pattern with the wrong form is saved without an error and ignores nothing.
 
-| ReARM shows | Write in the pattern | The findings show | A pattern that matches |
-|---|---|---|---|
-| `%40` | `@` | `pkg:npm/%40acme/widget@1.0.0` | `pkg:npm/@acme/widget@1\.0\.0` |
-| `:` in a version | `%3A` | `pkg:deb/debian/zlib@1:1.2.13.dfsg-1?distro=debian-12` | `pkg:deb/debian/zlib@1%3A1\.2\.13\.dfsg-1.*` |
-| `+` in a name or version | `%2B` | `pkg:deb/debian/glibc@2.36-9+deb12u14?distro=debian-12` | `pkg:deb/debian/glibc@2\.36-9%2Bdeb12u14.*` |
+- **Write `@` where ReARM shows `%40`.** The findings show `pkg:npm/%40acme/widget@1.0.0`, and the pattern is `pkg:npm/@acme/widget@1\.0\.0`.
+- **Write `%3A` where ReARM shows `:` in a version.** The findings show `pkg:deb/debian/zlib@1:1.2.13.dfsg-1?distro=debian-12`, and the pattern is `pkg:deb/debian/zlib@1%3A1\.2\.13\.dfsg-1.*`.
+- **Write `%2B` where ReARM shows `+` in a name or version.** The findings show `pkg:deb/debian/glibc@2.36-9+deb12u14?distro=debian-12`, and the pattern is `pkg:deb/debian/glibc@2\.36-9%2Bdeb12u14.*`.
 
 Other special characters can be encoded in the same way. If the exact version does not matter, end the pattern with `@.*` instead of writing the version. The `.*` at the end of the last two patterns covers the part after `?`.
 
