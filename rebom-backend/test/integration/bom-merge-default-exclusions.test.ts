@@ -124,7 +124,8 @@ describe('default merge: dev tools, excluded scope, personal data, paths and cre
     }
 
     it('T8: the default merge of the web input', async () => {
-        const bom = await merge([await upload(fixture('glucoview-web.input.cdx.json'))]);
+        const uploaded = await upload(fixture('glucoview-web.input.cdx.json'));
+        const bom = await merge([uploaded]);
         const components = allComponents(bom.components);
 
         // B6, B10
@@ -165,14 +166,16 @@ describe('default merge: dev tools, excluded scope, personal data, paths and cre
 
         // the six FDAW-6 records, by rule: 12 dev-marked nodes, 2 excluded typings; personal data 18 (glob: 5 names,
         // the deprecation notice, the author edit; code-frame: 5 names, the author e-mail; @org/pkg: 5 names);
-        // local paths 3 (the three LocalNodeModulesPath values); credentials 2 (the token ResolvedUrl, the vcs URL)
+        // local paths 3 (the three LocalNodeModulesPath values); credentials 0: since FDAW-472 the ingest strip has
+        // already removed the two (the token ResolvedUrl, the vcs URL), and the upload's meta counts them
         expect(record(bom, OPTIONAL_SCOPE_DROPPED_PROPERTY)).toBeUndefined();
+        expect((await findBomObjectWithMetaById(uploaded, TEST_ORG_UUID)).meta.credentialsRemovedAtIngest).toBe(2);
         expect(Object.fromEntries(SIX_RECORDS.map(n => [n, record(bom, n)]))).toStrictEqual({
             [DEV_COMPONENTS_EXCLUDED_PROPERTY]: '12',
             [EXCLUDED_SCOPE_DROPPED_PROPERTY]: '2',
             [PERSONAL_DATA_STRIPPED_PROPERTY]: '18',
             [LOCAL_PATHS_STRIPPED_PROPERTY]: '3',
-            [CREDENTIALS_STRIPPED_PROPERTY]: '2',
+            [CREDENTIALS_STRIPPED_PROPERTY]: '0',
             [ORPHAN_COMPONENTS_LINKED_PROPERTY]: '0'
         });
         await expect(validateBom(bom)).resolves.toBeTruthy();
@@ -226,7 +229,8 @@ describe('default merge: dev tools, excluded scope, personal data, paths and cre
         });
 
         it('keepPersonalData and keepLocalPaths keep both groups, write neither record, and every S10 field loses its userinfo (F-9)', async () => {
-            const { row, bom } = await mergeRow([await upload(fixture(OPTIONAL_RUNTIME))], { keepPersonalData: true, keepLocalPaths: true });
+            const uploaded = await upload(fixture(OPTIONAL_RUNTIME));
+            const { row, bom } = await mergeRow([uploaded], { keepPersonalData: true, keepLocalPaths: true });
 
             const names = propertiesOf(bom, MAINTAINED_REF).map((p: any) => p.name);
             expect(names).toEqual(expect.arrayContaining(['cdx:npm:maintainerSet', 'cdx:npm:binPaths']));
@@ -243,7 +247,9 @@ describe('default merge: dev tools, excluded scope, personal data, paths and cre
             expect(two.supplier.url).toStrictEqual(['https://supplier.example.com/']);
             expect(bom.services.find((s: any) => s.name === 'dose-api').endpoints).toStrictEqual(['https://api.example.com/v1']);
             expect(JSON.stringify(bom)).not.toContain('fixture-token');
-            expect(Number(record(bom, CREDENTIALS_STRIPPED_PROPERTY))).toBeGreaterThanOrEqual(CREDENTIAL_FIELDS);
+            // FDAW-472: the ingest strip removes them before the merge, whatever the keep options
+            expect(Number(record(bom, CREDENTIALS_STRIPPED_PROPERTY))).toBe(0);
+            expect((await findBomObjectWithMetaById(uploaded, TEST_ORG_UUID)).meta.credentialsRemovedAtIngest).toBeGreaterThanOrEqual(CREDENTIAL_FIELDS);
 
             expect(row.meta).toMatchObject({ keepPersonalData: true, keepLocalPaths: true });
             const dto = BomMapper.toMetaDto(row);

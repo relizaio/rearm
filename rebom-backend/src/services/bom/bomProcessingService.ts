@@ -2242,8 +2242,12 @@ export const ADDRESS_PATTERN = /(?:^|(?<=[\s<(\["',;:]))[A-Za-z0-9._%+-]+@(?:[A-
  */
 export const CREDENTIAL_URL_PATTERN = /(?<![A-Za-z0-9+.-])([A-Za-z][A-Za-z0-9+.-]*):\/\/([^\/?#\s]*)/
 
-/** Schemes in which any userinfo is a credential: HTTP has no key-based login. */
-const HTTP_SCHEMES = new Set(['http', 'https', 'git+http', 'git+https'])
+/**
+ * FDAW-472 3.1: the schemes in which a user name alone (no `:`, no raw `@`) is kept, because SSH
+ * authenticates by key and the name is a fixed account name. In every other scheme any userinfo is a
+ * credential. MUST stay in sync with SSH_SCHEMES in ReARM's UrlCredentials.java.
+ */
+const SSH_SCHEMES = new Set(['ssh', 'git+ssh', 'ssh+git', 'sftp', 'scp', 'svn+ssh'])
 
 /** The three URL-valued purl qualifiers the purl specification defines. */
 const URL_PURL_QUALIFIERS = new Set(['repository_url', 'download_url', 'vcs_url'])
@@ -2254,7 +2258,7 @@ const ABSOLUTE_LOCAL_PATH = /^(?:\/|~\/|\\\\|[A-Za-z]:\\)/
 
 /**
  * The userinfo of an authority (everything before its last `@`, RFC 3986) when it is a credential:
- * a userinfo with a password (`user:pass`), any userinfo in an HTTP scheme, or a userinfo that itself
+ * a userinfo with a password (`user:pass`), any userinfo in a scheme outside SSH_SCHEMES (FDAW-472 3.1), or a userinfo that itself
  * carries a raw `@` in any scheme (malformed: RFC 3986 encodes it, so a hand-written `u:p@ss@host` or
  * `git@token@host` is read as hiding a secret). Undefined otherwise.
  */
@@ -2262,7 +2266,7 @@ function credentialUserinfo(scheme: string, authority: string): string | undefin
   const at = authority.lastIndexOf('@')
   if (at <= 0) return undefined
   const userinfo = authority.slice(0, at)
-  if (userinfo.includes(':') || userinfo.includes('@') || HTTP_SCHEMES.has(scheme.toLowerCase())) return userinfo
+  if (userinfo.includes(':') || userinfo.includes('@') || !SSH_SCHEMES.has(scheme.toLowerCase())) return userinfo
   return undefined
 }
 
@@ -2626,7 +2630,12 @@ export function stripPurlQualifierCredentials(purl: string): string {
     let decoded: string
     try { decoded = decodeURIComponent(encoded) } catch { decoded = encoded }
     const m = new RegExp(`^${CREDENTIAL_URL_PATTERN.source}`).exec(decoded)
-    if (!m || credentialUserinfo(m[1], m[2]) === undefined) return pair
+    if (!m) {
+      const next = stripSchemelessQualifier(key, encoded, decoded, pair)
+      if (next !== pair) changed = true
+      return next
+    }
+    if (credentialUserinfo(m[1], m[2]) === undefined) return pair
     const sep = /:\/\/|%3A%2F%2F/i.exec(encoded)
     if (!sep) return pair
     const authStart = sep.index + sep[0].length
@@ -2641,6 +2650,31 @@ export function stripPurlQualifierCredentials(purl: string): string {
   })
   if (!changed) return purl
   return `${head.slice(0, queryAt)}?${edited.join('&')}${subpath}`
+}
+
+/**
+ * FDAW-472 3.1 (FDAW-471): a qualifier value with no scheme, such as `user:pw@ghcr.io/ns` (the purl
+ * specification writes an oci registry that way). Its authority is the decoded value up to the first
+ * `/`, `?` or `#`; when that holds an `@` after a non-empty userinfo, the encoded value is cut from its
+ * start up to and including the last `@` (raw or `%40`) inside the encoded authority. Kept: the scp form
+ * of a `vcs_url` (`git@github.com:org/repo`: a user name with no `:` and no `@`, and a host part holding
+ * a `:`). Only for qualifier values, never for free text, where a scheme-less `a:b@c` reads as an
+ * e-mail address. MUST stay in sync with stripSchemelessQualifier in ReARM's UrlCredentials.java.
+ */
+function stripSchemelessQualifier(key: string, encoded: string, decoded: string, pair: string): string {
+  const endAt = decoded.search(/[\/?#]/)
+  const authority = endAt < 0 ? decoded : decoded.slice(0, endAt)
+  const at = authority.lastIndexOf('@')
+  if (at <= 0) return pair
+  const user = authority.slice(0, at)
+  const host = authority.slice(at + 1)
+  if (key.toLowerCase() === 'vcs_url' && !user.includes(':') && !user.includes('@') && host.includes(':')) return pair
+  const endMatch = /\/|%2F|\?|%3F|#|%23/i.exec(encoded)
+  const encodedEnd = endMatch ? endMatch.index : encoded.length
+  let cut = -1
+  for (const m of encoded.slice(0, encodedEnd).matchAll(/@|%40/gi)) cut = m.index! + m[0].length
+  if (cut < 0) return pair
+  return `${key}=${encoded.slice(cut)}`
 }
 
 export type PurlCredentialResult = {
@@ -2693,6 +2727,23 @@ export function stripPurlCredentials(bom: any): PurlCredentialResult {
   if (renamed.size) out = renameReferences(out, renamed)
   logger.info(`Purl credential strip: ${credentials} nodes lost a credential userinfo from a URL qualifier`)
   return { bom: out, credentials }
+}
+
+export type IngestStripResult = {
+  bom: any,
+  removed: number
+}
+
+/**
+ * FDAW-472 3.2.2: the credential strip of every ingest path (CycloneDX and SPDX uploads, both
+ * reprocess functions, both probes): stripPurlCredentials, then S10 over the URL fields
+ * (stripPersonalDataAndLocalPaths with personal data and local paths off: only S10 runs). `removed`
+ * is the sum of both credential counts. Pure: the input itself when nothing changed.
+ */
+export function stripCredentialsForIngest(bom: any): IngestStripResult {
+  const purls = stripPurlCredentials(bom)
+  const fields = stripPersonalDataAndLocalPaths(purls.bom, { personalData: false, localPaths: false })
+  return { bom: fields.bom, removed: purls.credentials + fields.credentials }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -3096,7 +3147,9 @@ export function establishPurl(origPurl: string | undefined, rebomOverride: Rebom
       );
     }
   }
-  return purlStr || ''
+  // FDAW-472 3.2.2 (F-9): the stored root and the read override never carry a qualifier credential,
+  // also when the purl is built from the original purl's qualifiers.
+  return stripPurlQualifierCredentials(purlStr || '')
 }
 
 /**
@@ -4086,7 +4139,9 @@ export async function computeBomDigestOnly(format: string, bom: any): Promise<st
     }
     cdxBom = result.convertedBom;
   }
-  return computeBomDigest(cdxBom);
+  // FDAW-472 3.2.2: the ingest strip first (on the CycloneDX document; for SPDX, the converted one).
+  // This probe still runs no processBomObj, so its digest can differ from the ingest digest.
+  return computeBomDigest(stripCredentialsForIngest(cdxBom).bom);
 }
 
 export interface EnrichedBomProbeResult {
@@ -4103,6 +4158,8 @@ export async function computeEnrichedBomContent(format: string, bom: any, org: s
     }
     cdxBom = convResult.convertedBom;
   }
+  // FDAW-472 3.2.2: the ingest strip first, so BEAR never sees a credential and the result holds none.
+  cdxBom = stripCredentialsForIngest(cdxBom).bom;
   const credentials = await getBearCredentials(org);
   if (!credentials) {
     return { status: EnrichmentStatus.SKIPPED };
@@ -4647,6 +4704,9 @@ export async function reprocessCycloneDxBom(bomRecord: BomRecord): Promise<any |
       rawBom = stripped.bom;
     }
 
+    // FDAW-472 3.2.2: the raw copy keeps the upload's credentials; the rebuilt copy does not.
+    rawBom = stripCredentialsForIngest(rawBom).bom;
+
     // Re-augment the BOM with component context
     const rebomOptions = bomRecord.meta;
     const augmentedBom = augmentBomForStorage(rawBom, rebomOptions, new Date());
@@ -4667,7 +4727,7 @@ export async function reprocessCycloneDxBom(bomRecord: BomRecord): Promise<any |
  * Reprocesses an SPDX-sourced BOM from its raw SPDX artifact.
  * Fetches raw SPDX, re-converts to CycloneDX, returns BOM ready for enrichment.
  */
-async function reprocessSpdxBom(bomRecord: BomRecord, spdxUuid: string, org: string): Promise<any | null> {
+export async function reprocessSpdxBom(bomRecord: BomRecord, spdxUuid: string, org: string): Promise<any | null> {
   try {
     logger.debug({ spdxUuid, bomUuid: bomRecord.uuid }, 'Fetching raw SPDX BOM for reprocessing');
     
@@ -4693,7 +4753,8 @@ async function reprocessSpdxBom(bomRecord: BomRecord, spdxUuid: string, org: str
     }
     
     logger.debug({ bomUuid: bomRecord.uuid }, 'SPDX BOM reprocessed (converted to CycloneDX)');
-    return conversionResult.convertedBom;
+    // FDAW-472 3.2.2: the retained SPDX file keeps the upload's credentials; the rebuilt copy does not.
+    return stripCredentialsForIngest(conversionResult.convertedBom).bom;
     
   } catch (error) {
     logger.error({ 
