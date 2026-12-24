@@ -24,6 +24,7 @@ function mountFooter () {
         bulkSelector: ref({ form: 'FILTER' }),
         bulkSelectorCount: ref(null),
         bulkCollected: ref({ ids: [] as string[] }),
+        bulkForecast: ref({ write: 0, skipAttested: 0, failDated: 0, skipHeld: 0, skipHeldWithdrawn: 0, revived: 0, revivedHeld: 0 }),
         bulkModalOpen: ref(true),
         bulkHashesDone: ref(false),
         collectBulkTargets: vi.fn(),
@@ -86,6 +87,7 @@ describe('the bulk footer shows exactly the current stage and tab buttons (FDAW-
         ctx.bulkTab.value = 'support'
         ctx.bulkSelector.value = { form: 'EXPLICIT' }
         ctx.bulkCollected.value = { ids: ['a', 'b'] }
+        ctx.bulkForecast.value = { ...ctx.bulkForecast.value, write: 2 }
         ctx.bulkStage.value = 'confirm'
         await nextTick()
         expect(buttons(w)).toEqual(['Cancel', 'Back', 'Attest 2 components'])
@@ -110,10 +112,12 @@ describe('the bulk footer shows exactly the current stage and tab buttons (FDAW-
         ctx.bulkTab.value = 'support'
         ctx.bulkSelector.value = { form: 'EXPLICIT' }
         ctx.bulkCollected.value = { ids: [] }
+        ctx.bulkForecast.value = { ...ctx.bulkForecast.value, write: 0 }
         await nextTick()
         expect(buttons(w)).toEqual(['Cancel', 'Back', 'Attest components'])
         expect(disabled('bulk-confirm')).toBe(true)
         ctx.bulkCollected.value = { ids: ['a'] }
+        ctx.bulkForecast.value = { ...ctx.bulkForecast.value, write: 1 }
         await nextTick()
         expect(buttons(w)).toEqual(['Cancel', 'Back', 'Attest 1 component'])
         expect(disabled('bulk-confirm')).toBe(false)
@@ -130,6 +134,44 @@ describe('the bulk footer shows exactly the current stage and tab buttons (FDAW-
         ctx.bulkSelectorCount.value = { matched: 3, overCap: false } as any
         await nextTick()
         expect(buttons(w)).toEqual(['Cancel', 'Back', 'Apply to 3 components'])
+        w.unmount()
+    })
+})
+
+// FDAW-489 4.4 items 8-10: the EXPLICIT support confirm button counts what the forecast writes, not every walked id,
+// and cannot be pressed when the forecast writes nothing.
+describe('the attest button counts the forecast writes (FDAW-489 D)', () => {
+    const TWELVE = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l']
+    async function explicitConfirm (write: number) {
+        const { w, ctx } = mountFooter()
+        ctx.bulkTab.value = 'support'
+        ctx.bulkSelector.value = { form: 'EXPLICIT' }
+        ctx.bulkCollected.value = { ids: TWELVE }
+        ctx.bulkForecast.value = { ...ctx.bulkForecast.value, write }
+        ctx.bulkStage.value = 'confirm'
+        await nextTick()
+        const disabled = w.find('[data-testid="bulk-confirm"]').attributes('disabled') !== undefined
+        return { w, label: w.find('[data-testid="bulk-confirm"]').text().replace(/\s+/g, ' ').trim(), disabled }
+    }
+
+    it('12 walked ids, 8 writes: "Attest 8 components", enabled', async () => {
+        const { w, label, disabled } = await explicitConfirm(8)
+        expect(label).toBe('Attest 8 components')
+        expect(disabled).toBe(false)
+        w.unmount()
+    })
+
+    it('12 walked ids, 0 writes: "Attest components", disabled', async () => {
+        const { w, label, disabled } = await explicitConfirm(0)
+        expect(label).toBe('Attest components')
+        expect(disabled).toBe(true)
+        w.unmount()
+    })
+
+    it('12 walked ids, 1 write: "Attest 1 component", enabled', async () => {
+        const { w, label, disabled } = await explicitConfirm(1)
+        expect(label).toBe('Attest 1 component')
+        expect(disabled).toBe(false)
         w.unmount()
     })
 })

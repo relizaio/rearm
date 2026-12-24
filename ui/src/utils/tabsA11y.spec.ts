@@ -294,6 +294,62 @@ describe('v-tabs-a11y on naive n-tabs (FDAW-410)', () => {
 
 const SRC = resolve(__dirname, '..')
 
+// FDAW-489 E (FDAW-445), 4.5 items 12-14: after an arrow, Home or End moves focus, the focused tab is scrolled into
+// view with 'nearest' on both axes, once and after it has focus; Enter and Space scroll nothing; a DOM without
+// scrollIntoView still moves focus.
+describe('v-tabs-a11y scrolls the tab a key focuses into view (FDAW-445)', () => {
+    /** Gives each tab its own scrollIntoView spy that records the element holding focus when it is called. */
+    function spyScroll (tabs: HTMLElement[]) {
+        const focusedAtCall: Array<Element | null> = []
+        const spies = tabs.map(t => {
+            const spy = vi.fn(() => { focusedAtCall.push(document.activeElement) })
+            Object.defineProperty(t, 'scrollIntoView', { configurable: true, value: spy })
+            return spy
+        })
+        return { spies, focusedAtCall }
+    }
+
+    it.each([
+        ['ArrowRight', 0, 1],
+        ['ArrowLeft', 0, 3],
+        ['Home', 2, 0],
+        ['End', 0, 3],
+    ] as const)('%s scrolls the tab that received focus, once, after it received focus', async (key, from, to) => {
+        mountStrip()
+        await settle()
+        const tabs = tabsOf(root('outer'))
+        tabs[from].focus()
+        const { spies, focusedAtCall } = spyScroll(tabs)
+        press(tabs[from], key)
+        expect(document.activeElement).toBe(tabs[to])
+        expect(spies[to]).toHaveBeenCalledTimes(1)
+        expect(spies[to]).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' })
+        expect(focusedAtCall).toEqual([tabs[to]])
+        spies.forEach((s, i) => { if (i !== to) expect(s, 'tab ' + i).not.toHaveBeenCalled() })
+    })
+
+    it.each(['Enter', ' '])('%j scrolls nothing', async (key) => {
+        mountStrip()
+        await settle()
+        const tabs = tabsOf(root('outer'))
+        tabs[1].focus()
+        const { spies } = spyScroll(tabs)
+        expect(press(tabs[1], key).defaultPrevented).toBe(true)
+        await settle()
+        spies.forEach((s, i) => expect(s, 'tab ' + i).not.toHaveBeenCalled())
+    })
+
+    it('without scrollIntoView on the tabs, ArrowRight still moves focus and throws nothing', async () => {
+        mountStrip()
+        await settle()
+        const tabs = tabsOf(root('outer'))
+        for (const t of tabs) Object.defineProperty(t, 'scrollIntoView', { configurable: true, value: undefined })
+        tabs[0].focus()
+        expect(() => press(tabs[0], 'ArrowRight')).not.toThrow()
+        expect(document.activeElement).toBe(tabs[1])
+    })
+})
+
 function vueFiles (dir: string): string[] {
     return readdirSync(dir).flatMap((name) => {
         const p = join(dir, name)

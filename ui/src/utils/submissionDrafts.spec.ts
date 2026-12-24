@@ -7,6 +7,7 @@ vi.mock('./fetchClient', () => ({ fetchWithAuth: vi.fn(), fetchArrayBufferWithAu
 import * as D from './submissionDrafts'
 import { expectSwept } from './__fixtures__/fdaSweep'
 import { submissionDateText } from './submissions'
+import { bulkDialogTitle } from './bulkSelectorForm'
 
 const U1 = '11111111-1111-4111-8111-111111111111'
 const HOSTILE = '<img src=x onerror="window.__hit=1"><b>b</b>'
@@ -287,7 +288,7 @@ describe('FDAW-16 row 13: readinessRows and the readiness terms of draftButtons'
     const T9 = 'Readiness was not checked for this build; rebuild the draft'
     const T15 = 'Return the draft to editing, fix the must-fix items and rebuild'
     const T16R = 'Readiness was not checked for this build; return the draft to editing and rebuild it'
-    const ORG_SENTENCE = 'Add suppliers changes organization-wide data and needs organization write access, which an'
+    const ORG_SENTENCE = 'Assign suppliers changes organization-wide data and needs organization write access, which an'
         + ' organization administrator grants in Organization Settings > Users'
     const row = (rule: string, severity: string, outcome: string, count: number, text: string, verb: string | null) =>
         ({ rule, severity, outcome, count, justified: null, text, verb })
@@ -301,7 +302,7 @@ describe('FDAW-16 row 13: readinessRows and the readiness terms of draftButtons'
 
     it('readinessRows: an organization-wide verb by the two facts', () => {
         expect(one(SUPPLIER, { writable: true, canWriteOrg: false })).toEqual({ rule: 'SBOM_SUPPLIER', text: 'Supplier name: 5 of 10 not met',
-            tag: 'Must fix', count: 5, verb: 'ADD_SUPPLIERS', verbLabel: 'Add suppliers', verbDisabled: true, sentence: ORG_SENTENCE, items: [], itemsTruncated: false,
+            tag: 'Must fix', count: 5, verb: 'ADD_SUPPLIERS', verbLabel: 'Assign suppliers', verbDisabled: true, sentence: ORG_SENTENCE, items: [], itemsTruncated: false,
             itemKeys: [], itemKeysTruncated: false, review: null, noSource: null }) // FDAW-173: the verb button, no link
         const writer = one(SUPPLIER, { writable: true, canWriteOrg: true })
         expect([writer.verb, writer.verbDisabled, writer.sentence]).toEqual(['ADD_SUPPLIERS', false, null])
@@ -317,7 +318,7 @@ describe('FDAW-16 row 13: readinessRows and the readiness terms of draftButtons'
         expect([m.verb, m.verbLabel, m.tag]).toEqual([null, null, 'Must fix'])
         expect(one(DEVICE, { writable: true, canWriteOrg: true }).tag).toBe('Review')
         // the verbs and their labels of 3.8, and the three organization-wide ones
-        expect(D.READINESS_VERB_LABELS).toEqual({ ADD_SUPPLIERS: 'Add suppliers', ASSESS_SUPPORT: 'Assess support',
+        expect(D.READINESS_VERB_LABELS).toEqual({ ADD_SUPPLIERS: 'Assign suppliers', ASSESS_SUPPORT: 'Assess support',
             DESCRIBE_VENDORED: 'Describe vendored code', JUSTIFY_HASHES: 'Justify missing hashes', EDIT_COVER_SUMMARY: 'Edit cover summary',
             ASSESS_FINDINGS: 'Assess findings', CONFIRM_ORG_ASSESSMENTS: 'Confirm for this release' }) // FDAW-165 3.9
         expect(D.ORG_WIDE_VERBS).toEqual(['ADD_SUPPLIERS', 'ASSESS_SUPPORT', 'DESCRIBE_VENDORED'])
@@ -368,6 +369,15 @@ describe('FDAW-16 row 13: readinessRows and the readiness terms of draftButtons'
         expect(b({ ...withRows(SUPPLIER), changesSinceBuild: CHANGED }, { secondConfirmer: false })).toBe('on on - - off(' + T16 + ')')
         expect(b({ ...withRows(SUPPLIER), changesSinceBuild: CHANGED }, { secondConfirmer: true })).toBe('on on off(' + T16 + ') - -')
         expect(b(draft({ readiness: null, job: { state: 'NONE' }, build: null }), { secondConfirmer: false })).toBe('on on - - off(' + T16 + ')')
+    })
+})
+
+describe('FDAW-489 C: one action, one name', () => {
+    it('the ADD_SUPPLIERS readiness verb reads as the title of the bulk dialog half it opens', () => {
+        expect(D.READINESS_VERB_LABELS.ADD_SUPPLIERS).toBe(bulkDialogTitle('supplier'))
+        expect(D.READINESS_VERB_LABELS.ADD_SUPPLIERS).toBe('Assign suppliers')
+        expect(D.STALE_COUNT_NOTE).toContain('Assign suppliers counts one per component')
+        expect(D.STALE_COUNT_NOTE).not.toContain('Add suppliers')
     })
 })
 
@@ -434,7 +444,7 @@ describe('FDAW-401 moved line kinds', () => {
 
 describe('FDAW-401 count and list', () => {
     const NOTE = "The count is of changes since the build and the list is of the kinds of input that differ from it, so the two can differ. "
-        + "One input can carry several changes: Add suppliers counts one per component. "
+        + "One input can carry several changes: Assign suppliers counts one per component. "
         + "An input can also be listed without being counted, for example a variant's outbound deliverables, or findings after a catalog update."
     const OV = (n: number) => Array.from({ length: n }, (_, i) => 'overlay:pkg:npm/c' + i + '@1')
     const row = (count: number, movedLines: string[]) => draft({ changesSinceBuild: { count, fingerprintEqual: false, movedLines } })

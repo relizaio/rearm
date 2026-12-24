@@ -96,6 +96,13 @@ describe('SafetyPendingBadge (u11)', () => {
             + 'the comparison made when each level was staged.')
     })
 
+    it('FDAW-453: one pending proposal reads in the singular', async () => {
+        const w = await mounted(summary({ pending: 1, pendingDowngrade: 0, pendingUncomparable: 0, pendingAwaitingSbom: 0 }))
+        expect(w.find('[data-testid="safety-pending-tooltip"]').text()).toBe('1 pending proposal uploaded to this release: '
+            + '0 lower than the current level, 0 not comparable, 0 waiting for the SBOM to finish processing. Counts use '
+            + 'the comparison made when each level was staged.')
+    })
+
     it('a refreshKey change asks again', async () => {
         const w = await mounted(summary({ pending: 2 }))
         query.mockResolvedValueOnce({ data: { getSafetyContextReleaseSummary: summary({ pending: 1 }) } })
