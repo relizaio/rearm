@@ -406,10 +406,10 @@ describe('FDAW-172 U-1: draftBlockedLine, the reason a disabled Finalize or Conf
 
 const KINDS = ['profile', 'settings', 'release', 'artifact', 'parent', 'inbound', 'outbound', 'prose', 'narrative', 'displayed', 'doclevel',
     'device', 'support', 'overlay', 'justifications', 'merge', 'documents', 'disclosure', 'preview', 'registryHashOrg', 'registryHash',
-    'assessments', 'analysis', 'safety'] // FDAW-228: safety
+    'assessments', 'analysis', 'safety', 'safetyClass'] // FDAW-228: safety; FDAW-456: safetyClass
 
 describe('FDAW-401 moved line kinds', () => {
-    it('(a) the table is the 24 kinds, in order', () => {
+    it('(a) the table is the 25 kinds, in order', () => {
         expect(D.MOVED_LINE_LABELS.map(([p]) => p)).toEqual(KINDS)
     })
     it('(b) each new kind alone gives its label', () => {
@@ -420,6 +420,8 @@ describe('FDAW-401 moved line kinds', () => {
             ['assessments:' + U1, 'findings or finding assessments changed'],
             ['analysis:' + U1, 'vulnerability scan state of a release changed'],
             ['safety:x', 'safety levels or the safety impact report changed'],
+            // FDAW-456 4.3 item 14: the manufacturer safety class line
+            ['safetyClass:' + U1, 'manufacturer safety class changed'],
         ]
         for (const [line, label] of cases) expect(D.movedLineLabels([line])).toEqual([label])
     })
