@@ -242,6 +242,13 @@ export type RebomOptions = {
     // the re-key (ADR-9). Absent or empty: nothing is filled. Derived by ReARM at generation time:
     // not part of the options ReARM matches stored merges on, not stored.
     attachedRootIds?: string[] | null,
+    // Merge only (FDAW-510 3.3): for an input id whose lineage other releases of the organization hold
+    // too, the upload context this release would have sent (name, group, version, belongsTo, hash,
+    // purl, supplierName); the input's root is re-derived for it from the row's raw copy when it
+    // differs from the row's stored context (holderContextRebind). Derived by ReARM at generation
+    // time: not part of the options ReARM matches stored merges on, never stored (addCycloneDxBom
+    // deletes it for every origin).
+    inputContexts?: InputContext[] | null,
     // Store-side, merge rows only (SCORE-69 ADR-3): written by rebom at the merge from the inputs it
     // was handed, never from a request (the GraphQL input does not declare them, and the store deletes
     // both for every origin but MERGE). nestedProductSerials: the recorded serials (meta.serialNumber)
@@ -271,6 +278,12 @@ export type RebomOptions = {
     // last COMPLETED entry; a FAILED run appends an entry and moves nothing.
     // Retention reads it to know which superseded tags are safe to remove.
     enrichments?: EnrichmentRun[]
+}
+
+/** One entry of the merge-only RebomOptions.inputContexts (FDAW-510 3.3): an input id of the merge and the upload context of the merging release for it. */
+export type InputContext = {
+    id: string,
+    context: RebomOptions
 }
 
 export type BomSearch = {

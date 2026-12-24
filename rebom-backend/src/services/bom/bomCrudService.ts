@@ -19,9 +19,10 @@ export async function findBomObjectById(id: string, org: string): Promise<Object
 /**
  * findBomObjectById with the row's meta beside the document (SCORE-69 ADR-2): the merge reads a
  * row's kind (mod, rootComponentMergeMode), its recorded serial and its merge records from the meta
- * rebom stored, never from the document. `bom` is exactly what findBomObjectById returns.
+ * rebom stored, never from the document. `bom` is exactly what findBomObjectById returns. `row` is the
+ * row itself, for the merge's holder-context rebind (FDAW-510 3.4); other callers ignore it.
  */
-export async function findBomObjectWithMetaById(id: string, org: string): Promise<{ bom: any, meta: RebomOptions }> {
+export async function findBomObjectWithMetaById(id: string, org: string): Promise<{ bom: any, meta: RebomOptions, row: BomRecord }> {
     logger.debug({ id, org }, "findBomObjectById called");
     
     // Try to find by UUID first
@@ -69,7 +70,7 @@ export async function findBomObjectWithMetaById(id: string, org: string): Promis
     // Rows stored before SCORE-30 carry no supplier or hash on their root: filled from the
     // attachment facts stored with the row, as an upload today is (ADR-4). A no-op on a row
     // that has them.
-    return { bom: fillRootFromRecordMeta(repaired, bomRecord.meta), meta: bomRecord.meta };
+    return { bom: fillRootFromRecordMeta(repaired, bomRecord.meta), meta: bomRecord.meta, row: bomRecord };
 }
 
 /**

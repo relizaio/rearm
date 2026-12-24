@@ -389,6 +389,8 @@ async function addCycloneDxBom(bomInput: BomInput, origin: BomOrigin, lineagePol
     delete rebomOptions.listedRootKeys;
     delete rebomOptions.removedComponents;
   }
+  // FDAW-510 3.3: a merge input, never stored, by any origin (the merge row's meta must not hold contexts).
+  delete rebomOptions.inputContexts;
 
   // Step 2: Strip, process, validate, augment and digest (FDAW-472 3.2.2: one function, the one the
   // sweep computes its digest with). Fills serialNumber, bomVersion and processedSerialNumber.

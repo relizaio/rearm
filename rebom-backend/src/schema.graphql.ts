@@ -729,7 +729,19 @@ input RebomOptions {
     # release's declared licence (releaseNode) where the upload wrote none; every other node is left
     # as the merge made it. Absent or empty: nothing is filled. Not stored. (SCORE-63)
     attachedRootIds: [ID!]
+    # Merge only (FDAW-510): for an input id whose lineage other releases of the organization hold too,
+    # the upload context this release would have sent for it (name, group, version, belongsTo, hash,
+    # purl, supplierName). When it differs from the row's stored context the input's root is
+    # re-derived for this release from the row's raw copy before any merge pass. Not stored.
+    inputContexts: [InputContext]
     bomVersion: String  # Rearm-managed version for SPDX (1, 2, 3...)
+  }
+
+  # One entry of RebomOptions.inputContexts: an input id of the merge and the merging release's upload
+  # context for it (FDAW-510).
+  input InputContext {
+    id: ID!
+    context: RebomOptions!
   }
 
   # The release a merged root describes. supplierName: the organization's name. hashes: the digest
