@@ -30,6 +30,7 @@ import {
     countOf
 } from '../../src/services/bom/bomProcessingService';
 import { TEST_ORG_UUID, createTestRebomOptions, generateSerialNumber } from '../helpers';
+import { findBomObjectWithMetaById } from '../../src/services/bom/bomCrudService';
 
 /**
  * FDAW-6 T10, T11 (architecture 3.4): components without a purl stay in the merged graph, keyless
@@ -100,7 +101,8 @@ describe('default merge keeps keyless components in the graph (FDAW-6 T10, T11)'
     }
 
     it('T10: the api input alone: keyless nodes stay and are in the graph, the strip reaches the apk publisher and the service', async () => {
-        const { bom } = await merge([await upload(fixture('glucoview-api.input.cdx.json'))], { name: 'glucoview-api-release' });
+        const uploaded = await upload(fixture('glucoview-api.input.cdx.json'));
+        const { bom } = await merge([uploaded], { name: 'glucoview-api-release' });
         const top = bom.components;
         const refs = top.map((c: any) => c['bom-ref']);
         const dependsOn: string[] = rootEntry(bom).dependsOn;
@@ -135,17 +137,19 @@ describe('default merge keeps keyless components in the graph (FDAW-6 T10, T11)'
         // the six FDAW-6 records, by rule: orphans 13 (the 10 PyPI nodes, libdosecalc, dosetables, musl: the input
         // has no dependencies section; the uploaded root is linked by linkUnfoldedRoots, not counted);
         // personal data 22 (the musl publisher edit, the provider contact e-mail and phone, 19 author
-        // names carrying an address); local paths 1 (the file: reference); credentials 1 (the endpoint)
+        // names carrying an address); local paths 1 (the file: reference); credentials 0: since FDAW-472 the ingest
+        // strip has already removed the one (the endpoint), and the upload's meta counts it
         expect(record(bom, OPTIONAL_SCOPE_DROPPED_PROPERTY)).toBeUndefined();
         expect(Object.fromEntries(SIX_RECORDS.map(n => [n, record(bom, n)]))).toStrictEqual({
             [DEV_COMPONENTS_EXCLUDED_PROPERTY]: '0',
             [EXCLUDED_SCOPE_DROPPED_PROPERTY]: '0',
             [PERSONAL_DATA_STRIPPED_PROPERTY]: '22',
             [LOCAL_PATHS_STRIPPED_PROPERTY]: '1',
-            [CREDENTIALS_STRIPPED_PROPERTY]: '1',
+            [CREDENTIALS_STRIPPED_PROPERTY]: '0',
             [ORPHAN_COMPONENTS_LINKED_PROPERTY]: '13'
         });
         expect(record(bom, DANGLING_REFS_DROPPED_PROPERTY) ?? '0').toBe('0');
+        expect((await findBomObjectWithMetaById(uploaded, TEST_ORG_UUID)).meta.credentialsRemovedAtIngest).toBe(1);
 
         const report = JSON.parse(await scoreBom(JSON.stringify(bom), ['fda']));
         const noOrphans = report.structure.checks.find((c: any) => c.id === 'structure.no-orphans');
