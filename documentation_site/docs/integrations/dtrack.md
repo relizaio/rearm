@@ -95,7 +95,7 @@ The policy has three parts:
 - **Licenses that are not on the list**: `Ignore them` or `Report them as violations`. To enforce a policy with `Report them as violations`, at least one license must be allowed.
 
 ::: warning Enforcing a policy changes the numbers of existing releases
-License violation counts rise for every organization that uses the instance, and releases can start to fail rules that read the number of license violations. With `Report them as violations`, components without license information are reported too; if your SBOMs have little license data, that can be most components.
+License violation counts rise for every organization that uses the instance, and releases can start to fail rules that read the number of license violations. Changelogs can list the violations as newly appeared. ReARM sends no notification about them. With `Report them as violations`, components without license information are reported too; if your SBOMs have little license data, that can be most components.
 :::
 
 #### How licenses are judged
@@ -121,7 +121,7 @@ What follows from this:
 
 ::: warning No violation does not mean no denied license
 - **Several separate licenses.** If an SBOM gives a component several separate licenses instead of one expression, Dependency-Track judges only the one it picks. For example, a component with the three licenses `MIT`, `BSD-2-Clause` and `GPL-2.0-only` got no violation although `GPL-2.0-only` was denied.
-- **Components that are not checked.** ReARM does not send a component to Dependency-Track if it has neither a purl nor a CPE, or if its purl starts with `pkg:generic/` and it has no CPE. Such a component never gets a license violation, whatever its license.
+- **Components that are not checked.** ReARM does not send a component to Dependency-Track if it has neither a purl nor a CPE, or if its purl starts with `pkg:generic/` and it has no CPE. If [license enrichment](/integrations/bear) is set up, a component whose enrichment ended without a result is not sent either. Such a component never gets a license violation, whatever its license.
 :::
 
 #### Licenses without an SPDX id
@@ -158,8 +158,10 @@ ReARM applies the policy within about a minute and then has Dependency-Track che
 #### Accepting or ignoring a violation
 The policy is the same for every organization on the instance. For itself, an organization can:
 
-- **Accept a violation** with a [finding analysis](/workflows/auditing-findings#auditing-triaging-findings-creating-an-analysis) for a release, a branch, a component or the whole organization. In the state False Positive, Not Affected or Resolved the violation stays in the list of findings as closed and is no longer counted. The analysis is for one version of a package and covers its license violation whatever the license is; a new version of the package is a new violation.
-- **Ignore packages** with the [violation ignore patterns](/workflows/auditing-findings#violation-ignore-patterns) in the organization settings. A pattern is compared with the purl of the component, not with its license. An ignored violation is neither shown nor counted, from the next time ReARM reads the results from Dependency-Track.
+- **Accept a violation** with a [finding analysis](/workflows/auditing-findings#auditing-triaging-findings-creating-an-analysis) for a release, a branch, a component or product, or the whole organization. In the state False Positive, Not Affected or Resolved the violation stays in the list of findings as closed and is no longer counted. The analysis is for one version of a package and covers its license violation whatever the license is; a new version of the package is a new violation.
+- **Ignore packages** with the [violation ignore patterns](/workflows/auditing-findings#violation-ignore-patterns) in the organization settings. A pattern is compared with the purl of the component, not with its license. Write `@` where ReARM shows `%40`, and see [the other special characters](/workflows/license-compliance#special-characters-in-a-purl). An ignored violation is neither shown nor counted, from the next time ReARM reads the results from Dependency-Track. A new pattern does not remove a violation that is [kept](#after-you-save) while a policy is not applied yet; it does so once the component has been checked with the policy.
+
+Neither works for a component that has only a CPE and no purl: its violation stays and is counted, even if an analysis was saved for it.
 
 #### Organizations with an external Dependency-Track
 The license policy does not apply to them. ReARM writes no policy to an external Dependency-Track; set the policies there, as described in [License Compliance](/workflows/license-compliance#guide-to-setting-up-license-policies-in-dependency-track).

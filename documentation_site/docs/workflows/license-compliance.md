@@ -62,4 +62,16 @@ Enter Java-compatible regex patterns. A pattern is compared with the [PURL](http
 - `pkg:npm/@acme/.*` - ignore every npm package in the `@acme` scope
 - `pkg:maven/org\.example/some-lib@.*` - ignore every version of one Maven package
 
+#### Special characters in a PURL
+
+A few characters must be written differently in a pattern than ReARM shows them in the findings. A pattern with the wrong form is saved without an error and ignores nothing.
+
+| ReARM shows | Write in the pattern | The findings show | A pattern that matches |
+|---|---|---|---|
+| `%40` | `@` | `pkg:npm/%40acme/widget@1.0.0` | `pkg:npm/@acme/widget@1\.0\.0` |
+| `:` in a version | `%3A` | `pkg:deb/debian/zlib@1:1.2.13.dfsg-1?distro=debian-12` | `pkg:deb/debian/zlib@1%3A1\.2\.13\.dfsg-1.*` |
+| `+` in a name or version | `%2B` | `pkg:deb/debian/glibc@2.36-9+deb12u14?distro=debian-12` | `pkg:deb/debian/glibc@2\.36-9%2Bdeb12u14.*` |
+
+Other special characters can be encoded in the same way. If the exact version does not matter, end the pattern with `@.*` instead of writing the version. The `.*` at the end of the last two patterns covers the part after `?`.
+
 Click **Save Ignore Patterns** to apply.
