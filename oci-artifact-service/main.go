@@ -2,8 +2,10 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -17,6 +19,12 @@ import (
 )
 
 func main() {
+	addr, err := listenAddr(os.Getenv(envListenHost))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+
 	initLogger()
 	sugar := getLogger()
 	defer sugar.Sync()
@@ -28,8 +36,13 @@ func main() {
 			"env var to restrict pushes/pulls to a single registry namespace.")
 	}
 	r := newRouter()
-	sugar.Info("Server starting on port 8083")
-	if err := r.Run(":8083"); err != nil {
+	sugar.Info("Server starting on port " + listenPort)
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		sugar.Fatalw("Server stopped", "error", err)
+	}
+	sugar.Info(listeningOn(listener.Addr()))
+	if err := r.RunListener(listener); err != nil {
 		sugar.Fatalw("Server stopped", "error", err)
 	}
 }

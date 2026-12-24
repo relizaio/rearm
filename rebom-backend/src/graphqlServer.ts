@@ -114,10 +114,11 @@ export function createGraphqlServer(): ApolloServer<TeaRequestContext> {
 
 // The standalone server's JSON body parser has a fixed 50mb limit (52428800 bytes)
 // on the whole request; a larger body is answered with HTTP 413 before any resolver runs.
+// Without a host the server listens on every address (LISTEN_HOST, src/listenHost.ts).
 // The context copies exactly one thing from the request: the TEA caller header.
-export async function startGraphqlHttp(server: ApolloServer<TeaRequestContext>, port: number): Promise<{ url: string }> {
+export async function startGraphqlHttp(server: ApolloServer<TeaRequestContext>, port: number, host?: string): Promise<{ url: string }> {
     return startStandaloneServer(server, {
-        listen: { port },
+        listen: host === undefined ? { port } : { port, host },
         context: async ({ req }) => teaContextOf(req.headers),
     });
 }

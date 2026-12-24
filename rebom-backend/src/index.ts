@@ -1,4 +1,5 @@
 import { createGraphqlServer, startGraphqlHttp } from './graphqlServer';
+import { listenHostFrom, listeningOn } from './listenHost';
 import { logger } from './logger';
 import { initEncryption } from './services/encryptionService';
 import { startEnrichmentScheduler, stopEnrichmentScheduler } from './services/enrichmentScheduler';
@@ -41,7 +42,19 @@ process.on('SIGINT', () => {
   process.exit(0);
 });
 
+/** The listen host; a refused value ends the process before anything is set up. */
+function listenHostOrExit(): string | undefined {
+  try {
+    return listenHostFrom(process.env);
+  } catch (error) {
+    console.error((error as Error).message);
+    process.exit(1);
+  }
+}
+
 async function startApolloServer() {
+  const listenHost = listenHostOrExit();
+
   // Initialize encryption service (uses defaults if env vars not set)
   initEncryption();
 
@@ -56,8 +69,9 @@ async function startApolloServer() {
 
   // Start GraphQL server separately
   const server = createGraphqlServer();
-  const { url } = await startGraphqlHttp(server, 4000);
+  const { url } = await startGraphqlHttp(server, 4000, listenHost);
 
+  logger.info(listeningOn(url));
   logger.info(`🚀 GraphQL Server ready at ${url}`);
 
   // Start enrichment scheduler after server is ready
