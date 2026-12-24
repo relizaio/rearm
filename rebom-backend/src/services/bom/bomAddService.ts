@@ -12,7 +12,7 @@ import {
   validateOciPushResult,
   extractRepositoryNameFromBom
 } from '../oci';
-import { computeBomDigest, augmentBomForStorage, getInitialEnrichmentStatus, enrichBomAsync, normalizeLicensesInBom, mintProcessedSerialNumber } from './bomProcessingService';
+import { computeBomDigest, augmentBomForStorage, getInitialEnrichmentStatus, enrichBomAsync, normalizeLicensesInBom, mintProcessedSerialNumber, stripCredentialsForIngest, stripPurlQualifierCredentials } from './bomProcessingService';
 import { downgradeCycloneDxSpecIfNeeded, isProcessableCycloneDxSpec } from '../cyclonedx/cdxSpecDowngrade';
 import { REBOM_MERGE_MOD, UPLOAD_MOD, stripReleaseNodeStamps } from './releaseNodeStamp';
 import validateBom from '../../validateBom';
@@ -229,29 +229,37 @@ async function insertBomRowWithLineage(ctx: LineageContext, queryText: string, q
   });
 }
 
+/** What ingestDocumentOf and spdxIngestDocumentOf give: the stored processed document and its digest. */
+export interface IngestedDocument {
+  document: any;
+  bomDigest: string;
+  // Credential userinfos the strip removed (stripCredentialsForIngest); stored in meta as credentialsRemovedAtIngest.
+  removed: number;
+}
+
 /**
- * Adds a CycloneDX BOM to the system.
- * 
- * Flow:
- * 1. Process and validate BOM (sanitize, deduplicate, validate)
- * 2. Auto-detect existing BOM by serialNumber from BOM content
- * 3. If exists and identical content → return existing (deduplication)
- * 4. If exists and different content → UPDATE existing record
- * 5. If not exists → INSERT new record
- * 
- * @param bomInput - BOM input containing the raw BOM and metadata
- * @returns BOM record (existing or newly created)
+ * The processed CycloneDX document of an upload, as addCycloneDxBom stores it (FDAW-472 3.2.2): one
+ * function, so the credential sweep computes a digest with the very code ingest runs. In order: a
+ * deep clone of the upload; the credential strip (stripCredentialsForIngest); for a processable spec
+ * the downgrade, processBomObj and the stamp removal, for any other spec the stamp removal alone;
+ * the serialNumber check and validation; augmentation; the processed serialNumber; the digest.
+ *
+ * The strip runs before processBomObj, not after it: processBomObj de-duplicates and repairs
+ * dependencies by purl and bom-ref, so an upload with a credential and the same upload without it
+ * must reach it as the same JSON to give the same processed document and the same bomDigest.
+ *
+ * Fills `options.serialNumber`, `options.bomVersion` and, for a processable spec,
+ * `options.processedSerialNumber`; augmentation reads the component context from `options`. A
+ * caller that must not change its options passes a copy. The upload itself is never changed.
  */
-async function addCycloneDxBom(bomInput: BomInput, origin: BomOrigin, lineagePolicy: LineagePolicy): Promise<AddBomOutcome> {
-  // Step 1: Process and validate BOM
-  const rawBom = bomInput.bomInput.bom;
+export async function ingestDocumentOf(rawBom: any, options: RebomOptions, origin: BomOrigin): Promise<IngestedDocument> {
   // CycloneDX 1.7 is published upstream but no library in our stack
   // (cyclonedx-go used by rearm-cli for BEAR enrichment, cyclonedx-core-java
   // used by ReARM backend for SBOM-component parsing, cyclonedx-javascript-library
   // used here for validation) supports it yet. Deep-clone the raw BOM and
   // downgrade the clone's specVersion to 1.6 in place so all downstream sees
-  // a recognised spec. The UNDOWNGRADED document is what goes under the
-  // `<uuid>-raw` OCI key below, so once libraries catch up that copy can be
+  // a recognised spec. The UNDOWNGRADED document is what addCycloneDxBom pushes
+  // under the `<uuid>-raw` OCI key, so once libraries catch up that copy can be
   // re-augmented at the new spec.
   //
   // "raw" here means UNPROCESSED, not UNMODIFIED, and the distinction matters.
@@ -262,24 +270,28 @@ async function addCycloneDxBom(bomInput: BomInput, origin: BomOrigin, lineagePol
   // An earlier version of this comment claimed they were "stored verbatim",
   // which sent a byte-fidelity investigation looking for them here. If you need
   // the bytes as uploaded, they are retained by rearm-core and addressed by the
-  // artifact's AS_UPLOADED digest; `meta.originalFileDigest` below is the digest
-  // of THIS document, not of that file.
+  // artifact's AS_UPLOADED digest; `meta.originalFileDigest` is the digest of
+  // that raw copy, not of that file. The raw copy keeps any credential the
+  // upload carries: the strip below works on the clone only (FDAW-472 3.2.2).
   //
   // CDX 2.0+ (e.g. HBOM prototype) can't go through the 1.x processing/validation
   // stack -- store the document unprocessed and skip processing/validation. That
-  // copy is what gets stored under both keys below, so parseBom/parseHbom read the
+  // copy is what gets stored under both keys, so parseBom/parseHbom read the
   // real 2.0 content, less any reliza:export:releaseNode an upload carries (SCORE-60
-  // ADR-9 (a): only rebom's own stamp is ever stored under the processed key).
+  // ADR-9 (a): only rebom's own stamp is ever stored under the processed key) and
+  // less any credential userinfo (FDAW-472 3.2.2).
   // Re-process once the libraries support the new spec.
   const processable = isProcessableCycloneDxSpec(rawBom?.specVersion);
+  // FDAW-472 3.2.2: the strip first, on the clone, under every rule combination (S10 has no switch).
+  const stripped = stripCredentialsForIngest(structuredClone(rawBom));
   let processedBom: any;
   if (processable) {
-    const inputForProcessing = downgradeCycloneDxSpecIfNeeded(structuredClone(rawBom));
+    const inputForProcessing = downgradeCycloneDxSpecIfNeeded(stripped.bom);
     processedBom = withoutUploadedStamps(await processBomObj(inputForProcessing), origin);
   } else {
     logger.info({ specVersion: rawBom?.specVersion },
       'CycloneDX spec not supported by processing/validation stack — storing raw verbatim, skipping processing/validation/augmentation');
-    processedBom = withoutUploadedStamps(structuredClone(rawBom), origin);
+    processedBom = withoutUploadedStamps(stripped.bom, origin);
   }
 
   // serialNumber is the BOM's identity and must come from the producing tool —
@@ -297,27 +309,13 @@ async function addCycloneDxBom(bomInput: BomInput, origin: BomOrigin, lineagePol
     await validateBom(processedBom); // throws BomValidationError on failure
   }
 
-  // Step 2: Prepare metadata
-  const rebomOptions: RebomOptions = bomInput.bomInput.rebomOptions ?? {};
-  rebomOptions.serialNumber = processedBom.serialNumber;
-  rebomOptions.bomVersion = processedBom.version; // Use version from CycloneDX (set by ReARM backend)
-  // From the in-process origin, never from the request (SCORE-60 ADR-9 (b)).
-  rebomOptions.mod = origin === 'MERGE' ? REBOM_MERGE_MOD : UPLOAD_MOD;
-  // The merge row's records are rebom's, written at the merge; an upload never carries them (SCORE-69 ADR-3).
-  if (origin !== 'MERGE') {
-    delete rebomOptions.nestedProductSerials;
-    delete rebomOptions.listedRootKeys;
-    delete rebomOptions.removedComponents;
-  }
+  options.serialNumber = processedBom.serialNumber;
+  options.bomVersion = processedBom.version; // Use version from CycloneDX (set by ReARM backend)
 
-  // Step 3: Set enrichment status and optionally augment with component context
-  // Enrichment will happen asynchronously after BOM is stored
-  rebomOptions.enrichmentStatus = await getInitialEnrichmentStatus(bomInput.bomInput.org);
-  
   let finalBom = processedBom;
   if (AUGMENT_ON_STORAGE && processable) {
-    logger.debug({ serialNumber: rebomOptions.serialNumber }, "Augmenting BOM with component context before storage");
-    finalBom = augmentBomForStorage(processedBom, rebomOptions, new Date());
+    logger.debug({ serialNumber: options.serialNumber }, "Augmenting BOM with component context before storage");
+    finalBom = augmentBomForStorage(processedBom, options, new Date());
   }
 
   // Everything processable is a different document from the one uploaded by the
@@ -331,14 +329,78 @@ async function addCycloneDxBom(bomInput: BomInput, origin: BomOrigin, lineagePol
   // meta.serialNumber stays the producer's -- it is the row's identity and what
   // every lookup keys on; this records which document the row currently serves.
   // The non-processable path is left alone: that copy is the uploaded document
-  // (less any uploaded release node stamp, ADR-9 (a)), so it keeps the uploaded identity.
+  // (less any uploaded release node stamp, ADR-9 (a), and any credential), so it keeps the uploaded identity.
   if (processable) {
     finalBom = mintProcessedSerialNumber(finalBom);
-    rebomOptions.processedSerialNumber = finalBom.serialNumber;
+    options.processedSerialNumber = finalBom.serialNumber;
   }
-  
+
   // Compute digest on the final BOM (augmented or processed, depending on config)
-  rebomOptions.bomDigest = computeBomDigest(finalBom);
+  return { document: finalBom, bomDigest: computeBomDigest(finalBom), removed: stripped.removed };
+}
+
+/**
+ * The stored copy of a converted SPDX document (FDAW-472 3.2.2, F-3), first upload and update alike:
+ * the credential strip, the stamp removal, a processed serialNumber of its own and the digest. The
+ * digest, the pushed copy and the meta describe this document; the retained SPDX file is kept as
+ * uploaded. The converted document passed in is not changed.
+ */
+export function spdxIngestDocumentOf(convertedBom: any): IngestedDocument {
+  const stripped = stripCredentialsForIngest(convertedBom);
+  // Converted, therefore a distinct document from the SPDX file that was
+  // uploaded, and given its own identity for the same reason the augmented
+  // CycloneDX copy is. No source reference: the document it came from is
+  // SPDX, and BOM-Link has no form for one -- better no link than an
+  // invented one.
+  const document = mintProcessedSerialNumber(withoutUploadedStamps(stripped.bom, 'UPLOAD'), null);
+  return { document, bomDigest: computeBomDigest(document), removed: stripped.removed };
+}
+
+
+/**
+ * Adds a CycloneDX BOM to the system.
+ * 
+ * Flow:
+ * 1. Strip credentials, process and validate BOM (sanitize, deduplicate, validate): ingestDocumentOf
+ * 2. Auto-detect existing BOM by serialNumber from BOM content
+ * 3. If exists and identical content → return existing (deduplication)
+ * 4. If exists and different content → UPDATE existing record
+ * 5. If not exists → INSERT new record
+ * 
+ * @param bomInput - BOM input containing the raw BOM and metadata
+ * @returns BOM record (existing or newly created)
+ */
+async function addCycloneDxBom(bomInput: BomInput, origin: BomOrigin, lineagePolicy: LineagePolicy): Promise<AddBomOutcome> {
+  const rawBom = bomInput.bomInput.bom;
+  const processable = isProcessableCycloneDxSpec(rawBom?.specVersion);
+
+  // Step 1: Prepare the metadata the document does not decide
+  const rebomOptions: RebomOptions = bomInput.bomInput.rebomOptions ?? {};
+  // FDAW-472 3.2.2 (F-9): a credential in a URL qualifier of the caller's purl never reaches meta
+  // (establishPurl strips the purl it builds as well).
+  if (rebomOptions.purl) {
+    rebomOptions.purl = stripPurlQualifierCredentials(rebomOptions.purl);
+  }
+  // From the in-process origin, never from the request (SCORE-60 ADR-9 (b)).
+  rebomOptions.mod = origin === 'MERGE' ? REBOM_MERGE_MOD : UPLOAD_MOD;
+  // The merge row's records are rebom's, written at the merge; an upload never carries them (SCORE-69 ADR-3).
+  if (origin !== 'MERGE') {
+    delete rebomOptions.nestedProductSerials;
+    delete rebomOptions.listedRootKeys;
+    delete rebomOptions.removedComponents;
+  }
+
+  // Step 2: Strip, process, validate, augment and digest (FDAW-472 3.2.2: one function, the one the
+  // sweep computes its digest with). Fills serialNumber, bomVersion and processedSerialNumber.
+  const ingested = await ingestDocumentOf(rawBom, rebomOptions, origin);
+  const finalBom = ingested.document;
+
+  // Step 3: Set enrichment status. Enrichment will happen asynchronously after BOM is stored.
+  // Read after validation, as before the split; augmentation does not read it.
+  rebomOptions.enrichmentStatus = await getInitialEnrichmentStatus(bomInput.bomInput.org);
+  rebomOptions.bomDigest = ingested.bomDigest;
+  // FDAW-472 3.2.2: how many credential userinfos the strip removed; a count, never a value.
+  rebomOptions.credentialsRemovedAtIngest = ingested.removed;
 
   const newUuid = uuidv4();
   const rawUuid = newUuid + '-raw';
@@ -592,6 +654,10 @@ async function addSpdxBom(bomInput: BomInput, lineagePolicy: LineagePolicy): Pro
 
     const rebomOptions = SpdxService.generateRebomOptionsFromSpdx(spdxMetadata, bomVersion, existingSerialNumber);
     const mergedOptions = { ...rebomOptions, ...bomInput.bomInput.rebomOptions };
+    // FDAW-472 3.2.2 (F-9): a credential in a URL qualifier of the caller's purl never reaches meta.
+    if (mergedOptions.purl) {
+      mergedOptions.purl = stripPurlQualifierCredentials(mergedOptions.purl);
+    }
     // After the spread, so a request `mod` never wins: no merge is stored through this route
     // (SCORE-60 ADR-9 (b)).
     mergedOptions.mod = UPLOAD_MOD;
@@ -631,14 +697,13 @@ async function addSpdxBom(bomInput: BomInput, lineagePolicy: LineagePolicy): Pro
         : lineagePolicy
     };
     
-    // Converted, therefore a distinct document from the SPDX file that was
-    // uploaded, and given its own identity for the same reason the augmented
-    // CycloneDX copy is. No source reference: the document it came from is
-    // SPDX, and BOM-Link has no form for one -- better no link than an
-    // invented one.
-    const convertedBom = mintProcessedSerialNumber(withoutUploadedStamps(conversionResult.convertedBom, 'UPLOAD'), null);
-    const bomDigest = computeBomDigest(convertedBom);
-    mergedOptions.bomDigest = bomDigest;
+    // The stored copy: stripped of credentials, its stamps removed and given its own identity
+    // (spdxIngestDocumentOf, FDAW-472 3.2.2). The SPDX file pushed above stays as uploaded.
+    const ingested = spdxIngestDocumentOf(conversionResult.convertedBom);
+    const convertedBom = ingested.document;
+    mergedOptions.bomDigest = ingested.bomDigest;
+    // FDAW-472 3.2.2: a count, never a value.
+    mergedOptions.credentialsRemovedAtIngest = ingested.removed;
     // fileHash is sha256(JSON.stringify(spdxContent)) -- the parsed document, not the
     // uploaded file. Same misnomer as the CycloneDX path; see the note on the field.
     mergedOptions.originalFileDigest = fileHash;
