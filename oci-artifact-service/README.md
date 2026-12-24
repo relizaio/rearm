@@ -189,7 +189,7 @@ Store the files first, then the manifest. The service checks these things before
 - The config and the layers of an image manifest are files, not manifests: a media type of a manifest or an index is refused there.
 - Each file an image manifest names is stored in the same repository, or the answer is `blob_unknown` with the digest as `detail`, and it has the size the manifest gives.
 
-The entries of an index are not looked up. An index can name manifests that are not stored.
+The service does not look up the entries of an index. The registry may do so, and refuse an index that names a manifest it does not have: the answer is then `blob_unknown` or `registry_refused`. Store the manifests first.
 
 What to know about tags:
 
