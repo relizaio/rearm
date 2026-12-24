@@ -148,4 +148,31 @@ describe('Upgrading to the FDA premarket workflow release (FDAW-335)', () => {
         expect(bullet('Export contents')).toContain(rule)
         expect(readFileSync(resolve(DOCS, 'workflows/exporting-compliance-artifacts.md'), 'utf8')).toContain(rule)
     })
+
+    it('14. step 3 names both migrations and the two indexes with their statements (FDAW-469, design case 13)', () => {
+        const it3 = item('**Database and first start.**')
+        for (const w of ['Two database migrations', 'builds two indexes on existing tables',
+            'CREATE INDEX CONCURRENTLY IF NOT EXISTS sbom_components_org_lower_name_idx',
+            "WHERE octet_length(record_data->>'name') <= 512;",
+            'CREATE INDEX CONCURRENTLY IF NOT EXISTS submission_acts_org_kind']) expect(it3, w).toContain(w)
+        expect(section).not.toContain('changes no existing table')
+        expect(section).not.toContain('One database migration')
+    })
+
+    it('15. step 5 names the draft change and still refuses Confirm and Finalize (FDAW-469, design case 14)', () => {
+        const it5 = item('**Open package drafts.**')
+        expect(it5).toContain('ReARM changed the documents of this package kind')
+        expect(it5).toContain('refuse Confirm and Finalize')
+    })
+
+    it('16. the new step lists the other changes, between drafts and API changes, without a closed credential claim (FDAW-469, design case 15)', () => {
+        const other = item('**Other changes you may notice.**')
+        expect(section.indexOf('**Other changes you may notice.**')).toBeGreaterThan(section.indexOf('**Open package drafts.**'))
+        expect(section.indexOf('**Other changes you may notice.**')).toBeLessThan(section.indexOf('**API changes.**'))
+        for (const w of ['a new seventh and last column, contained in', 'at the top level of components',
+            'reliza:export:containmentDependsOn', 'internal/manifest.json',
+            "the release's own package URL at the root of a merged release SBOM", '(token@)', 'A value without a scheme',
+            'git@ in a git+ssh URL']) expect(other, w).toContain(w)
+        expect(section).not.toMatch(/no credentials|carries no credential|all credentials/i)
+    })
 })
