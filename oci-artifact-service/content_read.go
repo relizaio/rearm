@@ -155,8 +155,21 @@ func (a *contentAPI) fetchManifest(parent context.Context, repo, ref string) (oc
 	return desc, body, "", nil
 }
 
-// resolveManifest looks a manifest up. The code is set when the error is.
+// resolveManifest looks a manifest up and checks what the registry says about
+// it. The code is set when the error is.
 func (a *contentAPI) resolveManifest(parent context.Context, repo, ref string) (ocispec.Descriptor, apiErrorCode, error) {
+	desc, code, err := a.resolveReference(parent, repo, ref)
+	if err != nil {
+		return ocispec.Descriptor{}, code, err
+	}
+	if err := a.checkManifestDescriptor(desc); err != nil {
+		return ocispec.Descriptor{}, codeRegistryResponseInvalid, err
+	}
+	return desc, "", nil
+}
+
+// resolveReference looks a manifest up. The code is set when the error is.
+func (a *contentAPI) resolveReference(parent context.Context, repo, ref string) (ocispec.Descriptor, apiErrorCode, error) {
 	client, err := contentClient(repo)
 	if err != nil {
 		return ocispec.Descriptor{}, codeInternal, err
@@ -167,9 +180,6 @@ func (a *contentAPI) resolveManifest(parent context.Context, repo, ref string) (
 	state := stateOf(ctx)
 	if err != nil {
 		return ocispec.Descriptor{}, mapRegistryError(registryRead, nil, state, err), err
-	}
-	if err := a.checkManifestDescriptor(desc); err != nil {
-		return ocispec.Descriptor{}, codeRegistryResponseInvalid, err
 	}
 	return desc, "", nil
 }

@@ -21,7 +21,8 @@ const (
 type contentAPI struct {
 	limits        contentLimits
 	streams       slots // file transfers in work
-	manifestCalls slots // manifest reads in work
+	manifestCalls slots // manifest reads and writes in work
+	tagLocks      tagLocks
 }
 
 func newContentAPI(limits contentLimits) *contentAPI {
@@ -85,10 +86,14 @@ func (a *contentAPI) listTags(c *gin.Context) {
 // writeRegistryError answers a failed registry call. A cached client whose
 // login was denied is dropped, so that the next call builds it again.
 func (a *contentAPI) writeRegistryError(c *gin.Context, repo string, code apiErrorCode, err error) {
-	if code == codeRegistryDenied {
+	a.writeRegistryFailure(c, repo, apiFailure{code: code, err: err})
+}
+
+func (a *contentAPI) writeRegistryFailure(c *gin.Context, repo string, failure apiFailure) {
+	if failure.code == codeRegistryDenied {
 		invalidateOrasClient(repo)
 	}
-	a.writeError(c, apiFailure{code: code, err: err})
+	a.writeError(c, failure)
 }
 
 // parseContentQuery checks what the reading routes have in common: no request

@@ -43,19 +43,29 @@ func parseFileUpload(r *http.Request, maxBytes int64) (fileUpload, *apiFailure) 
 	if failure != nil {
 		return fileUpload{}, failure
 	}
-	// The server takes a request without a length for one of length zero, and
-	// gives -1 for a body in chunks.
-	size := r.ContentLength
-	if size < 0 || r.Header.Get("Content-Length") == "" {
-		return fileUpload{}, &apiFailure{code: codeLengthRequired, err: errors.New("the request states no length")}
-	}
-	if size > maxBytes {
-		return fileUpload{}, &apiFailure{code: codeTooLarge, err: fmt.Errorf("a file of %d bytes is more than allowed", size)}
+	size, failure := statedLength(r, maxBytes)
+	if failure != nil {
+		return fileUpload{}, failure
 	}
 	if size == 0 && digest != digestText(sha256.New()) {
 		return fileUpload{}, &apiFailure{code: codeDigestMismatch, err: errBodyDigest}
 	}
 	return fileUpload{repo: repo, digest: digest, size: size}, nil
+}
+
+// statedLength gives the length a request states for its body. It must state
+// one, of at most maxBytes.
+func statedLength(r *http.Request, maxBytes int64) (int64, *apiFailure) {
+	// The server takes a request without a length for one of length zero, and
+	// gives -1 for a body in chunks.
+	size := r.ContentLength
+	if size < 0 || r.Header.Get("Content-Length") == "" {
+		return 0, &apiFailure{code: codeLengthRequired, err: errors.New("the request states no length")}
+	}
+	if size > maxBytes {
+		return 0, &apiFailure{code: codeTooLarge, err: fmt.Errorf("a body of %d bytes is more than allowed", size)}
+	}
+	return size, nil
 }
 
 // storeFile answers PUT /v1/blob: it passes the request body on to the

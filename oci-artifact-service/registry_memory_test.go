@@ -18,6 +18,7 @@ import (
 	"testing"
 	"testing/iotest"
 
+	"oras.land/oras-go/v2/registry/remote/auth"
 	"oras.land/oras-go/v2/registry/remote/errcode"
 )
 
@@ -83,6 +84,9 @@ func newMemoryRegistry(t *testing.T) *memoryRegistry {
 	server := httptest.NewServer(r)
 	t.Cleanup(server.Close)
 	r.host = strings.TrimPrefix(server.URL, "http://")
+	// The client library remembers for each address whether a registry asked for a
+	// login. An earlier registry may have had the port of this one.
+	auth.DefaultCache = auth.NewCache()
 	t.Setenv("REGISTRY_HOST", r.host)
 	t.Setenv("USE_PLAIN_HTTP", "true")
 	t.Setenv("REGISTRY_USERNAME", "example-user")
