@@ -58,6 +58,8 @@ The two ingress policies of an enabled internal Dependency-Track instance (depen
 
 NetworkPolicies are enforced only by a CNI that implements them (Calico, Cilium, Antrea, kube-router as in k3s, and others). A cluster without one accepts the objects and silently ignores them, so `kubectl get networkpolicy` listing a policy proves nothing: run the checks.
 
+On some network plugins IPv6 link-local traffic (`fe80::/10`) between pods on one node passes every NetworkPolicy, ingress policies included, even where pods have IPv4 addresses only (seen on k3s with kube-router). The internal Dependency-Track pods do not listen on IPv6 by default (`dependencyTrack.ipFamily`); the other pods of this chart may.
+
 ### Egress policy of the rebom pod
 
 **What it is for.** rebom is the pod that fetches from other servers on behalf of ReARM: TEA servers and the hosts their answers point at, and the enrichment endpoint. A hostile or compromised server can answer with addresses inside your network (in a discovery answer, a redirect or an artifact link). With the policy on, the pod cannot open a connection to such an address unless you allowed it.
@@ -73,7 +75,7 @@ NetworkPolicies are enforced only by a CNI that implements them (Calico, Cilium,
 | Public IPv6 addresses, only if you add `IPv6` to `egress.public.ipFamilies` (see "IPv6" below): `2000::/3` except `2001::/32`, `2001:db8::/32`, `2002::/16`, `3fff::/20` | every port | the same |
 | What you add | what you add | `egress.extraEgress` |
 
-Everything else is refused, because it is not allowed: private ranges, carrier-grade NAT, link-local addresses (the cloud metadata address `169.254.169.254` among them), every IPv6 address by default (with IPv6 added: still unique-local `fc00::/7`, link-local `fe80::/10` and everything else outside `2000::/3`), and every other pod of the cluster, in any namespace.
+Everything else is refused, because it is not allowed: private ranges, carrier-grade NAT, link-local addresses (the cloud metadata address `169.254.169.254` among them), every IPv6 address by default (with IPv6 added: still unique-local `fc00::/7`, link-local `fe80::/10` and everything else outside `2000::/3`; but see the last point of "What it does not do"), and every other pod of the cluster, in any namespace.
 
 **What it does not do.**
 
@@ -86,6 +88,7 @@ Everything else is refused, because it is not allowed: private ranges, carrier-g
 - The node the pod runs on may stay reachable: Kubernetes lets a network plugin always allow traffic between a pod and its own node. Where the cloud metadata service is answered on the node itself, or a pod runs on the host network, a NetworkPolicy does not stand in the way.
 - A public address that forwards to an internal service is a public address to the policy: a reverse proxy, or an egress proxy the pod is configured to use (then the policy sees only the proxy).
 - A refused connection is not an error message from ReARM. It shows as a connect timeout on most CNIs (Calico, Cilium) and as an immediate "connection refused" or "host unreachable" on others (kube-router).
+- On some network plugins it is not applied to IPv6 link-local traffic (`fe80::/10`) between pods on one node, even on a cluster whose pods have IPv4 addresses only (seen on k3s with kube-router). Kubernetes does not list these addresses, so the check below does not probe them.
 
 **Before you enable it.** Add a rule to `networkPolicy.rebomBackend.egress.extraEgress` for each of these that applies to your install; without it the pod loses that connection:
 
@@ -119,10 +122,10 @@ networkPolicy:
 
 An `ipBlock` in `extraEgress` is the widest thing in the policy: every address in it becomes reachable on the ports you list, so keep it as narrow as the service it is for. For pods prefer selectors; whether an `ipBlock` matches a pod address depends on the CNI. A rule without `to` is refused by the chart.
 
-**IPv6: off until you add it, and what to list first.** With the default, `egress.public.ipFamilies: [IPv4]`, no IPv6 address is reachable from the pod, apart from DNS on port 53, the chart's two pods and your `extraEgress` rules. `[IPv4, IPv6]`, or `[IPv6]` on an IPv6-only cluster, adds public IPv6 addresses: `2000::/3`, which is all of global unicast. Before you set it:
+**IPv6: off until you add it, and what to list first.** With the default, `egress.public.ipFamilies: [IPv4]`, no IPv6 address is reachable from the pod, apart from DNS on port 53, the chart's two pods and your `extraEgress` rules (but see the last point of "What it does not do"). `[IPv4, IPv6]`, or `[IPv6]` on an IPv6-only cluster, adds public IPv6 addresses: `2000::/3`, which is all of global unicast. Before you set it:
 
 - **List your own IPv6 ranges in `egress.public.extraExcept`. This is not optional.** IPv6 has no private ranges that the chart could refuse for you. The pod, service and node ranges of a dual-stack or IPv6 cluster, and the other hosts of your network or cloud VPC, normally have global unicast addresses, inside `2000::/3`, exactly like public hosts. Whatever you do not list, rebom can reach. List every IPv6 range of the cluster (`kubectl get nodes -o jsonpath='{.items[*].spec.podCIDRs}'` and `kubectl get servicecidrs` print both families; node addresses: `kubectl get nodes -o custom-columns=NAME:.metadata.name,ADDRESSES:.status.addresses[*].address`) and every IPv6 range of your network that the internet must not reach through rebom. The check below finds a missing pod range. It cannot find a missing service, node or network range.
-- **Refused in any case**, also with IPv6 on: everything outside `2000::/3` (unique-local, link-local and IPv4-mapped addresses among them); 6to4 (`2002::/16`) and Teredo (`2001::/32`), whose addresses carry an IPv4 address; and the documentation prefixes (`2001:db8::/32`, `3fff::/20`), which are never public hosts and which example cluster configurations use for pod and service ranges.
+- **Refused in any case**, also with IPv6 on: everything outside `2000::/3` (unique-local, link-local and IPv4-mapped addresses among them; but see the last point of "What it does not do"); 6to4 (`2002::/16`) and Teredo (`2001::/32`), whose addresses carry an IPv4 address; and the documentation prefixes (`2001:db8::/32`, `3fff::/20`), which are never public hosts and which example cluster configurations use for pod and service ranges.
 - **NAT64: an IPv6 address that carries an IPv4 address.** On a network that reaches IPv4 hosts through a NAT64 translator, an address under the translator's prefix is delivered to the IPv4 address embedded in it: under a /96 prefix, `<prefix>::a00:5` is `10.0.0.5` and `<prefix>::a9fe:a9fe` is `169.254.169.254`. The packet is IPv6, so the IPv4 exceptions of this policy never see it, and whether the translator refuses private IPv4 addresses itself depends on the translator.
   - A prefix of your own, inside `2000::/3`: the public rule allows it as soon as IPv6 is on. List the refused IPv4 ranges, in their embedded form under your prefix, in `extraExcept`.
   - The well-known prefix `64:ff9b::/96` (and the local-use prefix `64:ff9b:1::/48`): outside `2000::/3`, so refused unless you open it. If rebom must reach IPv4 hosts through it, open it in `extraEgress` as an `ipBlock` with the same embedded forms as its `except`. Never open it bare: a bare `64:ff9b::/96` makes every IPv4 address reachable, the private ranges and the metadata address included.
@@ -208,7 +211,7 @@ Lines 4 and 5 print one result per address of the listener, with the address in 
 
 To see that it is this policy that filters and not another one of yours, turn it off (`helm upgrade` with `--set networkPolicy.rebomBackend.egress.enabled=false`), repeat line 5, which must now print `exit=0` for every address, and turn it on again; no pod restarts.
 
-The check probes a pod address. It says nothing about the other ranges you had to list for IPv6 (services, nodes, your network, a NAT64 prefix): for those, dial an address of each range from the rebom pod the same way (`kubectl -n <ns> exec deploy/<r>-rebom-backend -- nc -z -w 5 <address> <port>; echo exit=$?`) and expect `exit=1`.
+The check probes a pod address. It says nothing about link-local addresses, nor about the other ranges you had to list for IPv6 (services, nodes, your network, a NAT64 prefix): for the latter, dial an address of each range from the rebom pod the same way (`kubectl -n <ns> exec deploy/<r>-rebom-backend -- nc -z -w 5 <address> <port>; echo exit=$?`) and expect `exit=1`.
 
 `database exit=0` and `public exit=0` show that DNS, the database and a public address work, and that `nc` runs in the rebom container: if neither prints `exit=0`, `private exit=1` proves nothing either. `database exit=1`: see the table below. `public exit=1` is expected when the policy has no public IPv4 rule on port 443 (`public.ipFamilies` without `IPv4`, or `public.ports` without 443; the probe host has IPv4 addresses only) and on a cluster with no direct route to the internet; to tell, run the same `nc` from a plain pod (`kubectl -n <ns> run np-egress-probe-0 --rm -i --restart=Never --image=<image> -- nc -z -w 5 registry.relizahub.com 443; echo exit=$?`).
 
@@ -316,7 +319,21 @@ kubectl -n <ns> run dt-probe --rm -i --restart=Never --image=docker.io/library/b
 kubectl -n <ns> exec deploy/<r>-backend -- wget -q -O - http://<r>-dtrack-<n>-api:8080/api/version; echo " exit=$?"
 ```
 
-The first must print `exit=1` (a plain pod is refused) and the second a version and `exit=0` (the backend is admitted, so the refusal is the policy's). `exit=0` for the first means the policy is not enforced.
+The first must print `exit=1` (a plain pod is refused) and the second a version and `exit=0` (the backend is admitted, so the refusal is the policy's). `exit=0` for the first means the policy is not enforced. Both commands dial the Service, an address Kubernetes knows: they say nothing about link-local addresses. What the API server listens on is shown by
+
+```bash
+kubectl -n <ns> exec deploy/<r>-dtrack-<n>-api -- netstat -ltn
+```
+
+With `ipFamily: IPv4` it must list `0.0.0.0:8080` and `0.0.0.0:9000`. A line with `:::8080` or `:::9000` means the API server also listens on IPv6.
+
+*IPv4 only.* By default (`dependencyTrack.ipFamily: IPv4`) the API server and the database of every instance listen on IPv4 addresses only, and the API server connects out over IPv4 only.
+
+- *Why.* Every pod has an IPv6 link-local address that Kubernetes does not list, and on some network plugins traffic between such addresses of pods on one node passes every NetworkPolicy. It was seen on k3s with kube-router, on a cluster whose pods have IPv4 addresses only. No NetworkPolicy of this chart can close that. Not listening on IPv6 does, for these two pods.
+- *What it costs.* The API server cannot reach a destination that has only IPv6 addresses (a Trivy server, a proxy, S3 storage). `IPv6` in `networkPolicy.api.egress.public.ipFamilies` and IPv6 rules in `api.egress.extraEgress` have no use for the API pod.
+- *When to set `any`.* On a cluster whose Services or pods have IPv6 addresses only, or first. With `IPv4` there, the API pod stays in `Init:0/1`: its init container waits for a database it cannot reach, and the instance never becomes ready. With `any` the pods use every address family they have, and whether link-local traffic is filtered is then up to the network plugin. Where it is not, a pod on the same node can reach the API, also while the default admin account is still valid, and the `exit=1` of the first command above does not show it.
+- *JVM options.* With `IPv4` the chart appends `-Djava.net.preferIPv4Stack=true` to an `EXTRA_JAVA_OPTIONS` entry of `apiServer.extraEnv`, which must then be a plain `value`. For options from a Secret or ConfigMap, put the reference into an earlier entry of another name and write `$(THAT_NAME)` as the value of `EXTRA_JAVA_OPTIONS`. An entry whose value names `java.net.preferIPv4Stack` is refused.
+- Changing the setting replaces the API pod and the database pod of every instance once.
 
 **Outbound traffic.** By default no egress policy is rendered for an instance: its pods may connect wherever the cluster lets them, and an upgrade changes nothing about that.
 
@@ -350,7 +367,7 @@ The Trivy rule names the port the pod listens on, not the port of the Service in
 
 - The Trivy server. The render is refused with `dependencyTrack.trivy.existingSecret` set and no rule at all, because the chart cannot read the server's address from the Secret.
   - On a private or in-cluster address the server needs its rule.
-  - On a public address it is already reached through the public rule, provided `public.ports` is empty or holds the server's port and `public.ipFamilies` holds its address family. Its rule is then needed for that check alone: one current address of the server as a `/32` (IPv6: `/128`) with its port is enough, and it does no harm when the address changes later.
+  - On a public address it is already reached through the public rule, provided `public.ports` is empty or holds the server's port and `public.ipFamilies` holds its address family. A server with only IPv6 addresses also needs `dependencyTrack.ipFamily: any`; without it the findings that only Trivy reports are missing, and ReARM shows no error. Its rule is then needed for that check alone: one current address of the server as a `/32` (IPv6: `/128`) with its port is enough, and it does no harm when the address changes later.
 - An HTTP proxy (`DT_HTTP_PROXY_HOST`, `DT_HTTP_PROXY_PORT`) or S3 storage set in `apiServer.extraEnv`.
 - Any other destination on a private or in-cluster address.
 
@@ -384,7 +401,7 @@ The list holds the addresses Dependency-Track is configured with. A host may red
 
 If a proxy is to filter host names, three settings belong together: a rule for the proxy in `api.egress.extraEgress`, `public.ipFamilies: []`, and `dns.to` naming the DNS servers of the cluster. Without the third, port 53 stays open to every address, the internet included, and the proxy never sees that traffic. The comment on `dns.to` in `values.yaml` has the selector and the NodeLocal DNS address. Dependency-Track then sends its requests to the Trivy server through the proxy too, unless `DT_HTTP_PROXY_EXCLUSIONS` names it. A Trivy server it reaches through the proxy needs no rule of its own, since the proxy's rule satisfies the check; such a rule would be a way past the proxy.
 
-*If something stops after you turn it on.* The API pod stays in its init container when names do not resolve or the database is not reached: look at `dns.ports` (OpenShift: `[5353]`) and `dns.to`. A refused destination shows in the API server's log (`kubectl -n <ns> logs deploy/<r>-dtrack-<n>-api`) as a connect timeout, or as an immediate refusal on some CNIs. ReARM does not report it. To go back: `enabled: false`.
+*If something stops after you turn it on.* The API pod stays in its init container when names do not resolve or the database is not reached: look at `dns.ports` (OpenShift: `[5353]`) and `dns.to`. On a cluster whose Services or pods have IPv6 addresses only or first, the cause is `ipFamily: IPv4` ("IPv4 only" above), whether this policy is on or not. A refused destination shows in the API server's log (`kubectl -n <ns> logs deploy/<r>-dtrack-<n>-api`) as a connect timeout, or as an immediate refusal on some CNIs. ReARM does not report it. To go back: `enabled: false`.
 
 **Secrets.** `dependencyTrack.create_secret_in_chart` governs both Secrets of every instance: `generated` (the default) creates random values on first install and reuses them on every upgrade; `plaintext` takes `secrets.pgpassword` and `secrets.kek` of the entry (generate the KEK with `openssl rand -base64 32`); `sealed` takes kubeseal ciphertext in the same keys; `none` renders neither, and you provide `<r>-dtrack-<n>-db` (keys `username`, `password`) and `<r>-dtrack-<n>-kek` (key `kek`). `generated` relies on `lookup`, which finds nothing under `helm template` and in render-then-apply pipelines such as Argo CD: there every render mints new values and breaks the instance, so use `sealed`, `none` or `plaintext`.
 

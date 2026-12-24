@@ -10,7 +10,8 @@ networkPolicy.api.egress.enabled says so, two egress NetworkPolicies. The
 templates are templates/dependency-track.yaml and
 templates/dependency-track-secrets.yaml; the backend learns the instances
 through rearm.dtrack.backendEnv, included in templates/backend-deployment.yaml.
-With no enabled entry nothing here renders anything.
+With no enabled entry nothing here renders anything. With
+dependencyTrack.ipFamily IPv4 (the default) both pods listen on IPv4 only.
 
 This file, the two templates above and the dependencyTrack values block are
 byte-identical in both editions of the chart: use nothing that only one of
@@ -27,8 +28,8 @@ dependencyTrack.instances, in list order, each a dict with name, secrets and
 apiServer, postgres and fileStorage merged over the dependencyTrack defaults.
 Validates every entry (enabled or not: a name, unique, of the right form)
 and, for the enabled ones, the release-dependent name length, the file
-storage type, the secret mode and its values, the extraIngress rules and the
-egress blocks.
+storage type, the secret mode and its values, ipFamily, the extraIngress
+rules and the egress blocks.
 Fails the render with a message naming the entry otherwise.
 Call: (include "rearm.dtrack.instances" . | fromJson).instances
 */ -}}
@@ -119,6 +120,10 @@ Call: (include "rearm.dtrack.instances" . | fromJson).instances
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- $ipFamily := include "rearm.dtrack.ipFamily" . -}}
+{{- if not (has $ipFamily (list "IPv4" "any")) -}}
+{{- fail (printf "dependencyTrack.ipFamily %q is not valid: use IPv4 (the API server and the database of every instance listen on IPv4 only) or any (they listen on every address family the pod has)" $ipFamily) -}}
+{{- end -}}
 {{- $np := $dt.networkPolicy | default dict -}}
 {{- range $k := list "api" "postgres" -}}
 {{- $rules := (index $np $k | default dict).extraIngress | default list -}}
@@ -166,6 +171,67 @@ Call: (include "rearm.dtrack.instances" . | fromJson).instances
 {{- end -}}
 {{- end -}}
 {{- toJson (dict "instances" $out) -}}
+{{- end -}}
+
+{{- /*
+rearm.dtrack.ipFamily: dependencyTrack.ipFamily as a string, IPv4 when it is
+absent or null. rearm.dtrack.instances refuses every value but IPv4 and any.
+Argument: root context.
+*/ -}}
+{{- define "rearm.dtrack.ipFamily" -}}
+{{- $v := (.Values.dependencyTrack | default dict).ipFamily -}}
+{{- ternary "IPv4" (toString $v) (kindIs "invalid" $v) -}}
+{{- end -}}
+
+{{- /*
+rearm.dtrack.apiExtraEnv: the env entries of the API container after the
+chart's own. With ipFamily any: apiServer.extraEnv as written. With IPv4 the
+JVM must start with -Djava.net.preferIPv4Stack=true (asked for 0.0.0.0, a JVM
+that has IPv6 listens on every address of both families), and the image puts
+EXTRA_JAVA_OPTIONS on the java command line: the flag is appended to the
+administrator's entry of that name, which keeps its place and its text, or
+rendered as an entry of its own before the others. What cannot be combined
+fails the render. The messages never quote a value: it may be a credential.
+Arguments: ctx (root context), inst (an entry of rearm.dtrack.instances).
+*/ -}}
+{{- define "rearm.dtrack.apiExtraEnv" -}}
+{{- $env := .inst.apiServer.extraEnv | default list -}}
+{{- if eq (include "rearm.dtrack.ipFamily" .ctx) "IPv4" -}}
+{{- $var := "EXTRA_JAVA_OPTIONS" -}}
+{{- $prop := "java.net.preferIPv4Stack" -}}
+{{- $flag := printf "-D%s=true" $prop -}}
+{{- $path := printf "dependencyTrack.instances %q: apiServer.extraEnv" .inst.name -}}
+{{- if not (kindIs "slice" $env) -}}
+{{- fail (printf "%s must be a list of env entries, each with a name" $path) -}}
+{{- end -}}
+{{- $seen := false -}}
+{{- $out := list -}}
+{{- range $i, $e := $env -}}
+{{- if kindIs "map" $e -}}
+{{- if and (kindIs "string" $e.value) (contains $prop (toString $e.value)) -}}
+{{- fail (printf "%s[%d] (%s) names %s, which the chart sets itself while dependencyTrack.ipFamily is IPv4: remove it from the value, or set ipFamily: any" $path $i (toString $e.name) $prop) -}}
+{{- end -}}
+{{- if eq (toString $e.name) $var -}}
+{{- if $seen -}}
+{{- fail (printf "%s[%d] is a second %s entry: write all the options in one entry" $path $i $var) -}}
+{{- end -}}
+{{- $seen = true -}}
+{{- if or (not (kindIs "invalid" $e.valueFrom)) (not (or (kindIs "invalid" $e.value) (kindIs "string" $e.value))) -}}
+{{- fail (printf "%s[%d] sets %s from a reference (valueFrom) or with a value that is not a string. While dependencyTrack.ipFamily is IPv4 the chart appends %s to this variable, and it can do that only to a plain value. Write the options as value (a reference can go into an earlier entry of another name, and value can then be $(THAT_NAME)), or set ipFamily: any and put the flag into your own options" $path $i $var $flag) -}}
+{{- end -}}
+{{- $e = set (omit $e "valueFrom") "value" (printf "%s %s" ($e.value | default "" | trim) $flag | trim) -}}
+{{- end -}}
+{{- end -}}
+{{- $out = append $out $e -}}
+{{- end -}}
+{{- if not $seen -}}
+{{- $out = prepend $out (dict "name" $var "value" $flag) -}}
+{{- end -}}
+{{- $env = $out -}}
+{{- end -}}
+{{- with $env -}}
+{{- toYaml . -}}
+{{- end -}}
 {{- end -}}
 
 {{- /* rearm.dtrack.apiUrl: base URL of an instance's API. Arguments: ctx (root context), name. */ -}}

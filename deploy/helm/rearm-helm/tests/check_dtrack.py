@@ -49,7 +49,16 @@ Per expected instance N (release R read from the backend Deployment):
   DNS rule, the database pod of the same instance on 5432, the public rule
   and the api.egress.extraEgress of that file, the database one with exactly
   its postgres.egress.extraEgress;
-  with --np-off no NetworkPolicy but the Dependency-Track ones.
+  with --np-off no NetworkPolicy but the Dependency-Track ones;
+- with --ip-family IPv4 (the default) the API container has exactly one
+  EXTRA_JAVA_OPTIONS, a plain value whose last word is
+  -Djava.net.preferIPv4Stack=true, and names that property nowhere else; the
+  database container has POSTGRESQL_EXTRA_FLAGS = -c listen_addresses=0.0.0.0.
+  With --ip-family any neither is there, unless the --extra-env file names
+  the property. No env name occurs twice on the API container. With
+  --extra-env VALUES_FILE the entries after the chart's ten are the
+  apiServer.extraEnv of that file (the instance's own list where it has one),
+  for IPv4 combined with the flag, for any as written.
 
 Prints OK or the failures; exit 1 on any failure. Needs PyYAML.
 """
@@ -69,6 +78,8 @@ ap.add_argument('--secrets-from', default='', help='values file holding the inst
 ap.add_argument('--np-off', action='store_true', help='rendered with networkPolicy.enabled=false')
 ap.add_argument('--extra-ingress', default='', help='values file whose dependencyTrack.networkPolicy.*.extraIngress the policies must append')
 ap.add_argument('--egress', default='', help='values file whose dependencyTrack.networkPolicy.*.egress the egress policies must render')
+ap.add_argument('--ip-family', default='IPv4', choices=['IPv4', 'any'], help='dependencyTrack.ipFamily of the render')
+ap.add_argument('--extra-env', default='', help='values file whose apiServer.extraEnv the API containers must carry')
 args = ap.parse_args()
 
 expected = [n for n in args.instances.split(',') if n]
@@ -222,6 +233,27 @@ if args.egress:
     with open(args.egress) as f:
         egress_np = ((yaml.safe_load(f) or {}).get('dependencyTrack') or {}).get('networkPolicy') or {}
 
+IPV4_PROP = 'java.net.preferIPv4Stack'
+IPV4_FLAG = '-D%s=true' % IPV4_PROP
+PG_FLAGS = {'name': 'POSTGRESQL_EXTRA_FLAGS', 'value': '-c listen_addresses=0.0.0.0'}
+
+extra_env = {}
+if args.extra_env:
+    with open(args.extra_env) as f:
+        dt_vals = (yaml.safe_load(f) or {}).get('dependencyTrack') or {}
+    for e in dt_vals.get('instances') or []:
+        own = e.get('apiServer') or {}
+        extra_env[e['name']] = (own if 'extraEnv' in own else dt_vals.get('apiServer') or {}).get('extraEnv') or []
+
+
+def with_ipv4_flag(entries):
+    """The entries the chart must render for ipFamily IPv4: the flag appended to EXTRA_JAVA_OPTIONS, or an entry of its own first."""
+    if not any(e.get('name') == 'EXTRA_JAVA_OPTIONS' for e in entries):
+        return [{'name': 'EXTRA_JAVA_OPTIONS', 'value': IPV4_FLAG}] + entries
+    return [{'name': e['name'], 'value': ('%s %s' % ((e.get('value') or '').strip(), IPV4_FLAG)).strip()}
+            if e.get('name') == 'EXTRA_JAVA_OPTIONS' else e for e in entries]
+
+
 secret_values = {}
 if args.secrets_from:
     with open(args.secrets_from) as f:
@@ -336,6 +368,33 @@ for n in expected:
                 if e.get('name') in ('DT_DATASOURCE_USERNAME', 'DT_DATASOURCE_PASSWORD', 'DT_SECRET_MANAGEMENT_DATABASE_KEK'):
                     if not str(e.get('value', '')).startswith('${file::') or 'valueFrom' in e:
                         fail('%s: %s is not a ${file::} reference' % (base, e.get('name')))
+            # listeners: IPv4 only, or every family. No message prints an env value.
+            env_names = [e.get('name') for e in env]
+            twice = sorted({str(x) for x in env_names if env_names.count(x) > 1})
+            if twice:
+                fail('%s: env names repeated: %s' % (base, twice))
+            named = [e.get('name') for e in env if IPV4_PROP in str(e.get('value', ''))]
+            if args.ip_family == 'IPv4':
+                opts = [e for e in env if e.get('name') == 'EXTRA_JAVA_OPTIONS']
+                if len(opts) != 1:
+                    fail('%s: %d EXTRA_JAVA_OPTIONS entries, expected 1' % (base, len(opts)))
+                elif 'valueFrom' in opts[0] or not isinstance(opts[0].get('value'), str):
+                    fail('%s: EXTRA_JAVA_OPTIONS is not a plain value' % base)
+                elif opts[0]['value'].split()[-1:] != [IPV4_FLAG] or opts[0]['value'].count(IPV4_PROP) != 1:
+                    fail('%s: EXTRA_JAVA_OPTIONS does not end with the one mention of %s' % (base, IPV4_FLAG))
+                if named != ['EXTRA_JAVA_OPTIONS']:
+                    fail('%s: %s is named by %s, expected EXTRA_JAVA_OPTIONS alone' % (base, IPV4_PROP, named))
+            else:
+                own = [e.get('name') for e in extra_env.get(n, []) if IPV4_PROP in str(e.get('value', ''))]
+                if named != own:
+                    fail('%s: %s is named by %s, expected %s' % (base, IPV4_PROP, named, own))
+            if args.extra_env:
+                want_env = extra_env.get(n, [])
+                if args.ip_family == 'IPv4':
+                    want_env = with_ipv4_flag(want_env)
+                if env[len(FILE_ENV):] != want_env:
+                    fail('%s: the env entries %s after the chart\'s ten are not those of the values file: %s'
+                         % (base, env_names[len(FILE_ENV):], [e.get('name') for e in want_env]))
             sc = c.get('securityContext') or {}
             want_sc = {'allowPrivilegeEscalation': False, 'runAsNonRoot': True, 'readOnlyRootFilesystem': True}
             if any(sc.get(k) is not v for k, v in want_sc.items()) or (sc.get('capabilities') or {}).get('drop') != ['ALL'] \
@@ -386,6 +445,10 @@ for n in expected:
         pw = [e for e in env_of(cs[0]) if e.get('name') == 'POSTGRES_PASSWORD']
         if pw != [{'name': 'POSTGRES_PASSWORD', 'valueFrom': {'secretKeyRef': {'name': base + '-db', 'key': 'password'}}}]:
             fail('%s-postgres: POSTGRES_PASSWORD is %s' % (base, pw))
+        pg_flags = [e for e in env_of(cs[0]) if e.get('name') == 'POSTGRESQL_EXTRA_FLAGS']
+        want_flags = [PG_FLAGS] if args.ip_family == 'IPv4' else []
+        if pg_flags != want_flags:
+            fail('%s-postgres: POSTGRESQL_EXTRA_FLAGS is %s, expected %s' % (base, pg_flags, want_flags))
         vct = [t['metadata']['name'] for t in spec.get('volumeClaimTemplates') or []]
         mounts = {m['mountPath']: m for m in cs[0].get('volumeMounts') or []}
         m = mounts.get('/relizaio/postgresql')
