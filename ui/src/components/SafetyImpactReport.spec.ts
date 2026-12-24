@@ -330,6 +330,23 @@ describe('SAFE-77 u2 sections', () => {
     })
 })
 
+// FDAW-489 4.6 item 18 (FDAW-453): the pending line is singular for one level, plural above, absent at zero.
+describe('FDAW-453 the pending line', () => {
+    beforeEach(() => { query.mockReset(); getters.myuser = SAAS; getters.myorg = null })
+
+    it.each([
+        [1, '1 level uploaded on this release is pending review and is not counted'],
+        [2, '2 levels uploaded on this release are pending review and are not counted'],
+        [0, null],
+    ] as const)('pendingLevelCount %s', async (count, expected) => {
+        answer(report({}, { pendingLevelCount: count }))
+        const w = await page()
+        const line = w.find('[data-testid="impact-pending"]')
+        if (expected === null) expect(line.exists()).toBe(false)
+        else expect(line.text()).toBe(expected)
+    })
+})
+
 describe('SAFE-77 u3 download', () => {
     const created: Blob[] = []
     let clicked: string[] = []

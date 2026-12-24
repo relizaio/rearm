@@ -462,7 +462,7 @@ describe('documentation: texts made true again (FDAW-334)', () => {
 
 describe('documentation: the draft banner bullet (FDAW-401)', () => {
     const DOCS_TEXT = "The count is of changes since the build and the list is of the kinds of input that differ from it, so they can differ: "
-        + "one input can carry several changes (Add suppliers counts one per component), and an input can be listed without being counted, "
+        + "one input can carry several changes (Assign suppliers counts one per component), and an input can be listed without being counted, "
         + "for example a variant's outbound deliverables, or findings after a catalog update. "
         + 'The banner then says how many inputs, for example "6 changes since this build, in 2 inputs". '
         + 'While a rebuild is requested or running, the readiness rows are greyed and each is tagged "Rebuilding"; '
@@ -480,7 +480,7 @@ describe('documentation: the draft banner bullet (FDAW-401)', () => {
         expect(bullet).toContain('"' + t.slice(0, -1) + '"')
         for (const f of [
             'The count is of changes since the build and the list is of the kinds of input that differ from it',
-            'Add suppliers counts one per component',
+            'Assign suppliers counts one per component',
             "be listed without being counted, for example a variant's outbound deliverables, or findings after a catalog update",
         ]) {
             expect(bullet).toContain(f)
@@ -490,6 +490,43 @@ describe('documentation: the draft banner bullet (FDAW-401)', () => {
             expect(page).not.toContain(x)
         }
         expect(STALE_COUNT_NOTE).not.toContain('per save')
+    })
+})
+
+// FDAW-489 4.3 item 7, 4.4 item 11b and 4.7 item 19: one name for the supplier action, the attest button's count, and
+// federated identities on the pages that name who reads submissions and downloads package parts by API.
+describe('FDAW-489: one name, the attest count and federated identities', () => {
+    const ascii = /^[\x20-\x7e]*$/
+    const lineWith = (text: string, s: string): string => text.split('\n').find(l => l.includes(s)) as string
+
+    it('regulatory-packages.md does not contain "Add suppliers"', () => {
+        expect(page).not.toContain('Add suppliers')
+        expect(page).toContain('(Assign suppliers counts one per component)')
+    })
+
+    it('sbom-support-attestation.md: Attest N counts what the sweep writes, Apply to N what the selector matches', () => {
+        const attestation = doc('sbom-support-attestation.md')
+        const SENTENCE = '**Review selection** counts the components before you confirm. With **Shown components** the confirm button reads '
+            + '**Attest N components**, where N is the number of components the sweep will write, without those it will skip or expects to fail, '
+            + 'and it cannot be pressed when that number is 0. With **By ecosystem** or **By namespace** it reads **Apply to N components**, '
+            + 'where N is the number of components the selector matches.'
+        expect(attestation).toContain(SENTENCE)
+        expect(attestation).not.toContain('**Review selection** counts what matches; the confirm button then reads')
+    })
+
+    it('FDAW-489 sweep: federated identities', () => {
+        const access = readFileSync(resolve(__dirname, '../../../documentation_site/docs/configure/programmatic-access.md'), 'utf8')
+        const sentences: [string, string][] = [
+            [page, 'the second for a FREEFORM or USER API key or a federated identity (a CI job that a federated trust rule admits)'],
+            [page, 'FREEFORM and USER API keys, and federated identities, read through the four programmatic operations below'],
+            [page, 'FREEFORM and USER API keys, and federated identities, with read access read submissions'],
+            [access, 'Supported for FREEFORM and USER keys, and federated identities, with read access'],
+        ]
+        for (const [text, s] of sentences) {
+            expect(text, s).toContain(s)
+            expect(lineWith(text, s), s).toMatch(ascii)
+        }
+        expect(page).not.toContain('the second for a FREEFORM or USER key.')
     })
 })
 

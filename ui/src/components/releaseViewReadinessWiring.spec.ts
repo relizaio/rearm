@@ -52,7 +52,7 @@ describe('the readiness verbs are wired into ReleaseView (FDAW-16 3.8)', () => {
         expect(code).toMatch(/<n-radio-button value="list" label="List" \/>\s*<n-radio-button value="tree" label="Tree" \/>\s*<n-radio-button value="gaps" label="Gaps" \/>/)
     })
 
-    it('FDAW-173 T-16: the Review links without a verb of their own open the SBOM components or the settings pane', () => {
+    it('FDAW-173 T-16: the Open links without a verb of their own open the SBOM components or the settings pane', () => {
         const body = functionBody('onReadinessFix')
         expect(body).toMatch(/verb === 'SOURCE_SBOM_COMPONENTS'\) await goToSbomComponents\(\)/)
         expect(body).toMatch(/verb === 'SOURCE_DEVICE_DATES' \|\| verb === 'SOURCE_PACKAGE_SETTINGS'\) \{/)

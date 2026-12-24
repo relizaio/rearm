@@ -9,6 +9,7 @@ import { teaOneLine, teaShortSha } from './teaPublication'
 import { ARTIFACT_UUID, downloadFileName } from './artifactDownload'
 import { orgWriteSentence } from './orgWrite'
 import { countNoun } from './countNoun'
+import { BULK_DIALOG_TITLES } from './bulkSelectorForm'
 import {
     CREATE_LIFECYCLE_REASON, DOCUMENTATION_LEVEL_LABELS, DOCUMENTATION_LEVEL_NOT_STATED, FIRST_VERSION_REASON, NEW_VERSION_REASON_LABELS, SUBMISSION_STATE_LABELS, SubmissionConfirm, canCreateSubmission, labelOf,
     submissionActorText, submissionDateText, submissionReasonError, submissionReleaseLabel,
@@ -147,7 +148,7 @@ function staleCount (c: any): number {
 
 // FDAW-401 round 4 (F-2): the count is of changes, the list of kinds of input; no per-kind rule
 export const STALE_COUNT_NOTE = 'The count is of changes since the build and the list is of the kinds of input that '
-    + 'differ from it, so the two can differ. One input can carry several changes: Add suppliers counts one per '
+    + 'differ from it, so the two can differ. One input can carry several changes: Assign suppliers counts one per '
     + 'component. An input can also be listed without being counted, for example a variant\'s outbound deliverables, '
     + 'or findings after a catalog update.'
 
@@ -191,7 +192,8 @@ export const READINESS_FIX_TEXT = 'Fix these items, then rebuild the draft. A mu
 
 /** The button label of each verb a readiness row may carry (FDAW-16 3.8); a verb not listed here gets no button. */
 export const READINESS_VERB_LABELS: Record<string, string> = {
-    ADD_SUPPLIERS: 'Add suppliers',
+    // FDAW-489: one name with the bulk dialog's supplier half it opens
+    ADD_SUPPLIERS: BULK_DIALOG_TITLES.supplier,
     ASSESS_SUPPORT: 'Assess support',
     DESCRIBE_VENDORED: 'Describe vendored code',
     JUSTIFY_HASHES: 'Justify missing hashes',

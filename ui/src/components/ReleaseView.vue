@@ -1137,13 +1137,13 @@
                             {{ bulkConfirmLabel('Assign to', bulkSelectorCount?.matched) }}</n-button>
                         <n-button v-if="bulkStage === 'confirm' && bulkTab !== 'supplier'" size="small" type="error"
                             :disabled="bulk.submitting.value || bulkErrors.length > 0
-                                || (bulkSelector.form === 'EXPLICIT' ? !bulkCollected.ids.length
+                                || (bulkSelector.form === 'EXPLICIT' ? !bulkForecast.write
                                     : (!bulkSelectorCount || bulkSelectorCount.overCap || !bulkSelectorCount.matched))"
                             :loading="bulk.submitting.value"
                             data-testid="bulk-confirm"
                             @click="runBulkAttest">
                             <template v-if="bulkSelector.form === 'EXPLICIT'">
-                                {{ bulkConfirmLabel('Attest', bulkCollected.ids.length) }}</template>
+                                {{ bulkConfirmLabel('Attest', bulkForecast.write) }}</template>
                             <template v-else>{{ bulkConfirmLabel('Apply to', bulkSelectorCount?.matched) }}</template>
                         </n-button>
                         <n-button v-if="bulkStage === 'confirm' && bulk.submitting.value
@@ -6149,7 +6149,7 @@ async function onReadinessFix (verb: string, keys: string[] = [], truncated = fa
     else if (verb === 'CONFIRM_ORG_ASSESSMENTS' && updatedRelease.value?.uuid) {
         showConfirmOrgAssessments.value = true
     }
-    // FDAW-173 3.4: the Review links of rows whose source has no verb of its own
+    // FDAW-173 3.4: the Open links of rows whose source has no verb of its own
     else if (verb === 'SOURCE_SBOM_COMPONENTS') await goToSbomComponents()
     else if (verb === 'SOURCE_DEVICE_DATES' || verb === 'SOURCE_PACKAGE_SETTINGS') {
         const org = updatedRelease.value?.org || updatedRelease.value?.orgDetails?.uuid
