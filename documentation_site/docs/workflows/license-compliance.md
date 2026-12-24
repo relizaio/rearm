@@ -14,6 +14,8 @@ Reporting licensing violations relies on accurate license information from the S
 ## Setting Up License Policy in Dependency-Track
 License compliance enforcement in ReARM currently relies on Dependency-Track's Policy Compliance feature. Dependency-Track evaluates uploaded SBOMs against configured policies and reports any violations back to ReARM. In the future, ReARM may support other sources of license violation data.
 
+If your organization uses the [internal Dependency-Track](../integrations/dtrack#internal-dependency-track) that ReARM manages, the policy is set in ReARM: see [License policy](../integrations/dtrack#license-policy). The guide below is for an external Dependency-Track.
+
 ### How Dependency-Track Policy Compliance Works
 
 Dependency-Track allows you to define policies that specify which licenses are permitted, restricted, or forbidden in your projects. When a SBOM is analyzed, each component's license is evaluated against applicable policies. Violations are generated for any component whose license does not comply.
@@ -52,14 +54,22 @@ Refer to the [Auditing Findings](./auditing-findings) workflow for details on ho
 
 ### Admin Settings — License Violation Ignore Patterns
 
-Organization admins can configure regex patterns to automatically exclude specific license violations from all reports. Navigate to **Org Settings → Admin Settings → Violation Ignore Regexes → License Violation Ignore Patterns**.
+Organization admins can configure regex patterns to automatically exclude the license violations of specific packages from all reports. Navigate to **Org Settings → Admin Settings → Violation Ignore Regexes → License Violation Ignore Patterns**.
 
-Enter Java-compatible regex patterns matched against the license identifier. Any matching violation will be excluded organization-wide.
+Enter Java-compatible regex patterns. A pattern is compared with the [PURL](https://github.com/package-url/purl-spec) of the component, not with its license, and must match the whole PURL. Any matching violation will be excluded organization-wide.
 
 **Example patterns:**
-- `^MIT$` — ignore exactly the MIT license
-- `^(MIT|Apache-2\.0|BSD-.*)$` — ignore MIT, Apache 2.0, and all BSD variants
+- `pkg:npm/@acme/.*` - ignore every npm package in the `@acme` scope
+- `pkg:maven/org\.example/some-lib@.*` - ignore every version of one Maven package
 
-![Violation Ignore Patterns Configuration](./images/violation_ignore_patterns.png)
+#### Special characters in a PURL
+
+A few characters must be written differently in a pattern than ReARM shows them in the findings. A pattern with the wrong form is saved without an error and ignores nothing.
+
+- **Write `@` where ReARM shows `%40`.** The findings show `pkg:npm/%40acme/widget@1.0.0`, and the pattern is `pkg:npm/@acme/widget@1\.0\.0`.
+- **Write `%3A` where ReARM shows `:` in a version.** The findings show `pkg:deb/debian/zlib@1:1.2.13.dfsg-1?distro=debian-12`, and the pattern is `pkg:deb/debian/zlib@1%3A1\.2\.13\.dfsg-1.*`.
+- **Write `%2B` where ReARM shows `+` in a name or version.** The findings show `pkg:deb/debian/glibc@2.36-9+deb12u14?distro=debian-12`, and the pattern is `pkg:deb/debian/glibc@2\.36-9%2Bdeb12u14.*`.
+
+Other special characters can be encoded in the same way. If the exact version does not matter, end the pattern with `@.*` instead of writing the version. The `.*` at the end of the last two patterns covers the part after `?`.
 
 Click **Save Ignore Patterns** to apply.
