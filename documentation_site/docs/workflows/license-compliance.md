@@ -54,14 +54,12 @@ Refer to the [Auditing Findings](./auditing-findings) workflow for details on ho
 
 ### Admin Settings — License Violation Ignore Patterns
 
-Organization admins can configure regex patterns to automatically exclude specific license violations from all reports. Navigate to **Org Settings → Admin Settings → Violation Ignore Regexes → License Violation Ignore Patterns**.
+Organization admins can configure regex patterns to automatically exclude the license violations of specific packages from all reports. Navigate to **Org Settings → Admin Settings → Violation Ignore Regexes → License Violation Ignore Patterns**.
 
-Enter Java-compatible regex patterns matched against the license identifier. Any matching violation will be excluded organization-wide.
+Enter Java-compatible regex patterns. A pattern is compared with the [PURL](https://github.com/package-url/purl-spec) of the component, not with its license, and must match the whole PURL. Any matching violation will be excluded organization-wide.
 
 **Example patterns:**
-- `^MIT$` — ignore exactly the MIT license
-- `^(MIT|Apache-2\.0|BSD-.*)$` — ignore MIT, Apache 2.0, and all BSD variants
-
-![Violation Ignore Patterns Configuration](./images/violation_ignore_patterns.png)
+- `pkg:npm/@acme/.*` - ignore every npm package in the `@acme` scope
+- `pkg:maven/org\.example/some-lib@.*` - ignore every version of one Maven package
 
 Click **Save Ignore Patterns** to apply.
