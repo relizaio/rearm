@@ -250,7 +250,7 @@ import {
     BASELINE_LIVE_TEXT, CHANGES_TITLE, CONCLUDED_DECISIONS_TITLE, DECIDED_AFTER_BASELINE_FLAG, DECISIONS_TITLE,
     DEVICE_PICTURE_TITLE, DOWNLOAD_JSON_TEXT, DOWNLOAD_LOGGED_TEXT, FINDINGS_NOT_READ_TEXT, FINDINGS_TITLE,
     MANUFACTURER_NOT_VISIBLE, NO_CHANGES_TEXT, NO_FINDINGS_TEXT, NO_LEVELS_TEXT, NO_OPEN_DECISIONS_TEXT,
-    NO_PENDING_LEVELS_TEXT, NOT_AVAILABLE_TEXT, PENDING_LEVELS_TITLE, PENDING_TEXT, RECORD_NOTE,
+    NO_PENDING_LEVELS_TEXT, NOT_AVAILABLE_TEXT, PENDING_LEVELS_TITLE, PENDING_TEXT, PENDING_TEXT_ONE, RECORD_NOTE,
     SUPPLIER_DECLARED_ONLY_TEXT, TITLE, UNCHANGED_TEXT, analysisLines, baselineSentence, baselineTimeLine,
     changeGroups, concludedLines, conclusionLines, decisionParts, entriesTruncatedText, entryLine, fileName, fill,
     findingGroups, hiddenFindingsText, levelLines, levelsTruncatedText, manufacturerClassLine, notComparedText,
@@ -343,7 +343,11 @@ const manufacturerClasses = computed<any[]>(() => picture.value.manufacturerClas
 const summary = computed<any[]>(() => picture.value.summary ?? [])
 const parts = computed<any[]>(() => picture.value.parts ?? [])
 const pictureBanners = computed(() => report.value ? pictureBannersOf(picture.value, productView.value) : [])
-const pendingLine = computed(() => (picture.value.pendingLevelCount ?? 0) > 0 ? fill(PENDING_TEXT, { n: picture.value.pendingLevelCount }) : null)
+const pendingLine = computed(() => {
+    const n = picture.value.pendingLevelCount ?? 0
+    if (n === 1) return PENDING_TEXT_ONE
+    return n > 1 ? fill(PENDING_TEXT, { n }) : null
+})
 const partsTruncatedLine = computed(() => truncatedText(parts.value.length, picture.value.partsTotal, picture.value.partsTruncated))
 const comparison = computed(() => showComparison(changes.value))
 const notComparedLine = computed(() => notComparedText(changes.value))
