@@ -242,3 +242,20 @@ func TestLoggedErrorTextIsOneCutLine(t *testing.T) {
 		t.Errorf("a text of 513 bytes has %d", len(got))
 	}
 }
+
+func TestLoggedErrorTextHoldsNoPathOfAnAddress(t *testing.T) {
+	for text, want := range map[string]string{
+		`Put "http://registry:5000/v2/a/blobs/uploads/id?_state=s": EOF`:        `Put "http://registry:5000/...": EOF`,
+		`PUT "https://registry/v2/a": response status code 500: words`:          `PUT "https://registry/...": response status code 500: words`,
+		`Get "https://user:word@store.example?sig=s": dial tcp: refused`:        `Get "https://store.example/...": dial tcp: refused`,
+		`Get "http://[::1]:5000/v2/": EOF; Get "http://b/c?d": EOF`:             `Get "http://[::1]:5000/...": EOF; Get "http://b/...": EOF`,
+		`failed to parse Location header "/a%zz?sig=\"s": parse "/a%zz?sig=s"`:  `failed to parse Location header "/a%zz?...": parse "/a%zz?..."`,
+		`failed to parse Location header "http://h/a%zz?sig=\"s": parse failed`: `failed to parse Location header "http://h/...": parse failed`,
+		`repository "example/files" is not allowed`:                             `repository "example/files" is not allowed`,
+		`the registry time limit ran out`:                                       `the registry time limit ran out`,
+	} {
+		if got := withoutPaths(text); got != want {
+			t.Errorf("withoutPaths(%s)\n = %s\nwant %s", text, got, want)
+		}
+	}
+}

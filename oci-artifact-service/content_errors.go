@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"regexp"
 	"strconv"
 	"time"
 
@@ -227,11 +228,13 @@ func firstRegistryCode(answer *errcode.ErrorResponse) string {
 
 // apiFailure is a failed call. detail names the part of the request that
 // failed, in words of the service or as a value that passed its check, and
-// goes into the answer. err goes into the log only.
+// goes into the answer. err goes into the log only. bodyRead says that the
+// request body was read to its end before the call failed.
 type apiFailure struct {
-	code   apiErrorCode
-	detail string
-	err    error
+	code     apiErrorCode
+	detail   string
+	err      error
+	bodyRead bool
 }
 
 type errorAnswer struct {
@@ -251,10 +254,12 @@ func (a *contentAPI) writeError(c *gin.Context, failure apiFailure) {
 	logFailure(c, failure)
 	row, ok := apiErrors[failure.code]
 	if !ok {
-		failure = apiFailure{code: codeInternal}
+		failure = apiFailure{code: codeInternal, bodyRead: failure.bodyRead}
 		row = apiErrors[codeInternal]
 	}
-	beforeAnswer(c)
+	if statesBody(c.Request) && !failure.bodyRead {
+		beforeAnswer(c)
+	}
 	c.Header("X-Error-Code", string(failure.code))
 	if row.retryAfter > 0 {
 		c.Header("Retry-After", strconv.Itoa(row.retryAfter))
@@ -272,9 +277,6 @@ func (a *contentAPI) writeError(c *gin.Context, failure apiFailure) {
 // hold the handler there. A read deadline in the past ends that read at once;
 // it is not set back, since the connection is closed after the answer.
 func beforeAnswer(c *gin.Context) {
-	if !statesBody(c.Request) {
-		return
-	}
 	_ = http.NewResponseController(c.Writer).SetReadDeadline(time.Unix(1, 0))
 	c.Header("Connection", "close")
 }
@@ -408,9 +410,25 @@ func logFailure(c *gin.Context, failure apiFailure) {
 		}
 	}
 	if failure.err != nil {
-		fields = append(fields, "error", loggableText(failure.err.Error()))
+		fields = append(fields, "error", loggableText(withoutPaths(failure.err.Error())))
 	}
 	getLogger().Errorw("Content route failed", fields...)
+}
+
+// The errors of the registry client quote the addresses they hold. address
+// matches one with its scheme, up to the end of the quote; quotedQuery matches
+// one without, such as a location that cannot be parsed.
+var (
+	address     = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)(?:[^/?#\s"]*@)?([^/?#\s"]*)(?:\\.|[^"\\])*`)
+	quotedQuery = regexp.MustCompile(`"((?:\\.|[^"\\?])*)\?(?:\\.|[^"\\])*"`)
+)
+
+// withoutPaths cuts each address in the text of an error after its host. A
+// registry may send a client to an address that holds a signature or names an
+// open upload, and such an address works for anyone who has it.
+func withoutPaths(text string) string {
+	text = address.ReplaceAllString(text, "$1$2/...")
+	return quotedQuery.ReplaceAllString(text, `"$1?..."`)
 }
 
 // loggableText replaces control bytes by spaces, so that text from a registry

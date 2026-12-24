@@ -89,6 +89,9 @@ func newRouter() *gin.Engine {
 		r.HEAD("/v1/manifest", api.lookUpManifest)
 		r.GET("/v1/blob", api.readFile)
 		r.HEAD("/v1/blob", api.lookUpFile)
+		if settings.mode == contentAPIReadWrite {
+			r.PUT("/v1/blob", api.storeFile)
+		}
 	}
 	return r
 }

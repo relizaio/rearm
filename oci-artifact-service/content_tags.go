@@ -92,13 +92,19 @@ func (a *contentAPI) writeRegistryError(c *gin.Context, repo string, code apiErr
 }
 
 // parseContentQuery checks what the reading routes have in common: no request
-// body, a query of limited length that can be decoded, and each of the
-// parameters the route knows at most once. Other parameters are ignored.
+// body, and a query that parseQuery accepts.
 func parseContentQuery(r *http.Request, known ...string) (url.Values, *apiFailure) {
 	if statesBody(r) {
 		return nil, &apiFailure{code: codeInvalidParameter, detail: "body",
 			err: errors.New("the route takes no request body")}
 	}
+	return parseQuery(r, known...)
+}
+
+// parseQuery checks what all content routes have in common: a query of limited
+// length that can be decoded, and each of the parameters the route knows at
+// most once. Other parameters are ignored.
+func parseQuery(r *http.Request, known ...string) (url.Values, *apiFailure) {
 	if len(r.URL.RawQuery) > maxQueryBytes {
 		return nil, &apiFailure{code: codeInvalidParameter, detail: "query",
 			err: errors.New("the query string is too long")}
