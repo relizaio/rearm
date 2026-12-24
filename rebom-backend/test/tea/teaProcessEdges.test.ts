@@ -1,4 +1,4 @@
-import { ChildProcess, execFileSync, spawn } from 'child_process';
+import { ChildProcess, execFileSync, spawn, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as net from 'net';
 import * as path from 'path';
@@ -140,5 +140,29 @@ describe('the process', () => {
         const list = text.indexOf('child environment passthrough');
         expect(tea, text.substring(0, 2000)).toBeGreaterThanOrEqual(0);
         expect(list).toBeGreaterThan(tea);
+    }, 90_000);
+
+    it.each([
+        ['unset', {}, 'listening on every address, port 4000'],
+        ['empty', { LISTEN_HOST: '' }, 'listening on every address, port 4000'],
+        ['127.0.0.1', { LISTEN_HOST: '127.0.0.1' }, 'listening on 127.0.0.1:4000']
+    ])('names the address it listens on: LISTEN_HOST %s', async (_name, env: Record<string, string>, line) => {
+        child = await started(path.join(tempDir('rebom-proc-'), 'root'), env);
+        expect(plain(output).split('\n').filter((l) => l.includes('listening on')).map((l) => l.replace(/^.*INFO: /, ''))).toEqual([line]);
+        expect((await gql(`http://127.0.0.1:${PORT}/`, Q.status)).status).toBe(200);
+    }, 90_000);
+
+    it('ends with exit code 1 and one line on stderr when LISTEN_HOST is not an IP address', () => {
+        const root = path.join(tempDir('rebom-proc-'), 'root');
+        const ended = spawnSync(process.execPath, [path.join(BUILD, 'src/index.js')], {
+            cwd: BACKEND,
+            env: { ...process.env, REBOM_TEA_TMP_ROOT: root, REBOM_VERSION: 'test', LISTEN_HOST: 'localhost' },
+            encoding: 'utf8',
+            timeout: 45_000
+        });
+        expect(ended.status).toBe(1);
+        expect(ended.stderr).toBe('LISTEN_HOST must be an IP address (not 0.0.0.0 or ::); got: localhost\n');
+        expect(ended.stdout).not.toContain('listening on');
+        expect(fs.existsSync(root)).toBe(false);
     }, 90_000);
 });

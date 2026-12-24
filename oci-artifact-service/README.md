@@ -17,6 +17,7 @@ export REGISTRY_HOST=<HOST>
 
 | Variable | Default | Description |
 |---|---|---|
+| `LISTEN_HOST` | not set | The IP address the service listens on, port 8083: one IPv4 or IPv6 address, without brackets or a zone. Unset or empty means every address. Any other value, `0.0.0.0` and `::` included, stops the service at start. The start log names the address in use (`listening on ...`) |
 | `USE_PLAIN_HTTP` | `false` | Use plain HTTP instead of HTTPS when communicating with the registry |
 | `LOG_TYPE` | `plain` | Log format: `plain` (human-readable) or `json` (structured JSON) |
 | `LOG_LEVEL` | `info` | Log level: `debug`, `info`, `warn`, `error`, `dpanic`, `panic`, `fatal` |

@@ -69,6 +69,14 @@ export ENCRYPTION_OLD_SALT="<previous-salt>"
 
 ---
 
+## Listen address
+
+`LISTEN_HOST` is the IP address the service listens on, port 4000: one IPv4 or IPv6 address, without
+brackets or a zone. Unset or empty means every address. Any other value, `0.0.0.0` and `::` included,
+stops the service at start. The start log names the address in use (`listening on ...`).
+
+---
+
 ## Enrichment Configuration
 
 BEAR enrichment is configured via the `setBearIntegration` GraphQL mutation, which stores the BEAR URI and API key in the database.

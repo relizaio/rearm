@@ -1,8 +1,9 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
 import { ApolloServer } from '@apollo/server';
 import { createGraphqlServer, startGraphqlHttp } from '../../src/graphqlServer';
+import { listenHostFrom, listeningOn } from '../../src/listenHost';
 
 /**
  * scoreBomProbe over real HTTP, through the server production starts (src/graphqlServer.ts).
@@ -99,4 +100,46 @@ describe('scoreBomProbe over HTTP', () => {
         expect(overHttp === direct).toBe(true);
         expect(JSON.parse(overHttp).reportVersion).toBe(1);
     }, LARGE_BODY_TIMEOUT_MS);
+});
+
+describe('the listen address of the server', () => {
+    let server: ApolloServer | undefined;
+
+    afterEach(async () => {
+        await server?.stop();
+        server = undefined;
+    });
+
+    /** Starts the server for a value of LISTEN_HOST, as src/index.ts does, on any free port. */
+    async function start(value?: string): Promise<URL> {
+        server = createGraphqlServer();
+        const { url } = await startGraphqlHttp(server, 0, listenHostFrom({ LISTEN_HOST: value }));
+        return new URL(url);
+    }
+
+    /** The HTTP status of a query sent to one address of this host. */
+    async function statusAt(host: string, port: string): Promise<number> {
+        const response = await fetch(`http://${host}:${port}/`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ query: '{ __typename }' })
+        });
+        await response.arrayBuffer();
+        return response.status;
+    }
+
+    it('LISTEN_HOST=127.0.0.1 listens on that address only', async () => {
+        const url = await start('127.0.0.1');
+        expect(url.hostname).toBe('127.0.0.1');
+        expect(listeningOn(url.href)).toBe(`listening on 127.0.0.1:${url.port}`);
+        expect(await statusAt('127.0.0.1', url.port)).toBe(200);
+        await expect(statusAt('127.0.0.2', url.port)).rejects.toMatchObject({ cause: { code: 'ECONNREFUSED' } });
+    });
+
+    it('without LISTEN_HOST it listens on every address', async () => {
+        const url = await start();
+        expect(listeningOn(url.href)).toBe(`listening on every address, port ${url.port}`);
+        expect(await statusAt('127.0.0.1', url.port)).toBe(200);
+        expect(await statusAt('127.0.0.2', url.port)).toBe(200);
+    });
 });
