@@ -216,6 +216,9 @@ func (o *OrasClient) PullArtifact(ctx context.Context, tagDigest string, dirName
 		return v1.Descriptor{}, err
 	}
 	defer fs.Close()
+	// A pulled file is stored as it is. The store never unpacks an archive,
+	// whatever the annotations of its descriptor say.
+	fs.SkipUnpack = true
 
 	var descriptor v1.Descriptor
 	var lastErr error

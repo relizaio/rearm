@@ -60,6 +60,8 @@ curl -O --location --request GET '/pull?registry<REGISTRY_HOST>=&repo=<REPOSITOR
 --header 'token: <TOKEN>'
 ```
 
+Apart from the decompression described under Compression, the file is returned as it is stored: the service never unpacks an archive, whatever the annotations of the artifact say.
+
 ### Health Check
 ```bash
 curl http://localhost:8083/health
