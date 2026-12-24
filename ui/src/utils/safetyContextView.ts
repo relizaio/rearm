@@ -153,7 +153,7 @@ export function shownBanners (v: any): { reason: IncompleteReason, text: string 
 }
 
 const LIVE_VIEW_PREFIX = 'Live view, recomputed on every read, not a snapshot: levels accepted after this release was created'
-const LIVE_VIEW_SUFFIX = ' are included. A Final FDA premarket package keeps the view of its build in internal/safety-view.json.'
+const LIVE_VIEW_SUFFIX = ' are included. A Final FDA premarket package keeps the view of its build in the file ending safety-view.json under internal/.'
 
 /** The note under the info box: the tab is recomputed on every read. The time is the release's creation instant, in
  *  UTC to the minute; with a missing or unparseable value the text names no time, never the raw value. */

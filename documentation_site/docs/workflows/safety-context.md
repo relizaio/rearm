@@ -316,11 +316,11 @@ A card, **Most stringent level per scheme**, gives the highest ranked level of e
 
 ### Live view {#live-view}
 
-The **Safety Context** tab of every release shows, under the one-line box "Declared by the issuer; not verified by ReARM." (its **How levels apply** button lists the rules), the note `Live view, recomputed on every read, not a snapshot: levels accepted after this release was created (<time>) are included. A Final FDA premarket package keeps the view of its build in internal/safety-view.json.` The time is the release's creation time in UTC, to the minute (`yyyy-MM-dd HH:mm UTC`), as every time on the tab. When the release has no creation time, the note leaves it out: `levels accepted after this release was created are included.`
+The **Safety Context** tab of every release shows, under the one-line box "Declared by the issuer; not verified by ReARM." (its **How levels apply** button lists the rules), the note `Live view, recomputed on every read, not a snapshot: levels accepted after this release was created (<time>) are included. A Final FDA premarket package keeps the view of its build in the file ending safety-view.json under internal/.` The time is the release's creation time in UTC, to the minute (`yyyy-MM-dd HH:mm UTC`), as every time on the tab. When the release has no creation time, the note leaves it out: `levels accepted after this release was created are included.`
 
 The tab works out its levels each time it is read, from the levels accepted so far: a level accepted after the release was created shows on it, and a level superseded since then no longer does (unless **Show superseded levels** is on). It is not a record of the levels at the time of the release.
 
-A Final FDA premarket package is: its `internal/` folder holds `safety-view.json`, the view as it stood when the version was built and finalized, worked out for the whole organization (see [Regulatory packages](./regulatory-packages)). A version finalized before ReARM wrote that file has none.
+A Final FDA premarket package is: its `internal/` folder holds a file whose name ends in `safety-view.json`, the view as it stood when the version was built and finalized, worked out for the whole organization (see [Regulatory packages](./regulatory-packages)). A version finalized before ReARM wrote that file has none.
 
 ### Packages without a level {#undeclared-count}
 
@@ -427,7 +427,7 @@ The file is one JSON object. Its first two keys are `format` (always `rearm-safe
 
 **Format versions.** A format version names one fixed set of keys, value forms and listed values. Once a ReARM release has written a format version, that version never changes: a change to a key, to the form of a value or to a listed value gets a new `formatVersion` and a new schema file, and the schema of every earlier version stays published at its address, unchanged. Check `format` and `formatVersion` before you read a file, and refuse a version you do not know.
 
-A Final FDA premarket package keeps a copy: its `internal/` folder holds `safety-impact-report.json`, the report as it stood when the version was built and finalized, worked out for the whole organization rather than for one reader, without the manufacturer safety class (see [Regulatory packages](./regulatory-packages)). A version finalized before ReARM wrote that file has none.
+A Final FDA premarket package keeps a copy: its `internal/` folder holds a file whose name ends in `safety-impact-report.json`, the report as it stood when the version was built and finalized, worked out for the whole organization rather than for one reader, without the manufacturer safety class (see [Regulatory packages](./regulatory-packages)). A version finalized before ReARM wrote that file has none.
 
 ## Lower levels and downgrades {#downgrades}
 

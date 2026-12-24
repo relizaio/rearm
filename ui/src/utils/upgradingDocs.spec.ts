@@ -58,10 +58,11 @@ describe('Upgrading to the FDA premarket workflow release (FDAW-335)', () => {
             'Valid email address required, such as name@example.com',
             'User group not found', 'addArtifactProgrammatic', '--allow-import-failure', 'storedIn',
             "out of the SBOM of TEA publications and FDA packages whatever the request asks; the VDR (also a package's VDR part) and the single-artifact download list them",
-            'If ReARM cannot read the classifications, nothing is left out and the server logs an error.']) {
+            'If ReARM cannot read or apply the classifications, nothing is left out and the server logs an error: a JSON export that was not asked to include these components then carries the property reliza:export:devClassificationUnavailable']) {
             expect(section, w).toContain(w)
         }
         expect(section).not.toContain('always out of the SBOM')
+        expect(section).not.toContain('the server logs an error.')
     })
 
     it('4. words the supplier sweep as the human ruled', () => {
@@ -174,5 +175,16 @@ describe('Upgrading to the FDA premarket workflow release (FDAW-335)', () => {
             "the release's own package URL at the root of a merged release SBOM", '(token@)', 'A value without a scheme',
             'git@ in a git+ssh URL']) expect(other, w).toContain(w)
         expect(section).not.toMatch(/no credentials|carries no credential|all credentials/i)
+    })
+
+    it('17. package file names and the known-issue line (FDAW-486)', () => {
+        expect(section).not.toMatch(/internal\/(safety-view|safety-impact-report)\.json/)
+        const files = bullet('Safety view and Safety impact report in packages')
+        expect(files).toContain('a file under internal/ whose name ends in safety-view.json')
+        expect(files).toContain('a file under internal/ whose name ends in safety-impact-report.json')
+        const known = bullet('Known issue, logins in package URLs')
+        for (const w of ['This release removes a user name or password', 'until a later release',
+            'can block Finalize at the support check', 'upload the SBOM with the login already removed']) expect(known, w).toContain(w)
+        expect(item('**Other changes you may notice.**')).toContain(known.trimEnd().split('\n')[0])
     })
 })
