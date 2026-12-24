@@ -2,8 +2,8 @@
     <div>
         <div class="row">
             <div v-if="marketingRelease && marketingRelease.orgDetails">
-                <n-grid :cols="7">
-                    <n-gi span="4">
+                <n-grid :cols="7" responsive="screen" item-responsive>
+                    <n-gi span="7 s:4">
                         <h3 style="color: #537985; display: inline;">                  
                             <router-link
                                 style="text-decoration: none; color: rgb(39 179 223);"
@@ -30,7 +30,7 @@
                             <Icon class="clickable" style="margin-left:10px;" size="16" title="Permanent Link"><Link/></Icon>
                         </router-link -->
                     </n-gi>
-                    <n-gi span="2">
+                    <n-gi span="7 s:2">
                         <n-space :size="1" v-if="marketingRelease.devReleasePointer && marketingRelease.devReleaseDetails && marketingRelease.devReleaseDetails.metrics && marketingRelease.devReleaseDetails.metrics.lastScanned">
                             <span title="Critical Severity Vulnerabilities" class="circle" :style="{ background: constants.VulnerabilityColors.CRITICAL, cursor: 'pointer' }" @click="viewDetailedVulnerabilitiesForRelease(marketingRelease.devReleasePointer, 'CRITICAL', ['Vulnerability', 'Weakness'])">{{ marketingRelease.devReleaseDetails.metrics.critical }}</span>
                             <span title="High Severity Vulnerabilities" class="circle" :style="{ background: constants.VulnerabilityColors.HIGH, cursor: 'pointer' }" @click="viewDetailedVulnerabilitiesForRelease(marketingRelease.devReleasePointer, 'HIGH', ['Vulnerability', 'Weakness'])">{{ marketingRelease.devReleaseDetails.metrics.high }}</span>
@@ -43,8 +43,8 @@
                             <span title="Operational Policy Violations" class="circle" :style="{ background: constants.ViolationColors.OPERATIONAL, cursor: 'pointer' }" @click="viewDetailedVulnerabilitiesForRelease(marketingRelease.devReleasePointer, '', 'Violation')">{{ marketingRelease.devReleaseDetails.metrics.policyViolationsOperationalTotal }}</span>
                         </n-space>
                     </n-gi>
-                    <n-gi span="1">
-                        <span class="lifecycle" style="float: right; margin-right: 80px;">
+                    <n-gi span="7 s:7 l:1">
+                        <span class="lifecycle" style="float: right; margin-right: 40px;">
                             <span v-if="isWritable">
                                 <n-dropdown v-if="updatedMarketingRelease.lifecycle" trigger="hover" :options="marketingReleaseLifecyclesOptions" @select="modifyMarketingReleaseLifecycle">
                                     <n-tag type="success">{{ marketingReleaseLifecyclesOptions.find((lo: any) => lo.key === updatedMarketingRelease.lifecycle)?.label }}</n-tag>
@@ -60,7 +60,7 @@
         </div>
        
         <div class="row" v-if="marketingRelease && marketingRelease.orgDetails && updatedMarketingRelease && updatedMarketingRelease.orgDetails">
-            <n-tabs style="padding-left:2%;" type="segment" @update:value="handleTabChange" animated>
+            <n-tabs style="padding-left:2%;" type="segment" @update:value="handleTabChange" animated v-tabs-a11y>
                 <n-tab-pane name="integration" tab="Integration">
                     <div class="container" v-if="updatedMarketingRelease.type !== 'PLACEHOLDER'">
                         <div class="versionSchemaBlock">
@@ -211,6 +211,7 @@ import { Box, CirclePlus, ClipboardCheck, Download, Edit, FileInvoice, GitCompar
 import { Icon } from '@vicons/utils'
 import type { SelectOption } from 'naive-ui'
 import { NButton, NCard, NCheckbox, NCheckboxGroup, NDataTable, DataTableColumns, NDropdown, NForm, NFormItem, NGi, NGrid, NIcon, NInput, NInputGroup, NModal, NRadioButton, NRadioGroup, NSelect, NSpin, NSwitch, NTabPane, NTabs, NTag, NTooltip, NotificationType, useNotification, NSpace } from 'naive-ui'
+import { vTabsA11y } from '@/utils/tabsA11y'
 import Swal, { SweetAlertOptions } from 'sweetalert2'
 import { SwalData } from '@/utils/commonFunctions'
 import { ComputedRef, Ref, computed, h, onMounted, ref } from 'vue'
@@ -726,7 +727,8 @@ function addTag () {
     padding-top: 15px;
     padding-bottom: 15px;
     display: flex;
-    flex-wrap: nowrap;
+    // FDAW-433: a row that is too narrow for its label and control puts the control on the next line
+    flex-wrap: wrap;
     align-items: center;
     gap: 12px;
     
@@ -763,7 +765,7 @@ function addTag () {
         min-width: 200px;
     }
     span {
-        flex: 1;
+        flex: 1 1 auto;
     }
     .versionIcon {
         flex-shrink: 0;

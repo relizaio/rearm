@@ -80,7 +80,7 @@ describe('documents view contract', () => {
             expect(rv, field).toContain(field)
         }
         // the four software panels: vulnerabilities, the SBOM changes and BOM components, deliverables, VEX
-        expect(rv).toContain('<n-gi v-if="!isDocumentRound" span="2">')
+        expect(rv).toContain('<n-gi v-if="!isDocumentRound" span="7 s:2">')
         expect(rv).toContain("v-if=\"updatedRelease.componentDetails.type === 'COMPONENT' && !isHardware && !isDocumentRound\"")
         expect(rv).toContain('<n-tab-pane v-if="!isDocumentRound" name="bomComponents" tab="BOM Components">')
         expect(rv).toContain("<div class=\"container\" v-if=\"updatedRelease.componentDetails.type === 'COMPONENT' && !isDocumentRound\">")

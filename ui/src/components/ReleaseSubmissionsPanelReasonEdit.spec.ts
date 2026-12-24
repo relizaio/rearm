@@ -16,6 +16,7 @@ vi.mock('@/utils/fetchClient', () => ({ fetchWithAuth: vi.fn(), fetchArrayBuffer
 
 const { default: Panel } = await import('./ReleaseSubmissionsPanel.vue')
 const { NARRATIVE_EDIT_REBUILD, REASON_UNCHANGED } = await import('@/utils/submissionDrafts')
+const { REASON_FIXED_EDIT_NOTE } = await import('@/utils/submissions')
 
 const operation = (opts: any) => (opts.query ?? opts.mutation)?.definitions?.[0]?.name?.value
 const PASSED = { rule: 'SBOM_COMPONENT_NAME', severity: 'MUST_FIX', outcome: 'PASS', count: 0, justified: null,
@@ -132,7 +133,7 @@ describe('FDAW-173 T-15: Change reason and the Review links in the panel', () =>
         const links = w.findAll('[data-testid="draft-readiness-review"]')
         await links[0].trigger('click')
         await flushPromises()
-        expect(w.findComponent(Panel).emitted('fix')).toEqual([['SOURCE_SBOM_COMPONENTS', [], false, 'SBOM_COMPONENT_NAME']])
+        expect(w.findComponent(Panel).emitted('fix')).toEqual([['SOURCE_SBOM_COMPONENTS', [], false, 'SBOM_COMPONENT_NAME', null]])
         w.unmount()
     })
 
@@ -209,6 +210,55 @@ describe('FDAW-172 U-5: Change reason labels', () => {
         expect(order(w)).toEqual(['draft-reason-edit-category', 'draft-reason-edit-text', 'draft-reason-edit-problem'])
         expect(warn.mock.calls.map(c => c.map(String).join(' ')).filter(m => m.includes('Duplicate keys') && m.includes('<Form'))).toEqual([])
         warn.mockRestore()
+        w.unmount()
+    })
+})
+
+// FDAW-403 F-3: Change reason of a draft with no earlier version: the reason is text, the draft's own, never a greyed select.
+describe('FDAW-403: Change reason without a head shows the draft\'s stored reason as text', () => {
+    beforeEach(() => {
+        query.mockReset()
+        mutate.mockReset()
+        fire.mockReset()
+        install(false)
+        const base = query.getMockImplementation()!
+        query.mockImplementation(async (opts: any) => operation(opts) === 'SubmissionsOfRelease'
+            ? { data: { submissionsOfRelease: [] } } : base(opts))
+        mutate.mockResolvedValue({ data: { changeDraftReason: { draft: { uuid: 'd1', state: 'EDITING', revision: 8 } } } })
+    })
+
+    it('Change reason of a first draft shows its First version as text', async () => {
+        drafts = [{ ...D, submission: null, reasonCategory: 'FIRST_VERSION', reasonText: null }]
+        const w = await mountPanel()
+        await button(w, 'draft-edit-reason').trigger('click')
+        await flushPromises()
+        expect(selectOf(w, 'draft-reason-edit-category')).toBeUndefined()
+        expect(w.find('[data-testid="draft-reason-edit-category-value"]').text()).toBe('First version')
+        expect(w.find('[data-testid="draft-reason-edit-category-fixed"]').text()).toBe('First version' + REASON_FIXED_EDIT_NOTE)
+        expect(w.find('[data-testid="draft-reason-edit-problem"]').text()).toBe(REASON_UNCHANGED)
+        expect(isDisabled(w, 'draft-reason-edit-save')).toBe(true)
+        await w.find('[data-testid="draft-reason-edit-text"] textarea').setValue('Note')
+        await flushPromises()
+        expect(isDisabled(w, 'draft-reason-edit-save')).toBe(false)
+        await button(w, 'draft-reason-edit-save').trigger('click')
+        await flushPromises()
+        expect(mutate.mock.calls[0][0].variables).toEqual({ draft: 'd1', expectedRevision: 7, reasonCategory: 'FIRST_VERSION', reasonText: 'Note' })
+        w.unmount()
+    })
+
+    it('Change reason of a first draft started with another reason shows that reason, not First version', async () => {
+        drafts = [{ ...D, submission: null, reasonCategory: 'CORRECTION', reasonText: 'fix' }]
+        const w = await mountPanel()
+        await button(w, 'draft-edit-reason').trigger('click')
+        await flushPromises()
+        expect(selectOf(w, 'draft-reason-edit-category')).toBeUndefined()
+        expect(w.find('[data-testid="draft-reason-edit-category-value"]').text()).toBe('Correction')
+        expect(w.find('[data-testid="draft-reason-edit-category-fixed"]').text()).not.toContain('First version')
+        await w.find('[data-testid="draft-reason-edit-text"] textarea').setValue('better')
+        await flushPromises()
+        await button(w, 'draft-reason-edit-save').trigger('click')
+        await flushPromises()
+        expect(mutate.mock.calls[0][0].variables).toEqual({ draft: 'd1', expectedRevision: 7, reasonCategory: 'CORRECTION', reasonText: 'better' })
         w.unmount()
     })
 })

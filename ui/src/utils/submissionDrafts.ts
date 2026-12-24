@@ -8,6 +8,7 @@ import { packageKindLabel, packagePartLabel } from './packageSettings'
 import { teaOneLine, teaShortSha } from './teaPublication'
 import { ARTIFACT_UUID, downloadFileName } from './artifactDownload'
 import { orgWriteSentence } from './orgWrite'
+import { countNoun } from './countNoun'
 import {
     CREATE_LIFECYCLE_REASON, DOCUMENTATION_LEVEL_LABELS, DOCUMENTATION_LEVEL_NOT_STATED, FIRST_VERSION_REASON, NEW_VERSION_REASON_LABELS, SUBMISSION_STATE_LABELS, SubmissionConfirm, canCreateSubmission, labelOf,
     submissionActorText, submissionDateText, submissionReasonError, submissionReleaseLabel,
@@ -33,6 +34,13 @@ export const MOVED_LINE_LABELS: [string, string][] = [
     ['merge', 'SBOM merge version changed'],
     ['documents', 'ReARM changed the documents of this package kind'],
     ['disclosure', 'support disclosure setting changed'],
+    // FDAW-401 (walk 2 item 15): the kinds the backend writes that had no label
+    ['preview', 'ReARM changed the preview marking of this package kind'],
+    ['registryHashOrg', 'package registry lookup setting changed'],
+    ['registryHash', 'hashes found in package registries changed'],
+    ['assessments', 'findings or finding assessments changed'],
+    ['analysis', 'vulnerability scan state of a release changed'],
+    ['safety', 'safety levels or the safety impact report changed'],
 ]
 export const MOVED_LINE_OTHER = 'another input changed'
 export const STALE_NOT_BUILT = 'Not built yet'
@@ -53,6 +61,19 @@ export const DRAFT_NOT_FOUND = 'Draft not found'
 /** Under the draft's contents table (FDAW-122; FDAW-120 threat model R12): what a file from the table is, and what the zip marks. */
 export const DRAFT_FILES_HINT = 'A file downloaded from this table is the stored file, without a draft mark. The draft zip carries _DRAFT in '
     + 'every file name, and marks each HTML document ReARM generated as a draft in its title and at the top of its page.'
+
+/**
+ * FDAW-403: the line under the contents table naming what the draft zip holds beyond it: the aggregate SBOM the build
+ * pins (a REFERENCED record, not a draft file), attached documents, and the two files made at download.
+ */
+export function draftZipExtrasText (draft: any): string {
+    const v = draft?.build?.releaseSbom?.version
+    const tail = 'any attached document the package references, and internal/README_DRAFT.txt and internal/zip-index_DRAFT.json, '
+        + 'which describe the zip and are not package parts.'
+    return 'The draft zip also holds files this table does not list: '
+        + (Number.isInteger(v) ? 'the aggregate SBOM (release SBOM version ' + v + ', which the build pins and does not store as a draft file), ' : '')
+        + tail
+}
 
 /** Whether the page offers the draft zip: the server makes one only of a draft whose job stands at BUILT (FDAW-120 3.8). */
 export function draftZipOffered (draft: any): boolean {
@@ -97,14 +118,44 @@ export function movedLineLabels (movedLines: unknown): string[] {
 
 export interface StaleBanner { kind: 'not-built' | 'unchanged' | 'changed', text: string, labels: string[] }
 
+const CLASSIFICATION_WARNING = "ReARM could not read or apply your organization's component classifications when it made this build. Its SBOM also lists any component classified Dev, and has none of the suppliers, licences and descriptions set in ReARM. "
+
+/** The warning of a build made without the component classifications (FDAW-385 3.4), which Finalize refuses; null otherwise. */
+export function draftClassificationWarning (draft: any): string | null {
+    if (draft?.build?.classificationUnavailable !== true) return null
+    return CLASSIFICATION_WARNING + (draft.state === 'AWAITING_CONFIRMATION' ? 'Return the draft to editing and rebuild it' : 'Rebuild the draft')
+        + ': it cannot be finalized until a rebuild can read and apply them.'
+}
+
 export function draftStaleBanner (draft: any): StaleBanner {
     if (!draft?.build) return { kind: 'not-built', text: STALE_NOT_BUILT, labels: [] }
     const c = draft.changesSinceBuild
     if (c?.fingerprintEqual === true) return { kind: 'unchanged', text: STALE_UNCHANGED, labels: [] }
-    const count = Number.isInteger(c?.count) && c.count > 0 ? c.count : 1
+    const count = staleCount(c)
+    const labels = movedLineLabels(c?.movedLines)
     // FDAW-101 P1: one change, two changes
-    return { kind: 'changed', text: count === 1 ? '1 change since this build' : count + ' changes since this build',
-        labels: movedLineLabels(c?.movedLines) }
+    const counted = count === 1 ? '1 change since this build' : count + ' changes since this build'
+    // FDAW-401 (walk 2 item 8): the count is of changes, the list of kinds of input; say both when they differ
+    const text = labels.length > 0 && labels.length !== count
+        ? counted + ', in ' + (labels.length === 1 ? '1 input' : labels.length + ' inputs') + ':' : counted
+    return { kind: 'changed', text, labels }
+}
+
+function staleCount (c: any): number {
+    return Number.isInteger(c?.count) && c.count > 0 ? c.count : 1
+}
+
+// FDAW-401 round 4 (F-2): the count is of changes, the list of kinds of input; no per-kind rule
+export const STALE_COUNT_NOTE = 'The count is of changes since the build and the list is of the kinds of input that '
+    + 'differ from it, so the two can differ. One input can carry several changes: Add suppliers counts one per '
+    + 'component. An input can also be listed without being counted, for example a variant\'s outbound deliverables, '
+    + 'or findings after a catalog update.'
+
+/** The note under the banner's list when the count and the number of inputs differ (FDAW-401); null otherwise. */
+export function draftStaleCountNote (draft: any): string | null {
+    const b = draftStaleBanner(draft)
+    if (b.kind !== 'changed' || b.labels.length === 0) return null
+    return staleCount(draft?.changesSinceBuild) !== b.labels.length ? STALE_COUNT_NOTE : null
 }
 
 export interface DraftButton { shown: boolean, disabled: boolean, title: string }
@@ -116,6 +167,7 @@ export interface DraftButtonFacts {
 export const REBUILD_FIRST_TITLE = 'Rebuild first'
 export const REBUILD_IN_PROGRESS_TITLE = 'A rebuild of this draft is in progress; wait for it to finish'
 export const RETURN_AND_REBUILD_TITLE = 'Return the draft to editing and rebuild; the inputs changed since this build'
+export const RETURN_AND_REBUILD_CLASSIFICATION_TITLE = 'Return the draft to editing and rebuild; the component classifications could not be read or applied for this build'
 export const SAME_CONFIRMER_TITLE = 'The second confirmation must come from a different person than the first; ask another member to finalize'
 
 /** The plan a Finalize would be refused for: the package already has the planned version. Null without a head. */
@@ -170,11 +222,11 @@ export interface ReadinessRowView {
      */
     itemKeys: string[], itemKeysTruncated: boolean,
     /**
-     * FDAW-173 3.4: the quiet Review link to where the row's data is kept, for a writer while the draft is EDITING and
+     * FDAW-173 3.4: the quiet Open link to where the row's data is kept, for a writer while the draft is EDITING and
      * the row shows no verb button; null otherwise, and for a rule this UI does not know.
      */
     review: ReadinessReview | null,
-    /** FDAW-173 F-1: under the same conditions, the line of a rule whose value ReARM sets itself (no Review link). */
+    /** FDAW-173 F-1: under the same conditions, the line of a rule whose value ReARM sets itself (no Open link). */
     noSource: string | null,
 }
 export interface ReadinessReview { source: string, disabled: boolean, title: string }
@@ -201,14 +253,14 @@ export const READINESS_SOURCES: Record<string, string> = {
     VULN_SBOM_NOT_ANALYSED: 'SOURCE_SBOM_COMPONENTS', // FDAW-224 row 20
     VULN_UNCONTROLLED: 'ASSESS_FINDINGS', // FDAW-227 row 21
 }
-/** FDAW-173 F-1: rules whose value ReARM sets itself; no Review link, this line instead. */
+/** FDAW-173 F-1: rules whose value ReARM sets itself; no Open link, this line instead. */
 export const READINESS_NO_SOURCE: Record<string, string> = {
     SBOM_AUTHOR: "Set by ReARM from the organization's name when the release SBOM is pinned; nothing to edit",
     SBOM_TIMESTAMP: 'Set by ReARM when the release SBOM is pinned; nothing to edit',
 }
-export const READINESS_REVIEW_LABEL = 'Review'
+export const READINESS_REVIEW_LABEL = 'Open'
 
-/** FDAW-173 3.4: a row's Review link, by the verbs' permission rule; null when the rule has no known source. */
+/** FDAW-173 3.4: a row's Open link, by the verbs' permission rule; null when the rule has no known source. */
 function readinessReview (r: any, facts: ReadinessFacts): ReadinessReview | null {
     const verb = typeof r?.verb === 'string' && Object.hasOwn(READINESS_VERB_LABELS, r.verb) ? r.verb : null
     const rule = String(r?.rule ?? '')
@@ -273,6 +325,50 @@ export function readinessRows (draft: any, facts: ReadinessFacts): ReadinessRowV
     })
 }
 
+// FDAW-401 (walk 2 item 7): whether the readiness rows on the card are of a build that is being, or failed to be,
+// replaced, or whose inputs changed. Reads the job and the build the card already holds; no new field.
+export type ReadinessStaleness = 'rebuilding' | 'failed' | 'outdated' | null
+
+export function readinessStaleness (draft: any): ReadinessStaleness {
+    if (!draft?.build) return null
+    if (draftJobInFlight(draft)) return 'rebuilding'
+    const job = draft.job ?? {}
+    if (job.state === 'FAILED') return 'failed'
+    if (job.state !== 'BUILT') return null
+    // the job poll saw BUILT, the full read of the new build has not arrived yet: the held build is older than the job
+    const started = Date.parse(job.startedAt ?? '')
+    const built = Date.parse(draft.build.builtAt ?? '')
+    if (Number.isFinite(started) && Number.isFinite(built) && built < started) return 'rebuilding'
+    return draftStaleBanner(draft).kind === 'changed' ? 'outdated' : null
+}
+
+export const READINESS_STALE_REBUILDING_TAG = 'Rebuilding'
+export const READINESS_STALE_FAILED_TAG = 'Not rechecked'
+export const READINESS_STALE_OUTDATED_TEXT = 'Inputs changed since this build: the checks below may not show those changes until the draft is rebuilt.'
+
+/** The line over the readiness rows (FDAW-401), or null when the rows are of the current build. */
+export function readinessStaleText (draft: any): string | null {
+    const when = submissionDateText(draft?.build?.builtAt)
+    switch (readinessStaleness(draft)) {
+    case 'rebuilding': return 'Rebuilding: the checks below are of the build of ' + when
+        + ' and may not show changes made since. They update when the rebuild finishes.'
+    case 'failed': return 'The rebuild failed: the checks below are of the build of ' + when
+        + ' and may not show changes made since. Rebuild the draft to check again.'
+    case 'outdated': return READINESS_STALE_OUTDATED_TEXT
+    default: return null
+    }
+}
+
+/** The grey tag of each row while the rows are of an earlier build (FDAW-401); null otherwise ('outdated' has none). */
+export function readinessStaleTag (draft: any): string | null {
+    const s = readinessStaleness(draft)
+    return s === 'rebuilding' ? READINESS_STALE_REBUILDING_TAG : (s === 'failed' ? READINESS_STALE_FAILED_TAG : null)
+}
+
+export function readinessStaleTagTitle (draft: any): string {
+    return 'Result from the build of ' + submissionDateText(draft?.build?.builtAt)
+}
+
 /** The keys of a row's items, in the row's order (FDAW-169 3.5). */
 function itemKeysOf (r: any): string[] {
     if (!Array.isArray(r?.items)) return []
@@ -309,7 +405,10 @@ export function draftButtons (draft: any, o: DraftButtonFacts): DraftButtons {
     const button = (reason: string | null): DraftButton => ({ shown: true, disabled: busy || reason !== null, title: reason ?? '' })
     const buildReason = inFlight ? REBUILD_IN_PROGRESS_TITLE : (built ? null : REBUILD_FIRST_TITLE)
     const sameConfirmer = awaiting && on && Boolean(o.currentUser) && draft.confirmation?.actor === o.currentUser
+    const classificationReason = draft.build?.classificationUnavailable === true
+        ? (awaiting ? RETURN_AND_REBUILD_CLASSIFICATION_TITLE : REBUILD_FIRST_TITLE) : null
     const finalizeReason = buildReason
+        ?? classificationReason
         ?? (sameConfirmer ? SAME_CONFIRMER_TITLE : null)
         ?? (canCreateSubmission(o.lifecycle) ? null : CREATE_LIFECYCLE_REASON)
         ?? draftPlanProblem(draft, o.head)
@@ -351,11 +450,13 @@ export function draftDiffSummary (diff: any): string {
     if (!diff) return DIFF_NO_BASELINE
     const n = (v: any) => (Number.isInteger(v) ? v : 0)
     const findings = diff.findingsCompared === true
-        ? (n(diff.findingsAddedCount) + n(diff.findingsRemovedCount)) + ' findings changed' : 'findings not compared'
+        ? countNoun(n(diff.findingsAddedCount) + n(diff.findingsRemovedCount), 'finding') + ' changed' : 'findings not compared'
     return 'Compared with version ' + n(diff.baseline?.version) + ': ' + n(diff.addedCount) + ' added, ' + n(diff.removedCount)
-        + ' removed, ' + n(diff.changedCount) + ' with a changed version, ' + n(diff.supportChangedCount)
-        + ' support changes, ' + findings
-        + (diff.valuesCompared === true ? ', ' + n(diff.valuesChangedCount) + ' value changes' : ', values not compared')
+        + ' removed, ' + n(diff.changedCount) + ' with a changed version, ' + countNoun(n(diff.supportChangedCount), 'support change')
+        + ', ' + findings
+        + (diff.valuesCompared !== true ? ', values not compared'
+            : Number.isInteger(diff.summaryValuesChangedCount) ? ', ' + countNoun(diff.summaryValuesChangedCount, 'value change')
+                : ', value changes not counted (rebuild to count them)')
 }
 
 /** FDAW-21 3.5: one value change of the snapshot comparison, as its row reads. */
@@ -391,7 +492,7 @@ export function draftDiffSections (diff: any): DiffSection[] {
             list(diff.supportChanged).map(c => String(c?.key ?? '') + ': ' + String(c?.property ?? ''))),
     ]
     if (diff.valuesCompared === true) {
-        out.push(section('values', 'Value changes', diff.valuesChangedCount, list(diff.valuesChanged).map(valueChangeRow)))
+        out.push(section('values', 'Values from ReARM', diff.valuesChangedCount, list(diff.valuesChanged).map(valueChangeRow)))
     }
     if (diff.findingsCompared === true) {
         const finding = (f: any) => String(f?.vulnerabilityId ?? '') + (f?.affectedRef ? ' in ' + String(f.affectedRef) : '')

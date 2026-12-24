@@ -12,11 +12,20 @@ import {
     draftZipUrl, packageDownloadProblem, packageZipUrl, recordOfReviewUrl,
 } from './packageDownloads'
 import { NOT_PRINTABLE, PRINT_BUTTON } from './documentPrint'
+import { bannedWordsIn } from './bannedWords'
 import { DOWNLOAD_TYPE_LABELS } from './downloadLog'
+import { READINESS_STALE_REBUILDING_TAG, READINESS_STALE_FAILED_TAG, STALE_COUNT_NOTE, draftStaleBanner } from './submissionDrafts'
 
 const doc = (f: string): string => readFileSync(resolve(__dirname, '../../../documentation_site/docs/workflows', f), 'utf8')
 const page = doc('regulatory-packages.md')
 const exporting = doc('exporting-compliance-artifacts.md')
+// FDAW-385 3.6: S1, the one sentence about a failed classification step, and E1, the export page's row
+const FAILED_STEP = 'If ReARM cannot read or apply the classifications, nothing is left out and the server logs an error: a JSON export that was not asked to include these components '
+    + 'then carries the property reliza:export:devClassificationUnavailable (one that was asked to include them carries no such record), '
+    + 'a TEA publication is refused, and an FDA package draft built that way cannot be finalized until a rebuild can read and apply them.'
+const FAILED_STEP_EXPORT = "If ReARM cannot read or apply your organization's classifications, nothing is left out and the server logs an error: the export lists these components, and the suppliers, licences and descriptions set in ReARM can be missing from it."
+    + " With this switch off, the file says so: a JSON export carries the property reliza:export:devClassificationUnavailable and records no count, and an EXCEL export has a line on its About sheet; a CSV export and the score carry no record."
+    + " With this switch on, no export says so, although the same values can be missing."
 const section = (text: string, heading: string): string => {
     const from = text.indexOf('\n' + heading + '\n')
     expect(from, heading).toBeGreaterThan(-1)
@@ -257,7 +266,7 @@ describe('documentation: the zip names on the package page and the manifest exam
                 mediaTypes: [...m[3].matchAll(/`([^`]+)`/g)].map(x => x[1]) }))
         expect(rows.map(r => r.part)).toEqual(['AGGREGATE_SBOM', 'VDR', 'VEX', 'VULNERABILITY_ASSESSMENT', 'NARRATIVE',
             'SUPPORT_ADDENDUM', 'MISSING_INFORMATION', 'METHODS_STATEMENT', 'DEVICE_SUPPORT_STATEMENT', 'RAW_ARTIFACTS',
-            'CHECK_REPORT', 'OVERLAY_SNAPSHOT'])
+            'CHECK_REPORT', 'OVERLAY_SNAPSHOT', 'SAFETY_VIEW', 'SAFETY_IMPACT_REPORT']) // FDAW-228: the safety view; FDAW-267: the Safety impact report last
         const manifest = JSON.parse(section(page, '### The manifest').match(/```json\n([\s\S]*?)\n```/)![1])
         const order = manifest.parts.map((p: any) => p.part).filter((p: string, i: number, a: string[]) => i === 0 || a[i - 1] !== p)
         expect(order).toEqual(rows.map(r => r.part))
@@ -314,7 +323,7 @@ describe('documentation: texts made true again (FDAW-334)', () => {
         expect(n).toContain('remove secrets from an SBOM before you upload it')
     })
 
-    it('(d) the internal metadata section names all 20 document records', () => {
+    it('(d) the internal metadata section names all 22 document records', () => {
         const names = [
             'reliza:export:fileComponentsExcluded', 'reliza:export:danglingRefsDropped', 'reliza:sbom:missing',
             'reliza:export:componentsWithoutSbom', 'reliza:license:dropped', 'reliza:export:foldedRoot',
@@ -323,8 +332,9 @@ describe('documentation: texts made true again (FDAW-334)', () => {
             'reliza:export:devClassifiedIncluded', 'reliza:export:devComponentsExcluded', 'reliza:export:excludedScopeDropped',
             'reliza:export:personalDataStripped', 'reliza:export:localPathsStripped', 'reliza:export:credentialsStripped',
             'reliza:export:orphanComponentsLinked', 'reliza:export:optionalScopeDropped',
+            'reliza:export:devClassificationUnavailable', 'reliza:export:containmentDependsOn',
         ]
-        expect(new Set(names).size).toBe(20)
+        expect(new Set(names).size).toBe(22)
         for (const name of names) {
             expect(internal, name).toContain(name)
         }
@@ -374,8 +384,8 @@ describe('documentation: texts made true again (FDAW-334)', () => {
         const row = exporting.split('\n').find(l => l.startsWith('| **Include components classified Dev**')) as string
         const bullet = attestation.split('\n').find(l => l.includes('is left out of the release SBOM ReARM merges')) as string
         expect(row).toContain('whatever this switch says')
-        expect(row).toContain('nothing is left out: the export lists these components, records no count, and the server logs an error')
-        expect(bullet).toContain('If ReARM cannot read the classifications, nothing is left out and the server logs an error.')
+        expect(row).toContain(FAILED_STEP_EXPORT)
+        expect(bullet).toContain(FAILED_STEP)
         expect(exporting).not.toContain('always out of the SBOM')
         expect(attestation).not.toContain('always out of the SBOM')
     })
@@ -386,7 +396,7 @@ describe('documentation: texts made true again (FDAW-334)', () => {
         expect(row).toBeDefined()
         expect(row).toContain('the SBOM of TEA publications and FDA packages leaves them out whatever the request asks')
         expect(row).toContain("also a package's VDR part")
-        expect(row).toContain('nothing is left out, this property is absent and the server logs an error')
+        expect(row).toContain('If ReARM cannot read or apply the classifications, nothing is left out, this property is absent and the server logs an error; devClassificationUnavailable is then written, unless the export asked to include these components.')
         expect(row).not.toContain('always do')
         expect(row).not.toContain('always out of')
         expect(file).not.toContain('TEA publications and FDA packages always do')
@@ -397,7 +407,147 @@ describe('documentation: texts made true again (FDAW-334)', () => {
         expect(line).toBeDefined()
         expect(line).toContain('out of the SBOM of TEA publications and FDA packages whatever the request asks')
         expect(line).toContain("the VDR (also a package's VDR part) and the single-artifact download list them")
-        expect(line).toContain('If ReARM cannot read the classifications, nothing is left out and the server logs an error.')
+        expect(line).toContain(FAILED_STEP)
         expect(attestation).not.toContain('left out of the FDA package')
+    })
+
+    it('FDAW-385: the taxonomy rows of devClassifiedIncluded and devClassificationUnavailable', () => {
+        const rows = readFileSync(resolve(__dirname, '../../../cyclonedx-taxonomy.md'), 'utf8').split('\n')
+        const included = rows.findIndex(l => l.startsWith('| `reliza:export:devClassifiedIncluded`'))
+        expect(rows[included]).toContain('absent when none is, or when ReARM cannot read the classifications')
+        const row = rows[included + 1]
+        expect(row.startsWith('| `reliza:export:devClassificationUnavailable` | Written by ReARM into metadata.properties, value true')).toBe(true)
+        expect(row).toContain('for a release SBOM that was not asked to include components classified as development tools')
+        expect(row).toContain('Not written when the export asked to include such components, although that export can lack the same values')
+        expect(row).toContain('A copy in an uploaded SBOM is not carried into a release SBOM')
+    })
+
+    it('FDAW-385: the draft card, the refusals and the TEA gates say what a failed classification step does', () => {
+        expect(page).toContain('- **A build without the component classifications** shows a warning on the card.')
+        expect(page).toContain('The warning does not turn Confirm off; Finalize is refused. Rebuild the draft, after returning it to editing when it awaits confirmation. A rebuild made while the cause lasts is marked again.')
+        expect(page).toContain('Finalize while the build was made without the component classifications')
+        expect(page).toContain('"values not compared" when the previous version or this build has no value snapshot, when this version of ReARM does not read the previous version\'s, or when ReARM could not read or apply the component classifications for this build')
+        const rebuildFirst = page.split('\n').find(l => l.startsWith('| `REBUILD_FIRST` |')) as string
+        expect(rebuildFirst).toContain('Rebuild first: ReARM could not read or apply the component classifications when it made this build, so its SBOM can list components classified Dev.')
+        const tea = readFileSync(resolve(__dirname, '../../../documentation_site/docs/tea/index.md'), 'utf8')
+        expect(section(tea, '### Gates')).toContain("- ReARM cannot read or apply the organization's component classifications, so the aggregated SBOM could list components classified Dev (`GENERATION_FAILED`): nothing is published; publish again, and if it fails again contact your ReARM administrator.")
+    })
+
+    it('FDAW-402: the docs say what Cancel v<n> and Record as sent do, and that neither can be undone', () => {
+        const s = section(page, '### Drafting, finalizing, sending, cancelling')
+        for (const want of ['**Cancel v&lt;n&gt;**', 'It cannot be undone: the version can no longer be recorded as sent',
+            'turns the Final version `CANCELLED`',
+            'Before it sends, Cancel reads the submission again: if the latest version, its state or the Sent version changed since the page was read',
+            'Other changes, such as a new FDA number or a timeline entry, do not stop it.',
+            'In a rare race, a version finalized between that check and the cancellation is the one cancelled, and the message after Cancel names it.',
+            'Recording as sent cannot be undone']) expect(s, want).toContain(want)
+        expect(s).not.toContain('If the submission changed since the page was read')
+        expect(s).not.toContain('turns that version')
+        // VitePress compiles markdown as a Vue template: a raw <n> is an unclosed element and breaks docs:build
+        expect(s).not.toContain('Cancel v<n>')
+        const walkthrough = doc('fda-premarket-walkthrough.md')
+        expect(walkthrough).toContain('**Cancel v&lt;n&gt;** (with a reason) turns the Final version Cancelled;')
+        expect(walkthrough).not.toContain('turns that Final version')
+        expect(walkthrough).not.toContain('Cancel v<n>')
+    })
+
+    it('FDAW-367: the product tab line says the last act names its version, placeholders escaped', () => {
+        const s = section(page, '### Where they appear')
+        expect(s).toContain('The last act reads "&lt;act&gt; on &lt;time&gt;" on this tab and "&lt;act&gt; on &lt;time&gt; by &lt;name&gt;" on the release page')
+        expect(s).toContain('for example "Withdrawn (v1) on 2026-12-18 10:46 UTC" next to v2 when v1 was withdrawn while v2 is Final.')
+        // VitePress compiles markdown as a Vue template: a raw <act> is an unclosed element and breaks docs:build
+        for (const raw of ['<act>', '<time>', '<name>']) expect(s, raw).not.toContain(raw)
+    })
+})
+
+describe('documentation: the draft banner bullet (FDAW-401)', () => {
+    const DOCS_TEXT = "The count is of changes since the build and the list is of the kinds of input that differ from it, so they can differ: "
+        + "one input can carry several changes (Add suppliers counts one per component), and an input can be listed without being counted, "
+        + "for example a variant's outbound deliverables, or findings after a catalog update. "
+        + 'The banner then says how many inputs, for example "6 changes since this build, in 2 inputs". '
+        + 'While a rebuild is requested or running, the readiness rows are greyed and each is tagged "Rebuilding"; '
+        + 'after a failed rebuild they are tagged "Not rechecked". '
+        + 'Either way they are of the earlier build and may not show changes made since.'
+    it('the banner bullet explains the count against the list and the stale rows', () => {
+        const bullet = page.split('\n').find(l => l.startsWith('- **The banner** says')) as string
+        expect(bullet).toBeDefined()
+        expect(bullet).toContain('never the identifiers behind them. ' + DOCS_TEXT)
+        expect(bullet).toContain('tagged "' + READINESS_STALE_REBUILDING_TAG + '"')
+        expect(bullet).toContain('tagged "' + READINESS_STALE_FAILED_TAG + '"')
+        const t = draftStaleBanner({ build: { builtAt: '2026-11-13T06:07:08.123Z' },
+            changesSinceBuild: { count: 6, fingerprintEqual: false, movedLines: ['doclevel:x', 'overlay:pkg:npm/a@1'] } }).text
+        expect(t).toBe('6 changes since this build, in 2 inputs:')
+        expect(bullet).toContain('"' + t.slice(0, -1) + '"')
+        for (const f of [
+            'The count is of changes since the build and the list is of the kinds of input that differ from it',
+            'Add suppliers counts one per component',
+            "be listed without being counted, for example a variant's outbound deliverables, or findings after a catalog update",
+        ]) {
+            expect(bullet).toContain(f)
+            expect(STALE_COUNT_NOTE).toContain(f)
+        }
+        for (const x of ['The count is of saved edits', 'Each saved edit counts as one change', 'count once per save', 'however often they were saved']) {
+            expect(page).not.toContain(x)
+        }
+        expect(STALE_COUNT_NOTE).not.toContain('per save')
+    })
+})
+
+// FDAW-399 4.2 (l): the timeline paragraph names the counted kinds of the "While drafting" line, says other changes are
+// not counted with examples, points to the open draft's banner, and claims no list of uncounted changes is whole.
+describe('documentation: the While drafting line (FDAW-399)', () => {
+    const SENTENCES = 'Under each draft that became a version after this change, and under the open draft once the package has a '
+        + 'version, one "While drafting" line counts these kinds of work saved while the draft was open: supplier sweeps, '
+        + 'supplier, licence and description edits, support entries, hash justifications, hashes found in package registries, '
+        + 'finding assessment changes, organization-wide assessments confirmed for the release, release content changes, edits '
+        + 'of the cover summary, the displayed version, the device support dates, the organization FDA statements, the package '
+        + 'settings and the SBOM profile, changes of the support disclosure and package registry lookup settings, and builds. '
+        + "Other changes, such as a variant's outbound deliverables, new BOMs of deliverables or source code entries, settings "
+        + 'that no longer apply, or scan results, are not counted here; while a draft is open, the banner on its card (above) '
+        + 'lists the inputs that changed since its last build. The line names no one and is not part of the record of review, '
+        + 'which lists the acts of its version and of the draft it was finalized from; what the work recorded is in the '
+        + "version's documents."
+    const paragraph = page.split('\n').find(l => l.startsWith('The **timeline** lists every act of the package')) as string
+
+    it('the timeline paragraph holds the new sentences word for word, after its first sentence', () => {
+        expect(paragraph).toBeDefined()
+        expect(paragraph).toContain('so a draft that never became a version still leaves its trace. ' + SENTENCES
+            + ' When the organization requires a second confirmer')
+        expect(bannedWordsIn(SENTENCES)).toEqual([])
+    })
+
+    it('no round 3 wording is left, and the cover summary is among the counted kinds', () => {
+        for (const x of ['Two changes keep no date', 'only two', 'cover summary is not counted', 'cover summary edits are not counted']) {
+            expect(page).not.toContain(x)
+        }
+        expect(paragraph).toContain('edits of the cover summary')
+    })
+
+    it('the API list names draftActivityOfRelease after submissionsOfOrg', () => {
+        expect(page).toContain('`submissionsOfOrg(org, kind, limit, offset)` (the organization list; only packages of components the '
+            + 'caller can read, filtered before paging), `draftActivityOfRelease(release)`, ')
+    })
+})
+
+// FDAW-369 T-12: the page says the methods statement names the components left out beside each count.
+describe('FDAW-369: the SBOM methods statement names the components left out', () => {
+    it('FDAW-369: the methods statement says it names the components left out', () => {
+        const s = section(page, '### The SBOM methods statement')
+        expect(s).toContain('the statement names the components left out, each once as name and version, at most 500 to a line'
+            + ' and fewer when their names are long')
+        expect(s).toContain('says "names not recorded"')
+        expect(s).toContain('a line that has more ends "and more not listed"')
+        expect(s).not.toContain('and the components left out are not listed')
+    })
+})
+
+// FDAW-370 3.4: the page says the methods statement names the findings on the development tools left out, and makes no
+// claim about the device.
+describe('FDAW-370: the methods statement names the findings on development tools left out', () => {
+    it('FDAW-370: the methods statement names each development tool left out with a finding', () => {
+        const s = section(page, '### The SBOM methods statement')
+        expect(s).toContain('names each one on which the release\'s vulnerability analysis reported a finding')
+        expect(s).toContain('It does not say whether such a component is in the device')
+        expect(s).not.toContain('not in the shipped device')
     })
 })

@@ -407,6 +407,10 @@ const ceDraftCanary = () => ceFieldOf('DraftBuild', 'diff') && ceFieldOf('Submis
     && ceFieldOf('SubmissionDraft', 'documentationLevel') && ceFieldOf('SubmissionAct', 'previousDocumentationLevel')
     // FDAW-24: and the release's discarded drafts
     && ceFieldOf('Release', 'discardedDrafts')
+    // FDAW-372: and the diff's summary value changes count
+    && ceFieldOf('DraftDiff', 'summaryValuesChangedCount')
+    // FDAW-385: and the build's mark that the component classifications could not be read or applied
+    && ceFieldOf('DraftBuild', 'classificationUnavailable')
 const SUBMISSION_CANARIES: Record<string, () => boolean> = {
     SubmissionsOfComponentGql: ceHeadsCanary,
     SubmissionsOfReleaseGql: ceReleaseHeadsCanary,
@@ -426,6 +430,7 @@ const SUBMISSION_CANARIES: Record<string, () => boolean> = {
     // FDAW-24: the organization's list and the package parts read of the release page
     SubmissionsOfOrgGql: () => ceFieldOf('Query', 'submissionsOfOrg'),
     ReleasePackagePartsGql: ceServesSubmissions,
+    DraftActivityOfReleaseGql: () => ceFieldOf('Query', 'draftActivityOfRelease'),
 }
 
 describe('SBOM profile, package settings and submission documents (TEA-30) and their gates', () => {
@@ -575,7 +580,9 @@ const SUBMISSION_KEYS = ['SubmissionsOfComponentGql', 'SubmissionsOfReleaseGql',
     // FDAW-230 3.7: Edit documentation level, appended so the others keep their places
     'ChangeDraftDocumentationLevelGql',
     // FDAW-24 3.5 and 3.9: the organization's list and the package parts of a release, appended last
-    'SubmissionsOfOrgGql', 'ReleasePackagePartsGql']
+    'SubmissionsOfOrgGql', 'ReleasePackagePartsGql',
+    // FDAW-399 3.7: the draft activity read of the release page, appended last
+    'DraftActivityOfReleaseGql']
 const ACT_MUTATIONS = ['StartDraftGql', 'RebuildDraftGql', 'DiscardDraftGql', 'ConfirmDraftGql', 'ReturnDraftToEditingGql',
     'FinalizeDraftGql', 'CancelSubmissionGql', 'RecordSubmissionSentGql', 'AddFdaNumberGql', 'AddTimelineEntryGql',
     'WithdrawSubmissionGql', 'ChangeDraftReasonGql', 'ChangeDraftDocumentationLevelGql']
@@ -592,11 +599,11 @@ const resultFields = (doc: any): string[] => doc.definitions
 describe('the draft flow submission documents (FDAW-32 row 1)', () => {
     const docs = submissionQueries as Record<string, any>
 
-    it('(b) the default export holds the twenty-six documents in order', () => {
+    it('(b) the default export holds the twenty-seven documents in order', () => {
         expect(Object.keys(submissionQueries)).toEqual(SUBMISSION_KEYS)
     })
 
-    it.runIf(proSchema)('(c) each of the twenty-six validates against the Pro schema', () => {
+    it.runIf(proSchema)('(c) each of the twenty-seven validates against the Pro schema', () => {
         for (const k of SUBMISSION_KEYS) expect([k, validate(proSchema!, docs[k]).map(e => e.message)]).toEqual([k, []])
     })
 
@@ -610,6 +617,11 @@ describe('the draft flow submission documents (FDAW-32 row 1)', () => {
         for (const k of ['SubmissionsOfOrgGql', 'ReleasePackagePartsGql']) {
             expect([k, validate(ceSchema, docs[k]).length === 0]).toEqual([k, SUBMISSION_CANARIES[k]()])
         }
+    })
+
+    it('(d4) on CE the draft activity read (FDAW-399) validates exactly when its canary says so', () => {
+        const k = 'DraftActivityOfReleaseGql'
+        expect([k, validate(ceSchema, docs[k]).length === 0]).toEqual([k, SUBMISSION_CANARIES[k]()])
     })
 
     it('(d2) on CE the check re-run of a version (FDAW-16 3.9a) validates exactly when its canary says so', () => {

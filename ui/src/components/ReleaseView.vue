@@ -740,7 +740,7 @@
                 :mask-closable="!bulk.submitting.value"
                 :closable="!bulk.submitting.value"
                 :close-on-esc="!bulk.submitting.value"
-                title="Bulk support assessment">
+                :title="bulkModalTitle">
                 <!-- COMPOSE: the support half (ORGANIZATION WRITE) and the Missing hashes half
                      (COMPONENT WRITE, FDAW-14 3.9) -->
                 <!-- A radio row rather than n-tabs: the page's own tab set is the first n-tabs. -->
@@ -751,7 +751,7 @@
                     <n-radio-button value="supplier" label="Supplier" data-testid="bulk-supplier-tab" />
                 </n-radio-group>
                 <div v-if="bulkStage === 'compose' && bulkTab === 'hashes'">
-                    <missing-hashes-panel v-if="updatedRelease?.uuid" :release-uuid="updatedRelease.uuid" />
+                    <missing-hashes-panel v-if="updatedRelease?.uuid" :release-uuid="updatedRelease.uuid" :preferred-head="bulkHashesHead" @done="onHashesDone" />
                 </div>
                 <div v-if="bulkStage === 'compose' && bulkTab === 'support'">
                     <n-alert v-if="!canWriteOrg" type="info" :show-icon="true" style="margin-bottom: 12px;"
@@ -916,9 +916,16 @@
                 </div>
                 <div v-else-if="bulkStage === 'confirm'">
                     <n-alert type="warning" :show-icon="true" style="margin-bottom: 12px;">
-                        <div style="font-size: 14px; font-weight: 600;">
-                            {{ bulkCollected.ids.length }} of {{ bulkCollected.backlogTotal }}
-                            components will be attested.
+                        <div style="font-size: 14px; font-weight: 600;" data-testid="bulk-confirm-count">
+                            <template v-if="bulkSupportKind === 'END_OF_SUPPORT'">{{ bulkEosCountLine }}</template>
+                            <template v-else>{{ bulkForecast.write }} of {{ bulkCollected.backlogTotal }}
+                                components will be attested.</template>
+                        </div>
+                        <div v-if="bulkConfirmSkips" style="font-size: 12px; margin-top: 6px;" data-testid="bulk-confirm-skips">
+                            {{ bulkConfirmSkips }}
+                        </div>
+                        <div v-if="bulkConfirmWithdrawn" style="font-size: 12px; margin-top: 6px;" data-testid="bulk-confirm-withdrawn">
+                            {{ bulkConfirmWithdrawn }}
                         </div>
                         <div style="font-size: 12px; margin-top: 6px;">
                             Filter <strong>{{ bulkAppliedLabel }}</strong><span
@@ -970,16 +977,18 @@
                         <span data-testid="bulk-result-counts">{{ bulkResult.matched }} matched,
                             {{ bulkResult.applied }} {{ bulkResultHalf === 'supplier' ? 'assigned a supplier' : 'attested' }}.</span>
                         <span v-if="bulkResult.skippedRoot">
-                            {{ bulkResult.skippedRoot }} skipped as the release's own
+                            {{ ' ' }}{{ bulkResult.skippedRoot }} skipped as the release's own
                             {{ bulkResult.skippedRoot === 1 ? 'component' : 'components' }}.</span>
+                        <span v-if="bulkResult.skippedAttested && !bulkResult.concurrentWriteDetected" data-testid="bulk-result-skipped-attested">{{ ' ' }}{{ bulkResult.skippedAttested }} skipped: already attested.</span>
                         <span v-if="bulkResult.skippedHasEndOfSupport">
-                            {{ bulkResult.skippedHasEndOfSupport }} skipped: already hold an end of support.</span>
-                        <span v-if="bulkResult.skippedHasSupplier"> {{ bulkResult.skippedHasSupplier }} skipped: already have a supplier entered by a person or a rule.</span>
-                        <span v-if="bulkResult.failed"> {{ bulkResult.failed }} failed.</span>
+                            {{ ' ' }}{{ bulkResult.skippedHasEndOfSupport }} skipped: already hold an end of support.</span>
+                        <span v-if="bulkResult.skippedHasSupplier">{{ ' ' }}{{ bulkResult.skippedHasSupplier }} skipped: already have a supplier entered by a person or a rule.</span>
+                        <span v-if="bulkResult.failed">{{ ' ' }}{{ bulkResult.failed }} failed.</span>
                         <div v-if="bulkResult.bulkActs.length" style="font-size: 12px; margin-top: 4px;"
                             data-testid="bulk-result-act" :data-bulk-acts="bulkResult.bulkActs.join(',')">
                             {{ bulkResult.bulkActs.length > 1 ? `Recorded as ${bulkResult.bulkActs.length} bulk changes.` : 'Recorded as one bulk change.' }}
                         </div>
+                        <div v-if="bulkResultWithdrawn" style="font-size: 12px; margin-top: 4px;" data-testid="bulk-result-withdrawn">{{ bulkResultWithdrawn }}</div>
                     </n-alert>
                     <!-- Not hidden: on a fresh UNATTESTED walk this should be zero, so a
                          non-zero count means a colleague attested one of these between the
@@ -1105,7 +1114,7 @@
                     <div class="bulk-modal-footer" data-testid="bulk-footer">
                         <n-button size="small" :disabled="bulk.submitting.value"
                             @click="bulkModalOpen = false">
-                            {{ bulkStage === 'done' ? 'Close' : 'Cancel' }}
+                            {{ bulkStage === 'done' || (bulkTab === 'hashes' && bulkHashesDone) ? 'Close' : 'Cancel' }}
                         </n-button>
                         <n-button v-if="bulkStage === 'compose' && bulkTab === 'support'" size="small" type="primary"
                             :disabled="bulk.collecting.value || !canWriteOrg"
@@ -1576,8 +1585,8 @@
                 </div>
             </n-modal>
             <div v-if="release && release.componentDetails">
-                <n-grid :cols="7">
-                    <n-gi span="4">
+                <n-grid :cols="7" responsive="screen" item-responsive>
+                    <n-gi span="7 s:4">
                         <h3 style="color: #537985; display: inline;">                  
                             <router-link
                                 style="text-decoration: none; color: rgb(39 179 223);"
@@ -1704,7 +1713,7 @@
                             </template>
                         </template>
                     </n-gi>
-                    <n-gi v-if="!isDocumentRound" span="2">
+                    <n-gi v-if="!isDocumentRound" span="7 s:2">
                         <span
                             v-if="showsScanBadge(releaseScanStatus)"
                             :title="releaseScanStatus.title"
@@ -1734,7 +1743,7 @@
                             </Icon>
                         </n-space>
                     </n-gi>
-                    <n-gi span="1">
+                    <n-gi span="7 s:1">
                         <span class="lifecycle" style="float: right; margin-right: 80px;">
                             <n-tag
                                 v-if="updatedRelease.sbomReconcilePending"
@@ -1764,7 +1773,7 @@
         </div>
 
         <div class="row" v-if="release && release.orgDetails && updatedRelease && updatedRelease.orgDetails">
-            <n-tabs ref="releaseTabsRef" class="release-tabs" style="padding-left:0.2%;" type="segment" v-model:value="activeTab" @update:value="onTabPicked" animated>
+            <n-tabs ref="pageTabsRef" style="padding-left:0.2%;" type="line" show-scroll-button v-model:value="activeTab" @update:value="onTabPicked" animated v-tabs-a11y>
                 <n-tab-pane name="components" tab="Components">
                     <!-- A document round (RD2-24): what the round is, where it sits and what it said, in place of
                          the software panels this page hides for it. -->
@@ -2031,7 +2040,7 @@
                         <safety-pending-badge v-if="release && release.org" :org-uuid="release.org" :release-uuid="releaseUuid"
                             :refresh-key="safetyRefreshKey" />
                     </template>
-                    <n-tabs type="line" v-model:value="bomSubTab" @update:value="handleBomSubTabSwitch" animated>
+                    <n-tabs type="line" v-model:value="bomSubTab" @update:value="handleBomSubTabSwitch" animated v-tabs-a11y>
                         <n-tab-pane name="sbomSub" :tab="`SBOM Components${sbomFilteredTotal ? ' \u00b7 ' + sbomFilteredTotal : ''}`">
                     <div class="container">
                         <!-- Release-scoped disclosure gauge. Rendered ABOVE the list and
@@ -3038,7 +3047,7 @@ import { FDA_PROSE_MAX_LENGTH } from '@/utils/fdaProseInput'
 import { formatNarrativeChange } from '@/utils/narrativeHistory'
 import { generatedArtifactRows, belongsToLabel, syntheticArtifactsAvailable, syntheticHistoryText, generatedArtifactDownloadRef, generatedArtifactOrigin, packagePartsByArtifact, type PackagePartRef } from '@/utils/generatedArtifacts'
 import { usePackageRoute, isRoutedReleaseView, selectedKindOf, selectedVersionOf } from '@/utils/packageRoute'
-import { BOM_COMPONENTS_TAB, BomSubTab, bomSubTabFromQuery, cancelStripReveal, defaultBomSubTab, revealTabInStrip } from '@/utils/releaseTabs'
+import { BOM_COMPONENTS_TAB, BomSubTab, bomSubTabFromQuery, defaultBomSubTab } from '@/utils/releaseTabs'
 import { teaProfilesAvailable, teaSourceLabel } from '@/utils/teaProfile'
 import { teaActLabel, teaActProgress, type TeaAct, teaPublishConfirm, teaHideConfirm, teaPublicUrlText, teaPublishSummary, teaCollectionRows, teaEntryRows,
     teaPublicationBanner, teaPublicationHistoryText, teaConcealedText, teaPublishedWithText, teaActErrorText,
@@ -3065,7 +3074,7 @@ import { SELECTOR_FORM_OPTIONS, SELECTOR_SCOPE_OPTIONS, SELECTOR_OVER_CAP_TEXT, 
     isSelectorForm, selectorCountText, selectorLabel, selectorNoMatchText, selectorSkipNote, submitBySelector, validateSelector,
     SUPPLIER_SELECTOR_FORM_OPTIONS, SUPPLIER_SELECTOR_OVER_CAP_TEXT, SUPPLIER_SCOPE_OPTIONS, SUPPLIER_ORG_SCOPE_TEXT,
     SUPPLIER_SWEEP_EFFECT_TEXT, SUPPLIER_MAX_LENGTH, SUPPLIER_REASON_MAX_LENGTH, emptySupplierSelectorChoice,
-    emptySupplierForm, submitSupplierBySelector, validateSupplierSweep, bulkConfirmLabel } from '@/utils/bulkSelectorForm'
+    emptySupplierForm, submitSupplierBySelector, validateSupplierSweep, bulkConfirmLabel, bulkDialogTitle } from '@/utils/bulkSelectorForm'
 import type { BulkSelectorChoice, BulkSupplierInput, SelectorCount } from '@/utils/bulkSelectorForm'
 import { OVERLAY_LICENCE_MAX_LENGTH, OVERLAY_REASON_MAX_LENGTH, OVERLAY_SUPPLIER_MAX_LENGTH, loadComponentOverlay,
     overlayEditorAccess, overlayFormOf, overlaySendsAnything, overlayVariables, saveComponentOverlay,
@@ -3096,6 +3105,8 @@ import type { ReleaseNeeds, ReleaseNeedsRow, SupportSweepKind } from '@/utils/bu
 import { BULK_TEXT_LEGEND, EOS_UNKNOWN_TEXT_HELP, SUPPLIER_REASON_HELP, SUPPLIER_VALUE_HELP, SUPPORT_JUSTIFICATION_HELP,
     SUPPORT_PARTY_HELP, SUPPORT_PARTY_LABEL, SUPPORT_REASON_HELP } from '@/utils/bulkTextKinds'
 import type { BulkAttestInput, BulkCollectResult, BulkOutcome, NotWrittenGroup } from '@/utils/useBulkAttest'
+import { forecastSweep, eosSweepCountLine, bulkConfirmSkipLine, bulkConfirmWithdrawnLine, bulkResultWithdrawnLine } from '@/utils/bulkSweepForecast'
+import type { SweepForecast } from '@/utils/bulkSweepForecast'
 import { useAttestationForm } from '@/utils/useAttestationForm'
 import type { AttestTarget } from '@/utils/useAttestationForm'
 import type { LevelOfSupport, SupportMilestoneType, SupportParty } from '@/utils/supportAttestationInput'
@@ -3106,6 +3117,8 @@ import { useReleaseSupportCoverage } from '@/utils/useReleaseSupportCoverage'
 import { useReleaseDeclaredLicense } from '@/utils/useReleaseDeclaredLicense'
 import { loadReleaseTagKeyOptions } from '@/utils/releaseTagKeyOptions'
 import { useReleaseDisplayedVersion } from '@/utils/useReleaseDisplayedVersion'
+import { useTabsActiveInView } from '@/utils/useTabsActiveInView'
+import type { TabsScrollInst } from '@/utils/useTabsActiveInView'
 import { DISPLAYED_VERSION_CLEAR, DISPLAYED_VERSION_CLEARED, DISPLAYED_VERSION_HINT, DISPLAYED_VERSION_INTRO,
     DISPLAYED_VERSION_MAX_LENGTH, DISPLAYED_VERSION_PLACEHOLDER, DISPLAYED_VERSION_SAVE, DISPLAYED_VERSION_SAVED,
     DISPLAYED_VERSION_SHIPPED_NOTE, displayedVersionHistoryText, isShippedOrLater } from '@/utils/displayedVersion'
@@ -3128,8 +3141,9 @@ import type { SelectOption } from 'naive-ui'
 import { DEVICE_RISK_DETAIL, DEVICE_RISK_LABEL, isDeviceRiskFlagged } from '@/utils/supportStatusTag'
 import { renderSupportCell } from '@/utils/supportCellRender'
 import { NAlert, NBadge, NProgress, NCheckbox, NButton, NCard, NCheckboxGroup, NDataTable, NDropdown, NForm, NFormItem, NRadio, NRadioGroup, NRadioButton, NSelect, NSpin, NSpace, NTabPane, NTabs, NTag, NText, NTooltip, NUpload, NIcon, NGrid, NGridItem as NGi, NInputGroup, NInput, NSwitch, NDatePicker, useNotification, useLoadingBar, NotificationType, DataTableColumns, NModal, NDynamicInput, NDescriptions, NDescriptionsItem, NCollapse, NCollapseItem } from 'naive-ui'
+import { vTabsA11y } from '@/utils/tabsA11y'
 import Swal from 'sweetalert2'
-import { ComputedRef, Ref, computed, h, onBeforeUnmount, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { ComputedRef, Ref, computed, h, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import type { Component } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useStore } from 'vuex'
@@ -4169,11 +4183,15 @@ function handleBomSubTabSwitch (subTab: string) {
  * landing tab is unchanged.
  */
 const activeTab: Ref<string> = ref('components')
-// The outer strip scrolls inside its own nav at narrow width; keep the active tab in its view (SAFE-74 d8).
-const releaseTabsRef = ref<any>(null)
-watch(activeTab, (tab) => revealTabInStrip(releaseTabsRef.value?.$el, tab), { flush: 'post' })
-// A reveal may wait for the strip's first layout (SAFE-93); drop it while the ref still holds the strip.
-onBeforeUnmount(() => cancelStripReveal(releaseTabsRef.value?.$el))
+
+/**
+ * The page strip itself (FDAW-362 round 3): naive scrolls a chosen tab into view once, against the strip as it is
+ * on that tick, and a deep link (?tab=vex, the package route's Regulatory) lands while the strip is still 0 px wide
+ * or still gaining its tabs, labels and scroll buttons. This asks naive again as the strip settles, until a person
+ * moves it.
+ */
+const pageTabsRef: Ref<TabsScrollInst | null> = ref(null)
+useTabsActiveInView(pageTabsRef, activeTab)
 
 /**
  * From the Support tab's coverage number to the rows behind it.
@@ -5916,7 +5934,7 @@ interface BulkSelection extends Omit<BulkCollectResult, 'refused'> {
 }
 
 const emptyBulkSelection = (): BulkSelection =>
-    ({ ids: [], backlogTotal: 0, sample: [], labels: {}, filter: 'UNATTESTED', search: '', gap: null, gapLabel: null })
+    ({ ids: [], backlogTotal: 0, sample: [], labels: {}, walked: {}, filter: 'UNATTESTED', search: '', gap: null, gapLabel: null })
 
 const bulkCollected: Ref<BulkSelection> = ref(emptyBulkSelection())
 const bulkResult: Ref<BulkOutcome | null> = ref(null)
@@ -5927,6 +5945,12 @@ const bulkAssessedAt: Ref<string> = ref('')
 const bulkSelector: BulkSelectorChoice = reactive(emptySelectorChoice())
 const bulkSelectorCount: Ref<SelectorCount | null> = ref(null)
 const bulkTab: Ref<'support' | 'hashes' | 'supplier'> = ref('support')
+const bulkHashesHead: Ref<string | null> = ref(null)
+/** The dialog's title follows its half (FDAW-396 walk item 10). */
+const bulkModalTitle = computed(() => bulkDialogTitle(bulkTab.value))
+/** The Missing hashes half shows its result screen: the footer reads Close (FDAW-396 walk item 11). */
+const bulkHashesDone = ref(false)
+function onHashesDone (finished: boolean) { bulkHashesDone.value = finished }
 /** The Supplier half (FDAW-15 3.6): the two selector forms only, a supplier and a reason. */
 const bulkSupplierSelector: BulkSelectorChoice = reactive(emptySupplierSelectorChoice())
 const bulkSupplierForm: BulkSupplierInput = reactive(emptySupplierForm())
@@ -5961,6 +5985,14 @@ const bulkNeedsRows: ComputedRef<ReleaseNeedsRow[] | null> = computed(() =>
     (bulkNeeds.value && !bulkNeeds.value.tooMany ? bulkNeeds.value.rows : null))
 /** The kind the server will give the support sweep, over the variables the write sends (F-1). */
 const bulkSupportKind: ComputedRef<SupportSweepKind> = computed(() => supportSweepKind(bulkSupportVariables(bulkForm)))
+// FDAW-377: what the explicit sweep will do to each walked row (3.4)
+const bulkForecast: ComputedRef<SweepForecast> = computed(() => forecastSweep(bulkSupportKind.value, bulkForm,
+    bulkCollected.value.ids, bulkCollected.value.walked))
+const bulkEosCountLine = computed(() => eosSweepCountLine(bulkForecast.value, bulkCollected.value.backlogTotal))
+const bulkConfirmSkips = computed(() => bulkConfirmSkipLine(bulkSupportKind.value, bulkForecast.value))
+const bulkConfirmWithdrawn = computed(() => bulkConfirmWithdrawnLine(bulkSupportKind.value, bulkForm, bulkForecast.value))
+const bulkResultWithdrawn = computed(() => (bulkResult.value && bulkResultHalf.value === 'support'
+    ? bulkResultWithdrawnLine(bulkResult.value.results, bulkCollected.value.walked) : null))
 const bulkLevelNeedRows: ComputedRef<ReleaseNeedsRow[]> = computed(() => (bulkNeedsRows.value && bulkNeeds.value
     ? levelNeedRows(bulkNeedsRows.value, bulkNeeds.value.unattested) : []))
 const bulkEosNeedRows: ComputedRef<ReleaseNeedsRow[]> = computed(() =>
@@ -6012,6 +6044,8 @@ async function refreshBulkNeeds () {
 watch(bulkTab, () => {
     bulkAttempted.value = false
     bulkSupplierAttempted.value = false
+    // switching half remounts the Missing hashes panel on its form (FDAW-396)
+    bulkHashesDone.value = false
 })
 const END_OF_SUPPORT_UNKNOWN_OPTIONS = justifiedUnknownOptions(END_OF_SUPPORT_CODES)
 
@@ -6051,7 +6085,7 @@ const bulkErrors: ComputedRef<string[]> = computed(
 function bulkBackToCompose () { bulkStage.value = 'compose' }
 
 /** The bulk dialog, on the half a caller names (FDAW-16 3.8: a readiness verb opens it on its own half). */
-function openBulkAttest (half: 'support' | 'hashes' | 'supplier' = 'support') {
+function openBulkAttest (half: 'support' | 'hashes' | 'supplier' = 'support', preferredHead: string | null = null) {
     // Invalidates any walk still running from a previous open.
     bulkGen += 1
     // A refusal from the previous open ("7412 components, more than the 5000 a browser
@@ -6075,6 +6109,8 @@ function openBulkAttest (half: 'support' | 'hashes' | 'supplier' = 'support') {
     bulkSupplierCounting.value = false
     bulkSelectorCount.value = null
     bulkTab.value = half
+    bulkHashesDone.value = false
+    bulkHashesHead.value = preferredHead
     bulkAttempted.value = false
     bulkSupplierAttempted.value = false
     bulkModalOpen.value = true
@@ -6085,7 +6121,7 @@ function openBulkAttest (half: 'support' | 'hashes' | 'supplier' = 'support') {
  * A readiness row's verb from the draft card on the Regulatory tab (FDAW-16 3.8). Each opens the place that
  * fixes it; the write is that place's own, under its own right. The cover summary is the panel's prompt.
  */
-async function onReadinessFix (verb: string, keys: string[] = [], truncated = false, rule = '') {
+async function onReadinessFix (verb: string, keys: string[] = [], truncated = false, rule = '', releaseSbom: string | null = null) {
     if (verb === 'ADD_SUPPLIERS') openBulkAttest('supplier')
     // FDAW-22 3.6 item 3b: the level and end-of-support rows open the Gaps view at their fact; the claims row and
     // any other keep the dialog
@@ -6098,7 +6134,7 @@ async function onReadinessFix (verb: string, keys: string[] = [], truncated = fa
             await goToSbomComponents()
         }
     }
-    else if (verb === 'JUSTIFY_HASHES') openBulkAttest('hashes')
+    else if (verb === 'JUSTIFY_HASHES') openBulkAttest('hashes', releaseSbom)
     else if (verb === 'DESCRIBE_VENDORED') {
         vendoredExpanded.value = ['unidentified']
         await goToSbomComponents()
@@ -6178,7 +6214,7 @@ async function collectBulkTargets () {
     // the filter the walk actually ran under, not whatever the list is showing by the time
     // the operator reads it.
     bulkCollected.value = {
-        ids: res.ids, backlogTotal: res.backlogTotal, sample: res.sample, labels: res.labels,
+        ids: res.ids, backlogTotal: res.backlogTotal, sample: res.sample, labels: res.labels, walked: res.walked,
         filter: sbomAppliedFilter.value, search: sbomAppliedSearch.value,
         gap: sbomAppliedGap.value, gapLabel: sbomAppliedGapLabel.value
     }
@@ -10635,20 +10671,6 @@ async function handleTabSwitch(tabName: string) {
 </script>
     
 <style scoped lang="scss">
-// SAFE-74 d7: a segment n-tabs has no scroll container of its own; the outer strip scrolls sideways in its nav when
-// its tabs are wider than the page, and fills the width as before when they fit. The rail has 3px side padding in
-// naive's content box, so border-box keeps min-width: 100% inside the nav (else it overflows by 6px).
-.release-tabs > :deep(.n-tabs-nav) {
-    overflow-x: auto;
-    overflow-y: hidden;
-    overscroll-behavior-x: contain;
-}
-.release-tabs > :deep(.n-tabs-nav > .n-tabs-rail) {
-    flex: 0 0 auto;
-    width: max-content;
-    min-width: 100%;
-    box-sizing: border-box;
-}
 // FDAW-170: the bulk modal footer; gap 8px 12px is n-space's medium gap (naive-ui 2.45.3), so the spacing is unchanged.
 .bulk-modal-footer {
     display: flex;

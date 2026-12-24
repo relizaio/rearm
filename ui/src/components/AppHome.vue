@@ -15,7 +15,7 @@
                  swaps the security widgets for the instance status roll-up. The
                  view is chosen from the header (View dropdown) and lives in the
                  store, so the component page follows the same choice. -->
-            <n-grid x-gap="24" cols="2" :data-view="dashView" data-testid="dashboard-grid">
+            <n-grid x-gap="24" cols="2 1:1 560:2" :data-view="dashView" data-testid="dashboard-grid"> <!-- FDAW-409: one column below 560 px of grid width, so the Search Releases tabs fit their scroll box. -->
                 <n-gi v-if="dashView === 'devops'" span="2">
                     <instance-status-widget
                         :org-uuid="myorg?.uuid || ''"
@@ -71,13 +71,14 @@
                         <h3>Search Releases</h3>
                         <div class="searchUnit artifactSearch">
                             <n-tabs
-                            type="segment"
+                            type="line" show-scroll-button
                             default-value="searchreleasesbytext"
                             size="medium"
                             animated
                             style="margin: 0 -4px"
                             pane-style="padding-left: 4px; padding-right: 4px; box-sizing: border-box;"
                             @update:value="handleTabChange"
+                            v-tabs-a11y
                             >
                                 <n-tab-pane name="searchreleasesbytext" tab="By Version, Digest, Commit">
                                     <h5>Search For Releases By Digest, Version, Commit, Git Tag</h5>
@@ -574,6 +575,7 @@ export default {
 </script>
 <script lang="ts" setup>
 import { NTabs, NTabPane, NInputGroup, NInput, NInputNumber, NButton, NDropdown, NForm, NModal, NDataTable, NSelect, NFormItem, NDatePicker, NTooltip, DataTableColumns, NIcon, NGrid, NGi, NDivider, NRadioButton, NRadioGroup, NProgress, NSpin, NTag, NSpace, NAutoComplete, NCheckbox, useNotification, NotificationType } from 'naive-ui'
+import { vTabsA11y } from '@/utils/tabsA11y'
 import { useStore } from 'vuex'
 import { ComputedRef, h, computed, ref, Ref, onMounted, watch, toRaw } from 'vue'
 import gql from 'graphql-tag'

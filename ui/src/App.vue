@@ -113,4 +113,10 @@ div:where(.swal2-container) {
 @keyframes spin {
     to { transform: rotate(360deg); }
 }
+
+/* FDAW-410: a keyboard-focused tab (v-tabs-a11y) shows a ring, inset so the strip's scroll container does not clip it. */
+.n-tabs-tab[role="tab"]:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
+}
 </style>

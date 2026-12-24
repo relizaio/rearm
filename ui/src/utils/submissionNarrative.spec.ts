@@ -4,7 +4,8 @@
 import { describe, expect, it } from 'vitest'
 import { FDA_PROSE_MAX_LENGTH } from './fdaProseInput'
 import {
-    NARRATIVE_IS_ORG_DEFAULT, NO_ORG_NARRATIVE, UPDATE_RELEASE_NARRATIVE_GQL, kindNeedsNarrative, narrativeChoiceError,
+    NARRATIVE_IS_ORG_DEFAULT, NARRATIVE_RELEASE_SCOPE, NO_ORG_NARRATIVE, ORG_NARRATIVE_HEADING, ORG_NARRATIVE_WHERE_ADMIN,
+    ORG_NARRATIVE_WHERE_LEAD, ORG_NARRATIVE_WHERE_LINK, orgNarrativeSettingsHref, UPDATE_RELEASE_NARRATIVE_GQL, kindNeedsNarrative, narrativeChoiceError,
     narrativeChoiceVariables, narrativeInitialText,
 } from './submissionNarrative'
 
@@ -67,5 +68,25 @@ describe('the write the text needs', () => {
         expect(def.selectionSet.selections[0].name.value).toBe('updateRelease')
         expect(def.selectionSet.selections[0].selectionSet.selections.map((f: any) => f.name.value))
             .toEqual(['uuid', 'fdaAssessmentNarrative'])
+    })
+})
+
+// FDAW-403: the organization default as read-only text, and where it is changed
+describe('the organization default notes (FDAW-403)', () => {
+    const U = '3bef7cde-2edb-47cb-aa4e-94487c2cdced'
+    const PATH = '?tab=adminSettings&adminTab=regulatory#submission-labeling-text'
+    it('builds the settings path from a uuid of either case', () => {
+        expect(orgNarrativeSettingsHref(U)).toBe('/orgSettings/' + U + PATH)
+        expect(orgNarrativeSettingsHref(U.toUpperCase())).toBe('/orgSettings/' + U.toUpperCase() + PATH)
+    })
+    it('gives null for anything that is not a uuid', () => {
+        for (const bad of [null, undefined, '', 'o1', '../x', U + '?a=b', 'javascript:alert(1)']) expect(orgNarrativeSettingsHref(bad as any), String(bad)).toBeNull()
+    })
+    it('the constants are the designed texts', () => {
+        expect(ORG_NARRATIVE_HEADING).toBe('Organization default (read-only)')
+        expect(ORG_NARRATIVE_WHERE_LEAD).toBe('Change it in ')
+        expect(ORG_NARRATIVE_WHERE_LINK).toBe('Organization Settings > Admin Settings > Regulatory')
+        expect(ORG_NARRATIVE_WHERE_ADMIN).toBe('An organization administrator changes it in Organization Settings > Admin Settings > Regulatory.')
+        expect(NARRATIVE_RELEASE_SCOPE).toBe("Saving writes this release's cover summary only; the organization default does not change.")
     })
 })

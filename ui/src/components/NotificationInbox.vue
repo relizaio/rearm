@@ -12,7 +12,7 @@
              no round-trip cost. -->
         <n-drawer v-model:show="inboxListDrawerOpen" :width="760" placement="right">
             <n-drawer-content title="Notifications" closable>
-                <n-tabs v-model:value="drawerTab" type="line" animated>
+                <n-tabs v-model:value="drawerTab" type="line" animated v-tabs-a11y>
                 <n-tab-pane name="inbox" tab="Inbox" data-testid="inbox-tab">
                 <div class="tab-toolbar">
                     <div class="tab-toolbar-info">
@@ -449,6 +449,7 @@ import {
     NDescriptions, NDescriptionsItem, NAlert, NCollapse, NCollapseItem,
     NBadge, NTabs, NTabPane, NCheckbox, NSpin, useDialog, useMessage
 } from 'naive-ui'
+import { vTabsA11y } from '@/utils/tabsA11y'
 import { Bell, Check, Refresh } from '@vicons/tabler'
 import { RouterLink, useRouter } from 'vue-router'
 import { useStore } from 'vuex'

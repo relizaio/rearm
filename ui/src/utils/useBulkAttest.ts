@@ -9,6 +9,8 @@ import type { MutationClient } from './setSbomComponentSupport'
 import type { LevelOfSupport, SupportParty } from './supportAttestationInput'
 import { BULK_CLAIM_CONFLICT_ERROR, supportClaimsContradict } from './supportAttestationInput'
 import { validateJustifiedUnknown } from './justifiedUnknownLabels'
+import { walkedRowOf } from './bulkSweepForecast'
+import type { WalkedRow } from './bulkSweepForecast'
 
 // One definition of the backend enums, shared with the per-component form. A local copy
 // would be a second place for them to drift from the schema, and this feature has already
@@ -113,7 +115,7 @@ export interface BulkOutcome {
     skippedRoot: number
     /** A justified-unknown sweep reached a component that already holds an end of support (FDAW-14). */
     skippedHasEndOfSupport: number
-    /** A supplier sweep reached a component that already holds a supplier (FDAW-15). */
+    /** A supplier sweep reached a component with a supplier entered by a person or given by an overlay rule (FDAW-15). */
     skippedHasSupplier: number
     failed: number
     /** What the selector matched (selector form); the ids sent (explicit form). */
@@ -237,6 +239,8 @@ export interface BulkCollectResult {
      * re-querying after the write would read the list the sweep just changed.
      */
     labels: Record<string, BulkLabel>
+    /** FDAW-377: per collected id, what the server decides a sweep on: end of support, withdrawn, attested. */
+    walked: Record<string, WalkedRow>
 }
 
 /** The name and version a collected id was listed under. */
@@ -288,6 +292,31 @@ function emptyOutcome (why: string): BulkOutcome {
 }
 
 /**
+ * FDAW-377: the ids of the ATTESTED slice of the same search and gap group. The page query's ATTESTED code is the
+ * gauge predicate, the one runBulk reports SKIPPED_ATTESTED on. Throws rather than loops, like the walk.
+ */
+export async function attestedSliceIds (client: DriftFallbackClient, releaseUuid: string, search: string,
+    gap: SupportGapFilterInput | null): Promise<Set<string>> {
+    const out = new Set<string>()
+    let after: string | null = null
+    for (let pages = 0; ; pages++) {
+        if (pages > Math.ceil(BULK_MAX_IDS / BULK_WALK_LIMIT)) {
+            throw new Error('The attested part of this selection did not end. Bulk attest stopped rather than looping.')
+        }
+        const page = await loadSbomComponentsPage(client, releaseUuid, {
+            attestation: 'ATTESTED', search, limit: BULK_WALK_LIMIT, after, gap
+        })
+        for (const row of page.items) if (row.sbomComponentUuid) out.add(row.sbomComponentUuid)
+        if (!page.hasMore || !page.endCursor) return out
+        if (!page.items.length) {
+            throw new Error('The server returned an empty page while reporting more results. Bulk attest stopped'
+                + ' rather than looping.')
+        }
+        after = page.endCursor
+    }
+}
+
+/**
  * Bulk support attestation: walk a filter, collect ids, write them in batches.
  *
  * The shape is collect-then-write and the reasoning is in `collect`. Everything else here
@@ -332,6 +361,8 @@ export function useBulkAttest () {
         backlogTotal.value = 0
         const ids: string[] = []
         const found: Record<string, BulkLabel> = {}
+        const comps: Record<string, any> = {}
+        let attested = new Set<string>()
         let after: string | null = null
         let refused = false
         try {
@@ -363,6 +394,7 @@ export function useBulkAttest () {
                     // The first occurrence of a duplicate id wins, as the dedupe below keeps
                     // the first position.
                     if (!Object.prototype.hasOwnProperty.call(found, id)) found[id] = { name, version }
+                    if (!Object.prototype.hasOwnProperty.call(comps, id)) comps[id] = row.component ?? null
                     if (sample.value.length < SAMPLE_SIZE) {
                         sample.value.push({ uuid: id, name, version })
                     }
@@ -379,6 +411,12 @@ export function useBulkAttest () {
                 }
                 after = page.endCursor
             }
+            // FDAW-377: which walked rows the server counts attested, for the confirm's forecast. A failure refuses.
+            if (!refused) {
+                attested = attestation === 'ATTESTED' ? new Set(ids)
+                    : attestation === 'UNATTESTED' ? new Set<string>()
+                        : await attestedSliceIds(client, releaseUuid, search, gap)
+            }
         } catch (err: any) {
             refused = true
             error.value = err?.message || String(err)
@@ -389,17 +427,19 @@ export function useBulkAttest () {
         // to destructure { ids } and sweep a truncated set -- exactly the silent partial the
         // refusal exists to prevent.
         if (refused) {
-            return { ids: [], refused: true, backlogTotal: backlogTotal.value, sample: [], labels: {} }
+            return { ids: [], refused: true, backlogTotal: backlogTotal.value, sample: [], labels: {}, walked: {} }
         }
         // Deduped. A duplicate straddling two batches is written twice, and the second write
         // re-asserts and re-dates the attestation the first just made -- the server dedupes
         // only within one request.
         const unique = Array.from(new Set(ids))
+        const walked: Record<string, WalkedRow> = {}
+        for (const id of unique) walked[id] = walkedRowOf(comps[id], attested.has(id))
         collected.value = unique
         labels.value = found
         return {
             ids: unique, refused: false, backlogTotal: backlogTotal.value, sample: sample.value,
-            labels: found
+            labels: found, walked
         }
     }
 

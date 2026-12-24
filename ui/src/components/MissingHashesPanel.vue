@@ -7,6 +7,8 @@
             {{ NO_IDENTITY_SENTENCE }}
         </div>
         <div v-else>
+            <!-- The form until a Justify succeeds; then the result screen (FDAW-396 walk item 11). -->
+            <template v-if="!done">
             <n-form label-placement="top" :disabled="saving">
                 <!-- One head: one line, no profile name; two or more: the select tells them apart (3.5, D-4). -->
                 <n-form-item v-if="heads.length > 1" label="Release SBOM">
@@ -16,6 +18,9 @@
                 <div v-else data-testid="missing-hashes-head-line" style="font-size: 13px; margin-bottom: 12px;">
                     {{ singleHeadLine(heads[0]) }}
                 </div>
+                <!-- How many listed rows are justified, so a partly justified head reads like the check row (FDAW-396). -->
+                <div v-if="justifiedState" data-testid="missing-hashes-justified-state"
+                    style="font-size: 12px; margin: -4px 0 12px;">{{ justifiedState }}</div>
                 <n-form-item label="Components">
                     <n-radio-group v-model:value="choice.form" size="small" data-testid="missing-hashes-selector">
                         <n-radio-button v-for="o in SELECTOR_FORM_OPTIONS" :key="o.value" :value="o.value"
@@ -93,7 +98,7 @@
             </div>
             <n-alert v-if="writeError" type="error" :show-icon="false" style="margin-top: 8px;">{{ writeError }}</n-alert>
             <div v-if="result" data-testid="missing-hashes-result" style="font-size: 12px; margin-top: 8px;">
-                Revision {{ result.revision }}: {{ result.hashes.length }} justified.
+                {{ hashClearDoneText(result.revision) }}
                 <ul v-if="result.skippedKeys.length" style="margin: 4px 0 0 18px;">
                     <li v-for="line in skippedKeysText(result)" :key="line">{{ line }}</li>
                 </ul>
@@ -102,9 +107,25 @@
                 <n-button v-if="choice.form !== 'EXPLICIT'" size="small" :disabled="selectorErrors.length > 0 || saving"
                     data-testid="missing-hashes-preview" @click="preview">Count matches</n-button>
                 <n-button size="small" type="primary" data-testid="missing-hashes-confirm"
-                    :disabled="saving || (choice.form !== 'EXPLICIT' && previewCount === null)"
+                    :disabled="saving || (choice.form === 'EXPLICIT' && !checked.length) || (choice.form !== 'EXPLICIT' && previewCount === null)"
                     :loading="saving" @click="submit">Justify</n-button>
             </n-space>
+            </template>
+            <div v-else data-testid="missing-hashes-done">
+                <n-alert :type="done.added + done.replaced > 0 ? 'success' : 'info'" :show-icon="true">
+                    <div data-testid="missing-hashes-done-counts">{{ hashWriteDoneText(done) }}</div>
+                    <div v-if="justifiedState" data-testid="missing-hashes-done-state" style="margin-top: 4px;">
+                        {{ justifiedState }}</div>
+                    <div v-if="done.added + done.replaced > 0" data-testid="missing-hashes-done-rebuild"
+                        style="font-size: 12px; margin-top: 4px;">{{ HASH_DONE_REBUILD_LINE }}</div>
+                    <ul v-if="result?.skippedKeys.length" style="font-size: 12px; margin: 4px 0 0 18px;">
+                        <li v-for="line in skippedKeysText(result)" :key="line">{{ line }}</li>
+                    </ul>
+                </n-alert>
+                <n-space justify="end" style="margin-top: 12px;">
+                    <n-button size="small" type="primary" data-testid="missing-hashes-more" @click="justifyMore">Justify more</n-button>
+                </n-space>
+            </div>
         </div>
     </div>
 </template>
@@ -122,8 +143,9 @@ import { SELECTOR_FORM_OPTIONS, emptySelectorChoice, selectorLabel, validateSele
 import type { BulkSelectorChoice } from '@/utils/bulkSelectorForm'
 import { HASH_CODES, REGISTRY_HINT, justifiedUnknownLabel, justifiedUnknownOptions, showsRegistryHint }
     from '@/utils/justifiedUnknownLabels'
-import { HASH_SELECTOR_SKIP_NOTE, NO_IDENTITY_SENTENCE, clearHashJustification, countHashlessBySelector,
-    hashNoMatchText, headLabel, loadHashlessComponents, loadReleaseSbomHeads, lookUpRegistryHashes, singleHeadLine,
+import { HASH_DONE_REBUILD_LINE, HASH_SELECTOR_SKIP_NOTE, NO_IDENTITY_SENTENCE, clearHashJustification,
+    countHashlessBySelector, hashClearDoneText, hashNoMatchText, hashWriteDoneText, hashWriteSummary, headLabel,
+    justifiedStateText, loadHashlessComponents, loadReleaseSbomHeads, lookUpRegistryHashes, singleHeadLine,
     skippedKeysText, submitHashJustification, validateHashJustification } from '@/utils/releaseSbomHashJustification'
 import { REGISTRY_LOOKUP_BUTTON, REGISTRY_REBUILD_LINE, registryHashText, registryLookupView }
     from '@/utils/registryHashLabels'
@@ -134,10 +156,12 @@ import { BULK_TEXT_LEGEND, HASH_EXPLANATION_HELP, HASH_REASON_HELP } from '@/uti
 import BulkEcosystemFields from './BulkEcosystemFields.vue'
 import BulkNeedsList from './BulkNeedsList.vue'
 import BulkTextLabel from './BulkTextLabel.vue'
-import type { HashJustificationInput, HashJustificationResult, HashlessComponent, ReleaseSbomHead }
+import type { HashJustificationInput, HashJustificationResult, HashWriteSummary, HashlessComponent, ReleaseSbomHead }
     from '@/utils/releaseSbomHashJustification'
 
-const props = defineProps<{ releaseUuid: string }>()
+const props = defineProps<{ releaseUuid: string, preferredHead?: string | null }>()
+/** true after a successful Justify (the dialog footer reads Close), false on Justify more (FDAW-396). */
+const emit = defineEmits<{ (e: 'done', finished: boolean): void }>()
 
 const heads: Ref<ReleaseSbomHead[]> = ref([])
 const headUuid: Ref<string | null> = ref(null)
@@ -152,9 +176,13 @@ const previewCount: Ref<number | null> = ref(null)
 const lookingUp = ref(false)
 const choice: BulkSelectorChoice = reactive(emptySelectorChoice())
 const input: HashJustificationInput = reactive({ code: null, text: '', reason: '' })
+/** What the last Justify wrote; non-null shows the result screen instead of the form (FDAW-396). */
+const done: Ref<HashWriteSummary | null> = ref(null)
 
-const headOptions = computed(() => heads.value.map(h => ({ label: headLabel(h), value: h.uuid })))
+const headOptions = computed(() => heads.value.map(h => ({ label: headLabel(h, h.uuid === props.preferredHead), value: h.uuid })))
 const errors = computed(() => validateHashJustification(choice, checked.value, input))
+/** How many listed hashless components are justified, or null (FDAW-396). */
+const justifiedState = computed(() => justifiedStateText(components.value))
 /** Count matches is held back only by the selector itself, not by a missing code (3.5). */
 const selectorErrors = computed(() => validateSelector(choice))
 /** Errors render once Justify or Count matches was clicked (item 12). */
@@ -187,7 +215,7 @@ onMounted(async () => {
     try {
         heads.value = await loadReleaseSbomHeads(graphqlClient as any, props.releaseUuid)
         if (heads.value.length) {
-            headUuid.value = heads.value[0].uuid
+            headUuid.value = heads.value.find(h => h.uuid === props.preferredHead)?.uuid ?? heads.value[0].uuid
             await loadComponents()
         }
     } catch (err: any) {
@@ -230,14 +258,32 @@ async function submit () {
     if (!headUuid.value || errors.value.length) return
     saving.value = true
     writeError.value = null
+    const explicit = choice.form === 'EXPLICIT'
+    const ticked = [...checked.value]
+    const before = components.value
     try {
-        result.value = await submitHashJustification(graphqlClient as any, headUuid.value, choice, checked.value, input)
+        const r = await submitHashJustification(graphqlClient as any, headUuid.value, choice, checked.value, input)
+        result.value = r
         await loadComponents()
+        done.value = hashWriteSummary(explicit, ticked, before, components.value, r)
+        attempted.value = false
+        previewCount.value = null
+        emit('done', true)
     } catch (err: any) {
         writeError.value = err?.message || String(err)
     } finally {
         saving.value = false
     }
+}
+
+/** Back to the form after the result screen: the code, explanation, audit note and selector stay (FDAW-396). */
+function justifyMore () {
+    done.value = null
+    result.value = null
+    attempted.value = false
+    previewCount.value = null
+    writeError.value = null
+    emit('done', false)
 }
 
 /** Queue the lookups, then read the list again (FDAW-168 3.11); the lookup itself runs later on the server. */

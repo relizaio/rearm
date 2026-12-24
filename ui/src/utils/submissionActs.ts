@@ -11,7 +11,8 @@ import { ref } from 'vue'
 import Swal from 'sweetalert2'
 import submissionQueries from './submissionQueries'
 import {
-    SubmissionNames, fdaNumberError, recordedFdaNumber, fdaNumberActLabel, submissionActErrorText, submissionCancelConfirm, submissionReasonError, submissionWrittenText,
+    SubmissionNames, fdaNumberError, recordedFdaNumber, fdaNumberActLabel, submissionActErrorText, submissionCancelConfirm, submissionCancelKeepText, submissionCancelStillNamed,
+    submissionCancelledDialog, SUBMISSION_CANCEL_CHANGED_TEXT, submissionReasonError, submissionWrittenText,
 } from './submissions'
 import {
     CONFIRMATION_STATEMENT, STATEMENT_REQUIRED, draftConfirmConfirm, draftDiscardConfirm, draftFinalizeConfirm, draftReturnConfirm,
@@ -182,11 +183,31 @@ export function useSubmissionActs (deps: SubmissionActsDeps) {
     async function cancel (head: any, names: SubmissionNames) {
         await oneAtATime(async () => {
             const answer: any = await Swal.fire({ ...submissionCancelConfirm(head, names), icon: 'warning',
-                ...reasonInput('Keep submission') })
+                ...reasonInput(submissionCancelKeepText(head)) })
             if (!answer?.isConfirmed) return
+            // FDAW-402 F-1: cancelSubmission names no version; send only while the head is the one the dialog named
+            let fresh: any
+            try {
+                const resp: any = await deps.client.query({ query: submissionQueries.SubmissionsOfReleaseGql,
+                    variables: { release: head?.release }, fetchPolicy: 'no-cache' })
+                fresh = (resp?.data?.submissionsOfRelease ?? []).find((h: any) => h?.uuid === head?.uuid)
+            } catch (err: any) {
+                errorDialog(err)
+                await deps.reload()
+                return
+            }
+            if (!submissionCancelStillNamed(head, fresh)) {
+                Swal.fire({ titleText: 'Not done', text: SUBMISSION_CANCEL_CHANGED_TEXT, icon: 'warning' })
+                await deps.reload()
+                return
+            }
             const result = await send(submissionQueries.CancelSubmissionGql, { submission: head.uuid, reason: reasonOf(answer.value) },
                 'cancelSubmission')
-            if (result) Swal.fire({ titleText: 'Submission', text: 'Cancelled.', icon: 'success' })
+            if (result) {
+                // FDAW-402 F-5: the options stay an object literal at the call (teaSurfacesContract dialog rule)
+                const done = submissionCancelledDialog(head, result)
+                Swal.fire({ titleText: done.titleText, text: done.text, icon: done.icon })
+            }
             await deps.reload()
         })
     }

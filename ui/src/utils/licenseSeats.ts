@@ -54,7 +54,8 @@ export function seatRefusalOfError (err: any): SeatRefusal | null {
 /**
  * Whether the signed-in user may read the instance license (the server's `license` gate: ADMIN of
  * the default organization, or a global administrator). The UI does not know which organization is
- * the default, so any organization ADMIN asks and a `Not authorized` answer shows nothing.
+ * the default, so any organization ADMIN asks, and the server answers `licenseBanner` null
+ * (not an error) to an admin of another organization.
  */
 export function mayReadLicense (myUser: any): boolean {
     if (!myUser || myUser.installationType === 'OSS') return false
@@ -85,7 +86,7 @@ function totalLimit (maxReadUsers: any, maxWriteUsers: any): number | null {
  * The admin banner text when the instance has accounts outside its license, else null: all users
  * (read and write) against the read and write limits added up, then the write users against the
  * write limit.
- * Numbers from `license { maxReadUsers maxWriteUsers globalUserCounts { readUsers writeUsers outsideLimit } }`.
+ * Numbers from `licenseBanner { maxReadUsers maxWriteUsers globalUserCounts { readUsers writeUsers outsideLimit } }`.
  */
 export function overLicenseBannerText (license: any): string | null {
     const counts = license?.globalUserCounts
@@ -125,7 +126,7 @@ export function hasNoOrgPermission (myUser: any, orgUuid: string | null | undefi
 
 export const LICENSE_BANNER_QUERY = gql`
     query licenseBanner {
-        license {
+        licenseBanner {
             maxWriteUsers
             maxReadUsers
             globalUserCounts {

@@ -3,11 +3,11 @@ import TABLE from '@/constants/assessmentRequirements.json'
 import { AnalysisState } from '@/constants/vulnAnalysis'
 import { ASSESSMENT_FIELD_ITEMS, ASSESSMENT_REQUIREMENTS } from './assessmentFields'
 
-// FDAW-231 T-6: the imported requirement table (a byte copy of rearm-saas AssessmentRequirements.json()) and the UI's
+// FDAW-231 T-6: the imported requirement table (a byte copy of the backend's AssessmentRequirements.json()) and the UI's
 // map of its fields: every field the table names has a dialog item, so no requirement goes unmarked unnoticed.
 const ASSESSED = ['EXPLOITABLE', 'FALSE_POSITIVE', 'NOT_AFFECTED', 'RESOLVED']
 // preconditions decided in code (3.1), never a row; a later gap that is deliberately not a dialog requirement is
-// added here with its reason (mirrors NOT_ROWS in rearm-saas AssessmentRequirementsTest)
+// added here with its reason (mirrors NOT_ROWS in the backend's AssessmentRequirementsTest)
 // FDAW-220: CONCLUSION_NOT_RECONFIRMED is decided over the history in AssessmentCompleteness.gapsOf(ResolvedFinding), not
 // a field a dialog can ask for
 const NOT_ROWS = ['NO_PACKAGE_IDENTIFIER', 'NO_ASSESSMENT', 'IN_TRIAGE', 'CONCLUSION_NOT_RECONFIRMED']

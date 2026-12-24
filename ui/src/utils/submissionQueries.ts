@@ -35,7 +35,8 @@ const SUBMISSION_VERSION_GQL = `
 `
 
 // One act of the record as the package Timeline reads it (FDAW-24 3.6): the head's acts and a discarded draft's acts
-// share it, with the act's draft (to mark a discarded draft's acts) and the confirmer's capacity (F-1, F-3).
+// share it, with the act's draft (to mark a discarded draft's acts) and its capacity, which the Timeline reads on
+// FINALIZE only, to mark the second confirmation (FDAW-306 D-3; a CONFIRM act's capacity gives no detail).
 const SUBMISSION_ACT_GQL = `uuid kind cause version actedAt actor actorName reasonText causedBy declaredDate submissionType fdaNumber previousFdaNumber
         entryKind decision byVersion replacedBy { releaseVersion version } draft capacity`
 
@@ -93,11 +94,11 @@ const DRAFT_JOB_GQL = `state requestedAt requestedBy { actor actorName } started
 const DRAFT_DIFF_GQL = `baseline { submission version } added { identity name version } addedCount removed { identity name version } removedCount
     changed { identity name fromVersion toVersion } changedCount supportChanged { key property } supportChangedCount findingsCompared
     findingsAdded { vulnerabilityId affectedRef } findingsAddedCount findingsRemoved { vulnerabilityId affectedRef } findingsRemovedCount
-    valuesCompared valuesChanged { key field before after } valuesChangedCount`
+    valuesCompared valuesChanged { key field before after } valuesChangedCount summaryValuesChangedCount`
 
 const DRAFT_GQL = `uuid org release component kind submission state revision plannedSubmission plannedVersion startedAt
     startedBy { actor actorName } reasonCategory reasonText replaces { submission version } job { ${DRAFT_JOB_GQL} }
-    build { builtAt requestedBy { actor actorName } releaseSbom { version } parts { part artifact sha256 sizeBytes documentVersion }
+    build { builtAt classificationUnavailable requestedBy { actor actorName } releaseSbom { serial version } parts { part artifact sha256 sizeBytes documentVersion }
         diff { ${DRAFT_DIFF_GQL} } }
     confirmation { actor actorName capacity confirmedAt } changesSinceBuild { count fingerprintEqual movedLines }
     readiness { rows { rule severity outcome count justified text verb items { key label detail } itemsTruncated } }
@@ -253,6 +254,15 @@ query ReleasePackageParts($release: ID!) {
     submissionsOfRelease(release: $release) { uuid kind versions { version parts { part artifact } } }
 }`
 
+// FDAW-399 3.7: the work saved while each draft of the release was open, counted (Pro schema only; its own request).
+const DRAFT_ACTIVITY_OF_RELEASE = gql`
+query DraftActivityOfRelease($release: ID!) {
+    draftActivityOfRelease(release: $release) { draft kind version from to supplierSweeps supplierSweepComponents
+        componentEdits supportEntries hashJustifications registryHashesFound assessmentChanges confirmations
+        releaseEdits coverSummaryEdits displayedVersionEdits deviceSupportEdits orgStatementEdits
+        packageSettingsEdits sbomProfileEdits disclosureChanges registryLookupChanges builds }
+}`
+
 export default {
     SubmissionsOfComponentGql: SUBMISSIONS_OF_COMPONENT,
     SubmissionsOfReleaseGql: SUBMISSIONS_OF_RELEASE,
@@ -280,4 +290,5 @@ export default {
     ChangeDraftDocumentationLevelGql: CHANGE_DRAFT_DOCUMENTATION_LEVEL,
     SubmissionsOfOrgGql: SUBMISSIONS_OF_ORG,
     ReleasePackagePartsGql: RELEASE_PACKAGE_PARTS,
+    DraftActivityOfReleaseGql: DRAFT_ACTIVITY_OF_RELEASE,
 }

@@ -54,7 +54,7 @@
             </n-space>
         </n-card>
 
-        <n-tabs v-if="device" type="segment" animated style="margin-top: 10px;">
+        <n-tabs ref="deviceTabsRef" v-if="device" type="line" show-scroll-button animated style="margin-top: 10px;" v-tabs-a11y>
             <n-tab-pane name="software" tab="Software (SBOM)">
                 <n-space vertical size="small">
                     <div v-if="observed">
@@ -169,6 +169,9 @@ import { ref, Ref, computed, reactive, h, onMounted } from 'vue'
 import { useStore } from 'vuex'
 import { useRoute, useRouter } from 'vue-router'
 import { NButton, NCard, NDataTable, NDatePicker, NDynamicInput, NForm, NFormItem, NIcon, NInput, NModal, NPopconfirm, NSelect, NSpace, NSwitch, NTabPane, NTabs, NTag, NTooltip, useNotification, NotificationType } from 'naive-ui'
+import { vTabsA11y } from '@/utils/tabsA11y'
+import { useTabsActiveInView } from '@/utils/useTabsActiveInView'
+import type { TabsScrollInst } from '@/utils/useTabsActiveInView'
 import { Copy, InfoCircle } from '@vicons/tabler'
 import gql from 'graphql-tag'
 import graphqlClient from '../utils/graphql'
@@ -181,6 +184,9 @@ const notification = useNotification()
 
 const deviceuuid: Ref<string> = ref(route.params.deviceuuid ? route.params.deviceuuid.toString() : '')
 const device: Ref<any> = ref(null)
+// FDAW-409 round 4: the counts and the Tracking tab arrive after the device, when the strip already has its width.
+const deviceTabsRef = ref<TabsScrollInst | null>(null)
+useTabsActiveInView(deviceTabsRef, device)
 const shipment: Ref<any> = ref(null)
 const expectedRelease: Ref<any> = ref(null)
 const deviceClass: Ref<string> = ref('')

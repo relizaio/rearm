@@ -287,12 +287,15 @@ describe('undeclaredCountText (v1)', () => {
 })
 
 describe('liveViewText (v2)', () => {
+    // FDAW-228: a Final FDA premarket package keeps the view of its build
     const FALLBACK = 'Live view, recomputed on every read, not a snapshot: levels accepted after this release was created'
-        + ' are included. Not part of finalized packages.'
+        + ' are included. A Final FDA premarket package keeps the view of its build in the file ending safety-view.json under internal/.'
 
     it('names the creation instant in UTC, to the minute', () => {
         expect(view.liveViewText('2026-12-21T08:49:08.123Z')).toBe('Live view, recomputed on every read, not a snapshot: levels'
-            + ' accepted after this release was created (2026-12-21 08:49 UTC) are included. Not part of finalized packages.')
+            + ' accepted after this release was created (2026-12-21 08:49 UTC) are included. A Final FDA premarket package keeps'
+            + ' the view of its build in the file ending safety-view.json under internal/.')
+        expect(view.liveViewText(null)).not.toContain('internal/safety-view.json') // FDAW-486
         expect(view.liveViewText('2026-03-04T23:30:00-05:00')).toContain(' was created (2026-03-05 04:30 UTC) are included.')
     })
 

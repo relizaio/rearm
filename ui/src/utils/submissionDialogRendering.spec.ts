@@ -38,7 +38,7 @@ describe('row 5', () => {
             { ...D.draftConfirmConfirm(draft(), HN), ...statement },
             { ...D.draftDiscardConfirm(draft(), HN), icon: 'warning', ...reason, cancelButtonText: 'Keep draft' },
             { ...D.draftReturnConfirm(HELD, HN), icon: 'warning', ...reason, cancelButtonText: 'Cancel' },
-            { ...submissionCancelConfirm({ kind: 'FDA_PREMARKET', latestVersion: 2 }, HN), icon: 'warning', ...reason, cancelButtonText: 'Keep submission' },
+            { ...submissionCancelConfirm({ kind: 'FDA_PREMARKET', latestVersion: 2 }, HN), icon: 'warning', ...reason, cancelButtonText: 'Keep v2' },
             { titleText: 'Not done', text: HOSTILE, icon: 'warning' },
             { titleText: 'Submission', text: 'Version 2 created.', icon: 'success' },
         ]

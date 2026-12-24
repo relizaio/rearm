@@ -1,6 +1,6 @@
 <template>
     <div class="finding-analysis-page">
-        <n-tabs v-model:value="activeTab" type="segment" animated @update:value="onTabChange">
+        <n-tabs ref="findingTabsRef" v-model:value="activeTab" type="line" show-scroll-button animated @update:value="onTabChange" v-tabs-a11y>
             <n-tab-pane name="findings" tab="Finding Analysis">
                 <vulnerability-analysis />
             </n-tab-pane>
@@ -29,6 +29,9 @@ export default {
 import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { NCard, NTabs, NTabPane } from 'naive-ui'
+import { useTabsActiveInView } from '@/utils/useTabsActiveInView'
+import type { TabsScrollInst } from '@/utils/useTabsActiveInView'
+import { vTabsA11y } from '@/utils/tabsA11y'
 import VulnerabilityAnalysis from './VulnerabilityAnalysis.vue'
 import VexProposalsInbox from './VexProposalsInbox.vue'
 import MitigationAttestationsInbox from './MitigationAttestationsInbox.vue'
@@ -52,6 +55,10 @@ function parseTab(q: unknown): TabKey {
 watch(() => route.query.tab, (q) => {
     activeTab.value = parseTab(q)
 }, { immediate: true })
+
+// FDAW-409: ?tab= picks the tab before the strip has its final width; keep it in view (FDAW-362 round 3).
+const findingTabsRef = ref<TabsScrollInst | null>(null)
+useTabsActiveInView(findingTabsRef, activeTab)
 
 function onTabChange(val: TabKey) {
     router.replace({ query: { ...route.query, tab: val } })

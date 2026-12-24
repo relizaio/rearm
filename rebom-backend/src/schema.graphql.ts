@@ -478,6 +478,13 @@ const typeDefs = gql`
     merges stored before rebom de-duplicated bom-refs.
     """
     mergeVersion: Int
+    """
+    The components a merge left out, by the record that counts them (reliza:export:devComponentsExcluded,
+    reliza:export:excludedScopeDropped, reliza:export:optionalScopeDropped), each named once and sorted, at most 500 and
+    at most 131072 bytes of entries per record; truncated is true when there were more or when an input merge did not
+    record its names. Null on a row that is not a merge, or that was merged before rebom kept the names.
+    """
+    removedComponents: [RemovedComponentList!]
     enrichmentStatus: EnrichmentStatus
     enrichmentTimestamp: String
     enrichmentError: String
@@ -487,6 +494,21 @@ const typeDefs = gql`
     is the whole history, including runs that failed and moved nothing.
     """
     enrichments: [EnrichmentRun]
+  }
+
+  """One record of BomMeta.removedComponents: the components a merge left out under one count property."""
+  type RemovedComponentList {
+    property: String!
+    components: [RemovedComponent!]!
+    truncated: Boolean!
+  }
+
+  """A component a merge left out, as its input named it (fields cleaned and cut; the purl without credentials)."""
+  type RemovedComponent {
+    group: String
+    name: String
+    version: String
+    purl: String
   }
 
   """One enrichment run, or entry 0: the upload that created the row."""

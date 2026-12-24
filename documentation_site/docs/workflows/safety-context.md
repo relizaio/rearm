@@ -316,9 +316,11 @@ A card, **Most stringent level per scheme**, gives the highest ranked level of e
 
 ### Live view {#live-view}
 
-The **Safety Context** tab of every release shows, under the one-line box "Declared by the issuer; not verified by ReARM." (its **How levels apply** button lists the rules), the note `Live view, recomputed on every read, not a snapshot: levels accepted after this release was created (<time>) are included. Not part of finalized packages.` The time is the release's creation time in UTC, to the minute (`yyyy-MM-dd HH:mm UTC`), as every time on the tab. When the release has no creation time, the note leaves it out: `levels accepted after this release was created are included.`
+The **Safety Context** tab of every release shows, under the one-line box "Declared by the issuer; not verified by ReARM." (its **How levels apply** button lists the rules), the note `Live view, recomputed on every read, not a snapshot: levels accepted after this release was created (<time>) are included. A Final FDA premarket package keeps the view of its build in the file ending safety-view.json under internal/.` The time is the release's creation time in UTC, to the minute (`yyyy-MM-dd HH:mm UTC`), as every time on the tab. When the release has no creation time, the note leaves it out: `levels accepted after this release was created are included.`
 
 The tab works out its levels each time it is read, from the levels accepted so far: a level accepted after the release was created shows on it, and a level superseded since then no longer does (unless **Show superseded levels** is on). It is not a record of the levels at the time of the release.
+
+A Final FDA premarket package is: its `internal/` folder holds a file whose name ends in `safety-view.json`, the view as it stood when the version was built and finalized, worked out for the whole organization (see [Regulatory packages](./regulatory-packages)). A version finalized before ReARM wrote that file has none.
 
 ### Packages without a level {#undeclared-count}
 
@@ -424,6 +426,8 @@ The file is one JSON object. Its first two keys are `format` (always `rearm-safe
 **Schema.** The JSON Schema (draft 2020-12) of version 2 is at [https://docs.rearmhq.com/schemas/rearm-safety-impact-report-2.schema.json](https://docs.rearmhq.com/schemas/rearm-safety-impact-report-2.schema.json). The schema is closed: a key or a listed value it does not name is not version 2. It describes keys and the form of values; it does not hold the words of the text keys or what the report of a given release contains.
 
 **Format versions.** A format version names one fixed set of keys, value forms and listed values. Once a ReARM release has written a format version, that version never changes: a change to a key, to the form of a value or to a listed value gets a new `formatVersion` and a new schema file, and the schema of every earlier version stays published at its address, unchanged. Check `format` and `formatVersion` before you read a file, and refuse a version you do not know.
+
+A Final FDA premarket package keeps a copy: its `internal/` folder holds a file whose name ends in `safety-impact-report.json`, the report as it stood when the version was built and finalized, worked out for the whole organization rather than for one reader, without the manufacturer safety class (see [Regulatory packages](./regulatory-packages)). A version finalized before ReARM wrote that file has none.
 
 ## Lower levels and downgrades {#downgrades}
 
@@ -601,7 +605,7 @@ Once an installation holds SAFETY_CONTEXT artifacts, do not roll it back to a Re
 - **Reviewing.** Accept is one level at a time; reject can take a selection or a whole upload ([Rejecting several levels, and undoing an upload](#bulk-reject)). A release holds at most 10000 pending proposals.
 - **No withdrawal.** An accepted level cannot be withdrawn; it can only be replaced by a later accepted level. Undoing an upload leaves the levels it accepted automatically in force.
 - **Custom schemes have no order.** A different level of a custom scheme is always "not comparable" and is staged. Its levels are tagged `unranked scheme` and are never the most stringent level.
-- **No export or API review.** Levels cannot be exported, except as part of the [Safety impact report](#safety-impact-report) JSON download, and no API key can read or decide them; accept and reject are UI actions of a logged-in user.
+- **No export or API review.** Levels cannot be exported, except as part of the [Safety impact report](#safety-impact-report) JSON download, its copy in a Final FDA premarket package, and no API key can read or decide them; accept and reject are UI actions of a logged-in user.
 - **Resource group scope.** A Resource group scope is not supported.
 
 ## Worked example: IEC 62304 {#worked-example-iec-62304}

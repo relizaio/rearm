@@ -22,13 +22,15 @@ const NOT_MARKED = 'draft file fda/Pump-1.2.0-fda-premarket-v2_DRAFT-device-supp
     + ' if this message returns, give it to the administrator of this ReARM instance.'
 const PINNED = 'pinned file fda/Pump-1.2.0-fda-premarket-v2-vdr.cdx.json does not match its recorded sha256'
 // every 409 text the server has at rearm-saas 715bf899: PackageZipLayout :92, :95, :105, PinnedArtifactBytes :29;
-// DraftZipContents :44-52, :164, :169, :172, :181 with the six reasons of DraftMark.Refusal :73-78
+// DraftZipContents :44-52, :164, :169, :172, :181 with the six reasons of DraftMark.Refusal :73-78;
+// FDAW-397 added the seventh, FOOTER_TAGS, in the Pro backend
 const FINAL_TEXTS = ['pinned file fda/Pump-1.2.0-fda-premarket-v2-sbom.cdx.json has no recorded sha256', PINNED,
     'the manifest does not match its recorded sha256', 'a pinned file could not be read from the artifact store']
 const ADVICE = '. ReARM marks only the HTML it generates and never delivers such a file of a draft unmarked. Rebuild the draft and download again;'
     + ' if this message returns, give it to the administrator of this ReARM instance.'
 const MARK_REASONS = ['it is not UTF-8 text', 'it does not start as the generator starts a document', 'its body does not open as the generator writes it',
-    'it does not have exactly one body tag', 'it already has a header tag', 'it does not have exactly two meta tags']
+    'it does not have exactly one body tag', 'it already has a header tag', 'it does not have exactly two meta tags',
+    'its footer is not one footer as the generator writes it']
 const STATEMENT_ENTRY = 'fda/Pump-1.2.0-fda-premarket-v2_DRAFT-device-support-statement.html'
 // a component may be named anything in [A-Za-z0-9._-]: these names hold the words a search would look for
 const REBUILD_ENTRY = 'fda/Rebuild-the-draft-and-download-again-1.0-fda-premarket-v2_DRAFT-sbom.cdx.json'
@@ -164,7 +166,8 @@ describe('packageDownloads (FDAW-122)', () => {
 
     it('(c2) the write-access sentence follows a draft text only when that text says to rebuild, and only for a reader', () => {
         const say = (body: string, writable?: boolean) => P.packageDownloadProblem('draft-zip', { status: 409, contentType: PLAIN, body, writable })
-        expect(ASKS_REBUILD).toHaveLength(7)
+        // the no-build text and the seven mark reasons (FOOTER_TAGS since FDAW-397)
+        expect(ASKS_REBUILD).toHaveLength(8)
         for (const text of ASKS_REBUILD) {
             expect(P.draftTextAsksRebuild(text), text).toBe(true)
             expect(say(text, false), text).toBe(text + ' A rebuild needs write access; ask a member who has it.')

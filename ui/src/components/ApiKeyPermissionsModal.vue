@@ -79,7 +79,7 @@
                 <span v-if="ownerOrgType !== 'ADMIN'"> (plus {{ ownerScopedCount }} object-level grant{{ ownerScopedCount === 1 ? '' : 's' }})</span>.
                 <span v-if="ceilingExceedsOwner"> The organization-wide level chosen below is higher than that; it will have no effect until the owner is granted it.</span>
             </n-alert>
-            <n-tabs v-model:value="editTab" type="segment" animated>
+            <n-tabs v-model:value="editTab" type="segment" animated v-tabs-a11y>
                 <n-tab-pane name="permissions" tab="Permissions">
                     <p v-if="apiKey?.type === 'FREEFORM' && apiKeyGroups?.length" class="subtle" style="margin-top: 0;" data-testid="api-key-groups-of-key">
                         Also in API key groups: {{ apiKeyGroups.map(g => g.name).join(', ') }}. Their permissions are added to
@@ -130,6 +130,7 @@
  * and the device-login session limit through setApiKeySessionMaxMinutes (SessionLimitEditor).
  */
 import { NModal, NTabs, NTabPane, NSpace, NButton, NInput, NSpin, NAlert, NFormItem } from 'naive-ui'
+import { vTabsA11y } from '@/utils/tabsA11y'
 import { ref, computed, watch } from 'vue'
 import { useStore } from 'vuex'
 import gql from 'graphql-tag'

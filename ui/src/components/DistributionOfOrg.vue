@@ -62,7 +62,7 @@
                 <div v-if="selectedSite.contact" class="contactLine">{{ formatContact(selectedSite.contact) }}</div>
                 <h4>{{ terms.shipments }} <span class="subtle">({{ terms.installedBase }})</span></h4>
                 <n-icon v-if="isWritable" @click="openShipModal()" class="icons clickable" :title="terms.shipAction" size="22"><CirclePlus /></n-icon>
-                <n-tabs v-if="showHardwareTab || showSamdTab" v-model:value="shipmentTab" type="segment" size="small" animated data-testid="shipment-tabs">
+                <n-tabs ref="shipmentTabsRef" v-if="showHardwareTab || showSamdTab" v-model:value="shipmentTab" type="line" show-scroll-button size="small" animated data-testid="shipment-tabs" v-tabs-a11y>
                     <n-tab-pane v-if="showHardwareTab" name="hardware" :tab="`Hardware (${hardwareShipments.length})`">
                         <n-data-table :columns="shipmentColumns" :data="hardwareShipments" :row-class-name="shipmentRowClass" :row-props="shipmentRowProps" size="small" />
                     </n-tab-pane>
@@ -255,11 +255,15 @@ import { ref, Ref, computed, ComputedRef, reactive, h, onMounted, watch } from '
 import { useStore } from 'vuex'
 import { useRoute, useRouter } from 'vue-router'
 import { NTabPane, NTabs, NDataTable, NModal, NForm, NFormItem, NInput, NInputNumber, NSelect, NButton, NIcon, NTag, NSpace, NDivider, NDynamicInput, NTooltip, NPopconfirm, NDatePicker, useNotification, NotificationType, NCheckbox, NAlert } from 'naive-ui'
+import { useTabsActiveInView } from '@/utils/useTabsActiveInView'
+import type { TabsScrollInst } from '@/utils/useTabsActiveInView'
+import { vTabsA11y } from '@/utils/tabsA11y'
 import { CirclePlus, InfoCircle, Edit as EditIcon, Archive as ArchiveIcon,
     FileCertificate as StatementIcon, Loader as PendingIcon } from '@vicons/tabler'
 import gql from 'graphql-tag'
 import graphqlClient from '../utils/graphql'
 import commonFunctions from '@/utils/commonFunctions'
+import { hiddenCharacterTextAnyLength, visibleAddress } from '@/utils/emailAddresses'
 import { termsFor, DISTRIBUTION_DOMAIN_OPTIONS } from '@/utils/distributionTerms'
 import { applyShipmentWindowToInput, deviceWindowWarningsOf,
     effectiveWindowLabel as buildEffectiveWindowLabel } from '@/utils/componentDeviceWindow'
@@ -438,6 +442,9 @@ const pickShipmentTab = () => {
     shipmentTab.value = visible.find(t => counts[t] > 0) || visible[0]
 }
 watch([showHardwareTab, showSamdTab], () => { if (!['hardware', 'samd', 'software'].includes(shipmentTab.value) || (shipmentTab.value === 'hardware' && !showHardwareTab.value) || (shipmentTab.value === 'samd' && !showSamdTab.value)) pickShipmentTab() })
+// FDAW-409: the tab is picked after the counts load, while the strip may still be taking its width (FDAW-362 round 3).
+const shipmentTabsRef = ref<TabsScrollInst | null>(null)
+useTabsActiveInView(shipmentTabsRef, shipmentTab)
 const siteDevices: Ref<any[]> = ref([])
 const siteDeviceOptions = computed(() => siteDevices.value.map((d: any) => ({ label: summarizeIds(d.identifiers) || shortUuid(d.uuid), value: d.uuid })))
 async function loadSiteDevices (siteUuid: string) {
@@ -476,7 +483,7 @@ const deviceForm = reactive<any>({ identifiers: [], notes: '' })
 const notify = (type: NotificationType, title: string, content: string) =>
     notification[type]({ content, meta: title, duration: 3500, keepAliveOnHover: true })
 
-const formatContact = (c: any) => [c?.address, c?.phone, c?.email].filter(Boolean).join(' · ')
+const formatContact = (c: any) => [c?.address, c?.phone, visibleAddress(c?.email)].filter(Boolean).join(' · ')
 const summarizeIds = (ids: any[]) => (ids || []).map(i => `${i.idType}:${i.idValue}`).join(', ')
 const shortUuid = (u: string) => u ? u.substring(0, 8) : ''
 const onCreateBatchId = () => ({ idType: 'LOT', idValue: '' })
@@ -794,6 +801,9 @@ function openClientModal (c?: any) {
 }
 async function saveClient () {
     if (!clientForm.name) { notify('warning', 'Missing', 'Client name is required'); return }
+    // FDAW-360: pre-check; the server stays authoritative
+    const hiddenContact = hiddenCharacterTextAnyLength(clientForm.contact?.email)
+    if (hiddenContact) { notify('warning', 'Invalid contact email', `Contact email: ${hiddenContact}`); return }
     const input: any = { org: orguuid.value, name: clientForm.name, domain: clientForm.domain, notes: clientForm.notes, contact: clientForm.contact }
     const creating = !clientForm.uuid
     if (!creating) input.uuid = clientForm.uuid
@@ -819,6 +829,9 @@ function openSiteModal (s?: any) {
 }
 async function saveSite () {
     if (!siteForm.name) { notify('warning', 'Missing', 'Site name is required'); return }
+    // FDAW-360: pre-check; the server stays authoritative
+    const hiddenContact = hiddenCharacterTextAnyLength(siteForm.contact?.email)
+    if (hiddenContact) { notify('warning', 'Invalid contact email', `Contact email: ${hiddenContact}`); return }
     const input: any = { org: orguuid.value, client: selectedClientUuid.value, name: siteForm.name, notes: siteForm.notes, contact: siteForm.contact }
     if (siteForm.uuid) input.uuid = siteForm.uuid
     await graphqlClient.mutate({ mutation: gql`mutation upsertSite($input: SiteInput!) { upsertSite(input: $input) { uuid } }`, variables: { input } })
@@ -1096,13 +1109,18 @@ onMounted(async () => {
     loadFleetRisk(1)
     await loadClients()
     if (selectedClientUuid.value) await loadSites(selectedClientUuid.value)
-    if (selectedSiteUuid.value) await loadShipments(selectedSiteUuid.value)
+    if (selectedSiteUuid.value) { await loadShipments(selectedSiteUuid.value); pickShipmentTab() } // FDAW-409 r4: a linked site opens on the tab with shipments
 })
 </script>
 
 <style scoped lang="scss">
-.distWrapper { display: grid; grid-template-columns: 270px 300px 1fr; grid-gap: 8px; }
+.distWrapper { display: grid; grid-template-columns: 270px 300px minmax(0, 1fr); grid-gap: 8px; }
 .distColumn { border-right: 1px solid #edf2f3; padding-right: 8px; }
+// FDAW-409: below 900 px the three columns stack, so the shipments tabs keep a scroll box wider than a tab.
+@media (max-width: 899px) {
+    .distWrapper { grid-template-columns: minmax(0, 1fr); }
+    .distColumn { border-right: none; padding-right: 0; }
+}
 .contactLine { font-size: 12px; color: #666; margin-bottom: 4px; }
 .placeholder { color: #999; padding-top: 24px; font-style: italic; }
 .subtle { color: #999; font-size: 12px; }

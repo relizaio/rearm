@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('./fetchClient', () => ({ fetchWithAuth: vi.fn(), fetchArrayBufferWithAuth: vi.fn() }))
 import * as D from './submissionDrafts'
 import { expectSwept } from './__fixtures__/fdaSweep'
+import { submissionDateText } from './submissions'
 
 const U1 = '11111111-1111-4111-8111-111111111111'
 const HOSTILE = '<img src=x onerror="window.__hit=1"><b>b</b>'
@@ -127,7 +128,8 @@ describe('row 2 others', () => {
         const lines = ['support:pkg:npm/' + HOSTILE + '@1?a=b', 'disclosure:' + U1, 'artifact:' + U1 + ':' + U1,
             'support:pkg:npm/x@2', 'overlay:pkg:npm/x@2', 'merge:version', 'assessments:' + U1, 'zzz']
         expect(D.movedLineLabels(lines)).toEqual(['files of a release changed', 'support data of a component changed',
-            'manual or rule overlay changed', 'SBOM merge version changed', 'support disclosure setting changed', 'another input changed'])
+            'manual or rule overlay changed', 'SBOM merge version changed', 'support disclosure setting changed',
+            'findings or finding assessments changed', 'another input changed'])
         expect(D.movedLineLabels(D.MOVED_LINE_LABELS.map(([p]) => p + ':x'))).toEqual(D.MOVED_LINE_LABELS.map(([, l]) => l))
         // FDAW-154 T-12a: the documents line, after merge, and the narrative line's new name
         expect(D.movedLineLabels(['documents:FDA_PREMARKET=2', 'narrative:' + U1])).toEqual(['cover summary changed',
@@ -144,7 +146,7 @@ describe('row 2 others', () => {
         expect(D.draftStaleBanner(draft())).toEqual({ kind: 'unchanged', text: 'Inputs unchanged', labels: [] })
         expect(D.draftStaleBanner(draft({ changesSinceBuild: { count: 4, fingerprintEqual: true, movedLines: [] } }))).toEqual({ kind: 'unchanged', text: 'Inputs unchanged', labels: [] })
         expect(D.draftStaleBanner(draft({ changesSinceBuild: { count: 3, fingerprintEqual: false, movedLines: ['narrative:' + U1, 'displayed:' + U1] } })))
-            .toEqual({ kind: 'changed', text: '3 changes since this build', labels: ['cover summary changed', 'displayed version changed'] })
+            .toEqual({ kind: 'changed', text: '3 changes since this build, in 2 inputs:', labels: ['cover summary changed', 'displayed version changed'] })
         // FDAW-101 P1: one change reads in the singular
         expect(D.draftStaleBanner(draft({ changesSinceBuild: { count: 1, fingerprintEqual: false, movedLines: [] } })))
             .toEqual({ kind: 'changed', text: '1 change since this build', labels: [] })
@@ -172,8 +174,8 @@ describe('row 2 others', () => {
             supportChanged: [{ key: 'pkg:npm/c@2', property: 'reliza:support:level' }], supportChangedCount: 1,
             findingsCompared: true, findingsAdded: [{ vulnerabilityId: 'CVE-2026-0001', affectedRef: 'pkg:npm/c@2' }, { vulnerabilityId: 'CVE-2026-0002', affectedRef: null }],
             findingsAddedCount: 2, findingsRemoved: [], findingsRemovedCount: 3 }
-        expect(D.draftDiffSummary(DIFF)).toBe('Compared with version 1: 600 added, 0 removed, 1 with a changed version, 1 support changes, 5 findings changed, values not compared')
-        expect(D.draftDiffSummary({ ...DIFF, findingsCompared: false })).toBe('Compared with version 1: 600 added, 0 removed, 1 with a changed version, 1 support changes, findings not compared, values not compared')
+        expect(D.draftDiffSummary(DIFF)).toBe('Compared with version 1: 600 added, 0 removed, 1 with a changed version, 1 support change, 5 findings changed, values not compared')
+        expect(D.draftDiffSummary({ ...DIFF, findingsCompared: false })).toBe('Compared with version 1: 600 added, 0 removed, 1 with a changed version, 1 support change, findings not compared, values not compared')
         expect(D.draftDiffSections(DIFF)).toEqual([
             { key: 'added', title: 'Added', count: 600, rows: ['a 1.0', 'pkg:npm/' + HOSTILE + ' 2'], more: 598 },
             { key: 'removed', title: 'Removed', count: 0, rows: [], more: 0 },
@@ -192,28 +194,32 @@ describe('row 2 others', () => {
         const BASE = { baseline: { submission: 's0', version: 2 }, added: [], addedCount: 0, removed: [], removedCount: 0,
             changed: [], changedCount: 0, supportChanged: [], supportChangedCount: 0, findingsCompared: true,
             findingsAdded: [], findingsAddedCount: 0, findingsRemoved: [], findingsRemovedCount: 0 }
-        const VALUES = { ...BASE, valuesCompared: true, valuesChangedCount: 5, valuesChanged: [
+        const VALUES = { ...BASE, valuesCompared: true, valuesChangedCount: 5, summaryValuesChangedCount: 1, valuesChanged: [
             { key: 'pkg:npm/n@1', field: 'component', before: null, after: 'applied' },
             { key: 'pkg:npm/g@1', field: 'component', before: 'applied', after: null },
             { key: 'pkg:npm/a@1', field: 'supplier', before: null, after: 'Acme [manual]' },
             { key: 'pkg:npm/a@1', field: 'description', before: null, after: null }] }
-        expect(D.draftDiffSummary(VALUES)).toBe('Compared with version 2: 0 added, 0 removed, 0 with a changed version, 0 support changes, 0 findings changed, 5 value changes')
+        expect(D.draftDiffSummary(VALUES)).toBe('Compared with version 2: 0 added, 0 removed, 0 with a changed version, 0 support changes, 0 findings changed, 1 value change')
         expect(D.draftDiffSummary({ ...BASE, valuesCompared: false })).toMatch(/, values not compared$/)
+        expect(D.draftDiffSummary({ ...VALUES, supportChangedCount: 1, findingsAddedCount: 1, valuesChangedCount: 1, summaryValuesChangedCount: 2 })).toBe('Compared with version 2: 0 added, 0 removed, 0 with a changed version, 1 support change, 1 finding changed, 2 value changes')
+        // FDAW-372: a build made before ReARM counted value changes
+        expect(D.draftDiffSummary({ ...VALUES, summaryValuesChangedCount: undefined })).toBe('Compared with version 2: 0 added, 0 removed, 0 with a changed version, 0 support changes, 0 findings changed, value changes not counted (rebuild to count them)')
+        expect(D.draftDiffSummary({ ...VALUES, summaryValuesChangedCount: null })).toMatch(/, value changes not counted \(rebuild to count them\)$/)
         const sections = D.draftDiffSections(VALUES)
         expect(sections.map(s => s.key)).toEqual(['added', 'removed', 'changed', 'support', 'values', 'findings-added', 'findings-removed'])
-        expect(sections[4]).toEqual({ key: 'values', title: 'Value changes', count: 5, more: 1, rows: [
+        expect(sections[4]).toEqual({ key: 'values', title: 'Values from ReARM', count: 5, more: 1, rows: [
             'pkg:npm/n@1: values from ReARM, new in this version',
             'pkg:npm/g@1: values from ReARM, not in this version',
             'pkg:npm/a@1: supplier (none to Acme [manual])',
             'pkg:npm/a@1: description'] })
         expect(D.draftDiffSections({ ...VALUES, valuesCompared: false }).map(s => s.key)).not.toContain('values')
     })
-    it('(e3) both draft queries select the three value fields the summary and the section read (FDAW-21 3.5)', async () => {
+    it('(e3) both draft queries select the four value fields the summary and the section read (FDAW-21 3.5, FDAW-372)', async () => {
         const { print } = await import('graphql')
         const { default: Q } = await import('./submissionQueries')
         for (const q of [Q.DraftGql, Q.ReleaseDraftsGql]) {
             const text = print(q).replace(/\s+/g, ' ')
-            expect(text).toContain('findingsRemovedCount valuesCompared valuesChanged { key field before after } valuesChangedCount }')
+            expect(text).toContain('findingsRemovedCount valuesCompared valuesChanged { key field before after } valuesChangedCount summaryValuesChangedCount }')
         }
     })
     it('(f) parts', () => {
@@ -395,5 +401,96 @@ describe('FDAW-172 U-1: draftBlockedLine, the reason a disabled Finalize or Conf
         expect(line(draft(), { secondConfirmer: true })).toBeNull()
         expect(D.draftBlockedLine(D.draftButtons(draft({ readiness: { ruleSetVersion: '1', rows: [SUPPLIER] } }),
             { writable: false, secondConfirmer: false }))).toBeNull()
+    })
+})
+
+const KINDS = ['profile', 'settings', 'release', 'artifact', 'parent', 'inbound', 'outbound', 'prose', 'narrative', 'displayed', 'doclevel',
+    'device', 'support', 'overlay', 'justifications', 'merge', 'documents', 'disclosure', 'preview', 'registryHashOrg', 'registryHash',
+    'assessments', 'analysis', 'safety'] // FDAW-228: safety
+
+describe('FDAW-401 moved line kinds', () => {
+    it('(a) the table is the 24 kinds, in order', () => {
+        expect(D.MOVED_LINE_LABELS.map(([p]) => p)).toEqual(KINDS)
+    })
+    it('(b) each new kind alone gives its label', () => {
+        const cases: [string, string][] = [
+            ['preview:FDA_PREMARKET', 'ReARM changed the preview marking of this package kind'],
+            ['registryHashOrg:' + U1, 'package registry lookup setting changed'],
+            ['registryHash:npm/a@1', 'hashes found in package registries changed'],
+            ['assessments:' + U1, 'findings or finding assessments changed'],
+            ['analysis:' + U1, 'vulnerability scan state of a release changed'],
+            ['safety:x', 'safety levels or the safety impact report changed'],
+        ]
+        for (const [line, label] of cases) expect(D.movedLineLabels([line])).toEqual([label])
+    })
+    it('(c) registryHash and registryHashOrg are told apart, in table order', () => {
+        expect(D.movedLineLabels(['registryHash:k', 'registryHashOrg:' + U1]))
+            .toEqual(['package registry lookup setting changed', 'hashes found in package registries changed'])
+    })
+    it('(d) the new labels are swept', () => {
+        expectSwept(D.movedLineLabels(['preview:x', 'registryHashOrg:x', 'registryHash:x', 'assessments:x', 'analysis:x']).join('\n'))
+    })
+})
+
+describe('FDAW-401 count and list', () => {
+    const NOTE = "The count is of changes since the build and the list is of the kinds of input that differ from it, so the two can differ. "
+        + "One input can carry several changes: Add suppliers counts one per component. "
+        + "An input can also be listed without being counted, for example a variant's outbound deliverables, or findings after a catalog update."
+    const OV = (n: number) => Array.from({ length: n }, (_, i) => 'overlay:pkg:npm/c' + i + '@1')
+    const row = (count: number, movedLines: string[]) => draft({ changesSinceBuild: { count, fingerprintEqual: false, movedLines } })
+    it('each row of the texts table', () => {
+        const cases: [number, string[], string, string[], string | null][] = [
+            [1, ['doclevel:' + U1], '1 change since this build', ['FDA documentation level changed'], null],
+            [3, ['doclevel:' + U1, 'overlay:a', 'merge:v'], '3 changes since this build',
+                ['FDA documentation level changed', 'manual or rule overlay changed', 'SBOM merge version changed'], null],
+            [6, ['doclevel:' + U1, ...OV(2)], '6 changes since this build, in 2 inputs:',
+                ['FDA documentation level changed', 'manual or rule overlay changed'], NOTE],
+            [3, OV(2), '3 changes since this build, in 1 input:', ['manual or rule overlay changed'], NOTE],
+            [1, ['doclevel:' + U1, 'overlay:a'], '1 change since this build, in 2 inputs:',
+                ['FDA documentation level changed', 'manual or rule overlay changed'], NOTE],
+            [3, ['doclevel:' + U1, 'overlay:pkg:pypi/a@1'], '3 changes since this build, in 2 inputs:',
+                ['FDA documentation level changed', 'manual or rule overlay changed'], NOTE],
+            [1, ['doclevel:' + U1, 'outbound:' + U1], '1 change since this build, in 2 inputs:',
+                ['outbound deliverables changed', 'FDA documentation level changed'], NOTE],
+            [2, [], '2 changes since this build', [], null],
+        ]
+        for (const [count, lines, text, labels, note] of cases) {
+            expect(D.draftStaleBanner(row(count, lines))).toEqual({ kind: 'changed', text, labels })
+            expect(D.draftStaleCountNote(row(count, lines))).toBe(note)
+        }
+    })
+    it('unchanged, equal fingerprint and not built give no note', () => {
+        expect(D.draftStaleCountNote(draft())).toBeNull()
+        expect(D.draftStaleCountNote(draft({ changesSinceBuild: { count: 6, fingerprintEqual: true, movedLines: OV(2) } }))).toBeNull()
+        expect(D.draftStaleCountNote(draft({ build: null }))).toBeNull()
+    })
+    it('the note is swept', () => { expectSwept(D.STALE_COUNT_NOTE) })
+})
+
+describe('FDAW-401 readiness staleness', () => {
+    const T0 = '2026-11-13T06:07:08.123Z'
+    const when = submissionDateText(T0)
+    const REB = 'Rebuilding: the checks below are of the build of ' + when + ' and may not show changes made since. They update when the rebuild finishes.'
+    const FAIL = 'The rebuild failed: the checks below are of the build of ' + when + ' and may not show changes made since. Rebuild the draft to check again.'
+    const OUT = 'Inputs changed since this build: the checks below may not show those changes until the draft is rebuilt.'
+    const d = (job: any, extra: any = {}) => draft({ job, ...extra })
+    const r = (x: any) => [D.readinessStaleness(x), D.readinessStaleText(x), D.readinessStaleTag(x)]
+    it('each state', () => {
+        expect(r(draft({ build: null, job: { state: 'REQUESTED' } }))).toEqual([null, null, null])
+        expect(r(d({ state: 'REQUESTED' }))).toEqual(['rebuilding', REB, 'Rebuilding'])
+        expect(r(d({ state: 'RUNNING', startedAt: '2026-11-13T07:00:00Z' }))).toEqual(['rebuilding', REB, 'Rebuilding'])
+        expect(r(d({ state: 'FAILED' }))).toEqual(['failed', FAIL, 'Not rechecked'])
+        expect(r(d({ state: 'BUILT', startedAt: '2026-11-13T06:07:09.123Z' }))).toEqual(['rebuilding', REB, 'Rebuilding'])
+        expect(r(d({ state: 'BUILT', startedAt: '2026-11-13T06:07:07.123Z' }))).toEqual([null, null, null])
+        expect(r(d({ state: 'BUILT' }))).toEqual([null, null, null])
+        expect(r(d({ state: 'BUILT', startedAt: 'x' }))).toEqual([null, null, null])
+        expect(r(d({ state: 'BUILT', startedAt: '2026-11-13T06:07:07.123Z' }, { changesSinceBuild: { count: 1, fingerprintEqual: false, movedLines: [] } })))
+            .toEqual(['outdated', D.READINESS_STALE_OUTDATED_TEXT, null])
+        expect(D.READINESS_STALE_OUTDATED_TEXT).toBe(OUT)
+        expect(r(d({ state: 'NONE' }))).toEqual([null, null, null])
+    })
+    it('the tag hover and the sweep', () => {
+        expect(D.readinessStaleTagTitle(draft())).toBe('Result from the build of ' + when)
+        expectSwept([REB, FAIL, OUT, 'Rebuilding', 'Not rechecked'].join('\n'))
     })
 })

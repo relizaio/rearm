@@ -51,17 +51,18 @@ describe('Upgrading to the FDA premarket workflow release (FDAW-335)', () => {
             'External (TEA) keys are unchanged: a left-out list still removes their grants.',
             'must be the organization', '.scope: required', 'permissionType', 'UNCONTROLLED_RISK_CONFLICT', 'PERSON_DECISION_REQUIRED',
             'JUSTIFICATION_REQUIRED', 'CHANGE_DRAFT_REASON', 'CHANGE_DRAFT_DOCUMENTATION_LEVEL', 'CLASSIFICATION',
-            'METHODS_STATEMENT', 'OVERLAY_SNAPSHOT',
+            'METHODS_STATEMENT', 'OVERLAY_SNAPSHOT', 'SAFETY_VIEW', 'SAFETY_IMPACT_REPORT',
             'The invitation was saved, but the email to the invitee could not be confirmed as sent.',
             'A residual risk conclusion or update plan cannot be recorded on an organization-wide or resource group assessment',
             'An uncontrolled residual risk needs an out-of-cycle update.',
             'Valid email address required, such as name@example.com',
             'User group not found', 'addArtifactProgrammatic', '--allow-import-failure', 'storedIn',
             "out of the SBOM of TEA publications and FDA packages whatever the request asks; the VDR (also a package's VDR part) and the single-artifact download list them",
-            'If ReARM cannot read the classifications, nothing is left out and the server logs an error.']) {
+            'If ReARM cannot read or apply the classifications, nothing is left out and the server logs an error: a JSON export that was not asked to include these components then carries the property reliza:export:devClassificationUnavailable']) {
             expect(section, w).toContain(w)
         }
         expect(section).not.toContain('always out of the SBOM')
+        expect(section).not.toContain('the server logs an error.')
     })
 
     it('4. words the supplier sweep as the human ruled', () => {
@@ -141,5 +142,49 @@ describe('Upgrading to the FDA premarket workflow release (FDAW-335)', () => {
         expect(b).toContain('merged release SBOM exports in CycloneDX JSON')
         expect(b).toContain('CSV and Excel exports have no supplier or description column, so of these three only a licence a person set replaces the uploaded one there.')
         expect(b).not.toContain('JSON, CSV and Excel')
+    })
+
+    it('13. names the CSV formula prefix under Export contents, in the words of the export page (FDAW-390)', () => {
+        const rule = "In a CSV export, a cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is written with a leading `'`, so a spreadsheet does not read it as a formula (a scoped group such as `@angular` is written `'@angular`, a version such as `-1` is written `'-1`), and a cell that holds a carriage return is quoted; the header row and Excel exports are unchanged."
+        expect(bullet('Export contents')).toContain(rule)
+        expect(readFileSync(resolve(DOCS, 'workflows/exporting-compliance-artifacts.md'), 'utf8')).toContain(rule)
+    })
+
+    it('14. step 3 names both migrations and the two indexes with their statements (FDAW-469, design case 13)', () => {
+        const it3 = item('**Database and first start.**')
+        for (const w of ['Two database migrations', 'builds two indexes on existing tables',
+            'CREATE INDEX CONCURRENTLY IF NOT EXISTS sbom_components_org_lower_name_idx',
+            "WHERE octet_length(record_data->>'name') <= 512;",
+            'CREATE INDEX CONCURRENTLY IF NOT EXISTS submission_acts_org_kind']) expect(it3, w).toContain(w)
+        expect(section).not.toContain('changes no existing table')
+        expect(section).not.toContain('One database migration')
+    })
+
+    it('15. step 5 names the draft change and still refuses Confirm and Finalize (FDAW-469, design case 14)', () => {
+        const it5 = item('**Open package drafts.**')
+        expect(it5).toContain('ReARM changed the documents of this package kind')
+        expect(it5).toContain('refuse Confirm and Finalize')
+    })
+
+    it('16. the new step lists the other changes, between drafts and API changes, without a closed credential claim (FDAW-469, design case 15)', () => {
+        const other = item('**Other changes you may notice.**')
+        expect(section.indexOf('**Other changes you may notice.**')).toBeGreaterThan(section.indexOf('**Open package drafts.**'))
+        expect(section.indexOf('**Other changes you may notice.**')).toBeLessThan(section.indexOf('**API changes.**'))
+        for (const w of ['a new seventh and last column, contained in', 'at the top level of components',
+            'reliza:export:containmentDependsOn', 'internal/manifest.json',
+            "the release's own package URL at the root of a merged release SBOM", '(token@)', 'A value without a scheme',
+            'git@ in a git+ssh URL']) expect(other, w).toContain(w)
+        expect(section).not.toMatch(/no credentials|carries no credential|all credentials/i)
+    })
+
+    it('17. package file names and the known-issue line (FDAW-486)', () => {
+        expect(section).not.toMatch(/internal\/(safety-view|safety-impact-report)\.json/)
+        const files = bullet('Safety view and Safety impact report in packages')
+        expect(files).toContain('a file under internal/ whose name ends in safety-view.json')
+        expect(files).toContain('a file under internal/ whose name ends in safety-impact-report.json')
+        const known = bullet('Known issue, logins in package URLs')
+        for (const w of ['This release removes a user name or password', 'until a later release',
+            'can block Finalize at the support check', 'upload the SBOM with the login already removed']) expect(known, w).toContain(w)
+        expect(item('**Other changes you may notice.**')).toContain(known.trimEnd().split('\n')[0])
     })
 })

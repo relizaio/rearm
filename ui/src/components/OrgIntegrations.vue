@@ -887,6 +887,7 @@ import {
     type IntegrationsSubTab,
 } from '../utils/editionCapabilities'
 import { useNotification, NotificationType } from 'naive-ui'
+import { hiddenCharacterTextAnyLength, visibleAddress } from '@/utils/emailAddresses'
 
 const props = defineProps<{
     orguuid: string
@@ -1089,8 +1090,10 @@ function digestChipLabel(ch: ChannelCatalogRow): string {
 function emailRecipientsSummary(ch: ChannelCatalogRow): string {
     const r = ch.emailRecipients || []
     if (!r.length) return 'No recipients'
-    if (r.length <= 2) return r.join(', ')
-    return `${r[0]}, ${r[1]} +${r.length - 2} more`
+    // FDAW-360: hidden code points show as [U+XXXX]
+    const shown = r.map(a => visibleAddress(a))
+    if (shown.length <= 2) return shown.join(', ')
+    return `${shown[0]}, ${shown[1]} +${shown.length - 2} more`
 }
 
 // ---- Card config -----------------------------------------------------------
@@ -1803,6 +1806,14 @@ async function saveEmailChannel() {
     if (!recipients.length) {
         emailModalError.value = 'At least one recipient address is required.'
         return
+    }
+    // FDAW-360: pre-check at any length; the server stays authoritative
+    for (let i = 0; i < recipients.length; i++) {
+        const hidden = hiddenCharacterTextAnyLength(recipients[i])
+        if (hidden) {
+            emailModalError.value = `Recipient ${i + 1}: ${hidden}`
+            return
+        }
     }
     const isEdit = !!emailForm.value.uuid
     emailSaveLoading.value = true

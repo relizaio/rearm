@@ -777,7 +777,7 @@ describe('ReleaseSafetyContext count line, live-view note, unranked scheme', () 
     const stubs = { NTooltip: tooltip, Tooltip: tooltip, SafetyContextProposals: true, SafetyContextSourceModal: true,
         SafetyClassComparison: comparison }
     const LIVE = 'Live view, recomputed on every read, not a snapshot: levels accepted after this release was created'
-    const SUFFIX = ' are included. Not part of finalized packages.'
+    const SUFFIX = ' are included. A Final FDA premarket package keeps the view of its build in the file ending safety-view.json under internal/.' // FDAW-228, FDAW-486
     const FALLBACK = LIVE + SUFFIX
     const COUNT = '4 of 12 components declare no safety level of their own' + CARRIED_NOT_COUNTED
     const QUALIFIED = `${COUNT}; packages listed only in a BOM document that could not be analysed are not counted`

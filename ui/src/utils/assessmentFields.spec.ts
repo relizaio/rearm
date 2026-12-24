@@ -37,15 +37,12 @@ import {
     ASSESSMENT_GAP_LABELS,
     ASSESSMENT_IN_TRIAGE_NOTE,
     ASSESSMENT_IN_TRIAGE_NOTE_NEUTRAL,
-    ASSESSMENT_KEV_NOTE,
     ASSESSMENT_MISSING_PREFIX,
     ASSESSMENT_MISSING_PREFIX_NEUTRAL,
-    ASSESSMENT_PAIR_NOTE,
     ASSESSMENT_REQUIRED_LEGEND,
     ASSESSMENT_REQUIRED_LEGEND_NEUTRAL,
     ASSESSMENT_REQUIREMENTS,
     type AssessmentRequirementTable,
-    ASSESSMENT_RESPONSE_NOTE,
     assessmentGapsOf,
     assessmentMissingText,
     assessmentRequiredLegend,
@@ -60,6 +57,11 @@ import {
     visibleAssessmentFields,
     type AssessmentForm
 } from './assessmentFields'
+
+// the legend sentences the requirement table builds (FDAW-169 texts, FDAW-231 derivation)
+const ASSESSMENT_PAIR_NOTE = ' For Justification and Details, one of the two is enough.'
+const ASSESSMENT_RESPONSE_NOTE = ' For Responses, Recommendation and Workaround, one of the three is enough.'
+const ASSESSMENT_KEV_NOTE = ' A known exploited finding needs Details in every state but In triage.'
 
 /** FDAW-17c (FDAW-73 row 15): the triage editor's typed assessment fields, pure. */
 
@@ -121,6 +123,71 @@ describe('visibleAssessmentFields', () => {
 
     it.each(['NOT_AFFECTED', 'FALSE_POSITIVE'])('%s shows the discovery method only', (state) => {
         expect(visibleAssessmentFields(state)).toEqual({ ...none, discoveryMethod: true })
+    })
+})
+
+describe('FDAW-400: a typed field the state hides', () => {
+    // the parity table of the backend's ShownAssessmentFieldsTest (4.1): state, discovery method, risk level and controls
+    it.each([
+        [null, false, false],
+        ['IN_TRIAGE', false, false],
+        ['EXPLOITABLE', true, true],
+        ['NOT_AFFECTED', true, false],
+        ['FALSE_POSITIVE', true, false],
+        ['RESOLVED', true, true]
+    ])('%s: discovery method %s, risk level and controls %s', (state, discovery, risk) => {
+        const v = visibleAssessmentFields(state)
+        expect([v.discoveryMethod, v.riskLevel, v.controls]).toEqual([discovery, risk, risk])
+    })
+
+    const w17 = {
+        discoveryMethod: 'SBOM_ANALYSIS',
+        riskLevel: 'MEDIUM',
+        controls: [
+            { type: 'PLANNED_UPDATE', description: 'Upgrade axios to 0.21.2' },
+            { type: 'DESIGN', description: 'Input length is limited' }
+        ],
+        residualRiskAcceptability: 'ACCEPTABLE',
+        patchDisposition: 'REGULAR_CYCLE',
+        residualRiskRationale: 'Fixed in the next release.',
+        riskFileReference: 'SRMR-014'
+    }
+    const risk = [
+        'Risk level: Medium',
+        'Risk control: Planned update (not yet in place): Upgrade axios to 0.21.2',
+        'Risk control: Design: Input length is limited'
+    ]
+    const conclusion = [
+        'Residual risk conclusion: Acceptable (controlled risk)',
+        'Update plan: Regular update cycle',
+        'Residual risk rationale: Fixed in the next release.',
+        'Risk file reference: SRMR-014'
+    ]
+
+    it('NOT_AFFECTED lists the discovery method only', () => {
+        expect(assessmentSummaryLines({ ...w17, state: 'NOT_AFFECTED' })).toEqual(['Discovery method: SBOM analysis'])
+    })
+
+    it('IN_TRIAGE lists none', () => {
+        expect(assessmentSummaryLines({ ...w17, state: 'IN_TRIAGE' })).toEqual([])
+    })
+
+    it('RESOLVED lists the discovery method, the risk level and the controls, no residual risk line', () => {
+        expect(assessmentSummaryLines({ ...w17, state: 'RESOLVED' }))
+            .toEqual(['Discovery method: SBOM analysis', ...risk])
+    })
+
+    it('EXPLOITABLE with a conclusion lists every line, as before', () => {
+        expect(assessmentSummaryLines({ ...w17, state: 'EXPLOITABLE' }))
+            .toEqual(['Discovery method: SBOM analysis', ...risk, ...conclusion])
+    })
+
+    it('a NOT_AFFECTED entry keeps its withdrawal line first', () => {
+        expect(assessmentSummaryLines({
+            ...w17,
+            state: 'NOT_AFFECTED',
+            conclusionWithdrawal: { reason: 'wrong scope', withdrawnBy: 'u-1', withdrawnByName: 'Ana' }
+        })).toEqual(['Residual risk conclusion withdrawn by Ana: wrong scope', 'Discovery method: SBOM analysis'])
     })
 })
 
@@ -222,7 +289,7 @@ describe('the gate mirror (FDAW-169 T-2)', () => {
         residualRiskRationale: RATIONALE, patchDisposition: 'REGULAR_CYCLE', ...over
     })
 
-    // The parity case table: the same cases, numbered the same, as AssessmentCompletenessTest (rearm-saas)
+    // The parity case table: the same cases, numbered the same, as the backend's AssessmentCompletenessTest
     // theParityCaseTableMatchesTheUiMirror. Change both.
     const cases: Array<[number, string | null, AnalysisAnswers, AssessmentForm, boolean, AssessmentGapCode[]]> = [
         [1, null, A(), form(), false, ['NO_ASSESSMENT']],
@@ -320,7 +387,7 @@ describe('the gate mirror (FDAW-169 T-2)', () => {
         }
     })
 
-    it('the choice and KEV sentences the table builds are the FDAW-169 constants', () => {
+    it('the choice and KEV sentences the table builds are the FDAW-169 texts', () => {
         expect(assessmentRequiredLegend('NOT_AFFECTED', false, true)).toBe(BASE + ASSESSMENT_PAIR_NOTE)
         expect(assessmentRequiredLegend('EXPLOITABLE', false, true)).toBe(BASE + ASSESSMENT_RESPONSE_NOTE)
         expect(assessmentRequiredLegend('RESOLVED', true, true)).toBe(BASE + ASSESSMENT_KEV_NOTE)
@@ -329,9 +396,6 @@ describe('the gate mirror (FDAW-169 T-2)', () => {
     it('the legend texts', () => {
         expect(ASSESSMENT_REQUIRED_LEGEND).toBe('Fields marked * are needed before a regulatory package can be confirmed or finalized.'
             + ' Save is not blocked.')
-        expect(ASSESSMENT_PAIR_NOTE).toBe(' For Justification and Details, one of the two is enough.')
-        expect(ASSESSMENT_RESPONSE_NOTE).toBe(' For Responses, Recommendation and Workaround, one of the three is enough.')
-        expect(ASSESSMENT_KEV_NOTE).toBe(' A known exploited finding needs Details in every state but In triage.')
         expect(ASSESSMENT_IN_TRIAGE_NOTE).toBe('A finding in triage is not assessed for a regulatory package.')
         expect(ASSESSMENT_REQUIRED_LEGEND_NEUTRAL).toBe('Fields marked * complete the assessment. Save is not blocked.')
         expect(ASSESSMENT_MISSING_PREFIX_NEUTRAL).toBe('Still missing for a complete assessment: ')
@@ -430,7 +494,7 @@ describe('a control in place and an update plan with an Acceptable conclusion (F
         patchDisposition: plan
     })
     const P = 'PLANNED_UPDATE'
-    // the same cases, lettered the same, as AssessmentCompletenessTest (rearm-saas)
+    // the same cases, lettered the same, as the backend's AssessmentCompletenessTest
     // anAcceptableConclusionNeedsAControlInPlaceAndAnUpdatePlan
     const cases: Array<[string, AssessmentForm, AssessmentGapCode[]]> = [
         ['(a)', ex('ACCEPTABLE', 'REGULAR_CYCLE', P), ['CONTROLS_NOT_IN_PLACE']],

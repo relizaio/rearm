@@ -14,7 +14,6 @@ const source = read('./ReleaseView.vue')
 const descriptor = parseSfc(source).descriptor
 const template = withoutHtmlComments(descriptor.template!.content)
 const script = withoutComments((descriptor.scriptSetup || descriptor.script)!.content)
-const scopedStyle = descriptor.styles.filter(s => s.scoped).map(s => s.content).join('\n')
 
 /** The end of the n-tabs element that opens at `start`, nested n-tabs included. */
 function tabsEnd (text: string, start: number): number {
@@ -125,28 +124,6 @@ describe('the release tab regroup (SAFE-74)', () => {
         expect(fetchRelease).toMatch(/if \(bomSubTabReleaseUuid !== updatedRelease\.value\.uuid\) \{\s*bomSubTab\.value = defaultBomSubTab\(isHardware\.value\)\s*bomSubTabReleaseUuid = updatedRelease\.value\.uuid\s*\}/)
         expect(fetchRelease.match(/bomSubTab\.value =/g)).toHaveLength(1)
         expect(script).toMatch(/let bomSubTabReleaseUuid: string \| null = null/)
-    })
-
-    it('w7: the outer strip scrolls in its own nav and reveals the active tab without scrollIntoView', () => {
-        const outerTag = /<n-tabs\b[^>]*>/.exec(template.slice(outerStart))![0]
-        expect(outerTag).toContain('ref="releaseTabsRef"')
-        expect(outerTag).toContain('class="release-tabs"')
-        expect(outerTag).toContain('type="segment"')
-        const css = scopedStyle.replace(/\s+/g, ' ')
-        expect(css).toContain('.release-tabs > :deep(.n-tabs-nav) { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; }')
-        expect(css).toContain('.release-tabs > :deep(.n-tabs-nav > .n-tabs-rail) { flex: 0 0 auto; width: max-content; min-width: 100%; box-sizing: border-box; }')
-        expect(script).toContain("watch(activeTab, (tab) => revealTabInStrip(releaseTabsRef.value?.$el, tab), { flush: 'post' })")
-        expect(source).not.toContain('scrollIntoView')
-    })
-
-    it('w9: a reveal waiting for the strip layout is dropped before unmount (SAFE-93)', () => {
-        expect(script).toContain('onBeforeUnmount(() => cancelStripReveal(releaseTabsRef.value?.$el))')
-        const rtImport = /import \{([^}]*)\} from '@\/utils\/releaseTabs'/.exec(script)
-        expect(rtImport).not.toBeNull()
-        expect(rtImport![1].split(',').map(n => n.trim())).toContain('cancelStripReveal')
-        expect(script).toMatch(/import \{[^}]*\bonBeforeUnmount\b[^}]*\} from 'vue'/)
-        expect(script).toContain("watch(activeTab, (tab) => revealTabInStrip(releaseTabsRef.value?.$el, tab), { flush: 'post' })")
-        expect(source).not.toContain('scrollIntoView')
     })
 
     it('w8: the upload results and the docs name the moved tabs', () => {

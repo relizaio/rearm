@@ -14,7 +14,7 @@
                         style="margin-left: 8px;">{{ submissionStateText(headOf(k)) }}</n-tag>
                     <span style="margin-left: 8px;">v{{ headOf(k).latestVersion }}</span>
                     <span class="text-muted" style="margin-left: 8px;">
-                        {{ submissionLastActWord(headOf(k)) }} on {{ dateText(headOf(k).lastActDate) }}
+                        {{ submissionLastActWord(headOf(k)) }} on {{ submissionDateText(headOf(k).lastActDate) }}
                         by <span data-testid="submission-actor" :title="headOf(k).lastActBy ?? ''">{{
                             submissionActorText(headOf(k).lastActByName, headOf(k).lastActBy) }}</span>
                     </span>
@@ -36,7 +36,7 @@
                     <n-button v-if="submissionSentActs(headOf(k)).recordSent" size="tiny" type="primary" data-testid="submission-record-sent"
                         :disabled="acts.busy.value" @click="openRecordSentForm(k)">Record as sent</n-button>
                     <n-button v-if="headOf(k)?.state === 'FINAL'" size="tiny" type="error" data-testid="submission-cancel"
-                        :disabled="acts.busy.value" @click="acts.cancel(headOf(k), actNames)">Cancel</n-button>
+                        :title="submissionCancelHint(headOf(k))" :disabled="acts.busy.value" @click="acts.cancel(headOf(k), actNames)">{{ submissionCancelLabel(headOf(k)) }}</n-button>
                     <template v-if="submissionSentActs(headOf(k)).sentActs">
                         <n-button size="tiny" data-testid="submission-add-fda-number" :disabled="acts.busy.value"
                             @click="acts.addFdaNumber(headOf(k))">{{ fdaNumberActLabel(headOf(k)) }}</n-button>
@@ -62,7 +62,10 @@
                  withdraw and cancel acts by their day, from the acts' snapshots only. -->
             <div v-if="timelineOf(k).length" class="submission-timeline" :data-testid="'submission-timeline-' + k">
                 <div class="submission-latest-heading">Timeline</div>
-                <div v-for="line in timelineOf(k)" :key="line.key" data-testid="submission-timeline-line" class="submission-timeline-line">
+                <p class="text-muted" data-testid="submission-timeline-note">{{ timelineNoteOf(k) }}</p>
+                <div v-for="line in timelineOf(k)" :key="line.key" class="submission-timeline-line"
+                    :class="{ 'submission-timeline-activity': line.activity }"
+                    :data-testid="line.activity ? 'submission-timeline-activity' : 'submission-timeline-line'">
                     {{ line.when }} &middot; {{ line.label }}<template v-if="line.details">: <span style="white-space: pre-wrap;">{{
                         line.details }}</span></template><template v-if="line.by"> by <span data-testid="submission-actor"
                         :title="line.actor ?? ''">{{ line.by }}</span></template>
@@ -105,16 +108,22 @@
                 </p>
                 <n-space vertical>
                     <div>
-                        <div class="narrative-heading">Organization default (a starting point)</div>
-                        <n-input v-if="hasOrgNarrative" data-testid="narrative-org-default" type="textarea" :rows="3"
-                            readonly :value="orgNarrative ?? ''" />
+                        <div class="narrative-heading">{{ ORG_NARRATIVE_HEADING }}</div>
+                        <div v-if="hasOrgNarrative" data-testid="narrative-org-default" class="narrative-org-default">{{ orgNarrative }}</div>
                         <span v-else data-testid="narrative-no-org-default" class="text-muted">{{ NO_ORG_NARRATIVE }}</span>
+                        <div data-testid="narrative-org-default-where" class="text-muted narrative-line">
+                            <template v-if="canWriteOrg && orgNarrativeSettingsHref(orgUuid)">{{ ORG_NARRATIVE_WHERE_LEAD }}<a
+                                data-testid="narrative-org-default-link" :href="orgNarrativeSettingsHref(orgUuid) ?? undefined" target="_blank"
+                                rel="noopener">{{ ORG_NARRATIVE_WHERE_LINK }}</a>.</template>
+                            <template v-else>{{ ORG_NARRATIVE_WHERE_ADMIN }}</template>
+                        </div>
                     </div>
                     <div>
                         <div class="narrative-heading">Cover summary for this release</div>
                         <n-input data-testid="narrative-text" v-model:value="narrativeText" type="textarea" :rows="5"
                             :maxlength="FDA_PROSE_MAX_LENGTH" show-count :disabled="narrativeSaving"
                             @update:value="narrativeSaveError = null" />
+                        <div data-testid="narrative-release-scope" class="text-muted narrative-line">{{ NARRATIVE_RELEASE_SCOPE }}</div>
                     </div>
                 </n-space>
                 <div v-if="narrativeProblem" data-testid="narrative-problem" class="text-muted narrative-line">{{ narrativeProblem }}</div>
@@ -169,8 +178,12 @@
                 <n-form label-placement="top" :show-feedback="false">
                     <div class="draft-reason-edit-fields" data-testid="draft-reason-edit-fields">
                         <n-form-item :label="DRAFT_REASON_LABEL">
-                            <n-select data-testid="draft-reason-edit-category" v-model:value="reasonFields.reasonCategory" :options="reasonFields.reasonOptions"
-                                :disabled="!reasonFields.hasHead" :placeholder="DRAFT_REASON_LABEL" />
+                            <n-select v-if="reasonFields.hasHead || !reasonFields.reasonCategory" data-testid="draft-reason-edit-category" v-model:value="reasonFields.reasonCategory" :options="reasonFields.reasonOptions"
+                                :placeholder="DRAFT_REASON_LABEL" />
+                            <div v-else data-testid="draft-reason-edit-category-fixed" class="draft-reason-fixed">
+                                <div data-testid="draft-reason-edit-category-value">{{ labelOf(NEW_VERSION_REASON_LABELS, reasonFields.reasonCategory) }}</div>
+                                <div class="text-muted">{{ REASON_FIXED_EDIT_NOTE }}</div>
+                            </div>
                         </n-form-item>
                         <n-form-item :label="DRAFT_REASON_TEXT_LABEL">
                             <n-input data-testid="draft-reason-edit-text" v-model:value="reasonFields.reasonText" type="textarea" :rows="3"
@@ -198,8 +211,12 @@
                 <n-form label-placement="top" :show-feedback="false">
                     <div class="draft-start-fields" data-testid="draft-start-fields">
                         <n-form-item :label="DRAFT_REASON_LABEL">
-                            <n-select data-testid="draft-reason-category" v-model:value="startFields.reasonCategory" :options="startFields.reasonOptions"
-                                :disabled="!startFields.hasHead" :placeholder="DRAFT_REASON_LABEL" />
+                            <n-select v-if="startFields.hasHead || !startFields.reasonCategory" data-testid="draft-reason-category" v-model:value="startFields.reasonCategory" :options="startFields.reasonOptions"
+                                :placeholder="DRAFT_REASON_LABEL" />
+                            <div v-else data-testid="draft-reason-category-fixed" class="draft-reason-fixed">
+                                <div data-testid="draft-reason-category-value">{{ labelOf(NEW_VERSION_REASON_LABELS, startFields.reasonCategory) }}</div>
+                                <div class="text-muted">{{ REASON_FIXED_START_NOTE }}</div>
+                            </div>
                         </n-form-item>
                         <n-form-item :label="DRAFT_REASON_TEXT_LABEL">
                             <n-input data-testid="draft-reason-text" v-model:value="startFields.reasonText" type="textarea" :rows="3"
@@ -235,29 +252,34 @@
                     <div class="record-sent-fields" data-testid="record-sent-fields">
                         <n-form-item label="Sent date">
                             <n-date-picker data-testid="record-sent-date" v-model:formatted-value="sentFields.sentDate" type="date"
-                                value-format="yyyy-MM-dd" placeholder="Sent date" />
+                                value-format="yyyy-MM-dd" placeholder="Sent date" @update:formatted-value="recordSentShown = true" />
                         </n-form-item>
                         <n-form-item label="Submission type">
                             <n-select data-testid="record-sent-type" v-model:value="sentFields.submissionType" :options="FDA_TYPE_OPTIONS"
-                                placeholder="Submission type" />
+                                placeholder="Submission type" @update:value="recordSentShown = true" @blur="recordSentShown = true" />
                         </n-form-item>
                         <div data-testid="record-sent-type-help" class="text-muted">{{ RECORD_SENT_TYPE_HELP }}</div>
                         <a v-if="recordSentTypeHelp" data-testid="record-sent-type-link" :href="recordSentTypeHelp.url" target="_blank"
                             rel="noopener noreferrer">{{ recordSentTypeHelp.text }}</a>
                         <n-form-item label="FDA number (optional)">
                             <n-input data-testid="record-sent-number" v-model:value="sentFields.fdaNumber" :maxlength="SUBMISSION_FDA_NUMBER_MAX"
-                                placeholder="FDA number (optional)" />
+                                placeholder="FDA number (optional)" @update:value="recordSentShown = true" />
                         </n-form-item>
                         <div v-if="recordSentNumberHelp(recordSentForm.head)" data-testid="record-sent-number-help" class="text-muted">{{ recordSentNumberHelp(recordSentForm.head) }}</div>
-                        <div v-if="recordSentError" data-testid="record-sent-problem" class="text-muted">{{ recordSentError }}</div>
+                        <div v-if="recordSentShownError" data-testid="record-sent-problem" class="text-muted" role="alert">{{ recordSentShownError }}</div>
                     </div>
                 </n-form>
+                <div data-testid="submission-record-sent-what-happens" class="record-sent-what-happens">
+                    <div class="narrative-heading">{{ RECORD_SENT_WHAT_HAPPENS_HEADING }}</div>
+                    <div v-for="(line, i) in recordSentConsequences(recordSentForm.head)" :key="i"
+                        data-testid="submission-record-sent-what-happens-line" class="text-muted">{{ line }}</div>
+                </div>
             </div>
             <template #footer>
                 <n-space justify="end">
                     <n-button data-testid="record-sent-cancel" :disabled="acts.busy.value" @click="closeSentForms">Cancel</n-button>
                     <n-button data-testid="record-sent-confirm" type="primary" :loading="acts.busy.value"
-                        :disabled="Boolean(recordSentError) || acts.busy.value" @click="confirmRecordSent">Record as sent</n-button>
+                        :disabled="acts.busy.value" @click="confirmRecordSent">Record as sent</n-button>
                 </n-space>
             </template>
         </n-modal>
@@ -336,8 +358,10 @@ import {
     CREATE_LIFECYCLE_REASON, DRAFT_REASON_LABEL, DRAFT_REASON_TEXT_LABEL, FDA_DECISION_LABELS, FDA_SUBMISSION_TYPE_HELP,
     FDA_SUBMISSION_TYPE_LABELS, FIRST_VERSION_REASON, RECORD_SENT_TYPE_HELP, SUBMISSION_FDA_NUMBER_MAX,
     SUBMISSION_REASON_MAX, TIMELINE_ENTRY_KIND_LABELS, canCreateSubmission, localDayOf, manifestDownloadRef, recordSentProblem,
+    RECORD_SENT_WHAT_HAPPENS_HEADING, recordSentConsequences, recordSentShownProblem, submissionCancelHint, submissionCancelLabel,
     recordSentVariables, recordSentNumberOf, recordSentNumberHelp, fdaNumberActLabel, submissionActorText, submissionLastActWord, submissionSentActs, submissionSentLine,
-    submissionStateNote, submissionStateTagType, submissionStateText, packageTimelineLines, submissionVersionRows,
+    submissionStateNote, submissionDateText, submissionStateTagType, submissionStateText, packageTimelineLines, submissionVersionRows,
+    TIMELINE_NOTE, TIMELINE_ACTIVITY_NOTE, submissionsAvailable,
     submissionVersionOptions, submissionNewerVersionText, submissionPartGroups, submissionPartsSummary,
     submissionVersionStateText, timelineEntryProblem, timelineEntryVariables, withdrawSentProblem, withdrawSentVariables,
     componentTypeWord, type RecordSentForm, type TimelineEntryForm, type WithdrawSentForm,
@@ -364,6 +388,10 @@ import { NARRATIVE_EDIT_REBUILD, draftReasonEditProblem, type DraftReasonEditFor
 // FDAW-230: the FDA documentation level edited from the draft card
 import { DOCUMENTATION_LEVEL_HELP, documentationLevelText } from '@/utils/submissionDrafts'
 import { DOCUMENTATION_LEVEL_LABELS, DOCUMENTATION_LEVEL_NOT_STATED } from '@/utils/submissions'
+// FDAW-403: the cover summary's organization default as text, and a reason that cannot change shown as text
+import { NARRATIVE_RELEASE_SCOPE, ORG_NARRATIVE_HEADING, ORG_NARRATIVE_WHERE_ADMIN, ORG_NARRATIVE_WHERE_LEAD,
+    ORG_NARRATIVE_WHERE_LINK, orgNarrativeSettingsHref } from '@/utils/submissionNarrative'
+import { NEW_VERSION_REASON_LABELS, REASON_FIXED_EDIT_NOTE, REASON_FIXED_START_NOTE, labelOf } from '@/utils/submissions'
 import SubmissionDraftCard from './SubmissionDraftCard.vue'
 import SubmissionCheckRerunDialog from './SubmissionCheckRerunDialog.vue'
 
@@ -415,7 +443,7 @@ const props = withDefaults(defineProps<{
 })
 
 const emit = defineEmits<{
-    (e: 'narrative-saved', narrative: string): void, (e: 'share', share: TeaShare): void, (e: 'fix', verb: string, keys?: string[], truncated?: boolean, rule?: string): void,
+    (e: 'narrative-saved', narrative: string): void, (e: 'share', share: TeaShare): void, (e: 'fix', verb: string, keys?: string[], truncated?: boolean, rule?: string, releaseSbom?: string | null): void,
     (e: 'select-version', kind: string, version: number): void
 }>()
 
@@ -441,6 +469,8 @@ const drafts = ref<any[]>([])
 const secondConfirmer = ref<boolean | null>(null)
 // FDAW-24 3.6: the release's discarded drafts with their acts (F-4), from the drafts read.
 const discardedDrafts = ref<any[]>([])
+/** FDAW-399 3.7: the draft activity of the release, read on its own; [] when the read fails or is not offered. */
+const activities = ref<any[]>([])
 
 const kindList = computed((): string[] => {
     const list = props.kinds ? [...props.kinds] : catalogKinds.value.map((k: any) => k.kind)
@@ -490,7 +520,7 @@ function closePrompt () {
  */
 function fix (kind: string, verb: string, keys: string[] = [], truncated = false, rule?: string) {
     if (verb === 'EDIT_COVER_SUMMARY') openPrompt('edit', kind, headOf(kind))
-    else emit('fix', verb, keys, truncated, rule)
+    else emit('fix', verb, keys, truncated, rule, draftOf(kind)?.build?.releaseSbom?.serial ?? null)
 }
 
 // Change reason (FDAW-173 3.3): seeded with the draft's category and text, holding the revision read when it opened.
@@ -624,6 +654,9 @@ const recordSentForm = ref<{ head: any, form: RecordSentForm } | null>(null)
 const timelineForm = ref<{ head: any, form: TimelineEntryForm } | null>(null)
 const withdrawForm = ref<{ head: any, form: WithdrawSentForm } | null>(null)
 const recordSentError = computed(() => recordSentForm.value ? recordSentProblem(recordSentForm.value.form) : null)
+// FDAW-402: the problem line shows after a field change, a blur of the type or a press of Record as sent, not on open
+const recordSentShown = ref(false)
+const recordSentShownError = computed(() => recordSentForm.value ? recordSentShownProblem(recordSentForm.value.form, recordSentShown.value) : null)
 // FDAW-172 3.3: the fields sit in n-form-item slots, which may render once more after the form closed; they bind
 // to a detached stand-in then, never to a null form
 const DETACHED_SENT = reactive<RecordSentForm>({ sentDate: null, submissionType: null, fdaNumber: '' })
@@ -637,6 +670,7 @@ const timelineError = computed(() => timelineForm.value ? timelineEntryProblem(t
 const withdrawError = computed(() => withdrawForm.value ? withdrawSentProblem(withdrawForm.value.form) : null)
 
 function openRecordSentForm (kind: string) {
+    recordSentShown.value = false
     recordSentForm.value = reactive({ head: headOf(kind), form: { sentDate: localDayOf(Date.now()), submissionType: null, fdaNumber: recordSentNumberOf(headOf(kind)) } })
 }
 
@@ -654,6 +688,7 @@ function moreSelected (kind: string, key: string) {
 
 function closeSentForms () {
     if (acts.busy.value) return
+    recordSentShown.value = false
     recordSentForm.value = null
     timelineForm.value = null
     withdrawForm.value = null
@@ -661,6 +696,7 @@ function closeSentForms () {
 
 async function confirmRecordSent () {
     const f = recordSentForm.value
+    recordSentShown.value = true
     if (!f || recordSentError.value || acts.busy.value) return
     if (await acts.recordSent(recordSentVariables(f.head, f.form)) && recordSentForm.value === f) recordSentForm.value = null
 }
@@ -679,7 +715,13 @@ async function confirmWithdraw () {
 
 /** FDAW-24 3.6: the package's whole Timeline: the head's acts, the kind's discarded drafts' acts, the last TEA share. */
 function timelineOf (kind: string) {
-    return packageTimelineLines(headOf(kind), discardedDrafts.value.filter((d: any) => d?.kind === kind), props.teaView)
+    return packageTimelineLines(headOf(kind), discardedDrafts.value.filter((d: any) => d?.kind === kind), props.teaView,
+        activities.value.filter((a: any) => a?.kind === kind))
+}
+
+/** FDAW-399 3.6: the note under the Timeline heading; the activity sentences only with a "While drafting" line. */
+function timelineNoteOf (kind: string): string {
+    return TIMELINE_NOTE + (timelineOf(kind).some(line => line.activity) ? TIMELINE_ACTIVITY_NOTE : '')
 }
 
 /** Writes the release's narrative when the text changes it; false (the error shown) when the write fails. */
@@ -779,10 +821,6 @@ function share (kind: string) {
 
 function versionRows (kind: string): any[] {
     return submissionVersionRows(headOf(kind), props.names, componentTypeWord(props.componentType))
-}
-
-function dateText (d: string | null | undefined): string {
-    return d ? new Date(d).toLocaleString('en-CA') : ''
 }
 
 async function copy (text: string) {
@@ -967,7 +1005,7 @@ function versionColumns (kind: string) {
             onClick: () => pickVersion(kind, r.version) }, () => 'v' + r.version) },
         { key: 'state', title: 'State', render: (r: any) => h('span', { 'data-testid': 'submission-version-state' },
             submissionVersionStateText(headOf(kind), r.versionObject)) },
-        { key: 'createdDate', title: 'Created', render: (r: any) => dateText(r.createdDate) },
+        { key: 'createdDate', title: 'Created', render: (r: any) => submissionDateText(r.createdDate) },
         { key: 'createdBy', title: 'By', render: (r: any) => r.createdBy
             ? h('span', { 'data-testid': 'submission-actor', title: r.createdBy }, submissionActorText(r.createdByName, r.createdBy))
             : '' },
@@ -1024,13 +1062,36 @@ async function read () {
         }
         settingReadAt = now
         schedulePoll()
+        void readActivities()
     } catch (err: any) {
         console.error(err)
         if (unmounted) return
         heads.value = []
         drafts.value = []
         discardedDrafts.value = []
+        activities.value = []
         loadError.value = graphqlRefusalText(err)
+    }
+}
+
+/**
+ * FDAW-399 3.7: the draft activity of the release, its own request after the release read, on a page read only (never
+ * from the poll). Any failure (a CE schema, a refusal) leaves no activity and never fails the panel.
+ */
+async function readActivities () {
+    if (!props.releaseUuid || !submissionsAvailable(props.installationType)) {
+        activities.value = []
+        return
+    }
+    try {
+        const r: any = await graphqlClient.query({ query: submissionQueries.DraftActivityOfReleaseGql,
+            variables: { release: props.releaseUuid }, fetchPolicy: 'no-cache' })
+        if (unmounted) return
+        activities.value = r?.data?.draftActivityOfRelease ?? []
+    } catch (err: any) {
+        console.error(err)
+        if (unmounted) return
+        activities.value = []
     }
 }
 
@@ -1204,13 +1265,29 @@ defineExpose({ read })
 .submission-timeline {
     margin-bottom: 0.5rem;
 }
+/* FDAW-399 3.7: a "While drafting" line is counts, not an act: muted */
+.submission-timeline-activity {
+    color: var(--n-text-color-3, #8a8a8a);
+}
 .narrative-heading {
     font-weight: 600;
     margin-bottom: 4px;
 }
+.narrative-org-default {
+    white-space: pre-wrap;
+    max-height: 8em;
+    overflow-y: auto;
+    padding: 6px 10px;
+    background: rgba(128, 128, 128, 0.08);
+    border-radius: 3px;
+}
+.draft-reason-fixed {
+    padding: 4px 0;
+}
 .narrative-line {
     margin-top: 8px;
 }
+.record-sent-what-happens { margin-top: 12px; }
 /* FDAW-172 T-1: the Record as sent and Change reason fields, spaced as n-space vertical (medium, 8px) without its item keys */
 .record-sent-fields, .draft-reason-edit-fields {
     display: flex;

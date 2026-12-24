@@ -130,6 +130,14 @@ export function bulkConfirmLabel (verb: string, count: number | null | undefined
     return `${verb} ${n} ${n === 1 ? 'component' : 'components'}`
 }
 
+/** The bulk dialog's title by its half (FDAW-396 walk item 10). */
+export const BULK_DIALOG_TITLES = {
+    support: 'Bulk support assessment',
+    hashes: 'Justify missing hashes',
+    supplier: 'Assign suppliers',
+} as const
+export function bulkDialogTitle (half: 'support' | 'hashes' | 'supplier'): string { return BULK_DIALOG_TITLES[half] }
+
 /**
  * The grey line under a non-zero confirm count (FDAW-171 3.4, F-2): the server counts every non-root match,
  * so the line says what that number includes and what the sweep does with it.
@@ -322,7 +330,7 @@ export const BULK_SET_SUPPLIER_BY_SELECTOR = gql`
 
 /**
  * One supplier sweep: one call, no walk, no batching, the same tally as the support sweeps
- * (SKIPPED_HAS_SUPPLIER for a row that already holds a supplier).
+ * (SKIPPED_HAS_SUPPLIER for a row with a supplier entered by a person or given by an overlay rule).
  */
 export async function submitSupplierBySelector (
     client: MutationClient,

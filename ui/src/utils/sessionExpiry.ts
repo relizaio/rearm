@@ -36,10 +36,6 @@ export function holdForever<T> (): Promise<T> {
     return new Promise<T>(() => {})
 }
 
-export function sessionExpiryShowing (): boolean {
-    return phase !== 'live'
-}
-
 /** The page the person is on. Never read from a parameter, fragment, storage or referrer. */
 function returnUrl (): string {
     return window.location.href
