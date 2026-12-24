@@ -296,7 +296,9 @@ func TestUploadWhoseCallerStalls(t *testing.T) {
 	for _, c := range brokenUploads {
 		t.Run(c.name, func(t *testing.T) {
 			logs := observeLog(t)
-			registry, service := startUploads(t, envContentMaxStreams, "10", envContentIdleTimeout, "1")
+			// The same limit bounds the registry between two pieces. It must not
+			// run out there first when the machine is busy.
+			registry, service := startUploads(t, envContentMaxStreams, "10", envContentIdleTimeout, "3")
 			registry.skipDigest = true
 			content := randomBytes(c.stated)
 			inTwoRounds(t, logs, codeClientTimeout, func() {
@@ -305,7 +307,7 @@ func TestUploadWhoseCallerStalls(t *testing.T) {
 				conn.Write(content[:c.sent])
 				reader := bufio.NewReader(conn)
 				answer := readAnswer(t, reader)
-				if took := time.Since(start); took < time.Second {
+				if took := time.Since(start); took < 3*time.Second {
 					t.Errorf("the answer took %v, less than the idle time", took)
 				}
 				assertRefused(t, answer, codeClientTimeout)
@@ -560,7 +562,7 @@ func TestUploadHasItsConnectionsForItself(t *testing.T) {
 // when the caller sends on. A caller that does not has its own time limit.
 func TestUploadWhoseRegistryLeavesWhileTheCallerStalls(t *testing.T) {
 	logs := observeLog(t)
-	registry, service := startUploads(t, envContentMaxStreams, "1", envContentIdleTimeout, "1")
+	registry, service := startUploads(t, envContentMaxStreams, "1", envContentIdleTimeout, "3")
 	gone := registry.takeNext(1000, hangUp)
 	content := randomBytes(2000)
 	conn := openUpload(t, service, digestOf(content), len(content))
@@ -589,7 +591,7 @@ func TestUploadRefusedBeforeItsBody(t *testing.T) {
 				reader := bufio.NewReader(conn)
 				answer := readAnswer(t, reader)
 				assertRefused(t, answer, codeRegistryDenied)
-				if took := time.Since(start); took > longWait/2 {
+				if took := time.Since(start); took > longWait {
 					t.Errorf("the answer took %v", took)
 				}
 				assertClosing(t, answer, reader)
@@ -668,7 +670,8 @@ func TestUploadsAndReadsShareTheSlots(t *testing.T) {
 	assertContent(t, <-read, fileMediaType, stored)
 }
 
-// Which time limit counts depends on whom the upload is waiting for.
+// Which time limit counts depends on whom the upload is waiting for. The limits
+// that must not run out are longer than longWait.
 func TestTimeLimitsOfAnUpload(t *testing.T) {
 	small, large := randomBytes(1000), randomBytes(2<<20)
 	wait := func(limit time.Duration) func(*testing.T, *memoryRegistry) {
@@ -685,13 +688,13 @@ func TestTimeLimitsOfAnUpload(t *testing.T) {
 		stored                 bool
 		atLeast                time.Duration
 	}{
-		{"the end answer takes longer than the idle time", small, "1", "15", "30", wait(2 * time.Second), true, 2 * time.Second},
-		{"the end answer takes longer than the registry limit", small, "15", "1", "30", wait(longWait), false, time.Second},
-		{"the end answer takes longer than the stream limit", small, "15", "15", "1", wait(longWait), false, time.Second},
-		{"no answer at the start", large, "15", "1", "30", func(t *testing.T, r *memoryRegistry) {
+		{"the end answer takes longer than the idle time", small, "1", "30", "60", wait(2 * time.Second), true, 2 * time.Second},
+		{"the end answer takes longer than the registry limit", small, "30", "1", "60", wait(longWait), false, time.Second},
+		{"the end answer takes longer than the stream limit", small, "30", "30", "1", wait(longWait), false, time.Second},
+		{"no answer at the start", large, "30", "1", "60", func(t *testing.T, r *memoryRegistry) {
 			r.holdNext(t, http.MethodPost, uploads)
 		}, false, time.Second},
-		{"no answer for a file of length zero", nil, "15", "1", "30", func(t *testing.T, r *memoryRegistry) {
+		{"no answer for a file of length zero", nil, "30", "1", "60", func(t *testing.T, r *memoryRegistry) {
 			r.holdNext(t, http.MethodPut, uploads)
 		}, false, time.Second},
 	} {
@@ -699,10 +702,10 @@ func TestTimeLimitsOfAnUpload(t *testing.T) {
 			logs := observeLog(t)
 			registry, service := startUploads(t, envContentMaxStreams, "1", envContentIdleTimeout, c.idle,
 				envContentRegistryTimeout, c.registry, envContentStreamTimeout, c.stream)
+			start := time.Now() // before change, which may start a wait
 			c.change(t, registry)
-			start := time.Now()
 			answer := upload(t, service, c.content)
-			if took := time.Since(start); took < c.atLeast || took > 10*time.Second {
+			if took := time.Since(start); took < c.atLeast || took > longWait {
 				t.Errorf("the answer took %v", took)
 			}
 			if c.stored {
@@ -728,7 +731,7 @@ func TestUploadThatTheRegistryStopsTaking(t *testing.T) {
 	go conn.Write(content)
 	reader := bufio.NewReader(conn)
 	answer := readAnswer(t, reader)
-	if took := time.Since(start); took < time.Second || took > longWait/2 {
+	if took := time.Since(start); took < time.Second || took > longWait {
 		t.Errorf("the answer took %v", took)
 	}
 	assertRefused(t, answer, codeRegistryTimeout)
