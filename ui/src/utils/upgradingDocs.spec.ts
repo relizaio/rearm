@@ -188,3 +188,18 @@ describe('Upgrading to the FDA premarket workflow release (FDAW-335)', () => {
         expect(item('**Other changes you may notice.**')).toContain(known.trimEnd().split('\n')[0])
     })
 })
+
+describe('Upgrading to the release with the Safety impact report (FDAW-493)', () => {
+    const SIR = '### Upgrading to the release with the Safety impact report {#safety-impact-report-2026-12}'
+    const at = page.indexOf(SIR)
+    const after = page.slice(at + SIR.length)
+    const end = after.search(/^### /m)
+    const sir = at < 0 ? '' : SIR + (end < 0 ? after : after.slice(0, end))
+
+    it('FDAW-493: the Safety impact report subsection names no migration claim for its release', () => {
+        expect(at).toBeGreaterThan(-1)
+        expect(sir).not.toContain('There are no steps to take by hand and no database migration')
+        expect(sir).toContain('of its own')
+        expect(sir).toContain('](#fda-premarket-workflow-2026-12)')
+    })
+})
