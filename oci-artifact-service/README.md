@@ -28,11 +28,11 @@ export REGISTRY_HOST=<HOST>
 | `CONTENT_API_MODE` | `off` | Which content routes exist: `off`, `read` or `read-write`. See [Content routes](#content-routes-optional) |
 | `CONTENT_API_MAX_PAGE_SIZE` | `1000` | Largest page of a tag list, 1 to 10000 |
 | `CONTENT_API_REGISTRY_TIMEOUT_SECONDS` | `30` | Time limit of one registry call that moves no file, of the wait until the registry begins to send or take a file, and of its answer after the last byte of a file it takes, 1 to 3600 |
-| `CONTENT_API_IDLE_TIMEOUT_SECONDS` | `60` | Longest time a caller may take nothing of an answer or send nothing of a file, and a registry may send or take nothing in the middle of a file, 1 to 3600 |
-| `CONTENT_API_MAX_BLOB_BYTES` | `8589934592` | Largest file a caller may store with `PUT /v1/blob`, 1 to 9007199254740992. Reading has no size limit |
-| `CONTENT_API_MAX_MANIFEST_BYTES` | `4194304` | Largest manifest, 1 to 4194304 |
+| `CONTENT_API_IDLE_TIMEOUT_SECONDS` | `60` | Longest time a caller may take nothing of an answer or send nothing of a request body, and a registry may send or take nothing in the middle of a file, 1 to 3600 |
+| `CONTENT_API_MAX_BLOB_BYTES` | `8589934592` | Largest file a caller may store with `PUT /v1/blob` and largest size a manifest it writes may name, 1 to 9007199254740992. Reading has no size limit |
+| `CONTENT_API_MAX_MANIFEST_BYTES` | `4194304` | Largest manifest to read or write, 1 to 4194304 |
 | `CONTENT_API_MAX_STREAMS` | `16` | File transfers open at one time, reads and uploads together, 1 to 1024. A further one gets `busy` |
-| `CONTENT_API_STREAM_TIMEOUT_SECONDS` | `3600` | Time limit of one file transfer, 1 to 86400 |
+| `CONTENT_API_STREAM_TIMEOUT_SECONDS` | `3600` | Time limit of one file transfer, and of one manifest write with all its registry calls, 1 to 86400 |
 
 A value of these settings (from `PUSH_PULL_ROUTES` down) that is not allowed stops the service at start. The `CONTENT_API_*` limits are read only when `CONTENT_API_MODE` is not `off`.
 
@@ -73,7 +73,7 @@ Routes under `/v1` for callers that work with the content of a repository direct
 |---|---|
 | unset or `off` | none |
 | `read` | `GET /v1/tags`, `GET` and `HEAD` of `/v1/manifest`, `GET` and `HEAD` of `/v1/blob` |
-| `read-write` | those of `read`, and `PUT /v1/blob` |
+| `read-write` | those of `read`, `PUT /v1/blob` and `PUT /v1/manifest` |
 
 The service does not check who calls it. What an instance can do is what its registry login can do, for everyone who can reach the instance. The routes delete nothing.
 
@@ -95,7 +95,7 @@ curl 'http://localhost:8083/v1/tags?repo=example/files&n=2'
 
 `next` is there when more tags may follow: send its value as `last` to get the next page. Tags come in the order of the registry; the service does not sort them. The registry must honour `last` on tag lists. When its page holds the very tag given as `last`, the answer is `registry_response_invalid`, since following `next` would never end.
 
-`PUT /v1/blob` is the one route here that takes a request body. A query string has at most 2048 bytes.
+The `PUT` routes take a request body, the others refuse one. A query string has at most 2048 bytes.
 
 #### Read a manifest
 
@@ -112,7 +112,7 @@ The answer is the manifest byte for byte as it is stored. `Content-Type` is its 
 
 `HEAD` with the same parameters gives the same three headers without the manifest, which is the way to look up what a tag names. For a tag it needs a registry that sends the header `Docker-Content-Digest`.
 
-At most 32 manifests are read at one time. A further `GET` gets `busy`.
+At most 32 manifests are read or written at one time. A further `GET` or `PUT` gets `busy`.
 
 #### Read a file
 
@@ -159,6 +159,46 @@ The file passes through as a stream, with no copy on disk. The service holds the
 
 To save sending a file that is there already, ask with `HEAD` first. A broken upload can leave an unfinished one at the registry, which stays until the registry's own clean-up. The registry may also remove a file that no manifest names.
 
+#### Write a manifest
+
+```bash
+curl --fail-with-body -X PUT --data-binary @manifest.json \
+  -H 'Content-Type: application/vnd.oci.image.manifest.v1+json' \
+  'http://localhost:8083/v1/manifest?repo=example/files&tag=v1&expect=absent'
+```
+
+```json
+{"digest":"sha256:<64 hexadecimal digits>","size":562,"mediaType":"application/vnd.oci.image.manifest.v1+json","tag":"v1"}
+```
+
+| Parameter | Description |
+|---|---|
+| `repo` | Repository name, required |
+| `tag` | Tag to store the manifest under, required |
+| `digest` | sha256 digest of the manifest. Another body gets `digest_mismatch` |
+| `expect` | What the tag must name before the write: `absent` for a tag that does not exist, or a sha256 digest. Otherwise the answer is `tag_exists` or `tag_changed`. Without it the tag is written whatever it names |
+
+The request body is the manifest. It is stored byte for byte as it is sent. `Content-Type` is `application/vnd.oci.image.manifest.v1+json` or `application/vnd.oci.image.index.v1+json`, with nothing added; other types get `unsupported_media_type`. The request must state its `Content-Length`, at most `CONTENT_API_MAX_MANIFEST_BYTES`. To store a manifest under a second tag, send the same bytes with the other tag.
+
+Store the files first, then the manifest. The service checks these things before it writes the tag, and `detail` names the member of the manifest that was refused:
+
+- `schemaVersion` is 2, and `mediaType` is there and the same as `Content-Type`. `artifactType`, when given, is a media type.
+- An image manifest has a `config` and `layers`; an index has `manifests`. Together at most 10000 entries. Each has a media type, a sha256 digest and a size from 0 to `CONTENT_API_MAX_BLOB_BYTES`.
+- There is no `subject`, and no entry has `urls`.
+- No entry has the annotation `io.deis.oras.content.unpack`, which asks the program that downloads the content to unpack it.
+- The config and the layers of an image manifest are files, not manifests: a media type of a manifest or an index is refused there.
+- Each file an image manifest names is stored in the same repository, or the answer is `blob_unknown` with the digest as `detail`, and it has the size the manifest gives.
+
+The entries of an index are not looked up. An index can name manifests that are not stored.
+
+What to know about tags:
+
+- **The manifest is stored under the tag when the answer is 201.** After any other answer that is not a refusal of the request itself, or a connection that closes without one, it is not known. Read the tag back before you write it again.
+- **A tag that is written again names the new manifest.** The old manifest may no longer be readable, not even by its digest, unless it has another tag. Give a manifest that must stay a tag of its own.
+- **`expect` compares and writes within one running service.** The service writes a tag for one caller at a time. Another instance, `/push`, any other client of the registry, or an earlier write that got no answer can still change the tag in between. Where that matters, read the tag back.
+
+An instance that serves `/pull` should not serve it for repositories that callers of a `read-write` instance can write to, unless those callers are trusted as much as its registry login. Set `PUSH_PULL_ROUTES=off` where the old routes are not needed.
+
 #### Errors
 
 An error answer has the code in the header `X-Error-Code` and in a JSON body. The answer to a `HEAD` has the header only. `detail`, when present, names the part of the request that was refused:
@@ -167,7 +207,7 @@ An error answer has the code in the header `X-Error-Code` and in a JSON body. Th
 {"error":{"code":"invalid_parameter","message":"A part of the request is missing or not valid.","detail":"n"}}
 ```
 
-`busy` and `registry_busy` come with a `Retry-After` header. The table is the full list; some of its codes are not sent by any route yet.
+`busy` and `registry_busy` come with a `Retry-After` header. The table is the full list.
 
 | Code | Status | Message |
 |---|---|---|
