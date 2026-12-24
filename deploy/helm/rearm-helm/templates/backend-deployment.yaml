@@ -1,3 +1,4 @@
+{{- include "rearm.listenAddress.checkPostgresql" . -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -32,6 +33,7 @@ spec:
         - name: {{ .Release.Name }}-backend
           image: "{{ .Values.image.backEndImage }}"
           env:
+{{- with (include "rearm.listenAddress.env" (dict "ctx" . "name" "SERVER_ADDRESS" "value" "$(REARM_POD_IP)")) }}{{ . | nindent 12 }}{{- end }}
             - name: REARM_PRODUCT_VERSION
               value: {{ .Chart.AppVersion | quote }}
             - name: RELIZAPROP_REBOM_URI

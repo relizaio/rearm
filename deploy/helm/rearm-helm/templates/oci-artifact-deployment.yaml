@@ -38,6 +38,7 @@ spec:
         - name: {{ .Chart.Name }}-oci-artifact
           image: "{{ .Values.image.ociArtifactImage }}"
           env:
+{{- with (include "rearm.listenAddress.env" (dict "ctx" . "name" "LISTEN_HOST" "value" "$(REARM_POD_IP)")) }}{{ . | nindent 12 }}{{- end }}
             {{- include "rearm.ociRegistryEnv" . | nindent 12 }}
             - name: LOG_TYPE
               value: {{ .Values.ociArtifactService.logFormatType | default "plain" | quote }}

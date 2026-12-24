@@ -36,6 +36,7 @@ spec:
           image: "{{ .Values.image.postgresImage }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           env:
+{{- with (include "rearm.listenAddress.postgresEnv" .) }}{{ . | nindent 12 }}{{- end }}
             - name: POSTGRESQL_PASSWORD
               valueFrom:
                 secretKeyRef:

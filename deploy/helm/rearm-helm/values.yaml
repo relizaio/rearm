@@ -17,6 +17,17 @@ registryHashes:
   pypiFilesUrl: ""
   mavenUrl: ""
 
+global:
+  # Which addresses the pods of this chart listen on.
+  #   podIP  each pod listens on its own pod address only (the databases also on 127.0.0.1).
+  #          Nothing inside a pod answers on 127.0.0.1 for the backend, Keycloak, rebom and the
+  #          artifact service: kubectl port-forward to them does not work.
+  #   any    they listen on every address the pod has, as with a chart version without this key.
+  # The UI, the bundled registry and the internal Dependency-Track are not changed by this key
+  # (Dependency-Track: see dependencyTrack.ipFamily).
+  # Changing it restarts every pod it applies to once.
+  listenAddress: podIP                 # podIP, any
+
 use_external_postgres: false
 rearm_postgres_host: ""
 rearm_postgres_database: "postgres"
@@ -288,6 +299,15 @@ postgresql:
   primary:
     networkPolicy:
       enabled: false
+    # Sets the addresses the main database listens on (global.listenAddress). Keep both entries,
+    # REARM_POD_IP first, if you extend the list.
+    extraEnvVars:
+      - name: REARM_POD_IP
+        valueFrom:
+          fieldRef:
+            fieldPath: status.podIP
+      - name: POSTGRESQL_EXTRA_FLAGS
+        value: '{{ if ne (toString ((.Values.global | default dict).listenAddress | default "podIP")) "any" }}-c listen_addresses=127.0.0.1,$(REARM_POD_IP){{ end }}'
     resources:
       requests:
         memory: "300Mi"
