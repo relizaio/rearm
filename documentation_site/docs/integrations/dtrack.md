@@ -115,7 +115,7 @@ In this example `MIT` and `Apache-2.0` are allowed, and `GPL-2.0-only` and `GPL-
 
 What follows from this:
 
-- **Unknown licenses.** With `Ignore them`, a component without license information, or with a license that is not on the list, is never reported. With `Report them as violations` it always is, and there is no setting to leave out components without license information. Such a violation shows the license `undetected`.
+- **Unknown licenses.** With `Ignore them`, a component without license information, or with a license that is not on the list, is never reported. With `Report them as violations` it always is, and there is no setting to leave out components without license information. A violation of a component without license information shows the license `undetected`.
 - **Exceptions.** An entry for a license does not cover the same license with an exception, such as `GPL-2.0-only WITH Classpath-exception-2.0`. Add the whole expression as a name.
 - **One violation per component.** A component with a denied license is reported as one violation, not two, although it breaks both rules under `Report them as violations`.
 
@@ -129,7 +129,7 @@ What follows from this:
 
 - A name that Dependency-Track knows as the name of a license means that license: `MIT License` means `MIT`.
 - If a name and an SPDX entry mean the same license and one of them is denied, the license is denied.
-- A name that was removed from the list can stay known to Dependency-Track as a license, because components use it. It is then treated like any other license that is not on the list. System Settings shows how many such names there are. After more than 50 names are removed at once, that number can include names that no component uses: ReARM removes at most 50 with each change of the policy. They have no effect on the results.
+- A name that was removed from the list can stay known to Dependency-Track as a license, because components use it. It is then treated like any other license that is not on the list. System Settings shows how many such names there are. After more than 50 names are removed at once, that number can include names that no component uses: ReARM removes at most 50 with each change of the policy. Such unused names have no effect on the results.
 
 #### How long the list can be
 Dependency-Track limits the length of the list, separately for the allowed and the denied licenses. Each of these fits on one side:
