@@ -2679,7 +2679,9 @@ function stripSchemelessQualifier(key: string, encoded: string, decoded: string,
 
 export type PurlCredentialResult = {
   bom: any,
-  credentials: number
+  credentials: number,
+  /** FDAW-508 3.4: each new purl and bom-ref the strip wrote; present only when it edited something. */
+  produced?: Set<string>
 }
 
 /**
@@ -2694,13 +2696,14 @@ export function stripPurlCredentials(bom: any): PurlCredentialResult {
   if (!bom || typeof bom !== 'object') return { bom, credentials: 0 }
   let credentials = 0
   const renamed = new Map<string, string>()
+  const produced = new Set<string>()
   const visit = (node: any): any => {
     if (!node || typeof node !== 'object') return node
     let copy: any = null
     let edited = false
     if (typeof node.purl === 'string') {
       const purl = stripPurlQualifierCredentials(node.purl)
-      if (purl !== node.purl) { copy = { ...node, purl }; edited = true }
+      if (purl !== node.purl) { copy = { ...node, purl }; edited = true; produced.add(purl) }
     }
     const ref = bomRefOf(node)
     if (ref && ref.startsWith('pkg:')) {
@@ -2709,6 +2712,7 @@ export function stripPurlCredentials(bom: any): PurlCredentialResult {
         copy = { ...(copy ?? node), 'bom-ref': next }
         edited = true
         renamed.set(ref, next)
+        produced.add(next)
       }
     }
     if (edited) credentials++
@@ -2726,7 +2730,7 @@ export function stripPurlCredentials(bom: any): PurlCredentialResult {
   if (!credentials) return { bom, credentials: 0 }
   if (renamed.size) out = renameReferences(out, renamed)
   logger.info(`Purl credential strip: ${credentials} nodes lost a credential userinfo from a URL qualifier`)
-  return { bom: out, credentials }
+  return { bom: out, credentials, produced }
 }
 
 export type IngestStripResult = {
@@ -2735,15 +2739,215 @@ export type IngestStripResult = {
 }
 
 /**
- * FDAW-472 3.2.2: the credential strip of every ingest path (CycloneDX and SPDX uploads, both
- * reprocess functions, both probes): stripPurlCredentials, then S10 over the URL fields
- * (stripPersonalDataAndLocalPaths with personal data and local paths off: only S10 runs). `removed`
- * is the sum of both credential counts. Pure: the input itself when nothing changed.
+ * FDAW-472 3.2.2, FDAW-508 3.2: the credential strip of every ingest path (CycloneDX and SPDX uploads,
+ * both reprocess functions, both probes): stripPurlCredentials, then S10 over the URL fields
+ * (stripPersonalDataAndLocalPaths with personal data and local paths off: only S10 runs), then S10 on
+ * every other text value (stripUrlCredentialsInEveryText), then the fold of the duplicates the strip
+ * made (foldStripTwins). `removed` is the sum of the three credential counts; each pass counts only what
+ * the passes before it left. Pure: the input itself when nothing changed.
  */
 export function stripCredentialsForIngest(bom: any): IngestStripResult {
   const purls = stripPurlCredentials(bom)
   const fields = stripPersonalDataAndLocalPaths(purls.bom, { personalData: false, localPaths: false })
-  return { bom: fields.bom, removed: purls.credentials + fields.credentials }
+  const texts = stripUrlCredentialsInEveryText(fields.bom)
+  const twins = foldStripTwins(texts.bom, unionOf(purls.produced, texts.produced))
+  return { bom: twins.bom, removed: purls.credentials + fields.credentials + texts.credentials }
+}
+
+/** The union of the produced sets of the strip passes (FDAW-508 3.4); a set given alone is returned as it is. */
+export function unionOf(...sets: (Set<string> | undefined)[]): Set<string> {
+  const given = sets.filter((s): s is Set<string> => !!s && s.size > 0)
+  if (given.length === 1) return given[0]
+  const out = new Set<string>()
+  for (const s of given) for (const v of s) out.add(v)
+  return out
+}
+
+export type EveryTextStripResult = {
+  bom: any,
+  credentials: number,
+  produced: Set<string>
+}
+
+/**
+ * FDAW-508 3.2: S10 on every string value of a document, at any depth (object keys are never edited).
+ * A value that starts with `pkg:` goes through the purl qualifier rule (stripPurlQualifierCredentials:
+ * only its repository_url, download_url and vcs_url lose a login); every other value through the
+ * scheme-URL rule (stripUrlCredentials). Each string is edited by a pure function of itself, so a
+ * bom-ref and every reference to it get the same text with no rename map. One count per text value
+ * edited; `produced` holds each edited value. Copy on change: an unchanged subtree is the same instance,
+ * and a document with nothing to strip is returned as the input itself. Logs the count only.
+ */
+export function stripUrlCredentialsInEveryText(bom: any): EveryTextStripResult {
+  let credentials = 0
+  const produced = new Set<string>()
+  const visit = (value: any): any => {
+    if (typeof value === 'string') {
+      const next = value.startsWith('pkg:') ? stripPurlQualifierCredentials(value) : stripUrlCredentials(value)
+      if (next !== value) {
+        credentials++
+        produced.add(next)
+      }
+      return next
+    }
+    if (!value || typeof value !== 'object') return value
+    if (Array.isArray(value)) return mapIfChanged(value, visit)
+    let copy: any = null
+    for (const key of Object.keys(value)) {
+      const child = value[key]
+      const next = visit(child)
+      if (next !== child) {
+        copy = copy ?? { ...value }
+        copy[key] = next
+      }
+    }
+    return copy ?? value
+  }
+  const out = visit(bom)
+  if (!credentials) return { bom, credentials: 0, produced }
+  logger.info(`URL credential strip, whole document: ${credentials} text values edited`)
+  return { bom: out, credentials, produced }
+}
+
+/** FDAW-508 3.4 (b): the string lists in which a later copy of a value the strip made is dropped. */
+const TWIN_STRING_LISTS = new Set(['dependsOn', 'provides', 'assemblies', 'subjects'])
+/** FDAW-508 3.4 (c): the arrays in which a later element equal to an earlier one, with a strip-made key, is dropped. */
+const TWIN_NODE_LISTS = new Set(['components', 'services'])
+
+/**
+ * FDAW-508 3.4: folds the duplicates the credential strip itself made, so an upload that only the
+ * logins kept valid is not refused (uniqueItems). One post-order walk, at every depth:
+ * (a) a `dependencies` entry whose `ref` is in `produced` and equals an earlier entry's is merged into
+ * it (`dependsOn` and `provides`: union, in first-seen order) and removed; (b) in every string list under
+ * `dependsOn`, `provides`, `assemblies`, `subjects` and a compositions entry's `dependencies`, a later
+ * copy of a value in `produced` is dropped; (c) in every `components` and `services` array, a later
+ * element whose JSON equals an earlier sibling's and whose `bom-ref` or `purl` is in `produced` is dropped.
+ * Duplicates of other values are left alone. Equality in (c) is by a structural id (shapeId) computed once
+ * per node: linear in the document, no pairwise comparison. The id maps are made per call. Copy on change:
+ * the input itself when `produced` is empty or nothing folds. Logs the count only.
+ */
+export function foldStripTwins(bom: any, produced: Set<string>): { bom: any, folded: number } {
+  if (!produced || produced.size === 0 || !bom || typeof bom !== 'object') return { bom, folded: 0 }
+  let folded = 0
+  // Per call (F-6): an id means something only in the map that made it.
+  const interned = new Map<string, number>()
+  const ids = new WeakMap<object, number>()
+  const signOf = (value: any): string =>
+    (value !== null && typeof value === 'object' ? `#${shapeId(value)}` : JSON.stringify(value === undefined ? null : value))
+  const shapeId = (node: any): number => {
+    const known = ids.get(node)
+    if (known !== undefined) return known
+    let sig: string
+    if (Array.isArray(node)) {
+      sig = `[${node.map(signOf).join(',')}]`
+    } else {
+      const items: string[] = []
+      for (const key of Object.keys(node)) {
+        if (node[key] === undefined) continue
+        items.push(`${JSON.stringify(key)}:${signOf(node[key])}`)
+      }
+      sig = `{${items.join(',')}}`
+    }
+    let id = interned.get(sig)
+    if (id === undefined) {
+      id = interned.size
+      interned.set(sig, id)
+    }
+    ids.set(node, id)
+    return id
+  }
+  const isCandidate = (node: any) => !!node && typeof node === 'object' && !Array.isArray(node)
+    && ((typeof node['bom-ref'] === 'string' && produced.has(node['bom-ref'])) || (typeof node.purl === 'string' && produced.has(node.purl)))
+
+  const foldStrings = (list: any[]): any[] => {
+    const seen = new Set<string>()
+    let out: any[] | null = null
+    list.forEach((v, i) => {
+      if (typeof v === 'string' && produced.has(v)) {
+        if (seen.has(v)) {
+          out = out ?? list.slice(0, i)
+          folded++
+          return
+        }
+        seen.add(v)
+      }
+      if (out) out.push(v)
+    })
+    return out ?? list
+  }
+  const unionInto = (kept: any, later: any, key: string): any => {
+    const extra = later?.[key]
+    if (!Array.isArray(extra) || extra.length === 0) return kept
+    const base: any[] = Array.isArray(kept[key]) ? kept[key] : []
+    const have = new Set(base)
+    const added = extra.filter((v: any) => !have.has(v) && (have.add(v), true))
+    if (!added.length && Array.isArray(kept[key])) return kept
+    return { ...kept, [key]: [...base, ...added] }
+  }
+  const foldEntries = (list: any[]): any[] => {
+    const byRef = new Map<string, number>()
+    let out: any[] | null = null
+    list.forEach((entry, i) => {
+      const ref = entry && typeof entry === 'object' ? entry.ref : undefined
+      if (typeof ref === 'string') {
+        const at = byRef.get(ref)
+        if (at !== undefined && produced.has(ref)) {
+          out = out ?? list.slice(0, i)
+          out[at] = unionInto(unionInto(out[at], entry, 'dependsOn'), entry, 'provides')
+          folded++
+          return
+        }
+        if (at === undefined) byRef.set(ref, out ? out.length : i)
+      }
+      if (out) out.push(entry)
+    })
+    return out ?? list
+  }
+  const foldNodes = (list: any[]): any[] => {
+    const kept = new Set<number>()
+    let out: any[] | null = null
+    list.forEach((node, i) => {
+      if (isCandidate(node)) {
+        const id = shapeId(node)
+        if (kept.has(id)) {
+          out = out ?? list.slice(0, i)
+          folded++
+          return
+        }
+        kept.add(id)
+      }
+      if (out) out.push(node)
+    })
+    return out ?? list
+  }
+  const visit = (value: any, key: string | undefined): any => {
+    if (!value || typeof value !== 'object') return value
+    if (Array.isArray(value)) {
+      const items = mapIfChanged(value, (v: any) => visit(v, undefined))
+      if (key === undefined) return items
+      if (TWIN_NODE_LISTS.has(key)) return foldNodes(items)
+      if (TWIN_STRING_LISTS.has(key)) return foldStrings(items)
+      if (key === 'dependencies') {
+        // A compositions entry's dependencies is a list of refs; a document's is a list of entries.
+        return items.some((v: any) => typeof v === 'string') ? foldStrings(items) : foldEntries(items)
+      }
+      return items
+    }
+    let copy: any = null
+    for (const k of Object.keys(value)) {
+      const child = value[k]
+      const next = visit(child, k)
+      if (next !== child) {
+        copy = copy ?? { ...value }
+        copy[k] = next
+      }
+    }
+    return copy ?? value
+  }
+  const out = visit(bom, undefined)
+  if (!folded) return { bom, folded: 0 }
+  logger.info(`Credential strip twin fold: ${folded} duplicates folded`)
+  return { bom: out, folded }
 }
 
 // ---------------------------------------------------------------------------------------------
