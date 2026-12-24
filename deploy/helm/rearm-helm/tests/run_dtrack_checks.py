@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""IDT-2: runs the render checks R-1 to R-29 of the internal Dependency-Track.
+"""IDT-2: runs the render checks R-1 to R-33 of the internal Dependency-Track.
 
 Usage (from the chart directory):
   python3 tests/run_dtrack_checks.py [--base REF] [--other OTHER_CHART_DIR]
@@ -112,6 +112,12 @@ def np_values_comment():
     text = open(os.path.join(CHART, 'values.yaml')).read()
     i = text.find('\n  fileStorage:\n', text.find('\ndependencyTrack:\n'))
     return text[i:text.find('\n  networkPolicy:\n', i)]
+
+
+def family_values_comment():
+    text = open(os.path.join(CHART, 'values.yaml')).read()
+    i = text.find('\n  sealed_secrets_scope:', text.find('\ndependencyTrack:\n'))
+    return text[i:text.find('\n  apiServer:\n', i)]
 
 
 def same_as_base(rid, extra, with_notes=False):
@@ -231,7 +237,8 @@ refused('R-4 release name too long for the StatefulSet', f('one.yaml'), ['depend
         release='r' * 29)
 
 # ---------------------------------------------------------------- R-9
-for label, extra in (('default values', []), ('one.yaml', f('one.yaml')), ('egress.yaml', f('egress.yaml'))):
+for label, extra in (('default values', []), ('one.yaml', f('one.yaml')), ('egress.yaml', f('egress.yaml')),
+                     ('java-options.yaml', f('java-options.yaml')), ('ip-any.yaml', f('ip-any.yaml'))):
     rc, out, err = helm(['lint', '.'] + extra)
     result('R-9 helm lint %s' % label, rc == 0, '' if rc == 0 else (out + err).strip()[-300:])
 
@@ -346,7 +353,9 @@ def egress_names(out):
                   if isinstance(d, dict) and d.get('kind') == 'NetworkPolicy' and d['metadata']['name'].endswith('-egress'))
 
 
-same_as_base('R-20 (b) plaintext.yaml: base and head identical', f('plaintext.yaml'), with_notes=True)
+# With ipFamily any: the default adds the IPv4 settings (R-30). Manifests only: NOTES.txt name the setting.
+same_as_base('R-20 (b) plaintext.yaml with ipFamily=any: base and head identical',
+             f('plaintext.yaml') + ['--set', 'dependencyTrack.ipFamily=any'])
 check('R-20 (c) the switch without an instance', '', ON)
 for key in ('dependencyTrack.networkPolicy', NP + 'api', NP + 'api.egress'):
     check('R-20 (d) %s=null' % key, 'default', f('one.yaml') + ['--set', key + '=null'])
@@ -428,6 +437,99 @@ result('R-29 README section holds the switch, the limits and the %d hosts' % len
        'missing: %s' % lacks if lacks else '')
 lacks = [w for w in ('api.egress', 'BEFORE YOU ENABLE IT', '0.0.0.0/0') if w not in np_values_comment()]
 result('R-29 values comment', not lacks, 'missing: %s' % lacks if lacks else '')
+
+# ---------------------------------------------------------------- R-30
+# IPv4 only by default. Every check() above asserts it too: --ip-family IPv4 is the default of check_dtrack.py.
+FAMILY = 'dependencyTrack.ipFamily'
+ANY = ['--set', FAMILY + '=any']
+V4 = ['--ip-family', 'IPv4']
+for name, instances, opts in (
+        ('one.yaml', 'default', []), ('two.yaml', 'default,second', []),
+        ('plaintext.yaml', 'default', ['--mode', 'plaintext', '--secrets-from', os.path.join(TESTS, 'dtrack', 'plaintext.yaml')]),
+        ('egress.yaml', 'default,second', ['--trivy', 'my-trivy'] + egress_file('egress.yaml'))):
+    check('R-30 %s: IPv4 only' % name, instances, f(name), V4 + opts)
+check('R-30 ipFamily=null reads as IPv4', 'default', f('one.yaml') + ['--set', FAMILY + '=null'], V4)
+check('R-30 ip-any.yaml: every family', 'default', f('ip-any.yaml'), ['--ip-family', 'any'])
+
+# ---------------------------------------------------------------- R-31
+EXTRA_ENV = 'dependencyTrack.apiServer.extraEnv'
+JO = 'EXTRA_JAVA_OPTIONS'
+FLAG = '-Djava.net.preferIPv4Stack=true'
+FROM = {'secretKeyRef': {'name': 's', 'key': 'k'}}
+
+
+def extra_env(entries):
+    return ['--set-json', '%s=%s' % (EXTRA_ENV, json.dumps(entries))]
+
+
+def added_env(rid, extra, want, instance='default'):
+    """The env entries after the chart's ten are exactly these."""
+    rc, out, err = template(extra)
+    dep = [d for d in yaml.safe_load_all(out) if isinstance(d, dict) and d.get('kind') == 'Deployment'
+           and d['metadata']['name'] == 'rel-dtrack-%s-api' % instance] if rc == 0 else []
+    have = dep[0]['spec']['template']['spec']['containers'][0]['env'][10:] if dep else err.strip()[:300]
+    result(rid, have == want, '' if have == want else str(have))
+
+
+options = ['--extra-env', os.path.join(TESTS, 'dtrack', 'java-options.yaml')]
+check('R-31 java-options.yaml: the flag is appended', 'default,second', f('java-options.yaml'), V4 + options)
+check('R-31 java-options.yaml with ipFamily=any: as written', 'default,second', f('java-options.yaml') + ANY,
+      ['--ip-family', 'any'] + options)
+added_env('R-31 first instance: options kept, in their place', f('java-options.yaml'), [
+    {'name': 'A', 'value': 'a'}, {'name': JO, 'value': '-Dlogback.configurationFile=logback-json.xml -Xss1m ' + FLAG},
+    {'name': 'B', 'value': '$(A)'}])
+added_env('R-31 second instance: its own list', f('java-options.yaml'), [{'name': JO, 'value': '-Dx=1 ' + FLAG}], 'second')
+alone = {'name': JO, 'value': FLAG}
+other_env = {'name': 'OTHER', 'valueFrom': FROM}
+for label, entries, want in (
+        ('an entry of another name: the flag first', [other_env], [alone, other_env]),
+        ('an empty value', [{'name': JO, 'value': ''}], [alone]),
+        ('a value of spaces', [{'name': JO, 'value': '  '}], [alone]),
+        ('no value key', [{'name': JO}], [alone]),
+        ('extraEnv null', None, [alone]),
+        ('extraEnv an empty string', '', [alone]),
+        ('a reference through another entry', [other_env, {'name': JO, 'value': '$(OTHER)'}],
+         [other_env, {'name': JO, 'value': '$(OTHER) ' + FLAG}])):
+    added_env('R-31 ' + label, f('one.yaml') + extra_env(entries), want)
+
+# ---------------------------------------------------------------- R-32
+AT = 'dependencyTrack.instances "default": apiServer.extraEnv'
+refers = [{'name': 'A', 'value': 'a'}, {'name': JO, 'valueFrom': FROM}]
+true_flag = [{'name': JO, 'value': FLAG}]
+for label, entries, must in (
+        ('EXTRA_JAVA_OPTIONS from a reference', refers, [AT + '[1]', 'valueFrom', 'ipFamily: any']),
+        ('EXTRA_JAVA_OPTIONS as a number', [{'name': JO, 'value': 5}], [AT + '[0]', 'not a string', 'ipFamily: any']),
+        ('a second EXTRA_JAVA_OPTIONS', [{'name': JO, 'value': '-Dx=1'}, {'name': JO, 'value': '-Dy=1'}],
+         [AT + '[1]', 'second EXTRA_JAVA_OPTIONS']),
+        ('the property set to false', [{'name': JO, 'value': '-Djava.net.preferIPv4Stack=false'}],
+         [AT + '[0]', 'java.net.preferIPv4Stack', JO]),
+        ('the property set to true', true_flag, [AT + '[0]', 'java.net.preferIPv4Stack', JO]),
+        ('the property in _JAVA_OPTIONS', [{'name': '_JAVA_OPTIONS', 'value': '-Djava.net.preferIPv4Stack=false'}],
+         [AT + '[0]', 'java.net.preferIPv4Stack', '_JAVA_OPTIONS']),
+        ('extraEnv as a map', {JO: '-Dx=1'}, [AT, 'must be a list'])):
+    refused('R-32 %s is refused' % label, f('one.yaml') + extra_env(entries), must)
+rc, out, err = template(f('one.yaml') + extra_env([{'name': JO, 'value': '-Dsecret=hunter2 -Djava.net.preferIPv4Stack=true'}]))
+result('R-32 a refusal quotes no env value', rc != 0 and 'hunter2' not in err)
+for value, how in (('ipv4', '--set'), ('IPv6', '--set'), ('', '--set-string'), ('true', '--set')):
+    refused('R-32 ipFamily %r is refused' % value, f('one.yaml') + [how, '%s=%s' % (FAMILY, value)],
+            ['dependencyTrack.ipFamily "%s"' % value, 'IPv4', 'any'])
+added_env('R-32 a reference with ipFamily=any renders as written', f('one.yaml') + ANY + extra_env(refers), refers)
+added_env('R-32 the property with ipFamily=any renders as written', f('one.yaml') + ANY + extra_env(true_flag), true_flag)
+check('R-32 a bad ipFamily without an instance renders', '', ['--set', FAMILY + '=ipv4'])
+
+# ---------------------------------------------------------------- R-33
+nt, _, err = notes(f('one.yaml'))
+lacks = [w for w in ('exec deploy/rel-dtrack-default-api -- netstat -ltn', FAMILY, 'Init:0/1') if w not in (nt or '')]
+result('R-33 NOTES with IPv4: the listener check and the setting', not lacks, 'missing: %s' % lacks if lacks else '')
+nt, _, err = notes(f('ip-any.yaml'))
+lacks = [w for w in (FAMILY + ': any', 'link-local') if w not in (nt or '')]
+result('R-33 NOTES with any: the open path, no listener check', not lacks and 'netstat' not in nt,
+       'missing: %s' % lacks if lacks else '')
+for label, text, words in (
+        ('README section', readme_section(), (FAMILY, 'netstat -ltn', 'java.net.preferIPv4Stack', 'Init:0/1', 'link-local')),
+        ('values comment', family_values_comment(), ('ipFamily', 'IPv4', 'any', 'link-local', 'Init:0/1'))):
+    lacks = [w for w in words if w not in text]
+    result('R-33 %s' % label, not lacks, 'missing: %s' % lacks if lacks else '')
 
 # ---------------------------------------------------------------- R-8
 changed = subprocess.run(['git', 'diff', '--name-only', args.base, '--', '.'], cwd=git_top, capture_output=True,

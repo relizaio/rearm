@@ -20,12 +20,18 @@ the rules of api.egress.extraEgress; the database pod, which opens no
 connection of its own and whose superuser the API pod can act as, only to the
 rules of postgres.egress.extraEgress. The backend's calls and the kubelet's
 probes are connections into the pods, so no egress rule names them.
+
+With dependencyTrack.ipFamily IPv4 (the default) the API server and the
+database listen on IPv4 only. On some network plugins IPv6 link-local traffic
+between pods of a node passes every NetworkPolicy, these included, and no
+rule can close that; a port that does not listen on IPv6 does.
 */ -}}
 {{- $dt := .Values.dependencyTrack | default dict }}
 {{- $images := $dt.images | default dict }}
 {{- $np := $dt.networkPolicy | default dict }}
 {{- $eg := ($np.api | default dict).egress | default dict }}
 {{- $pgEg := ($np.postgres | default dict).egress | default dict }}
+{{- $ipFamily := include "rearm.dtrack.ipFamily" . }}
 {{- range $inst := (include "rearm.dtrack.instances" . | fromJson).instances }}
 {{- $n := $inst.name }}
 {{- $base := printf "%s-dtrack-%s" $.Release.Name $n }}
@@ -129,8 +135,8 @@ spec:
               value: "false"
             - name: DT_TELEMETRY_SUBMISSION_DEFAULT_ENABLED
               value: {{ $api.telemetry | toString | quote }}
-            {{- with $api.extraEnv }}
-            {{- toYaml . | nindent 12 }}
+            {{- with include "rearm.dtrack.apiExtraEnv" (dict "ctx" $ "inst" $inst) }}
+            {{- . | nindent 12 }}
             {{- end }}
           {{- with $api.resources }}
           resources:
@@ -270,6 +276,12 @@ spec:
                 secretKeyRef:
                   name: {{ $base }}-db
                   key: password
+            {{- if eq $ipFamily "IPv4" }}
+            # Appended to the postgres command line, where it wins over the
+            # listen_addresses = '*' of the image's configuration file.
+            - name: POSTGRESQL_EXTRA_FLAGS
+              value: "-c listen_addresses=0.0.0.0"
+            {{- end }}
           ports:
             - name: postgres
               containerPort: 5432

@@ -1,0 +1,20 @@
+# Render checks: JVM options of the administrator beside the chart's IPv4 flag.
+# The first instance takes the common list, the second has a list of its own.
+dependencyTrack:
+  apiServer:
+    extraEnv:
+      - name: A
+        value: "a"
+      - name: EXTRA_JAVA_OPTIONS
+        value: " -Dlogback.configurationFile=logback-json.xml -Xss1m "
+      - name: B
+        value: "$(A)"
+  instances:
+    - name: default
+      enabled: true
+    - name: second
+      enabled: true
+      apiServer:
+        extraEnv:
+          - name: EXTRA_JAVA_OPTIONS
+            value: "-Dx=1"
