@@ -6,10 +6,14 @@ kind: Secret
 metadata:
   name: {{ .Release.Name }}-keycloak
   namespace: {{ .Release.Namespace }}
+  {{- if include "rearm.keycloakAdmin.keep" . }}
+  annotations:
+    helm.sh/resource-policy: keep
+  {{- end }}
 type: Opaque
 data:
   POSTGRES_PASSWORD: {{ .Values.keycloak.secrets.pgpassword | b64enc | quote }}
-  ADMIN_PASSWORD: {{ .Values.keycloak.secrets.adminpassword | b64enc | quote }}
+  ADMIN_PASSWORD: {{ include "rearm.keycloakAdmin.password" . | b64enc | quote }}
 ---
 {{- else if eq .Values.keycloak.create_secret_in_chart "sealed"}}
 apiVersion: bitnami.com/v1alpha1

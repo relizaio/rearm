@@ -155,7 +155,15 @@ keycloak:
     audience: rearm-backend
   secrets:
     pgpassword: VKKlL0ZxfCjPWElRMjFpHg # change for prod use
-    adminpassword: admin # change for prod use
+    # The Keycloak admin password (user admin). Keycloak takes it when it first starts on an empty
+    # database, and not again.
+    # Not set, with create_secret_in_chart regular: the chart keeps the value the Secret
+    # <release>-keycloak already holds, and generates a random one when there is none (new install).
+    # helm template and render-then-apply tools (Argo CD) cannot read the Secret, so they get a new
+    # value at every render: set the password here, or use sealed or none.
+    # It must be a string: write a password of digits, true or false in quotes.
+    # sealed: the kubeseal ciphertext; without it the SealedSecret cannot be unsealed. none: not read.
+    adminpassword: ""
   logFormat: "default" # or json
   logLevel: "info"
 

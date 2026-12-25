@@ -159,3 +159,99 @@ only applies when the bundled registry is off.
 {{- define "rearm.ociPlainHttp" -}}
 {{- ternary "true" (.Values.ociArtifactService.usePlainHttp | default "false" | toString) .Values.ociArtifactService.bundledRegistry.enabled -}}
 {{- end -}}
+
+{{/*
+Keycloak admin password (create_secret_in_chart: regular).
+
+rearm.keycloakAdmin.resolve decides once per render where the value of
+ADMIN_PASSWORD in the Secret <release>-keycloak comes from, and keeps the
+answer in .Values.rearmKeycloakAdminResolved (not a setting) so that the
+Secret and NOTES.txt of one render see the same value:
+
+  values     keycloak.secrets.adminpassword is set: used as it is. It must
+             be a string: Helm reads an unquoted number, true or false in
+             another form than it was written, so such a value stops the
+             render (as it did before this helper), with a message that does
+             not print it.
+  existing   it is not set and the Secret already has the key: that value,
+             so an upgrade never changes it.
+  generated  it is not set and the Secret has no such key: 32 random
+             characters, and the Secret gets helm.sh/resource-policy: keep
+             (the Keycloak database volume survives helm uninstall, and
+             Keycloak takes the password only when it first starts on an
+             empty database). The policy is kept at later upgrades.
+
+Rendered without cluster access (helm template, render-then-apply) lookup
+finds nothing, so an unset value is generated anew at every render: set
+the value, or use sealed or none.
+
+Written without and/or over the lookup result: Helm before 3.10 evaluates
+every argument.
+*/}}
+{{- define "rearm.keycloakAdmin.resolve" -}}
+{{- if not (kindIs "map" .Values.rearmKeycloakAdminResolved) -}}
+{{- $given := "" -}}
+{{- if kindIs "map" .Values.keycloak.secrets -}}
+{{- if not (kindIs "invalid" .Values.keycloak.secrets.adminpassword) -}}
+{{- if not (kindIs "string" .Values.keycloak.secrets.adminpassword) -}}
+{{- fail (printf "keycloak.secrets.adminpassword must be a string, and Helm read it as %s. Helm changes the form of a number, true or false that is written without quotes: put the value in quotes in the values file, or give it with --set-string." (kindOf .Values.keycloak.secrets.adminpassword)) -}}
+{{- end -}}
+{{- $given = .Values.keycloak.secrets.adminpassword -}}
+{{- end -}}
+{{- end -}}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace (printf "%s-keycloak" .Release.Name) -}}
+{{- $data := dict -}}
+{{- $annotations := dict -}}
+{{- if kindIs "map" $existing -}}
+{{- if kindIs "map" $existing.data -}}{{- $data = $existing.data -}}{{- end -}}
+{{- if kindIs "map" $existing.metadata -}}
+{{- if kindIs "map" $existing.metadata.annotations -}}{{- $annotations = $existing.metadata.annotations -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $keep := eq (toString (get $annotations "helm.sh/resource-policy")) "keep" -}}
+{{- $password := "" -}}
+{{- $source := "" -}}
+{{- if $given -}}
+{{- $password = $given -}}
+{{- $source = "values" -}}
+{{- else if hasKey $data "ADMIN_PASSWORD" -}}
+{{- $password = toString (get $data "ADMIN_PASSWORD") | b64dec -}}
+{{- $source = "existing" -}}
+{{- else -}}
+{{- $password = randAlphaNum 32 -}}
+{{- $source = "generated" -}}
+{{- $keep = true -}}
+{{- end -}}
+{{- $_ := set .Values "rearmKeycloakAdminResolved" (dict "password" $password "source" $source "keep" $keep) -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "rearm.keycloakAdmin.password" -}}
+{{- include "rearm.keycloakAdmin.resolve" . -}}
+{{- .Values.rearmKeycloakAdminResolved.password -}}
+{{- end -}}
+
+{{- define "rearm.keycloakAdmin.source" -}}
+{{- include "rearm.keycloakAdmin.resolve" . -}}
+{{- .Values.rearmKeycloakAdminResolved.source -}}
+{{- end -}}
+
+{{- define "rearm.keycloakAdmin.keep" -}}
+{{- include "rearm.keycloakAdmin.resolve" . -}}
+{{- if .Values.rearmKeycloakAdminResolved.keep -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+create_secret_in_chart: sealed. The chart cannot seal a value, so it cannot generate one. The
+SealedSecret renders keycloak.secrets.adminpassword as it is, set or not, and never stops the render:
+an upgrade of an installation whose Secret was unsealed earlier goes through, and the controller
+leaves that Secret alone while it cannot unseal the new document. This helper only tells NOTES.txt
+that the value is missing.
+*/}}
+{{- define "rearm.keycloakAdmin.sealedMissing" -}}
+{{- $missing := true -}}
+{{- if kindIs "map" .Values.keycloak.secrets -}}
+{{- if .Values.keycloak.secrets.adminpassword -}}{{- $missing = false -}}{{- end -}}
+{{- end -}}
+{{- if $missing -}}true{{- end -}}
+{{- end -}}

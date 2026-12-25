@@ -10,6 +10,30 @@ To learn more about the release, try:
 
 Get the application secret:
    echo $(kubectl get secret --namespace {{ .Release.Namespace }} system-secret -o jsonpath="{.data.systemSecret}" | base64 --decode)
+{{- if .Values.keycloak.enabled }}
+
+Get the Keycloak admin password (user admin):
+   kubectl get secret --namespace {{ .Release.Namespace }} {{ .Release.Name }}-keycloak -o jsonpath="{.data.ADMIN_PASSWORD}" | base64 --decode; echo
+Keycloak takes it when it first starts on an empty database, and not again. The Secret shows another
+password than Keycloak has after a change in the Keycloak admin console, and whenever the Secret was
+made or changed after that first start.
+{{- if eq (toString .Values.keycloak.create_secret_in_chart) "regular" }}
+{{- if eq (include "rearm.keycloakAdmin.source" .) "generated" }}
+It was generated now: keycloak.secrets.adminpassword is not set and the Secret {{ .Release.Name }}-keycloak held none.
+If Keycloak's database is older than this Secret (its volume stays when the release is uninstalled
+and when Keycloak is switched off), Keycloak keeps the password it already has and this one does not
+work.
+{{- end }}
+{{- end }}
+{{- if eq (toString .Values.keycloak.create_secret_in_chart) "sealed" }}
+{{- if include "rearm.keycloakAdmin.sealedMissing" . }}
+keycloak.secrets.adminpassword is not set. With create_secret_in_chart sealed the chart cannot generate
+a password, and the SealedSecret {{ .Release.Name }}-keycloak cannot be unsealed without it: a Secret that
+exists stays as it is, and a new installation gets none and Keycloak does not start. Set the value to
+the kubeseal ciphertext of the password.
+{{- end }}
+{{- end }}
+{{- end }}
 {{- if eq (include "rearm.listenAddress" .) "any" }}
 
 global.listenAddress is any: the pods listen on every address they have.
