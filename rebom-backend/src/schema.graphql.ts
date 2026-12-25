@@ -46,6 +46,10 @@ const typeDefs = gql`
     setBearIntegration(org: ID!, uri: String!, apiKey: String!, skipPatterns: [String]): BearIntegration
     updateBearSkipPatterns(org: ID!, skipPatterns: [String]): BearIntegration
     deleteBearIntegration(org: ID!): Boolean!
+    # FDAW-472 3.4 step 1 (FDAW-498): the credential sweep of one organization's stored copies, called by the
+    # ReARM backend's CredentialStripRepairService only. dryRun counts and writes nothing. The answer holds uuids,
+    # versions, digests and tags, never content.
+    stripStoredCredentials(org: ID!, dryRun: Boolean!): CredentialSweepResult!
     """
     Verify a detached signature against a payload using one of the
     supported wire formats (SSH | GPG). The trust store is the
@@ -409,6 +413,27 @@ const typeDefs = gql`
     triggered: Boolean!
     message: String
     bomUuid: ID
+  }
+
+  # FDAW-472 3.4 step 1: one row the credential sweep changed.
+  type CredentialSweepRow {
+    bomUuid: ID!
+    serialNumber: String
+    bomVersion: String
+    newest: Boolean!
+    oldBomDigest: String
+    newBomDigest: String!
+    supersededTag: String!
+  }
+
+  # FDAW-472 3.4 step 1: the credential sweep's answer for one organization.
+  type CredentialSweepResult {
+    dryRun: Boolean!
+    examined: Int!
+    changed: Int!
+    rawUnreadable: Int!
+    rawUnreadableUuids: [ID!]!
+    rows: [CredentialSweepRow!]!
   }
 
   type Bom {
