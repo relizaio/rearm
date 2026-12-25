@@ -140,3 +140,56 @@ function stripSchemelessQualifier(key: string, encoded: string, decoded: string,
   if (cut < 0) return pair
   return `${key}=${encoded.slice(cut)}`
 }
+
+/**
+ * The per-string S10 rule of a whole-document walk (FDAW-499 a, design 3.1): a value that starts with `pkg:`
+ * through the package-URL rule (stripPurlQualifierCredentials), every other value through the scheme-URL rule
+ * (stripUrlCredentials). The string itself when nothing changed. stripUrlCredentialsInEveryText and
+ * stripCredentialsInEveryString both read it, so the two walks cannot drift apart.
+ */
+export function stripCredentialText(value: string): string {
+  return value.startsWith('pkg:') ? stripPurlQualifierCredentials(value) : stripUrlCredentials(value)
+}
+
+/**
+ * FDAW-499 a (design 3.1): every string value of a document, at any depth, through stripCredentialText; object
+ * keys are never edited. Copy on change: an unchanged subtree is the same instance, and a document with nothing
+ * to strip is returned as the input itself with count 0. `count` is the number of string values edited. No
+ * logging (this file imports nothing); the caller logs the count. Used on an SPDX document before it is
+ * converted, so the fields the converter derives from its text (such as a component's group) carry no login the
+ * S10 rule removes.
+ */
+export function stripCredentialsInEveryString(doc: any): { value: any, count: number } {
+  let count = 0
+  const visit = (value: any): any => {
+    if (typeof value === 'string') {
+      const next = stripCredentialText(value)
+      if (next !== value) count++
+      return next
+    }
+    if (!value || typeof value !== 'object') return value
+    if (Array.isArray(value)) {
+      let copy: any[] | null = null
+      for (let i = 0; i < value.length; i++) {
+        const next = visit(value[i])
+        if (next !== value[i]) {
+          copy = copy ?? value.slice()
+          copy[i] = next
+        }
+      }
+      return copy ?? value
+    }
+    let copy: any = null
+    for (const key of Object.keys(value)) {
+      const child = value[key]
+      const next = visit(child)
+      if (next !== child) {
+        copy = copy ?? { ...value }
+        copy[key] = next
+      }
+    }
+    return copy ?? value
+  }
+  const value = visit(doc)
+  return count ? { value, count } : { value: doc, count: 0 }
+}
