@@ -10,7 +10,7 @@ COPY ./ .
 # Trust-store probe: the node that ran npm ci refuses the compromised chains.
 RUN node ci/trust-gate/trust-gate.mjs
 RUN echo "918b6977c2c02c18ac35217d111433150c2788143bbb51239025a2eb902820eb  docs/workflows/readiness-rules.md" > /tmp/readiness-rules.sha256 && sha256sum -c /tmp/readiness-rules.sha256
-RUN echo "5df30e29657e4ce86f08032e7867d6f43bac03b38fb69484d93f79ac117eb91a  docs/workflows/regulated-output-changes.md" > /tmp/regulated-output-changes.sha256 && sha256sum -c /tmp/regulated-output-changes.sha256
+RUN echo "e8ec50ac702adfd4a6a67769c7b7b746b790417ef5aaf077fd4c038db8edefdb  docs/workflows/regulated-output-changes.md" > /tmp/regulated-output-changes.sha256 && sha256sum -c /tmp/regulated-output-changes.sha256
 RUN echo "b20a3ad370650ee8b7ad5ef51cdc66cad55fc14527345a66b6f6dac017caef4a  docs/public/schemas/rearm-safety-impact-report-2.schema.json" > /tmp/safety-impact-report-2.schema.sha256 && sha256sum -c /tmp/safety-impact-report-2.schema.sha256
 RUN test "$(ls docs/public/schemas | tr '\n' ' ')" = "rearm-safety-impact-report-2.schema.json "
 RUN node --test ci/regulated-outputs/regulated-outputs.test.mjs

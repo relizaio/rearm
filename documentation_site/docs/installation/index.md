@@ -240,7 +240,7 @@ Before you upgrade ReARM Pro to the release that introduces components of kind D
 
 ### Upgrading to the release with the Safety impact report {#safety-impact-report-2026-12}
 
-This applies to installations upgrading to the release that first carries the Safety impact report. There are no steps to take by hand and no database migration. Deploy the backend before the UI, or both together. In ReARM Pro, a release now has a [Safety impact report](../workflows/safety-context#safety-impact-report); each JSON download of it is recorded in the Download Log. Do not roll back below this release once such a download has been made: an older version cannot show the Download Log of that organization.
+This applies to installations upgrading to the release that first carries the Safety impact report. The Safety impact report adds no step by hand and no database migration of its own. The release that first carries it also carries the [FDA premarket workflow changes](#fda-premarket-workflow-2026-12): follow the steps there, which include two database migrations. Deploy the backend before the UI, or both together. In ReARM Pro, a release now has a [Safety impact report](../workflows/safety-context#safety-impact-report); each JSON download of it is recorded in the Download Log. Do not roll back below this release once such a download has been made: an older version cannot show the Download Log of that organization.
 
 ### Upgrading to the release with the FDA premarket workflow changes {#fda-premarket-workflow-2026-12}
 
