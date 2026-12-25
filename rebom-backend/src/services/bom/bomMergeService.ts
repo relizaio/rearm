@@ -216,13 +216,14 @@ function inputContextOf(inputContexts: InputContext[] | null | undefined, id: st
 // Each row's document and, aligned by index, its meta (SCORE-69 ADR-2): rowMeta[i] is the meta of ids[i].
 // FDAW-510 3.4: a row's document is first rebound to the upload context inputContexts names for its
 // id (rebindToHolderContext, a no-op for an equal or absent context), before prepareMergeInput, so
-// every pass from the top-level extract on sees the merging release's root.
+// every pass from the top-level extract on sees the merging release's root. FDAW-514 3.3: the row's stored
+// document before the read-time fill goes with it, for an SPDX row's refill.
 async function findBomsForMerge(ids: string[], tldOnly: boolean, ignoreDev: boolean, keepExcludedScope: boolean, org: string, inputContexts?: InputContext[] | null): Promise<{ bomObjs: any[], rowMeta: (MergeRowMeta | undefined)[], inputCounts: InputPassCounts }> {
   logger.info(`findBomsForMerge: ${ids}`)
   const rows = await Promise.all(ids.map(async (id) => findBomObjectWithMetaById(id, org)))
   const rowMeta: (MergeRowMeta | undefined)[] = rows.map(row => row?.meta)
   let bomRecords = await Promise.all(rows.map(async (row, i) =>
-    (await rebindToHolderContext(row?.row, row?.bom, inputContextOf(inputContexts, ids[i]))).bom))
+    (await rebindToHolderContext(row?.row, row?.bom, inputContextOf(inputContexts, ids[i]), undefined, row?.stored)).bom))
   let bomObjs: any[] = []
   const inputCounts: InputPassCounts = { devExcluded: 0, excludedScopeDropped: 0, optionalExcluded: 0, credentials: 0, removed: { excluded: [], dev: [], optional: [] } }
   logger.info(`bomrecords found # ${bomRecords.length}`)

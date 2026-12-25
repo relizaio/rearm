@@ -87,6 +87,20 @@ describe('parseBomRootById: an equal context (test 1)', () => {
     });
 });
 
+describe('parseBomRootById: an SPDX row (FDAW-514 test 3)', () => {
+    it('answers rebound false with empty lists for a differing context, and neither fetches the raw copy nor parses', async () => {
+        await storeUnderA(rawUpload(), { belongsTo: 'DELIVERABLE', hash: 'sha256:' + 'a'.repeat(64), supplierName: 'First Supplier' });
+        reg.rows[0].source_format = 'SPDX';
+        reg.rows[0].source_spdx_uuid = '5130c0de-5bd0-4000-8000-000000000513';
+
+        const out = await parseBomRootById(UUID, ORG, { ...CTX_B, belongsTo: 'DELIVERABLE', hash: 'sha256:' + 'b'.repeat(64), supplierName: 'Second Supplier' } as any);
+
+        expect(out).toStrictEqual({ rebound: false, rootCanonicalPurls: [], roots: [] });
+        expect(fetchFromOci).not.toHaveBeenCalled();
+        expect(parseBom).not.toHaveBeenCalled();
+    });
+});
+
 describe('parseBomRootById: another context (test 1)', () => {
     it('answers the root candidates of the document ingest writes for that context, all nine fields', async () => {
         const raw = rawUpload();

@@ -180,6 +180,7 @@ describe('rebindToHolderContext: rows it never touches (test 4)', () => {
         const fetch = rawFetch(rawUpload());
         const cases: [any, any][] = [
             [{ ...row, meta: { ...row.meta, mod: REBOM_MERGE_MOD } }, doc],
+            // FDAW-514: an SPDX row whose supplier, belongsTo and hash equal the context's (CTX_A and CTX_B differ in name and version only)
             [{ ...row, source_format: 'SPDX' }, doc],
             [row, { ...doc, specVersion: '2.0' }]
         ];
