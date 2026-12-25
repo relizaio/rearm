@@ -11,6 +11,7 @@
         <n-alert v-else-if="failed" type="error" :show-icon="false" data-testid="artifact-scan-status-error">Scan status could not be loaded.</n-alert>
         <n-text v-else-if="supported && !status" depth="3" data-testid="artifact-scan-status-empty">No scan status was returned for this artifact</n-text>
         <template v-else-if="status">
+            <n-alert v-if="keyRefusal" type="error" :show-icon="false" data-testid="artifact-scan-status-key-refused">{{ keyRefusal }}</n-alert>
             <div data-testid="artifact-scan-status-state" :data-state="status.state">
                 <n-tag :type="line.tone" size="small" round>{{ line.label }}</n-tag>
                 <span data-testid="artifact-scan-status-state-text">{{ line.text }}</span>
@@ -59,6 +60,7 @@ import type { NotifyFn } from '@/utils/uuidCopyColumn'
 import { extractError } from '@/utils/notificationsCommon'
 import { blockerRows, canRequeueScanFanOut, candidateLine, enrichmentNote, factRows, formatInstant, stateLine, truncatedNote } from '@/utils/artifactScanStatus'
 import type { ArtifactScanStatus, BlockerRow, ScanStatusLoadResult } from '@/utils/artifactScanStatus'
+import { scanBlockedText } from '@/utils/dtrackKeyState'
 
 const props = defineProps<{
     artifactUuid: string
@@ -125,6 +127,8 @@ onBeforeUnmount(() => { currentRun++ })
 
 const line = computed(() => status.value ? stateLine(status.value) : { label: '', tone: 'default' as const, text: '' })
 const candidate = computed(() => status.value ? candidateLine(status.value) : { flag: '', rule: '' })
+// FDAW-526: the org's stored Dependency-Track key refusal, above the state line; absent on a core answer
+const keyRefusal = computed(() => scanBlockedText(status.value?.dependencyTrackKey))
 const facts = computed(() => status.value ? factRows(status.value, now.value) : [])
 const rows = computed(() => status.value ? blockerRows(status.value, now.value) : [])
 const truncated = computed(() => status.value ? truncatedNote(status.value) : null)

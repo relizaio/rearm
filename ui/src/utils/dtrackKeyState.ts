@@ -9,6 +9,19 @@ export interface DtrackKeyState {
     rejectedAt: string | null
     during: string | null
     message: string | null
+    /** FDAW-526: the same refusal worded for a release page (who fixes it and where); null when not rejected */
+    scanMessage?: string | null
+}
+
+/**
+ * FDAW-526: what a release page says about a stored refusal (the Explain scan status panel, the Scan blocked
+ * pills): the release-page sentence, else the card's, else a fixed line; null when no refusal is stored.
+ */
+export function scanBlockedText (state: DtrackKeyState | null | undefined): string | null {
+    if (state?.rejected) {
+        return state.scanMessage || state.message || 'Dependency-Track refused the organization\'s API key.'
+    }
+    return null
 }
 
 export interface DtrackCardStatus {
