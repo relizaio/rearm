@@ -10,6 +10,7 @@ import { verifySignature as runVerifySignature, VerifyInput, VerifyResult } from
 import { GraphQLError } from 'graphql';
 import { randomBytes } from 'crypto';
 import { logger } from './logger';
+import { stripStoredCredentials } from './services/bom/credentialSweepService';
 import * as TeaService from './services/tea/teaService';
 import { requireTeaCaller, TeaRequestContext } from './services/tea/teaCallerGate';
 import { internalMessage, TeaOutcome, TeaReason, teaResult, TeaResultBase } from './services/tea/teaOutcome';
@@ -170,6 +171,10 @@ const resolvers = {
 		deleteBearIntegration: withErrorHandling(async (_:any, input: { org: string }): Promise<boolean> => {
 			return IntegrationService.deleteBearIntegration(input.org);
 		}, 'deleteBearIntegration'),
+		// FDAW-472 3.4 step 1 (FDAW-498): called by the ReARM backend's credential sweep only.
+		stripStoredCredentials: withErrorHandling(async (_:any, input: { org: string, dryRun: boolean }) => {
+			return stripStoredCredentials(input.org, input.dryRun);
+		}, 'stripStoredCredentials'),
 		verifySignature: withErrorHandling(async (_:any, input: { input: VerifyInput }): Promise<VerifyResult> => {
 			return runVerifySignature(input.input);
 		}, 'verifySignature'),

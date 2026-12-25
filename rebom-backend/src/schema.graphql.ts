@@ -46,6 +46,10 @@ const typeDefs = gql`
     setBearIntegration(org: ID!, uri: String!, apiKey: String!, skipPatterns: [String]): BearIntegration
     updateBearSkipPatterns(org: ID!, skipPatterns: [String]): BearIntegration
     deleteBearIntegration(org: ID!): Boolean!
+    # FDAW-472 3.4 step 1 (FDAW-498): the credential sweep of one organization's stored copies, called by the
+    # ReARM backend's CredentialStripRepairService only. dryRun counts and writes nothing. The answer holds uuids,
+    # versions, digests and tags, never content.
+    stripStoredCredentials(org: ID!, dryRun: Boolean!): CredentialSweepResult!
     """
     Verify a detached signature against a payload using one of the
     supported wire formats (SSH | GPG). The trust store is the
@@ -411,6 +415,27 @@ const typeDefs = gql`
     bomUuid: ID
   }
 
+  # FDAW-472 3.4 step 1: one row the credential sweep changed.
+  type CredentialSweepRow {
+    bomUuid: ID!
+    serialNumber: String
+    bomVersion: String
+    newest: Boolean!
+    oldBomDigest: String
+    newBomDigest: String!
+    supersededTag: String!
+  }
+
+  # FDAW-472 3.4 step 1: the credential sweep's answer for one organization.
+  type CredentialSweepResult {
+    dryRun: Boolean!
+    examined: Int!
+    changed: Int!
+    rawUnreadable: Int!
+    rawUnreadableUuids: [ID!]!
+    rows: [CredentialSweepRow!]!
+  }
+
   type Bom {
     uuid: ID!
     createdDate: DateTime
@@ -729,7 +754,19 @@ input RebomOptions {
     # release's declared licence (releaseNode) where the upload wrote none; every other node is left
     # as the merge made it. Absent or empty: nothing is filled. Not stored. (SCORE-63)
     attachedRootIds: [ID!]
+    # Merge only (FDAW-510): for an input id whose lineage other releases of the organization hold too,
+    # the upload context this release would have sent for it (name, group, version, belongsTo, hash,
+    # purl, supplierName). When it differs from the row's stored context the input's root is
+    # re-derived for this release from the row's raw copy before any merge pass. Not stored.
+    inputContexts: [InputContext]
     bomVersion: String  # Rearm-managed version for SPDX (1, 2, 3...)
+  }
+
+  # One entry of RebomOptions.inputContexts: an input id of the merge and the merging release's upload
+  # context for it (FDAW-510).
+  input InputContext {
+    id: ID!
+    context: RebomOptions!
   }
 
   # The release a merged root describes. supplierName: the organization's name. hashes: the digest
