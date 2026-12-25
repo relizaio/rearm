@@ -103,6 +103,13 @@ const resolvers = {
 				BomService.parseBomRootById(input.id, input.org, input.context),
 			'parseBomRootById'
 		),
+		// FDAW-514 3.2: the per-artifact processed download in one holder's upload context; a missing
+		// raw copy answers RAW_BOM_UNAVAILABLE (toGraphQLError).
+		bomByIdForHolder: withErrorHandling(
+			async (_:any, input: { id: string, org: string, version?: number | null, context: any }) =>
+				BomService.findBomForHolder(input.id, input.org, input.version ?? null, input.context),
+			'bomByIdForHolder'
+		),
 		parseHbomById: withErrorHandling(
 			async (_:any, input: { id: string, org: string }) =>
 				BomService.parseHbomById(input.id, input.org),

@@ -23,6 +23,10 @@ const typeDefs = gql`
     # lists when the stored root is already that context's; error code RAW_BOM_UNAVAILABLE when the raw
     # copy it is re-derived from is missing.
     parseBomRootById(id: ID!, org: ID!, context: RebomOptions!): HolderRoot
+    # FDAW-514: the processed document of a stored upload (the latest, or version) with its root written for one
+    # holder's upload context (the same context fields as parseBomRootById); the stored document when the root is
+    # already that context's; error code RAW_BOM_UNAVAILABLE when the raw copy it is re-derived from is missing.
+    bomByIdForHolder(id: ID!, org: ID!, version: Int, context: RebomOptions!): Object
     parseHbomById(id: ID!, org: ID!): ParsedHbom
     bomDiff(fromIds: [ID], toIds: [ID], org: ID!): BomDiffResult
     parseSarifContent(sarifContent: String!): [Weakness]

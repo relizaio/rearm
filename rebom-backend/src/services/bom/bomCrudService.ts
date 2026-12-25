@@ -6,7 +6,7 @@ import { logger } from '../../logger';
 import { fetchFromOci, extractRepositoryNameFromBom, extractRepositoryNameFromSpdxOciResponse, resolveAndFetchRawBom, fetchProcessedBomWithRetry } from '../oci';
 import { parseBom, ParsedBom, ParsedBomComponent, parseHbom, ParsedHbom } from './bomComponentExtractor';
 import { repairDoubleEncodedRoot, fillRootFromRecordMeta } from './bomProcessingService';
-import { rebindToHolderContext } from './holderContextRebind';
+import { rebindToHolderContext, isSpdxRow } from './holderContextRebind';
 
 /** FDAW-513 3.2: a stored upload's root for one holder's upload context. */
 export interface HolderRoot {
@@ -28,9 +28,11 @@ export async function findBomObjectById(id: string, org: string): Promise<Object
  * findBomObjectById with the row's meta beside the document (SCORE-69 ADR-2): the merge reads a
  * row's kind (mod, rootComponentMergeMode), its recorded serial and its merge records from the meta
  * rebom stored, never from the document. `bom` is exactly what findBomObjectById returns. `row` is the
- * row itself, for the merge's holder-context rebind (FDAW-510 3.4); other callers ignore it.
+ * row itself, for the merge's holder-context rebind (FDAW-510 3.4); other callers ignore it. `stored` is the
+ * document before the read-time fill (fillRootFromRecordMeta), for the SPDX step of the rebind (FDAW-514 3.3);
+ * only the merge and findBomForHolder read it.
  */
-export async function findBomObjectWithMetaById(id: string, org: string): Promise<{ bom: any, meta: RebomOptions, row: BomRecord }> {
+export async function findBomObjectWithMetaById(id: string, org: string): Promise<{ bom: any, meta: RebomOptions, row: BomRecord, stored: any }> {
     logger.debug({ id, org }, "findBomObjectById called");
     
     // Try to find by UUID first
@@ -78,7 +80,7 @@ export async function findBomObjectWithMetaById(id: string, org: string): Promis
     // Rows stored before SCORE-30 carry no supplier or hash on their root: filled from the
     // attachment facts stored with the row, as an upload today is (ADR-4). A no-op on a row
     // that has them.
-    return { bom: fillRootFromRecordMeta(repaired, bomRecord.meta), meta: bomRecord.meta, row: bomRecord };
+    return { bom: fillRootFromRecordMeta(repaired, bomRecord.meta), meta: bomRecord.meta, row: bomRecord, stored: repaired };
 }
 
 /**
@@ -102,9 +104,13 @@ export async function parseBomById(id: string, org: string): Promise<ParsedBom> 
  * canonical purl, one per canonical purl (first seen), sorted by canonical purl, exactly as parseBomById
  * returns them; `rootCanonicalPurls` are their canonical purls in the same order.
  * RawBomUnavailableError (raw copy missing) propagates.
+ * FDAW-514 3.3: an SPDX row answers rebound false before the rebind. The SPDX refill writes only supplier,
+ * hashes and commits on the root, never a purl or the root's name, version or group, so the root
+ * candidates are the stored ones and an own-root row written for them would repeat the canonical's.
  */
 export async function parseBomRootById(id: string, org: string, context: RebomOptions): Promise<HolderRoot> {
     const { bom, row } = await findBomObjectWithMetaById(id, org);
+    if (isSpdxRow(row)) return { rebound: false, rootCanonicalPurls: [], roots: [] };
     const r = await rebindToHolderContext(row, bom, context);
     if (!r.rebound) return { rebound: false, rootCanonicalPurls: [], roots: [] };
     const roots = rootCandidatesOf(parseBom(r.bom));
@@ -144,7 +150,29 @@ export async function findBomMetasBySerialNumber(serialNumber: string, org: stri
     return BomMapper.toMetaDtoArray(bomsBySerialNumber);
 }
 
-export async function findBomBySerialNumberAndVersion(serialNumber: string, version: number, org: string, raw?: boolean): Promise<Object> {
+/**
+ * FDAW-514 3.2: the per-artifact processed download of holder `context`: the stored document of lineage `id`
+ * (the latest one when `version` is null, as findBomObjectById serves it; else that version's processed copy,
+ * as bomBySerialNumberAndVersion serves it) with its root rebound to the context by rebindToHolderContext.
+ * An equal context, or one the rebind leaves alone, returns the stored document and fetches no raw copy.
+ * RawBomUnavailableError (raw copy missing) propagates. Org scoping is that of the two reads.
+ */
+export async function findBomForHolder(id: string, org: string, version: number | null | undefined, context: RebomOptions): Promise<any> {
+    let bom: any;
+    let row: BomRecord;
+    let stored: any;
+    if (version === null || version === undefined) {
+        ({ bom, row, stored } = await findBomObjectWithMetaById(id, org));
+    } else {
+        row = await findBomRowBySerialNumberAndVersion(id, version, org);
+        bom = await fetchProcessedBomWithRetry(row);
+        stored = bom;
+    }
+    return (await rebindToHolderContext(row, bom, context, undefined, stored)).bom;
+}
+
+/** The row of version `version` of lineage `serialNumber` in `org` (BomNotFoundError when there is none). */
+export async function findBomRowBySerialNumberAndVersion(serialNumber: string, version: number, org: string): Promise<BomRecord> {
     const allBoms = await BomRepository.allBomsBySerialNumber(serialNumber, org);
     
     logger.debug({ 
@@ -175,6 +203,11 @@ export async function findBomBySerialNumberAndVersion(serialNumber: string, vers
     const bomRecord = versionedBom[0];
     
     logger.debug({ uuid: bomRecord.uuid, version, serialNumber }, "Found BOM record");
+    return bomRecord;
+}
+
+export async function findBomBySerialNumberAndVersion(serialNumber: string, version: number, org: string, raw?: boolean): Promise<Object> {
+    const bomRecord = await findBomRowBySerialNumberAndVersion(serialNumber, version, org);
     
     // Extract repository name from bom field (OASResponse)
     const storedRepositoryName = extractRepositoryNameFromBom(bomRecord);
