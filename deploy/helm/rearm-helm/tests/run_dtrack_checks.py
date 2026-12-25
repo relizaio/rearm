@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """IDT-2: runs the render checks R-1 to R-33 of the internal Dependency-Track,
-and R-34 to R-41 of the listen addresses (global.listenAddress).
+R-34 to R-41 of the listen addresses (global.listenAddress), and through
+check_keycloak_admin.py C1 to C25 of the Keycloak admin password.
 
 Usage (from the chart directory):
   python3 tests/run_dtrack_checks.py [--base REF] [--other OTHER_CHART_DIR]
@@ -31,7 +32,7 @@ import tempfile
 import yaml
 
 sys.dont_write_bytecode = True  # no __pycache__ in the chart directory
-from check_listen_address import AS_BEFORE, REF  # noqa: E402
+from check_listen_address import AS_BEFORE, KEYCLOAK_AS_BEFORE, REF  # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--base', default='origin/2026-12-internal-dependency-track')
@@ -45,7 +46,8 @@ OPT_IN_CMD = '--set ' + OPT_IN
 WARNING_WORDS = ('default admin account', 'NetworkPolicy', 'hostNetwork')
 IDENTICAL = ['templates/_dependency-track.tpl', 'templates/dependency-track.yaml',
              'templates/dependency-track-secrets.yaml', 'templates/networkpolicy.yaml', 'tests/check_dtrack.py', 'tests/normalize_render.py',
-             'tests/run_dtrack_checks.py', 'tests/check_listen_address.py', 'templates/_listen-address.tpl']
+             'tests/run_dtrack_checks.py', 'tests/check_listen_address.py', 'templates/_listen-address.tpl',
+             'tests/check_keycloak_admin.py', 'tests/keycloak_admin_value_forms.py', 'tests/fake_kube_api.py']
 
 failures = []
 
@@ -70,7 +72,13 @@ def notes(extra, chart=CHART):
     if rc != 0:
         return None, out, err
     i = out.find('\nNOTES:\n')
-    return (out[i + len('\nNOTES:\n'):] if i >= 0 else ''), out, err
+    text = out[i + len('\nNOTES:\n'):] if i >= 0 else ''
+    # The lines of the Keycloak admin password are checked by check_keycloak_admin.py; without them
+    # NOTES.txt compares with a base that has not got them.
+    text = re.sub(r'\n\nGet the Keycloak admin password \(user admin\):\n   kubectl[^\n]*\nKeycloak takes it[^\n]*\npassword than[^\n]*'
+                  r'\nmade or changed[^\n]*(\nIt was generated now:[^\n]*\n[^\n]*\n[^\n]*\nwork\.)?'
+                  r'(\nkeycloak\.secrets\.adminpassword is not set\.[^\n]*\n[^\n]*\n[^\n]*\n[^\n]*)?', '', text)
+    return text, out, err
 
 
 def script(name, argv, stdin):
@@ -189,14 +197,14 @@ else:
     # The default form, which AS_BEFORE leaves out: compared once the base has the setting.
     base_values = yaml.safe_load(open(os.path.join(base_chart, 'values.yaml')))
     if 'listenAddress' in (base_values.get('global') or {}):
-        same_as_base('R-1 default values, global.listenAddress as the charts set it: base and head identical', [], flags=[])
+        same_as_base('R-1 default values, global.listenAddress as the charts set it: base and head identical', [], flags=KEYCLOAK_AS_BEFORE)
     else:
         print('SKIP R-1 default values, global.listenAddress as the charts set it: the base has no global.listenAddress')
     # Control: two head renders without the normalizer differ only in the generated values.
     _, r1, _ = template([])
     _, r2, _ = template([])
     diff = [(a, b) for a, b in zip(r1.splitlines(), r2.splitlines()) if a != b]
-    allowed = re.compile(r'^\s+(systemSecret|token|checksum/rebom-tea-caller):')
+    allowed = re.compile(r'^\s+(systemSecret|token|checksum/rebom-tea-caller|ADMIN_PASSWORD):')
     odd = [a for a, b in diff if not allowed.match(a)]
     keys = sorted({a.strip().split(':')[0] for a, b in diff})
     result('R-1 control: two head renders differ only in %s (%d lines)' % (keys, len(diff)),
@@ -693,8 +701,9 @@ section = m.group(1) if m else ''
 lacks = [w for w in ('global.listenAddress', 'podIP', '`any`', 'port-forward', 'LISTEN_HOST', '--reuse-values',
                      '`--reset-then-reuse-values` (Helm 3.14 or later)', LIST) if w not in section]
 result('R-40 README section "Listen addresses"', not lacks, 'missing: %s' % lacks if lacks else '')
-lines = [ln[:80] for ln in readme.replace(section, '').splitlines() if 'Upgrading' in ln and '--reuse-values' in ln]
-result('R-40 no other "Upgrading" point of the README names --reuse-values', bool(section) and not lines, str(lines) if lines else '')
+lines = [ln[:80] for ln in readme.replace(section, '').splitlines() if 'Upgrading' in ln and '--reuse-values' in ln
+         and 'see "Listen addresses"' not in ln]
+result('R-40 no other "Upgrading" point of the README names --reuse-values without a reference to it', bool(section) and not lines, str(lines) if lines else '')
 text = open(os.path.join(CHART, 'values.yaml')).read()
 i = text.find('\nglobal:\n')
 comment = text[i:text.find('\n  listenAddress: podIP', i)]
@@ -730,6 +739,15 @@ if ui:
 rc, msg = script('check_listen_address.py', ['podIP'], yaml.safe_dump_all(docs))
 result('R-41 control: an unknown container and an unknown workload fail by name',
        rc != 0 and 'rel-ui, container added-later' in msg and 'rel-new, container c' in msg and len(msg.splitlines()) == 2, msg if rc == 0 else '')
+
+# ---------------------------------------------------------------- C1 to C25
+p = subprocess.run([sys.executable, os.path.join(TESTS, 'check_keycloak_admin.py')] + (['--base', base_chart] if base_chart else []),
+                   capture_output=True, text=True, cwd=CHART)
+lines = [ln for ln in p.stdout.splitlines() if ln.startswith(('PASS ', 'FAIL ', 'SKIP '))]
+print('\n'.join(lines))
+failures += [ln[len('FAIL '):] for ln in lines if ln.startswith('FAIL ')]
+result('C1 to C25 ran to the end', p.returncode == (1 if any(ln.startswith('FAIL ') for ln in lines) else 0) and len(lines) > 60,
+       p.stderr.strip()[-300:])
 
 # ---------------------------------------------------------------- R-8
 changed = subprocess.run(['git', 'diff', '--name-only', args.base, '--', '.'], cwd=git_top, capture_output=True,

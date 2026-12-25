@@ -168,24 +168,31 @@ Unless you are deploying on the chart's default host, set the login URIs next - 
 Time it takes: 2 minutes.
 Applies to: every installation.
 
-ReARM delegates user management to Keycloak, whose admin console is served at your ReARM URI with the `/kauth/` suffix. Reliza ships `admin / admin` so that a first evaluation works out of the box.
+ReARM delegates user management to Keycloak, whose admin console is served at your ReARM URI with the `/kauth/` suffix. The admin user is `admin`.
 
-Keep those defaults only where nothing else can reach the deployment - a localhost evaluation on your own machine. Anywhere else, change them: the console is reachable wherever the deployment is, and whoever reaches it controls the identity provider that guards every ReARM account.
+**Helm**: a new installation generates a random admin password, unless you set `keycloak.secrets.adminpassword` in your values file (as a string: put a password of digits in quotes). Read it from the Secret `<release>-keycloak`:
 
-Set them before the first start. They are bootstrapped once, so editing the configuration afterwards has no effect:
+```bash
+kubectl get secret --namespace rearm rearm-keycloak -o jsonpath="{.data.ADMIN_PASSWORD}" | base64 --decode; echo
+```
 
-- **Compose**: `KEYCLOAK_ADMIN_USER` and `KEYCLOAK_ADMIN_PASSWORD` in `.env`
-- **Helm**: `keycloak.secrets.adminpassword` in your values file
+An installation made with an earlier chart version keeps the password it has. The upgrade does not replace an old default password. If you never set a password and never changed it in the console, change it in the console now, as described below. After that the Secret still holds the old password, and a Keycloak database made anew would start with it: set `keycloak.secrets.adminpassword` to the new password, or use `sealed` or `none`.
 
-If the deployment is already running, change the password from the console instead: log in, and in the `master` realm go to `Users` -> `admin` -> `Credentials` -> `Reset password`.
+`helm upgrade` with access to the cluster changes neither the Secret nor Keycloak of such an installation; a password you set in your values is written into the Secret as before. The Secret does get a new value, while Keycloak keeps its password, in these cases: the chart is rendered without access to the cluster (next paragraph); the Secret was deleted or lost its key before the upgrade; Keycloak was switched off with `keycloak.enabled: false` and on again; the release was uninstalled and installed again. The chart README lists every case in which the Secret and Keycloak differ, under "Keycloak admin password".
+
+If you deploy by rendering the chart without access to the cluster (`helm template`, Argo CD, ReARM CD in its Argo CD modes), the chart cannot read the Secret and renders a new password every time. On a new installation set `keycloak.secrets.adminpassword`, or use `sealed` or `none`, before the first deployment. On an existing installation do it before you upgrade: if Keycloak still has the default password, first change it in the console, then set the value to the new one; otherwise set the value to the password Keycloak has. If you do not, the Secret shows a new value after every render, while Keycloak keeps its password. A random password in the Secret does not mean that Keycloak has it: until it is changed in the console, the old password stays valid.
+
+**Docker Compose** keeps the default `admin / admin` until you set `KEYCLOAK_ADMIN_USER` and `KEYCLOAK_ADMIN_PASSWORD` in `.env`. Keep the default only where nothing else can reach the deployment - a localhost evaluation on your own machine. Anywhere else, set them: the console is reachable wherever the deployment is, and whoever reaches it controls the identity provider that guards every ReARM account.
+
+The password is taken once, when Keycloak first starts on an empty database: set it before the first start, editing the configuration afterwards has no effect. If the deployment is already running, change the password from the console instead: log in, and in the `master` realm go to `Users` -> `admin` -> `Credentials` -> `Reset password`.
 
 ### Rotating after the first login
 
-Whatever you configure above is bootstrap material, and it stays readable where you put it - in `.env` on the compose host, or in your values file and the Kubernetes Secret the chart renders from it, which is base64-encoded rather than encrypted. Anyone with the file, the repository it is committed to, or read access to Secrets in the namespace can recover it, and `docker inspect` will show it on a compose host.
+Whatever you configure above is bootstrap material, and it stays readable where you put it - in `.env` on the compose host, or in your values file and the Kubernetes Secret the chart renders from it, which is base64-encoded rather than encrypted. A generated password is readable in that Secret in the same way. Anyone with the file, the repository it is committed to, or read access to Secrets in the namespace can recover it, and `docker inspect` will show it on a compose host.
 
 So for anything beyond a localhost evaluation we strongly recommend logging in once and rotating the password from the console, in the `master` realm: `Users` -> `admin` -> `Credentials` -> `Reset password`. That leaves the live credential somewhere the configuration never recorded it. Nothing enforces this, so it is worth doing while the installation is still fresh in mind.
 
-If you would rather not hold the bootstrap value in plain text at all, the Helm chart can take it as a SealedSecret instead - set `keycloak.create_secret_in_chart` to `sealed` and supply kubeseal ciphertext, or to `none` and provision the Secret yourself.
+If you would rather not hold the bootstrap value in plain text at all, the Helm chart can take it as a SealedSecret instead - set `keycloak.create_secret_in_chart` to `sealed` and supply kubeseal ciphertext, or to `none` and provision the Secret yourself. With `sealed` the value is the kubeseal ciphertext; without it Keycloak of a new installation does not start.
 
 ## Configuring Login URIs
 Time it takes: 2 minutes.

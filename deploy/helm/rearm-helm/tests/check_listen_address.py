@@ -32,8 +32,10 @@ import sys
 import yaml
 
 # Renders with these flags listen as a chart version without global.listenAddress does. A comparison with the base
-# branch gives them to both renders, the base and the head.
-AS_BEFORE = ['--set', 'global.listenAddress=any', '--set-json', 'postgresql.primary.extraEnvVars=[]']
+# branch gives them to both renders, the base and the head. The Keycloak admin password, which is random when it is not
+# set, is the same fixed value in both.
+KEYCLOAK_AS_BEFORE = ['--set', 'keycloak.secrets.adminpassword=as-before']
+AS_BEFORE = ['--set', 'global.listenAddress=any', '--set-json', 'postgresql.primary.extraEnvVars=[]'] + KEYCLOAK_AS_BEFORE
 
 REF = '$(REARM_POD_IP)'
 POD_IP = {'name': 'REARM_POD_IP', 'valueFrom': {'fieldRef': {'fieldPath': 'status.podIP'}}}

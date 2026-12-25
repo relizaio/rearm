@@ -245,6 +245,43 @@ The key does not change the UI, the bundled registry, the internal Dependency-Tr
 
 Render check: `helm template rearm . -n rearm | python3 tests/check_listen_address.py podIP` (or `any` with `--set global.listenAddress=any`).
 
+## Keycloak admin password
+
+The admin user of Keycloak is `admin`. With `keycloak.create_secret_in_chart: regular` (the default) and `keycloak.secrets.adminpassword` not set, a new installation gets a random password of 32 characters in the Secret `<release>-keycloak`, key `ADMIN_PASSWORD`. The install notes print the command that reads it:
+
+```bash
+kubectl get secret --namespace <namespace> <release>-keycloak -o jsonpath="{.data.ADMIN_PASSWORD}" | base64 --decode; echo
+```
+
+Keycloak takes the password when it first starts on an empty database, and not again.
+
+**Setting it.** `keycloak.secrets.adminpassword` must be a string. Write a password that consists of digits, or one that reads `true`, `false`, `yes` or `no`, in quotes (`adminpassword: "12345678"`), or give it with `--set-string`. Helm reads such a value without quotes as a number or a boolean and changes its form, so the chart stops the render with a message. An empty value counts as not set.
+
+**Upgrading.** `helm upgrade` with access to the cluster keeps the password the Secret holds: the chart reads the Secret and renders its value again. This is so for an installation made by an earlier chart version, whatever password it has, and with `-f`, `--reuse-values`, `--reset-values` and `--reset-then-reuse-values` (whether `--reuse-values` is possible at all: see "Listen addresses"). A value you set is written into the Secret as before, whatever the Secret holds; with `--reuse-values` on a release made by an earlier chart version, that version's default password counts as a value you set (case 10 below). Keycloak does not take a value after its first start.
+
+The upgrade does not replace an old default password. If you never set a password and never changed it in the console, change it in the console now: log in as `admin`, and in the `master` realm go to `Users` -> `admin` -> `Credentials` -> `Reset password`. The Secret still holds the old password after that, and a Keycloak database made anew would start with it: set `keycloak.secrets.adminpassword` to the new password, or use `sealed` or `none`.
+
+**Rendering without cluster access.** `helm template`, Argo CD, ReARM CD in its Argo CD modes and other tools that render and then apply cannot read the Secret. With the value not set they render a new password every time, and the Secret then shows a password Keycloak does not have. With such a tool set `keycloak.secrets.adminpassword`, or use `sealed` or `none`: on a new installation before the first deployment, on an existing installation before the upgrade. If the existing installation still has the default password, first change it in the console, then set the value to the new one; otherwise set it to the password Keycloak has. A random password in the Secret does not mean that Keycloak has it: until it is changed in the console, the old password stays valid. `helm upgrade --dry-run` and diff tools show a new password for the same reason; `--dry-run=server` (Helm 3.13 or later) shows the real result.
+
+**Uninstalling.** A Secret with a generated password carries `helm.sh/resource-policy: keep` and survives `helm uninstall`, as the Keycloak database volume does; a later install of the same release name in the same namespace takes it over. Helm 4.0.0 alone cannot take over an object that was kept and stops with `metadata.managedFields must be nil`: use another version, or add `--server-side=false`. Delete it by hand, with the volume, for a clean start. To move such a release to `sealed`, delete the Secret first.
+
+**When the Secret does not show the password Keycloak has.** Keycloak keeps the password of its first start, so the two differ after each of these:
+
+1. The password was changed in the Keycloak admin console.
+2. `keycloak.secrets.adminpassword` was set or changed after Keycloak's first start; with `sealed`, a newly sealed password was given.
+3. The Secret was edited by hand.
+4. The chart is rendered without access to the cluster and the value is not set (see above).
+5. The Secret was deleted, or lost its key, and the next upgrade generated a new password. The install notes of that upgrade say "It was generated now".
+6. Keycloak was switched off with `keycloak.enabled: false` and on again. Switching it off removes a Secret that has no keep policy, which is every Secret made by an earlier chart version; the database volume stays.
+7. The release was uninstalled and installed again while the Keycloak database volume stayed and the Secret did not. A Secret made by an earlier chart version is removed with its release.
+8. An older chart version was deployed in between with `helm upgrade`. It writes its own default password into the Secret and removes the keep policy, and the newer chart then keeps that value. Read the password before you go to an older chart version, or set it.
+9. `helm rollback` brought back the Secret of an earlier revision.
+10. `--reuse-values` was used on a release made by an earlier chart version after its Secret was deleted or edited. Helm then gives the chart that version's default password as a set value.
+
+In each case Keycloak works with the password it has: use that one, change it in the console if it is still a default, and set `keycloak.secrets.adminpassword` to it if the Secret should show it again. If it is lost, recover the admin account as the Keycloak documentation describes ("Bootstrapping and recovering an admin account").
+
+**sealed and none.** With `sealed`, `keycloak.secrets.adminpassword` is the kubeseal ciphertext of the password. Without it the SealedSecret cannot be unsealed: a Secret that exists stays as it is, a new installation gets none and Keycloak does not start, and the install notes say what is missing. `none` reads neither value.
+
 ## NODE_ENV of the rebom pod
 
 The rebom container runs with `NODE_ENV` from `rebom.backend.nodeEnv`, which is `production` by default.
