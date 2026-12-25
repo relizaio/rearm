@@ -51,7 +51,7 @@ describe('Upgrading to the FDA premarket workflow release (FDAW-335)', () => {
             'External (TEA) keys are unchanged: a left-out list still removes their grants.',
             'must be the organization', '.scope: required', 'permissionType', 'UNCONTROLLED_RISK_CONFLICT', 'PERSON_DECISION_REQUIRED',
             'JUSTIFICATION_REQUIRED', 'CHANGE_DRAFT_REASON', 'CHANGE_DRAFT_DOCUMENTATION_LEVEL', 'CLASSIFICATION',
-            'METHODS_STATEMENT', 'OVERLAY_SNAPSHOT', 'SAFETY_VIEW', 'SAFETY_IMPACT_REPORT',
+            'METHODS_STATEMENT', 'OVERLAY_SNAPSHOT', 'SAFETY_VIEW', 'SAFETY_IMPACT_REPORT', 'MANUFACTURER_SAFETY_CLASS',
             'The invitation was saved, but the email to the invitee could not be confirmed as sent.',
             'A residual risk conclusion or update plan cannot be recorded on an organization-wide or resource group assessment',
             'An uncontrolled residual risk needs an out-of-cycle update.',
@@ -186,5 +186,20 @@ describe('Upgrading to the FDA premarket workflow release (FDAW-335)', () => {
         for (const w of ['This release removes a user name or password', 'until a later release',
             'can block Finalize at the support check', 'upload the SBOM with the login already removed']) expect(known, w).toContain(w)
         expect(item('**Other changes you may notice.**')).toContain(known.trimEnd().split('\n')[0])
+    })
+})
+
+describe('Upgrading to the release with the Safety impact report (FDAW-493)', () => {
+    const SIR = '### Upgrading to the release with the Safety impact report {#safety-impact-report-2026-12}'
+    const at = page.indexOf(SIR)
+    const after = page.slice(at + SIR.length)
+    const end = after.search(/^### /m)
+    const sir = at < 0 ? '' : SIR + (end < 0 ? after : after.slice(0, end))
+
+    it('FDAW-493: the Safety impact report subsection names no migration claim for its release', () => {
+        expect(at).toBeGreaterThan(-1)
+        expect(sir).not.toContain('There are no steps to take by hand and no database migration')
+        expect(sir).toContain('of its own')
+        expect(sir).toContain('](#fda-premarket-workflow-2026-12)')
     })
 })

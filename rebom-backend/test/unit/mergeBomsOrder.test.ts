@@ -16,11 +16,29 @@ const mergeInputs = vi.hoisted(() => ({ objs: [] as any[] }));
 const steps = vi.hoisted(() => ({ names: [] as string[] }));
 // SCORE-69 T-2: the row meta findBomObjectWithMetaById serves beside each document, by id.
 const rowMeta = vi.hoisted(() => ({ byId: {} as Record<string, any> }));
+// FDAW-510 test 7: per input, the holder-context rebind and the first per-input pass, in call order.
+const inputSteps = vi.hoisted(() => ({ calls: [] as { name: string, bom: any, context?: any }[] }));
 
 vi.mock('../../src/services/bom/bomCrudService', () => ({
     findBomObjectById: (...a: any[]) => findBomObjectById.apply(null, a as any),
-    findBomObjectWithMetaById: async (id: string, org: string) => ({ bom: await findBomObjectById(id, org), meta: rowMeta.byId[id] })
+    findBomObjectWithMetaById: async (id: string, org: string) => ({ bom: await findBomObjectById(id, org), meta: rowMeta.byId[id], row: { uuid: id, meta: rowMeta.byId[id] } })
 }));
+// FDAW-510 test 7: a context marks the document it hands on, so the test sees which copy the passes get.
+vi.mock('../../src/services/bom/holderContextRebind', async (importOriginal) => {
+    const actual: any = await importOriginal();
+    return {
+        ...actual,
+        rebindToHolderContext: async (row: any, doc: any, context: any) => {
+            if (!context) {
+                inputSteps.calls.push({ name: 'rebindToHolderContext', bom: doc });
+                return actual.rebindToHolderContext(row, doc, context);
+            }
+            const bom = { ...doc, metadata: { ...doc.metadata, component: { ...doc.metadata.component, name: context.name } } };
+            inputSteps.calls.push({ name: 'rebindToHolderContext', bom, context });
+            return { bom, rebound: true };
+        }
+    };
+});
 vi.mock('../../src/utils', async (importOriginal) => {
     const actual: any = await importOriginal();
     return {
@@ -82,6 +100,11 @@ vi.mock('../../src/services/bom/bomProcessingService', async (importOriginal) =>
         extractFileFilteredBom: recorded('extractFileFilteredBom'),
         dropDanglingRefs: recorded('dropDanglingRefs'),
         declareUnknownCompositions: recorded('declareUnknownCompositions'),
+        // FDAW-510 test 7: the first per-input pass of prepareMergeInput, with the document it is handed.
+        dropExcludedAndDevComponents: (bom: any, opts: any) => {
+            inputSteps.calls.push({ name: 'dropExcludedAndDevComponents', bom });
+            return actual.dropExcludedAndDevComponents(bom, opts);
+        },
         settleLicenseFolds: stepped('settleLicenseFolds'),
         recordListedLicenseDrops: stepped('recordListedLicenseDrops')
     };
@@ -173,6 +196,7 @@ function serveInputsAndMergeBomsOutput() {
     steps.names.length = 0;
     mergeInputs.objs = [];
     rowMeta.byId = {};
+    inputSteps.calls.length = 0;
 }
 
 describe('mergeBoms: bom-ref de-dup before the file filter', () => {
@@ -219,6 +243,33 @@ describe('mergeBoms: bom-ref de-dup before the file filter', () => {
  * with the switch) and dropDanglingRefs, each on what the one before returned. SCORE-15 (ADR-5)
  * runs declareUnknownCompositions after dropDanglingRefs, last.
  */
+/** FDAW-510 test 7: the holder-context rebind runs in findBomsForMerge, on each row, before prepareMergeInput. */
+describe('mergeBoms: the holder-context rebind before the per-input passes', () => {
+    beforeEach(serveInputsAndMergeBomsOutput);
+
+    it('rebinds each input before its first pass, and the passes get the rebound document', async () => {
+        const context = { name: 'two-for-this-release', group: 'Example', version: '1.0.0', belongsTo: 'RELEASE' };
+
+        await mergeBoms(['one', 'two'], options({ inputContexts: [{ id: 'two', context }, { id: 'two', context: { ...context, name: 'second entry' } }] }), 'org');
+
+        const names = inputSteps.calls.map(c => c.name);
+        expect(names).toStrictEqual(['rebindToHolderContext', 'rebindToHolderContext', 'dropExcludedAndDevComponents', 'dropExcludedAndDevComponents']);
+        expect(inputSteps.calls[0].context).toBeUndefined();
+        expect(inputSteps.calls[1].context).toStrictEqual(context);
+        expect(inputSteps.calls[2].bom).toBe(inputSteps.calls[0].bom);
+        expect(inputSteps.calls[3].bom).toBe(inputSteps.calls[1].bom);
+        expect(inputSteps.calls[3].bom.metadata.component.name).toBe('two-for-this-release');
+        expect(mergeInputs.objs.map((o: any) => o.metadata.component.name)).toStrictEqual(['one', 'two-for-this-release']);
+    });
+
+    it('hands every input on unchanged without inputContexts', async () => {
+        await mergeBoms(['one', 'two'], options(), 'org');
+
+        expect(inputSteps.calls.filter(c => c.name === 'rebindToHolderContext').map(c => c.context)).toStrictEqual([undefined, undefined]);
+        expect(mergeInputs.objs.map((o: any) => o.metadata.component.name)).toStrictEqual(['one', 'two']);
+    });
+});
+
 describe('mergeBoms: pass order', () => {
     beforeEach(serveInputsAndMergeBomsOutput);
 

@@ -374,8 +374,10 @@ describe('stripPurlCredentials (FDAW-6 T3, review F-12, F-13)', () => {
         // the last @ of the authority
         expect(stripPurlQualifierCredentials('pkg:generic/x@1?download_url=https%3A%2F%2Fu%3Ap%40ss%40h%2Fx'))
             .toBe('pkg:generic/x@1?download_url=https%3A%2F%2Fh%2Fx');
-        // negatives: a login without a password in ssh, a qualifier that is not a URL qualifier, no qualifier at all
-        for (const purl of ['pkg:generic/x@1?vcs_url=git+ssh://git@github.com/o/r.git', 'pkg:generic/x@1?other=https://u:p@h/x', 'pkg:npm/a@1.0.0', 'pkg:generic/x@1?download_url=file:///x']) {
+        // FDAW-512 test 2b (F-2): a scheme-URL login in a qualifier that is not a URL qualifier is removed now
+        expect(stripPurlQualifierCredentials('pkg:generic/x@1?other=https://u:p@h/x')).toBe('pkg:generic/x@1?other=https://h/x');
+        // negatives: a login without a password in ssh, a login without a scheme outside the URL qualifiers, no qualifier at all
+        for (const purl of ['pkg:generic/x@1?vcs_url=git+ssh://git@github.com/o/r.git', 'pkg:generic/x@1?other=u:s3cretA@h/x', 'pkg:npm/a@1.0.0', 'pkg:generic/x@1?download_url=file:///x']) {
             expect(stripPurlQualifierCredentials(purl)).toBe(purl);
         }
     });
@@ -393,6 +395,23 @@ describe('stripPurlCredentials (FDAW-6 T3, review F-12, F-13)', () => {
         expect(r.bom.components[0]).toMatchObject({ purl: next, 'bom-ref': next });
         expect(r.bom.dependencies).toStrictEqual([{ ref: 'root', dependsOn: [next] }, { ref: next, dependsOn: [] }]);
         expect(bom.components[0].purl).toBe(old);
+    });
+
+    it('renames a pkg: bom-ref whose login sits in a qualifier outside the three, everywhere it is named (FDAW-512 test 4)', () => {
+        const old = 'pkg:generic/x@1?foo=https://u:s3cretE@h/y';
+        const next = 'pkg:generic/x@1?foo=https://h/y';
+        const bom = {
+            metadata: { component: { name: 'root', 'bom-ref': 'root' } },
+            components: [{ name: 'x', version: '1', purl: old, 'bom-ref': old }],
+            dependencies: [{ ref: 'root', dependsOn: [old] }, { ref: old, dependsOn: [] }],
+            vulnerabilities: [{ id: 'CVE-1', affects: [{ ref: old }] }]
+        };
+        const r = stripPurlCredentials(bom);
+        expect(r.credentials).toBe(1);
+        expect(r.bom.components[0]).toMatchObject({ purl: next, 'bom-ref': next });
+        expect(r.bom.dependencies).toStrictEqual([{ ref: 'root', dependsOn: [next] }, { ref: next, dependsOn: [] }]);
+        expect(r.bom.vulnerabilities[0].affects).toStrictEqual([{ ref: next }]);
+        expect(JSON.stringify(r.bom)).not.toContain('s3cret');
     });
 
     it('edits the root and a purl-shaped bom-ref that differs from the purl, and returns the input when nothing matches', () => {
