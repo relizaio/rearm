@@ -1,4 +1,7 @@
 import { logger } from '../../logger';
+import { CREDENTIAL_URL_PATTERN, credentialUserinfo, stripUrlCredentials, stripPurlQualifierCredentials } from './urlCredentials';
+// FDAW-472 B: the S10 functions live in urlCredentials.ts; re-exported so every caller keeps its import
+export { CREDENTIAL_URL_PATTERN, stripUrlCredentials, stripPurlQualifierCredentials } from './urlCredentials';
 import { RebomOptions, RootComponentMergeMode, HIERARCHICHAL, BomStructure, normalizeBomStructure, EnrichmentStatus, BomRecord, MissingSbomComponent, BomHash, ReleaseNodeFacts, ArtifactBelongsTo, normalizeArtifactBelongsTo, RemovedComponent, RemovedNames, RemovedComponentList } from '../../types';
 export type { RemovedComponent, RemovedNames } from '../../types';
 import { BomValidationError, BomStorageError, OciStorageError, BomConversionError } from '../../types/errors';
@@ -1056,7 +1059,8 @@ export function placeholderBomObjects(list: MissingSbomComponent[] | null | unde
     const component: any = { type: missing.type, name: missing.name, version: missing.version }
     if (missing.group) component.group = missing.group
     if (missing.supplierName) component.supplier = { name: missing.supplierName }
-    if (missing.purl) component.purl = missing.purl
+    // FDAW-472 3.3.2: the placeholder purl through S10, as every input's
+    if (missing.purl) component.purl = stripPurlQualifierCredentials(missing.purl)
     const hashes = cycloneDxHashes(missing.hashes)
     if (hashes.length) component.hashes = hashes
     const licenses = declaredLicenses(missing.licenseExpression, missing.licenseUrl)
@@ -2234,58 +2238,11 @@ export const LOCAL_PATH_PROPERTY_NAMES: ReadonlySet<string> = new Set([
  */
 export const ADDRESS_PATTERN = /(?:^|(?<=[\s<(\["',;:]))[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}(?=$|[\s>)\]"',;.])/
 
-/**
- * S10: a URL token, a scheme, `://` and the authority up to the first `/`, `?`, `#` or whitespace.
- * Bounded on the left by any character that cannot be part of a scheme, so it is found at the start
- * of a value, inside free text and after `=` (FDAW-6 departure: wider than ADDRESS_PATTERN's bound).
- * Group 1 is the scheme, group 2 the authority. Single character classes only: linear on any input.
- */
-export const CREDENTIAL_URL_PATTERN = /(?<![A-Za-z0-9+.-])([A-Za-z][A-Za-z0-9+.-]*):\/\/([^\/?#\s]*)/
-
-/**
- * FDAW-472 3.1: the schemes in which a user name alone (no `:`, no raw `@`) is kept, because SSH
- * authenticates by key and the name is a fixed account name. In every other scheme any userinfo is a
- * credential. MUST stay in sync with SSH_SCHEMES in ReARM's UrlCredentials.java.
- */
-const SSH_SCHEMES = new Set(['ssh', 'git+ssh', 'ssh+git', 'sftp', 'scp', 'svn+ssh'])
-
-/** The three URL-valued purl qualifiers the purl specification defines. */
-const URL_PURL_QUALIFIERS = new Set(['repository_url', 'download_url', 'vcs_url'])
 
 /** The properties named SrcFile whose value is an absolute local path are removed (S7). */
 const SRC_FILE_PROPERTY = 'SrcFile'
 const ABSOLUTE_LOCAL_PATH = /^(?:\/|~\/|\\\\|[A-Za-z]:\\)/
 
-/**
- * The userinfo of an authority (everything before its last `@`, RFC 3986) when it is a credential:
- * a userinfo with a password (`user:pass`), any userinfo in a scheme outside SSH_SCHEMES (FDAW-472 3.1), or a userinfo that itself
- * carries a raw `@` in any scheme (malformed: RFC 3986 encodes it, so a hand-written `u:p@ss@host` or
- * `git@token@host` is read as hiding a secret). Undefined otherwise.
- */
-function credentialUserinfo(scheme: string, authority: string): string | undefined {
-  const at = authority.lastIndexOf('@')
-  if (at <= 0) return undefined
-  const userinfo = authority.slice(0, at)
-  if (userinfo.includes(':') || userinfo.includes('@') || !SSH_SCHEMES.has(scheme.toLowerCase())) return userinfo
-  return undefined
-}
-
-/**
- * Every URL token of a string with its credential userinfo removed (S10). Returns the string itself
- * when no token carries a credential.
- */
-export function stripUrlCredentials(value: string): string {
-  if (typeof value !== 'string' || !value.includes('://')) return value
-  const pattern = new RegExp(CREDENTIAL_URL_PATTERN.source, 'g')
-  let changed = false
-  const out = value.replace(pattern, (whole: string, scheme: string, authority: string) => {
-    const userinfo = credentialUserinfo(scheme, authority)
-    if (userinfo === undefined) return whole
-    changed = true
-    return `${scheme}://${authority.slice(userinfo.length + 1)}`
-  })
-  return changed ? out : value
-}
 
 /** True when a string carries a URL with a credential userinfo (the test T8 runs on the output). */
 export function carriesUrlCredential(value: unknown): boolean {
@@ -2605,92 +2562,6 @@ export function stripPersonalDataAndLocalPaths(bom: any, rules: StripRules = { p
   return { bom: out ?? bom, personalData: counts.personalData, localPaths: counts.localPaths, credentials: counts.credentials }
 }
 
-/**
- * S10 on one purl-shaped string (FDAW-6 review F-12, widened by FDAW-512 3.1): the name is kept, but the
- * rule now covers every part of the value, in five steps: (1) split at the first `#` into the head and the
- * subpath (`#` included), and the head at its first `?` into the base and the query; (2) the base through
- * stripUrlCredentials; (3) the query split on `&`, each pair first, for a `repository_url`, `download_url`
- * or `vcs_url` key, by string surgery on its encoded value (decoded with decodeURIComponent, a `+` staying
- * a `+`, for the test; when it carries a credential userinfo, the userinfo's bytes, from after `://` (raw
- * or `%3A%2F%2F`) up to and including the last `@` (raw or `%40`) before the authority ends, are cut from
- * the encoded value), then every pair through stripUrlCredentials; (4) the subpath through
- * stripUrlCredentials; (5) the parts joined again. Each qualifier is read on its own, so a URL never runs
- * across the `&` between two qualifiers. Every other byte is kept; the string itself when nothing changed.
- * MUST stay in sync with stripPurl in ReARM's UrlCredentials.java.
- */
-export function stripPurlQualifierCredentials(purl: string): string {
-  if (typeof purl !== 'string') return purl
-  const hashAt = purl.indexOf('#')
-  const head = hashAt < 0 ? purl : purl.slice(0, hashAt)
-  const subpath = hashAt < 0 ? '' : purl.slice(hashAt)
-  const queryAt = head.indexOf('?')
-  const base = queryAt < 0 ? head : head.slice(0, queryAt)
-  const strippedBase = stripUrlCredentials(base)
-  const strippedSubpath = stripUrlCredentials(subpath)
-  let changed = strippedBase !== base || strippedSubpath !== subpath
-  if (queryAt < 0) return changed ? `${strippedBase}${strippedSubpath}` : purl
-  const pairs = head.slice(queryAt + 1).split('&')
-  const edited = pairs.map((pair) => {
-    const next = stripUrlCredentials(stripQualifierPair(pair))
-    if (next !== pair) changed = true
-    return next
-  })
-  if (!changed) return purl
-  return `${strippedBase}?${edited.join('&')}${strippedSubpath}`
-}
-
-/**
- * One `key=value` pair of a purl with the credential of a `repository_url`, `download_url` or `vcs_url`
- * value cut (step 3 of stripPurlQualifierCredentials); the pair itself otherwise. MUST stay in sync with
- * stripQualifier in ReARM's UrlCredentials.java.
- */
-function stripQualifierPair(pair: string): string {
-  const eq = pair.indexOf('=')
-  if (eq < 0) return pair
-  const key = pair.slice(0, eq)
-  if (!URL_PURL_QUALIFIERS.has(key.toLowerCase())) return pair
-  const encoded = pair.slice(eq + 1)
-  let decoded: string
-  try { decoded = decodeURIComponent(encoded) } catch { decoded = encoded }
-  const m = new RegExp(`^${CREDENTIAL_URL_PATTERN.source}`).exec(decoded)
-  if (!m) return stripSchemelessQualifier(key, encoded, decoded, pair)
-  if (credentialUserinfo(m[1], m[2]) === undefined) return pair
-  const sep = /:\/\/|%3A%2F%2F/i.exec(encoded)
-  if (!sep) return pair
-  const authStart = sep.index + sep[0].length
-  const endMatch = /\/|%2F|\?|%3F|#|%23/i.exec(encoded.slice(authStart))
-  const authEnd = endMatch ? authStart + endMatch.index : encoded.length
-  const authority = encoded.slice(authStart, authEnd)
-  let cut = -1
-  for (const m2 of authority.matchAll(/@|%40/gi)) cut = m2.index! + m2[0].length
-  if (cut < 0) return pair
-  return `${key}=${encoded.slice(0, authStart)}${encoded.slice(authStart + cut)}`
-}
-
-/**
- * FDAW-472 3.1 (FDAW-471): a qualifier value with no scheme, such as `user:pw@ghcr.io/ns` (the purl
- * specification writes an oci registry that way). Its authority is the decoded value up to the first
- * `/`, `?` or `#`; when that holds an `@` after a non-empty userinfo, the encoded value is cut from its
- * start up to and including the last `@` (raw or `%40`) inside the encoded authority. Kept: the scp form
- * of a `vcs_url` (`git@github.com:org/repo`: a user name with no `:` and no `@`, and a host part holding
- * a `:`). Only for qualifier values, never for free text, where a scheme-less `a:b@c` reads as an
- * e-mail address. MUST stay in sync with stripSchemelessQualifier in ReARM's UrlCredentials.java.
- */
-function stripSchemelessQualifier(key: string, encoded: string, decoded: string, pair: string): string {
-  const endAt = decoded.search(/[\/?#]/)
-  const authority = endAt < 0 ? decoded : decoded.slice(0, endAt)
-  const at = authority.lastIndexOf('@')
-  if (at <= 0) return pair
-  const user = authority.slice(0, at)
-  const host = authority.slice(at + 1)
-  if (key.toLowerCase() === 'vcs_url' && !user.includes(':') && !user.includes('@') && host.includes(':')) return pair
-  const endMatch = /\/|%2F|\?|%3F|#|%23/i.exec(encoded)
-  const encodedEnd = endMatch ? endMatch.index : encoded.length
-  let cut = -1
-  for (const m of encoded.slice(0, encodedEnd).matchAll(/@|%40/gi)) cut = m.index! + m[0].length
-  if (cut < 0) return pair
-  return `${key}=${encoded.slice(cut)}`
-}
 
 export type PurlCredentialResult = {
   bom: any,

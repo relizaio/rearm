@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs';
+import { stripPurlQualifierCredentials } from './urlCredentials';
 
 /** The license cell: each entry's license.id, else license.name, else its expression, else a bare string; joined '; '. */
 export function licenseCellOf(licenses: any): string {
@@ -98,7 +99,8 @@ export function tableRowsOf(bom: any): TableRow[] {
  */
 export function holderLabelOf(holder: any): string {
   if (!isObject(holder)) return '(unnamed)';
-  if (nonEmptyString(holder.purl)) return holder.purl;
+  // FDAW-472 3.3.2: a purl label through S10
+  if (nonEmptyString(holder.purl)) return stripPurlQualifierCredentials(holder.purl);
   if (nonEmptyString(holder.name)) {
     return nonEmptyString(holder.version) ? holder.name + '@' + holder.version : holder.name;
   }
@@ -128,6 +130,10 @@ function cellsOf(row: TableRow, fields: string[]): string[] {
     }
     if (field === 'contained in') {
       return containedInCellOf(row.holders);
+    }
+    if (field === 'purl') {
+      // FDAW-472 3.3.2: the purl column through S10
+      return nonEmptyString(component.purl) ? stripPurlQualifierCredentials(component.purl) : (component.purl || '');
     }
     return component[field] || '';
   });

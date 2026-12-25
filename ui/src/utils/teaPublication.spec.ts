@@ -254,6 +254,24 @@ describe('teaPublishSummary (55)', () => {
         expect(text).not.toContain('SKIPPED_')
     })
 
+    it('SKIPPED_RAW_CREDENTIAL and SKIPPED_RAW_UNREADABLE (FDAW-472 3.3.4) show their labels, not the raw status', () => {
+        const text = teaPublishSummary({
+            outcome: 'PUBLISHED',
+            publication: publication({ latestVersion: 1 }),
+            collection: { version: 1, entries: [{ artifact: 'agg-1', revision: 1, origin: 'SYNTHETIC' }] },
+            artifacts: [
+                { artifact: 'a-2', status: 'PUBLISHED' },
+                { artifact: 'a-3', status: 'SKIPPED_RAW_CREDENTIAL', detail: 'the uploaded file holds a URL login that ReARM removes from its outputs; it is not published as uploaded' },
+                { artifact: 'a-4', status: 'SKIPPED_RAW_UNREADABLE', detail: 'ReARM cannot read this file to check it for a URL login, so it is not published as uploaded' },
+            ],
+            children: [],
+        })
+        expect(text).toBe('Published: collection version 1; aggregate SBOM revision 1; 1 artifacts published, 2 skipped '
+            + '(1 uploaded file holds a URL login, not published as uploaded, '
+            + '1 uploaded file could not be checked for a URL login, not published as uploaded)')
+        expect(text).not.toContain('SKIPPED_')
+    })
+
     it('UNCHANGED names the version', () => {
         expect(teaPublishSummary({ outcome: 'UNCHANGED', publication: publication({ latestVersion: 3 }),
             collection: { version: 3, entries: [] }, artifacts: [], children: [] }))
