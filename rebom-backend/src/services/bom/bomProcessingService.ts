@@ -1,5 +1,5 @@
 import { logger } from '../../logger';
-import { CREDENTIAL_URL_PATTERN, credentialUserinfo, stripUrlCredentials, stripPurlQualifierCredentials } from './urlCredentials';
+import { CREDENTIAL_URL_PATTERN, credentialUserinfo, stripUrlCredentials, stripPurlQualifierCredentials, stripCredentialText } from './urlCredentials';
 // FDAW-472 B: the S10 functions live in urlCredentials.ts; re-exported so every caller keeps its import
 export { CREDENTIAL_URL_PATTERN, stripUrlCredentials, stripPurlQualifierCredentials } from './urlCredentials';
 import { RebomOptions, RootComponentMergeMode, HIERARCHICHAL, BomStructure, normalizeBomStructure, EnrichmentStatus, BomRecord, MissingSbomComponent, BomHash, ReleaseNodeFacts, ArtifactBelongsTo, normalizeArtifactBelongsTo, RemovedComponent, RemovedNames, RemovedComponentList } from '../../types';
@@ -2670,7 +2670,7 @@ export function stripUrlCredentialsInEveryText(bom: any): EveryTextStripResult {
   const produced = new Set<string>()
   const visit = (value: any): any => {
     if (typeof value === 'string') {
-      const next = value.startsWith('pkg:') ? stripPurlQualifierCredentials(value) : stripUrlCredentials(value)
+      const next = stripCredentialText(value)
       if (next !== value) {
         credentials++
         produced.add(next)
