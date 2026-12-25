@@ -22,10 +22,13 @@ describe('FDAW-472 S10 vectors shared with ReARM', () => {
 
     it.each(vectors.purl.map((r) => [r.in, r.out]))('stripPurlQualifierCredentials(%s) is %s', (input, output) => {
         expect(stripPurlQualifierCredentials(input)).toBe(output);
+        // idempotent (FDAW-512 test 1): the output run again comes back as itself
+        expect(stripPurlQualifierCredentials(output)).toBe(output);
     });
 
     it.each(vectors.url.map((r) => [r.in, r.out]))('stripUrlCredentials(%s) is %s', (input, output) => {
         expect(stripUrlCredentials(input)).toBe(output);
+        expect(stripUrlCredentials(output)).toBe(output);
     });
 
     it('removes every s3cret marker and keeps every keptuser value', () => {

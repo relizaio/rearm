@@ -2574,8 +2574,8 @@ export type PurlCredentialResult = {
  * S10 on purls, per input (FDAW-6 review F-13): before the engine, the rekey and every pass that finds
  * an input's root by its bom-ref, so the inputs those passes read carry the same bom-ref as the
  * merged node. Every node at any depth, `metadata.component` included: the `purl` and a purl-shaped
- * (`pkg:`) `bom-ref` lose a credential userinfo in their three URL qualifiers
- * (stripPurlQualifierCredentials); a renamed bom-ref is re-pointed everywhere in the input
+ * (`pkg:`) `bom-ref` lose a credential userinfo in every part, the three URL qualifiers also by their
+ * own rule (stripPurlQualifierCredentials, FDAW-512); a renamed bom-ref is re-pointed everywhere in the input
  * (renameReferences). One count per node edited. Pure: the input itself when nothing changed.
  */
 export function stripPurlCredentials(bom: any): PurlCredentialResult {
@@ -2628,9 +2628,9 @@ export type IngestStripResult = {
  * FDAW-472 3.2.2, FDAW-508 3.2: the credential strip of every ingest path (CycloneDX and SPDX uploads,
  * both reprocess functions, both probes): stripPurlCredentials, then S10 over the URL fields
  * (stripPersonalDataAndLocalPaths with personal data and local paths off: only S10 runs), then S10 on
- * every other text value (stripUrlCredentialsInEveryText), then the fold of the duplicates the strip
- * made (foldStripTwins). `removed` is the sum of the three credential counts; each pass counts only what
- * the passes before it left. Pure: the input itself when nothing changed.
+ * every other text value (stripUrlCredentialsInEveryText; a `pkg:` value by the package-URL rule, every
+ * part, FDAW-512), then the fold of the duplicates the strip made (foldStripTwins). `removed` is the sum
+ * of the three credential counts; each pass counts only what the passes before it left. Pure: the input itself when nothing changed.
  */
 export function stripCredentialsForIngest(bom: any): IngestStripResult {
   const purls = stripPurlCredentials(bom)
@@ -2657,10 +2657,11 @@ export type EveryTextStripResult = {
 
 /**
  * FDAW-508 3.2: S10 on every string value of a document, at any depth (object keys are never edited).
- * A value that starts with `pkg:` goes through the purl qualifier rule (stripPurlQualifierCredentials:
- * only its repository_url, download_url and vcs_url lose a login); every other value through the
- * scheme-URL rule (stripUrlCredentials). Each string is edited by a pure function of itself, so a
- * bom-ref and every reference to it get the same text with no rename map. One count per text value
+ * A value that starts with `pkg:` goes through the package-URL rule, every part (stripPurlQualifierCredentials,
+ * FDAW-512 3.1: the part before `?`, each qualifier and the subpath, the three URL qualifiers also by their
+ * own rule); every other value through the scheme-URL rule (stripUrlCredentials). Each string is edited
+ * by a pure function of itself, so a bom-ref and every reference to it get the same text with no rename
+ * map. One count per text value
  * edited; `produced` holds each edited value. Copy on change: an unchanged subtree is the same instance,
  * and a document with nothing to strip is returned as the input itself. Logs the count only.
  */

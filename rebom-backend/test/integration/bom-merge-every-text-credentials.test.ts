@@ -134,6 +134,24 @@ describe.skipIf(process.arch !== 'x64')('the merge strips every text value of ea
         expect(bom.services[0].licenses[0].license.url).toBe('https://host');
     });
 
+    it('strips a stored row\'s login in a purl qualifier outside the three from the merged purl and bom-ref, and counts it (FDAW-512 test 5)', async () => {
+        const raw = 'pkg:generic/x@1?foo=https://u:s3cretE@h/y';
+        const clean = 'pkg:generic/x@1?foo=https://h/y';
+        const doc = pedigreeAndServiceLicence('urn:uuid:51200000-0000-4000-8000-000000000005', 'https://host');
+        doc.components.push({ type: 'library', name: 'x', version: '1', purl: raw, 'bom-ref': raw });
+        doc.dependencies[0].dependsOn.push(raw);
+        const row = await storeRaw(doc);
+
+        const bom = await merge([row]);
+
+        expect(JSON.stringify(bom)).not.toContain('s3cretE');
+        const x = allComponents(bom).filter(c => c.name === 'x');
+        expect(x).toHaveLength(1);
+        expect(x[0].purl).toBe(clean);
+        expect(x[0]['bom-ref']).toBe(clean);
+        expect(property(bom, CREDENTIALS_STRIPPED_PROPERTY)).toBe('1');
+    });
+
     it('counts 0 in the merge for inputs that went through ingest, whose rows count 2 each (test 14)', async () => {
         const a = await storeUpload(created, pedigreeAndServiceLicence('urn:uuid:50800000-0000-4000-8000-000000000141'), { name: NAME, version: VERSION });
         const b = await storeUpload(created, pedigreeAndServiceLicence('urn:uuid:50800000-0000-4000-8000-000000000142'), { name: NAME, version: VERSION });

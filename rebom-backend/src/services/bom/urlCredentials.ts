@@ -55,11 +55,17 @@ export function stripUrlCredentials(value: string): string {
 }
 
 /**
- * S10 on one purl-shaped string (FDAW-6 review F-12): string surgery on the encoded value of each
- * `repository_url`, `download_url` and `vcs_url` qualifier only. The value is decoded with
- * decodeURIComponent (a `+` stays a `+`) for the test; when it carries a credential userinfo, the
- * userinfo's bytes, from after `://` (raw or `%3A%2F%2F`) up to and including the last `@` (raw or
- * `%40`) before the authority ends, are cut from the encoded value. Every other byte is kept.
+ * S10 on one purl-shaped string (FDAW-6 review F-12, widened by FDAW-512 3.1): the name is kept, but the
+ * rule now covers every part of the value, in five steps: (1) split at the first `#` into the head and the
+ * subpath (`#` included), and the head at its first `?` into the base and the query; (2) the base through
+ * stripUrlCredentials; (3) the query split on `&`, each pair first, for a `repository_url`, `download_url`
+ * or `vcs_url` key, by string surgery on its encoded value (decoded with decodeURIComponent, a `+` staying
+ * a `+`, for the test; when it carries a credential userinfo, the userinfo's bytes, from after `://` (raw
+ * or `%3A%2F%2F`) up to and including the last `@` (raw or `%40`) before the authority ends, are cut from
+ * the encoded value), then every pair through stripUrlCredentials; (4) the subpath through
+ * stripUrlCredentials; (5) the parts joined again. Each qualifier is read on its own, so a URL never runs
+ * across the `&` between two qualifiers. Every other byte is kept; the string itself when nothing changed.
+ * MUST stay in sync with stripPurl in ReARM's UrlCredentials.java.
  */
 export function stripPurlQualifierCredentials(purl: string): string {
   if (typeof purl !== 'string') return purl
@@ -67,38 +73,47 @@ export function stripPurlQualifierCredentials(purl: string): string {
   const head = hashAt < 0 ? purl : purl.slice(0, hashAt)
   const subpath = hashAt < 0 ? '' : purl.slice(hashAt)
   const queryAt = head.indexOf('?')
-  if (queryAt < 0) return purl
+  const base = queryAt < 0 ? head : head.slice(0, queryAt)
+  const strippedBase = stripUrlCredentials(base)
+  const strippedSubpath = stripUrlCredentials(subpath)
+  let changed = strippedBase !== base || strippedSubpath !== subpath
+  if (queryAt < 0) return changed ? `${strippedBase}${strippedSubpath}` : purl
   const pairs = head.slice(queryAt + 1).split('&')
-  let changed = false
   const edited = pairs.map((pair) => {
-    const eq = pair.indexOf('=')
-    if (eq < 0) return pair
-    const key = pair.slice(0, eq)
-    if (!URL_PURL_QUALIFIERS.has(key.toLowerCase())) return pair
-    const encoded = pair.slice(eq + 1)
-    let decoded: string
-    try { decoded = decodeURIComponent(encoded) } catch { decoded = encoded }
-    const m = new RegExp(`^${CREDENTIAL_URL_PATTERN.source}`).exec(decoded)
-    if (!m) {
-      const next = stripSchemelessQualifier(key, encoded, decoded, pair)
-      if (next !== pair) changed = true
-      return next
-    }
-    if (credentialUserinfo(m[1], m[2]) === undefined) return pair
-    const sep = /:\/\/|%3A%2F%2F/i.exec(encoded)
-    if (!sep) return pair
-    const authStart = sep.index + sep[0].length
-    const endMatch = /\/|%2F|\?|%3F|#|%23/i.exec(encoded.slice(authStart))
-    const authEnd = endMatch ? authStart + endMatch.index : encoded.length
-    const authority = encoded.slice(authStart, authEnd)
-    let cut = -1
-    for (const m2 of authority.matchAll(/@|%40/gi)) cut = m2.index! + m2[0].length
-    if (cut < 0) return pair
-    changed = true
-    return `${key}=${encoded.slice(0, authStart)}${encoded.slice(authStart + cut)}`
+    const next = stripUrlCredentials(stripQualifierPair(pair))
+    if (next !== pair) changed = true
+    return next
   })
   if (!changed) return purl
-  return `${head.slice(0, queryAt)}?${edited.join('&')}${subpath}`
+  return `${strippedBase}?${edited.join('&')}${strippedSubpath}`
+}
+
+/**
+ * One `key=value` pair of a purl with the credential of a `repository_url`, `download_url` or `vcs_url`
+ * value cut (step 3 of stripPurlQualifierCredentials); the pair itself otherwise. MUST stay in sync with
+ * stripQualifier in ReARM's UrlCredentials.java.
+ */
+function stripQualifierPair(pair: string): string {
+  const eq = pair.indexOf('=')
+  if (eq < 0) return pair
+  const key = pair.slice(0, eq)
+  if (!URL_PURL_QUALIFIERS.has(key.toLowerCase())) return pair
+  const encoded = pair.slice(eq + 1)
+  let decoded: string
+  try { decoded = decodeURIComponent(encoded) } catch { decoded = encoded }
+  const m = new RegExp(`^${CREDENTIAL_URL_PATTERN.source}`).exec(decoded)
+  if (!m) return stripSchemelessQualifier(key, encoded, decoded, pair)
+  if (credentialUserinfo(m[1], m[2]) === undefined) return pair
+  const sep = /:\/\/|%3A%2F%2F/i.exec(encoded)
+  if (!sep) return pair
+  const authStart = sep.index + sep[0].length
+  const endMatch = /\/|%2F|\?|%3F|#|%23/i.exec(encoded.slice(authStart))
+  const authEnd = endMatch ? authStart + endMatch.index : encoded.length
+  const authority = encoded.slice(authStart, authEnd)
+  let cut = -1
+  for (const m2 of authority.matchAll(/@|%40/gi)) cut = m2.index! + m2[0].length
+  if (cut < 0) return pair
+  return `${key}=${encoded.slice(0, authStart)}${encoded.slice(authStart + cut)}`
 }
 
 /**

@@ -100,6 +100,46 @@
     {
       "in": "pkg:npm/a@1.0.0",
       "out": "pkg:npm/a@1.0.0"
+    },
+    {
+      "in": "pkg:generic/x@1?foo=https://u:s3cretE@h/y",
+      "out": "pkg:generic/x@1?foo=https://h/y"
+    },
+    {
+      "in": "pkg:npm/a@1 from https://u:s3cretE@host/r",
+      "out": "pkg:npm/a@1 from https://host/r"
+    },
+    {
+      "in": "pkg:generic/x@1#https://t0kenE@h/p",
+      "out": "pkg:generic/x@1#https://h/p"
+    },
+    {
+      "in": "pkg:generic/x@1?repository_url=u:s3cretA@ghcr.io/ns&foo=https://t0kenE@h/y",
+      "out": "pkg:generic/x@1?repository_url=ghcr.io/ns&foo=https://h/y"
+    },
+    {
+      "in": "pkg:generic/x@1?download_url=https://h/f?src=https://u:s3cretF@h2/g",
+      "out": "pkg:generic/x@1?download_url=https://h/f?src=https://h2/g"
+    },
+    {
+      "in": "pkg:generic/x@1?foo=git+ssh://git@h/r",
+      "out": "pkg:generic/x@1?foo=git+ssh://git@h/r"
+    },
+    {
+      "in": "pkg:generic/q@1?foo=https%3A%2F%2Fu%3Akeep%40h",
+      "out": "pkg:generic/q@1?foo=https%3A%2F%2Fu%3Akeep%40h"
+    },
+    {
+      "in": "pkg:generic/x@1?foo=https://h&bar=u:keep@h2/x",
+      "out": "pkg:generic/x@1?foo=https://h&bar=u:keep@h2/x"
+    },
+    {
+      "in": "pkg:generic/x@1?foo=https://u:pa&keepK@h/y",
+      "out": "pkg:generic/x@1?foo=https://u:pa&keepK@h/y"
+    },
+    {
+      "in": "pkg:npm/a@1 from https://u:pa&s3cretK@host/r",
+      "out": "pkg:npm/a@1 from https://host/r"
     }
   ],
   "url": [
