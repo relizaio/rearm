@@ -146,13 +146,17 @@
                                 <!-- single-instance kinds (Slack/Teams/DT/BEAR) -->
                                 <template v-else-if="!card.multiInstance">
                                     <div class="instance-row">
-                                        <div class="instance-status"><span class="ddot ok" /></div>
+                                        <div class="instance-status"><span class="ddot" :class="card.id === 'DEPENDENCYTRACK' ? dtrackCardStatus(dtrackKeyState).dotClass : 'ok'" /></div>
                                         <div class="instance-body">
                                             <div class="instance-name">
                                                 {{ singleInstanceLabel(card) }}
                                                 <n-tag v-if="card.id === 'DEPENDENCYTRACK' && dtrackVersion" size="small" :bordered="false" :type="dtrackVersion === 'V5' ? 'info' : 'default'" style="margin-left: 6px;">
                                                     {{ dtrackVersion === 'V5' ? 'v5' : 'v4' }}
                                                 </n-tag>
+                                            </div>
+                                            <!-- FDAW-511: Dependency-Track refused the API key; say why the card is not Active. -->
+                                            <div v-if="card.id === 'DEPENDENCYTRACK' && dtrackCardStatus(dtrackKeyState).reason" class="instance-disabled-reason" data-testid="dtrack-key-refused">
+                                                {{ dtrackCardStatus(dtrackKeyState).reason }}
                                             </div>
                                             <div v-if="card.id === 'BEAR' && bearIntegration?.uri" class="instance-meta">
                                                 <span class="instance-scope">{{ bearIntegration.uri }}</span>
@@ -888,6 +892,7 @@ import {
 } from '../utils/editionCapabilities'
 import { useNotification, NotificationType } from 'naive-ui'
 import { hiddenCharacterTextAnyLength, visibleAddress } from '@/utils/emailAddresses'
+import { dtrackCardStatus, syncAnswer, DtrackKeyState } from '@/utils/dtrackKeyState'
 
 const props = defineProps<{
     orguuid: string
@@ -1227,11 +1232,15 @@ function cardStatusLabel(card: CardConfig): string {
         const n = ciInstancesForCard(card).length
         return n > 1 ? `${n} active` : 'Active'
     }
+    // FDAW-511: a key Dependency-Track refused reads Key refused, not Active.
+    if (card.id === 'DEPENDENCYTRACK') return dtrackCardStatus(dtrackKeyState.value).label
     return 'Active'
 }
 
 function cardStatusClass(card: CardConfig): string {
-    return isCardConfigured(card) ? 'pill-success' : 'pill-neutral'
+    if (!isCardConfigured(card)) return 'pill-neutral'
+    if (card.id === 'DEPENDENCYTRACK') return dtrackCardStatus(dtrackKeyState.value).pillClass
+    return 'pill-success'
 }
 
 // Display name for a card kind, sourced from CARDS so user-facing copy
@@ -1392,11 +1401,14 @@ async function onAddBaseIntegration(type: string) {
         })
         if (resp.data?.createIntegration?.uuid) await loadConfiguredIntegrations(false)
         notify('success', 'Integration Added', `${kindLabel(type) || type} integration added.`)
-    } catch (err: any) {
-        notify('error', 'Error', commonFunctions.parseGraphQLError(err.message))
-    } finally {
+        // Reset and close only on success (FDAW-511).
         resetCreateIntegrationObject()
         showDtModal.value = false
+        if (type === 'DEPENDENCYTRACK') await loadDtrackKeyState('network-only')
+    } catch (err: any) {
+        // A refused key (or any error) keeps the modal open with the URIs; only the secret is cleared.
+        notify('error', 'Error', commonFunctions.parseGraphQLError(err.message))
+        createIntegrationObject.value.secret = ''
     }
 }
 
@@ -2382,12 +2394,16 @@ async function syncDtrackProjects() {
             fetchPolicy: 'no-cache'
         })
         if (resp.data?.syncDtrackProjects) {
-            notify('success', 'D-Track Projects Sync', 'Successfully synchronized.')
+            // FDAW-511: the backend checked the key first; a refusal still stored for another call is said too.
+            await loadDtrackKeyState('network-only')
+            const answer = syncAnswer(dtrackKeyState.value)
+            notify(answer.type, 'D-Track Projects Sync', answer.text)
         } else {
             notify('warning', 'D-Track Projects Sync', 'Completed but returned false.')
         }
     } catch (err: any) {
-        notify('error', 'Sync Failed', err.message || 'Failed to sync.')
+        notify('error', 'Sync Failed', commonFunctions.parseGraphQLError(err.message))
+        await loadDtrackKeyState('network-only')
     }
 }
 
@@ -2408,7 +2424,8 @@ async function forceReuploadDtrack() {
             notify('warning', 'D-Track Force Re-upload', 'Completed but returned false.')
         }
     } catch (err: any) {
-        notify('error', 'Force Re-upload Failed', err.message || 'Failed to start re-upload.')
+        notify('error', 'Force Re-upload Failed', commonFunctions.parseGraphQLError(err.message))
+        await loadDtrackKeyState('network-only')
     }
 }
 
@@ -2429,8 +2446,10 @@ async function loadConfiguredIntegrations(useCache: boolean) {
         }
         if (configuredIntegrations.value.includes('DEPENDENCYTRACK')) {
             await loadDtrackVersion(cachePolicy)
+            await loadDtrackKeyState(cachePolicy)
         } else {
             dtrackVersion.value = null
+            dtrackKeyState.value = null
         }
     } catch (err) {
         console.error(err)
@@ -2456,6 +2475,27 @@ async function loadDtrackVersion(cachePolicy: FetchPolicy) {
     } catch (err) {
         // Older backends without the query: leave the badge off rather than error.
         dtrackVersion.value = null
+    }
+}
+
+// FDAW-511: whether Dependency-Track refused the org's API key on the last call ReARM made. The card reads
+// "Key refused" with the server's message while it is stored; null (no integration, or an older backend
+// without the query) reads as Active, as before.
+const dtrackKeyState: Ref<DtrackKeyState | null> = ref(null)
+
+async function loadDtrackKeyState(cachePolicy: FetchPolicy) {
+    try {
+        const resp = await graphqlClient.query({
+            query: gql`
+                query dependencyTrackKeyState($org: ID!) {
+                    dependencyTrackKeyState(org: $org) { rejected httpStatus rejectedAt during message }
+                }`,
+            variables: { org: orguuid.value },
+            fetchPolicy: cachePolicy
+        })
+        dtrackKeyState.value = resp.data?.dependencyTrackKeyState ?? null
+    } catch (err) {
+        dtrackKeyState.value = null
     }
 }
 
@@ -2696,6 +2736,12 @@ watch(() => props.orguuid, async () => {
     color: var(--green);
 }
 .pill-success .ddot { background: var(--green); }
+.pill-danger {
+    background: #FCEEEC;
+    border-color: var(--danger);
+    color: var(--danger);
+}
+.pill-danger .ddot { background: var(--danger); }
 
 .card-desc {
     font-size: 12.5px; color: var(--ink-2);
@@ -2750,6 +2796,12 @@ watch(() => props.orguuid, async () => {
     background: var(--muted-2);
     display: inline-block;
     box-shadow: 0 0 0 3px var(--chip);
+}
+.ddot.err {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--danger);
+    display: inline-block;
+    box-shadow: 0 0 0 3px #FCEEEC;
 }
 .instance-body { flex: 1; min-width: 0; }
 .instance-name {

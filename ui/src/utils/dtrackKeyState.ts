@@ -1,0 +1,41 @@
+/**
+ * FDAW-511: what the Dependency-Track card and the Synchronize answer show about the organization's API key.
+ * The backend's dependencyTrackKeyState query answers whether Dependency-Track refused the key on the last call
+ * ReARM made, with a message it builds; null when no integration is configured or the backend predates the query.
+ */
+export interface DtrackKeyState {
+    rejected: boolean
+    httpStatus: number | null
+    rejectedAt: string | null
+    during: string | null
+    message: string | null
+}
+
+export interface DtrackCardStatus {
+    label: string
+    pillClass: string
+    dotClass: string
+    reason: string | null
+}
+
+/** The card's pill and the instance row's dot: Key refused (danger) while a refusal is stored, else Active. */
+export function dtrackCardStatus (state: DtrackKeyState | null): DtrackCardStatus {
+    if (state?.rejected) {
+        return { label: 'Key refused', pillClass: 'pill-danger', dotClass: 'err', reason: state.message }
+    }
+    return { label: 'Active', pillClass: 'pill-success', dotClass: 'ok', reason: null }
+}
+
+/**
+ * The answer to a Synchronize the backend accepted (it checked the key first). A refusal still stored then is a
+ * 403 met by another call (submit, ingest or findings resync): the key reads, but that call stays refused.
+ */
+export function syncAnswer (state: DtrackKeyState | null): { type: 'success' | 'warning'; text: string } {
+    if (state?.rejected) {
+        return { type: 'warning', text: 'Key accepted for reading; synchronization started. ' + (state.message ?? '') }
+    }
+    return {
+        type: 'success',
+        text: 'Key accepted. Synchronization started; results appear as Dependency-Track finishes its analysis.'
+    }
+}
