@@ -29,7 +29,7 @@ export interface OrgLevelContext {
     affectedComponentNames: string[]    // Names of components currently affected
     // Posture-worsening context (additive; populated only when the backend feature
     // flag is on - null/undefined on legacy payloads, render nothing when absent).
-    isNewlyKev?: boolean | null         // Finding became a CISA Known Exploited Vulnerability within this period
+    isNewlyKev?: boolean | null         // Finding became a Known Exploited Vulnerability within this period
     isSeverityIncreased?: boolean | null // Finding's severity was raised within this period
     previousSeverity?: string | null    // Prior severity when isSeverityIncreased (for "prev -> current")
 }

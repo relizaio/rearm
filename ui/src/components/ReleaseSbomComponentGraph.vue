@@ -37,7 +37,7 @@
                             :style="{ background: severityColor(severity) }"
                             :title="`${openCounts[severity]} open ${severity.toLowerCase()}`">{{ openCounts[severity] }}</span>
                         <n-tag v-if="openKevCount" type="error" size="small" :bordered="false"
-                            title="CISA Known Exploited Vulnerability">KEV {{ openKevCount }}</n-tag>
+                            title="Known exploited vulnerability (KEV)">KEV {{ openKevCount }}</n-tag>
                         <span v-if="suppressedCount" class="findings-muted">{{ suppressedCount }} suppressed</span>
                     </template>
                     <span v-else class="findings-muted">none</span>
@@ -302,7 +302,7 @@ const findingColumns: ComputedRef<DataTableColumns<any>> = computed(() => [
         width: 140,
         render: (row: any) => [
             row.knownExploited
-                ? h(NTag, { type: 'error', size: 'small', bordered: false, style: 'margin-right: 4px;', title: 'CISA Known Exploited Vulnerability' }, () => 'KEV')
+                ? h(NTag, { type: 'error', size: 'small', bordered: false, style: 'margin-right: 4px;', title: 'Known exploited vulnerability (KEV)' }, () => 'KEV')
                 : null,
             row.analysisState ? h('span', analysisStateLabel(row.analysisState)) : null
         ]

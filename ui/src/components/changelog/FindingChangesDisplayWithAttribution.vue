@@ -47,7 +47,7 @@
                     <template #trigger>
                         <n-tag type="error" size="small" :bordered="false" class="tag-spacing worsened-tag">Newly KEV ({{ newlyKevCount }})</n-tag>
                     </template>
-                    <span>Open findings (still present at the end of the period) that became a CISA Known Exploited Vulnerability during it. A finding that became KEV but was resolved before the period ended is not counted here — see the over-time tab for every KEV event.</span>
+                    <span>Open findings (still present at the end of the period) that became a Known Exploited Vulnerability during it. A finding that became KEV but was resolved before the period ended is not counted here — see the over-time tab for every KEV event.</span>
                 </n-tooltip>
                 <n-tooltip v-if="severityIncreasedCount > 0" trigger="hover" placement="bottom">
                     <template #trigger>
@@ -66,7 +66,7 @@
                         <span v-for="(seg, i) in getAppearedContextSegments(finding)" :key="i" class="attribution-context"><router-link v-if="seg.releaseUuid" :to="{ name: 'ReleaseView', params: { uuid: seg.releaseUuid } }" class="release-link">{{ seg.text }}</router-link><span v-else>{{ seg.text }}</span></span>
                         <a v-if="moreCount(finding.appearedInCount, finding.appearedIn) > 0 && canDrillDown" class="more-link" @click.prevent="openAttributionDrawer(finding, 'APPEARED')">+{{ moreCount(finding.appearedInCount, finding.appearedIn) }} more</a>
                         <span v-else-if="moreCount(finding.appearedInCount, finding.appearedIn) > 0" class="more-text">+{{ moreCount(finding.appearedInCount, finding.appearedIn) }} more</span>
-                        <span v-if="finding.orgContext?.isNewlyKev" class="worsened-badge worsened-badge-kev" title="Newly flagged as a CISA Known Exploited Vulnerability in this period">KEV added</span>
+                        <span v-if="finding.orgContext?.isNewlyKev" class="worsened-badge worsened-badge-kev" title="Newly flagged as a Known Exploited Vulnerability in this period">KEV added</span>
                         <span v-if="finding.orgContext?.isSeverityIncreased" class="worsened-badge worsened-badge-sev" title="Severity was raised in this period">Severity ↑<template v-if="finding.orgContext?.previousSeverity"> ({{ finding.orgContext.previousSeverity }} → {{ finding.severity || 'UNASSIGNED' }})</template></span>
                         <a v-if="canViewTimeline(finding)" class="timeline-link" @click.prevent="openTimeline(finding)">View timeline</a>
                     </div>
@@ -74,12 +74,12 @@
             </FindingListSection>
 
             <FindingListSection v-if="isOrgLevelView && worsenedFindings.length > 0" title="Worsened / Newly KEV" title-class="finding-inherited" key-prefix="worsened" :findings="worsenedFindings" :rich-aliases="true"
-                description="Findings still present that got worse in this period — newly listed as a CISA Known Exploited Vulnerability and/or had their severity raised. Findings that are also brand-new appear only under New Findings (badged there)."
+                description="Findings still present that got worse in this period — newly listed as a Known Exploited Vulnerability and/or had their severity raised. Findings that are also brand-new appear only under New Findings (badged there)."
                 @kev-click="openKevModal"
                 @vuln-click="openVulnDetail">
                 <template #attribution="{ finding }">
                     <div v-if="showAttribution" class="attribution">
-                        <span v-if="finding.orgContext?.isNewlyKev" class="worsened-badge worsened-badge-kev" title="Newly flagged as a CISA Known Exploited Vulnerability in this period">KEV added</span>
+                        <span v-if="finding.orgContext?.isNewlyKev" class="worsened-badge worsened-badge-kev" title="Newly flagged as a Known Exploited Vulnerability in this period">KEV added</span>
                         <span v-if="finding.orgContext?.isSeverityIncreased" class="worsened-badge worsened-badge-sev" title="Severity was raised in this period">Severity ↑<template v-if="finding.orgContext?.previousSeverity"> ({{ finding.orgContext.previousSeverity }} → {{ finding.severity || 'UNASSIGNED' }})</template></span>
                         <span v-for="(seg, i) in getStillPresentContextSegments(finding)" :key="i" class="attribution-context"><router-link v-if="seg.releaseUuid" :to="{ name: 'ReleaseView', params: { uuid: seg.releaseUuid } }" class="release-link">{{ seg.text }}</router-link><span v-else>{{ seg.text }}</span></span>
                         <a v-if="moreCount(finding.presentInCount, finding.presentIn) > 0 && canDrillDown" class="more-link" @click.prevent="openAttributionDrawer(finding, 'PRESENT')">+{{ moreCount(finding.presentInCount, finding.presentIn) }} more</a>
@@ -95,7 +95,7 @@
                 @vuln-click="openVulnDetail">
                 <template #attribution="{ finding }">
                     <div v-if="showAttribution" class="attribution">
-                        <span v-if="finding.orgContext?.isNewlyKev" class="worsened-badge worsened-badge-kev" title="Newly flagged as a CISA Known Exploited Vulnerability in this period">KEV added</span>
+                        <span v-if="finding.orgContext?.isNewlyKev" class="worsened-badge worsened-badge-kev" title="Newly flagged as a Known Exploited Vulnerability in this period">KEV added</span>
                         <span v-if="finding.orgContext?.isSeverityIncreased" class="worsened-badge worsened-badge-sev" title="Severity was raised in this period">Severity ↑<template v-if="finding.orgContext?.previousSeverity"> ({{ finding.orgContext.previousSeverity }} → {{ finding.severity || 'UNASSIGNED' }})</template></span>
                         <span v-for="(seg, i) in getResolvedContextSegments(finding)" :key="i" class="attribution-context"><router-link v-if="seg.releaseUuid" :to="{ name: 'ReleaseView', params: { uuid: seg.releaseUuid } }" class="release-link">{{ seg.text }}</router-link><span v-else>{{ seg.text }}</span></span>
                         <a v-if="moreCount(finding.resolvedInCount, finding.resolvedIn) > 0 && canDrillDown" class="more-link" @click.prevent="openAttributionDrawer(finding, 'RESOLVED')">+{{ moreCount(finding.resolvedInCount, finding.resolvedIn) }} more</a>
@@ -111,7 +111,7 @@
                 @vuln-click="openVulnDetail">
                 <template #attribution="{ finding }">
                     <div v-if="showAttribution" class="attribution">
-                        <span v-if="finding.orgContext?.isNewlyKev" class="worsened-badge worsened-badge-kev" title="Newly flagged as a CISA Known Exploited Vulnerability in this period">KEV added</span>
+                        <span v-if="finding.orgContext?.isNewlyKev" class="worsened-badge worsened-badge-kev" title="Newly flagged as a Known Exploited Vulnerability in this period">KEV added</span>
                         <span v-if="finding.orgContext?.isSeverityIncreased" class="worsened-badge worsened-badge-sev" title="Severity was raised in this period">Severity ↑<template v-if="finding.orgContext?.previousSeverity"> ({{ finding.orgContext.previousSeverity }} → {{ finding.severity || 'UNASSIGNED' }})</template></span>
                         <span v-for="(seg, i) in getInheritedDebtContextSegments(finding)" :key="i" class="attribution-context"><router-link v-if="seg.releaseUuid" :to="{ name: 'ReleaseView', params: { uuid: seg.releaseUuid } }" class="release-link">{{ seg.text }}</router-link><span v-else>{{ seg.text }}</span></span>
                         <a v-if="moreCount(finding.presentInCount, finding.presentIn) > 0 && canDrillDown" class="more-link" @click.prevent="openAttributionDrawer(finding, 'PRESENT')">+{{ moreCount(finding.presentInCount, finding.presentIn) }} more</a>
@@ -127,7 +127,7 @@
                 @vuln-click="openVulnDetail">
                 <template #attribution="{ finding }">
                     <div v-if="showAttribution" class="attribution">
-                        <span v-if="finding.orgContext?.isNewlyKev" class="worsened-badge worsened-badge-kev" title="Newly flagged as a CISA Known Exploited Vulnerability in this period">KEV added</span>
+                        <span v-if="finding.orgContext?.isNewlyKev" class="worsened-badge worsened-badge-kev" title="Newly flagged as a Known Exploited Vulnerability in this period">KEV added</span>
                         <span v-if="finding.orgContext?.isSeverityIncreased" class="worsened-badge worsened-badge-sev" title="Severity was raised in this period">Severity ↑<template v-if="finding.orgContext?.previousSeverity"> ({{ finding.orgContext.previousSeverity }} → {{ finding.severity || 'UNASSIGNED' }})</template></span>
                         <span v-for="(seg, i) in getStillPresentContextSegments(finding)" :key="i" class="attribution-context"><router-link v-if="seg.releaseUuid" :to="{ name: 'ReleaseView', params: { uuid: seg.releaseUuid } }" class="release-link">{{ seg.text }}</router-link><span v-else>{{ seg.text }}</span></span>
                         <a v-if="moreCount(finding.presentInCount, finding.presentIn) > 0 && canDrillDown" class="more-link" @click.prevent="openAttributionDrawer(finding, 'PRESENT')">+{{ moreCount(finding.presentInCount, finding.presentIn) }} more</a>
@@ -151,7 +151,7 @@
                 </template>
             </FindingListSection>
 
-            <kev-details-modal v-model:show="showKevModal" :cve-id="kevModalCveId" :org-uuid="orgUuid || ''" />
+            <kev-details-modal v-model:show="showKevModal" :finding="kevFinding" :org-uuid="orgUuid || ''" />
 
             <vulnerability-details-modal v-model:show="vulnDetail.show" :org-uuid="orgUuid || ''" :vuln-id="vulnDetail.vulnId" :severity="vulnDetail.severity" :known-exploited="vulnDetail.knownExploited" />
 
@@ -224,7 +224,7 @@ import KevDetailsModal from '../KevDetailsModal.vue'
 import VulnerabilityDetailsModal from '../VulnerabilityDetailsModal.vue'
 import { useVulnerabilityDetail } from '../../utils/useVulnerabilityDetail'
 import { getSeverityIndex } from '../../utils/findingUtils'
-import { resolveKevCveId } from '../../utils/kevService'
+import type { KevFinding } from '../../utils/kevService'
 import {
     fetchFindingAttribution,
     fetchFindingChangeTimeline,
@@ -273,12 +273,12 @@ const props = withDefaults(defineProps<Props>(), {
 const canDrillDown = computed(() => !!(props.orgUuid && props.dateFrom && props.dateTo))
 
 const showKevModal = ref(false)
-const kevModalCveId = ref('')
+const kevFinding = ref<KevFinding | null>(null)
 
 const { vulnDetail, openVulnDetail } = useVulnerabilityDetail(() => props.orgUuid)
 
 function openKevModal(finding: any) {
-    kevModalCveId.value = resolveKevCveId({ id: finding.findingId, aliases: finding.aliases })
+    kevFinding.value = { id: finding.findingId, aliases: finding.aliases }
     showKevModal.value = true
 }
 

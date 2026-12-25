@@ -46,7 +46,7 @@ A subscription's `eventTypes` list controls what it can match:
 | Event | Fires when |
 |---|---|
 | `NEW_VULN_AFFECTS_RELEASES` | A vulnerability record is created for your organization **and** at least one of your releases carries it. The affected releases are resolved at delivery time, not when the record is written, so an event whose set is still empty is retried for a short while and then withheld rather than delivered (see [below](#vulnerability-events-that-affect-nothing)) |
-| `VULNERABILITY_RECORD_UPDATED` | An existing vulnerability record changes -- including a CVE newly appearing on the KEV catalog (see [KEV notifications](#kev-known-exploited-vulnerabilities-notifications) below) |
+| `VULNERABILITY_RECORD_UPDATED` | An existing vulnerability record changes -- including a CVE newly listed as known exploited (see [KEV notifications](#kev-known-exploited-vulnerabilities-notifications) below) |
 | `VEX_STATE_CHANGED` | Reserved for VEX (exploitability) status changes. No event source emits this yet, so a subscription on it will not fire today -- prefer `VULNERABILITY_RECORD_UPDATED` for vulnerability-state changes |
 | `RELEASE_CREATED` | A new release is created |
 | `RELEASE_LIFECYCLE_CHANGED` | A release enters `DRAFT`, `ASSEMBLED`, `CANCELLED` or `REJECTED`. **Only those four**, matching what the older Slack/Teams release notifications sent -- later stages such as `READY_TO_SHIP`, `GENERAL_AVAILABILITY` and the end-of-life stages emit nothing |
@@ -445,7 +445,16 @@ a Known Exploited Vulnerabilities catalog. Two sources are supported:
 - **VulnCheck KEV** -- opt-in, requires your own VulnCheck API token
   (Organization Settings -> Integrations).
 
-When a CVE is newly added to an enabled KEV source **and** it affects one of
+A finding is also marked as known exploited when your Dependency-Track, version
+5.1 or later, reports its CVE, or an alias of it, so. Dependency-Track is not a
+KEV source in ReARM: it passes on the lists it mirrors. The KEV dialog names a
+source when one of the two catalogs above lists the CVE, and none otherwise; of
+a finding with more than five CVE ids it checks the first five. There is no
+integration to switch for this. See
+[Known-exploited marks](../integrations/dtrack#known-exploited-marks).
+
+When a CVE is newly added to an enabled KEV source, or is newly reported as
+known exploited by Dependency-Track, **and** it affects one of
 your existing vulnerability records, ReARM emits a `VULNERABILITY_RECORD_UPDATED`
 event your subscriptions can route on.
 
@@ -455,8 +464,16 @@ entry as a baseline rather than "newly added," so enabling CISA KEV (or
 VulnCheck KEV) doesn't fire years of historical listings at you all at once.
 Only CVEs that become KEV-listed *after* that first sync trigger a
 notification.
+
+For Dependency-Track it depends on whether the organization has a KEV catalog.
+With one, it gets one notification per vulnerability for a CVE only
+Dependency-Track reports, also when ReARM is upgraded to the first version that
+reads these reports. An organization without a KEV catalog gets no such
+notification in the first 7 days with a Dependency-Track, and until its list has
+then been read completely. The findings are marked from the start.
 :::
 
 A CVE dropping off a KEV catalog does not currently un-list it on ReARM's
 side -- KEV status is treated as sticky once observed, so a temporary upstream
-catalog issue can't make your org's KEV picture shrink unexpectedly.
+catalog issue can't make your org's KEV picture shrink unexpectedly. This holds
+also for a CVE Dependency-Track stops reporting.

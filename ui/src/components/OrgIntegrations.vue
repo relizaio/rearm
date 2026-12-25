@@ -1179,7 +1179,7 @@ const CARDS: CardConfig[] = [
     // Security & Compliance
     { id: 'DEPENDENCYTRACK', name: 'Dependency-Track', vendor: 'OWASP', category: 'security', description: 'Push SBOMs and pull vulnerability + policy findings.', logoBg: '#1B4E72', logoMark: 'DT', multiInstance: false },
     { id: 'BEAR', name: 'BEAR', vendor: 'Reliza', category: 'security', description: 'BOM enrichment service.', logoBg: '#22332B', logoMark: 'BR', multiInstance: false },
-    { id: 'CISA_KEV', name: 'CISA KEV', vendor: 'CISA', category: 'security', description: 'CISA Known Exploited Vulnerabilities catalog. Public feed, no credential needed. Enabled by default; toggle off to stop syncing.', logoBg: '#0B5394', logoMark: 'CK', multiInstance: false },
+    { id: 'CISA_KEV', name: 'CISA KEV', vendor: 'CISA', category: 'security', description: 'CISA Known Exploited Vulnerabilities catalog. Public feed, no credential needed. Enabled by default; toggle off to stop syncing. Dependency-Track 5 marks known exploited CVEs on its own, whether this is on or off.', logoBg: '#0B5394', logoMark: 'CK', multiInstance: false },
     { id: 'VULNCHECK_KEV', name: 'VulnCheck KEV', vendor: 'VulnCheck', category: 'security', description: 'Add VulnCheck\'s Known Exploited Vulnerabilities catalog (a CISA-plus KEV source) as a per-org signal. Requires a free VulnCheck API token (per org).', logoBg: '#5B2A86', logoMark: 'VC', multiInstance: false }
 ]
 
@@ -1779,7 +1779,7 @@ async function confirmToggleCisaKev() {
         titleText: enabled ? 'Disable CISA KEV for this organization?' : 'Enable CISA KEV for this organization?',
         text: enabled
             ? 'KEV assertions sourced from CISA will stop syncing. Those already synchronized are kept, and the findings they '
-                + 'list stay known exploited. While CISA KEV is off, a regulatory package\'s readiness check needs the VulnCheck KEV '
+                + 'list stay known exploited. Findings that Dependency-Track 5 reports as known exploited are still marked. While CISA KEV is off, a regulatory package\'s readiness check needs the VulnCheck KEV '
                 + 'catalog enabled and synchronized instead.'
             : 'CISA KEV will start syncing for this organization. The first sync runs in the background.',
         icon: 'question', showCancelButton: true,

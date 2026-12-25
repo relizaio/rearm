@@ -41,6 +41,15 @@ Without it, Dependency-Track 5 reports GitHub and OSV advisories without their C
 5. Enter your API Key established in the Dependency-Track part above.
 6. Click `Submit` - your integration is now configured.
 
+## Known-exploited marks
+Dependency-Track 5.1 and later say of each vulnerability whether one of the known-exploited lists they mirror contains it. ReARM reads this report and marks the findings as known exploited, in addition to those your [KEV catalogs](/configure/notifications#kev-known-exploited-vulnerabilities-notifications) list. It does so for an external and for an internal Dependency-Track.
+
+- **What is marked.** Every CVE id the reported vulnerability carries, its aliases included, on every finding of the organization that names the CVE. A CVE that is on no list itself is therefore marked when Dependency-Track holds it as an alias of a listed one. A vulnerability without any CVE id is not marked.
+- **When.** At each scan or synchronization, and once a day for what is already scanned.
+- **For how long.** A mark stays once it is set, also when Dependency-Track stops reporting the CVE.
+- **What it names.** The mark has no source name. The dialog behind the KEV tag names a source only when a KEV catalog of the organization lists the CVE.
+- **Dependency-Track 4** has no such report. With it, findings are marked from the KEV catalogs only.
+
 ## Internal Dependency-Track
 A ReARM installation can run its own Dependency-Track 5 next to ReARM and manage it. It is off by default, and it is turned on by whoever deploys ReARM, for the whole installation:
 

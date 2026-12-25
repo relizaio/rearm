@@ -61,7 +61,7 @@ export function violationCircles (m: any, open?: OpenCircleFindings) {
 /** The known exploited vulnerabilities circle, as the release page draws it; null unless kevCount is above zero. */
 export function kevCircle (m: any, open?: OpenCircleFindings) {
     if (!(m && m.kevCount > 0)) return null
-    return circle('Known exploited vulnerabilities (CISA KEV)', constants.KevSeriesColor, m.kevCount, open ? () => open('', '', { kevOnly: true }) : undefined)
+    return circle('Known exploited vulnerabilities (KEV)', constants.KevSeriesColor, m.kevCount, open ? () => open('', '', { kevOnly: true }) : undefined)
 }
 
 /**

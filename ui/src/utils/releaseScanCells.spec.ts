@@ -374,7 +374,7 @@ describe('shared circle builders (TPF-324)', () => {
         const kev = kevCircle(counts, opener)!
         expect(kev.children).toBe('2')
         expect(props(kev).class).toBe('circle')
-        expect(props(kev).title).toBe('Known exploited vulnerabilities (CISA KEV)')
+        expect(props(kev).title).toBe('Known exploited vulnerabilities (KEV)')
         expect(String(props(kev).style)).toContain(constants.KevSeriesColor)
         opener.mockClear()
         props(kev).onClick({ stopPropagation: vi.fn() })

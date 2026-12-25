@@ -44,7 +44,8 @@ vulnerability records raises a notification event; see
 CISA KEV is enabled by default for every organization. An organization administrator turns it off
 or on in **Organization Settings -> Integrations**, on the **CISA KEV** card. Turning it off stops
 the sync for the organization; the KEV data already synchronized is kept, and the findings it lists
-stay known exploited.
+stay known exploited. Findings that Dependency-Track 5 reports as known exploited are
+[still marked](./dtrack#known-exploited-marks).
 
 While CISA KEV is off, a regulatory package's readiness check (ReARM Pro) needs the
 [VulnCheck KEV](./vulncheckKev) catalog enabled and synchronized instead.

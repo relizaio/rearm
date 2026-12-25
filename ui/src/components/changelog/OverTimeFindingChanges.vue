@@ -83,7 +83,7 @@
                     title-class="finding-inherited"
                     :key-prefix="`ot-kev-${bucket.dateKey}`"
                     :findings="bucket.kevAdded"
-                    description="Findings newly flagged as a CISA Known Exploited Vulnerability on this date."
+                    description="Findings newly flagged as a Known Exploited Vulnerability on this date."
                     @kev-click="openKevModal"
                     @vuln-click="openVulnDetail"
                 >
@@ -96,7 +96,7 @@
                     title-class="finding-resolved"
                     :key-prefix="`ot-kev-removed-${bucket.dateKey}`"
                     :findings="bucket.kevRemoved"
-                    description="Findings no longer flagged as a CISA Known Exploited Vulnerability on this date."
+                    description="Findings no longer flagged as a Known Exploited Vulnerability on this date."
                     @kev-click="openKevModal"
                     @vuln-click="openVulnDetail"
                 >
@@ -105,7 +105,7 @@
                     </template>
                 </FindingListSection>
             </div>
-            <kev-details-modal v-model:show="showKevModal" :cve-id="kevModalCveId" :org-uuid="orgUuid || ''" />
+            <kev-details-modal v-model:show="showKevModal" :finding="kevFinding" :org-uuid="orgUuid || ''" />
             <vulnerability-details-modal v-model:show="vulnDetail.show" :org-uuid="orgUuid || ''" :vuln-id="vulnDetail.vulnId" :severity="vulnDetail.severity" :known-exploited="vulnDetail.knownExploited" />
         </div>
         <div v-else class="empty-state">
@@ -126,7 +126,7 @@ import {
     findingChangeRecordKey,
     type NormalizedReleaseFinding
 } from '../../utils/findingUtils'
-import { resolveKevCveId } from '../../utils/kevService'
+import type { KevFinding } from '../../utils/kevService'
 import type { MetricsRevisionFindingChange } from '../../types/changelog-sealed'
 
 interface Props {
@@ -163,12 +163,12 @@ function releaseLabel(finding: { componentName?: string, version?: string, branc
 }
 
 const showKevModal = ref(false)
-const kevModalCveId = ref('')
+const kevFinding = ref<KevFinding | null>(null)
 
 const { vulnDetail, openVulnDetail } = useVulnerabilityDetail(() => props.orgUuid)
 
 function openKevModal(finding: any) {
-    kevModalCveId.value = resolveKevCveId({ id: finding.findingId, aliases: finding.aliases })
+    kevFinding.value = { id: finding.findingId, aliases: finding.aliases }
     showKevModal.value = true
 }
 
