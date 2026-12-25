@@ -5,7 +5,7 @@ import { BomMapper } from './bomMapper';
 import { logger } from '../../logger';
 import { fetchFromOci, extractRepositoryNameFromBom, extractRepositoryNameFromSpdxOciResponse, resolveAndFetchRawBom, fetchProcessedBomWithRetry } from '../oci';
 import { parseBom, ParsedBom, ParsedBomComponent, parseHbom, ParsedHbom } from './bomComponentExtractor';
-import { repairDoubleEncodedRoot, fillRootFromRecordMeta } from './bomProcessingService';
+import { repairDoubleEncodedRoot, fillRootFromRecordMeta, removedComponentListsOf } from './bomProcessingService';
 
 export async function findAllBoms(): Promise<BomDto[]> {
     const bomRecords = await BomRepository.findAllBoms();
@@ -95,7 +95,7 @@ export async function parseHbomById(id: string, org: string): Promise<ParsedHbom
 
 export async function findBomMetasBySerialNumber(serialNumber: string, org: string): Promise<BomMetaDto[]> {
     const bomsBySerialNumber = await BomRepository.bomBySerialNumber(serialNumber, org);
-    return BomMapper.toMetaDtoArray(bomsBySerialNumber);
+    return bomsBySerialNumber.map(record => ({ ...BomMapper.toMetaDto(record), removedComponents: removedComponentListsOf(record.meta) }));
 }
 
 export async function findBomBySerialNumberAndVersion(serialNumber: string, version: number, org: string, raw?: boolean): Promise<Object> {
