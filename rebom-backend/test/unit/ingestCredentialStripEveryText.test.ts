@@ -165,8 +165,9 @@ describe('FDAW-508 tests 2 and 3: CycloneDX 1.5 manufacture, metadata authors', 
     });
 });
 
-describe('FDAW-508 test 4: kept by rule', () => {
+describe('FDAW-508 test 4: kept by rule (FDAW-512 test 2: a scheme-URL login in any part of a pkg: value is edited)', () => {
     const RAW_PKG = 'pkg:generic/x@1?foo=https://u:keep@h/y';
+    const RAW_PKG_OUT = 'pkg:generic/x@1?foo=https://h/y';
     const ENCODED_PKG = 'pkg:generic/q@1?foo=https%3A%2F%2Fu%3Akeep%40h';
     const SCP = 'pkg:generic/kept@1?vcs_url=keptuser%40github.com%3Aorg%2Frepo';
 
@@ -188,28 +189,31 @@ describe('FDAW-508 test 4: kept by rule', () => {
         };
     }
 
-    it('keeps an SSH user name, the scp vcs_url, a scheme-less login, a purl qualifier outside the three, raw pkg: logins and a percent-encoded URL', async () => {
+    it('keeps an SSH user name, the scp vcs_url, a scheme-less login and a percent-encoded URL, and edits the raw pkg: logins in a qualifier outside the three and before the qualifiers', async () => {
         const out = await ingest(kept());
         const d = out.document;
 
-        expect(out.removed).toBe(0);
+        // the RAW_PKG node in stripPurlCredentials, then the top-level property in the every-text pass
+        expect(out.removed).toBe(2);
         expect(d.externalReferences.filter((r: any) => r.type !== 'bom').map((r: any) => r.url)).toStrictEqual(['ssh://keptuser@host/r', 'u:keep@host/x']);
-        expect(d.properties[0].value).toBe('pkg:npm/a@1 from https://u:keep@host/r');
+        expect(d.properties[0].value).toBe('pkg:npm/a@1 from https://host/r');
         const byName = (n: string) => d.components.find((c: any) => c.name === n);
-        expect(byName('raw')['bom-ref']).toBe(RAW_PKG);
+        expect(byName('raw')['bom-ref']).toBe(RAW_PKG_OUT);
         expect(byName('q')['bom-ref']).toBe(ENCODED_PKG);
         expect(byName('q').description).toBe('see https%3A%2F%2Fu%3Akeep%40h%2Fx');
         expect(byName('kept').purl).toBe(SCP);
         const root = d.dependencies.find((e: any) => e.ref === d.metadata.component['bom-ref']);
-        expect(root.dependsOn).toContain(RAW_PKG);
-        expect(d.dependencies.map((e: any) => e.ref)).toContain(RAW_PKG);
+        expect(root.dependsOn).toContain(RAW_PKG_OUT);
+        expect(root.dependsOn).not.toContain(RAW_PKG);
+        expect(d.dependencies.map((e: any) => e.ref)).toContain(RAW_PKG_OUT);
+        expect(d.dependencies.map((e: any) => e.ref)).not.toContain(RAW_PKG);
     });
 
-    it("keeps a raw pkg: login in a service's licence URL, which RO-17's walk does not read (F-5)", async () => {
+    it("edits a raw pkg: login in a service's licence URL, which RO-17's walk does not read (F-5), by the every-text pass", async () => {
         const out = await ingest(doc({ services: [{ 'bom-ref': 'svc', name: 'svc', licenses: [{ license: { name: 'Svc licence', url: RAW_PKG } }] }] }));
 
-        expect(out.removed).toBe(0);
-        expect(out.document.services[0].licenses[0].license.url).toBe(RAW_PKG);
+        expect(out.removed).toBe(1);
+        expect(out.document.services[0].licenses[0].license.url).toBe(RAW_PKG_OUT);
     });
 
     it("edits the same pkg: value in a component property value and external reference, RO-17's fields", async () => {
@@ -337,6 +341,25 @@ describe('FDAW-508 tests 7 to 9: the twin fold', () => {
 
         expect(out.document.components.filter((c: any) => c.name === 'app')).toHaveLength(1);
         expect(JSON.stringify(out.document)).not.toContain(MARK);
+    });
+
+    it('folds two components whose refs differ only by a login in a qualifier outside the three (FDAW-512 test 3)', async () => {
+        const A = 'pkg:generic/x@1?foo=https://u:a@h/y';
+        const B = 'pkg:generic/x@1?foo=https://u:b@h/y';
+        const OUT = 'pkg:generic/x@1?foo=https://h/y';
+        const twin = (ref: string) => ({ type: 'library', name: 'x', version: '1', purl: ref, 'bom-ref': ref });
+        const out = await ingest({
+            bomFormat: 'CycloneDX', specVersion: '1.6', serialNumber: SERIAL, version: 1,
+            metadata: { timestamp: '2026-12-24T01:00:00Z', component: ROOT },
+            components: [twin(A), twin(B)],
+            dependencies: [{ ref: 'root', dependsOn: [A, B] }]
+        });
+        const d = out.document;
+
+        expect(d.components.filter((c: any) => c.name === 'x')).toStrictEqual([twin(OUT)]);
+        expect(d.dependencies.find((e: any) => e.ref === d.metadata.component['bom-ref']).dependsOn).toStrictEqual([OUT]);
+        expect(JSON.stringify(d)).not.toContain('u:a@');
+        expect(JSON.stringify(d)).not.toContain('u:b@');
     });
 
     it('still refuses the same upload written without a login, with genuine duplicates (test 9)', async () => {
