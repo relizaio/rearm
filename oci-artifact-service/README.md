@@ -151,7 +151,7 @@ curl --fail-with-body -T data.tar.gz 'http://localhost:8083/v1/blob?repo=example
 | `repo` | Repository name, required |
 | `digest` | sha256 digest of the file, required |
 
-The request body is the file. It is stored byte for byte as it is sent, under the given digest: it is not compressed, and `Content-Type` is ignored. The request must state its `Content-Length`, which may be zero; a body in chunks gets `length_required`. A file larger than `CONTENT_API_MAX_BLOB_BYTES` gets `too_large` before its body is read.
+The request body is the file. It is stored byte for byte as it is sent, under the given digest: it is not compressed, and `Content-Type` is ignored. The request must state its `Content-Length`; a request without one, or with a body in chunks, gets `length_required`. A file has at least one byte: a `Content-Length` of zero gets `empty_file`, and the registry is not asked. A file larger than `CONTENT_API_MAX_BLOB_BYTES` gets `too_large` before its body is read.
 
 The file passes through as a stream, with no copy on disk. The service holds the last bytes back until it has checked the digest of the whole file, so a file with another digest is not stored. Therefore:
 
@@ -221,6 +221,7 @@ An error answer has the code in the header `X-Error-Code` and in a JSON body. Th
 | `invalid_manifest` | 400 | The manifest is not valid. |
 | `digest_mismatch` | 400 | The content does not have the given digest. |
 | `size_mismatch` | 400 | The request body ended before its stated length. |
+| `empty_file` | 400 | A file of length zero is not stored. |
 | `blob_unknown` | 400 | The manifest names a file that is not stored in the repository. |
 | `not_found` | 404 | The repository, tag, manifest or file was not found. |
 | `tag_exists` | 409 | The tag exists already. |
