@@ -1,0 +1,175 @@
+{
+  "comment": "FDAW-472 test 1 and test 2: the S10 vectors shared by ReARM (backend/src/test/resources/s10-vectors.json, UrlCredentialsTest) and rebom (rebom-backend/test/fixtures/s10-vectors.json, s10Vectors.test.ts). The two copies MUST stay byte for byte equal. purl rows run stripPurl / stripPurlQualifierCredentials, url rows run stripUserinfo / stripUrlCredentials; a row whose out equals its in must come back as the same instance (Java) or the same string (rebom).",
+  "purl": [
+    {
+      "in": "pkg:oci/app@sha256%3Aab12?repository_url=u:s3cretA@ghcr.io/ns",
+      "out": "pkg:oci/app@sha256%3Aab12?repository_url=ghcr.io/ns"
+    },
+    {
+      "in": "pkg:oci/app@sha256%3Aab12?repository_url=u%3As3cretA%40ghcr.io%2Fns",
+      "out": "pkg:oci/app@sha256%3Aab12?repository_url=ghcr.io%2Fns"
+    },
+    {
+      "in": "pkg:oci/app@sha256%3Aab12?repository_url=s3cretB@ghcr.io/ns",
+      "out": "pkg:oci/app@sha256%3Aab12?repository_url=ghcr.io/ns"
+    },
+    {
+      "in": "pkg:generic/f@1?download_url=s3cretC@host:8080/f",
+      "out": "pkg:generic/f@1?download_url=host:8080/f"
+    },
+    {
+      "in": "pkg:generic/r@1?vcs_url=s3cretD@github.com/org/repo",
+      "out": "pkg:generic/r@1?vcs_url=github.com/org/repo"
+    },
+    {
+      "in": "pkg:generic/r@1?vcs_url=keptuser@github.com:org/repo",
+      "out": "pkg:generic/r@1?vcs_url=keptuser@github.com:org/repo"
+    },
+    {
+      "in": "pkg:generic/r@1?vcs_url=u:s3cretD@github.com:org/repo",
+      "out": "pkg:generic/r@1?vcs_url=github.com:org/repo"
+    },
+    {
+      "in": "pkg:generic/r@1?repository_url=keptuser@github.com:org/repo",
+      "out": "pkg:generic/r@1?repository_url=github.com:org/repo"
+    },
+    {
+      "in": "pkg:generic/x@1?download_url=ftp://s3cretE@host/x",
+      "out": "pkg:generic/x@1?download_url=ftp://host/x"
+    },
+    {
+      "in": "pkg:generic/x@1?vcs_url=git://s3cretF@host/x",
+      "out": "pkg:generic/x@1?vcs_url=git://host/x"
+    },
+    {
+      "in": "pkg:generic/x@1?vcs_url=git+ssh://keptuser@host/x",
+      "out": "pkg:generic/x@1?vcs_url=git+ssh://keptuser@host/x"
+    },
+    {
+      "in": "pkg:generic/x@1?download_url=sftp://keptuser@host/x",
+      "out": "pkg:generic/x@1?download_url=sftp://keptuser@host/x"
+    },
+    {
+      "in": "pkg:generic/x@1?vcs_url=git+ssh://u:s3cretG@host/x",
+      "out": "pkg:generic/x@1?vcs_url=git+ssh://host/x"
+    },
+    {
+      "in": "pkg:oci/app@sha256%3Aab12?arch=amd64&repository_url=u:s3cretA@ghcr.io/ns&tag=1",
+      "out": "pkg:oci/app@sha256%3Aab12?arch=amd64&repository_url=ghcr.io/ns&tag=1"
+    },
+    {
+      "in": "pkg:oci/app@sha256%3Aab12?repository_url=ghcr.io/ns",
+      "out": "pkg:oci/app@sha256%3Aab12?repository_url=ghcr.io/ns"
+    },
+    {
+      "in": "pkg:oci/app@sha256%3Aab12?repository_url=@ghcr.io/ns",
+      "out": "pkg:oci/app@sha256%3Aab12?repository_url=@ghcr.io/ns"
+    },
+    {
+      "in": "pkg:oci/app@sha256%3Aab12?repository_url=ghcr.io/ns@x",
+      "out": "pkg:oci/app@sha256%3Aab12?repository_url=ghcr.io/ns@x"
+    },
+    {
+      "in": "pkg:generic/x@1?other=u:s3cretA@h/x",
+      "out": "pkg:generic/x@1?other=u:s3cretA@h/x"
+    },
+    {
+      "in": "pkg:npm/x@1.0.0?download_url=https%3A%2F%2Fuser%3Atok%40reg.example%2Fx.tgz",
+      "out": "pkg:npm/x@1.0.0?download_url=https%3A%2F%2Freg.example%2Fx.tgz"
+    },
+    {
+      "in": "pkg:generic/r@1.0?vcs_url=git+https://u:p@h.example/r.git&checksum=sha256:ab",
+      "out": "pkg:generic/r@1.0?vcs_url=git+https://h.example/r.git&checksum=sha256:ab"
+    },
+    {
+      "in": "pkg:pypi/foo@1.0%2Blocal?repository_url=https://tok@pypi.example/simple#sub/path",
+      "out": "pkg:pypi/foo@1.0%2Blocal?repository_url=https://pypi.example/simple#sub/path"
+    },
+    {
+      "in": "pkg:generic/x@1?download_url=https%3A%2F%2Fu%3Ap%40ss%40h%2Fx",
+      "out": "pkg:generic/x@1?download_url=https%3A%2F%2Fh%2Fx"
+    },
+    {
+      "in": "pkg:generic/x@1?vcs_url=git+ssh://git@github.com/o/r.git",
+      "out": "pkg:generic/x@1?vcs_url=git+ssh://git@github.com/o/r.git"
+    },
+    {
+      "in": "pkg:generic/x@1?download_url=file:///x",
+      "out": "pkg:generic/x@1?download_url=file:///x"
+    },
+    {
+      "in": "pkg:npm/a@1.0.0",
+      "out": "pkg:npm/a@1.0.0"
+    }
+  ],
+  "url": [
+    {
+      "in": "ftp://s3cretE@host/x",
+      "out": "ftp://host/x"
+    },
+    {
+      "in": "git://s3cretF@host/x",
+      "out": "git://host/x"
+    },
+    {
+      "in": "git+ssh://keptuser@host/x",
+      "out": "git+ssh://keptuser@host/x"
+    },
+    {
+      "in": "sftp://keptuser@host/x",
+      "out": "sftp://keptuser@host/x"
+    },
+    {
+      "in": "ssh+git://keptuser@host/x",
+      "out": "ssh+git://keptuser@host/x"
+    },
+    {
+      "in": "scp://keptuser@host/x",
+      "out": "scp://keptuser@host/x"
+    },
+    {
+      "in": "svn+ssh://keptuser@host/x",
+      "out": "svn+ssh://keptuser@host/x"
+    },
+    {
+      "in": "git+ssh://u:s3cretG@host/x",
+      "out": "git+ssh://host/x"
+    },
+    {
+      "in": "s3://s3cretE@bucket/key",
+      "out": "s3://bucket/key"
+    },
+    {
+      "in": "tei://s3cretH@example.com/uuid/x",
+      "out": "tei://example.com/uuid/x"
+    },
+    {
+      "in": "ftp://anonymous@ftp.example.org/pub/x",
+      "out": "ftp://ftp.example.org/pub/x"
+    },
+    {
+      "in": "see ftp://s3cretE@host/x and git@github.com:org/repo",
+      "out": "see ftp://host/x and git@github.com:org/repo"
+    },
+    {
+      "in": "u:s3cretA@ghcr.io/ns",
+      "out": "u:s3cretA@ghcr.io/ns"
+    },
+    {
+      "in": "https://user:pass@host/x",
+      "out": "https://host/x"
+    },
+    {
+      "in": "ssh://git@ghp_tok@github.com/org/private.git",
+      "out": "ssh://github.com/org/private.git"
+    },
+    {
+      "in": "ssh://git@github.com:22/org/repo.git",
+      "out": "ssh://git@github.com:22/org/repo.git"
+    },
+    {
+      "in": "https://@h.example/x",
+      "out": "https://@h.example/x"
+    }
+  ]
+}

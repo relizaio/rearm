@@ -68,7 +68,7 @@ describe('FDAW-401 3.1: stale readiness rows', () => {
         expect(all(w, 'draft-readiness-tag').map((e: any) => e.text())).toEqual(['Must fix', 'Review'])
         for (const s of tagStyles(w)) { expect(s).not.toContain('#d03050'); expect(s).not.toContain('#f0a020') }
         const verb = testid(w, 'draft-readiness-verb')
-        expect(verb.text()).toBe('Add suppliers')
+        expect(verb.text()).toBe('Assign suppliers')
         expect((verb.element as HTMLButtonElement).disabled).toBe(false)
         await verb.trigger('click')
         expect(card().emitted('fix')?.[0]?.[0]).toBe('ADD_SUPPLIERS')

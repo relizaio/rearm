@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 //
 // FDAW-173 T-15 (ARCHITECTURE round 3, 3.3 and 3.4): the panel's Change reason modal opened from the draft card,
-// the Review link's sources going up to the host, and the cover summary prompt when it is opened to edit.
+// the Open link's sources going up to the host, and the cover summary prompt when it is opened to edit.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -64,7 +64,7 @@ const isDisabled = (w: any, id: string) => (button(w, id).element as HTMLButtonE
 const selectOf = (w: any, id: string) => w.findAllComponents(NSelect).find((c: any) => c.attributes('data-testid') === id)
 const draftReads = () => query.mock.calls.filter(c => operation(c[0]) === 'ReleaseDrafts').length
 
-describe('FDAW-173 T-15: Change reason and the Review links in the panel', () => {
+describe('FDAW-173 T-15: Change reason and the Open links in the panel', () => {
     beforeEach(() => {
         query.mockReset()
         mutate.mockReset()
@@ -128,7 +128,7 @@ describe('FDAW-173 T-15: Change reason and the Review links in the panel', () =>
         w.unmount()
     })
 
-    it('a SOURCE_* Review link goes up to the host as fix', async () => {
+    it('a SOURCE_* Open link goes up to the host as fix', async () => {
         const w = await mountPanel()
         const links = w.findAll('[data-testid="draft-readiness-review"]')
         await links[0].trigger('click')
@@ -147,7 +147,7 @@ describe('FDAW-173 T-15: Change reason and the Review links in the panel', () =>
         expect(w.find('[data-testid="narrative-edit-rebuild"]').text()).toBe(NARRATIVE_EDIT_REBUILD)
         expect(w.findComponent(Panel).emitted('fix')).toBeUndefined()
         w.unmount()
-        // the passing COVER_SUMMARY row's Review link opens the same prompt
+        // the passing COVER_SUMMARY row's Open link opens the same prompt
         const second = await mountPanel({ orgNarrative: 'Org text' })
         const links = second.findAll('[data-testid="draft-readiness-review"]')
         await links[1].trigger('click')

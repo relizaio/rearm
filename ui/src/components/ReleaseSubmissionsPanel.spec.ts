@@ -1268,7 +1268,7 @@ describe('ReleaseSubmissionsPanel: the readiness verbs (FDAW-16 row 21, 3.8)', (
 
     it('another verb goes up as fix; the panel hands the card the organization-write fact', async () => {
         const w = await mountPanel({ kinds: ['FDA_PREMARKET'], orgNarrative: 'Org text', canWriteOrg: true })
-        const supplier = w.findAll('[data-testid="draft-readiness-verb"]').find((b: any) => b.text() === 'Add suppliers')
+        const supplier = w.findAll('[data-testid="draft-readiness-verb"]').find((b: any) => b.text() === 'Assign suppliers')
         expect((supplier!.element as HTMLButtonElement).disabled).toBe(false)
         await supplier!.trigger('click')
         await flushPromises()
@@ -1284,7 +1284,7 @@ describe('ReleaseSubmissionsPanel: the readiness verbs (FDAW-16 row 21, 3.8)', (
         expect(w.find('[data-testid="narrative-form"]').exists()).toBe(false)
         w.unmount()
         const product = await mountPanel({ kinds: ['FDA_PREMARKET'], orgNarrative: 'Org text' })
-        const off = product.findAll('[data-testid="draft-readiness-verb"]').find((b: any) => b.text() === 'Add suppliers')
+        const off = product.findAll('[data-testid="draft-readiness-verb"]').find((b: any) => b.text() === 'Assign suppliers')
         expect((off!.element as HTMLButtonElement).disabled).toBe(true)
         product.unmount()
     })

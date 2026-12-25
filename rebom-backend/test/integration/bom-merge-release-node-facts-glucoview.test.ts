@@ -121,8 +121,8 @@ describe('the GlucoView roots carry the declared facts (FDAW-6 T13, T14)', () =>
         expect(folded).toStrictEqual(['pkg:npm/acme/glucoview-web@2.4.0?belongsto=RELEASE&vcs_url=https%3A%2F%2Fh.example%2Fr.git']);
         expect(bom.components.some((c: any) => c.name === 'glucoview-web')).toBe(false);
         expect(JSON.stringify(bom)).not.toContain('u%3Ap%40');
-        // the fixture's two URL credentials and the root's purl
-        expect((bom.metadata.properties || []).find((p: any) => p.name === CREDENTIALS_STRIPPED_PROPERTY).value).toBe('3');
+        // FDAW-472: the fixture's two URL credentials and the root's purl are removed by the ingest strip before the merge
+        expect((bom.metadata.properties || []).find((p: any) => p.name === CREDENTIALS_STRIPPED_PROPERTY).value).toBe('0');
     });
 
     it('T14: a product merge sends the product facts only; each component root keeps what its own row has; nothing is invented', async () => {

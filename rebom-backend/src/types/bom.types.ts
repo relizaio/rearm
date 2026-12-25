@@ -192,6 +192,9 @@ export type RebomOptions = {
     // rows written before that was true, and on uploads stored without
     // augmentation; readers must not assume the two differ.
     processedSerialNumber?: string,
+    // FDAW-472 3.2.2: how many credential userinfos the ingest strip removed from the stored copy
+    // (stripCredentialsForIngest). A count only, never a value; absent on rows stored before it.
+    credentialsRemovedAtIngest?: number,
     // Repository holding the '-raw' copy. The processed BOM's repository
     // (bom.ociRepositoryName) moves to the CURRENT month on enrichment
     // re-push, but the raw copy stays where it was uploaded -- one pointer

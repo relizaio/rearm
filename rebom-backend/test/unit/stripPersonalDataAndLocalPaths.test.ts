@@ -213,7 +213,8 @@ describe('stripPersonalDataAndLocalPaths negatives (FDAW-6 T4)', () => {
                 properties: [
                     prop('syft:location:0:path', '/usr/lib/x.so'),
                     prop('cdx:foo:ssh', 'ssh://git@github.com:22/org/repo.git'),
-                    prop('cdx:foo:ftp', 'ftp://anonymous@ftp.example.org/pub/x'),
+                    // FDAW-472 3.1: a user name alone is kept only in the SSH-family schemes (ftp://anonymous@ is now removed, s10-vectors.json)
+                    prop('cdx:foo:sftp', 'sftp://anonymous@ftp.example.org/pub/x'),
                     prop('ResolvedUrl', 'https://registry.npmjs.org/glob/-/glob-7.2.3.tgz'),
                     prop('ResolvedUrl', 'https://registry.npmjs.org/@babel/code-frame/-/code-frame-7.29.7.tgz'),
                     prop('cdx:foo:vcs', 'git+ssh://git@github.com/org/repo.git'),
