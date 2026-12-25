@@ -19,7 +19,7 @@ export const DECLARED_NOTICE = 'Safety class declared'
 export const UNKNOWN_USER = 'unknown user'
 export const DATE_UNKNOWN = 'date unknown'
 
-export const LIVE_CLASS_TEXT = 'The current class of the component or product this release belongs to, read now: it was not recorded with this release and is not part of finalized packages or exports.'
+export const LIVE_CLASS_TEXT = 'The current class of the component or product this release belongs to, read now: it was not recorded with this release. An FDA premarket package keeps the class current when it was built, in its internal/ folder.'
 export const COMPARISON_NOTE = 'Shown side by side only: ReARM draws no conclusion from these values, and levels of different schemes are not comparable. Supplier levels still pending review are not counted.'
 
 /** The comparison table's column titles, the line under it and its rules button. */

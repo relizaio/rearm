@@ -266,7 +266,7 @@ describe('documentation: the zip names on the package page and the manifest exam
                 mediaTypes: [...m[3].matchAll(/`([^`]+)`/g)].map(x => x[1]) }))
         expect(rows.map(r => r.part)).toEqual(['AGGREGATE_SBOM', 'VDR', 'VEX', 'VULNERABILITY_ASSESSMENT', 'NARRATIVE',
             'SUPPORT_ADDENDUM', 'MISSING_INFORMATION', 'METHODS_STATEMENT', 'DEVICE_SUPPORT_STATEMENT', 'RAW_ARTIFACTS',
-            'CHECK_REPORT', 'OVERLAY_SNAPSHOT', 'SAFETY_VIEW', 'SAFETY_IMPACT_REPORT']) // FDAW-228: the safety view; FDAW-267: the Safety impact report last
+            'CHECK_REPORT', 'OVERLAY_SNAPSHOT', 'SAFETY_VIEW', 'SAFETY_IMPACT_REPORT', 'MANUFACTURER_SAFETY_CLASS']) // FDAW-228: the safety view; FDAW-267: the Safety impact report; FDAW-456: the manufacturer safety class last
         const manifest = JSON.parse(section(page, '### The manifest').match(/```json\n([\s\S]*?)\n```/)![1])
         const order = manifest.parts.map((p: any) => p.part).filter((p: string, i: number, a: string[]) => i === 0 || a[i - 1] !== p)
         expect(order).toEqual(rows.map(r => r.part))
@@ -281,6 +281,18 @@ describe('documentation: the zip names on the package page and the manifest exam
 })
 
 // FDAW-334: the texts that later tasks made false, made true again (merge gate (c)).
+// FDAW-456 4.3 item 16: the manufacturer safety class part, and the supplier page no longer says the class is in no package.
+describe('documentation: the manufacturer safety class part (FDAW-456)', () => {
+    it('the parts table holds the MANUFACTURER_SAFETY_CLASS row word for word', () => {
+        expect(page).toContain("| `MANUFACTURER_SAFETY_CLASS` | `REQUIRED` | `INCLUDE` | `safety-class.json` | `application/json` | The manufacturer-assigned safety class, in `internal/`: for each scheme, the class current for the component or product of the package when it is built, and when it was declared; an empty list when none was declared. Not in it: the reason, the risk file reference, who declared it, earlier declarations and the classes of a product's components. A Final version's file is the class at its Finalize: a declaration after the build makes the draft read as changed (Rebuild first) |")
+    })
+    it('the supplier safety levels page says an FDA premarket package keeps the class, not that no package holds it', () => {
+        const supplier = doc('supplier-safety-levels.md')
+        expect(supplier).not.toContain('not included in finalized packages or exports')
+        expect(supplier).toContain('it is not recorded with a release; an FDA premarket package keeps the class current when it was built (see [Regulatory packages](./regulatory-packages)).')
+    })
+})
+
 describe('documentation: texts made true again (FDAW-334)', () => {
     const docs = '../../../documentation_site/docs/'
     const read = (rel: string): string => readFileSync(resolve(__dirname, docs + rel), 'utf8')
