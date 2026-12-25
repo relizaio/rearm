@@ -1,6 +1,7 @@
 <template>
     <div v-if="instances.length || loadError" data-testid="internal-dtrack">
         <h4 class="mt-4">Internal Dependency-Track: </h4>
+        <p class="hint text-muted" data-testid="internal-dtrack-hint">{{ INSTANCES_HINT }}</p>
         <div v-if="loadError" class="text-danger" data-testid="internal-dtrack-load-error">{{ loadError }}</div>
         <div v-for="i in instances" :key="i.name" class="instance" :data-testid="'internal-dtrack-' + i.name">
             <div class="instance-head">
@@ -15,7 +16,17 @@
                 <dt>Key public id</dt><dd>{{ i.apiKeyPublicId ?? '-' }}</dd>
                 <dt>Bootstrapped at</dt><dd>{{ date(i.bootstrappedAt) }}</dd>
                 <dt>Last verified</dt><dd>{{ date(i.lastVerifiedAt) }}</dd>
-                <dt>Organizations</dt><dd data-testid="organizations">{{ i.organizationCount }}</dd>
+                <dt>Organizations</dt>
+                <dd data-testid="organizations">
+                    <n-tag size="small" data-testid="sharing">{{ i.sharing === 'SHARED' ? 'Shared' : 'Exclusive' }}</n-tag>
+                    <span v-if="!i.organizations.length"> none</span>
+                    <div v-for="o in i.organizations" :key="o.uuid" class="organization" :data-testid="'organization-' + o.uuid">
+                        <span>{{ organizationName(o) }}</span>
+                        <span v-if="o.origin === 'AUTOMATIC'" class="text-muted">{{ AUTOMATIC_NOTE }}</span>
+                        <n-button size="tiny" :disabled="busy" data-testid="remove" @click="remove(i, o)">Remove</n-button>
+                    </div>
+                    <div v-if="notUsingNote(i)" class="text-muted" data-testid="not-using">{{ notUsingNote(i) }}</div>
+                </dd>
             </dl>
             <n-alert v-if="i.state === 'QUARANTINED'" type="error" :show-icon="false" data-testid="quarantine">
                 {{ failureReasonText(i.failureReason) }}
@@ -34,9 +45,15 @@
                 <n-button v-if="i.lastError" size="small" :disabled="busy" data-testid="retry" @click="requestAction(i, 'RETRY')">Retry</n-button>
                 <n-button v-if="i.state === 'READY'" size="small" :disabled="busy" data-testid="reanalyze" @click="reanalyze(i)">Re-analyze</n-button>
                 <n-button size="small" type="warning" :disabled="busy" data-testid="reset" @click="reset(i)">Reset</n-button>
+                <n-button v-if="i.sharing === 'SHARED' || !i.organizations.length" size="small" :disabled="busy" data-testid="assign" @click="openAssign(i)">Assign organization</n-button>
+                <n-button v-if="i.sharing === 'EXCLUSIVE'" size="small" :disabled="busy" data-testid="set-sharing" @click="setSharing(i, 'SHARED')">Set to shared</n-button>
+                <n-button v-else-if="i.organizations.length <= 1" size="small" :disabled="busy" data-testid="set-sharing" @click="setSharing(i, 'EXCLUSIVE')">Set to exclusive</n-button>
             </n-space>
-            <InternalDtrackLicensePolicy v-if="i.configPresence === 'CONFIGURED'" :name="i.name" :instance-state="i.state" />
+            <InternalDtrackLicensePolicy v-if="i.configPresence === 'CONFIGURED'" :name="i.name" :instance-state="i.state" :used-by="usedBy(i)" />
         </div>
+        <div v-if="unassigned?.length" data-testid="unassigned-organizations">{{ unassignedText(unassigned) }}</div>
+        <InternalDtrackAssignDialog v-if="assigning" :name="assigning" :instances="instances" :unassigned="unassigned"
+            :reading="reading" :error="assignError" @close="closeAssign" @chosen="assign" />
     </div>
 </template>
 
@@ -47,18 +64,38 @@ import { NAlert, NButton, NSpace, NTag } from 'naive-ui'
 import Swal from 'sweetalert2'
 import commonFunctions from '@/utils/commonFunctions'
 import graphqlClient from '@/utils/graphql'
+import graphqlQueries from '@/utils/graphqlQueries'
+import { graphqlRefusalText } from '@/utils/graphqlErrorText'
+import { isSchemaDriftError } from '@/utils/graphqlDriftFallback'
+import InternalDtrackAssignDialog from './InternalDtrackAssignDialog.vue'
 import InternalDtrackLicensePolicy from './InternalDtrackLicensePolicy.vue'
 import {
-    INTERNAL_DTRACK_INSTANCES_QUERY, QUARANTINE_INSTRUCTION, REQUEST_INTERNAL_DTRACK_ACTION, REQUEST_INTERNAL_DTRACK_REANALYSIS,
-    RESET_WARNING, failureReasonText, findingText, isInstanceSettling, isReanalysisPending,
-    type InternalDtrackInstance, type InternalDtrackRequestedAction
+    ASSIGN_INTERNAL_DTRACK_INSTANCE, DEPENDENCY_TRACK_ASSIGNMENT_QUERY, INTERNAL_DTRACK_INSTANCES_QUERY,
+    INTERNAL_DTRACK_UNASSIGNED_QUERY, QUARANTINE_INSTRUCTION, REQUEST_INTERNAL_DTRACK_ACTION, REQUEST_INTERNAL_DTRACK_REANALYSIS,
+    RESET_WARNING, SET_INTERNAL_DTRACK_INSTANCE_SHARING, UNASSIGN_INTERNAL_DTRACK_ORGANIZATION, failureReasonText, findingText,
+    isInstanceSettling, isReanalysisPending, type DependencyTrackInstance, type InternalDtrackInstance,
+    type InternalDtrackOrganization, type InternalDtrackRequestedAction, type InternalDtrackSharing
 } from '@/utils/internalDtrack'
+import {
+    AUTOMATIC_NOTE, CHANGED_MEANWHILE, INSTANCES_HINT, MORE_THAN_ONE, USED_BY_ANOTHER, assignText, instanceOf, notUsingNote,
+    organizationName, organizationUse, removeText, sharingText, unassignedText
+} from '@/utils/internalDtrackAssignment'
+import { INTERNAL_DTRACK_LICENSE_POLICY_QUERY, type InternalDtrackLicensePolicy as LicensePolicyOfInstance } from '@/utils/licensePolicy'
 
 const POLL_MS = 10_000
 
 const instances: Ref<InternalDtrackInstance[]> = ref([])
 const loadError = ref('')
 const busy = ref(false)
+/** null while it is not known */
+const unassigned: Ref<InternalDtrackOrganization[] | null> = ref(null)
+/** the name of the instance the dialog assigns an organization to */
+const assigning = ref('')
+const assignError = ref('')
+/** the state is read again for a confirmation of the dialog */
+const reading = ref(false)
+let dialogs = 0
+let newestRead = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 let unmounted = false
 
@@ -69,19 +106,46 @@ onBeforeUnmount(() => {
 })
 
 async function load () {
+    try {
+        await readInstances()
+    } catch (err: any) {
+        console.error(err)
+        loadError.value = 'Could not load the state of the internal Dependency-Track.'
+    }
+    if (instances.value.length) await loadUnassigned()
+}
+
+/** Reads the list and answers what was read. An answer that a later read overtook is not shown. */
+async function readInstances (): Promise<InternalDtrackInstance[]> {
     clearTimeout(timer)
+    const read = ++newestRead
     try {
         const resp = await graphqlClient.query<{ internalDependencyTrackInstances: InternalDtrackInstance[] }>({
             query: INTERNAL_DTRACK_INSTANCES_QUERY,
             fetchPolicy: 'no-cache'
         })
-        instances.value = resp.data!.internalDependencyTrackInstances
-        loadError.value = ''
-    } catch (err: any) {
-        console.error(err)
-        loadError.value = 'Could not load the state of the internal Dependency-Track.'
+        const answer = resp.data!.internalDependencyTrackInstances
+        if (read === newestRead) {
+            instances.value = answer
+            loadError.value = ''
+        }
+        return answer
+    } finally {
+        if (read === newestRead) schedulePoll()
     }
-    schedulePoll()
+}
+
+/** A failure shows nothing: the list above it stands without this sentence. */
+async function loadUnassigned () {
+    try {
+        const resp = await graphqlClient.query<{ internalDtrackUnassignedOrganizations: InternalDtrackOrganization[] }>({
+            query: INTERNAL_DTRACK_UNASSIGNED_QUERY,
+            fetchPolicy: 'no-cache'
+        })
+        unassigned.value = resp.data?.internalDtrackUnassignedOrganizations ?? null
+    } catch {
+        unassigned.value = null
+    }
 }
 
 /** Reads again in ten seconds while ReARM still works on an instance; one read at a time. */
@@ -121,6 +185,145 @@ async function reset (i: InternalDtrackInstance) {
     if (confirm.isConfirmed) await requestAction(i, 'RESET')
 }
 
+function showError (text: string) {
+    return Swal.fire({ titleText: 'Error!', text, icon: 'error' })
+}
+
+/**
+ * Asks before a change and makes it. The text comes from what `compose` reads now, not from the list the page has held:
+ * another global administrator may have changed it. When a read fails, the error is shown and no confirmation.
+ */
+async function confirmChange (compose: () => Promise<Confirmation>, mutation: DocumentNode, variables: Record<string, string>) {
+    busy.value = true
+    try {
+        const confirmation = await compose()
+        if (unmounted || !await isConfirmed(confirmation)) return
+    } catch (err: any) {
+        console.error(err)
+        if (!unmounted) await showError(graphqlRefusalText(err))
+        return
+    } finally {
+        busy.value = false
+    }
+    await mutate(mutation, variables)
+}
+
+interface Confirmation {
+    titleText: string
+    text: string
+    confirmButtonText: string
+}
+
+async function isConfirmed (c: Confirmation): Promise<boolean> {
+    return (await Swal.fire({ ...c, icon: 'warning', showCancelButton: true })).isConfirmed
+}
+
+/** The instance in a list that was just read. */
+function configured (list: InternalDtrackInstance[], name: string): InternalDtrackInstance {
+    const found = list.find(i => i.name === name && i.configPresence === 'CONFIGURED')
+    if (!found) throw new Error(`${name} is not in the deployment configuration any more.`)
+    return found
+}
+
+function setSharing (i: InternalDtrackInstance, sharing: InternalDtrackSharing) {
+    return confirmChange(async () => {
+        const now = configured(await readInstances(), i.name)
+        if (now.sharing === sharing) throw new Error(CHANGED_MEANWHILE)
+        if (sharing === 'EXCLUSIVE' && now.organizations.length > 1) throw new Error(MORE_THAN_ONE)
+        const mode = sharing === 'SHARED' ? 'shared' : 'exclusive'
+        return { titleText: `Set ${i.name} to ${mode}?`, text: sharingText(now), confirmButtonText: `Yes, set to ${mode}` }
+    }, SET_INTERNAL_DTRACK_INSTANCE_SHARING, { name: i.name, sharing })
+}
+
+function remove (i: InternalDtrackInstance, o: InternalDtrackOrganization) {
+    return confirmChange(async () => {
+        const [list, live, isExternal] = await Promise.all([readInstances(), readLiveOrganizations(), readIsExternal(o.uuid)])
+        const now = instanceOf(list, o.uuid)
+        // the server removes the organization from whatever instance it is on
+        if (now?.name !== i.name) throw new Error(CHANGED_MEANWHILE)
+        const org = now.organizations.find(x => x.uuid === o.uuid)!
+        return { titleText: `Remove ${organizationName(org)} from ${i.name}?`,
+            text: removeText(org, now, organizationUse(org, now, live, isExternal)), confirmButtonText: 'Yes, remove' }
+    }, UNASSIGN_INTERNAL_DTRACK_ORGANIZATION, { org: o.uuid })
+}
+
+/** The organizations that are not archived; null when the backend does not serve them. */
+async function readLiveOrganizations (): Promise<string[] | null> {
+    try {
+        const resp = await graphqlClient.query<{ allOrganizations: { uuid: string }[] | null }>({
+            query: graphqlQueries.AllOrganizationsGql,
+            fetchPolicy: 'no-cache'
+        })
+        return resp.data?.allOrganizations?.map(o => o.uuid) ?? null
+    } catch (err: any) {
+        if (isSchemaDriftError(err)) return null
+        throw err
+    }
+}
+
+async function readIsExternal (org: string): Promise<boolean> {
+    const resp = await graphqlClient.query<{ dependencyTrackInstance: DependencyTrackInstance }>({
+        query: DEPENDENCY_TRACK_ASSIGNMENT_QUERY,
+        variables: { org },
+        fetchPolicy: 'no-cache'
+    })
+    return resp.data!.dependencyTrackInstance.mode === 'EXTERNAL'
+}
+
+async function readPolicyState (name: string) {
+    const resp = await graphqlClient.query<{ internalDtrackLicensePolicy: LicensePolicyOfInstance }>({
+        query: INTERNAL_DTRACK_LICENSE_POLICY_QUERY,
+        variables: { name },
+        fetchPolicy: 'no-cache'
+    })
+    return resp.data!.internalDtrackLicensePolicy.policy?.syncState ?? null
+}
+
+function openAssign (i: InternalDtrackInstance) {
+    dialogs++
+    assignError.value = ''
+    assigning.value = i.name
+    void load()
+}
+
+function closeAssign () {
+    dialogs++
+    reading.value = false
+    assigning.value = ''
+}
+
+/** The dialog stays open, with what was chosen, until the confirmation can be shown; closing it drops the reads. */
+async function assign (org: { uuid: string, name: string | null }) {
+    const name = assigning.value
+    const dialog = dialogs
+    reading.value = true
+    assignError.value = ''
+    let confirmation: Confirmation
+    try {
+        const [list, isExternal, policyState] = await Promise.all([readInstances(), readIsExternal(org.uuid), readPolicyState(name)])
+        const to = configured(list, name)
+        const from = instanceOf(list, org.uuid)
+        const who = organizationName(org)
+        if (from?.name === name) throw new Error(`${who} is already assigned to ${name}.`)
+        if (to.sharing === 'EXCLUSIVE' && to.organizations.length) throw new Error(USED_BY_ANOTHER)
+        confirmation = { titleText: from ? `Move ${who} from ${from.name} to ${name}?` : `Assign ${who} to ${name}?`,
+            text: assignText(org, to, from, isExternal, policyState), confirmButtonText: from ? 'Yes, move' : 'Yes, assign' }
+    } catch (err: any) {
+        console.error(err)
+        if (dialog !== dialogs) return
+        assignError.value = graphqlRefusalText(err)
+        reading.value = false
+        return
+    }
+    if (unmounted || dialog !== dialogs) return
+    closeAssign()
+    await confirmChange(async () => confirmation, ASSIGN_INTERNAL_DTRACK_INSTANCE, { name, org: org.uuid })
+}
+
+function usedBy (i: InternalDtrackInstance): string {
+    return [i.sharing, ...i.organizations.map(o => o.uuid)].join(' ')
+}
+
 function stateTagType (i: InternalDtrackInstance): 'success' | 'error' | 'warning' {
     if (i.state === 'READY') return 'success'
     return i.state === 'QUARANTINED' ? 'error' : 'warning'
@@ -146,6 +349,14 @@ dl {
     grid-template-columns: max-content 1fr;
     gap: 2px 16px;
     margin: 8px 0;
+}
+.hint { max-width: 760px; }
+.organization {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 4px;
 }
 dd {
     margin: 0;

@@ -1,7 +1,8 @@
 import gql from 'graphql-tag'
 
-// The internal Dependency-Track of an installation: how one organization is routed to it (any member) and the
-// state of each instance (global administrators), with the fixed texts the pages show for the enum values.
+// The internal Dependency-Track of an installation: how one organization is routed to it (any member), the instance it
+// is assigned to (its administrators) and the state and the organizations of each instance (global administrators), with
+// the fixed texts the pages show.
 
 export type DtrackRoutingMode = 'NONE' | 'EXTERNAL' | 'INTERNAL'
 export type DtrackRoutingState = 'READY' | 'NOT_READY' | 'REFUSED'
@@ -22,16 +23,79 @@ export const DEPENDENCY_TRACK_STATUS_QUERY = gql`
         dependencyTrackStatus(org: $org) { mode state internalState version dtrackRelease }
     }`
 
+export type InternalDtrackSharing = 'EXCLUSIVE' | 'SHARED'
+export type DtrackOrgAssignmentState = 'NO_INTERNAL_INSTANCE' | 'AUTOMATIC_PENDING' | 'UNASSIGNED' | 'ASSIGNED'
+
+/** The instance an organization is assigned to. The fields after mode are null unless assignment is ASSIGNED. */
+export interface DependencyTrackInstance {
+    assignment: DtrackOrgAssignmentState
+    /** EXTERNAL while the organization has an external integration, whatever its assignment */
+    mode: DtrackRoutingMode
+    instanceName: string | null
+    sharing: InternalDtrackSharing | null
+    state: InternalDtrackState | null
+    health: InternalDtrackHealth | null
+}
+
+export const DEPENDENCY_TRACK_INSTANCE_QUERY = gql`
+    query dependencyTrackInstance($org: ID!) {
+        dependencyTrackInstance(org: $org) { assignment mode instanceName sharing state health }
+    }`
+
+export const DEPENDENCY_TRACK_ASSIGNMENT_QUERY = gql`
+    query dependencyTrackAssignment($org: ID!) {
+        dependencyTrackInstance(org: $org) { assignment mode }
+    }`
+
+export const REQUEST_DEPENDENCY_TRACK_REANALYSIS = gql`
+    mutation requestDependencyTrackReanalysis($org: ID!) {
+        requestDependencyTrackReanalysis(org: $org)
+    }`
+
+export const REANALYZE_TITLE = 'Ask Dependency-Track to check this organization\'s components again'
+
+/** The state of the organization's instance, for its administrators: without the reason of a refusal. */
+export function orgInstanceStateText (state: InternalDtrackState | null): string {
+    switch (state) {
+    case 'READY': return 'Ready'
+    case 'QUARANTINED': return 'Refused. Ask an administrator of this ReARM installation.'
+    default: return 'Being set up'
+    }
+}
+
+export const UNASSIGNED_BANNER_TEXT = 'This organization is not scanned for vulnerabilities and license violations. This ReARM '
+    + 'installation runs its own Dependency-Track, and none is assigned to this organization. A global administrator can assign '
+    + 'one in System Settings; an organization administrator can connect an external Dependency-Track on the Integrations page.'
+
+/** Whether nobody scans the organization although the installation runs an internal Dependency-Track. */
+export function isNotScanned (i: Pick<DependencyTrackInstance, 'assignment' | 'mode'> | null | undefined): boolean {
+    return i?.assignment === 'UNASSIGNED' && i.mode === 'NONE'
+}
+
+/** Whether the user may ask for the instance of this organization: a global administrator, or an ADMIN of the whole organization. */
+export function mayReadOrgInstance (myUser: any, org: string | undefined): boolean {
+    if (!myUser || !org) return false
+    if (myUser.isGlobalAdmin) return true
+    return Object.values(myUser.permissions?.permissions ?? {})
+        .some((p: any) => p?.scope === 'ORGANIZATION' && p.org === org && p.object === org && p.type === 'ADMIN')
+}
+
 const NOT_REMOVED = 'Projects on the external Dependency-Track are not removed.'
 
 /**
  * What deleting the external integration does to the organization's scanning, for the delete confirmation. An
  * undefined status is one that could not be read: the text then says what may happen instead of leaving it out.
+ *
+ * @param assignment what is known of the organization's instance; undefined when it could not be read
  */
-export function deleteDtrackText (status: DependencyTrackStatus | undefined): string {
+export function deleteDtrackText (status: DependencyTrackStatus | undefined, assignment?: DtrackOrgAssignmentState): string {
     if (!status) {
         return 'This will remove the integration configuration. ReARM could not check whether this installation runs an '
             + 'internal Dependency-Track. If it does, this organization will then use it and its SBOM data will be uploaded there.'
+    }
+    if (assignment === 'UNASSIGNED') {
+        return 'Deleting this integration stops scanning. This ReARM installation runs its own Dependency-Track, and none is '
+            + 'assigned to this organization.'
     }
     switch (status.internalState) {
     case 'READY':
@@ -69,13 +133,25 @@ export interface InternalDtrackInstance {
     requestedAction: InternalDtrackRequestedAction
     reanalysisRequestedAt: string | null
     reanalysisDoneAt: string | null
+    /** those it serves now; organizations has every one that is assigned */
     organizationCount: number
+    sharing: InternalDtrackSharing
+    organizations: InternalDtrackOrganization[]
+}
+
+export interface InternalDtrackOrganization {
+    uuid: string
+    /** null when the organization no longer exists */
+    name: string | null
+    /** null for an organization without an assignment, as is origin */
+    assignedAt: string | null
+    origin: 'ADMINISTRATOR' | 'AUTOMATIC' | null
 }
 
 const INSTANCE_FIELDS = `
     name uri configPresence state stateSince health dtrackRelease failureReason failureFindings lastError attempts
     nextAttemptAt apiKeyPublicId bootstrappedAt lastVerifiedAt requestedAction reanalysisRequestedAt reanalysisDoneAt
-    organizationCount
+    organizationCount sharing organizations { uuid name assignedAt origin }
 `
 
 export const INTERNAL_DTRACK_INSTANCES_QUERY = gql`
@@ -91,6 +167,26 @@ export const REQUEST_INTERNAL_DTRACK_ACTION = gql`
 export const REQUEST_INTERNAL_DTRACK_REANALYSIS = gql`
     mutation requestInternalDtrackReanalysis($name: String!) {
         requestInternalDtrackReanalysis(name: $name) { ${INSTANCE_FIELDS} }
+    }`
+
+export const INTERNAL_DTRACK_UNASSIGNED_QUERY = gql`
+    query internalDtrackUnassignedOrganizations {
+        internalDtrackUnassignedOrganizations { uuid name assignedAt origin }
+    }`
+
+export const ASSIGN_INTERNAL_DTRACK_INSTANCE = gql`
+    mutation assignInternalDtrackInstance($name: String!, $org: ID!) {
+        assignInternalDtrackInstance(name: $name, org: $org) { name }
+    }`
+
+export const UNASSIGN_INTERNAL_DTRACK_ORGANIZATION = gql`
+    mutation unassignInternalDtrackOrganization($org: ID!) {
+        unassignInternalDtrackOrganization(org: $org)
+    }`
+
+export const SET_INTERNAL_DTRACK_INSTANCE_SHARING = gql`
+    mutation setInternalDtrackInstanceSharing($name: String!, $sharing: InternalDtrackSharing!) {
+        setInternalDtrackInstanceSharing(name: $name, sharing: $sharing) { name }
     }`
 
 const FAILURE_REASON_TEXT: Record<string, string> = {
