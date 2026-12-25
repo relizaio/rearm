@@ -167,6 +167,20 @@ export class BomLineageNotPermittedError extends Error {
     }
 }
 
+/**
+ * The raw copy of a stored upload is not there (meta.rawBomMissing, or no candidate repository holds
+ * it) and the caller refused the processed substitute (FDAW-510 3.4 step 2): a merge input whose root
+ * must be re-derived for another release from the raw copy fails the merge instead of using the
+ * processed copy, which carries the first uploader's root. Names the serialNumber only.
+ */
+export class RawBomUnavailableError extends Error {
+    constructor(public serialNumber: string) {
+        super(`Raw BOM unavailable for ${serialNumber}: the processed substitute is not used here`);
+        this.name = 'RawBomUnavailableError';
+        Error.captureStackTrace(this, this.constructor);
+    }
+}
+
 export class BomDataIntegrityError extends Error {
     constructor(
         message: string,

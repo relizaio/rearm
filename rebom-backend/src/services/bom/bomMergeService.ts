@@ -1,8 +1,9 @@
 import { logger } from '../../logger';
-import { BomDto, BomRecord, RebomOptions, BomInput, BomStructure } from '../../types';
+import { BomDto, BomRecord, RebomOptions, BomInput, BomStructure, InputContext } from '../../types';
 import type { BomOrigin } from './bomAddService';
 import { BomStorageError } from '../../types/errors';
 import { findBomObjectWithMetaById } from './bomCrudService';
+import { rebindToHolderContext } from './holderContextRebind';
 import { extractTldFromBom, dropExcludedAndDevComponents, assignMissingBomRefs, stripPurlCredentials, stripUrlCredentialsInEveryText, foldStripTwins, unionOf, stripPersonalDataAndLocalPaths, linkOrphanComponents, recordMergeCounts, recordRemovedNames, RemovedComponent, RemovedNames, inheritedCountOf, MergeCounts, DEV_COMPONENTS_EXCLUDED_PROPERTY, EXCLUDED_SCOPE_DROPPED_PROPERTY, OPTIONAL_SCOPE_DROPPED_PROPERTY, PERSONAL_DATA_STRIPPED_PROPERTY, LOCAL_PATHS_STRIPPED_PROPERTY, CREDENTIALS_STRIPPED_PROPERTY, ORPHAN_COMPONENTS_LINKED_PROPERTY, FILE_COMPONENTS_EXCLUDED_PROPERTY, extractFileFilteredBom, dedupeBomRefs, foldReleaseRoots, listedReleaseInputs, carryServices, dropDanglingRefs, placeholderBomObjects, declareUnknownCompositions, declareInferredCompositions, fillReleaseNode, fillAttachedRoots, markReleaseNode, linkUnfoldedRoots, establishPurl, rekeyUnlistedInputs, mergeRootKeyRecords, MergeRowMeta, recordRekeyedNodes, attachRebomToolToBom, normalizeLicensesInBom, settleLicenseFolds, logListedLicenseDrops, recordListedLicenseDrops } from './bomProcessingService';
 import { mergeToolsFromInputs, mergeLifecyclesFromInputs } from './bomToolsMerge';
 import validateBom from '../../validateBom';
@@ -28,7 +29,7 @@ export async function mergeBomsWithInputRecord(ids: string[], rebomOptions: Rebo
     const keepExcludedScope = rebomOptions.keepExcludedScope === true
     const keepPersonalData = rebomOptions.keepPersonalData === true
     const keepLocalPaths = rebomOptions.keepLocalPaths === true
-    const { bomObjs: found, rowMeta, inputCounts } = await findBomsForMerge(ids, rebomOptions.tldOnly, ignoreDev, keepExcludedScope, org)
+    const { bomObjs: found, rowMeta, inputCounts } = await findBomsForMerge(ids, rebomOptions.tldOnly, ignoreDev, keepExcludedScope, org, rebomOptions.inputContexts)
     // Component releases without an SBOM join as synthetic inputs, after the per-input
     // tldOnly/ignoreDev filters (they have no components to filter), so merge-boms places
     // them and lists them in the root's dependencies like every other input.
@@ -205,12 +206,23 @@ export function prepareMergeInput(bom: any, tldOnly: boolean, ignoreDev: boolean
   return assignMissingBomRefs(twins.bom)
 }
 
+/** The context inputContexts names for `id` (string compare, the first entry wins), or undefined (FDAW-510 3.4). */
+function inputContextOf(inputContexts: InputContext[] | null | undefined, id: string): RebomOptions | undefined {
+  if (!Array.isArray(inputContexts)) return undefined
+  const entry = inputContexts.find(e => e && String(e.id) === String(id))
+  return entry?.context ?? undefined
+}
+
 // Each row's document and, aligned by index, its meta (SCORE-69 ADR-2): rowMeta[i] is the meta of ids[i].
-async function findBomsForMerge(ids: string[], tldOnly: boolean, ignoreDev: boolean, keepExcludedScope: boolean, org: string): Promise<{ bomObjs: any[], rowMeta: (MergeRowMeta | undefined)[], inputCounts: InputPassCounts }> {
+// FDAW-510 3.4: a row's document is first rebound to the upload context inputContexts names for its
+// id (rebindToHolderContext, a no-op for an equal or absent context), before prepareMergeInput, so
+// every pass from the top-level extract on sees the merging release's root.
+async function findBomsForMerge(ids: string[], tldOnly: boolean, ignoreDev: boolean, keepExcludedScope: boolean, org: string, inputContexts?: InputContext[] | null): Promise<{ bomObjs: any[], rowMeta: (MergeRowMeta | undefined)[], inputCounts: InputPassCounts }> {
   logger.info(`findBomsForMerge: ${ids}`)
   const rows = await Promise.all(ids.map(async (id) => findBomObjectWithMetaById(id, org)))
   const rowMeta: (MergeRowMeta | undefined)[] = rows.map(row => row?.meta)
-  let bomRecords = rows.map(row => row?.bom)
+  let bomRecords = await Promise.all(rows.map(async (row, i) =>
+    (await rebindToHolderContext(row?.row, row?.bom, inputContextOf(inputContexts, ids[i]))).bom))
   let bomObjs: any[] = []
   const inputCounts: InputPassCounts = { devExcluded: 0, excludedScopeDropped: 0, optionalExcluded: 0, credentials: 0, removed: { excluded: [], dev: [], optional: [] } }
   logger.info(`bomrecords found # ${bomRecords.length}`)
