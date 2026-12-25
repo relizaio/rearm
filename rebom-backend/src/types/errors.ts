@@ -238,6 +238,8 @@ export const ERROR_CODES = {
     BOM_VERSION_CONFLICT: 'BOM_VERSION_CONFLICT',
     BOM_LINEAGE_NOT_PERMITTED: 'BOM_LINEAGE_NOT_PERMITTED',
     BOM_SCORE_ERROR: 'BOM_SCORE_ERROR',
+    // FDAW-513 3.2: the raw copy a holder-context read needs is not there (RawBomUnavailableError).
+    RAW_BOM_UNAVAILABLE: 'RAW_BOM_UNAVAILABLE',
     INTERNAL_ERROR: 'INTERNAL_ERROR',
 } as const;
 
@@ -369,6 +371,18 @@ export function toGraphQLError(error: Error): {
                     identifier: error.identifier,
                     count: error.count,
                     context: error.context,
+                },
+            },
+        };
+    }
+
+    if (error instanceof RawBomUnavailableError) {
+        return {
+            message: error.message,
+            extensions: {
+                code: ERROR_CODES.RAW_BOM_UNAVAILABLE,
+                details: {
+                    serialNumber: error.serialNumber,
                 },
             },
         };

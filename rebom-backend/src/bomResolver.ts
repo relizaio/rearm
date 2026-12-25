@@ -95,6 +95,13 @@ const resolvers = {
 				BomService.parseBomById(input.id, input.org),
 			'parseBomById'
 		),
+		// FDAW-513 3.2: a stored upload's root for one holder's upload context; a missing raw copy
+		// answers RAW_BOM_UNAVAILABLE (toGraphQLError).
+		parseBomRootById: withErrorHandling(
+			async (_:any, input: { id: string, org: string, context: any }) =>
+				BomService.parseBomRootById(input.id, input.org, input.context),
+			'parseBomRootById'
+		),
 		parseHbomById: withErrorHandling(
 			async (_:any, input: { id: string, org: string }) =>
 				BomService.parseHbomById(input.id, input.org),

@@ -6,6 +6,14 @@ import { logger } from '../../logger';
 import { fetchFromOci, extractRepositoryNameFromBom, extractRepositoryNameFromSpdxOciResponse, resolveAndFetchRawBom, fetchProcessedBomWithRetry } from '../oci';
 import { parseBom, ParsedBom, ParsedBomComponent, parseHbom, ParsedHbom } from './bomComponentExtractor';
 import { repairDoubleEncodedRoot, fillRootFromRecordMeta } from './bomProcessingService';
+import { rebindToHolderContext } from './holderContextRebind';
+
+/** FDAW-513 3.2: a stored upload's root for one holder's upload context. */
+export interface HolderRoot {
+    rebound: boolean;
+    rootCanonicalPurls: string[];
+    roots: ParsedBomComponent[];
+}
 
 export async function findAllBoms(): Promise<BomDto[]> {
     const bomRecords = await BomRepository.findAllBoms();
@@ -82,6 +90,43 @@ export async function findBomObjectWithMetaById(id: string, org: string): Promis
 export async function parseBomById(id: string, org: string): Promise<ParsedBom> {
     const bom: any = await findBomObjectById(id, org);
     return parseBom(bom);
+}
+
+/**
+ * The root a stored upload has for one holder's upload context (FDAW-513 3.2), as rearm-saas stores it
+ * per (release, canonical artifact). `rebound` false (and nothing else) when FDAW-510's rebind leaves the
+ * stored document as it is: an equal context, a merge row, an SPDX row or a spec the processing stack cannot
+ * read; nothing is fetched and nothing is parsed then. Otherwise the root candidates of the rebound
+ * document: parsed components flagged `isRoot` that no parsed dependency targets from another source (the
+ * rule rearm-saas reads root candidates from rows by, so both read the same candidates), with a non-blank
+ * canonical purl, one per canonical purl (first seen), sorted by canonical purl, exactly as parseBomById
+ * returns them; `rootCanonicalPurls` are their canonical purls in the same order.
+ * RawBomUnavailableError (raw copy missing) propagates.
+ */
+export async function parseBomRootById(id: string, org: string, context: RebomOptions): Promise<HolderRoot> {
+    const { bom, row } = await findBomObjectWithMetaById(id, org);
+    const r = await rebindToHolderContext(row, bom, context);
+    if (!r.rebound) return { rebound: false, rootCanonicalPurls: [], roots: [] };
+    const roots = rootCandidatesOf(parseBom(r.bom));
+    return { rebound: true, rootCanonicalPurls: roots.map(c => c.canonicalPurl), roots };
+}
+
+/** The root candidates of a parsed document (FDAW-513 3.2 step 3). */
+export function rootCandidatesOf(parsed: ParsedBom): ParsedBomComponent[] {
+    const targetedFromOther = new Set<string>();
+    for (const d of parsed.dependencies) {
+        if (d && d.targetCanonicalPurl && d.sourceCanonicalPurl !== d.targetCanonicalPurl) {
+            targetedFromOther.add(d.targetCanonicalPurl);
+        }
+    }
+    const byPurl = new Map<string, ParsedBomComponent>();
+    for (const c of parsed.components) {
+        if (!c || !c.isRoot) continue;
+        if (typeof c.canonicalPurl !== 'string' || c.canonicalPurl.trim() === '') continue;
+        if (targetedFromOther.has(c.canonicalPurl)) continue;
+        if (!byPurl.has(c.canonicalPurl)) byPurl.set(c.canonicalPurl, c);
+    }
+    return [...byPurl.keys()].sort().map(k => byPurl.get(k)!);
 }
 
 /**
