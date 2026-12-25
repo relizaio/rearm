@@ -80,6 +80,7 @@ func TestOldRoutesAnswerTheSameInEveryMode(t *testing.T) {
 		{"pull of a tag that is not there", http.StatusNotFound, fetch("/pull?repo=example/files&tag=v2")},
 		{"pull with a bad repository", http.StatusBadRequest, fetch("/pull?repo=example/../files&tag=v1")},
 		{"push with a bad repository", http.StatusBadRequest, push("example/../files", content)},
+		{"push of a file of no bytes", http.StatusOK, push("example/other", nil)},
 		{"health", http.StatusOK, fetch("/health")},
 	}
 

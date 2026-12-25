@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -57,7 +58,7 @@ func TestErrorCodeTable(t *testing.T) {
 	}{
 		"invalid_repo": {400, 0}, "invalid_tag": {400, 0}, "invalid_digest": {400, 0},
 		"invalid_reference": {400, 0}, "invalid_parameter": {400, 0}, "invalid_manifest": {400, 0},
-		"digest_mismatch": {400, 0}, "size_mismatch": {400, 0}, "blob_unknown": {400, 0},
+		"digest_mismatch": {400, 0}, "size_mismatch": {400, 0}, "empty_file": {400, 0}, "blob_unknown": {400, 0},
 		"not_found": {404, 0}, "tag_exists": {409, 0}, "tag_changed": {409, 0},
 		"length_required": {411, 0}, "too_large": {413, 0}, "unsupported_media_type": {415, 0},
 		"client_timeout": {408, 0}, "client_closed": {400, 0}, "busy": {503, 1},
@@ -75,6 +76,32 @@ func TestErrorCodeTable(t *testing.T) {
 	}
 	if len(apiErrors) != len(want) {
 		t.Errorf("%d codes, want %d", len(apiErrors), len(want))
+	}
+}
+
+// The README lists every code with its status and its message.
+func TestReadmeListsEveryErrorCode(t *testing.T) {
+	readme, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := 0
+	for _, line := range strings.Split(string(readme), "\n") {
+		cells := strings.Split(line, "|")
+		if len(cells) != 5 || !strings.HasPrefix(cells[1], " `") || !strings.HasSuffix(cells[1], "` ") {
+			continue
+		}
+		row, ok := apiErrors[apiErrorCode(strings.Trim(cells[1], " `"))]
+		if !ok {
+			continue
+		}
+		rows++
+		if want := fmt.Sprintf(" %d ", row.status); cells[2] != want || cells[3] != " "+row.message+" " {
+			t.Errorf("the README has %q, want status %d and message %q", line, row.status, row.message)
+		}
+	}
+	if rows != len(apiErrors) {
+		t.Errorf("the README lists %d codes, want %d", rows, len(apiErrors))
 	}
 }
 

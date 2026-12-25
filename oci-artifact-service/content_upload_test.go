@@ -142,19 +142,52 @@ func TestUploadWithTheLoginOfTheRegistry(t *testing.T) {
 	assertStored(t, upload(t, service, content), digestOf(content), len(content))
 }
 
-func TestUploadOfLengthZero(t *testing.T) {
+// A file has at least one byte. A stated length of zero is refused under any
+// digest, before the registry is asked, and the connection can be used again.
+func TestUploadOfLengthZeroIsRefused(t *testing.T) {
+	const want = `{"error":{"code":"empty_file","message":"A file of length zero is not stored."}}`
+	one := []byte("x")
+	for _, c := range []struct{ name, digest, header string }{
+		{"the digest of no bytes", digestOf(nil), "Content-Length: 0"},
+		{"another digest", digestOf(one), "Content-Length: 0"},
+		{"asks before it sends", digestOf(nil), "Expect: 100-continue\r\nContent-Length: 0"},
+		{"zero with two digits", digestOf(nil), "Content-Length: 00"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			logs := observeLog(t)
+			registry, service := startUploads(t)
+			conn := openRequest(t, service, "PUT "+fileTarget(c.digest)+" HTTP/1.1\r\nHost: service\r\n"+c.header)
+			reader := bufio.NewReader(conn)
+			// The first answer is the refusal: no 100 comes before it.
+			answer := readAnswer(t, reader)
+			assertRefused(t, answer, codeEmptyFile)
+			if answer.status != http.StatusBadRequest || string(answer.body) != want {
+				t.Errorf("answer = %d %s, want 400 %s", answer.status, answer.body, want)
+			}
+			assertOnlyFailure(t, logs, codeEmptyFile)
+			assertNothingAsked(t, registry)
+			for _, entry := range logs.All() {
+				all := fmt.Sprint(entry.Message, entry.ContextMap())
+				for _, secret := range []string{registry.host, "example-user", "example-word"} {
+					if strings.Contains(all, secret) {
+						t.Errorf("the log holds %q: %s", secret, all)
+					}
+				}
+			}
+
+			// The next request on the same connection is answered as its own.
+			fmt.Fprintf(conn, "PUT %s HTTP/1.1\r\nHost: service\r\nContent-Length: 1\r\n\r\nx", fileTarget(digestOf(one)))
+			assertStored(t, readAnswer(t, reader), digestOf(one), 1)
+		})
+	}
+
+	// The same from an HTTP client that sends no body.
 	registry, service := startUploads(t)
-	empty := digestOf(nil)
-	for range 2 {
-		assertStored(t, upload(t, service, nil), empty, 0)
-	}
-	assertContent(t, get(t, service, fileTarget(empty)), fileMediaType, nil)
-	asked := len(registry.recorded())
-	target := fileTarget(digestOf([]byte("x")))
-	assertRefused(t, send(t, service, http.MethodPut, target, "", nil), codeDigestMismatch)
-	if got := len(registry.recorded()); got != asked {
-		t.Errorf("%d requests at the registry for a wrong digest", got-asked)
-	}
+	assertRefused(t, upload(t, service, nil), codeEmptyFile)
+	assertNothingAsked(t, registry)
+	assertRefusedHead(t, head(t, service, fileTarget(digestOf(nil))), codeNotFound)
+	assertStored(t, upload(t, service, one), digestOf(one), 1)
+	assertContent(t, get(t, service, fileTarget(digestOf(one))), fileMediaType, one)
 }
 
 func TestUploadIsAStreamWithoutACopy(t *testing.T) {
@@ -380,6 +413,11 @@ func TestUploadRefusalsAskNothingOfTheRegistry(t *testing.T) {
 	}
 	t.Run("no length and no body", func(t *testing.T) {
 		conn := openRequest(t, service, "PUT "+fileTarget(digestOf(nil))+" HTTP/1.1\r\nHost: service")
+		assertRefused(t, readAnswer(t, bufio.NewReader(conn)), codeLengthRequired)
+	})
+	t.Run("in chunks and no byte", func(t *testing.T) {
+		conn := openRequest(t, service, "PUT "+fileTarget(digestOf(nil))+" HTTP/1.1\r\nHost: service\r\nTransfer-Encoding: chunked")
+		io.WriteString(conn, "0\r\n\r\n")
 		assertRefused(t, readAnswer(t, bufio.NewReader(conn)), codeLengthRequired)
 	})
 	assertNothingAsked(t, registry)
@@ -661,6 +699,12 @@ func TestUploadsAndReadsShareTheSlots(t *testing.T) {
 	waitFor(t, arrived)
 	assertRefused(t, upload(t, service, content), codeBusy)
 	assertRefused(t, get(t, service, target), codeBusy)
+	// A file of length zero needs no slot to be refused.
+	asked := len(registry.recorded())
+	assertRefused(t, upload(t, service, nil), codeEmptyFile)
+	if got := len(registry.recorded()); got != asked {
+		t.Errorf("%d requests at the registry for a file of length zero", got-asked)
+	}
 	release()
 	assertStored(t, <-first, digestOf(content), len(content))
 	assertContent(t, getWhenFree(t, service, target), fileMediaType, stored)
@@ -698,9 +742,6 @@ func TestTimeLimitsOfAnUpload(t *testing.T) {
 		{"the end answer takes longer than the stream limit", small, "30", "30", "1", wait(longWait), false, time.Second},
 		{"no answer at the start", large, "30", "1", "60", func(t *testing.T, r *memoryRegistry) {
 			r.holdNext(t, http.MethodPost, uploads)
-		}, false, time.Second},
-		{"no answer for a file of length zero", nil, "30", "1", "60", func(t *testing.T, r *memoryRegistry) {
-			r.holdNext(t, http.MethodPut, uploads)
 		}, false, time.Second},
 	} {
 		t.Run(c.name, func(t *testing.T) {

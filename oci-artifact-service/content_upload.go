@@ -33,7 +33,7 @@ type fileUpload struct {
 }
 
 // parseFileUpload checks everything about an upload that can be checked
-// without its body.
+// without its body. A file has at least one byte.
 func parseFileUpload(r *http.Request, maxBytes int64) (fileUpload, *apiFailure) {
 	query, failure := parseQuery(r, "repo", "digest")
 	if failure != nil {
@@ -47,8 +47,8 @@ func parseFileUpload(r *http.Request, maxBytes int64) (fileUpload, *apiFailure) 
 	if failure != nil {
 		return fileUpload{}, failure
 	}
-	if size == 0 && digest != digestText(sha256.New()) {
-		return fileUpload{}, &apiFailure{code: codeDigestMismatch, err: errBodyDigest}
+	if size == 0 {
+		return fileUpload{}, &apiFailure{code: codeEmptyFile, err: errors.New("the request states a length of zero")}
 	}
 	return fileUpload{repo: repo, digest: digest, size: size}, nil
 }
@@ -98,15 +98,11 @@ func (a *contentAPI) storeFile(c *gin.Context) {
 	body := newVerifyingReader(c.Request.Body, upload.size, upload.digest)
 	body.idle, body.registryLimit, body.cancel = a.limits.idleTimeout, a.limits.registryTimeout, cancel
 	body.setReadDeadline = func(deadline time.Time) { _ = controller.SetReadDeadline(deadline) }
-	var content io.Reader = body
-	if upload.size == 0 {
-		content = http.NoBody
-	}
 
 	body.waitForRegistry()
 	err = repository.Blobs().Push(ctx, ocispec.Descriptor{
 		MediaType: fileMediaType, Digest: digest.Digest(upload.digest), Size: upload.size,
-	}, content)
+	}, body)
 	state := stateOf(ctx) // before shut, which may end the context
 	body.shut()
 
@@ -224,8 +220,7 @@ func newVerifyingReader(body io.Reader, size int64, digest string) *verifyingRea
 }
 
 // waitForRegistry gives the registry its time limit to begin the upload. Call
-// it just before the registry call. The first read ends it; for a file of
-// length zero, which is never read, shut does.
+// it just before the registry call. The first read ends it.
 func (r *verifyingReader) waitForRegistry() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
