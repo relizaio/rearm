@@ -18,6 +18,11 @@ const typeDefs = gql`
     bomBySerialNumberAndVersion(serialNumber: ID!, version: Int!, org: ID!, raw: Boolean): Object
     bomMetaBySerialNumber(serialNumber: ID!, org: ID!): [BomMeta]
     parseBomById(id: ID!, org: ID!): ParsedBom
+    # FDAW-513: the root a stored upload has for one holder's upload context (only the context fields
+    # name, group, version, belongsTo, hash, purl and supplierName are read). rebound false and empty
+    # lists when the stored root is already that context's; error code RAW_BOM_UNAVAILABLE when the raw
+    # copy it is re-derived from is missing.
+    parseBomRootById(id: ID!, org: ID!, context: RebomOptions!): HolderRoot
     parseHbomById(id: ID!, org: ID!): ParsedHbom
     bomDiff(fromIds: [ID], toIds: [ID], org: ID!): BomDiffResult
     parseSarifContent(sarifContent: String!): [Weakness]
@@ -595,6 +600,15 @@ const typeDefs = gql`
   type ParsedBom {
     components: [BomComponent]!
     dependencies: [BomDependency]!
+  }
+
+  # FDAW-513: parseBomRootById's answer. roots: the root candidate components of the document rebound
+  # to the holder's context, as parseBomById returns them, sorted by canonicalPurl; rootCanonicalPurls:
+  # their canonical purls in the same order.
+  type HolderRoot {
+    rebound: Boolean!
+    rootCanonicalPurls: [String!]!
+    roots: [BomComponent!]!
   }
 
   type HbomParty {
