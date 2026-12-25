@@ -63,7 +63,7 @@ The Findings Modal is accessible from release views, component views, and the da
 - **Type** tag - Vulnerability, Violation, or Weakness
 - **Issue ID** - CVE ID, CWE ID, or violation type (i.e. "LICENSE").
   - Clicking a vulnerability ID opens its [details](#vulnerability-details); other IDs link to the upstream advisory where applicable.
-  - A **KEV** tag marks a CISA Known Exploited Vulnerability.
+  - A **KEV** tag marks a known exploited vulnerability; click it to see which KEV catalog lists it.
 - **PURL or Location** - [PURL](https://github.com/package-url/purl-spec) of the dependency or code location
 - **Severity** tag (for vulnerabilities and weaknesses)
 - **Score** - the finding's headline CVSS score: CVSS v4, else v3, else v2.

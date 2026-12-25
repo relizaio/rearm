@@ -500,7 +500,7 @@ Every event carries these:
 | --- | --- | --- |
 | `VulnPrimaryId` | `string` | e.g. `CVE-2021-44228`. |
 | `EpssScore` | `real` | |
-| `KevListed` | `boolean` | On the CISA Known Exploited Vulnerabilities catalog. |
+| `KevListed` | `boolean` | Marked as known exploited: a KEV catalog of the organization lists the CVE, or its Dependency-Track reports it. |
 | `AffectedReleaseDetails` | `dynamic` | **The one to declare.** Array of objects, one per affected release: `ReleaseUuid`, `Component`, `ComponentUuid`, `Version`, `Branch`, `Lifecycle`, `DeployedEnvs`. `mv-expand` it to filter or join on release and component identity. Index-aligned with `AffectedReleases`. `DeployedEnvs` is present in the shape but not yet populated by any event producer -- treat it as reserved for now. |
 | `AffectedComponentUuids` / `AffectedComponentNames` | `dynamic` | Distinct component sets. Answers "does this touch a component I own?" with no expansion. Span **all** affected releases, never capped -- a component first appearing past the display cap is still listed. |
 | `AffectedReleases` | `dynamic` | Older compact display form, `component:version (LIFECYCLE)` strings. Kept for existing queries; `AffectedReleaseDetails` supersedes it. |
