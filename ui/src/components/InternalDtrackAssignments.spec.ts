@@ -297,6 +297,19 @@ describe('assigning', () => {
         await proceed()
         expect(errors()).toEqual([message])
     })
+
+    it('reads the list again after a refusal: it was out of date', async () => {
+        const w = await chosen([instance('one', 'EXCLUSIVE')], 'one', 'u-acme')
+        fire.mockResolvedValue({ isConfirmed: true })
+        mutate.mockImplementation(async () => {
+            served.internalDependencyTrackInstances = [instance('one', 'EXCLUSIVE', [BETA])]
+            throw new Error('refused')
+        })
+        await proceed()
+        await flushPromises()
+        expect(errors()).toEqual(['refused'])
+        expect(inBlock(w, 'one', 'organizations').text()).toContain('<b>Beta</b>')
+    })
 })
 
 describe('removing an organization', () => {

@@ -161,6 +161,8 @@ async function mutate (mutation: DocumentNode, variables: Record<string, string>
         await load()
     } catch (err: any) {
         Swal.fire({ titleText: 'Error!', text: commonFunctions.parseGraphQLError(err.message), icon: 'error' })
+        // a refusal often means that the list on the page is out of date
+        void load()
     } finally {
         busy.value = false
     }
