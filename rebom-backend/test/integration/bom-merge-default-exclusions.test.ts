@@ -328,8 +328,18 @@ describe('default merge: dev tools, excluded scope, personal data, paths and cre
             return bom;
         }
 
+        /** The removedComponents bomMetaBySerialNumber serves for the row `uuid`, read by the row's stored serial (FDAW-490). */
+        async function servedBySerial(uuid: string): Promise<any> {
+            const stored = await findBomObjectWithMetaById(uuid, TEST_ORG_UUID);
+            const metas = await BomService.findBomMetasBySerialNumber(stored.meta.serialNumber, TEST_ORG_UUID);
+            const entry = metas.find(m => m.uuid === uuid);
+            expect(entry).toBeDefined();
+            return entry!.removedComponents;
+        }
+
         it('T-3: a release merge records dev and excluded names in its row, never in the document', async () => {
-            const { row, bom } = await mergeRow([await upload(namedInput())]);
+            const input = await upload(namedInput());
+            const { row, bom } = await mergeRow([input]);
             const stored = await findBomObjectWithMetaById(row.uuid, TEST_ORG_UUID);
             const record = stored.meta.removedComponents;
             expect(Object.keys(record).sort()).toStrictEqual([DEV_COMPONENTS_EXCLUDED_PROPERTY, EXCLUDED_SCOPE_DROPPED_PROPERTY].sort());
@@ -342,6 +352,10 @@ describe('default merge: dev tools, excluded scope, personal data, paths and cre
             const dto = await BomService.bomMetadataById(row.uuid, TEST_ORG_UUID);
             expect(dto!.removedComponents!.map(l => l.property)).toStrictEqual([DEV_COMPONENTS_EXCLUDED_PROPERTY, EXCLUDED_SCOPE_DROPPED_PROPERTY]);
             expect(dto!.removedComponents![0].components).toStrictEqual(record[DEV_COMPONENTS_EXCLUDED_PROPERTY].components);
+
+            // FDAW-490: bomMetaBySerialNumber serves the same lists for the merge row, and null for its uploaded input.
+            expect(await servedBySerial(row.uuid)).toStrictEqual(dto!.removedComponents);
+            expect(await servedBySerial(input)).toBeNull();
 
             const document: any = await BomService.findBomObjectById(row.uuid, TEST_ORG_UUID);
             expect(hasKeyAnywhere(document, 'removedComponents')).toBe(false);
@@ -383,6 +397,8 @@ describe('default merge: dev tools, excluded scope, personal data, paths and cre
             const older = await mergeRow([await upload(fixture(OPTIONAL_RUNTIME))], { name: 'row-older' });
             await pool.query("UPDATE rebom.boms SET meta = meta - 'removedComponents' WHERE uuid = $1", [older.row.uuid]);
             expect(Number(record_(older.bom, EXCLUDED_SCOPE_DROPPED_PROPERTY))).toBeGreaterThan(0);
+            expect((await BomService.bomMetadataById(older.row.uuid, TEST_ORG_UUID))!.removedComponents).toBeNull();
+            expect(await servedBySerial(older.row.uuid)).toBeNull();
 
             // An upload carrying a forged list in its options: the store drops it, and it adds nothing.
             const forgedBom = fixture(OPTIONAL_RUNTIME);
@@ -399,6 +415,7 @@ describe('default merge: dev tools, excluded scope, personal data, paths and cre
             });
             createdUuids.push(forged.uuid);
             expect((await findBomObjectWithMetaById(forged.uuid, TEST_ORG_UUID)).meta).not.toHaveProperty('removedComponents');
+            expect(await servedBySerial(forged.uuid)).toBeNull();
 
             const wider = await mergeRow([one.row.uuid, two.row.uuid, older.row.uuid, forged.uuid], { name: 'product-wider', rootComponentMergeMode: 'PRESERVE_UNDER_NEW_ROOT' });
             const record = wider.row.meta.removedComponents[EXCLUDED_SCOPE_DROPPED_PROPERTY];

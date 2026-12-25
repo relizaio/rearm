@@ -468,7 +468,7 @@ describe('mergeBoms: the expression merge-boms dropped is recorded on its node',
     const ONE = 'pkg:npm/one@1.0.0';
     const X2_TEXT = 'BSD-3-Clause OR MIT';
     const RECORD = [{ name: DROPPED_LICENSE_PROPERTY, value: X2_TEXT }];
-    const NOT_RECORDED = 'merge-boms left no top-level component of the key: the dropped licence expression is not recorded';
+    const NOT_RECORDED = 'merge-boms left no component at this path: the dropped licence expression is not recorded';
 
     const survivor = (licenses: any[] = [{ license: { id: 'MIT' } }]) =>
         ({ type: 'application', name: 'one', version: '1.0.0', purl: ONE, 'bom-ref': ONE, licenses });
@@ -551,7 +551,7 @@ describe('mergeBoms: the expression merge-boms dropped is recorded on its node',
 
             expect(JSON.stringify(bom)).not.toContain(DROPPED_LICENSE_PROPERTY);
             expect(info.mock.calls.filter(call => call[1] === NOT_RECORDED))
-                .toStrictEqual([[{ key: ONE, expressions: [X2_TEXT] }, NOT_RECORDED]]);
+                .toStrictEqual([[{ key: ONE, path: [ONE], expressions: [X2_TEXT] }, NOT_RECORDED]]);
         } finally {
             info.mockRestore();
         }
