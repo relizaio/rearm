@@ -153,6 +153,12 @@
                                                 <n-tag v-if="dtrackStatus.dtrackRelease" size="small" :bordered="false" type="info">{{ dtrackStatus.dtrackRelease }}</n-tag>
                                             </div>
                                             <div v-else class="instance-name instance-name-wrap">Internal Dependency-Track is not ready. Scanning starts when it is.</div>
+                                            <div v-if="orgInstance?.instanceName" class="muted-12" data-testid="dtrack-instance">
+                                                Instance {{ orgInstance.instanceName }}
+                                                <n-tag v-if="orgInstance.sharing === 'SHARED'" size="small" :bordered="false" data-testid="dtrack-instance-shared">Shared</n-tag>
+                                                <span data-testid="dtrack-instance-state">{{ ' ' + orgInstanceStateText(orgInstance.state) }}</span>
+                                                <span v-if="orgInstance.health === 'UNREACHABLE'" data-testid="dtrack-instance-unreachable">, not reachable</span>
+                                            </div>
                                             <div v-if="licensePolicy !== undefined" class="muted-12" data-testid="dtrack-license-policy">
                                                 {{ policySummary(licensePolicy) }}
                                                 <template v-if="licensePolicy?.status === 'ACTIVE'">
@@ -165,6 +171,7 @@
                                         <div v-if="dtrackUsable && isOrgAdmin" class="instance-actions">
                                             <n-icon class="instance-icon" size="20" title="Synchronize D-Track Projects" @click="syncDtrackProjects"><Refresh /></n-icon>
                                             <n-icon class="instance-icon" size="20" title="Force re-upload all data to D-Track (re-submits every project and re-analyses — heavy)" @click="forceReuploadDtrack"><CloudUpload /></n-icon>
+                                            <n-icon v-if="orgInstance?.state === 'READY'" class="instance-icon" size="20" :title="REANALYZE_TITLE" data-testid="dtrack-reanalyze" @click="reanalyzeDtrack"><ZoomCheck /></n-icon>
                                         </div>
                                     </div>
                                     <button class="add-another" @click="openAddForCard(card)" data-testid="dtrack-use-external">
@@ -905,7 +912,7 @@ import {
 import {
     Edit as EditIcon, Trash, Refresh, CirclePlus, CloudUpload,
     BrandGithub, BrandGitlab, BrandSlack, Mail, PlayerPlay, PlayerPause,
-    PlugConnected, ShieldCheck, LayoutGrid, Bell, Users, Send, History
+    PlugConnected, ShieldCheck, LayoutGrid, Bell, Users, Send, History, ZoomCheck
 } from '@vicons/tabler'
 import gql from 'graphql-tag'
 import { FetchPolicy } from '@apollo/client'
@@ -914,7 +921,10 @@ import graphqlClient from '../utils/graphql'
 import commonFunctions from '../utils/commonFunctions'
 import { extractError, isConflictError, webhookAuthOptions } from '../utils/notificationsCommon'
 import { loadWithSchemaDriftFallback } from '../utils/graphqlDriftFallback'
-import { DEPENDENCY_TRACK_STATUS_QUERY, deleteDtrackText, type DependencyTrackStatus } from '../utils/internalDtrack'
+import {
+    DEPENDENCY_TRACK_INSTANCE_QUERY, DEPENDENCY_TRACK_STATUS_QUERY, REANALYZE_TITLE, REQUEST_DEPENDENCY_TRACK_REANALYSIS,
+    deleteDtrackText, orgInstanceStateText, type DependencyTrackInstance, type DependencyTrackStatus
+} from '../utils/internalDtrack'
 import { DEPENDENCY_TRACK_LICENSE_POLICY_QUERY, policySummary, syncStateText, type LicensePolicy } from '../utils/licensePolicy'
 import LicensePolicyView from './LicensePolicyView.vue'
 import WebhooksOfOrg from './WebhooksOfOrg.vue'
@@ -1634,7 +1644,7 @@ async function onDeleteBaseInstance(card: CardConfig) {
     if (card.id === 'DEPENDENCYTRACK') {
         // read again: the internal instance may have changed since the page was opened
         await loadDtrackStatus()
-        text = deleteDtrackText(dtrackStatus.value)
+        text = deleteDtrackText(dtrackStatus.value, (await loadOrgInstance())?.assignment)
     }
     const result = await Swal.fire({
         titleText: `Delete ${card.name} integration?`,
@@ -2456,10 +2466,24 @@ async function forceReuploadDtrack() {
     }
 }
 
+async function reanalyzeDtrack() {
+    try {
+        await graphqlClient.mutate({
+            mutation: REQUEST_DEPENDENCY_TRACK_REANALYSIS,
+            variables: { org: orguuid.value },
+            fetchPolicy: 'no-cache'
+        })
+        notify('success', 'Re-analysis requested.', '')
+    } catch (err: any) {
+        notify('error', 'Re-analysis Failed', commonFunctions.parseGraphQLError(err.message))
+    }
+}
+
 // ---- Data loaders ----------------------------------------------------------
 async function loadConfiguredIntegrations(useCache: boolean) {
     const cachePolicy: FetchPolicy = useCache ? 'cache-first' : 'network-only'
     await loadDtrackStatus()
+    void loadOrgInstance()
     void loadLicensePolicy()
     try {
         const resp = await graphqlClient.query({
@@ -2494,6 +2518,29 @@ async function loadDtrackStatus() {
     } catch (err) {
         console.error(err)
         dtrackStatus.value = undefined
+    }
+}
+
+// The internal instance the organization is assigned to, for its administrators; undefined while it is not known, and the
+// card is then as it is for a member. In EXTERNAL mode only the delete confirmation uses it.
+const orgInstance: Ref<DependencyTrackInstance | undefined> = ref()
+
+/** Reads the instance and answers what was read, undefined when it failed. */
+async function loadOrgInstance(): Promise<DependencyTrackInstance | undefined> {
+    orgInstance.value = undefined
+    const mode = dtrackStatus.value?.mode
+    if (!isOrgAdmin.value || (mode !== 'INTERNAL' && mode !== 'EXTERNAL')) return
+    const org = orguuid.value
+    try {
+        const resp = await graphqlClient.query<{ dependencyTrackInstance: DependencyTrackInstance }>({
+            query: DEPENDENCY_TRACK_INSTANCE_QUERY,
+            variables: { org },
+            fetchPolicy: 'no-cache'
+        })
+        if (org === orguuid.value) orgInstance.value = resp.data?.dependencyTrackInstance
+        return resp.data?.dependencyTrackInstance
+    } catch (err) {
+        console.error(err)
     }
 }
 

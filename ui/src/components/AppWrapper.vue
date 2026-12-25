@@ -11,6 +11,7 @@
                         </n-layout>
                         <license-over-limit-banner v-if="myUser && myUser.uuid" />
                         <no-org-permission-banner v-if="myUser && myUser.uuid" />
+                        <dtrack-unassigned-banner v-if="myUser && myUser.uuid" />
                         <n-layout>
                             <n-layout-content >
                                 <left-nav-bar />
@@ -39,6 +40,7 @@ import LeftNavBar from './LeftNavBar.vue'
 import AppFooter from './AppFooter.vue'
 import LicenseOverLimitBanner from './LicenseOverLimitBanner.vue'
 import NoOrgPermissionBanner from './NoOrgPermissionBanner.vue'
+import DtrackUnassignedBanner from './DtrackUnassignedBanner.vue'
 import { useStore } from 'vuex'
 import constants from '@/utils/constants'
 import SignUpFlow from '@/components/SignUpFlow.vue'

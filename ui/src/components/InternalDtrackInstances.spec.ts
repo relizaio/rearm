@@ -22,8 +22,9 @@ const LATER = '2026-12-01T11:00:00Z'
 const READY = { name: 'default', uri: 'http://dt:8080', configPresence: 'CONFIGURED', state: 'READY', stateSince: AT, health: 'REACHABLE',
     dtrackRelease: '5.2.3', failureReason: null, failureFindings: null, lastError: null, attempts: 0, nextAttemptAt: null,
     apiKeyPublicId: 'pub1', bootstrappedAt: AT, lastVerifiedAt: AT, requestedAction: 'NONE', reanalysisRequestedAt: null,
-    reanalysisDoneAt: null, organizationCount: 3 }
-const QUARANTINED = { ...READY, state: 'QUARANTINED', apiKeyPublicId: null, organizationCount: 0 }
+    reanalysisDoneAt: null, organizationCount: 1, sharing: 'EXCLUSIVE',
+    organizations: [{ uuid: 'u-acme', name: 'Acme', assignedAt: AT, origin: 'ADMINISTRATOR' }] }
+const QUARANTINED = { ...READY, state: 'QUARANTINED', apiKeyPublicId: null, organizationCount: 0, organizations: [] }
 const INSTRUCTION = 'Reset the instance as described in the deployment guide (this deletes its database), then press Reset.'
 const RESET_TEXT = 'ReARM forgets its credentials for this instance and bootstraps it again. Unless the instance\'s database was '
     + 'deleted first, the instance will be refused.'
@@ -92,7 +93,7 @@ describe('the Internal Dependency-Track section', () => {
     it('shows a READY instance, with Re-analyze and Reset and no warning', async () => {
         const w = await mountSection([READY])
         for (const text of ['default', 'READY', 'http://dt:8080', 'REACHABLE', '5.2.3', 'pub1']) expect(w.text()).toContain(text)
-        expect(byId(w, 'organizations').text()).toBe('3')
+        expect(byId(w, 'organizations').text()).toContain('Acme')
         expect(byId(w, 'reanalyze').exists()).toBe(true)
         expect(byId(w, 'reset').exists()).toBe(true)
         for (const id of ['retry', 'quarantine', 'transient-error', 'requested-action', 'reanalysis-pending']) expect(byId(w, id).exists(), id).toBe(false)
@@ -215,13 +216,13 @@ describe('the license policy of an instance', () => {
     it('UI-17: a backend without the schema shows the list as before, no policy block and no error', async () => {
         const w = await mountSection([READY])
         expect(byId(w, 'internal-dtrack-default').text()).toContain('READY')
-        expect(w.findAll('button').map(b => b.text())).toEqual(['Re-analyze', 'Reset'])
+        expect(w.findAll('button').map(b => b.text())).toEqual(['Remove', 'Re-analyze', 'Reset', 'Set to shared'])
         expect(w.text()).not.toContain('License policy')
         expect(w.find('.text-danger').exists()).toBe(false)
         expect(console.error).not.toHaveBeenCalled()
         expect(fire).not.toHaveBeenCalled()
         await vi.advanceTimersByTimeAsync(60_000)
-        expect(query).toHaveBeenCalledTimes(2)
+        expect(query).toHaveBeenCalledTimes(3)
     })
 
     it('is asked for by name and shown for each configured instance only', async () => {
@@ -245,5 +246,23 @@ describe('the license policy of an instance', () => {
         await byId(w, 'reset').trigger('click')
         await flushPromises()
         expect(byId(w, 'license-policy-state').text()).toContain('INSTANCE_NOT_READY')
+    })
+
+    it('is read again when the organizations of the instance or its mode change', async () => {
+        const policy = (revision: number, status: string) => ({ data: { internalDtrackLicensePolicy: { ...POLICY, revision,
+            policy: { status, unlistedLicenses: 'IGNORE', entries: [], syncState: 'IN_EFFECT', appliedAt: null } } } })
+        servePolicy = () => policy(0, 'ACTIVE')
+        const w = await mountSection([READY])
+        fire.mockResolvedValue({ isConfirmed: true })
+        served = [{ ...READY, organizations: [], organizationCount: 0 }]
+        servePolicy = () => policy(1, 'INACTIVE')
+        await byId(w, 'reanalyze').trigger('click')
+        await flushPromises()
+        expect(byId(w, 'license-policy-summary').text()).toBe('License policy: not enforced.')
+        served = [{ ...READY, sharing: 'SHARED', organizations: [], organizationCount: 0 }]
+        servePolicy = () => policy(2, 'ACTIVE')
+        await byId(w, 'reanalyze').trigger('click')
+        await flushPromises()
+        expect(byId(w, 'license-policy-summary').text()).toBe('License policy: 0 denied, 0 allowed.')
     })
 })

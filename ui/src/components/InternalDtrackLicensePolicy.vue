@@ -39,6 +39,8 @@ const props = defineProps<{
     name: string
     /** The state of the instance as the page last read it; when it changes, what is said about the policy is read again. */
     instanceState?: string
+    /** Which organizations use the instance and how: a change of either can change the policy, which is then read again too. */
+    usedBy?: string
 }>()
 
 const POLL_MS = 10_000
@@ -52,7 +54,7 @@ let unmounted = false
 let newestRead = 0
 
 onMounted(load)
-watch(() => props.instanceState, () => load())
+watch(() => [props.instanceState, props.usedBy], () => load())
 onBeforeUnmount(() => {
     unmounted = true
     clearTimeout(timer)

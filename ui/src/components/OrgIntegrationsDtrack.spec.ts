@@ -48,6 +48,8 @@ const operation = (o: any) => (o.query ?? o.mutation).definitions[0].name.value
 const mutationsSent = () => mutate.mock.calls.map(c => operation(c[0]))
 let status: any
 let policy: any
+/** the organization's instance as its administrators read it; an Error is a refused query */
+let assigned: any
 
 const mounted: VueWrapper[] = []
 async function mountCard (served: any, props: Record<string, any> = {}) {
@@ -64,11 +66,15 @@ async function mountCard (served: any, props: Record<string, any> = {}) {
 
 beforeEach(() => {
     policy = null
+    assigned = new Error('Validation error')
     query.mockImplementation(async (o: any) => {
         switch (operation(o)) {
         case 'dependencyTrackStatus':
             if (status instanceof Error) throw status
             return { data: { dependencyTrackStatus: status } }
+        case 'dependencyTrackInstance':
+            if (assigned instanceof Error) throw assigned
+            return { data: { dependencyTrackInstance: assigned } }
         case 'dependencyTrackLicensePolicy':
             if (policy instanceof Error) throw policy
             return { data: { dependencyTrackLicensePolicy: policy } }
@@ -270,6 +276,123 @@ describe('the delete confirmation says what happens to scanning', () => {
         expect(mutationsSent()).toEqual(['deleteBaseIntegration'])
         expect(card().text()).toContain('Internal Dependency-Track (managed by ReARM)')
         expect(card().find(DELETE).exists()).toBe(false)
+    })
+})
+
+describe('the instance of the organization, for its administrators', () => {
+    const ASSIGNED = { assignment: 'ASSIGNED', mode: 'INTERNAL', instanceName: '<i>default</i>', sharing: 'EXCLUSIVE', state: 'READY', health: 'REACHABLE' }
+    const NONE_ASSIGNED = { assignment: 'UNASSIGNED', mode: 'EXTERNAL', instanceName: null, sharing: null, state: null, health: null }
+    const LINE = '[data-testid="dtrack-instance"]'
+    const REANALYZE = '[title="Ask Dependency-Track to check this organization\'s components again"]'
+    const instanceReads = () => query.mock.calls.filter(c => operation(c[0]) === 'dependencyTrackInstance').map(c => c[0].variables)
+    const STOPS = 'Deleting this integration stops scanning. This ReARM installation runs its own Dependency-Track, and none is assigned to this organization.'
+    const text = (w: any) => w.text().replace(/\s+/g, ' ')
+
+    it.each([
+        ['READY', {}, 'Instance <i>default</i> Ready'],
+        ['READY', { sharing: 'SHARED' }, 'Instance <i>default</i> Shared Ready'],
+        ['READY', { health: 'UNREACHABLE' }, 'Instance <i>default</i> Ready, not reachable'],
+        ['READY', { health: 'UNKNOWN' }, 'Instance <i>default</i> Ready'],
+        ['PENDING', {}, 'Instance <i>default</i> Being set up'],
+        ['PASSWORD_STAGED', {}, 'Instance <i>default</i> Being set up'],
+        ['PASSWORD_SET', {}, 'Instance <i>default</i> Being set up'],
+        ['FRESH_VERIFIED', {}, 'Instance <i>default</i> Being set up'],
+        ['QUARANTINED', {}, 'Instance <i>default</i> Refused. Ask an administrator of this ReARM installation.']
+    ])('%s, %o', async (state, more, line) => {
+        assigned = { ...ASSIGNED, state, ...more }
+        const { card } = await mountCard(INTERNAL)
+        expect(text(card().find(LINE))).toBe(line)
+        expect(card().find(REANALYZE).exists()).toBe(state === 'READY')
+        expect(instanceReads()).toEqual([{ org: ORG }])
+    })
+
+    it('Re-analyze sends the organization and says that it was requested', async () => {
+        assigned = ASSIGNED
+        const { card } = await mountCard(INTERNAL)
+        await card().find(REANALYZE).trigger('click')
+        await flushPromises()
+        expect(mutate.mock.calls.map(c => [operation(c[0]), c[0].variables])).toEqual([['requestDependencyTrackReanalysis', { org: ORG }]])
+        expect(notify.mock.calls[0][0]).toMatchObject({ meta: 'Re-analysis requested.' })
+        mutate.mockRejectedValue(new Error('This organization does not use an internal Dependency-Track that is ready.'))
+        await card().find(REANALYZE).trigger('click')
+        await flushPromises()
+        expect(notify.mock.calls[1][0].content).toBe('This organization does not use an internal Dependency-Track that is ready.')
+    })
+
+    it('a member who is no administrator: not asked for, no status, no icon', async () => {
+        assigned = ASSIGNED
+        const { card } = await mountCard(INTERNAL, { isOrgAdmin: false })
+        expect(instanceReads()).toEqual([])
+        for (const x of [LINE, REANALYZE]) expect(card().find(x).exists()).toBe(false)
+        expect(card().find('[data-testid="dtrack-license-policy"]').exists()).toBe(true)
+    })
+
+    it('is not asked for without a Dependency-Track', async () => {
+        await mountCard(NONE)
+        expect(instanceReads()).toEqual([])
+    })
+
+    it('a failed query shows nothing new and no error, and the rest of the card works', async () => {
+        const { card } = await mountCard(INTERNAL)
+        expect(instanceReads()).toHaveLength(1)
+        for (const x of [LINE, REANALYZE]) expect(card().find(x).exists()).toBe(false)
+        for (const x of [SYNC, REUPLOAD]) expect(card().find(x).exists()).toBe(true)
+        expect(fire).not.toHaveBeenCalled()
+        expect(notify).not.toHaveBeenCalled()
+        await card().find(SYNC).trigger('click')
+        await flushPromises()
+        expect(mutationsSent()).toEqual(['syncDtrackProjects'])
+    })
+
+    it('an answer for the organization shown before is not shown', async () => {
+        let answer!: (v: any) => void
+        const { page, card } = await mountCard(NONE)
+        status = INTERNAL
+        const others = query.getMockImplementation()!
+        query.mockImplementation((o: any) => operation(o) !== 'dependencyTrackInstance' ? others(o)
+            : o.variables.org === 'second' ? new Promise(r => { answer = r }) : Promise.resolve({ data: { dependencyTrackInstance: ASSIGNED } }))
+        await page.setProps({ orguuid: 'second' })
+        await flushPromises()
+        await page.setProps({ orguuid: 'third' })
+        await flushPromises()
+        answer({ data: { dependencyTrackInstance: { ...ASSIGNED, instanceName: 'other' } } })
+        await flushPromises()
+        expect(text(card().find(LINE))).toBe('Instance <i>default</i> Ready')
+    })
+
+    async function deleteText (card: any) {
+        await card().find(DELETE).trigger('click')
+        await flushPromises()
+        return fire.mock.calls[0][0].text
+    }
+
+    it('with an external integration nothing of it is rendered, and the delete dialog says that scanning stops', async () => {
+        assigned = NONE_ASSIGNED
+        const { card } = await mountCard(EXTERNAL)
+        for (const x of [LINE, REANALYZE]) expect(card().find(x).exists()).toBe(false)
+        expect(await deleteText(card)).toBe(STOPS)
+    })
+
+    it('also not when an instance is assigned, whose texts stay', async () => {
+        assigned = { ...ASSIGNED, mode: 'EXTERNAL' }
+        const { card } = await mountCard({ ...EXTERNAL, internalState: 'READY' })
+        for (const x of [LINE, REANALYZE]) expect(card().find(x).exists()).toBe(false)
+        expect(await deleteText(card)).toContain('Deleting this integration does not stop scanning.')
+    })
+
+    it.each(['ASSIGNED', 'AUTOMATIC_PENDING', 'NO_INTERNAL_INSTANCE'])('%s keeps the text', async (assignment) => {
+        assigned = { ...NONE_ASSIGNED, assignment }
+        expect(await deleteText((await mountCard(EXTERNAL)).card)).toBe('This will remove the integration configuration.')
+    })
+
+    it('the assignment is read again when delete is pressed, and a failure then gives the text without it', async () => {
+        assigned = { ...ASSIGNED, mode: 'EXTERNAL' }
+        const { card } = await mountCard(EXTERNAL)
+        assigned = NONE_ASSIGNED
+        expect(await deleteText(card)).toBe(STOPS)
+        assigned = new Error('down')
+        fire.mockClear()
+        expect(await deleteText(card)).toBe('This will remove the integration configuration.')
     })
 })
 
