@@ -17,7 +17,7 @@ const N1 = 'pkg:npm/n1@1';
 const M1 = 'pkg:npm/m1@1';
 const X_TEXT = 'BSD-3-Clause OR MIT';
 const LISTED_DROP = 'merge-boms will drop the listed expression: the survivor licenses stand';
-const NOT_RECORDED = 'merge-boms left no top-level component of the key: the dropped licence expression is not recorded';
+const NOT_RECORDED = 'merge-boms left no component at this path: the dropped licence expression is not recorded';
 
 const X = () => [{ expression: X_TEXT }];
 const MIT = () => [{ license: { id: 'MIT' } }];
@@ -110,7 +110,17 @@ describe('logListedLicenseDrops and recordListedLicenseDrops at every depth (FDA
         expect(recordListedLicenseDrops(bom, drops)).toBe(0);
 
         expect(JSON.stringify(bom)).not.toContain(DROPPED_LICENSE_PROPERTY);
-        expect(lines(NOT_RECORDED)).toStrictEqual([[{ key: N1, expressions: [X_TEXT] }, NOT_RECORDED]]);
+        expect(lines(NOT_RECORDED)).toStrictEqual([[{ key: N1, path: [D, N1], expressions: [X_TEXT] }, NOT_RECORDED]]);
+    });
+
+    it('a drop without a path that does not resolve: the line names [key], no record', () => {
+        const drops = [{ key: N1, bomRef: N1, kept: MIT(), dropped: X(), expressions: [X_TEXT] }] as any[];
+        const bom = { bomFormat: 'CycloneDX', specVersion: '1.6', version: 1, components: [lib(D, undefined, [lib(N1, MIT())])] };
+
+        expect(recordListedLicenseDrops(bom, drops)).toBe(0);
+
+        expect(JSON.stringify(bom)).not.toContain(DROPPED_LICENSE_PROPERTY);
+        expect(lines(NOT_RECORDED)).toStrictEqual([[{ key: N1, path: [N1], expressions: [X_TEXT] }, NOT_RECORDED]]);
     });
 
     it('top-level drops are unchanged: path = [key]', () => {
