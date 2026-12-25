@@ -80,5 +80,6 @@ onMounted(async () => {
 .assign {
     display: grid;
     gap: 12px;
+    overflow-wrap: anywhere;
 }
 </style>

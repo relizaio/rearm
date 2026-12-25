@@ -1,5 +1,5 @@
 <template>
-    <div v-if="instances.length || loadError" data-testid="internal-dtrack">
+    <div v-if="instances.length || loadError" class="internal-dtrack" data-testid="internal-dtrack">
         <h4 class="mt-4">Internal Dependency-Track: </h4>
         <p class="hint text-muted" data-testid="internal-dtrack-hint">{{ INSTANCES_HINT }}</p>
         <div v-if="loadError" class="text-danger" data-testid="internal-dtrack-load-error">{{ loadError }}</div>
@@ -20,7 +20,7 @@
                 <dd data-testid="organizations">
                     <n-tag size="small" data-testid="sharing">{{ i.sharing === 'SHARED' ? 'Shared' : 'Exclusive' }}</n-tag>
                     <span v-if="!i.organizations.length"> none</span>
-                    <div v-for="o in i.organizations" :key="o.uuid" class="organization" :data-testid="'organization-' + o.uuid">
+                    <div v-for="o in i.organizations" :key="o.uuid" class="assigned-organization" :data-testid="'organization-' + o.uuid">
                         <span>{{ organizationName(o) }}</span>
                         <span v-if="o.origin === 'AUTOMATIC'" class="text-muted">{{ AUTOMATIC_NOTE }}</span>
                         <n-button size="tiny" :disabled="busy" data-testid="remove" @click="remove(i, o)">Remove</n-button>
@@ -337,12 +337,15 @@ function date (d: string | null): string {
 </script>
 
 <style scoped>
+/* a long name without spaces wraps; inherited by everything in here */
+.internal-dtrack { overflow-wrap: anywhere; }
 .instance {
     max-width: 760px;
     margin-bottom: 16px;
 }
 .instance-head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
 }
@@ -353,16 +356,13 @@ dl {
     margin: 8px 0;
 }
 .hint { max-width: 760px; }
-.organization {
+.assigned-organization {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     margin-top: 4px;
 }
-dd {
-    margin: 0;
-    overflow-wrap: anywhere;
-}
+dd { margin: 0; }
 .n-alert { margin-bottom: 8px; }
 </style>
