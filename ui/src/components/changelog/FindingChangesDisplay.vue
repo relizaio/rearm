@@ -11,7 +11,7 @@
             
             <FindingListSection title="New Findings" title-class="finding-new" key-prefix="appeared" :findings="appearedFindings" @kev-click="openKevModal" @vuln-click="openVulnDetail" />
             <FindingListSection title="Resolved Findings" title-class="finding-resolved" key-prefix="resolved" :findings="resolvedFindings" @kev-click="openKevModal" @vuln-click="openVulnDetail" />
-            <kev-details-modal v-model:show="showKevModal" :cve-id="kevModalCveId" :org-uuid="orgUuid || ''" />
+            <kev-details-modal v-model:show="showKevModal" :finding="kevFinding" :org-uuid="orgUuid || ''" />
             <vulnerability-details-modal v-model:show="vulnDetail.show" :org-uuid="orgUuid || ''" :vuln-id="vulnDetail.vulnId" :severity="vulnDetail.severity" :known-exploited="vulnDetail.knownExploited" />
         </div>
         <div v-else class="empty-state">
@@ -32,7 +32,7 @@ import KevDetailsModal from '../KevDetailsModal.vue'
 import VulnerabilityDetailsModal from '../VulnerabilityDetailsModal.vue'
 import { useVulnerabilityDetail } from '../../utils/useVulnerabilityDetail'
 import { normalizeReleaseVuln as normalizeVuln, normalizeReleaseViolation as normalizeViolation, normalizeReleaseWeakness as normalizeWeakness, sortBySeverityThenId } from '../../utils/findingUtils'
-import { resolveKevCveId } from '../../utils/kevService'
+import type { KevFinding } from '../../utils/kevService'
 import type { ReleaseFindingChanges } from '../../types/changelog-sealed'
 
 interface Props {
@@ -43,12 +43,12 @@ interface Props {
 const props = defineProps<Props>()
 
 const showKevModal = ref(false)
-const kevModalCveId = ref('')
+const kevFinding = ref<KevFinding | null>(null)
 
 const { vulnDetail, openVulnDetail } = useVulnerabilityDetail(() => props.orgUuid)
 
 function openKevModal(finding: any) {
-    kevModalCveId.value = resolveKevCveId({ id: finding.findingId, aliases: finding.aliases })
+    kevFinding.value = { id: finding.findingId, aliases: finding.aliases }
     showKevModal.value = true
 }
 

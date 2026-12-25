@@ -18,7 +18,7 @@
                         </n-tag>
                         <n-tag :type="getFindingTypeTagType(finding.type)" size="small">{{ finding.typeLabel }}</n-tag>
                         <strong><a v-if="idLink(finding).action !== 'none'" :href="hrefOf(idLink(finding))" target="_blank" rel="noopener noreferrer" class="finding-link" @click="followId($event, finding.findingId, idLink(finding), finding)">{{ finding.findingId }}</a><span v-else>{{ finding.findingId }}</span></strong>
-                        <n-tag v-if="finding.knownExploited" type="error" size="small" :bordered="false" class="kev-tag" title="CISA Known Exploited Vulnerability — click for details" @click="emit('kev-click', finding)">KEV</n-tag>
+                        <n-tag v-if="finding.knownExploited" type="error" size="small" :bordered="false" class="kev-tag" title="Known exploited vulnerability (KEV) — click for details" @click="emit('kev-click', finding)">KEV</n-tag>
                         <n-tooltip v-if="finding.aliases && finding.aliases.length > 0" trigger="hover">
                             <template #trigger>
                                 <n-icon class="alias-icon" :size="16"><Info20Regular /></n-icon>
@@ -61,7 +61,7 @@
                             </n-tag>
                             <n-tag :type="getFindingTypeTagType(finding.type)" size="small">{{ finding.typeLabel }}</n-tag>
                             <strong><a v-if="idLink(finding).action !== 'none'" :href="hrefOf(idLink(finding))" target="_blank" rel="noopener noreferrer" class="finding-link" @click="followId($event, finding.findingId, idLink(finding), finding)">{{ finding.findingId }}</a><span v-else>{{ finding.findingId }}</span></strong>
-                            <n-tag v-if="finding.knownExploited" type="error" size="small" :bordered="false" class="kev-tag" title="CISA Known Exploited Vulnerability — click for details" @click="emit('kev-click', finding)">KEV</n-tag>
+                            <n-tag v-if="finding.knownExploited" type="error" size="small" :bordered="false" class="kev-tag" title="Known exploited vulnerability (KEV) — click for details" @click="emit('kev-click', finding)">KEV</n-tag>
                             <n-tooltip v-if="finding.aliases && finding.aliases.length > 0" trigger="hover">
                                 <template #trigger>
                                     <n-icon class="alias-icon" :size="16"><Info20Regular /></n-icon>

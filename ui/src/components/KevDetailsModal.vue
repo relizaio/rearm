@@ -8,7 +8,8 @@
         <template #header>
             <n-space align="center" :size="8">
                 <n-tag type="error" size="small" :bordered="false">KEV</n-tag>
-                <span>Known Exploited Vulnerability: {{ cveId }}</span>
+                <span>Known Exploited Vulnerability: {{ titleId }}</span>
+                <span v-if="titleId !== findingId" data-testid="kev-finding-id">(finding {{ findingId }})</span>
             </n-space>
         </template>
         <n-spin :show="loading">
@@ -122,12 +123,12 @@
             </div>
             <n-empty
                 v-else-if="loadError && !loading"
-                description="Failed to load KEV catalog details. Please try again."
+                description="Failed to load KEV details. Please try again."
                 style="padding: 24px 0;"
             />
             <n-empty
                 v-else-if="!loading"
-                description="This vulnerability is not currently listed as known-exploited by any source."
+                :description="notListedText"
                 style="padding: 24px 0;"
             />
         </n-spin>
@@ -143,13 +144,14 @@ export default {
 <script lang="ts" setup>
 import { computed, ref, watch } from 'vue'
 import { NModal, NSpin, NSpace, NTag, NDescriptions, NDescriptionsItem, NEmpty } from 'naive-ui'
-import { fetchKevRecordDetails, KevRecordDetails, KevSourceAssertion } from '@/utils/kevService'
+import { fetchKevRecordDetails, kevLookupIds, MAX_KEV_LOOKUPS } from '@/utils/kevService'
+import type { KevFinding, KevRecordDetails, KevSourceAssertion } from '@/utils/kevService'
 import { cweUrlFor, openExternalLink, osvUrlFor } from '@/utils/findingUtils'
 
 interface Props {
     show: boolean
     orgUuid: string
-    cveId: string
+    finding: KevFinding | null
 }
 
 const props = defineProps<Props>()
@@ -166,6 +168,17 @@ const isVisible = computed({
 const loading = ref(false)
 const loadError = ref(false)
 const record = ref<KevRecordDetails | null>(null)
+
+const findingId = computed(() => props.finding?.id || '')
+
+// The CVE a catalog lists, which can be an alias of the finding or the CVE inside its id.
+const titleId = computed(() => record.value?.cveId || findingId.value)
+
+const lookupIds = computed(() => kevLookupIds(props.finding))
+
+const notListedText = computed(() => lookupIds.value.length > MAX_KEV_LOOKUPS
+    ? `This vulnerability has ${lookupIds.value.length} CVE ids. None of the first ${MAX_KEV_LOOKUPS} is listed by a KEV catalog of this organization; the others were not checked here.`
+    : 'No KEV catalog of this organization lists this vulnerability. No source is recorded for this mark.')
 
 // Descriptive fields come from the first active assertion (else the first
 // of any), since several sources may describe the same CVE.
@@ -188,28 +201,39 @@ const campaigns = computed(() => primary.value?.ransomwareCampaigns || [])
 const hasCisa = computed(() => (record.value?.assertions || []).some(a => a.source === 'CISA'))
 
 const cisaCatalogUrl = computed(() =>
-    `https://www.cisa.gov/known-exploited-vulnerabilities-catalog?search_api_fulltext=${encodeURIComponent(props.cveId)}`)
+    `https://www.cisa.gov/known-exploited-vulnerabilities-catalog?search_api_fulltext=${encodeURIComponent(titleId.value)}`)
 
-const osvUrl = computed(() => props.cveId ? osvUrlFor(props.cveId) : null)
+const osvUrl = computed(() => titleId.value ? osvUrlFor(titleId.value) : null)
 
 function formatDate(iso: string): string {
     return iso.length >= 10 ? iso.slice(0, 10) : iso
 }
 
 // Token guards against a stale in-flight response landing after the
-// modal was closed and reopened for a different CVE.
+// modal was closed or reopened for a different finding.
 let fetchToken = 0
 
-watch([() => props.show, () => props.cveId], async ([shown]) => {
+watch([() => props.show, () => props.finding], async ([shown]) => {
+    const token = ++fetchToken
+    loading.value = false
     if (!shown) return
     record.value = null
     loadError.value = false
-    if (!props.orgUuid || !props.cveId) return
-    const token = ++fetchToken
+    if (!props.orgUuid || lookupIds.value.length === 0) {
+        // Nothing was asked, so nothing can be said about a listing.
+        loadError.value = true
+        return
+    }
     loading.value = true
     try {
-        const result = await fetchKevRecordDetails(props.orgUuid, props.cveId)
-        if (token === fetchToken) record.value = result
+        for (const id of lookupIds.value.slice(0, MAX_KEV_LOOKUPS)) {
+            const result = await fetchKevRecordDetails(props.orgUuid, id)
+            if (token !== fetchToken) return
+            if (result?.assertions?.length) {
+                record.value = result
+                break
+            }
+        }
     } catch (err) {
         console.error('Error fetching KEV record details:', err)
         if (token === fetchToken) loadError.value = true

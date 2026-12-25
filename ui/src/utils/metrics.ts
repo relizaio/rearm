@@ -5,7 +5,6 @@ import { Info20Regular } from '@vicons/fluent'
 import { Edit, Eye } from '@vicons/tabler'
 import { isSuppressedAnalysisState } from '@/constants/vulnAnalysis'
 import { analysisStateLabel } from '@/utils/findingAnalysisLabels'
-import { resolveKevCveId } from '@/utils/kevService'
 import { ROW_SEVERITIES, emptySeverityCounts, findingTypeOf, renderFindingId, severityBucketOf } from '@/utils/findingUtils'
 import { FindingType } from '@/constants/findingType'
 import type { FindingSbomMissReason } from '@/constants/findingSbomMissReason'
@@ -67,7 +66,7 @@ export type DetailedMetric = {
   analysisState?: string
   analysisDate?: string
   attributedAt?: string
-  // CISA KEV flag: stamped post-fetch by kevService.annotateKnownExploited,
+  // KEV flag: stamped post-fetch by kevService.annotateKnownExploited,
   // or carried straight from the main query via the inline knownExploited field.
   knownExploited?: boolean
   // Vulnerability rows only, and only when the query selected them (see
@@ -217,9 +216,9 @@ export function buildVulnerabilityColumns(
     onPurlClick?: (purl: string, sbomComponentUuid?: string) => void
     onEditFinding?: (row: any) => void
     onViewAnalysis?: (row: any) => void
-    // Opens the CISA KEV details modal for a KEV-flagged CVE (Pro only —
+    // Opens the KEV details modal for a KEV-flagged finding (Pro only —
     // rows only carry knownExploited when the caller annotated them)
-    onKevClick?: (cveId: string) => void
+    onKevClick?: (row: any) => void
     // Opens the in-app details panel for a vulnerability id of the row (its own
     // id or an alias); without it vulnerability ids link to osv.dev.
     onVulnClick?: (vulnId: string, row: any) => void
@@ -410,9 +409,9 @@ export function buildVulnerabilityColumns(
           type: 'error',
           size: 'small',
           bordered: false,
-          title: 'CISA Known Exploited Vulnerability — click for details',
+          title: 'Known exploited vulnerability (KEV) — click for details',
           style: options?.onKevClick ? 'cursor: pointer;' : '',
-          onClick: () => options?.onKevClick?.(resolveKevCveId(row))
+          onClick: () => options?.onKevClick?.(row)
         }, { default: () => 'KEV' })
         return h('div', { style: 'display: flex; align-items: center; gap: 6px; flex-wrap: wrap;' }, [idLink, kevTag])
       }
@@ -849,7 +848,7 @@ export function buildComponentGroupColumns(
       key: 'kevCount',
       width: 90,
       render: (group: FindingComponentGroup) => group.kevCount > 0
-        ? h(NTag, { type: 'error', size: 'small', bordered: false, title: 'CISA Known Exploited Vulnerabilities' },
+        ? h(NTag, { type: 'error', size: 'small', bordered: false, title: 'Known exploited vulnerabilities (KEV)' },
           () => `KEV ${group.kevCount}`)
         : ''
     },

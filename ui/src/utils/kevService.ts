@@ -134,7 +134,9 @@ export async function fetchArtifactKevVulnIds(artifactUuid: string): Promise<Set
 }
 
 /**
- * Full catalog entry for one CVE; null means authoritatively not KEV-listed.
+ * The KEV catalog entries for one CVE. Null means that no KEV catalog of the
+ * organization lists it, not that it is not known exploited: a finding can be
+ * marked without a catalog that lists its CVE.
  * Unlike the badge fetches this rethrows on transport/backend errors, so the
  * modal can show an error state instead of a false "not listed" claim.
  */
@@ -147,18 +149,28 @@ export async function fetchKevRecordDetails(orgUuid: string, cveId: string): Pro
     return (response.data as any).kevRecordDetails || null
 }
 
+/** The ids of the finding whose KEV tag was clicked. Aliases come as plain ids or as { aliasId }. */
+export interface KevFinding {
+    id: string
+    aliases?: (string | { aliasId?: string })[] | null
+}
+
+/** How many ids of one finding the KEV dialog asks for. */
+export const MAX_KEV_LOOKUPS = 5
+
+// A CVE id, or the id a distribution gives its record of one (DEBIAN-CVE-2024-0001): the backend finds the CVE in it.
+const NAMES_A_CVE = /(^|-)CVE-\d{4}-\d+$/i
+
 /**
- * The catalog keys records by CVE id, but a finding's primary id may be a
- * GHSA/other alias with the KEV CVE in its aliases. Prefer the row id when
- * it is already a CVE, else the first CVE-prefixed alias.
+ * The ids to ask the KEV catalogs for, in order: the finding's own id when it names a CVE, as it stands, then
+ * its aliases that do. A finding that names no CVE is asked for by its own id.
  */
-export function resolveKevCveId(row: any): string {
-    const id = String(row?.id || '')
-    if (id.startsWith('CVE-')) return id
-    const aliasCve = (Array.isArray(row?.aliases) ? row.aliases : [])
-        .map((a: any) => (typeof a === 'string' ? a : a?.aliasId))
-        .find((a: any) => typeof a === 'string' && a.startsWith('CVE-'))
-    return aliasCve || id
+export function kevLookupIds(finding: KevFinding | null | undefined): string[] {
+    const id = String(finding?.id || '')
+    const aliases = (Array.isArray(finding?.aliases) ? finding.aliases : [])
+        .map(a => (typeof a === 'string' ? a : a?.aliasId) || '')
+    const ids = [...new Set([id, ...aliases].filter(i => NAMES_A_CVE.test(i)))]
+    return ids.length > 0 || !id ? ids : [id]
 }
 
 /** Stamps knownExploited on processed vulnerability rows (matched by id). */
