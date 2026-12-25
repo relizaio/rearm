@@ -3994,7 +3994,7 @@ export function logListedLicenseDrops(bomObjects: any[]): ListedLicenseDrop[] {
  * fresh, nor a nested copy of the key), then within its `components` the first of `path[1]`, and so
  * on (a drop without a path is read as `[key]`). Only the expressions the node's served `licenses`
  * lacks by key are recorded, so a CLI that kept one leaves no record; a path that does not resolve
- * logs one info line and records nothing. Returns the number of properties added.
+ * logs one info line with the path and records nothing. Returns the number of properties added.
  */
 export function recordListedLicenseDrops(bom: any, drops: ListedLicenseDrop[]): number {
   if (!Array.isArray(drops) || drops.length === 0) return 0
@@ -4010,7 +4010,7 @@ export function recordListedLicenseDrops(bom: any, drops: ListedLicenseDrop[]): 
       level = Array.isArray(node.components) ? node.components : []
     }
     if (!node) {
-      logger.info({ key: drop.key, expressions: drop.expressions }, 'merge-boms left no top-level component of the key: the dropped licence expression is not recorded')
+      logger.info({ key: drop.key, path, expressions: drop.expressions }, 'merge-boms left no component at this path: the dropped licence expression is not recorded')
       continue
     }
     const served = new Set((Array.isArray(node.licenses) ? node.licenses : []).map(licenseKey))
