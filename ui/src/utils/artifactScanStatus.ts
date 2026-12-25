@@ -1,6 +1,8 @@
 import gql from 'graphql-tag'
 import { ref } from 'vue'
-import { isSchemaDriftError, markDriftRejected } from './graphqlDriftFallback'
+import { isSchemaDriftError, markDriftRejected, sendWithLatchedFallback, withoutAdditiveFields } from './graphqlDriftFallback'
+import type { LatchedFallbackLatch } from './graphqlDriftFallback'
+import type { DtrackKeyState } from './dtrackKeyState'
 
 /**
  * TPF-122: why a BOM artifact is or is not scanned. One read-only document, sent when a user
@@ -8,6 +10,7 @@ import { isSchemaDriftError, markDriftRejected } from './graphqlDriftFallback'
  *
  * The selection is written out, never interpolated: scripts/validate-graphql.mjs skips a gql
  * template that interpolates, and this document is ahead of the CE mirror (the loader probes it).
+ * FDAW-526: the dependencyTrackKey line is additive; ARTIFACT_SCAN_STATUS_CORE_QUERY is the document without it.
  */
 export const ARTIFACT_SCAN_STATUS_QUERY = gql`
     query artifactScanStatus($artifactUuid: ID!) {
@@ -21,8 +24,12 @@ export const ARTIFACT_SCAN_STATUS_QUERY = gql`
             notScannableAt
             blockerTotal blockersTruncated
             blockers { purl enrichment terminalReason bucketIndex bucketIngestState bucketLastUpdatedDate reason }
+            dependencyTrackKey { rejected httpStatus rejectedAt during scanMessage } #additive-field
         }
     }`
+
+/** The scan status query without the additive lines (FDAW-526): the one a backend without dependencyTrackKey serves. */
+export const ARTIFACT_SCAN_STATUS_CORE_QUERY = withoutAdditiveFields(ARTIFACT_SCAN_STATUS_QUERY)
 
 /**
  * Requeue the artifact's canonical for the next synthetic fan-out pass, which re-applies the current
@@ -42,8 +49,12 @@ export const REQUEUE_ARTIFACT_SCAN_FAN_OUT_MUTATION = gql`
             notScannableAt
             blockerTotal blockersTruncated
             blockers { purl enrichment terminalReason bucketIndex bucketIngestState bucketLastUpdatedDate reason }
+            dependencyTrackKey { rejected httpStatus rejectedAt during scanMessage } #additive-field
         }
     }`
+
+/** The requeue mutation without the additive lines (FDAW-526). */
+export const REQUEUE_ARTIFACT_SCAN_FAN_OUT_CORE_MUTATION = withoutAdditiveFields(REQUEUE_ARTIFACT_SCAN_FAN_OUT_MUTATION)
 
 export type ArtifactScanState = 'NOT_A_BOM' | 'UNMAPPED' | 'BLOCKED_ON_COVERAGE' | 'WAITING_FOR_FAN_OUT' | 'SCANNED' | 'NO_MATCHABLE_COMPONENTS'
 export type ScanBlockerEnrichmentState = 'UNENRICHED' | 'ENRICHED' | 'TERMINAL'
@@ -85,6 +96,8 @@ export interface ArtifactScanStatus {
     blockerTotal: number
     blockersTruncated: boolean
     blockers: ScanBlocker[]
+    /** FDAW-526: the org's stored Dependency-Track key refusal; null or absent when none (or a core answer) */
+    dependencyTrackKey?: DtrackKeyState | null
 }
 
 /** Artifact.metrics.notScannable as served: the fan-out's marker on a BOM with no matchable component. */
@@ -106,19 +119,40 @@ export interface ScanStatusLoadResult { status: ArtifactScanStatus | null, suppo
  * false. A non-drift error leaves it as it was.
  */
 export const scanStatusSupported = ref<boolean | null>(null)
-export function resetScanStatusSupportForTests (): void { scanStatusSupported.value = null }
 
 /**
- * Loads the status. A schema-drift error (a server without the query) answers supported false with no
- * status and sets the latch; every other error (auth, transport, server) is rethrown so the caller shows it.
- * The client is a parameter so a spec passes a stub.
+ * FDAW-526: whether this backend serves ArtifactScanStatus.dependencyTrackKey, for this page load. One latch for
+ * the query and the mutation (the same field of the same type). It goes down only after the core document was
+ * served following a drift refusal of the full one, so the full document is not sent again until a reload.
+ */
+let scanStatusKeyFieldSupported = true
+export const scanStatusKeyFieldLatch: LatchedFallbackLatch = {
+    supported: () => scanStatusKeyFieldSupported,
+    markUnsupported: (err: any) => {
+        console.error('ArtifactScanStatus.dependencyTrackKey not available on this backend; scan status documents are sent without it', err)
+        scanStatusKeyFieldSupported = false
+    }
+}
+
+export function resetScanStatusSupportForTests (): void {
+    scanStatusSupported.value = null
+    scanStatusKeyFieldSupported = true
+}
+
+/**
+ * Loads the status. The full document goes out while the key-field latch holds; a drift refusal of it sends
+ * the core document (FDAW-526). The error seen here is the failing document's own: only a schema-drift error
+ * of the core (a server without the query) answers supported false with no status; every other error (auth,
+ * transport, server), of either document, is rethrown with scanStatusSupported unchanged so the caller shows
+ * it. The client is a parameter so a spec passes a stub.
  */
 export async function loadArtifactScanStatus (client: { query: Function }, artifactUuid: string): Promise<ScanStatusLoadResult> {
     try {
-        const resp: any = await client.query({
-            query: ARTIFACT_SCAN_STATUS_QUERY,
-            variables: { artifactUuid },
-            fetchPolicy: 'no-cache'
+        const { data: resp } = await sendWithLatchedFallback<any>({
+            preferred: ARTIFACT_SCAN_STATUS_QUERY,
+            fallback: ARTIFACT_SCAN_STATUS_CORE_QUERY,
+            send: (doc) => client.query({ query: doc, variables: { artifactUuid }, fetchPolicy: 'no-cache' }),
+            latch: scanStatusKeyFieldLatch
         })
         scanStatusSupported.value = true
         return { status: resp?.data?.artifactScanStatus ?? null, supported: true }
@@ -133,14 +167,17 @@ export async function loadArtifactScanStatus (client: { query: Function }, artif
 }
 
 /**
- * Requeues the artifact's scan fan-out and answers the status read right after. Every error, a refusal
- * included, is rethrown as is for the caller to show.
+ * Requeues the artifact's scan fan-out and answers the status read right after. The full mutation goes out
+ * while the key-field latch holds; a drift refusal of it sends the core mutation (a document refused in
+ * validation was not executed, so the requeue runs at most once). Every other error, a refusal included, is
+ * rethrown as is for the caller to show; scanStatusSupported is never touched here.
  */
 export async function requeueArtifactScanFanOut (client: { mutate: Function }, artifactUuid: string): Promise<ArtifactScanStatus | null> {
-    const resp: any = await client.mutate({
-        mutation: REQUEUE_ARTIFACT_SCAN_FAN_OUT_MUTATION,
-        variables: { artifactUuid },
-        fetchPolicy: 'no-cache'
+    const { data: resp } = await sendWithLatchedFallback<any>({
+        preferred: REQUEUE_ARTIFACT_SCAN_FAN_OUT_MUTATION,
+        fallback: REQUEUE_ARTIFACT_SCAN_FAN_OUT_CORE_MUTATION,
+        send: (doc) => client.mutate({ mutation: doc, variables: { artifactUuid }, fetchPolicy: 'no-cache' }),
+        latch: scanStatusKeyFieldLatch
     })
     return resp?.data?.requeueArtifactScanFanOut ?? null
 }

@@ -3155,6 +3155,7 @@ import { ReleaseVulnerabilityService } from '@/utils/releaseVulnerabilityService
 import type { FindingSortKey } from '@/utils/metrics'
 import { cvssBandOf, cvssPillOf, epssPillOf } from '@/utils/vulnScoreDisplay'
 import { getReleaseScanStatus, isDtrackConfiguredForOrg, collectArtifactsForStatus, ownFileNotScanned, showsScanBadge, scanBadgeBackground, type ReleaseScanStatus } from '@/utils/releaseScanStatus'
+import { scanBlockedText, type DtrackKeyState } from '@/utils/dtrackKeyState'
 import { resolveApprovalRoles } from '@/utils/approvalRoles'
 import { isLockedByOwnVote, isVotingClosed, myVotes, othersVoteCounts, VOTING_CLOSED_TITLE } from '@/utils/approvalMatrix'
 import { exportFindingsToPdf } from '@/utils/pdfExport'
@@ -7059,6 +7060,26 @@ const SbomTreeView = () => h('div', { class: 'sbom-tree-root' },
 // DTrack status pill so we can show "Not configured" instead of a misleading
 // "Pending" when the org never wired the integration up.
 const dtrackConfigured: Ref<boolean> = ref(false)
+// FDAW-526: the org's stored Dependency-Track key refusal (organization read), read once per page load with the
+// integration list; null when none is stored, the reader lacks organization read or the backend predates it.
+const dtrackKeyState: Ref<DtrackKeyState | null> = ref(null)
+async function loadDtrackKeyState (orgUuid: string) {
+    try {
+        const resp = await graphqlClient.query({
+            query: gql`
+                query dependencyTrackKeyState($org: ID!) {
+                    dependencyTrackKeyState(org: $org) { rejected httpStatus rejectedAt during message scanMessage }
+                }`,
+            variables: { org: orgUuid },
+            fetchPolicy: 'network-only'
+        })
+        dtrackKeyState.value = resp.data?.dependencyTrackKeyState ?? null
+    } catch (err) {
+        // Non-fatal: without the key state the pills read as before.
+        dtrackKeyState.value = null
+        console.error('Could not load the Dependency-Track key state', err)
+    }
+}
 async function loadDtrackConfigured () {
     const orgUuid = release.value?.orgDetails?.uuid || release.value?.org
     if (!orgUuid) return
@@ -7073,6 +7094,7 @@ async function loadDtrackConfigured () {
         })
         const list: string[] = resp.data?.configuredBaseIntegrations || []
         dtrackConfigured.value = list.includes('DEPENDENCYTRACK')
+        if (dtrackConfigured.value) await loadDtrackKeyState(orgUuid)
     } catch (err) {
         // Non-fatal: integration list query failure shouldn't break the page.
         console.error('Could not load configured integrations', err)
@@ -7081,7 +7103,7 @@ async function loadDtrackConfigured () {
 
 // Drives the header circles vs. "Scan pending"/"Enriching"/"DTrack pending"
 // badge: ready means firstScanned is set and no per-artifact stage is mid-flight.
-const releaseScanStatus = computed(() => getReleaseScanStatus(updatedRelease.value, dtrackConfigured.value))
+const releaseScanStatus = computed(() => getReleaseScanStatus(updatedRelease.value, dtrackConfigured.value, dtrackKeyState.value))
 
 // Background poll while either the per-release SBOM reconcile or any artifact
 // is still pending — keeps the status pills live without forcing the user to
@@ -9635,7 +9657,10 @@ function renderDtrackPill (row: any): any {
     if (m.firstScanned) {
         return h(NTag, { type: 'success', size: 'small', round: true, title: 'Dependency-Track scan complete' }, () => 'Scan done')
     }
+    // FDAW-526: a stored key refusal stops both the submission and the results read.
+    const blocked = scanBlockedText(dtrackKeyState.value)
     if (m.dependencyTrackFullUri) {
+        if (blocked) return h(NTag, { type: 'error', size: 'small', round: true, title: blocked, 'data-testid': 'artifact-dtrack-key-refused' }, () => 'Scan blocked')
         return h(NTag, { type: 'warning', size: 'small', round: true, title: 'Submitted to Dependency-Track, awaiting scan results' }, () => 'Scanning…')
     }
     // A rejected release's artifacts are never submitted — a "pending" pill
@@ -9643,6 +9668,7 @@ function renderDtrackPill (row: any): any {
     if (updatedRelease.value?.lifecycle === 'REJECTED') {
         return h(NTag, { type: 'error', size: 'small', round: true, title: 'Release was rejected — the scan will not run for this release' }, () => 'Release rejected')
     }
+    if (blocked) return h(NTag, { type: 'error', size: 'small', round: true, title: blocked, 'data-testid': 'artifact-dtrack-key-refused' }, () => 'Scan blocked')
     return h(NTag, { type: 'warning', size: 'small', round: true, title: 'Awaiting Dependency-Track submission' }, () => 'Scan pending')
 }
 
@@ -9967,7 +9993,7 @@ const parentReleaseTableFields: ComputedRef<DataTableColumns<any>> = computed(()
         render: (row: any) => {
             const child = row?.releaseDetails
             if (!child) return [h('div'), 'N/A']
-            const status = getReleaseScanStatus(child, dtrackConfigured.value)
+            const status = getReleaseScanStatus(child, dtrackConfigured.value, dtrackKeyState.value)
             if (status.kind === 'not-applicable') return []
             if (status.kind !== 'ready') return [renderChildScanStatusBadge(status)]
             let els: any[] = []
@@ -9989,7 +10015,7 @@ const parentReleaseTableFields: ComputedRef<DataTableColumns<any>> = computed(()
         render: (row: any) => {
             const child = row?.releaseDetails
             if (!child) return [h('div'), 'N/A']
-            const status = getReleaseScanStatus(child, dtrackConfigured.value)
+            const status = getReleaseScanStatus(child, dtrackConfigured.value, dtrackKeyState.value)
             if (status.kind === 'not-applicable') return []
             if (status.kind !== 'ready') return [renderChildScanStatusBadge(status)]
             let els: any[] = []
