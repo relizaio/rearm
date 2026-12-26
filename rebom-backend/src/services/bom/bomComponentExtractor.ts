@@ -19,11 +19,14 @@
  *     silently dropped — the backend is allowed to assume every edge
  *     has a real component node on both ends.
  *
- * Purls are optional in SBOM specs; any component without a purl is
- * excluded from the output, which means any dependency edge touching
- * such a component is also excluded by virtue of unresolved ref lookup.
- * That single rule covers both sides.
+ * Purls are optional in SBOM specs. A component is keyed by its purl, else
+ * by its CPE, else, when it states a purl that is not one, by a key made
+ * from its fields (see {@link toParsedComponentOrFallback}). A component that
+ * states none of them is excluded from the output, which means any
+ * dependency edge touching it is also excluded by virtue of unresolved ref
+ * lookup. That single rule covers both sides.
  */
+import { createHash } from 'crypto';
 import { PackageURL } from 'packageurl-js';
 import type { Serialize } from '@cyclonedx/cyclonedx-library';
 import { logger } from '../../logger';
@@ -156,6 +159,12 @@ function isAroundCpe(unit: number): boolean {
 		|| unit === 0xfeff;
 }
 
+function withoutUnitsBefore(value: string): string {
+	let start = 0;
+	while (start < value.length && isAroundCpe(value.charCodeAt(start))) start++;
+	return value.slice(start);
+}
+
 /**
  * The CPE a component states, without the characters of {@link isAroundCpe} at both ends; null when it is
  * not a string or nothing is left. Nothing inside the value is changed and its form is not checked.
@@ -166,17 +175,22 @@ function isAroundCpe(unit: number): boolean {
  */
 export function normalizeCpe(value: unknown): string | null {
 	if (typeof value !== 'string') return null;
-	let start = 0;
-	let end = value.length;
-	while (start < end && isAroundCpe(value.charCodeAt(start))) start++;
-	while (end > start && isAroundCpe(value.charCodeAt(end - 1))) end--;
-	return start === end ? null : value.slice(start, end);
+	const text = withoutUnitsBefore(value);
+	let end = text.length;
+	while (end > 0 && isAroundCpe(text.charCodeAt(end - 1))) end--;
+	return end === 0 ? null : text.slice(0, end);
 }
 
+type RawComponent = {
+	type?: any; group?: any; name?: any; version?: any; purl?: any; cpe?: any; licenses?: any;
+};
+
+/** `fullPurl` is the purl as the document states it, when `rawPurl` is another reading of it. */
 function toParsedComponent(
 	rawPurl: string,
-	fallback: { group?: any; name?: any; version?: any; cpe?: any; licenses?: any } | undefined,
-	isRoot: boolean
+	fallback: RawComponent | undefined,
+	isRoot: boolean,
+	fullPurl: string = rawPurl
 ): ParsedBomComponent | null {
 	const canonicalPurl = canonicalizePurl(rawPurl);
 	if (!canonicalPurl) return null;
@@ -188,7 +202,7 @@ function toParsedComponent(
 	}
 	return {
 		canonicalPurl,
-		fullPurl: rawPurl,
+		fullPurl,
 		type: parsed?.type ?? null,
 		group:
 			parsed?.namespace ??
@@ -204,6 +218,17 @@ function toParsedComponent(
 	};
 }
 
+/** The fields of a component as it states them: a string, else null. */
+function statedFields(component: RawComponent) {
+	const text = (value: unknown) => (typeof value === 'string' ? value : null);
+	return {
+		type: text(component.type),
+		group: text(component.group),
+		name: text(component.name),
+		version: text(component.version),
+	};
+}
+
 /**
  * Build a component from its CPE when it has no purl. The CPE string is already
  * self-namespacing (`cpe:...`), so it serves, as {@link normalizeCpe} reads it,
@@ -211,23 +236,73 @@ function toParsedComponent(
  * Used only as the purl > cpe fallback — components with neither are dropped.
  * Returns null when no usable CPE is present.
  */
-function toCpeOnlyComponent(
-	component: { type?: any; group?: any; name?: any; version?: any; cpe?: any; licenses?: any } | undefined,
-	isRoot: boolean
-): ParsedBomComponent | null {
-	const cpe = normalizeCpe(component?.cpe);
+function toCpeOnlyComponent(component: RawComponent, isRoot: boolean): ParsedBomComponent | null {
+	const cpe = normalizeCpe(component.cpe);
 	if (!cpe) return null;
 	return {
 		canonicalPurl: cpe,
 		fullPurl: cpe,
-		type: typeof component?.type === 'string' ? component.type : null,
-		group: typeof component?.group === 'string' ? component.group : null,
-		name: typeof component?.name === 'string' ? component.name : null,
-		version: typeof component?.version === 'string' ? component.version : null,
+		...statedFields(component),
 		isRoot,
 		cpe,
 		licenses: extractLicenses(component),
 	};
+}
+
+// One value of a CPE of the plain form: letters, digits, '.', '_', '-', and in a CPE 2.3 any other printable
+// ASCII character behind a backslash. The alternatives share no character, so the patterns cannot backtrack
+// into another reading.
+const CPE_22_VALUE = '[A-Za-z0-9._-]+';
+const CPE_23_VALUE = '(?:[A-Za-z0-9._-]|\\\\[!-/:-@[-`{-~])+';
+const PLAIN_CPE_22 = new RegExp(`^cpe:/[aoh]:(${CPE_22_VALUE}):(${CPE_22_VALUE})(?::${CPE_22_VALUE}){0,4}$`);
+const PLAIN_CPE_23 = new RegExp(`^cpe:2\\.3:[aoh]:(${CPE_23_VALUE}):(${CPE_23_VALUE})(?::(?:\\*|${CPE_23_VALUE})){8}$`);
+const PLAIN_CPE_MAX_LENGTH = 255;
+
+/**
+ * Whether a CPE is of the plain form, in which it stands in for a purl that cannot be read: no wildcard inside a
+ * value, no empty value, and a vendor and a product with at least one letter or digit.
+ */
+function isPlainCpe(cpe: string | null): boolean {
+	if (cpe === null || cpe.length > PLAIN_CPE_MAX_LENGTH) return false;
+	const match = PLAIN_CPE_23.exec(cpe) ?? PLAIN_CPE_22.exec(cpe);
+	return match !== null && [match[1], match[2]].every((value) => /[A-Za-z0-9]/.test(value));
+}
+
+/**
+ * Keep a component whose purl cannot be read and that has no CPE of the plain form. Its key is made from everything
+ * that is shown of it, so that two different components never share one; the "1" is the number of this form. The key
+ * is neither a purl nor a CPE. Returns null when neither the purl nor the CPE holds any text.
+ */
+function toUnreadablePurlComponent(component: RawComponent, isRoot: boolean): ParsedBomComponent | null {
+	const text = normalizeCpe(component.purl) ?? normalizeCpe(component.cpe);
+	if (text === null) return null;
+	const fields = statedFields(component);
+	const form = JSON.stringify(['1', fields.type, fields.group, fields.name, fields.version, text]);
+	const key = `unreadable:${createHash('sha256').update(form, 'utf8').digest('hex')}`;
+	return {
+		canonicalPurl: key,
+		fullPurl: key,
+		...fields,
+		isRoot,
+		cpe: null,
+		licenses: extractLicenses(component),
+	};
+}
+
+/**
+ * One component of a document. A purl is read as stated, then without the characters of {@link isAroundCpe} before
+ * it (its reader drops those after it). A component without a purl is taken by its CPE; one whose purl cannot be
+ * read is taken by a CPE of the plain form, else kept under a key of its own.
+ */
+function toParsedComponentOrFallback(component: RawComponent, isRoot: boolean): ParsedBomComponent | null {
+	const purl = component.purl;
+	if (typeof purl !== 'string' || purl.length === 0) return toCpeOnlyComponent(component, isRoot);
+	const parsed = toParsedComponent(purl, component, isRoot)
+		?? toParsedComponent(withoutUnitsBefore(purl), component, isRoot, purl);
+	if (parsed) return parsed;
+	return isPlainCpe(normalizeCpe(component.cpe))
+		? toCpeOnlyComponent(component, isRoot)
+		: toUnreadablePurlComponent(component, isRoot);
 }
 
 /**
@@ -257,17 +332,13 @@ export function parseBom(bom: any): ParsedBom {
 		if (!refMap.has(pc.fullPurl)) refMap.set(pc.fullPurl, record);
 	};
 
-	// Root from metadata.component — synthesised as a first-class node if it has a
-	// purl, else a CPE-canonical node when it carries a cpe (purl > cpe).
+	// Root from metadata.component: a first-class node, by the same rule as any
+	// component (purl > cpe).
 	const rootMeta: any = bom?.metadata?.component;
 	// `type: device` roots are hardware — parseHbom owns them (see the
 	// components loop below for the same rule).
 	if (rootMeta && typeof rootMeta === 'object' && rootMeta.type !== 'device') {
-		if (typeof rootMeta.purl === 'string' && rootMeta.purl.length > 0) {
-			pushComponent(toParsedComponent(rootMeta.purl, rootMeta, true), rootMeta['bom-ref']);
-		} else {
-			pushComponent(toCpeOnlyComponent(rootMeta, true), rootMeta['bom-ref']);
-		}
+		pushComponent(toParsedComponentOrFallback(rootMeta, true), rootMeta['bom-ref']);
 	}
 
 	if (Array.isArray(bom.components)) {
@@ -276,13 +347,7 @@ export function parseBom(bom: any): ParsedBom {
 			// `type: device` nodes are hardware — parseHbom owns them. Excluded here
 			// so a device that also carries a purl never double-counts into the SBOM.
 			if (component.type === 'device') continue;
-			const rawPurl = component.purl;
-			if (typeof rawPurl === 'string' && rawPurl.length > 0) {
-				pushComponent(toParsedComponent(rawPurl, component, false), component['bom-ref']);
-			} else {
-				// No purl — fall back to a CPE-canonical node (dropped if no cpe).
-				pushComponent(toCpeOnlyComponent(component, false), component['bom-ref']);
-			}
+			pushComponent(toParsedComponentOrFallback(component, false), component['bom-ref']);
 		}
 	}
 
