@@ -44,15 +44,16 @@
             </n-alert>
             <div v-if="i.requestedAction !== 'NONE'" class="text-muted" data-testid="requested-action">{{ i.requestedAction }} requested</div>
             <div v-if="isReanalysisPending(i)" class="text-muted" data-testid="reanalysis-pending">Re-analysis requested</div>
-            <!-- the server refuses every action on an instance that is no longer configured -->
-            <n-space v-if="i.configPresence === 'CONFIGURED'">
+            <!-- the server refuses every action on an instance that is no longer configured. Not an n-space: it leaves
+                 dead buttons behind when one goes away and another comes in the same update -->
+            <div v-if="i.configPresence === 'CONFIGURED'" class="actions">
                 <n-button v-if="i.lastError" size="small" :disabled="busy" data-testid="retry" @click="requestAction(i, 'RETRY')">Retry</n-button>
                 <n-button v-if="i.state === 'READY'" size="small" :disabled="busy" data-testid="reanalyze" @click="reanalyze(i)">Re-analyze</n-button>
                 <n-button size="small" type="warning" :disabled="busy" data-testid="reset" @click="reset(i)">Reset</n-button>
                 <n-button v-if="i.sharing === 'SHARED' || !i.organizations.length" size="small" :disabled="busy" data-testid="assign" @click="openAssign(i)">Assign organization</n-button>
                 <n-button v-if="i.sharing === 'EXCLUSIVE'" size="small" :disabled="busy" data-testid="set-sharing" @click="setSharing(i, 'SHARED')">Set to shared</n-button>
                 <n-button v-else-if="i.organizations.length <= 1" size="small" :disabled="busy" data-testid="set-sharing" @click="setSharing(i, 'EXCLUSIVE')">Set to exclusive</n-button>
-            </n-space>
+            </div>
             <InternalDtrackLicensePolicy v-if="i.configPresence === 'CONFIGURED'" :name="i.name" :instance-state="i.state" :used-by="usedBy(i)" />
         </div>
         <div v-if="unassigned?.length" data-testid="unassigned-organizations">{{ unassignedText(unassigned) }}</div>
@@ -64,7 +65,7 @@
 <script lang="ts" setup>
 import { onBeforeUnmount, onMounted, ref, type Ref } from 'vue'
 import type { DocumentNode } from 'graphql'
-import { NAlert, NButton, NSpace, NTag } from 'naive-ui'
+import { NAlert, NButton, NTag } from 'naive-ui'
 import Swal from 'sweetalert2'
 import commonFunctions from '@/utils/commonFunctions'
 import graphqlClient from '@/utils/graphql'
@@ -385,6 +386,11 @@ dl {
     grid-template-columns: max-content 1fr;
     gap: 2px 16px;
     margin: 8px 0;
+}
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 12px;
 }
 .hint { max-width: 760px; }
 .assigned-organization {

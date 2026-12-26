@@ -165,6 +165,15 @@ describe('the Internal Dependency-Track section', () => {
         expect(byId(w, 'reanalysis-pending').exists()).toBe(false)
     })
 
+    it('leaves no button behind when Retry goes away and Assign organization comes in one read', async () => {
+        const w = await mountSection([{ ...READY, lastError: 'UNREACHABLE', attempts: 1, nextAttemptAt: AT }])
+        served = [{ ...READY, sharing: 'SHARED' }]
+        await byId(w, 'reanalyze').trigger('click')
+        await flushPromises()
+        expect(w.findAll('button').map(b => [b.text(), b.attributes('disabled')])).toEqual(
+            ['Remove', 'Re-analyze', 'Reset', 'Assign organization', 'Set to exclusive'].map(text => [text, undefined]))
+    })
+
     it('shows the server\'s refusal of an action', async () => {
         const w = await mountSection([READY])
         mutate.mockRejectedValue(new Error('refused'))
