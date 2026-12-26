@@ -253,6 +253,10 @@ describe('the license policy for administrators of the organization', () => {
     const EDIT = '[data-testid="edit-license-policy"]'
     const LINE = '[data-testid="dtrack-license-policy"]'
     const HINT = '[data-testid="license-policy-external"]'
+    const INSTANCE = '[data-testid="dtrack-instance"]'
+    const instanceLine = (card: any) => card().find(INSTANCE).text().replace(/\s+/g, ' ')
+    const inEditor = (id: string) => document.body.querySelector<HTMLElement>(`[data-testid="${id}"]`)
+    const press = async (id: string) => { inEditor(id)!.click(); await flushPromises() }
     const adminReads = () => query.mock.calls.filter(c => operation(c[0]) === 'dependencyTrackLicensePolicyForAdmin').map(c => c[0].variables)
     beforeEach(() => { assigned = ASSIGNED; policyForAdmin = VIEW; policy = POLICY })
 
@@ -311,6 +315,67 @@ describe('the license policy for administrators of the organization', () => {
     })
 
     it.each([
+        ['EXCLUSIVE', 'SHARED', 'Instance default Shared Ready'],
+        ['SHARED', 'EXCLUSIVE', 'Instance default Ready']
+    ])('%s when the page was opened, %s when Edit is pressed: the editor and the card say so', async (then, now, line) => {
+        assigned = { ...ASSIGNED, sharing: then }
+        const { card } = await mountCard(INTERNAL)
+        assigned = { ...ASSIGNED, sharing: now }
+        await card().find(EDIT).trigger('click')
+        await flushPromises()
+        expect(inEditor('shared-policy') !== null).toBe(now === 'SHARED')
+        expect(instanceLine(card)).toBe(line)
+    })
+
+    async function refusedSave () {
+        const { card } = await mountCard(INTERNAL)
+        await card().find(EDIT).trigger('click')
+        await flushPromises()
+        mutate.mockRejectedValueOnce(new Error('changed'))
+        await press('save')
+        return card
+    }
+
+    it('moved to a shared instance after the refusal: the editor and the card are those of the new one, then the rest of the card', async () => {
+        const card = await refusedSave()
+        assigned = { ...ASSIGNED, instanceName: 'second', sharing: 'SHARED' }
+        policyForAdmin = { ...VIEW, instanceName: 'second' }
+        status = { ...INTERNAL, dtrackRelease: '5.3.0' }
+        await press('reload-policy')
+        expect(document.body.textContent).toContain('License policy of second')
+        expect(inEditor('shared-policy')).not.toBeNull()
+        expect(instanceLine(card)).toBe('Instance second Shared Ready')
+        await press('cancel')
+        expect(card().text()).toContain('5.3.0')
+        expect(instanceLine(card)).toBe('Instance second Shared Ready')
+        expect(card().find(EDIT).exists()).toBe(true)
+    })
+
+    it('unassigned after the refusal: the reload closes the editor, and the card names no instance', async () => {
+        const card = await refusedSave()
+        assigned = { ...ASSIGNED, assignment: 'UNASSIGNED', mode: 'NONE', instanceName: null, sharing: null, state: null }
+        policyForAdmin = null
+        status = NONE
+        await press('reload-policy')
+        expect(inEditor('license-policy-editor')).toBeNull()
+        for (const x of [BLOCK, LINE, INSTANCE]) expect(card().find(x).exists(), x).toBe(false)
+        expect(card().find('.pill').text()).toBe('Available')
+    })
+
+    it('the external integration was deleted elsewhere: the card turns into the internal one when the editor is closed', async () => {
+        assigned = { ...ASSIGNED, mode: 'EXTERNAL' }
+        const { card } = await mountCard({ ...EXTERNAL, internalState: 'READY' })
+        assigned = ASSIGNED
+        status = INTERNAL
+        await card().find(EDIT).trigger('click')
+        await flushPromises()
+        expect(inEditor('license-policy-editor')).not.toBeNull()
+        expect(card().find(HINT).exists()).toBe(false)
+        await press('cancel')
+        expect(instanceLine(card)).toBe('Instance default Ready')
+    })
+
+    it.each([
         ['no instance is assigned', { ...ASSIGNED, assignment: 'UNASSIGNED', mode: 'EXTERNAL', instanceName: null, sharing: null }, VIEW, true],
         ['the instance cannot be read', new Error('down'), VIEW, true],
         ['the policy cannot be read', { ...ASSIGNED, mode: 'EXTERNAL' }, new Error('down'), true],
@@ -324,14 +389,19 @@ describe('the license policy for administrators of the organization', () => {
         expect(notify).not.toHaveBeenCalled()
     })
 
-    it('another organization starts with its own policy', async () => {
+    it('another organization starts with its own policy, and with nothing of the former until its own is known', async () => {
         const { page, card } = await mountCard(INTERNAL)
-        policyForAdmin = { ...VIEW, policy: { ...POLICY, entries: [] } }
-        // also before the page knows how that one is routed
+        policyForAdmin = { ...VIEW, instanceName: 'second', policy: { ...POLICY, entries: [] } }
+        assigned = { ...ASSIGNED, instanceName: 'second' }
         const others = query.getMockImplementation()!
-        query.mockImplementation((o: any) => operation(o) === 'dependencyTrackStatus' ? new Promise(() => undefined) : others(o))
+        let answer!: (v: any) => void
+        query.mockImplementation((o: any) => operation(o) === 'dependencyTrackStatus' ? new Promise(r => { answer = r }) : others(o))
         await page.setProps({ orguuid: 'second' })
         await flushPromises()
+        for (const x of [BLOCK, LINE, INSTANCE]) expect(card().find(x).exists(), x).toBe(false)
+        answer({ data: { dependencyTrackStatus: INTERNAL } })
+        await flushPromises()
+        expect(instanceLine(card)).toBe('Instance second Ready')
         expect(card().find('[data-testid="license-policy-summary"]').text()).toBe('License policy: 0 denied, 0 allowed.')
         expect(adminReads().at(-1)).toEqual({ org: 'second' })
     })
@@ -406,7 +476,8 @@ describe('the instance of the organization, for its administrators', () => {
         const { card } = await mountCard(INTERNAL)
         expect(text(card().find(LINE))).toBe(line)
         expect(card().find(REANALYZE).exists()).toBe(state === 'READY')
-        expect(instanceReads()).toEqual([{ org: ORG }])
+        // the second is the one that goes with the policy
+        expect(instanceReads()).toEqual([{ org: ORG }, { org: ORG }])
     })
 
     it('Re-analyze sends the organization and says that it was requested', async () => {
@@ -461,6 +532,30 @@ describe('the instance of the organization, for its administrators', () => {
         answer({ data: { dependencyTrackInstance: { ...ASSIGNED, instanceName: 'other' } } })
         await flushPromises()
         expect(text(card().find(LINE))).toBe('Instance <i>default</i> Ready')
+    })
+
+    it.each(['dependencyTrackStatus', 'dependencyTrackInstance'])('an older answer to %s does not replace a newer one', async (late) => {
+        assigned = { ...ASSIGNED, mode: 'EXTERNAL' }
+        const { page, card } = await mountCard(EXTERNAL)
+        const others = query.getMockImplementation()!
+        const answers: any[] = []
+        query.mockImplementation((o: any) => operation(o) === late ? new Promise(r => answers.push(r)) : others(o))
+        status = INTERNAL
+        assigned = ASSIGNED
+        // away and back again: both reads are for the same organization
+        await page.setProps({ orguuid: 'second' })
+        await flushPromises()
+        await page.setProps({ orguuid: ORG })
+        await flushPromises()
+        await page.setProps({ orguuid: 'second' })
+        await flushPromises()
+        const served = (old: boolean) => ({ data: { [late]: late === 'dependencyTrackStatus' ? (old ? NONE : INTERNAL)
+            : { ...ASSIGNED, instanceName: old ? 'old' : 'new' } } })
+        answers.at(-1)(served(false))
+        await flushPromises()
+        for (const answer of answers.slice(0, -1)) answer(served(true))
+        await flushPromises()
+        expect(text(card().find(LINE))).toBe(`Instance ${late === 'dependencyTrackStatus' ? '<i>default</i>' : 'new'} Ready`)
     })
 
     async function deleteText (card: any) {
