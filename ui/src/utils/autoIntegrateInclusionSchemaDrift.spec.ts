@@ -10,8 +10,8 @@ import { AutoIntegrateInclusion } from './autoIntegrateInclusion'
 const DOCUMENTS: Array<[string, DocumentNode]> = [
     ['BranchesGql', graphqlQueries.BranchesGql],
     ['BranchGqlMutate', graphqlQueries.BranchGqlMutate],
-    ['FeatureSetsUsingComponentGql', graphqlQueries.FeatureSetsUsingComponentGql],
-    ['FeatureSetsUsingBranchGql', graphqlQueries.FeatureSetsUsingBranchGql]
+    ['FeatureSetParticipationOfComponentGql', graphqlQueries.FeatureSetParticipationOfComponentGql],
+    ['FeatureSetParticipationOfBranchGql', graphqlQueries.FeatureSetParticipationOfBranchGql]
 ]
 
 describe('the auto-integrate inclusion setting vs the Pro schema (skipped when it is not checked out alongside)', () => {
