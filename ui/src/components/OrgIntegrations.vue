@@ -159,14 +159,7 @@
                                                 <span data-testid="dtrack-instance-state">{{ ' ' + orgInstanceStateText(orgInstance.state) }}</span>
                                                 <span v-if="orgInstance.health === 'UNREACHABLE'" data-testid="dtrack-instance-unreachable">, not reachable</span>
                                             </div>
-                                            <div v-if="licensePolicy !== undefined" class="muted-12" data-testid="dtrack-license-policy">
-                                                {{ policySummary(licensePolicy) }}
-                                                <template v-if="licensePolicy?.status === 'ACTIVE'">
-                                                    {{ syncStateText(licensePolicy) }}
-                                                    <n-button text type="primary" size="tiny" data-testid="view-license-policy" @click="showLicensePolicy = true">View</n-button>
-                                                    <LicensePolicyView v-model:show="showLicensePolicy" :policy="licensePolicy" />
-                                                </template>
-                                            </div>
+                                            <LicensePolicyLine v-if="orgInstance?.assignment !== 'ASSIGNED' && licensePolicy !== undefined" class="muted-12" :policy="licensePolicy" />
                                         </div>
                                         <div v-if="dtrackUsable && isOrgAdmin" class="instance-actions">
                                             <n-icon class="instance-icon" size="20" title="Synchronize D-Track Projects" @click="syncDtrackProjects"><Refresh /></n-icon>
@@ -177,6 +170,11 @@
                                     <!-- below the row, which is too narrow for them -->
                                     <n-alert v-for="a in scanAlerts" :key="a.kind" class="dtrack-scan-alert" type="warning" :show-icon="false" :data-testid="'dtrack-scan-alert-' + a.kind">{{ a.text }}</n-alert>
                                     <div v-if="scanAlertsError" class="instance-disabled-reason" data-testid="dtrack-scan-alerts-load-error">{{ scanAlertsError }}</div>
+                                    <!-- below the row, which is too narrow for it; the line of the members when it cannot be read for editing -->
+                                    <InternalDtrackLicensePolicy v-if="orgInstance?.assignment === 'ASSIGNED'" :key="orguuid" class="muted-12"
+                                        :org="orguuid" @instance="orgInstance = $event" @outdated="loadConfiguredIntegrations(false)">
+                                        <LicensePolicyLine v-if="licensePolicy !== undefined" class="muted-12" :policy="licensePolicy" :sharing="orgInstance.sharing" />
+                                    </InternalDtrackLicensePolicy>
                                     <button class="add-another" @click="openAddForCard(card)" data-testid="dtrack-use-external">
                                         <n-icon size="14"><CirclePlus /></n-icon>
                                         <span>Use an external Dependency-Track instead</span>
@@ -223,6 +221,9 @@
                                         <div v-if="dtrackStatus?.internalState" class="muted-12" data-testid="dtrack-internal-available">
                                             This installation also runs an internal Dependency-Track. It is used when no external integration is set.
                                         </div>
+                                        <!-- the policy can be prepared before the organization uses the internal instance -->
+                                        <InternalDtrackLicensePolicy v-if="dtrackStatus?.mode === 'EXTERNAL' && orgInstance?.assignment === 'ASSIGNED'"
+                                            :key="orguuid" class="muted-12" :org="orguuid" @instance="orgInstance = $event" @outdated="loadConfiguredIntegrations(false)" />
                                     </template>
                                 </template>
 
@@ -929,8 +930,9 @@ import {
     REQUEST_DEPENDENCY_TRACK_REANALYSIS, SCAN_ALERTS_LOAD_ERROR, deleteDtrackText, orgInstanceStateText, orgScanAlerts,
     type DependencyTrackInstance, type DependencyTrackStatus, type InternalDtrackScanProfileAlertKind
 } from '../utils/internalDtrack'
-import { DEPENDENCY_TRACK_LICENSE_POLICY_QUERY, policySummary, syncStateText, type LicensePolicy } from '../utils/licensePolicy'
-import LicensePolicyView from './LicensePolicyView.vue'
+import { DEPENDENCY_TRACK_LICENSE_POLICY_QUERY, type LicensePolicy } from '../utils/licensePolicy'
+import InternalDtrackLicensePolicy from './InternalDtrackLicensePolicy.vue'
+import LicensePolicyLine from './LicensePolicyLine.vue'
 import WebhooksOfOrg from './WebhooksOfOrg.vue'
 import OrgGlobalPrValidationRules from './OrgGlobalPrValidationRules.vue'
 import SubscriptionsOfOrg from './SubscriptionsOfOrg.vue'
@@ -2512,26 +2514,36 @@ async function loadConfiguredIntegrations(useCache: boolean) {
 const dtrackStatus: Ref<DependencyTrackStatus | undefined> = ref()
 const dtrackUsable = computed(() => !dtrackStatus.value || dtrackStatus.value.state === 'READY')
 
+const newestReads: Record<string, number> = {}
+/** Starts a read. Answers whether its answer is still wanted: no later one was started, and the organization is the same. */
+function startRead(what: string): () => boolean {
+    const org = orguuid.value
+    const read = newestReads[what] = (newestReads[what] ?? 0) + 1
+    return () => read === newestReads[what] && org === orguuid.value
+}
+
 async function loadDtrackStatus() {
+    const isWanted = startRead('status')
     try {
         const resp = await graphqlClient.query<{ dependencyTrackStatus: DependencyTrackStatus }>({
             query: DEPENDENCY_TRACK_STATUS_QUERY,
             variables: { org: orguuid.value },
             fetchPolicy: 'network-only'
         })
-        dtrackStatus.value = resp.data?.dependencyTrackStatus
+        if (isWanted()) dtrackStatus.value = resp.data?.dependencyTrackStatus
     } catch (err) {
         console.error(err)
-        dtrackStatus.value = undefined
+        if (isWanted()) dtrackStatus.value = undefined
     }
 }
 
 // The internal instance the organization is assigned to, for its administrators; undefined while it is not known, and the
-// card is then as it is for a member. In EXTERNAL mode only the delete confirmation uses it.
+// card is then as it is for a member. In EXTERNAL mode the delete confirmation and the license policy use it.
 const orgInstance: Ref<DependencyTrackInstance | undefined> = ref()
 
 /** Reads the instance and answers what was read, undefined when it failed. */
 async function loadOrgInstance(): Promise<DependencyTrackInstance | undefined> {
+    const isWanted = startRead('instance')
     orgInstance.value = undefined
     const mode = dtrackStatus.value?.mode
     if (!isOrgAdmin.value || (mode !== 'INTERNAL' && mode !== 'EXTERNAL')) return
@@ -2542,7 +2554,7 @@ async function loadOrgInstance(): Promise<DependencyTrackInstance | undefined> {
             variables: { org },
             fetchPolicy: 'no-cache'
         })
-        if (org === orguuid.value) orgInstance.value = resp.data?.dependencyTrackInstance
+        if (isWanted()) orgInstance.value = resp.data?.dependencyTrackInstance
         return resp.data?.dependencyTrackInstance
     } catch (err) {
         console.error(err)
@@ -2577,9 +2589,9 @@ async function loadScanAlerts() {
 // The license policy of the internal Dependency-Track that serves the organization: null when none is set, undefined
 // while it is not known. A backend that does not have it yet refuses the query, and the card then says nothing.
 const licensePolicy: Ref<LicensePolicy | null | undefined> = ref()
-const showLicensePolicy = ref(false)
 
 async function loadLicensePolicy() {
+    const isWanted = startRead('policy')
     licensePolicy.value = undefined
     if (dtrackStatus.value?.mode !== 'INTERNAL') return
     const org = orguuid.value
@@ -2589,7 +2601,7 @@ async function loadLicensePolicy() {
             variables: { org },
             fetchPolicy: 'network-only'
         })
-        if (org === orguuid.value) licensePolicy.value = resp.data?.dependencyTrackLicensePolicy
+        if (isWanted()) licensePolicy.value = resp.data?.dependencyTrackLicensePolicy
     } catch (err) {
         console.error(err)
     }
@@ -2691,6 +2703,9 @@ onMounted(async () => {
 })
 
 watch(() => props.orguuid, async () => {
+    // those of the former organization
+    orgInstance.value = undefined
+    licensePolicy.value = undefined
     await Promise.all([
         loadConfiguredIntegrations(false),
         loadCiIntegrations(false),

@@ -1,8 +1,9 @@
 import gql from 'graphql-tag'
+import type { InternalDtrackSharing } from './internalDtrack'
 
-// The license policy of an internal Dependency-Track: the list of allowed and denied licenses a global administrator
-// keeps for the instance, and the read-only view a member of an organization has of it, with the fixed texts the
-// pages show for the enum values.
+// The license policy of an internal Dependency-Track: the list of allowed and denied licenses an administrator keeps
+// for the instance, by its name or for an organization that is assigned to it, and the read-only view a member of an
+// organization has of it, with the fixed texts the pages show for the enum values.
 
 export type LicensePolicyStatus = 'ACTIVE' | 'INACTIVE'
 export type UnlistedLicenseHandling = 'IGNORE' | 'FLAG'
@@ -25,6 +26,7 @@ export interface LicensePolicyContent {
 }
 
 export interface LicensePolicy extends LicensePolicyContent {
+    lastUpdatedDate: string
     syncState: LicensePolicySyncState
     /** null while the policy is not applied, and when there was nothing to apply */
     appliedAt: string | null
@@ -39,12 +41,14 @@ export interface InternalDtrackLicensePolicy {
     attempts: number
     nextAttemptAt: string | null
     leftoverLicenses: number
+    /** Stands for the organization's assignment at the time of the read, and goes back with its save; null in a read by name. */
+    assignment: string | null
 }
 
-const POLICY_FIELDS = `status unlistedLicenses entries { kind value disposition } syncState appliedAt`
+const POLICY_FIELDS = `status unlistedLicenses entries { kind value disposition } lastUpdatedDate syncState appliedAt`
 
 const ADMIN_FIELDS = `
-    instanceName revision lastError attempts nextAttemptAt leftoverLicenses
+    instanceName revision lastError attempts nextAttemptAt leftoverLicenses assignment
     policy { ${POLICY_FIELDS} }
 `
 
@@ -59,6 +63,16 @@ export const SPDX_LICENSE_CATALOGUE_QUERY = gql`
 export const SAVE_INTERNAL_DTRACK_LICENSE_POLICY = gql`
     mutation saveInternalDtrackLicensePolicy($name: String!, $policy: LicensePolicyInput!) {
         saveInternalDtrackLicensePolicy(name: $name, policy: $policy) { ${ADMIN_FIELDS} }
+    }`
+
+export const DEPENDENCY_TRACK_LICENSE_POLICY_FOR_ADMIN_QUERY = gql`
+    query dependencyTrackLicensePolicyForAdmin($org: ID!) {
+        dependencyTrackLicensePolicyForAdmin(org: $org) { ${ADMIN_FIELDS} }
+    }`
+
+export const SAVE_DEPENDENCY_TRACK_LICENSE_POLICY = gql`
+    mutation saveDependencyTrackLicensePolicy($org: ID!, $assignment: String!, $policy: LicensePolicyInput!) {
+        saveDependencyTrackLicensePolicy(org: $org, assignment: $assignment, policy: $policy) { ${ADMIN_FIELDS} }
     }`
 
 export const DEPENDENCY_TRACK_LICENSE_POLICY_QUERY = gql`
@@ -80,19 +94,28 @@ export const UNLISTED_RULE: Record<UnlistedLicenseHandling, string> = {
 
 export const NO_POLICY_TEXT = 'No license policy. Dependency-Track reports no license violations.'
 export const IGNORE_HINT = 'Also ignores every component that has no license information.'
-export const FLAG_HINT = 'Also reports every component that has no license information.'
+export const FLAG_HINT = 'Components without license information are reported too.'
 export const ONE_VIOLATION_HINT = 'A component with a denied license is reported as one violation, not two.'
 export const NAME_HINT = 'For a license without an SPDX id. Enter the name exactly as the violation shows it.'
 export const DENIED_WINS_HINT = 'If a name and an SPDX entry mean the same license and one of them is denied, the license is denied.'
 export const EXCEPTION_HINT = 'An entry for a license does not cover the same license with an exception, such as '
     + 'GPL-2.0-only WITH Classpath-exception-2.0.'
 export const EXCEPTION_ADVICE = 'Add the whole expression as a name.'
-export const CONFIRM_TEXT = 'This changes the license violations of every organization that uses this Dependency-Track. '
-    + 'Releases can start to fail rules that read the number of license violations. Under \'Report them as violations\', '
+
+const CONFIRM_REST = 'Releases can start to fail rules that read the number of license violations. Under \'Report them as violations\', '
     + 'components without license information are reported too.'
-export const MEMBER_HINT = 'The license policy is set by the administrators of this ReARM installation. To accept a violation '
-    + 'for a release, a branch, a component or the organization, use its analysis; to ignore packages by name, use the '
-    + 'violation ignore patterns in the organization settings.'
+
+/** What the editor says to an organization whose instance others can use too. */
+export const SHARED_EDITOR_HINT = 'This Dependency-Track is shared. The policy applies to every organization that uses it, and '
+    + 'administrators of other organizations can change it too.'
+/** Beside the state of the policy, for an organization that is assigned an instance and still has an external integration. */
+export const EXTERNAL_HINT = 'This list applies when the organization uses the internal Dependency-Track. Until then its '
+    + 'external Dependency-Track decides.'
+export const NOT_ASSIGNED_TEXT = 'This organization does not use an internal Dependency-Track.'
+export const EDIT_UNASSIGNED_TITLE = 'Assign the instance to an organization, or set it to shared, first'
+
+const MEMBER_REST = 'To accept a violation for a release, a branch, a component or the organization, use its analysis; to ignore '
+    + 'packages by name, use the violation ignore patterns in the organization settings.'
 
 const SYNC_STATE_TEXT: Record<string, string> = {
     INSTANCE_NOT_READY: 'The internal Dependency-Track is not ready. The policy is applied when it is.',
@@ -129,13 +152,40 @@ export function leftoverText (n: number): string {
         + 'components use them. A component that declares one of them is treated as having a license that is on neither list.'
 }
 
+/**
+ * The question before a save that starts to report more violations.
+ *
+ * @param sharing how the instance is used; null when it is not known, and the text then speaks of every organization
+ * @param isExternal whether the organization that saves still has an external Dependency-Track
+ */
+export function confirmText (sharing: InternalDtrackSharing | null, isExternal = false): string {
+    const whose = sharing === 'EXCLUSIVE' ? 'the organization that uses' : 'every organization that uses'
+    return `This changes the license violations of ${whose} this Dependency-Track. ${CONFIRM_REST}`
+        + (isExternal ? ' For this organization it takes effect when it uses the internal Dependency-Track.' : '')
+}
+
+/** Who sets the policy, and what a member can do; the mode is known to administrators of the organization only. */
+export function memberHint (sharing: InternalDtrackSharing | null | undefined): string {
+    const who = sharing === 'EXCLUSIVE' ? 'this organization' : 'the organizations that use this Dependency-Track, or of this ReARM installation'
+    return `The license policy is set by the administrators of ${who}. ${MEMBER_REST}`
+}
+
+export function lastChangedText (policy: LicensePolicy): string {
+    return `Last changed ${formatTime(policy.lastUpdatedDate)}.`
+}
+
 /** What the list says, in one line; null when none is stored. */
 export function policySummary (policy: LicensePolicyContent | null): string {
-    if (!policy) return 'License policy: none. License violations are not reported.'
+    if (!policy || isCleared(policy)) return 'License policy: none. License violations are not reported.'
     if (policy.status === 'INACTIVE') return 'License policy: not enforced.'
     const count = (d: LicenseDisposition) => policy.entries.filter(e => e.disposition === d).length
     const unlisted = policy.unlistedLicenses === 'FLAG' ? ', everything else is reported' : ''
     return `License policy: ${count('DENIED')} denied, ${count('ALLOWED')} allowed${unlisted}.`
+}
+
+/** An organization that leaves an instance leaves this behind: a stored policy that says nothing. */
+function isCleared (policy: LicensePolicyContent): boolean {
+    return policy.status === 'INACTIVE' && policy.unlistedLicenses === 'IGNORE' && !policy.entries.length
 }
 
 /** Whether a save makes Dependency-Track report more than the list alone says, so that the page asks first. */

@@ -1,7 +1,8 @@
 <template>
     <div>
         <n-input v-model:value="filter" size="small" clearable placeholder="Filter licenses" data-testid="license-entries-filter" />
-        <n-data-table class="entries" size="small" virtual-scroll :max-height="320" :min-row-height="40" :columns="columns" :data="rows"
+        <n-data-table class="entries" size="small" virtual-scroll
+            :max-height="320" :min-row-height="40" :scroll-x="editable ? 480 : 360" :columns="columns" :data="rows"
             :row-key="entryKey" :pagination="false" data-testid="license-entries" />
     </div>
 </template>

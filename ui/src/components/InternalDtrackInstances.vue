@@ -54,7 +54,8 @@
                 <n-button v-if="i.sharing === 'EXCLUSIVE'" size="small" :disabled="busy" data-testid="set-sharing" @click="setSharing(i, 'SHARED')">Set to shared</n-button>
                 <n-button v-else-if="i.organizations.length <= 1" size="small" :disabled="busy" data-testid="set-sharing" @click="setSharing(i, 'EXCLUSIVE')">Set to exclusive</n-button>
             </div>
-            <InternalDtrackLicensePolicy v-if="i.configPresence === 'CONFIGURED'" :name="i.name" :instance-state="i.state" :used-by="usedBy(i)" />
+            <InternalDtrackLicensePolicy v-if="i.configPresence === 'CONFIGURED'" :name="i.name" :instance-state="i.state" :used-by="usedBy(i)"
+                :edit-blocked="i.sharing === 'EXCLUSIVE' && !i.organizations.length ? EDIT_UNASSIGNED_TITLE : ''" />
         </div>
         <div v-if="unassigned?.length" data-testid="unassigned-organizations">{{ unassignedText(unassigned) }}</div>
         <InternalDtrackAssignDialog v-if="assigning" :name="assigning" :instances="instances" :unassigned="unassigned"
@@ -86,7 +87,7 @@ import {
     AUTOMATIC_NOTE, CHANGED_MEANWHILE, INSTANCES_HINT, MORE_THAN_ONE, USED_BY_ANOTHER, assignText, instanceOf, notUsingNote,
     organizationName, organizationUse, removeText, sharingText, unassignedText
 } from '@/utils/internalDtrackAssignment'
-import { INTERNAL_DTRACK_LICENSE_POLICY_QUERY, type InternalDtrackLicensePolicy as LicensePolicyOfInstance } from '@/utils/licensePolicy'
+import { EDIT_UNASSIGNED_TITLE, INTERNAL_DTRACK_LICENSE_POLICY_QUERY, type InternalDtrackLicensePolicy as LicensePolicyOfInstance } from '@/utils/licensePolicy'
 
 const POLL_MS = 10_000
 
