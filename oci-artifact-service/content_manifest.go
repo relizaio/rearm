@@ -16,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"oras.land/oras-go/v2/errdef"
 )
 
 const (
@@ -166,11 +167,16 @@ func (a *contentAPI) storeManifest(ctx context.Context, upload manifestUpload, d
 	if upload.digest != "" && upload.digest != desc.Digest.String() {
 		return &apiFailure{code: codeDigestMismatch, err: errBodyDigest}
 	}
-	files, failure := a.checkManifest(upload.mediaType, body)
+	named, failure := a.checkManifest(upload.mediaType, body)
 	if failure != nil {
 		return failure
 	}
-	if failure := a.checkFilesAreStored(ctx, upload.repo, files); failure != nil {
+	// An image manifest names files, and an index names manifests.
+	lookup := a.checkFileIsStored
+	if upload.mediaType == ocispec.MediaTypeImageIndex {
+		lookup = a.checkManifestIsStored
+	}
+	if failure := a.checkAllAreStored(ctx, upload.repo, named, lookup); failure != nil {
 		return failure
 	}
 
@@ -235,8 +241,9 @@ func invalidManifest(field, reason string) *apiFailure {
 	return &apiFailure{code: codeInvalidManifest, detail: field, err: fmt.Errorf("%s: %s", field, reason)}
 }
 
-// checkManifest checks a manifest without asking the registry, and returns the
-// files that must be stored before it.
+// checkManifest checks a manifest without asking the registry, and returns what
+// must be stored before it: the files of an image manifest, or the manifests
+// of an index.
 //
 // It decodes the manifest as clients do and checks the outcome, not the
 // text: the decoder takes member names in any case, and it has its own way
@@ -253,10 +260,7 @@ func (a *contentAPI) checkManifest(mediaType string, body []byte) ([]namedDescri
 		if index.Manifests == nil {
 			return nil, invalidManifest("manifests", "not given")
 		}
-		// The entries are not looked up. That would be one request for each, and
-		// a registry may take an index before what it names.
-		_, failure := a.checkDescriptors("manifests", index.Manifests, nil)
-		return nil, failure
+		return a.checkDescriptors("manifests", index.Manifests, nil)
 	}
 
 	var manifest ocispec.Manifest
@@ -352,16 +356,20 @@ func (a *contentAPI) checkDescriptors(name string, list []ocispec.Descriptor, co
 	return all, nil
 }
 
-// checkFilesAreStored asks the registry once for each digest whether it has
-// the file, with the size the manifest gives. The first failure ends the check.
-func (a *contentAPI) checkFilesAreStored(parent context.Context, repo string, files []namedDescriptor) *apiFailure {
+// storedLookup asks the registry whether the repository has what a digest
+// names, as the descriptors in named describe it.
+type storedLookup func(ctx context.Context, repo string, content digest.Digest, named []namedDescriptor) *apiFailure
+
+// checkAllAreStored asks the registry once for each digest whether it has
+// the content, as the manifest describes it. The first failure ends the check.
+func (a *contentAPI) checkAllAreStored(parent context.Context, repo string, all []namedDescriptor, lookup storedLookup) *apiFailure {
 	var digests []digest.Digest
 	named := map[digest.Digest][]namedDescriptor{}
-	for _, file := range files {
-		if named[file.desc.Digest] == nil {
-			digests = append(digests, file.desc.Digest)
+	for _, d := range all {
+		if named[d.desc.Digest] == nil {
+			digests = append(digests, d.desc.Digest)
 		}
-		named[file.desc.Digest] = append(named[file.desc.Digest], file)
+		named[d.desc.Digest] = append(named[d.desc.Digest], d)
 	}
 
 	ctx, cancel := context.WithCancel(parent)
@@ -391,8 +399,8 @@ func (a *contentAPI) checkFilesAreStored(parent context.Context, repo string, fi
 	var lookups sync.WaitGroup
 	for range min(maxFileLookups, len(digests)) {
 		lookups.Go(func() {
-			for file, ok := next(); ok; file, ok = next() {
-				if failure := a.checkFileIsStored(ctx, repo, file, named[file]); failure != nil {
+			for content, ok := next(); ok; content, ok = next() {
+				if failure := lookup(ctx, repo, content, named[content]); failure != nil {
 					fail(failure)
 				}
 			}
@@ -416,6 +424,51 @@ func (a *contentAPI) checkFileIsStored(ctx context.Context, repo string, file di
 		}
 	}
 	return nil
+}
+
+// checkManifestIsStored is checkFileIsStored for an entry of an index, and it
+// compares the media type too, which the registry keeps for a manifest. The
+// manifest is not read: when it is an index, what it names is not looked up.
+//
+// "Not stored" is taken from the answer to the lookup itself and from nothing
+// else. The library marks that answer with errdef.ErrNotFound. A lookup can
+// fail with the same status before the registry was asked about the manifest,
+// for example when the place that gives the tokens of the registry answers
+// 404: that says nothing about the manifest.
+func (a *contentAPI) checkManifestIsStored(ctx context.Context, repo string, manifest digest.Digest, named []namedDescriptor) *apiFailure {
+	stored, code, err := a.resolveManifest(ctx, repo, manifest.String())
+	if err != nil {
+		if code == codeNotFound && errors.Is(err, errdef.ErrNotFound) {
+			return &apiFailure{code: codeManifestUnknown, detail: manifest.String(), err: err}
+		}
+		return &apiFailure{code: failedLookupCode(code), err: err}
+	}
+	for _, d := range named {
+		if d.desc.MediaType != stored.MediaType {
+			return invalidManifest(d.name+".mediaType", "not the media type of the stored manifest")
+		}
+		if d.desc.Size != stored.Size {
+			return invalidManifest(d.name+".size", "not the size of the stored manifest")
+		}
+	}
+	return nil
+}
+
+// failedLookupCode is the code for a lookup of a manifest that gave neither a
+// yes nor a no. Such a lookup knows nothing about the request, so the answer
+// speaks about the registry or about the call, never about what the caller
+// sent. A "not found" that is not the answer to the lookup may be gone a
+// moment later, so it gets a code that callers try again.
+func failedLookupCode(code apiErrorCode) apiErrorCode {
+	switch code {
+	case codeRegistryDenied, codeRegistryRefused, codeRegistryUnsupported, codeRegistryBusy,
+		codeRegistryUnavailable, codeRegistryTimeout, codeRegistryResponseInvalid,
+		codeClientClosed, codeInternal:
+		return code
+	case codeNotFound:
+		return codeRegistryUnavailable
+	}
+	return codeRegistryRefused
 }
 
 // tagLocks holds one lock for each tag that a manifest is being written under.

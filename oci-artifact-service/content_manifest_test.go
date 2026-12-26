@@ -11,13 +11,16 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"oras.land/oras-go/v2/registry/remote/errcode"
 )
 
 const (
@@ -108,6 +111,49 @@ func (r *memoryRegistry) manifestRequests() []string {
 		}
 	}
 	return all
+}
+
+// putManifests stores image manifests in the repository, each under a tag of
+// its own, and returns them.
+func putManifests(registry *memoryRegistry, repo string, count int) [][]byte {
+	var stored [][]byte
+	for i := range count {
+		body := []byte(imageManifest(descriptorOf(configType, []byte(`{"a":1}`)), "", title(fmt.Sprintf("entry %d", i))))
+		registry.putManifest(repo, fmt.Sprintf("entry-%d", i), manifestType, body)
+		stored = append(stored, body)
+	}
+	return stored
+}
+
+// entriesOf gives the entries of an index that names the image manifests.
+func entriesOf(manifests ...[]byte) string {
+	var entries []string
+	for _, body := range manifests {
+		entries = append(entries, descriptorOf(manifestType, body))
+	}
+	return strings.Join(entries, ",")
+}
+
+func writeIndex(t *testing.T, service *httptest.Server, target, index string) serviceAnswer {
+	t.Helper()
+	return send(t, service, http.MethodPut, target, indexType, strings.NewReader(index))
+}
+
+// lookupOf is the request for an entry of an index, as manifestRequests gives it.
+func lookupOf(digest string) string { return "HEAD " + testRepo + "/manifests/" + digest }
+
+// assertNothingWritten fails when the registry got a request that is not a
+// lookup, or when the tag names something.
+func assertNothingWritten(t *testing.T, registry *memoryRegistry, tag string) {
+	t.Helper()
+	for _, request := range registry.recorded() {
+		if request.method != http.MethodHead {
+			t.Errorf("a request that is not a lookup: %s %s", request.method, request.path)
+		}
+	}
+	if got := registry.tagNames(testRepo, tag); got != "" {
+		t.Errorf("the tag names %s", got)
+	}
 }
 
 func assertNoManifestRequest(t *testing.T, registry *memoryRegistry) {
@@ -714,30 +760,482 @@ func TestManifestsThatAreAccepted(t *testing.T) {
 	}
 }
 
-func TestIndexIsStoredWithoutALookup(t *testing.T) {
-	registry, service := startUploads(t)
-	entry := descriptor(manifestType, digestOf([]byte("not stored")), 10, title("data.tar.gz"))
-	var followed []string
-	for _, mediaType := range followedManifestTypes {
-		followed = append(followed, descriptor(mediaType, digestOf([]byte(mediaType)), 10))
+// An index is stored when the registry has each manifest it names, and each
+// of them is asked for once.
+func TestIndexOfStoredManifestsIsStored(t *testing.T) {
+	type built struct {
+		index   string
+		digests []string // of the manifests it names, each once
 	}
-	for _, c := range []struct{ name, manifest string }{
-		{"two entries", indexManifest(entry+","+descriptor(indexType, digestOf([]byte("another")), 7), member("artifactType", `"`+configType+`"`))},
-		{"entries of all manifest types", indexManifest(strings.Join(followed, ","))},
-		{"no entry", indexManifest("")},
-		{"as many entries as allowed", indexManifest(strings.Repeat(entry+",", maxDescriptors-1) + entry)},
+	for _, c := range []struct {
+		name  string
+		build func(*memoryRegistry) built
+	}{
+		{"an image manifest and an index", func(registry *memoryRegistry) built {
+			stored := putManifests(registry, testRepo, 1)
+			inner := []byte(indexManifest(entriesOf(stored...)))
+			registry.putManifest(testRepo, "inner", indexType, inner)
+			return built{indexManifest(entriesOf(stored...)+","+descriptorOf(indexType, inner), member("artifactType", `"`+configType+`"`)),
+				[]string{digestOf(stored[0]), digestOf(inner)}}
+		}},
+		{"entries of all manifest types", func(registry *memoryRegistry) built {
+			var entries, digests []string
+			for i, mediaType := range followedManifestTypes {
+				body := []byte(mediaType)
+				registry.putManifest(testRepo, fmt.Sprintf("type-%d", i), mediaType, body)
+				entries = append(entries, descriptorOf(mediaType, body))
+				digests = append(digests, digestOf(body))
+			}
+			return built{indexManifest(strings.Join(entries, ",")), digests}
+		}},
+		{"no entry", func(*memoryRegistry) built { return built{indexManifest(""), nil} }},
+		{"as many entries as allowed", func(registry *memoryRegistry) built {
+			stored := putManifests(registry, testRepo, 1)
+			entry := entriesOf(stored...)
+			return built{indexManifest(strings.Repeat(entry+",", maxDescriptors-1) + entry), []string{digestOf(stored[0])}}
+		}},
+		{"one manifest twice", func(registry *memoryRegistry) built {
+			stored := putManifests(registry, testRepo, 1)
+			return built{indexManifest(entriesOf(stored...) + "," + descriptorOf(manifestType, stored[0], title("again"))), []string{digestOf(stored[0])}}
+		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			answer := send(t, service, http.MethodPut, writeTarget("v1"), indexType, strings.NewReader(c.manifest))
-			assertWritten(t, answer, c.manifest, indexType, "v1")
-			assertContent(t, get(t, service, manifestTarget("v1")), indexType, []byte(c.manifest))
+			registry, service := startUploads(t)
+			made := c.build(registry)
+			assertWritten(t, writeIndex(t, service, writeTarget("v1"), made.index), made.index, indexType, "v1")
+			var want []string
+			for _, digest := range made.digests {
+				want = append(want, lookupOf(digest))
+			}
+			slices.Sort(want)
+			got := registry.manifestRequests()
+			if len(got) != len(registry.recorded()) || len(got) == 0 || got[len(got)-1] != "PUT "+testRepo+"/manifests/v1" {
+				t.Fatalf("requests = %v, want lookups of manifests and then the write", registry.recorded())
+			}
+			lookups := slices.Sorted(slices.Values(got[:len(got)-1]))
+			if !slices.Equal(lookups, want) {
+				t.Errorf("lookups = %v, want %v", lookups, want)
+			}
+			assertContent(t, get(t, service, manifestTarget("v1")), indexType, []byte(made.index))
 		})
 	}
+}
+
+func TestIndexOfManifestsThatAreNotStored(t *testing.T) {
+	missing := []byte(imageManifest(descriptorOf(configType, []byte(`{"a":1}`)), "", title("not stored")))
+	elsewhere := []byte(imageManifest(descriptorOf(configType, []byte(`{"a":1}`)), "", title("in another repository")))
+	file := []byte("some data")
+	for _, c := range []struct {
+		name    string
+		entries func(stored [][]byte) string
+		detail  func(stored [][]byte) string
+		code    apiErrorCode
+	}{
+		{"the only entry", func([][]byte) string { return entriesOf(missing) },
+			func([][]byte) string { return digestOf(missing) }, codeManifestUnknown},
+		{"the third of five", func(s [][]byte) string { return entriesOf(s[0], s[1], missing, s[2], s[3]) },
+			func([][]byte) string { return digestOf(missing) }, codeManifestUnknown},
+		{"an index", func([][]byte) string { return descriptorOf(indexType, missing) },
+			func([][]byte) string { return digestOf(missing) }, codeManifestUnknown},
+		{"a manifest of another repository", func([][]byte) string { return entriesOf(elsewhere) },
+			func([][]byte) string { return digestOf(elsewhere) }, codeManifestUnknown},
+		{"a file", func([][]byte) string { return entriesOf(file) },
+			func([][]byte) string { return digestOf(file) }, codeManifestUnknown},
+		{"another size", func(s [][]byte) string {
+			return entriesOf(s[0]) + "," + descriptor(manifestType, digestOf(s[1]), len(s[1])+1)
+		},
+			func([][]byte) string { return "manifests[1].size" }, codeInvalidManifest},
+		{"another media type", func(s [][]byte) string { return descriptorOf(indexType, s[0]) },
+			func([][]byte) string { return "manifests[0].mediaType" }, codeInvalidManifest},
+		{"another media type and another size", func(s [][]byte) string {
+			return descriptor(indexType, digestOf(s[0]), len(s[0])+1)
+		},
+			func([][]byte) string { return "manifests[0].mediaType" }, codeInvalidManifest},
+		{"one manifest with two sizes", func(s [][]byte) string {
+			return entriesOf(s[0]) + "," + descriptor(manifestType, digestOf(s[0]), len(s[0])-1)
+		},
+			func([][]byte) string { return "manifests[1].size" }, codeInvalidManifest},
+		{"one manifest with two media types", func(s [][]byte) string { return entriesOf(s[0]) + "," + descriptorOf(dataType, s[0]) },
+			func([][]byte) string { return "manifests[1].mediaType" }, codeInvalidManifest},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			logs := observeLog(t)
+			registry, service := startUploads(t)
+			stored := putManifests(registry, testRepo, 4)
+			registry.putManifest("example/other", "v1", manifestType, elsewhere)
+			registry.putFile(testRepo, file)
+			answer := writeIndex(t, service, writeTarget("v1"), indexManifest(c.entries(stored)))
+			assertRefusedWith(t, answer, c.code, c.detail(stored))
+			assertOnlyFailure(t, logs, c.code)
+			assertNothingWritten(t, registry, "v1")
+		})
+	}
+}
+
+// The limit on lookups at one time holds for an index as it does for the files
+// of an image manifest.
+func TestIndexLookupsAtOneTimeAreLimited(t *testing.T) {
+	registry, service := startUploads(t)
+	const count = 3 * maxFileLookups
+	index := indexManifest(entriesOf(putManifests(registry, testRepo, count)...))
+	var now, most atomic.Int64
+	full := make(chan struct{})
+	for range count {
+		registry.addRule(&registryRule{method: http.MethodHead, pathPart: "/manifests/", goOn: true, handle: func(_ http.ResponseWriter, req *http.Request) {
+			mine := now.Add(1)
+			for seen := most.Load(); mine > seen && !most.CompareAndSwap(seen, mine); seen = most.Load() {
+			}
+			if mine == maxFileLookups {
+				select {
+				case <-full:
+				default:
+					close(full)
+				}
+			}
+			select {
+			case <-full:
+			case <-req.Context().Done():
+			}
+			time.Sleep(10 * time.Millisecond) // for one too many to arrive
+			now.Add(-1)
+		}})
+	}
+	assertWritten(t, writeIndex(t, service, writeTarget("v1"), index), index, indexType, "v1")
+	if left := registry.rulesLeft(); left != 0 {
+		t.Errorf("%d manifests were not looked up", left)
+	}
+	if got := most.Load(); got != maxFileLookups {
+		t.Errorf("%d lookups at one time, want %d", got, maxFileLookups)
+	}
+}
+
+// When several manifests are not stored, the answer names one of them.
+func TestIndexOfSeveralManifestsThatAreNotStored(t *testing.T) {
+	logs := observeLog(t)
+	registry, service := startUploads(t)
+	stored := putManifests(registry, testRepo, 2)
+	missing := [][]byte{[]byte("not stored 1"), []byte("not stored 2"), []byte("not stored 3")}
+	index := indexManifest(entriesOf(stored[0], missing[0], missing[1], stored[1], missing[2]))
+	answer := writeIndex(t, service, writeTarget("v1"), index)
+	named := slices.IndexFunc(missing, func(body []byte) bool { return strings.Contains(string(answer.body), digestOf(body)) })
+	if named < 0 {
+		t.Fatalf("the answer names none of the missing manifests: %s", answer.body)
+	}
+	assertRefusedWith(t, answer, codeManifestUnknown, digestOf(missing[named]))
+	assertOnlyFailure(t, logs, codeManifestUnknown)
+	assertNothingWritten(t, registry, "v1")
+}
+
+// The manifests are looked up before the tag is, whatever the caller expects
+// of the tag, and a refusal leaves the tag as it was.
+func TestRefusedIndexLeavesTheTagAsItWas(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		expect func(before string) string
+	}{
+		{"nothing expected", func(string) string { return "" }},
+		{"no tag expected", func(string) string { return "&expect=absent" }},
+		{"the tag expected as it is", func(before string) string { return "&expect=" + before }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			registry, service := startUploads(t)
+			before := registry.putManifest(testRepo, "v1", manifestType, putManifests(registry, testRepo, 1)[0])
+			missing := []byte("not stored")
+			answer := writeIndex(t, service, writeTarget("v1")+c.expect(before), indexManifest(entriesOf(missing)))
+			assertRefusedWith(t, answer, codeManifestUnknown, digestOf(missing))
+			if got, want := registry.manifestRequests(), []string{lookupOf(digestOf(missing))}; !slices.Equal(got, want) {
+				t.Errorf("requests = %v, want %v", got, want)
+			}
+			if got := registry.tagNames(testRepo, "v1"); got != before {
+				t.Errorf("the tag names %s, want %s", got, before)
+			}
+		})
+	}
+}
+
+// An entry may be as large as the largest manifest the service reads, and not
+// one byte larger.
+func TestLargestEntryOfAnIndex(t *testing.T) {
+	const limit = 1000
+	for _, c := range []struct {
+		name string
+		size int
+		code apiErrorCode // empty when the index is stored
+	}{
+		{"at the limit", limit, ""},
+		{"one byte above the limit", limit + 1, codeRegistryResponseInvalid},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			registry, service := startUploads(t, envContentMaxManifestBytes, strconv.Itoa(limit))
+			entry := []byte(strings.Repeat("x", c.size))
+			registry.putManifest(testRepo, "entry", manifestType, entry)
+			index := indexManifest(entriesOf(entry))
+			answer := writeIndex(t, service, writeTarget("v1"), index)
+			if c.code == "" {
+				assertWritten(t, answer, index, indexType, "v1")
+				return
+			}
+			assertRefusedWith(t, answer, c.code, "")
+			assertNothingWritten(t, registry, "v1")
+		})
+	}
+}
+
+// What an entry names is not read: an index inside an index is looked up, and
+// its own entries are not.
+func TestEntryOfAnIndexIsNotFollowed(t *testing.T) {
+	registry, service := startUploads(t)
+	inner := []byte(indexManifest(entriesOf([]byte("not stored"))))
+	registry.putManifest(testRepo, "inner", indexType, inner)
+	index := indexManifest(descriptorOf(indexType, inner))
+	assertWritten(t, writeIndex(t, service, writeTarget("v1"), index), index, indexType, "v1")
+	want := []string{lookupOf(digestOf(inner)), "PUT " + testRepo + "/manifests/v1"}
+	if got := registry.manifestRequests(); !slices.Equal(got, want) || len(got) != len(registry.recorded()) {
+		t.Errorf("requests = %v, want %v", registry.recorded(), want)
+	}
+}
+
+// A lookup that the registry does not answer with yes or no is not a manifest
+// that is not stored.
+func TestIndexLookupThatTheRegistryRefuses(t *testing.T) {
+	noMediaType := func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "10")
+		w.WriteHeader(http.StatusOK)
+	}
+	// A manifest that is stored and is larger than the largest manifest the
+	// service reads: the answer of a read of that manifest.
+	aboveTheLimit := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", manifestType)
+		w.Header().Set("Docker-Content-Digest", r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:])
+		w.Header().Set("Content-Length", "4194305")
+		w.WriteHeader(http.StatusOK)
+	}
+	for _, c := range []struct {
+		name   string
+		tries  int // the library tries some requests again
+		handle http.HandlerFunc
+		code   apiErrorCode
+	}{
+		{"400", 1, answerThen(400), codeRegistryRefused},
+		{"401", 1, answerThen(401), codeRegistryDenied},
+		{"403", 1, answerThen(403), codeRegistryDenied},
+		{"405", 1, answerThen(405), codeRegistryUnsupported},
+		{"413", 1, answerThen(413), codeRegistryRefused},
+		{"429", 6, answerThen(429), codeRegistryBusy},
+		{"500", 6, answerThen(500), codeRegistryUnavailable},
+		{"hangs up", 6, hangUp, codeRegistryUnavailable},
+		{"no media type", 1, noMediaType, codeRegistryResponseInvalid},
+		{"stored and above the limit for a manifest", 1, aboveTheLimit, codeRegistryResponseInvalid},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			logs := observeLog(t)
+			registry, service := startUploads(t)
+			stored := putManifests(registry, testRepo, 3)
+			for range c.tries {
+				registry.addRule(&registryRule{method: http.MethodHead, pathPart: digestOf(stored[1]), handle: c.handle})
+			}
+			answer := writeIndex(t, service, writeTarget("v1"), indexManifest(entriesOf(stored...)))
+			assertRefusedWith(t, answer, c.code, "")
+			assertOnlyFailure(t, logs, c.code)
+			assertNothingWritten(t, registry, "v1")
+		})
+	}
+}
+
+const tokenPath = "/token"
+
+// askForAToken makes the registry answer the next lookup of the manifest with
+// a request for a token, and names a path of its own as the place that gives
+// one. handle answers there, tries times.
+func askForAToken(registry *memoryRegistry, digest string, tries int, handle http.HandlerFunc) {
+	challenge := fmt.Sprintf(`Bearer realm="http://%s%s",service="example"`, registry.host, tokenPath)
+	registry.addRule(&registryRule{method: http.MethodHead, pathPart: digest, handle: answerThen(401, "Www-Authenticate", challenge)})
+	for range tries {
+		registry.addRule(&registryRule{method: http.MethodGet, pathPart: tokenPath, handle: handle})
+	}
+}
+
+func giveToken(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	io.WriteString(w, `{"token":"example-token"}`)
+}
+
+// tokenRequests counts the requests for a token, and fails on a request that
+// is neither that nor a lookup.
+func tokenRequests(t *testing.T, registry *memoryRegistry) int {
+	t.Helper()
+	count := 0
 	for _, request := range registry.recorded() {
-		if !strings.HasSuffix(request.path, "/manifests/v1") {
-			t.Errorf("a request for an entry: %v", request)
+		switch {
+		case request.method == http.MethodGet && request.path == tokenPath:
+			count++
+		case request.method != http.MethodHead:
+			t.Errorf("a request that is neither a lookup nor for a token: %s %s", request.method, request.path)
 		}
 	}
+	return count
+}
+
+// When the registry wants a token and the place that gives tokens does not
+// give one, the registry was not asked about the manifest. Whatever status
+// that place answers with, the manifest is not reported as not stored, and
+// the code never speaks about what the caller sent.
+func TestIndexLookupWithoutAToken(t *testing.T) {
+	withCode := func(status int, code string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) { registryFailure(w, status, code) }
+	}
+	for _, c := range []struct {
+		name   string
+		tries  int    // the library tries some requests again
+		limit  string // the registry limit in seconds, empty for the default
+		handle http.HandlerFunc
+		code   apiErrorCode
+	}{
+		{"404", 1, "", answerThen(404), codeRegistryUnavailable},
+		{"404 with the code of a missing manifest", 1, "", withCode(404, errcode.ErrorCodeManifestUnknown), codeRegistryUnavailable},
+		{"400", 1, "", answerThen(400), codeRegistryRefused},
+		{"400 with the code of a missing file", 1, "", withCode(400, errcode.ErrorCodeBlobUnknown), codeRegistryRefused},
+		{"400 with the code of a wrong digest", 1, "", withCode(400, errcode.ErrorCodeDigestInvalid), codeRegistryRefused},
+		{"403", 1, "", answerThen(403), codeRegistryDenied},
+		{"413", 1, "", answerThen(413), codeRegistryRefused},
+		{"429", 6, "", answerThen(429), codeRegistryBusy},
+		{"500", 6, "", answerThen(500), codeRegistryUnavailable},
+		{"no answer", 1, "1", func(_ http.ResponseWriter, req *http.Request) { <-req.Context().Done() }, codeRegistryTimeout},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			logs := observeLog(t)
+			var settings []string
+			if c.limit != "" {
+				settings = []string{envContentRegistryTimeout, c.limit}
+			}
+			registry, service := startUploads(t, settings...)
+			stored := putManifests(registry, testRepo, 3)
+			askForAToken(registry, digestOf(stored[1]), c.tries, c.handle)
+			answer := writeIndex(t, service, writeTarget("v1"), indexManifest(entriesOf(stored...)))
+			assertRefusedWith(t, answer, c.code, "")
+			assertOnlyFailure(t, logs, c.code)
+			if got := tokenRequests(t, registry); got != c.tries {
+				t.Errorf("%d requests for a token, want %d", got, c.tries)
+			}
+			if got := registry.tagNames(testRepo, "v1"); got != "" {
+				t.Errorf("the tag names %s", got)
+			}
+		})
+	}
+}
+
+// With a token the lookup is made again, and its answer counts: a stored
+// manifest is found, and one that is not stored is reported with its digest.
+func TestIndexLookupWithAToken(t *testing.T) {
+	t.Run("stored", func(t *testing.T) {
+		registry, service := startUploads(t)
+		stored := putManifests(registry, testRepo, 3)
+		askForAToken(registry, digestOf(stored[1]), 1, giveToken)
+		index := indexManifest(entriesOf(stored...))
+		assertWritten(t, writeIndex(t, service, writeTarget("v1"), index), index, indexType, "v1")
+	})
+	t.Run("not stored", func(t *testing.T) {
+		logs := observeLog(t)
+		registry, service := startUploads(t)
+		stored := putManifests(registry, testRepo, 2)
+		missing := []byte("not stored")
+		askForAToken(registry, digestOf(missing), 1, giveToken)
+		answer := writeIndex(t, service, writeTarget("v1"), indexManifest(entriesOf(stored[0], missing, stored[1])))
+		assertRefusedWith(t, answer, codeManifestUnknown, digestOf(missing))
+		assertOnlyFailure(t, logs, codeManifestUnknown)
+		if got := tokenRequests(t, registry); got != 1 {
+			t.Errorf("%d requests for a token, want 1", got)
+		}
+		if got := registry.tagNames(testRepo, "v1"); got != "" {
+			t.Errorf("the tag names %s", got)
+		}
+	})
+}
+
+// A lookup that gave neither a yes nor a no is answered with a code that
+// speaks about the registry or about the call, whatever the lookup made of it.
+func TestFailedLookupCode(t *testing.T) {
+	kept := []apiErrorCode{
+		codeRegistryDenied, codeRegistryRefused, codeRegistryUnsupported, codeRegistryBusy, codeRegistryUnavailable,
+		codeRegistryTimeout, codeRegistryResponseInvalid, codeClientClosed, codeInternal,
+	}
+	for code := range apiErrors {
+		got := failedLookupCode(code)
+		if !slices.Contains(kept, got) {
+			t.Errorf("%s becomes %s, which speaks about the request", code, got)
+		}
+		if slices.Contains(kept, code) && got != code {
+			t.Errorf("%s becomes %s, want it kept", code, got)
+		}
+	}
+	if got := failedLookupCode(codeNotFound); got != codeRegistryUnavailable {
+		t.Errorf("not_found becomes %s", got)
+	}
+}
+
+func TestTimeLimitsOfAnIndexLookup(t *testing.T) {
+	for _, c := range []struct {
+		name, registry, stream string
+		atLeast                time.Duration
+	}{
+		{"registry limit", "1", "60", time.Second},
+		{"limit of the call", "30", "2", 2 * time.Second},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			logs := observeLog(t)
+			registry, service := startUploads(t, envContentRegistryTimeout, c.registry, envContentStreamTimeout, c.stream)
+			stored := putManifests(registry, testRepo, 2)
+			registry.holdNext(t, http.MethodHead, digestOf(stored[1]))
+			start := time.Now()
+			answer := writeIndex(t, service, writeTarget("v1"), indexManifest(entriesOf(stored...)))
+			if took := time.Since(start); took < c.atLeast || took > longWait {
+				t.Errorf("the answer took %v", took)
+			}
+			assertRefused(t, answer, codeRegistryTimeout)
+			assertOnlyFailure(t, logs, codeRegistryTimeout)
+			assertNothingWritten(t, registry, "v1")
+		})
+	}
+}
+
+// The first failure is the answer for an index too, and ends the lookups that
+// have none yet.
+func TestMissingManifestBesideALookupWithoutAnAnswer(t *testing.T) {
+	logs := observeLog(t)
+	registry, service := startUploads(t)
+	stored := putManifests(registry, testRepo, 1)
+	missing := []byte("not stored")
+	arrived, _ := registry.holdNext(t, http.MethodHead, digestOf(stored[0]))
+	registry.addRule(&registryRule{method: http.MethodHead, pathPart: digestOf(missing), goOn: true, handle: func(http.ResponseWriter, *http.Request) {
+		<-arrived
+	}})
+	start := time.Now()
+	answer := writeIndex(t, service, writeTarget("v1"), indexManifest(entriesOf(stored[0], missing)))
+	if took := time.Since(start); took > longWait {
+		t.Errorf("the answer took %v", took)
+	}
+	assertRefusedWith(t, answer, codeManifestUnknown, digestOf(missing))
+	assertOnlyFailure(t, logs, codeManifestUnknown)
+	assertNothingWritten(t, registry, "v1")
+}
+
+func TestCallerThatLeavesAnIndexLookup(t *testing.T) {
+	logs := observeLog(t)
+	registry, service, api := startWrites(t)
+	stored := putManifests(registry, testRepo, 1)
+	index := indexManifest(entriesOf(stored...))
+	arrived, _ := registry.holdNext(t, http.MethodHead, digestOf(stored[0]))
+	conn := openRequest(t, service, fmt.Sprintf("PUT %s HTTP/1.1\r\nHost: service\r\nContent-Type: %s\r\nContent-Length: %d",
+		writeTarget("v1"), indexType, len(index)))
+	reader := bufio.NewReader(conn)
+	io.WriteString(conn, index)
+	waitFor(t, arrived)
+	conn.CloseWrite()
+	assertRefused(t, readAnswer(t, reader), codeClientClosed)
+	assertOnlyFailure(t, logs, codeClientClosed)
+	assertNoLocks(t, &api.tagLocks)
+	assertNothingWritten(t, registry, "v1")
+	assertWritten(t, writeIndex(t, service, writeTarget("v1"), index), index, indexType, "v1")
 }
 
 func TestManifestWritesThatAreRefusedByTheirHead(t *testing.T) {
