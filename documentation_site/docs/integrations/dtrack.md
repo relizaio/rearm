@@ -73,7 +73,7 @@ Check that the components in your SBOMs carry a `cpe`. If they do not, or if you
   kubectl -n <ns> logs deploy/<r>-dtrack-default-api | grep "Completed mirror"
   ```
 
-- **Policies.** The instance has no policy until a global administrator sets a [license policy](#license-policy) in System Settings. Until then it reports no license violations. It reports no security or operational policy violations.
+- **Policies.** The instance has no policy until an administrator sets a [license policy](#license-policy): an administrator of an organization that uses the instance, on the organization's Integrations page, or a global administrator in System Settings. Until then it reports no license violations. It reports no security or operational policy violations.
 
 ### What ReARM does on first contact
 ReARM connects to the instance within about a minute of the instance answering. It then:
@@ -85,17 +85,83 @@ ReARM connects to the instance within about a minute of the instance answering. 
 After that, the instance is `READY`, and nobody can log in to it. Dependency-Track's user interface is not installed: its results are shown in ReARM. Global administrators see the state of the instance in System Settings, under `Internal Dependency-Track`. To open System Settings, add `/sysSettings` to your ReARM address, for example `https://rearm.example.com/sysSettings`.
 
 ### Who uses it
-Every organization of the installation that has no external Dependency-Track integration uses the instance named `default` as soon as it is ready. All of them share that instance and its configuration; ReARM keeps their projects apart and shows each organization only its own results. An instance with another name is set up, but no organization uses it.
+An organization uses an internal instance if it is assigned to that instance and has no external Dependency-Track integration. Global administrators assign organizations in System Settings (`/sysSettings`), under `Internal Dependency-Track`. ReARM shows each organization only its own results.
 
-On the Integrations page of such an organization, the Dependency-Track card reads `Internal Dependency-Track (managed by ReARM)`.
+- **An installation with one organization** needs no assignment by hand: ReARM assigns the instance named `default` to it, and System Settings shows `(assigned automatically: the only organization)`. ReARM decides this once, as soon as the instance is configured and an organization is in use. If several organizations are in use at that moment, it assigns none. It does not assign organizations that are created later. The built-in organization `User Organization` counts as in use only when it has a user or a component.
+- **Exclusive or shared.** An instance is `Exclusive` at first: one organization can use it. A global administrator can set it to `Shared`, and several organizations can then use it. See [Sharing an instance](#sharing-an-instance).
+- **An organization without an instance** is not scanned, unless it has an external Dependency-Track. Its administrators see a warning in ReARM, and System Settings lists it as not scanned. A global administrator can assign it an instance, or an organization administrator can connect an [external Dependency-Track](#using-an-external-dependency-track-instead).
+
+::: tip Where people can register themselves
+On an installation where people can register themselves, set the instance named `default` to shared, or assign it, before you open the registration. Otherwise the first organization created gets it. Leaving the instance exclusive does not prevent that.
+:::
+
+Instances are created in the deployment configuration (the Helm values or the Compose overlay), not in ReARM; the [chart README](https://github.com/relizaio/rearm/tree/main/deploy/helm/rearm-helm#internal-dependency-track) describes the list of instances. One more instance is one more Dependency-Track API server (about 2 GB of memory and 4 cores) with its own database (4 GB or more) and its own copy of the vulnerability data. If an instance is taken out of the deployment configuration, its organizations are not scanned by an internal Dependency-Track until they are assigned to another one.
+
+### Who manages what
+
+| What | Who | Where |
+|---|---|---|
+| Which instances exist | whoever deploys ReARM | the deployment configuration |
+| Scanning settings: vulnerability sources and analyzers | ReARM, with what the deployment configuration sets. They are the same for every instance, and nobody can change them in ReARM | the deployment configuration |
+| Which organization uses which instance, and whether an instance is shared | global administrators | System Settings |
+| Resetting an instance, or having everything on it checked again | global administrators | System Settings |
+| The [license policy](#license-policy) of an instance | the administrators of every organization that is assigned to it, and global administrators | the organization's Integrations page; System Settings |
+| Using an external Dependency-Track instead | the organization's administrators | the organization's Integrations page |
+
+On the Integrations page of an organization that uses an internal instance, the Dependency-Track card reads `Internal Dependency-Track (managed by ReARM)`. Below that, the organization's administrators see the name of the instance, whether it is `Shared`, and its state. When the instance is ready, the icons on the card act on the data of this organization only:
+
+- `Synchronize D-Track Projects` reads the results from Dependency-Track again;
+- `Force re-upload all data to D-Track` uploads all SBOM data again. It is heavy, and meant for recovery only;
+- `Ask Dependency-Track to check this organization's components again` has the components checked again, without an upload.
+
+Only the administrators of an organization see its Integrations page.
+
+### Assigning, moving and removing an organization
+These buttons are at each instance in System Settings. ReARM says what a change does and asks before it makes it.
+
+- **Assign:** `Assign organization` on the instance. An exclusive instance offers it only while no organization is assigned.
+- **Move:** the same button, on the instance the organization is to use. Organizations that already have an instance are listed with its name, for example `(on default)`.
+- **Remove:** `Remove` beside the organization.
+
+What happens to scanning:
+
+- **Assigned or moved.** The organization's SBOM data is uploaded to the new instance and scanned there. Findings stay visible until the new results replace them.
+- **Removed.** The organization is not scanned any more, unless it has an external Dependency-Track. Findings already stored stay and are no longer updated.
+- **External Dependency-Track.** An organization that has one can be assigned an instance too. It uses the instance only once the external integration is deleted.
+
+What happens to the [license policy](#license-policy):
+
+| The organization | To an exclusive instance | To a shared instance |
+|---|---|---|
+| had no instance | It starts with the policy kept for it from earlier, or with none. | The policy of the instance applies. A policy kept for it from earlier is removed. |
+| comes from an exclusive instance | Its policy moves with it. | The policy of the instance applies. Its own policy is removed. |
+| comes from a shared instance | It starts with a copy of the policy of the instance it left. | The policy of the new instance applies. |
+
+When an organization is removed from an instance of its own, its license policy is kept and applies again when the organization is given an instance of its own. When it is removed from a shared instance, a copy of that instance's policy is kept in the same way. A kept policy is not shown anywhere while the organization has no instance. An exclusive instance that its organization left has no license policy; that of a shared instance stays.
+
+::: warning Before you give an instance to a different organization
+Projects of an organization can remain in the instance it left. ReARM never shows them to another organization. If the previous organization's data must not stay in the instance, [reset the instance](#when-an-instance-is-refused) first.
+:::
+
+### Sharing an instance
+`Set to shared` lets several organizations use the instance. They then share:
+
+- **its capacity;**
+- **one license policy.** The administrators of every organization on the instance can change it, and each change applies to all of them. Members of every organization on the instance are allowed to read it;
+- **its name.** It is shown to the administrators of every organization on the instance. Do not name an instance you intend to share after one of the organizations.
+
+`Set to exclusive` is offered when at most one organization is assigned. The license policy then stays with that organization. If no organization is assigned, the policy is removed.
 
 ### License policy
 A license policy says which licenses are allowed and which are denied. A component that breaks it gets a license violation, which ReARM shows and counts like any other [license violation](/workflows/license-compliance). Without a policy the instance reports none.
 
-An instance has one license policy, and it applies to every organization that uses the instance. An organization cannot have its own; it can [accept or ignore violations](#accepting-or-ignoring-a-violation) for itself.
+An instance has one license policy, and it applies to every organization that uses the instance. An organization that is alone on its instance has a policy of its own; organizations on a shared instance have one together. Each organization can [accept or ignore violations](#accepting-or-ignoring-a-violation) for itself.
 
-- **Who edits it.** Global administrators, in System Settings (`/sysSettings`), with `Edit` under `License policy`.
-- **Who reads it.** Organization administrators see a one-line summary on the Dependency-Track card of their organization's Integrations page. While the policy is enforced, the card also says whether it is in effect, and `View` opens the whole list.
+- **Who edits it.** The administrators of every organization that is assigned to the instance, with `Edit` under `License policy` on the Dependency-Track card of the organization's Integrations page, and global administrators, with `Edit` under `License policy` in System Settings (`/sysSettings`). On a shared instance a change made by one organization's administrator applies to all organizations that use it. An exclusive instance needs an organization before it can have a policy.
+- **Who sees it there.** The same administrators. Both pages show a one-line summary, when the policy was last changed and [whether it is in effect](#after-you-save); `Edit` opens the whole list.
+- **Two people at once.** If somebody else changed the policy after you opened the editor, or the organization was moved to another instance, your save is refused and nothing is overwritten. What you entered stays on the screen until you press `Discard my changes and reload` or `Cancel`.
+
+An organization that needs a license policy nobody else's administrators can change must have an instance of its own. Global administrators can change every policy.
 
 The policy has three parts:
 
@@ -138,7 +204,7 @@ What follows from this:
 
 - A name that Dependency-Track knows as the name of a license means that license: `MIT License` means `MIT`.
 - If a name and an SPDX entry mean the same license and one of them is denied, the license is denied.
-- A name that was removed from the list can stay known to Dependency-Track as a license, because components use it. It is then treated like any other license that is not on the list. System Settings shows how many such names there are. After more than 50 names are removed at once, that number can include names that no component uses: ReARM removes at most 50 with each change of the policy. Such unused names have no effect on the results.
+- A name that was removed from the list can stay known to Dependency-Track as a license, because components use it. It is then treated like any other license that is not on the list. The number of such names is shown with the policy. After more than 50 names are removed at once, that number can include names that no component uses: ReARM removes at most 50 with each change of the policy. Such unused names have no effect on the results.
 
 #### How long the list can be
 Dependency-Track limits the length of the list, separately for the allowed and the denied licenses. Each of these fits on one side:
@@ -150,17 +216,18 @@ Dependency-Track limits the length of the list, separately for the allowed and t
 A longer list is refused when you save it, and the stored policy stays as it was.
 
 #### After you save
-ReARM applies the policy within about a minute and then has Dependency-Track check every component again. No new SBOM upload is needed. System Settings shows the state:
+ReARM applies the policy within about a minute and then has Dependency-Track check every component again. No new SBOM upload is needed. The state is shown with the policy, on the organization's Integrations page and in System Settings:
 
 | State | Meaning |
 |---|---|
 | `INSTANCE_NOT_READY` | The instance is not ready. The policy is applied when it is. |
 | `PENDING` | The policy is saved and not applied yet. |
-| `FAILED` | The policy could not be applied yet. ReARM keeps trying; System Settings shows the reason. If the reason is the list itself, change the list. |
+| `FAILED` | The policy could not be applied yet. ReARM keeps trying; the reason is shown below the state. If the reason is the list itself, change the list. |
 | `REEVALUATING` | The policy is applied and components are being checked again. Violations shown may be out of date. |
 | `IN_EFFECT` | The policy is in effect. The counts on releases can take a few more minutes to follow. |
 
 - **Violations are kept in the meantime.** While a policy is being applied or cannot be applied, license violations already found stay, also those the new policy no longer reports. They are replaced when the components have been checked with the new policy. A component that is scanned for the first time in the meantime can show no license violation until then.
+- **An instance that another organization used before.** For the first minutes after an organization is given such an instance, its components can show license violations of the earlier organization's policy. They disappear when ReARM has applied the organization's own policy, or removed the earlier one, and the components have been checked again. They stay longer while the state is `FAILED`. What a rule did in the meantime because of them, such as rejecting a release or sending an email, is not taken back. To avoid this, assign the next organization only when System Settings shows the state `IN_EFFECT`, or no state at all, under `License policy` of the instance.
 - **Turning it off.** With `Not enforced`, ReARM removes the policy from the instance, and the license violations go away after the components have been checked again.
 - **ReARM keeps the instance in line.** While a policy is enforced, ReARM compares the instance with it every hour, repairs what was changed, and deletes every policy it did not create. After the instance is reset and set up again, ReARM puts the policy back by itself.
 
@@ -173,12 +240,19 @@ The policy is the same for every organization on the instance. For itself, an or
 Neither works for a component that has only a CPE and no purl: its violation stays and is counted, even if an analysis was saved for it.
 
 #### Organizations with an external Dependency-Track
-The license policy does not apply to them. ReARM writes no policy to an external Dependency-Track; set the policies there, as described in [License Compliance](/workflows/license-compliance#guide-to-setting-up-license-policies-in-dependency-track).
+The license policy does not apply to them. An organization that has been assigned an internal instance and still uses its external Dependency-Track can already set the license policy of that instance, on the same card. It applies to the organization from the moment it uses the internal instance. ReARM writes no policy to an external Dependency-Track; set the policies there, as described in [License Compliance](/workflows/license-compliance#guide-to-setting-up-license-policies-in-dependency-track).
 
 ### Using an external Dependency-Track instead
-An organization administrator clicks `Use an external Dependency-Track instead` on the Dependency-Track card and fills in the form as described in [ReARM Part](#rearm-part). The organization's SBOM data is then uploaded to the external instance, and the organization no longer uses the internal one.
+An organization administrator clicks `Use an external Dependency-Track instead` on the Dependency-Track card, or `Add` if the organization has no instance, and fills in the form as described in [ReARM Part](#rearm-part). The organization's SBOM data is then uploaded to the external instance, and the organization no longer uses the internal one. An assignment to an internal instance stays, for the time after the external integration.
 
-**Deleting the external integration moves the organization back.** Scanning does not stop: the organization uses the internal instance again, and its SBOM data is uploaded there. Projects on the external Dependency-Track are not removed. Findings the external instance reported can disappear from the organization's releases, because the internal instance does not find everything: see [What it finds, and what it misses](#what-it-finds-and-what-it-misses). A single organization cannot turn scanning off while the installation runs an internal instance.
+**Deleting the external integration.** What follows depends on the assignment, and ReARM says it before it deletes the integration:
+
+- **The organization is assigned to an internal instance.** It uses that instance from then on, as soon as the instance is ready, and its SBOM data is uploaded there. Findings the external instance reported can disappear from the organization's releases, because the internal instance does not find everything: see [What it finds, and what it misses](#what-it-finds-and-what-it-misses).
+- **It is not assigned to one.** Scanning stops until a global administrator assigns an instance or an external Dependency-Track is connected again.
+
+Projects on the external Dependency-Track are not removed in either case.
+
+An organization cannot turn off scanning by its internal instance itself. A global administrator can remove the organization's assignment in System Settings; the organization is then not scanned by an internal Dependency-Track.
 
 ReARM refuses an external integration whose URL points at an internal instance, with the message `This Dependency-Track URL is not allowed.`
 
