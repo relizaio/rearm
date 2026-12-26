@@ -32,6 +32,7 @@ const (
 	codeSizeMismatch            apiErrorCode = "size_mismatch"
 	codeEmptyFile               apiErrorCode = "empty_file"
 	codeBlobUnknown             apiErrorCode = "blob_unknown"
+	codeManifestUnknown         apiErrorCode = "manifest_unknown"
 	codeNotFound                apiErrorCode = "not_found"
 	codeTagExists               apiErrorCode = "tag_exists"
 	codeTagChanged              apiErrorCode = "tag_changed"
@@ -70,6 +71,7 @@ var apiErrors = map[apiErrorCode]apiError{
 	codeSizeMismatch:            {status: http.StatusBadRequest, message: "The request body ended before its stated length."},
 	codeEmptyFile:               {status: http.StatusBadRequest, message: "A file of length zero is not stored."},
 	codeBlobUnknown:             {status: http.StatusBadRequest, message: "The manifest names a file that is not stored in the repository."},
+	codeManifestUnknown:         {status: http.StatusBadRequest, message: "The index names a manifest that is not stored in the repository."},
 	codeNotFound:                {status: http.StatusNotFound, message: "The repository, tag, manifest or file was not found."},
 	codeTagExists:               {status: http.StatusConflict, message: "The tag exists already."},
 	codeTagChanged:              {status: http.StatusConflict, message: "The tag does not name the expected manifest."},

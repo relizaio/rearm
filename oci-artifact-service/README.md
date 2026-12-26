@@ -190,8 +190,9 @@ Store the files first, then the manifest. The service checks these things before
 - No entry has the annotation `io.deis.oras.content.unpack`, which asks the program that downloads the content to unpack it.
 - The config and the layers of an image manifest are files, not manifests: a media type of a manifest or an index is refused there.
 - Each file an image manifest names is stored in the same repository, or the answer is `blob_unknown` with the digest as `detail`, and it has the size the manifest gives.
+- Each manifest an index names is stored in the same repository, or the answer is `manifest_unknown` with the digest as `detail`, and it has the media type and the size the index gives. `manifest_unknown` is given only when the registry answered the lookup of that manifest with not found; when several manifests are missing, the answer names one of them. A lookup that failed in any other way gives one of the `registry_` codes, `client_closed` or `internal`, without `detail`. A stored manifest that is larger than `CONTENT_API_MAX_MANIFEST_BYTES` is not accepted as an entry: the answer is `registry_response_invalid`, as when it is read. The entry is not read: what an index inside the index names is not looked up.
 
-The service does not look up the entries of an index. The registry may do so, and refuse an index that names a manifest it does not have: the answer is then `blob_unknown` or `registry_refused`. Store the manifests first.
+Store the manifests first, then the index that names them. Give each of them a tag of its own: a manifest whose tag was written again may no longer be stored (see below). The check and the write are two steps, so a manifest that goes away at the registry in between is not noticed. The registry may make a check of its own and refuse the index: the answer is then `blob_unknown` or `registry_refused`, without a digest.
 
 What to know about tags:
 
@@ -223,6 +224,7 @@ An error answer has the code in the header `X-Error-Code` and in a JSON body. Th
 | `size_mismatch` | 400 | The request body ended before its stated length. |
 | `empty_file` | 400 | A file of length zero is not stored. |
 | `blob_unknown` | 400 | The manifest names a file that is not stored in the repository. |
+| `manifest_unknown` | 400 | The index names a manifest that is not stored in the repository. |
 | `not_found` | 404 | The repository, tag, manifest or file was not found. |
 | `tag_exists` | 409 | The tag exists already. |
 | `tag_changed` | 409 | The tag does not name the expected manifest. |
