@@ -13,6 +13,7 @@ import {
   extractRepositoryNameFromBom
 } from '../oci';
 import { computeBomDigest, augmentBomForStorage, getInitialEnrichmentStatus, enrichBomAsync, normalizeLicensesInBom, mintProcessedSerialNumber } from './bomProcessingService';
+import { canonicalizePurl } from './bomComponentExtractor';
 import { downgradeCycloneDxSpecIfNeeded, isProcessableCycloneDxSpec } from '../cyclonedx/cdxSpecDowngrade';
 import { REBOM_MERGE_MOD, UPLOAD_MOD, stripReleaseNodeStamps } from './releaseNodeStamp';
 import validateBom from '../../validateBom';
@@ -743,7 +744,17 @@ async function processBomObj(bom: any): Promise<any> {
   return processedBom
 }
 
-function deduplicateBom(bom: any): any {
+/**
+ * What two components of an upload are the same by, when both state a purl: the purl. A text that is no readable purl
+ * names no package, so there it is all that is listed of the component.
+ */
+function purlIdentity(component: any): string {
+  if (canonicalizePurl(component.purl)) return component.purl
+  const { purl, type, group, name, version, cpe } = component
+  return JSON.stringify([purl, type, group, name, version, cpe])
+}
+
+export function deduplicateBom(bom: any): any {
   let outBom: any = {
     'bomFormat': bom.bomFormat,
     'specVersion': bom.specVersion,
@@ -763,15 +774,16 @@ function deduplicateBom(bom: any): any {
   if ('externalReferences' in bom) outBom.externalReferences = bom.externalReferences
   if ('properties' in bom) outBom.properties = bom.properties
   
-  let purl_dedup_map: any = {}
+  const purlIdentities = new Set<string>()
   let name_dedup_map: any = {}
   let out_components: any[] = []
   if (bom.components && Array.isArray(bom.components)) {
     bom.components.forEach((component: any) => {
       if ('purl' in component) {
-        if (!(component.purl in purl_dedup_map)) {
+        const identity = purlIdentity(component)
+        if (!purlIdentities.has(identity)) {
           out_components.push(component)
-          purl_dedup_map[component.purl] = true
+          purlIdentities.add(identity)
         } else {
           logger.info(`deduped comp by purl: ${component.purl}`)
         }
