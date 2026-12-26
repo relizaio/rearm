@@ -16,7 +16,6 @@ import (
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"oras.land/oras-go/v2/registry/remote"
-	"oras.land/oras-go/v2/registry/remote/auth"
 	"oras.land/oras-go/v2/registry/remote/retry"
 )
 
@@ -152,11 +151,10 @@ func newUploadRepository(upload fileUpload) (*remote.Repository, error) {
 	if err != nil {
 		return nil, err
 	}
-	if login, ok := client.Repository.Client.(*auth.Client); ok {
-		login.Client = uploadHTTPClient
-	}
-	client.Repository.Client = &storedDigestClient{client: client.Repository.Client, digest: upload.digest}
-	return client.Repository, nil
+	content := client.content
+	content.login.Client = uploadHTTPClient
+	content.Repository.Client = &storedDigestClient{client: content.Repository.Client, digest: upload.digest}
+	return content.Repository, nil
 }
 
 // storedDigestClient refuses the answer of a registry that says it stored the

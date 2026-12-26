@@ -161,6 +161,38 @@ func mapRegistryError(op registryOperation, bodyFailure error, state contextStat
 	if errors.As(err, &own) {
 		return codeInternal
 	}
+	var none *unanswered
+	if errors.As(err, &none) {
+		return unansweredCode(op, none)
+	}
+	code := answerCode(op, err)
+	// A call that sends no content gives "not found" or a code that speaks
+	// about the registry or the call.
+	if op == registryRead && code != codeNotFound {
+		return failedLookupCode(code)
+	}
+	return code
+}
+
+// unansweredCode is the code for a call that ended without an answer to it.
+// Such a call knows nothing about the content, and nothing about what the
+// registry supports, whatever the error holds: a status in it is that of
+// another request.
+func unansweredCode(op registryOperation, none *unanswered) apiErrorCode {
+	if step := none.refusedStep(); step != nil && step.StatusCode == http.StatusRequestTimeout {
+		// The step ran out of time. That can pass, so the code is one that a
+		// caller tries again.
+		return codeRegistryUnavailable
+	}
+	code := failedLookupCode(answerCode(op, none.err))
+	if code == codeRegistryUnsupported {
+		return codeRegistryRefused
+	}
+	return code
+}
+
+// answerCode reads an error as the answer of the registry to the call.
+func answerCode(op registryOperation, err error) apiErrorCode {
 	if errors.Is(err, errdef.ErrNotFound) {
 		return codeNotFound
 	}
@@ -403,6 +435,17 @@ func logFailure(c *gin.Context, failure apiFailure) {
 	fields := []any{
 		"route", c.Request.Method + " " + c.FullPath(),
 		"code", string(failure.code),
+	}
+	var none *unanswered
+	if errors.As(failure.err, &none) {
+		// No status and no text of the registry: it did not answer the call.
+		logged := none.err
+		if step := none.refusedStep(); step != nil {
+			fields = append(fields, "token_status", step.StatusCode)
+			logged = step
+		}
+		getLogger().Errorw("Content route failed", append(fields, "error", loggableText(withoutPaths(logged.Error())))...)
+		return
 	}
 	var answer *errcode.ErrorResponse
 	if errors.As(failure.err, &answer) {

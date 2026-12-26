@@ -199,12 +199,12 @@ func (a *contentAPI) checkManifestDescriptor(desc ocispec.Descriptor) error {
 	return nil
 }
 
-func contentClient(repo string) (*OrasClient, error) {
+func contentClient(repo string) (*contentRepository, error) {
 	client, err := GetOrasClient(repo)
 	if err != nil {
 		return nil, &serviceError{err}
 	}
-	return client, nil
+	return client.content, nil
 }
 
 // endedEarly gives a stream that ended before its stated size one error,

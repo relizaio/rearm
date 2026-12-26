@@ -30,37 +30,40 @@ type tokenAnswer struct {
 	moved    bool   // the token place sends the request on to movedPath
 	limit    string // the registry limit in seconds, empty for the default
 	handle   http.HandlerFunc
+	code     apiErrorCode // the answer of the content routes
 }
 
 func tokenAnswers(sixTries bool) []tokenAnswer {
 	all := []tokenAnswer{
-		{name: "404", rules: 1, requests: 1, handle: plainStatus(404)},
-		{name: "404 with a registry code", rules: 1, requests: 1, handle: statusWithCode(404, errcode.ErrorCodeManifestUnknown)},
-		{name: "404 with a page", rules: 1, requests: 1, handle: statusWithBody(404, "text/html", "<html><body>nothing here</body></html>")},
-		{name: "307 to a path that answers 404", rules: 1, requests: 2, moved: true, handle: answerThen(307, "Location", movedPath)},
-		{name: "400", rules: 1, requests: 1, handle: plainStatus(400)},
-		{name: "400 with the code of a missing file", rules: 1, requests: 1, handle: statusWithCode(400, errcode.ErrorCodeBlobUnknown)},
-		{name: "400 with the code of a missing file of a manifest", rules: 1, requests: 1, handle: statusWithCode(400, errcode.ErrorCodeManifestBlobUnknown)},
-		{name: "400 with the code of a wrong digest", rules: 1, requests: 1, handle: statusWithCode(400, errcode.ErrorCodeDigestInvalid)},
-		{name: "400 with the code of a call that is not supported", rules: 1, requests: 1, handle: statusWithCode(400, errcode.ErrorCodeUnsupported)},
-		{name: "401", rules: 1, requests: 1, handle: plainStatus(401)},
-		{name: "403", rules: 1, requests: 1, handle: plainStatus(403)},
-		{name: "405", rules: 1, requests: 1, handle: plainStatus(405)},
-		{name: "413", rules: 1, requests: 1, handle: plainStatus(413)},
-		{name: "422", rules: 1, requests: 1, handle: plainStatus(422)},
-		{name: "204", rules: 1, requests: 1, handle: plainStatus(204)},
-		{name: "200 without a token", rules: 1, requests: 1, handle: statusWithBody(200, "application/json", "{}")},
-		{name: "200 with text", rules: 1, requests: 1, handle: statusWithBody(200, "text/plain", "no token here")},
-		{name: "200 with no body", rules: 1, requests: 1, handle: plainStatus(200)},
-		{name: "200 with a cut body", rules: 1, requests: 1, handle: cutBody},
-		{name: "connection closed", rules: spareRules, handle: hangUp},
-		{name: "silent", rules: 1, requests: 1, limit: "1", handle: staySilent},
+		{name: "404", rules: 1, requests: 1, handle: plainStatus(404), code: codeRegistryUnavailable},
+		{name: "404 with a registry code", rules: 1, requests: 1, handle: statusWithCode(404, errcode.ErrorCodeManifestUnknown), code: codeRegistryUnavailable},
+		{name: "404 with a page", rules: 1, requests: 1, handle: statusWithBody(404, "text/html", "<html><body>nothing here</body></html>"), code: codeRegistryUnavailable},
+		{name: "307 to a path that answers 404", rules: 1, requests: 2, moved: true, handle: answerThen(307, "Location", movedPath), code: codeRegistryUnavailable},
+		{name: "400", rules: 1, requests: 1, handle: plainStatus(400), code: codeRegistryRefused},
+		{name: "400 with the code of a missing file", rules: 1, requests: 1, handle: statusWithCode(400, errcode.ErrorCodeBlobUnknown), code: codeRegistryRefused},
+		{name: "400 with the code of a missing file of a manifest", rules: 1, requests: 1, handle: statusWithCode(400, errcode.ErrorCodeManifestBlobUnknown), code: codeRegistryRefused},
+		{name: "400 with the code of a wrong digest", rules: 1, requests: 1, handle: statusWithCode(400, errcode.ErrorCodeDigestInvalid), code: codeRegistryRefused},
+		{name: "400 with the code of a call that is not supported", rules: 1, requests: 1, handle: statusWithCode(400, errcode.ErrorCodeUnsupported), code: codeRegistryRefused},
+		{name: "401", rules: 1, requests: 1, handle: plainStatus(401), code: codeRegistryDenied},
+		{name: "403", rules: 1, requests: 1, handle: plainStatus(403), code: codeRegistryDenied},
+		{name: "405", rules: 1, requests: 1, handle: plainStatus(405), code: codeRegistryRefused},
+		{name: "413", rules: 1, requests: 1, handle: plainStatus(413), code: codeRegistryRefused},
+		{name: "422", rules: 1, requests: 1, handle: plainStatus(422), code: codeRegistryRefused},
+		{name: "204", rules: 1, requests: 1, handle: plainStatus(204), code: codeRegistryResponseInvalid},
+		{name: "200 without a token", rules: 1, requests: 1, handle: statusWithBody(200, "application/json", "{}"), code: codeRegistryResponseInvalid},
+		{name: "200 with text", rules: 1, requests: 1, handle: statusWithBody(200, "text/plain", "no token here"), code: codeRegistryResponseInvalid},
+		{name: "200 with no body", rules: 1, requests: 1, handle: plainStatus(200), code: codeRegistryResponseInvalid},
+		{name: "200 with a cut body", rules: 1, requests: 1, handle: cutBody, code: codeRegistryUnavailable},
+		{name: "connection closed", rules: spareRules, handle: hangUp, code: codeRegistryUnavailable},
+		{name: "silent", rules: 1, requests: 1, limit: "1", handle: staySilent, code: codeRegistryTimeout},
 	}
 	if sixTries {
 		// The client tries these statuses again, six times in all.
-		for _, status := range []int{408, 429, 500} {
-			all = append(all, tokenAnswer{name: fmt.Sprint(status), rules: 6, requests: 6, handle: plainStatus(status)})
-		}
+		all = append(all,
+			tokenAnswer{name: "408", rules: 6, requests: 6, handle: plainStatus(408), code: codeRegistryUnavailable},
+			tokenAnswer{name: "429", rules: 6, requests: 6, handle: plainStatus(429), code: codeRegistryBusy},
+			tokenAnswer{name: "500", rules: 6, requests: 6, handle: plainStatus(500), code: codeRegistryUnavailable},
+		)
 	}
 	return all
 }
