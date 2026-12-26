@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """IDT-2: runs the render checks R-1 to R-33 of the internal Dependency-Track,
-R-34 to R-41 of the listen addresses (global.listenAddress), and through
-check_keycloak_admin.py C1 to C25 of the Keycloak admin password.
+R-34 to R-41 of the listen addresses (global.listenAddress), R-42 to R-44 of
+the GitHub token (dependencyTrack.github), and through check_keycloak_admin.py
+C1 to C25 of the Keycloak admin password.
 
 Usage (from the chart directory):
   python3 tests/run_dtrack_checks.py [--base REF] [--other OTHER_CHART_DIR]
@@ -739,6 +740,60 @@ if ui:
 rc, msg = script('check_listen_address.py', ['podIP'], yaml.safe_dump_all(docs))
 result('R-41 control: an unknown container and an unknown workload fail by name',
        rc != 0 and 'rel-ui, container added-later' in msg and 'rel-new, container c' in msg and len(msg.splitlines()) == 2, msg if rc == 0 else '')
+
+# ---------------------------------------------------------------- R-42
+# That no variable for GitHub is rendered without the setting is checked in every check() above.
+GITHUB = 'dependencyTrack.github'
+WITH_GITHUB = ['--github', 'my-github']
+check('R-42 github.yaml: the flag and one optional reference, on the backend only', 'default', f('github.yaml'), WITH_GITHUB)
+check('R-42 github.tokenKey names another key', 'default', f('github.yaml') + ['--set', GITHUB + '.tokenKey=pat'],
+      WITH_GITHUB + ['--github-key', 'pat'])
+check('R-42 github.tokenKey null reads as token', 'default', f('github.yaml') + ['--set', GITHUB + '.tokenKey=null'], WITH_GITHUB)
+check('R-42 both Secrets', 'default', f('github.yaml') + ['--set', 'dependencyTrack.trivy.existingSecret=my-trivy'],
+      WITH_GITHUB + ['--trivy', 'my-trivy'])
+check('R-42 github.existingSecret without an instance', '', ['--set', GITHUB + '.existingSecret=my-github'])
+check('R-42 values without a github block (an older release, --reuse-values)', 'default', f('one.yaml') + ['--set', GITHUB + '=null'])
+
+
+def docs_by_name(extra):
+    rc, out, err = template(extra + AS_BEFORE)
+    _, normal = script('normalize_render.py', [], out) if rc == 0 else (1, '')
+    return {'%s/%s' % (d['kind'], d['metadata']['name']): d for d in yaml.safe_load_all(normal) if isinstance(d, dict)}
+
+
+# Without a Dependency-Track pod among them: setting the token, or taking it away, restarts the backend alone.
+# The Secrets of the instance are left out, because each render generates new ones.
+NO_SECRETS = ['--set', 'dependencyTrack.create_secret_in_chart=none']
+without, with_token = docs_by_name(f('one.yaml') + NO_SECRETS), docs_by_name(f('github.yaml') + NO_SECRETS)
+differ = sorted(k for k in set(without) | set(with_token) if without.get(k) != with_token.get(k))
+result('R-42 the setting changes the backend Deployment and no other document', differ == ['Deployment/rel-backend'], str(differ))
+nt_without, _, _ = notes(f('one.yaml'))
+nt_with, _, _ = notes(f('github.yaml'))
+result('R-42 NOTES.txt does not change with the setting', nt_with is not None and nt_with == nt_without)
+
+# ---------------------------------------------------------------- R-43
+# A GitHub token without Trivy needs no egress rule: api.github.com is reached through the public rule.
+check('R-43 github.yaml with the egress policies and no Trivy Secret renders', 'default', f('egress-min.yaml') + f('github.yaml'),
+      WITH_GITHUB + egress_file('egress-min.yaml'))
+refused('R-43 a GitHub Secret does not stand in for the rule of a Trivy Secret',
+        f('egress-min.yaml') + f('github.yaml') + ['--set', 'dependencyTrack.trivy.existingSecret=my-trivy'],
+        ['trivy.existingSecret', 'extraEgress'])
+
+# ---------------------------------------------------------------- R-44
+def scanner_values_comment():
+    text = open(os.path.join(CHART, 'values.yaml')).read()
+    i = text.find('\n  trivy:\n', text.find('\ndependencyTrack:\n'))
+    return text[i:text.find('\n  github:\n', i)] if '\n  github:\n' in text[i:] else ''
+
+
+settings = (CHART_VALUES['dependencyTrack'].get('github') or {})
+result('R-44 values.yaml: no Secret is named by default', settings == {'existingSecret': '', 'tokenKey': 'token'}, str(settings))
+for label, text, words in (
+        ('README section', readme_section(), ('`' + GITHUB + '.existingSecret`', '`github.tokenKey`', 'rollout restart')),
+        ('values comment', scanner_values_comment(), ('GitHub', 'token', 'rollout restart', 'OSV'))):
+    lacks = [w for w in words if w not in text]
+    result('R-44 %s' % label, not lacks, 'missing: %s' % lacks if lacks else '')
+result('R-44 README: a wrong Secret no longer promises a pod that does not start', 'CreateContainerConfigError' not in readme_section())
 
 # ---------------------------------------------------------------- C1 to C25
 p = subprocess.run([sys.executable, os.path.join(TESTS, 'check_keycloak_admin.py')] + (['--base', base_chart] if base_chart else []),

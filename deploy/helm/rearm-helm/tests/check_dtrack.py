@@ -30,12 +30,15 @@ Per expected instance N (release R read from the backend Deployment):
 - the Secrets per --mode (generated: keep annotation, 32-character password,
   a kek of 32 bytes; plaintext and sealed: the values of --secrets-from;
   none: nothing rendered while the pods reference both names);
-- no rendered document carries a value: for a Trivy variable, and only the
-  backend container names one;
+- no rendered document carries a value: for a Trivy or GitHub variable but
+  the two flags *_SECRET_SET ("true"), and only the backend container names
+  one;
 - the backend container: exactly one RELIZAPROP_INTERNAL_DTRACK_INSTANCES
-  with the expected name=url pairs, the Trivy references per --trivy, no
-  repeated env name, no reference to the instance Secrets; no TRIVY env on
-  the Dependency-Track pods;
+  with the expected name=url pairs, the Trivy references per --trivy and the
+  GitHub token per --github and --github-key, each as an optional reference
+  after a flag that says that a Secret is named, no repeated env name, no
+  reference to the instance Secrets; no TRIVY or GITHUB env on the
+  Dependency-Track pods;
 - the policies: ingress-only, each selects exactly its own pod template; the
   API policy's first rule admits only pod-selector peers matching the
   backend pod template and no other, on 8080 only; the postgres policy's
@@ -74,6 +77,8 @@ ap.add_argument('--mode', default='generated', choices=['generated', 'plaintext'
 ap.add_argument('--scope', default='namespace-wide', choices=['namespace-wide', 'cluster-wide', 'strict'])
 ap.add_argument('--files', default='pvc', choices=['pvc', 'emptyDir'])
 ap.add_argument('--trivy', default='', help='expected trivy.existingSecret (empty: no Trivy variable)')
+ap.add_argument('--github', default='', help='expected github.existingSecret (empty: no GitHub variable)')
+ap.add_argument('--github-key', default='token', help='expected key of the token in the Secret of --github')
 ap.add_argument('--secrets-from', default='', help='values file holding the instances secrets (plaintext, sealed)')
 ap.add_argument('--np-off', action='store_true', help='rendered with networkPolicy.enabled=false')
 ap.add_argument('--extra-ingress', default='', help='values file whose dependencyTrack.networkPolicy.*.extraIngress the policies must append')
@@ -161,17 +166,27 @@ if len(inst_env) != 1:
     fail('backend: %d RELIZAPROP_INTERNAL_DTRACK_INSTANCES entries, expected 1' % len(inst_env))
 elif inst_env[0] != {'name': 'RELIZAPROP_INTERNAL_DTRACK_INSTANCES', 'value': pairs}:
     fail('backend: RELIZAPROP_INTERNAL_DTRACK_INSTANCES is %r, expected value %r' % (inst_env[0], pairs))
-trivy_env = [e for e in backend_env if 'TRIVY' in str(e.get('name', ''))]
-if args.trivy:
-    for var, key in (('RELIZAPROP_INTERNAL_DTRACK_TRIVY_URL', 'url'), ('RELIZAPROP_INTERNAL_DTRACK_TRIVY_TOKEN', 'token')):
-        hit = [e for e in trivy_env if e.get('name') == var]
-        want = {'name': var, 'valueFrom': {'secretKeyRef': {'name': args.trivy, 'key': key}}}
-        if hit != [want]:
-            fail('backend: %s is %s, expected exactly [%s] (a required secretKeyRef, no value)' % (var, hit, want))
-    if len(trivy_env) != 2:
-        fail('backend: %d TRIVY variables, expected 2' % len(trivy_env))
-elif trivy_env:
-    fail('backend: unexpected Trivy variables %s' % [e.get('name') for e in trivy_env])
+T = 'RELIZAPROP_INTERNAL_DTRACK_'
+# What the backend is given for the scanners, in order: a flag that a Secret is named, then its keys. The references are
+# optional: a wrong name or key does not keep the pod from starting, and the flag tells the backend that a value is missing.
+wanted = []
+for word, secret, keys in (('TRIVY', args.trivy, (('TRIVY_URL', 'url'), ('TRIVY_TOKEN', 'token'))),
+                           ('GITHUB', args.github, (('GITHUB_TOKEN', args.github_key),))):
+    if secret:
+        wanted.append({'name': T + word + '_SECRET_SET', 'value': 'true'})
+        wanted += [{'name': T + var, 'valueFrom': {'secretKeyRef': {'name': secret, 'key': key, 'optional': True}}}
+                   for var, key in keys]
+SCANNER_WORDS = ('TRIVY', 'GITHUB')
+FLAG_NAMES = (T + 'TRIVY_SECRET_SET', T + 'GITHUB_SECRET_SET')
+
+
+def names_scanner(name):
+    return isinstance(name, str) and any(w in name for w in SCANNER_WORDS)
+
+
+scanner_env = [e for e in backend_env if names_scanner(e.get('name'))]
+if scanner_env != wanted:
+    fail('backend: the Trivy and GitHub variables are %s, expected exactly %s' % (scanner_env, wanted))
 
 
 def walk(node, path):
@@ -184,20 +199,19 @@ def walk(node, path):
             yield from walk(v, path + [str(i)])
 
 
-# R-5: no rendered document anywhere carries a value: for a Trivy variable,
-# and none but the backend container names one at all.
+# R-5: no rendered document anywhere carries a value: for a Trivy or GitHub
+# variable but the two flags, and none but the backend container names one.
 backend_ids = {id(e) for e in backend_env}
 for d in docs:
     for node, path in walk(d, []):
         nm = node.get('name')
-        if isinstance(nm, str) and 'TRIVY' in nm and ('value' in node or 'valueFrom' in node):
+        if names_scanner(nm) and ('value' in node or 'valueFrom' in node):
             where = '%s/%s %s' % (d.get('kind'), d['metadata'].get('name'), '.'.join(path))
-            if 'value' in node:
+            if 'value' in node and nm not in FLAG_NAMES:
                 fail('%s: %s has a value:' % (where, nm))
             if id(node) not in backend_ids:
                 fail('%s: %s outside the backend container' % (where, nm))
-if set(e.get('name') for e in dt_env) - {'RELIZAPROP_INTERNAL_DTRACK_INSTANCES', 'RELIZAPROP_INTERNAL_DTRACK_TRIVY_URL',
-                                          'RELIZAPROP_INTERNAL_DTRACK_TRIVY_TOKEN'}:
+if {e.get('name') for e in dt_env} - {T + 'INSTANCES'} - {e['name'] for e in wanted}:
     fail('backend: unknown RELIZAPROP_INTERNAL_DTRACK variables %s' % [e.get('name') for e in dt_env])
 backend_text = yaml.safe_dump(backend)
 for n in expected:
@@ -350,7 +364,7 @@ for n in expected:
             if '@sha256:' not in str(c.get('image')):
                 fail('%s: image %s of %s is not pinned by digest' % (base, c.get('image'), c.get('name')))
             for e in env_of(c):
-                if 'TRIVY' in str(e.get('name')):
+                if names_scanner(e.get('name')):
                     fail('%s: container %s has %s' % (base, c.get('name'), e.get('name')))
         if cs:
             c = cs[0]
@@ -440,7 +454,7 @@ for n in expected:
             if '@sha256:' not in str(c.get('image')):
                 fail('%s-postgres: image %s is not pinned by digest' % (base, c.get('image')))
             for e in env_of(c):
-                if 'TRIVY' in str(e.get('name')):
+                if names_scanner(e.get('name')):
                     fail('%s-postgres: container %s has %s' % (base, c.get('name'), e.get('name')))
         pw = [e for e in env_of(cs[0]) if e.get('name') == 'POSTGRES_PASSWORD']
         if pw != [{'name': 'POSTGRES_PASSWORD', 'valueFrom': {'secretKeyRef': {'name': base + '-db', 'key': 'password'}}}]:
