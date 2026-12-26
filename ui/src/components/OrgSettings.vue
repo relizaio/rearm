@@ -1056,7 +1056,7 @@
                     <n-tab-pane name="general" tab="General">
                         <div class="adminSettingsBlock mt-4">
                             <h5>Violation Ignore Regexes</h5>
-                            <p class="text-muted">Configure regex patterns to ignore specific violations. Matching violations will be excluded from reports.</p>
+                            <p class="text-muted">Configure regex patterns to ignore specific violations. Matching violations will be excluded from reports. A pattern is compared with the purl of the component, not with its license, and must match all of it.</p>
                     
                             <n-form>
                                 <n-form-item label="License Violation Ignore Patterns">

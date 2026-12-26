@@ -3,6 +3,7 @@
     <n-modal show preset="card" :title="`License policy of ${stored.instanceName}`" style="width: 820px; max-width: 95vw;"
         :mask-closable="false" :close-on-esc="false" :closable="false" :trap-focus="!saving">
         <div class="editor" data-testid="license-policy-editor">
+            <div v-if="shared" data-testid="shared-policy">{{ SHARED_EDITOR_HINT }}</div>
             <div>
                 <strong>Enforcement</strong>
                 <n-radio-group v-model:value="draft.status" class="choice" data-testid="policy-status">
@@ -48,12 +49,18 @@
                 <div class="text-muted hint">{{ EXCEPTION_HINT }} {{ EXCEPTION_ADVICE }}</div>
             </div>
             <LicensePolicyEntries :entries="draft.entries" editable @dispose="dispose" @remove="remove" />
-            <n-alert v-if="saveError" type="error" :show-icon="false" data-testid="save-error">{{ saveError }}</n-alert>
+            <n-alert v-if="saveError" type="error" :show-icon="false" data-testid="save-error">
+                {{ saveError }}
+                <div v-if="refused">
+                    <n-button size="small" :loading="reloading" :disabled="reloading" data-testid="reload-policy" @click="emit('reload')">Discard my changes and reload</n-button>
+                    <span v-if="reloadError" class="text-danger" data-testid="reload-error">{{ ' ' + reloadError }}</span>
+                </div>
+            </n-alert>
         </div>
         <template #footer>
             <n-space justify="end">
                 <n-button :disabled="saving" data-testid="cancel" @click="emit('close')">Cancel</n-button>
-                <n-button type="primary" :loading="saving" :disabled="saving" data-testid="save" @click="save">Save</n-button>
+                <n-button type="primary" :loading="saving" :disabled="saving || reloading" data-testid="save" @click="save">Save</n-button>
             </n-space>
         </template>
     </n-modal>
@@ -61,23 +68,34 @@
 
 <script lang="ts" setup>
 // The license policy of one internal Dependency-Track, edited on a copy of what was stored when the editor opened. The
-// save names that revision, so a change somebody else made meanwhile is refused by the server and not overwritten.
+// save names that revision, so a change somebody else made meanwhile is refused by the server and not overwritten. The
+// save of an organization also sends back the assignment it read, so it cannot land on another instance.
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { NAlert, NButton, NInput, NModal, NRadio, NRadioGroup, NSelect, NSpace } from 'naive-ui'
 import Swal from 'sweetalert2'
 import graphqlClient from '@/utils/graphql'
 import { graphqlRefusalText } from '@/utils/graphqlErrorText'
+import { DEPENDENCY_TRACK_INSTANCE_QUERY, type DependencyTrackInstance } from '@/utils/internalDtrack'
 import LicensePolicyEntries from './LicensePolicyEntries.vue'
 import {
-    CONFIRM_TEXT, DENIED_WINS_HINT, DISPOSITION_TEXT, EXCEPTION_ADVICE, EXCEPTION_HINT, FLAG_HINT, IGNORE_HINT,
-    MAX_LICENSE_NAME_LENGTH, NAME_HINT, ONE_VIOLATION_HINT, SAVE_INTERNAL_DTRACK_LICENSE_POLICY, SPDX_LICENSE_CATALOGUE_QUERY,
-    UNLISTED_CHOICE, needsConfirmation,
+    DENIED_WINS_HINT, DISPOSITION_TEXT, EXCEPTION_ADVICE, EXCEPTION_HINT, FLAG_HINT, IGNORE_HINT,
+    MAX_LICENSE_NAME_LENGTH, NAME_HINT, NOT_ASSIGNED_TEXT, ONE_VIOLATION_HINT, SAVE_DEPENDENCY_TRACK_LICENSE_POLICY,
+    SAVE_INTERNAL_DTRACK_LICENSE_POLICY, SHARED_EDITOR_HINT, SPDX_LICENSE_CATALOGUE_QUERY, UNLISTED_CHOICE, confirmText, needsConfirmation,
     type InternalDtrackLicensePolicy, type LicenseDisposition, type LicenseEntryKind, type LicensePolicyContent, type LicensePolicyEntry
 } from '@/utils/licensePolicy'
 
-const props = defineProps<{ initial: InternalDtrackLicensePolicy }>()
+const props = defineProps<{
+    initial: InternalDtrackLicensePolicy
+    /** The organization whose administrator edits; without it the instance is saved by its name. */
+    org?: string
+    /** Whether to say that other organizations are concerned. */
+    shared?: boolean
+    reloading?: boolean
+    reloadError?: string
+}>()
 const emit = defineEmits<{
     (e: 'close'): void
+    (e: 'reload'): void
     (e: 'saved', view: InternalDtrackLicensePolicy): void
 }>()
 
@@ -100,6 +118,8 @@ const licenseName = ref('')
 const nameDisposition = ref<LicenseDisposition>('DENIED')
 const saving = ref(false)
 const saveError = ref('')
+/** Whether the error is the answer to a save. */
+const refused = ref(false)
 
 const valuesOf = (kind: LicenseEntryKind) => new Set(draft.entries.filter(e => e.kind === kind).map(e => e.value))
 const spdxOptions = computed(() => {
@@ -141,28 +161,60 @@ function remove (entry: LicensePolicyEntry) {
     draft.entries = draft.entries.filter(e => e !== entry)
 }
 
+/**
+ * The question before the save. For an organization it is composed from how its instance is used now, which can have
+ * changed since the page was opened.
+ */
+async function question (): Promise<string> {
+    if (!props.org) return confirmText(null)
+    const resp = await graphqlClient.query<{ dependencyTrackInstance: DependencyTrackInstance }>({
+        query: DEPENDENCY_TRACK_INSTANCE_QUERY,
+        variables: { org: props.org },
+        fetchPolicy: 'no-cache'
+    })
+    const instance = resp.data!.dependencyTrackInstance
+    if (instance.assignment !== 'ASSIGNED') throw new Error(NOT_ASSIGNED_TEXT)
+    return confirmText(instance.sharing, instance.mode === 'EXTERNAL')
+}
+
+async function send (): Promise<InternalDtrackLicensePolicy> {
+    const policy = { ...draft, expectedRevision: stored.revision }
+    if (!props.org) {
+        const resp = await graphqlClient.mutate<{ saveInternalDtrackLicensePolicy: InternalDtrackLicensePolicy }>({
+            mutation: SAVE_INTERNAL_DTRACK_LICENSE_POLICY,
+            variables: { name: stored.instanceName, policy },
+            fetchPolicy: 'no-cache'
+        })
+        return resp.data!.saveInternalDtrackLicensePolicy
+    }
+    const resp = await graphqlClient.mutate<{ saveDependencyTrackLicensePolicy: InternalDtrackLicensePolicy }>({
+        mutation: SAVE_DEPENDENCY_TRACK_LICENSE_POLICY,
+        variables: { org: props.org, assignment: stored.assignment, policy },
+        fetchPolicy: 'no-cache'
+    })
+    return resp.data!.saveDependencyTrackLicensePolicy
+}
+
 async function save () {
     saveError.value = ''
+    refused.value = false
     saving.value = true
     try {
         if (needsConfirmation(stored.policy, draft)) {
+            const text = await question()
             // the editor keeps the focus to itself until it has seen that a save is on its way
             await nextTick()
             const confirm = await Swal.fire({
                 titleText: 'Change the license policy?',
-                text: CONFIRM_TEXT,
+                text,
                 icon: 'warning',
                 showCancelButton: true,
                 confirmButtonText: 'Yes, save'
             })
             if (!confirm.isConfirmed) return
         }
-        const resp = await graphqlClient.mutate<{ saveInternalDtrackLicensePolicy: InternalDtrackLicensePolicy }>({
-            mutation: SAVE_INTERNAL_DTRACK_LICENSE_POLICY,
-            variables: { name: stored.instanceName, policy: { ...draft, expectedRevision: stored.revision } },
-            fetchPolicy: 'no-cache'
-        })
-        emit('saved', resp.data!.saveInternalDtrackLicensePolicy)
+        refused.value = true
+        emit('saved', await send())
     } catch (err: any) {
         saveError.value = graphqlRefusalText(err)
     } finally {
@@ -174,6 +226,8 @@ async function save () {
 <style scoped>
 .editor {
     display: grid;
+    /* on a phone the table scrolls and does not widen the editor */
+    grid-template-columns: minmax(0, 1fr);
     gap: 16px;
 }
 .choice { display: block; }
