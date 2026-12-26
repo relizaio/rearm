@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
 	canonicalizePurl,
 	extractBomComponents,
+	normalizeCpe,
 	parseBom,
 } from '../../src/services/bom/bomComponentExtractor';
 
@@ -342,6 +343,154 @@ describe('bomComponentExtractor.parseBom', () => {
 			],
 		};
 		expect(parseBom(bom).dependencies).toHaveLength(1);
+	});
+});
+
+const CLEAN = 'cpe:2.3:a:openssl:openssl:1.0.1:*:*:*:*:*:*:*';
+
+describe('bomComponentExtractor.normalizeCpe', () => {
+	it.each([
+		['a space before', ' ' + CLEAN],
+		['a space after', CLEAN + ' '],
+		['a tab before', '\t' + CLEAN],
+		['a line feed after', CLEAN + '\n'],
+		['CR LF at both ends', '\r\n' + CLEAN + '\r\n'],
+		['U+00A0 before', '\u00a0' + CLEAN],
+		['U+00A0 after', CLEAN + '\u00a0'],
+		['U+FEFF before', '\ufeff' + CLEAN],
+		['U+200B before', '\u200b' + CLEAN],
+		['U+0000 before', '\u0000' + CLEAN],
+		['U+0001 after', CLEAN + '\u0001'],
+		['U+0085 after', CLEAN + '\u0085'],
+	])('removes %s', (_what, value) => {
+		expect(normalizeCpe(value)).toBe(CLEAN);
+	});
+
+	it('removes exactly the 89 code units of the set, at either end', () => {
+		// The ranges are written here again on purpose, not taken from the code.
+		const ranges = [
+			[0x0000, 0x0020], [0x007f, 0x00a0], [0x1680, 0x1680], [0x2000, 0x200d], [0x2028, 0x2029],
+			[0x202f, 0x202f], [0x205f, 0x205f], [0x2060, 0x2060], [0x3000, 0x3000], [0xfeff, 0xfeff],
+		];
+		const removed = new Set<number>();
+		for (const [first, last] of ranges) {
+			for (let unit = first; unit <= last; unit++) removed.add(unit);
+		}
+		expect(removed.size).toBe(89);
+
+		const wrong: string[] = [];
+		for (let unit = 0; unit <= 0xffff; unit++) {
+			const c = String.fromCharCode(unit);
+			for (const value of [c + CLEAN, CLEAN + c]) {
+				const expected = removed.has(unit) ? CLEAN : value;
+				if (normalizeCpe(value) !== expected) wrong.push(unit.toString(16));
+			}
+		}
+		expect(wrong).toEqual([]);
+	});
+
+	it('gives null for what is not a string and for the empty string', () => {
+		for (const value of [42, null, undefined, {}, [], [CLEAN], '']) {
+			expect(normalizeCpe(value)).toBeNull();
+		}
+	});
+
+	it('takes time linear in the length of the value', () => {
+		// Compared with === here: a failure would otherwise print a diff of two million characters.
+		const inside = 'cpe:' + ' '.repeat(2000000) + 'x';
+		expect(normalizeCpe(inside) === inside).toBe(true);
+		expect(normalizeCpe(' '.repeat(2000000) + CLEAN) === CLEAN).toBe(true);
+	}, 2000);
+});
+
+describe('bomComponentExtractor.parseBom, CPE values with characters around them', () => {
+	it.each([
+		['a space before', ' ' + CLEAN],
+		['a line feed after', CLEAN + '\n'],
+		['a tab before and a space after', '\t' + CLEAN + ' '],
+	])('keys a component without a purl by the normalized CPE: %s', (_what, cpe) => {
+		const got = parseBom({ components: [{ type: 'library', name: 'openssl', cpe }] });
+		expect(got.components).toHaveLength(1);
+		expect(got.components[0]).toMatchObject({ canonicalPurl: CLEAN, fullPurl: CLEAN, cpe: CLEAN });
+	});
+
+	it.each([
+		['white space', ' \t\n'],
+		['a no-break space', '\u00a0'],
+	])('reads a CPE of only %s as absent', (_what, cpe) => {
+		const got = parseBom({
+			components: [{ name: 'openssl', cpe }, { purl: 'pkg:npm/foo@1.0' }],
+		});
+		expect(got.components.map((c) => c.canonicalPurl)).toEqual(['pkg:npm/foo@1.0']);
+	});
+
+	it.each([
+		['a space before', ' ' + CLEAN, CLEAN],
+		['a line feed after', CLEAN + '\n', CLEAN],
+		['white space only', '  ', null],
+		['a value that is not a string', 42, null],
+	])('normalizes the CPE beside a purl and keeps the component: %s', (_what, cpe, expected) => {
+		const got = parseBom({ components: [{ purl: 'pkg:npm/foo@1.0?arch=any', cpe }] });
+		expect(got.components).toHaveLength(1);
+		expect(got.components[0]).toMatchObject({
+			canonicalPurl: 'pkg:npm/foo@1.0',
+			fullPurl: 'pkg:npm/foo@1.0?arch=any',
+		});
+		expect(got.components[0].cpe).toBe(expected);
+	});
+
+	it('makes one component of two whose CPEs are equal once normalized, and keeps the edges of both', () => {
+		const licenses = [{ license: { id: 'OpenSSL' } }];
+		const got = parseBom({
+			components: [
+				{ 'bom-ref': 'r1', cpe: ' ' + CLEAN, licenses },
+				{ 'bom-ref': 'r2', cpe: CLEAN },
+				{ 'bom-ref': 'r3', purl: 'pkg:npm/foo@1.0' },
+			],
+			dependencies: [
+				{ ref: 'r3', dependsOn: ['r1', 'r2'] },
+				{ ref: 'r2', dependsOn: ['r3'] },
+			],
+		});
+		expect(got.components.map((c) => c.canonicalPurl)).toEqual([CLEAN, 'pkg:npm/foo@1.0']);
+		expect(got.components[0].licenses).toEqual(licenses);
+		expect(got.dependencies.map((d) => [d.sourceCanonicalPurl, d.targetCanonicalPurl])).toEqual([
+			['pkg:npm/foo@1.0', CLEAN],
+			[CLEAN, 'pkg:npm/foo@1.0'],
+		]);
+	});
+
+	it('gives two components of one package the same CPE when they spell it differently', () => {
+		const got = parseBom({
+			components: [
+				{ purl: 'pkg:npm/foo@1.0?arch=a', cpe: ' ' + CLEAN },
+				{ purl: 'pkg:npm/foo@1.0?arch=b', cpe: CLEAN },
+			],
+		});
+		expect(got.components.map((c) => [c.canonicalPurl, c.cpe])).toEqual([
+			['pkg:npm/foo@1.0', CLEAN],
+			['pkg:npm/foo@1.0', CLEAN],
+		]);
+	});
+
+	it.each([
+		['a CPE 2.3', CLEAN],
+		['a CPE 2.2', 'cpe:/a:openssl:openssl:1.0.1'],
+		['a space inside', 'cpe:2.3:a:open ssl:openssl:1.0.1:*:*:*:*:*:*:*'],
+		['a prefix in capitals', 'CPE:2.3:a:b:c'],
+		['a left-to-right mark before', '\u200e' + CLEAN],
+	])('passes on unchanged: %s', (_what, cpe) => {
+		const got = parseBom({ components: [{ cpe }, { purl: 'pkg:npm/foo@1.0', cpe }] });
+		expect(got.components.map((c) => [c.canonicalPurl, c.fullPurl, c.cpe])).toEqual([
+			[cpe, cpe, cpe],
+			['pkg:npm/foo@1.0', 'pkg:npm/foo@1.0', cpe],
+		]);
+	});
+
+	it('normalizes the CPE of a root without a purl', () => {
+		const got = parseBom({ metadata: { component: { name: 'myapp', cpe: ' ' + CLEAN } } });
+		expect(got.components).toHaveLength(1);
+		expect(got.components[0]).toMatchObject({ canonicalPurl: CLEAN, cpe: CLEAN, isRoot: true });
 	});
 });
 

@@ -43,8 +43,8 @@ export interface ParsedBomComponent {
 	version: string | null;
 	isRoot: boolean;
 	// cpe carried alongside the purl so downstream vuln matching can match on
-	// either coordinate (NVD/CPE-keyed advisories vs purl-keyed ones). null when
-	// the BOM declared no cpe for the component.
+	// either coordinate (NVD/CPE-keyed advisories vs purl-keyed ones), as
+	// normalizeCpe reads it. null when the BOM declared no cpe for the component.
 	cpe: string | null;
 	// Declared licenses in EXACT CycloneDX shape: each item is
 	// { license: { id | name, text?, url?, ... } } or { expression }. Passed
@@ -136,6 +136,43 @@ function extractLicenses(raw: { licenses?: any } | undefined): CdxLicense[] {
 	return arr.filter((entry): entry is CdxLicense => entry && typeof entry === 'object');
 }
 
+/**
+ * The code units {@link normalizeCpe} removes: those of String.prototype.trim, the control characters
+ * (up to U+001F, U+007F to U+009F) and four zero-width ones (U+200B, U+200C, U+200D, U+2060); 89 in all.
+ * None of them can be part of a CPE. The backend compares component keys by the same set: the two have
+ * to stay equal.
+ */
+function isAroundCpe(unit: number): boolean {
+	return unit <= 0x20
+		|| (unit >= 0x7f && unit <= 0xa0)
+		|| unit === 0x1680
+		|| (unit >= 0x2000 && unit <= 0x200d)
+		|| unit === 0x2028
+		|| unit === 0x2029
+		|| unit === 0x202f
+		|| unit === 0x205f
+		|| unit === 0x2060
+		|| unit === 0x3000
+		|| unit === 0xfeff;
+}
+
+/**
+ * The CPE a component states, without the characters of {@link isAroundCpe} at both ends; null when it is
+ * not a string or nothing is left. Nothing inside the value is changed and its form is not checked.
+ * Other invisible characters, a left-to-right mark for one, stay.
+ *
+ * The loops take time linear in the length. A pattern with a repeated class before the end anchor takes
+ * quadratic time on white space inside the value, and the value comes from an uploaded document.
+ */
+export function normalizeCpe(value: unknown): string | null {
+	if (typeof value !== 'string') return null;
+	let start = 0;
+	let end = value.length;
+	while (start < end && isAroundCpe(value.charCodeAt(start))) start++;
+	while (end > start && isAroundCpe(value.charCodeAt(end - 1))) end--;
+	return start === end ? null : value.slice(start, end);
+}
+
 function toParsedComponent(
 	rawPurl: string,
 	fallback: { group?: any; name?: any; version?: any; cpe?: any; licenses?: any } | undefined,
@@ -162,14 +199,15 @@ function toParsedComponent(
 			parsed?.version ??
 			(typeof fallback?.version === 'string' ? fallback.version : null),
 		isRoot,
-		cpe: typeof fallback?.cpe === 'string' && fallback.cpe.length > 0 ? fallback.cpe : null,
+		cpe: normalizeCpe(fallback?.cpe),
 		licenses: extractLicenses(fallback),
 	};
 }
 
 /**
  * Build a component from its CPE when it has no purl. The CPE string is already
- * self-namespacing (`cpe:...`), so it serves directly as the canonical identity.
+ * self-namespacing (`cpe:...`), so it serves, as {@link normalizeCpe} reads it,
+ * directly as the canonical identity.
  * Used only as the purl > cpe fallback — components with neither are dropped.
  * Returns null when no usable CPE is present.
  */
@@ -177,7 +215,7 @@ function toCpeOnlyComponent(
 	component: { type?: any; group?: any; name?: any; version?: any; cpe?: any; licenses?: any } | undefined,
 	isRoot: boolean
 ): ParsedBomComponent | null {
-	const cpe = typeof component?.cpe === 'string' && component.cpe.length > 0 ? component.cpe : null;
+	const cpe = normalizeCpe(component?.cpe);
 	if (!cpe) return null;
 	return {
 		canonicalPurl: cpe,
