@@ -1,0 +1,7 @@
+# Render checks: the Secret of the GitHub token passed to the backend.
+dependencyTrack:
+  github:
+    existingSecret: my-github
+  instances:
+    - name: default
+      enabled: true

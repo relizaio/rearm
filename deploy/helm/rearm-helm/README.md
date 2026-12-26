@@ -459,7 +459,11 @@ If a proxy is to filter host names, three settings belong together: a rule for t
 
 **File storage.** Dependency-Track keeps uploaded BOMs under `/data` while it processes them: a claim by default, or `fileStorage.type: emptyDir`, which loses the files of BOMs not yet processed at every restart. For S3, set `fileStorage.type: emptyDir` and pass `DT_FILE_STORAGE_PROVIDER=s3` and the `DT_FILE_STORAGE_S3_*` variables in `apiServer.extraEnv` (not tested by this chart).
 
-**Trivy.** `dependencyTrack.trivy.existingSecret` names a Secret you create with the URL and token of the Trivy server (keys `trivy.urlKey`, `trivy.tokenKey`). The chart passes them to the backend only, as required references (a wrong name stops the new backend pod with `CreateContainerConfigError` while the old one keeps serving), and never reads or prints the values. The backend reads them at start: after changing the Secret, run `kubectl -n <ns> rollout restart deploy/<r>-backend`.
+**Trivy.** `dependencyTrack.trivy.existingSecret` names a Secret you create with the URL and token of the Trivy server (keys `trivy.urlKey`, `trivy.tokenKey`). A server without a token needs no token key.
+
+**GitHub token.** `dependencyTrack.github.existingSecret` names a Secret you create with a GitHub personal access token (key `github.tokenKey`, by default `token`) for the GitHub advisory source of the instances. The token needs no scope. It takes effect with a backend version that reads it; without a token GitHub advisories are read through OSV only.
+
+**Both Secrets** are in the release namespace. The chart passes their values to the backend only and never reads or prints them. The backend reads them at start: create a Secret before you name it, and after changing one run `kubectl -n <ns> rollout restart deploy/<r>-backend`. Naming another Secret, or none, restarts the backend by itself. A wrong name or key does not keep the backend from starting; the value is then missing until the name or the Secret is corrected and the backend restarted.
 
 **Upgrading, disabling, resetting.**
 

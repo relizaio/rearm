@@ -243,10 +243,13 @@ Arguments: ctx (root context), inst (an entry of rearm.dtrack.instances).
 rearm.dtrack.backendEnv: the env entries of the backend container (contract
 with the backend). With at least one enabled instance:
 RELIZAPROP_INTERNAL_DTRACK_INSTANCES = name=url pairs, comma-separated, in
-list order; and, when dependencyTrack.trivy.existingSecret is set, the Trivy
-URL and token as required secretKeyRefs (a wrong Secret name stops the new
-backend pod with CreateContainerConfigError instead of running an analyzer
-without a token). With none: the empty string, whatever trivy holds.
+list order; when dependencyTrack.trivy.existingSecret is set, the Trivy URL
+and token, and when dependencyTrack.github.existingSecret is set, the GitHub
+token. These are optional secretKeyRefs: a wrong Secret name or key leaves the
+variable out and does not keep the backend pod from starting. The flag
+*_SECRET_SET before them says that a Secret is named, so that the backend can
+tell a value that did not arrive from one that is not configured. With none:
+the empty string, whatever trivy and github hold.
 Included with "with", so the empty string leaves no line behind.
 */ -}}
 {{- define "rearm.dtrack.backendEnv" -}}
@@ -260,16 +263,31 @@ Included with "with", so the empty string leaves no line behind.
   value: {{ join "," $pairs | quote }}
 {{- $tv := (.Values.dependencyTrack | default dict).trivy | default dict -}}
 {{- with $tv.existingSecret }}
+- name: RELIZAPROP_INTERNAL_DTRACK_TRIVY_SECRET_SET
+  value: "true"
 - name: RELIZAPROP_INTERNAL_DTRACK_TRIVY_URL
   valueFrom:
     secretKeyRef:
       name: {{ . | quote }}
       key: {{ $tv.urlKey | default "url" | quote }}
+      optional: true
 - name: RELIZAPROP_INTERNAL_DTRACK_TRIVY_TOKEN
   valueFrom:
     secretKeyRef:
       name: {{ . | quote }}
       key: {{ $tv.tokenKey | default "token" | quote }}
+      optional: true
+{{- end -}}
+{{- $gh := (.Values.dependencyTrack | default dict).github | default dict -}}
+{{- with $gh.existingSecret }}
+- name: RELIZAPROP_INTERNAL_DTRACK_GITHUB_SECRET_SET
+  value: "true"
+- name: RELIZAPROP_INTERNAL_DTRACK_GITHUB_TOKEN
+  valueFrom:
+    secretKeyRef:
+      name: {{ . | quote }}
+      key: {{ $gh.tokenKey | default "token" | quote }}
+      optional: true
 {{- end -}}
 {{- end -}}
 {{- end -}}
