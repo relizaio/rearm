@@ -2012,6 +2012,9 @@ const BRANCH_GQL_DATA = `
         targetBranchName
         defaultStatus
         fallbackToBase
+        matchTarget
+        propertyConditions { key values }
+        acceptedSources
     }
     effectiveDependencies {
         component {
@@ -2026,6 +2029,8 @@ const BRANCH_GQL_DATA = `
         }
         status
         source
+        sourcePattern { uuid matchTarget }
+        matchedBy { key value source }
         releaseDetails {
             uuid
             version
