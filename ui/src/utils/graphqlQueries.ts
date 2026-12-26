@@ -2357,29 +2357,50 @@ query FetchBranches($componentUuid: ID!) {
     }
 }`
 
-const FEATURE_SETS_USING_COMPONENT_GQL = gql`
-query FeatureSetsUsingComponent($componentUuid: ID!) {
-    featureSetsUsingComponent(componentUuid: $componentUuid) {
-        uuid
-        name
-        org
-        type
-        componentDetails { uuid name }
-        dependencies { status branch autoIntegrateInclusion componentDetails { uuid } }
-        dependencyPatterns { pattern defaultStatus targetBranchName fallbackToBase }
+const FEATURE_SET_PARTICIPATION_OF_COMPONENT_GQL = gql`
+query FeatureSetParticipationOfComponent($componentUuid: ID!) {
+    featureSetParticipationOfComponent(componentUuid: $componentUuid) {
+        featureSet { uuid name org componentDetails { uuid name } }
+        source
+        status
+        branch { uuid name }
+        autoIntegrateInclusion
+        sourcePattern { uuid pattern matchTarget }
+        matchedBy { key value source }
     }
 }`
 
-const FEATURE_SETS_USING_BRANCH_GQL = gql`
-query FeatureSetsUsingBranch($branchUuid: ID!) {
-    featureSetsUsingBranch(branchUuid: $branchUuid) {
+const FEATURE_SET_PARTICIPATION_OF_BRANCH_GQL = gql`
+query FeatureSetParticipationOfBranch($branchUuid: ID!) {
+    featureSetParticipationOfBranch(branchUuid: $branchUuid) {
+        featureSet { uuid name org componentDetails { uuid name } }
+        source
+        status
+        branch { uuid name }
+        autoIntegrateInclusion
+        sourcePattern { uuid pattern matchTarget }
+        matchedBy { key value source }
+    }
+}`
+
+const PARTICIPATION_PROPERTIES_OF_COMPONENT_GQL = gql`
+query ParticipationPropertiesOfComponent($componentUuid: ID!) {
+    component(componentUuid: $componentUuid) {
         uuid
-        name
-        org
-        type
-        componentDetails { uuid name }
-        dependencies { status branch autoIntegrateInclusion componentDetails { uuid } }
-        dependencyPatterns { pattern defaultStatus targetBranchName fallbackToBase }
+        vcs
+        properties { key value source syncedAt }
+    }
+}`
+
+const PARTICIPATION_PROPERTIES_OF_BRANCH_GQL = gql`
+query ParticipationPropertiesOfBranch($branchUuid: ID!) {
+    branch(branchUuid: $branchUuid) {
+        uuid
+        componentDetails {
+            uuid
+            vcs
+            properties { key value source syncedAt }
+        }
     }
 }`
 
@@ -2883,8 +2904,10 @@ export default {
     ReleasesByDateRangeGql: RELEASES_BY_DATE_RANGE_GQL,
     ReleasesByDateRangeAndPerspectiveGql: RELEASES_BY_DATE_RANGE_AND_PERSPECTIVE_GQL,
     LatestReleasesOfComponentGql: LATEST_RELEASES_OF_COMPONENT_GQL,
-    FeatureSetsUsingComponentGql: FEATURE_SETS_USING_COMPONENT_GQL,
-    FeatureSetsUsingBranchGql: FEATURE_SETS_USING_BRANCH_GQL,
+    FeatureSetParticipationOfComponentGql: FEATURE_SET_PARTICIPATION_OF_COMPONENT_GQL,
+    FeatureSetParticipationOfBranchGql: FEATURE_SET_PARTICIPATION_OF_BRANCH_GQL,
+    ParticipationPropertiesOfComponentGql: PARTICIPATION_PROPERTIES_OF_COMPONENT_GQL,
+    ParticipationPropertiesOfBranchGql: PARTICIPATION_PROPERTIES_OF_BRANCH_GQL,
     ReleaseSbomScoreGql: RELEASE_SBOM_SCORE_GQL,
     ReleaseSbomScoreWithDevGql: RELEASE_SBOM_SCORE_WITH_DEV_GQL,
     ArtifactSbomScoreGql: ARTIFACT_SBOM_SCORE_GQL,

@@ -21,6 +21,7 @@ const script = stripComments(descriptor.scriptSetup?.content ?? descriptor.scrip
 const store = stripComments(read('../store.ts'))
 const queries = read('../utils/graphqlQueries.ts')
 const participation = read('./FeatureSetParticipation.vue')
+const participationHelper = stripComments(read('../utils/featureSetParticipation.ts'))
 
 const FIELD = 'autoIntegrateInclusion'
 
@@ -111,14 +112,15 @@ describe('the store, the documents and the participation table (T-6107)', () => 
         const branchData = between(queries, 'const BRANCH_GQL_DATA = `', '`\n')
         expect(between(branchData, '    dependencies {', '\n    }')).toContain(FIELD)
         expect(between(branchData, '    effectiveDependencies {', '\n    }')).toContain(FIELD)
-        expect(between(queries, 'const FEATURE_SETS_USING_COMPONENT_GQL', '}`')).toContain(FIELD)
-        expect(between(queries, 'const FEATURE_SETS_USING_BRANCH_GQL', '}`')).toContain(FIELD)
+        expect(between(queries, 'const FEATURE_SET_PARTICIPATION_OF_COMPONENT_GQL', '}`')).toContain(FIELD)
+        expect(between(queries, 'const FEATURE_SET_PARTICIPATION_OF_BRANCH_GQL', '}`')).toContain(FIELD)
         expect(count(queries, FIELD)).toBe(4)
     })
 
-    it('T-6107 the participation component calls participationExcluded and renders the exported tag text', () => {
-        expect(participation).toContain('participationExcluded(')
+    it('T-6107 the participation component renders the exported tag text from the row the server returned', () => {
         expect(participation).toContain('PARTICIPATION_EXCLUDED_TAG')
+        expect(participation).not.toContain('participationExcluded(')
+        expect(participationHelper).toContain(`item.${FIELD} === AutoIntegrateInclusion.DISABLED`)
         expect(PARTICIPATION_EXCLUDED_TAG).toBe('Excluded from auto-integrate')
     })
 })

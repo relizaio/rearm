@@ -2,7 +2,7 @@
  * The per-dependency auto-integrate inclusion setting of a feature set: whether auto-integrate builds
  * new product releases with an entry of the dependency list. Status decides how the entry is matched on
  * instances; this setting decides whether new product releases are built with it. Everything that
- * decides (the texts, the display rule, the send rule, the participation flag) is here; the components
+ * decides (the texts, the display rule, the send rule) is here; the components
  * only call these functions.
  *
  * Two rules, deliberately two functions:
@@ -97,19 +97,5 @@ export function dependencyInputs (dependencies: any[] | null | undefined): objec
         }
         if (isInclusionValue(p[INCLUSION_FIELD])) input[INCLUSION_FIELD] = p[INCLUSION_FIELD]
         return input
-    })
-}
-
-/**
- * Whether a feature set builds its releases without the component or branch looked at: true when at
- * least one matching manual entry is a no. A feature set that matches only through a pattern is never
- * excluded (a pattern has no such setting).
- */
-export function participationExcluded (featureSet: any, by: { componentUuid?: string, branchUuid?: string }): boolean {
-    return (featureSet?.dependencies || []).some((dep: any) => {
-        const matches = by.componentUuid !== undefined
-            ? dep.componentDetails?.uuid === by.componentUuid
-            : by.branchUuid !== undefined && dep.branch === by.branchUuid
-        return matches && effectiveInclusion(dep[INCLUSION_FIELD]) === AutoIntegrateInclusion.DISABLED
     })
 }

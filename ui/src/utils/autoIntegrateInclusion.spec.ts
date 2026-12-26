@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
     AutoIntegrateInclusion, INCLUSION_COLUMN_TITLE, INCLUSION_EXCLUDED_TITLE, INCLUSION_HELP_TEXT, INCLUSION_OPTIONS,
-    InclusionCellKind, PARTICIPATION_EXCLUDED_TAG, dependencyInputs, effectiveInclusion, inclusionCell, manualEntryOf,
-    participationExcluded
+    InclusionCellKind, PARTICIPATION_EXCLUDED_TAG, dependencyInputs, effectiveInclusion, inclusionCell, manualEntryOf
 } from './autoIntegrateInclusion'
 
-// TPF-404 (T-6100 to T-6104): the per-dependency auto-integrate inclusion setting. The display rule shows a
+// TPF-404 (T-6100 to T-6103; T-6104 went with participationExcluded, the server now says whether a feature set
+// excludes the item): the per-dependency auto-integrate inclusion setting. The display rule shows a
 // missing value as yes; the send rule never puts a value on an entry that has none.
 
 const FIVE_FIELDS = ['uuid', 'branch', 'status', 'release', 'isFollowVersion']
@@ -94,28 +94,5 @@ describe('dependencyInputs and manualEntryOf (T-6102, T-6103)', () => {
         const built = manualEntryOf({ uuid: 'u', branch: 'b', status: 'JOB', release: 'r', isFollowVersion: true,
             autoIntegrateInclusion: AutoIntegrateInclusion.DISABLED, extra: 'x' } as any)
         expect(Object.keys(built).sort()).toEqual([...FIVE_FIELDS, 'autoIntegrateInclusion'].sort())
-    })
-})
-
-describe('participationExcluded (T-6104)', () => {
-    const fs = (deps: any[], patterns: any[] = []) => ({ dependencies: deps, dependencyPatterns: patterns })
-    const dep = (component: string, branch: string, inclusion?: string) => ({
-        status: 'REQUIRED', branch, componentDetails: { uuid: component },
-        ...(inclusion === undefined ? {} : { autoIntegrateInclusion: inclusion })
-    })
-    const byComponent = { componentUuid: 'comp-1' }
-
-    it('T-6104 component mode: only a matching manual entry with no excludes', () => {
-        expect(participationExcluded(fs([dep('comp-1', 'br-1', 'DISABLED')]), byComponent)).toBe(true)
-        expect(participationExcluded(fs([dep('comp-1', 'br-1', 'ENABLED')]), byComponent)).toBe(false)
-        expect(participationExcluded(fs([dep('comp-1', 'br-1')]), byComponent)).toBe(false)
-        expect(participationExcluded(fs([dep('comp-2', 'br-2', 'DISABLED')]), byComponent)).toBe(false)
-        expect(participationExcluded(fs([], [{ pattern: '.*', defaultStatus: 'REQUIRED' }]), byComponent)).toBe(false)
-    })
-
-    it('T-6104 branch mode: a no on the entry of that branch excludes, on another branch it does not', () => {
-        const featureSet = fs([dep('comp-1', 'br-1', 'DISABLED'), dep('comp-1', 'br-2', 'ENABLED')])
-        expect(participationExcluded(featureSet, { branchUuid: 'br-1' })).toBe(true)
-        expect(participationExcluded(featureSet, { branchUuid: 'br-2' })).toBe(false)
     })
 })
