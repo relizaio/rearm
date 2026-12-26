@@ -3,6 +3,7 @@
         <h4 class="mt-4">Internal Dependency-Track: </h4>
         <p class="hint text-muted" data-testid="internal-dtrack-hint">{{ INSTANCES_HINT }}</p>
         <div v-if="loadError" class="text-danger" data-testid="internal-dtrack-load-error">{{ loadError }}</div>
+        <div v-if="alertsError" class="text-danger" data-testid="scan-profile-alerts-load-error">{{ alertsError }}</div>
         <div v-for="i in instances" :key="i.name" class="instance" :data-testid="'internal-dtrack-' + i.name">
             <div class="instance-head">
                 <strong>{{ i.name }}</strong>
@@ -38,6 +39,9 @@
             <n-alert v-if="i.lastError" type="warning" :show-icon="false" data-testid="transient-error">
                 {{ i.lastError }}, attempts: {{ i.attempts }}, next attempt: {{ date(i.nextAttemptAt) }}
             </n-alert>
+            <n-alert v-for="(a, n) in alerts[i.name]" :key="n" type="warning" :show-icon="false" :data-testid="'scan-profile-alert-' + a.kind">
+                {{ scanAlertText(a) }}
+            </n-alert>
             <div v-if="i.requestedAction !== 'NONE'" class="text-muted" data-testid="requested-action">{{ i.requestedAction }} requested</div>
             <div v-if="isReanalysisPending(i)" class="text-muted" data-testid="reanalysis-pending">Re-analysis requested</div>
             <!-- the server refuses every action on an instance that is no longer configured -->
@@ -71,10 +75,11 @@ import InternalDtrackAssignDialog from './InternalDtrackAssignDialog.vue'
 import InternalDtrackLicensePolicy from './InternalDtrackLicensePolicy.vue'
 import {
     ASSIGN_INTERNAL_DTRACK_INSTANCE, DEPENDENCY_TRACK_ASSIGNMENT_QUERY, INTERNAL_DTRACK_INSTANCES_QUERY,
-    INTERNAL_DTRACK_UNASSIGNED_QUERY, QUARANTINE_INSTRUCTION, REQUEST_INTERNAL_DTRACK_ACTION, REQUEST_INTERNAL_DTRACK_REANALYSIS,
-    RESET_WARNING, SET_INTERNAL_DTRACK_INSTANCE_SHARING, UNASSIGN_INTERNAL_DTRACK_ORGANIZATION, failureReasonText, findingText,
-    isInstanceSettling, isReanalysisPending, type DependencyTrackInstance, type InternalDtrackInstance,
-    type InternalDtrackOrganization, type InternalDtrackRequestedAction, type InternalDtrackSharing
+    INTERNAL_DTRACK_SCAN_ALERTS_QUERY, INTERNAL_DTRACK_UNASSIGNED_QUERY, QUARANTINE_INSTRUCTION, REQUEST_INTERNAL_DTRACK_ACTION,
+    REQUEST_INTERNAL_DTRACK_REANALYSIS, RESET_WARNING, SCAN_ALERTS_LOAD_ERROR, SET_INTERNAL_DTRACK_INSTANCE_SHARING,
+    UNASSIGN_INTERNAL_DTRACK_ORGANIZATION, failureReasonText, findingText, isInstanceSettling, isReanalysisPending, scanAlertText,
+    type DependencyTrackInstance, type InternalDtrackInstance, type InternalDtrackOrganization, type InternalDtrackRequestedAction,
+    type InternalDtrackScanProfileAlert, type InternalDtrackSharing
 } from '@/utils/internalDtrack'
 import {
     AUTOMATIC_NOTE, CHANGED_MEANWHILE, INSTANCES_HINT, MORE_THAN_ONE, USED_BY_ANOTHER, assignText, instanceOf, notUsingNote,
@@ -86,6 +91,9 @@ const POLL_MS = 10_000
 
 const instances: Ref<InternalDtrackInstance[]> = ref([])
 const loadError = ref('')
+/** what is wrong with the scanning, by the name of the instance */
+const alerts: Ref<Record<string, InternalDtrackScanProfileAlert[]>> = ref({})
+const alertsError = ref('')
 const busy = ref(false)
 /** null while it is not known */
 const unassigned: Ref<InternalDtrackOrganization[] | null> = ref(null)
@@ -96,6 +104,7 @@ const assignError = ref('')
 const reading = ref(false)
 let dialogs = 0
 let newestRead = 0
+let newestAlertsRead = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 let unmounted = false
 
@@ -112,7 +121,29 @@ async function load () {
         console.error(err)
         loadError.value = 'Could not load the state of the internal Dependency-Track.'
     }
-    if (instances.value.length) await loadUnassigned()
+    if (!instances.value.length) return
+    void loadAlerts()
+    await loadUnassigned()
+}
+
+/** Nothing waits for it. When it fails the last answer stays, with a line that says so; a backend without the alerts shows none. */
+async function loadAlerts () {
+    const read = ++newestAlertsRead
+    try {
+        const resp = await graphqlClient.query<{ internalDependencyTrackInstances: { name: string, scanProfileAlerts: InternalDtrackScanProfileAlert[] }[] }>({
+            query: INTERNAL_DTRACK_SCAN_ALERTS_QUERY,
+            fetchPolicy: 'no-cache'
+        })
+        const answer = Object.fromEntries(resp.data!.internalDependencyTrackInstances.map(i => [i.name, i.scanProfileAlerts]))
+        if (read !== newestAlertsRead) return
+        alerts.value = answer
+        alertsError.value = ''
+    } catch (err: any) {
+        if (read !== newestAlertsRead) return
+        const isUnknown = isSchemaDriftError(err)
+        alertsError.value = isUnknown ? '' : SCAN_ALERTS_LOAD_ERROR
+        if (!isUnknown) console.error(err)
+    }
 }
 
 /** Reads the list and answers what was read. An answer that a later read overtook is not shown. */

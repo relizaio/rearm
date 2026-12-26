@@ -174,6 +174,9 @@
                                             <n-icon v-if="orgInstance?.state === 'READY'" class="instance-icon" size="20" :title="REANALYZE_TITLE" data-testid="dtrack-reanalyze" @click="reanalyzeDtrack"><ZoomCheck /></n-icon>
                                         </div>
                                     </div>
+                                    <!-- below the row, which is too narrow for them -->
+                                    <n-alert v-for="a in scanAlerts" :key="a.kind" class="dtrack-scan-alert" type="warning" :show-icon="false" :data-testid="'dtrack-scan-alert-' + a.kind">{{ a.text }}</n-alert>
+                                    <div v-if="scanAlertsError" class="instance-disabled-reason" data-testid="dtrack-scan-alerts-load-error">{{ scanAlertsError }}</div>
                                     <button class="add-another" @click="openAddForCard(card)" data-testid="dtrack-use-external">
                                         <n-icon size="14"><CirclePlus /></n-icon>
                                         <span>Use an external Dependency-Track instead</span>
@@ -920,10 +923,11 @@ import Swal from 'sweetalert2'
 import graphqlClient from '../utils/graphql'
 import commonFunctions from '../utils/commonFunctions'
 import { extractError, isConflictError, webhookAuthOptions } from '../utils/notificationsCommon'
-import { loadWithSchemaDriftFallback } from '../utils/graphqlDriftFallback'
+import { isSchemaDriftError, loadWithSchemaDriftFallback } from '../utils/graphqlDriftFallback'
 import {
-    DEPENDENCY_TRACK_INSTANCE_QUERY, DEPENDENCY_TRACK_STATUS_QUERY, REANALYZE_TITLE, REQUEST_DEPENDENCY_TRACK_REANALYSIS,
-    deleteDtrackText, orgInstanceStateText, type DependencyTrackInstance, type DependencyTrackStatus
+    DEPENDENCY_TRACK_INSTANCE_QUERY, DEPENDENCY_TRACK_SCAN_ALERT_KINDS_QUERY, DEPENDENCY_TRACK_STATUS_QUERY, REANALYZE_TITLE,
+    REQUEST_DEPENDENCY_TRACK_REANALYSIS, SCAN_ALERTS_LOAD_ERROR, deleteDtrackText, orgInstanceStateText, orgScanAlerts,
+    type DependencyTrackInstance, type DependencyTrackStatus, type InternalDtrackScanProfileAlertKind
 } from '../utils/internalDtrack'
 import { DEPENDENCY_TRACK_LICENSE_POLICY_QUERY, policySummary, syncStateText, type LicensePolicy } from '../utils/licensePolicy'
 import LicensePolicyView from './LicensePolicyView.vue'
@@ -2484,6 +2488,7 @@ async function loadConfiguredIntegrations(useCache: boolean) {
     const cachePolicy: FetchPolicy = useCache ? 'cache-first' : 'network-only'
     await loadDtrackStatus()
     void loadOrgInstance()
+    void loadScanAlerts()
     void loadLicensePolicy()
     try {
         const resp = await graphqlClient.query({
@@ -2541,6 +2546,31 @@ async function loadOrgInstance(): Promise<DependencyTrackInstance | undefined> {
         return resp.data?.dependencyTrackInstance
     } catch (err) {
         console.error(err)
+    }
+}
+
+// What is wrong now with the scanning of that instance, for the organization's administrators. A backend that does not have
+// it yet refuses the query, and the card then says nothing; any other failure must not look like an instance without problems.
+const scanAlerts: Ref<ReturnType<typeof orgScanAlerts>> = ref([])
+const scanAlertsError = ref('')
+
+async function loadScanAlerts() {
+    scanAlerts.value = []
+    scanAlertsError.value = ''
+    if (!isOrgAdmin.value || dtrackStatus.value?.mode !== 'INTERNAL') return
+    const org = orguuid.value
+    try {
+        const resp = await graphqlClient.query<{ dependencyTrackScanProfileAlertKinds: InternalDtrackScanProfileAlertKind[] }>({
+            query: DEPENDENCY_TRACK_SCAN_ALERT_KINDS_QUERY,
+            variables: { org },
+            fetchPolicy: 'no-cache'
+        })
+        const answer = orgScanAlerts(resp.data!.dependencyTrackScanProfileAlertKinds)
+        if (org === orguuid.value) scanAlerts.value = answer
+    } catch (err: any) {
+        if (org !== orguuid.value || isSchemaDriftError(err)) return
+        console.error(err)
+        scanAlertsError.value = SCAN_ALERTS_LOAD_ERROR
     }
 }
 
@@ -2904,6 +2934,7 @@ watch(() => props.orguuid, async () => {
 .instance-icon.icon-spin { cursor: default; animation: spin 1s linear infinite; }
 
 /* ---- + Add another ------------------------------------------------------ */
+.dtrack-scan-alert { margin-top: 8px; }
 .add-another {
     margin-top: 10px;
     width: 100%;

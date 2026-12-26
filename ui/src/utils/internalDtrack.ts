@@ -159,6 +159,42 @@ export const INTERNAL_DTRACK_INSTANCES_QUERY = gql`
         internalDependencyTrackInstances { ${INSTANCE_FIELDS} }
     }`
 
+export type InternalDtrackScanProfileAlertKind = 'SETTINGS_INVALID' | 'GITHUB_TOKEN_MISSING' | 'TRIVY_TOKEN_REFUSED'
+    | 'TRIVY_UNREACHABLE' | 'TRIVY_UNEXPECTED_RESPONSE' | 'PASS_FAILING' | 'DOWNLOAD_FAILED' | 'DOWNLOAD_LATE' | 'NEWER_VERSION'
+
+/** One thing that is wrong now with the scanning of an instance. The fields after kind are null where they do not apply. */
+export interface InternalDtrackScanProfileAlert {
+    kind: InternalDtrackScanProfileAlertKind
+    problem: string | null
+    step: string | null
+    error: string | null
+    httpStatus: number | null
+    source: string | null
+    /** point/name */
+    extension: string | null
+    configKey: string | null
+    /** the time budget is the reason then, and not error */
+    timeBudgetUsedUp: boolean | null
+    tokenSent: boolean | null
+}
+
+/**
+ * A query of its own, and scanProfileAlerts is not in INSTANCE_FIELDS: a backend that does not have the field yet would
+ * otherwise refuse the list of the instances and the actions on them.
+ */
+export const INTERNAL_DTRACK_SCAN_ALERTS_QUERY = gql`
+    query internalDtrackScanProfileAlerts {
+        internalDependencyTrackInstances {
+            name
+            scanProfileAlerts { kind problem step error httpStatus source extension configKey timeBudgetUsedUp tokenSent }
+        }
+    }`
+
+export const DEPENDENCY_TRACK_SCAN_ALERT_KINDS_QUERY = gql`
+    query dependencyTrackScanProfileAlertKinds($org: ID!) {
+        dependencyTrackScanProfileAlertKinds(org: $org)
+    }`
+
 export const REQUEST_INTERNAL_DTRACK_ACTION = gql`
     mutation requestInternalDtrackAction($name: String!, $action: InternalDtrackRequestedAction!) {
         requestInternalDtrackAction(name: $name, action: $action) { ${INSTANCE_FIELDS} }
@@ -227,6 +263,122 @@ export function failureReasonText (reason: string | null): string {
 
 export function findingText (finding: string): string {
     return FINDING_TEXT[finding] ?? finding
+}
+
+export const SCAN_ALERTS_LOAD_ERROR = 'Could not load the alerts.'
+
+const CORRECT_AND_RESTART = 'Correct it and restart the backend.'
+const RESTART_IF_THERE = 'If it is there now, restart the backend.'
+const TOKEN_RULE = 'is too long, or has a space or a character that is not printable ASCII'
+const TRIVY_LEFT_AS_IS = 'The instance keeps the Trivy configuration it had (none, if it had none); an instance set up or rebuilt '
+    + 'meanwhile has no Trivy. ReARM does not check meanwhile whether that Trivy server answers; findings from Trivy may be '
+    + 'missing for components analyzed meanwhile.'
+
+const SETTING_PROBLEM: Record<string, { words: string, toDo: string, isTrivy: boolean }> = {
+    TRIVY_SECRET_UNREADABLE: { words: 'the Secret named for Trivy was not there, or had no URL, when the backend started',
+        toDo: RESTART_IF_THERE, isTrivy: true },
+    TRIVY_TOKEN_WITHOUT_URL: { words: 'a Trivy token is configured without a Trivy URL', toDo: CORRECT_AND_RESTART, isTrivy: true },
+    TRIVY_URL_INVALID: { words: 'the Trivy URL is not an http or https URL with a host and without a user name, a query or a fragment',
+        toDo: CORRECT_AND_RESTART, isTrivy: true },
+    TRIVY_TOKEN_INVALID: { words: `the Trivy token ${TOKEN_RULE}`, toDo: CORRECT_AND_RESTART, isTrivy: true },
+    GITHUB_SECRET_UNREADABLE: { words: 'the Secret named for the GitHub token was not there, or had no token, when the backend started',
+        toDo: RESTART_IF_THERE, isTrivy: false },
+    GITHUB_TOKEN_INVALID: { words: `the GitHub token ${TOKEN_RULE}`, toDo: CORRECT_AND_RESTART, isTrivy: false }
+}
+
+const STEP_TEXT: Record<string, string> = {
+    SECRET: 'storing a token in Dependency-Track',
+    EXTENSION_LIST: 'reading the list of extensions',
+    CONFIG_SCHEMA: 'reading what an extension can be configured with',
+    CONFIG_READ: 'reading the configuration of an extension',
+    CONFIG_WRITE: 'writing the configuration of an extension',
+    SECRET_REMOVAL: 'removing a token that is not configured',
+    MIRROR_READ: 'reading the state of a vulnerability data download',
+    MIRROR_START: 'starting a vulnerability data download'
+}
+
+const ERROR_TEXT: Record<string, string> = {
+    UNREACHABLE: 'no answer from the instance',
+    UNSUPPORTED_VERSION: 'the version of the instance is not supported',
+    UNEXPECTED_RESPONSE: 'unexpected answer from the instance'
+}
+
+const SOURCE_NAME: Record<string, string> = { nvd: 'NVD', osv: 'OSV', github: 'GitHub' }
+
+function settingsInvalidText (problem: string | null): string {
+    const known = problem ? SETTING_PROBLEM[problem] : undefined
+    const words = known?.words ?? problem
+    return `A deployment setting of the internal Dependency-Track is not in effect${words ? ': ' + words : ''}. `
+        + (known?.toDo ?? CORRECT_AND_RESTART) + (known?.isTrivy ? ' ' + TRIVY_LEFT_AS_IS : '')
+}
+
+function passFailingText (a: InternalDtrackScanProfileAlert): string {
+    const details = [
+        a.step && (STEP_TEXT[a.step] ?? a.step),
+        a.timeBudgetUsedUp ? 'the instance answered too slowly' : a.error && (ERROR_TEXT[a.error] ?? a.error),
+        a.httpStatus != null && `HTTP ${a.httpStatus}`,
+        a.extension && `extension ${a.extension}`,
+        a.configKey && `configuration key ${a.configKey}`
+    ].filter(Boolean).join(', ')
+    return `The scanning configuration cannot be applied or checked${details ? ': ' + details : ''}. Details are in the backend log.`
+}
+
+function downloadFailedText (source: string | null): string {
+    const from = source ? ` from ${SOURCE_NAME[source] ?? source}` : ''
+    return `The last download of vulnerability data${from} failed. Dependency-Track tries again daily. Until a download succeeds, `
+        + `vulnerability data${from} is missing or out of date.${source === 'github' ? ' Check the GitHub token.' : ''}`
+}
+
+/** What is wrong and what to do about it, for a global administrator. A kind this build has no text for is shown by its name. */
+export function scanAlertText (a: InternalDtrackScanProfileAlert): string {
+    switch (a.kind) {
+    case 'SETTINGS_INVALID': return settingsInvalidText(a.problem)
+    case 'GITHUB_TOKEN_MISSING':
+        return 'No GitHub token is configured: GitHub advisories are read through OSV only, which misses some.'
+    case 'TRIVY_TOKEN_REFUSED':
+        return a.tokenSent
+            ? 'The Trivy server refuses the configured token: analyses run without Trivy until the server accepts it. If the token is '
+                + 'wrong, correct it and restart the backend.'
+            : 'The Trivy server refuses the request, and no token arrived from the deployment configuration: analyses run without '
+                + 'Trivy. Check the Secret and its token key, then restart the backend.'
+    case 'TRIVY_UNREACHABLE': return 'The backend cannot reach the configured Trivy server.'
+    case 'TRIVY_UNEXPECTED_RESPONSE':
+        return `The configured Trivy URL does not answer like a Trivy server${a.httpStatus != null ? ` (HTTP ${a.httpStatus})` : ''}.`
+    case 'PASS_FAILING': return passFailingText(a)
+    case 'DOWNLOAD_FAILED': return downloadFailedText(a.source)
+    case 'DOWNLOAD_LATE':
+        return 'Vulnerability data is not complete two hours after the configuration was applied. Findings can be incomplete; known '
+            + 'findings are kept meanwhile.'
+    case 'NEWER_VERSION': return 'The instance was configured by a newer ReARM version; this version does not check it.'
+    default: return a.kind
+    }
+}
+
+const CONTACT = ' Contact the administrator of this ReARM installation.'
+const ORG_TRIVY_TEXT = 'The Trivy server does not pass ReARM\'s check; findings from Trivy may be missing.' + CONTACT
+const ORG_DOWNLOAD_TEXT = 'Vulnerability data is missing or out of date; findings can be incomplete.' + CONTACT
+
+/** For an administrator of an organization. NEWER_VERSION is not here: nothing is wrong with the configuration then. */
+const ORG_SCAN_ALERT_TEXT: Partial<Record<InternalDtrackScanProfileAlertKind, string>> = {
+    SETTINGS_INVALID: 'A part of the scanning configuration of your Dependency-Track instance is not in effect; some findings may be '
+        + 'missing.' + CONTACT,
+    GITHUB_TOKEN_MISSING: 'GitHub advisories are read in part only.' + CONTACT,
+    TRIVY_TOKEN_REFUSED: ORG_TRIVY_TEXT,
+    TRIVY_UNREACHABLE: ORG_TRIVY_TEXT,
+    TRIVY_UNEXPECTED_RESPONSE: ORG_TRIVY_TEXT,
+    PASS_FAILING: 'ReARM cannot check or apply the scanning configuration of your Dependency-Track instance at the moment.' + CONTACT,
+    DOWNLOAD_FAILED: ORG_DOWNLOAD_TEXT,
+    DOWNLOAD_LATE: ORG_DOWNLOAD_TEXT
+}
+
+/** What the administrators of an organization read: each sentence once, under the first kind that has it. */
+export function orgScanAlerts (kinds: InternalDtrackScanProfileAlertKind[]): { kind: InternalDtrackScanProfileAlertKind, text: string }[] {
+    const shown: { kind: InternalDtrackScanProfileAlertKind, text: string }[] = []
+    for (const kind of kinds) {
+        const text = ORG_SCAN_ALERT_TEXT[kind]
+        if (text && !shown.some(s => s.text === text)) shown.push({ kind, text })
+    }
+    return shown
 }
 
 export function isReanalysisPending (i: InternalDtrackInstance): boolean {

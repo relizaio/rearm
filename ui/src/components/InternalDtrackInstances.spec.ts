@@ -2,9 +2,11 @@
 //
 // System Settings, Internal Dependency-Track: hidden without an instance, what a quarantined or failing instance
 // says, which actions it offers, how long the page keeps
-// reading, and where the license policy stands.
+// reading, where the license policy stands, and what is wrong with the scanning of an instance.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { print } from 'graphql'
+import * as internalDtrack from '@/utils/internalDtrack'
 
 const query = vi.fn()
 const mutate = vi.fn()
@@ -34,6 +36,8 @@ const NO_SUCH_FIELD = Object.assign(new Error('Validation error (FieldUndefined@
     + '\'internalDtrackLicensePolicy\' in type \'Query\' is undefined'), { errors: [{ message: 'Validation error', extensions: { classification: 'ValidationError' } }] })
 
 let served: any
+/** what the query of the alerts answers: by the name of the instance, or a function that throws */
+let serveAlerts: () => any
 let servePolicy: () => any
 const mounted: VueWrapper[] = []
 async function mountSection (instances: any) {
@@ -50,10 +54,15 @@ const sent = () => mutate.mock.calls.map(c => [c[0].mutation.definitions[0].name
 beforeEach(() => {
     vi.useFakeTimers()
     servePolicy = () => { throw NO_SUCH_FIELD }
+    serveAlerts = () => ({})
     query.mockImplementation(async (o: any) => {
         if (o.query.definitions[0].name.value === 'internalDependencyTrackInstances') {
             if (served instanceof Error) throw served
             return { data: { internalDependencyTrackInstances: served } }
+        }
+        if (o.query.definitions[0].name.value === 'internalDtrackScanProfileAlerts') {
+            const alerts = await serveAlerts()
+            return { data: { internalDependencyTrackInstances: served.map((i: any) => ({ name: i.name, scanProfileAlerts: alerts[i.name] ?? [] })) } }
         }
         if (o.query.definitions[0].name.value === 'internalDtrackLicensePolicy') return servePolicy()
         return { data: { getSystemInfoIsSet: {}, license: null } }
@@ -222,7 +231,7 @@ describe('the license policy of an instance', () => {
         expect(console.error).not.toHaveBeenCalled()
         expect(fire).not.toHaveBeenCalled()
         await vi.advanceTimersByTimeAsync(60_000)
-        expect(query).toHaveBeenCalledTimes(3)
+        expect(query).toHaveBeenCalledTimes(4)
     })
 
     it('is asked for by name and shown for each configured instance only', async () => {
@@ -264,5 +273,119 @@ describe('the license policy of an instance', () => {
         await byId(w, 'reanalyze').trigger('click')
         await flushPromises()
         expect(byId(w, 'license-policy-summary').text()).toBe('License policy: 0 denied, 0 allowed.')
+    })
+})
+
+describe('what is wrong with the scanning of an instance', () => {
+    const alert = (kind: string, more = {}) => ({ kind, problem: null, step: null, error: null, httpStatus: null, source: null,
+        extension: null, configKey: null, timeBudgetUsedUp: null, tokenSent: null, ...more })
+    const NO_FIELD = Object.assign(new Error('Validation error (FieldUndefined@[internalDependencyTrackInstances/scanProfileAlerts]) : Field '
+        + '\'scanProfileAlerts\' in type \'InternalDtrackInstance\' is undefined'), { errors: [{ message: 'Validation error', extensions: { classification: 'ValidationError' } }] })
+    const LOAD_ERROR = 'scan-profile-alerts-load-error'
+    const shown = (w: any) => w.findAll('[data-testid^="scan-profile-alert-"]').map((a: any) => a.attributes('data-testid'))
+    const alertReads = () => query.mock.calls.map(c => c[0]).filter(o => o.query.definitions[0].name.value === 'internalDtrackScanProfileAlerts')
+
+    it('stands under the instance it belongs to, one element for each; nothing is there for one without', async () => {
+        serveAlerts = () => ({ default: [alert('TRIVY_UNREACHABLE'), alert('DOWNLOAD_FAILED', { source: 'nvd' })], third: [
+            alert('DOWNLOAD_FAILED', { source: 'nvd' }), alert('DOWNLOAD_FAILED', { source: 'osv' })] })
+        const w = await mountSection([READY, { ...READY, name: 'second' }, { ...READY, name: 'third' }])
+        expect(shown(byId(w, 'internal-dtrack-default'))).toEqual(['scan-profile-alert-TRIVY_UNREACHABLE', 'scan-profile-alert-DOWNLOAD_FAILED'])
+        expect(byId(w, 'scan-profile-alert-TRIVY_UNREACHABLE').text()).toBe('The backend cannot reach the configured Trivy server.')
+        expect(shown(byId(w, 'internal-dtrack-second'))).toEqual([])
+        expect(byId(w, 'internal-dtrack-second').find('.n-alert').exists()).toBe(false)
+        const downloads = byId(w, 'internal-dtrack-third').findAll('.n-alert').map(a => a.text())
+        expect(downloads).toHaveLength(2)
+        expect(downloads[0]).toContain('from NVD')
+        expect(downloads[1]).toContain('from OSV')
+        expect(byId(w, LOAD_ERROR).exists()).toBe(false)
+    })
+
+    it('is read by a query of its own, past the cache; the list and the actions do not ask for it', async () => {
+        await mountSection([READY])
+        expect(alertReads()).toHaveLength(1)
+        const root = alertReads()[0].query.definitions[0].selectionSet.selections[0]
+        expect(root.name.value).toBe('internalDependencyTrackInstances')
+        expect(root.selectionSet.selections.map((s: any) => s.name.value)).toEqual(['name', 'scanProfileAlerts'])
+        expect(alertReads()[0].fetchPolicy).toBe('no-cache')
+        for (const document of [internalDtrack.INTERNAL_DTRACK_INSTANCES_QUERY, internalDtrack.REQUEST_INTERNAL_DTRACK_ACTION,
+            internalDtrack.REQUEST_INTERNAL_DTRACK_REANALYSIS]) expect(print(document)).not.toContain('scanProfileAlerts')
+    })
+
+    it.each([
+        ['a backend that does not have the field', NO_FIELD, false],
+        ['a network error', new Error('Failed to fetch'), true],
+        ['a server error', new Error('Internal server error (ref 3f9a1c2e)'), true]
+    ])('%s: the list and its buttons work as before', async (_name, failure, says) => {
+        serveAlerts = () => { throw failure }
+        fire.mockResolvedValue({ isConfirmed: true })
+        const w = await mountSection([{ ...READY, lastError: 'UNREACHABLE' }])
+        expect(shown(byId(w, 'internal-dtrack-default'))).toEqual([])
+        expect(byId(w, LOAD_ERROR).exists()).toBe(says)
+        if (says) expect(byId(w, LOAD_ERROR).text()).toBe('Could not load the alerts.')
+        expect(byId(w, 'internal-dtrack-load-error').exists()).toBe(false)
+        expect(console.error).toHaveBeenCalledTimes(says ? 1 : 0)
+        for (const id of ['retry', 'reanalyze', 'reset']) {
+            await byId(w, id).trigger('click')
+            await flushPromises()
+        }
+        expect(sent()).toEqual([['requestInternalDtrackAction', { name: 'default', action: 'RETRY' }],
+            ['requestInternalDtrackReanalysis', { name: 'default' }], ['requestInternalDtrackAction', { name: 'default', action: 'RESET' }]])
+        expect(alertReads()).toHaveLength(4)
+    })
+
+    it('does not hold up the buttons while it is read', async () => {
+        serveAlerts = () => new Promise(() => undefined)
+        const w = await mountSection([READY])
+        await byId(w, 'reanalyze').trigger('click')
+        await flushPromises()
+        expect(sent()).toHaveLength(1)
+        expect(byId(w, 'reanalyze').attributes('disabled')).toBeUndefined()
+    })
+
+    it('is read again after an action and with the list, and never on a timer of its own', async () => {
+        serveAlerts = () => ({ default: [alert('PASS_FAILING')] })
+        const w = await mountSection([READY])
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(alertReads()).toHaveLength(1)
+        serveAlerts = () => ({})
+        served = [{ ...READY, state: 'PENDING' }]
+        await byId(w, 'reanalyze').trigger('click')
+        await flushPromises()
+        expect(alertReads()).toHaveLength(2)
+        expect(shown(w)).toEqual([])
+        await vi.advanceTimersByTimeAsync(10_000)
+        expect(alertReads()).toHaveLength(3)
+    })
+
+    it('a later read that fails keeps the last answer and says so, until one succeeds or the backend does not know the field', async () => {
+        serveAlerts = () => ({ default: [alert('DOWNLOAD_LATE')] })
+        const w = await mountSection([{ ...READY, state: 'PENDING' }])
+        for (const next of [() => ({ default: [alert('DOWNLOAD_LATE')] }), () => { throw NO_FIELD }]) {
+            serveAlerts = () => { throw new Error('Failed to fetch') }
+            await vi.advanceTimersByTimeAsync(10_000)
+            expect(byId(w, LOAD_ERROR).exists()).toBe(true)
+            expect(shown(byId(w, 'internal-dtrack-default'))).toEqual(['scan-profile-alert-DOWNLOAD_LATE'])
+            serveAlerts = next
+            await vi.advanceTimersByTimeAsync(10_000)
+            expect(byId(w, LOAD_ERROR).exists()).toBe(false)
+        }
+    })
+
+    it('an answer that a later read overtook is not shown', async () => {
+        const answers: ((v: any) => void)[] = []
+        serveAlerts = () => new Promise(r => answers.push(r))
+        const w = await mountSection([READY])
+        await byId(w, 'reanalyze').trigger('click')
+        await flushPromises()
+        answers[1]({})
+        await flushPromises()
+        answers[0]({ default: [alert('DOWNLOAD_LATE')] })
+        await flushPromises()
+        expect(shown(w)).toEqual([])
+    })
+
+    it('is not asked for without an instance', async () => {
+        await mountSection([])
+        expect(alertReads()).toEqual([])
     })
 })
