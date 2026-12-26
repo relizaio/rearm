@@ -35,7 +35,7 @@ Without it, Dependency-Track 5 reports GitHub and OSV advisories without their C
 
 ## ReARM Part
 1. In ReARM, open Organization Settings from the menu on the left.
-2. In the Integrations section, click on "Add Dependency-Track Integration" button.
+2. In the Integrations section, click `Add` on the Dependency-Track card. If the organization uses an internal instance, click `Use an external Dependency-Track instead`.
 3. Enter your Dependency-Track API Server URI. This is the only address ReARM connects to; depending on your Dependency-Track installation, it may differ from the address you open in the browser.
 4. The Dependency-Track Frontend URI is optional and can stay empty: ReARM does not use it. Artifacts scanned by earlier versions of ReARM can still show links to the Dependency-Track user interface; those links keep the address they were stored with.
 5. Enter your API Key established in the Dependency-Track part above.
@@ -90,9 +90,10 @@ An organization uses an internal instance if it is assigned to that instance and
 - **An installation with one organization** needs no assignment by hand: ReARM assigns the instance named `default` to it, and System Settings shows `(assigned automatically: the only organization)`. ReARM decides this once, as soon as the instance is configured and an organization is in use. If several organizations are in use at that moment, it assigns none. It does not assign organizations that are created later. The built-in organization `User Organization` counts as in use only when it has a user or a component.
 - **Exclusive or shared.** An instance is `Exclusive` at first: one organization can use it. A global administrator can set it to `Shared`, and several organizations can then use it. See [Sharing an instance](#sharing-an-instance).
 - **An organization without an instance** is not scanned, unless it has an external Dependency-Track. Its administrators see a warning in ReARM, and System Settings lists it as not scanned. A global administrator can assign it an instance, or an organization administrator can connect an [external Dependency-Track](#using-an-external-dependency-track-instead).
+- **ReARM Community Edition** has one organization, `User Organization`. It gets the instance `default` by itself once it has a user or a component. `Assign organization` lists no organization there, so do not set the instance to shared before it is assigned, and do not remove the assignment: it cannot be given back in System Settings.
 
 ::: tip Where people can register themselves
-On an installation where people can register themselves, set the instance named `default` to shared, or assign it, before you open the registration. Otherwise the first organization created gets it. Leaving the instance exclusive does not prevent that.
+On an installation with several organizations where people can register themselves, set the instance named `default` to shared, or assign it, before you open the registration. Otherwise the first organization created gets it. Leaving the instance exclusive does not prevent that. Once you have set it to shared, ReARM assigns no organization by itself: assign each one, your own included, with `Assign organization`.
 :::
 
 Instances are created in the deployment configuration (the Helm values or the Compose overlay), not in ReARM; the [chart README](https://github.com/relizaio/rearm/tree/main/deploy/helm/rearm-helm#internal-dependency-track) describes the list of instances. One more instance is one more Dependency-Track API server (about 2 GB of memory and 4 cores) with its own database (4 GB or more) and its own copy of the vulnerability data. If an instance is taken out of the deployment configuration, its organizations are not scanned by an internal Dependency-Track until they are assigned to another one.
@@ -144,7 +145,7 @@ Projects of an organization can remain in the instance it left. ReARM never show
 :::
 
 ### Sharing an instance
-`Set to shared` lets several organizations use the instance. They then share:
+`Set to shared` lets several organizations use the instance. If an organization is assigned already, its license policy becomes the common one. They then share:
 
 - **its capacity;**
 - **one license policy.** The administrators of every organization on the instance can change it, and each change applies to all of them. Members of every organization on the instance are allowed to read it;
@@ -248,7 +249,7 @@ An organization administrator clicks `Use an external Dependency-Track instead` 
 **Deleting the external integration.** What follows depends on the assignment, and ReARM says it before it deletes the integration:
 
 - **The organization is assigned to an internal instance.** It uses that instance from then on, as soon as the instance is ready, and its SBOM data is uploaded there. Findings the external instance reported can disappear from the organization's releases, because the internal instance does not find everything: see [What it finds, and what it misses](#what-it-finds-and-what-it-misses).
-- **It is not assigned to one.** Scanning stops until a global administrator assigns an instance or an external Dependency-Track is connected again.
+- **It is not assigned to one.** Scanning stops until a global administrator assigns an instance or an external Dependency-Track is connected again. Findings already stored stay and are no longer updated.
 
 Projects on the external Dependency-Track are not removed in either case.
 
