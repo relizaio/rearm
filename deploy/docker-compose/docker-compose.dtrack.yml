@@ -24,6 +24,7 @@ services:
      - RELIZAPROP_INTERNAL_DTRACK_INSTANCES=default=http://dtrack-apiserver:8080
      - RELIZAPROP_INTERNAL_DTRACK_TRIVY_URL=${DTRACK_TRIVY_URL:-}
      - RELIZAPROP_INTERNAL_DTRACK_TRIVY_TOKEN=${DTRACK_TRIVY_TOKEN:-}
+     - RELIZAPROP_INTERNAL_DTRACK_GITHUB_TOKEN=${DTRACK_GITHUB_TOKEN:-}
     # A service that names any network leaves the implicit default one, so
     # default is listed.
     networks: [default, dtrack-api]
