@@ -16,6 +16,7 @@ import { orderBranchReleases } from '@/utils/branchReleaseOrder'
 import VcsReposOfOrg from './components/VcsReposOfOrg.vue'
 import { namespaceOrDefault } from '@/utils/blankNamespace'
 import { dependencyInputs } from '@/utils/autoIntegrateInclusion'
+import { toPatternInput } from '@/utils/propertyPatterns'
 
 // Browser memory of the view choice; sibling of relizaOrgUuid / relizaPerspectiveUuid.
 const VIEW_STORAGE_KEY = 'relizaView'
@@ -1286,15 +1287,7 @@ const storeObject : any = {
             const dependencies = dependencyInputs(brProps.dependencies)
             let dependencyPatterns = []
             if (brProps.dependencyPatterns && brProps.dependencyPatterns.length) {
-                dependencyPatterns = brProps.dependencyPatterns.map((p: any) => {
-                    return {
-                        uuid: p.uuid,
-                        pattern: p.pattern,
-                        targetBranchName: p.targetBranchName,
-                        defaultStatus: p.defaultStatus,
-                        fallbackToBase: p.fallbackToBase
-                    }
-                })
+                dependencyPatterns = brProps.dependencyPatterns.map(toPatternInput)
             }
             const branchUpdObject = {
                 uuid: brProps.uuid,

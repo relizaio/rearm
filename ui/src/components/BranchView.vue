@@ -224,13 +224,28 @@
                                 <QuestionMark />
                             </n-icon>
                         </template>
-                        Java regex patterns to automatically match components as dependencies. E.g., ^myapp-.* matches all components starting with "myapp-"
+                        Name patterns use Java regex on the component name to automatically match components as dependencies. E.g., ^myapp-.* matches all components starting with "myapp-". Property patterns match the properties of a component's repository exactly.
                     </n-tooltip>
                     <n-icon v-if="isWritable" class="clickable"
-                        @click="addDependencyPattern" title="Add Dependency Pattern" size="20" style="margin-left: 4px; vertical-align: middle;">
+                        @click="addDependencyPattern" title="Add Name Pattern" size="20" style="margin-left: 4px; vertical-align: middle;">
                         <CirclePlus />
                     </n-icon>
+                    <n-icon v-if="isWritable && propertyKeysAllowed" class="clickable" data-testid="add-property-pattern"
+                        @click="openPropertyPatternDrawer(null)" title="Add Property Pattern" size="20" style="margin-left: 4px; vertical-align: middle;">
+                        <Tags />
+                    </n-icon>
                 </p>
+                <PropertyPatternDrawer
+                    :show="showPropertyPatternDrawer"
+                    :pattern="propertyPatternDrawerPattern"
+                    :stored-patterns="branchData.dependencyPatterns || []"
+                    :keys="propertyKeys"
+                    :conditions-editable="propertyPatternDrawerEditable"
+                    :org-uuid="orguuid"
+                    :confirm-fn="confirmMatchCount"
+                    @apply="applyPropertyPattern"
+                    @close="showPropertyPatternDrawer = false"
+                />
 
                 <div v-if="modifiedBranch.dependencyPatterns && modifiedBranch.dependencyPatterns.length">
                     <n-data-table :data="modifiedBranch.dependencyPatterns" :columns="patternTableFields" :row-key="(row: any) => row.uuid" />
@@ -477,12 +492,15 @@ import FeatureSetParticipation from './FeatureSetParticipation.vue'
 import ReleaseReferencesPanel from './ReleaseReferencesPanel.vue'
 import { isDocumentRelease } from '@/utils/releaseReferences'
 import AutoIntegratePreviewPanel from './AutoIntegratePreviewPanel.vue'
+import PropertyPatternDrawer from './PropertyPatternDrawer.vue'
+import { AUTO_INTEGRATE_PROMPT, autoIntegratePromptNeeded, firstPatternError, isPropertyPattern, matchedByText, newPropertyPatternDraft, summaryText } from '@/utils/propertyPatterns'
+import { REPOSITORY_PROPERTY_KEYS_QUERY } from '@/utils/propertyPatternQueries'
 import commonFunctions from '../utils/commonFunctions'
 import { componentPageWritable } from '@/utils/componentWrite'
 import gql from 'graphql-tag'
 import graphqlClient from '../utils/graphql'
 import graphqlQueries from '../utils/graphqlQueries'
-import { Edit, Eye, X, QuestionMark, CirclePlus, Tool, ArrowForward, LayoutColumns, Filter, Copy, Trash, Check, TrendingUp, Package, Refresh, Lock, LockOpen, ListSearch, Link } from '@vicons/tabler'
+import { Edit, Eye, X, QuestionMark, CirclePlus, Tool, ArrowForward, LayoutColumns, Filter, Copy, Trash, Check, TrendingUp, Package, Refresh, Lock, LockOpen, ListSearch, Link, Tags } from '@vicons/tabler'
 import constants from '@/utils/constants'
 import { ReleaseVulnerabilityService } from '@/utils/releaseVulnerabilityService'
 import VulnerabilityModal from '@/components/VulnerabilityModal.vue'
@@ -801,6 +819,7 @@ const openBranchSettings = function() {
     if (branchData.value?.componentDetails?.type === 'PRODUCT' && isWritable.value && branchData.value?.autoIntegrate === 'ENABLED') {
         autoIntegratePreview.probeOnOpen(graphqlClient).catch((e: any) => console.warn('auto-integrate preview probe failed', e))
     }
+    loadPropertyKeys()
     
     // Update URL without triggering Vue Router navigation
     const newQuery = new URLSearchParams(window.location.search)
@@ -941,21 +960,11 @@ async function saveModifiedBranch () {
             cancelEdit()
         }
         
-        // Validate dependency patterns before saving
-        if (modifiedBranch.value.dependencyPatterns) {
-            for (const pattern of modifiedBranch.value.dependencyPatterns) {
-                // Check if pattern is empty or whitespace-only
-                if (!pattern.pattern || pattern.pattern.trim() === '') {
-                    notify('error', 'Invalid Pattern', 'Pattern cannot be empty')
-                    return
-                }
-                try {
-                    new RegExp(pattern.pattern)
-                } catch (e: any) {
-                    notify('error', 'Invalid Pattern', `Invalid regex pattern: ${pattern.pattern} - ${e.message}`)
-                    return
-                }
-            }
+        // Validate dependency patterns before saving: name patterns always, property patterns only when new or changed
+        const patternError = firstPatternError(modifiedBranch.value.dependencyPatterns || [], branchData.value.dependencyPatterns || [])
+        if (patternError) {
+            notify('error', 'Invalid Pattern', patternError)
+            return
         }
         
         // Handle custom version schema
@@ -972,6 +981,8 @@ async function saveModifiedBranch () {
         
         // Track if branch type was changed to BASE
         const wasChangedToBase = modifiedBranch.value.type === 'BASE' && branchData.value.type !== 'BASE'
+        // The stored patterns before this save, to offer an auto-integrate run when they change
+        const patternsBefore = commonFunctions.deepCopy(branchData.value.dependencyPatterns || [])
         
         const storeResp = await store.dispatch('updateBranch', modifiedBranch.value)
         modifiedBranch.value = commonFunctions.deepCopy(storeResp)
@@ -989,8 +1000,26 @@ async function saveModifiedBranch () {
         if (wasChangedToBase && branchData.value.component) {
             await store.dispatch('fetchBranches', { componentId: branchData.value.component, forceRefresh: true })
         }
+        if (autoIntegratePromptNeeded(patternsBefore, storeResp.dependencyPatterns || [], storeResp.autoIntegrate)) {
+            await promptAutoIntegrate()
+        }
     } catch (err) {
-        notify('error', 'Error Saving Branch', String(err))
+        notify('error', 'Error Saving Branch', commonFunctions.extractGraphQLErrorMessage(err))
+    }
+}
+
+// A newly matching component joins only at the next auto-integrate; the run stays an explicit click.
+async function promptAutoIntegrate () {
+    const answer = await Swal.fire({
+        titleText: 'Trigger auto-integrate?',
+        text: AUTO_INTEGRATE_PROMPT,
+        icon: 'question',
+        showCancelButton: true,
+        confirmButtonText: 'Trigger now',
+        cancelButtonText: 'Later'
+    })
+    if (answer.isConfirmed) {
+        await triggerAutoIntegrate()
     }
 }
 
@@ -1265,6 +1294,61 @@ const deleteDependencyPattern = function (uuid: string) {
     saveModifiedBranch()
 }
 
+// Property patterns: edited in the drawer only. The key list answers only for users who may read every component of
+// the organization, the same gate as adding or changing a property pattern, so its refusal hides the add action.
+const showPropertyPatternDrawer: Ref<boolean> = ref(false)
+const propertyPatternDrawerPattern: Ref<any> = ref(newPropertyPatternDraft())
+const propertyPatternDrawerEditable: Ref<boolean> = ref(true)
+const propertyKeys: Ref<any> = ref(null)
+const propertyKeysAllowed: Ref<boolean> = ref(false)
+let propertyKeysRequested = false
+
+async function loadPropertyKeys () {
+    if (propertyKeysRequested) return
+    if (branchData.value?.componentDetails?.type !== 'PRODUCT' || !isWritable.value) return
+    propertyKeysRequested = true
+    try {
+        const response = await graphqlClient.query({
+            query: REPOSITORY_PROPERTY_KEYS_QUERY,
+            variables: { orgUuid: orguuid },
+            fetchPolicy: 'no-cache'
+        })
+        propertyKeys.value = response.data.repositoryPropertyKeys
+        propertyKeysAllowed.value = !!response.data.repositoryPropertyKeys
+    } catch (e: any) {
+        // The expected answer for a user without org-wide read: not shown.
+        propertyKeys.value = null
+        propertyKeysAllowed.value = false
+    }
+}
+
+const openPropertyPatternDrawer = function (row: any) {
+    propertyPatternDrawerPattern.value = row ? commonFunctions.deepCopy(row) : newPropertyPatternDraft()
+    propertyPatternDrawerEditable.value = propertyKeysAllowed.value
+    showPropertyPatternDrawer.value = true
+}
+
+const applyPropertyPattern = function (pattern: any) {
+    const list = modifiedBranch.value.dependencyPatterns || []
+    const at = list.findIndex((p: any) => p.uuid === pattern.uuid)
+    if (at >= 0) {
+        list[at] = pattern
+    } else {
+        list.push(pattern)
+    }
+    modifiedBranch.value.dependencyPatterns = list
+    showPropertyPatternDrawer.value = false
+}
+
+const confirmMatchCount = function (text: string): Promise<boolean> {
+    return Swal.fire({
+        titleText: 'Many components match',
+        text: text,
+        icon: 'warning',
+        showCancelButton: true
+    }).then((r: any) => r.isConfirmed)
+}
+
 const isPatternNew = function (row: any): boolean {
     // Check if pattern exists in the original branchData (saved to backend)
     if (!branchData.value.dependencyPatterns) return true
@@ -1273,10 +1357,20 @@ const isPatternNew = function (row: any): boolean {
 
 const patternTableFields: DataTableColumns<any> = [
     {
+        title: 'Match by',
+        key: 'matchTarget',
+        width: 90,
+        render: (row: any) => h(NTag, { size: 'small', type: isPropertyPattern(row) ? 'info' : 'default' },
+            () => isPropertyPattern(row) ? 'Property' : 'Name')
+    },
+    {
         title: 'Pattern',
         key: 'pattern',
         width: 200,
         render: (row: any) => {
+            if (isPropertyPattern(row)) {
+                return h(NTag, { size: 'small', type: 'info', class: 'propertyPatternChip' }, () => summaryText(row))
+            }
             return h(NInput, {
                 value: row.pattern,
                 placeholder: 'e.g., ^myapp-.*',
@@ -1303,6 +1397,7 @@ const patternTableFields: DataTableColumns<any> = [
         key: 'targetBranchName',
         width: 200,
         render: (row: any) => {
+            if (isPropertyPattern(row)) return row.targetBranchName || 'BASE branch'
             return h(NInput, {
                 value: row.targetBranchName || '',
                 placeholder: 'Leave empty for BASE branch',
@@ -1331,6 +1426,7 @@ const patternTableFields: DataTableColumns<any> = [
         key: 'defaultStatus',
         width: 130,
         render: (row: any) => {
+            if (isPropertyPattern(row)) return row.defaultStatus
             return h(NSelect, {
                 value: row.defaultStatus,
                 options: [
@@ -1362,6 +1458,7 @@ const patternTableFields: DataTableColumns<any> = [
         key: 'fallbackToBase',
         width: 150,
         render: (row: any) => {
+            if (isPropertyPattern(row)) return row.fallbackToBase === 'DISABLED' ? 'DISABLED' : 'ENABLED'
             return h(NCheckbox, {
                 checked: row.fallbackToBase === 'ENABLED',
                 'onUpdate:checked': (value: boolean) => {
@@ -1377,12 +1474,19 @@ const patternTableFields: DataTableColumns<any> = [
         render: (row: any) => {
             const isNew = isPatternNew(row)
             const buttons = [
-                h(NButton, {
-                    size: 'small',
-                    type: 'info',
-                    onClick: () => previewPattern(row),
-                    title: 'Preview pattern matches'
-                }, { default: () => h(NIcon, null, { default: () => h(Eye) }) })
+                isPropertyPattern(row)
+                    ? h(NButton, {
+                        size: 'small',
+                        type: 'info',
+                        onClick: () => openPropertyPatternDrawer(row),
+                        title: 'Edit property pattern'
+                    }, { default: () => h(NIcon, null, { default: () => h(Edit) }) })
+                    : h(NButton, {
+                        size: 'small',
+                        type: 'info',
+                        onClick: () => previewPattern(row),
+                        title: 'Preview pattern matches'
+                    }, { default: () => h(NIcon, null, { default: () => h(Eye) }) })
             ]
             
             if (isNew) {
@@ -1730,7 +1834,10 @@ const effectiveDepTableFields: DataTableColumns<any> = [
         key: 'source',
         render: (row: any) => {
             const color = row.source === 'MANUAL' ? 'info' : 'success'
-            return h(NTag, { type: color, size: 'small' }, () => row.source)
+            return h('div', null, [
+                h(NTag, { type: color, size: 'small' }, () => row.source),
+                h('div', { class: 'matchedByText', style: { fontSize: '0.85em', color: '#555' } }, matchedByText(row))
+            ])
         }
     },
     {
@@ -2094,6 +2201,7 @@ async function onCreated () {
         .map((x: string) => {return {label: x, value: x}})
     fetchVcsRepos()
     words.value = commonFunctions.resolveWords(branchData.value.componentDetails.type === 'COMPONENT', myorg.value?.terminology)
+    loadPropertyKeys()
 }
 
 

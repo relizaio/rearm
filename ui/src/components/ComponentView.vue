@@ -67,6 +67,7 @@
                                 <n-icon v-if="words.componentFirstUpper" class="clickable icons" :title="words.componentFirstUpper + ' Settings'" @click="openComponentSettings" size="24"><Tool /></n-icon>
                                 <n-icon v-if="words.componentFirstUpper" class="clickable icons" :title="words.componentFirstUpper + ' Changelog'" @click="showComponentChangelogModal = true" size="24"><List /></n-icon>
                                 <n-icon v-if="componentData" class="clickable icons" :title="'Feature Sets Including This ' + words.componentFirstUpper" @click="showFeatureSetParticipationModal = true" size="24"><Eye /></n-icon>
+                                <n-icon v-if="componentData && componentData.type === 'COMPONENT' && componentData.vcs" class="clickable icons" title="Repository Properties" data-testid="repository-properties-icon" @click="openRepositoryPropertiesModal" size="24"><Tags /></n-icon>
                                 <n-icon v-if="componentData && isWritable" class="clickable icons" title="Bulk-advance release lifecycles" @click="showBulkLifecycleModal = true" size="24"><Calendar /></n-icon>
                                 <n-icon v-if="componentData" class="clickable icons" title="Export CLE document" @click="exportComponentCle" size="24"><Download /></n-icon>
                                 <n-tooltip trigger="hover" v-if="componentData && componentData.uuid">
@@ -102,6 +103,19 @@
                                             :componenttypeprop="componentData.type"
                                             :iscomponentchangelog="true"
                                 />
+                            </n-modal>
+                            <n-modal
+                                v-model:show="showRepositoryPropertiesModal"
+                                preset="dialog"
+                                :show-icon="false"
+                                title="Repository Properties"
+                                style="width: 70%"
+                            >
+                                <p v-if="repositoryPropertiesError">{{ repositoryPropertiesError }}</p>
+                                <template v-else-if="repositoryPropertiesLoaded">
+                                    <p>Properties of repository {{ repositoryPropertiesName }}, shared by every component of the repository; read-only here.</p>
+                                    <RepositoryPropertiesTable :properties="repositoryProperties" :can-clear="false" />
+                                </template>
                             </n-modal>
                             <n-modal
                                 v-model:show="showFeatureSetParticipationModal"
@@ -1568,10 +1582,12 @@ import { isDocumentComponent } from '@/utils/agentDocumentsView'
 import { BranchArchiveResult, chunk, confirmText, keepFailedSelected, rowClickAction, selectableBranch, selectableKeys, summarizeOutcomes, unsentAfter } from '@/utils/branchBulkArchive'
 import { DashboardView } from '@/utils/dashboardView'
 import FeatureSetParticipation from './FeatureSetParticipation.vue'
+import RepositoryPropertiesTable from './RepositoryPropertiesTable.vue'
+import { COMPONENT_REPOSITORY_PROPERTIES_QUERY } from '@/utils/propertyPatternQueries'
 import ReleasesPerDayChart from './ReleasesPerDayChart.vue'
 import Swal from 'sweetalert2'
 import { SwalData } from '@/utils/commonFunctions'
-import { Link as LinkIcon, Copy, CirclePlus, Trash, Edit, LockOpen, Tool, List, InfoCircle, Clipboard, ExternalLink, Check, X, AlertCircle, Star, Eye, QuestionMark, Calendar, Download } from '@vicons/tabler'
+import { Link as LinkIcon, Copy, CirclePlus, Trash, Edit, LockOpen, Tool, List, InfoCircle, Clipboard, ExternalLink, Check, X, AlertCircle, Star, Eye, QuestionMark, Calendar, Download, Tags } from '@vicons/tabler'
 import { Info20Regular } from '@vicons/fluent'
 import { Icon } from '@vicons/utils'
 import { BugOutlined } from '@vicons/antd'
@@ -2256,6 +2272,32 @@ const selectedCiIntegration: ComputedRef<any> = computed((): any => {
 const showCloneBranchModal : Ref<boolean> = ref(false)
 const showComponentChangelogModal : Ref<boolean> = ref(false)
 const showFeatureSetParticipationModal : Ref<boolean> = ref(false)
+
+// The properties of the component's repository, read-only here; read again on every open (no cache), so a clear on
+// the repository page or a CI write shows at the next open.
+const showRepositoryPropertiesModal : Ref<boolean> = ref(false)
+const repositoryProperties : Ref<any[] | null> = ref(null)
+const repositoryPropertiesName : Ref<string> = ref('')
+const repositoryPropertiesLoaded : Ref<boolean> = ref(false)
+const repositoryPropertiesError : Ref<string> = ref('')
+async function openRepositoryPropertiesModal () {
+    repositoryPropertiesLoaded.value = false
+    repositoryPropertiesError.value = ''
+    showRepositoryPropertiesModal.value = true
+    try {
+        const resp = await graphqlClient.query({
+            query: COMPONENT_REPOSITORY_PROPERTIES_QUERY,
+            variables: { componentUuid: componentUuid },
+            fetchPolicy: 'no-cache'
+        })
+        const comp = resp.data.component
+        repositoryProperties.value = comp ? comp.properties : null
+        repositoryPropertiesName.value = comp?.vcsRepositoryDetails?.name || ''
+        repositoryPropertiesLoaded.value = true
+    } catch (err: any) {
+        repositoryPropertiesError.value = commonFunctions.extractGraphQLErrorMessage(err)
+    }
+}
 const showAddBranchModal : Ref<boolean> = ref(false)
 const showComponentSettingsModal: Ref<boolean> = ref(false)
 const showBulkLifecycleModal : Ref<boolean> = ref(false)

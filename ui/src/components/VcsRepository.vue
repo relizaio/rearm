@@ -17,6 +17,12 @@
             </div>
             <div class="meta">URI: {{ vcsRepo.uri }}</div>
 
+            <h3 class="mt-4">Repository properties</h3>
+            <p class="caption">Every component of this repository has these properties. They are written by the org-wide sync or the repository's CI; ReARM records which source wrote each set.</p>
+            <p v-if="propertiesError" class="caption" data-testid="properties-error">{{ propertiesError }}</p>
+            <RepositoryPropertiesTable v-else-if="repoProperties !== undefined" :properties="repoProperties"
+                :can-clear="canClearRepositoryProperties(vcsRepo.org, myUser)" @clear="clearSource" />
+
             <div v-if="effective" class="provenance" :class="provenanceClass">
                 <div class="provenance-line">
                     <strong>Effective trigger:</strong>
@@ -100,7 +106,12 @@ import { useRoute, useRouter } from 'vue-router'
 import { NButton, NForm, NFormItem, NIcon, NInput, NSelect, NSpace, NTooltip, useNotification } from 'naive-ui'
 import { QuestionMark, GitPullRequest } from '@vicons/tabler'
 import gql from 'graphql-tag'
+import Swal from 'sweetalert2'
 import graphqlClient from '@/utils/graphql'
+import commonFunctions from '@/utils/commonFunctions'
+import RepositoryPropertiesTable from './RepositoryPropertiesTable.vue'
+import { canClearRepositoryProperties, sourceLabel } from '@/utils/propertyPatterns'
+import { CLEAR_REPOSITORY_PROPERTIES_MUTATION, VCS_REPOSITORY_PROPERTIES_QUERY } from '@/utils/propertyPatternQueries'
 
 const store = useStore()
 const route = useRoute()
@@ -123,6 +134,47 @@ const draft = reactive({
 })
 
 const vcsRepo = computed(() => store.getters.vcsRepoById(vcsRepoUuid.value))
+const myUser = store.getters.myuser
+
+// The repository's properties: undefined until read, null when the caller may not read them.
+const repoProperties = ref<any[] | null | undefined>(undefined)
+const propertiesError = ref('')
+
+async function loadProperties() {
+    if (!vcsRepoUuid.value) return
+    try {
+        const resp = await graphqlClient.query({
+            query: VCS_REPOSITORY_PROPERTIES_QUERY,
+            variables: { vcs: vcsRepoUuid.value },
+            fetchPolicy: 'no-cache'
+        })
+        repoProperties.value = resp.data.vcsRepository ? resp.data.vcsRepository.properties : null
+        propertiesError.value = ''
+    } catch (err: any) {
+        propertiesError.value = commonFunctions.extractGraphQLErrorMessage(err)
+    }
+}
+
+async function clearSource(source: string) {
+    const answer = await Swal.fire({
+        text: `Clear every ${sourceLabel(source)} property of this repository? Components may leave feature sets at their next auto-integrate. The source writes the set again on its next run.`,
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonText: 'Clear'
+    })
+    if (!answer.isConfirmed) return
+    try {
+        const resp = await graphqlClient.mutate({
+            mutation: CLEAR_REPOSITORY_PROPERTIES_MUTATION,
+            variables: { vcsUuid: vcsRepoUuid.value, source }
+        })
+        const cleared = resp.data?.clearRepositoryProperties === true
+        notification.success({ title: cleared ? 'Cleared.' : 'Nothing to clear.', duration: 3500 })
+    } catch (err: any) {
+        notification.error({ title: 'Clear failed', content: commonFunctions.extractGraphQLErrorMessage(err), duration: 5000 })
+    }
+    await loadProperties()
+}
 const currentTrigger = computed(() => {
     const triggers = vcsRepo.value?.outputTriggers
     return triggers && triggers.length > 0 ? triggers[0] : null
@@ -261,9 +313,12 @@ async function fetchEffective() {
 
 async function loadAll() {
     if (!vcsRepoUuid.value) return
+    repoProperties.value = undefined
+    propertiesError.value = ''
     const fresh = await store.dispatch('fetchVcsRepo', vcsRepoUuid.value)
     if (fresh?.org) await fetchCiIntegrations(fresh.org)
     await fetchEffective()
+    await loadProperties()
 }
 
 const goToPullRequests = () => {
@@ -297,6 +352,10 @@ watch(vcsRepoUuid, loadAll)
 .meta {
     color: #555;
     margin-bottom: 1rem;
+}
+.caption {
+    color: #666;
+    font-size: 0.9em;
 }
 .empty {
     color: #777;
