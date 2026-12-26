@@ -52,6 +52,8 @@ let policy: any
 let policyForAdmin: any
 /** the organization's instance as its administrators read it; an Error is a refused query */
 let assigned: any
+/** the kinds of what is wrong with the scanning; an Error is a failed query */
+let kinds: any
 
 const mounted: VueWrapper[] = []
 async function mountCard (served: any, props: Record<string, any> = {}) {
@@ -70,6 +72,7 @@ beforeEach(() => {
     policy = null
     policyForAdmin = new Error('Validation error')
     assigned = new Error('Validation error')
+    kinds = []
     query.mockImplementation(async (o: any) => {
         switch (operation(o)) {
         case 'dependencyTrackStatus':
@@ -78,6 +81,9 @@ beforeEach(() => {
         case 'dependencyTrackInstance':
             if (assigned instanceof Error) throw assigned
             return { data: { dependencyTrackInstance: assigned } }
+        case 'dependencyTrackScanProfileAlertKinds':
+            if (kinds instanceof Error) throw kinds
+            return { data: { dependencyTrackScanProfileAlertKinds: kinds } }
         case 'dependencyTrackLicensePolicy':
             if (policy instanceof Error) throw policy
             return { data: { dependencyTrackLicensePolicy: policy } }
@@ -591,6 +597,89 @@ describe('the instance of the organization, for its administrators', () => {
         assigned = new Error('down')
         fire.mockClear()
         expect(await deleteText(card)).toBe('This will remove the integration configuration.')
+    })
+})
+
+describe('what is wrong with the scanning, for the administrators of the organization', () => {
+    const LOAD_ERROR = '[data-testid="dtrack-scan-alerts-load-error"]'
+    const kindReads = () => query.mock.calls.filter(c => operation(c[0]) === 'dependencyTrackScanProfileAlertKinds').map(c => c[0])
+    const shown = (card: any) => card().findAll('[data-testid^="dtrack-scan-alert-"]').map((a: any) => a.attributes('data-testid'))
+    function expectTheRest (card: any) {
+        expect(card().text()).toContain('Internal Dependency-Track (managed by ReARM)')
+        for (const x of [SYNC, REUPLOAD, '[data-testid="dtrack-use-external"]', '[data-testid="dtrack-license-policy"]']) expect(card().find(x).exists(), x).toBe(true)
+        expect(notify).not.toHaveBeenCalled()
+        expect(fire).not.toHaveBeenCalled()
+    }
+
+    it('asks for the organization, past the cache, and shows one element for each kind', async () => {
+        kinds = ['SETTINGS_INVALID', 'GITHUB_TOKEN_MISSING', 'TRIVY_UNREACHABLE', 'PASS_FAILING', 'DOWNLOAD_LATE']
+        const { card } = await mountCard(INTERNAL)
+        expect(kindReads()).toMatchObject([{ variables: { org: ORG }, fetchPolicy: 'no-cache' }])
+        expect(shown(card)).toEqual(kinds.map((k: string) => 'dtrack-scan-alert-' + k))
+        expect(card().find('[data-testid="dtrack-scan-alert-GITHUB_TOKEN_MISSING"]').text())
+            .toBe('GitHub advisories are read in part only. Contact the administrator of this ReARM installation.')
+        expect(card().find(LOAD_ERROR).exists()).toBe(false)
+        expectTheRest(card)
+    })
+
+    it('shows kinds with the same sentence once', async () => {
+        kinds = ['DOWNLOAD_FAILED', 'DOWNLOAD_LATE']
+        expect(shown((await mountCard(INTERNAL)).card)).toEqual(['dtrack-scan-alert-DOWNLOAD_FAILED'])
+    })
+
+    it.each([[['NEWER_VERSION']], [[]]])('%j: shows nothing', async (served) => {
+        kinds = served
+        const { card } = await mountCard(INTERNAL)
+        expect(kindReads()).toHaveLength(1)
+        expect(card().find('.n-alert').exists()).toBe(false)
+        expect(card().find(LOAD_ERROR).exists()).toBe(false)
+    })
+
+    it('is also shown while the instance is not ready', async () => {
+        kinds = ['GITHUB_TOKEN_MISSING']
+        expect(shown((await mountCard(INTERNAL_NOT_READY)).card)).toHaveLength(1)
+    })
+
+    it('a member who is no administrator: not asked for', async () => {
+        kinds = ['PASS_FAILING']
+        const { card } = await mountCard(INTERNAL, { isOrgAdmin: false })
+        expect(kindReads()).toEqual([])
+        expect(shown(card)).toEqual([])
+    })
+
+    it.each([['an external one', EXTERNAL], ['none', NONE]])('not asked for with %s', async (_name, served) => {
+        await mountCard(served)
+        expect(kindReads()).toEqual([])
+    })
+
+    it.each([
+        ['a backend that does not have the query', Object.assign(new Error('Validation error'), { errors: [{ message: 'Validation error', extensions: { classification: 'ValidationError' } }] }), false],
+        ['a network error', new Error('Failed to fetch'), true],
+        ['a refusal', new Error('Not authorized'), true]
+    ])('%s: the rest of the card is as before', async (_name, failure, says) => {
+        kinds = failure
+        const { card } = await mountCard(INTERNAL)
+        expect(shown(card)).toEqual([])
+        expect(card().find(LOAD_ERROR).exists()).toBe(says)
+        if (says) expect(card().find(LOAD_ERROR).text()).toBe('Could not load the alerts.')
+        expectTheRest(card)
+    })
+
+    it.each([['an answer', () => ({ data: { dependencyTrackScanProfileAlertKinds: ['PASS_FAILING'] } })],
+        ['a failure', () => Promise.reject(new Error('Failed to fetch'))]])('%s for the organization shown before is not shown', async (_name, late) => {
+        let settle!: (v: any) => void
+        const { page, card } = await mountCard(INTERNAL)
+        const others = query.getMockImplementation()!
+        query.mockImplementation((o: any) => operation(o) === 'dependencyTrackScanProfileAlertKinds' && o.variables.org === 'second'
+            ? new Promise(r => { settle = r }) : others(o))
+        await page.setProps({ orguuid: 'second' })
+        await flushPromises()
+        await page.setProps({ orguuid: 'third' })
+        await flushPromises()
+        settle(late())
+        await flushPromises()
+        expect(shown(card)).toEqual([])
+        expect(card().find(LOAD_ERROR).exists()).toBe(false)
     })
 })
 
