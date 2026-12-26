@@ -48,6 +48,8 @@ const operation = (o: any) => (o.query ?? o.mutation).definitions[0].name.value
 const mutationsSent = () => mutate.mock.calls.map(c => operation(c[0]))
 let status: any
 let policy: any
+/** the policy as administrators of the organization read it; an Error is a refused query */
+let policyForAdmin: any
 /** the organization's instance as its administrators read it; an Error is a refused query */
 let assigned: any
 
@@ -66,6 +68,7 @@ async function mountCard (served: any, props: Record<string, any> = {}) {
 
 beforeEach(() => {
     policy = null
+    policyForAdmin = new Error('Validation error')
     assigned = new Error('Validation error')
     query.mockImplementation(async (o: any) => {
         switch (operation(o)) {
@@ -78,6 +81,10 @@ beforeEach(() => {
         case 'dependencyTrackLicensePolicy':
             if (policy instanceof Error) throw policy
             return { data: { dependencyTrackLicensePolicy: policy } }
+        case 'dependencyTrackLicensePolicyForAdmin':
+            if (policyForAdmin instanceof Error) throw policyForAdmin
+            return { data: { dependencyTrackLicensePolicyForAdmin: policyForAdmin } }
+        case 'spdxLicenseCatalogue': return { data: { spdxLicenseCatalogue: ['MIT'] } }
         case 'configuredBaseIntegrations':
             return { data: { configuredBaseIntegrations: status?.mode === 'NONE' ? [] : ['DEPENDENCYTRACK'] } }
         default: return { data: {} }
@@ -153,10 +160,11 @@ describe('the Dependency-Track card by routing answer', () => {
 describe('the license policy line of the internal instance (UI-15)', () => {
     const LINE = '[data-testid="dtrack-license-policy"]'
     const VIEW = '[data-testid="view-license-policy"]'
-    const ACTIVE = { status: 'ACTIVE', unlistedLicenses: 'IGNORE', syncState: 'IN_EFFECT', appliedAt: null, entries: [
+    const ACTIVE = { status: 'ACTIVE', unlistedLicenses: 'IGNORE', lastUpdatedDate: '2026-12-01T10:00:00Z', syncState: 'IN_EFFECT', appliedAt: null, entries: [
         { kind: 'SPDX', value: 'GPL-3.0-only', disposition: 'DENIED' },
         { kind: 'NAME', value: '<img src=x onerror=alert(1)>', disposition: 'DENIED' },
         { kind: 'SPDX', value: 'MIT', disposition: 'ALLOWED' }] }
+    const shown = (l: any) => l.text().replace(/\s+/g, ' ').replace(/2026-12-01[^.]*/, '{time}')
     const policyReads = () => query.mock.calls.filter(c => operation(c[0]) === 'dependencyTrackLicensePolicy').map(c => c[0].variables)
     async function line (served: any) {
         policy = served
@@ -165,20 +173,22 @@ describe('the license policy line of the internal instance (UI-15)', () => {
 
     it.each([
         ['none stored', null, 'License policy: none. License violations are not reported.'],
-        ['INACTIVE', { ...ACTIVE, status: 'INACTIVE' }, 'License policy: not enforced.']
-    ])('%s: one sentence and nothing to view', async (_name, served, text) => {
+        ['INACTIVE', { ...ACTIVE, status: 'INACTIVE' }, 'License policy: not enforced. Last changed {time}.'],
+        ['switched off and emptied', { ...ACTIVE, status: 'INACTIVE', entries: [] },
+            'License policy: none. License violations are not reported. Last changed {time}.']
+    ])('%s: what it says and nothing to view', async (_name, served, text) => {
         const l = await line(served)
-        expect(l.text()).toBe(text)
+        expect(shown(l)).toBe(text)
         expect(l.find(VIEW).exists()).toBe(false)
         expect(policyReads()).toEqual([{ org: ORG }])
     })
 
     it.each([
-        ['IGNORE, in effect', {}, 'License policy: 2 denied, 1 allowed. In effect. View'],
+        ['IGNORE, in effect', {}, 'License policy: 2 denied, 1 allowed. Last changed {time}. In effect. View'],
         ['FLAG, pending', { unlistedLicenses: 'FLAG', syncState: 'PENDING' },
-            'License policy: 2 denied, 1 allowed, everything else is reported. Saved. It is applied within a minute. View']
+            'License policy: 2 denied, 1 allowed, everything else is reported. Last changed {time}. Saved. It is applied within a minute. View']
     ])('ACTIVE, %s: the counts, the state and View', async (_name, change, text) => {
-        expect((await line({ ...ACTIVE, ...change })).text().replace(/\s+/g, ' ')).toBe(text)
+        expect(shown(await line({ ...ACTIVE, ...change }))).toBe(text)
     })
 
     it('is shown to a member who may change nothing, and while the instance is not ready', async () => {
@@ -195,7 +205,7 @@ describe('the license policy line of the internal instance (UI-15)', () => {
         for (const text of ['GPL-3.0-only', '<img src=x onerror=alert(1)>', 'MIT', 'Denied', 'Allowed',
             'Licenses that are not on the list, and components without license information, are reported as violations.',
             'An entry for a license does not cover the same license with an exception, such as GPL-2.0-only WITH Classpath-exception-2.0.',
-            'The license policy is set by the administrators of this ReARM installation. To accept a violation for a release, a branch, a '
+            'The license policy is set by the administrators of the organizations that use this Dependency-Track, or of this ReARM installation. To accept a violation for a release, a branch, a '
             + 'component or the organization, use its analysis; to ignore packages by name, use the violation ignore patterns in the organization settings.']) {
             expect(modal.textContent).toContain(text)
         }
@@ -231,6 +241,99 @@ describe('the license policy line of the internal instance (UI-15)', () => {
         expect(card().find(SYNC).exists()).toBe(true)
         expect(notify).not.toHaveBeenCalled()
         expect(fire).not.toHaveBeenCalled()
+    })
+})
+
+describe('the license policy for administrators of the organization', () => {
+    const ASSIGNED = { assignment: 'ASSIGNED', mode: 'INTERNAL', instanceName: 'default', sharing: 'EXCLUSIVE', state: 'READY', health: 'REACHABLE' }
+    const POLICY = { status: 'ACTIVE', unlistedLicenses: 'IGNORE', entries: [{ kind: 'SPDX', value: 'MIT', disposition: 'ALLOWED' }],
+        lastUpdatedDate: '2026-12-01T10:00:00Z', syncState: 'IN_EFFECT', appliedAt: null }
+    const VIEW = { instanceName: 'default', revision: 3, lastError: null, attempts: 0, nextAttemptAt: null, leftoverLicenses: 0, assignment: '17', policy: POLICY }
+    const BLOCK = '[data-testid="license-policy"]'
+    const EDIT = '[data-testid="edit-license-policy"]'
+    const LINE = '[data-testid="dtrack-license-policy"]'
+    const HINT = '[data-testid="license-policy-external"]'
+    const adminReads = () => query.mock.calls.filter(c => operation(c[0]) === 'dependencyTrackLicensePolicyForAdmin').map(c => c[0].variables)
+    beforeEach(() => { assigned = ASSIGNED; policyForAdmin = VIEW; policy = POLICY })
+
+    it.each(['EXCLUSIVE', 'SHARED'])('%s: the editor in the place of the read-only line', async (sharing) => {
+        assigned = { ...ASSIGNED, sharing }
+        const { card } = await mountCard(INTERNAL)
+        expect(card().find(LINE).exists()).toBe(false)
+        expect(card().find(HINT).exists()).toBe(false)
+        await card().find(EDIT).trigger('click')
+        await flushPromises()
+        const editor = document.body.querySelector('[data-testid="license-policy-editor"]')!
+        expect(editor.textContent).toContain('MIT')
+        expect(editor.querySelector('[data-testid="shared-policy"]') !== null).toBe(sharing === 'SHARED')
+        expect(adminReads()).toEqual([{ org: ORG }, { org: ORG }])
+    })
+
+    it('a member who is no administrator has the read-only line, and the page does not ask for the editor', async () => {
+        const { card } = await mountCard(INTERNAL, { isOrgAdmin: false })
+        expect(card().find(LINE).exists()).toBe(true)
+        expect(card().find(EDIT).exists()).toBe(false)
+        expect(adminReads()).toEqual([])
+    })
+
+    it.each([
+        ['EXCLUSIVE', 'The license policy is set by the administrators of this organization. To accept'],
+        ['SHARED', 'The license policy is set by the administrators of the organizations that use this Dependency-Track, or of this ReARM installation. To accept']
+    ])('%s, a policy that cannot be read for editing: the read-only line, no error, and the card works', async (sharing, hint) => {
+        assigned = { ...ASSIGNED, sharing }
+        policyForAdmin = new Error('Validation error')
+        const { card } = await mountCard(INTERNAL)
+        expect(card().find(BLOCK).exists()).toBe(false)
+        await card().find('[data-testid="view-license-policy"]').trigger('click')
+        await flushPromises()
+        expect(document.body.querySelector('[data-testid="license-policy-view"]')!.textContent).toContain(hint)
+        expect(notify).not.toHaveBeenCalled()
+        expect(fire).not.toHaveBeenCalled()
+        await card().find(SYNC).trigger('click')
+        await flushPromises()
+        expect(mutationsSent()).toEqual(['syncDtrackProjects'])
+    })
+
+    it('an instance that cannot be read: the read-only line', async () => {
+        assigned = new Error('Validation error')
+        const { card } = await mountCard(INTERNAL)
+        expect(card().find(LINE).exists()).toBe(true)
+        expect(card().find(BLOCK).exists()).toBe(false)
+        expect(adminReads()).toEqual([])
+    })
+
+    it('with an external integration and an assigned instance: the editor, and when the list applies', async () => {
+        assigned = { ...ASSIGNED, mode: 'EXTERNAL' }
+        const { card } = await mountCard({ ...EXTERNAL, internalState: 'READY' })
+        expect(card().find(EDIT).exists()).toBe(true)
+        expect(card().find(HINT).text()).toBe('This list applies when the organization uses the internal Dependency-Track. Until then its external Dependency-Track decides.')
+        expect(card().find('[data-testid="dtrack-instance"]').exists()).toBe(false)
+    })
+
+    it.each([
+        ['no instance is assigned', { ...ASSIGNED, assignment: 'UNASSIGNED', mode: 'EXTERNAL', instanceName: null, sharing: null }, VIEW, true],
+        ['the instance cannot be read', new Error('down'), VIEW, true],
+        ['the policy cannot be read', { ...ASSIGNED, mode: 'EXTERNAL' }, new Error('down'), true],
+        ['a member looks', { ...ASSIGNED, mode: 'EXTERNAL' }, VIEW, false]
+    ])('with an external integration nothing of it when %s', async (_name, instance, view, isOrgAdmin) => {
+        assigned = instance
+        policyForAdmin = view
+        const { card } = await mountCard(EXTERNAL, { isOrgAdmin })
+        for (const x of [BLOCK, LINE, HINT]) expect(card().find(x).exists(), x).toBe(false)
+        expect(card().find(DELETE).exists()).toBe(true)
+        expect(notify).not.toHaveBeenCalled()
+    })
+
+    it('another organization starts with its own policy', async () => {
+        const { page, card } = await mountCard(INTERNAL)
+        policyForAdmin = { ...VIEW, policy: { ...POLICY, entries: [] } }
+        // also before the page knows how that one is routed
+        const others = query.getMockImplementation()!
+        query.mockImplementation((o: any) => operation(o) === 'dependencyTrackStatus' ? new Promise(() => undefined) : others(o))
+        await page.setProps({ orguuid: 'second' })
+        await flushPromises()
+        expect(card().find('[data-testid="license-policy-summary"]').text()).toBe('License policy: 0 denied, 0 allowed.')
+        expect(adminReads().at(-1)).toEqual({ org: 'second' })
     })
 })
 

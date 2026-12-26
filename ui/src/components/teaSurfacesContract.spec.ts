@@ -81,6 +81,7 @@ describe('TEA surfaces contract', () => {
         expect([...at].sort((a, b) => a - b)).toEqual(at)
         const pane = (l: string) => group.slice(group.indexOf(l), group.indexOf('</n-tab-pane>', group.indexOf(l)))
         expect(pane(lines[0])).toContain('<h5>Violation Ignore Regexes</h5>')
+        expect(pane(lines[0])).toContain('A pattern is compared with the purl of the component, not with its license')
         expect(pane(lines[1])).toContain('<h5>Custom Terminology</h5>')
         expect(pane(lines[2])).toContain('<SbomProfilesPanel')
         const regulatory = pane(lines[3])

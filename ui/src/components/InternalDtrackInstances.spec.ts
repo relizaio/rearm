@@ -211,7 +211,7 @@ describe('reading again', () => {
 })
 
 describe('the license policy of an instance', () => {
-    const POLICY = { instanceName: 'default', revision: null, policy: null, lastError: null, attempts: 0, nextAttemptAt: null, leftoverLicenses: 0 }
+    const POLICY = { instanceName: 'default', revision: null, policy: null, lastError: null, attempts: 0, nextAttemptAt: null, leftoverLicenses: 0, assignment: null }
 
     it('UI-17: a backend without the schema shows the list as before, no policy block and no error', async () => {
         const w = await mountSection([READY])
@@ -234,9 +234,20 @@ describe('the license policy of an instance', () => {
         expect(asked).toEqual([{ name: 'default' }])
     })
 
+    it.each([
+        ['an exclusive instance without an organization', 'EXCLUSIVE', [], 'Assign the instance to an organization, or set it to shared, first'],
+        ['an exclusive instance with one', 'EXCLUSIVE', READY.organizations, undefined],
+        ['a shared instance without an organization', 'SHARED', [], undefined]
+    ])('Edit of %s: the reason when it is disabled', async (_name, sharing, organizations, reason) => {
+        servePolicy = () => ({ data: { internalDtrackLicensePolicy: POLICY } })
+        const edit = byId(await mountSection([{ ...READY, sharing, organizations }]), 'edit-license-policy')
+        expect(edit.attributes('disabled') !== undefined).toBe(!!reason)
+        expect(edit.attributes('title') || undefined).toBe(reason)
+    })
+
     it('is read again when the state of the instance changes', async () => {
         const policy = (syncState: string) => ({ data: { internalDtrackLicensePolicy: { ...POLICY, revision: 0,
-            policy: { status: 'ACTIVE', unlistedLicenses: 'IGNORE', entries: [], syncState, appliedAt: null } } } })
+            policy: { status: 'ACTIVE', unlistedLicenses: 'IGNORE', entries: [], lastUpdatedDate: AT, syncState, appliedAt: null } } } })
         servePolicy = () => policy('IN_EFFECT')
         const w = await mountSection([READY])
         expect(byId(w, 'license-policy-state').text()).toContain('IN_EFFECT')
@@ -250,7 +261,7 @@ describe('the license policy of an instance', () => {
 
     it('is read again when the organizations of the instance or its mode change', async () => {
         const policy = (revision: number, status: string) => ({ data: { internalDtrackLicensePolicy: { ...POLICY, revision,
-            policy: { status, unlistedLicenses: 'IGNORE', entries: [], syncState: 'IN_EFFECT', appliedAt: null } } } })
+            policy: { status, unlistedLicenses: 'IGNORE', entries: [], lastUpdatedDate: AT, syncState: 'IN_EFFECT', appliedAt: null } } } })
         servePolicy = () => policy(0, 'ACTIVE')
         const w = await mountSection([READY])
         fire.mockResolvedValue({ isConfirmed: true })
@@ -258,7 +269,7 @@ describe('the license policy of an instance', () => {
         servePolicy = () => policy(1, 'INACTIVE')
         await byId(w, 'reanalyze').trigger('click')
         await flushPromises()
-        expect(byId(w, 'license-policy-summary').text()).toBe('License policy: not enforced.')
+        expect(byId(w, 'license-policy-summary').text()).toBe('License policy: none. License violations are not reported.')
         served = [{ ...READY, sharing: 'SHARED', organizations: [], organizationCount: 0 }]
         servePolicy = () => policy(2, 'ACTIVE')
         await byId(w, 'reanalyze').trigger('click')

@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 //
-// System Settings, the license policy of an internal Dependency-Track: what the block says for each state and error,
-// the editor and what it sends, when it asks first, and how long the block keeps reading.
+// The license policy of an internal Dependency-Track, by the name of the instance in System Settings and by the
+// organization on its integrations page: what the block says for each state and error, the editor and what it sends,
+// when it asks first, and how long the block keeps reading.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DOMWrapper, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { NDataTable, NModal, NRadioGroup, NSelect } from 'naive-ui'
@@ -26,31 +27,32 @@ const { default: InternalDtrackLicensePolicy } = await import('./InternalDtrackL
 
 const AT = '2026-12-01T10:00:00Z'
 const HOSTILE = '<img src=x onerror=alert(1)>'
-const EMPTY = { instanceName: 'default', revision: null, policy: null, lastError: null, attempts: 0, nextAttemptAt: null, leftoverLicenses: 0 }
+const EMPTY = { instanceName: 'default', revision: null, policy: null, lastError: null, attempts: 0, nextAttemptAt: null, leftoverLicenses: 0, assignment: null }
 const GPL = { kind: 'SPDX', value: 'GPL-3.0-only', disposition: 'DENIED' }
 const MIT = { kind: 'SPDX', value: 'MIT', disposition: 'ALLOWED' }
 const NAMED = { kind: 'NAME', value: 'Custom', disposition: 'DENIED' }
-const POLICY = { status: 'ACTIVE', unlistedLicenses: 'IGNORE', entries: [NAMED, GPL, MIT], syncState: 'IN_EFFECT', appliedAt: AT }
+const POLICY = { status: 'ACTIVE', unlistedLicenses: 'IGNORE', entries: [NAMED, GPL, MIT], lastUpdatedDate: AT, syncState: 'IN_EFFECT', appliedAt: AT }
 const stored = (policy: any = {}, view: any = {}) => ({ ...EMPTY, revision: 4, policy: { ...POLICY, ...policy }, ...view })
 
 let served: any
 let catalogue: any
+let instance: any
 const mounted: VueWrapper[] = []
 const operation = (o: any) => (o.query ?? o.mutation).definitions[0].name.value
-const reads = () => query.mock.calls.filter(c => operation(c[0]) === 'internalDtrackLicensePolicy').length
+const reads = (name = 'internalDtrackLicensePolicy') => query.mock.calls.filter(c => operation(c[0]) === name).length
 const byId = (w: VueWrapper, id: string) => w.find(`[data-testid="${id}"]`)
 /** An element of the editor, which is teleported to the body. */
 const inModal = (id: string) => new DOMWrapper(document.body.querySelector(`[data-testid="${id}"]`)!)
 
-async function mountBlock (view: any) {
+async function mountBlock (view: any, props: any = { name: 'default' }, slots: any = {}) {
     served = view
-    const w = mount(InternalDtrackLicensePolicy, { props: { name: 'default' }, attachTo: document.body })
+    const w = mount(InternalDtrackLicensePolicy, { props, slots, attachTo: document.body })
     mounted.push(w)
     await flushPromises()
     return w
 }
-async function openEditor (view: any) {
-    const w = await mountBlock(view)
+async function openEditor (view: any, props?: any) {
+    const w = await mountBlock(view, props)
     await byId(w, 'edit-license-policy').trigger('click')
     await flushPromises()
     const select = (id: string) => w.findAllComponents(NSelect).find(s => s.attributes('data-testid') === id)!
@@ -72,11 +74,11 @@ beforeEach(() => {
     vi.useFakeTimers()
     catalogue = ['Apache-2.0', 'GPL-3.0-only', 'MIT']
     query.mockImplementation(async (o: any) => {
-        const answer = operation(o) === 'spdxLicenseCatalogue' ? catalogue : served
+        const answer = operation(o) === 'spdxLicenseCatalogue' ? catalogue : operation(o) === 'dependencyTrackInstance' ? instance : served
         if (answer instanceof Error) throw answer
         return { data: { [operation(o)]: answer } }
     })
-    mutate.mockImplementation(async () => ({ data: { saveInternalDtrackLicensePolicy: stored({ syncState: 'PENDING', appliedAt: null }, { revision: 5 }) } }))
+    mutate.mockImplementation(async (o: any) => ({ data: { [operation(o)]: stored({ syncState: 'PENDING', appliedAt: null }, { revision: 5 }) } }))
     fire.mockResolvedValue({ isConfirmed: true })
     vi.spyOn(console, 'error').mockImplementation(() => undefined)
 })
@@ -111,6 +113,18 @@ describe('the block (UI-10)', () => {
     it('says what is stored, also that it is not enforced', async () => {
         expect(byId(await mountBlock(stored()), 'license-policy-summary').text()).toBe('License policy: 2 denied, 1 allowed.')
         expect(byId(await mountBlock(stored({ status: 'INACTIVE' })), 'license-policy-summary').text()).toBe('License policy: not enforced.')
+    })
+
+    it('says when it was last changed', async () => {
+        expect(byId(await mountBlock(stored()), 'license-policy-changed').text()).toMatch(/^Last changed 2026-12-01.*\.$/)
+        expect(byId(await mountBlock(EMPTY), 'license-policy-changed').exists()).toBe(false)
+    })
+
+    it('a policy without entries that is not enforced, as an organization leaves it behind, reads as none and keeps its revision', async () => {
+        const e = await openEditor(stored({ status: 'INACTIVE', entries: [] }))
+        expect(byId(e.w, 'license-policy-summary').text()).toBe('License policy: none. License violations are not reported.')
+        await e.press('save')
+        expect(sent()[0][1].policy.expectedRevision).toBe(4)
     })
 
     const ERRORS = [
@@ -176,7 +190,7 @@ describe('the editor (UI-11)', () => {
         const text = inModal('license-policy-editor').text().replace(/\s+/g, ' ')
         for (const said of [
             'Ignore themAlso ignores every component that has no license information.',
-            'Report them as violationsAlso reports every component that has no license information.',
+            'Report them as violationsComponents without license information are reported too.',
             'A component with a denied license is reported as one violation, not two.',
             'For a license without an SPDX id. Enter the name exactly as the violation shows it.',
             'If a name and an SPDX entry mean the same license and one of them is denied, the license is denied.',
@@ -304,7 +318,7 @@ it('UI-13: a refusal is shown as it is and the editor stays open with the edits'
     await e.press('add-name')
     mutate.mockRejectedValue({ errors: [{ message: 'The license policy was changed in the meantime. Reload it.' }] })
     await e.press('save')
-    expect(inModal('save-error').text()).toBe('The license policy was changed in the meantime. Reload it.')
+    expect(inModal('save-error').text()).toContain('The license policy was changed in the meantime. Reload it.')
     expect(e.rows()).toHaveLength(4)
     expect(inModal('save').attributes('disabled')).toBeUndefined()
 })
@@ -365,5 +379,152 @@ describe('reading again (UI-14)', () => {
         early.unmount()
         await vi.advanceTimersByTimeAsync(30_000)
         expect(reads()).toBe(2)
+    })
+})
+
+describe('for the administrators of an organization', () => {
+    const ORG = '11111111-1111-4111-8111-111111111111'
+    // longer than a JavaScript number is exact
+    const ASSIGNMENT = '1798272000123456789'
+    const CHANGED = 'The Dependency-Track assignment of this organization changed since this page was opened. Reload the page.'
+    const REST = ' Releases can start to fail rules that read the number of license violations. Under \'Report them as violations\', components '
+        + 'without license information are reported too.'
+    const ONE = 'This changes the license violations of the organization that uses this Dependency-Track.' + REST
+    const EVERY = 'This changes the license violations of every organization that uses this Dependency-Track.' + REST
+    const LATER = ' For this organization it takes effect when it uses the internal Dependency-Track.'
+    const own = (policy: any = {}, view: any = {}) => stored(policy, { assignment: ASSIGNMENT, ...view })
+    const ofOrg = (more: any = {}) => ({ org: ORG, sharing: 'EXCLUSIVE', ...more })
+    const operations = () => [...query.mock.calls, ...mutate.mock.calls].map(c => operation(c[0]))
+    const variables = () => [...query.mock.calls, ...mutate.mock.calls].map(c => c[0].variables)
+    beforeEach(() => { instance = { assignment: 'ASSIGNED', mode: 'INTERNAL', instanceName: 'default', sharing: 'EXCLUSIVE', state: 'READY', health: 'REACHABLE' } })
+
+    it.each(['EXCLUSIVE', 'SHARED'])('%s: reads and saves by the organization, sends the assignment back as it was read, and never names the instance', async (sharing) => {
+        const e = await openEditor(own(), ofOrg({ sharing }))
+        await e.press('remove-entry')
+        await e.press('save')
+        expect(fire).not.toHaveBeenCalled()
+        expect(sent()).toEqual([['saveDependencyTrackLicensePolicy', { org: ORG, assignment: ASSIGNMENT, policy: {
+            status: 'ACTIVE', unlistedLicenses: 'IGNORE', expectedRevision: 4, entries: [GPL, MIT] } }]])
+        expect(new Set(operations())).toEqual(new Set(['dependencyTrackLicensePolicyForAdmin', 'spdxLicenseCatalogue', 'saveDependencyTrackLicensePolicy']))
+        expect(JSON.stringify(variables())).not.toContain('default')
+        expect(isOpen()).toBe(false)
+        expect(byId(e.w, 'license-policy-state').text()).toContain('PENDING')
+    })
+
+    it('the editor of a shared instance says that others are concerned and can change the policy too', async () => {
+        await openEditor(own(), ofOrg({ sharing: 'SHARED' }))
+        expect(inModal('shared-policy').text()).toBe('This Dependency-Track is shared. The policy applies to every organization that uses it, and '
+            + 'administrators of other organizations can change it too.')
+    })
+
+    it('that of an exclusive one does not', async () => {
+        await openEditor(own(), ofOrg())
+        expect(document.body.querySelector('[data-testid="shared-policy"]')).toBeNull()
+    })
+
+    it.each([
+        ['exclusive', 'EXCLUSIVE', 'INTERNAL', ONE],
+        ['shared', 'SHARED', 'INTERNAL', EVERY],
+        ['exclusive, not used yet', 'EXCLUSIVE', 'EXTERNAL', ONE + LATER],
+        ['shared, not used yet', 'SHARED', 'EXTERNAL', EVERY + LATER]
+    ])('asks by how the instance is used now, not when the page was opened: %s', async (_name, sharing, mode, text) => {
+        const e = await openEditor(own({ status: 'INACTIVE' }), ofOrg({ sharing: sharing === 'SHARED' ? 'EXCLUSIVE' : 'SHARED' }))
+        instance = { ...instance, sharing, mode }
+        fire.mockResolvedValue({ isConfirmed: false })
+        await e.pick('policy-status', 'ACTIVE')
+        await e.press('save')
+        expect(fire.mock.calls.map(c => c[0].text)).toEqual([text])
+        expect(query.mock.calls.filter(c => operation(c[0]) === 'dependencyTrackInstance').map(c => c[0].variables)).toEqual([{ org: ORG }])
+        expect(mutate).not.toHaveBeenCalled()
+        expect(isOpen()).toBe(true)
+    })
+
+    it.each([
+        ['cannot be read', () => new Error('down'), 'down'],
+        ['is gone', () => ({ assignment: 'UNASSIGNED', mode: 'NONE', sharing: null }), 'This organization does not use an internal Dependency-Track.']
+    ])('when the instance %s it shows that and asks nothing', async (_name, answer, text) => {
+        const e = await openEditor(own({ status: 'INACTIVE' }), ofOrg())
+        instance = answer()
+        await e.pick('policy-status', 'ACTIVE')
+        await e.press('save')
+        expect(inModal('save-error').text()).toBe(text)
+        expect(fire).not.toHaveBeenCalled()
+        expect(mutate).not.toHaveBeenCalled()
+        expect(e.rows()).toHaveLength(3)
+    })
+
+    describe('a refused save', () => {
+        async function refusedSave (message: string) {
+            const e = await openEditor(own(), ofOrg())
+            await e.name('Another')
+            await e.press('add-name')
+            mutate.mockRejectedValueOnce({ errors: [{ message }] })
+            const before = reads('dependencyTrackLicensePolicyForAdmin')
+            served = own({ entries: [GPL] }, { revision: 9, assignment: '42' })
+            await e.press('save')
+            return { e, before }
+        }
+
+        it.each([CHANGED, 'The license policy was changed in the meantime. Reload it.', 'This organization does not use an internal Dependency-Track.'])(
+            '"%s" is shown as it is, what was typed stays, and nothing is read again by itself', async (message) => {
+                const { e, before } = await refusedSave(message)
+                await vi.advanceTimersByTimeAsync(60_000)
+                expect(inModal('save-error').text()).toContain(message)
+                expect(e.rows().map(r => r.value)).toEqual(['Another', 'Custom', 'GPL-3.0-only', 'MIT'])
+                expect(reads('dependencyTrackLicensePolicyForAdmin')).toBe(before)
+            })
+
+        it('the reload it offers starts again from what is stored, with its revision and assignment', async () => {
+            const { e } = await refusedSave(CHANGED)
+            await e.press('reload-policy')
+            expect(e.rows().map(r => r.value)).toEqual(['GPL-3.0-only'])
+            expect(document.body.querySelector('[data-testid="save-error"]')).toBeNull()
+            await e.press('save')
+            expect(sent()[1][1]).toMatchObject({ assignment: '42', policy: { expectedRevision: 9 } })
+        })
+
+        it('a reload that fails says so and keeps what was typed', async () => {
+            const { e } = await refusedSave(CHANGED)
+            served = new Error('down')
+            await e.press('reload-policy')
+            expect(inModal('reload-error').text()).toBe('Could not load the license policy.')
+            expect(e.rows()).toHaveLength(4)
+        })
+
+        it('an editor that is closed while it reloads stays closed', async () => {
+            const { e } = await refusedSave(CHANGED)
+            let answer: (v: any) => void = () => undefined
+            query.mockImplementationOnce(() => new Promise(resolve => { answer = resolve }))
+            await e.press('reload-policy')
+            await e.press('cancel')
+            answer({ data: { dependencyTrackLicensePolicyForAdmin: served } })
+            await flushPromises()
+            expect(isOpen()).toBe(false)
+        })
+    })
+
+    it('a later read that finds no instance does not take away what was typed', async () => {
+        const e = await openEditor(own({ syncState: 'PENDING' }), ofOrg())
+        await e.name('Another')
+        await e.press('add-name')
+        served = null
+        await vi.advanceTimersByTimeAsync(10_000)
+        expect(isOpen()).toBe(true)
+        expect(e.rows()).toHaveLength(4)
+        await e.press('cancel')
+        expect(e.w.find('[data-testid="license-policy"]').exists()).toBe(false)
+    })
+
+    it.each([['is refused', new Error('Validation error')], ['fails', new Error('down')], ['finds no instance', null]])(
+        'a first read that %s shows the slot, no error and no editor', async (_name, answer) => {
+            const w = await mountBlock(answer, ofOrg(), { default: '<i>read only</i>' })
+            expect(w.html()).toContain('<i>read only</i>')
+            expect(byId(w, 'license-policy').exists()).toBe(false)
+        })
+
+    it('before the organization uses the instance, the state is followed by when the list applies', async () => {
+        const w = await mountBlock(own(), ofOrg({ external: true }))
+        expect(w.text().replace(/\s+/g, ' ')).toMatch(/In effect since [^.]*\. ?This list applies when the organization uses the internal Dependency-Track\. Until then its external Dependency-Track decides\./)
+        expect(byId(await mountBlock(own(), ofOrg()), 'license-policy-external').exists()).toBe(false)
     })
 })
