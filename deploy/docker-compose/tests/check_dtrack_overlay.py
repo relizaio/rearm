@@ -10,6 +10,8 @@ dtrack-apiserver is on exactly dtrack-api and dtrack-db, dtrack-postgres on
 exactly dtrack-db; dtrack-db is internal; the only services on dtrack-api
 are rearm-core and dtrack-apiserver; rearm-core is still on default and has
 RELIZAPROP_INTERNAL_DTRACK_INSTANCES=default=http://dtrack-apiserver:8080;
+DTRACK_TRIVY_URL, DTRACK_TRIVY_TOKEN and DTRACK_GITHUB_TOKEN reach rearm-core
+and no other service, and are blank there when unset (no message holds a value);
 both images are pinned by digest and equal the pins of the Helm chart's
 dependencyTrack.images. Without DTRACK_PG_PASS the same command must fail.
 docker-compose.yml alone names nothing of the internal Dependency-Track.
@@ -80,9 +82,22 @@ if 'default' not in nets('rearm-core'):
 env = (svcs.get('rearm-core') or {}).get('environment') or {}
 if env.get('RELIZAPROP_INTERNAL_DTRACK_INSTANCES') != 'default=http://dtrack-apiserver:8080':
     fail('rearm-core RELIZAPROP_INTERNAL_DTRACK_INSTANCES is %r' % env.get('RELIZAPROP_INTERNAL_DTRACK_INSTANCES'))
-for k in ('RELIZAPROP_INTERNAL_DTRACK_TRIVY_URL', 'RELIZAPROP_INTERNAL_DTRACK_TRIVY_TOKEN'):
-    if env.get(k) != '':
-        fail('rearm-core %s is %r, expected blank when DTRACK_TRIVY_* are unset' % (k, env.get(k)))
+SCANNERS = ('DTRACK_TRIVY_URL', 'DTRACK_TRIVY_TOKEN', 'DTRACK_GITHUB_TOKEN')
+for k in SCANNERS:
+    var = 'RELIZAPROP_INTERNAL_' + k
+    if env.get(var) != '':
+        fail('rearm-core %s is %s, expected blank when %s is unset' % (var, 'set' if env.get(var) else 'not there', k))
+
+p = run(dict({k: 'check-only-' + k for k in SCANNERS}, DTRACK_PG_PASS='check-only-password'))
+if p.returncode != 0:
+    fail('config with %s failed' % ', '.join(SCANNERS))
+for name, svc in (json.loads(p.stdout).get('services') or {}).items() if p.returncode == 0 else ():
+    got = svc.get('environment') or {}
+    for k in SCANNERS:
+        holders = sorted(var for var, value in got.items() if 'check-only-' + k in str(value))
+        want = ['RELIZAPROP_INTERNAL_' + k] if name == 'rearm-core' else []
+        if holders != want:
+            fail('%s: %s is in %s, expected %s' % (name, k, holders, want))
 
 top = subprocess.run(['git', 'rev-parse', '--show-toplevel'], cwd=COMPOSE, capture_output=True, text=True).stdout.strip()
 chart_values = [os.path.join(top, p, 'values.yaml') for p in ('deploy/helm/rearm-helm', 'deploy/rearm-helm')]

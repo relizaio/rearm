@@ -787,9 +787,19 @@ dependencyTrack:
   # An existing Secret with the URL and token of the Trivy server the
   # instances use. The chart never creates or reads it: it passes the two
   # keys to the ReARM backend (only when an instance is enabled), which
-  # configures the instances. The backend reads them at start: after
-  # changing the Secret, kubectl rollout restart the backend.
+  # configures the instances. The backend reads them at start: create the
+  # Secret first, and after changing it, kubectl rollout restart the
+  # backend. A wrong name or key does not keep the backend from starting.
   trivy:
     existingSecret: ""
     urlKey: url
+    tokenKey: token
+  # An existing Secret, in the release namespace, with a GitHub personal
+  # access token for the GitHub advisory source of the instances. The token
+  # needs no scope. existingSecret is the name of the Secret, never the
+  # token itself. Passed on and read as the Trivy Secret above: only to the
+  # backend, at its start, so a change needs a kubectl rollout restart.
+  # Without a token GitHub advisories are read through OSV only.
+  github:
+    existingSecret: ""
     tokenKey: token
