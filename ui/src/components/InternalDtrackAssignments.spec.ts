@@ -64,6 +64,7 @@ beforeEach(() => {
         internalDtrackLicensePolicy: { policy: null } }
     query.mockImplementation(async (o: any) => {
         const name = operation(o)
+        if (name === 'internalDtrackScanProfileAlerts') return { data: { internalDependencyTrackInstances: [] } }
         const answer = typeof served[name] === 'function' ? await served[name](o.variables) : served[name]
         if (answer instanceof Error) throw answer
         return { data: { [FIELD[name] ?? name]: answer } }
