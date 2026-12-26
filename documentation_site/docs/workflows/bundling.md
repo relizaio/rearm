@@ -14,7 +14,7 @@ Once created, ReARM would automatically provision *Base Feature Set* for this pr
 Once product is provisioned, you may set up auto-integration logic of Component releases into Product releases. For this, select desired *Feature Set* and click on the `wrench icon`.
 
 ### Dependency Patterns
-Dependency Patterns allow automatic matching of components based on Java regex patterns. This is useful for dynamically including components without manually adding each one.
+Dependency Patterns allow automatic matching of components based on Java regex patterns on the component name, or on the properties of the component's VCS repository (Property Patterns, below). This is useful for dynamically including components without manually adding each one.
 
 To add a pattern, click `Add Pattern` button and enter a Java regex pattern. For example:
 - `^myapp-.*` matches all components starting with "myapp-"
@@ -22,6 +22,59 @@ To add a pattern, click `Add Pattern` button and enter a Java regex pattern. For
 - `^(frontend|backend|api)$` matches exactly "frontend", "backend", or "api"
 
 Pattern-matched dependencies are automatically included in auto-integrate when their releases arrive.
+
+### Property Patterns {#property-patterns}
+A Property Pattern matches components by the properties of their VCS repository instead of by name. Properties come into ReARM from GitHub custom properties through the org-wide sync, [`rearm syncgithubproperties`](../integrations/rearmcli#syncgithubproperties), or from a repository's own pipeline. Name patterns keep their Java regex; Property Patterns use no regex: keys and values are compared exactly.
+
+#### Conditions
+A Property Pattern has 1 to 8 conditions, and a component matches only when every condition holds. A condition is a property key and 1 to 200 values. It holds when the component's repository has a property, from a source the pattern accepts, with exactly that key and a value equal to one of the condition's values.
+
+- Keys and values are compared exactly: case-sensitive, not trimmed, no regex and no wildcards. `Payments` does not match `payments`, `payments ` with a trailing space does not match `payments`, and a value `pay.*` matches only a property whose value is the text `pay.*`.
+- Any one value of a condition is enough. A condition on `team` with the values `payments` and `search` holds for a repository whose `team` is `payments` and for one whose `team` is `search`. The order of the values does not matter.
+- Every condition must hold. Conditions `team` = `payments` and `tier` = `1` match only a repository that has both.
+- A repository can hold several values for one key (the org-wide sync stores each value of a GitHub multi-select property as its own property). A condition holds when any of them equals one of its values.
+- A key is 1 to 75 characters of `A-Z`, `a-z`, `0-9` and `_ . $ # -`. A value is 1 to 256 printable ASCII characters (space to tilde). The values of one condition must be different from each other.
+- A Property Pattern has no name regex, and a name pattern has no conditions.
+
+#### Accepted sources
+Every property in ReARM carries the source that wrote it. ReARM derives the source from the credential that wrote the property and never takes it from input. A Property Pattern names the sources it accepts, at least one, and none is chosen for you. Properties from any other source are ignored by that pattern, even with the same key and value.
+
+| Source | Written by | Accepting it trusts |
+|---|---|---|
+| `ORG_SYNC` | a credential with organization-wide write, as the org-wide sync uses | anything that holds that credential. Keep it to the one sync job. |
+| `CI_KEY` | an API key used by the repository's own pipeline | any job holding the key |
+| `CI_FEDERATED` | the repository's federated identity, writing from its base branch | any writer who can land on the repository's base branch, and anyone who may change which branch is the base branch in ReARM |
+
+A repository has at most one set of properties per source, of at most 200 properties and 100 different keys. The org-wide sync replaces the `ORG_SYNC` set of each repository it names and leaves the other sources' sets alone.
+
+#### Properties belong to the repository
+Properties are kept per VCS repository, not per component, and every component of the repository gets them. In a monorepo, all components bound to one repository match or miss a Property Pattern together. A component without a VCS repository never matches. Make exceptions as you do today: with a manual dependency (status *Ignored*, or *Include in Auto-Integrate* set to *No*), or with a name pattern.
+
+#### Precedence
+Property Patterns only add components. For each component of the organization:
+1. a manual dependency wins;
+2. otherwise the last name pattern that places the component wins;
+3. otherwise the last Property Pattern that places it wins;
+4. otherwise the component is not a dependency.
+
+A pattern places a component when it matches and resolves a target branch of that component that is not archived, as for name patterns. So a property can never move a component that a name pattern or a manual dependency already placed, and never makes it *Ignored*. Archived components and the Feature Set's own component are never placed.
+
+#### When membership changes
+- A component whose repository starts to match joins at the Feature Set's next auto-integrate, whichever dependency triggers it, or when you trigger auto-integrate by hand. Its latest Assembled release is used. Writing properties does not start an auto-integrate by itself.
+- A component whose repository stops matching (a property changed or removed, the set cleared, or the source no longer accepted) is left out of the next Product release that auto-integrate creates. Existing Product releases are not changed.
+
+#### Status, and the Required hazard
+A Property Pattern saved without a status is *Transient*. Choose *Required* only on purpose.
+
+::: warning Required with a property source
+Under a *Required* pattern, a matched component that has no Assembled release holds back auto-integrate: no new Product release is created from that Feature Set until the component has one. So whoever can write an accepted source can stop the Product's auto-integrate by giving the matching property to a repository whose component has no Assembled release yet, for example a new component. With `CI_KEY` or `CI_FEDERATED` accepted, that is any job holding the repository's key, or anyone who can land on its base branch. To release the Product again, add a manual dependency for that component with status *Ignored*, or with *Include in Auto-Integrate* set to *No*: a property never overrides a manual dependency.
+:::
+
+#### Who may add or change a Property Pattern
+Adding a Property Pattern, or changing its conditions or accepted sources, needs read access to every component of the organization. Without it, saving is refused with `Dependency pattern [n]: adding or changing a property pattern needs read access to every component of the organization`. Anyone who may edit the Feature Set can keep or remove existing Property Patterns, and change their status, target branch or fallback. The rule exists because the members a pattern places are visible to the Feature Set's readers, so a pattern could otherwise reveal property values of repositories its author cannot read.
+
+#### Property Patterns and read permissions
+A read permission on a Product covers the components its patterns place. With a Property Pattern, whoever writes an accepted source decides which components of its repository the pattern places, and so brings them under the read permissions of every Product whose pattern they satisfy: the Product's readers can then read those components, their releases and their repository's properties. Accept a source only if you trust its writers with that.
 
 ### Manual Dependencies
 To add specific components, click `Add Component Dependency` or `Add Product Dependency` button. Select the desired component/product and branch. Optionally, pin a specific release for the auto-integrate.

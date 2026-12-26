@@ -238,6 +238,12 @@ Before you upgrade an installation of 26.10.52 or earlier, or one that ran a bui
 
 Before you upgrade ReARM Pro to the release that introduces components of kind Document, read [Breaking change: compliance document values](../workflows/threat-models#breaking-change-compliance-document-values): the value of a Compliance document identifier must then be one of 21 listed values, and stored values are not converted.
 
+### Upgrading to the release with Property Patterns {#property-patterns-2026-12}
+
+This applies to installations upgrading to the release that first carries [Property Patterns](../workflows/bundling#property-patterns). One database migration runs on its own at start: it adds the table `property_sets` and changes no existing data. There are no steps to take by hand.
+
+Rollback: an older version leaves the `property_sets` table and its rows alone but does not know Property Patterns. Before rolling back, write down the Property Patterns of your Feature Sets and delete them. While an older version runs, a Feature Set that still holds one matches nothing through it, and the older version's UI cannot load that Feature Set or its Product's list of Feature Sets, because the older version requires every pattern to have a text; other saves of that Feature Set write the pattern back without its conditions and accepted sources. After upgrading again, add the Property Patterns again. A pattern that was written back matches nothing, and its Feature Set cannot be saved until it is removed. A `rearm syncgithubproperties` run against an older version writes nothing; the first run after upgrading again brings every registered repository's `ORG_SYNC` set up to date.
+
 ### Upgrading to the release with the Safety impact report {#safety-impact-report-2026-12}
 
 This applies to installations upgrading to the release that first carries the Safety impact report. There are no steps to take by hand and no database migration. Deploy the backend before the UI, or both together. In ReARM Pro, a release now has a [Safety impact report](../workflows/safety-context#safety-impact-report); each JSON download of it is recorded in the Download Log. Do not roll back below this release once such a download has been made: an older version cannot show the Download Log of that organization.

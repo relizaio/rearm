@@ -27,6 +27,9 @@ contract URL.
   [BEAR enrichment](#bear-enrichment).
 - **`rearm tea machine`** is the TEA client for services, and **`rearm oolong`** writes the content
   directory of an Oolong TEA server; see [TEA machine mode and Oolong](#tea-machine-mode-and-oolong).
+- **`rearm syncgithubproperties`** copies the custom properties of every repository of a GitHub
+  organization into ReARM, for [Property Patterns](../workflows/bundling#property-patterns); see
+  [Synchronize GitHub custom properties](#syncgithubproperties).
 
 ### BEAR enrichment
 
@@ -427,6 +430,96 @@ so a CI variable cannot turn the check off: put the flag on the step's own comma
 but never import it, so they refuse one unless `--allow-import-failure` is given; with the flag each
 such artifact gets a notice and the call runs as before. Upload the document with `addartifact` once
 the release's SBOM is indexed.
+
+### Synchronize GitHub custom properties {#syncgithubproperties}
+
+`rearm syncgithubproperties` reads the custom property values of every repository of one GitHub organization and replaces each registered repository's `ORG_SYNC` property set in ReARM, which [Property Patterns](../workflows/bundling#property-patterns) read. Run it from one scheduled job per GitHub organization. It needs a ReARM CLI release that has the command, and a ReARM server that has the org-wide sync: against an older server it stops with `the ReARM server does not support the org-wide property sync (setRepositoryPropertiesBatch with clearedSets); upgrade ReARM; nothing was sent`.
+
+What it does, in order:
+1. reads every page of the organization's property values from GitHub; if any page fails, nothing is sent to ReARM;
+2. sends every repository of the read to ReARM as a dry run, in pages of 50, and lists the repositories that hold an `ORG_SYNC` set in ReARM but were not in the read;
+3. applies the mass-clear guard to the whole run (below);
+4. sends the same pages for real, unless `--dry-run` is given.
+
+A repository whose properties have no value is sent with none, which clears its `ORG_SYNC` set. A repository of the read that is not registered in ReARM is reported and nothing is created. A repository that holds an `ORG_SYNC` set in ReARM and is missing from the read (deleted, renamed, transferred, or not visible to the token) is never changed: it is listed, and an organization admin can clear its set in ReARM with the `clearRepositoryProperties` operation, which needs ADMIN on the organization in a signed-in session.
+
+ReARM finds a repository by the URI the command builds, `<GitHub host>/<organization>/<repository>`, for example `github.com/my-org/payments-api`. A repository registered in ReARM as `github.com/my-org/payments-api` or `https://github.com/my-org/payments-api` is found (on github.com also when only the letter case differs). One registered in another form, for example with a trailing `.git`, as `git@github.com:...`, with `ssh://`, a port or a trailing slash, is not found and is reported as not registered.
+
+#### The GitHub token
+The token is read from the environment variable `GITHUB_TOKEN` only, never from a flag or a config file. A fine-grained token needs the organization permission *Custom properties: read* and nothing else. The token is sent only to the origin of `--github-api-url`, over https, and no redirect is followed.
+
+#### The ReARM key
+The ReARM credential needs organization-wide write: an ORGANIZATION_RW key, or a FREEFORM or USER key with READ_WRITE or ADMIN on the organization. A GitHub Actions identity (`--auth github-oidc`) is refused. Keep that key to this one sync job: anything that holds it writes the `ORG_SYNC` source that Property Patterns trust.
+
+#### The mass-clear guard
+A run that would clear more than 10 `ORG_SYNC` sets, or more than 20% of the organization's, is refused before anything is written, and so is an `--include-key` that matches no property of the read. `--allow-mass-clear` sends it anyway. The guard counts the whole run; ReARM checks each page again.
+
+#### Flags
+The flags of this command are read from the command line only, never from the environment or a config file.
+
+| Flag | Meaning |
+|---|---|
+| `--github-org` | The GitHub organization. Required. |
+| `--include-key` | Send only the properties whose name matches this glob. Repeatable, case-sensitive; default every property. Use it when a repository has more properties than ReARM accepts (200 entries, 100 keys). |
+| `--dry-run` | Write nothing and print what would change; exits as the real run would. |
+| `--allow-mass-clear` | Send even when the guard or the `--include-key` check would refuse the run. |
+| `--github-url` | The GitHub web URL the repository URIs are built from, default `https://github.com`; never contacted. On GitHub Enterprise Server pass `$GITHUB_SERVER_URL`. |
+| `--github-api-url` | The GitHub API URL, https only; default `https://api.github.com` for github.com, otherwise `<github-url>/api/v3`. On GitHub Enterprise Server pass `$GITHUB_API_URL`. |
+
+The ReARM server and key come from `-u`, `-i` and `-k`, or from the environment variables `REARM_URI`, `REARM_APIKEYID` and `REARM_APIKEY`.
+
+#### Output and exit codes
+stdout carries one JSON document: the organization, `observedAt`, the result (`OK`, `REFUSED_ENTRIES`, `MASS_CLEAR_REFUSED` or `FAILED`), the counts, `clearedSets`, `organizationSets`, one entry per repository with its properties and outcome (`CHANGED`, `UNCHANGED`, `SKIPPED_NOT_REGISTERED`, `REFUSED` or `NOT_SENT`), and `unlistedVcsUris`. Every other line goes to stderr, prefixed `syncgithubproperties: `.
+
+- `0`: every repository was changed, unchanged or is not registered in ReARM.
+- `1`: a GitHub or ReARM error, or a repository was refused or not sent. A failed real page leaves the earlier pages written; running again is safe.
+- `2`: the run was refused before anything was written (a flag, the token, the auth mode, the guard or the `--include-key` check).
+
+#### What data leaves GitHub and ReARM
+- From GitHub to the job: the command calls `GET /orgs/<organization>/properties/values` on the GitHub API, 100 repositories per page, and nothing else on GitHub.
+- From the job to ReARM: for every repository of the read, registered in ReARM or not, its URI and its property names and values (only those `--include-key` keeps), and the time of the read. GitHub repository ids are not sent. Nothing is stored for a repository that is not registered.
+- In ReARM: each registered repository's properties are stored as its `ORG_SYNC` set. People who can read the repository's organization, or one of its components, can read them.
+- From ReARM to the job: each repository's outcome, the URI ReARM has stored for the repository it matched, the reason of a refusal, the counts, and the stored URIs of the repositories that hold an `ORG_SYNC` set but were not in the read.
+- In the job's log: the JSON lists every repository of the read with its properties, and the stderr lines name refused repositories, the repositories a run would clear, and those not in the read. Run the job from a private repository whose run logs only the organization's admins can read, never from a public one.
+
+#### A scheduled workflow
+Run the job from a private repository. Everyone who can push to that repository, or run its workflows from another branch, can read its secrets, so give write access to it only to people you trust with an organization-wide ReARM key. Keep the four secrets of the sample, the GitHub token and the ReARM key among them, as secrets of a GitHub environment (here `rearm-property-sync`) whose deployment branches are limited to the protected default branch, not as repository secrets, if your plan has environments (see the plan note below): a workflow run from any other branch then gets none of them. Then run:
+
+```yaml
+name: Sync GitHub custom properties to ReARM
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: rearm-syncgithubproperties
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    environment: rearm-property-sync
+    steps:
+      - uses: relizaio/rearm-actions/setup-cli@5ba80f9be9d1fd96a37488e780c7e9e3238feab8 # v1.10.0
+        with:
+          # a ReARM CLI release that has syncgithubproperties, and the sha256 of its linux-amd64 zip
+          version: 'REPLACE_WITH_CLI_VERSION'
+          digest: 'REPLACE_WITH_SHA256'
+      - name: Sync custom properties
+        env:
+          GITHUB_TOKEN: ${{ secrets.ORG_PROPERTIES_READ_TOKEN }}
+          REARM_URI: ${{ secrets.REARM_URI }}
+          REARM_APIKEYID: ${{ secrets.REARM_SYNC_API_KEY_ID }}
+          REARM_APIKEY: ${{ secrets.REARM_SYNC_API_KEY }}
+        run: rearm syncgithubproperties --github-org my-org
+```
+
+- `environment`: the secrets are read from the environment `rearm-property-sync`. Create it in the repository settings before the first run; otherwise GitHub creates it on that run with no rules and no secrets, and the sync step runs with empty variables and fails. Under its deployment branches choose "Selected branches and tags" and add a rule that names the default branch (not "Protected branches only", which lets in every protected branch, and every branch when none is protected). Protect the default branch. Add the four secrets to the environment and delete any repository secrets of the same names, which would still reach a run that does not name the environment.
+- Environments with secrets and deployment branches in a private repository need GitHub Team or GitHub Enterprise for an organization (GitHub Pro for a personal account); they also work on GitHub Enterprise Server. Without such a plan, remove the `environment:` line and keep the four secrets as repository secrets of the private repository. Everyone with write access to that repository then holds the organization-wide ReARM key, so limit write access to the people you trust with it.
+- `permissions: {}`: the job's own `GITHUB_TOKEN` needs no permission. The step's `GITHUB_TOKEN` is the fine-grained token from the secret, given to this step only.
+- `concurrency`: two runs at once can make the second stop with `the organization's ORG_SYNC sets changed during the dry run`; the group queues them instead.
+- Try it first with `--dry-run` added to the command.
+- On GitHub Enterprise Server add `--github-url "$GITHUB_SERVER_URL" --github-api-url "$GITHUB_API_URL"`.
 
 ### AI agent and task board commands
 
