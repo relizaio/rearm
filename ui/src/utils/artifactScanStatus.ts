@@ -45,7 +45,7 @@ export const REQUEUE_ARTIFACT_SCAN_FAN_OUT_MUTATION = gql`
         }
     }`
 
-export type ArtifactScanState = 'NOT_A_BOM' | 'UNMAPPED' | 'BLOCKED_ON_COVERAGE' | 'WAITING_FOR_FAN_OUT' | 'SCANNED' | 'NO_MATCHABLE_COMPONENTS'
+export type ArtifactScanState = 'NOT_A_BOM' | 'UNMAPPED' | 'BLOCKED_ON_COVERAGE' | 'WAITING_FOR_FAN_OUT' | 'SCANNED' | 'SCAN_INCOMPLETE' | 'NO_MATCHABLE_COMPONENTS'
 export type ScanBlockerEnrichmentState = 'UNENRICHED' | 'ENRICHED' | 'TERMINAL'
 export type NoMatchableComponentsReason = 'NO_COMPONENTS' | 'ONLY_ROOT' | 'ALL_TERMINAL' | 'NO_PURL_OR_CPE'
 
@@ -256,6 +256,15 @@ export function stateLine (status: ArtifactScanStatus): StateLine {
             text += `; scan done, but no component was scannable (${reasonLabel(status.noMatchableComponentsReason)})`
         }
         return { label: 'Scanned', tone: 'success', text }
+    }
+    case 'SCAN_INCOMPLETE': {
+        let text = 'findings may be missing'
+        if (status.blockerTotal > 0) {
+            text += `; ${status.blockerTotal} of ${status.matchableComponentCount} matchable components are not covered by an ingested Dependency-Track bucket`
+        }
+        const last = d(status.lastScanned)
+        text += last ? `; last complete scan ${last}, its findings are kept` : '; no scan was complete before'
+        return { label: 'Scan incomplete', tone: 'warning', text }
     }
     case 'NO_MATCHABLE_COMPONENTS': {
         let text = `${reasonLabel(status.noMatchableComponentsReason) || 'no matchable component'}: nothing to scan (${status.rootComponentCount} root, ${status.terminalComponentCount} terminal, ${status.unmatchableComponentCount} without purl or cpe)`

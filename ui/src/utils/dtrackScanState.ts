@@ -1,5 +1,5 @@
 /** Where an artifact stands with Dependency-Track: DependencyTrackMetrics.scanState, set on an artifact's metrics only. */
-export type DtrackScanState = 'NOT_SUBMITTED' | 'SUBMITTED' | 'SCANNED' | 'NOT_SCANNABLE' | 'SUBMISSION_FAILED' | 'FETCH_FAILED'
+export type DtrackScanState = 'NOT_SUBMITTED' | 'SUBMITTED' | 'SCANNED' | 'SCAN_INCOMPLETE' | 'NOT_SCANNABLE' | 'SUBMISSION_FAILED' | 'FETCH_FAILED'
 
 /** The scan state of an artifact; an artifact without metrics was never submitted. */
 export function dtrackScanStateOf (artifact: any): DtrackScanState {

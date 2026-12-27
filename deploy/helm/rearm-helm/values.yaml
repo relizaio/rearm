@@ -105,6 +105,14 @@ upload_key_check: true
 # at 250 (11G heap) vs ~66/min at the default 50. Size to expected peak
 # releases/min and available heap.
 sbom_reconcile_drain_batch: 50
+# Dependency-Track, internal and external. The two times end work on one that takes too long, in seconds; the
+# backend log names the variable when a time ended a read.
+# dtrack_request_timeout_seconds (DTRACK_REQUEST_TIMEOUT_SECONDS): one request. A whole number from 10 to 3600.
+# dtrack_read_deadline_seconds (DTRACK_READ_DEADLINE_SECONDS): one whole read of a project's findings. A whole
+# number from dtrack_request_timeout_seconds to 14400. A Dependency-Track 4 answers a project in one request, so
+# there this time alone counts for it: 900 is advised for projects with more than 20,000 findings.
+dtrack_request_timeout_seconds: 120
+dtrack_read_deadline_seconds: 300
 backend:
   logFormatType: "plain"
   enableDtrackCleanupScheduler: false

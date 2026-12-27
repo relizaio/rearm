@@ -372,7 +372,7 @@ CEL expression evaluated server-side at fire time. The result must be a string t
 | `release.lifecycle` | string | `DRAFT` / `GENERAL_AVAILABILITY` / `END_OF_*` etc. |
 | `release.component` | string | Component UUID |
 | `release.branchType` | string | Branch type (`MAIN`, `FEATURE`, etc.) |
-| `release.firstScanned` | bool | True if the release has been scanned at least once |
+| `release.firstScanned` | bool | True once a scan of the release is complete. False before that, and again while the scan of one of its SBOMs is incomplete |
 | `release.criticalVulns` | int | Count of CRITICAL-severity vulnerabilities |
 | `release.highVulns` | int | Count of HIGH-severity vulnerabilities |
 | `release.mediumVulns` | int | Count of MEDIUM-severity vulnerabilities |

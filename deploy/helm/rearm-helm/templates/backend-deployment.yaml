@@ -85,6 +85,10 @@ spec:
               value: {{ .Values.max_upload_part_count | quote }}
             - name: SBOM_RECONCILE_DRAIN_BATCH
               value: {{ .Values.sbom_reconcile_drain_batch | quote }}
+            - name: DTRACK_REQUEST_TIMEOUT_SECONDS
+              value: {{ .Values.dtrack_request_timeout_seconds | quote }}
+            - name: DTRACK_READ_DEADLINE_SECONDS
+              value: {{ .Values.dtrack_read_deadline_seconds | quote }}
               # aws account below is used for secret storage if enabled
             - name: RELIZAPROP_INSTALLATION_SECRET
               valueFrom:

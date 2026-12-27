@@ -446,14 +446,14 @@
                             <n-radio-button v-if="updatedRelease?.metrics?.firstScanned || updatedRelease?.metrics?.lastScanned" value="FIRST_SCANNED">
                                 <span style="display: inline-flex; align-items: center;">
                                     First Scanned
-                                    <n-tooltip trigger="hover">
+                                    <n-tooltip trigger="hover" style="max-width: 380px;">
                                         <template #trigger>
                                             <n-icon size="16" style="margin-left: 4px;">
                                                 <QuestionCircle20Regular />
                                             </n-icon>
                                         </template>
                                         <span v-if="updatedRelease?.metrics?.firstScanned">Export vulnerabilities as they existed when this release was first scanned for vulnerabilities.</span>
-                                        <span v-else>Estimated snapshot — exact first scan date not recorded; using release creation date + 6 hours as cutoff.</span>
+                                        <span v-else>Estimated snapshot — the release has no first scan date now, for example while its scan is not complete; using release creation date + 6 hours as cutoff.</span>
                                     </n-tooltip>
                                 </span>
                             </n-radio-button>
@@ -579,14 +579,14 @@
                             <n-radio-button v-if="updatedRelease?.metrics?.firstScanned || updatedRelease?.metrics?.lastScanned" value="FIRST_SCANNED">
                                 <span style="display: inline-flex; align-items: center;">
                                     First Scanned
-                                    <n-tooltip trigger="hover">
+                                    <n-tooltip trigger="hover" style="max-width: 380px;">
                                         <template #trigger>
                                             <n-icon size="16" style="margin-left: 4px;">
                                                 <QuestionCircle20Regular />
                                             </n-icon>
                                         </template>
                                         <span v-if="updatedRelease?.metrics?.firstScanned">Export VEX statements as they existed when this release was first scanned.</span>
-                                        <span v-else>Estimated snapshot — exact first scan date not recorded; using release creation date + 6 hours as cutoff.</span>
+                                        <span v-else>Estimated snapshot — the release has no first scan date now, for example while its scan is not complete; using release creation date + 6 hours as cutoff.</span>
                                     </n-tooltip>
                                 </span>
                             </n-radio-button>
@@ -3107,8 +3107,9 @@ import { DownloadLink} from '@/utils/commonTypes'
 import { ReleaseVulnerabilityService } from '@/utils/releaseVulnerabilityService'
 import type { FindingSortKey } from '@/utils/metrics'
 import { cvssBandOf, cvssPillOf, epssPillOf } from '@/utils/vulnScoreDisplay'
+import { scanIncompleteTitle, withIncompleteScanReasons } from '@/utils/incompleteScan'
 import { getReleaseScanStatus, isDtrackConfiguredForOrg, ownFileNotScanned, hasPendingStatuses, dtrackPillOf, showsScanBadge, scanBadgeBackground, type ReleaseScanStatus } from '@/utils/releaseScanStatus'
-import { dtrackProjectOf } from '@/utils/dtrackScanState'
+import { dtrackProjectOf, dtrackScanStateOf } from '@/utils/dtrackScanState'
 import { resolveApprovalRoles } from '@/utils/approvalRoles'
 import { isLockedByOwnVote, isVotingClosed, myVotes, othersVoteCounts, VOTING_CLOSED_TITLE } from '@/utils/approvalMatrix'
 import { exportFindingsToPdf } from '@/utils/pdfExport'
@@ -6984,7 +6985,7 @@ async function loadDtrackConfigured () {
     }
 }
 
-// Drives the header circles vs. "Scan pending"/"Enriching"/"DTrack pending"
+// Drives the header circles vs. "Scan pending"/"Scan incomplete"/"Enriching"/"DTrack pending"
 // badge: ready means firstScanned is set and no per-artifact stage is mid-flight.
 const releaseScanStatus = computed(() => getReleaseScanStatus(updatedRelease.value, dtrackConfigured.value))
 
@@ -7028,7 +7029,8 @@ async function lifecycleChange(newLifecycle: string) {
     approvalPending.value = true
     updatedRelease.value.lifecycle = newLifecycle
     try {
-        const updRelease = await store.dispatch('updateReleaseLifecycle', updatedRelease.value)
+        const updRelease = await withIncompleteScanReasons(graphqlClient,
+            await store.dispatch('updateReleaseLifecycle', updatedRelease.value), props.orgprop, isProductRelease.value)
         release.value = deepCopyRelease(updRelease)
         updatedRelease.value = deepCopyRelease(updRelease)
         notify('success', 'Saved', 'Lifecycle updated.')
@@ -8166,7 +8168,7 @@ async function exportReleaseVex () {
             return
         }
         if (vdrSnapshotType.value === 'FIRST_SCANNED' && !vdrFirstScannedDate.value) {
-            notify('warning', 'Validation Error', 'First scanned date unavailable for this release')
+            notify('warning', 'Validation Error', 'This release has no first scan date now, for example while its scan is not complete. Choose another snapshot.')
             return
         }
 
@@ -8254,7 +8256,7 @@ async function exportReleaseVdr () {
             return
         }
         if (vdrSnapshotType.value === 'FIRST_SCANNED' && !vdrFirstScannedDate.value) {
-            notify('warning', 'Validation Error', 'First scanned date unavailable for this release')
+            notify('warning', 'Validation Error', 'This release has no first scan date now, for example while its scan is not complete. Choose another snapshot.')
             return
         }
         
@@ -8344,7 +8346,7 @@ async function exportReleaseVdrPdf() {
             return
         }
         if (vdrSnapshotType.value === 'FIRST_SCANNED' && !vdrFirstScannedDate.value) {
-            notify('warning', 'Validation Error', 'First scanned date unavailable for this release')
+            notify('warning', 'Validation Error', 'This release has no first scan date now, for example while its scan is not complete. Choose another snapshot.')
             return
         }
         
@@ -9316,6 +9318,7 @@ function renderArtifactFactsColumn (row: any) {
     if (row.metrics && row.metrics.firstScanned) factContent.push(h('li', `first scanned: ${new Date(row.metrics.firstScanned).toLocaleString('en-Ca')}`))
     if (row.metrics && row.metrics.lastScanned) factContent.push(h('li', `last scanned: ${new Date(row.metrics.lastScanned).toLocaleString('en-Ca')}`))
     if (row.metrics && row.metrics.notScannable) factContent.push(h('li', { 'data-testid': 'artifact-not-scannable-fact' }, `No scannable components: ${notScannableTitle(row.metrics.notScannable)}`))
+    if (dtrackScanStateOf(row) === 'SCAN_INCOMPLETE') factContent.push(h('li', { 'data-testid': 'artifact-scan-incomplete-fact' }, scanIncompleteTitle(row.metrics.scanIncomplete)))
     if (row.metrics && row.metrics.dtrackSubmissionFailed) factContent.push(h('li', { style: 'color: red;' }, 'DependencyTrack submission failed'))
     if (row.metrics && row.metrics.dtrackSubmissionFailed && row.metrics.dtrackSubmissionFailureReason) factContent.push(h('li', { style: 'color: red;' }, `DependencyTrack failure reason: ${row.metrics.dtrackSubmissionFailureReason}`))
     if (row.metrics && row.metrics.dtrackSubmissionAttempts > 0) factContent.push(h('li', `DependencyTrack submission attempts: ${row.metrics.dtrackSubmissionAttempts}`))
@@ -9346,7 +9349,7 @@ function renderArtifactFactsColumn (row: any) {
     return h('div', [
         h(NTooltip, {
             trigger: 'hover',
-            contentStyle: 'max-width: 900px; white-space: normal; word-break: break-word;'
+            contentStyle: 'max-width: min(900px, 65vw); white-space: normal; word-break: break-word;'
         }, {trigger: () => h(NIcon,
             {
                 class: 'icons',

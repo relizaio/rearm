@@ -3,6 +3,7 @@ import graphqlClient from './graphql'
 import { holdsDocuments, isDocumentComponent } from './agentDocumentsView'
 import { notScannableReleaseTitle, notScannableCountLabel, notScannableTitle, type ArtifactNotScannable } from './artifactScanStatus'
 import { dtrackScanStateOf } from './dtrackScanState'
+import { scanIncompleteReleaseTitle, scanIncompleteTitle } from './incompleteScan'
 import { BOM_SCAN_STATES, type BomScanState } from './celConditionBuilder'
 
 /**
@@ -38,7 +39,7 @@ export async function isDtrackConfiguredForOrg (orgUuid: string): Promise<boolea
     }
 }
 
-export type ReleaseScanStatusKind = 'not-applicable' | 'enrichment-pending' | 'dtrack-pending' | 'scan-pending' | 'rejected' | 'not-scannable' | 'ready'
+export type ReleaseScanStatusKind = 'not-applicable' | 'enrichment-pending' | 'dtrack-pending' | 'scan-incomplete' | 'scan-pending' | 'rejected' | 'not-scannable' | 'ready'
 
 export interface ReleaseScanStatus {
     kind: ReleaseScanStatusKind
@@ -113,9 +114,11 @@ export function releaseBomScanState (release: any): ReleaseBomScan | null {
  *  enrichment-pending  any BOM artifact still being enriched in rebom
  *  dtrack-pending      DTrack is configured but at least one BOM artifact
  *                      hasn't been submitted yet (scanState NOT_SUBMITTED)
- *  scan-pending        no firstScanned on the release yet — initial scan has
- *                      not completed across all scannable inputs (artifacts +
- *                      child releases for products). Catches PENDING-lifecycle
+ *  scan-incomplete     no firstScanned on the release, and an SBOM of its own says SCAN_INCOMPLETE. Said
+ *                      before dtrack-pending, because it can last until somebody acts. With firstScanned set the server counts the release as scanned.
+ *  scan-pending        no firstScanned on the release: its scan has not completed across
+ *                      all scannable inputs (artifacts + child releases for products),
+ *                      whether it is the first one or not. Catches PENDING-lifecycle
  *                      releases and product releases waiting on a child.
  *  rejected            the release is REJECTED and its scan never completed —
  *                      the scan will not run for a rejected release, so a
@@ -150,6 +153,10 @@ export function getReleaseScanStatus (release: any, dtrackConfigured: boolean): 
         }
     }
     const rejected = release?.lifecycle === 'REJECTED'
+    if (!release?.metrics?.firstScanned && !rejected && !holdsDocuments(release?.componentDetails)
+        && artifacts.some((a) => dtrackScanStateOf(a) === 'SCAN_INCOMPLETE')) {
+        return { kind: 'scan-incomplete', label: 'Scan incomplete', title: scanIncompleteReleaseTitle(artifacts) }
+    }
     if (dtrackConfigured && !holdsDocuments(release?.componentDetails)) {
         const hasDtrackPending = artifacts.some((a) => isBomDtrackPending(a))
         if (hasDtrackPending) {
@@ -177,7 +184,7 @@ export function getReleaseScanStatus (release: any, dtrackConfigured: boolean): 
         return {
             kind: 'scan-pending',
             label: 'Scan pending',
-            title: 'Initial scan has not completed for this release yet'
+            title: 'The vulnerability scan of this release has not completed'
         }
     }
     return { kind: 'ready', label: '', title: '' }
@@ -290,7 +297,7 @@ export function ownFileNotScanned (artifact: any, component: { kind?: string | n
 
 /**
  * Whether the release page keeps polling: the SBOM reconcile, an artifact's enrichment, or a scan that
- * Dependency-Track has not finished. The three failure states are not waited on. Same component-scoped
+ * Dependency-Track has not finished. The three failure states and an incomplete scan are not waited on. Same component-scoped
  * artifact set as the badge, so the poll never waits on another component's source code artifact, and a
  * document's own file is waited on for its enrichment only, since it is never submitted (R2). Once the
  * last BOM is scanned, the release's own metrics follow a little later and are waited on too.
@@ -308,7 +315,7 @@ export function hasPendingStatuses (release: any, dtrackConfigured: boolean): bo
 /**
  * Whether every BOM of a component release is done and the server has yet to compute the release from
  * them: without this wait the page would keep the "Scan pending" badge beside finished artifacts. Never
- * true for a release the server will not complete: one with a failed or unscanned BOM, a rejected one, or
+ * true for a release the server will not complete: one with a failed, unscanned or incomplete BOM, a rejected one, or
  * a product, whose metrics also wait for its children.
  */
 function awaitsReleaseMetrics (release: any): boolean {
@@ -316,7 +323,7 @@ function awaitsReleaseMetrics (release: any): boolean {
     if (release.componentDetails?.type === 'PRODUCT' || isScanNotApplicable(release)) return false
     const boms = collectArtifactsForStatus(release).filter((a) => a?.type === 'BOM' && !ownFileNotScanned(a, release.componentDetails))
     return boms.some((a) => a.metrics?.firstScanned)
-        && boms.every((a) => a.metrics?.firstScanned || dtrackScanStateOf(a) === 'NOT_SCANNABLE')
+        && boms.every((a) => (a.metrics?.firstScanned && dtrackScanStateOf(a) !== 'SCAN_INCOMPLETE') || dtrackScanStateOf(a) === 'NOT_SCANNABLE')
 }
 
 /** The Dependency-Track pill of an artifact row. */
@@ -349,6 +356,8 @@ export function dtrackPillOf (artifact: any, dtrackConfigured: boolean, releaseL
     }
     case 'NOT_SCANNABLE':
         return { type: 'default', label: 'No scannable components', title: notScannableTitle(m.notScannable), testId: 'artifact-not-scannable' }
+    case 'SCAN_INCOMPLETE':
+        return { type: 'warning', label: 'Scan incomplete', title: scanIncompleteTitle(m.scanIncomplete), testId: 'artifact-scan-incomplete' }
     case 'SCANNED':
         return { type: 'success', label: 'Scan done', title: 'Dependency-Track scan complete' }
     case 'SUBMITTED':

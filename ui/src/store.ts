@@ -4,6 +4,7 @@ import gql from 'graphql-tag'
 import constants from './utils/constants'
 import graphqlClient from './utils/graphql'
 import graphqlQueries from './utils/graphqlQueries'
+import { withIncompleteScanReasons } from './utils/incompleteScan'
 import { LISTED_COMPONENT_KINDS } from './utils/agentDocumentsView'
 import { loadWithSchemaDriftFallback, sendWithLatchedFallback, sendWithLatchedTiers, withoutAdditiveFields, artifactScanStateLatch, releaseBomScanLatch } from './utils/graphqlDriftFallback'
 import { ORGANIZATIONS_CORE, ORGANIZATIONS_FULL } from './utils/organizationsQuery'
@@ -330,6 +331,13 @@ const FETCH_RELEASES_GQL = gql`
                         }
                     }`
 const FETCH_RELEASES_GQL_CORE = withoutAdditiveFields(FETCH_RELEASES_GQL)
+
+// The release details of the instance page without the scan state of the artifacts, for a server without it.
+const INSTANCE_RELEASE_DETAILS_GQL_CORE = {
+    releases: withoutAdditiveFields(graphqlQueries.InstanceReleaseDetailsGql.releases),
+    targetReleases: withoutAdditiveFields(graphqlQueries.InstanceReleaseDetailsGql.targetReleases),
+    productReleases: withoutAdditiveFields(graphqlQueries.InstanceReleaseDetailsGql.productReleases)
+}
 
 const storeObject : any = {
     state () {
@@ -1253,8 +1261,11 @@ const storeObject : any = {
                     response = sent.data
                 }
             }
-            context.commit('ADD_RELEASE', response.data.release)
-            return response.data.release
+            const release = params.light
+                ? response.data.release
+                : await withIncompleteScanReasons(graphqlClient, response.data.release, params.org, !!params.product)
+            context.commit('ADD_RELEASE', release)
+            return release
         },
         // The releases a product pins, and theirs, with their artifacts only (the Underlying Artifacts tab).
         async fetchUnderlyingArtifacts (context : any, params : any) {
@@ -1264,7 +1275,7 @@ const storeObject : any = {
                 send: (query: any) => graphqlClient.query({ query, variables: { releaseID: params.release, orgID: params.org }, fetchPolicy: 'no-cache' }),
                 latch: artifactScanStateLatch(context)
             })
-            return sent.data.data.release
+            return withIncompleteScanReasons(graphqlClient, sent.data.data.release, params.org, true)
         },
         async fetchReleaseType (context : any, params : any) {
             const response = await graphqlClient.query({
@@ -2371,13 +2382,15 @@ const storeObject : any = {
         // actuals). Returns { release, releaseDetails } pairs for that part
         // only; the caller merges them onto the rows it already holds.
         async fetchInstanceReleaseDetails (context: any, params: { id: string, part: 'releases' | 'targetReleases' | 'productReleases' }) {
-            const response = await graphqlClient.query({
-                query: graphqlQueries.InstanceReleaseDetailsGql[params.part],
+            const { data: instance } = await loadWithSchemaDriftFallback(graphqlClient as any, {
+                fullQuery: graphqlQueries.InstanceReleaseDetailsGql[params.part],
+                coreQuery: INSTANCE_RELEASE_DETAILS_GQL_CORE[params.part],
                 variables: { instanceUuid: params.id },
+                extractPath: (d: any) => d.instance,
                 fetchPolicy: 'no-cache'
             })
-            if (params.part === 'productReleases') return productReleasePairs(response.data.instance)
-            return response.data.instance ? (response.data.instance[params.part] || []) : []
+            if (params.part === 'productReleases') return productReleasePairs(instance)
+            return instance ? (instance[params.part] || []) : []
         },
         // DevOps dashboard reads. Neither is committed to the store: the status
         // rows are a widget-local roll-up, and the perspective's components are

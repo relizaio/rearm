@@ -344,3 +344,38 @@ describe('the documents without a scan-state reader do not carry the field (TPF-
         expect(print(call(1).query)).not.toContain('notScannable')
     })
 })
+
+describe('a release with an incomplete scan', () => {
+    const served = { uuid: 'r1', artifactDetails: [{ uuid: 'a1', type: 'BOM', metrics: { scanState: 'SCAN_INCOMPLETE' } }] }
+    const marker = { reason: 'INGEST_FAILED', at: '2026-12-26T14:00:00Z', components: 2 }
+    const reasons = { uuid: 'r1', artifactDetails: [{ uuid: 'a1', metrics: { scanIncomplete: marker } }] }
+
+    it.each([
+        ['fetchReleaseById', false, 'releaseIncompleteScans'],
+        ['fetchReleaseById', true, 'productIncompleteScans'],
+        ['fetchUnderlyingArtifacts', true, 'productIncompleteScans']
+    ])('%s, product %s: the reason comes from a request of its own', async (action, product, name) => {
+        query.mockResolvedValueOnce({ data: { release: served } }).mockResolvedValueOnce({ data: { release: reasons } })
+        const release = await store.dispatch(action, { release: 'r1', org: 'O', product })
+        expect(release.artifactDetails[0].metrics).toEqual({ scanState: 'SCAN_INCOMPLETE', scanIncomplete: marker })
+        expect(query).toHaveBeenCalledTimes(2)
+        expect(operation(call(1).query).name!.value).toBe(name)
+        expect(print(call(0).query)).not.toContain('scanIncomplete')
+    })
+
+    it('the row of a release that a product pins gets the reason too, so its artifacts are asked for with their uuid', async () => {
+        const pinned = (r: any) => ({ uuid: 'p1', parentReleases: [{ releaseDetails: r }] })
+        query.mockResolvedValueOnce({ data: { release: pinned(served) } }).mockResolvedValueOnce({ data: { release: pinned(reasons) } })
+        const release = await store.dispatch('fetchReleaseById', { release: 'p1', org: 'O', product: true })
+        expect(release.parentReleases[0].releaseDetails.artifactDetails[0].metrics.scanIncomplete).toEqual(marker)
+        // the scan-input artifacts of the row, wherever the document has them
+        expect(print(call(0).query)).toMatch(/artifactDetails \{\s+uuid\s+type\s+componentUuid/)
+        expect(print(call(0).query)).not.toMatch(/artifactDetails \{\s+type\s+componentUuid/)
+    })
+
+    it('a refused request changes neither the release nor what the session asks for next', async () => {
+        query.mockResolvedValueOnce({ data: { release: served } }).mockRejectedValueOnce(drift('scanIncomplete'))
+        expect(await store.dispatch('fetchReleaseById', { release: 'r1', org: 'O' })).toEqual(served)
+        expect(store.state.artifactScanStateSupported).toBe(true)
+    })
+})
