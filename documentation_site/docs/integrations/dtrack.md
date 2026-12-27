@@ -36,7 +36,7 @@ Without it, Dependency-Track 5 reports GitHub and OSV advisories without their C
 ## ReARM Part
 1. In ReARM, open Organization Settings from the menu on the left.
 2. In the Integrations section, click `Add` on the Dependency-Track card. If the organization uses an internal instance, click `Use an external Dependency-Track instead`.
-3. Enter your Dependency-Track API Server URI. This is the only address ReARM connects to; depending on your Dependency-Track installation, it may differ from the address you open in the browser.
+3. Enter your Dependency-Track API Server URI. This is the only address ReARM connects to; depending on your Dependency-Track installation, it may differ from the address you open in the browser. The URI starts with `http://` or `https://`, has no user name or password in it, and names its host by an IP address or by a name made of letters, digits, hyphens and dots.
 4. The Dependency-Track Frontend URI is optional and can stay empty: ReARM does not use it. Artifacts scanned by earlier versions of ReARM can still show links to the Dependency-Track user interface; those links keep the address they were stored with.
 5. Enter your API Key established in the Dependency-Track part above.
 6. Click `Submit` - your integration is now configured.
@@ -307,7 +307,7 @@ Projects on the external Dependency-Track are not removed in either case.
 
 An organization cannot turn off scanning by its internal instance itself. A global administrator can remove the organization's assignment in System Settings; the organization is then not scanned by an internal Dependency-Track.
 
-ReARM refuses an external integration whose URL points at an internal instance, with the message `This Dependency-Track URL is not allowed.`
+ReARM does not accept an external integration whose URL points at an internal instance, or whose URL does not have the form given in [ReARM Part](#rearm-part), and answers `This Dependency-Track URL is not allowed.` An integration that was stored with such a URL is shown as stopped, and the organization is not scanned until the integration is replaced.
 
 ### When an instance is refused
 ReARM uses an internal instance only if it was new at first contact, and only as long as its own API key works. Otherwise the state in System Settings is `QUARANTINED`, with the reason, and no organization is scanned through the instance until it is reset. A common cause is that somebody logged in to the instance or changed its password before ReARM did. If you did not do that, find out who did before you reset the instance.

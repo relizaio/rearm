@@ -45,9 +45,9 @@ public enum VdrMetadataProperty {
 	VDR_ANALYSIS_STATE,
 
 	/**
-	 * Why the document is NOT_ANALYSED, only then: {@code SCAN_PENDING} (a first scan has not
-	 * completed), {@code NO_SBOM} (nothing to analyse) or {@code SBOM_NOT_SCANNABLE} (SBOMs without
-	 * matchable components).
+	 * Why the document is NOT_ANALYSED, only then: {@code SCAN_PENDING} (an SBOM awaits its
+	 * scan: a first scan, or one whose results were not read for every package), {@code NO_SBOM}
+	 * (nothing to analyse) or {@code SBOM_NOT_SCANNABLE} (SBOMs without matchable components).
 	 */
 	VDR_ANALYSIS_REASON,
 
