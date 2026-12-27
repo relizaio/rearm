@@ -59,19 +59,27 @@ A ReARM installation can run its own Dependency-Track 5 next to ReARM and manage
 Read the warning in the README before you turn it on: a new instance accepts Dependency-Track's default admin account until ReARM has taken it over.
 
 ### What it finds, and what it misses
+ReARM configures every internal instance the same way and keeps it that way. Whoever deploys ReARM can add a Trivy server and a GitHub token; there is no other setting. An organization that needs something else can use [an external Dependency-Track](#using-an-external-dependency-track-instead).
+
+- **Sources of vulnerabilities.** The National Vulnerability Database (NVD) and OSV. OSV includes the GitHub advisories for npm, Maven, PyPI, Go, NuGet, RubyGems, crates.io, Packagist, Hex, Pub and Swift, and the advisories of Debian, Ubuntu, Alpine and Red Hat. With a GitHub token the instance also reads the advisories from GitHub itself; without one it misses the few that OSV does not have.
+- **Analyzers.** Dependency-Track's internal analyzer finds vulnerabilities by the purl and by the CPE of a component. With a Trivy server, Trivy looks for vulnerabilities of libraries as well.
+- **What a Trivy server receives.** The name, version and purl of the components of every organization on the instance: libraries, and operating-system packages as well, although Trivy is not used to find vulnerabilities in those. The server can be outside the ReARM installation: ask whoever deployed it. An organization that does not want this can use an external Dependency-Track.
+- **EPSS scores.** Dependency-Track downloads them by itself. ReARM cannot tell when that download fails.
+
 ::: warning No findings does not mean no vulnerabilities
-The internal Dependency-Track runs with Dependency-Track's default vulnerability settings. Its only source of vulnerabilities is the National Vulnerability Database (NVD), which identifies software by CPE. The GitHub Advisories and OSV sources and the Trivy analyzer are off, and ReARM has no setting to turn them on.
+Operating-system packages are matched only in part, and GitHub Actions not at all by their purl. ReARM shows the scan as done in all of these cases:
 
-**A component that has a purl but no CPE therefore gets no vulnerability findings.** For example, `log4j-core` 2.14.1 listed in an SBOM only as `pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1` is reported without a single vulnerability, although it is affected by Log4Shell. ReARM shows the scan as done, with zero findings for that component.
+- **Debian, Ubuntu and Alpine.** A package is matched by its purl only if it has the same name as the source package it is built from. For example, `pkg:deb/debian/openssl@3.0.11-1~deb12u2?distro=debian-12` is matched. `pkg:deb/debian/libssl3@3.0.11-1~deb12u2?distro=debian-12`, which is built from the same source, is not.
+- **Red Hat.** Packages are matched by their own name.
+- **Other distributions.** Packages are matched by their CPE only.
+- **GitHub Actions.** They are not matched by their purl, with or without a Trivy server or a GitHub token.
 
-Check that the components in your SBOMs carry a `cpe`. If they do not, or if you need the GitHub Advisories, OSV or Trivy, use [an external Dependency-Track](#using-an-external-dependency-track-instead) with those sources turned on.
+A package can also show vulnerabilities that do not apply to it: if its purl has no `distro` qualifier, because it is then compared with every release of its distribution, and if the purl of a Debian or Ubuntu package gives the epoch as a qualifier instead of in the version.
 :::
 
-- **The first minutes.** A new instance starts without vulnerability data and downloads the NVD first. This took about four minutes in our tests and takes longer on a slow connection. A release scanned before the download is complete can miss findings. When it is complete, a global administrator can press `Re-analyze` in System Settings to have everything checked again. The log of the API server says when the download is complete, for example with Helm (`<r>` is the release and `<ns>` its namespace):
-
-  ```bash
-  kubectl -n <ns> logs deploy/<r>-dtrack-default-api | grep "Completed mirror"
-  ```
+- **Ids of findings on packages of a distribution.** What Debian, Ubuntu or Alpine report for a single CVE is listed under the CVE. A security advisory of a distribution is listed under its own id, for example `DSA-...`, `USN-...` or `RHSA-...`. Such a finding names no CVE, so it is not [marked as known exploited](#known-exploited-marks) even if it is about a listed CVE. One weakness can be listed twice: under the CVE and under the advisory.
+- **The first minutes.** A new instance starts without vulnerability data and downloads it first. In our tests the NVD and OSV took about seven minutes; on a slow connection it takes longer. Until the download is complete, new findings can be missing, and a component that is scanned for the first time can show none. Findings ReARM already had are kept in the meantime, also if the instance was rebuilt, and one that should go stays. When the download is complete, ReARM has everything on the instance checked again by itself. The same happens when a Trivy server or a GitHub token is added or taken away. The backend log [says when the data is there](#where-to-see-the-configuration-and-its-failures).
+- **If Trivy is taken away.** Vulnerabilities that only Trivy reported go from the releases of every organization on the instance when their components are next checked, within minutes to hours. Counts fall, and rules that read them see the lower counts.
 
 - **Policies.** The instance has no policy until an administrator sets a [license policy](#license-policy): an administrator of an organization that uses the instance, on the organization's Integrations page, or a global administrator in System Settings. Until then it reports no license violations. It reports no security or operational policy violations.
 
@@ -83,6 +91,50 @@ ReARM connects to the instance within about a minute of the instance answering. 
 3. creates its own API key and stores it encrypted.
 
 After that, the instance is `READY`, and nobody can log in to it. Dependency-Track's user interface is not installed: its results are shown in ReARM. Global administrators see the state of the instance in System Settings, under `Internal Dependency-Track`. To open System Settings, add `/sysSettings` to your ReARM address, for example `https://rearm.example.com/sysSettings`.
+
+### Where to see the configuration and its failures
+ReARM has no page that shows what an instance is configured with: it is the same for every instance and described [above](#what-it-finds-and-what-it-misses). What is wrong with it is shown as an alert, for as long as it lasts:
+
+- **Global administrators** see each alert with its details at the instance in System Settings (`/sysSettings`), under `Internal Dependency-Track`.
+- **Administrators of an organization** that uses the instance see a short text without details on the Dependency-Track card of their organization's Integrations page. It asks them to contact the administrator of the ReARM installation.
+- Nobody else sees the alerts, and ReARM sends no notification for them.
+
+Corrections are made in the deployment configuration, by whoever deploys ReARM. ReARM reads it when the backend starts, so restart the backend after a change; the READMEs linked at the top say how.
+
+| Alert in System Settings | What to do |
+|---|---|
+| `A deployment setting of the internal Dependency-Track is not in effect` | The alert names the setting: a value that is malformed, a Trivy token without a URL, or a Secret that was missing or empty when the backend started. Correct it and restart the backend. |
+| `No GitHub token is configured` | Configure one, or accept that the advisories OSV does not have are missing. |
+| `The Trivy server refuses the configured token`, or `The Trivy server refuses the request` if no token arrived from the deployment configuration | Correct the token (in a Secret, also the name of its key) and restart the backend. |
+| `The backend cannot reach the configured Trivy server` | Check the server, its address and the network. The alert appears 5 to 15 minutes after the server stops answering. |
+| `The configured Trivy URL does not answer like a Trivy server` | Check the URL. A server that redirects is refused too. |
+| `The scanning configuration cannot be applied or checked` | Check that the instance is running. The alert names the step that failed; the backend log has the details. ReARM keeps trying. |
+| `The last download of vulnerability data from ... failed` | The reason is in the log of Dependency-Track's API server. Check that the API server can reach the hosts listed in the [chart README](https://github.com/relizaio/rearm/tree/main/deploy/helm/rearm-helm#internal-dependency-track) and, for GitHub, that the token is valid. Dependency-Track tries again daily; a restart of the backend starts the download at once. |
+| `Vulnerability data is not complete two hours after the configuration was applied` | Look for a failed download. If there is none, the connection may be slow. |
+| `The instance was configured by a newer ReARM version` | This follows a return to an older ReARM version. The older version leaves the configuration as it is. |
+
+- **How soon an alert appears or goes.** Mostly within ten to fifteen minutes. A GitHub token that is refused shows some minutes after the restart that brought it, one that expires later only after the next daily download.
+- **After a problem with Trivy is solved,** a global administrator presses `Re-analyze` at the instance in System Settings. The alert goes before Trivy's findings are complete: components that were checked without Trivy can lack them until they are checked again. Findings Trivy had reported before the problem are still there, unless the instance was rebuilt or Trivy was turned off in the meantime.
+- **While a Trivy setting is not in effect,** the instance keeps the Trivy configuration it had, and an instance that is set up or rebuilt has no Trivy. ReARM does not check meanwhile whether the Trivy server answers, so findings from Trivy may be missing for components checked in that time.
+- **What the check of the Trivy server does not see.** ReARM checks the server from its own backend. If only Dependency-Track is cut off from it, for example by a network policy, there is no alert, and findings from Trivy can be missing. The log of Dependency-Track's API server shows the failed requests.
+
+The backend log has the history, in lines that start with `Internal Dependency-Track scan profile`. For example with Helm (`<r>` is the release and `<ns>` its namespace):
+
+```bash
+kubectl -n <ns> logs deploy/<r>-backend | grep "Internal Dependency-Track scan profile"
+```
+
+or with Docker Compose:
+
+```bash
+docker compose logs rearm-core | grep "Internal Dependency-Track scan profile"
+```
+
+When the vulnerability data of the instance named `default` is there, the log says:
+
+```
+Internal Dependency-Track scan profile, instance default: version 1: vulnerability data downloaded, re-analysis of every project requested
+```
 
 ### Who uses it
 An organization uses an internal instance if it is assigned to that instance and has no external Dependency-Track integration. Global administrators assign organizations in System Settings (`/sysSettings`), under `Internal Dependency-Track`. ReARM shows each organization only its own results.
@@ -260,13 +312,15 @@ ReARM refuses an external integration whose URL points at an internal instance, 
 ### When an instance is refused
 ReARM uses an internal instance only if it was new at first contact, and only as long as its own API key works. Otherwise the state in System Settings is `QUARANTINED`, with the reason, and no organization is scanned through the instance until it is reset. A common cause is that somebody logged in to the instance or changed its password before ReARM did. If you did not do that, find out who did before you reset the instance.
 
+Before you reset an instance, look at its [alerts](#where-to-see-the-configuration-and-its-failures). While one of them is about Trivy, a reset loses the findings that only Trivy reports until the problem is solved and everything is checked again.
+
 To reset an instance:
 
 1. Delete its database as described in the README you installed it with (the `Upgrading, disabling, resetting` part of the chart README, or `Reset` in the Compose README). No ReARM data is lost.
 2. If System Settings (`/sysSettings`) shows the instance as `QUARANTINED`, press `Reset` there. Press it only after the database is deleted: an instance that still has its old database is refused again.
 3. An instance that was `READY` before needs no click: ReARM notices the new database within about ten minutes and sets the instance up again.
 
-ReARM then uploads the SBOM data of every organization that uses the instance again. The new instance downloads the NVD again as well, so the note on the first minutes above applies.
+ReARM then uploads the SBOM data of every organization that uses the instance again. The new instance downloads the vulnerability data again as well, so [the first minutes](#what-it-finds-and-what-it-misses) apply: findings ReARM already had are kept until the data is there. In that time the details of a vulnerability can show a lower severity than the finding you opened them from. When the data is back, [notifications](/configure/notifications) of a raised severity can be sent for such vulnerabilities although nothing new happened.
 
 ### Other ways to deploy an instance
 ReARM refuses an external integration whose URL has the host name of an internal instance's URL, or resolves to an address that host name resolves to. It does not know other addresses that lead to the same API server (in Kubernetes: the pod behind the Service) and does not refuse them, so keep the instance reachable by the ReARM backend only.

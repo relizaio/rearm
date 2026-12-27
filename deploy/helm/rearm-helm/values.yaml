@@ -795,8 +795,8 @@ dependencyTrack:
     urlKey: url
     tokenKey: token
   # An existing Secret, in the release namespace, with a GitHub personal
-  # access token for the GitHub advisory source of the instances. The token
-  # needs no scope. existingSecret is the name of the Secret, never the
+  # access token for the GitHub advisory source of the instances. Create it
+  # without any scope. existingSecret is the name of the Secret, never the
   # token itself. Passed on and read as the Trivy Secret above: only to the
   # backend, at its start, so a change needs a kubectl rollout restart.
   # Without a token GitHub advisories are read through OSV only.
