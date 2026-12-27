@@ -3,7 +3,7 @@ import { BomRecord, RebomOptions, ArtifactBelongsTo, normalizeArtifactBelongsTo 
 import { fetchFromOci as defaultFetchFromOci, resolveAndFetchRawBom } from '../oci';
 import { isProcessableCycloneDxSpec } from '../cyclonedx/cdxSpecDowngrade';
 import { isRebomMergeOutput } from './releaseNodeStamp';
-import { hashFromReference, stripPurlQualifierCredentials } from './bomProcessingService';
+import { hashFromReference, stripPurlQualifierCredentials, fillRootFromRecordMeta } from './bomProcessingService';
 import { ingestDocumentOf } from './bomAddService';
 
 /**
@@ -31,6 +31,16 @@ function orNull(value: unknown): string | null {
  */
 export function contextKey(facts: ContextFacts | null | undefined): string {
     const f: ContextFacts = facts || {};
+    const { belongsTo, hash } = belongsToAndHashOf(f);
+    const purl = orNull(f.purl);
+    return JSON.stringify([
+        orNull(f.name), orNull(f.group), orNull(f.version), belongsTo, hash,
+        purl === null ? null : stripPurlQualifierCredentials(purl), orNull(f.supplierName)
+    ]);
+}
+
+/** contextKey's reading of belongsTo and hash, shared with spdxFactsKey (FDAW-514 3.3). */
+function belongsToAndHashOf(f: ContextFacts): { belongsTo: string | null, hash: string | null } {
     const belongsTo = normalizeArtifactBelongsTo(f.belongsTo) ?? orNull(typeof f.belongsTo === 'string' ? f.belongsTo.trim() : f.belongsTo);
     let hash: string | null = null;
     if (typeof f.hash === 'string') {
@@ -39,11 +49,22 @@ export function contextKey(facts: ContextFacts | null | undefined): string {
     } else {
         hash = orNull(f.hash);
     }
-    const purl = orNull(f.purl);
-    return JSON.stringify([
-        orNull(f.name), orNull(f.group), orNull(f.version), belongsTo, hash,
-        purl === null ? null : stripPurlQualifierCredentials(purl), orNull(f.supplierName)
-    ]);
+    return { belongsTo, hash };
+}
+
+/**
+ * FDAW-514 3.3: the context facts the read-time fill (fillRootFromRecordMeta) writes on an SPDX row's root, as one
+ * comparable key: the JSON of [supplierName, belongsTo, hash], each read by contextKey's rules.
+ */
+export function spdxFactsKey(facts: ContextFacts | null | undefined): string {
+    const f: ContextFacts = facts || {};
+    const { belongsTo, hash } = belongsToAndHashOf(f);
+    return JSON.stringify([orNull(f.supplierName), belongsTo, hash]);
+}
+
+/** FDAW-514 3.3: a row whose document was converted from an SPDX upload. */
+export function isSpdxRow(row: BomRecord | null | undefined): boolean {
+    return !!row && (row.source_format === 'SPDX' || !!row.source_spdx_uuid);
 }
 
 type RawFetch = (tag: string, repo?: string, digest?: string) => Promise<any>;
@@ -53,7 +74,10 @@ type RawFetch = (tag: string, repo?: string, digest?: string) => Promise<any>;
  * context the merging release would have sent (FDAW-510 3.4):
  * 1. returned as is, nothing fetched, when there is no context, the row is a merge output, not a
  *    CycloneDX row (source_format, any case) or of a spec the processing stack cannot read, or the context equals the row's
- *    stored one (contextKey);
+ *    stored one (contextKey); an SPDX row (isSpdxRow) goes to step 1b instead;
+ * 1b. (FDAW-514 3.3) an SPDX row: returned as is when spdxFactsKey of the context equals the row meta's; else
+ *    fillRootFromRecordMeta of `stored`, the document before the read-time fill, with the context. Nothing is
+ *    fetched: the SPDX ingest wrote no context into the stored document. Without `stored` it throws;
  * 2. else the row's raw copy, never the processed substitute (RawBomUnavailableError when it is
  *    missing; a DigestValidationError propagates);
  * 3. re-ingested with a copy of the context (ingestDocumentOf: credential strip, processing, augmentation);
@@ -62,10 +86,11 @@ type RawFetch = (tag: string, repo?: string, digest?: string) => Promise<any>;
  *    as stored, enrichment included. `doc` is not changed.
  */
 export async function rebindToHolderContext(row: BomRecord, doc: any, context: RebomOptions | undefined,
-    fetchFromOci: RawFetch = defaultFetchFromOci): Promise<{ bom: any, rebound: boolean }> {
+    fetchFromOci: RawFetch = defaultFetchFromOci, stored?: any): Promise<{ bom: any, rebound: boolean }> {
     const unchanged = { bom: doc, rebound: false };
     if (!context || !row) return unchanged;
     if (isRebomMergeOutput(row.meta)) return unchanged;
+    if (isSpdxRow(row)) return rebindSpdxRow(row, doc, context, stored);
     // Rows stored before V6 carry the column default 'cyclonedx': the same format, any case.
     if (typeof row.source_format !== 'string' || row.source_format.toUpperCase() !== 'CYCLONEDX') return unchanged;
     if (!isProcessableCycloneDxSpec(doc?.specVersion)) return unchanged;
@@ -89,5 +114,15 @@ export async function rebindToHolderContext(row: BomRecord, doc: any, context: R
     }
     logger.info({ serialNumber: row.meta?.serialNumber, rowUuid: row.uuid, belongsTo: normalizeArtifactBelongsTo(context.belongsTo) ?? null },
         'merge input rebound to the merging release context');
+    return { bom, rebound: true };
+}
+
+/** FDAW-514 3.3, step 1b of rebindToHolderContext. */
+function rebindSpdxRow(row: BomRecord, doc: any, context: RebomOptions, stored: any): { bom: any, rebound: boolean } {
+    if (spdxFactsKey(context) === spdxFactsKey(row.meta)) return { bom: doc, rebound: false };
+    if (stored === undefined || stored === null) throw new Error('rebind of an SPDX row needs the stored document');
+    const bom = fillRootFromRecordMeta(stored, context);
+    logger.info({ serialNumber: row.meta?.serialNumber, rowUuid: row.uuid, belongsTo: normalizeArtifactBelongsTo(context.belongsTo) ?? null,
+        sourceFormat: 'SPDX' }, 'merge input rebound to the merging release context');
     return { bom, rebound: true };
 }
