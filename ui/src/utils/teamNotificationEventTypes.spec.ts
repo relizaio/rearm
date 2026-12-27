@@ -1,4 +1,9 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
+
+// T-1341 imports the real eventTypeOptions; notificationsCommon imports commonFunctions, which
+// pulls in the graphql client and keycloak init as an import side effect. Stub it (as
+// notificationsCommon.spec.ts does) so this DOM-less spec boots neither.
+vi.mock('@/utils/commonFunctions', () => ({ default: {} }))
 
 import { coerceInputValue, type GraphQLSchema, type GraphQLInputType } from 'graphql'
 import { ceSchema, proSchema } from './schemaDriftSupport'
@@ -187,13 +192,31 @@ describe('upstream alerts are not team events (TPF-185)', () => {
         expect(EVENT_TYPES_WITHOUT_AFFECTED_COMPONENTS.has('UPSTREAM_ALERT')).toBe(true)
         expect([...EVENT_TYPES_WITHOUT_AFFECTED_COMPONENTS].sort()).toEqual([
             'AGENT_BOARD_ALERT', 'AGENT_TASK_NEEDS_PERSON', 'AGENT_TASK_QUEUE_AGE', 'AGENT_TASK_RETURNED',
-            'INSTANCE_DEPLOYMENT_CHANGED', 'INSTANCE_DEPLOYMENT_FAILED', 'LICENSE_SEAT_EVENT', 'UPSTREAM_ALERT', 'VEX_STATE_CHANGED',
+            'FEATURE_SET_MEMBERSHIP_CHANGED', 'INSTANCE_DEPLOYMENT_CHANGED', 'INSTANCE_DEPLOYMENT_FAILED',
+            'LICENSE_SEAT_EVENT', 'UPSTREAM_ALERT', 'VEX_STATE_CHANGED',
         ])
         const offered = ownedComponentEventTypes([
             { label: 'Upstream sources', value: 'UPSTREAM_ALERT', proOnly: true },
             { label: 'Release created', value: 'RELEASE_CREATED' },
         ]).map(o => o.value)
         expect(offered).toEqual(['RELEASE_CREATED'])
+    })
+})
+
+describe('membership-change events are not team events (T-1341)', () => {
+    it('never offers FEATURE_SET_MEMBERSHIP_CHANGED from the real eventTypeOptions, on Pro or on CE', async () => {
+        const { ownedComponentEventTypes, EVENT_TYPES_WITHOUT_AFFECTED_COMPONENTS } = await import('./teamNotificationEventTypes')
+        const { eventTypeOptions } = await import('./notificationsCommon')
+        expect(EVENT_TYPES_WITHOUT_AFFECTED_COMPONENTS.has('FEATURE_SET_MEMBERSHIP_CHANGED')).toBe(true)
+        // the option exists, so its absence below is the exclusion's doing, not a missing option
+        expect(eventTypeOptions.map(o => o.value)).toContain('FEATURE_SET_MEMBERSHIP_CHANGED')
+        const pro = ownedComponentEventTypes(eventTypeOptions).map(o => o.value)
+        const ce = ownedComponentEventTypes(eventTypeOptions, false).map(o => o.value)
+        expect(pro).not.toContain('FEATURE_SET_MEMBERSHIP_CHANGED')
+        expect(ce).not.toContain('FEATURE_SET_MEMBERSHIP_CHANGED')
+        // the picker still offers the release types on both editions
+        expect(pro).toContain('RELEASE_CREATED')
+        expect(ce).toContain('RELEASE_CREATED')
     })
 })
 

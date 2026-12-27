@@ -33,6 +33,8 @@ export const EVENT_TYPES_WITHOUT_AFFECTED_COMPONENTS = new Set([
     'LICENSE_SEAT_EVENT',
     // upstream alerts are about a source and a follow, never an affected component (TPF-185)
     'UPSTREAM_ALERT',
+    // membership changes name no affected release
+    'FEATURE_SET_MEMBERSHIP_CHANGED',
 ])
 
 /**

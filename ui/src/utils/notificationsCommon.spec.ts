@@ -139,6 +139,17 @@ describe('unselectable options without a backend implementation', () => {
         expect(boardDocumentsApplyTo(['UPSTREAM_ALERT'])).toBe(false)
     })
 
+    // T-1340: the membership-change event, labelled and shared (no proOnly); it carries no
+    // severity (fixed INFO on the server) and no release, so neither gate applies to it.
+    it('T-1340: offers FEATURE_SET_MEMBERSHIP_CHANGED labelled Feature set membership changed, not severity-bearing, no board documents', () => {
+        expect(option(eventTypeOptions, 'FEATURE_SET_MEMBERSHIP_CHANGED'))
+            .toEqual({ label: 'Feature set membership changed', value: 'FEATURE_SET_MEMBERSHIP_CHANGED' })
+        expect(SEVERITY_BEARING_EVENT_TYPES).not.toContain('FEATURE_SET_MEMBERSHIP_CHANGED')
+        expect(severityAppliesTo(['FEATURE_SET_MEMBERSHIP_CHANGED'])).toBe(false)
+        expect(BOARD_DOCUMENT_BEARING_EVENT_TYPES).not.toContain('FEATURE_SET_MEMBERSHIP_CHANGED')
+        expect(boardDocumentsApplyTo(['FEATURE_SET_MEMBERSHIP_CHANGED'])).toBe(false)
+    })
+
 })
 
 const CE_BACKEND_SRC_PATH = fileURLToPath(new URL(

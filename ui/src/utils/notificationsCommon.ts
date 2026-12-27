@@ -197,6 +197,8 @@ export const eventTypeOptions = [
     // Upstream source alerts (Pro, TPF-185): drift held or adapted, a new component, a lineage held
     // elsewhere and a failing source, delivered to the organization's admins.
     { label: 'Upstream sources', value: 'UPSTREAM_ALERT', proOnly: true },
+    // Feature set membership changes: a component joined or left a feature set through a property or pattern change.
+    { label: 'Feature set membership changed', value: 'FEATURE_SET_MEMBERSHIP_CHANGED' },
 ]
 
 export const AGENT_BOARD_EVENT_TYPES = ['AGENT_BOARD_ALERT', 'AGENT_TASK_NEEDS_PERSON', 'AGENT_TASK_RETURNED',
