@@ -82,7 +82,11 @@ func NewOrasClient(repoName string) (*OrasClient, error) {
 		getLogger().Errorw("Failed to create repository", "error", err, "repository", host+"/"+repoName)
 		return nil, err
 	}
-	repo.Client = newRegistryLogin(host)
+	limit, err := pushPullTokenTimeout()
+	if err != nil {
+		return nil, err
+	}
+	repo.Client = newPushPullLogin(newRegistryLogin(host), limit)
 	// USE_PLAIN_HTTP env var controls whether to use plain HTTP (default false)
 	repo.PlainHTTP = os.Getenv("USE_PLAIN_HTTP") == "true"
 
@@ -212,7 +216,7 @@ func (o *OrasClient) PushArtifact(ctx context.Context, uploadedFile *os.File, ta
 	// 3. Copy from the file store to the remote repository
 	resp, err = oras.Copy(ctx, fs, tag, o.Repository, tag, oras.DefaultCopyOptions)
 	if err != nil {
-		getLogger().Errorw("Error pushing to registry", "error", err, "tag", tag)
+		getLogger().Errorw("Error pushing to registry", "error", loggedError(err), "tag", tag)
 		return resp, err
 	}
 	resp.Size = fileStat.Size()
@@ -248,7 +252,7 @@ func (o *OrasClient) PullArtifact(ctx context.Context, tagDigest string, dirName
 		if errors.Is(lastErr, errdef.ErrNotFound) {
 			getLogger().Infow("Artifact not found; not retrying",
 				"tag_digest", tagDigest,
-				"error", lastErr,
+				"error", loggedError(lastErr),
 			)
 			return v1.Descriptor{}, lastErr
 		}
@@ -257,7 +261,7 @@ func (o *OrasClient) PullArtifact(ctx context.Context, tagDigest string, dirName
 			"attempt", attempt,
 			"max_retries", maxRetries,
 			"tag_digest", tagDigest,
-			"error", lastErr,
+			"error", loggedError(lastErr),
 		)
 
 		if attempt < maxRetries {
@@ -276,7 +280,7 @@ func (o *OrasClient) PullArtifact(ctx context.Context, tagDigest string, dirName
 	getLogger().Errorw("Error pulling artifact after all retries",
 		"attempts", maxRetries,
 		"tag_digest", tagDigest,
-		"error", lastErr,
+		"error", loggedError(lastErr),
 	)
 	return v1.Descriptor{}, lastErr
 }

@@ -29,6 +29,7 @@ const (
 const (
 	envContentAPIMode           = "CONTENT_API_MODE"
 	envPushPullRoutes           = "PUSH_PULL_ROUTES"
+	envPushPullTokenTimeout     = "PUSH_PULL_TOKEN_TIMEOUT_SECONDS"
 	envContentMaxBlobBytes      = "CONTENT_API_MAX_BLOB_BYTES"
 	envContentMaxManifestBytes  = "CONTENT_API_MAX_MANIFEST_BYTES"
 	envContentMaxPageSize       = "CONTENT_API_MAX_PAGE_SIZE"
@@ -74,6 +75,10 @@ func loadServiceSettings() (serviceSettings, error) {
 		return serviceSettings{}, err
 	}
 
+	if _, err = pushPullTokenTimeout(); err != nil {
+		return serviceSettings{}, err
+	}
+
 	var r settingsReader
 	s.readHeaderTimeout = r.seconds(envServerReadHeaderTimeout, 0, 0, 3600)
 	s.idleTimeout = r.seconds(envServerIdleTimeoutSeconds, 0, 0, 3600)
@@ -114,6 +119,13 @@ func parsePushPullRoutes(value string) (pushPullRoutes, error) {
 	}
 	return "", fmt.Errorf("%s must be %s or %s, got %q",
 		envPushPullRoutes, pushPullOn, pushPullOff, value)
+}
+
+// pushPullTokenTimeout reads the time /push and /pull wait for a token.
+func pushPullTokenTimeout() (time.Duration, error) {
+	var r settingsReader
+	limit := r.seconds(envPushPullTokenTimeout, 30, 1, 3600)
+	return limit, r.err
 }
 
 // settingsReader reads whole-number settings and keeps the first failure.
