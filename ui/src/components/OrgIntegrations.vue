@@ -170,6 +170,7 @@
                                     <!-- below the row, which is too narrow for them -->
                                     <n-alert v-for="a in scanAlerts" :key="a.kind" class="dtrack-scan-alert" type="warning" :show-icon="false" :data-testid="'dtrack-scan-alert-' + a.kind">{{ a.text }}</n-alert>
                                     <div v-if="scanAlertsError" class="instance-disabled-reason" data-testid="dtrack-scan-alerts-load-error">{{ scanAlertsError }}</div>
+                                    <DtrackBatchesAtRest :batches="batchesAtRest" :loading="batchesLoading" :error="batchesError" @refresh="loadBatches" />
                                     <!-- below the row, which is too narrow for it; the line of the members when it cannot be read for editing -->
                                     <InternalDtrackLicensePolicy v-if="orgInstance?.assignment === 'ASSIGNED'" :key="orguuid" class="muted-12"
                                         :org="orguuid" @instance="orgInstance = $event" @outdated="loadConfiguredIntegrations(false)">
@@ -221,6 +222,7 @@
                                         <div v-if="dtrackStatus?.internalState" class="muted-12" data-testid="dtrack-internal-available">
                                             This installation also runs an internal Dependency-Track. It is used when no external integration is set.
                                         </div>
+                                        <DtrackBatchesAtRest :batches="batchesAtRest" :loading="batchesLoading" :error="batchesError" @refresh="loadBatches" />
                                         <!-- the policy can be prepared before the organization uses the internal instance -->
                                         <InternalDtrackLicensePolicy v-if="dtrackStatus?.mode === 'EXTERNAL' && orgInstance?.assignment === 'ASSIGNED'"
                                             :key="orguuid" class="muted-12" :org="orguuid" @instance="orgInstance = $event" @outdated="loadConfiguredIntegrations(false)" />
@@ -933,6 +935,8 @@ import {
 import { DEPENDENCY_TRACK_LICENSE_POLICY_QUERY, type LicensePolicy } from '../utils/licensePolicy'
 import InternalDtrackLicensePolicy from './InternalDtrackLicensePolicy.vue'
 import LicensePolicyLine from './LicensePolicyLine.vue'
+import DtrackBatchesAtRest from './DtrackBatchesAtRest.vue'
+import { BATCHES_LOAD_ERROR, forceReuploadQuestion, loadBatchesAtRest, type BatchAtRest } from '../utils/incompleteScan'
 import WebhooksOfOrg from './WebhooksOfOrg.vue'
 import OrgGlobalPrValidationRules from './OrgGlobalPrValidationRules.vue'
 import SubscriptionsOfOrg from './SubscriptionsOfOrg.vue'
@@ -2451,10 +2455,16 @@ async function syncDtrackProjects() {
     }
 }
 
+let askingReupload = false
 async function forceReuploadDtrack() {
-    if (!window.confirm('Force re-upload ALL synthetic data to Dependency-Track? This re-submits every project and triggers a full re-analysis — heavier than a sync. Use for recovery only.')) {
-        return
-    }
+    // a second click while the batches are read must not ask twice
+    if (askingReupload) return
+    askingReupload = true
+    const org = orguuid.value
+    // what rests can have changed since the page was opened; when it cannot be read, the question is asked without it
+    const batches = await loadBatchesAtRest(graphqlClient, org).catch(err => { console.error(err); return undefined })
+    askingReupload = false
+    if (org !== orguuid.value || !window.confirm(forceReuploadQuestion(batches))) return
     try {
         const resp = await graphqlClient.mutate({
             mutation: gql`
@@ -2492,6 +2502,7 @@ async function loadConfiguredIntegrations(useCache: boolean) {
     void loadOrgInstance()
     void loadScanAlerts()
     void loadLicensePolicy()
+    void loadBatches()
     try {
         const resp = await graphqlClient.query({
             query: gql`
@@ -2583,6 +2594,37 @@ async function loadScanAlerts() {
         if (org !== orguuid.value || isSchemaDriftError(err)) return
         console.error(err)
         scanAlertsError.value = SCAN_ALERTS_LOAD_ERROR
+    }
+}
+
+// The batches of packages at rest, for the organization's administrators; none from a backend that does not list them yet.
+const batchesAtRest: Ref<BatchAtRest[]> = ref([])
+const batchesLoading = ref(false)
+const batchesError = ref('')
+let batchesOrg = ''
+
+async function loadBatches() {
+    const isWanted = startRead('batches')
+    const org = orguuid.value
+    // a refresh keeps the list until the answer is there
+    if (batchesOrg !== org) batchesAtRest.value = []
+    batchesOrg = org
+    batchesError.value = ''
+    const mode = dtrackStatus.value?.mode
+    if (!isOrgAdmin.value || (mode !== 'INTERNAL' && mode !== 'EXTERNAL')) {
+        batchesAtRest.value = []
+        batchesLoading.value = false
+        return
+    }
+    batchesLoading.value = true
+    try {
+        const answer = await loadBatchesAtRest(graphqlClient, org)
+        if (isWanted()) batchesAtRest.value = answer ?? []
+    } catch (err) {
+        console.error(err)
+        if (isWanted()) batchesError.value = BATCHES_LOAD_ERROR
+    } finally {
+        if (isWanted()) batchesLoading.value = false
     }
 }
 

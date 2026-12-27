@@ -119,8 +119,12 @@ if p.returncode == 0:
 elif 'DTRACK_PG_PASS' not in p.stderr:
     fail('config without DTRACK_PG_PASS failed without naming it: %s' % p.stderr.strip())
 
-if 'dtrack' in open(os.path.join(COMPOSE, 'docker-compose.yml')).read().lower():
-    fail('docker-compose.yml names Dependency-Track; only the overlay may')
+# The two times count for an external Dependency-Track too, so docker-compose.yml sets them.
+base = open(os.path.join(COMPOSE, 'docker-compose.yml')).read()
+for name in ('DTRACK_REQUEST_TIMEOUT_SECONDS', 'DTRACK_READ_DEADLINE_SECONDS'):
+    base = base.replace(name, '')
+if 'dtrack' in base.lower():
+    fail('docker-compose.yml names the internal Dependency-Track; only the overlay may')
 
 print('OK' if not failures else 'FAILED: %d' % failures)
 sys.exit(1 if failures else 0)

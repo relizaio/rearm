@@ -650,7 +650,7 @@ VEX exports can optionally be scoped to a historical point in time:
 |---|---|
 | **Current State** | No historical filter (default) |
 | **By Date** | Statements as of a specific date and time |
-| **First Scanned** | Statements as of when this release was first scanned (estimated from artifact creation + 6 hours when no firstScanned timestamp is recorded) |
+| **First Scanned** | Statements as of when this release was first scanned (estimated as release creation + 6 hours while the release has no first scan date, for example while its scan is not complete) |
 | **By Lifecycle** | Statements as of when the release reached a specific lifecycle stage |
 | **By Approval** | *(ReARM Pro)* Statements as of a specific approval entry |
 

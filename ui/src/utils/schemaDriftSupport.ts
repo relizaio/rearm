@@ -58,7 +58,7 @@ export const ceSchemaSdl: string = ceSdl
 function withFieldsAwaitingSync (schema: GraphQLSchema): GraphQLSchema {
     if (schema.getType('DtrackScanState')) return schema
     return extendSchema(schema, parse(`
-        enum DtrackScanState { NOT_SUBMITTED SUBMITTED SCANNED NOT_SCANNABLE SUBMISSION_FAILED FETCH_FAILED }
+        enum DtrackScanState { NOT_SUBMITTED SUBMITTED SCANNED SCAN_INCOMPLETE NOT_SCANNABLE SUBMISSION_FAILED FETCH_FAILED }
         extend type DependencyTrackMetrics { dependencyTrackProject: ID scanState: DtrackScanState }`))
 }
 export const ceSchema: GraphQLSchema = withFieldsAwaitingSync(buildSchema(ceSdl))

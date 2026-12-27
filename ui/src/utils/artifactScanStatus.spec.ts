@@ -369,3 +369,16 @@ describe('requeueArtifactScanFanOut (Re-apply findings)', () => {
         expect(canRequeueScanFanOut(null)).toBe(false)
     })
 })
+
+describe('stateLine of an incomplete scan', () => {
+    const incomplete = { ...base, state: 'SCAN_INCOMPLETE' }
+    it('says what is not covered and which scan the findings are of', () => {
+        const line = stateLine({ ...incomplete, blockerTotal: 3, matchableComponentCount: 12 })
+        expect(line).toMatchObject({ label: 'Scan incomplete', tone: 'warning' })
+        expect(line.text).toBe('findings may be missing; 3 of 12 matchable components are not covered by an ingested Dependency-Track bucket; '
+            + `last complete scan ${formatInstant(base.lastScanned)}, its findings are kept`)
+    })
+    it('without uncovered components and without an earlier scan', () => {
+        expect(stateLine({ ...incomplete, lastScanned: null }).text).toBe('findings may be missing; no scan was complete before')
+    })
+})

@@ -47,6 +47,12 @@ kubectl -n <ns> exec deploy/<r>-rebom-backend -- printenv LOG_LEVEL
 
 Render check: `helm template rearm . -n rearm | python3 tests/check_rebom_log_level.py info` (or `warn` with `--set rebom.backend.logLevel=warn`, or `absent` with `--set rebom.backend.logLevel=`).
 
+## Times of the Dependency-Track requests
+
+`dtrack_request_timeout_seconds` (default 120) and `dtrack_read_deadline_seconds` (default 300) say how long one request to a Dependency-Track, and one whole read of a project's findings, may take. The comment in `values.yaml` says when to raise them. A backend image that does not know them ignores them.
+
+Render check: `helm template rearm . -n rearm | python3 tests/check_dtrack_times.py 120 300` (or `120 900` with `--set dtrack_read_deadline_seconds=900`). For the Compose file: `python3 tests/check_dtrack_times.py 120 300 ../../docker-compose/docker-compose.yml`.
+
 ## Network policies
 
 The chart renders Kubernetes NetworkPolicies from the `networkPolicy` block of `values.yaml` (template `templates/networkpolicy.yaml`).

@@ -23,6 +23,13 @@ services:
      - MAX_UPLOAD_SIZE=50MB
      # SBOM reconciles processed per scheduler tick; raise for burst ingestion
      - SBOM_RECONCILE_DRAIN_BATCH=50
+     # Dependency-Track, internal and external: seconds one request may take (a whole number from
+     # 10 to 3600), and one whole read of a project's findings (from the first number to 14400). The
+     # log of rearm-core names the variable when a time ended a read. A Dependency-Track 4 answers a
+     # project in one request, so there the second time alone counts for it: 900 is advised for
+     # projects with more than 20,000 findings.
+     - DTRACK_REQUEST_TIMEOUT_SECONDS=120
+     - DTRACK_READ_DEADLINE_SECONDS=300
     depends_on:
      - rearm-postgresql
      - keycloak

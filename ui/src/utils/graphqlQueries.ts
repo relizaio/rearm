@@ -17,7 +17,7 @@ export const ARTIFACT_NOT_SCANNABLE_LIST_LINE = `artifactDetails { metrics { not
 // three tagged lines. A release-level state is derived from the whole set only (D17). A server without
 // the field is served the product document without these lines and the child rows read as today; the
 // same reads the page performs on "load artifacts", bounded by the product's children.
-export const CHILD_SCAN_INPUT_ARTIFACT_FIELDS = `type componentUuid enrichmentStatus metrics { dependencyTrackFullUri dependencyTrackProject scanState dtrackSubmissionFailed firstScanned notScannable { reason at components root terminal unmatchable } }`
+export const CHILD_SCAN_INPUT_ARTIFACT_FIELDS = `uuid type componentUuid enrichmentStatus metrics { dependencyTrackFullUri dependencyTrackProject scanState dtrackSubmissionFailed firstScanned notScannable { reason at components root terminal unmatchable } }`
 export const CHILD_RELEASE_SCAN_INPUTS_LINE = `artifactDetails { ${CHILD_SCAN_INPUT_ARTIFACT_FIELDS} } #additive-field`
 export const CHILD_RELEASE_SCE_SCAN_INPUTS_LINE = `sourceCodeEntryDetails { uuid artifactDetails { ${CHILD_SCAN_INPUT_ARTIFACT_FIELDS} } } #additive-field`
 export const CHILD_RELEASE_DELIVERABLE_SCAN_INPUTS_LINE = `variantDetails { uuid outboundDeliverableDetails { uuid artifactDetails { ${CHILD_SCAN_INPUT_ARTIFACT_FIELDS} } } } #additive-field`

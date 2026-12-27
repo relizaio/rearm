@@ -80,3 +80,21 @@ describe('ReleaseView reads the not-scannable marker (TPF-127)', () => {
         expect(count(script, 'getReleaseScanStatus(child, dtrackConfigured.value)')).toBe(2)
     })
 })
+
+describe('ReleaseView and a release that was scanned before', () => {
+    it('no text says that a scan never ran or that its date was not recorded', () => {
+        expect(source).not.toMatch(/exact first scan date not recorded|First scanned date unavailable/)
+        expect(count(template, 'the release has no first scan date now, for example while its scan is not complete')).toBe(2)
+        expect(count(script, 'This release has no first scan date now, for example while its scan is not complete.')).toBe(3)
+    })
+
+    it('the facts of an SBOM say that its scan is incomplete, with the reason', () => {
+        const facts = fn('renderArtifactFactsColumn')
+        expect(facts).toContain("dtrackScanStateOf(row) === 'SCAN_INCOMPLETE'")
+        expect(facts).toContain('scanIncompleteTitle(row.metrics.scanIncomplete)')
+    })
+
+    it('the reasons are read again after a lifecycle change, whose answer does not have them', () => {
+        expect(script.replace(/\s+/g, ' ')).toContain("await withIncompleteScanReasons(graphqlClient, await store.dispatch('updateReleaseLifecycle'")
+    })
+})

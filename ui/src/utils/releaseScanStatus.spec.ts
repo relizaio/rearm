@@ -409,7 +409,7 @@ describe('hasPendingStatuses', () => {
 
     it.each([
         ['NOT_SUBMITTED', true], ['SUBMITTED', true], ['SCANNED', false],
-        ['NOT_SCANNABLE', false], ['SUBMISSION_FAILED', false], ['FETCH_FAILED', false]
+        ['NOT_SCANNABLE', false], ['SUBMISSION_FAILED', false], ['FETCH_FAILED', false], ['SCAN_INCOMPLETE', false]
     ])('%s: %s', (scanState, expected) => {
         expect(pending(bom({ scanState }))).toBe(expected)
     })
@@ -443,6 +443,7 @@ describe('hasPendingStatuses', () => {
 
         it.each([
             ['a BOM that failed', { artifactDetails: [scanned, bom({ scanState: 'SUBMISSION_FAILED' })] }],
+            ['a BOM whose scan is incomplete', { artifactDetails: [scanned, bom({ scanState: 'SCAN_INCOMPLETE', firstScanned: '2026-07-12T21:52:12Z' })] }],
             ['no BOM', { artifactDetails: [] }],
             ['a rejected release', { lifecycle: 'REJECTED' }],
             ['a product', { componentDetails: { kind: 'GENERIC', type: 'PRODUCT' } }],
@@ -450,5 +451,52 @@ describe('hasPendingStatuses', () => {
         ])('does not wait for %s', (_name, o) => {
             expect(hasPendingStatuses(release(o), true)).toBe(false)
         })
+    })
+})
+
+describe('an incomplete scan', () => {
+    const marker = { reason: 'INGEST_FAILED', at: '2026-12-26T14:00:00Z', components: 12 }
+    const incomplete = (scanIncomplete?: any) => bom({ scanState: 'SCAN_INCOMPLETE', firstScanned: '2026-07-12T21:52:12Z', scanIncomplete })
+    const release = (artifactDetails: any[], o: any = {}) => ({
+        lifecycle: 'ASSEMBLED', componentDetails: { type: 'COMPONENT', kind: 'GENERIC' }, metrics: { firstScanned: null }, artifactDetails, ...o
+    })
+
+    it('the pill says so, with the reason', () => {
+        const pill = dtrackPillOf(incomplete(marker), true)
+        expect(pill).toMatchObject({ type: 'warning', label: 'Scan incomplete', testId: 'artifact-scan-incomplete' })
+        expect(pill.title).toContain('the scan results of 12 packages, because reading them failed ten times in a row')
+    })
+
+    it('the pill says so without a reason, when it was not served', () => {
+        expect(dtrackPillOf(incomplete(), true)).toMatchObject({ label: 'Scan incomplete', title: expect.stringMatching(/^Scan incomplete: ReARM does not have a complete scan result\./) })
+    })
+
+    it('from a backend without the state, pill and badge are as before', () => {
+        expect(dtrackPillOf(scannedBom(), true).label).toBe('Scan done')
+        expect(getReleaseScanStatus(release([scannedBom()]), true)).toMatchObject({ kind: 'scan-pending', label: 'Scan pending' })
+    })
+
+    it('the badge of the release says so with the reason, also beside an SBOM that is not submitted yet', () => {
+        for (const others of [[], [scannedBom()], [pendingBom()]]) {
+            const status = getReleaseScanStatus(release([...others, incomplete(marker)]), true)
+            expect(status).toMatchObject({ kind: 'scan-incomplete', label: 'Scan incomplete' })
+            expect(status.title).toContain('failed ten times in a row')
+            expect(showsScanBadge(status)).toBe(true)
+            expect(scanBadgeBackground(status)).toBe('#ffc107')
+        }
+    })
+
+    it.each([
+        ['one that the server counts as scanned', { metrics: { firstScanned: '2026-07-12T22:00:00Z' } }, 'ready'],
+        ['a rejected one', { lifecycle: 'REJECTED' }, 'rejected'],
+        ['a document, whose own files are not scanned', { componentDetails: { type: 'COMPONENT', kind: 'DOCUMENT' } }, 'scan-pending']
+    ])('the badge of %s is as before', (_name, o, kind) => {
+        expect(getReleaseScanStatus(release([incomplete(marker)], o), true).kind).toBe(kind)
+    })
+
+    it('a product does not say that a release in it is incomplete', () => {
+        const product = release([], { componentDetails: { type: 'PRODUCT', kind: 'GENERIC' }, parentReleases: [{ releaseDetails: release([incomplete(marker)]) }] })
+        expect(getReleaseScanStatus(product, true)).toMatchObject({ kind: 'scan-pending', title: 'The vulnerability scan of this release has not completed' })
+        expect(getReleaseScanStatus({ ...product, metrics: { firstScanned: '2026-07-12T22:00:00Z' } }, true).kind).toBe('ready')
     })
 })

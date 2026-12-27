@@ -54,6 +54,8 @@ let policyForAdmin: any
 let assigned: any
 /** the kinds of what is wrong with the scanning; an Error is a failed query */
 let kinds: any
+/** the batches at rest; an Error is a failed query */
+let batches: any
 
 const mounted: VueWrapper[] = []
 async function mountCard (served: any, props: Record<string, any> = {}) {
@@ -73,6 +75,7 @@ beforeEach(() => {
     policyForAdmin = new Error('Validation error')
     assigned = new Error('Validation error')
     kinds = []
+    batches = []
     query.mockImplementation(async (o: any) => {
         switch (operation(o)) {
         case 'dependencyTrackStatus':
@@ -84,6 +87,9 @@ beforeEach(() => {
         case 'dependencyTrackScanProfileAlertKinds':
             if (kinds instanceof Error) throw kinds
             return { data: { dependencyTrackScanProfileAlertKinds: kinds } }
+        case 'dependencyTrackBucketsAtRest':
+            if (batches instanceof Error) throw batches
+            return { data: { dependencyTrackBucketsAtRest: batches } }
         case 'dependencyTrackLicensePolicy':
             if (policy instanceof Error) throw policy
             return { data: { dependencyTrackLicensePolicy: policy } }
@@ -710,4 +716,110 @@ describe('the Dependency-Track form', () => {
     it('sends the frontend URL when there is one', async () => {
         expect((await submit('https://dt-ui.example')).frontendUri).toBe('https://dt-ui.example')
     })
+})
+
+describe('batches of packages at rest, for the administrators of the organization', () => {
+    const LIST = '[data-testid="dtrack-batches-at-rest"]'
+    const LOAD_ERROR = '[data-testid="dtrack-batches-load-error"]'
+    const NOTE = 'Uploading a corrected SBOM does not bring such a batch back, because a package stays in its batch. More memory for the '
+        + 'backend and then Synchronize does. Synchronize reads what was uploaded last; if packages have left the batch since, a forced '
+        + 're-upload is needed to send the change.'
+    const REFUSED_QUERY = Object.assign(new Error('Validation error'), { errors: [{ message: 'Validation error', extensions: { classification: 'ValidationError' } }] })
+    const batch = (bucketIndex: number, reason: string, o = {}) =>
+        ({ bucketIndex, reason, since: '2026-12-26T14:00:00Z', lastChecked: null, nextAttempt: null, components: 500, ...o })
+    const reads = () => query.mock.calls.filter(c => operation(c[0]) === 'dependencyTrackBucketsAtRest').map(c => c[0])
+    const text = (w: any) => w.text().replace(/\s+/g, ' ')
+    const AFTER_STOP_TEXT = '2 batches are at rest because the backend stopped while it processed them. A forced re-upload tries each of them '
+        + 'again, and each can stop the backend once more. Use Synchronize first.'
+    let confirm: any
+    beforeEach(() => { confirm = vi.fn(() => false); vi.stubGlobal('confirm', confirm) })
+    afterEach(() => { vi.unstubAllGlobals() })
+
+    it.each([['the internal', INTERNAL], ['an external', EXTERNAL]])('are listed by reason with %s Dependency-Track', async (_name, served) => {
+        batches = [batch(9, 'INGEST_FAILED', { components: 1, nextAttempt: '2026-12-26T15:00:00Z' }), batch(3, 'INGEST_ABORTED'), batch(4, 'PASS_ABORTED')]
+        const { card } = await mountCard(served)
+        expect(reads()).toMatchObject([{ variables: { org: ORG }, fetchPolicy: 'no-cache' }])
+        expect(text(card().find(LIST))).toContain('3 batches of packages are at rest')
+        expect(card().findAll(LIST + ' section').map((s: any) => s.attributes('data-testid')))
+            .toEqual(['dtrack-batches-INGEST_ABORTED', 'dtrack-batches-PASS_ABORTED', 'dtrack-batches-INGEST_FAILED'])
+        expect(text(card().find('[data-testid="dtrack-batches-INGEST_ABORTED"]'))).toMatch(/memory.*Synchronize D-Track Projects.*Batch 3: 500 packages/)
+        expect(text(card().find('[data-testid="dtrack-batches-INGEST_FAILED"]'))).toMatch(/tries again once an hour.*Batch 9: 1 package,.*next try/)
+        expect(text(card().find(LIST)).split(NOTE)).toHaveLength(2)
+    })
+
+    it('without one that rests after a stop, the note on corrected SBOMs is not there', async () => {
+        batches = [batch(9, 'INGEST_FAILED')]
+        const { card } = await mountCard(INTERNAL)
+        expect(text(card().find(LIST))).toContain('1 batch of packages is at rest')
+        expect(text(card().find(LIST))).not.toContain('corrected SBOM')
+    })
+
+    it('one with a reason that this UI does not know is listed with a neutral text', async () => {
+        batches = [batch(9, 'RUN_NOT_COMPLETED')]
+        const { card } = await mountCard(INTERNAL)
+        expect(text(card().find('[data-testid="dtrack-batches-RUN_NOT_COMPLETED"]')))
+            .toMatch(/^At rest for a reason this page does not describe \(RUN_NOT_COMPLETED\)\s*The backend log names these batches and says more\.\s*Batch 9:/)
+    })
+
+    it('Refresh reads the list again', async () => {
+        batches = [batch(9, 'INGEST_FAILED')]
+        const { card } = await mountCard(INTERNAL)
+        batches = []
+        await card().find('[data-testid="dtrack-batches-refresh"]').trigger('click')
+        await flushPromises()
+        expect(reads()).toHaveLength(2)
+        expect(card().find(LIST).exists()).toBe(false)
+    })
+
+    it.each([
+        ['none is at rest', [], false],
+        ['a backend does not have the query', REFUSED_QUERY, false],
+        ['the query fails', new Error('Failed to fetch'), true]
+    ])('nothing is listed when %s', async (_name, served, says) => {
+        batches = served
+        const { card } = await mountCard(INTERNAL)
+        expect(card().find(LIST).exists()).toBe(false)
+        expect(card().find(LOAD_ERROR).exists()).toBe(says)
+        for (const icon of [SYNC, REUPLOAD]) expect(card().find(icon).exists()).toBe(true)
+        expect(notify).not.toHaveBeenCalled()
+    })
+
+    it('are not asked for by a member who is no administrator, nor without a Dependency-Track', async () => {
+        batches = [batch(3, 'INGEST_ABORTED')]
+        const { card } = await mountCard(INTERNAL, { isOrgAdmin: false })
+        expect(card().find(LIST).exists()).toBe(false)
+        await mountCard(NONE)
+        expect(reads()).toEqual([])
+    })
+
+    it('those of the organization shown before are not shown', async () => {
+        batches = [batch(3, 'INGEST_ABORTED')]
+        const { page, card } = await mountCard(INTERNAL)
+        batches = new Error('down')
+        await page.setProps({ orguuid: '22222222-2222-4222-8222-222222222222' })
+        await flushPromises()
+        expect(card().find(LIST).exists()).toBe(false)
+    })
+
+    it('the question before a forced re-upload says that each batch after a stop is tried again', async () => {
+        const { card } = await mountCard(EXTERNAL)
+        // they came to rest after the page was opened
+        batches = [batch(3, 'INGEST_ABORTED'), batch(4, 'PASS_ABORTED'), batch(9, 'INGEST_FAILED')]
+        await Promise.all([card().find(REUPLOAD).trigger('click'), card().find(REUPLOAD).trigger('click')])
+        await flushPromises()
+        expect(confirm).toHaveBeenCalledTimes(1)
+        expect(confirm.mock.calls[0][0]).toContain(AFTER_STOP_TEXT)
+        expect(mutationsSent()).toEqual([])
+    })
+
+    it.each([['none rests after a stop', () => [batch(9, 'INGEST_FAILED')]], ['the query fails', () => new Error('down')], ['the query is refused', () => REFUSED_QUERY]])(
+        'the question is as before when %s, and a yes sends the re-upload', async (_name, served) => {
+            batches = served()
+            confirm.mockReturnValue(true)
+            const { card } = await mountCard(INTERNAL)
+            await card().find(REUPLOAD).trigger('click')
+            await flushPromises()
+            expect(confirm.mock.calls[0][0]).toMatch(/^Force re-upload ALL .* Use for recovery only\.$/)
+            expect(mutationsSent()).toEqual(['forceReuploadDtrackData'])
+        })
 })
