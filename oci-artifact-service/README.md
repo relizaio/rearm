@@ -23,6 +23,7 @@ export REGISTRY_HOST=<HOST>
 | `LOG_HEALTH_CHECK` | `false` | Log health check requests (`/health` endpoint) |
 | `GIN_MODE` | `release` | gin mode: `release` or `debug`. Unset or empty means `release`. `debug` is for debugging only: the service then prints the gin warning, its route list and gin debug lines at start, and a recovered panic logs the request headers. Any other value stops the service at start |
 | `PUSH_PULL_ROUTES` | `on` | `on` or `off`. `off` leaves out `/push` and `/pull`; `/health` stays |
+| `PUSH_PULL_TOKEN_TIMEOUT_SECONDS` | `30` | Time limit of `/push` and `/pull` for getting one token for the registry, with the retries of the request, 1 to 3600. Each of the five tries of `/pull` has the whole time again. The time of a transfer does not count |
 | `SERVER_READ_HEADER_TIMEOUT_SECONDS` | `0` | Time a client has to send its request headers, 0 to 3600. `0` means no limit |
 | `SERVER_IDLE_TIMEOUT_SECONDS` | `0` | How long an idle kept-alive connection stays open, 0 to 3600. `0` means no limit |
 | `CONTENT_API_MODE` | `off` | Which content routes exist: `off`, `read` or `read-write`. See [Content routes](#content-routes-optional) |

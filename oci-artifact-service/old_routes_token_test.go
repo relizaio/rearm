@@ -8,19 +8,22 @@ import (
 )
 
 // The old routes answer the same as ever when no token is given: the status
-// and the whole body. The body is compared by its digest, with the address of
-// the registry, which is another one in each run, written as "registry".
+// and the whole body, but for the address of the token place, of which the
+// body holds the scheme, host and port. The body is compared by its digest,
+// with the address of the registry, which is another one in each run, written
+// as "registry", and with the whole address of the token place put back.
 func TestOldRoutesWithoutAToken(t *testing.T) {
 	routes := []struct {
 		name   string
 		method string // of the request that is answered with the request for a token
 		rounds int    // "pull" tries five times itself, and asks for a token each time
 		status int
+		lines  int // log lines with an error
 		send   func(*testing.T, *httptest.Server) serviceAnswer
 		// bodies has the digest of the body for each kind of failure that is tried.
 		bodies map[string]string
 	}{
-		{name: "push", method: http.MethodHead, rounds: 1, status: 400,
+		{name: "push", method: http.MethodHead, rounds: 1, status: 400, lines: 2,
 			send: func(t *testing.T, service *httptest.Server) serviceAnswer {
 				contentType, body := pushForm(t, testRepo, "v1", []byte("a file"))
 				return send(t, service, http.MethodPost, "/push", contentType, body)
@@ -50,7 +53,7 @@ func TestOldRoutesWithoutAToken(t *testing.T) {
 				"429":                 "sha256:970aae06b05043b839f3ac717ab924666afbe952c0da1b9c7d4f103265120a5c",
 				"500":                 "sha256:3d0a57a8811f10f7aacf3845def15f3c20d0770142414dd7bc4fa19bd9b2a566",
 			}},
-		{name: "pull", method: http.MethodGet, rounds: 5, status: 500,
+		{name: "pull", method: http.MethodGet, rounds: 5, status: 500, lines: 6,
 			send: func(t *testing.T, service *httptest.Server) serviceAnswer {
 				return get(t, service, pullTarget(testRepo, "v1"))
 			},
@@ -69,6 +72,7 @@ func TestOldRoutesWithoutAToken(t *testing.T) {
 			}
 			tried++
 			t.Run(route.name+", "+kind.name, func(t *testing.T) {
+				logs := observeLog(t)
 				registry := newMemoryRegistry(t)
 				service := startService(t)
 				for range route.rounds {
@@ -83,8 +87,19 @@ func TestOldRoutesWithoutAToken(t *testing.T) {
 					t.Errorf("status = %d, want %d", answer.status, route.status)
 				}
 				body := bytes.ReplaceAll(answer.body, []byte(registry.host), []byte("registry"))
+				place := "http://registry" + tokenPath + "?scope=repository%3Aexample%2Ffiles%3Apull&service=example"
+				if kind.moved {
+					place = "http://registry" + movedPath
+				}
+				if count := bytes.Count(body, []byte(`"http://registry/..."`)); count != 1 || bytes.Contains(body, []byte(place)) {
+					t.Errorf("the body names the host of the token place %d times, want once and without a path: %s", count, body)
+				}
+				body = bytes.Replace(body, []byte(`"http://registry/..."`), []byte(`"`+place+`"`), 1)
 				if got := digestOf(body); got != want {
 					t.Errorf("the body of %d bytes has the digest %s, want %s", len(body), got, want)
+				}
+				if lines := assertHostsOnly(t, logs, registry); lines != route.lines {
+					t.Errorf("%d log lines with an error, want %d", lines, route.lines)
 				}
 			})
 		}

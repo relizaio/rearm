@@ -87,6 +87,7 @@ func newMemoryRegistry(t *testing.T) *memoryRegistry {
 	// The client library remembers for each address whether a registry asked for a
 	// login. An earlier registry may have had the port of this one.
 	auth.DefaultCache = auth.NewCache()
+	pushPullTokens = auth.NewCache()
 	t.Setenv("REGISTRY_HOST", r.host)
 	t.Setenv("USE_PLAIN_HTTP", "true")
 	t.Setenv("REGISTRY_USERNAME", "example-user")

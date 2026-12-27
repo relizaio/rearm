@@ -444,7 +444,7 @@ func logFailure(c *gin.Context, failure apiFailure) {
 			fields = append(fields, "token_status", step.StatusCode)
 			logged = step
 		}
-		getLogger().Errorw("Content route failed", append(fields, "error", loggableText(withoutPaths(logged.Error())))...)
+		getLogger().Errorw("Content route failed", append(fields, "error", loggedError(logged))...)
 		return
 	}
 	var answer *errcode.ErrorResponse
@@ -457,25 +457,71 @@ func logFailure(c *gin.Context, failure apiFailure) {
 		}
 	}
 	if failure.err != nil {
-		fields = append(fields, "error", loggableText(withoutPaths(failure.err.Error())))
+		fields = append(fields, "error", loggedError(failure.err))
 	}
 	getLogger().Errorw("Content route failed", fields...)
 }
 
-// The errors of the registry client quote the addresses they hold. address
-// matches one with its scheme, up to the end of the quote; quotedQuery matches
-// one without, such as a location that cannot be parsed.
+// addressSign is what makes a word outside quotes an address.
+const addressSign = `(?://|:/|[@\\]|[?#][^\s"])`
+
 var (
-	address     = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)(?:[^/?#\s"]*@)?([^/?#\s"]*)(?:\\.|[^"\\])*`)
-	quotedQuery = regexp.MustCompile(`"((?:\\.|[^"\\?])*)\?(?:\\.|[^"\\])*"`)
+	// textPart is a part of an error text that withoutPaths looks at: a quoted
+	// text with its quotes, a word outside quotes that is an address, up to
+	// the next white space, or another word.
+	textPart    = regexp.MustCompile(`(?s)"(?:\\.|[^"\\])*"?|[^\s"]*?` + addressSign + `\S*|[^\s"]+`)
+	addressWord = regexp.MustCompile(addressSign)
+	// plainWords is a quoted text that holds no address, such as the name of
+	// a header or of an operation.
+	plainWords = regexp.MustCompile(`^[A-Za-z0-9 ._+-]*$`)
+	// wholeAddress matches an address with its scheme, host and port. A login
+	// before the host is left out. No @ may follow the host: what stands
+	// before it could be a login then.
+	wholeAddress = regexp.MustCompile(`(?s)^([A-Za-z][A-Za-z0-9+.-]*://)(?:[^/?#@\s"\\]*@)?` +
+		`([A-Za-z0-9._-]+(?::[0-9]{1,5})?|\[[0-9A-Fa-f:.]+\](?::[0-9]{1,5})?)(?:[/?#\s][^@]*)?$`)
 )
 
-// withoutPaths cuts each address in the text of an error after its host. A
-// registry may send a client to an address that holds a signature or names an
-// open upload, and such an address works for anyone who has it.
+// withoutPaths shortens the addresses that it finds in the text of an error to
+// at most scheme, host and port. A registry may send a client to an address
+// that holds a signature or names an open upload, and such an address works for
+// anyone who has it. A quoted text other than plain words is taken for an
+// address, and what cannot be read as one with scheme and host is left out.
+// Pieces of such an address may be quoted after it, for example what stands
+// at the place of its port. So every quoted text after it is left out as well.
 func withoutPaths(text string) string {
-	text = address.ReplaceAllString(text, "$1$2/...")
-	return quotedQuery.ReplaceAllString(text, `"$1?..."`)
+	leftOut := false
+	short := func(address string) string {
+		if m := wholeAddress.FindStringSubmatch(address); m != nil {
+			return m[1] + m[2] + "/..."
+		}
+		leftOut = true
+		return "..."
+	}
+	return textPart.ReplaceAllStringFunc(text, func(part string) string {
+		if part[0] != '"' {
+			if addressWord.MatchString(part) {
+				return short(part)
+			}
+			return part
+		}
+		quoted, err := strconv.Unquote(part)
+		if err == nil && quoted == "" {
+			return part
+		}
+		if err != nil || leftOut {
+			leftOut = true
+			return `"..."`
+		}
+		if plainWords.MatchString(quoted) {
+			return part
+		}
+		return `"` + short(quoted) + `"`
+	})
+}
+
+// loggedError gives the text of an error as a log line holds it.
+func loggedError(err error) string {
+	return loggableText(withoutPaths(err.Error()))
 }
 
 // loggableText replaces control bytes by spaces, so that text from a registry

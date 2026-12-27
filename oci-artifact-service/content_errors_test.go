@@ -276,13 +276,113 @@ func TestLoggedErrorTextHoldsNoPathOfAnAddress(t *testing.T) {
 		`PUT "https://registry/v2/a": response status code 500: words`:          `PUT "https://registry/...": response status code 500: words`,
 		`Get "https://user:word@store.example?sig=s": dial tcp: refused`:        `Get "https://store.example/...": dial tcp: refused`,
 		`Get "http://[::1]:5000/v2/": EOF; Get "http://b/c?d": EOF`:             `Get "http://[::1]:5000/...": EOF; Get "http://b/...": EOF`,
-		`failed to parse Location header "/a%zz?sig=\"s": parse "/a%zz?sig=s"`:  `failed to parse Location header "/a%zz?...": parse "/a%zz?..."`,
+		`failed to parse Location header "/a%zz?sig=\"s": parse "/a%zz?sig=s"`:  `failed to parse Location header "...": parse "..."`,
 		`failed to parse Location header "http://h/a%zz?sig=\"s": parse failed`: `failed to parse Location header "http://h/...": parse failed`,
-		`repository "example/files" is not allowed`:                             `repository "example/files" is not allowed`,
+		`repository "example/files" is not allowed`:                             `repository "..." is not allowed`,
 		`the registry time limit ran out`:                                       `the registry time limit ran out`,
+		`failed to perform "Exists" on destination: refused`:                    `failed to perform "Exists" on destination: refused`,
+		`unsupported scheme "": header "Content-Type"`:                          `unsupported scheme "": header "Content-Type"`,
+		// No // after the scheme, or no scheme.
+		`Get "http:/one/two?three": no Host`:           `Get "...": no Host`,
+		`Get "http:user:word@store.example/two": EOF`:  `Get "...": EOF`,
+		`parse "//user:word@store.example/two%zz": no`: `parse "...": no`,
+		`realm "one/two?three=four" is refused`:        `realm "..." is refused`,
+		// A login that holds a sign at which an address is taken to end.
+		`parse "http://user:wo/rd@store.example/two": no`:    `parse "...": no`,
+		`parse "http://user:12/34@store.example/two": no`:    `parse "...": no`,
+		`parse "http://user:wo\"rd@store.example/two": no`:   `parse "...": no`,
+		`parse "http://user:wo\\rd@store.example/two": no`:   `parse "...": no`,
+		`parse "http://user:wo?rd@store.example/two": no`:    `parse "...": no`,
+		`parse "http://user:wo#rd@store.example/two": no`:    `parse "...": no`,
+		`parse "http://user:12 34@store.example/two": no`:    `parse "...": no`,
+		`parse "http://user:wo%2Frd@store.example/two": yes`: `parse "http://store.example/...": yes`,
+		`parse "http://user:word@one@store.example/two": no`: `parse "...": no`,
+		`parse "http://store.example/two@three": yes`:        `parse "...": yes`,
+		// What stands at the place of the port.
+		`parse "http://store.example:word/two": no`:  `parse "...": no`,
+		`parse "http://store.example:5000#two": yes`: `parse "http://store.example:5000/...": yes`,
+		// Pieces of an address that is left out, quoted after it.
+		`realm "user:word@store.example/two" uses unsupported scheme "user"`: `realm "..." uses unsupported scheme "..."`,
+		`realm "one:two" uses unsupported scheme ""`:                         `realm "..." uses unsupported scheme ""`,
+		`parse "http://[::1]word/rd@store.example/two": port "word" after`:   `parse "...": port "..." after`,
+		`a "word", then "one/two", "http://store.example/two" and "word"`:    `a "word", then "...", "..." and "..."`,
+		`see user:word@store.example and the "word"`:                         `see ... and the "..."`,
+		// Quotes that do not come in pairs.
+		`one " Get "http://store.example/two?three": EOF`:            `one " Get "http://store.example/... EOF`,
+		`one " Get "http://user:word@store.example/two?three" four`:  `one " Get "http://store.example/... four`,
+		`one " Get "http://user:wo/rd@store.example/two?three" four`: `one " Get "... four`,
+		`Get "http://store.example/two?three`:                        `Get "..."`,
+		`denied: "\q http://store.example/two"`:                      `denied: "..."`,
+		`denied: \"http://user:word@store.example/two\"`:             `denied: ...`,
+		// Words outside quotes.
+		`see https://user:word@store.example/two?three for more`:             `see https://store.example/... for more`,
+		`see http:/one/two, //store.example/two and user:word@store.example`: `see ... ... and ...`,
+		`see /one/two?three and /one/two#three`:                              `see ... and ...`,
+		`open /tmp/file: no space left on device. why? unknown`:              `open /tmp/file: no space left on device. why? unknown`,
+		"one\nhttp://store.example/two\nthree":                               "one\nhttp://store.example/...\nthree",
+
+		// net/http quotes the address, and net/url the same without its fragment.
+		`failed to parse Location header "http://name:12345/%zz#rest@host.example/a": parse "http://name:12345/%zz": invalid URL escape "%zz"`: `failed to parse Location header "...": parse "...": invalid URL escape "..."`,
+
+		// The query of a realm as the client library writes it.
+		`Get "http://name:12345?rest%40host.example%2Fa=&scope=one&service=example": EOF`: `Get "http://name:12345/...": EOF`,
 	} {
 		if got := withoutPaths(text); got != want {
 			t.Errorf("withoutPaths(%s)\n = %s\nwant %s", text, got, want)
 		}
+	}
+}
+
+// Whatever an address is made of, its place in the text holds its scheme,
+// host and port, or nothing of it.
+func TestLoggedErrorTextOfMadeUpAddresses(t *testing.T) {
+	const word = "mark"
+	schemes := []string{"http://", "https://", "x+y.z-1://", "http:/", "http:", "x:", "//", "/", "\\\\", ""}
+	logins := []string{"", "mark@", "u:mark@", "u:12345/mark@", "u:MA/RK@", "u:mark?@", "u#mark@", "u:MA@mark@", `u:MA"mark@`, `u:MA\mark@`, "u: mark@", "u:mark\n@", "u:mark%2F@", "mark:12/u@", "[::mark]/u@", "[::1]mark/u@"}
+	hosts := []string{"store.example", "store.example:5000", "127.0.0.1:1", "[::1]:5000"}
+	rests := []string{"", "/mark", "?mark", "#mark", "/a/mark%zz?b=mark#mark", "/a@mark", "/a?b=u:c@mark", `/a"mark`, `/a\"mark`, "/a mark", "/a\nmark", ":mark", `\mark`, "/", "?"}
+	tried := 0
+	for _, scheme := range schemes {
+		for _, login := range logins {
+			for _, host := range hosts {
+				for _, rest := range rests {
+					tried++
+					address := scheme + login + host + rest
+					allowed := map[string]bool{`"..."`: true}
+					if strings.HasSuffix(scheme, "://") {
+						allowed[`"`+scheme+host+`/..."`] = true
+					}
+					if address == host {
+						allowed[`"`+host+`"`] = true
+					}
+					got := withoutPaths(fmt.Sprintf(`Get %q: parse %q: EOF`, address, address))
+					first, rest, _ := strings.Cut(strings.TrimPrefix(got, "Get "), ": parse ")
+					second := strings.TrimSuffix(rest, ": EOF")
+					if !allowed[first] || second != first || strings.Contains(got, word) {
+						t.Errorf("withoutPaths leaves %s of %q", got, address)
+					}
+					// What net/url says of it, or the client library of its scheme.
+					said := ""
+					if parsed, err := url.Parse(address); err != nil {
+						said = fmt.Sprintf(`Get %q: %v`, address, err)
+					} else {
+						said = fmt.Sprintf(`realm %q uses unsupported scheme %q`, address, parsed.Scheme)
+					}
+					if got := withoutPaths(said); strings.Contains(got, word) {
+						t.Errorf("withoutPaths leaves %s of %q", got, said)
+					}
+					// The same outside quotes, up to the first white space.
+					bare := strings.Fields(address)[0]
+					if strings.Contains(scheme, ":/") || scheme == "//" || scheme == `\\` {
+						if got := withoutPaths("see " + bare); strings.Contains(got, word) {
+							t.Errorf("withoutPaths leaves %s of the bare %q", got, bare)
+						}
+					}
+				}
+			}
+		}
+	}
+	if want := len(schemes) * len(logins) * len(hosts) * len(rests); tried != want {
+		t.Errorf("%d addresses tried, want %d", tried, want)
 	}
 }

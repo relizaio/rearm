@@ -239,7 +239,7 @@ func uploadFile(c *gin.Context) {
 	resp, err := oc.PushArtifact(c, fileToUpload, form.Tag, mimeType, compressionMetadata)
 	if err != nil {
 		invalidateOrasClient(repo)
-		getLogger().Errorw("Error Pushing Artifact", "error", err, "repo", form.Repo, "tag", form.Tag)
+		getLogger().Errorw("Error Pushing Artifact", "error", loggedError(err), "repo", form.Repo, "tag", form.Tag)
 		c.String(http.StatusBadRequest, "Error Pushing Artifact: ", err)
 		return
 	}
