@@ -494,6 +494,260 @@ describe('bomComponentExtractor.parseBom, CPE values with characters around them
 	});
 });
 
+describe('bomComponentExtractor.parseBom, purl values that need normalizing', () => {
+	const KEY = /^unreadable:[0-9a-f]{64}$/;
+	const lib = (o: object) => ({ type: 'library', ...o });
+	const keysOf = (...components: object[]) => parseBom({ components }).components.map((c) => c.canonicalPurl);
+
+	// Each is stated with a CPE of the plain form, and with none.
+	const UNREADABLE_PURLS: [string, string][] = [
+		['a blank', ' '],
+		['a tab and a line feed', '\t\n'],
+		['a no-break space', '\u00a0'],
+		['no name', 'pkg:npm/'],
+		['a placeholder', 'NOASSERTION'],
+		['a broken escape', 'pkg:npm/left@1.0%'],
+		['a Go purl', 'pkg:golang/github.com/a/b@v1.2'],
+		['a Swift purl', 'pkg:swift/Alamofire@5.4.3'],
+	];
+
+	it.each(UNREADABLE_PURLS)('takes a component by its CPE: %s', (_what, purl) => {
+		const got = parseBom({
+			components: [lib({ group: 'org', name: 'openssl', version: '1.0.1', purl, cpe: ' ' + CLEAN })],
+		});
+		expect(got.components).toEqual([{
+			canonicalPurl: CLEAN, fullPurl: CLEAN, type: 'library', group: 'org', name: 'openssl', version: '1.0.1',
+			isRoot: false, cpe: CLEAN, licenses: [],
+		}]);
+	});
+
+	it.each(UNREADABLE_PURLS)('keeps a component whose CPE is not of the plain form, or absent: %s', (_what, purl) => {
+		const licenses = [{ license: { id: 'OpenSSL' } }];
+		for (const cpe of ['cpe:2.3:a:vendor', 'n/a', 'cpe:2.3:a:vendor:prod?uct:1.0:*:*:*:*:*:*:*', undefined]) {
+			const got = parseBom({
+				components: [lib({ group: 'org', name: 'openssl', version: '1.0.1', purl, cpe, licenses })],
+			}).components;
+			if (purl.trim() === '' && cpe === undefined) {
+				expect(got).toEqual([]);
+				continue;
+			}
+			expect(got).toHaveLength(1);
+			expect(got[0].canonicalPurl).toMatch(KEY);
+			expect(got[0]).toEqual({
+				canonicalPurl: got[0].canonicalPurl, fullPurl: got[0].canonicalPurl, type: 'library', group: 'org',
+				name: 'openssl', version: '1.0.1', isRoot: false, cpe: null, licenses,
+			});
+		}
+	});
+
+	it('applies the rule to the product, and keeps the edges of the components', () => {
+		const got = parseBom({
+			metadata: { component: { 'bom-ref': 'root', type: 'application', name: 'myapp', purl: ' ', cpe: CLEAN } },
+			components: [
+				{ 'bom-ref': 'a', purl: 'pkg:npm/foo@1.0' },
+				{ 'bom-ref': 'b', name: 'zlib', purl: 'NOASSERTION' },
+			],
+			dependencies: [
+				{ ref: 'root', dependsOn: ['a', 'b'] },
+				{ ref: 'a', dependsOn: ['b'] },
+			],
+		});
+		const label = got.components[2].canonicalPurl;
+		expect(label).toMatch(KEY);
+		expect(got.components.map((c) => [c.canonicalPurl, c.name, c.isRoot])).toEqual([
+			[CLEAN, 'myapp', true], ['pkg:npm/foo@1.0', 'foo', false], [label, 'zlib', false],
+		]);
+		expect(got.dependencies.map((d) => [d.sourceCanonicalPurl, d.targetCanonicalPurl])).toEqual([
+			[CLEAN, 'pkg:npm/foo@1.0'], [CLEAN, label], ['pkg:npm/foo@1.0', label],
+		]);
+	});
+
+	it('keeps a product without a readable purl or a CPE as the product', () => {
+		const got = parseBom({ metadata: { component: { name: 'myapp', purl: 'NOASSERTION' } } }).components;
+		expect(got).toHaveLength(1);
+		expect(got[0]).toMatchObject({ name: 'myapp', isRoot: true });
+		expect(got[0].canonicalPurl).toMatch(KEY);
+	});
+
+	it('reads a purl without the 89 code units before it and keeps the full value as written', () => {
+		const wrong: string[] = [];
+		let read = 0;
+		for (let unit = 0; unit <= 0xffff; unit++) {
+			const c = String.fromCharCode(unit);
+			const purl = c + 'pkg:npm/left@1.0';
+			const got = parseBom({ components: [{ name: 'left', purl }] }).components;
+			const taken = got.length === 1 && got[0].canonicalPurl === 'pkg:npm/left@1.0' && got[0].fullPurl === purl;
+			if (taken) read++;
+			if (taken !== (normalizeCpe(c) === null)) wrong.push(unit.toString(16));
+		}
+		expect(wrong).toEqual([]);
+		expect(read).toBe(89);
+	}, 30000);
+
+	it('gives the clean key for the 52 code units after a purl and keeps the full value as written', () => {
+		const ranges = [
+			[0x0000, 0x0020], [0x00a0, 0x00a0], [0x1680, 0x1680], [0x2000, 0x200a], [0x2028, 0x2029],
+			[0x202f, 0x202f], [0x205f, 0x205f], [0x3000, 0x3000], [0xfeff, 0xfeff],
+		];
+		let units = 0;
+		for (const [first, last] of ranges) {
+			for (let unit = first; unit <= last; unit++) {
+				units++;
+				const purl = 'pkg:npm/left@1.0' + String.fromCharCode(unit);
+				const got = parseBom({ components: [{ purl }] }).components;
+				expect(got.map((c) => [c.canonicalPurl, c.fullPurl])).toEqual([['pkg:npm/left@1.0', purl]]);
+			}
+		}
+		expect(units).toBe(52);
+	});
+
+	it('touches nothing after a purl but what its reader drops there', () => {
+		const after = 'pkg:npm/left@1.0\u200b';
+		const key = 'pkg:npm/left@1.0%E2%80%8B';
+		expect(keysOf({ purl: after }, { purl: '\u200b' + after })).toEqual([key, key]);
+	});
+
+	it('leaves an empty purl and a readable purl as they are', () => {
+		expect(keysOf({ purl: '', cpe: 'n/a' }, { purl: '', cpe: 'cpe:2.3:a:vendor' }, { purl: '' })).toEqual(
+			['n/a', 'cpe:2.3:a:vendor']);
+		const got = parseBom({ components: [{ purl: 'pkg:npm/foo@1.0', cpe: 'cpe:2.3:a:vendor' }] }).components;
+		expect(got[0]).toMatchObject({ canonicalPurl: 'pkg:npm/foo@1.0', cpe: 'cpe:2.3:a:vendor' });
+	});
+
+	const plain = (cpe: string) => {
+		const got = parseBom({ components: [lib({ name: 'x', purl: 'NOASSERTION', cpe })] }).components;
+		expect(got).toHaveLength(1);
+		if (got[0].canonicalPurl === cpe) return true;
+		expect(got[0].canonicalPurl).toMatch(KEY);
+		return false;
+	};
+
+	it.each([
+		[CLEAN, true],
+		['cpe:/a:openssl:openssl:1.0.1', true],
+		['cpe:/a:openssl:openssl', true],
+		['cpe:/o:v:p:1:2:3:4', true],
+		['cpe:/o:v:p:1:2:3:4:5', false],
+		['cpe:2.3:a:vendor', false],
+		['cpe:2.3:a:vendor:prod?uct:1.0:*:*:*:*:*:*:*', false],
+		['cpe:2.3:a:vendor:prod\ufffduct:1.0:*:*:*:*:*:*:*', false],
+		['cpe:2.3:a:vendor:pro\\+duct:1.0:*:*:*:*:*:*:*', true],
+		['cpe:2.3:a:vendor:product:1.*:*:*:*:*:*:*:*', false],
+		['cpe:2.3:x:vendor:product:1.0:*:*:*:*:*:*:*', false],
+		['CPE:2.3:a:vendor:product:1.0:*:*:*:*:*:*:*', false],
+		['cpe:/a:vendor', false],
+		['cpe:/a:vendor:product:1.0::', false],
+		['cpe:/x:vendor:product', false],
+		['n/a', false],
+		[CLEAN + ':extra', false],
+		['cpe:2.3:a:openssl:openssl:1.0.1:*:*:*:*:*:*', false],
+		['cpe:2.3:a:openssl::1.0.1:*:*:*:*:*:*:*', false],
+		['cpe:2.3:h:vendor:product:-:*:*:*:*:*:*:*', true],
+		// vendor and product have to be values
+		['cpe:2.3:a:*:*:*:*:*:*:*:*:*:*', false],
+		['cpe:2.3:a:*:*:1.0:*:*:*:*:*:*:*', false],
+		['cpe:2.3:a:openssl:*:1.0:*:*:*:*:*:*:*', false],
+		['cpe:2.3:a:*:openssl:1.0:*:*:*:*:*:*:*', false],
+		['cpe:2.3:a:-:openssl:1.0:*:*:*:*:*:*:*', false],
+		['cpe:2.3:a:openssl:-:1.0:*:*:*:*:*:*:*', false],
+		['cpe:2.3:a:openssl:\\*:1.0:*:*:*:*:*:*:*', false],
+		['cpe:/a:-:openssl:1.0', false],
+		['cpe:/a:openssl:-:1.0', false],
+		['cpe:/a:*:openssl:1.0', false],
+		// 255 characters are the most
+		['cpe:2.3:a:v:' + 'p'.repeat(225) + ':1.0:*:*:*:*:*:*:*', true],
+		['cpe:2.3:a:v:' + 'p'.repeat(226) + ':1.0:*:*:*:*:*:*:*', false],
+	])('takes a CPE of the plain form only: %s', (cpe, expected) => {
+		if (cpe.includes('ppp')) expect(cpe.length <= 255).toBe(expected);
+		expect(plain(cpe)).toBe(expected);
+	});
+
+	it('knows the characters a field of the plain form can have', () => {
+		const cpe23 = (version: string) => `cpe:2.3:a:vendor:product:${version}:*:*:*:*:*:*:*`;
+		const wrong: string[] = [];
+		const check = (value: string, expected: boolean) => {
+			if (plain(value) !== expected) wrong.push(value);
+		};
+		for (let unit = 0x21; unit <= 0x7e; unit++) {
+			const c = String.fromCharCode(unit);
+			const alnum = /[A-Za-z0-9]/.test(c);
+			const bare = alnum || '._-'.includes(c);
+			check(cpe23(c), bare || c === '*');
+			check(cpe23(`a${c}b`), bare);
+			check(cpe23('\\' + c), !alnum);
+			check(cpe23(`a\\${c}b`), !alnum);
+			check(`cpe:/a:vendor:product:${c}`, bare);
+			// a colon between two letters makes two fields
+			check(`cpe:/a:vendor:product:a${c}b`, bare || c === ':');
+			check(`cpe:/a:vendor:product:a\\${c}b`, false);
+		}
+		expect(wrong).toEqual([]);
+	});
+
+	it('takes time linear in the length of the values', () => {
+		const long = 'a\\.'.repeat(700000);
+		expect(plain(`cpe:2.3:a:vendor:${long}`)).toBe(false);
+		expect(keysOf({ name: 'x', purl: '\u200b'.repeat(2000000) + 'pkg:npm/' })).toHaveLength(1);
+	}, 2000);
+
+	it('makes the key from type, group, name, version and text in one fixed way', () => {
+		expect(keysOf(lib({ name: 'openssl', version: '1.0', purl: 'NOASSERTION' }))).toEqual(
+			['unreadable:2b2e546b12df1d2d4683bcf4dbd026c78020887932825817b87981e68821ce27']);
+	});
+
+	const OPENSSL = { name: 'openssl', version: '1.0', purl: 'NOASSERTION' };
+	it.each<[string, object, object, number]>([
+		['another name', lib(OPENSSL), lib({ ...OPENSSL, name: 'zlib' }), 2],
+		['another version', lib(OPENSSL), lib({ ...OPENSSL, version: '1.1' }), 2],
+		['another group', lib({ ...OPENSSL, group: 'a' }), lib({ ...OPENSSL, group: 'b' }), 2],
+		['another type', lib(OPENSSL), { ...OPENSSL, type: 'file' }, 2],
+		['the same in everything', lib(OPENSSL), lib(OPENSSL), 1],
+		['the same in everything, a purl without a name', lib({ ...OPENSSL, purl: 'pkg:npm/' }),
+			lib({ ...OPENSSL, purl: 'pkg:npm/' }), 1],
+		['another text', lib(OPENSSL), lib({ ...OPENSSL, purl: 'pkg:npm/' }), 2],
+		['another purl type in the text', lib({ ...OPENSSL, purl: 'pkg:pypi/' }), lib({ ...OPENSSL, purl: 'pkg:npm/' }), 2],
+		['no name, the same version', lib({ version: '1.0', purl: 'NOASSERTION' }), lib({ version: '1.0', purl: 'NOASSERTION' }), 1],
+		['no name and no version', lib({ purl: 'NOASSERTION' }), lib({ purl: 'NOASSERTION' }), 1],
+		['a name and none', lib({ version: '1.0', purl: 'NOASSERTION' }), lib(OPENSSL), 2],
+		['a name in another letter case', lib({ ...OPENSSL, name: 'OpenSSL' }), lib(OPENSSL), 2],
+		['a name with a blank after it', lib({ ...OPENSSL, name: 'openssl ' }), lib(OPENSSL), 2],
+		['a text with a blank after it', lib({ ...OPENSSL, purl: 'NOASSERTION ' }), lib(OPENSSL), 1],
+		['a text in another letter case', lib({ ...OPENSSL, purl: 'noassertion' }), lib(OPENSSL), 2],
+		['a blank purl and the CPE n/a, another name', lib({ ...OPENSSL, purl: ' ', cpe: 'n/a' }),
+			lib({ name: 'zlib', version: '1.2', purl: ' ', cpe: 'n/a' }), 2],
+		['one CPE that is not plain, another name', lib({ ...OPENSSL, cpe: 'cpe:2.3:a:vendor' }),
+			lib({ ...OPENSSL, name: 'zlib', cpe: 'cpe:2.3:a:vendor' }), 2],
+		['one plain CPE, another name', lib({ ...OPENSSL, cpe: CLEAN }), lib({ ...OPENSSL, name: 'zlib', cpe: CLEAN }), 1],
+		['no purl, one plain CPE, another name', lib({ name: 'libssl', cpe: CLEAN }), lib({ name: 'libcrypto', cpe: CLEAN }), 1],
+		['an empty purl and the CPE n/a, another name', lib({ name: 'openssl', purl: '', cpe: 'n/a' }),
+			lib({ name: 'zlib', purl: '', cpe: 'n/a' }), 1],
+	])('tells two components apart: %s', (_what, a, b, count) => {
+		const got = parseBom({ components: [a, b] }).components;
+		expect(got).toHaveLength(count);
+		if (count === 2) expect(got.map((c) => c.name)).toEqual([a, b].map((c: any) => c.name ?? null));
+	});
+
+	it('returns 50 components with one placeholder and different names', () => {
+		const names = Array.from({ length: 50 }, (_, i) => `lib${i}`);
+		const got = parseBom({ components: names.map((name) => lib({ name, purl: 'NOASSERTION' })) }).components;
+		expect(got.map((c) => c.name)).toEqual(names);
+		expect(new Set(got.map((c) => c.canonicalPurl)).size).toBe(50);
+	});
+
+	it('gives a component one key whatever else its document holds, and takes any text', () => {
+		for (const component of [
+			lib({ name: 'half \ud800 of a pair', purl: 'NOASSERTION' }),
+			lib({ name: 'n'.repeat(1000000), purl: 'NOASSERTION' }),
+			lib({ name: 'openssl', purl: 'pkg:npm/\u00e9\u{1f600}%' }),
+		]) {
+			const [key] = keysOf(component);
+			expect(key).toMatch(KEY);
+			expect(keysOf({ purl: 'pkg:npm/foo@1.0' }, component)[1]).toBe(key);
+		}
+		expect(keysOf(lib({ name: '\ud800', purl: 'x' }))).not.toEqual(keysOf(lib({ name: '\ufffd', purl: 'x' })));
+	});
+});
+
 describe('bomComponentExtractor.extractBomComponents (legacy shim)', () => {
 	it('still returns just the components list', () => {
 		const bom = { components: [{ purl: 'pkg:npm/foo@1.0' }] };
