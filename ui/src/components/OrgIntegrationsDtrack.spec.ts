@@ -89,7 +89,7 @@ beforeEach(() => {
             return { data: { dependencyTrackScanProfileAlertKinds: kinds } }
         case 'dependencyTrackBucketsAtRest':
             if (batches instanceof Error) throw batches
-            return { data: { dependencyTrackBucketsAtRest: batches } }
+            return { data: { dependencyTrackBucketsAtRest: await batches } }
         case 'dependencyTrackLicensePolicy':
             if (policy instanceof Error) throw policy
             return { data: { dependencyTrackLicensePolicy: policy } }
@@ -769,6 +769,25 @@ describe('batches of packages at rest, for the administrators of the organizatio
         await flushPromises()
         expect(reads()).toHaveLength(2)
         expect(card().find(LIST).exists()).toBe(false)
+    })
+
+    it('a refresh that fails says so, and Try again reads the list again', async () => {
+        batches = [batch(9, 'INGEST_FAILED')]
+        const { card } = await mountCard(INTERNAL)
+        batches = new Error('Failed to fetch')
+        await card().find('[data-testid="dtrack-batches-refresh"]').trigger('click')
+        await flushPromises()
+        expect(card().find(LOAD_ERROR).exists()).toBe(true)
+        let answer: any
+        batches = new Promise(resolve => { answer = resolve })
+        await card().find('[data-testid="dtrack-batches-retry"]').trigger('click')
+        // the message stays until the answer is there
+        expect(card().find(LOAD_ERROR).exists()).toBe(true)
+        answer([batch(9, 'INGEST_FAILED')])
+        await flushPromises()
+        expect(reads()).toHaveLength(3)
+        expect(card().find(LOAD_ERROR).exists()).toBe(false)
+        expect(text(card().find(LIST))).toContain('1 batch of packages is at rest')
     })
 
     it.each([

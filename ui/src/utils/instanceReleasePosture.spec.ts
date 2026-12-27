@@ -102,6 +102,9 @@ const FIXTURES: Array<[string, any]> = [
     ['an own BOM not yet submitted to Dependency-Track', fullRelease({ metrics: scannedMetrics({ firstScanned: null, lastScanned: null }),
         artifacts: [{ uuid: 'a', type: 'BOM', enrichmentStatus: 'COMPLETED',
             metrics: { dtrackSubmissionFailed: false, dependencyTrackFullUri: null, firstScanned: null, scanState: 'NOT_SUBMITTED', notScannable: null } }] })],
+    ['an own BOM with an incomplete scan', fullRelease({ metrics: scannedMetrics({ firstScanned: null, lastScanned: null }),
+        artifacts: [{ uuid: 'a', type: 'BOM', enrichmentStatus: 'COMPLETED',
+            metrics: { dtrackSubmissionFailed: false, dependencyTrackFullUri: 'https://dtrack.example/p/1', firstScanned: null, scanState: 'SCAN_INCOMPLETE', notScannable: null } }] })],
     ['rejected and unscanned', fullRelease({ lifecycle: 'REJECTED', metrics: scannedMetrics({ firstScanned: null, lastScanned: null }) })],
     ['served ALL_NOT_SCANNABLE on a component', fullRelease({ metrics: scannedMetrics({ bomScan: ALL_NOT_SCANNABLE }) })],
     ['served ALL_NOT_SCANNABLE on a product', fullRelease({ componentType: 'PRODUCT', metrics: scannedMetrics({ bomScan: ALL_NOT_SCANNABLE }) })],
@@ -129,7 +132,7 @@ describe('instance release rows show what the branch release table shows (TPF-29
 
     it('T-1904 the fixtures cover every state the branch table can show', () => {
         const kinds = new Set(FIXTURES.map(([, release]) => getReleaseScanStatus(project(release, BRANCH_ROW), true).kind))
-        expect([...kinds].sort()).toEqual(['enrichment-pending', 'not-applicable', 'not-scannable', 'ready', 'rejected', 'scan-pending'])
+        expect([...kinds].sort()).toEqual(['enrichment-pending', 'not-applicable', 'not-scannable', 'ready', 'rejected', 'scan-incomplete', 'scan-pending'])
     })
 })
 

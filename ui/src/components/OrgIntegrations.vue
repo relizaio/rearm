@@ -2606,20 +2606,26 @@ let batchesOrg = ''
 async function loadBatches() {
     const isWanted = startRead('batches')
     const org = orguuid.value
-    // a refresh keeps the list until the answer is there
-    if (batchesOrg !== org) batchesAtRest.value = []
+    // a refresh keeps the list, or the error, until the answer is there
+    if (batchesOrg !== org) {
+        batchesAtRest.value = []
+        batchesError.value = ''
+    }
     batchesOrg = org
-    batchesError.value = ''
     const mode = dtrackStatus.value?.mode
     if (!isOrgAdmin.value || (mode !== 'INTERNAL' && mode !== 'EXTERNAL')) {
         batchesAtRest.value = []
+        batchesError.value = ''
         batchesLoading.value = false
         return
     }
     batchesLoading.value = true
     try {
         const answer = await loadBatchesAtRest(graphqlClient, org)
-        if (isWanted()) batchesAtRest.value = answer ?? []
+        if (isWanted()) {
+            batchesAtRest.value = answer ?? []
+            batchesError.value = ''
+        }
     } catch (err) {
         console.error(err)
         if (isWanted()) batchesError.value = BATCHES_LOAD_ERROR

@@ -1,5 +1,8 @@
 <template>
-    <div v-if="error" class="rest-batches rest-batches-error" data-testid="dtrack-batches-load-error">{{ error }}</div>
+    <div v-if="error" class="rest-batches rest-batches-error" data-testid="dtrack-batches-load-error">
+        {{ error }}
+        <n-button size="tiny" :loading="loading" data-testid="dtrack-batches-retry" @click="emit('refresh')">Try again</n-button>
+    </div>
     <n-alert v-else-if="batches.length" class="rest-batches" type="warning" :show-icon="false" data-testid="dtrack-batches-at-rest">
         <div class="rest-batches-title">
             {{ batches.length === 1 ? '1 batch of packages is at rest' : `${batches.length} batches of packages are at rest` }}

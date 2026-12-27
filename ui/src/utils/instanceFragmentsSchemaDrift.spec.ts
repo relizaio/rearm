@@ -153,11 +153,14 @@ describe('instance release row fragment (TPF-297)', () => {
         for (const details of ['vulnerabilityDetails', 'violationDetails', 'weaknessDetails']) {
             expect(everything).not.toContain(details)
         }
-        expect(namesOf(fieldNamed(selection, 'artifactDetails').selectionSet)).toEqual(['enrichmentStatus'])
+        const artifact = fieldNamed(selection, 'artifactDetails').selectionSet
+        expect(namesOf(artifact)).toEqual(['enrichmentStatus', 'metrics'])
+        expect(namesOf(fieldNamed(artifact, 'metrics').selectionSet)).toEqual(['scanState'])
         expect(namesOf(selection)).toEqual(expect.arrayContaining(['lifecycle', 'branch']))
         expect(fieldNamed(selection, 'branch').selectionSet).toBeUndefined()
         expect(namesOf(fieldNamed(selection, 'componentDetails').selectionSet)).toEqual(['uuid', 'name', 'type'])
-        expect(fragment).not.toContain('#additive-field')
+        // the scan state is the one line that a server without it is not asked for
+        expect(fragment.split('\n').filter(l => l.includes('#additive-field')).map(l => l.trim())).toEqual(['metrics { scanState } #additive-field'])
     })
 
     it('T-1912 the product document selects the release keys and the fragment, and the core document stays without scan inputs', () => {

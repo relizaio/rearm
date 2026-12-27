@@ -552,10 +552,11 @@ query FetchInstanceCore($instanceUuid: ID!, $revision:Int, $stateType: InstanceS
 // product-match tooltip read, plus the scan-state inputs the shared posture
 // helpers (getReleaseScanStatus, renderVulnerabilityCells,
 // renderViolationCells) read on a branch-list row: lifecycle, the metrics
-// totals with the BOM scan tally, and the own artifacts' enrichment status.
-// Totals only: no finding detail lists, and of the artifacts only
-// enrichmentStatus; the findings dialog loads the details of one release on
-// a click. branch is the branch uuid, for the triage dialogs.
+// totals with the BOM scan tally, and the own artifacts' enrichment status
+// and scan state. Totals only: no finding detail lists, and of the artifacts
+// only these two; the findings dialog loads the details of one release on
+// a click. branch is the branch uuid, for the triage dialogs. A server without
+// scanState is served the document without its line (store.fetchInstanceReleaseDetails).
 // InstanceView merges these onto the shallow rows it already holds.
 const DEPLOYED_RELEASE_DETAILS_GQL_DATA = `
             uuid
@@ -590,6 +591,7 @@ const DEPLOYED_RELEASE_DETAILS_GQL_DATA = `
             }
             artifactDetails {
                 enrichmentStatus
+                metrics { scanState } #additive-field
             }
 `
 const INSTANCE_DEPLOYED_RELEASE_DETAILS_GQL = gql`

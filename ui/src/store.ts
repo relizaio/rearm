@@ -332,6 +332,13 @@ const FETCH_RELEASES_GQL = gql`
                     }`
 const FETCH_RELEASES_GQL_CORE = withoutAdditiveFields(FETCH_RELEASES_GQL)
 
+// The release details of the instance page without the scan state of the artifacts, for a server without it.
+const INSTANCE_RELEASE_DETAILS_GQL_CORE = {
+    releases: withoutAdditiveFields(graphqlQueries.InstanceReleaseDetailsGql.releases),
+    targetReleases: withoutAdditiveFields(graphqlQueries.InstanceReleaseDetailsGql.targetReleases),
+    productReleases: withoutAdditiveFields(graphqlQueries.InstanceReleaseDetailsGql.productReleases)
+}
+
 const storeObject : any = {
     state () {
         return {
@@ -2375,13 +2382,15 @@ const storeObject : any = {
         // actuals). Returns { release, releaseDetails } pairs for that part
         // only; the caller merges them onto the rows it already holds.
         async fetchInstanceReleaseDetails (context: any, params: { id: string, part: 'releases' | 'targetReleases' | 'productReleases' }) {
-            const response = await graphqlClient.query({
-                query: graphqlQueries.InstanceReleaseDetailsGql[params.part],
+            const { data: instance } = await loadWithSchemaDriftFallback(graphqlClient as any, {
+                fullQuery: graphqlQueries.InstanceReleaseDetailsGql[params.part],
+                coreQuery: INSTANCE_RELEASE_DETAILS_GQL_CORE[params.part],
                 variables: { instanceUuid: params.id },
+                extractPath: (d: any) => d.instance,
                 fetchPolicy: 'no-cache'
             })
-            if (params.part === 'productReleases') return productReleasePairs(response.data.instance)
-            return response.data.instance ? (response.data.instance[params.part] || []) : []
+            if (params.part === 'productReleases') return productReleasePairs(instance)
+            return instance ? (instance[params.part] || []) : []
         },
         // DevOps dashboard reads. Neither is committed to the store: the status
         // rows are a widget-local roll-up, and the perspective's components are
