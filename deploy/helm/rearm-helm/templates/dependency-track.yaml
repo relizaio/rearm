@@ -25,6 +25,11 @@ With dependencyTrack.ipFamily IPv4 (the default) the API server and the
 database listen on IPv4 only. On some network plugins IPv6 link-local traffic
 between pods of a node passes every NetworkPolicy, these included, and no
 rule can close that; a port that does not listen on IPv6 does.
+
+Long analyses keep the API server busy, not broken: it starts with an option
+that leaves it able to answer meanwhile (rearm.dtrack.apiExtraEnv), and its
+liveness probe gives up only after about 5 minutes without an answer
+(apiServer.livenessFailureThreshold).
 */ -}}
 {{- $dt := .Values.dependencyTrack | default dict }}
 {{- $images := $dt.images | default dict }}
@@ -135,9 +140,7 @@ spec:
               value: "false"
             - name: DT_TELEMETRY_SUBMISSION_DEFAULT_ENABLED
               value: {{ $api.telemetry | toString | quote }}
-            {{- with include "rearm.dtrack.apiExtraEnv" (dict "ctx" $ "inst" $inst) }}
-            {{- . | nindent 12 }}
-            {{- end }}
+            {{- include "rearm.dtrack.apiExtraEnv" (dict "ctx" $ "inst" $inst) | nindent 12 }}
           {{- with $api.resources }}
           resources:
             {{- toYaml . | nindent 12 }}
@@ -157,7 +160,7 @@ spec:
             initialDelaySeconds: 10
             periodSeconds: 15
             timeoutSeconds: 5
-            failureThreshold: 3
+            failureThreshold: {{ $api.livenessFailureThreshold | default 21 }}
           readinessProbe:
             httpGet:
               path: /health/ready

@@ -703,9 +703,9 @@ dependencyTrack:
   #          IPv4 the API pod stays in Init:0/1 there, because its init
   #          container cannot reach the database, and the instance never
   #          becomes ready.
-  # With IPv4 the chart owns -Djava.net.preferIPv4Stack=true: it appends the
-  # flag to an EXTRA_JAVA_OPTIONS entry of apiServer.extraEnv, which must be
-  # a plain value, and refuses any extraEnv value that names the property.
+  # With IPv4 the chart owns -Djava.net.preferIPv4Stack=true: it writes the
+  # flag at the end of EXTRA_JAVA_OPTIONS (see apiServer.extraEnv) and
+  # refuses any extraEnv value that names the property.
   # Changing ipFamily restarts both pods of every instance once.
   ipFamily: IPv4                      # IPv4, any
   apiServer:
@@ -720,11 +720,18 @@ dependencyTrack:
     # it later does nothing to an existing instance.
     telemetry: false
     startupFailureThreshold: 60       # x 30 s = 30 min: first start runs every database migration
+    livenessFailureThreshold: 21      # x 15 s: the API server is restarted after about 5 minutes without an answer, so that long analyses do not restart it
     terminationGracePeriodSeconds: 120
     # Extra env entries of the API server, appended after the chart's (a
     # later entry wins), e.g. DT_FILE_STORAGE_PROVIDER=s3 and the
     # DT_FILE_STORAGE_S3_* variables with fileStorage.type: emptyDir.
-    # EXTRA_JAVA_OPTIONS: see ipFamily.
+    # EXTRA_JAVA_OPTIONS: at most one entry, and a plain value with either
+    # ipFamily, because the chart writes two options of its own into it:
+    # -Djdk.virtualThreadScheduler.parallelism=16 before yours (the same
+    # option in your value is the one that counts), and with ipFamily IPv4
+    # -Djava.net.preferIPv4Stack=true after them. For options from a Secret
+    # keep the reference in an earlier entry of another name and write
+    # $(THAT_NAME) as the value.
     extraEnv: []
   postgres:
     storage: 10Gi

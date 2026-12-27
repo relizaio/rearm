@@ -53,15 +53,18 @@ Per expected instance N (release R read from the backend Deployment):
   and the api.egress.extraEgress of that file, the database one with exactly
   its postgres.egress.extraEgress;
   with --np-off no NetworkPolicy but the Dependency-Track ones;
-- with --ip-family IPv4 (the default) the API container has exactly one
-  EXTRA_JAVA_OPTIONS, a plain value whose last word is
-  -Djava.net.preferIPv4Stack=true, and names that property nowhere else; the
-  database container has POSTGRESQL_EXTRA_FLAGS = -c listen_addresses=0.0.0.0.
-  With --ip-family any neither is there, unless the --extra-env file names
-  the property. No env name occurs twice on the API container. With
-  --extra-env VALUES_FILE the entries after the chart's ten are the
-  apiServer.extraEnv of that file (the instance's own list where it has one),
-  for IPv4 combined with the flag, for any as written.
+- the API container has exactly one EXTRA_JAVA_OPTIONS, a plain value whose
+  first word is -Djdk.virtualThreadScheduler.parallelism=16. With --ip-family
+  IPv4 (the default) its last word is -Djava.net.preferIPv4Stack=true, which
+  nothing else names, and the database container has POSTGRESQL_EXTRA_FLAGS =
+  -c listen_addresses=0.0.0.0. With --ip-family any neither is there, unless
+  the --extra-env file names the property. No env name occurs twice on the
+  API container. With --extra-env VALUES_FILE the entries after the chart's
+  ten are the apiServer.extraEnv of that file (the instance's own list where
+  it has one), its EXTRA_JAVA_OPTIONS combined with the chart's options;
+- the liveness probe: every 15 s, 5 s for an answer, and the failures of
+  --liveness-threshold (default 21; one number for all instances, or one per
+  instance, comma-separated); readiness 3 failures, startup 60.
 
 Prints OK or the failures; exit 1 on any failure. Needs PyYAML.
 """
@@ -85,11 +88,14 @@ ap.add_argument('--extra-ingress', default='', help='values file whose dependenc
 ap.add_argument('--egress', default='', help='values file whose dependencyTrack.networkPolicy.*.egress the egress policies must render')
 ap.add_argument('--ip-family', default='IPv4', choices=['IPv4', 'any'], help='dependencyTrack.ipFamily of the render')
 ap.add_argument('--extra-env', default='', help='values file whose apiServer.extraEnv the API containers must carry')
+ap.add_argument('--liveness-threshold', default='21', help='expected failureThreshold of the liveness probe: one number, or one per instance')
 args = ap.parse_args()
 
 expected = [n for n in args.instances.split(',') if n]
 src = open(args.file) if args.file else sys.stdin
 docs = [d for d in yaml.safe_load_all(src) if isinstance(d, dict)]
+liveness = [int(x) for x in args.liveness_threshold.split(',')]
+liveness = dict(zip(expected, liveness * len(expected) if len(liveness) == 1 else liveness))
 
 failures = 0
 
@@ -249,6 +255,7 @@ if args.egress:
 
 IPV4_PROP = 'java.net.preferIPv4Stack'
 IPV4_FLAG = '-D%s=true' % IPV4_PROP
+THREADS_FLAG = '-Djdk.virtualThreadScheduler.parallelism=16'
 PG_FLAGS = {'name': 'POSTGRESQL_EXTRA_FLAGS', 'value': '-c listen_addresses=0.0.0.0'}
 
 extra_env = {}
@@ -260,11 +267,13 @@ if args.extra_env:
         extra_env[e['name']] = (own if 'extraEnv' in own else dt_vals.get('apiServer') or {}).get('extraEnv') or []
 
 
-def with_ipv4_flag(entries):
-    """The entries the chart must render for ipFamily IPv4: the flag appended to EXTRA_JAVA_OPTIONS, or an entry of its own first."""
+def with_chart_options(entries, ip_family):
+    """The entries the chart must render: its options around the text of EXTRA_JAVA_OPTIONS, or an entry of its own first."""
+    def around(text):
+        return ' '.join(x for x in (THREADS_FLAG, text, IPV4_FLAG if ip_family == 'IPv4' else '') if x)
     if not any(e.get('name') == 'EXTRA_JAVA_OPTIONS' for e in entries):
-        return [{'name': 'EXTRA_JAVA_OPTIONS', 'value': IPV4_FLAG}] + entries
-    return [{'name': e['name'], 'value': ('%s %s' % ((e.get('value') or '').strip(), IPV4_FLAG)).strip()}
+        return [{'name': 'EXTRA_JAVA_OPTIONS', 'value': around('')}] + entries
+    return [{'name': e['name'], 'value': around((e.get('value') or '').strip())}
             if e.get('name') == 'EXTRA_JAVA_OPTIONS' else e for e in entries]
 
 
@@ -382,19 +391,24 @@ for n in expected:
                 if e.get('name') in ('DT_DATASOURCE_USERNAME', 'DT_DATASOURCE_PASSWORD', 'DT_SECRET_MANAGEMENT_DATABASE_KEK'):
                     if not str(e.get('value', '')).startswith('${file::') or 'valueFrom' in e:
                         fail('%s: %s is not a ${file::} reference' % (base, e.get('name')))
-            # listeners: IPv4 only, or every family. No message prints an env value.
+            # java options, and listeners: IPv4 only, or every family. No message prints an env value.
             env_names = [e.get('name') for e in env]
             twice = sorted({str(x) for x in env_names if env_names.count(x) > 1})
             if twice:
                 fail('%s: env names repeated: %s' % (base, twice))
             named = [e.get('name') for e in env if IPV4_PROP in str(e.get('value', ''))]
+            opts = [e for e in env if e.get('name') == 'EXTRA_JAVA_OPTIONS']
+            plain = None
+            if len(opts) != 1:
+                fail('%s: %d EXTRA_JAVA_OPTIONS entries, expected 1' % (base, len(opts)))
+            elif 'valueFrom' in opts[0] or not isinstance(opts[0].get('value'), str):
+                fail('%s: EXTRA_JAVA_OPTIONS is not a plain value' % base)
+            else:
+                plain = opts[0]['value']
+                if plain.split()[:1] != [THREADS_FLAG]:
+                    fail('%s: EXTRA_JAVA_OPTIONS does not begin with %s' % (base, THREADS_FLAG))
             if args.ip_family == 'IPv4':
-                opts = [e for e in env if e.get('name') == 'EXTRA_JAVA_OPTIONS']
-                if len(opts) != 1:
-                    fail('%s: %d EXTRA_JAVA_OPTIONS entries, expected 1' % (base, len(opts)))
-                elif 'valueFrom' in opts[0] or not isinstance(opts[0].get('value'), str):
-                    fail('%s: EXTRA_JAVA_OPTIONS is not a plain value' % base)
-                elif opts[0]['value'].split()[-1:] != [IPV4_FLAG] or opts[0]['value'].count(IPV4_PROP) != 1:
+                if plain is not None and (plain.split()[-1:] != [IPV4_FLAG] or plain.count(IPV4_PROP) != 1):
                     fail('%s: EXTRA_JAVA_OPTIONS does not end with the one mention of %s' % (base, IPV4_FLAG))
                 if named != ['EXTRA_JAVA_OPTIONS']:
                     fail('%s: %s is named by %s, expected EXTRA_JAVA_OPTIONS alone' % (base, IPV4_PROP, named))
@@ -403,9 +417,7 @@ for n in expected:
                 if named != own:
                     fail('%s: %s is named by %s, expected %s' % (base, IPV4_PROP, named, own))
             if args.extra_env:
-                want_env = extra_env.get(n, [])
-                if args.ip_family == 'IPv4':
-                    want_env = with_ipv4_flag(want_env)
+                want_env = with_chart_options(extra_env.get(n, []), args.ip_family)
                 if env[len(FILE_ENV):] != want_env:
                     fail('%s: the env entries %s after the chart\'s ten are not those of the values file: %s'
                          % (base, env_names[len(FILE_ENV):], [e.get('name') for e in want_env]))
@@ -419,6 +431,10 @@ for n in expected:
                 g = (c.get(k) or {}).get('httpGet') or {}
                 if g.get('path') != path or g.get('port') != 'management':
                     fail('%s: %s is %s, expected GET %s on management' % (base, k, c.get(k), path))
+            for k, numbers in (('startupProbe', (30, 5, 60)), ('livenessProbe', (15, 5, liveness.get(n))), ('readinessProbe', (5, 5, 3))):
+                have = tuple((c.get(k) or {}).get(x) for x in ('periodSeconds', 'timeoutSeconds', 'failureThreshold'))
+                if have != numbers:
+                    fail('%s: %s has period, timeout and failures %s, expected %s' % (base, k, have, numbers))
             mounts = {m['mountPath']: m for m in c.get('volumeMounts') or []}
             vols = {v['name']: v for v in pod.get('volumes') or []}
             for path, vol, secret in (('/etc/dt/secrets/db', None, base + '-db'),

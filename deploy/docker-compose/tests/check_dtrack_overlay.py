@@ -12,6 +12,10 @@ are rearm-core and dtrack-apiserver; rearm-core is still on default and has
 RELIZAPROP_INTERNAL_DTRACK_INSTANCES=default=http://dtrack-apiserver:8080;
 DTRACK_TRIVY_URL, DTRACK_TRIVY_TOKEN and DTRACK_GITHUB_TOKEN reach rearm-core
 and no other service, and are blank there when unset (no message holds a value);
+the java options of dtrack-apiserver are the thread option of the overlay and
+then those of DTRACK_EXTRA_JAVA_OPTIONS, which reach no other service and which
+.env.example names; its restart policy is on-failure, and the overlay gives it
+no healthcheck;
 both images are pinned by digest and equal the pins of the Helm chart's
 dependencyTrack.images. Without DTRACK_PG_PASS the same command must fail.
 docker-compose.yml alone names nothing of the internal Dependency-Track.
@@ -82,6 +86,29 @@ if 'default' not in nets('rearm-core'):
 env = (svcs.get('rearm-core') or {}).get('environment') or {}
 if env.get('RELIZAPROP_INTERNAL_DTRACK_INSTANCES') != 'default=http://dtrack-apiserver:8080':
     fail('rearm-core RELIZAPROP_INTERNAL_DTRACK_INSTANCES is %r' % env.get('RELIZAPROP_INTERNAL_DTRACK_INSTANCES'))
+THREADS = '-Djdk.virtualThreadScheduler.parallelism=16'
+OWN = ['-Dcheck.one=1', '-Dcheck.two=2']
+
+
+def java_options(services):
+    return str(((services.get('dtrack-apiserver') or {}).get('environment') or {}).get('EXTRA_JAVA_OPTIONS')).split()
+
+
+if java_options(svcs) != [THREADS]:
+    fail('dtrack-apiserver: EXTRA_JAVA_OPTIONS is not %s alone when DTRACK_EXTRA_JAVA_OPTIONS is unset' % THREADS)
+p = run({'DTRACK_PG_PASS': 'check-only-password', 'DTRACK_EXTRA_JAVA_OPTIONS': ' '.join(OWN)})
+with_own = (json.loads(p.stdout).get('services') or {}) if p.returncode == 0 else {}
+if java_options(with_own) != [THREADS] + OWN:
+    fail('dtrack-apiserver: EXTRA_JAVA_OPTIONS is not %s and then the options of DTRACK_EXTRA_JAVA_OPTIONS' % THREADS)
+holders = sorted(name for name, svc in with_own.items() if OWN[0] in json.dumps(svc))
+if holders != ['dtrack-apiserver']:
+    fail('DTRACK_EXTRA_JAVA_OPTIONS reaches %s, expected dtrack-apiserver alone' % holders)
+api = svcs.get('dtrack-apiserver') or {}
+if 'healthcheck' in api or ((api.get('deploy') or {}).get('restart_policy') or {}).get('condition') != 'on-failure':
+    fail('dtrack-apiserver has a healthcheck of the overlay, or its restart policy is not on-failure')
+if '\n#DTRACK_EXTRA_JAVA_OPTIONS=\n' not in open(os.path.join(COMPOSE, '.env.example')).read():
+    fail('.env.example does not list DTRACK_EXTRA_JAVA_OPTIONS')
+
 SCANNERS = ('DTRACK_TRIVY_URL', 'DTRACK_TRIVY_TOKEN', 'DTRACK_GITHUB_TOKEN')
 for k in SCANNERS:
     var = 'RELIZAPROP_INTERNAL_' + k
@@ -119,8 +146,12 @@ if p.returncode == 0:
 elif 'DTRACK_PG_PASS' not in p.stderr:
     fail('config without DTRACK_PG_PASS failed without naming it: %s' % p.stderr.strip())
 
-if 'dtrack' in open(os.path.join(COMPOSE, 'docker-compose.yml')).read().lower():
-    fail('docker-compose.yml names Dependency-Track; only the overlay may')
+# The two times count for an external Dependency-Track too, so docker-compose.yml sets them.
+base = open(os.path.join(COMPOSE, 'docker-compose.yml')).read()
+for name in ('DTRACK_REQUEST_TIMEOUT_SECONDS', 'DTRACK_READ_DEADLINE_SECONDS'):
+    base = base.replace(name, '')
+if 'dtrack' in base.lower():
+    fail('docker-compose.yml names the internal Dependency-Track; only the overlay may')
 
 print('OK' if not failures else 'FAILED: %d' % failures)
 sys.exit(1 if failures else 0)

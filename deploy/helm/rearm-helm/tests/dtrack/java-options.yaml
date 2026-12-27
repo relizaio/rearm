@@ -1,4 +1,4 @@
-# Render checks: JVM options of the administrator beside the chart's IPv4 flag.
+# Render checks: JVM options of the administrator beside the chart's own.
 # The first instance takes the common list, the second has a list of its own.
 dependencyTrack:
   apiServer:
