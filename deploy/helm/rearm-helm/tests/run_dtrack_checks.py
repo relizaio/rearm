@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """IDT-2: runs the render checks R-1 to R-33 of the internal Dependency-Track,
 R-34 to R-41 of the listen addresses (global.listenAddress), R-42 to R-44 of
-the GitHub token (dependencyTrack.github), and through check_keycloak_admin.py
-C1 to C25 of the Keycloak admin password.
+the GitHub token (dependencyTrack.github), R-45 to R-49 of long-running work
+(the thread option and the liveness probe), and through
+check_keycloak_admin.py C1 to C25 of the Keycloak admin password.
 
 Usage (from the chart directory):
   python3 tests/run_dtrack_checks.py [--base REF] [--other OTHER_CHART_DIR]
 
 --base   the git ref of the integration branch the chart is compared with
-         for R-1, R-11, R-20, R-21 and R-36 (default: origin/2026-12-internal-dependency-track).
+         for R-1, R-11, R-20, R-21, R-36 and R-48 (default: origin/2026-12-internal-dependency-track).
 --other  the same chart of the other edition (a checkout of the other
          repository); with it R-8 also compares the files that must be
          byte-identical, the dependencyTrack values block and the compose
@@ -98,9 +99,13 @@ def check(rid, instances, extra, opts=()):
     return out
 
 
-def refused(rid, extra, must=(), release='rel'):
+def refused(rid, extra, must=(), release='rel', never=None):
+    """The render fails, the message holds every text of must, and never (a value it must not quote) is not in it."""
     rc, out, err = template(extra, release=release)
     missing = [m for m in must if m not in err]
+    if never and never in err:
+        result(rid, False, 'the message quotes a value')
+        return
     ok = rc != 0 and not missing and 'nil pointer' not in err
     lines = [ln for ln in err.strip().splitlines() if 'rror' in ln] or err.strip().splitlines() or ['render did not fail']
     result(rid, ok, lines[0][-300:])
@@ -155,6 +160,34 @@ def same_as_base(rid, extra, with_notes=False, flags=AS_BEFORE):
         nt_b, _, _ = notes(extra, base_chart)
         nt_a, _, _ = notes(extra)
         result(rid + ', NOTES.txt', nt_b is not None and nt_b == nt_a)
+
+
+def docs_by_name(extra, chart=CHART):
+    rc, out, err = template(extra + AS_BEFORE, chart)
+    _, normal = script('normalize_render.py', [], out) if rc == 0 else (1, '')
+    return {'%s/%s' % (d['kind'], d['metadata']['name']): d for d in yaml.safe_load_all(normal) if isinstance(d, dict)}
+
+
+def api_change_only(rid, extra, instances=()):
+    """Head against base: only the API Deployment of each instance differs, and there only the env and the liveness
+    probe. Once the base has the setting too, nothing differs."""
+    if not base_chart:
+        result(rid, False, 'no base chart')
+        return
+    before, after = docs_by_name(extra, base_chart), docs_by_name(extra)
+    base_api = (yaml.safe_load(open(os.path.join(base_chart, 'values.yaml')))['dependencyTrack']).get('apiServer') or {}
+    known = 'livenessFailureThreshold' in base_api
+    want = [] if known else sorted('Deployment/rel-dtrack-%s-api' % n for n in instances)
+    differ = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
+    ok = bool(before) and differ == want
+    for k in want if ok else ():
+        old, new = (d[k]['spec']['template']['spec']['containers'][0] for d in (before, after))
+        fields = sorted(x for x in set(old) | set(new) if old.get(x) != new.get(x))
+        for c in (old, new):
+            c.pop('env')
+            c.pop('livenessProbe')
+        ok = ok and fields == ['env', 'livenessProbe'] and before[k] == after[k]
+    result(rid, ok, 'differ: %s' % differ if before and after else 'render failed')
 
 
 def f(name):
@@ -376,9 +409,8 @@ def egress_names(out):
                   if isinstance(d, dict) and d.get('kind') == 'NetworkPolicy' and d['metadata']['name'].endswith('-egress'))
 
 
-# With ipFamily any: the default adds the IPv4 settings (R-30). Manifests only: NOTES.txt name the setting.
-same_as_base('R-20 (b) plaintext.yaml with ipFamily=any: base and head identical',
-             f('plaintext.yaml') + ['--set', 'dependencyTrack.ipFamily=any'])
+api_change_only('R-20 (b) plaintext.yaml with ipFamily=any: base and head identical but for R-48',
+                f('plaintext.yaml') + ['--set', 'dependencyTrack.ipFamily=any'], ['default'])
 check('R-20 (c) the switch without an instance', '', ON)
 for key in ('dependencyTrack.networkPolicy', NP + 'api', NP + 'api.egress'):
     check('R-20 (d) %s=null' % key, 'default', f('one.yaml') + ['--set', key + '=null'])
@@ -478,6 +510,7 @@ check('R-30 ip-any.yaml: every family', 'default', f('ip-any.yaml'), ['--ip-fami
 EXTRA_ENV = 'dependencyTrack.apiServer.extraEnv'
 JO = 'EXTRA_JAVA_OPTIONS'
 FLAG = '-Djava.net.preferIPv4Stack=true'
+THREADS = '-Djdk.virtualThreadScheduler.parallelism=16'
 FROM = {'secretKeyRef': {'name': 's', 'key': 'k'}}
 
 
@@ -495,49 +528,68 @@ def added_env(rid, extra, want, instance='default'):
 
 
 options = ['--extra-env', os.path.join(TESTS, 'dtrack', 'java-options.yaml')]
-check('R-31 java-options.yaml: the flag is appended', 'default,second', f('java-options.yaml'), V4 + options)
-check('R-31 java-options.yaml with ipFamily=any: as written', 'default,second', f('java-options.yaml') + ANY,
+check('R-31 java-options.yaml: own options between the two of the chart', 'default,second', f('java-options.yaml'), V4 + options)
+check('R-31 java-options.yaml with ipFamily=any: own options after the thread option', 'default,second', f('java-options.yaml') + ANY,
       ['--ip-family', 'any'] + options)
-added_env('R-31 first instance: options kept, in their place', f('java-options.yaml'), [
-    {'name': 'A', 'value': 'a'}, {'name': JO, 'value': '-Dlogback.configurationFile=logback-json.xml -Xss1m ' + FLAG},
-    {'name': 'B', 'value': '$(A)'}])
-added_env('R-31 second instance: its own list', f('java-options.yaml'), [{'name': JO, 'value': '-Dx=1 ' + FLAG}], 'second')
-alone = {'name': JO, 'value': FLAG}
+for family, last in (([], ' ' + FLAG), (ANY, '')):
+    label = 'ipFamily=any, ' if family else ''
+    added_env('R-31 %sfirst instance: options kept, in their place' % label, f('java-options.yaml') + family, [
+        {'name': 'A', 'value': 'a'},
+        {'name': JO, 'value': THREADS + ' -Dlogback.configurationFile=logback-json.xml -Xss1m' + last},
+        {'name': 'B', 'value': '$(A)'}])
+    added_env('R-31 %ssecond instance: its own list' % label, f('java-options.yaml') + family,
+              [{'name': JO, 'value': THREADS + ' -Dx=1' + last}], 'second')
+    added_env('R-31 %sthe text inside an own value is untouched' % label,
+              f('one.yaml') + family + extra_env([{'name': JO, 'value': ' -Da=1  -Db=2 '}]),
+              [{'name': JO, 'value': THREADS + ' -Da=1  -Db=2' + last}])
+alone = {'name': JO, 'value': THREADS + ' ' + FLAG}
 other_env = {'name': 'OTHER', 'valueFrom': FROM}
 for label, entries, want in (
-        ('an entry of another name: the flag first', [other_env], [alone, other_env]),
+        ('an entry of another name: the options first', [other_env], [alone, other_env]),
         ('an empty value', [{'name': JO, 'value': ''}], [alone]),
         ('a value of spaces', [{'name': JO, 'value': '  '}], [alone]),
         ('no value key', [{'name': JO}], [alone]),
         ('extraEnv null', None, [alone]),
-        ('extraEnv an empty string', '', [alone]),
-        ('a reference through another entry', [other_env, {'name': JO, 'value': '$(OTHER)'}],
-         [other_env, {'name': JO, 'value': '$(OTHER) ' + FLAG}])):
+        ('extraEnv an empty string', '', [alone])):
     added_env('R-31 ' + label, f('one.yaml') + extra_env(entries), want)
+    added_env('R-31 ipFamily=any, ' + label, f('one.yaml') + ANY + extra_env(entries),
+              [dict(e, value=THREADS) if e == alone else e for e in want])
 
 # ---------------------------------------------------------------- R-32
 AT = 'dependencyTrack.instances "default": apiServer.extraEnv'
-refers = [{'name': 'A', 'value': 'a'}, {'name': JO, 'valueFrom': FROM}]
+HIDDEN = 'hunter2'
+hidden_env = {'name': 'A', 'value': HIDDEN}
+refers = [hidden_env, {'name': JO, 'valueFrom': FROM}]
 true_flag = [{'name': JO, 'value': FLAG}]
+# With either ipFamily. The way out stands in the message, and no message quotes a value.
+WAY_OUT = [AT + '[1]', JO, 'valueFrom', 'not a string', THREADS, FLAG, 'Keep the reference in an earlier entry of another name',
+           '$(THAT_NAME)', 'do not copy a password into the values']
 for label, entries, must in (
-        ('EXTRA_JAVA_OPTIONS from a reference', refers, [AT + '[1]', 'valueFrom', 'ipFamily: any']),
-        ('EXTRA_JAVA_OPTIONS as a number', [{'name': JO, 'value': 5}], [AT + '[0]', 'not a string', 'ipFamily: any']),
-        ('a second EXTRA_JAVA_OPTIONS', [{'name': JO, 'value': '-Dx=1'}, {'name': JO, 'value': '-Dy=1'}],
+        ('EXTRA_JAVA_OPTIONS from a reference', refers, WAY_OUT),
+        ('EXTRA_JAVA_OPTIONS as a number', [hidden_env, {'name': JO, 'value': 5}], WAY_OUT),
+        ('a second EXTRA_JAVA_OPTIONS', [{'name': JO, 'value': '-Dx=' + HIDDEN}, {'name': JO, 'value': '-Dy=' + HIDDEN}],
          [AT + '[1]', 'second EXTRA_JAVA_OPTIONS']),
-        ('the property set to false', [{'name': JO, 'value': '-Djava.net.preferIPv4Stack=false'}],
-         [AT + '[0]', 'java.net.preferIPv4Stack', JO]),
-        ('the property set to true', true_flag, [AT + '[0]', 'java.net.preferIPv4Stack', JO]),
-        ('the property in _JAVA_OPTIONS', [{'name': '_JAVA_OPTIONS', 'value': '-Djava.net.preferIPv4Stack=false'}],
-         [AT + '[0]', 'java.net.preferIPv4Stack', '_JAVA_OPTIONS']),
-        ('extraEnv as a map', {JO: '-Dx=1'}, [AT, 'must be a list'])):
-    refused('R-32 %s is refused' % label, f('one.yaml') + extra_env(entries), must)
-rc, out, err = template(f('one.yaml') + extra_env([{'name': JO, 'value': '-Dsecret=hunter2 -Djava.net.preferIPv4Stack=true'}]))
-result('R-32 a refusal quotes no env value', rc != 0 and 'hunter2' not in err)
+        ('extraEnv as a map', {JO: '-Dx=' + HIDDEN}, [AT, 'must be a list']),
+        ('extraEnv as a text', '-Dx=' + HIDDEN, [AT, 'must be a list'])):
+    refused('R-32 %s is refused' % label, f('one.yaml') + extra_env(entries), must, never=HIDDEN)
+    refused('R-32 %s is refused with ipFamily=any' % label, f('one.yaml') + ANY + extra_env(entries), must, never=HIDDEN)
+for label, name, value in (
+        ('the property set to false', JO, '-Dx=%s -Djava.net.preferIPv4Stack=false' % HIDDEN),
+        ('the property set to true', JO, '-Dx=%s %s' % (HIDDEN, FLAG)),
+        ('the property in _JAVA_OPTIONS', '_JAVA_OPTIONS', '-Dx=%s -Djava.net.preferIPv4Stack=false' % HIDDEN)):
+    refused('R-32 %s is refused' % label, f('one.yaml') + extra_env([{'name': name, 'value': value}]),
+            [AT + '[0]', 'java.net.preferIPv4Stack', name], never=HIDDEN)
+# The way out of the message works: the other entry keeps its reference.
+through = [other_env, {'name': JO, 'value': '$(OTHER)'}]
+added_env('R-32 a reference through another entry', f('one.yaml') + extra_env(through),
+          [other_env, {'name': JO, 'value': '%s $(OTHER) %s' % (THREADS, FLAG)}])
+added_env('R-32 a reference through another entry with ipFamily=any', f('one.yaml') + ANY + extra_env(through),
+          [other_env, {'name': JO, 'value': THREADS + ' $(OTHER)'}])
 for value, how in (('ipv4', '--set'), ('IPv6', '--set'), ('', '--set-string'), ('true', '--set')):
     refused('R-32 ipFamily %r is refused' % value, f('one.yaml') + [how, '%s=%s' % (FAMILY, value)],
             ['dependencyTrack.ipFamily "%s"' % value, 'IPv4', 'any'])
-added_env('R-32 a reference with ipFamily=any renders as written', f('one.yaml') + ANY + extra_env(refers), refers)
-added_env('R-32 the property with ipFamily=any renders as written', f('one.yaml') + ANY + extra_env(true_flag), true_flag)
+added_env('R-32 the property with ipFamily=any is kept', f('one.yaml') + ANY + extra_env(true_flag),
+          [{'name': JO, 'value': THREADS + ' ' + FLAG}])
 check('R-32 a bad ipFamily without an instance renders', '', ['--set', FAMILY + '=ipv4'])
 
 # ---------------------------------------------------------------- R-33
@@ -754,13 +806,6 @@ check('R-42 both Secrets', 'default', f('github.yaml') + ['--set', 'dependencyTr
 check('R-42 github.existingSecret without an instance', '', ['--set', GITHUB + '.existingSecret=my-github'])
 check('R-42 values without a github block (an older release, --reuse-values)', 'default', f('one.yaml') + ['--set', GITHUB + '=null'])
 
-
-def docs_by_name(extra):
-    rc, out, err = template(extra + AS_BEFORE)
-    _, normal = script('normalize_render.py', [], out) if rc == 0 else (1, '')
-    return {'%s/%s' % (d['kind'], d['metadata']['name']): d for d in yaml.safe_load_all(normal) if isinstance(d, dict)}
-
-
 # Without a Dependency-Track pod among them: setting the token, or taking it away, restarts the backend alone.
 # The Secrets of the instance are left out, because each render generates new ones.
 NO_SECRETS = ['--set', 'dependencyTrack.create_secret_in_chart=none']
@@ -794,6 +839,53 @@ for label, text, words in (
     lacks = [w for w in words if w not in text]
     result('R-44 %s' % label, not lacks, 'missing: %s' % lacks if lacks else '')
 result('R-44 README: a wrong Secret no longer promises a pod that does not start', 'CreateContainerConfigError' not in readme_section())
+
+# ---------------------------------------------------------------- R-45
+# Every check() above asserts the thread option and the probes too.
+for name, instances in (('one.yaml', 'default'), ('two.yaml', 'default,second')):
+    check('R-45 %s: the thread option before the IPv4 flag' % name, instances, f(name), V4)
+    check('R-45 %s with ipFamily=any: the thread option' % name, instances, f(name) + ANY, ['--ip-family', 'any'])
+
+# ---------------------------------------------------------------- R-46
+OWN_THREADS = '-Djdk.virtualThreadScheduler.parallelism=4'
+for family, last in (([], ' ' + FLAG), (ANY, '')):
+    added_env('R-46 an own value of the thread option follows the chart\'s%s' % (', ipFamily=any' if family else ''),
+              f('one.yaml') + family + extra_env([{'name': JO, 'value': OWN_THREADS}]),
+              [{'name': JO, 'value': '%s %s%s' % (THREADS, OWN_THREADS, last)}])
+
+# ---------------------------------------------------------------- R-47
+LIVENESS = 'apiServer.livenessFailureThreshold'
+ONE_OWN = ['--set', 'dependencyTrack.instances[0].%s=40' % LIVENESS]
+check('R-47 a threshold of the instance', 'default', f('one.yaml') + ONE_OWN, ['--liveness-threshold', '40'])
+check('R-47 a threshold for every instance', 'default,second', f('two.yaml') + ['--set', 'dependencyTrack.%s=40' % LIVENESS],
+      ['--liveness-threshold', '40'])
+check('R-47 null reads as 21', 'default', f('one.yaml') + ['--set', 'dependencyTrack.%s=null' % LIVENESS], ['--liveness-threshold', '21'])
+check('R-47 a threshold of the first instance only', 'default,second', f('two.yaml') + ONE_OWN, ['--liveness-threshold', '40,21'])
+
+# ---------------------------------------------------------------- R-48
+api_change_only('R-48 one.yaml: only the API Deployment changes, in env and liveness probe', f('one.yaml') + NO_SECRETS, ['default'])
+api_change_only('R-48 two.yaml: the same for both instances', f('two.yaml') + NO_SECRETS, ['default', 'second'])
+api_change_only('R-48 no instance: nothing changes', [])
+
+# ---------------------------------------------------------------- R-49
+def readme_part(start, end):
+    text = readme_section()
+    i = text.find(start)
+    return text[i:text.find(end, i)] if i >= 0 else ''
+
+
+for label, text, words in (
+        ('README, "Long-running work"', readme_part('**Long-running work.**', '**Outbound traffic.**'),
+         (THREADS, '`dependencyTrack.%s`' % LIVENESS, '`%s`' % JO, 'plain `value`', '`$(THAT_NAME)`', 'not in `JAVA_OPTIONS`',
+          'rollout restart deploy/<r>-dtrack-<n>-api', 'a restart will not cure it', 'do not copy a password into the values')),
+        ('README, "JVM options" points there', readme_part('- *JVM options.*', '\n'), ('with either `ipFamily`', '"Long-running work"'))):
+    lacks = [w for w in words if w not in text]
+    result('R-49 %s' % label, not lacks, 'missing: %s' % lacks if lacks else '')
+result('R-49 README, "JVM options": the plain value does not depend on IPv4',
+       'plain' not in (readme_part('- *JVM options.*', '\n') or 'plain'))
+result('R-49 README names the Helm version an instance needs', 'An instance needs Helm 3.10 or later' in readme_section())
+result('R-49 values.yaml: livenessFailureThreshold is 21',
+       CHART_VALUES['dependencyTrack']['apiServer'].get('livenessFailureThreshold') == 21)
 
 # ---------------------------------------------------------------- C1 to C25
 p = subprocess.run([sys.executable, os.path.join(TESTS, 'check_keycloak_admin.py')] + (['--base', base_chart] if base_chart else []),
@@ -829,12 +921,13 @@ if args.other:
     b1, b2 = block(os.path.join(CHART, 'values.yaml')), block(os.path.join(other, 'values.yaml'))
     result('R-8 identical dependencyTrack values block', b1 is not None and b1 == b2)
 
-    def overlay(chart):
+    def overlay(chart, name):
         top = subprocess.run(['git', 'rev-parse', '--show-toplevel'], cwd=chart, capture_output=True, text=True).stdout.strip()
-        p = os.path.join(top, 'deploy', 'docker-compose', 'docker-compose.dtrack.yml')
+        p = os.path.join(top, 'deploy', 'docker-compose', name)
         return open(p, 'rb').read() if os.path.exists(p) else None
-    o1, o2 = overlay(CHART), overlay(other)
-    result('R-8 identical docker-compose.dtrack.yml', o1 is not None and o1 == o2)
+    for name in ('docker-compose.dtrack.yml', os.path.join('tests', 'check_dtrack_overlay.py')):
+        o1, o2 = overlay(CHART, name), overlay(other, name)
+        result('R-8 identical %s' % name, o1 is not None and o1 == o2)
 
 print('\n%s: %d failed%s' % ('FAILED' if failures else 'ALL PASSED', len(failures),
                             (': ' + ', '.join(failures)) if failures else ''))

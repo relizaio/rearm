@@ -4,7 +4,7 @@
 
 ## Installing
 
-Prerequisites: a Kubernetes cluster and Helm 3.8 or later (for OCI charts).
+Prerequisites: a Kubernetes cluster and Helm 3.8 or later (for OCI charts); an internal Dependency-Track needs Helm 3.10 or later.
 
 Prepare a values file (`rearm-values.yaml`) as described in the [installation guide](https://docs.rearmhq.com/installation/), then run:
 
@@ -333,7 +333,7 @@ The chart can run Dependency-Track 5 (the API server only: no frontend, no ingre
 
 **Before you enable one.** The ReARM backend takes over Dependency-Track's default admin account of an instance within about a minute of the instance answering: it replaces the password with a random one that it does not keep, creates its own API key, and refuses to use an instance that is not new. Until it has done so, the instance accepts the default admin account. That is the first minutes of every new instance, and for as long as the backend is not running or is a version older than the one this chart installs. Only the instance's NetworkPolicy protects it then, and a NetworkPolicy does not shut out the node the pod runs on or hostNetwork pods on that node. Do not enable an instance on a cluster whose CNI does not enforce NetworkPolicy. ReARM assigns the instance named `default` to the organization by itself if the installation has only one. With several, a global administrator assigns them in System Settings; see the [Dependency-Track page](https://docs.rearmhq.com/integrations/dtrack#internal-dependency-track) of the documentation.
 
-**Opting in.** Helm replaces the `dependencyTrack.instances` list with yours instead of merging it, so write the entry in full, on the command line:
+**Opting in.** An instance needs Helm 3.10 or later: an older Helm stops with an error when it renders one. Helm replaces the `dependencyTrack.instances` list with yours instead of merging it, so write the entry in full, on the command line:
 
 ```bash
 helm upgrade --install <r> . -n <ns> --set dependencyTrack.instances[0].name=default,dependencyTrack.instances[0].enabled=true
@@ -384,8 +384,12 @@ With `ipFamily: IPv4` it must list `0.0.0.0:8080` and `0.0.0.0:9000`. A line wit
 - *Why.* Every pod has an IPv6 link-local address that Kubernetes does not list, and on some network plugins traffic between such addresses of pods on one node passes every NetworkPolicy. It was seen on k3s with kube-router, on a cluster whose pods have IPv4 addresses only. No NetworkPolicy of this chart can close that. Not listening on IPv6 does, for these two pods.
 - *What it costs.* The API server cannot reach a destination that has only IPv6 addresses (a Trivy server, a proxy, S3 storage). `IPv6` in `networkPolicy.api.egress.public.ipFamilies` and IPv6 rules in `api.egress.extraEgress` have no use for the API pod.
 - *When to set `any`.* On a cluster whose Services or pods have IPv6 addresses only, or first. With `IPv4` there, the API pod stays in `Init:0/1`: its init container waits for a database it cannot reach, and the instance never becomes ready. With `any` the pods use every address family they have, and whether link-local traffic is filtered is then up to the network plugin. Where it is not, a pod on the same node can reach the API, also while the default admin account is still valid, and the `exit=1` of the first command above does not show it.
-- *JVM options.* With `IPv4` the chart appends `-Djava.net.preferIPv4Stack=true` to an `EXTRA_JAVA_OPTIONS` entry of `apiServer.extraEnv`, which must then be a plain `value`. For options from a Secret or ConfigMap, put the reference into an earlier entry of another name and write `$(THAT_NAME)` as the value of `EXTRA_JAVA_OPTIONS`. An entry whose value names `java.net.preferIPv4Stack` is refused.
+- *JVM options.* The chart writes `-Djava.net.preferIPv4Stack=true` at the end of `EXTRA_JAVA_OPTIONS`, after options of your own; an `apiServer.extraEnv` entry whose value names `java.net.preferIPv4Stack` is refused. With `any` it does neither. How to set options of your own, with either `ipFamily`: "Long-running work" below.
 - Changing the setting replaces the API pod and the database pod of every instance once.
+
+**Long-running work.** The API server starts with `-Djdk.virtualThreadScheduler.parallelism=16`, so that long analyses do not keep it from answering. Its liveness probe restarts it only after about five minutes without an answer (`dependencyTrack.apiServer.livenessFailureThreshold`, 21 checks 15 seconds apart): an instance that is busy is not restarted. If scans stay pending for hours while the API server keeps its processors fully busy, restart it: `kubectl -n <ns> rollout restart deploy/<r>-dtrack-<n>-api`. No data is lost; work that was interrupted is taken up again after a few minutes. If the same happens again after a restart, a restart will not cure it: please write to info@reliza.io.
+
+The chart writes the option at the start of `EXTRA_JAVA_OPTIONS`. `apiServer.extraEnv` may hold one `EXTRA_JAVA_OPTIONS` entry, and it must be a plain `value`; its options follow the chart's, so the same option written there is the one that counts. Write it there and not in `JAVA_OPTIONS`, which stands before the chart's options. For options from a Secret or ConfigMap, keep the reference in an earlier entry of another name and write `$(THAT_NAME)` as the value of `EXTRA_JAVA_OPTIONS`; do not copy a password into the values.
 
 **Outbound traffic.** By default no egress policy is rendered for an instance: its pods may connect wherever the cluster lets them, and an upgrade changes nothing about that.
 

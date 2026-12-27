@@ -35,6 +35,8 @@ services:
      - DT_DATASOURCE_USERNAME=postgres
      - DT_DATASOURCE_PASSWORD=${DTRACK_PG_PASS:?set DTRACK_PG_PASS in .env}
      - DT_TELEMETRY_SUBMISSION_DEFAULT_ENABLED=false
+     # Long analyses do not keep the API server from answering. Your own options follow, so yours win.
+     - EXTRA_JAVA_OPTIONS=-Djdk.virtualThreadScheduler.parallelism=16 ${DTRACK_EXTRA_JAVA_OPTIONS:-}
     volumes: [ "dtrack-data:/data" ]
     networks: [dtrack-api, dtrack-db]
     depends_on: { dtrack-postgres: { condition: service_healthy } }

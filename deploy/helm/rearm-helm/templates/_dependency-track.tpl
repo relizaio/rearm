@@ -185,21 +185,28 @@ Argument: root context.
 
 {{- /*
 rearm.dtrack.apiExtraEnv: the env entries of the API container after the
-chart's own. With ipFamily any: apiServer.extraEnv as written. With IPv4 the
-JVM must start with -Djava.net.preferIPv4Stack=true (asked for 0.0.0.0, a JVM
-that has IPv6 listens on every address of both families), and the image puts
-EXTRA_JAVA_OPTIONS on the java command line: the flag is appended to the
-administrator's entry of that name, which keeps its place and its text, or
-rendered as an entry of its own before the others. What cannot be combined
-fails the render. The messages never quote a value: it may be a credential.
+chart's own: apiServer.extraEnv, with exactly one EXTRA_JAVA_OPTIONS among
+them, which the image puts on the java command line. The chart writes into it
+- first -Djdk.virtualThreadScheduler.parallelism=16, so that long analyses do
+  not keep the API server from answering. Of two equal options the JVM takes
+  the later one, so the same option in the administrator's text is the one
+  that counts;
+- then the administrator's text, trimmed at both ends and otherwise untouched;
+- last, with ipFamily IPv4, -Djava.net.preferIPv4Stack=true (asked for
+  0.0.0.0, a JVM that has IPv6 listens on every address of both families).
+The administrator's entry keeps its place; without one the chart's is an entry
+of its own before the others. What cannot be combined fails the render. The
+messages never quote a value: it may be a credential.
 Arguments: ctx (root context), inst (an entry of rearm.dtrack.instances).
 */ -}}
 {{- define "rearm.dtrack.apiExtraEnv" -}}
 {{- $env := .inst.apiServer.extraEnv | default list -}}
-{{- if eq (include "rearm.dtrack.ipFamily" .ctx) "IPv4" -}}
 {{- $var := "EXTRA_JAVA_OPTIONS" -}}
+{{- $threads := "-Djdk.virtualThreadScheduler.parallelism=16" -}}
 {{- $prop := "java.net.preferIPv4Stack" -}}
 {{- $flag := printf "-D%s=true" $prop -}}
+{{- $ipv4 := eq (include "rearm.dtrack.ipFamily" .ctx) "IPv4" -}}
+{{- $last := ternary $flag "" $ipv4 -}}
 {{- $path := printf "dependencyTrack.instances %q: apiServer.extraEnv" .inst.name -}}
 {{- if not (kindIs "slice" $env) -}}
 {{- fail (printf "%s must be a list of env entries, each with a name" $path) -}}
@@ -208,7 +215,7 @@ Arguments: ctx (root context), inst (an entry of rearm.dtrack.instances).
 {{- $out := list -}}
 {{- range $i, $e := $env -}}
 {{- if kindIs "map" $e -}}
-{{- if and (kindIs "string" $e.value) (contains $prop (toString $e.value)) -}}
+{{- if and $ipv4 (kindIs "string" $e.value) (contains $prop (toString $e.value)) -}}
 {{- fail (printf "%s[%d] (%s) names %s, which the chart sets itself while dependencyTrack.ipFamily is IPv4: remove it from the value, or set ipFamily: any" $path $i (toString $e.name) $prop) -}}
 {{- end -}}
 {{- if eq (toString $e.name) $var -}}
@@ -217,21 +224,17 @@ Arguments: ctx (root context), inst (an entry of rearm.dtrack.instances).
 {{- end -}}
 {{- $seen = true -}}
 {{- if or (not (kindIs "invalid" $e.valueFrom)) (not (or (kindIs "invalid" $e.value) (kindIs "string" $e.value))) -}}
-{{- fail (printf "%s[%d] sets %s from a reference (valueFrom) or with a value that is not a string. While dependencyTrack.ipFamily is IPv4 the chart appends %s to this variable, and it can do that only to a plain value. Write the options as value (a reference can go into an earlier entry of another name, and value can then be $(THAT_NAME)), or set ipFamily: any and put the flag into your own options" $path $i $var $flag) -}}
+{{- fail (printf "%s[%d] sets %s from a reference (valueFrom) or with a value that is not a string. The chart writes its own options into this variable (%s before yours, and %s after them while dependencyTrack.ipFamily is IPv4), and it can do that only to a plain value. Keep the reference in an earlier entry of another name and write $(THAT_NAME) as the value of %s; do not copy a password into the values" $path $i $var $threads $flag $var) -}}
 {{- end -}}
-{{- $e = set (omit $e "valueFrom") "value" (printf "%s %s" ($e.value | default "" | trim) $flag | trim) -}}
+{{- $e = set (omit $e "valueFrom") "value" (join " " (compact (list $threads ($e.value | default "" | trim) $last))) -}}
 {{- end -}}
 {{- end -}}
 {{- $out = append $out $e -}}
 {{- end -}}
 {{- if not $seen -}}
-{{- $out = prepend $out (dict "name" $var "value" $flag) -}}
+{{- $out = prepend $out (dict "name" $var "value" (join " " (compact (list $threads $last)))) -}}
 {{- end -}}
-{{- $env = $out -}}
-{{- end -}}
-{{- with $env -}}
-{{- toYaml . -}}
-{{- end -}}
+{{- toYaml $out -}}
 {{- end -}}
 
 {{- /* rearm.dtrack.apiUrl: base URL of an instance's API. Arguments: ctx (root context), name. */ -}}
