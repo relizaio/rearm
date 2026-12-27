@@ -22,6 +22,8 @@ import (
 
 type OrasClient struct {
 	Repository *remote.Repository
+	// content is the client of the content routes for the same repository.
+	content *contentRepository
 }
 
 // Client cache, keyed by repository name. Rebuilding the client per request
@@ -80,7 +82,21 @@ func NewOrasClient(repoName string) (*OrasClient, error) {
 		getLogger().Errorw("Failed to create repository", "error", err, "repository", host+"/"+repoName)
 		return nil, err
 	}
-	repo.Client = &auth.Client{
+	repo.Client = newRegistryLogin(host)
+	// USE_PLAIN_HTTP env var controls whether to use plain HTTP (default false)
+	repo.PlainHTTP = os.Getenv("USE_PLAIN_HTTP") == "true"
+
+	// The content routes get a repository value and a login of their own.
+	marked, err := remote.NewRepository(host + "/" + repoName)
+	if err != nil {
+		return nil, err
+	}
+	marked.PlainHTTP = repo.PlainHTTP
+	return &OrasClient{Repository: repo, content: newContentRepository(marked, newRegistryLogin(host))}, nil
+}
+
+func newRegistryLogin(host string) *auth.Client {
+	return &auth.Client{
 		Client: retry.DefaultClient,
 		Cache:  auth.DefaultCache,
 		Credential: auth.StaticCredential(host, auth.Credential{
@@ -88,9 +104,6 @@ func NewOrasClient(repoName string) (*OrasClient, error) {
 			Password: os.Getenv("REGISTRY_TOKEN"),
 		}),
 	}
-	// USE_PLAIN_HTTP env var controls whether to use plain HTTP (default false)
-	repo.PlainHTTP = os.Getenv("USE_PLAIN_HTTP") == "true"
-	return &OrasClient{repo}, nil
 }
 
 // manifestCreatedAnnotationValue is the value we pin org.opencontainers.image.created

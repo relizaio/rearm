@@ -16,7 +16,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
-	"oras.land/oras-go/v2/errdef"
 )
 
 const (
@@ -201,6 +200,8 @@ func (a *contentAPI) pushManifest(parent context.Context, upload manifestUpload,
 	}
 	ctx, cancel := context.WithTimeoutCause(parent, a.limits.registryTimeout, errRegistryLimit)
 	defer cancel()
+	// The manifest is given as bytes in memory, which the client can send a
+	// second time when the registry asks for a token.
 	err = client.Repository.Manifests().PushReference(ctx, desc, bytes.NewReader(body), upload.tag)
 	state := stateOf(ctx)
 	if err != nil {
@@ -430,18 +431,15 @@ func (a *contentAPI) checkFileIsStored(ctx context.Context, repo string, file di
 // compares the media type too, which the registry keeps for a manifest. The
 // manifest is not read: when it is an index, what it names is not looked up.
 //
-// "Not stored" is taken from the answer to the lookup itself and from nothing
-// else. The library marks that answer with errdef.ErrNotFound. A lookup can
-// fail with the same status before the registry was asked about the manifest,
-// for example when the place that gives the tokens of the registry answers
-// 404: that says nothing about the manifest.
+// "Not stored" is the answer of the registry to the lookup and nothing else.
+// A lookup that ended in another way gives the code of its failure.
 func (a *contentAPI) checkManifestIsStored(ctx context.Context, repo string, manifest digest.Digest, named []namedDescriptor) *apiFailure {
 	stored, code, err := a.resolveManifest(ctx, repo, manifest.String())
 	if err != nil {
-		if code == codeNotFound && errors.Is(err, errdef.ErrNotFound) {
+		if code == codeNotFound {
 			return &apiFailure{code: codeManifestUnknown, detail: manifest.String(), err: err}
 		}
-		return &apiFailure{code: failedLookupCode(code), err: err}
+		return &apiFailure{code: code, err: err}
 	}
 	for _, d := range named {
 		if d.desc.MediaType != stored.MediaType {
@@ -454,11 +452,11 @@ func (a *contentAPI) checkManifestIsStored(ctx context.Context, repo string, man
 	return nil
 }
 
-// failedLookupCode is the code for a lookup of a manifest that gave neither a
-// yes nor a no. Such a lookup knows nothing about the request, so the answer
-// speaks about the registry or about the call, never about what the caller
-// sent. A "not found" that is not the answer to the lookup may be gone a
-// moment later, so it gets a code that callers try again.
+// failedLookupCode is the code for a registry call that says nothing about the
+// content. The answer then speaks about the registry or about the call, never
+// about what the caller sent or asked for. A "not found" that does not speak
+// of the content may be gone a moment later, so it gets a code that callers
+// try again.
 func failedLookupCode(code apiErrorCode) apiErrorCode {
 	switch code {
 	case codeRegistryDenied, codeRegistryRefused, codeRegistryUnsupported, codeRegistryBusy,

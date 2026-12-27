@@ -182,7 +182,7 @@ func newTagListRepository(repo string, pageSize int) (*remote.Repository, error)
 	if err != nil {
 		return nil, err
 	}
-	client.Repository.TagListPageSize = pageSize
-	client.Repository.TagListMaxPages = 1
-	return client.Repository, nil
+	client.content.Repository.TagListPageSize = pageSize
+	client.content.Repository.TagListMaxPages = 1
+	return client.content.Repository, nil
 }

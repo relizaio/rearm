@@ -212,6 +212,8 @@ An error answer has the code in the header `X-Error-Code` and in a JSON body. Th
 
 `busy` and `registry_busy` come with a `Retry-After` header. The table is the full list.
 
+A code that speaks of the content (`not_found`, `blob_unknown`, `manifest_unknown`, `digest_mismatch`, `too_large`, `tag_exists`, `tag_changed`) is given on the service's own check of the request or on the registry's own answer to the call that asked. A registry call that ended without such an answer, for example because a token for it could not be got, gives one of the `registry_` codes, `client_closed` or `internal`, without `detail`; when the body of the request itself ended the call, the code is that of the body (`client_timeout`, `size_mismatch`, `digest_mismatch`). No write is sent to the registry after a call that ended so. When the call that ended so was the write itself, the content may be stored all the same, as said above for a file and for a manifest: a file can be sent again, and a tag is read back before it is written again. A request that only reads is never answered `too_large` or `digest_mismatch`: when the registry refuses a read with such a status, the answer is `registry_refused`.
+
 | Code | Status | Message |
 |---|---|---|
 | `invalid_repo` | 400 | The repository name is missing or not allowed. |
