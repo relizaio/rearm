@@ -42,10 +42,12 @@ class VulnSbomNotAnalysedRuleTest {
 	static final String PARTIAL_2_OF_3 = "2 of 3 releases in this package have no SBOM that ReARM can scan for"
 			+ " vulnerabilities, so their components were not analysed; attach an SBOM whose components carry package"
 			+ " URLs to each, then rebuild the draft";
-	static final String PENDING_1_OF_1 = "1 of 1 release in this package awaits its first vulnerability scan; rebuild"
-			+ " the draft after the scan";
-	static final String PENDING_2_OF_4 = "2 of 4 releases in this package await their first vulnerability scan; rebuild"
-			+ " the draft after the scan";
+	static final String PENDING_1_OF_1 = "1 of 1 release in this package waits for its vulnerability scan, a first scan"
+			+ " or one whose results ReARM has not read for every package; rebuild the draft after the scan has finished, or"
+			+ " ask an administrator of the organization if it does not finish";
+	static final String PENDING_2_OF_4 = "2 of 4 releases in this package wait for their vulnerability scan, a first"
+			+ " scan or one whose results ReARM has not read for every package; rebuild the draft after the scan has finished,"
+			+ " or ask an administrator of the organization if it does not finish";
 
 	static ReadinessContext ctx(Derived analysis) {
 		return new ReadinessContext(null, null, null, null, 0, null, List.of(), List.of(), analysis);

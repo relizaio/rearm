@@ -81,7 +81,9 @@ public class VulnSbomNotAnalysedRule implements ReadinessRule {
 		if (VdrAnalysisState.Reason.SCAN_PENDING == reason) {
 			int p = a.pendingReleases();
 			return p + " of " + t + (t == 1 ? " release" : " releases") + " in this package "
-					+ (p == 1 ? "awaits its" : "await their") + " first vulnerability scan; rebuild the draft after the scan";
+					+ (p == 1 ? "waits for its" : "wait for their") + " vulnerability scan, a first scan or one whose results"
+					+ " ReARM has not read for every package; rebuild the draft after the scan has finished, or ask an"
+					+ " administrator of the organization if it does not finish";
 		}
 		// NO_SBOM, and (defensive) NOT_ANALYSED with a null reason, never derived
 		return NO_SBOM_TEXT;

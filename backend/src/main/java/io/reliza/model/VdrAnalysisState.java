@@ -36,7 +36,7 @@ public enum VdrAnalysisState {
 
 	/** Why a document is {@link VdrAnalysisState#NOT_ANALYSED}. */
 	public enum Reason {
-		/** A scannable SBOM still awaits its first scan; a scan will come. */
+		/** A scannable SBOM awaits its scan: a first scan, or one whose results were not read for every package. */
 		SCAN_PENDING,
 		/** No SBOM at all: nothing to analyse. */
 		NO_SBOM,
