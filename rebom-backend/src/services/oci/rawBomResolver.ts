@@ -203,8 +203,12 @@ async function stampRawMissing(bomUuid: string): Promise<void> {
  * Startup census (SQL-only, no OCI traffic): how many CycloneDX rows still
  * need on-demand raw-repository resolution, and how many of those are in the
  * known-split shape (recorded repository differs from the upload month).
- * Always prints one line, mirroring the duplicate-components census.
+ * Always prints one line: at info, or at warn when there are known-split rows.
+ * A failed query logs one error line instead.
  */
+export const RAW_REPO_CENSUS_LINE =
+    '[RAW-REPO-CENSUS] rows pending on-demand raw-repository resolution (split rows would previously fail raw fetches with a digest error)';
+
 export async function logRawRepositoryCensus(): Promise<void> {
     try {
         const res = await runQuery(
@@ -220,10 +224,15 @@ export async function logRawRepositoryCensus(): Promise<void> {
             []
         );
         const row = res.rows?.[0] || {};
-        logger.error({
+        const counts = {
             unresolvedRawRepoRows: Number(row.unresolved || 0),
             knownSplitRows: Number(row.split || 0)
-        }, '[RAW-REPO-CENSUS] rows pending on-demand raw-repository resolution (split rows would previously fail raw fetches with a digest error)');
+        };
+        if (counts.knownSplitRows > 0) {
+            logger.warn(counts, RAW_REPO_CENSUS_LINE);
+        } else {
+            logger.info(counts, RAW_REPO_CENSUS_LINE);
+        }
     } catch (error) {
         logger.error({ error }, '[RAW-REPO-CENSUS] census query failed');
     }
