@@ -58,6 +58,8 @@
                         data-testid="draft-readiness-tag" style="margin-left: 8px;">{{ r.tag }}</n-tag>
                     <n-tag v-if="staleTag" size="small" data-testid="draft-readiness-stale-tag" :title="staleTagTitle"
                         style="margin-left: 8px;">{{ staleTag }}</n-tag>
+                    <n-tag v-if="changedTag && r.tag === READINESS_TAGS.MUST_FIX" size="small" data-testid="draft-readiness-changed-tag"
+                        :title="staleTagTitle" style="margin-left: 8px;">{{ changedTag }}</n-tag>
                     <n-button v-if="r.verb" size="tiny" style="margin-left: 8px;" data-testid="draft-readiness-verb"
                         :disabled="r.verbDisabled" @click="emit('fix', r.verb, r.itemKeys, r.itemKeysTruncated, r.rule)">{{ r.verbLabel }}</n-button>
                     <!-- FDAW-173 3.4: a quiet link to where the row's data is kept; F-1: a value ReARM sets itself says so -->
@@ -138,7 +140,7 @@ import { DRAFT_JOB_STATE_LABELS, DRAFT_STATE_LABELS, NEW_VERSION_REASON_LABELS, 
 import {
     DRAFT_FILES_HINT, READINESS_FIX_TEXT, READINESS_ITEMS_TRUNCATED, READINESS_TAGS, READINESS_UNCHECKED, READINESS_UNCHECKED_AWAITING, SETTING_UNREAD, STALE_NOT_BUILT,
     STILL_RUNNING, contentDispositionFileName, draftBlockedLine, draftButtons, draftConfirmationLine, draftDiffSections, draftDiffSummary, draftPartRows,
-    draftStaleBanner, draftStaleCountNote, draftZipOffered, mustFixOpen, readinessRows, readinessStaleTag, readinessStaleTagTitle,
+    draftStaleBanner, draftStaleCountNote, draftZipOffered, mustFixOpen, readinessChangedTag, readinessRows, readinessStaleTag, readinessStaleTagTitle,
     readinessStaleText, type DraftPartDownload,
 } from '@/utils/submissionDrafts'
 // FDAW-173: the card's edit actions, the reason's history and the readiness rows' Open link
@@ -218,6 +220,8 @@ const blockedLine = computed(() => draftBlockedLine(buttons.value))
 const staleText = computed(() => readinessStaleText(props.draft))
 const staleTag = computed(() => readinessStaleTag(props.draft))
 const staleTagTitle = computed(() => readinessStaleTagTitle(props.draft))
+// FDAW-537: the grey tag of each open must-fix row while the inputs changed since the build; the red Must fix tag stays
+const changedTag = computed(() => readinessChangedTag(props.draft))
 const staleCountNote = computed(() => draftStaleCountNote(props.draft))
 const readiness = computed(() => readinessRows(props.draft, { writable: props.isWritable, canWriteOrg: props.canWriteOrg,
     canWriteFindingAnalysis: props.canWriteFindingAnalysis }))

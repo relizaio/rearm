@@ -14,7 +14,7 @@ import {
 import { NOT_PRINTABLE, PRINT_BUTTON } from './documentPrint'
 import { bannedWordsIn } from './bannedWords'
 import { DOWNLOAD_TYPE_LABELS } from './downloadLog'
-import { READINESS_STALE_REBUILDING_TAG, READINESS_STALE_FAILED_TAG, STALE_COUNT_NOTE, draftStaleBanner } from './submissionDrafts'
+import { READINESS_CHANGED_TAG, READINESS_STALE_REBUILDING_TAG, READINESS_STALE_FAILED_TAG, STALE_COUNT_NOTE, draftStaleBanner } from './submissionDrafts'
 
 const doc = (f: string): string => readFileSync(resolve(__dirname, '../../../documentation_site/docs/workflows', f), 'utf8')
 const page = doc('regulatory-packages.md')
@@ -502,6 +502,11 @@ describe('documentation: the draft banner bullet (FDAW-401)', () => {
             expect(page).not.toContain(x)
         }
         expect(STALE_COUNT_NOTE).not.toContain('per save')
+    })
+    it('FDAW-537: the bullet says open must-fix rows are tagged Changed after a change, never fixed', () => {
+        const bullet = page.split('\n').find(l => l.startsWith('- **The banner** says')) as string
+        expect(bullet).toContain('After a change, until the draft is rebuilt, each open "Must fix" row keeps its red tag and is also tagged "Changed, rebuild to update", whichever input the change was to: the tag does not say the item is fixed, only the rebuild checks it again.')
+        expect(bullet).toContain('tagged "' + READINESS_CHANGED_TAG + '"')
     })
 })
 
