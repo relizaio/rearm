@@ -98,7 +98,8 @@ function sidebar() {
             {text: 'Email', link: '/integrations/email'},
             {text: 'Dependency-Track', link: '/integrations/dtrack',
               items: [
-                {text: 'Dependency-Track 5 Helm Chart', link: '/integrations/dtrackChart'}
+                {text: 'Dependency-Track 5 Helm Chart', link: '/integrations/dtrackChart'},
+                {text: 'Package Rules (ReARM Pro)', link: '/integrations/dtrackPackageRules'}
               ]
             },
             {text: 'CISA KEV', link: '/integrations/cisaKev'},

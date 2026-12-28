@@ -87,7 +87,7 @@ A package can also show vulnerabilities that do not apply to it: if its purl has
 - **The first minutes.** A new instance starts without vulnerability data and downloads it first. In our tests the NVD and OSV took about seven minutes; on a slow connection it takes longer. Until the download is complete, new findings can be missing, and a component that is scanned for the first time can show none. Findings ReARM already had are kept in the meantime, also if the instance was rebuilt, and one that should go stays. When the download is complete, ReARM has everything on the instance checked again by itself. The same happens when a Trivy server or a GitHub token is added or taken away. The backend log [says when the data is there](#where-to-see-the-configuration-and-its-failures).
 - **If Trivy is taken away.** Vulnerabilities that only Trivy reported go from the releases of every organization on the instance when their components are next checked, within minutes to hours. Counts fall, and rules that read them see the lower counts.
 
-- **Policies.** The instance has no policy until an administrator sets a [license policy](#license-policy): an administrator of an organization that uses the instance, on the organization's Integrations page, or a global administrator in System Settings. Until then it reports no license violations. It reports no security or operational policy violations.
+- **Policies.** The instance has no policy until an administrator sets a [license policy](#license-policy): an administrator of an organization that uses the instance, on the organization's Integrations page, or a global administrator in System Settings. Until then it reports no license violations, unless a [package rule](/integrations/dtrackPackageRules) of type `License` is set (ReARM Pro). It reports security or operational policy violations only for package rules (ReARM Pro).
 
 ### What ReARM does on first contact
 ReARM connects to the instance within about a minute of the instance answering. It then:
@@ -165,6 +165,7 @@ Instances are created in the deployment configuration (the Helm values or the Co
 | Which organization uses which instance, and whether an instance is shared | global administrators | System Settings |
 | Resetting an instance, or having everything on it checked again | global administrators | System Settings |
 | The [license policy](#license-policy) of an instance | the administrators of every organization that is assigned to it, and global administrators | the organization's Integrations page; System Settings |
+| The [package rules](#package-rules) of an instance (ReARM Pro) | global administrators | System Settings |
 | Using an external Dependency-Track instead | the organization's administrators | the organization's Integrations page |
 
 On the Integrations page of an organization that uses an internal instance, the Dependency-Track card reads `Internal Dependency-Track (managed by ReARM)`. Below that, the organization's administrators see the name of the instance, whether it is `Shared`, and its state. When the instance is ready, the icons on the card act on the data of this organization only:
@@ -207,12 +208,13 @@ Projects of an organization can remain in the instance it left. ReARM never show
 
 - **its capacity;**
 - **one license policy.** The administrators of every organization on the instance can change it, and each change applies to all of them. Members of every organization on the instance are allowed to read it;
+- **the [package rules](#package-rules) (ReARM Pro).** They apply to every organization on the instance, and members of all these organizations can see the names of the rules;
 - **its name.** It is shown to the administrators of every organization on the instance. Do not name an instance you intend to share after one of the organizations.
 
-`Set to exclusive` is offered when at most one organization is assigned. The license policy then stays with that organization. If no organization is assigned, the policy is removed.
+`Set to exclusive` is offered when at most one organization is assigned. The license policy then stays with that organization. If no organization is assigned, the policy is removed. The package rules stay in both cases.
 
 ### License policy
-A license policy says which licenses are allowed and which are denied. A component that breaks it gets a license violation, which ReARM shows and counts like any other [license violation](/workflows/license-compliance). Without a policy the instance reports none.
+A license policy says which licenses are allowed and which are denied. A component that breaks it gets a license violation, which ReARM shows and counts like any other [license violation](/workflows/license-compliance). Without a policy the instance reports none, unless a [package rule](#package-rules) of type `License` is set (ReARM Pro).
 
 An instance has one license policy, and it applies to every organization that uses the instance. An organization that is alone on its instance has a policy of its own; organizations on a shared instance have one together. Each organization can [accept or ignore violations](#accepting-or-ignoring-a-violation) for itself.
 
@@ -287,7 +289,7 @@ ReARM applies the policy within about a minute and then has Dependency-Track che
 
 - **Violations are kept in the meantime.** While a policy is being applied or cannot be applied, license violations already found stay, also those the new policy no longer reports. They are replaced when the components have been checked with the new policy. A component that is scanned for the first time in the meantime can show no license violation until then.
 - **An instance that another organization used before.** For the first minutes after an organization is given such an instance, its components can show license violations of the earlier organization's policy. They disappear when ReARM has applied the organization's own policy, or removed the earlier one, and the components have been checked again. They stay longer while the state is `FAILED`. What a rule did in the meantime because of them, such as rejecting a release or sending an email, is not taken back. To avoid this, assign the next organization only when System Settings shows the state `IN_EFFECT`, or no state at all, under `License policy` of the instance.
-- **Turning it off.** With `Not enforced`, ReARM removes the policy from the instance, and the license violations go away after the components have been checked again.
+- **Turning it off.** With `Not enforced`, ReARM removes the policy from the instance, and its license violations go away after the components have been checked again.
 - **ReARM keeps the instance in line.** While a policy is enforced, ReARM compares the instance with it every hour, repairs what was changed, and deletes every policy it did not create. After the instance is reset and set up again, ReARM puts the policy back by itself.
 
 #### Accepting or ignoring a violation
@@ -300,6 +302,14 @@ Neither works for a component that has only a CPE and no purl: its violation sta
 
 #### Organizations with an external Dependency-Track
 The license policy does not apply to them. An organization that has been assigned an internal instance and still uses its external Dependency-Track can already set the license policy of that instance, on the same card. It applies to the organization from the moment it uses the internal instance. ReARM writes no policy to an external Dependency-Track; set the policies there, as described in [License Compliance](/workflows/license-compliance#guide-to-setting-up-license-policies-in-dependency-track).
+
+### Package rules
+::: warning ReARM Pro only
+:::
+
+A package rule reports packages by other things than their license, for example by name, version or known vulnerabilities. A package that matches gets an operational, security or license violation with the name of the rule. Global administrators write the rules in System Settings (`/sysSettings`), below the license policy of the instance. The rules apply to every organization that uses the instance, and they stay with the instance when an organization is assigned, moved or removed.
+
+[Package Rules](/integrations/dtrackPackageRules) describes how to write a rule, what it can read, and what the states mean.
 
 ### Using an external Dependency-Track instead
 An organization administrator clicks `Use an external Dependency-Track instead` on the Dependency-Track card, or `Add` if the organization has no instance, and fills in the form as described in [ReARM Part](#rearm-part). The organization's SBOM data is then uploaded to the external instance, and the organization no longer uses the internal one. An assignment to an internal instance stays, for the time after the external integration.
