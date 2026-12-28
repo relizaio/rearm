@@ -38,9 +38,11 @@ describe('the readiness verbs are wired into ReleaseView (FDAW-16 3.8)', () => {
     it('each verb opens its place: the bulk dialog on its half, or the vendored table', () => {
         const body = functionBody('onReadinessFix')
         expect(body).toMatch(/verb === 'ADD_SUPPLIERS'\) openBulkAttest\('supplier'\)/)
-        // FDAW-22 3.6 item 3b: the support verb lands per rule; the claims row and any other keep the dialog
-        expect(body).toMatch(/verb === 'ASSESS_SUPPORT'\) \{\s*const landing = supportFixLanding\(rule\)\s*if \(landing === 'DIALOG'\) openBulkAttest\('support'\)/)
-        expect(body).toMatch(/sbomGapsFact\.value = landing\s*sbomViewMode\.value = 'gaps'\s*await goToSbomComponents\(\)/)
+        // FDAW-536 (reverses FDAW-22 3.6 item 3b): every support row opens the dialog on its Support half; the rule
+        // names the Gaps tab of the dialog's link
+        expect(body).toMatch(/verb === 'ASSESS_SUPPORT'\) \{\s*const landing = supportFixLanding\(rule\)\s*openBulkAttest\('support'\)\s*bulkGapsFact\.value = landing === 'DIALOG' \? null : landing/)
+        // the verb no longer leaves the Regulatory tab
+        expect(body).not.toContain("sbomViewMode.value = 'gaps'")
         expect(body).toMatch(/verb === 'JUSTIFY_HASHES'\) openBulkAttest\('hashes', releaseSbom\)/)
         expect(body).toMatch(/verb === 'DESCRIBE_VENDORED'\) \{\s*vendoredExpanded\.value = \['unidentified'\]\s*await goToSbomComponents\(\)/)
         expect(body).not.toContain('EDIT_COVER_SUMMARY')
@@ -133,5 +135,46 @@ describe('the readiness verbs are wired into ReleaseView (FDAW-16 3.8)', () => {
     it('the vendored collapse is controlled, so the verb can open it', () => {
         expect(code).toMatch(/<n-collapse v-if="vendoredLoaded \|\| vendoredError"[^>]*v-model:expanded-names="vendoredExpanded"/)
         expect(code).toMatch(/<n-collapse-item :title="vendoredPanelTitle\(vendoredRows\)" name="unidentified">/)
+    })
+})
+
+describe('FDAW-536: the bulk dialog\'s Support half leads to the per-component Gaps view', () => {
+    it('openGapsFromBulk closes the dialog and opens the Gaps view at the row\'s tab', () => {
+        const body = functionBody('openGapsFromBulk')
+        const steps = [
+            'bulkModalOpen.value = false',
+            "sbomGapsFact.value = bulkGapsFact.value ?? 'SUPPORT_DATA'",
+            "sbomViewMode.value = 'gaps'",
+            'await goToSbomComponents()',
+        ]
+        let at = -1
+        for (const step of steps) {
+            const next = body.indexOf(step, at + 1)
+            expect(next, step).toBeGreaterThan(at)
+            at = next
+        }
+    })
+
+    it('openBulkAttest clears the link\'s tab before it opens the dialog, so every other opener starts clean', () => {
+        const body = functionBody('openBulkAttest')
+        const reset = body.indexOf('bulkGapsFact.value = null')
+        expect(reset).toBeGreaterThan(-1)
+        expect(reset).toBeLessThan(body.indexOf('bulkModalOpen.value = true'))
+    })
+
+    it('the link sits in the Support half after the no-bulk-undo alert, disabled while a walk or sweep runs', () => {
+        const halfStart = code.indexOf("<div v-if=\"bulkStage === 'compose' && bulkTab === 'support'\">")
+        expect(halfStart).toBeGreaterThan(-1)
+        const half = code.slice(halfStart, code.indexOf('<n-form ', halfStart))
+        const alertAt = half.indexOf('There is no bulk undo')
+        const linkAt = half.indexOf('data-testid="bulk-support-gaps-link"')
+        expect(alertAt).toBeGreaterThan(-1)
+        expect(linkAt).toBeGreaterThan(alertAt)
+        const link = half.slice(linkAt, half.indexOf('</div>', linkAt))
+        expect(link).toContain('@click="openGapsFromBulk"')
+        expect(link).toContain(':disabled="bulk.collecting.value || bulk.submitting.value"')
+        expect(link).toContain('open the Gaps view')
+        expect(link).not.toContain('v-html')
+        expect(link).not.toContain('{{')
     })
 })
