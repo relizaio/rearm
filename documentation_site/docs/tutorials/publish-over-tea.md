@@ -8,7 +8,7 @@ Time it takes: 10 minutes, once ReARM is installed.
 
 1. ReARM Community Edition, [installed](/installation/) with your administrative user created. The examples use the default Docker Compose address, `http://localhost:8092`; replace it with your own.
 2. An SBOM in CycloneDX JSON format. If you don't have one, use [one of our samples](https://github.com/relizaio/rearm-cli/tree/main/bom_samples).
-3. `curl` and [`jq`](https://jqlang.org/) for the last step.
+3. `curl` and [`jq`](https://jqlang.org/) for the last step. The [ReARM CLI](https://github.com/relizaio/rearm-cli/releases) 26.12.4 or later is optional.
 
 ## 1. Turn on TEA publishing
 
@@ -59,13 +59,49 @@ Nothing below uses your ReARM login.
 First, ask your server where its TEA API is:
 
 ```bash
-TEA=$(curl -s http://localhost:8092/.well-known/tea | jq -r '.endpoints[0].url')/v1.0.0
-echo $TEA
+API=$(curl -s http://localhost:8092/.well-known/tea | jq -r '.endpoints[0].url')
+echo $API
 ```
+
+Then download the SBOM with the ReARM CLI or with plain `curl`.
+
+### With the ReARM CLI
+
+The CLI needs no login or API key here. `--usehttp` and `--allow-this-host` are only for a ReARM on your own machine, like the one in this tutorial; leave both out for a server with an `https` address.
+
+Find the component, then its release:
+
+```bash
+COMPONENT=$(rearm tea machine components --api-root $API --usehttp --allow-this-host \
+  | jq -r '.components[] | select(.name == "My App") | .uuid')
+RELEASE=$(rearm tea machine releases --api-root $API --usehttp --allow-this-host \
+  --component $COMPONENT | jq -r '.releases[0].uuid')
+```
+
+Get the version of the release's latest collection, which is the list of its published documents:
+
+```bash
+VERSION=$(rearm tea machine release --api-root $API --usehttp --allow-this-host \
+  --component-release $RELEASE | jq -r '.collection.version')
+```
+
+Download the SBOM into a new directory, `my-app`:
+
+```bash
+rearm tea machine download --api-root $API --usehttp --allow-this-host \
+  --component-release $RELEASE --collection-version $VERSION \
+  --artifact-type BOM --file-names named --dir my-app \
+  | jq '.files[] | select(.artifactType == "BOM") | {status, fileName}'
+```
+
+`"status": "VERIFIED"` means that the file matches the checksum the server published. The directory must not exist yet, so remove `my-app` before you run the command again.
+
+### With curl
 
 List the published releases, and keep the id of the first one:
 
 ```bash
+TEA=$API/v1.0.0
 curl -s $TEA/componentReleases | jq '.results[] | {componentName, version, uuid}'
 RELEASE=$(curl -s $TEA/componentReleases | jq -r '.results[0].uuid')
 ```
@@ -104,6 +140,6 @@ You published an SBOM over TEA, and any TEA 1.0.0 client can now read it. To sto
 ## Next steps
 
 - Group components into a product. ReARM can then publish them together, and customers can find the product release by its [TEI](/tea/#tei).
-- Read TEA from the command line with the [ReARM CLI](/tea/#reading-with-the-rearm-cli).
+- Look up a product release by its TEI with the [ReARM CLI](/tea/#reading-with-the-rearm-cli).
 - Serve TEA on [your own domain](/tea/#custom-domains-rearm-pro) with ReARM Pro.
 - Collect your suppliers' releases with [Supplier Intake over TEA](/workflows/supplier-intake) (ReARM Pro).
