@@ -1737,13 +1737,14 @@
                     <n-gi span="1">
                         <span class="lifecycle" style="float: right; margin-right: 80px;">
                             <n-tag
-                                v-if="updatedRelease.sbomReconcilePending"
-                                type="warning"
+                                v-if="sbomTag"
+                                data-testid="release-sbom-reconcile"
+                                :type="sbomTag.type"
                                 size="small"
                                 round
                                 style="margin-right: 8px;"
-                                title="SBOM components are scheduled for reconciliation; the every-minute scheduler will rebuild the inventory."
-                            >SBOM reconcile pending</n-tag>
+                                :title="sbomTag.title"
+                            >{{ sbomTag.label }}</n-tag>
                             <span v-if="canUpdateLifecycle">
                                 <n-dropdown v-if="updatedRelease.lifecycle" trigger="hover" :options="lifecycleOptions" @select="lifecycleChange">
                                     <n-tag type="success">{{ lifecycleOptions.find(lo => lo.key === updatedRelease.lifecycle)?.label }}</n-tag>
@@ -3108,7 +3109,8 @@ import { ReleaseVulnerabilityService } from '@/utils/releaseVulnerabilityService
 import type { FindingSortKey } from '@/utils/metrics'
 import { cvssBandOf, cvssPillOf, epssPillOf } from '@/utils/vulnScoreDisplay'
 import { scanIncompleteTitle, withIncompleteScanReasons } from '@/utils/incompleteScan'
-import { getReleaseScanStatus, isDtrackConfiguredForOrg, ownFileNotScanned, hasPendingStatuses, dtrackPillOf, showsScanBadge, scanBadgeBackground, type ReleaseScanStatus } from '@/utils/releaseScanStatus'
+import { getReleaseScanStatus, isDtrackConfiguredForOrg, ownFileNotScanned, hasPendingStatuses, dtrackPillOf, notProcessedPillOf, showsScanBadge, scanBadgeBackground, type ReleaseScanStatus } from '@/utils/releaseScanStatus'
+import { withSbomReconcileStatus, sbomReconcileTag, reconcileLeftOutText, hasStoppedWaiting, msUntilNextTry } from '@/utils/sbomReconcileStatus'
 import { dtrackProjectOf, dtrackScanStateOf } from '@/utils/dtrackScanState'
 import { resolveApprovalRoles } from '@/utils/approvalRoles'
 import { isLockedByOwnVote, isVotingClosed, myVotes, othersVoteCounts, VOTING_CLOSED_TITLE } from '@/utils/approvalMatrix'
@@ -3692,6 +3694,7 @@ onUnmounted(() => {
     // cannot fire a query, or notify an error toast, against a component that is gone.
     sbomPaging.dispose()
     stopStatusPolling()
+    stopWaitingForSbomTry()
     window.removeEventListener('beforeunload', warnOnLeaveDuringSweep)
 })
 
@@ -4187,7 +4190,7 @@ async function fetchRelease () {
     if (props.orgprop) {
         rlzFetchObj.org = props.orgprop
     }
-    release.value = await store.dispatch('fetchReleaseById', rlzFetchObj)
+    release.value = await withSbomReconcileStatus(graphqlClient, await store.dispatch('fetchReleaseById', rlzFetchObj), props.orgprop)
 
     if (release.value) releaseUuid.value = release.value.uuid
     if (false) {
@@ -5714,15 +5717,20 @@ async function reconcileReleaseSbom () {
     if (reconcileSbomPending.value) return
     reconcileSbomPending.value = true
     try {
-        await graphqlClient.mutate({
+        const resp: any = await graphqlClient.mutate({
             mutation: gql`
                 mutation reconcileReleaseSbomComponents($releaseUuid: ID!) {
                     reconcileReleaseSbomComponents(releaseUuid: $releaseUuid)
                 }`,
             variables: { releaseUuid: updatedRelease.value.uuid }
         })
-        notify('success', 'Reconciled', 'SBOM components reconciled for this release.')
-        await fetchRelease()
+        if (resp.data?.reconcileReleaseSbomComponents === false) {
+            await fetchRelease()
+            notify('warning', 'Not processed', reconcileLeftOutText(release.value), 0)
+        } else {
+            notify('success', 'Reconciled', 'SBOM components reconciled for this release.')
+            await fetchRelease()
+        }
     } catch (err: any) {
         notify('error', 'Error', commonFunctions.parseGraphQLError(err.message))
     } finally {
@@ -5736,6 +5744,10 @@ async function reconcileReleaseSbom () {
 // tag in the meantime).
 async function reconcileSbomFromTab () {
     await reconcileReleaseSbom()
+    await reloadSbomInventory()
+}
+
+async function reloadSbomInventory () {
     sbomComponentsLoaded.value = false
     sbomGraphLoaded.value = false
     sbomGraphByUuid.value = {}
@@ -6989,6 +7001,11 @@ async function loadDtrackConfigured () {
 // badge: ready means firstScanned is set and no per-artifact stage is mid-flight.
 const releaseScanStatus = computed(() => getReleaseScanStatus(updatedRelease.value, dtrackConfigured.value))
 
+// The time the tag was last looked at: its text changes when the next try of the server is due.
+const sbomTagNowMs: Ref<number> = ref(Date.now())
+const sbomTag = computed(() => sbomReconcileTag(updatedRelease.value, artifacts.value,
+    isWritable.value && !holdsDocuments(updatedRelease.value?.componentDetails), sbomTagNowMs.value))
+
 // Background poll while either the per-release SBOM reconcile or any artifact
 // is still pending — keeps the status pills live without forcing the user to
 // refresh manually. Cleared on unmount and once everything is settled.
@@ -7013,13 +7030,30 @@ function stopStatusPolling () {
         statusPollHandle = null
     }
 }
-watch(release, () => {
-    if (hasPendingStatuses(release.value, dtrackConfigured.value)) {
+watch(release, updateStatusPolling, { deep: true })
+
+let nextSbomTryHandle: ReturnType<typeof setTimeout> | null = null
+function updateStatusPolling () {
+    sbomTagNowMs.value = Date.now()
+    if (hasPendingStatuses(release.value, dtrackConfigured.value, sbomTagNowMs.value)) {
         ensureStatusPolling()
     } else {
         stopStatusPolling()
     }
-}, { deep: true })
+    // An SBOM that is not processed is not polled for; look again when the next try is due. At most an hour, as setTimeout has a limit.
+    stopWaitingForSbomTry()
+    const wait = hasStoppedWaiting(release.value) ? msUntilNextTry(release.value, sbomTagNowMs.value) : 0
+    if (wait) nextSbomTryHandle = setTimeout(updateStatusPolling, Math.min(wait, 3_600_000))
+}
+function stopWaitingForSbomTry () {
+    if (nextSbomTryHandle) clearTimeout(nextSbomTryHandle)
+    nextSbomTryHandle = null
+}
+
+// The component list on screen is the one of before; load it again once the server has rebuilt the inventory.
+watch(() => [release.value?.uuid, !!release.value?.sbomReconcilePending], ([uuid, pending], [uuidBefore, wasPending]) => {
+    if (uuid === uuidBefore && wasPending && !pending && (sbomComponentsLoaded.value || sbomGraphLoaded.value)) void reloadSbomInventory()
+})
 
 const approvalPending: Ref<boolean> = ref(false)
 const bomExportPending: Ref<boolean> = ref(false)
@@ -7029,8 +7063,8 @@ async function lifecycleChange(newLifecycle: string) {
     approvalPending.value = true
     updatedRelease.value.lifecycle = newLifecycle
     try {
-        const updRelease = await withIncompleteScanReasons(graphqlClient,
-            await store.dispatch('updateReleaseLifecycle', updatedRelease.value), props.orgprop, isProductRelease.value)
+        const updRelease = await withSbomReconcileStatus(graphqlClient, await withIncompleteScanReasons(graphqlClient,
+            await store.dispatch('updateReleaseLifecycle', updatedRelease.value), props.orgprop, isProductRelease.value), props.orgprop)
         release.value = deepCopyRelease(updRelease)
         updatedRelease.value = deepCopyRelease(updRelease)
         notify('success', 'Saved', 'Lifecycle updated.')
@@ -7425,6 +7459,8 @@ const artifacts: ComputedRef<any> = computed((): any => {
         }
         // The rows are copies: mark a document's own file that nothing scans (R2), for the Status column and the icons.
         for (const ad of artifacts) ad.fileNotScanned = ownFileNotScanned(ad, updatedRelease.value.componentDetails)
+        // Here only: a product says nothing about an SBOM of a release in it.
+        for (const ad of artifacts) ad.notProcessedPill = notProcessedPillOf(updatedRelease.value, ad)
     }
     
     return artifacts
@@ -9317,7 +9353,9 @@ function renderArtifactFactsColumn (row: any) {
     if (row.notes && row.notes.length) factContent.push(h('li', `notes: ${row.notes}`))
     if (row.metrics && row.metrics.firstScanned) factContent.push(h('li', `first scanned: ${new Date(row.metrics.firstScanned).toLocaleString('en-Ca')}`))
     if (row.metrics && row.metrics.lastScanned) factContent.push(h('li', `last scanned: ${new Date(row.metrics.lastScanned).toLocaleString('en-Ca')}`))
-    if (row.metrics && row.metrics.notScannable) factContent.push(h('li', { 'data-testid': 'artifact-not-scannable-fact' }, `No scannable components: ${notScannableTitle(row.metrics.notScannable)}`))
+    if (row.notProcessedPill) factContent.push(h('li', { 'data-testid': 'artifact-sbom-not-processed-fact' }, row.notProcessedPill.title))
+    // The marker of an SBOM that was not processed is the one of an older or an empty component list.
+    if (row.metrics && row.metrics.notScannable && !row.notProcessedPill) factContent.push(h('li', { 'data-testid': 'artifact-not-scannable-fact' }, `No scannable components: ${notScannableTitle(row.metrics.notScannable)}`))
     if (dtrackScanStateOf(row) === 'SCAN_INCOMPLETE') factContent.push(h('li', { 'data-testid': 'artifact-scan-incomplete-fact' }, scanIncompleteTitle(row.metrics.scanIncomplete)))
     if (row.metrics && row.metrics.dtrackSubmissionFailed) factContent.push(h('li', { style: 'color: red;' }, 'DependencyTrack submission failed'))
     if (row.metrics && row.metrics.dtrackSubmissionFailed && row.metrics.dtrackSubmissionFailureReason) factContent.push(h('li', { style: 'color: red;' }, `DependencyTrack failure reason: ${row.metrics.dtrackSubmissionFailureReason}`))
@@ -9434,7 +9472,7 @@ function renderArtifactStatusColumn (row: any) {
     const pills: any[] = []
     if (row?.type === 'BOM') {
         pills.push(renderEnrichmentPill(row))
-        if (row.fileNotScanned) {
+        if (row.fileNotScanned && !row.notProcessedPill) {
             // A document's own file: no Dependency-Track pill, which would wait for a submission that never comes.
             pills.push(h(NTag, { type: 'default', size: 'small', round: true, title: 'Files of a document component are not scanned', 'data-testid': 'artifact-not-scanned' }, () => 'Not scanned'))
         } else {
@@ -9475,7 +9513,7 @@ function renderChildScanStatusBadge (status: ReleaseScanStatus): any {
 }
 
 function renderDtrackPill (row: any): any {
-    const pill = dtrackPillOf(row, dtrackConfigured.value, updatedRelease.value?.lifecycle)
+    const pill = row.notProcessedPill ?? dtrackPillOf(row, dtrackConfigured.value, updatedRelease.value?.lifecycle)
     return h(NTag, { type: pill.type, size: 'small', round: true, title: pill.title, 'data-testid': pill.testId }, () => pill.label)
 }
 

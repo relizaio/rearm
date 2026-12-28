@@ -4,6 +4,7 @@ import { holdsDocuments, isDocumentComponent } from './agentDocumentsView'
 import { notScannableReleaseTitle, notScannableCountLabel, notScannableTitle, type ArtifactNotScannable } from './artifactScanStatus'
 import { dtrackScanStateOf } from './dtrackScanState'
 import { scanIncompleteReleaseTitle, scanIncompleteTitle } from './incompleteScan'
+import { hasStoppedWaiting, isSbomNotProcessed, msUntilNextTry, sbomFailureHoldsScan } from './sbomReconcileStatus'
 import { BOM_SCAN_STATES, type BomScanState } from './celConditionBuilder'
 
 /**
@@ -133,6 +134,9 @@ export function releaseBomScanState (release: any): ReleaseBomScan | null {
  *                      the caller shows no scan state at all — no badge and no
  *                      circles. Checked first: a document never becomes ready.
  *
+ * While the server says that a failure to process an SBOM holds the scan of the release, the badge is scan-pending, and
+ * rejected for a rejected release: the marks of the artifacts can be those of SBOMs that were replaced since.
+ *
  * A release of a DOCUMENT component (TPF-308) follows two rules. R1: whether the release is scanned at
  * all is the server's answer: it reads not-applicable only through metrics.dtrackFetchStatus, because a
  * document release that pins software is computed from its pins. R2: its own BOM files are never
@@ -143,6 +147,7 @@ export function getReleaseScanStatus (release: any, dtrackConfigured: boolean): 
     if (isScanNotApplicable(release)) {
         return { kind: 'not-applicable', label: '', title: 'Documents are not scanned for vulnerabilities' }
     }
+    if (sbomFailureHoldsScan(release)) return release.lifecycle === 'REJECTED' ? rejectedStatus() : scanPendingStatus()
     const artifacts: any[] = collectArtifactsForStatus(release)
     const hasEnrichmentPending = artifacts.some((a) => a?.enrichmentStatus === 'PENDING')
     if (hasEnrichmentPending) {
@@ -180,12 +185,7 @@ export function getReleaseScanStatus (release: any, dtrackConfigured: boolean): 
         }
     }
     if (!release?.metrics?.firstScanned) {
-        if (rejected) return rejectedStatus()
-        return {
-            kind: 'scan-pending',
-            label: 'Scan pending',
-            title: 'The vulnerability scan of this release has not completed'
-        }
+        return rejected ? rejectedStatus() : scanPendingStatus()
     }
     return { kind: 'ready', label: '', title: '' }
 }
@@ -232,6 +232,14 @@ export function ownNotScannableNote (release: any): ReleaseNotScannableNote | nu
     if (markers.length === 0) return null
     const reasons = [...new Set(markers.map((m) => String(m.reason)))]
     return { count: markers.length, label: notScannableCountLabel(markers.length), title: notScannableReleaseTitle(markers, markers.length, reasons) }
+}
+
+function scanPendingStatus (): ReleaseScanStatus {
+    return {
+        kind: 'scan-pending',
+        label: 'Scan pending',
+        title: 'The vulnerability scan of this release has not completed'
+    }
 }
 
 function rejectedStatus (): ReleaseScanStatus {
@@ -301,11 +309,15 @@ export function ownFileNotScanned (artifact: any, component: { kind?: string | n
  * artifact set as the badge, so the poll never waits on another component's source code artifact, and a
  * document's own file is waited on for its enrichment only, since it is never submitted (R2). Once the
  * last BOM is scanned, the release's own metrics follow a little later and are waited on too.
+ *
+ * Once an SBOM counts as not processed, the server tries again once an hour only: neither the reconcile nor
+ * that SBOM is waited on until the next try is due.
  */
-export function hasPendingStatuses (release: any, dtrackConfigured: boolean): boolean {
-    if (release?.sbomReconcilePending || awaitsReleaseMetrics(release)) return true
+export function hasPendingStatuses (release: any, dtrackConfigured: boolean, nowMs: number = Date.now()): boolean {
+    const nextTryIsFar = hasStoppedWaiting(release) && msUntilNextTry(release, nowMs) > 0
+    if ((release?.sbomReconcilePending && !nextTryIsFar) || awaitsReleaseMetrics(release)) return true
     return collectArtifactsForStatus(release).some((a: any) => {
-        if (!a) return false
+        if (!a || (nextTryIsFar && isSbomNotProcessed(release, a.uuid))) return false
         if (a.enrichmentStatus === 'PENDING') return true
         if (a.type !== 'BOM' || !dtrackConfigured || ownFileNotScanned(a, release?.componentDetails)) return false
         return !a.metrics || a.metrics.scanState === 'NOT_SUBMITTED' || a.metrics.scanState === 'SUBMITTED'
@@ -315,12 +327,12 @@ export function hasPendingStatuses (release: any, dtrackConfigured: boolean): bo
 /**
  * Whether every BOM of a component release is done and the server has yet to compute the release from
  * them: without this wait the page would keep the "Scan pending" badge beside finished artifacts. Never
- * true for a release the server will not complete: one with a failed, unscanned or incomplete BOM, a rejected one, or
- * a product, whose metrics also wait for its children.
+ * true for a release the server will not complete: one with a failed, unscanned or incomplete BOM, one whose
+ * scan is held by an SBOM that was not processed, a rejected one, or a product, whose metrics also wait for its children.
  */
 function awaitsReleaseMetrics (release: any): boolean {
     if (!release?.metrics || release.metrics.firstScanned || release.lifecycle === 'REJECTED') return false
-    if (release.componentDetails?.type === 'PRODUCT' || isScanNotApplicable(release)) return false
+    if (release.componentDetails?.type === 'PRODUCT' || isScanNotApplicable(release) || sbomFailureHoldsScan(release)) return false
     const boms = collectArtifactsForStatus(release).filter((a) => a?.type === 'BOM' && !ownFileNotScanned(a, release.componentDetails))
     return boms.some((a) => a.metrics?.firstScanned)
         && boms.every((a) => (a.metrics?.firstScanned && dtrackScanStateOf(a) !== 'SCAN_INCOMPLETE') || dtrackScanStateOf(a) === 'NOT_SCANNABLE')
@@ -332,6 +344,17 @@ export interface DtrackPill {
     label: string
     title: string
     testId?: string
+}
+
+/** The pill in place of the Dependency-Track pill for an SBOM that the last try could not process; null for any other. */
+export function notProcessedPillOf (release: any, artifact: any): DtrackPill | null {
+    if (!isSbomNotProcessed(release, artifact?.uuid)) return null
+    return {
+        type: release.sbomReconcileState === 'NOT_PROCESSED' ? 'error' : 'warning',
+        label: 'SBOM not processed',
+        title: 'ReARM could not process this SBOM. The tag on the release says more.',
+        testId: 'artifact-sbom-not-processed'
+    }
 }
 
 /** What the Dependency-Track pill of an artifact says, by its scanState. */
