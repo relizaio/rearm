@@ -36,6 +36,9 @@ parameters:
   - name: dotnetSlnFilePath
     type: string
     default: placeholder
+  - name: rearmProperties
+    type: string
+    default: ''
 
 
 jobs:
@@ -73,6 +76,15 @@ jobs:
       rearmUrl: ${{ parameters.rearmUrl }}
       repoPath: ${{ parameters.buildPath }}
       allowRebuild: true
+  - ${{ if ne(parameters.rearmProperties, '') }}:
+    - task: RearmSetProperties@1
+      displayName: Send repository properties to ReARM
+      condition: eq(variables['Build.SourceBranch'], 'refs/heads/main')
+      inputs:
+        rearmApiKey: ${{ parameters.rearmApiKey }}
+        rearmApiKeyId: ${{ parameters.rearmApiKeyId }}
+        rearmUrl: ${{ parameters.rearmUrl }}
+        properties: ${{ parameters.rearmProperties }}
   - task: Docker@2
     displayName: Login to Container Registry
     inputs:
