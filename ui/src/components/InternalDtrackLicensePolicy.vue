@@ -62,6 +62,7 @@ const emit = defineEmits<{
     (e: 'instance', instance: DependencyTrackInstance): void
     /** With org: it has left its instance, or uses it in another way, so the page around is to be read again. Not while the editor is open. */
     (e: 'outdated'): void
+    (e: 'saved'): void
 }>()
 
 /** A policy, null when there is none to show, and with org the instance it belongs to. */
@@ -217,6 +218,7 @@ function onSaved (saved: InternalDtrackLicensePolicy) {
     loadError.value = ''
     edited.value = null
     schedulePoll()
+    emit('saved')
 }
 
 function stateTagType (state: LicensePolicySyncState): 'success' | 'error' | 'warning' {

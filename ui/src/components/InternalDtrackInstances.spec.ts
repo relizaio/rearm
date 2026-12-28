@@ -39,10 +39,11 @@ let served: any
 /** what the query of the alerts answers: by the name of the instance, or a function that throws */
 let serveAlerts: () => any
 let servePolicy: () => any
+let serveRules: () => any
 const mounted: VueWrapper[] = []
-async function mountSection (instances: any) {
+async function mountSection (instances: any, props: any = {}) {
     served = instances
-    const w = mount(InternalDtrackInstances)
+    const w = mount(InternalDtrackInstances, { props })
     mounted.push(w)
     await flushPromises()
     return w
@@ -54,6 +55,7 @@ const sent = () => mutate.mock.calls.map(c => [c[0].mutation.definitions[0].name
 beforeEach(() => {
     vi.useFakeTimers()
     servePolicy = () => { throw NO_SUCH_FIELD }
+    serveRules = () => { throw NO_SUCH_FIELD }
     serveAlerts = () => ({})
     query.mockImplementation(async (o: any) => {
         if (o.query.definitions[0].name.value === 'internalDependencyTrackInstances') {
@@ -65,6 +67,7 @@ beforeEach(() => {
             return { data: { internalDependencyTrackInstances: served.map((i: any) => ({ name: i.name, scanProfileAlerts: alerts[i.name] ?? [] })) } }
         }
         if (o.query.definitions[0].name.value === 'internalDtrackLicensePolicy') return servePolicy()
+        if (o.query.definitions[0].name.value === 'internalDtrackComponentRules') return serveRules()
         return { data: { getSystemInfoIsSet: {}, license: null } }
     })
     mutate.mockResolvedValue({ data: {} })
@@ -287,7 +290,7 @@ describe('the license policy of an instance', () => {
         servePolicy = () => policy(1, 'INACTIVE')
         await byId(w, 'reanalyze').trigger('click')
         await flushPromises()
-        expect(byId(w, 'license-policy-summary').text()).toBe('License policy: none. License violations are not reported.')
+        expect(byId(w, 'license-policy-summary').text()).toBe('License policy: none.')
         served = [{ ...READY, sharing: 'SHARED', organizations: [], organizationCount: 0 }]
         servePolicy = () => policy(2, 'ACTIVE')
         await byId(w, 'reanalyze').trigger('click')
@@ -407,5 +410,53 @@ describe('what is wrong with the scanning of an instance', () => {
     it('is not asked for without an instance', async () => {
         await mountSection([])
         expect(alertReads()).toEqual([])
+    })
+})
+
+describe('the package rules of an instance', () => {
+    const RULES = { revision: 1, rules: [], unreadable: false, maxRules: 50, lastError: null, appliedAt: null, groups: 0, groupsNotJudged: 0, groupsFailing: 0,
+        groupsAtRest: 0, dataLoading: false, waitingSince: null, usedWork: 0, maxWork: 1, usedWorkPerVulnerability: 0, maxWorkPerVulnerability: 1 }
+    const reads = (name: string) => query.mock.calls.filter(c => c[0].query.definitions[0].name.value === name).length
+    const settings = async (installationType: string) => {
+        served = [READY]
+        vi.spyOn(store, 'dispatch').mockResolvedValue(undefined as any)
+        store.commit('SET_MY_USER', { uuid: 'u', installationType, isGlobalAdmin: true })
+        const w = mount(SystemSettings, { global: { plugins: [store] } })
+        mounted.push(w)
+        await flushPromises()
+        return w
+    }
+
+    it('stand on System Settings where the edition has them, and are not asked for elsewhere', async () => {
+        serveRules = () => ({ data: { internalDtrackComponentRules: RULES } })
+        expect(byId(await settings('OSS'), 'package-rules').exists()).toBe(false)
+        expect(reads('internalDtrackComponentRules')).toBe(0)
+        expect(byId(await settings('MANAGED_SERVICE'), 'package-rules').exists()).toBe(true)
+    })
+
+    it('are absent on an older backend, and the rest of the section stands', async () => {
+        const w = await settings('MANAGED_SERVICE')
+        expect(reads('internalDtrackComponentRules')).toBe(1)
+        expect(byId(w, 'package-rules').exists()).toBe(false)
+        expect(byId(w, 'internal-dtrack').text()).toContain('READY')
+        expect(byId(w, 'reanalyze').exists()).toBe(true)
+    })
+
+    it('are read again after the license policy was saved, and the other way round', async () => {
+        serveRules = () => ({ data: { internalDtrackComponentRules: RULES } })
+        const w = await mountSection([READY], { packageRules: true })
+        const [policy, rules] = ['InternalDtrackLicensePolicy', 'InternalDtrackComponentRules'].map(name => w.findComponent({ name }))
+        expect([reads('internalDtrackLicensePolicy'), reads('internalDtrackComponentRules')]).toEqual([1, 1])
+        policy.vm.$emit('saved')
+        await flushPromises()
+        expect([reads('internalDtrackLicensePolicy'), reads('internalDtrackComponentRules')]).toEqual([1, 2])
+        rules.vm.$emit('saved')
+        await flushPromises()
+        expect([reads('internalDtrackLicensePolicy'), reads('internalDtrackComponentRules')]).toEqual([2, 2])
+    })
+
+    it('are not there for an instance that left the deployment configuration', async () => {
+        serveRules = () => ({ data: { internalDtrackComponentRules: RULES } })
+        expect(byId(await mountSection([{ ...READY, configPresence: 'MISSING' }], { packageRules: true }), 'package-rules').exists()).toBe(false)
     })
 })

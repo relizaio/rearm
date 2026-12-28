@@ -10,6 +10,7 @@ import { FindingType } from '@/constants/findingType'
 import type { FindingSbomMissReason } from '@/constants/findingSbomMissReason'
 import type { LatestFixVerdict } from '@/constants/latestFixVerdict'
 import constants from '@/utils/constants'
+import { ruleDetailOf, violationText } from '@/utils/violationDetail'
 import { renderFindingSources } from '@/utils/findingSources'
 import type { FindingSourceContext } from '@/utils/findingSources'
 import type { FindingComponentGroup } from '@/utils/findingGroups'
@@ -58,6 +59,8 @@ export type DetailedMetric = {
   purl: string
   severity: string
   details: string
+  // Violation rows only: the names of the package rules that matched, with their mark; part of details.
+  ruleDetail?: string
   location: string
   fingerprint: string
   aliases?: any[]
@@ -155,7 +158,8 @@ export function processMetricsData(metrics: any): DetailedMetric[] {
         id: violation.type,
         purl: violation.purl,
         severity: '-',
-        details: violation.type === 'LICENSE' ? `License: ${violation.license}` : `${violation.type}: ${violation.violationDetails || ''}`,
+        details: violationText(violation),
+        ruleDetail: ruleDetailOf(violation),
         sources: violation.sources,
         location: '-',
         fingerprint: '-',
@@ -528,6 +532,8 @@ export function buildVulnerabilityColumns(
           elements.push(h('span', {}, `Attributed: ${formattedDate}`))
         }
         
+        // rule names are whole in every list: cut to one line, a cell of a release's list ends before the first of them
+        if (row.ruleDetail) return h('div', { style: WRAPPED_CELL_STYLE }, elements)
         return wrapped(elements.length > 0 ? h('span', {}, elements) : '-')
       }
     },

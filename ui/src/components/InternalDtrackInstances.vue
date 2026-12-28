@@ -54,8 +54,10 @@
                 <n-button v-if="i.sharing === 'EXCLUSIVE'" size="small" :disabled="busy" data-testid="set-sharing" @click="setSharing(i, 'SHARED')">Set to shared</n-button>
                 <n-button v-else-if="i.organizations.length <= 1" size="small" :disabled="busy" data-testid="set-sharing" @click="setSharing(i, 'EXCLUSIVE')">Set to exclusive</n-button>
             </div>
-            <InternalDtrackLicensePolicy v-if="i.configPresence === 'CONFIGURED'" :name="i.name" :instance-state="i.state" :used-by="usedBy(i)"
-                :edit-blocked="i.sharing === 'EXCLUSIVE' && !i.organizations.length ? EDIT_UNASSIGNED_TITLE : ''" />
+            <InternalDtrackLicensePolicy v-if="i.configPresence === 'CONFIGURED'" :name="i.name" :instance-state="i.state" :used-by="usedBy(i) + saves(ruleSaves, i)"
+                :edit-blocked="i.sharing === 'EXCLUSIVE' && !i.organizations.length ? EDIT_UNASSIGNED_TITLE : ''" @saved="count(policySaves, i)" />
+            <InternalDtrackComponentRules v-if="packageRules && i.configPresence === 'CONFIGURED'" :name="i.name" :shared="i.sharing === 'SHARED'"
+                :instance-state="i.state" :follows="usedBy(i) + saves(policySaves, i)" @saved="count(ruleSaves, i)" />
         </div>
         <div v-if="unassigned?.length" data-testid="unassigned-organizations">{{ unassignedText(unassigned) }}</div>
         <InternalDtrackAssignDialog v-if="assigning" :name="assigning" :instances="instances" :unassigned="unassigned"
@@ -74,6 +76,7 @@ import graphqlQueries from '@/utils/graphqlQueries'
 import { graphqlRefusalText } from '@/utils/graphqlErrorText'
 import { isSchemaDriftError } from '@/utils/graphqlDriftFallback'
 import InternalDtrackAssignDialog from './InternalDtrackAssignDialog.vue'
+import InternalDtrackComponentRules from './InternalDtrackComponentRules.vue'
 import InternalDtrackLicensePolicy from './InternalDtrackLicensePolicy.vue'
 import {
     ASSIGN_INTERNAL_DTRACK_INSTANCE, DEPENDENCY_TRACK_ASSIGNMENT_QUERY, INTERNAL_DTRACK_INSTANCES_QUERY,
@@ -88,6 +91,11 @@ import {
     organizationName, organizationUse, removeText, sharingText, unassignedText
 } from '@/utils/internalDtrackAssignment'
 import { EDIT_UNASSIGNED_TITLE, INTERNAL_DTRACK_LICENSE_POLICY_QUERY, type InternalDtrackLicensePolicy as LicensePolicyOfInstance } from '@/utils/licensePolicy'
+
+defineProps<{
+    /** Whether this edition has package rules. */
+    packageRules?: boolean
+}>()
 
 const POLL_MS = 10_000
 
@@ -104,6 +112,9 @@ const assigning = ref('')
 const assignError = ref('')
 /** the state is read again for a confirmation of the dialog */
 const reading = ref(false)
+/** How often the license policy and the package rules of an instance were saved here: each changes the state of the other. */
+const policySaves: Ref<Record<string, number>> = ref({})
+const ruleSaves: Ref<Record<string, number>> = ref({})
 let dialogs = 0
 let newestRead = 0
 let newestAlertsRead = 0
@@ -357,6 +368,14 @@ async function assign (org: { uuid: string, name: string | null }) {
 
 function usedBy (i: InternalDtrackInstance): string {
     return [i.sharing, ...i.organizations.map(o => o.uuid)].join(' ')
+}
+
+function count (saved: Record<string, number>, i: InternalDtrackInstance) {
+    saved[i.name] = (saved[i.name] ?? 0) + 1
+}
+
+function saves (saved: Record<string, number>, i: InternalDtrackInstance): string {
+    return ` ${saved[i.name] ?? 0}`
 }
 
 function stateTagType (i: InternalDtrackInstance): 'success' | 'error' | 'warning' {

@@ -184,10 +184,10 @@ describe('the license policy line of the internal instance (UI-15)', () => {
     }
 
     it.each([
-        ['none stored', null, 'License policy: none. License violations are not reported.'],
+        ['none stored', null, 'License policy: none.'],
         ['INACTIVE', { ...ACTIVE, status: 'INACTIVE' }, 'License policy: not enforced. Last changed {time}.'],
         ['switched off and emptied', { ...ACTIVE, status: 'INACTIVE', entries: [] },
-            'License policy: none. License violations are not reported. Last changed {time}.']
+            'License policy: none. Last changed {time}.']
     ])('%s: what it says and nothing to view', async (_name, served, text) => {
         const l = await line(served)
         expect(shown(l)).toBe(text)

@@ -92,7 +92,8 @@ export const UNLISTED_RULE: Record<UnlistedLicenseHandling, string> = {
     FLAG: 'Licenses that are not on the list, and components without license information, are reported as violations.'
 }
 
-export const NO_POLICY_TEXT = 'No license policy. Dependency-Track reports no license violations.'
+export const NO_POLICY_TEXT = 'No license policy. Dependency-Track reports license violations only for '
+    + 'package rules of type LICENSE.'
 export const IGNORE_HINT = 'Also ignores every component that has no license information.'
 export const FLAG_HINT = 'Components without license information are reported too.'
 export const ONE_VIOLATION_HINT = 'A component with a denied license is reported as one violation, not two.'
@@ -176,7 +177,7 @@ export function lastChangedText (policy: LicensePolicy): string {
 
 /** What the list says, in one line; null when none is stored. */
 export function policySummary (policy: LicensePolicyContent | null): string {
-    if (!policy || isCleared(policy)) return 'License policy: none. License violations are not reported.'
+    if (!policy || isCleared(policy)) return 'License policy: none.'
     if (policy.status === 'INACTIVE') return 'License policy: not enforced.'
     const count = (d: LicenseDisposition) => policy.entries.filter(e => e.disposition === d).length
     const unlisted = policy.unlistedLicenses === 'FLAG' ? ', everything else is reported' : ''

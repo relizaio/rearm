@@ -93,7 +93,7 @@ afterEach(() => {
 describe('the block (UI-10)', () => {
     it('no policy stored: says so and offers Edit', async () => {
         const w = await mountBlock(EMPTY)
-        expect(byId(w, 'no-license-policy').text()).toBe('No license policy. Dependency-Track reports no license violations.')
+        expect(byId(w, 'no-license-policy').text()).toBe('No license policy. Dependency-Track reports license violations only for package rules of type LICENSE.')
         expect(byId(w, 'edit-license-policy').exists()).toBe(true)
         for (const id of ['license-policy-state', 'license-policy-error', 'license-policy-leftover']) expect(byId(w, id).exists(), id).toBe(false)
     })
@@ -122,7 +122,7 @@ describe('the block (UI-10)', () => {
 
     it('a policy without entries that is not enforced, as an organization leaves it behind, reads as none and keeps its revision', async () => {
         const e = await openEditor(stored({ status: 'INACTIVE', entries: [] }))
-        expect(byId(e.w, 'license-policy-summary').text()).toBe('License policy: none. License violations are not reported.')
+        expect(byId(e.w, 'license-policy-summary').text()).toBe('License policy: none.')
         await e.press('save')
         expect(sent()[0][1].policy.expectedRevision).toBe(4)
     })
