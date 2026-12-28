@@ -4,7 +4,7 @@
 
 ## Installing
 
-Prerequisites: a Kubernetes cluster and Helm 3.8 or later (for OCI charts).
+Prerequisites: a Kubernetes cluster and Helm 3.10 or later.
 
 Prepare a values file (`rearm-values.yaml`) as described in the [installation guide](https://docs.rearmhq.com/installation/), then run:
 
