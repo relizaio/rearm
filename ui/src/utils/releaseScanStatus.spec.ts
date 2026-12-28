@@ -8,7 +8,7 @@ vi.mock('./graphql', () => ({ default: { query: vi.fn() } }))
 import {
     collectArtifactsForStatus, getReleaseScanStatus, isScanNotApplicable, showsScanBadge,
     hasCompleteScanInputs, releaseBomScanState, scanBadgeBackground, ownNotScannableNote, NOT_SCANNABLE_GREY,
-    ownFileNotScanned, dtrackPillOf, hasPendingStatuses
+    ownFileNotScanned, dtrackPillOf, hasPendingStatuses, notProcessedPillOf
 } from './releaseScanStatus'
 import { notScannableTitle, notScannableReleaseTitle, reasonLabel } from './artifactScanStatus'
 import { BOM_SCAN_STATES } from './celConditionBuilder'
@@ -498,5 +498,98 @@ describe('an incomplete scan', () => {
         const product = release([], { componentDetails: { type: 'PRODUCT', kind: 'GENERIC' }, parentReleases: [{ releaseDetails: release([incomplete(marker)]) }] })
         expect(getReleaseScanStatus(product, true)).toMatchObject({ kind: 'scan-pending', title: 'The vulnerability scan of this release has not completed' })
         expect(getReleaseScanStatus({ ...product, metrics: { firstScanned: '2026-07-12T22:00:00Z' } }, true).kind).toBe('ready')
+    })
+})
+
+describe('an SBOM that was not processed', () => {
+    const NOW = Date.parse('2026-12-28T12:00:00Z')
+    const AHEAD = '2026-12-28T12:40:00Z'
+    const COMPUTED = { firstScanned: '2026-07-12T22:00:00Z' }
+    const named = bom({ scanState: 'NOT_SCANNABLE', notScannable: M1 }, { uuid: 'named' })
+    const scanned = { ...scannedBom(), uuid: 'scanned' }
+    const release = (sbomReconcileState: string | undefined, f: any = {}, o: any = {}) => ({
+        lifecycle: 'ASSEMBLED', componentDetails: { type: 'COMPONENT', kind: 'GENERIC' }, metrics: COMPUTED, artifactDetails: [named], variantDetails: [],
+        sourceCodeEntryDetails: null, sbomReconcilePending: true, sbomReconcileState,
+        sbomReconcileFailure: f && { reason: 'NOT_STORED', holdsScan: true, artifacts: ['named'], nextAttempt: AHEAD, ...f }, ...o
+    })
+
+    describe('the badge', () => {
+        it.each(['PENDING', 'NOT_PROCESSED', 'NEWER'])('%s: a held release is pending, whatever its artifacts say', (state) => {
+            for (const artifactDetails of [[named], [scanned], [named, scanned], [pendingBom()], [bom({ scanState: 'SCAN_INCOMPLETE' })],
+                [bom({ scanState: 'SCANNED' }, { enrichmentStatus: 'PENDING' })], []]) {
+                for (const artifacts of [['named'], []]) {
+                    expect(getReleaseScanStatus(release(state, { artifacts }, { artifactDetails }), true)).toMatchObject({ kind: 'scan-pending', label: 'Scan pending' })
+                }
+            }
+        })
+
+        it('without the hold the same marks give what they gave', () => {
+            expect(getReleaseScanStatus(release(undefined, null), true).kind).toBe('not-scannable')
+            expect(getReleaseScanStatus(release(undefined, null, { artifactDetails: [scanned] }), true).kind).toBe('ready')
+        })
+
+        it('a held release that is rejected says rejected', () => {
+            for (const metrics of [COMPUTED, { firstScanned: null }]) {
+                expect(getReleaseScanStatus(release('NOT_PROCESSED', {}, { lifecycle: 'REJECTED', metrics }), true)).toMatchObject({ kind: 'rejected', label: 'Release rejected' })
+            }
+        })
+
+        it('is the one of the marks when the SBOM does not count for the scan', () => {
+            const outside = (artifactDetails: any[], o: any = {}) => getReleaseScanStatus(release('NOT_PROCESSED_OUTSIDE_SCAN', { holdsScan: false, artifacts: ['inbound'] }, { artifactDetails, ...o }), true).kind
+            expect(outside([scanned])).toBe('ready')
+            expect(outside([named])).toBe('not-scannable')
+            expect(outside([scanned], { metrics: { firstScanned: null } })).toBe('scan-pending')
+        })
+
+        it('a failure that is over says nothing', () => {
+            expect(getReleaseScanStatus(release('NONE', {}, { sbomReconcilePending: false, artifactDetails: [scanned] }), true).kind).toBe('ready')
+        })
+
+        it('a product does not say it for a release in it', () => {
+            const product = { componentDetails: { type: 'PRODUCT' }, metrics: COMPUTED, artifactDetails: [], parentReleases: [{ releaseDetails: release('NOT_PROCESSED') }] }
+            expect(getReleaseScanStatus(product, true).kind).toBe('ready')
+        })
+    })
+
+    describe('the pill', () => {
+        it.each([['PENDING', true, 'warning'], ['NEWER', true, 'warning'], ['NOT_PROCESSED', true, 'error'], ['NOT_PROCESSED_OUTSIDE_SCAN', false, 'warning']])(
+            '%s', (state, holdsScan, type) => {
+                expect(notProcessedPillOf(release(state, { holdsScan }), named)).toMatchObject({ label: 'SBOM not processed', type })
+            })
+
+        it('is there for a named SBOM only', () => {
+            expect(notProcessedPillOf(release('NOT_PROCESSED'), scanned)).toBeNull()
+            expect(notProcessedPillOf(release('NOT_PROCESSED', { artifacts: [] }), named)).toBeNull()
+            expect(notProcessedPillOf(release(undefined, null), named)).toBeNull()
+        })
+    })
+
+    describe('polling', () => {
+        const unscanned = bom({ scanState: 'NOT_SUBMITTED' }, { uuid: 'named' })
+        const polls = (r: any) => hasPendingStatuses(r, true, NOW)
+        const at = (nextAttempt: string | null, o: any = {}) => ({ nextAttempt, ...o })
+
+        it.each(['NOT_PROCESSED', 'NOT_PROCESSED_OUTSIDE_SCAN'])('%s: not before the next try is due', (state) => {
+            for (const artifact of [named, unscanned, { ...unscanned, enrichmentStatus: 'PENDING' }]) {
+                expect(polls(release(state, at(AHEAD), { artifactDetails: [artifact] }))).toBe(false)
+                expect(polls(release(state, at(new Date(NOW + 1).toISOString()), { artifactDetails: [artifact] }))).toBe(false)
+                expect(polls(release(state, at(new Date(NOW).toISOString()), { artifactDetails: [artifact] }))).toBe(true)
+                expect(polls(release(state, at(null), { artifactDetails: [artifact] }))).toBe(true)
+            }
+        })
+
+        it('goes on for another SBOM of the release', () => {
+            expect(polls(release('NOT_PROCESSED', at(AHEAD), { artifactDetails: [named, pendingBom()] }))).toBe(true)
+        })
+
+        it('does not wait for the metrics of a held release, but for those of one that is not held', () => {
+            const o = { artifactDetails: [scanned], metrics: { firstScanned: null } }
+            expect(polls(release('NOT_PROCESSED', at(AHEAD, { artifacts: [] }), o))).toBe(false)
+            expect(polls(release('NOT_PROCESSED_OUTSIDE_SCAN', at(AHEAD, { artifacts: ['inbound'], holdsScan: false }), o))).toBe(true)
+        })
+
+        it.each([['PENDING', {}], ['PENDING', null], ['NEWER', {}], [undefined, null]])('as today for the state %s', (state, f) => {
+            expect(polls(release(state, f))).toBe(true)
+        })
     })
 })

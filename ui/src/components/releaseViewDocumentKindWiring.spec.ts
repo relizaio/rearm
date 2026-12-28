@@ -63,7 +63,7 @@ describe('ReleaseView for a release of a DOCUMENT component (TPF-308)', () => {
     it('the Status column draws Not scanned in place of the Dependency-Track pill for a marked row, and the enrichment pill always', () => {
         const column = fn('renderArtifactStatusColumn')
         expect(column).not.toBe('')
-        const branch = column.indexOf('if (row.fileNotScanned) {')
+        const branch = column.indexOf('if (row.fileNotScanned && !row.notProcessedPill) {')
         expect(branch).toBeGreaterThan(-1)
         const elseAt = column.indexOf('} else {', branch)
         expect(elseAt).toBeGreaterThan(branch)
