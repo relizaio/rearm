@@ -18,6 +18,7 @@ import * as SpdxRepository from '../../spdxRepository';
 import { getBearCredentials, getBearIntegration } from '../integrationService';
 import { SpdxService } from '../spdx';
 import { downgradeCycloneDxSpecIfNeeded } from '../cyclonedx/cdxSpecDowngrade';
+import { readWithoutTypeRule } from './bomComponentExtractor';
 import { effectiveSkipPatterns } from './enrichmentSkipPatterns';
 import { buildEnrichmentChildEnv } from './enrichmentChildEnv';
 import { boundFailureText, ChildFailureKind, ChildProcessError } from '../../childFailure';
@@ -2865,71 +2866,120 @@ export function recordMergeCounts(bom: any, counts: MergeCounts, inputs: any[], 
   return { ...bom, metadata }
 }
 
-export function establishPurl(origPurl: string | undefined, rebomOverride: RebomOptions): string {
-  let purlStr = rebomOverride.purl
-  if (!purlStr) {
-    if (!rebomOverride.name || !rebomOverride.version || !rebomOverride.group) {
-      logger.error({ rebomOverride }, "Missing required fields for PURL generation");
-      throw new BomValidationError(
-        `Missing required fields for PURL generation: name=${rebomOverride.name}, version=${rebomOverride.version}, group=${rebomOverride.group}`,
-        {
-          field: 'rebomOptions',
-          constraint: 'name, version, and group are required for PURL generation',
-          value: { name: rebomOverride.name, version: rebomOverride.version, group: rebomOverride.group }
-        }
-      );
-    }
-    
-    let origPurlParsed: PackageURL | undefined = undefined
-    if (origPurl) {
-      try {
-        origPurlParsed = PackageURL.fromString(origPurl)
-      } catch (e: any) {
-        throw new BomValidationError(
-          e.message,
-          {
-            field: 'purl',
-            value: origPurl,
-            constraint: 'must be a valid Package URL'
-          }
-        );
-      }
-    }
-    const type = (origPurlParsed && origPurlParsed.type && origPurlParsed.type !== "container" && origPurlParsed.type !== "application") ? origPurlParsed.type : 'generic'
-    // Raw segments in, one encoding out: PackageURL.toString() percent-encodes the namespace
-    // and the name, and fromString() above decodes them, so pre-encoding here would encode
-    // twice (a space read %2520).
-    const namespace = (origPurlParsed && (origPurlParsed.namespace || type === 'oci')) ? origPurlParsed.namespace : rebomOverride.group
-    const name = (origPurlParsed && origPurlParsed.name && origPurlParsed.name !== 'app' && origPurlParsed.name !== '.') ? origPurlParsed.name : rebomOverride.name
+/** The step at which the purl of the product was refused. */
+enum ProductPurlStep {
+  /** reading the purl the document states */
+  READ = 'READ',
+  /** building the purl with the version of the release */
+  BUILD = 'BUILD'
+}
 
-    const version = rebomOverride.version
-    const qualifiers = (origPurlParsed && origPurlParsed.qualifiers) ? origPurlParsed.qualifiers : {}
-    if (rebomOverride.belongsTo) qualifiers.belongsTo = rebomOverride.belongsTo
-    if (rebomOverride.hash) qualifiers.hash = rebomOverride.hash
-    if (rebomOverride.tldOnly) qualifiers.tldOnly = 'true'
-    if (rebomOverride.structure && rebomOverride.structure.toLowerCase() === HIERARCHICHAL.toLowerCase()) qualifiers.structure = HIERARCHICHAL
+/** Where a generic purl of the product takes namespace and name from. */
+enum ProductPurlSource {
+  /** the purl the document states, with the replacements of buildProductPurl */
+  SBOM = 'SBOM',
+  RELEASE = 'RELEASE'
+}
+
+/** A longer purl of a document is not read again for a generic purl (UTF-16 units). */
+const MAX_REREAD_PURL_LENGTH = 1024
+const MAX_LOGGED_PURL_TYPE_LENGTH = 32
+const MAX_LOGGED_RELEASE_FIELD_LENGTH = 128
+
+/**
+ * The purl of the product under `type`: namespace, name and qualifiers of the purl the document states
+ * (`origPurl`) where it has them, version and attachment of the release.
+ */
+function buildProductPurl(type: string, origPurl: PackageURL | undefined, rebomOverride: RebomOptions): string {
+  // Raw segments in, one encoding out: PackageURL.toString() percent-encodes the namespace
+  // and the name, and the readers decode them, so pre-encoding here would encode
+  // twice (a space read %2520).
+  const namespace = (origPurl && (origPurl.namespace || type === 'oci')) ? origPurl.namespace : rebomOverride.group
+  const name = (origPurl && origPurl.name && origPurl.name !== 'app' && origPurl.name !== '.') ? origPurl.name : rebomOverride.name
+  const qualifiers = (origPurl && origPurl.qualifiers) ? origPurl.qualifiers : {}
+  if (rebomOverride.belongsTo) qualifiers.belongsTo = rebomOverride.belongsTo
+  if (rebomOverride.hash) qualifiers.hash = rebomOverride.hash
+  if (rebomOverride.tldOnly) qualifiers.tldOnly = 'true'
+  if (rebomOverride.structure && rebomOverride.structure.toLowerCase() === HIERARCHICHAL.toLowerCase()) qualifiers.structure = HIERARCHICHAL
+  return new PackageURL(type, namespace, name, rebomOverride.version, qualifiers, undefined).toString()
+}
+
+/**
+ * The purl of the product as `pkg:generic`, for a purl that cannot be read or built under the rules of its
+ * type. Namespace and name are those of the document's purl when it can be read without the rule of its
+ * type, else group and name of the release. Throws only when the fields of the release make no purl.
+ */
+function genericProductPurl(origPurl: unknown, rebomOverride: RebomOptions, refusedAt: ProductPurlStep): string {
+  let stated: PackageURL | undefined = undefined
+  let purl: string | undefined = undefined
+  if (typeof origPurl === 'string' && origPurl.length <= MAX_REREAD_PURL_LENGTH) {
     try {
-      const purl = new PackageURL(
-        type,
-        namespace,
-        name,
-        version,
-        qualifiers,
-        undefined
-      )
-      purlStr = purl.toString()
+      stated = readWithoutTypeRule(origPurl)
+      purl = buildProductPurl('generic', stated, rebomOverride)
+    } catch {
+      // not a purl: group and name of the release below
+    }
+  }
+  const source = purl === undefined ? ProductPurlSource.RELEASE : ProductPurlSource.SBOM
+  if (purl === undefined) {
+    try {
+      purl = buildProductPurl('generic', undefined, rebomOverride)
     } catch (e: any) {
       throw new BomValidationError(
         e.message,
         {
           field: 'purl',
           constraint: 'must be a valid Package URL',
-          value: { type, namespace, name, version }
+          value: { type: 'generic', namespace: rebomOverride.group, name: rebomOverride.name, version: rebomOverride.version }
         }
       );
     }
   }
-  return purlStr || ''
+  const statedType = stated && stated.type.length <= MAX_LOGGED_PURL_TYPE_LENGTH ? stated.type : undefined
+  const cut = (value: string) => value.slice(0, MAX_LOGGED_RELEASE_FIELD_LENGTH)
+  // The release is named, which is enough to find the upload; no purl is, as its qualifiers are free text.
+  logger.warn({
+    refusedAt,
+    source,
+    statedType,
+    group: cut(rebomOverride.group),
+    name: cut(rebomOverride.name),
+    version: cut(rebomOverride.version)
+  }, 'The package URL of the product cannot be read or built under the rules of its type; written as generic')
+  return purl
+}
+
+/**
+ * The purl of the product (the root component): the one the caller passes, else one of the type, namespace,
+ * name and qualifiers of the purl the document states, with version and attachment of the release. When that
+ * purl cannot be read or built, the product is written as generic (genericProductPurl).
+ */
+export function establishPurl(origPurl: string | undefined, rebomOverride: RebomOptions): string {
+  if (rebomOverride.purl) return rebomOverride.purl
+  if (!rebomOverride.name || !rebomOverride.version || !rebomOverride.group) {
+    logger.error({ rebomOverride }, "Missing required fields for PURL generation");
+    throw new BomValidationError(
+      `Missing required fields for PURL generation: name=${rebomOverride.name}, version=${rebomOverride.version}, group=${rebomOverride.group}`,
+      {
+        field: 'rebomOptions',
+        constraint: 'name, version, and group are required for PURL generation',
+        value: { name: rebomOverride.name, version: rebomOverride.version, group: rebomOverride.group }
+      }
+    );
+  }
+
+  let stated: PackageURL | undefined
+  try {
+    stated = origPurl ? PackageURL.fromString(origPurl) : undefined
+  } catch {
+    return genericProductPurl(origPurl, rebomOverride, ProductPurlStep.READ)
+  }
+  const type = (stated && stated.type && stated.type !== "container" && stated.type !== "application") ? stated.type : 'generic'
+  try {
+    return buildProductPurl(type, stated, rebomOverride)
+  } catch {
+    return genericProductPurl(origPurl, rebomOverride, ProductPurlStep.BUILD)
+  }
 }
 
 /**
