@@ -1,10 +1,12 @@
-# Regulatory Packages and Submissions (ReARM Pro)
+# Regulatory Packages and Submissions
+
+::: warning ReARM Pro only
+A ReARM Community Edition installation offers no regulatory packages or submissions: its UI shows no package settings and no submissions, and its server serves none (a submission read answers an empty list and a submission act answers `EDITION_UNSUPPORTED`; package settings are ReARM Pro only). See the [edition differences](../tea/#edition-differences) of the TEA page.
+:::
 
 A regulatory package is what ReARM assembles for one regulator from one release. A package kind names the regime (`FDA_PREMARKET` today), lists the parts the package holds and says which of them are required. Package settings at a scope say which SBOM profile feeds the SBOM part and how each part is produced. A submission is the immutable record of one assembly of a package for one release: version 1 when its first draft is finalized, and one more version each time a later draft is finalized, each with its manifest and its generated documents, kept for as long as the release is.
 
 **Submissions are never public.** They are never served on the [Transparency Exchange API](../tea/), no external key can read them, and nothing of a submission appears on TEA, whatever the release's TEA publishing settings say.
-
-Regulatory packages and submissions are ReARM Pro only. A ReARM Community Edition installation offers none: its UI shows no package settings and no submissions, and its server serves none (a submission read answers an empty list and a submission act answers `EDITION_UNSUPPORTED`; package settings are ReARM Pro only). See the [edition differences](../tea/#edition-differences) of the TEA page.
 
 ## Switching FDA premarket on (preview)
 

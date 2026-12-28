@@ -1,0 +1,213 @@
+---
+// Transparency Exchange API (TEA). Bespoke page: numbered blocks as on the
+// other product pages, plus a live-demo band and an edition table.
+import Base from '../../layouts/Base.astro';
+import Shot from '../../components/Shot.astro';
+import CtaBand from '../../components/CtaBand.astro';
+import { links, teaLink } from '../../data/site';
+
+const docsTea = `${links.docs}/tea/`;
+const docsIntake = `${links.docs}/workflows/supplier-intake.html`;
+const tutorial = `${links.docs}/tutorials/publish-over-tea.html`;
+const cli = 'https://github.com/relizaio/rearm-cli/blob/main/docs/tea.md';
+const contributors = 'https://github.com/CycloneDX/transparency-exchange-api/blob/main/contributors.md';
+
+const wellKnown = `$ curl https://demo.rearmhq.com/.well-known/tea
+
+{
+  "schemaVersion": 1,
+  "endpoints": [
+    {
+      "url": "https://demo.rearmhq.com/tea",
+      "versions": ["1.0.0"],
+      "priority": 1
+    }
+  ]
+}`;
+const ownDomain = `https://tea.acme.example/.well-known/tea
+
+{
+  "schemaVersion": 1,
+  "endpoints": [
+    {
+      "url": "https://tea.acme.example/tea",
+      "versions": ["1.0.0"],
+      "priority": 1
+    }
+  ]
+}`;
+
+const rows = [
+  { what: 'Publish releases over TEA 1.0.0', ce: 'Yes', pro: 'Yes' },
+  { what: 'Public access, or private access with a key', ce: 'Yes', pro: 'Yes' },
+  { what: 'Where TEA is served', ce: 'Your ReARM domain', pro: 'Your ReARM domain or a dedicated domain' },
+  { what: 'SBOM profiles published per release', ce: '1', pro: 'Up to 10' },
+  { what: 'Automatic publishing when a release ships', ce: '—', pro: 'Yes' },
+  { what: "Intake from suppliers' TEA servers", ce: '—', pro: 'Yes' },
+];
+---
+
+<Base
+  title="Transparency Exchange API (TEA) - ReARM"
+  description="Publish and collect SBOMs over the Transparency Exchange API (TEA) 1.0.0. Publishing is free in ReARM Community Edition."
+  active="product"
+>
+  <section class="page-hero">
+    <div class="facet-plane" aria-hidden="true"></div>
+    <div class="container">
+      <div class="eyebrow">PRODUCT / TRANSPARENCY EXCHANGE API</div>
+      <h1>Share SBOMs through an API, not an inbox.</h1>
+      <p class="problem">
+        The <a href={teaLink} target="_blank" rel="noopener noreferrer">Transparency Exchange API (TEA)</a> is
+        an open standard for finding and downloading SBOMs and other release evidence. ReARM supports TEA 1.0.0:
+        publish your own releases for free with Community Edition, and collect your suppliers' with ReARM Pro.
+      </p>
+      <div class="hero-cta">
+        <a class="btn btn--orange" href={links.privateDemo} target="_blank" rel="noopener noreferrer">Get Private Demo</a>
+        <a class="btn btn--outline" href={tutorial} target="_blank" rel="noopener noreferrer">Publish Your First SBOM</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="blocks">
+    <div class="container">
+      <div class="block" id="publish">
+        <div class="block-text">
+          <div class="block-num">01 / PUBLISH</div>
+          <h2>Publish the release, not a loose file</h2>
+          <p>
+            Choose Publish on TEA, and ReARM merges the SBOMs of that release into one and serves it with a
+            checksum. If the content changes, publishing again adds a new version and keeps the earlier ones.
+          </p>
+          <p>Make releases public, or give each customer a key that opens only what you grant.</p>
+        </div>
+        <div class="block-shot">
+          <Shot label="A release published over TEA, with its version history and artifacts" src="/screenshots/tea-release-published.png" />
+        </div>
+      </div>
+      <hr class="rule" />
+      <div class="block" id="own-domain">
+        <div class="block-text">
+          <div class="block-num">02 / YOUR DOMAIN <span class="tag">PRO</span></div>
+          <h2>Serve it from a domain customers know</h2>
+          <p>
+            Give TEA its own address, such as tea.acme.example. ReARM Pro can also host the discovery document
+            there, so a customer's TEA client needs only your release identifier to find the right server.
+          </p>
+          <a class="more" href={`${docsTea}#custom-domains-rearm-pro`} target="_blank" rel="noopener noreferrer">Custom domains in the docs →</a>
+        </div>
+        <pre class="code" tabindex="0" aria-label="Example discovery document on a custom domain"><code>{ownDomain}</code></pre>
+      </div>
+      <hr class="rule" />
+      <div class="block" id="supplier-intake">
+        <div class="block-text">
+          <div class="block-num">03 / SUPPLIER INTAKE <span class="tag">PRO</span></div>
+          <h2>Stop chasing suppliers for SBOMs</h2>
+          <p>
+            Add a supplier's TEA server and follow the products you use. ReARM Pro brings in their releases with
+            SBOMs, VEX and other documents, then checks for updates on the schedule you set.
+          </p>
+          <p>Your supplier doesn't need to use ReARM. A TEA 1.0.0 server is enough.</p>
+          <a class="more" href={docsIntake} target="_blank" rel="noopener noreferrer">Supplier intake in the docs →</a>
+        </div>
+        <div class="block-shot">
+          <Shot label="Adding a supplier's TEA server as an upstream source" src="/screenshots/tea-supplier-intake.png" />
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band band--both" id="live">
+    <div class="container live-grid">
+      <div>
+        <div class="eyebrow eyebrow--mint">TRY IT NOW</div>
+        <h2>We publish ReARM's own releases this way.</h2>
+        <p>Our public demo serves TEA without a login. Run the command, or open the product list in your browser.</p>
+        <a class="btn btn--orange" href="https://demo.rearmhq.com/tea/v1.0.0/products" target="_blank" rel="noopener noreferrer">Open Live TEA Endpoint</a>
+      </div>
+      <pre class="code code--dark" tabindex="0" aria-label="Discovery request to the public demo and its answer"><code>{wellKnown}</code></pre>
+    </div>
+  </section>
+
+  <section class="editions" id="editions">
+    <div class="container">
+      <h2>TEA in each edition</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Capability</th><th scope="col">Community Edition</th><th scope="col">ReARM Pro</th></tr></thead>
+          <tbody>
+            {rows.map((r) => <tr><th scope="row">{r.what}</th><td>{r.ce}</td><td>{r.pro}</td></tr>)}
+          </tbody>
+        </table>
+      </div>
+      <p class="ed-links">
+        <a href={docsTea} target="_blank" rel="noopener noreferrer">TEA documentation →</a>
+        <a href={cli} target="_blank" rel="noopener noreferrer">Read TEA with the ReARM CLI →</a>
+        <a href="/pricing/">Pricing →</a>
+      </p>
+      <p class="origin">
+        ReARM's creators are <a href={contributors} target="_blank" rel="noopener noreferrer">contributors to the TEA specification</a>{' '}
+        and among its first implementers.
+      </p>
+    </div>
+  </section>
+
+  <CtaBand title="See your releases served over TEA." />
+</Base>
+
+<style>
+  .page-hero { position: relative; overflow: hidden; padding: 64px 0 48px; }
+  .facet-plane {
+    position: absolute; top: 0; right: 0; width: 38%; height: 100%;
+    background: linear-gradient(135deg, rgba(94,235,195,0.12), rgba(91,124,250,0.12) 55%, rgba(240,138,75,0.10));
+    clip-path: polygon(28% 0, 100% 0, 100% 100%, 0 22%);
+  }
+  .page-hero .container { position: relative; }
+  .page-hero h1 { font-size: 45px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.18; margin: 16px 0 20px; max-width: 800px; }
+  .problem { font-size: 16.5px; line-height: 1.7; max-width: 700px; }
+  .hero-cta { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 28px; }
+
+  .blocks { padding: 24px 0 56px; }
+  .block { display: grid; grid-template-columns: 5fr 6fr; gap: 44px; padding: 44px 0; align-items: center; scroll-margin-top: 84px; }
+  .block > * { min-width: 0; }
+  .block-num { font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.12em; color: var(--muted-1); margin-bottom: 12px; }
+  .tag { margin-left: 8px; padding: 2px 7px; border: 1px solid var(--orange-text); color: var(--orange-text); font-size: 11px; }
+  .block h2 { font-size: 23.5px; font-weight: 700; letter-spacing: -0.015em; line-height: 1.3; margin-bottom: 12px; }
+  .block p { font-size: 15.5px; line-height: 1.7; color: var(--body-2); }
+  .block p + p { margin-top: 12px; }
+  .more { display: inline-block; margin-top: 16px; font-weight: 600; font-size: 15px; text-decoration: none; }
+
+  .code {
+    margin: 0; padding: 22px 24px; overflow-x: auto;
+    background: var(--surface-ph); border: 1px solid var(--border-card);
+    font-family: var(--font-mono); font-size: 13px; line-height: 1.65; color: var(--navy);
+  }
+  .code code { font: inherit; color: inherit; background: none; }
+  .code--dark { background: var(--navy-panel); border-color: var(--navy-grad-end); color: #FFFFFF; }
+
+  .live-grid { display: grid; grid-template-columns: 5fr 6fr; gap: 44px; align-items: center; }
+  .live-grid > * { min-width: 0; }
+  .live-grid h2 { color: #FFFFFF; font-size: 27px; font-weight: 700; line-height: 1.3; margin: 12px 0; }
+  .live-grid p { color: var(--dark-muted-2); font-size: 15.5px; line-height: 1.7; margin-bottom: 22px; }
+
+  .editions { padding: 56px 0 64px; }
+  .editions h2 { font-size: 27px; font-weight: 700; letter-spacing: -0.015em; margin-bottom: 20px; }
+  .table-wrap { overflow-x: auto; border: 1px solid var(--border-card); }
+  table { width: 100%; border-collapse: collapse; font-size: 15px; }
+  th, td { text-align: left; padding: 14px 18px; border-bottom: 1px solid var(--border-rule); vertical-align: top; }
+  thead th { background: var(--surface-strip); font-weight: 700; }
+  tbody th { font-weight: 500; }
+  tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
+  .ed-links { display: flex; gap: 26px; flex-wrap: wrap; margin-top: 20px; }
+  .ed-links a { font-weight: 600; font-size: 15px; text-decoration: none; }
+  .origin { margin-top: 28px; font-size: 14.5px; line-height: 1.7; color: var(--body-2); }
+
+  @media (max-width: 900px) {
+    .page-hero h1 { font-size: 27px; }
+    .block, .live-grid { grid-template-columns: 1fr; gap: 20px; }
+    .block { padding: 28px 0; }
+    .block h2 { font-size: 19px; }
+    .live-grid h2, .editions h2 { font-size: 21px; }
+    th, td { padding: 11px 12px; font-size: 14px; }
+  }
+</style>

@@ -1,4 +1,7 @@
-# FDA premarket, start to finish (ReARM Pro)
+# FDA premarket, start to finish
+
+::: warning ReARM Pro only
+:::
 
 This page walks a first-time user from switching FDA premarket on to a package version recorded as sent. Each step says what to click and what you see, and links the reference section that holds the detail and the rules; this page restates none of them. FDA premarket is a preview: every package carries the stamp **PREVIEW - not validated for submission** (see [Switching FDA premarket on](./regulatory-packages#switching-fda-premarket-on-preview)).
 
