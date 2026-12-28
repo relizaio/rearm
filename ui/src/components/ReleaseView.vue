@@ -764,6 +764,11 @@
                         withdrawing each component individually, and a withdrawn claim stays
                         on the record.
                     </n-alert>
+                    <div style="margin-bottom: 12px;" data-testid="bulk-support-gaps-link">
+                        To see what each component is missing and assess them one by one,
+                        <n-button text type="primary" :disabled="bulk.collecting.value || bulk.submitting.value"
+                            @click="openGapsFromBulk">open the Gaps view</n-button>.
+                    </div>
                     <!-- Frozen during the walk: the collect is awaited over many round
                          trips while this stage stays mounted, so an edit made after the
                          click would be written by a confirmation the operator already
@@ -6114,6 +6119,7 @@ function openBulkAttest (half: 'support' | 'hashes' | 'supplier' = 'support', pr
     bulkHashesHead.value = preferredHead
     bulkAttempted.value = false
     bulkSupplierAttempted.value = false
+    bulkGapsFact.value = null
     bulkModalOpen.value = true
     if (updatedRelease.value?.uuid) refreshBulkNeeds()
 }
@@ -6124,16 +6130,12 @@ function openBulkAttest (half: 'support' | 'hashes' | 'supplier' = 'support', pr
  */
 async function onReadinessFix (verb: string, keys: string[] = [], truncated = false, rule = '', releaseSbom: string | null = null) {
     if (verb === 'ADD_SUPPLIERS') openBulkAttest('supplier')
-    // FDAW-22 3.6 item 3b: the level and end-of-support rows open the Gaps view at their fact; the claims row and
-    // any other keep the dialog
+    // FDAW-536 (reverses FDAW-22 3.6 item 3b): every support row opens the dialog on its Support half; the level and
+    // end-of-support rows remember their Gaps tab for the dialog's per-component link
     else if (verb === 'ASSESS_SUPPORT') {
         const landing = supportFixLanding(rule)
-        if (landing === 'DIALOG') openBulkAttest('support')
-        else {
-            sbomGapsFact.value = landing
-            sbomViewMode.value = 'gaps'
-            await goToSbomComponents()
-        }
+        openBulkAttest('support')
+        bulkGapsFact.value = landing === 'DIALOG' ? null : landing
     }
     else if (verb === 'JUSTIFY_HASHES') openBulkAttest('hashes', releaseSbom)
     else if (verb === 'DESCRIBE_VENDORED') {
@@ -6927,6 +6929,8 @@ const sbomComponentsTableFields: ComputedRef<DataTableColumns<any>> = computed((
 const sbomViewMode: Ref<'list' | 'tree' | 'gaps'> = ref('list')
 // FDAW-22: the Gaps view's tab; a readiness row sets it before switching to the view
 const sbomGapsFact: Ref<SupportGapFact> = ref('SUPPORT_DATA')
+// FDAW-536: the Gaps tab the bulk dialog's Support-half link opens (set by the readiness verb, cleared by every open)
+const bulkGapsFact: Ref<SupportGapFact | null> = ref(null)
 
 /** FDAW-22 3.6 item 3a: the List view under one gap group. */
 function onGapShowComponents (fact: SupportGapFact, group: SupportGapGroup, filter: SupportGapFilterInput) {
@@ -6939,6 +6943,14 @@ function clearSbomGap () {
 }
 
 /** The bulk dialog's half with the group's selector, so its own count, needs list and confirm texts run as today. */
+/** FDAW-536: the bulk dialog writes one answer for all it selects; this leaves it for the per-component Gaps view. */
+async function openGapsFromBulk () {
+    bulkModalOpen.value = false
+    sbomGapsFact.value = bulkGapsFact.value ?? 'SUPPORT_DATA'
+    sbomViewMode.value = 'gaps'
+    await goToSbomComponents()
+}
+
 function onGapOpenBulk (half: 'support' | 'supplier', selector: { form: 'TYPE' | 'NAMESPACE', type: string, namespace: string }) {
     openBulkAttest(half)
     const target = half === 'supplier' ? bulkSupplierSelector : bulkSelector
