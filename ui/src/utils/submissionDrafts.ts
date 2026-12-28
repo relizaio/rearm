@@ -362,7 +362,7 @@ export function readinessStaleText (draft: any): string | null {
     }
 }
 
-/** The grey tag of each row while the rows are of an earlier build (FDAW-401); null otherwise ('outdated' has none). */
+/** The grey tag of each row while the rows are of an earlier build (FDAW-401); null otherwise ('outdated' has none: FDAW-537 tags its open must-fix rows with readinessChangedTag). */
 export function readinessStaleTag (draft: any): string | null {
     const s = readinessStaleness(draft)
     return s === 'rebuilding' ? READINESS_STALE_REBUILDING_TAG : (s === 'failed' ? READINESS_STALE_FAILED_TAG : null)
@@ -370,6 +370,16 @@ export function readinessStaleTag (draft: any): string | null {
 
 export function readinessStaleTagTitle (draft: any): string {
     return 'Result from the build of ' + submissionDateText(draft?.build?.builtAt)
+}
+
+// FDAW-537 (A4): while the inputs changed since the build ('outdated'), each open must-fix row is tagged so the user sees a
+// change may have dealt with it. The server does not say which row a change is for, so every open must-fix row gets it.
+// It never says fixed: only a rebuild checks the row again.
+export const READINESS_CHANGED_TAG = 'Changed, rebuild to update'
+
+/** The tag of each open must-fix row while the draft is outdated (FDAW-537); null in every other state. */
+export function readinessChangedTag (draft: any): string | null {
+    return readinessStaleness(draft) === 'outdated' ? READINESS_CHANGED_TAG : null
 }
 
 /** The keys of a row's items, in the row's order (FDAW-169 3.5). */
