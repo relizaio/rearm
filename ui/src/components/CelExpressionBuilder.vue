@@ -246,6 +246,7 @@
                                 </tr>
                             </tbody>
                         </table>
+                        <div v-if="isPro" style="margin-top: 10px;" data-testid="cel-package-rules">{{ PACKAGE_RULES_NOTE }}</div>
                         <div style="margin-top: 10px;"><strong>Examples:</strong></div>
                         <table style="border-collapse: collapse; margin-top: 4px; font-size: 11px; width: 100%;">
                             <tbody>
@@ -283,7 +284,9 @@
 import { computed, ref, reactive, watch, nextTick } from 'vue'
 import { NRadioGroup, NRadioButton, NRadio, NSelect, NInputNumber, NButton, NAlert, NInput, NTooltip, NIcon, NPopover } from 'naive-ui'
 import { QuestionCircle20Regular, ClipboardPaste20Regular } from '@vicons/fluent'
+import { useStore } from 'vuex'
 import constants from '../utils/constants'
+import { isProEdition } from '../utils/editionCapabilities'
 import {
     builderIssues, compile, parseCelToBuilder, BOM_SCAN_STATES,
     type ApprovalEntryCondition, type AnyApprovalCondition, type BomScanStateCondition, type BranchTypeCondition, type BuilderState,
@@ -406,6 +409,12 @@ const compOpOptions = [
 ]
 
 // ─── Docs for help popover ──────────────────────────────────────────────────
+
+// This language is not that of the package rules, and both have a variable called component.
+const PACKAGE_RULES_NOTE = 'Rules about single packages are written as Dependency-Track package rules, by an administrator of the '
+    + 'installation in System Settings.'
+const store = useStore()
+const isPro = computed(() => !!store?.getters.myuser && isProEdition(store.getters.myuser.installationType))
 
 interface VariableDoc { name: string; snippet: string; display: string; desc: string }
 
