@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { PackageURL } from 'packageurl-js';
 import {
 	canonicalizePurl,
 	extractBomComponents,
@@ -507,8 +508,7 @@ describe('bomComponentExtractor.parseBom, purl values that need normalizing', ()
 		['no name', 'pkg:npm/'],
 		['a placeholder', 'NOASSERTION'],
 		['a broken escape', 'pkg:npm/left@1.0%'],
-		['a Go purl', 'pkg:golang/github.com/a/b@v1.2'],
-		['a Swift purl', 'pkg:swift/Alamofire@5.4.3'],
+		['a Maven purl without a group', 'pkg:maven/commons-io@2.11'],
 	];
 
 	it.each(UNREADABLE_PURLS)('takes a component by its CPE: %s', (_what, purl) => {
@@ -746,6 +746,159 @@ describe('bomComponentExtractor.parseBom, purl values that need normalizing', ()
 		}
 		expect(keysOf(lib({ name: '\ud800', purl: 'x' }))).not.toEqual(keysOf(lib({ name: '\ufffd', purl: 'x' })));
 	});
+});
+
+describe('bomComponentExtractor.parseBom, purls that only the rule of their package type refuses', () => {
+	const UNREADABLE = /^unreadable:[0-9a-f]{64}$/;
+	const keyOf = (purl: string, fields: object = {}) => {
+		const got = parseBom({ components: [{ type: 'library', name: 'x', ...fields, purl }] }).components;
+		expect(got).toHaveLength(1);
+		return got[0].canonicalPurl;
+	};
+
+	// purl, key, namespace, name, version
+	const REFUSED_BY_TYPE: [string, string, string | null, string, string | null][] = [
+		['pkg:golang/stdlib@v1.18', 'pkg:golang/stdlib@v1.18', null, 'stdlib', 'v1.18'],
+		['pkg:golang/github.com/a/b@v1.2', 'pkg:golang/github.com/a/b@v1.2', 'github.com/a', 'b', 'v1.2'],
+		['pkg:swift/Alamofire@5.4.3', 'pkg:swift/Alamofire@5.4.3', null, 'Alamofire', '5.4.3'],
+		['pkg:swift/github.com/Alamofire/Alamofire', 'pkg:swift/github.com/Alamofire/Alamofire',
+			'github.com/Alamofire', 'Alamofire', null],
+		['pkg:cran/A3', 'pkg:cran/A3', null, 'A3', null],
+		['pkg:oci/library/Nginx@sha256%3Aabc?arch=amd64&repository_url=docker.io/library',
+			'pkg:oci/library/nginx@sha256:abc?repository_url=docker.io%2Flibrary', 'library', 'nginx', 'sha256:abc'],
+		['pkg:conan/openssl.org/openssl@3.0.3', 'pkg:conan/openssl.org/openssl@3.0.3', 'openssl.org', 'openssl', '3.0.3'],
+		['pkg:conan/openssl.org/openssl@3.0.3?channel=stable', 'pkg:conan/openssl.org/openssl@3.0.3',
+			'openssl.org', 'openssl', '3.0.3'],
+		['pkg:conan/openssl@3.0.3?channel=stable', 'pkg:conan/openssl@3.0.3', null, 'openssl', '3.0.3'],
+		['pkg:mlflow/ns/model@1', 'pkg:mlflow/ns/model@1', 'ns', 'model', '1'],
+		['pkg:mlflow/ns/Model@1?repository_url=https://adb.databricks.net', 'pkg:mlflow/ns/model@1', 'ns', 'model', '1'],
+		['pkg:pub/Foo.Bar-Baz@1.0', 'pkg:pub/foo.bar_baz@1.0', null, 'foo.bar_baz', '1.0'],
+	];
+
+	it.each(REFUSED_BY_TYPE)('keeps a component under its purl: %s', (purl, key, group, name, version) => {
+		// The key and the fields are those of the purl, also when the component states a CPE that could stand in for it.
+		const licenses = [{ license: { id: 'MIT' } }];
+		for (const cpe of [undefined, CLEAN]) {
+			const got = parseBom({ components: [{ type: 'library', name: 'stated', purl, cpe, licenses }] }).components;
+			expect(got).toEqual([{
+				canonicalPurl: key, fullPurl: purl, type: /^pkg:([a-z]+)/.exec(purl)![1], group, name, version,
+				isRoot: false, cpe: cpe ?? null, licenses,
+			}]);
+		}
+	});
+
+	it('takes such a purl for the product, and keeps the edges', () => {
+		const got = parseBom({
+			metadata: { component: { 'bom-ref': 'root', name: 'app', purl: 'pkg:golang/example.com/app@v1' } },
+			components: [{ 'bom-ref': 'go', name: 'stdlib', purl: 'pkg:golang/stdlib@v1.18' }],
+			dependencies: [{ ref: 'root', dependsOn: ['go'] }],
+		});
+		expect(got.components.map((c) => [c.canonicalPurl, c.isRoot])).toEqual(
+			[['pkg:golang/example.com/app@v1', true], ['pkg:golang/stdlib@v1.18', false]]);
+		expect(got.dependencies.map((d) => [d.sourceCanonicalPurl, d.targetCanonicalPurl])).toEqual(
+			[['pkg:golang/example.com/app@v1', 'pkg:golang/stdlib@v1.18']]);
+	});
+
+	it('reads such a purl without the characters before it and after it, and keeps the full value as written', () => {
+		for (const [before, after] of [['', ' '], [' ', ''], ['\u200b', ''], ['\u00a0\t', '\n']]) {
+			const purl = `${before}pkg:golang/stdlib@v1.18${after}`;
+			expect(parseBom({ components: [{ purl }] }).components).toMatchObject(
+				[{ canonicalPurl: 'pkg:golang/stdlib@v1.18', fullPurl: purl, name: 'stdlib', version: 'v1.18' }]);
+		}
+	});
+
+	it.each([
+		'pkg:maven/commons-io@2.11', 'pkg:Maven/commons-io@2.11', 'NOASSERTION', 'pkg:npm/', 'pkg:golang/', 'pkg:golang',
+		'pkg:golang/stdlib@v1.18%', 'pkg:swift/a@1?1x=y', 'pkg:1golang/stdlib@v1.18', 'golang/stdlib@v1.18',
+		'pkg://user:pass@golang/stdlib@v1.18', 'pkg:constructor/a@1?x=y',
+	])('does not read a purl that is refused for another reason: %s', (purl) => {
+		expect(keyOf(purl)).toMatch(UNREADABLE);
+		expect(keyOf(purl, { cpe: CLEAN })).toBe(CLEAN);
+	});
+
+	// Written out here on purpose: the keys that were given before purls of the test above were read.
+	it.each([
+		['pkg:golang/stdlib@v1.18.0', 'pkg:golang/stdlib@v1.18.0'],
+		['pkg:golang/stdlib@1.18', 'pkg:golang/stdlib@1.18'],
+		['pkg:golang/github.com/Azure/a@v0.0.0-20210101000000-abcdefabcdef?type=module#cmd',
+			'pkg:golang/github.com/Azure/a@v0.0.0-20210101000000-abcdefabcdef'],
+		['pkg:swift/github.com/Alamofire/Alamofire@5.4.3', 'pkg:swift/github.com/Alamofire/Alamofire@5.4.3'],
+		['pkg:cran/A3@1.0.0', 'pkg:cran/A3@1.0.0'],
+		['pkg:oci/Nginx@sha256:abc?repository_url=docker.io/library/nginx&tag=1',
+			'pkg:oci/nginx@sha256:abc?repository_url=docker.io%2Flibrary%2Fnginx'],
+		['pkg:conan/openssl@3.0.3', 'pkg:conan/openssl@3.0.3'],
+		['pkg:conan/openssl@3.0.3?user=a', 'pkg:conan/openssl@3.0.3'],
+		['pkg:maven/org.apache.commons/commons-io@2.11?type=jar', 'pkg:maven/org.apache.commons/commons-io@2.11'],
+		['pkg:mlflow/Model@1', 'pkg:mlflow/Model@1'],
+		['pkg:mlflow/Model@1?repository_url=https://adb.databricks.net', 'pkg:mlflow/model@1'],
+		['pkg:pub/Foo-Bar@1.0', 'pkg:pub/foo_bar@1.0'],
+		['pkg:npm/@Angular/Core@16.0.0', 'pkg:npm/%40angular/core@16.0.0'],
+		['pkg:npm/%40angular/core@16.0.0?vcs_url=x', 'pkg:npm/%40angular/core@16.0.0'],
+		['pkg:pypi/Foo_Bar@1.0', 'pkg:pypi/foo-bar@1.0'],
+		['pkg:hex/Acme/Foo@1.0', 'pkg:hex/acme/foo@1.0'],
+		['pkg:nuget/Newtonsoft.Json@13.0.1', 'pkg:nuget/Newtonsoft.Json@13.0.1'],
+		['pkg:cargo/rand@0.8.5%2Bx', 'pkg:cargo/rand@0.8.5+x'],
+		['pkg:gem/ruby-advisory-db-check@0.12.4', 'pkg:gem/ruby-advisory-db-check@0.12.4'],
+		['pkg:composer/Laravel/Framework@10.0', 'pkg:composer/laravel/framework@10.0'],
+		['pkg:github/Package-URL/Purl-Spec@244fd47e07d1004#x', 'pkg:github/package-url/purl-spec@244fd47e07d1004'],
+		['pkg:huggingface/a/B@ABC', 'pkg:huggingface/a/B@abc'],
+		['pkg:deb/Debian/curl@7.50.3-1?arch=i386&distro=jessie', 'pkg:deb/debian/curl@7.50.3-1?distro=jessie'],
+		['pkg:apk/alpine/curl@7.83.0-r0?arch=x86&distro=alpine-3.20', 'pkg:apk/alpine/curl@7.83.0-r0?distro=alpine-3.20'],
+		['pkg:rpm/fedora/curl@7.50.3-1.fc25?epoch=1&arch=i386&distro=fedora-25',
+			'pkg:rpm/fedora/curl@7.50.3-1.fc25?distro=fedora-25&epoch=1'],
+		['pkg:bitnami/Wordpress@6.2.0?arch=arm64&distro=debian-12', 'pkg:bitnami/wordpress@6.2.0?distro=debian-12'],
+		['pkg:julia/A@1?uuid=u&x=y', 'pkg:julia/A@1?uuid=u'],
+		['pkg:swid/Acme/Enterprise@1.0?tag_id=75b8&x=y', 'pkg:swid/Acme/Enterprise@1.0?tag_id=75b8'],
+		['pkg:generic/a%20b@1%2F2?download_url=https://x', 'pkg:generic/a%20b@1%2F2'],
+		['pkg:unknown/N/A@1', 'pkg:unknown/N/A@1'],
+	])('gives the key it gave before: %s', (purl, key) => {
+		expect(keyOf(purl)).toBe(key);
+	});
+
+	it('gives every purl that its reader takes the key it gave before, and reads the others of all types but Maven', () => {
+		// The key of before, written out here again on purpose: the reader of the library applied twice.
+		const preserved: Record<string, string[]> = { oci: ['repository_url'], deb: ['distro'] };
+		const keyBefore = (purl: string): string | null => {
+			try {
+				const p = PackageURL.fromString(purl);
+				const kept = Object.fromEntries((preserved[p.type] ?? [])
+					.filter((k) => p.qualifiers?.[k] != null).map((k) => [k, p.qualifiers![k]]));
+				return new PackageURL(p.type, p.namespace, p.name, p.version, Object.keys(kept).length ? kept : undefined).toString();
+			} catch {
+				return null;
+			}
+		};
+		const types = ['golang', 'swift', 'cran', 'oci', 'conan', 'maven', 'mlflow', 'pub', 'npm', 'pypi', 'hex', 'deb', 'xyz'];
+		const versions = ['', '@1.18', '@v1.18', '@v1.18.0', '@v1', '@v1.2.3-rc1', '@v1.2.3%2Bincompatible',
+			'@v0.0.0-20210101000000-abcdefabcdef', '@va'];
+		const counts = { before: 0, now: 0 };
+		const refused: Record<string, number> = {};
+		const wrong: string[] = [];
+		for (const type of types) for (const namespace of ['', 'ns/', 'github.com/a/', 'Ns/'])
+			for (const name of ['stdlib', 'Foo-Bar', 'a.b', 'A_b']) for (const version of versions)
+				for (const qualifiers of ['', '?channel=stable', '?repository_url=docker.io', '?distro=debian-12']) {
+					const purl = `pkg:${type}/${namespace}${name}${version}${qualifiers}`;
+					const before = keyBefore(purl);
+					const key = keyOf(purl);
+					if (before !== null) {
+						counts.before++;
+						if (key !== before) wrong.push(purl);
+					} else if (key.startsWith(`pkg:${type}/`)) {
+						counts.now++;
+					} else {
+						refused[type] = (refused[type] ?? 0) + 1;
+					}
+				}
+		expect(wrong).toEqual([]);
+		expect(counts).toEqual({ before: 5420, now: 1924 });
+		expect(refused).toEqual({ maven: 144 });
+	});
+
+	it('takes time linear in the length of such a purl', () => {
+		// Compared with === here: a failure would otherwise print a diff of a million characters.
+		const name = 'a'.repeat(1000000);
+		expect(keyOf(`pkg:golang/${name}@v1.18`) === `pkg:golang/${name}@v1.18`).toBe(true);
+	}, 2000);
 });
 
 describe('bomComponentExtractor.extractBomComponents (legacy shim)', () => {

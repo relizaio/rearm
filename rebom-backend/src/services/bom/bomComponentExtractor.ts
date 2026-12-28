@@ -27,7 +27,7 @@
  * lookup. That single rule covers both sides.
  */
 import { createHash } from 'crypto';
-import { PackageURL } from 'packageurl-js';
+import { PackageURL, type PurlTypeEntry } from 'packageurl-js';
 import type { Serialize } from '@cyclonedx/cyclonedx-library';
 import { logger } from '../../logger';
 
@@ -90,34 +90,40 @@ const PRESERVED_QUALIFIERS: Record<string, string[]> = {
 	bitnami: ['distro'],
 };
 
+/** The qualifiers of a purl that {@link PRESERVED_QUALIFIERS} keeps for its type; undefined when there are none. */
+function preservedQualifiers(parsed: PackageURL): { [k: string]: string } | undefined {
+	const preserveKeys = PRESERVED_QUALIFIERS[parsed.type];
+	let qualifiers: { [k: string]: string } | undefined = undefined;
+	if (preserveKeys && parsed.qualifiers) {
+		for (const key of preserveKeys) {
+			if ((parsed.qualifiers as any)[key] != null) {
+				qualifiers = qualifiers ?? {};
+				qualifiers[key] = String((parsed.qualifiers as any)[key]);
+			}
+		}
+	}
+	return qualifiers;
+}
+
 /**
  * Strip qualifiers and subpath from a purl, leaving the canonical
  * identity part: pkg:<type>/<namespace>/<name>@<version>. For purl types in
  * {@link PRESERVED_QUALIFIERS} the listed identity-bearing qualifiers are
  * retained (DTrack and OSV match on the qualifier-stripped purl, but these
  * types lose identity or advisory-matching precision without them). Returns
- * null if the input is missing or unparseable.
+ * null if the input is missing or its reader refuses it, also when only the
+ * rule of the package type does (see {@link readWithoutTypeRule}).
  */
 export function canonicalizePurl(rawPurl: string | undefined | null): string | null {
 	if (!rawPurl) return null;
 	try {
 		const parsed = PackageURL.fromString(rawPurl);
-		const preserveKeys = PRESERVED_QUALIFIERS[parsed.type];
-		let qualifiers: { [k: string]: string } | undefined = undefined;
-		if (preserveKeys && parsed.qualifiers) {
-			for (const key of preserveKeys) {
-				if ((parsed.qualifiers as any)[key] != null) {
-					qualifiers = qualifiers ?? {};
-					qualifiers[key] = String((parsed.qualifiers as any)[key]);
-				}
-			}
-		}
 		const canonical = new PackageURL(
 			parsed.type,
 			parsed.namespace ?? undefined,
 			parsed.name,
 			parsed.version ?? undefined,
-			qualifiers,
+			preservedQualifiers(parsed),
 			undefined
 		);
 		return canonical.toString();
@@ -125,6 +131,42 @@ export function canonicalizePurl(rawPurl: string | undefined | null): string | n
 		logger.debug({ err, rawPurl }, 'Unable to canonicalize purl; skipping');
 		return null;
 	}
+}
+
+/** Package types whose rule other purl readers have too. {@link readWithoutTypeRule} keeps it. */
+const TYPES_WITH_COMMON_RULE = new Set(['maven']);
+
+function toPackageUrl(fields: Omit<PackageURL, 'toString'>): PackageURL {
+	// Not by the constructor, which applies the rule of the package type.
+	return Object.assign(Object.create(PackageURL.prototype), fields);
+}
+
+/**
+ * Read a purl by the steps of its reader (the constructor of PackageURL) without the last one, the rule for its
+ * package type. Such a rule asks a Go version for three numbers, a Swift package for a namespace, a CRAN package for
+ * a version; other tools write and read purls without them. Throws when any other step refuses the purl, or the rule
+ * of one of {@link TYPES_WITH_COMMON_RULE}.
+ */
+function readWithoutTypeRule(rawPurl: string): PackageURL {
+	const steps = PackageURL.Component;
+	const read = (step: { normalize: (v: any) => any; validate: (v: any, throws: boolean) => boolean }, raw: unknown) => {
+		const value = step.normalize(raw);
+		step.validate(value, true);
+		return value;
+	};
+	const [type, namespace, name, version, qualifiers, subpath] = PackageURL.parseString(rawPurl);
+	const purl = toPackageUrl({
+		type: read(steps.type, type),
+		namespace: read(steps.namespace, namespace),
+		name: read(steps.name, name),
+		version: read(steps.version, version),
+		qualifiers: read(steps.qualifiers, qualifiers),
+		subpath: read(steps.subpath, subpath),
+	});
+	const ofType = (PackageURL.Type as { [type: string]: PurlTypeEntry | undefined })[purl.type];
+	ofType?.normalize(purl);
+	if (TYPES_WITH_COMMON_RULE.has(purl.type)) ofType?.validate(purl, true);
+	return purl;
 }
 
 /**
@@ -200,6 +242,35 @@ function toParsedComponent(
 	} catch (_) {
 		parsed = null;
 	}
+	return toPurlComponent(canonicalPurl, parsed, fallback, isRoot, fullPurl);
+}
+
+/** As {@link toParsedComponent}, for a purl that only the rule of its package type refuses. */
+function toParsedComponentWithoutTypeRule(
+	rawPurl: string,
+	fallback: RawComponent | undefined,
+	isRoot: boolean,
+	fullPurl: string = rawPurl
+): ParsedBomComponent | null {
+	try {
+		const parsed = readWithoutTypeRule(rawPurl);
+		const { type, namespace, name, version } = parsed;
+		const canonicalPurl = toPackageUrl(
+			{ type, namespace, name, version, qualifiers: preservedQualifiers(parsed), subpath: undefined }).toString();
+		return toPurlComponent(canonicalPurl, parsed, fallback, isRoot, fullPurl);
+	} catch (err) {
+		logger.debug({ err, rawPurl }, 'Unable to read purl; skipping');
+		return null;
+	}
+}
+
+function toPurlComponent(
+	canonicalPurl: string,
+	parsed: PackageURL | null,
+	fallback: RawComponent | undefined,
+	isRoot: boolean,
+	fullPurl: string
+): ParsedBomComponent {
 	return {
 		canonicalPurl,
 		fullPurl,
@@ -291,14 +362,18 @@ function toUnreadablePurlComponent(component: RawComponent, isRoot: boolean): Pa
 
 /**
  * One component of a document. A purl is read as stated, then without the characters of {@link isAroundCpe} before
- * it (its reader drops those after it). A component without a purl is taken by its CPE; one whose purl cannot be
- * read is taken by a CPE of the plain form, else kept under a key of its own.
+ * it (its reader drops those after it), then in the same two ways without the rule of its package type. A component
+ * without a purl is taken by its CPE; one whose purl cannot be read is taken by a CPE of the plain form, else kept
+ * under a key of its own.
  */
 function toParsedComponentOrFallback(component: RawComponent, isRoot: boolean): ParsedBomComponent | null {
 	const purl = component.purl;
 	if (typeof purl !== 'string' || purl.length === 0) return toCpeOnlyComponent(component, isRoot);
+	const withoutBefore = withoutUnitsBefore(purl);
 	const parsed = toParsedComponent(purl, component, isRoot)
-		?? toParsedComponent(withoutUnitsBefore(purl), component, isRoot, purl);
+		?? toParsedComponent(withoutBefore, component, isRoot, purl)
+		?? toParsedComponentWithoutTypeRule(purl, component, isRoot)
+		?? toParsedComponentWithoutTypeRule(withoutBefore, component, isRoot, purl);
 	if (parsed) return parsed;
 	return isPlainCpe(normalizeCpe(component.cpe))
 		? toCpeOnlyComponent(component, isRoot)
