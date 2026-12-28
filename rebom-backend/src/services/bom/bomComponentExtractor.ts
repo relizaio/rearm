@@ -147,7 +147,7 @@ function toPackageUrl(fields: Omit<PackageURL, 'toString'>): PackageURL {
  * a version; other tools write and read purls without them. Throws when any other step refuses the purl, or the rule
  * of one of {@link TYPES_WITH_COMMON_RULE}.
  */
-function readWithoutTypeRule(rawPurl: string): PackageURL {
+export function readWithoutTypeRule(rawPurl: string): PackageURL {
 	const steps = PackageURL.Component;
 	const read = (step: { normalize: (v: any) => any; validate: (v: any, throws: boolean) => boolean }, raw: unknown) => {
 		const value = step.normalize(raw);
