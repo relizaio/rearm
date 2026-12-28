@@ -4,6 +4,8 @@ The Transparency Exchange API defines a standard, format agnostic API for the ex
 
 ReARM serves TEA 1.0.0 for what an organization publishes: an organization defines SBOM profiles (named recipes of an aggregated SBOM), sets TEA publishing settings that say which profiles are published, whether and to whom, publishes releases, and hands external keys to the parties that may read what is private. ReARM Pro and ReARM Community Edition both serve it, from the Transparency Exchange API tab of the organization's settings; on Community Edition an organization keeps the one SBOM profile `default` and its TEA publishing settings name exactly that profile, and regulatory packages and submissions, perspectives, [serving modes and custom domains](#custom-domains-rearm-pro) are ReARM Pro only (see [Edition differences](#edition-differences)).
 
+New to TEA in ReARM? Start with the tutorial [Publish Your First SBOM over TEA](../tutorials/publish-over-tea).
+
 ## Discovery and the API base
 
 ### TEA ids
