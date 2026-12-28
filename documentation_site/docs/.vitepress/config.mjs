@@ -124,6 +124,21 @@ function sidebar() {
     ]
 }
 
+// Generated pages the image build holds to their exact bytes (see the Dockerfile), so the ReARM Pro
+// banner of the other pages cannot be written into them. It is added here when they are rendered:
+// "(ReARM Pro)" leaves the title and the banner follows it. The files do not change.
+const PINNED_PRO_PAGES = ['workflows/readiness-rules.md', 'workflows/regulated-output-changes.md']
+
+function proBannerOnPinnedPages(md) {
+    md.core.ruler.after('normalize', 'pinned-pro-banner', (state) => {
+        const page = state.env?.relativePath
+        if (state.inlineMode || !PINNED_PRO_PAGES.includes(page)) return
+        const src = state.src.replace(/^(# .*?) \(ReARM Pro\)(.*)\n/m, '$1$2\n\n::: warning ReARM Pro only\n:::\n')
+        if (src === state.src) throw new Error(page + ': no title with "(ReARM Pro)" to replace with the banner')
+        state.src = src
+    })
+}
+
 export default defineConfig ({
   lang: 'en-CA',
   title: 'ReARM',
@@ -139,6 +154,9 @@ export default defineConfig ({
     ['meta', { property: 'og:image', content: 'https://docs.rearmhq.com/logo.png' }],
     ['link', { rel: 'canonical', href: 'https://docs.rearmhq.com' }],
   ],
+  markdown: {
+    config: proBannerOnPinnedPages
+  },
   themeConfig: {
     nav: navbar(),
     sidebar: sidebar(),
