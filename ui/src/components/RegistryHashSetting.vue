@@ -19,7 +19,7 @@
             <div class="registry-hash-line">
                 <div style="font-size: 13px; margin-bottom: 4px;">{{ REGISTRY_HASH_PATTERNS_LABEL }}</div>
                 <n-input v-model:value="patternsText" type="textarea" :rows="4" :disabled="disabled"
-                    placeholder="@acme/" data-testid="registry-hash-patterns" />
+                    placeholder="Example: @acme/" data-testid="registry-hash-patterns" />
                 <n-button size="small" style="margin-top: 6px;" :disabled="disabled || !patternsChanged"
                     data-testid="registry-hash-save" @click="save(state.enabled)">Save patterns</n-button>
             </div>

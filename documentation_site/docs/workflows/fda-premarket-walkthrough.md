@@ -14,7 +14,7 @@ Open the product's settings, tab **Medical device**. Answer Yes to "Is ... a med
 
 ## 3. Package defaults and the cover summary template
 
-The organization's package settings are under **Organization Settings > Admin Settings > Regulatory**, headed "Regulatory package settings", next to the **Cover summary template (submission)**. In the same place, under **Submission and labeling text**, write the three labeling texts the device support statement needs: **Patches may cease at end of support (labeling)**, **Risk-transfer process reference (labeling)** and **Risk increases over time (labeling)**, then **Save texts**. Until all three are written, the first Rebuild fails for that part and names the missing text. A product that needs its own settings has them on the **Regulatory** tab of its settings. See [Package settings](./regulatory-packages#package-settings).
+Under **Organization Settings > Admin Settings > Regulatory**, **Submission and labeling text** comes first: write the **Cover summary template (submission)** and the three labeling texts the device support statement needs, **Patches may cease at end of support (labeling)**, **Risk-transfer process reference (labeling)** and **Risk increases over time (labeling)**, then **Save texts**. Below it, the collapsed section "Regulatory package settings" holds the organization's package settings, whose defaults fit most organizations. Until all three are written, the first Rebuild fails for that part and names the missing text. A product that needs its own settings has them on the **Regulatory** tab of its settings. See [Package settings](./regulatory-packages#package-settings).
 
 ## 4. Get the release ready
 
