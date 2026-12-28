@@ -506,3 +506,27 @@ describe('FDAW-401 readiness staleness', () => {
         expectSwept([REB, FAIL, OUT, 'Rebuilding', 'Not rechecked'].join('\n'))
     })
 })
+
+describe('FDAW-537 readiness changed tag', () => {
+    const d = (job: any, extra: any = {}) => draft({ job, ...extra })
+    const CHANGED1 = { changesSinceBuild: { count: 1, fingerprintEqual: false, movedLines: [] } }
+    it('null in every state but outdated', () => {
+        expect(D.readinessChangedTag(draft({ build: null, job: { state: 'REQUESTED' } }))).toBeNull()
+        expect(D.readinessChangedTag(d({ state: 'REQUESTED' }, CHANGED1))).toBeNull()
+        expect(D.readinessChangedTag(d({ state: 'RUNNING', startedAt: '2026-11-13T07:00:00Z' }, CHANGED1))).toBeNull()
+        expect(D.readinessChangedTag(d({ state: 'FAILED' }, CHANGED1))).toBeNull()
+        expect(D.readinessChangedTag(d({ state: 'BUILT', startedAt: '2026-11-13T06:07:09.123Z' }, CHANGED1))).toBeNull()
+        expect(D.readinessChangedTag(d({ state: 'BUILT', startedAt: '2026-11-13T06:07:07.123Z' }))).toBeNull()
+        expect(D.readinessChangedTag(d({ state: 'NONE' }, CHANGED1))).toBeNull()
+    })
+    it('the tag when the inputs changed since the build', () => {
+        expect(D.readinessChangedTag(d({ state: 'BUILT', startedAt: '2026-11-13T06:07:07.123Z' }, CHANGED1))).toBe('Changed, rebuild to update')
+        // the FDAW-401 grey tag stays null in this state: the row is not greyed
+        expect(D.readinessStaleTag(d({ state: 'BUILT', startedAt: '2026-11-13T06:07:07.123Z' }, CHANGED1))).toBeNull()
+    })
+    it('never says fix or fixed, and is swept', () => {
+        expect(D.READINESS_CHANGED_TAG).toBe('Changed, rebuild to update')
+        expect(D.READINESS_CHANGED_TAG).not.toMatch(/fix/i)
+        expectSwept(D.READINESS_CHANGED_TAG)
+    })
+})
