@@ -18,6 +18,8 @@ The guide also covers the login URIs, the Keycloak admin credentials and the fir
 
 Every option of this chart is documented in `values.yaml`, next to the value. The sections below hold what needs more room than a comment.
 
+`values.schema.json` holds the type and a short description of each value. Helm checks your values against it on every install, upgrade and `helm template`. It is permissive: it refuses only a value of the wrong kind, such as text where a section belongs, and it accepts keys it does not know. A change to the keys of `values.yaml` needs the same change there: `python3 tests/check_values_schema.py` compares the two.
+
 ## Run mode of the artifact service
 
 The value `ociArtifactService.ginMode` sets the gin mode of the oci-artifact service; the chart renders it as `GIN_MODE` of the `rearm-oci-artifact` container.
