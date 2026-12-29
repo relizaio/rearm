@@ -27,6 +27,9 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
  * build made before it ({@code @JsonIgnoreProperties} reads such JSON). {@code classifiedOutKeys} (FDAW-20 3.8 item 6,
  * built as FDAW-59) are the row keys of the nodes the export seam left out of the pinned document as DEV-classified,
  * read by the fingerprint's overlay lines; record only, not on the wire, null on a build made before it.
+ * {@code classificationUnavailable} (FDAW-385 3.3) is TRUE when the pinned document carries
+ * {@code reliza:export:devClassificationUnavailable}: the overlay step failed, so nothing was left out as DEV-classified
+ * and no overlay value is in it, and Finalize refuses the build; null otherwise, also on a build made before it.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record DraftBuild(ZonedDateTime builtAt, DraftActor requestedBy, String inputsFingerprint,
@@ -35,7 +38,21 @@ public record DraftBuild(ZonedDateTime builtAt, DraftActor requestedBy, String i
 		List<DraftPart> parts, SbomProfileRef sbomProfile, PackageSettingsRef settings,
 		List<String> vendoredKeys, DraftDiff diff, List<SubmissionPartRecord> partRecords,
 		SubmissionSettingsRef settingsRef, SubmissionProfileRef profileRef, BuildCheck check,
-		Boolean preview, List<String> registryPurls, List<String> classifiedOutKeys) implements Serializable {
+		Boolean preview, List<String> registryPurls, List<String> classifiedOutKeys,
+		Boolean classificationUnavailable) implements Serializable {
+
+	/** The canonical form before FDAW-385: {@code classificationUnavailable} null. */
+	public DraftBuild(ZonedDateTime builtAt, DraftActor requestedBy, String inputsFingerprint,
+			List<String> fingerprintLines, List<UUID> closure, List<String> componentKeys,
+			List<DraftComponentRef> componentRefs, ReleaseSbomRef releaseSbom, boolean releaseSbomNeedsBind,
+			List<DraftPart> parts, SbomProfileRef sbomProfile, PackageSettingsRef settings,
+			List<String> vendoredKeys, DraftDiff diff, List<SubmissionPartRecord> partRecords,
+			SubmissionSettingsRef settingsRef, SubmissionProfileRef profileRef, BuildCheck check,
+			Boolean preview, List<String> registryPurls, List<String> classifiedOutKeys) {
+		this(builtAt, requestedBy, inputsFingerprint, fingerprintLines, closure, componentKeys, componentRefs,
+				releaseSbom, releaseSbomNeedsBind, parts, sbomProfile, settings, vendoredKeys, diff, partRecords,
+				settingsRef, profileRef, check, preview, registryPurls, classifiedOutKeys, null);
+	}
 
 	/** The canonical form before FDAW-208: {@code registryPurls} and {@code classifiedOutKeys} null. */
 	public DraftBuild(ZonedDateTime builtAt, DraftActor requestedBy, String inputsFingerprint,
@@ -97,6 +114,19 @@ public record DraftBuild(ZonedDateTime builtAt, DraftActor requestedBy, String i
 		this(builtAt, requestedBy, inputsFingerprint, fingerprintLines, closure, componentKeys, componentRefs,
 				releaseSbom, releaseSbomNeedsBind, parts, sbomProfile, settings, vendoredKeys, diff, null, null, null, null,
 				null, null, null);
+	}
+
+	/** This build with {@code classificationUnavailable} set (FDAW-385 3.3). */
+	public DraftBuild withClassificationUnavailable(Boolean unavailable) {
+		return new DraftBuild(builtAt, requestedBy, inputsFingerprint, fingerprintLines, closure, componentKeys,
+				componentRefs, releaseSbom, releaseSbomNeedsBind, parts, sbomProfile, settings, vendoredKeys, diff,
+				partRecords, settingsRef, profileRef, check, preview, registryPurls, classifiedOutKeys, unavailable);
+	}
+
+	/** Whether the component classifications could not be read or applied for this build (FDAW-385 3.3). */
+	@com.fasterxml.jackson.annotation.JsonIgnore
+	public boolean classificationFailed() {
+		return Boolean.TRUE.equals(classificationUnavailable);
 	}
 
 	/** Whether the build carries what Finalize writes a version from (FDAW-31 3.4). */

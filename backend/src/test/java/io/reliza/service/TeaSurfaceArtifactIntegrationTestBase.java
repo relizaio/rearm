@@ -271,14 +271,14 @@ abstract class TeaSurfaceArtifactIntegrationTestBase extends TeaSurfaceArtifactR
 
 	/** Round 5 decision 18 (test-only): that entry's format url rewritten past the engine, recomputing document_sha256. */
 	void freezeUrl(UUID publication, int version, UUID teaUuid, String url) {
-		TeaFrozenEntries.freezeUrl(collectionRepository, publication, version, teaUuid, url);
+		TeaFrozenEntries.freezeUrl(collectionRepository, frozenEntriesJdbc, publication, version, teaUuid, url);
 	}
 
 	/** Round 5 decision 19 (test-only): that entry's signature row and revision, and its signatureUrl set or removed. */
 	void freezeSignature(UUID publication, int version, UUID teaUuid, UUID signatureArtifact, Integer signatureRevision,
 			String signatureUrl) {
-		TeaFrozenEntries.freezeSignature(collectionRepository, publication, version, teaUuid, signatureArtifact, signatureRevision,
-				signatureUrl);
+		TeaFrozenEntries.freezeSignature(collectionRepository, frozenEntriesJdbc, publication, version, teaUuid, signatureArtifact,
+				signatureRevision, signatureUrl);
 	}
 
 	/** The entries of pub's version 1 that the TEA-19 and TEA-20 rules no longer produce, frozen as before the rules. */

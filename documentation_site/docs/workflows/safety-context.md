@@ -372,7 +372,10 @@ When a BOM document of the release could not be analysed, the release's analysed
 
 ## Safety impact report {#safety-impact-report}
 
-The **Safety impact report** (ReARM Pro) is a page per release that says what the release declares about safety levels, what changed since an earlier release, which findings are on parts with a declared level and what has been decided about them. Open it with the **Safety impact report** link under the heading of the release's **Safety Context** tab; the link shows when you can read the tab. The page is a record of review: it lists and groups levels, and it draws no conclusion. The decision of record stays in your risk management file. Times on the page read `yyyy-MM-dd HH:mm UTC`; the downloaded JSON keeps the full UTC instants.
+::: warning ReARM Pro only
+:::
+
+The **Safety impact report** is a page per release that says what the release declares about safety levels, what changed since an earlier release, which findings are on parts with a declared level and what has been decided about them. Open it with the **Safety impact report** link under the heading of the release's **Safety Context** tab; the link shows when you can read the tab. The page is a record of review: it lists and groups levels, and it draws no conclusion. The decision of record stays in your risk management file. Times on the page read `yyyy-MM-dd HH:mm UTC`; the downloaded JSON keeps the full UTC instants.
 
 **Device picture.** The first section shows:
 

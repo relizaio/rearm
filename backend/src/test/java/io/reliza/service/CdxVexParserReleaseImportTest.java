@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.reliza.model.AnalysisResponse;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -186,6 +187,7 @@ class CdxVexParserReleaseImportTest {
 
     // ---- ReARM's details suffix (F-4) ----------------------------------------------------------
 
+    /** rearm-full.cdx.json is an export made before FDAW-400 (risk level and controls on a not-affected statement); import still reads them. */
     @Test
     void theTypedEntryOfReArmsOwnVexGivesBackTheDetailsItWasExportedFrom() {
         CdxVexParseResult r = p.parseRaw(fixture("rearm-full.cdx.json"));
@@ -211,14 +213,14 @@ class CdxVexParserReleaseImportTest {
             prop("reliza:assessment:responseFromPlannedUpdate", "true")));
         // (a) parseRaw: the release import
         CdxVexParseResult raw = p.parseRaw(json);
-        assertEquals(List.of(io.reliza.model.AnalysisResponse.UPDATE), raw.statements().get(0).responses());
+        assertEquals(List.of(AnalysisResponse.UPDATE), raw.statements().get(0).responses());
         for (String note : raw.translationNotes().get(0)) {
             assertFalse(note.toLowerCase().contains("response"), note);
         }
         // (b) parse: the artifact upload and the supplier importer
         VexParseResult parsed = p.parse(json);
         assertEquals(1, parsed.entries().size());
-        assertEquals(List.of(io.reliza.model.AnalysisResponse.UPDATE), parsed.entries().get(0).statement().responses());
+        assertEquals(List.of(AnalysisResponse.UPDATE), parsed.entries().get(0).statement().responses());
         for (String note : parsed.entries().get(0).translationNotes()) {
             assertFalse(note.toLowerCase().contains("response"), note);
         }

@@ -7,6 +7,7 @@ ReARM supports compliance work under the EU Cyber Resilience Act (CRA), NIS2, DO
 - [Findings aggregation](https://rearmhq.com/product/findings-aggregation/): Roll up vulnerabilities and policy violations from SBOM level to product level.
 - [Release policies](https://rearmhq.com/product/release-policies/): Encode release rules once and check every release against them, with approvals and sign-off evidence for auditors.
 - [AI governance](https://rearmhq.com/product/ai-governance/): Attribute, gate and evidence code written by AI coding agents, including which agent wrote it and under what approval it shipped.
+- [Transparency Exchange API (TEA)](https://rearmhq.com/product/tea/): Publish SBOMs and other release evidence over TEA 1.0.0, in ReARM CE and ReARM Pro. ReARM Pro adds serving on your own domain and intake from suppliers' TEA servers.
 ## Use cases
 - [SBOM aggregation](https://rearmhq.com/use-cases/sbom-aggregation/)
 - [VEX exploitability exchange](https://rearmhq.com/use-cases/vex-exploitability-exchange/)

@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doNothing;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -18,7 +19,9 @@ import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.core.task.TaskExecutor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -90,9 +93,13 @@ abstract class InventoryReconcileRequestTestBase {
 	@Autowired protected ReleaseRepository releaseRepository;
 	@Autowired protected JdbcTemplate jdbcTemplate;
 	@Autowired protected PlatformTransactionManager transactionManager;
+	/** FDAW-380: the pool of the after-commit auto-integrate hop; classes sharing this context queue hops on it. */
+	@Autowired protected @Qualifier("autoIntegrateExecutor") TaskExecutor autoIntegratePool;
 
 	@BeforeEach
 	void routineOff() {
+		// FDAW-380: an ImportAuthority or ReleaseTriggerVdr class sharing this context may leave a hop in the releaseService spy
+		AutoIntegrateQuiescence.await(autoIntegratePool, Duration.ofSeconds(60), "the previous class in this context");
 		SecurityContextHolder.setContext(SecurityContextHolder.createEmptyContext());
 		doNothing().when(releaseService).reconcileMergedSbomRoutine(any(), any());
 	}

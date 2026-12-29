@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import io.reliza.model.SourceFormat;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -105,7 +106,7 @@ final class VexImportUncontrolledRig {
 		input.setOrg(org);
 		input.setSourceArtifact(UUID.randomUUID());
 		input.setContent("{}");
-		input.setFormat(io.reliza.model.SourceFormat.CDX_VEX);
+		input.setFormat(SourceFormat.CDX_VEX);
 		input.setIssuerClass(IssuerClass.SELF);
 		input.setVexScope(AnalysisScope.COMPONENT);
 		input.setVexImportMode(ImportMode.AUTO_ACCEPT);

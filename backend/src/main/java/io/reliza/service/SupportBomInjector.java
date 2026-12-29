@@ -276,6 +276,13 @@ public final class SupportBomInjector {
 	 */
 	public static final String DEPENDENCIES_INFERRED_PROPERTY = "reliza:export:dependenciesInferred";
 	/**
+	 * ReARM's record, on a component, of the bom-refs the FLAT structure added to that component's dependsOn to
+	 * restate containment (FDAW-416 3.10): a JSON array of strings. Written only by {@link FlatComponents#lift};
+	 * reserved inbound ({@link #isReservedNamespace}) and kept by the internal strip
+	 * ({@link #DOCUMENT_RECORD_PROPERTIES}).
+	 */
+	public static final String CONTAINMENT_DEPENDS_ON_PROPERTY = "reliza:export:containmentDependsOn";
+	/**
 	 * rebom's stamp, value {@code true}, on the {@code metadata.component} of every merged
 	 * release BOM it builds; it travels into a product export on each component release's root
 	 * (SCORE-58 ADR-5, built as SCORE-60). The injector reads it to decide {@link #PROP_SELF}
@@ -340,6 +347,15 @@ public final class SupportBomInjector {
 	 * egress ({@link #stripMergeCountCopies}).
 	 */
 	public static final String DEV_CLASSIFIED_INCLUDED_PROPERTY = "reliza:export:devClassifiedIncluded";
+	/**
+	 * ReARM's record, value {@code true}, written at the export seam into {@code metadata.properties} by
+	 * {@link OverlayClassificationExclusion#markUnavailable} (FDAW-385 3.1) when the overlay step of a release SBOM that
+	 * was not asked to include the DEV-classified components failed: none was left out for that classification and no
+	 * overlay value is in the document; absent otherwise. Finalize and a TEA publication refuse a document that carries
+	 * it, so the seam removes every inbound copy first ({@link OverlayClassificationExclusion#stripUnavailable}). A
+	 * document record ({@link #DOCUMENT_RECORD_PROPERTIES}), never beside either count above.
+	 */
+	public static final String DEV_CLASSIFICATION_UNAVAILABLE_PROPERTY = "reliza:export:devClassificationUnavailable";
 	/**
 	 * ReARM's statement, inside the signed payload of a merged JSON export, that the served
 	 * document carries a root signature ({@code "true"}) or not ({@code "false"}); written last on
@@ -418,7 +434,8 @@ public final class SupportBomInjector {
 			FILE_COMPONENTS_EXCLUDED_PROPERTY, DANGLING_REFS_DROPPED_PROPERTY, SBOM_MISSING_PROPERTY,
 			COMPONENTS_WITHOUT_SBOM_PROPERTY, DROPPED_LICENSE_PROPERTY, FOLDED_ROOT_PROPERTY,
 			DEPENDENCIES_INFERRED_PROPERTY, SIGNED_PROPERTY, UNSIGNED_REASON_PROPERTY, SIGNATURE_KEY_ID_PROPERTY,
-			DisplayedVersion.PROPERTY, DEV_CLASSIFIED_EXCLUDED_PROPERTY, DEV_CLASSIFIED_INCLUDED_PROPERTY),
+			DisplayedVersion.PROPERTY, DEV_CLASSIFIED_EXCLUDED_PROPERTY, DEV_CLASSIFIED_INCLUDED_PROPERTY,
+			DEV_CLASSIFICATION_UNAVAILABLE_PROPERTY, CONTAINMENT_DEPENDS_ON_PROPERTY),
 			MERGE_COUNT_PROPERTIES.stream())
 			.collect(Collectors.toUnmodifiableSet());
 	/**
@@ -895,8 +912,8 @@ public final class SupportBomInjector {
 
 	/**
 	 * Remove every copy of the seven {@link #MERGE_COUNT_PROPERTIES}, of
-	 * {@link #DEV_CLASSIFIED_EXCLUDED_PROPERTY} (FDAW-20 3.8) and of {@link #DEV_CLASSIFIED_INCLUDED_PROPERTY}
-	 * (FDAW-280) from every node but the document's
+	 * {@link #DEV_CLASSIFIED_EXCLUDED_PROPERTY} (FDAW-20 3.8), of {@link #DEV_CLASSIFIED_INCLUDED_PROPERTY}
+	 * (FDAW-280) and of {@link #DEV_CLASSIFICATION_UNAVAILABLE_PROPERTY} (FDAW-385) from every node but the document's
 	 * own {@code metadata.properties} (FDAW-6 T17): rebom (or the seam) writes them there and nowhere else, so a copy on
 	 * a component, a service, the root or a tool arrived in an uploaded document and would otherwise be
 	 * served as a record of the merge. Not in {@link #isReservedNamespace}: that sweep runs document wide
@@ -904,7 +921,8 @@ public final class SupportBomInjector {
 	 */
 	private static void stripMergeCountCopies(JsonNode bom) {
 		Set<String> names = Stream.concat(MERGE_COUNT_PROPERTIES.stream(),
-				Stream.of(DEV_CLASSIFIED_EXCLUDED_PROPERTY, DEV_CLASSIFIED_INCLUDED_PROPERTY))
+				Stream.of(DEV_CLASSIFIED_EXCLUDED_PROPERTY, DEV_CLASSIFIED_INCLUDED_PROPERTY,
+						DEV_CLASSIFICATION_UNAVAILABLE_PROPERTY))
 				.collect(Collectors.toUnmodifiableSet());
 		for (Map.Entry<String, JsonNode> field : bom.properties()) {
 			if (!"metadata".equals(field.getKey())) {
@@ -1264,12 +1282,6 @@ public final class SupportBomInjector {
 	}
 
 	/**
-	 * Every component node the injector considers, in document order: the component array
-	 * (nested included) plus {@code metadata.component} and its children -- the same surface
-	 * {@link #inject} walks, so Layer A and Layer B cannot end up describing different sets
-	 * of components.
-	 */
-	/**
 	 * The component nodes of {@code bom} the injector walks (FDAW-21 3.3): {@code components} with their nested
 	 * components, then {@code metadata.component} and its nested components; empty for a bom that is not an object.
 	 */
@@ -1306,6 +1318,12 @@ public final class SupportBomInjector {
 		return new NodeRecords(entries, nodes);
 	}
 
+	/**
+	 * Every component node the injector considers, in document order: the component array
+	 * (nested included) plus {@code metadata.component} and its children -- the same surface
+	 * {@link #inject} walks, so Layer A and Layer B cannot end up describing different sets
+	 * of components.
+	 */
 	private static List<ObjectNode> collectComponentNodes(ObjectNode bom) {
 		List<ObjectNode> out = new ArrayList<>();
 		collectComponentNodes(bom.get("components"), out);
@@ -1380,11 +1398,14 @@ public final class SupportBomInjector {
 	 * every node. The signing records are here because {@link #DOCUMENT_RECORD_PROPERTIES} exempts
 	 * them from the internal strip: without this, an uploaded {@code reliza:export:signed=true} would
 	 * be served by every egress the signer does not run on (SCORE-33 security review).
+	 * {@link #CONTAINMENT_DEPENDS_ON_PROPERTY} is here for the same reason (FDAW-416 3.10): only the FLAT lift,
+	 * which runs after this sweep, writes it.
 	 */
 	private static boolean isReservedNamespace(String propertyName) {
 		return propertyName.startsWith(RELIZA_SUPPORT_PREFIX)
 				|| propertyName.startsWith(RELIZA_DEVICE_PREFIX)
-				|| SIGNING_RECORD_PROPERTIES.contains(propertyName);
+				|| SIGNING_RECORD_PROPERTIES.contains(propertyName)
+				|| CONTAINMENT_DEPENDS_ON_PROPERTY.equals(propertyName);
 	}
 
 	/**
@@ -1567,11 +1588,6 @@ public final class SupportBomInjector {
 	}
 
 	/**
-	 * The attestation {@link #applyToComponent} writes for these facts, or null when it writes
-	 * nothing. Shared with {@link #stampComponentCounts} so the unassessed count and the
-	 * properties on the components cannot disagree.
-	 */
-	/**
 	 * Whether {@link #applyToComponent} writes a support attestation for these facts (FDAW-21 3.3): false for no row
 	 * and for a WITHDRAWN one.
 	 */
@@ -1579,6 +1595,11 @@ public final class SupportBomInjector {
 		return emittableSupport(facts) != null;
 	}
 
+	/**
+	 * The attestation {@link #applyToComponent} writes for these facts, or null when it writes
+	 * nothing. Shared with {@link #stampComponentCounts} so the unassessed count and the
+	 * properties on the components cannot disagree.
+	 */
 	private static SupportData emittableSupport(ComponentSupportFacts facts) {
 		if (facts == null || facts.support() == null) {
 			return null;
@@ -1799,28 +1820,47 @@ public final class SupportBomInjector {
 		return hashes != null && hashes.isArray() && !hashes.isEmpty();
 	}
 
-	/** One component node of a document as the hash half reads it (FDAW-14 3.3). */
-	public record DocumentNode(String key, String name, String version, boolean hashed) {}
+	/**
+	 * One component node of a document as the hash half reads it (FDAW-14 3.3). {@code subject} is true for
+	 * {@code metadata.component} and every node nested under it (FDAW-396): the hash check does not count them.
+	 */
+	public record DocumentNode(String key, String name, String version, boolean hashed, boolean subject) {}
 
 	/**
 	 * Every keyed component node of {@code bom} in document order, at every depth, {@code metadata.component}
-	 * included: the walk {@link #inject} makes, so a key a justification is written for is exactly a key
-	 * the injector can emit it on.
+	 * included, marked {@code subject} (FDAW-396): the hash check does not count it. The walk {@link #inject}
+	 * makes, so a key a justification is written for is exactly a key the injector can emit it on.
 	 */
 	public static List<DocumentNode> documentNodes(JsonNode bom) {
 		List<DocumentNode> out = new ArrayList<>();
 		if (bom == null || !bom.isObject()) {
 			return out;
 		}
-		for (ObjectNode n : collectComponentNodes((ObjectNode) bom)) {
+		List<ObjectNode> components = new ArrayList<>();
+		collectComponentNodes(bom.get("components"), components);
+		addDocumentNodes(components, false, out);
+		JsonNode metadata = bom.get("metadata");
+		if (metadata != null && metadata.isObject()) {
+			JsonNode root = metadata.get("component");
+			if (root != null && root.isObject()) {
+				List<ObjectNode> subject = new ArrayList<>();
+				subject.add((ObjectNode) root);
+				collectComponentNodes(root.get("components"), subject);
+				addDocumentNodes(subject, true, out);
+			}
+		}
+		return out;
+	}
+
+	private static void addDocumentNodes(List<ObjectNode> nodes, boolean subject, List<DocumentNode> out) {
+		for (ObjectNode n : nodes) {
 			String key = componentKey(n);
 			if (key == null) continue;
 			JsonNode name = n.get("name");
 			JsonNode version = n.get("version");
 			out.add(new DocumentNode(key, name != null && name.isTextual() ? name.asText() : null,
-					version != null && version.isTextual() ? version.asText() : null, hasHash(n)));
+					version != null && version.isTextual() ? version.asText() : null, hasHash(n), subject));
 		}
-		return out;
 	}
 
 	/** Emit one milestone's CDX date plus its own per-milestone source/lastAssessed provenance. */

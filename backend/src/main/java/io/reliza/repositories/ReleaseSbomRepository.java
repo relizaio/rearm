@@ -32,4 +32,12 @@ public interface ReleaseSbomRepository extends CrudRepository<ReleaseSbom, UUID>
 	 */
 	@Query("select count(h) > 0 from ReleaseSbom h where h.release = :release and h.artifact = :artifact")
 	boolean existsByReleaseAndArtifact(@Param("release") UUID release, @Param("artifact") UUID artifact);
+
+	/**
+	 * Whether a release SBOM head names {@code artifact} as its row (FDAW-416 3.10): the server-owned record that the
+	 * row holds documents ReARM made at its export seam. That holds because every version
+	 * {@code ReleaseSbomService.ensureVersion} stores comes from {@code generateMergedBomForPublication}.
+	 */
+	@Query("select count(h) > 0 from ReleaseSbom h where h.artifact = :artifact")
+	boolean existsByArtifact(@Param("artifact") UUID artifact);
 }

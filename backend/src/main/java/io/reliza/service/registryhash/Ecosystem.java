@@ -41,6 +41,15 @@ public enum Ecosystem {
 	/** The public hosts a {@code download_url} qualifier may name. */
 	public Set<String> defaultFileHosts() { return defaultFileHosts; }
 
+	/** The ecosystem whose {@link #registry()} is exactly {@code registry} (case-sensitive, as written); empty otherwise. */
+	public static Optional<Ecosystem> ofRegistry(String registry) {
+		if (null == registry) return Optional.empty();
+		for (Ecosystem e : values()) {
+			if (e.registry.equals(registry)) return Optional.of(e);
+		}
+		return Optional.empty();
+	}
+
 	/** The ecosystem of a purl type, case-insensitive. */
 	public static Optional<Ecosystem> ofPurlType(String type) {
 		if (null == type) return Optional.empty();

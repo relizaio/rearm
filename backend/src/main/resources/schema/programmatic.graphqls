@@ -124,7 +124,11 @@ extend type Query {
 	the component or by an SBOM rule) are left out of the scored document, with their nested components, and it records how many in
 	reliza:export:devClassifiedExcluded. They are out of the SBOM of TEA publications and FDA packages
 	whatever the request asks; the VDR (also a package's VDR part) and the single-artifact download list
-	them. If ReARM cannot read the classifications, nothing is left out and the server logs an error.
+	them. If ReARM cannot read or apply the classifications, nothing is left out and the server logs an
+	error: a JSON export that was not asked to include these components then carries the property
+	reliza:export:devClassificationUnavailable (one that was asked to include them carries no such
+	record), a TEA publication is refused, and an FDA package draft built that way cannot be finalized
+	until a rebuild can read and apply them.
 	"""
 	releaseSbomScoreProgrammatic(release: ID, componentId: ID, version: String, tldOnly: Boolean, ignoreDev: Boolean,
 		structure: BomStructureType, belongsTo: ArtifactBelongsToEnum, excludeCoverageTypes: [ArtifactCoverageType],
@@ -448,8 +452,11 @@ extend type Mutation {
 	About sheet; a CSV has no place for it. true: they are listed; a JSON document records how many in
 	reliza:export:devClassifiedIncluded and an EXCEL workbook on an About sheet. They are out of the SBOM
 	of TEA publications and FDA packages whatever the request asks; the VDR (also a package's VDR part)
-	and the single-artifact download list them. If ReARM cannot read the classifications, nothing is left
-	out and the server logs an error.
+	and the single-artifact download list them. If ReARM cannot read or apply the classifications,
+	nothing is left out and the server logs an error: a JSON export that was not asked to include these
+	components then carries the property reliza:export:devClassificationUnavailable (one that was asked
+	to include them carries no such record), a TEA publication is refused, and an FDA package draft
+	built that way cannot be finalized until a rebuild can read and apply them.
 	"""
 	releaseSbomExportProgrammatic(release: ID, componentId: ID, version: String, tldOnly: Boolean, ignoreDev: Boolean,
 		structure: BomStructureType, belongsTo: ArtifactBelongsToEnum, mediaType: BomMediaType,

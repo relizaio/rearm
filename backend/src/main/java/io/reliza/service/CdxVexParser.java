@@ -4,6 +4,7 @@
 
 package io.reliza.service;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -67,16 +68,16 @@ public class CdxVexParser implements VexFormatParser {
     public VexParseResult parse(String json) {
         CdxVexParseResult raw = parseRaw(json);
         if (raw.docError() != null) {
-            return new VexParseResult(java.util.List.of(), raw.docError(), 0, java.util.List.of(raw.docError()));
+            return new VexParseResult(List.of(), raw.docError(), 0, List.of(raw.docError()));
         }
-        java.util.List<VexParseEntry> entries = new java.util.ArrayList<>(raw.statements().size());
+        List<VexParseEntry> entries = new ArrayList<>(raw.statements().size());
         for (int i = 0; i < raw.statements().size(); i++) {
             entries.add(new VexParseEntry(raw.statements().get(i),
-                i < raw.translationNotes().size() ? raw.translationNotes().get(i) : java.util.List.of()));
+                i < raw.translationNotes().size() ? raw.translationNotes().get(i) : List.of()));
         }
         // Report no-analysis entries as invalid statements so the import summary
         // reflects them ("N could not be processed") instead of a bare 0 total.
-        java.util.List<String> errors = new java.util.ArrayList<>();
+        List<String> errors = new ArrayList<>();
         if (raw.skippedNoAnalysis() > 0) {
             errors.add(raw.skippedNoAnalysis()
                 + " vulnerability entr" + (raw.skippedNoAnalysis() == 1 ? "y" : "ies")
@@ -96,7 +97,7 @@ public class CdxVexParser implements VexFormatParser {
         if (refused > MAX_PARSE_ENTRY_LINES) {
             errors.add((refused - MAX_PARSE_ENTRY_LINES) + " more entries were not imported");
         }
-        return new VexParseResult(entries, null, raw.skipped().size(), java.util.List.copyOf(errors));
+        return new VexParseResult(entries, null, raw.skipped().size(), List.copyOf(errors));
     }
 
     /** At most this many refused-entry lines in {@link #parse}'s error messages (FDAW-244 3.4, F-6). */
@@ -166,8 +167,8 @@ public class CdxVexParser implements VexFormatParser {
      * The most entries the entry-by-entry fallback reads one by one (FDAW-244 3.2 step 4): the release import's own
      * row bound. Initialised so a parser built with {@code new} gets the default.
      */
-    @Value("${relizaprops.vexImport.maxProposals:5000}")
-    private long maxFallbackEntries = 5000L;
+    @Value(VexImportService.MAX_PROPOSALS_PROPERTY)
+    private long maxFallbackEntries = VexImportService.DEFAULT_MAX_PROPOSALS;
 
     /** Test hook (FDAW-244 T-11). */
     void setMaxFallbackEntries(long maxFallbackEntries) {
@@ -210,6 +211,7 @@ public class CdxVexParser implements VexFormatParser {
                 keptEntries.forEach(kept::add);
                 try {
                     toParse = Utils.CDX_OM.writeValueAsBytes(copy);
+                // Jackson 2 (CDX_OM); the imported JacksonException is Jackson 3
                 } catch (com.fasterxml.jackson.core.JacksonException e) {
                     return new CdxVexParseResult(List.of(), docParseFailed(e), 0);
                 }
@@ -288,7 +290,7 @@ public class CdxVexParser implements VexFormatParser {
     private static JsonNode readTreeOrNull(byte[] json) {
         try {
             return Utils.CDX_OM.readTree(json);
-        } catch (java.io.IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException e) {
             // Left to the library, so the document error keeps its exact text.
             return null;
         }
@@ -307,6 +309,7 @@ public class CdxVexParser implements VexFormatParser {
             Bom one = parser.parse(Utils.CDX_OM.writeValueAsBytes(doc));
             List<Vulnerability> vs = one.getVulnerabilities();
             return vs != null && vs.size() == 1 ? vs.get(0) : null;
+        // Jackson 2 (CDX_OM); the imported JacksonException is Jackson 3
         } catch (ParseException | com.fasterxml.jackson.core.JacksonException | RuntimeException e) {
             return null;
         }

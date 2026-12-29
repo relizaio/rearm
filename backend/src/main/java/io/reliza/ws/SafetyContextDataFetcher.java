@@ -44,6 +44,7 @@ import io.reliza.model.UserData;
 import io.reliza.model.UserPermission.PermissionFunction;
 import io.reliza.model.UserPermission.PermissionScope;
 import io.reliza.model.WhoUpdated;
+import io.reliza.model.dto.RejectedOnOtherVersionWebDto;
 import io.reliza.model.dto.SafetyContextBulkRejectResultWebDto;
 import io.reliza.model.dto.SafetyContextBulkRejectResultWebDto.Outcome;
 import io.reliza.model.dto.SafetyContextBulkRejectResultWebDto.Row;
@@ -67,6 +68,10 @@ import io.reliza.service.SafetyContextService.ReleasePendingCounts;
 import io.reliza.service.SafetyContextTrustPolicy;
 import io.reliza.service.SafetyContextTrustPolicy.AppliedLevel;
 import io.reliza.service.SafetyContextTrustPolicy.Baseline;
+import io.reliza.service.SafetyContextTrustPolicy.LevelDecision;
+import io.reliza.service.SafetyContextVersionHints;
+import io.reliza.service.SafetyContextVersionHints.RejectedVersionHint;
+import io.reliza.service.SafetyContextVersionHints.VersionRejection;
 import io.reliza.service.SafetyContextViewPolicy.LevelSummary;
 import io.reliza.service.SafetyContextViewPolicy.ViewRow;
 import io.reliza.service.SharedReleaseService;
@@ -110,18 +115,21 @@ public class SafetyContextDataFetcher {
 	@Autowired private SharedReleaseService sharedReleaseService;
 	@Autowired private ArtifactService artifactService;
 	@Autowired private SafetyContextReleaseViewService releaseViewService;
+	@Autowired private SafetyContextVersionHints versionHints;
 
 	/**
 	 * GraphQL type SafetyContextReleaseView: one page of rows, the summary over every visible row and
 	 * the completeness counts (SAFE-4 architecture 3.5.2, 3.8), the package counts and the release's
-	 * creation instant (SAFE-56 architecture 3.1, 3.2).
+	 * creation instant (SAFE-56 architecture 3.1, 3.2), and the release's own entries among the packages
+	 * (SAFE-69 d1).
 	 */
 	public record ReleaseViewWebDto(UUID release, Boolean productView, List<SafetyContextEntryWebDto> rows,
 			Integer totalRows, List<LevelSummary> summary, Integer constituentReleaseCount,
 			Integer evaluatedReleaseCount, Integer hiddenReleaseCount, Integer hiddenLevelCount,
 			Integer pendingInventoryReleaseCount, Integer notAnalysableInventoryReleaseCount, Boolean complete,
 			List<SafetyViewIncompleteReason> incompleteReasons, Integer inventoryComponentCount,
-			Integer undeclaredComponentCount, String releaseCreatedAt) {}
+			Integer undeclaredComponentCount, Integer selfComponentCount, Integer selfUndeclaredComponentCount,
+			String releaseCreatedAt) {}
 
 	@PreAuthorize("isAuthenticated()")
 	@DgsData(parentType = "Query", field = "getSafetyContextProposals")
@@ -130,7 +138,7 @@ public class SafetyContextDataFetcher {
 			@InputArgument("offset") Integer offset) throws RelizaException {
 		UserData oud = currentUser();
 		gateOrg(oud, org, PermissionFunction.FINDING_ANALYSIS_READ, CallType.READ);
-		return proposals(oud, safetyContextService.listProposals(org, status, intOf(limit), intOf(offset)));
+		return proposals(oud, safetyContextService.listProposals(org, status, intOf(limit), intOf(offset)), org);
 	}
 
 	@PreAuthorize("isAuthenticated()")
@@ -140,7 +148,7 @@ public class SafetyContextDataFetcher {
 			@InputArgument("offset") Integer offset) throws RelizaException {
 		UserData oud = currentUser();
 		gateRelease(oud, org, release, PermissionFunction.FINDING_ANALYSIS_READ, CallType.READ);
-		return proposals(oud, safetyContextService.listProposalsForRelease(org, release, intOf(limit), intOf(offset)));
+		return proposals(oud, safetyContextService.listProposalsForRelease(org, release, intOf(limit), intOf(offset)), org);
 	}
 
 	@PreAuthorize("isAuthenticated()")
@@ -156,7 +164,7 @@ public class SafetyContextDataFetcher {
 		} else {
 			gateOrg(oud, org, PermissionFunction.FINDING_ANALYSIS_READ, CallType.READ);
 		}
-		return proposals(oud, safetyContextService.listProposalsForArtifact(org, artifact, intOf(limit), intOf(offset)));
+		return proposals(oud, safetyContextService.listProposalsForArtifact(org, artifact, intOf(limit), intOf(offset)), org);
 	}
 
 	@PreAuthorize("isAuthenticated()")
@@ -186,7 +194,7 @@ public class SafetyContextDataFetcher {
 		Optional<ReleaseData> ord = gateRelease(oud, org, release, PermissionFunction.FINDING_ANALYSIS_READ, CallType.READ);
 		if (ord.isEmpty()) {
 			return new ReleaseViewWebDto(release, false, List.of(), 0, List.of(), 0, 0, 0, 0, 0, 0, true, List.of(), null, null,
-				null);
+				null, null, null);
 		}
 		ReleaseData rd = ord.get();
 		ReleaseReadability far = authorizationService.releaseReadability(oud, org, PermissionFunction.FINDING_ANALYSIS_READ);
@@ -195,7 +203,8 @@ public class SafetyContextDataFetcher {
 		return new ReleaseViewWebDto(v.release(), v.productView(), records(oud, v.rows(), true), v.totalRows(),
 			v.summary(), v.constituentReleaseCount(), v.evaluatedReleaseCount(), v.hiddenReleaseCount(),
 			v.hiddenLevelCount(), v.pendingInventoryReleaseCount(), v.notAnalysableInventoryReleaseCount(), v.complete(),
-			v.incompleteReasons(), v.inventoryComponentCount(), v.undeclaredComponentCount(), v.releaseCreatedAt());
+			v.incompleteReasons(), v.inventoryComponentCount(), v.undeclaredComponentCount(),
+			v.selfComponentCount(), v.selfUndeclaredComponentCount(), v.releaseCreatedAt());
 	}
 
 	@PreAuthorize("isAuthenticated()")
@@ -234,7 +243,7 @@ public class SafetyContextDataFetcher {
 			.orElseThrow(() -> new AccessDeniedException(SafetyContextService.NOT_FOUND));
 		gateRowUniform(oud, d, PermissionFunction.FINDING_ANALYSIS_WRITE, CallType.WRITE);
 		return proposals(oud, List.of(safetyContextService.accept(uuid, component, comment, expectedBaseline,
-			WhoUpdated.getWhoUpdated(oud)))).get(0);
+			WhoUpdated.getWhoUpdated(oud))), null).get(0);
 	}
 
 	/**
@@ -461,12 +470,27 @@ public class SafetyContextDataFetcher {
 		SafetyContextProposalData d = safetyContextService.getProposal(uuid)
 			.orElseThrow(() -> new AccessDeniedException(SafetyContextService.NOT_FOUND));
 		gateRowUniform(oud, d, PermissionFunction.FINDING_ANALYSIS_WRITE, CallType.WRITE);
-		return proposals(oud, List.of(safetyContextService.reject(uuid, reason, WhoUpdated.getWhoUpdated(oud)))).get(0);
+		return proposals(oud, List.of(safetyContextService.reject(uuid, reason, WhoUpdated.getWhoUpdated(oud))), null).get(0);
 	}
 
-	private List<SafetyContextEntryWebDto> proposals(UserData oud, List<SafetyContextProposalData> data) {
+	/**
+	 * Proposal entries through {@link Enrichment}; with {@code hintOrg} (the three list queries), PENDING and
+	 * ACCEPTED proposals of that org also carry {@code rejectedOnOtherVersion} (SAFE-72), computed after the
+	 * rows so their source releases are already in the memo. Null {@code hintOrg} (accept, reject): no hint.
+	 */
+	private List<SafetyContextEntryWebDto> proposals(UserData oud, List<SafetyContextProposalData> data, UUID hintOrg) {
 		Enrichment e = new Enrichment(oud);
-		return data.stream().map(d -> e.apply(SafetyContextEntryWebDto.fromProposal(d))).toList();
+		List<SafetyContextEntryWebDto> dtos = data.stream().map(d -> e.apply(SafetyContextEntryWebDto.fromProposal(d))).toList();
+		if (hintOrg != null) {
+			Map<UUID, RejectedVersionHint> hints = versionHints.hintsFor(hintOrg, data, e,
+				r -> e.rejectionReadable(hintOrg, r));
+			for (SafetyContextEntryWebDto dto : dtos) {
+				RejectedVersionHint h = hints.get(dto.getUuid());
+				dto.setRejectedOnOtherVersion(h == null ? null
+					: new RejectedOnOtherVersionWebDto(h.version(), h.level(), h.otherVersionCount()));
+			}
+		}
+		return dtos;
 	}
 
 	/**
@@ -535,7 +559,7 @@ public class SafetyContextDataFetcher {
 	 * loads (only an org-wide reader gets that far), else ARCHIVED or AVAILABLE with its component
 	 * name.
 	 */
-	private final class Enrichment {
+	private final class Enrichment implements SafetyContextVersionHints.ReleaseLookup {
 		private final UserData oud;
 		private final Map<UUID, String> names = new HashMap<>();
 		private final Map<UUID, Boolean> deleted = new HashMap<>();
@@ -543,6 +567,10 @@ public class SafetyContextDataFetcher {
 		private final Map<UUID, Optional<String>> componentNames = new HashMap<>();
 		private final Map<UUID, ReleaseReadability> readabilityByOrg = new HashMap<>();
 		private final Map<UUID, Boolean> readable = new HashMap<>();
+		// SAFE-72 d5 (a): Finding Analysis read at a rejection's scope target, per org, component and org.
+		private final Map<UUID, ReleaseReadability> farByOrg = new HashMap<>();
+		private final Map<UUID, Boolean> componentReadable = new HashMap<>();
+		private final Map<UUID, Boolean> orgReadable = new HashMap<>();
 
 		Enrichment(UserData oud) {
 			this.oud = oud;
@@ -559,7 +587,7 @@ public class SafetyContextDataFetcher {
 				dto.setComparedRecordUuid(null);
 			}
 			Optional<ReleaseData> source = sourceRelease(dto);
-			if (!sourceReadable(dto, source)) {
+			if (!sourceReadable(dto.getOrg(), source)) {
 				SafetyContextRedaction.redact(dto);
 				dto.setSourceReleaseState(SourceReleaseState.NOT_VISIBLE);
 				return dto;
@@ -589,20 +617,62 @@ public class SafetyContextDataFetcher {
 
 		/** The entry's source release, read light in the entry's org once per distinct uuid. */
 		private Optional<ReleaseData> sourceRelease(SafetyContextEntryWebDto dto) {
-			UUID org = dto.getOrg();
-			UUID release = dto.getReleaseUuid();
+			return release(dto.getOrg(), dto.getReleaseUuid());
+		}
+
+		/** A release read light in {@code org} once per distinct uuid (or taken from {@link #preload}). */
+		@Override
+		public Optional<ReleaseData> release(UUID org, UUID release) {
 			if (null == org || null == release) return Optional.empty();
 			return sourceReleases.computeIfAbsent(release, r -> sharedReleaseService.getReleaseDataLight(r, org))
 				.filter(rd -> org.equals(rd.getOrg()));
 		}
 
 		/**
+		 * SAFE-72: loads the releases of {@code releases} not yet in the memo with one batch light read in
+		 * {@code org}; a uuid that does not come back (missing, or of another org) is stored as empty.
+		 */
+		@Override
+		public void preload(UUID org, Set<UUID> releases) {
+			if (null == org || releases == null) return;
+			List<UUID> missing = releases.stream().filter(u -> u != null && !sourceReleases.containsKey(u)).sorted().toList();
+			if (missing.isEmpty()) return;
+			Map<UUID, ReleaseData> loaded = new HashMap<>();
+			for (ReleaseData rd : sharedReleaseService.getReleaseDataListLight(missing, org)) loaded.put(rd.getUuid(), rd);
+			for (UUID u : missing) sourceReleases.put(u, Optional.ofNullable(loaded.get(u)));
+		}
+
+		/**
+		 * SAFE-72 d5: whether a rejection of {@code org} (the hint's org, where it was read) may contribute to this caller's hint: (a) Finding Analysis read at
+		 * its own scope target, by {@link #gateRowUniform}'s rule (a RELEASE target through the per-org
+		 * FINDING_ANALYSIS_READ readability on the light release, which fails when it does not load in the
+		 * org), and (b) SC7 on its upload release ({@link #sourceReadable}). A global administrator passes.
+		 */
+		boolean rejectionReadable(UUID org, VersionRejection r) {
+			if (oud.isGlobalAdmin()) return true;
+			if (null == org) return false;
+			LevelDecision d = r.rejection().decision();
+			boolean atTarget;
+			if (d.scope() == AnalysisScope.RELEASE && d.scopeUuid() != null) {
+				atTarget = farByOrg.computeIfAbsent(org,
+					o -> authorizationService.releaseReadability(oud, o, PermissionFunction.FINDING_ANALYSIS_READ))
+					.covers(release(org, d.scopeUuid()).orElse(null));
+			} else if (d.scope() == AnalysisScope.COMPONENT && d.scopeUuid() != null) {
+				atTarget = componentReadable.computeIfAbsent(d.scopeUuid(), c -> canReadTarget(oud, org,
+					AnalysisScope.COMPONENT, c, PermissionFunction.FINDING_ANALYSIS_READ, CallType.READ));
+			} else {
+				atTarget = orgReadable.computeIfAbsent(org, o -> canReadTarget(oud, o, AnalysisScope.ORG, null,
+					PermissionFunction.FINDING_ANALYSIS_READ, CallType.READ));
+			}
+			return atTarget && sourceReadable(org, release(org, r.releaseUuid()));
+		}
+
+		/**
 		 * RESOURCE READ on the source release; org-wide when it is null or gone. A global admin's
 		 * predicate covers everything.
 		 */
-		private boolean sourceReadable(SafetyContextEntryWebDto dto, Optional<ReleaseData> source) {
+		private boolean sourceReadable(UUID org, Optional<ReleaseData> source) {
 			if (oud.isGlobalAdmin()) return true;
-			UUID org = dto.getOrg();
 			if (null == org) return false;
 			ReleaseReadability rr = readabilityByOrg.computeIfAbsent(org,
 				o -> authorizationService.releaseReadability(oud, o, PermissionFunction.RESOURCE));
@@ -623,8 +693,14 @@ public class SafetyContextDataFetcher {
 
 	/** {@link #gateRowUniform} as a yes or no. */
 	private boolean canReadRow(UserData oud, SafetyContextData row, PermissionFunction perm, CallType callType) {
+		return canReadTarget(oud, row.getOrg(), row.getScope(), row.getScopeUuid(), perm, callType);
+	}
+
+	/** {@link #gateTargetUniform} as a yes or no. */
+	private boolean canReadTarget(UserData oud, UUID org, AnalysisScope scope, UUID scopeUuid, PermissionFunction perm,
+			CallType callType) {
 		try {
-			gateRowUniform(oud, row, perm, callType);
+			gateTargetUniform(oud, org, scope, scopeUuid, perm, callType);
 			return true;
 		} catch (AccessDeniedException e) {
 			return false;
@@ -633,16 +709,22 @@ public class SafetyContextDataFetcher {
 
 	/** Gates a row at its scope; missing and forbidden both surface as NOT_FOUND. */
 	private void gateRowUniform(UserData oud, SafetyContextData row, PermissionFunction perm, CallType callType) {
+		gateTargetUniform(oud, row.getOrg(), row.getScope(), row.getScopeUuid(), perm, callType);
+	}
+
+	/** {@link #gateRowUniform} on plain values: the scope target of a row of {@code org}. */
+	private void gateTargetUniform(UserData oud, UUID org, AnalysisScope scope, UUID scopeUuid, PermissionFunction perm,
+			CallType callType) {
 		try {
-			if (row.getScope() == AnalysisScope.RELEASE && row.getScopeUuid() != null) {
-				gateRelease(oud, row.getOrg(), row.getScopeUuid(), perm, callType);
-			} else if (row.getScope() == AnalysisScope.COMPONENT && row.getScopeUuid() != null) {
-				Optional<ComponentData> ocd = getComponentService.getComponentData(row.getScopeUuid());
-				if (ocd.isEmpty() || !row.getOrg().equals(ocd.get().getOrg())) throw new AccessDeniedException(SafetyContextService.NOT_FOUND);
+			if (scope == AnalysisScope.RELEASE && scopeUuid != null) {
+				gateRelease(oud, org, scopeUuid, perm, callType);
+			} else if (scope == AnalysisScope.COMPONENT && scopeUuid != null) {
+				Optional<ComponentData> ocd = getComponentService.getComponentData(scopeUuid);
+				if (ocd.isEmpty() || !org.equals(ocd.get().getOrg())) throw new AccessDeniedException(SafetyContextService.NOT_FOUND);
 				authorizationService.isUserAuthorizedForObjectGraphQL(oud, perm, PermissionScope.COMPONENT,
-					row.getScopeUuid(), List.of((RelizaObject) ocd.get()), callType);
+					scopeUuid, List.of((RelizaObject) ocd.get()), callType);
 			} else {
-				gateOrg(oud, row.getOrg(), perm, callType);
+				gateOrg(oud, org, perm, callType);
 			}
 		} catch (AccessDeniedException | RelizaException e) {
 			throw new AccessDeniedException(SafetyContextService.NOT_FOUND);

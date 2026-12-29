@@ -6,6 +6,7 @@ package io.reliza.ws;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -151,7 +152,10 @@ public class ReleaseReferenceDataFetcher {
 				"status");
 		if (null == status) status = ReleaseReferenceStatus.ACTIVE;
 		UserData user = userOf(auth);
-		ReleaseData release = readableRelease(user, releaseUuid);
+		ReleaseData release = UnknownObjectRefusal.requireReadableRelease(null == releaseUuid
+				? Optional.<ReleaseData>empty()
+				: sharedReleaseService.getReleaseDataLight(releaseUuid).filter(r -> null != r.getOrg()), user,
+				authorizationService, PermissionFunction.RESOURCE);
 		return releaseReferenceService.ofSource(release.getOrg(), release.getUuid(), release.getBranch(),
 				release.getComponent(), status, filterOf(user, release.getOrg()));
 	}
@@ -246,17 +250,6 @@ public class ReleaseReferenceDataFetcher {
 				PermissionScope.COMPONENT, component.getUuid(), List.<RelizaObject>of(component), CallType.READ);
 		return releaseReferenceService.toComponent(component.getOrg(), component.getUuid(), type, limit, offset,
 				filterOf(user, component.getOrg()));
-	}
-
-	/** K6 to K8 for a release: loaded, of an organization, and readable by the user. */
-	private ReleaseData readableRelease(UserData user, UUID releaseUuid) throws RelizaException {
-		ReleaseData release = null == releaseUuid ? null
-				: sharedReleaseService.getReleaseDataLight(releaseUuid).orElse(null);
-		if (null == release || null == release.getOrg()) {
-			throw new AccessDeniedException("release reference: the release is missing");
-		}
-		authorizeReadRelease(user, release);
-		return release;
 	}
 
 	/** K8: read on a release, the check of {@code Query.release}. */

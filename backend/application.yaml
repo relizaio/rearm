@@ -101,6 +101,12 @@ spring:
       # Surface long-held connections (e.g. the advisory-lock scheduled
       # jobs) in the logs without aborting them.
       leak-detection-threshold: ${DB_LEAK_DETECTION_MS:60000}
+      # pgjdbc appends the server's "Detail:" line (the conflicting key values, e.g. an e-mail address of the
+      # users_email or committers_org_email unique index) to every SQLException message by default. Hibernate's
+      # org.hibernate.orm.jdbc.error logger and the GraphQL exception handlers log that message. Off, the message
+      # keeps the error and the constraint name; PSQLException.getServerErrorMessage().getDetail() still has it.
+      data-source-properties:
+        "[logServerErrorDetail]": false
   flyway:
     # Run on every connection Flyway opens. RAISE NOTICE lines of a data migration
     # (counts, row uuids) reach the client only when the session's client_min_messages

@@ -144,6 +144,48 @@ class SupportGapGroupingIntegrationTest extends SupportGapTestBase {
 		for (SbomComponentPage p : searched) assertEquals(5L, p.totalCount());
 	}
 
+	/**
+	 * SAFE-89 b1 (REQ-8901): the page method with both narrowings. {@code keep} removes ids before the ids join, then
+	 * the gap reads its group's rows over the kept ids, so the walk and the total see only the kept members.
+	 */
+	@Test
+	void aGapPageListsAndCountsOnlyTheMembersTheRowPredicateKeeps() throws Exception {
+		UUID release = newRelease();
+		List<String> group = List.of("pkg:npm/keepx-a@1.0.0", "pkg:npm/keepx-b@1.0.0", "pkg:npm/keepx-c@1.0.0",
+				"pkg:npm/keepx-d@1.0.0");
+		String outside = "pkg:maven/org.keep/keepx-m@1.0.0";
+		List<String> all = new ArrayList<>(group);
+		all.add(outside);
+		Map<String, UUID> c = releaseOf(release, all.toArray(String[]::new));
+		SupportGapFilter gap = filter("fact", "SUPPORT_DATA", "kind", "MISSING", "namespaceForm", "NO_NAMESPACE",
+				"type", "npm");
+		UUID rejected = c.get(group.get(1));
+		List<UUID> kept = group.stream().map(c::get).filter(id -> !rejected.equals(id)).sorted().toList();
+
+		List<SbomComponentPage> pages = new ArrayList<>();
+		UUID after = null;
+		for (int i = 0; i < 100; i++) {
+			SbomComponentPage p = sbomComponentService.listReleaseSbomComponentPage(org.getUuid(), release,
+					SupportAttestationFilter.ALL, null, 2, after, gap, id -> !rejected.equals(id));
+			pages.add(p);
+			if (!p.hasMore()) break;
+			after = p.endCursor();
+		}
+		List<UUID> walked = idsOf(pages);
+		assertEquals(kept.size(), walked.size(), "each kept member once");
+		assertEquals(Set.copyOf(kept), Set.copyOf(walked), "exactly the kept group members");
+		assertFalse(walked.contains(c.get(outside)), "the row outside the group never appears");
+		for (SbomComponentPage p : pages) {
+			assertEquals((long) kept.size(), p.totalCount(), "the total counts the kept members");
+		}
+
+		SbomComponentPage none = sbomComponentService.listReleaseSbomComponentPage(org.getUuid(), release,
+				SupportAttestationFilter.ALL, null, 2, null, gap, id -> false);
+		assertTrue(none.componentUuids().isEmpty());
+		assertEquals(0L, none.totalCount());
+		assertFalse(none.hasMore());
+	}
+
 	/** Row 20, the GlucoView shape: the npm group (462) at limit 50 walks 10 pages in the database's order. */
 	@Test
 	void theGlucoViewNpmGroupWalksTenPagesInOrder() throws Exception {
