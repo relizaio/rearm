@@ -171,11 +171,11 @@
                                     <n-alert v-for="a in scanAlerts" :key="a.kind" class="dtrack-scan-alert" type="warning" :show-icon="false" :data-testid="'dtrack-scan-alert-' + a.kind">{{ a.text }}</n-alert>
                                     <div v-if="scanAlertsError" class="instance-disabled-reason" data-testid="dtrack-scan-alerts-load-error">{{ scanAlertsError }}</div>
                                     <DtrackBatchesAtRest :batches="batchesAtRest" :loading="batchesLoading" :error="batchesError" @refresh="loadBatches" />
-                                    <!-- below the row, which is too narrow for it; the line of the members when it cannot be read for editing -->
-                                    <InternalDtrackLicensePolicy v-if="orgInstance?.assignment === 'ASSIGNED'" :key="orguuid" class="muted-12"
-                                        :org="orguuid" @instance="orgInstance = $event" @outdated="loadConfiguredIntegrations(false)">
+                                    <!-- below the row, which is too narrow for them; the line of the members when the license policy cannot be read for editing -->
+                                    <OrgInternalDtrackPolicies v-if="orgInstance?.assignment === 'ASSIGNED'" :key="orguuid" class="muted-12"
+                                        :org="orguuid" :package-rules="isProEdition(installationType)" @instance="orgInstance = $event" @outdated="loadConfiguredIntegrations(false)">
                                         <LicensePolicyLine v-if="licensePolicy !== undefined" class="muted-12" :policy="licensePolicy" :sharing="orgInstance.sharing" />
-                                    </InternalDtrackLicensePolicy>
+                                    </OrgInternalDtrackPolicies>
                                     <button class="add-another" @click="openAddForCard(card)" data-testid="dtrack-use-external">
                                         <n-icon size="14"><CirclePlus /></n-icon>
                                         <span>Use an external Dependency-Track instead</span>
@@ -223,9 +223,10 @@
                                             This installation also runs an internal Dependency-Track. It is used when no external integration is set.
                                         </div>
                                         <DtrackBatchesAtRest :batches="batchesAtRest" :loading="batchesLoading" :error="batchesError" @refresh="loadBatches" />
-                                        <!-- the policy can be prepared before the organization uses the internal instance -->
-                                        <InternalDtrackLicensePolicy v-if="dtrackStatus?.mode === 'EXTERNAL' && orgInstance?.assignment === 'ASSIGNED'"
-                                            :key="orguuid" class="muted-12" :org="orguuid" @instance="orgInstance = $event" @outdated="loadConfiguredIntegrations(false)" />
+                                        <!-- both can be prepared before the organization uses the internal instance -->
+                                        <OrgInternalDtrackPolicies v-if="dtrackStatus?.mode === 'EXTERNAL' && orgInstance?.assignment === 'ASSIGNED'"
+                                            :key="orguuid" class="muted-12" :org="orguuid" :package-rules="isProEdition(installationType)"
+                                            @instance="orgInstance = $event" @outdated="loadConfiguredIntegrations(false)" />
                                     </template>
                                 </template>
 
@@ -933,8 +934,8 @@ import {
     type DependencyTrackInstance, type DependencyTrackStatus, type InternalDtrackScanProfileAlertKind
 } from '../utils/internalDtrack'
 import { DEPENDENCY_TRACK_LICENSE_POLICY_QUERY, type LicensePolicy } from '../utils/licensePolicy'
-import InternalDtrackLicensePolicy from './InternalDtrackLicensePolicy.vue'
 import LicensePolicyLine from './LicensePolicyLine.vue'
+import OrgInternalDtrackPolicies from './OrgInternalDtrackPolicies.vue'
 import DtrackBatchesAtRest from './DtrackBatchesAtRest.vue'
 import { BATCHES_LOAD_ERROR, forceReuploadQuestion, loadBatchesAtRest, type BatchAtRest } from '../utils/incompleteScan'
 import WebhooksOfOrg from './WebhooksOfOrg.vue'
@@ -2549,7 +2550,7 @@ async function loadDtrackStatus() {
 }
 
 // The internal instance the organization is assigned to, for its administrators; undefined while it is not known, and the
-// card is then as it is for a member. In EXTERNAL mode the delete confirmation and the license policy use it.
+// card is then as it is for a member. In EXTERNAL mode the delete confirmation, the license policy and the package rules use it.
 const orgInstance: Ref<DependencyTrackInstance | undefined> = ref()
 
 /** Reads the instance and answers what was read, undefined when it failed. */

@@ -168,6 +168,19 @@ describe('the block', () => {
         expect(reads()).toBe(5)
     })
 
+    it('while they cannot be changed it says why, and no button changes them', async () => {
+        const w = await mountBlock(set(), { editBlocked: 'Assign it first' })
+        expect(byId(w, 'package-rules-blocked').text()).toBe('Assign it first.')
+        for (const id of ['add-rule', 'edit-rule', 'delete-rule']) expect(byId(w, id).attributes('disabled'), id).toBeDefined()
+        expect(byId(await mountBlock(set()), 'package-rules-blocked').exists()).toBe(false)
+    })
+
+    it('says when the rules were changed last, and nothing that is meant for the administrators of an organization', async () => {
+        const w = await mountBlock(set([rule()], { lastUpdated: AT }), { shared: true })
+        expect(byId(w, 'package-rules-changed').text()).toMatch(/^Last changed 2026-12-01/)
+        for (const id of ['package-rules-shared', 'package-rules-own', 'package-rules-not-used']) expect(byId(w, id).exists(), id).toBe(false)
+    })
+
     it('offers no further rule when the list is full', async () => {
         const w = await mountBlock(set([rule()], { maxRules: 1 }))
         expect(byId(w, 'add-rule').attributes('disabled')).toBeDefined()
@@ -195,7 +208,8 @@ describe('delete', () => {
         await byId(w, 'delete-rule').trigger('click')
         await flushPromises()
         expect(fire.mock.lastCall![0].text).toBe('The rules were changed in the meantime. Reload them.')
-        expect(reads()).toBe(2)
+        // when the page opens, before each question, and after the refusal
+        expect(reads()).toBe(4)
     })
 })
 

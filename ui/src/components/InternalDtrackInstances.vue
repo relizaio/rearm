@@ -57,6 +57,7 @@
             <InternalDtrackLicensePolicy v-if="i.configPresence === 'CONFIGURED'" :name="i.name" :instance-state="i.state" :used-by="usedBy(i) + saves(ruleSaves, i)"
                 :edit-blocked="i.sharing === 'EXCLUSIVE' && !i.organizations.length ? EDIT_UNASSIGNED_TITLE : ''" @saved="count(policySaves, i)" />
             <InternalDtrackComponentRules v-if="packageRules && i.configPresence === 'CONFIGURED'" :name="i.name" :shared="i.sharing === 'SHARED'"
+                :edit-blocked="i.sharing === 'EXCLUSIVE' && !i.organizations.length ? EDIT_UNASSIGNED_TITLE : ''"
                 :instance-state="i.state" :follows="usedBy(i) + saves(policySaves, i)" @saved="count(ruleSaves, i)" />
         </div>
         <div v-if="unassigned?.length" data-testid="unassigned-organizations">{{ unassignedText(unassigned) }}</div>

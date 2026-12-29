@@ -455,6 +455,17 @@ describe('the package rules of an instance', () => {
         expect([reads('internalDtrackLicensePolicy'), reads('internalDtrackComponentRules')]).toEqual([2, 2])
     })
 
+    it('cannot be changed on an exclusive instance without an organization, and the page says why', async () => {
+        serveRules = () => ({ data: { internalDtrackComponentRules: RULES } })
+        const blocked = async (instance: any) => {
+            const w = await mountSection([{ ...READY, ...instance }], { packageRules: true })
+            return [byId(w, 'add-rule').attributes('disabled') !== undefined, byId(w, 'package-rules-blocked').exists() && byId(w, 'package-rules-blocked').text()]
+        }
+        expect(await blocked({ sharing: 'EXCLUSIVE', organizations: [] })).toEqual([true, 'Assign the instance to an organization, or set it to shared, first.'])
+        expect(await blocked({ sharing: 'SHARED', organizations: [] })).toEqual([false, false])
+        expect(await blocked({ sharing: 'EXCLUSIVE', organizations: [{ uuid: 'o', name: 'Org', origin: 'MANUAL' }] })).toEqual([false, false])
+    })
+
     it('are not there for an instance that left the deployment configuration', async () => {
         serveRules = () => ({ data: { internalDtrackComponentRules: RULES } })
         expect(byId(await mountSection([{ ...READY, configPresence: 'MISSING' }], { packageRules: true }), 'package-rules').exists()).toBe(false)

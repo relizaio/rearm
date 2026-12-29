@@ -28,7 +28,9 @@ async function note (user: any) {
 
 describe('the expression help', () => {
     it('points to the package rules on an edition that has them', async () => {
-        expect(await note({ uuid: 'u', installationType: 'MANAGED_SERVICE' })).toContain('Dependency-Track package rules')
+        expect(await note({ uuid: 'u', installationType: 'MANAGED_SERVICE' })).toContain('Rules about single packages are written as '
+            + 'Dependency-Track package rules, by an administrator of an organization that uses an internal Dependency-Track, on its '
+            + 'Integrations page, or by a global administrator in System Settings.')
         expect(await note({ uuid: 'u', installationType: 'OSS' })).toBeUndefined()
     })
 })
