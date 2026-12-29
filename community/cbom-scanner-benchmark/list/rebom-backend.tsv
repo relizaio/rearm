@@ -1,0 +1,31 @@
+target	scope	kind	algorithm	purpose	file	line	symbol	confidence	evidence	alt_lines	accept	versions	status	note
+rebom-backend	product	config	X509-CERT	trust store of the shipped image (Node on the OpenSSL bundle)	Dockerfile	196	-	high	SSL_CERT_FILE set to the Alpine CA bundle, node --use-openssl-ca				used	
+rebom-backend	product	direct	CSPRNG	random name or token	src/bomResolver.ts	58	teaResolver	high	const ref = randomBytes(4).toString('hex');				used	
+rebom-backend	product	library	MD5	PostgreSQL password authentication (node-pg)	src/db/pool.ts	3	-	medium	export const pool = new pg.Pool({				supported	only if the database asks for it
+rebom-backend	product	library	SCRAM-SHA-256	PostgreSQL password authentication (node-pg)	src/db/pool.ts	3	-	medium	export const pool = new pg.Pool({				used	the server picks the login type; SCRAM is the PostgreSQL default
+rebom-backend	product	protocol	TLS	PostgreSQL TLS when enabled	src/db/pool.ts	9	-	high	ssl: (process.env.POSTGRES_SSL === 'true') ? true : false		TLS1.2|TLS1.3	1.2,1.3	supported	only with POSTGRES_SSL=true; off by default
+rebom-backend	product	library	CSPRNG	CSP nonce of the Apollo Server default landing page	src/graphqlServer.ts	106		medium	new ApolloServer(...); 5.5.1 landing page nonce = sha256(crypto.randomUUID())				supported	only when a browser opens the landing page
+rebom-backend	product	library	SHA-256	query hash (Apollo Server)	src/graphqlServer.ts	106	createGraphqlServer	low	return new ApolloServer<TeaRequestContext>({				used	
+rebom-backend	product	direct	SHA-256	content digest	src/services/bom/bomAddService.ts	354	addCycloneDxBom	high	const newRawDigest = createHash('sha256').update(JSON.stringify(rawBom)).digest('hex');				used	
+rebom-backend	product	direct	SHA-256	content digest	src/services/bom/bomProcessingService.ts	3950	computeSha256Hash	high	const hash = createHash('sha256');				used	
+rebom-backend	product	direct	PBKDF2-HMAC-SHA256	key for secrets at rest	src/services/encryptionService.ts	25	deriveKey	high	return crypto.pbkdf2Sync(password, salt, PBKDF2_ITERATIONS, KEY_LENGTH, PBKDF2_DIGEST);				used	
+rebom-backend	product	direct	CSPRNG	AES-GCM IV	src/services/encryptionService.ts	93	encrypt	high	const iv = crypto.randomBytes(IV_LENGTH);				used	
+rebom-backend	product	direct	AES-256-GCM	encrypt a secret	src/services/encryptionService.ts	94	encrypt	high	const cipher = crypto.createCipheriv(ALGORITHM, newKeyPair.key, iv, { authTagLength: AUTH_TAG_LENGTH });				used	
+rebom-backend	product	direct	AES-256-GCM	decrypt a secret	src/services/encryptionService.ts	154	decryptWithKey	high	const decipher = crypto.createDecipheriv(ALGORITHM, key, iv, { authTagLength: AUTH_TAG_LENGTH });				used	
+rebom-backend	product	library	TLS	HTTPS client defaults (Node fetch)	src/services/health/healthService.ts	30		medium	first construction site of this HTTP library		TLS1.2|TLS1.3	1.2,1.3	supported	only if the artifact service address is https; the default is http
+rebom-backend	product	direct	SHA-256	digest of a pulled artifact	src/services/oci/ociService.ts	141	fetchFromOci	high	const actualDigest = createHash('sha256').update(rawContent).digest('hex');				used	
+rebom-backend	product	subprocess	SSH-SIG	verify SSH signature	src/services/signatureVerifier.ts	130	runSshKeygenYVerify	high	const proc = spawnChild('ssh-keygen', [				used	
+rebom-backend	product	subprocess	SHA-256	SSH key fingerprint	src/services/signatureVerifier.ts	201	fingerprintSshKey	high	const proc = spawnChild('ssh-keygen', ['-lf', keyPath], { env: buildChildEnv(ChildTool.SSH_KEYGEN) })				used	
+rebom-backend	product	subprocess	PGP	import trusted PGP key	src/services/signatureVerifier.ts	234	verifyGpg	high	await runProc('gpg', ['--batch', '--import', keysPath], env)				used	
+rebom-backend	product	subprocess	PGP	verify PGP signature	src/services/signatureVerifier.ts	237	verifyGpg	high	const verify = await runProc('gpg', ['--batch', '--status-fd', '1', '--verify', sigPath, payloadPath], env)				used	
+rebom-backend	product	subprocess	SHA-1	gpg key fingerprint for v4 keys	src/services/signatureVerifier.ts	237	verifyGpg	low	const verify = await runProc('gpg', ['--batch', '--status-fd', '1', '--verify', sigPath, payloadPath], env)				used	
+rebom-backend	product	direct	SHA-256	content digest	src/services/spdx/spdxService.ts	32	extractSpdxMetadata	high	createHash('sha256').update(spdxContent.documentNamespace).digest('hex').substring(0, 8) :				used	
+rebom-backend	product	direct	SHA-256	content digest	src/services/spdx/spdxService.ts	287	validateSpdxFormat	high	hash: createHash('sha256').update(metadataString).digest('hex').substring(0, 16),				used	
+rebom-backend	product	direct	SHA-256	content digest	src/services/spdx/spdxService.ts	297	calculateSpdxHash	high	return createHash('sha256').update(JSON.stringify(spdxContent)).digest('hex');				used	
+rebom-backend	product	direct	SHA-256	hash of the caller secret	src/services/tea/teaCallerGate.ts	32	digest	high	return createHash('sha256').update(value, 'utf8').digest();				used	
+rebom-backend	product	direct	CONSTANT-TIME-COMPARE	compare caller secret	src/services/tea/teaCallerGate.ts	37	sameToken	high	return timingSafeEqual(digest(presented), digest(expected));				used	
+rebom-backend	product	direct	CSPRNG	random name or token	src/services/tea/teaFetchStore.ts	68	register	high	const fetchId = randomBytes(16).toString('hex');				used	
+rebom-backend	product	direct	SHA-256	content digest	src/services/tea/teaSbomStore.ts	76	documentDigest	high	return createHash('sha256').update(JSON.stringify(doc)).digest('hex');				used	
+rebom-backend	product	direct	CSPRNG	random name or token	src/services/tea/teaSbomStore.ts	136	spdxNamespaceDecision	high	const ref = randomBytes(4).toString('hex');				used	
+rebom-backend	product	direct	CSPRNG	random name or token	src/services/tea/teaSbomStore.ts	214	storeFailure	high	const ref = randomBytes(4).toString('hex');				used	
+rebom-backend	product	direct	SHA-256	content digest	src/services/tea/teaService.ts	433	sha256Of	high	const hash = createHash('sha256');				used	
