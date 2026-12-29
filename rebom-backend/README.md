@@ -2,49 +2,49 @@
 
 ## Encryption Service Setup
 
-The encryption service uses AES-256-GCM for encrypting sensitive data with support for key rotation.
+rebom stores the integration API keys of each organization (today the BEAR key) encrypted with AES-256-GCM, under a key derived from an encryption password and a hex-encoded salt. Key rotation is supported.
 
-### Required Environment Variables
+### Where the key comes from
 
-```bash
-ENCRYPTION_PASSWORD=<your-password>
-ENCRYPTION_SALT=<hex-encoded-salt>
-```
+rebom resolves its encryption password and salt at start, in this order. A variable that is unset or empty counts as missing.
 
-### Optional (for key rotation)
+1. **`ENCRYPTION_PASSWORD` and `ENCRYPTION_SALT`**, when both are set. `ENCRYPTION_KEY_DIR` is then ignored (one info line says so). **Only one of the two set: rebom refuses to start** and names the missing variable. Set both or neither.
+2. **`ENCRYPTION_KEY_DIR`**, when neither variable is set: a directory holding two files, `password` and `salt` (surrounding whitespace, such as a trailing newline, is not part of the value). The Helm charts and the docker-compose file set it.
+   - Both files there: rebom uses them.
+   - Neither file there: rebom generates a password and a salt and writes them there, each created exclusively with mode 0600 (it never overwrites a file, so two starts cannot make two keys), and logs `generated a new encryption password and salt in ENCRYPTION_KEY_DIR`.
+   - Only one of the two files there, or a file that cannot be read or is empty: **rebom refuses to start**, naming the file and the error code. It never falls back to the public default while a key file exists.
+   - The directory is missing, or empty and rebom cannot create the files: rebom goes on to step 3 and names the path and the error code in that line.
+3. **Nothing usable**: rebom uses its shipped default password and salt and logs one line at **error** level containing `using default values`. **The default is public**: anyone with a copy of the database can read the integration keys stored in it. Set both variables, or `ENCRYPTION_KEY_DIR`.
+
+The salt must be at least 16 bytes (32 hex characters). No value is ever written to the log or to an error message: only variable names, paths and error codes.
+
+### Old keys and the move off a public key
 
 ```bash
 ENCRYPTION_OLD_PASSWORD=<previous-password>
 ENCRYPTION_OLD_SALT=<previous-hex-salt>
 ```
 
+rebom reads stored keys with the current key first and then with the old keys: the pair in `ENCRYPTION_OLD_PASSWORD` and `ENCRYPTION_OLD_SALT` (both; only one of them set logs an error line and the old pair is not used), then the known public keys (the shipped default, and the example pair earlier releases of this README showed) when they are not the current key.
+
+At every start rebom moves stored keys that only an old key can read to the current key, one compare-and-set update per row, and logs one line:
+
+```
+Encryption service: re-encrypted stored secrets: moved=<n>, current=<n>, unreadable=<n>, changed meanwhile=<n>
+```
+
+A row no key can read is left as it is and counted `unreadable`, with a warn line: set the key of that integration again (organization integration settings). While the current key is itself a public key, nothing is moved.
+
+**An installation that copied the example pair of an earlier release of this README runs on a public key.** rebom logs the `using default values` error line for it, too. To move off it, set a new pair of your own (both variables, generated as below, never a copied value), or remove both variables where `ENCRYPTION_KEY_DIR` is set (a chart with rebom encryption generation on, or the compose file of this release) so the generated key takes over: either way the stored keys are moved on the next start. Do not remove the variables where `ENCRYPTION_KEY_DIR` is not set: rebom would then run on the shipped default, which is public as well.
+
 ### Generating Secure Credentials with OpenSSL
 
-**Generate a strong password (44 characters, base64-encoded):**
-```bash
-openssl rand -base64 32
-```
-
-**Generate a salt (32 hex characters = 16 bytes):**
-```bash
-openssl rand -hex 16
-```
-
-**Example output:**
-```bash
-# Password
-$ openssl rand -base64 32
-AT8P34WD8P1sHmB9Pz9pPD9pID8P2VVPz8cMj8NCg4=
-
-# Salt
-$ openssl rand -hex 16
-a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6
-```
+Generate the values on the installation and never copy one from a document: a literal example value copied into an installation is a public key.
 
 **Set environment variables:**
 ```bash
-export ENCRYPTION_PASSWORD="AT8P34WD8P1sHmB9Pz9pPD9pID8P2VVPz8cMj8NCg4="
-export ENCRYPTION_SALT="a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6"
+export ENCRYPTION_PASSWORD="$(openssl rand -base64 32)"
+export ENCRYPTION_SALT="$(openssl rand -hex 32)"
 ```
 
 ### Key Rotation
@@ -54,7 +54,7 @@ To rotate encryption keys without breaking existing encrypted data:
 1. Generate new credentials using the commands above
 2. Set the new credentials as `ENCRYPTION_PASSWORD` and `ENCRYPTION_SALT`
 3. Move the old credentials to `ENCRYPTION_OLD_PASSWORD` and `ENCRYPTION_OLD_SALT`
-4. The service will automatically decrypt old data with the old key and encrypt new data with the new key
+4. On the next start rebom moves the stored keys to the new key (the re-encryption line above); new data is encrypted with the new key
 
 **Example:**
 ```bash
