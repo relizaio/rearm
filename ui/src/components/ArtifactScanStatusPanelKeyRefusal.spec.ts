@@ -30,7 +30,7 @@ const core: ArtifactScanStatus = {
 const refused: ArtifactScanStatus = {
     ...core,
     dependencyTrackKey: {
-        rejected: true, httpStatus: 401, rejectedAt: '2026-12-25T15:30:00Z', during: 'submit',
+        rejected: true, httpStatus: 401, rejectedAt: '2026-12-25T15:30:00Z', during: 'SUBMIT',
         message: 'card text', scanMessage: SCAN_MESSAGE
     }
 }

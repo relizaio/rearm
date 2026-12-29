@@ -10,7 +10,7 @@ import type { DtrackKeyState } from './dtrackKeyState'
 const OWN = 'aaaaaaaa-0000-0000-0000-000000000001'
 const SCAN_MESSAGE = 'Dependency-Track refused this organization\'s API key (HTTP 403, during submit) at 2026-12-25T15:30:00Z: ...'
 const refusedKey: DtrackKeyState = {
-    rejected: true, httpStatus: 403, rejectedAt: '2026-12-25T15:30:00Z', during: 'submit', message: 'card', scanMessage: SCAN_MESSAGE
+    rejected: true, httpStatus: 403, rejectedAt: '2026-12-25T15:30:00Z', during: 'SUBMIT', message: 'card', scanMessage: SCAN_MESSAGE
 }
 const notRefused: DtrackKeyState = { rejected: false, httpStatus: null, rejectedAt: null, during: null, message: null, scanMessage: null }
 

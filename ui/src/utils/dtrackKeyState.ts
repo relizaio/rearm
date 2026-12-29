@@ -3,11 +3,15 @@
  * The backend's dependencyTrackKeyState query answers whether Dependency-Track refused the key on the last call
  * ReARM made, with a message it builds; null when no integration is configured or the backend predates the query.
  */
+/** FDAW-543: the call Dependency-Track refused, as the backend's DependencyTrackKeyCall enum sends it. */
+export type DependencyTrackKeyCall = 'KEY_CHECK' | 'SUBMIT' | 'INGEST' | 'FINDINGS_RESYNC'
+
 export interface DtrackKeyState {
     rejected: boolean
     httpStatus: number | null
     rejectedAt: string | null
-    during: string | null
+    /** the call that met the refusal; shown only inside the server's message */
+    during: DependencyTrackKeyCall | null
     message: string | null
     /** FDAW-526: the same refusal worded for a release page (who fixes it and where); null when not rejected */
     scanMessage?: string | null

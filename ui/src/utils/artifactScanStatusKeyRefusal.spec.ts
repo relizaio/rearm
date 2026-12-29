@@ -41,7 +41,7 @@ const status: ArtifactScanStatus = {
     unmatchableComponentCount: 0, noMatchableComponentsReason: null, blockerTotal: 1, blockersTruncated: false,
     blockers: [],
     dependencyTrackKey: {
-        rejected: true, httpStatus: 401, rejectedAt: '2026-12-25T15:30:00Z', during: 'submit', message: 'card',
+        rejected: true, httpStatus: 401, rejectedAt: '2026-12-25T15:30:00Z', during: 'SUBMIT', message: 'card',
         scanMessage: 'release text'
     }
 }
