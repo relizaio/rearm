@@ -41,7 +41,9 @@ describe('Upgrading to the FDA premarket workflow release (FDAW-335)', () => {
     })
 
     it('2. states the deploy order', () => {
-        expect(section).toContain('Deploy rebom, then the backend, then the UI, or all three at once')
+        expect(section).toContain('Deploy rebom first and let it start, then the backend, then the UI')
+        expect(section).toContain('do not deploy them all at once')
+        expect(section).not.toContain('or all three at once')
         expect(section).toContain("Do not run this release's UI against an older backend")
     })
 
@@ -150,14 +152,19 @@ describe('Upgrading to the FDA premarket workflow release (FDAW-335)', () => {
         expect(readFileSync(resolve(DOCS, 'workflows/exporting-compliance-artifacts.md'), 'utf8')).toContain(rule)
     })
 
-    it('14. step 3 names both migrations and the two indexes with their statements (FDAW-469, design case 13)', () => {
+    it('14. step 3 names the four migrations and the two indexes with their statements (FDAW-469, design case 13; FDAW-544)', () => {
         const it3 = item('**Database and first start.**')
-        for (const w of ['Two database migrations', 'builds two indexes on existing tables',
+        for (const w of ['Four database migrations run on their own at start. Two of them come with these changes and change no data.',
+            'builds two indexes on existing tables', '](#url-credentials-own-roots-2026-12)',
             'CREATE INDEX CONCURRENTLY IF NOT EXISTS sbom_components_org_lower_name_idx',
             "WHERE octet_length(record_data->>'name') <= 512;",
             'CREATE INDEX CONCURRENTLY IF NOT EXISTS submission_acts_org_kind']) expect(it3, w).toContain(w)
         expect(section).not.toContain('changes no existing table')
         expect(section).not.toContain('One database migration')
+        expect(section).not.toContain('neither changes data')
+        const rb = item('**Rollback.**')
+        expect(rb).toContain('the column that step 3 of [the removal of URL credentials from stored data](#url-credentials-own-roots-2026-12) adds')
+        expect(rb).not.toContain('the column of step 3')
     })
 
     it('15. step 5 names the draft change and still refuses Confirm and Finalize (FDAW-469, design case 14)', () => {
@@ -172,20 +179,21 @@ describe('Upgrading to the FDA premarket workflow release (FDAW-335)', () => {
         expect(section.indexOf('**Other changes you may notice.**')).toBeLessThan(section.indexOf('**API changes.**'))
         for (const w of ['a new seventh and last column, contained in', 'at the top level of components',
             'reliza:export:containmentDependsOn', 'internal/manifest.json',
-            "the release's own package URL at the root of a merged release SBOM", '(token@)', 'A value without a scheme',
+            "the release's own package URL at the root of a merged release SBOM", '(token@)', 'without a scheme is removed too',
             'git@ in a git+ssh URL']) expect(other, w).toContain(w)
+        expect(section).not.toContain('are written as stored')
+        expect(section).not.toContain('git+http or git+https URL so is a user name or token alone')
         expect(section).not.toMatch(/no credentials|carries no credential|all credentials/i)
     })
 
-    it('17. package file names and the known-issue line (FDAW-486)', () => {
+    it('17. package file names; no -2 known-issue line (FDAW-486, FDAW-544)', () => {
         expect(section).not.toMatch(/internal\/(safety-view|safety-impact-report)\.json/)
         const files = bullet('Safety view and Safety impact report in packages')
         expect(files).toContain('a file under internal/ whose name ends in safety-view.json')
         expect(files).toContain('a file under internal/ whose name ends in safety-impact-report.json')
-        const known = bullet('Known issue, logins in package URLs')
-        for (const w of ['This release removes a user name or password', 'until a later release',
-            'can block Finalize at the support check', 'upload the SBOM with the login already removed']) expect(known, w).toContain(w)
-        expect(item('**Other changes you may notice.**')).toContain(known.trimEnd().split('\n')[0])
+        expect(section).not.toContain('Known issue, logins in package URLs')
+        expect(section).not.toContain('until a later release')
+        expect(bullet('User names and passwords in package URLs')).toContain('](#url-credentials-own-roots-2026-12)')
     })
 })
 
@@ -201,5 +209,114 @@ describe('Upgrading to the release with the Safety impact report (FDAW-493)', ()
         expect(sir).not.toContain('There are no steps to take by hand and no database migration')
         expect(sir).toContain('of its own')
         expect(sir).toContain('](#fda-premarket-workflow-2026-12)')
+        expect(sir).toContain('](#url-credentials-own-roots-2026-12)')
+        expect(sir).toContain('four database migrations')
+        expect(sir).not.toContain('two database migrations')
+    })
+})
+
+describe('Upgrading to the release with URL credentials removed (FDAW-544)', () => {
+    const URL_H = '### Upgrading to the release with URL credentials removed from stored data and own SBOM roots {#url-credentials-own-roots-2026-12}'
+    const at = page.indexOf(URL_H)
+    const after = page.slice(at + URL_H.length)
+    const end = after.search(/^### /m)
+    const sub = at < 0 ? '' : URL_H + (end < 0 ? after : after.slice(0, end))
+    const step = (lead: string): string => {
+        const from = sub.indexOf(lead)
+        expect(from, lead).toBeGreaterThan(-1)
+        const rest = sub.slice(from + lead.length)
+        const next = rest.search(/^\d+\. \*\*/m)
+        return sub.slice(from, next < 0 ? sub.length : from + lead.length + next)
+    }
+
+    it('N1. sits once inside Upgrading, before the Safety impact report and FDA subsections', () => {
+        expect(page.split(URL_H).length - 1).toBe(1)
+        const upgrading = page.indexOf('\n## Upgrading\n')
+        expect(upgrading).toBeGreaterThan(-1)
+        expect(at).toBeGreaterThan(upgrading)
+        expect(at).toBeLessThan(page.indexOf('### Upgrading to the release with the Safety impact report'))
+        expect(at).toBeLessThan(page.indexOf(HEADING))
+        expect(page.slice(upgrading + '\n## Upgrading\n'.length, at)).not.toMatch(/^## /m)
+    })
+
+    it('N2. has the ten bold leads in order', () => {
+        const leads = ['Back up first.', 'Deploy order.', 'Database and first start.', 'Logs.', 'Remove logins from stored data.',
+            'Open package drafts.', 'TEA.', 'Other changes you may notice.', 'API and CLI changes.', 'Rollback.']
+        const found = [...sub.matchAll(/^\d+\. \*\*([^*]+)\*\*/gm)].map(m => m[1])
+        expect(found).toEqual(leads)
+    })
+
+    it('N3. deploys rebom first, never all at once', () => {
+        const d = step('**Deploy order.**')
+        expect(d).toContain('Deploy rebom first')
+        expect(d).toContain('Do not deploy them all at once')
+    })
+
+    it('N4. the sweep step: dry run, backup, switch, census, restore, and what it keeps', () => {
+        const s = step('**Remove logins from stored data.**')
+        for (const w of ['repairStoredUrlCredentials(org: <org>, dryRun: true)', 'rawUnreadable', 'pg_dump -Fc',
+            'stripStoredCredentials', 'RELIZAPROPS_STRIPSTOREDCREDENTIALS', 'census clean', 'pg_restore --clean',
+            "once, after this release's rebom and backend are both deployed",
+            'each current copy with the removal applied as on upload, stored under a new tag; an SPDX upload is not converted again',
+            'can stay in that copy',
+            'stored copies or snapshots that cannot be read, and stored copies whose file as uploaded cannot be read, both of which the dry run lists']) {
+            expect(s, w).toContain(w)
+        }
+        expect(s.indexOf('dryRun: true')).toBeLessThan(s.indexOf('pg_dump -Fc'))
+        expect(s.indexOf('pg_dump -Fc')).toBeLessThan(s.indexOf('set to `true`'))
+        for (const w of ['rebuilt from each file as uploaded', 'converted again from its stripped text', 'RO-26 for rebom',
+            'cannot be read, which the dry run lists']) {
+            expect(s, w).not.toContain(w)
+        }
+    })
+
+    it('N5. names the statuses, the parts, the enum, the CLI schema command and record entries RO-16 to RO-27', () => {
+        for (const w of ['SKIPPED_RAW_CREDENTIAL', 'SKIPPED_RAW_UNREADABLE', 'MANUFACTURER_SAFETY_CLASS', 'DependencyTrackKeyCall',
+            'KEY_CHECK', 'SUBMIT', 'INGEST', 'FINDINGS_RESYNC', 'rearm spec schema --kind CATALOG']) {
+            expect(sub, w).toContain(w)
+        }
+        const named = new Set([...sub.matchAll(/RO-(\d+)/g)].map(m => Number(m[1])))
+        expect([...named].sort((a, b) => a - b)).toEqual(Array.from({ length: 12 }, (_, i) => 16 + i))
+    })
+
+    it('N6. links resolve to an anchor on the page or a page heading', () => {
+        const local = [...sub.matchAll(/\]\(#([\w-]+)\)/g)]
+        expect(local.length).toBeGreaterThanOrEqual(1)
+        for (const [, anchor] of local) expect(page, anchor).toContain('{#' + anchor + '}')
+        for (const [, file, anchor] of sub.matchAll(/\]\(\.\.\/workflows\/([\w-]+)#([\w-]+)\)/g)) {
+            const path = resolve(DOCS, 'workflows', file + '.md')
+            expect(existsSync(path), file).toBe(true)
+            const heads = readFileSync(path, 'utf8').split('\n').filter(l => /^#{1,6} /.test(l))
+            const ok = heads.some(h => slug(h.replace(/^#+ /, '')) === anchor || h.includes('{#' + anchor + '}'))
+            expect(ok, file + '#' + anchor).toBe(true)
+        }
+    })
+
+    it('N7. holds nothing internal and is ASCII', () => {
+        for (const re of [/sb1/i, /FDAW-/, /fill at release/i, /V1[01][0-9]/, /\btask \d+/i, /\bCE\b/,
+            /operator, not public/i, /published schema/i, /Terraform/i]) {
+            expect(sub, String(re)).not.toMatch(re)
+        }
+        expect(sub).toMatch(/^[\x00-\x7F]*$/)
+    })
+
+    it('N8. the FDA subsection links here from steps 2, 3, the package-URL bullet and Rollback', () => {
+        expect(section.split('](#url-credentials-own-roots-2026-12)').length - 1).toBeGreaterThanOrEqual(4)
+    })
+
+    it('N9. the SPDX uploads bullet keeps RO-26 kept list and claims no login is gone', () => {
+        const from = sub.indexOf('- SPDX uploads:')
+        expect(from).toBeGreaterThan(-1)
+        const rest = sub.slice(from + 2)
+        const next = rest.search(/^ {3}- /m)
+        const spdx = sub.slice(from, next < 0 ? sub.length : from + 2 + next)
+        for (const w of ['Removed before conversion: the login of a URL with a scheme',
+            "Kept, and so still able to reach fields the converter derives from the document (such as a component's group and name)",
+            'a scheme-less login in any other purl qualifier or in free text',
+            'The retained SPDX file is kept as uploaded (record entry RO-26)']) {
+            expect(spdx, w).toContain(w)
+        }
+        expect(spdx).not.toContain('no longer carries it')
+        expect(sub).not.toMatch(/no longer carries|carries no (URL )?credential|has no credentials/i)
     })
 })
